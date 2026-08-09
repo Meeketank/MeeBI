@@ -1037,10 +1037,10 @@ export const NoCodeDashboard: React.FC<NoCodeDashboardProps> = ({
             )}
           </>
         )}
-        </div> {/* end print-zone */}
-        
+        </div>
+
       </div>
-      
+
     </div>
   );
 };
