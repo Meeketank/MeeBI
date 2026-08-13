@@ -1,27 +1,29 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { 
   Sparkles, 
   Plus, 
   Trash2, 
-  BarChart4, 
-  LineChart, 
-  PieChart as PieIcon, 
   LayoutGrid, 
-  Download,
-  Info,
-  Maximize2
+  Info
 } from 'lucide-react';
 import { Bar, Doughnut, Line, Pie } from 'react-chartjs-2';
 import { ParsedSheet } from '../types/debt';
-import { getValueByFlexibleKey } from '../utils/excelParser';
+import { ExpressionBuilder } from './ExpressionBuilder';
+import {
+  MetricExpression,
+  evaluateExpression,
+  newExpression,
+  describeExpression
+} from '../utils/metricEngine';
 
 interface CustomChart {
   id: string;
   title: string;
   type: 'bar' | 'line' | 'doughnut' | 'pie';
   groupByCol: string;
-  metricCol: string;
-  aggFunc: 'sum' | 'avg' | 'count';
+  metricCol?: string;
+  aggFunc?: 'sum' | 'avg' | 'count';
+  expression?: MetricExpression;
 }
 
 interface CustomDashboardProps {
@@ -58,6 +60,13 @@ export const CustomDashboard: React.FC<CustomDashboardProps> = ({ masterSheet })
   const [aggFunc, setAggFunc] = useState<'sum' | 'avg' | 'count'>('sum');
   const [customTitle, setCustomTitle] = useState<string>('');
 
+  // Advanced Mode State
+  const [isAdvanced, setIsAdvanced] = useState<boolean>(false);
+  const [expression, setExpression] = useState<MetricExpression>({
+    terms: [{ id: '1', kind: 'column', column: '', aggFunc: 'sum' }],
+    operators: []
+  });
+
   // List of saved custom charts
   const [savedCharts, setSavedCharts] = useState<CustomChart[]>([
     {
@@ -88,42 +97,57 @@ export const CustomDashboard: React.FC<CustomDashboardProps> = ({ masterSheet })
     }
   }, [categoricalColumns, numericColumns]);
 
+  // Sync expression first term with numericColumns
+  useEffect(() => {
+    if (numericColumns.length > 0 && !expression.terms[0]?.column) {
+      setExpression({
+        terms: [{ id: '1', kind: 'column', column: numericColumns[0], aggFunc: 'sum' }],
+        operators: []
+      });
+    }
+  }, [numericColumns]);
+
   // Helper to compile data for a given chart configuration
-  const compileChartData = (chart: CustomChart) => {
-    const dataMap: Record<string, number[]> = {};
+  const compileChartData = (chart: CustomChart): { chartData: any; isCr: boolean } => {
+    const dataMap: Record<string, any[]> = {};
 
     rows.forEach(r => {
       const gVal = String(r[chart.groupByCol] || 'Unclassified').trim();
-      const mVal = Number(r[chart.metricCol]) || 0;
-
       if (!dataMap[gVal]) {
         dataMap[gVal] = [];
       }
-      dataMap[gVal].push(mVal);
+      dataMap[gVal].push(r);
     });
 
     const labels = Object.keys(dataMap).sort();
     const values = labels.map(label => {
-      const nums = dataMap[label];
+      const groupRows = dataMap[label];
+      if (chart.expression) {
+        return evaluateExpression(groupRows, chart.expression);
+      }
+      
+      const mCol = chart.metricCol || '';
+      const nums = groupRows.map(r => Number(r[mCol]) || 0);
       if (chart.aggFunc === 'sum') {
         return nums.reduce((a, b) => a + b, 0);
       } else if (chart.aggFunc === 'avg') {
-        return nums.reduce((a, b) => a + b, 0) / nums.length;
+        return nums.reduce((a, b) => a + b, 0) / (nums.length || 1);
       } else {
         return nums.length; // count
       }
     });
 
     // Formatting for values (convert large totals to Crores if applicable)
+    const isCr = chart.expression 
+      ? chart.expression.terms.some(t => t.column?.includes('Rs.') || t.column?.includes('INR'))
+      : !!(chart.metricCol?.includes('Rs.') || chart.metricCol?.includes('INR'));
+
     const formattedValues = values.map(v => {
-      // If it is outstanding Rs amount, represent in Cr
-      if (chart.metricCol.includes('Rs.') || chart.metricCol.includes('INR')) {
+      if (isCr) {
         return v / 10000000;
       }
       return v;
     });
-
-    const isCr = chart.metricCol.includes('Rs.') || chart.metricCol.includes('INR');
 
     const backgroundColors = [
       'rgba(37, 99, 235, 0.8)',
@@ -139,13 +163,16 @@ export const CustomDashboard: React.FC<CustomDashboardProps> = ({ masterSheet })
     ];
 
     const borderColors = backgroundColors.map(c => c.replace('0.8', '1'));
+    const metricLabel = chart.expression
+      ? describeExpression(chart.expression)
+      : `${(chart.aggFunc || 'SUM').toUpperCase()} of ${chart.metricCol}`;
 
     return {
       chartData: {
         labels,
         datasets: [
           {
-            label: `${chart.aggFunc.toUpperCase()} of ${chart.metricCol}${isCr ? ' (₹ Cr)' : ''}`,
+            label: `${metricLabel}${isCr ? ' (₹ Cr)' : ''}`,
             data: formattedValues,
             backgroundColor: chart.type === 'line' ? 'rgba(37, 99, 235, 0.1)' : backgroundColors.slice(0, labels.length),
             borderColor: chart.type === 'line' ? '#2563eb' : borderColors.slice(0, labels.length),
@@ -161,14 +188,17 @@ export const CustomDashboard: React.FC<CustomDashboardProps> = ({ masterSheet })
 
   const handleAddChart = (e: React.FormEvent) => {
     e.preventDefault();
-    const title = customTitle.trim() || `${aggFunc.toUpperCase()} of ${metricCol} by ${groupByCol}`;
+    const title = customTitle.trim() || (
+      isAdvanced 
+        ? `${describeExpression(expression)} by ${groupByCol}`
+        : `${aggFunc.toUpperCase()} of ${metricCol} by ${groupByCol}`
+    );
     const newChart: CustomChart = {
       id: Date.now().toString(),
       title,
       type: chartType,
       groupByCol,
-      metricCol,
-      aggFunc
+      ...(isAdvanced ? { expression } : { metricCol, aggFunc })
     };
     setSavedCharts([...savedCharts, newChart]);
     setCustomTitle('');
@@ -237,33 +267,61 @@ export const CustomDashboard: React.FC<CustomDashboardProps> = ({ masterSheet })
             </select>
           </div>
 
-          {/* Metric (Y-axis) */}
+          {/* Formula Mode Toggle */}
           <div>
-            <label className="block text-xs font-semibold text-slate-600 mb-1.5">Metric Value (Numeric)</label>
+            <label className="block text-xs font-semibold text-slate-600 mb-1.5">Formula Mode</label>
             <select
-              value={metricCol}
-              onChange={(e) => setMetricCol(e.target.value)}
-              className="w-full text-xs bg-slate-50 border border-slate-200 rounded-lg p-2.5 focus:bg-white focus:outline-none"
+              value={isAdvanced ? 'advanced' : 'simple'}
+              onChange={(e) => setIsAdvanced(e.target.value === 'advanced')}
+              className="w-full text-xs bg-slate-50 border border-slate-200 rounded-lg p-2.5 focus:bg-white focus:outline-none text-blue-600 font-bold"
             >
-              {numericColumns.map(col => (
-                <option key={col} value={col}>{col}</option>
-              ))}
+              <option value="simple">Simple Column</option>
+              <option value="advanced">Advanced Formula (Multi-column)</option>
             </select>
           </div>
 
-          {/* Aggregation */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-600 mb-1.5">Aggregation</label>
-            <select
-              value={aggFunc}
-              onChange={(e: any) => setAggFunc(e.target.value)}
-              className="w-full text-xs bg-slate-50 border border-slate-200 rounded-lg p-2.5 focus:bg-white focus:outline-none"
-            >
-              <option value="sum">SUM (Total)</option>
-              <option value="avg">AVERAGE (Mean)</option>
-              <option value="count">COUNT (Items)</option>
-            </select>
-          </div>
+          {!isAdvanced ? (
+            <>
+              {/* Metric (Y-axis) */}
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1.5">Metric Value (Numeric)</label>
+                <select
+                  value={metricCol}
+                  onChange={(e) => setMetricCol(e.target.value)}
+                  className="w-full text-xs bg-slate-50 border border-slate-200 rounded-lg p-2.5 focus:bg-white focus:outline-none"
+                >
+                  {numericColumns.map(col => (
+                    <option key={col} value={col}>{col}</option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Aggregation */}
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1.5">Aggregation</label>
+                <select
+                  value={aggFunc}
+                  onChange={(e: any) => setAggFunc(e.target.value)}
+                  className="w-full text-xs bg-slate-50 border border-slate-200 rounded-lg p-2.5 focus:bg-white focus:outline-none"
+                >
+                  <option value="sum">SUM (Total)</option>
+                  <option value="avg">AVERAGE (Mean)</option>
+                  <option value="count">COUNT (Items)</option>
+                </select>
+              </div>
+            </>
+          ) : (
+            <div className="md:col-span-2">
+              <label className="block text-xs font-semibold text-slate-600 mb-1.5">Advanced Formula Expression</label>
+              <ExpressionBuilder
+                measures={numericColumns}
+                value={expression}
+                onChange={setExpression}
+                allowPercent={false}
+                compact
+              />
+            </div>
+          )}
 
           {/* Title and Submit */}
           <div className="md:col-span-5 grid grid-cols-1 md:grid-cols-4 gap-4 mt-2">
@@ -303,7 +361,7 @@ export const CustomDashboard: React.FC<CustomDashboardProps> = ({ masterSheet })
                   <div>
                     <h3 className="text-xs font-bold text-slate-900 tracking-tight">{chart.title}</h3>
                     <p className="text-[10px] text-slate-500 uppercase tracking-wider mt-0.5">
-                      {chart.type} • {chart.groupByCol} vs {chart.aggFunc.toUpperCase()}({chart.metricCol})
+                      {chart.type} • {chart.groupByCol} vs {chart.expression ? describeExpression(chart.expression) : `${(chart.aggFunc || 'SUM').toUpperCase()}(${chart.metricCol})`}
                     </p>
                   </div>
 

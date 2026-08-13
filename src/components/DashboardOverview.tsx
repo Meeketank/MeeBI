@@ -31,6 +31,20 @@ import { Bar, Doughnut, Line, Pie } from 'react-chartjs-2';
 import { ParsedSheet } from '../types/debt';
 import { MetricCard } from './MetricCard';
 import { formatCurrency, formatPercent } from '../utils/formatters';
+import { newExpression, newId, WaterfallStepDef } from '../utils/metricEngine';
+
+const buildDefaultSteps = (
+  outCurrentCol: string,
+  drawalsCol: string,
+  repaymentsCol: string,
+  forexCol: string
+): WaterfallStepDef[] => [
+  { id: newId(), label: 'Opening Balance', kind: 'total', expression: newExpression(outCurrentCol) },
+  { id: newId(), label: 'Drawals',         kind: 'delta', expression: newExpression(drawalsCol) },
+  { id: newId(), label: 'Repayments',      kind: 'delta', expression: newExpression(repaymentsCol) },
+  { id: newId(), label: 'Fx Movement',     kind: 'delta', expression: newExpression(forexCol) },
+  { id: newId(), label: 'Closing Balance', kind: 'total', expression: newExpression(outCurrentCol) }
+];
 
 ChartJS.register(
   CategoryScale,
@@ -72,7 +86,7 @@ interface CustomChart {
   aggFunc: 'sum' | 'avg' | 'count';
 }
 
-interface DrillableChartCardProps {
+interface StatefulDrillDownCardProps {
   chartId: string;
   title: string;
   type: 'bar' | 'bullet' | 'line' | 'area' | 'pie' | 'doughnut' | 'treemap' | 'scatter' | 'histogram' | 'heatmap' | 'sankey' | 'funnel';
@@ -214,7 +228,7 @@ export const TreasurySmartInsights: React.FC<TreasurySmartInsightsProps> = ({
 // ----------------------------------------------------
 // STATEFUL DRILL-DOWN / DRILL-UP CHART WRAPPER CARD
 // ----------------------------------------------------
-export const DrillableChartCard: React.FC<DrillableChartCardProps> = ({
+export const StatefulDrillDownCard: React.FC<StatefulDrillDownCardProps> = ({
   chartId,
   title,
   type,
@@ -1794,7 +1808,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
 
           {/* Currency Mix (Drillable!) */}
           {defaultPlots.currCol && defaultPlots.outCol && (
-            <DrillableChartCard
+            <StatefulDrillDownCard
               chartId="currency-mix-core-drill"
               title="5. Currency Mix Outstanding (Drillable)"
               type="doughnut"
@@ -1810,7 +1824,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
 
           {/* Interest Rate Mix (Drillable!) */}
           {defaultPlots.outCol && headers.some(h => h.toLowerCase().includes('reset')) && (
-            <DrillableChartCard
+            <StatefulDrillDownCard
               chartId="interest-mix-core-drill"
               title="6. Interest Rate Mix (Fixed vs Floating - Drillable)"
               type="bar"
@@ -1826,7 +1840,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
 
           {/* Security Type Mix (Drillable!) */}
           {defaultPlots.outCol && headers.some(h => h.toLowerCase().includes('security') && !h.toLowerCase().includes('type')) && (
-            <DrillableChartCard
+            <StatefulDrillDownCard
               chartId="security-mix-core-drill"
               title="7. Security Type Mix (Secured vs Unsecured - Drillable)"
               type="bar"
@@ -1842,7 +1856,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
 
           {/* Gross Debt by Instrument (Drillable!) */}
           {defaultPlots.outCol && headers.some(h => h.toLowerCase().includes('instrument')) && (
-            <DrillableChartCard
+            <StatefulDrillDownCard
               chartId="instrument-mix-core-drill"
               title="4. Total Gross Debt by Instrument Type (Drillable)"
               type="pie"
@@ -1870,7 +1884,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
           {/* Lenders bar chart (drillable) */}
           {defaultPlots.bankCol && defaultPlots.outCol && (
             <div className="lg:col-span-2">
-              <DrillableChartCard
+              <StatefulDrillDownCard
                 chartId="lenders-outstanding-drill"
                 title="Lenders & Banks Outstanding (Drillable)"
                 type="bar"
@@ -1888,7 +1902,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
           {/* Currency mix share (drillable) */}
           {defaultPlots.currCol && defaultPlots.outCol && (
             <div>
-              <DrillableChartCard
+              <StatefulDrillDownCard
                 chartId="currency-mix-drill"
                 title="Currency Mix Outstanding Share (Drillable)"
                 type="doughnut"
@@ -1906,7 +1920,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
           {/* Repayment Profile (drillable) */}
           {activeSheet.name.toLowerCase().includes('repay') && (
             <div className="lg:col-span-3">
-              <DrillableChartCard
+              <StatefulDrillDownCard
                 chartId="repayment-timeline-drill"
                 title="3. Repayment Profile Timeline (Fiscal Year > Quarter > Month > Lender details)"
                 type="bar"
@@ -2043,7 +2057,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
         {savedCharts.length > 0 ? (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-4 border-t border-slate-100">
             {savedCharts.map(chart => (
-              <DrillableChartCard
+              <StatefulDrillDownCard
                 key={chart.id}
                 chartId={chart.id}
                 title={chart.title}

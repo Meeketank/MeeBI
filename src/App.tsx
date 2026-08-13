@@ -28,7 +28,7 @@ import {
   Save,
   RotateCcw
 } from 'lucide-react';
-import { ParsedSheet, DashboardWidget, TankWorkspaceData } from './types/debt';
+import { ParsedSheet, DashboardWidget, TankWorkspaceData, DashboardTemplate } from './types/debt';
 
 interface CleanedTable {
   table_id: string;
@@ -37,6 +37,7 @@ interface CleanedTable {
   schema: Record<string, { data_type: string, classification: 'Measure' | 'Dimension', stats?: any, unique_values?: string[] }>;
   semanticMappings?: Record<string, { suggested_concept: string, confidence: number, matched_alias: string, status: string }>;
   range?: string;
+  mergedCells?: Array<{ startRow: number; startCol: number; endRow: number; endCol: number }>;
 }
 
 export function App() {
@@ -69,7 +70,7 @@ export function App() {
 
   const tankFileInputRef = useRef<HTMLInputElement>(null);
 
-  const [activeTab, setActiveTab] = useState<string>('dashboard');
+  const [activeTab, setActiveTab] = useState<string>('explorer');
   const [globalSearch, setGlobalSearch] = useState<string>('');
 
   // Global slicers state shared between dashboard and explorer
@@ -154,7 +155,242 @@ export function App() {
     slicerValues
   ]);
 
-  // Export Private Workbench (.tank file)
+  const handleCreateCalculatedColumn = (tableId: string, colName: string, colA: string, op: string, operandType: 'column' | 'constant', colB: string, constB: number) => {
+    if (!tableId || !colName.trim() || !colA) return;
+    setAllCleanedTables(prev => {
+      const targetTable = prev[tableId];
+      if (!targetTable) return prev;
+
+      const newHeaders = [...targetTable.headers];
+      const name = colName.trim();
+      if (!newHeaders.includes(name)) {
+        newHeaders.push(name);
+      }
+
+      const newRows = targetTable.rows.map(r => {
+        const valA = Number(r[colA]) || 0;
+        const valB = operandType === 'column' ? (Number(r[colB]) || 0) : constB;
+        let result = 0;
+        if (op === '+') result = valA + valB;
+        else if (op === '-') result = valA - valB;
+        else if (op === '*') result = valA * valB;
+        else if (op === '/') result = valB !== 0 ? valA / valB : 0;
+
+        return {
+          ...r,
+          [name]: result
+        };
+      });
+
+      const newSchema = {
+        ...targetTable.schema,
+        [name]: {
+          data_type: 'Numeric',
+          classification: 'Measure' as const
+        }
+      };
+
+      return {
+        ...prev,
+        [tableId]: {
+          ...targetTable,
+          headers: newHeaders,
+          rows: newRows,
+          schema: newSchema
+        }
+      };
+    });
+
+    setSessionToast(`Calculated column "${colName}" successfully created and appended to ${tableId}!`);
+    setTimeout(() => setSessionToast(null), 3000);
+  };
+
+  // ---------------- Smart Widget Column Remapping ----------------
+  // After loading a .tank or .meebidash, widgets may have stale sourceTableIds.
+  // This function re-maps each widget to the first table containing the widget's columns.
+  const remapWidgetColumns = (loadedWidgets: DashboardWidget[], tables: Record<string, CleanedTable>): DashboardWidget[] => {
+    const allTableIds = Object.keys(tables);
+    return loadedWidgets.map(w => {
+      // Collect all column references from this widget
+      const colCandidates: string[] = [];
+      if (w.metric) colCandidates.push(w.metric);
+      if (w.weightMetric) colCandidates.push(w.weightMetric);
+      if (w.metricB) colCandidates.push(w.metricB);
+      if (w.series) {
+        w.series.forEach(s => {
+          s.expression?.terms?.forEach(t => {
+            if (t.kind === 'column' && t.column) colCandidates.push(t.column);
+          });
+        });
+      }
+      if (w.waterfallSteps) {
+        w.waterfallSteps.forEach(step => {
+          step.expression?.terms?.forEach(t => {
+            if (t.kind === 'column' && t.column) colCandidates.push(t.column);
+          });
+        });
+      }
+
+      // If the widget's current table already exists and has one of the columns — keep it
+      if (tables[w.sourceTableId]) {
+        const existingHeaders = tables[w.sourceTableId].headers;
+        const hasAny = colCandidates.some(c => existingHeaders.includes(c));
+        if (hasAny || colCandidates.length === 0) return w;
+      }
+
+      // Otherwise search all tables for the first one containing the most column candidates
+      let bestTableId = w.sourceTableId;
+      let bestScore = 0;
+      for (const tid of allTableIds) {
+        const headers = tables[tid].headers;
+        const score = colCandidates.filter(c => headers.includes(c)).length;
+        if (score > bestScore) {
+          bestScore = score;
+          bestTableId = tid;
+        }
+      }
+
+      return bestScore > 0 ? { ...w, sourceTableId: bestTableId } : w;
+    });
+  };
+
+  // ---------------- Auto Clean & Proceed (background) ----------------
+  // Called after upload+profiling. Tries to call /api/clean. If backend is unavailable,
+  // falls back to raw rows directly.
+  const autoCleanAndProceed = async (
+    uploadData: any,
+    profiles: Record<string, any>
+  ) => {
+    setLoading(true);
+    setSessionToast('Auto-cleaning data in background...');
+
+    const allTables: any[] = [];
+    Object.values(uploadData.tables as Record<string, any[]>).forEach(tables => allTables.push(...tables));
+
+    const cleanedTablesDict: Record<string, CleanedTable> = {};
+    const newTraces: Record<string, any> = {};
+
+    await Promise.all(
+      allTables.map(async (table) => {
+        const tableId = table.table_id;
+        const profileResult = profiles[tableId];
+        const finalSchema = profileResult ? { ...profileResult.schema } : {};
+
+        try {
+          const cleanRes = await fetch('http://localhost:8000/api/clean', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              headers: table.headers,
+              rows: table.all_rows,
+              schema_definition: finalSchema
+            })
+          });
+          if (cleanRes.ok) {
+            const cleanData = await cleanRes.json();
+            cleanedTablesDict[tableId] = {
+              table_id: tableId,
+              headers: table.headers,
+              rows: cleanData.cleaned_rows,
+              schema: finalSchema,
+              semanticMappings: profileResult?.semantic_mappings,
+              range: table.range
+            };
+            newTraces[tableId] = cleanData.traces;
+            return;
+          }
+        } catch {
+          // Backend unavailable — fall through to raw row fallback
+        }
+
+        // Fallback: use raw rows without cleaning
+        cleanedTablesDict[tableId] = {
+          table_id: tableId,
+          headers: table.headers,
+          rows: table.all_rows || [],
+          schema: finalSchema,
+          semanticMappings: profileResult?.semantic_mappings,
+          range: table.range
+        };
+      })
+    );
+
+    setAllCleanedTables(cleanedTablesDict);
+    setAllTraces(newTraces);
+
+    const firstSheet = Object.keys(uploadData.tables)[0];
+    if (firstSheet) {
+      setActiveSheetName(firstSheet);
+      const firstTable = (uploadData.tables[firstSheet] as any[])?.[0]?.table_id || '';
+      setActiveTableId(firstTable);
+    } else if (allTables.length > 0) {
+      setActiveTableId(allTables[0].table_id);
+    }
+
+    setStage('dashboard');
+    setActiveTab('explorer');
+    setSessionToast('Data loaded! Table view is ready.');
+    setTimeout(() => setSessionToast(null), 4000);
+    setLoading(false);
+  };
+
+  // Export Dashboard Template (.meebidash) — layout only, no data
+  const handleSaveDashboardTemplate = () => {
+    try {
+      const template: DashboardTemplate = {
+        __FORMAT__: 'MEEBIDASH_V1',
+        version: '1.0',
+        savedAt: Date.now(),
+        description: uploadedFile?.filename ? `Dashboard layout from ${uploadedFile.filename}` : 'MeeBI Dashboard Layout',
+        widgets,
+        activeSlicers,
+        slicerValues,
+        ignoredSheets
+      };
+      const blob = new Blob([JSON.stringify(template, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      const baseName = uploadedFile?.filename ? uploadedFile.filename.replace(/\.[^/.]+$/, '') : 'MeeBI';
+      link.href = url;
+      link.download = `${baseName}_DashboardLayout.meebidash`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+      setSessionToast('Dashboard layout saved as .meebidash!');
+      setTimeout(() => setSessionToast(null), 4000);
+    } catch (err: any) {
+      setErrorMsg(`Failed to save dashboard layout: ${err.message}`);
+    }
+  };
+
+  // Load Dashboard Template (.meebidash) — applies layout onto current data (no data change)
+  const handleLoadDashboardTemplate = (file: File) => {
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      try {
+        const content = e.target?.result as string;
+        const parsed: DashboardTemplate = JSON.parse(content);
+        if (parsed?.__FORMAT__ === 'MEEBIDASH_V1') {
+          const remapped = parsed.widgets
+            ? remapWidgetColumns(parsed.widgets, allCleanedTables)
+            : [];
+          setWidgets(remapped);
+          if (parsed.activeSlicers) setActiveSlicers(parsed.activeSlicers);
+          if (parsed.slicerValues) setSlicerValues(parsed.slicerValues);
+          if (parsed.ignoredSheets) setIgnoredSheets(parsed.ignoredSheets);
+          setSessionToast('Dashboard layout loaded! Widgets auto-remapped to your current data columns.');
+          setTimeout(() => setSessionToast(null), 5000);
+        } else {
+          throw new Error('Invalid .meebidash file format');
+        }
+      } catch (err: any) {
+        setErrorMsg(`Failed to load dashboard layout: ${err.message}`);
+      }
+    };
+    reader.readAsText(file);
+  };
+
   const handleExportTankFile = () => {
     try {
       const data: TankWorkspaceData = {
@@ -210,7 +446,10 @@ export function App() {
           if (parsed.schemaOverrides) setSchemaOverrides(parsed.schemaOverrides || {});
           if (parsed.mappingsApproved) setMappingsApproved(parsed.mappingsApproved || {});
           if (parsed.ignoredSheets) setIgnoredSheets(parsed.ignoredSheets || {});
-          if (parsed.widgets) setWidgets(parsed.widgets || []);
+          const remapped = (parsed.widgets && parsed.allCleanedTables)
+            ? remapWidgetColumns(parsed.widgets, parsed.allCleanedTables)
+            : (parsed.widgets || []);
+          setWidgets(remapped);
           if (parsed.activeSlicers) setActiveSlicers(parsed.activeSlicers || []);
           if (parsed.slicerValues) setSlicerValues(parsed.slicerValues || {});
 
@@ -219,6 +458,7 @@ export function App() {
           setActiveTableId(targetId);
           setActiveSheetName(parsed.activeSheetName || 'Sheet');
           setStage('dashboard');
+          setActiveTab('explorer');
           setErrorMsg(null);
 
           setSessionToast('Loaded Private Workbench (.tank) file!');
@@ -254,14 +494,203 @@ export function App() {
     setErrorMsg(null);
   };
 
+  // ── Blank Analytics Workbook ──────────────────────────────────────────────
+  // Creates an empty workspace with a single blank table so the user can
+  // start building a dashboard from scratch (like "New Workbook" in Excel).
+  const handleCreateBlankAnalytics = () => {
+    const blankTableId = 'Blank_Sheet1_T1';
+    const blankTable: CleanedTable = {
+      table_id: blankTableId,
+      headers: ['Column A', 'Column B', 'Column C', 'Column D', 'Column E'],
+      rows: Array.from({ length: 20 }, (_, i) => ({
+        'Column A': '',
+        'Column B': '',
+        'Column C': '',
+        'Column D': '',
+        'Column E': '',
+      })),
+      schema: {
+        'Column A': { data_type: 'Text', classification: 'Dimension' },
+        'Column B': { data_type: 'Numeric', classification: 'Measure' },
+        'Column C': { data_type: 'Numeric', classification: 'Measure' },
+        'Column D': { data_type: 'Text', classification: 'Dimension' },
+        'Column E': { data_type: 'Numeric', classification: 'Measure' },
+      },
+      range: 'A1:E20',
+    };
+    setAllCleanedTables({ [blankTableId]: blankTable });
+    setActiveTableId(blankTableId);
+    setActiveSheetName('Sheet1');
+    setWidgets([]);
+    setRelationships([]);
+    setStage('dashboard');
+    setActiveTab('explorer');
+    setSessionToast('Blank analytics workbook created! Double-click any cell to edit.');
+    setTimeout(() => setSessionToast(null), 5000);
+  };
+
+  // ── Column & Schema management callbacks (for MasterDataViewer) ───────────
+  const handleCellEdit = (rowIndex: number, colName: string, newValue: string) => {
+    setAllCleanedTables(prev => {
+      const tbl = prev[activeTableId];
+      if (!tbl) return prev;
+      const newRows = [...tbl.rows];
+      if (newRows[rowIndex] !== undefined) {
+        newRows[rowIndex] = { ...newRows[rowIndex], [colName]: newValue };
+      }
+      return { ...prev, [activeTableId]: { ...tbl, rows: newRows } };
+    });
+  };
+
+  const handleSchemaOverride = (colName: string, dataType: string, classification: 'Measure' | 'Dimension') => {
+    setAllCleanedTables(prev => {
+      const tbl = prev[activeTableId];
+      if (!tbl) return prev;
+      return {
+        ...prev,
+        [activeTableId]: {
+          ...tbl,
+          schema: { ...tbl.schema, [colName]: { data_type: dataType, classification } }
+        }
+      };
+    });
+    setSchemaOverrides(prev => ({
+      ...prev,
+      [activeTableId]: {
+        ...(prev[activeTableId] || {}),
+        [colName]: { data_type: dataType, classification }
+      }
+    }));
+    setSessionToast(`Column "${colName}" type set to ${dataType} (${classification})`);
+    setTimeout(() => setSessionToast(null), 3000);
+  };
+
+  const handleAddColumn = (position: 'left' | 'right', nearColName: string, newName: string) => {
+    const name = newName.trim() || 'NewCol';
+    setAllCleanedTables(prev => {
+      const tbl = prev[activeTableId];
+      if (!tbl) return prev;
+      const idx = tbl.headers.indexOf(nearColName);
+      if (idx < 0) return prev;
+      const newHeaders = [...tbl.headers];
+      const insertAt = position === 'left' ? idx : idx + 1;
+      newHeaders.splice(insertAt, 0, name);
+      const newRows = tbl.rows.map(r => ({ ...r, [name]: '' }));
+      const newSchema = { ...tbl.schema, [name]: { data_type: 'Text', classification: 'Dimension' as const } };
+      return { ...prev, [activeTableId]: { ...tbl, headers: newHeaders, rows: newRows, schema: newSchema } };
+    });
+    setSessionToast(`Column "${name}" inserted ${position} of "${nearColName}"`);
+    setTimeout(() => setSessionToast(null), 3000);
+  };
+
+  const handleDeleteColumn = (colName: string) => {
+    setAllCleanedTables(prev => {
+      const tbl = prev[activeTableId];
+      if (!tbl) return prev;
+      const newHeaders = tbl.headers.filter(h => h !== colName);
+      const newRows = tbl.rows.map(r => { const copy = { ...r }; delete copy[colName]; return copy; });
+      const newSchema = { ...tbl.schema }; delete newSchema[colName];
+      return { ...prev, [activeTableId]: { ...tbl, headers: newHeaders, rows: newRows, schema: newSchema } };
+    });
+    setSessionToast(`Column "${colName}" deleted.`);
+    setTimeout(() => setSessionToast(null), 3000);
+  };
+
+  const handleRenameColumn = (oldName: string, newName: string) => {
+    if (!oldName || !newName || oldName === newName) return;
+    setAllCleanedTables(prev => {
+      const tbl = prev[activeTableId];
+      if (!tbl) return prev;
+      const newHeaders = tbl.headers.map(h => h === oldName ? newName : h);
+      const newRows = tbl.rows.map(r => {
+        const copy = { ...r };
+        if (oldName in copy) {
+          copy[newName] = copy[oldName];
+          delete copy[oldName];
+        }
+        return copy;
+      });
+      const newSchema = { ...tbl.schema };
+      if (oldName in newSchema) {
+        newSchema[newName] = newSchema[oldName];
+        delete newSchema[oldName];
+      }
+      return {
+        ...prev,
+        [activeTableId]: {
+          ...tbl,
+          headers: newHeaders,
+          rows: newRows,
+          schema: newSchema
+        }
+      };
+    });
+    setSessionToast(`Column renamed from "${oldName}" to "${newName}"`);
+    setTimeout(() => setSessionToast(null), 3000);
+  };
+
+  const handleAppendRows = (count: number) => {
+    setAllCleanedTables(prev => {
+      const tbl = prev[activeTableId];
+      if (!tbl) return prev;
+      const newEmptyRows = Array.from({ length: count }, () => {
+        const emptyRow: Record<string, string> = {};
+        tbl.headers.forEach(h => {
+          emptyRow[h] = '';
+        });
+        return emptyRow;
+      });
+      const newRows = [...tbl.rows, ...newEmptyRows];
+      return {
+        ...prev,
+        [activeTableId]: {
+          ...tbl,
+          rows: newRows
+        }
+      };
+    });
+  };
+
+  const handleRowsChange = (newRows: any[]) => {
+    setAllCleanedTables(prev => {
+      const tbl = prev[activeTableId];
+      if (!tbl) return prev;
+      return {
+        ...prev,
+        [activeTableId]: {
+          ...tbl,
+          rows: newRows
+        }
+      };
+    });
+  };
+
+  const handleMergedCellsChange = (merged: Array<{ startRow: number; startCol: number; endRow: number; endCol: number }>) => {
+    setAllCleanedTables(prev => {
+      const tbl = prev[activeTableId];
+      if (!tbl) return prev;
+      return {
+        ...prev,
+        [activeTableId]: {
+          ...tbl,
+          mergedCells: merged
+        }
+      };
+    });
+  };
+
   // 1. Ingestion File Upload
   const handleFileChange = async (file: File) => {
+    if (file.name.endsWith('.meebidash')) {
+      handleLoadDashboardTemplate(file);
+      return;
+    }
     if (file.name.endsWith('.tank')) {
       handleLoadTankFile(file);
       return;
     }
-    if (!file.name.endsWith('.xlsx') && !file.name.endsWith('.xls')) {
-      setErrorMsg('Please upload a valid Excel file (.xlsx, .xls) or Private Workbench (.tank) file');
+    if (!file.name.endsWith('.xlsx') && !file.name.endsWith('.xls') && !file.name.endsWith('.csv')) {
+      setErrorMsg('Please upload a valid Excel (.xlsx, .xls), CSV (.csv), Private Workbench (.tank), or Dashboard Layout (.meebidash) file');
       return;
     }
 
@@ -347,7 +776,8 @@ export function App() {
         setSelectedTable(allTables[0]);
       }
 
-      setStage('profile_clean');
+      // Auto-clean in background — skip manual 'Column Schema & Data Cleaning' stage
+      autoCleanAndProceed(data, newProfiles);
     } catch (err: any) {
       setErrorMsg(`Ingestion / Profiling failed: ${err.message || 'Make sure the FastAPI backend is running on port 8000.'}`);
     } finally {
@@ -732,15 +1162,11 @@ export function App() {
           >
             <input
               type="file"
-              accept=".xlsx, .xls, .tank"
+              accept=".xlsx,.xls,.csv,.tank,.meebidash"
               onChange={(e) => {
                 if (e.target.files?.[0]) {
                   const file = e.target.files[0];
-                  if (file.name.endsWith('.tank')) {
-                    handleLoadTankFile(file);
-                  } else {
-                    handleFileChange(file);
-                  }
+                  handleFileChange(file);
                   e.target.value = '';
                 }
               }}
@@ -753,17 +1179,35 @@ export function App() {
               </div>
               <div>
                 <p className="text-sm font-bold text-slate-800">
-                  {loading ? 'Ingesting Workbook...' : 'Click to select or drag & drop Excel (.xlsx, .xls) or Private Workbench (.tank) file'}
+                  {loading ? 'Ingesting Workbook...' : 'Click to select or drag & drop'}
                 </p>
-                <p className="text-xs text-slate-400 mt-1">
-                  Supports Excel multi-table detection or instant restore of private .tank dashboard workbenches
+                <p className="text-xs text-slate-500 mt-1 font-medium">
+                  <span className="text-blue-600">.xlsx / .xls</span> — Excel file<br />
+                  <span className="text-teal-600">.csv</span> — CSV / comma-separated file<br />
+                  <span className="text-indigo-600">.tank</span> — Full workspace (data + dashboards)<br />
+                  <span className="text-violet-600">.meebidash</span> — Dashboard layout only
                 </p>
               </div>
             </label>
           </div>
 
-          <div className="pt-3 border-t border-slate-100 text-[10px] text-slate-400 text-center uppercase tracking-wider font-semibold">
-            🛡️ Local Execution • 100% Private Offline Processing
+          <div className="pt-3 border-t border-slate-100 space-y-3">
+            {/* Blank workbook option */}
+            <button
+              onClick={handleCreateBlankAnalytics}
+              className="w-full flex items-center gap-3 p-3.5 bg-gradient-to-r from-emerald-50 to-teal-50 border border-emerald-200 rounded-xl hover:from-emerald-100 hover:to-teal-100 transition-all group"
+            >
+              <div className="w-9 h-9 bg-emerald-100 text-emerald-600 rounded-xl flex items-center justify-center shrink-0">
+                <FileSpreadsheet className="w-5 h-5" />
+              </div>
+              <div className="text-left">
+                <p className="text-xs font-black text-emerald-800">Start with a Blank Workbook</p>
+                <p className="text-[10px] text-emerald-600">Create sheets, enter data manually, and build dashboards from scratch</p>
+              </div>
+            </button>
+            <div className="text-[10px] text-slate-400 text-center uppercase tracking-wider font-semibold">
+              🛡️ Local Execution • 100% Private Offline Processing
+            </div>
           </div>
         </div>
       </div>
@@ -1418,8 +1862,8 @@ export function App() {
         {/* Dynamic Navigation Tabs */}
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 border-t border-slate-100 flex gap-2 py-1.5 overflow-x-auto scrollbar-none">
           {[
-            { id: 'dashboard', label: 'Dynamic Dashboard', icon: Sparkles },
-            { id: 'explorer', label: 'Cleaned Data Explorer', icon: Table },
+            { id: 'explorer', label: 'Table', icon: Table },
+            { id: 'dashboard', label: 'Dashboard', icon: Sparkles },
             { id: 'pivot', label: 'Pivot Builder', icon: LayoutGrid }
           ].map(t => {
             const Icon = t.icon;
@@ -1475,17 +1919,28 @@ export function App() {
             setIgnoredSheets={setIgnoredSheets}
             widgets={widgets}
             setWidgets={setWidgets}
+            onSaveTemplate={handleSaveDashboardTemplate}
+            onLoadTemplate={handleLoadDashboardTemplate}
+            onCreateCalculatedColumn={handleCreateCalculatedColumn}
           />
         )}
 
         {activeTab === 'explorer' && activeSheet && (
           <MasterDataViewer
             masterSheet={activeSheet}
-            onExport={() => { }}
+            onExport={() => {}}
             activeSlicers={activeSlicers}
             setActiveSlicers={setActiveSlicers}
             slicerValues={slicerValues}
             setSlicerValues={setSlicerValues}
+            onCellEdit={handleCellEdit}
+            onSchemaOverride={handleSchemaOverride}
+            onAddColumn={handleAddColumn}
+            onDeleteColumn={handleDeleteColumn}
+            onRowsChange={handleRowsChange}
+            onRenameColumn={handleRenameColumn}
+            onAddRows={handleAppendRows}
+            onMergedCellsChange={handleMergedCellsChange}
           />
         )}
 

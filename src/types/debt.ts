@@ -1,3 +1,5 @@
+import { SeriesDef, WaterfallStepDef, MetricExpression } from '../utils/metricEngine';
+
 export interface ParsedSheet {
   name: string;
   headers: string[];
@@ -53,16 +55,58 @@ export interface KPISummary {
   distinctCompaniesCount: number;
 }
 
+export interface KpiSubMetric {
+  label: string;      // e.g. "MoM", "YTD"
+  metric: string;     // column name
+  aggFunc: 'sum' | 'avg' | 'count';
+  colorMode?: 'auto' | 'positive-green' | 'positive-red'; // auto = negative red, positive green
+  // Custom formula support
+  isCalculated?: boolean;
+  metricB?: string;
+  aggFuncB?: 'sum' | 'avg' | 'count';
+  constantB?: number;
+  operator?: '+' | '-' | '*' | '/';
+}
+
 export interface DashboardWidget {
   id: string;
   title: string;
   sourceTableId: string;
-  chartType: 'bar' | 'line' | 'doughnut' | 'pie' | 'kpi';
-  metric: string;
-  groupBy: string;
-  aggFunc: 'sum' | 'avg' | 'count';
-  filterCol: string;
-  filterVal: string;
+  chartType: 'bar' | 'bar_horizontal' | 'bar_stacked' | 'line' | 'area' | 'doughnut' | 'pie' | 'radar' | 'scatter' | 'waterfall' | 'kpi' | 'table';
+  groupBy?: string;
+  series: SeriesDef[];
+  waterfallSteps?: WaterfallStepDef[];
+  filterCol?: string;
+  filterVal?: string;
+  kpiSubMetrics?: { id: string; label: string; expression: MetricExpression }[];
+  sourceColumnHint?: string;
+  // Legacy / Derived KPI parameters
+  metric?: string;
+  metric2?: string;
+  aggFunc?: string;
+  aggFunc2?: string;
+  isCalculated?: boolean;
+  formulaType?: 'custom_formula' | 'cross_kpi' | 'weighted_average';
+  weightMetric?: string;
+  crossKpiA?: string;
+  crossKpiB?: string;
+  hidden?: boolean;
+  operator?: string;
+  metricB?: string;
+  aggFuncB?: string;
+  constantB?: number;
+}
+
+/** Saved dashboard layout — no data, just widget config + filter state */
+export interface DashboardTemplate {
+  __FORMAT__: 'MEEBIDASH_V1';
+  version: string;
+  savedAt: number;
+  description?: string;
+  widgets: DashboardWidget[];
+  activeSlicers: string[];
+  slicerValues: Record<string, string>;
+  ignoredSheets: Record<string, boolean>;
 }
 
 export interface TankWorkspaceData {
