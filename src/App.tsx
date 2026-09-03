@@ -3,6 +3,7 @@ import { MasterDataViewer } from './components/MasterDataViewer';
 import { PivotBuilder } from './components/PivotBuilder';
 import { NoCodeDashboard } from './components/NoCodeDashboard';
 import { cleanTableName } from './utils/formatters';
+import { processFileClientSide, profileTableClientSide } from './utils/clientProfiler';
 import {
   Upload,
   FileSpreadsheet,
@@ -39,6 +40,7 @@ interface CleanedTable {
   range?: string;
   mergedCells?: Array<{ startRow: number; startCol: number; endRow: number; endCol: number }>;
 }
+const API_BASE = (import.meta as any).env.VITE_API_BASE || ((import.meta as any).env.DEV ? 'http://localhost:8000/api' : '/api');
 
 export function App() {
   const [loading, setLoading] = useState(false);
@@ -277,7 +279,7 @@ export function App() {
         const finalSchema = profileResult ? { ...profileResult.schema } : {};
 
         try {
-          const cleanRes = await fetch('http://localhost:8000/api/clean', {
+          const cleanRes = await fetch(`${API_BASE}/clean`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -701,14 +703,22 @@ export function App() {
     formData.append('file', file);
 
     try {
-      const res = await fetch('http://localhost:8000/api/upload', {
-        method: 'POST',
-        body: formData
-      });
-      if (!res.ok) {
-        throw new Error(await res.text());
+      let data: any;
+
+      try {
+        const res = await fetch(`${API_BASE}/upload`, {
+          method: 'POST',
+          body: formData
+        });
+        if (!res.ok) {
+          throw new Error(await res.text());
+        }
+        data = await res.json();
+      } catch (fetchErr) {
+        console.warn("API /upload unreachable, using in-browser Excel parser...", fetchErr);
+        data = await processFileClientSide(file);
       }
-      const data = await res.json();
+
       setUploadedFile(data);
       setRelationships(data.relationships || []);
 
@@ -731,21 +741,26 @@ export function App() {
         throw new Error("No tables detected in the uploaded file.");
       }
 
-      // Profile in parallel automatically
+      // Profile in parallel automatically (with fallback)
       const profilePromises = allTables.map(async (table) => {
-        const pRes = await fetch('http://localhost:8000/api/profile', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            headers: table.headers,
-            rows: table.all_rows
-          })
-        });
-        if (!pRes.ok) {
-          throw new Error(`Profiling failed for table ${table.table_id}: ${await pRes.text()}`);
+        try {
+          const pRes = await fetch(`${API_BASE}/profile`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              headers: table.headers,
+              rows: table.all_rows
+            })
+          });
+          if (!pRes.ok) {
+            throw new Error(`Profiling failed for table ${table.table_id}: ${await pRes.text()}`);
+          }
+          const pData = await pRes.json();
+          return { tableId: table.table_id, data: pData };
+        } catch {
+          const pData = profileTableClientSide(table.headers, table.all_rows);
+          return { tableId: table.table_id, data: pData };
         }
-        const pData = await pRes.json();
-        return { tableId: table.table_id, data: pData };
       });
 
       const results = await Promise.all(profilePromises);
@@ -757,11 +772,13 @@ export function App() {
         newProfiles[tableId] = pData;
 
         const initialApproved: Record<string, boolean> = {};
-        Object.keys(pData.semantic_mappings).forEach(h => {
-          if (pData.semantic_mappings[h].status === 'possible_match') {
-            initialApproved[h] = true;
-          }
-        });
+        if (pData?.semantic_mappings) {
+          Object.keys(pData.semantic_mappings).forEach(h => {
+            if (pData.semantic_mappings[h].status === 'possible_match') {
+              initialApproved[h] = true;
+            }
+          });
+        }
         newMappingsApproved[tableId] = initialApproved;
       });
 
@@ -779,7 +796,7 @@ export function App() {
       // Auto-clean in background — skip manual 'Column Schema & Data Cleaning' stage
       autoCleanAndProceed(data, newProfiles);
     } catch (err: any) {
-      setErrorMsg(`Ingestion / Profiling failed: ${err.message || 'Make sure the FastAPI backend is running on port 8000.'}`);
+      setErrorMsg(`Ingestion / Profiling failed: ${err.message || 'Error processing file.'}`);
     } finally {
       setLoading(false);
     }
@@ -811,19 +828,24 @@ export function App() {
 
       // Profile in parallel
       const profilePromises = allTables.map(async (table) => {
-        const res = await fetch('http://localhost:8000/api/profile', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            headers: table.headers,
-            rows: table.all_rows
-          })
-        });
-        if (!res.ok) {
-          throw new Error(`Profiling failed for table ${table.table_id}: ${await res.text()}`);
+        try {
+          const res = await fetch(`${API_BASE}/profile`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              headers: table.headers,
+              rows: table.all_rows
+            })
+          });
+          if (!res.ok) {
+            throw new Error(`Profiling failed for table ${table.table_id}: ${await res.text()}`);
+          }
+          const data = await res.json();
+          return { tableId: table.table_id, data };
+        } catch {
+          const data = profileTableClientSide(table.headers, table.all_rows);
+          return { tableId: table.table_id, data };
         }
-        const data = await res.json();
-        return { tableId: table.table_id, data };
       });
 
       const results = await Promise.all(profilePromises);
@@ -835,11 +857,13 @@ export function App() {
         newProfiles[tableId] = data;
 
         const initialApproved: Record<string, boolean> = {};
-        Object.keys(data.semantic_mappings).forEach(h => {
-          if (data.semantic_mappings[h].status === 'possible_match') {
-            initialApproved[h] = true;
-          }
-        });
+        if (data?.semantic_mappings) {
+          Object.keys(data.semantic_mappings).forEach(h => {
+            if (data.semantic_mappings[h].status === 'possible_match') {
+              initialApproved[h] = true;
+            }
+          });
+        }
         newMappingsApproved[tableId] = initialApproved;
       });
 
@@ -890,7 +914,7 @@ export function App() {
         });
 
         // Step A: Clean Data
-        const cleanRes = await fetch('http://localhost:8000/api/clean', {
+        const cleanRes = await fetch(`${API_BASE}/clean`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -905,7 +929,7 @@ export function App() {
         const cleanData = await cleanRes.json();
 
         // Step B: Commit to Parquet
-        const saveRes = await fetch('http://localhost:8000/api/save', {
+        const saveRes = await fetch(`${API_BASE}/save`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -996,7 +1020,7 @@ export function App() {
       }
 
       // Call API Join
-      const joinRes = await fetch('http://localhost:8000/api/join', {
+      const joinRes = await fetch(`${API_BASE}/join`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1017,7 +1041,7 @@ export function App() {
       const clubbedTableId = joinedData.table_id;
 
       // Call API Clean
-      const cleanRes = await fetch('http://localhost:8000/api/clean', {
+      const cleanRes = await fetch(`${API_BASE}/clean`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1034,7 +1058,7 @@ export function App() {
       const cleanedJoined = await cleanRes.json();
 
       // Call API Save
-      const saveRes = await fetch('http://localhost:8000/api/save', {
+      const saveRes = await fetch(`${API_BASE}/save`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

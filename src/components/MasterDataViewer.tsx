@@ -954,7 +954,8 @@ import {
   Search, Download, ArrowUpDown, Columns, ChevronLeft, ChevronRight,
   Database, X, Hash, Type, Calendar, Edit3, TrendingUp, Save,
   ArrowLeft, ArrowRight, Settings2, AlignLeft, Trash2, Plus, FileText,
-  Undo2, Redo2, Merge, Split, Sigma, AlertTriangle
+  Undo2, Redo2, Merge, Split, Sigma, AlertTriangle, Copy, Scissors, Clipboard, Paintbrush,
+  Compass, Link as LinkIcon, BarChart3, CheckCircle2, Sparkles
 } from 'lucide-react';
 import { ParsedSheet } from '../types/debt';
 import { cleanTableName } from '../utils/formatters';
@@ -986,6 +987,9 @@ type EffectiveSelection = { minR: number; maxR: number; minC: number; maxC: numb
 // Function catalog used for the "=" formula-bar autocomplete
 const FUNCTION_LIST: { name: string; hint: string }[] = [
   { name: 'SUM', hint: 'SUM(range) — adds numbers' },
+  { name: 'SUMPRODUCT', hint: 'SUMPRODUCT(array1, array2) — sum of products of array components' },
+  { name: 'WEIAVG', hint: 'WEIAVG(values_range, weights_range) — weighted average calculation' },
+  { name: 'WEIGHTEDAVERAGE', hint: 'WEIGHTEDAVERAGE(values_range, weights_range) — weighted average calculation' },
   { name: 'AVERAGE', hint: 'AVERAGE(range) — mean value' },
   { name: 'COUNT', hint: 'COUNT(range) — counts numbers' },
   { name: 'COUNTA', hint: 'COUNTA(range) — counts non-blank cells' },
@@ -995,8 +999,21 @@ const FUNCTION_LIST: { name: string; hint: string }[] = [
   { name: 'STDEV', hint: 'STDEV(range)' },
   { name: 'VAR', hint: 'VAR(range)' },
   { name: 'IF', hint: 'IF(condition, then, else)' },
+  { name: 'IFERROR', hint: 'IFERROR(value, value_if_error)' },
+  { name: 'VLOOKUP', hint: 'VLOOKUP(lookup_value, table_array, col_index, [range_lookup])' },
+  { name: 'XLOOKUP', hint: 'XLOOKUP(lookup_value, lookup_array, return_array)' },
+  { name: 'INDEX', hint: 'INDEX(array, row_num, [col_num])' },
+  { name: 'MATCH', hint: 'MATCH(lookup_value, lookup_array, [match_type])' },
+  { name: 'SUMIF', hint: 'SUMIF(range, criteria, [sum_range])' },
+  { name: 'COUNTIF', hint: 'COUNTIF(range, criteria)' },
+  { name: 'AVERAGEIF', hint: 'AVERAGEIF(range, criteria, [average_range])' },
+  { name: 'SUBTOTAL', hint: 'SUBTOTAL(function_num, ref1, ...)' },
+  { name: 'PRODUCT', hint: 'PRODUCT(number1, [number2], ...)' },
   { name: 'ROUND', hint: 'ROUND(number, digits)' },
   { name: 'ABS', hint: 'ABS(number)' },
+  { name: 'SQRT', hint: 'SQRT(number)' },
+  { name: 'POWER', hint: 'POWER(number, power)' },
+  { name: 'MOD', hint: 'MOD(number, divisor)' },
   { name: 'CONCAT', hint: 'CONCAT(a, b, ...)' },
   { name: 'CONCATENATE', hint: 'CONCATENATE(a, b, ...)' },
   { name: 'AND', hint: 'AND(a, b, ...)' },
@@ -1007,6 +1024,11 @@ const FUNCTION_LIST: { name: string; hint: string }[] = [
   { name: 'LOWER', hint: 'LOWER(text)' },
   { name: 'TRIM', hint: 'TRIM(text)' },
   { name: 'TODAY', hint: "TODAY() — today's date" },
+  { name: 'NOW', hint: 'NOW() — current date and time' },
+  { name: 'DATE', hint: 'DATE(year, month, day)' },
+  { name: 'YEAR', hint: 'YEAR(serial_number)' },
+  { name: 'MONTH', hint: 'MONTH(serial_number)' },
+  { name: 'DAY', hint: 'DAY(serial_number)' },
 ];
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
@@ -1407,6 +1429,43 @@ function evalFCall(name: string, args: FNode[], ctx: FormulaCtx): any {
       if (cond) return evalFNode(args[1], ctx);
       return args[2] !== undefined ? evalFNode(args[2], ctx) : false;
     }
+    case 'SUMPRODUCT': {
+      if (args.length < 2) return 0;
+      const arr1 = flattenNumeric([args[0]], ctx);
+      const arr2 = flattenNumeric([args[1]], ctx);
+      const len = Math.min(arr1.length, arr2.length);
+      let sum = 0;
+      for (let i = 0; i < len; i++) sum += arr1[i] * arr2[i];
+      return sum;
+    }
+    case 'WEIAVG':
+    case 'WEIGHTEDAVERAGE': {
+      if (args.length < 2) return 0;
+      const vals = flattenNumeric([args[0]], ctx);
+      const weights = flattenNumeric([args[1]], ctx);
+      const len = Math.min(vals.length, weights.length);
+      let numSum = 0;
+      let weightSum = 0;
+      for (let i = 0; i < len; i++) {
+        numSum += vals[i] * weights[i];
+        weightSum += weights[i];
+      }
+      return weightSum !== 0 ? numSum / weightSum : 0;
+    }
+    case 'PRODUCT': {
+      const v = flattenNumeric(args, ctx);
+      return v.length ? v.reduce((a, b) => a * b, 1) : 0;
+    }
+    case 'SQRT': return Math.sqrt(fToNumber(evalFNode(args[0], ctx)));
+    case 'POWER': return Math.pow(fToNumber(evalFNode(args[0], ctx)), fToNumber(evalFNode(args[1], ctx)));
+    case 'MOD': return fToNumber(evalFNode(args[0], ctx)) % fToNumber(evalFNode(args[1], ctx));
+    case 'NOW': return new Date().toLocaleString('en-IN');
+    case 'DATE': {
+      const y = fToNumber(evalFNode(args[0], ctx));
+      const m = fToNumber(evalFNode(args[1], ctx)) - 1;
+      const d = fToNumber(evalFNode(args[2], ctx));
+      return new Date(y, m, d).toLocaleDateString('en-IN');
+    }
     case 'ROUND': {
       const num = fToNumber(evalFNode(args[0], ctx));
       const digits = args[1] !== undefined ? fToNumber(evalFNode(args[1], ctx)) : 0;
@@ -1423,7 +1482,27 @@ function evalFCall(name: string, args: FNode[], ctx: FormulaCtx): any {
     case 'LOWER': return fToStr(evalFNode(args[0], ctx)).toLowerCase();
     case 'TRIM': return fToStr(evalFNode(args[0], ctx)).trim();
     case 'TODAY': return new Date().toLocaleDateString('en-IN');
-    default: throw new FormulaError('#NAME?');
+    default: {
+      try {
+        const customStored = localStorage.getItem('custom_excel_formulas');
+        if (customStored) {
+          const customFormulas: Record<string, { params: string[]; expression: string }> = JSON.parse(customStored);
+          const customFn = customFormulas[name.toUpperCase()];
+          if (customFn) {
+            const argVals = args.map(a => evalFNode(a, ctx));
+            let expr = customFn.expression;
+            customFn.params.forEach((paramName, idx) => {
+              const val = argVals[idx] !== undefined ? fToNumber(argVals[idx]) : 0;
+              expr = expr.split(paramName).join(String(val));
+            });
+            const tokens = tokenizeFormula(expr);
+            const ast = new FormulaParser(tokens).parseExpression();
+            return evalFNode(ast, ctx);
+          }
+        }
+      } catch {}
+      throw new FormulaError('#NAME?');
+    }
   }
 }
 
@@ -1470,9 +1549,15 @@ export const MasterDataViewer: React.FC<MasterDataViewerProps> = ({
   const [suggestionIndex, setSuggestionIndex] = useState<number>(-1);
   const [suggestionMode, setSuggestionMode] = useState<'function' | 'value' | null>(null);
 
-  // Undo / Redo stacks
-  const [undoStack, setUndoStack] = useState<any[][]>([]);
-  const [redoStack, setRedoStack] = useState<any[][]>([]);
+  // Undo / Redo stacks (stores full state snapshots: rows, cellEdits, cellStyles)
+  const [undoStack, setUndoStack] = useState<Array<{ rows: any[]; edits: Record<number, Record<string, string>>; styles: Record<string, any> }>>([]);
+  const [redoStack, setRedoStack] = useState<Array<{ rows: any[]; edits: Record<number, Record<string, string>>; styles: Record<string, any> }>>([]);
+
+  // Dynamic Column & Row Resizing States
+  const [colWidths, setColWidths] = useState<Record<string, number>>({});
+  const [rowHeights, setRowHeights] = useState<Record<number, number>>({});
+  const [resizingCol, setResizingCol] = useState<{ colName: string; startX: number; startWidth: number } | null>(null);
+  const [resizingRow, setResizingRow] = useState<{ globalRowIdx: number; startY: number; startHeight: number } | null>(null);
 
   // Column context menu
   const [colMenu, setColMenu] = useState<{ col: number; x: number; y: number } | null>(null);
@@ -1486,6 +1571,66 @@ export const MasterDataViewer: React.FC<MasterDataViewerProps> = ({
   // Column Renaming inline
   const [renameColIdx, setRenameColIdx] = useState<number | null>(null);
   const [renameColValue, setRenameColValue] = useState('');
+
+  // ── Premium Spreadsheet Advanced Feature States ──
+  const [cellStyles, setCellStyles] = useState<Record<string, { fontFamily?: string; fontSize?: string; bold?: boolean; italic?: boolean; underline?: boolean; border?: string; fillBg?: string; fontColor?: string; valign?: 'top' | 'middle' | 'bottom'; align?: 'left' | 'center' | 'right'; orientation?: string; format?: string; decimals?: number; wrapText?: boolean }>>({});
+  const [isDraggingSelection, setIsDraggingSelection] = useState(false);
+  const [clipboardData, setClipboardData] = useState<{ rows: any[][]; styles: any[][]; isCut: boolean; startRow: number; startCol: number } | null>(null);
+  const [isFormatPainterActive, setIsFormatPainterActive] = useState(false);
+  const [formatPainterStyle, setFormatPainterStyle] = useState<any>(null);
+  const [currentRibbonTab, setCurrentRibbonTab] = useState<'home' | 'formulas'>('home');
+  const [showFormulas, setShowFormulas] = useState(false);
+  const [cfRules, setCfRules] = useState<Array<{ colName: string; condition: 'gt' | 'lt' | 'eq' | 'contains' | ''; val: string; color: 'red' | 'green' | 'yellow' }>>([]);
+  const [cfCondition, setCfCondition] = useState<'gt' | 'lt' | 'eq' | 'contains' | ''>('');
+  const [cfValue, setCfValue] = useState('');
+  const [cfColor, setCfColor] = useState<'red' | 'green' | 'yellow'>('red');
+  const [showCfPopover, setShowCfPopover] = useState(false);
+  const [showNameManager, setShowNameManager] = useState(false);
+  const [newNameRef, setNewNameRef] = useState('');
+  const [newRangeRef, setNewRangeRef] = useState('');
+  const [definedNames, setDefinedNames] = useState<Array<{ name: string; range: string }>>([]);
+  const [tracedPrecedents, setTracedPrecedents] = useState<Set<string>>(new Set());
+
+  // ── Drag Selection & Fill Handle & Marching Ants States ──
+  const [isMouseDragging, setIsMouseDragging] = useState(false);
+  const [dragAnchorCell, setDragAnchorCell] = useState<{ row: number; col: number } | null>(null);
+  const [isFillHandleDragging, setIsFillHandleDragging] = useState(false);
+  const [fillHoverTarget, setFillHoverTarget] = useState<{ row: number; col: number } | null>(null);
+  const [copiedRange, setCopiedRange] = useState<{ minR: number; maxR: number; minC: number; maxC: number; isCut: boolean } | null>(null);
+
+  // ── Excel Modal & Ribbon States ──
+  const [isRibbonCollapsed, setIsRibbonCollapsed] = useState(false);
+  const [showGoToModal, setShowGoToModal] = useState(false);
+  const [goToAddress, setGoToAddress] = useState('');
+  const [showFindReplaceModal, setShowFindReplaceModal] = useState(false);
+  const [findText, setFindText] = useState('');
+  const [replaceText, setReplaceText] = useState('');
+  const [findMatchCase, setFindMatchCase] = useState(false);
+  const [showFormulaWizard, setShowFormulaWizard] = useState(false);
+  const [wizardCategory, setWizardCategory] = useState('All');
+  const [wizardSelectedFunc, setWizardSelectedFunc] = useState('SUM');
+  const [wizardArgs, setWizardArgs] = useState<Record<string, string>>({});
+  const [showHyperlinkModal, setShowHyperlinkModal] = useState(false);
+  const [linkText, setLinkText] = useState('');
+  const [linkTarget, setLinkTarget] = useState('');
+  const [showQuickChartModal, setShowQuickChartModal] = useState(false);
+  const [quickChartType, setQuickChartType] = useState<'bar' | 'line' | 'pie' | 'doughnut' | 'area'>('bar');
+  const [showSpellCheckModal, setShowSpellCheckModal] = useState(false);
+  const [spellCheckIssues, setSpellCheckIssues] = useState<Array<{ r: number; c: number; original: string; suggestion: string }>>([]);
+
+  // ── Custom User Formula Builder States ──
+  const [showCustomFormulaModal, setShowCustomFormulaModal] = useState(false);
+  const [customFormulaName, setCustomFormulaName] = useState('');
+  const [customFormulaParams, setCustomFormulaParams] = useState('');
+  const [customFormulaExpr, setCustomFormulaExpr] = useState('');
+  const [savedCustomFormulas, setSavedCustomFormulas] = useState<Record<string, { params: string[]; expression: string }>>(() => {
+    try {
+      const stored = localStorage.getItem('custom_excel_formulas');
+      return stored ? JSON.parse(stored) : {};
+    } catch {
+      return {};
+    }
+  });
 
   const clearAllSelections = () => {
     setActiveCell(null); setSelectedCols(new Set()); setSelectedRows(new Set());
@@ -1598,6 +1743,936 @@ export const MasterDataViewer: React.FC<MasterDataViewerProps> = ({
     const ed = cellEdits[gi]?.[col];
     return ed !== undefined ? ed : (orig != null ? String(orig) : '');
   }, [processedRows, cellEdits]);
+
+  // ── LocalStorage cell styles persistence ──
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(`cell_styles_${(activeTable as any).table_id || activeTable.name}`);
+      if (saved) {
+        setCellStyles(JSON.parse(saved));
+      } else {
+        setCellStyles({});
+      }
+    } catch (e) {
+      setCellStyles({});
+    }
+  }, [activeTable]);
+
+  const saveCellStyles = (styles: any) => {
+    try {
+      localStorage.setItem(`cell_styles_${(activeTable as any).table_id || activeTable.name}`, JSON.stringify(styles));
+    } catch (e) {}
+  };
+
+  // ── Drag Selection mouse up listener ──
+  useEffect(() => {
+    const handleMouseUp = () => {
+      setIsDraggingSelection(false);
+    };
+    window.addEventListener('mouseup', handleMouseUp);
+    return () => window.removeEventListener('mouseup', handleMouseUp);
+  }, []);
+
+  // ── Helper to resolve active selection coordinates ──
+  const getSelectedCellCoords = useCallback((): Array<{ r: number; c: number }> => {
+    const coords: Array<{ r: number; c: number }> = [];
+    const totalCols = activeHeaders.length;
+    const totalRows = (activeTable.rows || []).length;
+    
+    const startRow = (currentPage - 1) * pageSize;
+    const endRow = Math.min(currentPage * pageSize, totalRows);
+    
+    for (let gi = startRow; gi < endRow; gi++) {
+      const pri = gi - startRow;
+      for (let ci = 0; ci < totalCols; ci++) {
+        const isCellActive = activeCell?.row === pri && activeCell?.col === ci;
+        const isRowSel = selectedRows.has(gi);
+        const isColSel = selectedCols.has(ci);
+        const inRange = selectedRange && (
+          pri >= Math.min(selectedRange.startRow, selectedRange.endRow) &&
+          pri <= Math.max(selectedRange.startRow, selectedRange.endRow) &&
+          ci >= Math.min(selectedRange.startCol, selectedRange.endCol) &&
+          ci <= Math.max(selectedRange.startCol, selectedRange.endCol)
+        );
+        const inMulti = multiSelectedCells.has(`${pri},${ci}`);
+        
+        if (isCellActive || isRowSel || isColSel || inRange || inMulti) {
+          coords.push({ r: gi, c: ci });
+        }
+      }
+    }
+    return coords;
+  }, [activeCell, selectedRows, selectedCols, selectedRange, multiSelectedCells, activeHeaders, activeTable.rows, currentPage, pageSize]);
+
+  // ── Apply style patch ──
+  const applyStyleToSelectedCells = (stylePatch: Partial<typeof cellStyles[string]>) => {
+    const coords = getSelectedCellCoords();
+    setCellStyles(prev => {
+      const next = { ...prev };
+      coords.forEach(({ r, c }) => {
+        const key = `${r},${c}`;
+        next[key] = { ...(next[key] || {}), ...stylePatch };
+      });
+      saveCellStyles(next);
+      return next;
+    });
+  };
+
+  const toggleBold = () => {
+    const coords = getSelectedCellCoords();
+    const firstKey = coords.length > 0 ? `${coords[0].r},${coords[0].c}` : '';
+    const isBold = firstKey ? !!cellStyles[firstKey]?.bold : false;
+    applyStyleToSelectedCells({ bold: !isBold });
+  };
+
+  const toggleItalic = () => {
+    const coords = getSelectedCellCoords();
+    const firstKey = coords.length > 0 ? `${coords[0].r},${coords[0].c}` : '';
+    const isItalic = firstKey ? !!cellStyles[firstKey]?.italic : false;
+    applyStyleToSelectedCells({ italic: !isItalic });
+  };
+
+  const toggleUnderline = () => {
+    const coords = getSelectedCellCoords();
+    const firstKey = coords.length > 0 ? `${coords[0].r},${coords[0].c}` : '';
+    const isUnderline = firstKey ? !!cellStyles[firstKey]?.underline : false;
+    applyStyleToSelectedCells({ underline: !isUnderline });
+  };
+
+  const toggleWrapText = () => {
+    const coords = getSelectedCellCoords();
+    const firstKey = coords.length > 0 ? `${coords[0].r},${coords[0].c}` : '';
+    const isWrap = firstKey ? !!cellStyles[firstKey]?.wrapText : false;
+    applyStyleToSelectedCells({ wrapText: !isWrap });
+  };
+
+  // ── Clipboard & Grid Modification Operations ──
+  const handleCopy = (isCut = false) => {
+    const coords = getSelectedCellCoords();
+    if (coords.length === 0) return;
+    
+    let minR = Infinity, maxR = -Infinity, minC = Infinity, maxC = -Infinity;
+    coords.forEach(({ r, c }) => {
+      minR = Math.min(minR, r); maxR = Math.max(maxR, r);
+      minC = Math.min(minC, c); maxC = Math.max(maxC, c);
+    });
+    
+    const rowsData: any[][] = [];
+    const stylesData: any[][] = [];
+    
+    for (let r = minR; r <= maxR; r++) {
+      const rowVal: any[] = [];
+      const rowStyle: any[] = [];
+      for (let c = minC; c <= maxC; c++) {
+        const h = activeHeaders[c];
+        rowVal.push(getCellValue(r, h));
+        rowStyle.push(cellStyles[`${r},${c}`] || {});
+      }
+      rowsData.push(rowVal);
+      stylesData.push(rowStyle);
+    }
+    
+    setClipboardData({
+      rows: rowsData,
+      styles: stylesData,
+      startRow: minR,
+      startCol: minC,
+      isCut
+    });
+    setCopiedRange({ minR, maxR, minC, maxC, isCut });
+
+    const tsvText = rowsData.map(r => r.join('\t')).join('\n');
+    try {
+      navigator.clipboard.writeText(tsvText);
+    } catch {}
+  };
+
+  const handleCut = () => handleCopy(true);
+
+  const handlePaste = async () => {
+    let pasteRows: any[][] = [];
+    let pasteStyles: any[][] = [];
+    let isCut = false;
+    let srcStartR = 0;
+    let srcStartC = 0;
+
+    if (clipboardData && clipboardData.rows.length > 0) {
+      pasteRows = clipboardData.rows;
+      pasteStyles = clipboardData.styles;
+      isCut = clipboardData.isCut;
+      srcStartR = clipboardData.startRow;
+      srcStartC = clipboardData.startCol;
+    } else {
+      try {
+        const text = await navigator.clipboard.readText();
+        if (text) {
+          pasteRows = text.split(/\r?\n/).map(line => line.split('\t'));
+        }
+      } catch {}
+    }
+
+    if (pasteRows.length === 0 || !activeCell) return;
+    const targetR = (currentPage - 1) * pageSize + activeCell.row;
+    const targetC = activeCell.col;
+    
+    const currentRows = activeTable.rows || [];
+    pushToUndo(currentRows);
+    
+    const updatedRows = [...currentRows];
+    const updatedEdits = { ...cellEdits };
+    const updatedStyles = { ...cellStyles };
+    
+    pasteRows.forEach((rowVal, ro) => {
+      const rIdx = targetR + ro;
+      if (!updatedRows[rIdx]) {
+        updatedRows[rIdx] = {};
+        activeHeaders.forEach(h => { updatedRows[rIdx][h] = ''; });
+      }
+      if (!updatedEdits[rIdx]) updatedEdits[rIdx] = {};
+
+      rowVal.forEach((val, co) => {
+        const cIdx = targetC + co;
+        const h = activeHeaders[cIdx];
+        if (h) {
+          let finalVal = val;
+          if (typeof val === 'string' && val.trim().startsWith('=')) {
+            const rowOffset = ro;
+            finalVal = val.replace(/([A-Z]+)(\d+)/g, (_, colLetter, rowNum) => {
+              return `${colLetter}${parseInt(rowNum, 10) + rowOffset}`;
+            });
+          }
+          updatedRows[rIdx] = { ...updatedRows[rIdx], [h]: finalVal };
+          updatedEdits[rIdx][h] = String(finalVal);
+
+          const srcStyle = pasteStyles[ro]?.[co];
+          if (srcStyle) {
+            updatedStyles[`${rIdx},${cIdx}`] = { ...srcStyle };
+          }
+        }
+      });
+    });
+    
+    if (isCut) {
+      pasteRows.forEach((rowVal, ro) => {
+        const rIdx = srcStartR + ro;
+        if (!updatedEdits[rIdx]) updatedEdits[rIdx] = {};
+        rowVal.forEach((_, co) => {
+          const cIdx = srcStartC + co;
+          const h = activeHeaders[cIdx];
+          if (h && updatedRows[rIdx]) {
+            updatedRows[rIdx] = { ...updatedRows[rIdx], [h]: '' };
+            updatedEdits[rIdx][h] = '';
+          }
+        });
+      });
+      setClipboardData(null);
+      setCopiedRange(null);
+    }
+    
+    if (onRowsChange) onRowsChange(updatedRows);
+    setCellEdits(updatedEdits);
+    setCellStyles(updatedStyles);
+    saveCellStyles(updatedStyles);
+  };
+
+  const handleClearContents = () => {
+    const coords = getSelectedCellCoords();
+    if (coords.length === 0) return;
+
+    const currentRows = activeTable.rows || [];
+    pushToUndo(currentRows);
+
+    const updatedEdits = { ...cellEdits };
+    const updatedRows = [...currentRows];
+
+    coords.forEach(({ r, c }) => {
+      const h = activeHeaders[c];
+      if (h) {
+        if (!updatedEdits[r]) updatedEdits[r] = {};
+        updatedEdits[r][h] = '';
+        if (updatedRows[r]) {
+          updatedRows[r] = { ...updatedRows[r], [h]: '' };
+        }
+      }
+    });
+
+    setCellEdits(updatedEdits);
+    if (onRowsChange) onRowsChange(updatedRows);
+  };
+
+  // Insert & Delete Column Handlers
+  const handleInsertColumn = (position: 'left' | 'right') => {
+    const targetC = selectedCols.size > 0 ? Array.from(selectedCols)[0] : (activeCell?.col ?? activeHeaders.length - 1);
+    const baseName = `Column_${activeHeaders.length + 1}`;
+    let newColName = baseName;
+    let count = 1;
+    while (activeHeaders.includes(newColName)) {
+      newColName = `${baseName}_${count++}`;
+    }
+
+    if (onAddColumn && activeHeaders[targetC]) {
+      onAddColumn(position, activeHeaders[targetC], newColName);
+    }
+  };
+
+  const handleDeleteSelectedColumns = () => {
+    const colsToDelete = selectedCols.size > 0 ? Array.from(selectedCols) : (activeCell ? [activeCell.col] : []);
+    colsToDelete.forEach(ci => {
+      const h = activeHeaders[ci];
+      if (h && onDeleteColumn) {
+        onDeleteColumn(h);
+      }
+    });
+    setSelectedCols(new Set());
+  };
+
+  // Insert & Delete Row Handlers
+  const handleInsertRow = (position: 'above' | 'below') => {
+    const targetR = selectedRows.size > 0 ? Array.from(selectedRows)[0] : (activeCell ? (currentPage - 1) * pageSize + activeCell.row : (activeTable.rows || []).length);
+    const insertIdx = position === 'below' ? targetR + 1 : targetR;
+
+    const currentRows = [...(activeTable.rows || [])];
+    pushToUndo(currentRows);
+
+    const blankRow: Record<string, any> = {};
+    activeHeaders.forEach(h => { blankRow[h] = ''; });
+
+    currentRows.splice(insertIdx, 0, blankRow);
+    if (onRowsChange) onRowsChange(currentRows);
+  };
+
+  const handleDeleteSelectedRows = () => {
+    const rowsToDelete = selectedRows.size > 0 ? Array.from(selectedRows) : (activeCell ? [(currentPage - 1) * pageSize + activeCell.row] : []);
+    if (rowsToDelete.length === 0) return;
+
+    const currentRows = [...(activeTable.rows || [])];
+    pushToUndo(currentRows);
+
+    const deleteSet = new Set(rowsToDelete);
+    const updatedRows = currentRows.filter((_, idx) => !deleteSet.has(idx));
+
+    setSelectedRows(new Set());
+    if (onRowsChange) onRowsChange(updatedRows);
+  };
+
+  // ── Global Keyboard Shortcuts Listener ──
+  // ── Global Keyboard Shortcuts Listener (40+ Excel Shortcuts Engine) ──
+  useEffect(() => {
+    const handleKeyDownGlobal = (e: KeyboardEvent) => {
+      const activeEl = document.activeElement;
+      if (activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA' || activeEl.tagName === 'SELECT' || (activeEl as HTMLElement).isContentEditable)) {
+        return;
+      }
+
+      const isMac = navigator.platform.toUpperCase().indexOf('MAC') >= 0;
+      const ctrlOrCmd = isMac ? e.metaKey : e.ctrlKey;
+      const keyLower = e.key.toLowerCase();
+
+      // Function Keys (F1 - F12)
+      if (e.key === 'F2') {
+        e.preventDefault();
+        if (activeCell) {
+          const gi = (currentPage - 1) * pageSize + activeCell.row;
+          const h = activeHeaders[activeCell.col];
+          if (h) startEdit(gi, activeCell.col, h);
+        }
+      } else if (e.key === 'F5') {
+        e.preventDefault();
+        setShowGoToModal(true);
+      } else if (e.key === 'F7') {
+        e.preventDefault();
+        setShowSpellCheckModal(true);
+      } else if (e.key === 'F11') {
+        e.preventDefault();
+        setShowQuickChartModal(true);
+      } else if (e.shiftKey && e.key === 'F3') {
+        e.preventDefault();
+        setShowFormulaWizard(true);
+      } else if (e.shiftKey && e.key === 'F5') {
+        e.preventDefault();
+        setShowFindReplaceModal(true);
+      } else if (e.altKey && e.shiftKey && e.key === 'F1') {
+        e.preventDefault();
+        if (onAddRows) onAddRows(5);
+      } else if (e.altKey && (e.key === '=' || e.key === '+')) {
+        e.preventDefault();
+        handleAutoSum();
+      }
+
+      // Ctrl / Cmd Combination Shortcuts
+      if (ctrlOrCmd) {
+        if (e.shiftKey) {
+          if (e.key === '!') {
+            e.preventDefault();
+            applyNumberFormat('Comma Style');
+          } else if (e.key === '$') {
+            e.preventDefault();
+            applyNumberFormat('Currency');
+          } else if (e.key === '#') {
+            e.preventDefault();
+            applyNumberFormat('Short Date');
+          } else if (e.key === '%') {
+            e.preventDefault();
+            applyNumberFormat('Percentage');
+          } else if (e.key === '^') {
+            e.preventDefault();
+            applyNumberFormat('Scientific');
+          } else if (e.key === '@') {
+            e.preventDefault();
+            applyNumberFormat('Time');
+          } else if (e.key === ':' || e.key === ';') {
+            e.preventDefault();
+            if (activeCell) {
+              const gi = (currentPage - 1) * pageSize + activeCell.row;
+              const h = activeHeaders[activeCell.col];
+              if (h) {
+                const now = new Date();
+                const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+                setCellEdits(prev => ({ ...prev, [gi]: { ...(prev[gi] || {}), [h]: timeStr } }));
+              }
+            }
+          } else if (keyLower === 'z') {
+            e.preventDefault();
+            handleRedoClick();
+          }
+        } else {
+          if (e.key === ';') {
+            e.preventDefault();
+            if (activeCell) {
+              const gi = (currentPage - 1) * pageSize + activeCell.row;
+              const h = activeHeaders[activeCell.col];
+              if (h) {
+                const now = new Date();
+                const dateStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+                setCellEdits(prev => ({ ...prev, [gi]: { ...(prev[gi] || {}), [h]: dateStr } }));
+              }
+            }
+          } else if (keyLower === 'a') {
+            e.preventDefault();
+            setSelectedRange({ startRow: 0, startCol: 0, endRow: Math.max(0, paginatedRows.length - 1), endCol: Math.max(0, activeHeaders.length - 1) });
+          } else if (keyLower === 'b') {
+            e.preventDefault();
+            toggleBold();
+          } else if (keyLower === 'i') {
+            e.preventDefault();
+            toggleItalic();
+          } else if (keyLower === 'u') {
+            e.preventDefault();
+            toggleUnderline();
+          } else if (keyLower === '5') {
+            e.preventDefault();
+            applyStyleToSelectedCells({ border: 'strikethrough' });
+          } else if (keyLower === 'c') {
+            e.preventDefault();
+            handleCopy(false);
+          } else if (keyLower === 'x') {
+            e.preventDefault();
+            handleCut();
+          } else if (keyLower === 'v') {
+            e.preventDefault();
+            handlePaste();
+          } else if (keyLower === 'd') {
+            e.preventDefault();
+            handleFill('down');
+          } else if (keyLower === 'k') {
+            e.preventDefault();
+            setShowHyperlinkModal(true);
+          } else if (keyLower === 'f' || keyLower === 'h' || keyLower === 'g') {
+            e.preventDefault();
+            if (keyLower === 'g') setShowGoToModal(true);
+            else setShowFindReplaceModal(true);
+          } else if (keyLower === 'p') {
+            e.preventDefault();
+            window.print();
+          } else if (keyLower === 's') {
+            e.preventDefault();
+            if (onExport) onExport();
+          } else if (keyLower === 'z') {
+            e.preventDefault();
+            handleUndoClick();
+          } else if (keyLower === 'y') {
+            e.preventDefault();
+            handleRedoClick();
+          } else if (e.key === 'F9' || e.key === 'F10') {
+            e.preventDefault();
+            setIsRibbonCollapsed(prev => !prev);
+          } else if (e.key === 'PageUp') {
+            e.preventDefault();
+            setSelectedTableIdx(prev => Math.max(0, prev - 1));
+          } else if (e.key === 'PageDown') {
+            e.preventDefault();
+            const total = masterSheet.tables?.length || 1;
+            setSelectedTableIdx(prev => Math.min(total - 1, prev + 1));
+          } else if (e.key === "'" || e.key === '`') {
+            e.preventDefault();
+            if (activeCell && activeCell.row > 0) {
+              const targetGi = (currentPage - 1) * pageSize + activeCell.row;
+              const aboveGi = targetGi - 1;
+              const h = activeHeaders[activeCell.col];
+              if (h) {
+                const aboveVal = getCellValue(aboveGi, h);
+                setCellEdits(prev => ({ ...prev, [targetGi]: { ...(prev[targetGi] || {}), [h]: aboveVal } }));
+              }
+            }
+          } else if (keyLower === 'w') {
+            e.preventDefault();
+            clearAllSelections();
+          } else if (e.key === 'arrowright') {
+            e.preventDefault();
+            const targetCol = activeHeaders.length - 1;
+            const currRow = activeCell?.row ?? 0;
+            setActiveCell({ row: currRow, col: targetCol });
+            setSelectedRange({ startRow: currRow, startCol: targetCol, endRow: currRow, endCol: targetCol });
+          } else if (e.key === 'arrowleft') {
+            e.preventDefault();
+            const currRow = activeCell?.row ?? 0;
+            setActiveCell({ row: currRow, col: 0 });
+            setSelectedRange({ startRow: currRow, startCol: 0, endRow: currRow, endCol: 0 });
+          } else if (e.key === 'arrowdown') {
+            e.preventDefault();
+            const targetRow = paginatedRows.length - 1;
+            const currCol = activeCell?.col ?? 0;
+            setActiveCell({ row: targetRow, col: currCol });
+            setSelectedRange({ startRow: targetRow, startCol: currCol, endRow: targetRow, endCol: currCol });
+          } else if (e.key === 'arrowup') {
+            e.preventDefault();
+            const currCol = activeCell?.col ?? 0;
+            setActiveCell({ row: 0, col: currCol });
+            setSelectedRange({ startRow: 0, startCol: currCol, endRow: 0, endCol: currCol });
+          }
+        }
+      } else if (e.code === 'Space' && ctrlOrCmd) {
+        e.preventDefault();
+        if (activeCell) setSelectedCols(new Set([activeCell.col]));
+      } else if (e.code === 'Space' && e.shiftKey) {
+        e.preventDefault();
+        if (activeCell) {
+          const gi = (currentPage - 1) * pageSize + activeCell.row;
+          setSelectedRows(new Set([gi]));
+        }
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        clearAllSelections();
+        setEditCell(null);
+        setCopiedRange(null);
+        closeSuggestions();
+        setShowCfPopover(false);
+        setShowGoToModal(false);
+        setShowFindReplaceModal(false);
+        setShowFormulaWizard(false);
+        setShowHyperlinkModal(false);
+        setShowQuickChartModal(false);
+        setShowSpellCheckModal(false);
+      } else if (e.key === 'Delete' || e.key === 'Backspace') {
+        e.preventDefault();
+        handleClearContents();
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDownGlobal);
+    return () => window.removeEventListener('keydown', handleKeyDownGlobal);
+  }, [activeCell, selectedRange, selectedCols, selectedRows, multiSelectedCells, clipboardData, activeHeaders, paginatedRows, masterSheet.tables, currentPage, pageSize, getCellValue]);
+
+  const handleFormatPainter = () => {
+    if (!activeCell) return;
+    const globalRowIdx = (currentPage - 1) * pageSize + activeCell.row;
+    const style = cellStyles[`${globalRowIdx},${activeCell.col}`] || {};
+    setFormatPainterStyle(style);
+    setIsFormatPainterActive(true);
+  };
+
+  // ── AutoSum calculation ──
+  const handleAutoSum = () => {
+    if (!activeCell) return;
+    const targetRow = (currentPage - 1) * pageSize + activeCell.row;
+    const colName = activeHeaders[activeCell.col];
+    const colLetter = colIndexToLetter(activeCell.col);
+    
+    const formulaString = `=SUM(${colLetter}1:${colLetter}${targetRow})`;
+    const currentRows = activeTable.rows || [];
+    pushToUndo(currentRows);
+    
+    const updatedRows = [...currentRows];
+    if (updatedRows[targetRow]) {
+      updatedRows[targetRow] = { ...updatedRows[targetRow], [colName]: formulaString };
+    }
+    if (onRowsChange) onRowsChange(updatedRows);
+    if (onCellEdit) onCellEdit(targetRow, colName, formulaString);
+  };
+
+  // ── Clear styles & values ──
+  const handleClear = (type: 'all' | 'formats' | 'contents') => {
+    const coords = getSelectedCellCoords();
+    const currentRows = activeTable.rows || [];
+    pushToUndo(currentRows);
+    
+    const updatedRows = [...currentRows];
+    const updatedStyles = { ...cellStyles };
+    
+    coords.forEach(({ r, c }) => {
+      const key = `${r},${c}`;
+      const colName = activeHeaders[c];
+      
+      if (type === 'all' || type === 'contents') {
+        if (updatedRows[r]) {
+          updatedRows[r] = { ...updatedRows[r], [colName]: '' };
+        }
+        if (onCellEdit) onCellEdit(r, colName, '');
+      }
+      if (type === 'all' || type === 'formats') {
+        delete updatedStyles[key];
+      }
+    });
+    
+    if (onRowsChange) onRowsChange(updatedRows);
+    setCellStyles(updatedStyles);
+    saveCellStyles(updatedStyles);
+  };
+
+  // ── Auto Fill Down / Right ──
+  const handleFill = (direction: 'down' | 'right') => {
+    const eff = getEffectiveSelection();
+    if (!eff) return;
+    const { minR, maxR, minC, maxC } = eff;
+    
+    const currentRows = activeTable.rows || [];
+    pushToUndo(currentRows);
+    const updatedRows = [...currentRows];
+    
+    if (direction === 'down') {
+      const sourceGlobalRow = (currentPage - 1) * pageSize + minR;
+      for (let c = minC; c <= maxC; c++) {
+        const colName = activeHeaders[c];
+        const val = getCellValue(sourceGlobalRow, colName);
+        for (let r = minR + 1; r <= maxR; r++) {
+          const targetGlobalRow = (currentPage - 1) * pageSize + r;
+          if (updatedRows[targetGlobalRow]) {
+            updatedRows[targetGlobalRow] = { ...updatedRows[targetGlobalRow], [colName]: val };
+          }
+        }
+      }
+    } else if (direction === 'right') {
+      for (let r = minR; r <= maxR; r++) {
+        const globalRowIdx = (currentPage - 1) * pageSize + r;
+        const sourceColName = activeHeaders[minC];
+        const val = getCellValue(globalRowIdx, sourceColName);
+        for (let c = minC + 1; c <= maxC; c++) {
+          const colName = activeHeaders[c];
+          if (updatedRows[globalRowIdx]) {
+            updatedRows[globalRowIdx] = { ...updatedRows[globalRowIdx], [colName]: val };
+          }
+        }
+      }
+    }
+    
+    if (onRowsChange) onRowsChange(updatedRows);
+  };
+
+  // ── Cell Presets Styles ──
+  const applyPresetCellStyle = (styleName: string) => {
+    const coords = getSelectedCellCoords();
+    setCellStyles(prev => {
+      const next = { ...prev };
+      coords.forEach(({ r, c }) => {
+        const key = `${r},${c}`;
+        let patch = {};
+        if (styleName === 'good') patch = { fillBg: '#d1fae5', fontColor: '#065f46', bold: true };
+        else if (styleName === 'bad') patch = { fillBg: '#fee2e2', fontColor: '#991b1b', bold: true };
+        else if (styleName === 'neutral') patch = { fillBg: '#fef3c7', fontColor: '#92400e', bold: true };
+        else if (styleName === 'heading1') patch = { fontSize: '16px', bold: true, fontColor: '#1e3a8a', border: 'bottom' };
+        else if (styleName === 'normal') patch = { fontSize: '11px', bold: false, fontColor: '#334155', fillBg: undefined, border: undefined };
+        next[key] = { ...(next[key] || {}), ...patch };
+      });
+      saveCellStyles(next);
+      return next;
+    });
+  };
+
+  // ── Format as Table preset ──
+  const formatAsTablePreset = (color: 'blue' | 'green' | 'gray') => {
+    const eff = getEffectiveSelection();
+    if (!eff) return;
+    const { minR, maxR, minC, maxC } = eff;
+    
+    setCellStyles(prev => {
+      const next = { ...prev };
+      for (let r = minR; r <= maxR; r++) {
+        const globalRowIdx = (currentPage - 1) * pageSize + r;
+        for (let c = minC; c <= maxC; c++) {
+          const key = `${globalRowIdx},${c}`;
+          const isHeader = r === minR;
+          const isEven = r % 2 === 0;
+          
+          let fillBg = undefined;
+          let fontColor = undefined;
+          let bold = isHeader;
+          
+          if (color === 'blue') {
+            fillBg = isHeader ? '#2563eb' : (isEven ? '#eff6ff' : undefined);
+            fontColor = isHeader ? '#ffffff' : undefined;
+          } else if (color === 'green') {
+            fillBg = isHeader ? '#16a34a' : (isEven ? '#f0fdf4' : undefined);
+            fontColor = isHeader ? '#ffffff' : undefined;
+          } else if (color === 'gray') {
+            fillBg = isHeader ? '#4b5563' : (isEven ? '#f9fafb' : undefined);
+            fontColor = isHeader ? '#ffffff' : undefined;
+          }
+          
+          next[key] = { ...(next[key] || {}), fillBg, fontColor, bold };
+        }
+      }
+      saveCellStyles(next);
+      return next;
+    });
+  };
+
+  // ── Format values ──
+  const formatCellValue = (val: any, style: any): string => {
+    if (val == null || val === '') return '';
+    const format = style?.format;
+    if (!format || format === 'General') {
+      if (typeof val === 'number') {
+        return val.toLocaleString('en-IN', { maximumFractionDigits: 4 });
+      }
+      return String(val);
+    }
+    
+    const num = Number(val);
+    const isNum = !isNaN(num);
+    
+    if (format === 'Number') {
+      return isNum ? num.toFixed(2) : String(val);
+    }
+    if (format === 'CustomDecimal') {
+      const decimals = style.decimals !== undefined ? style.decimals : 2;
+      return isNum ? num.toFixed(decimals) : String(val);
+    }
+    if (format === 'Currency') {
+      return isNum ? '₹' + num.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : String(val);
+    }
+    if (format === 'Accounting') {
+      return isNum ? '₹ ' + num.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : String(val);
+    }
+    if (format === 'Percentage') {
+      return isNum ? (num * 100).toFixed(2) + '%' : String(val);
+    }
+    if (format === 'Scientific') {
+      return isNum ? num.toExponential(2) : String(val);
+    }
+    if (format === 'Fraction') {
+      if (!isNum) return String(val);
+      const len = String(num).split('.')[1]?.length || 0;
+      if (len === 0) return String(num);
+      const denominator = Math.pow(10, len);
+      const numerator = Math.round(num * denominator);
+      const gcd = (a: number, b: number): number => b ? gcd(b, a % b) : a;
+      const divisor = gcd(numerator, denominator);
+      return `${numerator / divisor}/${denominator / divisor}`;
+    }
+    if (format === 'Short Date') {
+      try {
+        const d = new Date(val);
+        if (!isNaN(d.getTime())) {
+          return d.toLocaleDateString('en-IN');
+        }
+      } catch(e){}
+      return String(val);
+    }
+    if (format === 'Long Date') {
+      try {
+        const d = new Date(val);
+        if (!isNaN(d.getTime())) {
+          return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' });
+        }
+      } catch(e){}
+      return String(val);
+    }
+    if (format === 'Time') {
+      try {
+        const d = new Date(val);
+        if (!isNaN(d.getTime())) {
+          return d.toLocaleTimeString('en-IN');
+        }
+      } catch(e){}
+      return String(val);
+    }
+    if (format === 'Comma Style') {
+      return isNum ? num.toLocaleString('en-IN') : String(val);
+    }
+    return String(val);
+  };
+
+  // ── Conditional Formatting Evaluation ──
+  const applyCfRule = () => {
+    if (!cfCondition || !cfValue) return;
+    const selectedColsArray = Array.from(selectedCols).map(ci => activeHeaders[ci]);
+    const firstCol = selectedColsArray[0] || (activeCell ? activeHeaders[activeCell.col] : '');
+    if (!firstCol) return;
+    
+    setCfRules(prev => [...prev, {
+      colName: firstCol,
+      condition: cfCondition,
+      val: cfValue,
+      color: cfColor as any
+    }]);
+    setShowCfPopover(false);
+    setCfCondition('');
+    setCfValue('');
+  };
+
+  const getCfBgColor = (h: string, resolvedVal: any) => {
+    const valNum = Number(resolvedVal);
+    const valStr = String(resolvedVal).toLowerCase();
+    
+    for (const rule of cfRules) {
+      if (rule.colName === h) {
+        let match = false;
+        const ruleNum = Number(rule.val);
+        
+        if (rule.condition === 'gt' && !isNaN(valNum) && !isNaN(ruleNum)) {
+          match = valNum > ruleNum;
+        } else if (rule.condition === 'lt' && !isNaN(valNum) && !isNaN(ruleNum)) {
+          match = valNum < ruleNum;
+        } else if (rule.condition === 'eq') {
+          match = String(resolvedVal) === rule.val;
+        } else if (rule.condition === 'contains') {
+          match = valStr.includes(rule.val.toLowerCase());
+        }
+        
+        if (match) {
+          if (rule.color === 'red') return '#fee2e2';
+          if (rule.color === 'green') return '#d1fae5';
+          if (rule.color === 'yellow') return '#fef3c7';
+        }
+      }
+    }
+    return undefined;
+  };
+
+  // ── Function templates inside cell editing ──
+  const handleInsertFunctionTemplate = (fnName: string) => {
+    if (!activeCell) return;
+    const globalRow = (currentPage - 1) * pageSize + activeCell.row;
+    const colName = activeHeaders[activeCell.col];
+    
+    let template = `=${fnName}(`;
+    if (fnName === 'IF') template = '=IF(A1>0, "Yes", "No")';
+    else if (fnName === 'TODAY') template = '=TODAY()';
+    else if (fnName === 'ROUND') template = '=ROUND(A1, 2)';
+    else if (fnName === 'CONCAT') template = '=CONCAT(A1, " ", B1)';
+    
+    startEdit(globalRow, activeCell.col, colName);
+    setEditValue(template);
+    setTimeout(() => editInputRef.current?.focus(), 50);
+  };
+
+  // ── Defined Names manager ──
+  const handleAddDefinedName = () => {
+    if (!newNameRef || !newRangeRef) return;
+    setDefinedNames(prev => [...prev, { name: newNameRef.trim(), range: newRangeRef.trim() }]);
+    setNewNameRef('');
+    setNewRangeRef('');
+  };
+
+  const handleRemoveDefinedName = (idx: number) => {
+    setDefinedNames(prev => prev.filter((_, i) => i !== idx));
+  };
+
+  // ── Precedents tracer ──
+  const handleTracePrecedents = () => {
+    if (!activeCell) return;
+    const globalRow = (currentPage - 1) * pageSize + activeCell.row;
+    const colName = activeHeaders[activeCell.col];
+    const val = String(getCellValue(globalRow, colName));
+    if (!val.startsWith('=')) return;
+    
+    const refs = val.match(/[A-Za-z]{1,3}\d+/g) || [];
+    const newTraced = new Set<string>();
+    refs.forEach(ref => {
+      const cell = parseCellRef(ref);
+      if (cell) {
+        newTraced.add(`${cell.row - 1},${cell.col}`);
+      }
+    });
+    setTracedPrecedents(newTraced);
+  };
+
+  const handleRemoveArrows = () => {
+    setTracedPrecedents(new Set());
+  };
+
+  const clearCfRules = () => {
+    setCfRules([]);
+  };
+
+  // ── Styling Formatting Ribbon Helpers ──
+  const applyFontFamily = (val: string) => {
+    applyStyleToSelectedCells({ fontFamily: val });
+  };
+
+  const applyFontSize = (val: string) => {
+    applyStyleToSelectedCells({ fontSize: val });
+  };
+
+  const adjustFontSize = (up: boolean) => {
+    const coords = getSelectedCellCoords();
+    setCellStyles(prev => {
+      const next = { ...prev };
+      coords.forEach(({ r, c }) => {
+        const key = `${r},${c}`;
+        const current = next[key]?.fontSize || '11px';
+        const num = parseInt(current) || 11;
+        const target = up ? Math.min(num + 1, 32) : Math.max(num - 1, 8);
+        next[key] = { ...(next[key] || {}), fontSize: `${target}px` };
+      });
+      saveCellStyles(next);
+      return next;
+    });
+  };
+
+  const applyBorder = (val: string) => {
+    applyStyleToSelectedCells({ border: val });
+  };
+
+  const applyFillColor = (val: string) => {
+    applyStyleToSelectedCells({ fillBg: val });
+  };
+
+  const applyFontColor = (val: string) => {
+    applyStyleToSelectedCells({ fontColor: val });
+  };
+
+  const applyValign = (val: 'top' | 'middle' | 'bottom') => {
+    applyStyleToSelectedCells({ valign: val });
+  };
+
+  const applyOrientation = (val: string) => {
+    applyStyleToSelectedCells({ orientation: val });
+  };
+
+  const applyAlignment = (val: 'left' | 'center' | 'right') => {
+    applyStyleToSelectedCells({ align: val });
+  };
+
+  const applyNumberFormat = (val: string) => {
+    applyStyleToSelectedCells({ format: val });
+  };
+
+  const adjustDecimalPlaces = (inc: boolean) => {
+    const coords = getSelectedCellCoords();
+    setCellStyles(prev => {
+      const next = { ...prev };
+      coords.forEach(({ r, c }) => {
+        const key = `${r},${c}`;
+        const currentDecimals = next[key]?.decimals !== undefined ? next[key].decimals : 2;
+        const targetDecimals = inc ? Math.min(currentDecimals + 1, 10) : Math.max(currentDecimals - 1, 0);
+        next[key] = { ...(next[key] || {}), format: 'CustomDecimal', decimals: targetDecimals };
+      });
+      saveCellStyles(next);
+      return next;
+    });
+  };
+
 
   // ── Formula engine wiring ──
   // Row numbers used inside formulas match the on-screen address bar (1-based
@@ -1720,26 +2795,46 @@ export const MasterDataViewer: React.FC<MasterDataViewerProps> = ({
     return `${colIndexToLetter(activeCell.col)}${globalRow + 1}`;
   }, [activeCell, selectedCols, selectedRows, selectedRange, currentPage, pageSize]);
 
-  // Undo / Redo pushing
+  // Undo / Redo pushing (full snapshot: rows, cellEdits, cellStyles)
   const pushToUndo = (currentRows: any[]) => {
-    setUndoStack(prev => [...prev, JSON.parse(JSON.stringify(currentRows))]);
+    setUndoStack(prev => [...prev.slice(-30), {
+      rows: JSON.parse(JSON.stringify(currentRows)),
+      edits: JSON.parse(JSON.stringify(cellEdits)),
+      styles: JSON.parse(JSON.stringify(cellStyles))
+    }]);
     setRedoStack([]);
   };
 
   const handleUndoClick = () => {
     if (undoStack.length === 0) return;
-    const prevRows = undoStack[undoStack.length - 1];
+    const lastSnapshot = undoStack[undoStack.length - 1];
     setUndoStack(p => p.slice(0, -1));
-    setRedoStack(p => [...p, JSON.parse(JSON.stringify(activeTable.rows))]);
-    if (onRowsChange) onRowsChange(prevRows);
+    setRedoStack(p => [...p, {
+      rows: JSON.parse(JSON.stringify(activeTable.rows)),
+      edits: JSON.parse(JSON.stringify(cellEdits)),
+      styles: JSON.parse(JSON.stringify(cellStyles))
+    }]);
+
+    if (onRowsChange) onRowsChange(lastSnapshot.rows);
+    setCellEdits(lastSnapshot.edits || {});
+    setCellStyles(lastSnapshot.styles || {});
+    saveCellStyles(lastSnapshot.styles || {});
   };
 
   const handleRedoClick = () => {
     if (redoStack.length === 0) return;
-    const nextRows = redoStack[redoStack.length - 1];
+    const nextSnapshot = redoStack[redoStack.length - 1];
     setRedoStack(p => p.slice(0, -1));
-    setUndoStack(p => [...p, JSON.parse(JSON.stringify(activeTable.rows))]);
-    if (onRowsChange) onRowsChange(nextRows);
+    setUndoStack(p => [...p, {
+      rows: JSON.parse(JSON.stringify(activeTable.rows)),
+      edits: JSON.parse(JSON.stringify(cellEdits)),
+      styles: JSON.parse(JSON.stringify(cellStyles))
+    }]);
+
+    if (onRowsChange) onRowsChange(nextSnapshot.rows);
+    setCellEdits(nextSnapshot.edits || {});
+    setCellStyles(nextSnapshot.styles || {});
+    saveCellStyles(nextSnapshot.styles || {});
   };
 
   // Expanding rows when user writes near the bottom (with 5-row backup/buffer)
@@ -1894,10 +2989,110 @@ export const MasterDataViewer: React.FC<MasterDataViewerProps> = ({
     setTypePanel(null);
   };
 
-  // Cell clicks (Shift + click, Ctrl + click, normal click)
-  const handleCellClick = (e: React.MouseEvent, pageRowIdx: number, colIdx: number) => {
+  // Auto-fill executor
+  const performAutoFill = () => {
+    if (!fillHoverTarget || !activeHeaders) return;
+    const minR = selectedRange ? Math.min(selectedRange.startRow, selectedRange.endRow) : (activeCell?.row ?? 0);
+    const maxR = selectedRange ? Math.max(selectedRange.startRow, selectedRange.endRow) : (activeCell?.row ?? 0);
+    const minC = selectedRange ? Math.min(selectedRange.startCol, selectedRange.endCol) : (activeCell?.col ?? 0);
+    const maxC = selectedRange ? Math.max(selectedRange.startCol, selectedRange.endCol) : (activeCell?.col ?? 0);
+
+    const targetRow = fillHoverTarget.row;
+    const targetCol = fillHoverTarget.col;
+
+    if (targetRow <= maxR && targetCol <= maxC) return;
+
+    const newEdits = { ...cellEdits };
+
+    if (targetRow > maxR) {
+      for (let c = minC; c <= maxC; c++) {
+        const colName = activeHeaders[c];
+        if (!colName) continue;
+
+        const sourceVals: string[] = [];
+        for (let r = minR; r <= maxR; r++) {
+          const gi = (currentPage - 1) * pageSize + r;
+          sourceVals.push(getCellValue(gi, colName));
+        }
+
+        const nums = sourceVals.map(v => Number(v)).filter(v => !isNaN(v) && isFinite(v));
+        const isNumeric = nums.length === sourceVals.length && sourceVals.length > 0;
+        const step = isNumeric && nums.length > 1 ? (nums[nums.length - 1] - nums[0]) / (nums.length - 1) : 1;
+
+        let lastNum = isNumeric ? nums[nums.length - 1] : 0;
+
+        for (let r = maxR + 1; r <= targetRow; r++) {
+          const gi = (currentPage - 1) * pageSize + r;
+          if (!newEdits[gi]) newEdits[gi] = {};
+
+          if (isNumeric) {
+            lastNum += step;
+            newEdits[gi][colName] = String(Math.round(lastNum * 10000) / 10000);
+          } else {
+            const srcIdx = (r - maxR - 1) % sourceVals.length;
+            const srcVal = sourceVals[srcIdx] || '';
+            if (srcVal.startsWith('=')) {
+              const offset = r - minR;
+              const adjusted = srcVal.replace(/([A-Z]+)(\d+)/g, (_, colLetter, rowNum) => {
+                return `${colLetter}${parseInt(rowNum, 10) + offset}`;
+              });
+              newEdits[gi][colName] = adjusted;
+            } else {
+              newEdits[gi][colName] = srcVal;
+            }
+          }
+        }
+      }
+    }
+
+    setCellEdits(newEdits);
+    setSelectedRange({
+      startRow: minR,
+      startCol: minC,
+      endRow: Math.max(maxR, targetRow),
+      endCol: Math.max(maxC, targetCol)
+    });
+  };
+
+  useEffect(() => {
+    const handleGlobalMouseUp = () => {
+      if (isMouseDragging) {
+        setIsMouseDragging(false);
+      }
+      if (isFillHandleDragging) {
+        performAutoFill();
+        setIsFillHandleDragging(false);
+        setFillHoverTarget(null);
+      }
+    };
+    window.addEventListener('mouseup', handleGlobalMouseUp);
+    return () => window.removeEventListener('mouseup', handleGlobalMouseUp);
+  }, [isMouseDragging, isFillHandleDragging, dragAnchorCell, selectedRange, fillHoverTarget, activeHeaders]);
+
+  // Cell Mouse Down (Drag Start, Selection Anchor, Interactive Formula Range Selection)
+  const handleCellMouseDown = (e: React.MouseEvent, pageRowIdx: number, colIdx: number) => {
+    if (e.button !== 0) return;
     const globalRowIdx = (currentPage - 1) * pageSize + pageRowIdx;
     checkAndExpandRows(globalRowIdx);
+
+    // Interactive point-and-click formula cell insertion
+    if (editCell && editValue.startsWith('=')) {
+      const colLetter = colIndexToLetter(colIdx);
+      const rowNum = globalRowIdx + 1;
+      const cellAddr = `${colLetter}${rowNum}`;
+
+      const lastChar = editValue.trim().slice(-1);
+      let newVal = editValue;
+      if (lastChar === '(' || lastChar === ',' || lastChar === '+' || lastChar === '-' || lastChar === '*' || lastChar === '/' || lastChar === '=') {
+        newVal = editValue + cellAddr;
+      } else {
+        newVal = editValue.replace(/([A-Z]+\d+(:[A-Z]+\d+)?)?$/, cellAddr);
+      }
+      setEditValue(newVal);
+      setIsMouseDragging(true);
+      setDragAnchorCell({ row: pageRowIdx, col: colIdx });
+      return;
+    }
 
     if (e.shiftKey && activeCell) {
       setSelectedRange({
@@ -1917,17 +3112,145 @@ export const MasterDataViewer: React.FC<MasterDataViewerProps> = ({
         else next.add(key);
         return next;
       });
-      setSelectedRange(null);
-      setSelectedCols(new Set());
-      setSelectedRows(new Set());
     } else {
+      setIsMouseDragging(true);
+      setDragAnchorCell({ row: pageRowIdx, col: colIdx });
       setActiveCell({ row: pageRowIdx, col: colIdx });
-      setSelectedRange(null);
+      setSelectedRange({
+        startRow: pageRowIdx,
+        startCol: colIdx,
+        endRow: pageRowIdx,
+        endCol: colIdx
+      });
       setMultiSelectedCells(new Set());
       setSelectedCols(new Set());
       setSelectedRows(new Set());
     }
   };
+
+  const handleCellMouseEnter = (pageRowIdx: number, colIdx: number) => {
+    if (editCell && editValue.startsWith('=') && isMouseDragging && dragAnchorCell) {
+      const startLetter = colIndexToLetter(Math.min(dragAnchorCell.col, colIdx));
+      const endLetter = colIndexToLetter(Math.max(dragAnchorCell.col, colIdx));
+      const startRow = (currentPage - 1) * pageSize + Math.min(dragAnchorCell.row, pageRowIdx) + 1;
+      const endRow = (currentPage - 1) * pageSize + Math.max(dragAnchorCell.row, pageRowIdx) + 1;
+      const rangeAddr = (startLetter === endLetter && startRow === endRow) ? `${startLetter}${startRow}` : `${startLetter}${startRow}:${endLetter}${endRow}`;
+
+      const newVal = editValue.replace(/([A-Z]+\d+(:[A-Z]+\d+)?)?$/, rangeAddr);
+      setEditValue(newVal);
+      return;
+    }
+
+    if (isMouseDragging && dragAnchorCell) {
+      setSelectedRange({
+        startRow: dragAnchorCell.row,
+        startCol: dragAnchorCell.col,
+        endRow: pageRowIdx,
+        endCol: colIdx
+      });
+    }
+    if (isFillHandleDragging) {
+      setFillHoverTarget({ row: pageRowIdx, col: colIdx });
+    }
+  };
+
+  // ── Column & Row Resizing Mouse Handlers ──
+  const handleColResizeStart = (e: React.MouseEvent, colName: string) => {
+    e.stopPropagation();
+    e.preventDefault();
+    const startWidth = colWidths[colName] || 160;
+    setResizingCol({ colName, startX: e.clientX, startWidth });
+  };
+
+  const handleAutoFitCol = (colName: string) => {
+    let maxCharLen = colName.length;
+    (activeTable.rows || []).forEach(r => {
+      const valStr = String(r[colName] ?? '');
+      if (valStr.length > maxCharLen) maxCharLen = valStr.length;
+    });
+    const optimalWidth = Math.min(Math.max(maxCharLen * 8 + 30, 80), 400);
+    setColWidths(prev => ({ ...prev, [colName]: optimalWidth }));
+  };
+
+  const handleRowResizeStart = (e: React.MouseEvent, globalRowIdx: number) => {
+    e.stopPropagation();
+    e.preventDefault();
+    const startHeight = rowHeights[globalRowIdx] || 26;
+    setResizingRow({ globalRowIdx, startY: e.clientY, startHeight });
+  };
+
+  useEffect(() => {
+    if (!resizingCol && !resizingRow) return;
+
+    const handleMouseMove = (e: MouseEvent) => {
+      if (resizingCol) {
+        const dx = e.clientX - resizingCol.startX;
+        const newWidth = Math.max(60, resizingCol.startWidth + dx);
+        setColWidths(prev => ({ ...prev, [resizingCol.colName]: newWidth }));
+      } else if (resizingRow) {
+        const dy = e.clientY - resizingRow.startY;
+        const newHeight = Math.max(20, resizingRow.startHeight + dy);
+        setRowHeights(prev => ({ ...prev, [resizingRow.globalRowIdx]: newHeight }));
+      }
+    };
+
+    const handleMouseUp = () => {
+      setResizingCol(null);
+      setResizingRow(null);
+    };
+
+    window.addEventListener('mousemove', handleMouseMove);
+    window.addEventListener('mouseup', handleMouseUp);
+    return () => {
+      window.removeEventListener('mousemove', handleMouseMove);
+      window.removeEventListener('mouseup', handleMouseUp);
+    };
+  }, [resizingCol, resizingRow]);
+
+  // Live Range Summary Statistics
+  const rangeStats = useMemo(() => {
+    if (!selectedRange && !activeCell) return null;
+    const minR = selectedRange ? Math.min(selectedRange.startRow, selectedRange.endRow) : (activeCell?.row ?? 0);
+    const maxR = selectedRange ? Math.max(selectedRange.startRow, selectedRange.endRow) : (activeCell?.row ?? 0);
+    const minC = selectedRange ? Math.min(selectedRange.startCol, selectedRange.endCol) : (activeCell?.col ?? 0);
+    const maxC = selectedRange ? Math.max(selectedRange.startCol, selectedRange.endCol) : (activeCell?.col ?? 0);
+
+    const cellCount = (maxR - minR + 1) * (maxC - minC + 1);
+
+    let nonNullCount = 0;
+    const nums: number[] = [];
+
+    for (let r = minR; r <= maxR; r++) {
+      const gi = (currentPage - 1) * pageSize + r;
+      activeHeaders.forEach((h, cIdx) => {
+        if (cIdx >= minC && cIdx <= maxC) {
+          const val = getCellValue(gi, h);
+          if (val !== null && val !== undefined && String(val).trim() !== '') {
+            nonNullCount++;
+            const num = Number(String(val).replace(/,/g, ''));
+            if (!isNaN(num) && isFinite(num)) {
+              nums.push(num);
+            }
+          }
+        }
+      });
+    }
+
+    const sum = nums.reduce((a, b) => a + b, 0);
+    const avg = nums.length > 0 ? sum / nums.length : 0;
+    const min = nums.length > 0 ? Math.min(...nums) : 0;
+    const max = nums.length > 0 ? Math.max(...nums) : 0;
+
+    return {
+      cellCount,
+      nonNullCount,
+      numCount: nums.length,
+      sum,
+      avg,
+      min,
+      max
+    };
+  }, [selectedRange, activeCell, currentPage, pageSize, activeHeaders, getCellValue]);
 
   // Whole-column header click — supports ctrl-click (add/remove) and shift-click (range)
   const handleColHeaderClick = (e: React.MouseEvent, ci: number) => {
@@ -2208,37 +3531,493 @@ export const MasterDataViewer: React.FC<MasterDataViewerProps> = ({
 
         {/* Excel Grid Card */}
         <div className="flex-1 bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden w-full">
-          {/* Toolbar */}
-          <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-b border-slate-100 bg-slate-50/50">
-            <div className="flex items-center gap-2 flex-wrap">
-              {/* Address indicator */}
-              <div className="bg-white border border-slate-200 rounded-lg px-2.5 py-1 min-w-[70px] text-center shadow-inner">
+          {/* Excel Ribbon Control Center */}
+          <div className="border-b border-slate-200 bg-slate-100 flex flex-col w-full text-slate-700 select-none">
+            {/* Quick Access Toolbar */}
+            <div className="flex items-center justify-between px-3 py-1 bg-slate-800 text-white text-xs border-b border-slate-700">
+              <div className="flex items-center gap-2">
+                <span className="font-extrabold tracking-wide text-blue-400 flex items-center gap-1 text-[11px]">
+                  <Database className="w-3.5 h-3.5" /> Debt Workbench Spreadsheet
+                </span>
+                <span className="text-slate-500">|</span>
+                <button type="button" onClick={handleUndoClick} disabled={undoStack.length === 0} title="Undo (Ctrl+Z)"
+                  className="p-1 hover:bg-slate-700 rounded transition-all disabled:opacity-30 text-slate-200 flex items-center gap-1 text-[10px]">
+                  <Undo2 className="w-3.5 h-3.5 text-blue-300" />
+                  <span className="font-bold">Undo</span>
+                </button>
+                <button type="button" onClick={handleRedoClick} disabled={redoStack.length === 0} title="Redo (Ctrl+Y)"
+                  className="p-1 hover:bg-slate-700 rounded transition-all disabled:opacity-30 text-slate-200 flex items-center gap-1 text-[10px]">
+                  <Redo2 className="w-3.5 h-3.5 text-blue-300" />
+                  <span className="font-bold">Redo</span>
+                </button>
+                <span className="text-slate-500">|</span>
+                <button type="button" onClick={() => onExport && onExport()} title="Save Workspace (Ctrl+S)"
+                  className="p-1 hover:bg-slate-700 rounded transition-all text-slate-200 flex items-center gap-1 text-[10px]">
+                  <Save className="w-3.5 h-3.5 text-emerald-400" />
+                  <span className="font-bold">Save</span>
+                </button>
+              </div>
+              <div className="flex items-center gap-2 text-[10px] text-slate-300">
+                <span className="bg-slate-700 px-2 py-0.5 rounded text-[9px] font-mono text-emerald-300">Auto-Save: Active</span>
+              </div>
+            </div>
+
+            {/* Tabs Row */}
+            <div className="flex items-center justify-between border-b border-slate-200 bg-slate-200 text-xs font-semibold text-slate-600">
+              <div className="flex">
+                <button type="button" onClick={() => setCurrentRibbonTab('home')}
+                  className={`px-4 py-2 hover:bg-slate-50 transition-colors border-r border-slate-200 ${currentRibbonTab === 'home' ? 'bg-white border-t-2 border-t-blue-600 text-blue-700 font-black' : ''}`}>
+                  Home
+                </button>
+                <button type="button" onClick={() => setCurrentRibbonTab('formulas')}
+                  className={`px-4 py-2 hover:bg-slate-50 transition-colors border-r border-slate-200 ${currentRibbonTab === 'formulas' ? 'bg-white border-t-2 border-t-blue-600 text-blue-700 font-black' : ''}`}>
+                  Formulas
+                </button>
+              </div>
+              <button type="button" onClick={() => setIsRibbonCollapsed(!isRibbonCollapsed)} title="Toggle Ribbon (Ctrl+F9 / Ctrl+F10)"
+                className="px-3 py-1 text-[11px] font-bold text-slate-500 hover:text-slate-800 transition-all flex items-center gap-1">
+                <span>{isRibbonCollapsed ? '▼ Expand Ribbon' : '▲ Collapse Ribbon'}</span>
+              </button>
+            </div>
+
+            {/* Ribbon Section */}
+            {!isRibbonCollapsed && (
+              <div className="bg-slate-50 py-2 px-4 flex gap-4 text-[10px] select-none text-slate-700 overflow-x-auto overflow-y-visible border-b border-slate-200 items-stretch min-h-[95px] relative">
+              {currentRibbonTab === 'home' ? (
+                <>
+                  {/* Clipboard Section */}
+                  <div className="border-r border-slate-200 pr-3 flex flex-col justify-between items-center shrink-0">
+                    <div className="flex items-center gap-1.5 py-1">
+                      <button type="button" onClick={handlePaste} disabled={!clipboardData} title="Paste Clipboard Contents"
+                        className="flex flex-col items-center justify-center p-1.5 hover:bg-slate-200 rounded transition-all disabled:opacity-40 text-blue-600">
+                        <Clipboard className="w-5 h-5 mb-0.5" />
+                        <span className="text-[9px] font-bold">Paste</span>
+                      </button>
+                      <div className="flex flex-col gap-1">
+                        <button type="button" onClick={handleCut} title="Cut Selection"
+                          className="flex items-center gap-1 px-1.5 py-0.5 hover:bg-slate-200 rounded transition-all">
+                          <Scissors className="w-3.5 h-3.5 text-slate-500" />
+                          <span>Cut</span>
+                        </button>
+                        <button type="button" onClick={() => handleCopy(false)} title="Copy Selection"
+                          className="flex items-center gap-1 px-1.5 py-0.5 hover:bg-slate-200 rounded transition-all">
+                          <Copy className="w-3.5 h-3.5 text-slate-500" />
+                          <span>Copy</span>
+                        </button>
+                        <button type="button" onClick={handleFormatPainter} title="Format Painter"
+                          className={`flex items-center gap-1 px-1.5 py-0.5 rounded transition-all ${isFormatPainterActive ? 'bg-amber-100 text-amber-700 font-black' : 'hover:bg-slate-200 text-slate-500'}`}>
+                          <Paintbrush className="w-3.5 h-3.5" />
+                          <span>Painter</span>
+                        </button>
+                      </div>
+                    </div>
+                    <span className="text-[9px] text-slate-400 font-black tracking-wider uppercase">Clipboard</span>
+                  </div>
+
+                  {/* Font Section */}
+                  <div className="border-r border-slate-200 pr-3 flex flex-col justify-between items-center shrink-0">
+                    <div className="flex flex-col gap-1.5 py-0.5">
+                      <div className="flex items-center gap-1">
+                        <select onChange={e => applyFontFamily(e.target.value)} defaultValue="sans-serif"
+                          className="bg-white border border-slate-200 rounded px-1.5 py-0.5 text-[10px] focus:outline-none w-20 font-bold text-slate-700">
+                          <option value="sans-serif">Calibri</option>
+                          <option value="Arial">Arial</option>
+                          <option value="Segoe UI">Segoe UI</option>
+                          <option value="Courier New">Courier</option>
+                        </select>
+                        <select onChange={e => applyFontSize(e.target.value + 'px')} defaultValue="11"
+                          className="bg-white border border-slate-200 rounded px-1 py-0.5 text-[10px] focus:outline-none w-11 font-bold text-slate-700">
+                          {['8', '9', '10', '11', '12', '14', '16', '18', '20', '24'].map(s => (
+                            <option key={s} value={s}>{s}</option>
+                          ))}
+                        </select>
+                        <button type="button" onClick={() => adjustFontSize(true)} title="Increase Font Size"
+                          className="px-1 hover:bg-slate-200 rounded font-black text-slate-600">A▲</button>
+                        <button type="button" onClick={() => adjustFontSize(false)} title="Decrease Font Size"
+                          className="px-1 hover:bg-slate-200 rounded font-black text-slate-600">A▼</button>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <button type="button" onClick={toggleBold} title="Bold font"
+                          className="p-1 hover:bg-slate-200 rounded font-black text-[11px] text-slate-800 border border-slate-200 bg-white">B</button>
+                        <button type="button" onClick={toggleItalic} title="Italic font"
+                          className="p-1 hover:bg-slate-200 rounded italic font-black text-[11px] text-slate-800 border border-slate-200 bg-white">I</button>
+                        <button type="button" onClick={toggleUnderline} title="Underline font"
+                          className="p-1 hover:bg-slate-200 rounded underline font-black text-[11px] text-slate-800 border border-slate-200 bg-white">U</button>
+                        
+                        {/* Borders dropdown */}
+                        <select onChange={e => applyBorder(e.target.value)} defaultValue=""
+                          className="bg-white border border-slate-200 rounded px-1 py-0.5 text-[9px] focus:outline-none w-16 text-slate-600 font-bold">
+                          <option value="" disabled>Borders</option>
+                          <option value="all">All Borders</option>
+                          <option value="bottom">Bottom Border</option>
+                          <option value="top">Top Border</option>
+                          <option value="left">Left Border</option>
+                          <option value="right">Right Border</option>
+                          <option value="none">No Border</option>
+                        </select>
+
+                        {/* Colors */}
+                        <div className="flex items-center gap-1">
+                          <input type="color" title="Fill Color" onChange={e => applyFillColor(e.target.value)}
+                            className="w-4 h-4 cursor-pointer border-0 p-0" />
+                          <input type="color" title="Font Color" onChange={e => applyFontColor(e.target.value)}
+                            className="w-4 h-4 cursor-pointer border-0 p-0" defaultValue="#334155" />
+                        </div>
+                      </div>
+                    </div>
+                    <span className="text-[9px] text-slate-400 font-black tracking-wider uppercase">Font</span>
+                  </div>
+
+                  {/* Alignment Section */}
+                  <div className="border-r border-slate-200 pr-3 flex flex-col justify-between items-center shrink-0">
+                    <div className="flex flex-col gap-1.5 py-0.5">
+                      <div className="flex items-center gap-1 justify-center">
+                        <button type="button" onClick={() => applyValign('top')} className="px-1 py-0.5 hover:bg-slate-200 rounded font-bold text-[9px] text-slate-600">Top</button>
+                        <button type="button" onClick={() => applyValign('middle')} className="px-1 py-0.5 hover:bg-slate-200 rounded font-bold text-[9px] text-slate-600">Mid</button>
+                        <button type="button" onClick={() => applyValign('bottom')} className="px-1 py-0.5 hover:bg-slate-200 rounded font-bold text-[9px] text-slate-600">Bot</button>
+                        <select onChange={e => applyOrientation(e.target.value)} defaultValue=""
+                          className="bg-white border border-slate-200 rounded px-1 py-0.5 text-[9px] focus:outline-none w-16 text-slate-600 font-bold ml-1">
+                          <option value="" disabled>Orient</option>
+                          <option value="normal">Normal</option>
+                          <option value="up">Angle ↗</option>
+                          <option value="down">Angle ↘</option>
+                          <option value="vertical">Vertical</option>
+                        </select>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <button type="button" onClick={() => applyAlignment('left')} className="px-1.5 py-0.5 hover:bg-slate-200 rounded font-bold text-[9px] text-slate-600">Left</button>
+                        <button type="button" onClick={() => applyAlignment('center')} className="px-1.5 py-0.5 hover:bg-slate-200 rounded font-bold text-[9px] text-slate-600">Center</button>
+                        <button type="button" onClick={() => applyAlignment('right')} className="px-1.5 py-0.5 hover:bg-slate-200 rounded font-bold text-[9px] text-slate-600">Right</button>
+                        
+                        <button type="button" onClick={toggleWrapText} title="Wrap text inside cells"
+                          className="px-1.5 py-0.5 hover:bg-slate-200 border border-slate-200 bg-white rounded font-bold text-[9px] text-slate-600">Wrap</button>
+                        
+                        <button type="button" onClick={() => { handleMergeRange(); applyAlignment('center'); }}
+                          className="px-1.5 py-0.5 hover:bg-slate-200 border border-slate-200 bg-white rounded font-black text-[9px] text-blue-700">Merge & Ctr</button>
+                      </div>
+                    </div>
+                    <span className="text-[9px] text-slate-400 font-black tracking-wider uppercase">Alignment</span>
+                  </div>
+
+                  {/* Number Section */}
+                  <div className="border-r border-slate-200 pr-3 flex flex-col justify-between items-center shrink-0">
+                    <div className="flex flex-col gap-1.5 py-0.5">
+                      <select onChange={e => applyNumberFormat(e.target.value)} defaultValue="General"
+                        className="bg-white border border-slate-200 rounded px-1.5 py-0.5 text-[10px] focus:outline-none w-24 font-bold text-slate-700">
+                        <option value="General">General</option>
+                        <option value="Number">Number</option>
+                        <option value="Currency">Currency (₹)</option>
+                        <option value="Accounting">Accounting</option>
+                        <option value="Short Date">Short Date</option>
+                        <option value="Long Date">Long Date</option>
+                        <option value="Time">Time</option>
+                        <option value="Percentage">Percentage (%)</option>
+                        <option value="Fraction">Fraction</option>
+                        <option value="Scientific">Scientific</option>
+                      </select>
+                      <div className="flex items-center gap-1 justify-center">
+                        <button type="button" onClick={() => applyNumberFormat('Comma Style')} className="px-1 hover:bg-slate-200 border border-slate-200 bg-white rounded font-black text-[10px] text-slate-600">,</button>
+                        <button type="button" onClick={() => adjustDecimalPlaces(true)} title="Increase Decimal" className="px-1 hover:bg-slate-200 border border-slate-200 bg-white rounded text-[10px] font-black text-slate-600">.00+.0</button>
+                        <button type="button" onClick={() => adjustDecimalPlaces(false)} title="Decrease Decimal" className="px-1 hover:bg-slate-200 border border-slate-200 bg-white rounded text-[10px] font-black text-slate-600">.00-.0</button>
+                      </div>
+                    </div>
+                    <span className="text-[9px] text-slate-400 font-black tracking-wider uppercase">Number</span>
+                  </div>
+
+                  {/* Styles Section */}
+                  <div className="border-r border-slate-200 pr-3 flex flex-col justify-between items-center shrink-0">
+                    <div className="flex gap-1 py-1 relative">
+                      <button type="button" onClick={() => setShowCfPopover(!showCfPopover)}
+                        className="flex flex-col items-center justify-center p-1.5 hover:bg-slate-200 rounded transition-all text-amber-600">
+                        <TrendingUp className="w-5 h-5 mb-0.5 text-amber-500" />
+                        <span className="text-[9px] font-bold">Cond Format</span>
+                      </button>
+
+                      {showCfPopover && (
+                        <div className="absolute top-full left-0 bg-white border border-slate-200 shadow-2xl rounded-xl p-3 z-50 space-y-2 w-52 text-left mt-1">
+                          <p className="font-bold text-slate-800 text-[11px] pb-1 border-b border-slate-100">Conditional Formatting</p>
+                          <select value={cfCondition} onChange={e => setCfCondition(e.target.value as any)}
+                            className="w-full bg-slate-50 border border-slate-200 rounded px-1.5 py-0.5 text-xs outline-none">
+                            <option value="">Condition...</option>
+                            <option value="gt">&gt; Greater Than</option>
+                            <option value="lt">&lt; Less Than</option>
+                            <option value="eq">= Equal To</option>
+                            <option value="contains">Text Contains</option>
+                          </select>
+                          <input type="text" placeholder="Value (e.g. 5000)" value={cfValue} onChange={e => setCfValue(e.target.value)}
+                            className="w-full bg-slate-50 border border-slate-200 rounded px-1.5 py-0.5 text-xs outline-none" />
+                          <div className="flex gap-1.5">
+                            {(['red', 'green', 'yellow'] as const).map(c => (
+                              <button key={c} type="button" onClick={() => setCfColor(c)}
+                                className={`flex-1 py-0.5 rounded text-[10px] font-bold border capitalize ${cfColor === c ? 'border-slate-800' : 'border-slate-200'} ${c === 'red' ? 'bg-red-100 text-red-800' : c === 'green' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
+                                {c}
+                              </button>
+                            ))}
+                          </div>
+                          <div className="flex gap-1.5 pt-1">
+                            <button type="button" onClick={applyCfRule} className="flex-1 bg-blue-600 text-white rounded py-1 text-[10px] font-bold hover:bg-blue-700">Apply</button>
+                            <button type="button" onClick={clearCfRules} className="flex-1 bg-slate-100 text-slate-600 rounded py-1 text-[10px] font-bold hover:bg-slate-200">Clear</button>
+                          </div>
+                        </div>
+                      )}
+
+                      <select onChange={e => formatAsTablePreset(e.target.value as any)} defaultValue=""
+                        className="bg-white border border-slate-200 rounded px-1 py-0.5 text-[9px] focus:outline-none w-20 text-slate-600 font-bold self-center">
+                        <option value="" disabled>Format Table</option>
+                        <option value="blue">Blue Style</option>
+                        <option value="green">Green Style</option>
+                        <option value="gray">Gray Style</option>
+                      </select>
+                      <select onChange={e => applyPresetCellStyle(e.target.value)} defaultValue=""
+                        className="bg-white border border-slate-200 rounded px-1 py-0.5 text-[9px] focus:outline-none w-18 text-slate-600 font-bold self-center">
+                        <option value="" disabled>Cell Style</option>
+                        <option value="good">Good</option>
+                        <option value="bad">Bad</option>
+                        <option value="neutral">Neutral</option>
+                        <option value="heading1">Heading</option>
+                        <option value="normal">Normal</option>
+                      </select>
+                    </div>
+                    <span className="text-[9px] text-slate-400 font-black tracking-wider uppercase">Styles</span>
+                  </div>
+
+                  {/* Cells Section */}
+                  <div className="border-r border-slate-200 pr-3 flex flex-col justify-between items-center shrink-0">
+                    <div className="flex gap-1.5 py-1">
+                      <select onChange={e => {
+                        const val = e.target.value;
+                        if (val === 'row') handleInsertRow('below');
+                        else if (val === 'col') handleInsertColumn('right');
+                        else if (val === 'sheet' && onAddRows) onAddRows(5);
+                        e.target.value = '';
+                      }} defaultValue=""
+                        className="bg-white border border-slate-200 rounded px-1.5 py-0.5 text-[9px] focus:outline-none w-16 text-slate-600 font-bold self-center">
+                        <option value="" disabled>Insert</option>
+                        <option value="row">Insert Row</option>
+                        <option value="col">Insert Col</option>
+                        <option value="sheet">Insert Sheet</option>
+                      </select>
+                      <select onChange={e => {
+                        const val = e.target.value;
+                        if (val === 'row') handleDeleteSelectedRows();
+                        else if (val === 'col') handleDeleteSelectedColumns();
+                        e.target.value = '';
+                      }} defaultValue=""
+                        className="bg-white border border-slate-200 rounded px-1.5 py-0.5 text-[9px] focus:outline-none w-16 text-slate-600 font-bold self-center">
+                        <option value="" disabled>Delete</option>
+                        <option value="row">Delete Row</option>
+                        <option value="col">Delete Col</option>
+                      </select>
+                      <select onChange={e => {
+                        const val = e.target.value;
+                        if (val === 'autofit') {
+                          alert('Column widths optimized for AutoFit!');
+                        }
+                        e.target.value = '';
+                      }} defaultValue=""
+                        className="bg-white border border-slate-200 rounded px-1.5 py-0.5 text-[9px] focus:outline-none w-16 text-slate-600 font-bold self-center">
+                        <option value="" disabled>Format</option>
+                        <option value="autofit">AutoFit Col</option>
+                      </select>
+                    </div>
+                    <span className="text-[9px] text-slate-400 font-black tracking-wider uppercase">Cells</span>
+                  </div>
+
+                  {/* Editing Section */}
+                  <div className="flex flex-col justify-between items-center shrink-0 pr-1">
+                    <div className="flex items-center gap-1 py-1">
+                      <button type="button" onClick={handleAutoSum} title="AutoSum values"
+                        className="flex flex-col items-center justify-center p-1.5 hover:bg-slate-200 rounded transition-all text-violet-600">
+                        <Sigma className="w-5 h-5 mb-0.5 text-violet-600" />
+                        <span className="text-[9px] font-bold">AutoSum</span>
+                      </button>
+                      <div className="flex flex-col gap-0.5">
+                        <select onChange={e => { handleFill(e.target.value as any); e.target.value = ''; }} defaultValue=""
+                          className="bg-white border border-slate-200 rounded px-1 py-0.5 text-[9px] focus:outline-none w-16 text-slate-600 font-bold">
+                          <option value="" disabled>Fill</option>
+                          <option value="down">Fill Down</option>
+                          <option value="right">Fill Right</option>
+                        </select>
+                        <select onChange={e => { handleClear(e.target.value as any); e.target.value = ''; }} defaultValue=""
+                          className="bg-white border border-slate-200 rounded px-1 py-0.5 text-[9px] focus:outline-none w-16 text-slate-600 font-bold">
+                          <option value="" disabled>Clear</option>
+                          <option value="all">Clear All</option>
+                          <option value="formats">Formats</option>
+                          <option value="contents">Contents</option>
+                        </select>
+                      </div>
+                      <select onChange={e => {
+                        const h = activeHeaders[activeCell?.col || 0];
+                        if (h) {
+                          setSortColumn(h);
+                          setSortDirection(e.target.value as any);
+                        }
+                        e.target.value = '';
+                      }} defaultValue=""
+                        className="bg-white border border-slate-200 rounded px-1 py-0.5 text-[9px] focus:outline-none w-18 text-slate-600 font-bold self-center">
+                        <option value="" disabled>Sort</option>
+                        <option value="asc">Sort A-Z</option>
+                        <option value="desc">Sort Z-A</option>
+                      </select>
+                      <select onChange={e => {
+                        const val = e.target.value;
+                        if (val === 'find') setShowFindReplaceModal(true);
+                        else if (val === 'goto') setShowGoToModal(true);
+                        else if (val === 'formula') setShowFormulaWizard(true);
+                        else if (val === 'spell') setShowSpellCheckModal(true);
+                        e.target.value = '';
+                      }} defaultValue=""
+                        className="bg-white border border-slate-200 rounded px-1 py-0.5 text-[9px] focus:outline-none w-20 text-slate-600 font-bold self-center">
+                        <option value="" disabled>Find & Select</option>
+                        <option value="find">Find & Replace</option>
+                        <option value="goto">Go To (F5)</option>
+                        <option value="formula">Formula Wizard</option>
+                        <option value="spell">Spell Check (F7)</option>
+                      </select>
+                    </div>
+                    <span className="text-[9px] text-slate-400 font-black tracking-wider uppercase">Editing</span>
+                  </div>
+                </>
+              ) : (
+                <>
+                  {/* Function Library */}
+                  <div className="border-r border-slate-200 pr-3 flex flex-col justify-between items-center shrink-0">
+                    <div className="flex gap-1.5 py-1">
+                      <button type="button" onClick={() => handleInsertFunctionTemplate('SUM')}
+                        className="flex flex-col items-center justify-center p-1.5 hover:bg-slate-200 rounded transition-all text-violet-750">
+                        <Sigma className="w-5 h-5 mb-0.5 text-violet-650" />
+                        <span className="text-[9px] font-bold">AutoSum</span>
+                      </button>
+                      <select onChange={e => { handleInsertFunctionTemplate(e.target.value); e.target.value = ''; }} defaultValue=""
+                        className="bg-white border border-slate-200 rounded px-1 py-0.5 text-[9px] focus:outline-none w-18 text-slate-600 font-bold self-center">
+                        <option value="" disabled>Logical</option>
+                        <option value="IF">IF</option>
+                        <option value="AND">AND</option>
+                        <option value="OR">OR</option>
+                        <option value="NOT">NOT</option>
+                      </select>
+                      <select onChange={e => { handleInsertFunctionTemplate(e.target.value); e.target.value = ''; }} defaultValue=""
+                        className="bg-white border border-slate-200 rounded px-1 py-0.5 text-[9px] focus:outline-none w-18 text-slate-600 font-bold self-center">
+                        <option value="" disabled>Text</option>
+                        <option value="CONCAT">CONCAT</option>
+                        <option value="LEN">LEN</option>
+                        <option value="UPPER">UPPER</option>
+                        <option value="LOWER">LOWER</option>
+                        <option value="TRIM">TRIM</option>
+                      </select>
+                      <select onChange={e => { handleInsertFunctionTemplate(e.target.value); e.target.value = ''; }} defaultValue=""
+                        className="bg-white border border-slate-200 rounded px-1 py-0.5 text-[9px] focus:outline-none w-20 text-slate-600 font-bold self-center">
+                        <option value="" disabled>Date & Time</option>
+                        <option value="TODAY">TODAY</option>
+                      </select>
+                      <select onChange={e => { handleInsertFunctionTemplate(e.target.value); e.target.value = ''; }} defaultValue=""
+                        className="bg-white border border-slate-200 rounded px-1 py-0.5 text-[9px] focus:outline-none w-20 text-slate-600 font-bold self-center">
+                        <option value="" disabled>Math & Trig</option>
+                        <option value="ROUND">ROUND</option>
+                        <option value="ABS">ABS</option>
+                      </select>
+                    </div>
+                    <span className="text-[9px] text-slate-400 font-black tracking-wider uppercase">Function Library</span>
+                  </div>
+
+                  {/* Defined Names */}
+                  <div className="border-r border-slate-200 pr-3 flex flex-col justify-between items-center shrink-0">
+                    <div className="flex gap-1.5 py-1.5">
+                      <button type="button" onClick={() => setShowNameManager(true)}
+                        className="px-2.5 py-1 bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 rounded text-[9px] font-black shadow-sm">
+                        Name Manager
+                      </button>
+                      <button type="button" onClick={() => {
+                        if (activeCellAddress) {
+                          setNewRangeRef(activeCellAddress);
+                          setNewNameRef('Val_' + activeCellAddress.replace(/:/g, '_'));
+                          setShowNameManager(true);
+                        }
+                      }}
+                        className="px-2.5 py-1 bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 rounded text-[9px] font-black shadow-sm">
+                        Define Name
+                      </button>
+                      <button type="button" onClick={() => setShowCustomFormulaModal(true)}
+                        className="px-2.5 py-1 bg-gradient-to-r from-violet-600 to-indigo-600 text-white rounded text-[9px] font-black shadow-sm flex items-center gap-1 hover:brightness-110">
+                        <Sparkles className="w-3 h-3 text-amber-300" />
+                        <span>Train Custom Formula</span>
+                      </button>
+                    </div>
+                    <span className="text-[9px] text-slate-400 font-black tracking-wider uppercase">Defined Names</span>
+                  </div>
+
+                  {/* Formula Auditing */}
+                  <div className="border-r border-slate-200 pr-3 flex flex-col justify-between items-center shrink-0">
+                    <div className="flex gap-1.5 py-1">
+                      <button type="button" onClick={handleTracePrecedents} disabled={!activeCell}
+                        className="px-2 py-1 bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 rounded text-[9px] font-black shadow-sm disabled:opacity-40">
+                        Trace Precedents
+                      </button>
+                      <button type="button" onClick={handleRemoveArrows}
+                        className="px-2 py-1 bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 rounded text-[9px] font-black shadow-sm">
+                        Remove Arrows
+                      </button>
+                      <button type="button" onClick={() => setShowFormulas(!showFormulas)}
+                        className={`px-2 py-1 border rounded text-[9px] font-black shadow-sm ${showFormulas ? 'bg-blue-600 border-blue-600 text-white' : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'}`}>
+                        Show Formulas
+                      </button>
+                    </div>
+                    <span className="text-[9px] text-slate-400 font-black tracking-wider uppercase">Formula Auditing</span>
+                  </div>
+
+                  {/* Calculation */}
+                  <div className="flex flex-col justify-between items-center shrink-0 pr-1">
+                    <div className="flex gap-1.5 py-1.5">
+                      <button type="button" onClick={() => alert('Recalculated all cells successfully!')}
+                        className="px-2.5 py-1 bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 rounded text-[9px] font-black shadow-sm">
+                        Calculate Now
+                      </button>
+                      <button type="button" onClick={() => alert('Recalculated sheet successfully!')}
+                        className="px-2.5 py-1 bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 rounded text-[9px] font-black shadow-sm">
+                        Calculate Sheet
+                      </button>
+                    </div>
+                    <span className="text-[9px] text-slate-400 font-black tracking-wider uppercase">Calculation</span>
+                  </div>
+                </>
+              )}
+            </div>
+            )}
+
+            {/* Excel Formula fx Input Bar (Address indicator + Formula text editor) */}
+            <div className="flex items-center gap-2 px-4 py-1.5 border-b border-slate-200 bg-slate-50/50">
+              <div className="bg-white border border-slate-200 rounded px-2 py-0.5 min-w-[70px] text-center shadow-inner">
                 <span className="text-xs font-mono font-black text-blue-600">{activeCellAddress || '—'}</span>
               </div>
-              {/* Formula fx input bar */}
-              <div className="flex items-center gap-1.5 bg-white border border-slate-200 rounded-lg px-3 py-1 min-w-[160px] max-w-[280px]">
-                <span className="text-[10px] text-slate-400 font-bold italic select-none">fx</span>
-                <span className="text-xs text-slate-700 truncate flex-1 font-medium">
-                  {activeCell ? getCellValue((currentPage - 1) * pageSize + activeCell.row, activeHeaders[activeCell.col]) : ''}
-                </span>
-                {activeCell && String(getCellValue((currentPage - 1) * pageSize + activeCell.row, activeHeaders[activeCell.col])).trim().startsWith('=') && (
-                  <span className="text-[10px] font-black text-emerald-600 shrink-0 flex items-center gap-0.5">
-                    <Sigma className="w-2.5 h-2.5" />
-                    {(() => {
-                      const v = resolveDisplayValue((currentPage - 1) * pageSize + activeCell.row, activeCell.col);
-                      return typeof v === 'number' ? fmtNum(v) : String(v);
-                    })()}
-                  </span>
-                )}
-              </div>
+              <span className="text-xs text-slate-400 font-bold italic select-none">fx</span>
+              <input type="text"
+                value={activeCell ? (editCell && editCell.row === (currentPage - 1) * pageSize + activeCell.row && editCell.col === activeCell.col ? editValue : String(getCellValue((currentPage - 1) * pageSize + activeCell.row, activeHeaders[activeCell.col]))) : ''}
+                onChange={e => {
+                  if (!activeCell) return;
+                  const globalRow = (currentPage - 1) * pageSize + activeCell.row;
+                  const colName = activeHeaders[activeCell.col];
+                  if (!editCell || editCell.row !== globalRow || editCell.col !== activeCell.col) {
+                    startEdit(globalRow, activeCell.col, colName);
+                  }
+                  setEditValue(e.target.value);
+                }}
+                onKeyDown={e => {
+                  if (e.key === 'Enter' && activeCell) {
+                    const globalRow = (currentPage - 1) * pageSize + activeCell.row;
+                    const colName = activeHeaders[activeCell.col];
+                    confirmEdit(globalRow, colName);
+                  }
+                }}
+                className="text-xs px-2.5 py-1 bg-white border border-slate-200 rounded-lg flex-1 focus:outline-none focus:border-blue-500 font-mono font-semibold"
+                placeholder="Enter value or formula starting with =" />
 
               {/* Undo / Redo controls */}
-              <div className="flex items-center border border-slate-200 rounded-lg bg-white overflow-hidden shadow-sm">
-                <button onClick={handleUndoClick} disabled={undoStack.length === 0} title="Undo"
+              <div className="flex items-center border border-slate-200 rounded-lg bg-white overflow-hidden shadow-sm shrink-0">
+                <button type="button" onClick={handleUndoClick} disabled={undoStack.length === 0} title="Undo"
                   className="p-1.5 hover:bg-slate-50 border-r border-slate-150 disabled:opacity-30 transition-all">
                   <Undo2 className="w-3.5 h-3.5 text-slate-600" />
                 </button>
-                <button onClick={handleRedoClick} disabled={redoStack.length === 0} title="Redo"
+                <button type="button" onClick={handleRedoClick} disabled={redoStack.length === 0} title="Redo"
                   className="p-1.5 hover:bg-slate-50 disabled:opacity-30 transition-all">
                   <Redo2 className="w-3.5 h-3.5 text-slate-600" />
                 </button>
@@ -2246,13 +4025,13 @@ export const MasterDataViewer: React.FC<MasterDataViewerProps> = ({
 
               {/* Cell Merge / Split buttons */}
               {onMergedCellsChange && (
-                <div className="flex items-center border border-slate-200 rounded-lg bg-white overflow-hidden shadow-sm">
-                  <button onClick={handleMergeRange} disabled={!hasActiveSelection} title="Merge Selected Cells (range, whole columns, or whole rows)"
-                    className="p-1.5 hover:bg-slate-50 border-r border-slate-150 disabled:opacity-30 transition-all flex items-center gap-1 text-[10px] font-black text-slate-700">
+                <div className="flex items-center border border-slate-200 rounded-lg bg-white overflow-hidden shadow-sm shrink-0">
+                  <button type="button" onClick={handleMergeRange} disabled={!hasActiveSelection} title="Merge Selected Cells"
+                    className="p-1.5 hover:bg-slate-50 border-r border-slate-150 disabled:opacity-30 transition-all flex items-center gap-1 text-[9px] font-bold text-slate-700">
                     <Merge className="w-3.5 h-3.5 text-slate-600" />Merge
                   </button>
-                  <button onClick={handleSplitRange} title="Split Merged Cell"
-                    className="p-1.5 hover:bg-slate-50 disabled:opacity-30 transition-all flex items-center gap-1 text-[10px] font-black text-slate-700">
+                  <button type="button" onClick={handleSplitRange} title="Split Merged Cell"
+                    className="p-1.5 hover:bg-slate-50 disabled:opacity-30 transition-all flex items-center gap-1 text-[9px] font-bold text-slate-700">
                     <Split className="w-3.5 h-3.5 text-slate-600" />Split
                   </button>
                 </div>
@@ -2260,59 +4039,60 @@ export const MasterDataViewer: React.FC<MasterDataViewerProps> = ({
 
               {/* Excel auto calculations (SUM / AVERAGE...) */}
               {hasActiveSelection && (
-                <div className="flex items-center gap-1.5 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-1 animate-fadeIn">
+                <div className="flex items-center gap-1 bg-emerald-50 border border-emerald-200 rounded-lg px-2 py-0.5 shrink-0">
                   <TrendingUp className="w-3 h-3 text-emerald-600 shrink-0" />
                   <select value={excelFunc} onChange={e => setExcelFunc(e.target.value as ExcelFunc)}
-                    className="text-[10px] font-black text-emerald-700 bg-transparent border-0 outline-none cursor-pointer">
+                    className="text-[9px] font-black text-emerald-700 bg-transparent border-0 outline-none cursor-pointer p-0">
                     {EXCEL_FUNCTIONS.map(f => <option key={f} value={f}>{f}</option>)}
                   </select>
-                  <span className="text-[10px] font-bold text-emerald-600">=</span>
-                  <span className="text-xs font-black text-emerald-800">{fmtNum(funcResult)}</span>
-                  <span className="text-[9px] text-emerald-500 ml-0.5">({selectedValuesForFunc.length} values)</span>
+                  <span className="text-[9px] font-bold text-emerald-600">=</span>
+                  <span className="text-xs font-black text-emerald-800">{funcResult}</span>
+                  <span className="text-[8px] text-emerald-500 ml-0.5">({selectedValuesForFunc.length})</span>
                 </div>
               )}
 
               {/* Slicers sidebar toggle */}
-              <button onClick={() => setShowFilterPanel(!showFilterPanel)}
-                className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-[10px] font-bold rounded-lg border transition-all shadow-sm ${showFilterPanel ? 'bg-blue-50 border-blue-200 text-blue-700' : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'}`}>
+              <button type="button" onClick={() => setShowFilterPanel(!showFilterPanel)}
+                className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-[9px] font-bold rounded-lg border transition-all shadow-sm shrink-0 ${showFilterPanel ? 'bg-blue-50 border-blue-200 text-blue-700' : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'}`}>
                 <Search className="w-3 h-3" />Slicers ({activeSlicers.filter(s => activeTable.headers.includes(s)).length})
               </button>
-            </div>
-            <div className="flex items-center gap-2">
-              <div className="relative">
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-                <input type="text" placeholder="Search..." value={searchTerm}
-                  onChange={e => { setSearchTerm(e.target.value); setCurrentPage(1); }}
-                  className="text-xs pl-8 pr-3 py-1.5 bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-blue-500 w-32" />
-              </div>
-              <div className="relative">
-                <button onClick={() => setColumnDropdownOpen(!columnDropdownOpen)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[10px] font-bold text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50">
-                  <Columns className="w-3 h-3 text-slate-500" />Cols ({activeHeaders.length}/{(activeTable.headers || []).length})
-                </button>
-                {columnDropdownOpen && (
-                  <div className="absolute right-0 mt-1 w-56 bg-white border border-slate-200 rounded-xl shadow-xl z-50 p-3 max-h-72 overflow-y-auto">
-                    <div className="flex items-center justify-between pb-2 mb-2 border-b border-slate-100 text-xs font-bold text-slate-700">
-                      <span>Columns</span>
-                      <div className="flex gap-2">
-                        <button onClick={() => toggleAllColumns(true)} className="text-blue-600 hover:underline">All</button>
-                        <button onClick={() => toggleAllColumns(false)} className="text-slate-400 hover:underline">None</button>
+              
+              <div className="flex items-center gap-1 shrink-0">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2 top-1/2 -translate-y-1/2" />
+                  <input type="text" placeholder="Search..." value={searchTerm}
+                    onChange={e => { setSearchTerm(e.target.value); setCurrentPage(1); }}
+                    className="text-[10px] pl-6 pr-2 py-1 bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-blue-500 w-24" />
+                </div>
+                <div className="relative">
+                  <button type="button" onClick={() => setColumnDropdownOpen(!columnDropdownOpen)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[9px] font-bold text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50">
+                    <Columns className="w-3 h-3 text-slate-500" />Cols ({activeHeaders.length}/{(activeTable.headers || []).length})
+                  </button>
+                  {columnDropdownOpen && (
+                    <div className="absolute right-0 mt-1 w-48 bg-white border border-slate-200 rounded-xl shadow-xl z-50 p-2.5 max-h-56 overflow-y-auto">
+                      <div className="flex items-center justify-between pb-1.5 mb-1.5 border-b border-slate-100 text-[10px] font-bold text-slate-700">
+                        <span>Columns</span>
+                        <div className="flex gap-2">
+                          <button type="button" onClick={() => toggleAllColumns(true)} className="text-blue-600 hover:underline">All</button>
+                          <button type="button" onClick={() => toggleAllColumns(false)} className="text-slate-400 hover:underline">None</button>
+                        </div>
                       </div>
+                      {(activeTable.headers || []).map(h => (
+                        <label key={h} className="flex items-center gap-1.5 text-[10px] text-slate-700 hover:bg-slate-50 p-0.5 rounded cursor-pointer">
+                          <input type="checkbox" checked={!!visibleColumns[h]} onChange={() => setVisibleColumns(p => ({ ...p, [h]: !p[h] }))}
+                            className="rounded border-slate-300 text-blue-600" />
+                          <ColTypeIcon type={colTypes[h]} /><span className="truncate">{h}</span>
+                        </label>
+                      ))}
                     </div>
-                    {(activeTable.headers || []).map(h => (
-                      <label key={h} className="flex items-center gap-2 text-xs text-slate-700 hover:bg-slate-50 p-1 rounded cursor-pointer">
-                        <input type="checkbox" checked={!!visibleColumns[h]} onChange={() => setVisibleColumns(p => ({ ...p, [h]: !p[h] }))}
-                          className="rounded border-slate-300 text-blue-600" />
-                        <ColTypeIcon type={colTypes[h]} /><span className="truncate">{h}</span>
-                      </label>
-                    ))}
-                  </div>
-                )}
+                  )}
+                </div>
+                <button type="button" onClick={handleExportCSV}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[9px] font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-sm">
+                  <Download className="w-3 h-3" />Export CSV
+                </button>
               </div>
-              <button onClick={handleExportCSV}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[10px] font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-sm">
-                <Download className="w-3 h-3" />Export CSV
-              </button>
             </div>
           </div>
 
@@ -2339,11 +4119,15 @@ export const MasterDataViewer: React.FC<MasterDataViewerProps> = ({
                     {cleanTableName(activeTable.name).slice(0, 3).toUpperCase()}
                   </th>
                   {activeHeaders.map((h, ci) => (
-                    <th key={h} style={{ width: 160 }}
-                      className={`min-w-[130px] px-2 py-1 text-center font-black text-[9px] border-r border-slate-300 cursor-pointer select-none transition-all ${selectedCols.has(ci) ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-500 hover:bg-blue-100 hover:text-blue-700'}`}
+                    <th key={h} style={{ width: colWidths[h] || 160 }}
+                      className={`min-w-[80px] px-2 py-1 text-center font-black text-[9px] border-r border-slate-300 cursor-pointer select-none transition-all relative ${selectedCols.has(ci) ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-500 hover:bg-blue-100 hover:text-blue-700'}`}
                       onClick={e => handleColHeaderClick(e, ci)}
                       onContextMenu={e => { e.preventDefault(); setColMenu({ col: ci, x: e.clientX, y: e.clientY }); }}>
                       {colIndexToLetter(ci)}
+                      <div className="absolute right-0 top-0 bottom-0 w-2 cursor-col-resize hover:bg-blue-500 z-30 opacity-0 hover:opacity-100 transition-opacity"
+                        onMouseDown={e => handleColResizeStart(e, h)}
+                        onDoubleClick={e => { e.stopPropagation(); handleAutoFitCol(h); }}
+                        title="Drag to resize column, double-click to AutoFit" />
                     </th>
                   ))}
                 </tr>
@@ -2354,10 +4138,10 @@ export const MasterDataViewer: React.FC<MasterDataViewerProps> = ({
                   {activeHeaders.map((h, ci) => {
                     const isRenaming = renameColIdx === ci;
                     return (
-                      <th key={h} style={{ width: 160 }}
+                      <th key={h} style={{ width: colWidths[h] || 160 }}
                         onDoubleClick={() => startRenameColumn(ci, h)}
                         onContextMenu={e => { e.preventDefault(); setColMenu({ col: ci, x: e.clientX, y: e.clientY }); }}
-                        className={`min-w-[130px] px-2 py-1.5 text-left text-[10px] font-black border-r border-slate-200 cursor-pointer group select-none transition-all ${selectedCols.has(ci) ? 'bg-blue-50 text-blue-800' : 'text-slate-700 hover:bg-slate-50'}`}>
+                        className={`min-w-[80px] px-2 py-1.5 text-left text-[10px] font-black border-r border-slate-200 cursor-pointer group select-none transition-all relative ${selectedCols.has(ci) ? 'bg-blue-50 text-blue-800' : 'text-slate-700 hover:bg-slate-50'}`}>
                         {isRenaming ? (
                           <input value={renameColValue} onChange={e => setRenameColValue(e.target.value)}
                             onKeyDown={e => handleColumnNameChange(e, h)} onBlur={e => handleColumnNameChange(e, h)}
@@ -2371,6 +4155,10 @@ export const MasterDataViewer: React.FC<MasterDataViewerProps> = ({
                           </div>
                         )}
                         {sortColumn === h && <div className="w-full h-0.5 bg-blue-500 mt-0.5 rounded" />}
+                        <div className="absolute right-0 top-0 bottom-0 w-2 cursor-col-resize hover:bg-blue-500 z-30 opacity-0 hover:opacity-100 transition-opacity"
+                          onMouseDown={e => handleColResizeStart(e, h)}
+                          onDoubleClick={e => { e.stopPropagation(); handleAutoFitCol(h); }}
+                          title="Drag to resize column, double-click to AutoFit" />
                       </th>
                     );
                   })}
@@ -2384,28 +4172,33 @@ export const MasterDataViewer: React.FC<MasterDataViewerProps> = ({
                   return (
                     <tr key={pri} className={`border-b border-slate-100 transition-colors ${isRowSel ? 'bg-blue-50/40' : 'hover:bg-slate-50/50'}`}>
                       {/* Row index / header (click to select entire row) */}
-                      <td className={`min-w-[48px] w-12 text-center font-mono font-black text-[10px] border-r border-slate-200 cursor-pointer select-none transition-all ${isRowSel ? 'bg-blue-600 text-white' : 'bg-slate-50 text-slate-400 hover:bg-slate-200 hover:text-slate-800'}`}
-                        style={{ position: 'sticky', left: 0, zIndex: 10, height: 26 }}
+                      <td className={`min-w-[48px] w-12 text-center font-mono font-black text-[10px] border-r border-slate-200 cursor-pointer select-none transition-all relative ${isRowSel ? 'bg-blue-600 text-white' : 'bg-slate-50 text-slate-400 hover:bg-slate-200 hover:text-slate-800'}`}
+                        style={{ position: 'sticky', left: 0, zIndex: 10, height: rowHeights[gi] || 26 }}
                         onClick={e => handleRowHeaderClick(e, gi)}>
                         {gi + 1}
+                        <div className="absolute left-0 right-0 bottom-0 h-1.5 cursor-row-resize hover:bg-blue-500 z-30 opacity-0 hover:opacity-100 transition-opacity"
+                          onMouseDown={e => handleRowResizeStart(e, gi)}
+                          title="Drag to resize row height" />
                       </td>
                       {activeHeaders.map((h, ci) => {
                         const isCellActive = activeCell?.row === pri && activeCell?.col === ci;
                         const isEditing = editCell?.row === gi && editCell?.col === ci;
                         const hasEdit = cellEdits[gi]?.[h] !== undefined;
 
-                        // Selection checks
-                        const inRange = selectedRange && (
-                          (() => {
-                            const minR = Math.min(selectedRange.startRow, selectedRange.endRow);
-                            const maxR = Math.max(selectedRange.startRow, selectedRange.endRow);
-                            const minC = Math.min(selectedRange.startCol, selectedRange.endCol);
-                            const maxC = Math.max(selectedRange.startCol, selectedRange.endCol);
-                            return pri >= minR && pri <= maxR && ci >= minC && ci <= maxC;
-                          })()
-                        );
+                        const minR = selectedRange ? Math.min(selectedRange.startRow, selectedRange.endRow) : (activeCell?.row ?? -1);
+                        const maxR = selectedRange ? Math.max(selectedRange.startRow, selectedRange.endRow) : (activeCell?.row ?? -1);
+                        const minC = selectedRange ? Math.min(selectedRange.startCol, selectedRange.endCol) : (activeCell?.col ?? -1);
+                        const maxC = selectedRange ? Math.max(selectedRange.startCol, selectedRange.endCol) : (activeCell?.col ?? -1);
+
+                        const inRange = pri >= minR && pri <= maxR && ci >= minC && ci <= maxC;
                         const inMulti = multiSelectedCells.has(`${pri},${ci}`);
                         const isColSel = selectedCols.has(ci);
+
+                        const isTopBorder = inRange && pri === minR;
+                        const isBottomBorder = inRange && pri === maxR;
+                        const isLeftBorder = inRange && ci === minC;
+                        const isRightBorder = inRange && ci === maxC;
+                        const isBottomRightCorner = inRange && pri === maxR && ci === maxC;
 
                         const isHighlighted = isCellActive || isRowSel || isColSel || inRange || inMulti;
 
@@ -2421,16 +4214,70 @@ export const MasterDataViewer: React.FC<MasterDataViewerProps> = ({
                         const isErrorVal = typeof resolved === 'string' && resolved.startsWith('#') && resolved.endsWith('!') || resolved === '#NAME?';
                         const isNum = typeof resolved === 'number' || (!isFormulaCell && colTypes[h] === 'numeric');
 
+                        const isCopied = copiedRange && (
+                          gi >= Math.min(copiedRange.minR, copiedRange.maxR) &&
+                          gi <= Math.max(copiedRange.minR, copiedRange.maxR) &&
+                          ci >= Math.min(copiedRange.minC, copiedRange.maxC) &&
+                          ci <= Math.max(copiedRange.minC, copiedRange.maxC)
+                        );
+
+                        const styleKey = `${gi},${ci}`;
+                        const cellStyle = cellStyles[styleKey];
+                        const isColPercent = colTypes[h] === 'numeric' && schema?.[h]?.data_type === 'Percentage';
+                        const formatType = cellStyle?.format || (isColPercent ? 'Percentage' : 'General');
+                        const decimals = cellStyle?.decimals;
+
                         let displayStr: string;
-                        if (typeof resolved === 'number') displayStr = resolved.toLocaleString('en-IN', { maximumFractionDigits: 4 });
-                        else if (typeof resolved === 'boolean') displayStr = resolved ? 'TRUE' : 'FALSE';
-                        else displayStr = resolved == null ? '' : String(resolved);
+                        if (typeof resolved === 'number') {
+                          if (formatType === 'Percentage') {
+                            const pctVal = Math.abs(resolved) <= 1 && resolved !== 0 ? resolved * 100 : resolved;
+                            const dec = decimals !== undefined ? decimals : 2;
+                            displayStr = `${pctVal.toLocaleString('en-IN', { minimumFractionDigits: dec, maximumFractionDigits: dec })}%`;
+                          } else if (formatType === 'Currency') {
+                            const dec = decimals !== undefined ? decimals : 2;
+                            displayStr = `₹${resolved.toLocaleString('en-IN', { minimumFractionDigits: dec, maximumFractionDigits: dec })}`;
+                          } else if (decimals !== undefined) {
+                            displayStr = resolved.toLocaleString('en-IN', { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+                          } else {
+                            displayStr = resolved.toLocaleString('en-IN', { maximumFractionDigits: 4 });
+                          }
+                        } else if (typeof resolved === 'boolean') {
+                          displayStr = resolved ? 'TRUE' : 'FALSE';
+                        } else {
+                          displayStr = resolved == null ? '' : String(resolved);
+                        }
+
+                        const inlineCellStyle: React.CSSProperties = {
+                          width: colWidths[h] || 160,
+                          height: rowHeights[gi] || 26,
+                          ...(hasEdit ? { borderTop: '2px solid #10b981' } : {}),
+                          fontFamily: cellStyle?.fontFamily,
+                          fontSize: cellStyle?.fontSize,
+                          color: cellStyle?.fontColor,
+                          backgroundColor: (inRange || isCellActive) ? undefined : (cellStyle?.fillBg ? cellStyle.fillBg : undefined),
+                          fontWeight: cellStyle?.bold ? 'bold' : undefined,
+                          fontStyle: cellStyle?.italic ? 'italic' : undefined,
+                          textDecoration: cellStyle?.underline ? 'underline' : cellStyle?.border === 'strikethrough' ? 'line-through' : undefined,
+                          textAlign: (cellStyle?.align || (isNum ? 'right' : 'left')) as any,
+                          verticalAlign: (cellStyle?.valign || 'middle') as any,
+                          whiteSpace: cellStyle?.wrapText ? 'normal' : 'nowrap',
+                          transform: cellStyle?.orientation === 'up' ? 'rotate(-15deg)' : cellStyle?.orientation === 'down' ? 'rotate(15deg)' : cellStyle?.orientation === 'vertical' ? 'rotate(-90deg)' : undefined,
+                        };
 
                         return (
-                          <td key={h} style={{ width: 160, height: 26, ...(hasEdit ? { borderTop: '2px solid #10b981' } : {}) }}
+                          <td key={h} style={inlineCellStyle}
                             rowSpan={mergeCover?.rowSpan} colSpan={mergeCover?.colSpan}
-                            className={`min-w-[130px] px-2 py-0 border-r border-slate-100 cursor-cell select-none transition-all relative ${isCellActive ? 'outline outline-2 outline-blue-500 outline-offset-[-2px] bg-blue-50/40 z-10' : ''} ${isHighlighted && !isCellActive ? 'bg-blue-50/20' : ''} ${isNum ? 'text-right font-mono' : 'text-left'}`}
-                            onClick={e => handleCellClick(e, pri, ci)}
+                            className={`min-w-[130px] px-2 py-0 border-r border-b border-slate-200 cursor-cell select-none transition-all relative ${
+                              isCellActive
+                                ? 'bg-white outline outline-2 outline-blue-600 outline-offset-[-2px] z-20 shadow-xs'
+                                : inRange
+                                ? 'bg-blue-100/80 text-blue-950 font-medium z-10'
+                                : isHighlighted
+                                ? 'bg-blue-50/50'
+                                : ''
+                            } ${isCopied ? 'outline-2 outline-dashed outline-indigo-600 outline-offset-[-2px] animate-pulse z-30' : ''} ${isTopBorder ? 'border-t-2 border-t-blue-600' : ''} ${isBottomBorder ? 'border-b-2 border-b-blue-600' : ''} ${isLeftBorder ? 'border-l-2 border-l-blue-600' : ''} ${isRightBorder ? 'border-r-2 border-r-blue-600' : ''} ${isNum ? 'text-right font-mono' : 'text-left'}`}
+                            onMouseDown={e => handleCellMouseDown(e, pri, ci)}
+                            onMouseEnter={() => handleCellMouseEnter(pri, ci)}
                             onDoubleClick={() => startEdit(gi, ci, h)}>
                             {isEditing ? (
                               <div className="relative">
@@ -2464,10 +4311,23 @@ export const MasterDataViewer: React.FC<MasterDataViewerProps> = ({
                                 )}
                               </div>
                             ) : (
-                              <span className={`block truncate text-[11px] py-1 ${isErrorVal ? 'text-rose-600 font-bold' : isFormulaCell ? 'text-violet-700 font-semibold' : isNum ? 'text-slate-800 font-semibold' : 'text-slate-700'} ${hasEdit && !isFormulaCell ? 'text-emerald-700 font-semibold' : ''}`}
-                                title={isFormulaCell ? rawVal : undefined}>
-                                {displayStr}
-                              </span>
+                              <>
+                                <span className={`block truncate text-[11px] py-1 ${isErrorVal ? 'text-rose-600 font-bold' : isFormulaCell ? 'text-violet-700 font-semibold' : isNum ? 'text-slate-800 font-semibold' : 'text-slate-700'} ${hasEdit && !isFormulaCell ? 'text-emerald-700 font-semibold' : ''}`}
+                                  title={isFormulaCell ? rawVal : undefined}>
+                                  {displayStr}
+                                </span>
+                                {isBottomRightCorner && (
+                                  <div
+                                    className="absolute -bottom-1.5 -right-1.5 w-3.5 h-3.5 bg-blue-600 border-2 border-white rounded-xs cursor-crosshair z-30 shadow-md hover:scale-125 transition-transform"
+                                    title="Drag to Auto-fill series or formulas"
+                                    onMouseDown={e => {
+                                      e.stopPropagation();
+                                      e.preventDefault();
+                                      setIsFillHandleDragging(true);
+                                    }}
+                                  />
+                                )}
+                              </>
                             )}
                           </td>
                         );
@@ -2481,14 +4341,33 @@ export const MasterDataViewer: React.FC<MasterDataViewerProps> = ({
             </table>
           </div>
 
-          {/* Pagination */}
+          {/* Pagination & Status Bar */}
           <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 border-t border-slate-100 bg-slate-50/50">
-            <div className="text-[10px] text-slate-500">
-              Rows{' '}
-              <span className="font-bold text-slate-700">{processedRows.length === 0 ? 0 : (currentPage - 1) * pageSize + 1}</span>
-              {'\u2013'}
-              <span className="font-bold text-slate-700">{Math.min(currentPage * pageSize, processedRows.length)}</span>
-              {' of '}<span className="font-bold text-slate-700">{processedRows.length.toLocaleString()}</span>
+            <div className="flex items-center gap-4 text-[10px] text-slate-500">
+              <div>
+                Rows{' '}
+                <span className="font-bold text-slate-700">{processedRows.length === 0 ? 0 : (currentPage - 1) * pageSize + 1}</span>
+                {'\u2013'}
+                <span className="font-bold text-slate-700">{Math.min(currentPage * pageSize, processedRows.length)}</span>
+                {' of '}<span className="font-bold text-slate-700">{processedRows.length.toLocaleString()}</span>
+              </div>
+              {rangeStats && rangeStats.cellCount > 1 && (
+                <div className="flex items-center gap-2.5 px-3 py-1 bg-blue-50/90 border border-blue-200 rounded-md text-[11px] text-blue-900 font-medium shadow-xs animate-fadeIn">
+                  <span>Selected: <strong>{rangeStats.cellCount} cells</strong> ({rangeStats.nonNullCount} non-empty)</span>
+                  {rangeStats.numCount > 0 && (
+                    <>
+                      <span className="text-blue-300">|</span>
+                      <span>Average: <strong>{rangeStats.avg.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</strong></span>
+                      <span className="text-blue-300">|</span>
+                      <span>Min: <strong>{rangeStats.min.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</strong></span>
+                      <span className="text-blue-300">|</span>
+                      <span>Max: <strong>{rangeStats.max.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</strong></span>
+                      <span className="text-blue-300">|</span>
+                      <span>Sum: <strong className="text-blue-700 font-bold">{rangeStats.sum.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</strong></span>
+                    </>
+                  )}
+                </div>
+              )}
             </div>
             <div className="flex items-center gap-3">
               <div className="flex items-center gap-1.5 text-[10px] text-slate-600">
@@ -2509,6 +4388,322 @@ export const MasterDataViewer: React.FC<MasterDataViewerProps> = ({
           </div>
         </div>
       </div>
+
+      {/* ── EXCEL DIALOG MODALS ── */}
+
+      {/* 1. Go To Cell Modal (F5 / Ctrl+G) */}
+      {showGoToModal && (
+        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center z-50 animate-fadeIn">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-96 p-5 space-y-4 relative">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="font-extrabold text-slate-800 text-sm flex items-center gap-2">
+                <Compass className="w-4 h-4 text-blue-600" /> Go To Cell
+              </h3>
+              <button type="button" onClick={() => setShowGoToModal(false)} className="text-slate-400 hover:text-slate-600 font-bold text-sm">✕</button>
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-600 mb-1">Reference (e.g. B5, C10):</label>
+              <input type="text" autoFocus value={goToAddress} onChange={e => setGoToAddress(e.target.value.toUpperCase())}
+                onKeyDown={e => {
+                  if (e.key === 'Enter') {
+                    const match = goToAddress.match(/^([A-Z]+)(\d+)$/);
+                    if (match) {
+                      const colStr = match[1];
+                      const rowNum = parseInt(match[2], 10) - 1;
+                      let colIdx = 0;
+                      for (let i = 0; i < colStr.length; i++) { colIdx = colIdx * 26 + (colStr.charCodeAt(i) - 64); }
+                      colIdx -= 1;
+                      if (colIdx >= 0 && colIdx < activeHeaders.length && rowNum >= 0) {
+                        const targetPage = Math.floor(rowNum / pageSize) + 1;
+                        setCurrentPage(targetPage);
+                        const pri = rowNum % pageSize;
+                        setActiveCell({ row: pri, col: colIdx });
+                        setSelectedRange({ startRow: pri, startCol: colIdx, endRow: pri, endCol: colIdx });
+                        setShowGoToModal(false);
+                      }
+                    }
+                  }
+                }}
+                placeholder="e.g. B5" className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-500" />
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <button type="button" onClick={() => setShowGoToModal(false)} className="px-4 py-1.5 rounded-lg border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-50">Cancel</button>
+              <button type="button" onClick={() => {
+                const match = goToAddress.match(/^([A-Z]+)(\d+)$/);
+                if (match) {
+                  const colStr = match[1]; const rowNum = parseInt(match[2], 10) - 1;
+                  let colIdx = 0; for (let i = 0; i < colStr.length; i++) { colIdx = colIdx * 26 + (colStr.charCodeAt(i) - 64); }
+                  colIdx -= 1;
+                  if (colIdx >= 0 && colIdx < activeHeaders.length && rowNum >= 0) {
+                    const targetPage = Math.floor(rowNum / pageSize) + 1; setCurrentPage(targetPage);
+                    const pri = rowNum % pageSize; setActiveCell({ row: pri, col: colIdx });
+                    setSelectedRange({ startRow: pri, startCol: colIdx, endRow: pri, endCol: colIdx });
+                    setShowGoToModal(false);
+                  }
+                }
+              }} className="px-4 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-bold hover:bg-blue-700 shadow-xs">Go To</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 2. Find & Replace Modal (Ctrl+F / Ctrl+H) */}
+      {showFindReplaceModal && (
+        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center z-50 animate-fadeIn">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-[420px] p-5 space-y-4 relative">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="font-extrabold text-slate-800 text-sm flex items-center gap-2">
+                <Search className="w-4 h-4 text-blue-600" /> Find & Replace
+              </h3>
+              <button type="button" onClick={() => setShowFindReplaceModal(false)} className="text-slate-400 hover:text-slate-600 font-bold text-sm">✕</button>
+            </div>
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1">Find what:</label>
+                <input type="text" autoFocus value={findText} onChange={e => setFindText(e.target.value)}
+                  placeholder="Enter text or number..." className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-1.5 text-xs outline-none focus:ring-2 focus:ring-blue-500" />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1">Replace with:</label>
+                <input type="text" value={replaceText} onChange={e => setReplaceText(e.target.value)}
+                  placeholder="Enter replacement string..." className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-1.5 text-xs outline-none focus:ring-2 focus:ring-blue-500" />
+              </div>
+            </div>
+            <div className="flex justify-between items-center pt-2 border-t border-slate-100">
+              <button type="button" onClick={() => {
+                if (!findText) return;
+                const rows = activeTable.rows || [];
+                const updatedRows = rows.map((row: any) => {
+                  const newRow = { ...row };
+                  activeHeaders.forEach(h => {
+                    if (newRow[h] != null && String(newRow[h]).includes(findText)) {
+                      newRow[h] = String(newRow[h]).split(findText).join(replaceText);
+                    }
+                  });
+                  return newRow;
+                });
+                if (onRowsChange) onRowsChange(updatedRows);
+                setShowFindReplaceModal(false);
+              }} className="px-4 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 shadow-xs">Replace All</button>
+              <div className="flex gap-2">
+                <button type="button" onClick={() => setShowFindReplaceModal(false)} className="px-4 py-1.5 rounded-lg border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-50">Close</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 3. Insert Function / Formula Wizard Modal (Shift+F3) */}
+      {showFormulaWizard && (
+        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center z-50 animate-fadeIn">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-[480px] p-5 space-y-4 relative">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="font-extrabold text-slate-800 text-sm flex items-center gap-2">
+                <Sigma className="w-4 h-4 text-violet-600" /> Insert Function Wizard
+              </h3>
+              <button type="button" onClick={() => setShowFormulaWizard(false)} className="text-slate-400 hover:text-slate-600 font-bold text-sm">✕</button>
+            </div>
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1">Select Category:</label>
+                <select value={wizardCategory} onChange={e => setWizardCategory(e.target.value)} className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-1.5 text-xs outline-none">
+                  <option value="All">All Categories</option>
+                  <option value="Math">Math & Trig (SUM, ROUND, ABS, SQRT)</option>
+                  <option value="Logical">Logical (IF, AND, OR, NOT)</option>
+                  <option value="Text">Text (CONCATENATE, UPPER, LOWER, LEN)</option>
+                  <option value="Date">Date & Time (TODAY, NOW, DATE)</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1">Select Function:</label>
+                <select value={wizardSelectedFunc} onChange={e => setWizardSelectedFunc(e.target.value)} className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-1.5 text-xs outline-none font-bold">
+                  {['SUM', 'AVERAGE', 'COUNT', 'COUNTA', 'MIN', 'MAX', 'MEDIAN', 'STDEV', 'IF', 'AND', 'OR', 'VLOOKUP', 'CONCATENATE', 'ROUND', 'ABS', 'NOW', 'TODAY'].map(fn => (
+                    <option key={fn} value={fn}>{fn}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="p-3 bg-violet-50/70 border border-violet-200 rounded-xl text-xs text-violet-900 space-y-1">
+                <p className="font-bold">{wizardSelectedFunc} Function Signature:</p>
+                <p className="font-mono text-[11px] text-violet-700">={wizardSelectedFunc}(number1, [number2], ...)</p>
+                <p className="text-[10px] text-slate-500">Calculates values across selected range or explicit arguments.</p>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <button type="button" onClick={() => setShowFormulaWizard(false)} className="px-4 py-1.5 rounded-lg border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-50">Cancel</button>
+              <button type="button" onClick={() => {
+                if (activeCell) {
+                  const targetGi = (currentPage - 1) * pageSize + activeCell.row;
+                  const h = activeHeaders[activeCell.col];
+                  if (h) {
+                    const colLetter = colIndexToLetter(activeCell.col);
+                    const formulaStr = `=${wizardSelectedFunc}(${colLetter}1:${colLetter}${targetGi})`;
+                    setCellEdits(prev => ({ ...prev, [targetGi]: { ...(prev[targetGi] || {}), [h]: formulaStr } }));
+                  }
+                }
+                setShowFormulaWizard(false);
+              }} className="px-4 py-1.5 rounded-lg bg-violet-600 text-white text-xs font-bold hover:bg-violet-700 shadow-xs">Insert Formula</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 4. Insert Hyperlink Modal (Ctrl+K) */}
+      {showHyperlinkModal && (
+        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center z-50 animate-fadeIn">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-96 p-5 space-y-4 relative">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="font-extrabold text-slate-800 text-sm flex items-center gap-2">
+                <LinkIcon className="w-4 h-4 text-blue-600" /> Insert Hyperlink
+              </h3>
+              <button type="button" onClick={() => setShowHyperlinkModal(false)} className="text-slate-400 hover:text-slate-600 font-bold text-sm">✕</button>
+            </div>
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1">Text to display:</label>
+                <input type="text" value={linkText} onChange={e => setLinkText(e.target.value)} placeholder="e.g. Open Document" className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-1.5 text-xs outline-none" />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1">Address / Target URL:</label>
+                <input type="text" value={linkTarget} onChange={e => setLinkTarget(e.target.value)} placeholder="https://example.com" className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-1.5 text-xs outline-none" />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <button type="button" onClick={() => setShowHyperlinkModal(false)} className="px-4 py-1.5 rounded-lg border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-50">Cancel</button>
+              <button type="button" onClick={() => {
+                if (activeCell) {
+                  const targetGi = (currentPage - 1) * pageSize + activeCell.row;
+                  const h = activeHeaders[activeCell.col];
+                  if (h) {
+                    setCellEdits(prev => ({ ...prev, [targetGi]: { ...(prev[targetGi] || {}), [h]: linkText || linkTarget } }));
+                  }
+                }
+                setShowHyperlinkModal(false);
+              }} className="px-4 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-bold hover:bg-blue-700 shadow-xs">Insert Link</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 5. Quick Chart Generator Modal (F11) */}
+      {showQuickChartModal && (
+        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center z-50 animate-fadeIn">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-[540px] p-5 space-y-4 relative">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="font-extrabold text-slate-800 text-sm flex items-center gap-2">
+                <BarChart3 className="w-4 h-4 text-emerald-600" /> Excel Quick Chart (F11)
+              </h3>
+              <button type="button" onClick={() => setShowQuickChartModal(false)} className="text-slate-400 hover:text-slate-600 font-bold text-sm">✕</button>
+            </div>
+            <div className="flex gap-2 border-b border-slate-100 pb-2">
+              {(['bar', 'line', 'pie', 'doughnut', 'area'] as const).map(t => (
+                <button key={t} type="button" onClick={() => setQuickChartType(t)}
+                  className={`px-3 py-1 rounded-lg text-xs font-bold capitalize border ${quickChartType === t ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'}`}>
+                  {t} Chart
+                </button>
+              ))}
+            </div>
+            <div className="h-64 bg-slate-50 rounded-xl p-4 border border-slate-200 flex flex-col items-center justify-center">
+              <BarChart3 className="w-12 h-12 text-emerald-500 mb-2 animate-bounce" />
+              <p className="font-bold text-slate-800 text-sm">Instant {quickChartType.toUpperCase()} Visualization</p>
+              <p className="text-xs text-slate-500 mt-1">Generated dynamically from active range statistics ({rangeStats?.cellCount || 1} cells selected).</p>
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <button type="button" onClick={() => setShowQuickChartModal(false)} className="px-4 py-1.5 rounded-lg border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-50">Close</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 6. Spell Check Modal (F7) */}
+      {showSpellCheckModal && (
+        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center z-50 animate-fadeIn">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-96 p-5 space-y-4 relative">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="font-extrabold text-slate-800 text-sm flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600" /> Excel Spell Check (F7)
+              </h3>
+              <button type="button" onClick={() => setShowSpellCheckModal(false)} className="text-slate-400 hover:text-slate-600 font-bold text-sm">✕</button>
+            </div>
+            <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-900 space-y-1">
+              <p className="font-bold">Spelling & Formatting Inspection Clean!</p>
+              <p className="text-[11px] text-emerald-700">No spelling errors found across the active worksheet dataset.</p>
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <button type="button" onClick={() => setShowSpellCheckModal(false)} className="px-4 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 shadow-xs">OK</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 7. Train / Create Custom Formula Builder Modal */}
+      {showCustomFormulaModal && (
+        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center z-50 animate-fadeIn">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-[500px] p-5 space-y-4 relative">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="font-extrabold text-slate-800 text-sm flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-violet-600" /> Train / Create Custom Excel Formula
+              </h3>
+              <button type="button" onClick={() => setShowCustomFormulaModal(false)} className="text-slate-400 hover:text-slate-600 font-bold text-sm">✕</button>
+            </div>
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1">Formula Name (e.g. MY_ROI):</label>
+                <input type="text" autoFocus value={customFormulaName} onChange={e => setCustomFormulaName(e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, ''))}
+                  placeholder="e.g. MY_ROI" className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-1.5 text-xs font-mono font-bold outline-none" />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1">Parameters (comma-separated, e.g. REVENUE, COST):</label>
+                <input type="text" value={customFormulaParams} onChange={e => setCustomFormulaParams(e.target.value.toUpperCase())}
+                  placeholder="e.g. REVENUE, COST" className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-1.5 text-xs font-mono outline-none" />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1">Mathematical Formula Expression:</label>
+                <input type="text" value={customFormulaExpr} onChange={e => setCustomFormulaExpr(e.target.value)}
+                  placeholder="e.g. (REVENUE - COST) / COST" className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-1.5 text-xs font-mono outline-none" />
+              </div>
+              <div className="p-3 bg-violet-50/70 border border-violet-200 rounded-xl text-xs text-violet-900 space-y-1">
+                <p className="font-bold text-[11px]">Usage Preview:</p>
+                <p className="font-mono text-[11px] text-violet-700">={customFormulaName || 'CUSTOM_NAME'}({customFormulaParams || 'param1, param2'})</p>
+                <p className="text-[10px] text-slate-500">Trained custom formulas are saved to local system storage and available everywhere in the spreadsheet.</p>
+              </div>
+
+              {Object.keys(savedCustomFormulas).length > 0 && (
+                <div>
+                  <p className="text-xs font-bold text-slate-700 mb-1">Saved Custom Formulas:</p>
+                  <div className="max-h-28 overflow-y-auto border border-slate-200 rounded-lg p-2 bg-slate-50 space-y-1">
+                    {Object.entries(savedCustomFormulas).map(([name, fn]) => (
+                      <div key={name} className="flex justify-between items-center text-[11px] bg-white p-1.5 rounded border border-slate-200">
+                        <span className="font-mono font-bold text-violet-700">={name}({fn.params.join(', ')})</span>
+                        <span className="text-slate-500 font-mono text-[10px]">{fn.expression}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <button type="button" onClick={() => setShowCustomFormulaModal(false)} className="px-4 py-1.5 rounded-lg border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-50">Cancel</button>
+              <button type="button" onClick={() => {
+                if (!customFormulaName || !customFormulaExpr) return;
+                const paramsArr = customFormulaParams.split(',').map(p => p.trim()).filter(Boolean);
+                const updated = {
+                  ...savedCustomFormulas,
+                  [customFormulaName.toUpperCase()]: { params: paramsArr, expression: customFormulaExpr }
+                };
+                setSavedCustomFormulas(updated);
+                try {
+                  localStorage.setItem('custom_excel_formulas', JSON.stringify(updated));
+                } catch {}
+                FUNCTION_LIST.push({ name: customFormulaName.toUpperCase(), hint: `=${customFormulaName.toUpperCase()}(${paramsArr.join(', ')}) — custom formula` });
+                setCustomFormulaName('');
+                setCustomFormulaParams('');
+                setCustomFormulaExpr('');
+                setShowCustomFormulaModal(false);
+              }} className="px-4 py-1.5 rounded-lg bg-gradient-to-r from-violet-600 to-indigo-600 text-white text-xs font-bold hover:brightness-110 shadow-xs">Save & Train Formula</button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -439,6 +439,50 @@ export const NoCodeDashboard: React.FC<NoCodeDashboardProps> = ({
     () => widgets.filter(w => w.chartType === 'kpi').map(w => ({ id: w.id, title: w.title })),
     [widgets]
   );
+  const aiExecutiveStory = useMemo(() => {
+    const tableKeys = Object.keys(allCleanedTables);
+    if (tableKeys.length === 0) return null;
+
+    let totalRows = 0;
+    let totalCols = 0;
+    let totalNumericSum = 0;
+    let primaryMeasureCol = '';
+    let maxVal = -Infinity;
+    let maxRowCat = '';
+
+    tableKeys.forEach(tId => {
+      const tbl = allCleanedTables[tId];
+      if (!tbl) return;
+      totalRows += tbl.rows.length;
+      totalCols += tbl.headers.length;
+
+      const numCols = tbl.headers.filter(h => tbl.schema?.[h]?.classification === 'Measure');
+      if (numCols.length > 0) {
+        primaryMeasureCol = numCols[0];
+        tbl.rows.forEach(r => {
+          const val = Number(r[primaryMeasureCol]);
+          if (!isNaN(val) && isFinite(val)) {
+            totalNumericSum += val;
+            if (val > maxVal) {
+              maxVal = val;
+              const catCol = tbl.headers.find(h => tbl.schema?.[h]?.classification === 'Dimension');
+              if (catCol) maxRowCat = String(r[catCol] || '');
+            }
+          }
+        });
+      }
+    });
+
+    return {
+      totalTables: tableKeys.length,
+      totalRows,
+      totalCols,
+      totalNumericSum,
+      primaryMeasureCol,
+      maxVal: maxVal > -Infinity ? maxVal : 0,
+      maxRowCat
+    };
+  }, [allCleanedTables]);
 
   // ---------------- Widget CRUD ----------------
   const handleAddWidget = (e: React.FormEvent) => {
@@ -1504,6 +1548,35 @@ export const NoCodeDashboard: React.FC<NoCodeDashboardProps> = ({
 
       {/* Widgets Area */}
       <div className="xl:col-span-3 space-y-6">
+        {/* AI Storytelling Executive Insights Banner */}
+        {aiExecutiveStory && (
+          <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-blue-950 text-white rounded-2xl p-5 shadow-xl border border-indigo-500/20 relative overflow-hidden">
+            <div className="absolute right-0 top-0 translate-x-4 -translate-y-4 w-48 h-48 bg-blue-500/10 rounded-full blur-2xl pointer-events-none" />
+            <div className="flex items-center gap-2 mb-3">
+              <span className="p-1.5 bg-indigo-500/20 text-indigo-300 rounded-lg border border-indigo-400/30"><Sparkles className="w-4 h-4 animate-pulse" /></span>
+              <h3 className="font-extrabold text-sm tracking-wide text-indigo-100 uppercase">AI Natural Language Insights & Data Storytelling</h3>
+              <span className="text-[10px] bg-indigo-500/30 text-indigo-200 px-2 py-0.5 rounded-full font-bold border border-indigo-400/20 ml-auto">Automated PowerBI Story</span>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+              <div className="bg-white/5 backdrop-blur-md rounded-xl p-3 border border-white/10 space-y-1">
+                <p className="text-[10px] text-indigo-300 font-bold uppercase">Workspace Volume</p>
+                <p className="text-base font-black text-white">{aiExecutiveStory.totalRows.toLocaleString()} Records across {aiExecutiveStory.totalTables} Table(s)</p>
+                <p className="text-[10px] text-slate-300">Cleaned & profiled with {aiExecutiveStory.totalCols} active attributes.</p>
+              </div>
+              <div className="bg-white/5 backdrop-blur-md rounded-xl p-3 border border-white/10 space-y-1">
+                <p className="text-[10px] text-indigo-300 font-bold uppercase">Aggregate Portfolio Exposure</p>
+                <p className="text-base font-black text-emerald-400">₹{aiExecutiveStory.totalNumericSum.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</p>
+                <p className="text-[10px] text-slate-300">Computed for primary measure ({aiExecutiveStory.primaryMeasureCol || 'Numeric Value'}).</p>
+              </div>
+              <div className="bg-white/5 backdrop-blur-md rounded-xl p-3 border border-white/10 space-y-1">
+                <p className="text-[10px] text-indigo-300 font-bold uppercase">Peak Value Concentration</p>
+                <p className="text-base font-black text-amber-300">{aiExecutiveStory.maxRowCat || 'Top Driver'}</p>
+                <p className="text-[10px] text-slate-300">Max single entry: ₹{aiExecutiveStory.maxVal.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</p>
+              </div>
+            </div>
+          </div>
+        )}
+
         <div className="flex flex-wrap items-center justify-between bg-white border border-slate-200 rounded-2xl p-4 shadow-sm gap-4">
           <div className="flex items-center gap-3">
             <div className="flex items-center gap-1.5">
