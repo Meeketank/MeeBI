@@ -2068,6 +2068,56 @@ export const MasterDataViewer: React.FC<MasterDataViewerProps> = ({
       const ctrlOrCmd = isMac ? e.metaKey : e.ctrlKey;
       const keyLower = e.key.toLowerCase();
 
+      // Arrow Key Navigation Engine (Normal, Shift, Ctrl, Ctrl+Shift)
+      if (['ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp'].includes(e.key)) {
+        e.preventDefault();
+        const maxRow = Math.max(0, paginatedRows.length - 1);
+        const maxCol = Math.max(0, activeHeaders.length - 1);
+
+        const currR = activeCell ? activeCell.row : 0;
+        const currC = activeCell ? activeCell.col : 0;
+
+        let targetR = currR;
+        let targetC = currC;
+
+        if (ctrlOrCmd) {
+          // Boundary jump (Ctrl + Arrow)
+          if (e.key === 'ArrowRight') targetC = maxCol;
+          if (e.key === 'ArrowLeft') targetC = 0;
+          if (e.key === 'ArrowDown') targetR = maxRow;
+          if (e.key === 'ArrowUp') targetR = 0;
+        } else {
+          // Step by step (Normal Arrow)
+          if (e.key === 'ArrowRight') targetC = Math.min(currC + 1, maxCol);
+          if (e.key === 'ArrowLeft') targetC = Math.max(currC - 1, 0);
+          if (e.key === 'ArrowDown') targetR = Math.min(currR + 1, maxRow);
+          if (e.key === 'ArrowUp') targetR = Math.max(currR - 1, 0);
+        }
+
+        if (e.shiftKey) {
+          // Range Selection Expansion (Shift + Arrow or Ctrl + Shift + Arrow)
+          const anchorR = selectedRange ? selectedRange.startRow : currR;
+          const anchorC = selectedRange ? selectedRange.startCol : currC;
+          setSelectedRange({
+            startRow: anchorR,
+            startCol: anchorC,
+            endRow: targetR,
+            endCol: targetC
+          });
+          if (!activeCell) setActiveCell({ row: targetR, col: targetC });
+        } else {
+          // Move Single Active Cell
+          setActiveCell({ row: targetR, col: targetC });
+          setSelectedRange({
+            startRow: targetR,
+            startCol: targetC,
+            endRow: targetR,
+            endCol: targetC
+          });
+        }
+        return;
+      }
+
       // Function Keys (F1 - F12)
       if (e.key === 'F2') {
         e.preventDefault();
@@ -2217,33 +2267,11 @@ export const MasterDataViewer: React.FC<MasterDataViewerProps> = ({
           } else if (keyLower === 'w') {
             e.preventDefault();
             clearAllSelections();
-          } else if (e.key === 'arrowright') {
+          } else if (e.code === 'Space') {
             e.preventDefault();
-            const targetCol = activeHeaders.length - 1;
-            const currRow = activeCell?.row ?? 0;
-            setActiveCell({ row: currRow, col: targetCol });
-            setSelectedRange({ startRow: currRow, startCol: targetCol, endRow: currRow, endCol: targetCol });
-          } else if (e.key === 'arrowleft') {
-            e.preventDefault();
-            const currRow = activeCell?.row ?? 0;
-            setActiveCell({ row: currRow, col: 0 });
-            setSelectedRange({ startRow: currRow, startCol: 0, endRow: currRow, endCol: 0 });
-          } else if (e.key === 'arrowdown') {
-            e.preventDefault();
-            const targetRow = paginatedRows.length - 1;
-            const currCol = activeCell?.col ?? 0;
-            setActiveCell({ row: targetRow, col: currCol });
-            setSelectedRange({ startRow: targetRow, startCol: currCol, endRow: targetRow, endCol: currCol });
-          } else if (e.key === 'arrowup') {
-            e.preventDefault();
-            const currCol = activeCell?.col ?? 0;
-            setActiveCell({ row: 0, col: currCol });
-            setSelectedRange({ startRow: 0, startCol: currCol, endRow: 0, endCol: currCol });
+            if (activeCell) setSelectedCols(new Set([activeCell.col]));
           }
         }
-      } else if (e.code === 'Space' && ctrlOrCmd) {
-        e.preventDefault();
-        if (activeCell) setSelectedCols(new Set([activeCell.col]));
       } else if (e.code === 'Space' && e.shiftKey) {
         e.preventDefault();
         if (activeCell) {
