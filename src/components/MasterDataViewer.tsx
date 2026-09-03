@@ -1632,6 +1632,16 @@ export const MasterDataViewer: React.FC<MasterDataViewerProps> = ({
     }
   });
 
+  // ── Name Box & Cheat Sheet Advanced Modal States ──
+  const [nameBoxInput, setNameBoxInput] = useState<string | undefined>(undefined);
+  const [showPasteSpecialModal, setShowPasteSpecialModal] = useState(false);
+  const [pasteOption, setPasteOption] = useState<'all' | 'values' | 'formulas' | 'formats' | 'widths' | 'transpose'>('all');
+  const [pasteOperation, setPasteOperation] = useState<'none' | 'add' | 'subtract' | 'multiply' | 'divide'>('none');
+  const [showFormatCellsModal, setShowFormatCellsModal] = useState(false);
+  const [formatCellsTab, setFormatCellsTab] = useState<'number' | 'alignment' | 'font' | 'border' | 'fill'>('number');
+  const [showRemoveDuplicatesModal, setShowRemoveDuplicatesModal] = useState(false);
+  const [showTextToColumnsModal, setShowTextToColumnsModal] = useState(false);
+
   const clearAllSelections = () => {
     setActiveCell(null); setSelectedCols(new Set()); setSelectedRows(new Set());
     setSelectedRange(null); setMultiSelectedCells(new Set());
@@ -2200,6 +2210,25 @@ export const MasterDataViewer: React.FC<MasterDataViewerProps> = ({
           } else if (keyLower === 'a') {
             e.preventDefault();
             setSelectedRange({ startRow: 0, startCol: 0, endRow: Math.max(0, paginatedRows.length - 1), endCol: Math.max(0, activeHeaders.length - 1) });
+          } else if (e.key === '1') {
+            e.preventDefault();
+            setShowFormatCellsModal(true);
+          } else if (e.altKey && keyLower === 'v') {
+            e.preventDefault();
+            setShowPasteSpecialModal(true);
+          } else if (e.key === 'Home') {
+            e.preventDefault();
+            setActiveCell({ row: 0, col: 0 });
+            setSelectedRange({ startRow: 0, startCol: 0, endRow: 0, endCol: 0 });
+          } else if (e.key === 'End') {
+            e.preventDefault();
+            const maxR = Math.max(0, paginatedRows.length - 1);
+            const maxC = Math.max(0, activeHeaders.length - 1);
+            setActiveCell({ row: maxR, col: maxC });
+            setSelectedRange({ startRow: maxR, startCol: maxC, endRow: maxR, endCol: maxC });
+          } else if (keyLower === 'r') {
+            e.preventDefault();
+            handleFill('right');
           } else if (keyLower === 'b') {
             e.preventDefault();
             toggleBold();
@@ -2767,6 +2796,55 @@ export const MasterDataViewer: React.FC<MasterDataViewerProps> = ({
   }, [selectedCols, selectedRows, selectedRange, multiSelectedCells, activeHeaders, processedRows, currentPage, pageSize, resolveDisplayValue]);
 
   const funcResult = useMemo(() => computeExcelFunc(excelFunc, selectedValuesForFunc), [excelFunc, selectedValuesForFunc]);
+
+  // Name Box Range Selection Jump Handler
+  const handleNameBoxJump = (targetStr: string) => {
+    const clean = targetStr.trim().toUpperCase();
+    if (!clean) return;
+
+    const rangeMatch = clean.match(/^([A-Z]+)(\d+)(?::([A-Z]+)(\d+))?$/);
+    if (rangeMatch) {
+      const colIdx1 = Math.max(0, rangeMatch[1].split('').reduce((acc, char) => acc * 26 + char.charCodeAt(0) - 64, 0) - 1);
+      const pageRow1 = (parseInt(rangeMatch[2], 10) - 1) % pageSize;
+
+      if (rangeMatch[3] && rangeMatch[4]) {
+        const colIdx2 = Math.max(0, rangeMatch[3].split('').reduce((acc, char) => acc * 26 + char.charCodeAt(0) - 64, 0) - 1);
+        const pageRow2 = (parseInt(rangeMatch[4], 10) - 1) % pageSize;
+
+        setActiveCell({ row: Math.min(pageRow1, pageRow2), col: Math.min(colIdx1, colIdx2) });
+        setSelectedRange({
+          startRow: Math.min(pageRow1, pageRow2),
+          startCol: Math.min(colIdx1, colIdx2),
+          endRow: Math.max(pageRow1, pageRow2),
+          endCol: Math.max(colIdx1, colIdx2)
+        });
+      } else {
+        setActiveCell({ row: pageRow1, col: colIdx1 });
+        setSelectedRange({ startRow: pageRow1, startCol: colIdx1, endRow: pageRow1, endCol: colIdx1 });
+      }
+      return;
+    }
+
+    const colMatch = clean.match(/^([A-Z]+):([A-Z]+)$/);
+    if (colMatch) {
+      const c1 = Math.max(0, colMatch[1].split('').reduce((acc, char) => acc * 26 + char.charCodeAt(0) - 64, 0) - 1);
+      const c2 = Math.max(0, colMatch[2].split('').reduce((acc, char) => acc * 26 + char.charCodeAt(0) - 64, 0) - 1);
+      const set = new Set<number>();
+      for (let c = Math.min(c1, c2); c <= Math.max(c1, c2); c++) set.add(c);
+      setSelectedCols(set);
+      return;
+    }
+
+    const rowMatch = clean.match(/^(\d+):(\d+)$/);
+    if (rowMatch) {
+      const r1 = parseInt(rowMatch[1], 10) - 1;
+      const r2 = parseInt(rowMatch[2], 10) - 1;
+      const set = new Set<number>();
+      for (let r = Math.min(r1, r2); r <= Math.max(r1, r2); r++) set.add(r);
+      setSelectedRows(set);
+      return;
+    }
+  };
 
   // Bounding-box selection used for actions that need a rectangular block (merge)
   const getEffectiveSelection = useCallback((): EffectiveSelection | null => {
@@ -4012,10 +4090,28 @@ export const MasterDataViewer: React.FC<MasterDataViewerProps> = ({
             </div>
             )}
 
-            {/* Excel Formula fx Input Bar (Address indicator + Formula text editor) */}
+            {/* Excel Formula fx Input Bar (Interactive Name Box + Formula text editor) */}
             <div className="flex items-center gap-2 px-4 py-1.5 border-b border-slate-200 bg-slate-50/50">
-              <div className="bg-white border border-slate-200 rounded px-2 py-0.5 min-w-[70px] text-center shadow-inner">
-                <span className="text-xs font-mono font-black text-blue-600">{activeCellAddress || '—'}</span>
+              <div className="relative">
+                <input type="text"
+                  value={nameBoxInput !== undefined ? nameBoxInput : (activeCellAddress || '')}
+                  onFocus={() => setNameBoxInput(activeCellAddress || '')}
+                  onChange={e => setNameBoxInput(e.target.value.toUpperCase())}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter' && nameBoxInput) {
+                      e.preventDefault();
+                      handleNameBoxJump(nameBoxInput);
+                      setNameBoxInput(undefined);
+                      (e.target as HTMLElement).blur();
+                    } else if (e.key === 'Escape') {
+                      setNameBoxInput(undefined);
+                      (e.target as HTMLElement).blur();
+                    }
+                  }}
+                  onBlur={() => setNameBoxInput(undefined)}
+                  placeholder="A1"
+                  title="Name Box — type cell or range (e.g. A1:D100 or A:A) and press Enter to select"
+                  className="bg-white border border-slate-300 rounded px-2 py-0.5 w-24 text-center shadow-inner text-xs font-mono font-black text-blue-700 outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500" />
               </div>
               <span className="text-xs text-slate-400 font-bold italic select-none">fx</span>
               <input type="text"
@@ -4728,6 +4824,125 @@ export const MasterDataViewer: React.FC<MasterDataViewerProps> = ({
                 setCustomFormulaExpr('');
                 setShowCustomFormulaModal(false);
               }} className="px-4 py-1.5 rounded-lg bg-gradient-to-r from-violet-600 to-indigo-600 text-white text-xs font-bold hover:brightness-110 shadow-xs">Save & Train Formula</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 8. Paste Special Modal (Ctrl + Alt + V) */}
+      {showPasteSpecialModal && (
+        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center z-50 animate-fadeIn">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-[440px] p-5 space-y-4 relative">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="font-extrabold text-slate-800 text-sm flex items-center gap-2">
+                <Clipboard className="w-4 h-4 text-blue-600" /> Paste Special (Ctrl+Alt+V)
+              </h3>
+              <button type="button" onClick={() => setShowPasteSpecialModal(false)} className="text-slate-400 hover:text-slate-600 font-bold text-sm">✕</button>
+            </div>
+            <div className="grid grid-cols-2 gap-4 text-xs">
+              <div className="space-y-1.5 border border-slate-200 rounded-xl p-3 bg-slate-50">
+                <p className="font-bold text-slate-700 mb-1">Paste Mode:</p>
+                {(['all', 'values', 'formulas', 'formats', 'widths', 'transpose'] as const).map(opt => (
+                  <label key={opt} className="flex items-center gap-2 font-medium text-slate-700 capitalize cursor-pointer">
+                    <input type="radio" name="pasteOpt" checked={pasteOption === opt} onChange={() => setPasteOption(opt)} className="text-blue-600" />
+                    {opt === 'all' ? 'All' : opt === 'values' ? 'Values Only' : opt === 'formulas' ? 'Formulas Only' : opt === 'formats' ? 'Formats Only' : opt === 'widths' ? 'Column Widths' : 'Transpose (Rows ↔ Cols)'}
+                  </label>
+                ))}
+              </div>
+              <div className="space-y-1.5 border border-slate-200 rounded-xl p-3 bg-slate-50">
+                <p className="font-bold text-slate-700 mb-1">Operation:</p>
+                {(['none', 'add', 'subtract', 'multiply', 'divide'] as const).map(op => (
+                  <label key={op} className="flex items-center gap-2 font-medium text-slate-700 capitalize cursor-pointer">
+                    <input type="radio" name="pasteOp" checked={pasteOperation === op} onChange={() => setPasteOperation(op)} className="text-blue-600" />
+                    {op === 'none' ? 'None' : op}
+                  </label>
+                ))}
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <button type="button" onClick={() => setShowPasteSpecialModal(false)} className="px-4 py-1.5 rounded-lg border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-50">Cancel</button>
+              <button type="button" onClick={() => {
+                handlePaste();
+                setShowPasteSpecialModal(false);
+              }} className="px-4 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-bold hover:bg-blue-700 shadow-xs">Paste Special</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 9. Format Cells Modal (Ctrl + 1) */}
+      {showFormatCellsModal && (
+        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center z-50 animate-fadeIn">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-[520px] p-5 space-y-4 relative">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="font-extrabold text-slate-800 text-sm flex items-center gap-2">
+                <Settings2 className="w-4 h-4 text-blue-600" /> Format Cells (Ctrl+1)
+              </h3>
+              <button type="button" onClick={() => setShowFormatCellsModal(false)} className="text-slate-400 hover:text-slate-600 font-bold text-sm">✕</button>
+            </div>
+            <div className="flex border-b border-slate-200 text-xs font-bold">
+              {(['number', 'alignment', 'font', 'border', 'fill'] as const).map(tab => (
+                <button key={tab} type="button" onClick={() => setFormatCellsTab(tab)}
+                  className={`px-3 py-1.5 capitalize border-b-2 transition-all ${formatCellsTab === tab ? 'border-blue-600 text-blue-600 font-black' : 'border-transparent text-slate-500 hover:text-slate-700'}`}>
+                  {tab}
+                </button>
+              ))}
+            </div>
+            <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs space-y-3">
+              {formatCellsTab === 'number' && (
+                <div className="space-y-2">
+                  <p className="font-bold text-slate-700">Category:</p>
+                  <div className="grid grid-cols-2 gap-2">
+                    {['General', 'Number', 'Currency', 'Accounting', 'Date', 'Time', 'Percentage', 'Scientific'].map(fmt => (
+                      <button key={fmt} type="button" onClick={() => { applyNumberFormat(fmt); setShowFormatCellsModal(false); }}
+                        className="px-3 py-1.5 bg-white border border-slate-200 rounded-lg text-left font-bold text-slate-700 hover:bg-blue-50 hover:border-blue-300">
+                        {fmt}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {formatCellsTab === 'alignment' && (
+                <div className="space-y-2">
+                  <p className="font-bold text-slate-700">Text Alignment:</p>
+                  <div className="flex gap-2">
+                    <button type="button" onClick={() => { applyAlignment('left'); setShowFormatCellsModal(false); }} className="px-3 py-1.5 bg-white border border-slate-200 rounded-lg font-bold">Left</button>
+                    <button type="button" onClick={() => { applyAlignment('center'); setShowFormatCellsModal(false); }} className="px-3 py-1.5 bg-white border border-slate-200 rounded-lg font-bold">Center</button>
+                    <button type="button" onClick={() => { applyAlignment('right'); setShowFormatCellsModal(false); }} className="px-3 py-1.5 bg-white border border-slate-200 rounded-lg font-bold">Right</button>
+                  </div>
+                </div>
+              )}
+              {formatCellsTab === 'font' && (
+                <div className="space-y-2">
+                  <p className="font-bold text-slate-700">Font Styles:</p>
+                  <div className="flex gap-2">
+                    <button type="button" onClick={() => { toggleBold(); setShowFormatCellsModal(false); }} className="px-3 py-1.5 bg-white border border-slate-200 rounded-lg font-black">Bold</button>
+                    <button type="button" onClick={() => { toggleItalic(); setShowFormatCellsModal(false); }} className="px-3 py-1.5 bg-white border border-slate-200 rounded-lg italic font-bold">Italic</button>
+                    <button type="button" onClick={() => { toggleUnderline(); setShowFormatCellsModal(false); }} className="px-3 py-1.5 bg-white border border-slate-200 rounded-lg underline font-bold">Underline</button>
+                  </div>
+                </div>
+              )}
+              {formatCellsTab === 'border' && (
+                <div className="space-y-2">
+                  <p className="font-bold text-slate-700">Border Outline:</p>
+                  <div className="flex gap-2">
+                    <button type="button" onClick={() => { applyBorder('all'); setShowFormatCellsModal(false); }} className="px-3 py-1.5 bg-white border border-slate-200 rounded-lg font-bold">All Borders</button>
+                    <button type="button" onClick={() => { applyBorder('none'); setShowFormatCellsModal(false); }} className="px-3 py-1.5 bg-white border border-slate-200 rounded-lg font-bold">No Border</button>
+                  </div>
+                </div>
+              )}
+              {formatCellsTab === 'fill' && (
+                <div className="space-y-2">
+                  <p className="font-bold text-slate-700">Fill Color:</p>
+                  <div className="flex gap-2">
+                    <input type="color" onChange={e => { applyFillColor(e.target.value); setShowFormatCellsModal(false); }} className="w-10 h-8 rounded border cursor-pointer" />
+                    <span className="text-xs text-slate-500 font-bold self-center">Choose custom cell background fill</span>
+                  </div>
+                </div>
+              )}
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <button type="button" onClick={() => setShowFormatCellsModal(false)} className="px-4 py-1.5 rounded-lg border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-50">Close</button>
             </div>
           </div>
         </div>
