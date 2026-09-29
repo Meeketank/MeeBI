@@ -1,0 +1,207 @@
+// Core data model for MeeBI.
+//
+// A Workbook holds Sheets (the spreadsheet side, like Excel) plus a data model
+// (Tables, Relationships, Measures) and Reports (the dashboard side, like
+// Power BI). Tables are named regions on sheets, so editing a cell in the grid
+// immediately flows through to pivots and reports.
+
+export type ErrorCode = '#NULL!' | '#DIV/0!' | '#VALUE!' | '#REF!' | '#NAME?' | '#NUM!' | '#N/A' | '#SPILL!' | '#CALC!' | '#CIRC!';
+
+export class CellError {
+  constructor(public readonly code: ErrorCode, public readonly detail?: string) {}
+  toString() { return this.code; }
+}
+
+export const isError = (v: unknown): v is CellError => v instanceof CellError;
+
+/** A scalar value as stored or computed. Dates are Excel serial numbers. */
+export type Scalar = number | string | boolean | null;
+export type Value = Scalar | CellError;
+/** Raw cell input: a literal, or a string starting with "=" for a formula. */
+export type Raw = Scalar;
+
+export interface Range { r1: number; c1: number; r2: number; c2: number }
+export interface CellAddr { r: number; c: number }
+
+export type HAlign = 'left' | 'center' | 'right';
+export type VAlign = 'top' | 'middle' | 'bottom';
+
+export interface BorderSpec { t?: string; r?: string; b?: string; l?: string }
+
+export interface CellStyle {
+  b?: boolean; i?: boolean; u?: boolean; s?: boolean;
+  fc?: string;        // font colour
+  bg?: string;        // fill colour
+  fs?: number;        // font size (px)
+  ff?: string;        // font family
+  ha?: HAlign; va?: VAlign;
+  wrap?: boolean;
+  nf?: string;        // Excel-style number format code
+  bd?: BorderSpec;
+  indent?: number;
+}
+
+export type FilterCriterion =
+  | { kind: 'values'; values: string[] }              // keep only these display strings
+  | { kind: 'condition'; op: CondOp; value: string; value2?: string };
+
+export type CondOp = 'eq' | 'neq' | 'gt' | 'gte' | 'lt' | 'lte' | 'between' | 'contains' | 'notContains' | 'begins' | 'ends' | 'blank' | 'notBlank' | 'top10' | 'aboveAvg' | 'belowAvg' | 'duplicate' | 'unique';
+
+export interface AutoFilter {
+  range: Range;                                       // header row is range.r1
+  criteria: Record<number, FilterCriterion>;          // keyed by absolute column
+}
+
+export type CondFormat =
+  | { id: string; kind: 'rule'; range: Range; op: CondOp; value: string; value2?: string; style: CellStyle }
+  | { id: string; kind: 'scale'; range: Range; min: string; mid?: string; max: string }
+  | { id: string; kind: 'bar'; range: Range; color: string };
+
+export interface Sheet {
+  id: string;
+  name: string;
+  rows: Raw[][];                         // sparse; rows[r]?.[c]
+  styles: Record<string, CellStyle>;     // "r:c" -> style
+  colStyles: Record<number, CellStyle>;  // column-wide defaults (e.g. date format)
+  colWidths: Record<number, number>;
+  rowHeights: Record<number, number>;
+  hiddenCols: Record<number, boolean>;
+  hiddenRows: Record<number, boolean>;   // manually hidden (filter hiding is computed)
+  merges: Range[];
+  freeze: { rows: number; cols: number };
+  filter?: AutoFilter;
+  condFormats: CondFormat[];
+  rowCount: number;                      // grid extent shown (grows as needed)
+  colCount: number;
+  showGridlines?: boolean;
+  tabColor?: string;
+}
+
+/** An Excel-style table: header row + data rows below, over a span of columns. */
+export interface Table {
+  id: string;
+  name: string;            // used in structured refs: Sales[Revenue]
+  sheetId: string;
+  headerRow: number;
+  c1: number;
+  c2: number;
+  endRow: number;          // last data row (inclusive); kept in sync with data
+  banded?: boolean;
+  color?: string;
+}
+
+export interface Relationship {
+  id: string;
+  fromTable: string;       // many side (fact), table id
+  fromColumn: string;
+  toTable: string;         // one side (dimension), table id
+  toColumn: string;
+  active: boolean;
+}
+
+export interface Measure {
+  id: string;
+  name: string;
+  tableId: string;         // home table (for organisation only)
+  formula: string;         // e.g. SUM(Sales[Revenue]) / SUM(Sales[Units])
+  format?: string;
+}
+
+// ── Reports ────────────────────────────────────────────────────────────────
+
+export type Agg = 'sum' | 'avg' | 'count' | 'countDistinct' | 'min' | 'max' | 'median' | 'first' | 'none';
+export type DateLevel = 'year' | 'quarter' | 'month' | 'yearMonth' | 'day' | 'weekday';
+
+export interface FieldRef {
+  table?: string;          // table id (column field)
+  column?: string;
+  measure?: string;        // measure id
+  agg?: Agg;               // for column fields used as values
+  dateLevel?: DateLevel;   // for date columns used as categories
+  label?: string;          // display override
+}
+
+export type VisualType =
+  | 'card' | 'multiCard' | 'bar' | 'column' | 'stackedBar' | 'stackedColumn' | 'percentColumn'
+  | 'line' | 'area' | 'combo' | 'pie' | 'donut' | 'scatter' | 'waterfall' | 'funnel' | 'gauge'
+  | 'table' | 'matrix' | 'slicer' | 'text';
+
+export interface VisualFilter {
+  field: FieldRef;
+  values?: string[];                  // keep these category keys
+  op?: CondOp; value?: string; value2?: string;
+}
+
+export interface Visual {
+  id: string;
+  type: VisualType;
+  title?: string;
+  layout: { x: number; y: number; w: number; h: number };
+  category: FieldRef[];     // axis / rows / slicer field
+  series?: FieldRef;        // legend / matrix columns
+  values: FieldRef[];       // measures / aggregated columns
+  secondary?: FieldRef[];   // combo line values, gauge target, scatter y
+  filters: VisualFilter[];
+  sort?: { by: 'category' | 'value'; dir: 'asc' | 'desc' };
+  topN?: number;
+  format: {
+    showLabels?: boolean;
+    showLegend?: boolean;
+    color?: string;
+    palette?: string[];
+    numberFormat?: string;
+    text?: string;          // text box content
+    fontSize?: number;
+    slicerStyle?: 'list' | 'dropdown' | 'buttons';
+    target?: number;        // gauge max
+  };
+}
+
+export interface ReportPage {
+  id: string;
+  name: string;
+  visuals: Visual[];
+  filters: VisualFilter[];  // page-level filters
+}
+
+export interface Report {
+  id: string;
+  name: string;
+  pages: ReportPage[];
+}
+
+export interface PivotDef {
+  id: string;
+  name: string;
+  tableId: string;
+  rows: FieldRef[];
+  cols: FieldRef[];
+  values: FieldRef[];
+  filters: VisualFilter[];
+  showRowTotals: boolean;
+  showColTotals: boolean;
+  showSubtotals: boolean;
+  valueDisplay?: 'raw' | 'pctGrand' | 'pctRow' | 'pctCol';
+}
+
+export interface WorkbookSettings {
+  dateOrder: 'dmy' | 'mdy' | 'ymd';
+  currency: string;         // e.g. "₹", "$"
+  locale: string;
+}
+
+export interface Workbook {
+  id: string;
+  name: string;
+  sheets: Sheet[];
+  tables: Table[];
+  relationships: Relationship[];
+  measures: Measure[];
+  reports: Report[];
+  pivots: PivotDef[];
+  settings: WorkbookSettings;
+  version: number;          // file format version
+}
+
+export const FILE_FORMAT = 'MEEBI_WORKBOOK';
+export const FILE_VERSION = 2;

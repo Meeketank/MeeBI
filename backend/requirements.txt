@@ -1,6 +1,0 @@
-fastapi
-uvicorn
-polars
-duckdb
-openpyxl
-python-multipart

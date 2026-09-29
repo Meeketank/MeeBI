@@ -1,0 +1,297 @@
+// Grouped queries for report visuals, and pivot tables.
+
+import { CellError, isError, type FieldRef, type VisualFilter, type Value, type PivotDef } from './types';
+import { Model, Acc, keyOf, BLANK_KEY, type CatKey } from './model';
+
+export interface QueryInput {
+  category: FieldRef[];
+  series?: FieldRef;
+  values: FieldRef[];
+  filters: VisualFilter[];
+  sort?: { by: 'category' | 'value'; dir: 'asc' | 'desc' };
+  topN?: number;
+  maxGroups?: number;
+}
+
+export interface QueryRow { keys: CatKey[]; series?: CatKey; values: Value[] }
+export interface QueryResult { rows: QueryRow[]; totals: Value[]; seriesKeys: CatKey[]; error?: string; truncated?: boolean }
+
+const SEP = '\u0001';
+
+interface DimResolver { keys: CatKey[]; map: (row: number) => number }
+
+function resolveDims(model: Model, base: string, dims: FieldRef[]): DimResolver[] | string {
+  const out: DimResolver[] = [];
+  for (const d of dims) {
+    if (!d.table || !d.column) return 'Categories must be columns, not measures.';
+    const keys = model.fieldKeys(d);
+    if (!keys) return `Column ${d.column} no longer exists.`;
+    const map = model.rowMapper(base, d.table);
+    if (!map) {
+      const a = model.table(base)?.name, b = model.table(d.table)?.name;
+      return `No relationship path from ${a} to ${b}. Add one in Data → Relationships.`;
+    }
+    out.push({ keys, map });
+  }
+  return out;
+}
+
+const blankKey: CatKey = { key: BLANK_KEY, label: '(Blank)', sort: '￿' };
+
+function eqFilters(dims: FieldRef[], keys: CatKey[]): VisualFilter[] {
+  return dims.map((d, i) => ({ field: d, values: [keys[i].key] }));
+}
+
+/** Choose a table to enumerate category combinations from when only measures are present. */
+function enumerationBase(model: Model, dims: FieldRef[], values: FieldRef[]): string | null {
+  const candidates: string[] = [];
+  for (const v of values) { const m = v.measure ? model.measure(v.measure) : undefined; if (m?.tableId) candidates.push(m.tableId); }
+  for (const d of dims) if (d.table) candidates.push(d.table);
+  for (const t of model.wb.tables) candidates.push(t.id);
+  for (const c of candidates) {
+    const r = model.reachable(c);
+    if (dims.every(d => d.table && r.has(d.table))) return c;
+  }
+  return null;
+}
+
+export function runQuery(model: Model, q: QueryInput): QueryResult {
+  const dims = [...q.category, ...(q.series ? [q.series] : [])];
+  const nCat = q.category.length;
+  const maxGroups = q.maxGroups ?? 5000;
+  const masks = model.masks(q.filters);
+  const totals = q.values.map(v => model.fieldValue(v, masks));
+  if (!dims.length) return { rows: [{ keys: [], values: totals }], totals, seriesKeys: [] };
+
+  const groups = new Map<string, { keys: CatKey[]; accs: (Acc | null)[] }>();
+  let truncated = false;
+  const ensure = (keys: CatKey[]) => {
+    const gk = keys.map(k => k.key).join(SEP);
+    let g = groups.get(gk);
+    if (!g) {
+      if (groups.size >= maxGroups) { truncated = true; return null; }
+      g = { keys, accs: q.values.map(v => (v.measure ? null : new Acc(v.agg ?? 'sum'))) };
+      groups.set(gk, g);
+    }
+    return g;
+  };
+
+  // 1. column aggregations: one pass per base table
+  const byBase = new Map<string, number[]>();
+  q.values.forEach((v, i) => { if (!v.measure && v.table) { const l = byBase.get(v.table) ?? []; l.push(i); byBase.set(v.table, l); } });
+  for (const [base, idxs] of byBase) {
+    const ds = model.dataset(base);
+    if (!ds) return { rows: [], totals, seriesKeys: [], error: 'Table not found.' };
+    const res = resolveDims(model, base, dims);
+    if (typeof res === 'string') return { rows: [], totals, seriesKeys: [], error: res };
+    const mask = masks.get(base);
+    const cols = idxs.map(i => { const c = model.column(base, q.values[i].column!); return c ? c.ds.cols[c.idx] : null; });
+    if (cols.some(c => !c)) return { rows: [], totals, seriesKeys: [], error: 'A value column no longer exists.' };
+    for (let r = 0; r < ds.rowCount; r++) {
+      if (mask && !mask[r]) continue;
+      const keys = res.map(d => { const t = d.map(r); return t < 0 ? blankKey : d.keys[t]; });
+      const g = ensure(keys);
+      if (!g) continue;
+      idxs.forEach((vi, j) => g.accs[vi]!.add(cols[j]![r]));
+    }
+  }
+
+  // 2. measures: enumerate groups (from fact rows when there are no column values) then evaluate per group
+  const measureIdx = q.values.map((v, i) => (v.measure ? i : -1)).filter(i => i >= 0);
+  if (measureIdx.length) {
+    if (!byBase.size) {
+      const base = enumerationBase(model, dims, q.values);
+      if (!base) return { rows: [], totals, seriesKeys: [], error: 'These fields are not related. Add a relationship in Data → Relationships.' };
+      const res = resolveDims(model, base, dims);
+      if (typeof res === 'string') return { rows: [], totals, seriesKeys: [], error: res };
+      const ds = model.dataset(base)!;
+      const mask = masks.get(base);
+      for (let r = 0; r < ds.rowCount; r++) {
+        if (mask && !mask[r]) continue;
+        ensure(res.map(d => { const t = d.map(r); return t < 0 ? blankKey : d.keys[t]; }));
+      }
+    }
+    for (const g of groups.values()) {
+      const gm = model.masks([...q.filters, ...eqFilters(dims, g.keys)]);
+      (g as { mvals?: Map<number, Value> }).mvals = new Map(measureIdx.map(i => [i, model.fieldValue(q.values[i], gm)]));
+    }
+  }
+
+  let rows: QueryRow[] = [...groups.values()].map(g => ({
+    keys: g.keys.slice(0, nCat),
+    series: q.series ? g.keys[nCat] : undefined,
+    values: q.values.map((v, i) => (v.measure ? (g as { mvals?: Map<number, Value> }).mvals?.get(i) ?? null : g.accs[i]!.result())),
+  }));
+
+  const seriesMap = new Map<string, CatKey>();
+  for (const r of rows) if (r.series) seriesMap.set(r.series.key, r.series);
+  const seriesKeys = [...seriesMap.values()].sort((a, b) => cmpSort(a.sort, b.sort));
+
+  // sort & top N (by category combination)
+  const catTotal = new Map<string, number>();
+  for (const r of rows) {
+    const k = r.keys.map(x => x.key).join(SEP);
+    const v = r.values[0];
+    catTotal.set(k, (catTotal.get(k) ?? 0) + (typeof v === 'number' ? v : 0));
+  }
+  const sort = q.sort ?? { by: 'category', dir: 'asc' };
+  const catCmp = (a: QueryRow, b: QueryRow) => {
+    for (let i = 0; i < a.keys.length; i++) { const c = cmpSort(a.keys[i].sort, b.keys[i].sort); if (c) return c; }
+    return 0;
+  };
+  rows.sort((a, b) => {
+    let c: number;
+    if (sort.by === 'value') {
+      const va = catTotal.get(a.keys.map(x => x.key).join(SEP)) ?? 0, vb = catTotal.get(b.keys.map(x => x.key).join(SEP)) ?? 0;
+      c = va - vb;
+      if (!c) c = catCmp(a, b);
+    } else c = catCmp(a, b);
+    if (sort.dir === 'desc') c = -c;
+    if (!c && a.series && b.series) c = cmpSort(a.series.sort, b.series.sort);
+    return c;
+  });
+  if (q.topN && q.topN > 0) {
+    const ranked = [...catTotal.entries()].sort((a, b) => b[1] - a[1]).slice(0, q.topN).map(e => e[0]);
+    const keep = new Set(ranked);
+    rows = rows.filter(r => keep.has(r.keys.map(x => x.key).join(SEP)));
+  }
+  return { rows, totals, seriesKeys, truncated };
+}
+
+export function cmpSort(a: number | string, b: number | string): number {
+  if (typeof a === 'number' && typeof b === 'number') return a - b;
+  if (typeof a === 'number') return -1;
+  if (typeof b === 'number') return 1;
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/** Distinct values of a field (for slicers and filter pickers), respecting other filters. */
+export function distinctValues(model: Model, f: FieldRef, filters: VisualFilter[] = [], limit = 2000): CatKey[] {
+  if (!f.table || !f.column) return [];
+  const keys = model.fieldKeys(f);
+  if (!keys) return [];
+  const masks = model.masks(filters);
+  const mask = masks.get(f.table);
+  const seen = new Map<string, CatKey>();
+  for (let i = 0; i < keys.length && seen.size < limit; i++) if (!mask || mask[i]) if (!seen.has(keys[i].key)) seen.set(keys[i].key, keys[i]);
+  return [...seen.values()].sort((a, b) => cmpSort(a.sort, b.sort));
+}
+
+// ── Pivot tables ──────────────────────────────────────────────────────────
+
+export interface PivotHeader { keys: CatKey[]; level: number; kind: 'item' | 'subtotal' | 'grand' }
+export interface PivotResult {
+  rows: PivotHeader[];
+  cols: PivotHeader[];
+  cells: Value[][][];      // [row][col][value]
+  error?: string;
+  truncated?: boolean;
+}
+
+export function runPivot(model: Model, def: PivotDef): PivotResult {
+  const empty: PivotResult = { rows: [], cols: [], cells: [] };
+  const base = def.tableId;
+  const ds = model.dataset(base);
+  if (!ds) return { ...empty, error: 'Choose a source table.' };
+  const values = def.values.length ? def.values : [];
+  const rowRes = resolveDims(model, base, def.rows);
+  const colRes = resolveDims(model, base, def.cols);
+  if (typeof rowRes === 'string') return { ...empty, error: rowRes };
+  if (typeof colRes === 'string') return { ...empty, error: colRes };
+  const masks = model.masks(def.filters);
+  const mask = masks.get(base);
+  const R = def.rows.length, C = def.cols.length;
+  const valueCols = values.map(v => (v.measure ? null : v.table === base || !v.table ? model.column(base, v.column!) : null));
+  for (let i = 0; i < values.length; i++) if (!values[i].measure && !valueCols[i]) return { ...empty, error: `Value field ${values[i].column} must come from ${ds.table.name}, or use a measure.` };
+
+  // accumulators keyed by rowPrefix|colPrefix
+  const accs = new Map<string, (Acc | null)[]>();
+  const rowTree = new Map<string, CatKey[]>(); // prefix key → keys
+  const colTree = new Map<string, CatKey[]>();
+  const MAXK = 200_000;
+  let truncated = false;
+  for (let r = 0; r < ds.rowCount; r++) {
+    if (mask && !mask[r]) continue;
+    const rk = rowRes.map(d => { const t = d.map(r); return t < 0 ? blankKey : d.keys[t]; });
+    const ck = colRes.map(d => { const t = d.map(r); return t < 0 ? blankKey : d.keys[t]; });
+    for (let i = 0; i <= R; i++) { const p = rk.slice(0, i); const k = p.map(x => x.key).join(SEP); if (!rowTree.has(k)) rowTree.set(k, p); }
+    for (let j = 0; j <= C; j++) { const p = ck.slice(0, j); const k = p.map(x => x.key).join(SEP); if (!colTree.has(k)) colTree.set(k, p); }
+    for (let i = 0; i <= R; i++) {
+      const rp = rk.slice(0, i).map(x => x.key).join(SEP);
+      for (let j = 0; j <= C; j++) {
+        const cp = ck.slice(0, j).map(x => x.key).join(SEP);
+        const key = rp + '|' + cp;
+        let a = accs.get(key);
+        if (!a) {
+          if (accs.size > MAXK) { truncated = true; continue; }
+          a = values.map(v => (v.measure ? null : new Acc(v.agg ?? 'sum')));
+          accs.set(key, a);
+        }
+        values.forEach((v, vi) => { if (!v.measure) a![vi]!.add(valueCols[vi]!.ds.cols[valueCols[vi]!.idx][r]); });
+      }
+    }
+  }
+
+  const order = (tree: Map<string, CatKey[]>, depth: number, subtotals: boolean, grand: boolean, subtotalFirst: boolean): PivotHeader[] => {
+    const children = new Map<string, CatKey[][]>();
+    for (const keys of tree.values()) {
+      if (!keys.length) continue;
+      const parent = keys.slice(0, -1).map(x => x.key).join(SEP);
+      const l = children.get(parent) ?? []; l.push(keys); children.set(parent, l);
+    }
+    const out: PivotHeader[] = [];
+    const walk = (prefix: string, level: number) => {
+      const kids = (children.get(prefix) ?? []).sort((a, b) => cmpSort(a[a.length - 1].sort, b[b.length - 1].sort));
+      for (const k of kids) {
+        const kk = k.map(x => x.key).join(SEP);
+        if (level + 1 === depth) out.push({ keys: k, level, kind: 'item' });
+        else {
+          if (subtotals && subtotalFirst) out.push({ keys: k, level, kind: 'subtotal' });
+          else if (!subtotals) out.push({ keys: k, level, kind: 'subtotal' }); // group header row
+          walk(kk, level + 1);
+          if (subtotals && !subtotalFirst) out.push({ keys: k, level, kind: 'subtotal' });
+        }
+      }
+    };
+    if (depth > 0) walk('', 0);
+    if (grand || depth === 0) out.push({ keys: [], level: 0, kind: 'grand' });
+    return out;
+  };
+  const rows = order(rowTree, R, true, def.showColTotals !== false, true);
+  const cols = order(colTree, C, def.showSubtotals && C > 1, def.showRowTotals !== false, false).filter(h => C === 0 || h.kind !== 'subtotal' || def.showSubtotals);
+
+  const cells: Value[][][] = rows.map(rh => cols.map(ch => {
+    const key = rh.keys.map(x => x.key).join(SEP) + '|' + ch.keys.map(x => x.key).join(SEP);
+    const a = accs.get(key);
+    return values.map((v, vi) => {
+      if (v.measure) {
+        const f = [...def.filters, ...eqFilters(def.rows.slice(0, rh.keys.length), rh.keys), ...eqFilters(def.cols.slice(0, ch.keys.length), ch.keys)];
+        if (!a && (rh.keys.length || ch.keys.length)) return null;
+        return model.fieldValue(v, model.masks(f));
+      }
+      return a ? a[vi]!.result() : null;
+    });
+  }));
+
+  // show values as % of …
+  if (def.valueDisplay && def.valueDisplay !== 'raw') {
+    const gi = rows.findIndex(r => r.kind === 'grand');
+    const gj = cols.findIndex(c => c.kind === 'grand');
+    const num = (v: Value) => (typeof v === 'number' ? v : null);
+    const orig = cells.map(r => r.map(c => c.slice()));
+    for (let i = 0; i < rows.length; i++) for (let j = 0; j < cols.length; j++) {
+      cells[i][j] = cells[i][j].map((v, vi) => {
+        const x = num(v); if (x === null) return v;
+        let d: Value = null;
+        if (def.valueDisplay === 'pctGrand') d = gi >= 0 && gj >= 0 ? orig[gi][gj][vi] : null;
+        else if (def.valueDisplay === 'pctRow') d = gj >= 0 ? orig[i][gj][vi] : null;
+        else if (def.valueDisplay === 'pctCol') d = gi >= 0 ? orig[gi][j][vi] : null;
+        const dn = num(d);
+        return dn ? x / dn : dn === 0 ? new CellError('#DIV/0!') : null;
+      });
+    }
+  }
+  return { rows, cols, cells, truncated };
+}
+
+export { keyOf, isError };

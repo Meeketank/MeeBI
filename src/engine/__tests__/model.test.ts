@@ -1,0 +1,87 @@
+import { describe, it, expect } from 'vitest';
+import { CalcEngine } from '../calc';
+import { Model } from '../model';
+import { runQuery, runPivot, distinctValues } from '../query';
+import { createWorkbook, createTable, addSheet } from '../workbook';
+import type { Raw, Workbook, PivotDef } from '../types';
+import { dateToSerial } from '../values';
+
+function build() {
+  let wb: Workbook = createWorkbook();
+  const sales: Raw[][] = [
+    ['Date', 'CustID', 'Product', 'Units', 'Revenue'],
+    [dateToSerial(2025, 1, 5), 'C1', 'Widget', 10, 100],
+    [dateToSerial(2025, 1, 20), 'C2', 'Gadget', 5, 250],
+    [dateToSerial(2025, 2, 3), 'C1', 'Gadget', 2, 100],
+    [dateToSerial(2025, 3, 9), 'C3', 'Widget', 8, 80],
+    [dateToSerial(2025, 3, 15), 'C2', 'Widget', 1, 10],
+  ];
+  wb.sheets[0] = { ...wb.sheets[0], name: 'Sales', rows: sales, colStyles: { 0: { nf: 'yyyy-mm-dd' } } };
+  wb = createTable(wb, wb.sheets[0].id, { r1: 0, c1: 0, r2: 5, c2: 4 }, 'Sales').wb;
+  const r = addSheet(wb, 'Customers', [['CustID', 'Region'], ['C1', 'North'], ['C2', 'South'], ['C3', 'North']]);
+  wb = createTable(r.wb, r.sheet.id, { r1: 0, c1: 0, r2: 3, c2: 1 }, 'Customers').wb;
+  const [S, C] = wb.tables;
+  wb = { ...wb, relationships: [{ id: 'r1', fromTable: S.id, fromColumn: 'CustID', toTable: C.id, toColumn: 'CustID', active: true }] };
+  wb = { ...wb, measures: [
+    { id: 'm1', name: 'Total Revenue', tableId: S.id, formula: 'SUM(Sales[Revenue])' },
+    { id: 'm2', name: 'Rev per Unit', tableId: S.id, formula: '[Total Revenue]/SUM(Sales[Units])' },
+  ] };
+  const eng = new CalcEngine(wb);
+  return { wb, model: new Model(wb, eng), S, C };
+}
+
+describe('model', () => {
+  it('infers column types', () => {
+    const { model, S } = build();
+    expect(model.dataset(S.id)!.types).toEqual(['date', 'text', 'text', 'number', 'number']);
+  });
+  it('groups by a column with sum', () => {
+    const { model, S } = build();
+    const r = runQuery(model, { category: [{ table: S.id, column: 'Product' }], values: [{ table: S.id, column: 'Revenue', agg: 'sum' }], filters: [] });
+    expect(r.rows.map(x => [x.keys[0].label, x.values[0]])).toEqual([['Gadget', 350], ['Widget', 190]]);
+    expect(r.totals[0]).toBe(540);
+  });
+  it('groups by a related dimension column', () => {
+    const { model, S, C } = build();
+    const r = runQuery(model, { category: [{ table: C.id, column: 'Region' }], values: [{ table: S.id, column: 'Units', agg: 'sum' }], filters: [] });
+    expect(r.rows.map(x => [x.keys[0].label, x.values[0]])).toEqual([['North', 20], ['South', 6]]);
+  });
+  it('propagates dimension filters to the fact table', () => {
+    const { model, S, C } = build();
+    const r = runQuery(model, { category: [], values: [{ table: S.id, column: 'Revenue', agg: 'sum' }], filters: [{ field: { table: C.id, column: 'Region' }, values: ['ssouth'] }] });
+    expect(r.totals[0]).toBe(260);
+  });
+  it('evaluates measures per group and measures referencing measures', () => {
+    const { model, C } = build();
+    const r = runQuery(model, { category: [{ table: C.id, column: 'Region' }], values: [{ measure: 'm1' }, { measure: 'm2' }], filters: [] });
+    expect(r.rows.map(x => [x.keys[0].label, x.values[0]])).toEqual([['North', 280], ['South', 260]]);
+    expect(r.rows[0].values[1]).toBe(14);
+    expect(r.rows[1].values[1]).toBeCloseTo(260 / 6, 10);
+    expect(r.totals[1]).toBeCloseTo(540 / 26, 10);
+  });
+  it('groups dates by month', () => {
+    const { model, S } = build();
+    const r = runQuery(model, { category: [{ table: S.id, column: 'Date', dateLevel: 'yearMonth' }], values: [{ table: S.id, column: 'Revenue', agg: 'sum' }], filters: [] });
+    expect(r.rows.map(x => [x.keys[0].label, x.values[0]])).toEqual([['Jan 2025', 350], ['Feb 2025', 100], ['Mar 2025', 90]]);
+  });
+  it('supports series and top N', () => {
+    const { model, S } = build();
+    const r = runQuery(model, { category: [{ table: S.id, column: 'CustID' }], series: { table: S.id, column: 'Product' }, values: [{ table: S.id, column: 'Units', agg: 'sum' }], filters: [], topN: 2 });
+    expect(r.seriesKeys.map(k => k.label)).toEqual(['Gadget', 'Widget']);
+    expect(new Set(r.rows.map(x => x.keys[0].label))).toEqual(new Set(['C1', 'C3']));
+  });
+  it('lists distinct values', () => {
+    const { model, C } = build();
+    expect(distinctValues(model, { table: C.id, column: 'Region' }).map(k => k.label)).toEqual(['North', 'South']);
+  });
+  it('builds pivots with subtotals and % of grand total', () => {
+    const { model, S, C } = build();
+    const def: PivotDef = { id: 'p', name: 'P', tableId: S.id, rows: [{ table: C.id, column: 'Region' }, { table: S.id, column: 'Product' }], cols: [], values: [{ table: S.id, column: 'Revenue', agg: 'sum' }], filters: [], showRowTotals: true, showColTotals: true, showSubtotals: true };
+    const p = runPivot(model, def);
+    expect(p.rows.map(r => `${r.kind}:${r.keys.map(k => k.label).join('/')}`)).toEqual(['subtotal:North', 'item:North/Gadget', 'item:North/Widget', 'subtotal:South', 'item:South/Gadget', 'item:South/Widget', 'grand:']);
+    expect(p.cells.map(r => r[0][0])).toEqual([280, 100, 180, 260, 250, 10, 540]);
+    const pct = runPivot(model, { ...def, valueDisplay: 'pctGrand' });
+    expect(pct.cells[6][0][0]).toBe(1);
+    expect(pct.cells[0][0][0]).toBeCloseTo(280 / 540);
+  });
+});

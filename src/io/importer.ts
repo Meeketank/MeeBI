@@ -1,0 +1,351 @@
+// File import: .xlsx/.xlsm/.xls/.ods via SheetJS (plus our own reading of the
+// xlsx XML for fonts, borders, alignment, frozen panes and table
+// definitions), and .csv/.tsv/.txt via the CSV parser.
+
+import * as XLSX from 'xlsx';
+import type { Raw, Sheet, CellStyle, Range, Workbook, BorderSpec } from '../engine/types';
+import { createSheet, createTable, sanitizeSheetName, uniqueName, DEFAULT_ROWS, DEFAULT_COLS } from '../engine/workbook';
+import { cellKey, parseRange, parseA1 } from '../engine/address';
+import { parseCsvText, detectDateOrder, typeGrid } from './csv';
+import { detectTables } from './detect';
+
+export interface ImportedTable { sheetName: string; range: Range; name?: string }
+export interface ImportResult { sheets: Sheet[]; tables: ImportedTable[]; warnings: string[] }
+
+const textDecoder = new TextDecoder('utf-8');
+
+export async function importFile(file: File, dateOrder: 'dmy' | 'mdy'): Promise<ImportResult> {
+  const name = file.name;
+  const ext = name.split('.').pop()?.toLowerCase() ?? '';
+  const buf = new Uint8Array(await file.arrayBuffer());
+  if (['csv', 'tsv', 'txt'].includes(ext)) return importCsv(decodeText(buf), name.replace(/\.[^.]+$/, ''), dateOrder, ext === 'tsv' ? '\t' : undefined);
+  return importSpreadsheet(buf);
+}
+
+function decodeText(buf: Uint8Array): string {
+  const t = textDecoder.decode(buf);
+  // fall back to windows-1252 when UTF-8 decoding produced replacement chars
+  if (t.includes('�')) {
+    try { return new TextDecoder('windows-1252').decode(buf); } catch { /* ignore */ }
+  }
+  return t;
+}
+
+export function importCsv(text: string, baseName: string, fallbackOrder: 'dmy' | 'mdy', delimiter?: string): ImportResult {
+  const grid = parseCsvText(text, delimiter);
+  const sample: string[] = [];
+  for (let r = 1; r < Math.min(grid.length, 2000); r++) for (const c of grid[r]) sample.push(c);
+  const order = detectDateOrder(sample, fallbackOrder);
+  const { rows, colFormats } = typeGrid(grid, order, 1);
+  const sheet = createSheet(sanitizeSheetName(baseName || 'Data'), rows);
+  for (const [c, f] of Object.entries(colFormats)) sheet.colStyles[+c] = { nf: f };
+  sheet.freeze = { rows: 1, cols: 0 };
+  autoWidths(sheet);
+  const header = rows[0] ?? [];
+  const tables: ImportedTable[] = [];
+  if (rows.length > 1 && header.length) tables.push({ sheetName: sheet.name, range: { r1: 0, c1: 0, r2: rows.length - 1, c2: Math.max(0, header.length - 1) } });
+  styleHeaderRow(sheet, 0, 0, Math.max(0, header.length - 1));
+  return { sheets: [sheet], tables, warnings: [] };
+}
+
+function styleHeaderRow(sheet: Sheet, r: number, c1: number, c2: number) {
+  for (let c = c1; c <= c2; c++) sheet.styles[cellKey(r, c)] = { ...(sheet.styles[cellKey(r, c)] || {}), b: true };
+}
+
+/** Estimate column widths from content (like Excel's AutoFit on import). */
+export function autoWidths(sheet: Sheet, maxRows = 500) {
+  const widths: Record<number, number> = {};
+  for (let r = 0; r < Math.min(sheet.rows.length, maxRows); r++) {
+    const row = sheet.rows[r]; if (!row) continue;
+    row.forEach((v, c) => {
+      if (v === null || v === undefined) return;
+      const len = typeof v === 'number' ? Math.min(String(Math.round(v * 100) / 100).length + 3, 16) : String(v).length;
+      widths[c] = Math.max(widths[c] ?? 0, len);
+    });
+  }
+  for (const [c, len] of Object.entries(widths)) {
+    if (sheet.colWidths[+c] !== undefined) continue;
+    const px = Math.round(Math.min(320, Math.max(64, len * 7.5 + 20)));
+    if (px !== 100) sheet.colWidths[+c] = px;
+  }
+}
+
+// ── Spreadsheets via SheetJS ───────────────────────────────────────────────
+
+interface XlsxFiles { [path: string]: { content?: Uint8Array | ArrayBuffer | string } }
+
+function fileText(files: XlsxFiles | undefined, path: string): string | null {
+  if (!files) return null;
+  const f = files[path] ?? files['/' + path] ?? files[path.replace(/^\//, '')];
+  if (!f || f.content === undefined) return null;
+  const c = f.content;
+  if (typeof c === 'string') return c;
+  return textDecoder.decode(c instanceof Uint8Array ? c : new Uint8Array(c));
+}
+
+function resolvePath(base: string, target: string) {
+  if (target.startsWith('/')) return target.slice(1);
+  const parts = base.split('/'); parts.pop();
+  for (const seg of target.split('/')) { if (seg === '..') parts.pop(); else if (seg !== '.') parts.push(seg); }
+  return parts.join('/');
+}
+
+function relsMap(xml: string | null): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!xml) return out;
+  const re = /<Relationship\b[^>]*>/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(xml))) {
+    const id = /\bId="([^"]+)"/.exec(m[0])?.[1];
+    const target = /\bTarget="([^"]+)"/.exec(m[0])?.[1];
+    if (id && target) out[id] = target;
+  }
+  return out;
+}
+
+const attr = (tag: string, name: string) => new RegExp(`\\b${name}="([^"]*)"`).exec(tag)?.[1];
+
+function argb(tag: string | undefined): string | undefined {
+  if (!tag) return undefined;
+  const rgb = attr(tag, 'rgb');
+  if (rgb && rgb.length >= 6) return '#' + rgb.slice(-6).toUpperCase();
+  const idx = attr(tag, 'indexed');
+  if (idx !== undefined) {
+    const map: Record<string, string> = { '2': '#FF0000', '3': '#00FF00', '4': '#0000FF', '5': '#FFFF00', '8': '#000000', '9': '#FFFFFF', '10': '#FF0000', '12': '#0000FF' };
+    return map[idx];
+  }
+  const theme = attr(tag, 'theme');
+  if (theme !== undefined) {
+    const tmap: Record<string, string> = { '0': '#FFFFFF', '1': '#000000', '2': '#E7E6E6', '3': '#44546A', '4': '#4472C4', '5': '#ED7D31', '6': '#A5A5A5', '7': '#FFC000', '8': '#5B9BD5', '9': '#70AD47' };
+    return tmap[theme];
+  }
+  return undefined;
+}
+
+/** Parse styles.xml into a CellStyle per cellXfs index (fonts, fills, borders, alignment). */
+function parseStyles(xml: string | null): (CellStyle | null)[] {
+  if (!xml) return [];
+  const section = (name: string) => new RegExp(`<${name}\\b[^>]*>([\\s\\S]*?)</${name}>`).exec(xml)?.[1] ?? '';
+  const items = (body: string, tag: string) => {
+    const out: string[] = [];
+    const re = new RegExp(`<${tag}\\b[^>]*/>|<${tag}\\b[^>]*>[\\s\\S]*?</${tag}>`, 'g');
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(body))) out.push(m[0]);
+    return out;
+  };
+  const fonts = items(section('fonts'), 'font').map(f => {
+    const s: CellStyle = {};
+    if (/<b\s*\/>|<b\s+val="(1|true)"/.test(f)) s.b = true;
+    if (/<i\s*\/>|<i\s+val="(1|true)"/.test(f)) s.i = true;
+    if (/<u\b(?![^>]*val="none")/.test(f)) s.u = true;
+    if (/<strike\s*\/>|<strike\s+val="(1|true)"/.test(f)) s.s = true;
+    const sz = /<sz\s+val="([\d.]+)"/.exec(f)?.[1];
+    if (sz && +sz !== 11) s.fs = +sz;
+    const color = argb(/<color\b[^>]*\/?>/.exec(f)?.[0]);
+    if (color && color !== '#000000') s.fc = color;
+    const name = /<name\s+val="([^"]+)"/.exec(f)?.[1];
+    if (name && !/^calibri$/i.test(name)) s.ff = name;
+    return s;
+  });
+  const fills = items(section('fills'), 'fill').map(f => {
+    if (!/patternType="solid"/.test(f)) return undefined;
+    return argb(/<fgColor\b[^>]*\/?>/.exec(f)?.[0]);
+  });
+  const borders = items(section('borders'), 'border').map(b => {
+    const spec: BorderSpec = {};
+    const side = (name: string, key: keyof BorderSpec) => {
+      const m = new RegExp(`<${name}\\b([^>]*)(/>|>([\\s\\S]*?)</${name}>)`).exec(b);
+      if (!m || !/style="/.test(m[1])) return;
+      spec[key] = argb(/<color\b[^>]*\/?>/.exec(m[3] ?? '')?.[0]) ?? '#000000';
+    };
+    side('left', 'l'); side('right', 'r'); side('top', 't'); side('bottom', 'b');
+    return Object.keys(spec).length ? spec : undefined;
+  });
+  return items(section('cellXfs'), 'xf').map(xf => {
+    const s: CellStyle = {};
+    const fontId = attr(xf, 'fontId'), fillId = attr(xf, 'fillId'), borderId = attr(xf, 'borderId');
+    if (fontId !== undefined && fonts[+fontId]) Object.assign(s, fonts[+fontId]);
+    if (fillId !== undefined && fills[+fillId]) s.bg = fills[+fillId];
+    if (borderId !== undefined && borders[+borderId]) s.bd = borders[+borderId];
+    const al = /<alignment\b[^>]*>/.exec(xf)?.[0];
+    if (al) {
+      const h = attr(al, 'horizontal');
+      if (h === 'center' || h === 'centerContinuous') s.ha = 'center'; else if (h === 'right') s.ha = 'right'; else if (h === 'left') s.ha = 'left';
+      const v = attr(al, 'vertical');
+      if (v === 'center') s.va = 'middle'; else if (v === 'top') s.va = 'top';
+      if (attr(al, 'wrapText') === '1' || attr(al, 'wrapText') === 'true') s.wrap = true;
+      const ind = attr(al, 'indent'); if (ind && +ind > 0) s.indent = +ind;
+    }
+    return Object.keys(s).length ? s : null;
+  });
+}
+
+function applyXmlStyles(sheet: Sheet, sheetXml: string, xfStyles: (CellStyle | null)[]) {
+  if (!xfStyles.length || sheetXml.length > 40_000_000) return;
+  const re = /<c\b[^>]*\br="([A-Z]+\d+)"[^>]*\bs="(\d+)"|<c\b[^>]*\bs="(\d+)"[^>]*\br="([A-Z]+\d+)"/g;
+  let m: RegExpExecArray | null;
+  let n = 0;
+  while ((m = re.exec(sheetXml))) {
+    const ref = m[1] ?? m[4];
+    const idx = +(m[2] ?? m[3]);
+    const st = xfStyles[idx];
+    if (!st) continue;
+    const a = parseA1(ref);
+    if (!a) continue;
+    const k = cellKey(a.r, a.c);
+    sheet.styles[k] = { ...st, ...(sheet.styles[k] || {}) };
+    if (++n > 1_500_000) break;
+  }
+  // frozen panes
+  const pane = /<pane\b[^>]*>/.exec(sheetXml)?.[0];
+  if (pane && /state="frozen(Split)?"/.test(pane)) {
+    sheet.freeze = { rows: +(attr(pane, 'ySplit') ?? 0) || 0, cols: +(attr(pane, 'xSplit') ?? 0) || 0 };
+  }
+  if (/showGridLines="0"/.test(sheetXml)) sheet.showGridlines = false;
+}
+
+/** Move styles shared by (nearly) a whole column into column styles. */
+function collapseColumnStyles(sheet: Sheet) {
+  const byCol = new Map<number, Map<string, number>>();
+  const dataRows = sheet.rows.length;
+  if (dataRows < 20) return;
+  for (const [k, st] of Object.entries(sheet.styles)) {
+    const i = k.indexOf(':'); const r = +k.slice(0, i), c = +k.slice(i + 1);
+    if (r === 0) continue;
+    const j = JSON.stringify(st);
+    let m = byCol.get(c); if (!m) { m = new Map(); byCol.set(c, m); }
+    m.set(j, (m.get(j) || 0) + 1);
+  }
+  for (const [c, m] of byCol) {
+    let best = '', cnt = 0;
+    for (const [j, n] of m) if (n > cnt) { best = j; cnt = n; }
+    if (cnt < dataRows * 0.6) continue;
+    const colStyle = JSON.parse(best) as CellStyle;
+    sheet.colStyles[c] = colStyle;
+    for (let r = 1; r < sheet.rows.length + 5; r++) {
+      const k = cellKey(r, c);
+      const st = sheet.styles[k];
+      if (st && JSON.stringify(st) === best) delete sheet.styles[k];
+    }
+  }
+}
+
+export function importSpreadsheet(buf: Uint8Array): ImportResult {
+  const warnings: string[] = [];
+  const wb = XLSX.read(buf, { type: 'array', cellFormula: true, cellNF: true, cellStyles: true, cellDates: false, bookFiles: true, dense: false });
+  const files = (wb as unknown as { files?: XlsxFiles }).files;
+  const wbRels = relsMap(fileText(files, 'xl/_rels/workbook.xml.rels'));
+  const xfStyles = parseStyles(fileText(files, 'xl/styles.xml'));
+  const sheets: Sheet[] = [];
+  const tables: ImportedTable[] = [];
+  const taken: string[] = [];
+
+  wb.SheetNames.forEach((sname, si) => {
+    const ws = wb.Sheets[sname];
+    const name = uniqueName(sanitizeSheetName(sname), taken);
+    taken.push(name);
+    const sheet = createSheet(name, []);
+    if (!ws || !ws['!ref']) { sheets.push(sheet); return; }
+    const range = XLSX.utils.decode_range(ws['!ref']);
+    const rows: Raw[][] = [];
+    const styles: Record<string, CellStyle> = {};
+    for (const addr of Object.keys(ws)) {
+      if (addr[0] === '!') continue;
+      const cell = ws[addr] as XLSX.CellObject & { F?: string };
+      const a = XLSX.utils.decode_cell(addr);
+      let v: Raw = null;
+      if (cell.f !== undefined && cell.f !== '') {
+        const fx = String(cell.f).replace(/_xlfn\.|_xlws\./gi, '');
+        v = '=' + fx;
+      } else if (cell.t === 'n') v = typeof cell.v === 'number' ? cell.v : Number(cell.v);
+      else if (cell.t === 's' || cell.t === 'str') v = cell.v === undefined || cell.v === '' ? null : String(cell.v);
+      else if (cell.t === 'b') v = !!cell.v;
+      else if (cell.t === 'e') v = '=' + (cell.w ?? '#N/A');
+      else if (cell.t === 'd') v = cell.v instanceof Date ? (cell.v.getTime() - Date.UTC(1899, 11, 30)) / 86400000 : null;
+      if (v === null && !cell.z) continue;
+      (rows[a.r] ||= [])[a.c] = v;
+      if (cell.z && cell.z !== 'General' && typeof cell.z === 'string') styles[cellKey(a.r, a.c)] = { nf: cell.z };
+      const fill = (cell as unknown as { s?: { patternType?: string; fgColor?: { rgb?: string } } }).s;
+      if (fill?.patternType === 'solid' && fill.fgColor?.rgb) styles[cellKey(a.r, a.c)] = { ...(styles[cellKey(a.r, a.c)] || {}), bg: '#' + fill.fgColor.rgb.slice(-6) };
+    }
+    for (let r = 0; r < rows.length; r++) {
+      if (!rows[r]) { rows[r] = []; continue; }
+      const row = rows[r];
+      for (let c = 0; c < row.length; c++) if (row[c] === undefined) row[c] = null;
+    }
+    sheet.rows = rows;
+    sheet.styles = styles;
+    sheet.rowCount = Math.max(DEFAULT_ROWS, range.e.r + 50);
+    sheet.colCount = Math.max(DEFAULT_COLS, range.e.c + 5);
+    // merges
+    sheet.merges = (ws['!merges'] || []).map(m => ({ r1: m.s.r, c1: m.s.c, r2: m.e.r, c2: m.e.c }));
+    // column widths / hidden
+    (ws['!cols'] || []).forEach((col, c) => {
+      if (!col) return;
+      const px = col.wpx ?? (col.wch !== undefined ? Math.round(col.wch * 7 + 5) : col.width !== undefined ? Math.round(col.width * 7 + 5) : undefined);
+      if (px !== undefined) sheet.colWidths[c] = Math.max(20, Math.round(px * 1.1));
+      if (col.hidden) sheet.hiddenCols[c] = true;
+    });
+    (ws['!rows'] || []).forEach((row, r) => {
+      if (!row) return;
+      if (row.hpx) sheet.rowHeights[r] = Math.max(16, Math.round(row.hpx * 1.1));
+      if (row.hidden) sheet.hiddenRows[r] = true;
+    });
+    // XML-level extras: fonts/borders/alignment, freeze panes, tables
+    const rid = (wb.Workbook?.Sheets?.[si] as { id?: string } | undefined)?.id;
+    const target = rid ? wbRels[rid] : undefined;
+    const sheetPath = target ? resolvePath('xl/workbook.xml', target) : `xl/worksheets/sheet${si + 1}.xml`;
+    const sheetXml = fileText(files, sheetPath);
+    if (sheetXml) {
+      applyXmlStyles(sheet, sheetXml, xfStyles);
+      const sheetRels = relsMap(fileText(files, sheetPath.replace(/([^/]+)$/, '_rels/$1.rels')));
+      for (const m of sheetXml.matchAll(/<tablePart\b[^>]*r:id="([^"]+)"/g)) {
+        const t = sheetRels[m[1]];
+        if (!t) continue;
+        const txml = fileText(files, resolvePath(sheetPath, t));
+        const head = txml ? /<table\b[^>]*>/.exec(txml)?.[0] : undefined;
+        if (!head) continue;
+        const ref = attr(head, 'ref');
+        const rg = ref ? parseRange(ref) : null;
+        if (!rg || attr(head, 'headerRowCount') === '0') continue;
+        const totals = +(attr(head, 'totalsRowCount') ?? 0);
+        tables.push({ sheetName: name, range: { ...rg, r2: rg.r2 - totals }, name: attr(head, 'displayName') ?? attr(head, 'name') });
+      }
+    }
+    collapseColumnStyles(sheet);
+    if (!Object.keys(sheet.colWidths).length) autoWidths(sheet);
+    sheets.push(sheet);
+  });
+
+  // auto-detect tables where the file defines none
+  for (const s of sheets) {
+    const existing = tables.filter(t => t.sheetName === s.name).map(t => t.range);
+    for (const d of detectTables(s, existing)) {
+      const cells = (d.range.r2 - d.range.r1 + 1) * (d.range.c2 - d.range.c1 + 1);
+      if (cells < 4) continue;
+      tables.push({ sheetName: s.name, range: d.range, name: d.title });
+    }
+  }
+  if (!sheets.length) warnings.push('The file contains no sheets.');
+  return { sheets, tables, warnings };
+}
+
+/** Add imported sheets/tables to a workbook (replacing it when `replace`). */
+export function mergeImport(base: Workbook, res: ImportResult, replace: boolean): Workbook {
+  let wb: Workbook = replace ? { ...base, sheets: [], tables: [], relationships: [], measures: [], reports: [], pivots: [] } : base;
+  const nameMap = new Map<string, string>();
+  const newSheets = res.sheets.map(s => {
+    const name = uniqueName(s.name, wb.sheets.map(x => x.name));
+    nameMap.set(s.name, name);
+    return name === s.name ? s : { ...s, name };
+  });
+  wb = { ...wb, sheets: [...wb.sheets, ...newSheets] };
+  for (const t of res.tables) {
+    const sheet = wb.sheets.find(s => s.name === (nameMap.get(t.sheetName) ?? t.sheetName));
+    if (!sheet) continue;
+    // Excel-defined names are kept exactly so structured refs keep working
+    wb = createTable(wb, sheet.id, t.range, t.name || sheet.name).wb;
+  }
+  if (!wb.sheets.length) wb = { ...wb, sheets: [createSheet('Sheet1')] };
+  return wb;
+}

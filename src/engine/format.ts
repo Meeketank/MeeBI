@@ -1,0 +1,129 @@
+// Excel number-format rendering. Delegates to SheetJS SSF and adds the
+// pieces it lacks (section colours, Indian digit grouping).
+
+import { SSF } from 'xlsx';
+import { isError, type Value } from './types';
+import { numberToText } from './values';
+
+export interface Formatted { text: string; color?: string }
+
+const COLORS: Record<string, string> = {
+  red: '#dc2626', blue: '#2563eb', green: '#16a34a', black: '#111827', white: '#ffffff',
+  magenta: '#c026d3', cyan: '#0891b2', yellow: '#ca8a04',
+};
+
+function splitSections(fmt: string): string[] {
+  const out: string[] = [];
+  let cur = '', inQ = false, inB = false;
+  for (let i = 0; i < fmt.length; i++) {
+    const ch = fmt[i];
+    if (ch === '"') inQ = !inQ;
+    else if (!inQ && ch === '[') inB = true;
+    else if (!inQ && ch === ']') inB = false;
+    if (ch === '\\' && i + 1 < fmt.length) { cur += ch + fmt[++i]; continue; }
+    if (ch === ';' && !inQ && !inB) { out.push(cur); cur = ''; continue; }
+    cur += ch;
+  }
+  out.push(cur);
+  return out;
+}
+
+function sectionColor(fmt: string, v: number): string | undefined {
+  const secs = splitSections(fmt);
+  let sec = secs[0];
+  if (v < 0 && secs.length > 1) sec = secs[1];
+  else if (v === 0 && secs.length > 2) sec = secs[2];
+  const m = /\[(red|blue|green|black|white|magenta|cyan|yellow)\]/i.exec(sec);
+  return m ? COLORS[m[1].toLowerCase()] : undefined;
+}
+
+const INDIAN_RE = /#,##,##0(\.0+)?/;
+
+function formatIndian(fmt: string, v: number): string {
+  const m = INDIAN_RE.exec(fmt)!;
+  const decimals = m[1] ? m[1].length - 1 : 0;
+  const body = new Intl.NumberFormat('en-IN', { minimumFractionDigits: decimals, maximumFractionDigits: decimals }).format(Math.abs(v));
+  const prefix = fmt.slice(0, m.index).replace(/"/g, '');
+  const suffix = fmt.slice(m.index + m[0].length).replace(/"/g, '');
+  return (v < 0 ? '-' : '') + prefix + body + suffix;
+}
+
+const cache = new Map<string, boolean>();
+export function isDateFormat(fmt?: string): boolean {
+  if (!fmt || fmt === 'General' || fmt === '@') return false;
+  let r = cache.get(fmt);
+  if (r === undefined) {
+    try { r = !!SSF.is_date(fmt); } catch { r = false; }
+    cache.set(fmt, r);
+  }
+  return r;
+}
+
+export function formatValue(v: Value, fmt?: string): Formatted {
+  if (v === null) return { text: '' };
+  if (isError(v)) return { text: v.code, color: '#dc2626' };
+  if (typeof v === 'boolean') return { text: v ? 'TRUE' : 'FALSE' };
+  if (typeof v === 'string') {
+    if (fmt && fmt.includes('@') && fmt !== '@') {
+      try { return { text: SSF.format(fmt, v) }; } catch { /* fallthrough */ }
+    }
+    return { text: v };
+  }
+  if (!isFinite(v)) return { text: '#NUM!', color: '#dc2626' };
+  if (!fmt || fmt === 'General') return { text: generalNumber(v) };
+  if (fmt === '@') return { text: numberToText(v) };
+  try {
+    if (INDIAN_RE.test(fmt) && !isDateFormat(fmt)) return { text: formatIndian(splitSections(fmt)[0], v) };
+    if (isDateFormat(fmt) && (v < 0 || v > 2958465)) return { text: '#'.repeat(8) };
+    return { text: SSF.format(fmt, v), color: sectionColor(fmt, v) };
+  } catch {
+    return { text: generalNumber(v) };
+  }
+}
+
+export function generalNumber(v: number): string {
+  if (Number.isInteger(v) && Math.abs(v) < 1e11) return String(v);
+  try { return SSF.format('General', v); } catch { return numberToText(v); }
+}
+
+/** Display string for a value with an optional format (convenience). */
+export const fmt = (v: Value, f?: string) => formatValue(v, f).text;
+
+export const FORMAT_PRESETS: { label: string; code: string; example?: string }[] = [
+  { label: 'General', code: 'General' },
+  { label: 'Number', code: '#,##0.00' },
+  { label: 'Integer', code: '#,##0' },
+  { label: 'Currency ₹', code: '"₹"#,##0.00' },
+  { label: 'Currency ₹ (lakh)', code: '"₹"#,##,##0.00' },
+  { label: 'Currency $', code: '"$"#,##0.00' },
+  { label: 'Accounting', code: '_("₹"* #,##0.00_);_("₹"* (#,##0.00);_("₹"* "-"??_);_(@_)' },
+  { label: 'Short date', code: 'dd-mm-yyyy' },
+  { label: 'ISO date', code: 'yyyy-mm-dd' },
+  { label: 'Long date', code: 'dddd, mmmm d, yyyy' },
+  { label: 'Month-Year', code: 'mmm yyyy' },
+  { label: 'Time', code: 'h:mm:ss AM/PM' },
+  { label: 'Date & time', code: 'dd-mm-yyyy hh:mm' },
+  { label: 'Percentage', code: '0.00%' },
+  { label: 'Percentage (0)', code: '0%' },
+  { label: 'Fraction', code: '# ?/?' },
+  { label: 'Scientific', code: '0.00E+00' },
+  { label: 'Negative in red', code: '#,##0.00;[Red]-#,##0.00' },
+  { label: 'Text', code: '@' },
+];
+
+/** Increase/decrease decimals of a format code. */
+export function adjustDecimals(fmt: string | undefined, delta: number): string {
+  let f = !fmt || fmt === 'General' ? '0' : fmt;
+  if (isDateFormat(f)) return f;
+  return splitSections(f).map(sec => {
+    // find the last run of 0[.000]
+    const re = /(0)(\.0+)?/g;
+    let last: RegExpExecArray | null = null, x: RegExpExecArray | null;
+    while ((x = re.exec(sec))) last = x;
+    if (!last) return sec;
+    const cur = last[2] ? last[2].length - 1 : 0;
+    const next = Math.max(0, Math.min(10, cur + delta));
+    const rep = '0' + (next > 0 ? '.' + '0'.repeat(next) : '');
+    return sec.slice(0, last.index) + rep + sec.slice(last.index + last[0].length);
+  }).join(';');
+}
