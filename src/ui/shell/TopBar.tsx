@@ -1,0 +1,81 @@
+import { useEffect, useState } from 'react';
+import { FileSpreadsheet, FolderOpen, Save, Download, Upload, Undo2, Redo2, Plus, Settings, Keyboard, Home, CheckCircle2, Sparkles, FileDown, Printer } from 'lucide-react';
+import { useStore } from '../../store/store';
+import { useUi } from '../../store/ui';
+import { Menu, MenuTrigger, EditableText, IconBtn, Modal, Btn, Field, Select } from '../common';
+import { openAnyFile, saveWorkbookFile, exportXlsxFile, exportCsvFile, importIntoWorkbook, openSample } from './fileActions';
+
+export function TopBar() {
+  const name = useStore(s => s.wb.name);
+  const canUndo = useStore(s => s.undoStack.length > 0);
+  const canRedo = useStore(s => s.redoStack.length > 0);
+  const undoLabel = useStore(s => s.undoStack[s.undoStack.length - 1]?.label);
+  const redoLabel = useStore(s => s.redoStack[s.redoStack.length - 1]?.label);
+  const lastSavedAt = useStore(s => s.lastSavedAt);
+  const view = useStore(s => s.view);
+  const [settings, setSettings] = useState(false);
+  const s = useStore.getState;
+
+  useEffect(() => {
+    const save = () => saveWorkbookFile();
+    const open = () => openAnyFile();
+    window.addEventListener('meebi:save', save);
+    window.addEventListener('meebi:open', open);
+    return () => { window.removeEventListener('meebi:save', save); window.removeEventListener('meebi:open', open); };
+  }, []);
+
+  return (
+    <header className="flex h-12 shrink-0 items-center gap-2 border-b border-slate-200 bg-white px-3">
+      <button type="button" onClick={() => s().closeWorkbook()} className="flex items-center gap-2 rounded-md px-1.5 py-1 hover:bg-slate-100" title="Home">
+        <span className="flex h-7 w-7 items-center justify-center rounded-md bg-blue-600 text-white"><FileSpreadsheet className="h-4 w-4" /></span>
+        <span className="hidden text-[15px] font-bold tracking-tight text-slate-900 sm:inline">MeeBI</span>
+      </button>
+      <Menu trigger={o => <MenuTrigger open={o} label="File" className="h-8 px-2 text-sm" />} items={[
+        { label: 'New workbook', icon: <Plus className="h-4 w-4" />, onClick: () => s().newWorkbook() },
+        { label: 'Open…', icon: <FolderOpen className="h-4 w-4" />, shortcut: 'Ctrl+O', onClick: () => openAnyFile() },
+        { label: 'Open sample workbook', icon: <Sparkles className="h-4 w-4" />, onClick: () => openSample() },
+        { label: 'Home (recent workbooks)', icon: <Home className="h-4 w-4" />, onClick: () => s().closeWorkbook() },
+        { divider: true },
+        { label: 'Save as .meebi file…', icon: <Save className="h-4 w-4" />, shortcut: 'Ctrl+S', onClick: () => saveWorkbookFile() },
+        { label: 'Import data into this workbook…', icon: <Upload className="h-4 w-4" />, onClick: () => importIntoWorkbook() },
+        { divider: true },
+        { label: 'Export to Excel (.xlsx)', icon: <Download className="h-4 w-4" />, onClick: () => exportXlsxFile() },
+        { label: 'Export sheet as CSV', icon: <FileDown className="h-4 w-4" />, onClick: () => exportCsvFile() },
+        { label: view === 'report' ? 'Print / save report as PDF' : 'Print', icon: <Printer className="h-4 w-4" />, onClick: () => window.print() },
+        { divider: true },
+        { label: 'Workbook settings…', icon: <Settings className="h-4 w-4" />, onClick: () => setSettings(true) },
+        { label: 'Keyboard shortcuts', icon: <Keyboard className="h-4 w-4" />, onClick: () => useUi.getState().open('shortcuts') },
+      ]} />
+      <div className="mx-1 h-5 w-px bg-slate-200" />
+      <IconBtn label={canUndo ? `Undo ${undoLabel} (Ctrl+Z)` : 'Undo'} disabled={!canUndo} onClick={() => s().undo()}><Undo2 className="h-4 w-4" /></IconBtn>
+      <IconBtn label={canRedo ? `Redo ${redoLabel} (Ctrl+Y)` : 'Redo'} disabled={!canRedo} onClick={() => s().redo()}><Redo2 className="h-4 w-4" /></IconBtn>
+      <div className="mx-1 h-5 w-px bg-slate-200" />
+      <EditableText value={name} onChange={v => s().setWorkbookName(v)} className="truncate text-sm font-medium text-slate-800" inputClassName="text-sm w-64" />
+      <div className="flex-1" />
+      <span className="hidden items-center gap-1 text-xs text-slate-500 md:flex" title="Changes are saved automatically in this browser. Use File → Save to keep a copy as a file.">
+        {lastSavedAt ? <><CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />Saved in browser</> : 'Autosave on'}
+      </span>
+      <Btn size="sm" variant="secondary" onClick={() => saveWorkbookFile()} title="Save a copy as a .meebi file (Ctrl+S)"><Save className="h-3.5 w-3.5" />Save</Btn>
+      <Btn size="sm" variant="primary" onClick={() => exportXlsxFile()} title="Export to Excel"><Download className="h-3.5 w-3.5" />Export .xlsx</Btn>
+      {settings && <SettingsDialog onClose={() => setSettings(false)} />}
+    </header>
+  );
+}
+
+function SettingsDialog({ onClose }: { onClose: () => void }) {
+  const settings = useStore(s => s.wb.settings);
+  const [order, setOrder] = useState(settings.dateOrder);
+  const [cur, setCur] = useState(settings.currency);
+  return (
+    <Modal title="Workbook settings" onClose={onClose} width={420} footer={<><Btn onClick={onClose}>Cancel</Btn><Btn variant="primary" onClick={() => { useStore.getState().setSettings({ dateOrder: order, currency: cur }); onClose(); }}>Save</Btn></>}>
+      <div className="space-y-3">
+        <Field label="Date entry order" hint="How ambiguous dates like 03/04/2025 are read when you type or import them.">
+          <Select value={order} onChange={v => setOrder(v as 'dmy')} options={[{ value: 'dmy', label: 'Day / Month / Year (03/04 = 3 April)' }, { value: 'mdy', label: 'Month / Day / Year (03/04 = March 4)' }, { value: 'ymd', label: 'Year-Month-Day' }]} />
+        </Field>
+        <Field label="Default currency symbol">
+          <Select value={cur} onChange={setCur} options={['₹', '$', '€', '£', '¥'].map(c => ({ value: c, label: c }))} />
+        </Field>
+      </div>
+    </Modal>
+  );
+}

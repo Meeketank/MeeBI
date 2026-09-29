@@ -1,0 +1,67 @@
+import { useEffect, useState } from 'react';
+import { useStore } from './store/store';
+import { TopBar } from './ui/shell/TopBar';
+import { NavRail, Toasts, DropZone, StartScreen } from './ui/shell/Shell';
+import { Ribbon } from './ui/grid/Ribbon';
+import { FormulaBar } from './ui/grid/FormulaBar';
+import { Grid } from './ui/grid/Grid';
+import { SheetTabs } from './ui/grid/SheetTabs';
+import { GridDialogs } from './ui/grid/Dialogs';
+import { DataView } from './ui/data/DataView';
+import { PivotView } from './ui/pivot/PivotView';
+import { ReportView } from './ui/report/ReportView';
+import { lastOpenedId, loadLocal } from './io/persist';
+
+function SheetView() {
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <Ribbon />
+      <FormulaBar />
+      <Grid />
+      <SheetTabs />
+    </div>
+  );
+}
+
+function Workspace() {
+  const view = useStore(s => s.view);
+  return (
+    <div className="flex h-full flex-col">
+      <TopBar />
+      <div className="flex min-h-0 flex-1">
+        <NavRail />
+        <main className="flex min-w-0 flex-1 flex-col">
+          {view === 'sheet' && <SheetView />}
+          {view === 'data' && <DataView />}
+          {view === 'pivot' && <PivotView />}
+          {view === 'report' && <ReportView />}
+        </main>
+      </div>
+      <GridDialogs />
+    </div>
+  );
+}
+
+export default function App() {
+  const started = useStore(s => s.started);
+  const [booting, setBooting] = useState(true);
+  useEffect(() => {
+    // reopen the workbook that was open last time
+    lastOpenedId()
+      .then(id => (id ? loadLocal(id) : null))
+      .then(wb => { if (wb) useStore.getState().openWorkbook(wb); })
+      .catch(() => undefined)
+      .finally(() => setBooting(false));
+  }, []);
+  useEffect(() => {
+    const name = useStore.getState().wb.name;
+    document.title = started ? `${name} – MeeBI` : 'MeeBI';
+  });
+  if (booting) return <div className="flex h-full items-center justify-center text-sm text-slate-400">Loading…</div>;
+  return (
+    <DropZone>
+      {started ? <Workspace /> : <StartScreen />}
+      <Toasts />
+    </DropZone>
+  );
+}

@@ -7,6 +7,7 @@ import type { Raw, Sheet, CellStyle, Range, Workbook, BorderSpec } from '../engi
 import { createSheet, createTable, sanitizeSheetName, uniqueName, DEFAULT_ROWS, DEFAULT_COLS } from '../engine/workbook';
 import { cellKey, parseRange, parseA1 } from '../engine/address';
 import { parseCsvText, detectDateOrder, typeGrid } from './csv';
+import { formatValue } from '../engine/format';
 import { detectTables } from './detect';
 
 export interface ImportedTable { sheetName: string; range: Range; name?: string }
@@ -14,7 +15,7 @@ export interface ImportResult { sheets: Sheet[]; tables: ImportedTable[]; warnin
 
 const textDecoder = new TextDecoder('utf-8');
 
-export async function importFile(file: File, dateOrder: 'dmy' | 'mdy'): Promise<ImportResult> {
+export async function importFile(file: File, dateOrder: 'dmy' | 'mdy' | 'ymd'): Promise<ImportResult> {
   const name = file.name;
   const ext = name.split('.').pop()?.toLowerCase() ?? '';
   const buf = new Uint8Array(await file.arrayBuffer());
@@ -31,11 +32,11 @@ function decodeText(buf: Uint8Array): string {
   return t;
 }
 
-export function importCsv(text: string, baseName: string, fallbackOrder: 'dmy' | 'mdy', delimiter?: string): ImportResult {
+export function importCsv(text: string, baseName: string, fallbackOrder: 'dmy' | 'mdy' | 'ymd', delimiter?: string): ImportResult {
   const grid = parseCsvText(text, delimiter);
   const sample: string[] = [];
   for (let r = 1; r < Math.min(grid.length, 2000); r++) for (const c of grid[r]) sample.push(c);
-  const order = detectDateOrder(sample, fallbackOrder);
+  const order = detectDateOrder(sample, fallbackOrder === 'mdy' ? 'mdy' : 'dmy');
   const { rows, colFormats } = typeGrid(grid, order, 1);
   const sheet = createSheet(sanitizeSheetName(baseName || 'Data'), rows);
   for (const [c, f] of Object.entries(colFormats)) sheet.colStyles[+c] = { nf: f };
@@ -52,14 +53,19 @@ function styleHeaderRow(sheet: Sheet, r: number, c1: number, c2: number) {
   for (let c = c1; c <= c2; c++) sheet.styles[cellKey(r, c)] = { ...(sheet.styles[cellKey(r, c)] || {}), b: true };
 }
 
-/** Estimate column widths from content (like Excel's AutoFit on import). */
+/** Estimate column widths from displayed content (like Excel's AutoFit on import). */
 export function autoWidths(sheet: Sheet, maxRows = 500) {
   const widths: Record<number, number> = {};
   for (let r = 0; r < Math.min(sheet.rows.length, maxRows); r++) {
     const row = sheet.rows[r]; if (!row) continue;
     row.forEach((v, c) => {
       if (v === null || v === undefined) return;
-      const len = typeof v === 'number' ? Math.min(String(Math.round(v * 100) / 100).length + 3, 16) : String(v).length;
+      let len: number;
+      if (typeof v === 'number') {
+        const nf = sheet.styles[cellKey(r, c)]?.nf ?? sheet.colStyles[c]?.nf;
+        len = formatValue(v, nf).text.length + 1;
+      } else if (typeof v === 'string' && v.startsWith('=')) len = 10;
+      else len = String(v).length;
       widths[c] = Math.max(widths[c] ?? 0, len);
     });
   }
@@ -258,7 +264,7 @@ export function importSpreadsheet(buf: Uint8Array): ImportResult {
         const fx = String(cell.f).replace(/_xlfn\.|_xlws\./gi, '');
         v = '=' + fx;
       } else if (cell.t === 'n') v = typeof cell.v === 'number' ? cell.v : Number(cell.v);
-      else if (cell.t === 's' || cell.t === 'str') v = cell.v === undefined || cell.v === '' ? null : String(cell.v);
+      else if (cell.t === 's' || (cell.t as string) === 'str') v = cell.v === undefined || cell.v === '' ? null : String(cell.v);
       else if (cell.t === 'b') v = !!cell.v;
       else if (cell.t === 'e') v = '=' + (cell.w ?? '#N/A');
       else if (cell.t === 'd') v = cell.v instanceof Date ? (cell.v.getTime() - Date.UTC(1899, 11, 30)) / 86400000 : null;

@@ -1,0 +1,33 @@
+import { create } from 'zustand';
+
+export type DialogKind =
+  | 'formatCells' | 'find' | 'replace' | 'sort' | 'condFormat' | 'insertFunction' | 'goalSeek'
+  | 'removeDuplicates' | 'textToColumns' | 'createTable' | 'settings' | 'shortcuts' | 'goTo' | 'about';
+
+interface UiState {
+  showFormulas: boolean;
+  zoom: number;
+  dialog: { kind: DialogKind; payload?: unknown } | null;
+  traceCells: { sid: string; r: number; c: number }[] | null;
+  formatPainter: import('../engine/types').CellStyle | null;
+  setShowFormulas(b: boolean): void;
+  setZoom(z: number): void;
+  open(kind: DialogKind, payload?: unknown): void;
+  close(): void;
+  setTrace(t: UiState['traceCells']): void;
+  setFormatPainter(s: UiState['formatPainter']): void;
+}
+
+export const useUi = create<UiState>(set => ({
+  showFormulas: false,
+  zoom: 1,
+  dialog: null,
+  traceCells: null,
+  formatPainter: null,
+  setShowFormulas: showFormulas => set({ showFormulas }),
+  setZoom: zoom => set({ zoom: Math.max(0.5, Math.min(2, Math.round(zoom * 10) / 10)) }),
+  open: (kind, payload) => set({ dialog: { kind, payload } }),
+  close: () => { set({ dialog: null }); requestAnimationFrame(() => window.dispatchEvent(new Event('meebi:focus-grid'))); },
+  setTrace: traceCells => set({ traceCells }),
+  setFormatPainter: formatPainter => set({ formatPainter }),
+}));

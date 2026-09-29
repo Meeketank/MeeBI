@@ -52,10 +52,11 @@ export interface AutoFilter {
   criteria: Record<number, FilterCriterion>;          // keyed by absolute column
 }
 
-export type CondFormat =
-  | { id: string; kind: 'rule'; range: Range; op: CondOp; value: string; value2?: string; style: CellStyle }
-  | { id: string; kind: 'scale'; range: Range; min: string; mid?: string; max: string }
-  | { id: string; kind: 'bar'; range: Range; color: string };
+export type CondFormatInput =
+  | { kind: 'rule'; range: Range; op: CondOp; value: string; value2?: string; style: CellStyle }
+  | { kind: 'scale'; range: Range; min: string; mid?: string; max: string }
+  | { kind: 'bar'; range: Range; color: string };
+export type CondFormat = CondFormatInput & { id: string };
 
 export interface Sheet {
   id: string;

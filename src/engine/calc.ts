@@ -178,6 +178,8 @@ export class CalcEngine {
     this.recalc(changed);
   }
 
+  get volatileCount() { return this.volatile.size; }
+
   /** Recompute volatile functions (NOW, RAND…). */
   recalcVolatile() {
     this.recalc([], [...this.volatile]);
