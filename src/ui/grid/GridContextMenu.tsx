@@ -1,4 +1,5 @@
 import { Scissors, Copy, ClipboardPaste, Trash2, ArrowDownAZ, ArrowDownZA, Filter, Paintbrush, Table2, EyeOff, Eye, Crosshair, Rows, Columns } from 'lucide-react';
+import { askText } from '../ask';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { ContextMenu, type MenuItem } from '../common';
@@ -67,7 +68,7 @@ export function GridContextMenu({ x, y, area, onClose }: { x: number; y: number;
       { divider: true },
       { label: 'Hide', icon: <EyeOff className="h-4 w-4" />, onClick: () => s.hideCols(Array.from({ length: nCols }, (_, i) => rg.c1 + i), true) },
       { label: 'Unhide', icon: <Eye className="h-4 w-4" />, onClick: () => s.hideCols(Array.from({ length: nCols + 2 }, (_, i) => Math.max(0, rg.c1 - 1) + i), false) },
-      { label: 'Column width…', onClick: () => { const w = prompt('Column width (pixels)', String(sheet.colWidths[rg.c1] ?? 100)); if (w && +w > 0) s.setColWidth(sheet.id, Array.from({ length: nCols }, (_, i) => rg.c1 + i), +w); } },
+      { label: 'Column width…', onClick: async () => { const w = await askText('Column width (pixels)', String(sheet.colWidths[rg.c1] ?? 100)); if (w && +w > 0) s.setColWidth(sheet.id, Array.from({ length: nCols }, (_, i) => rg.c1 + i), +w); } },
     ];
   } else if (area === 'row') {
     items = [
@@ -79,7 +80,7 @@ export function GridContextMenu({ x, y, area, onClose }: { x: number; y: number;
       { divider: true },
       { label: 'Hide', icon: <EyeOff className="h-4 w-4" />, onClick: () => s.hideRows(Array.from({ length: nRows }, (_, i) => rg.r1 + i), true) },
       { label: 'Unhide', icon: <Eye className="h-4 w-4" />, onClick: () => s.hideRows(Array.from({ length: nRows + 2 }, (_, i) => Math.max(0, rg.r1 - 1) + i), false) },
-      { label: 'Row height…', onClick: () => { const h = prompt('Row height (pixels)', String(sheet.rowHeights[rg.r1] ?? 24)); if (h && +h > 0) s.setRowHeight(sheet.id, Array.from({ length: nRows }, (_, i) => rg.r1 + i), +h); } },
+      { label: 'Row height…', onClick: async () => { const h = await askText('Row height (pixels)', String(sheet.rowHeights[rg.r1] ?? 24)); if (h && +h > 0) s.setRowHeight(sheet.id, Array.from({ length: nRows }, (_, i) => rg.r1 + i), +h); } },
     ];
   } else {
     items = [

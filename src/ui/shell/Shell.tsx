@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
+import { askConfirm } from '../ask';
 import { Sheet as SheetIcon, Database, LayoutGrid, BarChart3, FileSpreadsheet, FolderOpen, Sparkles, Plus, Trash2, X, Info, AlertCircle, CheckCircle2, Upload, Keyboard } from 'lucide-react';
 import { useStore, type View } from '../../store/store';
 import { useUi } from '../../store/ui';
@@ -124,7 +125,7 @@ export function StartScreen() {
                   <div className="text-xs text-slate-500">{r.sheets} sheet{r.sheets === 1 ? '' : 's'} · {r.tables} table{r.tables === 1 ? '' : 's'} · {r.reports} report{r.reports === 1 ? '' : 's'} · {new Date(r.savedAt).toLocaleString()}</div>
                 </button>
                 <button type="button" title="Remove from this browser" className="rounded p-1.5 text-slate-400 opacity-0 hover:bg-red-50 hover:text-red-600 group-hover:opacity-100"
-                  onClick={async () => { if (confirm(`Remove "${r.name}" from this browser? Files you saved are not affected.`)) { await forgetLocal(r.id); setRecent(await listRecent()); } }}>
+                  onClick={async () => { if (await askConfirm(`Remove "${r.name}" from this browser? Files you saved are not affected.`)) { await forgetLocal(r.id); setRecent(await listRecent()); } }}>
                   <Trash2 className="h-4 w-4" />
                 </button>
               </div>
@@ -136,6 +137,9 @@ export function StartScreen() {
           <Feature title="A real data model" text="Turn ranges into tables, relate them, and write measures like SUM(Sales[Revenue]) / [Orders] that respond to filters." />
           <Feature title="Interactive reports" text="Drag-and-resize dashboards with cards, charts, tables, matrices and slicers. Click a bar to cross-filter the page." />
         </div>
+        <p className="mt-12 border-t border-slate-200 pt-4 text-xs text-slate-400">
+          Developed by <a className="font-medium text-slate-500 hover:underline" href="https://linkedin.com/in/meeketank" target="_blank" rel="noopener noreferrer">Meeket Tank</a> · Your data stays on this device.
+        </p>
       </div>
     </div>
   );

@@ -1,4 +1,5 @@
 // Field list (tables → columns, measures) and field wells with drag & drop,
+import { askText } from './ask';
 // shared by the pivot builder and the report editor.
 
 import { useMemo, useState, type ReactNode } from 'react';
@@ -141,7 +142,7 @@ export function FieldWell({ label, role, fields, onChange, max, hint, allowMeasu
       for (const l of levels) items.push({ label: l ? LEVEL_LABEL[l] : 'Exact date', checked: f.dateLevel === l, onClick: () => onChange(fields.map((x, j) => (j === i ? { ...x, dateLevel: l } : x))) });
     }
     items.push({ divider: true });
-    items.push({ label: 'Rename for this visual…', onClick: () => { const n = prompt('Display name', model.fieldLabel(f)); if (n !== null) onChange(fields.map((x, j) => (j === i ? { ...x, label: n.trim() || undefined } : x))); } });
+    items.push({ label: 'Rename for this visual…', onClick: async () => { const n = await askText('Display name', model.fieldLabel(f)); if (n !== null) onChange(fields.map((x, j) => (j === i ? { ...x, label: n.trim() || undefined } : x))); } });
     if (i > 0) items.push({ label: 'Move up', onClick: () => { const n = [...fields]; [n[i - 1], n[i]] = [n[i], n[i - 1]]; onChange(n); } });
     if (i < fields.length - 1) items.push({ label: 'Move down', onClick: () => { const n = [...fields]; [n[i + 1], n[i]] = [n[i], n[i + 1]]; onChange(n); } });
     items.push({ label: 'Remove', danger: true, onClick: () => onChange(fields.filter((_, j) => j !== i)) });

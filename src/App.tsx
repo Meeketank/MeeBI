@@ -11,6 +11,7 @@ import { DataView } from './ui/data/DataView';
 import { PivotView } from './ui/pivot/PivotView';
 import { ReportView } from './ui/report/ReportView';
 import { lastOpenedId, loadLocal } from './io/persist';
+import { AskHost } from './ui/ask';
 
 function SheetView() {
   return (
@@ -25,6 +26,22 @@ function SheetView() {
 
 function Workspace() {
   const view = useStore(s => s.view);
+  useEffect(() => {
+    // app-wide shortcuts when focus isn't in a text field (the grid handles its own)
+    const h = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement;
+      if (t.closest('input, textarea, select, [contenteditable="true"]') || document.querySelector('[role="dialog"]')) return;
+      if (!(e.ctrlKey || e.metaKey)) return;
+      const k = e.key.toLowerCase();
+      const s = useStore.getState();
+      if (k === 'z') { e.preventDefault(); if (e.shiftKey) s.redo(); else s.undo(); }
+      else if (k === 'y') { e.preventDefault(); s.redo(); }
+      else if (k === 's') { e.preventDefault(); window.dispatchEvent(new CustomEvent('meebi:save')); }
+      else if (k === 'o') { e.preventDefault(); window.dispatchEvent(new CustomEvent('meebi:open')); }
+    };
+    window.addEventListener('keydown', h);
+    return () => window.removeEventListener('keydown', h);
+  }, []);
   return (
     <div className="flex h-full flex-col">
       <TopBar />
@@ -62,6 +79,7 @@ export default function App() {
     <DropZone>
       {started ? <Workspace /> : <StartScreen />}
       <Toasts />
+      <AskHost />
     </DropZone>
   );
 }

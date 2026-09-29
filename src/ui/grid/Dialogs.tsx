@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
@@ -249,7 +249,7 @@ const RULE_OPS: CondOp[] = ['gt', 'gte', 'lt', 'lte', 'between', 'eq', 'neq', 'c
 function CondFormatDialog({ onClose, initialOp }: { onClose: () => void; initialOp?: CondOp }) {
   const { range } = useActive();
   const [kind, setKind] = useState<'rule' | 'scale' | 'bar'>('rule');
-  const [rangeText, setRangeText] = useState(rangeToA1({ ...range, r2: Math.min(range.r2, useStore.getState().wb.sheets.find(s => s.id === useStore.getState().activeSheetId)!.rows.length - 1 + 0) }));
+  const [rangeText, setRangeText] = useState(rangeToA1({ ...range, r2: Math.min(range.r2, useStore.getState().wb.sheets.find(s => s.id === useStore.getState().activeSheetId)!.rows.length - 1) }));
   const [op, setOp] = useState<CondOp>(initialOp ?? 'gt');
   const [v1, setV1] = useState('');
   const [v2, setV2] = useState('');
@@ -507,7 +507,9 @@ function ShortcutsDialog({ onClose }: { onClose: () => void }) {
   return (
     <Modal title="Keyboard shortcuts" onClose={onClose} width={560}>
       <div className="grid grid-cols-[200px_1fr] gap-x-4 gap-y-1.5 text-sm">
-        {SHORTCUTS.map(([k, d]) => (<><kbd key={k} className="rounded border border-slate-300 bg-slate-50 px-2 py-0.5 text-center font-mono text-xs text-slate-700">{k}</kbd><span key={k + 'd'} className="text-slate-600">{d}</span></>))}
+        {SHORTCUTS.map(([k, d]) => (
+          <Fragment key={k}><kbd className="rounded border border-slate-300 bg-slate-50 px-2 py-0.5 text-center font-mono text-xs text-slate-700">{k}</kbd><span className="text-slate-600">{d}</span></Fragment>
+        ))}
       </div>
     </Modal>
   );

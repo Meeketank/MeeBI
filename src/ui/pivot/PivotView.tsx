@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { askConfirm } from '../ask';
 import { LayoutGrid, Plus, Trash2, ChevronRight, ChevronDown, FileSpreadsheet, Table2, AlertTriangle } from 'lucide-react';
 import { useStore } from '../../store/store';
 import type { PivotDef, Value, Raw } from '../../engine/types';
@@ -114,7 +115,7 @@ function PivotEditor({ pivot }: { pivot: PivotDef }) {
           </span>
           <div className="flex-1" />
           <Btn size="sm" onClick={toSheet} disabled={!result.rows.length}><FileSpreadsheet className="h-3.5 w-3.5" />Copy to new sheet</Btn>
-          <Btn size="sm" variant="ghost" onClick={() => { if (confirm(`Delete pivot "${pivot.name}"?`)) useStore.getState().deletePivot(pivot.id); }} title="Delete pivot"><Trash2 className="h-3.5 w-3.5" /></Btn>
+          <Btn size="sm" variant="ghost" onClick={async () => { if (await askConfirm(`Delete pivot "${pivot.name}"?`)) useStore.getState().deletePivot(pivot.id); }} title="Delete pivot"><Trash2 className="h-3.5 w-3.5" /></Btn>
         </div>
         <div className="min-h-0 flex-1 overflow-auto bg-white p-4">
           {!table && <p className="text-sm text-red-600">The source table was removed. Pick another source table.</p>}

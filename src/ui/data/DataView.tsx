@@ -1,10 +1,11 @@
 import { useMemo, useState } from 'react';
+import { askConfirm } from '../ask';
 import { Database, Table2, Link2, Calculator, Plus, Trash2, ExternalLink, LayoutGrid, Wand2, MoreHorizontal, AlertTriangle, CheckCircle2, ArrowRight, Sparkles } from 'lucide-react';
 import { useStore } from '../../store/store';
 import type { Table, Measure, Relationship, Value } from '../../engine/types';
 import { isError } from '../../engine/types';
 import { keyOf, type ColType } from '../../engine/model';
-import { formatValue, isDateFormat } from '../../engine/format';
+import { formatValue } from '../../engine/format';
 import { rangeToA1 } from '../../engine/address';
 import { Btn, EditableText, EmptyState, Select, TextInput, Field, Menu, cx, Checkbox, Modal } from '../common';
 import { typeIcon } from '../fields';
@@ -109,7 +110,7 @@ function TableDetails({ table }: { table: Table }) {
           { label: 'Remove duplicate rows', onClick: () => { s().setActiveSheet(table.sheetId); const n = s().removeDuplicates({ r1: table.headerRow, c1: table.c1, r2: table.endRow, c2: table.c2 }, Array.from({ length: table.c2 - table.c1 + 1 }, (_, i) => table.c1 + i), true); s().setView('data'); s().toast(n ? `Removed ${n} duplicate row${n > 1 ? 's' : ''}.` : 'No duplicate rows.', 'info'); } },
           { label: 'Banded rows', checked: table.banded !== false, onClick: () => s().commit('Table style', wb => ({ ...wb, tables: wb.tables.map(t => (t.id === table.id ? { ...t, banded: t.banded === false } : t)) })) },
           { divider: true },
-          { label: 'Remove table (keep the data)', danger: true, onClick: () => { if (confirm(`Remove table ${table.name}? The cells stay on the sheet, but pivots, relationships and report fields that use it will break.`)) s().deleteTable(table.id); } },
+          { label: 'Remove table (keep the data)', danger: true, onClick: async () => { if (await askConfirm(`Remove table ${table.name}? The cells stay on the sheet, but pivots, relationships and report fields that use it will break.`)) s().deleteTable(table.id); } },
         ]} />
       </div>
 
@@ -464,7 +465,7 @@ function MeasureEditor({ measure, onSaved, onDeleted }: { measure?: Measure; onS
             className="w-full rounded-md border border-slate-300 p-2 font-mono text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20" />
         </Field>
         <div className="mt-2 flex flex-wrap items-center gap-1.5">
-          <Menu trigger={() => <Btn size="sm">Templates</Btn>} items={TEMPLATES.map(tp => ({ label: tp.label, onClick: () => setFormula(tp.make(t?.name ?? 'Table', firstNum, measures[0]?.name, measures[1]?.name)) }))} />
+          <Menu trigger={() => <Btn size="sm">Templates</Btn>} items={TEMPLATES.map(tp => ({ label: tp.label, onClick: () => { setFormula(tp.make(t?.name ?? 'Table', firstNum, measures[0]?.name, measures[1]?.name)); if (tp.label.includes('%')) setFormat('0.0%'); else if (/Count/.test(tp.label)) setFormat('#,##0'); } }))} />
           <Menu trigger={() => <Btn size="sm">Insert column</Btn>} items={() => tables.map(x => ({ label: x.name, submenu: (model.dataset(x.id)?.headers ?? []).map(h => ({ label: h, onClick: () => insert(`${x.name}[${h}]`) })) }))} />
           <Menu trigger={() => <Btn size="sm" disabled={!measures.length}>Insert measure</Btn>} items={measures.filter(m => m.id !== measure?.id).map(m => ({ label: m.name, onClick: () => insert(`[${m.name}]`) }))} />
           {['SUM(', 'AVERAGE(', 'COUNTROWS(', 'DISTINCTCOUNT(', 'DIVIDE(', 'CALCULATE(', 'ALL(', 'SUMX('].map(fn => <button type="button" key={fn} onClick={() => insert(fn)} className="rounded bg-slate-100 px-2 py-1 font-mono text-xs text-slate-700 hover:bg-slate-200">{fn.slice(0, -1)}</button>)}
@@ -472,13 +473,13 @@ function MeasureEditor({ measure, onSaved, onDeleted }: { measure?: Measure; onS
         <div className={cx('mt-4 rounded-lg border px-4 py-3', isError(preview) ? 'border-red-200 bg-red-50' : 'border-slate-200 bg-slate-50')}>
           <div className="text-xs font-medium uppercase tracking-wide text-slate-500">Result with no filters</div>
           <div className={cx('mt-0.5 text-2xl font-semibold tabular-nums', isError(preview) ? 'text-red-700' : 'text-slate-900')}>
-            {formula.trim() ? formatValue(preview, isDateFormat(format) ? format : format) .text || '(blank)' : '—'}
+            {formula.trim() ? formatValue(preview, format).text || '(blank)' : '—'}
           </div>
           {isError(preview) && preview.detail && <div className="mt-1 text-xs text-red-700">{preview.detail}</div>}
         </div>
         <div className="mt-4 flex gap-2">
           <Btn variant="primary" onClick={save} disabled={!name.trim() || !formula.trim() || nameClash}>{measure ? 'Save changes' : 'Create measure'}</Btn>
-          {measure && <Btn variant="ghost" className="text-red-600" onClick={() => { if (confirm(`Delete measure "${measure.name}"?`)) { useStore.getState().deleteMeasure(measure.id); onDeleted(); } }}><Trash2 className="h-4 w-4" />Delete</Btn>}
+          {measure && <Btn variant="ghost" className="text-red-600" onClick={async () => { if (await askConfirm(`Delete measure "${measure.name}"?`)) { useStore.getState().deleteMeasure(measure.id); onDeleted(); } }}><Trash2 className="h-4 w-4" />Delete</Btn>}
           {nameClash && <span className="self-center text-xs text-red-600">A measure with this name already exists.</span>}
         </div>
       </div>

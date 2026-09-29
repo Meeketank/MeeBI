@@ -1,4 +1,5 @@
 import { useMemo, useState, type ReactNode } from 'react';
+import { askConfirm, askText } from '../ask';
 import GridLayout, { WidthProvider, type Layout } from 'react-grid-layout';
 import {
   BarChart3, BarChartHorizontal, LineChart, AreaChart, PieChart, Donut, ScatterChart, Gauge, Table2, LayoutGrid, SlidersHorizontal, Type, Hash,
@@ -83,13 +84,13 @@ export function ReportView() {
       <div className="flex min-w-0 flex-1 flex-col">
         {/* toolbar */}
         <div className="no-print flex items-center gap-2 border-b border-slate-200 bg-white px-3 py-1.5">
-          <Menu trigger={() => <button type="button" className="flex items-center gap-1 rounded px-1.5 py-1 text-sm font-semibold text-slate-900 hover:bg-slate-100">{report.name}<MoreHorizontal className="h-4 w-4 text-slate-400" /></button>} items={[
+          <Menu trigger={() => <button type="button" className="flex max-w-[180px] items-center gap-1 whitespace-nowrap rounded px-1.5 py-1 text-sm font-semibold text-slate-900 hover:bg-slate-100"><span className="truncate">{report.name}</span><MoreHorizontal className="h-4 w-4 text-slate-400" /></button>} items={[
             ...reports.map(r => ({ label: r.name, checked: r.id === report.id, onClick: () => s().setActiveReport(r.id) })),
             { divider: true },
             { label: 'New report', icon: <Plus className="h-4 w-4" />, onClick: () => s().addReport() },
-            { label: 'Rename report…', onClick: () => { const n = prompt('Report name', report.name); if (n?.trim()) s().updateReport(report.id, r => ({ ...r, name: n.trim() }), 'Rename report'); } },
+            { label: 'Rename report…', onClick: async () => { const n = await askText('Report name', report.name); if (n?.trim()) s().updateReport(report.id, r => ({ ...r, name: n.trim() }), 'Rename report'); } },
             { label: 'Duplicate report', onClick: () => { const copy = { ...report, id: newId('rp'), name: report.name + ' (copy)', pages: report.pages.map(p => ({ ...p, id: newId('pg'), visuals: p.visuals.map(v => ({ ...v, id: newId('vz') })) })) }; s().commit('Duplicate report', wb => ({ ...wb, reports: [...wb.reports, copy] })); s().setActiveReport(copy.id); } },
-            { label: 'Delete report', danger: true, onClick: () => { if (confirm(`Delete report "${report.name}"?`)) s().deleteReport(report.id); } },
+            { label: 'Delete report', danger: true, onClick: async () => { if (await askConfirm(`Delete report "${report.name}"?`)) s().deleteReport(report.id); } },
           ]} />
           <div className="mx-1 h-5 w-px bg-slate-200" />
           <div className="flex items-center gap-0.5 overflow-x-auto">
@@ -131,14 +132,14 @@ export function ReportView() {
         <div className="no-print flex h-9 shrink-0 items-stretch border-t border-slate-200 bg-slate-50">
           {report.pages.map(p => (
             <button type="button" key={p.id} onClick={() => s().setActiveReport(report.id, p.id)} onContextMenu={e => { e.preventDefault(); setPageMenu({ x: e.clientX, y: e.clientY, id: p.id }); }}
-              onDoubleClick={() => { const n = prompt('Page name', p.name); if (n?.trim()) s().updateReport(report.id, r => ({ ...r, pages: r.pages.map(x => (x.id === p.id ? { ...x, name: n.trim() } : x)) }), 'Rename page'); }}
+              onDoubleClick={async () => { const n = await askText('Page name', p.name); if (n?.trim()) s().updateReport(report.id, r => ({ ...r, pages: r.pages.map(x => (x.id === p.id ? { ...x, name: n.trim() } : x)) }), 'Rename page'); }}
               className={cx('border-r border-slate-200 px-4 text-[13px]', p.id === page.id ? 'bg-white font-semibold text-blue-700 shadow-[inset_0_-2px_0_#2563eb]' : 'text-slate-600 hover:bg-slate-100')}>{p.name}</button>
           ))}
           <button type="button" title="New page" onClick={() => s().addPage()} className="flex w-9 items-center justify-center text-slate-500 hover:bg-slate-200"><Plus className="h-4 w-4" /></button>
           {pageMenu && <ContextMenu x={pageMenu.x} y={pageMenu.y} onClose={() => setPageMenu(null)} items={[
-            { label: 'Rename', onClick: () => { const pg = report.pages.find(x => x.id === pageMenu.id)!; const n = prompt('Page name', pg.name); if (n?.trim()) s().updateReport(report.id, r => ({ ...r, pages: r.pages.map(x => (x.id === pg.id ? { ...x, name: n.trim() } : x)) }), 'Rename page'); } },
+            { label: 'Rename', onClick: async () => { const pg = report.pages.find(x => x.id === pageMenu.id)!; const n = await askText('Page name', pg.name); if (n?.trim()) s().updateReport(report.id, r => ({ ...r, pages: r.pages.map(x => (x.id === pg.id ? { ...x, name: n.trim() } : x)) }), 'Rename page'); } },
             { label: 'Duplicate', onClick: () => { const pg = report.pages.find(x => x.id === pageMenu.id)!; const copy = { ...pg, id: newId('pg'), name: pg.name + ' (copy)', visuals: pg.visuals.map(v => ({ ...v, id: newId('vz') })) }; s().updateReport(report.id, r => ({ ...r, pages: [...r.pages, copy] }), 'Duplicate page'); s().setActiveReport(report.id, copy.id); } },
-            { label: 'Delete', danger: true, disabled: report.pages.length <= 1, onClick: () => { if (confirm('Delete this page?')) { s().updateReport(report.id, r => ({ ...r, pages: r.pages.filter(x => x.id !== pageMenu.id) }), 'Delete page'); s().setActiveReport(report.id); } } },
+            { label: 'Delete', danger: true, disabled: report.pages.length <= 1, onClick: async () => { if (await askConfirm('Delete this page?')) { s().updateReport(report.id, r => ({ ...r, pages: r.pages.filter(x => x.id !== pageMenu.id) }), 'Delete page'); s().setActiveReport(report.id); } } },
           ]} />}
         </div>
       </div>

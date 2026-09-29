@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { askConfirm } from '../ask';
 import { Plus, ZoomIn, ZoomOut } from 'lucide-react';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
@@ -28,7 +29,18 @@ export function SheetTabs() {
             onDragStart={() => setDragId(sh.id)}
             onDragOver={e => e.preventDefault()}
             onDrop={() => { if (dragId && dragId !== sh.id) s().moveSheet(dragId, i); setDragId(null); }}
-            onClick={() => { if (useEdit.getState().active && useEdit.getState().text.startsWith('=')) { s().setActiveSheet(sh.id); return; } if (useEdit.getState().active) useEdit.getState().commit('none'); s().setActiveSheet(sh.id); }}
+            onMouseDown={e => { if (useEdit.getState().active) e.preventDefault(); }}
+            onClick={() => {
+              const ed = useEdit.getState();
+              if (ed.active && ed.text.startsWith('=')) {
+                // pointing at another sheet: keep editing in the formula bar
+                useEdit.setState({ origin: sh.id === ed.sheetId ? 'cell' : 'bar' });
+                s().setActiveSheet(sh.id);
+                return;
+              }
+              if (ed.active) ed.commit('none');
+              s().setActiveSheet(sh.id);
+            }}
             onDoubleClick={() => setRenaming(sh.id)}
             onContextMenu={e => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, id: sh.id }); }}
             className={cx('relative flex min-w-[80px] max-w-[200px] cursor-pointer items-center border-r border-slate-200 px-3 text-[13px]',
@@ -51,7 +63,7 @@ export function SheetTabs() {
           { label: 'Move left', onClick: () => s().moveSheet(menu.id, Math.max(0, sheets.findIndex(x => x.id === menu.id) - 1)) },
           { label: 'Move right', onClick: () => s().moveSheet(menu.id, sheets.findIndex(x => x.id === menu.id) + 1) },
           { divider: true },
-          { label: 'Delete', danger: true, disabled: sheets.length <= 1, onClick: () => { const sh = sheets.find(x => x.id === menu.id); if (sh && confirm(`Delete sheet "${sh.name}"? You can undo this with Ctrl+Z.`)) s().deleteSheet(menu.id); } },
+          { label: 'Delete', danger: true, disabled: sheets.length <= 1, onClick: async () => { const sh = sheets.find(x => x.id === menu.id); if (sh && await askConfirm(`Delete sheet "${sh.name}"? You can undo this with Ctrl+Z.`)) s().deleteSheet(menu.id); } },
         ]} />
       )}
       {colorFor && <Popover anchor={colorFor.rect} onClose={() => setColorFor(null)}><ColorGrid noneLabel="No colour" onPick={c => { s().setTabColor(colorFor.id, c); setColorFor(null); }} /></Popover>}

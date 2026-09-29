@@ -1,12 +1,14 @@
 {
-  "name": "debt-mgmt-system",
+  "name": "meebi",
   "private": true,
-  "version": "1.0.0",
+  "version": "2.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc && vite build",
-    "preview": "vite preview"
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@formulajs/formulajs": "^4.6.1",
@@ -31,5 +33,6 @@
     "typescript": "^5.2.2",
     "vite": "^4.5.0",
     "vitest": "^2.1.9"
-  }
+  },
+  "description": "MeeBI \u2014 spreadsheets, data models, pivots and interactive reports in one offline web app."
 }

@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react';
+import { askConfirm } from '../ask';
 import {
   ClipboardPaste, Scissors, Copy, Paintbrush, Bold, Italic, Underline, Strikethrough, PaintBucket, Baseline, AlignLeft, AlignCenter, AlignRight,
   AlignVerticalJustifyStart, AlignVerticalJustifyCenter, AlignVerticalJustifyEnd, WrapText, Merge, Percent, Sigma, ArrowDownAZ, ArrowDownZA, Filter, FilterX,
@@ -207,7 +208,7 @@ export function Ribbon() {
               <Menu trigger={o => <MenuTrigger open={o} label="Delete" icon={<Trash2 className="h-4 w-4" />} compact />} items={[
                 { label: 'Delete rows', onClick: () => { const r = range(); s().deleteRows(r.r1, r.r2 - r.r1 + 1); } },
                 { label: 'Delete columns', onClick: () => { const r = range(); s().deleteCols(r.c1, r.c2 - r.c1 + 1); } },
-                { label: 'Delete sheet', danger: true, onClick: () => { if (confirm(`Delete sheet "${sheet.name}"?`)) s().deleteSheet(sheet.id); } },
+                { label: 'Delete sheet', danger: true, onClick: async () => { if (await askConfirm(`Delete sheet "${sheet.name}"?`)) s().deleteSheet(sheet.id); } },
               ]} />
               <Menu trigger={o => <MenuTrigger open={o} label="Format" icon={<Settings2 className="h-4 w-4" />} compact />} items={[
                 { label: 'Format cells…', shortcut: 'Ctrl+1', onClick: () => ui.open('formatCells') },
