@@ -7,13 +7,14 @@ import {
   duplicateSheet as duplicateSheetOp, moveSheet as moveSheetOp, insertOrDelete, sortRange as sortRangeOp, createTable as createTableOp,
   growTables, renameTable as renameTableOp, renameTableColumn as renameTableColumnOp, getRaw, getStyle, usedExtent, currentRegion, type CellUpdate, type SortKey,
 } from '../engine/workbook';
-import { normRange, newId, inRange, rangesIntersect } from '../engine/address';
+import { normRange, newId, inRange, rangesIntersect, colToLetters } from '../engine/address';
 import { parseInput } from '../engine/values';
 import { shiftFormula, isFormula, tokenize, FormulaSyntaxError, parse } from '../engine/formula/parser';
 import { saveLocal } from '../io/persist';
 import { isDateFormat } from '../engine/format';
 
 export type View = 'sheet' | 'data' | 'pivot' | 'report';
+export type ColumnTransform = 'trim' | 'upper' | 'lower' | 'proper' | 'toNumber' | 'toDate' | 'toText' | 'fillDown' | 'replace' | 'clean';
 
 export interface SheetSelection { anchor: CellAddr; focus: CellAddr }
 
@@ -110,6 +111,9 @@ interface Actions {
   renameTable(id: string, name: string): void;
   renameTableColumn(tableId: string, oldName: string, newName: string): void;
   setColumnFormat(tableId: string, column: string, nf: string): void;
+  transformColumn(tableId: string, column: string, op: ColumnTransform, arg?: { find?: string; replace?: string }): number;
+  addCalculatedColumn(tableId: string, name: string, formula: string): string | null;
+  removeBlankRows(tableId: string): number;
   addRelationship(r: Omit<Relationship, 'id'>): void;
   updateRelationship(id: string, p: Partial<Relationship>): void;
   deleteRelationship(id: string): void;
@@ -132,6 +136,8 @@ interface Actions {
   updatePage(fn: (p: ReportPage) => ReportPage, label?: string): void;
   addVisual(v: Partial<Visual> & Pick<Visual, 'type'>): Visual | null;
   updateVisual(id: string, fn: (v: Visual) => Visual, label?: string): void;
+  /** Slicer selections: saved with the report but not added to undo history. */
+  setVisualFiltersSilently(id: string, filters: Visual['filters']): void;
   deleteVisual(id: string): void;
   selectVisual(id?: string): void;
   setCrossFilter(cf?: CrossFilter): void;
@@ -697,6 +703,84 @@ export const useStore = create<Store>((set, get) => {
       const c = t.c1 + i;
       get().commit('Column format', w => mapSheet(w, t.sheetId, s => setStyles(s, { r1: t.headerRow + 1, c1: c, r2: Math.max(t.endRow, t.headerRow + 1), c2: c }, patchStyle({ nf }))));
     },
+    transformColumn(tableId, column, op, arg) {
+      const { wb, engine } = get();
+      const t = wb.tables.find(x => x.id === tableId);
+      if (!t) return 0;
+      const info = engine.tableInfo(t);
+      const i = info?.headers.findIndex(h => h.toLowerCase() === column.toLowerCase()) ?? -1;
+      if (i < 0) return 0;
+      const c = t.c1 + i;
+      const sheet = wb.sheets.find(x => x.id === t.sheetId)!;
+      const order = wb.settings.dateOrder;
+      const upd: CellUpdate[] = [];
+      let last: Raw = null;
+      let dateFmt = false;
+      for (let r = t.headerRow + 1; r <= t.endRow; r++) {
+        const v = getRaw(sheet, r, c);
+        if (isFormula(v)) continue;
+        let nv: Raw = v;
+        const str = v === null ? '' : String(v);
+        switch (op) {
+          case 'trim': if (typeof v === 'string') nv = v.replace(/\s+/g, ' ').trim(); break;
+          case 'clean': if (typeof v === 'string') nv = v.replace(/[\x00-\x1f\u00a0]/g, ' ').replace(/\s+/g, ' ').trim(); break;
+          case 'upper': if (typeof v === 'string') nv = v.toUpperCase(); break;
+          case 'lower': if (typeof v === 'string') nv = v.toLowerCase(); break;
+          case 'proper': if (typeof v === 'string') nv = v.toLowerCase().replace(/(^|[^a-z])([a-z])/g, (_m, p1, p2) => p1 + p2.toUpperCase()); break;
+          case 'toNumber': if (typeof v === 'string') { const n = Number(str.replace(/[,\s₹$€£]/g, '').replace(/^\((.*)\)$/, '-$1')); if (str.trim() !== '' && !isNaN(n)) nv = /%$/.test(str.trim()) ? Number(str.replace(/[%,\s]/g, '')) / 100 : n; } break;
+          case 'toDate': if (typeof v === 'string') { const p = parseInput(str, order); if (typeof p.value === 'number') { nv = p.value; dateFmt = true; } } break;
+          case 'toText': if (v !== null && typeof v !== 'string') nv = String(v); break;
+          case 'fillDown': if (v === null || v === '') nv = last; else last = v; break;
+          case 'replace': if (v !== null && arg?.find !== undefined && str.includes(arg.find)) { const rep = str.split(arg.find).join(arg.replace ?? ''); const p = parseInput(rep, order); nv = typeof v === 'string' ? rep : p.value; } break;
+        }
+        if (nv !== v) upd.push({ r, c, v: nv });
+      }
+      if (!upd.length && !dateFmt) return 0;
+      get().commit('Transform column', w => mapSheet(w, t.sheetId, sh => {
+        let x = setCells(sh, upd);
+        if (dateFmt) x = setStyles(x, { r1: t.headerRow + 1, c1: c, r2: t.endRow, c2: c }, patchStyle({ nf: 'yyyy-mm-dd' }));
+        if (op === 'toText') x = setStyles(x, { r1: t.headerRow + 1, c1: c, r2: t.endRow, c2: c }, patchStyle({ nf: '@' }));
+        return x;
+      }));
+      return upd.length;
+    },
+    addCalculatedColumn(tableId, name, formula) {
+      const { wb } = get();
+      const t = wb.tables.find(x => x.id === tableId);
+      if (!t) return 'Table not found';
+      const f = normalizeFormula(formula.startsWith('=') ? formula : '=' + formula);
+      const e = formulaError(f);
+      if (e) return e;
+      const c = t.c2 + 1;
+      const sheet = wb.sheets.find(x => x.id === t.sheetId)!;
+      for (let r = t.headerRow; r <= t.endRow; r++) if (getRaw(sheet, r, c) !== null) return `Column ${colToLetters(c)} next to the table isn't empty. Insert a column first.`;
+      const upd: CellUpdate[] = [{ r: t.headerRow, c, v: name.trim() || 'Column' }];
+      for (let r = t.headerRow + 1; r <= t.endRow; r++) upd.push({ r, c, v: f });
+      get().commit('Add calculated column', w => ({
+        ...mapSheet(w, t.sheetId, sh => setCells(sh, upd)),
+        tables: w.tables.map(x => (x.id === tableId ? { ...x, c2: c } : x)),
+      }));
+      return null;
+    },
+    removeBlankRows(tableId) {
+      const { wb } = get();
+      const t = wb.tables.find(x => x.id === tableId);
+      if (!t) return 0;
+      const sheet = wb.sheets.find(x => x.id === t.sheetId)!;
+      const keep: Raw[][] = [];
+      let removed = 0;
+      for (let r = t.headerRow + 1; r <= t.endRow; r++) {
+        const row: Raw[] = [];
+        let any = false;
+        for (let c = t.c1; c <= t.c2; c++) { const v = getRaw(sheet, r, c); row.push(v); if (v !== null && v !== '') any = true; }
+        if (any) keep.push(row); else removed++;
+      }
+      if (!removed) return 0;
+      const upd: CellUpdate[] = [];
+      for (let i = 0; t.headerRow + 1 + i <= t.endRow; i++) for (let c = t.c1; c <= t.c2; c++) upd.push({ r: t.headerRow + 1 + i, c, v: i < keep.length ? keep[i][c - t.c1] : null });
+      get().commit('Remove blank rows', w => ({ ...mapSheet(w, t.sheetId, sh => setCells(sh, upd)), tables: w.tables.map(x => (x.id === tableId ? { ...x, endRow: t.headerRow + Math.max(1, keep.length) } : x)) }));
+      return removed;
+    },
     addRelationship(r) {
       const dup = get().wb.relationships.find(x => x.fromTable === r.fromTable && x.toTable === r.toTable && x.fromColumn === r.fromColumn && x.toColumn === r.toColumn);
       if (dup) { get().toast('That relationship already exists.', 'error'); return; }
@@ -765,12 +849,16 @@ export const useStore = create<Store>((set, get) => {
       const maxY = page.visuals.reduce((m, x) => Math.max(m, x.layout.y + x.layout.h), 0);
       const size: Record<string, [number, number]> = { card: [3, 3], slicer: [3, 6], text: [6, 2], table: [6, 8], matrix: [6, 8], gauge: [4, 5], multiCard: [6, 3] };
       const [w, h] = size[v.type] ?? [6, 7];
-      const visual: Visual = { id: newId('vz'), category: [], values: [], filters: [], format: { showLegend: true, showLabels: false }, layout: { x: 0, y: maxY, w, h }, ...v } as Visual;
+      const visual: Visual = { category: [], values: [], filters: [], format: { showLegend: true, showLabels: false }, layout: { x: 0, y: maxY, w, h }, ...v, id: newId('vz') } as Visual;
       get().updatePage(p => ({ ...p, visuals: [...p.visuals, visual] }), 'Add visual');
       set({ selectedVisualId: visual.id });
       return visual;
     },
     updateVisual(id, fn, label = 'Edit visual') { get().updatePage(p => ({ ...p, visuals: p.visuals.map(v => (v.id === id ? fn(v) : v)) }), label); },
+    setVisualFiltersSilently(id, filters) {
+      const { wb, activeReportId, activePageId } = get();
+      apply({ ...wb, reports: wb.reports.map(r => (r.id !== activeReportId ? r : { ...r, pages: r.pages.map(p => (p.id !== activePageId ? p : { ...p, visuals: p.visuals.map(v => (v.id === id ? { ...v, filters } : v)) })) })) }, 'Slicer', false);
+    },
     deleteVisual(id) {
       get().updatePage(p => ({ ...p, visuals: p.visuals.filter(v => v.id !== id) }), 'Delete visual');
       set(s => ({ selectedVisualId: s.selectedVisualId === id ? undefined : s.selectedVisualId, crossFilter: s.crossFilter?.visualId === id ? undefined : s.crossFilter }));

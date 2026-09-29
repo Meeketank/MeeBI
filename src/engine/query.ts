@@ -59,8 +59,8 @@ export function runQuery(model: Model, q: QueryInput): QueryResult {
   const dims = [...q.category, ...(q.series ? [q.series] : [])];
   const nCat = q.category.length;
   const maxGroups = q.maxGroups ?? 5000;
-  const masks = model.masks(q.filters);
-  const totals = q.values.map(v => model.fieldValue(v, masks));
+  const masks = model.masksFor(q.filters);
+  const totals = q.values.map(v => model.fieldValue(v, q.filters));
   if (!dims.length) return { rows: [{ keys: [], values: totals }], totals, seriesKeys: [] };
 
   const groups = new Map<string, { keys: CatKey[]; accs: (Acc | null)[] }>();
@@ -112,8 +112,8 @@ export function runQuery(model: Model, q: QueryInput): QueryResult {
       }
     }
     for (const g of groups.values()) {
-      const gm = model.masks([...q.filters, ...eqFilters(dims, g.keys)]);
-      (g as { mvals?: Map<number, Value> }).mvals = new Map(measureIdx.map(i => [i, model.fieldValue(q.values[i], gm)]));
+      const gf = [...q.filters, ...eqFilters(dims, g.keys)];
+      (g as { mvals?: Map<number, Value> }).mvals = new Map(measureIdx.map(i => [i, model.fieldValue(q.values[i], gf)]));
     }
   }
 
@@ -170,8 +170,7 @@ export function distinctValues(model: Model, f: FieldRef, filters: VisualFilter[
   if (!f.table || !f.column) return [];
   const keys = model.fieldKeys(f);
   if (!keys) return [];
-  const masks = model.masks(filters);
-  const mask = masks.get(f.table);
+  const mask = model.masksFor(filters).get(f.table);
   const seen = new Map<string, CatKey>();
   for (let i = 0; i < keys.length && seen.size < limit; i++) if (!mask || mask[i]) if (!seen.has(keys[i].key)) seen.set(keys[i].key, keys[i]);
   return [...seen.values()].sort((a, b) => cmpSort(a.sort, b.sort));
@@ -198,7 +197,7 @@ export function runPivot(model: Model, def: PivotDef): PivotResult {
   const colRes = resolveDims(model, base, def.cols);
   if (typeof rowRes === 'string') return { ...empty, error: rowRes };
   if (typeof colRes === 'string') return { ...empty, error: colRes };
-  const masks = model.masks(def.filters);
+  const masks = model.masksFor(def.filters);
   const mask = masks.get(base);
   const R = def.rows.length, C = def.cols.length;
   const valueCols = values.map(v => (v.measure ? null : v.table === base || !v.table ? model.column(base, v.column!) : null));
@@ -267,7 +266,7 @@ export function runPivot(model: Model, def: PivotDef): PivotResult {
       if (v.measure) {
         const f = [...def.filters, ...eqFilters(def.rows.slice(0, rh.keys.length), rh.keys), ...eqFilters(def.cols.slice(0, ch.keys.length), ch.keys)];
         if (!a && (rh.keys.length || ch.keys.length)) return null;
-        return model.fieldValue(v, model.masks(f));
+        return model.fieldValue(v, f);
       }
       return a ? a[vi]!.result() : null;
     });

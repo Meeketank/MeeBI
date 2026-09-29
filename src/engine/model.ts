@@ -10,7 +10,7 @@ import { serialToParts, compareValues, toNumber } from './values';
 import { evaluate, Matrix, scalar, type EvalContext, type Result } from './formula/evaluator';
 import { registry } from './formula/functions';
 import { parseCached } from './calc';
-import { FormulaSyntaxError } from './formula/parser';
+import { FormulaSyntaxError, type Node } from './formula/parser';
 
 export type ColType = 'number' | 'date' | 'text' | 'bool';
 
@@ -294,34 +294,110 @@ export class Model {
 
   // ── Measures ───────────────────────────────────────────────────────────
 
+  private maskCache = new Map<string, Map<string, Mask>>();
+  private maskGen = -1;
+
+  /** Row masks for a filter context, memoised per recalculation generation. */
+  masksFor(filters: VisualFilter[]): Map<string, Mask> {
+    if (this.maskGen !== this.engine.generation) { this.maskCache.clear(); this.maskGen = this.engine.generation; }
+    const key = JSON.stringify(filters);
+    let m = this.maskCache.get(key);
+    if (!m) {
+      m = this.masks(filters);
+      if (this.maskCache.size > 500) this.maskCache.clear();
+      this.maskCache.set(key, m);
+    }
+    return m;
+  }
+
   /** Evaluate a measure formula under a filter context (DAX-style). */
-  evalMeasure(m: Measure | string, masks: Map<string, Mask>, depth = 0): Value {
+  evalMeasure(m: Measure | string, filters: VisualFilter[], depth = 0): Value {
     const formula = typeof m === 'string' ? m : m.formula;
-    if (depth > 20) return new CellError('#CIRC!', 'Measure references itself');
+    if (depth > 30) return new CellError('#CIRC!', 'Measure references itself');
     const ast = parseCached('=' + formula.replace(/^=/, ''));
     if (ast instanceof FormulaSyntaxError) return new CellError('#NAME?', ast.message);
-    const colMatrix = (tid: string, c1: number, c2: number) => {
-      const ds = this.dataset(tid)!;
-      const mask = masks.get(tid);
-      const rows: Value[][] = [];
-      for (let i = 0; i < ds.rowCount; i++) {
-        if (mask && !mask[i]) continue;
-        const row: Value[] = [];
-        for (let c = c1; c <= c2; c++) row.push(ds.cols[c][i]);
-        rows.push(row);
+    try {
+      return scalar(evaluate(ast, this.measureCtx(filters, depth), registry));
+    } catch (e) {
+      if (e instanceof CellError) return e;
+      return new CellError('#VALUE!', String(e));
+    }
+  }
+
+  private tableMatrix(tid: string, c1: number, c2: number, filters: VisualFilter[]): Matrix {
+    const ds = this.dataset(tid)!;
+    const mask = this.masksFor(filters).get(tid);
+    const rows: Value[][] = [];
+    for (let i = 0; i < ds.rowCount; i++) {
+      if (mask && !mask[i]) continue;
+      const row: Value[] = [];
+      for (let c = c1; c <= c2; c++) row.push(ds.cols[c][i]);
+      rows.push(row);
+    }
+    return new Matrix(rows);
+  }
+
+  private resolveTableRef(n: Node): Table | undefined {
+    if (n.k === 'name') return this.tableByName(n.v);
+    if (n.k === 'struct' && n.st.table && !n.st.cols) return this.tableByName(n.st.table);
+    return undefined;
+  }
+
+  private columnOf(n: Node): { table: Table; column: string } | undefined {
+    if (n.k !== 'struct' || !n.st.table || !n.st.cols) return undefined;
+    const t = this.tableByName(n.st.table);
+    return t ? { table: t, column: n.st.cols[0] } : undefined;
+  }
+
+  /** Apply CALCULATE filter arguments to a filter context. */
+  private applyCalcArgs(filters: VisualFilter[], args: Node[], ev: (n: Node) => Result): VisualFilter[] {
+    let out = [...filters];
+    const sameCol = (f: VisualFilter, tid: string, col: string) => f.field.table === tid && f.field.column?.toLowerCase() === col.toLowerCase();
+    for (const a of args) {
+      if (a.k === 'call' && (a.name === 'ALL' || a.name === 'REMOVEFILTERS' || a.name === 'ALLSELECTED')) {
+        if (!a.args.length) { out = []; continue; }
+        for (const x of a.args) {
+          const t = this.resolveTableRef(x);
+          if (t) { out = out.filter(f => f.field.table !== t.id); continue; }
+          const col = this.columnOf(x);
+          if (col) { out = out.filter(f => !sameCol(f, col.table.id, col.column)); continue; }
+          throw new CellError('#VALUE!', 'ALL() expects a table or column');
+        }
+        continue;
       }
-      if (!rows.length) rows.push(Array(c2 - c1 + 1).fill(null));
-      return new Matrix(rows);
-    };
+      if (a.k === 'call' && a.name === 'KEEPFILTERS' && a.args[0]) { out = [...out, ...this.applyCalcArgs([], [a.args[0]], ev)]; continue; }
+      if (a.k === 'bin' && ['=', '<>', '<', '>', '<=', '>='].includes(a.op)) {
+        const col = this.columnOf(a.l);
+        if (!col) throw new CellError('#VALUE!', 'CALCULATE filters must look like Table[Column] = value');
+        const v = scalar(ev(a.r));
+        if (isError(v)) throw v;
+        const c = this.column(col.table.id, col.column);
+        if (!c) throw new CellError('#REF!', `No column ${col.table.name}[${col.column}]`);
+        const field: FieldRef = { table: col.table.id, column: c.ds.headers[c.idx] };
+        out = out.filter(f => !sameCol(f, col.table.id, col.column));
+        const opMap: Record<string, CondOp> = { '<>': 'neq', '<': 'lt', '>': 'gt', '<=': 'lte', '>=': 'gte' };
+        if (a.op === '=') out.push({ field, values: [keyOf(v, c.ds.types[c.idx]).key] });
+        else out.push({ field, op: opMap[a.op], value: v === null ? '' : String(v) });
+        continue;
+      }
+      throw new CellError('#VALUE!', 'Unsupported CALCULATE argument');
+    }
+    return out;
+  }
+
+  private measureCtx(filters: VisualFilter[], depth: number, rowCtx?: { table: string; row: number }): EvalContext {
     const ctx: EvalContext = {
       row: 0, col: 0,
       range: () => { throw new CellError('#REF!', 'Measures cannot use cell references; use Table[Column]'); },
       struct: st => {
         if (!st.table) {
-          // [Name] → a measure
           const name = st.cols?.[0];
           const mm = name ? this.measureByName(name) : undefined;
-          if (mm) return this.evalMeasure(mm, masks, depth + 1);
+          if (mm) return this.evalMeasure(mm, filters, depth + 1);
+          if (rowCtx && name) {
+            const c = this.column(rowCtx.table, name);
+            if (c) return c.ds.cols[c.idx][rowCtx.row];
+          }
           throw new CellError('#NAME?', `Unknown measure [${name}]`);
         }
         const t = this.tableByName(st.table);
@@ -334,36 +410,53 @@ export class Model {
           c1 = c2 = a;
           if (st.cols[1]) { const b = ds.colIndex.get(st.cols[1].toLowerCase()); if (b !== undefined) c2 = b; }
         }
-        return colMatrix(t.id, Math.min(c1, c2), Math.max(c1, c2));
+        if (rowCtx && st.cols && c1 === c2) {
+          // row context: the value in the current row (or the related row, like RELATED())
+          const map = this.rowMapper(rowCtx.table, t.id);
+          if (map) { const r = map(rowCtx.row); return r < 0 ? null : ds.cols[c1][r]; }
+        }
+        return this.tableMatrix(t.id, Math.min(c1, c2), Math.max(c1, c2), filters);
       },
       name: name => {
         const mm = this.measureByName(name);
-        if (mm) return this.evalMeasure(mm, masks, depth + 1);
+        if (mm) return this.evalMeasure(mm, filters, depth + 1);
         const t = this.tableByName(name);
-        if (t) { const ds = this.dataset(t.id)!; return colMatrix(t.id, 0, ds.headers.length - 1); }
+        if (t) { const ds = this.dataset(t.id)!; return this.tableMatrix(t.id, 0, ds.headers.length - 1, filters); }
         return new CellError('#NAME?', `Unknown name ${name}`);
       },
+      calculate: nodes => {
+        if (!nodes.length) throw new CellError('#VALUE!');
+        const ev = (n: Node) => evaluate(n, ctx, registry);
+        const next = this.applyCalcArgs(filters, nodes.slice(1), ev);
+        return evaluate(nodes[0], this.measureCtx(next, depth + 1, rowCtx), registry);
+      },
+      iterate: (tableNode, expr) => {
+        const t = this.resolveTableRef(tableNode);
+        if (!t) throw new CellError('#VALUE!', 'The first argument must be a table name');
+        const ds = this.dataset(t.id)!;
+        const mask = this.masksFor(filters).get(t.id);
+        const out: Value[] = [];
+        for (let r = 0; r < ds.rowCount; r++) {
+          if (mask && !mask[r]) continue;
+          out.push(scalar(evaluate(expr, this.measureCtx(filters, depth + 1, { table: t.id, row: r }), registry)));
+        }
+        return out;
+      },
     };
-    try {
-      const r: Result = evaluate(ast, ctx, registry);
-      return scalar(r);
-    } catch (e) {
-      if (e instanceof CellError) return e;
-      return new CellError('#VALUE!', String(e));
-    }
+    return ctx;
   }
 
-  /** Aggregate or measure value for a field over rows allowed by masks. */
-  fieldValue(f: FieldRef, masks: Map<string, Mask>): Value {
+  /** Aggregate or measure value for a field under a filter context. */
+  fieldValue(f: FieldRef, filters: VisualFilter[]): Value {
     if (f.measure) {
       const m = this.measure(f.measure);
-      return m ? this.evalMeasure(m, masks) : new CellError('#REF!');
+      return m ? this.evalMeasure(m, filters) : new CellError('#REF!', 'Measure was deleted');
     }
     if (!f.table || !f.column) return null;
     const c = this.column(f.table, f.column);
     if (!c) return new CellError('#REF!', `Column ${f.column} not found`);
     const acc = new Acc(f.agg ?? 'sum');
-    const mask = masks.get(f.table);
+    const mask = this.masksFor(filters).get(f.table);
     const col = c.ds.cols[c.idx];
     for (let i = 0; i < col.length; i++) if (!mask || mask[i]) acc.add(col[i]);
     return acc.result();

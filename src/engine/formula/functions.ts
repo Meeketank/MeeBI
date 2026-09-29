@@ -795,6 +795,28 @@ def('DROP', eager(a => {
 def('VSTACK', eager(a => { const ms = a.map(asMatrix); const w = Math.max(...ms.map(m => m.w)); return new Matrix(ms.flatMap(m => m.rows.map(r => Array.from({ length: w }, (_, i) => (i < r.length ? r[i] : err('#N/A')))))); }));
 def('HSTACK', eager(a => { const ms = a.map(asMatrix); const h = Math.max(...ms.map(m => m.h)); return new Matrix(Array.from({ length: h }, (_, r) => ms.flatMap(m => (r < m.h ? m.rows[r] : Array(m.w).fill(err('#N/A')))))); }));
 
+// ── Data-model (DAX-style) helpers ──────────────────────────────────────
+// In measures these get filter/row context from the model; in cells they
+// fall back to plain array semantics.
+
+def('CALCULATE', (nodes, ev, ctx) => (ctx.calculate ? ctx.calculate(nodes) : ev(nodes[0])));
+def(['ALL', 'REMOVEFILTERS', 'VALUES'], (nodes, ev) => (nodes[0] ? ev(nodes[0]) : err('#VALUE!')));
+def('RELATED', (nodes, ev) => ev(nodes[0]));
+def('COUNTROWS', eager(a => { const m = asMatrix(a[0]); return m.h; }));
+def('DISTINCTCOUNT', eager(a => { const s = new Set<string>(); for (const v of allValues(a)) { if (v === null || v === '') continue; s.add(typeof v === 'string' ? 's' + v.trim().toLowerCase() : typeof v + String(v)); } return s.size; }));
+def('DIVIDE', sfn(2, 3, (a, b, alt) => { const x = num(a), y = num(b); if (y === 0) return isMissing(alt) ? null : alt; return cleanFloat(x / y); }));
+const xAgg = (reduce: (xs: number[], all: Value[]) => Value): FnImpl => (nodes, ev, ctx) => {
+  if (nodes.length < 2) return err('#VALUE!');
+  const vals = ctx.iterate ? ctx.iterate(nodes[0], nodes[1]) : asMatrix(ev(nodes[1])).flat();
+  for (const v of vals) if (isError(v)) return v;
+  return reduce(vals.filter((v): v is number => typeof v === 'number'), vals);
+};
+def('SUMX', xAgg(xs => sum(xs)));
+def('AVERAGEX', xAgg(xs => (xs.length ? cleanFloat(mean(xs)) : err('#DIV/0!'))));
+def('MINX', xAgg(xs => (xs.length ? Math.min(...xs) : 0)));
+def('MAXX', xAgg(xs => (xs.length ? Math.max(...xs) : 0)));
+def('COUNTX', xAgg((_xs, all) => all.filter(v => v !== null && v !== '').length));
+
 // ── formula.js fallback ──────────────────────────────────────────────────
 
 function toJs(r: Result): unknown {

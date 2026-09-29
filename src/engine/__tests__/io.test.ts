@@ -1,0 +1,44 @@
+import { it, expect } from 'vitest';
+import { sampleWorkbook } from '../../io/sample';
+import { CalcEngine } from '../calc';
+import { exportXlsx, exportCsv } from '../../io/exporter';
+import { importSpreadsheet, importCsv, mergeImport } from '../../io/importer';
+import { legacyTankToWorkbook } from '../../io/persist';
+import { createWorkbook } from '../workbook';
+
+it('round-trips the sample workbook through .xlsx', async () => {
+  const wb = sampleWorkbook();
+  const eng = new CalcEngine(wb);
+  const blob = await exportXlsx(wb, eng);
+  const buf = new Uint8Array(await blob.arrayBuffer());
+  const res = importSpreadsheet(buf);
+  expect(res.sheets.map(s => s.name)).toEqual(['Sales', 'Customers', 'Products']);
+  const back = mergeImport(createWorkbook(), res, true);
+  const eng2 = new CalcEngine(back);
+  const s0 = back.sheets[0];
+  // structured refs were rewritten to A1 refs and still compute the same values
+  expect(String(s0.rows[1][6])).toMatch(/^=E2\*XLOOKUP\(D2,Products!\$A\$2:\$A\$9/);
+  for (let r = 1; r <= 5; r++) expect(eng2.getValue(s0.id, r, 6)).toBe(eng.getValue(wb.sheets[0].id, r, 6));
+  expect(back.tables.length).toBe(3);
+  expect(s0.colStyles[1]?.nf ?? s0.styles['1:1']?.nf).toMatch(/yy/);
+});
+
+it('imports CSV with types, formats and a table', () => {
+  const res = importCsv('Date,Region,Amount,Rate\n13/01/2025,North,"1,200.50",5%\n14/01/2025,South,300,10%\n', 'data', 'mdy');
+  const wb = mergeImport(createWorkbook(), res, true);
+  const s = wb.sheets[0];
+  expect(s.rows[1][0]).toBe(45670);           // day-first detected from 13/01
+  expect(s.rows[1][2]).toBe(1200.5);
+  expect(s.rows[2][3]).toBe(0.1);
+  expect(s.colStyles[0]?.nf).toBe('yyyy-mm-dd');
+  expect(wb.tables[0].name).toBe('data');
+  const eng = new CalcEngine(wb);
+  expect(exportCsv(s, eng).split('\r\n')[1]).toBe('2025-01-13,North,1200.5,0.05');
+});
+
+it('converts legacy .tank workspaces', () => {
+  const { wb } = legacyTankToWorkbook({ allCleanedTables: { Sales_T1: { headers: ['A', 'B'], rows: [{ A: 'x', B: '12' }, { A: 'y', B: 3 }] } } });
+  expect(wb.sheets[0].name).toBe('Sales');
+  expect(wb.sheets[0].rows[1]).toEqual(['x', 12]);
+  expect(wb.tables).toHaveLength(1);
+});

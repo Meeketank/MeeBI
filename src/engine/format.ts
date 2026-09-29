@@ -38,6 +38,7 @@ function sectionColor(fmt: string, v: number): string | undefined {
 }
 
 const INDIAN_RE = /#,##,##0(\.0+)?/;
+const OPTIONAL_DEC_RE = /^((?:"[^"]*")?)(#,##)?0\.(#+)((?:"[^"]*")?)$/;
 
 function formatIndian(fmt: string, v: number): string {
   const m = INDIAN_RE.exec(fmt)!;
@@ -75,6 +76,13 @@ export function formatValue(v: Value, fmt?: string): Formatted {
   try {
     if (INDIAN_RE.test(fmt) && !isDateFormat(fmt)) return { text: formatIndian(splitSections(fmt)[0], v) };
     if (isDateFormat(fmt) && (v < 0 || v > 2958465)) return { text: '#'.repeat(8) };
+    const opt = OPTIONAL_DEC_RE.exec(fmt);
+    if (opt) {
+      // optional decimals like #,##0.## (SSF doesn't support them)
+      const body = new Intl.NumberFormat('en-US', { maximumFractionDigits: opt[3].length, useGrouping: !!opt[2] }).format(Math.abs(v));
+      const pre = opt[1].replace(/"/g, ''), post = opt[4].replace(/"/g, '');
+      return { text: (v < 0 ? '-' : '') + pre + body + post };
+    }
     return { text: SSF.format(fmt, v), color: sectionColor(fmt, v) };
   } catch {
     return { text: generalNumber(v) };

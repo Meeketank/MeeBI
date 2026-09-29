@@ -84,4 +84,23 @@ describe('model', () => {
     expect(pct.cells[6][0][0]).toBe(1);
     expect(pct.cells[0][0][0]).toBeCloseTo(280 / 540);
   });
+  it('supports DAX-style CALCULATE, ALL, SUMX with RELATED, DIVIDE, COUNTROWS', () => {
+    const { model, C } = build();
+    const add = (name: string, formula: string) => { const m = { id: name, name, tableId: C.id, formula }; model.wb = { ...model.wb, measures: [...model.wb.measures, m] }; return m; };
+    add('Share', 'DIVIDE([Total Revenue], CALCULATE([Total Revenue], ALL(Customers)))');
+    add('North Rev', 'CALCULATE([Total Revenue], Customers[Region] = "North")');
+    add('Big Orders', 'CALCULATE(COUNTROWS(Sales), Sales[Revenue] >= 100)');
+    add('Units x Region', 'SUMX(Sales, Sales[Units] * IF(RELATED(Customers[Region]) = "North", 1, 0))');
+    add('Safe', 'DIVIDE(1, 0, -1)');
+    const r = runQuery(model, { category: [{ table: C.id, column: 'Region' }], values: ['Share', 'North Rev', 'Big Orders', 'Units x Region'].map(measure => ({ measure })), filters: [] });
+    const north = r.rows.find(x => x.keys[0].label === 'North')!, south = r.rows.find(x => x.keys[0].label === 'South')!;
+    expect(north.values[0]).toBeCloseTo(280 / 540, 10);
+    expect(south.values[0]).toBeCloseTo(260 / 540, 10);
+    expect(r.totals[1]).toBe(280);
+    expect(south.values[1]).toBe(280); // CALCULATE overrides the Region filter
+    expect(r.totals[2]).toBe(3);
+    expect(r.totals[3]).toBe(20);
+    expect(south.values[3]).toBe(0);
+    expect(model.evalMeasure(model.measureByName('Safe')!, [])).toBe(-1);
+  });
 });

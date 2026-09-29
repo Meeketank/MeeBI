@@ -27,6 +27,9 @@ export interface EvalContext {
   name(name: string): Result;
   /** Used by INDIRECT / OFFSET: returns the used extent to clip whole-column refs. */
   usedExtent?(sheet: string | undefined): { rows: number; cols: number };
+  /** Data-model hooks (measures): CALCULATE filter modification and X-iterators with row context. */
+  calculate?(args: Node[]): Result;
+  iterate?(table: Node, expr: Node): Value[];
 }
 
 export const err = (code: ErrorCode, detail?: string) => new CellError(code, detail);
