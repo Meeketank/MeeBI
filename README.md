@@ -82,6 +82,16 @@ Margins, orientation, paper size (A4, Letter, Legal, A3), print area, repeating 
 ### Reports
 Cards, multi-row cards, bar/column (clustered, stacked, 100%), line, area, column+line, pie, donut, **treemap**, scatter, waterfall, funnel, gauge, table, matrix, slicers (list/buttons/dropdown/**between** — a range slider for numbers and dates) and text boxes. Click any bar, slice or row to cross-filter the page; page and visual filters; top N; sorting; data labels; "show as table"; export visual data to CSV; multiple pages; full-screen presentation mode (Esc to leave); print/save as PDF; one-click **Auto-generate** of a starter dashboard; date drill-down (year → quarter → month → day); trend lines and forecasts on line/column charts; cards compared with a target or prior value (▲/▼ %); colour-scaled tables.
 
+### Automation — less work, fewer clicks
+- **Autopilot** (start screen → *Autopilot a file*, or after any import): cleans the data, builds the best dashboards and shows what stands out — one click from raw file to finished report.
+- **Recommended dashboards** (*Auto-build dashboards* in the top bar): MeeBI studies your tables, relationships and measures and designs complete dashboards — Executive overview, Trends & growth (it creates last-year, YoY % and YTD measures for you), Breakdown & mix, Top performers — each shown as a live preview with the questions it answers. Create one or all.
+- **Insights**: trends, the latest month vs last month and last year, spikes and dips, top contributors, 80/20 concentration, fastest growing and declining segments, customers or products that stopped, linked measures — written in plain English, each with a chart you can add to a report. Months still in progress are detected and not mistaken for a collapse.
+- **Smart narrative** visual: a written summary on a dashboard that rewrites itself as you click slicers and bars.
+- **Data Doctor**: finds extra spaces, numbers or dates stored as text, the same value spelled differently, duplicate and empty rows, gaps in grouped columns — and fixes them in one click. It runs quietly after every import.
+- **Recorded steps + refresh**: every clean-up step and calculated column is recorded per table (*Applied steps* in the Data view). *Refresh from file* loads next month's file into the table and replays the steps automatically — new spelling variants are unified too — so reports update with zero rework.
+- **Data alerts**: "Total Revenue drops below 1,000,000" — the bell in the top bar lights up the moment a rule triggers.
+- **Command palette** (`Ctrl+Shift+P` or *Search or ask…*): go anywhere, run any action, insert a function (`=xlookup`), run a macro, or type a question to get a chart.
+
 ### Beyond Excel and Power BI
 - **Ask your data**: type "top 5 customers by revenue in 2025" or "units by month as a line" and get a chart you can add to a report — works offline, no AI service needed.
 - **Explain formula**: breaks any formula into parts, shows each part's value, and points at the exact sub-expression that causes an error, with a fix.

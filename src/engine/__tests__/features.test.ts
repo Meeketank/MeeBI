@@ -124,3 +124,35 @@ describe('sheet chart data', () => {
     expect(recommendChart(r3, { r1: 0, c1: 0, r2: 3, c2: 1 })).toBe('pie');
   });
 });
+
+import { recommendDashboards, NEW_MEASURE } from '../recommend';
+
+describe('dashboard recommendations', () => {
+  it('proposes several complete dashboards for the sample and every visual returns data', () => {
+    const wb = sampleWorkbook();
+    const model = new Model(wb, new CalcEngine(wb));
+    const plans = recommendDashboards(wb, model);
+    expect(plans.map(p => p.id)).toEqual(expect.arrayContaining(['overview', 'trends', 'mix', 'leaders']));
+    for (const p of plans) {
+      expect(p.visuals.length).toBeGreaterThan(3);
+      for (const v of p.visuals) {
+        if (v.type === 'slicer' || v.values.some(f => f.measure?.startsWith(NEW_MEASURE)) || v.secondary?.some(f => f.measure?.startsWith(NEW_MEASURE))) continue;
+        const res = runQuery(model, { category: v.category, series: v.series, values: [...v.values, ...(v.secondary ?? [])], filters: [] });
+        expect(res.error, `${p.id}/${v.title}`).toBeUndefined();
+        expect(res.rows.length + res.totals.length, `${p.id}/${v.title}`).toBeGreaterThan(0);
+      }
+    }
+    const trends = plans.find(p => p.id === 'trends')!;
+    expect(trends.measures.map(m => m.name)).toEqual(['Total Revenue last year', 'Total Revenue YoY %', 'Total Revenue YTD']);
+  });
+});
+
+describe('recommendation field choice', () => {
+  it('prefers readable names over ID columns for leaderboards', () => {
+    const wb = sampleWorkbook();
+    const plans = recommendDashboards(wb, new Model(wb, new CalcEngine(wb)));
+    const leaders = plans.find(p => p.id === 'leaders')!;
+    expect(leaders.title).toBe('Top performers');
+    expect(leaders.visuals[0].category[0].column).toBe('Customer');
+  });
+});

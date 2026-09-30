@@ -13,6 +13,7 @@ import { formatValue } from '../../engine/format';
 import { colorAt, useVisualQuery, VISUAL_LABEL } from './visualData';
 import { cx } from '../common';
 import { BLANK_KEY, type CatKey } from '../../engine/model';
+import { narrative } from '../../engine/insights';
 
 ChartJS.register(CategoryScale, LinearScale, BarElement, LineElement, PointElement, ArcElement, Tooltip, Legend, Filler);
 
@@ -69,6 +70,7 @@ export interface BodyProps {
 export function VisualBody(props: BodyProps) {
   const { visual: v } = props;
   if (v.type === 'text') return <TextVisual v={v} />;
+  if (v.type === 'narrative') return <NarrativeVisual filters={props.filters} />;
   if (v.type === 'slicer') return <SlicerVisual {...props} />;
   if (v.type === 'matrix') return <MatrixVisual {...props} />;
   return <QueryVisual {...props} />;
@@ -624,6 +626,24 @@ function RangeSlicer({ v, field }: { v: Visual; field: FieldRef }) {
         <input aria-label="Highest" type="range" min={bounds.lo} max={bounds.hi} step={step} value={cur.hi} onChange={e => set(cur.lo, Math.max(+e.target.value, cur.lo))} className="range-thumb absolute inset-0 w-full" />
       </div>
       <div className="flex justify-between text-[11px] text-slate-500"><span>{formatValue(bounds.lo, fmt).text}</span><span>{formatValue(bounds.hi, fmt).text}</span></div>
+    </div>
+  );
+}
+
+/** Smart narrative: a written summary of the data that follows slicers and cross-filters. */
+function NarrativeVisual({ filters }: { filters: VisualFilter[] }) {
+  const wb = useStore(s => s.wb);
+  const model = useStore(s => s.model);
+  const gen = useStore(s => s.gen);
+  const key = JSON.stringify(filters);
+  const lines = useMemo(() => narrative(wb, model, filters), [wb.tables, wb.measures, model, gen, key]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!lines.length) return <div className="flex h-full items-center justify-center px-4 text-center text-xs text-slate-400">Add a table with numbers to get a written summary.</div>;
+  return (
+    <div className="h-full overflow-auto px-4 pb-3 text-sm leading-relaxed text-slate-700">
+      <p className="font-medium text-slate-900">{lines[0]}</p>
+      <ul className="mt-1.5 space-y-1.5">
+        {lines.slice(1).map((l, i) => <li key={i} className="flex gap-2"><span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-blue-500" /><span>{l}</span></li>)}
+      </ul>
     </div>
   );
 }

@@ -88,3 +88,22 @@ code, kbd, .font-mono { font-family: 'JetBrains Mono', ui-monospace, monospace; 
 .range-thumb::-moz-range-thumb { pointer-events: auto; width: 14px; height: 14px; border-radius: 9999px; background: #fff; border: 2px solid #2563eb; cursor: grab; }
 .range-thumb::-webkit-slider-runnable-track { background: transparent; }
 .range-thumb::-moz-range-track { background: transparent; }
+
+/* ── motion ─────────────────────────────────────────────────────────────── */
+@keyframes anim-pop { from { opacity: 0; transform: scale(.96) translateY(-2px); } to { opacity: 1; transform: none; } }
+@keyframes anim-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes anim-rise { from { opacity: 0; transform: translateY(12px) scale(.985); } to { opacity: 1; transform: none; } }
+@keyframes anim-drawer-right { from { transform: translateX(100%); } to { transform: none; } }
+@keyframes anim-drawer-left { from { transform: translateX(-100%); } to { transform: none; } }
+@keyframes anim-toast { from { opacity: 0; transform: translateY(10px) scale(.98); } to { opacity: 1; transform: none; } }
+@keyframes anim-shimmer { from { background-position: -200% 0; } to { background-position: 200% 0; } }
+.anim-pop { animation: anim-pop .14s cubic-bezier(.2,.8,.2,1); }
+.anim-fade { animation: anim-fade .16s ease-out; }
+.anim-rise { animation: anim-rise .2s cubic-bezier(.2,.8,.2,1); }
+.anim-drawer-right { animation: anim-drawer-right .22s cubic-bezier(.2,.8,.2,1); }
+.anim-drawer-left { animation: anim-drawer-left .22s cubic-bezier(.2,.8,.2,1); }
+.anim-toast { animation: anim-toast .22s cubic-bezier(.2,.8,.2,1); }
+.anim-shimmer { background: linear-gradient(90deg, #f1f5f9 25%, #e2e8f0 50%, #f1f5f9 75%); background-size: 200% 100%; animation: anim-shimmer 1.2s linear infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .anim-pop, .anim-fade, .anim-rise, .anim-drawer-right, .anim-drawer-left, .anim-toast, .anim-shimmer { animation: none !important; }
+}

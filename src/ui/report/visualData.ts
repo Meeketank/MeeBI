@@ -11,7 +11,7 @@ export const colorAt = (i: number, override?: string[]) => (override?.[i] ?? (i 
 export const VISUAL_LABEL: Record<Visual['type'], string> = {
   card: 'Card', multiCard: 'Multi-row card', bar: 'Bar chart', column: 'Column chart', stackedBar: 'Stacked bar', stackedColumn: 'Stacked column',
   percentColumn: '100% stacked column', line: 'Line chart', area: 'Area chart', combo: 'Column & line', pie: 'Pie chart', donut: 'Donut chart',
-  scatter: 'Scatter chart', waterfall: 'Waterfall', funnel: 'Funnel', gauge: 'Gauge', table: 'Table', matrix: 'Matrix', slicer: 'Slicer', text: 'Text box', treemap: 'Treemap',
+  scatter: 'Scatter chart', waterfall: 'Waterfall', funnel: 'Funnel', gauge: 'Gauge', table: 'Table', matrix: 'Matrix', slicer: 'Slicer', text: 'Text box', treemap: 'Treemap', narrative: 'Smart narrative',
 };
 
 /** Filters that apply to a visual: page filters, other slicers, cross-filter, and its own filters. */
@@ -31,7 +31,7 @@ export function useVisualQuery(v: Visual, filters: VisualFilter[]): QueryResult 
   const gen = useStore(s => s.gen);
   const key = JSON.stringify([v.type, v.category, v.series, v.values, v.secondary, v.sort, v.topN, filters]);
   return useMemo(() => {
-    if (v.type === 'slicer' || v.type === 'text' || v.type === 'matrix') return null;
+    if (v.type === 'slicer' || v.type === 'text' || v.type === 'matrix' || v.type === 'narrative') return null;
     const values = [...v.values, ...(v.type === 'combo' || v.type === 'scatter' || v.type === 'gauge' || v.type === 'card' ? v.secondary ?? [] : [])];
     if (!values.length && v.type !== 'table') return null;
     if (v.type === 'table' && !v.category.length && !values.length) return null;
@@ -64,7 +64,7 @@ export function wellsFor(t: Visual['type']): { category?: string; series?: strin
     case 'table': return { category: 'Columns (group by)', values: 'Values' };
     case 'matrix': return { category: 'Rows', series: 'Columns', values: 'Values' };
     case 'slicer': return { category: 'Field', maxCategory: 1 };
-    case 'text': return {};
+    case 'text': case 'narrative': return {};
   }
 }
 

@@ -185,7 +185,7 @@ export interface FieldRef {
 export type VisualType =
   | 'card' | 'multiCard' | 'bar' | 'column' | 'stackedBar' | 'stackedColumn' | 'percentColumn'
   | 'line' | 'area' | 'combo' | 'pie' | 'donut' | 'scatter' | 'waterfall' | 'funnel' | 'gauge'
-  | 'table' | 'matrix' | 'slicer' | 'text' | 'treemap';
+  | 'table' | 'matrix' | 'slicer' | 'text' | 'treemap' | 'narrative';
 
 export interface VisualFilter {
   field: FieldRef;
@@ -266,7 +266,27 @@ export interface Workbook {
   settings: WorkbookSettings;
   names?: NamedRange[];
   macros?: Macro[];
+  recipes?: Record<string, RecipeStep[]>;   // table id → recorded data-prep steps (replayed on refresh)
+  alerts?: DataAlert[];
   version: number;          // file format version
+}
+
+/** One recorded data-preparation step for a table. */
+export type RecipeStep =
+  | { kind: 'transform'; column: string; op: 'trim' | 'upper' | 'lower' | 'proper' | 'toNumber' | 'toDate' | 'toText' | 'fillDown' | 'replace' | 'clean'; arg?: { find?: string; replace?: string } }
+  | { kind: 'unify'; column: string; map: Record<string, string>; auto?: boolean }   // auto: also unify new variants (most common spelling wins)
+  | { kind: 'calc'; name: string; formula: string }
+  | { kind: 'dedupe' }
+  | { kind: 'dropBlankRows' };
+
+/** A data alert: notify when a number crosses a threshold. */
+export interface DataAlert {
+  id: string;
+  name: string;
+  field: FieldRef;          // measure or aggregated column
+  op: 'gt' | 'lt' | 'gte' | 'lte' | 'changeUp' | 'changeDown';
+  value: number;            // threshold (or % for change ops, e.g. 10 = 10%)
+  enabled: boolean;
 }
 
 export const FILE_FORMAT = 'MEEBI_WORKBOOK';

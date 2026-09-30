@@ -1,5 +1,6 @@
 import { chartToPng, readerFor } from '../grid/SheetCharts';
 import { chartData } from '../../engine/sheetChart';
+import { checkDataQuietly, autopilot } from '../insights/Automation';
 import { useStore } from '../../store/store';
 import { createWorkbook } from '../../engine/workbook';
 import { importFile, mergeImport } from '../../io/importer';
@@ -40,8 +41,9 @@ export async function openFile(file: File) {
     const wb = mergeImport(base, res, true);
     s.openWorkbook(wb);
     const n = wb.tables.length;
-    s.toast(`Opened ${file.name}: ${wb.sheets.length} sheet${wb.sheets.length > 1 ? 's' : ''}${n ? `, ${n} table${n > 1 ? 's' : ''} detected` : ''}.`, 'success');
+    s.toast(`Opened ${file.name}: ${wb.sheets.length} sheet${wb.sheets.length > 1 ? 's' : ''}${n ? `, ${n} table${n > 1 ? 's' : ''} detected` : ''}.`, 'success', n ? { label: 'Autopilot: build dashboards →', run: () => autopilot() } : undefined);
     res.warnings.forEach(w => s.toast(w, 'info'));
+    setTimeout(checkDataQuietly, 400);
   } catch (e) {
     console.error(e);
     s.toast(`Couldn't open ${file.name}: ${(e as Error).message}`, 'error');

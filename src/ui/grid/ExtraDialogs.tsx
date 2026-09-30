@@ -11,6 +11,10 @@ import { askConfirm } from '../ask';
 import { PowerQueryDialog } from '../data/PowerQuery';
 import { VersionsDialog, ExplainDialog, AskDialog } from '../insights/Insights';
 import { PrintPreviewDialog } from './SheetPrint';
+import { RecommendDialog } from '../report/Recommend';
+import { InsightsDialog } from '../insights/AutoInsights';
+import { DoctorDialog, AlertsDialog } from '../insights/Automation';
+import { CommandPalette } from '../shell/CommandPalette';
 
 const EMPTY: never[] = [];
 
@@ -28,7 +32,12 @@ export function ExtraDialogs() {
     case 'versions': return <VersionsDialog onClose={close} />;
     case 'explain': return <ExplainDialog onClose={close} />;
     case 'print': return <PrintPreviewDialog onClose={close} />;
-    case 'ask': return <AskDialog onClose={close} />;
+    case 'recommend': return <RecommendDialog onClose={close} />;
+    case 'insights': return <InsightsDialog onClose={close} />;
+    case 'doctor': return <DoctorDialog onClose={close} />;
+    case 'palette': return <CommandPalette onClose={close} />;
+    case 'alerts': return <AlertsDialog onClose={close} />;
+    case 'ask': return <AskDialog onClose={close} initial={(dialog.payload as { q?: string } | undefined)?.q} />;
     case 'macros': return <MacroDialog onClose={close} initial={dialog.payload as { code?: string } | undefined} />;
     default: return null;
   }

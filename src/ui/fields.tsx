@@ -7,7 +7,7 @@ import { ChevronDown, ChevronRight, Hash, Type, Calendar, Calculator, ToggleLeft
 import { useStore } from '../store/store';
 import type { FieldRef, Agg, DateLevel } from '../engine/types';
 import { AGG_LABEL, LEVEL_LABEL, type ColType } from '../engine/model';
-import { Popover, MenuList, cx, type AnchorRect, type MenuItem } from './common';
+import { Popover, MenuList, cx, closedJustNowBy, type AnchorRect, type MenuItem } from './common';
 
 const DND = 'application/x-meebi-field';
 
@@ -153,7 +153,7 @@ export function FieldWell({ label, role, fields, onChange, max, hint, allowMeasu
     <div className="mb-3">
       <div className="mb-1 flex items-center justify-between">
         <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">{label}</span>
-        <button type="button" className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-blue-600" title={`Add to ${label}`} onClick={e => setPicker(e.currentTarget.getBoundingClientRect())}><Plus className="h-3.5 w-3.5" /></button>
+        <button type="button" className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-blue-600" title={`Add to ${label}`} onClick={e => { if (!closedJustNowBy(e.currentTarget)) setPicker(e.currentTarget.getBoundingClientRect()); }}><Plus className="h-3.5 w-3.5" /></button>
       </div>
       <div
         onDragOver={e => { if (e.dataTransfer.types.includes(DND) || dragIdx !== null) { e.preventDefault(); setOver(true); } }}
@@ -175,7 +175,7 @@ export function FieldWell({ label, role, fields, onChange, max, hint, allowMeasu
               className={cx('mb-0.5 flex items-center gap-1 rounded border bg-white px-1 py-[3px] text-xs shadow-sm last:mb-0', broken ? 'border-red-300 text-red-700' : 'border-slate-200 text-slate-700')}>
               <GripVertical className="h-3 w-3 cursor-grab text-slate-300" />
               {typeIcon(t === null ? 'text' : t)}
-              <button type="button" className="flex-1 truncate text-left" title={broken ? 'This field no longer exists' : 'Options'} onClick={e => setMenu({ i, rect: e.currentTarget.getBoundingClientRect() })}>
+              <button type="button" className="flex-1 truncate text-left" title={broken ? 'This field no longer exists' : 'Options'} onClick={e => { if (!closedJustNowBy(e.currentTarget)) setMenu({ i, rect: e.currentTarget.getBoundingClientRect() }); }}>
                 {broken ? `${f.column ?? 'measure'} (missing)` : model.fieldLabel(f)}
               </button>
               <button type="button" className="rounded p-0.5 text-slate-400 hover:text-red-600" onClick={() => onChange(fields.filter((_, j) => j !== i))} aria-label="Remove"><X className="h-3 w-3" /></button>

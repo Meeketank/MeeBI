@@ -3,7 +3,7 @@ import { askConfirm, askText } from '../ask';
 import GridLayout, { WidthProvider, type Layout } from 'react-grid-layout';
 import {
   BarChart3, BarChartHorizontal, LineChart, AreaChart, PieChart, Donut, ScatterChart, Gauge, Table2, LayoutGrid, SlidersHorizontal, Type, Hash,
-  Plus, Trash2, Copy, MoreHorizontal, Printer, Sparkles, Filter, FilterX, TableProperties, Maximize2, X, Layers, Rows, Download, ArrowUp, ArrowDownToLine, MessageSquare, PanelRight, LayoutDashboard,
+  Plus, Trash2, Copy, MoreHorizontal, Printer, Sparkles, Filter, FilterX, TableProperties, Maximize2, X, Layers, Rows, Download, ArrowUp, ArrowDownToLine, MessageSquare, PanelRight, LayoutDashboard, Wand2, ScrollText, Lightbulb,
 } from 'lucide-react';
 import { useStore, type CrossFilter } from '../../store/store';
 import { useUi } from '../../store/ui';
@@ -44,6 +44,7 @@ const TYPES: { type: VisualType; icon: ReactNode }[] = [
   { type: 'matrix', icon: <LayoutGrid className="h-4 w-4" /> },
   { type: 'slicer', icon: <SlidersHorizontal className="h-4 w-4" /> },
   { type: 'text', icon: <Type className="h-4 w-4" /> },
+  { type: 'narrative', icon: <ScrollText className="h-4 w-4" /> },
 ];
 const CONVERTIBLE: VisualType[] = ['column', 'bar', 'stackedColumn', 'stackedBar', 'percentColumn', 'line', 'area', 'combo', 'pie', 'donut', 'treemap', 'funnel', 'waterfall', 'table', 'matrix'];
 
@@ -85,7 +86,7 @@ export function ReportView() {
       <EmptyState icon={<BarChart3 className="h-6 w-6" />} title="Build an interactive report"
         action={<div className="flex gap-2">
           <Btn variant="primary" onClick={() => s().addReport()}><Plus className="h-4 w-4" />New blank report</Btn>
-          {tables[0] && <Btn onClick={() => { s().addReport(); autoReport(tables[0].id); }}><Sparkles className="h-4 w-4" />Auto-generate from {tables[0].name}</Btn>}
+          {tables[0] && <Btn onClick={() => useUi.getState().open('recommend')}><Wand2 className="h-4 w-4" />Recommended dashboards</Btn>}
         </div>}>
         Reports are dashboards of cards, charts, tables and slicers built on your tables and measures. Everything cross-filters: click a bar to filter the rest of the page.
         {!tables.length && <><br /><br />First create a table from your data (Sheets → select data → Ctrl+T).</>}
@@ -99,7 +100,7 @@ export function ReportView() {
     if (!changed) return;
     setPage(p => ({ ...p, visuals: p.visuals.map(v => { const l = layout.find(x => x.i === v.id); return l ? { ...v, layout: { x: l.x, y: l.y, w: l.w, h: l.h } } : v; }) }), 'Move visual');
   };
-  const add = (type: VisualType) => s().addVisual({ type, format: { showLegend: true, slicerStyle: type === 'slicer' ? 'list' : undefined } });
+  const add = (type: VisualType) => s().addVisual({ type, title: type === 'narrative' ? 'Summary' : undefined, format: { showLegend: true, slicerStyle: type === 'slicer' ? 'list' : undefined } });
   const activeFilters = page.visuals.filter(v => v.type === 'slicer' && v.filters.some(f => f.values?.length)).length + (cross ? 1 : 0);
 
   return (
@@ -123,6 +124,8 @@ export function ReportView() {
           </div>
           {activeFilters > 0 && <Btn size="sm" variant="ghost" title="Clear selections" onClick={() => { s().setCrossFilter(undefined); page.visuals.filter(v => v.type === 'slicer').forEach(v => s().setVisualFiltersSilently(v.id, [])); }}><FilterX className="h-3.5 w-3.5" /><span className="hidden lg:inline">Clear selections</span></Btn>}
           {tables.length > 0 && <Btn size="sm" onClick={() => useUi.getState().open('ask')} title="Ask a question"><MessageSquare className="h-3.5 w-3.5" /><span className="hidden sm:inline">Ask</span></Btn>}
+          {tables.length > 0 && <Btn size="sm" onClick={() => useUi.getState().open('insights')} title="Insights found in your data"><Lightbulb className="h-3.5 w-3.5 text-amber-500" /><span className="hidden lg:inline">Insights</span></Btn>}
+          {tables.length > 0 && <Btn size="sm" variant="primary" onClick={() => useUi.getState().open('recommend')} title="Recommended dashboards"><Wand2 className="h-3.5 w-3.5" /><span className="hidden sm:inline">Recommend</span></Btn>}
           {tables.length > 0 && <Menu align="end" trigger={() => <Btn size="sm" title="Auto-generate"><Sparkles className="h-3.5 w-3.5" /><span className="hidden lg:inline">Auto-generate</span></Btn>} items={tables.map(t => ({ label: `Overview of ${t.name}`, onClick: () => autoReport(t.id) }))} />}
           <Btn size="sm" onClick={() => setPresenting(p => !p)} title={presenting ? 'Exit presentation (Esc)' : 'Presentation mode (full screen)'}><Maximize2 className="h-3.5 w-3.5" /><span className="hidden sm:inline">{presenting ? 'Exit' : 'Present'}</span></Btn>
           <Btn size="sm" className="hidden sm:inline-flex" onClick={() => window.print()} title="Print or save as PDF"><Printer className="h-3.5 w-3.5" />PDF</Btn>
