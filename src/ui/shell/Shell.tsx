@@ -1,11 +1,12 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { askConfirm } from '../ask';
-import { Sheet as SheetIcon, Database, LayoutGrid, BarChart3, FileSpreadsheet, FolderOpen, Sparkles, Plus, Trash2, X, Info, AlertCircle, CheckCircle2, Upload, Keyboard } from 'lucide-react';
+import { Sheet as SheetIcon, Database, LayoutGrid, BarChart3, FileSpreadsheet, FolderOpen, Sparkles, Plus, Trash2, X, Info, AlertCircle, CheckCircle2, Upload, Keyboard, Wand2, Globe } from 'lucide-react';
 import { useStore, type View } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { cx, Btn } from '../common';
 import { listRecent, loadLocal, forgetLocal, type RecentEntry } from '../../io/persist';
-import { openAnyFile, openFile, openSample, ALL_ACCEPT, importIntoWorkbook } from './fileActions';
+import { openAnyFile, openFile, openSample, ALL_ACCEPT, importIntoWorkbook, pickFile } from './fileActions';
+import { autopilot } from '../insights/Automation';
 import { useEdit } from '../grid/edit';
 
 export function NavRail() {
@@ -43,10 +44,10 @@ export function Toasts() {
   return (
     <div className="no-print pointer-events-none fixed bottom-16 left-4 right-4 z-[2000] flex flex-col gap-2 sm:left-auto sm:w-[380px] md:bottom-12" role="status" aria-live="polite">
       {toasts.map(t => (
-        <div key={t.id} className={cx('pointer-events-auto flex items-start gap-2 rounded-lg border px-3 py-2.5 text-sm shadow-lg',
+        <div key={t.id} className={cx('anim-toast pointer-events-auto flex items-start gap-2 rounded-lg border px-3 py-2.5 text-sm shadow-lg',
           t.kind === 'error' ? 'border-red-200 bg-red-50 text-red-800' : t.kind === 'success' ? 'border-emerald-200 bg-white text-slate-800' : 'border-slate-200 bg-white text-slate-800')}>
           {t.kind === 'error' ? <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" /> : t.kind === 'success' ? <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" /> : <Info className="mt-0.5 h-4 w-4 shrink-0 text-blue-600" />}
-          <span className="flex-1">{t.msg}</span>
+          <span className="flex-1">{t.msg}{t.action && <button type="button" onClick={() => { t.action!.run(); useStore.getState().dismissToast(t.id); }} className="ml-2 font-semibold text-blue-700 hover:underline">{t.action.label}</button>}</span>
           <button type="button" onClick={() => useStore.getState().dismissToast(t.id)} className="text-slate-400 hover:text-slate-700" aria-label="Dismiss"><X className="h-3.5 w-3.5" /></button>
         </div>
       ))}
@@ -102,10 +103,12 @@ export function StartScreen() {
             <p className="text-sm text-slate-500">Spreadsheets, data models, pivots and interactive reports in one private, offline app.</p>
           </div>
         </div>
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           <StartCard icon={<Plus className="h-5 w-5" />} title="Blank workbook" desc="Start typing, add formulas, build from scratch." onClick={() => useStore.getState().newWorkbook()} />
           <StartCard icon={<FolderOpen className="h-5 w-5" />} title="Open a file" desc="Excel, CSV, or a saved .meebi workbook." onClick={() => openAnyFile()} primary />
           <StartCard icon={<Sparkles className="h-5 w-5" />} title="Sample workbook" desc="Sales data with tables, measures, a pivot and a report." onClick={() => openSample()} />
+          <StartCard icon={<Wand2 className="h-5 w-5" />} title="Autopilot a file" desc="Pick a file: it gets cleaned, dashboards are built and insights found — in one click." onClick={async () => { const f = await pickFile(ALL_ACCEPT); if (f) { await openFile(f); await autopilot(); } }} accent />
+          <StartCard icon={<Globe className="h-5 w-5" />} title="From a web link" desc="Google Sheets, CSV or JSON links — refreshes itself on a timer." onClick={() => { useStore.getState().newWorkbook(); useUi.getState().open('web'); }} />
           <label className="flex cursor-pointer flex-col justify-center rounded-xl border-2 border-dashed border-slate-300 bg-white p-4 text-center text-sm text-slate-500 hover:border-blue-400 hover:bg-blue-50/40">
             <Upload className="mx-auto mb-1 h-5 w-5 text-slate-400" />
             Drag & drop a file anywhere
@@ -145,12 +148,13 @@ export function StartScreen() {
   );
 }
 
-function StartCard({ icon, title, desc, onClick, primary }: { icon: ReactNode; title: string; desc: string; onClick: () => void; primary?: boolean }) {
+function StartCard({ icon, title, desc, onClick, primary, accent }: { icon: ReactNode; title: string; desc: string; onClick: () => void; primary?: boolean; accent?: boolean }) {
+  const dark = primary || accent;
   return (
-    <button type="button" onClick={onClick} className={cx('flex flex-col items-start rounded-xl border p-4 text-left transition-all hover:-translate-y-0.5 hover:shadow-md', primary ? 'border-blue-600 bg-blue-600 text-white' : 'border-slate-200 bg-white')}>
-      <span className={cx('mb-3 flex h-9 w-9 items-center justify-center rounded-lg', primary ? 'bg-white/20' : 'bg-blue-50 text-blue-600')}>{icon}</span>
+    <button type="button" onClick={onClick} className={cx('flex flex-col items-start rounded-xl border p-4 text-left transition-all hover:-translate-y-0.5 hover:shadow-md', primary ? 'border-blue-600 bg-blue-600 text-white' : accent ? 'border-transparent bg-gradient-to-br from-blue-600 to-violet-600 text-white' : 'border-slate-200 bg-white')}>
+      <span className={cx('mb-3 flex h-9 w-9 items-center justify-center rounded-lg', dark ? 'bg-white/20' : 'bg-blue-50 text-blue-600')}>{icon}</span>
       <span className="font-semibold">{title}</span>
-      <span className={cx('mt-0.5 text-xs', primary ? 'text-blue-100' : 'text-slate-500')}>{desc}</span>
+      <span className={cx('mt-0.5 text-xs', dark ? 'text-blue-100' : 'text-slate-500')}>{desc}</span>
     </button>
   );
 }

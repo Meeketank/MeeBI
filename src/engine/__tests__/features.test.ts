@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import type { Visual } from '../types';
 import { learn, runProgram } from '../flashfill';
 import { checkValidation, listOptions } from '../validation';
 import { CalcEngine } from '../calc';
@@ -122,5 +123,110 @@ describe('sheet chart data', () => {
     const g: Raw[][] = [['Product', 'Sales'], ['A', 5], ['B', 3], ['C', 2]];
     const r3: CellReader = { value: (r, c) => g[r]?.[c] ?? null, text: (r, c) => String(g[r]?.[c] ?? ''), isDate: () => false };
     expect(recommendChart(r3, { r1: 0, c1: 0, r2: 3, c2: 1 })).toBe('pie');
+  });
+});
+
+import { recommendDashboards, NEW_MEASURE } from '../recommend';
+
+describe('dashboard recommendations', () => {
+  it('proposes several complete dashboards for the sample and every visual returns data', () => {
+    const wb = sampleWorkbook();
+    const model = new Model(wb, new CalcEngine(wb));
+    const plans = recommendDashboards(wb, model);
+    expect(plans.map(p => p.id)).toEqual(expect.arrayContaining(['overview', 'trends', 'mix', 'leaders']));
+    for (const p of plans) {
+      expect(p.visuals.length).toBeGreaterThan(3);
+      for (const v of p.visuals) {
+        if (v.type === 'slicer' || v.values.some(f => f.measure?.startsWith(NEW_MEASURE)) || v.secondary?.some(f => f.measure?.startsWith(NEW_MEASURE))) continue;
+        const res = runQuery(model, { category: v.category, series: v.series, values: [...v.values, ...(v.secondary ?? [])], filters: [] });
+        expect(res.error, `${p.id}/${v.title}`).toBeUndefined();
+        expect(res.rows.length + res.totals.length, `${p.id}/${v.title}`).toBeGreaterThan(0);
+      }
+    }
+    const trends = plans.find(p => p.id === 'trends')!;
+    expect(trends.measures.map(m => m.name)).toEqual(['Total Revenue last year', 'Total Revenue YoY %', 'Total Revenue YTD']);
+  });
+});
+
+describe('recommendation field choice', () => {
+  it('prefers readable names over ID columns for leaderboards', () => {
+    const wb = sampleWorkbook();
+    const plans = recommendDashboards(wb, new Model(wb, new CalcEngine(wb)));
+    const leaders = plans.find(p => p.id === 'leaders')!;
+    expect(leaders.title).toBe('Top performers');
+    expect(leaders.visuals.find(v => v.type === 'bar')!.category[0].column).toBe('Customer');
+  });
+});
+
+import { describeFormat } from '../format';
+describe('format names', () => {
+  it('names Excel format codes in plain English', () => {
+    expect(describeFormat('_-* #,##0_-;\\-* #,##0_-;_-* "-"??_-;_-@_-')).toBe('Accounting (0 decimals)');
+    expect(describeFormat('_("₹"* #,##0.00_);_("₹"* (#,##0.00);_("₹"* "-"??_);_(@_)')).toBe('Accounting ₹ (2 decimals)');
+    expect(describeFormat('0.00%')).toBe('Percent (2 decimals)');
+    expect(describeFormat('"₹"#,##,##0.00')).toBe('Currency ₹ (2 decimals, lakh grouping)');
+    expect(describeFormat('#,##0.00;[Red]-#,##0.00')).toBe('Number (2 decimals, thousands separator, negatives in red)');
+    expect(describeFormat('dd-mmm-yyyy')).toBe('Date (dd-mmm-yyyy)');
+    expect(describeFormat('[$-409]h:mm:ss AM/PM')).toBe('Time (h:mm:ss AM/PM)');
+    expect(describeFormat('@')).toBe('Text');
+    expect(describeFormat('General')).toBe('Automatic');
+  });
+});
+
+import { suggestSummary, summarizeData, tightRange } from '../sheetChart';
+describe('charting a category column', () => {
+  const g: (string | number | null)[][] = [[null, null], [null, null], ['Broad Category', 'Amount'], ['Insurance', 10], ['Banks', 5], ['Insurance', 7], ['Banks', 1], ['Funds', 2], [null, null]];
+  const read = { value: (r: number, c: number) => g[r]?.[c] ?? null, text: (r: number, c: number) => String(g[r]?.[c] ?? ''), isDate: () => false };
+  it('skips empty rows above the headings', () => {
+    expect(tightRange(read, { r1: 0, c1: 0, r2: 8, c2: 1 })).toEqual({ r1: 2, c1: 0, r2: 7, c2: 1 });
+  });
+  it('counts a text column by default', () => {
+    const s = suggestSummary(read, { r1: 0, c1: 0, r2: 8, c2: 0 })!;
+    expect(s).toEqual({ by: 0, fn: 'count' });
+    const d = summarizeData(read, { r1: 0, c1: 0, r2: 8, c2: 0 }, s);
+    expect(d.series[0].name).toBe('Count of Broad Category');
+    expect(d.categories).toEqual(['Insurance', 'Banks', 'Funds']);
+    expect(d.series[0].values).toEqual([2, 2, 1]);
+  });
+  it('totals numbers per category and can switch to average', () => {
+    const rg = { r1: 0, c1: 0, r2: 8, c2: 1 };
+    expect(suggestSummary(read, rg)).toEqual({ by: 0, value: 1, fn: 'sum' });
+    expect(summarizeData(read, rg, { by: 0, value: 1, fn: 'sum' }).series[0].values).toEqual([17, 6, 2]);
+    expect(summarizeData(read, rg, { by: 0, value: 1, fn: 'avg' }).series[0].values).toEqual([8.5, 3, 2]);
+  });
+});
+
+import { planFromDescription, packLayout } from '../recommend';
+describe('dashboard options and layout', () => {
+  const wb = sampleWorkbook();
+  const model = new Model(wb, new CalcEngine(wb));
+  it('offers many different dashboards', () => {
+    const ids = recommendDashboards(wb, model).map(p => p.id);
+    expect(ids).toEqual(expect.arrayContaining(['overview', 'trends', 'mix', 'leaders', 'scorecard', 'explorer']));
+    expect(ids.filter(i => i.startsWith('dim:')).length).toBeGreaterThanOrEqual(2);
+    expect(ids.filter(i => i.startsWith('table:')).length).toBeGreaterThanOrEqual(1);
+  });
+  it('every dashboard row fills the full width with no gaps or overlaps', () => {
+    for (const p of recommendDashboards(wb, model)) {
+      const rows = new Map<number, { w: number; h: Set<number> }>();
+      for (const v of p.visuals) { const r = rows.get(v.layout.y) ?? { w: 0, h: new Set() }; r.w += v.layout.w; r.h.add(v.layout.h); rows.set(v.layout.y, r); }
+      for (const [y, r] of rows) {
+        expect(r.w, `${p.id} row y=${y}`).toBe(12);
+        expect(r.h.size, `${p.id} row y=${y} heights`).toBe(1);
+      }
+    }
+  });
+  it('builds a dashboard from a description', () => {
+    const { plan, unmatched } = planFromDescription('revenue by region, monthly trend, top 10 customers by revenue, units by category as a pie, summary', wb, model, answer);
+    expect(unmatched).toEqual([]);
+    const types = plan!.visuals.map(v => v.type);
+    expect(types).toEqual(expect.arrayContaining(['card', 'line', 'narrative', 'pie']));
+    expect(plan!.visuals.filter(v => v.type !== 'card' && v.type !== 'narrative').length).toBe(4);
+  });
+  it('packLayout makes a filter bar and KPI row', () => {
+    const mkv = (type: Visual['type']) => ({ id: type + Math.random(), type, category: [], values: [], filters: [], format: {}, layout: { x: 0, y: 0, w: 1, h: 1 } }) as Visual;
+    const out = packLayout([mkv('bar'), mkv('slicer'), mkv('card'), mkv('card'), mkv('card'), mkv('table')]);
+    expect(out.find(v => v.type === 'slicer')!.layout).toEqual({ x: 0, y: 0, w: 12, h: 2 });
+    expect(out.filter(v => v.type === 'card').map(v => v.layout.w)).toEqual([4, 4, 4]);
   });
 });

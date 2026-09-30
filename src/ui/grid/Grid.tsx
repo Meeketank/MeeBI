@@ -17,7 +17,7 @@ import { getStyle, usedExtent, currentRegion, DEFAULT_COL_WIDTH, setCells } from
 import { SheetChartLayer, insertChart, gridViewport } from './SheetCharts';
 import { formatValue } from '../../engine/format';
 import { isFormula } from '../../engine/formula/parser';
-import { Popover, type AnchorRect } from '../common';
+import { Popover, closedJustNowBy, type AnchorRect } from '../common';
 import { validationAt, listOptions } from '../../engine/validation';
 
 const COARSE = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
@@ -743,7 +743,7 @@ export function Grid() {
           <button type="button" data-noselect
             className={`absolute right-0.5 top-1/2 flex h-[18px] w-[18px] -translate-y-1/2 items-center justify-center rounded border ${sheet.filter!.criteria[c] ? 'border-blue-500 bg-blue-50 text-blue-700' : 'border-slate-300 bg-white text-slate-600'} hover:bg-slate-100`}
             onMouseDown={e => { e.stopPropagation(); e.preventDefault(); }}
-            onClick={e => { e.stopPropagation(); const rc = e.currentTarget.getBoundingClientRect(); setFilterMenu({ col: c, rect: rc }); }}
+            onClick={e => { e.stopPropagation(); if (closedJustNowBy(e.currentTarget)) return; const rc = e.currentTarget.getBoundingClientRect(); setFilterMenu({ col: c, rect: rc }); }}
             title="Filter">
             {sheet.filter!.criteria[c] ? <FilterIcon className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
           </button>

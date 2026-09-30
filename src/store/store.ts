@@ -1,7 +1,9 @@
 import { create } from 'zustand';
-import type { Workbook, Sheet, CellAddr, Range, CellStyle, Raw, Table, Relationship, Measure, Report, ReportPage, Visual, PivotDef, CondFormat, CondFormatInput, FilterCriterion, WorkbookSettings, DataValidation, NamedRange, Macro } from '../engine/types';
+import type { Workbook, Sheet, CellAddr, Range, CellStyle, Raw, Table, Relationship, Measure, Report, ReportPage, Visual, PivotDef, CondFormat, CondFormatInput, FilterCriterion, WorkbookSettings, DataValidation, NamedRange, Macro, RecipeStep, DataAlert } from '../engine/types';
 import { validationAt, checkValidation } from '../engine/validation';
 import { learn, runProgram } from '../engine/flashfill';
+import { bestSpelling } from '../engine/doctor';
+import { autoFormatSheet } from '../engine/autoformat';
 import { formatValue } from '../engine/format';
 import { CalcEngine } from '../engine/calc';
 import { Model } from '../engine/model';
@@ -19,9 +21,20 @@ import { isDateFormat } from '../engine/format';
 export type View = 'sheet' | 'data' | 'pivot' | 'report';
 export type ColumnTransform = 'trim' | 'upper' | 'lower' | 'proper' | 'toNumber' | 'toDate' | 'toText' | 'fillDown' | 'replace' | 'clean';
 
+// Data-prep steps are recorded per table so they can be replayed when the data is refreshed.
+let replaying = false;
+function withRecipe(w: Workbook, tableId: string, step: RecipeStep): Workbook {
+  if (replaying) return w;
+  const cur = w.recipes?.[tableId] ?? [];
+  // repeating the same column step (e.g. trim twice) is recorded once
+  if (cur.length && JSON.stringify(cur[cur.length - 1]) === JSON.stringify(step)) return w;
+  return { ...w, recipes: { ...(w.recipes ?? {}), [tableId]: [...cur, step] } };
+}
+
 export interface SheetSelection { anchor: CellAddr; focus: CellAddr }
 
-interface Toast { id: number; msg: string; kind: 'info' | 'error' | 'success' }
+export interface ToastAction { label: string; run: () => void }
+interface Toast { id: number; msg: string; kind: 'info' | 'error' | 'success'; action?: ToastAction }
 
 export interface ClipboardData { sheetId: string; range: Range; cut: boolean; rows: Raw[][]; styles: (CellStyle | undefined)[][] }
 
@@ -57,7 +70,7 @@ interface Actions {
   newWorkbook(): void;
   closeWorkbook(): void;
   setView(v: View): void;
-  toast(msg: string, kind?: Toast['kind']): void;
+  toast(msg: string, kind?: Toast['kind'], action?: ToastAction): void;
   dismissToast(id: number): void;
   commit(label: string, fn: (wb: Workbook) => Workbook): void;
   undo(): void;
@@ -119,6 +132,8 @@ interface Actions {
   hideCols(cols: number[], hide: boolean): void;
   hideRows(rows: number[], hide: boolean): void;
   toggleFilter(): void;
+  /** Tidy a sheet: drop empty rows/cols above and left of the data, style + freeze the header, number formats, column widths. */
+  autoFormat(sheetId?: string): string[];
   setFilterCriterion(col: number, crit: FilterCriterion | null): void;
   addCondFormat(cf: CondFormatInput): void;
   removeCondFormats(range: Range | null): void;
@@ -134,6 +149,14 @@ interface Actions {
   setColumnFormat(tableId: string, column: string, nf: string): void;
   transformColumn(tableId: string, column: string, op: ColumnTransform, arg?: { find?: string; replace?: string }): number;
   addCalculatedColumn(tableId: string, name: string, formula: string): string | null;
+  /** Apply one data-prep step to a table (recorded in the table's recipe unless replaying). Returns cells/rows changed. */
+  applyStep(tableId: string, step: RecipeStep, record?: boolean): number;
+  unifyValues(tableId: string, column: string, map: Record<string, string>, auto?: boolean): number;
+  cleanTableRows(tableId: string, mode: 'dedupe' | 'blank'): number;
+  replayRecipe(tableId: string): number;
+  /** Replace a table's rows with new data (keeping calculated columns), then replay its recipe. */
+  refreshTable(tableId: string, rows: Raw[][], headers: string[]): { rows: number; missing: string[] };
+  setAlerts(alerts: DataAlert[]): void;
   removeBlankRows(tableId: string): number;
   createTableFromGrid(name: string, grid: Raw[][], formats?: Record<string, string | undefined>): Table | null;
   addRelationship(r: Omit<Relationship, 'id'>): void;
@@ -350,10 +373,10 @@ export const useStore = create<Store>((set, get) => {
     newWorkbook() { get().openWorkbook(createWorkbook()); },
     closeWorkbook() { set({ started: false }); },
     setView(view) { set({ view, editing: false }); },
-    toast(msg, kind = 'info') {
+    toast(msg, kind = 'info', action) {
       const id = ++toastId;
-      set(s => ({ toasts: [...s.toasts.slice(-3), { id, msg, kind }] }));
-      setTimeout(() => get().dismissToast(id), kind === 'error' ? 7000 : 4000);
+      set(s => ({ toasts: [...s.toasts.slice(-3), { id, msg, kind, action }] }));
+      setTimeout(() => get().dismissToast(id), kind === 'error' || action ? 9000 : 4000);
     },
     dismissToast(id) { set(s => ({ toasts: s.toasts.filter(t => t.id !== id) })); },
     commit(label, fn) { apply(fn(get().wb), label); },
@@ -719,6 +742,13 @@ export const useStore = create<Store>((set, get) => {
     },
     hideCols(cols, hide) { get().updateSheet(get().activeSheetId, s => { const h = { ...s.hiddenCols }; cols.forEach(c => (hide ? (h[c] = true) : delete h[c])); return { ...s, hiddenCols: h }; }, hide ? 'Hide columns' : 'Unhide columns'); },
     hideRows(rows, hide) { get().updateSheet(get().activeSheetId, s => { const h = { ...s.hiddenRows }; rows.forEach(r => (hide ? (h[r] = true) : delete h[r])); return { ...s, hiddenRows: h }; }, hide ? 'Hide rows' : 'Unhide rows'); },
+    autoFormat(sheetId) {
+      const sid = sheetId ?? get().activeSheetId;
+      const { engine, wb } = get();
+      const res = autoFormatSheet(wb, sid, (s, r, c) => engine.getValue(s, r, c), wb.settings.currency);
+      if (res.changes.length) get().commit('Auto-format sheet', () => res.wb);
+      return res.changes;
+    },
     toggleFilter() {
       const sid = get().activeSheetId;
       const s = sheet(sid);
@@ -879,12 +909,12 @@ export const useStore = create<Store>((set, get) => {
         if (nv !== v) upd.push({ r, c, v: nv });
       }
       if (!upd.length && !dateFmt) return 0;
-      get().commit('Transform column', w => mapSheet(w, t.sheetId, sh => {
+      get().commit('Transform column', w => withRecipe(mapSheet(w, t.sheetId, sh => {
         let x = setCells(sh, upd);
         if (dateFmt) x = setStyles(x, { r1: t.headerRow + 1, c1: c, r2: t.endRow, c2: c }, patchStyle({ nf: 'yyyy-mm-dd' }));
         if (op === 'toText') x = setStyles(x, { r1: t.headerRow + 1, c1: c, r2: t.endRow, c2: c }, patchStyle({ nf: '@' }));
         return x;
-      }));
+      }), tableId, { kind: 'transform', column, op, arg }));
       return upd.length;
     },
     addCalculatedColumn(tableId, name, formula) {
@@ -899,12 +929,124 @@ export const useStore = create<Store>((set, get) => {
       for (let r = t.headerRow; r <= t.endRow; r++) if (getRaw(sheet, r, c) !== null) return `Column ${colToLetters(c)} next to the table isn't empty. Insert a column first.`;
       const upd: CellUpdate[] = [{ r: t.headerRow, c, v: name.trim() || 'Column' }];
       for (let r = t.headerRow + 1; r <= t.endRow; r++) upd.push({ r, c, v: f });
-      get().commit('Add calculated column', w => ({
+      get().commit('Add calculated column', w => withRecipe({
         ...mapSheet(w, t.sheetId, sh => setCells(sh, upd)),
         tables: w.tables.map(x => (x.id === tableId ? { ...x, c2: c } : x)),
-      }));
+      }, tableId, { kind: 'calc', name: name.trim() || 'Column', formula: f }));
       return null;
     },
+    applyStep(tableId, step, record = true) {
+      const was = replaying;
+      replaying = !record || was;
+      try {
+        switch (step.kind) {
+          case 'transform': return get().transformColumn(tableId, step.column, step.op, step.arg);
+          case 'unify': return get().unifyValues(tableId, step.column, step.map, step.auto);
+          case 'dedupe': return get().cleanTableRows(tableId, 'dedupe');
+          case 'dropBlankRows': return get().cleanTableRows(tableId, 'blank');
+          case 'calc': {
+            const t = get().wb.tables.find(x => x.id === tableId);
+            const info = t && get().engine.tableInfo(t);
+            if (info?.headers.some(h => h.toLowerCase() === step.name.toLowerCase())) return 0;   // already there
+            return get().addCalculatedColumn(tableId, step.name, step.formula) ? 0 : 1;
+          }
+        }
+      } finally { replaying = was; }
+      return 0;
+    },
+    unifyValues(tableId, column, map, auto) {
+      const { wb, engine } = get();
+      const t = wb.tables.find(x => x.id === tableId);
+      const info = t && engine.tableInfo(t);
+      const i = info?.headers.findIndex(h => h.toLowerCase() === column.toLowerCase()) ?? -1;
+      if (!t || i < 0) return 0;
+      const c = t.c1 + i, sheet = wb.sheets.find(x => x.id === t.sheetId)!;
+      let target = map;
+      if (auto) {
+        // recompute on the current data: spellings chosen before win, otherwise the most common one
+        const norm = (v: string) => v.replace(/\s+/g, ' ').trim().toLowerCase();
+        const preferred = new Map(Object.values(map).map(v => [norm(v), v]));
+        const groups = new Map<string, Map<string, number>>();
+        for (let r = t.headerRow + 1; r <= t.endRow; r++) { const v = getRaw(sheet, r, c); if (typeof v !== 'string' || !v) continue; const g = groups.get(norm(v)) ?? new Map(); g.set(v, (g.get(v) ?? 0) + 1); groups.set(norm(v), g); }
+        target = {};
+        for (const [k, g] of groups) {
+          const best = preferred.get(k) ?? bestSpelling(g);
+          for (const v of g.keys()) if (v !== best) target[v] = best;
+        }
+      }
+      const upd: CellUpdate[] = [];
+      for (let r = t.headerRow + 1; r <= t.endRow; r++) { const v = getRaw(sheet, r, c); if (typeof v === 'string' && target[v] !== undefined && target[v] !== v) upd.push({ r, c, v: target[v] }); }
+      if (!upd.length) return 0;
+      get().commit('Unify values', w => withRecipe(mapSheet(w, t.sheetId, sh => setCells(sh, upd)), tableId, { kind: 'unify', column, map, auto }));
+      return upd.length;
+    },
+    cleanTableRows(tableId, mode) {
+      const { wb } = get();
+      const t = wb.tables.find(x => x.id === tableId);
+      if (!t) return 0;
+      const sheet = wb.sheets.find(x => x.id === t.sheetId)!;
+      const keep: Raw[][] = [];
+      const seen = new Set<string>();
+      let removed = 0;
+      for (let r = t.headerRow + 1; r <= t.endRow; r++) {
+        const row: Raw[] = [];
+        for (let c = t.c1; c <= t.c2; c++) row.push(getRaw(sheet, r, c));
+        const blank = row.every(v => v === null || v === '');
+        if (blank) { if (mode === 'blank') { removed++; continue; } keep.push(row); continue; }
+        if (mode === 'dedupe') {
+          const k = JSON.stringify(row.map(v => (typeof v === 'string' ? v.trim().toLowerCase() : v)));
+          if (seen.has(k)) { removed++; continue; }
+          seen.add(k);
+        }
+        keep.push(row);
+      }
+      if (!removed) return 0;
+      const upd: CellUpdate[] = [];
+      for (let i = 0; t.headerRow + 1 + i <= t.endRow; i++) for (let c = t.c1; c <= t.c2; c++) upd.push({ r: t.headerRow + 1 + i, c, v: i < keep.length ? keep[i][c - t.c1] : null });
+      const endRow = t.headerRow + Math.max(1, keep.length);
+      get().commit(mode === 'dedupe' ? 'Remove duplicate rows' : 'Remove empty rows', w => withRecipe({
+        ...mapSheet(w, t.sheetId, sh => setCells(sh, upd)),
+        tables: w.tables.map(x => (x.id === tableId ? { ...x, endRow } : x)),
+      }, tableId, mode === 'dedupe' ? { kind: 'dedupe' } : { kind: 'dropBlankRows' }));
+      return removed;
+    },
+    replayRecipe(tableId) {
+      let n = 0;
+      for (const step of get().wb.recipes?.[tableId] ?? []) n += get().applyStep(tableId, step, false);
+      return n;
+    },
+    refreshTable(tableId, rows, headers) {
+      const { wb, engine } = get();
+      const t = wb.tables.find(x => x.id === tableId);
+      const info = t && engine.tableInfo(t);
+      if (!t || !info) return { rows: 0, missing: [] };
+      const sheet = wb.sheets.find(x => x.id === t.sheetId)!;
+      const src = headers.map(h => h.trim().toLowerCase());
+      const missing: string[] = [];
+      const colSrc = info.headers.map((h, i) => {
+        const j = src.indexOf(h.trim().toLowerCase());
+        if (j >= 0) return { j };
+        const first = getRaw(sheet, t.headerRow + 1, t.c1 + i);
+        if (isFormula(first)) return { formula: first as string };    // calculated column: keep its formula
+        missing.push(h);
+        return {};
+      });
+      const n = rows.length, oldEnd = t.endRow;
+      const upd: CellUpdate[] = [];
+      for (let i = 0; i < n; i++) colSrc.forEach((cs, k) => upd.push({ r: t.headerRow + 1 + i, c: t.c1 + k, v: 'j' in cs ? rows[i][cs.j!] ?? null : 'formula' in cs ? cs.formula! : null }));
+      for (let r = t.headerRow + 1 + n; r <= oldEnd; r++) for (let c = t.c1; c <= t.c2; c++) upd.push({ r, c, v: null });
+      const endRow = t.headerRow + Math.max(1, n);
+      replaying = true;
+      try {
+        get().commit('Refresh data', w => ({
+          ...mapSheet(w, t.sheetId, sh => ({ ...setCells(sh, upd), rowCount: Math.max(sh.rowCount, endRow + 50) })),
+          tables: w.tables.map(x => (x.id === tableId ? { ...x, endRow } : x)),
+        }));
+      } finally { replaying = false; }
+      get().replayRecipe(tableId);
+      return { rows: n, missing };
+    },
+    setAlerts(alerts: DataAlert[]) { get().commit('Data alerts', w => ({ ...w, alerts })); },
     createTableFromGrid(name, grid, formats = {}) {
       if (grid.length < 2) { get().toast('The result has no rows.', 'info'); return null; }
       let created: Table | null = null;
@@ -1010,9 +1152,9 @@ export const useStore = create<Store>((set, get) => {
       const page = wb.reports.find(r => r.id === activeReportId)?.pages.find(p => p.id === activePageId);
       if (!page) return null;
       const maxY = page.visuals.reduce((m, x) => Math.max(m, x.layout.y + x.layout.h), 0);
-      const size: Record<string, [number, number]> = { card: [3, 3], slicer: [3, 6], text: [6, 2], table: [6, 8], matrix: [6, 8], gauge: [4, 5], multiCard: [6, 3] };
+      const size: Record<string, [number, number]> = { card: [3, 3], slicer: [3, 6], text: [6, 2], table: [6, 8], matrix: [6, 8], gauge: [4, 5], multiCard: [6, 3], narrative: [6, 6] };
       const [w, h] = size[v.type] ?? [6, 7];
-      const visual: Visual = { category: [], values: [], filters: [], format: { showLegend: true, showLabels: false }, layout: { x: 0, y: maxY, w, h }, ...v, id: newId('vz') } as Visual;
+      const visual: Visual = { category: [], values: [], filters: [], format: { showLegend: true, showLabels: false }, ...v, layout: v.layout ?? { x: 0, y: maxY, w, h }, id: newId('vz') } as Visual;
       get().updatePage(p => ({ ...p, visuals: [...p.visuals, visual] }), 'Add visual');
       set({ selectedVisualId: visual.id });
       return visual;

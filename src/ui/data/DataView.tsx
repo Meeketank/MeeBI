@@ -1,12 +1,13 @@
 import { useMemo, useState } from 'react';
 import { askConfirm } from '../ask';
-import { Database, Table2, Link2, Calculator, Plus, Trash2, ExternalLink, LayoutGrid, Wand2, MoreHorizontal, AlertTriangle, CheckCircle2, ArrowRight, Sparkles } from 'lucide-react';
+import { Database, Table2, Link2, Calculator, Plus, Trash2, ExternalLink, LayoutGrid, Wand2, MoreHorizontal, AlertTriangle, CheckCircle2, ArrowRight, Sparkles, Stethoscope } from 'lucide-react';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
+import { RecipePanel, RefreshButton } from '../insights/Automation';
 import type { Table, Measure, Relationship, Value } from '../../engine/types';
 import { isError } from '../../engine/types';
 import { keyOf, type ColType } from '../../engine/model';
-import { formatValue } from '../../engine/format';
+import { formatValue, describeFormat } from '../../engine/format';
 import { rangeToA1 } from '../../engine/address';
 import { Btn, EditableText, EmptyState, Select, TextInput, Field, Menu, cx, Checkbox, Modal } from '../common';
 import { typeIcon } from '../fields';
@@ -107,6 +108,8 @@ function TableDetails({ table }: { table: Table }) {
         <Btn size="sm" onClick={() => { s().setActiveSheet(table.sheetId); s().select(table.sheetId, { r: table.headerRow, c: table.c1 }, { r: table.endRow, c: table.c2 }); }}><ExternalLink className="h-3.5 w-3.5" />Open in sheet</Btn>
         <Btn size="sm" onClick={() => s().addPivot(table.id)}><LayoutGrid className="h-3.5 w-3.5" />New pivot</Btn>
         <Btn size="sm" onClick={() => useUi.getState().open('powerQuery', { tableId: table.id })}><Wand2 className="h-3.5 w-3.5" />Transform</Btn>
+        <Btn size="sm" onClick={() => useUi.getState().open('doctor')}><Stethoscope className="h-3.5 w-3.5" />Data Doctor</Btn>
+        <RefreshButton tableId={table.id} />
         <Menu align="end" trigger={() => <Btn size="sm" variant="ghost"><MoreHorizontal className="h-4 w-4" /></Btn>} items={[
           { label: 'Remove blank rows', onClick: () => { const n = s().removeBlankRows(table.id); s().toast(n ? `Removed ${n} blank row${n > 1 ? 's' : ''}.` : 'No blank rows.', 'info'); } },
           { label: 'Remove duplicate rows', onClick: () => { s().setActiveSheet(table.sheetId); const n = s().removeDuplicates({ r1: table.headerRow, c1: table.c1, r2: table.endRow, c2: table.c2 }, Array.from({ length: table.c2 - table.c1 + 1 }, (_, i) => table.c1 + i), true); s().setView('data'); s().toast(n ? `Removed ${n} duplicate row${n > 1 ? 's' : ''}.` : 'No duplicate rows.', 'info'); } },
@@ -115,6 +118,7 @@ function TableDetails({ table }: { table: Table }) {
           { label: 'Remove table (keep the data)', danger: true, onClick: async () => { if (await askConfirm(`Remove table ${table.name}? The cells stay on the sheet, but pivots, relationships and report fields that use it will break.`)) s().deleteTable(table.id); } },
         ]} />
       </div>
+      <RecipePanel tableId={table.id} />
 
       <div className="overflow-hidden rounded-lg border border-slate-200 bg-white">
         <table className="w-full text-sm">
@@ -131,10 +135,11 @@ function TableDetails({ table }: { table: Table }) {
                   {c.errors > 0 && <span className="ml-2 text-xs text-red-600">{c.errors} error{c.errors > 1 ? 's' : ''}</span>}
                 </td>
                 <td className="px-3 py-1.5">
-                  <select className="rounded border border-slate-200 bg-white px-1 py-0.5 text-xs" value={COLUMN_FORMATS.find(f => (f.code === 'CUR' ? c.fmt?.includes(currency) : f.code === c.fmt))?.code ?? ''} onChange={e => s().setColumnFormat(table.id, c.name, e.target.value === 'CUR' ? `"${currency}"#,##0.00` : e.target.value)}>
-                    <option value="">{c.fmt && c.fmt !== 'General' ? c.fmt : 'Automatic'}</option>
+                  {c.type === 'text' ? <span className="text-xs text-slate-400" title="Number formats only apply to numbers and dates">Text</span> : (
+                  <select className="max-w-[220px] rounded border border-slate-200 bg-white px-1 py-0.5 text-xs" title={c.fmt && c.fmt !== 'General' ? `Excel format code: ${c.fmt}` : undefined} value={COLUMN_FORMATS.find(f => (f.code === 'CUR' ? c.fmt?.includes(currency) && !/;/.test(c.fmt) : f.code === c.fmt))?.code ?? ''} onChange={e => s().setColumnFormat(table.id, c.name, e.target.value === 'CUR' ? `"${currency}"#,##0.00` : e.target.value)}>
+                    <option value="">{describeFormat(c.fmt)}</option>
                     {COLUMN_FORMATS.map(f => <option key={f.code} value={f.code}>{f.label}</option>)}
-                  </select>
+                  </select>)}
                 </td>
                 <td className="px-3 py-1.5 text-right tabular-nums text-slate-600">{c.distinct.toLocaleString()}</td>
                 <td className={cx('px-3 py-1.5 text-right tabular-nums', c.blanks ? 'text-amber-700' : 'text-slate-400')}>{c.blanks.toLocaleString()}</td>

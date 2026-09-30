@@ -10,6 +10,7 @@ import { SheetTabs } from './ui/grid/SheetTabs';
 import { GridDialogs } from './ui/grid/Dialogs';
 import { ExtraDialogs } from './ui/grid/ExtraDialogs';
 import { SheetPrintHost } from './ui/grid/SheetPrint';
+import { AlertWatcher } from './ui/insights/Automation';
 import { runMacro } from './macros/runtime';
 import { DataView } from './ui/data/DataView';
 import { PivotView } from './ui/pivot/PivotView';
@@ -44,8 +45,9 @@ function Workspace() {
       else if (k === 'o') { e.preventDefault(); window.dispatchEvent(new CustomEvent('meebi:open')); }
       else if (k === 'p') { e.preventDefault(); if (s.view === 'sheet') useUi.getState().open('print'); else window.print(); }
     };
-    // macro shortcuts take priority (capture phase)
+    // macro shortcuts and the command palette take priority (capture phase)
     const m = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'p') { e.preventDefault(); e.stopPropagation(); useUi.getState().open('palette'); return; }
       if (!(e.ctrlKey || e.metaKey || e.altKey) || ['Control', 'Shift', 'Alt', 'Meta'].includes(e.key)) return;
       const combo = [e.ctrlKey || e.metaKey ? 'Ctrl' : '', e.altKey ? 'Alt' : '', e.shiftKey ? 'Shift' : '', e.key.length === 1 ? e.key.toUpperCase() : e.key].filter(Boolean).join('+');
       const macro = useStore.getState().wb.macros?.find(x => x.shortcut === combo);
@@ -72,6 +74,7 @@ function Workspace() {
       <GridDialogs />
       <ExtraDialogs />
       <SheetPrintHost />
+      <AlertWatcher />
     </div>
   );
 }

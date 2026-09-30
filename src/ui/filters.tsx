@@ -4,7 +4,7 @@ import { useStore } from '../store/store';
 import type { VisualFilter, CondOp, FieldRef } from '../engine/types';
 import { distinctValues } from '../engine/query';
 import { COND_LABEL } from '../engine/model';
-import { Popover, Btn, TextInput, Select, cx, type AnchorRect } from './common';
+import { Popover, closedJustNowBy, Btn, TextInput, Select, cx, type AnchorRect } from './common';
 import { FieldList, typeIcon } from './fields';
 
 const OPS: CondOp[] = ['eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'between', 'contains', 'notContains', 'begins', 'ends', 'blank', 'notBlank'];
@@ -87,7 +87,7 @@ export function FilterWell({ label, filters, onChange }: { label: string; filter
     <div className="mb-3">
       <div className="mb-1 flex items-center justify-between">
         <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">{label}</span>
-        <button type="button" className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-blue-600" title="Add filter" onClick={e => setPicker(e.currentTarget.getBoundingClientRect())}><Plus className="h-3.5 w-3.5" /></button>
+        <button type="button" className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-blue-600" title="Add filter" onClick={e => { if (!closedJustNowBy(e.currentTarget)) setPicker(e.currentTarget.getBoundingClientRect()); }}><Plus className="h-3.5 w-3.5" /></button>
       </div>
       <div
         onDragOver={e => { if (e.dataTransfer.types.includes('application/x-meebi-field')) e.preventDefault(); }}

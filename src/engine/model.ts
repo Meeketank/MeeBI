@@ -127,12 +127,18 @@ export class Model {
     for (let c = t.c1; c <= t.c2; c++) {
       const col: Value[] = new Array(n);
       let nums = 0, texts = 0, bools = 0;
+      const fmtCount = new Map<string, number>();
       for (let i = 0; i < n; i++) {
         const v = this.engine.getValue(sid, t.headerRow + 1 + i, c);
         col[i] = v;
-        if (typeof v === 'number') nums++; else if (typeof v === 'string' && v !== '') texts++; else if (typeof v === 'boolean') bools++;
+        if (typeof v === 'number') {
+          nums++;
+          // the column's format is the most common one among its numbers (sampled)
+          if (nums <= 400) { const f = getStyle(info.sheet, t.headerRow + 1 + i, c)?.nf; if (f && f !== 'General') fmtCount.set(f, (fmtCount.get(f) ?? 0) + 1); }
+        } else if (typeof v === 'string' && v !== '') texts++; else if (typeof v === 'boolean') bools++;
       }
-      const fmt = getStyle(info.sheet, t.headerRow + 1, c)?.nf ?? info.sheet.colStyles[c]?.nf;
+      let fmt: string | undefined = [...fmtCount.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
+      if (!fmt) fmt = info.sheet.colStyles[c]?.nf ?? getStyle(info.sheet, t.headerRow + 1, c)?.nf;
       let type: ColType = 'text';
       if (nums > 0 && nums >= texts) type = isDateFormat(fmt) ? 'date' : 'number';
       else if (bools > texts) type = 'bool';

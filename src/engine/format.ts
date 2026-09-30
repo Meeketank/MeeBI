@@ -135,3 +135,31 @@ export function adjustDecimals(fmt: string | undefined, delta: number): string {
     return sec.slice(0, last.index) + rep + sec.slice(last.index + last[0].length);
   }).join(';');
 }
+
+/** A plain-English name for any Excel number format code (e.g. Excel's accounting codes). */
+export function describeFormat(code?: string): string {
+  if (!code || code === 'General') return 'Automatic';
+  const c = code.trim();
+  if (c === '@') return 'Text';
+  const first = c.split(';')[0];
+  const plain = first.replace(/"[^"]*"|\[[^\]]*\]|\\.|_.|\*./g, m => (m.startsWith('"') ? m.slice(1, -1) : m.startsWith('\\') ? m.slice(1) : ''));
+  if (isDateFormat(c)) {
+    const noTime = plain.replace(/AM\/PM/gi, '').replace(/h+:m+|m+:s+/gi, '');   // "mm" after h or before s means minutes
+    const hasDate = /[dmy]/i.test(noTime), hasTime = /[hs]/i.test(plain);
+    const pretty = plain.replace(/\s+/g, ' ').trim();
+    return `${hasDate && hasTime ? 'Date & time' : hasTime ? 'Time' : 'Date'} (${pretty})`;
+  }
+  const dp = (/\.([0#?]+)/.exec(plain)?.[1].length) ?? 0;
+  const dps = `${dp} decimal${dp === 1 ? '' : 's'}`;
+  if (/%/.test(plain)) return `Percent (${dps})`;
+  if (/E[+-]/i.test(plain)) return 'Scientific';
+  if (/\?\/\?|#\s\?\//.test(plain)) return 'Fraction';
+  const sym = /[₹$€£¥]|Rs\.?|INR|USD|EUR/.exec(first)?.[0] ?? /\[\$([^\]-]+)/.exec(first)?.[1];
+  const accounting = /\*\s|_\(|_-/.test(first) && /;/.test(c);
+  const lakh = /#,##,##0/.test(plain);
+  const neg = /\[Red\]/i.test(c) ? ', negatives in red' : /\(/.test(c.split(';')[1] ?? '') ? ', negatives in ( )' : '';
+  if (accounting) return `Accounting${sym ? ` ${sym}` : ''} (${dps})`;
+  if (sym) return `Currency ${sym} (${dps}${lakh ? ', lakh grouping' : ''}${neg})`;
+  if (/[#0]/.test(plain)) return `Number (${dps}${/,/.test(plain) ? `, ${lakh ? 'lakh' : 'thousands'} separator` : ''}${neg})`;
+  return 'Custom';
+}

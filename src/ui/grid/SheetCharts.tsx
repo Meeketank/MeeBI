@@ -10,10 +10,10 @@ import {
 import { Chart } from 'react-chartjs-2';
 import { Pencil, Trash2, BarChart3 } from 'lucide-react';
 import { useStore } from '../../store/store';
-import type { Sheet, SheetChart, SheetChartType, Range, Workbook } from '../../engine/types';
+import type { Sheet, SheetChart, SheetChartType, Range, Workbook, SummarizeFn } from '../../engine/types';
 import type { CalcEngine } from '../../engine/calc';
-import { chartData, defaultSeriesInRows, recommendChart, type CellReader, type SheetChartData } from '../../engine/sheetChart';
-import { getStyle, currentRegion, DEFAULT_COL_WIDTH, DEFAULT_ROW_HEIGHT, addSheet } from '../../engine/workbook';
+import { chartData, defaultSeriesInRows, recommendChart, tightRange, suggestSummary, summarizeData, dataForChart, rangeHeaders, numericColumns, SUMMARIZE_LABEL, type CellReader, type SheetChartData } from '../../engine/sheetChart';
+import { getStyle, currentRegion, DEFAULT_COL_WIDTH, DEFAULT_ROW_HEIGHT, addSheet, usedExtent } from '../../engine/workbook';
 import { formatValue, isDateFormat } from '../../engine/format';
 import { newId, rangeToA1, parseRange } from '../../engine/address';
 import { PALETTE } from '../report/visualData';
@@ -147,14 +147,32 @@ export function insertChart(type: SheetChartType | 'recommended', onNewSheet = f
   const sheet = s.wb.sheets.find(x => x.id === s.activeSheetId)!;
   let rg = s.selectedRange(sheet.id);
   if (rg.r1 === rg.r2 && rg.c1 === rg.c2) rg = currentRegion(sheet, rg.r1, rg.c1);
+  // whole columns/rows: keep to the used area, skipping empty rows above the headings
+  const used = usedExtent(sheet);
+  rg = { r1: rg.r1, c1: rg.c1, r2: Math.min(rg.r2, Math.max(rg.r1, used.rows - 1)), c2: Math.min(rg.c2, Math.max(rg.c1, used.cols - 1)) };
   const read = readerFor(s.wb, s.engine, sheet.id);
-  const d = chartData(read, rg, defaultSeriesInRows(rg));
+  rg = tightRange(read, rg);
+  // a text column (e.g. Category) is counted per value; text + numbers with repeats is totalled per value
+  let summarize = suggestSummary(read, rg) ?? undefined;
+  if (summarize && rg.c1 === rg.c2) {
+    // one column selected: use the whole table/region around it, so the chart can also sum or average other columns
+    const t = s.wb.tables.find(x => x.sheetId === sheet.id && rg.c1 >= x.c1 && rg.c1 <= x.c2 && rg.r2 >= x.headerRow && rg.r1 <= x.endRow);
+    const wide = t ? { r1: t.headerRow, c1: t.c1, r2: t.endRow, c2: t.c2 } : tightRange(read, currentRegion(sheet, Math.min(rg.r2, rg.r1 + 1), rg.c1));
+    if (wide.c2 > wide.c1) { summarize = { ...summarize, by: rg.c1 - wide.c1 }; rg = wide; }
+  }
+  const d = summarize ? summarizeData(read, rg, summarize) : chartData(read, rg, defaultSeriesInRows(rg));
   if (!d.series.length || d.series.every(x => x.values.every(v => v === null))) {
-    s.toast('Select the numbers you want to chart (with their headings) first.', 'info');
+    s.toast('Select the cells to chart — a column of categories (to count them) or labels with numbers.', 'info');
     return;
   }
-  const kind = type === 'recommended' ? recommendChart(read, rg) : type;
-  const chart: SheetChart = { id: newId('ch'), type: kind, source: { sheetId: sheet.id, range: rg }, x: 0, y: 0, w: 480, h: 290, seriesInRows: defaultSeriesInRows(rg) };
+  const longLabels = d.categories.some(c => c.length > 12) || d.categories.length > 8;
+  const kind = type !== 'recommended' ? type : summarize ? (longLabels ? 'bar' : 'column') : recommendChart(read, rg);
+  const tall = summarize && kind === 'bar' ? Math.min(560, 120 + d.categories.length * 26) : 290;
+  const chart: SheetChart = {
+    id: newId('ch'), type: kind, source: { sheetId: sheet.id, range: rg }, x: 0, y: 0, w: 520, h: tall, seriesInRows: summarize ? undefined : defaultSeriesInRows(rg),
+    summarize, title: summarize ? d.series[0].name.replace(/^(Sum|Average|Min|Max|Distinct count) of (.*)$/, (_m, f, v) => `${f} of ${v} by ${rangeHeaders(read, rg)[summarize.by]}`) : undefined,
+    dataLabels: summarize ? true : undefined,
+  };
   if (onNewSheet) {
     let created = '';
     s.commit('Insert chart sheet', wb => {
@@ -212,7 +230,7 @@ function ChartBox({ ch, sheetId, zoom, scroll, selected, onSelect, onEdit }: { c
   const [draft, setDraft] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
   const drag = useRef<{ mode: 'move' | 'size'; sx: number; sy: number; orig: { x: number; y: number; w: number; h: number } } | null>(null);
   const boxRef = useRef<HTMLDivElement>(null);
-  const data = useMemo(() => chartData(readerFor(wb, engine, ch.source.sheetId), ch.source.range, ch.seriesInRows), [wb, engine, gen, ch.source, ch.seriesInRows]); // eslint-disable-line react-hooks/exhaustive-deps
+  const data = useMemo(() => dataForChart(readerFor(wb, engine, ch.source.sheetId), ch), [wb, engine, gen, ch.source, ch.seriesInRows, ch.summarize]); // eslint-disable-line react-hooks/exhaustive-deps
   const cfg = useMemo(() => chartConfig(ch, data), [ch, data]);
   const g = draft ?? ch;
   const update = (patch: Partial<SheetChart>, label: string) => useStore.getState().updateSheet(sheetId, s => ({ ...s, charts: (s.charts ?? []).map(c => (c.id === ch.id ? { ...c, ...patch } : c)) }), label);
@@ -253,13 +271,24 @@ function ChartBox({ ch, sheetId, zoom, scroll, selected, onSelect, onEdit }: { c
         else if (e.key.startsWith('Arrow')) { e.preventDefault(); const st = e.shiftKey ? 1 : 10; nudge(e.key === 'ArrowLeft' ? -st : e.key === 'ArrowRight' ? st : 0, e.key === 'ArrowUp' ? -st : e.key === 'ArrowDown' ? st : 0); }
         else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) useStore.getState().redo(); else useStore.getState().undo(); }
       }}>
-      {ch.title && <div className="shrink-0 truncate px-3 pt-2 text-center font-semibold text-slate-800" style={{ fontSize: Math.max(11, 14 * zoom) }}>{ch.title}</div>}
+      {(ch.title || ch.summarize) && <div className="shrink-0 truncate px-3 pt-2 text-center font-semibold text-slate-800" style={{ fontSize: Math.max(11, 14 * zoom) }}>{ch.title ?? data.series[0]?.name}</div>}
       <div className="min-h-0 flex-1 p-2">
         {data.series.length ? <Chart type={cfg.type} data={cfg.data} options={cfg.options} /> : <div className="flex h-full items-center justify-center text-xs text-slate-400">No numbers in {rangeToA1(ch.source.range)}</div>}
       </div>
       {selected && (
         <>
           <div className="absolute -top-9 right-0 flex gap-1 rounded-md border border-slate-200 bg-white p-0.5 shadow" onPointerDown={e => e.stopPropagation()}>
+            {ch.summarize && (
+              <select aria-label="Summarize by" title="How to summarize each value" className="h-7 rounded border-0 bg-slate-50 px-1 text-xs text-slate-700 hover:bg-slate-100"
+                value={ch.summarize.fn + (ch.summarize.value !== undefined ? `:${ch.summarize.value}` : '')}
+                onChange={e => { const [fn, v] = e.target.value.split(':'); update({ summarize: { ...ch.summarize!, fn: fn as SummarizeFn, value: v === undefined ? undefined : +v }, title: undefined }, 'Change summary'); }}>
+                <option value="count">Count of rows</option>
+                {(() => {
+                  const rd = readerFor(wb, engine, ch.source.sheetId), isNum = numericColumns(rd, ch.source.range);
+                  return rangeHeaders(rd, ch.source.range).map((h, i) => i === ch.summarize!.by ? null : (isNum[i] ? ['sum', 'avg', 'min', 'max', 'countDistinct'] as SummarizeFn[] : ['countDistinct'] as SummarizeFn[]).map(fn => <option key={fn + i} value={`${fn}:${i}`}>{SUMMARIZE_LABEL[fn]} of {h}</option>));
+                })()}
+              </select>
+            )}
             <button type="button" title="Edit chart (Enter)" className="rounded p-1.5 text-slate-600 hover:bg-slate-100" onClick={onEdit}><Pencil className="h-3.5 w-3.5" /></button>
             <button type="button" title="Delete chart (Del)" className="rounded p-1.5 text-slate-600 hover:bg-red-50 hover:text-red-600" onClick={remove}><Trash2 className="h-3.5 w-3.5" /></button>
           </div>
@@ -281,6 +310,9 @@ function ChartDialog({ sheetId, chart, onClose }: { sheetId: string; chart: Shee
   const [legend, setLegend] = useState(chart.legend ?? 'auto');
   const [labels, setLabels] = useState(!!chart.dataLabels);
   const [trend, setTrend] = useState(!!chart.trendline);
+  const engine = useStore(s => s.engine);
+  const [summ, setSumm] = useState(chart.summarize ?? null);
+  const headers = useMemo(() => rangeHeaders(readerFor(wb, engine, chart.source.sheetId), chart.source.range), [wb, engine, chart.source]);
   const [err, setErr] = useState('');
   const save = () => {
     const bang = ref.lastIndexOf('!');
@@ -297,6 +329,7 @@ function ChartDialog({ sheetId, chart, onClose }: { sheetId: string; chart: Shee
       ...s, charts: (s.charts ?? []).map(c => (c.id === chart.id ? {
         ...c, type, title: title.trim() || undefined, source: { sheetId: srcId, range: rg }, seriesInRows: rowsSeries,
         legend: legend === 'auto' ? undefined : (legend as SheetChart['legend']), dataLabels: labels || undefined, trendline: trend || undefined,
+        summarize: summ ?? undefined,
       } : c)),
     }), 'Edit chart');
     onClose();
@@ -319,6 +352,16 @@ function ChartDialog({ sheetId, chart, onClose }: { sheetId: string; chart: Shee
           <Checkbox checked={rowsSeries} onChange={setRowsSeries} label="Series in rows (switch row/column)" />
           <Checkbox checked={labels} onChange={setLabels} label="Data labels" />
           {!['pie', 'donut', 'scatter'].includes(type) && <Checkbox checked={trend} onChange={setTrend} label="Linear trendline" />}
+        </div>
+        <div className="rounded-lg border border-slate-200 p-3">
+          <Checkbox checked={!!summ} onChange={b => setSumm(b ? { by: 0, fn: 'count' } : null)} label="Group identical values (count, sum, average… per value)" />
+          {summ && (
+            <div className="mt-2 grid gap-2 sm:grid-cols-3">
+              <Field label="Group by"><Select value={String(summ.by)} onChange={v => setSumm({ ...summ, by: +v })} options={headers.map((h, i) => ({ value: String(i), label: h }))} /></Field>
+              <Field label="Calculate"><Select value={summ.fn} onChange={v => setSumm({ ...summ, fn: v as SummarizeFn, value: v === 'count' ? summ.value : summ.value ?? headers.findIndex((_, i) => i !== summ.by) })} options={(Object.keys(SUMMARIZE_LABEL) as SummarizeFn[]).map(f => ({ value: f, label: SUMMARIZE_LABEL[f] }))} /></Field>
+              <Field label="Of"><Select value={summ.value === undefined ? '' : String(summ.value)} onChange={v => setSumm({ ...summ, value: v === '' ? undefined : +v, fn: v === '' ? 'count' : summ.fn })} options={[{ value: '', label: 'Rows' }, ...headers.map((h, i) => ({ value: String(i), label: h })).filter(o => +o.value !== summ.by)]} /></Field>
+            </div>
+          )}
         </div>
       </div>
     </Modal>

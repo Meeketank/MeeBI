@@ -107,13 +107,13 @@ export function ExplainDialog({ onClose }: { onClose: () => void }) {
 
 // ── Ask your data ──────────────────────────────────────────────────────
 
-export function AskDialog({ onClose }: { onClose: () => void }) {
+export function AskDialog({ onClose, initial }: { onClose: () => void; initial?: string }) {
   const model = useStore(s => s.model);
   const tables = useStore(s => s.wb.tables);
   const measures = useStore(s => s.wb.measures);
   useStore(s => s.gen);
-  const [q, setQ] = useState('');
-  const [res, setRes] = useState<NlqResult | null | 'none'>(null);
+  const [q, setQ] = useState(initial ?? '');
+  const [res, setRes] = useState<NlqResult | null | 'none'>(() => (initial ? answer(initial, useStore.getState().model) ?? 'none' : null));
   const suggestions = useMemo(() => {
     const out: string[] = [];
     const m = measures[0]?.name;

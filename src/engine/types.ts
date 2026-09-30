@@ -97,6 +97,7 @@ export interface PageSetup {
   center?: boolean;
 }
 
+export type SummarizeFn = 'count' | 'sum' | 'avg' | 'min' | 'max' | 'countDistinct';
 export type SheetChartType = 'column' | 'bar' | 'stackedColumn' | 'stackedBar' | 'line' | 'area' | 'combo' | 'pie' | 'donut' | 'scatter';
 
 /** An Excel-style chart placed on a sheet, drawn from a cell range. */
@@ -108,6 +109,8 @@ export interface SheetChart {
   /** position and size in unzoomed pixels, relative to cell A1 */
   x: number; y: number; w: number; h: number;
   seriesInRows?: boolean;
+  /** group identical values: by = column offset in the range, value = column offset to aggregate (none = count rows) */
+  summarize?: { by: number; value?: number; fn: SummarizeFn };
   legend?: 'top' | 'bottom' | 'right' | 'none';
   dataLabels?: boolean;
   trendline?: boolean;
@@ -149,6 +152,8 @@ export interface Table {
   endRow: number;          // last data row (inclusive); kept in sync with data
   banded?: boolean;
   color?: string;
+  /** loaded from a web link: refreshed on demand or every `every` minutes */
+  web?: { url: string; every?: number };
 }
 
 export interface Relationship {
@@ -185,7 +190,7 @@ export interface FieldRef {
 export type VisualType =
   | 'card' | 'multiCard' | 'bar' | 'column' | 'stackedBar' | 'stackedColumn' | 'percentColumn'
   | 'line' | 'area' | 'combo' | 'pie' | 'donut' | 'scatter' | 'waterfall' | 'funnel' | 'gauge'
-  | 'table' | 'matrix' | 'slicer' | 'text' | 'treemap';
+  | 'table' | 'matrix' | 'slicer' | 'text' | 'treemap' | 'narrative';
 
 export interface VisualFilter {
   field: FieldRef;
@@ -266,7 +271,27 @@ export interface Workbook {
   settings: WorkbookSettings;
   names?: NamedRange[];
   macros?: Macro[];
+  recipes?: Record<string, RecipeStep[]>;   // table id → recorded data-prep steps (replayed on refresh)
+  alerts?: DataAlert[];
   version: number;          // file format version
+}
+
+/** One recorded data-preparation step for a table. */
+export type RecipeStep =
+  | { kind: 'transform'; column: string; op: 'trim' | 'upper' | 'lower' | 'proper' | 'toNumber' | 'toDate' | 'toText' | 'fillDown' | 'replace' | 'clean'; arg?: { find?: string; replace?: string } }
+  | { kind: 'unify'; column: string; map: Record<string, string>; auto?: boolean }   // auto: also unify new variants (most common spelling wins)
+  | { kind: 'calc'; name: string; formula: string }
+  | { kind: 'dedupe' }
+  | { kind: 'dropBlankRows' };
+
+/** A data alert: notify when a number crosses a threshold. */
+export interface DataAlert {
+  id: string;
+  name: string;
+  field: FieldRef;          // measure or aggregated column
+  op: 'gt' | 'lt' | 'gte' | 'lte' | 'changeUp' | 'changeDown';
+  value: number;            // threshold (or % for change ops, e.g. 10 = 10%)
+  enabled: boolean;
 }
 
 export const FILE_FORMAT = 'MEEBI_WORKBOOK';

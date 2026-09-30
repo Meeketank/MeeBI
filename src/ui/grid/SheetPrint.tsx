@@ -15,7 +15,7 @@ import { isError } from '../../engine/types';
 import { cellKey, colToLetters, rangeToA1, parseRange } from '../../engine/address';
 import { buildCondFormats } from './condFormat';
 import { TABLE_THEMES } from './Grid';
-import { chartData } from '../../engine/sheetChart';
+import { dataForChart } from '../../engine/sheetChart';
 import { chartToPng, readerFor } from './SheetCharts';
 import { Modal, Btn, Select, Checkbox, Field, TextInput } from '../common';
 
@@ -101,7 +101,7 @@ function SheetTable({ wb, engine, sheet, ps }: { wb: Workbook; engine: CalcEngin
       </table>
       {(sheet.charts ?? []).map(ch => {
         let url: string | null = null;
-        try { url = chartToPng(ch, chartData(readerFor(wb, engine, ch.source.sheetId), ch.source.range, ch.seriesInRows), ch.w, ch.h); } catch { url = null; }
+        try { url = chartToPng(ch, dataForChart(readerFor(wb, engine, ch.source.sheetId), ch), ch.w, ch.h); } catch { url = null; }
         return url ? <img key={ch.id} src={url} alt={ch.title ?? 'Chart'} style={{ width: ch.w, height: ch.h, display: 'block', marginTop: 16, breakInside: 'avoid' }} /> : null;
       })}
     </div>

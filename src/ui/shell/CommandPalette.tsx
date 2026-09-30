@@ -1,0 +1,158 @@
+// Command palette (Ctrl+Shift+P, or the search box in the top bar): one place to
+// go anywhere or do anything by typing — and if nothing matches, it asks the data.
+
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import {
+  Search, Sheet as SheetIcon, Database, LayoutGrid, BarChart3, Wand2, Lightbulb, Stethoscope, Bell, MessageSquare, History, Printer, Download, Save,
+  FolderOpen, Upload, Plus, Sparkles, Keyboard, Code2, Play, Layers, Table2, FunctionSquare, RefreshCw, Filter, Snowflake, Eye, ArrowRight, Calculator,
+  Globe,
+} from 'lucide-react';
+import { useStore } from '../../store/store';
+import { useUi } from '../../store/ui';
+import { cx } from '../common';
+import { FUNCTION_HELP } from '../../engine/formula/help';
+import { openAnyFile, openSample, saveWorkbookFile, exportXlsxFile, importIntoWorkbook } from './fileActions';
+import { runMacro } from '../../macros/runtime';
+import { insertChart } from '../grid/SheetCharts';
+import { refreshTableFromFile, autopilot } from '../insights/Automation';
+import { useEdit } from '../grid/edit';
+
+interface Command { id: string; group: string; label: string; hint?: string; icon: ReactNode; keywords?: string; run: () => void }
+
+const RECENT_KEY = 'meebi:palette-recent';
+const recent = (): string[] => { try { return JSON.parse(localStorage.getItem(RECENT_KEY) ?? '[]'); } catch { return []; } };
+const remember = (id: string) => { try { localStorage.setItem(RECENT_KEY, JSON.stringify([id, ...recent().filter(x => x !== id)].slice(0, 8))); } catch { /* storage unavailable */ } };
+
+/** Fuzzy score: every query word must appear (as a prefix or substring) in the text. */
+function score(q: string, text: string): number {
+  const t = text.toLowerCase();
+  let s = 0;
+  for (const w of q.toLowerCase().split(/\s+/).filter(Boolean)) {
+    const i = t.indexOf(w);
+    if (i < 0) return -1;
+    s += (i === 0 || t[i - 1] === ' ' ? 10 : 3) + w.length;
+  }
+  return s;
+}
+
+function buildCommands(): Command[] {
+  const s = useStore.getState(), ui = useUi.getState();
+  const ic = 'h-4 w-4';
+  const go = (v: 'sheet' | 'data' | 'pivot' | 'report') => () => s.setView(v);
+  const cmds: Command[] = [
+    { id: 'autopilot', group: 'Automate', label: 'Autopilot: clean data, build dashboards, show insights', icon: <Sparkles className={ic} />, keywords: 'auto everything magic one click', run: () => autopilot() },
+    { id: 'recommend', group: 'Automate', label: 'Recommend dashboards', hint: 'Complete dashboards designed from your data', icon: <Wand2 className={ic} />, keywords: 'auto build report dashboard suggest', run: () => ui.open('recommend') },
+    { id: 'insights', group: 'Automate', label: 'Show insights', hint: 'Trends, spikes, top contributors, changes', icon: <Lightbulb className={ic} />, keywords: 'analyze findings anomalies', run: () => ui.open('insights') },
+    { id: 'web', group: 'Automate', label: 'Get data from the web (link, Google Sheet, API)', icon: <Globe className={ic} />, keywords: 'url import connector csv json api google sheets live refresh', run: () => ui.open('web') },
+    { id: 'doctor', group: 'Automate', label: 'Data Doctor — find & fix data problems', icon: <Stethoscope className={ic} />, keywords: 'clean trim duplicates spaces', run: () => ui.open('doctor') },
+    { id: 'alerts', group: 'Automate', label: 'Data alerts', hint: 'Get notified when a number crosses a line', icon: <Bell className={ic} />, keywords: 'notify threshold watch', run: () => ui.open('alerts') },
+    { id: 'ask', group: 'Automate', label: 'Ask a question about the data', icon: <MessageSquare className={ic} />, keywords: 'natural language chart', run: () => ui.open('ask') },
+    { id: 'view:sheet', group: 'Go to', label: 'Sheets', icon: <SheetIcon className={ic} />, run: go('sheet') },
+    { id: 'view:data', group: 'Go to', label: 'Data model', icon: <Database className={ic} />, keywords: 'tables relationships measures', run: go('data') },
+    { id: 'view:pivot', group: 'Go to', label: 'Pivot tables', icon: <LayoutGrid className={ic} />, run: go('pivot') },
+    { id: 'view:report', group: 'Go to', label: 'Reports', icon: <BarChart3 className={ic} />, keywords: 'dashboard', run: go('report') },
+    { id: 'open', group: 'File', label: 'Open a file…', hint: 'Ctrl+O', icon: <FolderOpen className={ic} />, run: () => openAnyFile() },
+    { id: 'import', group: 'File', label: 'Import data into this workbook…', icon: <Upload className={ic} />, run: () => importIntoWorkbook() },
+    { id: 'save', group: 'File', label: 'Save as .meebi', hint: 'Ctrl+S', icon: <Save className={ic} />, run: () => saveWorkbookFile() },
+    { id: 'export', group: 'File', label: 'Export to Excel (.xlsx)', icon: <Download className={ic} />, run: () => exportXlsxFile() },
+    { id: 'print', group: 'File', label: 'Print / save as PDF…', hint: 'Ctrl+P', icon: <Printer className={ic} />, run: () => (s.view === 'sheet' ? ui.open('print') : window.print()) },
+    { id: 'versions', group: 'File', label: 'Version history', icon: <History className={ic} />, keywords: 'restore snapshot backup', run: () => ui.open('versions') },
+    { id: 'new', group: 'File', label: 'New workbook', icon: <Plus className={ic} />, run: () => s.newWorkbook() },
+    { id: 'sample', group: 'File', label: 'Open the sample workbook', icon: <Sparkles className={ic} />, run: () => openSample() },
+    { id: 'autoformat', group: 'Sheet', label: 'Auto-format this sheet', hint: 'tidy layout, formats, widths', icon: <Sparkles className={ic} />, keywords: 'format tidy clean layout blank rows widths', run: () => { s.setView('sheet'); const ch = useStore.getState().autoFormat(); useStore.getState().toast(ch.length ? `Auto-format: ${ch.join(', ')}.` : 'This sheet is already tidy.', 'success'); } },
+    { id: 'chart', group: 'Sheet', label: 'Insert recommended chart from selection', hint: 'Alt+F1', icon: <BarChart3 className={ic} />, run: () => { s.setView('sheet'); insertChart('recommended'); } },
+    { id: 'table', group: 'Sheet', label: 'Create table from selection', hint: 'Ctrl+T', icon: <Table2 className={ic} />, run: () => { s.setView('sheet'); ui.open('createTable'); } },
+    { id: 'transform', group: 'Sheet', label: 'Transform data (group, unpivot, merge, append)', icon: <Layers className={ic} />, run: () => ui.open('powerQuery') },
+    { id: 'filter', group: 'Sheet', label: 'Toggle filter', hint: 'Ctrl+Shift+L', icon: <Filter className={ic} />, run: () => { s.setView('sheet'); s.toggleFilter(); } },
+    { id: 'freeze', group: 'Sheet', label: 'Freeze top row', icon: <Snowflake className={ic} />, run: () => { s.setView('sheet'); s.setFreeze(1, 0); } },
+    { id: 'formulas', group: 'Sheet', label: 'Show / hide formulas', hint: 'Ctrl+`', icon: <Eye className={ic} />, run: () => ui.setShowFormulas(!ui.showFormulas) },
+    { id: 'explain', group: 'Sheet', label: 'Explain the formula in the active cell', icon: <Sparkles className={ic} />, run: () => { s.setView('sheet'); ui.open('explain'); } },
+    { id: 'recalc', group: 'Sheet', label: 'Recalculate everything', hint: 'F9', icon: <Calculator className={ic} />, run: () => { s.engine.fullRecalc(s.wb); useStore.setState({ gen: s.engine.generation }); } },
+    { id: 'macros', group: 'Automate', label: 'Macros', icon: <Code2 className={ic} />, keywords: 'script vba automate record', run: () => ui.open('macros') },
+    { id: 'record', group: 'Automate', label: s.recording ? 'Stop recording macro' : 'Record a macro', icon: <Code2 className={ic} />, run: () => { if (s.recording) { const lines = s.stopRecording(); ui.open('macros', { code: (lines ?? []).join('\n') }); } else { s.setView('sheet'); s.startRecording(); } } },
+    { id: 'shortcuts', group: 'Help', label: 'Keyboard shortcuts', icon: <Keyboard className={ic} />, run: () => ui.open('shortcuts') },
+  ];
+  for (const sh of s.wb.sheets) cmds.push({ id: `sheet:${sh.id}`, group: 'Sheets', label: sh.name, hint: 'sheet', icon: <SheetIcon className={ic} />, run: () => { s.setView('sheet'); s.setActiveSheet(sh.id); } });
+  for (const t of s.wb.tables) {
+    cmds.push({ id: `table:${t.id}`, group: 'Tables', label: t.name, hint: 'table', icon: <Table2 className={ic} />, run: () => { s.setView('sheet'); s.setActiveSheet(t.sheetId); s.select(t.sheetId, { r: t.headerRow, c: t.c1 }, { r: t.endRow, c: t.c2 }); } });
+    cmds.push({ id: `refresh:${t.id}`, group: 'Automate', label: `Refresh ${t.name} from a new file`, hint: 'replays saved steps', icon: <RefreshCw className={ic} />, keywords: 'update monthly reload', run: () => refreshTableFromFile(t.id) });
+  }
+  for (const r of s.wb.reports) for (const p of r.pages) cmds.push({ id: `page:${p.id}`, group: 'Dashboards', label: p.name, hint: r.name, icon: <BarChart3 className={ic} />, run: () => { s.setActiveReport(r.id, p.id); s.setView('report'); } });
+  for (const p of s.wb.pivots) cmds.push({ id: `pivot:${p.id}`, group: 'Pivots', label: p.name, icon: <LayoutGrid className={ic} />, run: () => { s.setActivePivot(p.id); s.setView('pivot'); } });
+  for (const m of s.wb.measures) cmds.push({ id: `measure:${m.id}`, group: 'Measures', label: m.name, hint: m.formula, icon: <Calculator className={ic} />, run: () => s.setView('data') });
+  for (const m of s.wb.macros ?? []) cmds.push({ id: `macro:${m.id}`, group: 'Automate', label: `Run macro: ${m.name}`, hint: m.shortcut, icon: <Play className={ic} />, run: () => { runMacro(m).then(res => { if (!res.ok) s.toast(res.error ?? 'Macro failed', 'error'); }); } });
+  return cmds;
+}
+
+export function CommandPalette({ onClose }: { onClose: () => void }) {
+  const [q, setQ] = useState('');
+  const [sel, setSel] = useState(0);
+  const listRef = useRef<HTMLDivElement>(null);
+  const all = useMemo(buildCommands, []);
+  const items = useMemo(() => {
+    const query = q.trim();
+    // "=XLOOKUP" or "fn xlookup": insert a function into the active cell
+    const fnQ = /^(=|fn\s+)(\w[\w.]*)$/i.exec(query)?.[2]?.toUpperCase();
+    const out: Command[] = [];
+    if (fnQ) {
+      for (const f of Object.values(FUNCTION_HELP).filter(h => h.name.startsWith(fnQ)).slice(0, 8)) out.push({
+        id: `fn:${f.name}`, group: 'Insert function', label: f.sig, hint: f.desc, icon: <FunctionSquare className="h-4 w-4" />,
+        run: () => { const s = useStore.getState(); s.setView('sheet'); const a = s.selections[s.activeSheetId]?.anchor ?? { r: 0, c: 0 }; useEdit.getState().start(s.activeSheetId, a.r, a.c, `=${f.name}(`, 'edit'); },
+      });
+      return out;
+    }
+    if (!query) {
+      const rec = recent().map(id => all.find(c => c.id === id)).filter((c): c is Command => !!c).map(c => ({ ...c, group: 'Recent' }));
+      return [...rec, ...all.filter(c => !rec.some(r => r.id === c.id)).slice(0, 24)];
+    }
+    const scored = all.map(c => ({ c, s: Math.max(score(query, c.label), score(query, `${c.label} ${c.keywords ?? ''} ${c.group}`) - 2) })).filter(x => x.s >= 0).sort((a, b) => b.s - a.s).map(x => x.c).slice(0, 30);
+    // anything that reads like a question goes to "Ask your data"
+    scored.push({ id: 'ask:q', group: 'Ask your data', label: `“${query}”`, hint: 'Answer with a chart', icon: <MessageSquare className="h-4 w-4" />, run: () => useUi.getState().open('ask', { q: query }) });
+    if (/^(show|what|which|how|top|total|average|sum|compare|trend|who|by\b)|\bby\b/i.test(query)) scored.unshift(scored.pop()!);
+    return scored;
+  }, [q, all]);
+  useEffect(() => setSel(0), [q]);
+  useEffect(() => { listRef.current?.querySelector(`[data-i="${sel}"]`)?.scrollIntoView({ block: 'nearest' }); }, [sel]);
+  const run = (c: Command | undefined) => { if (!c) return; remember(c.id); onClose(); setTimeout(c.run, 0); };
+  let lastGroup = '';
+  return createPortal(
+    <div className="anim-fade fixed inset-0 z-[950] flex items-start justify-center bg-slate-900/30 px-3 pt-[12vh] backdrop-blur-[1px]" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>
+      <div role="dialog" aria-label="Command palette" className="anim-rise w-full max-w-[640px] overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+        <div className="flex items-center gap-3 border-b border-slate-200 px-4">
+          <Search className="h-4 w-4 text-slate-400" />
+          <input autoFocus value={q} onChange={e => setQ(e.target.value)} placeholder="Search anything, run a command, or ask a question…  (try “=xlookup”)"
+            className="h-12 flex-1 bg-transparent text-[15px] text-slate-900 placeholder:text-slate-400 focus:outline-none"
+            onKeyDown={e => {
+              if (e.key === 'ArrowDown') { e.preventDefault(); setSel(i => Math.min(items.length - 1, i + 1)); }
+              else if (e.key === 'ArrowUp') { e.preventDefault(); setSel(i => Math.max(0, i - 1)); }
+              else if (e.key === 'Enter') { e.preventDefault(); run(items[sel]); }
+              else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onClose(); }
+            }} />
+          <kbd className="hidden rounded border border-slate-200 bg-slate-50 px-1.5 text-[11px] text-slate-500 sm:block">Esc</kbd>
+        </div>
+        <div ref={listRef} className="max-h-[56vh] overflow-auto py-1" role="listbox">
+          {items.map((c, i) => {
+            const header = c.group !== lastGroup ? (lastGroup = c.group) : null;
+            return (
+              <div key={c.id + i}>
+                {header && <div className="px-4 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-wide text-slate-400">{header}</div>}
+                <button type="button" role="option" aria-selected={i === sel} data-i={i} onMouseMove={() => setSel(i)} onClick={() => run(c)}
+                  className={cx('flex w-full items-center gap-3 px-4 py-2 text-left text-sm transition-colors', i === sel ? 'bg-blue-50 text-blue-900' : 'text-slate-700')}>
+                  <span className={cx('flex h-7 w-7 shrink-0 items-center justify-center rounded-lg', i === sel ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-500')}>{c.icon}</span>
+                  <span className="min-w-0 flex-1 truncate">{c.label}</span>
+                  {c.hint && <span className="max-w-[45%] truncate text-xs text-slate-400">{c.hint}</span>}
+                  {i === sel && <ArrowRight className="h-3.5 w-3.5 text-blue-600" />}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+        <div className="flex items-center gap-3 border-t border-slate-100 bg-slate-50 px-4 py-2 text-[11px] text-slate-500">
+          <span><kbd className="font-sans">↑↓</kbd> move</span><span><kbd className="font-sans">Enter</kbd> run</span><span className="ml-auto">Ctrl+Shift+P from anywhere</span>
+        </div>
+      </div>
+    </div>,
+    document.body,
+  );
+}
