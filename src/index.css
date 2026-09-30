@@ -4,7 +4,7 @@
 
 html, body, #root { height: 100%; }
 body {
-  font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  font-family: 'Inter Variable', 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   background: #ffffff;
   color: #0f172a;
   margin: 0;
@@ -70,7 +70,7 @@ code, kbd, .font-mono { font-family: 'JetBrains Mono', ui-monospace, monospace; 
 
 /* sheet printing: the printable table replaces the app while printing */
 .sheet-print { display: none; }
-.sheet-print-table { border-collapse: collapse; table-layout: fixed; font: 13px Inter, system-ui, sans-serif; color: #111827; }
+.sheet-print-table { border-collapse: collapse; table-layout: fixed; font: 13px 'Inter Variable', Inter, system-ui, sans-serif; color: #111827; }
 .sheet-print-table td { padding: 1px 4px; overflow: hidden; text-overflow: clip; line-height: 1.25; }
 .sheet-print-table th.ph { background: #f1f5f9; color: #475569; font-weight: 500; font-size: 11px; border: 1px solid #cbd5e1; text-align: center; }
 .sheet-print-table thead { display: table-header-group; }

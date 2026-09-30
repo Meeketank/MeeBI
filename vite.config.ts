@@ -2,6 +2,8 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
 export default defineConfig({
+  // relative asset paths: the same build runs on a web server and inside the desktop app
+  base: './',
   plugins: [react()],
   server: { port: 5173, strictPort: false, open: false },
   build: {

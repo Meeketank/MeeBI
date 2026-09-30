@@ -17,7 +17,27 @@ On Windows you can double-click **`start.bat`** instead.
 
 Other scripts: `npm run build` (type-check + production build into `dist/`), `npm run preview`, `npm test` (engine test suite), `npm run typecheck`.
 
-Deploying: `dist/` is a static site. `vercel.json` is included — import the repo into Vercel and it builds with `npm run build`.
+Deploying: `dist/` is a static site. `vercel.json` is included — import the repo into Vercel and it builds with `npm run build`. When served over HTTPS it is an installable app (Chrome/Edge → *Install MeeBI*) that works offline.
+
+## Windows desktop app
+
+MeeBI also ships as a desktop app (Electron) with a native File / Edit / View / Help menu, file associations (double-click a `.meebi`, `.xlsx` or `.csv` file to open it in MeeBI), a single window that receives files opened later, and native save dialogs. Everything stays offline — fonts are bundled, nothing is fetched from the internet.
+
+```bash
+npm run app         # build and run the desktop app
+npm run dist:win    # Windows installer + portable .exe  → release/
+npm run dist:mac    # macOS .dmg (run on a Mac)
+npm run dist:linux  # Linux AppImage
+```
+
+`npm run dist:win` produces:
+
+- `release/MeeBI-Setup-<version>.exe` — installer (choose the folder, desktop + Start menu shortcuts, uninstaller)
+- `release/MeeBI-Portable-<version>.exe` — runs without installing
+
+`npm run dist:win:zip` builds a ready-to-run zip (unzip, then run `MeeBI.exe`) and also works on Linux/macOS; the installer and portable `.exe` need Windows (or Wine).
+
+**Automatic Windows builds on GitHub:** the workflow is in `build/desktop-workflow.yml`. To switch it on, create `.github/workflows/desktop.yml` on GitHub (*Add file → Create new file*) and paste that file's contents. It then builds the installer, the portable `.exe` and the zip on a Windows runner — run it from the Actions tab, or push a tag like `v2.1.0` to attach them to a GitHub release. The executables are not code-signed, so Windows SmartScreen shows *More info → Run anyway* the first time.
 
 ## How it fits together
 
@@ -31,7 +51,7 @@ Deploying: `dist/` is a static site. `vercel.json` is included — import the re
 The key idea: a **table** is a named range on a sheet (select data → `Ctrl+T`, or let MeeBI detect it on import). Edit a cell and every formula, pivot and report visual built on that table updates immediately.
 
 ### Sheets
-- 400+ Excel functions (native implementations of the common ones with Excel semantics, [formula.js](https://formulajs.info) for the long tail), including `XLOOKUP`, `SUMIFS`, `FILTER`, `UNIQUE`, `SORT`, `SEQUENCE`, `LET`, `TEXT`, date and financial functions.
+- **475 of Excel's 480 worksheet functions** (checked by an automated test against Excel's function list), including `XLOOKUP`, `SUMIFS`, `FILTER`, `UNIQUE`, `SORT`, `SEQUENCE`, `LET`, **`LAMBDA`** (named in the Name Manager, bound with `LET`, or called directly) with `MAP`, `REDUCE`, `SCAN`, `BYROW`, `BYCOL`, `MAKEARRAY`, array reshaping (`TOCOL`, `WRAPROWS`…), matrix algebra (`MMULT`, `MINVERSE`, `MDETERM`), statistics, engineering, and financial functions down to bond pricing (`PRICE`, `YIELD`, `DURATION`) — verified against the examples in Microsoft's documentation.
 - Dynamic arrays that spill, cross-sheet references, structured references (`Sales[Revenue]`, `[@Units]`), absolute/relative references (`F4` toggles `$`), circular-reference detection, incremental recalculation.
 - Formula autocomplete with signature hints, point-and-click references (even across sheets), coloured reference highlighting, Insert Function dialog, trace precedents/dependents.
 - Formatting: fonts, colours, borders, alignment, wrap, merge, Excel number formats (incl. Indian `#,##,##0`), cell styles, format painter, conditional formatting (rules, colour scales, data bars).
@@ -54,10 +74,13 @@ Excel's VBA can't run in a browser, so MeeBI macros are written in JavaScript ag
 - **Transform data** (Power Query-style): group by, unpivot, merge (left/inner/full/anti joins) and append tables into a new table, with a live preview.
 
 ### Pivots
-Rows, columns, values (column aggregations or measures), filters, date grouping (year/quarter/month…), subtotals, grand totals, "% of grand/row/column total", collapse groups, copy the result to a new sheet.
+Rows, columns, values (column aggregations or measures), filters, date grouping (year/quarter/month…), subtotals, grand totals, "% of grand/row/column total", collapse groups, copy the result to a new sheet, and **Pivot chart** (an interactive, cross-filtering chart of the pivot).
+
+### Printing (Page Layout tab)
+Margins, orientation, paper size (A4, Letter, Legal, A3), print area, repeating header rows, fit all columns on one page, gridlines and row/column headings. `Ctrl+P` opens a print preview; printing produces the whole print area — every row, with formatting, table styles, conditional formats and the sheet's charts — and "Save as PDF" works from the same dialog.
 
 ### Reports
-Cards, multi-row cards, bar/column (clustered, stacked, 100%), line, area, column+line, pie, donut, scatter, waterfall, funnel, gauge, table, matrix, slicers (list/buttons/dropdown) and text boxes. Click any bar, slice or row to cross-filter the page; page and visual filters; top N; sorting; data labels; "show as table"; export visual data to CSV; multiple pages; presentation mode; print/save as PDF; one-click **Auto-generate** of a starter dashboard; date drill-down (year → quarter → month → day); trend lines and forecasts on line/column charts; cards compared with a target or prior value (▲/▼ %); colour-scaled tables.
+Cards, multi-row cards, bar/column (clustered, stacked, 100%), line, area, column+line, pie, donut, **treemap**, scatter, waterfall, funnel, gauge, table, matrix, slicers (list/buttons/dropdown/**between** — a range slider for numbers and dates) and text boxes. Click any bar, slice or row to cross-filter the page; page and visual filters; top N; sorting; data labels; "show as table"; export visual data to CSV; multiple pages; full-screen presentation mode (Esc to leave); print/save as PDF; one-click **Auto-generate** of a starter dashboard; date drill-down (year → quarter → month → day); trend lines and forecasts on line/column charts; cards compared with a target or prior value (▲/▼ %); colour-scaled tables.
 
 ### Beyond Excel and Power BI
 - **Ask your data**: type "top 5 customers by revenue in 2025" or "units by month as a line" and get a chart you can add to a report — works offline, no AI service needed.
@@ -101,6 +124,7 @@ src/
 - Excel's own charts, pivot tables, images and VBA inside `.xlsx` files are not imported (cell data, formulas, formatting, notes, links, validation and names are). VBA cannot run in a browser; rewrite macros with the JavaScript macro API.
 - Sheet charts are exported to Excel as pictures, not as editable Excel charts.
 - Measures support the common DAX patterns above, not the full DAX language.
+- Not implemented: `BAHTTEXT` and the odd-first/last-period bond functions (`ODDFPRICE`, `ODDFYIELD`, `ODDLPRICE`, `ODDLYIELD`).
 - Very large sheets (hundreds of thousands of formula cells) work but recalculation becomes noticeably slower.
 
 ---

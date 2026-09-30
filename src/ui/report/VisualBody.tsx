@@ -25,7 +25,7 @@ const valueLabels: Plugin = {
     if (!opts?.enabled || !opts.fmt) return;
     const ctx = chart.ctx;
     ctx.save();
-    ctx.font = '11px Inter, system-ui, sans-serif';
+    ctx.font = '11px "Inter Variable", Inter, system-ui, sans-serif';
     ctx.fillStyle = INK;
     const type = (chart.config as { type?: string }).type;
     chart.data.datasets.forEach((ds, di) => {
@@ -147,7 +147,7 @@ function CardVisual({ v, value, label, fmt, compare, compareLabel }: { v: Visual
   const text = isError(value) ? value.code : value === null ? '(blank)' : fmt(value);
   // shrink the number to fit the card instead of truncating it
   const max = v.format.fontSize ?? 32;
-  const size = Math.max(12, Math.min(max, (max * (width - 28)) / Math.max(1, measure(text, `600 ${max}px Inter, system-ui, sans-serif`))));
+  const size = Math.max(12, Math.min(max, (max * (width - 28)) / Math.max(1, measure(text, `600 ${max}px "Inter Variable", Inter, system-ui, sans-serif`))));
   return (
     <div ref={ref} className="flex h-full flex-col items-center justify-center px-3 text-center">
       <div className="max-w-full truncate font-semibold tabular-nums leading-tight text-slate-900" style={{ fontSize: size }}>

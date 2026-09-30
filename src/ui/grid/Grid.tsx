@@ -354,7 +354,7 @@ export function Grid() {
       if (v === null) continue;
       const st = getStyle(sheet, r, c);
       const text = formatValue(v, st?.nf).text;
-      const font = `${st?.b ? 'bold ' : ''}${Math.round((st?.fs ?? 11) * 1.2)}px Inter, system-ui, sans-serif`;
+      const font = `${st?.b ? 'bold ' : ''}${Math.round((st?.fs ?? 11) * 1.2)}px "Inter Variable", Inter, system-ui, sans-serif`;
       w = Math.max(w, measureText(text, font) + 14);
     }
     const targets = fullCols && c >= selRange.c1 && c <= selRange.c2 ? Array.from({ length: selRange.c2 - selRange.c1 + 1 }, (_, i) => selRange.c1 + i) : [c];
@@ -691,14 +691,14 @@ export function Grid() {
     const isNum = typeof v === 'number' && !(showFormulas && isFormula(raw));
     if (isNum && !st.wrap && text.length > 3) {
       // numbers that don't fit show ### like Excel
-      const w = measureText(text, `${st.b ? 'bold ' : ''}${Math.round((st.fs ?? 11) * 1.2 * zoom)}px Inter, system-ui, sans-serif`) + 8;
+      const w = measureText(text, `${st.b ? 'bold ' : ''}${Math.round((st.fs ?? 11) * 1.2 * zoom)}px "Inter Variable", Inter, system-ui, sans-serif`) + 8;
       if (w > width) text = '#'.repeat(Math.max(1, Math.floor((width - 6) / (7 * zoom))));
     }
     const align = st.ha ?? (isNum ? 'right' : typeof v === 'boolean' || isError(v) ? 'center' : 'left');
     // overflow into empty neighbours
     let z: number | undefined;
     if (!spanR && text && !st.wrap && align === 'left' && !isNum) {
-      const need = measureText(text, `${st.b ? 'bold ' : ''}${Math.round((st.fs ?? 11) * 1.2 * zoom)}px Inter, system-ui, sans-serif`) + 8;
+      const need = measureText(text, `${st.b ? 'bold ' : ''}${Math.round((st.fs ?? 11) * 1.2 * zoom)}px "Inter Variable", Inter, system-ui, sans-serif`) + 8;
       let cc = c + 1;
       while (width < need && cc <= p.c2 + 3 && cc < sheet.colCount) {
         const nraw = sheet.rows[r]?.[cc];
