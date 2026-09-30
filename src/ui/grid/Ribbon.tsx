@@ -20,6 +20,7 @@ import { useEdit } from './edit';
 import { TABLE_THEME_NAMES } from './Grid';
 import type { CellStyle, CondOp, Range } from '../../engine/types';
 import { quickChartFromSelection } from '../report/quick';
+import { insertChart, CHART_TYPES } from './SheetCharts';
 import { importIntoWorkbook } from '../shell/fileActions';
 
 type Tab = 'Home' | 'Insert' | 'Formulas' | 'Data' | 'Review' | 'View' | 'Developer';
@@ -261,7 +262,14 @@ export function Ribbon() {
               <RibbonBig icon={<StickyNote className="h-4 w-4" />} label="Note" onClick={() => ui.open('note')} />
             </Group>
             <Group label="Charts">
-              <RibbonBig icon={<BarChart3 className="h-4 w-4" />} label="Quick chart" onClick={() => quickChartFromSelection()} />
+              <Menu trigger={o => <MenuTrigger open={o} icon={<BarChart3 className="h-4 w-4" />} label="Chart" />} items={[
+                { label: 'Recommended chart', shortcut: 'Alt+F1', onClick: () => insertChart('recommended') },
+                { divider: true },
+                ...CHART_TYPES.map(t => ({ label: t.label, onClick: () => insertChart(t.type) })),
+                { divider: true },
+                { label: 'Chart on a new sheet', shortcut: 'F11', onClick: () => insertChart('recommended', true) },
+              ]} />
+              <RibbonBig icon={<BarChart3 className="h-4 w-4" />} label="Report visual" onClick={() => quickChartFromSelection()} />
             </Group>
             <Group label="Functions">
               <RibbonBig icon={<FunctionSquare className="h-4 w-4" />} label="Function" onClick={() => ui.open('insertFunction')} />

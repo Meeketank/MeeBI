@@ -42,3 +42,30 @@ it('converts legacy .tank workspaces', () => {
   expect(wb.sheets[0].rows[1]).toEqual(['x', 12]);
   expect(wb.tables).toHaveLength(1);
 });
+
+it('round-trips notes, links, data validation and names through .xlsx', async () => {
+  const wb = createWorkbook();
+  const s = wb.sheets[0];
+  s.rows = [['Status', 'Site'], ['Open', 'example.com']];
+  s.notes = { '1:0': 'Check with finance' };
+  s.links = { '1:1': 'https://example.com' };
+  s.validations = [
+    { id: 'v1', range: { r1: 1, c1: 0, r2: 9, c2: 0 }, rule: { kind: 'list', source: 'Open,Closed' }, allowBlank: true, strict: true, errorMessage: 'Pick from the list' },
+    { id: 'v2', range: { r1: 1, c1: 2, r2: 9, c2: 2 }, rule: { kind: 'whole', op: 'between', v1: '1', v2: '10' }, allowBlank: true, strict: false },
+  ];
+  wb.names = [{ name: 'Statuses', ref: 'Sheet1!$A$2:$A$10' }];
+  const blob = await exportXlsx(wb, new CalcEngine(wb));
+  const res = importSpreadsheet(new Uint8Array(await blob.arrayBuffer()));
+  const back = mergeImport(createWorkbook(), res, true);
+  const b = back.sheets[0];
+  expect(b.notes?.['1:0']).toContain('Check with finance');
+  expect(b.links?.['1:1']).toMatch(/^https:\/\/example\.com/);
+  const list = b.validations?.find(v => v.rule.kind === 'list');
+  expect(list?.rule).toEqual({ kind: 'list', source: 'Open,Closed' });
+  expect(list?.range).toMatchObject({ r1: 1, c1: 0, r2: 9, c2: 0 });
+  expect(list?.strict).toBe(true);
+  const whole = b.validations?.find(v => v.rule.kind === 'whole');
+  expect(whole?.rule).toMatchObject({ op: 'between', v1: '1', v2: '10' });
+  expect(whole?.strict).toBe(false);
+  expect(back.names?.map(n => n.name)).toEqual(['Statuses']);
+});

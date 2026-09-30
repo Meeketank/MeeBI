@@ -37,6 +37,7 @@ The key idea: a **table** is a named range on a sheet (select data → `Ctrl+T`,
 - Formatting: fonts, colours, borders, alignment, wrap, merge, Excel number formats (incl. Indian `#,##,##0`), cell styles, format painter, conditional formatting (rules, colour scales, data bars).
 - Sort (multi-level), AutoFilter (by values or condition), freeze panes, hide rows/columns, resize/auto-fit, fill handle with series detection (numbers, dates, `Item 1`, months, weekdays), copy/paste with Excel and other apps, paste special, find & replace, go to, remove duplicates, text to columns, goal seek, row/column insert/delete that rewrites references.
 - Data validation (dropdown lists, number/date/length rules, custom formulas; reject or warn), cell notes, hyperlinks (`HYPERLINK()` or Ctrl+K), named ranges (Name Manager), sheet protection with unlocked cells.
+- **Charts on sheets** (Insert → Chart, `Alt+F1`, or `F11` for a chart sheet): column, bar, stacked, line, area, column+line, pie, doughnut and scatter charts that float over the cells, follow the data as it changes, and can be moved, resized, retitled, switched row/column, given data labels and trendlines. They are exported to `.xlsx` as pictures.
 - **Flash Fill** (`Ctrl+E`): type one or two examples next to your data and MeeBI learns the pattern (split names, reformat, combine columns).
 - `Ctrl+Enter` fills the selection, `F4` repeats the last action, `F9` recalculates, and most of Excel's `Ctrl+Shift` number-format and selection shortcuts work.
 - Undo/redo for every change; status bar with sum/average/count of the selection.
@@ -68,7 +69,7 @@ Cards, multi-row cards, bar/column (clustered, stacked, 100%), line, area, colum
 
 | Format | Open | Save/export |
 |---|---|---|
-| `.xlsx` / `.xlsm` / `.xls` / `.ods` | ✅ values, formulas, number formats, fonts, fills, borders, alignment, merges, column widths, frozen panes, Excel tables | ✅ `.xlsx` with formulas, cached values and styles (structured references are converted to A1 references) |
+| `.xlsx` / `.xlsm` / `.xls` / `.ods` | ✅ values, formulas, number formats, fonts, fills, borders, alignment, merges, column widths, frozen panes, Excel tables, comments/notes, hyperlinks, data validation, named ranges | ✅ `.xlsx` with formulas, cached values, styles, notes, hyperlinks, data validation, named ranges and charts (as pictures); structured references are converted to A1 references |
 | `.csv` / `.tsv` / `.txt` | ✅ delimiter, date order (day/month) and number formats detected | ✅ current sheet |
 | `.meebi` | ✅ | ✅ full workbook: sheets, tables, relationships, measures, pivots, reports |
 | `.tank` (previous MeeBI version) | ✅ data is imported; old dashboards need to be rebuilt as reports | — |
@@ -97,8 +98,8 @@ src/
 
 ## Known limitations
 
-- Excel charts, pivot tables, VBA, data validation, comments and images inside `.xlsx` files are not imported (cell data, formulas and formatting are). VBA cannot run in a browser; rewrite macros with the JavaScript macro API.
-- Charts live in reports; there are no charts floating on top of sheet cells.
+- Excel's own charts, pivot tables, images and VBA inside `.xlsx` files are not imported (cell data, formulas, formatting, notes, links, validation and names are). VBA cannot run in a browser; rewrite macros with the JavaScript macro API.
+- Sheet charts are exported to Excel as pictures, not as editable Excel charts.
 - Measures support the common DAX patterns above, not the full DAX language.
 - Very large sheets (hundreds of thousands of formula cells) work but recalculation becomes noticeably slower.
 

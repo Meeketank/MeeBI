@@ -161,7 +161,9 @@ export function Menu({ trigger, items, align = 'start', className }: { trigger: 
 
 export function MenuTrigger({ label, icon, open, className, compact }: { label?: string; icon?: ReactNode; open: boolean; className?: string; compact?: boolean }) {
   return (
-    <span className={cx('inline-flex h-7 cursor-pointer items-center gap-1 rounded px-1.5 text-xs text-slate-700 hover:bg-slate-200/70', open && 'bg-slate-200', className)} title={label}>
+    <span role="button" tabIndex={0} aria-haspopup="menu" aria-expanded={open} aria-label={label}
+      onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); (e.currentTarget as HTMLElement).click(); } }}
+      className={cx('inline-flex h-7 cursor-pointer items-center gap-1 rounded px-1.5 text-xs text-slate-700 hover:bg-slate-200/70 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/50', open && 'bg-slate-200', className)} title={label}>
       {icon}{label && !compact && <span>{label}</span>}<ChevronDown className="h-3 w-3 text-slate-500" />
     </span>
   );

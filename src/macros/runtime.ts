@@ -2,9 +2,9 @@
 // drives the same store actions as the UI. A whole run is one undo step.
 
 import { useStore } from '../store/store';
-import type { CellStyle, Macro, Raw, Sheet, Value } from '../engine/types';
+import type { CellStyle, Macro, Raw, Sheet, Value, SheetChartType } from '../engine/types';
 import { isError } from '../engine/types';
-import { parseRange, parseA1, rangeToA1, lettersToCol, colToLetters } from '../engine/address';
+import { parseRange, parseA1, rangeToA1, lettersToCol, colToLetters, newId } from '../engine/address';
 import { usedExtent, getRaw } from '../engine/workbook';
 import { askConfirm, askText } from '../ui/ask';
 
@@ -84,6 +84,16 @@ function sheetApi(initialName: string) {
     rename(name: string) { st().renameSheet(s().id, name); sheetName = name; },
     freeze(rows: number, cols = 0) { this.activate(); st().setFreeze(rows, cols); },
     autoFilter() { this.activate(); st().toggleFilter(); },
+    /** Add a chart over the cells, e.g. sheet.addChart("A1:C13", "line", "Sales by month"). Returns its id. */
+    addChart(a1: string, type: SheetChartType = 'column', title?: string, at?: { x?: number; y?: number; width?: number; height?: number }): string {
+      tick();
+      const sh = s(), r = rg(a1);
+      const id = newId('ch');
+      st().updateSheet(sh.id, x => ({ ...x, charts: [...(x.charts ?? []), { id, type, title, source: { sheetId: sh.id, range: r }, x: at?.x ?? 40, y: at?.y ?? 40, w: at?.width ?? 480, h: at?.height ?? 290, seriesInRows: r.c2 - r.c1 > r.r2 - r.r1 }] }), 'Add chart');
+      return id;
+    },
+    /** Remove all charts from the sheet. */
+    deleteCharts() { tick(); st().updateSheet(s().id, x => ({ ...x, charts: [] }), 'Delete charts'); },
     columnLetter: (n: number) => colToLetters(n - 1),
   };
 }
@@ -175,6 +185,7 @@ export const MACRO_API_DOC = `// Objects available in a macro:
 // sheet.clear("A2:C100")       sheet.sort("A1:C100", [{ column: "B", ascending: false }])
 // sheet.insertRows(5, 2)       sheet.deleteColumns("C")   sheet.freeze(1)
 // sheet.lastRow("A")           sheet.usedRange()          sheet.select("A1:B5")
+// sheet.addChart("A1:C13", "line", "Sales by month")    (column, bar, line, area, pie, donut, scatter, combo…)
 // wb.sheet("Sales")            wb.addSheet("Summary")     wb.sheets
 // wb.table("Sales")  → array of row objects              wb.evaluate("SUM(Sales[Revenue])")
 // wb.measure("Total Revenue")  await ui.prompt("Your name?")   ui.alert("Done!")`;

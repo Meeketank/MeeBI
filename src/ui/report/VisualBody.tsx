@@ -205,6 +205,8 @@ function ChartVisual({ v, res, fmt, compact, cross, onCross }: { v: Visual; res:
   const baseOpts = (): ChartOptions<'bar' | 'line'> => ({
     responsive: true, maintainAspectRatio: false, animation: { duration: 250 },
     indexAxis: horizontal ? 'y' : 'x',
+    // leave room for value labels outside the bars
+    layout: { padding: v.format.showLabels ? (horizontal ? { right: 44 } : { top: 16 }) : 0 },
     interaction: { mode: v.type === 'line' || v.type === 'area' ? 'index' : 'nearest', intersect: v.type !== 'line' && v.type !== 'area' },
     onClick: (_e, els) => onClick(els.length ? els[0].index : null),
     onHover: (e, els) => { const t = e.native?.target as HTMLElement | undefined; if (t) t.style.cursor = els.length && v.category.length ? 'pointer' : 'default'; },

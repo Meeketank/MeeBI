@@ -6,7 +6,11 @@ import { useEdit, editTextFor } from './edit';
 import { EditorInput } from './EditorInput';
 import { parseRange, rangeToA1, colToLetters, normRange } from '../../engine/address';
 
-export const focusGridSoon = () => requestAnimationFrame(() => window.dispatchEvent(new Event('meebi:focus-grid')));
+export const focusGridSoon = () => {
+  // focus now so the very next keystroke reaches the grid, and again after React re-renders
+  window.dispatchEvent(new Event('meebi:focus-grid'));
+  requestAnimationFrame(() => window.dispatchEvent(new Event('meebi:focus-grid')));
+};
 
 export function FormulaBar() {
   const sheet = useStore(s => s.wb.sheets.find(x => x.id === s.activeSheetId) ?? s.wb.sheets[0]);

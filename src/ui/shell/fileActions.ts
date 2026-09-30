@@ -1,3 +1,5 @@
+import { chartToPng, readerFor } from '../grid/SheetCharts';
+import { chartData } from '../../engine/sheetChart';
 import { useStore } from '../../store/store';
 import { createWorkbook } from '../../engine/workbook';
 import { importFile, mergeImport } from '../../io/importer';
@@ -95,7 +97,11 @@ export async function exportXlsxFile() {
   const { wb, engine, toast } = useStore.getState();
   try {
     toast('Preparing Excel file…', 'info');
-    const blob = await exportXlsx(wb, engine);
+    const blob = await exportXlsx(wb, engine, {
+      chartImage: ch => {
+        try { return chartToPng(ch, chartData(readerFor(wb, engine, ch.source.sheetId), ch.source.range, ch.seriesInRows), ch.w, ch.h); } catch { return null; }
+      },
+    });
     downloadBlob(blob, `${safeName(wb.name)}.xlsx`);
   } catch (e) {
     console.error(e);

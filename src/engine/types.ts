@@ -81,6 +81,23 @@ export interface Sheet {
   links?: Record<string, string>;        // "r:c" -> hyperlink URL
   protected?: boolean;                   // sheet protection (locked cells can't be edited)
   unlocked?: Record<string, boolean>;    // cells left editable on a protected sheet
+  charts?: SheetChart[];                 // charts floating over the cells
+}
+
+export type SheetChartType = 'column' | 'bar' | 'stackedColumn' | 'stackedBar' | 'line' | 'area' | 'combo' | 'pie' | 'donut' | 'scatter';
+
+/** An Excel-style chart placed on a sheet, drawn from a cell range. */
+export interface SheetChart {
+  id: string;
+  type: SheetChartType;
+  source: { sheetId: string; range: Range };
+  title?: string;
+  /** position and size in unzoomed pixels, relative to cell A1 */
+  x: number; y: number; w: number; h: number;
+  seriesInRows?: boolean;
+  legend?: 'top' | 'bottom' | 'right' | 'none';
+  dataLabels?: boolean;
+  trendline?: boolean;
 }
 
 export type ValidationRule =

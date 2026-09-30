@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { ChevronDown, Filter as FilterIcon } from 'lucide-react';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
-import { useEdit, editTextFor, formulaRefs, valueTitle, canInsertRef } from './edit';
+import { useEdit, editTextFor, formulaRefs, valueTitle, canInsertRef, tabStart } from './edit';
 import { EditorInput } from './EditorInput';
 import { HEADER_H, HEADER_W, colAxis, rowAxis, filterHiddenRows, type Axis } from './geometry';
 import { buildCondFormats } from './condFormat';
@@ -14,6 +14,7 @@ import type { Range, CellStyle, Sheet, Value } from '../../engine/types';
 import { isError } from '../../engine/types';
 import { colToLetters, normRange, inRange, cellKey } from '../../engine/address';
 import { getStyle, usedExtent, currentRegion, DEFAULT_COL_WIDTH } from '../../engine/workbook';
+import { SheetChartLayer, insertChart, gridViewport } from './SheetCharts';
 import { formatValue } from '../../engine/format';
 import { isFormula } from '../../engine/formula/parser';
 import { Popover, type AnchorRect } from '../common';
@@ -213,6 +214,7 @@ export function Grid() {
     if (target.closest('[data-noselect]')) return;
     const hit = cellAt(e.clientX, e.clientY);
     const ed = useEdit.getState();
+    tabStart.clear();
     if ((e.ctrlKey || e.metaKey) && hit.area === 'cell' && !ed.active) {
       const url = sheet.links?.[cellKey(hit.r, hit.c)];
       if (url) { e.preventDefault(); window.open(/^[a-z]+:/i.test(url) ? url : 'https://' + url, '_blank', 'noopener,noreferrer'); return; }
@@ -468,6 +470,7 @@ export function Grid() {
     const ctrl = e.ctrlKey || e.metaKey;
     const k = e.key;
     const cur = sel.focus;
+    if (k.startsWith('Arrow') || k === 'Home' || k === 'PageUp' || k === 'PageDown') tabStart.clear();
     const pageRows = Math.max(1, Math.floor((vp.h - hh) / (24 * zoom)) - 1);
     const arrows: Record<string, [number, number]> = { ArrowDown: [1, 0], ArrowUp: [-1, 0], ArrowRight: [0, 1], ArrowLeft: [0, -1] };
     if (k === 'ArrowDown' && e.altKey) { e.preventDefault(); openValidationList(); return; }
@@ -480,9 +483,11 @@ export function Grid() {
     if (k === 'PageDown' || k === 'PageUp') { e.preventDefault(); moveSel(step(cur, k === 'PageDown' ? pageRows : -pageRows, 0), e.shiftKey); return; }
     if (k === 'Home') { e.preventDefault(); moveSel(ctrl ? { r: 0, c: 0 } : { r: cur.r, c: 0 }, e.shiftKey); return; }
     if (k === 'End' && ctrl) { e.preventDefault(); const ext = usedExtent(sheet); moveSel({ r: Math.max(0, ext.rows - 1), c: Math.max(0, ext.cols - 1) }, e.shiftKey); return; }
-    if (k === 'Tab') { e.preventDefault(); moveSel(step(sel.anchor, 0, e.shiftKey ? -1 : 1), false); return; }
+    if (k === 'Tab') { e.preventDefault(); if (e.shiftKey) tabStart.clear(); else tabStart.note(sel.anchor.c); moveSel(step(sel.anchor, 0, e.shiftKey ? -1 : 1), false); return; }
     if (k === 'Enter') {
       e.preventDefault();
+      const tc = tabStart.take();
+      if (tc !== null && !e.shiftKey && selRange.r1 === selRange.r2 && selRange.c1 === selRange.c2) { moveSel({ r: cur.r + 1, c: tc }, false); return; }
       if (selRange.r1 !== selRange.r2 || selRange.c1 !== selRange.c2) {
         // move within the selection like Excel
         let { r, c } = sel.anchor;
@@ -506,6 +511,8 @@ export function Grid() {
     if (k === 'F4' && !ctrl) { e.preventDefault(); s.repeatLast(); return; }
     if (k === 'F9') { e.preventDefault(); s.engine.fullRecalc(s.wb); useStore.setState({ gen: s.engine.generation }); return; }
     if (k === 'F11' && e.shiftKey) { e.preventDefault(); s.addSheet(); return; }
+    if (k === 'F11') { e.preventDefault(); insertChart('recommended', true); return; }
+    if (k === 'F1' && e.altKey) { e.preventDefault(); insertChart('column'); return; }
     if (k === 'F2' && e.shiftKey) { e.preventDefault(); useUi.getState().open('note'); return; }
     if (ctrl && (k === 'PageDown' || k === 'PageUp')) {
       e.preventDefault();
@@ -883,6 +890,7 @@ export function Grid() {
   }
 
   const spacerW = hw + cols.total + 100, spacerH = hh + rows.total + 100;
+  Object.assign(gridViewport, { x: scroll.x / zoom, y: scroll.y / zoom, w: (vp.w - hw) / zoom, h: (vp.h - hh) / zoom });
 
   return (
     <div className="relative min-h-0 flex-1 select-none bg-white" onContextMenu={e => {
@@ -909,6 +917,7 @@ export function Grid() {
           <div className="absolute left-0 top-0 z-[13] border-b border-r border-slate-300 bg-slate-100" style={{ width: hw, height: hh }} title="Select all">
             <div className="absolute bottom-1 right-1 h-0 w-0 border-b-[8px] border-l-[8px] border-b-slate-400 border-l-transparent" />
           </div>
+          <SheetChartLayer sheet={sheet} zoom={zoom} scroll={scroll} left={hw} top={hh} width={Math.max(0, vp.w - hw)} height={Math.max(0, vp.h - hh)} />
           {editorEl}
           {dvEl}
         </div>

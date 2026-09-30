@@ -1,10 +1,11 @@
-import { Scissors, Copy, ClipboardPaste, Trash2, ArrowDownAZ, ArrowDownZA, Filter, Paintbrush, Table2, EyeOff, Eye, Crosshair, Rows, Columns } from 'lucide-react';
+import { Scissors, Copy, ClipboardPaste, Trash2, ArrowDownAZ, ArrowDownZA, Filter, Paintbrush, Table2, EyeOff, Eye, Crosshair, Rows, Columns, BarChart3 } from 'lucide-react';
 import { askText } from '../ask';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { ContextMenu, type MenuItem } from '../common';
 import { copyToSystem, pasteFromSystem } from './clipboard';
 import { currentRegion } from '../../engine/workbook';
+import { insertChart } from './SheetCharts';
 import { formatValue } from '../../engine/format';
 import { getStyle } from '../../engine/workbook';
 
@@ -119,6 +120,7 @@ export function GridContextMenu({ x, y, area, onClose }: { x: number; y: number;
       { label: "Filter by this cell's value", icon: <Filter className="h-4 w-4" />, onClick: filterByValue },
       { divider: true },
       { label: 'Format cells…', icon: <Paintbrush className="h-4 w-4" />, shortcut: 'Ctrl+1', onClick: () => ui.open('formatCells') },
+      { label: 'Insert chart', icon: <BarChart3 className="h-4 w-4" />, onClick: () => insertChart('recommended') },
       { label: 'Create table…', icon: <Table2 className="h-4 w-4" />, shortcut: 'Ctrl+T', onClick: () => ui.open('createTable') },
       { label: sheet.notes?.[`${rg.r1}:${rg.c1}`] ? 'Edit note…' : 'New note…', shortcut: 'Shift+F2', onClick: () => ui.open('note') },
       { label: sheet.links?.[`${rg.r1}:${rg.c1}`] ? 'Edit link…' : 'Link…', shortcut: 'Ctrl+K', onClick: () => ui.open('link') },

@@ -51,6 +51,12 @@ export function editTextFor(sheet: Sheet, r: number, c: number, value?: Value): 
 
 // Excel returns to the column where a run of Tab entries started when Enter is pressed.
 let tabStartCol: number | null = null;
+/** Excel: after typing across a row with Tab, Enter returns to the column the row started in. */
+export const tabStart = {
+  note(c: number) { tabStartCol ??= c; },
+  take(): number | null { const c = tabStartCol; tabStartCol = null; return c; },
+  clear() { tabStartCol = null; },
+};
 
 const REF_ALLOWED_BEFORE = new Set(['=', '(', ',', ';', '+', '-', '*', '/', '^', '&', '<', '>', ':', '{']);
 

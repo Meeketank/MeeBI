@@ -366,9 +366,18 @@ export function insertOrDelete(wb: Workbook, sid: string, axis: Axis, at: number
     tables.push({ ...t, headerRow: rg.r1, endRow: rg.r2, c1: rg.c1, c2: rg.c2 });
   }
   const tablesChanged = tables.length !== wb.tables.length || tables.some((t, i) => t !== wb.tables[i]);
+  // charts (on any sheet) whose data lives on this sheet follow the cells
+  const shiftCharts = (s: Sheet): Sheet => {
+    if (!s.charts?.some(ch => ch.source.sheetId === sid)) return s;
+    return { ...s, charts: s.charts.flatMap(ch => {
+      if (ch.source.sheetId !== sid) return [ch];
+      const range = shiftRange(ch.source.range, axis, at, n);
+      return range ? [{ ...ch, source: { ...ch.source, range } }] : [];
+    }) };
+  };
   let next: Workbook = {
     ...wb,
-    sheets: wb.sheets.map(s => (s.id === sid ? newSheet : s)),
+    sheets: wb.sheets.map(s => shiftCharts(s.id === sid ? newSheet : s)),
     tables: tablesChanged ? tables : wb.tables,
   };
   const target = sheet.name.toLowerCase();

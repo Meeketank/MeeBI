@@ -1,12 +1,12 @@
 // Export to .xlsx (ExcelJS, with styles, formulas and cached results) and CSV.
 
-import type { Workbook, Sheet, CellStyle } from '../engine/types';
+import type { Workbook, Sheet, CellStyle, SheetChart } from '../engine/types';
 import { isError } from '../engine/types';
 import type { CalcEngine } from '../engine/calc';
 import { mapRefs, isFormula, type StructInfo } from '../engine/formula/parser';
 import { colToLetters, quoteSheetName } from '../engine/address';
 import { formatValue, isDateFormat } from '../engine/format';
-import { getStyle, usedExtent } from '../engine/workbook';
+import { getStyle, usedExtent, DEFAULT_COL_WIDTH, DEFAULT_ROW_HEIGHT } from '../engine/workbook';
 import { toCsv } from './csv';
 
 /** Rewrite structured references (Sales[Units], [@Price]) to A1 ranges. */
@@ -65,7 +65,14 @@ function excelStyle(st: CellStyle | undefined) {
   return out;
 }
 
-export async function exportXlsx(wb: Workbook, engine: CalcEngine): Promise<Blob> {
+const DV_OPS_OUT: Record<string, string> = { between: 'between', notBetween: 'notBetween', eq: 'equal', neq: 'notEqual', gt: 'greaterThan', lt: 'lessThan', gte: 'greaterThanOrEqual', lte: 'lessThanOrEqual' };
+
+export interface ExportOptions {
+  /** PNG data URL for a sheet chart (charts are exported as pictures) */
+  chartImage?: (chart: SheetChart) => string | null;
+}
+
+export async function exportXlsx(wb: Workbook, engine: CalcEngine, opts: ExportOptions = {}): Promise<Blob> {
   const mod = await import('exceljs');
   const ExcelJS = (mod as unknown as { default?: typeof mod }).default ?? mod;
   const book = new ExcelJS.Workbook();
@@ -115,11 +122,58 @@ export async function exportXlsx(wb: Workbook, engine: CalcEngine): Promise<Blob
     for (const m of sheet.merges) {
       try { ws.mergeCells(m.r1 + 1, m.c1 + 1, m.r2 + 1, m.c2 + 1); } catch { /* overlapping merges are skipped */ }
     }
+    // notes and hyperlinks
+    for (const [k, text] of Object.entries(sheet.notes ?? {})) { const [r, c] = k.split(':').map(Number); ws.getCell(r + 1, c + 1).note = text; }
+    for (const [k, url] of Object.entries(sheet.links ?? {})) {
+      const [r, c] = k.split(':').map(Number);
+      const cell = ws.getCell(r + 1, c + 1);
+      if (isFormula(sheet.rows[r]?.[c])) continue;
+      const text = cell.value === null || cell.value === undefined ? url : String(cell.value);
+      cell.value = { text, hyperlink: /^[a-z]+:/i.test(url) ? url : 'https://' + url } as never;
+      cell.font = { ...(cell.font ?? {}), color: { argb: 'FF0563C1' }, underline: true };
+    }
+    // data validation (cell by cell, capped for huge ranges)
+    for (const dv of sheet.validations ?? []) {
+      const rule = dv.rule;
+      const spec: Record<string, unknown> = {
+        allowBlank: dv.allowBlank, showErrorMessage: true, errorStyle: dv.strict ? 'stop' : 'warning',
+        ...(dv.errorMessage ? { error: dv.errorMessage } : {}), ...(dv.inputMessage ? { showInputMessage: true, prompt: dv.inputMessage } : {}),
+      };
+      if (rule.kind === 'list') Object.assign(spec, { type: 'list', formulae: [rule.source.startsWith('=') ? structToA1(rule.source, wb, engine, sheet, dv.range.r1, dv.range.c1).slice(1) : `"${rule.source}"`] });
+      else if (rule.kind === 'custom') Object.assign(spec, { type: 'custom', formulae: [rule.formula.replace(/^=/, '')] });
+      else Object.assign(spec, { type: rule.kind, operator: DV_OPS_OUT[rule.op], formulae: rule.v2 !== undefined && (rule.op === 'between' || rule.op === 'notBetween') ? [rule.v1, rule.v2] : [rule.v1] });
+      let n = 0;
+      for (let r = dv.range.r1; r <= Math.min(dv.range.r2, dv.range.r1 + 20000) && n < 20000; r++) for (let c = dv.range.c1; c <= dv.range.c2; c++, n++) ws.getCell(r + 1, c + 1).dataValidation = spec as never;
+    }
+    // charts → pictures at the same place
+    if (opts.chartImage) for (const ch of sheet.charts ?? []) {
+      const url = opts.chartImage(ch);
+      if (!url) continue;
+      const id = book.addImage({ base64: url, extension: 'png' });
+      const at = pixelToAnchor(sheet, ch.x, ch.y);
+      ws.addImage(id, { tl: at, ext: { width: ch.w, height: ch.h }, editAs: 'oneCell' } as never);
+    }
     const t = wb.tables.find(x => x.sheetId === sheet.id);
     if (t) ws.autoFilter = { from: { row: t.headerRow + 1, column: t.c1 + 1 }, to: { row: t.endRow + 1, column: t.c2 + 1 } };
   }
+  for (const n of wb.names ?? []) {
+    // only range names can be written through ExcelJS; constants stay in MeeBI
+    if (!/!\$?[A-Z]+\$?\d+/.test(n.ref)) continue;
+    try { book.definedNames.add(n.ref, n.name); } catch { /* unsupported reference */ }
+  }
   const buf = await book.xlsx.writeBuffer();
   return new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+}
+
+/** Pixel offset from A1 → fractional col/row anchor for images. */
+function pixelToAnchor(sheet: Sheet, x: number, y: number): { col: number; row: number } {
+  let c = 0, px = 0;
+  while (c < 16000) { const w = sheet.hiddenCols[c] ? 0 : sheet.colWidths[c] ?? DEFAULT_COL_WIDTH; if (px + w > x) break; px += w; c++; }
+  const col = c + (x - px) / (sheet.colWidths[c] ?? DEFAULT_COL_WIDTH);
+  let r = 0, py = 0;
+  while (r < 1_000_000) { const h = sheet.hiddenRows[r] ? 0 : sheet.rowHeights[r] ?? DEFAULT_ROW_HEIGHT; if (py + h > y) break; py += h; r++; }
+  const row = r + (y - py) / (sheet.rowHeights[r] ?? DEFAULT_ROW_HEIGHT);
+  return { col, row };
 }
 
 /** CSV of the used range with displayed values (dates as ISO, numbers raw). */

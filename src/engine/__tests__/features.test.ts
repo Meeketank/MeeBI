@@ -86,3 +86,41 @@ describe('natural-language questions', () => {
     expect(e.visual.category[0].column).toBe('Category');
   });
 });
+
+import { chartData, recommendChart, type CellReader } from '../sheetChart';
+import type { Raw } from '../types';
+
+describe('sheet chart data', () => {
+  const grid: Raw[][] = [
+    [null, 'North', 'South'],
+    ['Jan', 10, 20],
+    ['Feb', 15, 25],
+    ['Mar', 12, null],
+    [null, null, null],
+  ];
+  const read: CellReader = { value: (r, c) => grid[r]?.[c] ?? null, text: (r, c) => String(grid[r]?.[c] ?? ''), isDate: () => false };
+  it('uses the header row as series names and the first column as categories', () => {
+    const d = chartData(read, { r1: 0, c1: 0, r2: 4, c2: 2 });
+    expect(d.categories).toEqual(['Jan', 'Feb', 'Mar']);            // trailing blank row trimmed
+    expect(d.series.map(s => s.name)).toEqual(['North', 'South']);
+    expect(d.series[1].values).toEqual([20, 25, null]);
+  });
+  it('switches rows and columns', () => {
+    const d = chartData(read, { r1: 0, c1: 0, r2: 3, c2: 2 }, true);
+    expect(d.categories).toEqual(['North', 'South']);
+    expect(d.series.map(s => s.name)).toEqual(['Jan', 'Feb', 'Mar']);
+    expect(d.series[0].values).toEqual([10, 20]);
+  });
+  it('numbers only: series get default names', () => {
+    const nums: Raw[][] = [[1, 2], [3, 4]];
+    const r2: CellReader = { value: (r, c) => nums[r]?.[c] ?? null, text: (r, c) => String(nums[r]?.[c] ?? ''), isDate: () => false };
+    const d = chartData(r2, { r1: 0, c1: 0, r2: 1, c2: 1 });
+    expect(d.series.map(s => s.name)).toEqual(['Series 1', 'Series 2']);
+    expect(d.categories).toEqual(['1', '2']);
+  });
+  it('recommends a pie for a few positive values', () => {
+    const g: Raw[][] = [['Product', 'Sales'], ['A', 5], ['B', 3], ['C', 2]];
+    const r3: CellReader = { value: (r, c) => g[r]?.[c] ?? null, text: (r, c) => String(g[r]?.[c] ?? ''), isDate: () => false };
+    expect(recommendChart(r3, { r1: 0, c1: 0, r2: 3, c2: 1 })).toBe('pie');
+  });
+});

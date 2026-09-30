@@ -3,15 +3,15 @@
 // definitions), and .csv/.tsv/.txt via the CSV parser.
 
 import * as XLSX from 'xlsx';
-import type { Raw, Sheet, CellStyle, Range, Workbook, BorderSpec } from '../engine/types';
+import type { Raw, Sheet, CellStyle, Range, Workbook, BorderSpec, DataValidation, ValidationRule, NamedRange } from '../engine/types';
 import { createSheet, createTable, sanitizeSheetName, uniqueName, DEFAULT_ROWS, DEFAULT_COLS } from '../engine/workbook';
-import { cellKey, parseRange, parseA1 } from '../engine/address';
+import { cellKey, parseRange, parseA1, newId } from '../engine/address';
 import { parseCsvText, detectDateOrder, typeGrid } from './csv';
 import { formatValue } from '../engine/format';
 import { detectTables } from './detect';
 
 export interface ImportedTable { sheetName: string; range: Range; name?: string }
-export interface ImportResult { sheets: Sheet[]; tables: ImportedTable[]; warnings: string[] }
+export interface ImportResult { sheets: Sheet[]; tables: ImportedTable[]; warnings: string[]; names?: NamedRange[] }
 
 const textDecoder = new TextDecoder('utf-8');
 
@@ -211,6 +211,68 @@ function applyXmlStyles(sheet: Sheet, sheetXml: string, xfStyles: (CellStyle | n
 }
 
 /** Move styles shared by (nearly) a whole column into column styles. */
+const DV_OPS: Record<string, 'between' | 'notBetween' | 'eq' | 'neq' | 'gt' | 'lt' | 'gte' | 'lte'> = {
+  between: 'between', notBetween: 'notBetween', equal: 'eq', notEqual: 'neq', greaterThan: 'gt', lessThan: 'lt', greaterThanOrEqual: 'gte', lessThanOrEqual: 'lte',
+};
+const unxml = (t: string) => t.replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+
+/** <dataValidation> elements of a worksheet → MeeBI validations. */
+export function parseValidations(sheetXml: string): DataValidation[] {
+  const out: DataValidation[] = [];
+  for (const m of sheetXml.matchAll(/<(?:x14:)?dataValidation\b([^>]*)>([\s\S]*?)<\/(?:x14:)?dataValidation>/g)) {
+    const head = m[1], body = m[2];
+    const type = /\btype="([^"]+)"/.exec(head)?.[1];
+    const sqref = /\bsqref="([^"]+)"/.exec(head)?.[1] ?? /<xm:sqref>([^<]+)<\/xm:sqref>/.exec(body)?.[1];
+    if (!type || !sqref || type === 'none') continue;
+    const f1raw = /<(?:x14:)?formula1>(?:<xm:f>)?([\s\S]*?)(?:<\/xm:f>)?<\/(?:x14:)?formula1>/.exec(body)?.[1];
+    const f2raw = /<(?:x14:)?formula2>(?:<xm:f>)?([\s\S]*?)(?:<\/xm:f>)?<\/(?:x14:)?formula2>/.exec(body)?.[1];
+    const f1 = f1raw !== undefined ? unxml(f1raw) : undefined, f2 = f2raw !== undefined ? unxml(f2raw) : undefined;
+    if (f1 === undefined) continue;
+    let rule: ValidationRule;
+    if (type === 'list') rule = { kind: 'list', source: /^".*"$/.test(f1) ? f1.slice(1, -1) : '=' + f1 };
+    else if (type === 'custom') rule = { kind: 'custom', formula: '=' + f1 };
+    else if (type === 'whole' || type === 'decimal' || type === 'date' || type === 'textLength') rule = { kind: type, op: DV_OPS[/\boperator="([^"]+)"/.exec(head)?.[1] ?? 'between'] ?? 'between', v1: f1, v2: f2 };
+    else continue;
+    const strict = !/\berrorStyle="(warning|information)"/.test(head);
+    const prompt = /\bprompt="([^"]*)"/.exec(head)?.[1], error = /\berror="([^"]*)"/.exec(head)?.[1];
+    for (const part of sqref.trim().split(/\s+/)) {
+      const range = parseRange(part);
+      if (!range) continue;
+      out.push({ id: newId('dv'), range, rule, allowBlank: /\ballowBlank="(1|true)"/.test(head), strict, inputMessage: prompt ? unxml(prompt) : undefined, errorMessage: error ? unxml(error) : undefined });
+    }
+  }
+  return mergeValidations(out);
+}
+
+/** Files often store one validation per cell; join identical rules back into rectangles. */
+function mergeValidations(list: DataValidation[]): DataValidation[] {
+  const groups = new Map<string, DataValidation[]>();
+  for (const v of list) {
+    const key = JSON.stringify([v.rule, v.allowBlank, v.strict, v.inputMessage, v.errorMessage]);
+    (groups.get(key) ?? groups.set(key, []).get(key)!).push(v);
+  }
+  const out: DataValidation[] = [];
+  for (const vs of groups.values()) {
+    const size = vs.reduce((n, v) => n + (v.range.r2 - v.range.r1 + 1) * (v.range.c2 - v.range.c1 + 1), 0);
+    if (vs.length === 1 || size > 200_000) { out.push(...vs); continue; }
+    // vertical runs per column, then join neighbouring columns with the same run
+    const byCol = new Map<number, Set<number>>();
+    for (const v of vs) for (let c = v.range.c1; c <= v.range.c2; c++) { const set = byCol.get(c) ?? byCol.set(c, new Set()).get(c)!; for (let r = v.range.r1; r <= v.range.r2; r++) set.add(r); }
+    const runs: Range[] = [];
+    for (const c of [...byCol.keys()].sort((a, b) => a - b)) {
+      const rows = [...byCol.get(c)!].sort((a, b) => a - b);
+      for (let i = 0; i < rows.length;) {
+        let j = i; while (j + 1 < rows.length && rows[j + 1] === rows[j] + 1) j++;
+        const prev = runs.find(x => x.c2 === c - 1 && x.r1 === rows[i] && x.r2 === rows[j]);
+        if (prev) prev.c2 = c; else runs.push({ r1: rows[i], r2: rows[j], c1: c, c2: c });
+        i = j + 1;
+      }
+    }
+    for (const range of runs) out.push({ ...vs[0], id: newId('dv'), range });
+  }
+  return out;
+}
+
 function collapseColumnStyles(sheet: Sheet) {
   const byCol = new Map<number, Map<string, number>>();
   const dataRows = sheet.rows.length;
@@ -259,6 +321,11 @@ export function importSpreadsheet(buf: Uint8Array): ImportResult {
       if (addr[0] === '!') continue;
       const cell = ws[addr] as XLSX.CellObject & { F?: string };
       const a = XLSX.utils.decode_cell(addr);
+      // comments/notes and hyperlinks
+      const cm = (cell as { c?: { t?: string }[] }).c;
+      if (cm?.length) { const t = cm.map(x => x.t ?? '').join('\n').trim(); if (t) (sheet.notes ??= {})[cellKey(a.r, a.c)] = t; }
+      const ln = (cell as { l?: { Target?: string } }).l;
+      if (ln?.Target && !ln.Target.startsWith('#')) (sheet.links ??= {})[cellKey(a.r, a.c)] = ln.Target;
       let v: Raw = null;
       if (cell.f !== undefined && cell.f !== '') {
         const fx = String(cell.f).replace(/_xlfn\.|_xlws\./gi, '');
@@ -304,6 +371,8 @@ export function importSpreadsheet(buf: Uint8Array): ImportResult {
     const sheetXml = fileText(files, sheetPath);
     if (sheetXml) {
       applyXmlStyles(sheet, sheetXml, xfStyles);
+      const dvs = parseValidations(sheetXml);
+      if (dvs.length) sheet.validations = dvs;
       const sheetRels = relsMap(fileText(files, sheetPath.replace(/([^/]+)$/, '_rels/$1.rels')));
       for (const m of sheetXml.matchAll(/<tablePart\b[^>]*r:id="([^"]+)"/g)) {
         const t = sheetRels[m[1]];
@@ -333,7 +402,13 @@ export function importSpreadsheet(buf: Uint8Array): ImportResult {
     }
   }
   if (!sheets.length) warnings.push('The file contains no sheets.');
-  return { sheets, tables, warnings };
+  // workbook-level defined names (skip Excel's internal _xlnm.* names and sheet-scoped ones)
+  const names: NamedRange[] = [];
+  for (const n of (wb.Workbook?.Names ?? []) as { Name: string; Ref: string; Sheet?: number; Hidden?: boolean }[]) {
+    if (!n.Name || n.Name.startsWith('_xlnm') || n.Sheet !== undefined || n.Hidden || /#REF!/.test(n.Ref)) continue;
+    names.push({ name: n.Name, ref: n.Ref.replace(/^=/, '') });
+  }
+  return { sheets, tables, warnings, names };
 }
 
 /** Add imported sheets/tables to a workbook (replacing it when `replace`). */
@@ -351,6 +426,10 @@ export function mergeImport(base: Workbook, res: ImportResult, replace: boolean)
     if (!sheet) continue;
     // Excel-defined names are kept exactly so structured refs keep working
     wb = createTable(wb, sheet.id, t.range, t.name || sheet.name).wb;
+  }
+  if (res.names?.length) {
+    const have = new Set((wb.names ?? []).map(n => n.name.toLowerCase()));
+    wb = { ...wb, names: [...(wb.names ?? []), ...res.names.filter(n => !have.has(n.name.toLowerCase()))] };
   }
   if (!wb.sheets.length) wb = { ...wb, sheets: [createSheet('Sheet1')] };
   return wb;
