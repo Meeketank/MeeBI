@@ -155,6 +155,7 @@ export class CalcEngine {
       prev.sheets.length !== next.sheets.length ||
       prev.tables !== next.tables ||
       prev.names !== next.names ||
+      prev.fx !== next.fx ||
       prev.sheets.some((s, i) => s.id !== next.sheets[i].id || s.name !== next.sheets[i].name);
     if (structural) { this.fullRecalc(next); return; }
 
@@ -446,6 +447,7 @@ export class CalcEngine {
         let cols = 0; for (const row of s.rows) if (row && row.length > cols) cols = row.length;
         return { rows: Math.max(1, s.rows.length), cols: Math.max(1, cols) };
       },
+      fx: () => this.wb.fx,
       info: {
         sheetIndex: name => (name === undefined ? this.wb.sheets.findIndex(x => x.id === sheet.id) + 1 : this.wb.sheets.findIndex(x => x.name.toLowerCase() === name.toLowerCase()) + 1),
         sheetCount: () => this.wb.sheets.length,

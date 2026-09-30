@@ -1,10 +1,14 @@
-import { useEffect, useState } from 'react';
-import { FunctionSquare, X, Check } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { FunctionSquare, X, Check, Lightbulb, Wrench } from 'lucide-react';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { useEdit, editTextFor } from './edit';
 import { EditorInput } from './EditorInput';
 import { parseRange, rangeToA1, colToLetters, normRange } from '../../engine/address';
+import { fixFormula, type FormulaFix } from '../../engine/formula/intent';
+import { getRaw } from '../../engine/workbook';
+import { isFormula } from '../../engine/formula/parser';
+import type { Sheet } from '../../engine/types';
 
 export const focusGridSoon = () => {
   // focus now so the very next keystroke reaches the grid, and again after React re-renders
@@ -62,6 +66,7 @@ export function FormulaBar() {
   };
 
   return (
+    <>
     <div className="flex items-start gap-1 border-b border-slate-200 bg-white px-2 py-1">
       <input
         aria-label="Name box"
@@ -84,6 +89,75 @@ export function FormulaBar() {
       <EditorInput variant="bar" readOnlyText={text} onFocusBar={startBarEdit}
         className="block min-h-7 w-full px-2 py-1 font-mono text-[13px] leading-5 text-slate-800"
         style={{ maxHeight: 120 }} />
+    </div>
+    <FormulaAssist sheet={sheet} r={anchor.r} c={anchor.c} />
+    </>
+  );
+}
+
+/**
+ * "Use this instead" strip under the formula bar: corrected formulas for a
+ * formula that fails or returns an error, and tips for clumsy ones.
+ */
+function FormulaAssist({ sheet, r, c }: { sheet: Sheet; r: number; c: number }) {
+  const edit = useEdit();
+  const engine = useStore(s => s.engine);
+  const gen = useStore(s => s.gen);
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  const [showTips, setShowTips] = useState(false);
+  const raw = getRaw(sheet, r, c);
+  const editing = edit.active && !!edit.error && edit.text.startsWith('=');
+  const formula = editing ? edit.text : isFormula(raw) ? (raw as string) : '';
+  const fixes: FormulaFix[] = useMemo(() => {
+    if (!formula) return [];
+    return editing ? fixFormula(formula, undefined, edit.error) : fixFormula(formula, engine.getValue(sheet.id, r, c));
+  }, [formula, editing, edit.error, engine, sheet.id, r, c, gen]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setShowTips(false); }, [formula]);
+  if (!fixes.length || dismissed === formula + r + ':' + c) return null;
+  const isFix = fixes.some(f => f.kind === 'fix');
+  if (!isFix && !showTips) {
+    return (
+      <div className="flex items-center gap-2 border-b border-slate-200 bg-sky-50/60 px-3 py-0.5 text-[11px] text-sky-800">
+        <Lightbulb className="h-3 w-3 shrink-0" />
+        <button type="button" className="truncate hover:underline" onClick={() => setShowTips(true)}>Tip: {fixes[0].title}</button>
+        <button type="button" aria-label="Hide tip" className="ml-auto rounded p-0.5 hover:bg-sky-100" onClick={() => setDismissed(formula + r + ':' + c)}><X className="h-3 w-3" /></button>
+      </div>
+    );
+  }
+  const apply = (f: FormulaFix) => {
+    if (!f.formula) return;
+    const needsArgs = /\(\)$/.test(f.formula) && !/^=(TODAY|NOW|RAND|PI|NA)\(\)$/i.test(f.formula);
+    if (editing || needsArgs) {
+      const ed = useEdit.getState();
+      if (!ed.active) ed.start(sheet.id, r, c, f.formula, 'edit', 'bar');
+      useEdit.getState().setText(f.formula, needsArgs ? f.formula.length - 1 : f.formula.length);
+      if (!needsArgs) useEdit.getState().commit('none');
+      return;
+    }
+    const err = useStore.getState().setCellInput(sheet.id, r, c, f.formula);
+    if (err) useStore.getState().toast(err, 'error');
+    else useStore.getState().toast(`Formula updated to ${f.formula}`, 'success');
+    focusGridSoon();
+  };
+  return (
+    <div className={isFix ? 'border-b border-amber-200 bg-amber-50 px-3 py-1.5' : 'border-b border-sky-200 bg-sky-50 px-3 py-1.5'} role="region" aria-label="Formula suggestions">
+      <div className={`mb-1 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide ${isFix ? 'text-amber-800' : 'text-sky-800'}`}>
+        {isFix ? <Wrench className="h-3 w-3" /> : <Lightbulb className="h-3 w-3" />}
+        {isFix ? 'Fix this formula' : 'A better way'}
+        <button type="button" aria-label="Hide suggestions" className="ml-auto rounded p-0.5 hover:bg-black/5" onMouseDown={e => e.preventDefault()} onClick={() => setDismissed(formula + r + ':' + c)}><X className="h-3 w-3" /></button>
+      </div>
+      <div className="flex flex-wrap gap-1.5">
+        {fixes.map((f, i) => (
+          <div key={i} className="flex min-w-0 max-w-full items-center gap-2 rounded-md border border-slate-200 bg-white px-2 py-1 text-xs shadow-sm">
+            <div className="min-w-0">
+              <div className="font-medium text-slate-800">{f.title}</div>
+              <div className="truncate text-[11px] text-slate-500" title={f.detail}>{f.detail}</div>
+              {f.formula && <code className="block truncate font-mono text-[11px] text-blue-700" title={f.formula}>{f.formula}</code>}
+            </div>
+            {f.formula && <button type="button" className="shrink-0 rounded bg-blue-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-blue-700" onMouseDown={e => e.preventDefault()} onClick={() => apply(f)}>Use this</button>}
+          </div>
+        ))}
+      </div>
     </div>
   );
 }

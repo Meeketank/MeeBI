@@ -1,13 +1,20 @@
 import { useMemo } from 'react';
 import { allFunctionNames } from '../../engine/formula/functions';
 import { FUNCTION_HELP } from '../../engine/formula/help';
+import { suggestFunctions } from '../../engine/formula/intent';
 import { useStore } from '../../store/store';
 import { cx } from '../common';
 
 let NAMES: string[] | null = null;
 const names = () => (NAMES ??= allFunctionNames());
 
-export interface Suggestion { text: string; insert: string; kind: 'fn' | 'table' | 'column'; hint?: string }
+export interface Suggestion { text: string; insert: string; kind: 'fn' | 'table' | 'column' | 'idea'; hint?: string; example?: string }
+
+/** Function ideas for plain-English words ("biggest value" → MAX), skipping names already listed. */
+function ideasFor(words: string, skip: Set<string>, max = 4): Suggestion[] {
+  return suggestFunctions(words, 8).filter(i => i.score >= 66 && !skip.has(i.fn)).slice(0, max)
+    .map(i => ({ text: i.fn, insert: i.insert, kind: 'idea' as const, hint: i.why, example: i.example }));
+}
 
 /** Token being typed at the caret, and matching suggestions. */
 export function useSuggestions(text: string, caret: number): { start: number; items: Suggestion[] } {
@@ -31,6 +38,12 @@ export function useSuggestions(text: string, caret: number): { start: number; it
         return { start: caret - sm[2].length, items };
       }
     }
+    // several plain-English words after "=": =weighted average, =count blank cells
+    const phrase = /^=(\s*)([A-Za-z][A-Za-z0-9.']*(?:\s+[A-Za-z0-9.']+)+)\s*$/.exec(before);
+    if (phrase && !/[(),:!]/.test(text.slice(caret))) {
+      const items = ideasFor(phrase[2], new Set(), 6);
+      if (items.length) return { start: 1 + phrase[1].length, items };
+    }
     const m = /[A-Za-z_][A-Za-z0-9_.]*$/.exec(before);
     if (!m || m[0].length < 1) return { start: caret, items: [] };
     const prev = before[m.index - 1];
@@ -40,7 +53,10 @@ export function useSuggestions(text: string, caret: number): { start: number; it
     const fnItems: Suggestion[] = names().filter(n => n.startsWith(up)).sort((a, b) => (FUNCTION_HELP[b] ? 1 : 0) - (FUNCTION_HELP[a] ? 1 : 0) || a.length - b.length || a.localeCompare(b))
       .slice(0, 10).map(n => ({ text: n, insert: n + '(', kind: 'fn', hint: FUNCTION_HELP[n]?.desc }));
     const tItems: Suggestion[] = wb.tables.filter(t => t.name.toUpperCase().startsWith(up)).slice(0, 5).map(t => ({ text: t.name, insert: t.name + '[', kind: 'table', hint: 'Table' }));
-    const items = [...tItems, ...fnItems];
+    // plain English or a misspelling: =biggestvalue → MAX, =vlokup → VLOOKUP
+    const exact = fnItems.some(f => f.text === up);
+    const ideas = m[0].length >= 3 && !exact ? ideasFor(m[0], new Set(fnItems.map(f => f.text)), fnItems.length >= 6 ? 2 : 4) : [];
+    const items = [...tItems, ...fnItems.slice(0, 10 - ideas.length), ...ideas];
     if (items.length === 1 && items[0].text.toUpperCase() === up && items[0].kind === 'fn' && text[caret] === '(') return { start: caret, items: [] };
     return { start: m.index, items };
   }, [text, caret, wb.tables, engine]);
@@ -84,13 +100,19 @@ export function SignatureHint({ text, caret }: { text: string; caret: number }) 
 
 export function SuggestionList({ items, active, onPick }: { items: Suggestion[]; active: number; onPick: (s: Suggestion) => void }) {
   if (!items.length) return null;
+  const onlyIdeas = items.every(s => s.kind === 'idea');
   return (
-    <div className="w-72 overflow-hidden rounded-md border border-slate-200 bg-white py-1 text-xs shadow-xl">
+    <div className="w-80 overflow-hidden rounded-md border border-slate-200 bg-white py-1 text-xs shadow-xl">
+      {onlyIdeas && <div className="px-2.5 pb-1 pt-0.5 text-[10px] font-semibold uppercase tracking-wide text-violet-600">Functions that do this</div>}
       {items.map((s, i) => (
         <button type="button" key={s.kind + s.text} onMouseDown={e => { e.preventDefault(); onPick(s); }}
           className={cx('flex w-full flex-col items-start px-2.5 py-1 text-left', i === active ? 'bg-blue-600 text-white' : 'hover:bg-slate-100')}>
-          <span className="font-medium">{s.kind === 'fn' ? 'ƒ ' : s.kind === 'table' ? '▦ ' : '[ ] '}{s.text}</span>
-          {s.hint && i === active && <span className={cx('text-[11px]', i === active ? 'text-blue-100' : 'text-slate-500')}>{s.hint}</span>}
+          <span className="flex w-full items-center gap-1 font-medium">
+            {s.kind === 'fn' ? 'ƒ ' : s.kind === 'table' ? '▦ ' : s.kind === 'idea' ? '✦ ' : '[ ] '}{s.text}
+            {s.kind === 'idea' && i !== active && <span className="ml-auto min-w-0 truncate pl-2 text-[10px] font-normal text-violet-600">{s.hint}</span>}
+          </span>
+          {s.hint && i === active && <span className="text-[11px] text-blue-100">{s.hint}</span>}
+          {s.example && i === active && <span className="font-mono text-[11px] text-blue-100">e.g. {s.example}</span>}
         </button>
       ))}
     </div>

@@ -76,6 +76,7 @@ export interface Sheet {
   colCount: number;
   showGridlines?: boolean;
   tabColor?: string;
+  hidden?: boolean;                      // hidden sheet: no tab, still usable in formulas (right-click a tab → Unhide)
   validations?: DataValidation[];
   notes?: Record<string, string>;        // "r:c" -> cell note / comment
   links?: Record<string, string>;        // "r:c" -> hyperlink URL
@@ -139,6 +140,7 @@ export interface Macro {
   code: string;             // JavaScript run with the MeeBI macro API
   shortcut?: string;        // e.g. "Ctrl+Shift+M"
   description?: string;
+  english?: string;         // plain-English source when the macro was written in English
 }
 
 /** An Excel-style table: header row + data rows below, over a span of columns. */
@@ -256,7 +258,16 @@ export interface PivotDef {
 export interface WorkbookSettings {
   dateOrder: 'dmy' | 'mdy' | 'ymd';
   currency: string;         // e.g. "₹", "$"
+  currencyCode?: string;    // ISO code of the default currency, e.g. "INR"
   locale: string;
+}
+
+/** Exchange rates saved with the workbook; downloaded only when the person asks. */
+export interface FxRates {
+  base: string;                       // e.g. "USD"
+  rates: Record<string, number>;      // units of each currency per 1 base
+  at: string;                         // ISO time they were downloaded or typed
+  source: string;                     // where they came from ("open.er-api.com", "manual")
 }
 
 export interface Workbook {
@@ -273,6 +284,7 @@ export interface Workbook {
   macros?: Macro[];
   recipes?: Record<string, RecipeStep[]>;   // table id → recorded data-prep steps (replayed on refresh)
   alerts?: DataAlert[];
+  fx?: FxRates;
   version: number;          // file format version
 }
 

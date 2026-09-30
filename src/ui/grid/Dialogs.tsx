@@ -4,6 +4,8 @@ import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { Modal, Btn, TextInput, Select, Field, Checkbox, ColorGrid, cx } from '../common';
 import { FORMAT_PRESETS, formatValue, isDateFormat } from '../../engine/format';
+import { currencyFormat, parseCurrencyFormat, defaultCurrencyCode, currencyByCode } from '../../engine/currency';
+import { CurrencySelect } from './CurrencyPicker';
 import { getStyle, currentRegion, getRaw, setCells } from '../../engine/workbook';
 import { parseRange, rangeToA1, colToLetters, parseA1, normRange } from '../../engine/address';
 import { FUNCTION_HELP, FUNCTION_CATEGORIES } from '../../engine/formula/help';
@@ -63,7 +65,10 @@ function FormatCellsDialog({ onClose }: { onClose: () => void }) {
   const [st, setSt] = useState<CellStyle>({ ...cur });
   const sample = useStore.getState().engine.getValue(sheet.id, range.r1, range.c1);
   const preview = formatValue(typeof sample === 'number' ? sample : 1234.5678, st.nf).text;
+  const previewNeg = formatValue(-(typeof sample === 'number' ? Math.abs(sample) : 1234.5678), st.nf);
   const patch = (p: Partial<CellStyle>) => setSt(prev => ({ ...prev, ...p }));
+  const curFmt = parseCurrencyFormat(st.nf);
+  const defCode = defaultCurrencyCode(useStore.getState().wb.settings);
   const apply = () => {
     const out: Partial<CellStyle> = { ...st };
     for (const k of ['b', 'i', 'u', 's', 'fc', 'bg', 'fs', 'ff', 'ha', 'va', 'wrap', 'nf', 'bd', 'indent'] as (keyof CellStyle)[]) if (!(k in st)) (out as Record<string, unknown>)[k] = undefined;
@@ -80,13 +85,29 @@ function FormatCellsDialog({ onClose }: { onClose: () => void }) {
       </div>
       {tab === 'Number' && (
         <div className="grid grid-cols-[180px_1fr] gap-4">
-          <div className="max-h-72 overflow-auto rounded border border-slate-200">
-            {FORMAT_PRESETS.map(p => (
-              <button type="button" key={p.code} onClick={() => patch({ nf: p.code })} className={cx('block w-full px-3 py-1.5 text-left text-sm', (st.nf ?? 'General') === p.code ? 'bg-blue-600 text-white' : 'hover:bg-slate-100')}>{p.label}</button>
+          <div className="max-h-80 overflow-auto rounded border border-slate-200">
+            {FORMAT_PRESETS.slice(0, 3).map(p => (
+              <button type="button" key={p.code} onClick={() => patch({ nf: p.code })} className={cx('block w-full px-3 py-1.5 text-left text-sm', !curFmt && (st.nf ?? 'General') === p.code ? 'bg-blue-600 text-white' : 'hover:bg-slate-100')}>{p.label}</button>
+            ))}
+            {(['Currency', 'Accounting'] as const).map(k => (
+              <button type="button" key={k} onClick={() => patch({ nf: currencyFormat({ code: curFmt?.code ?? defCode, decimals: curFmt?.decimals, lakh: curFmt?.lakh, accounting: k === 'Accounting' }) })}
+                className={cx('block w-full px-3 py-1.5 text-left text-sm', curFmt && !!curFmt.accounting === (k === 'Accounting') ? 'bg-blue-600 text-white' : 'hover:bg-slate-100')}>{k}</button>
+            ))}
+            {FORMAT_PRESETS.slice(3).map(p => (
+              <button type="button" key={p.code} onClick={() => patch({ nf: p.code })} className={cx('block w-full px-3 py-1.5 text-left text-sm', !curFmt && (st.nf ?? 'General') === p.code ? 'bg-blue-600 text-white' : 'hover:bg-slate-100')}>{p.label}</button>
             ))}
           </div>
           <div className="space-y-3">
-            <Field group label="Sample"><div className="rounded border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-sm">{preview || ' '}</div></Field>
+            <Field group label="Sample"><div className="flex justify-between gap-3 rounded border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-sm"><span>{preview || ' '}</span>{curFmt && <span style={{ color: previewNeg.color }}>{previewNeg.text}</span>}</div></Field>
+            {curFmt && (
+              <div className="grid grid-cols-2 gap-3 rounded-lg border border-slate-200 p-3">
+                <div className="col-span-2"><Field label="Currency"><CurrencySelect value={curFmt.code} onChange={code => patch({ nf: currencyFormat({ ...curFmt, code, decimals: undefined }) })} /></Field></div>
+                <Field label="Decimal places"><TextInput type="number" min={0} max={8} value={curFmt.decimals ?? 2} onChange={e => patch({ nf: currencyFormat({ ...curFmt, decimals: Math.max(0, Math.min(8, +e.target.value || 0)) }) })} /></Field>
+                <Field label="Show as"><Select value={curFmt.display ?? 'symbol'} onChange={v => patch({ nf: currencyFormat({ ...curFmt, display: v as 'symbol' | 'code' }) })} options={[{ value: 'symbol', label: `Symbol (${currencyByCode(curFmt.code)?.symbol.trim() ?? curFmt.code})` }, { value: 'code', label: `Code (${curFmt.code})` }]} /></Field>
+                {!curFmt.accounting && <Field label="Negative numbers"><Select value={curFmt.negative ?? 'minus'} onChange={v => patch({ nf: currencyFormat({ ...curFmt, negative: v as 'minus' }) })} options={[{ value: 'minus', label: '-1,234.10' }, { value: 'red', label: '-1,234.10 in red' }, { value: 'parens', label: '(1,234.10)' }, { value: 'redParens', label: '(1,234.10) in red' }]} /></Field>}
+                <div className="flex items-end pb-1"><Checkbox checked={!!curFmt.lakh} onChange={b => patch({ nf: currencyFormat({ ...curFmt, lakh: b }) })} label="Lakh grouping (12,34,567)" /></div>
+              </div>
+            )}
             <Field label="Format code" hint={<>Excel format codes, e.g. <code>#,##0.00</code>, <code>"₹"#,##,##0</code>, <code>dd-mmm-yyyy</code>, <code>0.0%</code>, <code>#,##0;[Red]-#,##0</code></>}>
               <TextInput value={st.nf ?? 'General'} onChange={e => patch({ nf: e.target.value })} className="font-mono" />
             </Field>

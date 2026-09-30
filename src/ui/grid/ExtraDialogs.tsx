@@ -7,6 +7,7 @@ import { rangeToA1, parseRange, quoteSheetName, newId } from '../../engine/addre
 import { validationAt, listOptions } from '../../engine/validation';
 import type { DataValidation, ValidationRule, NamedRange, Macro } from '../../engine/types';
 import { runMacro, MACRO_API_DOC, type MacroResult } from '../../macros/runtime';
+import { translateEnglish, ENGLISH_EXAMPLES } from '../../macros/english';
 import { askConfirm } from '../ask';
 import { PowerQueryDialog } from '../data/PowerQuery';
 import { VersionsDialog, ExplainDialog, AskDialog } from '../insights/Insights';
@@ -15,6 +16,7 @@ import { RecommendDialog } from '../report/Recommend';
 import { InsightsDialog } from '../insights/AutoInsights';
 import { DoctorDialog, AlertsDialog, WebDataDialog, WebAutoRefresh } from '../insights/Automation';
 import { CommandPalette } from '../shell/CommandPalette';
+import { ExchangeRatesDialog } from './CurrencyDialog';
 
 const EMPTY: never[] = [];
 
@@ -42,8 +44,9 @@ function DialogSwitch() {
     case 'palette': return <CommandPalette onClose={close} />;
     case 'alerts': return <AlertsDialog onClose={close} />;
     case 'web': return <WebDataDialog onClose={close} />;
+    case 'fx': return <ExchangeRatesDialog onClose={close} />;
     case 'ask': return <AskDialog onClose={close} initial={(dialog.payload as { q?: string } | undefined)?.q} />;
-    case 'macros': return <MacroDialog onClose={close} initial={dialog.payload as { code?: string } | undefined} />;
+    case 'macros': return <MacroDialog onClose={close} initial={dialog.payload as { code?: string; english?: string } | undefined} />;
     default: return null;
   }
 }
@@ -210,23 +213,44 @@ const SAMPLE_MACROS: { name: string; code: string }[] = [
   { name: 'Clean text in selection', code: `// Trim spaces and fix capitalisation in the selected cells\nconst sel = sheet.selection();\nconst [start] = sel.split(':');\nconst values = sheet.getValues(sel);\nconst cleaned = values.map(row => row.map(v => typeof v === 'string' ? v.trim().replace(/\\s+/g, ' ').replace(/\\b\\w/g, ch => ch.toUpperCase()) : v));\nsheet.setValues(start, cleaned);` },
 ];
 
-function MacroDialog({ onClose, initial }: { onClose: () => void; initial?: { code?: string } }) {
+function MacroDialog({ onClose, initial }: { onClose: () => void; initial?: { code?: string; english?: string } }) {
   const macros = useStore(s => s.wb.macros) ?? EMPTY;
   const recording = useStore(s => s.recording);
-  const [selId, setSelId] = useState<string>(initial?.code ? 'new' : macros[0]?.id ?? 'new');
+  const wbSheets = useStore(s => s.wb.sheets);
+  const [selId, setSelId] = useState<string>(initial?.code || initial?.english !== undefined ? 'new' : macros[0]?.id ?? 'new');
   const sel = macros.find(m => m.id === selId);
   const [name, setName] = useState(sel?.name ?? (initial?.code ? 'Recorded macro' : 'New macro'));
   const [code, setCode] = useState(sel?.code ?? initial?.code ?? '// Write JavaScript here. See the API reference on the right.\n');
+  const [english, setEnglish] = useState(sel?.english ?? initial?.english ?? '');
+  const [mode, setMode] = useState<'english' | 'code'>(sel ? (sel.english ? 'english' : 'code') : initial?.code ? 'code' : 'english');
   const [shortcut, setShortcut] = useState(sel?.shortcut ?? '');
   const [result, setResult] = useState<MacroResult | null>(null);
-  const pick = (m?: Macro) => { setSelId(m?.id ?? 'new'); setName(m?.name ?? 'New macro'); setCode(m?.code ?? ''); setShortcut(m?.shortcut ?? ''); setResult(null); };
+  const program = useMemo(() => {
+    if (mode !== 'english' || !english.trim()) return null;
+    const s = useStore.getState();
+    const headersOf = (sheet: string | null) => {
+      const sh = sheet ? s.wb.sheets.find(x => x.name.toLowerCase() === sheet.toLowerCase()) : s.wb.sheets.find(x => x.id === s.activeSheetId);
+      if (!sh) return [];
+      const row = sh.rows.find(r => r?.some(v => v !== null && v !== ''));
+      return (row ?? []).filter(v => typeof v === 'string' && v.trim()).map(v => String(v).trim());
+    };
+    return translateEnglish(english, wbSheets.map(x => x.name), headersOf);
+  }, [mode, english, wbSheets]);
+  const pick = (m?: Macro) => { setSelId(m?.id ?? 'new'); setName(m?.name ?? 'New macro'); setCode(m?.code ?? ''); setEnglish(m?.english ?? ''); setMode(m ? (m.english ? 'english' : 'code') : 'english'); setShortcut(m?.shortcut ?? ''); setResult(null); };
   const save = (): Macro => {
-    const m: Macro = { id: sel?.id ?? newId('mc'), name: name.trim() || 'Macro', code, shortcut: shortcut || undefined };
+    const m: Macro = { id: sel?.id ?? newId('mc'), name: name.trim() || 'Macro', code: mode === 'english' && program ? program.code : code, shortcut: shortcut || undefined, english: mode === 'english' ? english : undefined };
     useStore.getState().saveMacro(m);
     setSelId(m.id);
     return m;
   };
-  const run = async () => { const m = save(); setResult(await runMacro(m)); };
+  const run = async () => {
+    if (mode === 'english') {
+      if (!program || !program.steps.length) { setResult({ ok: false, output: [], error: 'Write what the macro should do, e.g. go to sheet Sales and filter Region is North.', ms: 0 }); return; }
+      if (program.problems.length) { setResult({ ok: false, output: [], error: `Fix the highlighted lines first: ${program.problems[0]}`, ms: 0 }); return; }
+    }
+    const m = save();
+    setResult(await runMacro(m));
+  };
   const captureShortcut = (e: React.KeyboardEvent) => {
     e.preventDefault(); e.stopPropagation();
     if (['Control', 'Shift', 'Alt', 'Meta'].includes(e.key)) return;
@@ -240,19 +264,21 @@ function MacroDialog({ onClose, initial }: { onClose: () => void; initial?: { co
         <div>
           <Btn size="sm" variant="primary" className="mb-2 w-full" onClick={() => pick()}><Plus className="h-3.5 w-3.5" />New macro</Btn>
           {recording ? (
-            <Btn size="sm" variant="danger" className="mb-2 w-full" onClick={() => { const lines = useStore.getState().stopRecording(); if (lines) { pick(); setName('Recorded macro'); setCode(`// Recorded ${new Date().toLocaleString()}\n` + lines.join('\n')); } }}><Square className="h-3.5 w-3.5" />Stop recording ({recording.lines.length})</Btn>
+            <Btn size="sm" variant="danger" className="mb-2 w-full" onClick={() => { const lines = useStore.getState().stopRecording(); if (lines) { pick(); setMode('code'); setName('Recorded macro'); setCode(`// Recorded ${new Date().toLocaleString()}\n` + lines.join('\n')); } }}><Square className="h-3.5 w-3.5" />Stop recording ({recording.lines.length})</Btn>
           ) : (
             <Btn size="sm" className="mb-2 w-full" onClick={() => { useStore.getState().startRecording(); onClose(); useStore.getState().toast('Recording… do your steps, then click Stop in the top bar.', 'info'); }}><Circle className="h-3.5 w-3.5 text-red-600" />Record macro</Btn>
           )}
           <div className="max-h-80 overflow-auto">
             {macros.map(m => (
               <button type="button" key={m.id} onClick={() => pick(m)} className={cx('mb-1 flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm', m.id === selId ? 'bg-blue-600 text-white' : 'hover:bg-slate-100')}>
-                <span className="flex-1 truncate">{m.name}</span>{m.shortcut && <span className="text-[10px] opacity-70">{m.shortcut}</span>}
+                <span className="flex-1 truncate">{m.name}</span>{m.english && <span className="text-[10px] opacity-70">EN</span>}{m.shortcut && <span className="text-[10px] opacity-70">{m.shortcut}</span>}
               </button>
             ))}
           </div>
-          <div className="mt-3 text-[11px] font-semibold uppercase tracking-wide text-slate-500">Examples</div>
-          {SAMPLE_MACROS.map(x => <button type="button" key={x.name} className="block w-full truncate rounded px-2 py-1 text-left text-xs text-blue-700 hover:bg-blue-50" onClick={() => { pick(); setName(x.name); setCode(x.code); }}>{x.name}</button>)}
+          <div className="mt-3 text-[11px] font-semibold uppercase tracking-wide text-slate-500">{mode === 'english' ? 'Try saying' : 'Examples'}</div>
+          {mode === 'english'
+            ? ENGLISH_EXAMPLES.map(x => <button type="button" key={x} className="block w-full rounded px-2 py-1 text-left text-xs text-blue-700 hover:bg-blue-50" onClick={() => { setEnglish(x); setResult(null); }}>{x}</button>)
+            : SAMPLE_MACROS.map(x => <button type="button" key={x.name} className="block w-full truncate rounded px-2 py-1 text-left text-xs text-blue-700 hover:bg-blue-50" onClick={() => { pick(); setMode('code'); setName(x.name); setCode(x.code); }}>{x.name}</button>)}
         </div>
         <div className="min-w-0">
           <div className="mb-2 flex gap-2">
@@ -262,9 +288,35 @@ function MacroDialog({ onClose, initial }: { onClose: () => void; initial?: { co
               <input readOnly value={shortcut} onKeyDown={captureShortcut} placeholder="Shortcut (press keys)" className="h-8 w-full rounded-md border border-slate-300 pl-8 text-xs focus:border-blue-500 focus:outline-none" />
             </div>
           </div>
-          <textarea value={code} onChange={e => setCode(e.target.value)} spellCheck={false} rows={18}
-            onKeyDown={e => { e.stopPropagation(); if (e.key === 'Tab') { e.preventDefault(); const t = e.currentTarget; const p = t.selectionStart; setCode(code.slice(0, p) + '  ' + code.slice(t.selectionEnd)); requestAnimationFrame(() => t.setSelectionRange(p + 2, p + 2)); } if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) run(); }}
-            className="w-full rounded-md border border-slate-300 bg-slate-950 p-3 font-mono text-[12px] leading-5 text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500/40" />
+          <div className="mb-2 inline-flex rounded-md border border-slate-300 p-0.5 text-xs" role="tablist" aria-label="Macro language">
+            {(['english', 'code'] as const).map(k => (
+              <button type="button" role="tab" aria-selected={mode === k} key={k} className={cx('rounded px-3 py-1', mode === k ? 'bg-blue-600 text-white' : 'text-slate-600 hover:bg-slate-100')}
+                onClick={() => { if (k === 'code' && mode === 'english' && program?.steps.length) setCode(program.code); setMode(k); setResult(null); }}>
+                {k === 'english' ? 'Plain English' : 'JavaScript'}
+              </button>
+            ))}
+          </div>
+          {mode === 'english' ? (
+            <>
+              <textarea value={english} onChange={e => { setEnglish(e.target.value); setResult(null); }} spellCheck rows={6} autoFocus
+                onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) run(); }}
+                placeholder={'Say what to do, step by step. For example:\ngo to sheet Sales, there is a column "Name", add a filter of "Raju" and save the results in a new sheet called Raju'}
+                className="w-full rounded-md border border-slate-300 p-3 text-sm leading-6 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/30" />
+              {program && (
+                <div className="mt-2 rounded-md border border-slate-200 bg-slate-50 p-2 text-xs">
+                  <div className="mb-1 font-semibold text-slate-700">I will:</div>
+                  {program.steps.length ? (
+                    <ol className="list-decimal space-y-0.5 pl-5 text-slate-700">{program.steps.map((st, i) => <li key={i}>{st.say}</li>)}</ol>
+                  ) : <div className="text-slate-500">Nothing yet.</div>}
+                  {program.problems.map((p, i) => <div key={i} className="mt-1 rounded bg-amber-50 px-2 py-1 text-amber-800">{p}</div>)}
+                </div>
+              )}
+            </>
+          ) : (
+            <textarea value={code} onChange={e => setCode(e.target.value)} spellCheck={false} rows={18}
+              onKeyDown={e => { e.stopPropagation(); if (e.key === 'Tab') { e.preventDefault(); const t = e.currentTarget; const p = t.selectionStart; setCode(code.slice(0, p) + '  ' + code.slice(t.selectionEnd)); requestAnimationFrame(() => t.setSelectionRange(p + 2, p + 2)); } if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) run(); }}
+              className="w-full rounded-md border border-slate-300 bg-slate-950 p-3 font-mono text-[12px] leading-5 text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500/40" />
+          )}
           <div className="mt-2 flex items-center gap-2">
             <Btn variant="primary" onClick={run}><Play className="h-4 w-4" />Run (Ctrl+Enter)</Btn>
             <Btn onClick={() => { save(); useStore.getState().toast('Macro saved with the workbook.', 'success'); }}>Save</Btn>
@@ -273,7 +325,26 @@ function MacroDialog({ onClose, initial }: { onClose: () => void; initial?: { co
           </div>
           {result && result.output.length > 0 && <pre className="mt-2 max-h-32 overflow-auto rounded bg-slate-100 p-2 text-xs">{result.output.join('\n')}</pre>}
         </div>
-        <pre className="max-h-[480px] overflow-auto whitespace-pre-wrap rounded-md bg-slate-50 p-3 text-[11px] leading-5 text-slate-700">{MACRO_API_DOC}{'\n\n'}// Every run is a single Undo step (Ctrl+Z).{'\n'}// VBA macros inside .xlsm files can't run in a browser;{'\n'}// rewrite them here in JavaScript.</pre>
+        {mode === 'english' ? (
+          <div className="max-h-[480px] overflow-auto rounded-md bg-slate-50 p-3 text-[11.5px] leading-5 text-slate-700">
+            <div className="mb-1 font-semibold text-slate-800">What you can say</div>
+            <ul className="list-disc space-y-0.5 pl-4">
+              <li>go to sheet <i>Sales</i></li>
+              <li>there is a column "<i>Name</i>"</li>
+              <li>filter <i>Name</i> is "<i>Raju</i>" · add a filter of "<i>Raju</i>" · keep rows where <i>Amount</i> &gt; 1000 · <i>Qty</i> between 5 and 10 · <i>City</i> contains "pu" · <i>Notes</i> is empty</li>
+              <li>save / copy the results to a new sheet called <i>B</i></li>
+              <li>sort by <i>Amount</i> descending</li>
+              <li>remove duplicates · delete rows where <i>Status</i> is "Cancelled"</li>
+              <li>highlight rows where <i>Amount</i> &gt; 5000 in red</li>
+              <li>format column <i>Amount</i> as currency in USD · as percent · as date</li>
+              <li>add a total row · what is the average of <i>Amount</i></li>
+              <li>make the header bold · freeze the top row</li>
+              <li>create / rename / hide / unhide / delete sheet <i>X</i></li>
+              <li>put 100 in B2 · clear A2:C10 · add a line chart</li>
+            </ul>
+            <p className="mt-2">Separate steps with commas, "and", "then" or new lines. Put names with spaces in quotes. Switch to JavaScript to see or edit the code it runs.</p>
+          </div>
+        ) : <pre className="max-h-[480px] overflow-auto whitespace-pre-wrap rounded-md bg-slate-50 p-3 text-[11px] leading-5 text-slate-700">{MACRO_API_DOC}{'\n\n'}// Every run is a single Undo step (Ctrl+Z).{'\n'}// VBA macros inside .xlsm files can't run in a browser;{'\n'}// rewrite them here in JavaScript.</pre>}
       </div>
     </Modal>
   );

@@ -1,0 +1,155 @@
+// Currencies: the full ISO 4217 list with symbols, currency number formats,
+// and exchange rates that are fetched only when the person asks.
+
+import type { FxRates } from './types';
+
+export interface Currency { code: string; symbol: string; name: string; decimals?: number }
+
+// code, symbol, name[, decimals]
+const RAW: [string, string, string, number?][] = [
+  ['INR', '₹', 'Indian rupee'], ['USD', '$', 'US dollar'], ['EUR', '€', 'Euro'], ['GBP', '£', 'British pound'], ['JPY', '¥', 'Japanese yen', 0],
+  ['CNY', 'CN¥', 'Chinese yuan'], ['AUD', 'A$', 'Australian dollar'], ['CAD', 'C$', 'Canadian dollar'], ['CHF', 'CHF ', 'Swiss franc'], ['SGD', 'S$', 'Singapore dollar'],
+  ['AED', 'AED ', 'UAE dirham'], ['SAR', 'SAR ', 'Saudi riyal'], ['HKD', 'HK$', 'Hong Kong dollar'], ['NZD', 'NZ$', 'New Zealand dollar'], ['ZAR', 'R ', 'South African rand'],
+  ['KRW', '₩', 'South Korean won', 0], ['BRL', 'R$', 'Brazilian real'], ['MXN', 'MX$', 'Mexican peso'], ['RUB', '₽', 'Russian ruble'], ['TRY', '₺', 'Turkish lira'],
+  ['SEK', 'kr ', 'Swedish krona'], ['NOK', 'kr ', 'Norwegian krone'], ['DKK', 'kr ', 'Danish krone'], ['PLN', 'zł ', 'Polish złoty'], ['THB', '฿', 'Thai baht'],
+  ['IDR', 'Rp ', 'Indonesian rupiah', 0], ['MYR', 'RM ', 'Malaysian ringgit'], ['PHP', '₱', 'Philippine peso'], ['VND', '₫', 'Vietnamese đồng', 0], ['PKR', 'Rs ', 'Pakistani rupee'],
+  ['BDT', '৳', 'Bangladeshi taka'], ['LKR', 'Rs ', 'Sri Lankan rupee'], ['NPR', 'रू ', 'Nepalese rupee'], ['BTN', 'Nu. ', 'Bhutanese ngultrum'], ['MVR', 'Rf ', 'Maldivian rufiyaa'],
+  ['AFN', '؋', 'Afghan afghani'], ['ALL', 'L ', 'Albanian lek'], ['AMD', '֏', 'Armenian dram'], ['ANG', 'ƒ', 'Netherlands Antillean guilder'], ['AOA', 'Kz ', 'Angolan kwanza'],
+  ['ARS', 'AR$', 'Argentine peso'], ['AWG', 'Afl. ', 'Aruban florin'], ['AZN', '₼', 'Azerbaijani manat'], ['BAM', 'KM ', 'Bosnia-Herzegovina mark'], ['BBD', 'Bds$', 'Barbadian dollar'],
+  ['BGN', 'лв ', 'Bulgarian lev'], ['BHD', 'BD ', 'Bahraini dinar', 3], ['BIF', 'FBu ', 'Burundian franc', 0], ['BMD', 'BD$', 'Bermudian dollar'], ['BND', 'B$', 'Brunei dollar'],
+  ['BOB', 'Bs ', 'Bolivian boliviano'], ['BSD', 'B$', 'Bahamian dollar'], ['BWP', 'P ', 'Botswana pula'], ['BYN', 'Br ', 'Belarusian ruble'], ['BZD', 'BZ$', 'Belize dollar'],
+  ['CDF', 'FC ', 'Congolese franc'], ['CLP', 'CLP$', 'Chilean peso', 0], ['COP', 'COL$', 'Colombian peso'], ['CRC', '₡', 'Costa Rican colón'], ['CUP', '$MN ', 'Cuban peso'],
+  ['CVE', 'Esc ', 'Cape Verdean escudo'], ['CZK', 'Kč ', 'Czech koruna'], ['DJF', 'Fdj ', 'Djiboutian franc', 0], ['DOP', 'RD$', 'Dominican peso'], ['DZD', 'DA ', 'Algerian dinar'],
+  ['EGP', 'E£', 'Egyptian pound'], ['ERN', 'Nfk ', 'Eritrean nakfa'], ['ETB', 'Br ', 'Ethiopian birr'], ['FJD', 'FJ$', 'Fijian dollar'], ['FKP', 'FK£', 'Falkland Islands pound'],
+  ['GEL', '₾', 'Georgian lari'], ['GHS', 'GH₵', 'Ghanaian cedi'], ['GIP', '£', 'Gibraltar pound'], ['GMD', 'D ', 'Gambian dalasi'], ['GNF', 'FG ', 'Guinean franc', 0],
+  ['GTQ', 'Q ', 'Guatemalan quetzal'], ['GYD', 'G$', 'Guyanese dollar'], ['HNL', 'L ', 'Honduran lempira'], ['HTG', 'G ', 'Haitian gourde'], ['HUF', 'Ft ', 'Hungarian forint'],
+  ['ILS', '₪', 'Israeli new shekel'], ['IQD', 'IQD ', 'Iraqi dinar', 0], ['IRR', '﷼', 'Iranian rial', 0], ['ISK', 'kr ', 'Icelandic króna', 0], ['JMD', 'J$', 'Jamaican dollar'],
+  ['JOD', 'JD ', 'Jordanian dinar', 3], ['KES', 'KSh ', 'Kenyan shilling'], ['KGS', 'som ', 'Kyrgyzstani som'], ['KHR', '៛', 'Cambodian riel'], ['KMF', 'CF ', 'Comorian franc', 0],
+  ['KWD', 'KD ', 'Kuwaiti dinar', 3], ['KYD', 'CI$', 'Cayman Islands dollar'], ['KZT', '₸', 'Kazakhstani tenge'], ['LAK', '₭', 'Lao kip', 0], ['LBP', 'L£', 'Lebanese pound', 0],
+  ['LRD', 'L$', 'Liberian dollar'], ['LSL', 'L ', 'Lesotho loti'], ['LYD', 'LD ', 'Libyan dinar', 3], ['MAD', 'MAD ', 'Moroccan dirham'], ['MDL', 'L ', 'Moldovan leu'],
+  ['MGA', 'Ar ', 'Malagasy ariary', 0], ['MKD', 'ден ', 'Macedonian denar'], ['MMK', 'K ', 'Myanmar kyat', 0], ['MNT', '₮', 'Mongolian tögrög'], ['MOP', 'MOP$', 'Macanese pataca'],
+  ['MRU', 'UM ', 'Mauritanian ouguiya'], ['MUR', 'Rs ', 'Mauritian rupee'], ['MWK', 'MK ', 'Malawian kwacha'], ['MZN', 'MT ', 'Mozambican metical'], ['NAD', 'N$', 'Namibian dollar'],
+  ['NGN', '₦', 'Nigerian naira'], ['NIO', 'C$', 'Nicaraguan córdoba'], ['OMR', 'OMR ', 'Omani rial', 3], ['PAB', 'B/. ', 'Panamanian balboa'], ['PEN', 'S/ ', 'Peruvian sol'],
+  ['PGK', 'K ', 'Papua New Guinean kina'], ['PYG', '₲', 'Paraguayan guaraní', 0], ['QAR', 'QR ', 'Qatari riyal'], ['RON', 'lei ', 'Romanian leu'], ['RSD', 'din ', 'Serbian dinar', 0],
+  ['RWF', 'FRw ', 'Rwandan franc', 0], ['SBD', 'SI$', 'Solomon Islands dollar'], ['SCR', 'SR ', 'Seychellois rupee'], ['SDG', 'SDG ', 'Sudanese pound'], ['SHP', '£', 'Saint Helena pound'],
+  ['SLE', 'Le ', 'Sierra Leonean leone'], ['SOS', 'Sh ', 'Somali shilling'], ['SRD', 'Sr$', 'Surinamese dollar'], ['SSP', 'SS£', 'South Sudanese pound'], ['STN', 'Db ', 'São Tomé dobra'],
+  ['SYP', 'LS ', 'Syrian pound', 0], ['SZL', 'E ', 'Swazi lilangeni'], ['TJS', 'SM ', 'Tajikistani somoni'], ['TMT', 'm ', 'Turkmenistani manat'], ['TND', 'DT ', 'Tunisian dinar', 3],
+  ['TOP', 'T$', 'Tongan paʻanga'], ['TTD', 'TT$', 'Trinidad and Tobago dollar'], ['TWD', 'NT$', 'New Taiwan dollar'], ['TZS', 'TSh ', 'Tanzanian shilling'], ['UAH', '₴', 'Ukrainian hryvnia'],
+  ['UGX', 'USh ', 'Ugandan shilling', 0], ['UYU', '$U ', 'Uruguayan peso'], ['UZS', 'soʻm ', 'Uzbekistani soʻm'], ['VES', 'Bs.S ', 'Venezuelan bolívar'], ['VUV', 'VT ', 'Vanuatu vatu', 0],
+  ['WST', 'WS$', 'Samoan tālā'], ['XAF', 'FCFA ', 'Central African CFA franc', 0], ['XCD', 'EC$', 'East Caribbean dollar'], ['XOF', 'CFA ', 'West African CFA franc', 0], ['XPF', 'CFPF ', 'CFP franc', 0],
+  ['YER', 'YR ', 'Yemeni rial'], ['ZMW', 'ZK ', 'Zambian kwacha'], ['ZWL', 'Z$', 'Zimbabwean dollar'],
+  ['BTC', '₿', 'Bitcoin', 8], ['XAU', 'XAU ', 'Gold (troy ounce)', 4], ['XAG', 'XAG ', 'Silver (troy ounce)', 4],
+];
+
+export const CURRENCIES: Currency[] = RAW.map(([code, symbol, name, decimals]) => ({ code, symbol, name, decimals }));
+const BY_CODE = new Map(CURRENCIES.map(c => [c.code, c]));
+/** The currencies most people pick, shown first in menus. */
+export const COMMON_CURRENCIES = ['INR', 'USD', 'EUR', 'GBP', 'JPY', 'CNY', 'AUD', 'CAD', 'AED', 'SGD', 'CHF'];
+
+export const currencyByCode = (code: string): Currency | undefined => BY_CODE.get(code.toUpperCase());
+
+/** Best currency for a symbol ("₹" → INR, "$" → USD). */
+export function currencyForSymbol(sym: string): Currency | undefined {
+  const s = sym.trim();
+  if (!s) return undefined;
+  const pref: Record<string, string> = { '$': 'USD', '¥': 'JPY', '£': 'GBP', 'kr': 'SEK', 'Rs': 'INR', 'Rs.': 'INR', 'R': 'ZAR', 'C$': 'CAD', 'L': 'ALL' };
+  if (pref[s]) return BY_CODE.get(pref[s]);
+  return BY_CODE.get(s.toUpperCase()) ?? CURRENCIES.find(c => c.symbol.trim() === s);
+}
+
+export interface CurrencyFormatOptions {
+  code: string;
+  decimals?: number;
+  /** show "$" (symbol) or "USD" (code) */
+  display?: 'symbol' | 'code';
+  negative?: 'minus' | 'red' | 'parens' | 'redParens';
+  /** Indian lakh/crore grouping: 12,34,567 */
+  lakh?: boolean;
+  accounting?: boolean;
+}
+
+const quote = (s: string) => `"${s.replace(/"/g, '')}"`;
+
+/** An Excel number format code for a currency. */
+export function currencyFormat(o: CurrencyFormatOptions): string {
+  const cur = currencyByCode(o.code);
+  const label = o.display === 'code' ? `${o.code.toUpperCase()} ` : cur?.symbol ?? `${o.code.toUpperCase()} `;
+  const dp = o.decimals ?? cur?.decimals ?? 2;
+  const num = (o.lakh ? '#,##,##0' : '#,##0') + (dp > 0 ? '.' + '0'.repeat(dp) : '');
+  const sym = quote(label);
+  if (o.accounting) {
+    const zero = dp > 0 ? `"-"${'?'.repeat(dp)}` : '"-"';
+    return `_(${sym}* ${num}_);_(${sym}* (${num});_(${sym}* ${zero}_);_(@_)`;
+  }
+  const pos = `${sym}${num}`;
+  switch (o.negative) {
+    case 'red': return `${pos};[Red]-${pos}`;
+    case 'parens': return `${pos}_);(${pos})`;
+    case 'redParens': return `${pos}_);[Red](${pos})`;
+    default: return pos;
+  }
+}
+
+/** Reads a currency format code back into options (for the Format Cells dialog). */
+export function parseCurrencyFormat(code?: string): CurrencyFormatOptions | null {
+  if (!code) return null;
+  const first = code.split(';')[0];
+  const m = /"([^"]+)"/.exec(first);
+  if (!m) return null;
+  const label = m[1];
+  const byCode = /^([A-Z]{3}) ?$/.exec(label);
+  const cur = byCode ? currencyByCode(byCode[1]) : CURRENCIES.find(c => c.symbol === label) ?? currencyForSymbol(label);
+  if (!cur) return null;
+  const plain = first.replace(/"[^"]*"/g, '');
+  if (!/[#0]/.test(plain)) return null;
+  const dp = /\.(0+)/.exec(plain)?.[1].length ?? 0;
+  const secs = code.split(';');
+  const accounting = /^_\(/.test(first) && /\*/.test(first);
+  const neg = secs[1] ?? '';
+  const negative = !neg ? 'minus' : /\[Red\]/i.test(neg) ? (/\(/.test(neg) ? 'redParens' : 'red') : /\(/.test(neg) ? 'parens' : 'minus';
+  return { code: cur.code, decimals: dp, display: byCode ? 'code' : 'symbol', negative, lakh: /#,##,##0/.test(plain), accounting };
+}
+
+// ── exchange rates ───────────────────────────────────────────────────────
+
+/** Cross rate between two currencies from a rates table (units of `to` per 1 `from`). */
+export function crossRate(fx: FxRates | undefined, from: string, to: string): number | null {
+  const f = from.trim().toUpperCase(), t = to.trim().toUpperCase();
+  if (f === t) return 1;
+  if (!fx) return null;
+  const rf = f === fx.base ? 1 : fx.rates[f];
+  const rt = t === fx.base ? 1 : fx.rates[t];
+  if (!rf || !rt) return null;
+  return rt / rf;
+}
+
+const SOURCES: { name: string; url: (base: string) => string; read: (j: Record<string, unknown>) => Record<string, number> | null }[] = [
+  { name: 'open.er-api.com', url: b => `https://open.er-api.com/v6/latest/${b}`, read: j => (j.result === 'success' ? (j.rates as Record<string, number>) : null) },
+  { name: 'frankfurter.app (ECB)', url: b => `https://api.frankfurter.app/latest?from=${b}`, read: j => (j.rates ? { ...(j.rates as Record<string, number>) } : null) },
+];
+
+/**
+ * Downloads current exchange rates. Called only when the person asks (a Refresh
+ * button or command); formulas read the stored table and never fetch by themselves.
+ */
+export async function fetchFxRates(base = 'USD', fetchFn: typeof fetch = fetch): Promise<FxRates> {
+  const errors: string[] = [];
+  for (const src of SOURCES) {
+    try {
+      const res = await fetchFn(src.url(base));
+      if (!res.ok) { errors.push(`${src.name}: HTTP ${res.status}`); continue; }
+      const rates = src.read(await res.json());
+      if (!rates || !Object.keys(rates).length) { errors.push(`${src.name}: no rates`); continue; }
+      rates[base] = 1;
+      return { base, rates, at: new Date().toISOString(), source: src.name };
+    } catch (e) {
+      errors.push(`${src.name}: ${(e as Error).message}`);
+    }
+  }
+  throw new Error(`Couldn't download exchange rates (${errors.join('; ')}). Check the internet connection, or type rates in by hand.`);
+}
+
+/** ISO code of the workbook's default currency. */
+export function defaultCurrencyCode(settings: { currency: string; currencyCode?: string }): string {
+  return settings.currencyCode ?? currencyForSymbol(settings.currency)?.code ?? 'INR';
+}

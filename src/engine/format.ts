@@ -97,14 +97,11 @@ export function generalNumber(v: number): string {
 /** Display string for a value with an optional format (convenience). */
 export const fmt = (v: Value, f?: string) => formatValue(v, f).text;
 
+/** Fixed number formats. Currency and Accounting are built per currency (see engine/currency). */
 export const FORMAT_PRESETS: { label: string; code: string; example?: string }[] = [
   { label: 'General', code: 'General' },
   { label: 'Number', code: '#,##0.00' },
   { label: 'Integer', code: '#,##0' },
-  { label: 'Currency ₹', code: '"₹"#,##0.00' },
-  { label: 'Currency ₹ (lakh)', code: '"₹"#,##,##0.00' },
-  { label: 'Currency $', code: '"$"#,##0.00' },
-  { label: 'Accounting', code: '_("₹"* #,##0.00_);_("₹"* (#,##0.00);_("₹"* "-"??_);_(@_)' },
   { label: 'Short date', code: 'dd-mm-yyyy' },
   { label: 'ISO date', code: 'yyyy-mm-dd' },
   { label: 'Long date', code: 'dddd, mmmm d, yyyy' },

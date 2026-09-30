@@ -6,7 +6,7 @@ import {
   Search, Table2, LayoutGrid, BarChart3, FunctionSquare, Snowflake, Grid3x3, Eraser, Rows, Columns, Trash2, Crosshair, Target, Split, CopyPlus,
   Database, Link2, Calculator, ZoomIn, ZoomOut, Square, Replace, Upload, Settings2, TableProperties, Eye, ListFilter,
   StickyNote, Tag, Sparkles, Layers, ListChecks, Lock, Unlock, History, Code2, Circle, Play, Printer, RectangleHorizontal, RectangleVertical, Crop, Expand, Heading,
-  Globe,
+  Globe, ArrowRightLeft, RefreshCw, MessageSquare,
 } from 'lucide-react';
 import { defaultPageSetup } from './SheetPrint';
 import { rangeToA1 } from '../../engine/address';
@@ -16,6 +16,8 @@ import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { IconBtn, Menu, MenuTrigger, ColorButton, cx, type MenuItem } from '../common';
 import { FORMAT_PRESETS, adjustDecimals, describeFormat } from '../../engine/format';
+import { currencyFormat, parseCurrencyFormat, defaultCurrencyCode } from '../../engine/currency';
+import { CurrencySelect } from './CurrencyPicker';
 import { getStyle, currentRegion } from '../../engine/workbook';
 import { copyToSystem, pasteFromSystem } from './clipboard';
 import { SCALE_PRESETS, HIGHLIGHT_STYLES } from './condFormat';
@@ -86,7 +88,7 @@ export function Ribbon() {
     { label: 'Total', style: { b: true, bd: { t: '#4472c4', b: '#4472c4' } } },
     { label: 'Input', style: { bg: '#ffcc99', fc: '#3f3f76', bd: { t: '#7f7f7f', b: '#7f7f7f', l: '#7f7f7f', r: '#7f7f7f' } } },
     { label: 'Note', style: { bg: '#ffffcc', bd: { t: '#b2b2b2', b: '#b2b2b2', l: '#b2b2b2', r: '#b2b2b2' } } },
-    { label: 'Currency', style: { nf: `"${s().wb.settings.currency}"#,##0.00` } },
+    { label: 'Currency', style: { nf: currencyFormat({ code: defaultCurrencyCode(s().wb.settings) }) } },
     { label: 'Percent', style: { nf: '0%' } },
   ];
 
@@ -174,11 +176,8 @@ export function Ribbon() {
               ]} />
             </Group>
             <Group label="Number">
-              <select aria-label="Number format" value={FORMAT_PRESETS.find(p => p.code === (st.nf ?? 'General'))?.code ?? '__custom'} onChange={e => set({ nf: e.target.value === 'General' ? undefined : e.target.value })} className="h-7 w-28 rounded border border-slate-300 px-1 text-xs">
-                {FORMAT_PRESETS.map(p => <option key={p.code} value={p.code}>{p.label}</option>)}
-                {!FORMAT_PRESETS.some(p => p.code === (st.nf ?? 'General')) && <option value="__custom">{describeFormat(st.nf)}</option>}
-              </select>
-              <IconBtn label="Currency format" onClick={() => set({ nf: `"${s().wb.settings.currency}"#,##0.00` })}><span className="text-sm font-semibold">{s().wb.settings.currency}</span></IconBtn>
+              <NumberFormatPicker nf={st.nf} onPick={nf => set({ nf })} />
+              <IconBtn label={`Currency format (${defaultCurrencyCode(s().wb.settings)})`} onClick={() => set({ nf: currencyFormat({ code: defaultCurrencyCode(s().wb.settings) }) })}><span className="text-sm font-semibold">{s().wb.settings.currency}</span></IconBtn>
               <IconBtn label="Percent style" onClick={() => set({ nf: '0%' })}><Percent className="h-4 w-4" /></IconBtn>
               <IconBtn label="Comma style" onClick={() => set({ nf: '#,##0.00' })}><span className="text-sm font-bold">,</span></IconBtn>
               <IconBtn label="Increase decimals" onClick={() => s().styleSelection(prev => ({ nf: adjustDecimals(prev?.nf, 1) }))}><span className="text-[10px] font-semibold">.0→.00</span></IconBtn>
@@ -355,6 +354,10 @@ export function Ribbon() {
               <RibbonBig icon={<CopyPlus className="h-4 w-4" />} label="Remove duplicates" onClick={() => ui.open('removeDuplicates')} />
               <RibbonBig icon={<Target className="h-4 w-4" />} label="Goal seek" onClick={() => ui.open('goalSeek')} />
             </Group>
+            <Group label="Currency">
+              <RibbonBig icon={<ArrowRightLeft className="h-4 w-4" />} label="Exchange rates" title="Convert currencies, see and type rates, insert FXCONVERT formulas" onClick={() => ui.open('fx')} />
+              <RibbonBig icon={<RefreshCw className="h-4 w-4" />} label="Refresh rates" title={s().wb.fx ? `Rates as of ${new Date(s().wb.fx!.at).toLocaleString()}. Click to download the latest.` : 'Download current exchange rates (only when you click)'} onClick={() => { void s().refreshFxRates(); }} />
+            </Group>
             <Group label="Data model">
               <RibbonBig icon={<TableProperties className="h-4 w-4" />} label="Create table" onClick={() => ui.open('createTable')} />
               <RibbonBig icon={<Link2 className="h-4 w-4" />} label="Relationships" onClick={() => s().setView('data')} />
@@ -380,6 +383,7 @@ export function Ribbon() {
           <>
             <Group label="Code">
               <RibbonBig icon={<Code2 className="h-4 w-4" />} label="Macros" onClick={() => ui.open('macros')} />
+              <RibbonBig icon={<MessageSquare className="h-4 w-4 text-violet-600" />} label="Macro in English" title="Describe the steps in plain English, e.g. filter Name is Raju and copy the rows to a new sheet" onClick={() => ui.open('macros', { english: '' })} />
               {useStore.getState().recording
                 ? <RibbonBig icon={<Square className="h-4 w-4 text-red-600" />} label="Stop recording" onClick={() => { const lines = s().stopRecording(); ui.open('macros', { code: `// Recorded ${new Date().toLocaleString()}\n` + (lines ?? []).join('\n') }); }} />
                 : <RibbonBig icon={<Circle className="h-4 w-4 text-red-600" />} label="Record macro" onClick={() => { s().startRecording(); s().toast('Recording… your edits are being written as a macro.', 'info'); }} />}
@@ -448,5 +452,36 @@ function RibbonBig({ icon, label, onClick, active, disabled, title }: { icon: Re
       className={cx('flex h-[30px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded px-2 text-xs text-slate-700 hover:bg-slate-200/70 disabled:pointer-events-none disabled:opacity-40', active && 'bg-blue-100 text-blue-700')}>
       {icon}<span>{label}</span>
     </button>
+  );
+}
+
+/**
+ * Number format dropdown: one "Currency" and one "Accounting" category, with a
+ * second dropdown beside it to pick any currency.
+ */
+function NumberFormatPicker({ nf, onPick }: { nf?: string; onPick: (nf: string | undefined) => void }) {
+  const settings = useStore(x => x.wb.settings);
+  const cur = parseCurrencyFormat(nf);
+  const value = cur ? (cur.accounting ? '__accounting' : '__currency') : FORMAT_PRESETS.find(p => p.code === (nf ?? 'General'))?.code ?? '__custom';
+  const code = cur?.code ?? defaultCurrencyCode(settings);
+  return (
+    <>
+      <select aria-label="Number format" value={value} className="h-7 w-28 rounded border border-slate-300 px-1 text-xs"
+        onChange={e => {
+          const v = e.target.value;
+          if (v === '__currency') onPick(currencyFormat({ code, ...(cur ? { decimals: cur.decimals, lakh: cur.lakh, negative: cur.negative } : {}) }));
+          else if (v === '__accounting') onPick(currencyFormat({ code, accounting: true, ...(cur ? { decimals: cur.decimals, lakh: cur.lakh } : {}) }));
+          else if (v === '__more') useUi.getState().open('formatCells');
+          else if (v !== '__custom') onPick(v === 'General' ? undefined : v);
+        }}>
+        {FORMAT_PRESETS.slice(0, 3).map(p => <option key={p.code} value={p.code}>{p.label}</option>)}
+        <option value="__currency">Currency</option>
+        <option value="__accounting">Accounting</option>
+        {FORMAT_PRESETS.slice(3).map(p => <option key={p.code} value={p.code}>{p.label}</option>)}
+        {value === '__custom' && <option value="__custom">{describeFormat(nf)}</option>}
+        <option value="__more">More formats…</option>
+      </select>
+      {cur && <CurrencySelect compact value={cur.code} onChange={c => onPick(currencyFormat({ ...cur, code: c, decimals: undefined }))} />}
+    </>
   );
 }

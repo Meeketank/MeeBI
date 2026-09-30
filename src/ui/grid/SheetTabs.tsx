@@ -1,9 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { askConfirm } from '../ask';
-import { Plus, ZoomIn, ZoomOut } from 'lucide-react';
+import { Plus, ZoomIn, ZoomOut, List, Eye, EyeOff } from 'lucide-react';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
-import { ContextMenu, cx, ColorGrid, Popover, type AnchorRect } from '../common';
+import { ContextMenu, cx, ColorGrid, Popover, type AnchorRect, type MenuItem } from '../common';
 import { isError } from '../../engine/types';
 import { formatValue } from '../../engine/format';
 import { getStyle } from '../../engine/workbook';
@@ -13,22 +13,39 @@ import { filterHiddenRows } from './geometry';
 export function SheetTabs() {
   const sheets = useStore(s => s.wb.sheets);
   const active = useStore(s => s.activeSheetId);
-  const [menu, setMenu] = useState<{ x: number; y: number; id: string } | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; id?: string } | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [colorFor, setColorFor] = useState<{ id: string; rect: AnchorRect } | null>(null);
+  const [listAt, setListAt] = useState<AnchorRect | null>(null);
   const [dragId, setDragId] = useState<string | null>(null);
+  const listBtn = useRef<HTMLButtonElement>(null);
   const s = useStore.getState;
+  const visible = sheets.filter(x => !x.hidden);
+  const hidden = sheets.filter(x => x.hidden);
+  const indexOf = (id: string) => sheets.findIndex(x => x.id === id);
+  /** absolute position of the visible neighbour, so moves skip hidden sheets */
+  const neighbour = (id: string, dir: -1 | 1) => { const v = visible.findIndex(x => x.id === id) + dir; return v >= 0 && v < visible.length ? indexOf(visible[v].id) : -1; };
+  const unhideItems: MenuItem[] = hidden.map(h => ({ label: h.name, icon: <Eye className="h-3.5 w-3.5" />, onClick: () => s().hideSheet(h.id, false) }));
+  const unhideAll: MenuItem[] = hidden.length > 1 ? [{ divider: true }, { label: 'Unhide all sheets', onClick: () => hidden.forEach(h => s().hideSheet(h.id, false)) }] : [];
+  const unhideItem: MenuItem = { label: hidden.length ? `Unhide… (${hidden.length} hidden)` : 'Unhide…', icon: <Eye className="h-3.5 w-3.5" />, disabled: !hidden.length, submenu: hidden.length ? [...unhideItems, ...unhideAll] : undefined };
 
   return (
     <div className="flex h-9 shrink-0 items-stretch border-t border-slate-200 bg-slate-50">
       <button type="button" title="New sheet" onClick={() => s().addSheet()} className="flex w-9 items-center justify-center text-slate-500 hover:bg-slate-200 hover:text-slate-800"><Plus className="h-4 w-4" /></button>
-      <div className="flex min-w-0 flex-1 items-stretch overflow-x-auto">
-        {sheets.map((sh, i) => (
+      <button ref={listBtn} type="button" title={hidden.length ? `All sheets (${hidden.length} hidden)` : 'All sheets'} aria-label="All sheets"
+        onClick={e => { const r = e.currentTarget.getBoundingClientRect(); setListAt(listAt ? null : { left: r.left, right: r.right, top: r.top, bottom: r.bottom }); }}
+        className="relative flex w-8 items-center justify-center text-slate-500 hover:bg-slate-200 hover:text-slate-800">
+        <List className="h-4 w-4" />
+        {hidden.length > 0 && <span className="absolute right-0.5 top-1 rounded-full bg-amber-500 px-1 text-[9px] font-bold leading-[13px] text-white">{hidden.length}</span>}
+      </button>
+      <div className="flex min-w-0 flex-1 items-stretch overflow-x-auto"
+        onContextMenu={e => { if (e.target === e.currentTarget) { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY }); } }}>
+        {visible.map(sh => (
           <div key={sh.id}
             draggable={renaming !== sh.id}
             onDragStart={() => setDragId(sh.id)}
             onDragOver={e => e.preventDefault()}
-            onDrop={() => { if (dragId && dragId !== sh.id) s().moveSheet(dragId, i); setDragId(null); }}
+            onDrop={() => { if (dragId && dragId !== sh.id) s().moveSheet(dragId, indexOf(sh.id)); setDragId(null); }}
             onMouseDown={e => { if (useEdit.getState().active) e.preventDefault(); }}
             onClick={() => {
               const ed = useEdit.getState();
@@ -56,17 +73,44 @@ export function SheetTabs() {
       </div>
       <StatusBar />
       {menu && (
-        <ContextMenu x={menu.x} y={menu.y} onClose={() => setMenu(null)} items={[
-          { label: 'Rename', onClick: () => setRenaming(menu.id) },
-          { label: 'Duplicate', onClick: () => s().duplicateSheet(menu.id) },
-          { label: 'Tab colour…', onClick: () => setColorFor({ id: menu.id, rect: { left: menu.x, right: menu.x, top: menu.y - 200, bottom: menu.y - 200 } }) },
-          { label: 'Move left', onClick: () => s().moveSheet(menu.id, Math.max(0, sheets.findIndex(x => x.id === menu.id) - 1)) },
-          { label: 'Move right', onClick: () => s().moveSheet(menu.id, sheets.findIndex(x => x.id === menu.id) + 1) },
+        <ContextMenu x={menu.x} y={menu.y} onClose={() => setMenu(null)} items={menu.id ? [
+          { label: 'Rename', onClick: () => setRenaming(menu.id!) },
+          { label: 'Duplicate', onClick: () => s().duplicateSheet(menu.id!) },
+          { label: 'Tab colour…', onClick: () => setColorFor({ id: menu.id!, rect: { left: menu.x, right: menu.x, top: menu.y - 200, bottom: menu.y - 200 } }) },
+          { label: 'Move left', disabled: neighbour(menu.id, -1) < 0, onClick: () => s().moveSheet(menu.id!, neighbour(menu.id!, -1)) },
+          { label: 'Move right', disabled: neighbour(menu.id, 1) < 0, onClick: () => s().moveSheet(menu.id!, neighbour(menu.id!, 1)) },
           { divider: true },
-          { label: 'Delete', danger: true, disabled: sheets.length <= 1, onClick: async () => { const sh = sheets.find(x => x.id === menu.id); if (sh && await askConfirm(`Delete sheet "${sh.name}"? You can undo this with Ctrl+Z.`)) s().deleteSheet(menu.id); } },
+          { label: 'Hide', icon: <EyeOff className="h-3.5 w-3.5" />, disabled: visible.length <= 1, onClick: () => s().hideSheet(menu.id!, true) },
+          unhideItem,
+          { divider: true },
+          { label: 'Delete', danger: true, disabled: sheets.length <= 1, onClick: async () => { const sh = sheets.find(x => x.id === menu.id); if (sh && await askConfirm(`Delete sheet "${sh.name}"? You can undo this with Ctrl+Z.`)) s().deleteSheet(menu.id!); } },
+        ] : [
+          { label: 'New sheet', icon: <Plus className="h-3.5 w-3.5" />, onClick: () => s().addSheet() },
+          unhideItem,
         ]} />
       )}
       {colorFor && <Popover anchor={colorFor.rect} onClose={() => setColorFor(null)}><ColorGrid noneLabel="No colour" onPick={c => { s().setTabColor(colorFor.id, c); setColorFor(null); }} /></Popover>}
+      {listAt && (
+        <Popover anchor={listAt} ignore={listBtn} onClose={() => setListAt(null)} className="w-64 py-1">
+          <div className="px-3 pb-1 pt-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500">Sheets</div>
+          <div className="max-h-72 overflow-auto">
+            {sheets.map(sh => (
+              <div key={sh.id} className={cx('group flex items-center gap-2 px-3 py-1 text-sm', sh.id === active && 'bg-blue-50')}>
+                <button type="button" disabled={sh.hidden} onClick={() => { s().setActiveSheet(sh.id); setListAt(null); }}
+                  className={cx('min-w-0 flex-1 truncate text-left', sh.hidden ? 'italic text-slate-400' : 'text-slate-700 hover:text-blue-700', sh.id === active && 'font-semibold text-blue-700')}>
+                  {sh.name}{sh.hidden && <span className="ml-1.5 rounded bg-slate-100 px-1 text-[10px] not-italic text-slate-500">hidden</span>}
+                </button>
+                <button type="button" title={sh.hidden ? `Unhide ${sh.name}` : `Hide ${sh.name}`} aria-label={sh.hidden ? `Unhide ${sh.name}` : `Hide ${sh.name}`}
+                  disabled={!sh.hidden && visible.length <= 1}
+                  onClick={() => s().hideSheet(sh.id, !sh.hidden)}
+                  className="rounded p-1 text-slate-400 hover:bg-slate-200 hover:text-slate-700 disabled:opacity-30">
+                  {sh.hidden ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+                </button>
+              </div>
+            ))}
+          </div>
+        </Popover>
+      )}
     </div>
   );
 }

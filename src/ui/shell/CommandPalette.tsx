@@ -17,6 +17,9 @@ import { runMacro } from '../../macros/runtime';
 import { insertChart } from '../grid/SheetCharts';
 import { refreshTableFromFile, autopilot } from '../insights/Automation';
 import { useEdit } from '../grid/edit';
+import { COMMON_CURRENCIES, currencyByCode, currencyFormat } from '../../engine/currency';
+import { portalShield } from '../common';
+
 
 interface Command { id: string; group: string; label: string; hint?: string; icon: ReactNode; keywords?: string; run: () => void }
 
@@ -70,10 +73,18 @@ function buildCommands(): Command[] {
     { id: 'explain', group: 'Sheet', label: 'Explain the formula in the active cell', icon: <Sparkles className={ic} />, run: () => { s.setView('sheet'); ui.open('explain'); } },
     { id: 'recalc', group: 'Sheet', label: 'Recalculate everything', hint: 'F9', icon: <Calculator className={ic} />, run: () => { s.engine.fullRecalc(s.wb); useStore.setState({ gen: s.engine.generation }); } },
     { id: 'macros', group: 'Automate', label: 'Macros', icon: <Code2 className={ic} />, keywords: 'script vba automate record', run: () => ui.open('macros') },
+    { id: 'english-macro', group: 'Automate', label: 'Automate steps in plain English', hint: 'filter, copy to a new sheet, sort, highlight…', icon: <Code2 className={ic} />, keywords: 'macro english natural language words filter copy sheet automate', run: () => ui.open('macros', { english: '' }) },
     { id: 'record', group: 'Automate', label: s.recording ? 'Stop recording macro' : 'Record a macro', icon: <Code2 className={ic} />, run: () => { if (s.recording) { const lines = s.stopRecording(); ui.open('macros', { code: (lines ?? []).join('\n') }); } else { s.setView('sheet'); s.startRecording(); } } },
+    { id: 'fx', group: 'Sheet', label: 'Exchange rates & currency converter', icon: <RefreshCw className={ic} />, keywords: 'currency forex fx convert dollar rupee euro rate', run: () => ui.open('fx') },
+    { id: 'fx-refresh', group: 'Sheet', label: 'Refresh exchange rates now', hint: s.wb.fx ? `as of ${new Date(s.wb.fx.at).toLocaleDateString()}` : 'not downloaded yet', icon: <RefreshCw className={ic} />, keywords: 'currency forex fx live update download', run: () => { void s.refreshFxRates(); } },
+    ...COMMON_CURRENCIES.map(code => ({ id: `fmt:${code}`, group: 'Format', label: `Format as ${currencyByCode(code)!.name} (${code})`, icon: <Calculator className={ic} />, keywords: `currency money ${currencyByCode(code)!.symbol} ${code}`, run: () => { s.setView('sheet'); s.styleSelection({ nf: currencyFormat({ code }) }); } })),
     { id: 'shortcuts', group: 'Help', label: 'Keyboard shortcuts', icon: <Keyboard className={ic} />, run: () => ui.open('shortcuts') },
   ];
-  for (const sh of s.wb.sheets) cmds.push({ id: `sheet:${sh.id}`, group: 'Sheets', label: sh.name, hint: 'sheet', icon: <SheetIcon className={ic} />, run: () => { s.setView('sheet'); s.setActiveSheet(sh.id); } });
+  for (const sh of s.wb.sheets) {
+    if (sh.hidden) cmds.push({ id: `unhide:${sh.id}`, group: 'Sheets', label: `Unhide sheet: ${sh.name}`, hint: 'hidden', icon: <SheetIcon className={ic} />, run: () => s.hideSheet(sh.id, false) });
+    else cmds.push({ id: `sheet:${sh.id}`, group: 'Sheets', label: sh.name, hint: 'sheet', icon: <SheetIcon className={ic} />, run: () => { s.setView('sheet'); s.setActiveSheet(sh.id); } });
+  }
+  if (s.wb.sheets.filter(x => !x.hidden).length > 1) cmds.push({ id: 'hide-sheet', group: 'Sheets', label: 'Hide this sheet', icon: <SheetIcon className={ic} />, run: () => s.hideSheet(s.activeSheetId, true) });
   for (const t of s.wb.tables) {
     cmds.push({ id: `table:${t.id}`, group: 'Tables', label: t.name, hint: 'table', icon: <Table2 className={ic} />, run: () => { s.setView('sheet'); s.setActiveSheet(t.sheetId); s.select(t.sheetId, { r: t.headerRow, c: t.c1 }, { r: t.endRow, c: t.c2 }); } });
     cmds.push({ id: `refresh:${t.id}`, group: 'Automate', label: `Refresh ${t.name} from a new file`, hint: 'replays saved steps', icon: <RefreshCw className={ic} />, keywords: 'update monthly reload', run: () => refreshTableFromFile(t.id) });
@@ -117,7 +128,7 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
   const run = (c: Command | undefined) => { if (!c) return; remember(c.id); onClose(); setTimeout(c.run, 0); };
   let lastGroup = '';
   return createPortal(
-    <div className="anim-fade fixed inset-0 z-[950] flex items-start justify-center bg-slate-900/30 px-3 pt-[12vh] backdrop-blur-[1px]" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>
+    <div className="anim-fade fixed inset-0 z-[950] flex items-start justify-center bg-slate-900/30 px-3 pt-[12vh] backdrop-blur-[1px]" {...portalShield} onMouseDown={e => { e.stopPropagation(); if (e.target === e.currentTarget) onClose(); }}>
       <div role="dialog" aria-label="Command palette" className="anim-rise w-full max-w-[640px] overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
         <div className="flex items-center gap-3 border-b border-slate-200 px-4">
           <Search className="h-4 w-4 text-slate-400" />

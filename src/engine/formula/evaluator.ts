@@ -39,6 +39,8 @@ export interface EvalContext {
     colWidth(sheet: string | undefined, c: number): number;          // in characters
     format(sheet: string | undefined, r: number, c: number): string | undefined;
   };
+  /** Exchange rates stored with the workbook (FXRATE, FXCONVERT). */
+  fx?(): import('../types').FxRates | undefined;
   /** Inside a LAMBDA: whether a parameter was left out of the call (ISOMITTED). */
   omitted?(name: string): boolean;
 }

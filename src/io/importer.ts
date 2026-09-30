@@ -364,6 +364,8 @@ export function importSpreadsheet(buf: Uint8Array): ImportResult {
       if (row.hpx) sheet.rowHeights[r] = Math.max(16, Math.round(row.hpx * 1.1));
       if (row.hidden) sheet.hiddenRows[r] = true;
     });
+    // hidden sheets (Hidden: 1 hidden, 2 very hidden)
+    if ((wb.Workbook?.Sheets?.[si] as { Hidden?: number } | undefined)?.Hidden) sheet.hidden = true;
     // XML-level extras: fonts/borders/alignment, freeze panes, tables
     const rid = (wb.Workbook?.Sheets?.[si] as { id?: string } | undefined)?.id;
     const target = rid ? wbRels[rid] : undefined;
@@ -432,5 +434,7 @@ export function mergeImport(base: Workbook, res: ImportResult, replace: boolean)
     wb = { ...wb, names: [...(wb.names ?? []), ...res.names.filter(n => !have.has(n.name.toLowerCase()))] };
   }
   if (!wb.sheets.length) wb = { ...wb, sheets: [createSheet('Sheet1')] };
+  // a workbook always keeps one visible sheet
+  if (wb.sheets.every(s => s.hidden)) wb = { ...wb, sheets: wb.sheets.map((s, i) => (i === 0 ? { ...s, hidden: undefined } : s)) };
   return wb;
 }

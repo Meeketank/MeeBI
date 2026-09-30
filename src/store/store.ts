@@ -1,9 +1,10 @@
 import { create } from 'zustand';
-import type { Workbook, Sheet, CellAddr, Range, CellStyle, Raw, Table, Relationship, Measure, Report, ReportPage, Visual, PivotDef, CondFormat, CondFormatInput, FilterCriterion, WorkbookSettings, DataValidation, NamedRange, Macro, RecipeStep, DataAlert } from '../engine/types';
+import type { Workbook, Sheet, CellAddr, Range, CellStyle, Raw, Table, Relationship, Measure, Report, ReportPage, Visual, PivotDef, CondFormat, CondFormatInput, FilterCriterion, WorkbookSettings, DataValidation, NamedRange, Macro, RecipeStep, DataAlert, FxRates } from '../engine/types';
 import { validationAt, checkValidation } from '../engine/validation';
 import { learn, runProgram } from '../engine/flashfill';
 import { bestSpelling } from '../engine/doctor';
 import { autoFormatSheet } from '../engine/autoformat';
+import { fetchFxRates } from '../engine/currency';
 import { formatValue } from '../engine/format';
 import { CalcEngine } from '../engine/calc';
 import { Model } from '../engine/model';
@@ -77,6 +78,10 @@ interface Actions {
   redo(): void;
   setWorkbookName(name: string): void;
   setSettings(p: Partial<WorkbookSettings>): void;
+  /** Store exchange rates with the workbook (formulas recalculate). */
+  setFxRates(fx: FxRates | undefined): void;
+  /** Download current exchange rates. Only runs when the person asks; nothing refreshes by itself. */
+  refreshFxRates(base?: string): Promise<boolean>;
   setEditing(b: boolean): void;
 
   // sheets
@@ -86,6 +91,8 @@ interface Actions {
   deleteSheet(id: string): void;
   duplicateSheet(id: string): void;
   moveSheet(id: string, to: number): void;
+  /** Hide or show a sheet's tab (Excel's Hide / Unhide). At least one sheet stays visible. */
+  hideSheet(id: string, hide: boolean): void;
   setTabColor(id: string, color?: string): void;
   updateSheet(id: string, fn: (s: Sheet) => Sheet, label?: string): void;
   growSheet(id: string, rowCount: number, colCount: number): void;
@@ -254,6 +261,13 @@ export function isLocked(s: Sheet, r: number, c: number) {
 let recorder: ((line: string, sheetId: string) => void) | null = null;
 function recordAction(line: string, sheetId: string) { recorder?.(line, sheetId); }
 
+/** The sheet to show: `id` when it exists and is visible, else the first visible sheet. */
+export function shownSheetId(wb: Workbook, id?: string): string {
+  const cur = id ? wb.sheets.find(x => x.id === id) : undefined;
+  if (cur && !cur.hidden) return cur.id;
+  return (wb.sheets.find(x => !x.hidden) ?? wb.sheets[0]).id;
+}
+
 function mapSheet(wb: Workbook, id: string, fn: (s: Sheet) => Sheet): Workbook {
   let changed = false;
   const sheets = wb.sheets.map(s => { if (s.id !== id) return s; const n = fn(s); if (n !== s) changed = true; return n; });
@@ -349,7 +363,7 @@ export const useStore = create<Store>((set, get) => {
     gen: engine.generation,
     started: false,
     view: 'sheet',
-    activeSheetId: initial.sheets[0].id,
+    activeSheetId: shownSheetId(initial),
     selections: {},
     undoStack: [],
     redoStack: [],
@@ -363,7 +377,7 @@ export const useStore = create<Store>((set, get) => {
       model.setWorkbook(wb);
       set({
         wb, gen: engine.generation, started: true, view: 'sheet',
-        activeSheetId: wb.sheets[0].id, selections: {}, undoStack: [], redoStack: [],
+        activeSheetId: shownSheetId(wb), selections: {}, undoStack: [], redoStack: [],
         activeReportId: wb.reports[0]?.id, activePageId: wb.reports[0]?.pages[0]?.id, activePivotId: wb.pivots[0]?.id,
         selectedVisualId: undefined, crossFilter: undefined, clipboard: null,
       });
@@ -387,7 +401,7 @@ export const useStore = create<Store>((set, get) => {
       engine.update(last.wb); model.setWorkbook(last.wb);
       set(s => ({
         wb: last.wb, gen: engine.generation, undoStack: s.undoStack.slice(0, -1), redoStack: [...s.redoStack, { wb, label: last.label }],
-        activeSheetId: last.wb.sheets.some(x => x.id === s.activeSheetId) ? s.activeSheetId : last.wb.sheets[0].id,
+        activeSheetId: shownSheetId(last.wb, s.activeSheetId),
       }));
       scheduleSave();
     },
@@ -398,16 +412,33 @@ export const useStore = create<Store>((set, get) => {
       engine.update(next.wb); model.setWorkbook(next.wb);
       set(s => ({
         wb: next.wb, gen: engine.generation, redoStack: s.redoStack.slice(0, -1), undoStack: [...s.undoStack, { wb, label: next.label }],
-        activeSheetId: next.wb.sheets.some(x => x.id === s.activeSheetId) ? s.activeSheetId : next.wb.sheets[0].id,
+        activeSheetId: shownSheetId(next.wb, s.activeSheetId),
       }));
       scheduleSave();
     },
     setWorkbookName(name) { get().commit('Rename workbook', wb => ({ ...wb, name: name.trim() || 'Untitled workbook' })); },
     setSettings(p) { get().commit('Change settings', wb => ({ ...wb, settings: { ...wb.settings, ...p } })); },
+    setFxRates(fx) { get().commit(fx ? 'Exchange rates' : 'Clear exchange rates', wb => ({ ...wb, fx })); },
+    async refreshFxRates(base) {
+      const b = (base ?? get().wb.fx?.base ?? 'USD').toUpperCase();
+      try {
+        const fx = await fetchFxRates(b);
+        get().setFxRates(fx);
+        get().toast(`Exchange rates updated from ${fx.source} (${Object.keys(fx.rates).length} currencies).`, 'success');
+        return true;
+      } catch (e) {
+        get().toast((e as Error).message, 'error');
+        return false;
+      }
+    },
     setEditing(editing) { set({ editing }); },
 
     // ── sheets ──
-    setActiveSheet(id) { set({ activeSheetId: id, view: 'sheet' }); },
+    setActiveSheet(id) {
+      const sh = get().wb.sheets.find(x => x.id === id);
+      if (sh?.hidden) { get().toast(`"${sh.name}" is hidden. Right-click any sheet tab and choose Unhide to show it.`, 'info'); return; }
+      set({ activeSheetId: id, view: 'sheet' });
+    },
     addSheet() {
       const r = addSheetOp(get().wb);
       apply(r.wb, 'Add sheet');
@@ -417,13 +448,28 @@ export const useStore = create<Store>((set, get) => {
     deleteSheet(id) {
       const { wb } = get();
       if (wb.sheets.length <= 1) { get().toast('A workbook needs at least one sheet.', 'error'); return; }
+      if (!wb.sheets.find(s => s.id === id)?.hidden && wb.sheets.filter(s => !s.hidden).length <= 1) { get().toast('A workbook must keep at least one visible sheet. Unhide another sheet first.', 'error'); return; }
       const idx = wb.sheets.findIndex(s => s.id === id);
       get().commit('Delete sheet', w => deleteSheetOp(w, id));
-      const next = get().wb.sheets[Math.max(0, idx - 1)];
-      set({ activeSheetId: next.id });
+      const rest = get().wb.sheets;
+      const next = rest.slice(0, Math.max(0, idx)).reverse().find(s => !s.hidden) ?? rest.find(s => !s.hidden) ?? rest[0];
+      if (get().activeSheetId === id || !rest.some(s => s.id === get().activeSheetId)) set({ activeSheetId: next.id });
     },
     duplicateSheet(id) { get().commit('Duplicate sheet', wb => duplicateSheetOp(wb, id)); },
     moveSheet(id, to) { get().commit('Move sheet', wb => moveSheetOp(wb, id, to)); },
+    hideSheet(id, hide) {
+      const { wb, activeSheetId } = get();
+      const sh = wb.sheets.find(x => x.id === id);
+      if (!sh || !!sh.hidden === hide) return;
+      if (hide && wb.sheets.filter(x => !x.hidden).length <= 1) { get().toast('A workbook must keep at least one visible sheet.', 'error'); return; }
+      get().commit(hide ? 'Hide sheet' : 'Unhide sheet', w => mapSheet(w, id, x => ({ ...x, hidden: hide || undefined })));
+      if (hide && activeSheetId === id) {
+        const all = get().wb.sheets, i = all.findIndex(x => x.id === id);
+        const next = all.slice(i + 1).find(x => !x.hidden) ?? all.slice(0, i).reverse().find(x => !x.hidden);
+        if (next) set({ activeSheetId: next.id });
+      }
+      if (!hide) set({ activeSheetId: id, view: 'sheet' });
+    },
     setTabColor(id, color) { get().updateSheet(id, s => ({ ...s, tabColor: color }), 'Tab colour'); },
     updateSheet(id, fn, label = 'Edit sheet') { get().commit(label, wb => mapSheet(wb, id, fn)); },
     addValidation(sheetId, v) {
@@ -551,6 +597,9 @@ export const useStore = create<Store>((set, get) => {
         if (msg) get().toast(`Warning: ${msg}`, 'info');
       }
       if (get().clipboard) set({ clipboard: null });
+      if (!get().wb.fx && /\b(FXCONVERT|FXRATE|EXCHANGERATE|CURRENCYRATE|CONVERTCURRENCY|CURRENCYCONVERT)\(/i.test(text)) {
+        get().toast('Currency formulas need exchange rates. They are downloaded only when you ask.', 'info', { label: 'Download rates now', run: () => { void get().refreshFxRates(); } });
+      }
       recordAction(`sheet.setValue(${JSON.stringify(addrToA1(r, c))}, ${JSON.stringify(text)});`, sheetId);
       get().commit('Edit cell', wb => {
         let next = mapSheet(wb, sheetId, sh => {
