@@ -1,0 +1,60 @@
+# Desktop packaging (npm run dist:win → Windows installer + portable .exe)
+appId: com.meeket.meebi
+productName: MeeBI
+copyright: Copyright © Meeket Tank
+directories:
+  output: release
+  buildResources: build
+files:
+  - dist/**
+  - electron/**
+  - package.json
+  # the web app is already bundled into dist/ — no node_modules in the desktop package
+  - "!node_modules/**"
+asar: true
+npmRebuild: false
+fileAssociations:
+  - ext: meebi
+    name: MeeBI Workbook
+    description: MeeBI workbook
+    role: Editor
+    icon: build/icon.ico
+  - ext: [xlsx, xlsm, xls, ods]
+    name: Excel Workbook
+    description: Excel workbook
+    role: Editor
+  - ext: [csv, tsv]
+    name: CSV File
+    description: Comma separated values
+    role: Editor
+win:
+  icon: build/icon.ico
+  target:
+    - target: nsis
+      arch: [x64]
+    - target: portable
+      arch: [x64]
+    - target: zip
+      arch: [x64]
+  artifactName: ${productName}-${version}-${arch}-${os}.${ext}
+  signAndEditExecutable: false
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: always
+  createStartMenuShortcut: true
+  shortcutName: MeeBI
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
+  artifactName: ${productName}-Setup-${version}.${ext}
+portable:
+  artifactName: ${productName}-Portable-${version}.${ext}
+mac:
+  icon: build/icon.png
+  category: public.app-category.productivity
+  target: [dmg]
+linux:
+  icon: build/icon.png
+  category: Office
+  target: [AppImage]

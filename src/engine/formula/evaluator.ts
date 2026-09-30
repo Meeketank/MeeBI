@@ -1,0 +1,210 @@
+import { CellError, isError, type Range, type Value, type Scalar, type ErrorCode } from '../types';
+import { compareValues, toNumber, toText } from '../values';
+import type { Node, StructInfo, RefInfo } from './parser';
+import { MAX_COLS, MAX_ROWS } from '../address';
+
+/** A 2-D block of values (a range or an array result). */
+export class Matrix {
+  constructor(public rows: Value[][], public origin?: { sheet?: string; range: Range }) {}
+  get h() { return this.rows.length; }
+  get w() { return this.rows[0]?.length ?? 0; }
+  get(r: number, c: number): Value { return this.rows[r]?.[c] ?? null; }
+  *values(): Generator<Value> { for (const row of this.rows) for (const v of row) yield v; }
+  flat(): Value[] { const o: Value[] = []; for (const row of this.rows) for (const v of row) o.push(v); return o; }
+  static col(vals: Value[]) { return new Matrix(vals.map(v => [v])); }
+  static row(vals: Value[]) { return new Matrix([vals]); }
+}
+
+export type Result = Value | Matrix;
+
+export interface EvalContext {
+  /** Sheet id/name of the formula cell (for unqualified refs) */
+  row: number;
+  col: number;
+  /** Values of a range; sheet is the name as written (undefined = current). */
+  range(sheet: string | undefined, range: Range): Matrix;
+  struct(st: StructInfo): Result;
+  name(name: string): Result;
+  /** Used by INDIRECT / OFFSET: returns the used extent to clip whole-column refs. */
+  usedExtent?(sheet: string | undefined): { rows: number; cols: number };
+  /** Data-model hooks (measures): CALCULATE filter modification and X-iterators with row context. */
+  calculate?(args: Node[]): Result;
+  iterate?(table: Node, expr: Node): Value[];
+  /** Workbook information for SHEET, SHEETS, CELL, FORMULATEXT, ISFORMULA. */
+  info?: {
+    sheetIndex(sheet?: string): number;     // 1-based; 0 = no such sheet
+    sheetCount(): number;
+    sheetName(sheet?: string): string;
+    raw(sheet: string | undefined, r: number, c: number): unknown;   // cell content as typed
+    colWidth(sheet: string | undefined, c: number): number;          // in characters
+    format(sheet: string | undefined, r: number, c: number): string | undefined;
+  };
+  /** Inside a LAMBDA: whether a parameter was left out of the call (ISOMITTED). */
+  omitted?(name: string): boolean;
+}
+
+/** A LAMBDA value: parameters, body and the context it was created in. */
+export class Lambda {
+  constructor(public params: string[], public body: Node, public ctx: EvalContext) {}
+}
+
+export const isLambda = (x: unknown): x is Lambda => x instanceof Lambda;
+
+/** Call a LAMBDA with already evaluated arguments. */
+export function invokeLambda(fn: Lambda, args: Result[], fns: FunctionRegistry): Result {
+  if (args.length > fn.params.length) return err('#VALUE!', `Too many arguments (expected ${fn.params.length})`);
+  const locals = new Map<string, Result>();
+  const missing = new Set<string>();
+  fn.params.forEach((p, i) => { if (i < args.length) locals.set(p, args[i]); else { locals.set(p, null); missing.add(p); } });
+  const base = fn.ctx;
+  const scoped: EvalContext = {
+    ...base,
+    range: base.range.bind(base), struct: base.struct.bind(base), usedExtent: base.usedExtent?.bind(base),
+    name: n => (locals.has(n.toUpperCase()) ? locals.get(n.toUpperCase())! : base.name(n)),
+    omitted: n => missing.has(n.toUpperCase()) || (!locals.has(n.toUpperCase()) && !!base.omitted?.(n)),
+  };
+  return evaluate(fn.body, scoped, fns);
+}
+
+export const err = (code: ErrorCode, detail?: string) => new CellError(code, detail);
+
+export function refToRange(ref: RefInfo, ctx?: EvalContext): Range {
+  const a = ref.a, b = ref.b ?? ref.a;
+  let r1 = a.row ?? 0, r2 = b.row ?? MAX_ROWS - 1;
+  let c1 = a.col ?? 0, c2 = b.col ?? MAX_COLS - 1;
+  if (a.row === undefined && ctx?.usedExtent) r2 = Math.max(0, ctx.usedExtent(ref.sheet).rows - 1);
+  if (a.col === undefined && ctx?.usedExtent) c2 = Math.max(0, ctx.usedExtent(ref.sheet).cols - 1);
+  return { r1: Math.min(r1, r2), r2: Math.max(r1, r2), c1: Math.min(c1, c2), c2: Math.max(c1, c2) };
+}
+
+/** Reduce a result to a single value (1×1 matrices unwrap; larger → top-left). */
+export function scalar(r: Result): Value {
+  if (r instanceof Matrix) {
+    if (r.h === 0 || r.w === 0) return null;
+    return r.rows[0][0];
+  }
+  return r;
+}
+
+/** Apply fn elementwise over any matrix arguments (dynamic-array lifting). */
+export function lift(args: Result[], fn: (...vals: Value[]) => Value): Result {
+  let h = 1, w = 1, any = false;
+  for (const a of args) if (a instanceof Matrix && !(a.h === 1 && a.w === 1)) { any = true; h = Math.max(h, a.h); w = Math.max(w, a.w); }
+  if (!any) return fn(...args.map(scalar));
+  const pick = (a: Result, r: number, c: number): Value => {
+    if (!(a instanceof Matrix)) return a;
+    if (a.h === 1 && a.w === 1) return a.rows[0][0];
+    const rr = a.h === 1 ? 0 : r, cc = a.w === 1 ? 0 : c;
+    if (rr >= a.h || cc >= a.w) return err('#N/A');
+    return a.rows[rr][cc];
+  };
+  const out: Value[][] = [];
+  for (let r = 0; r < h; r++) {
+    const row: Value[] = [];
+    for (let c = 0; c < w; c++) row.push(fn(...args.map(a => pick(a, r, c))));
+    out.push(row);
+  }
+  return new Matrix(out);
+}
+
+function arith(op: string, a: Value, b: Value): Value {
+  const x = toNumber(a); if (isError(x)) return x;
+  const y = toNumber(b); if (isError(y)) return y;
+  let r: number;
+  switch (op) {
+    case '+': r = x + y; break;
+    case '-': r = x - y; break;
+    case '*': r = x * y; break;
+    case '/': if (y === 0) return err('#DIV/0!'); r = x / y; break;
+    case '^':
+      if (x === 0 && y === 0) return err('#NUM!');
+      r = Math.pow(x, y); break;
+    default: return err('#VALUE!');
+  }
+  if (!isFinite(r) || isNaN(r)) return err('#NUM!');
+  return cleanFloat(r);
+}
+
+/** Trim binary floating-point noise (0.1+0.2 → 0.3) like Excel's 15-digit display. */
+export function cleanFloat(n: number): number {
+  if (Number.isInteger(n)) return n;
+  const p = parseFloat(n.toPrecision(15));
+  return p;
+}
+
+function compareOp(op: string, a: Value, b: Value): Value {
+  if (isError(a)) return a;
+  if (isError(b)) return b;
+  const c = compareValues(a as Scalar, b as Scalar);
+  switch (op) {
+    case '=': return c === 0;
+    case '<>': return c !== 0;
+    case '<': return c < 0;
+    case '>': return c > 0;
+    case '<=': return c <= 0;
+    case '>=': return c >= 0;
+  }
+  return err('#VALUE!');
+}
+
+export type FnImpl = (args: Node[], ev: (n: Node) => Result, ctx: EvalContext) => Result;
+
+export interface FunctionRegistry {
+  get(name: string): FnImpl | undefined;
+}
+
+export function evaluate(node: Node, ctx: EvalContext, fns: FunctionRegistry): Result {
+  const ev = (n: Node): Result => evaluate(n, ctx, fns);
+  switch (node.k) {
+    case 'num': return node.v;
+    case 'str': return node.v;
+    case 'bool': return node.v;
+    case 'err': return err(node.v as ErrorCode);
+    case 'empty': return null;
+    case 'ref': {
+      const range = refToRange(node.ref, ctx);
+      return ctx.range(node.ref.sheet, range);
+    }
+    case 'struct': return ctx.struct(node.st);
+    case 'name': return ctx.name(node.v);
+    case 'arr': {
+      const rows = node.rows.map(r => r.map(n => scalar(ev(n))));
+      return new Matrix(rows);
+    }
+    case 'un': {
+      const v = ev(node.e);
+      if (node.op === '+') return v;
+      return lift([v], a => arith('-', 0, a));
+    }
+    case 'pct': return lift([ev(node.e)], a => arith('/', a, 100));
+    case 'bin': {
+      const l = ev(node.l), r = ev(node.r);
+      if (node.op === '&') {
+        return lift([l, r], (a, b) => {
+          const x = toText(a); if (isError(x)) return x;
+          const y = toText(b); if (isError(y)) return y;
+          return x + y;
+        });
+      }
+      if (['=', '<>', '<', '>', '<=', '>='].includes(node.op)) return lift([l, r], (a, b) => compareOp(node.op, a, b));
+      return lift([l, r], (a, b) => arith(node.op, a, b));
+    }
+    case 'call': {
+      const f = fns.get(node.name);
+      if (!f) {
+        // a LAMBDA stored in a LET variable or a defined name: MYFN(x)
+        let cand: Result | undefined;
+        try { cand = ctx.name(node.name); } catch { cand = undefined; }
+        if (isLambda(cand)) return invokeLambda(cand, node.args.map(a => (a.k === 'empty' ? null : ev(a))), fns);
+        return err('#NAME?', `Unknown function ${node.name}`);
+      }
+      try {
+        return f(node.args, ev, ctx);
+      } catch (e) {
+        if (e instanceof CellError) return e;
+        if (e instanceof RangeError) throw e; // stack overflow etc.
+        return err('#VALUE!', (e as Error)?.message);
+      }
+    }
+  }
+}

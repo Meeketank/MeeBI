@@ -1,0 +1,165 @@
+import { useEffect, useMemo, useState } from 'react';
+import { Sparkles, History, RotateCcw, Save, ChevronRight, AlertTriangle, Plus } from 'lucide-react';
+import { useStore } from '../../store/store';
+import { Modal, Btn, TextInput, cx, EmptyState } from '../common';
+import { listVersions, loadVersion, saveVersion, type VersionEntry } from '../../io/persist';
+import { explainFormula, ERROR_HELP, type ExplainNode } from '../../engine/explain';
+import { answer, type NlqResult } from '../../engine/nlq';
+import { isFormula } from '../../engine/formula/parser';
+import { addrToA1 } from '../../engine/address';
+import { VisualBody } from '../report/VisualBody';
+import type { Visual } from '../../engine/types';
+import { askConfirm } from '../ask';
+
+// ── Version history ─────────────────────────────────────────────────────
+
+export function VersionsDialog({ onClose }: { onClose: () => void }) {
+  const wb = useStore(s => s.wb);
+  const [list, setList] = useState<VersionEntry[]>([]);
+  const [label, setLabel] = useState('');
+  const refresh = () => listVersions(wb.id).then(setList);
+  useEffect(() => { refresh(); }, [wb.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const restore = async (v: VersionEntry) => {
+    if (!(await askConfirm('Restore this version?', `The workbook will go back to how it was on ${new Date(v.at).toLocaleString()}. You can undo this with Ctrl+Z.`, { okLabel: 'Restore' }))) return;
+    const old = await loadVersion(v.key);
+    if (!old) { useStore.getState().toast('That version could not be loaded.', 'error'); return; }
+    await saveVersion(useStore.getState().wb, 'Before restoring an older version');
+    useStore.getState().commit('Restore version', () => ({ ...old, id: wb.id }));
+    useStore.getState().toast('Version restored.', 'success');
+    onClose();
+  };
+  return (
+    <Modal title="Version history" onClose={onClose} width={560}>
+      <p className="mb-3 text-sm text-slate-600">Snapshots are taken automatically every 10 minutes while you work, and whenever you save one here. They're stored in this browser.</p>
+      <div className="mb-4 flex gap-2">
+        <TextInput value={label} onChange={e => setLabel(e.target.value)} placeholder="Name this version (optional)" />
+        <Btn variant="primary" onClick={async () => { await saveVersion(wb, label.trim() || 'Saved version'); setLabel(''); refresh(); useStore.getState().toast('Version saved.', 'success'); }}><Save className="h-4 w-4" />Save version</Btn>
+      </div>
+      {!list.length ? <EmptyState icon={<History className="h-6 w-6" />} title="No versions yet">Save one now, or keep working — a snapshot is taken automatically.</EmptyState> : (
+        <div className="max-h-80 overflow-auto rounded-lg border border-slate-200">
+          {list.map(v => (
+            <div key={v.key} className="flex items-center gap-3 border-b border-slate-100 px-3 py-2 last:border-0">
+              <History className="h-4 w-4 text-slate-400" />
+              <div className="flex-1">
+                <div className="text-sm font-medium text-slate-800">{v.label}</div>
+                <div className="text-xs text-slate-500">{new Date(v.at).toLocaleString()} · {v.sheets} sheet{v.sheets === 1 ? '' : 's'} · {v.cells.toLocaleString()} cells</div>
+              </div>
+              <Btn size="sm" onClick={() => restore(v)}><RotateCcw className="h-3.5 w-3.5" />Restore</Btn>
+            </div>
+          ))}
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+// ── Formula explainer ───────────────────────────────────────────────────
+
+function Tree({ n, depth = 0 }: { n: ExplainNode; depth?: number }) {
+  const [open, setOpen] = useState(depth < 2);
+  return (
+    <div className={cx(depth > 0 && 'ml-4 border-l border-slate-200 pl-3')}>
+      <button type="button" onClick={() => setOpen(o => !o)} className="flex w-full items-start gap-2 rounded px-1 py-1 text-left hover:bg-slate-50">
+        <ChevronRight className={cx('mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform', open && 'rotate-90', !n.children.length && 'invisible')} />
+        <div className="min-w-0 flex-1">
+          <code className="break-all text-[12px] text-slate-800">{n.text || '∅'}</code>
+          <div className="text-xs text-slate-500">{n.what}</div>
+        </div>
+        <span className={cx('shrink-0 rounded px-1.5 py-0.5 text-xs font-medium tabular-nums', n.error ? 'bg-red-50 text-red-700' : 'bg-emerald-50 text-emerald-800')}>{n.value}</span>
+      </button>
+      {open && n.children.map((c, i) => <Tree key={i} n={c} depth={depth + 1} />)}
+    </div>
+  );
+}
+
+/** First (deepest) sub-expression that produces the error — the root cause. */
+function rootCause(n: ExplainNode): ExplainNode | null {
+  if (!n.error) return null;
+  for (const c of n.children) { const r = rootCause(c); if (r) return r; }
+  return n;
+}
+
+export function ExplainDialog({ onClose }: { onClose: () => void }) {
+  const sheet = useStore(s => s.wb.sheets.find(x => x.id === s.activeSheetId)!);
+  const engine = useStore(s => s.engine);
+  const rg = useStore.getState().selectedRange();
+  const raw = sheet.rows[rg.r1]?.[rg.c1] ?? null;
+  const tree = useMemo(() => (isFormula(raw) ? explainFormula(raw as string, engine, sheet.id, rg.r1, rg.c1) : null), [raw, engine, sheet.id, rg.r1, rg.c1]);
+  const cause = tree && 'children' in tree ? rootCause(tree) : null;
+  return (
+    <Modal title={`Explain ${addrToA1(rg.r1, rg.c1)}`} onClose={onClose} width={680}>
+      {!isFormula(raw) ? <p className="text-sm text-slate-600">{raw === null ? 'This cell is empty.' : `This cell contains a constant ${typeof raw === 'number' ? 'number' : typeof raw === 'boolean' ? 'logical value' : 'text'}: ${String(raw)}. Select a cell with a formula to see how it's calculated.`}</p>
+        : !tree ? null : !('children' in tree) ? <p className="text-sm text-red-700">This formula can't be read: {tree.error}</p> : (
+          <>
+            {cause && (
+              <div className="mb-3 flex gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-900">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                <div><b>{cause.error}</b> starts at <code className="rounded bg-white px-1">{cause.text}</code> ({cause.what}). {ERROR_HELP[cause.error!] ?? ''}</div>
+              </div>
+            )}
+            <p className="mb-2 text-xs text-slate-500">Each part of the formula with its current value. Click a row to expand or collapse it.</p>
+            <div className="max-h-[60vh] overflow-auto"><Tree n={tree} /></div>
+          </>
+        )}
+    </Modal>
+  );
+}
+
+// ── Ask your data ──────────────────────────────────────────────────────
+
+export function AskDialog({ onClose }: { onClose: () => void }) {
+  const model = useStore(s => s.model);
+  const tables = useStore(s => s.wb.tables);
+  const measures = useStore(s => s.wb.measures);
+  useStore(s => s.gen);
+  const [q, setQ] = useState('');
+  const [res, setRes] = useState<NlqResult | null | 'none'>(null);
+  const suggestions = useMemo(() => {
+    const out: string[] = [];
+    const m = measures[0]?.name;
+    const t = tables[0] ? model.dataset(tables[0].id) : null;
+    const num = t?.headers.find((_, i) => t.types[i] === 'number');
+    const cat = tables.flatMap(tb => { const d = model.dataset(tb.id); return d ? d.headers.filter((_, i) => d.types[i] === 'text' && !/id$/i.test(d.headers[i])) : []; });
+    const val = m ?? (num ? `total ${num}` : undefined);
+    if (val && cat[0]) out.push(`${val} by ${cat[0]}`);
+    if (val) out.push(`${val} by month`);
+    if (val && cat[1]) out.push(`top 5 ${cat[1]} by ${m ?? num}`);
+    if (tables[0]) out.push(`how many ${tables[0].name}`);
+    if (val && cat[0]) out.push(`${val} by ${cat[0]} as a pie`);
+    return out.slice(0, 5);
+  }, [model, tables, measures]);
+  const run = (text = q) => { setQ(text); setRes(answer(text, model) ?? 'none'); };
+  const addToReport = () => {
+    if (!res || res === 'none') return;
+    const s = useStore.getState();
+    if (!s.wb.reports.length) s.addReport(); else if (!s.activeReportId) s.setActiveReport(s.wb.reports[0].id);
+    s.setView('report');
+    s.addVisual({ ...res.visual });
+    s.toast('Added to the report. Change it anytime in the pane on the right.', 'success');
+    onClose();
+  };
+  const preview: Visual | null = res && res !== 'none' ? { ...res.visual, id: 'nlq-preview', layout: { x: 0, y: 0, w: 6, h: 6 } } : null;
+  return (
+    <Modal title={<span className="flex items-center gap-2"><Sparkles className="h-4 w-4 text-blue-600" />Ask about your data</span>} onClose={onClose} width={760}>
+      {!tables.length ? <p className="text-sm text-slate-600">Create or import a table first, then ask questions like "revenue by region".</p> : (
+        <>
+          <form onSubmit={e => { e.preventDefault(); run(); }} className="flex gap-2">
+            <TextInput autoFocus value={q} onChange={e => setQ(e.target.value)} placeholder='e.g. "top 10 customers by revenue in 2025" or "average units by month"' />
+            <Btn variant="primary" type="submit" disabled={!q.trim()}>Ask</Btn>
+          </form>
+          <div className="mt-2 flex flex-wrap gap-1.5">{suggestions.map(sg => <button type="button" key={sg} onClick={() => run(sg)} className="rounded-full bg-slate-100 px-3 py-1 text-xs text-slate-700 hover:bg-blue-50 hover:text-blue-700">{sg}</button>)}</div>
+          {res === 'none' && <p className="mt-4 text-sm text-amber-800">I couldn't match that to your data. Mention a measure or column name (e.g. "{measures[0]?.name ?? 'Revenue'}") and what to group by ("by Region", "by month").</p>}
+          {preview && res && res !== 'none' && (
+            <div className="mt-4">
+              <p className="mb-2 text-sm text-slate-600">{res.interpretation}</p>
+              <div className="h-72 rounded-lg border border-slate-200 bg-white pt-2">
+                <VisualBody visual={preview} filters={preview.filters} onCross={() => undefined} />
+              </div>
+              <div className="mt-3 flex justify-end"><Btn variant="primary" onClick={addToReport}><Plus className="h-4 w-4" />Add to report</Btn></div>
+            </div>
+          )}
+        </>
+      )}
+    </Modal>
+  );
+}

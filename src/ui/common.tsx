@@ -1,0 +1,303 @@
+import React, { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { X, ChevronDown, ChevronRight, Check } from 'lucide-react';
+
+export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(' ');
+
+// ── Buttons ────────────────────────────────────────────────────────────────
+
+type BtnVariant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'subtle';
+
+export function Btn({ variant = 'secondary', size = 'md', className, children, ...rest }: React.ButtonHTMLAttributes<HTMLButtonElement> & { variant?: BtnVariant; size?: 'sm' | 'md' }) {
+  const base = 'inline-flex items-center justify-center gap-1.5 rounded-md font-medium transition-colors disabled:opacity-40 disabled:pointer-events-none focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/50 whitespace-nowrap';
+  const sizes = { sm: 'h-7 px-2 text-xs', md: 'h-8 px-3 text-sm' };
+  const variants: Record<BtnVariant, string> = {
+    primary: 'bg-blue-600 text-white hover:bg-blue-700 shadow-sm',
+    secondary: 'bg-white text-slate-700 border border-slate-300 hover:bg-slate-50 shadow-sm',
+    ghost: 'text-slate-700 hover:bg-slate-100',
+    subtle: 'bg-slate-100 text-slate-700 hover:bg-slate-200',
+    danger: 'bg-red-600 text-white hover:bg-red-700 shadow-sm',
+  };
+  return <button type="button" className={cx(base, sizes[size], variants[variant], className)} {...rest}>{children}</button>;
+}
+
+export function IconBtn({ active, className, children, label, ...rest }: React.ButtonHTMLAttributes<HTMLButtonElement> & { active?: boolean; label: string }) {
+  return (
+    <button
+      type="button"
+      title={label}
+      aria-label={label}
+      aria-pressed={active}
+      className={cx('inline-flex items-center justify-center h-7 min-w-7 px-1 rounded text-slate-700 hover:bg-slate-200/70 disabled:opacity-35 disabled:pointer-events-none transition-colors', active && 'bg-blue-100 text-blue-700 hover:bg-blue-100', className)}
+      {...rest}
+    >
+      {children}
+    </button>
+  );
+}
+
+// ── Inputs ───────────────────────────────────────────────────────────────
+
+export const inputCls = 'h-8 w-full rounded-md border border-slate-300 bg-white px-2 text-sm text-slate-800 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20';
+
+export function TextInput(props: React.InputHTMLAttributes<HTMLInputElement>) {
+  return <input {...props} className={cx(inputCls, props.className)} />;
+}
+
+export function Select({ value, onChange, options, className, placeholder, ...rest }: { value: string; onChange: (v: string) => void; options: { value: string; label: string; disabled?: boolean }[]; className?: string; placeholder?: string } & Omit<React.SelectHTMLAttributes<HTMLSelectElement>, 'onChange' | 'value'>) {
+  return (
+    <select value={value} onChange={e => onChange(e.target.value)} className={cx(inputCls, 'pr-7', className)} {...rest}>
+      {placeholder !== undefined && <option value="">{placeholder}</option>}
+      {options.map(o => <option key={o.value} value={o.value} disabled={o.disabled}>{o.label}</option>)}
+    </select>
+  );
+}
+
+export function Field({ label, children, hint, group }: { label: string; children: ReactNode; hint?: ReactNode; group?: boolean }) {
+  // group: several controls under one caption (a <label> must wrap a single control)
+  const Tag = group ? 'div' : 'label';
+  return (
+    <Tag className="block" role={group ? 'group' : undefined} aria-label={group ? label : undefined}>
+      <span className="mb-1 block text-xs font-medium text-slate-600">{label}</span>
+      {children}
+      {hint && <span className="mt-1 block text-[11px] text-slate-500">{hint}</span>}
+    </Tag>
+  );
+}
+
+export function Checkbox({ checked, onChange, label, className }: { checked: boolean; onChange: (b: boolean) => void; label: ReactNode; className?: string }) {
+  return (
+    <label className={cx('mr-3 inline-flex items-center gap-2 text-sm text-slate-700 cursor-pointer select-none', className)}>
+      <input type="checkbox" checked={checked} onChange={e => onChange(e.target.checked)} className="h-3.5 w-3.5 rounded border-slate-300 accent-blue-600" />
+      {label}
+    </label>
+  );
+}
+
+// ── Popover & menus ──────────────────────────────────────────────────────
+
+export function useOutside(ref: React.RefObject<HTMLElement>, onOut: () => void, enabled = true) {
+  useEffect(() => {
+    if (!enabled) return;
+    const h = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) onOut(); };
+    const k = (e: KeyboardEvent) => { if (e.key === 'Escape') onOut(); };
+    const t = setTimeout(() => { document.addEventListener('mousedown', h); document.addEventListener('keydown', k); });
+    return () => { clearTimeout(t); document.removeEventListener('mousedown', h); document.removeEventListener('keydown', k); };
+  }, [ref, onOut, enabled]);
+}
+
+export interface AnchorRect { left: number; top: number; bottom: number; right: number }
+
+export function Popover({ anchor, onClose, children, className, align = 'start', placement = 'below' }: { anchor: AnchorRect; onClose: () => void; children: ReactNode; className?: string; align?: 'start' | 'end'; placement?: 'below' | 'right' }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  useOutside(ref, onClose);
+  useLayoutEffect(() => {
+    const el = ref.current; if (!el) return;
+    const w = el.offsetWidth, h = el.offsetHeight;
+    let left = placement === 'right' ? anchor.right : align === 'end' ? anchor.right - w : anchor.left;
+    let top = placement === 'right' ? anchor.top : anchor.bottom + 4;
+    if (left + w > window.innerWidth - 8) left = placement === 'right' ? anchor.left - w : window.innerWidth - w - 8;
+    if (left < 8) left = 8;
+    if (top + h > window.innerHeight - 8) top = Math.max(8, placement === 'right' ? window.innerHeight - h - 8 : anchor.top - h - 4);
+    setPos({ left, top });
+  }, [anchor.left, anchor.top, anchor.right, anchor.bottom, align, placement]);
+  return createPortal(
+    <div ref={ref} style={{ left: pos?.left ?? anchor.left, top: pos?.top ?? anchor.bottom, visibility: pos ? 'visible' : 'hidden', maxHeight: 'calc(100dvh - 16px)', maxWidth: 'calc(100vw - 16px)', overflowY: 'auto' }}
+      className={cx('fixed z-[1000] rounded-lg border border-slate-200 bg-white shadow-xl shadow-slate-900/10', className)}
+      onMouseDown={e => e.stopPropagation()}>
+      {children}
+    </div>,
+    document.body,
+  );
+}
+
+export type MenuItem =
+  | { divider: true }
+  | { header: string }
+  | { label: string; icon?: ReactNode; shortcut?: string; onClick?: () => void; disabled?: boolean; checked?: boolean; danger?: boolean; submenu?: MenuItem[] };
+
+export function MenuList({ items, onClose }: { items: MenuItem[]; onClose: () => void }) {
+  const [sub, setSub] = useState<{ idx: number; rect: AnchorRect } | null>(null);
+  return (
+    <div className="min-w-[200px] py-1 text-sm" role="menu">
+      {items.map((it, i) => {
+        if ('divider' in it) return <div key={i} className="my-1 border-t border-slate-100" />;
+        if ('header' in it) return <div key={i} className="px-3 pt-2 pb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-400">{it.header}</div>;
+        return (
+          <button key={i} type="button" role="menuitem" disabled={it.disabled}
+            onMouseEnter={e => { if (it.submenu) { const r = e.currentTarget.getBoundingClientRect(); setSub({ idx: i, rect: r }); } else setSub(null); }}
+            onClick={() => { if (it.submenu) return; it.onClick?.(); onClose(); }}
+            className={cx('flex w-full items-center gap-2.5 px-3 py-1.5 text-left hover:bg-slate-100 disabled:opacity-40 disabled:hover:bg-transparent', it.danger ? 'text-red-600' : 'text-slate-700')}>
+            <span className="flex w-4 justify-center text-slate-500">{it.checked ? <Check className="h-3.5 w-3.5 text-blue-600" /> : it.icon}</span>
+            <span className="flex-1">{it.label}</span>
+            {it.shortcut && <span className="text-xs text-slate-400">{it.shortcut}</span>}
+            {it.submenu && <ChevronRight className="h-3.5 w-3.5 text-slate-400" />}
+            {it.submenu && sub?.idx === i && (
+              <Popover anchor={sub.rect} placement="right" onClose={() => setSub(null)}>
+                <MenuList items={it.submenu} onClose={onClose} />
+              </Popover>
+            )}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+export function Menu({ trigger, items, align = 'start', className }: { trigger: (open: boolean) => ReactNode; items: MenuItem[] | (() => MenuItem[]); align?: 'start' | 'end'; className?: string }) {
+  const [rect, setRect] = useState<AnchorRect | null>(null);
+  return (
+    <span className={cx('relative inline-flex', className)} onClick={e => { const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); setRect(rect ? null : r); }}>
+      {trigger(!!rect)}
+      {rect && (
+        <Popover anchor={rect} align={align} onClose={() => setRect(null)}>
+          <MenuList items={typeof items === 'function' ? items() : items} onClose={() => setRect(null)} />
+        </Popover>
+      )}
+    </span>
+  );
+}
+
+export function MenuTrigger({ label, icon, open, className, compact }: { label?: string; icon?: ReactNode; open: boolean; className?: string; compact?: boolean }) {
+  return (
+    <span role="button" tabIndex={0} aria-haspopup="menu" aria-expanded={open} aria-label={label}
+      onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); (e.currentTarget as HTMLElement).click(); } }}
+      className={cx('inline-flex h-7 cursor-pointer items-center gap-1 rounded px-1.5 text-xs text-slate-700 hover:bg-slate-200/70 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/50', open && 'bg-slate-200', className)} title={label}>
+      {icon}{label && !compact && <span>{label}</span>}<ChevronDown className="h-3 w-3 text-slate-500" />
+    </span>
+  );
+}
+
+/** Context menu at a screen position. */
+export function ContextMenu({ x, y, items, onClose }: { x: number; y: number; items: MenuItem[]; onClose: () => void }) {
+  return (
+    <Popover anchor={{ left: x, right: x, top: y, bottom: y }} onClose={onClose}>
+      <MenuList items={items} onClose={onClose} />
+    </Popover>
+  );
+}
+
+// ── Modal ─────────────────────────────────────────────────────────────────
+
+export function Modal({ title, onClose, children, footer, width = 480 }: { title: ReactNode; onClose: () => void; children: ReactNode; footer?: ReactNode; width?: number }) {
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } };
+    document.addEventListener('keydown', k, true);
+    return () => document.removeEventListener('keydown', k, true);
+  }, [onClose]);
+  return createPortal(
+    <div className="fixed inset-0 z-[900] flex items-end justify-center bg-slate-900/40 sm:items-center sm:p-4" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>
+      <div role="dialog" aria-modal="true" className="flex max-h-[92dvh] w-full flex-col rounded-t-2xl bg-white shadow-2xl sm:max-h-[90vh] sm:rounded-xl" style={{ maxWidth: width }}>
+        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3">
+          <h2 className="text-base font-semibold text-slate-900">{title}</h2>
+          <button type="button" onClick={onClose} className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700" aria-label="Close"><X className="h-4 w-4" /></button>
+        </div>
+        <div className="overflow-auto px-4 py-4 sm:px-5">{children}</div>
+        {footer && <div className="flex flex-wrap justify-end gap-2 border-t border-slate-200 px-5 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">{footer}</div>}
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+// ── Colours ───────────────────────────────────────────────────────────────
+
+export const PALETTE = [
+  '#000000', '#434343', '#666666', '#999999', '#b7b7b7', '#cccccc', '#d9d9d9', '#efefef', '#f3f3f3', '#ffffff',
+  '#980000', '#ff0000', '#ff9900', '#ffff00', '#00ff00', '#00ffff', '#4a86e8', '#0000ff', '#9900ff', '#ff00ff',
+  '#e6b8af', '#f4cccc', '#fce5cd', '#fff2cc', '#d9ead3', '#d0e0e3', '#c9daf8', '#cfe2f3', '#d9d2e9', '#ead1dc',
+  '#dd7e6b', '#ea9999', '#f9cb9c', '#ffe599', '#b6d7a8', '#a2c4c9', '#a4c2f4', '#9fc5e8', '#b4a7d6', '#d5a6bd',
+  '#a61c00', '#cc0000', '#e69138', '#f1c232', '#6aa84f', '#45818e', '#3c78d8', '#3d85c6', '#674ea7', '#a64d79',
+  '#5b0f00', '#660000', '#783f04', '#7f6000', '#274e13', '#0c343d', '#1c4587', '#073763', '#20124d', '#4c1130',
+];
+
+export function ColorGrid({ onPick, noneLabel }: { onPick: (c: string | undefined) => void; noneLabel?: string }) {
+  return (
+    <div className="p-2">
+      {noneLabel && <button type="button" className="mb-2 w-full rounded border border-slate-200 px-2 py-1 text-left text-xs hover:bg-slate-50" onClick={() => onPick(undefined)}>{noneLabel}</button>}
+      <div className="grid grid-cols-10 gap-1">
+        {PALETTE.map(c => <button type="button" key={c} title={c} onClick={() => onPick(c)} className="h-5 w-5 rounded-sm border border-slate-200 hover:scale-110 transition-transform" style={{ background: c }} />)}
+      </div>
+      <label className="mt-2 flex items-center gap-2 text-xs text-slate-600">Custom <input type="color" className="h-6 w-10 cursor-pointer" onChange={e => onPick(e.target.value)} /></label>
+    </div>
+  );
+}
+
+export function ColorButton({ icon, color, onPick, label, noneLabel }: { icon: ReactNode; color?: string; onPick: (c: string | undefined) => void; label: string; noneLabel: string }) {
+  const [rect, setRect] = useState<AnchorRect | null>(null);
+  return (
+    <span className="inline-flex">
+      <button type="button" title={label} className="flex h-7 flex-col items-center justify-center rounded-l px-1 hover:bg-slate-200/70" onClick={() => onPick(color)}>
+        {icon}
+        <span className="mt-px h-[3px] w-4 rounded-sm" style={{ background: color ?? 'transparent', outline: color ? undefined : '1px solid #cbd5e1' }} />
+      </button>
+      <button type="button" title={`${label} options`} className="flex h-7 items-center rounded-r px-0.5 hover:bg-slate-200/70" onClick={e => setRect(rect ? null : e.currentTarget.getBoundingClientRect())}>
+        <ChevronDown className="h-3 w-3 text-slate-500" />
+      </button>
+      {rect && <Popover anchor={rect} onClose={() => setRect(null)}><ColorGrid noneLabel={noneLabel} onPick={c => { onPick(c); setRect(null); }} /></Popover>}
+    </span>
+  );
+}
+
+export function EmptyState({ icon, title, children, action }: { icon: ReactNode; title: string; children?: ReactNode; action?: ReactNode }) {
+  return (
+    <div className="flex flex-col items-center justify-center py-16 text-center">
+      <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-blue-50 text-blue-600">{icon}</div>
+      <h3 className="text-base font-semibold text-slate-800">{title}</h3>
+      {children && <div className="mt-1 max-w-md text-sm text-slate-500">{children}</div>}
+      {action && <div className="mt-4">{action}</div>}
+    </div>
+  );
+}
+
+/** Inline editable text (double-click or click to edit). */
+export function EditableText({ value, onChange, className, inputClassName }: { value: string; onChange: (v: string) => void; className?: string; inputClassName?: string }) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(value);
+  useEffect(() => setDraft(value), [value]);
+  if (editing) {
+    return (
+      <input autoFocus value={draft} onChange={e => setDraft(e.target.value)} onFocus={e => e.target.select()}
+        onBlur={() => { setEditing(false); if (draft.trim() && draft !== value) onChange(draft.trim()); else setDraft(value); }}
+        onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') { setDraft(value); setEditing(false); } e.stopPropagation(); }}
+        className={cx('rounded border border-blue-500 px-1 outline-none', inputClassName)} />
+    );
+  }
+  return <span className={cx('cursor-text rounded px-1 hover:bg-slate-100', className)} onClick={() => setEditing(true)} title="Click to rename">{value}</span>;
+}
+
+// ── Responsive helpers ─────────────────────────────────────────────────────
+
+const MOBILE_Q = '(max-width: 767px)';
+
+export function useIsMobile(): boolean {
+  const [m, setM] = useState(() => typeof matchMedia !== 'undefined' && matchMedia(MOBILE_Q).matches);
+  useEffect(() => {
+    const mq = matchMedia(MOBILE_Q);
+    const h = () => setM(mq.matches);
+    mq.addEventListener('change', h);
+    return () => mq.removeEventListener('change', h);
+  }, []);
+  return m;
+}
+
+/** A side panel on desktop; a slide-over drawer (shown while `open`) on phones. */
+export function SidePane({ side, width, open, onClose, title, className, children }: { side: 'left' | 'right'; width: number; open: boolean; onClose: () => void; title: string; className?: string; children: ReactNode }) {
+  const mobile = useIsMobile();
+  if (!mobile) return <aside className={cx('no-print shrink-0 border-slate-200', side === 'left' ? 'border-r' : 'border-l', className)} style={{ width }}>{children}</aside>;
+  if (!open) return null;
+  return createPortal(
+    <div className="fixed inset-0 z-[800] flex" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="pointer-events-none absolute inset-0 bg-slate-900/30" />
+      <aside role="dialog" aria-label={title} className={cx('relative flex h-full flex-col bg-white shadow-2xl', side === 'right' && 'ml-auto')} style={{ width: `min(88vw, ${Math.max(width, 300)}px)` }}>
+        <div className="flex h-11 shrink-0 items-center justify-between border-b border-slate-200 px-3">
+          <span className="text-sm font-semibold text-slate-800">{title}</span>
+          <button type="button" onClick={onClose} className="rounded p-1.5 text-slate-500 hover:bg-slate-100" aria-label="Close panel"><X className="h-4 w-4" /></button>
+        </div>
+        <div className={cx('min-h-0 flex-1', className)}>{children}</div>
+      </aside>
+    </div>,
+    document.body,
+  );
+}
