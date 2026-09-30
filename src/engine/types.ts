@@ -97,6 +97,7 @@ export interface PageSetup {
   center?: boolean;
 }
 
+export type SummarizeFn = 'count' | 'sum' | 'avg' | 'min' | 'max' | 'countDistinct';
 export type SheetChartType = 'column' | 'bar' | 'stackedColumn' | 'stackedBar' | 'line' | 'area' | 'combo' | 'pie' | 'donut' | 'scatter';
 
 /** An Excel-style chart placed on a sheet, drawn from a cell range. */
@@ -108,6 +109,8 @@ export interface SheetChart {
   /** position and size in unzoomed pixels, relative to cell A1 */
   x: number; y: number; w: number; h: number;
   seriesInRows?: boolean;
+  /** group identical values: by = column offset in the range, value = column offset to aggregate (none = count rows) */
+  summarize?: { by: number; value?: number; fn: SummarizeFn };
   legend?: 'top' | 'bottom' | 'right' | 'none';
   dataLabels?: boolean;
   trendline?: boolean;
@@ -149,6 +152,8 @@ export interface Table {
   endRow: number;          // last data row (inclusive); kept in sync with data
   banded?: boolean;
   color?: string;
+  /** loaded from a web link: refreshed on demand or every `every` minutes */
+  web?: { url: string; every?: number };
 }
 
 export interface Relationship {

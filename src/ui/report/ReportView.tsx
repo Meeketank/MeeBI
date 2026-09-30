@@ -16,7 +16,7 @@ import { FieldList, FieldWell } from '../fields';
 import { FilterWell } from '../filters';
 import { VisualBody } from './VisualBody';
 import { effectiveFilters, wellsFor, VISUAL_LABEL, PALETTE } from './visualData';
-import { autoReport } from './quick';
+import { packLayout } from '../../engine/recommend';
 import { runQuery } from '../../engine/query';
 import { formatValue } from '../../engine/format';
 import { toCsv } from '../../io/csv';
@@ -125,8 +125,8 @@ export function ReportView() {
           {activeFilters > 0 && <Btn size="sm" variant="ghost" title="Clear selections" onClick={() => { s().setCrossFilter(undefined); page.visuals.filter(v => v.type === 'slicer').forEach(v => s().setVisualFiltersSilently(v.id, [])); }}><FilterX className="h-3.5 w-3.5" /><span className="hidden lg:inline">Clear selections</span></Btn>}
           {tables.length > 0 && <Btn size="sm" onClick={() => useUi.getState().open('ask')} title="Ask a question"><MessageSquare className="h-3.5 w-3.5" /><span className="hidden sm:inline">Ask</span></Btn>}
           {tables.length > 0 && <Btn size="sm" onClick={() => useUi.getState().open('insights')} title="Insights found in your data"><Lightbulb className="h-3.5 w-3.5 text-amber-500" /><span className="hidden lg:inline">Insights</span></Btn>}
-          {tables.length > 0 && <Btn size="sm" variant="primary" onClick={() => useUi.getState().open('recommend')} title="Recommended dashboards"><Wand2 className="h-3.5 w-3.5" /><span className="hidden sm:inline">Recommend</span></Btn>}
-          {tables.length > 0 && <Menu align="end" trigger={() => <Btn size="sm" title="Auto-generate"><Sparkles className="h-3.5 w-3.5" /><span className="hidden lg:inline">Auto-generate</span></Btn>} items={tables.map(t => ({ label: `Overview of ${t.name}`, onClick: () => autoReport(t.id) }))} />}
+          {tables.length > 0 && <Btn size="sm" variant="primary" onClick={() => useUi.getState().open('recommend')} title="Auto-generate: pick from dashboards designed for your data, or describe your own"><Wand2 className="h-3.5 w-3.5" /><span className="hidden sm:inline">Auto-generate</span></Btn>}
+          {page.visuals.length > 1 && <Btn size="sm" onClick={() => setPage(p => ({ ...p, visuals: packLayout(p.visuals) }), 'Auto-arrange')} title="Auto-arrange: fill the page with no gaps"><LayoutDashboard className="h-3.5 w-3.5" /><span className="hidden lg:inline">Arrange</span></Btn>}
           <Btn size="sm" onClick={() => setPresenting(p => !p)} title={presenting ? 'Exit presentation (Esc)' : 'Presentation mode (full screen)'}><Maximize2 className="h-3.5 w-3.5" /><span className="hidden sm:inline">{presenting ? 'Exit' : 'Present'}</span></Btn>
           <Btn size="sm" className="hidden sm:inline-flex" onClick={() => window.print()} title="Print or save as PDF"><Printer className="h-3.5 w-3.5" />PDF</Btn>
           {!presenting && <Btn size="sm" variant="primary" className="md:hidden" title={selected ? 'Edit visual' : 'Page filters'} onClick={() => useUi.getState().setPane('right')}><PanelRight className="h-3.5 w-3.5" />{selected ? 'Edit' : 'Filters'}</Btn>}
@@ -138,7 +138,7 @@ export function ReportView() {
             <EmptyState icon={<Plus className="h-6 w-6" />} title="This page is empty"
               action={<div className="flex flex-wrap justify-center gap-2">
                 {(['card', 'column', 'line', 'table', 'slicer'] as VisualType[]).map(t => <Btn key={t} onClick={() => add(t)}>{TYPES.find(x => x.type === t)?.icon}{VISUAL_LABEL[t]}</Btn>)}
-                {tables[0] && <Btn variant="primary" onClick={() => autoReport(tables[0].id)}><Sparkles className="h-4 w-4" />Auto-generate</Btn>}
+                {tables[0] && <Btn variant="primary" onClick={() => useUi.getState().open('recommend')}><Sparkles className="h-4 w-4" />Auto-generate</Btn>}
               </div>}>
               Add a visual from the toolbar, then drag fields onto it from the pane on the right.
             </EmptyState>

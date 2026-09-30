@@ -3,16 +3,18 @@
 // and data alerts that watch numbers and notify when a threshold is crossed.
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Stethoscope, Check, Wand2, RefreshCw, Bell, BellRing, Trash2, Plus, ListOrdered, Play, X } from 'lucide-react';
+import { Stethoscope, Check, Wand2, RefreshCw, Bell, BellRing, Trash2, Plus, ListOrdered, Play, X, Globe } from 'lucide-react';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
-import { Modal, Btn, EmptyState, Select, TextInput, cx } from '../common';
+import { Modal, Btn, EmptyState, Select, TextInput, Field, cx } from '../common';
 import { diagnose, fixOrder, type DoctorIssue } from '../../engine/doctor';
 import { pickFile, SPREADSHEET_ACCEPT } from '../shell/fileActions';
 import { importFile } from '../../io/importer';
 import type { DataAlert, RecipeStep, FieldRef, Raw } from '../../engine/types';
 import { newId } from '../../engine/address';
 import { formatValue } from '../../engine/format';
+import { fetchWebGrid, nameFromUrl } from '../../io/web';
+import { typeGrid, detectDateOrder } from '../../io/csv';
 
 // ── Data Doctor ──────────────────────────────────────────────────────────
 
@@ -129,7 +131,122 @@ export function RecipePanel({ tableId }: { tableId: string }) {
 }
 
 export function RefreshButton({ tableId }: { tableId: string }) {
-  return <Btn size="sm" onClick={() => refreshTableFromFile(tableId)} title="Load this month's file into the table — saved clean-up steps run again automatically"><RefreshCw className="h-3.5 w-3.5" />Refresh from file</Btn>;
+  const web = useStore(s => s.wb.tables.find(t => t.id === tableId)?.web);
+  return (
+    <>
+      {web && <Btn size="sm" onClick={() => refreshTableFromWeb(tableId)} title={`Load the latest data from ${web.url}`}><Globe className="h-3.5 w-3.5" />Refresh from web</Btn>}
+      <Btn size="sm" onClick={() => refreshTableFromFile(tableId)} title="Load this month's file into the table — saved clean-up steps run again automatically"><RefreshCw className="h-3.5 w-3.5" />Refresh from file</Btn>
+    </>
+  );
+}
+
+// ── Web data: load a table from a link and keep it fresh ─────────────────
+
+function typedWebGrid(grid: string[][]) {
+  const sample: string[] = [];
+  for (let r = 1; r < Math.min(grid.length, 2000); r++) for (const c of grid[r]) sample.push(c);
+  const pref = useStore.getState().wb.settings.dateOrder;
+  return typeGrid(grid, detectDateOrder(sample, pref === 'mdy' ? 'mdy' : 'dmy'), 1);
+}
+
+const lastWebRefresh: Record<string, number> = {};
+
+/** Reload a web-linked table from its link, replaying its saved clean-up steps. */
+export async function refreshTableFromWeb(tableId: string, quiet = false) {
+  const s = useStore.getState();
+  const t = s.wb.tables.find(x => x.id === tableId);
+  if (!t?.web) return false;
+  lastWebRefresh[tableId] = Date.now();
+  try {
+    const { grid } = await fetchWebGrid(t.web.url);
+    const { rows } = typedWebGrid(grid);
+    const r = useStore.getState().refreshTable(tableId, rows.slice(1), (rows[0] ?? []).map(h => String(h ?? '')));
+    if (!quiet || r.missing.length) s.toast(`Refreshed ${t.name} from the web: ${r.rows.toLocaleString()} rows.${r.missing.length ? ` Missing columns: ${r.missing.join(', ')}.` : ''}`, r.missing.length ? 'info' : 'success');
+    return true;
+  } catch (e) {
+    s.toast(`Couldn't refresh ${t.name}: ${(e as Error).message}`, 'error');
+    return false;
+  }
+}
+
+/** Refreshes web-linked tables on their timers while the app is open. */
+export function WebAutoRefresh() {
+  const linked = useStore(s => s.wb.tables.filter(t => t.web?.every).map(t => `${t.id}:${t.web!.every}`).join('|'));
+  useEffect(() => {
+    if (!linked) return;
+    const tick = () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      for (const t of useStore.getState().wb.tables) {
+        const every = t.web?.every;
+        if (!every) continue;
+        lastWebRefresh[t.id] ??= Date.now();
+        if (Date.now() - lastWebRefresh[t.id] >= every * 60_000) void refreshTableFromWeb(t.id, true);
+      }
+    };
+    const h = window.setInterval(tick, 30_000);
+    return () => window.clearInterval(h);
+  }, [linked]);
+  return null;
+}
+
+const EVERY = [
+  { value: '0', label: 'Only when I click Refresh' }, { value: '5', label: 'Every 5 minutes' }, { value: '15', label: 'Every 15 minutes' },
+  { value: '60', label: 'Every hour' }, { value: '1440', label: 'Every day' },
+];
+
+export function WebDataDialog({ onClose }: { onClose: () => void }) {
+  const [url, setUrl] = useState('');
+  const [every, setEvery] = useState('0');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const [preview, setPreview] = useState<{ grid: string[][]; url: string } | null>(null);
+  const [name, setName] = useState('');
+  const load = async () => {
+    if (!url.trim()) return;
+    setBusy(true); setErr(''); setPreview(null);
+    try { const p = await fetchWebGrid(url); setPreview(p); setName(n => n || nameFromUrl(p.url)); }
+    catch (e) { setErr((e as Error).message); }
+    finally { setBusy(false); }
+  };
+  const create = () => {
+    if (!preview) return;
+    const s = useStore.getState();
+    const { rows, colFormats } = typedWebGrid(preview.grid);
+    const formats: Record<string, string> = {};
+    (rows[0] ?? []).forEach((h, c) => { if (colFormats[c]) formats[String(h).toLowerCase()] = colFormats[c]; });
+    const t = s.createTableFromGrid((name.trim() || 'Web data').replace(/[^A-Za-z0-9_ ]/g, '').trim() || 'Web data', rows, formats);
+    if (!t) return;
+    const web = { url: preview.url, ...(+every ? { every: +every } : {}) };
+    s.commit('Link table to web', w => ({ ...w, tables: w.tables.map(x => (x.id === t.id ? { ...x, web } : x)) }));
+    lastWebRefresh[t.id] = Date.now();
+    s.toast(`Loaded ${(rows.length - 1).toLocaleString()} rows into ${t.name}.${+every ? ` It refreshes ${EVERY.find(e => e.value === every)!.label.toLowerCase()}.` : ' Use Refresh from web in the Data view to update it.'}`, 'success', { label: 'Build a dashboard →', run: () => useUi.getState().open('recommend') });
+    onClose();
+  };
+  return (
+    <Modal title={<span className="flex items-center gap-2"><Globe className="h-4 w-4 text-sky-600" />Get data from the web</span>} onClose={onClose} width={720}
+      footer={<><Btn onClick={onClose}>Cancel</Btn><Btn variant="primary" disabled={!preview} onClick={create}>Load {preview ? `${(preview.grid.length - 1).toLocaleString()} rows` : ''}</Btn></>}>
+      <form className="flex gap-2" onSubmit={e => { e.preventDefault(); void load(); }}>
+        <TextInput autoFocus aria-label="Web address" placeholder="Paste a link to a CSV or JSON file, a Google Sheet or an API" value={url} onChange={e => setUrl(e.target.value)} className="flex-1" />
+        <Btn type="submit" disabled={busy || !url.trim()}>{busy ? 'Loading…' : 'Preview'}</Btn>
+      </form>
+      <p className="mt-2 text-xs text-slate-500">Works with published Google Sheets, GitHub and Dropbox files, open-data portals and JSON APIs. Share links are converted automatically.</p>
+      {err && <div className="mt-3 rounded-lg bg-red-50 p-3 text-sm text-red-700">{err}</div>}
+      {preview && (
+        <div className="mt-4 space-y-3">
+          <div className="max-h-56 overflow-auto rounded-lg border border-slate-200">
+            <table className="w-full text-xs">
+              <thead className="sticky top-0 bg-slate-50"><tr>{preview.grid[0].map((h, i) => <th key={i} className="whitespace-nowrap px-2 py-1 text-left font-semibold text-slate-700">{h}</th>)}</tr></thead>
+              <tbody>{preview.grid.slice(1, 8).map((r, i) => <tr key={i} className="border-t border-slate-100">{preview.grid[0].map((_, c) => <td key={c} className="max-w-[180px] truncate whitespace-nowrap px-2 py-1 text-slate-600">{r[c]}</td>)}</tr>)}</tbody>
+            </table>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Table name"><TextInput value={name} onChange={e => setName(e.target.value)} /></Field>
+            <Field label="Keep it up to date"><Select value={every} onChange={setEvery} options={EVERY} /></Field>
+          </div>
+        </div>
+      )}
+    </Modal>
+  );
 }
 
 // ── Data alerts ──────────────────────────────────────────────────────────

@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Sparkles, Check, LayoutDashboard, Wand2 } from 'lucide-react';
 import { useStore } from '../../store/store';
-import { Modal, Btn, EmptyState, cx } from '../common';
-import { recommendDashboards, NEW_MEASURE, type DashboardPlan } from '../../engine/recommend';
+import { Modal, Btn, EmptyState, TextInput, cx } from '../common';
+import { recommendDashboards, planFromDescription, NEW_MEASURE, type DashboardPlan } from '../../engine/recommend';
+import { answer } from '../../engine/nlq';
 import type { Visual, FieldRef } from '../../engine/types';
 import { newId } from '../../engine/address';
 import { VisualBody } from './VisualBody';
@@ -72,6 +73,17 @@ export function RecommendDialog({ onClose }: { onClose: () => void }) {
   const model = useStore(s => s.model);
   const plans = useMemo(() => recommendDashboards(wb, model), [wb.tables, wb.relationships, wb.measures, model]); // eslint-disable-line react-hooks/exhaustive-deps
   const [done, setDone] = useState<Set<string>>(new Set());
+  const [desc, setDesc] = useState('');
+  const [custom, setCustom] = useState<{ plan: DashboardPlan | null; unmatched: string[] } | null>(null);
+  const [cat, setCat] = useState<'all' | 'summary' | 'trend' | 'breakdown' | 'detail'>('all');
+  const catOf = (p: DashboardPlan) => (p.id === 'overview' || p.id === 'scorecard' ? 'summary' : p.id === 'trends' ? 'trend' : p.id === 'mix' || p.id.startsWith('dim:') || p.id === 'leaders' ? 'breakdown' : 'detail');
+  const build = (text = desc) => { setDesc(text); setCustom(text.trim() ? planFromDescription(text, wb, model, answer) : null); };
+  const examples = useMemo(() => {
+    const p = plans[0]; if (!p) return [];
+    const v = p.visuals.find(x => x.type === 'card')?.title ?? 'total';
+    const dims = [...new Set(plans.flatMap(x => x.visuals.flatMap(y => y.category.map(c => c.column).filter(Boolean))))].filter(c => !/date/i.test(c!)).slice(0, 3);
+    return [`${v} by ${dims[0] ?? 'category'}, monthly trend, top 10 ${dims[2] ?? dims[1] ?? 'items'}, summary`, `${v} by ${dims[1] ?? dims[0]} as a pie, ${v} by month with forecast, filters`];
+  }, [plans]);
   const create = (p: DashboardPlan, navigate = true) => { applyPlan(p, { navigate }); setDone(d => new Set(d).add(p.id)); };
   const createAll = () => {
     const todo = plans.filter(p => !done.has(p.id));
@@ -82,11 +94,38 @@ export function RecommendDialog({ onClose }: { onClose: () => void }) {
   return (
     <Modal title={<span className="flex items-center gap-2"><Wand2 className="h-4 w-4 text-blue-600" />Recommended dashboards</span>} onClose={onClose} width={1080}
       footer={plans.length ? <><span className="mr-auto self-center text-xs text-slate-500">Built from your tables, relationships and measures. Everything stays editable.</span><Btn onClick={onClose}>Close</Btn><Btn variant="primary" onClick={createAll} disabled={plans.every(p => done.has(p.id))}><Sparkles className="h-4 w-4" />Create all {plans.length}</Btn></> : undefined}>
+      {plans.length > 0 && (
+        <div className="mb-4 rounded-xl border border-blue-200 bg-gradient-to-br from-blue-50 to-violet-50 p-3">
+          <label className="text-sm font-semibold text-slate-800" htmlFor="dash-desc">Describe the dashboard you want</label>
+          <form className="mt-1.5 flex gap-2" onSubmit={e => { e.preventDefault(); build(); }}>
+            <TextInput id="dash-desc" value={desc} onChange={e => setDesc(e.target.value)} placeholder="e.g. revenue by region, monthly trend with forecast, top 10 customers, summary" />
+            <Btn variant="primary" type="submit" disabled={!desc.trim()}><Wand2 className="h-4 w-4" />Build</Btn>
+          </form>
+          <div className="mt-2 flex flex-wrap gap-1.5">{examples.map(e => <button type="button" key={e} onClick={() => build(e)} className="rounded-full bg-white/80 px-2.5 py-0.5 text-xs text-slate-600 ring-1 ring-slate-200 hover:text-blue-700 hover:ring-blue-300">{e}</button>)}</div>
+          {custom && !custom.plan && <p className="mt-2 text-sm text-amber-800">Couldn't match that to your data. Mention a number (e.g. a measure or column) and what to split it by.</p>}
+          {custom?.plan && (
+            <div className="anim-rise mt-3 rounded-lg bg-white p-3 shadow-sm">
+              <MiniDashboard visuals={custom.plan.visuals} height={240} />
+              <div className="mt-2 flex items-center gap-2">
+                <span className="flex-1 text-xs text-slate-500">{custom.plan.visuals.length} visuals{custom.unmatched.length ? ` · couldn't use: ${custom.unmatched.join(', ')}` : ''}</span>
+                <Btn variant="primary" size="sm" onClick={() => { create(custom.plan!); onClose(); }}>Create this dashboard</Btn>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+      {plans.length > 0 && (
+        <div className="mb-3 flex flex-wrap gap-1 text-sm">
+          {([['all', 'All'], ['summary', 'Summaries'], ['trend', 'Trends'], ['breakdown', 'Breakdowns'], ['detail', 'Details & tables']] as const).map(([k, l]) => (
+            <button type="button" key={k} onClick={() => setCat(k)} className={cx('rounded-full px-3 py-1 transition-colors', cat === k ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200')}>{l} ({k === 'all' ? plans.length : plans.filter(p => catOf(p) === k).length})</button>
+          ))}
+        </div>
+      )}
       {!plans.length ? (
         <EmptyState icon={<LayoutDashboard className="h-6 w-6" />} title="Nothing to recommend yet">Open or import data first — as soon as there is a table, MeeBI designs dashboards for it.</EmptyState>
       ) : (
         <div className="grid gap-4 md:grid-cols-2">
-          {plans.map((p, i) => (
+          {plans.filter(p => cat === 'all' || catOf(p) === cat).map((p, i) => (
             <div key={p.id} className="anim-rise flex flex-col rounded-xl border border-slate-200 bg-white p-3 shadow-sm transition-shadow hover:shadow-md" style={{ animationDelay: `${i * 60}ms`, animationFillMode: 'backwards' }}>
               <MiniDashboard visuals={p.visuals} />
               <div className="mt-3 flex items-start gap-2">

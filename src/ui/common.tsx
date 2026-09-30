@@ -107,11 +107,20 @@ export function useOutside(ref: React.RefObject<HTMLElement>, onOut: () => void,
       const top = layers[layers.length - 1];
       if (!top || top === entry) { e.stopPropagation(); cb.current(); }
     };
+    // scrolling somewhere else, resizing or leaving the window also closes (like Office menus)
+    const wheel = (e: Event) => { if (!inside(e.target as Node)) cb.current(); };
+    const away = () => cb.current();
     document.addEventListener('pointerdown', down, true);
     document.addEventListener('keydown', key, true);
+    document.addEventListener('wheel', wheel, { capture: true, passive: true });
+    window.addEventListener('blur', away);
+    window.addEventListener('resize', away);
     return () => {
       document.removeEventListener('pointerdown', down, true);
       document.removeEventListener('keydown', key, true);
+      document.removeEventListener('wheel', wheel, true);
+      window.removeEventListener('blur', away);
+      window.removeEventListener('resize', away);
       const i = layers.indexOf(entry);
       if (i >= 0) layers.splice(i, 1);
     };

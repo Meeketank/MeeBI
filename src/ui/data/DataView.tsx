@@ -7,7 +7,7 @@ import { RecipePanel, RefreshButton } from '../insights/Automation';
 import type { Table, Measure, Relationship, Value } from '../../engine/types';
 import { isError } from '../../engine/types';
 import { keyOf, type ColType } from '../../engine/model';
-import { formatValue } from '../../engine/format';
+import { formatValue, describeFormat } from '../../engine/format';
 import { rangeToA1 } from '../../engine/address';
 import { Btn, EditableText, EmptyState, Select, TextInput, Field, Menu, cx, Checkbox, Modal } from '../common';
 import { typeIcon } from '../fields';
@@ -135,10 +135,11 @@ function TableDetails({ table }: { table: Table }) {
                   {c.errors > 0 && <span className="ml-2 text-xs text-red-600">{c.errors} error{c.errors > 1 ? 's' : ''}</span>}
                 </td>
                 <td className="px-3 py-1.5">
-                  <select className="rounded border border-slate-200 bg-white px-1 py-0.5 text-xs" value={COLUMN_FORMATS.find(f => (f.code === 'CUR' ? c.fmt?.includes(currency) : f.code === c.fmt))?.code ?? ''} onChange={e => s().setColumnFormat(table.id, c.name, e.target.value === 'CUR' ? `"${currency}"#,##0.00` : e.target.value)}>
-                    <option value="">{c.fmt && c.fmt !== 'General' ? c.fmt : 'Automatic'}</option>
+                  {c.type === 'text' ? <span className="text-xs text-slate-400" title="Number formats only apply to numbers and dates">Text</span> : (
+                  <select className="max-w-[220px] rounded border border-slate-200 bg-white px-1 py-0.5 text-xs" title={c.fmt && c.fmt !== 'General' ? `Excel format code: ${c.fmt}` : undefined} value={COLUMN_FORMATS.find(f => (f.code === 'CUR' ? c.fmt?.includes(currency) && !/;/.test(c.fmt) : f.code === c.fmt))?.code ?? ''} onChange={e => s().setColumnFormat(table.id, c.name, e.target.value === 'CUR' ? `"${currency}"#,##0.00` : e.target.value)}>
+                    <option value="">{describeFormat(c.fmt)}</option>
                     {COLUMN_FORMATS.map(f => <option key={f.code} value={f.code}>{f.label}</option>)}
-                  </select>
+                  </select>)}
                 </td>
                 <td className="px-3 py-1.5 text-right tabular-nums text-slate-600">{c.distinct.toLocaleString()}</td>
                 <td className={cx('px-3 py-1.5 text-right tabular-nums', c.blanks ? 'text-amber-700' : 'text-slate-400')}>{c.blanks.toLocaleString()}</td>

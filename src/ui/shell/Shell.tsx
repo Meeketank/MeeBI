@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { askConfirm } from '../ask';
-import { Sheet as SheetIcon, Database, LayoutGrid, BarChart3, FileSpreadsheet, FolderOpen, Sparkles, Plus, Trash2, X, Info, AlertCircle, CheckCircle2, Upload, Keyboard, Wand2 } from 'lucide-react';
+import { Sheet as SheetIcon, Database, LayoutGrid, BarChart3, FileSpreadsheet, FolderOpen, Sparkles, Plus, Trash2, X, Info, AlertCircle, CheckCircle2, Upload, Keyboard, Wand2, Globe } from 'lucide-react';
 import { useStore, type View } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { cx, Btn } from '../common';
@@ -103,11 +103,12 @@ export function StartScreen() {
             <p className="text-sm text-slate-500">Spreadsheets, data models, pivots and interactive reports in one private, offline app.</p>
           </div>
         </div>
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           <StartCard icon={<Plus className="h-5 w-5" />} title="Blank workbook" desc="Start typing, add formulas, build from scratch." onClick={() => useStore.getState().newWorkbook()} />
           <StartCard icon={<FolderOpen className="h-5 w-5" />} title="Open a file" desc="Excel, CSV, or a saved .meebi workbook." onClick={() => openAnyFile()} primary />
           <StartCard icon={<Sparkles className="h-5 w-5" />} title="Sample workbook" desc="Sales data with tables, measures, a pivot and a report." onClick={() => openSample()} />
           <StartCard icon={<Wand2 className="h-5 w-5" />} title="Autopilot a file" desc="Pick a file: it gets cleaned, dashboards are built and insights found — in one click." onClick={async () => { const f = await pickFile(ALL_ACCEPT); if (f) { await openFile(f); await autopilot(); } }} accent />
+          <StartCard icon={<Globe className="h-5 w-5" />} title="From a web link" desc="Google Sheets, CSV or JSON links — refreshes itself on a timer." onClick={() => { useStore.getState().newWorkbook(); useUi.getState().open('web'); }} />
           <label className="flex cursor-pointer flex-col justify-center rounded-xl border-2 border-dashed border-slate-300 bg-white p-4 text-center text-sm text-slate-500 hover:border-blue-400 hover:bg-blue-50/40">
             <Upload className="mx-auto mb-1 h-5 w-5 text-slate-400" />
             Drag & drop a file anywhere

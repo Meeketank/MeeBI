@@ -42,6 +42,14 @@ export function quickChartFromSelection() {
   const p = profile(t);
   if (!p) return;
   const selCol = p.ds.headers[rg.c1 - t.c1];
+  const selType = selCol ? p.ds.types[rg.c1 - t.c1] : undefined;
+  if (selCol && selType === 'text') {
+    // a category column: count rows per value (change to Sum / Average in the field menu)
+    ensureReport();
+    const v = useStore.getState().addVisual({ type: 'bar', title: `Count by ${selCol}`, category: [{ table: t.id, column: selCol }], values: [{ table: t.id, column: selCol, agg: 'count', label: 'Count' }], sort: { by: 'value', dir: 'desc' }, format: { showLegend: false, showLabels: true } });
+    if (v) s.toast(`Chart of rows per ${selCol} added. Click the field in the pane to count, sum or average something else.`, 'success');
+    return;
+  }
   const value = selCol && p.nums.includes(selCol) ? selCol : p.nums[0];
   const cat: FieldRef | undefined = p.dates[0] ? { table: t.id, column: p.dates[0], dateLevel: 'yearMonth' } : p.cats[0] ? { table: t.id, column: p.cats[0] } : undefined;
   ensureReport();

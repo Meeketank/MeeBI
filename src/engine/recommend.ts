@@ -54,13 +54,13 @@ export interface ModelAnalysis {
 }
 
 /** Finds the main (fact) table, its key numbers, date column and useful dimensions. */
-export function analyzeModel(wb: Workbook, model: Model): ModelAnalysis | null {
+export function analyzeModel(wb: Workbook, model: Model, tableId?: string): ModelAnalysis | null {
   const infos = wb.tables.map(t => profileTable(model, t)).filter((x): x is TableInfo => !!x && x.rows > 0);
   if (!infos.length) return null;
 
   // the fact table: many rows, has numbers, sits on the "many" side of relationships
   const factScore = (i: TableInfo) => i.rows * (1 + wb.relationships.filter(r => r.fromTable === i.t.id).length) * (i.cols.some(c => c.type === 'number' && !ID_LIKE.test(c.name)) ? 2 : 0.2) * (i.cols.some(c => c.type === 'date') ? 1.5 : 1);
-  const fact = [...infos].sort((a, b) => factScore(b) - factScore(a))[0];
+  const fact = (tableId && infos.find(i => i.t.id === tableId)) || [...infos].sort((a, b) => factScore(b) - factScore(a))[0];
   const F = fact.t;
 
   // values: existing measures first, then numeric columns (money first, then by magnitude)
@@ -98,7 +98,7 @@ export function analyzeModel(wb: Workbook, model: Model): ModelAnalysis | null {
 export function recommendDashboards(wb: Workbook, model: Model): DashboardPlan[] {
   const a = analyzeModel(wb, model);
   if (!a) return [];
-  const { F, fact, values, main, countRef, dateCol, small, entities } = a;
+  const { F, fact, values, main, countRef, dateCol, small, entities, infos } = a;
   const plans: DashboardPlan[] = [];
   const mk = (v: Omit<Visual, 'id' | 'filters' | 'format'> & { format?: Visual['format'] }): Visual => ({ id: vid(), filters: [], ...v, format: { showLegend: true, ...(v.format ?? {}) } });
   const valLabel = main?.label ?? `${F.name} rows`;
@@ -187,6 +187,59 @@ export function recommendDashboards(wb: Workbook, model: Model): DashboardPlan[]
     });
   }
 
+  // ── KPI scorecard: every key number, with last-year comparison when there are dates ──
+  if (values.length >= 2) {
+    const vis: Visual[] = values.slice(0, 8).map(v => mk({ type: 'card', title: v.label, category: [], values: [v.ref], layout: { x: 0, y: 0, w: 3, h: 3 } }));
+    if (monthRef) vis.push(mk({ type: 'line', title: `${values[0].label} and ${values[1].label} by month`, category: [monthRef], values: values.slice(0, 2).map(v => v.ref), layout: { x: 0, y: 0, w: 12, h: 7 } }));
+    if (small[0]) vis.push(mk({ type: 'table', title: `Scorecard by ${small[0].label}`, category: [small[0].ref], values: values.slice(0, 6).map(v => v.ref), sort: { by: 'value', dir: 'desc' }, layout: { x: 0, y: 0, w: 12, h: 8 }, format: { colorScale: true } }));
+    vis.push(mk({ type: 'narrative', title: 'Summary', category: [], values: [], layout: { x: 0, y: 0, w: 12, h: 6 } }));
+    plans.push({ id: 'scorecard', title: 'KPI scorecard', score: 70 + Math.min(values.length, 8),
+      summary: `All ${Math.min(values.length, 8)} key numbers at a glance, with a written summary.`, why: `${F.name} has ${values.length} numbers worth tracking.`,
+      answers: ['What are the headline numbers?', small[0] ? `How does each ${small[0].label} score?` : 'How do the numbers relate?'], visuals: vis, measures: [] });
+  }
+
+  // ── a deep-dive per important category ──
+  for (const d of small.slice(0, 3)) {
+    const vis: Visual[] = [
+      mk({ type: 'slicer', title: d.label, category: [d.ref], values: [], layout: { x: 0, y: 0, w: 12, h: 2 } }),
+      mk({ type: 'card', title: valLabel, category: [], values: [mainRef], layout: { x: 0, y: 0, w: 4, h: 3 } }),
+      mk({ type: 'card', title: `${F.name} rows`, category: [], values: [countRef], layout: { x: 0, y: 0, w: 4, h: 3 } }),
+    ];
+    if (values[1]) vis.push(mk({ type: 'card', title: values[1].label, category: [], values: [values[1].ref], layout: { x: 0, y: 0, w: 4, h: 3 } }));
+    if (monthRef) vis.push(mk({ type: 'line', title: `${valLabel} by month for each ${d.label}`, category: [monthRef], series: d.ref, values: [mainRef], layout: { x: 0, y: 0, w: 12, h: 7 } }));
+    vis.push(mk({ type: d.distinct <= 6 ? 'donut' : 'bar', title: `Share of ${valLabel} by ${d.label}`, category: [d.ref], values: [mainRef], sort: { by: 'value', dir: 'desc' }, layout: { x: 0, y: 0, w: 6, h: 8 }, format: { showLabels: true } }));
+    const other = small.find(x => x !== d) ?? entities[0];
+    if (other) vis.push(mk({ type: 'stackedBar', title: `${d.label} by ${other.label}`, category: [other.ref], series: d.ref, values: [mainRef], sort: { by: 'value', dir: 'desc' }, topN: 12, layout: { x: 0, y: 0, w: 6, h: 8 } }));
+    plans.push({ id: `dim:${d.label}`, title: `${d.label} deep-dive`, score: 60 - small.indexOf(d) * 3,
+      summary: `Everything about ${d.label}: share, trend per ${d.label} and how it combines with ${other?.label ?? 'other fields'}.`, why: `${d.label} (${d.distinct} values) is one of the main ways to split ${F.name}.`,
+      answers: [`Which ${d.label} is biggest?`, dateCol ? `How is each ${d.label} trending?` : `How does ${d.label} split?`, `Pick one ${d.label} and see only its numbers`], visuals: vis, measures: [] });
+  }
+
+  // ── detail explorer: filters + the rows themselves ──
+  {
+    const filters = small.slice(0, 4).map(d => mk({ type: 'slicer', title: d.label, category: [d.ref], values: [], layout: { x: 0, y: 0, w: 3, h: 2 } }));
+    const detailCols = [...(dateCol ? [{ table: F.id, column: dateCol.name, dateLevel: 'day' as const }] : []), ...(entities[0] ? [entities[0].ref] : []), ...small.slice(0, 2).map(d => d.ref)].slice(0, 4);
+    const vis: Visual[] = [...filters,
+      mk({ type: 'card', title: valLabel, category: [], values: [mainRef], layout: { x: 0, y: 0, w: 6, h: 3 } }),
+      mk({ type: 'card', title: `${F.name} rows`, category: [], values: [countRef], layout: { x: 0, y: 0, w: 6, h: 3 } }),
+      mk({ type: 'table', title: `${F.name} details`, category: detailCols.length ? detailCols : [countRef], values: values.slice(0, 4).map(v => v.ref), sort: { by: 'value', dir: 'desc' }, layout: { x: 0, y: 0, w: 12, h: 12 } }),
+    ];
+    plans.push({ id: 'explorer', title: 'Detail explorer', score: 55,
+      summary: 'Filter by anything and look at the underlying rows — for checking and exporting.', why: 'Handy when you need the actual records behind a number.',
+      answers: ['Which records make up this total?', 'Export the filtered rows to CSV'], visuals: vis, measures: [] });
+  }
+
+  // ── other tables get their own overview ──
+  for (const other of a.infos.filter(i => i.t.id !== F.id && i.rows > 1).slice(0, 3)) {
+    const sub = analyzeModel(wb, model, other.t.id);
+    if (!sub?.main && !sub?.small.length) continue;
+    const vis: Visual[] = [mk({ type: 'card', title: `${other.t.name} rows`, category: [], values: [sub.countRef], layout: { x: 0, y: 0, w: 4, h: 3 } })];
+    sub.values.slice(0, 2).forEach(v => vis.push(mk({ type: 'card', title: v.label, category: [], values: [v.ref], layout: { x: 0, y: 0, w: 4, h: 3 } })));
+    for (const d of sub.small.slice(0, 2)) vis.push(mk({ type: 'bar', title: `${sub.main?.label ?? 'Rows'} by ${d.label}`, category: [d.ref], values: [sub.main?.ref ?? sub.countRef], sort: { by: 'value', dir: 'desc' }, layout: { x: 0, y: 0, w: 6, h: 8 }, format: { showLabels: true } }));
+    if (sub.entities[0]) vis.push(mk({ type: 'table', title: `${other.t.name} list`, category: [sub.entities[0].ref, ...sub.small.slice(0, 2).map(d => d.ref)], values: sub.values.slice(0, 3).map(v => v.ref).concat(sub.values.length ? [] : [sub.countRef]), layout: { x: 0, y: 0, w: 12, h: 9 } }));
+    if (vis.length > 2) plans.push({ id: `table:${other.t.id}`, title: `${other.t.name} overview`, score: 40, summary: `A page about the ${other.t.name} table on its own.`, why: `${other.t.name} has ${other.rows.toLocaleString()} rows.`, answers: [`What's in ${other.t.name}?`], visuals: vis, measures: [] });
+  }
+
   // ── 4. Top performers (needs an entity like customer / product) ──
   if (entities.length) {
     const e = entities[0];
@@ -206,5 +259,84 @@ export function recommendDashboards(wb: Workbook, model: Model): DashboardPlan[]
     });
   }
 
+  // distinct values per slicer field, to size the filter bar
+  const distinctOf = (v: Visual) => { const f = v.category[0]; const i = infos.find(x => x.t.id === f?.table); return i?.cols.find(c => c.name === f?.column)?.distinct ?? 99; };
+  for (const p of plans) p.visuals = packLayout(p.visuals, distinctOf);
   return plans.sort((a, b) => b.score - a.score);
+}
+
+// ── gap-free layout ────────────────────────────────────────────────────────
+
+const PREF_H: Partial<Record<Visual['type'], number>> = { table: 9, matrix: 9, narrative: 8, treemap: 8, scatter: 8, line: 7, area: 7 };
+
+/**
+ * Lays visuals out on the 12-column grid with no holes: slicers become a compact filter
+ * bar, cards a KPI row, a time trend gets the full width, everything else is paired so
+ * each row spans exactly 12 columns with matching heights.
+ */
+export function packLayout(visuals: Visual[], distinctOf?: (v: Visual) => number): Visual[] {
+  const slicers = visuals.filter(v => v.type === 'slicer');
+  const cards = visuals.filter(v => v.type === 'card' || v.type === 'multiCard' || v.type === 'gauge');
+  const rest = visuals.filter(v => !slicers.includes(v) && !cards.includes(v));
+  const out: Visual[] = [];
+  let y = 0;
+  const row = (items: Visual[], h: number) => {
+    const n = items.length;
+    const base = Math.floor(12 / n), extra = 12 - base * n;
+    let x = 0;
+    items.forEach((v, i) => { const w = base + (i < extra ? 1 : 0); out.push({ ...v, layout: { x, y, w, h } }); x += w; });
+    y += h;
+  };
+  // filter bar: up to 4 slicers per row, dropdowns unless there are only a few options
+  for (let i = 0; i < slicers.length; i += 4) {
+    const group = slicers.slice(i, i + 4);
+    row(group.map(v => ({ ...v, format: { ...v.format, slicerStyle: (distinctOf?.(v) ?? 99) <= 5 && group.length <= 2 ? 'buttons' : 'dropdown' } })), 2);
+  }
+  for (let i = 0; i < cards.length; i += 4) row(cards.slice(i, i + 4), 3);
+  // a time trend reads best across the full width
+  const trendIdx = rest.findIndex(v => (v.type === 'line' || v.type === 'area') && v.category[0]?.dateLevel && !v.series);
+  const queue = [...rest];
+  if (trendIdx >= 0) { const [t] = queue.splice(trendIdx, 1); row([t], PREF_H[t.type] ?? 7); }
+  while (queue.length) {
+    const a = queue.shift()!;
+    const wide = a.type === 'matrix' || (a.type === 'table' && a.values.length > 3);
+    if (wide || !queue.length) { row([a], PREF_H[a.type] ?? 8); continue; }
+    const b = queue.shift()!;
+    row([a, b], Math.max(PREF_H[a.type] ?? 8, PREF_H[b.type] ?? 8));
+  }
+  return out;
+}
+
+/**
+ * "Describe your dashboard": each phrase ("revenue by region, monthly trend, top 10 customers")
+ * becomes a visual; KPI cards for the numbers mentioned go on top.
+ */
+export function planFromDescription(text: string, wb: Workbook, model: Model, answer: (q: string, m: Model) => { visual: Omit<Visual, 'id' | 'layout'> & Partial<Pick<Visual, 'layout'>>; interpretation: string } | null): { plan: DashboardPlan | null; unmatched: string[] } {
+  const a = analyzeModel(wb, model);
+  const parts = text.split(/[,;\n]|\band\b(?=[^,;]*\b(by|per|top|trend|over|monthly|share|count|average|total)\b)/i).map(p => (p ?? '').trim()).filter(p => p.length > 2 && !/^(by|per|top|trend|over|monthly|share|count|average|total)$/i.test(p));
+  const visuals: Visual[] = [];
+  const unmatched: string[] = [];
+  const usedValues = new Map<string, FieldRef>();
+  for (const part of parts) {
+    if (/^(a |with |and )?(summary|narrative|story|filters?|slicers?|cards?|kpis?|totals?|headline numbers?)$/i.test(part.trim())) continue;   // layout words, handled below
+    let q = part;
+    // friendly shortcuts
+    if (a?.main && /^(monthly )?trend|over time|by month$/i.test(q.trim())) q = `${a.main.label} by month`;
+    const res = answer(q, model);
+    if (!res) { unmatched.push(part); continue; }
+    const v: Visual = { layout: { x: 0, y: 0, w: 6, h: 8 }, ...res.visual, id: vid(), filters: res.visual.filters ?? [], format: { showLegend: true, ...(res.visual.format ?? {}) } } as Visual;
+    if (/\btrend|forecast/i.test(part) && (v.type === 'line' || v.type === 'area')) v.format = { ...v.format, trend: true, ...(/forecast/i.test(part) ? { forecast: 3 } : {}) };
+    visuals.push(v);
+    for (const f of v.values) usedValues.set(JSON.stringify(f), f);
+  }
+  if (!visuals.length) return { plan: null, unmatched };
+  if (/\b(cards?|kpis?|totals?|headline)\b/i.test(text) || usedValues.size) {
+    for (const f of [...usedValues.values()].slice(0, 4)) visuals.unshift({ id: vid(), type: 'card', title: model.fieldLabel(f), category: [], values: [f], filters: [], format: {}, layout: { x: 0, y: 0, w: 3, h: 3 } });
+  }
+  if (/\b(filter|slicer)s?\b/i.test(text) && a) for (const d of a.small.slice(0, 2)) visuals.unshift({ id: vid(), type: 'slicer', title: d.label, category: [d.ref], values: [], filters: [], format: {}, layout: { x: 0, y: 0, w: 6, h: 2 } });
+  if (/\b(summary|narrative|explain|story)\b/i.test(text)) visuals.push({ id: vid(), type: 'narrative', title: 'Summary', category: [], values: [], filters: [], format: {}, layout: { x: 0, y: 0, w: 12, h: 6 } });
+  return {
+    plan: { id: 'custom', title: 'Your dashboard', score: 1000, summary: text, why: `Built from your description${unmatched.length ? ` — couldn't match: ${unmatched.join(', ')}` : ''}.`, answers: [], visuals: packLayout(visuals), measures: [] },
+    unmatched,
+  };
 }

@@ -6,6 +6,7 @@ import {
   Search, Table2, LayoutGrid, BarChart3, FunctionSquare, Snowflake, Grid3x3, Eraser, Rows, Columns, Trash2, Crosshair, Target, Split, CopyPlus,
   Database, Link2, Calculator, ZoomIn, ZoomOut, Square, Replace, Upload, Settings2, TableProperties, Eye, ListFilter,
   StickyNote, Tag, Sparkles, Layers, ListChecks, Lock, Unlock, History, Code2, Circle, Play, Printer, RectangleHorizontal, RectangleVertical, Crop, Expand, Heading,
+  Globe,
 } from 'lucide-react';
 import { defaultPageSetup } from './SheetPrint';
 import { rangeToA1 } from '../../engine/address';
@@ -14,7 +15,7 @@ import { runMacro } from '../../macros/runtime';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { IconBtn, Menu, MenuTrigger, ColorButton, cx, type MenuItem } from '../common';
-import { FORMAT_PRESETS, adjustDecimals } from '../../engine/format';
+import { FORMAT_PRESETS, adjustDecimals, describeFormat } from '../../engine/format';
 import { getStyle, currentRegion } from '../../engine/workbook';
 import { copyToSystem, pasteFromSystem } from './clipboard';
 import { SCALE_PRESETS, HIGHLIGHT_STYLES } from './condFormat';
@@ -175,7 +176,7 @@ export function Ribbon() {
             <Group label="Number">
               <select aria-label="Number format" value={FORMAT_PRESETS.find(p => p.code === (st.nf ?? 'General'))?.code ?? '__custom'} onChange={e => set({ nf: e.target.value === 'General' ? undefined : e.target.value })} className="h-7 w-28 rounded border border-slate-300 px-1 text-xs">
                 {FORMAT_PRESETS.map(p => <option key={p.code} value={p.code}>{p.label}</option>)}
-                {!FORMAT_PRESETS.some(p => p.code === (st.nf ?? 'General')) && <option value="__custom">Custom</option>}
+                {!FORMAT_PRESETS.some(p => p.code === (st.nf ?? 'General')) && <option value="__custom">{describeFormat(st.nf)}</option>}
               </select>
               <IconBtn label="Currency format" onClick={() => set({ nf: `"${s().wb.settings.currency}"#,##0.00` })}><span className="text-sm font-semibold">{s().wb.settings.currency}</span></IconBtn>
               <IconBtn label="Percent style" onClick={() => set({ nf: '0%' })}><Percent className="h-4 w-4" /></IconBtn>
@@ -205,6 +206,7 @@ export function Ribbon() {
                 { label: 'Clear rules from sheet', onClick: () => s().removeCondFormats(null) },
               ]} />
               <Menu trigger={o => <MenuTrigger open={o} label="As table" icon={<Table2 className="h-4 w-4" />} />} items={TABLE_THEME_NAMES.map(n => ({ label: n[0].toUpperCase() + n.slice(1), onClick: () => formatAsTable(n) }))} />
+              <RibbonBig icon={<Sparkles className="h-4 w-4 text-violet-600" />} label="Auto-format" title="Auto-format: remove empty rows/columns on top, style and freeze the header, number formats, fit widths" onClick={() => { const ch = s().autoFormat(); s().toast(ch.length ? `Auto-format: ${ch.join(', ')}.` : 'This sheet is already tidy.', ch.length ? 'success' : 'info'); }} />
               <Menu trigger={o => <MenuTrigger open={o} label="Cell styles" />} items={cellStyles.map(c => ({ label: c.label, onClick: () => { if (!Object.keys(c.style).length) s().clearRange(sheet.id, range(), 'formats'); else set(c.style); } }))} />
             </Group>
             <Group label="Cells">
@@ -336,6 +338,7 @@ export function Ribbon() {
           <>
             <Group label="Get data">
               <RibbonBig icon={<Upload className="h-4 w-4" />} label="Import file" onClick={() => importIntoWorkbook()} />
+              <RibbonBig icon={<Globe className="h-4 w-4" />} label="From web" title="Load a table from a link (Google Sheets, CSV, JSON API) and keep it refreshed" onClick={() => ui.open('web')} />
             </Group>
             <Group label="Sort & filter">
               <IconBtn label="Sort A → Z" onClick={() => ui.open('sort', { asc: true, quick: true })}><ArrowDownAZ className="h-4 w-4" /></IconBtn>

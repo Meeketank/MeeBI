@@ -4,6 +4,7 @@ import { useStore } from '../../store/store';
 import { Modal, Btn, EmptyState, cx } from '../common';
 import { findInsights, type Insight, type InsightKind } from '../../engine/insights';
 import { MiniDashboard } from '../report/Recommend';
+import { packLayout } from '../../engine/recommend';
 import { newId } from '../../engine/address';
 import type { Visual } from '../../engine/types';
 
@@ -19,7 +20,7 @@ export function addVisualsToReport(visuals: Visual[], newPageName?: string) {
   const s = useStore.getState();
   let rep = s.wb.reports.find(r => r.id === s.activeReportId) ?? s.wb.reports[0];
   if (!rep) rep = s.addReport();
-  const laid = visuals.map((v, i) => ({ ...v, id: newId('vz'), layout: { x: (i % 2) * 6, y: Math.floor(i / 2) * 8, w: 6, h: 8 } }));
+  const laid = packLayout(visuals.map(v => ({ ...v, id: newId('vz') })));
   if (newPageName) {
     const page = { id: newId('pg'), name: newPageName, visuals: laid, filters: [] };
     s.updateReport(rep.id, r => ({ ...r, pages: [...r.pages, page] }), 'Add insights page');

@@ -6,6 +6,7 @@ import { createPortal } from 'react-dom';
 import {
   Search, Sheet as SheetIcon, Database, LayoutGrid, BarChart3, Wand2, Lightbulb, Stethoscope, Bell, MessageSquare, History, Printer, Download, Save,
   FolderOpen, Upload, Plus, Sparkles, Keyboard, Code2, Play, Layers, Table2, FunctionSquare, RefreshCw, Filter, Snowflake, Eye, ArrowRight, Calculator,
+  Globe,
 } from 'lucide-react';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
@@ -43,6 +44,7 @@ function buildCommands(): Command[] {
     { id: 'autopilot', group: 'Automate', label: 'Autopilot: clean data, build dashboards, show insights', icon: <Sparkles className={ic} />, keywords: 'auto everything magic one click', run: () => autopilot() },
     { id: 'recommend', group: 'Automate', label: 'Recommend dashboards', hint: 'Complete dashboards designed from your data', icon: <Wand2 className={ic} />, keywords: 'auto build report dashboard suggest', run: () => ui.open('recommend') },
     { id: 'insights', group: 'Automate', label: 'Show insights', hint: 'Trends, spikes, top contributors, changes', icon: <Lightbulb className={ic} />, keywords: 'analyze findings anomalies', run: () => ui.open('insights') },
+    { id: 'web', group: 'Automate', label: 'Get data from the web (link, Google Sheet, API)', icon: <Globe className={ic} />, keywords: 'url import connector csv json api google sheets live refresh', run: () => ui.open('web') },
     { id: 'doctor', group: 'Automate', label: 'Data Doctor — find & fix data problems', icon: <Stethoscope className={ic} />, keywords: 'clean trim duplicates spaces', run: () => ui.open('doctor') },
     { id: 'alerts', group: 'Automate', label: 'Data alerts', hint: 'Get notified when a number crosses a line', icon: <Bell className={ic} />, keywords: 'notify threshold watch', run: () => ui.open('alerts') },
     { id: 'ask', group: 'Automate', label: 'Ask a question about the data', icon: <MessageSquare className={ic} />, keywords: 'natural language chart', run: () => ui.open('ask') },
@@ -58,6 +60,7 @@ function buildCommands(): Command[] {
     { id: 'versions', group: 'File', label: 'Version history', icon: <History className={ic} />, keywords: 'restore snapshot backup', run: () => ui.open('versions') },
     { id: 'new', group: 'File', label: 'New workbook', icon: <Plus className={ic} />, run: () => s.newWorkbook() },
     { id: 'sample', group: 'File', label: 'Open the sample workbook', icon: <Sparkles className={ic} />, run: () => openSample() },
+    { id: 'autoformat', group: 'Sheet', label: 'Auto-format this sheet', hint: 'tidy layout, formats, widths', icon: <Sparkles className={ic} />, keywords: 'format tidy clean layout blank rows widths', run: () => { s.setView('sheet'); const ch = useStore.getState().autoFormat(); useStore.getState().toast(ch.length ? `Auto-format: ${ch.join(', ')}.` : 'This sheet is already tidy.', 'success'); } },
     { id: 'chart', group: 'Sheet', label: 'Insert recommended chart from selection', hint: 'Alt+F1', icon: <BarChart3 className={ic} />, run: () => { s.setView('sheet'); insertChart('recommended'); } },
     { id: 'table', group: 'Sheet', label: 'Create table from selection', hint: 'Ctrl+T', icon: <Table2 className={ic} />, run: () => { s.setView('sheet'); ui.open('createTable'); } },
     { id: 'transform', group: 'Sheet', label: 'Transform data (group, unpivot, merge, append)', icon: <Layers className={ic} />, run: () => ui.open('powerQuery') },

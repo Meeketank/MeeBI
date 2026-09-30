@@ -1,5 +1,5 @@
 import { chartToPng, readerFor } from '../grid/SheetCharts';
-import { chartData } from '../../engine/sheetChart';
+import { dataForChart } from '../../engine/sheetChart';
 import { checkDataQuietly, autopilot } from '../insights/Automation';
 import { useStore } from '../../store/store';
 import { createWorkbook } from '../../engine/workbook';
@@ -40,6 +40,9 @@ export async function openFile(file: File) {
     const base = createWorkbook(file.name.replace(/\.[^.]+$/, ''));
     const wb = mergeImport(base, res, true);
     s.openWorkbook(wb);
+    // self-formatting: tidy each imported sheet (empty rows on top, header, formats, widths)
+    const tidied = wb.sheets.map(sh => useStore.getState().autoFormat(sh.id)).filter(c => c.length);
+    if (tidied.length) useStore.setState({ undoStack: [] });   // a fresh import starts with a clean history
     const n = wb.tables.length;
     s.toast(`Opened ${file.name}: ${wb.sheets.length} sheet${wb.sheets.length > 1 ? 's' : ''}${n ? `, ${n} table${n > 1 ? 's' : ''} detected` : ''}.`, 'success', n ? { label: 'Autopilot: build dashboards →', run: () => autopilot() } : undefined);
     res.warnings.forEach(w => s.toast(w, 'info'));
@@ -101,7 +104,7 @@ export async function exportXlsxFile() {
     toast('Preparing Excel file…', 'info');
     const blob = await exportXlsx(wb, engine, {
       chartImage: ch => {
-        try { return chartToPng(ch, chartData(readerFor(wb, engine, ch.source.sheetId), ch.source.range, ch.seriesInRows), ch.w, ch.h); } catch { return null; }
+        try { return chartToPng(ch, dataForChart(readerFor(wb, engine, ch.source.sheetId), ch), ch.w, ch.h); } catch { return null; }
       },
     });
     downloadBlob(blob, `${safeName(wb.name)}.xlsx`);

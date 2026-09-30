@@ -3,6 +3,7 @@ import type { Workbook, Sheet, CellAddr, Range, CellStyle, Raw, Table, Relations
 import { validationAt, checkValidation } from '../engine/validation';
 import { learn, runProgram } from '../engine/flashfill';
 import { bestSpelling } from '../engine/doctor';
+import { autoFormatSheet } from '../engine/autoformat';
 import { formatValue } from '../engine/format';
 import { CalcEngine } from '../engine/calc';
 import { Model } from '../engine/model';
@@ -131,6 +132,8 @@ interface Actions {
   hideCols(cols: number[], hide: boolean): void;
   hideRows(rows: number[], hide: boolean): void;
   toggleFilter(): void;
+  /** Tidy a sheet: drop empty rows/cols above and left of the data, style + freeze the header, number formats, column widths. */
+  autoFormat(sheetId?: string): string[];
   setFilterCriterion(col: number, crit: FilterCriterion | null): void;
   addCondFormat(cf: CondFormatInput): void;
   removeCondFormats(range: Range | null): void;
@@ -739,6 +742,13 @@ export const useStore = create<Store>((set, get) => {
     },
     hideCols(cols, hide) { get().updateSheet(get().activeSheetId, s => { const h = { ...s.hiddenCols }; cols.forEach(c => (hide ? (h[c] = true) : delete h[c])); return { ...s, hiddenCols: h }; }, hide ? 'Hide columns' : 'Unhide columns'); },
     hideRows(rows, hide) { get().updateSheet(get().activeSheetId, s => { const h = { ...s.hiddenRows }; rows.forEach(r => (hide ? (h[r] = true) : delete h[r])); return { ...s, hiddenRows: h }; }, hide ? 'Hide rows' : 'Unhide rows'); },
+    autoFormat(sheetId) {
+      const sid = sheetId ?? get().activeSheetId;
+      const { engine, wb } = get();
+      const res = autoFormatSheet(wb, sid, (s, r, c) => engine.getValue(s, r, c), wb.settings.currency);
+      if (res.changes.length) get().commit('Auto-format sheet', () => res.wb);
+      return res.changes;
+    },
     toggleFilter() {
       const sid = get().activeSheetId;
       const s = sheet(sid);
