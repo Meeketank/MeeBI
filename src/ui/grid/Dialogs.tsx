@@ -86,7 +86,7 @@ function FormatCellsDialog({ onClose }: { onClose: () => void }) {
             ))}
           </div>
           <div className="space-y-3">
-            <Field label="Sample"><div className="rounded border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-sm">{preview || ' '}</div></Field>
+            <Field group label="Sample"><div className="rounded border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-sm">{preview || ' '}</div></Field>
             <Field label="Format code" hint={<>Excel format codes, e.g. <code>#,##0.00</code>, <code>"₹"#,##,##0</code>, <code>dd-mmm-yyyy</code>, <code>0.0%</code>, <code>#,##0;[Red]-#,##0</code></>}>
               <TextInput value={st.nf ?? 'General'} onChange={e => patch({ nf: e.target.value })} className="font-mono" />
             </Field>
@@ -111,8 +111,8 @@ function FormatCellsDialog({ onClose }: { onClose: () => void }) {
             <Checkbox checked={!!st.u} onChange={b => patch({ u: b || undefined })} label={<u>Underline</u>} />
             <Checkbox checked={!!st.s} onChange={b => patch({ s: b || undefined })} label={<s>Strikethrough</s>} />
           </div>
-          <Field label="Colour"><ColorGrid noneLabel="Automatic" onPick={c => patch({ fc: c })} /></Field>
-          <Field label="Preview"><div className="flex h-16 items-center justify-center rounded border border-slate-200" style={{ color: st.fc, fontWeight: st.b ? 700 : 400, fontStyle: st.i ? 'italic' : undefined, textDecoration: [st.u && 'underline', st.s && 'line-through'].filter(Boolean).join(' '), fontFamily: st.ff, fontSize: (st.fs ?? 11) * 1.2 }}>AaBbCc 123</div></Field>
+          <Field group label="Colour"><ColorGrid noneLabel="Automatic" onPick={c => patch({ fc: c })} /></Field>
+          <Field group label="Preview"><div className="flex h-16 items-center justify-center rounded border border-slate-200" style={{ color: st.fc, fontWeight: st.b ? 700 : 400, fontStyle: st.i ? 'italic' : undefined, textDecoration: [st.u && 'underline', st.s && 'line-through'].filter(Boolean).join(' '), fontFamily: st.ff, fontSize: (st.fs ?? 11) * 1.2 }}>AaBbCc 123</div></Field>
         </div>
       )}
       {tab === 'Border' && (
@@ -278,7 +278,7 @@ function CondFormatDialog({ onClose, initialOp }: { onClose: () => void; initial
               {needsValue && <TextInput autoFocus placeholder={op === 'top10' ? '10' : 'value'} value={v1} onChange={e => setV1(e.target.value)} />}
               {op === 'between' && <TextInput placeholder="and" value={v2} onChange={e => setV2(e.target.value)} />}
             </div>
-            <Field label="Format with">
+            <Field group label="Format with">
               <div className="grid grid-cols-1 gap-1">
                 {HIGHLIGHT_STYLES.map((h, i) => (
                   <button type="button" key={i} onClick={() => setStyleIdx(i)} className={cx('rounded border px-3 py-1.5 text-left text-sm', i === styleIdx ? 'border-blue-500 ring-2 ring-blue-500/20' : 'border-slate-200')} style={{ background: h.style.bg, color: h.style.fc, fontWeight: h.style.b ? 700 : undefined }}>{h.label}</button>

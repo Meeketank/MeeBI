@@ -53,19 +53,21 @@ export function Select({ value, onChange, options, className, placeholder, ...re
   );
 }
 
-export function Field({ label, children, hint }: { label: string; children: ReactNode; hint?: ReactNode }) {
+export function Field({ label, children, hint, group }: { label: string; children: ReactNode; hint?: ReactNode; group?: boolean }) {
+  // group: several controls under one caption (a <label> must wrap a single control)
+  const Tag = group ? 'div' : 'label';
   return (
-    <label className="block">
+    <Tag className="block" role={group ? 'group' : undefined} aria-label={group ? label : undefined}>
       <span className="mb-1 block text-xs font-medium text-slate-600">{label}</span>
       {children}
       {hint && <span className="mt-1 block text-[11px] text-slate-500">{hint}</span>}
-    </label>
+    </Tag>
   );
 }
 
 export function Checkbox({ checked, onChange, label, className }: { checked: boolean; onChange: (b: boolean) => void; label: ReactNode; className?: string }) {
   return (
-    <label className={cx('inline-flex items-center gap-2 text-sm text-slate-700 cursor-pointer select-none', className)}>
+    <label className={cx('mr-3 inline-flex items-center gap-2 text-sm text-slate-700 cursor-pointer select-none', className)}>
       <input type="checkbox" checked={checked} onChange={e => onChange(e.target.checked)} className="h-3.5 w-3.5 rounded border-slate-300 accent-blue-600" />
       {label}
     </label>

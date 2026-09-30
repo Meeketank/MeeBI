@@ -116,6 +116,7 @@ export function GridContextMenu({ x, y, area, onClose }: { x: number; y: number;
       { label: sheet.notes?.[`${rg.r1}:${rg.c1}`] ? 'Edit note…' : 'New note…', shortcut: 'Shift+F2', onClick: () => ui.open('note') },
       { label: sheet.links?.[`${rg.r1}:${rg.c1}`] ? 'Edit link…' : 'Link…', shortcut: 'Ctrl+K', onClick: () => ui.open('link') },
       { label: 'Data validation…', onClick: () => ui.open('dataValidation') },
+      { label: 'Explain this formula', onClick: () => ui.open('explain') },
       { label: 'Trace precedents', icon: <Crosshair className="h-4 w-4" />, onClick: () => trace('pre') },
       { label: 'Trace dependents', onClick: () => trace('dep') },
     ];

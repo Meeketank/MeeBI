@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { FileSpreadsheet, FolderOpen, Save, Download, Upload, Undo2, Redo2, Plus, Settings, Keyboard, Home, CheckCircle2, Sparkles, FileDown, Printer } from 'lucide-react';
+import { FileSpreadsheet, FolderOpen, Save, Download, Upload, Undo2, Redo2, Plus, Settings, Keyboard, Home, CheckCircle2, Sparkles, FileDown, Printer, History } from 'lucide-react';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { Menu, MenuTrigger, EditableText, IconBtn, Modal, Btn, Field, Select } from '../common';
@@ -43,6 +43,7 @@ export function TopBar() {
         { label: 'Export sheet as CSV', icon: <FileDown className="h-4 w-4" />, onClick: () => exportCsvFile() },
         { label: view === 'report' ? 'Print / save report as PDF' : 'Print', icon: <Printer className="h-4 w-4" />, onClick: () => window.print() },
         { divider: true },
+        { label: 'Version history…', icon: <History className="h-4 w-4" />, onClick: () => useUi.getState().open('versions') },
         { label: 'Workbook settings…', icon: <Settings className="h-4 w-4" />, onClick: () => setSettings(true) },
         { label: 'Keyboard shortcuts', icon: <Keyboard className="h-4 w-4" />, onClick: () => useUi.getState().open('shortcuts') },
       ]} />
@@ -53,6 +54,10 @@ export function TopBar() {
       <EditableText value={name} onChange={v => s().setWorkbookName(v)} className="truncate text-sm font-medium text-slate-800" inputClassName="text-sm w-64" />
       <div className="flex-1" />
       <RecordingBadge />
+      <button type="button" onClick={() => useUi.getState().open('ask')} title="Ask a question about your data in plain English"
+        className="hidden items-center gap-2 rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs text-slate-500 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 lg:flex">
+        <Sparkles className="h-3.5 w-3.5 text-blue-600" />Ask your data…
+      </button>
       <span className="hidden items-center gap-1 text-xs text-slate-500 md:flex" title="Changes are saved automatically in this browser. Use File → Save to keep a copy as a file.">
         {lastSavedAt ? <><CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />Saved in browser</> : 'Autosave on'}
       </span>

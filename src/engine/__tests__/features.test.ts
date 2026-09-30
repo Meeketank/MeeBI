@@ -53,3 +53,36 @@ describe('named ranges', () => {
     expect(eng.getValue(wb.sheets[0].id, 3, 0)).toBe(3);
   });
 });
+
+import { sampleWorkbook } from '../../io/sample';
+import { Model } from '../model';
+import { answer } from '../nlq';
+import { runQuery } from '../query';
+
+describe('natural-language questions', () => {
+  const wb = sampleWorkbook();
+  const model = new Model(wb, new CalcEngine(wb));
+  const ask = (q: string) => answer(q, model)!;
+  it('understands measures, categories, filters, top N and chart words', () => {
+    const a = ask('total revenue by region');
+    expect(a.visual.type).toBe('column');
+    expect(model.fieldLabel(a.visual.values[0])).toBe('Total Revenue');
+    expect(a.visual.category[0].column).toBe('Region');
+    const b = ask('top 5 customers by revenue as a pie');
+    expect(b.visual.type).toBe('pie');
+    expect(b.visual.topN).toBe(5);
+    expect(b.visual.category[0].column).toBe('Customer');
+    const c = ask('units sold by month in 2025');
+    expect(c.visual.type).toBe('line');
+    expect(c.visual.category[0].dateLevel).toBe('yearMonth');
+    expect(c.visual.filters[0].values).toEqual(['y2025']);
+    const d = ask('how many orders for north');
+    expect(d.visual.type).toBe('card');
+    const res = runQuery(model, { category: [], values: d.visual.values, filters: d.visual.filters });
+    expect(typeof res.totals[0]).toBe('number');
+    expect(res.totals[0] as number).toBeLessThan(600);
+    const e = ask('average units by product category');
+    expect(e.visual.values[0].agg).toBe('avg');
+    expect(e.visual.category[0].column).toBe('Category');
+  });
+});

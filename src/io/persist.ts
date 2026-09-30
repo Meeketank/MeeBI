@@ -130,3 +130,27 @@ export function legacyTankToWorkbook(data: { allCleanedTables?: Record<string, {
   if (!wb.sheets.length) wb.sheets = [createSheet('Sheet1')];
   return { wb, note: tables.length ? 'Imported data from a legacy .tank workspace. Dashboards from the old version need to be rebuilt as reports.' : undefined };
 }
+
+// ── Version history ──────────────────────────────────────────────────────
+
+export interface VersionEntry { at: number; label: string; key: string; sheets: number; cells: number }
+
+const countCells = (wb: Workbook) => wb.sheets.reduce((n, s) => n + s.rows.reduce((m, r) => m + (r ? r.filter(v => v !== null).length : 0), 0), 0);
+
+export async function saveVersion(wb: Workbook, label: string): Promise<void> {
+  const key = `ver:${wb.id}:${Date.now()}`;
+  await tx('readwrite', s => s.put(wb, key));
+  const list = await listVersions(wb.id);
+  list.unshift({ at: Date.now(), label, key, sheets: wb.sheets.length, cells: countCells(wb) });
+  const keep = list.slice(0, 40);
+  for (const old of list.slice(40)) await tx('readwrite', s => s.delete(old.key));
+  await tx('readwrite', s => s.put(keep, `versions:${wb.id}`));
+}
+
+export async function listVersions(id: string): Promise<VersionEntry[]> {
+  try { return ((await tx('readonly', s => s.get(`versions:${id}`))) as VersionEntry[] | undefined) ?? []; } catch { return []; }
+}
+
+export async function loadVersion(key: string): Promise<Workbook | null> {
+  try { return ((await tx('readonly', s => s.get(key))) as Workbook | undefined) ?? null; } catch { return null; }
+}

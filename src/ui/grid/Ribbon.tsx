@@ -281,6 +281,7 @@ export function Ribbon() {
               <RibbonBig icon={<Tag className="h-4 w-4" />} label="Name manager" onClick={() => ui.open('nameManager')} />
             </Group>
             <Group label="Auditing">
+              <RibbonBig icon={<Sparkles className="h-4 w-4" />} label="Explain formula" onClick={() => ui.open('explain')} />
               <RibbonBig icon={<Crosshair className="h-4 w-4" />} label="Precedents" onClick={() => trace('pre')} />
               <RibbonBig icon={<Crosshair className="h-4 w-4" />} label="Dependents" onClick={() => trace('dep')} />
               <RibbonBig icon={<Eraser className="h-4 w-4" />} label="Remove arrows" onClick={() => ui.setTrace(null)} />

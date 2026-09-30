@@ -3,9 +3,10 @@ import { askConfirm, askText } from '../ask';
 import GridLayout, { WidthProvider, type Layout } from 'react-grid-layout';
 import {
   BarChart3, BarChartHorizontal, LineChart, AreaChart, PieChart, Donut, ScatterChart, Gauge, Table2, LayoutGrid, SlidersHorizontal, Type, Hash,
-  Plus, Trash2, Copy, MoreHorizontal, Printer, Sparkles, Filter, FilterX, TableProperties, Maximize2, X, Layers, Rows, Download, ArrowUp, ArrowDownToLine,
+  Plus, Trash2, Copy, MoreHorizontal, Printer, Sparkles, Filter, FilterX, TableProperties, Maximize2, X, Layers, Rows, Download, ArrowUp, ArrowDownToLine, MessageSquare,
 } from 'lucide-react';
 import { useStore, type CrossFilter } from '../../store/store';
+import { useUi } from '../../store/ui';
 import type { Visual, VisualType, ReportPage, DateLevel } from '../../engine/types';
 
 const DRILL: DateLevel[] = ['year', 'quarter', 'yearMonth', 'day'];
@@ -102,6 +103,7 @@ export function ReportView() {
           </div>
           <div className="flex-1" />
           {activeFilters > 0 && <Btn size="sm" variant="ghost" onClick={() => { s().setCrossFilter(undefined); page.visuals.filter(v => v.type === 'slicer').forEach(v => s().setVisualFiltersSilently(v.id, [])); }}><FilterX className="h-3.5 w-3.5" />Clear selections</Btn>}
+          {tables.length > 0 && <Btn size="sm" onClick={() => useUi.getState().open('ask')}><MessageSquare className="h-3.5 w-3.5" />Ask</Btn>}
           {tables.length > 0 && <Menu align="end" trigger={() => <Btn size="sm"><Sparkles className="h-3.5 w-3.5" />Auto-generate</Btn>} items={tables.map(t => ({ label: `Overview of ${t.name}`, onClick: () => autoReport(t.id) }))} />}
           <Btn size="sm" onClick={() => setPresenting(p => !p)} title="Presentation mode"><Maximize2 className="h-3.5 w-3.5" />{presenting ? 'Exit' : 'Present'}</Btn>
           <Btn size="sm" onClick={() => window.print()} title="Print or save as PDF"><Printer className="h-3.5 w-3.5" />PDF</Btn>
@@ -283,21 +285,21 @@ function VisualPane({ v }: { v: Visual }) {
           )}
           {!['text', 'slicer', 'card', 'multiCard', 'gauge'].includes(v.type) && (
             <>
-              <Checkbox checked={!!fmt.showLabels} onChange={b => upd(x => ({ ...x, format: { ...x.format, showLabels: b } }))} label="Data labels" />
-              <Checkbox checked={fmt.showLegend !== false} onChange={b => upd(x => ({ ...x, format: { ...x.format, showLegend: b } }))} label="Legend" />
+              <Checkbox checked={!!fmt.showLabels} onChange={b => upd(x => ({ ...x, format: { ...x.format, showLabels: b } }))} label="Data labels" className="flex" />
+              <Checkbox checked={fmt.showLegend !== false} onChange={b => upd(x => ({ ...x, format: { ...x.format, showLegend: b } }))} label="Legend" className="flex" />
               {['line', 'area', 'column', 'bar', 'combo'].includes(v.type) && !v.series && (
                 <>
-                  <Checkbox checked={!!fmt.trend} onChange={b => upd(x => ({ ...x, format: { ...x.format, trend: b } }))} label="Trend line" />
+                  <Checkbox checked={!!fmt.trend} onChange={b => upd(x => ({ ...x, format: { ...x.format, trend: b } }))} label="Trend line" className="flex" />
                   <Field label="Forecast periods"><TextInput type="number" min={0} max={36} placeholder="0" value={fmt.forecast ?? ''} onChange={e => upd(x => ({ ...x, format: { ...x.format, forecast: +e.target.value || undefined } }))} /></Field>
                 </>
               )}
-              {v.type === 'table' && <Checkbox checked={!!fmt.colorScale} onChange={b => upd(x => ({ ...x, format: { ...x.format, colorScale: b } }))} label="Colour scale on values" />}
+              {v.type === 'table' && <Checkbox checked={!!fmt.colorScale} onChange={b => upd(x => ({ ...x, format: { ...x.format, colorScale: b } }))} label="Colour scale on values" className="flex" />}
               <Field label="Sort by">
                 <Select value={v.sort ? `${v.sort.by}:${v.sort.dir}` : ''} onChange={val => upd(x => ({ ...x, sort: val ? { by: val.split(':')[0] as 'value', dir: val.split(':')[1] as 'asc' } : undefined }))}
                   options={[{ value: '', label: 'Automatic' }, { value: 'value:desc', label: 'Value, largest first' }, { value: 'value:asc', label: 'Value, smallest first' }, { value: 'category:asc', label: 'Category, A → Z' }, { value: 'category:desc', label: 'Category, Z → A' }]} />
               </Field>
               <Field label="Show top N categories"><TextInput type="number" min={0} placeholder="All" value={v.topN ?? ''} onChange={e => upd(x => ({ ...x, topN: +e.target.value || undefined }))} /></Field>
-              <Field label="Colour (single series)">
+              <Field group label="Colour (single series)">
                 <div className="flex flex-wrap gap-1">
                   {PALETTE.map(c => <button type="button" key={c} onClick={() => upd(x => ({ ...x, format: { ...x.format, color: c } }))} className={cx('h-6 w-6 rounded border-2', fmt.color === c ? 'border-slate-900' : 'border-transparent')} style={{ background: c }} title={c} />)}
                   <button type="button" onClick={() => upd(x => ({ ...x, format: { ...x.format, color: undefined } }))} className="h-6 rounded border border-slate-200 px-2 text-[10px] text-slate-500">Auto</button>

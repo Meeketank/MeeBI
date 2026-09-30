@@ -150,8 +150,9 @@ export function runQuery(model: Model, q: QueryInput): QueryResult {
     if (!c && a.series && b.series) c = cmpSort(a.series.sort, b.series.sort);
     return c;
   });
-  if (q.topN && q.topN > 0) {
-    const ranked = [...catTotal.entries()].sort((a, b) => b[1] - a[1]).slice(0, q.topN).map(e => e[0]);
+  if (q.topN) {
+    // positive = top N, negative = bottom N
+    const ranked = [...catTotal.entries()].sort((a, b) => (q.topN! > 0 ? b[1] - a[1] : a[1] - b[1])).slice(0, Math.abs(q.topN)).map(e => e[0]);
     const keep = new Set(ranked);
     rows = rows.filter(r => keep.has(r.keys.map(x => x.key).join(SEP)));
   }

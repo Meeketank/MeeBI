@@ -9,6 +9,7 @@ import type { DataValidation, ValidationRule, NamedRange, Macro } from '../../en
 import { runMacro, MACRO_API_DOC, type MacroResult } from '../../macros/runtime';
 import { askConfirm } from '../ask';
 import { PowerQueryDialog } from '../data/PowerQuery';
+import { VersionsDialog, ExplainDialog, AskDialog } from '../insights/Insights';
 
 const EMPTY: never[] = [];
 
@@ -23,6 +24,9 @@ export function ExtraDialogs() {
     case 'nameManager': return <NameManager onClose={close} />;
     case 'protect': return <ProtectDialog onClose={close} />;
     case 'powerQuery': return <PowerQueryDialog onClose={close} initialTable={(dialog.payload as { tableId?: string } | undefined)?.tableId} />;
+    case 'versions': return <VersionsDialog onClose={close} />;
+    case 'explain': return <ExplainDialog onClose={close} />;
+    case 'ask': return <AskDialog onClose={close} />;
     case 'macros': return <MacroDialog onClose={close} initial={dialog.payload as { code?: string } | undefined} />;
     default: return null;
   }
@@ -102,7 +106,7 @@ function ValidationDialog({ onClose }: { onClose: () => void }) {
           <Select value={kind} onChange={v => setKind(v as ValidationRule['kind'])} options={[{ value: 'list', label: 'List (dropdown)' }, { value: 'whole', label: 'Whole number' }, { value: 'decimal', label: 'Decimal' }, { value: 'date', label: 'Date' }, { value: 'textLength', label: 'Text length' }, { value: 'custom', label: 'Custom formula' }]} />
         </Field>
         {kind === 'list' && (
-          <Field label="Source" hint={<>Comma-separated values (<code>Open, In progress, Done</code>) or a reference (<code>=Lists!A2:A20</code>, <code>=Products[Product]</code>).</>}>
+          <Field group label="Source" hint={<>Comma-separated values (<code>Open, In progress, Done</code>) or a reference (<code>=Lists!A2:A20</code>, <code>=Products[Product]</code>).</>}>
             <TextInput autoFocus value={source} onChange={e => setSource(e.target.value)} />
             {preview.length > 0 && <div className="mt-2 flex flex-wrap gap-1">{preview.map(p => <span key={p} className="rounded bg-slate-100 px-2 py-0.5 text-xs">{p}</span>)}</div>}
           </Field>

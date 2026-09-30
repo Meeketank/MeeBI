@@ -13,7 +13,7 @@ import {
 import { normRange, newId, inRange, rangesIntersect, colToLetters, addrToA1, rangeToA1, cellKey } from '../engine/address';
 import { parseInput } from '../engine/values';
 import { shiftFormula, isFormula, tokenize, FormulaSyntaxError, parse } from '../engine/formula/parser';
-import { saveLocal } from '../io/persist';
+import { saveLocal, saveVersion } from '../io/persist';
 import { isDateFormat } from '../engine/format';
 
 export type View = 'sheet' | 'data' | 'pivot' | 'report';
@@ -169,6 +169,7 @@ export type Store = State & Actions;
 
 let toastId = 0;
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
+let lastVersionAt = Date.now();
 
 /** Normalise a typed formula: upper-case function names, balance parentheses. */
 export function normalizeFormula(text: string): string {
@@ -292,7 +293,12 @@ export const useStore = create<Store>((set, get) => {
   const scheduleSave = () => {
     clearTimeout(saveTimer);
     saveTimer = setTimeout(async () => {
-      try { await saveLocal(get().wb); set({ lastSavedAt: Date.now() }); }
+      try {
+        await saveLocal(get().wb);
+        set({ lastSavedAt: Date.now() });
+        // automatic version snapshot every 10 minutes of editing
+        if (Date.now() - lastVersionAt > 10 * 60_000) { lastVersionAt = Date.now(); await saveVersion(get().wb, 'Automatic snapshot'); }
+      }
       catch (e) { console.warn('Autosave failed', e); }
     }, 700);
   };

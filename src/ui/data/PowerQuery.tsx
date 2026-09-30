@@ -71,8 +71,8 @@ export function PowerQueryDialog({ onClose, initialTable }: { onClose: () => voi
           <Field label="Source table"><Select value={tid} onChange={v => { setTid(v); setKeys([]); setAggs([]); setKeep([]); setLk(''); }} options={tables.map(t => ({ value: t.id, label: t.name }))} /></Field>
           {op === 'group' && (
             <>
-              <Field label="Group by">{chips(headers, keys, setKeys)}</Field>
-              <Field label="Aggregations">
+              <Field group label="Group by">{chips(headers, keys, setKeys)}</Field>
+              <Field group label="Aggregations">
                 <div className="space-y-1">
                   {aggs.map((a, i) => (
                     <div key={i} className="flex gap-1">
@@ -86,17 +86,17 @@ export function PowerQueryDialog({ onClose, initialTable }: { onClose: () => voi
               </Field>
             </>
           )}
-          {op === 'unpivot' && <Field label="Keep these columns (all others become Attribute / Value rows)">{chips(headers, keep, setKeep)}</Field>}
+          {op === 'unpivot' && <Field group label="Keep these columns (all others become Attribute / Value rows)">{chips(headers, keep, setKeep)}</Field>}
           {op === 'merge' && (
             <>
               <Field label="Match column in source"><Select value={lk} onChange={setLk} placeholder="Column…" options={opt(headers)} /></Field>
               <Field label="Join with table"><Select value={rid} onChange={v => { setRid(v); const d = model.dataset(v); setRk(d?.headers.find(h => h.toLowerCase() === lk.toLowerCase()) ?? ''); setRcols([]); }} placeholder="Table…" options={tables.filter(t => t.id !== tid).map(t => ({ value: t.id, label: t.name }))} /></Field>
               {rds && <Field label="Matching column"><Select value={rk} onChange={setRk} placeholder="Column…" options={opt(rds.headers)} /></Field>}
               <Field label="Join kind"><Select value={kind} onChange={v => setKind(v as JoinKind)} options={[{ value: 'left', label: 'Left outer (all source rows)' }, { value: 'inner', label: 'Inner (matching rows only)' }, { value: 'full', label: 'Full outer (all rows from both)' }, { value: 'anti', label: 'Left anti (source rows with no match)' }]} /></Field>
-              {rds && kind !== 'anti' && <Field label="Columns to bring in">{chips(rds.headers.filter(h => h.toLowerCase() !== rk.toLowerCase()), rcols, setRcols)}</Field>}
+              {rds && kind !== 'anti' && <Field group label="Columns to bring in">{chips(rds.headers.filter(h => h.toLowerCase() !== rk.toLowerCase()), rcols, setRcols)}</Field>}
             </>
           )}
-          {op === 'append' && <Field label="Append rows from">{chips(tables.filter(t => t.id !== tid).map(t => t.name), others.map(o => tables.find(t => t.id === o)!.name), names => setOthers(names.map(n => tables.find(t => t.name === n)!.id)))}</Field>}
+          {op === 'append' && <Field group label="Append rows from">{chips(tables.filter(t => t.id !== tid).map(t => t.name), others.map(o => tables.find(t => t.id === o)!.name), names => setOthers(names.map(n => tables.find(t => t.name === n)!.id)))}</Field>}
           <Field label="New table name"><TextInput value={name} onChange={e => setName(e.target.value)} placeholder={ds ? `${ds.table.name}_${op}` : ''} /></Field>
         </div>
         <Preview grid={result} />

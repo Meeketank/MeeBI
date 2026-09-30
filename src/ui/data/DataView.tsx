@@ -462,7 +462,7 @@ function MeasureEditor({ measure, onSaved, onDeleted }: { measure?: Measure; onS
         </Field>
       </div>
       <div className="mt-3 max-w-3xl">
-        <Field label="Formula" hint={<>Aggregate columns with <code>SUM(Table[Column])</code>, reuse measures with <code>[Measure]</code>, change the filter context with <code>CALCULATE(…, Table[Column] = "x")</code> or <code>ALL(Table)</code>, iterate rows with <code>SUMX(Table, …)</code>.</>}>
+        <Field group label="Formula" hint={<>Aggregate columns with <code>SUM(Table[Column])</code>, reuse measures with <code>[Measure]</code>, change the filter context with <code>CALCULATE(…, Table[Column] = "x")</code> or <code>ALL(Table)</code>, iterate rows with <code>SUMX(Table, …)</code>.</>}>
           <textarea value={formula} onChange={e => setFormula(e.target.value)} rows={4} spellCheck={false} placeholder={`SUM(${t?.name ?? 'Sales'}[${firstNum}])`}
             className="w-full rounded-md border border-slate-300 p-2 font-mono text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20" />
         </Field>
