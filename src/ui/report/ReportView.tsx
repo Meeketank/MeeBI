@@ -3,7 +3,7 @@ import { askConfirm, askText } from '../ask';
 import GridLayout, { WidthProvider, type Layout } from 'react-grid-layout';
 import {
   BarChart3, BarChartHorizontal, LineChart, AreaChart, PieChart, Donut, ScatterChart, Gauge, Table2, LayoutGrid, SlidersHorizontal, Type, Hash,
-  Plus, Trash2, Copy, MoreHorizontal, Printer, Sparkles, Filter, FilterX, TableProperties, Maximize2, X, Layers, Rows, Download, ArrowUp, ArrowDownToLine, MessageSquare,
+  Plus, Trash2, Copy, MoreHorizontal, Printer, Sparkles, Filter, FilterX, TableProperties, Maximize2, X, Layers, Rows, Download, ArrowUp, ArrowDownToLine, MessageSquare, PanelRight,
 } from 'lucide-react';
 import { useStore, type CrossFilter } from '../../store/store';
 import { useUi } from '../../store/ui';
@@ -11,7 +11,7 @@ import type { Visual, VisualType, ReportPage, DateLevel } from '../../engine/typ
 
 const DRILL: DateLevel[] = ['year', 'quarter', 'yearMonth', 'day'];
 import { newId } from '../../engine/address';
-import { Btn, EditableText, EmptyState, Menu, Select, Checkbox, Field, TextInput, cx, ContextMenu } from '../common';
+import { Btn, EditableText, EmptyState, Menu, Select, Checkbox, Field, TextInput, cx, ContextMenu, SidePane, useIsMobile } from '../common';
 import { FieldList, FieldWell } from '../fields';
 import { FilterWell } from '../filters';
 import { VisualBody } from './VisualBody';
@@ -55,6 +55,8 @@ export function ReportView() {
   const cross = useStore(s => s.crossFilter);
   const [presenting, setPresenting] = useState(false);
   const [pageMenu, setPageMenu] = useState<{ x: number; y: number; id: string } | null>(null);
+  const mobile = useIsMobile();
+  const pane = useUi(u => u.pane);
   const report = reports.find(r => r.id === activeReportId) ?? reports[0];
   const page = report?.pages.find(p => p.id === activePageId) ?? report?.pages[0];
   const selected = page?.visuals.find(v => v.id === selectedId);
@@ -86,7 +88,7 @@ export function ReportView() {
     <div className={cx('flex min-h-0 flex-1', presenting && 'fixed inset-0 z-[500] bg-slate-100')}>
       <div className="flex min-w-0 flex-1 flex-col">
         {/* toolbar */}
-        <div className="no-print flex items-center gap-2 border-b border-slate-200 bg-white px-3 py-1.5">
+        <div className="no-print flex items-center gap-1 border-b border-slate-200 bg-white px-2 py-1.5 sm:gap-2 sm:px-3">
           <Menu trigger={() => <button type="button" className="flex max-w-[180px] items-center gap-1 whitespace-nowrap rounded px-1.5 py-1 text-sm font-semibold text-slate-900 hover:bg-slate-100"><span className="truncate">{report.name}</span><MoreHorizontal className="h-4 w-4 text-slate-400" /></button>} items={[
             ...reports.map(r => ({ label: r.name, checked: r.id === report.id, onClick: () => s().setActiveReport(r.id) })),
             { divider: true },
@@ -95,22 +97,22 @@ export function ReportView() {
             { label: 'Duplicate report', onClick: () => { const copy = { ...report, id: newId('rp'), name: report.name + ' (copy)', pages: report.pages.map(p => ({ ...p, id: newId('pg'), visuals: p.visuals.map(v => ({ ...v, id: newId('vz') })) })) }; s().commit('Duplicate report', wb => ({ ...wb, reports: [...wb.reports, copy] })); s().setActiveReport(copy.id); } },
             { label: 'Delete report', danger: true, onClick: async () => { if (await askConfirm(`Delete report "${report.name}"?`)) s().deleteReport(report.id); } },
           ]} />
-          <div className="mx-1 h-5 w-px bg-slate-200" />
-          <div className="flex items-center gap-0.5 overflow-x-auto">
+          <div className="mx-1 hidden h-5 w-px bg-slate-200 sm:block" />
+          <div className="no-scrollbar flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto">
             {TYPES.map(t => (
               <button type="button" key={t.type} title={`Add ${VISUAL_LABEL[t.type]}`} onClick={() => add(t.type)} className="flex h-8 w-8 shrink-0 items-center justify-center rounded text-slate-600 hover:bg-blue-50 hover:text-blue-700">{t.icon}</button>
             ))}
           </div>
-          <div className="flex-1" />
-          {activeFilters > 0 && <Btn size="sm" variant="ghost" onClick={() => { s().setCrossFilter(undefined); page.visuals.filter(v => v.type === 'slicer').forEach(v => s().setVisualFiltersSilently(v.id, [])); }}><FilterX className="h-3.5 w-3.5" />Clear selections</Btn>}
-          {tables.length > 0 && <Btn size="sm" onClick={() => useUi.getState().open('ask')}><MessageSquare className="h-3.5 w-3.5" />Ask</Btn>}
-          {tables.length > 0 && <Menu align="end" trigger={() => <Btn size="sm"><Sparkles className="h-3.5 w-3.5" />Auto-generate</Btn>} items={tables.map(t => ({ label: `Overview of ${t.name}`, onClick: () => autoReport(t.id) }))} />}
-          <Btn size="sm" onClick={() => setPresenting(p => !p)} title="Presentation mode"><Maximize2 className="h-3.5 w-3.5" />{presenting ? 'Exit' : 'Present'}</Btn>
-          <Btn size="sm" onClick={() => window.print()} title="Print or save as PDF"><Printer className="h-3.5 w-3.5" />PDF</Btn>
+          {activeFilters > 0 && <Btn size="sm" variant="ghost" title="Clear selections" onClick={() => { s().setCrossFilter(undefined); page.visuals.filter(v => v.type === 'slicer').forEach(v => s().setVisualFiltersSilently(v.id, [])); }}><FilterX className="h-3.5 w-3.5" /><span className="hidden lg:inline">Clear selections</span></Btn>}
+          {tables.length > 0 && <Btn size="sm" onClick={() => useUi.getState().open('ask')} title="Ask a question"><MessageSquare className="h-3.5 w-3.5" /><span className="hidden sm:inline">Ask</span></Btn>}
+          {tables.length > 0 && <Menu align="end" trigger={() => <Btn size="sm" title="Auto-generate"><Sparkles className="h-3.5 w-3.5" /><span className="hidden lg:inline">Auto-generate</span></Btn>} items={tables.map(t => ({ label: `Overview of ${t.name}`, onClick: () => autoReport(t.id) }))} />}
+          <Btn size="sm" onClick={() => setPresenting(p => !p)} title="Presentation mode"><Maximize2 className="h-3.5 w-3.5" /><span className="hidden sm:inline">{presenting ? 'Exit' : 'Present'}</span></Btn>
+          <Btn size="sm" className="hidden sm:inline-flex" onClick={() => window.print()} title="Print or save as PDF"><Printer className="h-3.5 w-3.5" />PDF</Btn>
+          {!presenting && <Btn size="sm" variant="primary" className="md:hidden" title={selected ? 'Edit visual' : 'Page filters'} onClick={() => useUi.getState().setPane('right')}><PanelRight className="h-3.5 w-3.5" />{selected ? 'Edit' : 'Filters'}</Btn>}
         </div>
 
         {/* canvas */}
-        <div className="print-area min-h-0 flex-1 overflow-auto bg-slate-100 p-3" onMouseDown={e => { if (e.target === e.currentTarget) { s().selectVisual(undefined); } }}>
+        <div className="print-area min-h-0 flex-1 overflow-auto bg-slate-100 p-2 sm:p-3" onMouseDown={e => { if (e.target === e.currentTarget) { s().selectVisual(undefined); } }}>
           {page.visuals.length === 0 ? (
             <EmptyState icon={<Plus className="h-6 w-6" />} title="This page is empty"
               action={<div className="flex flex-wrap justify-center gap-2">
@@ -119,6 +121,14 @@ export function ReportView() {
               </div>}>
               Add a visual from the toolbar, then drag fields onto it from the pane on the right.
             </EmptyState>
+          ) : mobile ? (
+            <div className="flex flex-col gap-3">
+              {[...page.visuals].sort((a, b) => a.layout.y - b.layout.y || a.layout.x - b.layout.x).map(v => (
+                <div key={v.id} style={{ height: v.type === 'card' ? 110 : Math.max(160, Math.min(420, v.layout.h * 44)) }}>
+                  <VisualFrame v={v} page={page} selected={v.id === selectedId && !presenting} cross={cross} presenting={presenting} />
+                </div>
+              ))}
+            </div>
           ) : (
             <Grid className="layout" cols={12} rowHeight={36} margin={[12, 12]} containerPadding={[0, 0]} compactType="vertical"
               layout={page.visuals.map(v => ({ i: v.id, ...v.layout, minW: 2, minH: 2 }))}
@@ -133,11 +143,11 @@ export function ReportView() {
         </div>
 
         {/* page tabs */}
-        <div className="no-print flex h-9 shrink-0 items-stretch border-t border-slate-200 bg-slate-50">
+        <div className="no-print no-scrollbar flex h-9 shrink-0 items-stretch overflow-x-auto border-t border-slate-200 bg-slate-50">
           {report.pages.map(p => (
             <button type="button" key={p.id} onClick={() => s().setActiveReport(report.id, p.id)} onContextMenu={e => { e.preventDefault(); setPageMenu({ x: e.clientX, y: e.clientY, id: p.id }); }}
               onDoubleClick={async () => { const n = await askText('Page name', p.name); if (n?.trim()) s().updateReport(report.id, r => ({ ...r, pages: r.pages.map(x => (x.id === p.id ? { ...x, name: n.trim() } : x)) }), 'Rename page'); }}
-              className={cx('border-r border-slate-200 px-4 text-[13px]', p.id === page.id ? 'bg-white font-semibold text-blue-700 shadow-[inset_0_-2px_0_#2563eb]' : 'text-slate-600 hover:bg-slate-100')}>{p.name}</button>
+              className={cx('shrink-0 whitespace-nowrap border-r border-slate-200 px-4 text-[13px]', p.id === page.id ? 'bg-white font-semibold text-blue-700 shadow-[inset_0_-2px_0_#2563eb]' : 'text-slate-600 hover:bg-slate-100')}>{p.name}</button>
           ))}
           <button type="button" title="New page" onClick={() => s().addPage()} className="flex w-9 items-center justify-center text-slate-500 hover:bg-slate-200"><Plus className="h-4 w-4" /></button>
           {pageMenu && <ContextMenu x={pageMenu.x} y={pageMenu.y} onClose={() => setPageMenu(null)} items={[
@@ -149,9 +159,9 @@ export function ReportView() {
       </div>
 
       {!presenting && (
-        <aside className="no-print flex w-80 shrink-0 flex-col border-l border-slate-200 bg-white">
+        <SidePane side="right" width={320} open={pane === 'right'} onClose={() => useUi.getState().setPane(null)} title={selected ? 'Visual' : 'Page'} className="flex flex-col bg-white">
           {selected ? <VisualPane key={selected.id} v={selected} /> : <PagePane page={page} />}
-        </aside>
+        </SidePane>
       )}
     </div>
   );
@@ -203,7 +213,7 @@ function VisualFrame({ v, page, selected, cross, presenting }: { v: Visual; page
         )}
         {cross?.visualId === v.id && <button type="button" title="Clear the selection" onMouseDown={e => e.stopPropagation()} onClick={() => s().setCrossFilter(undefined)} className="rounded px-1.5 text-[10px] font-medium text-blue-700 hover:bg-blue-50">Clear</button>}
         {!presenting && (
-          <span className="no-print flex opacity-0 transition-opacity group-hover:opacity-100" onMouseDown={e => e.stopPropagation()}>
+          <span className={cx('no-print flex transition-opacity md:opacity-0 md:group-hover:opacity-100', selected && 'md:opacity-100')} onMouseDown={e => e.stopPropagation()}>
             {v.type !== 'text' && v.type !== 'slicer' && v.type !== 'table' && v.type !== 'matrix' && <button type="button" title={tableView ? 'Show chart' : 'Show as table'} onClick={() => setTableView(t => !t)} className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"><TableProperties className="h-3.5 w-3.5" /></button>}
             <Menu align="end" trigger={() => <span className="flex rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"><MoreHorizontal className="h-3.5 w-3.5" /></span>} items={[
               ...(v.type !== 'text' && v.type !== 'slicer' ? [{ label: 'Export data (CSV)', icon: <Download className="h-4 w-4" />, onClick: exportData }] : []),

@@ -25,7 +25,7 @@ export function TopBar() {
   }, []);
 
   return (
-    <header className="flex h-12 shrink-0 items-center gap-2 border-b border-slate-200 bg-white px-3">
+    <header className="flex h-12 shrink-0 items-center gap-1 border-b border-slate-200 bg-white px-2 sm:gap-2 sm:px-3">
       <button type="button" onClick={() => s().closeWorkbook()} className="flex items-center gap-2 rounded-md px-1.5 py-1 hover:bg-slate-100" title="Home">
         <span className="flex h-7 w-7 items-center justify-center rounded-md bg-blue-600 text-white"><FileSpreadsheet className="h-4 w-4" /></span>
         <span className="hidden text-[15px] font-bold tracking-tight text-slate-900 sm:inline">MeeBI</span>
@@ -47,22 +47,22 @@ export function TopBar() {
         { label: 'Workbook settings…', icon: <Settings className="h-4 w-4" />, onClick: () => setSettings(true) },
         { label: 'Keyboard shortcuts', icon: <Keyboard className="h-4 w-4" />, onClick: () => useUi.getState().open('shortcuts') },
       ]} />
-      <div className="mx-1 h-5 w-px bg-slate-200" />
+      <div className="mx-1 hidden h-5 w-px bg-slate-200 sm:block" />
       <IconBtn label={canUndo ? `Undo ${undoLabel} (Ctrl+Z)` : 'Undo'} disabled={!canUndo} onClick={() => s().undo()}><Undo2 className="h-4 w-4" /></IconBtn>
       <IconBtn label={canRedo ? `Redo ${redoLabel} (Ctrl+Y)` : 'Redo'} disabled={!canRedo} onClick={() => s().redo()}><Redo2 className="h-4 w-4" /></IconBtn>
-      <div className="mx-1 h-5 w-px bg-slate-200" />
-      <EditableText value={name} onChange={v => s().setWorkbookName(v)} className="truncate text-sm font-medium text-slate-800" inputClassName="text-sm w-64" />
+      <div className="mx-1 hidden h-5 w-px bg-slate-200 sm:block" />
+      <EditableText value={name} onChange={v => s().setWorkbookName(v)} className="min-w-0 max-w-[40vw] truncate text-sm font-medium text-slate-800" inputClassName="text-sm w-64" />
       <div className="flex-1" />
       <RecordingBadge />
       <button type="button" onClick={() => useUi.getState().open('ask')} title="Ask a question about your data in plain English"
-        className="hidden items-center gap-2 rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs text-slate-500 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 lg:flex">
-        <Sparkles className="h-3.5 w-3.5 text-blue-600" />Ask your data…
+        aria-label="Ask your data" className="flex shrink-0 items-center gap-2 rounded-full border border-slate-200 bg-slate-50 p-1.5 text-xs text-slate-500 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 lg:px-3 lg:py-1">
+        <Sparkles className="h-3.5 w-3.5 text-blue-600" /><span className="hidden lg:inline">Ask your data…</span>
       </button>
       <span className="hidden items-center gap-1 text-xs text-slate-500 md:flex" title="Changes are saved automatically in this browser. Use File → Save to keep a copy as a file.">
         {lastSavedAt ? <><CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />Saved in browser</> : 'Autosave on'}
       </span>
-      <Btn size="sm" variant="secondary" onClick={() => saveWorkbookFile()} title="Save a copy as a .meebi file (Ctrl+S)"><Save className="h-3.5 w-3.5" />Save</Btn>
-      <Btn size="sm" variant="primary" onClick={() => exportXlsxFile()} title="Export to Excel"><Download className="h-3.5 w-3.5" />Export .xlsx</Btn>
+      <Btn size="sm" variant="secondary" onClick={() => saveWorkbookFile()} title="Save a copy as a .meebi file (Ctrl+S)" aria-label="Save"><Save className="h-3.5 w-3.5" /><span className="hidden sm:inline">Save</span></Btn>
+      <Btn size="sm" variant="primary" onClick={() => exportXlsxFile()} title="Export to Excel" aria-label="Export .xlsx"><Download className="h-3.5 w-3.5" /><span className="hidden sm:inline">Export .xlsx</span></Btn>
       {settings && <SettingsDialog onClose={() => setSettings(false)} />}
     </header>
   );

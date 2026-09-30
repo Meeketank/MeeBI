@@ -57,9 +57,9 @@ function Workspace() {
   return (
     <div className="flex h-full flex-col">
       <TopBar />
-      <div className="flex min-h-0 flex-1">
+      <div className="flex min-h-0 flex-1 flex-col-reverse md:flex-row">
         <NavRail />
-        <main className="flex min-w-0 flex-1 flex-col">
+        <main className="flex min-h-0 min-w-0 flex-1 flex-col">
           {view === 'sheet' && <SheetView />}
           {view === 'data' && <DataView />}
           {view === 'pivot' && <PivotView />}

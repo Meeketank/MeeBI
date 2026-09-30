@@ -103,7 +103,7 @@ export function Popover({ anchor, onClose, children, className, align = 'start',
     setPos({ left, top });
   }, [anchor.left, anchor.top, anchor.right, anchor.bottom, align, placement]);
   return createPortal(
-    <div ref={ref} style={{ left: pos?.left ?? anchor.left, top: pos?.top ?? anchor.bottom, visibility: pos ? 'visible' : 'hidden' }}
+    <div ref={ref} style={{ left: pos?.left ?? anchor.left, top: pos?.top ?? anchor.bottom, visibility: pos ? 'visible' : 'hidden', maxHeight: 'calc(100dvh - 16px)', maxWidth: 'calc(100vw - 16px)', overflowY: 'auto' }}
       className={cx('fixed z-[1000] rounded-lg border border-slate-200 bg-white shadow-xl shadow-slate-900/10', className)}
       onMouseDown={e => e.stopPropagation()}>
       {children}
@@ -185,14 +185,14 @@ export function Modal({ title, onClose, children, footer, width = 480 }: { title
     return () => document.removeEventListener('keydown', k, true);
   }, [onClose]);
   return createPortal(
-    <div className="fixed inset-0 z-[900] flex items-center justify-center bg-slate-900/40 p-4" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>
-      <div role="dialog" aria-modal="true" className="flex max-h-[90vh] w-full flex-col rounded-xl bg-white shadow-2xl" style={{ maxWidth: width }}>
+    <div className="fixed inset-0 z-[900] flex items-end justify-center bg-slate-900/40 sm:items-center sm:p-4" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>
+      <div role="dialog" aria-modal="true" className="flex max-h-[92dvh] w-full flex-col rounded-t-2xl bg-white shadow-2xl sm:max-h-[90vh] sm:rounded-xl" style={{ maxWidth: width }}>
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3">
           <h2 className="text-base font-semibold text-slate-900">{title}</h2>
           <button type="button" onClick={onClose} className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700" aria-label="Close"><X className="h-4 w-4" /></button>
         </div>
-        <div className="overflow-auto px-5 py-4">{children}</div>
-        {footer && <div className="flex justify-end gap-2 border-t border-slate-200 px-5 py-3">{footer}</div>}
+        <div className="overflow-auto px-4 py-4 sm:px-5">{children}</div>
+        {footer && <div className="flex flex-wrap justify-end gap-2 border-t border-slate-200 px-5 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">{footer}</div>}
       </div>
     </div>,
     document.body,
@@ -263,4 +263,39 @@ export function EditableText({ value, onChange, className, inputClassName }: { v
     );
   }
   return <span className={cx('cursor-text rounded px-1 hover:bg-slate-100', className)} onClick={() => setEditing(true)} title="Click to rename">{value}</span>;
+}
+
+// ── Responsive helpers ─────────────────────────────────────────────────────
+
+const MOBILE_Q = '(max-width: 767px)';
+
+export function useIsMobile(): boolean {
+  const [m, setM] = useState(() => typeof matchMedia !== 'undefined' && matchMedia(MOBILE_Q).matches);
+  useEffect(() => {
+    const mq = matchMedia(MOBILE_Q);
+    const h = () => setM(mq.matches);
+    mq.addEventListener('change', h);
+    return () => mq.removeEventListener('change', h);
+  }, []);
+  return m;
+}
+
+/** A side panel on desktop; a slide-over drawer (shown while `open`) on phones. */
+export function SidePane({ side, width, open, onClose, title, className, children }: { side: 'left' | 'right'; width: number; open: boolean; onClose: () => void; title: string; className?: string; children: ReactNode }) {
+  const mobile = useIsMobile();
+  if (!mobile) return <aside className={cx('no-print shrink-0 border-slate-200', side === 'left' ? 'border-r' : 'border-l', className)} style={{ width }}>{children}</aside>;
+  if (!open) return null;
+  return createPortal(
+    <div className="fixed inset-0 z-[800] flex" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="pointer-events-none absolute inset-0 bg-slate-900/30" />
+      <aside role="dialog" aria-label={title} className={cx('relative flex h-full flex-col bg-white shadow-2xl', side === 'right' && 'ml-auto')} style={{ width: `min(88vw, ${Math.max(width, 300)}px)` }}>
+        <div className="flex h-11 shrink-0 items-center justify-between border-b border-slate-200 px-3">
+          <span className="text-sm font-semibold text-slate-800">{title}</span>
+          <button type="button" onClick={onClose} className="rounded p-1.5 text-slate-500 hover:bg-slate-100" aria-label="Close panel"><X className="h-4 w-4" /></button>
+        </div>
+        <div className={cx('min-h-0 flex-1', className)}>{children}</div>
+      </aside>
+    </div>,
+    document.body,
+  );
 }

@@ -36,19 +36,33 @@ The key idea: a **table** is a named range on a sheet (select data → `Ctrl+T`,
 - Formula autocomplete with signature hints, point-and-click references (even across sheets), coloured reference highlighting, Insert Function dialog, trace precedents/dependents.
 - Formatting: fonts, colours, borders, alignment, wrap, merge, Excel number formats (incl. Indian `#,##,##0`), cell styles, format painter, conditional formatting (rules, colour scales, data bars).
 - Sort (multi-level), AutoFilter (by values or condition), freeze panes, hide rows/columns, resize/auto-fit, fill handle with series detection (numbers, dates, `Item 1`, months, weekdays), copy/paste with Excel and other apps, paste special, find & replace, go to, remove duplicates, text to columns, goal seek, row/column insert/delete that rewrites references.
+- Data validation (dropdown lists, number/date/length rules, custom formulas; reject or warn), cell notes, hyperlinks (`HYPERLINK()` or Ctrl+K), named ranges (Name Manager), sheet protection with unlocked cells.
+- **Flash Fill** (`Ctrl+E`): type one or two examples next to your data and MeeBI learns the pattern (split names, reformat, combine columns).
+- `Ctrl+Enter` fills the selection, `F4` repeats the last action, `F9` recalculates, and most of Excel's `Ctrl+Shift` number-format and selection shortcuts work.
 - Undo/redo for every change; status bar with sum/average/count of the selection.
+
+### Macros
+Excel's VBA can't run in a browser, so MeeBI macros are written in JavaScript against an Excel-like API (`sheet.setValue("A1", 10)`, `sheet.getValues("A1:C10")`, `sheet.sort(...)`, `workbook.measure("Total Revenue")`…). **Developer → Record macro** writes the code for you as you work; macros can be given keyboard shortcuts, and a whole macro run is a single undo step. Macros in opened files are disabled until you allow them.
 
 ### Data model
 - Column profiling (type, distinct, blanks, range) and one-click clean-up: trim, change case, fill down, replace, convert text to numbers/dates.
 - Calculated columns (`=[@Units]*[@Price]`).
 - Relationships (many → one) with auto-detection and a diagram. Filters on a dimension table flow to the fact table, so you can chart Sales by `Customers[Region]` without VLOOKUP.
-- **Measures** with a DAX-style formula language: `SUM(Sales[Revenue])`, `[Total Revenue] / [Orders]`, `CALCULATE([Total Revenue], Customers[Region] = "North")`, `DIVIDE([Revenue], CALCULATE([Revenue], ALL(Customers)))`, `SUMX(Sales, Sales[Units] * RELATED(Products[Price]))`, `COUNTROWS`, `DISTINCTCOUNT`.
+- **Measures** with a DAX-style formula language: `SUM(Sales[Revenue])`, `[Total Revenue] / [Orders]`, `CALCULATE([Total Revenue], Customers[Region] = "North")`, `DIVIDE([Revenue], CALCULATE([Revenue], ALL(Customers)))`, `SUMX(Sales, Sales[Units] * RELATED(Products[Price]))`, `COUNTROWS`, `DISTINCTCOUNT`, `SELECTEDVALUE`, `HASONEVALUE`.
+- Time intelligence: `TOTALYTD/QTD/MTD`, `DATESYTD/QTD/MTD`, `SAMEPERIODLASTYEAR`, `DATEADD`, `PARALLELPERIOD`, `PREVIOUSMONTH/QUARTER/YEAR`, `NEXTMONTH/YEAR`.
+- **Transform data** (Power Query-style): group by, unpivot, merge (left/inner/full/anti joins) and append tables into a new table, with a live preview.
 
 ### Pivots
 Rows, columns, values (column aggregations or measures), filters, date grouping (year/quarter/month…), subtotals, grand totals, "% of grand/row/column total", collapse groups, copy the result to a new sheet.
 
 ### Reports
-Cards, multi-row cards, bar/column (clustered, stacked, 100%), line, area, column+line, pie, donut, scatter, waterfall, funnel, gauge, table, matrix, slicers (list/buttons/dropdown) and text boxes. Click any bar, slice or row to cross-filter the page; page and visual filters; top N; sorting; data labels; "show as table"; export visual data to CSV; multiple pages; presentation mode; print/save as PDF; one-click **Auto-generate** of a starter dashboard.
+Cards, multi-row cards, bar/column (clustered, stacked, 100%), line, area, column+line, pie, donut, scatter, waterfall, funnel, gauge, table, matrix, slicers (list/buttons/dropdown) and text boxes. Click any bar, slice or row to cross-filter the page; page and visual filters; top N; sorting; data labels; "show as table"; export visual data to CSV; multiple pages; presentation mode; print/save as PDF; one-click **Auto-generate** of a starter dashboard; date drill-down (year → quarter → month → day); trend lines and forecasts on line/column charts; cards compared with a target or prior value (▲/▼ %); colour-scaled tables.
+
+### Beyond Excel and Power BI
+- **Ask your data**: type "top 5 customers by revenue in 2025" or "units by month as a line" and get a chart you can add to a report — works offline, no AI service needed.
+- **Explain formula**: breaks any formula into parts, shows each part's value, and points at the exact sub-expression that causes an error, with a fix.
+- **Version history**: automatic snapshots every 10 minutes plus named versions; restore any of them (and undo the restore).
+- Works on phones and tablets: bottom navigation, drawers for side panels, tap to select, double-tap to edit, long-press for the menu, drag the round handle to extend a selection.
 
 ## Files
 
@@ -63,7 +77,7 @@ Drag and drop a file anywhere in the window to open it (or, when a workbook is o
 
 ## Keyboard
 
-`Ctrl+C/X/V` copy/cut/paste · `Ctrl+Z/Y` undo/redo · `F2` edit · `F4` toggle `$` · `Ctrl+Arrow` jump · `Ctrl+Shift+L` filter · `Ctrl+T` table · `Ctrl+1` format cells · `Ctrl+F/H` find/replace · `Ctrl+D/R` fill down/right · `Alt+=` AutoSum · `Ctrl+;` today · `` Ctrl+` `` show formulas · `Ctrl+S` save. Full list: **File → Keyboard shortcuts**.
+`Ctrl+C/X/V` copy/cut/paste · `Ctrl+Z/Y` undo/redo · `F2` edit · `F4` toggle `$` · `Ctrl+Arrow` jump · `Ctrl+Shift+L` filter · `Ctrl+T` table · `Ctrl+1` format cells · `Ctrl+F/H` find/replace · `Ctrl+D/R` fill down/right · `Alt+=` AutoSum · `Ctrl+;` today · `` Ctrl+` `` show formulas · `Ctrl+E` flash fill · `Ctrl+K` link · `Shift+F2` note · `Alt+↓` validation list · `F4` repeat · `F9` recalc · `Ctrl+[`/`]` trace · `Ctrl+S` save. Full list: **File → Keyboard shortcuts**.
 
 ## Project layout
 
@@ -83,8 +97,9 @@ src/
 
 ## Known limitations
 
-- Excel charts, pivot tables, macros/VBA, data validation, comments and images inside `.xlsx` files are not imported (cell data, formulas and formatting are).
-- Measures support the common DAX patterns above, not the full DAX language (no time-intelligence functions yet).
+- Excel charts, pivot tables, VBA, data validation, comments and images inside `.xlsx` files are not imported (cell data, formulas and formatting are). VBA cannot run in a browser; rewrite macros with the JavaScript macro API.
+- Charts live in reports; there are no charts floating on top of sheet cells.
+- Measures support the common DAX patterns above, not the full DAX language.
 - Very large sheets (hundreds of thousands of formula cells) work but recalculation becomes noticeably slower.
 
 ---

@@ -59,3 +59,11 @@ code, kbd, .font-mono { font-family: 'JetBrains Mono', ui-monospace, monospace; 
   .print-area { overflow: visible !important; height: auto !important; }
   .react-grid-item > .react-resizable-handle { display: none; }
 }
+
+.no-scrollbar { scrollbar-width: none; }
+.no-scrollbar::-webkit-scrollbar { display: none; }
+
+/* touch devices: bigger hit targets, no double-tap zoom delay */
+@media (pointer: coarse) {
+  button, [role="button"], a, select { touch-action: manipulation; }
+}

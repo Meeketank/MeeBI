@@ -43,7 +43,7 @@ export function SheetTabs() {
             }}
             onDoubleClick={() => setRenaming(sh.id)}
             onContextMenu={e => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, id: sh.id }); }}
-            className={cx('relative flex min-w-[80px] max-w-[200px] cursor-pointer items-center border-r border-slate-200 px-3 text-[13px]',
+            className={cx('relative flex min-w-[64px] max-w-[160px] sm:min-w-[80px] sm:max-w-[200px] cursor-pointer items-center border-r border-slate-200 px-3 text-[13px]',
               sh.id === active ? 'bg-white font-semibold text-blue-700 shadow-[inset_0_-2px_0_#2563eb]' : 'text-slate-600 hover:bg-slate-100')}
             style={sh.tabColor ? { boxShadow: `inset 0 -3px 0 ${sh.tabColor}` } : undefined}>
             {renaming === sh.id ? (
@@ -97,17 +97,17 @@ function StatusBar() {
   }, [sel, sheet, engine, gen]);
   const f = (n: number) => formatValue(parseFloat(n.toPrecision(15)), stats?.nf && !/%/.test(stats.nf) ? stats.nf : '#,##0.##').text;
   return (
-    <div className="flex shrink-0 items-center gap-4 border-l border-slate-200 px-3 text-xs text-slate-600">
+    <div className="flex shrink-0 items-center gap-2 border-l border-slate-200 px-2 text-xs text-slate-600 sm:gap-4 sm:px-3">
       {stats && stats.count > 0 && (
         <>
-          {stats.nums > 0 && <span>Average: <b className="font-semibold text-slate-800">{f(stats.sum / stats.nums)}</b></span>}
-          <span>Count: <b className="font-semibold text-slate-800">{stats.count}</b></span>
+          {stats.nums > 0 && <span className="hidden sm:inline">Average: <b className="font-semibold text-slate-800">{f(stats.sum / stats.nums)}</b></span>}
+          <span className="hidden sm:inline">Count: <b className="font-semibold text-slate-800">{stats.count}</b></span>
           {stats.nums > 0 && <span>Sum: <b className="font-semibold text-slate-800">{f(stats.sum)}</b></span>}
           {stats.nums > 1 && <span className="hidden xl:inline">Min: <b className="font-semibold text-slate-800">{f(stats.min)}</b></span>}
           {stats.nums > 1 && <span className="hidden xl:inline">Max: <b className="font-semibold text-slate-800">{f(stats.max)}</b></span>}
         </>
       )}
-      <span className="flex items-center gap-1">
+      <span className="hidden items-center gap-1 sm:flex">
         <button type="button" title="Zoom out" className="rounded p-0.5 hover:bg-slate-200" onClick={() => useUi.getState().setZoom(zoom - 0.1)}><ZoomOut className="h-3.5 w-3.5" /></button>
         <button type="button" title="Reset zoom" className="w-10 text-center hover:underline" onClick={() => useUi.getState().setZoom(1)}>{Math.round(zoom * 100)}%</button>
         <button type="button" title="Zoom in" className="rounded p-0.5 hover:bg-slate-200" onClick={() => useUi.getState().setZoom(zoom + 0.1)}><ZoomIn className="h-3.5 w-3.5" /></button>

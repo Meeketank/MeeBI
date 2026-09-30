@@ -116,10 +116,10 @@ export function Ribbon() {
 
   return (
     <div className="shrink-0 border-b border-slate-200 bg-slate-50">
-      <div className="flex items-center gap-1 px-2 pt-1">
+      <div className="no-scrollbar flex items-center gap-1 overflow-x-auto px-2 pt-1">
         {tabs.map(t => (
           <button type="button" key={t} onClick={() => setTab(t)}
-            className={cx('rounded-t-md px-3 py-1 text-[13px]', tab === t ? 'bg-white font-semibold text-blue-700 shadow-[0_-1px_0_#e2e8f0,1px_0_0_#e2e8f0,-1px_0_0_#e2e8f0]' : 'text-slate-600 hover:bg-slate-200/60')}>{t}</button>
+            className={cx('shrink-0 whitespace-nowrap rounded-t-md px-3 py-1 text-[13px]', tab === t ? 'bg-white font-semibold text-blue-700 shadow-[0_-1px_0_#e2e8f0,1px_0_0_#e2e8f0,-1px_0_0_#e2e8f0]' : 'text-slate-600 hover:bg-slate-200/60')}>{t}</button>
         ))}
       </div>
       <div className="flex min-h-[48px] items-stretch overflow-x-auto bg-white px-1 py-1">

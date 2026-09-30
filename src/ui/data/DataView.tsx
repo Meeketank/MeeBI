@@ -30,14 +30,14 @@ export function DataView() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex items-center gap-1 border-b border-slate-200 bg-white px-4">
+      <div className="no-scrollbar flex items-center gap-1 overflow-x-auto border-b border-slate-200 bg-white px-2 sm:px-4">
         {([['tables', 'Tables & columns', <Table2 key="t" className="h-4 w-4" />], ['relationships', 'Relationships', <Link2 key="r" className="h-4 w-4" />], ['measures', 'Measures', <Calculator key="m" className="h-4 w-4" />]] as const).map(([id, label, icon]) => (
-          <button type="button" key={id} onClick={() => setTab(id)} className={cx('-mb-px flex items-center gap-1.5 border-b-2 px-3 py-2.5 text-sm', tab === id ? 'border-blue-600 font-medium text-blue-700' : 'border-transparent text-slate-600 hover:text-slate-900')}>{icon}{label}</button>
+          <button type="button" key={id} onClick={() => setTab(id)} className={cx('-mb-px flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2.5 text-sm', tab === id ? 'border-blue-600 font-medium text-blue-700' : 'border-transparent text-slate-600 hover:text-slate-900')}>{icon}{label}</button>
         ))}
       </div>
       {tab === 'tables' && (
-        <div className="flex min-h-0 flex-1">
-          <aside className="w-56 shrink-0 overflow-auto border-r border-slate-200 bg-slate-50 p-2">
+        <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+          <aside className="max-h-36 w-full shrink-0 overflow-auto border-b border-slate-200 bg-slate-50 p-2 md:max-h-none md:w-56 md:border-b-0 md:border-r">
             {tables.map(t => (
               <button type="button" key={t.id} onClick={() => setSel(t.id)} className={cx('mb-1 flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm', t.id === table?.id ? 'bg-blue-600 text-white' : 'text-slate-700 hover:bg-slate-200/70')}>
                 <Table2 className="h-4 w-4 shrink-0" /><span className="flex-1 truncate">{t.name}</span>
@@ -99,7 +99,7 @@ function TableDetails({ table }: { table: Table }) {
   };
 
   return (
-    <div className="min-w-0 flex-1 overflow-auto p-5">
+    <div className="min-w-0 flex-1 overflow-auto p-3 sm:p-5">
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <EditableText value={table.name} onChange={v => s().renameTable(table.id, v)} className="text-lg font-semibold text-slate-900" inputClassName="text-lg" />
         <span className="text-sm text-slate-500">{ds.rowCount.toLocaleString()} rows · {ds.headers.length} columns · {sheet.name}!{rangeToA1({ r1: table.headerRow, c1: table.c1, r2: table.endRow, c2: table.c2 })}</span>
@@ -268,7 +268,7 @@ function Relationships() {
   }, [fromT, fromC, toT, toC, model, gen]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
-    <div className="min-h-0 flex-1 overflow-auto p-5">
+    <div className="min-h-0 flex-1 overflow-auto p-3 sm:p-5">
       <p className="mb-4 max-w-3xl text-sm text-slate-600">Relationships connect a <b>many</b> side (e.g. Sales, one row per order) to a <b>one</b> side (e.g. Customers, one row per customer). Then filters and categories from Customers apply to Sales in pivots and reports — no VLOOKUP needed.</p>
       <Diagram />
       {suggestions.length > 0 && (
@@ -401,8 +401,8 @@ function Measures() {
   const sel = measures.find(m => m.id === selId);
   const values = useMemo(() => new Map(measures.map(m => [m.id, model.evalMeasure(m, [])])), [measures, model, gen]);
   return (
-    <div className="flex min-h-0 flex-1">
-      <aside className="w-72 shrink-0 overflow-auto border-r border-slate-200 bg-slate-50 p-2">
+    <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+      <aside className="max-h-48 w-full shrink-0 overflow-auto border-b border-slate-200 bg-slate-50 p-2 md:max-h-none md:w-72 md:border-b-0 md:border-r">
         <Btn size="sm" variant="primary" className="mb-2 w-full" onClick={() => setSelId('new')}><Plus className="h-3.5 w-3.5" />New measure</Btn>
         {tables.map(t => {
           const ms = measures.filter(m => m.tableId === t.id);
@@ -452,7 +452,7 @@ function MeasureEditor({ measure, onSaved, onDeleted }: { measure?: Measure; onS
     s.toast(`Measure "${name.trim()}" saved. Use it in pivots and reports.`, 'success');
   };
   return (
-    <div className="min-w-0 flex-1 overflow-auto p-5">
+    <div className="min-w-0 flex-1 overflow-auto p-3 sm:p-5">
       <h2 className="mb-4 text-lg font-semibold text-slate-900">{measure ? 'Edit measure' : 'New measure'}</h2>
       <div className="grid max-w-3xl gap-3 md:grid-cols-3">
         <Field label="Name"><TextInput value={name} onChange={e => setName(e.target.value)} placeholder="e.g. Total Revenue" autoFocus={!measure} /></Field>

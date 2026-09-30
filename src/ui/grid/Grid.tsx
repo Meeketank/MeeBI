@@ -19,6 +19,7 @@ import { isFormula } from '../../engine/formula/parser';
 import { Popover, type AnchorRect } from '../common';
 import { validationAt, listOptions } from '../../engine/validation';
 
+const COARSE = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
 const DEFAULT_SEL = { anchor: { r: 0, c: 0 }, focus: { r: 0, c: 0 } };
 
 interface PaneSpec { key: string; r1: number; r2: number; c1: number; c2: number; x0: number; y0: number; left: number; top: number; width: number; height: number }
@@ -326,9 +327,21 @@ export function Grid() {
       }
       if (drag?.kind === 'select') applyPainter();
     };
+    const tmove = (e: TouchEvent) => {
+      if (!dragRef.current && !resizing) return;
+      e.preventDefault();
+      const t = e.touches[0];
+      if (t) move({ clientX: t.clientX, clientY: t.clientY } as MouseEvent);
+    };
+    const tend = () => { if (dragRef.current || resizing) up(); };
     window.addEventListener('mousemove', move);
     window.addEventListener('mouseup', up);
-    return () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); };
+    window.addEventListener('touchmove', tmove, { passive: false });
+    window.addEventListener('touchend', tend);
+    return () => {
+      window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up);
+      window.removeEventListener('touchmove', tmove); window.removeEventListener('touchend', tend);
+    };
   });
 
   const autoFitCol = (c: number) => {
@@ -355,6 +368,67 @@ export function Grid() {
     const m = sheet.merges.find(x => inRange(x, hit.r, hit.c));
     const r = m ? m.r1 : hit.r, c = m ? m.c1 : hit.c;
     edit.start(sid, r, c, editTextFor(sheet, r, c, getValue(r, c)), 'edit');
+  };
+
+  // ── touch: tap selects, double-tap edits, long-press opens the menu, drag the round handle to extend ──
+  const touchRef = useRef<{ x: number; y: number; moved: boolean; long: boolean; timer: number; mode: 'tap' | 'drag' } | null>(null);
+  const lastTapRef = useRef<{ t: number; r: number; c: number } | null>(null);
+  const fakeMouse = (t: { clientX: number; clientY: number }, target: EventTarget, button = 0) =>
+    ({ button, target, clientX: t.clientX, clientY: t.clientY, shiftKey: false, ctrlKey: false, metaKey: false, preventDefault() { /* synthetic */ } }) as unknown as React.MouseEvent;
+  const onTouchStart = (e: React.TouchEvent) => {
+    if (touchRef.current) clearTimeout(touchRef.current.timer);
+    touchRef.current = null;
+    if (e.touches.length !== 1) return;
+    const t = e.touches[0];
+    const target = e.target as HTMLElement;
+    if (target.closest('[data-noselect]')) return;
+    if (target.dataset.extend) {
+      dragRef.current = { kind: 'select', anchor: sel.anchor, area: 'cell' };
+      touchRef.current = { x: t.clientX, y: t.clientY, moved: true, long: false, timer: 0, mode: 'drag' };
+      return;
+    }
+    if (target.dataset.resize || target.dataset.fill) {
+      onMouseDown(fakeMouse(t, target));
+      touchRef.current = { x: t.clientX, y: t.clientY, moved: true, long: false, timer: 0, mode: 'drag' };
+      return;
+    }
+    const pt = { clientX: t.clientX, clientY: t.clientY };
+    const timer = window.setTimeout(() => {
+      const tr = touchRef.current;
+      if (!tr || tr.moved) return;
+      tr.long = true;
+      onMouseDown(fakeMouse(pt, target, 2));
+      const hit = cellAt(pt.clientX, pt.clientY);
+      setCtxMenu({ x: pt.clientX, y: pt.clientY, area: hit.area === 'col' ? 'col' : hit.area === 'row' ? 'row' : 'cell' });
+      navigator.vibrate?.(10);
+    }, 500);
+    touchRef.current = { x: t.clientX, y: t.clientY, moved: false, long: false, timer, mode: 'tap' };
+  };
+  const onTouchMove = (e: React.TouchEvent) => {
+    const tr = touchRef.current;
+    if (!tr || tr.mode !== 'tap' || tr.moved) return;
+    const t = e.touches[0];
+    if (Math.abs(t.clientX - tr.x) + Math.abs(t.clientY - tr.y) > 10) { tr.moved = true; clearTimeout(tr.timer); }
+  };
+  const onTouchEnd = (e: React.TouchEvent) => {
+    const tr = touchRef.current;
+    touchRef.current = null;
+    if (!tr) return;
+    clearTimeout(tr.timer);
+    if (tr.mode === 'drag' || tr.long) { e.preventDefault(); return; } // the window listener finishes drags
+    if (tr.moved) return; // it was a scroll
+    e.preventDefault(); // no emulated mouse events
+    const t = e.changedTouches[0];
+    const hit = cellAt(t.clientX, t.clientY);
+    const last = lastTapRef.current;
+    if (hit.area === 'cell' && last && Date.now() - last.t < 400 && last.r === hit.r && last.c === hit.c) {
+      lastTapRef.current = null;
+      onDoubleClick(fakeMouse(t, e.target));
+      return;
+    }
+    lastTapRef.current = hit.area === 'cell' ? { t: Date.now(), r: hit.r, c: hit.c } : null;
+    onMouseDown(fakeMouse(t, e.target));
+    dragRef.current = null;
   };
 
   // ── keyboard ──
@@ -719,7 +793,11 @@ export function Grid() {
       // fill handle
       const hx = R.left + R.width - 4, hy = R.top + R.height - 4;
       const handleInPane = selRange.r2 >= p.r1 && selRange.r2 <= p.r2 && selRange.c2 >= p.c1 && selRange.c2 <= p.c2;
-      if (handleInPane && !edit.active && !fullCols && !fullRows) overlays.push(<div key="fh" data-fill="1" className="absolute h-[7px] w-[7px] cursor-crosshair border border-white bg-blue-600" style={{ left: hx, top: hy, zIndex: 9 }} />);
+      if (handleInPane && !edit.active && !fullCols && !fullRows) {
+        if (COARSE) {
+          overlays.push(<div key="xh" data-extend="1" title="Drag to extend the selection" className="absolute h-[22px] w-[22px] rounded-full border-2 border-blue-600 bg-white shadow" style={{ left: R.left + R.width - 11, top: R.top + R.height - 11, zIndex: 9, touchAction: 'none' }} />);
+        } else overlays.push(<div key="fh" data-fill="1" className="absolute h-[7px] w-[7px] cursor-crosshair border border-white bg-blue-600" style={{ left: hx, top: hy, zIndex: 9 }} />);
+      }
     }
     if (fillDrag && inPane(fillDrag)) overlays.push(<div key="fd" className="pointer-events-none absolute border-2 border-dashed border-slate-500" style={{ ...rectIn(fillDrag), zIndex: 9 }} />);
     return (
@@ -812,7 +890,7 @@ export function Grid() {
       const hit = cellAt(e.clientX, e.clientY);
       setCtxMenu({ x: e.clientX, y: e.clientY, area: hit.area === 'col' ? 'col' : hit.area === 'row' ? 'row' : 'cell' });
     }}>
-      <div ref={scrollerRef} className="absolute inset-0 overflow-auto" onScroll={onScroll} onMouseDown={onMouseDown} onDoubleClick={onDoubleClick}
+      <div ref={scrollerRef} className="absolute inset-0 overflow-auto" onScroll={onScroll} onMouseDown={onMouseDown} onDoubleClick={onDoubleClick} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd}
         style={{ cursor: painter ? 'copy' : resizing ? (resizing.kind === 'col' ? 'col-resize' : 'row-resize') : 'cell' }}>
         <div className="sticky left-0 top-0 z-[1] overflow-hidden" style={{ width: vp.w, height: vp.h }}>
           {panes.map(renderPane)}
@@ -836,7 +914,7 @@ export function Grid() {
         </div>
         <div style={{ width: spacerW, height: spacerH, marginTop: -vp.h }} />
       </div>
-      <textarea ref={focusRef} aria-label="Spreadsheet grid" className="absolute left-0 top-0 h-px w-px resize-none opacity-0" defaultValue=""
+      <textarea ref={focusRef} aria-label="Spreadsheet grid" inputMode={COARSE ? 'none' : undefined} className="absolute left-0 top-0 h-px w-px resize-none opacity-0" defaultValue=""
         onKeyDown={onKeyDown} onCopy={e => onCopy(e, false)} onCut={e => onCopy(e, true)} onPaste={onPaste}
         onChange={e => { e.currentTarget.value = ''; }} />
       {filterMenu && sheet.filter && <FilterMenu col={filterMenu.col} anchor={filterMenu.rect} onClose={() => setFilterMenu(null)} getValue={getValue} />}

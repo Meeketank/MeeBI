@@ -8,6 +8,9 @@ export type DialogKind =
 interface UiState {
   showFormulas: boolean;
   zoom: number;
+  /** which side panel is open as a drawer on phones */
+  pane: 'left' | 'right' | null;
+  setPane(p: 'left' | 'right' | null): void;
   dialog: { kind: DialogKind; payload?: unknown } | null;
   traceCells: { sid: string; r: number; c: number }[] | null;
   formatPainter: import('../engine/types').CellStyle | null;
@@ -22,6 +25,8 @@ interface UiState {
 export const useUi = create<UiState>(set => ({
   showFormulas: false,
   zoom: 1,
+  pane: null,
+  setPane: pane => set({ pane }),
   dialog: null,
   traceCells: null,
   formatPainter: null,

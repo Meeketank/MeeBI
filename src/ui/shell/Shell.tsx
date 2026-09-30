@@ -22,18 +22,18 @@ export function NavRail() {
     { id: 'report', label: 'Reports', icon: <BarChart3 className="h-5 w-5" />, badge: counts.reports, hint: 'Interactive dashboards (like Power BI)' },
   ];
   return (
-    <nav className="no-print flex w-[68px] shrink-0 flex-col items-center gap-1 border-r border-slate-200 bg-slate-50 py-2" aria-label="Views">
+    <nav className="no-print flex h-14 w-full shrink-0 flex-row items-center justify-around gap-1 border-t border-slate-200 bg-slate-50 px-1 pb-[env(safe-area-inset-bottom)] md:h-auto md:w-[68px] md:flex-col md:justify-start md:border-r md:border-t-0 md:px-0 md:py-2" aria-label="Views">
       {items.map(it => (
         <button type="button" key={it.id} title={it.hint}
-          onClick={() => { if (useEdit.getState().active) useEdit.getState().commit('none'); useStore.getState().setView(it.id); }}
-          className={cx('relative flex w-14 flex-col items-center gap-0.5 rounded-lg py-2 text-[11px] font-medium transition-colors', view === it.id ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-200/70')}>
+          onClick={() => { if (useEdit.getState().active) useEdit.getState().commit('none'); useUi.getState().setPane(null); useStore.getState().setView(it.id); }}
+          className={cx('relative flex w-16 flex-col items-center gap-0.5 rounded-lg py-1.5 text-[11px] md:w-14 md:py-2 font-medium transition-colors', view === it.id ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-200/70')}>
           {it.icon}
           {it.label}
           {!!it.badge && <span className={cx('absolute right-1 top-1 min-w-4 rounded-full px-1 text-[10px] leading-4', view === it.id ? 'bg-white/25 text-white' : 'bg-slate-200 text-slate-600')}>{it.badge}</span>}
         </button>
       ))}
-      <div className="flex-1" />
-      <button type="button" title="Keyboard shortcuts" onClick={() => useUi.getState().open('shortcuts')} className="rounded-lg p-2 text-slate-400 hover:bg-slate-200/70 hover:text-slate-700"><Keyboard className="h-4 w-4" /></button>
+      <div className="hidden flex-1 md:block" />
+      <button type="button" title="Keyboard shortcuts" onClick={() => useUi.getState().open('shortcuts')} className="hidden rounded-lg p-2 md:block text-slate-400 hover:bg-slate-200/70 hover:text-slate-700"><Keyboard className="h-4 w-4" /></button>
     </nav>
   );
 }
@@ -41,7 +41,7 @@ export function NavRail() {
 export function Toasts() {
   const toasts = useStore(s => s.toasts);
   return (
-    <div className="no-print pointer-events-none fixed bottom-12 right-4 z-[2000] flex w-[380px] flex-col gap-2" role="status" aria-live="polite">
+    <div className="no-print pointer-events-none fixed bottom-16 left-4 right-4 z-[2000] flex flex-col gap-2 sm:left-auto sm:w-[380px] md:bottom-12" role="status" aria-live="polite">
       {toasts.map(t => (
         <div key={t.id} className={cx('pointer-events-auto flex items-start gap-2 rounded-lg border px-3 py-2.5 text-sm shadow-lg',
           t.kind === 'error' ? 'border-red-200 bg-red-50 text-red-800' : t.kind === 'success' ? 'border-emerald-200 bg-white text-slate-800' : 'border-slate-200 bg-white text-slate-800')}>
@@ -94,7 +94,7 @@ export function StartScreen() {
   };
   return (
     <div className="h-full overflow-auto bg-gradient-to-b from-slate-50 to-white">
-      <div className="mx-auto max-w-5xl px-6 py-12">
+      <div className="mx-auto max-w-5xl px-4 py-8 sm:px-6 sm:py-12">
         <div className="mb-10 flex items-center gap-3">
           <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-blue-600 text-white shadow-lg shadow-blue-600/20"><FileSpreadsheet className="h-6 w-6" /></span>
           <div>
@@ -124,7 +124,7 @@ export function StartScreen() {
                   <div className="text-sm font-medium text-slate-800">{r.name}</div>
                   <div className="text-xs text-slate-500">{r.sheets} sheet{r.sheets === 1 ? '' : 's'} · {r.tables} table{r.tables === 1 ? '' : 's'} · {r.reports} report{r.reports === 1 ? '' : 's'} · {new Date(r.savedAt).toLocaleString()}</div>
                 </button>
-                <button type="button" title="Remove from this browser" className="rounded p-1.5 text-slate-400 opacity-0 hover:bg-red-50 hover:text-red-600 group-hover:opacity-100"
+                <button type="button" title="Remove from this browser" className="rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600 group-hover:opacity-100 md:opacity-0"
                   onClick={async () => { if (await askConfirm(`Remove "${r.name}" from this browser? Files you saved are not affected.`)) { await forgetLocal(r.id); setRecent(await listRecent()); } }}>
                   <Trash2 className="h-4 w-4" />
                 </button>

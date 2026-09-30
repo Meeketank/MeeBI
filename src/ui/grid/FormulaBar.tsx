@@ -61,7 +61,7 @@ export function FormulaBar() {
     <div className="flex items-start gap-1 border-b border-slate-200 bg-white px-2 py-1">
       <input
         aria-label="Name box"
-        className="h-7 w-28 shrink-0 rounded border border-slate-300 px-2 text-xs font-medium text-slate-700 focus:border-blue-500 focus:outline-none"
+        className="h-7 w-20 shrink-0 rounded border border-slate-300 px-2 text-xs font-medium sm:w-28 text-slate-700 focus:border-blue-500 focus:outline-none"
         value={nameBox}
         onChange={e => setNameBox(e.target.value)}
         onFocus={e => e.target.select()}
@@ -74,7 +74,7 @@ export function FormulaBar() {
             <button type="button" className="rounded p-1 hover:bg-slate-100 hover:text-red-600" title="Cancel (Esc)" onMouseDown={e => { e.preventDefault(); edit.cancel(); }}><X className="h-4 w-4" /></button>
             <button type="button" className="rounded p-1 hover:bg-slate-100 hover:text-green-600" title="Enter" onMouseDown={e => { e.preventDefault(); edit.commit('none'); }}><Check className="h-4 w-4" /></button>
           </>
-        ) : <span className="w-[52px]" />}
+        ) : <span className="hidden w-[52px] sm:block" />}
         <button type="button" className="rounded p-1 hover:bg-slate-100 hover:text-blue-600" title="Insert function" onClick={() => useUi.getState().open('insertFunction')}><FunctionSquare className="h-4 w-4" /></button>
       </div>
       <EditorInput variant="bar" readOnlyText={text} onFocusBar={startBarEdit}

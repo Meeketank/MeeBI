@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { askConfirm } from '../ask';
-import { LayoutGrid, Plus, Trash2, ChevronRight, ChevronDown, FileSpreadsheet, Table2, AlertTriangle } from 'lucide-react';
+import { LayoutGrid, Plus, Trash2, ChevronRight, ChevronDown, FileSpreadsheet, Table2, AlertTriangle, PanelLeft, SlidersHorizontal } from 'lucide-react';
+import { useUi } from '../../store/ui';
 import { useStore } from '../../store/store';
 import type { PivotDef, Value, Raw } from '../../engine/types';
 import { isError } from '../../engine/types';
@@ -8,7 +9,7 @@ import { runPivot, type PivotHeader } from '../../engine/query';
 import { formatValue } from '../../engine/format';
 import { FieldList, FieldWell } from '../fields';
 import { FilterWell } from '../filters';
-import { Btn, EditableText, EmptyState, Select, Checkbox, cx, Field } from '../common';
+import { Btn, EditableText, EmptyState, Select, Checkbox, cx, Field, SidePane } from '../common';
 import { addSheet, setCells, setStyles, patchStyle } from '../../engine/workbook';
 
 export function PivotView() {
@@ -17,6 +18,7 @@ export function PivotView() {
   const activeId = useStore(s => s.activePivotId);
   const pivot = pivots.find(p => p.id === activeId) ?? pivots[0];
   const [newTable, setNewTable] = useState('');
+  const pane = useUi(u => u.pane);
   const s = useStore.getState;
 
   if (!tables.length) {
@@ -30,7 +32,7 @@ export function PivotView() {
 
   return (
     <div className="flex min-h-0 flex-1">
-      <aside className="flex w-56 shrink-0 flex-col border-r border-slate-200 bg-slate-50">
+      <SidePane side="left" width={224} open={pane === 'left'} onClose={() => useUi.getState().setPane(null)} title="Pivot tables" className="flex flex-col bg-slate-50">
         <div className="border-b border-slate-200 p-3">
           <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Pivot tables</div>
           <div className="flex gap-1">
@@ -40,13 +42,13 @@ export function PivotView() {
         </div>
         <div className="flex-1 overflow-auto p-2">
           {pivots.map(p => (
-            <button type="button" key={p.id} onClick={() => s().setActivePivot(p.id)} className={cx('mb-1 flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm', p.id === pivot?.id ? 'bg-blue-600 text-white' : 'text-slate-700 hover:bg-slate-200/70')}>
+            <button type="button" key={p.id} onClick={() => { s().setActivePivot(p.id); useUi.getState().setPane(null); }} className={cx('mb-1 flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm', p.id === pivot?.id ? 'bg-blue-600 text-white' : 'text-slate-700 hover:bg-slate-200/70')}>
               <LayoutGrid className="h-4 w-4 shrink-0" /><span className="truncate">{p.name}</span>
             </button>
           ))}
           {!pivots.length && <p className="px-2 text-xs text-slate-500">Pick a source table and click + to create a pivot.</p>}
         </div>
-      </aside>
+      </SidePane>
       {pivot ? <PivotEditor key={pivot.id} pivot={pivot} /> : (
         <EmptyState icon={<LayoutGrid className="h-6 w-6" />} title="Create your first pivot table" action={<Btn variant="primary" onClick={() => s().addPivot(tables[0].id)}><Plus className="h-4 w-4" />New pivot from {tables[0].name}</Btn>}>
           Summarise thousands of rows by any combination of fields — with subtotals, grand totals and % of total.
@@ -64,6 +66,7 @@ function PivotEditor({ pivot }: { pivot: PivotDef }) {
   const result = useMemo(() => runPivot(model, pivot), [model, pivot, gen]); // eslint-disable-line react-hooks/exhaustive-deps
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const table = tables.find(t => t.id === pivot.tableId);
+  const pane = useUi(u => u.pane);
 
   const fmtFor = (vi: number) => (pivot.valueDisplay && pivot.valueDisplay !== 'raw' ? '0.0%' : model.fieldFormat(pivot.values[vi]) ?? '#,##0.##');
   const keyPath = (h: PivotHeader) => h.keys.map(k => k.key).join('\u0001');
@@ -106,7 +109,8 @@ function PivotEditor({ pivot }: { pivot: PivotDef }) {
   return (
     <div className="flex min-w-0 flex-1">
       <div className="flex min-w-0 flex-1 flex-col">
-        <div className="flex items-center gap-2 border-b border-slate-200 bg-white px-4 py-2">
+        <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 bg-white px-2 py-2 sm:px-4">
+          <button type="button" className="rounded p-1.5 text-slate-600 hover:bg-slate-100 md:hidden" aria-label="Pivot tables" onClick={() => useUi.getState().setPane('left')}><PanelLeft className="h-4 w-4" /></button>
           <EditableText value={pivot.name} onChange={v => upd({ name: v })} className="text-base font-semibold text-slate-900" inputClassName="text-base" />
           <span className="flex items-center gap-1 text-xs text-slate-500"><Table2 className="h-3.5 w-3.5" />
             <select value={pivot.tableId} onChange={e => upd({ tableId: e.target.value })} className="rounded border border-transparent bg-transparent py-0.5 text-xs hover:border-slate-300">
@@ -114,7 +118,8 @@ function PivotEditor({ pivot }: { pivot: PivotDef }) {
             </select>
           </span>
           <div className="flex-1" />
-          <Btn size="sm" onClick={toSheet} disabled={!result.rows.length}><FileSpreadsheet className="h-3.5 w-3.5" />Copy to new sheet</Btn>
+          <Btn size="sm" variant="primary" className="md:hidden" onClick={() => useUi.getState().setPane('right')}><SlidersHorizontal className="h-3.5 w-3.5" />Fields</Btn>
+          <Btn size="sm" onClick={toSheet} disabled={!result.rows.length} title="Copy to new sheet"><FileSpreadsheet className="h-3.5 w-3.5" /><span className="hidden sm:inline">Copy to new sheet</span></Btn>
           <Btn size="sm" variant="ghost" onClick={async () => { if (await askConfirm(`Delete pivot "${pivot.name}"?`)) useStore.getState().deletePivot(pivot.id); }} title="Delete pivot"><Trash2 className="h-3.5 w-3.5" /></Btn>
         </div>
         <div className="min-h-0 flex-1 overflow-auto bg-white p-4">
@@ -167,7 +172,7 @@ function PivotEditor({ pivot }: { pivot: PivotDef }) {
           {result.truncated && <p className="mt-2 text-xs text-amber-700">Showing a truncated result — too many combinations. Add filters or fewer fields.</p>}
         </div>
       </div>
-      <aside className="flex w-72 shrink-0 flex-col border-l border-slate-200 bg-white">
+      <SidePane side="right" width={288} open={pane === 'right'} onClose={() => useUi.getState().setPane(null)} title="Pivot fields" className="flex flex-col bg-white">
         <div className="min-h-0 flex-[1_1_40%] overflow-hidden border-b border-slate-200 p-3">
           <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Fields</div>
           <div className="h-[calc(100%-24px)]"><FieldList /></div>
@@ -186,7 +191,7 @@ function PivotEditor({ pivot }: { pivot: PivotDef }) {
             <Checkbox checked={pivot.showSubtotals} onChange={b => upd({ showSubtotals: b })} label="Column subtotals" />
           </div>
         </div>
-      </aside>
+      </SidePane>
     </div>
   );
 }
