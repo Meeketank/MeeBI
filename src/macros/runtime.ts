@@ -2,15 +2,46 @@
 // drives the same store actions as the UI. A whole run is one undo step.
 
 import { useStore } from '../store/store';
-import type { CellStyle, Macro, Raw, Sheet, Value, SheetChartType } from '../engine/types';
+import type { CellStyle, Macro, Raw, Sheet, Value, SheetChartType, CondOp, Range } from '../engine/types';
 import { isError } from '../engine/types';
 import { parseRange, parseA1, rangeToA1, lettersToCol, colToLetters, newId } from '../engine/address';
-import { usedExtent, getRaw } from '../engine/workbook';
+import { usedExtent, getRaw, getStyle, currentRegion } from '../engine/workbook';
+import { makeConditionTest } from '../engine/model';
+import { editDistance } from '../engine/formula/intent';
+import { currencyFormat, defaultCurrencyCode } from '../engine/currency';
 import { askConfirm, askText } from '../ui/ask';
 
 export interface MacroResult { ok: boolean; output: string[]; error?: string; ms: number }
 
 const plain = (v: Value) => (isError(v) ? v.code : v);
+
+/** Condition words accepted by the data helpers (filter, rowsWhere, deleteRowsWhere…). */
+export type MacroOp = CondOp | '=' | '!=' | '<>' | '>' | '>=' | '<' | '<=' | 'is' | 'contains';
+/** [column, operator, value, value2?] */
+export type MacroCondition = [string, MacroOp?, unknown?, unknown?];
+const OPS: Record<string, CondOp> = { '=': 'eq', is: 'eq', '!=': 'neq', '<>': 'neq', '>': 'gt', '>=': 'gte', '<': 'lt', '<=': 'lte' };
+const toOp = (op: string): CondOp => OPS[op] ?? (op as CondOp);
+const normHeader = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '');
+
+/**
+ * Header row and data block of a sheet: the first non-empty row is the header,
+ * columns are the block around it (so stray cells off to the side are left out),
+ * and rows run to the last one with data in those columns (blank rows inside are kept).
+ */
+function dataBlock(sh: Sheet): Range | null {
+  const ext = usedExtent(sh);
+  for (let r = 0; r < ext.rows; r++) {
+    const row = sh.rows[r];
+    if (!row?.some(v => v !== null && v !== '')) continue;
+    let c1 = 0; while (c1 < row.length && (row[c1] === null || row[c1] === '')) c1++;
+    const region = currentRegion(sh, r, c1);
+    const filled = (i: number) => { const x = sh.rows[i]; if (!x) return false; for (let c = region.c1; c <= region.c2; c++) if (x[c] !== null && x[c] !== undefined && x[c] !== '') return true; return false; };
+    let r2 = ext.rows - 1;
+    while (r2 > r && !filled(r2)) r2--;
+    return { r1: r, c1: region.c1, r2, c2: region.c2 };
+  }
+  return null;
+}
 
 function sheetApi(initialName: string) {
   let sheetName = initialName;
@@ -95,6 +126,191 @@ function sheetApi(initialName: string) {
     /** Remove all charts from the sheet. */
     deleteCharts() { tick(); st().updateSheet(s().id, x => ({ ...x, charts: [] }), 'Delete charts'); },
     columnLetter: (n: number) => colToLetters(n - 1),
+
+    // ── data helpers (used by English macros; handy in JavaScript too) ──
+    /** Column letter of a heading, e.g. findColumn("Name") → "B". Accepts a letter too. */
+    findColumn(name: string): string {
+      const sh = s(), b = dataBlock(sh);
+      if (!b) throw new Error(`Sheet "${sh.name}" is empty`);
+      const heads: { c: number; h: string }[] = [];
+      for (let c = b.c1; c <= b.c2; c++) { const v = st().engine.getValue(sh.id, b.r1, c); if (v !== null && v !== '') heads.push({ c, h: String(plain(v)) }); }
+      const want = normHeader(String(name));
+      const hit = heads.find(x => x.h.toLowerCase() === String(name).toLowerCase()) ?? heads.find(x => normHeader(x.h) === want)
+        ?? heads.find(x => want.length >= 3 && (normHeader(x.h).startsWith(want) || normHeader(x.h).includes(want)))
+        ?? heads.find(x => want.length >= 4 && editDistance(normHeader(x.h), want, 2) <= 2);
+      if (hit) return colToLetters(hit.c);
+      if (/^[A-Za-z]{1,3}$/.test(String(name))) return String(name).toUpperCase();
+      throw new Error(`No column called "${name}" on sheet "${sh.name}". Columns are: ${heads.map(x => x.h).join(', ') || '(none)'}`);
+    },
+    /** Headings of the data block. */
+    headers(): string[] {
+      const sh = s(), b = dataBlock(sh);
+      if (!b) return [];
+      const out: string[] = [];
+      for (let c = b.c1; c <= b.c2; c++) out.push(String(plain(st().engine.getValue(sh.id, b.r1, c)) ?? ''));
+      return out;
+    },
+    /**
+     * Heading row plus every row that meets the condition, e.g. rowsWhere("Name", "eq", "Raju"),
+     * or several conditions at once: rowsWhere([["Name", "eq", "Raju"], ["Amount", ">", 100]]).
+     */
+    rowsWhere(column: string | MacroCondition[], op: MacroOp = 'eq', value: unknown = '', value2?: unknown): unknown[][] {
+      tick();
+      const sh = s(), b = dataBlock(sh);
+      if (!b) return [];
+      const conds = (Array.isArray(column) ? column : [[column, op, value, value2] as MacroCondition]).map(([col, o, v, v2]) => ({
+        c: lettersToCol(this.findColumn(col)),
+        test: makeConditionTest(toOp(o ?? 'eq'), String(v ?? ''), v2 === undefined ? undefined : String(v2)),
+      }));
+      const out: unknown[][] = [];
+      const row = (r: number) => { const x: unknown[] = []; for (let j = b.c1; j <= b.c2; j++) x.push(plain(st().engine.getValue(sh.id, r, j))); return x; };
+      out.push(row(b.r1));
+      for (let r = b.r1 + 1; r <= b.r2; r++) if (conds.every(k => k.test(st().engine.getValue(sh.id, r, k.c)))) out.push(row(r));
+      return out;
+    },
+    /** Heading of the first column that contains `value` (used when a filter names only a value). */
+    columnWithValue(value: unknown): string {
+      const sh = s(), b = dataBlock(sh);
+      if (!b) throw new Error(`Sheet "${sh.name}" is empty`);
+      const want = String(value ?? '').toLowerCase();
+      for (let c = b.c1; c <= b.c2; c++) for (let r = b.r1 + 1; r <= b.r2; r++) {
+        const v = st().engine.getValue(sh.id, r, c);
+        if (v !== null && String(plain(v)).toLowerCase() === want) return String(plain(st().engine.getValue(sh.id, b.r1, c)) ?? colToLetters(c));
+      }
+      throw new Error(`"${value}" isn't in any column of sheet "${sh.name}". Say which column to filter, e.g. filter Name is ${value}`);
+    },
+    /** Turn on the sheet's filter buttons and filter one column, like Data → Filter. */
+    filter(column: string, op: MacroOp, value: unknown = '', value2?: unknown) {
+      tick();
+      const sh = s(), b = dataBlock(sh);
+      if (!b) throw new Error(`Sheet "${sh.name}" is empty`);
+      const c = lettersToCol(this.findColumn(column));
+      const crit = { kind: 'condition' as const, op: toOp(op), value: String(value ?? ''), value2: value2 === undefined ? undefined : String(value2) };
+      st().updateSheet(sh.id, x => ({ ...x, filter: { range: x.filter?.range ?? b, criteria: { ...(x.filter?.criteria ?? {}), [c]: crit } } }), 'Filter');
+    },
+    /** Remove the filter from the sheet. */
+    clearFilter() { tick(); st().updateSheet(s().id, x => ({ ...x, filter: undefined }), 'Remove filter'); },
+    /**
+     * Copy the heading row and the matching rows (all rows when no condition) to
+     * another sheet, keeping number formats and column widths. Returns the number of rows copied.
+     */
+    copyRowsTo(target: string, column?: string | MacroCondition[], op?: MacroOp, value?: unknown, value2?: unknown): number {
+      tick();
+      const sh = s(), b = dataBlock(sh);
+      if (!b) return 0;
+      const rows = column && (!Array.isArray(column) || column.length) ? this.rowsWhere(column, op ?? 'eq', value, value2) : this.getValues(rangeToA1(b));
+      const out = workbookApi().sheetOrNew(target);
+      if (out.name.toLowerCase() === sh.name.toLowerCase()) throw new Error('Pick a different sheet to copy the results to');
+      out.clear(out.usedRange(), 'all');
+      out.setValues('A1', rows);
+      const n = b.c2 - b.c1 + 1;
+      out.format(`A1:${colToLetters(n - 1)}1`, { bold: true });
+      const dst = st().wb.sheets.find(x => x.name.toLowerCase() === out.name.toLowerCase())!;
+      st().updateSheet(dst.id, x => {
+        const styles = { ...x.styles }, colWidths = { ...x.colWidths };
+        for (let j = 0; j < n; j++) {
+          const nf = getStyle(sh, b.r1 + 1, b.c1 + j)?.nf;
+          if (sh.colWidths[b.c1 + j]) colWidths[j] = sh.colWidths[b.c1 + j];
+          if (nf) for (let i = 1; i < rows.length; i++) styles[`${i}:${j}`] = { ...(styles[`${i}:${j}`] ?? {}), nf };
+        }
+        return { ...x, styles, colWidths, freeze: { rows: 1, cols: 0 } };
+      }, 'Copy formats');
+      return rows.length - 1;
+    },
+    /** Delete every data row whose `column` meets the condition. Returns how many were deleted. */
+    deleteRowsWhere(column: string, op: MacroOp, value: unknown = '', value2?: unknown): number {
+      tick();
+      const sh = s(), b = dataBlock(sh);
+      if (!b) return 0;
+      const c = lettersToCol(this.findColumn(column));
+      const test = makeConditionTest(toOp(op), String(value ?? ''), value2 === undefined ? undefined : String(value2));
+      const kept: Raw[][] = [];
+      let removed = 0;
+      for (let r = b.r1 + 1; r <= b.r2; r++) {
+        if (test(st().engine.getValue(sh.id, r, c))) { removed++; continue; }
+        const row: Raw[] = [];
+        for (let j = b.c1; j <= b.c2; j++) row.push(getRaw(sh, r, j));
+        kept.push(row);
+      }
+      if (!removed) return 0;
+      const grid: Raw[][] = [];
+      for (let i = 0; i <= b.r2 - b.r1 - 1; i++) grid.push(i < kept.length ? kept[i] : Array(b.c2 - b.c1 + 1).fill(null));
+      st().setRangeRaw(sh.id, b.r1 + 1, b.c1, grid, 'Delete rows');
+      return removed;
+    },
+    /** Remove duplicate data rows (all columns compared). Returns how many were removed. */
+    removeDuplicates(): number {
+      tick();
+      const sh = s(), b = dataBlock(sh);
+      if (!b) return 0;
+      this.activate();
+      const cols: number[] = [];
+      for (let c = b.c1; c <= b.c2; c++) cols.push(c);
+      return st().removeDuplicates(b, cols, true);
+    },
+    /** Fill colour for the data rows whose `column` meets the condition. Returns how many rows. */
+    highlightWhere(column: string, op: MacroOp, value: unknown = '', color = '#fef08a', value2?: unknown): number {
+      tick();
+      const sh = s(), b = dataBlock(sh);
+      if (!b) return 0;
+      const c = lettersToCol(this.findColumn(column));
+      const test = makeConditionTest(toOp(op), String(value ?? ''), value2 === undefined ? undefined : String(value2));
+      let n = 0;
+      for (let r = b.r1 + 1; r <= b.r2; r++) if (test(st().engine.getValue(sh.id, r, c))) { st().styleRange(sh.id, { r1: r, c1: b.c1, r2: r, c2: b.c2 }, { bg: color }); n++; }
+      return n;
+    },
+    /** Number format for a whole data column: "currency", "percent", "date", "number", "integer", "text" or a format code. */
+    formatColumn(column: string, format: string, currency?: string) {
+      tick();
+      const sh = s(), b = dataBlock(sh);
+      if (!b) return;
+      const c = lettersToCol(this.findColumn(column));
+      const code = { percent: '0.00%', date: 'dd-mmm-yyyy', number: '#,##0.00', integer: '#,##0', text: '@' }[format.toLowerCase()]
+        ?? (/^(currency|money)$/i.test(format) ? currencyFormat({ code: currency ?? defaultCurrencyCode(st().wb.settings) }) : format);
+      st().styleRange(sh.id, { r1: b.r1 + 1, c1: c, r2: b.r2, c2: c }, { nf: code });
+    },
+    /** Bold the heading row. */
+    boldHeader() { const b = dataBlock(s()); if (b) st().styleRange(s().id, { ...b, r2: b.r1 }, { b: true }); },
+    /** Add a "Total" row under the data with SUM for each number column (or only the named ones). */
+    addTotalRow(columns?: string[]): string {
+      tick();
+      const sh = s(), b = dataBlock(sh);
+      if (!b) throw new Error(`Sheet "${sh.name}" is empty`);
+      const only = columns?.map(x => lettersToCol(this.findColumn(x)));
+      const r = b.r2 + 1;
+      const cells: [string, string][] = [];
+      for (let c = b.c1; c <= b.c2; c++) {
+        const v = st().engine.getValue(sh.id, b.r1 + 1, c);
+        if (only ? only.includes(c) : typeof v === 'number') cells.push([colToLetters(c) + (r + 1), `=SUM(${colToLetters(c)}${b.r1 + 2}:${colToLetters(c)}${r})`]);
+      }
+      const label = colToLetters(b.c1) + (r + 1);
+      if (!cells.some(([a]) => a === label)) this.setValue(label, 'Total');
+      for (const [a, f] of cells) this.setValue(a, f);
+      st().styleRange(sh.id, { r1: r, c1: b.c1, r2: r, c2: b.c2 }, { b: true, bd: { t: '#4472c4' } });
+      return `${label}:${colToLetters(b.c2)}${r + 1}`;
+    },
+    /** Sum / average / count / min / max of a column (numbers only for the maths ones). */
+    stat(column: string, fn: 'sum' | 'average' | 'count' | 'min' | 'max'): number {
+      const sh = s(), b = dataBlock(sh);
+      if (!b) return 0;
+      const c = lettersToCol(this.findColumn(column));
+      const nums: number[] = [];
+      let count = 0;
+      for (let r = b.r1 + 1; r <= b.r2; r++) { const v = st().engine.getValue(sh.id, r, c); if (v !== null && v !== '') count++; if (typeof v === 'number') nums.push(v); }
+      if (fn === 'count') return count;
+      if (!nums.length) return 0;
+      if (fn === 'sum') return nums.reduce((a, x) => a + x, 0);
+      if (fn === 'average') return nums.reduce((a, x) => a + x, 0) / nums.length;
+      return fn === 'min' ? Math.min(...nums) : Math.max(...nums);
+    },
+    /** Sort the data block by a column (heading name or letter). */
+    sortBy(column: string, ascending = true) {
+      const b = dataBlock(s());
+      if (!b) return;
+      this.sort(rangeToA1(b), [{ column: this.findColumn(column), ascending }], true);
+    },
+    /** The data block (heading row + data), e.g. "A1:F120". */
+    dataRange(): string { const b = dataBlock(s()); return b ? rangeToA1(b) : 'A1'; },
   };
 }
 
@@ -105,6 +321,15 @@ function workbookApi() {
     get sheets(): string[] { return st().wb.sheets.map(s => s.name); },
     sheet: (name: string) => sheetApi(name),
     get activeSheet() { return sheetApi(st().wb.sheets.find(s => s.id === st().activeSheetId)!.name); },
+    /** The sheet with this name, created first if it doesn't exist. */
+    sheetOrNew(name: string) {
+      const have = st().wb.sheets.find(x => x.name.toLowerCase() === name.toLowerCase());
+      return have ? sheetApi(have.name) : this.addSheet(name);
+    },
+    hasSheet: (name: string) => st().wb.sheets.some(x => x.name.toLowerCase() === name.toLowerCase()),
+    hideSheet(name: string) { const sh = st().wb.sheets.find(x => x.name.toLowerCase() === name.toLowerCase()); if (!sh) throw new Error(`No sheet named "${name}"`); st().hideSheet(sh.id, true); },
+    unhideSheet(name: string) { const sh = st().wb.sheets.find(x => x.name.toLowerCase() === name.toLowerCase()); if (!sh) throw new Error(`No sheet named "${name}"`); st().hideSheet(sh.id, false); },
+    deleteSheet(name: string) { const sh = st().wb.sheets.find(x => x.name.toLowerCase() === name.toLowerCase()); if (!sh) throw new Error(`No sheet named "${name}"`); st().deleteSheet(sh.id); },
     addSheet(name?: string) {
       st().addSheet();
       const sh = st().wb.sheets[st().wb.sheets.length - 1];
@@ -188,7 +413,17 @@ export const MACRO_API_DOC = `// Objects available in a macro:
 // sheet.addChart("A1:C13", "line", "Sales by month")    (column, bar, line, area, pie, donut, scatter, combo…)
 // wb.sheet("Sales")            wb.addSheet("Summary")     wb.sheets
 // wb.table("Sales")  → array of row objects              wb.evaluate("SUM(Sales[Revenue])")
-// wb.measure("Total Revenue")  await ui.prompt("Your name?")   ui.alert("Done!")`;
+// wb.measure("Total Revenue")  await ui.prompt("Your name?")   ui.alert("Done!")
+//
+// Working with data by column heading:
+// sheet.findColumn("Name") → "B"          sheet.filter("Name", "eq", "Raju")
+// sheet.rowsWhere("Amount", ">", 100)     sheet.copyRowsTo("Big", "Amount", ">", 100)
+// sheet.copyRowsTo("B", [["Name","eq","Raju"], ["Qty","between",5,10]])
+// sheet.deleteRowsWhere("Status", "eq", "Cancelled")   sheet.removeDuplicates()
+// sheet.highlightWhere("Amount", ">", 5000, "#fecaca")  sheet.sortBy("Amount", false)
+// sheet.formatColumn("Amount", "currency", "USD")      sheet.addTotalRow()
+// sheet.stat("Amount", "average")        wb.sheetOrNew("B")   wb.hideSheet("B")
+// Conditions: eq neq gt gte lt lte between contains notContains begins ends blank notBlank`;
 
 export type SheetApi = ReturnType<typeof sheetApi>;
 export type { Sheet };

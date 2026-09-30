@@ -127,6 +127,21 @@ export function useOutside(ref: React.RefObject<HTMLElement>, onOut: () => void,
   }, [ref, enabled, ignore]);
 }
 
+/**
+ * Stops React events inside a portal from bubbling up the component tree.
+ * React forwards events from a portal to its React parents even though the
+ * portal is drawn elsewhere, so without this a click in a dialog opened from
+ * the grid (chart editor, filter menu…) would also reach the grid and select
+ * the cell underneath, steal focus from inputs, or start a drag.
+ */
+const stop = (e: React.SyntheticEvent) => e.stopPropagation();
+export const portalShield = {
+  onMouseDown: stop, onMouseUp: stop, onClick: stop, onDoubleClick: stop, onContextMenu: stop,
+  onPointerDown: stop, onPointerUp: stop, onPointerMove: stop,
+  onTouchStart: stop, onTouchMove: stop, onTouchEnd: stop,
+  onKeyDown: stop, onKeyUp: stop, onWheel: stop, onDragStart: stop, onDrop: stop,
+} as const;
+
 export interface AnchorRect { left: number; top: number; bottom: number; right: number }
 
 export function Popover({ anchor, onClose, children, className, align = 'start', placement = 'below', ignore, onMouseEnter, onMouseLeave }: {
@@ -148,10 +163,9 @@ export function Popover({ anchor, onClose, children, className, align = 'start',
     setPos({ left, top, up });
   }, [anchor.left, anchor.top, anchor.right, anchor.bottom, align, placement]);
   return createPortal(
-    <div ref={ref} data-layer="" onMouseEnter={onMouseEnter} onMouseLeave={onMouseLeave}
+    <div ref={ref} data-layer="" {...portalShield} onMouseEnter={onMouseEnter} onMouseLeave={onMouseLeave}
       style={{ left: pos?.left ?? anchor.left, top: pos?.top ?? anchor.bottom, visibility: pos ? 'visible' : 'hidden', maxHeight: 'calc(100dvh - 16px)', maxWidth: 'calc(100vw - 16px)', overflowY: 'auto', transformOrigin: placement === 'right' ? 'left top' : pos?.up ? 'left bottom' : 'left top' }}
-      className={cx('fixed z-[1000] rounded-lg border border-slate-200 bg-white shadow-xl shadow-slate-900/10', pos && 'anim-pop', className)}
-      onMouseDown={e => e.stopPropagation()}>
+      className={cx('fixed z-[1000] rounded-lg border border-slate-200 bg-white shadow-xl shadow-slate-900/10', pos && 'anim-pop', className)}>
       {children}
     </div>,
     document.body,
@@ -245,7 +259,7 @@ export function Modal({ title, onClose, children, footer, width = 480 }: { title
     return () => document.removeEventListener('keydown', k, true);
   }, [onClose]);
   return createPortal(
-    <div className="anim-fade fixed inset-0 z-[900] flex items-end justify-center bg-slate-900/40 backdrop-blur-[1px] sm:items-center sm:p-4" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>
+    <div className="anim-fade fixed inset-0 z-[900] flex items-end justify-center bg-slate-900/40 backdrop-blur-[1px] sm:items-center sm:p-4" {...portalShield} onMouseDown={e => { e.stopPropagation(); if (e.target === e.currentTarget) onClose(); }}>
       <div role="dialog" aria-modal="true" className="anim-rise flex max-h-[92dvh] w-full flex-col rounded-t-2xl bg-white shadow-2xl sm:max-h-[90vh] sm:rounded-xl" style={{ maxWidth: width }}>
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3">
           <h2 className="text-base font-semibold text-slate-900">{title}</h2>
@@ -347,7 +361,7 @@ export function SidePane({ side, width, open, onClose, title, className, childre
   if (!mobile) return <aside className={cx('no-print shrink-0 border-slate-200', side === 'left' ? 'border-r' : 'border-l', className)} style={{ width }}>{children}</aside>;
   if (!open) return null;
   return createPortal(
-    <div className="fixed inset-0 z-[800] flex" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>
+    <div className="fixed inset-0 z-[800] flex" {...portalShield} onMouseDown={e => { e.stopPropagation(); if (e.target === e.currentTarget) onClose(); }}>
       <div className="anim-fade pointer-events-none absolute inset-0 bg-slate-900/30" />
       <aside role="dialog" aria-label={title} className={cx('relative flex h-full flex-col bg-white shadow-2xl', side === 'right' ? 'anim-drawer-right ml-auto' : 'anim-drawer-left')} style={{ width: `min(88vw, ${Math.max(width, 300)}px)` }}>
         <div className="flex h-11 shrink-0 items-center justify-between border-b border-slate-200 px-3">

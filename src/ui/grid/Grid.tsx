@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, Filter as FilterIcon } from 'lucide-react';
+import { currencyFormat, defaultCurrencyCode } from '../../engine/currency';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { useEdit, editTextFor, formulaRefs, valueTitle, canInsertRef, tabStart } from './edit';
@@ -516,14 +517,15 @@ export function Grid() {
     if (k === 'F2' && e.shiftKey) { e.preventDefault(); useUi.getState().open('note'); return; }
     if (ctrl && (k === 'PageDown' || k === 'PageUp')) {
       e.preventDefault();
-      const i = s.wb.sheets.findIndex(x => x.id === sid);
-      const next = s.wb.sheets[(i + (k === 'PageDown' ? 1 : -1) + s.wb.sheets.length) % s.wb.sheets.length];
-      s.setActiveSheet(next.id);
+      const shown = s.wb.sheets.filter(x => !x.hidden);
+      const i = shown.findIndex(x => x.id === sid);
+      const next = shown[(i + (k === 'PageDown' ? 1 : -1) + shown.length) % shown.length];
+      if (next) s.setActiveSheet(next.id);
       return;
     }
     if (ctrl && e.shiftKey) {
       // number format and border shortcuts (Ctrl+Shift+$ % # @ ! ~ ^ & _)
-      const fmts: Record<string, string | undefined> = { '$': `"${s.wb.settings.currency}"#,##0.00`, '%': '0%', '#': 'dd-mmm-yy', '@': 'h:mm AM/PM', '!': '#,##0.00', '~': undefined, '^': '0.00E+00' };
+      const fmts: Record<string, string | undefined> = { '$': currencyFormat({ code: defaultCurrencyCode(s.wb.settings) }), '%': '0%', '#': 'dd-mmm-yy', '@': 'h:mm AM/PM', '!': '#,##0.00', '~': undefined, '^': '0.00E+00' };
       if (k in fmts) { e.preventDefault(); s.styleSelection({ nf: fmts[k] }); return; }
       if (k === '&') { e.preventDefault(); outlineBorder(); return; }
       if (k === '_') { e.preventDefault(); s.styleSelection({ bd: undefined }); return; }

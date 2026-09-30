@@ -80,6 +80,7 @@ export async function exportXlsx(wb: Workbook, engine: CalcEngine, opts: ExportO
   book.created = new Date();
   for (const sheet of wb.sheets) {
     const ws = book.addWorksheet(sheet.name, {
+      state: sheet.hidden ? 'hidden' : 'visible',
       views: sheet.freeze.rows || sheet.freeze.cols
         ? [{ state: 'frozen', xSplit: sheet.freeze.cols, ySplit: sheet.freeze.rows, showGridLines: sheet.showGridlines !== false }]
         : [{ showGridLines: sheet.showGridlines !== false }],

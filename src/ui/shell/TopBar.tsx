@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import { FileSpreadsheet, FolderOpen, Save, Download, Upload, Undo2, Redo2, Plus, Settings, Keyboard, Home, CheckCircle2, Sparkles, FileDown, Printer, History, Search, Wand2 } from 'lucide-react';
+import { defaultCurrencyCode, currencyByCode } from '../../engine/currency';
+import { CurrencySelect } from '../grid/CurrencyPicker';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { Menu, MenuTrigger, EditableText, IconBtn, Modal, Btn, Field, Select } from '../common';
@@ -76,15 +78,20 @@ export function TopBar() {
 function SettingsDialog({ onClose }: { onClose: () => void }) {
   const settings = useStore(s => s.wb.settings);
   const [order, setOrder] = useState(settings.dateOrder);
-  const [cur, setCur] = useState(settings.currency);
+  const [cur, setCur] = useState(defaultCurrencyCode(settings));
+  const save = () => {
+    const c = currencyByCode(cur);
+    useStore.getState().setSettings({ dateOrder: order, currencyCode: cur, currency: c ? c.symbol.trim() : cur });
+    onClose();
+  };
   return (
-    <Modal title="Workbook settings" onClose={onClose} width={420} footer={<><Btn onClick={onClose}>Cancel</Btn><Btn variant="primary" onClick={() => { useStore.getState().setSettings({ dateOrder: order, currency: cur }); onClose(); }}>Save</Btn></>}>
+    <Modal title="Workbook settings" onClose={onClose} width={460} footer={<><Btn onClick={onClose}>Cancel</Btn><Btn variant="primary" onClick={save}>Save</Btn></>}>
       <div className="space-y-3">
         <Field label="Date entry order" hint="How ambiguous dates like 03/04/2025 are read when you type or import them.">
           <Select value={order} onChange={v => setOrder(v as 'dmy')} options={[{ value: 'dmy', label: 'Day / Month / Year (03/04 = 3 April)' }, { value: 'mdy', label: 'Month / Day / Year (03/04 = March 4)' }, { value: 'ymd', label: 'Year-Month-Day' }]} />
         </Field>
-        <Field label="Default currency symbol">
-          <Select value={cur} onChange={setCur} options={['₹', '$', '€', '£', '¥'].map(c => ({ value: c, label: c }))} />
+        <Field label="Default currency" hint="Used by the currency button, Ctrl+Shift+$ and auto-formatting. Any cell can use any other currency from Home → Number.">
+          <CurrencySelect value={cur} onChange={setCur} />
         </Field>
       </div>
     </Modal>

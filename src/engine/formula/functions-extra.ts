@@ -6,10 +6,11 @@
 // AMORDEGRC and the securities functions (PRICE, YIELD, DURATION, COUP*…).
 
 import { CellError, isError, type Value } from '../types';
-import { Matrix, Lambda, isLambda, invokeLambda, scalar, err, evaluate, type FnImpl, type Result, type EvalContext, type FunctionRegistry } from './evaluator';
+import { Matrix, Lambda, isLambda, invokeLambda, scalar, err, evaluate, lift, type FnImpl, type Result, type EvalContext, type FunctionRegistry } from './evaluator';
 import type { Node } from './parser';
 import { formatValue } from '../format';
 import { colToLetters } from '../address';
+import { crossRate } from '../currency';
 
 interface Helpers {
   eager: (f: (args: Result[], ctx: EvalContext) => Result) => FnImpl;
@@ -284,6 +285,34 @@ export function registerExtra(def: (names: string | string[], impl: FnImpl) => v
     const i = typeof v === 'string' ? ctx.info.sheetIndex(v) : 0;
     return i || err('#N/A');
   });
+  // ── currency: rates are stored with the workbook and refreshed only on request ──
+  const fxErr = (ctx: EvalContext, from: string, to: string) => new CellError('#N/A', ctx.fx?.()
+    ? `No exchange rate for ${from.toUpperCase()}→${to.toUpperCase()}`
+    : 'No exchange rates yet. Use Data → Exchange rates → Refresh to download them');
+  const fxRate = (ctx: EvalContext, from: Value, to: Value): Value => {
+    const f = h.txt(from), t = h.txt(to);
+    const r = crossRate(ctx.fx?.(), f, t);
+    return r === null ? fxErr(ctx, f, t) : r;
+  };
+  def(['FXRATE', 'EXCHANGERATE', 'CURRENCYRATE'], eager((args, ctx) => {
+    if (args.length !== 2) return err('#VALUE!', 'FXRATE(from, to)');
+    return lift(args, (a, b) => { try { return fxRate(ctx, a, b); } catch (e) { if (e instanceof CellError) return e; throw e; } });
+  }));
+  def(['FXCONVERT', 'CONVERTCURRENCY', 'CURRENCYCONVERT'], eager((args, ctx) => {
+    if (args.length !== 3) return err('#VALUE!', 'FXCONVERT(amount, from, to)');
+    return lift(args, (amt, a, b) => {
+      try {
+        if (amt === null || amt === '') return null;
+        const r = fxRate(ctx, a, b);
+        return isError(r) ? r : h.num(amt) * (r as number);
+      } catch (e) { if (e instanceof CellError) return e; throw e; }
+    });
+  }));
+  /** When the stored rates were downloaded (a date-time serial), for "rates as of …" labels. */
+  def(['FXDATE', 'FXUPDATED'], eager((_args, ctx) => {
+    const fx = ctx.fx?.();
+    return fx ? (Date.parse(fx.at) - Date.UTC(1899, 11, 30)) / 86400000 - new Date(fx.at).getTimezoneOffset() / 1440 : err('#N/A', 'No exchange rates yet');
+  }));
   def('SHEETS', (nodes, _ev, ctx) => (!ctx.info ? err('#N/A') : nodes.length ? 1 : ctx.info.sheetCount()));
   def('AREAS', nodes => (nodes[0]?.k === 'ref' || nodes[0]?.k === 'struct' ? 1 : err('#VALUE!')));
   def('FORMULATEXT', (nodes, _ev, ctx) => {
