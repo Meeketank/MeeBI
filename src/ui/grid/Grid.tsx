@@ -9,13 +9,15 @@ import { buildCondFormats } from './condFormat';
 import { FilterMenu } from './FilterMenu';
 import { GridContextMenu } from './GridContextMenu';
 import { rememberCopied, lastTsv } from './clipboard';
+import { outlineBorder, trace as traceCells } from './actions';
 import type { Range, CellStyle, Sheet, Value } from '../../engine/types';
 import { isError } from '../../engine/types';
 import { colToLetters, normRange, inRange, cellKey } from '../../engine/address';
-import { getStyle, usedExtent, DEFAULT_COL_WIDTH } from '../../engine/workbook';
+import { getStyle, usedExtent, currentRegion, DEFAULT_COL_WIDTH } from '../../engine/workbook';
 import { formatValue } from '../../engine/format';
 import { isFormula } from '../../engine/formula/parser';
-import type { AnchorRect } from '../common';
+import { Popover, type AnchorRect } from '../common';
+import { validationAt, listOptions } from '../../engine/validation';
 
 const DEFAULT_SEL = { anchor: { r: 0, c: 0 }, focus: { r: 0, c: 0 } };
 
@@ -59,6 +61,7 @@ export function Grid() {
   const [resizing, setResizing] = useState<{ kind: 'col' | 'row'; idx: number; start: number; orig: number; size: number } | null>(null);
   const [fillDrag, setFillDrag] = useState<Range | null>(null);
   const [filterMenu, setFilterMenu] = useState<{ col: number; rect: AnchorRect } | null>(null);
+  const [dvMenu, setDvMenu] = useState<{ r: number; c: number; rect: AnchorRect } | null>(null);
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; area: 'cell' | 'col' | 'row' } | null>(null);
 
   const sid = sheet.id;
@@ -209,6 +212,10 @@ export function Grid() {
     if (target.closest('[data-noselect]')) return;
     const hit = cellAt(e.clientX, e.clientY);
     const ed = useEdit.getState();
+    if ((e.ctrlKey || e.metaKey) && hit.area === 'cell' && !ed.active) {
+      const url = sheet.links?.[cellKey(hit.r, hit.c)];
+      if (url) { e.preventDefault(); window.open(/^[a-z]+:/i.test(url) ? url : 'https://' + url, '_blank', 'noopener,noreferrer'); return; }
+    }
     // resize handles
     if (target.dataset.resize === 'col') {
       const c = +target.dataset.idx!;
@@ -389,6 +396,7 @@ export function Grid() {
     const cur = sel.focus;
     const pageRows = Math.max(1, Math.floor((vp.h - hh) / (24 * zoom)) - 1);
     const arrows: Record<string, [number, number]> = { ArrowDown: [1, 0], ArrowUp: [-1, 0], ArrowRight: [0, 1], ArrowLeft: [0, -1] };
+    if (k === 'ArrowDown' && e.altKey) { e.preventDefault(); openValidationList(); return; }
     if (arrows[k]) {
       e.preventDefault();
       const [dr, dc] = arrows[k];
@@ -413,7 +421,7 @@ export function Grid() {
       moveSel(step(cur, e.shiftKey ? -1 : 1, 0), false);
       return;
     }
-    if (k === 'F2') { e.preventDefault(); edit.start(sid, sel.anchor.r, sel.anchor.c, editTextFor(sheet, sel.anchor.r, sel.anchor.c, getValue(sel.anchor.r, sel.anchor.c)), 'edit'); return; }
+    if (k === 'F2' && !e.shiftKey) { e.preventDefault(); edit.start(sid, sel.anchor.r, sel.anchor.c, editTextFor(sheet, sel.anchor.r, sel.anchor.c, getValue(sel.anchor.r, sel.anchor.c)), 'edit'); return; }
     if (k === 'Delete' || k === 'Backspace') {
       e.preventDefault();
       if (k === 'Backspace' && selRange.r1 === selRange.r2 && selRange.c1 === selRange.c2) { edit.start(sid, sel.anchor.r, sel.anchor.c, '', 'enter'); return; }
@@ -421,8 +429,41 @@ export function Grid() {
       return;
     }
     if (k === 'Escape') { if (s.clipboard) useStore.setState({ clipboard: null }); useUi.getState().setFormatPainter(null); useUi.getState().setTrace(null); return; }
+    if (k === 'F4' && !ctrl) { e.preventDefault(); s.repeatLast(); return; }
+    if (k === 'F9') { e.preventDefault(); s.engine.fullRecalc(s.wb); useStore.setState({ gen: s.engine.generation }); return; }
+    if (k === 'F11' && e.shiftKey) { e.preventDefault(); s.addSheet(); return; }
+    if (k === 'F2' && e.shiftKey) { e.preventDefault(); useUi.getState().open('note'); return; }
+    if (ctrl && (k === 'PageDown' || k === 'PageUp')) {
+      e.preventDefault();
+      const i = s.wb.sheets.findIndex(x => x.id === sid);
+      const next = s.wb.sheets[(i + (k === 'PageDown' ? 1 : -1) + s.wb.sheets.length) % s.wb.sheets.length];
+      s.setActiveSheet(next.id);
+      return;
+    }
+    if (ctrl && e.shiftKey) {
+      // number format and border shortcuts (Ctrl+Shift+$ % # @ ! ~ ^ & _)
+      const fmts: Record<string, string | undefined> = { '$': `"${s.wb.settings.currency}"#,##0.00`, '%': '0%', '#': 'dd-mmm-yy', '@': 'h:mm AM/PM', '!': '#,##0.00', '~': undefined, '^': '0.00E+00' };
+      if (k in fmts) { e.preventDefault(); s.styleSelection({ nf: fmts[k] }); return; }
+      if (k === '&') { e.preventDefault(); outlineBorder(); return; }
+      if (k === '_') { e.preventDefault(); s.styleSelection({ bd: undefined }); return; }
+      if (k === ':') { e.preventDefault(); const n = new Date(); s.setCellInput(sid, sel.anchor.r, sel.anchor.c, `${n.getHours()}:${String(n.getMinutes()).padStart(2, '0')}`); return; }
+      if (k === '"') { e.preventDefault(); if (sel.anchor.r > 0) { const v = getValue(sel.anchor.r - 1, sel.anchor.c); edit.start(sid, sel.anchor.r, sel.anchor.c, v === null || isError(v) ? '' : String(v), 'enter'); } return; }
+      if (k === '*') { e.preventDefault(); const rg = currentRegion(sheet, sel.anchor.r, sel.anchor.c); s.select(sid, { r: rg.r1, c: rg.c1 }, { r: rg.r2, c: rg.c2 }); return; }
+      if (k === '(') { e.preventDefault(); s.hideRows(Array.from({ length: selRange.r2 - selRange.r1 + 3 }, (_, i) => Math.max(0, selRange.r1 - 1) + i), false); return; }
+      if (k === ')') { e.preventDefault(); s.hideCols(Array.from({ length: selRange.c2 - selRange.c1 + 3 }, (_, i) => Math.max(0, selRange.c1 - 1) + i), false); return; }
+    }
     if (ctrl) {
       const lk = k.toLowerCase();
+      if (lk === 'e') { e.preventDefault(); const n = s.flashFill(sid, sel.anchor.r, sel.anchor.c); s.toast(n ? `Flash Fill filled ${n} cell${n > 1 ? 's' : ''}.` : 'Flash Fill needs one or two examples typed next to your data, then press Ctrl+E below them.', n ? 'success' : 'info'); return; }
+      if (lk === 'k') { e.preventDefault(); useUi.getState().open('link'); return; }
+      if (k === '5') { e.preventDefault(); const st = getStyle(sheet, sel.anchor.r, sel.anchor.c); s.styleSelection({ s: !st?.s }); return; }
+      if (k === '9') { e.preventDefault(); s.hideRows(Array.from({ length: selRange.r2 - selRange.r1 + 1 }, (_, i) => selRange.r1 + i), true); return; }
+      if (k === '0') { e.preventDefault(); s.hideCols(Array.from({ length: selRange.c2 - selRange.c1 + 1 }, (_, i) => selRange.c1 + i), true); return; }
+      if (k === "'") { e.preventDefault(); if (sel.anchor.r > 0) { const raw = sheet.rows[sel.anchor.r - 1]?.[sel.anchor.c]; edit.start(sid, sel.anchor.r, sel.anchor.c, raw === null || raw === undefined ? '' : String(raw), 'edit'); } return; }
+      if (k === '[') { e.preventDefault(); traceCells('pre'); return; }
+      if (k === ']') { e.preventDefault(); traceCells('dep'); return; }
+      if (k === 'Backspace') { e.preventDefault(); ensureVisible(sel.anchor.r, sel.anchor.c); return; }
+      if (lk === 'p') { e.preventDefault(); window.print(); return; }
       if (lk === 'a') { e.preventDefault(); s.select(sid, { r: 0, c: 0 }, { r: sheet.rowCount - 1, c: sheet.colCount - 1 }); return; }
       if (lk === 'z') { e.preventDefault(); if (e.shiftKey) s.redo(); else s.undo(); return; }
       if (lk === 'y') { e.preventDefault(); s.redo(); return; }
@@ -590,9 +631,12 @@ export function Grid() {
       zIndex: z ?? (spanR ? 1 : undefined),
       wordBreak: st.wrap ? 'break-word' : undefined,
     };
+    const note = sheet.notes?.[cellKey(r, c)];
+    const link = sheet.links?.[cellKey(r, c)];
     const inFilterHeader = sheet.filter && r === sheet.filter.range.r1 && c >= sheet.filter.range.c1 && c <= sheet.filter.range.c2;
     return (
-      <div key={`${r}:${c}`} className="gc" style={style} title={valueTitle(v) ?? (text.length > 30 && !st.wrap ? text : undefined)}>
+      <div key={`${r}:${c}`} className="gc" style={style} title={[note && `Note: ${note}`, link && `${link}\nCtrl+click to open`, valueTitle(v) ?? (text.length > 30 && !st.wrap ? text : undefined)].filter(Boolean).join('\n') || undefined}>
+        {note && <span className="pointer-events-none absolute right-0 top-0 h-0 w-0 border-l-[6px] border-t-[6px] border-l-transparent border-t-red-500" />}
         {cfr?.bar && <div className="absolute inset-y-[3px] left-0.5 rounded-sm opacity-70" style={{ width: `${cfr.bar.pct * 100}%`, background: `linear-gradient(90deg, ${cfr.bar.color}, ${cfr.bar.color}55)` }} />}
         <span className="relative truncate-none">{text}</span>
         {inFilterHeader && (
@@ -720,6 +764,31 @@ export function Grid() {
     return <div key={key} className="absolute overflow-hidden" style={{ left: 0, top, width: hw, height }}>{out}</div>;
   };
 
+  const activeDv = validationAt(sheet, sel.anchor.r, sel.anchor.c);
+  function openValidationList() {
+    const dv = validationAt(sheet, sel.anchor.r, sel.anchor.c);
+    if (!dv || dv.rule.kind !== 'list') return;
+    const rc = screenRect(mergeRangeAt(sheet, sel.anchor.r, sel.anchor.c));
+    const box = scrollerRef.current!.getBoundingClientRect();
+    setDvMenu({ r: sel.anchor.r, c: sel.anchor.c, rect: { left: box.left + rc.left, right: box.left + rc.left + rc.width, top: box.top + rc.top, bottom: box.top + rc.top + rc.height } });
+  }
+  let dvEl: React.ReactNode = null;
+  if (activeDv && !edit.active && selRange.r1 === selRange.r2 && selRange.c1 === selRange.c2) {
+    const rc = screenRect(mergeRangeAt(sheet, sel.anchor.r, sel.anchor.c));
+    dvEl = (
+      <>
+        {activeDv.rule.kind === 'list' && (
+          <button type="button" data-noselect title="Choose from list (Alt+Down)" onMouseDown={e => { e.stopPropagation(); e.preventDefault(); openValidationList(); }}
+            className="absolute z-[15] flex h-[18px] w-[18px] items-center justify-center rounded-sm border border-slate-300 bg-white text-slate-600 shadow-sm hover:bg-slate-100"
+            style={{ left: rc.left + rc.width + 2, top: rc.top + Math.max(0, (rc.height - 18) / 2) }}><ChevronDown className="h-3 w-3" /></button>
+        )}
+        {activeDv.inputMessage && (
+          <div className="pointer-events-none absolute z-[15] max-w-[240px] rounded border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] text-amber-900 shadow" style={{ left: rc.left + 8, top: rc.top + rc.height + 4 }}>{activeDv.inputMessage}</div>
+        )}
+      </>
+    );
+  }
+
   // editor overlay position
   let editorEl: React.ReactNode = null;
   if (edit.active && edit.sheetId === sid && edit.origin === 'cell') {
@@ -763,6 +832,7 @@ export function Grid() {
             <div className="absolute bottom-1 right-1 h-0 w-0 border-b-[8px] border-l-[8px] border-b-slate-400 border-l-transparent" />
           </div>
           {editorEl}
+          {dvEl}
         </div>
         <div style={{ width: spacerW, height: spacerH, marginTop: -vp.h }} />
       </div>
@@ -770,6 +840,13 @@ export function Grid() {
         onKeyDown={onKeyDown} onCopy={e => onCopy(e, false)} onCut={e => onCopy(e, true)} onPaste={onPaste}
         onChange={e => { e.currentTarget.value = ''; }} />
       {filterMenu && sheet.filter && <FilterMenu col={filterMenu.col} anchor={filterMenu.rect} onClose={() => setFilterMenu(null)} getValue={getValue} />}
+      {dvMenu && (
+        <Popover anchor={dvMenu.rect} onClose={() => { setDvMenu(null); focusGrid(); }} className="max-h-72 min-w-[160px] overflow-auto py-1">
+          {listOptions(validationAt(sheet, dvMenu.r, dvMenu.c)!, engine, sid, dvMenu.r, dvMenu.c).map(o => (
+            <button type="button" key={o} className="block w-full px-3 py-1 text-left text-sm hover:bg-blue-50" onClick={() => { const err = store().setCellInput(sid, dvMenu.r, dvMenu.c, o); if (err) store().toast(err, 'error'); setDvMenu(null); focusGrid(); }}>{o}</button>
+          ))}
+        </Popover>
+      )}
       {ctxMenu && <GridContextMenu x={ctxMenu.x} y={ctxMenu.y} area={ctxMenu.area} onClose={() => { setCtxMenu(null); focusGrid(); }} />}
     </div>
   );

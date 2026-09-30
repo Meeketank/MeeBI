@@ -5,7 +5,9 @@ import {
   AlignVerticalJustifyStart, AlignVerticalJustifyCenter, AlignVerticalJustifyEnd, WrapText, Merge, Percent, Sigma, ArrowDownAZ, ArrowDownZA, Filter, FilterX,
   Search, Table2, LayoutGrid, BarChart3, FunctionSquare, Snowflake, Grid3x3, Eraser, Rows, Columns, Trash2, Crosshair, Target, Split, CopyPlus,
   Database, Link2, Calculator, ZoomIn, ZoomOut, Square, Replace, Upload, Settings2, TableProperties, Eye, ListFilter,
+  StickyNote, Tag, Sparkles, ListChecks, Lock, Unlock, History, Code2, Circle, Play,
 } from 'lucide-react';
+import { runMacro } from '../../macros/runtime';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { IconBtn, Menu, MenuTrigger, ColorButton, cx, type MenuItem } from '../common';
@@ -20,7 +22,7 @@ import type { CellStyle, CondOp, Range } from '../../engine/types';
 import { quickChartFromSelection } from '../report/quick';
 import { importIntoWorkbook } from '../shell/fileActions';
 
-type Tab = 'Home' | 'Insert' | 'Formulas' | 'Data' | 'View';
+type Tab = 'Home' | 'Insert' | 'Formulas' | 'Data' | 'Review' | 'View' | 'Developer';
 
 const FONTS = ['Inter', 'Arial', 'Calibri', 'Cambria', 'Courier New', 'Georgia', 'Segoe UI', 'Tahoma', 'Times New Roman', 'Verdana'];
 const SIZES = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 36, 48];
@@ -110,7 +112,7 @@ export function Ribbon() {
     }, 'Borders');
   };
 
-  const tabs: Tab[] = ['Home', 'Insert', 'Formulas', 'Data', 'View'];
+  const tabs: Tab[] = ['Home', 'Insert', 'Formulas', 'Data', 'Review', 'View', 'Developer'];
 
   return (
     <div className="shrink-0 border-b border-slate-200 bg-slate-50">
@@ -254,6 +256,10 @@ export function Ribbon() {
               <RibbonBig icon={<Table2 className="h-4 w-4" />} label="Table" onClick={() => ui.open('createTable')} />
               <RibbonBig icon={<LayoutGrid className="h-4 w-4" />} label="PivotTable" onClick={() => insertPivot()} />
             </Group>
+            <Group label="Links & notes">
+              <RibbonBig icon={<Link2 className="h-4 w-4" />} label="Link" onClick={() => ui.open('link')} />
+              <RibbonBig icon={<StickyNote className="h-4 w-4" />} label="Note" onClick={() => ui.open('note')} />
+            </Group>
             <Group label="Charts">
               <RibbonBig icon={<BarChart3 className="h-4 w-4" />} label="Quick chart" onClick={() => quickChartFromSelection()} />
             </Group>
@@ -270,6 +276,9 @@ export function Ribbon() {
               {FUNCTION_CATEGORIES.map(cat => (
                 <Menu key={cat} trigger={o => <MenuTrigger open={o} label={cat} />} items={Object.values(FUNCTION_HELP).filter(f => f.cat === cat).map(f => ({ label: f.name, onClick: () => insertFn(f.name) }))} />
               ))}
+            </Group>
+            <Group label="Defined names">
+              <RibbonBig icon={<Tag className="h-4 w-4" />} label="Name manager" onClick={() => ui.open('nameManager')} />
             </Group>
             <Group label="Auditing">
               <RibbonBig icon={<Crosshair className="h-4 w-4" />} label="Precedents" onClick={() => trace('pre')} />
@@ -295,6 +304,8 @@ export function Ribbon() {
               <RibbonBig icon={<FilterX className="h-4 w-4" />} label="Clear" onClick={() => s().updateSheet(sheet.id, x => (x.filter ? { ...x, filter: { ...x.filter, criteria: {} } } : x), 'Clear filters')} />
             </Group>
             <Group label="Data tools">
+              <RibbonBig icon={<Sparkles className="h-4 w-4" />} label="Flash fill" onClick={() => { const a = s().selectedRange(); const n = s().flashFill(sheet.id, a.r1, a.c1); s().toast(n ? `Flash Fill filled ${n} cells.` : 'Type one or two examples next to your data, select the next empty cell and try again.', n ? 'success' : 'info'); }} />
+              <RibbonBig icon={<ListChecks className="h-4 w-4" />} label="Validation" onClick={() => ui.open('dataValidation')} />
               <RibbonBig icon={<Split className="h-4 w-4" />} label="Text to columns" onClick={() => ui.open('textToColumns')} />
               <RibbonBig icon={<CopyPlus className="h-4 w-4" />} label="Remove duplicates" onClick={() => ui.open('removeDuplicates')} />
               <RibbonBig icon={<Target className="h-4 w-4" />} label="Goal seek" onClick={() => ui.open('goalSeek')} />
@@ -303,6 +314,34 @@ export function Ribbon() {
               <RibbonBig icon={<TableProperties className="h-4 w-4" />} label="Create table" onClick={() => ui.open('createTable')} />
               <RibbonBig icon={<Link2 className="h-4 w-4" />} label="Relationships" onClick={() => s().setView('data')} />
               <RibbonBig icon={<Database className="h-4 w-4" />} label="Measures" onClick={() => s().setView('data')} />
+            </Group>
+          </>
+        )}
+        {tab === 'Review' && (
+          <>
+            <Group label="Notes">
+              <RibbonBig icon={<StickyNote className="h-4 w-4" />} label="New / edit note" onClick={() => ui.open('note')} />
+              <RibbonBig icon={<Trash2 className="h-4 w-4" />} label="Delete note" onClick={() => s().setNote(sheet.id, anchor.r, anchor.c, null)} />
+            </Group>
+            <Group label="Protect">
+              <RibbonBig icon={sheet.protected ? <Unlock className="h-4 w-4" /> : <Lock className="h-4 w-4" />} label={sheet.protected ? 'Unprotect sheet' : 'Protect sheet'} active={sheet.protected} onClick={() => ui.open('protect')} />
+            </Group>
+            <Group label="History">
+              <RibbonBig icon={<History className="h-4 w-4" />} label="Version history" onClick={() => ui.open('versions')} />
+            </Group>
+          </>
+        )}
+        {tab === 'Developer' && (
+          <>
+            <Group label="Code">
+              <RibbonBig icon={<Code2 className="h-4 w-4" />} label="Macros" onClick={() => ui.open('macros')} />
+              {useStore.getState().recording
+                ? <RibbonBig icon={<Square className="h-4 w-4 text-red-600" />} label="Stop recording" onClick={() => { const lines = s().stopRecording(); ui.open('macros', { code: `// Recorded ${new Date().toLocaleString()}\n` + (lines ?? []).join('\n') }); }} />
+                : <RibbonBig icon={<Circle className="h-4 w-4 text-red-600" />} label="Record macro" onClick={() => { s().startRecording(); s().toast('Recording… your edits are being written as a macro.', 'info'); }} />}
+            </Group>
+            <Group label="Run">
+              {(useStore.getState().wb.macros ?? []).slice(0, 6).map(m => <RibbonBig key={m.id} icon={<Play className="h-4 w-4 text-emerald-600" />} label={m.name} onClick={() => runMacro(m).then(r => { if (!r.ok) s().toast(r.error ?? 'Macro failed', 'error'); })} />)}
+              {!(useStore.getState().wb.macros ?? []).length && <span className="px-2 text-xs text-slate-400">No macros yet</span>}
             </Group>
           </>
         )}

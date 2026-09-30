@@ -154,6 +154,7 @@ export class CalcEngine {
     const structural =
       prev.sheets.length !== next.sheets.length ||
       prev.tables !== next.tables ||
+      prev.names !== next.names ||
       prev.sheets.some((s, i) => s.id !== next.sheets[i].id || s.name !== next.sheets[i].name);
     if (structural) { this.fullRecalc(next); return; }
 
@@ -431,6 +432,12 @@ export class CalcEngine {
       name: name => {
         const t = this.tableByName.get(name.toLowerCase());
         if (t) return this.resolveStruct({ table: t.name, thisRow: false, spec: 'data' }, sheet, r, c);
+        const nr = this.wb.names?.find(n => n.name.toLowerCase() === name.toLowerCase());
+        if (nr) {
+          const ast = parseCached('=' + nr.ref.replace(/^=/, ''));
+          if (ast instanceof FormulaSyntaxError) return new CellError('#NAME?', `Bad definition for ${nr.name}`);
+          return evaluate(ast, this.makeCtx(sheet, r, c), registry);
+        }
         return new CellError('#NAME?', `Unknown name ${name}`);
       },
       usedExtent: sheetName => {

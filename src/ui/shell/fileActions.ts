@@ -4,6 +4,7 @@ import { importFile, mergeImport } from '../../io/importer';
 import { workbookFromFile, workbookToBlob } from '../../io/persist';
 import { exportXlsx, exportCsv, downloadBlob } from '../../io/exporter';
 import { sampleWorkbook } from '../../io/sample';
+import { setMacrosEnabled } from '../../macros/runtime';
 
 export const SPREADSHEET_ACCEPT = '.xlsx,.xlsm,.xls,.ods,.csv,.tsv,.txt';
 export const ALL_ACCEPT = `.meebi,.tank,.json,${SPREADSHEET_ACCEPT}`;
@@ -26,9 +27,12 @@ export async function openFile(file: File) {
   try {
     if (isWorkbookFile(file.name)) {
       const { wb, note } = await workbookFromFile(file);
+      setMacrosEnabled(!wb.macros?.length);
       s.openWorkbook(wb, note);
+      if (wb.macros?.length) s.toast('This workbook contains macros. They stay disabled until you choose to run one.', 'info');
       return;
     }
+    if (/\.xlsm$/i.test(file.name)) s.toast('VBA macros in .xlsm files cannot run in a browser — the data was imported. Recreate macros under Developer → Macros.', 'info');
     const res = await importFile(file, s.wb.settings.dateOrder);
     const base = createWorkbook(file.name.replace(/\.[^.]+$/, ''));
     const wb = mergeImport(base, res, true);

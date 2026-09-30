@@ -52,6 +52,7 @@ export function TopBar() {
       <div className="mx-1 h-5 w-px bg-slate-200" />
       <EditableText value={name} onChange={v => s().setWorkbookName(v)} className="truncate text-sm font-medium text-slate-800" inputClassName="text-sm w-64" />
       <div className="flex-1" />
+      <RecordingBadge />
       <span className="hidden items-center gap-1 text-xs text-slate-500 md:flex" title="Changes are saved automatically in this browser. Use File → Save to keep a copy as a file.">
         {lastSavedAt ? <><CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />Saved in browser</> : 'Autosave on'}
       </span>
@@ -77,5 +78,16 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
         </Field>
       </div>
     </Modal>
+  );
+}
+
+function RecordingBadge() {
+  const rec = useStore(s => s.recording);
+  if (!rec) return null;
+  return (
+    <button type="button" onClick={() => { const lines = useStore.getState().stopRecording(); useUi.getState().open('macros', { code: `// Recorded ${new Date().toLocaleString()}\n` + (lines ?? []).join('\n') }); }}
+      className="flex items-center gap-1.5 rounded-full bg-red-50 px-3 py-1 text-xs font-medium text-red-700 ring-1 ring-red-200 hover:bg-red-100">
+      <span className="h-2 w-2 animate-pulse rounded-full bg-red-600" />Recording · {rec.lines.length} step{rec.lines.length === 1 ? '' : 's'} · Stop
+    </button>
   );
 }

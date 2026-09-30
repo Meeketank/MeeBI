@@ -494,13 +494,21 @@ function GoToDialog({ onClose }: { onClose: () => void }) {
 }
 
 export const SHORTCUTS: [string, string][] = [
-  ['Arrow keys', 'Move; with Shift to extend the selection'], ['Ctrl + Arrow', 'Jump to the edge of the data'], ['Enter / Tab', 'Commit and move down / right'],
-  ['F2', 'Edit the active cell'], ['F4 (while editing)', 'Toggle $ absolute references'], ['Esc', 'Cancel editing'], ['Alt + Enter', 'New line in a cell'],
+  ['Arrow keys', 'Move; with Shift to extend the selection'], ['Ctrl + Arrow', 'Jump to the edge of the data (Shift extends)'], ['Home / Ctrl + Home / Ctrl + End', 'Row start / A1 / last used cell'],
+  ['Page Up / Down', 'Move one screen'], ['Ctrl + Page Up / Down', 'Previous / next sheet'], ['Enter / Tab', 'Commit and move down / right'],
+  ['F2', 'Edit the active cell'], ['F4 (editing)', 'Toggle $ absolute references'], ['F4', 'Repeat last action'], ['Esc', 'Cancel editing'],
+  ['Alt + Enter', 'New line in a cell'], ['Ctrl + Enter', 'Fill the whole selection with the entry'], ['Ctrl + D / R', 'Fill down / right'],
+  ['Ctrl + E', 'Flash Fill'], ["Ctrl + '", 'Copy the formula from the cell above'], ['Ctrl + Shift + "', 'Copy the value from the cell above'],
+  ['Ctrl + ; / Ctrl + Shift + :', "Insert today's date / current time"], ['Alt + =', 'AutoSum'], ['Alt + Down', 'Open a validation dropdown'],
   ['Ctrl + C / X / V', 'Copy / cut / paste'], ['Ctrl + Z / Y', 'Undo / redo'], ['Delete', 'Clear contents'],
-  ['Ctrl + B / I / U', 'Bold / italic / underline'], ['Ctrl + 1', 'Format cells'], ['Ctrl + D / R', 'Fill down / right'],
-  ['Ctrl + F / H', 'Find / replace'], ['Ctrl + G', 'Go to'], ['Ctrl + T', 'Create table'], ['Ctrl + Shift + L', 'Toggle filter'],
-  ['Alt + =', 'AutoSum'], ['Ctrl + ;', "Insert today's date"], ['Ctrl + `', 'Show formulas'], ['Ctrl + Space / Shift + Space', 'Select column / row'],
-  ['Ctrl + A', 'Select all'], ['Ctrl + + / -', 'Insert / delete selected rows or columns'], ['Ctrl + S', 'Save workbook file'], ['Ctrl + O', 'Open file'],
+  ['Ctrl + B / I / U / 5', 'Bold / italic / underline / strikethrough'], ['Ctrl + 1', 'Format cells'],
+  ['Ctrl + Shift + $ % # @ ! ~ ^', 'Currency / percent / date / time / number / general / scientific'], ['Ctrl + Shift + & / _', 'Outline border / remove borders'],
+  ['Ctrl + 9 / 0', 'Hide rows / columns'], ['Ctrl + Shift + ( / )', 'Unhide rows / columns'], ['Ctrl + + / -', 'Insert / delete selected rows or columns'],
+  ['Ctrl + Space / Shift + Space', 'Select column / row'], ['Ctrl + A / Ctrl + Shift + *', 'Select all / current region'],
+  ['Ctrl + F / H / G', 'Find / replace / go to'], ['Ctrl + K', 'Insert link'], ['Shift + F2', 'Add or edit a note'],
+  ['Ctrl + T', 'Create table'], ['Ctrl + Shift + L', 'Toggle filter'], ['Ctrl + [ / ]', 'Trace precedents / dependents'],
+  ['Ctrl + `', 'Show formulas'], ['F9', 'Recalculate'], ['Shift + F11', 'New sheet'], ['Ctrl + Backspace', 'Scroll to the active cell'],
+  ['Ctrl + S / O / P', 'Save / open / print'], ['Your own', 'Assign any Ctrl/Alt shortcut to a macro (Developer → Macros)'],
 ];
 
 function ShortcutsDialog({ onClose }: { onClose: () => void }) {

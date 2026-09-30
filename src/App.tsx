@@ -7,6 +7,8 @@ import { FormulaBar } from './ui/grid/FormulaBar';
 import { Grid } from './ui/grid/Grid';
 import { SheetTabs } from './ui/grid/SheetTabs';
 import { GridDialogs } from './ui/grid/Dialogs';
+import { ExtraDialogs } from './ui/grid/ExtraDialogs';
+import { runMacro } from './macros/runtime';
 import { DataView } from './ui/data/DataView';
 import { PivotView } from './ui/pivot/PivotView';
 import { ReportView } from './ui/report/ReportView';
@@ -39,8 +41,18 @@ function Workspace() {
       else if (k === 's') { e.preventDefault(); window.dispatchEvent(new CustomEvent('meebi:save')); }
       else if (k === 'o') { e.preventDefault(); window.dispatchEvent(new CustomEvent('meebi:open')); }
     };
+    // macro shortcuts take priority (capture phase)
+    const m = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey || e.altKey) || ['Control', 'Shift', 'Alt', 'Meta'].includes(e.key)) return;
+      const combo = [e.ctrlKey || e.metaKey ? 'Ctrl' : '', e.altKey ? 'Alt' : '', e.shiftKey ? 'Shift' : '', e.key.length === 1 ? e.key.toUpperCase() : e.key].filter(Boolean).join('+');
+      const macro = useStore.getState().wb.macros?.find(x => x.shortcut === combo);
+      if (!macro) return;
+      e.preventDefault(); e.stopPropagation();
+      runMacro(macro).then(r => { if (!r.ok) useStore.getState().toast(`Macro "${macro.name}" failed: ${r.error}`, 'error'); });
+    };
     window.addEventListener('keydown', h);
-    return () => window.removeEventListener('keydown', h);
+    window.addEventListener('keydown', m, true);
+    return () => { window.removeEventListener('keydown', h); window.removeEventListener('keydown', m, true); };
   }, []);
   return (
     <div className="flex h-full flex-col">
@@ -55,6 +67,7 @@ function Workspace() {
         </main>
       </div>
       <GridDialogs />
+      <ExtraDialogs />
     </div>
   );
 }

@@ -180,7 +180,12 @@ function mapAllFormulas(wb: Workbook, fn: (formula: string, host: Sheet) => stri
     if (nf !== m.formula) { changed = true; return { ...m, formula: nf }; }
     return m;
   });
-  return changed ? { ...wb, sheets, measures } : wb;
+  const names = wb.names?.map(n => {
+    const nf = fn('=' + n.ref.replace(/^=/, ''), wb.sheets[0]).slice(1);
+    if (nf !== n.ref) { changed = true; return { ...n, ref: nf }; }
+    return n;
+  });
+  return changed ? { ...wb, sheets, measures, names } : wb;
 }
 
 export function renameSheet(wb: Workbook, sid: string, newName: string): Workbook {
@@ -274,8 +279,8 @@ function shiftIndexMap<T>(map: Record<number, T>, at: number, n: number): Record
   return out;
 }
 
-function shiftStyles(styles: Record<string, CellStyle>, axis: Axis, at: number, n: number): Record<string, CellStyle> {
-  const out: Record<string, CellStyle> = {};
+function shiftStyles<T>(styles: Record<string, T>, axis: Axis, at: number, n: number): Record<string, T> {
+  const out: Record<string, T> = {};
   for (const [k, v] of Object.entries(styles)) {
     const { r, c } = parseKey(k);
     const x = axis === 'row' ? r : c;
@@ -344,6 +349,10 @@ export function insertOrDelete(wb: Workbook, sid: string, axis: Axis, at: number
     rowHeights: axis === 'row' ? shiftIndexMap(sheet.rowHeights, at, n) : sheet.rowHeights,
     hiddenRows: axis === 'row' ? shiftIndexMap(sheet.hiddenRows, at, n) : sheet.hiddenRows,
     merges, condFormats, filter,
+    notes: sheet.notes && shiftStyles(sheet.notes, axis, at, n),
+    links: sheet.links && shiftStyles(sheet.links, axis, at, n),
+    unlocked: sheet.unlocked && shiftStyles(sheet.unlocked, axis, at, n),
+    validations: sheet.validations?.map(v => { const range = shiftRange(v.range, axis, at, n); return range ? { ...v, range } : null; }).filter((v): v is NonNullable<typeof v> => !!v),
     rowCount: axis === 'row' ? Math.max(DEFAULT_ROWS, sheet.rowCount + n) : sheet.rowCount,
     colCount: axis === 'col' ? Math.max(DEFAULT_COLS, sheet.colCount + n) : sheet.colCount,
   };

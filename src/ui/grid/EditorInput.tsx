@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useEdit, canInsertRef } from './edit';
+import { useStore } from '../../store/store';
 import { useSuggestions, SuggestionList, SignatureHint, type Suggestion } from './autocomplete';
 import { tokenize, refToString } from '../../engine/formula/parser';
 import { cx } from '../common';
@@ -86,6 +87,12 @@ export function EditorInput({ variant, className, style, onPointMove, onFocusBar
       const el = e.currentTarget;
       const t = edit.text.slice(0, el.selectionStart) + '\n' + edit.text.slice(el.selectionEnd);
       edit.setText(t, el.selectionStart + 1);
+      return;
+    }
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      const err = useStore.getState().fillSelectionWith(edit.text);
+      if (err) useStore.getState().toast(err, 'error'); else edit.cancel();
       return;
     }
     if (e.key === 'Enter') { e.preventDefault(); edit.commit(e.shiftKey ? 'up' : 'down'); return; }

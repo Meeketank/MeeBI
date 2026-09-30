@@ -1,5 +1,8 @@
 import { create } from 'zustand';
-import type { Workbook, Sheet, CellAddr, Range, CellStyle, Raw, Table, Relationship, Measure, Report, ReportPage, Visual, PivotDef, CondFormat, CondFormatInput, FilterCriterion, WorkbookSettings } from '../engine/types';
+import type { Workbook, Sheet, CellAddr, Range, CellStyle, Raw, Table, Relationship, Measure, Report, ReportPage, Visual, PivotDef, CondFormat, CondFormatInput, FilterCriterion, WorkbookSettings, DataValidation, NamedRange, Macro } from '../engine/types';
+import { validationAt, checkValidation } from '../engine/validation';
+import { learn, runProgram } from '../engine/flashfill';
+import { formatValue } from '../engine/format';
 import { CalcEngine } from '../engine/calc';
 import { Model } from '../engine/model';
 import {
@@ -7,7 +10,7 @@ import {
   duplicateSheet as duplicateSheetOp, moveSheet as moveSheetOp, insertOrDelete, sortRange as sortRangeOp, createTable as createTableOp,
   growTables, renameTable as renameTableOp, renameTableColumn as renameTableColumnOp, getRaw, getStyle, usedExtent, currentRegion, type CellUpdate, type SortKey,
 } from '../engine/workbook';
-import { normRange, newId, inRange, rangesIntersect, colToLetters } from '../engine/address';
+import { normRange, newId, inRange, rangesIntersect, colToLetters, addrToA1, rangeToA1, cellKey } from '../engine/address';
 import { parseInput } from '../engine/values';
 import { shiftFormula, isFormula, tokenize, FormulaSyntaxError, parse } from '../engine/formula/parser';
 import { saveLocal } from '../io/persist';
@@ -44,6 +47,8 @@ interface State {
   toasts: Toast[];
   clipboard: ClipboardData | null;
   editing: boolean;
+  lastRepeat?: () => void;
+  recording?: { lines: string[]; sheetId: string };
 }
 
 interface Actions {
@@ -71,6 +76,22 @@ interface Actions {
   setTabColor(id: string, color?: string): void;
   updateSheet(id: string, fn: (s: Sheet) => Sheet, label?: string): void;
   growSheet(id: string, rowCount: number, colCount: number): void;
+  // Excel extras
+  addValidation(sheetId: string, v: Omit<DataValidation, 'id'>): void;
+  removeValidations(sheetId: string, range: Range): void;
+  setNote(sheetId: string, r: number, c: number, text: string | null): void;
+  setLink(sheetId: string, r: number, c: number, url: string | null, label?: string): void;
+  setNames(names: NamedRange[]): void;
+  protectSheet(sheetId: string, on: boolean): void;
+  setUnlocked(sheetId: string, range: Range, unlocked: boolean): void;
+  flashFill(sheetId: string, r: number, c: number): number;
+  fillSelectionWith(text: string): string | null;
+  repeatLast(): void;
+  // macros
+  saveMacro(m: Macro): void;
+  deleteMacro(id: string): void;
+  startRecording(): void;
+  stopRecording(): string[] | null;
 
   // selection & cells
   select(sheetId: string, anchor: CellAddr, focus?: CellAddr): void;
@@ -199,6 +220,14 @@ export function inferFormulaFormat(formula: string, wb: Workbook, host: Sheet): 
   if (f && isDateFormat(f) && ast.k === 'bin' && ast.op === '-' && isDateFormat(walk(ast.r) ?? '')) return undefined;
   return f;
 }
+
+export function isLocked(s: Sheet, r: number, c: number) {
+  return !!s.protected && !s.unlocked?.[`${r}:${c}`];
+}
+
+// Macro recorder hook: store actions append JavaScript lines while recording.
+let recorder: ((line: string, sheetId: string) => void) | null = null;
+function recordAction(line: string, sheetId: string) { recorder?.(line, sheetId); }
 
 function mapSheet(wb: Workbook, id: string, fn: (s: Sheet) => Sheet): Workbook {
   let changed = false;
@@ -367,6 +396,101 @@ export const useStore = create<Store>((set, get) => {
     moveSheet(id, to) { get().commit('Move sheet', wb => moveSheetOp(wb, id, to)); },
     setTabColor(id, color) { get().updateSheet(id, s => ({ ...s, tabColor: color }), 'Tab colour'); },
     updateSheet(id, fn, label = 'Edit sheet') { get().commit(label, wb => mapSheet(wb, id, fn)); },
+    addValidation(sheetId, v) {
+      get().commit('Data validation', wb => mapSheet(wb, sheetId, s => ({ ...s, validations: [...(s.validations ?? []).filter(x => !(x.range.r1 >= v.range.r1 && x.range.r2 <= v.range.r2 && x.range.c1 >= v.range.c1 && x.range.c2 <= v.range.c2)), { ...v, id: newId('dv') }] })));
+    },
+    removeValidations(sheetId, range) {
+      get().commit('Clear validation', wb => mapSheet(wb, sheetId, s => ({ ...s, validations: (s.validations ?? []).filter(x => !rangesIntersect(x.range, range)) })));
+    },
+    setNote(sheetId, r, c, text) {
+      get().commit(text ? 'Note' : 'Delete note', wb => mapSheet(wb, sheetId, s => { const notes = { ...(s.notes ?? {}) }; if (text) notes[cellKey(r, c)] = text; else delete notes[cellKey(r, c)]; return { ...s, notes }; }));
+    },
+    setLink(sheetId, r, c, url, label) {
+      get().commit(url ? 'Hyperlink' : 'Remove link', wb => mapSheet(wb, sheetId, s => {
+        const links = { ...(s.links ?? {}) };
+        let x = s;
+        if (url) {
+          links[cellKey(r, c)] = url;
+          if (label !== undefined || getRaw(s, r, c) === null) x = setCells(x, [{ r, c, v: label || url }]);
+          x = setStyles(x, { r1: r, c1: c, r2: r, c2: c }, patchStyle({ fc: '#1d4ed8', u: true }));
+        } else {
+          delete links[cellKey(r, c)];
+          x = setStyles(x, { r1: r, c1: c, r2: r, c2: c }, patchStyle({ fc: undefined, u: undefined }));
+        }
+        return { ...x, links };
+      }));
+    },
+    setNames(names) { get().commit('Names', wb => ({ ...wb, names })); },
+    protectSheet(sheetId, on) { get().updateSheet(sheetId, s => ({ ...s, protected: on }), on ? 'Protect sheet' : 'Unprotect sheet'); },
+    setUnlocked(sheetId, range, unlocked) {
+      get().updateSheet(sheetId, s => {
+        const u = { ...(s.unlocked ?? {}) };
+        for (let r = range.r1; r <= Math.min(range.r2, range.r1 + 10000); r++) for (let c = range.c1; c <= range.c2; c++) { if (unlocked) u[cellKey(r, c)] = true; else delete u[cellKey(r, c)]; }
+        return { ...s, unlocked: u };
+      }, unlocked ? 'Unlock cells' : 'Lock cells');
+    },
+    flashFill(sheetId, r, c) {
+      // examples: filled cells in column c next to a source block on the left/right
+      const s = sheet(sheetId);
+      const { engine } = get();
+      const text = (rr: number, cc: number) => { const v = engine.getValue(sheetId, rr, cc); return v === null ? '' : formatValue(v, getStyle(s, rr, cc)?.nf).text; };
+      const region = currentRegion(s, r, c === 0 ? 0 : c - 1);
+      const top = Math.min(region.r1, r), bottom = Math.max(region.r2, r);
+      const srcCols: number[] = [];
+      for (let cc = region.c1; cc <= region.c2; cc++) if (cc !== c) srcCols.push(cc);
+      if (!srcCols.length) return 0;
+      const examples: { sources: string[]; output: string; row: number }[] = [];
+      const blanks: number[] = [];
+      for (let rr = top; rr <= bottom; rr++) {
+        const out = text(rr, c);
+        const sources = srcCols.map(cc => text(rr, cc));
+        if (sources.every(x => !x)) continue;
+        if (out) examples.push({ sources, output: out, row: rr }); else blanks.push(rr);
+      }
+      // the top row might be a header ("Full name" | "Last name"): drop it if it doesn't fit the pattern
+      let prog = learn(examples.slice(0, 4));
+      if (!prog && examples.length > 1 && examples[0].row === top) prog = learn(examples.slice(1, 5));
+      if (!prog || !blanks.length) return 0;
+      const upd: CellUpdate[] = [];
+      for (const rr of blanks) { const out = runProgram(prog, srcCols.map(cc => text(rr, cc))); if (out !== null) upd.push({ r: rr, c, v: out }); }
+      if (upd.length) get().commit('Flash fill', wb => mapSheet(wb, sheetId, x => setCells(x, upd)));
+      return upd.length;
+    },
+    fillSelectionWith(text) {
+      const sid = get().activeSheetId;
+      const rg = get().selectedRange(sid);
+      const s = sheet(sid);
+      const ext = usedExtent(s);
+      const r2 = Math.min(rg.r2, Math.max(rg.r1, ext.rows + 1000));
+      const updates: CellUpdate[] = [];
+      const first = inputToUpdates(s, rg.r1, rg.c1, text);
+      if (isFormula(first.upd.v)) { const e = formulaError(first.upd.v as string); if (e) return e; }
+      for (let r = rg.r1; r <= r2; r++) for (let c = rg.c1; c <= rg.c2; c++) {
+        if (isLocked(s, r, c)) continue;
+        updates.push({ r, c, v: isFormula(first.upd.v) ? shiftFormula(first.upd.v as string, r - rg.r1, c - rg.c1) : first.upd.v });
+      }
+      get().commit('Fill selection', wb => growTables(mapSheet(wb, sid, x => { let y = setCells(x, updates); if (first.nf) y = setStyles(y, rg, patchStyle({ nf: first.nf })); return y; }), sid));
+      return null;
+    },
+    repeatLast() { get().lastRepeat?.(); },
+    saveMacro(m) { get().commit('Save macro', wb => ({ ...wb, macros: [...(wb.macros ?? []).filter(x => x.id !== m.id), m] })); },
+    deleteMacro(id) { get().commit('Delete macro', wb => ({ ...wb, macros: (wb.macros ?? []).filter(x => x.id !== id) })); },
+    startRecording() {
+      const lines: string[] = [];
+      let lastSheet = get().activeSheetId;
+      set({ recording: { lines, sheetId: lastSheet } });
+      recorder = (line, sid) => {
+        if (sid !== lastSheet) { lastSheet = sid; const n = get().wb.sheets.find(x => x.id === sid)?.name; lines.push(`sheet = wb.sheet(${JSON.stringify(n)});`); }
+        lines.push(line);
+        set({ recording: { lines: [...lines], sheetId: sid } });
+      };
+    },
+    stopRecording() {
+      const rec = get().recording;
+      recorder = null;
+      set({ recording: undefined });
+      return rec ? rec.lines : null;
+    },
     growSheet(id, rowCount, colCount) {
       const s = sheet(id);
       if (rowCount <= s.rowCount && colCount <= s.colCount) return;
@@ -388,8 +512,16 @@ export const useStore = create<Store>((set, get) => {
         if (e) return e;
       }
       const s = sheet(sheetId);
+      if (isLocked(s, r, c)) return 'This cell is on a protected sheet. Unprotect the sheet (Review → Unprotect) to change it.';
       const { upd, nf } = inputToUpdates(s, r, c, text);
+      const dv = validationAt(s, r, c);
+      if (dv && !isFormula(upd.v)) {
+        const msg = checkValidation(dv, upd.v, get().engine, sheetId, r, c);
+        if (msg && dv.strict) return msg;
+        if (msg) get().toast(`Warning: ${msg}`, 'info');
+      }
       if (get().clipboard) set({ clipboard: null });
+      recordAction(`sheet.setValue(${JSON.stringify(addrToA1(r, c))}, ${JSON.stringify(text)});`, sheetId);
       get().commit('Edit cell', wb => {
         let next = mapSheet(wb, sheetId, sh => {
           let x = setCells(sh, [upd]);
@@ -407,6 +539,7 @@ export const useStore = create<Store>((set, get) => {
       get().commit(label, wb => growTables(mapSheet(wb, sheetId, s => setCells(s, updates)), sheetId));
     },
     clearRange(sheetId, range, what) {
+      recordAction(`sheet.clear(${JSON.stringify(rangeToA1(range))}, ${JSON.stringify(what)});`, sheetId);
       get().commit(what === 'formats' ? 'Clear formats' : 'Clear', wb => mapSheet(wb, sheetId, s => {
         let x = s;
         if (what !== 'formats') {
@@ -427,6 +560,8 @@ export const useStore = create<Store>((set, get) => {
     styleSelection(patch) {
       const sid = get().activeSheetId;
       const range = get().selectedRange(sid);
+      set({ lastRepeat: () => get().styleSelection(patch) });
+      if (typeof patch !== 'function') recordAction(`sheet.format(${JSON.stringify(rangeToA1(range))}, ${JSON.stringify(patch)});`, sid);
       get().commit('Format', wb => mapSheet(wb, sid, s => setStyles(s, range, prev => ({ ...(prev || {}), ...(typeof patch === 'function' ? patch(prev) : patch) }))));
     },
     copy(cut) {
@@ -546,11 +681,12 @@ export const useStore = create<Store>((set, get) => {
       }
       get().commit('Fill', wb => growTables(mapSheet(wb, sheetId, sh => ({ ...setCells(sh, updates), styles: st })), sheetId));
     },
-    insertRows(at, n) { get().commit('Insert rows', wb => insertOrDelete(wb, get().activeSheetId, 'row', at, n)); },
-    deleteRows(at, n) { get().commit('Delete rows', wb => insertOrDelete(wb, get().activeSheetId, 'row', at, -n)); },
-    insertCols(at, n) { get().commit('Insert columns', wb => insertOrDelete(wb, get().activeSheetId, 'col', at, n)); },
-    deleteCols(at, n) { get().commit('Delete columns', wb => insertOrDelete(wb, get().activeSheetId, 'col', at, -n)); },
+    insertRows(at, n) { recordAction(`sheet.insertRows(${at + 1}, ${n});`, get().activeSheetId); set({ lastRepeat: () => { const r = get().selectedRange(); get().insertRows(r.r1, n); } }); get().commit('Insert rows', wb => insertOrDelete(wb, get().activeSheetId, 'row', at, n)); },
+    deleteRows(at, n) { recordAction(`sheet.deleteRows(${at + 1}, ${n});`, get().activeSheetId); set({ lastRepeat: () => { const r = get().selectedRange(); get().deleteRows(r.r1, n); } }); get().commit('Delete rows', wb => insertOrDelete(wb, get().activeSheetId, 'row', at, -n)); },
+    insertCols(at, n) { recordAction(`sheet.insertColumns(${JSON.stringify(colToLetters(at))}, ${n});`, get().activeSheetId); set({ lastRepeat: () => { const r = get().selectedRange(); get().insertCols(r.c1, n); } }); get().commit('Insert columns', wb => insertOrDelete(wb, get().activeSheetId, 'col', at, n)); },
+    deleteCols(at, n) { recordAction(`sheet.deleteColumns(${JSON.stringify(colToLetters(at))}, ${n});`, get().activeSheetId); set({ lastRepeat: () => { const r = get().selectedRange(); get().deleteCols(r.c1, n); } }); get().commit('Delete columns', wb => insertOrDelete(wb, get().activeSheetId, 'col', at, -n)); },
     sort(range, keys, hasHeader) {
+      recordAction(`sheet.sort(${JSON.stringify(rangeToA1(range))}, ${JSON.stringify(keys.map(k => ({ column: colToLetters(k.col), ascending: k.asc })))}, ${hasHeader});`, get().activeSheetId);
       const sid = get().activeSheetId;
       const { engine } = get();
       get().commit('Sort', wb => mapSheet(wb, sid, s => sortRangeOp(s, range, keys, hasHeader, (r, c) => engine.getValue(sid, r, c))));

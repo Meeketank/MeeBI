@@ -1,0 +1,258 @@
+import { useMemo, useState } from 'react';
+import { Plus, Trash2, Play, Circle, Square, Keyboard } from 'lucide-react';
+import { useStore } from '../../store/store';
+import { useUi } from '../../store/ui';
+import { Modal, Btn, TextInput, Select, Field, Checkbox, cx } from '../common';
+import { rangeToA1, parseRange, quoteSheetName, newId } from '../../engine/address';
+import { validationAt, listOptions } from '../../engine/validation';
+import type { DataValidation, ValidationRule, NamedRange, Macro } from '../../engine/types';
+import { runMacro, MACRO_API_DOC, type MacroResult } from '../../macros/runtime';
+import { askConfirm } from '../ask';
+
+const EMPTY: never[] = [];
+
+export function ExtraDialogs() {
+  const dialog = useUi(s => s.dialog);
+  if (!dialog) return null;
+  const close = () => useUi.getState().close();
+  switch (dialog.kind) {
+    case 'note': return <NoteDialog onClose={close} />;
+    case 'link': return <LinkDialog onClose={close} />;
+    case 'dataValidation': return <ValidationDialog onClose={close} />;
+    case 'nameManager': return <NameManager onClose={close} />;
+    case 'protect': return <ProtectDialog onClose={close} />;
+    case 'macros': return <MacroDialog onClose={close} initial={dialog.payload as { code?: string } | undefined} />;
+    default: return null;
+  }
+}
+
+function useActive() {
+  const sheet = useStore(s => s.wb.sheets.find(x => x.id === s.activeSheetId) ?? s.wb.sheets[0]);
+  const range = useStore.getState().selectedRange(sheet.id);
+  return { sheet, range };
+}
+
+function NoteDialog({ onClose }: { onClose: () => void }) {
+  const { sheet, range } = useActive();
+  const key = `${range.r1}:${range.c1}`;
+  const [text, setText] = useState(sheet.notes?.[key] ?? '');
+  const save = () => { useStore.getState().setNote(sheet.id, range.r1, range.c1, text.trim() || null); onClose(); };
+  return (
+    <Modal title={`Note on ${rangeToA1({ r1: range.r1, c1: range.c1, r2: range.r1, c2: range.c1 })}`} onClose={onClose} width={420}
+      footer={<>{sheet.notes?.[key] && <Btn variant="ghost" className="mr-auto text-red-600" onClick={() => { useStore.getState().setNote(sheet.id, range.r1, range.c1, null); onClose(); }}>Delete note</Btn>}<Btn onClick={onClose}>Cancel</Btn><Btn variant="primary" onClick={save}>Save</Btn></>}>
+      <textarea autoFocus rows={5} value={text} onChange={e => setText(e.target.value)} onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) save(); }}
+        className="w-full rounded-md border border-slate-300 p-2 text-sm focus:border-blue-500 focus:outline-none" placeholder="Write a note for this cell…" />
+      <p className="mt-1 text-xs text-slate-500">Cells with notes show a red corner; hover to read them.</p>
+    </Modal>
+  );
+}
+
+function LinkDialog({ onClose }: { onClose: () => void }) {
+  const { sheet, range } = useActive();
+  const key = `${range.r1}:${range.c1}`;
+  const raw = sheet.rows[range.r1]?.[range.c1];
+  const [url, setUrl] = useState(sheet.links?.[key] ?? '');
+  const [label, setLabel] = useState(raw === null || raw === undefined ? '' : String(raw));
+  const save = () => { useStore.getState().setLink(sheet.id, range.r1, range.c1, url.trim() || null, label); onClose(); };
+  return (
+    <Modal title="Insert link" onClose={onClose} width={440}
+      footer={<>{sheet.links?.[key] && <Btn variant="ghost" className="mr-auto text-red-600" onClick={() => { useStore.getState().setLink(sheet.id, range.r1, range.c1, null); onClose(); }}>Remove link</Btn>}<Btn onClick={onClose}>Cancel</Btn><Btn variant="primary" disabled={!url.trim()} onClick={save}>OK</Btn></>}>
+      <div className="space-y-3">
+        <Field label="Address"><TextInput autoFocus value={url} onChange={e => setUrl(e.target.value)} placeholder="https://example.com or mailto:name@example.com" /></Field>
+        <Field label="Text to display"><TextInput value={label} onChange={e => setLabel(e.target.value)} /></Field>
+        <p className="text-xs text-slate-500">Ctrl+click the cell to open the link. The HYPERLINK() function also works in formulas.</p>
+      </div>
+    </Modal>
+  );
+}
+
+const OPS = [['between', 'between'], ['notBetween', 'not between'], ['eq', 'equal to'], ['neq', 'not equal to'], ['gt', 'greater than'], ['lt', 'less than'], ['gte', 'greater than or equal to'], ['lte', 'less than or equal to']] as const;
+
+function ValidationDialog({ onClose }: { onClose: () => void }) {
+  const { sheet, range } = useActive();
+  const engine = useStore(s => s.engine);
+  const existing = validationAt(sheet, range.r1, range.c1);
+  const [rangeText, setRangeText] = useState(existing ? rangeToA1(existing.range) : rangeToA1({ ...range, r2: Math.min(range.r2, range.r1 + 100000) }));
+  const [kind, setKind] = useState<ValidationRule['kind']>(existing?.rule.kind ?? 'list');
+  const [source, setSource] = useState(existing?.rule.kind === 'list' ? existing.rule.source : '');
+  const [op, setOp] = useState(existing && 'op' in existing.rule ? existing.rule.op : 'between');
+  const [v1, setV1] = useState(existing && 'v1' in existing.rule ? existing.rule.v1 : '');
+  const [v2, setV2] = useState(existing && 'v2' in existing.rule ? existing.rule.v2 ?? '' : '');
+  const [formula, setFormula] = useState(existing?.rule.kind === 'custom' ? existing.rule.formula : '=');
+  const [allowBlank, setAllowBlank] = useState(existing?.allowBlank ?? true);
+  const [strict, setStrict] = useState(existing?.strict ?? true);
+  const [inputMessage, setInputMessage] = useState(existing?.inputMessage ?? '');
+  const [errorMessage, setErrorMessage] = useState(existing?.errorMessage ?? '');
+  const rule: ValidationRule = kind === 'list' ? { kind, source } : kind === 'custom' ? { kind, formula } : { kind, op, v1, v2 };
+  const preview = useMemo(() => (kind === 'list' && source ? listOptions({ id: '', range, rule, allowBlank, strict } as DataValidation, engine, sheet.id).slice(0, 12) : []), [kind, source, engine]); // eslint-disable-line react-hooks/exhaustive-deps
+  const save = () => {
+    const rg = parseRange(rangeText);
+    if (!rg) { useStore.getState().toast('Enter a valid range.', 'error'); return; }
+    useStore.getState().addValidation(sheet.id, { range: rg, rule, allowBlank, strict, inputMessage: inputMessage || undefined, errorMessage: errorMessage || undefined });
+    onClose();
+  };
+  return (
+    <Modal title="Data validation" onClose={onClose} width={520}
+      footer={<>{existing && <Btn variant="ghost" className="mr-auto text-red-600" onClick={() => { useStore.getState().removeValidations(sheet.id, existing.range); onClose(); }}>Clear validation</Btn>}<Btn onClick={onClose}>Cancel</Btn><Btn variant="primary" onClick={save}>Apply</Btn></>}>
+      <div className="space-y-3">
+        <Field label="Apply to"><TextInput value={rangeText} onChange={e => setRangeText(e.target.value)} className="font-mono" /></Field>
+        <Field label="Allow">
+          <Select value={kind} onChange={v => setKind(v as ValidationRule['kind'])} options={[{ value: 'list', label: 'List (dropdown)' }, { value: 'whole', label: 'Whole number' }, { value: 'decimal', label: 'Decimal' }, { value: 'date', label: 'Date' }, { value: 'textLength', label: 'Text length' }, { value: 'custom', label: 'Custom formula' }]} />
+        </Field>
+        {kind === 'list' && (
+          <Field label="Source" hint={<>Comma-separated values (<code>Open, In progress, Done</code>) or a reference (<code>=Lists!A2:A20</code>, <code>=Products[Product]</code>).</>}>
+            <TextInput autoFocus value={source} onChange={e => setSource(e.target.value)} />
+            {preview.length > 0 && <div className="mt-2 flex flex-wrap gap-1">{preview.map(p => <span key={p} className="rounded bg-slate-100 px-2 py-0.5 text-xs">{p}</span>)}</div>}
+          </Field>
+        )}
+        {kind === 'custom' && <Field label="Formula (TRUE = valid)" hint="Written for the top-left cell, e.g. =COUNTIF($A:$A,A2)=1 to forbid duplicates."><TextInput value={formula} onChange={e => setFormula(e.target.value)} className="font-mono" /></Field>}
+        {kind !== 'list' && kind !== 'custom' && (
+          <div className="grid grid-cols-3 gap-2">
+            <Select value={op} onChange={v => setOp(v as typeof op)} options={OPS.map(([value, label]) => ({ value, label }))} />
+            <TextInput value={v1} onChange={e => setV1(e.target.value)} placeholder={kind === 'date' ? '2025-01-01' : 'Minimum'} />
+            {(op === 'between' || op === 'notBetween') && <TextInput value={v2} onChange={e => setV2(e.target.value)} placeholder={kind === 'date' ? '2025-12-31' : 'Maximum'} />}
+          </div>
+        )}
+        <div className="flex gap-4">
+          <Checkbox checked={allowBlank} onChange={setAllowBlank} label="Ignore blank" />
+          <Checkbox checked={strict} onChange={setStrict} label="Reject invalid entries (otherwise warn)" />
+        </div>
+        <Field label="Input message (optional)"><TextInput value={inputMessage} onChange={e => setInputMessage(e.target.value)} placeholder="Shown when the cell is selected" /></Field>
+        <Field label="Error message (optional)"><TextInput value={errorMessage} onChange={e => setErrorMessage(e.target.value)} placeholder="Shown when an invalid value is entered" /></Field>
+      </div>
+    </Modal>
+  );
+}
+
+function NameManager({ onClose }: { onClose: () => void }) {
+  const names = useStore(s => s.wb.names) ?? EMPTY;
+  const sheets = useStore(s => s.wb.sheets);
+  const engine = useStore(s => s.engine);
+  const { sheet, range } = useActive();
+  const [list, setList] = useState<NamedRange[]>(names);
+  const [name, setName] = useState('');
+  const [ref, setRef] = useState(`${quoteSheetName(sheet.name)}!${rangeToA1(range).replace(/([A-Z]+)(\d+)/g, '$$$1$$$2')}`);
+  const valid = /^[A-Za-z_][A-Za-z0-9_.]*$/.test(name) && !/^[A-Za-z]{1,3}\d+$/.test(name) && !list.some(n => n.name.toLowerCase() === name.toLowerCase());
+  const preview = (r: string) => {
+    const v = engine.evaluateFormula('=' + r.replace(/^=/, ''), sheets[0].id);
+    if (v && typeof v === 'object' && 'rows' in v) return `${(v as { h: number }).h}×${(v as { w: number }).w} range`;
+    return String(v && typeof v === 'object' && 'code' in v ? (v as { code: string }).code : v);
+  };
+  return (
+    <Modal title="Name manager" onClose={onClose} width={620} footer={<><Btn onClick={onClose}>Cancel</Btn><Btn variant="primary" onClick={() => { useStore.getState().setNames(list); onClose(); }}>Save</Btn></>}>
+      <p className="mb-3 text-sm text-slate-600">Names make formulas readable: define <code>TaxRate</code> as <code>0.18</code> or <code>Prices</code> as <code>Sheet1!$B$2:$B$50</code>, then write <code>=SUM(Prices)*TaxRate</code>.</p>
+      <div className="mb-3 overflow-hidden rounded-lg border border-slate-200">
+        <table className="w-full text-sm">
+          <thead className="bg-slate-50 text-left text-xs uppercase text-slate-500"><tr><th className="px-3 py-1.5">Name</th><th className="px-3 py-1.5">Refers to</th><th className="px-3 py-1.5">Value</th><th /></tr></thead>
+          <tbody>
+            {list.map((n, i) => (
+              <tr key={n.name} className="border-t border-slate-100">
+                <td className="px-3 py-1.5 font-medium">{n.name}</td>
+                <td className="px-3 py-1"><input className="w-full rounded border border-transparent px-1 font-mono text-xs hover:border-slate-300 focus:border-blue-500 focus:outline-none" value={n.ref} onChange={e => setList(l => l.map((x, j) => (j === i ? { ...x, ref: e.target.value } : x)))} /></td>
+                <td className="px-3 py-1.5 text-xs text-slate-500">{preview(n.ref)}</td>
+                <td className="px-2"><button type="button" className="rounded p-1 text-slate-400 hover:text-red-600" onClick={() => setList(l => l.filter((_, j) => j !== i))}><Trash2 className="h-4 w-4" /></button></td>
+              </tr>
+            ))}
+            {!list.length && <tr><td colSpan={4} className="px-3 py-3 text-center text-slate-500">No names defined.</td></tr>}
+          </tbody>
+        </table>
+      </div>
+      <div className="flex gap-2">
+        <TextInput className="w-40" value={name} onChange={e => setName(e.target.value)} placeholder="Name" />
+        <TextInput className="flex-1 font-mono" value={ref} onChange={e => setRef(e.target.value)} placeholder="Sheet1!$A$1:$A$10 or 0.18" />
+        <Btn disabled={!valid || !ref.trim()} onClick={() => { setList(l => [...l, { name, ref: ref.replace(/^=/, '') }]); setName(''); }}><Plus className="h-4 w-4" />Add</Btn>
+      </div>
+    </Modal>
+  );
+}
+
+function ProtectDialog({ onClose }: { onClose: () => void }) {
+  const { sheet, range } = useActive();
+  const s = useStore.getState;
+  return (
+    <Modal title={sheet.protected ? 'Sheet is protected' : 'Protect sheet'} onClose={onClose} width={440}
+      footer={<><Btn onClick={onClose}>Close</Btn><Btn variant="primary" onClick={() => { s().protectSheet(sheet.id, !sheet.protected); onClose(); }}>{sheet.protected ? 'Unprotect sheet' : 'Protect sheet'}</Btn></>}>
+      <p className="mb-3 text-sm text-slate-600">A protected sheet blocks edits to every cell except the ones you unlock — useful for templates where people should only fill in inputs.</p>
+      <div className="flex gap-2">
+        <Btn size="sm" onClick={() => { s().setUnlocked(sheet.id, range, true); s().toast(`Unlocked ${rangeToA1(range)} for editing.`, 'success'); }}>Unlock selected cells ({rangeToA1(range)})</Btn>
+        <Btn size="sm" variant="ghost" onClick={() => s().setUnlocked(sheet.id, range, false)}>Lock them again</Btn>
+      </div>
+      <p className="mt-2 text-xs text-slate-500">{Object.keys(sheet.unlocked ?? {}).length} unlocked cell(s) on this sheet.</p>
+    </Modal>
+  );
+}
+
+const SAMPLE_MACROS: { name: string; code: string }[] = [
+  { name: 'Highlight large values', code: `// Colour every number above a threshold in the selected column\nconst limit = Number(await ui.prompt('Highlight values greater than', '100000'));\nconst range = sheet.selection();\nconst col = range.match(/[A-Z]+/)[0];\nconst last = sheet.lastRow(col);\nfor (let r = 2; r <= last; r++) {\n  const v = sheet.getValue(col + r);\n  if (typeof v === 'number' && v > limit) sheet.format(col + r, { fill: '#fee2e2', bold: true });\n}\nui.alert('Done');` },
+  { name: 'Summary sheet from a table', code: `// Build a summary of the first table: total of every numeric column\nconst name = await ui.prompt('Table name', 'Sales');\nconst rows = wb.table(name);\nconst out = wb.addSheet(name + ' summary');\nout.setValues('A1', [['Column', 'Total', 'Average']]);\nconst cols = Object.keys(rows[0]).filter(k => typeof rows[0][k] === 'number');\ncols.forEach((c, i) => {\n  const total = rows.reduce((s, r) => s + (Number(r[c]) || 0), 0);\n  out.setValues('A' + (i + 2), [[c, total, total / rows.length]]);\n});\nout.format('A1:C1', { bold: true, fill: '#dbeafe' });\nout.format('B2:C' + (cols.length + 1), { numberFormat: '#,##0.00' });` },
+  { name: 'Clean text in selection', code: `// Trim spaces and fix capitalisation in the selected cells\nconst sel = sheet.selection();\nconst [start] = sel.split(':');\nconst values = sheet.getValues(sel);\nconst cleaned = values.map(row => row.map(v => typeof v === 'string' ? v.trim().replace(/\\s+/g, ' ').replace(/\\b\\w/g, ch => ch.toUpperCase()) : v));\nsheet.setValues(start, cleaned);` },
+];
+
+function MacroDialog({ onClose, initial }: { onClose: () => void; initial?: { code?: string } }) {
+  const macros = useStore(s => s.wb.macros) ?? EMPTY;
+  const recording = useStore(s => s.recording);
+  const [selId, setSelId] = useState<string>(initial?.code ? 'new' : macros[0]?.id ?? 'new');
+  const sel = macros.find(m => m.id === selId);
+  const [name, setName] = useState(sel?.name ?? (initial?.code ? 'Recorded macro' : 'New macro'));
+  const [code, setCode] = useState(sel?.code ?? initial?.code ?? '// Write JavaScript here. See the API reference on the right.\n');
+  const [shortcut, setShortcut] = useState(sel?.shortcut ?? '');
+  const [result, setResult] = useState<MacroResult | null>(null);
+  const pick = (m?: Macro) => { setSelId(m?.id ?? 'new'); setName(m?.name ?? 'New macro'); setCode(m?.code ?? ''); setShortcut(m?.shortcut ?? ''); setResult(null); };
+  const save = (): Macro => {
+    const m: Macro = { id: sel?.id ?? newId('mc'), name: name.trim() || 'Macro', code, shortcut: shortcut || undefined };
+    useStore.getState().saveMacro(m);
+    setSelId(m.id);
+    return m;
+  };
+  const run = async () => { const m = save(); setResult(await runMacro(m)); };
+  const captureShortcut = (e: React.KeyboardEvent) => {
+    e.preventDefault(); e.stopPropagation();
+    if (['Control', 'Shift', 'Alt', 'Meta'].includes(e.key)) return;
+    if (e.key === 'Backspace' || e.key === 'Delete') { setShortcut(''); return; }
+    if (!e.ctrlKey && !e.metaKey && !e.altKey) return;
+    setShortcut([e.ctrlKey || e.metaKey ? 'Ctrl' : '', e.altKey ? 'Alt' : '', e.shiftKey ? 'Shift' : '', e.key.length === 1 ? e.key.toUpperCase() : e.key].filter(Boolean).join('+'));
+  };
+  return (
+    <Modal title="Macros" onClose={onClose} width={1000}>
+      <div className="grid gap-4 md:grid-cols-[200px_1fr_260px]">
+        <div>
+          <Btn size="sm" variant="primary" className="mb-2 w-full" onClick={() => pick()}><Plus className="h-3.5 w-3.5" />New macro</Btn>
+          {recording ? (
+            <Btn size="sm" variant="danger" className="mb-2 w-full" onClick={() => { const lines = useStore.getState().stopRecording(); if (lines) { pick(); setName('Recorded macro'); setCode(`// Recorded ${new Date().toLocaleString()}\n` + lines.join('\n')); } }}><Square className="h-3.5 w-3.5" />Stop recording ({recording.lines.length})</Btn>
+          ) : (
+            <Btn size="sm" className="mb-2 w-full" onClick={() => { useStore.getState().startRecording(); onClose(); useStore.getState().toast('Recording… do your steps, then click Stop in the top bar.', 'info'); }}><Circle className="h-3.5 w-3.5 text-red-600" />Record macro</Btn>
+          )}
+          <div className="max-h-80 overflow-auto">
+            {macros.map(m => (
+              <button type="button" key={m.id} onClick={() => pick(m)} className={cx('mb-1 flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm', m.id === selId ? 'bg-blue-600 text-white' : 'hover:bg-slate-100')}>
+                <span className="flex-1 truncate">{m.name}</span>{m.shortcut && <span className="text-[10px] opacity-70">{m.shortcut}</span>}
+              </button>
+            ))}
+          </div>
+          <div className="mt-3 text-[11px] font-semibold uppercase tracking-wide text-slate-500">Examples</div>
+          {SAMPLE_MACROS.map(x => <button type="button" key={x.name} className="block w-full truncate rounded px-2 py-1 text-left text-xs text-blue-700 hover:bg-blue-50" onClick={() => { pick(); setName(x.name); setCode(x.code); }}>{x.name}</button>)}
+        </div>
+        <div className="min-w-0">
+          <div className="mb-2 flex gap-2">
+            <TextInput value={name} onChange={e => setName(e.target.value)} placeholder="Macro name" />
+            <div className="relative w-44">
+              <Keyboard className="pointer-events-none absolute left-2 top-2 h-4 w-4 text-slate-400" />
+              <input readOnly value={shortcut} onKeyDown={captureShortcut} placeholder="Shortcut (press keys)" className="h-8 w-full rounded-md border border-slate-300 pl-8 text-xs focus:border-blue-500 focus:outline-none" />
+            </div>
+          </div>
+          <textarea value={code} onChange={e => setCode(e.target.value)} spellCheck={false} rows={18}
+            onKeyDown={e => { e.stopPropagation(); if (e.key === 'Tab') { e.preventDefault(); const t = e.currentTarget; const p = t.selectionStart; setCode(code.slice(0, p) + '  ' + code.slice(t.selectionEnd)); requestAnimationFrame(() => t.setSelectionRange(p + 2, p + 2)); } if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) run(); }}
+            className="w-full rounded-md border border-slate-300 bg-slate-950 p-3 font-mono text-[12px] leading-5 text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500/40" />
+          <div className="mt-2 flex items-center gap-2">
+            <Btn variant="primary" onClick={run}><Play className="h-4 w-4" />Run (Ctrl+Enter)</Btn>
+            <Btn onClick={() => { save(); useStore.getState().toast('Macro saved with the workbook.', 'success'); }}>Save</Btn>
+            {sel && <Btn variant="ghost" className="text-red-600" onClick={async () => { if (await askConfirm(`Delete macro "${sel.name}"?`)) { useStore.getState().deleteMacro(sel.id); pick(macros.find(m => m.id !== sel.id)); } }}><Trash2 className="h-4 w-4" />Delete</Btn>}
+            {result && <span className={cx('ml-auto text-xs', result.ok ? 'text-emerald-700' : 'text-red-600')}>{result.ok ? `Finished in ${Math.round(result.ms)} ms` : result.error}</span>}
+          </div>
+          {result && result.output.length > 0 && <pre className="mt-2 max-h-32 overflow-auto rounded bg-slate-100 p-2 text-xs">{result.output.join('\n')}</pre>}
+        </div>
+        <pre className="max-h-[480px] overflow-auto whitespace-pre-wrap rounded-md bg-slate-50 p-3 text-[11px] leading-5 text-slate-700">{MACRO_API_DOC}{'\n\n'}// Every run is a single Undo step (Ctrl+Z).{'\n'}// VBA macros inside .xlsm files can't run in a browser;{'\n'}// rewrite them here in JavaScript.</pre>
+      </div>
+    </Modal>
+  );
+}

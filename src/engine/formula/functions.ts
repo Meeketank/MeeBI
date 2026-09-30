@@ -795,6 +795,8 @@ def('DROP', eager(a => {
 def('VSTACK', eager(a => { const ms = a.map(asMatrix); const w = Math.max(...ms.map(m => m.w)); return new Matrix(ms.flatMap(m => m.rows.map(r => Array.from({ length: w }, (_, i) => (i < r.length ? r[i] : err('#N/A')))))); }));
 def('HSTACK', eager(a => { const ms = a.map(asMatrix); const h = Math.max(...ms.map(m => m.h)); return new Matrix(Array.from({ length: h }, (_, r) => ms.flatMap(m => (r < m.h ? m.rows[r] : Array(m.w).fill(err('#N/A')))))); }));
 
+def('HYPERLINK', sfn(1, 2, (url, label) => (isMissing(label) ? txt(url) : label)));
+
 // ── Data-model (DAX-style) helpers ──────────────────────────────────────
 // In measures these get filter/row context from the model; in cells they
 // fall back to plain array semantics.

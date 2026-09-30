@@ -76,6 +76,36 @@ export interface Sheet {
   colCount: number;
   showGridlines?: boolean;
   tabColor?: string;
+  validations?: DataValidation[];
+  notes?: Record<string, string>;        // "r:c" -> cell note / comment
+  links?: Record<string, string>;        // "r:c" -> hyperlink URL
+  protected?: boolean;                   // sheet protection (locked cells can't be edited)
+  unlocked?: Record<string, boolean>;    // cells left editable on a protected sheet
+}
+
+export type ValidationRule =
+  | { kind: 'list'; source: string }                       // "a,b,c" or "=Sheet1!A1:A9" / "=Table[Col]"
+  | { kind: 'whole' | 'decimal' | 'date' | 'textLength'; op: 'between' | 'notBetween' | 'eq' | 'neq' | 'gt' | 'lt' | 'gte' | 'lte'; v1: string; v2?: string }
+  | { kind: 'custom'; formula: string };                   // formula evaluated for the cell, TRUE = valid
+
+export interface DataValidation {
+  id: string;
+  range: Range;
+  rule: ValidationRule;
+  allowBlank: boolean;
+  strict: boolean;          // reject invalid input (otherwise warn)
+  inputMessage?: string;
+  errorMessage?: string;
+}
+
+export interface NamedRange { name: string; ref: string; comment?: string }  // ref is a formula body, e.g. Sheet1!$A$1:$A$10 or 0.18
+
+export interface Macro {
+  id: string;
+  name: string;
+  code: string;             // JavaScript run with the MeeBI macro API
+  shortcut?: string;        // e.g. "Ctrl+Shift+M"
+  description?: string;
 }
 
 /** An Excel-style table: header row + data rows below, over a span of columns. */
@@ -201,6 +231,8 @@ export interface Workbook {
   reports: Report[];
   pivots: PivotDef[];
   settings: WorkbookSettings;
+  names?: NamedRange[];
+  macros?: Macro[];
   version: number;          // file format version
 }
 

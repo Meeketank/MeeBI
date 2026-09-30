@@ -4,7 +4,7 @@
 import { create } from 'zustand';
 import type { Range, Raw, Sheet, Value } from '../../engine/types';
 import { isError } from '../../engine/types';
-import { useStore } from '../../store/store';
+import { useStore, isLocked } from '../../store/store';
 import { getRaw, getStyle } from '../../engine/workbook';
 import { isFormula, tokenize } from '../../engine/formula/parser';
 import { formatValue, isDateFormat } from '../../engine/format';
@@ -72,6 +72,8 @@ export function canInsertRef(text: string, caret: number, refSpan?: { end: numbe
 export const useEdit = create<EditState>((set, get) => ({
   active: false, sheetId: '', r: 0, c: 0, text: '', caret: 0, origin: 'cell', mode: 'enter',
   start(sheetId, r, c, text, mode, origin = 'cell') {
+    const sh = useStore.getState().wb.sheets.find(x => x.id === sheetId);
+    if (sh && isLocked(sh, r, c)) { useStore.getState().toast('This cell is protected. Use Review → Unprotect sheet to edit it.', 'error'); return; }
     set({ active: true, sheetId, r, c, text, caret: text.length, mode, origin, refSpan: undefined, error: undefined });
     useStore.getState().setEditing(true);
   },
@@ -95,7 +97,7 @@ export const useEdit = create<EditState>((set, get) => ({
     if (!st.active) return true;
     const store = useStore.getState();
     const err = store.setCellInput(st.sheetId, st.r, st.c, st.text);
-    if (err) { set({ error: err }); store.toast(`There's a problem with this formula: ${err}`, 'error'); return false; }
+    if (err) { set({ error: err }); store.toast(st.text.startsWith('=') ? `There's a problem with this formula: ${err}` : err, 'error'); return false; }
     set({ active: false, refSpan: undefined });
     store.setEditing(false);
     if (store.activeSheetId !== st.sheetId) store.setActiveSheet(st.sheetId);
