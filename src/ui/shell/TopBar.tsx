@@ -41,7 +41,7 @@ export function TopBar() {
         { divider: true },
         { label: 'Export to Excel (.xlsx)', icon: <Download className="h-4 w-4" />, onClick: () => exportXlsxFile() },
         { label: 'Export sheet as CSV', icon: <FileDown className="h-4 w-4" />, onClick: () => exportCsvFile() },
-        { label: view === 'report' ? 'Print / save report as PDF' : 'Print', icon: <Printer className="h-4 w-4" />, onClick: () => window.print() },
+        { label: view === 'report' ? 'Print / save report as PDF' : view === 'sheet' ? 'Print / save sheet as PDF…' : 'Print', icon: <Printer className="h-4 w-4" />, shortcut: 'Ctrl+P', onClick: () => (view === 'sheet' ? useUi.getState().open('print') : window.print()) },
         { divider: true },
         { label: 'Version history…', icon: <History className="h-4 w-4" />, onClick: () => useUi.getState().open('versions') },
         { label: 'Workbook settings…', icon: <Settings className="h-4 w-4" />, onClick: () => setSettings(true) },

@@ -11,7 +11,7 @@ export const colorAt = (i: number, override?: string[]) => (override?.[i] ?? (i 
 export const VISUAL_LABEL: Record<Visual['type'], string> = {
   card: 'Card', multiCard: 'Multi-row card', bar: 'Bar chart', column: 'Column chart', stackedBar: 'Stacked bar', stackedColumn: 'Stacked column',
   percentColumn: '100% stacked column', line: 'Line chart', area: 'Area chart', combo: 'Column & line', pie: 'Pie chart', donut: 'Donut chart',
-  scatter: 'Scatter chart', waterfall: 'Waterfall', funnel: 'Funnel', gauge: 'Gauge', table: 'Table', matrix: 'Matrix', slicer: 'Slicer', text: 'Text box',
+  scatter: 'Scatter chart', waterfall: 'Waterfall', funnel: 'Funnel', gauge: 'Gauge', table: 'Table', matrix: 'Matrix', slicer: 'Slicer', text: 'Text box', treemap: 'Treemap',
 };
 
 /** Filters that apply to a visual: page filters, other slicers, cross-filter, and its own filters. */
@@ -59,7 +59,7 @@ export function wellsFor(t: Visual['type']): { category?: string; series?: strin
     case 'bar': case 'column': case 'stackedBar': case 'stackedColumn': case 'percentColumn': case 'line': case 'area':
       return { category: t === 'bar' || t === 'stackedBar' ? 'Y-axis (categories)' : 'X-axis (categories)', series: 'Legend (split by)', values: 'Values', maxCategory: 1 };
     case 'combo': return { category: 'X-axis', values: 'Column values', secondary: 'Line values', maxCategory: 1 };
-    case 'pie': case 'donut': case 'funnel': case 'waterfall': return { category: 'Categories', values: 'Value', maxCategory: 1, maxValues: 1 };
+    case 'pie': case 'donut': case 'funnel': case 'waterfall': case 'treemap': return { category: 'Categories', values: 'Value', maxCategory: 1, maxValues: 1 };
     case 'scatter': return { category: 'Details (one dot each)', values: 'X-axis value', secondary: 'Y-axis value', maxCategory: 1, maxValues: 1, maxSecondary: 1 };
     case 'table': return { category: 'Columns (group by)', values: 'Values' };
     case 'matrix': return { category: 'Rows', series: 'Columns', values: 'Values' };

@@ -30,6 +30,40 @@ export interface EvalContext {
   /** Data-model hooks (measures): CALCULATE filter modification and X-iterators with row context. */
   calculate?(args: Node[]): Result;
   iterate?(table: Node, expr: Node): Value[];
+  /** Workbook information for SHEET, SHEETS, CELL, FORMULATEXT, ISFORMULA. */
+  info?: {
+    sheetIndex(sheet?: string): number;     // 1-based; 0 = no such sheet
+    sheetCount(): number;
+    sheetName(sheet?: string): string;
+    raw(sheet: string | undefined, r: number, c: number): unknown;   // cell content as typed
+    colWidth(sheet: string | undefined, c: number): number;          // in characters
+    format(sheet: string | undefined, r: number, c: number): string | undefined;
+  };
+  /** Inside a LAMBDA: whether a parameter was left out of the call (ISOMITTED). */
+  omitted?(name: string): boolean;
+}
+
+/** A LAMBDA value: parameters, body and the context it was created in. */
+export class Lambda {
+  constructor(public params: string[], public body: Node, public ctx: EvalContext) {}
+}
+
+export const isLambda = (x: unknown): x is Lambda => x instanceof Lambda;
+
+/** Call a LAMBDA with already evaluated arguments. */
+export function invokeLambda(fn: Lambda, args: Result[], fns: FunctionRegistry): Result {
+  if (args.length > fn.params.length) return err('#VALUE!', `Too many arguments (expected ${fn.params.length})`);
+  const locals = new Map<string, Result>();
+  const missing = new Set<string>();
+  fn.params.forEach((p, i) => { if (i < args.length) locals.set(p, args[i]); else { locals.set(p, null); missing.add(p); } });
+  const base = fn.ctx;
+  const scoped: EvalContext = {
+    ...base,
+    range: base.range.bind(base), struct: base.struct.bind(base), usedExtent: base.usedExtent?.bind(base),
+    name: n => (locals.has(n.toUpperCase()) ? locals.get(n.toUpperCase())! : base.name(n)),
+    omitted: n => missing.has(n.toUpperCase()) || (!locals.has(n.toUpperCase()) && !!base.omitted?.(n)),
+  };
+  return evaluate(fn.body, scoped, fns);
 }
 
 export const err = (code: ErrorCode, detail?: string) => new CellError(code, detail);
@@ -157,7 +191,13 @@ export function evaluate(node: Node, ctx: EvalContext, fns: FunctionRegistry): R
     }
     case 'call': {
       const f = fns.get(node.name);
-      if (!f) return err('#NAME?', `Unknown function ${node.name}`);
+      if (!f) {
+        // a LAMBDA stored in a LET variable or a defined name: MYFN(x)
+        let cand: Result | undefined;
+        try { cand = ctx.name(node.name); } catch { cand = undefined; }
+        if (isLambda(cand)) return invokeLambda(cand, node.args.map(a => (a.k === 'empty' ? null : ev(a))), fns);
+        return err('#NAME?', `Unknown function ${node.name}`);
+      }
       try {
         return f(node.args, ev, ctx);
       } catch (e) {

@@ -131,6 +131,7 @@ function QueryVisual({ visual: v, filters, cross, onCross, showTable }: BodyProp
   }
   if (v.type === 'gauge') return <GaugeVisual v={v} res={res} fmt={fmt} label={model.fieldLabel(v.values[0])} />;
   if (!res.rows.length) return <Placeholder v={v} text="No data for the current filters." />;
+  if (v.type === 'treemap') return <TreemapVisual v={v} res={res} fmt={fmt} cross={cross} onCross={onCross} />;
   return <ChartVisual v={v} res={res} fmt={fmt} compact={n => compactFmt(n, locale)} cross={cross} onCross={onCross} />;
 }
 
@@ -450,6 +451,7 @@ function SlicerVisual({ visual: v, filters }: BodyProps) {
     setSel(selected.size === 1 && selected.has(k) ? undefined : [k]);
   };
   const style = v.format.slicerStyle ?? 'list';
+  if (style === 'between') return <RangeSlicer v={v} field={field} />;
   const shown = options.filter(o => o.label.toLowerCase().includes(q.toLowerCase()));
   if (style === 'dropdown') {
     return (
@@ -491,6 +493,137 @@ function SlicerVisual({ visual: v, filters }: BodyProps) {
           </label>
         ))}
       </div>
+    </div>
+  );
+}
+
+
+/** Squarified treemap layout (Bruls et al.). Returns one rectangle per value, in input order. */
+function squarify(values: number[], x: number, y: number, w: number, h: number): { x: number; y: number; w: number; h: number }[] {
+  const out: { x: number; y: number; w: number; h: number }[] = new Array(values.length);
+  const idx = values.map((v, i) => i).filter(i => values[i] > 0).sort((a, b) => values[b] - values[a]);
+  const total = idx.reduce((s, i) => s + values[i], 0);
+  if (!total) return values.map(() => ({ x, y, w: 0, h: 0 }));
+  const scale = (w * h) / total;
+  let rx = x, ry = y, rw = w, rh = h;
+  const worst = (row: number[], side: number) => {
+    const s = row.reduce((a, b) => a + b, 0), mx = Math.max(...row), mn = Math.min(...row);
+    return Math.max((side * side * mx) / (s * s), (s * s) / (side * side * mn));
+  };
+  let i = 0;
+  while (i < idx.length) {
+    const side = Math.min(rw, rh);
+    const row: number[] = [values[idx[i]] * scale];
+    let j = i + 1;
+    while (j < idx.length) {
+      const next = [...row, values[idx[j]] * scale];
+      if (worst(next, side) > worst(row, side)) break;
+      row.push(values[idx[j]] * scale); j++;
+    }
+    const sum = row.reduce((a, b) => a + b, 0);
+    if (rw >= rh) { // lay the row out as a column on the left
+      const cw = sum / rh; let cy = ry;
+      row.forEach((a, k) => { const ch = a / cw; out[idx[i + k]] = { x: rx, y: cy, w: cw, h: ch }; cy += ch; });
+      rx += cw; rw -= cw;
+    } else {            // as a row along the top
+      const chh = sum / rw; let cx = rx;
+      row.forEach((a, k) => { const cw2 = a / chh; out[idx[i + k]] = { x: cx, y: ry, w: cw2, h: chh }; cx += cw2; });
+      ry += chh; rh -= chh;
+    }
+    i = j;
+  }
+  for (let k = 0; k < values.length; k++) out[k] ??= { x, y, w: 0, h: 0 };
+  return out;
+}
+
+function TreemapVisual({ v, res, fmt, cross, onCross }: { v: Visual; res: QueryResult; fmt: (x: Value, i?: number) => string; cross?: CrossFilter; onCross: (cf?: CrossFilter) => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ w: 300, h: 200 });
+  useEffect(() => {
+    const el = ref.current; if (!el) return;
+    const ro = new ResizeObserver(() => setSize({ w: Math.max(0, el.clientWidth - 16), h: Math.max(0, el.clientHeight - 4) }));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const rows = res.rows.filter(r => typeof r.values[0] === 'number' && (r.values[0] as number) > 0);
+  const rects = squarify(rows.map(r => r.values[0] as number), 0, 0, size.w, size.h);
+  const crossKeys = cross?.visualId === v.id ? new Set(cross.filters[0]?.values ?? []) : null;
+  const total = rows.reduce((s, r) => s + (r.values[0] as number), 0);
+  const click = (key: string) => {
+    const cat = v.category[0];
+    if (!cat) return;
+    if (crossKeys && crossKeys.size === 1 && crossKeys.has(key)) onCross(undefined);
+    else onCross({ visualId: v.id, filters: [{ field: cat, values: [key] }] });
+  };
+  return (
+    <div ref={ref} className="relative h-full w-full overflow-hidden px-2 pb-1">
+      <svg width={size.w} height={size.h} className="block" role="img" aria-label="Treemap">
+        {rows.map((r, i) => {
+          const b = rects[i], key = r.keys[0]?.key ?? 'all', label = r.keys[0]?.label ?? 'Total';
+          const color = colorAt(i, v.format.palette);
+          const dimmed = crossKeys && !crossKeys.has(key);
+          const big = b.w > 56 && b.h > 34;
+          return (
+            <g key={key} onClick={() => click(key)} style={{ cursor: 'pointer' }}>
+              <rect x={b.x + 1} y={b.y + 1} width={Math.max(0, b.w - 2)} height={Math.max(0, b.h - 2)} rx={3} fill={color} opacity={dimmed ? 0.3 : 1}>
+                <title>{`${label}: ${fmt(r.values[0])} (${((r.values[0] as number) / total * 100).toFixed(1)}%)`}</title>
+              </rect>
+              {big && <text x={b.x + 7} y={b.y + 17} fill="#fff" fontSize={12} fontWeight={600} style={{ pointerEvents: 'none' }}>{label.length * 7 > b.w - 12 ? label.slice(0, Math.max(1, Math.floor((b.w - 12) / 7) - 1)) + '…' : label}</text>}
+              {big && b.h > 50 && <text x={b.x + 7} y={b.y + 33} fill="#fff" fillOpacity={0.9} fontSize={11} style={{ pointerEvents: 'none' }}>{fmt(r.values[0])}</text>}
+            </g>
+          );
+        })}
+      </svg>
+    </div>
+  );
+}
+
+const EPOCH_MS = Date.UTC(1899, 11, 30);
+const serialToIso = (n: number) => new Date(EPOCH_MS + Math.round(n) * 86400000).toISOString().slice(0, 10);
+const isoToSerial = (s: string) => { const t = Date.parse(s + 'T00:00:00Z'); return isNaN(t) ? null : Math.round((t - EPOCH_MS) / 86400000); };
+
+/** "Between" slicer: two handles / inputs for a numeric or date range (like Power BI's range slicer). */
+function RangeSlicer({ v, field }: { v: Visual; field: FieldRef }) {
+  const model = useStore(s => s.model);
+  const gen = useStore(s => s.gen);
+  const type = model.columnType(field);
+  const bounds = useMemo(() => {
+    const ds = field.table ? model.dataset(field.table) : null;
+    const idx = ds ? ds.headers.findIndex(h => h.toLowerCase() === (field.column ?? '').toLowerCase()) : -1;
+    let lo = Infinity, hi = -Infinity;
+    if (ds && idx >= 0) for (const x of ds.cols[idx]) if (typeof x === 'number') { if (x < lo) lo = x; if (x > hi) hi = x; }
+    return lo <= hi ? { lo, hi } : null;
+  }, [model, field, gen]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (type !== 'number' && type !== 'date') return <Placeholder v={v} text="A range slicer needs a number or date column." />;
+  if (!bounds) return <Placeholder v={v} text="No values to filter." />;
+  const cur = v.filters[0]?.op === 'between' ? { lo: Number(v.filters[0].value), hi: Number(v.filters[0].value2) } : bounds;
+  const isDate = type === 'date';
+  const set = (lo: number, hi: number) => {
+    const a = Math.max(bounds.lo, Math.min(lo, hi)), b = Math.min(bounds.hi, Math.max(lo, hi));
+    const plain: FieldRef = { table: field.table, column: field.column };
+    useStore.getState().setVisualFiltersSilently(v.id, a <= bounds.lo && b >= bounds.hi ? [] : [{ field: plain, op: 'between', value: String(a), value2: String(b) }]);
+  };
+  const step = isDate ? 1 : Math.max((bounds.hi - bounds.lo) / 200, Number.isInteger(bounds.lo) && Number.isInteger(bounds.hi) ? 1 : 0.01);
+  const fmt = model.fieldFormat(field) ?? (isDate ? 'dd-mmm-yyyy' : '#,##0.##');
+  const show = (n: number) => (isDate ? serialToIso(n) : String(Math.round(n * 100) / 100));
+  const pct = (n: number) => ((n - bounds.lo) / Math.max(1e-9, bounds.hi - bounds.lo)) * 100;
+  const inputCls = 'h-8 w-full min-w-0 rounded-md border border-slate-300 px-2 text-xs tabular-nums focus:border-blue-500 focus:outline-none';
+  return (
+    <div className="flex h-full flex-col justify-center gap-3 px-3 pb-2">
+      <div className="flex items-center gap-2">
+        <input aria-label="From" type={isDate ? 'date' : 'number'} step={isDate ? undefined : 'any'} className={inputCls} value={show(cur.lo)}
+          onChange={e => { const n = isDate ? isoToSerial(e.target.value) : Number(e.target.value); if (n !== null && !isNaN(n)) set(n, cur.hi); }} />
+        <span className="text-xs text-slate-400">to</span>
+        <input aria-label="To" type={isDate ? 'date' : 'number'} step={isDate ? undefined : 'any'} className={inputCls} value={show(cur.hi)}
+          onChange={e => { const n = isDate ? isoToSerial(e.target.value) : Number(e.target.value); if (n !== null && !isNaN(n)) set(cur.lo, n); }} />
+      </div>
+      <div className="range-slicer relative h-5">
+        <div className="absolute inset-x-0 top-2 h-1 rounded bg-slate-200" />
+        <div className="absolute top-2 h-1 rounded bg-blue-600" style={{ left: `${pct(cur.lo)}%`, right: `${100 - pct(cur.hi)}%` }} />
+        <input aria-label="Lowest" type="range" min={bounds.lo} max={bounds.hi} step={step} value={cur.lo} onChange={e => set(Math.min(+e.target.value, cur.hi), cur.hi)} className="range-thumb absolute inset-0 w-full" />
+        <input aria-label="Highest" type="range" min={bounds.lo} max={bounds.hi} step={step} value={cur.hi} onChange={e => set(cur.lo, Math.max(+e.target.value, cur.lo))} className="range-thumb absolute inset-0 w-full" />
+      </div>
+      <div className="flex justify-between text-[11px] text-slate-500"><span>{formatValue(bounds.lo, fmt).text}</span><span>{formatValue(bounds.hi, fmt).text}</span></div>
     </div>
   );
 }

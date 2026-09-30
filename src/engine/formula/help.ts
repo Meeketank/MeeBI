@@ -172,7 +172,39 @@ const H: [string, string, string, string][] = [
   ['ISERROR', 'ISERROR(value)', 'TRUE if the value is any error.', 'Information'],
   ['ISNA', 'ISNA(value)', 'TRUE if the value is #N/A.', 'Information'],
   ['NA', 'NA()', 'Returns #N/A.', 'Information'],
+  ['SHEET', 'SHEET([value])', 'Sheet number of a reference or sheet name.', 'Information'],
+  ['SHEETS', 'SHEETS([reference])', 'Number of sheets in the workbook.', 'Information'],
+  ['CELL', 'CELL(info_type, [reference])', 'Information about a cell: "address", "row", "col", "contents", "type", "width", "format".', 'Information'],
+  ['FORMULATEXT', 'FORMULATEXT(reference)', 'The formula in a cell, as text.', 'Information'],
+  ['ISFORMULA', 'ISFORMULA(reference)', 'TRUE if the cell contains a formula.', 'Information'],
+  // LAMBDA and dynamic arrays
+  ['LAMBDA', 'LAMBDA([parameter1, …], calculation)', 'A custom function. Name it in the Name Manager or LET, or call it directly: =LAMBDA(x, x*2)(5).', 'Lambda'],
+  ['MAP', 'MAP(array1, […], lambda)', 'Applies a LAMBDA to each value and returns an array of results.', 'Lambda'],
+  ['REDUCE', 'REDUCE(initial_value, array, lambda(accumulator, value))', 'Reduces an array to one value by applying a LAMBDA to each item.', 'Lambda'],
+  ['SCAN', 'SCAN(initial_value, array, lambda(accumulator, value))', 'Like REDUCE but returns every intermediate result (running totals).', 'Lambda'],
+  ['BYROW', 'BYROW(array, lambda(row))', 'Applies a LAMBDA to each row; returns one result per row.', 'Lambda'],
+  ['BYCOL', 'BYCOL(array, lambda(column))', 'Applies a LAMBDA to each column; returns one result per column.', 'Lambda'],
+  ['MAKEARRAY', 'MAKEARRAY(rows, columns, lambda(r, c))', 'Builds an array by calling a LAMBDA for each position.', 'Lambda'],
+  ['ISOMITTED', 'ISOMITTED(argument)', 'Inside a LAMBDA: TRUE when an optional [argument] was left out.', 'Lambda'],
+  ['TOCOL', 'TOCOL(array, [ignore], [scan_by_column])', 'Turns an array into a single column.', 'Lookup'],
+  ['TOROW', 'TOROW(array, [ignore], [scan_by_column])', 'Turns an array into a single row.', 'Lookup'],
+  ['WRAPROWS', 'WRAPROWS(vector, wrap_count, [pad_with])', 'Wraps a row or column into rows of a given length.', 'Lookup'],
+  ['WRAPCOLS', 'WRAPCOLS(vector, wrap_count, [pad_with])', 'Wraps a row or column into columns of a given length.', 'Lookup'],
+  ['RANDARRAY', 'RANDARRAY([rows], [columns], [min], [max], [whole_number])', 'An array of random numbers.', 'Math'],
+  ['MDETERM', 'MDETERM(array)', 'Matrix determinant.', 'Math'],
+  ['MINVERSE', 'MINVERSE(array)', 'Inverse of a matrix.', 'Math'],
+  ['MMULT', 'MMULT(array1, array2)', 'Matrix product of two arrays.', 'Math'],
+  ['ARRAYTOTEXT', 'ARRAYTOTEXT(array, [format])', 'An array as text (format 1 gives {…} syntax).', 'Text'],
+  ['VALUETOTEXT', 'VALUETOTEXT(value, [format])', 'A value as text.', 'Text'],
+  // Securities & depreciation
+  ['VDB', 'VDB(cost, salvage, life, start_period, end_period, [factor], [no_switch])', 'Depreciation for any period using declining balance.', 'Financial'],
+  ['PRICE', 'PRICE(settlement, maturity, rate, yld, redemption, frequency, [basis])', 'Price per $100 face value of a bond paying periodic interest.', 'Financial'],
+  ['YIELD', 'YIELD(settlement, maturity, rate, pr, redemption, frequency, [basis])', 'Yield of a bond paying periodic interest.', 'Financial'],
+  ['DURATION', 'DURATION(settlement, maturity, coupon, yld, frequency, [basis])', 'Macaulay duration of a bond.', 'Financial'],
+  ['MDURATION', 'MDURATION(settlement, maturity, coupon, yld, frequency, [basis])', 'Modified duration of a bond.', 'Financial'],
+  ['COUPNCD', 'COUPNCD(settlement, maturity, frequency, [basis])', 'Next coupon date after settlement.', 'Financial'],
+  ['ACCRINTM', 'ACCRINTM(issue, settlement, rate, [par], [basis])', 'Accrued interest of a security paying at maturity.', 'Financial'],
 ];
 
 export const FUNCTION_HELP: Record<string, FnHelp> = Object.fromEntries(H.map(([name, sig, desc, cat]) => [name, { name, sig, desc, cat }]));
-export const FUNCTION_CATEGORIES = ['Math', 'Statistical', 'Logical', 'Lookup', 'Text', 'Date & Time', 'Financial', 'Information', 'Data model'];
+export const FUNCTION_CATEGORIES = ['Math', 'Statistical', 'Logical', 'Lookup', 'Text', 'Date & Time', 'Financial', 'Information', 'Lambda', 'Data model'];

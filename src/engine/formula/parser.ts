@@ -327,7 +327,22 @@ export function parse(src: string): Node {
           if (s.t === ')') break;
           if (s.t !== ',' && s.t !== ';') throw new FormulaSyntaxError(`Unexpected ${s.s} in ${t.v}()`);
         }
-        return { k: 'call', name: t.v.replace(/^_XLFN\./, ''), args };
+        let call: Node = { k: 'call', name: t.v.replace(/^_XLFN\./, ''), args };
+        // immediately invoked LAMBDA: =LAMBDA(x, x*2)(5)
+        while (call.k === 'call' && (call.name === 'LAMBDA' || call.name === '#INVOKE') && peek()?.t === '(') {
+          next();
+          const more: Node[] = [];
+          if (peek()?.t === ')') next();
+          else for (;;) {
+            more.push(expr(0));
+            const s = next();
+            if (!s) throw new FormulaSyntaxError('Missing ) for LAMBDA call');
+            if (s.t === ')') break;
+            if (s.t !== ',' && s.t !== ';') throw new FormulaSyntaxError(`Unexpected ${s.s} in LAMBDA call`);
+          }
+          call = { k: 'call', name: '#INVOKE', args: [call, ...more] };
+        }
+        return call;
       }
       default:
         throw new FormulaSyntaxError(`Unexpected "${t.s}"`);

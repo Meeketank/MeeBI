@@ -7,7 +7,7 @@
 
 import { CellError, isError, type Workbook, type Sheet, type Table, type Value, type Range, type Raw } from './types';
 import { parse, isFormula, type Node, type StructInfo, FormulaSyntaxError } from './formula/parser';
-import { evaluate, Matrix, scalar, type EvalContext, type Result } from './formula/evaluator';
+import { evaluate, Matrix, scalar, isLambda, type EvalContext, type Result } from './formula/evaluator';
 import { registry } from './formula/functions';
 import { inRange } from './address';
 import { valueConfig } from './values';
@@ -23,7 +23,7 @@ const splitFk = (f: FKey): [string, number] => { const i = f.lastIndexOf('|'); r
 
 interface Deps { cells: FKey[]; ranges: { sid: string; range: Range }[]; volatile: boolean }
 
-const VOLATILE = new Set(['NOW', 'TODAY', 'RAND', 'RANDBETWEEN', 'INDIRECT', 'OFFSET']);
+const VOLATILE = new Set(['NOW', 'TODAY', 'RAND', 'RANDBETWEEN', 'RANDARRAY', 'INDIRECT', 'OFFSET', 'CELL', 'INFO']);
 
 const astCache = new Map<string, Node | FormulaSyntaxError>();
 export function parseCached(formula: string): Node | FormulaSyntaxError {
@@ -336,6 +336,7 @@ export class CalcEngine {
   }
 
   private place(sheet: Sheet, r: number, c: number, key: FKey, res: Result): Value {
+    if (isLambda(res)) return new CellError('#CALC!', 'A LAMBDA needs to be called, e.g. =LAMBDA(x, x*2)(5)');
     if (!(res instanceof Matrix)) return res;
     if (res.h === 0 || res.w === 0) return new CellError('#CALC!');
     if (res.h === 1 && res.w === 1) return res.rows[0][0];
@@ -444,6 +445,14 @@ export class CalcEngine {
         const s = this.resolveSheet(sheetName, sheet);
         let cols = 0; for (const row of s.rows) if (row && row.length > cols) cols = row.length;
         return { rows: Math.max(1, s.rows.length), cols: Math.max(1, cols) };
+      },
+      info: {
+        sheetIndex: name => (name === undefined ? this.wb.sheets.findIndex(x => x.id === sheet.id) + 1 : this.wb.sheets.findIndex(x => x.name.toLowerCase() === name.toLowerCase()) + 1),
+        sheetCount: () => this.wb.sheets.length,
+        sheetName: name => this.resolveSheet(name, sheet).name,
+        raw: (name, rr, cc) => this.resolveSheet(name, sheet).rows[rr]?.[cc] ?? null,
+        colWidth: (name, cc) => Math.round(((this.resolveSheet(name, sheet).colWidths[cc] ?? 100) - 5) / 7),
+        format: (name, rr, cc) => { const s = this.resolveSheet(name, sheet); return s.styles[`${rr}:${cc}`]?.nf ?? s.colStyles[cc]?.nf; },
       },
     };
   }

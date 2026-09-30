@@ -10,10 +10,10 @@ import { FilterMenu } from './FilterMenu';
 import { GridContextMenu } from './GridContextMenu';
 import { rememberCopied, lastTsv } from './clipboard';
 import { outlineBorder, trace as traceCells } from './actions';
-import type { Range, CellStyle, Sheet, Value } from '../../engine/types';
+import type { Range, CellStyle, Sheet, Value, Raw } from '../../engine/types';
 import { isError } from '../../engine/types';
 import { colToLetters, normRange, inRange, cellKey } from '../../engine/address';
-import { getStyle, usedExtent, currentRegion, DEFAULT_COL_WIDTH } from '../../engine/workbook';
+import { getStyle, usedExtent, currentRegion, DEFAULT_COL_WIDTH, setCells } from '../../engine/workbook';
 import { SheetChartLayer, insertChart, gridViewport } from './SheetCharts';
 import { formatValue } from '../../engine/format';
 import { isFormula } from '../../engine/formula/parser';
@@ -25,7 +25,7 @@ const DEFAULT_SEL = { anchor: { r: 0, c: 0 }, focus: { r: 0, c: 0 } };
 
 interface PaneSpec { key: string; r1: number; r2: number; c1: number; c2: number; x0: number; y0: number; left: number; top: number; width: number; height: number }
 
-const TABLE_THEMES: Record<string, { head: string; band: string; line: string }> = {
+export const TABLE_THEMES: Record<string, { head: string; band: string; line: string }> = {
   blue: { head: '#4472c4', band: '#dbe5f5', line: '#8eaadb' },
   green: { head: '#70ad47', band: '#e2efda', line: '#a9d08e' },
   orange: { head: '#ed7d31', band: '#fbe4d5', line: '#f4b183' },
@@ -544,7 +544,7 @@ export function Grid() {
       if (k === '[') { e.preventDefault(); traceCells('pre'); return; }
       if (k === ']') { e.preventDefault(); traceCells('dep'); return; }
       if (k === 'Backspace') { e.preventDefault(); ensureVisible(sel.anchor.r, sel.anchor.c); return; }
-      if (lk === 'p') { e.preventDefault(); window.print(); return; }
+      if (lk === 'p') { e.preventDefault(); useUi.getState().open('print'); return; }
       if (lk === 'a') { e.preventDefault(); s.select(sid, { r: 0, c: 0 }, { r: sheet.rowCount - 1, c: sheet.colCount - 1 }); return; }
       if (lk === 'z') { e.preventDefault(); if (e.shiftKey) s.redo(); else s.undo(); return; }
       if (lk === 'y') { e.preventDefault(); s.redo(); return; }
@@ -581,20 +581,39 @@ export function Grid() {
     }
   };
 
-  const autoSum = () => {
-    // sum the numbers above (or to the left of) the active cell, like Excel's AutoSum
+  const autoSum = (fn = 'SUM') => {
+    const rg = selRange;
+    const isNum = (r: number, c: number) => typeof getValue(r, c) === 'number';
+    const blank = (r: number, c: number) => { const v = getValue(r, c); return v === null || v === ''; };
+    if ((rg.r1 !== rg.r2 || rg.c1 !== rg.c2) && !fullCols && !fullRows) {
+      // Excel: totals go in the empty last row of the selection, or in the row just below it
+      let lastBlank = rg.r2 > rg.r1;
+      for (let c = rg.c1; c <= rg.c2 && lastBlank; c++) if (!blank(rg.r2, c)) lastBlank = false;
+      const target = lastBlank ? rg.r2 : rg.r2 + 1, end = lastBlank ? rg.r2 - 1 : rg.r2;
+      const updates: { r: number; c: number; v: Raw }[] = [];
+      for (let c = rg.c1; c <= rg.c2; c++) {
+        let any = false;
+        for (let r = rg.r1; r <= end && !any; r++) any = isNum(r, c);
+        if (any) updates.push({ r: target, c, v: `=${fn}(${colToLetters(c)}${rg.r1 + 1}:${colToLetters(c)}${end + 1})` });
+      }
+      if (!updates.length) { store().toast('Select cells that contain numbers first.', 'info'); return; }
+      store().updateSheet(sid, sh => setCells(sh, updates), `AutoSum (${fn})`);
+      store().select(sid, { r: target, c: updates[0].c }, { r: target, c: updates[updates.length - 1].c });
+      return;
+    }
+    // single cell: use the numbers above (or to the left)
     const { r, c } = sel.anchor;
     let r0 = r - 1;
-    while (r0 >= 0 && typeof getValue(r0, c) === 'number') r0--;
-    if (r0 < r - 1) { store().setCellInput(sid, r, c, `=SUM(${colToLetters(c)}${r0 + 2}:${colToLetters(c)}${r})`); return; }
+    while (r0 >= 0 && isNum(r0, c)) r0--;
+    if (r0 < r - 1) { store().setCellInput(sid, r, c, `=${fn}(${colToLetters(c)}${r0 + 2}:${colToLetters(c)}${r})`); return; }
     let c0 = c - 1;
-    while (c0 >= 0 && typeof getValue(r, c0) === 'number') c0--;
-    if (c0 < c - 1) { store().setCellInput(sid, r, c, `=SUM(${colToLetters(c0 + 1)}${r + 1}:${colToLetters(c - 1)}${r + 1})`); return; }
-    edit.start(sid, r, c, '=SUM()', 'edit');
-    useEdit.setState({ caret: 5 });
+    while (c0 >= 0 && isNum(r, c0)) c0--;
+    if (c0 < c - 1) { store().setCellInput(sid, r, c, `=${fn}(${colToLetters(c0 + 1)}${r + 1}:${colToLetters(c - 1)}${r + 1})`); return; }
+    edit.start(sid, r, c, `=${fn}()`, 'edit');
+    useEdit.setState({ caret: fn.length + 2 });
   };
   useEffect(() => {
-    const h = () => autoSum();
+    const h = (e: Event) => autoSum((e as CustomEvent<string | undefined>).detail || 'SUM');
     window.addEventListener('meebi:autosum', h);
     return () => window.removeEventListener('meebi:autosum', h);
   });

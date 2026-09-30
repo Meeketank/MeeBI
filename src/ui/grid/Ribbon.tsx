@@ -5,8 +5,11 @@ import {
   AlignVerticalJustifyStart, AlignVerticalJustifyCenter, AlignVerticalJustifyEnd, WrapText, Merge, Percent, Sigma, ArrowDownAZ, ArrowDownZA, Filter, FilterX,
   Search, Table2, LayoutGrid, BarChart3, FunctionSquare, Snowflake, Grid3x3, Eraser, Rows, Columns, Trash2, Crosshair, Target, Split, CopyPlus,
   Database, Link2, Calculator, ZoomIn, ZoomOut, Square, Replace, Upload, Settings2, TableProperties, Eye, ListFilter,
-  StickyNote, Tag, Sparkles, Layers, ListChecks, Lock, Unlock, History, Code2, Circle, Play,
+  StickyNote, Tag, Sparkles, Layers, ListChecks, Lock, Unlock, History, Code2, Circle, Play, Printer, RectangleHorizontal, RectangleVertical, Crop, Expand, Heading,
 } from 'lucide-react';
+import { defaultPageSetup } from './SheetPrint';
+import { rangeToA1 } from '../../engine/address';
+import type { PageSetup } from '../../engine/types';
 import { runMacro } from '../../macros/runtime';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
@@ -23,7 +26,7 @@ import { quickChartFromSelection } from '../report/quick';
 import { insertChart, CHART_TYPES } from './SheetCharts';
 import { importIntoWorkbook } from '../shell/fileActions';
 
-type Tab = 'Home' | 'Insert' | 'Formulas' | 'Data' | 'Review' | 'View' | 'Developer';
+type Tab = 'Home' | 'Insert' | 'Page Layout' | 'Formulas' | 'Data' | 'Review' | 'View' | 'Developer';
 
 const FONTS = ['Inter', 'Arial', 'Calibri', 'Cambria', 'Courier New', 'Georgia', 'Segoe UI', 'Tahoma', 'Times New Roman', 'Verdana'];
 const SIZES = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 36, 48];
@@ -113,7 +116,9 @@ export function Ribbon() {
     }, 'Borders');
   };
 
-  const tabs: Tab[] = ['Home', 'Insert', 'Formulas', 'Data', 'Review', 'View', 'Developer'];
+  const tabs: Tab[] = ['Home', 'Insert', 'Page Layout', 'Formulas', 'Data', 'Review', 'View', 'Developer'];
+  const ps = { ...defaultPageSetup(), ...sheet.pageSetup };
+  const setPage = (patch: Partial<PageSetup>, label = 'Page setup') => s().updateSheet(sheet.id, x => ({ ...x, pageSetup: { ...x.pageSetup, ...patch } }), label);
 
   return (
     <div className="shrink-0 border-b border-slate-200 bg-slate-50">
@@ -224,7 +229,7 @@ export function Ribbon() {
             <Group label="Editing">
               <Menu trigger={o => <MenuTrigger open={o} label="AutoSum" icon={<Sigma className="h-4 w-4" />} compact />} items={[
                 { label: 'Sum', shortcut: 'Alt+=', onClick: () => window.dispatchEvent(new CustomEvent('meebi:autosum')) },
-                ...['AVERAGE', 'COUNT', 'MAX', 'MIN'].map(f => ({ label: f[0] + f.slice(1).toLowerCase(), onClick: () => insertFn(f) })),
+                ...['AVERAGE', 'COUNT', 'MAX', 'MIN'].map(f => ({ label: f[0] + f.slice(1).toLowerCase(), onClick: () => window.dispatchEvent(new CustomEvent('meebi:autosum', { detail: f })) })),
               ]} />
               <Menu trigger={o => <MenuTrigger open={o} label="Fill" icon={<CopyPlus className="h-4 w-4" />} compact />} items={[
                 { label: 'Fill down', shortcut: 'Ctrl+D', onClick: () => s().fill('down') },
@@ -276,6 +281,33 @@ export function Ribbon() {
             </Group>
           </>
         )}
+        {tab === 'Page Layout' && (
+          <>
+            <Group label="Page setup">
+              <Menu trigger={o => <MenuTrigger open={o} label="Margins" icon={<Expand className="h-4 w-4" />} />} items={(['normal', 'narrow', 'wide'] as const).map(m => ({ label: m === 'normal' ? 'Normal (0.75")' : m === 'narrow' ? 'Narrow (0.375")' : 'Wide (1")', checked: ps.margins === m, onClick: () => setPage({ margins: m }) }))} />
+              <Menu trigger={o => <MenuTrigger open={o} label="Orientation" icon={ps.orientation === 'landscape' ? <RectangleHorizontal className="h-4 w-4" /> : <RectangleVertical className="h-4 w-4" />} />} items={[
+                { label: 'Portrait', checked: ps.orientation === 'portrait', onClick: () => setPage({ orientation: 'portrait' }) },
+                { label: 'Landscape', checked: ps.orientation === 'landscape', onClick: () => setPage({ orientation: 'landscape' }) },
+              ]} />
+              <Menu trigger={o => <MenuTrigger open={o} label="Size" />} items={(['a4', 'letter', 'legal', 'a3'] as const).map(p => ({ label: p === 'a4' ? 'A4' : p === 'a3' ? 'A3' : p[0].toUpperCase() + p.slice(1), checked: ps.paper === p, onClick: () => setPage({ paper: p }) }))} />
+              <Menu trigger={o => <MenuTrigger open={o} label="Print area" icon={<Crop className="h-4 w-4" />} />} items={[
+                { label: 'Set print area to selection', onClick: () => { const r = range(); setPage({ area: r }, 'Set print area'); s().toast(`Print area set to ${rangeToA1(r)}.`, 'success'); } },
+                { label: 'Clear print area', disabled: !ps.area, onClick: () => setPage({ area: undefined }, 'Clear print area') },
+              ]} />
+              <Menu trigger={o => <MenuTrigger open={o} label="Print titles" icon={<Heading className="h-4 w-4" />} />} items={[0, 1, 2, 3].map(n => ({ label: n ? `Repeat the first ${n} row${n > 1 ? 's' : ''} on every page` : 'Don\'t repeat rows', checked: ps.repeatRows === n, onClick: () => setPage({ repeatRows: n }) }))} />
+            </Group>
+            <Group label="Scale to fit">
+              <RibbonBig icon={<Expand className="h-4 w-4" />} label="Fit to page width" active={ps.fit === 'width'} onClick={() => setPage({ fit: ps.fit === 'width' ? 'none' : 'width' })} />
+            </Group>
+            <Group label="Sheet options">
+              <RibbonBig icon={<Grid3x3 className="h-4 w-4" />} label="Print gridlines" active={ps.gridlines} onClick={() => setPage({ gridlines: !ps.gridlines })} />
+              <RibbonBig icon={<Heading className="h-4 w-4" />} label="Print headings" active={ps.headings} onClick={() => setPage({ headings: !ps.headings })} />
+            </Group>
+            <Group label="Print">
+              <RibbonBig icon={<Printer className="h-4 w-4" />} label="Print preview" title="Print preview (Ctrl+P)" onClick={() => ui.open('print')} />
+            </Group>
+          </>
+        )}
         {tab === 'Formulas' && (
           <>
             <Group label="Function library">
@@ -310,7 +342,7 @@ export function Ribbon() {
               <IconBtn label="Sort Z → A" onClick={() => ui.open('sort', { asc: false, quick: true })}><ArrowDownZA className="h-4 w-4" /></IconBtn>
               <RibbonBig icon={<ListFilter className="h-4 w-4" />} label="Sort…" onClick={() => ui.open('sort')} />
               <RibbonBig icon={<Filter className="h-4 w-4" />} label="Filter" active={!!sheet.filter} onClick={() => s().toggleFilter()} />
-              <RibbonBig icon={<FilterX className="h-4 w-4" />} label="Clear" onClick={() => s().updateSheet(sheet.id, x => (x.filter ? { ...x, filter: { ...x.filter, criteria: {} } } : x), 'Clear filters')} />
+              <RibbonBig icon={<FilterX className="h-4 w-4" />} label="Clear" title="Clear filters" disabled={!sheet.filter || !Object.keys(sheet.filter.criteria).length} onClick={() => s().updateSheet(sheet.id, x => (x.filter ? { ...x, filter: { ...x.filter, criteria: {} } } : x), 'Clear filters')} />
             </Group>
             <Group label="Data tools">
               <RibbonBig icon={<Sparkles className="h-4 w-4" />} label="Flash fill" onClick={() => { const a = s().selectedRange(); const n = s().flashFill(sheet.id, a.r1, a.c1); s().toast(n ? `Flash Fill filled ${n} cells.` : 'Type one or two examples next to your data, select the next empty cell and try again.', n ? 'success' : 'info'); }} />
@@ -407,10 +439,10 @@ export function Ribbon() {
   }
 }
 
-function RibbonBig({ icon, label, onClick, active }: { icon: ReactNode; label: string; onClick: () => void; active?: boolean }) {
+function RibbonBig({ icon, label, onClick, active, disabled, title }: { icon: ReactNode; label: string; onClick: () => void; active?: boolean; disabled?: boolean; title?: string }) {
   return (
-    <button type="button" onClick={onClick} title={label}
-      className={cx('flex h-[30px] items-center gap-1.5 rounded px-2 text-xs text-slate-700 hover:bg-slate-200/70', active && 'bg-blue-100 text-blue-700')}>
+    <button type="button" onClick={onClick} title={title ?? label} disabled={disabled} aria-pressed={active}
+      className={cx('flex h-[30px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded px-2 text-xs text-slate-700 hover:bg-slate-200/70 disabled:pointer-events-none disabled:opacity-40', active && 'bg-blue-100 text-blue-700')}>
       {icon}<span>{label}</span>
     </button>
   );

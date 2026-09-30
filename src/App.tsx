@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useStore } from './store/store';
+import { useUi } from './store/ui';
 import { TopBar } from './ui/shell/TopBar';
 import { NavRail, Toasts, DropZone, StartScreen } from './ui/shell/Shell';
 import { Ribbon } from './ui/grid/Ribbon';
@@ -8,6 +9,7 @@ import { Grid } from './ui/grid/Grid';
 import { SheetTabs } from './ui/grid/SheetTabs';
 import { GridDialogs } from './ui/grid/Dialogs';
 import { ExtraDialogs } from './ui/grid/ExtraDialogs';
+import { SheetPrintHost } from './ui/grid/SheetPrint';
 import { runMacro } from './macros/runtime';
 import { DataView } from './ui/data/DataView';
 import { PivotView } from './ui/pivot/PivotView';
@@ -40,6 +42,7 @@ function Workspace() {
       else if (k === 'y') { e.preventDefault(); s.redo(); }
       else if (k === 's') { e.preventDefault(); window.dispatchEvent(new CustomEvent('meebi:save')); }
       else if (k === 'o') { e.preventDefault(); window.dispatchEvent(new CustomEvent('meebi:open')); }
+      else if (k === 'p') { e.preventDefault(); if (s.view === 'sheet') useUi.getState().open('print'); else window.print(); }
     };
     // macro shortcuts take priority (capture phase)
     const m = (e: KeyboardEvent) => {
@@ -68,6 +71,7 @@ function Workspace() {
       </div>
       <GridDialogs />
       <ExtraDialogs />
+      <SheetPrintHost />
     </div>
   );
 }

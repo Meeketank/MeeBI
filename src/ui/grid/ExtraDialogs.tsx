@@ -10,6 +10,7 @@ import { runMacro, MACRO_API_DOC, type MacroResult } from '../../macros/runtime'
 import { askConfirm } from '../ask';
 import { PowerQueryDialog } from '../data/PowerQuery';
 import { VersionsDialog, ExplainDialog, AskDialog } from '../insights/Insights';
+import { PrintPreviewDialog } from './SheetPrint';
 
 const EMPTY: never[] = [];
 
@@ -26,6 +27,7 @@ export function ExtraDialogs() {
     case 'powerQuery': return <PowerQueryDialog onClose={close} initialTable={(dialog.payload as { tableId?: string } | undefined)?.tableId} />;
     case 'versions': return <VersionsDialog onClose={close} />;
     case 'explain': return <ExplainDialog onClose={close} />;
+    case 'print': return <PrintPreviewDialog onClose={close} />;
     case 'ask': return <AskDialog onClose={close} />;
     case 'macros': return <MacroDialog onClose={close} initial={dialog.payload as { code?: string } | undefined} />;
     default: return null;

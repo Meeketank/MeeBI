@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { askConfirm } from '../ask';
-import { LayoutGrid, Plus, Trash2, ChevronRight, ChevronDown, FileSpreadsheet, Table2, AlertTriangle, PanelLeft, SlidersHorizontal } from 'lucide-react';
+import { LayoutGrid, Plus, Trash2, ChevronRight, ChevronDown, FileSpreadsheet, Table2, AlertTriangle, PanelLeft, SlidersHorizontal, BarChart3 } from 'lucide-react';
 import { useUi } from '../../store/ui';
 import { useStore } from '../../store/store';
 import type { PivotDef, Value, Raw } from '../../engine/types';
@@ -106,6 +106,23 @@ function PivotEditor({ pivot }: { pivot: PivotDef }) {
     s.toast('Pivot copied to a new sheet as values.', 'success');
   };
 
+  const pivotChart = () => {
+    const s = useStore.getState();
+    if (!s.wb.reports.length) s.addReport(); else if (!s.activeReportId) s.setActiveReport(s.wb.reports[0].id);
+    const multiValues = pivot.values.length > 1;
+    s.setView('report');
+    s.addVisual({
+      type: pivot.cols.length && !multiValues ? 'stackedColumn' : 'column',
+      title: pivot.name,
+      category: pivot.rows.slice(0, 1),
+      series: multiValues ? undefined : pivot.cols[0],
+      values: multiValues ? pivot.values : pivot.values.slice(0, 1),
+      filters: pivot.filters,
+      format: { showLegend: true },
+    });
+    s.toast('Pivot chart added to the report. Click its bars to cross-filter the page.', 'success');
+  };
+
   return (
     <div className="flex min-w-0 flex-1">
       <div className="flex min-w-0 flex-1 flex-col">
@@ -119,6 +136,7 @@ function PivotEditor({ pivot }: { pivot: PivotDef }) {
           </span>
           <div className="flex-1" />
           <Btn size="sm" variant="primary" className="md:hidden" onClick={() => useUi.getState().setPane('right')}><SlidersHorizontal className="h-3.5 w-3.5" />Fields</Btn>
+          <Btn size="sm" onClick={pivotChart} disabled={!pivot.values.length} title="Pivot chart: an interactive chart of this pivot in a report"><BarChart3 className="h-3.5 w-3.5" /><span className="hidden sm:inline">Pivot chart</span></Btn>
           <Btn size="sm" onClick={toSheet} disabled={!result.rows.length} title="Copy to new sheet"><FileSpreadsheet className="h-3.5 w-3.5" /><span className="hidden sm:inline">Copy to new sheet</span></Btn>
           <Btn size="sm" variant="ghost" onClick={async () => { if (await askConfirm(`Delete pivot "${pivot.name}"?`)) useStore.getState().deletePivot(pivot.id); }} title="Delete pivot"><Trash2 className="h-3.5 w-3.5" /></Btn>
         </div>

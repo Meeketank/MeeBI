@@ -82,6 +82,19 @@ export interface Sheet {
   protected?: boolean;                   // sheet protection (locked cells can't be edited)
   unlocked?: Record<string, boolean>;    // cells left editable on a protected sheet
   charts?: SheetChart[];                 // charts floating over the cells
+  pageSetup?: PageSetup;                 // printing (Page Layout tab)
+}
+
+export interface PageSetup {
+  area?: Range;                          // print area (default: used range)
+  orientation?: 'portrait' | 'landscape';
+  paper?: 'a4' | 'letter' | 'legal' | 'a3';
+  margins?: 'normal' | 'narrow' | 'wide';
+  fit?: 'none' | 'width';
+  gridlines?: boolean;
+  headings?: boolean;
+  repeatRows?: number;                   // header rows repeated on every page
+  center?: boolean;
 }
 
 export type SheetChartType = 'column' | 'bar' | 'stackedColumn' | 'stackedBar' | 'line' | 'area' | 'combo' | 'pie' | 'donut' | 'scatter';
@@ -172,7 +185,7 @@ export interface FieldRef {
 export type VisualType =
   | 'card' | 'multiCard' | 'bar' | 'column' | 'stackedBar' | 'stackedColumn' | 'percentColumn'
   | 'line' | 'area' | 'combo' | 'pie' | 'donut' | 'scatter' | 'waterfall' | 'funnel' | 'gauge'
-  | 'table' | 'matrix' | 'slicer' | 'text';
+  | 'table' | 'matrix' | 'slicer' | 'text' | 'treemap';
 
 export interface VisualFilter {
   field: FieldRef;
@@ -200,7 +213,7 @@ export interface Visual {
     numberFormat?: string;
     text?: string;          // text box content
     fontSize?: number;
-    slicerStyle?: 'list' | 'dropdown' | 'buttons';
+    slicerStyle?: 'list' | 'dropdown' | 'buttons' | 'between';
     target?: number;        // gauge max
     trend?: boolean;        // linear trend line
     forecast?: number;      // periods to forecast along the trend

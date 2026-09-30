@@ -1,9 +1,9 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { askConfirm, askText } from '../ask';
 import GridLayout, { WidthProvider, type Layout } from 'react-grid-layout';
 import {
   BarChart3, BarChartHorizontal, LineChart, AreaChart, PieChart, Donut, ScatterChart, Gauge, Table2, LayoutGrid, SlidersHorizontal, Type, Hash,
-  Plus, Trash2, Copy, MoreHorizontal, Printer, Sparkles, Filter, FilterX, TableProperties, Maximize2, X, Layers, Rows, Download, ArrowUp, ArrowDownToLine, MessageSquare, PanelRight,
+  Plus, Trash2, Copy, MoreHorizontal, Printer, Sparkles, Filter, FilterX, TableProperties, Maximize2, X, Layers, Rows, Download, ArrowUp, ArrowDownToLine, MessageSquare, PanelRight, LayoutDashboard,
 } from 'lucide-react';
 import { useStore, type CrossFilter } from '../../store/store';
 import { useUi } from '../../store/ui';
@@ -35,6 +35,7 @@ const TYPES: { type: VisualType; icon: ReactNode }[] = [
   { type: 'combo', icon: <BarChart3 className="h-4 w-4 text-orange-500" /> },
   { type: 'pie', icon: <PieChart className="h-4 w-4" /> },
   { type: 'donut', icon: <Donut className="h-4 w-4" /> },
+  { type: 'treemap', icon: <LayoutDashboard className="h-4 w-4" /> },
   { type: 'scatter', icon: <ScatterChart className="h-4 w-4" /> },
   { type: 'waterfall', icon: <BarChart3 className="h-4 w-4 text-emerald-600" /> },
   { type: 'funnel', icon: <BarChartHorizontal className="h-4 w-4 text-violet-600" /> },
@@ -44,7 +45,7 @@ const TYPES: { type: VisualType; icon: ReactNode }[] = [
   { type: 'slicer', icon: <SlidersHorizontal className="h-4 w-4" /> },
   { type: 'text', icon: <Type className="h-4 w-4" /> },
 ];
-const CONVERTIBLE: VisualType[] = ['column', 'bar', 'stackedColumn', 'stackedBar', 'percentColumn', 'line', 'area', 'combo', 'pie', 'donut', 'funnel', 'waterfall', 'table', 'matrix'];
+const CONVERTIBLE: VisualType[] = ['column', 'bar', 'stackedColumn', 'stackedBar', 'percentColumn', 'line', 'area', 'combo', 'pie', 'donut', 'treemap', 'funnel', 'waterfall', 'table', 'matrix'];
 
 export function ReportView() {
   const reports = useStore(s => s.wb.reports);
@@ -53,7 +54,24 @@ export function ReportView() {
   const activePageId = useStore(s => s.activePageId);
   const selectedId = useStore(s => s.selectedVisualId);
   const cross = useStore(s => s.crossFilter);
-  const [presenting, setPresenting] = useState(false);
+  const [presenting, setPresentingState] = useState(false);
+  // presentation mode fills the screen; Esc (or leaving full screen) ends it
+  const setPresenting = (fn: (p: boolean) => boolean) => setPresentingState(p => {
+    const next = fn(p);
+    try {
+      if (next && !document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => undefined);
+      if (!next && document.fullscreenElement) document.exitFullscreen?.().catch(() => undefined);
+    } catch { /* full screen not allowed */ }
+    return next;
+  });
+  useEffect(() => {
+    if (!presenting) return;
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape' && !document.querySelector('[role=dialog]')) { e.preventDefault(); setPresenting(() => false); } };
+    const fs = () => { if (!document.fullscreenElement) setPresentingState(false); };
+    window.addEventListener('keydown', key);
+    document.addEventListener('fullscreenchange', fs);
+    return () => { window.removeEventListener('keydown', key); document.removeEventListener('fullscreenchange', fs); };
+  }, [presenting]); // eslint-disable-line react-hooks/exhaustive-deps
   const [pageMenu, setPageMenu] = useState<{ x: number; y: number; id: string } | null>(null);
   const mobile = useIsMobile();
   const pane = useUi(u => u.pane);
@@ -106,7 +124,7 @@ export function ReportView() {
           {activeFilters > 0 && <Btn size="sm" variant="ghost" title="Clear selections" onClick={() => { s().setCrossFilter(undefined); page.visuals.filter(v => v.type === 'slicer').forEach(v => s().setVisualFiltersSilently(v.id, [])); }}><FilterX className="h-3.5 w-3.5" /><span className="hidden lg:inline">Clear selections</span></Btn>}
           {tables.length > 0 && <Btn size="sm" onClick={() => useUi.getState().open('ask')} title="Ask a question"><MessageSquare className="h-3.5 w-3.5" /><span className="hidden sm:inline">Ask</span></Btn>}
           {tables.length > 0 && <Menu align="end" trigger={() => <Btn size="sm" title="Auto-generate"><Sparkles className="h-3.5 w-3.5" /><span className="hidden lg:inline">Auto-generate</span></Btn>} items={tables.map(t => ({ label: `Overview of ${t.name}`, onClick: () => autoReport(t.id) }))} />}
-          <Btn size="sm" onClick={() => setPresenting(p => !p)} title="Presentation mode"><Maximize2 className="h-3.5 w-3.5" /><span className="hidden sm:inline">{presenting ? 'Exit' : 'Present'}</span></Btn>
+          <Btn size="sm" onClick={() => setPresenting(p => !p)} title={presenting ? 'Exit presentation (Esc)' : 'Presentation mode (full screen)'}><Maximize2 className="h-3.5 w-3.5" /><span className="hidden sm:inline">{presenting ? 'Exit' : 'Present'}</span></Btn>
           <Btn size="sm" className="hidden sm:inline-flex" onClick={() => window.print()} title="Print or save as PDF"><Printer className="h-3.5 w-3.5" />PDF</Btn>
           {!presenting && <Btn size="sm" variant="primary" className="md:hidden" title={selected ? 'Edit visual' : 'Page filters'} onClick={() => useUi.getState().setPane('right')}><PanelRight className="h-3.5 w-3.5" />{selected ? 'Edit' : 'Filters'}</Btn>}
         </div>
@@ -286,7 +304,7 @@ function VisualPane({ v }: { v: Visual }) {
             </Field>
           )}
           {(v.type === 'text' || v.type === 'card') && <Field label="Font size"><TextInput type="number" min={10} max={96} value={fmt.fontSize ?? (v.type === 'card' ? 32 : 14)} onChange={e => upd(x => ({ ...x, format: { ...x.format, fontSize: +e.target.value || undefined } }))} /></Field>}
-          {v.type === 'slicer' && <Field label="Style"><Select value={fmt.slicerStyle ?? 'list'} onChange={val => upd(x => ({ ...x, format: { ...x.format, slicerStyle: val as 'list' } }))} options={[{ value: 'list', label: 'List' }, { value: 'buttons', label: 'Buttons' }, { value: 'dropdown', label: 'Dropdown' }]} /></Field>}
+          {v.type === 'slicer' && <Field label="Style"><Select value={fmt.slicerStyle ?? 'list'} onChange={val => upd(x => ({ ...x, format: { ...x.format, slicerStyle: val as 'list' } }))} options={[{ value: 'list', label: 'List' }, { value: 'buttons', label: 'Buttons' }, { value: 'dropdown', label: 'Dropdown' }, { value: 'between', label: 'Between (range of numbers or dates)' }]} /></Field>}
           {v.type === 'gauge' && <Field label="Maximum (when no target field)"><TextInput type="number" value={fmt.target ?? ''} onChange={e => upd(x => ({ ...x, format: { ...x.format, target: e.target.value ? +e.target.value : undefined } }))} /></Field>}
           {!['text', 'slicer'].includes(v.type) && (
             <Field label="Number format" hint="Excel format code, e.g. #,##0 or 0.0%. Leave empty to use the field's format.">

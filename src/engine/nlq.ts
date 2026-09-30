@@ -18,7 +18,7 @@ const AGG_WORDS: [RegExp, Agg][] = [
   [/\b(max|maximum|highest|largest|biggest)\b/, 'max'], [/\b(min|minimum|lowest|smallest)\b/, 'min'], [/\b(median)\b/, 'median'], [/\b(total|sum)\b/, 'sum'],
 ];
 const CHART_WORDS: [RegExp, VisualType][] = [
-  [/\bpie\b/, 'pie'], [/\b(donut|doughnut)\b/, 'donut'], [/\b(line|trend|over time)\b/, 'line'], [/\barea\b/, 'area'],
+  [/\bpie\b/, 'pie'], [/\b(donut|doughnut)\b/, 'donut'], [/\b(treemap|tree map)\b/, 'treemap'], [/\b(line|trend|over time)\b/, 'line'], [/\barea\b/, 'area'],
   [/\b(horizontal bar|bar chart|bars?)\b/, 'bar'], [/\bcolumns?\b/, 'column'], [/\bstacked\b/, 'stackedColumn'], [/\b(table|list)\b/, 'table'],
   [/\bmatrix\b/, 'matrix'], [/\bcard\b/, 'card'], [/\bscatter\b/, 'scatter'], [/\bfunnel\b/, 'funnel'], [/\bwaterfall\b/, 'waterfall'], [/\bgauge\b/, 'gauge'],
 ];
@@ -144,7 +144,7 @@ export function answer(question: string, model: Model): NlqResult | null {
   }
   const n = top ? +top[2] : bottom ? +bottom[2] : undefined;
   const visual: Omit<Visual, 'id' | 'layout'> = {
-    type, category, values: type === 'pie' || type === 'donut' ? values.slice(0, 1) : values, filters,
+    type, category, values: type === 'pie' || type === 'donut' || type === 'treemap' ? values.slice(0, 1) : values, filters,
     sort: category.some(c => c.dateLevel) ? { by: 'category', dir: 'asc' } : { by: 'value', dir: bottom ? 'asc' : 'desc' },
     topN: n, format: { showLegend: true, showLabels: !!n || type === 'bar' },
     title: question.trim().replace(/^\w/, c => c.toUpperCase()).replace(/\?$/, ''),

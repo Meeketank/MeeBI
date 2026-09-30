@@ -67,3 +67,24 @@ code, kbd, .font-mono { font-family: 'JetBrains Mono', ui-monospace, monospace; 
 @media (pointer: coarse) {
   button, [role="button"], a, select { touch-action: manipulation; }
 }
+
+/* sheet printing: the printable table replaces the app while printing */
+.sheet-print { display: none; }
+.sheet-print-table { border-collapse: collapse; table-layout: fixed; font: 13px Inter, system-ui, sans-serif; color: #111827; }
+.sheet-print-table td { padding: 1px 4px; overflow: hidden; text-overflow: clip; line-height: 1.25; }
+.sheet-print-table th.ph { background: #f1f5f9; color: #475569; font-weight: 500; font-size: 11px; border: 1px solid #cbd5e1; text-align: center; }
+.sheet-print-table thead { display: table-header-group; }
+.sheet-print-table tr { break-inside: avoid; }
+@media print {
+  body.printing-sheet #root { display: none !important; }
+  body.printing-sheet .sheet-print { display: block !important; }
+  body.printing-sheet { overflow: visible !important; height: auto !important; }
+  html:has(body.printing-sheet), body.printing-sheet { height: auto !important; }
+}
+
+/* two overlaid range inputs make a dual-handle slider: only the thumbs take clicks */
+.range-thumb { -webkit-appearance: none; appearance: none; background: transparent; pointer-events: none; margin: 0; height: 20px; }
+.range-thumb::-webkit-slider-thumb { -webkit-appearance: none; pointer-events: auto; width: 16px; height: 16px; border-radius: 9999px; background: #fff; border: 2px solid #2563eb; cursor: grab; box-shadow: 0 1px 2px rgba(0,0,0,.2); }
+.range-thumb::-moz-range-thumb { pointer-events: auto; width: 14px; height: 14px; border-radius: 9999px; background: #fff; border: 2px solid #2563eb; cursor: grab; }
+.range-thumb::-webkit-slider-runnable-track { background: transparent; }
+.range-thumb::-moz-range-track { background: transparent; }

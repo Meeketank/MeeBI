@@ -22,7 +22,7 @@ export function nodeToString(n: Node): string {
     case 'ref': return refToString(n.ref);
     case 'struct': return structToString(n.st);
     case 'name': return n.v;
-    case 'call': return `${n.name}(${n.args.map(nodeToString).join(', ')})`;
+    case 'call': return n.name === '#INVOKE' ? `${nodeToString(n.args[0])}(${n.args.slice(1).map(nodeToString).join(', ')})` : `${n.name}(${n.args.map(nodeToString).join(', ')})`;
     case 'un': return n.op + nodeToString(n.e);
     case 'pct': return nodeToString(n.e) + '%';
     case 'arr': return `{${n.rows.map(r => r.map(nodeToString).join(',')).join(';')}}`;
