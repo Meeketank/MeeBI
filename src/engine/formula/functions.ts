@@ -819,6 +819,18 @@ def('MINX', xAgg(xs => (xs.length ? Math.min(...xs) : 0)));
 def('MAXX', xAgg(xs => (xs.length ? Math.max(...xs) : 0)));
 def('COUNTX', xAgg((_xs, all) => all.filter(v => v !== null && v !== '').length));
 
+const withTime = (fn: string): FnImpl => (nodes, ev, ctx) =>
+  ctx.calculate ? ctx.calculate([nodes[0], { k: 'call', name: fn, args: [nodes[1]] }, ...nodes.slice(2)]) : ev(nodes[0]);
+def('TOTALYTD', withTime('DATESYTD'));
+def('TOTALMTD', withTime('DATESMTD'));
+def('TOTALQTD', withTime('DATESQTD'));
+def('SELECTEDVALUE', eager(a => {
+  const vals = new Map<string, Value>();
+  for (const v of allValues([a[0]])) if (v !== null && v !== '') vals.set(typeof v === 'string' ? v.toLowerCase() : String(v), v);
+  return vals.size === 1 ? [...vals.values()][0] : a[1] === undefined ? null : scalar(a[1]);
+}));
+def('HASONEVALUE', eager(a => { const s = new Set<string>(); for (const v of allValues([a[0]])) if (v !== null && v !== '') s.add(String(v).toLowerCase()); return s.size === 1; }));
+
 // ── formula.js fallback ──────────────────────────────────────────────────
 
 function toJs(r: Result): unknown {

@@ -8,6 +8,7 @@ import { validationAt, listOptions } from '../../engine/validation';
 import type { DataValidation, ValidationRule, NamedRange, Macro } from '../../engine/types';
 import { runMacro, MACRO_API_DOC, type MacroResult } from '../../macros/runtime';
 import { askConfirm } from '../ask';
+import { PowerQueryDialog } from '../data/PowerQuery';
 
 const EMPTY: never[] = [];
 
@@ -21,6 +22,7 @@ export function ExtraDialogs() {
     case 'dataValidation': return <ValidationDialog onClose={close} />;
     case 'nameManager': return <NameManager onClose={close} />;
     case 'protect': return <ProtectDialog onClose={close} />;
+    case 'powerQuery': return <PowerQueryDialog onClose={close} initialTable={(dialog.payload as { tableId?: string } | undefined)?.tableId} />;
     case 'macros': return <MacroDialog onClose={close} initial={dialog.payload as { code?: string } | undefined} />;
     default: return null;
   }

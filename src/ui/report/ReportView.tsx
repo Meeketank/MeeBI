@@ -3,10 +3,12 @@ import { askConfirm, askText } from '../ask';
 import GridLayout, { WidthProvider, type Layout } from 'react-grid-layout';
 import {
   BarChart3, BarChartHorizontal, LineChart, AreaChart, PieChart, Donut, ScatterChart, Gauge, Table2, LayoutGrid, SlidersHorizontal, Type, Hash,
-  Plus, Trash2, Copy, MoreHorizontal, Printer, Sparkles, Filter, FilterX, TableProperties, Maximize2, X, Layers, Rows, Download,
+  Plus, Trash2, Copy, MoreHorizontal, Printer, Sparkles, Filter, FilterX, TableProperties, Maximize2, X, Layers, Rows, Download, ArrowUp, ArrowDownToLine,
 } from 'lucide-react';
 import { useStore, type CrossFilter } from '../../store/store';
-import type { Visual, VisualType, ReportPage } from '../../engine/types';
+import type { Visual, VisualType, ReportPage, DateLevel } from '../../engine/types';
+
+const DRILL: DateLevel[] = ['year', 'quarter', 'yearMonth', 'day'];
 import { newId } from '../../engine/address';
 import { Btn, EditableText, EmptyState, Menu, Select, Checkbox, Field, TextInput, cx, ContextMenu } from '../common';
 import { FieldList, FieldWell } from '../fields';
@@ -154,8 +156,27 @@ export function ReportView() {
 }
 
 function VisualFrame({ v, page, selected, cross, presenting }: { v: Visual; page: ReportPage; selected: boolean; cross?: CrossFilter; presenting: boolean }) {
-  const filters = useMemo(() => effectiveFilters(page, v, cross), [page, v, cross]);
   const [tableView, setTableView] = useState(false);
+  const model0 = useStore(st => st.model);
+  // date drill-down: year → quarter → month → day
+  const cat = v.category[0];
+  const canDrill = !!cat && !!cat.dateLevel && DRILL.includes(cat.dateLevel) && cat.dateLevel !== 'day' && model0.columnType(cat) === 'date' && !['slicer', 'card', 'multiCard', 'gauge', 'text', 'matrix'].includes(v.type);
+  const [drillMode, setDrillMode] = useState(false);
+  const [drill, setDrill] = useState<{ level: DateLevel; key: string; label: string }[]>([]);
+  const shown: Visual = useMemo(() => {
+    if (!drill.length || !cat) return v;
+    const last = drill[drill.length - 1];
+    return { ...v, category: [{ ...cat, dateLevel: DRILL[DRILL.indexOf(last.level) + 1] }, ...v.category.slice(1)] };
+  }, [v, drill, cat]);
+  const filters = useMemo(() => [...effectiveFilters(page, v, cross), ...drill.map(d => ({ field: { ...cat!, dateLevel: d.level }, values: [d.key] }))], [page, v, cross, drill, cat]);
+  const onCross = (cf?: CrossFilter) => {
+    const level = shown.category[0]?.dateLevel;
+    if (drillMode && canDrill && cf && level && level !== 'day') {
+      const key = cf.filters[0]?.values[0];
+      if (key) { setDrill(d => [...d, { level, key, label: key }]); return; }
+    }
+    useStore.getState().setCrossFilter(cf);
+  };
   const s = useStore.getState;
   const model = useStore(st => st.model);
   const title = v.title ?? (v.type === 'text' ? '' : autoTitle(v, model));
@@ -172,6 +193,12 @@ function VisualFrame({ v, page, selected, cross, presenting }: { v: Visual; page
       <div className={cx('visual-drag flex shrink-0 items-center gap-1 px-3 pt-2', !presenting && 'cursor-move')} style={{ minHeight: title || !presenting ? 28 : 8 }}>
         <span className="flex-1 truncate text-[13px] font-semibold text-slate-800">{title}</span>
         {hasFilters && <span title="This visual has its own filters"><Filter className="h-3 w-3 text-blue-600" /></span>}
+        {canDrill && (
+          <span className="no-print flex items-center" onMouseDown={e => e.stopPropagation()}>
+            {drill.length > 0 && <button type="button" title="Drill up" onClick={() => setDrill(d => d.slice(0, -1))} className="rounded p-1 text-blue-700 hover:bg-blue-50"><ArrowUp className="h-3.5 w-3.5" /></button>}
+            <button type="button" title={drillMode ? 'Drill mode on: click a bar to drill into it' : 'Turn on drill down'} onClick={() => setDrillMode(m => !m)} className={cx('rounded p-1', drillMode ? 'bg-blue-100 text-blue-700' : 'text-slate-400 hover:bg-slate-100')}><ArrowDownToLine className="h-3.5 w-3.5" /></button>
+          </span>
+        )}
         {cross?.visualId === v.id && <button type="button" title="Clear the selection" onMouseDown={e => e.stopPropagation()} onClick={() => s().setCrossFilter(undefined)} className="rounded px-1.5 text-[10px] font-medium text-blue-700 hover:bg-blue-50">Clear</button>}
         {!presenting && (
           <span className="no-print flex opacity-0 transition-opacity group-hover:opacity-100" onMouseDown={e => e.stopPropagation()}>
@@ -187,7 +214,7 @@ function VisualFrame({ v, page, selected, cross, presenting }: { v: Visual; page
         )}
       </div>
       <div className="min-h-0 flex-1 pb-1" onMouseDown={e => { if (presenting) e.stopPropagation(); }}>
-        <VisualBody visual={v} filters={filters} cross={cross} onCross={cf => s().setCrossFilter(cf)} showTable={tableView} />
+        <VisualBody visual={shown} filters={filters} cross={cross} onCross={onCross} showTable={tableView} />
       </div>
     </div>
   );
@@ -258,6 +285,13 @@ function VisualPane({ v }: { v: Visual }) {
             <>
               <Checkbox checked={!!fmt.showLabels} onChange={b => upd(x => ({ ...x, format: { ...x.format, showLabels: b } }))} label="Data labels" />
               <Checkbox checked={fmt.showLegend !== false} onChange={b => upd(x => ({ ...x, format: { ...x.format, showLegend: b } }))} label="Legend" />
+              {['line', 'area', 'column', 'bar', 'combo'].includes(v.type) && !v.series && (
+                <>
+                  <Checkbox checked={!!fmt.trend} onChange={b => upd(x => ({ ...x, format: { ...x.format, trend: b } }))} label="Trend line" />
+                  <Field label="Forecast periods"><TextInput type="number" min={0} max={36} placeholder="0" value={fmt.forecast ?? ''} onChange={e => upd(x => ({ ...x, format: { ...x.format, forecast: +e.target.value || undefined } }))} /></Field>
+                </>
+              )}
+              {v.type === 'table' && <Checkbox checked={!!fmt.colorScale} onChange={b => upd(x => ({ ...x, format: { ...x.format, colorScale: b } }))} label="Colour scale on values" />}
               <Field label="Sort by">
                 <Select value={v.sort ? `${v.sort.by}:${v.sort.dir}` : ''} onChange={val => upd(x => ({ ...x, sort: val ? { by: val.split(':')[0] as 'value', dir: val.split(':')[1] as 'asc' } : undefined }))}
                   options={[{ value: '', label: 'Automatic' }, { value: 'value:desc', label: 'Value, largest first' }, { value: 'value:asc', label: 'Value, smallest first' }, { value: 'category:asc', label: 'Category, A → Z' }, { value: 'category:desc', label: 'Category, Z → A' }]} />

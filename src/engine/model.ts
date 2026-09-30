@@ -6,7 +6,7 @@ import { CellError, isError, type Workbook, type Table, type Value, type FieldRe
 import type { CalcEngine } from './calc';
 import { getStyle } from './workbook';
 import { isDateFormat } from './format';
-import { serialToParts, compareValues, toNumber } from './values';
+import { serialToParts, compareValues, toNumber, dateToSerial } from './values';
 import { evaluate, Matrix, scalar, type EvalContext, type Result } from './formula/evaluator';
 import { registry } from './formula/functions';
 import { parseCached } from './calc';
@@ -354,6 +354,26 @@ export class Model {
     let out = [...filters];
     const sameCol = (f: VisualFilter, tid: string, col: string) => f.field.table === tid && f.field.column?.toLowerCase() === col.toLowerCase();
     for (const a of args) {
+      if (a.k === 'call' && TIME_FNS.has(a.name)) {
+        const col = a.args[0] ? this.columnOf(a.args[0]) : undefined;
+        if (!col) throw new CellError('#VALUE!', `${a.name}() expects a date column, e.g. ${a.name}(Sales[Date])`);
+        const c = this.column(col.table.id, col.column);
+        if (!c) throw new CellError('#REF!', `No column ${col.table.name}[${col.column}]`);
+        const mask = this.masksFor(out).get(col.table.id);
+        let lo = Infinity, hi = -Infinity;
+        c.ds.cols[c.idx].forEach((v, i) => { if (typeof v === 'number' && (!mask || mask[i])) { if (v < lo) lo = v; if (v > hi) hi = v; } });
+        // when grouped by year/quarter/month, the context is the whole period (as with a DAX date table)
+        for (const f of out) {
+          if (!sameCol(f, col.table.id, col.column) || !f.field.dateLevel || f.values?.length !== 1) continue;
+          const b = periodBounds(f.values[0]);
+          if (b) { lo = b[0]; hi = b[1]; }
+        }
+        if (!isFinite(lo)) { out = out.filter(f => !sameCol(f, col.table.id, col.column)); out.push({ field: { table: col.table.id, column: c.ds.headers[c.idx] }, values: [] }); continue; }
+        const [from, to] = timeWindow(a.name, lo, hi, a.args.slice(1).map(x => scalar(ev(x))));
+        out = out.filter(f => !sameCol(f, col.table.id, col.column));
+        out.push({ field: { table: col.table.id, column: c.ds.headers[c.idx] }, op: 'between', value: String(from), value2: String(to + 0.99999) });
+        continue;
+      }
       if (a.k === 'call' && (a.name === 'ALL' || a.name === 'REMOVEFILTERS' || a.name === 'ALLSELECTED')) {
         if (!a.args.length) { out = []; continue; }
         for (const x of a.args) {
@@ -461,6 +481,59 @@ export class Model {
     for (let i = 0; i < col.length; i++) if (!mask || mask[i]) acc.add(col[i]);
     return acc.result();
   }
+}
+
+// ── Time intelligence ──────────────────────────────────────────────────
+
+const TIME_FNS = new Set(['DATESYTD', 'DATESMTD', 'DATESQTD', 'SAMEPERIODLASTYEAR', 'DATEADD', 'PREVIOUSMONTH', 'PREVIOUSQUARTER', 'PREVIOUSYEAR', 'NEXTMONTH', 'NEXTYEAR', 'PARALLELPERIOD']);
+
+function shiftSerial(serial: number, months: number): number {
+  const p = serialToParts(Math.floor(serial));
+  const lastDay = serialToParts(dateToSerial(p.y, p.m + months + 1, 0)).d;
+  return dateToSerial(p.y, p.m + months, Math.min(p.d, lastDay));
+}
+
+/** Serial bounds of a date-level category key (y2025, q2025-2, ym2025-3, d45000). */
+function periodBounds(key: string): [number, number] | null {
+  let m: RegExpExecArray | null;
+  if ((m = /^y(\d+)$/.exec(key))) return [dateToSerial(+m[1], 1, 1), dateToSerial(+m[1], 12, 31)];
+  if ((m = /^q(\d+)-(\d)$/.exec(key))) { const q = (+m[2] - 1) * 3 + 1; return [dateToSerial(+m[1], q, 1), dateToSerial(+m[1], q + 3, 0)]; }
+  if ((m = /^ym(\d+)-(\d+)$/.exec(key))) return [dateToSerial(+m[1], +m[2], 1), dateToSerial(+m[1], +m[2] + 1, 0)];
+  if ((m = /^d(\d+)$/.exec(key))) return [+m[1], +m[1]];
+  return null;
+}
+
+/** Date window [from, to] (inclusive serials) for a time-intelligence function over the current dates lo..hi. */
+function timeWindow(fn: string, lo: number, hi: number, extra: Value[]): [number, number] {
+  const L = serialToParts(Math.floor(lo)), H = serialToParts(Math.floor(hi));
+  const monthStart = (y: number, m: number) => dateToSerial(y, m, 1);
+  const monthEnd = (y: number, m: number) => dateToSerial(y, m + 1, 0);
+  switch (fn) {
+    case 'DATESYTD': return [dateToSerial(H.y, 1, 1), Math.floor(hi)];
+    case 'DATESMTD': return [monthStart(H.y, H.m), Math.floor(hi)];
+    case 'DATESQTD': return [monthStart(H.y, Math.floor((H.m - 1) / 3) * 3 + 1), Math.floor(hi)];
+    case 'SAMEPERIODLASTYEAR': return [shiftSerial(lo, -12), shiftSerial(hi, -12)];
+    case 'PREVIOUSMONTH': return [monthStart(L.y, L.m - 1), monthEnd(L.y, L.m - 1)];
+    case 'NEXTMONTH': return [monthStart(H.y, H.m + 1), monthEnd(H.y, H.m + 1)];
+    case 'PREVIOUSQUARTER': { const q = Math.floor((L.m - 1) / 3) * 3 + 1; return [monthStart(L.y, q - 3), monthEnd(L.y, q - 1)]; }
+    case 'PREVIOUSYEAR': return [dateToSerial(L.y - 1, 1, 1), dateToSerial(L.y - 1, 12, 31)];
+    case 'NEXTYEAR': return [dateToSerial(H.y + 1, 1, 1), dateToSerial(H.y + 1, 12, 31)];
+    case 'DATEADD': case 'PARALLELPERIOD': {
+      const n = typeof extra[0] === 'number' ? extra[0] : 0;
+      const unit = String(extra[1] ?? 'MONTH').toUpperCase();
+      if (unit.startsWith('DAY')) return [Math.floor(lo) + n, Math.floor(hi) + n];
+      const months = unit.startsWith('YEAR') ? n * 12 : unit.startsWith('QUARTER') ? n * 3 : n;
+      if (fn === 'PARALLELPERIOD') {
+        // whole periods, like DAX
+        const a = serialToParts(shiftSerial(lo, months)), b = serialToParts(shiftSerial(hi, months));
+        if (unit.startsWith('YEAR')) return [dateToSerial(a.y, 1, 1), dateToSerial(b.y, 12, 31)];
+        if (unit.startsWith('QUARTER')) return [monthStart(a.y, Math.floor((a.m - 1) / 3) * 3 + 1), monthEnd(b.y, Math.floor((b.m - 1) / 3) * 3 + 3)];
+        return [monthStart(a.y, a.m), monthEnd(b.y, b.m)];
+      }
+      return [shiftSerial(lo, months), shiftSerial(hi, months)];
+    }
+  }
+  return [lo, hi];
 }
 
 // ── Condition filters ──────────────────────────────────────────────────────

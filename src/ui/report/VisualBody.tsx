@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Chart as ChartJS, CategoryScale, LinearScale, BarElement, LineElement, PointElement, ArcElement, Tooltip, Legend, Filler,
   type ChartOptions, type Plugin, type ChartData,
@@ -83,6 +83,17 @@ function Placeholder({ v, text }: { v: Visual; text?: string }) {
   );
 }
 
+const MONTHS3 = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+/** Label for the n-th period after a date-level category (for forecasts). */
+function futureLabel(last: CatKey | undefined, n: number): string {
+  const k = last?.key ?? '';
+  let m: RegExpExecArray | null;
+  if ((m = /^ym(\d+)-(\d+)$/.exec(k))) { const t = +m[1] * 12 + (+m[2] - 1) + n; return `${MONTHS3[t % 12]} ${Math.floor(t / 12)}`; }
+  if ((m = /^q(\d+)-(\d)$/.exec(k))) { const t = +m[1] * 4 + (+m[2] - 1) + n; return `${Math.floor(t / 4)} Q${(t % 4) + 1}`; }
+  if ((m = /^y(\d+)$/.exec(k))) return String(+m[1] + n);
+  return `+${n}`;
+}
+
 let measureCanvas: HTMLCanvasElement | undefined;
 function measure(text: string, font: string) {
   const ctx = (measureCanvas ??= document.createElement('canvas')).getContext('2d')!;
@@ -100,12 +111,12 @@ function QueryVisual({ visual: v, filters, cross, onCross, showTable }: BodyProp
   const res = useVisualQuery(v, filters);
   if (!res) return <Placeholder v={v} />;
   if (res.error) return <div className="flex h-full items-center justify-center gap-2 px-4 text-center text-xs text-amber-700"><AlertTriangle className="h-4 w-4 shrink-0" />{res.error}</div>;
-  const allValues = [...v.values, ...(v.type === 'combo' || v.type === 'scatter' || v.type === 'gauge' ? v.secondary ?? [] : [])];
+  const allValues = [...v.values, ...(v.type === 'combo' || v.type === 'scatter' || v.type === 'gauge' || v.type === 'card' ? v.secondary ?? [] : [])];
   const fmts = allValues.map(f => model.fieldFormat(f) ?? '#,##0.##');
   const fmt = (x: Value, i = 0) => (x === null ? '' : formatValue(x, v.format.numberFormat || fmts[i]).text);
 
   if (showTable || v.type === 'table') return <TableVisual v={v} res={res} fmt={fmt} labels={[...v.category.map(c => model.fieldLabel(c)), ...(v.series && v.type !== 'table' ? [model.fieldLabel(v.series)] : []), ...allValues.map(f => model.fieldLabel(f))]} cross={cross} onCross={onCross} />;
-  if (v.type === 'card') return <CardVisual v={v} value={res.totals[0]} label={model.fieldLabel(v.values[0])} fmt={fmt} />;
+  if (v.type === 'card') return <CardVisual v={v} value={res.totals[0]} compare={v.secondary?.length ? res.totals[1] : undefined} compareLabel={v.secondary?.[0] ? model.fieldLabel(v.secondary[0]) : ''} label={model.fieldLabel(v.values[0])} fmt={fmt} />;
   if (v.type === 'multiCard') {
     return (
       <div className="grid h-full grid-cols-[repeat(auto-fit,minmax(120px,1fr))] items-center gap-3 px-3">
@@ -123,7 +134,7 @@ function QueryVisual({ visual: v, filters, cross, onCross, showTable }: BodyProp
   return <ChartVisual v={v} res={res} fmt={fmt} compact={n => compactFmt(n, locale)} cross={cross} onCross={onCross} />;
 }
 
-function CardVisual({ v, value, label, fmt }: { v: Visual; value: Value; label: string; fmt: (x: Value) => string }) {
+function CardVisual({ v, value, label, fmt, compare, compareLabel }: { v: Visual; value: Value; label: string; fmt: (x: Value) => string; compare?: Value; compareLabel?: string }) {
   const ref = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(240);
   useEffect(() => {
@@ -142,6 +153,10 @@ function CardVisual({ v, value, label, fmt }: { v: Visual; value: Value; label: 
         {isError(value) ? <span className="text-red-600" title={value.detail}>{value.code}</span> : value === null ? '(blank)' : fmt(value)}
       </div>
       <span className="sr-only">{label}</span>
+      {typeof value === 'number' && typeof compare === 'number' && compare !== 0 && (() => {
+        const d = (value - compare) / Math.abs(compare);
+        return <div className={cx('mt-1 text-xs font-medium', d >= 0 ? 'text-emerald-700' : 'text-red-700')}>{d >= 0 ? '▲' : '▼'} {Math.abs(d * 100).toFixed(1)}% vs {compareLabel}</div>;
+      })()}
     </div>
   );
 }
@@ -279,8 +294,28 @@ function ChartVisual({ v, res, fmt, compact, cross, onCross }: { v: Visual; res:
         ? { ...d, type: 'line' as const, borderColor: color, backgroundColor: v.type === 'area' ? color + '33' : color, fill: v.type === 'area' ? (stacked ? 'stack' : 'origin') : false, tension: 0.25, borderWidth: 2, pointRadius: categories.length > 40 ? 0 : 3, pointHoverRadius: 5, pointBackgroundColor: color, _noLabels: datasets.length > 1 }
         : { ...d, type: 'bar' as const, backgroundColor: categories.map((_, ci) => dim(color, ci)), borderRadius: 4, borderSkipped: 'start' as const, maxBarThickness: 48, categoryPercentage: 0.8, barPercentage: 0.9, borderColor: '#ffffff', borderWidth: stacked ? { top: 2 } : 0 };
     });
+    // linear trend line and forecast (single series)
+    const trendable = !v.series && datasets.length >= 1 && !stacked && v.type !== 'percentColumn';
+    if (trendable && (v.format.trend || v.format.forecast)) {
+      const ys = datasets[0].data;
+      const pts = ys.map((y, i) => [i, y] as const).filter((p): p is readonly [number, number] => typeof p[1] === 'number');
+      if (pts.length >= 2) {
+        const n = pts.length, sx = pts.reduce((a, p) => a + p[0], 0), sy = pts.reduce((a, p) => a + p[1], 0);
+        const sxx = pts.reduce((a, p) => a + p[0] * p[0], 0), sxy = pts.reduce((a, p) => a + p[0] * p[1], 0);
+        const slope = (n * sxy - sx * sy) / (n * sxx - sx * sx || 1), icpt = (sy - slope * sx) / n;
+        const extra = Math.max(0, Math.min(36, v.format.forecast ?? 0));
+        for (let i = 0; i < extra; i++) labels.push(futureLabel(categories[categories.length - 1], i + 1));
+        const total = ys.length + extra;
+        styled.forEach(d => { d.data = [...d.data, ...Array(extra).fill(null)]; });
+        styled.push({
+          label: extra ? 'Trend & forecast' : 'Trend', _fmtIndex: 0, type: 'line' as const,
+          data: Array.from({ length: total }, (_, i) => (v.format.trend || i >= ys.length - 1 ? Math.round((icpt + slope * i) * 100) / 100 : null)),
+          borderColor: '#64748b', backgroundColor: '#64748b', borderDash: [6, 4], borderWidth: 2, pointRadius: 0, fill: false, tension: 0, _noLabels: true,
+        } as never);
+      }
+    }
     const opts = baseOpts();
-    (opts.plugins!.legend as { display: boolean }).display = v.format.showLegend !== false && datasets.length > 1;
+    (opts.plugins!.legend as { display: boolean }).display = v.format.showLegend !== false && styled.length > 1;
     if (isLine) (opts.scales!.x as { grid: { display: boolean } }).grid.display = false;
     if (v.type === 'percentColumn') (opts.scales!.y as { ticks: { callback: (x: string | number) => string } }).ticks.callback = x => `${x}%`;
     const d = { labels, datasets: styled } as unknown as ChartData<'bar'>;
@@ -307,6 +342,18 @@ function TableVisual({ v, res, fmt, labels, cross, onCross }: { v: Visual; res: 
     return r;
   }, [res, sort, hasSeries]);
   const crossKeys = cross?.visualId === v.id ? new Set(cross.filters[0]?.values ?? []) : null;
+  // sequential colour scale per value column (one hue, light → dark)
+  const ranges = useMemo(() => res.rows[0]?.values.map((_, j) => {
+    let lo = Infinity, hi = -Infinity;
+    for (const r of res.rows) { const x = r.values[j]; if (typeof x === 'number') { lo = Math.min(lo, x); hi = Math.max(hi, x); } }
+    return [lo, hi] as const;
+  }) ?? [], [res]);
+  const scaleBg = (x: Value, j: number): React.CSSProperties | undefined => {
+    if (!v.format.colorScale || typeof x !== 'number' || !ranges[j]) return undefined;
+    const [lo, hi] = ranges[j];
+    const t = hi === lo ? 0.5 : (x - lo) / (hi - lo);
+    return { background: `rgba(42, 120, 214, ${0.06 + t * 0.5})` };
+  };
   const sortBy = (col: number) => setSort(s => (s?.col === col ? (s.dir === 1 ? { col, dir: -1 } : null) : { col, dir: col < nCat ? 1 : -1 }));
   return (
     <div className="h-full overflow-auto px-1">
@@ -326,7 +373,7 @@ function TableVisual({ v, res, fmt, labels, cross, onCross }: { v: Visual; res: 
                 className={cx('cursor-pointer border-b border-slate-100 hover:bg-blue-50/50', crossKeys && !crossKeys.has(key ?? '') && 'opacity-40')}>
                 {r.keys.map((k, j) => <td key={j} className="whitespace-nowrap px-2 py-1 text-slate-700">{k.label}</td>)}
                 {hasSeries && <td className="whitespace-nowrap px-2 py-1 text-slate-700">{r.series?.label}</td>}
-                {r.values.map((x, j) => <td key={j} className={cx('whitespace-nowrap px-2 py-1 text-right tabular-nums', isError(x) ? 'text-red-600' : 'text-slate-900')}>{fmt(x, j)}</td>)}
+                {r.values.map((x, j) => <td key={j} style={scaleBg(x, j)} className={cx('whitespace-nowrap px-2 py-1 text-right tabular-nums', isError(x) ? 'text-red-600' : 'text-slate-900')}>{fmt(x, j)}</td>)}
               </tr>
             );
           })}

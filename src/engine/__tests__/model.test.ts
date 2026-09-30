@@ -103,4 +103,18 @@ describe('model', () => {
     expect(south.values[3]).toBe(0);
     expect(model.evalMeasure(model.measureByName('Safe')!, [])).toBe(-1);
   });
+  it('supports time intelligence (TOTALYTD, PREVIOUSMONTH, DATEADD, SAMEPERIODLASTYEAR)', () => {
+    const { model, S } = build();
+    const add = (name: string, formula: string) => { model.wb = { ...model.wb, measures: [...model.wb.measures, { id: name, name, tableId: S.id, formula }] }; };
+    add('YTD', 'TOTALYTD([Total Revenue], Sales[Date])');
+    add('PM', 'CALCULATE([Total Revenue], PREVIOUSMONTH(Sales[Date]))');
+    add('Back1', 'CALCULATE([Total Revenue], DATEADD(Sales[Date], -1, "MONTH"))');
+    add('LY', 'CALCULATE([Total Revenue], SAMEPERIODLASTYEAR(Sales[Date]))');
+    const r = runQuery(model, { category: [{ table: S.id, column: 'Date', dateLevel: 'yearMonth' }], values: ['YTD', 'PM', 'LY'].map(measure => ({ measure })), filters: [] });
+    expect(r.rows.map(x => x.values[0])).toEqual([350, 450, 540]);
+    expect(r.rows.map(x => x.values[1])).toEqual([0, 350, 100]);
+    expect(r.rows.map(x => x.values[2])).toEqual([0, 0, 0]);
+    const b = runQuery(model, { category: [{ table: S.id, column: 'Date', dateLevel: 'yearMonth' }], values: [{ measure: 'Back1' }], filters: [] });
+    expect(b.rows[2].values[0]).toBe(100);
+  });
 });

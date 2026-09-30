@@ -145,6 +145,26 @@ const H: [string, string, string, string][] = [
   ['IPMT', 'IPMT(rate, per, nper, pv, [fv], [type])', 'Interest portion of a payment.', 'Financial'],
   ['PPMT', 'PPMT(rate, per, nper, pv, [fv], [type])', 'Principal portion of a payment.', 'Financial'],
   ['SLN', 'SLN(cost, salvage, life)', 'Straight-line depreciation.', 'Financial'],
+  // Data model (measures)
+  ['CALCULATE', 'CALCULATE(expression, filter1, …)', 'Evaluates an expression with modified filters, e.g. CALCULATE([Revenue], Sales[Region]="North").', 'Data model'],
+  ['ALL', 'ALL(table_or_column)', 'Removes filters inside CALCULATE (e.g. for % of total).', 'Data model'],
+  ['DIVIDE', 'DIVIDE(numerator, denominator, [alternate])', 'Safe division that returns blank (or alternate) instead of #DIV/0!.', 'Data model'],
+  ['COUNTROWS', 'COUNTROWS(table)', 'Number of rows in a table under the current filters.', 'Data model'],
+  ['DISTINCTCOUNT', 'DISTINCTCOUNT(column)', 'Number of distinct values.', 'Data model'],
+  ['SUMX', 'SUMX(table, expression)', 'Sums an expression evaluated for each row (row context).', 'Data model'],
+  ['AVERAGEX', 'AVERAGEX(table, expression)', 'Averages an expression evaluated for each row.', 'Data model'],
+  ['RELATED', 'RELATED(column)', 'Value from a related (one-side) table in row context.', 'Data model'],
+  ['SELECTEDVALUE', 'SELECTEDVALUE(column, [alternate])', 'The value when exactly one value is filtered, otherwise alternate.', 'Data model'],
+  ['HASONEVALUE', 'HASONEVALUE(column)', 'TRUE when the filter context leaves exactly one value.', 'Data model'],
+  ['TOTALYTD', 'TOTALYTD(expression, dates)', 'Year-to-date total, e.g. TOTALYTD([Revenue], Sales[Date]).', 'Data model'],
+  ['TOTALMTD', 'TOTALMTD(expression, dates)', 'Month-to-date total.', 'Data model'],
+  ['TOTALQTD', 'TOTALQTD(expression, dates)', 'Quarter-to-date total.', 'Data model'],
+  ['SAMEPERIODLASTYEAR', 'SAMEPERIODLASTYEAR(dates)', 'Inside CALCULATE: the same dates one year earlier.', 'Data model'],
+  ['DATEADD', 'DATEADD(dates, number, "DAY"|"MONTH"|"QUARTER"|"YEAR")', 'Inside CALCULATE: shifts the dates in context.', 'Data model'],
+  ['PREVIOUSMONTH', 'PREVIOUSMONTH(dates)', 'Inside CALCULATE: the month before the current context.', 'Data model'],
+  ['PREVIOUSYEAR', 'PREVIOUSYEAR(dates)', 'Inside CALCULATE: the previous calendar year.', 'Data model'],
+  ['DATESYTD', 'DATESYTD(dates)', 'Inside CALCULATE: dates from 1 January to the latest date in context.', 'Data model'],
+  ['HYPERLINK', 'HYPERLINK(link_location, [friendly_name])', 'Shows friendly text for a link.', 'Lookup'],
   // Information
   ['ISBLANK', 'ISBLANK(value)', 'TRUE if the cell is empty.', 'Information'],
   ['ISNUMBER', 'ISNUMBER(value)', 'TRUE if the value is a number.', 'Information'],
@@ -155,4 +175,4 @@ const H: [string, string, string, string][] = [
 ];
 
 export const FUNCTION_HELP: Record<string, FnHelp> = Object.fromEntries(H.map(([name, sig, desc, cat]) => [name, { name, sig, desc, cat }]));
-export const FUNCTION_CATEGORIES = ['Math', 'Statistical', 'Logical', 'Lookup', 'Text', 'Date & Time', 'Financial', 'Information'];
+export const FUNCTION_CATEGORIES = ['Math', 'Statistical', 'Logical', 'Lookup', 'Text', 'Date & Time', 'Financial', 'Information', 'Data model'];

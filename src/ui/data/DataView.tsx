@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { askConfirm } from '../ask';
 import { Database, Table2, Link2, Calculator, Plus, Trash2, ExternalLink, LayoutGrid, Wand2, MoreHorizontal, AlertTriangle, CheckCircle2, ArrowRight, Sparkles } from 'lucide-react';
 import { useStore } from '../../store/store';
+import { useUi } from '../../store/ui';
 import type { Table, Measure, Relationship, Value } from '../../engine/types';
 import { isError } from '../../engine/types';
 import { keyOf, type ColType } from '../../engine/model';
@@ -105,6 +106,7 @@ function TableDetails({ table }: { table: Table }) {
         <div className="flex-1" />
         <Btn size="sm" onClick={() => { s().setActiveSheet(table.sheetId); s().select(table.sheetId, { r: table.headerRow, c: table.c1 }, { r: table.endRow, c: table.c2 }); }}><ExternalLink className="h-3.5 w-3.5" />Open in sheet</Btn>
         <Btn size="sm" onClick={() => s().addPivot(table.id)}><LayoutGrid className="h-3.5 w-3.5" />New pivot</Btn>
+        <Btn size="sm" onClick={() => useUi.getState().open('powerQuery', { tableId: table.id })}><Wand2 className="h-3.5 w-3.5" />Transform</Btn>
         <Menu align="end" trigger={() => <Btn size="sm" variant="ghost"><MoreHorizontal className="h-4 w-4" /></Btn>} items={[
           { label: 'Remove blank rows', onClick: () => { const n = s().removeBlankRows(table.id); s().toast(n ? `Removed ${n} blank row${n > 1 ? 's' : ''}.` : 'No blank rows.', 'info'); } },
           { label: 'Remove duplicate rows', onClick: () => { s().setActiveSheet(table.sheetId); const n = s().removeDuplicates({ r1: table.headerRow, c1: table.c1, r2: table.endRow, c2: table.c2 }, Array.from({ length: table.c2 - table.c1 + 1 }, (_, i) => table.c1 + i), true); s().setView('data'); s().toast(n ? `Removed ${n} duplicate row${n > 1 ? 's' : ''}.` : 'No duplicate rows.', 'info'); } },

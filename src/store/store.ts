@@ -135,6 +135,7 @@ interface Actions {
   transformColumn(tableId: string, column: string, op: ColumnTransform, arg?: { find?: string; replace?: string }): number;
   addCalculatedColumn(tableId: string, name: string, formula: string): string | null;
   removeBlankRows(tableId: string): number;
+  createTableFromGrid(name: string, grid: Raw[][], formats?: Record<string, string | undefined>): Table | null;
   addRelationship(r: Omit<Relationship, 'id'>): void;
   updateRelationship(id: string, p: Partial<Relationship>): void;
   deleteRelationship(id: string): void;
@@ -897,6 +898,26 @@ export const useStore = create<Store>((set, get) => {
         tables: w.tables.map(x => (x.id === tableId ? { ...x, c2: c } : x)),
       }));
       return null;
+    },
+    createTableFromGrid(name, grid, formats = {}) {
+      if (grid.length < 2) { get().toast('The result has no rows.', 'info'); return null; }
+      let created: Table | null = null;
+      let sheetId = '';
+      get().commit(`Create ${name}`, wb => {
+        const r = addSheetOp(wb, name, grid);
+        sheetId = r.sheet.id;
+        let sh = r.sheet;
+        const colStyles: Record<number, CellStyle> = {};
+        (grid[0] as Raw[]).forEach((h, c) => { const f = formats[String(h).toLowerCase()]; if (f) colStyles[c] = { nf: f }; });
+        sh = { ...sh, colStyles, freeze: { rows: 1, cols: 0 }, colWidths: Object.fromEntries((grid[0] as Raw[]).map((h, c) => [c, Math.min(260, Math.max(90, String(h).length * 8 + 30))])) };
+        let next = { ...r.wb, sheets: r.wb.sheets.map(x => (x.id === sh.id ? sh : x)) };
+        const t = createTableOp(next, sh.id, { r1: 0, c1: 0, r2: grid.length - 1, c2: Math.max(0, grid[0].length - 1) }, name);
+        created = t.table;
+        next = t.wb;
+        return next;
+      });
+      set({ activeSheetId: sheetId });
+      return created;
     },
     removeBlankRows(tableId) {
       const { wb } = get();

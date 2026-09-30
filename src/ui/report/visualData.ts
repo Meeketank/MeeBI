@@ -32,7 +32,7 @@ export function useVisualQuery(v: Visual, filters: VisualFilter[]): QueryResult 
   const key = JSON.stringify([v.type, v.category, v.series, v.values, v.secondary, v.sort, v.topN, filters]);
   return useMemo(() => {
     if (v.type === 'slicer' || v.type === 'text' || v.type === 'matrix') return null;
-    const values = [...v.values, ...(v.type === 'combo' || v.type === 'scatter' || v.type === 'gauge' ? v.secondary ?? [] : [])];
+    const values = [...v.values, ...(v.type === 'combo' || v.type === 'scatter' || v.type === 'gauge' || v.type === 'card' ? v.secondary ?? [] : [])];
     if (!values.length && v.type !== 'table') return null;
     if (v.type === 'table' && !v.category.length && !values.length) return null;
     const needsSeries = ['bar', 'column', 'stackedBar', 'stackedColumn', 'percentColumn', 'line', 'area'].includes(v.type);
@@ -54,7 +54,7 @@ export function defaultSortFor(v: Visual, catType: string | null): { by: 'catego
 /** Which wells a visual type uses. */
 export function wellsFor(t: Visual['type']): { category?: string; series?: string; values?: string; secondary?: string; maxCategory?: number; maxValues?: number; maxSecondary?: number } {
   switch (t) {
-    case 'card': case 'gauge': return { values: 'Value', maxValues: 1, secondary: t === 'gauge' ? 'Target (optional)' : undefined, maxSecondary: 1 };
+    case 'card': case 'gauge': return { values: 'Value', maxValues: 1, secondary: t === 'gauge' ? 'Target (optional)' : 'Compare to (optional, e.g. last year or target)', maxSecondary: 1 };
     case 'multiCard': return { values: 'Values' };
     case 'bar': case 'column': case 'stackedBar': case 'stackedColumn': case 'percentColumn': case 'line': case 'area':
       return { category: t === 'bar' || t === 'stackedBar' ? 'Y-axis (categories)' : 'X-axis (categories)', series: 'Legend (split by)', values: 'Values', maxCategory: 1 };

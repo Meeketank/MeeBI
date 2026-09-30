@@ -185,6 +185,9 @@ export interface Visual {
     fontSize?: number;
     slicerStyle?: 'list' | 'dropdown' | 'buttons';
     target?: number;        // gauge max
+    trend?: boolean;        // linear trend line
+    forecast?: number;      // periods to forecast along the trend
+    colorScale?: boolean;   // table/matrix background scale
   };
 }
 
