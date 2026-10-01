@@ -145,13 +145,36 @@ function placeNear(sheet: Sheet, rg: Range, w: number, h: number) {
 export function insertChart(type: SheetChartType | 'recommended', onNewSheet = false) {
   const s = useStore.getState();
   const sheet = s.wb.sheets.find(x => x.id === s.activeSheetId)!;
-  let rg = s.selectedRange(sheet.id);
-  if (rg.r1 === rg.r2 && rg.c1 === rg.c2) rg = currentRegion(sheet, rg.r1, rg.c1);
+  const picked = s.selectedRange(sheet.id);
+  const single = picked.r1 === picked.r2 && picked.c1 === picked.c2;
+  let rg = single ? currentRegion(sheet, picked.r1, picked.c1) : picked;
   // whole columns/rows: keep to the used area, skipping empty rows above the headings
   const used = usedExtent(sheet);
   rg = { r1: rg.r1, c1: rg.c1, r2: Math.min(rg.r2, Math.max(rg.r1, used.rows - 1)), c2: Math.min(rg.c2, Math.max(rg.c1, used.cols - 1)) };
   const read = readerFor(s.wb, s.engine, sheet.id);
   rg = tightRange(read, rg);
+  const place = (chart: SheetChart) => {
+    if (onNewSheet) {
+      let created = '';
+      s.commit('Insert chart sheet', wb => {
+        const r = addSheet(wb, `Chart${(wb.sheets.filter(x => /^Chart\d+$/.test(x.name)).length || 0) + 1}`, []);
+        created = r.sheet.id;
+        return { ...r.wb, sheets: r.wb.sheets.map(x => (x.id === created ? { ...x, charts: [{ ...chart, x: 16, y: 16, w: 900, h: 520 }] } : x)) };
+      });
+      s.setActiveSheet(created);
+    } else {
+      const at = placeNear(sheet, rg, chart.w, chart.h);
+      s.updateSheet(sheet.id, sh => ({ ...sh, charts: [...(sh.charts ?? []), { ...chart, ...at }] }), 'Insert chart');
+    }
+    window.dispatchEvent(new CustomEvent('meebi:chart-selected', { detail: chart.id }));
+  };
+  // nothing picked: an empty chart the person fills in from Edit (it never guesses on its own)
+  const blank = () => {
+    const chart: SheetChart = { id: newId('ch'), type: type === 'recommended' ? 'column' : type, source: { sheetId: sheet.id, range: rg }, x: 0, y: 0, w: 520, h: 290, blank: true };
+    place(chart);
+    setTimeout(() => window.dispatchEvent(new CustomEvent('meebi:chart-edit', { detail: chart.id })), 60);
+  };
+  if (single && type !== 'recommended') { blank(); return; }
   // a text column (e.g. Category) is counted per value; text + numbers with repeats is totalled per value
   let summarize = suggestSummary(read, rg) ?? undefined;
   if (summarize && rg.c1 === rg.c2) {
@@ -161,10 +184,7 @@ export function insertChart(type: SheetChartType | 'recommended', onNewSheet = f
     if (wide.c2 > wide.c1) { summarize = { ...summarize, by: rg.c1 - wide.c1 }; rg = wide; }
   }
   const d = summarize ? summarizeData(read, rg, summarize) : chartData(read, rg, defaultSeriesInRows(rg));
-  if (!d.series.length || d.series.every(x => x.values.every(v => v === null))) {
-    s.toast('Select the cells to chart — a column of categories (to count them) or labels with numbers.', 'info');
-    return;
-  }
+  if (!d.series.length || d.series.every(x => x.values.every(v => v === null))) { blank(); return; }
   const longLabels = d.categories.some(c => c.length > 12) || d.categories.length > 8;
   const kind = type !== 'recommended' ? type : summarize ? (longLabels ? 'bar' : 'column') : recommendChart(read, rg);
   const tall = summarize && kind === 'bar' ? Math.min(560, 120 + d.categories.length * 26) : 290;
@@ -173,19 +193,7 @@ export function insertChart(type: SheetChartType | 'recommended', onNewSheet = f
     summarize, title: summarize ? d.series[0].name.replace(/^(Sum|Average|Min|Max|Distinct count) of (.*)$/, (_m, f, v) => `${f} of ${v} by ${rangeHeaders(read, rg)[summarize.by]}`) : undefined,
     dataLabels: summarize ? true : undefined,
   };
-  if (onNewSheet) {
-    let created = '';
-    s.commit('Insert chart sheet', wb => {
-      const r = addSheet(wb, `Chart${(wb.sheets.filter(x => /^Chart\d+$/.test(x.name)).length || 0) + 1}`, []);
-      created = r.sheet.id;
-      return { ...r.wb, sheets: r.wb.sheets.map(x => (x.id === created ? { ...x, charts: [{ ...chart, x: 16, y: 16, w: 900, h: 520 }] } : x)) };
-    });
-    s.setActiveSheet(created);
-  } else {
-    const at = placeNear(sheet, rg, chart.w, chart.h);
-    s.updateSheet(sheet.id, sh => ({ ...sh, charts: [...(sh.charts ?? []), { ...chart, ...at }] }), 'Insert chart');
-  }
-  window.dispatchEvent(new CustomEvent('meebi:chart-selected', { detail: chart.id }));
+  place(chart);
 }
 
 // ── on-sheet layer ────────────────────────────────────────────────────────
@@ -197,8 +205,10 @@ export function SheetChartLayer({ sheet, zoom, scroll, left, top, width, height 
   const [editing, setEditing] = useState<string | null>(null);
   useEffect(() => {
     const h = (e: Event) => setSelected((e as CustomEvent<string>).detail);
+    const ed = (e: Event) => { const id = (e as CustomEvent<string>).detail; setSelected(id); setEditing(id); };
     window.addEventListener('meebi:chart-selected', h);
-    return () => window.removeEventListener('meebi:chart-selected', h);
+    window.addEventListener('meebi:chart-edit', ed);
+    return () => { window.removeEventListener('meebi:chart-selected', h); window.removeEventListener('meebi:chart-edit', ed); };
   }, []);
   // clicking the grid deselects
   useEffect(() => {
@@ -273,7 +283,13 @@ function ChartBox({ ch, sheetId, zoom, scroll, selected, onSelect, onEdit }: { c
       }}>
       {(ch.title || ch.summarize) && <div className="shrink-0 truncate px-3 pt-2 text-center font-semibold text-slate-800" style={{ fontSize: Math.max(11, 14 * zoom) }}>{ch.title ?? data.series[0]?.name}</div>}
       <div className="min-h-0 flex-1 p-2">
-        {data.series.length ? <Chart type={cfg.type} data={cfg.data} options={cfg.options} /> : <div className="flex h-full items-center justify-center text-xs text-slate-400">No numbers in {rangeToA1(ch.source.range)}</div>}
+        {ch.blank ? (
+          <div className="flex h-full flex-col items-center justify-center gap-2 text-center text-xs text-slate-500">
+            <BarChart3 className="h-8 w-8 text-slate-300" />
+            <span>Empty chart. Choose what to show.</span>
+            <button type="button" className="pointer-events-auto rounded-md border border-blue-600 px-2.5 py-1 font-medium text-blue-700 hover:bg-blue-50" onPointerDown={e => e.stopPropagation()} onClick={onEdit}>Choose data</button>
+          </div>
+        ) : data.series.length ? <Chart type={cfg.type} data={cfg.data} options={cfg.options} /> : <div className="flex h-full items-center justify-center text-xs text-slate-400">No numbers in {rangeToA1(ch.source.range)}</div>}
       </div>
       {selected && (
         <>
@@ -311,8 +327,14 @@ function ChartDialog({ sheetId, chart, onClose }: { sheetId: string; chart: Shee
   const [labels, setLabels] = useState(!!chart.dataLabels);
   const [trend, setTrend] = useState(!!chart.trendline);
   const engine = useStore(s => s.engine);
-  const [summ, setSumm] = useState(chart.summarize ?? null);
-  const headers = useMemo(() => rangeHeaders(readerFor(wb, engine, chart.source.sheetId), chart.source.range), [wb, engine, chart.source]);
+  // an empty chart opens with the grouping picker showing and nothing chosen yet
+  const [summ, setSumm] = useState(chart.summarize ?? (chart.blank ? { by: -1, fn: 'count' as SummarizeFn } : null));
+  const headers = useMemo(() => {
+    const bang = ref.lastIndexOf('!');
+    const sh = bang > 0 ? wb.sheets.find(x => x.name.toLowerCase() === ref.slice(0, bang).replace(/^'|'$/g, '').toLowerCase()) : wb.sheets.find(x => x.id === sheetId);
+    const rg = parseRange(bang > 0 ? ref.slice(bang + 1) : ref);
+    return sh && rg ? rangeHeaders(readerFor(wb, engine, sh.id), rg) : [];
+  }, [wb, engine, ref, sheetId]);
   const [err, setErr] = useState('');
   const save = () => {
     const bang = ref.lastIndexOf('!');
@@ -325,11 +347,12 @@ function ChartDialog({ sheetId, chart, onClose }: { sheetId: string; chart: Shee
     } else srcId = sheetId;
     const rg = parseRange(bang > 0 ? ref.slice(bang + 1) : ref);
     if (!rg) { setErr('Type a range like A1:D12 or Sheet2!A1:B20.'); return; }
+    if (summ && summ.by < 0) { setErr('Pick the column to show along the chart (Group by).'); return; }
     useStore.getState().updateSheet(sheetId, s => ({
       ...s, charts: (s.charts ?? []).map(c => (c.id === chart.id ? {
         ...c, type, title: title.trim() || undefined, source: { sheetId: srcId, range: rg }, seriesInRows: rowsSeries,
         legend: legend === 'auto' ? undefined : (legend as SheetChart['legend']), dataLabels: labels || undefined, trendline: trend || undefined,
-        summarize: summ ?? undefined,
+        summarize: summ ?? undefined, blank: undefined,
       } : c)),
     }), 'Edit chart');
     onClose();
@@ -357,7 +380,7 @@ function ChartDialog({ sheetId, chart, onClose }: { sheetId: string; chart: Shee
           <Checkbox checked={!!summ} onChange={b => setSumm(b ? { by: 0, fn: 'count' } : null)} label="Group identical values (count, sum, average… per value)" />
           {summ && (
             <div className="mt-2 grid gap-2 sm:grid-cols-3">
-              <Field label="Group by"><Select value={String(summ.by)} onChange={v => setSumm({ ...summ, by: +v })} options={headers.map((h, i) => ({ value: String(i), label: h }))} /></Field>
+              <Field label="Group by"><Select value={String(summ.by)} onChange={v => { setSumm({ ...summ, by: +v }); setErr(''); }} options={[...(summ.by < 0 ? [{ value: '-1', label: 'Choose…' }] : []), ...headers.map((h, i) => ({ value: String(i), label: h }))]} /></Field>
               <Field label="Calculate"><Select value={summ.fn} onChange={v => setSumm({ ...summ, fn: v as SummarizeFn, value: v === 'count' ? summ.value : summ.value ?? headers.findIndex((_, i) => i !== summ.by) })} options={(Object.keys(SUMMARIZE_LABEL) as SummarizeFn[]).map(f => ({ value: f, label: SUMMARIZE_LABEL[f] }))} /></Field>
               <Field label="Of"><Select value={summ.value === undefined ? '' : String(summ.value)} onChange={v => setSumm({ ...summ, value: v === '' ? undefined : +v, fn: v === '' ? 'count' : summ.fn })} options={[{ value: '', label: 'Rows' }, ...headers.map((h, i) => ({ value: String(i), label: h })).filter(o => +o.value !== summ.by)]} /></Field>
             </div>

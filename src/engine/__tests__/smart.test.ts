@@ -259,6 +259,25 @@ describe('everyday English, read from the data', () => {
     expect(plan('take out duplicates').steps[0].say).toBe('Remove duplicate rows');
     expect(plan('add total at the bottom').steps[0].say).toBe('Add a Total row under the data');
   });
+
+  it('fills a sheet it just made from the sheet that holds the values', async () => {
+    const { p, out } = await run('make a new sheet name pune and add all the details of critical from criticality in sheet1 sheet');
+    expect(p.steps.map(x => x.say)).toEqual(['Create a sheet "pune"', 'Go to sheet "Sheet1"', 'Copy rows where Criticality is "Critical" to sheet "pune"']);
+    expect(out).toMatch(new RegExp(`Copied ${count(r => r.Criticality === 'Critical')} rows`));
+  });
+
+  it('counts and totals per group', async () => {
+    const p = plan('how many requisitions are there in each location');
+    expect(p.steps[0].say).toBe('Show the number of rows for each Location');
+    const { out } = await run('how many rows for each location');
+    expect(out).toContain(`Pune: ${count(r => r.Location === 'Pune')}`);
+    expect(plan('average aging per department name').steps[0].say).toBe('Show the average of Aging for each Department Name');
+  });
+
+  it('reads one instruction per line', () => {
+    expect(plan('make the header bold\nfreeze the top row').steps.map(x => x.say)).toEqual(['Make the heading row bold', 'Freeze the top row']);
+    expect(plan('count rows where location is "Pune"').steps[0].say).toBe('Show the number of rows where Location is "Pune"');
+  });
 });
 
 describe('dates', () => {

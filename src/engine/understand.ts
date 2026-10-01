@@ -73,6 +73,9 @@ export interface TableProfile {
 
 const ID_NAME = /(^|[\s_\-./(])(id|ids|code|no|nos|num|number|key|sku|uuid|guid|ref|reference|zip|pin|pincode|postcode|phone|mobile|tel|email|e-?mail|url|link|aadhaar|pan|gstin|ifsc|account\s*no)\.?\)?$|^(id|sr|s\.?no|sl|#)$/i;
 const ID_INSIDE = /\b(id|code|uuid|guid|sku|phone|mobile|email)\b|[a-z](ID|Id|No|Code)$/;
+
+/** A heading that names an identifier (Employee Id, Order No, Phone…): never something to add up. */
+export function isIdName(name: string): boolean { const n = name.trim(); return ID_NAME.test(n) || ID_INSIDE.test(n); }
 const MONEY = /revenue|sales|amount|amt|price|cost|profit|income|spend|payable|receivable|balance|salary|fee|fees|budget|gmv|margin|value|ctc|pay|wage|invoice|billing|bill\b|turnover|expense|tax|discount amount|net|gross|₹|\$|€|£|inr|usd|eur/i;
 const DURATION = /aging|ageing|\bage\b|days|day count|duration|tenure|elapsed|remaining|lead\s*time|tat|turn\s*around|delay|overdue|hours|hrs|minutes|mins|time to|cycle time|wait/i;
 const RATE = /rate|price|per\b|unit cost|unit price|avg|average|mean|ratio|score|rating|grade point|percent|pct|%|index|temperature|temp\b|speed|weight|height|size|latitude|longitude|lat\b|lng\b|long\b/i;

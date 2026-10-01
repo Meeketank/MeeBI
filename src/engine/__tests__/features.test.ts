@@ -230,3 +230,19 @@ describe('dashboard options and layout', () => {
     expect(out.filter(v => v.type === 'card').map(v => v.layout.w)).toEqual([4, 4, 4]);
   });
 });
+
+describe('recommended charts never add up identifiers', () => {
+  const mk = (g: (string | number | null)[][]) => ({ value: (r: number, c: number) => g[r]?.[c] ?? null, text: (r: number, c: number) => String(g[r]?.[c] ?? ''), isDate: () => false });
+  const people = [['Employee Id', 'Employee Name', 'Grade'], [101, 'Radha Gade', 'G4'], [102, 'Amit', 'G3'], [103, 'Radha Gade', 'G4'], [104, 'Sara', 'G4'], [105, 'Amit', 'G3'], [106, 'Leo', 'G2']];
+  it('counts rows per grade instead of summing Employee Id', () => {
+    expect(suggestSummary(mk(people), { r1: 0, c1: 0, r2: 6, c2: 2 })).toEqual({ by: 2, fn: 'count' });
+  });
+  it('sums a real measure, not the id', () => {
+    const g = [['Emp No', 'Name', 'Dept', 'Salary'], [1, 'A', 'Ops', 50], [2, 'B', 'HR', 40], [3, 'C', 'Ops', 70], [4, 'D', 'HR', 30], [5, 'E', 'Ops', 20]];
+    expect(suggestSummary(mk(g), { r1: 0, c1: 0, r2: 5, c2: 3 })).toEqual({ by: 2, value: 3, fn: 'sum' });
+  });
+  it('treats a running number column as an id even without an id heading', () => {
+    const g = [['Serial', 'Name'], [1, 'A'], [2, 'B'], [3, 'C'], [4, 'D'], [5, 'E']];
+    expect(suggestSummary(mk(g), { r1: 0, c1: 0, r2: 5, c2: 1 })).toBeNull();
+  });
+});

@@ -329,6 +329,26 @@ function sheetApi(initialName: string) {
       if (fn === 'average') return nums.reduce((a, x) => a + x, 0) / nums.length;
       return fn === 'min' ? Math.min(...nums) : Math.max(...nums);
     },
+    /** One number per value of a column: statBy("Grade", "", "count") → [["G4", 12], ["G3", 7]], biggest first. */
+    statBy(by: string, column: string, fn: 'sum' | 'average' | 'count' | 'min' | 'max', where: MacroCondition[] = []): [string, number][] {
+      const sh = s(), b = dataBlock(sh);
+      if (!b) return [];
+      const g = lettersToCol(this.findColumn(by));
+      const c = column ? lettersToCol(this.findColumn(column)) : -1;
+      const conds = where.map(([col, o, v, v2]) => ({ c: lettersToCol(this.findColumn(col, hintOf(o ?? 'eq', v))), test: condTest(o ?? 'eq', v, v2) }));
+      const groups = new Map<string, { label: string; n: number; nums: number[] }>();
+      for (let r = b.r1 + 1; r <= b.r2; r++) {
+        if (!conds.every(k => k.test(st().engine.getValue(sh.id, r, k.c)))) continue;
+        const kv = st().engine.getValue(sh.id, r, g);
+        const label = kv === null || kv === '' ? '(Blank)' : String(kv).trim();
+        const x = groups.get(label.toLowerCase()) ?? { label, n: 0, nums: [] };
+        groups.set(label.toLowerCase(), x);
+        if (c < 0) { x.n++; continue; }
+        const v = st().engine.getValue(sh.id, r, c); if (v !== null && v !== '') x.n++; if (typeof v === 'number') x.nums.push(v);
+      }
+      const agg = (x: { n: number; nums: number[] }) => fn === 'count' ? x.n : !x.nums.length ? 0 : fn === 'sum' ? x.nums.reduce((a, v) => a + v, 0) : fn === 'average' ? x.nums.reduce((a, v) => a + v, 0) / x.nums.length : fn === 'min' ? Math.min(...x.nums) : Math.max(...x.nums);
+      return [...groups.values()].map(x => [x.label, agg(x)] as [string, number]).sort((a, b2) => b2[1] - a[1]);
+    },
     /** Sort the data block by a column (heading name or letter). */
     sortBy(column: string, ascending = true) {
       const b = dataBlock(s());
@@ -460,6 +480,7 @@ export const MACRO_API_DOC = `// Objects available in a macro:
 // sheet.highlightWhere("Amount", ">", 5000, "#fecaca")  sheet.sortBy("Amount", false)
 // sheet.formatColumn("Amount", "currency", "USD")      sheet.addTotalRow()
 // sheet.stat("Amount", "average")        wb.sheetOrNew("B")   wb.hideSheet("B")
+// sheet.statBy("Region", "Amount", "sum") → [["North", 900], ["South", 400]]
 // Conditions: eq neq gt gte lt lte between contains notContains begins ends blank notBlank`;
 
 export type SheetApi = ReturnType<typeof sheetApi>;

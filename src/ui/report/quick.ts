@@ -1,6 +1,7 @@
 import { useStore } from '../../store/store';
 import type { FieldRef, Visual, Table } from '../../engine/types';
 import { newId } from '../../engine/address';
+import { isIdName } from '../../engine/understand';
 
 function ensureReport(): { reportId: string; pageId: string } {
   const s = useStore.getState();
@@ -17,7 +18,7 @@ function profile(t: Table) {
   const ds = model.dataset(t.id);
   if (!ds) return null;
   const distinct = (i: number) => new Set(ds.cols[i].map(v => (typeof v === 'string' ? v.toLowerCase() : v))).size;
-  const idLike = (h: string) => /(^|[_\s])(id|code|no|number|zip|pin|phone|key)$/i.test(h) || /id$/.test(h);
+  const idLike = (h: string) => isIdName(h) || /id$/.test(h);
   const numsWithScore: { h: string; score: number }[] = [], dates: string[] = [], catsWithD: { h: string; d: number }[] = [], rates: string[] = [];
   ds.headers.forEach((h, i) => {
     if (ds.types[i] === 'number') {
@@ -37,7 +38,15 @@ function profile(t: Table) {
 export function quickChartFromSelection() {
   const s = useStore.getState();
   const rg = s.selectedRange();
-  const t = s.wb.tables.find(x => x.sheetId === s.activeSheetId && rg.c1 >= x.c1 && rg.c1 <= x.c2 && rg.r1 >= x.headerRow && rg.r1 <= x.endRow) ?? s.wb.tables.find(x => x.sheetId === s.activeSheetId) ?? s.wb.tables[0];
+  const inside = s.wb.tables.find(x => x.sheetId === s.activeSheetId && rg.c1 >= x.c1 && rg.c1 <= x.c2 && rg.r1 >= x.headerRow && rg.r1 <= x.endRow);
+  if (!inside && rg.r1 === rg.r2 && rg.c1 === rg.c2 && s.wb.tables.length) {
+    // nothing picked: an empty chart whose fields are chosen in the pane, rather than a guess
+    ensureReport();
+    const v = useStore.getState().addVisual({ type: 'column', format: { showLegend: true } });
+    if (v) s.toast('Empty chart added. Pick its fields in the pane on the right.', 'success');
+    return;
+  }
+  const t = inside ?? s.wb.tables.find(x => x.sheetId === s.activeSheetId) ?? s.wb.tables[0];
   if (!t) { s.toast('Create a table first (select your data and press Ctrl+T), then insert a chart.', 'error'); return; }
   const p = profile(t);
   if (!p) return;
@@ -55,9 +64,9 @@ export function quickChartFromSelection() {
   ensureReport();
   const v = useStore.getState().addVisual({
     type: p.dates[0] ? 'line' : 'column',
-    title: value && cat ? `${value} by ${cat.column}` : undefined,
+    title: cat ? (value ? `${value} by ${cat.column}` : `Count by ${cat.column}`) : undefined,
     category: cat ? [cat] : [],
-    values: value ? [{ table: t.id, column: value, agg: 'sum' }] : [{ table: t.id, column: p.ds.headers[0], agg: 'count' }],
+    values: value ? [{ table: t.id, column: value, agg: 'sum' }] : [{ table: t.id, column: cat?.column ?? p.ds.headers[0], agg: 'count', label: 'Count' }],
   });
   if (v) s.toast('Chart added to the report. Change its fields in the pane on the right.', 'success');
 }

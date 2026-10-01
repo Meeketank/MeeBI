@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Plus, Trash2, Play, Circle, Square, Keyboard } from 'lucide-react';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
@@ -7,7 +7,8 @@ import { rangeToA1, parseRange, quoteSheetName, newId } from '../../engine/addre
 import { validationAt, listOptions } from '../../engine/validation';
 import type { DataValidation, ValidationRule, NamedRange, Macro } from '../../engine/types';
 import { runMacro, MACRO_API_DOC, type MacroResult } from '../../macros/runtime';
-import { translateEnglish, ENGLISH_EXAMPLES } from '../../macros/english';
+import { translateEnglish } from '../../macros/english';
+import { askAssist } from '../../macros/assist';
 import { blockHeaders, blockValues } from '../../macros/block';
 import { askConfirm } from '../ask';
 import { PowerQueryDialog } from '../data/PowerQuery';
@@ -226,24 +227,43 @@ function MacroDialog({ onClose, initial }: { onClose: () => void; initial?: { co
   const [mode, setMode] = useState<'english' | 'code'>(sel ? (sel.english ? 'english' : 'code') : initial?.code ? 'code' : 'english');
   const [shortcut, setShortcut] = useState(sel?.shortcut ?? '');
   const [result, setResult] = useState<MacroResult | null>(null);
-  const program = useMemo(() => {
-    if (mode !== 'english' || !english.trim()) return null;
+  // a rewrite of the sentence from the helper (when it is reachable); the built-in reader does the rest
+  const [assist, setAssist] = useState<{ for: string; text: string | null } | null>(null);
+  const reader = useMemo(() => {
     const s = useStore.getState();
-    const headersOf = (sheet: string | null) => {
-      const sh = sheet ? s.wb.sheets.find(x => x.name.toLowerCase() === sheet.toLowerCase()) : s.wb.sheets.find(x => x.id === s.activeSheetId);
-      if (!sh) return [];
-      return blockHeaders(sh, s.wb.tables);
-    };
+    const find = (sheet: string | null) => sheet ? s.wb.sheets.find(x => x.name.toLowerCase() === sheet.toLowerCase()) : s.wb.sheets.find(x => x.id === s.activeSheetId);
+    const headersOf = (sheet: string | null) => { const sh = find(sheet); return sh ? blockHeaders(sh, s.wb.tables) : []; };
     // the values in each sheet's data, so "Pune" or "non-billable" are recognised (worked out once per sheet)
     const seen = new Map<string, ReturnType<typeof blockValues>>();
     const valuesOf = (sheet: string | null) => {
-      const sh = sheet ? s.wb.sheets.find(x => x.name.toLowerCase() === sheet.toLowerCase()) : s.wb.sheets.find(x => x.id === s.activeSheetId);
+      const sh = find(sheet);
       if (!sh) return {};
       if (!seen.has(sh.id)) seen.set(sh.id, blockValues(sh, s.wb.tables, (r, c) => s.engine.getValue(sh.id, r, c)));
       return seen.get(sh.id)!;
     };
-    return translateEnglish(english, wbSheets.map(x => x.name), headersOf, valuesOf);
-  }, [mode, english, wbSheets]);
+    const names = wbSheets.map(x => x.name);
+    return {
+      translate: (text: string) => translateEnglish(text, names, headersOf, valuesOf),
+      // only names go to the helper, never cell values
+      outline: () => names.map(n => ({ name: n, columns: headersOf(n) })),
+    };
+  }, [wbSheets]);
+  const program = useMemo(() => {
+    if (mode !== 'english' || !english.trim()) return null;
+    const own = reader.translate(english);
+    if (assist?.for === english && assist.text) {
+      const helped = reader.translate(assist.text);
+      if (helped.steps.length && !helped.problems.length) return helped;
+    }
+    return own;
+  }, [mode, english, reader, assist]);
+  // ask the helper once the person pauses typing; any failure just leaves the built-in reading
+  useEffect(() => {
+    if (mode !== 'english' || !english.trim() || assist?.for === english) return;
+    let live = true;
+    const t = setTimeout(() => { askAssist(english, reader.outline()).then(text => { if (live) setAssist({ for: english, text }); }); }, 1200);
+    return () => { live = false; clearTimeout(t); };
+  }, [mode, english, reader, assist]);
   const pick = (m?: Macro) => { setSelId(m?.id ?? 'new'); setName(m?.name ?? 'New macro'); setCode(m?.code ?? ''); setEnglish(m?.english ?? ''); setMode(m ? (m.english ? 'english' : 'code') : 'english'); setShortcut(m?.shortcut ?? ''); setResult(null); };
   const save = (): Macro => {
     const m: Macro = { id: sel?.id ?? newId('mc'), name: name.trim() || 'Macro', code: mode === 'english' && program ? program.code : code, shortcut: shortcut || undefined, english: mode === 'english' ? english : undefined };
@@ -253,6 +273,19 @@ function MacroDialog({ onClose, initial }: { onClose: () => void; initial?: { co
   };
   const run = async () => {
     if (mode === 'english') {
+      // pressed Run before the helper answered: give it a moment, then go with the best reading
+      if (english.trim() && assist?.for !== english) {
+        const text = await askAssist(english, reader.outline(), 4000);
+        setAssist({ for: english, text });
+        const helped = text ? reader.translate(text) : null;
+        if (helped?.steps.length && !helped.problems.length) {
+          const m: Macro = { id: sel?.id ?? newId('mc'), name: name.trim() || 'Macro', code: helped.code, shortcut: shortcut || undefined, english };
+          useStore.getState().saveMacro(m);
+          setSelId(m.id);
+          setResult(await runMacro(m));
+          return;
+        }
+      }
       if (!program || !program.steps.length) { setResult({ ok: false, output: [], error: 'Write what the macro should do, e.g. go to sheet Sales and filter Region is North.', ms: 0 }); return; }
       if (program.problems.length) { setResult({ ok: false, output: [], error: `Fix the highlighted lines first: ${program.problems[0]}`, ms: 0 }); return; }
     }
@@ -283,10 +316,10 @@ function MacroDialog({ onClose, initial }: { onClose: () => void; initial?: { co
               </button>
             ))}
           </div>
-          <div className="mt-3 text-[11px] font-semibold uppercase tracking-wide text-slate-500">{mode === 'english' ? 'Try saying' : 'Examples'}</div>
-          {mode === 'english'
-            ? ENGLISH_EXAMPLES.map(x => <button type="button" key={x} className="block w-full rounded px-2 py-1 text-left text-xs text-blue-700 hover:bg-blue-50" onClick={() => { setEnglish(x); setResult(null); }}>{x}</button>)
-            : SAMPLE_MACROS.map(x => <button type="button" key={x.name} className="block w-full truncate rounded px-2 py-1 text-left text-xs text-blue-700 hover:bg-blue-50" onClick={() => { pick(); setMode('code'); setName(x.name); setCode(x.code); }}>{x.name}</button>)}
+          {mode === 'code' && <>
+            <div className="mt-3 text-[11px] font-semibold uppercase tracking-wide text-slate-500">Examples</div>
+            {SAMPLE_MACROS.map(x => <button type="button" key={x.name} className="block w-full truncate rounded px-2 py-1 text-left text-xs text-blue-700 hover:bg-blue-50" onClick={() => { pick(); setMode('code'); setName(x.name); setCode(x.code); }}>{x.name}</button>)}
+          </>}
         </div>
         <div className="min-w-0">
           <div className="mb-2 flex gap-2">
