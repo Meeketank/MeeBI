@@ -21,6 +21,7 @@ import { runQuery } from '../../engine/query';
 import { formatValue } from '../../engine/format';
 import { toCsv } from '../../io/csv';
 import { downloadBlob } from '../../io/exporter';
+import { exportPowerBiFile } from '../shell/fileActions';
 
 const Grid = WidthProvider(GridLayout);
 
@@ -129,6 +130,7 @@ export function ReportView() {
           {page.visuals.length > 1 && <Btn size="sm" onClick={() => setPage(p => ({ ...p, visuals: packLayout(p.visuals) }), 'Auto-arrange')} title="Auto-arrange: fill the page with no gaps"><LayoutDashboard className="h-3.5 w-3.5" /><span className="hidden lg:inline">Arrange</span></Btn>}
           <Btn size="sm" onClick={() => setPresenting(p => !p)} title={presenting ? 'Exit presentation (Esc)' : 'Presentation mode (full screen)'}><Maximize2 className="h-3.5 w-3.5" /><span className="hidden sm:inline">{presenting ? 'Exit' : 'Present'}</span></Btn>
           <Btn size="sm" className="hidden sm:inline-flex" onClick={() => window.print()} title="Print or save as PDF"><Printer className="h-3.5 w-3.5" />PDF</Btn>
+          {tables.length > 0 && <Btn size="sm" onClick={() => exportPowerBiFile(report.id)} title="Export this dashboard and its data model as a Power BI project (.pbip) that opens in Power BI Desktop"><Download className="h-3.5 w-3.5" /><span className="hidden sm:inline">Power BI</span></Btn>}
           {!presenting && <Btn size="sm" variant="primary" className="md:hidden" title={selected ? 'Edit visual' : 'Page filters'} onClick={() => useUi.getState().setPane('right')}><PanelRight className="h-3.5 w-3.5" />{selected ? 'Edit' : 'Filters'}</Btn>}
         </div>
 

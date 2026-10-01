@@ -6,7 +6,7 @@ import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { Menu, MenuTrigger, EditableText, IconBtn, Modal, Btn, Field, Select } from '../common';
 import { AlertBell } from '../insights/Automation';
-import { openAnyFile, saveWorkbookFile, exportXlsxFile, exportCsvFile, importIntoWorkbook, openSample } from './fileActions';
+import { openAnyFile, saveWorkbookFile, exportXlsxFile, exportCsvFile, exportPowerBiFile, importIntoWorkbook, openSample } from './fileActions';
 
 export function TopBar() {
   const name = useStore(s => s.wb.name);
@@ -44,6 +44,7 @@ export function TopBar() {
         { divider: true },
         { label: 'Export to Excel (.xlsx)', icon: <Download className="h-4 w-4" />, onClick: () => exportXlsxFile() },
         { label: 'Export sheet as CSV', icon: <FileDown className="h-4 w-4" />, onClick: () => exportCsvFile() },
+        { label: 'Export dashboard to Power BI (.pbip)', icon: <Download className="h-4 w-4" />, onClick: () => exportPowerBiFile() },
         { label: view === 'report' ? 'Print / save report as PDF' : view === 'sheet' ? 'Print / save sheet as PDF…' : 'Print', icon: <Printer className="h-4 w-4" />, shortcut: 'Ctrl+P', onClick: () => (view === 'sheet' ? useUi.getState().open('print') : window.print()) },
         { divider: true },
         { label: 'Version history…', icon: <History className="h-4 w-4" />, onClick: () => useUi.getState().open('versions') },

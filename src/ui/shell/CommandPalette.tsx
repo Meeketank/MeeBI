@@ -12,7 +12,7 @@ import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { cx } from '../common';
 import { FUNCTION_HELP } from '../../engine/formula/help';
-import { openAnyFile, openSample, saveWorkbookFile, exportXlsxFile, importIntoWorkbook } from './fileActions';
+import { openAnyFile, openSample, saveWorkbookFile, exportXlsxFile, exportPowerBiFile, importIntoWorkbook } from './fileActions';
 import { runMacro } from '../../macros/runtime';
 import { insertChart } from '../grid/SheetCharts';
 import { refreshTableFromFile, autopilot } from '../insights/Automation';
@@ -59,6 +59,7 @@ function buildCommands(): Command[] {
     { id: 'import', group: 'File', label: 'Import data into this workbook…', icon: <Upload className={ic} />, run: () => importIntoWorkbook() },
     { id: 'save', group: 'File', label: 'Save as .meebi', hint: 'Ctrl+S', icon: <Save className={ic} />, run: () => saveWorkbookFile() },
     { id: 'export', group: 'File', label: 'Export to Excel (.xlsx)', icon: <Download className={ic} />, run: () => exportXlsxFile() },
+    { id: 'export:pbi', group: 'File', label: 'Export dashboard to Power BI (.pbip)', icon: <Download className={ic} />, keywords: 'powerbi pbix pbip dashboard report', run: () => exportPowerBiFile() },
     { id: 'print', group: 'File', label: 'Print / save as PDF…', hint: 'Ctrl+P', icon: <Printer className={ic} />, run: () => (s.view === 'sheet' ? ui.open('print') : window.print()) },
     { id: 'versions', group: 'File', label: 'Version history', icon: <History className={ic} />, keywords: 'restore snapshot backup', run: () => ui.open('versions') },
     { id: 'new', group: 'File', label: 'New workbook', icon: <Plus className={ic} />, run: () => s.newWorkbook() },
