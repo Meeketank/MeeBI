@@ -99,6 +99,19 @@ export interface PageSetup {
 }
 
 export type SummarizeFn = 'count' | 'sum' | 'avg' | 'min' | 'max' | 'countDistinct';
+/** One number per X-axis value: fn of a column (offset in the range), or a row count when value is unset. */
+export interface ChartMeasure { value?: number; fn: SummarizeFn }
+/**
+ * A chart built from fields: X axis = `by` (a column offset in the range), Y axis = the measure
+ * (value/fn) plus any `extra` measures, optionally split into one series per value of `split`.
+ */
+export interface ChartSummary extends ChartMeasure {
+  by: number;
+  extra?: ChartMeasure[];
+  split?: number;
+  /** order of the X-axis values: biggest first (default), A→Z / oldest→newest, or as they appear */
+  sort?: 'value' | 'label' | 'none';
+}
 export type SheetChartType = 'column' | 'bar' | 'stackedColumn' | 'stackedBar' | 'line' | 'area' | 'combo' | 'pie' | 'donut' | 'scatter';
 
 /** An Excel-style chart placed on a sheet, drawn from a cell range. */
@@ -111,7 +124,7 @@ export interface SheetChart {
   x: number; y: number; w: number; h: number;
   seriesInRows?: boolean;
   /** group identical values: by = column offset in the range, value = column offset to aggregate (none = count rows) */
-  summarize?: { by: number; value?: number; fn: SummarizeFn };
+  summarize?: ChartSummary;
   /** inserted with nothing picked yet: shows a prompt until fields are chosen in Edit */
   blank?: boolean;
   legend?: 'top' | 'bottom' | 'right' | 'none';
