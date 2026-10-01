@@ -1,3 +1,6 @@
+# GitHub does not let Claude add workflow files, so this lives here until it is copied to
+# .github/workflows/desktop.yml (on GitHub: Add file, Create new file, paste this file).
+#
 # Builds the Windows desktop app from the same code as the website.
 #
 # Every merge to main builds a new version (2.0.<build number>, from the major.minor in
