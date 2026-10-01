@@ -114,6 +114,8 @@ function normalise(t: string): string {
     // "… in new sheet and name it b" → "… in a new sheet called b"
     .replace(/\b(in|to|into|on|onto)\s+(?:a\s+|the\s+)?new\s+(sheet|tab|worksheet)\s*(?:,\s*)?(?:and\s+)?(?:then\s+)?(?:name|call|title|label)\s+(?:it|that|this)\s+(?:as\s+)?/gi, '$1 a new $2 called ')
     .replace(/\b(new\s+(?:sheet|tab|worksheet))\s+(?:with\s+(?:the\s+)?)?name\s+(?:as\s+)?(?=\S)/gi, '$1 called ')
+    // "in the 'bench data' sheet, check …" → "go to sheet 'bench data' then check …"
+    .replace(new RegExp(`(^|[.;,]\\s*|\\bthen\\s+)(?:in|on|inside|within|from|open|go\\s+to)\\s+(?:the\\s+)?(?!(?:new|another|separate|different|other|same|that|this|it|a|an)\\b)(${Q}\\d+${Q}|[a-z0-9][\\w-]*(?:\\s+[\\w-]+){0,3}?)\\s+(?:sheet|tab(?!le)|worksheet)\\s*,?\\s+(?!then\\b|and\\b|called\\b|named\\b)(?=[a-z])`, 'gi'), '$1go to sheet $2 then ')
     // "in sheet1 highlight …" → "go to sheet1 then highlight …"
     .replace(/(^|[.;,]\s*|\bthen\s+)(?:in|on|inside|within|from)\s+(?:the\s+)?((?:sheet|tab(?!le)|worksheet)\s*[^\s,]+)\s*,?\s+(?!then\b|and\b)(?=[a-z])/gi, '$1go to $2 then ')
     // "in that", "in it", "over there" carry no meaning on their own
@@ -479,6 +481,10 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
     const strict = parseCond(body, allowBare);
     const full = strict ? withColumn(strict) : null;
     const real = full && (!hs.length || (full.column ? hs.includes(full.column) : indexOf().has(full.value.toLowerCase())));
+    // "marked as Non-Deployable" is not "Deployable is are": a value the column never holds hands over to the data
+    const known = full?.column ? sheetValues()[full.column] : undefined;
+    const misfit = !!full && full.op === 'eq' && !!known && !known.numeric && known.values.length > 0 && !known.values.some(v => v.trim().toLowerCase() === full.value.trim().toLowerCase());
+    if (misfit) { const loose = condsFromText(body, negate).map(withColumn); if (loose.length) return loose; }
     if (full && real) return [negate && full.op === 'eq' ? { ...full, op: 'neq' } : full];
     const loose = condsFromText(body, negate).map(withColumn);
     if (loose.length) return loose;
@@ -514,8 +520,9 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
     if (!source && (target || (sheetName && !sheetNames.some(n => n.toLowerCase() === sheetName!.toLowerCase())))) {
       // stay on the current sheet unless another one holds more of the values
       const here = sheetName && sheetNames.some(n => n.toLowerCase() === sheetName!.toLowerCase()) && sheetName.toLowerCase() !== String(target ?? '').toLowerCase() ? sheetName : null;
-      let best = here || sheetName === null ? coverOf(valuesOf(here), t) : 0;
-      for (const n of sheetNames) { if (n.toLowerCase() === String(target ?? '').toLowerCase() || n === here) continue; const k = coverOf(valuesOf(n), t); if (k > best) { best = k; source = n; } }
+      const plain = t.replace(new RegExp(`${Q}(\\d+)${Q}`, 'g'), (_x, i) => vals[+i]);
+      let best = here || sheetName === null ? coverOf(valuesOf(here), plain) : 0;
+      for (const n of sheetNames) { if (n.toLowerCase() === String(target ?? '').toLowerCase() || n === here) continue; const k = coverOf(valuesOf(n), plain); if (k > best) { best = k; source = n; } }
     }
     const fromSheet = sheetName;
     if (source) { sheetName = source; filters = []; }
@@ -602,10 +609,23 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
     const shown = c.replace(new RegExp(`${Q}(\\d+)${Q}`, 'g'), (_x, i) => `"${vals[+i]}"`);
 
     // a number per group: "how many people in each grade", "total amount by region", "count rows per city"
-    if (/\b(?:how\s+many|count|number\s+of|sum|total|average|avg|mean|maximum|max|highest|minimum|min|lowest)\b/i.test(c)
-      && (m = /^(.*?)\s*\b(?:grouped\s+by|broken\s+down\s+by|split\s+by|for\s+each|for\s+every|in\s+each|in\s+every|per|by|each|across(?:\s+all)?(?:\s+the)?)\s+(?:the\s+)?(?:column\s+)?(.+?)\s*\??$/i.exec(c))) {
+    let cg = c;
+    const onSheet = /^(.*)\s+(?:in|on|from|of)\s+(?:the\s+)?(.+?)\s+(?:sheet|tab|worksheet)\s*\??$/i.exec(c);
+    if (onSheet && isSheet(val(onSheet[2]))) cg = onSheet[1];
+    if (/\b(?:how\s+many|count|number\s+of|sum|total|average|avg|mean|maximum|max|highest|minimum|min|lowest)\b/i.test(cg)
+      && (m = /^(.*?)\s*\b(?:grouped\s+by|broken\s+down\s+by|split\s+by|for\s+each|for\s+every|in\s+each|in\s+every|per|by|each|across(?:\s+all)?(?:\s+the)?)\s+(?:the\s+)?(?:column\s+)?(.+?)\s*\??$/i.exec(cg))) {
+      const prevSheet = sheetName;
+      let moved = cg !== c;
+      if (moved) sheetName = sheetExpr(val(onSheet![2]));
+      // the column isn't on this sheet: use the sheet that has it
+      else if (knownHeaders().length && !matchHeaders(val(m[2]), knownHeaders()).length) {
+        const other = sheetNames.find(n => matchHeaders(val(m![2]), headersOf(n)).length > 0);
+        if (other) { moved = true; sheetName = other; }
+      }
       const by = columnFor(val(m[2])) ?? headerIn(m[2]);
+      if (!by) sheetName = prevSheet;
       if (by && !/\b(?:sort|arrange|order|rank)\b/i.test(m[1])) {
+        if (moved && sheetName !== prevSheet) { filters = []; steps.push({ say: `Go to sheet "${sheetName}"`, code: `sheet = wb.sheet(${J(sheetName!)}); sheet.activate();` }); }
         const head = m[1].replace(/\s+(?:where|with|whose|if|when|for\s+rows\s+where)\s+.*$/i, '');
         const whereTxt = m[1].slice(head.length).replace(/^\s*(?:where|with|whose|if|when|for\s+rows\s+where)\s+/i, '');
         const w = /\b(how\s+many|count|number\s+of|sum|total|average|avg|mean|maximum|max|highest|minimum|min|lowest)\b/i.exec(head)![1].toLowerCase();
@@ -618,7 +638,9 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
           steps.push({ say: `Show the ${what}`, code: `{ const t = sheet.statBy(${J(by)}, ${J(col ?? '')}, ${J(fn)}${conds.length ? `, ${condList(conds)}` : ''}); const lines = t.map(([k, v]) => k + ': ' + v.toLocaleString(undefined, { maximumFractionDigits: 2 })); console.log(${J(`${what}:`)}); lines.forEach(l => console.log(l)); ui.alert(${J(`${what[0].toUpperCase()}${what.slice(1)}:\n`)} + lines.join('\\n')); }` });
           continue;
         }
+        if (moved && sheetName !== prevSheet) steps.pop();
       }
+      sheetName = prevSheet;
     }
 
     // go to a sheet
@@ -654,6 +676,13 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
     // "there shall be a column name as "name"" → remember the column
     if ((m = new RegExp(`^(?:there\\s+(?:shall|should|will|would|must|may)?\\s*(?:be|is|are|has)\\s+|it\\s+has\\s+|which\\s+has\\s+|find\\s+|use\\s+|in\\s+|look\\s+(?:at|in)\\s+|pick\\s+|take\\s+)?(?:a\\s+|an\\s+|the\\s+)?(?:column|field|header|heading)\\s*(?:name[d]?|called|titled|labell?ed|with\\s+(?:the\\s+)?name)?\\s*(?:as|is|=|:|of)?\\s*${V}(?:\\s+column)?$`, 'i').exec(c))) {
       column = val(m[1]);
+      steps.push({ say: `Use the column "${column}"`, code: `sheet.findColumn(${J(column)});` });
+      continue;
+    }
+
+    // "check the 'Deployable' column", "look at the status column" → remember the column
+    if ((m = new RegExp(`^(?:check|see|look\\s+(?:at|in|into)|consider|refer\\s+to|focus\\s+on|use|take|pick|open|go\\s+to|select)\\s+(?:the\\s+)?${VV}\\s+(?:column|field)$`, 'i').exec(c)) && columnFor(val(m[1]))) {
+      column = columnFor(val(m[1]))!;
       steps.push({ say: `Use the column "${column}"`, code: `sheet.findColumn(${J(column)});` });
       continue;
     }

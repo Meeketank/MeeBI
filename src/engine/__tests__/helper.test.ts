@@ -60,6 +60,14 @@ describe('English helper', () => {
     expect(seen.every(x => !x.url.includes('secret-key') && !x.body.includes('secret row'))).toBe(true);
   });
 
+  it('moves to another free model when one has used up its daily quota', async () => {
+    env.GEMINI_API_KEY = 'k';
+    let n = 0;
+    vi.stubGlobal('fetch', vi.fn(async () => (++n === 1 ? new Response('{}', { status: 429 }) : new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'sort by Grade' }] } }] }), { status: 200 }))));
+    expect(await (await call({ sentence: 'arrange folks by grade', sheets })).json()).toEqual({ text: 'sort by Grade' });
+    expect(n).toBe(2);
+  });
+
   it('refuses other sites', async () => {
     env.GEMINI_API_KEY = 'k';
     const res = await call({ sentence: 'x', sheets }, { origin: 'https://evil.example' });

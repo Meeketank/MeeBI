@@ -274,6 +274,20 @@ describe('everyday English, read from the data', () => {
     expect(plan('average aging per department name').steps[0].say).toBe('Show the average of Aging for each Department Name');
   });
 
+  it('reads a named sheet and column, then fills a new sheet from it', async () => {
+    const bench = [['Deployable', 'Employee Code', 'Employee Name'], ['Non-Deployable', 1, 'A'], ['Deployable', 2, 'B'], ['Non-Deployable', 3, 'C'], ['Deployable', 4, 'D']];
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Summary']]), 'Summary');
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(bench), 'Bench Data');
+    useStore.getState().openWorkbook(mergeImport(createWorkbook('Test'), importSpreadsheet(new Uint8Array(XLSX.write(wb, { type: 'array', bookType: 'xlsx' }))), true));
+    const say = "In the 'bench data' sheet, check the 'Deployable' column. Create a new sheet named 'Non-Deployable' and copy all rows that are marked as 'Non-Deployable' into it.";
+    const { p, out } = await run(say);
+    expect(p.steps.map(x => x.say)).toEqual(['Go to sheet "Bench Data"', 'Use the column "Deployable"', 'Create a sheet "Non-Deployable"', 'Go to sheet "Bench Data"', 'Copy rows where Deployable is "Non-Deployable" to sheet "Non-Deployable"']);
+    expect(out).toContain('Copied 2 rows');
+    expect(plan('go to sheet bench data. copy rows marked as Non-Deployable to a new sheet called nd').steps[1].say).toBe('Copy rows where Deployable is "Non-Deployable" to a new sheet "nd"');
+    expect(plan('how many people in each deployable in the bench data sheet').steps.map(x => x.say)).toEqual(['Go to sheet "Bench Data"', 'Show the number of rows for each Deployable']);
+  });
+
   it('reads one instruction per line', () => {
     expect(plan('make the header bold\nfreeze the top row').steps.map(x => x.say)).toEqual(['Make the heading row bold', 'Freeze the top row']);
     expect(plan('count rows where location is "Pune"').steps[0].say).toBe('Show the number of rows where Location is "Pune"');
