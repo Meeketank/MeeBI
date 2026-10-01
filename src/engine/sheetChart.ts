@@ -2,7 +2,7 @@
 // becomes series names, a text/date first column becomes the categories, and
 // every other column (or row, when series are in rows) is a series.
 
-import type { Range, Value, SheetChartType, SummarizeFn } from './types';
+import type { Range, Value, SheetChartType, SummarizeFn, ChartMeasure, ChartSummary } from './types';
 import { isError } from './types';
 import { isIdName } from './understand';
 
@@ -38,40 +38,84 @@ export function rangeHeaders(read: CellReader, rg: Range): string[] {
 }
 
 /** Group identical values of one column and aggregate (count by default) — "count of Category". */
-export function summarizeData(read: CellReader, rg0: Range, s: { by: number; value?: number; fn: SummarizeFn }, maxBars = 25): SheetChartData {
+export function summarizeData(read: CellReader, rg0: Range, s: ChartSummary, maxBars = 25): SheetChartData {
   const rg = tightRange(read, rg0);
-  const byC = rg.c1 + s.by, valC = s.value !== undefined ? rg.c1 + s.value : undefined;
+  const byC = rg.c1 + s.by;
   const head = read.value(rg.r1, byC);
   const hasHeader = typeof head === 'string' && rg.r2 > rg.r1;
-  const groups = new Map<string, { label: string; vals: number[]; n: number; distinct: Set<string> }>();
-  for (let r = hasHeader ? rg.r1 + 1 : rg.r1; r <= rg.r2; r++) {
-    const kv = read.value(r, byC);
-    const label = kv === null || kv === '' ? '(Blank)' : read.text(r, byC).trim() || String(kv);
-    const key = label.toLowerCase();
-    const g = groups.get(key) ?? { label, vals: [], n: 0, distinct: new Set<string>() };
-    g.n++;
-    if (valC !== undefined) { const v = read.value(r, valC); if (typeof v === 'number') g.vals.push(v); if (v !== null && v !== '') g.distinct.add(String(v)); }
-    groups.set(key, g);
+  const body1 = hasHeader ? rg.r1 + 1 : rg.r1;
+  const measures: ChartMeasure[] = [{ value: s.value, fn: s.fn }, ...(s.split === undefined ? s.extra ?? [] : [])];
+  const splitC = s.split !== undefined && s.split !== s.by ? rg.c1 + s.split : undefined;
+  type Acc = { vals: number[]; n: number; filled: number; distinct: Set<string> };
+  const acc = (): Acc => ({ vals: [], n: 0, filled: 0, distinct: new Set<string>() });
+  const labelOf = (r: number, c: number) => { const kv = read.value(r, c); return kv === null || kv === '' ? '(Blank)' : read.text(r, c).trim() || String(kv); };
+  // groups keep the order they first appear in, and remember a sortable key (dates and numbers by value)
+  const groups = new Map<string, { label: string; order: number; key: number | string; cells: Map<string, Acc[]> }>();
+  const splits = new Map<string, { label: string; total: number }>();
+  for (let r = body1; r <= rg.r2; r++) {
+    const label = labelOf(r, byC);
+    const k = label.toLowerCase();
+    let g = groups.get(k);
+    if (!g) { const raw = read.value(r, byC); g = { label, order: groups.size, key: typeof raw === 'number' ? raw : label, cells: new Map() }; groups.set(k, g); }
+    const sl = splitC !== undefined ? labelOf(r, splitC) : '';
+    const sk = sl.toLowerCase();
+    if (splitC !== undefined) { const x = splits.get(sk) ?? { label: sl, total: 0 }; x.total++; splits.set(sk, x); }
+    const cell = g.cells.get(sk) ?? measures.map(acc);
+    g.cells.set(sk, cell);
+    measures.forEach((m, i) => {
+      const a = cell[i];
+      a.n++;
+      if (m.value !== undefined) { const v = read.value(r, rg.c1 + m.value); if (typeof v === 'number') a.vals.push(v); if (v !== null && v !== '') { a.filled++; a.distinct.add(String(v)); } }
+    });
   }
-  const agg = (g: { vals: number[]; n: number; distinct: Set<string> }): number | null => {
-    switch (s.fn) {
-      case 'count': return valC === undefined ? g.n : g.vals.length;
-      case 'countDistinct': return g.distinct.size;
-      case 'sum': return g.vals.reduce((a, b) => a + b, 0);
-      case 'avg': return g.vals.length ? g.vals.reduce((a, b) => a + b, 0) / g.vals.length : null;
-      case 'min': return g.vals.length ? Math.min(...g.vals) : null;
-      case 'max': return g.vals.length ? Math.max(...g.vals) : null;
+  const agg = (m: ChartMeasure, a: Acc | undefined): number | null => {
+    if (!a) return m.fn === 'count' || m.fn === 'sum' || m.fn === 'countDistinct' ? 0 : null;
+    switch (m.fn) {
+      case 'count': return m.value === undefined ? a.n : a.filled;
+      case 'countDistinct': return a.distinct.size;
+      case 'sum': return a.vals.reduce((x, y) => x + y, 0);
+      case 'avg': return a.vals.length ? a.vals.reduce((x, y) => x + y, 0) / a.vals.length : null;
+      case 'min': return a.vals.length ? Math.min(...a.vals) : null;
+      case 'max': return a.vals.length ? Math.max(...a.vals) : null;
     }
   };
-  let rows = [...groups.values()].map(g => ({ label: g.label, v: agg(g) })).sort((a, b) => (b.v ?? -Infinity) - (a.v ?? -Infinity));
-  if (rows.length > maxBars && (s.fn === 'count' || s.fn === 'sum' || s.fn === 'countDistinct')) {
+  const nameOf = (m: ChartMeasure) => {
+    const valName = m.value !== undefined ? read.text(rg.r1, rg.c1 + m.value).trim() || 'value' : '';
+    return m.fn === 'count' && m.value === undefined ? 'Count of rows' : `${SUMMARIZE_LABEL[m.fn]} of ${valName}`;
+  };
+  // the series: one per measure, or one per split value (the 10 most common, the rest as Other)
+  let seriesDefs: { name: string; get: (g: { cells: Map<string, Acc[]> }) => number | null }[];
+  if (splitC !== undefined) {
+    const top = [...splits.entries()].sort((a, b) => b[1].total - a[1].total);
+    const keep = top.slice(0, 10), rest = top.slice(10).map(([k]) => k);
+    const m = measures[0];
+    seriesDefs = keep.map(([k, x]) => ({ name: x.label, get: g => agg(m, g.cells.get(k)?.[0]) }));
+    if (rest.length && (m.fn === 'count' || m.fn === 'sum')) seriesDefs.push({ name: `Other (${rest.length})`, get: g => rest.reduce((t, k) => t + (agg(m, g.cells.get(k)?.[0]) ?? 0), 0) });
+  } else {
+    seriesDefs = measures.map((m, i) => ({ name: nameOf(m), get: g => agg(m, g.cells.get('')?.[i]) }));
+  }
+  let rows = [...groups.values()].map(g => ({ label: g.label, order: g.order, key: g.key, vs: seriesDefs.map(d => d.get(g)) }));
+  const sort = s.sort ?? 'value';
+  // biggest first by the first value (or by the whole stack when split into series)
+  const total = (x: { vs: (number | null)[] }) => (splitC !== undefined ? x.vs.reduce<number>((t, v) => t + (v ?? 0), 0) : x.vs[0] ?? -Infinity);
+  if (sort === 'value') rows.sort((a, b) => total(b) - total(a));
+  else if (sort === 'label') rows.sort((a, b) => (typeof a.key === 'number' && typeof b.key === 'number' ? a.key - b.key : String(a.label).localeCompare(String(b.label), undefined, { numeric: true, sensitivity: 'base' })));
+  else rows.sort((a, b) => a.order - b.order);
+  const additive = measures.every(m => m.fn === 'count' || m.fn === 'sum' || m.fn === 'countDistinct');
+  if (rows.length > maxBars && sort === 'value' && additive) {
     const rest = rows.slice(maxBars - 1);
-    rows = [...rows.slice(0, maxBars - 1), { label: `Other (${rest.length})`, v: rest.reduce((a, b) => a + (b.v ?? 0), 0) }];
+    rows = [...rows.slice(0, maxBars - 1), { label: `Other (${rest.length})`, order: 0, key: '', vs: seriesDefs.map((_, i) => rest.reduce((t, r) => t + (r.vs[i] ?? 0), 0)) }];
   } else rows = rows.slice(0, Math.max(maxBars, 60));
-  const byName = hasHeader ? String(head) : 'values';
-  const valName = valC !== undefined ? read.text(rg.r1, valC).trim() || 'value' : 'rows';
-  const name = s.fn === 'count' && valC === undefined ? `Count of ${byName}` : `${SUMMARIZE_LABEL[s.fn]} of ${valName}`;
-  return { categories: rows.map(r => r.label), series: [{ name, values: rows.map(r => r.v) }] };
+  return { categories: rows.map(r => r.label), series: seriesDefs.map((d, i) => ({ name: d.name, values: rows.map(r => r.vs[i]) })) };
+}
+
+/** A plain title for a chart built from fields: "Count of rows and Sum of Ageing by Grade, split by Location". */
+export function summaryTitle(read: CellReader, rg0: Range, s: ChartSummary): string {
+  const rg = tightRange(read, rg0);
+  const hs = rangeHeaders(read, rg);
+  const name = (m: ChartMeasure) => (m.fn === 'count' && m.value === undefined ? 'Count of rows' : `${SUMMARIZE_LABEL[m.fn]} of ${hs[m.value ?? -1] ?? 'value'}`);
+  const ms = [{ value: s.value, fn: s.fn }, ...(s.split === undefined ? s.extra ?? [] : [])].map(name);
+  return `${ms.join(' and ')} by ${hs[s.by] ?? 'value'}${s.split !== undefined && hs[s.split] ? `, split by ${hs[s.split]}` : ''}`;
 }
 
 /**
@@ -168,7 +212,7 @@ export function recommendChart(read: CellReader, rg: Range): SheetChartType {
 }
 
 /** The data a sheet chart shows (a plain range, or a summary of it). */
-export function dataForChart(read: CellReader, ch: { source: { range: Range }; seriesInRows?: boolean; summarize?: { by: number; value?: number; fn: SummarizeFn }; blank?: boolean }): SheetChartData {
+export function dataForChart(read: CellReader, ch: { source: { range: Range }; seriesInRows?: boolean; summarize?: ChartSummary; blank?: boolean }): SheetChartData {
   if (ch.blank) return { categories: [], series: [] };
   return ch.summarize ? summarizeData(read, ch.source.range, ch.summarize) : chartData(read, ch.source.range, ch.seriesInRows);
 }

@@ -184,7 +184,7 @@ describe('charting a category column', () => {
     const s = suggestSummary(read, { r1: 0, c1: 0, r2: 8, c2: 0 })!;
     expect(s).toEqual({ by: 0, fn: 'count' });
     const d = summarizeData(read, { r1: 0, c1: 0, r2: 8, c2: 0 }, s);
-    expect(d.series[0].name).toBe('Count of Broad Category');
+    expect(d.series[0].name).toBe('Count of rows');
     expect(d.categories).toEqual(['Insurance', 'Banks', 'Funds']);
     expect(d.series[0].values).toEqual([2, 2, 1]);
   });
@@ -244,5 +244,30 @@ describe('recommended charts never add up identifiers', () => {
   it('treats a running number column as an id even without an id heading', () => {
     const g = [['Serial', 'Name'], [1, 'A'], [2, 'B'], [3, 'C'], [4, 'D'], [5, 'E']];
     expect(suggestSummary(mk(g), { r1: 0, c1: 0, r2: 5, c2: 1 })).toBeNull();
+  });
+});
+
+import { summaryTitle } from '../sheetChart';
+describe('charts built from X and Y fields', () => {
+  const g: (string | number | null)[][] = [['Grade', 'Location', 'Ageing'], ['G3', 'Pune', 10], ['G4', 'Mumbai', 30], ['G3', 'Mumbai', 20], ['G2', 'Pune', 5], ['G3', 'Pune', 6]];
+  const read = { value: (r: number, c: number) => g[r]?.[c] ?? null, text: (r: number, c: number) => String(g[r]?.[c] ?? ''), isDate: () => false };
+  const rg = { r1: 0, c1: 0, r2: 5, c2: 2 };
+  it('shows several Y values for each X value', () => {
+    const d = summarizeData(read, rg, { by: 0, fn: 'count', extra: [{ value: 2, fn: 'sum' }, { value: 2, fn: 'avg' }] });
+    expect(d.categories).toEqual(['G3', 'G4', 'G2']);
+    expect(d.series.map(x => x.name)).toEqual(['Count of rows', 'Sum of Ageing', 'Average of Ageing']);
+    expect(d.series[1].values).toEqual([36, 30, 5]);
+    expect(summaryTitle(read, rg, { by: 0, fn: 'count', extra: [{ value: 2, fn: 'sum' }] })).toBe('Count of rows and Sum of Ageing by Grade');
+  });
+  it('splits into one series per value of another column', () => {
+    const d = summarizeData(read, rg, { by: 0, fn: 'count', split: 1, sort: 'label' });
+    expect(d.categories).toEqual(['G2', 'G3', 'G4']);
+    expect(d.series.map(x => x.name)).toEqual(['Pune', 'Mumbai']);
+    expect(d.series[0].values).toEqual([1, 2, 0]);
+    expect(d.series[1].values).toEqual([0, 1, 1]);
+    expect(summaryTitle(read, rg, { by: 0, fn: 'count', split: 1 })).toBe('Count of rows by Grade, split by Location');
+  });
+  it('keeps the sheet order when asked', () => {
+    expect(summarizeData(read, rg, { by: 1, fn: 'count', sort: 'none' }).categories).toEqual(['Pune', 'Mumbai']);
   });
 });
