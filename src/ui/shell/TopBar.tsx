@@ -65,7 +65,7 @@ export function TopBar() {
       <button type="button" onClick={() => useUi.getState().open('recommend')} title="Recommended dashboards" className="hidden items-center gap-1.5 rounded-full bg-gradient-to-r from-blue-600 to-violet-600 px-3 py-1 text-xs font-medium text-white shadow-sm transition-transform hover:scale-[1.03] md:flex">
         <Wand2 className="h-3.5 w-3.5" />Auto-build dashboards
       </button>
-      <span className="hidden items-center gap-1 text-xs text-slate-500 md:flex" title="Changes are saved automatically in this browser. Use File → Save to keep a copy as a file.">
+      <span className="hidden items-center gap-1 text-xs text-slate-500 md:flex" title="Changes are saved automatically in this browser. Use File > Save to keep a copy as a file.">
         {lastSavedAt ? <><CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />Saved in browser</> : 'Autosave on'}
       </span>
       <Btn size="sm" variant="secondary" onClick={() => saveWorkbookFile()} title="Save a copy as a .meebi file (Ctrl+S)" aria-label="Save"><Save className="h-3.5 w-3.5" /><span className="hidden sm:inline">Save</span></Btn>
@@ -90,7 +90,7 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
         <Field label="Date entry order" hint="How ambiguous dates like 03/04/2025 are read when you type or import them.">
           <Select value={order} onChange={v => setOrder(v as 'dmy')} options={[{ value: 'dmy', label: 'Day / Month / Year (03/04 = 3 April)' }, { value: 'mdy', label: 'Month / Day / Year (03/04 = March 4)' }, { value: 'ymd', label: 'Year-Month-Day' }]} />
         </Field>
-        <Field label="Default currency" hint="Used by the currency button, Ctrl+Shift+$ and auto-formatting. Any cell can use any other currency from Home → Number.">
+        <Field label="Default currency" hint="Used by the currency button, Ctrl+Shift+$ and auto-formatting. Any cell can use any other currency from Home > Number.">
           <CurrencySelect value={cur} onChange={setCur} />
         </Field>
       </div>

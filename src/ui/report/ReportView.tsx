@@ -89,7 +89,7 @@ export function ReportView() {
           {tables[0] && <Btn onClick={() => useUi.getState().open('recommend')}><Wand2 className="h-4 w-4" />Recommended dashboards</Btn>}
         </div>}>
         Reports are dashboards of cards, charts, tables and slicers built on your tables and measures. Everything cross-filters: click a bar to filter the rest of the page.
-        {!tables.length && <><br /><br />First create a table from your data (Sheets → select data → Ctrl+T).</>}
+        {!tables.length && <><br /><br />First create a table from your data (Sheets, select data, then Ctrl+T).</>}
       </EmptyState>
     );
   }
@@ -293,7 +293,7 @@ function VisualPane({ v }: { v: Visual }) {
             {wells.secondary && <FieldWell label={wells.secondary} role="value" fields={v.secondary ?? []} max={wells.maxSecondary} onChange={secondary => upd(x => ({ ...x, secondary }))} />}
           </div>
           <div className="min-h-0 flex-1 p-3">
-            <div className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-slate-500">Fields — drag into the wells</div>
+            <div className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-slate-500">Fields: drag into the wells</div>
             <div className="h-[calc(100%-22px)]"><FieldList /></div>
           </div>
         </div>
@@ -327,7 +327,7 @@ function VisualPane({ v }: { v: Visual }) {
               {v.type === 'table' && <Checkbox checked={!!fmt.colorScale} onChange={b => upd(x => ({ ...x, format: { ...x.format, colorScale: b } }))} label="Colour scale on values" className="flex" />}
               <Field label="Sort by">
                 <Select value={v.sort ? `${v.sort.by}:${v.sort.dir}` : ''} onChange={val => upd(x => ({ ...x, sort: val ? { by: val.split(':')[0] as 'value', dir: val.split(':')[1] as 'asc' } : undefined }))}
-                  options={[{ value: '', label: 'Automatic' }, { value: 'value:desc', label: 'Value, largest first' }, { value: 'value:asc', label: 'Value, smallest first' }, { value: 'category:asc', label: 'Category, A → Z' }, { value: 'category:desc', label: 'Category, Z → A' }]} />
+                  options={[{ value: '', label: 'Automatic' }, { value: 'value:desc', label: 'Value, largest first' }, { value: 'value:asc', label: 'Value, smallest first' }, { value: 'category:asc', label: 'Category, A to Z' }, { value: 'category:desc', label: 'Category, Z to A' }]} />
               </Field>
               <Field label="Show top N categories"><TextInput type="number" min={0} placeholder="All" value={v.topN ?? ''} onChange={e => upd(x => ({ ...x, topN: +e.target.value || undefined }))} /></Field>
               <Field group label="Colour (single series)">

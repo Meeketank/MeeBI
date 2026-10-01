@@ -67,7 +67,7 @@ export function diagnose(wb: Workbook, model: Model): DoctorIssue[] {
             if (examples.length < 3) examples.push([...g.keys()].map(x => `"${x}"`).join(' / '));
           }
           if (affected) out.push({ id: id(), tableId: t.id, table: t.name, column: h, kind: 'variants', count: affected, severity: 'medium',
-            title: `${h} has the same values spelled differently`, detail: `${examples.join('; ')} — they are counted separately. Fix uses the most common spelling.`, fix: { kind: 'unify', column: h, map, auto: true }, fixLabel: 'Unify spellings' });
+            title: `${h} has the same values spelled differently`, detail: `${examples.join('; ')}. They are counted separately. Fix uses the most common spelling.`, fix: { kind: 'unify', column: h, map, auto: true }, fixLabel: 'Unify spellings' });
         }
       }
       // gaps in a category column that look like merged/"fill down" blocks

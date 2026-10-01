@@ -54,7 +54,7 @@ export function FieldList({ onPick, compact }: { onPick?: (f: FieldRef, type: Co
       </div>
       <div className="min-h-0 flex-1 overflow-auto">
         {catalog.length === 0 && (
-          <p className="rounded-md bg-amber-50 p-2 text-xs text-amber-800">No tables yet. Select your data in a sheet and use <b>Insert → Table</b> (Ctrl+T), or import a file — tables are detected automatically.</p>
+          <p className="rounded-md bg-amber-50 p-2 text-xs text-amber-800">No tables yet. Select your data in a sheet and use <b>Insert &gt; Table</b> (Ctrl+T), or import a file. Tables are detected automatically.</p>
         )}
         {catalog.map(({ table, columns, measures, rows }) => {
           const cols = columns.filter(c => !ql || c.name.toLowerCase().includes(ql) || table.name.toLowerCase().includes(ql));

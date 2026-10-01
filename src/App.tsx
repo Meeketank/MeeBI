@@ -92,7 +92,7 @@ export default function App() {
   }, []);
   useEffect(() => {
     const name = useStore.getState().wb.name;
-    document.title = started ? `${name} – MeeBI` : 'MeeBI';
+    document.title = started ? `${name} | MeeBI` : 'MeeBI';
   });
   if (booting) return <div className="flex h-full items-center justify-center text-sm text-slate-400">Loading…</div>;
   return (

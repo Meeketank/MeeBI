@@ -92,7 +92,7 @@ export function RecommendDialog({ onClose }: { onClose: () => void }) {
   const createAll = () => {
     const todo = plans.filter(p => !done.has(p.id));
     todo.forEach((p, i) => create(p, i === 0));
-    useStore.getState().toast(`${todo.length} dashboard${todo.length > 1 ? 's' : ''} created — one page each.`, 'success');
+    useStore.getState().toast(`${todo.length} dashboard${todo.length > 1 ? 's' : ''} created, one page each.`, 'success');
     onClose();
   };
   return (
@@ -126,7 +126,7 @@ export function RecommendDialog({ onClose }: { onClose: () => void }) {
         </div>
       )}
       {!plans.length ? (
-        <EmptyState icon={<LayoutDashboard className="h-6 w-6" />} title="Nothing to recommend yet">Open or import data first — as soon as there is a table, MeeBI designs dashboards for it.</EmptyState>
+        <EmptyState icon={<LayoutDashboard className="h-6 w-6" />} title="Nothing to recommend yet">Open or import data first. As soon as there is a table, MeeBI designs dashboards for it.</EmptyState>
       ) : (
         <div className="grid gap-4 md:grid-cols-2">
           {plans.filter(p => cat === 'all' || catOf(p) === cat).map((p, i) => (

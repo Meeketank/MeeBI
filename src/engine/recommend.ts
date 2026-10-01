@@ -337,7 +337,7 @@ export function recommendDashboards(wb: Workbook, model: Model): DashboardPlan[]
       mk({ type: 'table', title: `${F.name} details`, category: detailCols.length ? detailCols : [countRef], values: values.slice(0, 4).map(v => v.ref), sort: { by: 'value', dir: 'desc' }, layout: { x: 0, y: 0, w: 12, h: 12 } }),
     ];
     plans.push({ id: 'explorer', title: 'Detail explorer', score: 55,
-      summary: 'Filter by anything and look at the underlying rows — for checking and exporting.', why: 'Handy when you need the actual records behind a number.',
+      summary: 'Filter by anything and look at the underlying rows, for checking and exporting.', why: 'Handy when you need the actual records behind a number.',
       answers: ['Which records make up this total?', 'Export the filtered rows to CSV'], visuals: vis, measures: [] });
   }
 
@@ -365,7 +365,7 @@ export function recommendDashboards(wb: Workbook, model: Model): DashboardPlan[]
     plans.push({
       id: 'leaders', title: 'Top performers', score: 75 + (e.entity ? 10 : 0),
       summary: `Leaderboard of ${e.label}: best, worst, and how they compare.`,
-      why: `${e.label} has ${e.distinct.toLocaleString()} different values — a leaderboard shows who drives results.`,
+      why: `${e.label} has ${e.distinct.toLocaleString()} different values, and a leaderboard shows who drives results.`,
       answers: [`Who are the top 10 ${e.label}?`, `Who is under-performing?`, values.length >= 2 ? `Do high ${values[0].label} ${e.label} also have high ${values[1].label}?` : `How are ${e.label} ranked?`],
       visuals: vis, measures: [],
     });
@@ -448,7 +448,7 @@ export function planFromDescription(text: string, wb: Workbook, model: Model, an
   if (/\b(filter|slicer)s?\b/i.test(text) && a) for (const d of a.small.slice(0, 2)) visuals.unshift({ id: vid(), type: 'slicer', title: d.label, category: [d.ref], values: [], filters: [], format: {}, layout: { x: 0, y: 0, w: 6, h: 2 } });
   if (/\b(summary|narrative|explain|story)\b/i.test(text)) visuals.push({ id: vid(), type: 'narrative', title: 'Summary', category: [], values: [], filters: [], format: {}, layout: { x: 0, y: 0, w: 12, h: 6 } });
   return {
-    plan: { id: 'custom', title: 'Your dashboard', score: 1000, summary: text, why: `Built from your description${unmatched.length ? ` — couldn't match: ${unmatched.join(', ')}` : ''}.`, answers: [], visuals: packLayout(visuals), measures: [] },
+    plan: { id: 'custom', title: 'Your dashboard', score: 1000, summary: text, why: `Built from your description${unmatched.length ? `. Couldn't match: ${unmatched.join(', ')}` : ''}.`, answers: [], visuals: packLayout(visuals), measures: [] },
     unmatched,
   };
 }

@@ -25,7 +25,7 @@ export function PivotView() {
     return (
       <EmptyState icon={<LayoutGrid className="h-6 w-6" />} title="Pivot tables need a table"
         action={<Btn variant="primary" onClick={() => s().setView('sheet')}>Go to sheets</Btn>}>
-        Select your data in a sheet and press <b>Ctrl+T</b> (Insert → Table), or import an Excel/CSV file — tables are detected automatically.
+        Select your data in a sheet and press <b>Ctrl+T</b> (Insert &gt; Table), or import an Excel/CSV file. Tables are detected automatically.
       </EmptyState>
     );
   }
@@ -51,7 +51,7 @@ export function PivotView() {
       </SidePane>
       {pivot ? <PivotEditor key={pivot.id} pivot={pivot} /> : (
         <EmptyState icon={<LayoutGrid className="h-6 w-6" />} title="Create your first pivot table" action={<Btn variant="primary" onClick={() => s().addPivot(tables[0].id)}><Plus className="h-4 w-4" />New pivot from {tables[0].name}</Btn>}>
-          Summarise thousands of rows by any combination of fields — with subtotals, grand totals and % of total.
+          Summarise thousands of rows by any combination of fields, with subtotals, grand totals and % of total.
         </EmptyState>
       )}
     </div>
@@ -82,7 +82,7 @@ function PivotEditor({ pivot }: { pivot: PivotDef }) {
   const toSheet = () => {
     const out: Raw[][] = [];
     const header: Raw[] = [pivot.rows.map(r => model.fieldLabel(r)).join(' / ') || ''];
-    for (const ch of result.cols) for (let vi = 0; vi < nv; vi++) header.push([colLabel(ch), pivot.values[vi] ? model.fieldLabel(pivot.values[vi]) : ''].filter(Boolean).join(' – ') || 'Value');
+    for (const ch of result.cols) for (let vi = 0; vi < nv; vi++) header.push([colLabel(ch), pivot.values[vi] ? model.fieldLabel(pivot.values[vi]) : ''].filter(Boolean).join(', ') || 'Value');
     out.push(header);
     for (let i = 0; i < result.rows.length; i++) {
       const rh = result.rows[i];
@@ -187,7 +187,7 @@ function PivotEditor({ pivot }: { pivot: PivotDef }) {
               </tbody>
             </table>
           )}
-          {result.truncated && <p className="mt-2 text-xs text-amber-700">Showing a truncated result — too many combinations. Add filters or fewer fields.</p>}
+          {result.truncated && <p className="mt-2 text-xs text-amber-700">Showing a truncated result: too many combinations. Add filters or fewer fields.</p>}
         </div>
       </div>
       <SidePane side="right" width={288} open={pane === 'right'} onClose={() => useUi.getState().setPane(null)} title="Pivot fields" className="flex flex-col bg-white">

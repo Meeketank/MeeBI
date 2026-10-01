@@ -30,7 +30,7 @@ function resolveDims(model: Model, base: string, dims: FieldRef[]): DimResolver[
     const map = model.rowMapper(base, d.table);
     if (!map) {
       const a = model.table(base)?.name, b = model.table(d.table)?.name;
-      return `No relationship path from ${a} to ${b}. Add one in Data → Relationships.`;
+      return `No relationship path from ${a} to ${b}. Add one in Data > Relationships.`;
     }
     out.push({ keys, map });
   }
@@ -102,7 +102,7 @@ export function runQuery(model: Model, q: QueryInput): QueryResult {
   if (measureIdx.length) {
     if (!byBase.size) {
       const base = enumerationBase(model, dims, q.values);
-      if (!base) return { rows: [], totals, seriesKeys: [], error: 'These fields are not related. Add a relationship in Data → Relationships.' };
+      if (!base) return { rows: [], totals, seriesKeys: [], error: 'These fields are not related. Add a relationship in Data > Relationships.' };
       const res = resolveDims(model, base, dims);
       if (typeof res === 'string') return { rows: [], totals, seriesKeys: [], error: res };
       const ds = model.dataset(base)!;

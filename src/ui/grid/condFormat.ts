@@ -63,11 +63,11 @@ export function buildCondFormats(sheet: Sheet, getValue: (r: number, c: number) 
 }
 
 export const SCALE_PRESETS = [
-  { label: 'Green – Yellow – Red', min: '#63be7b', mid: '#ffeb84', max: '#f8696b' },
-  { label: 'Red – Yellow – Green', min: '#f8696b', mid: '#ffeb84', max: '#63be7b' },
-  { label: 'White – Green', min: '#ffffff', max: '#63be7b' },
-  { label: 'White – Blue', min: '#ffffff', max: '#5a8ac6' },
-  { label: 'White – Red', min: '#ffffff', max: '#f8696b' },
+  { label: 'Green, Yellow, Red', min: '#63be7b', mid: '#ffeb84', max: '#f8696b' },
+  { label: 'Red, Yellow, Green', min: '#f8696b', mid: '#ffeb84', max: '#63be7b' },
+  { label: 'White to Green', min: '#ffffff', max: '#63be7b' },
+  { label: 'White to Blue', min: '#ffffff', max: '#5a8ac6' },
+  { label: 'White to Red', min: '#ffffff', max: '#f8696b' },
 ];
 
 export const HIGHLIGHT_STYLES: { label: string; style: CellStyle }[] = [

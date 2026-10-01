@@ -591,7 +591,7 @@ export const useStore = create<Store>((set, get) => {
         if (e) return e;
       }
       const s = sheet(sheetId);
-      if (isLocked(s, r, c)) return 'This cell is on a protected sheet. Unprotect the sheet (Review → Unprotect) to change it.';
+      if (isLocked(s, r, c)) return 'This cell is on a protected sheet. Unprotect the sheet (Review > Unprotect) to change it.';
       const { upd, nf } = inputToUpdates(s, r, c, text);
       const dv = validationAt(s, r, c);
       if (dv && !isFormula(upd.v)) {
@@ -1157,7 +1157,7 @@ export const useStore = create<Store>((set, get) => {
     addPivot(tableId) {
       const { wb } = get();
       const t = wb.tables.find(x => x.id === tableId);
-      const p: PivotDef = { id: newId('pv'), name: `Pivot ${wb.pivots.length + 1}${t ? ' – ' + t.name : ''}`, tableId, rows: [], cols: [], values: [], filters: [], showRowTotals: true, showColTotals: true, showSubtotals: true, valueDisplay: 'raw' };
+      const p: PivotDef = { id: newId('pv'), name: `Pivot ${wb.pivots.length + 1}${t ? ': ' + t.name : ''}`, tableId, rows: [], cols: [], values: [], filters: [], showRowTotals: true, showColTotals: true, showSubtotals: true, valueDisplay: 'raw' };
       get().commit('Add pivot', w => ({ ...w, pivots: [...w.pivots, p] }));
       set({ activePivotId: p.id, view: 'pivot' });
     },

@@ -53,8 +53,8 @@ export function FilterMenu({ col, anchor, onClose, getValue }: { col: number; an
 
   return (
     <Popover anchor={anchor} onClose={onClose} className="w-72 p-2 text-sm">
-      <button type="button" className="flex w-full items-center gap-2 rounded px-2 py-1.5 hover:bg-slate-100" onClick={() => sort(true)}><ArrowDownAZ className="h-4 w-4 text-slate-500" />Sort smallest to largest / A → Z</button>
-      <button type="button" className="flex w-full items-center gap-2 rounded px-2 py-1.5 hover:bg-slate-100" onClick={() => sort(false)}><ArrowDownZA className="h-4 w-4 text-slate-500" />Sort largest to smallest / Z → A</button>
+      <button type="button" className="flex w-full items-center gap-2 rounded px-2 py-1.5 hover:bg-slate-100" onClick={() => sort(true)}><ArrowDownAZ className="h-4 w-4 text-slate-500" />Sort smallest to largest / A to Z</button>
+      <button type="button" className="flex w-full items-center gap-2 rounded px-2 py-1.5 hover:bg-slate-100" onClick={() => sort(false)}><ArrowDownZA className="h-4 w-4 text-slate-500" />Sort largest to smallest / Z to A</button>
       <button type="button" disabled={!current} className="flex w-full items-center gap-2 rounded px-2 py-1.5 hover:bg-slate-100 disabled:opacity-40" onClick={() => { useStore.getState().setFilterCriterion(col, null); onClose(); }}><FilterX className="h-4 w-4 text-slate-500" />Clear filter from this column</button>
       <div className="my-2 flex rounded-md bg-slate-100 p-0.5 text-xs">
         {(['values', 'condition'] as const).map(m => (
