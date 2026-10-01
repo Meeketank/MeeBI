@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach } from 'vitest';
 import * as XLSX from 'xlsx';
 import { useStore } from '../../store/store';
 import { createWorkbook, createSheet } from '../workbook';
@@ -11,7 +11,8 @@ import { runPivot, runQuery } from '../query';
 import { readableOn, contrastRatio } from '../color';
 import { autoFormatSheet } from '../autoformat';
 import { translateEnglish, fixTypos } from '../../macros/english';
-import { blockHeaders, matchHeaders, dataBlock } from '../../macros/block';
+import { blockHeaders, blockValues, matchHeaders, dataBlock } from '../../macros/block';
+import { formatValue, padDateFormat } from '../format';
 import { runMacro } from '../../macros/runtime';
 import { answer } from '../nlq';
 import type { Workbook } from '../types';
@@ -203,5 +204,68 @@ describe('small helpers', () => {
     const ins = findInsights(s.wb, s.model, [], 20, NOW);
     // salary is not added up month by month of joining
     expect(ins.some(i => /salary \(/.test(i.title))).toBe(false);
+  });
+});
+
+describe('everyday English, read from the data', () => {
+  const plan = (say: string) => {
+    const s = useStore.getState();
+    const sh = (name: string | null) => (name ? s.wb.sheets.find(x => x.name.toLowerCase() === name.toLowerCase()) : s.wb.sheets.find(x => x.id === s.activeSheetId))!;
+    return translateEnglish(say, s.wb.sheets.map(x => x.name), n => blockHeaders(sh(n), s.wb.tables), n => blockValues(sh(n), s.wb.tables, (r, c) => s.engine.getValue(sh(n).id, r, c)));
+  };
+  const run = async (say: string) => { const p = plan(say); expect(p.problems).toEqual([]); const r = await runMacro({ name: 't', code: p.code }); expect(r.error ?? '').toBe(''); return { p, out: r.output.join(' ') }; };
+  const count = (pred: (row: Record<string, unknown>) => boolean) => {
+    const s = useStore.getState(); const ds = s.model.dataset(s.wb.tables[0].id)!;
+    let n = 0; for (let i = 0; i < ds.rowCount; i++) { const row: Record<string, unknown> = {}; ds.headers.forEach((h, j) => { row[h] = ds.cols[j][i]; }); if (pred(row)) n++; } return n;
+  };
+  beforeEach(() => { seed = 11; open(reqRows()); });
+
+  it('finds values without being told the column', () => {
+    expect(plan('show me only pune rows').steps.map(x => x.say)).toEqual(['Filter to rows where Location is "Pune"']);
+    expect(plan('show all except chennai').steps[0].say).toBe('Filter to rows where Location is not "Chennai"');
+    expect(plan('filter out mumbai and chennai').steps[0].say).toBe('Filter to rows where Location is not "Mumbai" or "Chennai"');
+  });
+
+  it('copies rows described casually to a new sheet', async () => {
+    const { out } = await run('i want all critical ones from mumbai in a separate sheet called mumbai critical');
+    expect(out).toMatch(new RegExp(`Copied ${count(r => r.Criticality === 'Critical' && r.Location === 'Mumbai')} rows`));
+    open(reqRows());
+    const two = await run('put pune and mumbai rows in new sheet west');
+    expect(two.out).toMatch(new RegExp(`Copied ${count(r => r.Location === 'Pune' || r.Location === 'Mumbai')} rows`));
+  });
+
+  it('understands numbers in words', () => {
+    expect(plan('show requisitions older than 60 days').steps[0].say).toBe('Filter to rows where Aging is more than 60');
+    expect(plan('highlight everything above 90 aging in orange').steps[0].say).toBe('Highlight rows where Aging is more than 90 in orange');
+    expect(plan('list requisitions between 30 and 60 aging').steps[0].say).toBe('Filter to rows where Aging is between 30 and 60');
+  });
+
+  it('goes back to the sheet that holds the values', async () => {
+    await run('i want all critical ones from mumbai in a separate sheet called mumbai critical');
+    const p = plan('how many critical requisitions are there in pune');
+    expect(p.steps[0].say).toMatch(/^Go to sheet "Sheet1"/);
+  });
+
+  it('answers counts and totals with conditions', async () => {
+    const { out } = await run('how many critical requisitions are there in pune');
+    expect(out).toContain(`: ${count(r => r.Criticality === 'Critical' && r.Location === 'Pune')}`);
+    expect(plan('average aging for pune').steps[0].say).toBe('Show the average of Aging where Location is "Pune"');
+  });
+
+  it('handles sort chains, column deletes and formats', () => {
+    expect(plan('sort by location then by aging descending').steps[0].code).toBe('sheet.sortByMany([["location",true],["aging",false]]);');
+    expect(plan('delete column offered').steps[0].code).toBe('sheet.deleteColumn("Offered");');
+    expect(plan('format aging as number with no decimals').steps[0].code).toBe('sheet.formatColumn("aging", \'integer\');');
+    expect(plan('take out duplicates').steps[0].say).toBe('Remove duplicate rows');
+    expect(plan('add total at the bottom').steps[0].say).toBe('Add a Total row under the data');
+  });
+});
+
+describe('dates', () => {
+  it('always shows two-digit days and months', () => {
+    expect(padDateFormat('d-m-yyyy')).toBe('dd-mm-yyyy');
+    expect(padDateFormat('m/d/yy h:mm AM/PM')).toBe('mm/dd/yy h:mm AM/PM');
+    expect(padDateFormat('[$-409]d-mmm-yy;@')).toBe('[$-409]dd-mmm-yy;@');
+    expect(formatValue(45689, 'd-mmm-yyyy').text).toBe('01-Feb-2025');
   });
 });

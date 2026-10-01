@@ -60,6 +60,34 @@ export function isDateFormat(fmt?: string): boolean {
   return r;
 }
 
+const padCache = new Map<string, string>();
+/**
+ * Dates always show two-digit days and months: "d-m-yyyy" reads as "dd-mm-yyyy",
+ * "d-mmm-yy" as "dd-mmm-yy" (so 1-Feb-2025 shows as 01-Feb-2025). Quoted text,
+ * [colours] and AM/PM are left alone.
+ */
+export function padDateFormat(fmt: string): string {
+  let out = padCache.get(fmt);
+  if (out !== undefined) return out;
+  out = '';
+  for (let i = 0; i < fmt.length;) {
+    const ch = fmt[i];
+    if (ch === '"') { const j = fmt.indexOf('"', i + 1); const end = j < 0 ? fmt.length : j + 1; out += fmt.slice(i, end); i = end; continue; }
+    if (ch === '[') { const j = fmt.indexOf(']', i + 1); const end = j < 0 ? fmt.length : j + 1; out += fmt.slice(i, end); i = end; continue; }
+    if (ch === '\\') { out += fmt.slice(i, i + 2); i += 2; continue; }
+    if (/^(am\/pm|a\/p)/i.test(fmt.slice(i))) { const m = /^(am\/pm|a\/p)/i.exec(fmt.slice(i))![0]; out += m; i += m.length; continue; }
+    if (/[dm]/i.test(ch)) {
+      let j = i; while (j < fmt.length && fmt[j].toLowerCase() === ch.toLowerCase()) j++;
+      out += j - i === 1 ? ch + ch : fmt.slice(i, j);
+      i = j; continue;
+    }
+    out += ch; i++;
+  }
+  if (padCache.size > 500) padCache.clear();
+  padCache.set(fmt, out);
+  return out;
+}
+
 export function formatValue(v: Value, fmt?: string): Formatted {
   if (v === null) return { text: '' };
   if (isError(v)) return { text: v.code, color: '#dc2626' };
@@ -83,6 +111,7 @@ export function formatValue(v: Value, fmt?: string): Formatted {
       const pre = opt[1].replace(/"/g, ''), post = opt[4].replace(/"/g, '');
       return { text: (v < 0 ? '-' : '') + pre + body + post };
     }
+    if (isDateFormat(fmt)) return { text: SSF.format(padDateFormat(fmt), v), color: sectionColor(fmt, v) };
     return { text: SSF.format(fmt, v), color: sectionColor(fmt, v) };
   } catch {
     return { text: generalNumber(v) };

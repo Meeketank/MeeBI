@@ -2,7 +2,7 @@
 // drives the same store actions as the UI. A whole run is one undo step.
 
 import { useStore } from '../store/store';
-import type { CellStyle, Macro, Raw, Sheet, Value, SheetChartType, CondOp, Range } from '../engine/types';
+import type { CellStyle, Macro, Raw, Sheet, Value, SheetChartType, CondOp, Range, FilterCriterion } from '../engine/types';
 import { isError } from '../engine/types';
 import { parseRange, parseA1, rangeToA1, lettersToCol, colToLetters, newId } from '../engine/address';
 import { usedExtent, getRaw, getStyle } from '../engine/workbook';
@@ -10,19 +10,29 @@ import { dataBlock as findBlock, matchHeaders } from './block';
 import { makeConditionTest } from '../engine/model';
 import { currencyFormat, defaultCurrencyCode } from '../engine/currency';
 import { askConfirm, askText } from '../ui/ask';
+import { formatValue } from '../engine/format';
 
 export interface MacroResult { ok: boolean; output: string[]; error?: string; ms: number }
 
 const plain = (v: Value) => (isError(v) ? v.code : v);
 
 /** Condition words accepted by the data helpers (filter, rowsWhere, deleteRowsWhere…). */
-export type MacroOp = CondOp | '=' | '!=' | '<>' | '>' | '>=' | '<' | '<=' | 'is' | 'contains';
+export type MacroOp = CondOp | '=' | '!=' | '<>' | '>' | '>=' | '<' | '<=' | 'is' | 'contains' | 'oneOf' | 'noneOf';
 /** [column, operator, value, value2?] */
 export type MacroCondition = [string, MacroOp?, unknown?, unknown?];
 const OPS: Record<string, CondOp> = { '=': 'eq', is: 'eq', '!=': 'neq', '<>': 'neq', '>': 'gt', '>=': 'gte', '<': 'lt', '<=': 'lte' };
 const toOp = (op: string): CondOp => OPS[op] ?? (op as CondOp);
 /** the value of a condition, when it helps pick between similar headings */
-const hintOf = (op: string, v: unknown) => (['eq', 'is', '=', 'contains', 'begins', 'ends'].includes(op) ? v : undefined);
+const hintOf = (op: string, v: unknown) => (['eq', 'is', '=', 'contains', 'begins', 'ends'].includes(op) ? v : op === 'oneOf' || op === 'noneOf' ? String(v ?? '').split('|')[0] : undefined);
+/** "oneOf" / "noneOf" take several values joined with "|" ("Pune|Mumbai"); the rest are the usual conditions. */
+function condTest(op: string, value: unknown, value2?: unknown): (v: Value) => boolean {
+  if (op === 'oneOf' || op === 'noneOf') {
+    const want = new Set(String(value ?? '').split('|').map(x => x.trim().toLowerCase()).filter(Boolean));
+    const keep = op === 'oneOf';
+    return v => { const t = v === null ? '' : String(plain(v)).trim().toLowerCase(); return want.has(t) === keep; };
+  }
+  return makeConditionTest(toOp(op), String(value ?? ''), value2 === undefined ? undefined : String(value2));
+}
 function sheetApi(initialName: string) {
   let sheetName = initialName;
   /** which table on the sheet the data helpers work on ("table 2", or a table name); default: the biggest */
@@ -154,7 +164,7 @@ function sheetApi(initialName: string) {
       if (!b) return [];
       const conds = (Array.isArray(column) ? column : [[column, op, value, value2] as MacroCondition]).map(([col, o, v, v2]) => ({
         c: lettersToCol(this.findColumn(col, hintOf(o ?? 'eq', v))),
-        test: makeConditionTest(toOp(o ?? 'eq'), String(v ?? ''), v2 === undefined ? undefined : String(v2)),
+        test: condTest(o ?? 'eq', v, v2),
         loose: toOp(o ?? 'eq') === 'eq' && typeof v === 'string' && isNaN(Number(v)) && v.trim().length >= 2 ? v.trim() : undefined,
       }));
       const out: unknown[][] = [];
@@ -167,6 +177,12 @@ function sheetApi(initialName: string) {
         for (let r = b.r1 + 1; r <= b.r2; r++) if (loose.every(k => k.test(st().engine.getValue(sh.id, r, k.c)))) out.push(row(r));
       }
       return out;
+    },
+    /** A test for a sheet row number: one condition, or several that must all hold. */
+    rowTest(column: string | MacroCondition[], op: MacroOp = 'eq', value: unknown = '', value2?: unknown): (r: number) => boolean {
+      const sh = s();
+      const conds = (Array.isArray(column) ? column : [[column, op, value, value2] as MacroCondition]).map(([col, o, v, v2]) => ({ c: lettersToCol(this.findColumn(col, hintOf(o ?? 'eq', v))), test: condTest(o ?? 'eq', v, v2) }));
+      return r => conds.every(k => k.test(st().engine.getValue(sh.id, r, k.c)));
     },
     /** Heading of the first column that contains `value` (used when a filter names only a value). */
     columnWithValue(value: unknown): string {
@@ -185,7 +201,13 @@ function sheetApi(initialName: string) {
       const sh = s(), b = dataBlock(sh);
       if (!b) throw new Error(`Sheet "${sh.name}" is empty`);
       const c = lettersToCol(this.findColumn(column, hintOf(op, value)));
-      const crit = { kind: 'condition' as const, op: toOp(op), value: String(value ?? ''), value2: value2 === undefined ? undefined : String(value2) };
+      let crit: FilterCriterion;
+      if (op === 'oneOf' || op === 'noneOf') {
+        // several values: tick those in the filter list, like picking them in Excel
+        const test = condTest(op, value), keep = new Set<string>();
+        for (let r = b.r1 + 1; r <= b.r2; r++) { const v = st().engine.getValue(sh.id, r, c); if (test(v)) keep.add(formatValue(v, getStyle(sh, r, c)?.nf).text); }
+        crit = { kind: 'values', values: [...keep] };
+      } else crit = { kind: 'condition', op: toOp(op), value: String(value ?? ''), value2: value2 === undefined ? undefined : String(value2) };
       st().updateSheet(sh.id, x => ({ ...x, filter: { range: x.filter?.range ?? b, criteria: { ...(x.filter?.criteria ?? {}), [c]: crit } } }), 'Filter');
     },
     /** Remove the filter from the sheet. */
@@ -218,16 +240,15 @@ function sheetApi(initialName: string) {
       return rows.length - 1;
     },
     /** Delete every data row whose `column` meets the condition. Returns how many were deleted. */
-    deleteRowsWhere(column: string, op: MacroOp, value: unknown = '', value2?: unknown): number {
+    deleteRowsWhere(column: string | MacroCondition[], op: MacroOp = 'eq', value: unknown = '', value2?: unknown): number {
       tick();
       const sh = s(), b = dataBlock(sh);
       if (!b) return 0;
-      const c = lettersToCol(this.findColumn(column, hintOf(op, value)));
-      const test = makeConditionTest(toOp(op), String(value ?? ''), value2 === undefined ? undefined : String(value2));
+      const hit = this.rowTest(column, op, value, value2);
       const kept: Raw[][] = [];
       let removed = 0;
       for (let r = b.r1 + 1; r <= b.r2; r++) {
-        if (test(st().engine.getValue(sh.id, r, c))) { removed++; continue; }
+        if (hit(r)) { removed++; continue; }
         const row: Raw[] = [];
         for (let j = b.c1; j <= b.c2; j++) row.push(getRaw(sh, r, j));
         kept.push(row);
@@ -249,14 +270,13 @@ function sheetApi(initialName: string) {
       return st().removeDuplicates(b, cols, true);
     },
     /** Fill colour for the data rows whose `column` meets the condition. Returns how many rows. */
-    highlightWhere(column: string, op: MacroOp, value: unknown = '', color = '#fef08a', value2?: unknown): number {
+    highlightWhere(column: string | MacroCondition[], op: MacroOp = 'eq', value: unknown = '', color = '#fef08a', value2?: unknown): number {
       tick();
       const sh = s(), b = dataBlock(sh);
       if (!b) return 0;
-      const c = lettersToCol(this.findColumn(column, hintOf(op, value)));
-      const test = makeConditionTest(toOp(op), String(value ?? ''), value2 === undefined ? undefined : String(value2));
+      const hit = this.rowTest(column, op, value, value2);
       let n = 0;
-      for (let r = b.r1 + 1; r <= b.r2; r++) if (test(st().engine.getValue(sh.id, r, c))) { st().styleRange(sh.id, { r1: r, c1: b.c1, r2: r, c2: b.c2 }, { bg: color }); n++; }
+      for (let r = b.r1 + 1; r <= b.r2; r++) if (hit(r)) { st().styleRange(sh.id, { r1: r, c1: b.c1, r2: r, c2: b.c2 }, { bg: color }); n++; }
       return n;
     },
     /** Number format for a whole data column: "currency", "percent", "date", "number", "integer", "text" or a format code. */
@@ -290,13 +310,19 @@ function sheetApi(initialName: string) {
       return `${label}:${colToLetters(b.c2)}${r + 1}`;
     },
     /** Sum / average / count / min / max of a column (numbers only for the maths ones). */
-    stat(column: string, fn: 'sum' | 'average' | 'count' | 'min' | 'max'): number {
+    stat(column: string, fn: 'sum' | 'average' | 'count' | 'min' | 'max', where: MacroCondition[] = []): number {
       const sh = s(), b = dataBlock(sh);
       if (!b) return 0;
-      const c = lettersToCol(this.findColumn(column));
+      // "count" with no column counts rows
+      const c = column ? lettersToCol(this.findColumn(column)) : -1;
+      const conds = where.map(([col, o, v, v2]) => ({ c: lettersToCol(this.findColumn(col, hintOf(o ?? 'eq', v))), test: condTest(o ?? 'eq', v, v2) }));
       const nums: number[] = [];
       let count = 0;
-      for (let r = b.r1 + 1; r <= b.r2; r++) { const v = st().engine.getValue(sh.id, r, c); if (v !== null && v !== '') count++; if (typeof v === 'number') nums.push(v); }
+      for (let r = b.r1 + 1; r <= b.r2; r++) {
+        if (!conds.every(k => k.test(st().engine.getValue(sh.id, r, k.c)))) continue;
+        if (c < 0) { let any = false; for (let j = b.c1; j <= b.c2 && !any; j++) { const x = st().engine.getValue(sh.id, r, j); any = x !== null && x !== ''; } if (any) count++; continue; }
+        const v = st().engine.getValue(sh.id, r, c); if (v !== null && v !== '') count++; if (typeof v === 'number') nums.push(v);
+      }
       if (fn === 'count') return count;
       if (!nums.length) return 0;
       if (fn === 'sum') return nums.reduce((a, x) => a + x, 0);
@@ -308,6 +334,17 @@ function sheetApi(initialName: string) {
       const b = dataBlock(s());
       if (!b) return;
       this.sort(rangeToA1(b), [{ column: this.findColumn(column), ascending }], true);
+    },
+    /** Sort by several columns in turn: sortByMany([["Location", true], ["Aging", false]]). */
+    sortByMany(keys: [string, boolean?][]) {
+      const b = dataBlock(s());
+      if (!b) return;
+      this.sort(rangeToA1(b), keys.map(([column, ascending]) => ({ column: this.findColumn(column), ascending: ascending !== false })), true);
+    },
+    /** Delete a whole data column by its heading (or letter). */
+    deleteColumn(column: string) {
+      const letter = this.findColumn(column);
+      this.deleteColumns(letter, 1);
     },
     /** The data block (heading row + data), e.g. "A1:F120". */
     dataRange(): string { const b = dataBlock(s()); return b ? rangeToA1(b) : 'A1'; },

@@ -7,12 +7,12 @@
 // saved like any macro) plus a numbered list of what each step will do.
 
 import type { CondOp } from '../engine/types';
-import { matchHeaders, distance } from './block';
+import { matchHeaders, distance, normHeader } from './block';
 
 export interface EnglishStep { say: string; code: string }
 export interface EnglishProgram { steps: EnglishStep[]; code: string; problems: string[] }
 
-type Cond = { column: string | null; op: CondOp; value: string; value2?: string };
+type Cond = { column: string | null; op: CondOp | 'oneOf' | 'noneOf'; value: string; value2?: string };
 
 const J = JSON.stringify;
 
@@ -23,9 +23,9 @@ function liftQuotes(text: string): { text: string; vals: string[] } {
   const t = text.replace(/"([^"]*)"|“([^”]*)”|'([^']*)'|‘([^’]*)’/g, (_m, a, b, c, d) => { vals.push(a ?? b ?? c ?? d ?? ''); return `${Q}${vals.length - 1}${Q}`; });
   return { text: t, vals };
 }
-const V = `(${Q}\\d+${Q}|[\\w.@%$₹€£#/\\-]+)`;
+const V = `(${Q}\\d+${Q}|[\\w.@%$₹€£#/\\-\u0003]+)`;
 /** a value that may be several unquoted words (at the end of a clause) */
-const VV = `(${Q}\\d+${Q}|[\\w.@%$₹€£#/\\- ]+?)`;
+const VV = `(${Q}\\d+${Q}|[\\w.@%$₹€£#/\\- \u0003]+?)`;
 
 const OP_WORDS: [RegExp, CondOp][] = [
   [/^(?:is\s+not\s+equal\s+to|not\s+equal\s+to|is\s+not|isn't|isnt|!=|<>|not)\b/, 'neq'],
@@ -54,6 +54,7 @@ const OP_SAY: Record<string, string> = {
 
 export function describeCond(c: Cond): string {
   const col = c.column ? `${c.column} ` : 'value ';
+  if (c.op === 'oneOf' || c.op === 'noneOf') { const vs = c.value.split('|').map(v => `"${v}"`); return `${col}${c.op === 'noneOf' ? 'is not' : 'is'} ${vs.length > 1 ? `${vs.slice(0, -1).join(', ')} or ${vs[vs.length - 1]}` : vs[0]}`; }
   if (c.op === 'blank' || c.op === 'notBlank') return `${col}${OP_SAY[c.op]}`;
   if (c.op === 'between') return `${col}is between ${c.value} and ${c.value2}`;
   return `${col}${OP_SAY[c.op]} ${/^-?\d+(\.\d+)?$/.test(c.value) ? c.value : `"${c.value}"`}`;
@@ -74,7 +75,8 @@ const COMMON = new Set(('that this them they their than then there these those w
   'name same sale sales shoe shot shut sort sorted soft fill film full tell till tile time tiny cell call calls coll hide wide side ride rows rose nose news ' +
   'data date dates done gone open over ever even here here were where while white which whom whose wish word work able also area ones once more most move ' +
   'mode made male mail main many mark mass less loss lost last list late lead left life line link load lock long look love team term test text then thin ' +
-  'show slow snow shop stop stay step bold body both cold copy code coat cost total value valid saved sales city type year month week amount status region').split(' '));
+  'show slow snow shop stop stay step bold body both cold copy code coat cost total value valid saved sales city type year month week amount status region ' +
+  'older newer elder young younger every bottom paint other else tell ' ).trim().split(' '));
 
 /** Edit distance where swapping two neighbouring letters ("opne", "fliter") counts as one. */
 function typoDistance(a: string, b: string): number {
@@ -117,6 +119,44 @@ function normalise(t: string): string {
     .replace(/\s+/g, ' ');
 }
 
+/** a list of values from one column ("Pune and Mumbai", "Pune, Mumbai or Delhi") becomes one "or" list, so "and" doesn't split it into two steps */
+const OR = '\u0003';
+function joinValueLists(text: string, valueCols: Map<string, Set<string>>): string {
+  if (!valueCols.size) return text;
+  const w = text.split(' ');
+  const at = (i: number): { n: number; cols: Set<string> } | null => {
+    for (let n = 3; n >= 1; n--) {
+      if (i + n > w.length) continue;
+      const k = w.slice(i, i + n).join(' ').replace(/[,.;]$/, '').toLowerCase();
+      const cols = valueCols.get(k);
+      if (cols) return { n, cols };
+    }
+    return null;
+  };
+  const out: string[] = [];
+  for (let i = 0; i < w.length;) {
+    const a = at(i);
+    if (!a) { out.push(w[i]); i++; continue; }
+    let words = w.slice(i, i + a.n);
+    let j = i + a.n, cols = a.cols;
+    for (;;) {
+      const comma = /,$/.test(words[words.length - 1]);
+      const sep = /^(?:and|or|&|\/)$/i.test(w[j] ?? '') ? 1 : 0;
+      if (!comma && !sep) break;
+      const b = at(j + sep);
+      const shared = b ? [...cols].filter(c => b.cols.has(c)) : [];
+      if (!b || !shared.length) break;
+      words[words.length - 1] = words[words.length - 1].replace(/,$/, '');
+      words = [...words, OR, ...w.slice(j + sep, j + sep + b.n)];
+      cols = new Set(shared);
+      j = j + sep + b.n;
+    }
+    out.push(words.join(' '));
+    i = j;
+  }
+  return out.join(' ');
+}
+
 /** Splits text into clauses at sentence breaks, "then", "and", commas, and before "go to" (outside quotes). */
 function clauses(text: string): string[] {
   // keep "between 10 and 20" together
@@ -142,11 +182,20 @@ function tidyCond(body: string): string {
 }
 
 /** Translate English instructions to a macro. `sheetNames` lets it confirm sheet names. */
-export function translateEnglish(input: string, sheetNames: string[] = [], headersOf: (sheet: string | null) => string[] = () => []): EnglishProgram {
+/** What each column of a sheet holds (for understanding values people type, like "Pune" or "non-billable"). */
+export interface ColumnValues { [heading: string]: { values: string[]; numeric: boolean } }
+
+export function translateEnglish(input: string, sheetNames: string[] = [], headersOf: (sheet: string | null) => string[] = () => [], valuesOf: (sheet: string | null) => ColumnValues = () => ({})): EnglishProgram {
   const lifted = liftQuotes(input.replace(/\r/g, ''));
   const vals = lifted.vals;
   const allHeaders = [...new Set([...sheetNames.flatMap(n => headersOf(n)), ...headersOf(null)])];
-  const text = normalise(fixTypos(lifted.text, [...sheetNames, ...allHeaders]));
+  // every value in the data, and the columns it is in ("pune" → Location)
+  const valueCols = new Map<string, Set<string>>();
+  for (const cv of [valuesOf(null), ...sheetNames.map(n => valuesOf(n))]) for (const [h, x] of Object.entries(cv)) {
+    if (x.numeric) continue;
+    for (const v of x.values) { const k = v.trim().toLowerCase(); if (!k || k.length > 40) continue; (valueCols.get(k) ?? valueCols.set(k, new Set()).get(k)!).add(h); }
+  }
+  const text = joinValueLists(normalise(fixTypos(lifted.text, [...sheetNames, ...allHeaders, ...valueCols.keys()])), valueCols);
   const val = (s: string | undefined) => {
     if (s === undefined) return '';
     const m = new RegExp(`^${Q}(\\d+)${Q}$`).exec(s.trim());
@@ -265,10 +314,245 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
     return `${col}, ${J(c.op)}, ${J(c.value)}${c.value2 !== undefined ? `, ${J(c.value2)}` : ''}`;
   };
   const condList = (cs: Cond[]) => `[${cs.map(c => `[${c.column ? J(c.column) : `sheet.columnWithValue(${J(c.value)})`}, ${J(c.op)}, ${J(c.value)}${c.value2 !== undefined ? `, ${J(c.value2)}` : ''}]`).join(', ')}]`;
-  const withColumn = (c: Cond): Cond => ({ ...c, column: columnFor(c.column) });
+  const withColumn = (c0: Cond): Cond => {
+    const c = { ...c0, column: columnFor(c0.column) };
+    // "Pune or Mumbai" / "Pune, Mumbai" → any of these values
+    if ((c.op === 'eq' || c.op === 'neq') && new RegExp(`${OR}|\\s+or\\s+`).test(c.value)) {
+      const vs = c.value.split(new RegExp(`\\s*(?:${OR}|\\bor\\b|,)\\s*`)).map(x => x.trim()).filter(Boolean);
+      if (vs.length > 1) return { ...c, op: c.op === 'eq' ? 'oneOf' : 'noneOf', value: vs.join('|') };
+    }
+    return c;
+  };
+
+  // ── understanding free sentences from the data itself ──
+  // "show me only pune rows", "critical ones from mumbai", "older than 60 days", "above 90 aging"
+  const sheetValues = () => valuesOf(sheetName);
+  const indexOf = () => {
+    const idx = new Map<string, string[]>();
+    for (const [h, x] of Object.entries(sheetValues())) {
+      if (x.numeric) continue;
+      for (const v of x.values) { const k = v.trim().toLowerCase(); if (k) (idx.get(k) ?? idx.set(k, []).get(k)!).push(h); }
+    }
+    return idx;
+  };
+  const numericCols = () => Object.entries(sheetValues()).filter(([, x]) => x.numeric).map(([h]) => h);
+  const FILLER = new Set('a an the all any every each only just me us my our i we you show give get find list see display want need would like please rows row records record entries entry data lines items ones one those these them that this which who whose where with having has have are is was were be of for from in on at to by and or then also some please kindly can could will should shall there their its it what how many much sheet table'.split(' '));
+  const NUM_OPS: [RegExp, CondOp][] = [
+    [/^(?:at\s+least|minimum(?:\s+of)?|min(?:\s+of)?|not\s+less\s+than|>=|≥)$/, 'gte'],
+    [/^(?:at\s+most|maximum(?:\s+of)?|max(?:\s+of)?|not\s+more\s+than|up\s+to|<=|≤)$/, 'lte'],
+    [/^(?:above|over|more\s+than|greater\s+than|bigger\s+than|higher\s+than|larger\s+than|exceeding|exceeds?|older\s+than|longer\s+than|later\s+than|after|>)$/, 'gt'],
+    [/^(?:below|under|less\s+than|fewer\s+than|lower\s+than|smaller\s+than|younger\s+than|newer\s+than|shorter\s+than|earlier\s+than|before|within|<)$/, 'lt'],
+    [/^(?:exactly|equal\s+to|equals?|=|is|are|was)$/, 'eq'],
+  ];
+  const NUM_OP_RE = '(at\\s+least|at\\s+most|minimum(?:\\s+of)?|maximum(?:\\s+of)?|not\\s+(?:less|more)\\s+than|up\\s+to|above|over|(?:more|greater|bigger|higher|larger|less|fewer|lower|smaller|older|younger|newer|longer|shorter|later|earlier)\\s+than|exceeding|exceeds?|after|before|within|below|under|exactly|equal\\s+to|equals?|>=|<=|≥|≤|>|<|=|is|are|was)';
+  /** the number column a phrase talks about ("aging", "days", "older") */
+  const numColumnFor = (words: string, hint: string): string | null => {
+    const nums = numericCols();
+    if (!nums.length) return column && !words ? column : null;
+    if (words.trim()) {
+      const m = matchHeaders(words.trim(), nums); if (m.length) return m[0];
+      // "employees with experience" → Experience (Yrs): try the words one by one, nearest first
+      for (const w of words.trim().split(/\s+/).reverse()) { if (w.length < 3 || FILLER.has(w.toLowerCase())) continue; const m1 = matchHeaders(w, nums); if (m1.length === 1) return m1[0]; }
+    }
+    if (/\b(?:days?|old|older|newer|younger|aging|ageing|age|weeks?|pending|open\s+for)\b/i.test(hint)) {
+      const d = nums.find(h => /aging|ageing|\bage\b|days|duration|tat|delay|elapsed|pending/i.test(h));
+      if (d) return d;
+    }
+    if (column && nums.includes(column)) return column;
+    return nums.length === 1 ? nums[0] : null;
+  };
+  /** Conditions found in free text: numbers with comparisons, then values from the data. */
+  const condsFromText = (raw: string, negate = false): Cond[] => {
+    const out: Cond[] = [];
+    let t = ' ' + raw.replace(new RegExp(`${Q}(\\d+)${Q}`, 'g'), (_x, i) => vals[+i]).replace(/[,;]+/g, ' ').replace(/\s+/g, ' ').trim() + ' ';
+    // between N and M
+    t = t.replace(new RegExp(`\\s((?:[a-z][\\w-]*\\s+){0,3}?)(?:is\\s+|are\\s+)?between\\s+(-?[\\d.,]+)\\s+(?:and|to|-|${OR})\\s+(-?[\\d.,]+)\\s*((?:[a-z][\\w-]*\\s*){0,3})`, 'gi'), (all, before: string, a: string, b: string, after: string) => {
+      const col = numColumnFor(before.replace(/\b(?:is|are|with|where|whose|having)\b/gi, '').trim(), all) ?? numColumnFor(after.trim(), all);
+      if (!col) return all;
+      out.push({ column: col, op: 'between', value: a.replace(/,/g, ''), value2: b.replace(/,/g, '') });
+      return ' ';
+    });
+    // "aging above 90", "above 90 aging", "older than 60 days", "more than 5 units"
+    t = t.replace(new RegExp(`\\s((?:[a-z][\\w-]*\\s+){0,3}?)(?:is\\s+|are\\s+|was\\s+|of\\s+)?${NUM_OP_RE}\\s*(-?[\\d][\\d.,]*)(?![\\w\\-/:])(?:\\s*(%|percent|days?|weeks?|months?|years?|hours?|hrs?)(?![a-z]))?((?:\\s+[a-z][\\w-]*){0,3})`, 'gi'), (all, before: string, opw: string, n: string, unit: string | undefined, after: string) => {
+      const op = NUM_OPS.find(([re]) => re.test(opw.toLowerCase().replace(/\s+/g, ' ')))?.[1] ?? 'eq';
+      const beforeCol = before.replace(/\b(?:where|whose|with|having|rows?|the|is|are|all|any|show|me|only|everything|anything|that|which|items?|ones?)\b/gi, ' ').trim();
+      let col: string | null = null;
+      let rest = after;
+      // a heading named right after the number wins ("over 10000 revenue")
+      const aw = after.trim().split(/\s+/).filter(Boolean);
+      for (let k = Math.min(3, aw.length); k >= 1 && !col; k--) { const h = numericCols().find(x => normHeader(x) === normHeader(aw.slice(0, k).join(' '))); if (h) { col = h; rest = ' ' + aw.slice(k).join(' '); } }
+      if (!col && beforeCol) col = numColumnFor(beforeCol, all);
+      if (!col && after.trim()) {
+        const ws = after.trim().split(/\s+/);
+        for (let k = Math.min(3, ws.length); k >= 1 && !col; k--) { const c = numColumnFor(ws.slice(0, k).join(' '), ''); if (c && matchHeaders(ws.slice(0, k).join(' '), numericCols()).length) { col = c; rest = ' ' + ws.slice(k).join(' '); } }
+      }
+      col = col ?? numColumnFor('', `${all} ${unit ?? ''}`);
+      if (!col) return all;
+      let v = n.replace(/,/g, '');
+      if (unit && /%|percent/.test(unit) && Number(v) > 1) {
+        const vs = sheetValues()[col]?.values ?? [];
+        if (vs.length && vs.every(x => Math.abs(Number(x)) <= 1.5)) v = String(Number(v) / 100);
+      }
+      out.push({ column: col, op: /younger|newer/i.test(opw) ? 'lt' : /older/i.test(opw) ? 'gt' : op, value: v });
+      return ` ${rest} `;
+    });
+    // values from the data, longest phrase first, with "not / except / other than" in front turning them around
+    const idx = indexOf();
+    const headers = knownHeaders();
+    const mentioned = (h: string) => h.toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length > 2).some(w => new RegExp(`\\b${w}`, 'i').test(t));
+    const ws = t.trim().split(' ').filter(Boolean);
+    const found: { col: string; value: string; neg: boolean }[] = [];
+    for (let i = 0; i < ws.length;) {
+      let hit: { n: number; value: string; cols: string[] } | null = null;
+      for (let n = Math.min(5, ws.length - i); n >= 1 && !hit; n--) {
+        const phrase = ws.slice(i, i + n).join(' ');
+        const key = phrase.replace(/^["'(]+|["'.)?!]+$/g, '').toLowerCase();
+        if (n === 1 && FILLER.has(key) && !(phrase.length >= 2 && phrase === phrase.toUpperCase() && /[A-Z]/.test(phrase))) continue;   // "it" is filler, "IT" a department
+        const cols = idx.get(key);
+        if (cols) hit = { n, value: key, cols };
+      }
+      if (!hit) { i++; continue; }
+      const prev = ws.slice(Math.max(0, i - 2), i).join(' ').toLowerCase();
+      const neg = negate !== /\b(?:not|except|excluding|exclude|without|other\s+than|but|no|minus|apart\s+from)$/.test(prev);   // a "not" in front turns it around
+      const pick = hit.cols.find(mentioned) ?? hit.cols.find(c => headers.includes(c)) ?? hit.cols[0];
+      const orig = sheetValues()[pick]?.values.find(v => v.trim().toLowerCase() === hit!.value) ?? hit.value;
+      found.push({ col: pick, value: orig, neg });
+      i += hit.n;
+    }
+    // yes/no columns named by their heading: "returned orders", "inactive employees", "not paid"
+    const YES = /^(?:yes|y|true|1)$/i, NO = /^(?:no|n|false|0)$/i;
+    for (const [h, x] of Object.entries(sheetValues())) {
+      if (found.some(f => f.col === h) || x.values.length > 2 || !x.values.length) continue;
+      const yes = x.values.find(v => YES.test(v.trim())), no = x.values.find(v => NO.test(v.trim()));
+      if (!yes && !no) continue;
+      const word = h.trim().toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').trim();
+      if (!word || word.length < 3 || word.split(' ').length > 2) continue;
+      const m = new RegExp(`(?:^|\\s)(not\\s+|non-?\\s*|un|in)?${word.replace(/\s+/g, '\\s+')}(?:\\s|$)`, 'i').exec(t);
+      if (!m) continue;
+      const negated = !!m[1] !== negate;
+      const v = negated ? (no ?? yes!) : (yes ?? no!);
+      const op = negated && !no ? 'neq' : 'eq';
+      found.push({ col: h, value: v, neg: op === 'neq' });
+    }
+    // several values of one column are "any of"
+    const byCol = new Map<string, { vals: string[]; neg: boolean }>();
+    for (const f of found) { const g = byCol.get(f.col) ?? byCol.set(f.col, { vals: [], neg: f.neg }).get(f.col)!; if (!g.vals.includes(f.value)) g.vals.push(f.value); g.neg = g.neg && f.neg; }
+    for (const [col, g] of byCol) {
+      // TRUE / FALSE cells compare as text through "one of"
+      if (g.vals.length === 1 && !/^(?:true|false)$/i.test(g.vals[0])) out.push({ column: col, op: g.neg ? 'neq' : 'eq', value: g.vals[0] });
+      else out.push({ column: col, op: g.neg ? 'noneOf' : 'oneOf', value: g.vals.join('|') });
+    }
+    return out;
+  };
+  /** the heading a free sentence names (for "average aging", "sort by client") */
+  const headerIn = (raw: string, numericOnly = false): string | null => {
+    const hs = numericOnly ? numericCols() : knownHeaders();
+    if (!hs.length) return null;
+    const ws = raw.toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/).filter(w => w && !FILLER.has(w));
+    for (let n = Math.min(4, ws.length); n >= 1; n--) for (let i = 0; i + n <= ws.length; i++) {
+      const m = matchHeaders(ws.slice(i, i + n).join(' '), hs);
+      if (m.length === 1 || (m.length && n > 1)) return m[0];
+    }
+    return null;
+  };
+
+  /**
+   * Conditions for a clause: the strict "Column is value" reading when it names a real column,
+   * otherwise whatever values and numbers from the data the words mention.
+   */
+  const smartConds = (body: string, allowBare: boolean, negate = false): Cond[] => {
+    const hs = knownHeaders();
+    const strict = parseCond(body, allowBare);
+    const full = strict ? withColumn(strict) : null;
+    const real = full && (!hs.length || (full.column ? hs.includes(full.column) : indexOf().has(full.value.toLowerCase())));
+    if (full && real) return [negate && full.op === 'eq' ? { ...full, op: 'neq' } : full];
+    const loose = condsFromText(body, negate).map(withColumn);
+    if (loose.length) return loose;
+    return full ? [full] : [];
+  };
+  const fnOf = (w: string) => (/sum|total/.test(w) ? 'sum' : /av|mean/.test(w) ? 'average' : /count|number|how\s+many/.test(w) ? 'count' : /max|high|big|large|most|longest|oldest/.test(w) ? 'max' : 'min') as 'sum' | 'average' | 'count' | 'max' | 'min';
+  const statStep = (fn: 'sum' | 'average' | 'count' | 'max' | 'min', col: string | null, conds: Cond[]) => {
+    const what = fn === 'count' && !col ? `number of ${conds.length ? 'rows where ' + conds.map(describeCond).join(' and ') : 'rows'}` : `${fn} of ${col}${conds.length ? ' where ' + conds.map(describeCond).join(' and ') : ''}`;
+    steps.push({ say: `Show the ${what}`, code: `{ const v = sheet.stat(${J(col ?? '')}, ${J(fn)}${conds.length ? `, ${condList(conds)}` : ''}); console.log(${J(`${what}:`)}, v); ui.alert(${J(`${what[0].toUpperCase()}${what.slice(1)}: `)} + v.toLocaleString(undefined, { maximumFractionDigits: 2 })); }` });
+  };
+  /**
+   * The last try for a sentence no pattern matched: work out the action from its
+   * words (show, copy, delete, colour, count, sort …) and the rows from values and
+   * numbers it mentions that are in the data.
+   */
+  const freeForm = (c: string, shown: string): boolean => {
+    let t = c;
+    // where the rows go: "in a separate sheet called X", "to another sheet named X", "into X sheet"
+    let target: string | null = null;
+    t = t.replace(new RegExp(`\\s*\\b(?:to|in|into|on|onto|as)\\s+(?:a\\s+|an\\s+|the\\s+)?(?:new|another|separate|different|other|fresh|blank)?\\s*(?:sheet|tab|worksheet|page)(?![a-z])\\s*(?:called|named|name[d]?\\s+as|titled|as|:)?\\s*${VV}\\s*$`, 'i'), (_x, n: string) => { target = val(n); return ''; });
+    // a colour anywhere
+    let color: string | null = null;
+    t = t.replace(/\b(?:in|with|as|using)?\s*(red|green|yellow|blue|orange|purple|pink|grey|gray)\b(?:\s+colou?r)?/i, (_x, k: string) => { color = k.toLowerCase(); return ' '; });
+    const lt = t.toLowerCase();
+    const remove = /\b(?:delete|remove|erase|drop|get\s+rid\s+of|eliminate|discard|throw\s+away|clear\s+out|wipe)\b/.test(lt);
+    const exclude = /\b(?:filter\s+out|hide|leave\s+out|skip|take\s+away)\b/.test(lt);   // "except" / "not" are read next to each value
+    const paint = color !== null || /\b(?:highlight|colou?r|paint|shade|mark|flag|fill)\b/.test(lt);
+    const countQ = /\b(?:how\s+many|count|number\s+of|total\s+number)\b/.test(lt);
+    const statW = /\b(sum|total|average|avg|mean|maximum|max|highest|biggest|largest|longest|oldest|minimum|min|lowest|smallest|shortest|newest)\b/.exec(lt);
+    const sortW = /\b(?:sort|arrange|order|rank)\b/.test(lt);
+    if (sortW && !countQ && !statW) {
+      const col = headerIn(lt.replace(/\b(?:sort|arrange|order|rank|by|on|ascending|descending|high|low|to|first|last|a|z)\b/g, ' '));
+      if (!col) return false;
+      const desc = /desc|z\s*(?:to|-)\s*a|largest|biggest|highest|high\s+to|newest|latest|decreas|most|top/.test(lt);
+      steps.push({ say: `Sort by ${col}, ${desc ? 'largest / Z first' : 'smallest / A first'}`, code: `sheet.sortBy(${J(col)}, ${!desc});` });
+      return true;
+    }
+    const conds = condsFromText(t, exclude && !remove).map(withColumn);
+    if (countQ || statW) {
+      const fn = countQ ? 'count' : fnOf(statW![1]);
+      // the column the number is about; a count with none counts rows
+      let col = fn === 'count' ? null : headerIn(lt.replace(/\b(?:sum|total|average|avg|mean|maximum|max|highest|biggest|largest|minimum|min|lowest|smallest)\b/g, ' '), true);
+      if (fn !== 'count' && !col) col = numColumnFor('', lt);
+      if (fn !== 'count' && !col) return false;
+      statStep(fn, col, conds);
+      return true;
+    }
+    if (!conds.length && !(target && /\b(?:all|every(?:thing)?|whole|entire|full)\b/.test(lt))) return false;
+    const fs = [...filters.filter(f => !conds.some(x => x.column === f.column)), ...conds];
+    const what = conds.map(describeCond).join(' and ');
+    if (target) {
+      const tg: string = target;
+      steps.push({ say: `Copy ${fs.length ? `rows where ${fs.map(describeCond).join(' and ')}` : 'all rows'} to ${sheets.has(tg.toLowerCase()) ? `sheet "${tg}" (replacing what's there)` : `a new sheet "${tg}"`}`, code: `{ const n = sheet.copyRowsTo(${J(tg)}${fs.length ? `, ${condList(fs)}` : ''}); console.log(\`Copied \${n} row\${n === 1 ? '' : 's'} to "${tg.replace(/[`$\\]/g, '')}"\`); }` });
+      return true;
+    }
+    if (remove) {
+      steps.push({ say: `Delete rows where ${what}`, code: `console.log(\`Deleted \${sheet.deleteRowsWhere(${condList(conds)})} rows\`);` });
+      return true;
+    }
+    if (paint) {
+      const k = color ?? 'yellow';
+      steps.push({ say: `Highlight rows where ${what} in ${k}`, code: `console.log(\`Highlighted \${sheet.highlightWhere(${condList(conds)}, 'eq', '', ${J(COLORS[k])})} rows\`);` });
+      return true;
+    }
+    for (const x of conds) {
+      filters.push(x);
+      column = x.column ?? column;
+      steps.push({ say: `Filter to rows where ${describeCond(x)}`, code: `sheet.filter(${condArgs(x)});` });
+    }
+    void shown;
+    return true;
+  };
+
+  // no sheet named, but the values mentioned live on another sheet (say the last run left a results sheet open): work there
+  if (sheetNames.length > 1 && !sheetNames.some(n => new RegExp(`\\b${n.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(text.toLowerCase()))) {
+    const lowText = ` ${text.toLowerCase().replace(/[^a-z0-9\- ]+/g, ' ')} `;
+    const cover = (cv: ColumnValues) => { let n = 0; for (const x of Object.values(cv)) { if (x.numeric) continue; for (const v of x.values) { const k = v.trim().toLowerCase(); if (k.length >= 3 && lowText.includes(` ${k} `)) n++; } } return n; };
+    const here = cover(valuesOf(null));
+    let best: string | null = null, bestN = here;
+    for (const n of sheetNames) { const c = cover(valuesOf(n)); if (c > bestN) { best = n; bestN = c; } }
+    if (best) { sheetName = best; steps.push({ say: `Go to sheet "${best}" (that's where ${bestN > 1 ? 'these values are' : 'this value is'})`, code: `sheet = wb.sheet(${J(best)}); sheet.activate();` }); }
+  }
 
   let lastWasFilter = false;
+  let sortKeys: [string, boolean][] = [];
   for (const raw of clauses(text)) {
+    const wasSort = sortKeys.length > 0 && steps[steps.length - 1]?.code.startsWith('sheet.sort');
+    if (!wasSort) sortKeys = [];
     const wasFilter = lastWasFilter;
     lastWasFilter = false;
     const c = raw.replace(/\s+/g, ' ').trim();
@@ -314,7 +598,8 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
     }
 
     // "there shall be xyz name" / "there is Raju in Name": a value and the column it is in → a filter
-    if ((m = new RegExp(`^(?:there\\s+(?:shall|should|will|would|must|may|might|can)?\\s*(?:be|is|are|has|have)|it\\s+has|which\\s+has|having|find|look\\s+for|search\\s+for|search)\\s+(?:a\\s+|an\\s+|the\\s+)?(?:value\\s+)?${VV}$`, 'i').exec(c))) {
+    if ((m = new RegExp(`^(?:there\\s+(?:shall|should|will|would|must|may|might|can)?\\s*(?:be|is|are|has|have)|it\\s+has|which\\s+has|having|find|look\\s+for|search\\s+for|search)\\s+(?:a\\s+|an\\s+|the\\s+)?(?:value\\s+)?${VV}$`, 'i').exec(c))
+      && !/^(?:sum|total|average|avg|mean|max(?:imum)?|min(?:imum)?|highest|lowest|biggest|smallest|largest|count|number\s+of|how\s+many)\b/i.test(m[1].trim())) {
       const body = m[1].trim();
       const q = new RegExp(`^(${Q}\\d+${Q})\\s+(?:(?:in|under|on|for)\\s+(?:the\\s+)?)?(?:column\\s+)?(.+?)(?:\\s+column)?$`).exec(body)
         ?? new RegExp(`^(.+?)\\s+(?:in|under|on)\\s+(?:the\\s+)?(?:column\\s+)?(.+?)(?:\\s+column)?$`, 'i').exec(body);
@@ -355,11 +640,9 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
       const FILL = '(?:all|those|these|the|results?|rows?|data|output|them|it|matching|filtered|records?|entries|of|only|ones|lines|everything|and|then|items|out|that|this)\\b';
       const middle = tidyCond(m[1].replace(/,/g, ' ').trim().replace(new RegExp(`^(?:${FILL}\\s*)*`, 'i'), '').replace(new RegExp(`(?:\\s+${FILL})+$`, 'i'), '').trim());
       if (middle) {
-        const cond = parseCond(middle, true);
-        if (!cond) { problems.push(`I couldn't tell which rows to copy in: "${shown}". Try: copy rows where Name is "Raju" to a new sheet called B.`); continue; }
-        const full = withColumn(cond);
-        if (full.column) column = full.column;
-        filters.push(full);
+        const cs = smartConds(middle, true);
+        if (!cs.length) { problems.push(`I couldn't tell which rows to copy in: "${shown}". Try: copy rows where Name is "Raju" to a new sheet called B.`); continue; }
+        for (const full of cs) { if (full.column) column = full.column; filters = [...filters.filter(f => f.column !== full.column), full]; }
       }
       const fs = filters.map(withColumn);
       const what = fs.length ? `rows where ${fs.map(describeCond).join(' and ')}` : 'all rows';
@@ -379,7 +662,7 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
     }
 
     // filter
-    if ((m = /^(?:add|apply|put|set|create|use)?\s*(?:an?\s+|the\s+)?(?:auto\s*)?filter(?:s)?\b\s*(.*)$/i.exec(c))
+    if ((m = /^(?:add|apply|put|set|create|use)?\s*(?:an?\s+|the\s+)?(?:auto\s*)?filter(?:s)?\b(?!\s+out\b)\s*(.*)$/i.exec(c))
       || (m = /^(?:keep|show|display|select|find|get|list)\s+(?:only\s+)?(?:the\s+)?(?:rows?|records?|entries|data|people|items)?\s*((?:where|with|whose|that|which|for|of)\b.*)$/i.exec(c))
       || (m = /^(?:only\s+(?:show|keep)|show\s+only|keep\s+only)\s+(.*)$/i.exec(c))
       || (m = /^((?:where|whose)\s+.*)$/i.exec(c))) {
@@ -389,33 +672,49 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
         if (filters.length) { lastWasFilter = true; continue; }
         problems.push(`What should be filtered? Try: filter Name is "Raju". (from "${shown}")`); continue;
       }
-      const cond = parseCond(body.replace(/^(?:(?:all|those|these|every|only|the)\s+)+(?=\S)/i, ''), true);
-      if (!cond) { problems.push(`I couldn't tell what to filter in: "${shown}". Try: filter Name is "Raju".`); continue; }
-      const full = withColumn(cond);
-      if (full.column) column = full.column;
-      filters.push(full);
-      steps.push({ say: `Filter to rows where ${describeCond(full)}${full.column ? '' : ' (in whichever column has it)'}`, code: `sheet.filter(${condArgs(full)});` });
+      const cs = smartConds(body.replace(/^(?:(?:all|those|these|every|only|the)\s+)+(?=\S)/i, ''), true);
+      if (!cs.length) { problems.push(`I couldn't tell what to filter in: "${shown}". Try: filter Name is "Raju".`); continue; }
+      for (const full of cs) {
+        if (full.column) column = full.column;
+        filters.push(full);
+        steps.push({ say: `Filter to rows where ${describeCond(full)}${full.column ? '' : ' (in whichever column has it)'}`, code: `sheet.filter(${condArgs(full)});` });
+      }
       lastWasFilter = true;
+      continue;
+    }
+
+    // delete a column: "delete column offered", "remove the Offered column"
+    if ((m = new RegExp(`^(?:delete|remove|drop|get\\s+rid\\s+of)\\s+(?:the\\s+)?(?:whole\\s+|entire\\s+)?(?:column|field)\\s+(?:called\\s+|named\\s+)?${VV}$`, 'i').exec(c)) || (m = new RegExp(`^(?:delete|remove|drop|get\\s+rid\\s+of)\\s+(?:the\\s+)?${VV}\\s+(?:column|field)$`, 'i').exec(c))) {
+      const col = columnFor(val(m[1])) ?? val(m[1]);
+      steps.push({ say: `Delete the column ${col}`, code: `sheet.deleteColumn(${J(col)});` });
+      continue;
+    }
+    // "sort by Location then by Aging descending": the next key of the same sort
+    if ((m = /^(?:and\s+)?(?:then\s+)?by\s+(?:the\s+)?(.+?)\s*(?:in\s+)?(ascending|asc|a\s*(?:to|-)\s*z|smallest\s+first|lowest\s+first|low\s+to\s+high|descending|desc|z\s*(?:to|-)\s*a|largest\s+first|biggest\s+first|highest\s+first|high\s+to\s+low|newest\s+first|latest\s+first)?(?:\s+order)?$/i.exec(c)) && sortKeys.length) {
+      const desc = !!m[2] && /desc|z\s*(?:to|-)\s*a|largest|biggest|highest|high\s+to|newest|latest/i.test(m[2]);
+      sortKeys.push([val(m[1]), !desc]);
+      const last = steps[steps.length - 1];
+      last.say = `Sort by ${sortKeys.map(([k, asc]) => `${k} (${asc ? 'smallest / A first' : 'largest / Z first'})`).join(', then ')}`;
+      last.code = `sheet.sortByMany(${J(sortKeys)});`;
       continue;
     }
 
     // delete rows where …
     if ((m = /^(?:delete|remove|drop|get\s+rid\s+of)\s+(?:all\s+)?(?:the\s+)?(?:rows?|records?|entries|lines)\s+(.*)$/i.exec(c))) {
-      const cond = parseCond(m[1], false);
-      if (!cond) { problems.push(`Which rows should go? Try: delete rows where Status is "Cancelled". (from "${shown}")`); continue; }
-      const full = withColumn(cond);
-      steps.push({ say: `Delete rows where ${describeCond(full)}`, code: `console.log(\`Deleted \${sheet.deleteRowsWhere(${condArgs(full)})} rows\`);` });
+      const cs = smartConds(m[1], false);
+      if (!cs.length) { problems.push(`Which rows should go? Try: delete rows where Status is "Cancelled". (from "${shown}")`); continue; }
+      steps.push({ say: `Delete rows where ${cs.map(describeCond).join(' and ')}`, code: `console.log(\`Deleted \${sheet.deleteRowsWhere(${condList(cs)})} rows\`);` });
       continue;
     }
 
     // duplicates
-    if (/\b(?:remove|delete|drop|get\s+rid\s+of|clean)\b.*\bduplicates?\b|\bde-?dup(?:e|licate)\b/i.test(lc)) {
+    if (/\b(?:remove|delete|drop|get\s+rid\s+of|clean|take\s+out|eliminate|clear|no)\b.*\b(?:duplicates?|repeats?|repeated(?:\s+rows)?|copies)\b|\bde-?dup(?:e|licate)?\b|\bunique\s+rows\s+only\b/i.test(lc)) {
       steps.push({ say: 'Remove duplicate rows', code: 'console.log(`Removed ${sheet.removeDuplicates()} duplicate rows`);' });
       continue;
     }
 
     // delete / hide / unhide / rename sheet
-    if ((m = new RegExp(`^(?:delete|remove)\\s+(?:the\\s+)?(?:sheet|tab|worksheet)\\s+${V}$`, 'i').exec(c))) {
+    if ((m = new RegExp(`^(?:delete|remove|drop|close)\\s+(?:the\\s+)?(?:sheet|tab|worksheet)(?![a-z])\\s*(?:called|named)?\\s*${V}$`, 'i').exec(c)) || (m = new RegExp(`^(?:delete|remove|drop)\\s+(?:the\\s+)?${V}\\s+(?:sheet|tab|worksheet)$`, 'i').exec(c))) {
       const name = sheetExpr(val(m[1]));
       steps.push({ say: `Delete sheet "${name}"`, code: `wb.deleteSheet(${J(name)});` });
       continue;
@@ -439,16 +738,19 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
       if (!col) { problems.push(`Which column should I sort by? (from "${shown}")`); continue; }
       const desc = !!m[2] && /desc|z\s*(?:to|-)\s*a|largest|biggest|highest|high\s+to|newest|latest|decreas/i.test(m[2]);
       steps.push({ say: `Sort by ${col}, ${desc ? 'largest / Z first' : 'smallest / A first'}`, code: `sheet.sortBy(${J(col)}, ${!desc});` });
+      sortKeys = [[col, !desc]];
       continue;
     }
 
     // highlight
-    if ((m = /^(?:highlight|colou?r|mark|shade|flag)\s+(?:the\s+)?(?:rows?|cells?|values?|records?|entries)?\s*(.*?)(?:\s+(?:in|with|as|using)\s+(red|green|yellow|blue|orange|purple|pink|grey|gray))?$/i.exec(c))) {
-      const cond = parseCond(m[1], true);
-      if (!cond) { problems.push(`What should be highlighted? Try: highlight rows where Amount > 1000. (from "${shown}")`); continue; }
-      const full = withColumn(cond);
-      const color = COLORS[(m[2] ?? 'yellow').toLowerCase()];
-      steps.push({ say: `Highlight rows where ${describeCond(full)}${m[2] ? ` in ${m[2]}` : ''}`, code: `sheet.highlightWhere(${full.column ? J(full.column) : `sheet.columnWithValue(${J(full.value)})`}, ${J(full.op)}, ${J(full.value)}, ${J(color)}${full.value2 !== undefined ? `, ${J(full.value2)}` : ''});` });
+    if ((m = /^(?:highlight|colou?r|mark|shade|flag|paint|fill)\s+(.*)$/i.exec(c))) {
+      // the colour can be anywhere: "colour the rows red where …", "highlight … in orange"
+      let colorWord = 'yellow', hadColor = false;
+      const body = m[1].replace(/\b(?:in|with|as|using)?\s*(red|green|yellow|blue|orange|purple|pink|grey|gray)\b(?:\s+colou?r)?/i, (_x, k: string) => { colorWord = k.toLowerCase(); hadColor = true; return ' '; })
+        .replace(/^\s*(?:the\s+)?(?:rows?|cells?|values?|records?|entries|everything|all)?\s*/i, '').trim();
+      const cs = smartConds(body, true);
+      if (!cs.length) { problems.push(`What should be highlighted? Try: highlight rows where Amount > 1000. (from "${shown}")`); continue; }
+      steps.push({ say: `Highlight rows where ${cs.map(describeCond).join(' and ')}${hadColor ? ` in ${colorWord}` : ''}`, code: `console.log(\`Highlighted \${sheet.highlightWhere(${condList(cs)}, 'eq', '', ${J(COLORS[colorWord])})} rows\`);` });
       continue;
     }
 
@@ -465,6 +767,19 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
       continue;
     }
 
+    // format a column: "make created date column date format", "format aging as number with no decimals"
+    if ((m = new RegExp(`^(?:make|set|change|convert|turn|format|put)\\s+(?:the\\s+)?(?:column\\s+)?${VV}(?:\\s+column)?\\s+(?:to\\s+|in\\s+|into\\s+|as\\s+)?(?:a\\s+|an\\s+)?(date|number|whole\\s+number|currency|money|percent(?:age)?|text)\\s+(?:format|style|type)$`, 'i').exec(c))) {
+      const col = val(m[1]);
+      const f = m[2].toLowerCase();
+      const kind = /percent/.test(f) ? 'percent' : /date/.test(f) ? 'date' : /whole/.test(f) ? 'integer' : /number/.test(f) ? 'number' : f === 'text' ? 'text' : 'currency';
+      steps.push({ say: `Format ${col} as ${kind}`, code: `sheet.formatColumn(${J(col)}, ${J(kind)});` });
+      continue;
+    }
+    if ((m = new RegExp(`^(.*?)\\s+(?:with\\s+no|without(?:\\s+any)?|no)\\s+decimals?(?:\\s+places?)?$`, 'i').exec(c)) && /^(?:format|show|display|make|set|convert|change)\b/i.test(c)) {
+      const col = m[1].replace(/^(?:format|show|display|make|set|convert|change)\s+(?:the\s+)?(?:column\s+)?/i, '').replace(/\s+(?:column)?\s*(?:as|in|to|into)\s+(?:a\s+)?(?:numbers?|integers?)$/i, '').replace(/\s+column$/i, '').trim();
+      steps.push({ say: `Format ${col} as a whole number`, code: `sheet.formatColumn(${J(col)}, 'integer');` });
+      continue;
+    }
     // format a column
     if ((m = new RegExp(`^(?:format|show|display|make|set|convert|change)\\s+(?:the\\s+)?(?:column\\s+)?${V}(?:\\s+column)?\\s+(?:as|in|to|into)\\s+(?:a\\s+|an\\s+)?(currency|money|rupees?|inr|dollars?|usd|euros?|eur|pounds?|gbp|yen|jpy|dirhams?|aed|[a-z]{3}|percent(?:age)?s?|%|dates?|numbers?|integers?|whole\\s+numbers?|text)(?:\\s+(?:in\\s+)?([a-z]{3}))?$`, 'i').exec(c))) {
       const col = val(m[1]);
@@ -477,7 +792,8 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
     }
 
     // totals row
-    if ((m = new RegExp(`^(?:add|insert|put|create|show)\\s+(?:a\\s+|the\\s+)?(?:grand\\s+)?totals?(?:\\s+row)?(?:\\s+(?:for|of|under|to|on)\\s+(?:the\\s+)?(?:column\\s+)?${VV})?$`, 'i').exec(c))) {
+    if ((m = new RegExp(`^(?:add|insert|put|create|show|give|calculate)\\s+(?:a\\s+|the\\s+|me\\s+)?(?:grand\\s+)?totals?(?:\\s+row)?(?:\\s+(?:for|of|under|to|on)\\s+(?:the\\s+)?(?:column\\s+)?${VV})?(?:\\s+(?:at|to|in)\\s+(?:the\\s+)?(?:bottom|end|last\\s+row)(?:\\s+of\\s+(?:the\\s+)?(?:data|table|sheet))?)?$`, 'i').exec(c))
+      || (m = /^(?:add|put)\s+(?:a\s+)?(?:row\s+)?(?:at|to)\s+(?:the\s+)?(?:bottom|end)\s+(?:with|for|showing)\s+(?:the\s+)?totals?()$/i.exec(c))) {
       const col = m[1] ? val(m[1]) : null;
       steps.push({ say: col ? `Add a Total row for ${col}` : 'Add a Total row under the data', code: `sheet.addTotalRow(${col ? `[${J(col)}]` : ''});` });
       continue;
@@ -508,9 +824,13 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
     // a single number about a column
     if ((m = new RegExp(`^(?:what\\s+is|what's|show|tell\\s+me|calculate|find|get|give\\s+me|display)?\\s*(?:the\\s+)?(sum|total|average|avg|mean|count|number|maximum|max|highest|biggest|minimum|min|lowest|smallest)\\s+(?:of\\s+)?(?:the\\s+)?(?:column\\s+)?${VV}$`, 'i').exec(c))) {
       const w = m[1].toLowerCase();
-      const fn = /sum|total/.test(w) ? 'sum' : /av|mean/.test(w) ? 'average' : /count|number/.test(w) ? 'count' : /max|high|big/.test(w) ? 'max' : 'min';
+      const fn = fnOf(w);
       const col = val(m[2]);
-      steps.push({ say: `Show the ${fn} of ${col}`, code: `{ const v = sheet.stat(${J(col)}, ${J(fn)}); console.log(${J(`${fn} of ${col}:`)}, v); ui.alert(${J(`${fn[0].toUpperCase()}${fn.slice(1)} of ${col}: `)} + v.toLocaleString()); }` });
+      // "count rows where …", "average aging for pune": a condition rides along
+      if (/^(?:rows?|records?|entries|lines|items)\b|\s(?:where|for|in|of|with|when|if|among|from|having|whose|at|on)\s/i.test(col) || (knownHeaders().length && !matchHeaders(col, knownHeaders()).length) || (fn === 'count' && indexOf().has(col.toLowerCase()))) {
+        if (freeForm(c, shown)) continue;
+      }
+      statStep(fn, columnFor(col) ?? col, []);
       continue;
     }
 
@@ -525,7 +845,8 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
         continue;
       }
     }
-    problems.push(`I didn't understand: "${shown}"`);
+    if (freeForm(c, shown)) { lastWasFilter = steps[steps.length - 1]?.code.startsWith('sheet.filter(') ?? false; continue; }
+    problems.push(`I didn't understand: "${shown}". Try naming a value from the data (like Pune) or a column (like Aging).`);
   }
 
   const code = [
@@ -538,6 +859,9 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
 }
 
 export const ENGLISH_EXAMPLES = [
+  'show me only Pune rows',
+  'i want all critical ones from Mumbai in a separate sheet called Mumbai critical',
+  'how many orders were returned in the North',
   'go to sheet Sales, there is a column "Name", add a filter of "Raju" and save the results in a new sheet called Raju orders',
   'filter Amount greater than 1000 then copy the rows to a new sheet called Big deals',
   'go to sheet Sales. remove duplicates. sort by Amount descending. make the header bold. freeze the top row',

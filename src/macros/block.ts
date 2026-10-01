@@ -138,3 +138,30 @@ export function matchHeaders(name: string, headers: string[]): string[] {
   }
   return [];
 }
+
+/**
+ * What each heading of the data block holds: its distinct values (up to `cap`) and whether it
+ * is a number column. Plain-English commands use it to recognise values people type ("Pune").
+ */
+export function blockValues(sh: Sheet, tables: Table[] = [], getValue: (r: number, c: number) => unknown = (r, c) => sh.rows[r]?.[c], cap = 400): Record<string, { values: string[]; numeric: boolean }> {
+  let b: Range | null = null;
+  try { b = dataBlock(sh, tables); } catch { b = null; }
+  if (!b) return {};
+  const out: Record<string, { values: string[]; numeric: boolean }> = {};
+  for (let c = b.c1; c <= b.c2; c++) {
+    const h = sh.rows[b.r1]?.[c];
+    if (!filled(h)) continue;
+    const seen = new Set<string>();
+    let nums = 0, filledN = 0;
+    for (let r = b.r1 + 1; r <= b.r2; r++) {
+      const v = getValue(r, c);
+      if (!filled(v)) continue;
+      filledN++;
+      if (typeof v === 'number') { nums++; if (seen.size < cap) seen.add(String(v)); continue; }
+      if (typeof v === 'string' && seen.size < cap) seen.add(v.trim());
+      if (typeof v === 'boolean' && seen.size < cap) seen.add(v ? 'TRUE' : 'FALSE');
+    }
+    out[String(h).trim()] = { values: [...seen], numeric: filledN > 0 && nums >= filledN * 0.8 };
+  }
+  return out;
+}
