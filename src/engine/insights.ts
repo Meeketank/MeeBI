@@ -63,7 +63,7 @@ const today = () => Math.floor((Date.now() - Date.UTC(1899, 11, 30)) / 86400000)
  */
 export function asOfDate(a: ModelAnalysis, now = today()): number { return asOfSerial(a.profile, now); }
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const dateText = (serial: number) => { const d = new Date(Date.UTC(1899, 11, 30) + serial * 86400000); return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`; };
+const dateText = (serial: number) => { const d = new Date(Date.UTC(1899, 11, 30) + serial * 86400000); return `${String(d.getUTCDate()).padStart(2, '0')} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`; };
 /** "Client Name" → "clients", "Recruiter Name" → "recruiters" */
 export function entityNoun(label: string): string {
   const w = label.replace(/\s*\([^)]*\)\s*$/, '').replace(/\b(name|names|value|values|title)\b/gi, '').replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();

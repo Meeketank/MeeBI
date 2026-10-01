@@ -39,13 +39,13 @@ function Group({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="flex shrink-0 flex-col items-center border-r border-slate-200 px-2 last:border-r-0">
       <div className="flex h-[30px] items-center gap-0.5">{children}</div>
-      <div className="text-[10px] leading-3 text-slate-400">{label}</div>
+      <div className="mt-1.5 text-[10px] leading-3 text-slate-400">{label}</div>
     </div>
   );
 }
 
 export function Ribbon() {
-  const [tab, setTab] = useState<Tab>('Auto');
+  const [tab, setTab] = useState<Tab>('Home');
   const sheet = useStore(s => s.wb.sheets.find(x => x.id === s.activeSheetId) ?? s.wb.sheets[0]);
   const sel = useStore(s => s.selections[s.activeSheetId]);
   useStore(s => s.gen);
@@ -150,10 +150,10 @@ export function Ribbon() {
               <AutoTile icon={<LayoutGrid className="h-4 w-4" />} tone="blue" label="Pivot tables" title="Build the pivot tables this data calls for" onClick={() => { const n = s().autoPivots(); s().toast(n ? `Built ${n} pivot table${n > 1 ? 's' : ''}. Pick one on the left.` : 'The suggested pivot tables are already here.', n ? 'success' : 'info'); }} />
               <AutoTile icon={<BarChart3 className="h-4 w-4" />} tone="blue" label="Chart" title="Chart the selected cells (or the table around the cursor)" onClick={() => quickChartFromSelection()} />
             </Group>
-            <Group label="Plain English">
+            <Group label="Language Commands">
               <AutoTile icon={<MessageSquare className="h-4 w-4" />} tone="slate" label="Ask a question" title="e.g. average aging by practice, how many critical requisitions in Pune" onClick={() => ui.open('ask')} />
-              <AutoTile icon={<Code2 className="h-4 w-4" />} tone="slate" label="Do steps in English" title="e.g. open Sheet1, filter Location is Pune and copy the rows to a new sheet called Pune" onClick={() => ui.open('macros', { english: '' })} />
-              <AutoTile icon={<FunctionSquare className="h-4 w-4" />} tone="slate" label="Formula in English" title="Starts a formula in the selected cell: type what you want in words (e.g. biggest value, weighted average) and pick the suggestion" onClick={() => useEdit.getState().start(sheet.id, anchor.r, anchor.c, '=', 'edit')} />
+              <AutoTile icon={<Code2 className="h-4 w-4" />} tone="slate" label="Macros" title="e.g. open Sheet1, filter Location is Pune and copy the rows to a new sheet called Pune" onClick={() => ui.open('macros', { english: '' })} />
+              <AutoTile icon={<FunctionSquare className="h-4 w-4" />} tone="slate" label="Formula" title="Starts a formula in the selected cell: type what you want in words (e.g. biggest value, weighted average) and pick the suggestion" onClick={() => useEdit.getState().start(sheet.id, anchor.r, anchor.c, '=', 'edit')} />
             </Group>
           </>
         )}

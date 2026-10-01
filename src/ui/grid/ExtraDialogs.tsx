@@ -8,7 +8,7 @@ import { validationAt, listOptions } from '../../engine/validation';
 import type { DataValidation, ValidationRule, NamedRange, Macro } from '../../engine/types';
 import { runMacro, MACRO_API_DOC, type MacroResult } from '../../macros/runtime';
 import { translateEnglish, ENGLISH_EXAMPLES } from '../../macros/english';
-import { blockHeaders } from '../../macros/block';
+import { blockHeaders, blockValues } from '../../macros/block';
 import { askConfirm } from '../ask';
 import { PowerQueryDialog } from '../data/PowerQuery';
 import { VersionsDialog, ExplainDialog, AskDialog } from '../insights/Insights';
@@ -234,7 +234,15 @@ function MacroDialog({ onClose, initial }: { onClose: () => void; initial?: { co
       if (!sh) return [];
       return blockHeaders(sh, s.wb.tables);
     };
-    return translateEnglish(english, wbSheets.map(x => x.name), headersOf);
+    // the values in each sheet's data, so "Pune" or "non-billable" are recognised (worked out once per sheet)
+    const seen = new Map<string, ReturnType<typeof blockValues>>();
+    const valuesOf = (sheet: string | null) => {
+      const sh = sheet ? s.wb.sheets.find(x => x.name.toLowerCase() === sheet.toLowerCase()) : s.wb.sheets.find(x => x.id === s.activeSheetId);
+      if (!sh) return {};
+      if (!seen.has(sh.id)) seen.set(sh.id, blockValues(sh, s.wb.tables, (r, c) => s.engine.getValue(sh.id, r, c)));
+      return seen.get(sh.id)!;
+    };
+    return translateEnglish(english, wbSheets.map(x => x.name), headersOf, valuesOf);
   }, [mode, english, wbSheets]);
   const pick = (m?: Macro) => { setSelId(m?.id ?? 'new'); setName(m?.name ?? 'New macro'); setCode(m?.code ?? ''); setEnglish(m?.english ?? ''); setMode(m ? (m.english ? 'english' : 'code') : 'english'); setShortcut(m?.shortcut ?? ''); setResult(null); };
   const save = (): Macro => {
@@ -292,7 +300,7 @@ function MacroDialog({ onClose, initial }: { onClose: () => void; initial?: { co
             {(['english', 'code'] as const).map(k => (
               <button type="button" role="tab" aria-selected={mode === k} key={k} className={cx('rounded px-3 py-1', mode === k ? 'bg-blue-600 text-white' : 'text-slate-600 hover:bg-slate-100')}
                 onClick={() => { if (k === 'code' && mode === 'english' && program?.steps.length) setCode(program.code); setMode(k); setResult(null); }}>
-                {k === 'english' ? 'Plain English' : 'JavaScript'}
+                {k === 'english' ? 'Language Commands' : 'JavaScript'}
               </button>
             ))}
           </div>
@@ -329,6 +337,7 @@ function MacroDialog({ onClose, initial }: { onClose: () => void; initial?: { co
           <div className="max-h-[480px] overflow-auto rounded-md bg-slate-50 p-3 text-[11.5px] leading-5 text-slate-700">
             <div className="mb-1 font-semibold text-slate-800">What you can say</div>
             <ul className="list-disc space-y-0.5 pl-4">
+              <li>just say it with values from your data: show only <i>Pune</i> rows · everything except <i>Chennai</i> · older than 60 days · how many <i>critical</i> ones in <i>Pune</i> · delete <i>returned</i> orders</li>
               <li>go to sheet <i>Sales</i></li>
               <li>there is a column "<i>Name</i>"</li>
               <li>filter <i>Name</i> is "<i>Raju</i>" · add a filter of "<i>Raju</i>" · keep rows where <i>Amount</i> &gt; 1000 · <i>Qty</i> between 5 and 10 · <i>City</i> contains "pu" · <i>Notes</i> is empty</li>
