@@ -509,12 +509,18 @@ export function Grid() {
       s.clearRange(sid, selRange, 'contents');
       return;
     }
-    if (k === 'Escape') { if (s.clipboard) useStore.setState({ clipboard: null }); useUi.getState().setFormatPainter(null); useUi.getState().setTrace(null); return; }
+    if (k === 'Escape') {
+      // let go of everything: copy marquee, format painter, traces, and a multi-cell selection (back to the active cell)
+      if (s.clipboard) useStore.setState({ clipboard: null });
+      useUi.getState().setFormatPainter(null); useUi.getState().setTrace(null);
+      if (sel.anchor.r !== sel.focus.r || sel.anchor.c !== sel.focus.c) s.select(sid, sel.anchor, sel.anchor);
+      return;
+    }
     if (k === 'F4' && !ctrl) { e.preventDefault(); s.repeatLast(); return; }
     if (k === 'F9') { e.preventDefault(); s.engine.fullRecalc(s.wb); useStore.setState({ gen: s.engine.generation }); return; }
     if (k === 'F11' && e.shiftKey) { e.preventDefault(); s.addSheet(); return; }
     if (k === 'F11') { e.preventDefault(); insertChart('recommended', true); return; }
-    if (k === 'F1' && e.altKey) { e.preventDefault(); insertChart('column'); return; }
+    if (k === 'F1' && e.altKey) { e.preventDefault(); insertChart('recommended'); return; }
     if (k === 'F2' && e.shiftKey) { e.preventDefault(); useUi.getState().open('note'); return; }
     if (ctrl && (k === 'PageDown' || k === 'PageUp')) {
       e.preventDefault();

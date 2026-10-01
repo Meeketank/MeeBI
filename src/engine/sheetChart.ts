@@ -4,6 +4,7 @@
 
 import type { Range, Value, SheetChartType, SummarizeFn } from './types';
 import { isError } from './types';
+import { isIdName } from './understand';
 
 export interface ChartSeries { name: string; values: (number | null)[] }
 export interface SheetChartData { categories: string[]; series: ChartSeries[] }
@@ -79,23 +80,37 @@ export function summarizeData(read: CellReader, rg0: Range, s: { by: number; val
  */
 export function suggestSummary(read: CellReader, rg0: Range): { by: number; value?: number; fn: SummarizeFn } | null {
   const rg = tightRange(read, rg0);
-  const body1 = rg.r2 > rg.r1 && typeof read.value(rg.r1, rg.c1) === 'string' ? rg.r1 + 1 : rg.r1;
+  const hasHead = rg.r2 > rg.r1 && typeof read.value(rg.r1, rg.c1) === 'string';
+  const body1 = hasHead ? rg.r1 + 1 : rg.r1;
   const n = rg.r2 - body1 + 1;
   if (n < 2) return null;
   const cols = rg.c2 - rg.c1 + 1;
   const kind = (c: number) => {
-    let nums = 0, texts = 0; const seen = new Set<string>();
-    for (let r = body1; r <= Math.min(rg.r2, body1 + 2000); r++) { const v = read.value(r, c); if (typeof v === 'number' && !read.isDate(r, c)) nums++; else if (v !== null && v !== '') { texts++; seen.add(read.text(r, c).toLowerCase()); } }
-    return { nums, texts, distinct: seen.size };
+    let nums = 0, texts = 0, ints = 0, lo = Infinity, hi = -Infinity; const seen = new Set<string>(); const nseen = new Set<number>();
+    for (let r = body1; r <= Math.min(rg.r2, body1 + 2000); r++) {
+      const v = read.value(r, c);
+      if (typeof v === 'number' && !read.isDate(r, c)) { nums++; nseen.add(v); if (Number.isInteger(v)) ints++; lo = Math.min(lo, v); hi = Math.max(hi, v); }
+      else if (v !== null && v !== '') { texts++; seen.add(read.text(r, c).toLowerCase()); }
+    }
+    const head = hasHead ? read.text(rg.r1, c) : '';
+    // an identifier: named like one, or whole numbers that never repeat and run in an unbroken sequence (1, 2, 3… or 1001, 1002…)
+    const id = isIdName(head) || (nums >= 5 && ints === nums && nseen.size === nums && hi - lo <= Math.ceil(nums * 1.2));
+    return { nums, texts, distinct: seen.size, id };
   };
   const k = Array.from({ length: cols }, (_, i) => kind(rg.c1 + i));
-  const byIdx = k.findIndex(x => x.texts > x.nums);
-  const numIdx = k.findIndex(x => x.nums > x.texts);
-  if (byIdx < 0) return null;
-  const repeats = k[byIdx].distinct < k[byIdx].texts * 0.8;     // identical values appear more than once
-  if (numIdx < 0) return { by: byIdx, fn: 'count' };             // only text: count per value
-  if (repeats) return { by: byIdx, value: numIdx, fn: 'sum' };    // text + numbers with repeats: total per value
-  return null;                                                      // a normal label + numbers table
+  const textIdx = k.map((x, i) => (x.texts > x.nums && !x.id ? i : -1)).filter(i => i >= 0);
+  if (!textIdx.length) return null;
+  // group by the text column whose values repeat the most (Grade, City, Status) rather than one that is unique per row (names)
+  const repeats = (i: number) => k[i].distinct < k[i].texts * 0.8 && k[i].distinct >= 1;
+  const grouped = textIdx.filter(repeats).sort((a, b) => k[a].distinct - k[b].distinct);
+  const measureIdx = k.findIndex(x => x.nums > x.texts && !x.id);
+  const hasIdNumbers = k.some(x => x.nums > x.texts && x.id);
+  if (cols === 1) return { by: 0, fn: 'count' };                  // only one text column: count per value
+  if (grouped.length) return measureIdx >= 0 ? { by: grouped[0], value: measureIdx, fn: 'sum' } : { by: grouped[0], fn: 'count' };
+  // labels that never repeat: a normal label + numbers table — unless the only numbers are identifiers
+  if (hasIdNumbers) return measureIdx >= 0 ? { by: textIdx[0], value: measureIdx, fn: 'sum' } : null;
+  if (measureIdx < 0) return { by: textIdx[0], fn: 'count' };
+  return null;
 }
 
 export function chartData(read: CellReader, rg: Range, seriesInRows = false): SheetChartData {
@@ -153,7 +168,8 @@ export function recommendChart(read: CellReader, rg: Range): SheetChartType {
 }
 
 /** The data a sheet chart shows (a plain range, or a summary of it). */
-export function dataForChart(read: CellReader, ch: { source: { range: Range }; seriesInRows?: boolean; summarize?: { by: number; value?: number; fn: SummarizeFn } }): SheetChartData {
+export function dataForChart(read: CellReader, ch: { source: { range: Range }; seriesInRows?: boolean; summarize?: { by: number; value?: number; fn: SummarizeFn }; blank?: boolean }): SheetChartData {
+  if (ch.blank) return { categories: [], series: [] };
   return ch.summarize ? summarizeData(read, ch.source.range, ch.summarize) : chartData(read, ch.source.range, ch.seriesInRows);
 }
 

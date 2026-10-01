@@ -112,6 +112,8 @@ export interface SheetChart {
   seriesInRows?: boolean;
   /** group identical values: by = column offset in the range, value = column offset to aggregate (none = count rows) */
   summarize?: { by: number; value?: number; fn: SummarizeFn };
+  /** inserted with nothing picked yet: shows a prompt until fields are chosen in Edit */
+  blank?: boolean;
   legend?: 'top' | 'bottom' | 'right' | 'none';
   dataLabels?: boolean;
   trendline?: boolean;
