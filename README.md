@@ -21,23 +21,35 @@ Deploying: `dist/` is a static site. `vercel.json` is included — import the re
 
 ## Windows desktop app
 
-MeeBI also ships as a desktop app (Electron) with a native File / Edit / View / Help menu, file associations (double-click a `.meebi`, `.xlsx` or `.csv` file to open it in MeeBI), a single window that receives files opened later, and native save dialogs. Everything stays offline — fonts are bundled, nothing is fetched from the internet.
+MeeBI also ships as a desktop app (Electron) built from exactly the same code as the website, so every change to the app reaches the desktop version too. It has a native File / Edit / View / Help menu, file associations (double-click a `.meebi`, `.xlsx` or `.csv` file to open it in MeeBI), a single window that receives files opened later, native save dialogs and automatic updates. Everything works offline: fonts are bundled and nothing is fetched from the internet. The optional Gemini helper for hard sentences only runs on the website (its key lives on the server), so the desktop app always uses its own built-in understanding.
+
+### Installing
+
+Download `MeeBI-Setup-<version>.exe` from the latest release of the release repository (default [Meeketank/MeeBI-desktop](https://github.com/Meeketank/MeeBI-desktop/releases/latest)) and run it. The app is not code-signed, so the first time Windows SmartScreen shows *More info → Run anyway*.
+
+### Updates
+
+The installed app checks for a new version when it starts and every 6 hours, downloads it quietly in the background, then asks *Restart now* or *Later*. Later installs it the next time MeeBI is closed. *Help → Check for updates…* checks on demand. Offline, the check simply does nothing. The portable `.exe` and the zip do not update themselves.
+
+### How releases are made
+
+`.github/workflows/desktop.yml` runs on every merge to `main`: it runs the typecheck and tests, builds the installer on a Windows runner and publishes it as version `<major>.<minor>.<build number>` (major and minor from `package.json`). Pushing a tag like `v2.1.0` publishes that exact version. Set up once:
+
+1. Create a **public** repository for the releases, `Meeketank/MeeBI-desktop` (or set the repository variable `DESKTOP_RELEASE_REPO` to another `owner/name`). It must be public because installed apps read it without any token; the source code stays private.
+2. Create a fine-grained GitHub token with *Contents: Read and write* on that repository and save it in this repository as the Actions secret `RELEASES_TOKEN`.
+
+Without the secret the workflow still builds the installer and attaches it to the run (Actions tab → the run → Artifacts), but nothing is published and installed apps are not updated.
+
+### Building locally
 
 ```bash
 npm run app         # build and run the desktop app
-npm run dist:win    # Windows installer + portable .exe  → release/
+npm run dist:win    # Windows installer + portable .exe + zip  → release/
 npm run dist:mac    # macOS .dmg (run on a Mac)
 npm run dist:linux  # Linux AppImage
 ```
 
-`npm run dist:win` produces:
-
-- `release/MeeBI-Setup-<version>.exe` — installer (choose the folder, desktop + Start menu shortcuts, uninstaller)
-- `release/MeeBI-Portable-<version>.exe` — runs without installing
-
 `npm run dist:win:zip` builds a ready-to-run zip (unzip, then run `MeeBI.exe`) and also works on Linux/macOS; the installer and portable `.exe` need Windows (or Wine).
-
-**Automatic Windows builds on GitHub:** the workflow is in `build/desktop-workflow.yml`. To switch it on, create `.github/workflows/desktop.yml` on GitHub (*Add file → Create new file*) and paste that file's contents. It then builds the installer, the portable `.exe` and the zip on a Windows runner — run it from the Actions tab, or push a tag like `v2.1.0` to attach them to a GitHub release. The executables are not code-signed, so Windows SmartScreen shows *More info → Run anyway* the first time.
 
 ## How it fits together
 

@@ -7,12 +7,22 @@ directories:
   buildResources: build
 files:
   - dist/**
-  - electron/**
+  - dist-electron/**
+  - electron/icon.png
   - package.json
-  # the web app is already bundled into dist/ — no node_modules in the desktop package
+  # the web app is bundled into dist/ and the desktop shell (with the updater) into
+  # dist-electron/, so no node_modules go into the desktop package
   - "!node_modules/**"
 asar: true
 npmRebuild: false
+# Where installed copies look for updates. The release repository must be public, because the app
+# reads it without any token (MeeBI itself is private and no credential is ever built into the app).
+# The workflow can point this somewhere else with the DESKTOP_RELEASE_REPO repository variable.
+publish:
+  provider: github
+  owner: Meeketank
+  repo: MeeBI-desktop
+  releaseType: release
 fileAssociations:
   - ext: meebi
     name: MeeBI Workbook

@@ -1,14 +1,40 @@
-# Copy this file to .github/workflows/desktop.yml to build the Windows app on GitHub Actions.
+# GitHub does not let Claude add workflow files, so this lives here until it is copied to
+# .github/workflows/desktop.yml (on GitHub: Add file, Create new file, paste this file).
+#
+# Builds the Windows desktop app from the same code as the website.
+#
+# Every merge to main builds a new version (2.0.<build number>, from the major.minor in
+# package.json) and publishes it to GitHub Releases, where installed copies of MeeBI find it and
+# update themselves. Pushing a tag like v2.1.0 publishes that exact version instead. It can also be
+# run by hand from the Actions tab.
+#
+# Publishing needs two things, set once:
+#   1. a PUBLIC repository for the releases (default Meeketank/MeeBI-desktop, or set the repository
+#      variable DESKTOP_RELEASE_REPO to owner/name). Installed apps read it without any token.
+#   2. a repository secret RELEASES_TOKEN: a GitHub token with Contents read/write on that repository.
+# Without the secret the installer is still built and attached to the workflow run as a download.
 name: Desktop app
 
 on:
   push:
+    branches: [main]
     tags: ['v*']
+    paths-ignore: ['**.md']
   workflow_dispatch:
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
 
 jobs:
   windows:
     runs-on: windows-latest
+    env:
+      RELEASE_REPO: ${{ vars.DESKTOP_RELEASE_REPO || 'Meeketank/MeeBI-desktop' }}
+      HAS_TOKEN: ${{ secrets.RELEASES_TOKEN != '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -16,18 +42,39 @@ jobs:
           node-version: 20
           cache: npm
       - run: npm ci
+      - run: npm run typecheck
       - run: npm test
-      - run: npm run dist:win
+
+      - name: Set the app version
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            BASE=$(node -p "require('./package.json').version.split('.').slice(0,2).join('.')")
+            VERSION="$BASE.${{ github.run_number }}"
+          fi
+          npm version "$VERSION" --no-git-tag-version --allow-same-version
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "Building MeeBI $VERSION"
+
+      - name: Build the installer
+        shell: bash
+        run: |
+          OWNER="${RELEASE_REPO%%/*}"
+          REPO="${RELEASE_REPO#*/}"
+          PUBLISH=never
+          if [[ "$HAS_TOKEN" == "true" && "$GITHUB_EVENT_NAME" != "pull_request" ]]; then PUBLISH=always; fi
+          npx vite build
+          npm run build:electron
+          npx electron-builder --win --x64 --publish "$PUBLISH" -c.publish.owner="$OWNER" -c.publish.repo="$REPO"
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+
       - uses: actions/upload-artifact@v4
         with:
-          name: MeeBI-Windows
+          name: MeeBI-Windows-${{ env.VERSION }}
           path: |
             release/*.exe
             release/*.zip
-      - name: Attach to release
-        if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            release/*.exe
-            release/*.zip
+            release/latest.yml

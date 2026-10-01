@@ -1,11 +1,15 @@
 // MeeBI desktop (Windows / macOS / Linux) — an Electron shell around the web
 // app in dist/. Adds a native menu, file associations (.meebi, .xlsx, .csv…),
-// "open with", single-instance handling and native save dialogs.
+// "open with", single-instance handling, native save dialogs and automatic updates.
+//
+// This file is bundled (with electron-updater) into dist-electron/ by `npm run build:electron`,
+// so the paths below are relative to that folder.
 
 const { app, BrowserWindow, Menu, protocol, net, shell, ipcMain, dialog } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { pathToFileURL } = require('url');
+const { initUpdates, checkForUpdates } = require('./updater.cjs');
 
 const DIST = path.join(__dirname, '..', 'dist');
 const OPENABLE = /\.(meebi|tank|json|xlsx|xlsm|xls|ods|csv|tsv|txt)$/i;
@@ -97,6 +101,7 @@ function buildMenu() {
         { label: 'Keyboard shortcuts', accelerator: 'F1', click: () => menuAction('shortcuts') },
         { label: 'Ask your data…', click: () => menuAction('ask') },
         { type: 'separator' },
+        { label: 'Check for updates…', click: () => checkForUpdates() },
         { label: 'About MeeBI', click: () => dialog.showMessageBox(win, { type: 'info', title: 'About MeeBI', message: `MeeBI ${app.getVersion()}`, detail: 'Spreadsheets, data models, pivots and interactive reports in one offline app.\n\nDeveloped by Meeket Tank.' }) },
       ],
     },
@@ -109,7 +114,7 @@ function createWindow() {
     width: 1440, height: 900, minWidth: 800, minHeight: 560,
     title: 'MeeBI',
     backgroundColor: '#ffffff',
-    icon: path.join(__dirname, 'icon.png'),
+    icon: path.join(__dirname, '..', 'electron', 'icon.png'),
     show: false,
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false },
   });
@@ -143,6 +148,7 @@ if (!app.requestSingleInstanceLock()) {
     ipcMain.handle('meebi:version', () => app.getVersion());
     buildMenu();
     createWindow();
+    initUpdates(() => win);
     app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow(); });
   });
   app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
