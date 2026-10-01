@@ -23,10 +23,16 @@ export type Raw = Scalar;
 export interface Range { r1: number; c1: number; r2: number; c2: number }
 export interface CellAddr { r: number; c: number }
 
-export type HAlign = 'left' | 'center' | 'right';
+export type HAlign = 'left' | 'center' | 'right' | 'justify' | 'fill' | 'centerAcross' | 'distributed';
 export type VAlign = 'top' | 'middle' | 'bottom';
 
 export interface BorderSpec { t?: string; r?: string; b?: string; l?: string }
+export type LineStyle = 'hair' | 'thin' | 'dotted' | 'dashed' | 'dashDot' | 'medium' | 'mediumDashed' | 'thick' | 'double';
+/** Excel fill patterns (the Pattern Style list in Format Cells → Fill). */
+export type FillPattern =
+  | 'gray125' | 'gray0625' | 'lightGray' | 'mediumGray' | 'darkGray'
+  | 'lightHorizontal' | 'lightVertical' | 'lightDown' | 'lightUp' | 'lightGrid' | 'lightTrellis'
+  | 'darkHorizontal' | 'darkVertical' | 'darkDown' | 'darkUp' | 'darkGrid' | 'darkTrellis';
 
 export interface CellStyle {
   b?: boolean; i?: boolean; u?: boolean; s?: boolean;
@@ -39,6 +45,26 @@ export interface CellStyle {
   nf?: string;        // Excel-style number format code
   bd?: BorderSpec;
   indent?: number;
+  /** line style per border side (thin when unset) */
+  bds?: Partial<Record<keyof BorderSpec, LineStyle>>;
+  /** diagonal borders: colour of the line going up (bottom-left to top-right) and down */
+  dg?: { up?: string; down?: string; style?: LineStyle };
+  u2?: boolean;       // double underline
+  sup?: boolean;      // superscript
+  sub?: boolean;      // subscript
+  /** text angle in degrees, -90 to 90 (positive turns counterclockwise, like Excel) */
+  rot?: number;
+  /** stacked vertical text */
+  vert?: boolean;
+  /** shrink the font so the text fits the cell */
+  shrink?: boolean;
+  /** fill pattern drawn in `pc` over the fill colour */
+  pat?: FillPattern;
+  pc?: string;
+  /** two-colour gradient fill */
+  grad?: { c1: string; c2: string; dir: 'h' | 'v' | 'up' | 'down' | 'center' };
+  /** hide the formula in the formula bar when the sheet is protected */
+  hideFx?: boolean;
 }
 
 export type FilterCriterion =

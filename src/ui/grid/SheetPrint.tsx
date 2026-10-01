@@ -16,6 +16,7 @@ import { cellKey, colToLetters, rangeToA1, parseRange } from '../../engine/addre
 import { buildCondFormats } from './condFormat';
 import { TABLE_THEMES } from './Grid';
 import { dataForChart } from '../../engine/sheetChart';
+import { borderCss, fillCss, textDecoCss, textAlignCss, textSpanCss } from './cellCss';
 import { chartToPng, readerFor } from './SheetCharts';
 import { Modal, Btn, Select, Checkbox, Field, TextInput } from '../common';
 
@@ -72,13 +73,13 @@ function SheetTable({ wb, engine, sheet, ps }: { wb: Workbook; engine: CalcEngin
     const span = m ? { rowSpan: rows.filter(x => x >= m.r1 && x <= m.r2).length, colSpan: cols.filter(x => x >= m.c1 && x <= m.c2).length } : {};
     return (
       <td key={c} {...span} style={{ printColorAdjust: 'exact', WebkitPrintColorAdjust: 'exact',
-        fontWeight: st.b ? 700 : undefined, fontStyle: st.i ? 'italic' : undefined, textDecoration: [st.u && 'underline', st.s && 'line-through'].filter(Boolean).join(' ') || undefined,
-        color: st.fc, background: st.bg, fontSize: st.fs ? st.fs * 1.2 : undefined, fontFamily: st.ff,
-        textAlign: st.ha ?? (num ? 'right' : undefined), verticalAlign: st.va === 'top' ? 'top' : st.va === 'middle' ? 'middle' : 'bottom',
+        fontWeight: st.b ? 700 : undefined, fontStyle: st.i ? 'italic' : undefined, ...textDecoCss(st),
+        color: st.fc, backgroundColor: st.bg, ...fillCss(st), fontSize: st.fs ? st.fs * 1.2 : undefined, fontFamily: st.ff,
+        textAlign: textAlignCss(st.ha) ?? (num ? 'right' : undefined), verticalAlign: st.va === 'top' ? 'top' : st.va === 'middle' ? 'middle' : 'bottom',
         whiteSpace: st.wrap ? 'pre-wrap' : 'pre', paddingLeft: st.indent ? 4 + st.indent * 10 : undefined,
-        borderTop: st.bd?.t ? `1px solid ${st.bd.t}` : grid, borderBottom: st.bd?.b ? `1px solid ${st.bd.b}` : grid,
-        borderLeft: st.bd?.l ? `1px solid ${st.bd.l}` : grid, borderRight: st.bd?.r ? `1px solid ${st.bd.r}` : grid,
-      }}>{text}</td>
+        borderTop: st.bd?.t ? borderCss(st.bd.t, st.bds?.t) : grid, borderBottom: st.bd?.b ? borderCss(st.bd.b, st.bds?.b) : grid,
+        borderLeft: st.bd?.l ? borderCss(st.bd.l, st.bds?.l) : grid, borderRight: st.bd?.r ? borderCss(st.bd.r, st.bds?.r) : grid,
+      }}><span style={textSpanCss(st)}>{text}</span></td>
     );
   };
   const row = (r: number) => (

@@ -6,7 +6,7 @@ import { useEdit, editTextFor } from './edit';
 import { EditorInput } from './EditorInput';
 import { parseRange, rangeToA1, colToLetters, normRange } from '../../engine/address';
 import { fixFormula, type FormulaFix } from '../../engine/formula/intent';
-import { getRaw } from '../../engine/workbook';
+import { getRaw, getStyle } from '../../engine/workbook';
 import { isFormula } from '../../engine/formula/parser';
 import type { Sheet } from '../../engine/types';
 
@@ -31,7 +31,9 @@ export function FormulaBar() {
   const [nameBox, setNameBox] = useState(label);
   useEffect(() => setNameBox(label), [label]);
   void gen;
-  const text = editTextFor(sheet, anchor.r, anchor.c, engine.getValue(sheet.id, anchor.r, anchor.c));
+  // Format Cells → Protection → Hidden: on a protected sheet the formula stays out of sight
+  const hidden = !!sheet.protected && !sheet.unlocked?.[`${anchor.r}:${anchor.c}`] && !!getStyle(sheet, anchor.r, anchor.c)?.hideFx;
+  const text = hidden ? '' : editTextFor(sheet, anchor.r, anchor.c, engine.getValue(sheet.id, anchor.r, anchor.c));
 
   const jump = () => {
     const s = useStore.getState();

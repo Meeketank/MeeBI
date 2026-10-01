@@ -39,28 +39,39 @@ function excelStyle(st: CellStyle | undefined) {
   const font: Record<string, unknown> = {};
   if (st.b) font.bold = true;
   if (st.i) font.italic = true;
-  if (st.u) font.underline = true;
+  if (st.u2) font.underline = 'double'; else if (st.u) font.underline = true;
   if (st.s) font.strike = true;
+  if (st.sup) font.vertAlign = 'superscript'; else if (st.sub) font.vertAlign = 'subscript';
   if (st.fs) font.size = st.fs;
   if (st.ff) font.name = st.ff;
   if (st.fc) font.color = { argb: hex(st.fc) };
   if (Object.keys(font).length) out.font = font;
-  if (st.bg) out.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: hex(st.bg) } };
+  if (st.grad) {
+    const deg = st.grad.dir === 'v' ? 90 : st.grad.dir === 'up' ? 315 : st.grad.dir === 'down' ? 45 : 0;
+    out.fill = st.grad.dir === 'center'
+      ? { type: 'gradient', gradient: 'path', center: { left: 0.5, top: 0.5 }, stops: [{ position: 0, color: { argb: hex(st.grad.c1) } }, { position: 1, color: { argb: hex(st.grad.c2) } }] }
+      : { type: 'gradient', gradient: 'angle', degree: deg, stops: [{ position: 0, color: { argb: hex(st.grad.c1) } }, { position: 1, color: { argb: hex(st.grad.c2) } }] };
+  } else if (st.pat) out.fill = { type: 'pattern', pattern: st.pat, fgColor: { argb: hex(st.pc ?? '#000000') }, ...(st.bg ? { bgColor: { argb: hex(st.bg) } } : {}) };
+  else if (st.bg) out.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: hex(st.bg) } };
   const al: Record<string, unknown> = {};
-  if (st.ha) al.horizontal = st.ha;
+  if (st.ha) al.horizontal = st.ha === 'centerAcross' ? 'centerContinuous' : st.ha;
   if (st.va) al.vertical = st.va === 'middle' ? 'middle' : st.va;
   if (st.wrap) al.wrapText = true;
+  if (st.shrink) al.shrinkToFit = true;
   if (st.indent) al.indent = st.indent;
+  if (st.vert) al.textRotation = 'vertical'; else if (st.rot) al.textRotation = st.rot;
   if (Object.keys(al).length) out.alignment = al;
-  if (st.bd) {
+  if (st.bd || st.dg) {
     const b: Record<string, unknown> = {};
-    const side = (c?: string) => (c ? { style: 'thin', color: { argb: hex(c) } } : undefined);
-    if (st.bd.t) b.top = side(st.bd.t);
-    if (st.bd.b) b.bottom = side(st.bd.b);
-    if (st.bd.l) b.left = side(st.bd.l);
-    if (st.bd.r) b.right = side(st.bd.r);
+    const side = (c: string | undefined, k: 't' | 'b' | 'l' | 'r') => (c ? { style: st.bds?.[k] ?? 'thin', color: { argb: hex(c) } } : undefined);
+    if (st.bd?.t) b.top = side(st.bd.t, 't');
+    if (st.bd?.b) b.bottom = side(st.bd.b, 'b');
+    if (st.bd?.l) b.left = side(st.bd.l, 'l');
+    if (st.bd?.r) b.right = side(st.bd.r, 'r');
+    if (st.dg && (st.dg.up || st.dg.down)) b.diagonal = { up: !!st.dg.up, down: !!st.dg.down, style: st.dg.style ?? 'thin', color: { argb: hex(st.dg.up ?? st.dg.down) } };
     out.border = b;
   }
+  if (st.hideFx) out.protection = { hidden: true };
   if (st.nf && st.nf !== 'General') out.numFmt = st.nf;
   return out;
 }
