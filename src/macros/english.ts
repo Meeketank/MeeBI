@@ -109,11 +109,25 @@ export function fixTypos(text: string, keep: string[] = []): string {
 /** Rewrites casual phrasing into the forms the step patterns understand. */
 function normalise(t: string): string {
   return t
+    // everyday words for the same action
+    .replace(/\balphabeti[sz]e\b/gi, 'sort').replace(/\b(?:organi[sz]e|re-?order|sequence)\b/gi, 'sort')
+    .replace(/\b(?:from\s+)?(?:highest|largest|biggest|greatest|most|max(?:imum)?|high|big|z)\s+(?:to|-|→)\s+(?:lowest|smallest|least|min(?:imum)?|low|small|a)\b/gi, 'descending')
+    .replace(/\b(?:from\s+)?(?:lowest|smallest|least|min(?:imum)?|low|small)\s+(?:to|-|→)\s+(?:highest|largest|biggest|greatest|most|max(?:imum)?|high|big)\b/gi, 'ascending')
+    .replace(/\b(?:highest|largest|biggest|greatest|latest|newest|most)\s+(?:first|on\s+top|at\s+the\s+top)\b/gi, 'descending')
+    .replace(/\b(?:lowest|smallest|least|earliest)\s+(?:first|on\s+top|at\s+the\s+top)\b/gi, 'ascending')
+    .replace(/\b(?:tally(?:\s+up)?|tot\s+up|enumerate)\b/gi, 'count').replace(/\b(?:add\s+up|sum\s+up)\b/gi, 'total')
+    .replace(/\b(?:lock|pin|fix|stick|keep)\s+(?:the\s+)?(top\s+row|header(?:\s+row)?|heading(?:\s+row)?|headings|first\s+row)(?:\s+(?:in\s+place|on\s+top|visible|at\s+the\s+top|while\s+scrolling))?/gi, 'freeze the $1')
+    .replace(/\b(?:freeze|lock|pin)\s+(?:it|that|them|this)\b/gi, 'freeze the top row')
+    .replace(/\bwhich\s+([a-z][\w /-]{0,30}?)\s+(?:has|have|got|is\s+with)\s+the\s+(?:most|highest\s+number\s+of|max(?:imum)?(?:\s+number\s+of)?|largest\s+number\s+of|biggest\s+number\s+of)\s+(?:people|rows|records|entries|employees|items|staff|folks|members|resources|candidates|orders)\b/gi, 'how many rows for each $1')
+    .replace(/\b(?:find|get|show|tell\s+me|give\s+me|what\s+is|what's|whats)\s+(?:out\s+)?(?:the\s+)?(?:oldest|longest|largest|greatest|biggest|highest|top|peak|maximum)\s+(?=[a-z])/gi, 'max ')
+    .replace(/\b(?:find|get|show|tell\s+me|give\s+me|what\s+is|what's|whats)\s+(?:out\s+)?(?:the\s+)?(?:newest|shortest|smallest|lowest|least|minimum)\s+(?=[a-z])/gi, 'min ')
     .replace(/\bgoto\b/gi, 'go to').replace(/\bgo\s+2\b/gi, 'go to').replace(/\bplz\b|\bpls\b|\bkindly\b/gi, '')
     .replace(/\b(?:can|could|would)\s+you\s+(?:please\s+)?/gi, '').replace(/\bi\s+(?:want|need|would\s+like)\s+(?:you\s+)?to\s+/gi, '').replace(/\blet'?s\s+/gi, '')
     // "… in new sheet and name it b" → "… in a new sheet called b"
     .replace(/\b(in|to|into|on|onto)\s+(?:a\s+|the\s+)?new\s+(sheet|tab|worksheet)\s*(?:,\s*)?(?:and\s+)?(?:then\s+)?(?:name|call|title|label)\s+(?:it|that|this)\s+(?:as\s+)?/gi, '$1 a new $2 called ')
     .replace(/\b(new\s+(?:sheet|tab|worksheet))\s+(?:with\s+(?:the\s+)?)?name\s+(?:as\s+)?(?=\S)/gi, '$1 called ')
+    // "in the 'bench data' sheet, check …" → "go to sheet 'bench data' then check …"
+    .replace(new RegExp(`(^|[.;,]\\s*|\\bthen\\s+)(?:in|on|inside|within|from|open|go\\s+to)\\s+(?:the\\s+)?(?!(?:new|another|separate|different|other|same|that|this|it|a|an)\\b)(${Q}\\d+${Q}|[a-z0-9][\\w-]*(?:\\s+[\\w-]+){0,3}?)\\s+(?:sheet|tab(?!le)|worksheet)\\s*,?\\s+(?!then\\b|and\\b|called\\b|named\\b)(?=[a-z])`, 'gi'), '$1go to sheet $2 then ')
     // "in sheet1 highlight …" → "go to sheet1 then highlight …"
     .replace(/(^|[.;,]\s*|\bthen\s+)(?:in|on|inside|within|from)\s+(?:the\s+)?((?:sheet|tab(?!le)|worksheet)\s*[^\s,]+)\s*,?\s+(?!then\b|and\b)(?=[a-z])/gi, '$1go to $2 then ')
     // "in that", "in it", "over there" carry no meaning on their own
@@ -154,8 +168,9 @@ function joinValueLists(text: string, valueCols: Map<string, Set<string>>): stri
     for (;;) {
       const comma = /,$/.test(words[words.length - 1]);
       const sep = /^(?:and|or|&|\/)$/i.test(w[j] ?? '') ? 1 : 0;
-      if (!comma && !sep) break;
+      // "pune bengaluru and mumbai": values of one column side by side are a list too
       const b = at(j + sep);
+      if (!comma && !sep && !b) break;
       const shared = b ? [...cols].filter(c => b.cols.has(c)) : [];
       if (!b || !shared.length) break;
       words[words.length - 1] = words[words.length - 1].replace(/,$/, '');
@@ -208,7 +223,14 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
     if (x.numeric) continue;
     for (const v of x.values) { const k = v.trim().toLowerCase(); if (!k || k.length > 40) continue; (valueCols.get(k) ?? valueCols.set(k, new Set()).get(k)!).add(h); if (!valueCase.has(k)) valueCase.set(k, v.trim()); }
   }
-  const text = joinValueLists(normalise(fixTypos(lifted.text, [...sheetNames, ...allHeaders, ...valueCols.keys()])), valueCols);
+  // "non deployable" or "nondeployable" is the data's "Non-Deployable"
+  let spaced = lifted.text;
+  for (const k of valueCols.keys()) {
+    if (!/[-/]/.test(k) || k.length < 4) continue;
+    const re = new RegExp(`(?<![\\w-])${k.split(/[-/]/).map(escRe).join('[\\s/-]?')}(?![\\w-])`, 'gi');
+    spaced = spaced.replace(re, k);
+  }
+  const text = joinValueLists(normalise(fixTypos(spaced, [...sheetNames, ...allHeaders, ...valueCols.keys()])), valueCols);
   const val = (s: string | undefined) => {
     if (s === undefined) return '';
     const m = new RegExp(`^${Q}(\\d+)${Q}$`).exec(s.trim());
@@ -221,6 +243,7 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
   let filters: Cond[] = [];
   let sheetName: string | null = null;
   let lastCreated: string | null = null;
+  let clauseSheet: string | null = null;     // the sheet in use when the current instruction started
 
   const knownHeaders = () => headersOf(sheetName);
   const flat = (x: string) => x.toLowerCase().replace(/[^a-z0-9]+/g, '');
@@ -426,7 +449,7 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
         if (cols) hit = { n, value: key, cols };
       }
       if (!hit) { i++; continue; }
-      const prev = ws.slice(Math.max(0, i - 2), i).join(' ').toLowerCase();
+      const prev = ws.slice(Math.max(0, i - 3), i).join(' ').toLowerCase().replace(/(?:\s+(?:the|those|these|all|any|of))+$/, '');
       const neg = negate !== /\b(?:not|except|excluding|exclude|without|other\s+than|but|no|minus|apart\s+from)$/.test(prev);   // a "not" in front turns it around
       const pick = hit.cols.find(mentioned) ?? hit.cols.find(c => headers.includes(c)) ?? hit.cols[0];
       const orig = sheetValues()[pick]?.values.find(v => v.trim().toLowerCase() === hit!.value) ?? hit.value;
@@ -479,6 +502,10 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
     const strict = parseCond(body, allowBare);
     const full = strict ? withColumn(strict) : null;
     const real = full && (!hs.length || (full.column ? hs.includes(full.column) : indexOf().has(full.value.toLowerCase())));
+    // "marked as Non-Deployable" is not "Deployable is are": a value the column never holds hands over to the data
+    const known = full?.column ? sheetValues()[full.column] : undefined;
+    const misfit = !!full && full.op === 'eq' && !!known && !known.numeric && known.values.length > 0 && !known.values.some(v => v.trim().toLowerCase() === full.value.trim().toLowerCase());
+    if (misfit) { const loose = condsFromText(body, negate).map(withColumn); if (loose.length) return loose; }
     if (full && real) return [negate && full.op === 'eq' ? { ...full, op: 'neq' } : full];
     const loose = condsFromText(body, negate).map(withColumn);
     if (loose.length) return loose;
@@ -509,13 +536,14 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
     // "in it", "there", "into that sheet": the sheet made a moment ago
     if (!target && lastCreated) t = t.replace(/\s*(?:\b(?:in|into|to|on|onto)\s+(?:it|there|that(?:\s+(?:new\s+)?sheet)?|this(?:\s+(?:new\s+)?sheet)?|the\s+new\s+sheet)|\s+(?:there|here))\s*$/i, () => { target = lastCreated; return ''; });
     // "make a sheet radha and add all the details of radha gade": fill the sheet just made
-    if (!target && lastCreated && sheetName === lastCreated && /\b(?:add|put|bring|fill|insert|copy|paste|get|take|write|move|send|show|list|keep)\b/i.test(t)) target = lastCreated;
+    if (!target && lastCreated && (sheetName === lastCreated || clauseSheet === lastCreated) && /\b(?:add|put|bring|fill|insert|copy|paste|get|take|write|move|send|show|list|keep)\b/i.test(t)) target = lastCreated;
     // the rows come from the sheet that holds the values named
     if (!source && (target || (sheetName && !sheetNames.some(n => n.toLowerCase() === sheetName!.toLowerCase())))) {
       // stay on the current sheet unless another one holds more of the values
       const here = sheetName && sheetNames.some(n => n.toLowerCase() === sheetName!.toLowerCase()) && sheetName.toLowerCase() !== String(target ?? '').toLowerCase() ? sheetName : null;
-      let best = here || sheetName === null ? coverOf(valuesOf(here), t) : 0;
-      for (const n of sheetNames) { if (n.toLowerCase() === String(target ?? '').toLowerCase() || n === here) continue; const k = coverOf(valuesOf(n), t); if (k > best) { best = k; source = n; } }
+      const plain = t.replace(new RegExp(`${Q}(\\d+)${Q}`, 'g'), (_x, i) => vals[+i]);
+      let best = here || sheetName === null ? coverOf(valuesOf(here), plain) : 0;
+      for (const n of sheetNames) { if (n.toLowerCase() === String(target ?? '').toLowerCase() || n === here) continue; const k = coverOf(valuesOf(n), plain); if (k > best) { best = k; source = n; } }
     }
     const fromSheet = sheetName;
     if (source) { sheetName = source; filters = []; }
@@ -534,8 +562,11 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
     const remove = /\b(?:delete|remove|erase|drop|get\s+rid\s+of|eliminate|discard|throw\s+away|clear\s+out|wipe)\b/.test(lt);
     const exclude = /\b(?:filter\s+out|hide|leave\s+out|skip|take\s+away)\b/.test(lt);   // "except" / "not" are read next to each value
     const paint = color !== null || /\b(?:highlight|colou?r|paint|shade|mark|flag|fill)\b/.test(lt);
-    const countQ = /\b(?:how\s+many|count|number\s+of|total\s+number)\b/.test(lt);
-    const statW = /\b(sum|total|average|avg|mean|maximum|max|highest|biggest|largest|longest|oldest|minimum|min|lowest|smallest|shortest|newest)\b/.exec(lt);
+    // a heading like "Total Experience" is not a request for a total
+    const ltBare = knownHeaders().filter(h => /\s/.test(h.trim())).reduce((x, h) => x.replace(new RegExp(`\\b${escRe(h.trim().toLowerCase()).replace(/\\? /g, '\\s+')}\\b`, 'g'), ' '), lt);
+    const copyTo = !!target && /\b(?:copy|put|move|send|add|bring|save|paste|transfer|export|place|take|extract|fill|insert|write)\b/.test(lt);
+    const countQ = !copyTo && /\b(?:how\s+many|count|number\s+of|total\s+number)\b/.test(ltBare);
+    const statW = copyTo ? null : /\b(sum|total|average|avg|mean|maximum|max|highest|biggest|largest|longest|oldest|minimum|min|lowest|smallest|shortest|newest)\b/.exec(ltBare);
     const sortW = /\b(?:sort|arrange|order|rank)\b/.test(lt);
     if (sortW && !countQ && !statW) {
       const col = headerIn(lt.replace(/\b(?:sort|arrange|order|rank|by|on|ascending|descending|high|low|to|first|last|a|z)\b/g, ' '));
@@ -596,16 +627,59 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
     if (!wasSort) sortKeys = [];
     const wasFilter = lastWasFilter;
     lastWasFilter = false;
-    const c = raw.replace(/\s+/g, ' ').trim();
+    const shown = raw.replace(/\s+/g, ' ').trim().replace(new RegExp(`${Q}(\\d+)${Q}`, 'g'), (_x, i) => `"${vals[+i]}"`);
+    clauseSheet = sheetName;
+    let c = raw.replace(/\s+/g, ' ').trim();
+    // a sheet named in passing ("from bench data", "in the bench data sheet", "the bench data rows"): go there first
+    if (!/^(?:go|goto|switch|jump|navigate|open|select|activate)\b/i.test(c) && !/^(?:create|make|add|insert|new)\s+(?:a\s+|an\s+|the\s+|another\s+)?(?:new\s+|blank\s+|empty\s+)?(?:sheet|tab|worksheet)\b/i.test(c)) {
+      const before = c, beforeSheet = sheetName, beforeSteps = steps.length;
+      c = c.replace(new RegExp(`${Q}(\\d+)${Q}`, 'g'), (x, i) => (isSheet(vals[+i]) ? vals[+i] : x));
+      for (const n of [...sheetNames].sort((a, b) => b.length - a.length)) {
+        if (n.toLowerCase() === (lastCreated ?? '').toLowerCase()) continue;
+        const e = escRe(n).replace(/\\? /g, '\\s+');
+        const notTarget = `(?<!\\b(?:to|into|called|named|titled|name|new|another|separate|sheet|tab)\\s+(?:the\\s+)?)`;
+        // a short or everyday name ("a", "data", "summary") only counts with the word sheet next to it
+        const plainOk = n.trim().length >= 3 && !FILLER.has(n.trim().toLowerCase()) && !COMMON.has(n.trim().toLowerCase()) && !/^(?:data|sheet\d*|summary|report|total|list|new)$/i.test(n.trim());
+        const res = [
+          new RegExp(`\\s*\\b(?:in|from|of|on|within|inside|across)\\s+(?:the\\s+)?(?:sheet|tab|worksheet)\\s+${e}(?![\\w-])`, 'i'),
+          ...(plainOk ? [new RegExp(`\\s*\\b(?:in|from|of|on|within|inside|across)\\s+(?:the\\s+)?${e}(?:\\s+(?:sheet|tab|worksheet))?(?![\\w-])`, 'i')] : []),
+          ...(/^(?:a|an|the|new|this|that|it)$/i.test(n.trim()) ? [] : [new RegExp(`\\s*${notTarget}\\b${plainOk ? '(?:the\\s+)?' : 'the\\s+'}${e}\\s+(?:sheet|tab|worksheet)\\b`, 'i')]),
+          ...(plainOk && /\s/.test(n.trim()) ? [new RegExp(`\\s*${notTarget}\\b(?:the\\s+)?${e}(?![\\w-])`, 'i')] : []),
+        ];
+        const hit = res.find(re => re.test(c));
+        if (!hit) continue;
+        c = c.replace(hit, ' ').replace(/\s+/g, ' ').replace(/\s+([,.])/g, '$1').trim();
+        if ((sheetName ?? '').toLowerCase() !== n.toLowerCase()) {
+          sheetName = n; filters = [];
+          steps.push({ say: `Go to sheet "${n}"`, code: `sheet = wb.sheet(${J(n)}); sheet.activate();` });
+        }
+        break;
+      }
+      // "hide the summary sheet": the sheet is what the instruction acts on, so leave it in place
+      if (/^(?:hide|unhide|show|delete|remove|drop|rename|duplicate|copy|clear|protect|unprotect|open|activate|select|go\s+to)$/i.test(c)) { c = before; sheetName = beforeSheet; steps.length = beforeSteps; }
+      else if (!c || /^(?:the|data|sheet|tab|it|there|rows?|please|now)$/i.test(c)) continue;
+    }
     const lc = c.toLowerCase();
     let m: RegExpExecArray | null;
-    const shown = c.replace(new RegExp(`${Q}(\\d+)${Q}`, 'g'), (_x, i) => `"${vals[+i]}"`);
 
     // a number per group: "how many people in each grade", "total amount by region", "count rows per city"
-    if (/\b(?:how\s+many|count|number\s+of|sum|total|average|avg|mean|maximum|max|highest|minimum|min|lowest)\b/i.test(c)
-      && (m = /^(.*?)\s*\b(?:grouped\s+by|broken\s+down\s+by|split\s+by|for\s+each|for\s+every|in\s+each|in\s+every|per|by|each|across(?:\s+all)?(?:\s+the)?)\s+(?:the\s+)?(?:column\s+)?(.+?)\s*\??$/i.exec(c))) {
+    let cg = c;
+    const onSheet = /^(.*)\s+(?:in|on|from|of)\s+(?:the\s+)?(.+?)\s+(?:sheet|tab|worksheet)\s*\??$/i.exec(c);
+    if (onSheet && isSheet(val(onSheet[2]))) cg = onSheet[1];
+    if (/\b(?:how\s+many|count|number\s+of|sum|total|average|avg|mean|maximum|max|highest|minimum|min|lowest)\b/i.test(cg)
+      && (m = /^(.*?)\s*\b(?:grouped\s+by|broken\s+down\s+by|split\s+by|for\s+each|for\s+every|in\s+each|in\s+every|per|by|each|across(?:\s+all)?(?:\s+the)?)\s+(?:the\s+)?(?:column\s+)?(.+?)\s*\??$/i.exec(cg))) {
+      const prevSheet = sheetName;
+      let moved = cg !== c;
+      if (moved) sheetName = sheetExpr(val(onSheet![2]));
+      // the column isn't on this sheet: use the sheet that has it
+      else if (knownHeaders().length && !matchHeaders(val(m[2]), knownHeaders()).length) {
+        const other = sheetNames.find(n => matchHeaders(val(m![2]), headersOf(n)).length > 0);
+        if (other) { moved = true; sheetName = other; }
+      }
       const by = columnFor(val(m[2])) ?? headerIn(m[2]);
-      if (by && !/\b(?:sort|arrange|order|rank)\b/i.test(m[1])) {
+      if (!by) sheetName = prevSheet;
+      if (by && !/\b(?:sort|arrange|order|rank|organi[sz]e|alphabeti[sz]e)\b/i.test(m[1]) && /\b(?:how\s+many|count|number\s+of|sum|total|average|avg|mean|maximum|max|highest|minimum|min|lowest)\b/i.test(m[1].replace(/\s+(?:where|with|whose|if|when|for\s+rows\s+where)\s+.*$/i, ''))) {
+        if (moved && sheetName !== prevSheet) { filters = []; steps.push({ say: `Go to sheet "${sheetName}"`, code: `sheet = wb.sheet(${J(sheetName!)}); sheet.activate();` }); }
         const head = m[1].replace(/\s+(?:where|with|whose|if|when|for\s+rows\s+where)\s+.*$/i, '');
         const whereTxt = m[1].slice(head.length).replace(/^\s*(?:where|with|whose|if|when|for\s+rows\s+where)\s+/i, '');
         const w = /\b(how\s+many|count|number\s+of|sum|total|average|avg|mean|maximum|max|highest|minimum|min|lowest)\b/i.exec(head)![1].toLowerCase();
@@ -618,7 +692,9 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
           steps.push({ say: `Show the ${what}`, code: `{ const t = sheet.statBy(${J(by)}, ${J(col ?? '')}, ${J(fn)}${conds.length ? `, ${condList(conds)}` : ''}); const lines = t.map(([k, v]) => k + ': ' + v.toLocaleString(undefined, { maximumFractionDigits: 2 })); console.log(${J(`${what}:`)}); lines.forEach(l => console.log(l)); ui.alert(${J(`${what[0].toUpperCase()}${what.slice(1)}:\n`)} + lines.join('\\n')); }` });
           continue;
         }
+        if (moved && sheetName !== prevSheet) steps.pop();
       }
+      sheetName = prevSheet;
     }
 
     // go to a sheet
@@ -654,6 +730,13 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
     // "there shall be a column name as "name"" → remember the column
     if ((m = new RegExp(`^(?:there\\s+(?:shall|should|will|would|must|may)?\\s*(?:be|is|are|has)\\s+|it\\s+has\\s+|which\\s+has\\s+|find\\s+|use\\s+|in\\s+|look\\s+(?:at|in)\\s+|pick\\s+|take\\s+)?(?:a\\s+|an\\s+|the\\s+)?(?:column|field|header|heading)\\s*(?:name[d]?|called|titled|labell?ed|with\\s+(?:the\\s+)?name)?\\s*(?:as|is|=|:|of)?\\s*${V}(?:\\s+column)?$`, 'i').exec(c))) {
       column = val(m[1]);
+      steps.push({ say: `Use the column "${column}"`, code: `sheet.findColumn(${J(column)});` });
+      continue;
+    }
+
+    // "check the 'Deployable' column", "look at the status column" → remember the column
+    if ((m = new RegExp(`^(?:check|see|look\\s+(?:at|in|into)|consider|refer\\s+to|focus\\s+on|use|take|pick|open|go\\s+to|select)\\s+(?:the\\s+)?${VV}\\s+(?:column|field)$`, 'i').exec(c)) && columnFor(val(m[1]))) {
+      column = columnFor(val(m[1]))!;
       steps.push({ say: `Use the column "${column}"`, code: `sheet.findColumn(${J(column)});` });
       continue;
     }
@@ -780,7 +863,8 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
       steps.push({ say: `Delete sheet "${name}"`, code: `wb.deleteSheet(${J(name)});` });
       continue;
     }
-    if ((m = new RegExp(`^(hide|unhide|show)\\s+(?:the\\s+)?(?:sheet|tab|worksheet)(?![a-z])\\s*(?:called|named)?\\s*${V}?$`, 'i').exec(c)) || (m = /^(hide|unhide)\s+(?:it|this(?:\s+sheet)?)$/i.exec(c))) {
+    if ((m = new RegExp(`^(hide|unhide|show)\\s+(?:the\\s+)?(?:sheet|tab|worksheet)(?![a-z])\\s*(?:called|named)?\\s*${V}?$`, 'i').exec(c)) || (m = /^(hide|unhide)\s+(?:it|this(?:\s+sheet)?)$/i.exec(c))
+      || ((m = new RegExp(`^(hide|unhide|show)\\s+(?:the\\s+)?${VV}\\s+(?:sheet|tab|worksheet)$`, 'i').exec(c)) && isSheet(val(m[2])))) {
       const hide = m[1].toLowerCase() === 'hide';
       const name = m[2] ? sheetExpr(val(m[2])) : null;
       steps.push({ say: `${hide ? 'Hide' : 'Unhide'} sheet ${name ? `"${name}"` : '(this one)'}`, code: `wb.${hide ? 'hideSheet' : 'unhideSheet'}(${name ? J(name) : 'sheet.name'});` });
@@ -895,7 +979,8 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
         const on = wm[1] ? columnFor(val(wm[1])) : null;
         if (conds.length && (fn === 'count' ? !wm[1] || on : on)) { statStep(fn, fn === 'count' ? on : on, conds); continue; }
       }
-      if (/^(?:rows?|records?|entries|lines|items)\b|\s(?:where|for|in|of|with|when|if|among|from|having|whose|at|on)\s/i.test(col) || (knownHeaders().length && !matchHeaders(col, knownHeaders()).length) || (fn === 'count' && indexOf().has(col.toLowerCase()))) {
+      if (/^(?:rows?|records?|entries|lines|items)\b|\s(?:where|for|in|of|with|when|if|among|from|having|whose|at|on)\s/i.test(col) || (knownHeaders().length && !matchHeaders(col, knownHeaders()).length) || (fn === 'count' && indexOf().has(col.toLowerCase()))
+        || (fn === 'count' && !knownHeaders().some(h => normHeader(h) === normHeader(col)) && condsFromText(col).length > 0)) {
         if (freeForm(c, shown)) continue;
       }
       statStep(fn, columnFor(col) ?? col, []);
@@ -916,6 +1001,17 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
     if (freeForm(c, shown)) { lastWasFilter = steps[steps.length - 1]?.code.startsWith('sheet.filter(') ?? false; continue; }
     problems.push(`I didn't understand: "${shown}". Name a value from your data (like Pune) or a column (like Aging) and I'll pick it up.`);
   }
+
+  // copying rows to another sheet never changes the sheet they come from: the copy already carries
+  // the conditions, so a filter set on the source only for that copy is dropped
+  const pending: number[] = [];
+  const drop = new Set<number>();
+  steps.forEach((st, i) => {
+    if (st.code.startsWith('sheet.filter(')) pending.push(i);
+    else if (st.code.includes('sheet.copyRowsTo(')) { pending.forEach(k => drop.add(k)); pending.length = 0; }
+    else if (/^sheet = wb\.sheet\(|sheet\.clearFilter\(\)/.test(st.code)) pending.length = 0;
+  });
+  if (drop.size) { const kept = steps.filter((_, i) => !drop.has(i)); steps.length = 0; steps.push(...kept); }
 
   const code = [
     `// Written in plain English:`,

@@ -6,7 +6,8 @@ import { buildAssistPrompt, parseAssistReply, ASSIST_LIMITS, type AssistSheet } 
 
 export const config = { runtime: 'edge' };
 
-// free-tier text models, tried in order (a model that's been retired just moves on to the next)
+// free-tier text models, tried in order; each has its own daily quota, so a model that's used up
+// (or retired) moves on to the next
 const MODELS = ['gemini-flash-lite-latest', 'gemini-2.5-flash-lite', 'gemini-flash-latest'];
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
@@ -38,8 +39,8 @@ export default async function handler(req: Request): Promise<Response> {
         headers: { 'content-type': 'application/json', 'x-goog-api-key': key },
         body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature: 0, maxOutputTokens: 400 } }),
       });
-      if (res.status === 404) continue;                 // model not offered: try the next one
-      if (!res.ok) return json({ text: null });         // quota used up, bad key, outage: the app falls back
+      if (res.status === 404 || res.status === 429) continue;   // retired or used up today: try the next one
+      if (!res.ok) return json({ text: null });                 // bad key, outage: the app falls back
       const data = await res.json() as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
       const text = data.candidates?.[0]?.content?.parts?.map(p => p.text ?? '').join('') ?? '';
       return json({ text: parseAssistReply(text) });
