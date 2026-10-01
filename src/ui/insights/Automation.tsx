@@ -65,14 +65,14 @@ export function checkDataQuietly() {
   if (performance.now() - autopilotAt < 8000) return;   // Autopilot already handled it
   const s = useStore.getState();
   const issues = diagnose(s.wb, s.model).filter(i => i.severity !== 'low');
-  if (issues.length) s.toast(`Data Doctor found ${issues.length} thing${issues.length > 1 ? 's' : ''} to clean up (e.g. ${issues[0].title.toLowerCase()}).`, 'info', { label: 'Review →', run: () => useUi.getState().open('doctor') });
+  if (issues.length) s.toast(`Data Doctor found ${issues.length} thing${issues.length > 1 ? 's' : ''} to clean up (e.g. ${issues[0].title.toLowerCase()}).`, 'info', { label: 'Review', run: () => useUi.getState().open('doctor') });
 }
 
 // ── Recipes: applied steps + refresh from file ───────────────────────────
 
 export function describeStep(st: RecipeStep): string {
   switch (st.kind) {
-    case 'transform': return { trim: 'Trim spaces in', clean: 'Clean text in', upper: 'UPPERCASE', lower: 'lowercase', proper: 'Proper Case', toNumber: 'Convert to numbers:', toDate: 'Convert to dates:', toText: 'Convert to text:', fillDown: 'Fill down', replace: `Replace "${st.arg?.find}" → "${st.arg?.replace}" in` }[st.op] + ' ' + st.column;
+    case 'transform': return { trim: 'Trim spaces in', clean: 'Clean text in', upper: 'UPPERCASE', lower: 'lowercase', proper: 'Proper Case', toNumber: 'Convert to numbers:', toDate: 'Convert to dates:', toText: 'Convert to text:', fillDown: 'Fill down', replace: `Replace "${st.arg?.find}" with "${st.arg?.replace}" in` }[st.op] + ' ' + st.column;
     case 'unify': return `Unify spellings in ${st.column}`;
     case 'calc': return `Add column ${st.name} = ${st.formula.replace(/^=/, '')}`;
     case 'dedupe': return 'Remove duplicate rows';
@@ -115,7 +115,7 @@ export function RecipePanel({ tableId }: { tableId: string }) {
         <span className="text-sm font-semibold text-slate-800">Applied steps</span>
         <span className="text-xs text-slate-500">repeated automatically when you refresh this table</span>
         <div className="flex-1" />
-        <Btn size="sm" variant="ghost" onClick={() => { const n = useStore.getState().replayRecipe(tableId); useStore.getState().toast(n ? `Replayed: ${n} changes.` : 'Nothing to change — the data is already clean.', 'success'); }}><Play className="h-3.5 w-3.5" />Run again</Btn>
+        <Btn size="sm" variant="ghost" onClick={() => { const n = useStore.getState().replayRecipe(tableId); useStore.getState().toast(n ? `Replayed: ${n} changes.` : 'Nothing to change. The data is already clean.', 'success'); }}><Play className="h-3.5 w-3.5" />Run again</Btn>
       </div>
       <ol className="space-y-1 text-sm">
         {steps.map((st, i) => (
@@ -135,7 +135,7 @@ export function RefreshButton({ tableId }: { tableId: string }) {
   return (
     <>
       {web && <Btn size="sm" onClick={() => refreshTableFromWeb(tableId)} title={`Load the latest data from ${web.url}`}><Globe className="h-3.5 w-3.5" />Refresh from web</Btn>}
-      <Btn size="sm" onClick={() => refreshTableFromFile(tableId)} title="Load this month's file into the table — saved clean-up steps run again automatically"><RefreshCw className="h-3.5 w-3.5" />Refresh from file</Btn>
+      <Btn size="sm" onClick={() => refreshTableFromFile(tableId)} title="Load this month's file into the table; saved clean-up steps run again automatically"><RefreshCw className="h-3.5 w-3.5" />Refresh from file</Btn>
     </>
   );
 }
@@ -219,7 +219,7 @@ export function WebDataDialog({ onClose }: { onClose: () => void }) {
     const web = { url: preview.url, ...(+every ? { every: +every } : {}) };
     s.commit('Link table to web', w => ({ ...w, tables: w.tables.map(x => (x.id === t.id ? { ...x, web } : x)) }));
     lastWebRefresh[t.id] = Date.now();
-    s.toast(`Loaded ${(rows.length - 1).toLocaleString()} rows into ${t.name}.${+every ? ` It refreshes ${EVERY.find(e => e.value === every)!.label.toLowerCase()}.` : ' Use Refresh from web in the Data view to update it.'}`, 'success', { label: 'Build a dashboard →', run: () => useUi.getState().open('recommend') });
+    s.toast(`Loaded ${(rows.length - 1).toLocaleString()} rows into ${t.name}.${+every ? ` It refreshes ${EVERY.find(e => e.value === every)!.label.toLowerCase()}.` : ' Use Refresh from web in the Data view to update it.'}`, 'success', { label: 'Build a dashboard', run: () => useUi.getState().open('recommend') });
     onClose();
   };
   return (
@@ -339,7 +339,7 @@ export function AlertsDialog({ onClose }: { onClose: () => void }) {
   };
   return (
     <Modal title={<span className="flex items-center gap-2"><Bell className="h-4 w-4 text-amber-500" />Data alerts</span>} onClose={onClose} width={640}>
-      <p className="mb-3 text-sm text-slate-600">Get notified the moment a number crosses a line — after you edit data, refresh a table or import a file. The bell in the top bar shows how many are triggered.</p>
+      <p className="mb-3 text-sm text-slate-600">Get notified the moment a number crosses a line: after you edit data, refresh a table or import a file. The bell in the top bar shows how many are triggered.</p>
       <div className="mb-4 grid gap-2 rounded-lg bg-slate-50 p-3 sm:grid-cols-[1fr_1fr_120px_auto]">
         <Select value={field} onChange={setField} options={fields.map(f => ({ value: f.value, label: f.label }))} placeholder="Number…" />
         <Select value={op} onChange={v => setOp(v as DataAlert['op'])} options={OPS} />
@@ -377,7 +377,7 @@ export async function autopilot() {
   autopilotAt = performance.now();
   const s = useStore.getState();
   s.toasts.forEach(t => s.dismissToast(t.id));
-  if (!s.wb.tables.length) { s.toast('Autopilot needs a table — open or import a data file first.', 'info'); return; }
+  if (!s.wb.tables.length) { s.toast('Autopilot needs a table. Open or import a data file first.', 'info'); return; }
   let fixes = 0;
   for (const i of fixOrder(diagnose(useStore.getState().wb, useStore.getState().model))) if (i.severity !== 'low' || i.kind === 'blankRows' || i.kind === 'spaces') { useStore.getState().applyStep(i.tableId, i.fix); fixes++; }
   const plans = recommendDashboards(useStore.getState().wb, useStore.getState().model).slice(0, 3);

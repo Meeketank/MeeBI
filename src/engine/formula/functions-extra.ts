@@ -287,8 +287,8 @@ export function registerExtra(def: (names: string | string[], impl: FnImpl) => v
   });
   // ── currency: rates are stored with the workbook and refreshed only on request ──
   const fxErr = (ctx: EvalContext, from: string, to: string) => new CellError('#N/A', ctx.fx?.()
-    ? `No exchange rate for ${from.toUpperCase()}→${to.toUpperCase()}`
-    : 'No exchange rates yet. Use Data → Exchange rates → Refresh to download them');
+    ? `No exchange rate from ${from.toUpperCase()} to ${to.toUpperCase()}`
+    : 'No exchange rates yet. Use Data > Exchange rates > Refresh to download them');
   const fxRate = (ctx: EvalContext, from: Value, to: Value): Value => {
     const f = h.txt(from), t = h.txt(to);
     const r = crossRate(ctx.fx?.(), f, t);

@@ -329,7 +329,7 @@ function ChartVisual({ v, res, fmt, compact, cross, onCross }: { v: Visual; res:
   return (
     <div className="flex h-full flex-col">
       <div className="relative min-h-0 flex-1 px-2 pb-1">{chart}</div>
-      {res.truncated && <div className="px-3 pb-1 text-[10px] text-amber-700">Showing the first 5,000 categories — add a filter or Top N.</div>}
+      {res.truncated && <div className="px-3 pb-1 text-[10px] text-amber-700">Showing the first 5,000 categories. Add a filter or Top N.</div>}
     </div>
   );
 }

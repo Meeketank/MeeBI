@@ -24,7 +24,7 @@ export function DataView() {
     return (
       <EmptyState icon={<Database className="h-6 w-6" />} title="Your data model is empty"
         action={<Btn variant="primary" onClick={() => useStore.getState().setView('sheet')}>Go to sheets</Btn>}>
-        Tables are the building blocks for pivots and reports. Select a range with a header row and press <b>Ctrl+T</b>, or import an Excel/CSV file — tables are detected automatically.
+        Tables are the building blocks for pivots and reports. Select a range with a header row and press <b>Ctrl+T</b>, or import an Excel/CSV file. Tables are detected automatically.
       </EmptyState>
     );
   }
@@ -144,7 +144,7 @@ function TableDetails({ table }: { table: Table }) {
                 <td className="px-3 py-1.5 text-right tabular-nums text-slate-600">{c.distinct.toLocaleString()}</td>
                 <td className={cx('px-3 py-1.5 text-right tabular-nums', c.blanks ? 'text-amber-700' : 'text-slate-400')}>{c.blanks.toLocaleString()}</td>
                 <td className="max-w-[280px] truncate px-3 py-1.5 text-xs text-slate-500">
-                  {c.type === 'number' || c.type === 'date' ? `${fmtNum(c.min, c.fmt)} → ${fmtNum(c.max, c.fmt)}` : c.samples.join(', ')}
+                  {c.type === 'number' || c.type === 'date' ? `${fmtNum(c.min, c.fmt)} to ${fmtNum(c.max, c.fmt)}` : c.samples.join(', ')}
                 </td>
                 <td className="px-1">
                   <Menu align="end" trigger={() => <button type="button" className="rounded p-1 text-slate-400 hover:bg-slate-200 hover:text-slate-700" title="Transform column"><Wand2 className="h-3.5 w-3.5" /></button>} items={[
@@ -268,13 +268,13 @@ function Relationships() {
     const u = uniqueness(model, toT, toC);
     if (u.unique) return { ok: true, msg: `One ${tname(toT)} row per ${toC}; many ${tname(fromT)} rows can point to it.` };
     const uf = uniqueness(model, fromT, fromC);
-    if (uf.unique) return { ok: false, swap: true, msg: `${tname(toT)}[${toC}] has duplicate values, but ${tname(fromT)}[${fromC}] is unique — swap the direction.` };
+    if (uf.unique) return { ok: false, swap: true, msg: `${tname(toT)}[${toC}] has duplicate values, but ${tname(fromT)}[${fromC}] is unique, so swap the direction.` };
     return { ok: false, msg: `Neither column has unique values. The "one" side of a relationship must be unique (e.g. a CustomerID list).` };
   }, [fromT, fromC, toT, toC, model, gen]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <div className="min-h-0 flex-1 overflow-auto p-3 sm:p-5">
-      <p className="mb-4 max-w-3xl text-sm text-slate-600">Relationships connect a <b>many</b> side (e.g. Sales, one row per order) to a <b>one</b> side (e.g. Customers, one row per customer). Then filters and categories from Customers apply to Sales in pivots and reports — no VLOOKUP needed.</p>
+      <p className="mb-4 max-w-3xl text-sm text-slate-600">Relationships connect a <b>many</b> side (e.g. Sales, one row per order) to a <b>one</b> side (e.g. Customers, one row per customer). Then filters and categories from Customers apply to Sales in pivots and reports, with no VLOOKUP needed.</p>
       <Diagram />
       {suggestions.length > 0 && (
         <div className="mb-4 rounded-lg border border-blue-200 bg-blue-50/60 p-3">
@@ -480,7 +480,7 @@ function MeasureEditor({ measure, onSaved, onDeleted }: { measure?: Measure; onS
         <div className={cx('mt-4 rounded-lg border px-4 py-3', isError(preview) ? 'border-red-200 bg-red-50' : 'border-slate-200 bg-slate-50')}>
           <div className="text-xs font-medium uppercase tracking-wide text-slate-500">Result with no filters</div>
           <div className={cx('mt-0.5 text-2xl font-semibold tabular-nums', isError(preview) ? 'text-red-700' : 'text-slate-900')}>
-            {formula.trim() ? formatValue(preview, format).text || '(blank)' : '—'}
+            {formula.trim() ? formatValue(preview, format).text || '(blank)' : ''}
           </div>
           {isError(preview) && preview.detail && <div className="mt-1 text-xs text-red-700">{preview.detail}</div>}
         </div>

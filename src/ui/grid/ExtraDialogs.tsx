@@ -9,6 +9,7 @@ import type { DataValidation, ValidationRule, NamedRange, Macro } from '../../en
 import { runMacro, MACRO_API_DOC, type MacroResult } from '../../macros/runtime';
 import { translateEnglish } from '../../macros/english';
 import { askAssist } from '../../macros/assist';
+import { isBusinessQuestion } from '../../engine/analyst';
 import { blockHeaders, blockValues } from '../../macros/block';
 import { askConfirm } from '../ask';
 import { PowerQueryDialog } from '../data/PowerQuery';
@@ -199,7 +200,7 @@ function ProtectDialog({ onClose }: { onClose: () => void }) {
   return (
     <Modal title={sheet.protected ? 'Sheet is protected' : 'Protect sheet'} onClose={onClose} width={440}
       footer={<><Btn onClick={onClose}>Close</Btn><Btn variant="primary" onClick={() => { s().protectSheet(sheet.id, !sheet.protected); onClose(); }}>{sheet.protected ? 'Unprotect sheet' : 'Protect sheet'}</Btn></>}>
-      <p className="mb-3 text-sm text-slate-600">A protected sheet blocks edits to every cell except the ones you unlock — useful for templates where people should only fill in inputs.</p>
+      <p className="mb-3 text-sm text-slate-600">A protected sheet blocks edits to every cell except the ones you unlock. This is useful for templates where people should only fill in inputs.</p>
       <div className="flex gap-2">
         <Btn size="sm" onClick={() => { s().setUnlocked(sheet.id, range, true); s().toast(`Unlocked ${rangeToA1(range)} for editing.`, 'success'); }}>Unlock selected cells ({rangeToA1(range)})</Btn>
         <Btn size="sm" variant="ghost" onClick={() => s().setUnlocked(sheet.id, range, false)}>Lock them again</Btn>
@@ -343,6 +344,11 @@ function MacroDialog({ onClose, initial }: { onClose: () => void; initial?: { co
                     <ol className="list-decimal space-y-0.5 pl-5 text-slate-700">{program.steps.map((st, i) => <li key={i}>{st.say}</li>)}</ol>
                   ) : <div className="text-slate-500">Nothing yet.</div>}
                   {program.problems.map((p, i) => <div key={i} className="mt-1 rounded bg-amber-50 px-2 py-1 text-amber-800">{p}</div>)}
+                  {stuck && isBusinessQuestion(english) && (
+                    <button type="button" className="mt-2 rounded bg-blue-600 px-2 py-1 text-white hover:bg-blue-700" onClick={() => { onClose(); useUi.getState().open('ask', { q: english }); }}>
+                      This is a question about your data. Answer it
+                    </button>
+                  )}
                 </div>
               )}
             </>

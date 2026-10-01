@@ -72,7 +72,7 @@ export interface TableProfile {
 // ── name hints ─────────────────────────────────────────────────────────────
 
 const ID_NAME = /(^|[\s_\-./(])(id|ids|code|no|nos|num|number|key|sku|uuid|guid|ref|reference|zip|pin|pincode|postcode|phone|mobile|tel|email|e-?mail|url|link|aadhaar|pan|gstin|ifsc|account\s*no)\.?\)?$|^(id|sr|s\.?no|sl|#)$/i;
-const ID_INSIDE = /\b(id|code|uuid|guid|sku|phone|mobile|email)\b|[a-z](ID|Id|No|Code)$/;
+const ID_INSIDE = /\b(id|code|uuid|guid|sku|phone|mobile|email)\b|[a-z](ID|Id|No|Code|Number|Num|Key)$/;
 
 /** A heading that names an identifier (Employee Id, Order No, Phone…): never something to add up. */
 export function isIdName(name: string): boolean { const n = name.trim(); return ID_NAME.test(n) || ID_INSIDE.test(n); }

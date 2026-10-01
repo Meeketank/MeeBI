@@ -10,6 +10,9 @@ import { addrToA1 } from '../../engine/address';
 import { VisualBody } from '../report/VisualBody';
 import type { Visual } from '../../engine/types';
 import { askConfirm } from '../ask';
+import { analyze, type AnalystResult } from '../../engine/analyst';
+import { askAssist } from '../../macros/assist';
+import { AnalysisAnswer, LackingNote } from './AnalysisView';
 
 // ── Version history ─────────────────────────────────────────────────────
 
@@ -35,7 +38,7 @@ export function VersionsDialog({ onClose }: { onClose: () => void }) {
         <TextInput value={label} onChange={e => setLabel(e.target.value)} placeholder="Name this version (optional)" />
         <Btn variant="primary" onClick={async () => { await saveVersion(wb, label.trim() || 'Saved version'); setLabel(''); refresh(); useStore.getState().toast('Version saved.', 'success'); }}><Save className="h-4 w-4" />Save version</Btn>
       </div>
-      {!list.length ? <EmptyState icon={<History className="h-6 w-6" />} title="No versions yet">Save one now, or keep working — a snapshot is taken automatically.</EmptyState> : (
+      {!list.length ? <EmptyState icon={<History className="h-6 w-6" />} title="No versions yet">Save one now, or keep working. A snapshot is taken automatically.</EmptyState> : (
         <div className="max-h-80 overflow-auto rounded-lg border border-slate-200">
           {list.map(v => (
             <div key={v.key} className="flex items-center gap-3 border-b border-slate-100 px-3 py-2 last:border-0">
@@ -113,7 +116,12 @@ export function AskDialog({ onClose, initial }: { onClose: () => void; initial?:
   const measures = useStore(s => s.wb.measures);
   useStore(s => s.gen);
   const [q, setQ] = useState(initial ?? '');
-  const [res, setRes] = useState<NlqResult | null | 'none'>(() => (initial ? answer(initial, useStore.getState().model) ?? 'none' : null));
+  // the business analyst answers first; a plain chart answer is kept alongside it
+  const solve = (text: string) => ({ deep: analyze(text, useStore.getState().model), chart: answer(text, useStore.getState().model) });
+  const [state, setState] = useState<{ asked: string; deep: AnalystResult | null; chart: NlqResult | null; busy?: boolean } | null>(() => (initial ? { asked: initial, ...solve(initial) } : null));
+  const [tab, setTab] = useState(0);
+  const [showChart, setShowChart] = useState(false);
+  const res: NlqResult | null | 'none' = !state ? null : state.chart ?? (state.deep || state.busy ? null : 'none');
   const suggestions = useMemo(() => {
     const out: string[] = [];
     const m = measures[0]?.name;
@@ -123,12 +131,29 @@ export function AskDialog({ onClose, initial }: { onClose: () => void; initial?:
     const val = m ?? (num ? `total ${num}` : undefined);
     if (val && cat[0]) out.push(`${val} by ${cat[0]}`);
     if (val) out.push(`${val} by month`);
+    if (num) out.push(`what drives ${num}?`);
     if (val && cat[1]) out.push(`top 5 ${cat[1]} by ${m ?? num}`);
     if (tables[0]) out.push(`how many ${tables[0].name}`);
-    if (val && cat[0]) out.push(`${val} by ${cat[0]} as a pie`);
     return out.slice(0, 5);
   }, [model, tables, measures]);
-  const run = (text = q) => { setQ(text); setRes(answer(text, model) ?? 'none'); };
+  const run = async (text = q) => {
+    const asked = text.trim();
+    if (!asked) return;
+    setQ(text); setTab(0); setShowChart(false);
+    const first = solve(asked);
+    if (first.deep || first.chart) { setState({ asked, ...first }); return; }
+    // only a finished question the app can't read goes to the helper, with sheet and column names only
+    setState({ asked, deep: null, chart: null, busy: true });
+    const s = useStore.getState();
+    const outline = s.wb.tables.map(t => ({ name: t.name, columns: s.model.dataset(t.id)?.headers ?? [] }));
+    const lines = await askAssist(asked, outline, 5000);
+    let found: { deep: AnalystResult | null; chart: NlqResult | null } = { deep: null, chart: null };
+    for (const line of lines ? lines.split('\n') : []) {
+      const r = solve(line);
+      if (r.deep || r.chart) { found = r; break; }
+    }
+    setState(cur => (cur?.asked === asked ? { asked, ...found } : cur));
+  };
   const addToReport = () => {
     if (!res || res === 'none') return;
     const s = useStore.getState();
@@ -139,27 +164,48 @@ export function AskDialog({ onClose, initial }: { onClose: () => void; initial?:
     onClose();
   };
   const preview: Visual | null = res && res !== 'none' ? { ...res.visual, id: 'nlq-preview', layout: { x: 0, y: 0, w: 6, h: 6 } } : null;
+  const deep = state?.deep;
+  const items = deep ? [...deep.analyses.map(a => ({ kind: 'a' as const, a })), ...deep.lacking.map(l => ({ kind: 'l' as const, l }))] : [];
+  const cur = items[Math.min(tab, Math.max(0, items.length - 1))];
+  const chartBlock = preview && res && res !== 'none' && (
+    <div className="mt-4">
+      <p className="mb-2 text-sm text-slate-600">{res.interpretation}</p>
+      <div className="h-72 rounded-lg border border-slate-200 bg-white pt-2">
+        <VisualBody visual={preview} filters={preview.filters} onCross={() => undefined} />
+      </div>
+      <div className="mt-3 flex justify-end"><Btn variant="primary" onClick={addToReport}><Plus className="h-4 w-4" />Add to report</Btn></div>
+    </div>
+  );
   return (
-    <Modal title={<span className="flex items-center gap-2"><Sparkles className="h-4 w-4 text-blue-600" />Ask about your data</span>} onClose={onClose} width={760}>
-      {!tables.length ? <p className="text-sm text-slate-600">Create or import a table first, then ask questions like "revenue by region".</p> : (
+    <Modal title={<span className="flex items-center gap-2"><Sparkles className="h-4 w-4 text-blue-600" />Ask about your data</span>} onClose={onClose} width={860}>
+      {!tables.length ? <p className="text-sm text-slate-600">Create or import a table first, then ask questions like "revenue by region" or "where are we losing money?".</p> : (
         <>
           <form onSubmit={e => { e.preventDefault(); run(); }} className="flex gap-2">
-            <TextInput autoFocus value={q} onChange={e => setQ(e.target.value)} placeholder='e.g. "top 10 customers by revenue in 2025" or "average units by month"' />
-            <Btn variant="primary" type="submit" disabled={!q.trim()}>Ask</Btn>
+            <TextInput autoFocus value={q} onChange={e => setQ(e.target.value)} placeholder='Ask anything, e.g. "which employees are likely to leave and why?" or "top 10 customers by revenue"' />
+            <Btn variant="primary" type="submit" disabled={!q.trim() || !!state?.busy}>Ask</Btn>
           </form>
-          <div className="mt-2 flex flex-wrap gap-1.5">{suggestions.map(sg => <button type="button" key={sg} onClick={() => run(sg)} className="rounded-full bg-slate-100 px-3 py-1 text-xs text-slate-700 hover:bg-blue-50 hover:text-blue-700">{sg}</button>)}</div>
-          {res === 'none' && <p className="mt-4 text-sm text-amber-800">I couldn't match that to your data. Mention a measure or column name (e.g. "{measures[0]?.name ?? 'Revenue'}") and what to group by ("by Region", "by month").</p>}
-          {preview && res && res !== 'none' && (
+          {!state && <div className="mt-2 flex flex-wrap gap-1.5">{suggestions.map(sg => <button type="button" key={sg} onClick={() => run(sg)} className="rounded-full bg-slate-100 px-3 py-1 text-xs text-slate-700 hover:bg-blue-50 hover:text-blue-700">{sg}</button>)}</div>}
+          {state?.busy && <p className="mt-4 text-sm text-slate-500">Reading your question…</p>}
+          {res === 'none' && <p className="mt-4 text-sm text-amber-800">I couldn't match that to your data yet. Name a column (e.g. "{measures[0]?.name ?? 'Revenue'}") and what to group by ("by Region", "by month"), or ask a business question such as "what drives {measures[0]?.name ?? 'sales'}?".</p>}
+          {items.length > 0 && (
             <div className="mt-4">
-              <p className="mb-2 text-sm text-slate-600">{res.interpretation}</p>
-              <div className="h-72 rounded-lg border border-slate-200 bg-white pt-2">
-                <VisualBody visual={preview} filters={preview.filters} onCross={() => undefined} />
+              {items.length > 1 && (
+                <div className="mb-3 flex flex-wrap gap-1.5" role="tablist" aria-label="Answers">
+                  {items.map((it, k) => <button type="button" role="tab" aria-selected={k === tab} key={k} onClick={() => setTab(k)} className={cx('rounded-full px-3 py-1 text-xs', k === tab ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-700 hover:bg-blue-50')}>{it.kind === 'a' ? it.a.title : it.l.title}</button>)}
+                </div>
+              )}
+              <div className="max-h-[62vh] overflow-auto pr-1">
+                {cur?.kind === 'a' && <AnalysisAnswer key={tab} a={cur.a} onDone={onClose} />}
+                {cur?.kind === 'l' && <LackingNote l={cur.l} />}
+                {preview && !showChart && <button type="button" className="mt-3 text-xs text-blue-700 hover:underline" onClick={() => setShowChart(true)}>Just show it as a chart</button>}
+                {showChart && chartBlock}
               </div>
-              <div className="mt-3 flex justify-end"><Btn variant="primary" onClick={addToReport}><Plus className="h-4 w-4" />Add to report</Btn></div>
             </div>
           )}
+          {!items.length && chartBlock}
         </>
       )}
     </Modal>
   );
 }
+

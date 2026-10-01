@@ -51,7 +51,7 @@ export function InsightsDialog({ onClose }: { onClose: () => void }) {
         <Btn variant="primary" onClick={() => { addVisualsToReport(insights.filter(i => i.visual).slice(0, 8).map(i => ({ ...i.visual!, title: i.title })), 'Insights'); onClose(); }}><LayoutDashboard className="h-4 w-4" />Put top insights on a page</Btn>
       </> : undefined}>
       {!insights.length ? (
-        <EmptyState icon={<Lightbulb className="h-6 w-6" />} title="No insights yet">Import data with numbers (and ideally dates) — MeeBI will find trends, spikes, top contributors and changes for you.</EmptyState>
+        <EmptyState icon={<Lightbulb className="h-6 w-6" />} title="No insights yet">Import data with numbers (and ideally dates) and MeeBI will find trends, spikes, top contributors and changes for you.</EmptyState>
       ) : (
         <>
           <DataUnderstanding />

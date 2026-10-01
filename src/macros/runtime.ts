@@ -427,7 +427,7 @@ export async function runMacro(m: Pick<Macro, 'name' | 'code'>): Promise<MacroRe
   const output: string[] = [];
   const t0 = performance.now();
   if (!macrosEnabled) {
-    const ok = await askConfirm('Enable macros?', 'This workbook was opened from a file and contains macros. Macros run code in your browser — only enable them if you trust where the file came from.', { okLabel: 'Enable macros' });
+    const ok = await askConfirm('Enable macros?', 'This workbook was opened from a file and contains macros. Macros run code in your browser, so only enable them if you trust where the file came from.', { okLabel: 'Enable macros' });
     if (!ok) return { ok: false, output, error: 'Macros are disabled for this workbook.', ms: 0 };
     macrosEnabled = true;
   }

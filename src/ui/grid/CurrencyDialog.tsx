@@ -81,7 +81,7 @@ export function ExchangeRatesDialog({ onClose }: { onClose: () => void }) {
           <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
             {result !== null
               ? <span className="text-lg font-semibold text-slate-900">{formatValue(result, currencyFormat({ code: to })).text}</span>
-              : <span className="text-slate-500">{fx ? `No rate for ${from} → ${to}.` : 'Download rates to convert.'}</span>}
+              : <span className="text-slate-500">{fx ? `No rate from ${from} to ${to}.` : 'Download rates to convert.'}</span>}
             {rate !== null && <span className="text-xs text-slate-500">1 {from} = {fmt(rate)} {to}</span>}
             <span className="ml-auto flex gap-1.5">
               <Btn size="sm" onClick={() => insert(`=FXCONVERT(${Number.isFinite(amt) ? amt : 1}, "${from}", "${to}")`)}>Insert FXCONVERT</Btn>
@@ -123,7 +123,7 @@ export function ExchangeRatesDialog({ onClose }: { onClose: () => void }) {
           <div><code>=FXCONVERT(B2, "USD", "{home}")</code> converts an amount (works on whole ranges too).</div>
           <div><code>=FXRATE("EUR", "{home}")</code> is the rate for 1 EUR.</div>
           <div><code>=FXDATE()</code> is when the rates were downloaded, for an "as of" label.</div>
-          <div className="mt-1">Shortcuts: <b>Ctrl+Shift+$</b> applies your default currency; the dropdown next to Home → Number switches any cell to another currency.</div>
+          <div className="mt-1">Shortcuts: <b>Ctrl+Shift+$</b> applies your default currency; the dropdown next to Home &gt; Number switches any cell to another currency.</div>
         </div>
       </div>
     </Modal>

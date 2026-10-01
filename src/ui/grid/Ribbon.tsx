@@ -151,7 +151,7 @@ export function Ribbon() {
               <AutoTile icon={<BarChart3 className="h-4 w-4" />} tone="blue" label="Chart" title="Chart the selected cells (or the table around the cursor)" onClick={() => quickChartFromSelection()} />
             </Group>
             <Group label="Language Commands">
-              <AutoTile icon={<MessageSquare className="h-4 w-4" />} tone="slate" label="Ask a question" title="e.g. average aging by practice, how many critical requisitions in Pune" onClick={() => ui.open('ask')} />
+              <AutoTile icon={<MessageSquare className="h-4 w-4" />} tone="slate" label="Ask a question" title="e.g. which employees are likely to leave and why, where are we losing money, average aging by practice" onClick={() => ui.open('ask')} />
               <AutoTile icon={<Code2 className="h-4 w-4" />} tone="slate" label="Macros" title="e.g. open Sheet1, filter Location is Pune and copy the rows to a new sheet called Pune" onClick={() => ui.open('macros', { english: '' })} />
               <AutoTile icon={<FunctionSquare className="h-4 w-4" />} tone="slate" label="Formula" title="Starts a formula in the selected cell: type what you want in words (e.g. biggest value, weighted average) and pick the suggestion" onClick={() => useEdit.getState().start(sheet.id, anchor.r, anchor.c, '=', 'edit')} />
             </Group>
@@ -267,8 +267,8 @@ export function Ribbon() {
                 { label: 'Clear contents', shortcut: 'Del', onClick: () => s().clearRange(sheet.id, range(), 'contents') },
               ]} />
               <Menu trigger={o => <MenuTrigger open={o} label="Sort & Filter" icon={<Filter className="h-4 w-4" />} compact />} items={[
-                { label: 'Sort A → Z', icon: <ArrowDownAZ className="h-4 w-4" />, onClick: () => ui.open('sort', { asc: true, quick: true }) },
-                { label: 'Sort Z → A', icon: <ArrowDownZA className="h-4 w-4" />, onClick: () => ui.open('sort', { asc: false, quick: true }) },
+                { label: 'Sort A to Z', icon: <ArrowDownAZ className="h-4 w-4" />, onClick: () => ui.open('sort', { asc: true, quick: true }) },
+                { label: 'Sort Z to A', icon: <ArrowDownZA className="h-4 w-4" />, onClick: () => ui.open('sort', { asc: false, quick: true }) },
                 { label: 'Custom sort…', onClick: () => ui.open('sort') },
                 { divider: true },
                 { label: sheet.filter ? 'Remove filter' : 'Filter', shortcut: 'Ctrl+Shift+L', onClick: () => s().toggleFilter() },
@@ -365,8 +365,8 @@ export function Ribbon() {
               <RibbonBig icon={<Globe className="h-4 w-4" />} label="From web" title="Load a table from a link (Google Sheets, CSV, JSON API) and keep it refreshed" onClick={() => ui.open('web')} />
             </Group>
             <Group label="Sort & filter">
-              <IconBtn label="Sort A → Z" onClick={() => ui.open('sort', { asc: true, quick: true })}><ArrowDownAZ className="h-4 w-4" /></IconBtn>
-              <IconBtn label="Sort Z → A" onClick={() => ui.open('sort', { asc: false, quick: true })}><ArrowDownZA className="h-4 w-4" /></IconBtn>
+              <IconBtn label="Sort A to Z" onClick={() => ui.open('sort', { asc: true, quick: true })}><ArrowDownAZ className="h-4 w-4" /></IconBtn>
+              <IconBtn label="Sort Z to A" onClick={() => ui.open('sort', { asc: false, quick: true })}><ArrowDownZA className="h-4 w-4" /></IconBtn>
               <RibbonBig icon={<ListFilter className="h-4 w-4" />} label="Sort…" onClick={() => ui.open('sort')} />
               <RibbonBig icon={<Filter className="h-4 w-4" />} label="Filter" active={!!sheet.filter} onClick={() => s().toggleFilter()} />
               <RibbonBig icon={<FilterX className="h-4 w-4" />} label="Clear" title="Clear filters" disabled={!sheet.filter || !Object.keys(sheet.filter.criteria).length} onClick={() => s().updateSheet(sheet.id, x => (x.filter ? { ...x, filter: { ...x.filter, criteria: {} } } : x), 'Clear filters')} />

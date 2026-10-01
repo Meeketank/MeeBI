@@ -7,6 +7,7 @@ import type { Model } from './model';
 import { distinctValues } from './query';
 import { profileWorkbook, sensibleAgg } from './understand';
 import { editDistance } from './formula/intent';
+import { SYNONYMS, conceptsOfName } from './analyst/frame';
 
 interface Phrase { words: string[]; kind: 'measure' | 'column' | 'table' | 'value'; ref: FieldRef; tableId?: string; value?: string; type?: string }
 
@@ -55,6 +56,24 @@ function buildPhrases(model: Model): Phrase[] {
         for (const v of distinctValues(model, { table: t.id, column: h }, [], 200)) {
           const vw = norm(v.label).split(' ').filter(Boolean);
           if (vw.length && vw.join('').length > 1) out.push({ words: vw, kind: 'value', ref: { table: t.id, column: h }, tableId: t.id, value: v.key });
+        }
+      }
+    });
+  }
+  // everyday words for a column: "revenue" finds Sales, "pay" finds MonthlyIncome, "staff" counts employees.
+  // Added last, and only where no real heading already uses the word, so real names always win.
+  const taken = new Set(out.filter(p => p.kind !== 'value').map(p => p.words.join(' ')));
+  const claimed = new Set<string>();
+  for (const t of model.wb.tables) {
+    const ds = model.dataset(t.id);
+    if (!ds) continue;
+    ds.headers.forEach((h, i) => {
+      for (const c of conceptsOfName(h)) {
+        for (const syn of SYNONYMS[c] ?? []) {
+          const w = norm(syn);
+          if (taken.has(w) || claimed.has(w)) continue;
+          claimed.add(w);
+          out.push({ words: w.split(' '), kind: 'column', ref: { table: t.id, column: h }, tableId: t.id, type: ds.types[i] });
         }
       }
     });

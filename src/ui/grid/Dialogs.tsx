@@ -147,7 +147,7 @@ function FormatCellsDialog({ onClose }: { onClose: () => void }) {
             <Btn size="sm" onClick={() => patch({ bd: undefined })}>None</Btn>
           </div>
           <div className="mx-auto flex h-20 w-40 items-center justify-center bg-white text-xs text-slate-500" style={{ borderTop: `2px solid ${st.bd?.t ?? '#e2e8f0'}`, borderRight: `2px solid ${st.bd?.r ?? '#e2e8f0'}`, borderBottom: `2px solid ${st.bd?.b ?? '#e2e8f0'}`, borderLeft: `2px solid ${st.bd?.l ?? '#e2e8f0'}` }}>Text</div>
-          <p className="text-xs text-slate-500">Tip: Home → Borders → Outside borders draws a box around a whole range.</p>
+          <p className="text-xs text-slate-500">Tip: Home &gt; Borders &gt; Outside borders draws a box around a whole range.</p>
         </div>
       )}
       {tab === 'Fill' && (
@@ -253,7 +253,7 @@ function SortDialog({ onClose, payload }: { onClose: () => void; payload?: { asc
           <div key={i} className="flex items-center gap-2">
             <span className="w-16 text-xs text-slate-500">{i === 0 ? 'Sort by' : 'Then by'}</span>
             <Select value={String(k.col)} onChange={v => setKeys(ks => ks.map((x, j) => (j === i ? { ...x, col: +v } : x)))} options={colsOpts} />
-            <Select className="w-36" value={k.asc ? 'asc' : 'desc'} onChange={v => setKeys(ks => ks.map((x, j) => (j === i ? { ...x, asc: v === 'asc' } : x)))} options={[{ value: 'asc', label: 'A → Z / 1 → 9' }, { value: 'desc', label: 'Z → A / 9 → 1' }]} />
+            <Select className="w-36" value={k.asc ? 'asc' : 'desc'} onChange={v => setKeys(ks => ks.map((x, j) => (j === i ? { ...x, asc: v === 'asc' } : x)))} options={[{ value: 'asc', label: 'A to Z, smallest first' }, { value: 'desc', label: 'Z to A, largest first' }]} />
             {keys.length > 1 && <button type="button" className="rounded p-1 text-slate-400 hover:text-red-600" onClick={() => setKeys(ks => ks.filter((_, j) => j !== i))}><Trash2 className="h-4 w-4" /></button>}
           </div>
         ))}
@@ -529,7 +529,7 @@ export const SHORTCUTS: [string, string][] = [
   ['Ctrl + F / H / G', 'Find / replace / go to'], ['Ctrl + K', 'Insert link'], ['Shift + F2', 'Add or edit a note'],
   ['Ctrl + T', 'Create table'], ['Ctrl + Shift + L', 'Toggle filter'], ['Ctrl + [ / ]', 'Trace precedents / dependents'],
   ['Ctrl + `', 'Show formulas'], ['F9', 'Recalculate'], ['Shift + F11', 'New sheet'], ['Alt + F1', 'Insert a chart of the selection'], ['F11', 'Chart on a new sheet'], ['Tab … Enter', 'Type across a row, then return to its first column'], ['Ctrl + Backspace', 'Scroll to the active cell'],
-  ['Ctrl + S / O / P', 'Save / open / print'], ['Your own', 'Assign any Ctrl/Alt shortcut to a macro (Developer → Macros)'],
+  ['Ctrl + S / O / P', 'Save / open / print'], ['Your own', 'Assign any Ctrl/Alt shortcut to a macro (Developer > Macros)'],
 ];
 
 function ShortcutsDialog({ onClose }: { onClose: () => void }) {

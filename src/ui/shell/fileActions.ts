@@ -35,7 +35,7 @@ export async function openFile(file: File) {
       if (wb.macros?.length) s.toast('This workbook contains macros. They stay disabled until you choose to run one.', 'info');
       return;
     }
-    if (/\.xlsm$/i.test(file.name)) s.toast('VBA macros in .xlsm files cannot run in a browser — the data was imported. Recreate macros under Developer → Macros.', 'info');
+    if (/\.xlsm$/i.test(file.name)) s.toast('VBA macros in .xlsm files cannot run in a browser, but the data was imported. Recreate macros under Developer > Macros.', 'info');
     const res = await importFile(file, s.wb.settings.dateOrder);
     const base = createWorkbook(file.name.replace(/\.[^.]+$/, ''));
     const wb = mergeImport(base, res, true);
@@ -44,7 +44,7 @@ export async function openFile(file: File) {
     const tidied = wb.sheets.map(sh => useStore.getState().autoFormat(sh.id)).filter(c => c.length);
     if (tidied.length) useStore.setState({ undoStack: [] });   // a fresh import starts with a clean history
     const n = wb.tables.length;
-    s.toast(`Opened ${file.name}: ${wb.sheets.length} sheet${wb.sheets.length > 1 ? 's' : ''}${n ? `, ${n} table${n > 1 ? 's' : ''} detected` : ''}.`, 'success', n ? { label: 'Autopilot: build dashboards →', run: () => autopilot() } : undefined);
+    s.toast(`Opened ${file.name}: ${wb.sheets.length} sheet${wb.sheets.length > 1 ? 's' : ''}${n ? `, ${n} table${n > 1 ? 's' : ''} detected` : ''}.`, 'success', n ? { label: 'Autopilot: build dashboards', run: () => autopilot() } : undefined);
     res.warnings.forEach(w => s.toast(w, 'info'));
     setTimeout(checkDataQuietly, 400);
   } catch (e) {
@@ -95,7 +95,7 @@ export async function saveWorkbookFile() {
     }
   }
   downloadBlob(blob, name);
-  toast(`Downloaded ${name}. Open it later with File → Open.`, 'success');
+  toast(`Downloaded ${name}. Open it later with File > Open.`, 'success');
 }
 
 export async function exportXlsxFile() {
@@ -122,5 +122,5 @@ export function exportCsvFile() {
 }
 
 export function openSample() {
-  useStore.getState().openWorkbook(sampleWorkbook(), 'Sample workbook loaded — explore the Sales sheet, the Data model, the pivot and the report.');
+  useStore.getState().openWorkbook(sampleWorkbook(), 'Sample workbook loaded. Explore the Sales sheet, the Data model, the pivot and the report.');
 }

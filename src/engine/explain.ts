@@ -44,7 +44,7 @@ export const ERROR_HELP: Record<string, string> = {
   '#N/A': 'A lookup did not find a match. Check spelling/extra spaces, or supply the "if not found" argument of XLOOKUP.',
   '#NAME?': 'A function, table or name is misspelled, or text is missing its quotes.',
   '#REF!': 'The formula refers to a cell, sheet, table or column that no longer exists.',
-  '#VALUE!': 'An argument has the wrong type — often text where a number is expected.',
+  '#VALUE!': 'An argument has the wrong type, often text where a number is expected.',
   '#NUM!': 'The calculation produced an invalid number (e.g. square root of a negative).',
   '#SPILL!': 'The result needs empty cells to spill into; clear the cells in the way.',
   '#CIRC!': 'The formula depends on its own result (circular reference).',

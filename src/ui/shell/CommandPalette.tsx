@@ -48,9 +48,9 @@ function buildCommands(): Command[] {
     { id: 'recommend', group: 'Automate', label: 'Recommend dashboards', hint: 'Complete dashboards designed from your data', icon: <Wand2 className={ic} />, keywords: 'auto build report dashboard suggest', run: () => ui.open('recommend') },
     { id: 'insights', group: 'Automate', label: 'Show insights', hint: 'Trends, spikes, top contributors, changes', icon: <Lightbulb className={ic} />, keywords: 'analyze findings anomalies', run: () => ui.open('insights') },
     { id: 'web', group: 'Automate', label: 'Get data from the web (link, Google Sheet, API)', icon: <Globe className={ic} />, keywords: 'url import connector csv json api google sheets live refresh', run: () => ui.open('web') },
-    { id: 'doctor', group: 'Automate', label: 'Data Doctor — find & fix data problems', icon: <Stethoscope className={ic} />, keywords: 'clean trim duplicates spaces', run: () => ui.open('doctor') },
+    { id: 'doctor', group: 'Automate', label: 'Data Doctor: find and fix data problems', icon: <Stethoscope className={ic} />, keywords: 'clean trim duplicates spaces', run: () => ui.open('doctor') },
     { id: 'alerts', group: 'Automate', label: 'Data alerts', hint: 'Get notified when a number crosses a line', icon: <Bell className={ic} />, keywords: 'notify threshold watch', run: () => ui.open('alerts') },
-    { id: 'ask', group: 'Automate', label: 'Ask a question about the data', icon: <MessageSquare className={ic} />, keywords: 'natural language chart', run: () => ui.open('ask') },
+    { id: 'ask', group: 'Automate', label: 'Ask a question about the data', icon: <MessageSquare className={ic} />, keywords: 'natural language chart question business analysis why drivers forecast attrition churn', run: () => ui.open('ask') },
     { id: 'view:sheet', group: 'Go to', label: 'Sheets', icon: <SheetIcon className={ic} />, run: go('sheet') },
     { id: 'view:data', group: 'Go to', label: 'Data model', icon: <Database className={ic} />, keywords: 'tables relationships measures', run: go('data') },
     { id: 'view:pivot', group: 'Go to', label: 'Pivot tables', icon: <LayoutGrid className={ic} />, run: go('pivot') },
@@ -119,7 +119,7 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
     }
     const scored = all.map(c => ({ c, s: Math.max(score(query, c.label), score(query, `${c.label} ${c.keywords ?? ''} ${c.group}`) - 2) })).filter(x => x.s >= 0).sort((a, b) => b.s - a.s).map(x => x.c).slice(0, 30);
     // anything that reads like a question goes to "Ask your data"
-    scored.push({ id: 'ask:q', group: 'Ask your data', label: `“${query}”`, hint: 'Answer with a chart', icon: <MessageSquare className="h-4 w-4" />, run: () => useUi.getState().open('ask', { q: query }) });
+    scored.push({ id: 'ask:q', group: 'Ask your data', label: `“${query}”`, hint: 'Answer it', icon: <MessageSquare className="h-4 w-4" />, run: () => useUi.getState().open('ask', { q: query }) });
     if (/^(show|what|which|how|top|total|average|sum|compare|trend|who|by\b)|\bby\b/i.test(query)) scored.unshift(scored.pop()!);
     return scored;
   }, [q, all]);

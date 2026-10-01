@@ -15,7 +15,7 @@ export function filterSummary(f: VisualFilter, labelOf: (k: string) => string): 
     const shown = f.values.slice(0, 3).map(labelOf).join(', ');
     return f.values.length > 3 ? `${shown} +${f.values.length - 3}` : shown;
   }
-  if (f.op) return `${COND_LABEL[f.op]} ${f.op === 'between' ? `${f.value} – ${f.value2}` : f.op === 'blank' || f.op === 'notBlank' ? '' : f.value ?? ''}`.trim();
+  if (f.op) return `${COND_LABEL[f.op]} ${f.op === 'between' ? `${f.value} to ${f.value2}` : f.op === 'blank' || f.op === 'notBlank' ? '' : f.value ?? ''}`.trim();
   return 'All';
 }
 

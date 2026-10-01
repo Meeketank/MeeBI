@@ -15,7 +15,7 @@ function rng(seed: number) {
 export function sampleWorkbook(): Workbook {
   const rand = rng(42);
   const pick = <T,>(a: T[]) => a[Math.floor(rand() * a.length)];
-  let wb = createWorkbook('Sample – Sales analysis');
+  let wb = createWorkbook('Sample: Sales analysis');
   const cur = wb.settings.currency;
 
   const regions = ['North', 'South', 'East', 'West'];
