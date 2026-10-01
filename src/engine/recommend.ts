@@ -1,10 +1,12 @@
-// Dashboard recommendations: looks at the whole data model (tables, column
-// types and cardinality, relationships, measures) and proposes complete,
+// Dashboard recommendations: reads the whole data model first (what each row
+// is, which numbers add up and which are averaged, yes/no flags, ordered
+// buckets, dates, the best ways to slice) and then proposes complete,
 // ready-to-use dashboards — each with a reason, the questions it answers, and
-// any measures it needs (e.g. last-year and YoY % for a growth dashboard).
+// any measures it needs (e.g. "% Critical", last-year and YoY % for growth).
 
 import type { Workbook, Visual, FieldRef, Measure, Table } from './types';
 import type { Model } from './model';
+import { profileWorkbook, asOfSerial, type ColumnProfile, type TableProfile } from './understand';
 
 export interface PlannedMeasure { key: string; name: string; formula: string; format?: string }
 export interface DashboardPlan {
@@ -19,149 +21,259 @@ export interface DashboardPlan {
 }
 
 interface ColInfo { name: string; type: string; distinct: number; format?: string; money: boolean; sum: number }
-export interface TableInfo { t: Table; rows: number; cols: ColInfo[] }
+export interface TableInfo { t: Table; rows: number; cols: ColInfo[]; profile: TableProfile }
 
-const ID_RE = /(^|[_\s])(id|code|no|number|zip|pin|phone|key|sku)$/i;
-const ID_LIKE = { test: (h: string) => ID_RE.test(h) || /[a-z](ID|Id|No|Code)$/.test(h) || /^(id|uuid|guid)$/i.test(h) };
 const MONEY = /revenue|sales|amount|total|value|profit|income|cost|price|spend|balance|margin|gmv/i;
-const ENTITY = /customer|client|product|item|employee|agent|vendor|supplier|store|name|account|city|country|region|brand|partner|user/i;
 
 export const NEW_MEASURE = '@new:';
 const qt = (t: string) => (/^[A-Za-z_][A-Za-z0-9_]*$/.test(t) ? t : `'${t.replace(/'/g, "''")}'`);
-export const colRef = (table: string, col: string) => `${qt(table)}[${col}]`;
+export const colRef = (table: string, col: string) => `${qt(table)}[${col.trim()}]`;
+const strLit = (s: string) => `"${s.replace(/"/g, '""')}"`;
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
-function profileTable(model: Model, t: Table): TableInfo | null {
-  const ds = model.dataset(t.id);
-  if (!ds) return null;
-  const cols: ColInfo[] = ds.headers.map((h, i) => {
-    const seen = new Set<unknown>();
-    let sum = 0;
-    for (const v of ds.cols[i]) { if (v !== null && v !== '') seen.add(typeof v === 'string' ? v.toLowerCase() : v); if (typeof v === 'number') sum += Math.abs(v); }
-    return { name: h, type: ds.types[i], distinct: seen.size, format: ds.formats[i], money: MONEY.test(h) || /[₹$€£¥]/.test(ds.formats[i] ?? ''), sum };
-  });
-  return { t, rows: ds.rowCount, cols };
+function toInfo(p: TableProfile, model: Model): TableInfo {
+  const ds = model.dataset(p.table.id);
+  return {
+    t: p.table, rows: p.rows, profile: p,
+    cols: p.columns.map(c => ({ name: c.name, type: c.type, distinct: c.distinct, format: ds?.formats[c.index], money: c.kind === 'money' || MONEY.test(c.name), sum: Math.abs(c.sum ?? 0) })),
+  };
 }
 
 let seq = 0;
 const vid = () => `rv${Date.now().toString(36)}${(seq++).toString(36)}`;
 
-export interface ValueField { ref: FieldRef; label: string; measure?: Measure; col?: string }
-export interface DimField { ref: FieldRef; label: string; distinct: number; entity: boolean }
+export interface ValueField { ref: FieldRef; label: string; measure?: Measure; col?: string; profile?: ColumnProfile; planned?: PlannedMeasure }
+export interface DimField { ref: FieldRef; label: string; distinct: number; entity: boolean; profile?: ColumnProfile }
 export interface ModelAnalysis {
   F: Table; factRows: number; values: ValueField[]; main?: ValueField; countRef: FieldRef;
   dateCol?: { name: string }; monthRef?: FieldRef; dims: DimField[]; small: DimField[]; entities: DimField[];
-  infos: TableInfo[]; fact: TableInfo;
+  infos: TableInfo[]; fact: TableInfo; profile: TableProfile;
+  /** the row count as a value ("Requisitions") */
+  count: ValueField;
+  /** averaged numbers (days open, prices, rates) */
+  averages: ValueField[];
+  /** share of rows with a flag value ("% Critical"), as planned measures */
+  rates: ValueField[];
+  buckets: DimField[];
 }
 
-/** Finds the main (fact) table, its key numbers, date column and useful dimensions. */
+const dimOf = (tid: string, c: ColumnProfile): DimField => ({ ref: { table: tid, column: c.name }, label: c.name.trim(), distinct: c.distinct, entity: c.role === 'entity', profile: c });
+
+/** Finds the main (fact) table and understands it: what each row is, its key numbers, its date and the best ways to slice it. */
 export function analyzeModel(wb: Workbook, model: Model, tableId?: string): ModelAnalysis | null {
-  const infos = wb.tables.map(t => profileTable(model, t)).filter((x): x is TableInfo => !!x && x.rows > 0);
-  if (!infos.length) return null;
+  const profiles = profileWorkbook(model);
+  if (!profiles.length) return null;
+  const infos = profiles.map(p => toInfo(p, model));
 
-  // the fact table: many rows, has numbers, sits on the "many" side of relationships
-  const factScore = (i: TableInfo) => i.rows * (1 + wb.relationships.filter(r => r.fromTable === i.t.id).length) * (i.cols.some(c => c.type === 'number' && !ID_LIKE.test(c.name)) ? 2 : 0.2) * (i.cols.some(c => c.type === 'date') ? 1.5 : 1);
+  // the fact table: many rows, has numbers or dates, sits on the "many" side of relationships
+  const factScore = (i: TableInfo) => i.rows * (1 + wb.relationships.filter(r => r.fromTable === i.t.id).length) * (i.profile.measures.length ? 2 : 0.6) * (i.profile.trendDate ? 1.5 : 1) * (wb.relationships.some(r => r.toTable === i.t.id) ? 0.5 : 1);
   const fact = (tableId && infos.find(i => i.t.id === tableId)) || [...infos].sort((a, b) => factScore(b) - factScore(a))[0];
-  const F = fact.t;
+  const F = fact.t, P = fact.profile;
 
-  // values: existing measures first, then numeric columns (money first, then by magnitude)
-  const numCols = fact.cols.filter(c => c.type === 'number' && !ID_LIKE.test(c.name) && !/^year$/i.test(c.name) && !(c.format ?? '').includes('%'))
-    .sort((a, b) => (+b.money - +a.money) || b.sum - a.sum);
+  const countLabel = P.subject.many === 'rows' ? `${F.name} rows` : cap(P.subject.many);
+  const countRef: FieldRef = { table: F.id, column: P.countCol.name, agg: 'count', label: countLabel };
+  const count: ValueField = { ref: countRef, label: countLabel, col: P.countCol.name, profile: P.countCol };
+
   const factMeasures = wb.measures.filter(m => m.tableId === F.id || /\[/.test(m.formula));
+  const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const coveredBy = (c: ColumnProfile) => factMeasures.some(m => new RegExp(`\\[${esc(c.name.trim())}\\]`, 'i').test(m.formula) && /^(SUM|AVERAGE)\(/i.test(m.formula.trim()));
+  const colValue = (c: ColumnProfile): ValueField => {
+    const agg = c.agg ?? 'sum';
+    const label = c.binary ? cap(c.name.trim()) : `${agg === 'avg' ? 'Average' : 'Total'} ${c.name.trim()}`;
+    return { ref: { table: F.id, column: c.name, agg, label }, label, col: c.name, profile: c };
+  };
+  const money = P.sums.filter(c => c.kind === 'money' && !coveredBy(c)).map(colValue);
+  const averages = P.averages.filter(c => !coveredBy(c) && c.fillRate >= 0.3).map(colValue);
+  const otherSums = P.sums.filter(c => c.kind !== 'money' && !coveredBy(c) && c.fillRate >= 0.3).map(colValue);
+
+  // values: existing measures first, then money, the row count, averages and other totals
   const values: ValueField[] = [
     ...factMeasures.map(m => ({ ref: { measure: m.id }, label: m.name, measure: m })),
-    ...numCols.filter(c => !factMeasures.some(m => new RegExp(`\\[${c.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\]`, 'i').test(m.formula) && /^SUM\(/i.test(m.formula.trim())))
-      .map(c => ({ ref: { table: F.id, column: c.name, agg: 'sum' as const }, label: `Total ${c.name}`, col: c.name })),
+    ...money, count, ...averages, ...otherSums,
   ];
-  const countRef: FieldRef = { table: F.id, column: fact.cols[0].name, agg: 'count' };
-  const dateCol = fact.cols.find(c => c.type === 'date');
+  const main = factMeasures.length ? values[0] : money[0] ?? count;
 
-  // dimensions: text columns of the fact table and of tables it relates to
+  // yes/no shares as measures: "% Critical", "Offered rate"
+  const T = qt(F.name);
+  const rates: ValueField[] = [];
+  for (const f of P.flags.slice(0, 3)) {
+    const key = `rate:${f.name}`;
+    const name = /^(yes|y|true)$/i.test(f.flagValue ?? '') ? `% ${f.name.trim()}` : `% ${f.flagValue}`;
+    const planned: PlannedMeasure = { key, name, formula: `DIVIDE(CALCULATE(COUNTROWS(${T}), ${colRef(F.name, f.name)} = ${f.type === 'bool' && /^(true|false)$/i.test(f.flagValue ?? '') ? (f.flagValue ?? '').toUpperCase() : strLit(f.flagValue ?? '')}), COUNTROWS(${T}))`, format: '0%' };
+    rates.push({ ref: { measure: NEW_MEASURE + key }, label: name, planned, profile: f });
+  }
+  for (const b of P.sums.filter(c => c.binary).slice(0, 2)) {
+    const key = `rate:${b.name}`;
+    const name = `${b.name.trim()} rate`;
+    rates.push({ ref: { measure: NEW_MEASURE + key }, label: name, planned: { key, name, formula: `DIVIDE(SUM(${colRef(F.name, b.name)}), COUNTROWS(${T}))`, format: '0%' }, profile: b });
+  }
+
+  // dimensions: flags, buckets and categories of the fact table, then related tables
   const dims: DimField[] = [];
-  const addDims = (info: TableInfo) => {
-    for (const c of info.cols) {
-      if (c.type !== 'text' || ID_LIKE.test(c.name) || c.distinct < 2) continue;
-      if (c.distinct >= info.rows && info.t.id === F.id) continue;          // unique per row (e.g. order id)
-      if (dims.some(d => d.label.toLowerCase() === c.name.toLowerCase())) continue;
-      dims.push({ ref: { table: info.t.id, column: c.name }, label: c.name, distinct: c.distinct, entity: ENTITY.test(c.name) && c.distinct > 8 });
-    }
-  };
-  addDims(fact);
-  for (const r of wb.relationships.filter(r => r.fromTable === F.id && r.active)) { const d = infos.find(i => i.t.id === r.toTable); if (d) addDims(d); }
-  const small = dims.filter(d => d.distinct <= 12).sort((a, b) => a.distinct - b.distinct);      // good for bars, donuts, slicers
-  const entities = dims.filter(d => d.entity || (d.distinct > 12 && d.distinct <= 5000)).sort((a, b) => b.distinct - a.distinct);
-
-  const main = values[0];
+  const seen = new Set<string>();
+  const add = (tid: string, cs: ColumnProfile[]) => { for (const c of cs) { const k = c.name.trim().toLowerCase(); if (seen.has(k)) continue; seen.add(k); dims.push(dimOf(tid, c)); } };
+  add(F.id, [...P.buckets, ...P.categories, ...P.flags]);
+  for (const r of wb.relationships.filter(r => r.fromTable === F.id && r.active)) {
+    const d = infos.find(i => i.t.id === r.toTable);
+    if (d) add(d.t.id, [...d.profile.buckets, ...d.profile.categories, ...d.profile.flags]);
+  }
+  const small = dims.filter(d => d.distinct <= 12 && d.profile?.role !== 'bucket').sort((a, b) => (b.profile?.useful ?? 0) - (a.profile?.useful ?? 0));
+  const buckets = dims.filter(d => d.profile?.role === 'bucket');
+  const entities: DimField[] = [];
+  const seenE = new Set<string>();
+  const addE = (tid: string, cs: ColumnProfile[]) => { for (const c of cs) { const k = c.name.trim().toLowerCase(); if (seenE.has(k)) continue; seenE.add(k); entities.push(dimOf(tid, c)); } };
+  // a name that is on one row each, with nothing to add up, ranks nothing (every count is 1)
+  const ranks = (c: ColumnProfile) => P.sums.length + P.averages.length > 0 || c.distinct < P.rows * 0.8;
+  addE(F.id, [...P.entities, ...P.categories.filter(c => c.distinct > 12)].filter(ranks));
+  for (const r of wb.relationships.filter(r => r.fromTable === F.id && r.active)) {
+    const d = infos.find(i => i.t.id === r.toTable);
+    if (d) addE(d.t.id, [...d.profile.entities, ...d.profile.categories.filter(c => c.distinct > 12)]);
+  }
+  entities.sort((a, b) => (b.profile?.useful ?? 0) - (a.profile?.useful ?? 0));
+  // a dimension table's own name column ("Customer") beats a long tail of the fact table
+  const dateCol = P.trendDate ? { name: P.trendDate.name } : undefined;
   const monthRef: FieldRef | undefined = dateCol ? { table: F.id, column: dateCol.name, dateLevel: 'yearMonth' } : undefined;
-  return { F, factRows: fact.rows, values, main, countRef, dateCol, monthRef, dims, small, entities, infos, fact };
+  return { F, factRows: fact.rows, values, main, countRef, dateCol, monthRef, dims, small, entities, infos, fact, profile: P, count, averages, rates, buckets };
 }
 
 export function recommendDashboards(wb: Workbook, model: Model): DashboardPlan[] {
   const a = analyzeModel(wb, model);
   if (!a) return [];
-  const { F, fact, values, main, countRef, dateCol, small, entities, infos } = a;
+  const { F, fact, values, main, countRef, dateCol, small, entities, infos, profile: P, averages, rates, buckets, count } = a;
   const plans: DashboardPlan[] = [];
   const mk = (v: Omit<Visual, 'id' | 'filters' | 'format'> & { format?: Visual['format'] }): Visual => ({ id: vid(), filters: [], ...v, format: { showLegend: true, ...(v.format ?? {}) } });
   const valLabel = main?.label ?? `${F.name} rows`;
   const mainRef = main?.ref ?? countRef;
   const monthRef = dateCol ? { table: F.id, column: dateCol.name, dateLevel: 'yearMonth' as const } : undefined;
+  const avg = averages[0];
+  const many = P.subject.many;
+  const kpiMeasures = (vs: ValueField[]) => vs.map(v => v.planned).filter((m): m is PlannedMeasure => !!m);
 
   // ── 1. Executive overview ──
   {
     const vis: Visual[] = [];
-    const kpis = values.slice(0, 3);
-    const cards: { ref: FieldRef; title: string }[] = [...kpis.map(k => ({ ref: k.ref, title: k.label })), { ref: countRef, title: `${F.name} (rows)` }].slice(0, 4);
-    const cw = 12 / cards.length;
-    cards.forEach((c, i) => vis.push(mk({ type: 'card', title: c.title, category: [], values: [c.ref], layout: { x: i * cw, y: 0, w: cw, h: 3 } })));
-    let y = 3;
-    if (monthRef) vis.push(mk({ type: 'area', title: `${valLabel} over time`, category: [monthRef], values: [mainRef], layout: { x: 0, y, w: small[0] ? 8 : 12, h: 7 }, format: { trend: true } }));
-    if (small[0]) vis.push(mk({ type: 'slicer', title: small[0].label, category: [small[0].ref], values: [], layout: { x: monthRef ? 8 : 0, y, w: 4, h: 7 }, format: { slicerStyle: 'buttons' } }));
-    y += 7;
-    if (small[0]) vis.push(mk({ type: 'bar', title: `${valLabel} by ${small[0].label}`, category: [small[0].ref], values: [mainRef], sort: { by: 'value', dir: 'desc' }, layout: { x: 0, y, w: 6, h: 7 }, format: { showLabels: true } }));
-    const donut = small.find(d => d !== small[0] && d.distinct <= 8);
-    if (donut) vis.push(mk({ type: 'donut', title: `${valLabel} by ${donut.label}`, category: [donut.ref], values: [mainRef], layout: { x: 6, y, w: 6, h: 7 } }));
-    y += 7;
-    if (entities[0]) vis.push(mk({ type: 'table', title: `Top 10 ${entities[0].label}`, category: [entities[0].ref], values: values.slice(0, 4).map(v => v.ref), sort: { by: 'value', dir: 'desc' }, topN: 10, layout: { x: 0, y, w: 8, h: 8 }, format: { colorScale: true } }));
-    vis.push(mk({ type: 'narrative', title: 'What the data says', category: [], values: [], layout: { x: entities[0] ? 8 : 0, y, w: entities[0] ? 4 : 12, h: 8 } }));
+    const kpis: ValueField[] = [];
+    const push = (v?: ValueField) => { if (v && !kpis.some(k => k.label === v.label)) kpis.push(v); };
+    push(main);
+    if (main !== count) push(count);
+    push(avg);
+    rates.slice(0, 2).forEach(push);
+    values.filter(v => v !== main && v !== count && v !== avg).forEach(push);
+    const cards = kpis.slice(0, 4);
+    cards.forEach(c => vis.push(mk({ type: 'card', title: c.label, category: [], values: [c.ref], layout: { x: 0, y: 0, w: 3, h: 3 } })));
+    // filters: the best slicing fields
+    small.slice(0, 2).forEach(d => vis.push(mk({ type: 'slicer', title: d.label, category: [d.ref], values: [], layout: { x: 0, y: 0, w: 3, h: 2 } })));
+    if (monthRef) vis.push(mk({ type: main === count ? 'column' : 'area', title: `${valLabel} by month (${dateCol!.name.replace(/\s*\(.*\)\s*$/, '')})`, category: [monthRef], values: [mainRef], layout: { x: 0, y: 0, w: 12, h: 7 }, format: { trend: true, showLabels: main === count } }));
+    if (buckets[0]) vis.push(mk({ type: 'column', title: `${valLabel} by ${buckets[0].label}`, category: [buckets[0].ref], values: [mainRef], sort: { by: 'category', dir: 'asc' }, layout: { x: 0, y: 0, w: 6, h: 7 }, format: { showLabels: true } }));
+    const cat = small.find(d => d.profile?.role === 'category') ?? small[0];
+    if (cat) vis.push(mk({ type: 'bar', title: `${valLabel} by ${cat.label}`, category: [cat.ref], values: [mainRef], sort: { by: 'value', dir: 'desc' }, layout: { x: 0, y: 0, w: 6, h: 7 }, format: { showLabels: true } }));
+    const cat2 = small.find(d => d !== cat && d.profile?.role === 'category');
+    if (avg && (cat2 ?? cat)) vis.push(mk({ type: 'bar', title: `${avg.label} by ${(cat2 ?? cat)!.label}`, category: [(cat2 ?? cat)!.ref], values: [avg.ref], sort: { by: 'value', dir: 'desc' }, layout: { x: 0, y: 0, w: 6, h: 7 }, format: { showLabels: true } }));
+    const donut = small.find(d => d !== cat && d !== cat2 && d.distinct <= 6) ?? small.find(d => d !== cat && d.distinct <= 8);
+    if (donut) vis.push(mk({ type: 'donut', title: `${valLabel} by ${donut.label}`, category: [donut.ref], values: [mainRef], layout: { x: 0, y: 0, w: 6, h: 7 }, format: { showLabels: true } }));
+    if (entities[0]) vis.push(mk({ type: 'table', title: `Top 10 ${entities[0].label} by ${valLabel}`, category: [entities[0].ref], values: [mainRef, ...values.filter(v => v !== main).slice(0, 3).map(v => v.ref)], sort: { by: 'value', dir: 'desc' }, topN: 10, layout: { x: 0, y: 0, w: 8, h: 8 }, format: { colorScale: true } }));
+    vis.push(mk({ type: 'narrative', title: 'What the data says', category: [], values: [], layout: { x: 0, y: 0, w: 12, h: 8 } }));
+    const usedRates = rates.filter(r => cards.includes(r));
     plans.push({
       id: 'overview', title: 'Executive overview', score: 100 + (main ? 20 : 0) + (dateCol ? 10 : 0),
-      summary: `Headline numbers for ${F.name}, how they move over time and where they come from.`,
-      why: `${F.name} is your main table (${fact.rows.toLocaleString()} rows)${main ? ` and ${main.label} looks like the key number` : ''}.`,
-      answers: [`How much ${valLabel.replace(/^Total /, '')} in total?`, dateCol ? 'Is it going up or down?' : 'How does it split?', small[0] ? `Which ${small[0].label} contributes most?` : 'What are the biggest groups?', entities[0] ? `Who are the top 10 ${entities[0].label}?` : ''].filter(Boolean),
-      visuals: vis, measures: [],
+      summary: `Headline numbers for the ${many}, how they move over time and where they come from.`,
+      why: P.story,
+      answers: [
+        main === count ? `How many ${many} are there?` : `How much ${valLabel.replace(/^Total /, '')} in total?`,
+        avg ? `What is the ${avg.label.toLowerCase()}, and where is it worst?` : dateCol ? 'Is it going up or down?' : 'How does it split?',
+        buckets[0] ? `How are the ${many} spread across ${buckets[0].label}?` : cat ? `Which ${cat.label} has the most?` : 'What are the biggest groups?',
+        entities[0] ? `Which ${entities[0].label} matter most?` : '',
+      ].filter(Boolean),
+      visuals: vis, measures: kpiMeasures(usedRates),
+    });
+  }
+
+  // ── Health & risk: averages, buckets, flags and overdue dates ──
+  if ((avg && avg.profile?.kind !== 'percent') || buckets.length || rates.length || P.dueDates.length) {
+    const vis: Visual[] = [];
+    const measures: PlannedMeasure[] = [];
+    const T = qt(F.name);
+    const due = P.dueDates.find(d => d.fillRate >= 0.5);
+    let overdueRef: FieldRef | undefined;
+    if (due) {
+      const asOf = asOfSerial(P);
+      const today = Math.floor((Date.now() - Date.UTC(1899, 11, 30)) / 86400000);
+      const ref = asOf < today - 1 ? (() => { const d = new Date(Date.UTC(1899, 11, 30) + asOf * 86400000); return `DATE(${d.getUTCFullYear()}, ${d.getUTCMonth() + 1}, ${d.getUTCDate()})`; })() : 'TODAY()';
+      measures.push({ key: 'overdue', name: `${cap(many)} past ${due.name.replace(/\s*\(.*\)\s*$/, '')}`, formula: `CALCULATE(COUNTROWS(${T}), ${colRef(F.name, due.name)} < ${ref})`, format: '#,##0' });
+      overdueRef = { measure: NEW_MEASURE + 'overdue' };
+    }
+    vis.push(mk({ type: 'card', title: count.label, category: [], values: [count.ref], layout: { x: 0, y: 0, w: 3, h: 3 } }));
+    if (avg) vis.push(mk({ type: 'card', title: avg.label, category: [], values: [avg.ref], layout: { x: 0, y: 0, w: 3, h: 3 } }));
+    if (overdueRef) vis.push(mk({ type: 'card', title: measures[0].name, category: [], values: [overdueRef], layout: { x: 0, y: 0, w: 3, h: 3 } }));
+    for (const r of rates.slice(0, overdueRef ? 1 : 2)) { vis.push(mk({ type: 'card', title: r.label, category: [], values: [r.ref], layout: { x: 0, y: 0, w: 3, h: 3 } })); measures.push(r.planned!); }
+    if (buckets[0]) {
+      const flag = small.find(d => d.profile?.role === 'flag');
+      vis.push(mk({ type: flag ? 'stackedColumn' : 'column', title: `${count.label} by ${buckets[0].label}${flag ? ` and ${flag.label}` : ''}`, category: [buckets[0].ref], series: flag?.ref, values: [count.ref], sort: { by: 'category', dir: 'asc' }, layout: { x: 0, y: 0, w: 12, h: 7 }, format: { showLabels: !flag } }));
+    }
+    const cats = small.filter(d => d.profile?.role === 'category').slice(0, 2);
+    if (avg) for (const c of cats) vis.push(mk({ type: 'bar', title: `${avg.label} by ${c.label}`, category: [c.ref], values: [avg.ref], sort: { by: 'value', dir: 'desc' }, layout: { x: 0, y: 0, w: 6, h: 8 }, format: { showLabels: true } }));
+    const flagDim = small.find(d => d.profile?.role === 'flag');
+    if (flagDim && cats[0]) vis.push(mk({ type: 'percentColumn', title: `${flagDim.label} mix within each ${cats[0].label}`, category: [cats[0].ref], series: flagDim.ref, values: [count.ref], layout: { x: 0, y: 0, w: 6, h: 8 } }));
+    if (avg && entities[0]) vis.push(mk({ type: 'table', title: `${entities[0].label} with the highest ${avg.label.replace(/^Average /, '').toLowerCase()}`, category: [entities[0].ref], values: [avg.ref, count.ref], sort: { by: 'value', dir: 'desc' }, topN: 10, layout: { x: 0, y: 0, w: 6, h: 8 }, format: { colorScale: true } }));
+    small.slice(0, 2).forEach(d => vis.push(mk({ type: 'slicer', title: d.label, category: [d.ref], values: [], layout: { x: 0, y: 0, w: 3, h: 2 } })));
+    if (vis.length >= 5) plans.push({
+      id: 'health', title: (avg?.profile?.kind === 'duration' && !/^\s*age\s*$/i.test(avg.profile.name)) || P.dueDates.length || buckets.some(b => /ag(e)?ing|overdue|days?|delay|pending|tat|age\b(?! ?group)/i.test(b.label) && !/age ?group/i.test(b.label)) ? 'Ageing & risk' : 'Health check', score: 98,
+      summary: `Where ${many} are waiting longest, how they spread across ${buckets[0]?.label ?? 'groups'}${due ? ` and how many are past ${due.name.replace(/\s*\(.*\)\s*$/, '')}` : ''}.`,
+      why: avg ? `${avg.profile?.name.trim()} is ${avg.profile?.kind === 'duration' ? 'a length of time' : 'a rate'}, so it is averaged, never added up.` : `${F.name} has yes/no and grouped columns that show where attention is needed.`,
+      answers: [avg ? `Where is ${avg.label.toLowerCase()} highest?` : '', buckets[0] ? `How many ${many} sit in each ${buckets[0].label}?` : '', due ? `How many are overdue?` : '', rates[0] ? `What share is ${rates[0].label.replace(/^% /, '')}?` : ''].filter(Boolean),
+      visuals: vis, measures,
     });
   }
 
   // ── 2. Trends & growth (needs a date) ──
-  if (dateCol && main) {
+  // money added up by a joining or start date means little (salary by joining month): count the joiners instead
+  const trendMain = main && P.trendDate?.dateMeaning === 'start' && !main.measure ? count : main;
+  if (dateCol && trendMain) {
     const measures: PlannedMeasure[] = [];
     let baseName: string;
     let baseRef: FieldRef;
-    if (main.measure) { baseName = main.measure.name; baseRef = main.ref; }
+    if (trendMain.measure) { baseName = trendMain.measure.name; baseRef = trendMain.ref; }
     else {
-      baseName = main.label;
-      measures.push({ key: 'base', name: baseName, formula: `SUM(${colRef(F.name, main.col!)})`, format: fact.cols.find(c => c.name === main.col)?.format });
+      // a measure may not share its name with a table ("Employees")
+      baseName = model.wb.tables.some(t => t.name.toLowerCase() === trendMain.label.toLowerCase()) ? `Number of ${trendMain.label.toLowerCase()}` : trendMain.label;
+      const agg = trendMain.ref.agg;
+      const formula = agg === 'count' ? `COUNTROWS(${qt(F.name)})` : `${agg === 'avg' ? 'AVERAGE' : 'SUM'}(${colRef(F.name, trendMain.col!)})`;
+      measures.push({ key: 'base', name: baseName, formula, format: agg === 'count' ? '#,##0' : fact.cols.find(c => c.name === trendMain.col)?.format });
       baseRef = { measure: NEW_MEASURE + 'base' };
     }
-    const ly = `${baseName} last year`, yoy = `${baseName} YoY %`;
-    measures.push({ key: 'ly', name: ly, formula: `CALCULATE([${baseName}], SAMEPERIODLASTYEAR(${colRef(F.name, dateCol.name)}))`, format: main.measure?.format });
-    measures.push({ key: 'yoy', name: yoy, formula: `DIVIDE([${baseName}] - [${ly}], [${ly}])`, format: '0.0%' });
-    measures.push({ key: 'ytd', name: `${baseName} YTD`, formula: `TOTALYTD([${baseName}], ${colRef(F.name, dateCol.name)})`, format: main.measure?.format });
-    const lyRef = { measure: NEW_MEASURE + 'ly' }, yoyRef = { measure: NEW_MEASURE + 'yoy' }, ytdRef = { measure: NEW_MEASURE + 'ytd' };
-    const vis: Visual[] = [
-      mk({ type: 'card', title: baseName, category: [], values: [baseRef], secondary: [lyRef], layout: { x: 0, y: 0, w: 3, h: 3 } }),
-      mk({ type: 'card', title: 'Same period last year', category: [], values: [lyRef], layout: { x: 3, y: 0, w: 3, h: 3 } }),
-      mk({ type: 'card', title: 'Growth vs last year', category: [], values: [yoyRef], layout: { x: 6, y: 0, w: 3, h: 3 } }),
-      mk({ type: 'card', title: 'Year to date', category: [], values: [ytdRef], layout: { x: 9, y: 0, w: 3, h: 3 } }),
-      mk({ type: 'line', title: `${baseName} by month, with trend and 3-month forecast`, category: [monthRef!], values: [baseRef], layout: { x: 0, y: 3, w: 12, h: 8 }, format: { trend: true, forecast: 3 } }),
-      mk({ type: 'line', title: 'Seasonality: each year by month', category: [{ table: F.id, column: dateCol.name, dateLevel: 'month' }], series: { table: F.id, column: dateCol.name, dateLevel: 'year' }, values: [baseRef], layout: { x: 0, y: 11, w: 7, h: 8 } }),
-      mk({ type: 'column', title: `${baseName} by quarter`, category: [{ table: F.id, column: dateCol.name, dateLevel: 'quarter' }], values: [baseRef], layout: { x: 7, y: 11, w: 5, h: 8 }, format: { showLabels: true } }),
-    ];
-    if (small[0]) vis.push(mk({ type: 'table', title: `Growth by ${small[0].label}`, category: [small[0].ref], values: [baseRef, lyRef, yoyRef], sort: { by: 'value', dir: 'desc' }, layout: { x: 0, y: 19, w: 12, h: 7 }, format: { colorScale: true } }));
+    const span = (P.trendDate?.max ?? 0) - (P.trendDate?.min ?? 0);
+    const vis: Visual[] = [];
+    if (span >= 365) {
+      const ly = `${baseName} last year`, yoy = `${baseName} YoY %`;
+      measures.push({ key: 'ly', name: ly, formula: `CALCULATE([${baseName}], SAMEPERIODLASTYEAR(${colRef(F.name, dateCol.name)}))`, format: trendMain.measure?.format });
+      measures.push({ key: 'yoy', name: yoy, formula: `DIVIDE([${baseName}] - [${ly}], [${ly}])`, format: '0.0%' });
+      measures.push({ key: 'ytd', name: `${baseName} YTD`, formula: `TOTALYTD([${baseName}], ${colRef(F.name, dateCol.name)})`, format: trendMain.measure?.format });
+      const lyRef = { measure: NEW_MEASURE + 'ly' }, yoyRef = { measure: NEW_MEASURE + 'yoy' }, ytdRef = { measure: NEW_MEASURE + 'ytd' };
+      vis.push(
+        mk({ type: 'card', title: baseName, category: [], values: [baseRef], secondary: [lyRef], layout: { x: 0, y: 0, w: 3, h: 3 } }),
+        mk({ type: 'card', title: 'Same period last year', category: [], values: [lyRef], layout: { x: 3, y: 0, w: 3, h: 3 } }),
+        mk({ type: 'card', title: 'Growth vs last year', category: [], values: [yoyRef], layout: { x: 6, y: 0, w: 3, h: 3 } }),
+        mk({ type: 'card', title: 'Year to date', category: [], values: [ytdRef], layout: { x: 9, y: 0, w: 3, h: 3 } }),
+        mk({ type: 'line', title: `${baseName} by month, with trend and 3-month forecast`, category: [monthRef!], values: [baseRef], layout: { x: 0, y: 3, w: 12, h: 8 }, format: { trend: true, forecast: 3 } }),
+        mk({ type: 'line', title: 'Seasonality: each year by month', category: [{ table: F.id, column: dateCol.name, dateLevel: 'month' }], series: { table: F.id, column: dateCol.name, dateLevel: 'year' }, values: [baseRef], layout: { x: 0, y: 11, w: 7, h: 8 } }),
+        mk({ type: 'column', title: `${baseName} by quarter`, category: [{ table: F.id, column: dateCol.name, dateLevel: 'quarter' }], values: [baseRef], layout: { x: 7, y: 11, w: 5, h: 8 }, format: { showLabels: true } }),
+      );
+      if (small[0]) vis.push(mk({ type: 'table', title: `Growth by ${small[0].label}`, category: [small[0].ref], values: [baseRef, lyRef, yoyRef], sort: { by: 'value', dir: 'desc' }, layout: { x: 0, y: 19, w: 12, h: 7 }, format: { colorScale: true } }));
+    } else {
+      // less than a year of dates: month by month, by week day, and by the trendMain split
+      vis.push(
+        mk({ type: 'card', title: baseName, category: [], values: [baseRef], layout: { x: 0, y: 0, w: 4, h: 3 } }),
+        mk({ type: 'line', title: `${baseName} by month, with trend and 3-month forecast`, category: [monthRef!], values: [baseRef], layout: { x: 0, y: 3, w: 12, h: 8 }, format: { trend: true, forecast: 3 } }),
+      );
+      if (avg) vis.push(mk({ type: 'card', title: avg.label, category: [], values: [avg.ref], layout: { x: 0, y: 0, w: 4, h: 3 } }), mk({ type: 'line', title: `${avg.label} by month`, category: [monthRef!], values: [avg.ref], layout: { x: 0, y: 0, w: 6, h: 7 } }));
+      if (small[0]) vis.push(mk({ type: 'stackedColumn', title: `${baseName} by month and ${small[0].label}`, category: [monthRef!], series: small[0].ref, values: [baseRef], layout: { x: 0, y: 0, w: 6, h: 7 } }));
+      vis.push(mk({ type: 'column', title: `${baseName} by day of the week`, category: [{ table: F.id, column: dateCol.name, dateLevel: 'weekday' }], values: [baseRef], sort: { by: 'category', dir: 'asc' }, layout: { x: 0, y: 0, w: 6, h: 7 }, format: { showLabels: true } }));
+    }
     plans.push({
-      id: 'trends', title: 'Trends & growth', score: 95,
-      summary: `Month-by-month ${baseName} with a trend line, a forecast, seasonality and growth versus last year.`,
-      why: `${F.name} has dates (${dateCol.name}), so growth and seasonality can be tracked. Last-year, YoY % and YTD measures are created for you.`,
-      answers: ['Are we growing compared with last year?', 'What will the next 3 months look like?', 'Which months are always strong or weak?', small[0] ? `Which ${small[0].label} is growing fastest?` : 'How do quarters compare?'],
+      id: 'trends', title: span >= 365 ? 'Trends & growth' : 'Trends over time', score: 95,
+      summary: span >= 365 ? `Month-by-month ${baseName} with a trend line, a forecast, seasonality and growth versus last year.` : `Month-by-month ${baseName} with a trend line and forecast, and how each ${small[0]?.label ?? 'group'} contributes.`,
+      why: span >= 365 ? `${F.name} has dates (${dateCol.name}), so growth and seasonality can be tracked. Last-year, YoY % and YTD measures are created for you.` : `${F.name} has dates (${dateCol.name}) covering less than a year, so it shows the monthly trend (a year-on-year comparison needs more than a year).`,
+      answers: span >= 365 ? ['Are we growing compared with last year?', 'What will the next 3 months look like?', 'Which months are always strong or weak?', small[0] ? `Which ${small[0].label} is growing fastest?` : 'How do quarters compare?'] : ['Is it going up or down?', 'What will the next 3 months look like?', 'Which days of the week are busiest?'],
       visuals: vis, measures,
     });
   }
@@ -203,8 +315,8 @@ export function recommendDashboards(wb: Workbook, model: Model): DashboardPlan[]
     const vis: Visual[] = [
       mk({ type: 'slicer', title: d.label, category: [d.ref], values: [], layout: { x: 0, y: 0, w: 12, h: 2 } }),
       mk({ type: 'card', title: valLabel, category: [], values: [mainRef], layout: { x: 0, y: 0, w: 4, h: 3 } }),
-      mk({ type: 'card', title: `${F.name} rows`, category: [], values: [countRef], layout: { x: 0, y: 0, w: 4, h: 3 } }),
     ];
+    if (mainRef !== count.ref && mainRef !== countRef) vis.push(mk({ type: 'card', title: count.label, category: [], values: [count.ref], layout: { x: 0, y: 0, w: 4, h: 3 } }));
     if (values[1]) vis.push(mk({ type: 'card', title: values[1].label, category: [], values: [values[1].ref], layout: { x: 0, y: 0, w: 4, h: 3 } }));
     if (monthRef) vis.push(mk({ type: 'line', title: `${valLabel} by month for each ${d.label}`, category: [monthRef], series: d.ref, values: [mainRef], layout: { x: 0, y: 0, w: 12, h: 7 } }));
     vis.push(mk({ type: d.distinct <= 6 ? 'donut' : 'bar', title: `Share of ${valLabel} by ${d.label}`, category: [d.ref], values: [mainRef], sort: { by: 'value', dir: 'desc' }, layout: { x: 0, y: 0, w: 6, h: 8 }, format: { showLabels: true } }));
@@ -221,7 +333,7 @@ export function recommendDashboards(wb: Workbook, model: Model): DashboardPlan[]
     const detailCols = [...(dateCol ? [{ table: F.id, column: dateCol.name, dateLevel: 'day' as const }] : []), ...(entities[0] ? [entities[0].ref] : []), ...small.slice(0, 2).map(d => d.ref)].slice(0, 4);
     const vis: Visual[] = [...filters,
       mk({ type: 'card', title: valLabel, category: [], values: [mainRef], layout: { x: 0, y: 0, w: 6, h: 3 } }),
-      mk({ type: 'card', title: `${F.name} rows`, category: [], values: [countRef], layout: { x: 0, y: 0, w: 6, h: 3 } }),
+      ...(mainRef !== count.ref && mainRef !== countRef ? [mk({ type: 'card', title: count.label, category: [], values: [count.ref], layout: { x: 0, y: 0, w: 6, h: 3 } })] : []),
       mk({ type: 'table', title: `${F.name} details`, category: detailCols.length ? detailCols : [countRef], values: values.slice(0, 4).map(v => v.ref), sort: { by: 'value', dir: 'desc' }, layout: { x: 0, y: 0, w: 12, h: 12 } }),
     ];
     plans.push({ id: 'explorer', title: 'Detail explorer', score: 55,

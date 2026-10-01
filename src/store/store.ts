@@ -4,6 +4,7 @@ import { validationAt, checkValidation } from '../engine/validation';
 import { learn, runProgram } from '../engine/flashfill';
 import { bestSpelling } from '../engine/doctor';
 import { autoFormatSheet } from '../engine/autoformat';
+import { recommendPivots } from '../engine/autopivot';
 import { fetchFxRates } from '../engine/currency';
 import { formatValue } from '../engine/format';
 import { CalcEngine } from '../engine/calc';
@@ -175,6 +176,8 @@ interface Actions {
 
   // pivots
   addPivot(tableId: string): void;
+  /** Build the pivot tables the data calls for (see engine/autopivot) and open the first. Returns how many were added. */
+  autoPivots(): number;
   updatePivot(id: string, p: Partial<PivotDef>): void;
   deletePivot(id: string): void;
   setActivePivot(id?: string): void;
@@ -1157,6 +1160,15 @@ export const useStore = create<Store>((set, get) => {
       const p: PivotDef = { id: newId('pv'), name: `Pivot ${wb.pivots.length + 1}${t ? ' – ' + t.name : ''}`, tableId, rows: [], cols: [], values: [], filters: [], showRowTotals: true, showColTotals: true, showSubtotals: true, valueDisplay: 'raw' };
       get().commit('Add pivot', w => ({ ...w, pivots: [...w.pivots, p] }));
       set({ activePivotId: p.id, view: 'pivot' });
+    },
+    autoPivots() {
+      const { wb, model } = get();
+      const have = new Set(wb.pivots.map(p => p.name.toLowerCase()));
+      const defs = recommendPivots(wb, model).map(p => p.def).filter(d => !have.has(d.name.toLowerCase()));
+      if (!defs.length) { const first = wb.pivots[0]; if (first) set({ activePivotId: first.id, view: 'pivot' }); return 0; }
+      get().commit('Auto pivots', w => ({ ...w, pivots: [...w.pivots, ...defs] }));
+      set({ activePivotId: defs[0].id, view: 'pivot' });
+      return defs.length;
     },
     updatePivot(id, p) { get().commit('Edit pivot', wb => ({ ...wb, pivots: wb.pivots.map(x => (x.id === id ? { ...x, ...p } : x)) })); },
     deletePivot(id) {

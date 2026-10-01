@@ -9,6 +9,7 @@ import { cellKey, parseRange, parseA1, newId } from '../engine/address';
 import { parseCsvText, detectDateOrder, typeGrid } from './csv';
 import { formatValue } from '../engine/format';
 import { detectTables } from './detect';
+import { fixColumnTypes } from './typefix';
 
 export interface ImportedTable { sheetName: string; range: Range; name?: string }
 export interface ImportResult { sheets: Sheet[]; tables: ImportedTable[]; warnings: string[]; names?: NamedRange[] }
@@ -20,7 +21,7 @@ export async function importFile(file: File, dateOrder: 'dmy' | 'mdy' | 'ymd'): 
   const ext = name.split('.').pop()?.toLowerCase() ?? '';
   const buf = new Uint8Array(await file.arrayBuffer());
   if (['csv', 'tsv', 'txt'].includes(ext)) return importCsv(decodeText(buf), name.replace(/\.[^.]+$/, ''), dateOrder, ext === 'tsv' ? '\t' : undefined);
-  return importSpreadsheet(buf);
+  return importSpreadsheet(buf, dateOrder === 'mdy' ? 'mdy' : 'dmy');
 }
 
 function decodeText(buf: Uint8Array): string {
@@ -298,7 +299,7 @@ function collapseColumnStyles(sheet: Sheet) {
   }
 }
 
-export function importSpreadsheet(buf: Uint8Array): ImportResult {
+export function importSpreadsheet(buf: Uint8Array, dateOrder: 'dmy' | 'mdy' = 'dmy'): ImportResult {
   const warnings: string[] = [];
   const wb = XLSX.read(buf, { type: 'array', cellFormula: true, cellNF: true, cellStyles: true, cellDates: false, bookFiles: true, dense: false });
   const files = (wb as unknown as { files?: XlsxFiles }).files;
@@ -402,6 +403,13 @@ export function importSpreadsheet(buf: Uint8Array): ImportResult {
       if (cells < 4) continue;
       tables.push({ sheetName: s.name, range: d.range, name: d.title });
     }
+  }
+  // numbers and dates that were exported as text become real numbers and dates
+  for (const t of tables) {
+    const s = sheets.find(x => x.name === t.sheetName);
+    if (!s) continue;
+    const fixes = fixColumnTypes(s, t.range, dateOrder);
+    if (fixes.length) warnings.push(`Read ${fixes.map(f => `${f.column} as ${f.to === 'date' ? 'dates' : 'numbers'}`).join(', ')} (they were stored as text).`);
   }
   if (!sheets.length) warnings.push('The file contains no sheets.');
   // workbook-level defined names (skip Excel's internal _xlnm.* names and sheet-scoped ones)

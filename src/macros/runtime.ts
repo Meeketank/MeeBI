@@ -5,9 +5,9 @@ import { useStore } from '../store/store';
 import type { CellStyle, Macro, Raw, Sheet, Value, SheetChartType, CondOp, Range } from '../engine/types';
 import { isError } from '../engine/types';
 import { parseRange, parseA1, rangeToA1, lettersToCol, colToLetters, newId } from '../engine/address';
-import { usedExtent, getRaw, getStyle, currentRegion } from '../engine/workbook';
+import { usedExtent, getRaw, getStyle } from '../engine/workbook';
+import { dataBlock as findBlock, matchHeaders } from './block';
 import { makeConditionTest } from '../engine/model';
-import { editDistance } from '../engine/formula/intent';
 import { currencyFormat, defaultCurrencyCode } from '../engine/currency';
 import { askConfirm, askText } from '../ui/ask';
 
@@ -21,30 +21,13 @@ export type MacroOp = CondOp | '=' | '!=' | '<>' | '>' | '>=' | '<' | '<=' | 'is
 export type MacroCondition = [string, MacroOp?, unknown?, unknown?];
 const OPS: Record<string, CondOp> = { '=': 'eq', is: 'eq', '!=': 'neq', '<>': 'neq', '>': 'gt', '>=': 'gte', '<': 'lt', '<=': 'lte' };
 const toOp = (op: string): CondOp => OPS[op] ?? (op as CondOp);
-const normHeader = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '');
-
-/**
- * Header row and data block of a sheet: the first non-empty row is the header,
- * columns are the block around it (so stray cells off to the side are left out),
- * and rows run to the last one with data in those columns (blank rows inside are kept).
- */
-function dataBlock(sh: Sheet): Range | null {
-  const ext = usedExtent(sh);
-  for (let r = 0; r < ext.rows; r++) {
-    const row = sh.rows[r];
-    if (!row?.some(v => v !== null && v !== '')) continue;
-    let c1 = 0; while (c1 < row.length && (row[c1] === null || row[c1] === '')) c1++;
-    const region = currentRegion(sh, r, c1);
-    const filled = (i: number) => { const x = sh.rows[i]; if (!x) return false; for (let c = region.c1; c <= region.c2; c++) if (x[c] !== null && x[c] !== undefined && x[c] !== '') return true; return false; };
-    let r2 = ext.rows - 1;
-    while (r2 > r && !filled(r2)) r2--;
-    return { r1: r, c1: region.c1, r2, c2: region.c2 };
-  }
-  return null;
-}
-
+/** the value of a condition, when it helps pick between similar headings */
+const hintOf = (op: string, v: unknown) => (['eq', 'is', '=', 'contains', 'begins', 'ends'].includes(op) ? v : undefined);
 function sheetApi(initialName: string) {
   let sheetName = initialName;
+  /** which table on the sheet the data helpers work on ("table 2", or a table name); default: the biggest */
+  let tableSel: string | number | undefined;
+  const dataBlock = (sh: Sheet): Range | null => findBlock(sh, useStore.getState().wb.tables, tableSel);
   const s = () => {
     const st = useStore.getState();
     const sh = st.wb.sheets.find(x => x.name.toLowerCase() === sheetName.toLowerCase());
@@ -128,18 +111,29 @@ function sheetApi(initialName: string) {
     columnLetter: (n: number) => colToLetters(n - 1),
 
     // ── data helpers (used by English macros; handy in JavaScript too) ──
-    /** Column letter of a heading, e.g. findColumn("Name") → "B". Accepts a letter too. */
-    findColumn(name: string): string {
+    /** Work on one table of the sheet from now on: useTable(2) or useTable("Sales"). Default is the biggest table. */
+    useTable(which: string | number) { tableSel = which; const sh = s(); if (!dataBlock(sh)) throw new Error(`Sheet "${sh.name}" is empty`); return this; },
+    /**
+     * Column letter of a heading, e.g. findColumn("Name") → "B". Accepts a letter, abbreviations ("dept"),
+     * a single word of a longer heading ("name" → "Client Name") and small typos. When several headings
+     * fit, `value` picks the one that contains it.
+     */
+    findColumn(name: string, value?: unknown): string {
       const sh = s(), b = dataBlock(sh);
       if (!b) throw new Error(`Sheet "${sh.name}" is empty`);
       const heads: { c: number; h: string }[] = [];
       for (let c = b.c1; c <= b.c2; c++) { const v = st().engine.getValue(sh.id, b.r1, c); if (v !== null && v !== '') heads.push({ c, h: String(plain(v)) }); }
-      const want = normHeader(String(name));
-      const hit = heads.find(x => x.h.toLowerCase() === String(name).toLowerCase()) ?? heads.find(x => normHeader(x.h) === want)
-        ?? heads.find(x => want.length >= 3 && (normHeader(x.h).startsWith(want) || normHeader(x.h).includes(want)))
-        ?? heads.find(x => want.length >= 4 && editDistance(normHeader(x.h), want, 2) <= 2);
-      if (hit) return colToLetters(hit.c);
+      const hits = matchHeaders(String(name), heads.map(x => x.h));
+      let hit = hits[0];
+      if (hits.length > 1 && value !== undefined && value !== null && value !== '') {
+        const want = String(value).toLowerCase();
+        const has = (h: string, exact: boolean) => { const c = heads.find(x => x.h === h)!.c; for (let r = b.r1 + 1; r <= b.r2; r++) { const v = st().engine.getValue(sh.id, r, c); if (v === null || v === '') continue; const t = String(plain(v)).toLowerCase(); if (exact ? t === want : t.includes(want)) return true; } return false; };
+        hit = hits.find(h => has(h, true)) ?? hits.find(h => has(h, false)) ?? hit;
+      }
+      if (hit) return colToLetters(heads.find(x => x.h === hit)!.c);
       if (/^[A-Za-z]{1,3}$/.test(String(name))) return String(name).toUpperCase();
+      // the name may not be a heading at all: use the column that holds the value
+      if (value !== undefined && value !== null && value !== '') { try { const h = this.columnWithValue(value); return colToLetters(heads.find(x => x.h === h)?.c ?? b.c1); } catch { /* fall through */ } }
       throw new Error(`No column called "${name}" on sheet "${sh.name}". Columns are: ${heads.map(x => x.h).join(', ') || '(none)'}`);
     },
     /** Headings of the data block. */
@@ -159,13 +153,19 @@ function sheetApi(initialName: string) {
       const sh = s(), b = dataBlock(sh);
       if (!b) return [];
       const conds = (Array.isArray(column) ? column : [[column, op, value, value2] as MacroCondition]).map(([col, o, v, v2]) => ({
-        c: lettersToCol(this.findColumn(col)),
+        c: lettersToCol(this.findColumn(col, hintOf(o ?? 'eq', v))),
         test: makeConditionTest(toOp(o ?? 'eq'), String(v ?? ''), v2 === undefined ? undefined : String(v2)),
+        loose: toOp(o ?? 'eq') === 'eq' && typeof v === 'string' && isNaN(Number(v)) && v.trim().length >= 2 ? v.trim() : undefined,
       }));
       const out: unknown[][] = [];
       const row = (r: number) => { const x: unknown[] = []; for (let j = b.c1; j <= b.c2; j++) x.push(plain(st().engine.getValue(sh.id, r, j))); return x; };
       out.push(row(b.r1));
       for (let r = b.r1 + 1; r <= b.r2; r++) if (conds.every(k => k.test(st().engine.getValue(sh.id, r, k.c)))) out.push(row(r));
+      // nothing matched exactly: "Support" also finds "Support Team", like a search would
+      if (out.length === 1 && conds.some(k => k.loose)) {
+        const loose = conds.map(k => (k.loose ? { ...k, test: makeConditionTest('contains', k.loose, undefined) } : k));
+        for (let r = b.r1 + 1; r <= b.r2; r++) if (loose.every(k => k.test(st().engine.getValue(sh.id, r, k.c)))) out.push(row(r));
+      }
       return out;
     },
     /** Heading of the first column that contains `value` (used when a filter names only a value). */
@@ -184,7 +184,7 @@ function sheetApi(initialName: string) {
       tick();
       const sh = s(), b = dataBlock(sh);
       if (!b) throw new Error(`Sheet "${sh.name}" is empty`);
-      const c = lettersToCol(this.findColumn(column));
+      const c = lettersToCol(this.findColumn(column, hintOf(op, value)));
       const crit = { kind: 'condition' as const, op: toOp(op), value: String(value ?? ''), value2: value2 === undefined ? undefined : String(value2) };
       st().updateSheet(sh.id, x => ({ ...x, filter: { range: x.filter?.range ?? b, criteria: { ...(x.filter?.criteria ?? {}), [c]: crit } } }), 'Filter');
     },
@@ -222,7 +222,7 @@ function sheetApi(initialName: string) {
       tick();
       const sh = s(), b = dataBlock(sh);
       if (!b) return 0;
-      const c = lettersToCol(this.findColumn(column));
+      const c = lettersToCol(this.findColumn(column, hintOf(op, value)));
       const test = makeConditionTest(toOp(op), String(value ?? ''), value2 === undefined ? undefined : String(value2));
       const kept: Raw[][] = [];
       let removed = 0;
@@ -253,7 +253,7 @@ function sheetApi(initialName: string) {
       tick();
       const sh = s(), b = dataBlock(sh);
       if (!b) return 0;
-      const c = lettersToCol(this.findColumn(column));
+      const c = lettersToCol(this.findColumn(column, hintOf(op, value)));
       const test = makeConditionTest(toOp(op), String(value ?? ''), value2 === undefined ? undefined : String(value2));
       let n = 0;
       for (let r = b.r1 + 1; r <= b.r2; r++) if (test(st().engine.getValue(sh.id, r, c))) { st().styleRange(sh.id, { r1: r, c1: b.c1, r2: r, c2: b.c2 }, { bg: color }); n++; }

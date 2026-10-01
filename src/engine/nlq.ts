@@ -5,6 +5,8 @@
 import type { FieldRef, Visual, VisualType, VisualFilter, Agg, DateLevel } from './types';
 import type { Model } from './model';
 import { distinctValues } from './query';
+import { profileWorkbook, sensibleAgg } from './understand';
+import { editDistance } from './formula/intent';
 
 interface Phrase { words: string[]; kind: 'measure' | 'column' | 'table' | 'value'; ref: FieldRef; tableId?: string; value?: string; type?: string }
 
@@ -29,19 +31,26 @@ const LEVEL_WORDS: [RegExp, DateLevel][] = [
 
 function buildPhrases(model: Model): Phrase[] {
   const out: Phrase[] = [];
+  const profiles = profileWorkbook(model);
   for (const m of model.wb.measures) out.push({ words: norm(m.name).split(' '), kind: 'measure', ref: { measure: m.id } });
   for (const t of model.wb.tables) {
     const ds = model.dataset(t.id);
     if (!ds) continue;
     out.push({ words: norm(t.name).split(' '), kind: 'table', ref: { table: t.id }, tableId: t.id });
+    // what each row is ("requisitions", "orders") also names the table
+    const prof = profiles.find(p => p.table.id === t.id);
+    if (prof && prof.subject.many !== 'rows') out.push({ words: norm(prof.subject.many).split(' '), kind: 'table', ref: { table: t.id }, tableId: t.id });
     ds.headers.forEach((h, i) => {
       const w = norm(h).split(' ').filter(Boolean);
       if (!w.length) return;
       out.push({ words: w, kind: 'column', ref: { table: t.id, column: h }, tableId: t.id, type: ds.types[i] });
       // "product category" → Products[Category]
       out.push({ words: [...norm(t.name).split(' '), ...w], kind: 'column', ref: { table: t.id, column: h }, tableId: t.id, type: ds.types[i] });
-      // "customer name" style: also match without an "id"/"name" suffix
-      if (w.length > 1 && /^(name|id|code)$/.test(w[w.length - 1])) out.push({ words: w.slice(0, -1), kind: 'column', ref: { table: t.id, column: h }, tableId: t.id, type: ds.types[i] });
+      // "customer name" style: also match without an "id"/"name"/"value" suffix, or a "(MM-DD-YYYY)" note
+      const role = profiles.find(p => p.table.id === t.id)?.columns[i]?.role;
+      if (w.length > 1 && /^(name|id|code|value|values|type)$/.test(w[w.length - 1]) && role !== 'id') out.push({ words: w.slice(0, -1), kind: 'column', ref: { table: t.id, column: h }, tableId: t.id, type: ds.types[i] });
+      const bare = norm(h.replace(/\s*\([^)]*\)\s*$/, '')).split(' ').filter(Boolean);
+      if (bare.length && bare.length < w.length) out.push({ words: bare, kind: 'column', ref: { table: t.id, column: h }, tableId: t.id, type: ds.types[i] });
       if (ds.types[i] === 'text') {
         for (const v of distinctValues(model, { table: t.id, column: h }, [], 200)) {
           const vw = norm(v.label).split(' ').filter(Boolean);
@@ -62,7 +71,7 @@ function matchPhrases(tokens: string[], phrases: Phrase[]): { start: number; end
       const n = p.words.length;
       if (n === 0 || i + n > tokens.length) continue;
       let ok = true;
-      for (let j = 0; j < n; j++) { const a = tokens[i + j], b = p.words[j]; if (a !== b && plural(a) !== plural(b)) { ok = false; break; } }
+      for (let j = 0; j < n; j++) { const a = tokens[i + j], b = p.words[j]; if (a !== b && plural(a) !== plural(b) && !(a.length >= 4 && b.length >= 4 && p.kind !== 'value' && editDistance(a, b, 1) <= 1)) { ok = false; break; } }
       if (!ok) continue;
       // prefer longer phrases, then measures > columns > tables > values
       const rank = { measure: 3, column: 2, table: 1, value: 0 }[p.kind];
@@ -109,7 +118,9 @@ export function answer(question: string, model: Model): NlqResult | null {
     if (isCategoryPart || (h.p.type !== 'number' && byIdx < 0 && values.length && !category.length)) {
       category.push(h.p.type === 'date' ? { ...h.p.ref, dateLevel: level ?? 'yearMonth' } : h.p.ref);
     } else if (h.p.type === 'number') {
-      values.push({ ...h.p.ref, agg: agg && agg !== 'count' ? agg : agg === 'count' ? 'count' : 'sum' });
+      // no word for how to summarise: days and rates are averaged, amounts are totalled
+      const prof = profileWorkbook(model).find(p => p.table.id === h.p.tableId)?.columns.find(c => c.name === h.p.ref.column);
+      values.push({ ...h.p.ref, agg: agg && agg !== 'count' ? agg : agg === 'count' ? 'count' : sensibleAgg(prof) });
     } else if (agg === 'count' || agg === 'countDistinct') {
       values.push({ ...h.p.ref, agg: agg === 'count' && /\b(how many|number of)\b/.test(q) ? 'countDistinct' : agg });
     } else {
@@ -128,7 +139,9 @@ export function answer(question: string, model: Model): NlqResult | null {
     const tid = countTable ?? category[0]?.table ?? model.wb.tables[0]?.id;
     const ds = tid ? model.dataset(tid) : null;
     if (!tid || !ds) return null;
-    values.push({ table: tid, column: ds.headers[0], agg: 'count', label: `Count of ${model.table(tid)?.name}` });
+    const prof = profileWorkbook(model).find(p => p.table.id === tid);
+    const many = prof && prof.subject.many !== 'rows' ? prof.subject.many.replace(/^\w/, c => c.toUpperCase()) : `Count of ${model.table(tid)?.name}`;
+    values.push({ table: tid, column: prof?.countCol.name ?? ds.headers[0], agg: 'count', label: many });
   }
   if (yearM) {
     const tid = values[0]?.table ?? (values[0]?.measure ? model.measure(values[0].measure)?.tableId : undefined) ?? model.wb.tables[0]?.id;
@@ -142,17 +155,18 @@ export function answer(question: string, model: Model): NlqResult | null {
     else if (category.length > 1) type = 'table';
     else type = top || bottom ? 'bar' : 'column';
   }
+  const isBucket = (f?: FieldRef) => !!f && profileWorkbook(model).find(p => p.table.id === f.table)?.columns.find(c => c.name === f.column)?.role === 'bucket';
   const n = top ? +top[2] : bottom ? +bottom[2] : undefined;
   const visual: Omit<Visual, 'id' | 'layout'> = {
     type, category, values: type === 'pie' || type === 'donut' || type === 'treemap' ? values.slice(0, 1) : values, filters,
-    sort: category.some(c => c.dateLevel) ? { by: 'category', dir: 'asc' } : { by: 'value', dir: bottom ? 'asc' : 'desc' },
+    sort: category.some(c => c.dateLevel) || isBucket(category[0]) ? { by: 'category', dir: 'asc' } : { by: 'value', dir: bottom ? 'asc' : 'desc' },
     topN: n, format: { showLegend: true, showLabels: !!n || type === 'bar' },
     title: question.trim().replace(/^\w/, c => c.toUpperCase()).replace(/\?$/, ''),
   };
   if (bottom && n) visual.topN = -n;
   explain.push(`Showing ${visual.values.map(v => model.fieldLabel(v)).join(', ')}`);
   if (category.length) explain.push(`by ${category.map(c => model.fieldLabel(c)).join(' and ')}`);
-  if (filters.length) explain.push(`filtered to ${filters.map(f => `${model.fieldLabel(f.field)} = ${f.values?.map(k => k.replace(/^[a-z]+/, '')).join(', ')}`).join('; ')}`);
+  if (filters.length) explain.push(`filtered to ${filters.map(f => `${model.fieldLabel(f.field)} = ${f.values?.map(k => k.replace(/^[snb]/, '')).join(', ')}`).join('; ')}`);
   if (n) explain.push(`${bottom ? 'bottom' : 'top'} ${n}`);
   const confidence = Math.min(1, 0.4 + hits.length * 0.2);
   return { visual, interpretation: explain.join(' ') + ` as a ${type}.`, confidence };

@@ -2,6 +2,7 @@
 
 import { CellError, isError, type FieldRef, type VisualFilter, type Value, type PivotDef } from './types';
 import { Model, Acc, keyOf, BLANK_KEY, type CatKey } from './model';
+import { naturalCompare } from './understand';
 
 export interface QueryInput {
   category: FieldRef[];
@@ -163,7 +164,7 @@ export function cmpSort(a: number | string, b: number | string): number {
   if (typeof a === 'number' && typeof b === 'number') return a - b;
   if (typeof a === 'number') return -1;
   if (typeof b === 'number') return 1;
-  return a < b ? -1 : a > b ? 1 : 0;
+  return naturalCompare(a, b);
 }
 
 /** Distinct values of a field (for slicers and filter pickers), respecting other filters. */

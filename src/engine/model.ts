@@ -145,7 +145,7 @@ export class Model {
       cols.push(col); types.push(type); formats.push(fmt);
     }
     const colIndex = new Map<string, number>();
-    info.headers.forEach((h, i) => colIndex.set(h.toLowerCase(), i));
+    info.headers.forEach((h, i) => { colIndex.set(h.toLowerCase(), i); if (!colIndex.has(h.trim().toLowerCase())) colIndex.set(h.trim().toLowerCase(), i); });
     const ds: Dataset = { table: t, headers: info.headers, cols, types, formats, rowCount: n, colIndex };
     this.cache.set(tableId, { gen: this.engine.generation, wb: this.wb, ds });
     return ds;
@@ -154,7 +154,7 @@ export class Model {
   column(tableId: string, name: string): { ds: Dataset; idx: number } | null {
     const ds = this.dataset(tableId);
     if (!ds) return null;
-    const idx = ds.colIndex.get(name.toLowerCase());
+    const idx = ds.colIndex.get(name.toLowerCase()) ?? ds.colIndex.get(name.trim().toLowerCase());
     return idx === undefined ? null : { ds, idx };
   }
 
@@ -431,7 +431,7 @@ export class Model {
         const ds = this.dataset(t.id)!;
         let c1 = 0, c2 = ds.headers.length - 1;
         if (st.cols) {
-          const a = ds.colIndex.get(st.cols[0].toLowerCase());
+          const a = ds.colIndex.get(st.cols[0].toLowerCase()) ?? ds.colIndex.get(st.cols[0].trim().toLowerCase());
           if (a === undefined) throw new CellError('#REF!', `No column ${st.table}[${st.cols[0]}]`);
           c1 = c2 = a;
           if (st.cols[1]) { const b = ds.colIndex.get(st.cols[1].toLowerCase()); if (b !== undefined) c2 = b; }

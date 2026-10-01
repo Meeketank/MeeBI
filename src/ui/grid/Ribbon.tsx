@@ -6,8 +6,9 @@ import {
   Search, Table2, LayoutGrid, BarChart3, FunctionSquare, Snowflake, Grid3x3, Eraser, Rows, Columns, Trash2, Crosshair, Target, Split, CopyPlus,
   Database, Link2, Calculator, ZoomIn, ZoomOut, Square, Replace, Upload, Settings2, TableProperties, Eye, ListFilter,
   StickyNote, Tag, Sparkles, Layers, ListChecks, Lock, Unlock, History, Code2, Circle, Play, Printer, RectangleHorizontal, RectangleVertical, Crop, Expand, Heading,
-  Globe, ArrowRightLeft, RefreshCw, MessageSquare,
+  Globe, ArrowRightLeft, RefreshCw, MessageSquare, Rocket, Stethoscope, Lightbulb, Wand2,
 } from 'lucide-react';
+import { autopilot } from '../insights/Automation';
 import { defaultPageSetup } from './SheetPrint';
 import { rangeToA1 } from '../../engine/address';
 import type { PageSetup } from '../../engine/types';
@@ -29,7 +30,7 @@ import { quickChartFromSelection } from '../report/quick';
 import { insertChart, CHART_TYPES } from './SheetCharts';
 import { importIntoWorkbook } from '../shell/fileActions';
 
-type Tab = 'Home' | 'Insert' | 'Page Layout' | 'Formulas' | 'Data' | 'Review' | 'View' | 'Developer';
+type Tab = 'Auto' | 'Home' | 'Insert' | 'Page Layout' | 'Formulas' | 'Data' | 'Review' | 'View' | 'Developer';
 
 const FONTS = ['Inter', 'Arial', 'Calibri', 'Cambria', 'Courier New', 'Georgia', 'Segoe UI', 'Tahoma', 'Times New Roman', 'Verdana'];
 const SIZES = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 36, 48];
@@ -44,7 +45,7 @@ function Group({ label, children }: { label: string; children: ReactNode }) {
 }
 
 export function Ribbon() {
-  const [tab, setTab] = useState<Tab>('Home');
+  const [tab, setTab] = useState<Tab>('Auto');
   const sheet = useStore(s => s.wb.sheets.find(x => x.id === s.activeSheetId) ?? s.wb.sheets[0]);
   const sel = useStore(s => s.selections[s.activeSheetId]);
   useStore(s => s.gen);
@@ -119,7 +120,7 @@ export function Ribbon() {
     }, 'Borders');
   };
 
-  const tabs: Tab[] = ['Home', 'Insert', 'Page Layout', 'Formulas', 'Data', 'Review', 'View', 'Developer'];
+  const tabs: Tab[] = ['Auto', 'Home', 'Insert', 'Page Layout', 'Formulas', 'Data', 'Review', 'View', 'Developer'];
   const ps = { ...defaultPageSetup(), ...sheet.pageSetup };
   const setPage = (patch: Partial<PageSetup>, label = 'Page setup') => s().updateSheet(sheet.id, x => ({ ...x, pageSetup: { ...x.pageSetup, ...patch } }), label);
 
@@ -128,10 +129,34 @@ export function Ribbon() {
       <div className="no-scrollbar flex items-center gap-1 overflow-x-auto px-2 pt-1">
         {tabs.map(t => (
           <button type="button" key={t} onClick={() => setTab(t)}
-            className={cx('shrink-0 whitespace-nowrap rounded-t-md px-3 py-1 text-[13px]', tab === t ? 'bg-white font-semibold text-blue-700 shadow-[0_-1px_0_#e2e8f0,1px_0_0_#e2e8f0,-1px_0_0_#e2e8f0]' : 'text-slate-600 hover:bg-slate-200/60')}>{t}</button>
+            className={cx('shrink-0 whitespace-nowrap rounded-t-md px-3 py-1 text-[13px]', tab === t ? 'bg-white font-semibold text-blue-700 shadow-[0_-1px_0_#e2e8f0,1px_0_0_#e2e8f0,-1px_0_0_#e2e8f0]' : 'text-slate-600 hover:bg-slate-200/60')}>
+            {t === 'Auto' ? <span className="flex items-center gap-1"><Sparkles className="h-3.5 w-3.5 text-violet-600" />Auto</span> : t}
+          </button>
         ))}
       </div>
       <div className="flex min-h-[48px] items-stretch overflow-x-auto bg-white px-1 py-1">
+        {tab === 'Auto' && (
+          <>
+            <Group label="One click">
+              <AutoTile icon={<Rocket className="h-4 w-4" />} tone="violet" label="Do everything" title="Autopilot: clean the data, build dashboards and show what stands out" onClick={() => { void autopilot(); }} />
+            </Group>
+            <Group label="This sheet">
+              <AutoTile icon={<Sparkles className="h-4 w-4" />} tone="violet" label="Auto-format" title="Title, bold centred headings, alignment by column, number formats, readable colours, frozen heading, fitted widths" onClick={() => { const ch = s().autoFormat(); s().toast(ch.length ? `Auto-format: ${ch.join(', ')}.` : 'This sheet is already tidy.', ch.length ? 'success' : 'info'); }} />
+              <AutoTile icon={<Stethoscope className="h-4 w-4" />} tone="emerald" label="Clean data" title="Data Doctor: find and fix spaces, text numbers, text dates, spelling variants, duplicates and empty rows" onClick={() => ui.open('doctor')} />
+            </Group>
+            <Group label="Understand">
+              <AutoTile icon={<Lightbulb className="h-4 w-4" />} tone="amber" label="Insights" title="What the data says: overdue items, where averages are worst, shares, unusual records, trends" onClick={() => ui.open('insights')} />
+              <AutoTile icon={<Wand2 className="h-4 w-4" />} tone="blue" label="Dashboards" title="Ready-made dashboards built from what the data means" onClick={() => ui.open('recommend')} />
+              <AutoTile icon={<LayoutGrid className="h-4 w-4" />} tone="blue" label="Pivot tables" title="Build the pivot tables this data calls for" onClick={() => { const n = s().autoPivots(); s().toast(n ? `Built ${n} pivot table${n > 1 ? 's' : ''}. Pick one on the left.` : 'The suggested pivot tables are already here.', n ? 'success' : 'info'); }} />
+              <AutoTile icon={<BarChart3 className="h-4 w-4" />} tone="blue" label="Chart" title="Chart the selected cells (or the table around the cursor)" onClick={() => quickChartFromSelection()} />
+            </Group>
+            <Group label="Plain English">
+              <AutoTile icon={<MessageSquare className="h-4 w-4" />} tone="slate" label="Ask a question" title="e.g. average aging by practice, how many critical requisitions in Pune" onClick={() => ui.open('ask')} />
+              <AutoTile icon={<Code2 className="h-4 w-4" />} tone="slate" label="Do steps in English" title="e.g. open Sheet1, filter Location is Pune and copy the rows to a new sheet called Pune" onClick={() => ui.open('macros', { english: '' })} />
+              <AutoTile icon={<FunctionSquare className="h-4 w-4" />} tone="slate" label="Formula in English" title="Starts a formula in the selected cell: type what you want in words (e.g. biggest value, weighted average) and pick the suggestion" onClick={() => useEdit.getState().start(sheet.id, anchor.r, anchor.c, '=', 'edit')} />
+            </Group>
+          </>
+        )}
         {tab === 'Home' && (
           <>
             <Group label="Clipboard">
@@ -444,6 +469,22 @@ export function Ribbon() {
     }
     s().addPivot(t.id);
   }
+}
+
+const TILE_TONE: Record<string, string> = {
+  violet: 'text-violet-700 bg-violet-50 ring-violet-200 hover:bg-violet-100', blue: 'text-blue-700 bg-blue-50 ring-blue-200 hover:bg-blue-100',
+  emerald: 'text-emerald-700 bg-emerald-50 ring-emerald-200 hover:bg-emerald-100', amber: 'text-amber-800 bg-amber-50 ring-amber-200 hover:bg-amber-100',
+  slate: 'text-slate-700 bg-slate-50 ring-slate-200 hover:bg-slate-100',
+};
+
+/** A prominent one-click button on the Auto tab. */
+function AutoTile({ icon, label, onClick, title, tone = 'slate' }: { icon: ReactNode; label: string; onClick: () => void; title?: string; tone?: keyof typeof TILE_TONE }) {
+  return (
+    <button type="button" onClick={onClick} title={title ?? label}
+      className={cx('mx-0.5 flex h-[30px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-xs font-medium ring-1 transition-colors', TILE_TONE[tone])}>
+      {icon}<span>{label}</span>
+    </button>
+  );
 }
 
 function RibbonBig({ icon, label, onClick, active, disabled, title }: { icon: ReactNode; label: string; onClick: () => void; active?: boolean; disabled?: boolean; title?: string }) {
