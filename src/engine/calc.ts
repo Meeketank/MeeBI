@@ -409,7 +409,8 @@ export class CalcEngine {
     if (st.cols) {
       const info = this.tableInfo(t)!;
       const idx = (name: string) => {
-        const i = info.headers.findIndex(h => h.toLowerCase() === name.toLowerCase());
+        let i = info.headers.findIndex(h => h.toLowerCase() === name.toLowerCase());
+        if (i < 0) i = info.headers.findIndex(h => h.trim().toLowerCase() === name.trim().toLowerCase());
         if (i < 0) throw new CellError('#REF!', `No column [${name}] in ${t.name}`);
         return t.c1 + i;
       };

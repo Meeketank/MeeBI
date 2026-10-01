@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Sparkles, Check, LayoutDashboard, Wand2 } from 'lucide-react';
 import { useStore } from '../../store/store';
 import { Modal, Btn, EmptyState, TextInput, cx } from '../common';
-import { recommendDashboards, planFromDescription, NEW_MEASURE, type DashboardPlan } from '../../engine/recommend';
+import { recommendDashboards, analyzeModel, planFromDescription, NEW_MEASURE, type DashboardPlan } from '../../engine/recommend';
 import { answer } from '../../engine/nlq';
 import type { Visual, FieldRef } from '../../engine/types';
 import { newId } from '../../engine/address';
@@ -81,9 +81,13 @@ export function RecommendDialog({ onClose }: { onClose: () => void }) {
   const examples = useMemo(() => {
     const p = plans[0]; if (!p) return [];
     const v = p.visuals.find(x => x.type === 'card')?.title ?? 'total';
-    const dims = [...new Set(plans.flatMap(x => x.visuals.flatMap(y => y.category.map(c => c.column).filter(Boolean))))].filter(c => !/date/i.test(c!)).slice(0, 3);
-    return [`${v} by ${dims[0] ?? 'category'}, monthly trend, top 10 ${dims[2] ?? dims[1] ?? 'items'}, summary`, `${v} by ${dims[1] ?? dims[0]} as a pie, ${v} by month with forecast, filters`];
-  }, [plans]);
+    // group by the main splits; "top 10" only for names (clients, products), never for buckets
+    const a = analyzeModel(wb, model);
+    const groups = (a?.small ?? []).filter(d => d.profile?.role === 'category' || d.profile?.role === 'bucket').map(d => d.label);
+    const named = a?.entities[0]?.label;
+    const g0 = groups[0] ?? 'category', g1 = groups[1] ?? g0;
+    return [`${v} by ${g0}, monthly trend${named ? `, top 10 ${named}` : ''}, summary`, `${v} by ${g1} as a pie, ${v} by month with forecast, filters`];
+  }, [plans, wb, model]);
   const create = (p: DashboardPlan, navigate = true) => { applyPlan(p, { navigate }); setDone(d => new Set(d).add(p.id)); };
   const createAll = () => {
     const todo = plans.filter(p => !done.has(p.id));

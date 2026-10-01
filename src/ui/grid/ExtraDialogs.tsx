@@ -8,6 +8,7 @@ import { validationAt, listOptions } from '../../engine/validation';
 import type { DataValidation, ValidationRule, NamedRange, Macro } from '../../engine/types';
 import { runMacro, MACRO_API_DOC, type MacroResult } from '../../macros/runtime';
 import { translateEnglish, ENGLISH_EXAMPLES } from '../../macros/english';
+import { blockHeaders } from '../../macros/block';
 import { askConfirm } from '../ask';
 import { PowerQueryDialog } from '../data/PowerQuery';
 import { VersionsDialog, ExplainDialog, AskDialog } from '../insights/Insights';
@@ -231,8 +232,7 @@ function MacroDialog({ onClose, initial }: { onClose: () => void; initial?: { co
     const headersOf = (sheet: string | null) => {
       const sh = sheet ? s.wb.sheets.find(x => x.name.toLowerCase() === sheet.toLowerCase()) : s.wb.sheets.find(x => x.id === s.activeSheetId);
       if (!sh) return [];
-      const row = sh.rows.find(r => r?.some(v => v !== null && v !== ''));
-      return (row ?? []).filter(v => typeof v === 'string' && v.trim()).map(v => String(v).trim());
+      return blockHeaders(sh, s.wb.tables);
     };
     return translateEnglish(english, wbSheets.map(x => x.name), headersOf);
   }, [mode, english, wbSheets]);

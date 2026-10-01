@@ -1,3 +1,4 @@
+import { readableOn } from '../../engine/color';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, Filter as FilterIcon } from 'lucide-react';
 import { currencyFormat, defaultCurrencyCode } from '../../engine/currency';
@@ -690,6 +691,8 @@ export function Grid() {
     let color = st.fc;
     if (showFormulas && isFormula(raw)) text = raw as string;
     else { const f = formatValue(v, st.nf); text = f.text; if (f.color) color = f.color; }
+    // never draw text that can't be seen on its fill (e.g. dark text on a table's dark header)
+    color = readableOn(color, st.bg);
     const isNum = typeof v === 'number' && !(showFormulas && isFormula(raw));
     if (isNum && !st.wrap && text.length > 3) {
       // numbers that don't fit show ### like Excel
@@ -704,7 +707,8 @@ export function Grid() {
       let cc = c + 1;
       while (width < need && cc <= p.c2 + 3 && cc < sheet.colCount) {
         const nraw = sheet.rows[r]?.[cc];
-        if ((nraw !== null && nraw !== undefined && nraw !== '') || getValue(r, cc) !== null || mergeInfo.covered.has(cellKey(r, cc)) || mergeInfo.anchors.has(cellKey(r, cc))) break;
+        const nv = getValue(r, cc);
+        if ((nraw !== null && nraw !== undefined && nraw !== '') || (nv !== null && nv !== undefined && nv !== '') || mergeInfo.covered.has(cellKey(r, cc)) || mergeInfo.anchors.has(cellKey(r, cc))) break;
         width += cols.size(cc);
         cc++;
       }

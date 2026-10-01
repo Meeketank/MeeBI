@@ -1,16 +1,21 @@
-// Auto Insights: scans the data model and writes plain-English findings —
-// trend, latest-period change, spikes and dips, top contributors, 80/20
-// concentration, fastest growing / declining segments and correlated measures.
-// Each insight carries a ready-made visual so it can be added to a report.
+// Auto Insights: reads the data the way an analyst would (see understand.ts)
+// and writes plain-English findings that matter: what the data is about, how
+// things spread across ordered groups (e.g. aging buckets), where an average
+// is worst, what share is flagged (critical, billable…), what is overdue,
+// unusual records, the most common items in list columns, trends, spikes,
+// movers, concentration and correlated numbers. Each insight carries a
+// ready-made visual so it can be added to a report.
 
 import type { Workbook, Visual, VisualFilter, Value, FieldRef } from './types';
 import type { Model } from './model';
 import { runQuery, type QueryRow } from './query';
-import { analyzeModel, type DimField, type ValueField } from './recommend';
+import { analyzeModel, type DimField, type ModelAnalysis } from './recommend';
 import { formatValue } from './format';
 import { BLANK_KEY } from './model';
+import { splitMulti, asOfSerial, type ColumnProfile } from './understand';
 
-export type InsightKind = 'trend' | 'change' | 'spike' | 'dip' | 'top' | 'concentration' | 'rising' | 'falling' | 'correlation' | 'quality';
+export type InsightKind = 'summary' | 'trend' | 'change' | 'spike' | 'dip' | 'top' | 'concentration' | 'rising' | 'falling' | 'correlation' | 'quality'
+  | 'bucket' | 'average' | 'share' | 'overdue' | 'outlier' | 'list';
 export interface Insight {
   id: string;
   kind: InsightKind;
@@ -23,6 +28,7 @@ export interface Insight {
 
 const num = (v: Value) => (typeof v === 'number' && isFinite(v) ? v : null);
 const pct = (x: number) => `${x >= 0 ? '+' : ''}${(x * 100).toFixed(Math.abs(x) < 0.1 ? 1 : 0)}%`;
+const share = (x: number) => `${(x * 100).toFixed(x < 0.1 && x > 0 ? 1 : 0)}%`;
 let n = 0;
 const iid = () => `in${Date.now().toString(36)}${(n++).toString(36)}`;
 
@@ -49,21 +55,313 @@ function pearson(a: number[], b: number[]) {
   return sa && sb ? s / Math.sqrt(sa * sb) : 0;
 }
 
-/** Find insights in the data, optionally under report/page filters. */
-export function findInsights(wb: Workbook, model: Model, filters: VisualFilter[] = [], limit = 12): Insight[] {
-  const a = analyzeModel(wb, model);
-  if (!a || !a.main) return [];
-  const out: Insight[] = [];
-  const V = a.main, fmtV = model.fieldFormat(V.ref) ?? '#,##0';
-  const f = (x: number) => formatValue(x, fmtV).text;
-  const name = V.label.replace(/^Total /, '');
+const today = () => Math.floor((Date.now() - Date.UTC(1899, 11, 30)) / 86400000);
 
-  // ── time-based ──
-  let monthRows: QueryRow[] = [];
-  if (a.monthRef) {
-    const res = runQuery(model, { category: [a.monthRef], values: [V.ref], filters });
-    monthRows = res.rows.filter(r => r.keys[0] && r.keys[0].key !== BLANK_KEY && /^ym\d/.test(r.keys[0].key) && num(r.values[0]) !== null).sort((x, y) => (x.keys[0].sort as number) - (y.keys[0].sort as number));
+/**
+ * The date a file describes. A report exported a while ago (its latest date is more than a month old)
+ * is read as of that latest date, so "overdue" means overdue when it was made, not today.
+ */
+export function asOfDate(a: ModelAnalysis, now = today()): number { return asOfSerial(a.profile, now); }
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const dateText = (serial: number) => { const d = new Date(Date.UTC(1899, 11, 30) + serial * 86400000); return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`; };
+/** "Client Name" → "clients", "Recruiter Name" → "recruiters" */
+export function entityNoun(label: string): string {
+  const w = label.replace(/\s*\([^)]*\)\s*$/, '').replace(/\b(name|names|value|values|title)\b/gi, '').replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+  if (!w || w.length > 24) return `${label} values`;
+  return w.endsWith('s') ? w : w.replace(/([^aeiou])y$/, '$1ie') + 's';
+}
+
+/** Find insights in the data, optionally under report/page filters. */
+export function findInsights(wb: Workbook, model: Model, filters: VisualFilter[] = [], limit = 12, now = today()): Insight[] {
+  const a = analyzeModel(wb, model);
+  if (!a) return [];
+  const out: Insight[] = [];
+  const safe = (fn: () => void) => { try { fn(); } catch { /* one finding failing must not hide the others */ } };
+  safe(() => summaryInsight(a, model, filters, out));
+  safe(() => dueInsights(a, model, filters, out, asOfDate(a, now)));
+  safe(() => bucketInsights(a, model, filters, out));
+  safe(() => averageInsights(a, model, filters, out));
+  safe(() => shareInsights(a, model, filters, out));
+  safe(() => outlierInsights(a, model, filters, out));
+  safe(() => listInsights(a, model, filters, out));
+  if (a.main) {
+    safe(() => timeInsights(a, model, filters, out));
+    safe(() => contributorInsights(a, model, filters, out));
+    safe(() => moverInsights(a, model, filters, out));
+    safe(() => correlationInsights(a, model, filters, out));
   }
+  safe(() => qualityInsights(a, model, out));
+  // keep the strongest few of each kind so one kind can't crowd out the rest
+  const sorted = out.sort((x, y) => y.score - x.score);
+  const perKind = new Map<InsightKind, number>();
+  const picked: Insight[] = [];
+  for (const i of sorted) {
+    const k = perKind.get(i.kind) ?? 0;
+    if (k >= (i.kind === 'share' ? 3 : 2)) continue;
+    perKind.set(i.kind, k + 1);
+    picked.push(i);
+  }
+  return picked.slice(0, limit);
+}
+
+// ── helpers ──────────────────────────────────────────────────────────────
+
+const fmtNum = (model: Model, f: FieldRef, x: number) => {
+  const fm = model.fieldFormat(f);
+  if (fm) return formatValue(x, fm).text;
+  return Math.abs(x) >= 100 || Number.isInteger(x) ? Math.round(x).toLocaleString('en-US') : x.toFixed(1);
+};
+const groupRows = (model: Model, d: DimField | FieldRef, v: FieldRef, filters: VisualFilter[]): QueryRow[] =>
+  runQuery(model, { category: ['ref' in d ? d.ref : d], values: [v], filters }).rows
+    .filter(r => num(r.values[0]) !== null && r.keys[0]?.key !== BLANK_KEY);
+const countOf = (a: ModelAnalysis, model: Model, filters: VisualFilter[]) => num(model.fieldValue(a.count.ref, filters)) ?? 0;
+const many = (a: ModelAnalysis, k = 2) => (k === 1 ? a.profile.subject.one : a.profile.subject.many);
+const noun = (a: ModelAnalysis, k: number) => `${k.toLocaleString('en-US')} ${k === 1 ? many(a, 1) : many(a)}`;
+const plainName = (s: string) => s.replace(/\s*\([^)]*\)\s*$/, '').trim();
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+const unitOf = (label: string, p?: ColumnProfile) => (p?.kind === 'duration' ? (/^(average\s+)?age(\s*\(.*\))?$/i.test(label.trim()) ? ' years' : /hour|hrs/i.test(label) ? ' hours' : /minute|mins/i.test(label) ? ' minutes' : /aging|ageing|day|tat|elapsed|remaining|age\b/i.test(label) ? ' days' : '') : '');
+
+function maskOf(model: Model, a: ModelAnalysis, filters: VisualFilter[]) {
+  return filters.length ? model.masksFor(filters).get(a.F.id) : undefined;
+}
+
+// ── what the data is ─────────────────────────────────────────────────────
+
+function summaryInsight(a: ModelAnalysis, model: Model, filters: VisualFilter[], out: Insight[]) {
+  const total = countOf(a, model, filters);
+  if (!total) return;
+  const bits: string[] = [];
+  const e = a.entities.find(x => x.profile?.role === 'entity' && x.distinct < total && entityNoun(x.label) !== a.profile.subject.many);
+  if (e) {
+    const k = groupRows(model, e, a.count.ref, filters).length;
+    if (k > 1) bits.push(`across ${k.toLocaleString('en-US')} ${entityNoun(e.label)}`);
+  }
+  const money = a.values.find(v => v.profile?.kind === 'money');
+  if (money) { const t = num(model.fieldValue(money.ref, filters)); if (t !== null) bits.push(`${money.label} ${fmtNum(model, money.ref, t)}`); }
+  const avg = a.averages[0];
+  if (avg) { const t = num(model.fieldValue(avg.ref, filters)); if (t !== null) bits.push(`average ${avg.label.replace(/^Average /, '')} ${fmtNum(model, avg.ref, t)}${unitOf(avg.label, avg.profile)}`); }
+  out.push({
+    id: iid(), kind: 'summary', tone: 'neutral', score: 96,
+    title: `${noun(a, total)}${bits.length ? ', ' + bits.join(', ') : ''}`,
+    detail: a.profile.story,
+  });
+}
+
+// ── overdue: target dates in the past ────────────────────────────────────
+
+function dueInsights(a: ModelAnalysis, model: Model, filters: VisualFilter[], out: Insight[], now: number) {
+  const ds = model.dataset(a.F.id);
+  if (!ds) return;
+  const mask = maskOf(model, a, filters);
+  for (const d of a.profile.dueDates.filter(x => x.fillRate >= 0.5).slice(0, 2)) {
+    const col = ds.cols[d.index];
+    let past = 0, soon = 0, filled = 0, oldest = Infinity;
+    for (let i = 0; i < col.length; i++) {
+      if (mask && !mask[i]) continue;
+      const v = col[i];
+      if (typeof v !== 'number') continue;
+      filled++;
+      if (v < now) { past++; if (v < oldest) oldest = v; } else if (v <= now + 30) soon++;
+    }
+    if (!filled) continue;
+    const name = plainName(d.name);
+    const visual = mkVisual({ type: 'column', title: `${a.count.label} by ${name} (month)`, category: [{ table: a.F.id, column: d.name, dateLevel: 'yearMonth' }], values: [a.count.ref], format: { showLabels: true } });
+    const asOf = now < today() - 1 ? ` Counted as of ${dateText(now)}, the latest date in the data.` : '';
+    if (past) out.push({
+      id: iid(), kind: 'overdue', tone: 'bad', score: 70 + Math.min(25, (past / filled) * 40),
+      title: `${noun(a, past)} (${share(past / filled)}) are past their ${name}`,
+      detail: `The furthest behind is ${Math.round(now - oldest)} days past.${soon ? ` Another ${soon.toLocaleString('en-US')} fall due within 30 days.` : ''}${asOf}`,
+      visual,
+    });
+    else if (soon) out.push({ id: iid(), kind: 'overdue', tone: 'neutral', score: 60, title: `${noun(a, soon)} reach their ${name} within 30 days`, detail: `None are past it yet.${asOf}`, visual });
+  }
+}
+
+// ── ordered buckets ──────────────────────────────────────────────────────
+
+function bucketInsights(a: ModelAnalysis, model: Model, filters: VisualFilter[], out: Insight[]) {
+  for (const b of a.buckets.slice(0, 2)) {
+    const order = b.profile?.bucketOrder ?? [];
+    const rows = groupRows(model, b, a.count.ref, filters);
+    const total = rows.reduce((s, r) => s + num(r.values[0])!, 0);
+    if (!total || rows.length < 2) continue;
+    const byLabel = new Map(rows.map(r => [r.keys[0].label.toLowerCase(), num(r.values[0])!]));
+    const ordered = order.map(l => ({ label: l, n: byLabel.get(l.toLowerCase()) ?? 0 })).filter(x => x.n > 0);
+    if (ordered.length < 2) continue;
+    const last = ordered[ordered.length - 1];
+    const biggest = [...ordered].sort((x, y) => y.n - x.n)[0];
+    const upper = ordered.slice(Math.ceil(ordered.length / 2));
+    const upperN = upper.reduce((s, x) => s + x.n, 0);
+    const visual = mkVisual({ type: 'column', title: `${a.count.label} by ${b.label}`, category: [b.ref], values: [a.count.ref], sort: { by: 'category', dir: 'asc' }, format: { showLabels: true } });
+    const risky = /ag(e|ing)|day|old|overdue|delay|late|wait|pending/i.test(b.label);
+    out.push({
+      id: iid(), kind: 'bucket', tone: risky && last.n / total >= 0.2 ? 'bad' : 'neutral', score: 72 + Math.min(20, (last.n / total) * 40),
+      title: `${share(last.n / total)} of ${many(a)} are in "${last.label}" (${last.n.toLocaleString('en-US')})`,
+      detail: `${biggest !== last ? `The largest group is "${biggest.label}" (${biggest.n.toLocaleString('en-US')}). ` : ''}${upper.length > 1 ? `The upper ${upper.length} groups (${upper[0].label} and above) hold ${share(upperN / total)}. ` : ''}In order: ${ordered.map(x => `${x.label} ${x.n}`).join(' · ')}.`,
+      visual,
+    });
+  }
+}
+
+// ── averages: where is the average highest / lowest ──────────────────────
+
+function averageInsights(a: ModelAnalysis, model: Model, filters: VisualFilter[], out: Insight[]) {
+  const total = countOf(a, model, filters);
+  if (total < 6) return;
+  const minGroup = Math.max(3, Math.round(total * 0.04));
+  for (const v of a.averages.slice(0, 2)) {
+    const overall = num(model.fieldValue(v.ref, filters));
+    if (overall === null || overall === 0) continue;
+    const unit = unitOf(v.label, v.profile);
+    const f = (x: number) => fmtNum(model, v.ref, x) + unit;
+    const dims = [...a.small.filter(d => d.profile?.role === 'category').slice(0, 3), ...a.small.filter(d => d.profile?.role === 'flag').slice(0, 2)];
+    for (const d of dims) {
+      const res = runQuery(model, { category: [d.ref], values: [v.ref, a.count.ref], filters }).rows
+        .filter(r => r.keys[0]?.key !== BLANK_KEY && num(r.values[0]) !== null && (num(r.values[1]) ?? 0) >= minGroup)
+        .sort((x, y) => num(y.values[0])! - num(x.values[0])!);
+      if (res.length < 2) continue;
+      const hi = res[0], lo = res[res.length - 1];
+      const hv = num(hi.values[0])!, lv = num(lo.values[0])!;
+      const gap = (hv - overall) / Math.abs(overall);
+      if (Math.abs(gap) < 0.12 && (hv - lv) / Math.abs(overall) < 0.25) continue;
+      const isDuration = v.profile?.kind === 'duration';
+      const visual = mkVisual({ type: 'bar', title: `${v.label} by ${d.label}`, category: [d.ref], values: [v.ref], sort: { by: 'value', dir: 'desc' }, format: { showLabels: true } });
+      const flag = d.profile?.role === 'flag';
+      const hl = hi.keys[0].label;
+      const who = flag ? (/^(yes|no|y|n|true|false)$/i.test(hl) ? `${cap(many(a))} ${/^(yes|y|true)$/i.test(hl) ? 'marked' : 'not marked'} ${d.label}` : `${hl} ${many(a)}`) : `${d.label} "${hl}"`;
+      out.push({
+        id: iid(), kind: 'average', tone: isDuration ? 'bad' : 'neutral', score: 58 + Math.min(32, Math.abs(gap) * 45) + (isDuration ? 4 : 0),
+        title: isDuration ? `${who} take${flag ? '' : 's'} longest: ${v.label} ${f(hv)} vs ${f(overall)} overall` : `${who} ${flag ? 'have' : 'has'} the highest ${v.label.replace(/^Average /, '')}: ${f(hv)} vs ${f(overall)} overall`,
+        detail: `Lowest is ${lo.keys[0].label} at ${f(lv)}. Based on ${num(hi.values[1])} and ${num(lo.values[1])} ${many(a)}; groups with fewer than ${minGroup} are left out.`,
+        visual,
+      });
+    }
+  }
+}
+
+// ── shares: yes/no flags and 0/1 markers ─────────────────────────────────
+
+function shareInsights(a: ModelAnalysis, model: Model, filters: VisualFilter[], out: Insight[]) {
+  const total = countOf(a, model, filters);
+  if (!total) return;
+  for (const f of a.profile.flags.slice(0, 4)) {
+    const d = a.small.find(x => x.profile === f);
+    if (!d) continue;
+    const rows = groupRows(model, d, a.count.ref, filters);
+    const hit = rows.find(r => r.keys[0].label.toLowerCase() === (f.flagValue ?? '').toLowerCase());
+    const k = hit ? num(hit.values[0])! : 0;
+    const s = k / total;
+    const yesNo = /^(yes|y|true)$/i.test(f.flagValue ?? '');
+    const what = yesNo ? `marked ${f.name.trim()}` : `${f.flagValue}`;
+    // the share inside each main category, to find where it is unusually high
+    let detail = `${k.toLocaleString('en-US')} of ${total.toLocaleString('en-US')} ${many(a)}.`;
+    const cat = a.small.find(x => x.profile?.role === 'category');
+    if (cat) {
+      const res = runQuery(model, { category: [cat.ref], series: d.ref, values: [a.count.ref], filters }).rows;
+      const by = new Map<string, { label: string; hit: number; all: number }>();
+      for (const r of res) {
+        const key = r.keys[0]?.key; if (!key || key === BLANK_KEY) continue;
+        const e = by.get(key) ?? { label: r.keys[0].label, hit: 0, all: 0 };
+        const c = num(r.values[0]) ?? 0;
+        e.all += c;
+        if ((r.series ?? r.keys[1])?.label.toLowerCase() === (f.flagValue ?? '').toLowerCase()) e.hit += c;
+        by.set(key, e);
+      }
+      const ranked = [...by.values()].filter(e => e.all >= Math.max(3, total * 0.04)).map(e => ({ ...e, s: e.hit / e.all })).sort((x, y) => y.s - x.s);
+      if (ranked.length >= 2 && ranked[0].s - s > 0.1) detail += ` Highest in ${cat.label} "${ranked[0].label}" (${share(ranked[0].s)}), lowest in "${ranked[ranked.length - 1].label}" (${share(ranked[ranked.length - 1].s)}).`;
+    }
+    out.push({
+      id: iid(), kind: 'share', tone: 'neutral', score: 50 + Math.abs(s - 0.5) * 30 + (/critical|urgent|high|overdue|risk/i.test(f.flagValue ?? '') ? 12 : 0),
+      title: `${share(s)} of ${many(a)} are ${what}`,
+      detail,
+      visual: mkVisual({ type: 'donut', title: `${a.count.label} by ${d.label}`, category: [d.ref], values: [a.count.ref], format: { showLabels: true } }),
+    });
+  }
+  for (const b of a.profile.sums.filter(c => c.binary).slice(0, 2)) {
+    const ref: FieldRef = { table: a.F.id, column: b.name, agg: 'sum' };
+    const k = num(model.fieldValue(ref, filters)) ?? 0;
+    const s = k / total;
+    out.push({
+      id: iid(), kind: 'share', tone: s < 0.2 ? 'bad' : 'neutral', score: 62 + Math.abs(s - 0.5) * 20,
+      title: `${s < 0.2 ? 'Only ' : ''}${k.toLocaleString('en-US')} of ${noun(a, total)} (${share(s)}) are marked ${b.name.trim()}`,
+      detail: `${b.name.trim()} is a 0/1 column, so its total is a count and its average (${share(s)}) is the rate.`,
+      visual: a.small[0] ? mkVisual({ type: 'bar', title: `${b.name.trim()} by ${a.small[0].label}`, category: [a.small[0].ref], values: [ref], sort: { by: 'value', dir: 'desc' }, format: { showLabels: true } }) : undefined,
+    });
+  }
+}
+
+// ── unusual records ──────────────────────────────────────────────────────
+
+function outlierInsights(a: ModelAnalysis, model: Model, filters: VisualFilter[], out: Insight[]) {
+  const ds = model.dataset(a.F.id);
+  if (!ds) return;
+  const mask = maskOf(model, a, filters);
+  const label = a.profile.idCol ?? a.profile.entities[0];
+  const ctx = a.entities[0]?.profile ?? a.profile.categories[0];
+  for (const v of [...a.averages.slice(0, 1), ...a.values.filter(x => x.profile?.kind === 'money').slice(0, 1)]) {
+    const p = v.profile; if (!p) continue;
+    const col = ds.cols[p.index];
+    const xs: { i: number; x: number }[] = [];
+    for (let i = 0; i < col.length; i++) { if (mask && !mask[i]) continue; const x = num(col[i]); if (x !== null) xs.push({ i, x }); }
+    if (xs.length < 12) continue;
+    const sorted = xs.map(o => o.x).sort((p1, p2) => p1 - p2);
+    const med = sorted[sorted.length >> 1];
+    const mad = [...sorted.map(x => Math.abs(x - med))].sort((p1, p2) => p1 - p2)[sorted.length >> 1] || (sorted[sorted.length - 1] - sorted[0]) / 10 || 1;
+    const far = xs.filter(o => 0.6745 * (o.x - med) / mad > 3.5).sort((p1, p2) => p2.x - p1.x);
+    if (!far.length || far.length > xs.length * 0.1) continue;
+    const top = far[0];
+    const name = (c?: ColumnProfile) => (c ? String(ds.cols[c.index][top.i] ?? '') : '');
+    const who = [label ? `${label.name.trim()} ${name(label)}` : '', name(ctx !== label ? ctx : undefined)].filter(Boolean).join(', ');
+    const f = (x: number) => fmtNum(model, { table: a.F.id, column: p.name }, x);
+    out.push({
+      id: iid(), kind: 'outlier', tone: p.kind === 'duration' ? 'bad' : 'neutral', score: 66 + Math.min(14, far.length),
+      title: `${far.length === 1 ? `One ${many(a, 1)} stands out` : `${far.length} ${many(a)} stand out`} on ${p.name.trim()}: up to ${f(top.x)}`,
+      detail: `A typical ${many(a, 1)} has ${f(med)}. The highest is ${who ? `${who} ` : ''}at ${f(top.x)}.${far.length > 1 ? ` Others: ${far.slice(1, 4).map(o => f(o.x)).join(', ')}.` : ''}`,
+      visual: label ? mkVisual({ type: 'table', title: `Highest ${p.name.trim()}`, category: [{ table: a.F.id, column: label.name }], values: [{ table: a.F.id, column: p.name, agg: 'max' }], sort: { by: 'value', dir: 'desc' }, topN: 10 }) : undefined,
+    });
+  }
+}
+
+// ── list columns: most common items ("Java^SQL^Azure") ─────────────────────
+
+function listInsights(a: ModelAnalysis, model: Model, filters: VisualFilter[], out: Insight[]) {
+  const ds = model.dataset(a.F.id);
+  if (!ds) return;
+  const mask = maskOf(model, a, filters);
+  for (const m of a.profile.multis.slice(0, 2)) {
+    const counts = new Map<string, { label: string; n: number }>();
+    let rows = 0;
+    ds.cols[m.index].forEach((v, i) => {
+      if (mask && !mask[i]) return;
+      const parts = splitMulti(v, m.multi!);
+      if (!parts.length) return;
+      rows++;
+      for (const p of new Set(parts.map(x => x.toLowerCase()))) {
+        const e = counts.get(p) ?? { label: parts.find(x => x.toLowerCase() === p)!, n: 0 };
+        e.n++; counts.set(p, e);
+      }
+    });
+    const top = [...counts.values()].sort((x, y) => y.n - x.n).slice(0, 5);
+    if (top.length < 3 || !rows) continue;
+    out.push({
+      id: iid(), kind: 'list', tone: 'neutral', score: 57 + Math.min(10, (top[0].n / rows) * 30),
+      title: `Most common in ${m.name.trim()}: ${top.slice(0, 3).map(t => `${t.label} (${t.n})`).join(', ')}`,
+      detail: `Each row lists several values, so they were counted one by one: ${counts.size.toLocaleString('en-US')} different values over ${rows.toLocaleString('en-US')} ${many(a)}. Next: ${top.slice(3).map(t => `${t.label} (${t.n})`).join(', ')}.`,
+    });
+  }
+}
+
+// ── over time ────────────────────────────────────────────────────────────
+
+function timeInsights(a: ModelAnalysis, model: Model, filters: VisualFilter[], out: Insight[]) {
+  if (!a.monthRef || !a.main) return;
+  // by a joining or start date, count the rows (people joining) rather than add up their amounts
+  const V = a.profile.trendDate?.dateMeaning === 'start' && !a.main.measure ? a.count : a.main;
+  const f = (x: number) => fmtNum(model, V.ref, x);
+  const name = V.label.replace(/^Total /, '');
+  const verb = V === a.count ? 'are' : 'is';
+  const res = runQuery(model, { category: [a.monthRef], values: [V.ref], filters });
+  const monthRows = res.rows.filter(r => r.keys[0] && r.keys[0].key !== BLANK_KEY && /^ym\d/.test(r.keys[0].key) && num(r.values[0]) !== null).sort((x, y) => (x.keys[0].sort as number) - (y.keys[0].sort as number));
   // a month still in progress (data stops before the 25th) would look like a collapse — compare complete months only
   let partial: QueryRow | undefined;
   if (monthRows.length >= 3 && a.dateCol) {
@@ -74,7 +372,8 @@ export function findInsights(wb: Workbook, model: Model, filters: VisualFilter[]
     const day = isFinite(max) ? new Date(Date.UTC(1899, 11, 30) + Math.floor(max) * 86400000).getUTCDate() : 31;
     if (day < 25) partial = monthRows.pop();
   }
-  const trendVisual = () => mkVisual({ type: 'line', title: `${V.label} by month`, category: [a.monthRef!], values: [V.ref], format: { trend: true } });
+  const trendVisual = () => mkVisual({ type: V === a.count ? 'column' : 'line', title: `${V.label} by month`, category: [a.monthRef!], values: [V.ref], format: { trend: true } });
+  const when = plainName(a.dateCol?.name ?? 'date');
   if (monthRows.length >= 4) {
     const ys = monthRows.map(r => num(r.values[0])!);
     const { slope, mean, r2 } = linreg(ys);
@@ -82,27 +381,26 @@ export function findInsights(wb: Workbook, model: Model, filters: VisualFilter[]
     if (Math.abs(monthly) > 0.003) {
       out.push({
         id: iid(), kind: 'trend', tone: monthly > 0 ? 'good' : 'bad',
-        title: `${name} is ${monthly > 0 ? 'growing' : 'shrinking'} about ${pct(Math.abs(monthly)).replace('+', '')} a month`,
+        title: `${name} by ${when} ${verb} ${monthly > 0 ? 'rising' : 'falling'} about ${pct(Math.abs(monthly)).replace('+', '')} a month`,
         detail: `Across ${monthRows.length} months the trend line ${monthly > 0 ? 'rises' : 'falls'} by roughly ${f(Math.abs(slope))} per month${r2 < 0.2 ? ', though months vary a lot around it' : ''}.`,
-        score: 60 + Math.min(30, Math.abs(monthly) * 600) * (0.5 + r2 / 2), visual: trendVisual(),
+        score: 52 + Math.min(25, Math.abs(monthly) * 300) * (0.5 + r2 / 2), visual: trendVisual(),
       });
     }
-    // latest month vs previous and vs same month last year
     const last = monthRows[monthRows.length - 1], prev = monthRows[monthRows.length - 2];
     const lv = num(last.values[0])!, pv = num(prev.values[0])!;
     const m = /^ym(\d+)-(\d+)$/.exec(last.keys[0].key);
     const ly = m ? monthRows.find(r => r.keys[0].key === `ym${+m[1] - 1}-${m[2]}`) : undefined;
     const lyv = ly ? num(ly.values[0]) : null;
-    if (pv) {
+    // a handful of rows a month moves by big percentages that mean nothing
+    if (pv && (V !== a.count || Math.max(pv, lv) >= 8)) {
       const ch = (lv - pv) / Math.abs(pv);
       out.push({
         id: iid(), kind: 'change', tone: ch >= 0 ? 'good' : 'bad',
-        title: `${last.keys[0].label}: ${f(lv)} (${pct(ch)} vs ${prev.keys[0].label})`,
-        detail: lyv ? `Compared with ${ly!.keys[0].label} it is ${pct((lv - lyv) / Math.abs(lyv))}.` : `The previous month was ${f(pv)}.`,
-        score: 55 + Math.min(35, Math.abs(ch) * 100), visual: trendVisual(),
+        title: `${last.keys[0].label}: ${f(lv)} ${name.toLowerCase()} (${pct(ch)} vs ${prev.keys[0].label})`,
+        detail: lyv ? `Compared with ${ly!.keys[0].label} it is ${pct((lv - lyv) / Math.abs(lyv))}.` : `The previous month was ${f(pv)}. Months are by ${when}.`,
+        score: 50 + Math.min(30, Math.abs(ch) * 40), visual: trendVisual(),
       });
     }
-    // spikes and dips (robust z-score on month-over-month values)
     const sorted = [...ys].sort((x, y) => x - y), med = sorted[Math.floor(sorted.length / 2)];
     const mad = [...ys.map(y => Math.abs(y - med))].sort((x, y) => x - y)[Math.floor(ys.length / 2)] || 1;
     monthRows.forEach(r => {
@@ -110,114 +408,128 @@ export function findInsights(wb: Workbook, model: Model, filters: VisualFilter[]
       if (Math.abs(z) < 2.8) return;
       out.push({
         id: iid(), kind: z > 0 ? 'spike' : 'dip', tone: z > 0 ? 'good' : 'bad',
-        title: `${z > 0 ? 'Spike' : 'Dip'} in ${r.keys[0].label}: ${f(y)}`,
-        detail: `That is ${pct((y - med) / Math.abs(med || 1)).replace('+', '')} ${z > 0 ? 'above' : 'below'} a typical month (${f(med)}). Worth checking what happened.`,
-        score: 50 + Math.min(30, Math.abs(z) * 4), visual: trendVisual(),
+        title: `${z > 0 ? 'Spike' : 'Dip'} in ${r.keys[0].label}: ${f(y)} ${name.toLowerCase()}`,
+        detail: `A typical month has ${f(med)}. Worth checking what happened.`,
+        score: 50 + Math.min(25, Math.abs(z) * 3), visual: trendVisual(),
       });
     });
   }
-
-  if (partial) {
+  if (partial && (V !== a.count || (num(partial.values[0]) ?? 0) >= 8)) {
     const pv = num(partial.values[0])!;
-    out.push({ id: iid(), kind: 'change', tone: 'neutral', title: `${partial.keys[0].label} so far: ${f(pv)}`, detail: 'This month is still in progress, so comparisons use the complete months before it.', score: 35 });
+    out.push({ id: iid(), kind: 'change', tone: 'neutral', title: `${partial.keys[0].label} so far: ${f(pv)}`, detail: 'This month is still in progress, so comparisons use the complete months before it.', score: 30 });
   }
+}
 
-  // ── contributors and concentration ──
-  const dimRows = (d: DimField, v: ValueField = V) => runQuery(model, { category: [d.ref], values: [v.ref], filters }).rows
-    .filter(r => num(r.values[0]) !== null && r.keys[0]?.key !== BLANK_KEY).sort((x, y) => num(y.values[0])! - num(x.values[0])!);
-  for (const d of a.small.slice(0, 3)) {
-    const rows = dimRows(d);
+// ── contributors and concentration ───────────────────────────────────────
+
+function contributorInsights(a: ModelAnalysis, model: Model, filters: VisualFilter[], out: Insight[]) {
+  const V = a.main!;
+  const f = (x: number) => fmtNum(model, V.ref, x);
+  const name = V.label.replace(/^Total /, '').toLowerCase();
+  for (const d of a.small.filter(x => x.profile?.role === 'category').slice(0, 2)) {
+    const rows = groupRows(model, d, V.ref, filters).sort((x, y) => num(y.values[0])! - num(x.values[0])!);
     if (rows.length < 2) continue;
     const total = rows.reduce((s, r) => s + num(r.values[0])!, 0);
     if (!total) continue;
-    const top = rows[0], share = num(top.values[0])! / total;
+    const top = rows[0], s = num(top.values[0])! / total;
     out.push({
       id: iid(), kind: 'top', tone: 'neutral',
-      title: `${top.keys[0].label} leads ${d.label} with ${(share * 100).toFixed(0)}% of ${name}`,
-      detail: `${f(num(top.values[0])!)} out of ${f(total)}${rows[1] ? `; next is ${rows[1].keys[0].label} (${(num(rows[1].values[0])! / total * 100).toFixed(0)}%)` : ''}. ${rows[rows.length - 1].keys[0].label} is smallest.`,
-      score: 40 + share * 40, visual: mkVisual({ type: 'bar', title: `${V.label} by ${d.label}`, category: [d.ref], values: [V.ref], sort: { by: 'value', dir: 'desc' }, format: { showLabels: true } }),
+      title: `${top.keys[0].label} has ${share(s)} of ${name} by ${d.label}`,
+      detail: `${f(num(top.values[0])!)} of ${f(total)}${rows[1] ? `; next is ${rows[1].keys[0].label} (${share(num(rows[1].values[0])! / total)})` : ''}; ${rows[rows.length - 1].keys[0].label} is smallest.`,
+      score: 40 + s * 30, visual: mkVisual({ type: 'bar', title: `${V.label} by ${d.label}`, category: [d.ref], values: [V.ref], sort: { by: 'value', dir: 'desc' }, format: { showLabels: true } }),
     });
   }
   for (const e of a.entities.slice(0, 1)) {
-    const rows = dimRows(e);
-    if (rows.length < 10) continue;
+    const rows = groupRows(model, e, V.ref, filters).sort((x, y) => num(y.values[0])! - num(x.values[0])!);
+    if (rows.length < 8) continue;
     const total = rows.reduce((s, r) => s + Math.max(0, num(r.values[0])!), 0);
+    if (!total) continue;
+    const top5 = rows.slice(0, 5).reduce((s, r) => s + Math.max(0, num(r.values[0])!), 0);
     let acc = 0, k = 0;
     while (k < rows.length && acc < total * 0.8) acc += Math.max(0, num(rows[k++].values[0])!);
-    const share = k / rows.length;
+    const sh = k / rows.length;
     out.push({
-      id: iid(), kind: 'concentration', tone: share < 0.3 ? 'bad' : 'neutral',
-      title: `${k} of ${rows.length} ${e.label} (${(share * 100).toFixed(0)}%) make 80% of ${name}`,
-      detail: share < 0.3 ? `Results depend heavily on a few ${e.label} — losing one of the top ones would hurt. Top: ${rows.slice(0, 3).map(r => r.keys[0].label).join(', ')}.` : `${name} is spread fairly evenly across ${e.label}.`,
-      score: 45 + (1 - share) * 40, visual: mkVisual({ type: 'bar', title: `Top 10 ${e.label} by ${V.label}`, category: [e.ref], values: [V.ref], sort: { by: 'value', dir: 'desc' }, topN: 10, format: { showLabels: true } }),
+      id: iid(), kind: 'concentration', tone: sh < 0.3 ? 'bad' : 'neutral',
+      title: `The top 5 ${e.label} hold ${share(top5 / total)} of ${name}`,
+      detail: `${rows[0].keys[0].label} leads with ${f(num(rows[0].values[0])!)}, then ${rows.slice(1, 3).map(r => `${r.keys[0].label} (${f(num(r.values[0])!)})`).join(', ')}. ${k} of ${rows.length} (${share(sh)}) make up 80%${sh < 0.3 ? ', so a few matter a lot' : ''}.`,
+      score: 50 + (1 - sh) * 30, visual: mkVisual({ type: 'bar', title: `Top 10 ${e.label} by ${V.label}`, category: [e.ref], values: [V.ref], sort: { by: 'value', dir: 'desc' }, topN: 10, format: { showLabels: true } }),
     });
   }
+}
 
-  // ── movers: last 3 months vs the 3 before, per segment ──
-  if (a.monthRef && monthRows.length >= 6) {
-    const recent = new Set(monthRows.slice(-3).map(r => r.keys[0].key)), before = new Set(monthRows.slice(-6, -3).map(r => r.keys[0].key));
-    for (const d of [...a.small.slice(0, 2), ...a.entities.slice(0, 1)]) {
-      const res = runQuery(model, { category: [d.ref], series: a.monthRef, values: [V.ref], filters });
-      const by = new Map<string, { label: string; r: number; b: number }>();
-      for (const row of res.rows) {
-        const k = row.keys[0]?.key, s = row.series?.key ?? row.keys[1]?.key, v = num(row.values[0]);
-        if (!k || !s || v === null || k === BLANK_KEY) continue;
-        const e = by.get(k) ?? { label: row.keys[0].label, r: 0, b: 0 };
-        if (recent.has(s)) e.r += v; else if (before.has(s)) e.b += v;
-        by.set(k, e);
-      }
-      // ignore segments too small to matter (e.g. +10,000% from almost nothing)
-      const all = [...by.values()], avgBase = all.reduce((s2, x) => s2 + x.b, 0) / Math.max(1, all.length);
-      const moves = all.filter(x => x.b > 0 && x.b >= avgBase * 0.25).map(x => ({ ...x, ch: (x.r - x.b) / x.b })).sort((x, y) => y.ch - x.ch);
-      if (moves.length < 2) continue;
-      const up = moves[0], down = moves[moves.length - 1];
-      const vis = mkVisual({ type: 'line', title: `${V.label} by month and ${d.label}`, category: [a.monthRef], series: d.ref, values: [V.ref] });
-      if (down.r === 0) {
-        out.push({ id: iid(), kind: 'falling', tone: 'bad', title: `${down.label} has stopped: no ${name} in the last 3 months`, detail: `It brought ${f(down.b)} in the 3 months before. Worth a follow-up.`, score: 78, visual: vis });
-        moves.pop();
-      }
-      if (up.ch > 0.1) out.push({ id: iid(), kind: 'rising', tone: 'good', title: `${up.label} is the fastest-growing ${d.label}: ${pct(up.ch)}`, detail: `Last 3 months ${f(up.r)} vs ${f(up.b)} in the 3 months before.`, score: 50 + Math.min(30, up.ch * 40), visual: vis });
-      if (down.r > 0 && down.ch < -0.1) out.push({ id: iid(), kind: 'falling', tone: 'bad', title: `${down.label} is declining: ${pct(down.ch)}`, detail: `Last 3 months ${f(down.r)} vs ${f(down.b)} in the 3 months before — the biggest drop among ${d.label}.`, score: 52 + Math.min(30, -down.ch * 40), visual: vis });
+// ── movers: last 3 months vs the 3 before, per segment ─────────────────────
+
+function moverInsights(a: ModelAnalysis, model: Model, filters: VisualFilter[], out: Insight[]) {
+  if (!a.monthRef || !a.main) return;
+  // by a joining or start date, count the rows (people joining) rather than add up their amounts
+  const V = a.profile.trendDate?.dateMeaning === 'start' && !a.main.measure ? a.count : a.main;
+  const f = (x: number) => fmtNum(model, V.ref, x);
+  const name = V.label.replace(/^Total /, '').toLowerCase();
+  const months = runQuery(model, { category: [a.monthRef], values: [V.ref], filters }).rows
+    .filter(r => /^ym\d/.test(r.keys[0]?.key ?? '')).sort((x, y) => (x.keys[0].sort as number) - (y.keys[0].sort as number));
+  if (months.length < 6) return;
+  const recent = new Set(months.slice(-3).map(r => r.keys[0].key)), before = new Set(months.slice(-6, -3).map(r => r.keys[0].key));
+  const isCount = V === a.count;
+  for (const d of a.small.filter(x => x.profile?.role === 'category').slice(0, 2)) {
+    const res = runQuery(model, { category: [d.ref], series: a.monthRef, values: [V.ref], filters });
+    const by = new Map<string, { label: string; r: number; b: number }>();
+    for (const row of res.rows) {
+      const k = row.keys[0]?.key, s = row.series?.key ?? row.keys[1]?.key, v = num(row.values[0]);
+      if (!k || !s || v === null || k === BLANK_KEY) continue;
+      const e = by.get(k) ?? { label: row.keys[0].label, r: 0, b: 0 };
+      if (recent.has(s)) e.r += v; else if (before.has(s)) e.b += v;
+      by.set(k, e);
     }
+    // ignore segments too small to matter (e.g. +10,000% from almost nothing)
+    const all = [...by.values()], avgBase = all.reduce((s2, x) => s2 + x.b, 0) / Math.max(1, all.length);
+    const floor = Math.max(isCount ? 8 : 0, avgBase * 0.5);
+    const moves = all.filter(x => x.b > 0 && x.b >= floor).map(x => ({ ...x, ch: (x.r - x.b) / x.b })).sort((x, y) => y.ch - x.ch);
+    if (moves.length < 2) continue;
+    const up = moves[0], down = moves[moves.length - 1];
+    const vis = mkVisual({ type: 'line', title: `${V.label} by month and ${d.label}`, category: [a.monthRef], series: d.ref, values: [V.ref] });
+    if (up.ch > 0.2) out.push({ id: iid(), kind: 'rising', tone: 'good', title: `${up.label} is the fastest-growing ${d.label}: ${pct(up.ch)}`, detail: `Last 3 months ${f(up.r)} ${name} vs ${f(up.b)} in the 3 months before.`, score: 48 + Math.min(25, up.ch * 20), visual: vis });
+    if (down.ch < -0.2) out.push({ id: iid(), kind: 'falling', tone: 'bad', title: down.r === 0 ? `${down.label} has stopped: no ${name} in the last 3 months` : `${down.label} is declining: ${pct(down.ch)}`, detail: `Last 3 months ${f(down.r)} vs ${f(down.b)} in the 3 months before${down.r ? `, the biggest drop among ${d.label}` : ''}.`, score: 50 + Math.min(25, -down.ch * 30), visual: vis });
   }
+}
 
-  // ── correlated measures across entities ──
-  if (a.entities[0] && a.values.length >= 2) {
-    const e = a.entities[0];
-    for (const other of a.values.slice(1, 4)) {
-      const res = runQuery(model, { category: [e.ref], values: [V.ref, other.ref], filters });
-      const pairs = res.rows.map(r => [num(r.values[0]), num(r.values[1])]).filter((p): p is [number, number] => p[0] !== null && p[1] !== null);
-      const r = pearson(pairs.map(p => p[0]), pairs.map(p => p[1]));
-      if (Math.abs(r) < 0.7 || pairs.length < 8) continue;
-      out.push({
-        id: iid(), kind: 'correlation', tone: 'neutral',
-        title: `${other.label} and ${V.label} move together (r = ${r.toFixed(2)})`,
-        detail: `Across ${pairs.length} ${e.label}, ${r > 0 ? 'higher' : 'lower'} ${other.label} goes with higher ${V.label}.`,
-        score: 35 + Math.abs(r) * 25, visual: mkVisual({ type: 'scatter', title: `${V.label} vs ${other.label} per ${e.label}`, category: [e.ref], values: [V.ref], secondary: [other.ref] }),
-      });
-      break;
-    }
+// ── correlated numbers across entities ───────────────────────────────────
+
+function correlationInsights(a: ModelAnalysis, model: Model, filters: VisualFilter[], out: Insight[]) {
+  const V = a.main!;
+  const e = a.entities[0];
+  if (!e || a.values.length < 2) return;
+  for (const other of a.values.filter(v => v !== V).slice(0, 3)) {
+    const res = runQuery(model, { category: [e.ref], values: [V.ref, other.ref], filters });
+    const pairs = res.rows.map(r => [num(r.values[0]), num(r.values[1])]).filter((p): p is [number, number] => p[0] !== null && p[1] !== null);
+    const r = pearson(pairs.map(p => p[0]), pairs.map(p => p[1]));
+    if (Math.abs(r) < 0.7 || pairs.length < 8) continue;
+    out.push({
+      id: iid(), kind: 'correlation', tone: 'neutral',
+      title: `${other.label} and ${V.label} move together (r = ${r.toFixed(2)})`,
+      detail: `Across ${pairs.length} ${e.label}, ${r > 0 ? 'higher' : 'lower'} ${other.label} goes with higher ${V.label}.`,
+      score: 35 + Math.abs(r) * 20, visual: mkVisual({ type: 'scatter', title: `${V.label} vs ${other.label} per ${e.label}`, category: [e.ref], values: [V.ref], secondary: [other.ref] }),
+    });
+    break;
   }
+}
 
-  // ── data quality on the fact table ──
-  const ds = model.dataset(a.F.id);
-  if (ds) {
-    const blanks = ds.headers.map((h, i) => ({ h, n: ds.cols[i].filter(v => v === null || v === '').length })).filter(x => x.n > 0).sort((x, y) => y.n - x.n);
-    if (blanks[0] && blanks[0].n / ds.rowCount > 0.02) out.push({ id: iid(), kind: 'quality', tone: 'bad', title: `${blanks[0].n.toLocaleString()} rows have no ${blanks[0].h}`, detail: `${(blanks[0].n / ds.rowCount * 100).toFixed(1)}% of ${a.F.name} is missing ${blanks[0].h}${blanks[1] ? `; ${blanks[1].h} is also missing in ${blanks[1].n.toLocaleString()} rows` : ''}. Open Data Doctor to review.`, score: 30 + Math.min(30, blanks[0].n / ds.rowCount * 100) });
-  }
+// ── data quality ─────────────────────────────────────────────────────────
 
-  return out.sort((x, y) => y.score - x.score).slice(0, limit);
+function qualityInsights(a: ModelAnalysis, model: Model, out: Insight[]) {
+  const P = a.profile;
+  const empty = P.columns.filter(c => c.filled === 0).map(c => c.name.trim());
+  const sparse = P.columns.filter(c => c.filled > 0 && c.fillRate < 0.5 && c.role !== 'empty');
+  if (empty.length) out.push({ id: iid(), kind: 'quality', tone: 'neutral', score: 28, title: `${empty.length} column${empty.length > 1 ? 's are' : ' is'} completely empty`, detail: `${empty.slice(0, 4).join(', ')}${empty.length > 4 ? '…' : ''}. They were left out of dashboards and insights.` });
+  const worst = [...sparse].sort((x, y) => x.fillRate - y.fillRate)[0];
+  if (worst) out.push({ id: iid(), kind: 'quality', tone: 'bad', score: 26, title: `${worst.name.trim()} is filled in for only ${share(worst.fillRate)} of ${P.subject.many}`, detail: `${sparse.length > 1 ? `${sparse.length - 1} other column${sparse.length > 2 ? 's are' : ' is'} also mostly empty. ` : ''}Open Data Doctor to review.` });
+  void model;
 }
 
 /** A short written summary (the "smart narrative") from the top insights. */
 export function narrative(wb: Workbook, model: Model, filters: VisualFilter[] = []): string[] {
-  const a = analyzeModel(wb, model);
-  if (!a || !a.main) return [];
-  const total = model.fieldValue(a.main.ref, filters);
-  const fmt = model.fieldFormat(a.main.ref) ?? '#,##0';
-  const lines = [`${a.main.label} is ${typeof total === 'number' ? formatValue(total, fmt).text : '—'}${filters.length ? ' for the current selection' : ''}.`];
-  for (const i of findInsights(wb, model, filters, 5)) if (i.kind !== 'quality') lines.push(`${i.title}. ${i.detail}`);
-  return lines;
+  const ins = findInsights(wb, model, filters, 7).filter(i => i.kind !== 'quality');
+  return ins.map(i => (i.kind === 'summary' ? `${i.title}${filters.length ? ' (current selection)' : ''}.` : `${i.title}. ${i.detail}`));
 }
 
 export function refLabel(model: Model, f: FieldRef) { return model.fieldLabel(f); }
+

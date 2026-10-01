@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react';
-import { Lightbulb, TrendingUp, TrendingDown, Zap, Crown, PieChart, Link2, AlertTriangle, CalendarClock, Plus, Check, LayoutDashboard } from 'lucide-react';
+import { Lightbulb, TrendingUp, TrendingDown, Zap, Crown, PieChart, Link2, AlertTriangle, CalendarClock, Plus, Check, LayoutDashboard, BookOpen, BarChart3, Gauge, Percent, Clock, Target, ListOrdered } from 'lucide-react';
 import { useStore } from '../../store/store';
 import { Modal, Btn, EmptyState, cx } from '../common';
 import { findInsights, type Insight, type InsightKind } from '../../engine/insights';
+import { profileWorkbook, type ColumnProfile } from '../../engine/understand';
 import { MiniDashboard } from '../report/Recommend';
 import { packLayout } from '../../engine/recommend';
 import { newId } from '../../engine/address';
@@ -12,6 +13,8 @@ const ICON: Record<InsightKind, JSX.Element> = {
   trend: <TrendingUp className="h-4 w-4" />, change: <CalendarClock className="h-4 w-4" />, spike: <Zap className="h-4 w-4" />, dip: <TrendingDown className="h-4 w-4" />,
   top: <Crown className="h-4 w-4" />, concentration: <PieChart className="h-4 w-4" />, rising: <TrendingUp className="h-4 w-4" />, falling: <TrendingDown className="h-4 w-4" />,
   correlation: <Link2 className="h-4 w-4" />, quality: <AlertTriangle className="h-4 w-4" />,
+  summary: <BookOpen className="h-4 w-4" />, bucket: <BarChart3 className="h-4 w-4" />, average: <Gauge className="h-4 w-4" />, share: <Percent className="h-4 w-4" />,
+  overdue: <Clock className="h-4 w-4" />, outlier: <Target className="h-4 w-4" />, list: <ListOrdered className="h-4 w-4" />,
 };
 const TONE = { good: 'bg-emerald-50 text-emerald-700 ring-emerald-200', bad: 'bg-red-50 text-red-700 ring-red-200', neutral: 'bg-blue-50 text-blue-700 ring-blue-200' };
 
@@ -51,6 +54,7 @@ export function InsightsDialog({ onClose }: { onClose: () => void }) {
         <EmptyState icon={<Lightbulb className="h-6 w-6" />} title="No insights yet">Import data with numbers (and ideally dates) — MeeBI will find trends, spikes, top contributors and changes for you.</EmptyState>
       ) : (
         <>
+          <DataUnderstanding />
           <div className="mb-3 flex gap-1 text-sm">
             {(['all', 'good', 'bad'] as const).map(t => (
               <button type="button" key={t} onClick={() => setTone(t)} className={cx('rounded-full px-3 py-1 transition-colors', tone === t ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200')}>
@@ -80,5 +84,40 @@ export function InsightsDialog({ onClose }: { onClose: () => void }) {
         </>
       )}
     </Modal>
+  );
+}
+
+/** What MeeBI understood about each table: what a row is, and how every column is used. */
+function DataUnderstanding() {
+  const model = useStore(s => s.model);
+  const gen = useStore(s => s.gen);
+  const wb = useStore(s => s.wb);
+  const profiles = useMemo(() => profileWorkbook(model), [model, gen, wb.tables]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [open, setOpen] = useState(false);
+  const p = profiles[0] && [...profiles].sort((a, b) => b.rows - a.rows)[0];
+  if (!p) return null;
+  const names = (cs: ColumnProfile[]) => cs.map(c => c.name.trim()).join(', ');
+  const groups: [string, ColumnProfile[]][] = [
+    ['Totalled', p.sums], ['Averaged', p.averages], ['Dates', p.dates], ['Yes / no', p.flags], ['Ordered groups', p.buckets],
+    ['Groups', p.categories], ['Names', p.entities], ['Lists in one cell', p.multis], ['Identifiers', p.columns.filter(c => c.role === 'id')], ['Left out', p.ignored],
+  ];
+  return (
+    <div className="mb-3 rounded-xl border border-violet-200 bg-violet-50/60 p-3 text-sm">
+      <div className="flex items-start gap-2">
+        <BookOpen className="mt-0.5 h-4 w-4 shrink-0 text-violet-600" />
+        <div className="min-w-0 flex-1">
+          <div className="font-semibold text-slate-900">What MeeBI understood{profiles.length > 1 ? ` about ${p.table.name}` : ''}</div>
+          <p className="text-slate-700">{p.story}</p>
+          {open && (
+            <dl className="mt-2 grid gap-x-3 gap-y-1 sm:grid-cols-[140px_1fr]">
+              {groups.filter(([, cs]) => cs.length).map(([label, cs]) => (
+                <div key={label} className="contents"><dt className="font-medium text-slate-600">{label}</dt><dd className="text-slate-800" title={cs.map(c => `${c.name.trim()}: ${c.note}`).join('\n')}>{names(cs)}</dd></div>
+              ))}
+            </dl>
+          )}
+        </div>
+        <button type="button" onClick={() => setOpen(o => !o)} className="shrink-0 rounded px-2 py-0.5 text-xs font-medium text-violet-700 hover:bg-violet-100">{open ? 'Hide columns' : 'Show columns'}</button>
+      </div>
+    </div>
   );
 }
