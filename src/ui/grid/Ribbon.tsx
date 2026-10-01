@@ -27,7 +27,9 @@ import { useEdit } from './edit';
 import { TABLE_THEME_NAMES } from './Grid';
 import type { CellStyle, CondOp, Range } from '../../engine/types';
 import { quickChartFromSelection } from '../report/quick';
-import { insertChart, CHART_TYPES } from './SheetCharts';
+import { insertChart } from './SheetCharts';
+import { CHART_TYPES, CHART_FAMILIES } from './chartConfig';
+import { ChartThumb } from './ChartThumb';
 import { importIntoWorkbook } from '../shell/fileActions';
 
 type Tab = 'Auto' | 'Home' | 'Insert' | 'Page Layout' | 'Formulas' | 'Data' | 'Review' | 'View' | 'Developer';
@@ -293,14 +295,18 @@ export function Ribbon() {
               <RibbonBig icon={<StickyNote className="h-4 w-4" />} label="Note" onClick={() => ui.open('note')} />
             </Group>
             <Group label="Charts">
-              <Menu trigger={o => <MenuTrigger open={o} icon={<BarChart3 className="h-4 w-4" />} label="Chart" />} items={[
-                { label: 'Recommended chart', shortcut: 'Alt+F1', onClick: () => insertChart('recommended') },
-                { divider: true },
-                ...CHART_TYPES.map(t => ({ label: t.label, onClick: () => insertChart(t.type) })),
-                { divider: true },
+              <RibbonBig icon={<BarChart3 className="h-4 w-4" />} label="Recommended" title="Recommended chart for the selection (Alt+F1)" onClick={() => insertChart('recommended')} />
+              {CHART_FAMILIES.map(f => {
+                const kinds = CHART_TYPES.filter(k => k.family === f.family);
+                return (
+                  <Menu key={f.family} trigger={o => <MenuTrigger open={o} compact icon={<ChartThumb type={kinds[0].type} className="h-5 w-7" />} label={f.label} />}
+                    items={[{ header: f.label }, ...kinds.map(k => ({ label: k.label, icon: <ChartThumb type={k.type} className="h-5 w-7" />, onClick: () => insertChart(k.type) }))]} />
+                );
+              })}
+              <Menu trigger={o => <MenuTrigger open={o} label="More" compact />} items={[
                 { label: 'Chart on a new sheet', shortcut: 'F11', onClick: () => insertChart('recommended', true) },
+                { label: 'Report visual (dashboard)', onClick: () => quickChartFromSelection() },
               ]} />
-              <RibbonBig icon={<BarChart3 className="h-4 w-4" />} label="Report visual" onClick={() => quickChartFromSelection()} />
             </Group>
             <Group label="Functions">
               <RibbonBig icon={<FunctionSquare className="h-4 w-4" />} label="Function" onClick={() => ui.open('insertFunction')} />

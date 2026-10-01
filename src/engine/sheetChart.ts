@@ -5,9 +5,10 @@
 import type { Range, Value, SheetChartType, SummarizeFn, ChartMeasure, ChartSummary } from './types';
 import { isError } from './types';
 import { isIdName } from './understand';
+import { boxStats, histogram, type BoxStats } from './chartMath';
 
 export interface ChartSeries { name: string; values: (number | null)[] }
-export interface SheetChartData { categories: string[]; series: ChartSeries[] }
+export interface SheetChartData { categories: string[]; series: ChartSeries[]; boxes?: (BoxStats | null)[] }
 
 export interface CellReader {
   value(r: number, c: number): Value;
@@ -212,9 +213,55 @@ export function recommendChart(read: CellReader, rg: Range): SheetChartType {
 }
 
 /** The data a sheet chart shows (a plain range, or a summary of it). */
-export function dataForChart(read: CellReader, ch: { source: { range: Range }; seriesInRows?: boolean; summarize?: ChartSummary; blank?: boolean }): SheetChartData {
+export function dataForChart(read: CellReader, ch: { type?: SheetChartType; source: { range: Range }; seriesInRows?: boolean; summarize?: ChartSummary; blank?: boolean; bins?: number }): SheetChartData {
   if (ch.blank) return { categories: [], series: [] };
+  if (ch.type === 'histogram' || ch.type === 'boxWhisker') return distributionData(read, ch as Parameters<typeof distributionData>[1]);
   return ch.summarize ? summarizeData(read, ch.source.range, ch.summarize) : chartData(read, ch.source.range, ch.seriesInRows);
+}
+
+/** Numbers in one column of a range (below its heading), optionally grouped by another column. */
+function columnNumbers(read: CellReader, rg: Range, col: number, by?: number): { name: string; groups: Map<string, number[]> } {
+  const hasHeader = rg.r2 > rg.r1 && typeof read.value(rg.r1, rg.c1 + col) === 'string';
+  const name = hasHeader ? read.text(rg.r1, rg.c1 + col).trim() : `Column ${col + 1}`;
+  const groups = new Map<string, number[]>();
+  for (let r = hasHeader ? rg.r1 + 1 : rg.r1; r <= rg.r2; r++) {
+    const v = read.value(r, rg.c1 + col);
+    if (typeof v !== 'number' || read.isDate(r, rg.c1 + col)) continue;
+    const g = by === undefined ? name : (read.text(r, rg.c1 + by).trim() || '(Blank)');
+    const arr = groups.get(g) ?? [];
+    arr.push(v);
+    groups.set(g, arr);
+  }
+  return { name, groups };
+}
+
+/**
+ * Raw numbers for a histogram (binned counts) or a box and whisker chart (one box per
+ * column, or per value of a grouping column). Identifier columns are never used.
+ */
+export function distributionData(read: CellReader, ch: { type?: SheetChartType; source: { range: Range }; seriesInRows?: boolean; summarize?: ChartSummary; bins?: number }): SheetChartData {
+  const rg = tightRange(read, ch.source.range);
+  let groups: { name: string; values: number[] }[];
+  let valueName = '';
+  if (ch.summarize) {
+    const s = ch.summarize;
+    const col = s.value ?? s.by;
+    const by = ch.type === 'boxWhisker' && s.value !== undefined && s.by !== s.value ? s.by : undefined;
+    const got = columnNumbers(read, rg, col, by);
+    valueName = got.name;
+    groups = [...got.groups.entries()].map(([name, values]) => ({ name, values }));
+    if (by !== undefined) groups.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
+  } else {
+    const base = chartData(read, rg, ch.seriesInRows);
+    groups = base.series.filter(x => !isIdName(x.name)).map(x => ({ name: x.name, values: x.values.filter((v): v is number => v !== null) })).filter(g => g.values.length);
+    valueName = groups[0]?.name ?? '';
+  }
+  if (ch.type === 'histogram') {
+    const h = histogram(ch.summarize ? groups.flatMap(g => g.values) : groups[0]?.values ?? [], ch.bins);
+    return { categories: h.labels, series: [{ name: `Count of ${valueName || 'values'}`, values: h.counts }] };
+  }
+  const boxes = groups.map(g => boxStats(g.values));
+  return { categories: groups.map(g => g.name), series: [{ name: `Median of ${valueName || 'values'}`, values: boxes.map(b => b?.median ?? null) }], boxes };
 }
 
 /** Which columns of a range hold numbers (for offering Sum / Average / Min / Max). */

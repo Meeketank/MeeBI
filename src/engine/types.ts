@@ -112,7 +112,12 @@ export interface ChartSummary extends ChartMeasure {
   /** order of the X-axis values: biggest first (default), A→Z / oldest→newest, or as they appear */
   sort?: 'value' | 'label' | 'none';
 }
-export type SheetChartType = 'column' | 'bar' | 'stackedColumn' | 'stackedBar' | 'line' | 'area' | 'combo' | 'pie' | 'donut' | 'scatter';
+export type SheetChartType =
+  | 'column' | 'stackedColumn' | 'percentColumn' | 'bar' | 'stackedBar' | 'percentBar'
+  | 'line' | 'lineMarkers' | 'smoothLine' | 'stackedLine' | 'stepLine' | 'area' | 'stackedArea' | 'percentArea'
+  | 'combo' | 'comboArea' | 'pie' | 'donut' | 'halfDonut' | 'polarArea' | 'sunburst' | 'treemap'
+  | 'scatter' | 'scatterLines' | 'bubble' | 'radar' | 'filledRadar'
+  | 'histogram' | 'pareto' | 'boxWhisker' | 'waterfall' | 'funnel' | 'stock' | 'gauge' | 'kpi' | 'heatmap';
 
 /** An Excel-style chart placed on a sheet, drawn from a cell range. */
 export interface SheetChart {
@@ -130,6 +135,17 @@ export interface SheetChart {
   legend?: 'top' | 'bottom' | 'right' | 'none';
   dataLabels?: boolean;
   trendline?: boolean;
+  /** colour theme (index into CHART_PALETTES) */
+  palette?: number;
+  xTitle?: string;
+  yTitle?: string;
+  /** hide the value gridlines */
+  noGridlines?: boolean;
+  /** histogram: number of bins (automatic when unset) */
+  bins?: number;
+  /** gauge: the maximum (automatic when unset) and an optional target needle */
+  max?: number;
+  target?: number;
 }
 
 export type ValidationRule =
