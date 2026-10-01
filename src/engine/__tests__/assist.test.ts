@@ -133,7 +133,7 @@ describe('English macros', () => {
     const prog = translateEnglish('go to sheet a there shall be a column name as "name" go there and add a filter of "raju" and save the results in a new sheet called b', ['a']);
     expect(prog.problems).toEqual([]);
     expect(prog.steps.map(x => x.say)).toEqual([
-      'Go to sheet "a"', 'Use the column "name"', 'Filter to rows where name is "raju"', 'Copy rows where name is "raju" to a new sheet "b"',
+      'Go to sheet "a"', 'Use the column "name"', 'Copy rows where name is "raju" to a new sheet "b"',
     ]);
     const res = await runMacro({ name: 'x', code: prog.code });
     expect(res.error).toBeUndefined();
@@ -142,7 +142,7 @@ describe('English macros', () => {
     expect(b.rows[3]?.some(v => v !== null)).toBeFalsy();
     expect(b.rows.some(r => r?.includes('stray note'))).toBe(false);
     const a = s().wb.sheets.find(x => x.name === 'a')!;
-    expect(a.filter?.criteria[1]).toMatchObject({ kind: 'condition', op: 'eq', value: 'raju' });
+    expect(a.filter).toBeFalsy();                            // the original sheet is left as it was
     s().undo();                                              // the whole macro is one undo step
     expect(s().wb.sheets.some(x => x.name === 'b')).toBe(false);
   });

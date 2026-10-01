@@ -286,6 +286,17 @@ describe('everyday English, read from the data', () => {
     expect(out).toContain('Copied 2 rows');
     expect(plan('go to sheet bench data. copy rows marked as Non-Deployable to a new sheet called nd').steps[1].say).toBe('Copy rows where Deployable is "Non-Deployable" to a new sheet "nd"');
     expect(plan('how many people in each deployable in the bench data sheet').steps.map(x => x.say)).toEqual(['Go to sheet "Bench Data"', 'Show the number of rows for each Deployable']);
+    // everyday words for the same things
+    const read = (x: string) => plan(x).steps.map(st => st.say);
+    expect(read('alphabetise bench data by employee name')).toEqual(['Go to sheet "Bench Data"', 'Sort by employee name, smallest / A first']);
+    expect(read('organise the bench data sheet by employee code from highest to lowest')[1]).toBe('Sort by employee code, largest / Z first');
+    expect(read('tally the people per deployable in bench data')[1]).toBe('Show the number of rows for each Deployable');
+    expect(read('which deployable has the most people in bench data')[1]).toBe('Show the number of rows for each Deployable');
+    expect(read('just show me non deployable ones in bench data')[1]).toBe('Filter to rows where Deployable is "Non-Deployable"');
+    expect(read('show everybody except the deployable ones in bench data')[1]).toBe('Filter to rows where Deployable is not "Deployable"');
+    expect(read('lock the top row')).toEqual(['Freeze the top row']);
+    expect(read('bold the header row and freeze it')).toEqual(['Make the heading row bold', 'Freeze the top row']);
+    expect(read('hide the summary sheet')).toEqual(['Hide sheet "Summary"']);
   });
 
   it('reads one instruction per line', () => {

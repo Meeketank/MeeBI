@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Plus, Trash2, Play, Circle, Square, Keyboard } from 'lucide-react';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
@@ -248,7 +248,8 @@ function MacroDialog({ onClose, initial }: { onClose: () => void; initial?: { co
       outline: () => names.map(n => ({ name: n, columns: headersOf(n) })),
     };
   }, [wbSheets]);
-  // the built-in reading always comes first; the helper is asked only for sentences it can't follow
+  // the built-in reading always comes first; the helper is asked only when Run is pressed on a
+  // sentence it can't follow (never while typing)
   const own = useMemo(() => (mode === 'english' && english.trim() ? reader.translate(english) : null), [mode, english, reader]);
   const stuck = !!own && (!own.steps.length || own.problems.length > 0);
   const program = useMemo(() => {
@@ -256,13 +257,6 @@ function MacroDialog({ onClose, initial }: { onClose: () => void; initial?: { co
     const helped = reader.translate(assist.text);
     return helped.steps.length && !helped.problems.length ? helped : own;
   }, [own, stuck, english, reader, assist]);
-  // ask the helper once the person pauses typing; any failure just leaves the built-in reading
-  useEffect(() => {
-    if (!stuck || assist?.for === english) return;
-    let live = true;
-    const t = setTimeout(() => { askAssist(english, reader.outline()).then(text => { if (live) setAssist({ for: english, text }); }); }, 1500);
-    return () => { live = false; clearTimeout(t); };
-  }, [stuck, english, reader, assist]);
   const pick = (m?: Macro) => { setSelId(m?.id ?? 'new'); setName(m?.name ?? 'New macro'); setCode(m?.code ?? ''); setEnglish(m?.english ?? ''); setMode(m ? (m.english ? 'english' : 'code') : 'english'); setShortcut(m?.shortcut ?? ''); setResult(null); };
   const save = (): Macro => {
     const m: Macro = { id: sel?.id ?? newId('mc'), name: name.trim() || 'Macro', code: mode === 'english' && program ? program.code : code, shortcut: shortcut || undefined, english: mode === 'english' ? english : undefined };
@@ -272,7 +266,7 @@ function MacroDialog({ onClose, initial }: { onClose: () => void; initial?: { co
   };
   const run = async () => {
     if (mode === 'english') {
-      // a sentence the built-in reading can't follow and the helper hasn't answered yet: ask now
+      // Run on a sentence the built-in reading can't follow: ask the helper once, then go with the best reading
       if (stuck && assist?.for !== english) {
         const text = await askAssist(english, reader.outline(), 4000);
         setAssist({ for: english, text });
