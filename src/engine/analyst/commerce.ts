@@ -11,12 +11,12 @@ import type { Analysis, Cell, Lacking } from './types';
 const base = (f: Frame, intent: string, title: string, question: string): Analysis => ({
   intent, title, question, table: f.name, headline: '', findings: [], actions: [], tables: [], used: [], gaps: [], assumptions: [],
 });
-const lacking = (f: Frame, intent: string, title: string, need: string[]): Lacking => ({ intent, title, table: f.name, need, have: f.cols.slice(0, 30).map(c => c.name) });
+const lacking = (f: Frame, intent: string, title: string, need: string[]): Lacking => ({ intent, title, table: f.name, need, have: f.sheetCols.slice(0, 30).map(c => c.name) });
 const pctCell = (x: number) => (isFinite(x) ? Math.round(x * 10000) / 10000 : null);
 const money = (x: number) => (isFinite(x) ? Math.round(x * 100) / 100 : null);
 const r2 = (x: number) => (isFinite(x) ? Math.round(x * 100) / 100 : null);
 
-function salesCol(f: Frame): Col | undefined { return f.use('sales') ?? (f.profile.money ? (() => { const c = f.col(f.profile.money!.name); if (c && !/profit/i.test(c.name)) f.note('sales', c.name); return c && !/profit/i.test(c.name) ? c : undefined; })() : undefined); }
+export function salesCol(f: Frame): Col | undefined { return f.use('sales') ?? (f.profile.money ? (() => { const c = f.col(f.profile.money!.name); if (c && !/profit/i.test(c.name)) f.note('sales', c.name); return c && !/profit/i.test(c.name) ? c : undefined; })() : undefined); }
 function dateCol(f: Frame): Col | undefined {
   const d = f.use('orderDate');
   if (d) return d;
@@ -25,7 +25,7 @@ function dateCol(f: Frame): Col | undefined {
   return undefined;
 }
 /** discount as a share 0..1 (a column holding 10 for 10% is divided by 100) */
-function discountShare(f: Frame, c: Col): Float64Array {
+export function discountShare(f: Frame, c: Col): Float64Array {
   const v = f.num(c);
   const max = Math.max(...finite(v));
   if (max <= 1.0001) return v;

@@ -16,7 +16,7 @@ export const ASSIST_GUIDE = [
   'filter Region is North or South',
   'filter Skills contains "python"',
   'clear filters',
-  'copy the rows where Employee Name is "Radha Gade" to a new sheet called Radha',
+  'copy the rows where Employee Name is "Asha Rao" to a new sheet called Asha',
   'copy the rows where Grade is G4 to sheet "G4 people"',
   'delete rows where Qty is empty',
   'remove duplicates',
@@ -39,6 +39,20 @@ export const ASSIST_GUIDE = [
   'create a measure for Amount where City is "Pune"',
 ];
 
+/** Business questions the built-in analyst answers; a question it can't read is rewritten into these shapes. */
+export const ASSIST_QUESTIONS = [
+  'where is the business creating sales but destroying value',
+  'which Region is least profitable',
+  'is Discount associated with lower profitability',
+  'are Returns concentrated in a particular Segment',
+  'which Channel has the highest return rate',
+  'what drives Amount',
+  'where are we losing money',
+  'what combinations of factors define high attrition risk',
+  'what will Amount look like next year and how reliable is the forecast',
+  'if Discount rises by 10%, what happens to profit',
+];
+
 const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n) : s);
 
 /** The whole prompt: instructions, the names in the workbook, and the sentence. No cell values. */
@@ -51,6 +65,8 @@ export function buildAssistPrompt(sentence: string, sheets: AssistSheet[]): stri
     'You rewrite a spreadsheet user\'s request into short plain commands, one per line.',
     'Write each command in the same style as these examples (their sheet, column and value names are only examples):',
     ...ASSIST_GUIDE.map(g => `  ${g}`),
+    'When the request is a question about what the data means rather than a command, rewrite it as one or more of these question shapes instead:',
+    ...ASSIST_QUESTIONS.map(g => `  ${g}`),
     'Rules: use the exact sheet and column names listed below, never the example names. Put text values in double quotes. Keep every value the user wrote.',
     'When the user wants rows put in a sheet that is not listed, write "to a new sheet called <name>".',
     'When the user names a value but no column, pick the column it most likely belongs to.',

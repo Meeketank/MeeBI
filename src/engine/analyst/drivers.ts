@@ -13,7 +13,7 @@ const SKIP = /\b(id|code|number|no|count|hours?\s*standard|standard\s*hours|over
 /** Columns worth testing as drivers of an outcome. */
 export function candidateColumns(f: Frame, exclude: string[]): Col[] {
   return f.cols.filter(c => {
-    if (exclude.includes(c.name)) return false;
+    if (exclude.includes(c.name) || c.virtual) return false;
     const r = c.p.role;
     if (r === 'id' || r === 'entity' || r === 'text' || r === 'date' || r === 'empty' || r === 'constant') return false;
     if (SKIP.test(c.name.replace(/([a-z])([A-Z])/g, '$1 $2')) && r !== 'measure') return false;
@@ -48,6 +48,13 @@ export function conditions(f: Frame, y: Float64Array, cols: Col[], minN: number)
       }
     }
     if (conds.length < 2) continue;
+    // a column that just restates the outcome (a 0/1 copy, a date filled only for leavers) explains nothing
+    const neg = total - base;
+    // filled in only for one outcome (a leaving year that exists only for leavers)
+    let fn = 0, fk = 0;
+    for (const cd of conds) { fn += cd.n; fk += cd.k; }
+    if (fn < total * 0.97 && ((fk >= base * 0.9 && fk / Math.max(1, fn) >= 0.98 && base > 0) || (fn - fk >= neg * 0.9 && fk / Math.max(1, fn) <= 0.02 && neg > 0))) continue;
+    if (conds.some(cd => (cd.rate >= 0.98 && cd.k >= base * 0.9 && base > 0) || (cd.rate <= 0.02 && cd.n - cd.k >= neg * 0.9 && neg > 0))) continue;
     // how much the rate moves between groups, weighted by group size
     let s = 0, n = 0;
     for (const cd of conds) { s += cd.n * (cd.rate - p0) ** 2; n += cd.n; }

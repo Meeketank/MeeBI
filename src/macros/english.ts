@@ -137,7 +137,7 @@ function normalise(t: string): string {
     // "… in new sheet and name it b" → "… in a new sheet called b"
     .replace(/\b(in|to|into|on|onto)\s+(?:a\s+|the\s+)?new\s+(sheet|tab|worksheet)\s*(?:,\s*)?(?:and\s+)?(?:then\s+)?(?:name|call|title|label)\s+(?:it|that|this)\s+(?:as\s+)?/gi, '$1 a new $2 called ')
     .replace(/\b(new\s+(?:sheet|tab|worksheet))\s+(?:with\s+(?:the\s+)?)?name\s+(?:as\s+)?(?=\S)/gi, '$1 called ')
-    // "in the 'bench data' sheet, check …" → "go to sheet 'bench data' then check …"
+    // "in the 'stock list' sheet, check …" → "go to sheet 'stock list' then check …"
     .replace(new RegExp(`(^|[.;,]\\s*|\\bthen\\s+)(?:in|on|inside|within|from|open|go\\s+to)\\s+(?:the\\s+)?(?!(?:new|another|separate|different|other|same|that|this|it|a|an)\\b)(${Q}\\d+${Q}|[a-z0-9][\\w-]*(?:\\s+[\\w-]+){0,3}?)\\s+(?:sheet|tab(?!le)|worksheet)\\s*,?\\s+(?!then\\b|and\\b|called\\b|named\\b)(?=[a-z])`, 'gi'), '$1go to sheet $2 then ')
     // "in sheet1 highlight …" → "go to sheet1 then highlight …"
     .replace(/(^|[.;,]\s*|\bthen\s+)(?:in|on|inside|within|from)\s+(?:the\s+)?((?:sheet|tab(?!le)|worksheet)\s*[^\s,]+)\s*,?\s+(?!then\b|and\b)(?=[a-z])/gi, '$1go to $2 then ')
@@ -241,7 +241,7 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
     if (x.numeric) continue;
     for (const v of x.values) { const k = v.trim().toLowerCase(); if (!k || k.length > 40) continue; (valueCols.get(k) ?? valueCols.set(k, new Set()).get(k)!).add(h); if (!valueCase.has(k)) valueCase.set(k, v.trim()); }
   }
-  // "non deployable" or "nondeployable" is the data's "Non-Deployable"
+  // "non billable" or "nonbillable" is the data's "Non-Billable"
   let spaced = lifted.text;
   for (const k of valueCols.keys()) {
     if (!/[-/]/.test(k) || k.length < 4) continue;
@@ -520,7 +520,7 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
     const strict = parseCond(body, allowBare);
     const full = strict ? withColumn(strict) : null;
     const real = full && (!hs.length || (full.column ? hs.includes(full.column) : indexOf().has(full.value.toLowerCase())));
-    // "marked as Non-Deployable" is not "Deployable is are": a value the column never holds hands over to the data
+    // "marked as Non-Billable" is not "Billable is are": a value the column never holds hands over to the data
     const known = full?.column ? sheetValues()[full.column] : undefined;
     const misfit = !!full && full.op === 'eq' && !!known && !known.numeric && known.values.length > 0 && !known.values.some(v => v.trim().toLowerCase() === full.value.trim().toLowerCase());
     if (misfit) { const loose = condsFromText(body, negate).map(withColumn); if (loose.length) return loose; }
@@ -566,7 +566,7 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
     t = t.replace(new RegExp(`\\s*\\b(?:to|in|into|on|onto|as)\\s+(?:a\\s+|an\\s+|the\\s+)?(?:new|another|separate|different|other|fresh|blank)?\\s*(?:sheet|tab|worksheet|page)(?![a-z])\\s*(?:called|named|name[d]?\\s+as|titled|as|:)?\\s*${VV}\\s*$`, 'i'), (_x, n: string) => { target = val(n); return ''; });
     // "in it", "there", "into that sheet": the sheet made a moment ago
     if (!target && lastCreated) t = t.replace(/\s*(?:\b(?:in|into|to|on|onto)\s+(?:it|there|that(?:\s+(?:new\s+)?sheet)?|this(?:\s+(?:new\s+)?sheet)?|the\s+new\s+sheet)|\s+(?:there|here))\s*$/i, () => { target = lastCreated; return ''; });
-    // "make a sheet radha and add all the details of radha gade": fill the sheet just made
+    // "make a sheet asha and add all the details of asha rao": fill the sheet just made
     if (!target && lastCreated && (sheetName === lastCreated || clauseSheet === lastCreated) && /\b(?:add|put|bring|fill|insert|copy|paste|get|take|write|move|send|show|list|keep)\b/i.test(t)) target = lastCreated;
     // the rows come from the sheet that holds the values named
     if (!source && (target || (sheetName && !sheetNames.some(n => n.toLowerCase() === sheetName!.toLowerCase())))) {
@@ -661,7 +661,7 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
     const shown = raw.replace(/\s+/g, ' ').trim().replace(new RegExp(`${Q}(\\d+)${Q}`, 'g'), (_x, i) => `"${vals[+i]}"`);
     clauseSheet = sheetName;
     let c = raw.replace(/\s+/g, ' ').trim();
-    // a sheet named in passing ("from bench data", "in the bench data sheet", "the bench data rows"): go there first
+    // a sheet named in passing ("from stock list", "in the stock list sheet", "the stock list rows"): go there first
     if (!/^(?:go|goto|switch|jump|navigate|open|select|activate)\b/i.test(c) && !/^(?:create|make|add|insert|new)\s+(?:a\s+|an\s+|the\s+|another\s+)?(?:new\s+|blank\s+|empty\s+)?(?:sheet|tab|worksheet)\b/i.test(c)) {
       const before = c, beforeSheet = sheetName, beforeSteps = steps.length;
       c = c.replace(new RegExp(`${Q}(\\d+)${Q}`, 'g'), (x, i) => (isSheet(vals[+i]) ? vals[+i] : x));
@@ -765,7 +765,7 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
       continue;
     }
 
-    // "check the 'Deployable' column", "look at the status column" → remember the column
+    // "check the 'Billable' column", "look at the status column" → remember the column
     if ((m = new RegExp(`^(?:check|see|look\\s+(?:at|in|into)|consider|refer\\s+to|focus\\s+on|use|take|pick|open|go\\s+to|select)\\s+(?:the\\s+)?${VV}\\s+(?:column|field)$`, 'i').exec(c)) && columnFor(val(m[1]))) {
       column = columnFor(val(m[1]))!;
       steps.push({ say: `Use the column "${column}"`, code: `sheet.findColumn(${J(column)});` });

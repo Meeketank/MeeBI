@@ -3,7 +3,10 @@
 // or a report page with charts. The original data is never touched.
 
 import { useState } from 'react';
+import { Chart as ChartJS, CategoryScale, LinearScale, BarElement, LineElement, PointElement, Tooltip, Legend, type ChartOptions } from 'chart.js';
+import { Bar, Line } from 'react-chartjs-2';
 import { ChevronDown, ChevronRight, FileSpreadsheet, LayoutDashboard, Lightbulb, ListChecks, Info, AlertTriangle } from 'lucide-react';
+import { colorAt } from '../report/visualData';
 import { useStore } from '../../store/store';
 import { Btn, cx } from '../common';
 import { fmt } from '../../engine/format';
@@ -11,6 +14,8 @@ import type { Analysis, Lacking, ResultTable } from '../../engine/analyst';
 import type { Raw, Table, Visual } from '../../engine/types';
 
 const SHOW_ROWS = 12;
+
+ChartJS.register(CategoryScale, LinearScale, BarElement, LineElement, PointElement, Tooltip, Legend);
 
 function cellText(v: unknown, f?: string): string {
   if (v === null || v === undefined || v === '') return '';
@@ -41,7 +46,7 @@ export function analysisToPage(a: Analysis): number {
     const y = 3 + Math.floor(k / 2) * 8, x = (k % 2) * 6;
     const label = t.headers[t.chart?.label ?? 0], value = t.headers[t.chart?.value ?? 1];
     const v: Partial<Visual> & Pick<Visual, 'type'> = t.chart
-      ? { type: t.chart.type ?? 'bar', title: t.title, category: [{ table: table.id, column: label }], values: [{ table: table.id, column: value, agg: 'sum', label: value }], sort: t.chart.type === 'line' ? { by: 'category', dir: 'asc' } : { by: 'value', dir: 'desc' }, topN: t.chart.type === 'line' ? undefined : 15, format: { showLegend: false, showLabels: true, numberFormat: t.formats?.[t.chart.value] }, layout: { x, y, w: 6, h: 8 } }
+      ? { type: t.chart.type ?? 'bar', title: t.title, category: [{ table: table.id, column: label }], values: [value, ...(t.chart.also ?? []).map(k => t.headers[k])].map(h => ({ table: table.id, column: h, agg: 'sum' as const, label: h })), sort: t.chart.type === 'line' || t.chart.also?.length ? { by: 'category', dir: 'asc' } : { by: 'value', dir: 'desc' }, topN: t.chart.type === 'line' ? undefined : 15, format: { showLegend: !!t.chart.also?.length, showLabels: true, numberFormat: t.formats?.[t.chart.value] }, layout: { x, y, w: 6, h: 8 } }
       : { type: 'table', title: t.title, category: [{ table: table.id, column: t.headers[0] }], values: t.headers.filter((_, i) => i > 0 && typeof t.rows[0]?.[i] === 'number').slice(0, 4).map(h => ({ table: table.id, column: h, agg: 'sum' as const, label: h })), layout: { x, y, w: 6, h: 8 } };
     useStore.getState().addVisual(v);
   });
@@ -52,6 +57,8 @@ export function AnalysisAnswer({ a, onDone }: { a: Analysis; onDone?: () => void
   const [open, setOpen] = useState<number>(0);
   const [built, setBuilt] = useState<Set<number>>(new Set());
   const [declined, setDeclined] = useState(false);
+  // the first table with a chart is drawn right under the answer
+  const lead = a.tables.find(t => t.chart && t.rows.length > 1);
   const toSheet = (k: number) => {
     const t = tableToSheet(a.tables[k]);
     if (!t) return;
@@ -72,6 +79,12 @@ export function AnalysisAnswer({ a, onDone }: { a: Analysis; onDone?: () => void
   return (
     <div className="space-y-3 text-sm">
       <p className="rounded-lg bg-blue-50 p-3 font-medium leading-6 text-slate-800">{a.headline}</p>
+      {lead && (
+        <div className="rounded-lg border border-slate-200 bg-white">
+          <p className="px-3 pt-2 text-xs font-semibold text-slate-700">{lead.title}</p>
+          <AnswerChart t={lead} />
+        </div>
+      )}
       {a.findings.length > 0 && (
         <Section icon={<Lightbulb className="h-4 w-4 text-amber-500" />} title="What the data shows">
           <ul className="list-disc space-y-1 pl-5 text-slate-700">{a.findings.map((x, i) => <li key={i}>{x}</li>)}</ul>
@@ -96,6 +109,7 @@ export function AnalysisAnswer({ a, onDone }: { a: Analysis; onDone?: () => void
                 ? <span className="text-xs text-emerald-700">On a new sheet</span>
                 : <Btn size="sm" variant="ghost" onClick={() => toSheet(k)} title="Copy this table to a new sheet"><FileSpreadsheet className="h-3.5 w-3.5" />New sheet</Btn>)}
             </div>
+            {open === k && t !== lead && t.chart && t.rows.length > 1 && <AnswerChart t={t} />}
             {open === k && <ResultGrid t={t} />}
           </div>
         ))}
@@ -121,6 +135,39 @@ export function AnalysisAnswer({ a, onDone }: { a: Analysis; onDone?: () => void
 
 function Section({ icon, title, children }: { icon: React.ReactNode; title: string; children: React.ReactNode }) {
   return <div><div className="mb-1 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500">{icon}{title}</div>{children}</div>;
+}
+
+/** The table's chart, drawn right in the answer: the bars or line its numbers call for. */
+function AnswerChart({ t }: { t: ResultTable }) {
+  const c = t.chart!;
+  const line = c.type === 'line';
+  const rows = t.rows.filter(r => typeof r[c.value] === 'number').slice(0, line ? 60 : 15);
+  const cols = [c.value, ...(c.also ?? [])];
+  const fmtOf = (k: number) => (v: number) => cellText(v, t.formats?.[k]);
+  const single = cols.length === 1;
+  const data = {
+    labels: rows.map(r => { const s = String(r[c.label] ?? ''); return s.length > 28 ? `${s.slice(0, 27)}…` : s; }),
+    datasets: cols.map((k, i) => ({
+      label: t.headers[k],
+      data: rows.map(r => (typeof r[k] === 'number' ? (r[k] as number) : null)),
+      backgroundColor: single && !line ? rows.map(r => ((r[k] as number) < 0 ? '#e34948' : colorAt(0))) : colorAt(i),
+      borderColor: colorAt(i), borderRadius: 3, pointRadius: line ? 3 : 0, tension: 0,
+    })),
+  };
+  const horizontal = c.type === 'bar';
+  const valueAxis = { ticks: { callback: (v: string | number) => fmtOf(c.value)(Number(v)), font: { size: 10 } }, grid: { color: '#eef1f5' } };
+  const labelAxis = { ticks: { font: { size: 10 }, autoSkip: true, maxRotation: 0 }, grid: { display: false } };
+  const options: ChartOptions<'bar' | 'line'> = {
+    responsive: true, maintainAspectRatio: false, animation: false, indexAxis: horizontal ? 'y' : 'x',
+    plugins: { legend: { display: !single, position: 'bottom', labels: { boxWidth: 10, font: { size: 11 } } }, tooltip: { callbacks: { label: ctx => `${ctx.dataset.label}: ${fmtOf(cols[ctx.datasetIndex])(Number(ctx.parsed[horizontal ? 'x' : 'y']))}` } } },
+    scales: horizontal ? { x: valueAxis, y: labelAxis } : { x: labelAxis, y: valueAxis },
+  };
+  const height = horizontal ? Math.min(360, 40 + rows.length * 24) : 220;
+  return (
+    <div className="border-t border-slate-100 px-3 py-2 first:border-t-0" style={{ height }} aria-label={`Chart of ${t.title}`}>
+      {line ? <Line data={data as never} options={options as ChartOptions<'line'>} /> : <Bar data={data as never} options={options as ChartOptions<'bar'>} />}
+    </div>
+  );
 }
 
 function ResultGrid({ t }: { t: ResultTable }) {
