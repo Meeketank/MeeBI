@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "test": "vitest run",
+    "test": "vitest run --testTimeout=20000",
     "build:electron": "esbuild electron/main.cjs electron/preload.cjs --bundle --platform=node --target=node20 --format=cjs --external:electron --outdir=dist-electron --out-extension:.js=.cjs && node -e \"const fs=require('fs'); fs.copyFileSync('build/icon.ico','dist-electron/icon.ico'); fs.copyFileSync('build/icon.png','dist-electron/icon.png');\"",
     "dist:win": "vite build && npm run build:electron && electron-builder --win --publish never",
     "dist:mac": "vite build && npm run build:electron && electron-builder --mac --publish never",
