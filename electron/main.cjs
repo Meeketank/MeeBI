@@ -5,11 +5,16 @@
 // This file is bundled (with electron-updater) into dist-electron/ by `npm run build:electron`,
 // so the paths below are relative to that folder.
 
-const { app, BrowserWindow, Menu, protocol, net, shell, ipcMain, dialog } = require('electron');
+const { app, BrowserWindow, Menu, protocol, net, shell, ipcMain, dialog, nativeImage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { pathToFileURL } = require('url');
 const { initUpdates, checkForUpdates } = require('./updater.cjs');
+
+// Set Application User Model ID immediately for Windows taskbar grouping and branding
+if (process.platform === 'win32') {
+  app.setAppUserModelId('com.meeket.meebi');
+}
 
 const DIST = path.join(__dirname, '..', 'dist');
 const OPENABLE = /\.(meebi|tank|json|xlsx|xlsm|xls|ods|csv|tsv|txt)$/i;
@@ -109,15 +114,44 @@ function buildMenu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
+function getAppIcon() {
+  const candidates = [
+    path.join(__dirname, 'icon.ico'),
+    path.join(__dirname, '..', 'electron', 'icon.ico'),
+    path.join(__dirname, '..', 'build', 'icon.ico'),
+    process.resourcesPath ? path.join(process.resourcesPath, 'build', 'icon.ico') : '',
+    process.resourcesPath ? path.join(process.resourcesPath, 'electron', 'icon.ico') : '',
+    path.join(__dirname, 'icon.png'),
+    path.join(__dirname, '..', 'electron', 'icon.png'),
+    path.join(__dirname, '..', 'build', 'icon.png'),
+    process.resourcesPath ? path.join(process.resourcesPath, 'electron', 'icon.png') : '',
+  ];
+  for (const c of candidates) {
+    if (c && fs.existsSync(c)) {
+      try {
+        const img = nativeImage.createFromPath(c);
+        if (!img.isEmpty()) return img;
+      } catch (err) {
+        console.error('MeeBI: Failed to load icon from', c, err);
+      }
+    }
+  }
+  return undefined;
+}
+
 function createWindow() {
+  const appIcon = getAppIcon();
   win = new BrowserWindow({
     width: 1440, height: 900, minWidth: 800, minHeight: 560,
     title: 'MeeBI',
     backgroundColor: '#ffffff',
-    icon: path.join(__dirname, '..', 'electron', 'icon.png'),
+    icon: appIcon,
     show: false,
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false },
   });
+  if (appIcon) {
+    win.setIcon(appIcon);
+  }
   win.once('ready-to-show', () => { win.maximize(); win.show(); });
   win.loadURL('app://meebi/index.html');
   win.webContents.on('did-start-loading', () => { pageReady = false; });

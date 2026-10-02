@@ -387,7 +387,7 @@ export function Grid() {
   // double-clicking a header edge fits every selected column (or row) to its own text, like Excel
   const autoFitCols = (c: number) => {
     const targets = fitTargets(c, selRange.c1, selRange.c2);
-    const widths = fitColumnWidths(sheet, targets, getValue);
+    const widths = fitColumnWidths(sheet, targets, getValue, sheetTables);
     store().updateSheet(sid, s => withColWidths(s, widths), targets.length > 1 ? 'AutoFit columns' : 'AutoFit column');
   };
   const autoFitRows = (r: number) => {

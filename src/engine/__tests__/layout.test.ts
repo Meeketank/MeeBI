@@ -20,6 +20,16 @@ describe('autofit', () => {
     expect(fitTargets(1, 1, 1)).toEqual([1]);
   });
 
+  it('keeps default width for empty columns and provides clean minimum width for short content', () => {
+    const s = createSheet('Test', [['ID', 'Notes'], [1, 'Short']]);
+    const val = (r: number, c: number) => (s.rows[r]?.[c] ?? null) as Value | null;
+    const w = fitColumnWidths(s, [0, 1, 2], val);
+    // Column 0 has "ID" / 1: must be at least 64px, never collapsed to 30px
+    expect(w[0]).toBeGreaterThanOrEqual(64);
+    // Column 2 is empty: must retain default width (100px), never collapsed to 30px
+    expect(w[2]).toBe(100);
+  });
+
   it('grows rows for line breaks and puts plain rows back to the default height', () => {
     const h = fitRowHeights(sheet, [0, 1, 2], value);
     expect(h[0]).toBeUndefined();

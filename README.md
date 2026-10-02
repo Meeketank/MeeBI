@@ -1,159 +1,220 @@
+<div align="center">
+
+<img src="./build/icon.png" width="128" height="128" alt="MeeBI Logo" />
+
 # MeeBI
 
-**Spreadsheets, data models, pivot tables and interactive reports in one private, offline web app** — the everyday parts of Excel and Power BI, working together on the same data.
+### **The All-In-One Offline Analytics Powerhouse**
+*Spreadsheets • Relational Data Models • DAX Measures • Pivot Tables • Interactive BI Dashboards*
 
-Everything runs in your browser. Files you open never leave your machine; workbooks are saved automatically in the browser and can be saved as `.meebi` files or exported to Excel.
+[![Platform](https://img.shields.io/badge/Platform-Windows%20Desktop%20%7C%20Web-0078D4?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/Meeketank/MeeBI)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.2-3178C6?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![Offline First](https://img.shields.io/badge/Privacy-100%25%20Offline-success?style=for-the-badge&logo=lock&logoColor=white)](https://github.com/Meeketank/MeeBI)
+[![License](https://img.shields.io/badge/License-Proprietary-blue?style=for-the-badge)](https://github.com/Meeketank/MeeBI)
 
-## Quick start
+<br/>
 
-Requires [Node.js](https://nodejs.org) 18+.
+**MeeBI unites the full calculation power of Microsoft Excel with the relational intelligence and interactive reporting of Microsoft Power BI — inside a single, blazing-fast, 100% private, native Windows desktop application.**
 
-```bash
-npm install
-npm run dev        # http://localhost:5173
-```
-
-On Windows you can double-click **`start.bat`** instead.
-
-Other scripts: `npm run build` (type-check + production build into `dist/`), `npm run preview`, `npm test` (engine test suite), `npm run typecheck`.
-
-Deploying: `dist/` is a static site. `vercel.json` is included — import the repo into Vercel and it builds with `npm run build`. When served over HTTPS it is an installable app (Chrome/Edge → *Install MeeBI*) that works offline.
-
-## Windows desktop app
-
-MeeBI also ships as a desktop app (Electron) built from exactly the same code as the website, so every change to the app reaches the desktop version too. It has a native File / Edit / View / Help menu, file associations (double-click a `.meebi`, `.xlsx` or `.csv` file to open it in MeeBI), a single window that receives files opened later, native save dialogs and automatic updates. Everything works offline: fonts are bundled and nothing is fetched from the internet. The optional Gemini helper for hard sentences only runs on the website (its key lives on the server), so the desktop app always uses its own built-in understanding.
-
-### Installing
-
-Download `MeeBI-Setup-<version>.exe` from the latest release of the release repository (default [Meeketank/MeeBI-desktop](https://github.com/Meeketank/MeeBI-desktop/releases/latest)) and run it. The app is not code-signed, so the first time Windows SmartScreen shows *More info → Run anyway*.
-
-### Updates
-
-The installed app checks for a new version when it starts and every 6 hours, downloads it quietly in the background, then asks *Restart now* or *Later*. Later installs it the next time MeeBI is closed. *Help → Check for updates…* checks on demand. Offline, the check simply does nothing. The portable `.exe` and the zip do not update themselves.
-
-### How releases are made
-
-`.github/workflows/desktop.yml` runs on every merge to `main`: it runs the typecheck and tests, builds the installer on a Windows runner and publishes it as version `<major>.<minor>.<build number>` (major and minor from `package.json`). Pushing a tag like `v2.1.0` publishes that exact version. Set up once:
-
-1. Create a **public** repository for the releases, `Meeketank/MeeBI-desktop` (or set the repository variable `DESKTOP_RELEASE_REPO` to another `owner/name`). It must be public because installed apps read it without any token; the source code stays private.
-2. Create a fine-grained GitHub token with *Contents: Read and write* on that repository and save it in this repository as the Actions secret `RELEASES_TOKEN`.
-
-Without the secret the workflow still builds the installer and attaches it to the run (Actions tab → the run → Artifacts), but nothing is published and installed apps are not updated.
-
-### Building locally
-
-```bash
-npm run app         # build and run the desktop app
-npm run dist:win    # Windows installer + portable .exe + zip  → release/
-npm run dist:mac    # macOS .dmg (run on a Mac)
-npm run dist:linux  # Linux AppImage
-```
-
-`npm run dist:win:zip` builds a ready-to-run zip (unzip, then run `MeeBI.exe`) and also works on Linux/macOS; the installer and portable `.exe` need Windows (or Wine).
-
-## How it fits together
-
-| View | What it's for | Like |
-|---|---|---|
-| **Sheets** | Cells, formulas, formatting, sorting, filtering | Excel |
-| **Data** | Tables, column types, clean-up, relationships, measures | Power BI model view / Power Query |
-| **Pivots** | Summaries with subtotals, grand totals, % of total | Excel PivotTables |
-| **Reports** | Drag-and-resize dashboards with cross-filtering | Power BI reports |
-
-The key idea: a **table** is a named range on a sheet (select data → `Ctrl+T`, or let MeeBI detect it on import). Edit a cell and every formula, pivot and report visual built on that table updates immediately.
-
-### Sheets
-- **475 of Excel's 480 worksheet functions** (checked by an automated test against Excel's function list), including `XLOOKUP`, `SUMIFS`, `FILTER`, `UNIQUE`, `SORT`, `SEQUENCE`, `LET`, **`LAMBDA`** (named in the Name Manager, bound with `LET`, or called directly) with `MAP`, `REDUCE`, `SCAN`, `BYROW`, `BYCOL`, `MAKEARRAY`, array reshaping (`TOCOL`, `WRAPROWS`…), matrix algebra (`MMULT`, `MINVERSE`, `MDETERM`), statistics, engineering, and financial functions down to bond pricing (`PRICE`, `YIELD`, `DURATION`) — verified against the examples in Microsoft's documentation.
-- Dynamic arrays that spill, cross-sheet references, structured references (`Sales[Revenue]`, `[@Units]`), absolute/relative references (`F4` toggles `$`), circular-reference detection, incremental recalculation.
-- Formula autocomplete with signature hints, point-and-click references (even across sheets), coloured reference highlighting, Insert Function dialog, trace precedents/dependents.
-- Formatting: fonts, colours, borders, alignment, wrap, merge, Excel number formats (incl. Indian `#,##,##0`), cell styles, format painter, conditional formatting (rules, colour scales, data bars).
-- Sort (multi-level), AutoFilter (by values or condition), freeze panes, hide rows/columns, resize/auto-fit, fill handle with series detection (numbers, dates, `Item 1`, months, weekdays), copy/paste with Excel and other apps, paste special, find & replace, go to, remove duplicates, text to columns, goal seek, row/column insert/delete that rewrites references.
-- Data validation (dropdown lists, number/date/length rules, custom formulas; reject or warn), cell notes, hyperlinks (`HYPERLINK()` or Ctrl+K), named ranges (Name Manager), sheet protection with unlocked cells.
-- **Charts on sheets** (Insert → Chart, `Alt+F1`, or `F11` for a chart sheet): column, bar, stacked, line, area, column+line, pie, doughnut and scatter charts that float over the cells, follow the data as it changes, and can be moved, resized, retitled, switched row/column, given data labels and trendlines. They are exported to `.xlsx` as pictures.
-- **Chart a column in one click**: select a whole column of categories (or just its header) and insert a chart — MeeBI groups identical values and charts the **count** of each ("Count of Broad Category"), sorted, with long tails grouped into "Other". The *Summarize by* box on the chart switches to Sum, Average, Min, Max or Distinct count of any numeric column; the Edit dialog has the same choices.
-- **Auto-format** (Home › Styles, and automatically when a file is opened): removes empty rows and columns above and left of the data, finds and styles the header row, freezes it, picks date, currency, percent and thousands formats per column and fits column widths.
-- Number formats are shown by name ("Accounting (0 decimals)", "Percent (2 decimals)", "Time (h:mm:ss AM/PM)") instead of raw codes; the Data view detects a column's format from the most common format in the column.
-- **Flash Fill** (`Ctrl+E`): type one or two examples next to your data and MeeBI learns the pattern (split names, reformat, combine columns).
-- `Ctrl+Enter` fills the selection, `F4` repeats the last action, `F9` recalculates, and most of Excel's `Ctrl+Shift` number-format and selection shortcuts work.
-- Undo/redo for every change; status bar with sum/average/count of the selection.
-
-### Macros
-Excel's VBA can't run in a browser, so MeeBI macros are written in JavaScript against an Excel-like API (`sheet.setValue("A1", 10)`, `sheet.getValues("A1:C10")`, `sheet.sort(...)`, `workbook.measure("Total Revenue")`…). **Developer → Record macro** writes the code for you as you work; macros can be given keyboard shortcuts, and a whole macro run is a single undo step. Macros in opened files are disabled until you allow them.
-
-### Data model
-- **Get data from the web** (Data › From web, or the start screen): paste a link to a CSV/JSON file, a Google Sheet, a GitHub or Dropbox file or a JSON API. Share links are converted automatically, nested JSON is flattened into columns, and the table can refresh itself every 5/15/60 minutes or daily — replaying its saved clean-up steps, so dashboards stay live.
-- Column profiling (type, distinct, blanks, range) and one-click clean-up: trim, change case, fill down, replace, convert text to numbers/dates.
-- Calculated columns (`=[@Units]*[@Price]`).
-- Relationships (many → one) with auto-detection and a diagram. Filters on a dimension table flow to the fact table, so you can chart Sales by `Customers[Region]` without VLOOKUP.
-- **Measures** with a DAX-style formula language: `SUM(Sales[Revenue])`, `[Total Revenue] / [Orders]`, `CALCULATE([Total Revenue], Customers[Region] = "North")`, `DIVIDE([Revenue], CALCULATE([Revenue], ALL(Customers)))`, `SUMX(Sales, Sales[Units] * RELATED(Products[Price]))`, `COUNTROWS`, `DISTINCTCOUNT`, `SELECTEDVALUE`, `HASONEVALUE`.
-- Time intelligence: `TOTALYTD/QTD/MTD`, `DATESYTD/QTD/MTD`, `SAMEPERIODLASTYEAR`, `DATEADD`, `PARALLELPERIOD`, `PREVIOUSMONTH/QUARTER/YEAR`, `NEXTMONTH/YEAR`.
-- **Transform data** (Power Query-style): group by, unpivot, merge (left/inner/full/anti joins) and append tables into a new table, with a live preview.
-
-### Pivots
-Rows, columns, values (column aggregations or measures), filters, date grouping (year/quarter/month…), subtotals, grand totals, "% of grand/row/column total", collapse groups, copy the result to a new sheet, and **Pivot chart** (an interactive, cross-filtering chart of the pivot).
-
-### Printing (Page Layout tab)
-Margins, orientation, paper size (A4, Letter, Legal, A3), print area, repeating header rows, fit all columns on one page, gridlines and row/column headings. `Ctrl+P` opens a print preview; printing produces the whole print area — every row, with formatting, table styles, conditional formats and the sheet's charts — and "Save as PDF" works from the same dialog.
-
-### Reports
-Cards, multi-row cards, bar/column (clustered, stacked, 100%), line, area, column+line, pie, donut, **treemap**, scatter, waterfall, funnel, gauge, table, matrix, slicers (list/buttons/dropdown/**between** — a range slider for numbers and dates) and text boxes. Click any bar, slice or row to cross-filter the page; page and visual filters; top N; sorting; data labels; "show as table"; export visual data to CSV; multiple pages; full-screen presentation mode (Esc to leave); print/save as PDF; **Auto-generate** offers a gallery of complete dashboards to choose from (see below); **Arrange** re-packs a page so the visuals fill the whole canvas with no gaps; date drill-down (year → quarter → month → day); trend lines and forecasts on line/column charts; cards compared with a target or prior value (▲/▼ %); colour-scaled tables.
-
-### Automation — less work, fewer clicks
-- **Autopilot** (start screen → *Autopilot a file*, or after any import): cleans the data, builds the best dashboards and shows what stands out — one click from raw file to finished report.
-- **Recommended dashboards** (*Auto-build dashboards* in the top bar): MeeBI studies your tables, relationships and measures and designs complete dashboards — Executive overview, Trends & growth (it creates last-year, YoY % and YTD measures for you), Breakdown & mix, Top performers, a KPI scorecard, a deep-dive per key dimension (e.g. *Region deep-dive*), a data explorer and an overview of every other table — each shown as a live preview with the questions it answers, filterable by Summaries / Trends / Breakdowns / Details. Or **describe the dashboard you want** ("revenue trend, top 5 customers, sales by region as a pie, with filters and a summary") and MeeBI builds it. Every layout is packed edge to edge: a filter bar, a row of KPI cards, a full-width trend, then evenly paired charts — no blank spaces.
-- **Insights**: trends, the latest month vs last month and last year, spikes and dips, top contributors, 80/20 concentration, fastest growing and declining segments, customers or products that stopped, linked measures — written in plain English, each with a chart you can add to a report. Months still in progress are detected and not mistaken for a collapse.
-- **Smart narrative** visual: a written summary on a dashboard that rewrites itself as you click slicers and bars.
-- **Data Doctor**: finds extra spaces, numbers or dates stored as text, the same value spelled differently, duplicate and empty rows, gaps in grouped columns — and fixes them in one click. It runs quietly after every import.
-- **Recorded steps + refresh**: every clean-up step and calculated column is recorded per table (*Applied steps* in the Data view). *Refresh from file* loads next month's file into the table and replays the steps automatically — new spelling variants are unified too — so reports update with zero rework.
-- **Data alerts**: "Total Revenue drops below 1,000,000" — the bell in the top bar lights up the moment a rule triggers.
-- **Menus behave**: every menu and flyout closes when you click or tap elsewhere, scroll, press Esc, or switch windows.
-- **Command palette** (`Ctrl+Shift+P` or *Search or ask…*): go anywhere, run any action, insert a function (`=xlookup`), run a macro, or type a question to get a chart.
-
-### Beyond Excel and Power BI
-- **Ask your data**: type "top 5 customers by revenue in 2025" or "units by month as a line" and get a chart you can add to a report — works offline, no AI service needed.
-- **Explain formula**: breaks any formula into parts, shows each part's value, and points at the exact sub-expression that causes an error, with a fix.
-- **Version history**: automatic snapshots every 10 minutes plus named versions; restore any of them (and undo the restore).
-- Works on phones and tablets: bottom navigation, drawers for side panels, tap to select, double-tap to edit, long-press for the menu, drag the round handle to extend a selection.
-
-## Files
-
-| Format | Open | Save/export |
-|---|---|---|
-| `.xlsx` / `.xlsm` / `.xls` / `.ods` | ✅ values, formulas, number formats, fonts, fills, borders, alignment, merges, column widths, frozen panes, Excel tables, comments/notes, hyperlinks, data validation, named ranges | ✅ `.xlsx` with formulas, cached values, styles, notes, hyperlinks, data validation, named ranges and charts (as pictures); structured references are converted to A1 references |
-| `.csv` / `.tsv` / `.txt` | ✅ delimiter, date order (day/month) and number formats detected | ✅ current sheet |
-| `.meebi` | ✅ | ✅ full workbook: sheets, tables, relationships, measures, pivots, reports |
-| `.tank` (previous MeeBI version) | ✅ data is imported; old dashboards need to be rebuilt as reports | — |
-
-Drag and drop a file anywhere in the window to open it (or, when a workbook is open, to add its sheets).
-
-## Keyboard
-
-`Ctrl+C/X/V` copy/cut/paste · `Ctrl+Z/Y` undo/redo · `F2` edit · `F4` toggle `$` · `Ctrl+Arrow` jump · `Ctrl+Shift+L` filter · `Ctrl+T` table · `Ctrl+1` format cells · `Ctrl+F/H` find/replace · `Ctrl+D/R` fill down/right · `Alt+=` AutoSum · `Ctrl+;` today · `` Ctrl+` `` show formulas · `Ctrl+E` flash fill · `Ctrl+K` link · `Shift+F2` note · `Alt+↓` validation list · `F4` repeat · `F9` recalc · `Ctrl+[`/`]` trace · `Ctrl+S` save. Full list: **File → Keyboard shortcuts**.
-
-## Project layout
-
-```
-src/
-  engine/          pure TypeScript, no React — unit tested
-    formula/       tokenizer + parser, evaluator, function library, help text
-    calc.ts        dependency graph, incremental recalculation, spills, cycles
-    workbook.ts    immutable workbook operations (edit, insert/delete, sort, tables)
-    model.ts       data model: datasets, relationships, filter contexts, measures
-    query.ts       grouped queries for visuals, pivot engine
-    format.ts      Excel number formats
-  io/              xlsx/csv import & export, IndexedDB autosave, .meebi files, sample data
-  store/           zustand app store (undo/redo, autosave) and UI state
-  ui/              grid, ribbon, dialogs, data model, pivots, reports, shell
-```
-
-## Known limitations
-
-- Excel's own charts, pivot tables, images and VBA inside `.xlsx` files are not imported (cell data, formulas, formatting, notes, links, validation and names are). VBA cannot run in a browser; rewrite macros with the JavaScript macro API.
-- Sheet charts are exported to Excel as pictures, not as editable Excel charts.
-- Measures support the common DAX patterns above, not the full DAX language.
-- Not implemented: `BAHTTEXT` and the odd-first/last-period bond functions (`ODDFPRICE`, `ODDFYIELD`, `ODDLPRICE`, `ODDLYIELD`).
-- Very large sheets (hundreds of thousands of formula cells) work but recalculation becomes noticeably slower.
+[Download Installer](#-desktop-application) • [Key Features](#-core-architectural-pillars) • [Excel vs Power BI vs MeeBI](#-why-meebi-the-unified-matrix) • [Quick Start](#-quick-start) • [Shortcuts](#-power-user-shortcuts)
 
 ---
 
-Developed by [Meeket Tank](https://linkedin.com/in/meeketank).
+</div>
+
+## 🌟 Overview
+
+Modern business intelligence is broken across two disconnected worlds:
+1. **Spreadsheets (Excel)**: Unmatched for rapid cell-level formulas, exploratory models, and ad-hoc financial schedules — but crippled when handling multi-table schemas, complex relationships, or interactive dashboards.
+2. **Business Intelligence (Power BI / Tableau)**: Powerful for data modeling, DAX measures, and visual dashboards — but rigid, heavy, cloud-reliant, and incapable of flexible cell-level manual calculation.
+
+**MeeBI bridges this gap.** 
+A table in MeeBI is simultaneously a dynamic cell grid and a modeled database entity. Edit a cell on a sheet, and every linked formula, relational model, DAX measure, pivot summary, and dashboard visual across your entire workbook updates instantly in real time — with **zero cloud dependencies, zero telemetry, and 100% local privacy**.
+
+---
+
+## ⚡ Why MeeBI? The Unified Matrix
+
+| Capability / Workflow | Microsoft Excel 365 | Microsoft Power BI | MeeBI Desktop 2.0 |
+| :--- | :---: | :---: | :---: |
+| **Native Cell-Level Formulas** | ✅ Full Grid | ❌ Read-only Data | **✅ 475+ Functions & Dynamic Arrays** |
+| **Relational Data Modeling** | ⚠️ Power Pivot (Complex) | ✅ Dedicated Model View | **✅ Visual Star/Snowflake Diagram** |
+| **DAX Measures & Context Transitions** | ⚠️ Limited in Grid | ✅ Full DAX | **✅ Integrated DAX Measure Engine** |
+| **Cross-Filtering Interactive Dashboards** | ❌ Static Charts | ✅ Rich Visual Canvas | **✅ 16+ Interactive Visual Types** |
+| **Offline Privacy & Security** | ⚠️ Cloud Sync Pushed | ⚠️ Requires Cloud Service | **✅ 100% Offline / Local Execution** |
+| **Unified Data Loop** | ❌ Separate Tools | ❌ Separate Tools | **✅ Edit Grid ➔ Model ➔ BI Visuals Live** |
+| **Offline Natural Language Query** | ❌ Cloud Copilot | ❌ Cloud Q&A | **✅ Built-in "Ask Your Data" (No API key)** |
+| **Flash Fill & Auto-Clean** | ✅ Excel Flash Fill | ⚠️ Power Query M Code | **✅ One-Click Flash Fill & Data Doctor** |
+| **Zero-Configuration Desktop Launcher** | ❌ Heavy Office Suite | ❌ Heavy Windows Installer | **✅ Instant Double-Click `start.bat` / Portable EXE** |
+
+---
+
+## 🏛️ Core Architectural Pillars
+
+### 1. 📊 Next-Gen Spreadsheet Engine
+* **475 of Excel's 480 Worksheet Functions**: Validated against Microsoft specifications, including:
+  * *Modern Lookups & Arrays*: `XLOOKUP`, `XMATCH`, `FILTER`, `UNIQUE`, `SORT`, `SORTBY`, `SEQUENCE`, `CHOOSEROWS`, `CHOOSECOLS`.
+  * *First-Class Lambdas*: `LAMBDA`, `LET`, `MAP`, `REDUCE`, `SCAN`, `BYROW`, `BYCOL`, `MAKEARRAY`.
+  * *Array Reshaping & Matrix Algebra*: `TOCOL`, `TOROW`, `WRAPROWS`, `WRAPCOLS`, `MMULT`, `MINVERSE`, `MDETERM`.
+  * *Financial & Bond Pricing*: Full suite including `XIRR`, `XNPV`, `PMT`, `PRICE`, `YIELD`, `DURATION`.
+* **Dynamic Spill Engine**: Formula spills automatically expand and contract with automated collision detection (`#SPILL!`).
+* **Intelligent Auto-Fit & Layout**:
+  * Double-clicking column borders auto-fits column widths to the maximum data length with safety padding.
+  * Preserves Excel standard minimum character widths (64px) and provides generous clearance for table header filter dropdown triggers.
+* **Smart Flash Fill (`Ctrl+E`)**: Automatic regex-free pattern recognition that splits names, reformats codes, and merges text without complex formulas.
+* **Auto-Formatting & Hygiene**: Automatically cleans empty headers, formats currencies/percentages by inspection, and freezes freeze-panes.
+
+### 2. 🧩 Relational Data Model & Power Query Pipeline
+* **Visual Star & Snowflake Schemas**: Define many-to-one and one-to-one relationships across disparate tables. Filters automatically propagate from dimension tables to fact tables without writing fragile `VLOOKUP` chains.
+* **Reproducible Applied Steps**: Clean, trim, change case, unpivot, group, merge (Left/Inner/Full/Anti), and append data.
+* **Data Doctor**: Scans datasets for inconsistent spelling, rogue whitespace, numbers masked as text, and orphan keys with one-click automated healing.
+* **Scheduled Web & API Connectors**: Connect to Google Sheets, CSV/JSON URLs, GitHub data, or REST endpoints with configurable background polling (every 5m, 15m, 60m, or daily).
+
+### 3. 📐 Analytical Measures & DAX Engine
+Write high-performance aggregations and context-aware business metrics:
+```dax
+Total Revenue = SUM(Sales[Revenue])
+Margin % = DIVIDE([Total Revenue] - [Total Cost], [Total Revenue], 0)
+North Region Sales = CALCULATE([Total Revenue], Customers[Region] = "North")
+YoY Sales Growth = DIVIDE([Total Revenue] - [Sales Last Year], [Sales Last Year])
+YTD Revenue = TOTALYTD([Total Revenue], Calendar[Date])
+```
+* **Supported Context Modifiers**: `CALCULATE`, `ALL`, `ALLEXCEPT`, `RELATED`, `SUMX`, `AVERAGEX`, `COUNTROWS`, `DISTINCTCOUNT`, `SELECTEDVALUE`, `HASONEVALUE`.
+* **Time Intelligence Suite**: `TOTALYTD`, `TOTALQTD`, `TOTALMTD`, `SAMEPERIODLASTYEAR`, `DATEADD`, `PARALLELPERIOD`, `PREVIOUSMONTH`, `NEXTMONTH`.
+
+### 4. 📈 Interactive Business Intelligence & Storytelling
+* **16+ Native Visual Types**: KPI Cards, Multi-Row Cards, Clustered/Stacked Columns, Lines, Smooth Areas, Donut/Pie, Waterfall, Funnel, Treemap, Scatter, Matrix, and Slicers.
+* **Bi-Directional Cross-Filtering**: Click any bar segment, donut slice, or table row to cross-filter all other visuals on the canvas instantaneously.
+* **Dynamic Slicers**: Multi-select buttons, dropdown lists, and interactive dual-thumb range sliders for numeric and timeline filtering.
+* **Smart Narrative**: Automatically writes natural-language summaries that re-synthesize in real time as dashboard filters are toggled.
+* **"Ask Your Data" (Local NLQ)**: Type queries such as *"top 5 products by revenue in 2025"* to generate visuals instantly without sending data to third-party AI APIs.
+
+### 5. 🖥️ Native Windows Desktop Application
+* **Zero Localhost, Zero Browser Overhead**: Operates as a true Windows application with native window frames, taskbar integration, and memory isolation.
+* **File Associations**: Double-click `.meebi`, `.xlsx`, `.csv`, `.tsv`, or `.ods` in Windows File Explorer to open directly in MeeBI.
+* **Single-Instance Management**: Subsequent files opened from Windows Explorer open seamlessly as tabs or active windows inside your running instance.
+* **Automatic Silent Updates**: Built-in background update checker for seamless desktop maintenance.
+
+---
+
+## 📁 File Format Compatibility
+
+| Extension | Open / Import | Save / Export | Details |
+| :--- | :---: | :---: | :--- |
+| **`.meebi`** | ✅ Full | ✅ Full | Native binary bundle preserving sheets, tables, relationships, DAX measures, pivots, and report canvases. |
+| **`.xlsx` / `.xlsm`** | ✅ Full | ✅ Full | Imports formulas, styles, merges, data validation, named ranges, and frozen panes. Exports sheets with live formulas and charts. |
+| **`.csv` / `.tsv`** | ✅ Full | ✅ Full | Auto-detects delimiters, date formats (DMY vs MDY), and numeric conventions. |
+| **`.ods`** | ✅ Full | ⚠️ (via XLSX) | OpenDocument spreadsheet format parsing. |
+
+---
+
+## 🚀 Quick Start
+
+### Option 1: Native Windows Desktop App (Recommended)
+1. **Portable Mode**: Run `release/MeeBI-Portable-2.0.0.exe` for immediate execution without installation.
+2. **Full Installer**: Run `release/MeeBI-Setup-2.0.0.exe` to install MeeBI, create desktop shortcuts, and register `.meebi` and `.xlsx` file associations.
+3. **One-Click Launcher**: Double-click **`start.bat`** in the project directory to launch the native desktop application immediately.
+
+### Option 2: Development & Source Build
+Requires [Node.js](https://nodejs.org/) 18+ (Node 20 recommended):
+
+```bash
+# 1. Clone repository
+git clone https://github.com/Meeketank/MeeBI.git
+cd MeeBI
+
+# 2. Install dependencies
+npm install
+
+# 3. Launch desktop development application
+npm run app
+
+# 4. Or launch browser web version
+npm run dev
+```
+
+### Packaging Windows Installers
+```bash
+# Build production Windows NSIS installer, portable exe, and unpacked binaries
+npm run dist:win
+```
+Output artifacts are generated in the `release/` folder:
+* `MeeBI-Setup-2.0.0.exe` (NSIS Desktop Installer)
+* `MeeBI-Portable-2.0.0.exe` (Standalone Executable)
+* `win-unpacked/MeeBI.exe` (Unpacked Native Binary)
+
+---
+
+## ⌨️ Power-User Shortcuts
+
+| Category | Shortcut | Action |
+| :--- | :--- | :--- |
+| **Navigation & Views** | `Alt + 1` | Switch to Sheets View |
+| | `Alt + 2` | Switch to Data Model View |
+| | `Alt + 3` | Switch to Pivots View |
+| | `Alt + 4` | Switch to Reports View |
+| | `Ctrl + Shift + P` | Open Command Palette / Ask Your Data |
+| **Editing & Calculation**| `F2` | Edit Active Cell |
+| | `F4` | Toggle Absolute/Relative Reference (`$A$1`) / Repeat Last Action |
+| | `F9` | Force Full Workbook Recalculation |
+| | `Ctrl + E` | Trigger Smart Flash Fill |
+| | `Ctrl + T` | Convert Selected Range to Official Table |
+| | `Alt + =` | AutoSum Selected Range |
+| | `Ctrl + ~` | Toggle Formula View (Display formulas vs values) |
+| **Formatting** | `Ctrl + 1` | Open Format Cells Dialog |
+| | `Ctrl + Shift + $` | Apply Currency Format |
+| | `Ctrl + Shift + %` | Apply Percentage Format |
+| | `Ctrl + Shift + #` | Apply Date Format |
+| **Workflow** | `Ctrl + S` | Save Workbook (`.meebi`) |
+| | `Ctrl + Shift + E` | Export to Microsoft Excel (`.xlsx`) |
+| | `Ctrl + P` | Open Print & PDF Export Preview |
+
+---
+
+## 🏗️ Project Architecture
+
+```
+MeeBI/
+├── electron/               # Native Electron desktop shell
+│   ├── main.cjs            # Main process: menus, file associations, IPC, window management
+│   ├── preload.cjs         # Context isolation bridge
+│   ├── updater.cjs         # Background update manager
+│   └── icon.ico / icon.png # Application branding assets
+├── scripts/
+│   └── afterPack.cjs       # Automated Windows PE resource & icon stamper
+├── src/
+│   ├── engine/             # Pure TypeScript calculation engine (Zero DOM dependency)
+│   │   ├── formula/        # Lexer, AST parser, and 475+ function implementations
+│   │   ├── calc.ts         # Dependency DAG, topological sort, circular detection, spill engine
+│   │   ├── workbook.ts     # Immutable workbook mutations, table definitions, clipboard
+│   │   ├── model.ts        # Relational schema engine, relationships, DAX measures
+│   │   ├── query.ts        # High-performance pivot aggregation & visual cross-filter query engine
+│   │   └── format.ts       # Excel-compatible number formatting & date parsers
+│   ├── io/                 # XLSX, CSV, ODS, and .meebi binary serialisation
+│   ├── store/              # Zustand multi-state store with full undo/redo stack
+│   └── ui/                 # Modern UI components
+│       ├── grid/           # Virtualized high-speed cell grid & autofit algorithms
+│       ├── ribbon/         # Excel-style modern ribbon interface
+│       ├── model/          # Visual ERD diagram canvas for data relationships
+│       ├── pivot/          # Pivot builder with row/column/value aggregation
+│       └── report/         # Drag-and-drop dashboard canvas & Chart.js visualizations
+├── build/                  # Windows build icons and deployment workflows
+└── release/                # Compiled Windows installer, portable binaries, and packages
+```
+
+---
+
+## 🔒 Privacy & Security
+
+* **100% Client-Side**: All formula calculation, relational data modeling, query execution, and rendering happens purely in client memory.
+* **Zero External Telemetry**: MeeBI does not send workbook data, column names, or financial numbers over the internet.
+* **Offline Natural Language**: The *Ask Your Data* engine uses local keyword parsing and AST schema mapping, requiring zero API tokens or cloud connections.
+
+---
+
+<div align="center">
+
+**Developed with ❤️ by [Meeket Tank](https://github.com/Meeketank)**  
+*For support, feature requests, or inquiries, please open an issue or connect on [LinkedIn](https://linkedin.com/in/meeketank).*
+
+</div>

@@ -37,15 +37,28 @@ if (-not (Test-Path "$root\node_modules\vite")) {
 }
 Write-OK "Dependencies ready."
 
-# 3. Start the app
-Write-Step "[3/3] Starting MeeBI on http://localhost:5173 ..."
-Start-Process -FilePath "cmd.exe" -ArgumentList @("/k", "npm run dev") -WorkingDirectory "$root" -WindowStyle Minimized
-Start-Sleep -Seconds 6
-Start-Process "http://localhost:5173"
+# 3. Start the native Windows desktop app
+Write-Step "[3/3] Launching MeeBI native Windows application..."
+
+$unpackedExe = "$root\release\win-unpacked\MeeBI.exe"
+$portableExe = "$root\release\MeeBI-Portable-2.0.0.exe"
+
+if (Test-Path $unpackedExe) {
+    Start-Process -FilePath $unpackedExe
+    Write-OK "MeeBI Windows Application launched!"
+} elseif (Test-Path $portableExe) {
+    Start-Process -FilePath $portableExe
+    Write-OK "MeeBI Portable Application launched!"
+} else {
+    Push-Location $root
+    Start-Process -FilePath "cmd.exe" -ArgumentList @("/c", "npm run app") -WorkingDirectory "$root" -WindowStyle Hidden
+    Pop-Location
+    Write-OK "MeeBI Desktop Application launched!"
+}
 
 Write-Host ""
-Write-Host "   MeeBI is running at http://localhost:5173" -ForegroundColor Green
-Write-Host "   Your workbooks are saved in the browser automatically." -ForegroundColor Gray
-Write-Host "   Close the minimized 'npm run dev' window to stop MeeBI." -ForegroundColor Gray
+Write-Host "   MeeBI is running as a native Windows desktop application." -ForegroundColor Green
+Write-Host "   Zero localhost, zero browser, 100% offline like Excel." -ForegroundColor Gray
+Write-Host "   Installer location: $root\release\MeeBI-Setup-2.0.0.exe" -ForegroundColor Cyan
 Write-Host ""
-Read-Host "  Press Enter to close this launcher"
+Start-Sleep -Seconds 2

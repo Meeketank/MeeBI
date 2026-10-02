@@ -9,6 +9,8 @@ files:
   - dist/**
   - dist-electron/**
   - electron/icon.png
+  - electron/icon.ico
+  - build/icon.ico
   - package.json
   # the web app is bundled into dist/ and the desktop shell (with the updater) into
   # dist-electron/, so no node_modules go into the desktop package
@@ -37,8 +39,10 @@ fileAssociations:
     name: CSV File
     description: Comma separated values
     role: Editor
+afterPack: scripts/afterPack.cjs
 win:
   icon: build/icon.ico
+  signAndEditExecutable: false
   target:
     - target: nsis
       arch: [x64]
@@ -47,7 +51,6 @@ win:
     - target: zip
       arch: [x64]
   artifactName: ${productName}-${version}-${arch}-${os}.${ext}
-  signAndEditExecutable: false
 nsis:
   oneClick: false
   perMachine: false

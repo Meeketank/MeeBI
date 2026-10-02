@@ -1,16 +1,14 @@
-// AutoFit: the column widths and row heights that fit the text in them, like double-clicking
-// a header edge in Excel. Widths and heights are in unzoomed sheet pixels.
-import type { Sheet, Value } from '../../engine/types';
+import type { Sheet, Value, Table } from '../../engine/types';
 import { DEFAULT_COL_WIDTH, DEFAULT_ROW_HEIGHT, getStyle } from '../../engine/workbook';
 import { formatValue } from '../../engine/format';
 import { usedExtent } from '../../engine/workbook';
 
-const MAX_ROWS = 3000, MAX_COLS = 200, MAX_W = 500, MIN_W = 30, MAX_H = 400;
+const MAX_ROWS = 5000, MAX_COLS = 200, MAX_W = 800, MIN_CONTENT_W = 64, MAX_H = 400;
 
 let ctx: CanvasRenderingContext2D | null = null;
 function measure(text: string, font: string): number {
   if (!ctx && typeof document !== 'undefined') ctx = document.createElement('canvas').getContext('2d');
-  if (!ctx) return text.length * 7;
+  if (!ctx) return text.length * 7.5;
   ctx.font = font;
   return ctx.measureText(text).width;
 }
@@ -23,25 +21,63 @@ function inMerge(sheet: Sheet, r: number, c: number) {
   return sheet.merges.some(m => (m.r1 !== m.r2 || m.c1 !== m.c2) && r >= m.r1 && r <= m.r2 && c >= m.c1 && c <= m.c2);
 }
 
-/** The width each column needs for its longest line of text. */
-export function fitColumnWidths(sheet: Sheet, cols: number[], value: (r: number, c: number) => Value | null | undefined): Record<number, number> {
+/** The width each column needs for its longest line of text, like Excel's AutoFit. */
+export function fitColumnWidths(
+  sheet: Sheet,
+  cols: number[],
+  value: (r: number, c: number) => Value | null | undefined,
+  tables: Table[] = [],
+): Record<number, number> {
   const out: Record<number, number> = {};
-  const rows = Math.min(usedExtent(sheet).rows, MAX_ROWS);
+  const maxTableEnd = tables
+    .filter(t => t.sheetId === sheet.id)
+    .reduce((m, t) => Math.max(m, t.endRow + 1), 0);
+  const rows = Math.min(Math.max(usedExtent(sheet).rows, sheet.rows.length, maxTableEnd), MAX_ROWS);
+
   for (const c of cols.slice(0, MAX_COLS)) {
-    let w = MIN_W;
+    let maxW = 0;
+    let hasContent = false;
+
+    // Check if column belongs to any table header or filter range
+    const isColInTable = tables.some(t => t.sheetId === sheet.id && c >= t.c1 && c <= t.c2);
+    const hasFilter = (sheet.filter && c >= sheet.filter.range.c1 && c <= sheet.filter.range.c2) || isColInTable;
+
     for (let r = 0; r < rows; r++) {
       if (sheet.hiddenRows[r]) continue;
       const v = value(r, c);
       if (v === null || v === undefined || v === '') continue;
       if (inMerge(sheet, r, c)) continue;
-      const st = getStyle(sheet, r, c);
+
+      hasContent = true;
+      let st = getStyle(sheet, r, c);
+      const isTableHead = tables.some(t => t.sheetId === sheet.id && r === t.headerRow && c >= t.c1 && c <= t.c2);
+      if (isTableHead) st = { ...(st || {}), b: true };
+
       const text = formatValue(v, st?.nf).text;
-      if (st?.wrap) continue;   // wrapped text fits by growing the row, not the column
       const font = fontFor(st);
-      const widest = Math.max(...text.split('\n').map(line => measure(line, font)));
-      w = Math.max(w, widest + 14 + (st?.indent ?? 0) * 9 + (sheet.filter && r === sheet.filter.range.r1 && c >= sheet.filter.range.c1 && c <= sheet.filter.range.c2 ? 20 : 0));
+      const isHeaderCell = isTableHead || (sheet.filter && r === sheet.filter.range.r1 && c >= sheet.filter.range.c1 && c <= sheet.filter.range.c2);
+      const filterRoom = isHeaderCell ? 24 : 0;
+      const indentPx = (st?.indent ?? 0) * 10;
+      const cellPad = 20; // 8px left/right cell padding + 4px margin + safety buffer for number formats
+
+      if (st?.wrap) {
+        // Even for wrapped text, column must be at least wide enough for the longest individual word
+        const words = text.split(/\s+/).filter(Boolean);
+        const widestWord = words.length ? Math.max(...words.map(w => measure(w, font))) : measure(text, font);
+        maxW = Math.max(maxW, widestWord + cellPad + indentPx + filterRoom);
+      } else {
+        const widest = Math.max(...text.split('\n').map(line => measure(line, font)));
+        maxW = Math.max(maxW, widest + cellPad + indentPx + filterRoom);
+      }
     }
-    out[c] = Math.min(MAX_W, Math.ceil(w));
+
+    if (hasContent) {
+      // Excel provides a clean minimum width (64px) for data columns so they never shrink to tiny slivers
+      out[c] = Math.min(MAX_W, Math.max(MIN_CONTENT_W, Math.ceil(maxW)));
+    } else {
+      // If the column has no data, retain its existing custom width or default width (never shrink empty columns!)
+      out[c] = sheet.colWidths[c] ?? DEFAULT_COL_WIDTH;
+    }
   }
   return out;
 }
