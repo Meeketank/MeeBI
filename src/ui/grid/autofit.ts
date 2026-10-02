@@ -38,10 +38,6 @@ export function fitColumnWidths(
     let maxW = 0;
     let hasContent = false;
 
-    // Check if column belongs to any table header or filter range
-    const isColInTable = tables.some(t => t.sheetId === sheet.id && c >= t.c1 && c <= t.c2);
-    const hasFilter = (sheet.filter && c >= sheet.filter.range.c1 && c <= sheet.filter.range.c2) || isColInTable;
-
     for (let r = 0; r < rows; r++) {
       if (sheet.hiddenRows[r]) continue;
       const v = value(r, c);
