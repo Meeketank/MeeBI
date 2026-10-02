@@ -18,7 +18,7 @@ import { insertChart } from '../grid/SheetCharts';
 import { refreshTableFromFile, autopilot } from '../insights/Automation';
 import { useEdit } from '../grid/edit';
 import { COMMON_CURRENCIES, currencyByCode, currencyFormat } from '../../engine/currency';
-import { portalShield } from '../common';
+import { portalShield, dateStamp } from '../common';
 
 
 interface Command { id: string; group: string; label: string; hint?: string; icon: ReactNode; keywords?: string; run: () => void }
@@ -77,7 +77,7 @@ function buildCommands(): Command[] {
     { id: 'english-macro', group: 'Automate', label: 'Automate steps in plain English', hint: 'filter, copy to a new sheet, sort, highlight…', icon: <Code2 className={ic} />, keywords: 'macro english natural language words filter copy sheet automate', run: () => ui.open('macros', { english: '' }) },
     { id: 'record', group: 'Automate', label: s.recording ? 'Stop recording macro' : 'Record a macro', icon: <Code2 className={ic} />, run: () => { if (s.recording) { const lines = s.stopRecording(); ui.open('macros', { code: (lines ?? []).join('\n') }); } else { s.setView('sheet'); s.startRecording(); } } },
     { id: 'fx', group: 'Sheet', label: 'Exchange rates & currency converter', icon: <RefreshCw className={ic} />, keywords: 'currency forex fx convert dollar rupee euro rate', run: () => ui.open('fx') },
-    { id: 'fx-refresh', group: 'Sheet', label: 'Refresh exchange rates now', hint: s.wb.fx ? `as of ${new Date(s.wb.fx.at).toLocaleDateString()}` : 'not downloaded yet', icon: <RefreshCw className={ic} />, keywords: 'currency forex fx live update download', run: () => { void s.refreshFxRates(); } },
+    { id: 'fx-refresh', group: 'Sheet', label: 'Refresh exchange rates now', hint: s.wb.fx ? `as of ${dateStamp(s.wb.fx.at, false)}` : 'not downloaded yet', icon: <RefreshCw className={ic} />, keywords: 'currency forex fx live update download', run: () => { void s.refreshFxRates(); } },
     ...COMMON_CURRENCIES.map(code => ({ id: `fmt:${code}`, group: 'Format', label: `Format as ${currencyByCode(code)!.name} (${code})`, icon: <Calculator className={ic} />, keywords: `currency money ${currencyByCode(code)!.symbol} ${code}`, run: () => { s.setView('sheet'); s.styleSelection({ nf: currencyFormat({ code }) }); } })),
     { id: 'shortcuts', group: 'Help', label: 'Keyboard shortcuts', icon: <Keyboard className={ic} />, run: () => ui.open('shortcuts') },
   ];

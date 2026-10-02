@@ -13,7 +13,7 @@ import { isDateFormat } from '../../engine/format';
 import { currentRegion, getStyle, usedExtent, DEFAULT_COL_WIDTH, DEFAULT_ROW_HEIGHT } from '../../engine/workbook';
 import { shapePath, slicerValues, timelinePeriods, slicerSource, sparkGeometry, sparkValues, planSparklines, type TimelineLevel } from '../../engine/objects';
 import { displayText } from './geometry';
-import { gridViewport } from './SheetCharts';
+import { panesFor, toolbarTop, toolbarRight, placeInView, type ObjPane } from './objectPanes';
 import { Modal, Btn, TextInput, Field, Select, Checkbox, cx } from '../common';
 import { useEdit } from './edit';
 import { HeaderFooterDialog } from './SheetPrint';
@@ -34,11 +34,8 @@ function spot(sheet: Sheet, w: number, h: number) {
   let x = 0, y = 0;
   for (let c = 0; c <= a.c2; c++) if (!sheet.hiddenCols[c]) x += sheet.colWidths[c] ?? DEFAULT_COL_WIDTH;
   for (let r = 0; r < a.r1; r++) if (!sheet.hiddenRows[r]) y += sheet.rowHeights[r] ?? DEFAULT_ROW_HEIGHT;
-  const vp = gridViewport;
-  let px = x + 16, py = y;
-  if (px + w > vp.x + vp.w || px < vp.x) px = vp.x + Math.max(8, (vp.w - w) / 2);
-  if (py + 40 > vp.y + vp.h || py < vp.y) py = vp.y + 16;
-  return { x: px, y: py };
+  const at = placeInView(x + 16, y, w, h);
+  return { x: at.x, y: at.y };
 }
 
 function addObject(o: Omit<SheetObject, 'id' | 'x' | 'y'>, label: string) {
@@ -130,9 +127,9 @@ function setSlicerFilter(sheetId: string, o: SheetObject, values: string[] | nul
 
 // ── layer ────────────────────────────────────────────────────────────────
 
-interface LayerProps { sheet: Sheet; zoom: number; scroll: { x: number; y: number }; left: number; top: number; width: number; height: number }
+interface LayerProps { sheet: Sheet; zoom: number; panes: ObjPane[] }
 
-export function SheetObjectLayer({ sheet, zoom, scroll, left, top, width, height }: LayerProps) {
+export function SheetObjectLayer({ sheet, zoom, panes }: LayerProps) {
   const [selected, setSelected] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   useEffect(() => {
@@ -151,22 +148,33 @@ export function SheetObjectLayer({ sheet, zoom, scroll, left, top, width, height
   const objects = sheet.objects ?? [];
   if (!objects.length) return null;
   return (
-    <div className="pointer-events-none absolute z-[12] overflow-hidden" style={{ left, top, width, height }}>
-      {objects.map(o => (
-        <ObjectBox key={o.id} o={o} sheet={sheet} zoom={zoom} scroll={scroll} selected={selected === o.id} editing={editing === o.id}
-          onSelect={() => setSelected(o.id)} onEdit={b => setEditing(b ? o.id : null)} />
+    <>
+      {panes.map(p => (
+        <div key={p.key} className="pointer-events-none absolute z-[10] overflow-hidden" style={{ left: p.left, top: p.top, width: p.width, height: p.height }}>
+          {objects.map(o => {
+            // like charts: always in the scrolling pane, in a frozen pane only while some of it shows there
+            const shown = panesFor(panes, { x: o.x * zoom, y: o.y * zoom, w: o.w * zoom, h: o.h * zoom });
+            if (p.key !== 'main' && !shown.includes(p)) return null;
+            const primary = (shown[0] ?? panes[0]) === p;
+            return (
+              <ObjectBox key={o.id} o={o} sheet={sheet} zoom={zoom} pane={p} primary={primary} selected={selected === o.id} editing={primary && editing === o.id}
+                onSelect={() => setSelected(o.id)} onEdit={b => setEditing(b ? o.id : null)} />
+            );
+          })}
+        </div>
       ))}
-    </div>
+    </>
   );
 }
 
 type Box = { x: number; y: number; w: number; h: number };
 
-function ObjectBox({ o, sheet, zoom, scroll, selected, editing, onSelect, onEdit }: { o: SheetObject; sheet: Sheet; zoom: number; scroll: { x: number; y: number }; selected: boolean; editing: boolean; onSelect: () => void; onEdit: (on: boolean) => void }) {
+function ObjectBox({ o, sheet, zoom, pane, primary, selected, editing, onSelect, onEdit }: { o: SheetObject; sheet: Sheet; zoom: number; pane: ObjPane; primary: boolean; selected: boolean; editing: boolean; onSelect: () => void; onEdit: (on: boolean) => void }) {
   const [draft, setDraft] = useState<Box | null>(null);
   const drag = useRef<{ mode: 'move' | 'size'; sx: number; sy: number; orig: Box } | null>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const g = draft ?? o;
+  const pos = { left: g.x * zoom - pane.dx, top: g.y * zoom - pane.dy, width: g.w * zoom, height: g.h * zoom };
   const update = (patch: Partial<SheetObject>, label: string) => useStore.getState().updateSheet(sheet.id, s => ({ ...s, objects: (s.objects ?? []).map(x => (x.id === o.id ? { ...x, ...patch } : x)) }), label);
   const remove = () => {
     useStore.getState().updateSheet(sheet.id, s => {
@@ -209,7 +217,7 @@ function ObjectBox({ o, sheet, zoom, scroll, selected, editing, onSelect, onEdit
   return (
     <div ref={boxRef} data-sheet-object tabIndex={0} role="figure" aria-label={o.title ?? o.text ?? o.kind}
       className={cx('pointer-events-auto absolute outline-none', selected && 'ring-2 ring-blue-500/60')}
-      style={{ left: g.x * zoom - scroll.x, top: g.y * zoom - scroll.y, width: g.w * zoom, height: g.h * zoom, cursor: editing ? 'text' : selected ? 'move' : interactive ? 'default' : 'pointer', touchAction: selected ? 'none' : 'auto' }}
+      style={{ ...pos, cursor: editing ? 'text' : selected ? 'move' : interactive ? 'default' : 'pointer', touchAction: selected ? 'none' : 'auto' }}
       onMouseDown={e => e.stopPropagation()} onTouchStart={e => e.stopPropagation()} onTouchEnd={e => e.stopPropagation()} onContextMenu={e => e.stopPropagation()}
       onDoubleClick={e => { e.stopPropagation(); if (textual) onEdit(true); }}
       onPointerDown={e => onPointerDown(e, 'move')} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp}
@@ -226,9 +234,9 @@ function ObjectBox({ o, sheet, zoom, scroll, selected, editing, onSelect, onEdit
       {textual && <TextObject o={o} w={g.w * zoom} h={g.h * zoom} zoom={zoom} editing={editing} onDone={text => { onEdit(false); if (text !== (o.text ?? '')) update({ text }, 'Edit text'); }} />}
       {o.kind === 'slicer' && <SlicerBody o={o} sheet={sheet} zoom={zoom} />}
       {o.kind === 'timeline' && <TimelineBody o={o} sheet={sheet} zoom={zoom} />}
-      {selected && !editing && (
+      {selected && primary && !editing && (
         <>
-          <div className="absolute -top-9 right-0 flex items-center gap-0.5 whitespace-nowrap rounded-md border border-slate-200 bg-white p-0.5 shadow" onPointerDown={e => e.stopPropagation()}>
+          <div className="absolute z-[1] flex items-center gap-0.5 whitespace-nowrap rounded-md border border-slate-200 bg-white p-0.5 shadow" style={{ top: toolbarTop(pane, pos.top, pos.height), right: toolbarRight(pane, pos.left, pos.width, 300) }} onPointerDown={e => e.stopPropagation()}>
             {(textual || o.kind === 'picture') && (
               <>
                 {o.kind !== 'picture' && o.shape !== 'line' && <Swatch title="Fill" value={o.fill} onPick={c => update({ fill: c }, 'Shape fill')} />}

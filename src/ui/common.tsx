@@ -374,3 +374,11 @@ export function SidePane({ side, width, open, onClose, title, className, childre
     document.body,
   );
 }
+
+/** A date (and time) as dd-mm-yyyy HH:MM, with two-digit days and months. */
+export function dateStamp(at: number | string | Date, withTime = true): string {
+  const d = new Date(at);
+  const p = (n: number) => String(n).padStart(2, '0');
+  const day = `${p(d.getDate())}-${p(d.getMonth() + 1)}-${d.getFullYear()}`;
+  return withTime ? `${day} ${p(d.getHours())}:${p(d.getMinutes())}` : day;
+}

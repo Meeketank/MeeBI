@@ -4,7 +4,7 @@
 import { useMemo, useState } from 'react';
 import { RefreshCw, ArrowRightLeft, Trash2 } from 'lucide-react';
 import { useStore } from '../../store/store';
-import { Modal, Btn, TextInput, Field } from '../common';
+import { Modal, Btn, TextInput, Field, dateStamp } from '../common';
 import { CURRENCIES, COMMON_CURRENCIES, currencyByCode, crossRate, currencyFormat, defaultCurrencyCode } from '../../engine/currency';
 import { formatValue } from '../../engine/format';
 import { addrToA1 } from '../../engine/address';
@@ -53,7 +53,7 @@ export function ExchangeRatesDialog({ onClose }: { onClose: () => void }) {
   }, [q, home]);
 
   const fmt = (n: number) => formatValue(n, n >= 100 ? '#,##0.00' : n >= 1 ? '#,##0.0000' : '0.000000').text;
-  const when = fx ? new Date(fx.at).toLocaleString() : null;
+  const when = fx ? dateStamp(fx.at) : null;
 
   return (
     <Modal title={<span className="flex items-center gap-2"><ArrowRightLeft className="h-4 w-4 text-blue-600" />Exchange rates</span>} onClose={onClose} width={640}

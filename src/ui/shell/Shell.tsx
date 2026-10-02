@@ -3,8 +3,8 @@ import { askConfirm } from '../ask';
 import { Sheet as SheetIcon, Database, LayoutGrid, BarChart3, FileSpreadsheet, FolderOpen, Sparkles, Plus, Trash2, X, Info, AlertCircle, CheckCircle2, Upload, Keyboard, Wand2, Globe } from 'lucide-react';
 import { useStore, type View } from '../../store/store';
 import { useUi } from '../../store/ui';
-import { cx, Btn } from '../common';
-import { listRecent, loadLocal, forgetLocal, type RecentEntry } from '../../io/persist';
+import { cx, Btn, dateStamp } from '../common';
+import { listRecent, loadLocal, forgetLocal, lastOpenedId, type RecentEntry } from '../../io/persist';
 import { openAnyFile, openFile, openSample, ALL_ACCEPT, importIntoWorkbook, pickFile } from './fileActions';
 import { autopilot } from '../insights/Automation';
 import { useEdit } from '../grid/edit';
@@ -87,7 +87,10 @@ export function DropZone({ children }: { children: ReactNode }) {
 
 export function StartScreen() {
   const [recent, setRecent] = useState<RecentEntry[]>([]);
-  useEffect(() => { listRecent().then(setRecent); }, []);
+  const [lastId, setLastId] = useState<string | null>(null);
+  useEffect(() => { listRecent().then(setRecent); lastOpenedId().then(setLastId); }, []);
+  // the app always opens here; the workbook used last is one click away instead of reopening by itself
+  const last = recent.find(r => r.id === lastId) ?? recent[0];
   const open = async (id: string) => {
     const wb = await loadLocal(id);
     if (wb) useStore.getState().openWorkbook(wb);
@@ -103,6 +106,16 @@ export function StartScreen() {
             <p className="text-sm text-slate-500">Spreadsheets, data models, pivots and interactive reports in one private, offline app.</p>
           </div>
         </div>
+        {last && (
+          <div className="mb-6 flex flex-wrap items-center gap-3 rounded-xl border border-blue-200 bg-blue-50/60 px-4 py-3">
+            <FileSpreadsheet className="h-5 w-5 shrink-0 text-blue-600" />
+            <div className="min-w-0 flex-1">
+              <div className="text-xs font-medium uppercase tracking-wide text-blue-700">Pick up where you left off</div>
+              <div className="truncate text-sm font-semibold text-slate-800">{last.name}</div>
+            </div>
+            <button type="button" className="rounded-md bg-blue-600 px-3 py-1.5 text-sm font-medium text-white shadow-sm hover:bg-blue-700" onClick={() => open(last.id)}>Continue</button>
+          </div>
+        )}
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           <StartCard icon={<Plus className="h-5 w-5" />} title="Blank workbook" desc="Start typing, add formulas, build from scratch." onClick={() => useStore.getState().newWorkbook()} />
           <StartCard icon={<FolderOpen className="h-5 w-5" />} title="Open a file" desc="Excel, CSV, or a saved .meebi workbook." onClick={() => openAnyFile()} primary />
@@ -125,7 +138,7 @@ export function StartScreen() {
                 <FileSpreadsheet className="h-5 w-5 text-emerald-600" />
                 <button type="button" className="flex-1 text-left" onClick={() => open(r.id)}>
                   <div className="text-sm font-medium text-slate-800">{r.name}</div>
-                  <div className="text-xs text-slate-500">{r.sheets} sheet{r.sheets === 1 ? '' : 's'} · {r.tables} table{r.tables === 1 ? '' : 's'} · {r.reports} report{r.reports === 1 ? '' : 's'} · {new Date(r.savedAt).toLocaleString()}</div>
+                  <div className="text-xs text-slate-500">{r.sheets} sheet{r.sheets === 1 ? '' : 's'} · {r.tables} table{r.tables === 1 ? '' : 's'} · {r.reports} report{r.reports === 1 ? '' : 's'} · {dateStamp(r.savedAt)}</div>
                 </button>
                 <button type="button" title="Remove from this browser" className="rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600 group-hover:opacity-100 md:opacity-0"
                   onClick={async () => { if (await askConfirm(`Remove "${r.name}" from this browser? Files you saved are not affected.`)) { await forgetLocal(r.id); setRecent(await listRecent()); } }}>

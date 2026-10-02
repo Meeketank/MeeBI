@@ -2,6 +2,7 @@
 // a cell range, redraws when the cells change, and can be moved, resized,
 // edited (type, title, range, legend, labels, trendline) and deleted.
 
+import { panesFor, toolbarTop, toolbarRight, placeInView, type ObjPane } from './objectPanes';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Chart as ChartJS, type ChartConfiguration } from 'chart.js';
 import { Chart } from 'react-chartjs-2';
@@ -53,20 +54,12 @@ export function chartToPng(ch: SheetChart, d: SheetChartData, width: number, hei
   return url;
 }
 
-/** The visible part of the sheet (unzoomed content pixels), kept up to date by the grid. */
-export const gridViewport = { x: 0, y: 0, w: 1000, h: 600 };
-
 /** Where a new chart goes: to the right of the data like Excel, or into view when that spot is off-screen. */
 function placeNear(sheet: Sheet, rg: Range, w: number, h: number) {
   let x = 0, y = 0;
   for (let c = 0; c <= rg.c2; c++) if (!sheet.hiddenCols[c]) x += sheet.colWidths[c] ?? DEFAULT_COL_WIDTH;
   for (let r = 0; r < rg.r1; r++) if (!sheet.hiddenRows[r]) y += sheet.rowHeights[r] ?? DEFAULT_ROW_HEIGHT;
-  const vp = gridViewport;
-  let px = x + 24, py = y + 8;
-  const size = { w: Math.min(w, Math.max(200, vp.w - 32)), h: Math.min(h, Math.max(160, vp.h - 32)) };
-  if (px + size.w > vp.x + vp.w || px < vp.x) px = vp.x + Math.max(8, (vp.w - size.w) / 2);
-  if (py + 40 > vp.y + vp.h || py < vp.y) py = vp.y + 16;
-  return { x: px, y: py, ...size };
+  return placeInView(x + 24, y + 8, w, h);
 }
 
 /** Insert → Chart. Uses the selection (or the data around the active cell). */
@@ -128,9 +121,9 @@ export function insertChart(type: SheetChartType | 'recommended', onNewSheet = f
 
 // ── on-sheet layer ────────────────────────────────────────────────────────
 
-interface LayerProps { sheet: Sheet; zoom: number; scroll: { x: number; y: number }; left: number; top: number; width: number; height: number }
+interface LayerProps { sheet: Sheet; zoom: number; panes: ObjPane[] }
 
-export function SheetChartLayer({ sheet, zoom, scroll, left, top, width, height }: LayerProps) {
+export function SheetChartLayer({ sheet, zoom, panes }: LayerProps) {
   const [selected, setSelected] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   useEffect(() => {
@@ -152,18 +145,25 @@ export function SheetChartLayer({ sheet, zoom, scroll, left, top, width, height 
   const editChart = charts.find(c => c.id === editing);
   return (
     <>
-      <div className="pointer-events-none absolute z-[11] overflow-hidden" style={{ left, top, width, height }}>
-        {charts.map(ch => (
-          <ChartBox key={ch.id} ch={ch} sheetId={sheet.id} zoom={zoom} scroll={scroll} selected={selected === ch.id}
-            onSelect={() => setSelected(ch.id)} onEdit={() => setEditing(ch.id)} />
-        ))}
-      </div>
+      {panes.map(p => (
+        <div key={p.key} className="pointer-events-none absolute z-[10] overflow-hidden" style={{ left: p.left, top: p.top, width: p.width, height: p.height }}>
+          {charts.map(ch => {
+            // always kept in the scrolling pane (so a drag never loses it); in a frozen pane only while some of it shows there
+            const shown = panesFor(panes, { x: ch.x * zoom, y: ch.y * zoom, w: ch.w * zoom, h: ch.h * zoom });
+            if (p.key !== 'main' && !shown.includes(p)) return null;
+            return (
+              <ChartBox key={ch.id} ch={ch} sheetId={sheet.id} zoom={zoom} pane={p} primary={(shown[0] ?? panes[0]) === p} selected={selected === ch.id}
+                onSelect={() => setSelected(ch.id)} onEdit={() => setEditing(ch.id)} />
+            );
+          })}
+        </div>
+      ))}
       {editChart && <ChartDialog sheetId={sheet.id} chart={editChart} onClose={() => setEditing(null)} />}
     </>
   );
 }
 
-function ChartBox({ ch, sheetId, zoom, scroll, selected, onSelect, onEdit }: { ch: SheetChart; sheetId: string; zoom: number; scroll: { x: number; y: number }; selected: boolean; onSelect: () => void; onEdit: () => void }) {
+function ChartBox({ ch, sheetId, zoom, pane, primary, selected, onSelect, onEdit }: { ch: SheetChart; sheetId: string; zoom: number; pane: ObjPane; primary: boolean; selected: boolean; onSelect: () => void; onEdit: () => void }) {
   const wb = useStore(s => s.wb);
   const engine = useStore(s => s.engine);
   const gen = useStore(s => s.gen);
@@ -173,6 +173,7 @@ function ChartBox({ ch, sheetId, zoom, scroll, selected, onSelect, onEdit }: { c
   const data = useMemo(() => dataForChart(readerFor(wb, engine, ch.source.sheetId), ch), [wb, engine, gen, ch.source, ch.seriesInRows, ch.summarize, ch.type, ch.bins]); // eslint-disable-line react-hooks/exhaustive-deps
   const cfg = useMemo(() => chartConfig(ch, data), [ch, data]);
   const g = draft ?? ch;
+  const pos = { left: g.x * zoom - pane.dx, top: g.y * zoom - pane.dy, width: g.w * zoom, height: g.h * zoom };
   const update = (patch: Partial<SheetChart>, label: string) => useStore.getState().updateSheet(sheetId, s => ({ ...s, charts: (s.charts ?? []).map(c => (c.id === ch.id ? { ...c, ...patch } : c)) }), label);
   const remove = () => useStore.getState().updateSheet(sheetId, s => ({ ...s, charts: (s.charts ?? []).filter(c => c.id !== ch.id) }), 'Delete chart');
 
@@ -199,7 +200,7 @@ function ChartBox({ ch, sheetId, zoom, scroll, selected, onSelect, onEdit }: { c
   return (
     <div ref={boxRef} data-sheet-chart tabIndex={0} role="figure" aria-label={ch.title || 'Chart'}
       className={cx('pointer-events-auto absolute flex flex-col rounded-md border bg-white shadow-sm outline-none', selected ? 'border-blue-500 ring-2 ring-blue-500/30' : 'border-slate-300')}
-      style={{ left: g.x * zoom - scroll.x, top: g.y * zoom - scroll.y, width: g.w * zoom, height: g.h * zoom, touchAction: selected ? 'none' : 'auto', cursor: selected ? 'move' : 'default' }}
+      style={{ ...pos, touchAction: selected ? 'none' : 'auto', cursor: selected ? 'move' : 'default' }}
       onMouseDown={e => e.stopPropagation()} onTouchStart={e => e.stopPropagation()} onTouchEnd={e => e.stopPropagation()} onContextMenu={e => e.stopPropagation()}
       onDoubleClick={e => { e.stopPropagation(); onEdit(); }}
       onPointerDown={e => onPointerDown(e, 'move')} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp}
@@ -221,9 +222,9 @@ function ChartBox({ ch, sheetId, zoom, scroll, selected, onSelect, onEdit }: { c
           </div>
         ) : data.series.length ? <Chart key={ch.type} type={cfg.type} data={cfg.data} options={cfg.options} /> : <div className="flex h-full items-center justify-center text-xs text-slate-400">No numbers in {rangeToA1(ch.source.range)}</div>}
       </div>
-      {selected && (
+      {selected && primary && (
         <>
-          <div className="absolute -top-9 right-0 flex gap-1 rounded-md border border-slate-200 bg-white p-0.5 shadow" onPointerDown={e => e.stopPropagation()}>
+          <div className="absolute z-[1] flex gap-1 rounded-md border border-slate-200 bg-white p-0.5 shadow" style={{ top: toolbarTop(pane, pos.top, pos.height), right: toolbarRight(pane, pos.left, pos.width) }} onPointerDown={e => e.stopPropagation()}>
             {ch.summarize && (
               <select aria-label="Summarize by" title="How to summarize each value" className="h-7 rounded border-0 bg-slate-50 px-1 text-xs text-slate-700 hover:bg-slate-100"
                 value={ch.summarize.fn + (ch.summarize.value !== undefined ? `:${ch.summarize.value}` : '')}
@@ -410,7 +411,7 @@ function ChartDialog({ sheetId, chart, onClose }: { sheetId: string; chart: Shee
                             options={(Object.keys(SUMMARIZE_LABEL) as SummarizeFn[]).map(f => ({ value: f, label: SUMMARIZE_LABEL[f] }))} />
                           <span className="text-xs text-slate-500">of</span>
                           <Select aria-label={`Y value ${i + 1} column`} value={m.value === undefined ? '' : String(m.value)}
-                            onChange={v => setMeasure(i, { ...m, value: v === '' ? undefined : +v })}
+                            onChange={v => setMeasure(i, { ...m, value: v === '' ? undefined : +v, fn: m.fn === 'count' && v !== '' && source.numeric[+v] ? 'sum' : m.fn })}
                             options={[...(m.fn !== 'count' && m.value === undefined ? [{ value: '', label: 'Choose a column…' }] : []), ...ofOptions(m.fn)]} />
                           {measures.length > 1 ? <button type="button" title="Remove this value" className="rounded p-1 text-slate-500 hover:bg-red-50 hover:text-red-600" onClick={() => setMeasures(ms => ms.filter((_, j) => j !== i))}><Trash2 className="h-3.5 w-3.5" /></button> : <span />}
                         </div>
