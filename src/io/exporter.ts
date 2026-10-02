@@ -1,6 +1,6 @@
 // Export to .xlsx (ExcelJS, with styles, formulas and cached results) and CSV.
 
-import type { Workbook, Sheet, CellStyle, SheetChart } from '../engine/types';
+import type { Workbook, Sheet, CellStyle, SheetChart, SheetObject } from '../engine/types';
 import { isError } from '../engine/types';
 import type { CalcEngine } from '../engine/calc';
 import { mapRefs, isFormula, type StructInfo } from '../engine/formula/parser';
@@ -8,6 +8,7 @@ import { colToLetters, quoteSheetName } from '../engine/address';
 import { formatValue, isDateFormat } from '../engine/format';
 import { getStyle, usedExtent, DEFAULT_COL_WIDTH, DEFAULT_ROW_HEIGHT } from '../engine/workbook';
 import { toCsv } from './csv';
+import { sparklineExtXml, addExtToWorksheetXml } from '../engine/objects';
 
 /** Rewrite structured references (Sales[Units], [@Price]) to A1 ranges. */
 export function structToA1(formula: string, wb: Workbook, engine: CalcEngine, host: Sheet, row: number, col: number): string {
@@ -81,6 +82,16 @@ const DV_OPS_OUT: Record<string, string> = { between: 'between', notBetween: 'no
 export interface ExportOptions {
   /** PNG data URL for a sheet chart (charts are exported as pictures) */
   chartImage?: (chart: SheetChart) => string | null;
+  /** PNG data URL for a shape, text box, WordArt, slicer or timeline (they are exported as pictures) */
+  objectImage?: (obj: SheetObject, sheet: Sheet) => string | null | Promise<string | null>;
+}
+
+/** A picture's data URL in a form Excel stores as is (PNG, JPEG or GIF), with its file extension. */
+function excelPicture(src?: string): { base64: string; extension: 'png' | 'jpeg' | 'gif' } | null {
+  const m = src && /^data:image\/(png|jpe?g|gif);base64,/i.exec(src);
+  if (!m) return null;
+  const ext = m[1].toLowerCase();
+  return { base64: src!, extension: ext === 'jpg' ? 'jpeg' : ext as 'png' | 'jpeg' | 'gif' };
 }
 
 export async function exportXlsx(wb: Workbook, engine: CalcEngine, opts: ExportOptions = {}): Promise<Blob> {
@@ -165,6 +176,16 @@ export async function exportXlsx(wb: Workbook, engine: CalcEngine, opts: ExportO
       const at = pixelToAnchor(sheet, ch.x, ch.y);
       ws.addImage(id, { tl: at, ext: { width: ch.w, height: ch.h }, editAs: 'oneCell' } as never);
     }
+    // pictures go in as they are; shapes, text boxes, WordArt, slicers and timelines as pictures of themselves
+    for (const o of sheet.objects ?? []) {
+      let pic = o.kind === 'picture' ? excelPicture(o.src) : null;
+      if (!pic && opts.objectImage) {
+        try { pic = excelPicture((await opts.objectImage(o, sheet)) ?? undefined); } catch { pic = null; }
+      }
+      if (!pic) continue;
+      const id = book.addImage(pic);
+      ws.addImage(id, { tl: pixelToAnchor(sheet, o.x, o.y), ext: { width: o.w, height: o.h }, editAs: 'oneCell' } as never);
+    }
     const t = wb.tables.find(x => x.sheetId === sheet.id);
     if (t) ws.autoFilter = { from: { row: t.headerRow + 1, column: t.c1 + 1 }, to: { row: t.endRow + 1, column: t.c2 + 1 } };
   }
@@ -173,8 +194,30 @@ export async function exportXlsx(wb: Workbook, engine: CalcEngine, opts: ExportO
     if (!/!\$?[A-Z]+\$?\d+/.test(n.ref)) continue;
     try { book.definedNames.add(n.ref, n.name); } catch { /* unsupported reference */ }
   }
-  const buf = await book.xlsx.writeBuffer();
+  let buf: BlobPart = await book.xlsx.writeBuffer() as ArrayBuffer;
+  if (wb.sheets.some(sh => sh.sparklines?.length)) buf = await addSparklines(buf as ArrayBuffer, wb) as Uint8Array<ArrayBuffer>;
   return new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+}
+
+/**
+ * ExcelJS cannot write sparklines, so they are added to the finished file:
+ * each worksheet with sparklines gets Excel's own sparkline extension, so
+ * they stay live in Excel (they redraw when the numbers change).
+ */
+async function addSparklines(buf: ArrayBuffer, wb: Workbook): Promise<Uint8Array> {
+  const JSZip = ((await import('jszip')) as unknown as { default: typeof import('jszip') }).default;
+  const zip = await JSZip.loadAsync(buf);
+  const a1 = (r: number, c: number) => `$${colToLetters(c)}$${r + 1}`;
+  for (let i = 0; i < wb.sheets.length; i++) {
+    const sheet = wb.sheets[i];
+    if (!sheet.sparklines?.length) continue;
+    const path = `xl/worksheets/sheet${i + 1}.xml`;
+    const file = zip.file(path);
+    if (!file) continue;
+    const xml = await file.async('string');
+    zip.file(path, addExtToWorksheetXml(xml, sparklineExtXml(sheet.sparklines, quoteSheetName(sheet.name), a1)));
+  }
+  return zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
 }
 
 /** Pixel offset from A1 → fractional col/row anchor for images. */

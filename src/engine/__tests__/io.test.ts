@@ -5,6 +5,7 @@ import { exportXlsx, exportCsv } from '../../io/exporter';
 import { importSpreadsheet, importCsv, mergeImport } from '../../io/importer';
 import { legacyTankToWorkbook } from '../../io/persist';
 import { createWorkbook } from '../workbook';
+import { formatValue } from '../format';
 
 it('round-trips the sample workbook through .xlsx', async () => {
   const wb = sampleWorkbook();
@@ -30,7 +31,7 @@ it('imports CSV with types, formats and a table', () => {
   expect(s.rows[1][0]).toBe(45670);           // day-first detected from 13/01
   expect(s.rows[1][2]).toBe(1200.5);
   expect(s.rows[2][3]).toBe(0.1);
-  expect(s.colStyles[0]?.nf).toBe('yyyy-mm-dd');
+  expect(s.colStyles[0]?.nf).toBe('dd-mm-yyyy');
   expect(wb.tables[0].name).toBe('data');
   const eng = new CalcEngine(wb);
   expect(exportCsv(s, eng).split('\r\n')[1]).toBe('2025-01-13,North,1200.5,0.05');
@@ -90,4 +91,12 @@ describe('autosave in row chunks', () => {
     // nothing changed: nothing to write
     expect(planRowChunks(edited, second.now, 'rows:x').writes).toHaveLength(0);
   });
+});
+
+it('shows CSV dates typed day first as dd-mm-yyyy, never yyyy-mm-dd', () => {
+  const res = importCsv('Joined,Left\n05-03-2024,07-08-24\n15-11-2023,09-01-25\n', 'dates', 'dmy');
+  const s = mergeImport(createWorkbook(), res, true).sheets[0];
+  expect(s.colStyles[0]?.nf).toBe('dd-mm-yyyy');
+  expect(s.colStyles[1]?.nf).toBe('dd-mm-yy');
+  expect(formatValue(s.rows[1][0] as number, s.colStyles[0]!.nf).text).toBe('05-03-2024');
 });

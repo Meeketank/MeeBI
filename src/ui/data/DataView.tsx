@@ -145,7 +145,7 @@ function TableDetails({ table }: { table: Table }) {
                 <td className="px-3 py-1.5 text-right tabular-nums text-slate-600">{c.distinct.toLocaleString()}</td>
                 <td className={cx('px-3 py-1.5 text-right tabular-nums', c.blanks ? 'text-amber-700' : 'text-slate-400')}>{c.blanks.toLocaleString()}</td>
                 <td className="max-w-[280px] truncate px-3 py-1.5 text-xs text-slate-500">
-                  {c.type === 'number' || c.type === 'date' ? `${fmtNum(c.min, c.fmt)} → ${fmtNum(c.max, c.fmt)}` : c.samples.join(', ')}
+                  {c.type === 'number' || c.type === 'date' ? `${fmtNum(c.min, c.fmt)} to ${fmtNum(c.max, c.fmt)}` : c.samples.join(', ')}
                 </td>
                 <td className="px-1">
                   <Menu align="end" trigger={() => <button type="button" className="rounded p-1 text-slate-400 hover:bg-slate-200 hover:text-slate-700" title="Transform column"><Wand2 className="h-3.5 w-3.5" /></button>} items={[

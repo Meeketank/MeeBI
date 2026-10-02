@@ -78,7 +78,7 @@ export function detectTables(sheet: Sheet, exclude: Range[] = []): DetectedTable
 }
 
 const TOTAL = /^\s*(grand\s+)?(sub)?totals?\b/i;
-const NOT_A_HEADING = /^(n\/?a|na|-+|—|nil|none|null|tbd|pending|unknown|#.*)$/i;
+const NOT_A_HEADING = /^(n\/?a|na|-+|\u2014|nil|none|null|tbd|pending|unknown|#.*)$/i;
 
 /** Kind of the filled cells in one column over a run of rows: mostly numbers, mostly text, or a mix. */
 function colKind(sheet: Sheet, c: number, r1: number, r2: number): 'num' | 'text' | 'mixed' | 'empty' {

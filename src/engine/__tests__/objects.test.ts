@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { shapePath, SHAPES, sparkGeometry, planSparklines, slicerValues, timelinePeriods, headerFooterText, headerFooterCss } from '../objects';
+import { shapePath, SHAPES, sparkGeometry, planSparklines, slicerValues, timelinePeriods, headerFooterText, headerFooterCss, objectSvg } from '../objects';
 import { dateToSerial } from '../values';
 
 describe('sheet objects', () => {
@@ -53,5 +53,43 @@ describe('sheet objects', () => {
     const now = new Date(2026, 2, 7, 9, 5);
     expect(headerFooterText('Page &[Page] of &[Pages] · &[Date] &[Time] · &[Sheet]', { sheet: 'Sales', file: 'Book', page: 2, pages: 5, now })).toBe('Page 2 of 5 · 07-03-2026 09:05 · Sales');
     expect(headerFooterCss('Page &[Page] of &[Pages]', { sheet: 'S', file: 'F' })).toBe('"Page " counter(page) " of " counter(pages)');
+  });
+});
+
+describe('sheet objects in .xlsx export', () => {
+  // a 1x1 red PNG
+  const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==';
+
+  it('draws shapes, text boxes, WordArt and slicers as SVG with their text', () => {
+    const shape = objectSvg({ id: 'a', kind: 'shape', shape: 'star', x: 0, y: 0, w: 120, h: 80, fill: '#ff0000', text: 'Hello & bye' });
+    expect(shape).toMatch(/^<svg [^>]*width="120" height="80"/);
+    expect(shape).toContain('Hello &amp; bye');
+    expect(objectSvg({ id: 'b', kind: 'slicer', x: 0, y: 0, w: 190, h: 250, title: 'Region' }, ['North', 'South'])).toMatch(/Region.*North.*South/);
+    expect(objectSvg({ id: 'c', kind: 'wordart', x: 0, y: 0, w: 360, h: 90, text: 'Big' })).toContain('Georgia');
+  });
+
+  it('writes pictures, shapes and live Excel sparklines into the file', async () => {
+    const { exportXlsx } = await import('../../io/exporter');
+    const { CalcEngine } = await import('../calc');
+    const { createWorkbook } = await import('../workbook');
+    const JSZip = (await import('jszip')).default;
+    const wb = createWorkbook('t');
+    wb.sheets[0] = {
+      ...wb.sheets[0], name: 'My Data', rows: [['Q1', 'Q2', 'Q3', 'Trend'], [1, -2, 3, null]],
+      objects: [
+        { id: 'p', kind: 'picture', x: 10, y: 10, w: 40, h: 40, src: PNG },
+        { id: 's', kind: 'shape', shape: 'rect', x: 100, y: 10, w: 80, h: 40, fill: '#00ff00' },
+      ],
+      sparklines: [{ id: 'k', type: 'column', data: { r1: 1, c1: 0, r2: 1, c2: 2 }, at: { r: 1, c: 3 }, high: true }],
+    };
+    const blob = await exportXlsx(wb, new CalcEngine(wb), { objectImage: () => PNG });
+    const zip = await JSZip.loadAsync(await blob.arrayBuffer());
+    expect(Object.values(zip.files).filter(f => !f.dir && f.name.startsWith('xl/media/')).length).toBe(2);
+    const xml = await zip.file('xl/worksheets/sheet1.xml')!.async('string');
+    expect(xml).toMatch(/<extLst>.*x14:sparklineGroup type="column".*<xm:f>'My Data'!\$A\$2:\$C\$2<\/xm:f><xm:sqref>D2<\/xm:sqref>.*<\/extLst><\/worksheet>$/s);
+    // still opens as a normal workbook
+    const { importSpreadsheet } = await import('../../io/importer');
+    const back = importSpreadsheet(new Uint8Array(await blob.arrayBuffer()));
+    expect(back.sheets[0].rows[1][2]).toBe(3);
   });
 });

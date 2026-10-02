@@ -12,6 +12,9 @@ import { setMacrosEnabled } from '../../macros/runtime';
 import { buildPowerBiProject } from '../../io/powerbi';
 import { makeZip } from '../../io/zip';
 import { PALETTE } from '../report/visualData';
+import { objectSvg, slicerValues, timelinePeriods } from '../../engine/objects';
+import { displayText } from '../grid/geometry';
+import type { SheetObject, Sheet } from '../../engine/types';
 
 export const SPREADSHEET_ACCEPT = '.xlsx,.xlsm,.xls,.ods,.csv,.tsv,.txt';
 export const ALL_ACCEPT = `.meebi,.tank,.json,${SPREADSHEET_ACCEPT}`;
@@ -111,6 +114,7 @@ export async function exportXlsxFile() {
       chartImage: ch => {
         try { return chartToPng(ch, dataForChart(readerFor(wb, engine, ch.source.sheetId), ch), ch.w, ch.h); } catch { return null; }
       },
+      objectImage: (o, sheet) => objectToPng(o, sheet),
     });
     downloadBlob(blob, `${safeName(wb.name)}.xlsx`);
   } catch (e) {
@@ -119,11 +123,48 @@ export async function exportXlsxFile() {
   }
 }
 
+/** Draw a shape, text box, WordArt, slicer or timeline as a PNG (2x for sharpness), for the .xlsx file. */
+async function objectToPng(o: SheetObject, sheet: Sheet): Promise<string | null> {
+  if (o.kind === 'picture') return pictureToPng(o);
+  const { engine } = useStore.getState();
+  const value = (r: number, c: number) => engine.getValue(sheet.id, r, c);
+  const text = (r: number, c: number) => displayText(sheet, r, c, value(r, c));
+  const items = o.range && o.col !== undefined
+    ? o.kind === 'slicer' ? slicerValues(o.range, o.col, text) : o.kind === 'timeline' ? timelinePeriods(o.range, o.col, value, text, 'months').map(p => p.label) : []
+    : [];
+  const svg = objectSvg(o, items);
+  return drawToPng('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg), o.w, o.h);
+}
+
+/** Pictures Excel cannot hold as they are (SVG, WebP, BMP) are redrawn as PNG. */
+function pictureToPng(o: SheetObject): Promise<string | null> {
+  return o.src ? drawToPng(o.src, o.w, o.h) : Promise.resolve(null);
+}
+
+function drawToPng(src: string, w: number, h: number): Promise<string | null> {
+  return new Promise(resolve => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(w * 2)); canvas.height = Math.max(1, Math.round(h * 2));
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return resolve(null);
+        ctx.scale(2, 2);
+        ctx.drawImage(img, 0, 0, w, h);
+        resolve(canvas.toDataURL('image/png'));
+      } catch { resolve(null); }
+    };
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
+}
+
 /** Download the active dashboard and its data model as a Power BI project (.zip with a .pbip inside). */
 export function exportPowerBiFile(reportId?: string) {
   const { wb, model, toast, activeReportId } = useStore.getState();
   const report = wb.reports.find(r => r.id === (reportId ?? activeReportId)) ?? wb.reports[0];
-  if (!wb.tables.length) { toast('Make a table first (Insert → Table). Power BI needs at least one table of data.', 'error'); return; }
+  if (!wb.tables.length) { toast('Make a table first (Insert > Table). Power BI needs at least one table of data.', 'error'); return; }
   if (!report) { toast('Build a dashboard first, then export it to Power BI.', 'error'); return; }
   try {
     const out = buildPowerBiProject(wb, model, report, PALETTE);

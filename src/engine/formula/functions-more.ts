@@ -958,11 +958,11 @@ export function registerMore(def: (names: string | string[], impl: FnImpl) => vo
 
   // ── functions that need Excel's own services ──
   const offline = (names: string[], why: string) => def(names, () => err('#N/A', why));
-  offline(['CUBEKPIMEMBER', 'CUBEMEMBER', 'CUBEMEMBERPROPERTY', 'CUBERANKEDMEMBER', 'CUBESET', 'CUBESETCOUNT', 'CUBEVALUE'], 'CUBE functions read an Analysis Services cube. In MeeBI use measures in Data → Model, or SUMIFS on the data.');
+  offline(['CUBEKPIMEMBER', 'CUBEMEMBER', 'CUBEMEMBERPROPERTY', 'CUBERANKEDMEMBER', 'CUBESET', 'CUBESETCOUNT', 'CUBEVALUE'], 'CUBE functions read an Analysis Services cube. In MeeBI use measures in Data > Model, or SUMIFS on the data.');
   offline(['CALL', 'REGISTER.ID'], 'CALL and REGISTER.ID run Windows DLL code, which a web app cannot do. Use LAMBDA to build your own function.');
   offline(['RTD'], 'RTD streams from a COM server on Windows. MeeBI only refreshes data when you ask.');
   offline(['STOCKHISTORY'], 'STOCKHISTORY needs Microsoft\'s stock service. Import the prices as a file instead.');
-  offline(['WEBSERVICE'], 'WEBSERVICE fetches a web page while calculating. MeeBI never refreshes on its own: use Data → Import instead.');
+  offline(['WEBSERVICE'], 'WEBSERVICE fetches a web page while calculating. MeeBI never refreshes on its own: use Data > Import instead.');
   offline(['DETECTLANGUAGE', 'TRANSLATE'], 'Translation needs Microsoft\'s online service, which MeeBI does not call.');
   def('IMAGE', eager(args => (args[1] !== undefined && !isMissing(scalar(args[1])) ? txt(scalar(args[1])) : txt(scalar(args[0])))));
 }

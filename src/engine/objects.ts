@@ -1,7 +1,7 @@
 // Pure helpers for things that sit on or in the cells: shape outlines,
 // sparkline geometry, slicer and timeline values, and header/footer codes.
 
-import type { Range, ShapeKind, Sheet, Sparkline, Value } from './types';
+import type { Range, ShapeKind, Sheet, SheetObject, Sparkline, Value } from './types';
 import { isError } from './types';
 import { serialToParts } from './values';
 
@@ -210,4 +210,108 @@ export function headerFooterText(s: string, ctx: { sheet: string; file: string; 
 export function headerFooterCss(s: string, ctx: { sheet: string; file: string; now?: Date }): string {
   const parts = s.split(/(&\[Pages?\])/i).filter(Boolean);
   return parts.map(part => /^&\[Page\]$/i.test(part) ? 'counter(page)' : /^&\[Pages\]$/i.test(part) ? 'counter(pages)' : JSON.stringify(headerFooterText(part, ctx))).join(' ');
+}
+
+// ── objects as pictures (for .xlsx export) ─────────────────────────────
+
+const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+/** Break text into lines that fit a width, roughly (average glyph is about 0.55 of the font size). */
+function wrapLines(text: string, width: number, fs: number): string[] {
+  const per = Math.max(1, Math.floor(width / (fs * 0.55)));
+  const out: string[] = [];
+  for (const para of text.split('\n')) {
+    let line = '';
+    for (const word of para.split(/\s+/)) {
+      if (!word) continue;
+      if (line && (line + ' ' + word).length > per) { out.push(line); line = word; } else line = line ? line + ' ' + word : word;
+    }
+    out.push(line);
+  }
+  return out;
+}
+
+/**
+ * A stand-alone SVG drawing of a shape, text box, WordArt, slicer or timeline,
+ * the size it has on the sheet. `items` are the buttons a slicer or timeline shows.
+ */
+export function objectSvg(o: SheetObject, items: string[] = []): string {
+  const w = Math.max(1, Math.round(o.w)), h = Math.max(1, Math.round(o.h));
+  const parts: string[] = [];
+  if (o.kind === 'shape' && o.shape) {
+    if (o.shape === 'line') {
+      const c = o.stroke ?? '#4472c4';
+      parts.push(`<path d="M0,${h / 2} L${w - 8},${h / 2}" stroke="${c}" stroke-width="2"/>`, `<path d="M${w - 10},${h / 2 - 5} L${w},${h / 2} L${w - 10},${h / 2 + 5} Z" fill="${c}"/>`);
+    } else {
+      parts.push(`<path d="${shapePath(o.shape, Math.max(1, w - 3), Math.max(1, h - 3))}" transform="translate(1.5,1.5)" fill="${o.fill ?? 'none'}" stroke="${o.stroke ?? 'none'}" stroke-width="1.5"/>`);
+    }
+  }
+  if (o.kind === 'textbox') parts.push(`<rect x="0.5" y="0.5" width="${w - 1}" height="${h - 1}" fill="${o.fill ?? 'none'}" stroke="${o.stroke ?? 'none'}"/>`);
+  if ((o.kind === 'shape' && o.shape !== 'line') || o.kind === 'textbox' || o.kind === 'wordart') {
+    const art = o.kind === 'wordart';
+    const fs = (o.fontSize ?? (art ? 40 : 12)) * (art ? 1 : 1.2);
+    const lines = o.text ? wrapLines(o.text, w - 16, fs) : [];
+    const lh = fs * 1.25;
+    const top = o.kind === 'textbox' ? 8 + fs : h / 2 - ((lines.length - 1) * lh) / 2 + fs * 0.35;
+    const anchor = o.align === 'left' ? 'start' : o.align === 'right' ? 'end' : 'middle';
+    const x = anchor === 'start' ? 8 : anchor === 'end' ? w - 8 : w / 2;
+    const style = [
+      `font-size="${fs}"`, `fill="${o.color ?? '#0f172a'}"`, `text-anchor="${anchor}"`,
+      `font-family="${art ? 'Georgia, Times New Roman, serif' : 'Calibri, Arial, sans-serif'}"`,
+      o.bold ? 'font-weight="700"' : '', o.italic ? 'font-style="italic"' : '',
+      art && o.stroke ? `stroke="${o.stroke}" stroke-width="${Math.max(1, fs / 28)}"` : '',
+    ].filter(Boolean).join(' ');
+    lines.forEach((ln, i) => parts.push(`<text x="${x}" y="${(top + i * lh).toFixed(1)}" ${style}>${esc(ln)}</text>`));
+  }
+  if (o.kind === 'slicer' || o.kind === 'timeline') {
+    parts.push(`<rect x="0.5" y="0.5" width="${w - 1}" height="${h - 1}" rx="4" fill="#ffffff" stroke="#cbd5e1"/>`);
+    parts.push(`<text x="10" y="20" font-size="12" font-weight="700" fill="#334155" font-family="Calibri, Arial, sans-serif">${esc(o.title ?? (o.kind === 'slicer' ? 'Slicer' : 'Timeline'))}</text>`);
+    if (o.kind === 'slicer') {
+      const room = Math.max(0, Math.floor((h - 34) / 26));
+      items.slice(0, room).forEach((it, i) => parts.push(
+        `<rect x="8" y="${30 + i * 26}" width="${w - 16}" height="22" rx="3" fill="#dbeafe" stroke="#93c5fd"/>`,
+        `<text x="14" y="${45 + i * 26}" font-size="11" fill="#1e3a8a" font-family="Calibri, Arial, sans-serif">${esc(it.length > 40 ? it.slice(0, 39) + '...' : it)}</text>`,
+      ));
+    } else {
+      const n = Math.max(1, Math.min(items.length, 24));
+      const bw = (w - 16) / n;
+      items.slice(0, n).forEach((it, i) => parts.push(
+        `<rect x="${8 + i * bw}" y="${h - 46}" width="${Math.max(1, bw - 2)}" height="16" fill="#60a5fa"/>`,
+        `<text x="${8 + i * bw + bw / 2}" y="${h - 14}" font-size="9" text-anchor="middle" fill="#475569" font-family="Calibri, Arial, sans-serif">${esc(it.slice(0, 8))}</text>`,
+      ));
+    }
+  }
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">${parts.join('')}</svg>`;
+}
+
+// ── sparklines in .xlsx (Excel 2010 x14 extension) ─────────────────────
+
+const SPARK_EXT_URI = '{05C60535-1F16-4fd2-B633-F4F36F0B64E0}';
+const argb = (c: string) => 'FF' + c.replace('#', '').toUpperCase().padStart(6, '0');
+
+/** The worksheet <ext> that makes Excel draw these sparklines. Formulas point at `sheetRef` (already quoted). */
+export function sparklineExtXml(sparks: Sparkline[], sheetRef: string, a1: (r: number, c: number) => string): string {
+  const groups = sparks.map(sp => {
+    const color = argb(sp.color ?? '#376092');
+    const attrs = [
+      sp.type === 'column' ? 'type="column"' : sp.type === 'winloss' ? 'type="stacked"' : '',
+      'displayEmptyCellsAs="gap"',
+      sp.high ? 'high="1"' : '', sp.low ? 'low="1"' : '', sp.markers ? 'markers="1"' : '',
+      sp.type !== 'line' || sp.high || sp.low ? 'negative="1"' : '',
+    ].filter(Boolean).join(' ');
+    const ref = `${sheetRef}!${a1(sp.data.r1, sp.data.c1)}:${a1(sp.data.r2, sp.data.c2)}`;
+    return `<x14:sparklineGroup ${attrs}>`
+      + `<x14:colorSeries rgb="${color}"/><x14:colorNegative rgb="FFDC2626"/><x14:colorAxis rgb="FF000000"/><x14:colorMarkers rgb="${color}"/>`
+      + `<x14:colorFirst rgb="${color}"/><x14:colorLast rgb="${color}"/><x14:colorHigh rgb="FF16A34A"/><x14:colorLow rgb="FFDC2626"/>`
+      + `<x14:sparklines><x14:sparkline><xm:f>${esc(ref)}</xm:f><xm:sqref>${a1(sp.at.r, sp.at.c).replace(/\$/g, '')}</xm:sqref></x14:sparkline></x14:sparklines>`
+      + `</x14:sparklineGroup>`;
+  }).join('');
+  return `<ext uri="${SPARK_EXT_URI}" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main">`
+    + `<x14:sparklineGroups xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main">${groups}</x14:sparklineGroups></ext>`;
+}
+
+/** Add a sparkline <ext> to a worksheet's XML, inside its <extLst> (made if missing, always the last element). */
+export function addExtToWorksheetXml(xml: string, ext: string): string {
+  if (/<extLst>/.test(xml)) return xml.replace(/<\/extLst>/, ext + '</extLst>');
+  return xml.replace(/<\/worksheet>\s*$/, `<extLst>${ext}</extLst></worksheet>`);
 }
