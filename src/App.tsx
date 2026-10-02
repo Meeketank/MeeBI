@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { useStore } from './store/store';
 import { useUi } from './store/ui';
 import { TopBar } from './ui/shell/TopBar';
@@ -16,7 +16,6 @@ import { runMacro } from './macros/runtime';
 import { DataView } from './ui/data/DataView';
 import { PivotView } from './ui/pivot/PivotView';
 import { ReportView } from './ui/report/ReportView';
-import { lastOpenedId, loadLocal } from './io/persist';
 import { AskHost } from './ui/ask';
 
 function SheetView() {
@@ -83,20 +82,10 @@ function Workspace() {
 
 export default function App() {
   const started = useStore(s => s.started);
-  const [booting, setBooting] = useState(true);
-  useEffect(() => {
-    // reopen the workbook that was open last time
-    lastOpenedId()
-      .then(id => (id ? loadLocal(id) : null))
-      .then(wb => { if (wb) useStore.getState().openWorkbook(wb); })
-      .catch(() => undefined)
-      .finally(() => setBooting(false));
-  }, []);
   useEffect(() => {
     const name = useStore.getState().wb.name;
     document.title = started ? `${name} | MeeBI` : 'MeeBI';
   });
-  if (booting) return <div className="flex h-full items-center justify-center text-sm text-slate-400">Loading…</div>;
   return (
     <DropZone>
       {started ? <Workspace /> : <StartScreen />}

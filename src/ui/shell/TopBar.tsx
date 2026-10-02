@@ -4,7 +4,7 @@ import { defaultCurrencyCode, currencyByCode } from '../../engine/currency';
 import { CurrencySelect } from '../grid/CurrencyPicker';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
-import { Menu, MenuTrigger, EditableText, IconBtn, Modal, Btn, Field, Select } from '../common';
+import { Menu, MenuTrigger, EditableText, IconBtn, Modal, Btn, Field, Select, dateStamp } from '../common';
 import { AlertBell } from '../insights/Automation';
 import { openAnyFile, saveWorkbookFile, exportXlsxFile, exportCsvFile, exportPowerBiFile, importIntoWorkbook, openSample } from './fileActions';
 
@@ -103,7 +103,7 @@ function RecordingBadge() {
   const rec = useStore(s => s.recording);
   if (!rec) return null;
   return (
-    <button type="button" onClick={() => { const lines = useStore.getState().stopRecording(); useUi.getState().open('macros', { code: `// Recorded ${new Date().toLocaleString()}\n` + (lines ?? []).join('\n') }); }}
+    <button type="button" onClick={() => { const lines = useStore.getState().stopRecording(); useUi.getState().open('macros', { code: `// Recorded ${dateStamp(Date.now())}\n` + (lines ?? []).join('\n') }); }}
       className="flex items-center gap-1.5 rounded-full bg-red-50 px-3 py-1 text-xs font-medium text-red-700 ring-1 ring-red-200 hover:bg-red-100">
       <span className="h-2 w-2 animate-pulse rounded-full bg-red-600" />Recording · {rec.lines.length} step{rec.lines.length === 1 ? '' : 's'} · Stop
     </button>

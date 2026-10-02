@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react';
+import { fitColumnWidths, fitRowHeights, withColWidths, withRowHeights } from './autofit';
 import { askConfirm, askText } from '../ask';
 import {
   ClipboardPaste, Scissors, Copy, Paintbrush, Bold, Italic, Underline, Strikethrough, PaintBucket, Baseline, AlignLeft, AlignCenter, AlignRight,
@@ -21,7 +22,6 @@ import { FORMAT_PRESETS, adjustDecimals, describeFormat } from '../../engine/for
 import { currencyFormat, parseCurrencyFormat, defaultCurrencyCode } from '../../engine/currency';
 import { CurrencySelect } from './CurrencyPicker';
 import { getStyle, currentRegion, usedExtent, DEFAULT_ROW_HEIGHT, DEFAULT_COL_WIDTH } from '../../engine/workbook';
-import { formatValue } from '../../engine/format';
 import { isFormula } from '../../engine/formula/parser';
 import { isError } from '../../engine/types';
 import { applyBorders } from './FormatCells';
@@ -31,7 +31,7 @@ import { SCALE_PRESETS, HIGHLIGHT_STYLES, ICON_SETS } from './condFormat';
 import { FUNCTION_CATEGORIES, FUNCTION_HELP } from '../../engine/formula/help';
 import { useEdit } from './edit';
 import { TABLE_THEME_NAMES } from './Grid';
-import type { CellStyle, CondOp, Range, IconSet, LineStyle, Sheet } from '../../engine/types';
+import type { CellStyle, CondOp, Range, IconSet, LineStyle } from '../../engine/types';
 import { quickChartFromSelection } from '../report/quick';
 import { insertChart } from './SheetCharts';
 import { CHART_TYPES, CHART_FAMILIES } from './chartConfig';
@@ -88,24 +88,6 @@ function cellStyleGallery(currency: string): { group: string; items: StyleItem[]
       { label: 'Percent', style: { nf: '0%' }, sample: '12%' },
     ] },
   ];
-}
-
-/** Widen columns to fit their longest value, like double-clicking the header edge. */
-function autoFitColumns(sheet: Sheet, rg: Range, value: (r: number, c: number) => unknown, setWidth: (cols: number[], w: number) => void) {
-  const cv = document.createElement('canvas').getContext('2d');
-  if (!cv) return;
-  const ext = usedExtent(sheet);
-  for (let c = rg.c1; c <= Math.min(rg.c2, rg.c1 + 200); c++) {
-    let w = 30;
-    for (let r = 0; r < Math.min(ext.rows, 3000); r++) {
-      const v = value(r, c);
-      if (v === null || v === undefined || v === '') continue;
-      const st = getStyle(sheet, r, c);
-      cv.font = `${st?.b ? 'bold ' : ''}${Math.round((st?.fs ?? 11) * 1.2)}px "Inter Variable", Inter, system-ui, sans-serif`;
-      w = Math.max(w, cv.measureText(formatValue(v as never, st?.nf).text).width + 14);
-    }
-    setWidth([c], Math.min(500, Math.ceil(w)));
-  }
 }
 
 function ShapeIcon({ kind }: { kind: ShapeKind }) {
@@ -388,9 +370,9 @@ export function Ribbon() {
               <Menu trigger={o => <MenuTrigger open={o} label="Format" icon={<Settings2 className="h-4 w-4" />} compact />} items={[
                 { header: 'Cell size' },
                 { label: 'Row height…', onClick: async () => { const r = range(); const v = await askText('Row height (pixels)', String(sheet.rowHeights[r.r1] ?? DEFAULT_ROW_HEIGHT)); if (v && +v > 0) s().setRowHeight(sheet.id, Array.from({ length: r.r2 - r.r1 + 1 }, (_, i) => r.r1 + i), Math.min(400, +v)); } },
-                { label: 'AutoFit row height', onClick: () => { const r = range(); s().updateSheet(sheet.id, x => { const rh = { ...x.rowHeights }; for (let i = r.r1; i <= Math.min(r.r2, r.r1 + 5000); i++) delete rh[i]; return { ...x, rowHeights: rh }; }, 'AutoFit rows'); } },
+                { label: 'AutoFit row height', onClick: () => { const r = range(); const rows = Array.from({ length: Math.min(r.r2, r.r1 + 4999) - r.r1 + 1 }, (_, i) => r.r1 + i); const h = fitRowHeights(sheet, rows, (rr, c) => s().engine.getValue(sheet.id, rr, c)); s().updateSheet(sheet.id, x => withRowHeights(x, h), 'AutoFit rows'); } },
                 { label: 'Column width…', onClick: async () => { const r = range(); const v = await askText('Column width (pixels)', String(sheet.colWidths[r.c1] ?? DEFAULT_COL_WIDTH)); if (v && +v > 0) s().setColWidth(sheet.id, Array.from({ length: r.c2 - r.c1 + 1 }, (_, i) => r.c1 + i), Math.min(1000, +v)); } },
-                { label: 'AutoFit column width', onClick: () => autoFitColumns(sheet, range(), (r, c) => s().engine.getValue(sheet.id, r, c), (cols, w) => s().setColWidth(sheet.id, cols, w)) },
+                { label: 'AutoFit column width', onClick: () => { const r = range(); const cols = Array.from({ length: Math.min(r.c2, r.c1 + 199) - r.c1 + 1 }, (_, i) => r.c1 + i); const w = fitColumnWidths(sheet, cols, (rr, c) => s().engine.getValue(sheet.id, rr, c)); s().updateSheet(sheet.id, x => withColWidths(x, w), 'AutoFit columns'); } },
                 { label: 'Default width…', onClick: async () => { const v = await askText('Width for every column without its own width (pixels)', String(DEFAULT_COL_WIDTH)); if (v && +v > 0) { const r = { c1: 0, c2: Math.max(sheet.colCount - 1, 0) }; s().setColWidth(sheet.id, Array.from({ length: r.c2 + 1 }, (_, i) => i).filter(c => sheet.colWidths[c] === undefined), Math.min(1000, +v)); } } },
                 { header: 'Visibility' },
                 { label: 'Hide rows', onClick: () => { const r = range(); s().hideRows(Array.from({ length: r.r2 - r.r1 + 1 }, (_, i) => r.r1 + i), true); } },

@@ -17,8 +17,10 @@ import type { Range, CellStyle, Sheet, Value, Raw } from '../../engine/types';
 import { isError } from '../../engine/types';
 import { colToLetters, normRange, inRange, cellKey } from '../../engine/address';
 import { getStyle, usedExtent, currentRegion, DEFAULT_COL_WIDTH, setCells } from '../../engine/workbook';
-import { SheetChartLayer, insertChart, gridViewport } from './SheetCharts';
+import { SheetChartLayer, insertChart } from './SheetCharts';
+import { objectPanes, gridViewport } from './objectPanes';
 import { SheetObjectLayer, SparklineSvg } from './SheetObjects';
+import { fitColumnWidths, fitRowHeights, fitTargets, withColWidths, withRowHeights } from './autofit';
 import { formatValue } from '../../engine/format';
 import { isFormula } from '../../engine/formula/parser';
 import { Popover, closedJustNowBy, type AnchorRect } from '../common';
@@ -349,13 +351,10 @@ export function Grid() {
       clearInterval(autoScrollRef.current);
       if (resizing) {
         const s = store();
-        if (resizing.kind === 'col') {
-          const targets = fullCols && resizing.idx >= selRange.c1 && resizing.idx <= selRange.c2 ? Array.from({ length: selRange.c2 - selRange.c1 + 1 }, (_, i) => selRange.c1 + i) : [resizing.idx];
-          s.setColWidth(sid, targets, resizing.size / zoom);
-        } else {
-          const targets = fullRows && resizing.idx >= selRange.r1 && resizing.idx <= selRange.r2 ? Array.from({ length: selRange.r2 - selRange.r1 + 1 }, (_, i) => selRange.r1 + i) : [resizing.idx];
-          s.setRowHeight(sid, targets, resizing.size / zoom);
-        }
+        // a click (or the first half of a double-click) on the edge changes nothing
+        if (resizing.size === resizing.orig) { setResizing(null); return; }
+        if (resizing.kind === 'col') s.setColWidth(sid, fitTargets(resizing.idx, selRange.c1, selRange.c2), resizing.size / zoom);
+        else s.setRowHeight(sid, fitTargets(resizing.idx, selRange.r1, selRange.r2), resizing.size / zoom);
         setResizing(null);
         return;
       }
@@ -385,25 +384,22 @@ export function Grid() {
     };
   });
 
-  const autoFitCol = (c: number) => {
-    const ext = usedExtent(sheet);
-    let w = 30;
-    for (let r = 0; r < Math.min(ext.rows, 3000); r++) {
-      const v = getValue(r, c);
-      if (v === null) continue;
-      const st = getStyle(sheet, r, c);
-      const text = formatValue(v, st?.nf).text;
-      const font = `${st?.b ? 'bold ' : ''}${Math.round((st?.fs ?? 11) * 1.2)}px "Inter Variable", Inter, system-ui, sans-serif`;
-      w = Math.max(w, measureText(text, font) + 14);
-    }
-    const targets = fullCols && c >= selRange.c1 && c <= selRange.c2 ? Array.from({ length: selRange.c2 - selRange.c1 + 1 }, (_, i) => selRange.c1 + i) : [c];
-    store().setColWidth(sid, targets, Math.min(500, w));
+  // double-clicking a header edge fits every selected column (or row) to its own text, like Excel
+  const autoFitCols = (c: number) => {
+    const targets = fitTargets(c, selRange.c1, selRange.c2);
+    const widths = fitColumnWidths(sheet, targets, getValue);
+    store().updateSheet(sid, s => withColWidths(s, widths), targets.length > 1 ? 'AutoFit columns' : 'AutoFit column');
+  };
+  const autoFitRows = (r: number) => {
+    const targets = fitTargets(r, selRange.r1, selRange.r2);
+    const heights = fitRowHeights(sheet, targets, getValue);
+    store().updateSheet(sid, s => withRowHeights(s, heights), targets.length > 1 ? 'AutoFit rows' : 'AutoFit row');
   };
 
   const onDoubleClick = (e: React.MouseEvent) => {
     const target = e.target as HTMLElement;
-    if (target.dataset.resize === 'col') { autoFitCol(+target.dataset.idx!); return; }
-    if (target.dataset.resize === 'row') { store().setRowHeight(sid, [+target.dataset.idx!], 24); return; }
+    if (target.dataset.resize === 'col') { autoFitCols(+target.dataset.idx!); return; }
+    if (target.dataset.resize === 'row') { autoFitRows(+target.dataset.idx!); return; }
     const hit = cellAt(e.clientX, e.clientY);
     if (hit.area !== 'cell') return;
     const m = sheet.merges.find(x => inRange(x, hit.r, hit.c));
@@ -927,7 +923,7 @@ export function Grid() {
       for (let c = c1; c <= c2; c++) if (cols.size(c) && !mergeInfo.covered.has(cellKey(b.r1, c))) cells.push(renderCell(p, b.r1, c));
       const x1 = cols.pos[c1] - p.x0, x2 = cols.pos[c2 + 1] - p.x0;
       out.push(
-        <div key={key} className="absolute overflow-hidden" style={{ left: p.left, top: p.top, width: p.width, height: Math.max(0, h + offset) + 6, zIndex: 10 }}>
+        <div key={key} className="absolute overflow-hidden" style={{ left: p.left, top: p.top, width: p.width, height: Math.max(0, h + offset) + 6, zIndex: 11 }}>
           <div className="absolute bg-white" style={{ left: x1, top: offset, width: x2 - x1, height: h }} />
           {cells}
           <div className="absolute" style={{ left: x1, top: offset + h, width: x2 - x1, height: 6, background: 'linear-gradient(rgba(15,23,42,0.18), rgba(15,23,42,0))' }} />
@@ -1013,7 +1009,10 @@ export function Grid() {
   }
 
   const spacerW = hw + cols.total + 100, spacerH = hh + rows.total + 100;
-  Object.assign(gridViewport, { x: scroll.x / zoom, y: scroll.y / zoom, w: (vp.w - hw) / zoom, h: (vp.h - hh) / zoom });
+  Object.assign(gridViewport, { x: scroll.x / zoom, y: scroll.y / zoom, w: (vp.w - hw) / zoom, h: (vp.h - hh) / zoom, fw: FW / zoom, fh: FH / zoom });
+  const objPanes = objectPanes({ hw, hh, vw: vp.w, vh: vp.h, fw: FW, fh: FH, scroll, stickyH: sticky ? Math.max(0, sticky.h + sticky.offset) : 0 });
+  // the cell editor and list arrow belong to their cell's pane: a cell scrolled under the frozen rows or columns is cut off there too
+  const clipFor = (r: number, c: number): React.CSSProperties => ({ clipPath: `inset(${r < fr ? 0 : hh + FH}px 0 0 ${c < fc ? 0 : hw + FW}px)` });
 
   return (
     <div className="relative min-h-0 flex-1 select-none bg-white" onContextMenu={e => {
@@ -1041,10 +1040,10 @@ export function Grid() {
           <div className="absolute left-0 top-0 z-[13] border-b border-r border-slate-300 bg-slate-100" style={{ width: hw, height: hh }} title="Select all">
             <div className="absolute bottom-1 right-1 h-0 w-0 border-b-[8px] border-l-[8px] border-b-slate-400 border-l-transparent" />
           </div>
-          <SheetChartLayer sheet={sheet} zoom={zoom} scroll={scroll} left={hw} top={hh} width={Math.max(0, vp.w - hw)} height={Math.max(0, vp.h - hh)} />
-          <SheetObjectLayer sheet={sheet} zoom={zoom} scroll={scroll} left={hw} top={hh} width={Math.max(0, vp.w - hw)} height={Math.max(0, vp.h - hh)} />
-          {editorEl}
-          {dvEl}
+          <SheetChartLayer sheet={sheet} zoom={zoom} panes={objPanes} />
+          <SheetObjectLayer sheet={sheet} zoom={zoom} panes={objPanes} />
+          {editorEl && <div className="pointer-events-none absolute inset-0 z-[20] [&>*]:pointer-events-auto" style={clipFor(edit.r, edit.c)}>{editorEl}</div>}
+          {dvEl && <div className="pointer-events-none absolute inset-0 z-[15] [&>*]:pointer-events-auto" style={clipFor(sel.anchor.r, sel.anchor.c)}>{dvEl}</div>}
         </div>
         <div style={{ width: spacerW, height: spacerH, marginTop: -vp.h }} />
       </div>
