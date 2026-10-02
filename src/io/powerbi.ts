@@ -349,8 +349,6 @@ export function buildPowerBiProject(wb: Workbook, model: Model, report: Report, 
 
   const rt = report.theme;
   const theme = { name: rt ? `MeeBI ${rt.name}` : 'MeeBI', dataColors: palette, background: rt?.card ?? '#FFFFFF', foreground: rt?.foreground ?? '#0F172A', tableAccent: rt?.accent ?? palette[0] ?? '#2A78D6', ...(rt ? { good: rt.good, bad: rt.bad } : {}) };
-  const daxList = tables.flatMap(t => t.measures.map(m => `-- ${t.name}\n${m.name} =\n${m.expression}\n`)).join('\n');
-  const theme = { name: 'MeeBI', dataColors: palette, background: '#FFFFFF', foreground: '#0F172A', tableAccent: palette[0] ?? '#2A78D6' };
   const daxList = [
     ...tables.flatMap(t => t.measures.map(m => `-- ${t.name}${m.folder ? ` (folder ${m.folder})` : ''}\n${m.name} =\n${m.expression}\n`)),
     ...calcGroups.flatMap(g => g.items.map(it => `-- Calculation group ${g.name}, item ${it.name}\n${it.expression}\n`)),
