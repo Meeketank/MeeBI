@@ -1,4 +1,4 @@
-import { it, expect } from 'vitest';
+import { it, expect, describe } from 'vitest';
 import { sampleWorkbook } from '../../io/sample';
 import { CalcEngine } from '../calc';
 import { exportXlsx, exportCsv } from '../../io/exporter';
@@ -68,4 +68,26 @@ it('round-trips notes, links, data validation and names through .xlsx', async ()
   expect(whole?.rule).toMatchObject({ op: 'between', v1: '1', v2: '10' });
   expect(whole?.strict).toBe(false);
   expect(back.names?.map(n => n.name)).toEqual(['Statuses']);
+});
+
+describe('autosave in row chunks', () => {
+  it('rewrites only the chunks an edit touched', async () => {
+    const { planRowChunks, ROW_CHUNK } = await import('../../io/persist');
+    const { createWorkbook: mk, createSheet: sheetOf, setCells: set } = await import('../workbook');
+    const rows = Array.from({ length: ROW_CHUNK * 3 + 10 }, (_, i) => [i, `r${i}`]);
+    const wb0 = mk();
+    const wb = { ...wb0, sheets: [sheetOf('Big', rows)] };
+    const first = planRowChunks(wb, undefined, 'rows:x');
+    expect(first.writes).toHaveLength(4);
+    expect(first.manifest.sheets[0].rows).toEqual([]);
+    expect(first.writes.flatMap(w => w.rows)).toEqual(wb.sheets[0].rows);
+    // one edit in the third chunk
+    const edited = { ...wb, sheets: [set(wb.sheets[0], [{ r: ROW_CHUNK * 2 + 5, c: 0, v: 'changed' }])] };
+    const second = planRowChunks(edited, first.now, 'rows:x');
+    expect(second.writes).toHaveLength(1);
+    expect(second.writes[0].rows[5][0]).toBe('changed');
+    expect(second.stale).toEqual([first.writes[2].key]);
+    // nothing changed: nothing to write
+    expect(planRowChunks(edited, second.now, 'rows:x').writes).toHaveLength(0);
+  });
 });

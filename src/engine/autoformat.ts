@@ -45,52 +45,75 @@ export function autoFormatSheet(wb0: Workbook, sid: string, getValue: (sid: stri
   while (left < ext1.cols - 1 && emptyCol(sheet, left, ext1.rows)) left++;
   if (left > 0) { wb = insertOrDelete(wb, sid, 'col', 0, -left); changes.push(`removed ${left} empty column${left > 1 ? 's' : ''} on the left`); }
   sheet = wb.sheets.find(s => s.id === sid)!;
-  const ext = usedExtent(sheet);
-  const val = (r: number, c: number): Value => { const raw: Raw = sheet!.rows[r]?.[c] ?? null; return isFormula(raw) ? getValue(sid, r, c) : raw; };
 
-  // 2. the table: a workbook table, a detected block (handles titles above the headings), or the first mostly-text row
-  const table = wb.tables.filter(t => t.sheetId === sid).sort((a, b) => (b.endRow - b.headerRow) * (b.c2 - b.c1) - (a.endRow - a.headerRow) * (a.c2 - a.c1))[0];
-  let block: Range | null = table ? { r1: table.headerRow, c1: table.c1, r2: table.endRow, c2: table.c2 } : null;
-  if (!block) {
-    const found = detectTables(sheet).sort((a, b) => (b.range.r2 - b.range.r1) * (b.range.c2 - b.range.c1) - (a.range.r2 - a.range.r1) * (a.range.c2 - a.range.c1))[0];
-    if (found) block = found.range;
-  }
-  if (!block) {
-    for (let r = 0; r < Math.min(ext.rows - 1, 15); r++) {
-      const row = sheet.rows[r] ?? [];
-      const f = row.filter(filled), texts = f.filter(v => typeof v === 'string' && !isFormula(v));
-      const next = sheet.rows[r + 1] ?? [];
-      if (f.length >= 2 && texts.length >= f.length * 0.8 && next.some(filled)) { block = { r1: r, c1: 0, r2: ext.rows - 1, c2: ext.cols - 1 }; break; }
+  // 2. the tables: workbook tables, then detected blocks (titles above the headings, several
+  //    tables on one sheet, a second table stacked right under the first), else the first mostly-text row
+  const findBlocks = (sh: Sheet): Range[] => {
+    const own = wb.tables.filter(t => t.sheetId === sid).map(t => ({ r1: t.headerRow, c1: t.c1, r2: t.endRow, c2: t.c2 }));
+    const out: Range[] = [...own, ...detectTables(sh, own).map(d => d.range)];
+    if (!out.length) {
+      const e = usedExtent(sh);
+      for (let r = 0; r < Math.min(e.rows - 1, 15); r++) {
+        const row = sh.rows[r] ?? [];
+        const f = row.filter(filled), texts = f.filter(v => typeof v === 'string' && !isFormula(v));
+        if (f.length >= 2 && texts.length >= f.length * 0.8 && (sh.rows[r + 1] ?? []).some(filled)) { out.push({ r1: r, c1: 0, r2: e.rows - 1, c2: e.cols - 1 }); break; }
+      }
     }
+    return out.sort((a, b) => a.r1 - b.r1 || a.c1 - b.c1);
+  };
+  let blocks = findBlocks(sheet);
+  const added: number[] = [];
+
+  // 3. give stacked tables room: a blank row between tables that touch, so each reads as its own table
+  const touching = blocks.filter(b => blocks.some(a => a !== b && a.r2 === b.r1 - 1 && a.c1 <= b.c2 && b.c1 <= a.c2)).map(b => b.r1).sort((a, b) => b - a);
+  if (touching.length) {
+    for (const r of [...new Set(touching)]) { wb = insertOrDelete(wb, sid, 'row', r, 1); added.push(r); }
+    changes.push(`added a blank row between ${touching.length + 1} stacked tables`);
+    sheet = wb.sheets.find(s => s.id === sid)!;
+    blocks = findBlocks(sheet);
   }
+  const ext = usedExtent(sheet);
+  // formula results come from the engine, which still sees the sheet as it was before rows moved
+  const ins = [...added].sort((a, b) => a - b);
+  const oldRow = (r: number) => { let o = r; ins.forEach((p, i) => { if (r > p + i) o--; }); return o + top; };
+  const val = (r: number, c: number): Value => { const raw: Raw = sheet!.rows[r]?.[c] ?? null; return isFormula(raw) ? getValue(sid, oldRow(r), c + left) : raw; };
+  const tableAt = (b: Range) => wb.tables.find(t => t.sheetId === sid && t.headerRow === b.r1 && t.c1 === b.c1);
+
   const styles: Record<string, CellStyle> = { ...sheet.styles };
   const colStyles: Record<number, CellStyle> = { ...sheet.colStyles };
   const rowHeights: Record<number, number> = { ...sheet.rowHeights };
   const put = (r: number, c: number, patch: CellStyle) => { const k = `${r}:${c}`; styles[k] = { ...(styles[k] ?? {}), ...patch }; };
-  const header = block ? block.r1 : -1;
-  const profiles: (ColumnProfile | null)[] = [];
+  // a column that holds more than one table gets its formats cell by cell; otherwise the column carries them
+  // (one entry instead of one per row keeps big sheets quick to edit and save)
+  const shared = (c: number) => blocks.filter(b => c >= b.c1 && c <= b.c2).length > 1;
+  const headings = new Set<string>();
+  const firstProfiles: (ColumnProfile | null)[] = [];
+  let fmtCols = 0, titled = 0, totals = 0;
+  const alignedCols = new Set<number>();
 
-  if (block) {
-    const { c1, c2 } = block;
+  for (const block of blocks) {
+    const header = block.r1, { c1, c2 } = block;
+    const table = tableAt(block);
+    const profiles: (ColumnProfile | null)[] = [];
     let r2 = block.r2;
-    // 3. a title above the headings ("ROG Report v1")
-    let titled = 0;
-    for (let r = 0; r < header; r++) {
-      const cells = (sheet.rows[r] ?? []).map((v, c) => ({ v, c })).filter(x => filled(x.v));
+    // 4. a title above the headings ("ROG Report v1"), looking only as far up as the table above
+    const above = blocks.filter(b => b !== block && b.r2 < header && b.c1 <= c2 && c1 <= b.c2).reduce((m, b) => Math.max(m, b.r2), -1);
+    let t = 0;
+    for (let r = above + 1; r < header; r++) {
+      const cells = (sheet.rows[r] ?? []).map((v, c) => ({ v, c })).filter(x => filled(x.v) && x.c >= c1 && x.c <= c2);
       if (!cells.length || cells.length > 2) continue;
-      cells.forEach(({ c }, i) => put(r, c, i === 0 && titled === 0 ? { b: true, fs: 16, fc: '#1f3864', ha: 'left' } : { b: true, fc: '#334155', ha: 'left' }));
-      if (titled === 0) rowHeights[r] = Math.max(rowHeights[r] ?? 0, 28);
-      titled++;
+      cells.forEach(({ c }, i) => put(r, c, i === 0 && t === 0 ? { b: true, fs: 16, fc: '#1f3864', ha: 'left' } : { b: true, fc: '#334155', ha: 'left' }));
+      if (t === 0) rowHeights[r] = Math.max(rowHeights[r] ?? 0, 28);
+      t++;
     }
-    if (titled) changes.push('styled the title');
+    titled += t;
 
-    // 4. totals row at the bottom
+    // 5. totals row at the bottom
     let totalRow = -1;
     for (let r = r2 + 1; r <= Math.min(ext.rows - 1, r2 + 2); r++) if (typeof sheet.rows[r]?.[c1] === 'string' && TOTAL_ROW.test(String(sheet.rows[r]![c1]))) totalRow = r;
     if (totalRow < 0 && typeof sheet.rows[r2]?.[c1] === 'string' && TOTAL_ROW.test(String(sheet.rows[r2]![c1]))) { totalRow = r2; r2--; }
 
-    // 5. understand each column, then align and format it
-    let fmtCols = 0, aligned = 0;
+    // 6. understand each column, then align and format it
     for (let c = c1; c <= c2; c++) {
       const name = String(val(header, c) ?? '').trim();
       const vals: Value[] = [];
@@ -105,14 +128,21 @@ export function autoFormatSheet(wb0: Workbook, sid: string, getValue: (sid: stri
       const p = name ? profileColumn(name, c, type, vals, vals.length, 0) : null;
       profiles.push(p);
       if (!p || !vals.length) continue;
+      const own = !shared(c);
       // alignment by meaning
       const avgLen = texts ? vals.reduce((s: number, v) => s + (typeof v === 'string' ? v.length : 0), 0) / texts : 0;
       const isId = p.role === 'id' || ID_NAME.test(name);
       const center = p.role === 'date' || p.role === 'flag' || p.role === 'bucket' || (isId && avgLen <= 16) || (p.role === 'category' && avgLen > 0 && avgLen <= 10 && p.distinct <= 20);
       const ha: CellStyle['ha'] = center ? 'center' : type === 'number' ? 'right' : 'left';
       const wrap = type === 'text' && avgLen > 50;
-      const cur = colStyles[c] ?? {};
-      if (!cur.ha || cur.ha !== ha) { colStyles[c] = { ...cur, ha, ...(wrap ? { wrap: true, va: 'top' } : {}) }; aligned++; }
+      const look: CellStyle = { ha, ...(wrap ? { wrap: true, va: 'top' } : {}) };
+      if (own) {
+        const cur = colStyles[c] ?? {};
+        if (cur.ha !== ha) { colStyles[c] = { ...cur, ...look }; alignedCols.add(c); }
+      } else {
+        for (let r = header + 1; r <= r2; r++) if (filled(sheet.rows[r]?.[c])) put(r, c, look);
+        alignedCols.add(c);
+      }
 
       // number formats, for numbers that have none yet
       if (type === 'text') continue;
@@ -137,29 +167,38 @@ export function autoFormatSheet(wb0: Workbook, sid: string, getValue: (sid: stri
       else if (WHOLE.test(name) || !frac) nf = big ? '#,##0' : undefined;
       else nf = '#,##0.00';
       if (!nf) continue;
+      if (own) colStyles[c] = { ...(colStyles[c] ?? {}), nf };
       for (let r = header + 1; r <= r2; r++) {
-        const v = sheet.rows[r]?.[c];
-        if (v === null || v === undefined || v === '') continue;
         const k = `${r}:${c}`;
-        if (!styles[k]?.nf || styles[k]?.nf === 'General') styles[k] = { ...(styles[k] ?? {}), nf };
+        const cur = styles[k];
+        if (own) { if (cur?.nf === 'General') { const { nf: _drop, ...rest } = cur; void _drop; if (Object.keys(rest).length) styles[k] = rest; else delete styles[k]; } continue; }
+        if (!filled(sheet.rows[r]?.[c])) continue;
+        if (!cur?.nf || cur.nf === 'General') styles[k] = { ...(cur ?? {}), nf };
       }
       fmtCols++;
     }
-    if (aligned) changes.push(`aligned ${aligned} column${aligned > 1 ? 's' : ''} by what they hold`);
-    if (fmtCols) changes.push(`chose number formats for ${fmtCols} column${fmtCols > 1 ? 's' : ''}`);
 
-    // 6. the heading row: bold, centred, wrapped; a fill only where no table theme draws one
+    // 7. the heading row: bold, centred, wrapped; a fill only where no table theme draws one
     for (let c = c1; c <= c2; c++) {
       if (!filled(sheet.rows[header]?.[c])) continue;
+      headings.add(`${header}:${c}`);
       put(header, c, table ? { b: true, ha: 'center', va: 'middle', wrap: true } : { b: true, ha: 'center', va: 'middle', wrap: true, bg: '#dbe5f5', fc: '#1e3a8a', bd: { b: '#94a3b8' } });
     }
-    changes.push('styled the heading row');
-
     if (totalRow >= 0) {
       for (let c = c1; c <= c2; c++) put(totalRow, c, { b: true, bd: { t: '#1f3864', b: '#1f3864' } });
-      changes.push('made the totals row bold');
+      totals++;
     }
+    if (block === blocks[0]) firstProfiles.push(...profiles);
   }
+  if (titled) changes.push(titled > 1 ? `styled ${titled} titles` : 'styled the title');
+  const aligned = alignedCols.size;
+  if (aligned) changes.push(`aligned ${aligned} column${aligned > 1 ? 's' : ''} by what they hold`);
+  if (fmtCols) changes.push(`chose number formats for ${fmtCols} column${fmtCols > 1 ? 's' : ''}`);
+  if (blocks.length) changes.push(blocks.length > 1 ? `styled the heading rows of ${blocks.length} tables` : 'styled the heading row');
+  if (totals) changes.push(totals > 1 ? `made ${totals} totals rows bold` : 'made the totals row bold');
+  const block: Range | null = blocks[0] ?? null;
+  const header = block ? block.r1 : -1;
+  const profiles = firstProfiles;
 
   // 7. text that can't be read on its fill
   let fixed = 0;
@@ -177,13 +216,23 @@ export function autoFormatSheet(wb0: Workbook, sid: string, getValue: (sid: stri
   if (fixed) changes.push(`made ${fixed} hard-to-read cell${fixed > 1 ? 's' : ''} readable`);
 
   let next: Sheet = { ...sheet, styles, colStyles, rowHeights };
-  // 8. freeze the heading so it stays visible (and the first column when it names each row of a wide table)
-  if (header >= 0 && header < 20 && !sheet.freeze.rows) {
-    // a title in the first column would be cut off at the frozen edge, so then only the heading row is frozen
-    const titleAbove = !!block && Array.from({ length: header }, (_, r) => sheet.rows[r]?.[block.c1]).some(filled);
-    const firstNames = !titleAbove && profiles[0] && (profiles[0].role === 'id' || profiles[0].role === 'entity') && profiles.length > 8;
-    next = { ...next, freeze: { rows: header + 1, cols: firstNames ? (block?.c1 ?? 0) + 1 : sheet.freeze.cols } };
-    changes.push(firstNames ? 'froze the heading row and first column' : 'froze the heading row');
+  // 8. keep headings in view. One table at the top: freeze its heading row (and the first column
+  //    when it names each row of a wide table). Several tables: each heading sticks to the top while
+  //    its own rows scroll past, so no single frozen row is right for all of them.
+  if (blocks.length > 1) {
+    next = { ...next, headerBlocks: blocks };
+    changes.push(`kept the heading of each of the ${blocks.length} tables in view while scrolling`);
+    // an earlier auto-format froze only the first table's heading; that would hide the others' headings
+    if (sheet.freeze.rows === header + 1 && !sheet.freeze.cols) next = { ...next, freeze: { rows: 0, cols: 0 } };
+  } else {
+    next = { ...next, headerBlocks: block && header >= 20 ? [block] : undefined };
+    if (header >= 0 && header < 20 && !sheet.freeze.rows) {
+      // a title in the first column would be cut off at the frozen edge, so then only the heading row is frozen
+      const titleAbove = !!block && Array.from({ length: header }, (_, r) => sheet!.rows[r]?.[block.c1]).some(filled);
+      const firstNames = !titleAbove && profiles[0] && (profiles[0].role === 'id' || profiles[0].role === 'entity') && profiles.length > 8;
+      next = { ...next, freeze: { rows: header + 1, cols: firstNames ? (block?.c1 ?? 0) + 1 : sheet.freeze.cols } };
+      changes.push(firstNames ? 'froze the heading row and first column' : 'froze the heading row');
+    }
   }
 
   // 9. fit column widths to the content; long headings wrap instead of making columns huge
@@ -196,11 +245,12 @@ export function autoFormatSheet(wb0: Workbook, sid: string, getValue: (sid: stri
     for (let r = 0; r < Math.min(ext.rows, 800); r++) {
       const raw: Raw = next.rows[r]?.[c] ?? null;
       if (raw === null || raw === '') continue;
-      if (r < header && block && (next.rows[r] ?? []).filter(filled).length <= 2) continue;   // titles overflow, they don't widen
-      const v = isFormula(raw) ? getValue(sid, r, c) : raw;
+      const inCol = (b: Range) => c >= b.c1 && c <= b.c2;
+      if (!blocks.some(b => inCol(b) && r >= b.r1 && r <= b.r2) && blocks.some(b => inCol(b) && r < b.r1) && (next.rows[r] ?? []).filter(filled).length <= 2) continue;   // titles overflow, they don't widen
+      const v = isFormula(raw) ? val(r, c) : raw;
       const st = getStyle(next, r, c);
       const t = formatValue(v, st?.nf).text;
-      if (r === header) head = t.length * 1.1; else data = Math.max(data, t.length * (st?.b ? 1.1 : 1));
+      if (headings.has(`${r}:${c}`)) head = Math.max(head, t.length * 1.1); else data = Math.max(data, t.length * (st?.b ? 1.1 : 1));
     }
     const wrapCol = next.colStyles[c]?.wrap;
     const chars = Math.max(data, Math.min(head, Math.max(data, 14)));
@@ -209,7 +259,7 @@ export function autoFormatSheet(wb0: Workbook, sid: string, getValue: (sid: stri
     if (Math.abs((widths[c] ?? DEFAULT_COL_WIDTH) - w) > 6) { widths[c] = w; fitted++; }
   }
   if (fitted) { next = { ...next, colWidths: widths }; changes.push(`fitted ${fitted} column width${fitted > 1 ? 's' : ''}`); }
-  if (header >= 0 && headerLines > 1) next = { ...next, rowHeights: { ...next.rowHeights, [header]: Math.max(next.rowHeights[header] ?? 0, 16 * headerLines + 8) } };
+  if (headerLines > 1) { const rh = { ...next.rowHeights }; for (const b of blocks) rh[b.r1] = Math.max(rh[b.r1] ?? 0, 16 * headerLines + 8); next = { ...next, rowHeights: rh }; }
   wb = { ...wb, sheets: wb.sheets.map(s => (s.id === sid ? next : s)) };
   return { wb, changes };
 }

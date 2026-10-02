@@ -36,11 +36,20 @@ export const TABLE_THEMES: Record<string, { head: string; band: string; line: st
 };
 export const TABLE_THEME_NAMES = Object.keys(TABLE_THEMES);
 
+// text widths are asked for on every cell drawn; the same texts come back as the grid scrolls
+let measureCtx: CanvasRenderingContext2D | null = null;
+let measureFont = '';
+const measured = new Map<string, number>();
 function measureText(text: string, font: string): number {
-  const c = (measureText as unknown as { cv?: HTMLCanvasElement }).cv ??= document.createElement('canvas');
-  const ctx = c.getContext('2d')!;
-  ctx.font = font;
-  return ctx.measureText(text).width;
+  const key = font + '|' + text;
+  const hit = measured.get(key);
+  if (hit !== undefined) return hit;
+  measureCtx ??= document.createElement('canvas').getContext('2d')!;
+  if (measureFont !== font) { measureCtx.font = font; measureFont = font; }
+  const w = measureCtx.measureText(text).width;
+  if (measured.size > 20000) measured.clear();
+  measured.set(key, w);
+  return w;
 }
 
 export function Grid() {
@@ -137,16 +146,41 @@ export function Grid() {
     return out;
   }, [mainR1, mainR2, mainC1, mainC2, fr, fc, scroll.x, scroll.y, FW, FH, vp.w, vp.h, hw, hh]);
 
+  // ── table headings that stay in view ──
+  // When a table's heading row has scrolled up out of sight while its rows are still on screen,
+  // the heading is drawn across the top of the scrolling area, and slides away with the table's last row.
+  const sticky = useMemo(() => {
+    const blocks: Range[] = [...(sheet.headerBlocks ?? []), ...sheetTables.map(t => ({ r1: t.headerRow, c1: t.c1, r2: t.endRow, c2: t.c2 }))];
+    if (!blocks.length) return null;
+    const viewTop = scroll.y + FH;
+    let best: Range | null = null;
+    for (const b of blocks) {
+      if (b.r1 < fr || b.r1 >= rows.count || b.c2 < 0) continue;
+      const h = rows.size(b.r1);
+      if (!h || rows.pos[b.r1] >= viewTop) continue;                        // heading still on screen
+      if (rows.pos[Math.min(b.r2, rows.count - 1) + 1] <= viewTop + h) continue;   // the table has scrolled past too
+      if (!(sheet.rows[b.r1] ?? []).some((v, c) => c >= b.c1 && c <= b.c2 && v !== null && v !== '')) continue;
+      if (!best || b.r1 > best.r1) best = b;
+    }
+    if (!best) return null;
+    const h = rows.size(best.r1);
+    const offset = Math.min(0, rows.pos[Math.min(best.r2, rows.count - 1) + 1] - viewTop - h);
+    return { block: best, h, offset };
+  }, [sheet.headerBlocks, sheet.rows, sheetTables, scroll.y, FH, fr, rows]);
+
   // ── coordinate helpers ──
   const cellAt = useCallback((clientX: number, clientY: number, clamp = true): { r: number; c: number; area: 'cell' | 'col' | 'row' | 'corner' } => {
     const rect = scrollerRef.current!.getBoundingClientRect();
     const px = clientX - rect.left - hw, py = clientY - rect.top - hh;
     const cx = px < FW ? px : px + scroll.x;
     const cy = py < FH ? py : py + scroll.y;
-    const c = cols.indexAt(Math.max(0, cx)), r = rows.indexAt(Math.max(0, cy));
+    const c = cols.indexAt(Math.max(0, cx));
+    let r = rows.indexAt(Math.max(0, cy));
+    // a click on a kept heading lands on the heading, not the row hidden under it
+    if (sticky && py >= FH && py < FH + sticky.h + sticky.offset && c >= sticky.block.c1 && c <= sticky.block.c2) r = sticky.block.r1;
     const area = px < 0 && py < 0 ? 'corner' : py < 0 ? 'col' : px < 0 ? 'row' : 'cell';
     return { r: clamp ? Math.max(0, r) : r, c: clamp ? Math.max(0, c) : c, area };
-  }, [hw, hh, FW, FH, scroll.x, scroll.y, cols, rows]);
+  }, [hw, hh, FW, FH, scroll.x, scroll.y, cols, rows, sticky]);
 
   /** Screen rectangle (relative to the viewport) of a content range; used for overlays like the editor. */
   const screenRect = useCallback((rg: Range) => {
@@ -747,7 +781,7 @@ export function Grid() {
     const link = sheet.links?.[cellKey(r, c)];
     const inFilterHeader = sheet.filter && r === sheet.filter.range.r1 && c >= sheet.filter.range.c1 && c <= sheet.filter.range.c2;
     return (
-      <div key={`${r}:${c}`} className="gc" style={style} title={[note && `Note: ${note}`, link && `${link}\nCtrl+click to open`, valueTitle(v) ?? (text.length > 30 && !st.wrap ? text : undefined)].filter(Boolean).join('\n') || undefined}>
+      <div key={spanR ? `m${r}:${c}` : slotKey(p, r, c)} className="gc" style={style} title={[note && `Note: ${note}`, link && `${link}\nCtrl+click to open`, valueTitle(v) ?? (text.length > 30 && !st.wrap ? text : undefined)].filter(Boolean).join('\n') || undefined}>
         {note && <span className="pointer-events-none absolute right-0 top-0 h-0 w-0 border-l-[6px] border-t-[6px] border-l-transparent border-t-red-500" />}
         {cfr?.bar && <div className="absolute inset-y-[3px] left-0.5 rounded-sm opacity-70" style={{ width: `${cfr.bar.pct * 100}%`, background: `linear-gradient(90deg, ${cfr.bar.color}, ${cfr.bar.color}55)` }} />}
         <span className="relative truncate-none">{text}</span>
@@ -764,26 +798,41 @@ export function Grid() {
     );
   };
 
-  const renderPane = (p: PaneSpec) => {
+  // Cells are laid out in sheet coordinates inside a layer that moves with the scroll, so
+  // scrolling changes one transform instead of every cell's position; and while the same
+  // rows and columns stay in view the cells aren't rebuilt at all.
+  const cellCache = useRef(new Map<string, { deps: unknown[]; items: React.ReactNode[]; overflow: React.ReactNode[] }>());
+  const paneCells = (p: PaneSpec) => {
+    const deps: unknown[] = [p.r1, p.r2, p.c1, p.c2, sheet, getValue, cf, sheetTables, showFormulas, zoom, cols, rows, mergeInfo];
+    const hit = cellCache.current.get(p.key);
+    if (hit && hit.deps.every((d, i) => d === deps[i])) return hit;
+    const cp: PaneSpec = { ...p, x0: 0, y0: 0 };
     const items: React.ReactNode[] = [];
     const drawn = new Set<string>();
     // merged regions intersecting the pane
     for (const m of sheet.merges) {
       if (m.r2 < p.r1 || m.r1 > p.r2 || m.c2 < p.c1 || m.c1 > p.c2) continue;
-      items.push(renderCell(p, m.r1, m.c1, m));
+      items.push(renderCell(cp, m.r1, m.c1, m));
       drawn.add(cellKey(m.r1, m.c1));
     }
-    const overflowCells: React.ReactNode[] = [];
+    const overflow: React.ReactNode[] = [];
     for (let r = p.r1; r <= p.r2; r++) {
       if (rows.size(r) === 0) continue;
       for (let c = p.c1; c <= p.c2; c++) {
         if (cols.size(c) === 0) continue;
         const k = cellKey(r, c);
         if (drawn.has(k) || mergeInfo.covered.has(k)) continue;
-        const node = renderCell(p, r, c);
-        if (node && (node as React.ReactElement).props?.style?.zIndex === 1) overflowCells.push(node); else items.push(node);
+        const node = renderCell(cp, r, c);
+        if (node && (node as React.ReactElement).props?.style?.zIndex === 1) overflow.push(node); else items.push(node);
       }
     }
+    const out = { deps, items, overflow };
+    cellCache.current.set(p.key, out);
+    return out;
+  };
+
+  const renderPane = (p: PaneSpec) => {
+    const { items, overflow: overflowCells } = paneCells(p);
     // overlays
     const overlays: React.ReactNode[] = [];
     const rectIn = (rg: Range) => {
@@ -840,11 +889,41 @@ export function Grid() {
     if (fillDrag && inPane(fillDrag)) overlays.push(<div key="fd" className="pointer-events-none absolute border-2 border-dashed border-slate-500" style={{ ...rectIn(fillDrag), zIndex: 9 }} />);
     return (
       <div key={p.key} className="absolute overflow-hidden" style={{ left: p.left, top: p.top, width: p.width, height: p.height }}>
-        {items}
-        {overflowCells}
+        <div className="absolute left-0 top-0" style={{ transform: `translate(${-p.x0}px, ${-p.y0}px)` }}>
+          {items}
+          {overflowCells}
+        </div>
         {overlays}
       </div>
     );
+  };
+
+  const renderSticky = () => {
+    if (!sticky) return null;
+    const { block: b, h, offset } = sticky;
+    const out: React.ReactNode[] = [];
+    const part = (key: string, c1: number, c2: number, frozenC: boolean) => {
+      if (c2 < c1) return;
+      const p: PaneSpec = {
+        key, r1: b.r1, r2: b.r1, c1, c2,
+        x0: frozenC ? 0 : scroll.x + FW, y0: rows.pos[b.r1] - offset,
+        left: hw + (frozenC ? 0 : FW), top: hh + FH,
+        width: frozenC ? FW : Math.max(0, vp.w - hw - FW), height: h + offset,
+      };
+      const cells: React.ReactNode[] = [];
+      for (let c = c1; c <= c2; c++) if (cols.size(c) && !mergeInfo.covered.has(cellKey(b.r1, c))) cells.push(renderCell(p, b.r1, c));
+      const x1 = cols.pos[c1] - p.x0, x2 = cols.pos[c2 + 1] - p.x0;
+      out.push(
+        <div key={key} className="absolute overflow-hidden" style={{ left: p.left, top: p.top, width: p.width, height: Math.max(0, h + offset) + 6, zIndex: 10 }}>
+          <div className="absolute bg-white" style={{ left: x1, top: offset, width: x2 - x1, height: h }} />
+          {cells}
+          <div className="absolute" style={{ left: x1, top: offset + h, width: x2 - x1, height: 6, background: 'linear-gradient(rgba(15,23,42,0.18), rgba(15,23,42,0))' }} />
+        </div>,
+      );
+    };
+    part('sticky-main', Math.max(b.c1, mainC1), Math.min(b.c2, mainC2), false);
+    if (fc) part('sticky-left', b.c1, Math.min(b.c2, fc - 1), true);
+    return out;
   };
 
   const colHeaders = (c1: number, c2: number, x0: number, left: number, width: number, key: string) => {
@@ -933,6 +1012,7 @@ export function Grid() {
         style={{ cursor: painter ? 'copy' : resizing ? (resizing.kind === 'col' ? 'col-resize' : 'row-resize') : 'cell' }}>
         <div className="sticky left-0 top-0 z-[1] overflow-hidden" style={{ width: vp.w, height: vp.h }}>
           {panes.map(renderPane)}
+          {renderSticky()}
           {/* frozen dividers */}
           {fc > 0 && <div className="absolute z-[11] w-px bg-slate-400" style={{ left: hw + FW, top: 0, height: vp.h }} />}
           {fr > 0 && <div className="absolute z-[11] h-px bg-slate-400" style={{ top: hh + FH, left: 0, width: vp.w }} />}
@@ -968,6 +1048,16 @@ export function Grid() {
       {ctxMenu && <GridContextMenu x={ctxMenu.x} y={ctxMenu.y} area={ctxMenu.area} onClose={() => { setCtxMenu(null); focusGrid(); }} />}
     </div>
   );
+}
+
+/**
+ * Cells are keyed by a recycled screen slot rather than their address: a row scrolling in
+ * takes over the DOM nodes of a row that scrolled out, so even a big jump updates existing
+ * nodes instead of tearing hundreds down and building them again.
+ */
+function slotKey(p: PaneSpec, r: number, c: number): string {
+  const R = Math.ceil((p.r2 - p.r1 + 5) / 16) * 16, C = Math.ceil((p.c2 - p.c1 + 3) / 8) * 8;
+  return `${r % R}:${c % C}`;
 }
 
 export function mergeRangeAt(sheet: Sheet, r: number, c: number): Range {
