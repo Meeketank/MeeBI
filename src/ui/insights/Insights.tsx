@@ -141,7 +141,9 @@ export function AskDialog({ onClose, initial }: { onClose: () => void; initial?:
     if (!asked) return;
     setQ(text); setTab(0); setShowChart(false);
     const first = solve(asked);
-    if (first.deep || first.chart) { setState({ asked, ...first }); return; }
+    // a real question that only matched one column ("where is the business creating sales but…") was not understood
+    const weak = !first.deep && !!first.chart && first.chart.confidence <= 0.6 && asked.split(/\s+/).length >= 7 && /\?\s*$|^\s*(where|why|which|what|how|is|are|does|do|did|should|can|could|would)\b/i.test(asked);
+    if (first.deep || (first.chart && !weak)) { setState({ asked, ...first }); return; }
     // only a finished question the app can't read goes to the helper, with sheet and column names only
     setState({ asked, deep: null, chart: null, busy: true });
     const s = useStore.getState();
@@ -152,6 +154,8 @@ export function AskDialog({ onClose, initial }: { onClose: () => void; initial?:
       const r = solve(line);
       if (r.deep || r.chart) { found = r; break; }
     }
+    // nothing better from the helper: keep the app's own reading
+    if (!found.deep && !found.chart) found = first;
     setState(cur => (cur?.asked === asked ? { asked, ...found } : cur));
   };
   const addToReport = () => {

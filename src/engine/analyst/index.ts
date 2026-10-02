@@ -4,9 +4,10 @@
 
 import type { Model } from '../model';
 import { framesOf, Frame } from './frame';
-import { attritionRisk, engagement, payEquity, payVsPerformance, trainingRoi, whatIfAttrition, leftOf } from './hr';
+import { attritionRisk, engagement, payEquity, payVsPerformance, trainingRoi, whatIfAttrition, whatIfMix, whatIfLever, leftOf, segmentIn } from './hr';
 import { lossDrivers, forecast, shipping, customers, marketExpansion, whatIfSales } from './commerce';
-import { drivers, relation } from './generic';
+import { drivers, relation, concentration } from './generic';
+import { valueStory, profitability } from './value';
 import type { Analysis, Lacking } from './types';
 
 export type { Analysis, Lacking, ResultTable, Cell } from './types';
@@ -15,22 +16,32 @@ type Handler = (f: Frame, q: string) => Analysis | Lacking;
 interface Intent { id: string; cues: [RegExp, number][]; run: Handler; needs: string[] }
 
 const INTENTS: Intent[] = [
-  { id: 'engagement', run: engagement, needs: ['engagement', 'satisfaction', 'performance', 'productivity'], cues: [[/engag/, 3], [/quiet(ly)?[\s-]*quit/, 5], [/productiv|disengag|motivat|morale|checked[\s-]*out|coasting/, 2], [/long[\s-]*(tenure|serving|standing)|tenured|veteran/, 1]] },
+  { id: 'engagement', run: engagement, needs: ['engagement', 'satisfaction', 'performance', 'productivity'], cues: [[/engag/, 3], [/quiet(ly)?[\s-]*quit/, 5], [/engagement\s*index|composite\s*(index|score|metric)/, 3], [/productiv|disengag|motivat|morale|checked[\s-]*out|coasting/, 2], [/long[\s-]*(tenure|serving|standing)|tenured|veteran/, 1]] },
   { id: 'diversity', run: payEquity, needs: ['gender', 'ethnicity', 'salary'], cues: [[/divers|inclusi|\bd\s*&\s*i\b|\bdei\b/, 3], [/pay\s*(equity|gap|parity)|equal\s*pay|equitabl|gender\s*(pay|gap)|fair(ly)?\s*paid/, 4], [/gender|female|women|\bmen\b|\bmale|ethnic|\brace\b|minorit|representation/, 2]] },
   { id: 'payfit', run: payVsPerformance, needs: ['performance', 'salary'], cues: [[/(perform\w*|rating|appraisal)[\w\s,'-]{0,60}(pay|salar|reward|compensat|bonus|promot|financial|raise|hike)|(pay|salar|reward|compensat|bonus|promot|raise|hike)[\w\s,'-]{0,60}(perform\w*|rating)/, 4], [/mismatch|misalign|alignment|under[\s-]?paid|over[\s-]?paid/, 2], [/promotion\s*recency|since\s*(their\s*)?(last\s*)?promotion/, 2]] },
-  { id: 'training', run: trainingRoi, needs: ['training', 'performance'], cues: [[/training|upskill|learning\s*(and|&)\s*development|\bl\s*&\s*d\b|courses?\b|workshops?/, 3], [/\broi\b|return\s*on|impact|payback|effective|worth\s*it/, 1]] },
-  { id: 'whatif', run: (f, q) => (/attrition|turnover|leav|quit|resign|headcount|workforce|staff|employees?/i.test(q) && leftOf(f) ? whatIfAttrition(f, q) : whatIfSales(f, q)), needs: ['attrition', 'sales', 'profit'], cues: [[/what[\s-]*if|what\s*(would\s*)?happens?\s*if|suppose|imagine|scenario|simulat|sensitivity/, 4], [/\bif\b.*\b(ris|increas|grow|go(es)?\s*up|jump|drop|fall|decreas|reduc|cut|doubl|halv)/, 2], [/\bif\b[^?.]*?\d+(\.\d+)?\s*(%|percent|per\s*cent|points?)|\bif\b[^?.]*\b(doubles?|halves?)\b/, 2], [/projected\s*impact|impact\s*on|effect\s*on/, 1]] },
-  { id: 'attrition', run: attritionRisk, needs: ['attrition', 'exitDate'], cues: [[/attrition|turn\s*over/, 3], [/\bleav(e|es|ing)\b|\bleavers?\b|\bquit(s|ting)?\b|resign|\bexit(s|ing)?\b|walk(ing)?\s*out/, 2], [/flight\s*risk|retention|retain(ing)?\s*(staff|employees|people|talent)|keep\s*(our\s*)?(staff|employees|people)/, 2], [/combination|segment|intervention|mitigat|prevent|high[\s-]*risk/, 1], [/employee|staff|people|workforce|talent|team\s*members/, 0.5]] },
+  { id: 'training', run: trainingRoi, needs: ['training', 'performance'], cues: [[/training|upskill|learning\s*(and|&)\s*development|\bl\s*&\s*d\b|courses?\b|workshops?/, 3], [/training\s*(summary|intensity|dashboard|allocation|strategy|hours|sessions|focus)/, 3.5], [/\broi\b|return\s*on|impact|payback|effective|worth\s*it/, 1]] },
+  { id: 'whatif', run: (f, q) => (/gender|balance|\bmix\b|composition|diversity|representation|ethnic|female|women/i.test(q) && !/sales|revenue|profit/i.test(q) ? whatIfMix(f, q) : /attrition|turnover|leav|quit|resign|headcount|workforce|staff|employees?|retention|retain/i.test(q) && leftOf(f) ? (/hike|raise|pay|salary|income|bonus|stock|overtime|training|promotion|satisf|distance|travel/i.test(q) && !segmentIn(f, q) ? whatIfLever(f, q) : whatIfAttrition(f, q)) : whatIfSales(f, q)), needs: ['attrition', 'sales', 'profit'], cues: [[/what[\s-]*if|what\s*(would\s*)?happens?\s*if|suppose|imagine|scenario|simulat|sensitivity/, 4], [/\bif\b.*\b(ris|increas|grow|go(es)?\s*up|jump|drop|fall|decreas|reduc|cut|doubl|halv)/, 2], [/\bif\b[^?.]*?\d+(\.\d+)?\s*(%|percent|per\s*cent|points?)|\bif\b[^?.]*\b(doubles?|halves?)\b/, 2], [/projected\s*impact|impact\s*on|effect\s*on/, 1], [/hypothetical|assum(e|ing|ption)|illustrat\w*\s*how/, 3], [/would\s*(shift|change|move|translate)|translate\s*into|retention\s*estimate|under\s*a\s*(stated\s*)?\w+\s*polic/, 5]] },
+  { id: 'attrition', run: attritionRisk, needs: ['attrition', 'exitDate'], cues: [[/attrition|turn\s*over/, 3], [/(segment|split|break\s*down|slice|visuali[sz]e|show|track)\w*\s+(the\s+)?attrition|attrition\s+(by|rate|counts?|risk|trend|segment|pattern)/, 3], [/\bleav(e|es|ing)\b|\bleavers?\b|\bquit(s|ting)?\b|resign|\bexit(s|ing)?\b|walk(ing)?\s*out/, 2], [/flight\s*risk|retention|retain(ing)?\s*(staff|employees|people|talent)|keep\s*(our\s*)?(staff|employees|people)/, 2], [/combination|segment|intervention|mitigat|prevent|high[\s-]*risk/, 1], [/employee|staff|people|workforce|talent|team\s*members/, 0.5]] },
+  { id: 'value', run: valueStory, needs: ['profit', 'sales'], cues: [
+    [/(creat|driv|generat|mak|bring|winn)\w*\s+(sales|revenue)[^.?]{0,40}\b(destroy|los|eros|erod|burn|kill|leak|wast)\w*|destroy\w*\s+value|value\s*(destr|leak|eros)|creating\s+value|simply\s+creating\s+sales|sales\s+but\s+(not\s+)?(weak|low|poor|negative|no|little|thin|less)?\s*(profit|margin|value)|(high|strong|good|big|lots?\s+of)\s+(sales|revenue)[^.?]{0,40}(low|weak|poor|negative|thin|little|no)\s+(profit|margin|value)|(sales|revenue)\s+(vs\.?|versus|against|and)\s+(profit|margin)/, 5],
+    [/\bvalue\b|profitab|margin|bottom\s*line/, 1],
+    [/big\s*picture|data\s*story|where\s*to\s*act|act\s*first|what\s*should\s*(management|we|the\s*(business|company|manager))\s*do|management\s*decision|\bso\s+what\b|one\s*thing\s*(i|we)\s*would|looking\s*only\s*at\s*(total\s*)?(sales|revenue)|easily\s*(be\s*)?missed|overlook|relying\s*only\s*on\s*sales|area\s*of\s*concern|find\s*the\s*problem|where\s*is\s*the\s*problem|problem\s*(is\s*)?specific|same\s*(issue|problem)/, 3],
+    [/\beros|\berod|eating\s*(into|away)|drag\w*\s*down|weak\s*profit|lags?\s*on\s*profit/, 2],
+    [/specific\s*to\s*(a|one|the)\s*\w+|is\s*the\s*problem|same\s*(issue|problem)/, 2]] },
+  { id: 'profitability', run: profitability, needs: ['profit', 'sales'], cues: [[/(least|most|less|more)\s*profitab|(lowest|highest|worst|best|weakest|strongest|thinnest)\s*(profit\s*)?margin|profitab\w*\s*(by|of|per|across)|margins?\s*(by|per|across)|which\s+\w+\s+(makes?|earns?|generates?|brings?)\s*(the\s*)?(most|least|more|less)\s*(profit|money)/, 4]] },
+  { id: 'concentration', run: concentration, needs: [], cues: [[/concentrat|clustered|skewed|disproportionat|unevenly|evenly\s*spread|spread\s*(out\s*)?(across|over|evenly)|mostly\s*(in|from)|come\s*from\s*(a|one|which)|where\s*do\s*\w+\s*come\s*from|lion'?s\s*share/, 4], [/\b(return|refund|complaint|defect|cancel\w*)s?\s*(rate|ratio)|rate\s*of\s*(return|refund)/, 4]] },
   { id: 'loss', run: lossDrivers, needs: ['profit'], cues: [[/los(e|es|ing|t)\s*money|\blos(s|ses)\b|losing|unprofitab|negative\s*profit|bleed|money\s*drain/, 3], [/discount|markdown|rebate/, 2], [/pricing|profitab|margin/, 2], [/polic/, 1]] },
   { id: 'forecast', run: forecast, needs: ['orderDate', 'sales'], cues: [[/forecast|predict|projection|outlook|demand\s*plan|look\s*like\s*in|next\s*(year|quarter|month|fy)|future|expected\s*(sales|revenue|demand)|will\s+\w+\s*(sales|revenue|demand)/, 3], [/\b(fy\s*)?20[2-9]\d\b/, 1], [/reliab|accura|confiden|trust/, 1]] },
   { id: 'shipping', run: shipping, needs: ['shipMode'], cues: [[/ship|dispatch|deliver|logistic|freight|courier|supply\s*chain|fulfil/, 3], [/priorit|mode|method/, 1], [/efficien|correct|right|wrong/, 1]] },
   { id: 'customers', run: customers, needs: ['customer', 'orderDate'], cues: [[/customers?|clients?|buyers?|shoppers?|accounts?\b/, 2], [/\bclv\b|\bltv\b|lifetime\s*value/, 4], [/churn|laps(e|es|ed|ing)|win[\s-]?back|dormant|inactive|stopped\s*buying|repeat\s*purchase/, 3], [/\brfm\b|segment(ation|s)?|loyal|\bvip\b|targeted\s*investment|deserve|best\s*customers/, 2]] },
   { id: 'markets', run: marketExpansion, needs: ['country', 'market', 'region'], cues: [[/expan|growth\s*invest|where\s*(to|should\s*we|do\s*we)\s*grow|new\s*markets|deprioriti|saturat|scale\s*back|pull\s*out|operational\s*fix/, 4], [/(which|what)\s*(countries|country|markets?|regions?|states?|cities|territor)/, 2], [/invest/, 1]] },
   { id: 'drivers', run: drivers, needs: [], cues: [[/what\s*(drives|affects|influences|causes|impacts|determines|explains|is\s*behind)|why\s*(do|does|are|is|did|were)|key\s*(drivers|influencers|factors)|\bdrivers?\b|factors?\s*(behind|of|for|that)|reasons?\s*(for|behind|why)/, 3]] },
-  { id: 'relation', run: relation, needs: [], cues: [[/correlat|relationship\s*between|relate[sd]?\s*to|associated\s*with|link(ed)?\s*(between|to)|connection\s*between|effect\s*of\s*.+\s*on|impact\s*of\s*.+\s*on|depend(s)?\s*on|vs\.?\s|versus/, 3]] },
+  { id: 'relation', run: relation, needs: [], cues: [[/correlat|relationship\s*between|(affected|driven|influenced|impacted)\s+by|relate[sd]?\s*to|associated\s*with|link(ed)?\s*(between|to)|connection\s*between|effect\s*of\s*.+\s*on|impact\s*of\s*.+\s*on|depend(s)?\s*on|vs\.?\s|versus/, 3], [/correlat|associated\s*with|relationship\s*between|(affected|driven|influenced|impacted|hurt)\s+by|go(es)?\s*(hand\s*in\s*hand|together)\s*with|move\s*together/, 1.5]] },
 ];
 
 const MIN_SCORE = 3;
+const GENERIC = new Set(['relation', 'drivers', 'concentration']);
+const BROAD = new Set(['loss', 'value', 'profitability', 'customers', 'concentration']);
 
 /** How strongly a question asks for each kind of analysis (highest first). */
 export function intentsOf(question: string): { id: string; score: number }[] {
@@ -40,6 +51,10 @@ export function intentsOf(question: string): { id: string; score: number }[] {
   const cust = /customer|client|buyer|shopper|clv|lifetime/i.test(q), staff = /employee|staff|workforce|attrition|people\s*analytics|\bhr\b|tenure/i.test(q);
   if (cust && !staff) out.find(o => o.id === 'attrition')!.score -= 3;
   if (staff && !cust) out.find(o => o.id === 'customers')!.score -= 3;
+  // "relationship between training and performance" is a training question: the extra pull of
+  // "associated with" only wins over the broad money stories, not over a specific topic
+  const rel = out.find(o => o.id === 'relation')!;
+  if (rel.score > 3 && out.some(o => !BROAD.has(o.id) && o.id !== 'relation' && o.id !== 'drivers' && o.score >= 3)) rel.score = Math.min(rel.score, 3);
   return out.filter(o => o.score > 0).sort((a, b) => b.score - a.score);
 }
 
@@ -70,7 +85,7 @@ function runOne(question: string, frames: Frame[], model: Model): Analysis | Lac
       firstLack ??= res;
     }
     // a strong, clear intent that the data can't support is reported, rather than answered off-topic
-    if (r.score >= ranked[0].score && firstLack) break;
+    if (r.score >= ranked[0].score && firstLack && !GENERIC.has(r.id)) break;
   }
   return firstLack;
 }

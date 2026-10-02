@@ -18,8 +18,8 @@ const C = (id: string, label: string, kind: ConceptKind, name: RegExp, not?: Reg
 export const CONCEPTS: Concept[] = [
   // people
   C('attrition', 'attrition', 'flag', /attrition|turn\s*over|\bleft\b|has\s*left|exit(ed)?\b|resign|terminat|separat|churn|quit|leaver|employment\s*status|emp(loyee)?\s*status|still\s*employed|\bactive\b|retained|is\s*active/i, /date|reason|count|rate|interview|month|year/i, ['cat']),
-  C('exitDate', 'exit date', 'date', /termination|terminated|exit|leaving|last\s*working|separation|resign|relieving|date\s*of\s*leaving|\bdol\b/i),
-  C('hireDate', 'hire date', 'date', /hire|joining|\bdoj\b|join\s*date|date\s*of\s*join|start\s*date|onboard/i),
+  C('exitDate', 'exit date', 'date', /termination|terminated|exit|leaving|last\s*working|separation|resign|relieving|date\s*of\s*leaving|\bdol\b|(year|date|month)\s*(left|of\s*exit)|left\s*(on|date|year|in)/i),
+  C('hireDate', 'hire date', 'date', /hire|joining|\bjoined\b|\bdoj\b|join\s*(date|year)|date\s*of\s*join|start\s*date|onboard/i),
   C('tenure', 'tenure', 'num', /tenure|years?\s*at\s*(the\s*)?company|yearsatcompany|years?\s*of\s*service|service\s*years|length\s*of\s*service|time\s*(in|at)\s*(the\s*)?company|years?\s*in\s*(the\s*)?company|years?\s*with\s*(the\s*)?(company|org|firm)|seniority|experience\s*in\s*company/i, /since|last|role|manager|curr|total|overall/i),
   C('experience', 'experience', 'num', /total\s*working\s*years|working\s*years|experience|\bexp\b|years\s*of\s*exp/i, /since|last|role|manager|curr/i),
   C('overtime', 'overtime', 'flag', /over\s*time|\bot\b|extra\s*hours/i, undefined, ['num', 'cat']),
@@ -27,7 +27,7 @@ export const CONCEPTS: Concept[] = [
   C('engagement', 'engagement', 'num', /engag|involvement|commitment|pulse|survey|motivation|wellbeing|well-being/i, undefined, ['cat']),
   C('performance', 'performance', 'num', /perform|appraisal|\bkpi\b|review\s*score|evaluation|\bperf\b|rating|score/i, /satisf|engag|credit|customer|risk|nps/i, ['cat']),
   C('productivity', 'productivity', 'num', /productiv|output|utili[sz]ation|efficiency|billable\s*hours|throughput|tasks?\s*completed|projects?\s*completed|units\s*produced/i),
-  C('salary', 'pay', 'num', /salary|income|\bctc\b|compensation|\bpay\b|payrate|pay\s*rate|wage|remuneration|monthly\s*rate|base\s*pay|earnings|stipend/i, /hike|increase|raise|percent|pct|%|grade|level|band|date|method|frequency|type|mode|slab/i),
+  C('salary', 'pay', 'num', /salary|income|\bctc\b|compensation|\bpay\b|payrate|pay\s*rate|wage|remuneration|monthly\s*rate|base\s*pay|earnings|stipend/i, /hike|increase|raise|percent|pct|%|grade|level|band|date|method|frequency|type|mode|slab|net\s*earnings/i),
   C('salaryHike', 'pay rise', 'num', /hike|raise|increment|merit|salary\s*increase|percent\s*salary/i),
   C('bonus', 'bonus', 'num', /bonus|incentive|variable\s*pay|stock\s*option|commission/i),
   C('gender', 'gender', 'cat', /gender|\bsex\b/i),
@@ -49,8 +49,13 @@ export const CONCEPTS: Concept[] = [
   C('employee', 'employee', 'key', /employee|emp\s*(id|code|no|name)|\bemp\b|staff|worker|associate|person|\bname\b/i),
   // commerce
   C('sales', 'sales', 'num', /sales|revenue|turnover|\bgmv\b|net\s*amount|gross\s*amount|order\s*value|billing|invoice\s*amount|^amount$|selling\s*price|total\s*price/i, /rep|person|man\b|channel|team|target|tax|count|region|manager|executive|id|code|stage|type/i),
-  C('profit', 'profit', 'num', /profit|margin|net\s*income|\bp&l\b|\bpnl\b|contribution|gain/i, /ratio|%|percent|pct|center|centre/i),
+  C('margin', 'profit margin', 'num', /margin|profitab/i),
+  C('profit', 'profit', 'num', /profit|margin|net\s*income|net\s*earnings|\bearnings\b|ebitda?|operating\s*income|surplus|bottom\s*line|\bp&l\b|\bpnl\b|contribution|gain/i, /ratio|%|percent|pct|center|centre|profit\s*margin|margin\s*(rate|ratio)/i),
   C('discount', 'discount', 'num', /discount|rebate|markdown|\bpromo/i, /code|name|type/i),
+  C('returns', 'returns', 'num', /return(s|ed)?\b|refund|\brto\b|send\s*back|sent\s*back/i, /date|reason|on\s*(investment|capital|equity)|\broi\b|\bro[ae]\b|rate\s*of\s*return|policy|id\b|code/i, ['flag', 'cat']),
+  C('returnRate', 'return rate', 'num', /return\s*(rate|ratio|%|percent|pct)|refund\s*rate/i),
+  C('rating', 'customer rating', 'num', /customer\s*(satisf|rating|score|experience)|\bcsat\b|\bnps\b|net\s*promoter|stars?\b|review\s*(score|rating)|^rating$|feedback\s*score/i, undefined, ['cat']),
+  C('channel', 'channel', 'cat', /channel|platform|store\s*type|\boutlet\s*type|online|offline|retail|marketplace|point\s*of\s*sale|\bpos\b|medium|source/i, /count|rate|cost/i),
   C('quantity', 'quantity', 'num', /quantity|\bqty\b|units|volume|pieces|\bpcs\b/i, /price|cost|per/i),
   C('unitPrice', 'unit price', 'num', /unit\s*price|price\s*per|list\s*price|mrp|^price$|rate\s*per/i),
   C('cost', 'cost', 'num', /\bcost\b|cogs|expense|spend/i, /ship|freight|delivery|training|per/i),
@@ -71,6 +76,20 @@ export const CONCEPTS: Concept[] = [
   C('customer', 'customer', 'key', /customer|client|buyer|shopper|account\s*name|consumer|patron/i, /segment|type|group|since|age|city|country|state|region|rating|satisf/i),
   C('order', 'order', 'key', /order\s*(id|no|number|#)|invoice\s*(id|no|number)|transaction\s*id|bill\s*no|receipt/i),
 ];
+function sumOf(a: ArrayLike<number>): number { let t = 0; for (let i = 0; i < a.length; i++) if (isFinite(a[i])) t += a[i]; return t; }
+function correlOf(a: ArrayLike<number>, b: ArrayLike<number>): number {
+  let n = 0, sa = 0, sb = 0;
+  for (let i = 0; i < a.length; i++) if (isFinite(a[i]) && isFinite(b[i])) { n++; sa += a[i]; sb += b[i]; }
+  if (n < 3) return NaN;
+  const ma = sa / n, mb = sb / n; let cv = 0, va = 0, vb = 0;
+  for (let i = 0; i < a.length; i++) if (isFinite(a[i]) && isFinite(b[i])) { const x = a[i] - ma, y = b[i] - mb; cv += x * y; va += x * x; vb += y * y; }
+  return va && vb ? cv / Math.sqrt(va * vb) : NaN;
+}
+function looksRatio(c: Col): boolean {
+  return c.p.kind === 'percent' || c.p.kind === 'rate' || /%|pct|percent|ratio|rate/i.test(c.name) || (c.p.max !== undefined && c.p.min !== undefined && c.p.max <= 1.5 && c.p.min >= -1.5);
+}
+/** concepts a worked-out column may stand for */
+const VIRTUAL_OK = new Set(['margin', 'profit', 'returnRate']);
 export const CONCEPT = Object.fromEntries(CONCEPTS.map(c => [c.id, c])) as Record<string, Concept>;
 
 // ── a table as plain arrays ───────────────────────────────────────────────
@@ -79,6 +98,10 @@ export interface Col {
   name: string;
   p: ColumnProfile;
   raw: Value[];
+  /** worked out by MeeBI from other columns (not on the sheet), e.g. profit margin */
+  virtual?: boolean;
+  /** a ratio column: its total for a group is sum(num) / sum(den), not an average of rows */
+  ratio?: { num: Col; den: Col };
 }
 
 export class Frame {
@@ -91,6 +114,59 @@ export class Frame {
     const ds = model.dataset(profile.table.id)!;
     this.n = ds.rowCount;
     this.cols = ds.headers.map((h, i) => ({ name: h, p: profile.columns[i], raw: ds.cols[i] }));
+    this.derive();
+  }
+  /** The real columns, without the ones MeeBI worked out. */
+  get sheetCols(): Col[] { return this.cols.filter(c => !c.virtual); }
+
+  /**
+   * Numbers the data implies but doesn't hold: profit from sales minus cost, profit margin from
+   * profit and sales, return rate from returns and quantity. Found by what columns mean, never by name.
+   */
+  private derive() {
+    const real = (id: string, kinds?: ConceptKind[]) => this.findAll(id, { kinds }).find(c => !c.virtual);
+    const sales = real('sales') ?? (this.profile.money && !/profit|margin|cost/i.test(this.profile.money.name) ? this.col(this.profile.money.name) : undefined);
+    let profit = real('profit');
+    if (profit && sales && profit === sales) profit = undefined;
+    const cost = real('cost');
+    if (!profit && sales && !cost) {
+      // no column is called profit: a money column that is smaller than sales, moves with it and sometimes
+      // goes below zero is what is kept from each sale
+      const sv = this.num(sales);
+      const S = sumOf(sv);
+      const guess = this.cols.filter(c => c !== sales && !c.virtual && c.p.role === 'measure' && !c.p.binary).map(c => {
+        const v = this.num(c);
+        let neg = 0, n = 0, P = 0; for (let i = 0; i < this.n; i++) if (isFinite(v[i])) { n++; P += v[i]; if (v[i] < 0) neg++; }
+        const r = correlOf(v, sv);
+        return { c, ok: n >= this.n * 0.5 && neg >= Math.max(1, n * 0.02) && Math.abs(P) < Math.abs(S) && r > 0.2, r };
+      }).filter(x => x.ok).sort((a, b) => b.r - a.r)[0];
+      if (guess) { profit = guess.c; this.implied.set('profit', guess.c); }
+    }
+    if (!profit && sales && cost && cost !== sales) {
+      const s = this.num(sales), c = this.num(cost);
+      profit = this.addVirtual(`Profit (${sales.name} minus ${cost.name})`, Array.from({ length: this.n }, (_, i) => (isFinite(s[i]) && isFinite(c[i]) ? s[i] - c[i] : null)), 'sum');
+    }
+    if (profit && sales && !real('margin')) {
+      const s = this.num(sales), p = this.num(profit);
+      const m = this.addVirtual('Profit margin', Array.from({ length: this.n }, (_, i) => (isFinite(s[i]) && isFinite(p[i]) && s[i] !== 0 ? p[i] / s[i] : null)), 'avg', 'percent');
+      m.ratio = { num: profit, den: sales };
+    }
+    const ret = real('returns', ['num']), qty = real('quantity');
+    if (ret && qty && !real('returnRate') && ret !== qty) {
+      const r = this.num(ret), q = this.num(qty);
+      const rr = this.addVirtual('Return rate', Array.from({ length: this.n }, (_, i) => (isFinite(r[i]) && isFinite(q[i]) && q[i] > 0 ? r[i] / q[i] : null)), 'avg', 'percent');
+      rr.ratio = { num: ret, den: qty };
+    }
+  }
+  private addVirtual(name: string, vals: (number | null)[], agg: 'sum' | 'avg', kind?: 'percent'): Col {
+    const nums = vals.filter((v): v is number => v !== null);
+    const p: ColumnProfile = {
+      name, index: -1, type: 'number', role: 'measure', agg, kind: kind as ColumnProfile['kind'], distinct: new Set(nums).size, filled: nums.length, fillRate: this.n ? nums.length / this.n : 0,
+      topShare: 0, top: [], min: nums.length ? Math.min(...nums) : undefined, max: nums.length ? Math.max(...nums) : undefined, useful: 0, note: 'worked out from other columns',
+    };
+    const c: Col = { name, p, raw: vals, virtual: true };
+    this.cols.push(c);
+    return c;
   }
   get name() { return this.profile.table.name; }
   col(name: string): Col | undefined { return this.cols.find(c => c.name === name); }
@@ -115,8 +191,13 @@ export class Frame {
 
   /** The column that best carries a concept, or undefined. */
   find(id: string, opts: { exclude?: string[]; kinds?: ConceptKind[] } = {}): Col | undefined {
-    return this.findAll(id, opts)[0];
+    const c = this.findAll(id, opts)[0];
+    if (c) return c;
+    // read from the values when no name says it (a money column that dips below zero is profit)
+    const im = this.implied.get(id);
+    return im && !opts.exclude?.includes(im.name) ? im : undefined;
   }
+  private implied = new Map<string, Col>();
   findAll(id: string, opts: { exclude?: string[]; kinds?: ConceptKind[] } = {}): Col[] {
     const cp = CONCEPT[id];
     if (!cp) return [];
@@ -124,6 +205,9 @@ export class Frame {
     const scored: { c: Col; s: number }[] = [];
     for (const c of this.cols) {
       if (opts.exclude?.includes(c.name)) continue;
+      if (c.virtual && !VIRTUAL_OK.has(id)) continue;
+      // a margin is a share of sales; a "Margin" column holding amounts is profit, not this
+      if (id === 'margin' && !c.virtual && !looksRatio(c)) continue;
       const nm = c.name.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_\-.]+/g, ' ');
       if (!cp.name.test(nm) && !cp.name.test(c.name)) continue;
       if (cp.not && (cp.not.test(nm) || cp.not.test(c.name))) continue;
@@ -311,11 +395,11 @@ export function groupBy(f: Frame, c: Col, mask?: ArrayLike<number>): Group[] {
 export interface Bin { label: string; test: (x: number) => boolean; lo: number; hi: number; order: number }
 
 /** Low / middle / high thirds of a number column (or its own values when there are only a few). */
-export function binsOf(f: Frame, c: Col, parts = 3): Bin[] {
+export function binsOf(f: Frame, c: Col, parts = 3, show: (x: number) => string = fmtNum): Bin[] {
   const v = finite(f.num(c)).sort((a, b) => a - b);
   if (!v.length) return [];
   const distinct = [...new Set(v)];
-  if (distinct.length <= 6) return distinct.map((d, i) => ({ label: fmtNum(d), test: (x: number) => x === d, lo: d, hi: d, order: i }));
+  if (distinct.length <= 6) return distinct.map((d, i) => ({ label: show(d), test: (x: number) => x === d, lo: d, hi: d, order: i }));
   const cuts: number[] = [];
   for (let k = 1; k < parts; k++) cuts.push(quantile(v, k / parts));
   const edges = [v[0], ...cuts, v[v.length - 1]];
@@ -323,9 +407,10 @@ export function binsOf(f: Frame, c: Col, parts = 3): Bin[] {
   const out: Bin[] = [];
   for (let k = 0; k < parts; k++) {
     const lo = edges[k], hi = edges[k + 1];
-    if (k > 0 && lo === edges[k - 1] && hi === lo) continue;
+    // a band that starts and ends on the value the band before already took would be empty
+    if (k > 0 && hi === lo) continue;
     const last = k === parts - 1;
-    out.push({ label: `${names[k]} (${fmtNum(lo)} to ${fmtNum(hi)})`, lo, hi, order: k, test: k === 0 ? (x: number) => x <= hi : last ? (x: number) => x > lo : (x: number) => x > lo && x <= hi });
+    out.push({ label: `${names[k]} (${show(lo)} to ${show(hi)})`, lo, hi, order: k, test: k === 0 ? (x: number) => x <= hi : last ? (x: number) => x > lo : (x: number) => x > lo && x <= hi });
   }
   return out;
 }

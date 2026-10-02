@@ -10,8 +10,8 @@ export interface ResultTable {
   rows: Cell[][];
   /** number format per column for the sheet ('0.0%', '#,##0', …) */
   formats?: (string | undefined)[];
-  /** column drawn as a bar next to the value, and the column that labels it, for charts */
-  chart?: { label: number; value: number; type?: 'bar' | 'column' | 'line' };
+  /** column drawn as a bar next to the value, and the column that labels it, for charts; `also` adds more value columns side by side */
+  chart?: { label: number; value: number; type?: 'bar' | 'column' | 'line'; also?: number[] };
   note?: string;
 }
 

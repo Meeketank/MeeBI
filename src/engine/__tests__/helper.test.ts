@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { buildAssistPrompt, parseAssistReply, askAssist, ASSIST_GUIDE } from '../../macros/assist';
+import { buildAssistPrompt, parseAssistReply, askAssist, ASSIST_GUIDE, ASSIST_QUESTIONS } from '../../macros/assist';
+import { isBusinessQuestion } from '../analyst';
 import { translateEnglish } from '../../macros/english';
 import handler from '../../../api/understand';
 
@@ -20,10 +21,15 @@ describe('English helper', () => {
   it('every example it is shown is understood by the built-in reader', () => {
     const cols = ['Amount', 'Status', 'City', 'Region', 'Name', 'Qty', 'Notes', 'Employee Name', 'Grade', 'Skills'];
     for (const g of ASSIST_GUIDE) {
-      const p = translateEnglish(g, ['Sales', 'Old', 'G4 people', 'Pune', 'Radha'], () => cols);
+      const p = translateEnglish(g, ['Sales', 'Old', 'G4 people', 'Pune', 'Asha'], () => cols);
       expect({ g, problems: p.problems }).toEqual({ g, problems: [] });
       expect(p.steps.length).toBeGreaterThan(0);
     }
+  });
+
+  it('every business question shape it is shown is one the analyst reads', () => {
+    for (const g of ASSIST_QUESTIONS) expect({ g, ok: isBusinessQuestion(g) }).toEqual({ g, ok: true });
+    expect(buildAssistPrompt('are we making money', sheets)).toContain('which Region is least profitable');
   });
 
   it('reads the answer back as plain lines', () => {

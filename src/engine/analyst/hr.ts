@@ -3,15 +3,16 @@
 // scenarios. Every answer works from whatever the columns are called.
 
 import {
-  Frame, binaryOf, binsOf, correl, fmtMoney, fmtNum, fmtPct, groupBy, list, mean, median, ols, percentRank, plural, quantile, finite, type Col,
+  Frame, binaryOf, binsOf, correl, fmtMoney, fmtNum, fmtPct, groupBy, list, mean, median, ols, percentRank, plural, quantile, finite, yearOf, type Col,
 } from './frame';
+import { mentioned } from './generic';
 import { candidateColumns, conditions, describeSegment, rateLine, segments } from './drivers';
 import type { Analysis, Cell, Lacking } from './types';
 
 const base = (f: Frame, intent: string, title: string, question: string): Analysis => ({
   intent, title, question, table: f.name, headline: '', findings: [], actions: [], tables: [], used: [], gaps: [], assumptions: [],
 });
-const lacking = (f: Frame, intent: string, title: string, need: string[]): Lacking => ({ intent, title, table: f.name, need, have: f.cols.slice(0, 30).map(c => c.name) });
+const lacking = (f: Frame, intent: string, title: string, need: string[]): Lacking => ({ intent, title, table: f.name, need, have: f.sheetCols.slice(0, 30).map(c => c.name) });
 
 /** the column that names each person (Employee ID, Name…) */
 export function whoCol(f: Frame): Col | undefined {
@@ -30,6 +31,55 @@ export function leftOf(f: Frame): { v: Float64Array; col: Col; yes: string } | n
     return { v, col: d, yes: 'has an exit date' };
   }
   return null;
+}
+
+// ── headcount year by year, rebuilt from joining and leaving dates ───────
+
+/** Year of each row from a date column or a column of plain years (2019, 2020…); null when it holds neither. */
+function yearsIn(f: Frame, c: Col): Float64Array | null {
+  const v = f.num(c), out = new Float64Array(f.n).fill(NaN);
+  let ok = 0, filled = 0;
+  for (let i = 0; i < f.n; i++) {
+    if (!isFinite(v[i])) continue;
+    filled++;
+    const y = c.p.role === 'date' || v[i] > 3000 ? yearOf(v[i]) : v[i];
+    if (y >= 1900 && y <= 2100 && Number.isInteger(y)) { out[i] = y; ok++; }
+  }
+  return filled && ok >= filled * 0.9 ? out : null;
+}
+
+export interface YearView { hireCol: Col; exitCol?: Col; years: number[]; start: Map<number, number>; end: Map<number, number>; joined: Map<number, number>; left: Map<number, number>; activeAt: (y: number) => number[] }
+
+/** Who was on the books each year, who joined and who left, from the hire and exit dates or years. */
+export function yearView(f: Frame, left?: Float64Array): YearView | null {
+  const pickYears = (id: string) => { for (const c of f.findAll(id, { kinds: ['date', 'num', 'cat'] })) { const y = yearsIn(f, c); if (y) return { c, y }; } return null; };
+  const hire = pickYears('hireDate');
+  if (!hire) return null;
+  const exit = pickYears('exitDate');
+  const hy = hire.y, ey = exit?.y;
+  const lastData = Math.max(...finite(hy), ...(ey ? finite(ey) : []));
+  const gone = (i: number) => (ey && isFinite(ey[i]) ? ey[i] : left && left[i] === 1 ? NaN : Infinity);
+  let lo = Math.min(...finite(hy));
+  const hi = lastData;
+  if (!isFinite(lo) || !isFinite(hi) || hi - lo < 1) return null;
+  lo = Math.max(lo, hi - 14);
+  const years: number[] = []; for (let y = lo; y <= hi; y++) years.push(y);
+  const start = new Map<number, number>(), end = new Map<number, number>(), joined = new Map<number, number>(), lft = new Map<number, number>();
+  for (const y of years) { start.set(y, 0); end.set(y, 0); joined.set(y, 0); lft.set(y, 0); }
+  for (let i = 0; i < f.n; i++) {
+    const h = hy[i], g = gone(i);
+    if (!isFinite(h) || Number.isNaN(g)) continue;
+    for (const y of years) {
+      if (h < y && g >= y) start.set(y, start.get(y)! + 1);
+      if (h <= y && g > y) end.set(y, end.get(y)! + 1);
+      if (h === y) joined.set(y, joined.get(y)! + 1);
+      if (g === y) lft.set(y, lft.get(y)! + 1);
+    }
+  }
+  if (exit) f.note('exit date', exit.c.name);
+  f.note('hire date', hire.c.name);
+  const activeAt = (y: number) => { const out: number[] = []; for (let i = 0; i < f.n; i++) { const h = hy[i], g = gone(i); if (isFinite(h) && !Number.isNaN(g) && h <= y && g > y) out.push(i); } return out; };
+  return { hireCol: hire.c, exitCol: exit?.c, years, start, end, joined, left: lft, activeAt };
 }
 
 const INTERVENTION: Record<string, (c: string, g: string) => string> = {
@@ -79,7 +129,7 @@ export function attritionRisk(f: Frame, q: string): Analysis | Lacking {
   const p0 = n0 ? k0 / n0 : 0;
   const a = base(f, 'attrition', 'Attrition risk', q);
   const minN = Math.max(8, Math.round(n0 * 0.02));
-  const exclude = [left.col.name, ...f.cols.filter(c => /reason|exit|termination|leaving|separation/i.test(c.name)).map(c => c.name)];
+  const exclude = [left.col.name, ...f.findAll('exitDate', { kinds: ['date', 'num', 'cat'] }).map(c => c.name), ...f.cols.filter(c => /reason|exit|termination|leaving|separation/i.test(c.name)).map(c => c.name)];
   const factors = conditions(f, y, candidateColumns(f, exclude), minN);
   const segs = segments(f, y, factors, p0, minN);
   a.headline = `Overall ${fmtPct(p0)} of people left (${k0.toLocaleString('en-US')} of ${n0.toLocaleString('en-US')}).` +
@@ -103,6 +153,48 @@ export function attritionRisk(f: Frame, q: string): Analysis | Lacking {
     rows: factors.slice(0, 12).map(fc => [fc.col.name, fc.worst.label, fc.worst.n, pctCell(fc.worst.rate), r2(fc.worst.rate / Math.max(1e-9, p0))]),
     formats: [undefined, undefined, '#,##0', '0.0%', '0.0'], chart: { label: 0, value: 3, type: 'bar' },
   });
+  // attrition year by year, when joining and leaving dates allow it
+  const yv = yearView(f, y);
+  if (yv) {
+    const rows: Cell[][] = yv.years.map(yr => {
+      const st = yv.start.get(yr)!, en = yv.end.get(yr)!, lf = yv.left.get(yr)!;
+      const avg = (st + en) / 2;
+      return [String(yr), st, yv.joined.get(yr)!, lf, en, pctCell(avg ? lf / avg : NaN)];
+    }).filter(r => (r[1] as number) + (r[2] as number) > 0);
+    if (rows.length >= 2) {
+      a.tables.push({ title: 'Attrition by year', headers: ['Year', 'Headcount at start', 'Joined', 'Left', 'Headcount at end', 'Attrition rate'], rows, formats: [undefined, '#,##0', '#,##0', '#,##0', '#,##0', '0.0%'], chart: { label: 0, value: 5, type: 'line', also: [] } });
+      const rated = rows.filter(r => typeof r[5] === 'number' && (r[1] as number) >= 5);
+      if (rated.length >= 2) {
+        const peak = rated.slice().sort((p, q2) => (q2[5] as number) - (p[5] as number))[0];
+        const lastR = rated[rated.length - 1], firstR = rated[0];
+        a.findings.unshift(`Year by year (rebuilt from ${yv.hireCol.name}${yv.exitCol ? ` and ${yv.exitCol.name}` : ''}): attrition went from ${fmtPct(firstR[5] as number)} in ${firstR[0]} to ${fmtPct(lastR[5] as number)} in ${lastR[0]}, peaking at ${fmtPct(peak[5] as number)} in ${peak[0]}.`);
+      }
+      if (rows.length < 5) a.gaps.push(`The dates cover only ${rows.length} years, fewer than five.`);
+      // asked "by year": the yearly view leads
+      if (/by\s*years?|per\s*year|yearly|each\s*year|over\s*the\s*years|year[\s-]*(on|over)[\s-]*year|trend|over\s*time/i.test(q) && rated.length >= 2) {
+        a.headline = `${a.findings.shift()} Overall ${fmtPct(p0)} of people have left (${k0.toLocaleString('en-US')} of ${n0.toLocaleString('en-US')}).`;
+        a.tables.unshift(a.tables.pop()!);
+      }
+      a.assumptions.push('Yearly attrition is leavers in the year divided by the average of the headcount at the start and end of that year.');
+    }
+  }
+  // the breakdowns the question names: "by department, job role, tenure…" (a column that only restates who left is skipped)
+  const isProxy = (c: Col) => {
+    const t = f.txt(c);
+    return [...new Set(t.filter(Boolean))].some(v => { let same = 0, n = 0; for (let i = 0; i < f.n; i++) if (isFinite(y[i]) && t[i]) { n++; if ((y[i] === 1) === (t[i] === v)) same++; } return n > 0 && same / n >= 0.98; });
+  };
+  const asked = mentioned(f, q).filter(c => c !== left.col && !exclude.includes(c.name) && !c.virtual && (c.p.role === 'category' || c.p.role === 'bucket' || c.p.role === 'flag' || c.p.role === 'measure') && (c.p.role === 'measure' || c.p.distinct <= 40) && !(c.p.distinct <= 2 && isProxy(c)));
+  for (const c of asked.slice(0, 6)) {
+    const groups = c.p.role === 'measure' && !c.p.binary
+      ? binsOf(f, c, 4).map(b => { const v = f.num(c); const idx: number[] = []; for (let i = 0; i < f.n; i++) if (isFinite(v[i]) && b.test(v[i])) idx.push(i); return { label: b.label, idx }; })
+      : groupBy(f, c);
+    const rows: Cell[][] = groups.map(g => { let k = 0, n = 0; for (const i of g.idx) if (isFinite(y[i])) { n++; k += y[i]; } return [g.label, n, k, pctCell(n ? k / n : NaN)] as Cell[]; }).filter(r => (r[1] as number) > 0);
+    if (c.p.role !== 'measure') rows.sort((p, q2) => (q2[3] as number) - (p[3] as number));
+    if (rows.length < 2) continue;
+    a.tables.push({ title: `Attrition by ${c.name}`, headers: [c.name, 'People', 'Left', 'Attrition rate'], rows, formats: [undefined, '#,##0', '#,##0', '0.0%'], chart: { label: 0, value: 3, type: 'column' } });
+    const hiR = rows.slice().sort((p, q2) => (q2[3] as number) - (p[3] as number));
+    a.findings.push(`By ${c.name}: highest ${hiR[0][0]} at ${fmtPct(hiR[0][3] as number)}, lowest ${hiR[hiR.length - 1][0]} at ${fmtPct(hiR[hiR.length - 1][3] as number)}.`);
+  }
   // people still here who sit in a high-risk group
   const who = whoCol(f);
   const risky = segs.filter(s => s.rate >= p0 * 1.5).slice(0, 4);
@@ -128,8 +220,11 @@ export function attritionRisk(f: Frame, q: string): Analysis | Lacking {
 // ── engagement, productivity and quiet quitting ───────────────────────────
 
 /** 0 to 100 from the engagement and satisfaction columns (each ranked, then averaged). */
-export function engagementIndex(f: Frame): { v: Float64Array; cols: Col[] } | null {
-  const cols = [...f.findAll('engagement'), ...f.findAll('satisfaction')].filter((c, i, arr) => arr.indexOf(c) === i && finite(f.num(c)).length >= f.n * 0.3);
+export function engagementIndex(f: Frame, q = ''): { v: Float64Array; cols: Col[] } | null {
+  let cols = [...f.findAll('engagement'), ...f.findAll('satisfaction')].filter((c, i, arr) => arr.indexOf(c) === i && finite(f.num(c)).length >= f.n * 0.3);
+  // the columns the question lists, when it lists at least two of them
+  const named = q ? mentioned(f, q, true).filter(c => cols.includes(c)) : [];
+  if (named.length >= 2) cols = named;
   if (!cols.length) return null;
   const ranks = cols.map(c => percentRank(f.num(c)));
   const v = new Float64Array(f.n);
@@ -151,7 +246,7 @@ function lowMask(f: Frame, c: Col): (x: number) => boolean {
 }
 
 export function engagement(f: Frame, q: string): Analysis | Lacking {
-  const idx = engagementIndex(f);
+  const idx = engagementIndex(f, q);
   const perf = f.use('productivity') ?? f.use('performance', { kinds: ['num'] });
   if (!idx || !perf) return lacking(f, 'engagement', 'Engagement and productivity', [...(!idx ? ['engagement or satisfaction scores'] : []), ...(!perf ? ['a productivity or performance measure'] : [])]);
   const a = base(f, 'engagement', 'Engagement and productivity', q);
@@ -170,6 +265,17 @@ export function engagement(f: Frame, q: string): Analysis | Lacking {
   a.tables.push({ title: 'Productivity by engagement', headers: ['Engagement', 'People', `Average ${perf.name}`], rows: qRows, formats: [undefined, '#,##0', '0.00'], chart: { label: 0, value: 2, type: 'column' } });
   const lo = qRows[0][2] as number, hi = qRows[3][2] as number;
   if (isFinite(lo) && isFinite(hi) && lo) a.findings.push(`The most engaged quarter averages ${fmtNum(hi)} on ${perf.name} against ${fmtNum(lo)} for the least engaged (${hi >= lo ? '+' : ''}${fmtPct((hi - lo) / Math.abs(lo), 0)}).`);
+  // the other measures the question asks to compare with ("overtime, stock option level")
+  if (perf) for (const c of mentioned(f, q).filter(c => c !== perf && !idx.cols.includes(c) && !c.virtual && !['engagement', 'satisfaction'].includes(f.conceptOf(c) ?? '') && (c.p.role === 'category' || c.p.role === 'flag' || c.p.role === 'bucket' || c.p.role === 'measure')).slice(0, 4)) {
+    const groups = c.p.role === 'measure' && !c.p.binary && c.p.distinct > 6
+      ? binsOf(f, c, 3).map(b => { const v = f.num(c); const ix: number[] = []; for (let i = 0; i < f.n; i++) if (isFinite(v[i]) && b.test(v[i])) ix.push(i); return { label: b.label, idx: ix }; })
+      : groupBy(f, c).sort((x, z) => (isFinite(Number(x.label)) && isFinite(Number(z.label)) ? Number(x.label) - Number(z.label) : 0));
+    const rows: Cell[][] = groups.filter(g => g.idx.length).map(g => [g.label, g.idx.length, r2(mean(g.idx.map(i => idx.v[i]))), r2(mean(g.idx.map(i => p[i])))]);
+    if (rows.length < 2) continue;
+    a.tables.push({ title: `Engagement index by ${c.name}`, headers: [c.name, 'People', 'Average engagement index', `Average ${perf.name}`], rows, formats: [undefined, '#,##0', '0.0', '0.00'], chart: { label: 0, value: 2, type: 'column' } });
+    const sorted = rows.slice().sort((x, z) => (z[2] as number) - (x[2] as number));
+    a.findings.push(`By ${c.name}: engagement is highest for ${sorted[0][0]} (${fmtNum(sorted[0][2] as number, 1)}) and lowest for ${sorted[sorted.length - 1][0]} (${fmtNum(sorted[sorted.length - 1][2] as number, 1)}).`);
+  }
   // quiet quitting: long tenure, low engagement, low performance, still here
   const ten = f.use('tenure') ?? f.use('experience');
   const left = leftOf(f);
@@ -236,8 +342,40 @@ export function payEquity(f: Frame, q: string): Analysis | Lacking {
       a.findings.push(`${minority.label} make up ${fmtPct(first, 0)} at ${level.name} ${rows[0][0]} and ${fmtPct(last, 0)} at ${rows[rows.length - 1][0]}${Math.abs(first - last) > 0.05 ? `, so representation ${last < first ? 'thins out' : 'grows'} as roles get more senior` : ', about the same'}.`);
     }
   } else a.gaps.push('No job level, grade or role column, so representation is shown overall only.');
+  // "gender, education field and marital status by job level and department": each trait across each named group
+  const byAt = q.search(/\b(by|across|within|per|for\s+each)\b/i);
+  if (byAt > 0) {
+    const cats = (c: Col) => !c.virtual && (c.p.role === 'category' || c.p.role === 'bucket' || c.p.role === 'flag') && c.p.distinct <= 30;
+    const traits = mentioned(f, q.slice(0, byAt)).filter(cats).filter(c => c !== grp).slice(0, 3);
+    const over = mentioned(f, q.slice(byAt)).filter(cats).slice(0, 2);
+    for (const t of traits) for (const d of over) {
+      if (d === t || (d === level && t === grp)) continue;
+      const vals = groupBy(f, t).slice(0, 6), tt = f.txt(t);
+      const ds = groupBy(f, d).sort((x, z) => levelOrder(x.label, z.label));
+      a.tables.push({ title: `${t.name} by ${d.name}`, headers: [d.name, 'People', ...vals.map(v => `% ${v.label}`)], rows: ds.map(g => [g.label, g.idx.length, ...vals.map(v => pctCell(g.idx.filter(i => tt[i] === v.label).length / g.idx.length))]), formats: [undefined, '#,##0', ...vals.map(() => '0.0%')], chart: { label: 0, value: 2, type: 'column' } });
+    }
+    if (!traits.length) for (const d of over.filter(d => d !== level)) {
+      const gt = f.txt(grp), ds = groupBy(f, d);
+      a.tables.push({ title: `${grp.name} by ${d.name}`, headers: [d.name, 'People', ...groups.map(g => `% ${g.label}`)], rows: ds.map(g => [g.label, g.idx.length, ...groups.map(x => pctCell(g.idx.filter(i => gt[i] === x.label).length / g.idx.length))]), formats: [undefined, '#,##0', ...groups.map(() => '0.0%')], chart: { label: 0, value: 2, type: 'column' } });
+    }
+  }
   const shares = groups.map(g => `${g.label} ${fmtPct(g.idx.length / f.n, 0)}`);
   a.headline = `The workforce is ${list(shares)}.`;
+  // the mix year by year, rebuilt from joining and leaving dates
+  const yv = /\byears?\b|yearly|annual|trend|over\s*time|stagnat|history|historic|composition/i.test(q) ? yearView(f, leftOf(f)?.v) : null;
+  if (yv) {
+    const gt = f.txt(grp);
+    const rows: Cell[][] = yv.years.map(yr => { const act = yv.activeAt(yr); return [String(yr), act.length, ...groups.map(g => pctCell(act.length ? act.filter(i => gt[i] === g.label).length / act.length : NaN))] as Cell[]; }).filter(r => (r[1] as number) > 0);
+    if (rows.length >= 2) {
+      a.tables.push({ title: `${grp.name} mix by year`, headers: ['Year', 'Headcount', ...groups.map(g => `% ${g.label}`)], rows, formats: [undefined, '#,##0', ...groups.map(() => '0.0%')], chart: { label: 0, value: 2, type: 'line' } });
+      const g1 = groups[1] ?? groups[0], col = groups.indexOf(g1) + 2;
+      const firstV = rows[0][col] as number, lastV = rows[rows.length - 1][col] as number;
+      const recent = rows.slice(-3).map(r => r[col] as number);
+      const flat = Math.max(...recent) - Math.min(...recent) < 0.01;
+      a.findings.unshift(`${g1.label} share of headcount moved from ${fmtPct(firstV)} in ${rows[0][0]} to ${fmtPct(lastV)} in ${rows[rows.length - 1][0]}${flat ? `, and has stalled over the last ${recent.length} years` : ''}.`);
+      a.assumptions.push(`Headcount each year is everyone who had joined by then (${yv.hireCol.name}) and not yet left${yv.exitCol ? ` (${yv.exitCol.name})` : ''}.`);
+    }
+  }
   if (!pay) {
     a.gaps.push('No salary or pay column, so pay equity could not be checked.');
     a.used = f.usedColumns();
@@ -500,6 +638,96 @@ export function whatIfAttrition(f: Frame, q: string): Analysis | Lacking {
     a.assumptions.push(`Replacing someone is assumed to cost half a year's pay (hiring, onboarding and lost output); studies put it between a third and twice yearly pay.${monthly ? ` ${pay.name} is read as monthly pay.` : ''}`);
   } else a.gaps.push('No pay column, so the cost could not be estimated.');
   a.actions.push('Use the attrition risk answer to see which groups would drive the rise, and act there first.');
+  a.used = f.usedColumns();
+  return a;
+}
+
+// ── what-if on the workforce mix and on a lever like pay rises ───────────
+
+/** "How would gender balance shift if half of new hires were women?" from today's mix, each group's attrition and a stated hiring split. */
+export function whatIfMix(f: Frame, q: string): Analysis | Lacking {
+  const wantsEth = /ethnic|race|minorit|caste/i.test(q);
+  const grp = mentioned(f, q).find(c => c.p.role === 'category' && c.p.distinct <= 8 && !c.virtual) ?? (wantsEth ? f.use('ethnicity') : undefined) ?? f.use('gender') ?? f.use('ethnicity');
+  if (!grp) return lacking(f, 'whatif', 'What-if: workforce mix', ['a gender, ethnicity or similar group column']);
+  const left = leftOf(f);
+  const a = base(f, 'whatif', `What-if: ${grp.name} mix`, q);
+  f.note('group', grp.name);
+  const groups = groupBy(f, grp).slice(0, 6);
+  const active = groups.map(g => g.idx.filter(i => !left || left.v[i] !== 1));
+  const now = active.map(x => x.length), total = now.reduce((s, x) => s + x, 0);
+  // each group keeps leaving at its own historical rate
+  const rate = groups.map(g => { if (!left) return 0; let k = 0, n = 0; for (const i of g.idx) if (isFinite(left.v[i])) { n++; k += left.v[i]; } return n ? k / n : 0; });
+  // hires: the stated number or share of headcount, else the yearly average from joining dates, else 15% of headcount
+  const yv = yearView(f, left?.v);
+  const avgHires = yv ? Math.round(mean(yv.years.slice(-5).map(y => yv.joined.get(y)!))) : NaN;
+  const nHire = /(\d[\d,]*)\s*(new\s*)?(hires|joiners|recruits|people|employees)/i.exec(q);
+  const hires = nHire ? parseInt(nHire[1].replace(/,/g, ''), 10) : isFinite(avgHires) && avgHires > 0 ? avgHires : Math.round(total * 0.15);
+  // the hiring split: "50% women", "half of hires are female", else today's split of recent joiners or 50/50 for two groups
+  const shareFor = (label: string) => {
+    const l = label.toLowerCase(), alias = /^f(emale)?$|wom[ae]n/.test(l) ? '(women|woman|female|females)' : /^m(ale)?$|\bm[ae]n\b/.test(l) ? '(men|man|male|males)' : label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const m = new RegExp(`(\\d+(?:\\.\\d+)?)\\s*%\\s*(?:of\\s*(?:new\\s*)?hires\\s*(?:are|being)?\\s*)?${alias}|${alias}\\D{0,20}?(\\d+(?:\\.\\d+)?)\\s*%`, 'i').exec(q);
+    if (m) return parseFloat(m[1] ?? m[3]) / 100;
+    if (new RegExp(`half\\D{0,25}${alias}|${alias}\\D{0,25}half`, 'i').test(q)) return 0.5;
+    return NaN;
+  };
+  let split = groups.map(g => shareFor(g.label));
+  const stated = split.filter(isFinite);
+  if (stated.length) {
+    const rest = Math.max(0, 1 - stated.reduce((s, x) => s + x, 0)), open = split.filter(x => !isFinite(x)).length;
+    split = split.map((x, k) => (isFinite(x) ? x : open ? rest * (now[k] / Math.max(1, groups.filter((_, j) => !isFinite(split[j])).reduce((s, _, j2) => s + now[j2], 0))) : 0));
+  } else split = groups.length === 2 ? [0.5, 0.5] : groups.map(() => 1 / groups.length);
+  const leave = groups.map((_, k) => Math.round(now[k] * rate[k]));
+  const join = groups.map((_, k) => Math.round(hires * split[k]));
+  const after = groups.map((_, k) => now[k] - leave[k] + join[k]);
+  const totalAfter = after.reduce((s, x) => s + x, 0);
+  a.tables.push({
+    title: `${grp.name} mix after one year`, headers: [grp.name, 'Headcount now', 'Share now', 'Expected to leave', 'New hires', 'Headcount after', 'Share after', 'Change in share'],
+    rows: groups.map((g, k) => [g.label, now[k], pctCell(now[k] / Math.max(1, total)), leave[k], join[k], after[k], pctCell(after[k] / Math.max(1, totalAfter)), pctCell(after[k] / Math.max(1, totalAfter) - now[k] / Math.max(1, total))]),
+    formats: [undefined, '#,##0', '0.0%', '#,##0', '#,##0', '#,##0', '0.0%', '0.0%'], chart: { label: 0, value: 2, also: [6], type: 'column' },
+  });
+  const g1 = groups.length > 1 ? 1 : 0;
+  a.headline = `Under these assumptions ${groups[g1].label} would go from ${fmtPct(now[g1] / Math.max(1, total))} to ${fmtPct(after[g1] / Math.max(1, totalAfter))} of the workforce in a year (${plural(hires, 'hire')}, ${list(groups.map((g, k) => `${fmtPct(split[k], 0)} ${g.label}`))}).`;
+  // the hiring split that would bring the smaller group to parity, if any
+  if (groups.length === 2 && left) {
+    const need = (totalAfter / 2 - (now[g1] - leave[g1])) / Math.max(1, hires);
+    a.findings.push(need <= 1 ? `To reach an even split in one year, about ${fmtPct(Math.max(0, need), 0)} of new hires would need to be ${groups[g1].label}.` : `Even hiring only ${groups[g1].label} would not reach an even split in one year at this hiring volume.`);
+  }
+  if (left) a.findings.push(`Leaving rates used: ${list(groups.map((g, k) => `${g.label} ${fmtPct(rate[k])}`))}, taken from who has left so far.`);
+  a.assumptions.push('This is an illustration from stated assumptions, not a forecast: the data holds no hiring plan.', `Hires: ${plural(hires, 'person', 'people')} in the year${nHire ? ' (from the question)' : isFinite(avgHires) && avgHires > 0 ? `, the yearly average of recent joiners (${yv!.hireCol.name})` : ', assumed at 15% of headcount'}. Hiring split: ${stated.length ? 'from the question' : 'assumed even'}.`);
+  a.actions.push(`Set a hiring target for ${groups[g1].label} share and review it every quarter against this baseline.`, 'Check that leaving rates are not higher for one group; fixing that is cheaper than hiring to make up for it.');
+  a.used = f.usedColumns();
+  return a;
+}
+
+/** "If pay rises go up by 2 points, how many more people stay?" from how leaving moves with that number today. */
+export function whatIfLever(f: Frame, q: string): Analysis | Lacking {
+  const left = leftOf(f);
+  if (!left) return lacking(f, 'whatif', 'What-if', ['a column saying who left']);
+  const lever = mentioned(f, q).find(c => c !== left.col && c.p.role === 'measure' && !c.p.binary && !c.virtual);
+  if (!lever) return whatIfAttrition(f, q);
+  const ch = parseChange(q);
+  const x = f.num(lever), y = left.v;
+  const X: number[][] = [], Y: number[] = [];
+  for (let i = 0; i < f.n; i++) if (isFinite(x[i]) && isFinite(y[i])) { X.push([x[i]]); Y.push(y[i]); }
+  const b = ols(X, Y);
+  if (!b) return whatIfAttrition(f, q);
+  const n = Y.length, rate = mean(Y);
+  const sd = Math.sqrt(mean(X.map(r => (r[0] - mean(X.map(z => z[0]))) ** 2)));
+  // the change: as stated, else one standard step of the lever
+  const avgX = mean(X.map(r => r[0]));
+  const delta = ch ? (ch.points || Math.abs(avgX) < 1.5 ? ch.pct * 100 * (Math.abs(avgX) < 1.5 ? 0.01 : 1) : avgX * ch.pct) * (ch.up ? 1 : -1) : sd;
+  const newRate = Math.max(0, Math.min(1, rate + b[1] * delta));
+  const diff = Math.round((rate - newRate) * n);
+  const a = base(f, 'whatif', `What-if: ${lever.name}`, q);
+  f.note('lever', lever.name);
+  const { r } = correl(x, y);
+  a.headline = `If ${lever.name} ${delta >= 0 ? 'rises' : 'falls'} by ${fmtNum(Math.abs(delta), 2)} for everyone, attrition would move from ${fmtPct(rate)} to about ${fmtPct(newRate)}: roughly ${plural(Math.abs(diff), 'person', 'people')} ${diff >= 0 ? 'more staying' : 'more leaving'} out of ${n.toLocaleString('en-US')}.`;
+  a.findings.push(`Today ${lever.name} and leaving have a correlation of ${fmtNum(r, 2)}; each extra 1 of ${lever.name} goes with ${fmtNum(Math.abs(b[1]) * 100, 2)} points ${b[1] <= 0 ? 'less' : 'more'} attrition.`);
+  const bins = binsOf(f, lever, 4);
+  a.tables.push({ title: `Attrition by ${lever.name}`, headers: [lever.name, 'People', 'Left', 'Attrition rate'], rows: bins.map(bn => { let k = 0, m = 0; for (let i = 0; i < f.n; i++) if (isFinite(x[i]) && bn.test(x[i]) && isFinite(y[i])) { m++; k += y[i]; } return [bn.label, m, k, pctCell(m ? k / m : NaN)] as Cell[]; }), formats: [undefined, '#,##0', '#,##0', '0.0%'], chart: { label: 0, value: 3, type: 'column' } });
+  a.tables.push({ title: 'Scenario', headers: ['Item', 'Value'], rows: [['People', n], [`Change in ${lever.name}`, r2(delta)], ['Attrition now', pctCell(rate)], ['Attrition after', pctCell(newRate)], ['Difference in leavers', -diff]], formats: [undefined, '#,##0.####'] });
+  a.assumptions.push('Illustrative, not causal: it assumes leaving would follow the same straight-line link with this number that the data shows today.', ch ? '' : `No size of change was given, so one typical step (${fmtNum(sd, 2)}) is used.`);
+  a.assumptions = a.assumptions.filter(Boolean);
   a.used = f.usedColumns();
   return a;
 }
