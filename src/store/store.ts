@@ -9,6 +9,7 @@ import { fetchFxRates } from '../engine/currency';
 import { formatValue } from '../engine/format';
 import { CalcEngine } from '../engine/calc';
 import { Model } from '../engine/model';
+import { syncSlicers } from '../engine/reportOps';
 import { calendarRows, modelDateRange, wholeYears, dateColumns } from '../engine/calendar';
 import {
   createWorkbook, setCells, setStyles, patchStyle, addSheet as addSheetOp, renameSheet as renameSheetOp, deleteSheet as deleteSheetOp,
@@ -42,6 +43,8 @@ interface Toast { id: number; msg: string; kind: 'info' | 'error' | 'success'; a
 export interface ClipboardData { sheetId: string; range: Range; cut: boolean; rows: Raw[][]; styles: (CellStyle | undefined)[][] }
 
 export interface CrossFilter { visualId: string; filters: { field: import('../engine/types').FieldRef; values: string[] }[] }
+/** A drill-through in progress: the target page shows only the data point that was drilled from. */
+export interface DrillState { pageId: string; fromPageId: string; filters: import('../engine/types').VisualFilter[]; label: string }
 
 interface State {
   wb: Workbook;
@@ -57,6 +60,7 @@ interface State {
   activePageId?: string;
   selectedVisualId?: string;
   crossFilter?: CrossFilter;
+  drill?: DrillState;
   undoStack: { wb: Workbook; label: string }[];
   redoStack: { wb: Workbook; label: string }[];
   lastSavedAt?: number;
@@ -204,6 +208,11 @@ interface Actions {
   deleteVisual(id: string): void;
   selectVisual(id?: string): void;
   setCrossFilter(cf?: CrossFilter): void;
+  /** Open a drill-through page filtered to one data point; drillBack returns to the page it came from. */
+  drillThrough(d: DrillState): void;
+  drillBack(): void;
+  /** Visual settings changed by using the visual (a decomposition tree path): saved, not added to undo. */
+  setVisualFormatSilently(id: string, format: Partial<Visual['format']>): void;
 }
 
 export type Store = State & Actions;
@@ -390,7 +399,7 @@ export const useStore = create<Store>((set, get) => {
         wb, gen: engine.generation, started: true, view: 'sheet',
         activeSheetId: shownSheetId(wb), selections: {}, undoStack: [], redoStack: [],
         activeReportId: wb.reports[0]?.id, activePageId: wb.reports[0]?.pages[0]?.id, activePivotId: wb.pivots[0]?.id,
-        selectedVisualId: undefined, crossFilter: undefined, clipboard: null,
+        selectedVisualId: undefined, crossFilter: undefined, drill: undefined, clipboard: null,
       });
       scheduleSave();
       if (note) get().toast(note, 'info');
@@ -1247,7 +1256,7 @@ export const useStore = create<Store>((set, get) => {
     },
     setActiveReport(id, pageId) {
       const r = get().wb.reports.find(x => x.id === id);
-      set({ activeReportId: id, activePageId: pageId ?? r?.pages[0]?.id, view: 'report', selectedVisualId: undefined, crossFilter: undefined });
+      set({ activeReportId: id, activePageId: pageId ?? r?.pages[0]?.id, view: 'report', selectedVisualId: undefined, crossFilter: undefined, drill: undefined });
     },
     addPage() {
       const { activeReportId, wb } = get();
@@ -1276,8 +1285,18 @@ export const useStore = create<Store>((set, get) => {
     },
     updateVisual(id, fn, label = 'Edit visual') { get().updatePage(p => ({ ...p, visuals: p.visuals.map(v => (v.id === id ? fn(v) : v)) }), label); },
     setVisualFiltersSilently(id, filters) {
-      const { wb, activeReportId, activePageId } = get();
-      apply({ ...wb, reports: wb.reports.map(r => (r.id !== activeReportId ? r : { ...r, pages: r.pages.map(p => (p.id !== activePageId ? p : { ...p, visuals: p.visuals.map(v => (v.id === id ? { ...v, filters } : v)) })) })) }, 'Slicer', false);
+      const { wb, activeReportId } = get();
+      // synced slicers on other pages take the same selection
+      apply({ ...wb, reports: wb.reports.map(r => (r.id !== activeReportId ? r : syncSlicers(r, id, filters))) }, 'Slicer', false);
+    },
+    setVisualFormatSilently(id, format) {
+      const { wb, activeReportId } = get();
+      apply({ ...wb, reports: wb.reports.map(r => (r.id !== activeReportId ? r : { ...r, pages: r.pages.map(p => ({ ...p, visuals: p.visuals.map(v => (v.id === id ? { ...v, format: { ...v.format, ...format } } : v)) })) })) }, 'Visual', false);
+    },
+    drillThrough(d) { set({ activePageId: d.pageId, drill: d, selectedVisualId: undefined, crossFilter: undefined, view: 'report' }); },
+    drillBack() {
+      const d = get().drill;
+      set({ activePageId: d?.fromPageId ?? get().activePageId, drill: undefined, selectedVisualId: undefined, crossFilter: undefined });
     },
     deleteVisual(id) {
       get().updatePage(p => ({ ...p, visuals: p.visuals.filter(v => v.id !== id) }), 'Delete visual');

@@ -25,6 +25,7 @@ export const PBI_VISUAL: Record<Visual['type'], string> = {
   stackedColumn: 'columnChart', percentColumn: 'hundredPercentStackedColumnChart', line: 'lineChart', area: 'areaChart',
   combo: 'lineClusteredColumnComboChart', pie: 'pieChart', donut: 'donutChart', scatter: 'scatterChart', waterfall: 'waterfallChart',
   funnel: 'funnel', gauge: 'gauge', table: 'tableEx', matrix: 'pivotTable', slicer: 'slicer', text: 'textbox', treemap: 'treemap', narrative: 'textbox',
+  kpi: 'kpi', decomposition: 'decompositionTreeVisual',
 };
 
 const PAGE_W = 1280, COLS = 12, ROW_H = 36, GAP = 12;
@@ -346,6 +347,9 @@ export function buildPowerBiProject(wb: Workbook, model: Model, report: Report, 
     sections,
   };
 
+  const rt = report.theme;
+  const theme = { name: rt ? `MeeBI ${rt.name}` : 'MeeBI', dataColors: palette, background: rt?.card ?? '#FFFFFF', foreground: rt?.foreground ?? '#0F172A', tableAccent: rt?.accent ?? palette[0] ?? '#2A78D6', ...(rt ? { good: rt.good, bad: rt.bad } : {}) };
+  const daxList = tables.flatMap(t => t.measures.map(m => `-- ${t.name}\n${m.name} =\n${m.expression}\n`)).join('\n');
   const theme = { name: 'MeeBI', dataColors: palette, background: '#FFFFFF', foreground: '#0F172A', tableAccent: palette[0] ?? '#2A78D6' };
   const daxList = [
     ...tables.flatMap(t => t.measures.map(m => `-- ${t.name}${m.folder ? ` (folder ${m.folder})` : ''}\n${m.name} =\n${m.expression}\n`)),
@@ -426,7 +430,9 @@ export function visualConfig(v: Visual, pos: Pos, cat: CatFn, val: ValFn, skippe
     case 'table': put('Values', [...v.category.map(addCat), ...(v.series ? [addCat(v.series)] : []), ...vals()]); break;
     case 'matrix': put('Rows', v.category.map(addCat)); if (v.series) put('Columns', [addCat(v.series)]); put('Values', vals()); break;
     case 'slicer': put('Values', [addCat(v.category[0])]); break;
-    default: put('Category', v.category.map(addCat)); put('Y', vals()); if (v.series) put('Series', [addCat(v.series)]);
+    case 'kpi': put('Indicator', [addVal(v.values[0])]); put('TrendLine', [addCat(v.category[0])]); if (v.secondary?.[0]) put('Goal', [addVal(v.secondary[0])]); break;
+    case 'decomposition': put('Analyze', [addVal(v.values[0])]); put('ExplainBy', v.category.map(addCat)); break;
+    default: put('Category', v.category.map(addCat)); put('Y', vals()); if (v.series) put('Series', [addCat(v.series)]); if (v.multiples) skipped.push(`the small multiples split in "${v.title ?? visualType}" (set it again in Power BI)`);
   }
   if (!select.length) return null;
   const orderBy = v.sort ? (() => {
