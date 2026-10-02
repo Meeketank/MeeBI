@@ -176,7 +176,16 @@ export function tokenize(src: string): Token[] {
         if (src[j] === "'") { if (src[j + 1] === "'") { name += "'"; j += 2; continue; } break; }
         name += src[j++];
       }
-      if (src[j + 1] !== '!') throw new FormulaSyntaxError('Expected ! after sheet name');
+      if (src[j + 1] === '[') {
+        // DAX style quoted table name: 'Sales Data'[Amount]
+        const end = readBracket(src, j + 1);
+        out.push({ t: 'struct', st: parseStructInner(name, src.slice(j + 2, end - 1)), s: src.slice(i, end) });
+        i = end; continue;
+      }
+      if (src[j + 1] !== '!') {
+        if (src[j] === "'") { out.push({ t: 'name', v: name, s: src.slice(i, j + 1) }); i = j + 1; continue; }
+        throw new FormulaSyntaxError('Expected ! after sheet name');
+      }
       const r = readRef(src, j + 2, name);
       if (!r) throw new FormulaSyntaxError('Bad reference after sheet name');
       out.push({ t: 'ref', ref: r.ref, s: src.slice(i, j + 2 + r.len) }); i = j + 2 + r.len; continue;
@@ -221,7 +230,7 @@ export function tokenize(src: string): Token[] {
       }
     }
     const two = src.slice(i, i + 2);
-    if (two === '<=' || two === '>=' || two === '<>') { out.push({ t: 'op', v: two, s: two }); i += 2; continue; }
+    if (two === '<=' || two === '>=' || two === '<>' || two === '&&' || two === '||') { out.push({ t: 'op', v: two, s: two }); i += 2; continue; }
     if ('+-*/^&=<>%'.includes(ch)) { out.push({ t: 'op', v: ch, s: ch }); i++; continue; }
     if (ch === '(' || ch === ')' || ch === ',' || ch === ';' || ch === '{' || ch === '}') {
       out.push({ t: ch, s: ch } as Token); i++; continue;
@@ -248,15 +257,18 @@ export type Node =
   | { k: 'arr'; rows: Node[][] }
   | { k: 'empty' };
 
+// || and && (and IN) come from DAX, so measures can use them; Excel formulas never produce them.
 const BIN_PREC: Record<string, number> = {
-  '=': 1, '<>': 1, '<': 1, '>': 1, '<=': 1, '>=': 1,
-  '&': 2,
-  '+': 3, '-': 3,
-  '*': 4, '/': 4,
-  '^': 5,
+  '||': 1,
+  '&&': 2,
+  '=': 3, '<>': 3, '<': 3, '>': 3, '<=': 3, '>=': 3, IN: 3,
+  '&': 4,
+  '+': 5, '-': 5,
+  '*': 6, '/': 6,
+  '^': 7,
 };
-const PREFIX_PREC = 6;   // Excel: unary minus binds tighter than ^
-const PERCENT_PREC = 7;
+const PREFIX_PREC = 8;   // Excel: unary minus binds tighter than ^
+const PERCENT_PREC = 9;
 
 export function parse(src: string): Node {
   const toks = tokenize(src).filter(t => t.t !== 'ws');
@@ -272,6 +284,10 @@ export function parse(src: string): Node {
       if (t.t === 'op' && t.v === '%') {
         if (PERCENT_PREC < minPrec) break;
         next(); left = { k: 'pct', e: left }; continue;
+      }
+      if (t.t === 'name' && t.v.toUpperCase() === 'IN') {
+        if (BIN_PREC.IN < minPrec) break;
+        next(); left = { k: 'bin', op: 'IN', l: left, r: expr(BIN_PREC.IN + 1) }; continue;
       }
       if (t.t !== 'op') break;
       const prec = BIN_PREC[t.v];

@@ -2,6 +2,7 @@
 // Insert Function dialog.
 
 import { MORE_HELP } from './help-more';
+import { DAX_HELP } from './help-dax';
 
 export interface FnHelp { name: string; sig: string; desc: string; cat: string }
 
@@ -212,5 +213,7 @@ const H: [string, string, string, string][] = [
   ['FXDATE', 'FXDATE()', 'When the stored exchange rates were downloaded.', 'Currency'],
 ];
 
-export const FUNCTION_HELP: Record<string, FnHelp> = Object.fromEntries([...MORE_HELP, ...H].map(([name, sig, desc, cat]) => [name, { name, sig, desc, cat }]));
+const known = new Set([...MORE_HELP, ...H].map(x => x[0]));
+const DAX_ONLY = DAX_HELP.filter(([n]) => !known.has(n) && n !== 'VAR').map(([n, sig, desc]) => [n, sig, desc, 'Data model'] as [string, string, string, string]);
+export const FUNCTION_HELP: Record<string, FnHelp> = Object.fromEntries([...MORE_HELP, ...H, ...DAX_ONLY].map(([name, sig, desc, cat]) => [name, { name, sig, desc, cat }]));
 export const FUNCTION_CATEGORIES = ['Math', 'Statistical', 'Logical', 'Lookup', 'Text', 'Date & Time', 'Financial', 'Engineering', 'Database', 'Information', 'Lambda', 'Currency', 'Data model', 'Compatibility', 'Web', 'Cube', 'Add-in'];

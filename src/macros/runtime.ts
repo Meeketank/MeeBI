@@ -11,6 +11,7 @@ import { makeConditionTest } from '../engine/model';
 import { currencyFormat, defaultCurrencyCode } from '../engine/currency';
 import { askConfirm, askText } from '../ui/ask';
 import { formatValue } from '../engine/format';
+import { measureFromEnglish } from '../engine/quickMeasures';
 
 /** What sheet.stat / sheet.statBy can work out: the usual five, plus median, mode, spread and more ("p90" is the 90th percentile). */
 export type StatFn = 'sum' | 'average' | 'count' | 'min' | 'max' | 'median' | 'mode' | 'stdev' | 'stdevp' | 'variance' | 'distinct' | 'range' | 'product' | 'geomean' | `p${number}`;
@@ -435,6 +436,26 @@ function workbookApi() {
       if (!m) throw new Error(`No measure named "${name}"`);
       return plain(s.model.evalMeasure(m, []));
     },
+    /** Add a measure, e.g. wb.addMeasure("Total Revenue", "SUM(Sales[Revenue])"). */
+    addMeasure(name: string, formula: string, table?: string, format?: string): string {
+      const s = st();
+      const t = (table && s.wb.tables.find(x => x.name.toLowerCase() === table.toLowerCase())) || s.wb.tables[0];
+      if (!t) throw new Error('Make a table first: the data model has no tables');
+      let n = name.trim() || 'Measure', k = 2;
+      while (s.wb.measures.some(m => m.name.toLowerCase() === n.toLowerCase())) n = `${name.trim()} ${k++}`;
+      st().addMeasure({ name: n, tableId: t.id, formula: formula.replace(/^=/, ''), format: format ?? '#,##0.##' });
+      return n;
+    },
+    /** Write a measure from a description, e.g. wb.addMeasureFromWords("revenue year to date"). */
+    addMeasureFromWords(words: string): string {
+      const s = st();
+      const m = measureFromEnglish(s.model, words);
+      if (!m) throw new Error(`I could not work out a measure from "${words}". Name a column or measure, e.g. "revenue year to date" or "rank customers by sales".`);
+      const t = s.wb.tables.find(x => m.formula.includes(x.name + '[') || m.formula.includes(`'${x.name}'[`)) ?? s.wb.tables[0];
+      const name = this.addMeasure(m.name, m.formula, t?.name, m.format === 'percent' ? '0.0%' : m.format === 'whole' ? '#,##0' : '#,##0.##');
+      st().toast(`Measure "${name}" added. Find it under Data, Measures.`, 'success');
+      return name;
+    },
     recalculate() { const s = st(); s.engine.fullRecalc(s.wb); useStore.setState({ gen: s.engine.generation }); },
   };
 }
@@ -494,6 +515,7 @@ export const MACRO_API_DOC = `// Objects available in a macro:
 // wb.sheet("Sales")            wb.addSheet("Summary")     wb.sheets
 // wb.table("Sales")  → array of row objects              wb.evaluate("SUM(Sales[Revenue])")
 // wb.measure("Total Revenue")  await ui.prompt("Your name?")   ui.alert("Done!")
+// wb.addMeasure("Total Revenue", "SUM(Sales[Revenue])")  wb.addMeasureFromWords("revenue year to date")
 //
 // Working with data by column heading:
 // sheet.findColumn("Name") → "B"          sheet.filter("Name", "eq", "Raju")

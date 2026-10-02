@@ -224,6 +224,13 @@ function tidyCond(body: string): string {
 export interface ColumnValues { [heading: string]: { values: string[]; numeric: boolean } }
 
 export function translateEnglish(input: string, sheetNames: string[] = [], headersOf: (sheet: string | null) => string[] = () => [], valuesOf: (sheet: string | null) => ColumnValues = () => ({})): EnglishProgram {
+  // "create a measure for revenue year to date": the data model writes the DAX
+  const ms = /^\s*(?:please\s+)?(?:create|add|make|build|write|new|give me)\s+(?:me\s+)?(?:a\s+|an\s+)?(?:new\s+)?(?:dax\s+)?measure\b\s*(?:for|of|that\s+shows|showing|to\s+show|which\s+shows|with|:)?\s*(.+?)\s*$/i.exec(input.replace(/\s+/g, ' '));
+  if (ms && ms[1].length > 1) {
+    const what = ms[1].replace(/[.?!]+$/, '');
+    const code = `wb.addMeasureFromWords(${J(what)});`;
+    return { steps: [{ say: `Create a measure for ${what}`, code }], code, problems: [] };
+  }
   const lifted = liftQuotes(input.replace(/\r/g, ''));
   const vals = lifted.vals;
   const allHeaders = [...new Set([...sheetNames.flatMap(n => headersOf(n)), ...headersOf(null)])];

@@ -11,6 +11,7 @@ import { evaluate, Matrix, scalar, type EvalContext, type Result } from './formu
 import { registry } from './formula/functions';
 import { parseCached } from './calc';
 import { FormulaSyntaxError, type Node } from './formula/parser';
+import { daxToFormula } from './dax';
 
 export type ColType = 'number' | 'date' | 'text' | 'bool';
 
@@ -101,6 +102,50 @@ export const LEVEL_LABEL: Record<DateLevel, string> = { year: 'Year', quarter: '
 
 type Mask = Uint8Array;
 
+/** Internal filter columns: rows picked by FILTER or a row context, and relationship overrides. */
+const ROWID = '\u0000row';
+const RELKEY = '\u0000rel';
+
+const sameCol = (f: VisualFilter, tid: string, col: string) => f.field.table === tid && f.field.column?.toLowerCase() === col.toLowerCase();
+const cmp = (a: Value, b: Value) => compareValues(isError(a) || a === null ? 0 : a, isError(b) || b === null ? 0 : b);
+const cleanNum = (n: number) => (Number.isInteger(n) ? n : parseFloat(n.toPrecision(12)));
+
+export interface DaxCol { table?: string; column: string; source?: string }
+
+/** A table value inside a measure: rows with known columns, and the model rows they came from when they are whole rows. */
+export class DaxTable extends Matrix {
+  private index?: Map<string, number>;
+  constructor(rows: Value[][], public cols: DaxCol[], public base?: { table: string; idx: number[] }) { super(rows); }
+  get w() { return this.cols.length; }
+  /** Column position by table id and name (or by name alone). */
+  find(table: string | undefined, column: string): number {
+    if (!this.index) {
+      this.index = new Map();
+      this.cols.forEach((c, j) => {
+        const n = c.column.toLowerCase();
+        if (c.table) this.index!.set(c.table + '\u0001' + n, j);
+        if (c.source) this.index!.set((c.table ?? '') + '\u0001' + c.source.toLowerCase(), j);
+        if (!this.index!.has('\u0001' + n) || !c.table) this.index!.set('\u0001' + n, j);
+      });
+    }
+    return this.index.get((table ?? '') + '\u0001' + column.toLowerCase()) ?? -1;
+  }
+  subset(keep: number[]): DaxTable {
+    return new DaxTable(keep.map(i => this.rows[i]), this.cols, this.base && { table: this.base.table, idx: keep.map(i => this.base!.idx[i]) });
+  }
+  distinct(): DaxTable {
+    const seen = new Set<string>(), keep: number[] = [];
+    this.rows.forEach((r, i) => { const k = r.map(v => keyOf(v, 'text').key).join('\u0001'); if (!seen.has(k)) { seen.add(k); keep.push(i); } });
+    return new DaxTable(keep.map(i => this.rows[i]), this.cols);
+  }
+}
+
+/** Functions whose column arguments mean the whole filtered column, even inside a row context. */
+const ROW_BLIND = new Set(['SUM', 'AVERAGE', 'AVERAGEA', 'MIN', 'MAX', 'MINA', 'MAXA', 'COUNT', 'COUNTA', 'COUNTBLANK', 'DISTINCTCOUNT', 'DISTINCTCOUNTNOBLANK', 'MEDIAN', 'PRODUCT',
+  'STDEV.S', 'STDEV.P', 'VAR.S', 'VAR.P', 'STDEV', 'STDEVP', 'VAR', 'VARP', 'COUNTROWS', 'SELECTEDVALUE', 'HASONEVALUE', 'FIRSTDATE', 'LASTDATE', 'PERCENTILE.INC', 'PERCENTILE.EXC']);
+
+interface RowCtx { t: DaxTable; i: number; outer?: RowCtx }
+
 export interface FilterSpec extends VisualFilter { }
 
 export class Model {
@@ -189,6 +234,22 @@ export class Model {
 
   private activeRels(): Relationship[] { return this.wb.relationships.filter(r => r.active); }
 
+  /** Relationships in effect for a filter context: USERELATIONSHIP and CROSSFILTER change them. */
+  private relsFor(filters: VisualFilter[]): { rels: Relationship[]; both: Set<string> } {
+    let rels = this.activeRels();
+    const both = new Set<string>();
+    for (const f of filters) {
+      if (f.field.table !== RELKEY) continue;
+      const rel = this.wb.relationships.find(r => r.id === f.field.column);
+      if (!rel) continue;
+      const pair = (r: Relationship) => [r.fromTable, r.toTable].sort().join('|');
+      if (f.value === 'use') rels = [...rels.filter(r => pair(r) !== pair(rel)), rel];
+      else if (f.value === 'none') rels = rels.filter(r => r.id !== rel.id);
+      else if (f.value === 'both') { if (!rels.includes(rel)) rels = [...rels, rel]; both.add(rel.id); }
+    }
+    return { rels, both };
+  }
+
   /**
    * Path from `base` to `target` following many→one relationships.
    * Returns a function mapping a base row index to a target row index.
@@ -263,7 +324,15 @@ export class Model {
     for (const flt of filters) {
       const f = flt.field;
       if (f.measure) continue; // measure filters are applied on visual results
-      if (!f.table || !f.column) continue;
+      if (!f.table || !f.column || f.table === RELKEY) continue;
+      if (f.column === ROWID) {
+        // rows picked by FILTER(table, …) or by context transition
+        const set = new Set(flt.values ?? []);
+        const m = get(f.table);
+        for (let i = 0; i < m.length; i++) if (m[i] && !set.has(String(i))) m[i] = 0;
+        constrained.add(f.table);
+        continue;
+      }
       const c = this.column(f.table, f.column);
       const test = this.testFilter(flt);
       if (!c || !test) continue;
@@ -274,10 +343,24 @@ export class Model {
       constrained.add(f.table);
     }
     // propagate from one-side to many-side, repeatedly for chains
-    const rels = this.activeRels();
+    const { rels, both } = this.relsFor(filters);
     for (let pass = 0; pass < rels.length + 1 && constrained.size; pass++) {
       let changed = false;
       for (const rel of rels) {
+        if (both.has(rel.id) && constrained.has(rel.fromTable)) {
+          // CROSSFILTER(…, BOTH): the many side filters the one side too
+          const to = this.column(rel.toTable, rel.toColumn);
+          const from = this.column(rel.fromTable, rel.fromColumn);
+          if (to && from) {
+            const fm = get(rel.fromTable), allowed = new Set<string>();
+            from.ds.cols[from.idx].forEach((v, i) => { if (fm[i]) allowed.add(keyOf(v, 'text').key); });
+            const tm = get(rel.toTable);
+            let any = false;
+            to.ds.cols[to.idx].forEach((v, i) => { if (tm[i] && !allowed.has(keyOf(v, 'text').key)) { tm[i] = 0; any = true; } });
+            if (!constrained.has(rel.toTable)) { constrained.add(rel.toTable); changed = true; }
+            if (any) changed = true;
+          }
+        }
         if (!constrained.has(rel.toTable)) continue;
         const to = this.column(rel.toTable, rel.toColumn);
         const from = this.column(rel.fromTable, rel.fromColumn);
@@ -320,7 +403,7 @@ export class Model {
   evalMeasure(m: Measure | string, filters: VisualFilter[], depth = 0): Value {
     const formula = typeof m === 'string' ? m : m.formula;
     if (depth > 30) return new CellError('#CIRC!', 'Measure references itself');
-    const ast = parseCached('=' + formula.replace(/^=/, ''));
+    const ast = parseCached('=' + daxToFormula(formula));
     if (ast instanceof FormulaSyntaxError) return new CellError('#NAME?', ast.message);
     try {
       return scalar(evaluate(ast, this.measureCtx(filters, depth), registry));
@@ -330,17 +413,20 @@ export class Model {
     }
   }
 
-  private tableMatrix(tid: string, c1: number, c2: number, filters: VisualFilter[]): Matrix {
+  /** Rows of a table visible under a filter context, as a table value. */
+  private tableRows(tid: string, filters: VisualFilter[] | null, c1?: number, c2?: number): DaxTable {
     const ds = this.dataset(tid)!;
-    const mask = this.masksFor(filters).get(tid);
-    const rows: Value[][] = [];
-    for (let i = 0; i < ds.rowCount; i++) {
-      if (mask && !mask[i]) continue;
-      const row: Value[] = [];
-      for (let c = c1; c <= c2; c++) row.push(ds.cols[c][i]);
-      rows.push(row);
-    }
-    return new Matrix(rows);
+    const mask = filters ? this.masksFor(filters).get(tid) : undefined;
+    const idx: number[] = [];
+    for (let i = 0; i < ds.rowCount; i++) if (!mask || mask[i]) idx.push(i);
+    const a = c1 ?? 0, b = c2 ?? ds.headers.length - 1;
+    const cols: DaxCol[] = [];
+    for (let c = a; c <= b; c++) cols.push({ table: tid, column: ds.headers[c] });
+    return new DaxTable(idx.map(i => { const row: Value[] = []; for (let c = a; c <= b; c++) row.push(ds.cols[c][i]); return row; }), cols, { table: tid, idx });
+  }
+
+  private tableMatrix(tid: string, c1: number, c2: number, filters: VisualFilter[]): Matrix {
+    return this.tableRows(tid, filters, c1, c2);
   }
 
   private resolveTableRef(n: Node): Table | undefined {
@@ -352,77 +438,462 @@ export class Model {
   private columnOf(n: Node): { table: Table; column: string } | undefined {
     if (n.k !== 'struct' || !n.st.table || !n.st.cols) return undefined;
     const t = this.tableByName(n.st.table);
-    return t ? { table: t, column: n.st.cols[0] } : undefined;
+    if (!t) return undefined;
+    const c = this.column(t.id, n.st.cols[0]);
+    return { table: t, column: c ? c.ds.headers[c.idx] : n.st.cols[0] };
+  }
+
+  /** Every Table[Column] a node mentions. */
+  private columnsIn(n: Node, out: { table: Table; column: string }[] = []): { table: Table; column: string }[] {
+    const c = this.columnOf(n);
+    if (c) out.push(c);
+    if (n.k === 'bin') { this.columnsIn(n.l, out); this.columnsIn(n.r, out); }
+    else if (n.k === 'un' || n.k === 'pct') this.columnsIn(n.e, out);
+    else if (n.k === 'call') n.args.forEach(a => this.columnsIn(a, out));
+    return out;
+  }
+
+  /** Filter context for one row of an iterated table (context transition, as CALCULATE does in DAX). */
+  private transition(filters: VisualFilter[], row: RowCtx): VisualFilter[] {
+    const t = row.t;
+    if (t.base) {
+      const tid = t.base.table;
+      return [...filters.filter(f => f.field.table !== tid), { field: { table: tid, column: ROWID }, values: [String(t.base.idx[row.i])] }];
+    }
+    let out = filters;
+    t.cols.forEach((c, j) => {
+      if (!c.table) return;
+      const col = this.column(c.table, c.column);
+      if (!col) return;
+      out = out.filter(f => !sameCol(f, c.table!, c.column));
+      out = [...out, { field: { table: c.table, column: col.ds.headers[col.idx] }, values: [keyOf(t.rows[row.i][j], col.ds.types[col.idx]).key] }];
+    });
+    return out;
+  }
+
+  /** Value of Table[Column] (or [Column]) in a row context, following relationships like RELATED(). */
+  private rowValue(row: RowCtx, tableId: string | undefined, column: string): { v: Value } | undefined {
+    const t = row.t;
+    const j = t.find(tableId, column);
+    if (j >= 0) return { v: t.rows[row.i][j] };
+    if (tableId && t.base) {
+      const c = this.column(tableId, column);
+      const map = c && this.rowMapper(t.base.table, tableId);
+      if (c && map) { const r = map(t.base.idx[row.i]); return { v: r < 0 ? null : c.ds.cols[c.idx][r] }; }
+    }
+    if (tableId) {
+      // a virtual row (VALUES, SUMMARIZE) holding a key of a table that relates to tableId
+      for (let k = 0; k < t.cols.length; k++) {
+        const from = t.cols[k].table;
+        if (!from || from === tableId) continue;
+        const map = this.rowMapper(from, tableId);
+        const src = this.column(from, t.cols[k].column), c = this.column(tableId, column);
+        if (!map || !src || !c) continue;
+        const key = keyOf(t.rows[row.i][k], 'text').key;
+        const srcCol = src.ds.cols[src.idx];
+        for (let r = 0; r < srcCol.length; r++) {
+          if (keyOf(srcCol[r], 'text').key !== key) continue;
+          const m = map(r);
+          return { v: m < 0 ? null : c.ds.cols[c.idx][m] };
+        }
+      }
+    }
+    return undefined;
+  }
+
+  /** Evaluate a table argument (a table name, FILTER(…), VALUES(…), a column…) to a table value. */
+  private tableArg(n: Node, ctx: EvalContext): DaxTable {
+    const r = evaluate(n, ctx, registry);
+    if (r instanceof DaxTable) return r;
+    if (isError(r)) throw r;
+    if (r instanceof Matrix) return new DaxTable(r.rows, Array.from({ length: r.w }, (_, i) => ({ column: i ? `Value${i + 1}` : 'Value' })));
+    return new DaxTable([[r]], [{ column: 'Value' }]);
+  }
+
+  /** Distinct combinations of some columns of one table. */
+  private distinctOf(cols: { table: Table; column: string }[], filters: VisualFilter[] | null): DaxTable {
+    const tid = cols[0].table.id;
+    if (cols.some(c => c.table.id !== tid)) throw new CellError('#VALUE!', 'All columns must come from the same table');
+    const ds = this.dataset(tid)!;
+    const idx = cols.map(c => { const x = this.column(tid, c.column); if (!x) throw new CellError('#REF!', `No column ${c.table.name}[${c.column}]`); return x.idx; });
+    const mask = filters ? this.masksFor(filters).get(tid) : undefined;
+    const seen = new Set<string>();
+    const rows: Value[][] = [];
+    for (let i = 0; i < ds.rowCount; i++) {
+      if (mask && !mask[i]) continue;
+      const row = idx.map(c => ds.cols[c][i]);
+      const k = row.map((v, j) => keyOf(v, ds.types[idx[j]]).key).join('\u0001');
+      if (seen.has(k)) continue;
+      seen.add(k); rows.push(row);
+    }
+    return new DaxTable(rows, idx.map(c => ({ table: tid, column: ds.headers[c] })));
+  }
+
+  /** Filters that a table value puts on the context when used as a CALCULATE argument. */
+  private tableFilter(out: VisualFilter[], t: DaxTable): VisualFilter[] {
+    if (t.base) {
+      const tid = t.base.table;
+      return [...out.filter(f => f.field.table !== tid), { field: { table: tid, column: ROWID }, values: t.base.idx.map(String) }];
+    }
+    let next = out;
+    t.cols.forEach((c, j) => {
+      if (!c.table) return;
+      const col = this.column(c.table, c.column);
+      if (!col) return;
+      const type = col.ds.types[col.idx];
+      next = [...next.filter(f => !sameCol(f, c.table!, c.column)), { field: { table: c.table, column: col.ds.headers[col.idx] }, values: [...new Set(t.rows.map(r => keyOf(r[j], type).key))] }];
+    });
+    return next;
+  }
+
+  /** Remove filters on a table and on the tables it looks up (DAX's expanded table). */
+  private withoutTable(out: VisualFilter[], tid: string): VisualFilter[] {
+    const tables = this.reachable(tid);
+    return out.filter(f => !(f.field.table && f.field.table !== RELKEY && tables.has(f.field.table)));
+  }
+
+  private relationshipOf(a: Node, b: Node, fn: string): Relationship {
+    const x = this.columnOf(a), y = this.columnOf(b);
+    if (!x || !y) throw new CellError('#VALUE!', `${fn}() expects two columns, e.g. ${fn}(Sales[ShipDate], Dates[Date])`);
+    const same = (t: string, c: string, col: { table: Table; column: string }) => t === col.table.id && c.toLowerCase() === col.column.toLowerCase();
+    const rel = this.wb.relationships.find(r => (same(r.fromTable, r.fromColumn, x) && same(r.toTable, r.toColumn, y)) || (same(r.fromTable, r.fromColumn, y) && same(r.toTable, r.toColumn, x)));
+    if (!rel) throw new CellError('#VALUE!', `There is no relationship between ${x.table.name}[${x.column}] and ${y.table.name}[${y.column}]. Add it on the Relationships tab first.`);
+    return rel;
   }
 
   /** Apply CALCULATE filter arguments to a filter context. */
-  private applyCalcArgs(filters: VisualFilter[], args: Node[], ev: (n: Node) => Result): VisualFilter[] {
+  private applyCalcArgs(filters: VisualFilter[], args: Node[], ctx: EvalContext, depth: number): VisualFilter[] {
+    const ev = (n: Node) => evaluate(n, ctx, registry);
     let out = [...filters];
-    const sameCol = (f: VisualFilter, tid: string, col: string) => f.field.table === tid && f.field.column?.toLowerCase() === col.toLowerCase();
     for (const a of args) {
-      if (a.k === 'call' && TIME_FNS.has(a.name)) {
+      if (a.k === 'call' && (TIME_FNS.has(a.name) || a.name === 'DATESBETWEEN' || a.name === 'DATESINPERIOD')) {
         const col = a.args[0] ? this.columnOf(a.args[0]) : undefined;
         if (!col) throw new CellError('#VALUE!', `${a.name}() expects a date column, e.g. ${a.name}(Sales[Date])`);
         const c = this.column(col.table.id, col.column);
         if (!c) throw new CellError('#REF!', `No column ${col.table.name}[${col.column}]`);
-        const mask = this.masksFor(out).get(col.table.id);
-        let lo = Infinity, hi = -Infinity;
-        c.ds.cols[c.idx].forEach((v, i) => { if (typeof v === 'number' && (!mask || mask[i])) { if (v < lo) lo = v; if (v > hi) hi = v; } });
-        // when grouped by year/quarter/month, the context is the whole period (as with a DAX date table)
-        for (const f of out) {
-          if (!sameCol(f, col.table.id, col.column) || !f.field.dateLevel || f.values?.length !== 1) continue;
-          const b = periodBounds(f.values[0]);
-          if (b) { lo = b[0]; hi = b[1]; }
+        const field = { table: col.table.id, column: c.ds.headers[c.idx] };
+        const extra = a.args.slice(1).map(x => (x.k === 'name' ? x.v : scalar(ev(x))));
+        let from: number, to: number;
+        if (a.name === 'DATESBETWEEN' || a.name === 'DATESINPERIOD') {
+          [from, to] = explicitWindow(a.name, extra, c.ds.cols[c.idx]);
+        } else {
+          const b = this.dateBounds(out, col.table.id, c.ds.headers[c.idx]);
+          if (!b) { out = out.filter(f => !sameCol(f, col.table.id, col.column)); out.push({ field, values: [] }); continue; }
+          [from, to] = timeWindow(a.name, b[0], b[1], extra);
         }
-        if (!isFinite(lo)) { out = out.filter(f => !sameCol(f, col.table.id, col.column)); out.push({ field: { table: col.table.id, column: c.ds.headers[c.idx] }, values: [] }); continue; }
-        const [from, to] = timeWindow(a.name, lo, hi, a.args.slice(1).map(x => scalar(ev(x))));
         out = out.filter(f => !sameCol(f, col.table.id, col.column));
-        out.push({ field: { table: col.table.id, column: c.ds.headers[c.idx] }, op: 'between', value: String(from), value2: String(to + 0.99999) });
+        out.push({ field, op: 'between', value: String(from), value2: String(to + 0.99999) });
         continue;
       }
-      if (a.k === 'call' && (a.name === 'ALL' || a.name === 'REMOVEFILTERS' || a.name === 'ALLSELECTED')) {
-        if (!a.args.length) { out = []; continue; }
+      if (a.k === 'call' && (a.name === 'ALL' || a.name === 'REMOVEFILTERS' || a.name === 'ALLSELECTED' || a.name === 'ALLNOBLANKROW')) {
+        if (!a.args.length) { out = out.filter(f => f.field.table === RELKEY); continue; }
         for (const x of a.args) {
           const t = this.resolveTableRef(x);
-          if (t) { out = out.filter(f => f.field.table !== t.id); continue; }
+          if (t) { out = this.withoutTable(out, t.id); continue; }
           const col = this.columnOf(x);
           if (col) { out = out.filter(f => !sameCol(f, col.table.id, col.column)); continue; }
-          throw new CellError('#VALUE!', 'ALL() expects a table or column');
+          throw new CellError('#VALUE!', `${a.name}() expects a table or column`);
         }
         continue;
       }
-      if (a.k === 'call' && a.name === 'KEEPFILTERS' && a.args[0]) { out = [...out, ...this.applyCalcArgs([], [a.args[0]], ev)]; continue; }
-      if (a.k === 'bin' && ['=', '<>', '<', '>', '<=', '>='].includes(a.op)) {
-        const col = this.columnOf(a.l);
-        if (!col) throw new CellError('#VALUE!', 'CALCULATE filters must look like Table[Column] = value');
-        const v = scalar(ev(a.r));
-        if (isError(v)) throw v;
+      if (a.k === 'call' && a.name === 'ALLEXCEPT') {
+        const t = a.args[0] && this.resolveTableRef(a.args[0]);
+        if (!t) throw new CellError('#VALUE!', 'ALLEXCEPT() expects a table, then the columns to keep');
+        const keep = a.args.slice(1).map(x => this.columnOf(x)).filter((x): x is { table: Table; column: string } => !!x);
+        const tables = this.reachable(t.id);
+        out = out.filter(f => !f.field.table || f.field.table === RELKEY || !tables.has(f.field.table) || keep.some(k => sameCol(f, k.table.id, k.column)));
+        continue;
+      }
+      if (a.k === 'call' && a.name === 'USERELATIONSHIP') {
+        const rel = this.relationshipOf(a.args[0], a.args[1], 'USERELATIONSHIP');
+        out.push({ field: { table: RELKEY, column: rel.id }, op: 'eq', value: 'use' });
+        continue;
+      }
+      if (a.k === 'call' && a.name === 'CROSSFILTER') {
+        const rel = this.relationshipOf(a.args[0], a.args[1], 'CROSSFILTER');
+        const d = a.args[2];
+        const dir = String(d?.k === 'name' ? d.v : d ? scalar(ev(d)) : 'ONEWAY').toUpperCase();
+        out.push({ field: { table: RELKEY, column: rel.id }, op: 'eq', value: dir === 'NONE' ? 'none' : dir === 'BOTH' ? 'both' : 'use' });
+        continue;
+      }
+      if (a.k === 'call' && a.name === 'TREATAS') {
+        const src = this.tableArg(a.args[0], ctx);
+        a.args.slice(1).forEach((x, j) => {
+          const col = this.columnOf(x);
+          if (!col) throw new CellError('#VALUE!', 'TREATAS() expects a table, then the columns it applies to');
+          const c = this.column(col.table.id, col.column);
+          if (!c) throw new CellError('#REF!', `No column ${col.table.name}[${col.column}]`);
+          const type = c.ds.types[c.idx];
+          out = [...out.filter(f => !sameCol(f, col.table.id, col.column)), { field: { table: col.table.id, column: c.ds.headers[c.idx] }, values: [...new Set(src.rows.map(r => keyOf(r[j] ?? null, type).key))] }];
+        });
+        continue;
+      }
+      if (a.k === 'call' && a.name === 'KEEPFILTERS' && a.args[0]) {
+        // add the filter on top of the existing ones instead of replacing them
+        const extra = this.applyCalcArgs([], [a.args[0]], ctx, depth).filter(f => !filters.some(g => JSON.stringify(g) === JSON.stringify(f)));
+        out = [...out, ...extra];
+        continue;
+      }
+      if (a.k === 'bin' && ['=', '<>', '<', '>', '<=', '>=', 'IN'].includes(a.op) && this.columnOf(a.l) && !this.columnsIn(a.r).length) {
+        const col = this.columnOf(a.l)!;
         const c = this.column(col.table.id, col.column);
         if (!c) throw new CellError('#REF!', `No column ${col.table.name}[${col.column}]`);
         const field: FieldRef = { table: col.table.id, column: c.ds.headers[c.idx] };
+        const type = c.ds.types[c.idx];
         out = out.filter(f => !sameCol(f, col.table.id, col.column));
+        if (a.op === 'IN') {
+          const r = ev(a.r);
+          const list = r instanceof Matrix ? r.flat() : [r];
+          out.push({ field, values: list.map(v => keyOf(v, type).key) });
+          continue;
+        }
+        const v = scalar(ev(a.r));
+        if (isError(v)) throw v;
         const opMap: Record<string, CondOp> = { '<>': 'neq', '<': 'lt', '>': 'gt', '<=': 'lte', '>=': 'gte' };
-        if (a.op === '=') out.push({ field, values: [keyOf(v, c.ds.types[c.idx]).key] });
+        if (a.op === '=') out.push({ field, values: [keyOf(v, type).key] });
         else out.push({ field, op: opMap[a.op], value: v === null ? '' : String(v) });
         continue;
       }
-      throw new CellError('#VALUE!', 'Unsupported CALCULATE argument');
+      const cols = this.columnsIn(a);
+      if (a.k === 'bin' || a.k === 'un' || (a.k === 'call' && (a.name === 'NOT' || a.name === 'AND' || a.name === 'OR' || a.name === 'ISBLANK' || a.name === 'CONTAINSSTRING' || a.name === 'SEARCH'))) {
+        // a true/false condition: the rows of its table where it holds, ignoring the filters on the columns it uses
+        if (!cols.length) {
+          const v = scalar(ev(a));
+          if (isError(v)) throw v;
+          if (!v) out = [...out, { field: { table: this.wb.tables[0]?.id ?? '', column: ROWID }, values: [] }];
+          continue;
+        }
+        const tid = cols[0].table.id;
+        if (cols.some(c => c.table.id !== tid)) throw new CellError('#VALUE!', 'A CALCULATE condition can only use columns from one table. Use FILTER() for more.');
+        out = out.filter(f => !cols.some(c => sameCol(f, c.table.id, c.column)) && !(f.field.table === tid && f.field.column === ROWID));
+        const all = this.tableRows(tid, null);
+        const keep: number[] = [];
+        for (let i = 0; i < all.h; i++) {
+          const v = scalar(evaluate(a, this.measureCtx(filters, depth + 1, { t: all, i }, ctx), registry));
+          if (v === true || (typeof v === 'number' && v !== 0)) keep.push(all.base!.idx[i]);
+        }
+        out.push({ field: { table: tid, column: ROWID }, values: keep.map(String) });
+        continue;
+      }
+      // a table: FILTER(…), VALUES(…), ALL(column) with conditions, CALCULATETABLE(…), a table name…
+      const t = this.tableArg(a, ctx);
+      out = this.tableFilter(out, t);
     }
     return out;
   }
 
-  private measureCtx(filters: VisualFilter[], depth: number, rowCtx?: { table: string; row: number }): EvalContext {
+  /** Earliest and latest date of a column in a filter context (whole periods when grouped by year/quarter/month). */
+  private dateBounds(filters: VisualFilter[], tid: string, column: string): [number, number] | null {
+    const c = this.column(tid, column);
+    if (!c) return null;
+    const mask = this.masksFor(filters).get(tid);
+    let lo = Infinity, hi = -Infinity;
+    c.ds.cols[c.idx].forEach((v, i) => { if (typeof v === 'number' && (!mask || mask[i])) { if (v < lo) lo = v; if (v > hi) hi = v; } });
+    for (const f of filters) {
+      if (!sameCol(f, tid, column) || !f.field.dateLevel || f.values?.length !== 1) continue;
+      const b = periodBounds(f.values[0]);
+      if (b) { lo = b[0]; hi = b[1]; }
+    }
+    return isFinite(lo) ? [lo, hi] : null;
+  }
+
+  /** DAX functions that work on tables or need the filter context. Undefined = use the normal function. */
+  private daxFn(name: string, args: Node[], caller: EvalContext, filters: VisualFilter[], depth: number, row?: RowCtx): Result | undefined {
+    const rowCtx = (t: DaxTable, i: number, f = filters) => this.measureCtx(f, depth + 1, { t, i, outer: row }, caller);
+    const evIn = (n: Node, c: EvalContext) => scalar(evaluate(n, c, registry));
+    const orderOf = (n: Node | undefined, dflt: 'asc' | 'desc') => {
+      if (!n || n.k === 'empty') return dflt;
+      const v = n.k === 'name' ? n.v : scalar(evaluate(n, caller, registry));
+      const s = String(v).toUpperCase();
+      return s === 'ASC' || s === '1' || s === 'TRUE' ? 'asc' : 'desc';
+    };
+    if (row && ROW_BLIND.has(name) && args.some(a => a.k === 'struct' && a.st.table && a.st.cols)) {
+      // aggregations ignore the row context: MAX(Sales[Date]) inside FILTER(ALL(…)) is the max under the filters
+      return evaluate({ k: 'call', name, args }, this.measureCtx(filters, depth + 1, undefined, caller), registry);
+    }
+    switch (name) {
+      case 'FILTER': {
+        if (args.length !== 2) return undefined;
+        const t = this.tableArg(args[0], caller);
+        const keep: number[] = [];
+        for (let i = 0; i < t.h; i++) {
+          const v = evIn(args[1], rowCtx(t, i));
+          if (isError(v)) return v;
+          if (v === true || (typeof v === 'number' && v !== 0)) keep.push(i);
+        }
+        return t.subset(keep);
+      }
+      case 'ALL': case 'REMOVEFILTERS': case 'ALLSELECTED': case 'ALLNOBLANKROW': case 'ALLEXCEPT': {
+        if (!args.length) return undefined;
+        const t = this.resolveTableRef(args[0]);
+        if (t) return this.tableRows(t.id, null);
+        const cols = args.map(a => this.columnOf(a));
+        if (cols.some(c => !c)) return undefined;
+        return this.distinctOf(cols as { table: Table; column: string }[], null);
+      }
+      case 'VALUES': case 'DISTINCT': {
+        if (args.length !== 1) return undefined;
+        const t = this.resolveTableRef(args[0]);
+        if (t) return this.tableRows(t.id, filters);
+        const col = this.columnOf(args[0]);
+        if (col) return this.distinctOf([col], filters);
+        return this.tableArg(args[0], caller).distinct();
+      }
+      case 'CALCULATETABLE': {
+        if (!args.length) return undefined;
+        const base = row ? this.transition(filters, row) : filters;
+        const next = this.applyCalcArgs(base, args.slice(1), caller, depth);
+        return this.tableArg(args[0], this.measureCtx(next, depth + 1, undefined, caller));
+      }
+      case 'RELATEDTABLE': {
+        if (!args[0]) return undefined;
+        return this.tableArg(args[0], row ? this.measureCtx(this.transition(filters, row), depth + 1, undefined, caller) : caller);
+      }
+      case 'EARLIER': case 'EARLIEST': {
+        let r = row?.outer;
+        if (name === 'EARLIEST') while (r?.outer) r = r.outer;
+        else for (let n = args[1] ? Number(evIn(args[1], caller)) : 1; n > 1 && r; n--) r = r.outer;
+        if (!r) throw new CellError('#VALUE!', `${name}() only works inside a nested row context, like FILTER inside SUMX`);
+        const n = args[0];
+        if (n?.k !== 'struct' || !n.st.cols) throw new CellError('#VALUE!', `${name}() expects a column`);
+        const tid = n.st.table ? this.tableByName(n.st.table)?.id : undefined;
+        const v = this.rowValue(r, tid, n.st.cols[0]);
+        if (!v) throw new CellError('#REF!', `No column ${n.st.cols[0]} in the outer row`);
+        return v.v;
+      }
+      case 'RANKX': {
+        if (args.length < 2) return undefined;
+        const t = this.tableArg(args[0], caller);
+        const vals: number[] = [];
+        for (let i = 0; i < t.h; i++) { const v = evIn(args[1], rowCtx(t, i)); if (typeof v === 'number') vals.push(v); else if (v === null) vals.push(0); }
+        const cur = args[2] && args[2].k !== 'empty' ? evIn(args[2], caller) : evIn(args[1], caller);
+        if (isError(cur)) return cur;
+        const x = typeof cur === 'number' ? cur : cur === null ? 0 : NaN;
+        if (isNaN(x)) return null;
+        const asc = orderOf(args[3], 'desc') === 'asc';
+        const dense = args[4]?.k === 'name' ? args[4].v.toUpperCase() === 'DENSE' : String(args[4] ? evIn(args[4], caller) : '').toUpperCase() === 'DENSE';
+        const better = (v: number) => (asc ? v < x : v > x);
+        return 1 + (dense ? new Set(vals.filter(better)).size : vals.filter(better).length);
+      }
+      case 'TOPN': {
+        if (args.length < 2) return undefined;
+        const n = Number(evIn(args[0], caller));
+        const t = this.tableArg(args[1], caller);
+        if (!args[2]) return t.subset(Array.from({ length: Math.min(n, t.h) }, (_, i) => i));
+        const asc = orderOf(args[3], 'desc') === 'asc';
+        const keyed = Array.from({ length: t.h }, (_, i) => ({ i, v: evIn(args[2], rowCtx(t, i)) }));
+        keyed.sort((a, b) => (asc ? 1 : -1) * cmp(a.v, b.v));
+        // ties at the cut-off are kept, like DAX
+        let k = Math.min(n, keyed.length);
+        while (k > 0 && k < keyed.length && cmp(keyed[k].v, keyed[k - 1].v) === 0) k++;
+        return t.subset(keyed.slice(0, k).map(x => x.i).sort((a, b) => a - b));
+      }
+      case 'ADDCOLUMNS': {
+        if (args.length < 3) return undefined;
+        const t = this.tableArg(args[0], caller);
+        const names: string[] = [], exprs: Node[] = [];
+        for (let k = 1; k + 1 < args.length; k += 2) { names.push(String(evIn(args[k], caller))); exprs.push(args[k + 1]); }
+        const rows = t.rows.map((r, i) => { const c = rowCtx(t, i); return [...r, ...exprs.map(e => evIn(e, c))]; });
+        return new DaxTable(rows, [...t.cols, ...names.map(column => ({ column }))], t.base);
+      }
+      case 'SELECTCOLUMNS': {
+        if (args.length < 3) return undefined;
+        const t = this.tableArg(args[0], caller);
+        const cols: DaxCol[] = [], exprs: Node[] = [];
+        for (let k = 1; k + 1 < args.length; k += 2) {
+          const col = this.columnOf(args[k + 1]);
+          cols.push({ column: String(evIn(args[k], caller)), table: col?.table.id, source: col?.column });
+          exprs.push(args[k + 1]);
+        }
+        return new DaxTable(t.rows.map((_, i) => { const c = rowCtx(t, i); return exprs.map(e => evIn(e, c)); }), cols);
+      }
+      case 'SUMMARIZE': case 'SUMMARIZECOLUMNS': case 'GROUPBY': {
+        if (name === 'GROUPBY' && !this.resolveTableRef(args[0] ?? { k: 'empty' })) return undefined;
+        let k = 0;
+        let t: DaxTable | null = null;
+        if (name !== 'SUMMARIZECOLUMNS') { t = this.tableArg(args[0], caller); k = 1; }
+        const groups: { table: Table; column: string }[] = [];
+        for (; k < args.length && this.columnOf(args[k]); k++) groups.push(this.columnOf(args[k])!);
+        const names: string[] = [], exprs: Node[] = [];
+        for (; k + 1 < args.length; k += 2) { names.push(String(evIn(args[k], caller))); exprs.push(args[k + 1]); }
+        if (!groups.length) return undefined;
+        if (!t) t = this.tableRows(groups[0].table.id, filters);
+        const seen = new Map<string, Value[]>();
+        for (let i = 0; i < t.h; i++) {
+          const vals = groups.map(g => this.rowValue({ t: t!, i }, g.table.id, g.column)?.v ?? null);
+          const key = vals.map(v => keyOf(v, 'text').key).join('\u0001');
+          if (!seen.has(key)) seen.set(key, vals);
+        }
+        const gt = new DaxTable([...seen.values()], groups.map(g => ({ table: g.table.id, column: g.column })));
+        const rows = gt.rows.map((r, i) => {
+          const c = this.measureCtx(this.transition(filters, { t: gt, i }), depth + 1, undefined, caller);
+          return [...r, ...exprs.map(e => evIn(e, c))];
+        });
+        return new DaxTable(rows, [...gt.cols, ...names.map(column => ({ column }))]);
+      }
+      case 'GENERATESERIES': {
+        if (args.length < 2) return undefined;
+        const a = Number(evIn(args[0], caller)), b = Number(evIn(args[1], caller)), step = args[2] ? Number(evIn(args[2], caller)) : 1;
+        if (!(step > 0) || !isFinite(a) || !isFinite(b)) return new CellError('#VALUE!', 'GENERATESERIES needs a start, an end and a positive step');
+        const rows: Value[][] = [];
+        for (let x = a, n = 0; x <= b + 1e-9 && n < 100000; n++, x = a + n * step) rows.push([cleanNum(x)]);
+        return new DaxTable(rows, [{ column: 'Value' }]);
+      }
+      case 'CONCATENATEX': {
+        if (args.length < 2) return undefined;
+        const t = this.tableArg(args[0], caller);
+        const delim = args[2] ? String(evIn(args[2], caller) ?? '') : '';
+        let items = Array.from({ length: t.h }, (_, i) => ({ v: evIn(args[1], rowCtx(t, i)), o: args[3] ? evIn(args[3], rowCtx(t, i)) : 0 }));
+        if (args[3]) { const asc = orderOf(args[4], 'asc') === 'asc'; items = items.sort((x, y) => (asc ? 1 : -1) * cmp(x.o, y.o)); }
+        return items.filter(x => x.v !== null && x.v !== '').map(x => String(x.v)).join(delim);
+      }
+      case 'ISFILTERED': case 'ISCROSSFILTERED': case 'HASONEFILTER': case 'ISINSCOPE': {
+        const n = args[0];
+        if (!n) return undefined;
+        const t = this.resolveTableRef(n), col = this.columnOf(n);
+        if (!t && !col) return undefined;
+        const tid = (t ?? col!.table).id;
+        const hits = filters.filter(f => f.field.table === tid && (t ? true : sameCol(f, tid, col!.column)) && (f.values || f.op));
+        if (name === 'ISCROSSFILTERED') { const m = this.masksFor(filters).get(tid); return !!m && m.some(x => !x); }
+        if (name === 'ISFILTERED') return hits.length > 0;
+        return hits.some(f => f.values?.length === 1 && !f.field.dateLevel);
+      }
+      case 'FIRSTDATE': case 'LASTDATE': case 'STARTOFMONTH': case 'ENDOFMONTH': case 'STARTOFQUARTER': case 'ENDOFQUARTER': case 'STARTOFYEAR': case 'ENDOFYEAR': case 'FIRSTNONBLANK': case 'LASTNONBLANK': {
+        const col = args[0] && this.columnOf(args[0]);
+        if (!col) return undefined;
+        const b = this.dateBounds(filters, col.table.id, col.column);
+        if (!b) return null;
+        if (name === 'FIRSTNONBLANK' || name === 'LASTNONBLANK') return name === 'FIRSTNONBLANK' ? b[0] : b[1];
+        const [from, to] = timeWindow(name, b[0], b[1], []);
+        return name.startsWith('END') || name === 'LASTDATE' ? to : from;
+      }
+      case 'USERELATIONSHIP': case 'CROSSFILTER': case 'KEEPFILTERS': case 'TREATAS':
+        if (name === 'KEEPFILTERS' && args[0]) return evaluate(args[0], caller, registry);
+        return new CellError('#VALUE!', `${name}() only works as a filter inside CALCULATE`);
+      case 'SELECTEDMEASURE': case 'USERPRINCIPALNAME': case 'USERNAME': case 'PATH':
+        return new CellError('#N/A', `${name}() is part of Power BI features this app does not have (calculation groups, row-level security)`);
+    }
+    return undefined;
+  }
+
+  private measureCtx(filters: VisualFilter[], depth: number, row?: RowCtx, outer?: EvalContext): EvalContext {
+    const measureFilters = () => (row ? this.transition(filters, row) : filters);
     const ctx: EvalContext = {
       row: 0, col: 0,
       range: () => { throw new CellError('#REF!', 'Measures cannot use cell references; use Table[Column]'); },
       struct: st => {
         if (!st.table) {
           const name = st.cols?.[0];
+          if (row && name) {
+            // in a row context: a column of the current row (ADDCOLUMNS and SUMMARIZE names too)
+            const v = this.rowValue(row, undefined, name);
+            if (v) return v.v;
+          }
           const mm = name ? this.measureByName(name) : undefined;
-          if (mm) return this.evalMeasure(mm, filters, depth + 1);
-          if (rowCtx && name) {
-            const c = this.column(rowCtx.table, name);
-            if (c) return c.ds.cols[c.idx][rowCtx.row];
+          if (mm) return this.evalMeasure(mm, measureFilters(), depth + 1);
+          if (row && name && row.t.base) {
+            const c = this.column(row.t.base.table, name);
+            if (c) return c.ds.cols[c.idx][row.t.base.idx[row.i]];
           }
           throw new CellError('#NAME?', `Unknown measure [${name}]`);
         }
@@ -436,38 +907,35 @@ export class Model {
           c1 = c2 = a;
           if (st.cols[1]) { const b = ds.colIndex.get(st.cols[1].toLowerCase()); if (b !== undefined) c2 = b; }
         }
-        if (rowCtx && st.cols && c1 === c2) {
+        if (row && st.cols && c1 === c2) {
           // row context: the value in the current row (or the related row, like RELATED())
-          const map = this.rowMapper(rowCtx.table, t.id);
-          if (map) { const r = map(rowCtx.row); return r < 0 ? null : ds.cols[c1][r]; }
+          const v = this.rowValue(row, t.id, ds.headers[c1]);
+          if (v) return v.v;
         }
         return this.tableMatrix(t.id, Math.min(c1, c2), Math.max(c1, c2), filters);
       },
       name: name => {
         const mm = this.measureByName(name);
-        if (mm) return this.evalMeasure(mm, filters, depth + 1);
+        if (mm) return this.evalMeasure(mm, measureFilters(), depth + 1);
         const t = this.tableByName(name);
-        if (t) { const ds = this.dataset(t.id)!; return this.tableMatrix(t.id, 0, ds.headers.length - 1, filters); }
+        if (t) return this.tableRows(t.id, filters);
+        if (outer) return outer.name(name);
         return new CellError('#NAME?', `Unknown name ${name}`);
       },
-      calculate: nodes => {
+      omitted: outer?.omitted,
+      calculate: (nodes, caller) => {
         if (!nodes.length) throw new CellError('#VALUE!');
-        const ev = (n: Node) => evaluate(n, ctx, registry);
-        const next = this.applyCalcArgs(filters, nodes.slice(1), ev);
-        return evaluate(nodes[0], this.measureCtx(next, depth + 1, rowCtx), registry);
+        const next = this.applyCalcArgs(measureFilters(), nodes.slice(1), caller ?? ctx, depth);
+        // the row context became filters, so columns now mean the filtered column again
+        return evaluate(nodes[0], this.measureCtx(next, depth + 1, undefined, caller ?? outer), registry);
       },
-      iterate: (tableNode, expr) => {
-        const t = this.resolveTableRef(tableNode);
-        if (!t) throw new CellError('#VALUE!', 'The first argument must be a table name');
-        const ds = this.dataset(t.id)!;
-        const mask = this.masksFor(filters).get(t.id);
+      iterate: (tableNode, expr, caller) => {
+        const t = this.tableArg(tableNode, caller ?? ctx);
         const out: Value[] = [];
-        for (let r = 0; r < ds.rowCount; r++) {
-          if (mask && !mask[r]) continue;
-          out.push(scalar(evaluate(expr, this.measureCtx(filters, depth + 1, { table: t.id, row: r }), registry)));
-        }
+        for (let i = 0; i < t.h; i++) out.push(scalar(evaluate(expr, this.measureCtx(filters, depth + 1, { t, i, outer: row }, caller ?? outer), registry)));
         return out;
       },
+      dax: (name, args, caller) => this.daxFn(name, args, caller, filters, depth, row),
     };
     return ctx;
   }
@@ -491,7 +959,26 @@ export class Model {
 
 // ── Time intelligence ──────────────────────────────────────────────────
 
-const TIME_FNS = new Set(['DATESYTD', 'DATESMTD', 'DATESQTD', 'SAMEPERIODLASTYEAR', 'DATEADD', 'PREVIOUSMONTH', 'PREVIOUSQUARTER', 'PREVIOUSYEAR', 'NEXTMONTH', 'NEXTYEAR', 'PARALLELPERIOD']);
+const TIME_FNS = new Set(['DATESYTD', 'DATESMTD', 'DATESQTD', 'SAMEPERIODLASTYEAR', 'DATEADD', 'PREVIOUSMONTH', 'PREVIOUSQUARTER', 'PREVIOUSYEAR', 'PREVIOUSDAY', 'NEXTDAY', 'NEXTMONTH', 'NEXTQUARTER', 'NEXTYEAR', 'PARALLELPERIOD',
+  'FIRSTDATE', 'LASTDATE', 'STARTOFMONTH', 'ENDOFMONTH', 'STARTOFQUARTER', 'ENDOFQUARTER', 'STARTOFYEAR', 'ENDOFYEAR']);
+
+/** DATESBETWEEN(dates, start, end) and DATESINPERIOD(dates, start, count, interval). */
+function explicitWindow(fn: string, extra: Value[], col: Value[]): [number, number] {
+  const nums = col.filter((v): v is number => typeof v === 'number');
+  const min = nums.length ? Math.min(...nums) : 0, max = nums.length ? Math.max(...nums) : 0;
+  const date = (v: Value, dflt: number) => (typeof v === 'number' ? Math.floor(v) : v === null || v === '' ? dflt : NaN);
+  if (fn === 'DATESBETWEEN') {
+    const a = date(extra[0], min), b = date(extra[1], max);
+    if (isNaN(a) || isNaN(b)) throw new CellError('#VALUE!', 'DATESBETWEEN needs a start and an end date');
+    return [a, b];
+  }
+  const start = date(extra[0], max);
+  const n = typeof extra[1] === 'number' ? extra[1] : 0;
+  const unit = String(extra[2] ?? 'DAY').toUpperCase();
+  if (isNaN(start)) throw new CellError('#VALUE!', 'DATESINPERIOD needs a start date');
+  const end = unit.startsWith('DAY') ? start + n : shiftSerial(start, unit.startsWith('YEAR') ? n * 12 : unit.startsWith('QUARTER') ? n * 3 : n);
+  return n < 0 ? [end + 1, start] : [start, end - 1];
+}
 
 function shiftSerial(serial: number, months: number): number {
   const p = serialToParts(Math.floor(serial));
@@ -524,6 +1011,17 @@ function timeWindow(fn: string, lo: number, hi: number, extra: Value[]): [number
     case 'PREVIOUSQUARTER': { const q = Math.floor((L.m - 1) / 3) * 3 + 1; return [monthStart(L.y, q - 3), monthEnd(L.y, q - 1)]; }
     case 'PREVIOUSYEAR': return [dateToSerial(L.y - 1, 1, 1), dateToSerial(L.y - 1, 12, 31)];
     case 'NEXTYEAR': return [dateToSerial(H.y + 1, 1, 1), dateToSerial(H.y + 1, 12, 31)];
+    case 'NEXTQUARTER': { const q = Math.floor((H.m - 1) / 3) * 3 + 1; return [monthStart(H.y, q + 3), monthEnd(H.y, q + 5)]; }
+    case 'PREVIOUSDAY': return [Math.floor(lo) - 1, Math.floor(lo) - 1];
+    case 'NEXTDAY': return [Math.floor(hi) + 1, Math.floor(hi) + 1];
+    case 'FIRSTDATE': return [Math.floor(lo), Math.floor(lo)];
+    case 'LASTDATE': return [Math.floor(hi), Math.floor(hi)];
+    case 'STARTOFMONTH': { const d = monthStart(L.y, L.m); return [d, d]; }
+    case 'ENDOFMONTH': { const d = monthEnd(H.y, H.m); return [d, d]; }
+    case 'STARTOFQUARTER': { const d = monthStart(L.y, Math.floor((L.m - 1) / 3) * 3 + 1); return [d, d]; }
+    case 'ENDOFQUARTER': { const d = monthEnd(H.y, Math.floor((H.m - 1) / 3) * 3 + 3); return [d, d]; }
+    case 'STARTOFYEAR': { const d = dateToSerial(L.y, 1, 1); return [d, d]; }
+    case 'ENDOFYEAR': { const d = dateToSerial(H.y, 12, 31); return [d, d]; }
     case 'DATEADD': case 'PARALLELPERIOD': {
       const n = typeof extra[0] === 'number' ? extra[0] : 0;
       const unit = String(extra[1] ?? 'MONTH').toUpperCase();

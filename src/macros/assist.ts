@@ -33,6 +33,10 @@ export const ASSIST_GUIDE = [
   'delete column Notes',
   'hide sheet Old',
   'add a bar chart of Amount by Region',
+  'create a measure for Amount year to date',
+  'create a measure for Amount vs last year',
+  'create a measure for rank Region by Amount',
+  'create a measure for Amount where City is "Pune"',
 ];
 
 const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n) : s);

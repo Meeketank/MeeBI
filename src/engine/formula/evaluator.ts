@@ -28,8 +28,10 @@ export interface EvalContext {
   /** Used by INDIRECT / OFFSET: returns the used extent to clip whole-column refs. */
   usedExtent?(sheet: string | undefined): { rows: number; cols: number };
   /** Data-model hooks (measures): CALCULATE filter modification and X-iterators with row context. */
-  calculate?(args: Node[]): Result;
-  iterate?(table: Node, expr: Node): Value[];
+  calculate?(args: Node[], caller?: EvalContext): Result;
+  iterate?(table: Node, expr: Node, caller?: EvalContext): Value[];
+  /** Data-model functions that need filter context (FILTER over a table, VALUES, RANKX…). Undefined = not handled. */
+  dax?(name: string, args: Node[], caller: EvalContext): Result | undefined;
   /** Workbook information for SHEET, SHEETS, CELL, FORMULATEXT, ISFORMULA. */
   info?: {
     sheetIndex(sheet?: string): number;     // 1-based; 0 = no such sheet
@@ -199,9 +201,24 @@ export function evaluate(node: Node, ctx: EvalContext, fns: FunctionRegistry): R
         });
       }
       if (['=', '<>', '<', '>', '<=', '>='].includes(node.op)) return lift([l, r], (a, b) => compareOp(node.op, a, b));
+      if (node.op === '&&' || node.op === '||') {
+        return lift([l, r], (a, b) => {
+          const x = truthy(a); if (isError(x)) return x;
+          const y = truthy(b); if (isError(y)) return y;
+          return node.op === '&&' ? x && y : x || y;
+        });
+      }
+      if (node.op === 'IN') {
+        const list = r instanceof Matrix ? r.flat() : [r];
+        return lift([l], a => list.some(b => compareOp('=', a, b) === true));
+      }
       return lift([l, r], (a, b) => arith(node.op, a, b));
     }
     case 'call': {
+      if (ctx.dax) {
+        const d = ctx.dax(node.name, node.args, ctx);
+        if (d !== undefined) return d;
+      }
       const f = fns.get(node.name);
       if (!f) {
         // a LAMBDA stored in a LET variable or a defined name: MYFN(x)
@@ -219,4 +236,15 @@ export function evaluate(node: Node, ctx: EvalContext, fns: FunctionRegistry): R
       }
     }
   }
+}
+
+function truthy(v: Value): boolean | CellError {
+  if (isError(v)) return v;
+  if (typeof v === 'boolean') return v;
+  if (typeof v === 'number') return v !== 0;
+  if (v === null || v === '') return false;
+  const u = v.toUpperCase();
+  if (u === 'TRUE') return true;
+  if (u === 'FALSE') return false;
+  return err('#VALUE!');
 }
