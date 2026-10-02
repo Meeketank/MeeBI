@@ -295,7 +295,7 @@ export interface FieldRef {
 export type VisualType =
   | 'card' | 'multiCard' | 'bar' | 'column' | 'stackedBar' | 'stackedColumn' | 'percentColumn'
   | 'line' | 'area' | 'combo' | 'pie' | 'donut' | 'scatter' | 'waterfall' | 'funnel' | 'gauge'
-  | 'table' | 'matrix' | 'slicer' | 'text' | 'treemap' | 'narrative';
+  | 'table' | 'matrix' | 'slicer' | 'text' | 'treemap' | 'narrative' | 'kpi' | 'decomposition';
 
 export interface VisualFilter {
   field: FieldRef;
@@ -311,7 +311,8 @@ export interface Visual {
   category: FieldRef[];     // axis / rows / slicer field
   series?: FieldRef;        // legend / matrix columns
   values: FieldRef[];       // measures / aggregated columns
-  secondary?: FieldRef[];   // combo line values, gauge target, scatter y
+  secondary?: FieldRef[];   // combo line values, gauge target, scatter y, KPI target
+  multiples?: FieldRef;     // small multiples: one small chart per value of this field
   filters: VisualFilter[];
   sort?: { by: 'category' | 'value'; dir: 'asc' | 'desc' };
   topN?: number;
@@ -328,6 +329,15 @@ export interface Visual {
     trend?: boolean;        // linear trend line
     forecast?: number;      // periods to forecast along the trend
     colorScale?: boolean;   // table/matrix background scale
+    dataBars?: boolean;     // table/matrix bars behind the numbers
+    stepped?: boolean;      // matrix: stepped (indented) rows; false shows one column per row field
+    subtotals?: boolean;    // matrix: subtotals on parent rows (default on)
+    interactions?: 'filter' | 'none';   // how this visual reacts when another visual is clicked
+    syncGroup?: string;     // slicers: slicers in the same group share their selection across pages
+    tooltipPage?: string;   // report page shown as the hover tooltip
+    multiplesCols?: number; // small multiples: charts per row (automatic when empty)
+    lowerIsBetter?: boolean;// KPI: a value below target is good (costs, returns, days)
+    treePath?: { dim: number; key?: string }[];  // decomposition tree: the expanded path
   };
 }
 
@@ -336,12 +346,33 @@ export interface ReportPage {
   name: string;
   visuals: Visual[];
   filters: VisualFilter[];  // page-level filters
+  drillThrough?: FieldRef[];  // this page is a drill-through target for these fields
+  tooltip?: boolean;          // this page is a tooltip page (shown when hovering other visuals)
+  hidden?: boolean;           // hidden while presenting
+}
+
+/** Colours of a report. Same shape as the useful part of a Power BI theme file. */
+export interface ReportTheme {
+  name: string;
+  dataColors: string[];
+  background: string;   // canvas behind the visuals
+  card: string;         // visual background
+  foreground: string;   // titles and numbers
+  muted: string;        // axis labels and secondary text
+  grid: string;         // gridlines
+  border: string;       // visual borders
+  accent: string;       // selections, slicer buttons
+  good: string;         // KPI on target
+  bad: string;          // KPI off target
+  dark?: boolean;
 }
 
 export interface Report {
   id: string;
   name: string;
   pages: ReportPage[];
+  theme?: ReportTheme;
+  kioskSeconds?: number;      // kiosk mode: seconds on each page before moving to the next
 }
 
 export interface PivotDef {

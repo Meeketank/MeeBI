@@ -1,7 +1,12 @@
-import { useMemo } from 'react';
+import { createContext, useContext, useMemo } from 'react';
 import { useStore } from '../../store/store';
-import type { Visual, VisualFilter, ReportPage, FieldRef } from '../../engine/types';
+import type { Visual, VisualFilter, ReportPage, FieldRef, ReportTheme } from '../../engine/types';
 import { runQuery, type QueryResult } from '../../engine/query';
+import { DEFAULT_THEME } from '../../engine/reportTheme';
+
+/** The colours of the report being shown. */
+export const ThemeContext = createContext<ReportTheme>(DEFAULT_THEME);
+export const useReportTheme = () => useContext(ThemeContext);
 
 // Validated categorical palette (fixed order; see the dataviz reference palette).
 export const PALETTE = ['#2a78d6', '#eb6834', '#1baf7a', '#eda100', '#e87ba4', '#008300', '#4a3aa7', '#e34948'];
@@ -12,16 +17,24 @@ export const VISUAL_LABEL: Record<Visual['type'], string> = {
   card: 'Card', multiCard: 'Multi-row card', bar: 'Bar chart', column: 'Column chart', stackedBar: 'Stacked bar', stackedColumn: 'Stacked column',
   percentColumn: '100% stacked column', line: 'Line chart', area: 'Area chart', combo: 'Column & line', pie: 'Pie chart', donut: 'Donut chart',
   scatter: 'Scatter chart', waterfall: 'Waterfall', funnel: 'Funnel', gauge: 'Gauge', table: 'Table', matrix: 'Matrix', slicer: 'Slicer', text: 'Text box', treemap: 'Treemap', narrative: 'Smart narrative',
+  kpi: 'KPI', decomposition: 'Decomposition tree',
 };
 
-/** Filters that apply to a visual: page filters, other slicers, cross-filter, and its own filters. */
-export function effectiveFilters(page: ReportPage, v: Visual, cross?: { visualId: string; filters: VisualFilter[] }): VisualFilter[] {
-  const out: VisualFilter[] = [...page.filters.filter(f => f.values || f.op)];
+/** Chart types that can be split into small multiples. */
+export const MULTIPLES_TYPES: Visual['type'][] = ['column', 'bar', 'stackedColumn', 'stackedBar', 'percentColumn', 'line', 'area', 'pie', 'donut'];
+export const hasMultiples = (v: Visual) => !!v.multiples && MULTIPLES_TYPES.includes(v.type);
+
+/**
+ * Filters that apply to a visual: page filters, a drill-through, other slicers, the selection in
+ * another visual (unless this visual is set to ignore it), and its own filters.
+ */
+export function effectiveFilters(page: ReportPage, v: Visual, cross?: { visualId: string; filters: VisualFilter[] }, drill?: VisualFilter[]): VisualFilter[] {
+  const out: VisualFilter[] = [...page.filters.filter(f => f.values || f.op), ...(drill ?? [])];
   for (const other of page.visuals) {
     if (other.id === v.id || other.type !== 'slicer') continue;
     for (const f of other.filters) if (f.values || f.op) out.push(f);
   }
-  if (cross && cross.visualId !== v.id) out.push(...cross.filters);
+  if (cross && cross.visualId !== v.id && v.format.interactions !== 'none') out.push(...cross.filters);
   if (v.type !== 'slicer') for (const f of v.filters) if (f.values || f.op) out.push(f);
   return out;
 }
@@ -29,16 +42,18 @@ export function effectiveFilters(page: ReportPage, v: Visual, cross?: { visualId
 export function useVisualQuery(v: Visual, filters: VisualFilter[]): QueryResult | null {
   const model = useStore(s => s.model);
   const gen = useStore(s => s.gen);
-  const key = JSON.stringify([v.type, v.category, v.series, v.values, v.secondary, v.sort, v.topN, filters]);
+  const key = JSON.stringify([v.type, v.category, v.series, v.values, v.secondary, v.multiples, v.sort, v.topN, filters]);
   return useMemo(() => {
-    if (v.type === 'slicer' || v.type === 'text' || v.type === 'matrix' || v.type === 'narrative') return null;
-    const values = [...v.values, ...(v.type === 'combo' || v.type === 'scatter' || v.type === 'gauge' || v.type === 'card' ? v.secondary ?? [] : [])];
+    if (v.type === 'slicer' || v.type === 'text' || v.type === 'matrix' || v.type === 'narrative' || v.type === 'decomposition') return null;
+    const values = [...v.values, ...(v.type === 'combo' || v.type === 'scatter' || v.type === 'gauge' || v.type === 'card' || v.type === 'kpi' ? v.secondary ?? [] : [])];
     if (!values.length && v.type !== 'table') return null;
     if (v.type === 'table' && !v.category.length && !values.length) return null;
     const needsSeries = ['bar', 'column', 'stackedBar', 'stackedColumn', 'percentColumn', 'line', 'area'].includes(v.type);
+    if (v.type === 'kpi') return runQuery(model, { category: v.category.slice(0, 1), values, filters, sort: { by: 'category', dir: 'asc' }, maxGroups: 5000 });
     const defaultSort = v.sort ?? defaultSortFor(v, model.columnType(v.category[0] ?? {}));
+    const multiples = hasMultiples(v) ? [v.multiples!] : [];
     return runQuery(model, {
-      category: v.type === 'card' || v.type === 'multiCard' || v.type === 'gauge' ? [] : v.category,
+      category: v.type === 'card' || v.type === 'multiCard' || v.type === 'gauge' ? [] : [...multiples, ...v.category],
       series: needsSeries ? v.series : undefined,
       values, filters, sort: defaultSort, topN: v.topN, maxGroups: 5000,
     });
@@ -64,6 +79,8 @@ export function wellsFor(t: Visual['type']): { category?: string; series?: strin
     case 'table': return { category: 'Columns (group by)', values: 'Values' };
     case 'matrix': return { category: 'Rows', series: 'Columns', values: 'Values' };
     case 'slicer': return { category: 'Field', maxCategory: 1 };
+    case 'kpi': return { values: 'Value', maxValues: 1, category: 'Trend axis (a date, e.g. month)', maxCategory: 1, secondary: 'Target (optional)', maxSecondary: 1 };
+    case 'decomposition': return { values: 'Analyse', maxValues: 1, category: 'Explain by' };
     case 'text': case 'narrative': return {};
   }
 }
