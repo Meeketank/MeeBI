@@ -11,6 +11,35 @@ import { makeConditionTest } from '../engine/model';
 import { currencyFormat, defaultCurrencyCode } from '../engine/currency';
 import { askConfirm, askText } from '../ui/ask';
 import { formatValue } from '../engine/format';
+import { measureFromEnglish } from '../engine/quickMeasures';
+
+/** What sheet.stat / sheet.statBy can work out: the usual five, plus median, mode, spread and more ("p90" is the 90th percentile). */
+export type StatFn = 'sum' | 'average' | 'count' | 'min' | 'max' | 'median' | 'mode' | 'stdev' | 'stdevp' | 'variance' | 'distinct' | 'range' | 'product' | 'geomean' | `p${number}`;
+
+export function reduceStat(fn: StatFn, nums: number[], vals: unknown[], count: number): number {
+  if (fn === 'count') return count;
+  if (fn === 'distinct') return new Set(vals.map(v => (typeof v === 'string' ? v.trim().toLowerCase() : String(v)))).size;
+  if (!nums.length) return 0;
+  const sum = nums.reduce((a, x) => a + x, 0), mean = sum / nums.length;
+  const sorted = () => [...nums].sort((a, b) => a - b);
+  const pct = (k: number) => { const xs = sorted(), pos = k * (xs.length - 1), lo = Math.floor(pos); return xs[lo] + (xs[Math.min(lo + 1, xs.length - 1)] - xs[lo]) * (pos - lo); };
+  const vari = (sample: boolean) => (nums.length < (sample ? 2 : 1) ? 0 : nums.reduce((a, x) => a + (x - mean) ** 2, 0) / (nums.length - (sample ? 1 : 0)));
+  switch (fn) {
+    case 'sum': return sum;
+    case 'average': return mean;
+    case 'min': return Math.min(...nums);
+    case 'max': return Math.max(...nums);
+    case 'median': return pct(0.5);
+    case 'mode': { const m = new Map<number, number>(); let best = nums[0], n = 0; for (const x of nums) { const k = (m.get(x) ?? 0) + 1; m.set(x, k); if (k > n) { n = k; best = x; } } return best; }
+    case 'stdev': return Math.sqrt(vari(true));
+    case 'stdevp': return Math.sqrt(vari(false));
+    case 'variance': return vari(true);
+    case 'range': return Math.max(...nums) - Math.min(...nums);
+    case 'product': return nums.reduce((a, x) => a * x, 1);
+    case 'geomean': return nums.some(x => x <= 0) ? 0 : Math.exp(nums.reduce((a, x) => a + Math.log(x), 0) / nums.length);
+    default: { const k = Number(String(fn).slice(1)); return isFinite(k) ? pct(Math.min(100, Math.max(0, k)) / 100) : 0; }
+  }
+}
 
 export interface MacroResult { ok: boolean; output: string[]; error?: string; ms: number }
 
@@ -310,44 +339,39 @@ function sheetApi(initialName: string) {
       return `${label}:${colToLetters(b.c2)}${r + 1}`;
     },
     /** Sum / average / count / min / max of a column (numbers only for the maths ones). */
-    stat(column: string, fn: 'sum' | 'average' | 'count' | 'min' | 'max', where: MacroCondition[] = []): number {
+    stat(column: string, fn: StatFn, where: MacroCondition[] = []): number {
       const sh = s(), b = dataBlock(sh);
       if (!b) return 0;
       // "count" with no column counts rows
       const c = column ? lettersToCol(this.findColumn(column)) : -1;
       const conds = where.map(([col, o, v, v2]) => ({ c: lettersToCol(this.findColumn(col, hintOf(o ?? 'eq', v))), test: condTest(o ?? 'eq', v, v2) }));
-      const nums: number[] = [];
+      const nums: number[] = [], vals: unknown[] = [];
       let count = 0;
       for (let r = b.r1 + 1; r <= b.r2; r++) {
         if (!conds.every(k => k.test(st().engine.getValue(sh.id, r, k.c)))) continue;
         if (c < 0) { let any = false; for (let j = b.c1; j <= b.c2 && !any; j++) { const x = st().engine.getValue(sh.id, r, j); any = x !== null && x !== ''; } if (any) count++; continue; }
-        const v = st().engine.getValue(sh.id, r, c); if (v !== null && v !== '') count++; if (typeof v === 'number') nums.push(v);
+        const v = st().engine.getValue(sh.id, r, c); if (v !== null && v !== '') { count++; vals.push(v); } if (typeof v === 'number') nums.push(v);
       }
-      if (fn === 'count') return count;
-      if (!nums.length) return 0;
-      if (fn === 'sum') return nums.reduce((a, x) => a + x, 0);
-      if (fn === 'average') return nums.reduce((a, x) => a + x, 0) / nums.length;
-      return fn === 'min' ? Math.min(...nums) : Math.max(...nums);
+      return reduceStat(fn, nums, vals, count);
     },
     /** One number per value of a column: statBy("Grade", "", "count") → [["G4", 12], ["G3", 7]], biggest first. */
-    statBy(by: string, column: string, fn: 'sum' | 'average' | 'count' | 'min' | 'max', where: MacroCondition[] = []): [string, number][] {
+    statBy(by: string, column: string, fn: StatFn, where: MacroCondition[] = []): [string, number][] {
       const sh = s(), b = dataBlock(sh);
       if (!b) return [];
       const g = lettersToCol(this.findColumn(by));
       const c = column ? lettersToCol(this.findColumn(column)) : -1;
       const conds = where.map(([col, o, v, v2]) => ({ c: lettersToCol(this.findColumn(col, hintOf(o ?? 'eq', v))), test: condTest(o ?? 'eq', v, v2) }));
-      const groups = new Map<string, { label: string; n: number; nums: number[] }>();
+      const groups = new Map<string, { label: string; n: number; nums: number[]; vals: unknown[] }>();
       for (let r = b.r1 + 1; r <= b.r2; r++) {
         if (!conds.every(k => k.test(st().engine.getValue(sh.id, r, k.c)))) continue;
         const kv = st().engine.getValue(sh.id, r, g);
         const label = kv === null || kv === '' ? '(Blank)' : String(kv).trim();
-        const x = groups.get(label.toLowerCase()) ?? { label, n: 0, nums: [] };
+        const x = groups.get(label.toLowerCase()) ?? { label, n: 0, nums: [], vals: [] };
         groups.set(label.toLowerCase(), x);
         if (c < 0) { x.n++; continue; }
-        const v = st().engine.getValue(sh.id, r, c); if (v !== null && v !== '') x.n++; if (typeof v === 'number') x.nums.push(v);
+        const v = st().engine.getValue(sh.id, r, c); if (v !== null && v !== '') { x.n++; x.vals.push(v); } if (typeof v === 'number') x.nums.push(v);
       }
-      const agg = (x: { n: number; nums: number[] }) => fn === 'count' ? x.n : !x.nums.length ? 0 : fn === 'sum' ? x.nums.reduce((a, v) => a + v, 0) : fn === 'average' ? x.nums.reduce((a, v) => a + v, 0) / x.nums.length : fn === 'min' ? Math.min(...x.nums) : Math.max(...x.nums);
-      return [...groups.values()].map(x => [x.label, agg(x)] as [string, number]).sort((a, b2) => b2[1] - a[1]);
+      return [...groups.values()].map(x => [x.label, reduceStat(fn, x.nums, x.vals, x.n)] as [string, number]).sort((a, b2) => b2[1] - a[1]);
     },
     /** Sort the data block by a column (heading name or letter). */
     sortBy(column: string, ascending = true) {
@@ -412,6 +436,26 @@ function workbookApi() {
       if (!m) throw new Error(`No measure named "${name}"`);
       return plain(s.model.evalMeasure(m, []));
     },
+    /** Add a measure, e.g. wb.addMeasure("Total Revenue", "SUM(Sales[Revenue])"). */
+    addMeasure(name: string, formula: string, table?: string, format?: string): string {
+      const s = st();
+      const t = (table && s.wb.tables.find(x => x.name.toLowerCase() === table.toLowerCase())) || s.wb.tables[0];
+      if (!t) throw new Error('Make a table first: the data model has no tables');
+      let n = name.trim() || 'Measure', k = 2;
+      while (s.wb.measures.some(m => m.name.toLowerCase() === n.toLowerCase())) n = `${name.trim()} ${k++}`;
+      st().addMeasure({ name: n, tableId: t.id, formula: formula.replace(/^=/, ''), format: format ?? '#,##0.##' });
+      return n;
+    },
+    /** Write a measure from a description, e.g. wb.addMeasureFromWords("revenue year to date"). */
+    addMeasureFromWords(words: string): string {
+      const s = st();
+      const m = measureFromEnglish(s.model, words);
+      if (!m) throw new Error(`I could not work out a measure from "${words}". Name a column or measure, e.g. "revenue year to date" or "rank customers by sales".`);
+      const t = s.wb.tables.find(x => m.formula.includes(x.name + '[') || m.formula.includes(`'${x.name}'[`)) ?? s.wb.tables[0];
+      const name = this.addMeasure(m.name, m.formula, t?.name, m.format === 'percent' ? '0.0%' : m.format === 'whole' ? '#,##0' : '#,##0.##');
+      st().toast(`Measure "${name}" added. Find it under Data, Measures.`, 'success');
+      return name;
+    },
     recalculate() { const s = st(); s.engine.fullRecalc(s.wb); useStore.setState({ gen: s.engine.generation }); },
   };
 }
@@ -471,6 +515,7 @@ export const MACRO_API_DOC = `// Objects available in a macro:
 // wb.sheet("Sales")            wb.addSheet("Summary")     wb.sheets
 // wb.table("Sales")  → array of row objects              wb.evaluate("SUM(Sales[Revenue])")
 // wb.measure("Total Revenue")  await ui.prompt("Your name?")   ui.alert("Done!")
+// wb.addMeasure("Total Revenue", "SUM(Sales[Revenue])")  wb.addMeasureFromWords("revenue year to date")
 //
 // Working with data by column heading:
 // sheet.findColumn("Name") → "B"          sheet.filter("Name", "eq", "Raju")

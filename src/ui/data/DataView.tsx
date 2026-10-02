@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { askConfirm } from '../ask';
 import { Database, Table2, Link2, Calculator, Plus, Trash2, ExternalLink, LayoutGrid, Wand2, MoreHorizontal, AlertTriangle, CheckCircle2, ArrowRight, Sparkles, Stethoscope } from 'lucide-react';
 import { useStore } from '../../store/store';
@@ -11,6 +11,7 @@ import { formatValue, describeFormat } from '../../engine/format';
 import { rangeToA1 } from '../../engine/address';
 import { Btn, EditableText, EmptyState, Select, TextInput, Field, Menu, cx, Checkbox, Modal } from '../common';
 import { typeIcon } from '../fields';
+import { DescribeMeasure, QuickMeasureDialog, WhatIfDialog, DaxSuggest, formatFor } from './MeasureTools';
 
 type Tab = 'tables' | 'relationships' | 'measures';
 
@@ -24,7 +25,7 @@ export function DataView() {
     return (
       <EmptyState icon={<Database className="h-6 w-6" />} title="Your data model is empty"
         action={<Btn variant="primary" onClick={() => useStore.getState().setView('sheet')}>Go to sheets</Btn>}>
-        Tables are the building blocks for pivots and reports. Select a range with a header row and press <b>Ctrl+T</b>, or import an Excel/CSV file. Tables are detected automatically.
+        Tables are the building blocks for pivots and reports. Select a range with a header row and press <b>Ctrl+T</b>, or import an Excel or CSV file. Tables are found automatically.
       </EmptyState>
     );
   }
@@ -144,7 +145,7 @@ function TableDetails({ table }: { table: Table }) {
                 <td className="px-3 py-1.5 text-right tabular-nums text-slate-600">{c.distinct.toLocaleString()}</td>
                 <td className={cx('px-3 py-1.5 text-right tabular-nums', c.blanks ? 'text-amber-700' : 'text-slate-400')}>{c.blanks.toLocaleString()}</td>
                 <td className="max-w-[280px] truncate px-3 py-1.5 text-xs text-slate-500">
-                  {c.type === 'number' || c.type === 'date' ? `${fmtNum(c.min, c.fmt)} to ${fmtNum(c.max, c.fmt)}` : c.samples.join(', ')}
+                  {c.type === 'number' || c.type === 'date' ? `${fmtNum(c.min, c.fmt)} → ${fmtNum(c.max, c.fmt)}` : c.samples.join(', ')}
                 </td>
                 <td className="px-1">
                   <Menu align="end" trigger={() => <button type="button" className="rounded p-1 text-slate-400 hover:bg-slate-200 hover:text-slate-700" title="Transform column"><Wand2 className="h-3.5 w-3.5" /></button>} items={[
@@ -268,7 +269,7 @@ function Relationships() {
     const u = uniqueness(model, toT, toC);
     if (u.unique) return { ok: true, msg: `One ${tname(toT)} row per ${toC}; many ${tname(fromT)} rows can point to it.` };
     const uf = uniqueness(model, fromT, fromC);
-    if (uf.unique) return { ok: false, swap: true, msg: `${tname(toT)}[${toC}] has duplicate values, but ${tname(fromT)}[${fromC}] is unique, so swap the direction.` };
+    if (uf.unique) return { ok: false, swap: true, msg: `${tname(toT)}[${toC}] has duplicate values, but ${tname(fromT)}[${fromC}] is unique. Swap the direction.` };
     return { ok: false, msg: `Neither column has unique values. The "one" side of a relationship must be unique (e.g. a CustomerID list).` };
   }, [fromT, fromC, toT, toC, model, gen]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -386,16 +387,6 @@ function Diagram() {
 
 // ── Measures ─────────────────────────────────────────────────────────────
 
-const TEMPLATES: { label: string; make: (t: string, col: string, m1?: string, m2?: string) => string }[] = [
-  { label: 'Total of a column', make: (t, c) => `SUM(${t}[${c}])` },
-  { label: 'Average of a column', make: (t, c) => `AVERAGE(${t}[${c}])` },
-  { label: 'Count rows', make: t => `COUNTROWS(${t})` },
-  { label: 'Distinct count', make: (t, c) => `DISTINCTCOUNT(${t}[${c}])` },
-  { label: 'Ratio of two measures', make: (_t, _c, a, b) => `DIVIDE([${a ?? 'Measure A'}], [${b ?? 'Measure B'}])` },
-  { label: '% of grand total', make: (t, _c, a) => `DIVIDE([${a ?? 'Measure'}], CALCULATE([${a ?? 'Measure'}], ALL(${t})))` },
-  { label: 'Filtered total (CALCULATE)', make: (t, c, a) => `CALCULATE([${a ?? 'Measure'}], ${t}[${c}] = "value")` },
-  { label: 'Row-by-row sum (SUMX)', make: (t, c) => `SUMX(${t}, ${t}[${c}] * 1)` },
-];
 
 function Measures() {
   const measures = useStore(s => s.wb.measures);
@@ -403,12 +394,15 @@ function Measures() {
   const model = useStore(s => s.model);
   const gen = useStore(s => s.gen);
   const [selId, setSelId] = useState<string | 'new' | undefined>(measures[0]?.id ?? 'new');
+  const [whatIf, setWhatIf] = useState(false);
   const sel = measures.find(m => m.id === selId);
   const values = useMemo(() => new Map(measures.map(m => [m.id, model.evalMeasure(m, [])])), [measures, model, gen]);
   return (
     <div className="flex min-h-0 flex-1 flex-col md:flex-row">
       <aside className="max-h-48 w-full shrink-0 overflow-auto border-b border-slate-200 bg-slate-50 p-2 md:max-h-none md:w-72 md:border-b-0 md:border-r">
-        <Btn size="sm" variant="primary" className="mb-2 w-full" onClick={() => setSelId('new')}><Plus className="h-3.5 w-3.5" />New measure</Btn>
+        <Btn size="sm" variant="primary" className="mb-1 w-full" onClick={() => setSelId('new')}><Plus className="h-3.5 w-3.5" />New measure</Btn>
+        <Btn size="sm" className="mb-2 w-full" onClick={() => setWhatIf(true)}>What-if parameter</Btn>
+        {whatIf && <WhatIfDialog onClose={() => setWhatIf(false)} onMade={id => { setWhatIf(false); setSelId(id); }} />}
         {tables.map(t => {
           const ms = measures.filter(m => m.tableId === t.id);
           if (!ms.length) return null;
@@ -450,6 +444,16 @@ function MeasureEditor({ measure, onSaved, onDeleted }: { measure?: Measure; onS
   const preview: Value = useMemo(() => (formula.trim() ? model.evalMeasure(formula, []) : null), [formula, model, gen]); // eslint-disable-line react-hooks/exhaustive-deps
   const nameClash = measures.some(m => m.id !== measure?.id && m.name.toLowerCase() === name.trim().toLowerCase());
   const insert = (text: string) => setFormula(f => (f ? f + (f.endsWith(' ') || f.endsWith('(') ? '' : ' ') : '') + text);
+  const area = useRef<HTMLTextAreaElement>(null);
+  const [caret, setCaret] = useState(0);
+  const [quick, setQuick] = useState(false);
+  const fill = (n: string, f: string, fmt?: string) => { if (!name.trim() || !measure) setName(n); setFormula(f); if (fmt) setFormat(fmt); };
+  const pick = (from: number, text: string) => {
+    const next = formula.slice(0, from) + text + formula.slice(caret);
+    setFormula(next);
+    const at = from + text.length;
+    requestAnimationFrame(() => { area.current?.focus(); area.current?.setSelectionRange(at, at); setCaret(at); });
+  };
   const save = () => {
     const s = useStore.getState();
     if (measure) { s.updateMeasure(measure.id, { name: name.trim(), tableId, formula: formula.replace(/^=/, ''), format }); onSaved(measure.id); }
@@ -459,6 +463,8 @@ function MeasureEditor({ measure, onSaved, onDeleted }: { measure?: Measure; onS
   return (
     <div className="min-w-0 flex-1 overflow-auto p-3 sm:p-5">
       <h2 className="mb-4 text-lg font-semibold text-slate-900">{measure ? 'Edit measure' : 'New measure'}</h2>
+      {!measure && <DescribeMeasure onMade={m => fill(m.name, m.formula, formatFor(m.format))} />}
+      {quick && <QuickMeasureDialog onClose={() => setQuick(false)} onUse={(n, f, fmt) => { fill(n, f, fmt); setQuick(false); }} />}
       <div className="grid max-w-3xl gap-3 md:grid-cols-3">
         <Field label="Name"><TextInput value={name} onChange={e => setName(e.target.value)} placeholder="e.g. Total Revenue" autoFocus={!measure} /></Field>
         <Field label="Home table"><Select value={tableId} onChange={setTableId} options={tables.map(x => ({ value: x.id, label: x.name }))} /></Field>
@@ -467,20 +473,21 @@ function MeasureEditor({ measure, onSaved, onDeleted }: { measure?: Measure; onS
         </Field>
       </div>
       <div className="mt-3 max-w-3xl">
-        <Field group label="Formula" hint={<>Aggregate columns with <code>SUM(Table[Column])</code>, reuse measures with <code>[Measure]</code>, change the filter context with <code>CALCULATE(…, Table[Column] = "x")</code> or <code>ALL(Table)</code>, iterate rows with <code>SUMX(Table, …)</code>.</>}>
-          <textarea value={formula} onChange={e => setFormula(e.target.value)} rows={4} spellCheck={false} placeholder={`SUM(${t?.name ?? 'Sales'}[${firstNum}])`}
+        <Field group label="Formula (DAX)" hint={<>Aggregate columns with <code>SUM(Table[Column])</code>, reuse measures with <code>[Measure]</code>, change filters with <code>CALCULATE(…, Table[Column] = "x")</code>, <code>FILTER</code> or <code>ALL(Table)</code>, go row by row with <code>SUMX(Table, …)</code>, and name steps with <code>VAR x = … RETURN …</code>.</>}>
+          <textarea ref={area} value={formula} onChange={e => { setFormula(e.target.value); setCaret(e.target.selectionStart); }} onSelect={e => setCaret(e.currentTarget.selectionStart)} rows={5} spellCheck={false} placeholder={`SUM(${t?.name ?? 'Sales'}[${firstNum}])`}
             className="w-full rounded-md border border-slate-300 p-2 font-mono text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20" />
+          <DaxSuggest text={formula} caret={caret} onPick={pick} />
         </Field>
         <div className="mt-2 flex flex-wrap items-center gap-1.5">
-          <Menu trigger={() => <Btn size="sm">Templates</Btn>} items={TEMPLATES.map(tp => ({ label: tp.label, onClick: () => { setFormula(tp.make(t?.name ?? 'Table', firstNum, measures[0]?.name, measures[1]?.name)); if (tp.label.includes('%')) setFormat('0.0%'); else if (/Count/.test(tp.label)) setFormat('#,##0'); } }))} />
+          <Btn size="sm" onClick={() => setQuick(true)}>Quick measure</Btn>
           <Menu trigger={() => <Btn size="sm">Insert column</Btn>} items={() => tables.map(x => ({ label: x.name, submenu: (model.dataset(x.id)?.headers ?? []).map(h => ({ label: h, onClick: () => insert(`${x.name}[${h}]`) })) }))} />
           <Menu trigger={() => <Btn size="sm" disabled={!measures.length}>Insert measure</Btn>} items={measures.filter(m => m.id !== measure?.id).map(m => ({ label: m.name, onClick: () => insert(`[${m.name}]`) }))} />
-          {['SUM(', 'AVERAGE(', 'COUNTROWS(', 'DISTINCTCOUNT(', 'DIVIDE(', 'CALCULATE(', 'ALL(', 'SUMX('].map(fn => <button type="button" key={fn} onClick={() => insert(fn)} className="rounded bg-slate-100 px-2 py-1 font-mono text-xs text-slate-700 hover:bg-slate-200">{fn.slice(0, -1)}</button>)}
+          {['SUM(', 'COUNTROWS(', 'DISTINCTCOUNT(', 'DIVIDE(', 'CALCULATE(', 'FILTER(', 'ALL(', 'SUMX(', 'RANKX(', 'TOTALYTD('].map(fn => <button type="button" key={fn} onClick={() => insert(fn)} className="rounded bg-slate-100 px-2 py-1 font-mono text-xs text-slate-700 hover:bg-slate-200">{fn.slice(0, -1)}</button>)}
         </div>
         <div className={cx('mt-4 rounded-lg border px-4 py-3', isError(preview) ? 'border-red-200 bg-red-50' : 'border-slate-200 bg-slate-50')}>
           <div className="text-xs font-medium uppercase tracking-wide text-slate-500">Result with no filters</div>
           <div className={cx('mt-0.5 text-2xl font-semibold tabular-nums', isError(preview) ? 'text-red-700' : 'text-slate-900')}>
-            {formula.trim() ? formatValue(preview, format).text || '(blank)' : ''}
+            {formula.trim() ? formatValue(preview, format).text || '(blank)' : 'Nothing yet'}
           </div>
           {isError(preview) && preview.detail && <div className="mt-1 text-xs text-red-700">{preview.detail}</div>}
         </div>
