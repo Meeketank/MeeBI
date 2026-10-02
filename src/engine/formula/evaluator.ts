@@ -47,13 +47,18 @@ export interface EvalContext {
 
 /** A LAMBDA value: parameters, body and the context it was created in. */
 export class Lambda {
-  constructor(public params: string[], public body: Node, public ctx: EvalContext) {}
+  /** `eta` names a built-in function passed by name: GROUPBY(A2:A9, B2:B9, SUM). */
+  constructor(public params: string[], public body: Node, public ctx: EvalContext, public eta?: string) {}
 }
 
 export const isLambda = (x: unknown): x is Lambda => x instanceof Lambda;
 
 /** Call a LAMBDA with already evaluated arguments. */
 export function invokeLambda(fn: Lambda, args: Result[], fns: FunctionRegistry): Result {
+  if (fn.eta) {
+    const params = args.map((_, i) => `ETA${i}`);
+    fn = new Lambda(params, { k: 'call', name: fn.eta, args: params.map(v => ({ k: 'name', v })) }, fn.ctx);
+  }
   if (args.length > fn.params.length) return err('#VALUE!', `Too many arguments (expected ${fn.params.length})`);
   const locals = new Map<string, Result>();
   const missing = new Set<string>();
@@ -168,7 +173,12 @@ export function evaluate(node: Node, ctx: EvalContext, fns: FunctionRegistry): R
       return ctx.range(node.ref.sheet, range);
     }
     case 'struct': return ctx.struct(node.st);
-    case 'name': return ctx.name(node.v);
+    case 'name': {
+      const r = ctx.name(node.v);
+      // a bare function name is a function value (eta lambda): BYROW(A1:C9, SUM)
+      if (isError(r) && r.code === '#NAME?' && fns.get(node.v.toUpperCase())) return new Lambda([], { k: 'empty' }, ctx, node.v.toUpperCase()) as unknown as Result;
+      return r;
+    }
     case 'arr': {
       const rows = node.rows.map(r => r.map(n => scalar(ev(n))));
       return new Matrix(rows);

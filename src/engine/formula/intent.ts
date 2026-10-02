@@ -9,6 +9,8 @@
 import { CellError, isError, type Value } from '../types';
 import { parse, tokenize, type Token } from './parser';
 import { registry, allFunctionNames } from './functions';
+import { MORE_INTENTS } from './intent-words';
+import { FUNCTION_HELP } from './help';
 
 export interface FunctionIdea {
   fn: string;
@@ -23,7 +25,7 @@ export interface FunctionIdea {
 interface Intent { fn: string; words: string[]; why: string; example?: string; insert?: string }
 
 // Each phrase is something a person might type instead of the function name.
-const INTENTS: Intent[] = [
+const BASE_INTENTS: Intent[] = [
   // totals and averages
   { fn: 'SUM', words: ['sum', 'total', 'add', 'add up', 'addition', 'grand total', 'summation', 'plus', 'overall'], why: 'Adds numbers together', example: '=SUM(B2:B100)' },
   { fn: 'AVERAGE', words: ['average', 'mean', 'avg', 'typical', 'arithmetic mean'], why: 'Average (mean) of numbers', example: '=AVERAGE(B2:B100)' },
@@ -156,6 +158,8 @@ const INTENTS: Intent[] = [
   { fn: 'LAMBDA', words: ['custom function', 'my own function', 'reusable formula'], why: 'Builds your own function', example: '=LAMBDA(x, x*1.18)(B2)' },
 ];
 
+const INTENTS: Intent[] = [...BASE_INTENTS, ...MORE_INTENTS];
+
 // Words that carry no meaning for picking a function.
 const FILLER = new Set(['the', 'a', 'an', 'of', 'value', 'values', 'number', 'numbers', 'find', 'get', 'calculate', 'calc', 'give', 'me', 'what', 'is', 'in', 'column', 'columns', 'cell', 'cells', 'all', 'show', 'please', 'for', 'to', 'from', 'my', 'data', 'list', 'range', 'formula', 'function', 'want', 'i', 'need', 'do', 'make', 'compute', 'return', 'which', 'this', 'that', 'these']);
 
@@ -227,6 +231,25 @@ export function suggestFunctions(query: string, limit = 6): FunctionIdea[] {
       if (s > score) score = s;
     }
     if (score > 0) add({ fn: it.fn, insert: it.insert ?? it.fn + '(', why: it.why, example: it.example, score });
+  }
+  // every other function is found through the words of its description
+  if (meaningful.length && best.size < limit) {
+    const stem = (w: string) => w.replace(/(ing|ies|es|s|ed)$/, '');
+    const want = meaningful.filter(w => w.length >= 3).map(stem);
+    if (want.length) {
+      for (const h of Object.values(FUNCTION_HELP)) {
+        if (best.has(h.name) || /not available|not possible|older name/i.test(h.desc)) continue;
+        const words = new Set(norm(h.desc + ' ' + h.name).replace(/\./g, ' ').split(' ').filter(Boolean).map(stem));
+        const hit = want.filter(w => words.has(w)).length;
+        if (!hit) continue;
+        const share = hit / want.length;
+        if (share < 0.5) continue;
+        // every word found ("hyperbolic sine" → SINH) beats a looser phrase match; shorter descriptions first
+        const full = share === 1 && (hit >= 2 || want[0].length >= 6);
+        const score = (full ? 85 : 40 + Math.round(share * 20)) - Math.min(6, Math.floor((words.size - hit) / 2));
+        add({ fn: h.name, insert: h.name + '(', why: h.desc.replace(/\.$/, ''), example: undefined, score });
+      }
+    }
   }
   // the words may simply be a misspelt function name
   if (/^[a-z][a-z0-9.]*$/.test(joined)) {

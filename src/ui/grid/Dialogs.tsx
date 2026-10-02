@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
@@ -10,6 +10,7 @@ import { getStyle, currentRegion, getRaw, setCells } from '../../engine/workbook
 import { parseRange, rangeToA1, colToLetters, parseA1, normRange } from '../../engine/address';
 import { FUNCTION_HELP, FUNCTION_CATEGORIES } from '../../engine/formula/help';
 import { allFunctionNames } from '../../engine/formula/functions';
+import { suggestFunctions } from '../../engine/formula/intent';
 import { COND_LABEL } from '../../engine/model';
 import { HIGHLIGHT_STYLES, SCALE_PRESETS } from './condFormat';
 import { useEdit } from './edit';
@@ -339,9 +340,16 @@ function InsertFunctionDialog({ onClose }: { onClose: () => void }) {
   const list = useMemo(() => {
     const ql = q.trim().toLowerCase();
     let names = cat === 'All' ? all : cat === 'Most used' ? ['SUM', 'AVERAGE', 'COUNT', 'IF', 'XLOOKUP', 'VLOOKUP', 'SUMIFS', 'COUNTIFS', 'ROUND', 'TEXT', 'IFERROR', 'MAX', 'MIN', 'CONCAT', 'TODAY'] : Object.values(FUNCTION_HELP).filter(f => f.cat === cat).map(f => f.name);
-    if (ql) names = all.filter(n => n.toLowerCase().includes(ql) || FUNCTION_HELP[n]?.desc.toLowerCase().includes(ql));
+    if (ql) {
+      // plain words first ("running total" → SCAN), then names and descriptions that contain the text
+      const ideas = suggestFunctions(ql, 8).map(i => i.fn);
+      const plain = all.filter(n => !ideas.includes(n) && (n.toLowerCase().includes(ql) || FUNCTION_HELP[n]?.desc.toLowerCase().includes(ql)));
+      names = [...ideas, ...plain];
+    }
     return names;
   }, [q, cat, all]);
+  // typing picks the best match, so Insert does what the words asked for
+  useEffect(() => { if (q.trim() && list.length) setSel(list[0]); }, [q, list]);
   const help = FUNCTION_HELP[sel];
   const insert = () => {
     const s = useStore.getState();
@@ -354,7 +362,7 @@ function InsertFunctionDialog({ onClose }: { onClose: () => void }) {
   return (
     <Modal title="Insert function" onClose={onClose} width={620} footer={<><Btn onClick={onClose}>Cancel</Btn><Btn variant="primary" onClick={insert}>Insert</Btn></>}>
       <div className="mb-3 flex gap-2">
-        <TextInput autoFocus placeholder="Search for a function, e.g. 'lookup' or 'average'" value={q} onChange={e => setQ(e.target.value)} />
+        <TextInput autoFocus placeholder="Name or plain words, e.g. 'lookup' or 'percent of total'" value={q} onChange={e => setQ(e.target.value)} />
         <Select className="w-44" value={cat} onChange={setCat} options={['Most used', ...FUNCTION_CATEGORIES, 'All'].map(c => ({ value: c, label: c }))} />
       </div>
       <div className="grid grid-cols-[200px_1fr] gap-4">

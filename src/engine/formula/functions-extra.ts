@@ -23,14 +23,14 @@ interface Helpers {
 }
 
 // ── date helpers (serial numbers, 1900 system) ────────────────────────────
-const EPOCH = Date.UTC(1899, 11, 30);
-const toYMD = (s: number) => { const d = new Date(EPOCH + Math.floor(s) * 86400000); return { y: d.getUTCFullYear(), m: d.getUTCMonth() + 1, d: d.getUTCDate() }; };
-const fromYMD = (y: number, m: number, d: number) => (Date.UTC(y, m - 1, d) - EPOCH) / 86400000;
-const daysInMonth = (y: number, m: number) => new Date(Date.UTC(y, m, 0)).getUTCDate();
-const isLeap = (y: number) => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
-const lastOfMonth = (s: number) => { const a = toYMD(s); return a.d === daysInMonth(a.y, a.m); };
+export const EPOCH = Date.UTC(1899, 11, 30);
+export const toYMD = (s: number) => { const d = new Date(EPOCH + Math.floor(s) * 86400000); return { y: d.getUTCFullYear(), m: d.getUTCMonth() + 1, d: d.getUTCDate() }; };
+export const fromYMD = (y: number, m: number, d: number) => (Date.UTC(y, m - 1, d) - EPOCH) / 86400000;
+export const daysInMonth = (y: number, m: number) => new Date(Date.UTC(y, m, 0)).getUTCDate();
+export const isLeap = (y: number) => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+export const lastOfMonth = (s: number) => { const a = toYMD(s); return a.d === daysInMonth(a.y, a.m); };
 /** Add months keeping the day (clamped), or snapping to month end when `eom`. */
-function addMonths(s: number, months: number, eom: boolean): number {
+export function addMonths(s: number, months: number, eom: boolean): number {
   const a = toYMD(s);
   const t = a.y * 12 + (a.m - 1) + months, y = Math.floor(t / 12), m = (t % 12) + 1;
   const dim = daysInMonth(y, m);
@@ -38,7 +38,7 @@ function addMonths(s: number, months: number, eom: boolean): number {
 }
 
 /** Day count between two dates for a basis (0 US 30/360, 1 actual, 2 actual/360, 3 actual/365, 4 EU 30/360). */
-function dayCount(s1: number, s2: number, basis: number): number {
+export function dayCount(s1: number, s2: number, basis: number): number {
   if (basis === 0 || basis === 4) {
     const a = toYMD(s1), b = toYMD(s2);
     let d1 = a.d, d2 = b.d;
@@ -53,7 +53,7 @@ function dayCount(s1: number, s2: number, basis: number): number {
   }
   return Math.floor(s2) - Math.floor(s1);
 }
-function yearDays(s1: number, s2: number, basis: number): number {
+export function yearDays(s1: number, s2: number, basis: number): number {
   if (basis === 0 || basis === 2 || basis === 4) return 360;
   if (basis === 3) return 365;
   // actual/actual: average year length over the span
@@ -67,24 +67,24 @@ function yearDays(s1: number, s2: number, basis: number): number {
   for (let y = a.y; y <= b.y; y++) days += isLeap(y) ? 366 : 365;
   return days / (b.y - a.y + 1);
 }
-const yearFrac = (s1: number, s2: number, basis: number) => dayCount(s1, s2, basis) / yearDays(s1, s2, basis);
+export const yearFrac = (s1: number, s2: number, basis: number) => dayCount(s1, s2, basis) / yearDays(s1, s2, basis);
 
 // ── coupon schedule ───────────────────────────────────────────────────────
-function couponDates(settle: number, mat: number, freq: number) {
+export function couponDates(settle: number, mat: number, freq: number) {
   const step = 12 / freq, eom = lastOfMonth(mat);
   let n = 0, pcd = mat;
   while (pcd > settle) { n++; pcd = addMonths(mat, -step * n, eom); }
   const ncd = addMonths(mat, -step * (n - 1), eom);
   return { pcd, ncd, num: n };
 }
-function coupDays(settle: number, mat: number, freq: number, basis: number): number {
+export function coupDays(settle: number, mat: number, freq: number, basis: number): number {
   if (basis === 1) { const { pcd, ncd } = couponDates(settle, mat, freq); return ncd - pcd; }
   return (basis === 3 ? 365 : 360) / freq;
 }
-function coupDayBs(settle: number, mat: number, freq: number, basis: number): number {
+export function coupDayBs(settle: number, mat: number, freq: number, basis: number): number {
   return dayCount(couponDates(settle, mat, freq).pcd, settle, basis);
 }
-function coupDaysNc(settle: number, mat: number, freq: number, basis: number): number {
+export function coupDaysNc(settle: number, mat: number, freq: number, basis: number): number {
   if (basis === 0 || basis === 4) return coupDays(settle, mat, freq, basis) - coupDayBs(settle, mat, freq, basis);
   return couponDates(settle, mat, freq).ncd - Math.floor(settle);
 }

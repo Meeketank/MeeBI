@@ -373,6 +373,7 @@ function MacroDialog({ onClose, initial }: { onClose: () => void; initial?: { co
               <li>highlight rows where <i>Amount</i> &gt; 5000 in red</li>
               <li>format column <i>Amount</i> as currency in USD · as percent · as date</li>
               <li>add a total row · what is the average of <i>Amount</i></li>
+              <li>median, standard deviation, variance, range or 90th percentile of <i>Amount</i> · number of different <i>Customer</i> · median <i>Amount</i> for each <i>Region</i></li>
               <li>make the header bold · freeze the top row</li>
               <li>create / rename / hide / unhide / delete sheet <i>X</i></li>
               <li>put 100 in B2 · clear A2:C10 · add a line chart</li>

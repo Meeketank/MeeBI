@@ -1,6 +1,8 @@
 // Signatures and descriptions for the formula autocomplete and the
 // Insert Function dialog.
 
+import { MORE_HELP } from './help-more';
+
 export interface FnHelp { name: string; sig: string; desc: string; cat: string }
 
 const H: [string, string, string, string][] = [
@@ -210,5 +212,5 @@ const H: [string, string, string, string][] = [
   ['FXDATE', 'FXDATE()', 'When the stored exchange rates were downloaded.', 'Currency'],
 ];
 
-export const FUNCTION_HELP: Record<string, FnHelp> = Object.fromEntries(H.map(([name, sig, desc, cat]) => [name, { name, sig, desc, cat }]));
-export const FUNCTION_CATEGORIES = ['Math', 'Statistical', 'Logical', 'Lookup', 'Text', 'Date & Time', 'Financial', 'Information', 'Lambda', 'Currency', 'Data model'];
+export const FUNCTION_HELP: Record<string, FnHelp> = Object.fromEntries([...MORE_HELP, ...H].map(([name, sig, desc, cat]) => [name, { name, sig, desc, cat }]));
+export const FUNCTION_CATEGORIES = ['Math', 'Statistical', 'Logical', 'Lookup', 'Text', 'Date & Time', 'Financial', 'Engineering', 'Database', 'Information', 'Lambda', 'Currency', 'Data model', 'Compatibility', 'Web', 'Cube', 'Add-in'];

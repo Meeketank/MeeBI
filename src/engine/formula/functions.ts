@@ -15,6 +15,7 @@ import { formatValue } from '../format';
 import { Matrix, lift, scalar, err, cleanFloat, refToRange, evaluate, type FnImpl, type Result, type EvalContext } from './evaluator';
 import { parseRange, colToLetters } from '../address';
 import { registerExtra } from './functions-extra';
+import { registerMore } from './functions-more';
 
 
 const fns = new Map<string, FnImpl>();
@@ -865,19 +866,23 @@ function lookupFormulaJs(name: string): ((...args: unknown[]) => unknown) | unde
   return typeof obj === 'function' ? (obj as (...args: unknown[]) => unknown) : undefined;
 }
 
+/** The formula.js version of a function, with values converted both ways. */
+function jsImpl(name: string): FnImpl | undefined {
+  const f = lookupFormulaJs(name);
+  if (!f) return undefined;
+  return eager(args => {
+    let res: unknown;
+    try { res = f(...args.map(a => toJs(a))); } catch (e) { if (e instanceof RangeError) return err('#NUM!', 'The calculation did not converge'); throw e; }
+    return fromJs(res);
+  });
+}
+
 registerExtra(def, { eager, num, txt, bool, asMatrix, isMissing, registry: () => registry });
+registerMore(def, { eager, num, txt, bool, asMatrix, isMissing, registry: () => registry, fallback: jsImpl, makeCriterion });
 
 export const registry = {
   get(name: string): FnImpl | undefined {
-    const own = fns.get(name);
-    if (own) return own;
-    const f = lookupFormulaJs(name);
-    if (!f) return undefined;
-    return eager(args => {
-      let res: unknown;
-      try { res = f(...args.map(a => toJs(a))); } catch (e) { if (e instanceof RangeError) return err('#NUM!', 'The calculation did not converge'); throw e; }
-      return fromJs(res);
-    });
+    return fns.get(name) ?? jsImpl(name);
   },
   has(name: string) { return fns.has(name) || !!lookupFormulaJs(name); },
 };
