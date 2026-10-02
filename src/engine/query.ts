@@ -40,7 +40,7 @@ function resolveDims(model: Model, base: string, dims: FieldRef[]): DimResolver[
 const blankKey: CatKey = { key: BLANK_KEY, label: '(Blank)', sort: '￿' };
 
 function eqFilters(dims: FieldRef[], keys: CatKey[]): VisualFilter[] {
-  return dims.map((d, i) => ({ field: d, values: [keys[i].key] }));
+  return dims.map((d, i) => ({ field: d, values: [keys[i].key], group: true }));
 }
 
 /** Choose a table to enumerate category combinations from when only measures are present. */

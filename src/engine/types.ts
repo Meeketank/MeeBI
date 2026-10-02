@@ -259,6 +259,8 @@ export interface Table {
   color?: string;
   /** loaded from a web link: refreshed on demand or every `every` minutes */
   web?: { url: string; every?: number };
+  /** Marked as the date table (made by the calendar builder): its Date column is the key. */
+  dateTable?: { column: string; fiscalYearStart: number };
 }
 
 export interface Relationship {
@@ -268,7 +270,13 @@ export interface Relationship {
   toTable: string;         // one side (dimension), table id
   toColumn: string;
   active: boolean;
+  /** 'both': the many side filters the one side too (bidirectional). Default single. */
+  crossFilter?: 'single' | 'both';
+  /** Default many to one. One to one relationships filter both ways. */
+  cardinality?: RelCardinality;
 }
+
+export type RelCardinality = 'manyToOne' | 'oneToOne' | 'manyToMany';
 
 export interface Measure {
   id: string;
@@ -276,6 +284,28 @@ export interface Measure {
   tableId: string;         // home table (for organisation only)
   formula: string;         // e.g. SUM(Sales[Revenue]) / SUM(Sales[Units])
   format?: string;
+  /** Display folder, nested with backslashes like Power BI: "Financials\\Margins". */
+  folder?: string;
+  description?: string;
+}
+
+/**
+ * A calculation group: items such as YoY % or YTD that apply to any measure
+ * through SELECTEDMEASURE(), so the formula is written once.
+ */
+export interface CalcGroup {
+  id: string;
+  name: string;            // used like a table: CALCULATE([Sales], 'Time Calcs'[Name] = "YTD")
+  column?: string;         // the item column name, "Name" by default
+  precedence?: number;
+  items: CalcItem[];
+}
+
+export interface CalcItem {
+  id: string;
+  name: string;
+  formula: string;         // e.g. CALCULATE(SELECTEDMEASURE(), DATESYTD(Calendar[Date]))
+  format?: string;         // overrides the measure's format, e.g. 0.0% for YoY %
 }
 
 // ── Reports ────────────────────────────────────────────────────────────────
@@ -290,6 +320,7 @@ export interface FieldRef {
   agg?: Agg;               // for column fields used as values
   dateLevel?: DateLevel;   // for date columns used as categories
   label?: string;          // display override
+  calcItem?: string;       // calculation item id applied to a measure (calculation groups)
 }
 
 export type VisualType =
@@ -301,6 +332,7 @@ export interface VisualFilter {
   field: FieldRef;
   values?: string[];                  // keep these category keys
   op?: CondOp; value?: string; value2?: string;
+  group?: boolean;                    // set by the visual's own rows and columns (ALLSELECTED removes only these)
 }
 
 export interface Visual {
@@ -363,6 +395,8 @@ export interface WorkbookSettings {
   currency: string;         // e.g. "₹", "$"
   currencyCode?: string;    // ISO code of the default currency, e.g. "INR"
   locale: string;
+  /** Month the fiscal year starts (1 to 12, default 1). 4 = April to March; FY2026 ends in 2026. */
+  fiscalYearStart?: number;
 }
 
 /** Exchange rates saved with the workbook; downloaded only when the person asks. */
@@ -380,6 +414,9 @@ export interface Workbook {
   tables: Table[];
   relationships: Relationship[];
   measures: Measure[];
+  calcGroups?: CalcGroup[];
+  /** Positions of table cards on the model diagram, by table id. */
+  modelLayout?: Record<string, { x: number; y: number }>;
   reports: Report[];
   pivots: PivotDef[];
   settings: WorkbookSettings;
