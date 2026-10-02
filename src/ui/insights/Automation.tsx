@@ -9,7 +9,7 @@ import { useUi } from '../../store/ui';
 import { Modal, Btn, EmptyState, Select, TextInput, Field, cx } from '../common';
 import { diagnose, fixOrder, type DoctorIssue } from '../../engine/doctor';
 import { pickFile, SPREADSHEET_ACCEPT } from '../shell/fileActions';
-import { importFile } from '../../io/importer';
+import { importFileInBackground } from '../../io/importAsync';
 import type { DataAlert, RecipeStep, FieldRef, Raw } from '../../engine/types';
 import { newId } from '../../engine/address';
 import { formatValue } from '../../engine/format';
@@ -88,7 +88,7 @@ export async function refreshTableFromFile(tableId: string) {
   const file = await pickFile(SPREADSHEET_ACCEPT);
   if (!file) return;
   const info = s.engine.tableInfo(t)!;
-  const res = await importFile(file, s.wb.settings.dateOrder);
+  const res = await importFileInBackground(file, s.wb.settings.dateOrder);
   // pick the sheet whose header row best matches the table's columns
   let best: { rows: Raw[][]; headers: string[]; score: number } | null = null;
   for (const sh of res.sheets) {

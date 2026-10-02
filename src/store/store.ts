@@ -239,8 +239,8 @@ export function inferFormulaFormat(formula: string, wb: Workbook, host: Sheet): 
     switch (n.k) {
       case 'ref': return refFormat(n);
       case 'call':
-        if (DATE_FNS.has(n.name)) return 'yyyy-mm-dd';
-        if (n.name === 'NOW') return 'yyyy-mm-dd hh:mm';
+        if (DATE_FNS.has(n.name)) return 'dd-mm-yyyy';
+        if (n.name === 'NOW') return 'dd-mm-yyyy hh:mm';
         if (INHERIT_FNS.has(n.name)) for (const a of n.args) { const f = walk(a); if (f) return f; }
         return undefined;
       case 'bin':
@@ -963,7 +963,7 @@ export const useStore = create<Store>((set, get) => {
       if (!upd.length && !dateFmt) return 0;
       get().commit('Transform column', w => withRecipe(mapSheet(w, t.sheetId, sh => {
         let x = setCells(sh, upd);
-        if (dateFmt) x = setStyles(x, { r1: t.headerRow + 1, c1: c, r2: t.endRow, c2: c }, patchStyle({ nf: 'yyyy-mm-dd' }));
+        if (dateFmt) x = setStyles(x, { r1: t.headerRow + 1, c1: c, r2: t.endRow, c2: c }, patchStyle({ nf: 'dd-mm-yyyy' }));
         if (op === 'toText') x = setStyles(x, { r1: t.headerRow + 1, c1: c, r2: t.endRow, c2: c }, patchStyle({ nf: '@' }));
         return x;
       }), tableId, { kind: 'transform', column, op, arg }));

@@ -1,19 +1,19 @@
-import { Fragment, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
-import { Modal, Btn, TextInput, Select, Field, Checkbox, ColorGrid, cx } from '../common';
-import { FORMAT_PRESETS, formatValue, isDateFormat } from '../../engine/format';
-import { currencyFormat, parseCurrencyFormat, defaultCurrencyCode, currencyByCode } from '../../engine/currency';
-import { CurrencySelect } from './CurrencyPicker';
+import { Modal, Btn, TextInput, Select, Field, Checkbox, cx } from '../common';
+import { formatValue, isDateFormat } from '../../engine/format';
 import { getStyle, currentRegion, getRaw, setCells } from '../../engine/workbook';
 import { parseRange, rangeToA1, colToLetters, parseA1, normRange } from '../../engine/address';
 import { FUNCTION_HELP, FUNCTION_CATEGORIES } from '../../engine/formula/help';
 import { allFunctionNames } from '../../engine/formula/functions';
+import { suggestFunctions } from '../../engine/formula/intent';
 import { COND_LABEL } from '../../engine/model';
 import { HIGHLIGHT_STYLES, SCALE_PRESETS } from './condFormat';
 import { useEdit } from './edit';
-import type { CellStyle, CondOp, Range, Value, HAlign, VAlign } from '../../engine/types';
+import { FormatCellsDialog } from './FormatCells';
+import type { CondOp, Range, Value } from '../../engine/types';
 import { isError } from '../../engine/types';
 import { isFormula } from '../../engine/formula/parser';
 
@@ -22,7 +22,7 @@ export function GridDialogs() {
   if (!dialog) return null;
   const close = () => useUi.getState().close();
   switch (dialog.kind) {
-    case 'formatCells': return <FormatCellsDialog onClose={close} />;
+    case 'formatCells': return <FormatCellsDialog onClose={close} initialTab={(dialog.payload as { tab?: 'Number' } | undefined)?.tab} />;
     case 'find': case 'replace': return <FindDialog replace={dialog.kind === 'replace'} onClose={close} />;
     case 'sort': return <SortDialog onClose={close} payload={dialog.payload as { asc?: boolean; quick?: boolean } | undefined} />;
     case 'condFormat': return <CondFormatDialog onClose={close} initialOp={(dialog.payload as { op?: CondOp } | undefined)?.op} />;
@@ -54,110 +54,6 @@ function dataRegion(): { range: Range; hasHeader: boolean } {
   const first = getRaw(sheet, region.r1, region.c1), second = getRaw(sheet, region.r1 + 1, region.c1);
   const hasHeader = typeof first === 'string' && !isFormula(first) && (typeof second !== 'string' || region.r2 - region.r1 > 0 && [...Array(region.c2 - region.c1 + 1)].some((_, i) => typeof getRaw(sheet, region.r1, region.c1 + i) === 'string' && typeof getRaw(sheet, region.r1 + 1, region.c1 + i) === 'number'));
   return { range: region, hasHeader };
-}
-
-// ── Format cells ─────────────────────────────────────────────────────────
-
-function FormatCellsDialog({ onClose }: { onClose: () => void }) {
-  const { sheet, range } = useActive();
-  const cur = getStyle(sheet, range.r1, range.c1) ?? {};
-  const [tab, setTab] = useState<'Number' | 'Alignment' | 'Font' | 'Border' | 'Fill'>('Number');
-  const [st, setSt] = useState<CellStyle>({ ...cur });
-  const sample = useStore.getState().engine.getValue(sheet.id, range.r1, range.c1);
-  const preview = formatValue(typeof sample === 'number' ? sample : 1234.5678, st.nf).text;
-  const previewNeg = formatValue(-(typeof sample === 'number' ? Math.abs(sample) : 1234.5678), st.nf);
-  const patch = (p: Partial<CellStyle>) => setSt(prev => ({ ...prev, ...p }));
-  const curFmt = parseCurrencyFormat(st.nf);
-  const defCode = defaultCurrencyCode(useStore.getState().wb.settings);
-  const apply = () => {
-    const out: Partial<CellStyle> = { ...st };
-    for (const k of ['b', 'i', 'u', 's', 'fc', 'bg', 'fs', 'ff', 'ha', 'va', 'wrap', 'nf', 'bd', 'indent'] as (keyof CellStyle)[]) if (!(k in st)) (out as Record<string, unknown>)[k] = undefined;
-    if (out.nf === 'General') out.nf = undefined;
-    useStore.getState().styleRange(sheet.id, range, out);
-    onClose();
-  };
-  return (
-    <Modal title="Format cells" onClose={onClose} width={560} footer={<><Btn onClick={onClose}>Cancel</Btn><Btn variant="primary" onClick={apply}>OK</Btn></>}>
-      <div className="mb-4 flex gap-1 border-b border-slate-200">
-        {(['Number', 'Alignment', 'Font', 'Border', 'Fill'] as const).map(t => (
-          <button type="button" key={t} onClick={() => setTab(t)} className={cx('-mb-px border-b-2 px-3 py-1.5 text-sm', tab === t ? 'border-blue-600 font-medium text-blue-700' : 'border-transparent text-slate-600 hover:text-slate-900')}>{t}</button>
-        ))}
-      </div>
-      {tab === 'Number' && (
-        <div className="grid grid-cols-[180px_1fr] gap-4">
-          <div className="max-h-80 overflow-auto rounded border border-slate-200">
-            {FORMAT_PRESETS.slice(0, 3).map(p => (
-              <button type="button" key={p.code} onClick={() => patch({ nf: p.code })} className={cx('block w-full px-3 py-1.5 text-left text-sm', !curFmt && (st.nf ?? 'General') === p.code ? 'bg-blue-600 text-white' : 'hover:bg-slate-100')}>{p.label}</button>
-            ))}
-            {(['Currency', 'Accounting'] as const).map(k => (
-              <button type="button" key={k} onClick={() => patch({ nf: currencyFormat({ code: curFmt?.code ?? defCode, decimals: curFmt?.decimals, lakh: curFmt?.lakh, accounting: k === 'Accounting' }) })}
-                className={cx('block w-full px-3 py-1.5 text-left text-sm', curFmt && !!curFmt.accounting === (k === 'Accounting') ? 'bg-blue-600 text-white' : 'hover:bg-slate-100')}>{k}</button>
-            ))}
-            {FORMAT_PRESETS.slice(3).map(p => (
-              <button type="button" key={p.code} onClick={() => patch({ nf: p.code })} className={cx('block w-full px-3 py-1.5 text-left text-sm', !curFmt && (st.nf ?? 'General') === p.code ? 'bg-blue-600 text-white' : 'hover:bg-slate-100')}>{p.label}</button>
-            ))}
-          </div>
-          <div className="space-y-3">
-            <Field group label="Sample"><div className="flex justify-between gap-3 rounded border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-sm"><span>{preview || ' '}</span>{curFmt && <span style={{ color: previewNeg.color }}>{previewNeg.text}</span>}</div></Field>
-            {curFmt && (
-              <div className="grid grid-cols-2 gap-3 rounded-lg border border-slate-200 p-3">
-                <div className="col-span-2"><Field label="Currency"><CurrencySelect value={curFmt.code} onChange={code => patch({ nf: currencyFormat({ ...curFmt, code, decimals: undefined }) })} /></Field></div>
-                <Field label="Decimal places"><TextInput type="number" min={0} max={8} value={curFmt.decimals ?? 2} onChange={e => patch({ nf: currencyFormat({ ...curFmt, decimals: Math.max(0, Math.min(8, +e.target.value || 0)) }) })} /></Field>
-                <Field label="Show as"><Select value={curFmt.display ?? 'symbol'} onChange={v => patch({ nf: currencyFormat({ ...curFmt, display: v as 'symbol' | 'code' }) })} options={[{ value: 'symbol', label: `Symbol (${currencyByCode(curFmt.code)?.symbol.trim() ?? curFmt.code})` }, { value: 'code', label: `Code (${curFmt.code})` }]} /></Field>
-                {!curFmt.accounting && <Field label="Negative numbers"><Select value={curFmt.negative ?? 'minus'} onChange={v => patch({ nf: currencyFormat({ ...curFmt, negative: v as 'minus' }) })} options={[{ value: 'minus', label: '-1,234.10' }, { value: 'red', label: '-1,234.10 in red' }, { value: 'parens', label: '(1,234.10)' }, { value: 'redParens', label: '(1,234.10) in red' }]} /></Field>}
-                <div className="flex items-end pb-1"><Checkbox checked={!!curFmt.lakh} onChange={b => patch({ nf: currencyFormat({ ...curFmt, lakh: b }) })} label="Lakh grouping (12,34,567)" /></div>
-              </div>
-            )}
-            <Field label="Format code" hint={<>Excel format codes, e.g. <code>#,##0.00</code>, <code>"₹"#,##,##0</code>, <code>dd-mmm-yyyy</code>, <code>0.0%</code>, <code>#,##0;[Red]-#,##0</code></>}>
-              <TextInput value={st.nf ?? 'General'} onChange={e => patch({ nf: e.target.value })} className="font-mono" />
-            </Field>
-          </div>
-        </div>
-      )}
-      {tab === 'Alignment' && (
-        <div className="grid grid-cols-2 gap-4">
-          <Field label="Horizontal"><Select value={st.ha ?? ''} onChange={v => patch({ ha: (v || undefined) as HAlign | undefined })} options={[{ value: '', label: 'General' }, { value: 'left', label: 'Left' }, { value: 'center', label: 'Center' }, { value: 'right', label: 'Right' }]} /></Field>
-          <Field label="Vertical"><Select value={st.va ?? ''} onChange={v => patch({ va: (v || undefined) as VAlign | undefined })} options={[{ value: '', label: 'Bottom' }, { value: 'middle', label: 'Middle' }, { value: 'top', label: 'Top' }]} /></Field>
-          <Field label="Indent"><TextInput type="number" min={0} max={15} value={st.indent ?? 0} onChange={e => patch({ indent: +e.target.value || undefined })} /></Field>
-          <div className="flex items-end pb-1"><Checkbox checked={!!st.wrap} onChange={b => patch({ wrap: b || undefined })} label="Wrap text" /></div>
-        </div>
-      )}
-      {tab === 'Font' && (
-        <div className="grid grid-cols-2 gap-4">
-          <Field label="Font"><Select value={st.ff ?? ''} onChange={v => patch({ ff: v || undefined })} options={[{ value: '', label: 'Inter (default)' }, ...['Arial', 'Calibri', 'Cambria', 'Courier New', 'Georgia', 'Segoe UI', 'Tahoma', 'Times New Roman', 'Verdana'].map(f => ({ value: f, label: f }))]} /></Field>
-          <Field label="Size"><TextInput type="number" min={6} max={72} value={st.fs ?? 11} onChange={e => patch({ fs: +e.target.value === 11 ? undefined : +e.target.value })} /></Field>
-          <div className="col-span-2 flex flex-wrap gap-4">
-            <Checkbox checked={!!st.b} onChange={b => patch({ b: b || undefined })} label={<b>Bold</b>} />
-            <Checkbox checked={!!st.i} onChange={b => patch({ i: b || undefined })} label={<i>Italic</i>} />
-            <Checkbox checked={!!st.u} onChange={b => patch({ u: b || undefined })} label={<u>Underline</u>} />
-            <Checkbox checked={!!st.s} onChange={b => patch({ s: b || undefined })} label={<s>Strikethrough</s>} />
-          </div>
-          <Field group label="Colour"><ColorGrid noneLabel="Automatic" onPick={c => patch({ fc: c })} /></Field>
-          <Field group label="Preview"><div className="flex h-16 items-center justify-center rounded border border-slate-200" style={{ color: st.fc, fontWeight: st.b ? 700 : 400, fontStyle: st.i ? 'italic' : undefined, textDecoration: [st.u && 'underline', st.s && 'line-through'].filter(Boolean).join(' '), fontFamily: st.ff, fontSize: (st.fs ?? 11) * 1.2 }}>AaBbCc 123</div></Field>
-        </div>
-      )}
-      {tab === 'Border' && (
-        <div className="space-y-3">
-          <div className="flex flex-wrap gap-2">
-            <Btn size="sm" onClick={() => patch({ bd: { t: '#000000', r: '#000000', b: '#000000', l: '#000000' } })}>All sides</Btn>
-            <Btn size="sm" onClick={() => patch({ bd: { ...(st.bd || {}), b: '#000000' } })}>Bottom</Btn>
-            <Btn size="sm" onClick={() => patch({ bd: { ...(st.bd || {}), t: '#000000' } })}>Top</Btn>
-            <Btn size="sm" onClick={() => patch({ bd: { ...(st.bd || {}), l: '#000000' } })}>Left</Btn>
-            <Btn size="sm" onClick={() => patch({ bd: { ...(st.bd || {}), r: '#000000' } })}>Right</Btn>
-            <Btn size="sm" onClick={() => patch({ bd: undefined })}>None</Btn>
-          </div>
-          <div className="mx-auto flex h-20 w-40 items-center justify-center bg-white text-xs text-slate-500" style={{ borderTop: `2px solid ${st.bd?.t ?? '#e2e8f0'}`, borderRight: `2px solid ${st.bd?.r ?? '#e2e8f0'}`, borderBottom: `2px solid ${st.bd?.b ?? '#e2e8f0'}`, borderLeft: `2px solid ${st.bd?.l ?? '#e2e8f0'}` }}>Text</div>
-          <p className="text-xs text-slate-500">Tip: Home &gt; Borders &gt; Outside borders draws a box around a whole range.</p>
-        </div>
-      )}
-      {tab === 'Fill' && (
-        <div className="flex items-start gap-6">
-          <ColorGrid noneLabel="No fill" onPick={c => patch({ bg: c })} />
-          <div className="h-16 w-32 rounded border border-slate-200" style={{ background: st.bg }} />
-        </div>
-      )}
-    </Modal>
-  );
 }
 
 // ── Find & replace ───────────────────────────────────────────────────────
@@ -339,9 +235,16 @@ function InsertFunctionDialog({ onClose }: { onClose: () => void }) {
   const list = useMemo(() => {
     const ql = q.trim().toLowerCase();
     let names = cat === 'All' ? all : cat === 'Most used' ? ['SUM', 'AVERAGE', 'COUNT', 'IF', 'XLOOKUP', 'VLOOKUP', 'SUMIFS', 'COUNTIFS', 'ROUND', 'TEXT', 'IFERROR', 'MAX', 'MIN', 'CONCAT', 'TODAY'] : Object.values(FUNCTION_HELP).filter(f => f.cat === cat).map(f => f.name);
-    if (ql) names = all.filter(n => n.toLowerCase().includes(ql) || FUNCTION_HELP[n]?.desc.toLowerCase().includes(ql));
+    if (ql) {
+      // plain words first ("running total" → SCAN), then names and descriptions that contain the text
+      const ideas = suggestFunctions(ql, 8).map(i => i.fn);
+      const plain = all.filter(n => !ideas.includes(n) && (n.toLowerCase().includes(ql) || FUNCTION_HELP[n]?.desc.toLowerCase().includes(ql)));
+      names = [...ideas, ...plain];
+    }
     return names;
   }, [q, cat, all]);
+  // typing picks the best match, so Insert does what the words asked for
+  useEffect(() => { if (q.trim() && list.length) setSel(list[0]); }, [q, list]);
   const help = FUNCTION_HELP[sel];
   const insert = () => {
     const s = useStore.getState();
@@ -354,7 +257,7 @@ function InsertFunctionDialog({ onClose }: { onClose: () => void }) {
   return (
     <Modal title="Insert function" onClose={onClose} width={620} footer={<><Btn onClick={onClose}>Cancel</Btn><Btn variant="primary" onClick={insert}>Insert</Btn></>}>
       <div className="mb-3 flex gap-2">
-        <TextInput autoFocus placeholder="Search for a function, e.g. 'lookup' or 'average'" value={q} onChange={e => setQ(e.target.value)} />
+        <TextInput autoFocus placeholder="Name or plain words, e.g. 'lookup' or 'percent of total'" value={q} onChange={e => setQ(e.target.value)} />
         <Select className="w-44" value={cat} onChange={setCat} options={['Most used', ...FUNCTION_CATEGORIES, 'All'].map(c => ({ value: c, label: c }))} />
       </div>
       <div className="grid grid-cols-[200px_1fr] gap-4">

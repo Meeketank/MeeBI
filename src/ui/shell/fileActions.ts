@@ -3,11 +3,18 @@ import { dataForChart } from '../../engine/sheetChart';
 import { checkDataQuietly, autopilot } from '../insights/Automation';
 import { useStore } from '../../store/store';
 import { createWorkbook } from '../../engine/workbook';
-import { importFile, mergeImport } from '../../io/importer';
+import { mergeImport } from '../../io/importer';
+import { importFileInBackground } from '../../io/importAsync';
 import { workbookFromFile, workbookToBlob } from '../../io/persist';
 import { exportXlsx, exportCsv, downloadBlob } from '../../io/exporter';
 import { sampleWorkbook } from '../../io/sample';
 import { setMacrosEnabled } from '../../macros/runtime';
+import { buildPowerBiProject } from '../../io/powerbi';
+import { makeZip } from '../../io/zip';
+import { PALETTE } from '../report/visualData';
+import { objectSvg, slicerValues, timelinePeriods } from '../../engine/objects';
+import { displayText } from '../grid/geometry';
+import type { SheetObject, Sheet } from '../../engine/types';
 
 export const SPREADSHEET_ACCEPT = '.xlsx,.xlsm,.xls,.ods,.csv,.tsv,.txt';
 export const ALL_ACCEPT = `.meebi,.tank,.json,${SPREADSHEET_ACCEPT}`;
@@ -36,7 +43,8 @@ export async function openFile(file: File) {
       return;
     }
     if (/\.xlsm$/i.test(file.name)) s.toast('VBA macros in .xlsm files cannot run in a browser, but the data was imported. Recreate macros under Developer > Macros.', 'info');
-    const res = await importFile(file, s.wb.settings.dateOrder);
+    if (file.size > 2_000_000) s.toast(`Opening ${file.name}...`, 'info');
+    const res = await importFileInBackground(file, s.wb.settings.dateOrder);
     const base = createWorkbook(file.name.replace(/\.[^.]+$/, ''));
     const wb = mergeImport(base, res, true);
     s.openWorkbook(wb);
@@ -64,7 +72,7 @@ export async function importIntoWorkbook(file?: File) {
   if (!f) return;
   const s = useStore.getState();
   try {
-    const res = await importFile(f, s.wb.settings.dateOrder);
+    const res = await importFileInBackground(f, s.wb.settings.dateOrder);
     const before = s.wb.sheets.length;
     s.commit(`Import ${f.name}`, wb => mergeImport(wb, res, false));
     const added = useStore.getState().wb.sheets.slice(before);
@@ -106,11 +114,65 @@ export async function exportXlsxFile() {
       chartImage: ch => {
         try { return chartToPng(ch, dataForChart(readerFor(wb, engine, ch.source.sheetId), ch), ch.w, ch.h); } catch { return null; }
       },
+      objectImage: (o, sheet) => objectToPng(o, sheet),
     });
     downloadBlob(blob, `${safeName(wb.name)}.xlsx`);
   } catch (e) {
     console.error(e);
     toast(`Excel export failed: ${(e as Error).message}`, 'error');
+  }
+}
+
+/** Draw a shape, text box, WordArt, slicer or timeline as a PNG (2x for sharpness), for the .xlsx file. */
+async function objectToPng(o: SheetObject, sheet: Sheet): Promise<string | null> {
+  if (o.kind === 'picture') return pictureToPng(o);
+  const { engine } = useStore.getState();
+  const value = (r: number, c: number) => engine.getValue(sheet.id, r, c);
+  const text = (r: number, c: number) => displayText(sheet, r, c, value(r, c));
+  const items = o.range && o.col !== undefined
+    ? o.kind === 'slicer' ? slicerValues(o.range, o.col, text) : o.kind === 'timeline' ? timelinePeriods(o.range, o.col, value, text, 'months').map(p => p.label) : []
+    : [];
+  const svg = objectSvg(o, items);
+  return drawToPng('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg), o.w, o.h);
+}
+
+/** Pictures Excel cannot hold as they are (SVG, WebP, BMP) are redrawn as PNG. */
+function pictureToPng(o: SheetObject): Promise<string | null> {
+  return o.src ? drawToPng(o.src, o.w, o.h) : Promise.resolve(null);
+}
+
+function drawToPng(src: string, w: number, h: number): Promise<string | null> {
+  return new Promise(resolve => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(w * 2)); canvas.height = Math.max(1, Math.round(h * 2));
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return resolve(null);
+        ctx.scale(2, 2);
+        ctx.drawImage(img, 0, 0, w, h);
+        resolve(canvas.toDataURL('image/png'));
+      } catch { resolve(null); }
+    };
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
+}
+
+/** Download the active dashboard and its data model as a Power BI project (.zip with a .pbip inside). */
+export function exportPowerBiFile(reportId?: string) {
+  const { wb, model, toast, activeReportId } = useStore.getState();
+  const report = wb.reports.find(r => r.id === (reportId ?? activeReportId)) ?? wb.reports[0];
+  if (!wb.tables.length) { toast('Make a table first (Insert > Table). Power BI needs at least one table of data.', 'error'); return; }
+  if (!report) { toast('Build a dashboard first, then export it to Power BI.', 'error'); return; }
+  try {
+    const out = buildPowerBiProject(wb, model, report, PALETTE);
+    downloadBlob(new Blob([makeZip(out.entries)], { type: 'application/zip' }), `${safeName(out.name)} (Power BI).zip`);
+    toast(`Downloaded the Power BI project: ${out.tables} table${out.tables === 1 ? '' : 's'}, ${out.measures} measure${out.measures === 1 ? '' : 's'}, ${out.pages} page${out.pages === 1 ? '' : 's'}, ${out.visuals} visual${out.visuals === 1 ? '' : 's'}. Unzip it and open the .pbip file in Power BI Desktop (README.txt has the steps).`, 'success');
+  } catch (e) {
+    console.error(e);
+    toast(`Power BI export failed: ${(e as Error).message}`, 'error');
   }
 }
 

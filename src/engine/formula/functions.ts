@@ -15,6 +15,7 @@ import { formatValue } from '../format';
 import { Matrix, lift, scalar, err, cleanFloat, refToRange, evaluate, type FnImpl, type Result, type EvalContext } from './evaluator';
 import { parseRange, colToLetters } from '../address';
 import { registerExtra } from './functions-extra';
+import { registerMore } from './functions-more';
 
 
 const fns = new Map<string, FnImpl>();
@@ -477,6 +478,7 @@ def('SEARCH', sfn(2, 3, (f, s, st) => {
   return m ? m.index + start + 1 : err('#VALUE!');
 }));
 def('TEXT', sfn(2, 2, (v, f) => formatValue(typeof v === 'string' && typeof toNumber(v) === 'number' ? (toNumber(v) as number) : v, txt(f)).text));
+def('FORMAT', sfn(2, 2, (v, f) => formatValue(typeof v === 'string' && typeof toNumber(v) === 'number' ? (toNumber(v) as number) : v, txt(f)).text));
 def('VALUE', sfn(1, 1, v => { if (typeof v === 'number') return v; const p = parseInput(txt(v), valueConfig.dateOrder).value; return typeof p === 'number' ? p : err('#VALUE!'); }));
 def('NUMBERVALUE', sfn(1, 3, (v, d, g) => {
   let s = txt(v); const dec = isMissing(d) ? '.' : txt(d); const grp = isMissing(g) ? ',' : txt(g);
@@ -802,7 +804,7 @@ def('HYPERLINK', sfn(1, 2, (url, label) => (isMissing(label) ? txt(url) : label)
 // In measures these get filter/row context from the model; in cells they
 // fall back to plain array semantics.
 
-def('CALCULATE', (nodes, ev, ctx) => (ctx.calculate ? ctx.calculate(nodes) : ev(nodes[0])));
+def('CALCULATE', (nodes, ev, ctx) => (ctx.calculate ? ctx.calculate(nodes, ctx) : ev(nodes[0])));
 def(['ALL', 'REMOVEFILTERS', 'VALUES'], (nodes, ev) => (nodes[0] ? ev(nodes[0]) : err('#VALUE!')));
 def('RELATED', (nodes, ev) => ev(nodes[0]));
 def('COUNTROWS', eager(a => { const m = asMatrix(a[0]); return m.h; }));
@@ -810,7 +812,7 @@ def('DISTINCTCOUNT', eager(a => { const s = new Set<string>(); for (const v of a
 def('DIVIDE', sfn(2, 3, (a, b, alt) => { const x = num(a), y = num(b); if (y === 0) return isMissing(alt) ? null : alt; return cleanFloat(x / y); }));
 const xAgg = (reduce: (xs: number[], all: Value[]) => Value): FnImpl => (nodes, ev, ctx) => {
   if (nodes.length < 2) return err('#VALUE!');
-  const vals = ctx.iterate ? ctx.iterate(nodes[0], nodes[1]) : asMatrix(ev(nodes[1])).flat();
+  const vals = ctx.iterate ? ctx.iterate(nodes[0], nodes[1], ctx) : asMatrix(ev(nodes[1])).flat();
   for (const v of vals) if (isError(v)) return v;
   return reduce(vals.filter((v): v is number => typeof v === 'number'), vals);
 };
@@ -821,7 +823,7 @@ def('MAXX', xAgg(xs => (xs.length ? Math.max(...xs) : 0)));
 def('COUNTX', xAgg((_xs, all) => all.filter(v => v !== null && v !== '').length));
 
 const withTime = (fn: string): FnImpl => (nodes, ev, ctx) =>
-  ctx.calculate ? ctx.calculate([nodes[0], { k: 'call', name: fn, args: [nodes[1]] }, ...nodes.slice(2)]) : ev(nodes[0]);
+  ctx.calculate ? ctx.calculate([nodes[0], { k: 'call', name: fn, args: [nodes[1]] }, ...nodes.slice(2)], ctx) : ev(nodes[0]);
 def('TOTALYTD', withTime('DATESYTD'));
 def('TOTALMTD', withTime('DATESMTD'));
 def('TOTALQTD', withTime('DATESQTD'));
@@ -830,6 +832,16 @@ def('SELECTEDVALUE', eager(a => {
   for (const v of allValues([a[0]])) if (v !== null && v !== '') vals.set(typeof v === 'string' ? v.toLowerCase() : String(v), v);
   return vals.size === 1 ? [...vals.values()][0] : a[1] === undefined ? null : scalar(a[1]);
 }));
+def('BLANK', () => null);
+def('COALESCE', (nodes, ev) => {
+  for (const n of nodes) { const v = scalar(ev(n)); if (v !== null && v !== '') return v; }
+  return null;
+});
+def('PRODUCTX', xAgg(xs => xs.reduce((a, b) => a * b, 1)));
+def('MEDIANX', xAgg(xs => { if (!xs.length) return null; const s = [...xs].sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; }));
+def('COUNTAX', xAgg((_xs, all) => all.filter(v => v !== null && v !== '').length));
+def('DISTINCTCOUNTNOBLANK', eager(a => { const s = new Set<string>(); for (const v of allValues(a)) { if (v === null || v === '') continue; s.add(typeof v === 'string' ? 's' + v.trim().toLowerCase() : typeof v + String(v)); } return s.size; }));
+def('COUNTBLANKX', xAgg((_xs, all) => all.filter(v => v === null || v === '').length));
 def('HASONEVALUE', eager(a => { const s = new Set<string>(); for (const v of allValues([a[0]])) if (v !== null && v !== '') s.add(String(v).toLowerCase()); return s.size === 1; }));
 
 // ── formula.js fallback ──────────────────────────────────────────────────
@@ -865,19 +877,23 @@ function lookupFormulaJs(name: string): ((...args: unknown[]) => unknown) | unde
   return typeof obj === 'function' ? (obj as (...args: unknown[]) => unknown) : undefined;
 }
 
+/** The formula.js version of a function, with values converted both ways. */
+function jsImpl(name: string): FnImpl | undefined {
+  const f = lookupFormulaJs(name);
+  if (!f) return undefined;
+  return eager(args => {
+    let res: unknown;
+    try { res = f(...args.map(a => toJs(a))); } catch (e) { if (e instanceof RangeError) return err('#NUM!', 'The calculation did not converge'); throw e; }
+    return fromJs(res);
+  });
+}
+
 registerExtra(def, { eager, num, txt, bool, asMatrix, isMissing, registry: () => registry });
+registerMore(def, { eager, num, txt, bool, asMatrix, isMissing, registry: () => registry, fallback: jsImpl, makeCriterion });
 
 export const registry = {
   get(name: string): FnImpl | undefined {
-    const own = fns.get(name);
-    if (own) return own;
-    const f = lookupFormulaJs(name);
-    if (!f) return undefined;
-    return eager(args => {
-      let res: unknown;
-      try { res = f(...args.map(a => toJs(a))); } catch (e) { if (e instanceof RangeError) return err('#NUM!', 'The calculation did not converge'); throw e; }
-      return fromJs(res);
-    });
+    return fns.get(name) ?? jsImpl(name);
   },
   has(name: string) { return fns.has(name) || !!lookupFormulaJs(name); },
 };

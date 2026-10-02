@@ -3,13 +3,17 @@
 // definitions), and .csv/.tsv/.txt via the CSV parser.
 
 import * as XLSX from 'xlsx';
-import type { Raw, Sheet, CellStyle, Range, Workbook, BorderSpec, DataValidation, ValidationRule, NamedRange } from '../engine/types';
+import type { Raw, Sheet, CellStyle, Range, Workbook, BorderSpec, DataValidation, ValidationRule, NamedRange, FillPattern, LineStyle } from '../engine/types';
+
+const PATTERN_NAMES = new Set(['gray125', 'gray0625', 'lightGray', 'mediumGray', 'darkGray', 'lightHorizontal', 'lightVertical', 'lightDown', 'lightUp', 'lightGrid', 'lightTrellis', 'darkHorizontal', 'darkVertical', 'darkDown', 'darkUp', 'darkGrid', 'darkTrellis']);
+const LINE_NAMES = new Set(['hair', 'thin', 'dotted', 'dashed', 'dashDot', 'medium', 'mediumDashed', 'thick', 'double']);
 import { createSheet, createTable, sanitizeSheetName, uniqueName, DEFAULT_ROWS, DEFAULT_COLS } from '../engine/workbook';
 import { cellKey, parseRange, parseA1, newId } from '../engine/address';
 import { parseCsvText, detectDateOrder, typeGrid } from './csv';
 import { formatValue } from '../engine/format';
 import { detectTables } from './detect';
 import { fixColumnTypes } from './typefix';
+import { parseInput } from '../engine/values';
 
 export interface ImportedTable { sheetName: string; range: Range; name?: string }
 export interface ImportResult { sheets: Sheet[]; tables: ImportedTable[]; warnings: string[]; names?: NamedRange[] }
@@ -40,6 +44,24 @@ export function importCsv(text: string, baseName: string, fallbackOrder: 'dmy' |
   const order = detectDateOrder(sample, fallbackOrder === 'mdy' ? 'mdy' : 'dmy');
   const { rows, colFormats } = typeGrid(grid, order, 1);
   const sheet = createSheet(sanitizeSheetName(baseName || 'Data'), rows);
+  // a CSV can hold more than one table (blank rows between, or a second heading row);
+  // then each table gets its own formats instead of one per column for the whole sheet
+  const found = rows.length < 200_000 ? detectTables(sheet) : [];
+  if (found.length > 1) {
+    const tables: ImportedTable[] = [];
+    for (const { range: rg } of found) {
+      for (let c = rg.c1; c <= rg.c2; c++) {
+        const votes = new Map<string, number>();
+        for (let r = rg.r1 + 1; r <= rg.r2; r++) { const f = typeof rows[r]?.[c] === 'number' ? parseInput(grid[r]?.[c] ?? '', order).format : undefined; if (f) votes.set(f, (votes.get(f) ?? 0) + 1); }
+        const nf = [...votes].sort((a, b) => b[1] - a[1])[0]?.[0];
+        if (nf) for (let r = rg.r1 + 1; r <= rg.r2; r++) if (typeof rows[r]?.[c] === 'number') sheet.styles[cellKey(r, c)] = { nf };
+      }
+      styleHeaderRow(sheet, rg.r1, rg.c1, rg.c2);
+      if ((rg.r2 - rg.r1 + 1) * (rg.c2 - rg.c1 + 1) >= 4) tables.push({ sheetName: sheet.name, range: rg });
+    }
+    autoWidths(sheet);
+    return { sheets: [sheet], tables, warnings: [] };
+  }
   for (const [c, f] of Object.entries(colFormats)) sheet.colStyles[+c] = { nf: f };
   sheet.freeze = { rows: 1, cols: 0 };
   autoWidths(sheet);
@@ -144,7 +166,9 @@ function parseStyles(xml: string | null): (CellStyle | null)[] {
     const s: CellStyle = {};
     if (/<b\s*\/>|<b\s+val="(1|true)"/.test(f)) s.b = true;
     if (/<i\s*\/>|<i\s+val="(1|true)"/.test(f)) s.i = true;
-    if (/<u\b(?![^>]*val="none")/.test(f)) s.u = true;
+    if (/<u\b(?![^>]*val="none")/.test(f)) { if (/<u\b[^>]*val="double/.test(f)) s.u2 = true; else s.u = true; }
+    const va = /<vertAlign\s+val="(\w+)"/.exec(f)?.[1];
+    if (va === 'superscript') s.sup = true; else if (va === 'subscript') s.sub = true;
     if (/<strike\s*\/>|<strike\s+val="(1|true)"/.test(f)) s.s = true;
     const sz = /<sz\s+val="([\d.]+)"/.exec(f)?.[1];
     if (sz && +sz !== 11) s.fs = +sz;
@@ -154,26 +178,31 @@ function parseStyles(xml: string | null): (CellStyle | null)[] {
     if (name && !/^calibri$/i.test(name)) s.ff = name;
     return s;
   });
-  const fills = items(section('fills'), 'fill').map(f => {
-    if (!/patternType="solid"/.test(f)) return undefined;
-    return argb(/<fgColor\b[^>]*\/?>/.exec(f)?.[0]);
+  const fills = items(section('fills'), 'fill').map((f): Partial<CellStyle> | undefined => {
+    const pt = /patternType="(\w+)"/.exec(f)?.[1];
+    if (pt === 'solid') { const bg = argb(/<fgColor\b[^>]*\/?>/.exec(f)?.[0]); return bg ? { bg } : undefined; }
+    if (pt && pt !== 'none' && PATTERN_NAMES.has(pt)) return { pat: pt as FillPattern, pc: argb(/<fgColor\b[^>]*\/?>/.exec(f)?.[0]) ?? '#000000', bg: argb(/<bgColor\b[^>]*\/?>/.exec(f)?.[0]) };
+    return undefined;
   });
   const borders = items(section('borders'), 'border').map(b => {
     const spec: BorderSpec = {};
+    const styles: CellStyle['bds'] = {};
     const side = (name: string, key: keyof BorderSpec) => {
       const m = new RegExp(`<${name}\\b([^>]*)(/>|>([\\s\\S]*?)</${name}>)`).exec(b);
       if (!m || !/style="/.test(m[1])) return;
       spec[key] = argb(/<color\b[^>]*\/?>/.exec(m[3] ?? '')?.[0]) ?? '#000000';
+      const ls = attr(m[1], 'style');
+      if (ls && ls !== 'thin' && LINE_NAMES.has(ls)) styles[key] = ls as LineStyle;
     };
     side('left', 'l'); side('right', 'r'); side('top', 't'); side('bottom', 'b');
-    return Object.keys(spec).length ? spec : undefined;
+    return Object.keys(spec).length ? { bd: spec, ...(Object.keys(styles).length ? { bds: styles } : {}) } : undefined;
   });
   return items(section('cellXfs'), 'xf').map(xf => {
     const s: CellStyle = {};
     const fontId = attr(xf, 'fontId'), fillId = attr(xf, 'fillId'), borderId = attr(xf, 'borderId');
     if (fontId !== undefined && fonts[+fontId]) Object.assign(s, fonts[+fontId]);
-    if (fillId !== undefined && fills[+fillId]) s.bg = fills[+fillId];
-    if (borderId !== undefined && borders[+borderId]) s.bd = borders[+borderId];
+    if (fillId !== undefined && fills[+fillId]) Object.assign(s, fills[+fillId]);
+    if (borderId !== undefined && borders[+borderId]) Object.assign(s, borders[+borderId]);
     const al = /<alignment\b[^>]*>/.exec(xf)?.[0];
     if (al) {
       const h = attr(al, 'horizontal');
@@ -182,6 +211,10 @@ function parseStyles(xml: string | null): (CellStyle | null)[] {
       if (v === 'center') s.va = 'middle'; else if (v === 'top') s.va = 'top';
       if (attr(al, 'wrapText') === '1' || attr(al, 'wrapText') === 'true') s.wrap = true;
       const ind = attr(al, 'indent'); if (ind && +ind > 0) s.indent = +ind;
+      if (h === 'justify' || h === 'fill' || h === 'distributed') s.ha = h; else if (h === 'centerContinuous') s.ha = 'centerAcross';
+      const rot = attr(al, 'textRotation');
+      if (rot === '255') s.vert = true; else if (rot && +rot > 0) s.rot = +rot > 90 ? 90 - +rot : +rot;
+      if (attr(al, 'shrinkToFit') === '1' || attr(al, 'shrinkToFit') === 'true') s.shrink = true;
     }
     return Object.keys(s).length ? s : null;
   });

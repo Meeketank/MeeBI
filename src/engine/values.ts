@@ -212,7 +212,9 @@ export function parseInput(raw: string, order: 'dmy' | 'mdy' | 'ymd' = 'dmy', cu
   const d = parseDateString(s, order);
   if (d) {
     const intPart = Math.floor(d.serial) !== 0;
-    return { value: d.serial, format: d.hasTime ? (intPart ? 'yyyy-mm-dd hh:mm' : 'h:mm AM/PM') : 'yyyy-mm-dd' };
+    // dates always show two-digit days and months, day first, whatever order they were typed in
+    const day = /^\d{1,2}[-/.]\d{1,2}[-/.]\d{2}(?!\d)/.test(s) ? 'dd-mm-yy' : 'dd-mm-yyyy';
+    return { value: d.serial, format: d.hasTime ? (intPart ? `${day} hh:mm` : 'h:mm AM/PM') : day };
   }
   return { value: s };
 }

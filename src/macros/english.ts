@@ -7,6 +7,7 @@
 // saved like any macro) plus a numbered list of what each step will do.
 
 import type { CondOp } from '../engine/types';
+import type { StatFn } from './runtime';
 import { matchHeaders, distance, normHeader } from './block';
 
 export interface EnglishStep { say: string; code: string }
@@ -53,6 +54,16 @@ const OP_SAY: Record<string, string> = {
   eq: 'is', neq: 'is not', gt: 'is more than', gte: 'is at least', lt: 'is less than', lte: 'is at most', between: 'is between', contains: 'contains',
   notContains: "doesn't contain", begins: 'starts with', ends: 'ends with', blank: 'is empty', notBlank: 'is not empty',
 };
+
+// statistics beyond sum / average / count / max / min, longest phrases first
+const EXTRA_STAT = String.raw`\d{1,2}(?:st|nd|rd|th)\s+percentile|p\d{1,2}|median|middle\s+value|most\s+common(?:\s+value)?|most\s+frequent(?:\s+value)?|mode|standard\s+deviation|std\s*dev|stdev|variance|spread|distinct\s+count|unique\s+count|count\s+of\s+(?:distinct|unique|different)|number\s+of\s+(?:distinct|unique|different)|how\s+many\s+(?:distinct|unique|different)|range|product|geometric\s+mean`;
+// the ones safe to spot anywhere in a free sentence ("product", "mode" and "range" are often column names)
+const FREE_STAT = String.raw`\d{1,2}(?:st|nd|rd|th)\s+percentile|median|most\s+common\s+value|standard\s+deviation|variance|number\s+of\s+(?:distinct|unique|different)|how\s+many\s+(?:distinct|unique|different)|geometric\s+mean`;
+const STAT_SAY: Partial<Record<string, string>> = {
+  median: 'median', mode: 'most common value', stdev: 'standard deviation', stdevp: 'standard deviation', variance: 'variance',
+  distinct: 'number of different values', range: 'range (highest minus lowest)', product: 'product', geomean: 'geometric mean',
+};
+const ordinal = (n: number) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] ?? 'th'}`;
 
 export function describeCond(c: Cond): string {
   const col = c.column ? `${c.column} ` : 'value ';
@@ -213,6 +224,13 @@ function tidyCond(body: string): string {
 export interface ColumnValues { [heading: string]: { values: string[]; numeric: boolean } }
 
 export function translateEnglish(input: string, sheetNames: string[] = [], headersOf: (sheet: string | null) => string[] = () => [], valuesOf: (sheet: string | null) => ColumnValues = () => ({})): EnglishProgram {
+  // "create a measure for revenue year to date": the data model writes the DAX
+  const ms = /^\s*(?:please\s+)?(?:create|add|make|build|write|new|give me)\s+(?:me\s+)?(?:a\s+|an\s+)?(?:new\s+)?(?:dax\s+)?measure\b\s*(?:for|of|that\s+shows|showing|to\s+show|which\s+shows|with|:)?\s*(.+?)\s*$/i.exec(input.replace(/\s+/g, ' '));
+  if (ms && ms[1].length > 1) {
+    const what = ms[1].replace(/[.?!]+$/, '');
+    const code = `wb.addMeasureFromWords(${J(what)});`;
+    return { steps: [{ say: `Create a measure for ${what}`, code }], code, problems: [] };
+  }
   const lifted = liftQuotes(input.replace(/\r/g, ''));
   const vals = lifted.vals;
   const allHeaders = [...new Set([...sheetNames.flatMap(n => headersOf(n)), ...headersOf(null)])];
@@ -511,9 +529,22 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
     if (loose.length) return loose;
     return full ? [full] : [];
   };
-  const fnOf = (w: string) => (/sum|total/.test(w) ? 'sum' : /av|mean/.test(w) ? 'average' : /count|number|how\s+many/.test(w) ? 'count' : /max|high|big|large|most|longest|oldest/.test(w) ? 'max' : 'min') as 'sum' | 'average' | 'count' | 'max' | 'min';
-  const statStep = (fn: 'sum' | 'average' | 'count' | 'max' | 'min', col: string | null, conds: Cond[]) => {
-    const what = fn === 'count' && !col ? `number of ${conds.length ? 'rows where ' + conds.map(describeCond).join(' and ') : 'rows'}` : `${fn} of ${col}${conds.length ? ' where ' + conds.map(describeCond).join(' and ') : ''}`;
+  const fnOf = (w: string): StatFn => {
+    const p = /(\d{1,2})(?:st|nd|rd|th)\s+percentile|^p(\d{1,2})$/.exec(w);
+    if (p) return `p${p[1] ?? p[2]}` as StatFn;
+    if (/median|middle/.test(w)) return 'median';
+    if (/mode|most\s+(?:common|frequent)/.test(w)) return 'mode';
+    if (/standard|std|stdev|spread/.test(w)) return 'stdev';
+    if (/variance/.test(w)) return 'variance';
+    if (/distinct|unique|different/.test(w)) return 'distinct';
+    if (/^range$/.test(w)) return 'range';
+    if (/product/.test(w)) return 'product';
+    if (/geometric/.test(w)) return 'geomean';
+    return /sum|total/.test(w) ? 'sum' : /av|mean/.test(w) ? 'average' : /count|number|how\s+many/.test(w) ? 'count' : /max|high|big|large|most|longest|oldest/.test(w) ? 'max' : 'min';
+  };
+  const statName = (fn: StatFn) => STAT_SAY[fn] ?? (/^p\d+$/.test(fn) ? `${ordinal(+fn.slice(1))} percentile` : fn);
+  const statStep = (fn: StatFn, col: string | null, conds: Cond[]) => {
+    const what = fn === 'count' && !col ? `number of ${conds.length ? 'rows where ' + conds.map(describeCond).join(' and ') : 'rows'}` : `${statName(fn)} of ${col}${conds.length ? ' where ' + conds.map(describeCond).join(' and ') : ''}`;
     steps.push({ say: `Show the ${what}`, code: `{ const v = sheet.stat(${J(col ?? '')}, ${J(fn)}${conds.length ? `, ${condList(conds)}` : ''}); console.log(${J(`${what}:`)}, v); ui.alert(${J(`${what[0].toUpperCase()}${what.slice(1)}: `)} + v.toLocaleString(undefined, { maximumFractionDigits: 2 })); }` });
   };
   /**
@@ -565,8 +596,8 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
     // a heading like "Total Experience" is not a request for a total
     const ltBare = knownHeaders().filter(h => /\s/.test(h.trim())).reduce((x, h) => x.replace(new RegExp(`\\b${escRe(h.trim().toLowerCase()).replace(/\\? /g, '\\s+')}\\b`, 'g'), ' '), lt);
     const copyTo = !!target && /\b(?:copy|put|move|send|add|bring|save|paste|transfer|export|place|take|extract|fill|insert|write)\b/.test(lt);
-    const countQ = !copyTo && /\b(?:how\s+many|count|number\s+of|total\s+number)\b/.test(ltBare);
-    const statW = copyTo ? null : /\b(sum|total|average|avg|mean|maximum|max|highest|biggest|largest|longest|oldest|minimum|min|lowest|smallest|shortest|newest)\b/.exec(ltBare);
+    const countQ = !copyTo && /\b(?:how\s+many|count|number\s+of|total\s+number)\b/.test(ltBare) && !/\b(?:distinct|unique|different)\b/.test(ltBare);
+    const statW = copyTo ? null : new RegExp(`\\b(${FREE_STAT}|sum|total|average|avg|mean|maximum|max|highest|biggest|largest|longest|oldest|minimum|min|lowest|smallest|shortest|newest)\\b`).exec(ltBare);
     const sortW = /\b(?:sort|arrange|order|rank)\b/.test(lt);
     if (sortW && !countQ && !statW) {
       const col = headerIn(lt.replace(/\b(?:sort|arrange|order|rank|by|on|ascending|descending|high|low|to|first|last|a|z)\b/g, ' '));
@@ -579,7 +610,7 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
     if (countQ || statW) {
       const fn = countQ ? 'count' : fnOf(statW![1]);
       // the column the number is about; a count with none counts rows
-      let col = fn === 'count' ? null : headerIn(lt.replace(/\b(?:sum|total|average|avg|mean|maximum|max|highest|biggest|largest|minimum|min|lowest|smallest)\b/g, ' '), true);
+      let col = fn === 'count' ? null : headerIn(lt.replace(new RegExp(`\\b(?:${EXTRA_STAT})\\b`, 'g'), ' ').replace(/\b(?:sum|total|average|avg|mean|maximum|max|highest|biggest|largest|minimum|min|lowest|smallest|how\s+many|number\s+of)\b/g, ' '), true);
       if (fn !== 'count' && !col) col = numColumnFor('', lt);
       if (fn !== 'count' && !col) return null;
       statStep(fn, col, conds);
@@ -666,7 +697,7 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
     let cg = c;
     const onSheet = /^(.*)\s+(?:in|on|from|of)\s+(?:the\s+)?(.+?)\s+(?:sheet|tab|worksheet)\s*\??$/i.exec(c);
     if (onSheet && isSheet(val(onSheet[2]))) cg = onSheet[1];
-    if (/\b(?:how\s+many|count|number\s+of|sum|total|average|avg|mean|maximum|max|highest|minimum|min|lowest)\b/i.test(cg)
+    if (new RegExp(`\\b(?:${EXTRA_STAT}|how\\s+many|count|number\\s+of|sum|total|average|avg|mean|maximum|max|highest|minimum|min|lowest)\\b`, 'i').test(cg)
       && (m = /^(.*?)\s*\b(?:grouped\s+by|broken\s+down\s+by|split\s+by|for\s+each|for\s+every|in\s+each|in\s+every|per|by|each|across(?:\s+all)?(?:\s+the)?)\s+(?:the\s+)?(?:column\s+)?(.+?)\s*\??$/i.exec(cg))) {
       const prevSheet = sheetName;
       let moved = cg !== c;
@@ -678,17 +709,17 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
       }
       const by = columnFor(val(m[2])) ?? headerIn(m[2]);
       if (!by) sheetName = prevSheet;
-      if (by && !/\b(?:sort|arrange|order|rank|organi[sz]e|alphabeti[sz]e)\b/i.test(m[1]) && /\b(?:how\s+many|count|number\s+of|sum|total|average|avg|mean|maximum|max|highest|minimum|min|lowest)\b/i.test(m[1].replace(/\s+(?:where|with|whose|if|when|for\s+rows\s+where)\s+.*$/i, ''))) {
+      if (by && !/\b(?:sort|arrange|order|rank|organi[sz]e|alphabeti[sz]e)\b/i.test(m[1]) && new RegExp(`\\b(?:${EXTRA_STAT}|how\\s+many|count|number\\s+of|sum|total|average|avg|mean|maximum|max|highest|minimum|min|lowest)\\b`, 'i').test(m[1].replace(/\s+(?:where|with|whose|if|when|for\s+rows\s+where)\s+.*$/i, ''))) {
         if (moved && sheetName !== prevSheet) { filters = []; steps.push({ say: `Go to sheet "${sheetName}"`, code: `sheet = wb.sheet(${J(sheetName!)}); sheet.activate();` }); }
         const head = m[1].replace(/\s+(?:where|with|whose|if|when|for\s+rows\s+where)\s+.*$/i, '');
         const whereTxt = m[1].slice(head.length).replace(/^\s*(?:where|with|whose|if|when|for\s+rows\s+where)\s+/i, '');
-        const w = /\b(how\s+many|count|number\s+of|sum|total|average|avg|mean|maximum|max|highest|minimum|min|lowest)\b/i.exec(head)![1].toLowerCase();
+        const w = new RegExp(`\\b(${EXTRA_STAT}|how\\s+many|count|number\\s+of|sum|total|average|avg|mean|maximum|max|highest|minimum|min|lowest)\\b`, 'i').exec(head)![1].toLowerCase();
         const fn = fnOf(w);
-        const rest = head.replace(/\b(?:how\s+many|count|number\s+of|sum|total|average|avg|mean|maximum|max|highest|minimum|min|lowest|of|the|what|is|are|show|me|tell|give|find|get|there|people|rows?|records?|entries|employees|items)\b/gi, ' ');
+        const rest = head.replace(new RegExp(`\\b(?:${EXTRA_STAT})\\b`, 'gi'), ' ').replace(/\b(?:how\s+many|count|number\s+of|sum|total|average|avg|mean|maximum|max|highest|minimum|min|lowest|of|the|what|is|are|show|me|tell|give|find|get|there|people|rows?|records?|entries|employees|items)\b/gi, ' ');
         const col = fn === 'count' ? null : (headerIn(rest, true) ?? numColumnFor('', rest.toLowerCase()));
         if (fn === 'count' || col) {
           const conds = whereTxt ? smartConds(whereTxt, false) : [];
-          const what = `${fn === 'count' ? 'number of rows' : `${fn} of ${col}`} for each ${by}${conds.length ? ' where ' + conds.map(describeCond).join(' and ') : ''}`;
+          const what = `${fn === 'count' ? 'number of rows' : `${statName(fn)} of ${col}`} for each ${by}${conds.length ? ' where ' + conds.map(describeCond).join(' and ') : ''}`;
           steps.push({ say: `Show the ${what}`, code: `{ const t = sheet.statBy(${J(by)}, ${J(col ?? '')}, ${J(fn)}${conds.length ? `, ${condList(conds)}` : ''}); const lines = t.map(([k, v]) => k + ': ' + v.toLocaleString(undefined, { maximumFractionDigits: 2 })); console.log(${J(`${what}:`)}); lines.forEach(l => console.log(l)); ui.alert(${J(`${what[0].toUpperCase()}${what.slice(1)}:\n`)} + lines.join('\\n')); }` });
           continue;
         }
@@ -960,14 +991,15 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
     }
 
     // chart
-    if ((m = /^(?:add|insert|create|make|draw|show|plot|build)?\s*(?:a\s+|an\s+)?(line|bar|column|pie|donut|doughnut|area|scatter)?\s*(?:chart|graph|plot|visual)\b(?:\s+(?:of|for)\s+.*)?$/i.exec(c))) {
-      const type = (m[1] ?? 'column').toLowerCase().replace('doughnut', 'donut');
+    if ((m = /^(?:add|insert|create|make|draw|show|plot|build)?\s*(?:a\s+|an\s+)?(line|bar|column|pie|donut|doughnut|area|scatter|waterfall|funnel|histogram|treemap|tree\s*map|sunburst|radar|spider|bubble|gauge|pareto|box(?:\s+and\s+whiskers?|\s+plot)?|heat\s*map|stock|polar(?:\s+area)?|kpi|card)?\s*(?:chart|graph|plot|visual)?\b(?:\s+(?:of|for)\s+.*)?$/i.exec(c)) && (/\b(?:chart|graph|plot|visual)\b/i.test(c) || /^(?:histogram|treemap|tree\s*map|sunburst|waterfall|pareto|heat\s*map|box\s+and\s+whiskers?)$/i.test(m[1] ?? ''))) {
+      const word = (m[1] ?? 'column').toLowerCase().replace(/\s+/g, ' ');
+      const type = word === 'doughnut' ? 'donut' : word.startsWith('box') ? 'boxWhisker' : word.startsWith('heat') ? 'heatmap' : word.startsWith('tree') ? 'treemap' : word.startsWith('polar') ? 'polarArea' : word === 'spider' ? 'radar' : word === 'card' ? 'kpi' : word;
       steps.push({ say: `Add a ${type} chart of the data`, code: `sheet.addChart(sheet.dataRange(), ${J(type)});` });
       continue;
     }
 
     // a single number about a column
-    if ((m = new RegExp(`^(?:what\\s+is|what's|show|tell\\s+me|calculate|find|get|give\\s+me|display)?\\s*(?:the\\s+)?(sum|total|average|avg|mean|count|number|how\\s+many|maximum|max|highest|biggest|minimum|min|lowest|smallest)\\s+(?:of\\s+)?(?:the\\s+)?(?:column\\s+)?${VQ}$`, 'i').exec(c))) {
+    if ((m = new RegExp(`^(?:what\\s+is|what's|show|tell\\s+me|calculate|find|get|give\\s+me|display)?\\s*(?:the\\s+)?(${EXTRA_STAT}|sum|total|average|avg|mean|count|number|how\\s+many|maximum|max|highest|biggest|minimum|min|lowest|smallest)\\s+(?:of\\s+|in\\s+)?(?:the\\s+)?(?:column\\s+)?${VQ}$`, 'i').exec(c))) {
       const w = m[1].toLowerCase();
       const fn = fnOf(w);
       const col = val(m[2]);

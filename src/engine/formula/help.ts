@@ -1,6 +1,9 @@
 // Signatures and descriptions for the formula autocomplete and the
 // Insert Function dialog.
 
+import { MORE_HELP } from './help-more';
+import { DAX_HELP } from './help-dax';
+
 export interface FnHelp { name: string; sig: string; desc: string; cat: string }
 
 const H: [string, string, string, string][] = [
@@ -204,11 +207,13 @@ const H: [string, string, string, string][] = [
   ['MDURATION', 'MDURATION(settlement, maturity, coupon, yld, frequency, [basis])', 'Modified duration of a bond.', 'Financial'],
   ['COUPNCD', 'COUPNCD(settlement, maturity, frequency, [basis])', 'Next coupon date after settlement.', 'Financial'],
   ['ACCRINTM', 'ACCRINTM(issue, settlement, rate, [par], [basis])', 'Accrued interest of a security paying at maturity.', 'Financial'],
-  // Currency (rates are downloaded only when you ask: Data → Refresh rates)
+  // Currency (rates are downloaded only when you ask: Data > Refresh rates)
   ['FXCONVERT', 'FXCONVERT(amount, from_currency, to_currency)', 'Converts an amount between currencies using the workbook\'s stored exchange rates.', 'Currency'],
   ['FXRATE', 'FXRATE(from_currency, to_currency)', 'Exchange rate: how many units of to_currency one unit of from_currency buys.', 'Currency'],
   ['FXDATE', 'FXDATE()', 'When the stored exchange rates were downloaded.', 'Currency'],
 ];
 
-export const FUNCTION_HELP: Record<string, FnHelp> = Object.fromEntries(H.map(([name, sig, desc, cat]) => [name, { name, sig, desc, cat }]));
-export const FUNCTION_CATEGORIES = ['Math', 'Statistical', 'Logical', 'Lookup', 'Text', 'Date & Time', 'Financial', 'Information', 'Lambda', 'Currency', 'Data model'];
+const known = new Set([...MORE_HELP, ...H].map(x => x[0]));
+const DAX_ONLY = DAX_HELP.filter(([n]) => !known.has(n) && n !== 'VAR').map(([n, sig, desc]) => [n, sig, desc, 'Data model'] as [string, string, string, string]);
+export const FUNCTION_HELP: Record<string, FnHelp> = Object.fromEntries([...MORE_HELP, ...H, ...DAX_ONLY].map(([name, sig, desc, cat]) => [name, { name, sig, desc, cat }]));
+export const FUNCTION_CATEGORIES = ['Math', 'Statistical', 'Logical', 'Lookup', 'Text', 'Date & Time', 'Financial', 'Engineering', 'Database', 'Information', 'Lambda', 'Currency', 'Data model', 'Compatibility', 'Web', 'Cube', 'Add-in'];
