@@ -66,7 +66,7 @@ export function pbiFormat(nf: string | undefined, type: ColType): string | undef
 }
 
 interface ColInfo { name: string; src: string; type: ColType; dataType: string; int: boolean; timed: boolean; format?: string; idx: number }
-interface TableOut { id: string; name: string; cols: ColInfo[]; rows: (string | number | boolean | null)[][]; embed: boolean; calc: { name: string; expression: string; dataType: string; format?: string }[]; measures: { name: string; expression: string; format?: string }[] }
+interface TableOut { id: string; name: string; cols: ColInfo[]; rows: (string | number | boolean | null)[][]; embed: boolean; calc: { name: string; expression: string; dataType: string; format?: string }[]; measures: { name: string; expression: string; format?: string; folder?: string; description?: string }[]; dateKey?: string }
 
 const DATE_LEVEL_DAX: Record<Exclude<DateLevel, 'day'>, { suffix: string; expr: (c: string) => string; dataType: string }> = {
   year: { suffix: 'Year', expr: c => `YEAR(${c})`, dataType: 'int64' },
@@ -139,7 +139,8 @@ export function buildPowerBiProject(wb: Workbook, model: Model, report: Report, 
         return String(v);
       }));
     }
-    const out: TableOut = { id: t.id, name, cols, rows, embed: rows.length * cols.length <= EMBED_LIMIT, calc: [], measures: [] };
+    const dateKey = t.dateTable ? cols.find(c => c.src.toLowerCase() === t.dateTable!.column.toLowerCase() && c.type === 'date')?.name : undefined;
+    const out: TableOut = { id: t.id, name, cols, rows, embed: rows.length * cols.length <= EMBED_LIMIT, calc: [], measures: [], dateKey };
     tables.push(out);
     byId.set(t.id, out);
   }
@@ -161,13 +162,27 @@ export function buildPowerBiProject(wb: Workbook, model: Model, report: Report, 
     if (!home) continue;
     const name = cleanName(m.name, 'Measure', measureNames);
     measureName.set(m.id, name);
-    home.measures.push({ name, expression: toDax(m.formula), format: m.format ? pbiFormat(m.format, 'number') : undefined });
+    home.measures.push({ name, expression: toDax(m.formula), format: m.format ? pbiFormat(m.format, 'number') : undefined, folder: m.folder?.trim() ? displayFolder(m.folder) : undefined, description: m.description?.trim() || undefined });
   }
   // rename references to measures whose names had to change
   for (const m of wb.measures) {
     const nn = measureName.get(m.id);
     if (!nn || nn === m.name) continue;
     for (const t of tables) for (const x of t.measures) x.expression = x.expression.split(`[${m.name}]`).join(`[${nn}]`);
+  }
+
+  // ── calculation groups: a table each, with one calculation item per row ──
+  const calcGroups = (wb.calcGroups ?? []).filter(g => g.items.length).map(g => {
+    const name = cleanName(g.name, 'Calculation group', tableNames);
+    const itemNames = new Set<string>();
+    return {
+      id: g.id, name, column: (g.column ?? 'Name').trim() || 'Name', precedence: g.precedence ?? 0,
+      items: g.items.map((it, ordinal) => ({ id: it.id, name: cleanName(it.name, `Item ${ordinal + 1}`, itemNames), expression: toDax(it.formula), ordinal, format: it.format ? pbiFormat(it.format, 'number') : undefined })),
+    };
+  });
+  for (const g of calcGroups) for (const it of g.items) for (const m of wb.measures) {
+    const nn = measureName.get(m.id);
+    if (nn && nn !== m.name) it.expression = it.expression.split(`[${m.name}]`).join(`[${nn}]`);
   }
 
   // ── fields used by the visuals ──
@@ -179,7 +194,22 @@ export function buildPowerBiProject(wb: Workbook, model: Model, report: Report, 
       const m = wb.measures.find(x => x.id === f.measure);
       const home = m ? byId.get(m.tableId) ?? tables[0] : undefined;
       const name = measureName.get(f.measure);
-      return home && name ? { table: home.name, measure: name } : null;
+      if (!home || !name) return null;
+      const g = f.calcItem ? calcGroups.find(x => x.items.some(i => i.id === f.calcItem)) : undefined;
+      if (g) {
+        // a measure seen through a calculation item becomes its own measure, so the visual needs no extra filter
+        const it = g.items.find(i => i.id === f.calcItem)!;
+        const key = `${f.measure}|${it.id}`;
+        let got = aggMeasures.get(key);
+        if (!got) {
+          const mn = cleanName(`${name} (${it.name})`, 'Value', measureNames);
+          home.measures.push({ name: mn, expression: `CALCULATE([${name}], ${daxColumn(g.name, g.column)} = ${mText(it.name)})`, format: it.format ? pbiFormat(it.format, 'number') : home.measures.find(x => x.name === name)?.format });
+          got = { table: home.name, name: mn };
+          aggMeasures.set(key, got);
+        }
+        return { table: got.table, measure: got.name };
+      }
+      return { table: home.name, measure: name };
     }
     const hit = colOf(f);
     if (!hit) return null;
@@ -251,12 +281,15 @@ export function buildPowerBiProject(wb: Workbook, model: Model, report: Report, 
       dataAccessOptions: { legacyRedirects: true, returnErrorValuesAsNull: true },
       defaultPowerBIDataSourceVersion: 'powerBI_V3',
       sourceQueryCulture: 'en-US',
-      tables: tables.map(t => ({
+      ...(calcGroups.length ? { discourageImplicitMeasures: true } : {}),
+      tables: [...tables.map(t => ({
         name: t.name,
         lineageTag: guid(),
+        ...(t.dateKey ? { dataCategory: 'Time' } : {}),
         columns: [
           ...t.cols.map(c => ({
             name: c.name, dataType: c.dataType, sourceColumn: c.name, lineageTag: guid(),
+            ...(c.name === t.dateKey ? { isKey: true } : {}),
             summarizeBy: c.type === 'number' && !isIdName(c.name) ? 'sum' : 'none',
             ...(c.format ? { formatString: c.format } : {}),
             annotations: [{ name: 'SummarizationSetBy', value: 'Automatic' }],
@@ -264,14 +297,32 @@ export function buildPowerBiProject(wb: Workbook, model: Model, report: Report, 
           ...t.calc.map(c => ({ type: 'calculated', name: c.name, dataType: c.dataType, isDataTypeInferred: true, expression: c.expression, lineageTag: guid(), summarizeBy: 'none', annotations: [{ name: 'SummarizationSetBy', value: 'Automatic' }] })),
         ],
         partitions: [partition(t)],
-        measures: t.measures.map(m => ({ name: m.name, expression: m.expression, lineageTag: guid(), ...(m.format ? { formatString: m.format } : {}) })),
+        measures: t.measures.map(m => ({ name: m.name, expression: m.expression, lineageTag: guid(), ...(m.format ? { formatString: m.format } : {}), ...(m.folder ? { displayFolder: m.folder } : {}), ...(m.description ? { description: m.description } : {}) })),
         annotations: [{ name: 'PBI_ResultType', value: 'Table' }],
-      })),
+      })), ...calcGroups.map(g => ({
+        name: g.name,
+        lineageTag: guid(),
+        calculationGroup: {
+          ...(g.precedence ? { precedence: g.precedence } : {}),
+          calculationItems: g.items.map(it => ({ name: it.name, expression: it.expression, ordinal: it.ordinal, ...(it.format ? { formatStringDefinition: { expression: `"${it.format.replace(/"/g, '""')}"` } } : {}) })),
+        },
+        columns: [
+          { name: g.column, dataType: 'string', sourceColumn: 'Name', sortByColumn: 'Ordinal', lineageTag: guid(), summarizeBy: 'none' },
+          { name: 'Ordinal', dataType: 'int64', isHidden: true, sourceColumn: 'Ordinal', lineageTag: guid(), summarizeBy: 'sum' },
+        ],
+        partitions: [{ name: `${g.name}-partition`, mode: 'import', source: { type: 'calculationGroup' } }],
+      }))],
       relationships: wb.relationships.map(r => {
         const from = byId.get(r.fromTable), to = byId.get(r.toTable);
         const fc = from?.cols.find(c => c.src.toLowerCase() === r.fromColumn.toLowerCase()), tc = to?.cols.find(c => c.src.toLowerCase() === r.toColumn.toLowerCase());
         if (!from || !to || !fc || !tc) { skipped.push(`relationship ${r.fromColumn} to ${r.toColumn}`); return null; }
-        return { name: guid(), fromTable: from.name, fromColumn: fc.name, toTable: to.name, toColumn: tc.name, ...(r.active ? {} : { isActive: false }) };
+        const card = r.cardinality ?? 'manyToOne';
+        return {
+          name: guid(), fromTable: from.name, fromColumn: fc.name, toTable: to.name, toColumn: tc.name,
+          ...(r.active ? {} : { isActive: false }),
+          ...(card === 'oneToOne' ? { fromCardinality: 'one' } : card === 'manyToMany' ? { toCardinality: 'many' } : {}),
+          ...(r.crossFilter === 'both' || card === 'oneToOne' ? { crossFilteringBehavior: 'bothDirections' } : {}),
+        };
       }).filter(Boolean),
       ...(csvTables.length ? {
         expressions: [{
@@ -299,6 +350,11 @@ export function buildPowerBiProject(wb: Workbook, model: Model, report: Report, 
   const rt = report.theme;
   const theme = { name: rt ? `MeeBI ${rt.name}` : 'MeeBI', dataColors: palette, background: rt?.card ?? '#FFFFFF', foreground: rt?.foreground ?? '#0F172A', tableAccent: rt?.accent ?? palette[0] ?? '#2A78D6', ...(rt ? { good: rt.good, bad: rt.bad } : {}) };
   const daxList = tables.flatMap(t => t.measures.map(m => `-- ${t.name}\n${m.name} =\n${m.expression}\n`)).join('\n');
+  const theme = { name: 'MeeBI', dataColors: palette, background: '#FFFFFF', foreground: '#0F172A', tableAccent: palette[0] ?? '#2A78D6' };
+  const daxList = [
+    ...tables.flatMap(t => t.measures.map(m => `-- ${t.name}${m.folder ? ` (folder ${m.folder})` : ''}\n${m.name} =\n${m.expression}\n`)),
+    ...calcGroups.flatMap(g => g.items.map(it => `-- Calculation group ${g.name}, item ${it.name}\n${it.expression}\n`)),
+  ].join('\n');
   const root = projName;
   const json = (o: unknown) => JSON.stringify(o, null, 2);
   const entries: ZipEntry[] = [
@@ -316,6 +372,9 @@ export function buildPowerBiProject(wb: Workbook, model: Model, report: Report, 
   ];
   return { name: projName, entries, tables: tables.length, measures: tables.reduce((n, t) => n + t.measures.length, 0), pages: sections.length, visuals: visualCount, skipped, csvTables };
 }
+
+/** A MeeBI folder path ("Financials / Margins" or "Financials\\Margins") as a Power BI display folder. */
+export const displayFolder = (f: string) => f.split(/[\\/]/).map(x => x.trim()).filter(Boolean).join('\\');
 
 const csvName = (table: string) => `${table.replace(/[\\/:*?"<>|]/g, '_')}.csv`;
 

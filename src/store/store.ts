@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { Workbook, Sheet, CellAddr, Range, CellStyle, Raw, Table, Relationship, Measure, Report, ReportPage, Visual, PivotDef, CondFormat, CondFormatInput, FilterCriterion, WorkbookSettings, DataValidation, NamedRange, Macro, RecipeStep, DataAlert, FxRates } from '../engine/types';
+import type { Workbook, Sheet, CellAddr, Range, CellStyle, Raw, Table, Relationship, Measure, CalcGroup, Report, ReportPage, Visual, PivotDef, CondFormat, CondFormatInput, FilterCriterion, WorkbookSettings, DataValidation, NamedRange, Macro, RecipeStep, DataAlert, FxRates } from '../engine/types';
 import { validationAt, checkValidation } from '../engine/validation';
 import { learn, runProgram } from '../engine/flashfill';
 import { bestSpelling } from '../engine/doctor';
@@ -10,6 +10,7 @@ import { formatValue } from '../engine/format';
 import { CalcEngine } from '../engine/calc';
 import { Model } from '../engine/model';
 import { syncSlicers } from '../engine/reportOps';
+import { calendarRows, modelDateRange, wholeYears, dateColumns } from '../engine/calendar';
 import {
   createWorkbook, setCells, setStyles, patchStyle, addSheet as addSheetOp, renameSheet as renameSheetOp, deleteSheet as deleteSheetOp,
   duplicateSheet as duplicateSheetOp, moveSheet as moveSheetOp, insertOrDelete, sortRange as sortRangeOp, createTable as createTableOp,
@@ -177,6 +178,13 @@ interface Actions {
   addMeasure(m: Omit<Measure, 'id'>): Measure;
   updateMeasure(id: string, p: Partial<Measure>): void;
   deleteMeasure(id: string): void;
+  /** Make (or rebuild) the calendar table from every date in the model, for a fiscal start month; optionally link date columns to it. */
+  buildCalendar(opts: { fiscalYearStart: number; link: boolean }): Table | null;
+  addCalcGroup(g: Omit<CalcGroup, 'id'>): CalcGroup;
+  updateCalcGroup(id: string, p: Partial<CalcGroup>): void;
+  deleteCalcGroup(id: string): void;
+  /** Where a table card sits on the model diagram. */
+  moveModelCard(tableId: string, pos: { x: number; y: number }): void;
 
   // pivots
   addPivot(tableId: string): void;
@@ -1161,6 +1169,52 @@ export const useStore = create<Store>((set, get) => {
     },
     updateMeasure(id, p) { get().commit('Edit measure', wb => ({ ...wb, measures: wb.measures.map(m => (m.id === id ? { ...m, ...p } : m)) })); },
     deleteMeasure(id) { get().commit('Delete measure', wb => ({ ...wb, measures: wb.measures.filter(m => m.id !== id) })); },
+    buildCalendar({ fiscalYearStart, link }) {
+      const { wb, model } = get();
+      const range = modelDateRange(model);
+      if (!range) { get().toast('No date columns found. Add a table with a date column first.', 'error'); return null; }
+      const start = Math.min(12, Math.max(1, Math.floor(fiscalYearStart) || 1));
+      const [a, b] = wholeYears(range[0], range[1], start);
+      const grid = calendarRows(a, b, start);
+      const old = wb.tables.find(t => t.dateTable && t.headerRow === 0 && t.c1 === 0);
+      const links = link ? dateColumns(model, old?.id) : [];
+      let made: Table | null = null;
+      get().commit(old ? 'Update calendar table' : 'Create calendar table', w => {
+        let next: Workbook = { ...w, settings: { ...w.settings, fiscalYearStart: start } };
+        let cal: Table;
+        if (old) {
+          // rebuild in place: same table id, so relationships and visuals keep working
+          next = mapSheet(next, old.sheetId, sh => ({ ...sh, rows: grid, rowCount: Math.max(sh.rowCount, grid.length + 50) }));
+          cal = { ...old, endRow: grid.length - 1, c2: grid[0].length - 1, dateTable: { column: 'Date', fiscalYearStart: start } };
+          next = { ...next, tables: next.tables.map(t => (t.id === old.id ? cal : t)) };
+        } else {
+          const r = addSheetOp(next, 'Calendar', grid);
+          const sh: Sheet = { ...r.sheet, colStyles: { 0: { nf: 'dd-mm-yyyy' } }, freeze: { rows: 1, cols: 0 }, colWidths: Object.fromEntries(grid[0].map((h, c) => [c, Math.max(90, String(h).length * 8 + 30)])) };
+          next = { ...r.wb, sheets: r.wb.sheets.map(x => (x.id === sh.id ? sh : x)) };
+          const t = createTableOp(next, sh.id, { r1: 0, c1: 0, r2: grid.length - 1, c2: grid[0].length - 1 }, 'Calendar');
+          cal = { ...t.table, dateTable: { column: 'Date', fiscalYearStart: start } };
+          next = { ...t.wb, tables: t.wb.tables.map(x => (x.id === cal.id ? cal : x)) };
+        }
+        made = cal;
+        // link each date column: the first one per table is active, the rest are role-playing (inactive, for USERELATIONSHIP)
+        const rels = [...next.relationships];
+        for (const d of links) {
+          if (rels.some(r => r.fromTable === d.table && r.toTable === cal.id && r.fromColumn.toLowerCase() === d.column.toLowerCase())) continue;
+          const active = !rels.some(r => r.fromTable === d.table && r.toTable === cal.id && r.active);
+          rels.push({ id: newId('rel'), fromTable: d.table, fromColumn: d.column, toTable: cal.id, toColumn: 'Date', active });
+        }
+        return { ...next, relationships: rels };
+      });
+      return made;
+    },
+    addCalcGroup(g) {
+      const group: CalcGroup = { ...g, id: newId('cg') };
+      get().commit('Add calculation group', wb => ({ ...wb, calcGroups: [...(wb.calcGroups ?? []), group] }));
+      return group;
+    },
+    updateCalcGroup(id, p) { get().commit('Edit calculation group', wb => ({ ...wb, calcGroups: (wb.calcGroups ?? []).map(g => (g.id === id ? { ...g, ...p } : g)) })); },
+    deleteCalcGroup(id) { get().commit('Delete calculation group', wb => ({ ...wb, calcGroups: (wb.calcGroups ?? []).filter(g => g.id !== id) })); },
+    moveModelCard(tableId, pos) { get().commit('Move table card', wb => ({ ...wb, modelLayout: { ...wb.modelLayout, [tableId]: pos } })); },
 
     // ── pivots ──
     addPivot(tableId) {

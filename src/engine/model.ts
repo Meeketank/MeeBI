@@ -2,7 +2,7 @@
 // filter contexts (with propagation from dimension to fact tables), grouping
 // and measure evaluation. This is what pivots and report visuals query.
 
-import { CellError, isError, type Workbook, type Table, type Value, type FieldRef, type VisualFilter, type Agg, type DateLevel, type Measure, type Relationship, type CondOp } from './types';
+import { CellError, isError, type Workbook, type Table, type Value, type FieldRef, type VisualFilter, type Agg, type DateLevel, type Measure, type Relationship, type CondOp, type CalcGroup, type CalcItem } from './types';
 import type { CalcEngine } from './calc';
 import { getStyle } from './workbook';
 import { isDateFormat } from './format';
@@ -12,6 +12,7 @@ import { registry } from './formula/functions';
 import { parseCached } from './calc';
 import { FormulaSyntaxError, type Node } from './formula/parser';
 import { daxToFormula } from './dax';
+import { calendarRows, modelDateRange, wholeYears, fiscalStart } from './calendar';
 
 export type ColType = 'number' | 'date' | 'text' | 'bool';
 
@@ -105,6 +106,9 @@ type Mask = Uint8Array;
 /** Internal filter columns: rows picked by FILTER or a row context, and relationship overrides. */
 const ROWID = '\u0000row';
 const RELKEY = '\u0000rel';
+/** Internal filter table for calculation groups: column = group id, values = [item id]. */
+const CALCKEY = '\u0000calc';
+const internal = (t?: string) => t === RELKEY || t === CALCKEY;
 
 const sameCol = (f: VisualFilter, tid: string, col: string) => f.field.table === tid && f.field.column?.toLowerCase() === col.toLowerCase();
 const cmp = (a: Value, b: Value) => compareValues(isError(a) || a === null ? 0 : a, isError(b) || b === null ? 0 : b);
@@ -158,6 +162,12 @@ export class Model {
   tableByName(name: string): Table | undefined { return this.wb.tables.find(t => t.name.toLowerCase() === name.toLowerCase()); }
   measure(id?: string): Measure | undefined { return this.wb.measures.find(m => m.id === id); }
   measureByName(name: string): Measure | undefined { return this.wb.measures.find(m => m.name.toLowerCase() === name.toLowerCase()); }
+  calcGroupByName(name: string): CalcGroup | undefined { return this.wb.calcGroups?.find(g => g.name.toLowerCase() === name.toLowerCase()); }
+  /** A calculation item and its group, by item id. */
+  calcItem(id?: string): { group: CalcGroup; item: CalcItem } | undefined {
+    for (const group of this.wb.calcGroups ?? []) { const item = group.items.find(i => i.id === id); if (item) return { group, item }; }
+    return undefined;
+  }
 
   dataset(tableId: string): Dataset | null {
     const t = this.table(tableId);
@@ -205,7 +215,11 @@ export class Model {
 
   fieldLabel(f: FieldRef): string {
     if (f.label) return f.label;
-    if (f.measure) return this.measure(f.measure)?.name ?? '(deleted measure)';
+    if (f.measure) {
+      const name = this.measure(f.measure)?.name ?? '(deleted measure)';
+      const ci = f.calcItem ? this.calcItem(f.calcItem) : undefined;
+      return ci ? `${name} (${ci.item.name})` : name;
+    }
     const base = f.column ?? '?';
     if (f.dateLevel) return `${base} (${LEVEL_LABEL[f.dateLevel]})`;
     if (f.agg && f.agg !== 'none') return `${AGG_LABEL[f.agg]} of ${base}`;
@@ -219,7 +233,7 @@ export class Model {
   }
 
   fieldFormat(f: FieldRef): string | undefined {
-    if (f.measure) return this.measure(f.measure)?.format;
+    if (f.measure) return (f.calcItem ? this.calcItem(f.calcItem)?.item.format : undefined) || this.measure(f.measure)?.format;
     if (!f.table || !f.column) return undefined;
     const c = this.column(f.table, f.column);
     if (!c) return undefined;
@@ -234,17 +248,21 @@ export class Model {
 
   private activeRels(): Relationship[] { return this.wb.relationships.filter(r => r.active); }
 
+  /** Relationships that filter both ways unless a CROSSFILTER says otherwise: set to Both, or one to one. */
+  private bothWays(r: Relationship) { return r.crossFilter === 'both' || r.cardinality === 'oneToOne'; }
+
   /** Relationships in effect for a filter context: USERELATIONSHIP and CROSSFILTER change them. */
   private relsFor(filters: VisualFilter[]): { rels: Relationship[]; both: Set<string> } {
     let rels = this.activeRels();
-    const both = new Set<string>();
+    const both = new Set<string>(rels.filter(r => this.bothWays(r)).map(r => r.id));
     for (const f of filters) {
       if (f.field.table !== RELKEY) continue;
       const rel = this.wb.relationships.find(r => r.id === f.field.column);
       if (!rel) continue;
       const pair = (r: Relationship) => [r.fromTable, r.toTable].sort().join('|');
-      if (f.value === 'use') rels = [...rels.filter(r => pair(r) !== pair(rel)), rel];
-      else if (f.value === 'none') rels = rels.filter(r => r.id !== rel.id);
+      if (f.value === 'use') { rels = [...rels.filter(r => pair(r) !== pair(rel)), rel]; if (this.bothWays(rel)) both.add(rel.id); }
+      else if (f.value === 'none') { rels = rels.filter(r => r.id !== rel.id); both.delete(rel.id); }
+      else if (f.value === 'oneway') { if (!rels.includes(rel)) rels = [...rels, rel]; both.delete(rel.id); }
       else if (f.value === 'both') { if (!rels.includes(rel)) rels = [...rels, rel]; both.add(rel.id); }
     }
     return { rels, both };
@@ -256,8 +274,9 @@ export class Model {
    */
   rowMapper(base: string, target: string): ((row: number) => number) | null {
     if (base === target) return r => r;
-    // BFS over many→one edges
-    const prev = new Map<string, Relationship>();
+    // BFS over many→one edges (one to one relationships work both ways)
+    type Hop = { fromTable: string; fromColumn: string; toTable: string; toColumn: string };
+    const prev = new Map<string, Hop>();
     const queue = [base];
     const seen = new Set([base]);
     while (queue.length) {
@@ -265,10 +284,13 @@ export class Model {
       if (t === target) break;
       for (const rel of this.activeRels()) {
         if (rel.fromTable === t && !seen.has(rel.toTable)) { seen.add(rel.toTable); prev.set(rel.toTable, rel); queue.push(rel.toTable); }
+        else if (rel.cardinality === 'oneToOne' && rel.toTable === t && !seen.has(rel.fromTable)) {
+          seen.add(rel.fromTable); prev.set(rel.fromTable, { fromTable: rel.toTable, fromColumn: rel.toColumn, toTable: rel.fromTable, toColumn: rel.fromColumn }); queue.push(rel.fromTable);
+        }
       }
     }
     if (!seen.has(target)) return null;
-    const hops: Relationship[] = [];
+    const hops: Hop[] = [];
     for (let t = target; t !== base;) { const rel = prev.get(t)!; hops.unshift(rel); t = rel.fromTable; }
     const maps = hops.map(rel => {
       const from = this.column(rel.fromTable, rel.fromColumn);
@@ -290,7 +312,10 @@ export class Model {
     let grew = true;
     while (grew) {
       grew = false;
-      for (const rel of this.activeRels()) if (out.has(rel.fromTable) && !out.has(rel.toTable)) { out.add(rel.toTable); grew = true; }
+      for (const rel of this.activeRels()) {
+        if (out.has(rel.fromTable) && !out.has(rel.toTable)) { out.add(rel.toTable); grew = true; }
+        else if (rel.cardinality === 'oneToOne' && out.has(rel.toTable) && !out.has(rel.fromTable)) { out.add(rel.fromTable); grew = true; }
+      }
     }
     return out;
   }
@@ -324,7 +349,7 @@ export class Model {
     for (const flt of filters) {
       const f = flt.field;
       if (f.measure) continue; // measure filters are applied on visual results
-      if (!f.table || !f.column || f.table === RELKEY) continue;
+      if (!f.table || !f.column || internal(f.table)) continue;
       if (f.column === ROWID) {
         // rows picked by FILTER(table, …) or by context transition
         const set = new Set(flt.values ?? []);
@@ -399,10 +424,37 @@ export class Model {
     return m;
   }
 
+  /** Measures whose calculation items are being applied (innermost last), for SELECTEDMEASURE(). */
+  private selected: Measure[] = [];
+
   /** Evaluate a measure formula under a filter context (DAX-style). */
   evalMeasure(m: Measure | string, filters: VisualFilter[], depth = 0): Value {
-    const formula = typeof m === 'string' ? m : m.formula;
     if (depth > 30) return new CellError('#CIRC!', 'Measure references itself');
+    if (typeof m !== 'string') {
+      // a calculation item picked in the context replaces the measure with the item's formula
+      const picked = this.pickedCalcItem(filters);
+      if (picked) {
+        const rest = filters.filter(f => !(f.field.table === CALCKEY && f.field.column === picked.group.id));
+        this.selected.push(m);
+        try { return this.evalFormula(picked.item.formula, rest, depth + 1); } finally { this.selected.pop(); }
+      }
+    }
+    return this.evalFormula(typeof m === 'string' ? m : m.formula, filters, depth);
+  }
+
+  /** The calculation item that applies first (highest precedence) when one item of a group is picked. */
+  private pickedCalcItem(filters: VisualFilter[]): { group: CalcGroup; item: CalcItem } | undefined {
+    let best: { group: CalcGroup; item: CalcItem } | undefined;
+    for (const f of filters) {
+      if (f.field.table !== CALCKEY || f.values?.length !== 1) continue;
+      const group = this.wb.calcGroups?.find(g => g.id === f.field.column);
+      const item = group?.items.find(i => i.id === f.values![0]);
+      if (group && item && (!best || (group.precedence ?? 0) > (best.group.precedence ?? 0))) best = { group, item };
+    }
+    return best;
+  }
+
+  private evalFormula(formula: string, filters: VisualFilter[], depth: number): Value {
     const ast = parseCached('=' + daxToFormula(formula));
     if (ast instanceof FormulaSyntaxError) return new CellError('#NAME?', ast.message);
     try {
@@ -546,10 +598,35 @@ export class Model {
     return next;
   }
 
-  /** Remove filters on a table and on the tables it looks up (DAX's expanded table). */
-  private withoutTable(out: VisualFilter[], tid: string): VisualFilter[] {
+  /** Remove filters on a table and on the tables it looks up (DAX's expanded table). `onlyGroup`: just the visual's own rows and columns (ALLSELECTED). */
+  private withoutTable(out: VisualFilter[], tid: string, onlyGroup = false): VisualFilter[] {
     const tables = this.reachable(tid);
-    return out.filter(f => !(f.field.table && f.field.table !== RELKEY && tables.has(f.field.table)));
+    return out.filter(f => !(f.field.table && !internal(f.field.table) && tables.has(f.field.table) && (!onlyGroup || f.group)));
+  }
+
+  /** The window of dates a time-intelligence call picks, on its date column, under a filter context. */
+  private timeRange(a: Node & { k: 'call' }, filters: VisualFilter[], ctx: EvalContext): { field: FieldRef; table: Table; column: string; range: [number, number] | null } {
+    const col = a.args[0] ? this.columnOf(a.args[0]) : undefined;
+    if (!col) throw new CellError('#VALUE!', `${a.name}() expects a date column, e.g. ${a.name}(Calendar[Date])`);
+    const c = this.column(col.table.id, col.column);
+    if (!c) throw new CellError('#REF!', `No column ${col.table.name}[${col.column}]`);
+    const field = { table: col.table.id, column: c.ds.headers[c.idx] };
+    const extra = a.args.slice(1).map(x => (x.k === 'name' ? x.v : scalar(evaluate(x, ctx, registry))));
+    if (a.name === 'DATESBETWEEN' || a.name === 'DATESINPERIOD') return { field, table: col.table, column: field.column, range: explicitWindow(a.name, extra, c.ds.cols[c.idx]) };
+    const b = this.dateBounds(filters, col.table.id, field.column);
+    return { field, table: col.table, column: field.column, range: b ? timeWindow(a.name, b[0], b[1], extra) : null };
+  }
+
+  /** Dates of a column inside a window, as a one column table (time-intelligence functions used as tables). */
+  private datesIn(table: Table, column: string, range: [number, number] | null): DaxTable {
+    const c = this.column(table.id, column)!;
+    const seen = new Set<number>(), rows: Value[][] = [];
+    if (range) for (const v of c.ds.cols[c.idx]) {
+      if (typeof v !== 'number' || v < range[0] || v >= range[1] + 1 || seen.has(v)) continue;
+      seen.add(v); rows.push([v]);
+    }
+    rows.sort((x, y) => (x[0] as number) - (y[0] as number));
+    return new DaxTable(rows, [{ table: table.id, column: c.ds.headers[c.idx] }]);
   }
 
   private relationshipOf(a: Node, b: Node, fn: string): Relationship {
@@ -567,31 +644,43 @@ export class Model {
     let out = [...filters];
     for (const a of args) {
       if (a.k === 'call' && (TIME_FNS.has(a.name) || a.name === 'DATESBETWEEN' || a.name === 'DATESINPERIOD')) {
-        const col = a.args[0] ? this.columnOf(a.args[0]) : undefined;
-        if (!col) throw new CellError('#VALUE!', `${a.name}() expects a date column, e.g. ${a.name}(Sales[Date])`);
-        const c = this.column(col.table.id, col.column);
-        if (!c) throw new CellError('#REF!', `No column ${col.table.name}[${col.column}]`);
-        const field = { table: col.table.id, column: c.ds.headers[c.idx] };
-        const extra = a.args.slice(1).map(x => (x.k === 'name' ? x.v : scalar(ev(x))));
-        let from: number, to: number;
-        if (a.name === 'DATESBETWEEN' || a.name === 'DATESINPERIOD') {
-          [from, to] = explicitWindow(a.name, extra, c.ds.cols[c.idx]);
-        } else {
-          const b = this.dateBounds(out, col.table.id, c.ds.headers[c.idx]);
-          if (!b) { out = out.filter(f => !sameCol(f, col.table.id, col.column)); out.push({ field, values: [] }); continue; }
-          [from, to] = timeWindow(a.name, b[0], b[1], extra);
-        }
-        out = out.filter(f => !sameCol(f, col.table.id, col.column));
-        out.push({ field, op: 'between', value: String(from), value2: String(to + 0.99999) });
+        const w = this.timeRange(a, out, ctx);
+        // the whole date table's filters give way, like DAX does for a marked date table
+        out = w.table.dateTable ? out.filter(f => f.field.table !== w.table.id) : out.filter(f => !sameCol(f, w.table.id, w.column));
+        if (!w.range) { out.push({ field: w.field, values: [] }); continue; }
+        out.push({ field: w.field, op: 'between', value: String(w.range[0]), value2: String(w.range[1] + 0.99999) });
         continue;
       }
-      if (a.k === 'call' && (a.name === 'ALL' || a.name === 'REMOVEFILTERS' || a.name === 'ALLSELECTED' || a.name === 'ALLNOBLANKROW')) {
-        if (!a.args.length) { out = out.filter(f => f.field.table === RELKEY); continue; }
+      if (a.k === 'bin' && (a.op === '=' || a.op === 'IN') && a.l.k === 'struct' && a.l.st.table && a.l.st.cols && this.calcGroupByName(a.l.st.table)) {
+        // a calculation group used as a filter: 'Time Calcs'[Name] = "YTD"
+        const g = this.calcGroupByName(a.l.st.table)!;
+        const r = ev(a.r);
+        const names = (r instanceof Matrix ? r.flat() : [r]).map(v => String(v ?? '').toLowerCase());
+        const ids = g.items.filter(i => names.includes(i.name.toLowerCase())).map(i => i.id);
+        out = [...out.filter(f => !(f.field.table === CALCKEY && f.field.column === g.id)), { field: { table: CALCKEY, column: g.id }, values: ids }];
+        continue;
+      }
+      if (a.k === 'call' && a.name === 'ALLSELECTED') {
+        // only the visual's own rows and columns give way; slicers and page filters stay
+        if (!a.args.length) { out = out.filter(f => !f.group); continue; }
+        for (const x of a.args) {
+          const t = this.resolveTableRef(x);
+          if (t) { out = this.withoutTable(out, t.id, true); continue; }
+          const col = this.columnOf(x);
+          if (col) { out = out.filter(f => !(f.group && sameCol(f, col.table.id, col.column))); continue; }
+          throw new CellError('#VALUE!', 'ALLSELECTED() expects a table or column');
+        }
+        continue;
+      }
+      if (a.k === 'call' && (a.name === 'ALL' || a.name === 'REMOVEFILTERS' || a.name === 'ALLNOBLANKROW' || a.name === 'ALLCROSSFILTERED')) {
+        if (!a.args.length) { out = out.filter(f => internal(f.field.table)); continue; }
         for (const x of a.args) {
           const t = this.resolveTableRef(x);
           if (t) { out = this.withoutTable(out, t.id); continue; }
           const col = this.columnOf(x);
           if (col) { out = out.filter(f => !sameCol(f, col.table.id, col.column)); continue; }
+          const g = x.k === 'name' ? this.calcGroupByName(x.v) : x.k === 'struct' && x.st.table ? this.calcGroupByName(x.st.table) : undefined;
+          if (g) { out = out.filter(f => !(f.field.table === CALCKEY && f.field.column === g.id)); continue; }
           throw new CellError('#VALUE!', `${a.name}() expects a table or column`);
         }
         continue;
@@ -601,7 +690,7 @@ export class Model {
         if (!t) throw new CellError('#VALUE!', 'ALLEXCEPT() expects a table, then the columns to keep');
         const keep = a.args.slice(1).map(x => this.columnOf(x)).filter((x): x is { table: Table; column: string } => !!x);
         const tables = this.reachable(t.id);
-        out = out.filter(f => !f.field.table || f.field.table === RELKEY || !tables.has(f.field.table) || keep.some(k => sameCol(f, k.table.id, k.column)));
+        out = out.filter(f => !f.field.table || internal(f.field.table) || !tables.has(f.field.table) || keep.some(k => sameCol(f, k.table.id, k.column)));
         continue;
       }
       if (a.k === 'call' && a.name === 'USERELATIONSHIP') {
@@ -613,7 +702,7 @@ export class Model {
         const rel = this.relationshipOf(a.args[0], a.args[1], 'CROSSFILTER');
         const d = a.args[2];
         const dir = String(d?.k === 'name' ? d.v : d ? scalar(ev(d)) : 'ONEWAY').toUpperCase();
-        out.push({ field: { table: RELKEY, column: rel.id }, op: 'eq', value: dir === 'NONE' ? 'none' : dir === 'BOTH' ? 'both' : 'use' });
+        out.push({ field: { table: RELKEY, column: rel.id }, op: 'eq', value: dir === 'NONE' || dir === '0' ? 'none' : dir === 'BOTH' || dir === '2' ? 'both' : 'oneway' });
         continue;
       }
       if (a.k === 'call' && a.name === 'TREATAS') {
@@ -723,13 +812,39 @@ export class Model {
         }
         return t.subset(keep);
       }
-      case 'ALL': case 'REMOVEFILTERS': case 'ALLSELECTED': case 'ALLNOBLANKROW': case 'ALLEXCEPT': {
+      case 'ALL': case 'REMOVEFILTERS': case 'ALLSELECTED': case 'ALLNOBLANKROW': case 'ALLEXCEPT': case 'ALLCROSSFILTERED': {
         if (!args.length) return undefined;
+        // ALLSELECTED keeps slicers and page filters, dropping only the visual's own rows and columns
+        const keep = name === 'ALLSELECTED' ? filters.filter(f => !f.group) : null;
         const t = this.resolveTableRef(args[0]);
-        if (t) return this.tableRows(t.id, null);
+        if (t) return this.tableRows(t.id, keep);
         const cols = args.map(a => this.columnOf(a));
         if (cols.some(c => !c)) return undefined;
-        return this.distinctOf(cols as { table: Table; column: string }[], null);
+        return this.distinctOf(cols as { table: Table; column: string }[], keep);
+      }
+      case 'CALENDAR': {
+        if (args.length < 2) return undefined;
+        const a = evIn(args[0], caller), b = evIn(args[1], caller);
+        if (typeof a !== 'number' || typeof b !== 'number') return new CellError('#VALUE!', 'CALENDAR needs a start date and an end date');
+        return new DaxTable(calendarRows(a, b, 1).slice(1).map(r => [r[0]]), [{ column: 'Date' }]);
+      }
+      case 'CALENDARAUTO': {
+        const range = modelDateRange(this);
+        if (!range) return new CellError('#VALUE!', 'CALENDARAUTO found no date columns in the model');
+        const endMonth = args[0] ? Number(evIn(args[0], caller)) : (fiscalStart(this.wb) + 10) % 12 + 1;
+        const start = endMonth >= 1 && endMonth <= 12 ? (endMonth % 12) + 1 : 1;
+        const [a, b] = wholeYears(range[0], range[1], start);
+        return new DaxTable(calendarRows(a, b, start).slice(1).map(r => [r[0]]), [{ column: 'Date' }]);
+      }
+      case 'SELECTEDMEASURE': case 'SELECTEDMEASURENAME': case 'SELECTEDMEASUREFORMATSTRING': case 'ISSELECTEDMEASURE': {
+        const m = this.selected[this.selected.length - 1];
+        if (!m) return new CellError('#VALUE!', `${name}() only works inside a calculation group item`);
+        if (name === 'SELECTEDMEASURENAME') return m.name;
+        if (name === 'SELECTEDMEASUREFORMATSTRING') return m.format ?? '';
+        if (name === 'ISSELECTEDMEASURE') return args.some(a => a.k === 'struct' && !a.st.table && a.st.cols?.[0]?.toLowerCase() === m.name.toLowerCase());
+        // the measure itself, without the item, under the current filters
+        this.selected.pop();
+        try { return this.evalMeasure(m, row ? this.transition(filters, row) : filters, depth + 1); } finally { this.selected.push(m); }
       }
       case 'VALUES': case 'DISTINCT': {
         if (args.length !== 1) return undefined;
@@ -856,6 +971,7 @@ export class Model {
         const hits = filters.filter(f => f.field.table === tid && (t ? true : sameCol(f, tid, col!.column)) && (f.values || f.op));
         if (name === 'ISCROSSFILTERED') { const m = this.masksFor(filters).get(tid); return !!m && m.some(x => !x); }
         if (name === 'ISFILTERED') return hits.length > 0;
+        if (name === 'ISINSCOPE' && filters.some(f => f.group)) return hits.some(f => f.group);
         return hits.some(f => f.values?.length === 1 && !f.field.dateLevel);
       }
       case 'FIRSTDATE': case 'LASTDATE': case 'STARTOFMONTH': case 'ENDOFMONTH': case 'STARTOFQUARTER': case 'ENDOFQUARTER': case 'STARTOFYEAR': case 'ENDOFYEAR': case 'FIRSTNONBLANK': case 'LASTNONBLANK': {
@@ -864,14 +980,21 @@ export class Model {
         const b = this.dateBounds(filters, col.table.id, col.column);
         if (!b) return null;
         if (name === 'FIRSTNONBLANK' || name === 'LASTNONBLANK') return name === 'FIRSTNONBLANK' ? b[0] : b[1];
-        const [from, to] = timeWindow(name, b[0], b[1], []);
+        const [from, to] = timeWindow(name, b[0], b[1], args.slice(1).map(a => evIn(a, caller)));
         return name.startsWith('END') || name === 'LASTDATE' ? to : from;
+      }
+      case 'DATESYTD': case 'DATESMTD': case 'DATESQTD': case 'SAMEPERIODLASTYEAR': case 'DATEADD': case 'PARALLELPERIOD': case 'DATESBETWEEN': case 'DATESINPERIOD':
+      case 'PREVIOUSDAY': case 'PREVIOUSMONTH': case 'PREVIOUSQUARTER': case 'PREVIOUSYEAR': case 'NEXTDAY': case 'NEXTMONTH': case 'NEXTQUARTER': case 'NEXTYEAR': {
+        // used as a table (COUNTROWS(DATESYTD(…)), FILTER(DATESINPERIOD(…), …)): the dates of the column in the window
+        if (!args[0] || !this.columnOf(args[0])) return undefined;
+        const w = this.timeRange({ k: 'call', name, args }, row ? this.transition(filters, row) : filters, caller);
+        return this.datesIn(w.table, w.column, w.range);
       }
       case 'USERELATIONSHIP': case 'CROSSFILTER': case 'KEEPFILTERS': case 'TREATAS':
         if (name === 'KEEPFILTERS' && args[0]) return evaluate(args[0], caller, registry);
         return new CellError('#VALUE!', `${name}() only works as a filter inside CALCULATE`);
-      case 'SELECTEDMEASURE': case 'USERPRINCIPALNAME': case 'USERNAME': case 'PATH':
-        return new CellError('#N/A', `${name}() is part of Power BI features this app does not have (calculation groups, row-level security)`);
+      case 'USERPRINCIPALNAME': case 'USERNAME': case 'PATH':
+        return new CellError('#N/A', `${name}() is part of Power BI features this app does not have (row-level security)`);
     }
     return undefined;
   }
@@ -944,7 +1067,10 @@ export class Model {
   fieldValue(f: FieldRef, filters: VisualFilter[]): Value {
     if (f.measure) {
       const m = this.measure(f.measure);
-      return m ? this.evalMeasure(m, filters) : new CellError('#REF!', 'Measure was deleted');
+      if (!m) return new CellError('#REF!', 'Measure was deleted');
+      const ci = f.calcItem ? this.calcItem(f.calcItem) : undefined;
+      if (ci) return this.evalMeasure(m, [...filters.filter(x => !(x.field.table === CALCKEY && x.field.column === ci.group.id)), { field: { table: CALCKEY, column: ci.group.id }, values: [ci.item.id] }]);
+      return this.evalMeasure(m, filters);
     }
     if (!f.table || !f.column) return null;
     const c = this.column(f.table, f.column);
@@ -960,7 +1086,29 @@ export class Model {
 // ── Time intelligence ──────────────────────────────────────────────────
 
 const TIME_FNS = new Set(['DATESYTD', 'DATESMTD', 'DATESQTD', 'SAMEPERIODLASTYEAR', 'DATEADD', 'PREVIOUSMONTH', 'PREVIOUSQUARTER', 'PREVIOUSYEAR', 'PREVIOUSDAY', 'NEXTDAY', 'NEXTMONTH', 'NEXTQUARTER', 'NEXTYEAR', 'PARALLELPERIOD',
-  'FIRSTDATE', 'LASTDATE', 'STARTOFMONTH', 'ENDOFMONTH', 'STARTOFQUARTER', 'ENDOFQUARTER', 'STARTOFYEAR', 'ENDOFYEAR']);
+  'FIRSTDATE', 'LASTDATE', 'STARTOFMONTH', 'ENDOFMONTH', 'STARTOFQUARTER', 'ENDOFQUARTER', 'STARTOFYEAR', 'ENDOFYEAR',
+  // internal windows behind OPENINGBALANCEMONTH / QUARTER / YEAR: the day before the period starts
+  'OPENINGMONTH', 'OPENINGQUARTER', 'OPENINGYEAR']);
+
+/** Year end month and day from DAX's year_end_date argument ("03-31", "31-03", "6/30" or a date). Default 31 December. */
+export function parseYearEnd(v: Value | undefined): { m: number; d: number } {
+  if (typeof v === 'number' && v > 366) { const p = serialToParts(Math.floor(v)); return { m: p.m, d: p.d }; }
+  const nums = String(v ?? '').match(/\d+/g)?.map(Number) ?? [];
+  if (nums.length >= 2) {
+    let [a, b] = nums;
+    if (a > 12 && b <= 12) [a, b] = [b, a];
+    if (a >= 1 && a <= 12 && b >= 1 && b <= 31) return { m: a, d: b };
+  }
+  return { m: 12, d: 31 };
+}
+
+/** First day of the (fiscal) year holding `serial`, for a year ending on month/day. */
+function yearStartFor(serial: number, ye: { m: number; d: number }): number {
+  const p = serialToParts(Math.floor(serial));
+  const endIn = (y: number) => { const last = serialToParts(dateToSerial(y, ye.m + 1, 0)).d; return dateToSerial(y, ye.m, Math.min(ye.d, last)); };
+  const thisEnd = endIn(p.y);
+  return Math.floor(serial) > thisEnd ? thisEnd + 1 : endIn(p.y - 1) + 1;
+}
 
 /** DATESBETWEEN(dates, start, end) and DATESINPERIOD(dates, start, count, interval). */
 function explicitWindow(fn: string, extra: Value[], col: Value[]): [number, number] {
@@ -1001,16 +1149,24 @@ function timeWindow(fn: string, lo: number, hi: number, extra: Value[]): [number
   const L = serialToParts(Math.floor(lo)), H = serialToParts(Math.floor(hi));
   const monthStart = (y: number, m: number) => dateToSerial(y, m, 1);
   const monthEnd = (y: number, m: number) => dateToSerial(y, m + 1, 0);
+  const ye = parseYearEnd(extra[0]);
+  const fyStart = (d: number) => yearStartFor(d, ye);
+  const fyEnd = (d: number) => shiftSerial(fyStart(d), 12) - 1;
   switch (fn) {
-    case 'DATESYTD': return [dateToSerial(H.y, 1, 1), Math.floor(hi)];
+    case 'DATESYTD': return [fyStart(hi), Math.floor(hi)];
+    case 'PREVIOUSYEAR': { const s0 = shiftSerial(fyStart(lo), -12); return [s0, fyStart(lo) - 1]; }
+    case 'NEXTYEAR': { const s1 = fyEnd(hi) + 1; return [s1, fyEnd(s1)]; }
+    case 'STARTOFYEAR': { const d = fyStart(lo); return [d, d]; }
+    case 'ENDOFYEAR': { const d = fyEnd(hi); return [d, d]; }
+    case 'OPENINGMONTH': { const d = monthStart(L.y, L.m) - 1; return [d, d]; }
+    case 'OPENINGQUARTER': { const d = monthStart(L.y, Math.floor((L.m - 1) / 3) * 3 + 1) - 1; return [d, d]; }
+    case 'OPENINGYEAR': { const d = fyStart(lo) - 1; return [d, d]; }
     case 'DATESMTD': return [monthStart(H.y, H.m), Math.floor(hi)];
     case 'DATESQTD': return [monthStart(H.y, Math.floor((H.m - 1) / 3) * 3 + 1), Math.floor(hi)];
     case 'SAMEPERIODLASTYEAR': return [shiftSerial(lo, -12), shiftSerial(hi, -12)];
     case 'PREVIOUSMONTH': return [monthStart(L.y, L.m - 1), monthEnd(L.y, L.m - 1)];
     case 'NEXTMONTH': return [monthStart(H.y, H.m + 1), monthEnd(H.y, H.m + 1)];
     case 'PREVIOUSQUARTER': { const q = Math.floor((L.m - 1) / 3) * 3 + 1; return [monthStart(L.y, q - 3), monthEnd(L.y, q - 1)]; }
-    case 'PREVIOUSYEAR': return [dateToSerial(L.y - 1, 1, 1), dateToSerial(L.y - 1, 12, 31)];
-    case 'NEXTYEAR': return [dateToSerial(H.y + 1, 1, 1), dateToSerial(H.y + 1, 12, 31)];
     case 'NEXTQUARTER': { const q = Math.floor((H.m - 1) / 3) * 3 + 1; return [monthStart(H.y, q + 3), monthEnd(H.y, q + 5)]; }
     case 'PREVIOUSDAY': return [Math.floor(lo) - 1, Math.floor(lo) - 1];
     case 'NEXTDAY': return [Math.floor(hi) + 1, Math.floor(hi) + 1];
@@ -1020,8 +1176,6 @@ function timeWindow(fn: string, lo: number, hi: number, extra: Value[]): [number
     case 'ENDOFMONTH': { const d = monthEnd(H.y, H.m); return [d, d]; }
     case 'STARTOFQUARTER': { const d = monthStart(L.y, Math.floor((L.m - 1) / 3) * 3 + 1); return [d, d]; }
     case 'ENDOFQUARTER': { const d = monthEnd(H.y, Math.floor((H.m - 1) / 3) * 3 + 3); return [d, d]; }
-    case 'STARTOFYEAR': { const d = dateToSerial(L.y, 1, 1); return [d, d]; }
-    case 'ENDOFYEAR': { const d = dateToSerial(H.y, 12, 31); return [d, d]; }
     case 'DATEADD': case 'PARALLELPERIOD': {
       const n = typeof extra[0] === 'number' ? extra[0] : 0;
       const unit = String(extra[1] ?? 'MONTH').toUpperCase();
