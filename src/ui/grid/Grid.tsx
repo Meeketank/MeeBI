@@ -757,6 +757,8 @@ export function Grid() {
     return (
       <div key={`${r}:${c}`} className="gc" style={style} title={[note && `Note: ${note}`, link && `${link}\nCtrl+click to open`, valueTitle(v) ?? (text.length > 30 && !st.wrap ? text : undefined)].filter(Boolean).join('\n') || undefined}>
         {note && <span className="pointer-events-none absolute right-0 top-0 h-0 w-0 border-l-[6px] border-t-[6px] border-l-transparent border-t-red-500" />}
+        {cfr?.icon && <span className="relative mr-1 shrink-0 self-center text-[0.85em] leading-none" style={{ color: cfr.icon.color }} aria-hidden="true">{cfr.icon.glyph}</span>}
+        {cfr?.icon && align !== 'left' && <span className="flex-1" />}
         {cfr?.bar && <div className="absolute inset-y-[3px] left-0.5 rounded-sm opacity-70" style={{ width: `${cfr.bar.pct * 100}%`, background: `linear-gradient(90deg, ${cfr.bar.color}, ${cfr.bar.color}55)` }} />}
         <span className="relative truncate-none" style={textSpanCss(st)}>{text}</span>
         {inFilterHeader && (

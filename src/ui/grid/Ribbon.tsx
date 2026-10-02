@@ -1,12 +1,12 @@
 import { useState, type ReactNode } from 'react';
-import { askConfirm } from '../ask';
+import { askConfirm, askText } from '../ask';
 import {
   ClipboardPaste, Scissors, Copy, Paintbrush, Bold, Italic, Underline, Strikethrough, PaintBucket, Baseline, AlignLeft, AlignCenter, AlignRight,
   AlignVerticalJustifyStart, AlignVerticalJustifyCenter, AlignVerticalJustifyEnd, WrapText, Merge, Percent, Sigma, ArrowDownAZ, ArrowDownZA, Filter, FilterX,
   Search, Table2, LayoutGrid, BarChart3, FunctionSquare, Snowflake, Grid3x3, Eraser, Rows, Columns, Trash2, Crosshair, Target, Split, CopyPlus,
   Database, Link2, Calculator, ZoomIn, ZoomOut, Square, Replace, Upload, Settings2, TableProperties, Eye, ListFilter,
   StickyNote, Tag, Sparkles, Layers, ListChecks, Lock, Unlock, History, Code2, Circle, Play, Printer, RectangleHorizontal, RectangleVertical, Crop, Expand, Heading,
-  Globe, ArrowRightLeft, RefreshCw, MessageSquare, Rocket, Stethoscope, Lightbulb, Wand2,
+  Globe, ArrowRightLeft, RefreshCw, MessageSquare, Rocket, Stethoscope, Lightbulb, Wand2, Indent as IndentIncrease, Outdent as IndentDecrease,
 } from 'lucide-react';
 import { autopilot } from '../insights/Automation';
 import { defaultPageSetup } from './SheetPrint';
@@ -19,13 +19,18 @@ import { IconBtn, Menu, MenuTrigger, ColorButton, cx, type MenuItem } from '../c
 import { FORMAT_PRESETS, adjustDecimals, describeFormat } from '../../engine/format';
 import { currencyFormat, parseCurrencyFormat, defaultCurrencyCode } from '../../engine/currency';
 import { CurrencySelect } from './CurrencyPicker';
-import { getStyle, currentRegion } from '../../engine/workbook';
+import { getStyle, currentRegion, usedExtent, DEFAULT_ROW_HEIGHT, DEFAULT_COL_WIDTH } from '../../engine/workbook';
+import { formatValue } from '../../engine/format';
+import { isFormula } from '../../engine/formula/parser';
+import { isError } from '../../engine/types';
+import { applyBorders } from './FormatCells';
+import { LINE_STYLES, borderCss } from './cellCss';
 import { copyToSystem, pasteFromSystem } from './clipboard';
-import { SCALE_PRESETS, HIGHLIGHT_STYLES } from './condFormat';
+import { SCALE_PRESETS, HIGHLIGHT_STYLES, ICON_SETS } from './condFormat';
 import { FUNCTION_CATEGORIES, FUNCTION_HELP } from '../../engine/formula/help';
 import { useEdit } from './edit';
 import { TABLE_THEME_NAMES } from './Grid';
-import type { CellStyle, CondOp, Range } from '../../engine/types';
+import type { CellStyle, CondOp, Range, IconSet, LineStyle, Sheet } from '../../engine/types';
 import { quickChartFromSelection } from '../report/quick';
 import { insertChart } from './SheetCharts';
 import { CHART_TYPES, CHART_FAMILIES } from './chartConfig';
@@ -33,6 +38,71 @@ import { ChartThumb } from './ChartThumb';
 import { importIntoWorkbook } from '../shell/fileActions';
 
 type Tab = 'Auto' | 'Home' | 'Insert' | 'Page Layout' | 'Formulas' | 'Data' | 'Review' | 'View' | 'Developer';
+
+type StyleItem = { label: string; style: CellStyle; sample?: string };
+
+/** Excel's Cell Styles gallery, grouped the same way. */
+function cellStyleGallery(currency: string): { group: string; items: StyleItem[] }[] {
+  const box = (c: string) => ({ t: c, b: c, l: c, r: c });
+  const accents = [['Accent 1', '#4472c4'], ['Accent 2', '#ed7d31'], ['Accent 3', '#a5a5a5'], ['Accent 4', '#ffc000'], ['Accent 5', '#5b9bd5'], ['Accent 6', '#70ad47']] as const;
+  const tint = (hex: string, k: number) => '#' + [1, 3, 5].map(i => Math.round(parseInt(hex.slice(i, i + 2), 16) + (255 - parseInt(hex.slice(i, i + 2), 16)) * k).toString(16).padStart(2, '0')).join('');
+  return [
+    { group: 'Good, bad and neutral', items: [
+      { label: 'Normal', style: {} },
+      { label: 'Good', style: { bg: '#c6efce', fc: '#006100' } },
+      { label: 'Bad', style: { bg: '#ffc7ce', fc: '#9c0006' } },
+      { label: 'Neutral', style: { bg: '#ffeb9c', fc: '#9c5700' } },
+    ] },
+    { group: 'Data and model', items: [
+      { label: 'Calculation', style: { bg: '#f2f2f2', fc: '#fa7d00', b: true, bd: box('#7f7f7f') } },
+      { label: 'Check cell', style: { bg: '#a5a5a5', fc: '#ffffff', b: true, bd: box('#3f3f3f'), bds: { t: 'double', b: 'double', l: 'double', r: 'double' } } },
+      { label: 'Explanatory text', style: { fc: '#7f7f7f', i: true } },
+      { label: 'Input', style: { bg: '#ffcc99', fc: '#3f3f76', bd: box('#7f7f7f') } },
+      { label: 'Linked cell', style: { fc: '#fa7d00', bd: { b: '#ff8001' }, bds: { b: 'double' } } },
+      { label: 'Note', style: { bg: '#ffffcc', bd: box('#b2b2b2') } },
+      { label: 'Output', style: { bg: '#f2f2f2', fc: '#3f3f3f', b: true, bd: box('#3f3f3f') } },
+      { label: 'Warning text', style: { fc: '#ff0000' } },
+    ] },
+    { group: 'Titles and headings', items: [
+      { label: 'Title', style: { b: true, fs: 18, fc: '#1f3864' } },
+      { label: 'Heading 1', style: { b: true, fs: 15, fc: '#1f3864', bd: { b: '#4472c4' }, bds: { b: 'thick' } } },
+      { label: 'Heading 2', style: { b: true, fs: 13, fc: '#1f3864', bd: { b: '#a9c4eb' }, bds: { b: 'thick' } } },
+      { label: 'Heading 3', style: { b: true, fc: '#1f3864', bd: { b: '#8eaadb' }, bds: { b: 'medium' } } },
+      { label: 'Heading 4', style: { b: true, fc: '#1f3864' } },
+      { label: 'Total', style: { b: true, bd: { t: '#4472c4', b: '#4472c4' }, bds: { t: 'thin', b: 'double' } } },
+    ] },
+    { group: 'Themed cell styles', items: accents.flatMap(([name, c]) => [
+      { label: `20% ${name}`, style: { bg: tint(c, 0.8) } },
+      { label: `60% ${name}`, style: { bg: tint(c, 0.4), fc: '#ffffff' } },
+      { label: name, style: { bg: c, fc: '#ffffff' } },
+    ]) },
+    { group: 'Number format', items: [
+      { label: 'Comma', style: { nf: '#,##0.00' }, sample: '1,234.00' },
+      { label: 'Comma [0]', style: { nf: '#,##0' }, sample: '1,234' },
+      { label: 'Currency', style: { nf: currencyFormat({ code: currency }) }, sample: currency },
+      { label: 'Currency [0]', style: { nf: currencyFormat({ code: currency, decimals: 0 }) }, sample: `${currency} 0` },
+      { label: 'Percent', style: { nf: '0%' }, sample: '12%' },
+    ] },
+  ];
+}
+
+/** Widen columns to fit their longest value, like double-clicking the header edge. */
+function autoFitColumns(sheet: Sheet, rg: Range, value: (r: number, c: number) => unknown, setWidth: (cols: number[], w: number) => void) {
+  const cv = document.createElement('canvas').getContext('2d');
+  if (!cv) return;
+  const ext = usedExtent(sheet);
+  for (let c = rg.c1; c <= Math.min(rg.c2, rg.c1 + 200); c++) {
+    let w = 30;
+    for (let r = 0; r < Math.min(ext.rows, 3000); r++) {
+      const v = value(r, c);
+      if (v === null || v === undefined || v === '') continue;
+      const st = getStyle(sheet, r, c);
+      cv.font = `${st?.b ? 'bold ' : ''}${Math.round((st?.fs ?? 11) * 1.2)}px "Inter Variable", Inter, system-ui, sans-serif`;
+      w = Math.max(w, cv.measureText(formatValue(v as never, st?.nf).text).width + 14);
+    }
+    setWidth([c], Math.min(500, Math.ceil(w)));
+  }
+}
 
 const FONTS = ['Inter', 'Arial', 'Calibri', 'Cambria', 'Courier New', 'Georgia', 'Segoe UI', 'Tahoma', 'Times New Roman', 'Verdana'];
 const SIZES = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 36, 48];
@@ -59,6 +129,8 @@ export function Ribbon() {
   const set = (patch: Partial<CellStyle>) => s().styleSelection(patch);
   const [lastFont, setLastFont] = useState('#dc2626');
   const [lastFill, setLastFill] = useState('#fff2cc');
+  const [penColor, setPenColor] = useState('#000000');
+  const [penStyle, setPenStyle] = useState<LineStyle>('thin');
 
   const addRule = (op: CondOp, style = HIGHLIGHT_STYLES[0].style, value = '', value2?: string) => {
     s().addCondFormat({ kind: 'rule', range: range(), op, value, value2, style });
@@ -80,46 +152,62 @@ export function Ribbon() {
     if (created) s().commit('Table style', wb => ({ ...wb, tables: wb.tables.map(x => (x.id === created.id ? { ...x, color } : x)) }));
   };
 
-  const cellStyles: { label: string; style: CellStyle }[] = [
-    { label: 'Normal', style: {} },
-    { label: 'Good', style: { bg: '#c6efce', fc: '#006100' } },
-    { label: 'Bad', style: { bg: '#ffc7ce', fc: '#9c0006' } },
-    { label: 'Neutral', style: { bg: '#ffeb9c', fc: '#9c5700' } },
-    { label: 'Title', style: { b: true, fs: 18, fc: '#1f3864' } },
-    { label: 'Heading 1', style: { b: true, fs: 15, fc: '#1f3864', bd: { b: '#4472c4' } } },
-    { label: 'Heading 2', style: { b: true, fs: 13, fc: '#1f3864', bd: { b: '#a9c4eb' } } },
-    { label: 'Total', style: { b: true, bd: { t: '#4472c4', b: '#4472c4' } } },
-    { label: 'Input', style: { bg: '#ffcc99', fc: '#3f3f76', bd: { t: '#7f7f7f', b: '#7f7f7f', l: '#7f7f7f', r: '#7f7f7f' } } },
-    { label: 'Note', style: { bg: '#ffffcc', bd: { t: '#b2b2b2', b: '#b2b2b2', l: '#b2b2b2', r: '#b2b2b2' } } },
-    { label: 'Currency', style: { nf: currencyFormat({ code: defaultCurrencyCode(s().wb.settings) }) } },
-    { label: 'Percent', style: { nf: '0%' } },
-  ];
+  const cellStyles = cellStyleGallery(defaultCurrencyCode(s().wb.settings));
 
+  const borderEdges = (e: Parameters<typeof applyBorders>[2]) => s().updateSheet(sheet.id, sh => applyBorders(sh, range(), e), 'Borders');
+  const pen = { color: penColor, style: penStyle };
   const borderItems: MenuItem[] = [
-    { label: 'All borders', onClick: () => set({ bd: { t: '#000000', r: '#000000', b: '#000000', l: '#000000' } }) },
-    { label: 'Outside borders', onClick: () => outside() },
-    { label: 'Bottom border', onClick: () => s().styleSelection(prev => ({ bd: { ...(prev?.bd || {}), b: '#000000' } })) },
-    { label: 'Top border', onClick: () => s().styleSelection(prev => ({ bd: { ...(prev?.bd || {}), t: '#000000' } })) },
-    { label: 'Left border', onClick: () => s().styleSelection(prev => ({ bd: { ...(prev?.bd || {}), l: '#000000' } })) },
-    { label: 'Right border', onClick: () => s().styleSelection(prev => ({ bd: { ...(prev?.bd || {}), r: '#000000' } })) },
-    { label: 'Thick bottom (double)', onClick: () => s().styleSelection(prev => ({ bd: { ...(prev?.bd || {}), b: '#111827' }, b: prev?.b })) },
+    { header: 'Borders' },
+    { label: 'Bottom border', onClick: () => borderEdges({ b: pen }) },
+    { label: 'Top border', onClick: () => borderEdges({ t: pen }) },
+    { label: 'Left border', onClick: () => borderEdges({ l: pen }) },
+    { label: 'Right border', onClick: () => borderEdges({ r: pen }) },
     { divider: true },
-    { label: 'No border', onClick: () => set({ bd: undefined }) },
+    { label: 'No border', onClick: () => s().styleSelection(() => ({ bd: undefined, bds: undefined, dg: undefined })) },
+    { label: 'All borders', onClick: () => borderEdges({ t: pen, b: pen, l: pen, r: pen, h: pen, v: pen }) },
+    { label: 'Outside borders', onClick: () => borderEdges({ t: pen, b: pen, l: pen, r: pen }) },
+    { label: 'Thick outside borders', onClick: () => borderEdges({ t: { ...pen, style: 'thick' }, b: { ...pen, style: 'thick' }, l: { ...pen, style: 'thick' }, r: { ...pen, style: 'thick' } }) },
+    { divider: true },
+    { label: 'Bottom double border', onClick: () => borderEdges({ b: { ...pen, style: 'double' } }) },
+    { label: 'Thick bottom border', onClick: () => borderEdges({ b: { ...pen, style: 'thick' } }) },
+    { label: 'Top and bottom border', onClick: () => borderEdges({ t: pen, b: pen }) },
+    { label: 'Top and thick bottom border', onClick: () => borderEdges({ t: pen, b: { ...pen, style: 'thick' } }) },
+    { label: 'Top and double bottom border', onClick: () => borderEdges({ t: pen, b: { ...pen, style: 'double' } }) },
+    { header: 'Draw borders' },
+    { label: 'Line colour', icon: <span className="block h-3 w-4 rounded-sm border border-slate-300" style={{ background: penColor }} />, submenu: ['#000000', '#595959', '#a6a6a6', '#1f3864', '#2f5597', '#c00000', '#ff0000', '#ffc000', '#00b050', '#7030a0'].map(c => ({ label: c, checked: penColor === c, icon: <span className="block h-3 w-4 rounded-sm" style={{ background: c }} />, onClick: () => setPenColor(c) })) },
+    { label: 'Line style', submenu: LINE_STYLES.map(l => ({ label: l.label, checked: penStyle === l.style, icon: <span className="block w-8" style={{ borderTop: borderCss('#0f172a', l.style) }} />, onClick: () => setPenStyle(l.style) })) },
+    { label: 'Diagonal down', onClick: () => borderEdges({ down: pen }) },
+    { label: 'Diagonal up', onClick: () => borderEdges({ up: pen }) },
+    { divider: true },
+    { label: 'More borders…', onClick: () => ui.open('formatCells', { tab: 'Border' }) },
   ];
-  const outside = () => {
-    const rg = range();
-    const sid = sheet.id;
-    s().updateSheet(sid, sh => {
-      const styles = { ...sh.styles };
-      const put = (r: number, c: number, side: 't' | 'b' | 'l' | 'r') => {
-        const k = `${r}:${c}`; const cur = styles[k] ?? sh.colStyles[c] ?? {};
-        styles[k] = { ...cur, bd: { ...(cur.bd || {}), [side]: '#000000' } };
-      };
-      const r2 = Math.min(rg.r2, rg.r1 + 5000);
-      for (let c = rg.c1; c <= rg.c2; c++) { put(rg.r1, c, 't'); put(r2, c, 'b'); }
-      for (let r = rg.r1; r <= r2; r++) { put(r, rg.c1, 'l'); put(r, rg.c2, 'r'); }
-      return { ...sh, styles };
-    }, 'Borders');
+  /** How many leading rows (or columns) of the selection already hold values, so Series continues from them. */
+  const filledRows = (r: Range) => { let n = 0; while (r.r1 + n <= r.r2 && sheet.rows[r.r1 + n]?.slice(r.c1, r.c2 + 1).some(v => v !== null && v !== undefined && v !== '')) n++; return n; };
+  const filledCols = (r: Range) => { let n = 0; while (r.c1 + n <= r.c2 && Array.from({ length: r.r2 - r.r1 + 1 }, (_, i) => sheet.rows[r.r1 + i]?.[r.c1 + n]).some(v => v !== null && v !== undefined && v !== '')) n++; return n; };
+
+  /** Go To Special: mark every matching cell in the selection (or the used sheet when one cell is selected). */
+  const goToSpecial = (k: 'formulas' | 'constants' | 'blanks' | 'notes' | 'condFormats' | 'validation' | 'errors') => {
+    const sel0 = range();
+    const ext = usedExtent(sheet);
+    const rg = sel0.r1 === sel0.r2 && sel0.c1 === sel0.c2 ? { r1: 0, c1: 0, r2: Math.max(0, ext.rows - 1), c2: Math.max(0, ext.cols - 1) } : sel0;
+    const inAny = (r: number, c: number, list: { range: Range }[] | undefined) => !!list?.some(x => r >= x.range.r1 && r <= x.range.r2 && c >= x.range.c1 && c <= x.range.c2);
+    const cells: { sid: string; r: number; c: number }[] = [];
+    for (let r = rg.r1; r <= Math.min(rg.r2, rg.r1 + 20000) && cells.length < 20000; r++) {
+      for (let c = rg.c1; c <= Math.min(rg.c2, rg.c1 + 500); c++) {
+        const raw = sheet.rows[r]?.[c];
+        const empty = raw === null || raw === undefined || raw === '';
+        const hit = k === 'formulas' ? isFormula(raw)
+          : k === 'constants' ? !empty && !isFormula(raw)
+          : k === 'blanks' ? empty
+          : k === 'notes' ? !!sheet.notes?.[`${r}:${c}`]
+          : k === 'condFormats' ? inAny(r, c, sheet.condFormats)
+          : k === 'validation' ? inAny(r, c, sheet.validations)
+          : isError(s().engine.getValue(sheet.id, r, c));
+        if (hit) cells.push({ sid: sheet.id, r, c });
+      }
+    }
+    ui.setTrace(cells.length ? cells : null);
+    s().toast(cells.length ? `Marked ${cells.length} cell${cells.length === 1 ? '' : 's'}. Press Esc to clear the marks.` : 'No cells match.', cells.length ? 'success' : 'info');
   };
 
   const tabs: Tab[] = ['Auto', 'Home', 'Insert', 'Page Layout', 'Formulas', 'Data', 'Review', 'View', 'Developer'];
@@ -179,9 +267,20 @@ export function Ribbon() {
               <select aria-label="Font size" value={st.fs ?? 11} onChange={e => set({ fs: +e.target.value === 11 ? undefined : +e.target.value })} className="h-7 w-14 rounded border border-slate-300 px-1 text-xs">
                 {SIZES.map(z => <option key={z}>{z}</option>)}
               </select>
+              <IconBtn label="Increase font size" onClick={() => s().styleSelection(prev => { const cur = prev?.fs ?? 11; const next = SIZES.find(z => z > cur) ?? cur + 4; return { fs: next === 11 ? undefined : next }; })}><span className="text-[13px] font-semibold leading-none">A<sup className="text-[8px]">▲</sup></span></IconBtn>
+              <IconBtn label="Decrease font size" onClick={() => s().styleSelection(prev => { const cur = prev?.fs ?? 11; const next = [...SIZES].reverse().find(z => z < cur) ?? Math.max(1, cur - 1); return { fs: next === 11 ? undefined : next }; })}><span className="text-[11px] font-semibold leading-none">A<sup className="text-[7px]">▼</sup></span></IconBtn>
               <IconBtn label="Bold (Ctrl+B)" active={st.b} onClick={() => set({ b: !st.b || undefined })}><Bold className="h-4 w-4" /></IconBtn>
               <IconBtn label="Italic (Ctrl+I)" active={st.i} onClick={() => set({ i: !st.i || undefined })}><Italic className="h-4 w-4" /></IconBtn>
-              <IconBtn label="Underline (Ctrl+U)" active={st.u} onClick={() => set({ u: !st.u || undefined })}><Underline className="h-4 w-4" /></IconBtn>
+              <IconBtn label="Underline (Ctrl+U)" active={st.u || st.u2} onClick={() => set({ u: !(st.u || st.u2) || undefined, u2: undefined })}><Underline className="h-4 w-4" /></IconBtn>
+              <Menu trigger={o => <MenuTrigger open={o} label="Underline styles" compact className="!px-0.5" />} items={[
+                { label: 'Underline', checked: !!st.u, onClick: () => set({ u: true, u2: undefined }) },
+                { label: 'Double underline', checked: !!st.u2, onClick: () => set({ u2: true, u: undefined }) },
+                { label: 'No underline', onClick: () => set({ u: undefined, u2: undefined }) },
+                { divider: true },
+                { label: 'Superscript', checked: !!st.sup, onClick: () => set({ sup: !st.sup || undefined, sub: undefined }) },
+                { label: 'Subscript', checked: !!st.sub, onClick: () => set({ sub: !st.sub || undefined, sup: undefined }) },
+                { label: 'Font settings…', shortcut: 'Ctrl+Shift+F', onClick: () => ui.open('formatCells', { tab: 'Font' }) },
+              ]} />
               <IconBtn label="Strikethrough" active={st.s} onClick={() => set({ s: !st.s || undefined })}><Strikethrough className="h-4 w-4" /></IconBtn>
               <Menu trigger={o => <MenuTrigger open={o} icon={<Square className="h-4 w-4" />} label="Borders" compact />} items={borderItems} />
               <ColorButton label="Fill colour" icon={<PaintBucket className="h-4 w-4" />} color={lastFill} noneLabel="No fill" onPick={c => { if (c) setLastFill(c); set({ bg: c }); }} />
@@ -194,6 +293,17 @@ export function Ribbon() {
               <IconBtn label="Align left" active={st.ha === 'left'} onClick={() => set({ ha: st.ha === 'left' ? undefined : 'left' })}><AlignLeft className="h-4 w-4" /></IconBtn>
               <IconBtn label="Center" active={st.ha === 'center'} onClick={() => set({ ha: st.ha === 'center' ? undefined : 'center' })}><AlignCenter className="h-4 w-4" /></IconBtn>
               <IconBtn label="Align right" active={st.ha === 'right'} onClick={() => set({ ha: st.ha === 'right' ? undefined : 'right' })}><AlignRight className="h-4 w-4" /></IconBtn>
+              <Menu trigger={o => <MenuTrigger open={o} label="Orientation" compact icon={<span className="inline-block -rotate-45 text-[11px] font-semibold leading-none">ab</span>} />} items={[
+                { label: 'Angle counterclockwise', checked: st.rot === 45, onClick: () => set({ rot: st.rot === 45 ? undefined : 45, vert: undefined }) },
+                { label: 'Angle clockwise', checked: st.rot === -45, onClick: () => set({ rot: st.rot === -45 ? undefined : -45, vert: undefined }) },
+                { label: 'Vertical text', checked: !!st.vert, onClick: () => set({ vert: !st.vert || undefined, rot: undefined }) },
+                { label: 'Rotate text up', checked: st.rot === 90, onClick: () => set({ rot: st.rot === 90 ? undefined : 90, vert: undefined }) },
+                { label: 'Rotate text down', checked: st.rot === -90, onClick: () => set({ rot: st.rot === -90 ? undefined : -90, vert: undefined }) },
+                { divider: true },
+                { label: 'Format cell alignment…', onClick: () => ui.open('formatCells', { tab: 'Alignment' }) },
+              ]} />
+              <IconBtn label="Decrease indent" onClick={() => s().styleSelection(prev => ({ indent: Math.max(0, (prev?.indent ?? 0) - 1) || undefined }))}><IndentDecrease className="h-4 w-4" /></IconBtn>
+              <IconBtn label="Increase indent" onClick={() => s().styleSelection(prev => ({ indent: Math.min(15, (prev?.indent ?? 0) + 1), ha: prev?.ha === 'right' || prev?.ha === 'distributed' ? prev.ha : 'left' }))}><IndentIncrease className="h-4 w-4" /></IconBtn>
               <IconBtn label="Wrap text" active={st.wrap} onClick={() => set({ wrap: !st.wrap || undefined })}><WrapText className="h-4 w-4" /></IconBtn>
               <Menu trigger={o => <MenuTrigger open={o} icon={<Merge className="h-4 w-4" />} label="Merge" compact />} items={[
                 { label: 'Merge & Center', onClick: () => s().merge(range(), 'center') },
@@ -219,13 +329,20 @@ export function Ribbon() {
                 { label: 'Equal to…', onClick: () => askRule('eq', 'equal to') },
                 { label: 'Text that contains…', onClick: () => askRule('contains', 'containing') },
                 { label: 'Duplicate values', onClick: () => addRule('duplicate') },
+                { label: 'Text that begins with…', onClick: () => askRule('begins', 'begins with') },
+                { label: 'Unique values', onClick: () => addRule('unique', HIGHLIGHT_STYLES[2].style) },
+                { label: 'Blank cells', onClick: () => addRule('blank', HIGHLIGHT_STYLES[1].style) },
                 { header: 'Top / bottom' },
                 { label: 'Top 10 items', onClick: () => addRule('top10', HIGHLIGHT_STYLES[2].style, '10') },
+                { label: 'Top 10%', onClick: () => addRule('top10pct', HIGHLIGHT_STYLES[2].style, '10') },
+                { label: 'Bottom 10 items', onClick: () => addRule('bottom10', HIGHLIGHT_STYLES[0].style, '10') },
+                { label: 'Bottom 10%', onClick: () => addRule('bottom10pct', HIGHLIGHT_STYLES[0].style, '10') },
                 { label: 'Above average', onClick: () => addRule('aboveAvg', HIGHLIGHT_STYLES[2].style) },
                 { label: 'Below average', onClick: () => addRule('belowAvg') },
                 { divider: true },
                 { label: 'Data bars', submenu: ['#638ec6', '#63be7b', '#ffb628', '#f8696b', '#8e44ad'].map(color => ({ label: color, icon: <span className="block h-3 w-4 rounded-sm" style={{ background: color }} />, onClick: () => s().addCondFormat({ kind: 'bar', range: range(), color }) })) },
-                { label: 'Colour scales', submenu: SCALE_PRESETS.map(p => ({ label: p.label, onClick: () => s().addCondFormat({ kind: 'scale', range: range(), min: p.min, mid: p.mid, max: p.max }) })) },
+                { label: 'Colour scales', submenu: SCALE_PRESETS.map(p => ({ label: p.label, icon: <span className="block h-3 w-8 rounded-sm" style={{ background: `linear-gradient(90deg, ${p.min}, ${p.mid ?? p.min}, ${p.max})` }} />, onClick: () => s().addCondFormat({ kind: 'scale', range: range(), min: p.min, mid: p.mid, max: p.max }) })) },
+                { label: 'Icon sets', submenu: (Object.keys(ICON_SETS) as IconSet[]).map(k => ({ label: ICON_SETS[k].label, icon: <span className="flex w-14 gap-0.5 text-[11px] leading-none">{ICON_SETS[k].icons.map((ic, i) => <span key={i} style={{ color: ic.color }}>{ic.glyph.slice(-1)}</span>)}</span>, onClick: () => s().addCondFormat({ kind: 'icons', range: range(), set: k }) })) },
                 { label: 'More rules…', onClick: () => ui.open('condFormat') },
                 { divider: true },
                 { label: 'Clear rules from selection', onClick: () => s().removeCondFormats(range()) },
@@ -233,12 +350,18 @@ export function Ribbon() {
               ]} />
               <Menu trigger={o => <MenuTrigger open={o} label="As table" icon={<Table2 className="h-4 w-4" />} />} items={TABLE_THEME_NAMES.map(n => ({ label: n[0].toUpperCase() + n.slice(1), onClick: () => formatAsTable(n) }))} />
               <RibbonBig icon={<Sparkles className="h-4 w-4 text-violet-600" />} label="Auto-format" title="Auto-format: remove empty rows/columns on top, style and freeze the header, number formats, fit widths" onClick={() => { const ch = s().autoFormat(); s().toast(ch.length ? `Auto-format: ${ch.join(', ')}.` : 'This sheet is already tidy.', ch.length ? 'success' : 'info'); }} />
-              <Menu trigger={o => <MenuTrigger open={o} label="Cell styles" />} items={cellStyles.map(c => ({ label: c.label, onClick: () => { if (!Object.keys(c.style).length) s().clearRange(sheet.id, range(), 'formats'); else set(c.style); } }))} />
+              <Menu trigger={o => <MenuTrigger open={o} label="Cell styles" />} items={cellStyles.flatMap(g => [{ header: g.group } as MenuItem, ...g.items.map(c => ({
+                label: c.label,
+                icon: <span className="block h-4 w-12 truncate rounded-sm border border-slate-200 px-0.5 text-[9px] leading-4" style={{ background: c.style.bg, color: c.style.fc, fontWeight: c.style.b ? 700 : undefined, fontStyle: c.style.i ? 'italic' : undefined, borderBottom: c.style.bd?.b ? `2px solid ${c.style.bd.b}` : undefined }}>{c.sample ?? 'Abc'}</span>,
+                onClick: () => { if (!Object.keys(c.style).length) s().clearRange(sheet.id, range(), 'formats'); else set(c.style); },
+              }))])} />
             </Group>
             <Group label="Cells">
               <Menu trigger={o => <MenuTrigger open={o} label="Insert" icon={<Rows className="h-4 w-4" />} compact />} items={[
                 { label: 'Insert rows above', onClick: () => { const r = range(); s().insertRows(r.r1, r.r2 - r.r1 + 1); } },
                 { label: 'Insert columns left', onClick: () => { const r = range(); s().insertCols(r.c1, r.c2 - r.c1 + 1); } },
+                { label: 'Insert rows below', onClick: () => { const r = range(); s().insertRows(r.r2 + 1, r.r2 - r.r1 + 1); } },
+                { label: 'Insert columns right', onClick: () => { const r = range(); s().insertCols(r.c2 + 1, r.c2 - r.c1 + 1); } },
                 { label: 'Insert sheet', onClick: () => s().addSheet() },
               ]} />
               <Menu trigger={o => <MenuTrigger open={o} label="Delete" icon={<Trash2 className="h-4 w-4" />} compact />} items={[
@@ -247,11 +370,26 @@ export function Ribbon() {
                 { label: 'Delete sheet', danger: true, onClick: async () => { if (await askConfirm(`Delete sheet "${sheet.name}"?`)) s().deleteSheet(sheet.id); } },
               ]} />
               <Menu trigger={o => <MenuTrigger open={o} label="Format" icon={<Settings2 className="h-4 w-4" />} compact />} items={[
-                { label: 'Format cells…', shortcut: 'Ctrl+1', onClick: () => ui.open('formatCells') },
+                { header: 'Cell size' },
+                { label: 'Row height…', onClick: async () => { const r = range(); const v = await askText('Row height (pixels)', String(sheet.rowHeights[r.r1] ?? DEFAULT_ROW_HEIGHT)); if (v && +v > 0) s().setRowHeight(sheet.id, Array.from({ length: r.r2 - r.r1 + 1 }, (_, i) => r.r1 + i), Math.min(400, +v)); } },
+                { label: 'AutoFit row height', onClick: () => { const r = range(); s().updateSheet(sheet.id, x => { const rh = { ...x.rowHeights }; for (let i = r.r1; i <= Math.min(r.r2, r.r1 + 5000); i++) delete rh[i]; return { ...x, rowHeights: rh }; }, 'AutoFit rows'); } },
+                { label: 'Column width…', onClick: async () => { const r = range(); const v = await askText('Column width (pixels)', String(sheet.colWidths[r.c1] ?? DEFAULT_COL_WIDTH)); if (v && +v > 0) s().setColWidth(sheet.id, Array.from({ length: r.c2 - r.c1 + 1 }, (_, i) => r.c1 + i), Math.min(1000, +v)); } },
+                { label: 'AutoFit column width', onClick: () => autoFitColumns(sheet, range(), (r, c) => s().engine.getValue(sheet.id, r, c), (cols, w) => s().setColWidth(sheet.id, cols, w)) },
+                { label: 'Default width…', onClick: async () => { const v = await askText('Width for every column without its own width (pixels)', String(DEFAULT_COL_WIDTH)); if (v && +v > 0) { const r = { c1: 0, c2: Math.max(sheet.colCount - 1, 0) }; s().setColWidth(sheet.id, Array.from({ length: r.c2 + 1 }, (_, i) => i).filter(c => sheet.colWidths[c] === undefined), Math.min(1000, +v)); } } },
+                { header: 'Visibility' },
                 { label: 'Hide rows', onClick: () => { const r = range(); s().hideRows(Array.from({ length: r.r2 - r.r1 + 1 }, (_, i) => r.r1 + i), true); } },
                 { label: 'Hide columns', onClick: () => { const r = range(); s().hideCols(Array.from({ length: r.c2 - r.c1 + 1 }, (_, i) => r.c1 + i), true); } },
                 { label: 'Unhide all rows', onClick: () => s().updateSheet(sheet.id, x => ({ ...x, hiddenRows: {} }), 'Unhide rows') },
                 { label: 'Unhide all columns', onClick: () => s().updateSheet(sheet.id, x => ({ ...x, hiddenCols: {} }), 'Unhide columns') },
+                { label: 'Hide sheet', disabled: s().wb.sheets.filter(x => !x.hidden).length < 2, onClick: () => s().hideSheet(sheet.id, true) },
+                { header: 'Organise sheets' },
+                { label: 'Rename sheet…', onClick: async () => { const n = await askText('Sheet name', sheet.name); if (n?.trim()) s().renameSheet(sheet.id, n.trim()); } },
+                { label: 'Move or copy sheet (make a copy)', onClick: () => s().duplicateSheet(sheet.id) },
+                { label: 'Tab colour', submenu: [undefined, '#c00000', '#ff0000', '#ffc000', '#ffff00', '#92d050', '#00b050', '#00b0f0', '#0070c0', '#7030a0'].map(c => ({ label: c ? c : 'No colour', checked: sheet.tabColor === c, icon: <span className="block h-3 w-4 rounded-sm border border-slate-200" style={{ background: c }} />, onClick: () => s().setTabColor(sheet.id, c) })) },
+                { header: 'Protection' },
+                { label: sheet.protected ? 'Unprotect sheet…' : 'Protect sheet…', onClick: () => ui.open('protect') },
+                { label: 'Lock cell', checked: !sheet.unlocked?.[`${anchor.r}:${anchor.c}`], onClick: () => s().setUnlocked(sheet.id, range(), !sheet.unlocked?.[`${anchor.r}:${anchor.c}`]) },
+                { label: 'Format cells…', shortcut: 'Ctrl+1', onClick: () => ui.open('formatCells') },
               ]} />
             </Group>
             <Group label="Editing">
@@ -262,11 +400,17 @@ export function Ribbon() {
               <Menu trigger={o => <MenuTrigger open={o} label="Fill" icon={<CopyPlus className="h-4 w-4" />} compact />} items={[
                 { label: 'Fill down', shortcut: 'Ctrl+D', onClick: () => s().fill('down') },
                 { label: 'Fill right', shortcut: 'Ctrl+R', onClick: () => s().fill('right') },
+                { label: 'Series (continue the pattern down)', onClick: () => { const r = range(); if (r.r2 > r.r1) s().autoFill(sheet.id, { ...r, r2: r.r1 + Math.max(0, filledRows(r) - 1) }, r); } },
+                { label: 'Series (continue the pattern right)', onClick: () => { const r = range(); if (r.c2 > r.c1) s().autoFill(sheet.id, { ...r, c2: r.c1 + Math.max(0, filledCols(r) - 1) }, r); } },
+                { label: 'Flash Fill', shortcut: 'Ctrl+E', onClick: () => { const a = s().selectedRange(); const n = s().flashFill(sheet.id, a.r1, a.c1); s().toast(n ? `Flash Fill filled ${n} cells.` : 'Type one or two examples next to your data, select the next empty cell and try again.', n ? 'success' : 'info'); } },
               ]} />
               <Menu trigger={o => <MenuTrigger open={o} label="Clear" icon={<Eraser className="h-4 w-4" />} compact />} items={[
                 { label: 'Clear all', onClick: () => s().clearRange(sheet.id, range(), 'all') },
                 { label: 'Clear formats', onClick: () => s().clearRange(sheet.id, range(), 'formats') },
                 { label: 'Clear contents', shortcut: 'Del', onClick: () => s().clearRange(sheet.id, range(), 'contents') },
+                { label: 'Clear notes', onClick: () => s().updateSheet(sheet.id, x => { const r = range(); const notes = { ...(x.notes ?? {}) }; for (const k of Object.keys(notes)) { const [rr, cc] = k.split(':').map(Number); if (rr >= r.r1 && rr <= r.r2 && cc >= r.c1 && cc <= r.c2) delete notes[k]; } return { ...x, notes }; }, 'Clear notes') },
+                { label: 'Clear hyperlinks', onClick: () => s().updateSheet(sheet.id, x => { const r = range(); const links = { ...(x.links ?? {}) }; for (const k of Object.keys(links)) { const [rr, cc] = k.split(':').map(Number); if (rr >= r.r1 && rr <= r.r2 && cc >= r.c1 && cc <= r.c2) delete links[k]; } return { ...x, links }; }, 'Clear hyperlinks') },
+                { label: 'Clear conditional formats', onClick: () => s().removeCondFormats(range()) },
               ]} />
               <Menu trigger={o => <MenuTrigger open={o} label="Sort & Filter" icon={<Filter className="h-4 w-4" />} compact />} items={[
                 { label: 'Sort A → Z', icon: <ArrowDownAZ className="h-4 w-4" />, onClick: () => ui.open('sort', { asc: true, quick: true }) },
@@ -280,6 +424,8 @@ export function Ribbon() {
                 { label: 'Find…', shortcut: 'Ctrl+F', onClick: () => ui.open('find') },
                 { label: 'Replace…', shortcut: 'Ctrl+H', onClick: () => ui.open('replace') },
                 { label: 'Go to…', shortcut: 'Ctrl+G', onClick: () => ui.open('goTo') },
+                { label: 'Go to special (mark the cells)', submenu: ([['formulas', 'Formulas'], ['constants', 'Constants'], ['blanks', 'Blanks in the data'], ['notes', 'Notes'], ['condFormats', 'Conditional formats'], ['validation', 'Data validation'], ['errors', 'Errors']] as const).map(([k, label]) => ({ label, onClick: () => goToSpecial(k) })) },
+                { label: 'Clear marks', onClick: () => ui.setTrace(null) },
               ]} />
             </Group>
           </>

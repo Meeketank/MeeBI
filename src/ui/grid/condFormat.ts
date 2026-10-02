@@ -1,11 +1,27 @@
 // Conditional formatting evaluation (highlight rules, colour scales, data bars).
 
-import type { Sheet, Value, CellStyle, CondFormat } from '../../engine/types';
+import type { Sheet, Value, CellStyle, CondFormat, IconSet } from '../../engine/types';
 import { isError } from '../../engine/types';
 import { makeConditionTest } from '../../engine/model';
 import { inRange } from '../../engine/address';
 
-export interface CfResult { style?: CellStyle; bar?: { pct: number; color: string } }
+export interface CfResult { style?: CellStyle; bar?: { pct: number; color: string }; icon?: { glyph: string; color: string } }
+
+/** Icons from best to worst (Excel orders them highest value first). */
+export const ICON_SETS: Record<IconSet, { label: string; icons: { glyph: string; color: string }[] }> = {
+  arrows3: { label: '3 arrows', icons: [{ glyph: '▲', color: '#16a34a' }, { glyph: '▶', color: '#eab308' }, { glyph: '▼', color: '#dc2626' }] },
+  arrows4: { label: '4 arrows', icons: [{ glyph: '↑', color: '#16a34a' }, { glyph: '↗', color: '#eab308' }, { glyph: '↘', color: '#eab308' }, { glyph: '↓', color: '#dc2626' }] },
+  arrows5: { label: '5 arrows', icons: [{ glyph: '↑', color: '#16a34a' }, { glyph: '↗', color: '#65a30d' }, { glyph: '→', color: '#eab308' }, { glyph: '↘', color: '#f97316' }, { glyph: '↓', color: '#dc2626' }] },
+  triangles3: { label: '3 triangles', icons: [{ glyph: '▲', color: '#16a34a' }, { glyph: '▬', color: '#eab308' }, { glyph: '▼', color: '#dc2626' }] },
+  traffic3: { label: '3 traffic lights', icons: [{ glyph: '●', color: '#16a34a' }, { glyph: '●', color: '#eab308' }, { glyph: '●', color: '#dc2626' }] },
+  signs3: { label: '3 signs', icons: [{ glyph: '●', color: '#16a34a' }, { glyph: '▲', color: '#eab308' }, { glyph: '◆', color: '#dc2626' }] },
+  symbols3: { label: '3 symbols', icons: [{ glyph: '✔', color: '#16a34a' }, { glyph: '!', color: '#eab308' }, { glyph: '✖', color: '#dc2626' }] },
+  flags3: { label: '3 flags', icons: [{ glyph: '⚑', color: '#16a34a' }, { glyph: '⚑', color: '#eab308' }, { glyph: '⚑', color: '#dc2626' }] },
+  stars3: { label: '3 stars', icons: [{ glyph: '★', color: '#eab308' }, { glyph: '⯪', color: '#eab308' }, { glyph: '☆', color: '#94a3b8' }] },
+  ratings4: { label: '4 ratings', icons: [{ glyph: '▂▄▆█', color: '#2563eb' }, { glyph: '▂▄▆', color: '#2563eb' }, { glyph: '▂▄', color: '#2563eb' }, { glyph: '▂', color: '#2563eb' }] },
+  ratings5: { label: '5 ratings', icons: [{ glyph: '▂▄▆█', color: '#2563eb' }, { glyph: '▂▄▆', color: '#2563eb' }, { glyph: '▂▄', color: '#2563eb' }, { glyph: '▂', color: '#2563eb' }, { glyph: '·', color: '#94a3b8' }] },
+  quarters5: { label: '5 quarters', icons: [{ glyph: '●', color: '#334155' }, { glyph: '◕', color: '#334155' }, { glyph: '◑', color: '#334155' }, { glyph: '◔', color: '#334155' }, { glyph: '○', color: '#334155' }] },
+};
 
 function mix(a: string, b: string, t: number): string {
   const pa = [1, 3, 5].map(i => parseInt(a.slice(i, i + 2), 16));
@@ -18,7 +34,7 @@ export function buildCondFormats(sheet: Sheet, getValue: (r: number, c: number) 
   const compiled = sheet.condFormats.map((cf: CondFormat) => {
     const nums: number[] = [];
     const counts = new Map<string, number>();
-    const needStats = cf.kind !== 'rule' || ['top10', 'aboveAvg', 'belowAvg', 'duplicate', 'unique'].includes(cf.op);
+    const needStats = cf.kind !== 'rule' || ['top10', 'bottom10', 'top10pct', 'bottom10pct', 'aboveAvg', 'belowAvg', 'duplicate', 'unique'].includes(cf.op);
     if (needStats) {
       const r2 = Math.min(cf.range.r2, sheet.rows.length - 1);
       for (let r = cf.range.r1; r <= r2; r++) for (let c = cf.range.c1; c <= cf.range.c2; c++) {
@@ -33,6 +49,15 @@ export function buildCondFormats(sheet: Sheet, getValue: (r: number, c: number) 
     if (cf.kind === 'rule') {
       switch (cf.op) {
         case 'top10': { const n = Math.max(1, parseInt(cf.value) || 10); const thr = [...nums].sort((a, b) => b - a)[Math.min(n, nums.length) - 1]; test = v => typeof v === 'number' && v >= thr; break; }
+        case 'bottom10': { const n = Math.max(1, parseInt(cf.value) || 10); const thr = [...nums].sort((a, b) => a - b)[Math.min(n, nums.length) - 1]; test = v => typeof v === 'number' && v <= thr; break; }
+        case 'top10pct': case 'bottom10pct': {
+          const pct = Math.max(1, Math.min(100, parseFloat(cf.value) || 10));
+          const k = Math.max(1, Math.round((nums.length * pct) / 100));
+          const sorted = [...nums].sort((a, b) => (cf.op === 'top10pct' ? b - a : a - b));
+          const thr = sorted[Math.min(k, sorted.length) - 1];
+          test = cf.op === 'top10pct' ? v => typeof v === 'number' && v >= thr : v => typeof v === 'number' && v <= thr;
+          break;
+        }
         case 'aboveAvg': test = v => typeof v === 'number' && v > avg; break;
         case 'belowAvg': test = v => typeof v === 'number' && v < avg; break;
         case 'duplicate': test = v => v !== null && v !== '' && (counts.get(String(v).toLowerCase()) || 0) > 1; break;
@@ -52,6 +77,14 @@ export function buildCondFormats(sheet: Sheet, getValue: (r: number, c: number) 
         const t = max === min ? 0.5 : (v - min) / (max - min);
         const bg = cf.mid ? (t < 0.5 ? mix(cf.min, cf.mid, t * 2) : mix(cf.mid, cf.max, (t - 0.5) * 2)) : mix(cf.min, cf.max, t);
         out = { ...(out || {}), style: { ...(out?.style || {}), bg } };
+      } else if (cf.kind === 'icons' && typeof v === 'number') {
+        // like Excel's default: equal shares of the range between the lowest and highest value
+        const icons = ICON_SETS[cf.set]?.icons ?? ICON_SETS.arrows3.icons;
+        const t = max === min ? 1 : (v - min) / (max - min);
+        let i = Math.min(icons.length - 1, Math.floor((1 - t) * icons.length));
+        if (t >= 1) i = 0;
+        if (cf.reverse) i = icons.length - 1 - i;
+        out = { ...(out || {}), icon: icons[i] };
       } else if (cf.kind === 'bar' && typeof v === 'number') {
         const lo = Math.min(0, min);
         const pct = max === lo ? 0 : Math.max(0, Math.min(1, (v - lo) / (max - lo)));

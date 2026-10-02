@@ -71,7 +71,7 @@ export type FilterCriterion =
   | { kind: 'values'; values: string[] }              // keep only these display strings
   | { kind: 'condition'; op: CondOp; value: string; value2?: string };
 
-export type CondOp = 'eq' | 'neq' | 'gt' | 'gte' | 'lt' | 'lte' | 'between' | 'contains' | 'notContains' | 'begins' | 'ends' | 'blank' | 'notBlank' | 'top10' | 'aboveAvg' | 'belowAvg' | 'duplicate' | 'unique';
+export type CondOp = 'eq' | 'neq' | 'gt' | 'gte' | 'lt' | 'lte' | 'between' | 'contains' | 'notContains' | 'begins' | 'ends' | 'blank' | 'notBlank' | 'top10' | 'aboveAvg' | 'belowAvg' | 'duplicate' | 'unique' | 'bottom10' | 'top10pct' | 'bottom10pct';
 
 export interface AutoFilter {
   range: Range;                                       // header row is range.r1
@@ -81,7 +81,10 @@ export interface AutoFilter {
 export type CondFormatInput =
   | { kind: 'rule'; range: Range; op: CondOp; value: string; value2?: string; style: CellStyle }
   | { kind: 'scale'; range: Range; min: string; mid?: string; max: string }
-  | { kind: 'bar'; range: Range; color: string };
+  | { kind: 'bar'; range: Range; color: string }
+  | { kind: 'icons'; range: Range; set: IconSet; reverse?: boolean };
+/** Conditional-format icon sets (Home → Conditional formatting → Icon sets). */
+export type IconSet = 'arrows3' | 'arrows4' | 'arrows5' | 'triangles3' | 'traffic3' | 'signs3' | 'symbols3' | 'flags3' | 'stars3' | 'ratings4' | 'ratings5' | 'quarters5';
 export type CondFormat = CondFormatInput & { id: string };
 
 export interface Sheet {
