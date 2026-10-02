@@ -116,6 +116,7 @@ export interface Sheet {
   objects?: SheetObject[];               // shapes, text boxes, pictures, slicers and timelines over the cells
   sparklines?: Sparkline[];              // tiny charts drawn inside cells
   pageSetup?: PageSetup;                 // printing (Page Layout tab)
+  scriptOutput?: boolean;                // made by a Python script's meebi.set_table (the next run replaces it)
 }
 
 export interface PageSetup {
@@ -240,7 +241,8 @@ export interface NamedRange { name: string; ref: string; comment?: string }  // 
 export interface Macro {
   id: string;
   name: string;
-  code: string;             // JavaScript run with the MeeBI macro API
+  code: string;             // JavaScript run with the MeeBI macro API, or Python when lang is "python"
+  lang?: 'js' | 'python';
   shortcut?: string;        // e.g. "Ctrl+Shift+M"
   description?: string;
   english?: string;         // plain-English source when the macro was written in English
@@ -388,6 +390,8 @@ export interface Workbook {
   recipes?: Record<string, RecipeStep[]>;   // table id → recorded data-prep steps (replayed on refresh)
   alerts?: DataAlert[];
   fx?: FxRates;
+  /** the VBA project of an opened .xlsm (base64), written back when exporting as .xlsm */
+  vbaProject?: string;
   version: number;          // file format version
 }
 

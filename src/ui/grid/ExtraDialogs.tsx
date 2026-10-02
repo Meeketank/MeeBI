@@ -1,12 +1,15 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Plus, Trash2, Play, Circle, Square, Keyboard } from 'lucide-react';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
-import { Modal, Btn, TextInput, Select, Field, Checkbox, cx } from '../common';
+import { Modal, Btn, TextInput, Select, Field, Checkbox, cx, dateStamp } from '../common';
 import { rangeToA1, parseRange, quoteSheetName, newId } from '../../engine/address';
 import { validationAt, listOptions } from '../../engine/validation';
 import type { DataValidation, ValidationRule, NamedRange, Macro } from '../../engine/types';
 import { runMacro, MACRO_API_DOC, type MacroResult } from '../../macros/runtime';
+import { recordedJs, recordedPython } from '../../macros/recorded';
+import { usePython, warmPython, stopPython } from '../../python/run';
+import { PY_API_DOC, PY_SAMPLES } from '../../python/docs';
 import { translateEnglish } from '../../macros/english';
 import { askAssist } from '../../macros/assist';
 import { isBusinessQuestion } from '../../engine/analyst';
@@ -49,7 +52,7 @@ function DialogSwitch() {
     case 'web': return <WebDataDialog onClose={close} />;
     case 'fx': return <ExchangeRatesDialog onClose={close} />;
     case 'ask': return <AskDialog onClose={close} initial={(dialog.payload as { q?: string } | undefined)?.q} />;
-    case 'macros': return <MacroDialog onClose={close} initial={dialog.payload as { code?: string; english?: string } | undefined} />;
+    case 'macros': return <MacroDialog onClose={close} initial={dialog.payload as MacroInitial | undefined} />;
     default: return null;
   }
 }
@@ -216,16 +219,25 @@ const SAMPLE_MACROS: { name: string; code: string }[] = [
   { name: 'Clean text in selection', code: `// Trim spaces and fix capitalisation in the selected cells\nconst sel = sheet.selection();\nconst [start] = sel.split(':');\nconst values = sheet.getValues(sel);\nconst cleaned = values.map(row => row.map(v => typeof v === 'string' ? v.trim().replace(/\\s+/g, ' ').replace(/\\b\\w/g, ch => ch.toUpperCase()) : v));\nsheet.setValues(start, cleaned);` },
 ];
 
-function MacroDialog({ onClose, initial }: { onClose: () => void; initial?: { code?: string; english?: string } }) {
+type MacroInitial = { code?: string; english?: string; python?: string; recorded?: boolean; lang?: 'python' };
+type MacroMode = 'english' | 'code' | 'python';
+const modeOf = (m: Macro): MacroMode => (m.english ? 'english' : m.lang === 'python' ? 'python' : 'code');
+const PY_START = '# Write Python here. See the reference on the right.\nimport pandas as pd\n\n';
+
+function MacroDialog({ onClose, initial }: { onClose: () => void; initial?: MacroInitial }) {
   const macros = useStore(s => s.wb.macros) ?? EMPTY;
   const recording = useStore(s => s.recording);
   const wbSheets = useStore(s => s.wb.sheets);
-  const [selId, setSelId] = useState<string>(initial?.code || initial?.english !== undefined ? 'new' : macros[0]?.id ?? 'new');
+  const [selId, setSelId] = useState<string>(initial?.code || initial?.python || initial?.lang || initial?.english !== undefined ? 'new' : macros[0]?.id ?? 'new');
   const sel = macros.find(m => m.id === selId);
-  const [name, setName] = useState(sel?.name ?? (initial?.code ? 'Recorded macro' : 'New macro'));
-  const [code, setCode] = useState(sel?.code ?? initial?.code ?? '// Write JavaScript here. See the API reference on the right.\n');
+  const [name, setName] = useState(sel?.name ?? (initial?.recorded ? 'Recorded macro' : initial?.lang === 'python' ? 'New Python script' : 'New macro'));
+  const [code, setCode] = useState(sel && sel.lang !== 'python' ? sel.code : initial?.code ?? '// Write JavaScript here. See the API reference on the right.\n');
+  const [pyCode, setPyCode] = useState(sel?.lang === 'python' ? sel.code : initial?.python ?? PY_START);
+  const pyState = usePython(st => st.state);
   const [english, setEnglish] = useState(sel?.english ?? initial?.english ?? '');
-  const [mode, setMode] = useState<'english' | 'code'>(sel ? (sel.english ? 'english' : 'code') : initial?.code ? 'code' : 'english');
+  const [mode, setModeRaw] = useState<MacroMode>(sel ? modeOf(sel) : initial?.code ? 'code' : initial?.python || initial?.lang === 'python' ? 'python' : 'english');
+  const setMode = (m: MacroMode) => { if (m === 'python') void warmPython(); setModeRaw(m); };
+  useEffect(() => { if (mode === 'python') void warmPython(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [shortcut, setShortcut] = useState(sel?.shortcut ?? '');
   const [result, setResult] = useState<MacroResult | null>(null);
   // a rewrite of the sentence from the helper (when it is reachable); the built-in reader does the rest
@@ -258,9 +270,9 @@ function MacroDialog({ onClose, initial }: { onClose: () => void; initial?: { co
     const helped = reader.translate(assist.text);
     return helped.steps.length && !helped.problems.length ? helped : own;
   }, [own, stuck, english, reader, assist]);
-  const pick = (m?: Macro) => { setSelId(m?.id ?? 'new'); setName(m?.name ?? 'New macro'); setCode(m?.code ?? ''); setEnglish(m?.english ?? ''); setMode(m ? (m.english ? 'english' : 'code') : 'english'); setShortcut(m?.shortcut ?? ''); setResult(null); };
+  const pick = (m?: Macro) => { setSelId(m?.id ?? 'new'); setName(m?.name ?? 'New macro'); setCode(m && m.lang !== 'python' ? m.code : ''); setPyCode(m?.lang === 'python' ? m.code : PY_START); setEnglish(m?.english ?? ''); setMode(m ? modeOf(m) : 'english'); setShortcut(m?.shortcut ?? ''); setResult(null); };
   const save = (): Macro => {
-    const m: Macro = { id: sel?.id ?? newId('mc'), name: name.trim() || 'Macro', code: mode === 'english' && program ? program.code : code, shortcut: shortcut || undefined, english: mode === 'english' ? english : undefined };
+    const m: Macro = { id: sel?.id ?? newId('mc'), name: name.trim() || 'Macro', code: mode === 'python' ? pyCode : mode === 'english' && program ? program.code : code, shortcut: shortcut || undefined, english: mode === 'english' ? english : undefined, lang: mode === 'python' ? 'python' : undefined };
     useStore.getState().saveMacro(m);
     setSelId(m.id);
     return m;
@@ -299,20 +311,24 @@ function MacroDialog({ onClose, initial }: { onClose: () => void; initial?: { co
         <div>
           <Btn size="sm" variant="primary" className="mb-2 w-full" onClick={() => pick()}><Plus className="h-3.5 w-3.5" />New macro</Btn>
           {recording ? (
-            <Btn size="sm" variant="danger" className="mb-2 w-full" onClick={() => { const lines = useStore.getState().stopRecording(); if (lines) { pick(); setMode('code'); setName('Recorded macro'); setCode(`// Recorded ${new Date().toLocaleString()}\n` + lines.join('\n')); } }}><Square className="h-3.5 w-3.5" />Stop recording ({recording.lines.length})</Btn>
+            <Btn size="sm" variant="danger" className="mb-2 w-full" onClick={() => { const rec = useStore.getState().stopRecording(); if (rec) { const when = dateStamp(Date.now()); pick(); setMode('code'); setName('Recorded macro'); setCode(recordedJs(rec.steps, rec.startSheet, when)); setPyCode(recordedPython(rec.steps, rec.startSheet, when)); } }}><Square className="h-3.5 w-3.5" />Stop recording ({recording.steps.length})</Btn>
           ) : (
             <Btn size="sm" className="mb-2 w-full" onClick={() => { useStore.getState().startRecording(); onClose(); useStore.getState().toast('Recording… do your steps, then click Stop in the top bar.', 'info'); }}><Circle className="h-3.5 w-3.5 text-red-600" />Record macro</Btn>
           )}
           <div className="max-h-80 overflow-auto">
             {macros.map(m => (
               <button type="button" key={m.id} onClick={() => pick(m)} className={cx('mb-1 flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm', m.id === selId ? 'bg-blue-600 text-white' : 'hover:bg-slate-100')}>
-                <span className="flex-1 truncate">{m.name}</span>{m.english && <span className="text-[10px] opacity-70">EN</span>}{m.shortcut && <span className="text-[10px] opacity-70">{m.shortcut}</span>}
+                <span className="flex-1 truncate">{m.name}</span>{m.english && <span className="text-[10px] opacity-70">EN</span>}{m.lang === 'python' && <span className="text-[10px] opacity-70">PY</span>}{m.shortcut && <span className="text-[10px] opacity-70">{m.shortcut}</span>}
               </button>
             ))}
           </div>
           {mode === 'code' && <>
             <div className="mt-3 text-[11px] font-semibold uppercase tracking-wide text-slate-500">Examples</div>
             {SAMPLE_MACROS.map(x => <button type="button" key={x.name} className="block w-full truncate rounded px-2 py-1 text-left text-xs text-blue-700 hover:bg-blue-50" onClick={() => { pick(); setMode('code'); setName(x.name); setCode(x.code); }}>{x.name}</button>)}
+          </>}
+          {mode === 'python' && <>
+            <div className="mt-3 text-[11px] font-semibold uppercase tracking-wide text-slate-500">Examples</div>
+            {PY_SAMPLES.map(x => <button type="button" key={x.name} className="block w-full truncate rounded px-2 py-1 text-left text-xs text-blue-700 hover:bg-blue-50" onClick={() => { pick(); setMode('python'); setName(x.name); setPyCode(x.code); }}>{x.name}</button>)}
           </>}
         </div>
         <div className="min-w-0">
@@ -324,10 +340,10 @@ function MacroDialog({ onClose, initial }: { onClose: () => void; initial?: { co
             </div>
           </div>
           <div className="mb-2 inline-flex rounded-md border border-slate-300 p-0.5 text-xs" role="tablist" aria-label="Macro language">
-            {(['english', 'code'] as const).map(k => (
+            {(['english', 'code', 'python'] as const).map(k => (
               <button type="button" role="tab" aria-selected={mode === k} key={k} className={cx('rounded px-3 py-1', mode === k ? 'bg-blue-600 text-white' : 'text-slate-600 hover:bg-slate-100')}
                 onClick={() => { if (k === 'code' && mode === 'english' && program?.steps.length) setCode(program.code); setMode(k); setResult(null); }}>
-                {k === 'english' ? 'Language Commands' : 'JavaScript'}
+                {k === 'english' ? 'Language Commands' : k === 'code' ? 'JavaScript' : 'Python'}
               </button>
             ))}
           </div>
@@ -353,17 +369,19 @@ function MacroDialog({ onClose, initial }: { onClose: () => void; initial?: { co
               )}
             </>
           ) : (
-            <textarea value={code} onChange={e => setCode(e.target.value)} spellCheck={false} rows={18}
-              onKeyDown={e => { e.stopPropagation(); if (e.key === 'Tab') { e.preventDefault(); const t = e.currentTarget; const p = t.selectionStart; setCode(code.slice(0, p) + '  ' + code.slice(t.selectionEnd)); requestAnimationFrame(() => t.setSelectionRange(p + 2, p + 2)); } if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) run(); }}
-              className="w-full rounded-md border border-slate-300 bg-slate-950 p-3 font-mono text-[12px] leading-5 text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500/40" />
+            <CodeArea value={mode === 'python' ? pyCode : code} onChange={mode === 'python' ? setPyCode : setCode} indent={mode === 'python' ? 4 : 2} onRun={run} label={mode === 'python' ? 'Python script' : 'JavaScript macro'} />
           )}
           <div className="mt-2 flex items-center gap-2">
-            <Btn variant="primary" onClick={run}><Play className="h-4 w-4" />Run (Ctrl+Enter)</Btn>
+            <Btn variant="primary" onClick={run} disabled={mode === 'python' && pyState === 'running'}><Play className="h-4 w-4" />Run (Ctrl+Enter)</Btn>
+            {mode === 'python' && (pyState === 'starting' || pyState === 'running') && <>
+              <span className="text-xs text-slate-500">{pyState === 'starting' ? 'Starting Python, only the first run waits for this' : 'Running'}</span>
+              <Btn size="sm" variant="ghost" onClick={() => stopPython('Stopped. Nothing was changed.')}><Square className="h-3.5 w-3.5" />Stop</Btn>
+            </>}
             <Btn onClick={() => { save(); useStore.getState().toast('Macro saved with the workbook.', 'success'); }}>Save</Btn>
             {sel && <Btn variant="ghost" className="text-red-600" onClick={async () => { if (await askConfirm(`Delete macro "${sel.name}"?`)) { useStore.getState().deleteMacro(sel.id); pick(macros.find(m => m.id !== sel.id)); } }}><Trash2 className="h-4 w-4" />Delete</Btn>}
-            {result && <span className={cx('ml-auto text-xs', result.ok ? 'text-emerald-700' : 'text-red-600')}>{result.ok ? `Finished in ${Math.round(result.ms)} ms` : result.error}</span>}
+            {result && <span className={cx('ml-auto text-xs', result.ok ? 'text-emerald-700' : 'text-red-600')}>{result.ok ? `Finished in ${Math.round(result.ms).toLocaleString()} ms` : result.error}</span>}
           </div>
-          {result && result.output.length > 0 && <pre className="mt-2 max-h-32 overflow-auto rounded bg-slate-100 p-2 text-xs">{result.output.join('\n')}</pre>}
+          {result && result.output.length > 0 && <pre className="mt-2 max-h-48 overflow-auto rounded bg-slate-100 p-2 font-mono text-xs">{result.output.join('\n')}</pre>}
         </div>
         {mode === 'english' ? (
           <div className="max-h-[480px] overflow-auto rounded-md bg-slate-50 p-3 text-[11.5px] leading-5 text-slate-700">
@@ -386,8 +404,33 @@ function MacroDialog({ onClose, initial }: { onClose: () => void; initial?: { co
             </ul>
             <p className="mt-2">Separate steps with commas, "and", "then" or new lines. Put names with spaces in quotes. Switch to JavaScript to see or edit the code it runs.</p>
           </div>
-        ) : <pre className="max-h-[480px] overflow-auto whitespace-pre-wrap rounded-md bg-slate-50 p-3 text-[11px] leading-5 text-slate-700">{MACRO_API_DOC}{'\n\n'}// Every run is a single Undo step (Ctrl+Z).{'\n'}// VBA macros inside .xlsm files can't run in a browser;{'\n'}// rewrite them here in JavaScript.</pre>}
+        ) : mode === 'python' ? <pre className="max-h-[480px] overflow-auto whitespace-pre-wrap rounded-md bg-slate-50 p-3 text-[11px] leading-5 text-slate-700">{PY_API_DOC}</pre>
+        : <pre className="max-h-[480px] overflow-auto whitespace-pre-wrap rounded-md bg-slate-50 p-3 text-[11px] leading-5 text-slate-700">{MACRO_API_DOC}{'\n\n'}// Every run is a single Undo step (Ctrl+Z).{'\n'}// VBA macros inside .xlsm files can't run here (they are kept{'\n'}// and written back when you export as .xlsm); rewrite them in{'\n'}// Python or JavaScript.</pre>}
       </div>
     </Modal>
+  );
+}
+
+/** Code editor: Tab indents, Enter keeps the indent (and adds one after a ":" in Python), Ctrl+Enter runs. */
+function CodeArea({ value, onChange, indent, onRun, label }: { value: string; onChange: (v: string) => void; indent: number; onRun: () => void; label: string }) {
+  const pad = ' '.repeat(indent);
+  const edit = (t: HTMLTextAreaElement, text: string, from: number, to: number) => {
+    onChange(value.slice(0, from) + text + value.slice(to));
+    requestAnimationFrame(() => t.setSelectionRange(from + text.length, from + text.length));
+  };
+  return (
+    <textarea value={value} onChange={e => onChange(e.target.value)} spellCheck={false} rows={18} aria-label={label}
+      onKeyDown={e => {
+        e.stopPropagation();
+        const t = e.currentTarget, p = t.selectionStart;
+        if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); onRun(); return; }
+        if (e.key === 'Tab') { e.preventDefault(); edit(t, pad, p, t.selectionEnd); return; }
+        if (e.key === 'Enter' && !e.shiftKey && p === t.selectionEnd) {
+          const line = value.slice(value.lastIndexOf('\n', p - 1) + 1, p);
+          const lead = /^\s*/.exec(line)![0] + (indent === 4 && /:\s*$/.test(line) ? pad : '');
+          if (lead) { e.preventDefault(); edit(t, '\n' + lead, p, p); }
+        }
+      }}
+      className="w-full rounded-md border border-slate-300 bg-slate-950 p-3 font-mono text-[12px] leading-5 text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500/40" />
   );
 }

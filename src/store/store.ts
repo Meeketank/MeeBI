@@ -19,6 +19,7 @@ import { parseInput } from '../engine/values';
 import { shiftFormula, isFormula, tokenize, FormulaSyntaxError, parse } from '../engine/formula/parser';
 import { saveLocal, saveVersion } from '../io/persist';
 import { isDateFormat } from '../engine/format';
+import type { RecordedStep } from '../macros/recorded';
 
 export type View = 'sheet' | 'data' | 'pivot' | 'report';
 export type ColumnTransform = 'trim' | 'upper' | 'lower' | 'proper' | 'toNumber' | 'toDate' | 'toText' | 'fillDown' | 'replace' | 'clean';
@@ -63,7 +64,7 @@ interface State {
   clipboard: ClipboardData | null;
   editing: boolean;
   lastRepeat?: () => void;
-  recording?: { lines: string[]; sheetId: string };
+  recording?: { steps: RecordedStep[]; sheetId: string; startSheet: string };
 }
 
 interface Actions {
@@ -112,7 +113,7 @@ interface Actions {
   saveMacro(m: Macro): void;
   deleteMacro(id: string): void;
   startRecording(): void;
-  stopRecording(): string[] | null;
+  stopRecording(): { steps: RecordedStep[]; startSheet: string } | null;
 
   // selection & cells
   select(sheetId: string, anchor: CellAddr, focus?: CellAddr): void;
@@ -260,9 +261,9 @@ export function isLocked(s: Sheet, r: number, c: number) {
   return !!s.protected && !s.unlocked?.[`${r}:${c}`];
 }
 
-// Macro recorder hook: store actions append JavaScript lines while recording.
-let recorder: ((line: string, sheetId: string) => void) | null = null;
-function recordAction(line: string, sheetId: string) { recorder?.(line, sheetId); }
+// Macro recorder hook: store actions write down steps while recording (turned into JavaScript or Python when it stops).
+let recorder: ((fn: RecordedStep['fn'], args: unknown[], sheetId: string) => void) | null = null;
+function recordAction(fn: RecordedStep['fn'], args: unknown[], sheetId: string) { recorder?.(fn, args, sheetId); }
 
 /** The sheet to show: `id` when it exists and is visible, else the first visible sheet. */
 export function shownSheetId(wb: Workbook, id?: string): string {
@@ -444,10 +445,11 @@ export const useStore = create<Store>((set, get) => {
     },
     addSheet() {
       const r = addSheetOp(get().wb);
+      recordAction('addSheet', [r.sheet.name], r.sheet.id);
       apply(r.wb, 'Add sheet');
       set({ activeSheetId: r.sheet.id, view: 'sheet' });
     },
-    renameSheet(id, name) { if (name.trim()) get().commit('Rename sheet', wb => renameSheetOp(wb, id, name)); },
+    renameSheet(id, name) { if (name.trim()) recordAction('rename', [name.trim()], id); if (name.trim()) get().commit('Rename sheet', wb => renameSheetOp(wb, id, name)); },
     deleteSheet(id) {
       const { wb } = get();
       if (wb.sheets.length <= 1) { get().toast('A workbook needs at least one sheet.', 'error'); return; }
@@ -555,20 +557,20 @@ export const useStore = create<Store>((set, get) => {
     saveMacro(m) { get().commit('Save macro', wb => ({ ...wb, macros: [...(wb.macros ?? []).filter(x => x.id !== m.id), m] })); },
     deleteMacro(id) { get().commit('Delete macro', wb => ({ ...wb, macros: (wb.macros ?? []).filter(x => x.id !== id) })); },
     startRecording() {
-      const lines: string[] = [];
-      let lastSheet = get().activeSheetId;
-      set({ recording: { lines, sheetId: lastSheet } });
-      recorder = (line, sid) => {
-        if (sid !== lastSheet) { lastSheet = sid; const n = get().wb.sheets.find(x => x.id === sid)?.name; lines.push(`sheet = wb.sheet(${JSON.stringify(n)});`); }
-        lines.push(line);
-        set({ recording: { lines: [...lines], sheetId: sid } });
+      const steps: RecordedStep[] = [];
+      const startSheet = get().wb.sheets.find(x => x.id === get().activeSheetId)?.name ?? '';
+      set({ recording: { steps, sheetId: get().activeSheetId, startSheet } });
+      recorder = (fn, args, sid) => {
+        const name = get().wb.sheets.find(x => x.id === sid)?.name ?? '';
+        steps.push({ sheet: name, fn, args });
+        set({ recording: { steps: [...steps], sheetId: sid, startSheet } });
       };
     },
     stopRecording() {
       const rec = get().recording;
       recorder = null;
       set({ recording: undefined });
-      return rec ? rec.lines : null;
+      return rec ? { steps: rec.steps, startSheet: rec.startSheet } : null;
     },
     growSheet(id, rowCount, colCount) {
       const s = sheet(id);
@@ -603,7 +605,7 @@ export const useStore = create<Store>((set, get) => {
       if (!get().wb.fx && /\b(FXCONVERT|FXRATE|EXCHANGERATE|CURRENCYRATE|CONVERTCURRENCY|CURRENCYCONVERT)\(/i.test(text)) {
         get().toast('Currency formulas need exchange rates. They are downloaded only when you ask.', 'info', { label: 'Download rates now', run: () => { void get().refreshFxRates(); } });
       }
-      recordAction(`sheet.setValue(${JSON.stringify(addrToA1(r, c))}, ${JSON.stringify(text)});`, sheetId);
+      recordAction('setValue', [addrToA1(r, c), text], sheetId);
       get().commit('Edit cell', wb => {
         let next = mapSheet(wb, sheetId, sh => {
           let x = setCells(sh, [upd]);
@@ -621,7 +623,7 @@ export const useStore = create<Store>((set, get) => {
       get().commit(label, wb => growTables(mapSheet(wb, sheetId, s => setCells(s, updates)), sheetId));
     },
     clearRange(sheetId, range, what) {
-      recordAction(`sheet.clear(${JSON.stringify(rangeToA1(range))}, ${JSON.stringify(what)});`, sheetId);
+      recordAction('clear', [rangeToA1(range), what], sheetId);
       get().commit(what === 'formats' ? 'Clear formats' : 'Clear', wb => mapSheet(wb, sheetId, s => {
         let x = s;
         if (what !== 'formats') {
@@ -643,7 +645,7 @@ export const useStore = create<Store>((set, get) => {
       const sid = get().activeSheetId;
       const range = get().selectedRange(sid);
       set({ lastRepeat: () => get().styleSelection(patch) });
-      if (typeof patch !== 'function') recordAction(`sheet.format(${JSON.stringify(rangeToA1(range))}, ${JSON.stringify(patch)});`, sid);
+      if (typeof patch !== 'function') recordAction('format', [rangeToA1(range), patch], sid);
       get().commit('Format', wb => mapSheet(wb, sid, s => setStyles(s, range, prev => ({ ...(prev || {}), ...(typeof patch === 'function' ? patch(prev) : patch) }))));
     },
     copy(cut) {
@@ -763,12 +765,12 @@ export const useStore = create<Store>((set, get) => {
       }
       get().commit('Fill', wb => growTables(mapSheet(wb, sheetId, sh => ({ ...setCells(sh, updates), styles: st })), sheetId));
     },
-    insertRows(at, n) { recordAction(`sheet.insertRows(${at + 1}, ${n});`, get().activeSheetId); set({ lastRepeat: () => { const r = get().selectedRange(); get().insertRows(r.r1, n); } }); get().commit('Insert rows', wb => insertOrDelete(wb, get().activeSheetId, 'row', at, n)); },
-    deleteRows(at, n) { recordAction(`sheet.deleteRows(${at + 1}, ${n});`, get().activeSheetId); set({ lastRepeat: () => { const r = get().selectedRange(); get().deleteRows(r.r1, n); } }); get().commit('Delete rows', wb => insertOrDelete(wb, get().activeSheetId, 'row', at, -n)); },
-    insertCols(at, n) { recordAction(`sheet.insertColumns(${JSON.stringify(colToLetters(at))}, ${n});`, get().activeSheetId); set({ lastRepeat: () => { const r = get().selectedRange(); get().insertCols(r.c1, n); } }); get().commit('Insert columns', wb => insertOrDelete(wb, get().activeSheetId, 'col', at, n)); },
-    deleteCols(at, n) { recordAction(`sheet.deleteColumns(${JSON.stringify(colToLetters(at))}, ${n});`, get().activeSheetId); set({ lastRepeat: () => { const r = get().selectedRange(); get().deleteCols(r.c1, n); } }); get().commit('Delete columns', wb => insertOrDelete(wb, get().activeSheetId, 'col', at, -n)); },
+    insertRows(at, n) { recordAction('insertRows', [at + 1, n], get().activeSheetId); set({ lastRepeat: () => { const r = get().selectedRange(); get().insertRows(r.r1, n); } }); get().commit('Insert rows', wb => insertOrDelete(wb, get().activeSheetId, 'row', at, n)); },
+    deleteRows(at, n) { recordAction('deleteRows', [at + 1, n], get().activeSheetId); set({ lastRepeat: () => { const r = get().selectedRange(); get().deleteRows(r.r1, n); } }); get().commit('Delete rows', wb => insertOrDelete(wb, get().activeSheetId, 'row', at, -n)); },
+    insertCols(at, n) { recordAction('insertColumns', [colToLetters(at), n], get().activeSheetId); set({ lastRepeat: () => { const r = get().selectedRange(); get().insertCols(r.c1, n); } }); get().commit('Insert columns', wb => insertOrDelete(wb, get().activeSheetId, 'col', at, n)); },
+    deleteCols(at, n) { recordAction('deleteColumns', [colToLetters(at), n], get().activeSheetId); set({ lastRepeat: () => { const r = get().selectedRange(); get().deleteCols(r.c1, n); } }); get().commit('Delete columns', wb => insertOrDelete(wb, get().activeSheetId, 'col', at, -n)); },
     sort(range, keys, hasHeader) {
-      recordAction(`sheet.sort(${JSON.stringify(rangeToA1(range))}, ${JSON.stringify(keys.map(k => ({ column: colToLetters(k.col), ascending: k.asc })))}, ${hasHeader});`, get().activeSheetId);
+      recordAction('sort', [rangeToA1(range), keys.map(k => ({ column: colToLetters(k.col), ascending: k.asc })), hasHeader], get().activeSheetId);
       const sid = get().activeSheetId;
       const { engine } = get();
       get().commit('Sort', wb => mapSheet(wb, sid, s => sortRangeOp(s, range, keys, hasHeader, (r, c) => engine.getValue(sid, r, c))));
@@ -785,7 +787,7 @@ export const useStore = create<Store>((set, get) => {
       }, 'Merge cells');
     },
     unmerge(range) { get().updateSheet(get().activeSheetId, s => ({ ...s, merges: s.merges.filter(m => !rangesIntersect(m, range)) }), 'Unmerge'); },
-    setFreeze(rows, cols) { get().updateSheet(get().activeSheetId, s => ({ ...s, freeze: { rows, cols } }), 'Freeze panes'); },
+    setFreeze(rows, cols) { recordAction('freeze', [rows, cols], get().activeSheetId); get().updateSheet(get().activeSheetId, s => ({ ...s, freeze: { rows, cols } }), 'Freeze panes'); },
     setColWidth(sheetId, cols, w) {
       get().updateSheet(sheetId, s => { const cw = { ...s.colWidths }; cols.forEach(c => (cw[c] = Math.max(8, Math.round(w)))); return { ...s, colWidths: cw }; }, 'Column width');
     },
@@ -803,6 +805,7 @@ export const useStore = create<Store>((set, get) => {
     },
     toggleFilter() {
       const sid = get().activeSheetId;
+      recordAction('autoFilter', [], sid);
       const s = sheet(sid);
       if (s.filter) { get().updateSheet(sid, x => ({ ...x, filter: undefined }), 'Remove filter'); return; }
       const sel = get().selectedRange(sid);

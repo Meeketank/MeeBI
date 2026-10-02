@@ -395,7 +395,7 @@ function sheetApi(initialName: string) {
   };
 }
 
-function workbookApi() {
+export function workbookApi() {
   const st = () => useStore.getState();
   return {
     get name() { return st().wb.name; },
@@ -467,7 +467,7 @@ let macrosEnabled = true;
 export const setMacrosEnabled = (b: boolean) => { macrosEnabled = b; };
 export const areMacrosEnabled = () => macrosEnabled;
 
-export async function runMacro(m: Pick<Macro, 'name' | 'code'>): Promise<MacroResult> {
+export async function runMacro(m: Pick<Macro, 'name' | 'code' | 'lang'>): Promise<MacroResult> {
   const output: string[] = [];
   const t0 = performance.now();
   if (!macrosEnabled) {
@@ -475,6 +475,7 @@ export async function runMacro(m: Pick<Macro, 'name' | 'code'>): Promise<MacroRe
     if (!ok) return { ok: false, output, error: 'Macros are disabled for this workbook.', ms: 0 };
     macrosEnabled = true;
   }
+  if (m.lang === 'python') return (await import('../python/run')).runPython(m);
   const store = useStore.getState();
   const startWb = store.wb;
   const startUndo = store.undoStack;

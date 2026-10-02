@@ -28,3 +28,6 @@ Thumbs.db
 .idea/
 *.swp
 release/
+
+# Python (Pyodide) bundled at build time
+public/pyodide/
