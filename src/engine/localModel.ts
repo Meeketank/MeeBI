@@ -27,6 +27,8 @@ export function formulaPrompt(formula: string, error?: string | null): string {
   ].filter(Boolean).join('\n');
 }
 
+const LONG_DASH = new RegExp(`\\s*[${String.fromCharCode(8211, 8212)}]\\s*`, 'g');
+
 export async function askLocalModel(s: LocalModelSettings, formula: string, error?: string | null, timeoutMs = 60_000): Promise<string> {
   const url = s.url.replace(/\/+$/, '') + '/api/generate';
   const res = await fetch(url, {
@@ -37,5 +39,6 @@ export async function askLocalModel(s: LocalModelSettings, formula: string, erro
   });
   if (!res.ok) throw new Error(`the model answered ${res.status}`);
   const data = await res.json() as { response?: string };
-  return (data.response ?? '').replace(/\s*[–—]\s*/g, ', ').trim();
+  // the app's text rule: no long dashes, even in what the model writes
+  return (data.response ?? '').replace(LONG_DASH, ', ').trim();
 }

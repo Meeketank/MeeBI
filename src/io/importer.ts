@@ -9,7 +9,7 @@ const PATTERN_NAMES = new Set(['gray125', 'gray0625', 'lightGray', 'mediumGray',
 const LINE_NAMES = new Set(['hair', 'thin', 'dotted', 'dashed', 'dashDot', 'medium', 'mediumDashed', 'thick', 'double']);
 import { createSheet, createTable, sanitizeSheetName, uniqueName, DEFAULT_ROWS, DEFAULT_COLS } from '../engine/workbook';
 import { cellKey, parseRange, parseA1, newId } from '../engine/address';
-import { parseCsvText, detectDateOrder, typeGrid } from './csv';
+import { parseCsvText, typeGrid, decodeBytes, sepHint, detectDelimiter, detectColumnDateOrders, detectDecimalComma, fromDecimalComma, type TextEncodingName } from './csv';
 import { formatValue } from '../engine/format';
 import { detectTables } from './detect';
 import { fixColumnTypes } from './typefix';
@@ -18,31 +18,36 @@ import { parseInput } from '../engine/values';
 export interface ImportedTable { sheetName: string; range: Range; name?: string }
 export interface ImportResult { sheets: Sheet[]; tables: ImportedTable[]; warnings: string[]; names?: NamedRange[] }
 
-const textDecoder = new TextDecoder('utf-8');
-
 export async function importFile(file: File, dateOrder: 'dmy' | 'mdy' | 'ymd'): Promise<ImportResult> {
   const name = file.name;
   const ext = name.split('.').pop()?.toLowerCase() ?? '';
   const buf = new Uint8Array(await file.arrayBuffer());
-  if (['csv', 'tsv', 'txt'].includes(ext)) return importCsv(decodeText(buf), name.replace(/\.[^.]+$/, ''), dateOrder, ext === 'tsv' ? '\t' : undefined);
+  if (['csv', 'tsv', 'txt'].includes(ext)) {
+    const { text, encoding } = decodeBytes(buf);
+    return importCsv(text, name.replace(/\.[^.]+$/, ''), dateOrder, ext === 'tsv' ? '\t' : undefined, encoding);
+  }
   return importSpreadsheet(buf, dateOrder === 'mdy' ? 'mdy' : 'dmy');
 }
 
-function decodeText(buf: Uint8Array): string {
-  const t = textDecoder.decode(buf);
-  // fall back to windows-1252 when UTF-8 decoding produced replacement chars
-  if (t.includes('�')) {
-    try { return new TextDecoder('windows-1252').decode(buf); } catch { /* ignore */ }
-  }
-  return t;
-}
+const DELIM_NAMES: Record<string, string> = { ',': 'comma', ';': 'semicolon', '\t': 'tab', '|': 'pipe', ':': 'colon' };
+const ENC_NAMES: Record<string, string> = { 'utf-8': 'UTF-8', 'utf-16le': 'UTF-16', 'utf-16be': 'UTF-16 (big-endian)', 'windows-1252': 'Windows-1252' };
 
-export function importCsv(text: string, baseName: string, fallbackOrder: 'dmy' | 'mdy' | 'ymd', delimiter?: string): ImportResult {
-  const grid = parseCsvText(text, delimiter);
-  const sample: string[] = [];
-  for (let r = 1; r < Math.min(grid.length, 2000); r++) for (const c of grid[r]) sample.push(c);
-  const order = detectDateOrder(sample, fallbackOrder === 'mdy' ? 'mdy' : 'dmy');
-  const { rows, colFormats } = typeGrid(grid, order, 1);
+export function importCsv(text: string, baseName: string, fallbackOrder: 'dmy' | 'mdy' | 'ymd', delimiter?: string, encoding: TextEncodingName = 'utf-8'): ImportResult {
+  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
+  const d = delimiter ?? sepHint(text) ?? detectDelimiter(text);
+  const grid = parseCsvText(text, d);
+  const orders = detectColumnDateOrders(grid, fallbackOrder === 'mdy' ? 'mdy' : 'dmy');
+  const decimalComma = detectDecimalComma(grid, d);
+  const { rows, colFormats } = typeGrid(grid, orders, 1, { decimalComma });
+  // say how the file was read when it wasn't the plain default, so a wrong guess is easy to spot
+  const facts: string[] = [];
+  if (encoding !== 'utf-8') facts.push(`${ENC_NAMES[encoding]} text`);
+  if (d !== ',') facts.push(`${DELIM_NAMES[d] ?? `"${d}"`}-separated`);
+  const dateCols = new Set<number>();
+  for (const [c, f] of Object.entries(colFormats)) if (/d|y/.test(f) && /m/.test(f) && !/[#0]/.test(f)) dateCols.add(+c);
+  if (dateCols.size) facts.push(`${[...dateCols].some(c => orders[c] === 'mdy') ? 'month-first' : 'day-first'} dates (shown as dd-mm-yyyy)`);
+  if (decimalComma) facts.push('commas as the decimal mark');
+  const warnings = facts.length ? [`Read ${baseName || 'the file'} as ${facts.join(', ')}.`] : [];
   const sheet = createSheet(sanitizeSheetName(baseName || 'Data'), rows);
   // a CSV can hold more than one table (blank rows between, or a second heading row);
   // then each table gets its own formats instead of one per column for the whole sheet
@@ -52,7 +57,7 @@ export function importCsv(text: string, baseName: string, fallbackOrder: 'dmy' |
     for (const { range: rg } of found) {
       for (let c = rg.c1; c <= rg.c2; c++) {
         const votes = new Map<string, number>();
-        for (let r = rg.r1 + 1; r <= rg.r2; r++) { const f = typeof rows[r]?.[c] === 'number' ? parseInput(grid[r]?.[c] ?? '', order).format : undefined; if (f) votes.set(f, (votes.get(f) ?? 0) + 1); }
+        for (let r = rg.r1 + 1; r <= rg.r2; r++) { const cell = grid[r]?.[c] ?? ''; const f = typeof rows[r]?.[c] === 'number' ? parseInput(decimalComma ? fromDecimalComma(cell) : cell, orders[c] ?? 'dmy').format : undefined; if (f) votes.set(f, (votes.get(f) ?? 0) + 1); }
         const nf = [...votes].sort((a, b) => b[1] - a[1])[0]?.[0];
         if (nf) for (let r = rg.r1 + 1; r <= rg.r2; r++) if (typeof rows[r]?.[c] === 'number') sheet.styles[cellKey(r, c)] = { nf };
       }
@@ -60,7 +65,7 @@ export function importCsv(text: string, baseName: string, fallbackOrder: 'dmy' |
       if ((rg.r2 - rg.r1 + 1) * (rg.c2 - rg.c1 + 1) >= 4) tables.push({ sheetName: sheet.name, range: rg });
     }
     autoWidths(sheet);
-    return { sheets: [sheet], tables, warnings: [] };
+    return { sheets: [sheet], tables, warnings };
   }
   for (const [c, f] of Object.entries(colFormats)) sheet.colStyles[+c] = { nf: f };
   sheet.freeze = { rows: 1, cols: 0 };
@@ -69,7 +74,7 @@ export function importCsv(text: string, baseName: string, fallbackOrder: 'dmy' |
   const tables: ImportedTable[] = [];
   if (rows.length > 1 && header.length) tables.push({ sheetName: sheet.name, range: { r1: 0, c1: 0, r2: rows.length - 1, c2: Math.max(0, header.length - 1) } });
   styleHeaderRow(sheet, 0, 0, Math.max(0, header.length - 1));
-  return { sheets: [sheet], tables, warnings: [] };
+  return { sheets: [sheet], tables, warnings };
 }
 
 function styleHeaderRow(sheet: Sheet, r: number, c1: number, c2: number) {
@@ -109,7 +114,7 @@ function fileText(files: XlsxFiles | undefined, path: string): string | null {
   if (!f || f.content === undefined) return null;
   const c = f.content;
   if (typeof c === 'string') return c;
-  return textDecoder.decode(c instanceof Uint8Array ? c : new Uint8Array(c));
+  return new TextDecoder('utf-8').decode(c instanceof Uint8Array ? c : new Uint8Array(c));
 }
 
 function resolvePath(base: string, target: string) {
