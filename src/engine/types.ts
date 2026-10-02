@@ -112,6 +112,8 @@ export interface Sheet {
   protected?: boolean;                   // sheet protection (locked cells can't be edited)
   unlocked?: Record<string, boolean>;    // cells left editable on a protected sheet
   charts?: SheetChart[];                 // charts floating over the cells
+  objects?: SheetObject[];               // shapes, text boxes, pictures, slicers and timelines over the cells
+  sparklines?: Sparkline[];              // tiny charts drawn inside cells
   pageSetup?: PageSetup;                 // printing (Page Layout tab)
 }
 
@@ -125,6 +127,46 @@ export interface PageSetup {
   headings?: boolean;
   repeatRows?: number;                   // header rows repeated on every page
   center?: boolean;
+  /** header and footer text, left/centre/right; codes &[Page] &[Pages] &[Date] &[Time] &[Sheet] &[File] */
+  header?: { l?: string; c?: string; r?: string };
+  footer?: { l?: string; c?: string; r?: string };
+}
+
+export type ShapeKind = 'rect' | 'roundRect' | 'ellipse' | 'triangle' | 'rightTriangle' | 'diamond' | 'pentagon' | 'hexagon' | 'star' | 'arrowRight' | 'arrowLeft' | 'arrowUp' | 'arrowDown' | 'chevron' | 'callout' | 'line' | 'heart' | 'plus';
+
+/** Something floating over the cells, positioned in unzoomed pixels from A1 like a chart. */
+export interface SheetObject {
+  id: string;
+  kind: 'shape' | 'textbox' | 'wordart' | 'picture' | 'slicer' | 'timeline';
+  x: number; y: number; w: number; h: number;
+  shape?: ShapeKind;
+  fill?: string;
+  stroke?: string;
+  text?: string;
+  fontSize?: number;
+  color?: string;
+  bold?: boolean;
+  italic?: boolean;
+  align?: 'left' | 'center' | 'right';
+  /** pictures: a data: URL */
+  src?: string;
+  /** slicers and timelines: the data (header row first) and the absolute column they filter */
+  range?: Range;
+  col?: number;
+  title?: string;
+}
+
+/** A Line, Column or Win/Loss sparkline in one cell, from a row or column of numbers. */
+export interface Sparkline {
+  id: string;
+  type: 'line' | 'column' | 'winloss';
+  data: Range;
+  at: { r: number; c: number };
+  color?: string;
+  /** mark the highest and lowest points, and negatives */
+  high?: boolean;
+  low?: boolean;
+  markers?: boolean;
 }
 
 export type SummarizeFn = 'count' | 'sum' | 'avg' | 'min' | 'max' | 'countDistinct';

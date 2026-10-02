@@ -7,6 +7,7 @@ import {
   Database, Link2, Calculator, ZoomIn, ZoomOut, Square, Replace, Upload, Settings2, TableProperties, Eye, ListFilter,
   StickyNote, Tag, Sparkles, Layers, ListChecks, Lock, Unlock, History, Code2, Circle, Play, Printer, RectangleHorizontal, RectangleVertical, Crop, Expand, Heading,
   Globe, ArrowRightLeft, RefreshCw, MessageSquare, Rocket, Stethoscope, Lightbulb, Wand2, Indent as IndentIncrease, Outdent as IndentDecrease,
+  Image as ImageIcon, Shapes, LineChart, BarChart2 as WinLossIcon, SlidersHorizontal, CalendarRange, Type as TypeIcon, PanelTop,
 } from 'lucide-react';
 import { autopilot } from '../insights/Automation';
 import { defaultPageSetup } from './SheetPrint';
@@ -36,6 +37,9 @@ import { insertChart } from './SheetCharts';
 import { CHART_TYPES, CHART_FAMILIES } from './chartConfig';
 import { ChartThumb } from './ChartThumb';
 import { importIntoWorkbook } from '../shell/fileActions';
+import { insertShape, insertTextBox, insertWordArt, insertPicture, openObjectDialog, WORDART_STYLES } from './SheetObjects';
+import { SHAPES, shapePath } from '../../engine/objects';
+import type { ShapeKind, Sparkline } from '../../engine/types';
 
 type Tab = 'Auto' | 'Home' | 'Insert' | 'Page Layout' | 'Formulas' | 'Data' | 'Review' | 'View' | 'Developer';
 
@@ -102,6 +106,10 @@ function autoFitColumns(sheet: Sheet, rg: Range, value: (r: number, c: number) =
     }
     setWidth([c], Math.min(500, Math.ceil(w)));
   }
+}
+
+function ShapeIcon({ kind }: { kind: ShapeKind }) {
+  return <svg width="20" height="14" viewBox="-1 -1 22 16" aria-hidden="true">{kind === 'line' ? <path d="M0,7 L20,7" stroke="#2f5597" strokeWidth="1.6" /> : <path d={shapePath(kind, 20, 14)} fill="#dbe5f5" stroke="#2f5597" strokeWidth="1.2" />}</svg>;
 }
 
 const FONTS = ['Inter', 'Arial', 'Calibri', 'Cambria', 'Courier New', 'Georgia', 'Segoe UI', 'Tahoma', 'Times New Roman', 'Verdana'];
@@ -208,6 +216,14 @@ export function Ribbon() {
     }
     ui.setTrace(cells.length ? cells : null);
     s().toast(cells.length ? `Marked ${cells.length} cell${cells.length === 1 ? '' : 's'}. Press Esc to clear the marks.` : 'No cells match.', cells.length ? 'success' : 'info');
+  };
+
+  /** Change the sparklines in the selected cells. */
+  const sparkEdit = (patch: Partial<Sparkline> | ((p: Sparkline) => Partial<Sparkline>)) => {
+    const r = range();
+    const inSel = (p: Sparkline) => p.at.r >= r.r1 && p.at.r <= r.r2 && p.at.c >= r.c1 && p.at.c <= r.c2;
+    if (!(sheet.sparklines ?? []).some(inSel)) { s().toast('Select the cells that hold the sparklines first.', 'info'); return; }
+    s().updateSheet(sheet.id, x => ({ ...x, sparklines: (x.sparklines ?? []).map(p => (inSel(p) ? { ...p, ...(typeof patch === 'function' ? patch(p) : patch) } : p)) }), 'Sparklines');
   };
 
   const tabs: Tab[] = ['Auto', 'Home', 'Insert', 'Page Layout', 'Formulas', 'Data', 'Review', 'View', 'Developer'];
@@ -433,8 +449,35 @@ export function Ribbon() {
         {tab === 'Insert' && (
           <>
             <Group label="Tables">
-              <RibbonBig icon={<Table2 className="h-4 w-4" />} label="Table" onClick={() => ui.open('createTable')} />
               <RibbonBig icon={<LayoutGrid className="h-4 w-4" />} label="PivotTable" onClick={() => insertPivot()} />
+              <RibbonBig icon={<Sparkles className="h-4 w-4 text-violet-600" />} label="Recommended PivotTables" title="Build the pivot tables this data calls for" onClick={() => { const n = s().autoPivots(); s().toast(n ? `Built ${n} pivot table${n > 1 ? 's' : ''}. Pick one on the left.` : 'The suggested pivot tables are already here.', n ? 'success' : 'info'); }} />
+              <RibbonBig icon={<Table2 className="h-4 w-4" />} label="Table" onClick={() => ui.open('createTable')} />
+            </Group>
+            <Group label="Illustrations">
+              <RibbonBig icon={<ImageIcon className="h-4 w-4" />} label="Pictures" title="Insert a picture from this device" onClick={() => insertPicture()} />
+              <Menu trigger={o => <MenuTrigger open={o} label="Shapes" icon={<Shapes className="h-4 w-4" />} compact />} items={(['Rectangles', 'Basic shapes', 'Block arrows', 'Lines', 'Callouts'] as const).flatMap(g => [
+                { header: g } as MenuItem,
+                ...SHAPES.filter(x => x.group === g).map(x => ({ label: x.label, icon: <ShapeIcon kind={x.kind} />, onClick: () => insertShape(x.kind) })),
+              ])} />
+            </Group>
+            <Group label="Sparklines">
+              <RibbonBig icon={<LineChart className="h-4 w-4" />} label="Line" title="Line sparklines: a tiny line chart in a cell for each row" onClick={() => openObjectDialog({ kind: 'sparkline', type: 'line' })} />
+              <RibbonBig icon={<BarChart3 className="h-4 w-4" />} label="Column" title="Column sparklines" onClick={() => openObjectDialog({ kind: 'sparkline', type: 'column' })} />
+              <RibbonBig icon={<WinLossIcon className="h-4 w-4" />} label="Win/Loss" title="Win/Loss sparklines: up for gains, down for losses" onClick={() => openObjectDialog({ kind: 'sparkline', type: 'winloss' })} />
+              <Menu trigger={o => <MenuTrigger open={o} label="" compact />} items={[
+                { label: 'Clear sparklines from selection', disabled: !sheet.sparklines?.length, onClick: () => { const r = range(); s().updateSheet(sheet.id, x => ({ ...x, sparklines: (x.sparklines ?? []).filter(p => !(p.at.r >= r.r1 && p.at.r <= r.r2 && p.at.c >= r.c1 && p.at.c <= r.c2)) }), 'Clear sparklines'); } },
+                { label: 'Clear all sparklines on this sheet', disabled: !sheet.sparklines?.length, onClick: () => s().updateSheet(sheet.id, x => ({ ...x, sparklines: [] }), 'Clear sparklines') },
+                { header: 'Selected sparklines' },
+                { label: 'Colour', submenu: ['#2f5597', '#4472c4', '#00b050', '#c00000', '#ed7d31', '#7030a0', '#262626'].map(c => ({ label: c, icon: <span className="block h-3 w-4 rounded-sm" style={{ background: c }} />, onClick: () => sparkEdit({ color: c }) })) },
+                { label: 'Show high point', onClick: () => sparkEdit(p => ({ high: !p.high })) },
+                { label: 'Show low point', onClick: () => sparkEdit(p => ({ low: !p.low })) },
+                { label: 'Show markers (line)', onClick: () => sparkEdit(p => ({ markers: !p.markers })) },
+                { label: 'Change type', submenu: (['line', 'column', 'winloss'] as const).map(k => ({ label: k === 'winloss' ? 'Win/Loss' : k[0].toUpperCase() + k.slice(1), onClick: () => sparkEdit({ type: k }) })) },
+              ]} />
+            </Group>
+            <Group label="Filters">
+              <RibbonBig icon={<SlidersHorizontal className="h-4 w-4" />} label="Slicer" title="Buttons that filter the table by a column" onClick={() => openObjectDialog({ kind: 'slicer' })} />
+              <RibbonBig icon={<CalendarRange className="h-4 w-4" />} label="Timeline" title="Filter the table by a date range" onClick={() => openObjectDialog({ kind: 'timeline' })} />
             </Group>
             <Group label="Links & notes">
               <RibbonBig icon={<Link2 className="h-4 w-4" />} label="Link" onClick={() => ui.open('link')} />
@@ -454,7 +497,13 @@ export function Ribbon() {
                 { label: 'Report visual (dashboard)', onClick: () => quickChartFromSelection() },
               ]} />
             </Group>
-            <Group label="Functions">
+            <Group label="Text">
+              <RibbonBig icon={<TypeIcon className="h-4 w-4" />} label="Text box" onClick={() => insertTextBox()} />
+              <RibbonBig icon={<PanelTop className="h-4 w-4" />} label="Header & Footer" onClick={() => openObjectDialog({ kind: 'headerFooter' })} />
+              <Menu trigger={o => <MenuTrigger open={o} label="WordArt" icon={<span className="font-serif text-[15px] font-bold italic leading-none text-blue-700">A</span>} compact />} items={WORDART_STYLES.map(w => ({ label: w.label, icon: <span className="font-serif text-base font-bold leading-none" style={{ color: w.style.color, WebkitTextStroke: w.style.stroke ? `0.6px ${w.style.stroke}` : undefined }}>A</span>, onClick: () => insertWordArt(w.style) }))} />
+            </Group>
+            <Group label="Symbols">
+              <RibbonBig icon={<span className="text-[15px] font-semibold leading-none">Ω</span>} label="Symbol" onClick={() => openObjectDialog({ kind: 'symbol' })} />
               <RibbonBig icon={<FunctionSquare className="h-4 w-4" />} label="Function" onClick={() => ui.open('insertFunction')} />
             </Group>
           </>

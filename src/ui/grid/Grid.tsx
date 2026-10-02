@@ -18,6 +18,7 @@ import { isError } from '../../engine/types';
 import { colToLetters, normRange, inRange, cellKey } from '../../engine/address';
 import { getStyle, usedExtent, currentRegion, DEFAULT_COL_WIDTH, setCells } from '../../engine/workbook';
 import { SheetChartLayer, insertChart, gridViewport } from './SheetCharts';
+import { SheetObjectLayer, SparklineSvg } from './SheetObjects';
 import { formatValue } from '../../engine/format';
 import { isFormula } from '../../engine/formula/parser';
 import { Popover, closedJustNowBy, type AnchorRect } from '../common';
@@ -76,6 +77,7 @@ export function Grid() {
   const cols = useMemo(() => colAxis(sheet, zoom), [sheet.colWidths, sheet.hiddenCols, sheet.colCount, zoom]); // eslint-disable-line react-hooks/exhaustive-deps
   const rows = useMemo(() => rowAxis(sheet, hidden, zoom), [sheet.rowHeights, sheet.hiddenRows, sheet.rowCount, hidden, zoom]); // eslint-disable-line react-hooks/exhaustive-deps
   const cf = useMemo(() => buildCondFormats(sheet, getValue), [sheet.condFormats, getValue]); // eslint-disable-line react-hooks/exhaustive-deps
+  const sparkAt = useMemo(() => new Map((sheet.sparklines ?? []).map(sp => [cellKey(sp.at.r, sp.at.c), sp])), [sheet.sparklines]);
   const sheetTables = useMemo(() => tables.filter(t => t.sheetId === sid), [tables, sid]);
   const mergeInfo = useMemo(() => {
     const anchors = new Map<string, Range>(), covered = new Set<string>();
@@ -759,6 +761,7 @@ export function Grid() {
         {note && <span className="pointer-events-none absolute right-0 top-0 h-0 w-0 border-l-[6px] border-t-[6px] border-l-transparent border-t-red-500" />}
         {cfr?.icon && <span className="relative mr-1 shrink-0 self-center text-[0.85em] leading-none" style={{ color: cfr.icon.color }} aria-hidden="true">{cfr.icon.glyph}</span>}
         {cfr?.icon && align !== 'left' && <span className="flex-1" />}
+        {sparkAt.get(cellKey(r, c)) && <SparklineSvg sp={sparkAt.get(cellKey(r, c))!} w={cols.pos[rgn.c2 + 1] - cols.pos[rgn.c1]} h={height} value={getValue} />}
         {cfr?.bar && <div className="absolute inset-y-[3px] left-0.5 rounded-sm opacity-70" style={{ width: `${cfr.bar.pct * 100}%`, background: `linear-gradient(90deg, ${cfr.bar.color}, ${cfr.bar.color}55)` }} />}
         <span className="relative truncate-none" style={textSpanCss(st)}>{text}</span>
         {inFilterHeader && (
@@ -959,6 +962,7 @@ export function Grid() {
             <div className="absolute bottom-1 right-1 h-0 w-0 border-b-[8px] border-l-[8px] border-b-slate-400 border-l-transparent" />
           </div>
           <SheetChartLayer sheet={sheet} zoom={zoom} scroll={scroll} left={hw} top={hh} width={Math.max(0, vp.w - hw)} height={Math.max(0, vp.h - hh)} />
+          <SheetObjectLayer sheet={sheet} zoom={zoom} scroll={scroll} left={hw} top={hh} width={Math.max(0, vp.w - hw)} height={Math.max(0, vp.h - hh)} />
           {editorEl}
           {dvEl}
         </div>

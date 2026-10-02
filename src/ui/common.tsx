@@ -195,7 +195,7 @@ export function MenuList({ items, onClose }: { items: MenuItem[]; onClose: () =>
             onClick={e => { if (it.submenu) { const r = e.currentTarget.getBoundingClientRect(); setSub(open ? null : { idx: i, rect: r }); return; } it.onClick?.(); onClose(); }}
             onKeyDown={e => { if (it.submenu && e.key === 'ArrowRight') { const r = e.currentTarget.getBoundingClientRect(); setSub({ idx: i, rect: r }); } }}
             className={cx('flex w-full items-center gap-2.5 px-3 py-1.5 text-left transition-colors duration-100 hover:bg-slate-100 disabled:opacity-40 disabled:hover:bg-transparent', open && 'bg-slate-100', it.danger ? 'text-red-600' : 'text-slate-700')}>
-            <span className="flex w-4 justify-center text-slate-500">{it.checked ? <Check className="h-3.5 w-3.5 text-blue-600" /> : it.icon}</span>
+            <span className="flex min-w-4 shrink-0 justify-center text-slate-500">{it.checked ? <Check className="h-3.5 w-3.5 text-blue-600" /> : it.icon}</span>
             <span className="flex-1">{it.label}</span>
             {it.shortcut && <span className="text-xs text-slate-400">{it.shortcut}</span>}
             {it.submenu && <ChevronRight className="h-3.5 w-3.5 text-slate-400" />}
