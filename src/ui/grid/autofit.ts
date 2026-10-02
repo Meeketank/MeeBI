@@ -6,6 +6,8 @@ import { formatValue } from '../../engine/format';
 import { usedExtent } from '../../engine/workbook';
 
 const MAX_ROWS = 3000, MAX_COLS = 200, MAX_W = 500, MIN_W = 30, MAX_H = 400;
+/** Wrapped text (headings, long notes) fits on one line up to this width; past it, it keeps wrapping. */
+const MAX_WRAP_W = 320;
 
 let ctx: CanvasRenderingContext2D | null = null;
 function measure(text: string, font: string): number {
@@ -28,20 +30,23 @@ export function fitColumnWidths(sheet: Sheet, cols: number[], value: (r: number,
   const out: Record<number, number> = {};
   const rows = Math.min(usedExtent(sheet).rows, MAX_ROWS);
   for (const c of cols.slice(0, MAX_COLS)) {
-    let w = MIN_W;
+    let w = MIN_W, any = false;
     for (let r = 0; r < rows; r++) {
       if (sheet.hiddenRows[r]) continue;
       const v = value(r, c);
       if (v === null || v === undefined || v === '') continue;
       if (inMerge(sheet, r, c)) continue;
+      any = true;
       const st = getStyle(sheet, r, c);
       const text = formatValue(v, st?.nf).text;
-      if (st?.wrap) continue;   // wrapped text fits by growing the row, not the column
       const font = fontFor(st);
-      const widest = Math.max(...text.split('\n').map(line => measure(line, font)));
+      let widest = Math.max(...text.split('\n').map(line => measure(line, font)));
+      // a wrapped heading like "Customer_Segment" gets its whole name on one line, like Excel; only very long text keeps wrapping
+      if (st?.wrap) widest = Math.min(widest, MAX_WRAP_W);
       w = Math.max(w, widest + 14 + (st?.indent ?? 0) * 9 + (sheet.filter && r === sheet.filter.range.r1 && c >= sheet.filter.range.c1 && c <= sheet.filter.range.c2 ? 20 : 0));
     }
-    out[c] = Math.min(MAX_W, Math.ceil(w));
+    // an empty column keeps its width instead of collapsing to a sliver
+    if (any) out[c] = Math.min(MAX_W, Math.ceil(w));
   }
   return out;
 }
@@ -105,4 +110,26 @@ export function withRowHeights(sheet: Sheet, heights: Record<number, number | un
   const rh = { ...sheet.rowHeights };
   for (const [k, v] of Object.entries(heights)) { if (v === undefined) delete rh[+k]; else rh[+k] = v; }
   return { ...sheet, rowHeights: rh };
+}
+
+/**
+ * Fits the columns, then the rows holding wrapped text in them, since a wider column needs fewer
+ * lines (the heading row shrinks back to one line once its column is wide enough).
+ */
+export function autoFitColumns(sheet: Sheet, cols: number[], value: (r: number, c: number) => Value | null | undefined): Sheet {
+  const next = withColWidths(sheet, fitColumnWidths(sheet, cols, value));
+  const rows = Math.min(usedExtent(sheet).rows, MAX_ROWS);
+  const wrapped: number[] = [];
+  for (let r = 0; r < rows; r++) {
+    if (sheet.hiddenRows[r]) continue;
+    if (cols.some(c => getStyle(sheet, r, c)?.wrap && value(r, c) !== null && value(r, c) !== undefined && value(r, c) !== '')) wrapped.push(r);
+  }
+  if (!wrapped.length) return next;
+  const fitted = fitRowHeights(next, wrapped, value);
+  // keep a little extra height someone (or auto format) gave a heading row, but drop the room for extra lines
+  for (const r of wrapped) {
+    const was = sheet.rowHeights[r];
+    if (was !== undefined) fitted[r] = Math.max(fitted[r] ?? DEFAULT_ROW_HEIGHT, Math.min(was, 28));
+  }
+  return withRowHeights(next, fitted);
 }

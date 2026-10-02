@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { fitColumnWidths, fitRowHeights, withColWidths, withRowHeights } from './autofit';
+import { autoFitColumns, fitRowHeights, withRowHeights } from './autofit';
 import { askConfirm, askText } from '../ask';
 import {
   ClipboardPaste, Scissors, Copy, Paintbrush, Bold, Italic, Underline, Strikethrough, PaintBucket, Baseline, AlignLeft, AlignCenter, AlignRight,
@@ -372,7 +372,7 @@ export function Ribbon() {
                 { label: 'Row height…', onClick: async () => { const r = range(); const v = await askText('Row height (pixels)', String(sheet.rowHeights[r.r1] ?? DEFAULT_ROW_HEIGHT)); if (v && +v > 0) s().setRowHeight(sheet.id, Array.from({ length: r.r2 - r.r1 + 1 }, (_, i) => r.r1 + i), Math.min(400, +v)); } },
                 { label: 'AutoFit row height', onClick: () => { const r = range(); const rows = Array.from({ length: Math.min(r.r2, r.r1 + 4999) - r.r1 + 1 }, (_, i) => r.r1 + i); const h = fitRowHeights(sheet, rows, (rr, c) => s().engine.getValue(sheet.id, rr, c)); s().updateSheet(sheet.id, x => withRowHeights(x, h), 'AutoFit rows'); } },
                 { label: 'Column width…', onClick: async () => { const r = range(); const v = await askText('Column width (pixels)', String(sheet.colWidths[r.c1] ?? DEFAULT_COL_WIDTH)); if (v && +v > 0) s().setColWidth(sheet.id, Array.from({ length: r.c2 - r.c1 + 1 }, (_, i) => r.c1 + i), Math.min(1000, +v)); } },
-                { label: 'AutoFit column width', onClick: () => { const r = range(); const cols = Array.from({ length: Math.min(r.c2, r.c1 + 199) - r.c1 + 1 }, (_, i) => r.c1 + i); const w = fitColumnWidths(sheet, cols, (rr, c) => s().engine.getValue(sheet.id, rr, c)); s().updateSheet(sheet.id, x => withColWidths(x, w), 'AutoFit columns'); } },
+                { label: 'AutoFit column width', onClick: () => { const r = range(); const cols = Array.from({ length: Math.min(r.c2, r.c1 + 199) - r.c1 + 1 }, (_, i) => r.c1 + i); const f = autoFitColumns(sheet, cols, (rr, c) => s().engine.getValue(sheet.id, rr, c)); s().updateSheet(sheet.id, x => ({ ...x, colWidths: f.colWidths, rowHeights: f.rowHeights }), 'AutoFit columns'); } },
                 { label: 'Default width…', onClick: async () => { const v = await askText('Width for every column without its own width (pixels)', String(DEFAULT_COL_WIDTH)); if (v && +v > 0) { const r = { c1: 0, c2: Math.max(sheet.colCount - 1, 0) }; s().setColWidth(sheet.id, Array.from({ length: r.c2 + 1 }, (_, i) => i).filter(c => sheet.colWidths[c] === undefined), Math.min(1000, +v)); } } },
                 { header: 'Visibility' },
                 { label: 'Hide rows', onClick: () => { const r = range(); s().hideRows(Array.from({ length: r.r2 - r.r1 + 1 }, (_, i) => r.r1 + i), true); } },

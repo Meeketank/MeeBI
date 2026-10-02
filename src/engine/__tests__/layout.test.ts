@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { createSheet, DEFAULT_ROW_HEIGHT } from '../workbook';
-import { fitColumnWidths, fitRowHeights, fitTargets, withRowHeights } from '../../ui/grid/autofit';
+import { fitColumnWidths, fitRowHeights, fitTargets, withRowHeights, autoFitColumns } from '../../ui/grid/autofit';
 import { objectPanes, panesFor, toolbarTop, placeInView, gridViewport } from '../../ui/grid/objectPanes';
 import type { Value } from '../types';
 
@@ -27,6 +27,26 @@ describe('autofit', () => {
     const tall = withRowHeights({ ...sheet, rowHeights: { 0: 80 } }, h);
     expect(tall.rowHeights[0]).toBeUndefined();
     expect(tall.rowHeights[2]).toBe(h[2]);
+  });
+});
+
+describe('autofit with wrapped headings', () => {
+  it('widens columns so an auto-formatted (wrapped) heading fits on one line, and shrinks the heading row back', () => {
+    const base = createSheet('S', [['Customer_Segment', 'Discount_Rate'], ['SME', 0.25], ['Consumer', 0]]);
+    const sheet = { ...base, colWidths: { 0: 40, 1: 40 }, rowHeights: { 0: 70 }, styles: { ...base.styles, '0:0': { b: true, wrap: true }, '0:1': { b: true, wrap: true } } } as typeof base;
+    const value = (r: number, c: number) => (sheet.rows[r]?.[c] ?? null) as Value | null;
+    const narrowData = fitColumnWidths({ ...sheet, styles: {} }, [0], (r, c) => (r === 0 ? null : value(r, c)));
+    const fitted = autoFitColumns(sheet, [0, 1], value);
+    expect(fitted.colWidths[0]).toBeGreaterThan(narrowData[0]);
+    expect(fitted.colWidths[0]).toBeGreaterThanOrEqual('Customer_Segment'.length * 7);
+    expect(fitted.rowHeights[0]).toBe(28);
+  });
+
+  it('leaves empty selected columns alone instead of shrinking them', () => {
+    const sheet = createSheet('S', [['A', null, 'B']]);
+    const w = fitColumnWidths(sheet, [0, 1, 2], (r, c) => (sheet.rows[r]?.[c] ?? null) as Value | null);
+    expect(w[1]).toBeUndefined();
+    expect(w[0]).toBeDefined();
   });
 });
 

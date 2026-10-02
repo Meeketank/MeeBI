@@ -20,7 +20,7 @@ import { getStyle, usedExtent, currentRegion, DEFAULT_COL_WIDTH, setCells } from
 import { SheetChartLayer, insertChart } from './SheetCharts';
 import { objectPanes, gridViewport } from './objectPanes';
 import { SheetObjectLayer, SparklineSvg } from './SheetObjects';
-import { fitColumnWidths, fitRowHeights, fitTargets, withColWidths, withRowHeights } from './autofit';
+import { autoFitColumns, fitRowHeights, fitTargets, withRowHeights } from './autofit';
 import { formatValue } from '../../engine/format';
 import { isFormula } from '../../engine/formula/parser';
 import { Popover, closedJustNowBy, type AnchorRect } from '../common';
@@ -387,8 +387,8 @@ export function Grid() {
   // double-clicking a header edge fits every selected column (or row) to its own text, like Excel
   const autoFitCols = (c: number) => {
     const targets = fitTargets(c, selRange.c1, selRange.c2);
-    const widths = fitColumnWidths(sheet, targets, getValue);
-    store().updateSheet(sid, s => withColWidths(s, widths), targets.length > 1 ? 'AutoFit columns' : 'AutoFit column');
+    const fitted = autoFitColumns(sheet, targets, getValue);
+    store().updateSheet(sid, s => ({ ...s, colWidths: fitted.colWidths, rowHeights: fitted.rowHeights }), targets.length > 1 ? 'AutoFit columns' : 'AutoFit column');
   };
   const autoFitRows = (r: number) => {
     const targets = fitTargets(r, selRange.r1, selRange.r2);
