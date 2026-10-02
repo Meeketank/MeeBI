@@ -13,6 +13,7 @@ import {
 } from '../values';
 import { formatValue } from '../format';
 import { Matrix, lift, scalar, err, cleanFloat, refToRange, evaluate, type FnImpl, type Result, type EvalContext } from './evaluator';
+import type { Node } from './parser';
 import { parseRange, colToLetters } from '../address';
 import { registerExtra } from './functions-extra';
 import { registerMore } from './functions-more';
@@ -822,11 +823,47 @@ def('MINX', xAgg(xs => (xs.length ? Math.min(...xs) : 0)));
 def('MAXX', xAgg(xs => (xs.length ? Math.max(...xs) : 0)));
 def('COUNTX', xAgg((_xs, all) => all.filter(v => v !== null && v !== '').length));
 
-const withTime = (fn: string): FnImpl => (nodes, ev, ctx) =>
-  ctx.calculate ? ctx.calculate([nodes[0], { k: 'call', name: fn, args: [nodes[1]] }, ...nodes.slice(2)], ctx) : ev(nodes[0]);
-def('TOTALYTD', withTime('DATESYTD'));
+/** A year end such as "03-31" or "30/6" given to TOTALYTD, DATESYTD and the year balances. */
+const isYearEnd = (n: Node | undefined) => n?.k === 'str' && /^\s*\d{1,2}\s*[-/.]\s*\d{1,2}\s*$/.test(n.v);
+/** TOTALYTD(expression, dates, [filter], [year_end]) and the like: CALCULATE with a time-intelligence filter. */
+const withTime = (fn: string, yearly = false): FnImpl => (nodes, ev, ctx) => {
+  if (!ctx.calculate) return ev(nodes[0]);
+  const rest = nodes.slice(2).filter(n => n.k !== 'empty');
+  const ye = yearly ? rest.find(isYearEnd) : undefined;
+  return ctx.calculate([nodes[0], { k: 'call', name: fn, args: ye ? [nodes[1], ye] : [nodes[1]] }, ...rest.filter(n => n !== ye)], ctx);
+};
+def('TOTALYTD', withTime('DATESYTD', true));
 def('TOTALMTD', withTime('DATESMTD'));
 def('TOTALQTD', withTime('DATESQTD'));
+def('OPENINGBALANCEMONTH', withTime('OPENINGMONTH'));
+def('OPENINGBALANCEQUARTER', withTime('OPENINGQUARTER'));
+def('OPENINGBALANCEYEAR', withTime('OPENINGYEAR', true));
+def('CLOSINGBALANCEMONTH', withTime('ENDOFMONTH'));
+def('CLOSINGBALANCEQUARTER', withTime('ENDOFQUARTER'));
+def('CLOSINGBALANCEYEAR', withTime('ENDOFYEAR', true));
+const spread = (xs: number[], sample: boolean): Value => {
+  const n = xs.length; if (n < (sample ? 2 : 1)) return err('#DIV/0!');
+  const m = mean(xs); return cleanFloat(xs.reduce((a, x) => a + (x - m) ** 2, 0) / (sample ? n - 1 : n));
+};
+const root = (r: Value): Value => (typeof r === 'number' ? cleanFloat(Math.sqrt(r)) : r);
+def('VARX.S', xAgg(xs => spread(xs, true)));
+def('VARX.P', xAgg(xs => spread(xs, false)));
+def('STDEVX.S', xAgg(xs => root(spread(xs, true))));
+def('STDEVX.P', xAgg(xs => root(spread(xs, false))));
+def('GEOMEANX', xAgg(xs => (xs.length && xs.every(x => x > 0) ? cleanFloat(Math.exp(xs.reduce((a, x) => a + Math.log(x), 0) / xs.length)) : err('#NUM!'))));
+const pctX = (exc: boolean): FnImpl => (nodes, ev, ctx) => {
+  const k = num(scalar(ev(nodes[2])));
+  return xAgg(xs => {
+    const s = [...xs].sort((a, b) => a - b), n = s.length;
+    if (!n || k < 0 || k > 1) return err('#NUM!');
+    const pos = exc ? k * (n + 1) - 1 : k * (n - 1);
+    if (pos < 0 || pos > n - 1) return err('#NUM!');
+    const lo = Math.floor(pos);
+    return cleanFloat(s[lo] + (pos - lo) * ((s[lo + 1] ?? s[lo]) - s[lo]));
+  })(nodes.slice(0, 2), ev, ctx);
+};
+def('PERCENTILEX.INC', pctX(false));
+def('PERCENTILEX.EXC', pctX(true));
 def('SELECTEDVALUE', eager(a => {
   const vals = new Map<string, Value>();
   for (const v of allValues([a[0]])) if (v !== null && v !== '') vals.set(typeof v === 'string' ? v.toLowerCase() : String(v), v);
