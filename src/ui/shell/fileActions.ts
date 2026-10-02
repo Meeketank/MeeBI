@@ -9,6 +9,9 @@ import { workbookFromFile, workbookToBlob } from '../../io/persist';
 import { exportXlsx, exportCsv, downloadBlob } from '../../io/exporter';
 import { sampleWorkbook } from '../../io/sample';
 import { setMacrosEnabled } from '../../macros/runtime';
+import { buildPowerBiProject } from '../../io/powerbi';
+import { makeZip } from '../../io/zip';
+import { PALETTE } from '../report/visualData';
 
 export const SPREADSHEET_ACCEPT = '.xlsx,.xlsm,.xls,.ods,.csv,.tsv,.txt';
 export const ALL_ACCEPT = `.meebi,.tank,.json,${SPREADSHEET_ACCEPT}`;
@@ -113,6 +116,22 @@ export async function exportXlsxFile() {
   } catch (e) {
     console.error(e);
     toast(`Excel export failed: ${(e as Error).message}`, 'error');
+  }
+}
+
+/** Download the active dashboard and its data model as a Power BI project (.zip with a .pbip inside). */
+export function exportPowerBiFile(reportId?: string) {
+  const { wb, model, toast, activeReportId } = useStore.getState();
+  const report = wb.reports.find(r => r.id === (reportId ?? activeReportId)) ?? wb.reports[0];
+  if (!wb.tables.length) { toast('Make a table first (Insert → Table). Power BI needs at least one table of data.', 'error'); return; }
+  if (!report) { toast('Build a dashboard first, then export it to Power BI.', 'error'); return; }
+  try {
+    const out = buildPowerBiProject(wb, model, report, PALETTE);
+    downloadBlob(new Blob([makeZip(out.entries)], { type: 'application/zip' }), `${safeName(out.name)} (Power BI).zip`);
+    toast(`Downloaded the Power BI project: ${out.tables} table${out.tables === 1 ? '' : 's'}, ${out.measures} measure${out.measures === 1 ? '' : 's'}, ${out.pages} page${out.pages === 1 ? '' : 's'}, ${out.visuals} visual${out.visuals === 1 ? '' : 's'}. Unzip it and open the .pbip file in Power BI Desktop (README.txt has the steps).`, 'success');
+  } catch (e) {
+    console.error(e);
+    toast(`Power BI export failed: ${(e as Error).message}`, 'error');
   }
 }
 

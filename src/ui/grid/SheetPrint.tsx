@@ -16,13 +16,15 @@ import { cellKey, colToLetters, rangeToA1, parseRange } from '../../engine/addre
 import { buildCondFormats } from './condFormat';
 import { TABLE_THEMES } from './Grid';
 import { dataForChart } from '../../engine/sheetChart';
+import { borderCss, fillCss, textDecoCss, textAlignCss, textSpanCss } from './cellCss';
 import { chartToPng, readerFor } from './SheetCharts';
 import { Modal, Btn, Select, Checkbox, Field, TextInput } from '../common';
+import { headerFooterCss, headerFooterText, HF_CODES } from '../../engine/objects';
 
 const PAPER = { a4: { w: 794, h: 1123, label: 'A4' }, letter: { w: 816, h: 1056, label: 'Letter' }, legal: { w: 816, h: 1344, label: 'Legal' }, a3: { w: 1123, h: 1587, label: 'A3' } } as const;
 const MARGINS = { normal: 72, narrow: 36, wide: 96 } as const;
 
-export function defaultPageSetup(): Required<Omit<PageSetup, 'area'>> & Pick<PageSetup, 'area'> {
+export function defaultPageSetup(): Required<Omit<PageSetup, 'area' | 'header' | 'footer'>> & Pick<PageSetup, 'area' | 'header' | 'footer'> {
   return { orientation: 'portrait', paper: 'a4', margins: 'normal', fit: 'width', gridlines: false, headings: false, repeatRows: 0, center: false, area: undefined };
 }
 
@@ -72,13 +74,13 @@ function SheetTable({ wb, engine, sheet, ps }: { wb: Workbook; engine: CalcEngin
     const span = m ? { rowSpan: rows.filter(x => x >= m.r1 && x <= m.r2).length, colSpan: cols.filter(x => x >= m.c1 && x <= m.c2).length } : {};
     return (
       <td key={c} {...span} style={{ printColorAdjust: 'exact', WebkitPrintColorAdjust: 'exact',
-        fontWeight: st.b ? 700 : undefined, fontStyle: st.i ? 'italic' : undefined, textDecoration: [st.u && 'underline', st.s && 'line-through'].filter(Boolean).join(' ') || undefined,
-        color: st.fc, background: st.bg, fontSize: st.fs ? st.fs * 1.2 : undefined, fontFamily: st.ff,
-        textAlign: st.ha ?? (num ? 'right' : undefined), verticalAlign: st.va === 'top' ? 'top' : st.va === 'middle' ? 'middle' : 'bottom',
+        fontWeight: st.b ? 700 : undefined, fontStyle: st.i ? 'italic' : undefined, ...textDecoCss(st),
+        color: st.fc, backgroundColor: st.bg, ...fillCss(st), fontSize: st.fs ? st.fs * 1.2 : undefined, fontFamily: st.ff,
+        textAlign: textAlignCss(st.ha) ?? (num ? 'right' : undefined), verticalAlign: st.va === 'top' ? 'top' : st.va === 'middle' ? 'middle' : 'bottom',
         whiteSpace: st.wrap ? 'pre-wrap' : 'pre', paddingLeft: st.indent ? 4 + st.indent * 10 : undefined,
-        borderTop: st.bd?.t ? `1px solid ${st.bd.t}` : grid, borderBottom: st.bd?.b ? `1px solid ${st.bd.b}` : grid,
-        borderLeft: st.bd?.l ? `1px solid ${st.bd.l}` : grid, borderRight: st.bd?.r ? `1px solid ${st.bd.r}` : grid,
-      }}>{text}</td>
+        borderTop: st.bd?.t ? borderCss(st.bd.t, st.bds?.t) : grid, borderBottom: st.bd?.b ? borderCss(st.bd.b, st.bds?.b) : grid,
+        borderLeft: st.bd?.l ? borderCss(st.bd.l, st.bds?.l) : grid, borderRight: st.bd?.r ? borderCss(st.bd.r, st.bds?.r) : grid,
+      }}><span style={textSpanCss(st)}>{text}</span></td>
     );
   };
   const row = (r: number) => (
@@ -108,8 +110,70 @@ function SheetTable({ wb, engine, sheet, ps }: { wb: Workbook; engine: CalcEngin
   );
 }
 
-function pageCss(ps: ReturnType<typeof defaultPageSetup>) {
-  return `@page { size: ${PAPER[ps.paper].label} ${ps.orientation}; margin: ${MARGINS[ps.margins] / 96}in; }`;
+function pageCss(ps: ReturnType<typeof defaultPageSetup>, ctx: { sheet: string; file: string }) {
+  // header and footer go in the page margin boxes, so every printed page gets them with its own page number
+  const box = (where: string, s?: string) => (s?.trim() ? `@${where} { content: ${headerFooterCss(s, ctx)}; font: 9pt Inter, Arial, sans-serif; color: #334155; }` : '');
+  const hf = [box('top-left', ps.header?.l), box('top-center', ps.header?.c), box('top-right', ps.header?.r), box('bottom-left', ps.footer?.l), box('bottom-center', ps.footer?.c), box('bottom-right', ps.footer?.r)].join(' ');
+  return `@page { size: ${PAPER[ps.paper].label} ${ps.orientation}; margin: ${MARGINS[ps.margins] / 96}in; ${hf} }`;
+}
+
+/** Insert → Header & Footer: text for the top and bottom of every printed page. */
+export function HeaderFooterDialog({ onClose }: { onClose: () => void }) {
+  const sheet = useStore(s => s.wb.sheets.find(x => x.id === s.activeSheetId)!);
+  const file = useStore(s => s.wb.name);
+  const [header, setHeader] = useState({ l: '', c: '', r: '', ...sheet.pageSetup?.header });
+  const [footer, setFooter] = useState({ l: '', c: '', r: '', ...sheet.pageSetup?.footer });
+  const [focus, setFocus] = useState<{ part: 'header' | 'footer'; side: 'l' | 'c' | 'r' }>({ part: 'header', side: 'c' });
+  const add = (code: string) => {
+    const set = focus.part === 'header' ? setHeader : setFooter;
+    set(p => ({ ...p, [focus.side]: (p[focus.side] ? p[focus.side] + ' ' : '') + code }));
+  };
+  const presets: { label: string; part: 'header' | 'footer'; side: 'l' | 'c' | 'r'; text: string }[] = [
+    { label: 'Page 1 of ?', part: 'footer', side: 'c', text: 'Page &[Page] of &[Pages]' },
+    { label: 'Sheet name in header', part: 'header', side: 'c', text: '&[Sheet]' },
+    { label: 'File name in header', part: 'header', side: 'l', text: '&[File]' },
+    { label: 'Printed date', part: 'footer', side: 'r', text: 'Printed &[Date]' },
+  ];
+  const ctx = { sheet: sheet.name, file };
+  const trim = (o: { l: string; c: string; r: string }) => (o.l.trim() || o.c.trim() || o.r.trim() ? { l: o.l.trim() || undefined, c: o.c.trim() || undefined, r: o.r.trim() || undefined } : undefined);
+  const save = () => {
+    useStore.getState().updateSheet(sheet.id, s => ({ ...s, pageSetup: { ...s.pageSetup, header: trim(header), footer: trim(footer) } }), 'Header and footer');
+    onClose();
+  };
+  const row = (part: 'header' | 'footer', v: { l: string; c: string; r: string }, set: typeof setHeader) => (
+    <div className="grid grid-cols-3 gap-2">
+      {(['l', 'c', 'r'] as const).map(side => (
+        <div key={side}>
+          <div className="mb-0.5 text-[11px] text-slate-500">{side === 'l' ? 'Left' : side === 'c' ? 'Centre' : 'Right'}</div>
+          <TextInput value={v[side]} onFocus={() => setFocus({ part, side })} onChange={e => set(p => ({ ...p, [side]: e.target.value }))} className={focus.part === part && focus.side === side ? 'ring-1 ring-blue-400' : undefined} />
+          <div className="mt-0.5 h-4 truncate text-[11px] text-slate-400">{v[side] ? headerFooterText(v[side], { ...ctx, page: 1, pages: 3 }) : ''}</div>
+        </div>
+      ))}
+    </div>
+  );
+  return (
+    <Modal title="Header & Footer" onClose={onClose} width={620}
+      footer={<><Btn onClick={() => { setHeader({ l: '', c: '', r: '' }); setFooter({ l: '', c: '', r: '' }); }}>Clear all</Btn><span className="flex-1" /><Btn onClick={onClose}>Cancel</Btn><Btn variant="primary" onClick={save}>OK</Btn></>}>
+      <div className="space-y-4">
+        <div>
+          <div className="mb-1 text-sm font-semibold text-slate-700">Header</div>
+          {row('header', header, setHeader)}
+        </div>
+        <div>
+          <div className="mb-1 text-sm font-semibold text-slate-700">Footer</div>
+          {row('footer', footer, setFooter)}
+        </div>
+        <div>
+          <div className="mb-1 text-xs text-slate-500">Insert into the box you clicked last</div>
+          <div className="flex flex-wrap gap-1">{HF_CODES.map(c => <Btn key={c.code} size="sm" onClick={() => add(c.code)}>{c.label}</Btn>)}</div>
+        </div>
+        <div>
+          <div className="mb-1 text-xs text-slate-500">Quick choices</div>
+          <div className="flex flex-wrap gap-1">{presets.map(p => <Btn key={p.label} size="sm" onClick={() => (p.part === 'header' ? setHeader : setFooter)(x => ({ ...x, [p.side]: p.text }))}>{p.label}</Btn>)}</div>
+        </div>
+      </div>
+    </Modal>
+  );
 }
 
 /** Print the active sheet (renders an off-screen table, then opens the browser print dialog). */
@@ -142,7 +206,7 @@ export function SheetPrintHost() {
   const ps = { ...defaultPageSetup(), ...sheet.pageSetup };
   return createPortal(
     <div className="sheet-print">
-      <style>{pageCss(ps)}</style>
+      <style>{pageCss(ps, { sheet: sheet.name, file: wb.name })}</style>
       <div style={{ textAlign: ps.center ? 'center' : undefined }}><div style={{ display: 'inline-block', textAlign: 'left' }}><SheetTable wb={wb} engine={engine} sheet={sheet} ps={ps} /></div></div>
     </div>,
     document.body,
@@ -190,6 +254,11 @@ export function PrintPreviewDialog({ onClose }: { onClose: () => void }) {
             <div className="sheet-print-preview absolute left-0 top-0 origin-top-left" style={{ width: pw, height: ph, padding: MARGINS[ps.margins], transform: `scale(${previewScale})`, textAlign: ps.center ? 'center' : undefined, overflow: 'hidden' }}>
               <div style={{ display: 'inline-block', textAlign: 'left' }}><SheetTable wb={wb} engine={engine} sheet={sheet} ps={ps} /></div>
             </div>
+            {(['header', 'footer'] as const).map(part => ps[part] && (
+              <div key={part} className="absolute left-0 right-0 flex justify-between gap-2 text-slate-600" style={{ [part === 'header' ? 'top' : 'bottom']: (MARGINS[ps.margins] / 2.6) * previewScale, padding: `0 ${MARGINS[ps.margins] * previewScale}px`, fontSize: Math.max(7, 12 * previewScale) }}>
+                {(['l', 'c', 'r'] as const).map(side => <span key={side} className="min-w-0 flex-1 truncate" style={{ textAlign: side === 'l' ? 'left' : side === 'c' ? 'center' : 'right' }}>{ps[part]?.[side] ? headerFooterText(ps[part]![side]!, { sheet: sheet.name, file: wb.name, page: 1 }) : ''}</span>)}
+              </div>
+            ))}
           </div>
         </div>
       </div>

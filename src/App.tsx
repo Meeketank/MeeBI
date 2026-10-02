@@ -8,6 +8,7 @@ import { FormulaBar } from './ui/grid/FormulaBar';
 import { Grid } from './ui/grid/Grid';
 import { SheetTabs } from './ui/grid/SheetTabs';
 import { GridDialogs } from './ui/grid/Dialogs';
+import { ObjectDialogs } from './ui/grid/SheetObjects';
 import { ExtraDialogs } from './ui/grid/ExtraDialogs';
 import { SheetPrintHost } from './ui/grid/SheetPrint';
 import { AlertWatcher } from './ui/insights/Automation';
@@ -72,6 +73,7 @@ function Workspace() {
         </main>
       </div>
       <GridDialogs />
+      <ObjectDialogs />
       <ExtraDialogs />
       <SheetPrintHost />
       <AlertWatcher />

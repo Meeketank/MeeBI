@@ -8,6 +8,7 @@ import { useEdit, editTextFor, formulaRefs, valueTitle, canInsertRef, tabStart }
 import { EditorInput } from './EditorInput';
 import { HEADER_H, HEADER_W, colAxis, rowAxis, filterHiddenRows, type Axis } from './geometry';
 import { buildCondFormats } from './condFormat';
+import { borderCss, fillCss, textDecoCss, textAlignCss, textSpanCss } from './cellCss';
 import { FilterMenu } from './FilterMenu';
 import { GridContextMenu } from './GridContextMenu';
 import { rememberCopied, lastTsv } from './clipboard';
@@ -17,6 +18,7 @@ import { isError } from '../../engine/types';
 import { colToLetters, normRange, inRange, cellKey } from '../../engine/address';
 import { getStyle, usedExtent, currentRegion, DEFAULT_COL_WIDTH, setCells } from '../../engine/workbook';
 import { SheetChartLayer, insertChart, gridViewport } from './SheetCharts';
+import { SheetObjectLayer, SparklineSvg } from './SheetObjects';
 import { formatValue } from '../../engine/format';
 import { isFormula } from '../../engine/formula/parser';
 import { Popover, closedJustNowBy, type AnchorRect } from '../common';
@@ -84,6 +86,7 @@ export function Grid() {
   const cols = useMemo(() => colAxis(sheet, zoom), [sheet.colWidths, sheet.hiddenCols, sheet.colCount, zoom]); // eslint-disable-line react-hooks/exhaustive-deps
   const rows = useMemo(() => rowAxis(sheet, hidden, zoom), [sheet.rowHeights, sheet.hiddenRows, sheet.rowCount, hidden, zoom]); // eslint-disable-line react-hooks/exhaustive-deps
   const cf = useMemo(() => buildCondFormats(sheet, getValue), [sheet.condFormats, getValue]); // eslint-disable-line react-hooks/exhaustive-deps
+  const sparkAt = useMemo(() => new Map((sheet.sparklines ?? []).map(sp => [cellKey(sp.at.r, sp.at.c), sp])), [sheet.sparklines]);
   const sheetTables = useMemo(() => tables.filter(t => t.sheetId === sid), [tables, sid]);
   const mergeInfo = useMemo(() => {
     const anchors = new Map<string, Range>(), covered = new Set<string>();
@@ -739,10 +742,12 @@ export function Grid() {
       const w = measureText(text, `${st.b ? 'bold ' : ''}${Math.round((st.fs ?? 11) * 1.2 * zoom)}px "Inter Variable", Inter, system-ui, sans-serif`) + 8;
       if (w > width) text = '#'.repeat(Math.max(1, Math.floor((width - 6) / (7 * zoom))));
     }
+    // "Fill" repeats the text across the cell, like Excel
+    if (st.ha === 'fill' && text) { const w1 = measureText(text, `${Math.round((st.fs ?? 11) * 1.2 * zoom)}px "Inter Variable", Inter, system-ui, sans-serif`); if (w1 > 0) text = text.repeat(Math.max(1, Math.floor((width - 8) / w1))); }
     const align = st.ha ?? (isNum ? 'right' : typeof v === 'boolean' || isError(v) ? 'center' : 'left');
     // overflow into empty neighbours
     let z: number | undefined;
-    if (!spanR && text && !st.wrap && align === 'left' && !isNum) {
+    if (!spanR && text && !st.wrap && !st.shrink && !st.rot && !st.vert && align === 'left' && !isNum) {
       const need = measureText(text, `${st.b ? 'bold ' : ''}${Math.round((st.fs ?? 11) * 1.2 * zoom)}px "Inter Variable", Inter, system-ui, sans-serif`) + 8;
       let cc = c + 1;
       while (width < need && cc <= p.c2 + 3 && cc < sheet.colCount) {
@@ -756,24 +761,29 @@ export function Grid() {
     }
     const left = cols.pos[rgn.c1] - p.x0, top = rows.pos[rgn.r1] - p.y0;
     const grid = sheet.showGridlines === false ? 'transparent' : '#e2e8f0';
+    let fontPx = Math.round((st.fs ?? 11) * 1.2 * zoom);
+    // Shrink to fit: smaller type until the text fits the cell
+    if (st.shrink && text && !st.wrap) { const need = measureText(text, `${st.b ? 'bold ' : ''}${fontPx}px "Inter Variable", Inter, system-ui, sans-serif`) + 8; if (need > width) fontPx = Math.max(5, Math.floor((fontPx * width) / need)); }
     const style: React.CSSProperties = {
       left, top, width, height,
-      background: st.bg ?? (z ? '#ffffff' : undefined),
+      backgroundColor: st.bg ?? (z ? '#ffffff' : undefined),
+      ...fillCss(st),
       color,
       fontWeight: st.b ? 700 : undefined,
       fontStyle: st.i ? 'italic' : undefined,
-      textDecoration: [st.u && 'underline', st.s && 'line-through'].filter(Boolean).join(' ') || undefined,
-      fontSize: Math.round((st.fs ?? 11) * 1.2 * zoom),
+      ...textDecoCss(st),
+      fontSize: fontPx,
       fontFamily: st.ff,
-      justifyContent: align === 'center' ? 'center' : align === 'right' ? 'flex-end' : 'flex-start',
-      alignItems: st.va === 'top' ? 'flex-start' : st.va === 'middle' ? 'center' : 'flex-end',
-      whiteSpace: st.wrap ? 'pre-wrap' : 'pre',
-      textAlign: align,
-      paddingLeft: st.indent ? 4 + st.indent * 10 : undefined,
-      borderRight: `1px solid ${st.bd?.r ?? (z ? 'transparent' : grid)}`,
-      borderBottom: `1px solid ${st.bd?.b ?? grid}`,
-      borderTop: st.bd?.t ? `1px solid ${st.bd.t}` : undefined,
-      borderLeft: st.bd?.l ? `1px solid ${st.bd.l}` : undefined,
+      justifyContent: align === 'center' || align === 'centerAcross' || st.rot || st.vert ? 'center' : align === 'right' ? 'flex-end' : 'flex-start',
+      alignItems: st.va === 'top' ? 'flex-start' : st.va === 'middle' || st.rot || st.vert ? 'center' : 'flex-end',
+      whiteSpace: st.wrap || align === 'justify' || align === 'distributed' ? 'pre-wrap' : 'pre',
+      textAlign: textAlignCss(align),
+      paddingLeft: st.indent && align !== 'right' ? 4 + st.indent * 10 : undefined,
+      paddingRight: st.indent && align === 'right' ? 4 + st.indent * 10 : undefined,
+      borderRight: st.bd?.r ? borderCss(st.bd.r, st.bds?.r) : `1px solid ${z ? 'transparent' : grid}`,
+      borderBottom: st.bd?.b ? borderCss(st.bd.b, st.bds?.b) : `1px solid ${grid}`,
+      borderTop: st.bd?.t ? borderCss(st.bd.t, st.bds?.t) : undefined,
+      borderLeft: st.bd?.l ? borderCss(st.bd.l, st.bds?.l) : undefined,
       zIndex: z ?? (spanR ? 1 : undefined),
       wordBreak: st.wrap ? 'break-word' : undefined,
     };
@@ -783,8 +793,11 @@ export function Grid() {
     return (
       <div key={spanR ? `m${r}:${c}` : slotKey(p, r, c)} className="gc" style={style} title={[note && `Note: ${note}`, link && `${link}\nCtrl+click to open`, valueTitle(v) ?? (text.length > 30 && !st.wrap ? text : undefined)].filter(Boolean).join('\n') || undefined}>
         {note && <span className="pointer-events-none absolute right-0 top-0 h-0 w-0 border-l-[6px] border-t-[6px] border-l-transparent border-t-red-500" />}
+        {cfr?.icon && <span className="relative mr-1 shrink-0 self-center text-[0.85em] leading-none" style={{ color: cfr.icon.color }} aria-hidden="true">{cfr.icon.glyph}</span>}
+        {cfr?.icon && align !== 'left' && <span className="flex-1" />}
+        {sparkAt.get(cellKey(r, c)) && <SparklineSvg sp={sparkAt.get(cellKey(r, c))!} w={cols.pos[rgn.c2 + 1] - cols.pos[rgn.c1]} h={height} value={getValue} />}
         {cfr?.bar && <div className="absolute inset-y-[3px] left-0.5 rounded-sm opacity-70" style={{ width: `${cfr.bar.pct * 100}%`, background: `linear-gradient(90deg, ${cfr.bar.color}, ${cfr.bar.color}55)` }} />}
-        <span className="relative truncate-none">{text}</span>
+        <span className="relative truncate-none" style={textSpanCss(st)}>{text}</span>
         {inFilterHeader && (
           <button type="button" data-noselect
             className={`absolute right-0.5 top-1/2 flex h-[18px] w-[18px] -translate-y-1/2 items-center justify-center rounded border ${sheet.filter!.criteria[c] ? 'border-blue-500 bg-blue-50 text-blue-700' : 'border-slate-300 bg-white text-slate-600'} hover:bg-slate-100`}
@@ -1029,6 +1042,7 @@ export function Grid() {
             <div className="absolute bottom-1 right-1 h-0 w-0 border-b-[8px] border-l-[8px] border-b-slate-400 border-l-transparent" />
           </div>
           <SheetChartLayer sheet={sheet} zoom={zoom} scroll={scroll} left={hw} top={hh} width={Math.max(0, vp.w - hw)} height={Math.max(0, vp.h - hh)} />
+          <SheetObjectLayer sheet={sheet} zoom={zoom} scroll={scroll} left={hw} top={hh} width={Math.max(0, vp.w - hw)} height={Math.max(0, vp.h - hh)} />
           {editorEl}
           {dvEl}
         </div>

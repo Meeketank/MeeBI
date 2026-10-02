@@ -991,8 +991,9 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
     }
 
     // chart
-    if ((m = /^(?:add|insert|create|make|draw|show|plot|build)?\s*(?:a\s+|an\s+)?(line|bar|column|pie|donut|doughnut|area|scatter)?\s*(?:chart|graph|plot|visual)\b(?:\s+(?:of|for)\s+.*)?$/i.exec(c))) {
-      const type = (m[1] ?? 'column').toLowerCase().replace('doughnut', 'donut');
+    if ((m = /^(?:add|insert|create|make|draw|show|plot|build)?\s*(?:a\s+|an\s+)?(line|bar|column|pie|donut|doughnut|area|scatter|waterfall|funnel|histogram|treemap|tree\s*map|sunburst|radar|spider|bubble|gauge|pareto|box(?:\s+and\s+whiskers?|\s+plot)?|heat\s*map|stock|polar(?:\s+area)?|kpi|card)?\s*(?:chart|graph|plot|visual)?\b(?:\s+(?:of|for)\s+.*)?$/i.exec(c)) && (/\b(?:chart|graph|plot|visual)\b/i.test(c) || /^(?:histogram|treemap|tree\s*map|sunburst|waterfall|pareto|heat\s*map|box\s+and\s+whiskers?)$/i.test(m[1] ?? ''))) {
+      const word = (m[1] ?? 'column').toLowerCase().replace(/\s+/g, ' ');
+      const type = word === 'doughnut' ? 'donut' : word.startsWith('box') ? 'boxWhisker' : word.startsWith('heat') ? 'heatmap' : word.startsWith('tree') ? 'treemap' : word.startsWith('polar') ? 'polarArea' : word === 'spider' ? 'radar' : word === 'card' ? 'kpi' : word;
       steps.push({ say: `Add a ${type} chart of the data`, code: `sheet.addChart(sheet.dataRange(), ${J(type)});` });
       continue;
     }

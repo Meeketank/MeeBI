@@ -1069,5 +1069,5 @@ export const COND_LABEL: Record<CondOp, string> = {
   eq: 'equals', neq: 'does not equal', gt: 'greater than', gte: 'greater or equal', lt: 'less than', lte: 'less or equal',
   between: 'between', contains: 'contains', notContains: 'does not contain', begins: 'begins with', ends: 'ends with',
   blank: 'is blank', notBlank: 'is not blank', top10: 'top 10', aboveAvg: 'above average', belowAvg: 'below average',
-  duplicate: 'duplicate values', unique: 'unique values',
+  duplicate: 'duplicate values', unique: 'unique values', bottom10: 'bottom 10', top10pct: 'top 10%', bottom10pct: 'bottom 10%',
 };

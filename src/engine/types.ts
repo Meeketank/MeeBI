@@ -23,10 +23,16 @@ export type Raw = Scalar;
 export interface Range { r1: number; c1: number; r2: number; c2: number }
 export interface CellAddr { r: number; c: number }
 
-export type HAlign = 'left' | 'center' | 'right';
+export type HAlign = 'left' | 'center' | 'right' | 'justify' | 'fill' | 'centerAcross' | 'distributed';
 export type VAlign = 'top' | 'middle' | 'bottom';
 
 export interface BorderSpec { t?: string; r?: string; b?: string; l?: string }
+export type LineStyle = 'hair' | 'thin' | 'dotted' | 'dashed' | 'dashDot' | 'medium' | 'mediumDashed' | 'thick' | 'double';
+/** Excel fill patterns (the Pattern Style list in Format Cells → Fill). */
+export type FillPattern =
+  | 'gray125' | 'gray0625' | 'lightGray' | 'mediumGray' | 'darkGray'
+  | 'lightHorizontal' | 'lightVertical' | 'lightDown' | 'lightUp' | 'lightGrid' | 'lightTrellis'
+  | 'darkHorizontal' | 'darkVertical' | 'darkDown' | 'darkUp' | 'darkGrid' | 'darkTrellis';
 
 export interface CellStyle {
   b?: boolean; i?: boolean; u?: boolean; s?: boolean;
@@ -39,13 +45,33 @@ export interface CellStyle {
   nf?: string;        // Excel-style number format code
   bd?: BorderSpec;
   indent?: number;
+  /** line style per border side (thin when unset) */
+  bds?: Partial<Record<keyof BorderSpec, LineStyle>>;
+  /** diagonal borders: colour of the line going up (bottom-left to top-right) and down */
+  dg?: { up?: string; down?: string; style?: LineStyle };
+  u2?: boolean;       // double underline
+  sup?: boolean;      // superscript
+  sub?: boolean;      // subscript
+  /** text angle in degrees, -90 to 90 (positive turns counterclockwise, like Excel) */
+  rot?: number;
+  /** stacked vertical text */
+  vert?: boolean;
+  /** shrink the font so the text fits the cell */
+  shrink?: boolean;
+  /** fill pattern drawn in `pc` over the fill colour */
+  pat?: FillPattern;
+  pc?: string;
+  /** two-colour gradient fill */
+  grad?: { c1: string; c2: string; dir: 'h' | 'v' | 'up' | 'down' | 'center' };
+  /** hide the formula in the formula bar when the sheet is protected */
+  hideFx?: boolean;
 }
 
 export type FilterCriterion =
   | { kind: 'values'; values: string[] }              // keep only these display strings
   | { kind: 'condition'; op: CondOp; value: string; value2?: string };
 
-export type CondOp = 'eq' | 'neq' | 'gt' | 'gte' | 'lt' | 'lte' | 'between' | 'contains' | 'notContains' | 'begins' | 'ends' | 'blank' | 'notBlank' | 'top10' | 'aboveAvg' | 'belowAvg' | 'duplicate' | 'unique';
+export type CondOp = 'eq' | 'neq' | 'gt' | 'gte' | 'lt' | 'lte' | 'between' | 'contains' | 'notContains' | 'begins' | 'ends' | 'blank' | 'notBlank' | 'top10' | 'aboveAvg' | 'belowAvg' | 'duplicate' | 'unique' | 'bottom10' | 'top10pct' | 'bottom10pct';
 
 export interface AutoFilter {
   range: Range;                                       // header row is range.r1
@@ -55,7 +81,10 @@ export interface AutoFilter {
 export type CondFormatInput =
   | { kind: 'rule'; range: Range; op: CondOp; value: string; value2?: string; style: CellStyle }
   | { kind: 'scale'; range: Range; min: string; mid?: string; max: string }
-  | { kind: 'bar'; range: Range; color: string };
+  | { kind: 'bar'; range: Range; color: string }
+  | { kind: 'icons'; range: Range; set: IconSet; reverse?: boolean };
+/** Conditional-format icon sets (Home → Conditional formatting → Icon sets). */
+export type IconSet = 'arrows3' | 'arrows4' | 'arrows5' | 'triangles3' | 'traffic3' | 'signs3' | 'symbols3' | 'flags3' | 'stars3' | 'ratings4' | 'ratings5' | 'quarters5';
 export type CondFormat = CondFormatInput & { id: string };
 
 export interface Sheet {
@@ -84,6 +113,8 @@ export interface Sheet {
   protected?: boolean;                   // sheet protection (locked cells can't be edited)
   unlocked?: Record<string, boolean>;    // cells left editable on a protected sheet
   charts?: SheetChart[];                 // charts floating over the cells
+  objects?: SheetObject[];               // shapes, text boxes, pictures, slicers and timelines over the cells
+  sparklines?: Sparkline[];              // tiny charts drawn inside cells
   pageSetup?: PageSetup;                 // printing (Page Layout tab)
 }
 
@@ -97,6 +128,46 @@ export interface PageSetup {
   headings?: boolean;
   repeatRows?: number;                   // header rows repeated on every page
   center?: boolean;
+  /** header and footer text, left/centre/right; codes &[Page] &[Pages] &[Date] &[Time] &[Sheet] &[File] */
+  header?: { l?: string; c?: string; r?: string };
+  footer?: { l?: string; c?: string; r?: string };
+}
+
+export type ShapeKind = 'rect' | 'roundRect' | 'ellipse' | 'triangle' | 'rightTriangle' | 'diamond' | 'pentagon' | 'hexagon' | 'star' | 'arrowRight' | 'arrowLeft' | 'arrowUp' | 'arrowDown' | 'chevron' | 'callout' | 'line' | 'heart' | 'plus';
+
+/** Something floating over the cells, positioned in unzoomed pixels from A1 like a chart. */
+export interface SheetObject {
+  id: string;
+  kind: 'shape' | 'textbox' | 'wordart' | 'picture' | 'slicer' | 'timeline';
+  x: number; y: number; w: number; h: number;
+  shape?: ShapeKind;
+  fill?: string;
+  stroke?: string;
+  text?: string;
+  fontSize?: number;
+  color?: string;
+  bold?: boolean;
+  italic?: boolean;
+  align?: 'left' | 'center' | 'right';
+  /** pictures: a data: URL */
+  src?: string;
+  /** slicers and timelines: the data (header row first) and the absolute column they filter */
+  range?: Range;
+  col?: number;
+  title?: string;
+}
+
+/** A Line, Column or Win/Loss sparkline in one cell, from a row or column of numbers. */
+export interface Sparkline {
+  id: string;
+  type: 'line' | 'column' | 'winloss';
+  data: Range;
+  at: { r: number; c: number };
+  color?: string;
+  /** mark the highest and lowest points, and negatives */
+  high?: boolean;
+  low?: boolean;
+  markers?: boolean;
 }
 
 export type SummarizeFn = 'count' | 'sum' | 'avg' | 'min' | 'max' | 'countDistinct';
@@ -113,7 +184,12 @@ export interface ChartSummary extends ChartMeasure {
   /** order of the X-axis values: biggest first (default), A→Z / oldest→newest, or as they appear */
   sort?: 'value' | 'label' | 'none';
 }
-export type SheetChartType = 'column' | 'bar' | 'stackedColumn' | 'stackedBar' | 'line' | 'area' | 'combo' | 'pie' | 'donut' | 'scatter';
+export type SheetChartType =
+  | 'column' | 'stackedColumn' | 'percentColumn' | 'bar' | 'stackedBar' | 'percentBar'
+  | 'line' | 'lineMarkers' | 'smoothLine' | 'stackedLine' | 'stepLine' | 'area' | 'stackedArea' | 'percentArea'
+  | 'combo' | 'comboArea' | 'pie' | 'donut' | 'halfDonut' | 'polarArea' | 'sunburst' | 'treemap'
+  | 'scatter' | 'scatterLines' | 'bubble' | 'radar' | 'filledRadar'
+  | 'histogram' | 'pareto' | 'boxWhisker' | 'waterfall' | 'funnel' | 'stock' | 'gauge' | 'kpi' | 'heatmap';
 
 /** An Excel-style chart placed on a sheet, drawn from a cell range. */
 export interface SheetChart {
@@ -131,6 +207,17 @@ export interface SheetChart {
   legend?: 'top' | 'bottom' | 'right' | 'none';
   dataLabels?: boolean;
   trendline?: boolean;
+  /** colour theme (index into CHART_PALETTES) */
+  palette?: number;
+  xTitle?: string;
+  yTitle?: string;
+  /** hide the value gridlines */
+  noGridlines?: boolean;
+  /** histogram: number of bins (automatic when unset) */
+  bins?: number;
+  /** gauge: the maximum (automatic when unset) and an optional target needle */
+  max?: number;
+  target?: number;
 }
 
 export type ValidationRule =

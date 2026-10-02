@@ -3,36 +3,22 @@
 // edited (type, title, range, legend, labels, trendline) and deleted.
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import {
-  Chart as ChartJS, BarController, LineController, DoughnutController, ScatterController, CategoryScale, LinearScale,
-  BarElement, LineElement, PointElement, ArcElement, Tooltip, Legend, Filler, Title, type ChartConfiguration, type ChartType,
-} from 'chart.js';
+import { Chart as ChartJS, type ChartConfiguration } from 'chart.js';
 import { Chart } from 'react-chartjs-2';
 import { Pencil, Trash2, BarChart3 } from 'lucide-react';
 import { useStore } from '../../store/store';
 import type { Sheet, SheetChart, SheetChartType, Range, Workbook, SummarizeFn, ChartMeasure, ChartSummary } from '../../engine/types';
 import type { CalcEngine } from '../../engine/calc';
-import { chartData, defaultSeriesInRows, recommendChart, tightRange, suggestSummary, summarizeData, summaryTitle, dataForChart, rangeHeaders, numericColumns, SUMMARIZE_LABEL, type CellReader, type SheetChartData } from '../../engine/sheetChart';
+import { chartData, defaultSeriesInRows, recommendChart, tightRange, suggestSummary, summarizeData, summaryTitle, dataForChart, rangeHeaders, numericColumns, SUMMARIZE_LABEL, type CellReader } from '../../engine/sheetChart';
 import { getStyle, currentRegion, DEFAULT_COL_WIDTH, DEFAULT_ROW_HEIGHT, addSheet, usedExtent } from '../../engine/workbook';
 import { formatValue, isDateFormat } from '../../engine/format';
 import { newId, rangeToA1, parseRange } from '../../engine/address';
-import { PALETTE } from '../report/visualData';
 import { Modal, Btn, Select, TextInput, Field, Checkbox, cx } from '../common';
+import { chartConfig, CHART_TYPES, CHART_FAMILIES, CHART_PALETTES, CHART_LABEL, ONE_VALUE, NESTED, DISTRIBUTION } from './chartConfig';
+import { ChartThumb } from './ChartThumb';
+import type { SheetChartData } from '../../engine/sheetChart';
 
-ChartJS.register(BarController, LineController, DoughnutController, ScatterController, CategoryScale, LinearScale, BarElement, LineElement, PointElement, ArcElement, Tooltip, Legend, Filler, Title);
-
-export const CHART_TYPES: { type: SheetChartType; label: string }[] = [
-  { type: 'column', label: 'Clustered column' },
-  { type: 'stackedColumn', label: 'Stacked column' },
-  { type: 'bar', label: 'Clustered bar' },
-  { type: 'stackedBar', label: 'Stacked bar' },
-  { type: 'line', label: 'Line' },
-  { type: 'area', label: 'Area' },
-  { type: 'combo', label: 'Column + line' },
-  { type: 'pie', label: 'Pie' },
-  { type: 'donut', label: 'Doughnut' },
-  { type: 'scatter', label: 'Scatter (XY)' },
-];
+export { chartConfig, CHART_TYPES } from './chartConfig';
 
 export function readerFor(wb: Workbook, engine: CalcEngine, sheetId: string): CellReader {
   const sheet = wb.sheets.find(s => s.id === sheetId);
@@ -43,72 +29,13 @@ export function readerFor(wb: Workbook, engine: CalcEngine, sheetId: string): Ce
   };
 }
 
-const alpha = (hex: string, a: number) => hex + Math.round(a * 255).toString(16).padStart(2, '0');
-const compact = (v: number) => formatValue(v, Math.abs(v) >= 1e6 ? '#,##0.0,,"M"' : Math.abs(v) >= 1e4 ? '#,##0.0,"K"' : '#,##0.##').text;
-
-function linearTrend(values: (number | null)[]): (number | null)[] {
-  const pts = values.map((v, i) => [i, v] as const).filter((p): p is readonly [number, number] => p[1] !== null);
-  if (pts.length < 2) return values.map(() => null);
-  const n = pts.length, sx = pts.reduce((a, p) => a + p[0], 0), sy = pts.reduce((a, p) => a + p[1], 0);
-  const sxy = pts.reduce((a, p) => a + p[0] * p[1], 0), sxx = pts.reduce((a, p) => a + p[0] * p[0], 0);
-  const b = (n * sxy - sx * sy) / (n * sxx - sx * sx || 1), a = (sy - b * sx) / n;
-  return values.map((_, i) => a + b * i);
-}
-
-/** Chart.js configuration for a sheet chart (used on screen and for xlsx export images). */
-export function chartConfig(ch: SheetChart, d: SheetChartData, forExport = false): ChartConfiguration {
-  const t = ch.type;
-  const round = t === 'pie' || t === 'donut';
-  const horizontal = t === 'bar' || t === 'stackedBar';
-  const stacked = t === 'stackedColumn' || t === 'stackedBar';
-  const legendPos = ch.legend ?? (round || d.series.length > 1 ? (round ? 'right' : 'bottom') : 'none');
-  let type: ChartType = 'bar';
-  let datasets: ChartConfiguration['data']['datasets'];
-  if (round) {
-    type = 'doughnut';
-    const s = d.series[0] ?? { name: '', values: [] };
-    datasets = [{ label: s.name, data: s.values.map(v => v ?? 0), backgroundColor: d.categories.map((_, i) => PALETTE[i % PALETTE.length]), borderColor: '#fff', borderWidth: 2 }];
-  } else if (t === 'scatter') {
-    type = 'scatter';
-    // first series is X, the rest are Y
-    const xs = d.series[0]?.values ?? [];
-    datasets = (d.series.length > 1 ? d.series.slice(1) : d.series).map((s, i) => ({
-      label: s.name, data: s.values.map((y, j) => ({ x: d.series.length > 1 ? xs[j] ?? 0 : j + 1, y: y ?? NaN })),
-      backgroundColor: PALETTE[i % PALETTE.length], borderColor: PALETTE[i % PALETTE.length], pointRadius: 4,
-    }));
-  } else {
-    type = t === 'line' || t === 'area' ? 'line' : 'bar';
-    datasets = d.series.map((s, i) => {
-      const color = PALETTE[i % PALETTE.length];
-      const asLine = t === 'line' || t === 'area' || (t === 'combo' && i > 0);
-      return {
-        type: asLine ? 'line' : 'bar', label: s.name, data: s.values,
-        backgroundColor: t === 'area' ? alpha(color, 0.18) : color, borderColor: color,
-        borderWidth: asLine ? 2 : 0, fill: t === 'area', tension: 0, pointRadius: d.categories.length > 40 ? 0 : 2.5,
-        borderRadius: asLine ? 0 : 3, maxBarThickness: 48, order: asLine ? 0 : 1,
-      } as never;
-    });
-    if (ch.trendline && d.series[0]) {
-      datasets.push({ type: 'line', label: `Trend (${d.series[0].name})`, data: linearTrend(d.series[0].values), borderColor: '#475569', borderDash: [6, 4], borderWidth: 1.5, pointRadius: 0, fill: false, _noLabels: true, order: -1 } as never);
-    }
-  }
-  const axis = (grid: boolean) => ({ stacked, ...(grid && ch.dataLabels ? { grace: '8%' } : {}), grid: { display: grid, color: '#eef1f5' }, border: { display: false }, ticks: { color: '#64748b', font: { size: 11 }, ...(grid ? { callback: (v: string | number) => compact(+v) } : {}) } });
-  return {
-    type,
-    data: { labels: t === 'scatter' ? undefined : d.categories, datasets },
-    options: {
-      responsive: !forExport, maintainAspectRatio: false, animation: false,
-      indexAxis: horizontal ? 'y' : 'x',
-      layout: { padding: { right: ch.dataLabels && horizontal ? 36 : 8, top: ch.dataLabels ? 14 : 4 } },
-      cutout: t === 'donut' ? '55%' : t === 'pie' ? 0 : undefined,
-      plugins: {
-        legend: { display: legendPos !== 'none', position: legendPos === 'none' ? 'bottom' : legendPos, labels: { boxWidth: 10, boxHeight: 10, font: { size: 11 }, color: '#334155' } },
-        tooltip: { enabled: !forExport },
-        meebiLabels: { enabled: !!ch.dataLabels, fmt: compact },
-      },
-      scales: round ? {} : horizontal ? { x: axis(true), y: axis(false) } : { x: axis(t === 'scatter'), y: axis(true) },
-    } as never,
-  };
+/** The automatic title of a chart built from fields. */
+export function chartHeading(read: CellReader, ch: SheetChart): string {
+  const s = ch.summarize!;
+  const hs = rangeHeaders(read, tightRange(read, ch.source.range));
+  if (ch.type === 'histogram') return `Distribution of ${hs[s.value ?? s.by] ?? 'values'}`;
+  if (ch.type === 'boxWhisker') return s.value !== undefined && s.by !== s.value ? `Spread of ${hs[s.value]} by ${hs[s.by]}` : `Spread of ${hs[s.value ?? s.by] ?? 'values'}`;
+  return summaryTitle(read, ch.source.range, s);
 }
 
 /** Render a chart to a PNG data URL (for xlsx export). */
@@ -117,7 +44,7 @@ export function chartToPng(ch: SheetChart, d: SheetChartData, width: number, hei
   canvas.width = width * 2; canvas.height = height * 2;
   const cfg = chartConfig(ch, d, true);
   const plugins = [{ id: 'bg', beforeDraw: (c: ChartJS) => { c.ctx.save(); c.ctx.fillStyle = '#fff'; c.ctx.fillRect(0, 0, c.width, c.height); c.ctx.restore(); } }];
-  const heading = ch.title ?? (ch.summarize ? (() => { const st = useStore.getState(); return summaryTitle(readerFor(st.wb, st.engine, ch.source.sheetId), ch.source.range, ch.summarize!); })() : undefined);
+  const heading = ch.title ?? (ch.summarize ? (() => { const st = useStore.getState(); return chartHeading(readerFor(st.wb, st.engine, ch.source.sheetId), ch); })() : undefined);
   if (heading) (cfg.options as Record<string, unknown>).plugins = { ...(cfg.options!.plugins as object), title: { display: true, text: heading, font: { size: 14, weight: 'bold' }, color: '#0f172a' } };
   (cfg.options as Record<string, unknown>).devicePixelRatio = 2;
   const chart = new ChartJS(canvas, { ...cfg, plugins } as ChartConfiguration);
@@ -177,22 +104,24 @@ export function insertChart(type: SheetChartType | 'recommended', onNewSheet = f
   };
   if (single && type !== 'recommended') { blank(); return; }
   // a text column (e.g. Category) is counted per value; text + numbers with repeats is totalled per value
-  let summarize = suggestSummary(read, rg) ?? undefined;
+  // (charts of raw numbers, XY points and prices use the cells as they are laid out)
+  const laidOut = type !== 'recommended' && (DISTRIBUTION.has(type) || type === 'scatter' || type === 'scatterLines' || type === 'bubble' || type === 'stock');
+  let summarize = laidOut ? undefined : suggestSummary(read, rg) ?? undefined;
   if (summarize && rg.c1 === rg.c2) {
     // one column selected: use the whole table/region around it, so the chart can also sum or average other columns
     const t = s.wb.tables.find(x => x.sheetId === sheet.id && rg.c1 >= x.c1 && rg.c1 <= x.c2 && rg.r2 >= x.headerRow && rg.r1 <= x.endRow);
     const wide = t ? { r1: t.headerRow, c1: t.c1, r2: t.endRow, c2: t.c2 } : tightRange(read, currentRegion(sheet, Math.min(rg.r2, rg.r1 + 1), rg.c1));
     if (wide.c2 > wide.c1) { summarize = { ...summarize, by: rg.c1 - wide.c1 }; rg = wide; }
   }
-  const d = summarize ? summarizeData(read, rg, summarize) : chartData(read, rg, defaultSeriesInRows(rg));
+  const d = type !== 'recommended' && DISTRIBUTION.has(type) ? dataForChart(read, { type, source: { range: rg } }) : summarize ? summarizeData(read, rg, summarize) : chartData(read, rg, defaultSeriesInRows(rg));
   if (!d.series.length || d.series.every(x => x.values.every(v => v === null))) { blank(); return; }
   const longLabels = d.categories.some(c => c.length > 12) || d.categories.length > 8;
   const kind = type !== 'recommended' ? type : summarize ? (longLabels ? 'bar' : 'column') : recommendChart(read, rg);
-  const tall = summarize && kind === 'bar' ? Math.min(560, 120 + d.categories.length * 26) : 290;
+  const tall = summarize && (kind === 'bar' || kind === 'funnel') ? Math.min(560, 120 + d.categories.length * 26) : kind === 'kpi' ? 200 : 290;
   const chart: SheetChart = {
-    id: newId('ch'), type: kind, source: { sheetId: sheet.id, range: rg }, x: 0, y: 0, w: 520, h: tall, seriesInRows: summarize ? undefined : defaultSeriesInRows(rg),
+    id: newId('ch'), type: kind, source: { sheetId: sheet.id, range: rg }, x: 0, y: 0, w: kind === 'kpi' ? 300 : 520, h: tall, seriesInRows: summarize || DISTRIBUTION.has(kind) ? undefined : defaultSeriesInRows(rg),
     summarize,   // its title follows the fields until one is typed in
-    dataLabels: summarize ? true : undefined,
+    dataLabels: summarize && !DISTRIBUTION.has(kind) ? true : kind === 'waterfall' || kind === 'funnel' || kind === 'treemap' || kind === 'heatmap' ? true : undefined,
   };
   place(chart);
 }
@@ -241,7 +170,7 @@ function ChartBox({ ch, sheetId, zoom, scroll, selected, onSelect, onEdit }: { c
   const [draft, setDraft] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
   const drag = useRef<{ mode: 'move' | 'size'; sx: number; sy: number; orig: { x: number; y: number; w: number; h: number } } | null>(null);
   const boxRef = useRef<HTMLDivElement>(null);
-  const data = useMemo(() => dataForChart(readerFor(wb, engine, ch.source.sheetId), ch), [wb, engine, gen, ch.source, ch.seriesInRows, ch.summarize]); // eslint-disable-line react-hooks/exhaustive-deps
+  const data = useMemo(() => dataForChart(readerFor(wb, engine, ch.source.sheetId), ch), [wb, engine, gen, ch.source, ch.seriesInRows, ch.summarize, ch.type, ch.bins]); // eslint-disable-line react-hooks/exhaustive-deps
   const cfg = useMemo(() => chartConfig(ch, data), [ch, data]);
   const g = draft ?? ch;
   const update = (patch: Partial<SheetChart>, label: string) => useStore.getState().updateSheet(sheetId, s => ({ ...s, charts: (s.charts ?? []).map(c => (c.id === ch.id ? { ...c, ...patch } : c)) }), label);
@@ -282,7 +211,7 @@ function ChartBox({ ch, sheetId, zoom, scroll, selected, onSelect, onEdit }: { c
         else if (e.key.startsWith('Arrow')) { e.preventDefault(); const st = e.shiftKey ? 1 : 10; nudge(e.key === 'ArrowLeft' ? -st : e.key === 'ArrowRight' ? st : 0, e.key === 'ArrowUp' ? -st : e.key === 'ArrowDown' ? st : 0); }
         else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) useStore.getState().redo(); else useStore.getState().undo(); }
       }}>
-      {(ch.title || ch.summarize) && <div className="shrink-0 truncate px-3 pt-2 text-center font-semibold text-slate-800" style={{ fontSize: Math.max(11, 14 * zoom) }}>{ch.title ?? summaryTitle(readerFor(wb, engine, ch.source.sheetId), ch.source.range, ch.summarize!)}</div>}
+      {(ch.title || ch.summarize) && <div className="shrink-0 truncate px-3 pt-2 text-center font-semibold text-slate-800" style={{ fontSize: Math.max(11, 14 * zoom) }}>{ch.title ?? chartHeading(readerFor(wb, engine, ch.source.sheetId), ch)}</div>}
       <div className="min-h-0 flex-1 p-2">
         {ch.blank ? (
           <div className="flex h-full flex-col items-center justify-center gap-2 text-center text-xs text-slate-500">
@@ -290,7 +219,7 @@ function ChartBox({ ch, sheetId, zoom, scroll, selected, onSelect, onEdit }: { c
             <span>Empty chart. Choose what to show.</span>
             <button type="button" className="pointer-events-auto rounded-md border border-blue-600 px-2.5 py-1 font-medium text-blue-700 hover:bg-blue-50" onPointerDown={e => e.stopPropagation()} onClick={onEdit}>Choose data</button>
           </div>
-        ) : data.series.length ? <Chart type={cfg.type} data={cfg.data} options={cfg.options} /> : <div className="flex h-full items-center justify-center text-xs text-slate-400">No numbers in {rangeToA1(ch.source.range)}</div>}
+        ) : data.series.length ? <Chart key={ch.type} type={cfg.type} data={cfg.data} options={cfg.options} /> : <div className="flex h-full items-center justify-center text-xs text-slate-400">No numbers in {rangeToA1(ch.source.range)}</div>}
       </div>
       {selected && (
         <>
@@ -317,23 +246,31 @@ function ChartBox({ ch, sheetId, zoom, scroll, selected, onSelect, onEdit }: { c
   );
 }
 
-const round = (t: SheetChartType) => t === 'pie' || t === 'donut';
+const PIE_LIKE = new Set<SheetChartType>(['pie', 'donut', 'halfDonut', 'polarArea']);
 
 function ChartDialog({ sheetId, chart, onClose }: { sheetId: string; chart: SheetChart; onClose: () => void }) {
   const wb = useStore(s => s.wb);
   const src = wb.sheets.find(s => s.id === chart.source.sheetId);
   const [type, setType] = useState(chart.type);
+  const [family, setFamily] = useState(CHART_TYPES.find(k => k.type === chart.type)?.family ?? 'Column');
   const [title, setTitle] = useState(chart.title ?? '');
   const [ref, setRef] = useState(`${src && src.id !== sheetId ? `'${src.name}'!` : ''}${rangeToA1(chart.source.range)}`);
   const [rowsSeries, setRowsSeries] = useState(!!chart.seriesInRows);
   const [legend, setLegend] = useState(chart.legend ?? 'auto');
   const [labels, setLabels] = useState(!!chart.dataLabels);
   const [trend, setTrend] = useState(!!chart.trendline);
+  const [palette, setPalette] = useState(chart.palette ?? 0);
+  const [xTitle, setXTitle] = useState(chart.xTitle ?? '');
+  const [yTitle, setYTitle] = useState(chart.yTitle ?? '');
+  const [grid, setGrid] = useState(!chart.noGridlines);
+  const [bins, setBins] = useState(chart.bins ? String(chart.bins) : '');
+  const [max, setMax] = useState(chart.max !== undefined ? String(chart.max) : '');
+  const [target, setTarget] = useState(chart.target !== undefined ? String(chart.target) : '');
   const engine = useStore(s => s.engine);
   // what to show: the X axis (a column, or the cells as laid out) and one or more Y values
-  const TABLE = -2, NONE = -1;
+  const TABLE = -2, NONE = -1, NOGROUP = -3;
   const sm = chart.summarize;
-  const [xBy, setXBy] = useState<number>(sm ? sm.by : chart.blank ? NONE : TABLE);
+  const [xBy, setXBy] = useState<number>(sm ? (chart.type === 'boxWhisker' && sm.by === sm.value ? NOGROUP : sm.by) : chart.blank ? NONE : TABLE);
   const [measures, setMeasures] = useState<ChartMeasure[]>(sm ? [{ value: sm.value, fn: sm.fn }, ...(sm.extra ?? [])] : [{ fn: 'count' }]);
   const [split, setSplit] = useState<number | undefined>(sm?.split);
   const [order, setOrder] = useState<NonNullable<ChartSummary['sort']>>(sm?.sort ?? 'value');
@@ -348,6 +285,18 @@ function ChartDialog({ sheetId, chart, onClose }: { sheetId: string; chart: Shee
   const headers = source.headers;
   const [err, setErr] = useState('');
   const setMeasure = (i: number, m: ChartMeasure) => { setMeasures(ms => ms.map((x, j) => (j === i ? m : x))); setErr(''); };
+  const oneValue = ONE_VALUE.has(type);
+  const nested = NESTED.has(type);
+  const pickType = (t: SheetChartType) => {
+    setType(t); setErr('');
+    if (ONE_VALUE.has(t)) { setMeasures(ms => ms.slice(0, 1)); setSplit(undefined); }
+    if (t === 'boxWhisker') {
+      // a box needs numbers: keep a numeric Y column, or take the first one
+      setMeasures(ms => { const v = ms[0]?.value !== undefined && source.numeric[ms[0].value] ? ms[0].value : source.numeric.findIndex(Boolean); return [{ fn: 'avg', value: v >= 0 ? v : undefined }]; });
+      if (xBy === NONE || xBy === TABLE) setXBy(NOGROUP);
+    } else if (xBy === NOGROUP) setXBy(NONE);
+    if (t === 'histogram' && xBy >= 0 && !source.numeric[xBy]) { const n = source.numeric.findIndex(Boolean); setXBy(n >= 0 ? n : NONE); }
+  };
   const save = () => {
     const bang = ref.lastIndexOf('!');
     let srcId = chart.source.sheetId;
@@ -359,84 +308,177 @@ function ChartDialog({ sheetId, chart, onClose }: { sheetId: string; chart: Shee
     } else srcId = sheetId;
     const rg = parseRange(bang > 0 ? ref.slice(bang + 1) : ref);
     if (!rg) { setErr('Type a range like A1:D12 or Sheet2!A1:B20.'); return; }
-    if (xBy === NONE) { setErr('Pick what goes along the X axis.'); return; }
-    const bad = measures.find(m => m.fn !== 'count' && m.value === undefined);
-    if (xBy >= 0 && bad) { setErr(`Pick the column to ${SUMMARIZE_LABEL[bad.fn].toLowerCase()} for the Y axis.`); return; }
-    const [first, ...rest] = measures;
-    const summarize: ChartSummary | undefined = xBy >= 0 ? { by: xBy, value: first.value, fn: first.fn, extra: split === undefined && rest.length ? rest : undefined, split, sort: order === 'value' ? undefined : order } : undefined;
+    let summarize: ChartSummary | undefined;
+    if (type === 'boxWhisker') {
+      const v = measures[0]?.value;
+      if (xBy === TABLE) summarize = undefined;
+      else if (v === undefined) { setErr('Pick the column of numbers for the boxes.'); return; }
+      else summarize = { by: xBy >= 0 ? xBy : v, value: v, fn: 'avg' };
+    } else if (type === 'histogram') {
+      if (xBy === NONE) { setErr('Pick the column of numbers to group into ranges.'); return; }
+      summarize = xBy >= 0 ? { by: xBy, fn: 'count' } : undefined;
+    } else {
+      if (xBy === NONE) { setErr(`Pick what goes ${PIE_LIKE.has(type) ? 'in the slices' : nested ? 'in the groups' : 'along the X axis'}.`); return; }
+      const bad = measures.find(m => m.fn !== 'count' && m.value === undefined);
+      if (xBy >= 0 && bad) { setErr(`Pick the column to ${SUMMARIZE_LABEL[bad.fn].toLowerCase()} for the values.`); return; }
+      const [first, ...rest] = oneValue ? measures.slice(0, 1) : measures;
+      const sp = oneValue ? undefined : split;
+      summarize = xBy >= 0 ? { by: xBy, value: first.value, fn: first.fn, extra: sp === undefined && rest.length ? rest : undefined, split: sp, sort: order === 'value' ? undefined : order } : undefined;
+    }
+    const num = (x: string) => (x.trim() !== '' && isFinite(+x) ? +x : undefined);
     useStore.getState().updateSheet(sheetId, s => ({
       ...s, charts: (s.charts ?? []).map(c => (c.id === chart.id ? {
         ...c, type, title: title.trim() || undefined, source: { sheetId: srcId, range: rg }, seriesInRows: rowsSeries,
         legend: legend === 'auto' ? undefined : (legend as SheetChart['legend']), dataLabels: labels || undefined, trendline: trend || undefined,
+        palette: palette || undefined, xTitle: xTitle.trim() || undefined, yTitle: yTitle.trim() || undefined, noGridlines: grid ? undefined : true,
+        bins: type === 'histogram' ? num(bins) : undefined, max: type === 'gauge' ? num(max) : undefined, target: type === 'gauge' ? num(target) : undefined,
         summarize, blank: undefined,
       } : c)),
     }), 'Edit chart');
     onClose();
   };
   const cols = headers.map((h, i) => ({ value: String(i), label: h }));
-  const ofOptions = (fn: SummarizeFn) => fn === 'count' ? [{ value: '', label: 'Rows' }, ...cols] : fn === 'countDistinct' ? cols : cols.filter(o => source.numeric[+o.value]);
+  const numCols = cols.filter(o => source.numeric[+o.value]);
+  const ofOptions = (fn: SummarizeFn) => fn === 'count' ? [{ value: '', label: 'Rows' }, ...cols] : fn === 'countDistinct' ? cols : numCols;
+  const kinds = CHART_TYPES.filter(k => k.family === family);
+  const hint = CHART_TYPES.find(k => k.type === type)?.hint;
+  const xLabel = PIE_LIKE.has(type) || type === 'sunburst' ? (type === 'sunburst' ? 'Inner ring (groups)' : 'Slices (categories)') : type === 'treemap' ? 'Groups (rectangles)' : type === 'heatmap' ? 'Rows' : type === 'funnel' ? 'Stages' : type === 'waterfall' ? 'Steps' : type === 'radar' || type === 'filledRadar' ? 'Spokes (categories)' : 'X axis (categories)';
+  const splitLabel = type === 'sunburst' ? 'Outer ring (sub-groups)' : type === 'treemap' ? 'Sub-groups inside each rectangle' : type === 'heatmap' ? 'Columns' : 'Split into series by (legend)';
+  const showTrend = ['column', 'bar', 'line', 'lineMarkers', 'smoothLine', 'stepLine', 'area', 'combo', 'comboArea'].includes(type);
+  const showAxes = !PIE_LIKE.has(type) && !['sunburst', 'treemap', 'heatmap', 'gauge', 'kpi', 'radar', 'filledRadar'].includes(type);
   return (
-    <Modal title={<span className="flex items-center gap-2"><BarChart3 className="h-4 w-4 text-blue-600" />Chart</span>} onClose={onClose} width={640}
+    <Modal title={<span className="flex items-center gap-2"><BarChart3 className="h-4 w-4 text-blue-600" />Chart</span>} onClose={onClose} width={780}
       footer={<>{err && <span className="mr-auto text-xs text-red-600">{err}</span>}<Btn onClick={onClose}>Cancel</Btn><Btn variant="primary" onClick={save}>Apply</Btn></>}>
       <div className="space-y-3">
         <Field group label="Chart type">
-          <div className="grid grid-cols-2 gap-1 sm:grid-cols-3">
-            {CHART_TYPES.map(t => <button type="button" key={t.type} onClick={() => setType(t.type)} className={cx('rounded-md border px-2 py-1.5 text-left text-xs', type === t.type ? 'border-blue-600 bg-blue-50 font-medium text-blue-800' : 'border-slate-200 text-slate-700 hover:bg-slate-50')}>{t.label}</button>)}
+          <div className="grid gap-2 sm:grid-cols-[11rem_minmax(0,1fr)]">
+            <div className="flex gap-1 overflow-x-auto sm:flex-col sm:overflow-visible" role="tablist" aria-label="Chart families">
+              {CHART_FAMILIES.map(f => (
+                <button type="button" role="tab" aria-selected={family === f.family} key={f.family} onClick={() => setFamily(f.family)}
+                  className={cx('shrink-0 whitespace-nowrap rounded-md px-2 py-1 text-left text-xs', family === f.family ? 'bg-blue-50 font-semibold text-blue-800' : 'text-slate-600 hover:bg-slate-100', CHART_TYPES.some(k => k.family === f.family && k.type === type) && family !== f.family && 'text-blue-700')}>{f.label}</button>
+              ))}
+            </div>
+            <div>
+              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+                {kinds.map(k => (
+                  <button type="button" key={k.type} onClick={() => pickType(k.type)} title={k.hint} aria-pressed={type === k.type}
+                    className={cx('flex items-center gap-2 rounded-md border px-2 py-1.5 text-left text-xs', type === k.type ? 'border-blue-600 bg-blue-50 font-medium text-blue-800' : 'border-slate-200 text-slate-700 hover:bg-slate-50')}>
+                    <ChartThumb type={k.type} className="h-7 w-10 shrink-0" />{k.label}
+                  </button>
+                ))}
+              </div>
+              {hint && <p className="mt-1.5 text-xs text-slate-500">{CHART_LABEL[type]}: {hint}.</p>}
+            </div>
           </div>
         </Field>
-        <Field label="Chart title"><TextInput value={title} onChange={e => setTitle(e.target.value)} placeholder="Automatic" /></Field>
 
         <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50/60 p-3">
           <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">What to show</div>
-          <Field label={round(type) ? 'Slices (categories)' : 'X axis (categories)'}>
-            <Select aria-label="X axis" value={String(xBy)} onChange={v => { setXBy(+v); setErr(''); if (+v === split) setSplit(undefined); }}
-              options={[...(xBy === NONE ? [{ value: String(NONE), label: 'Choose a column…' }] : []), ...cols, { value: String(TABLE), label: 'Use the cells as laid out (no grouping)' }]} />
-          </Field>
-          {xBy !== TABLE ? (
-            <>
-              <Field group label={round(type) ? 'Size of each slice' : 'Y axis (values)'}>
-                <div className="space-y-1.5">
-                  {measures.map((m, i) => (
-                    <div key={i} className="grid grid-cols-[9rem_auto_minmax(0,1fr)_1.75rem] items-center gap-2">
-                      <Select aria-label={`Y value ${i + 1} calculation`} value={m.fn}
-                        onChange={v => { const fn = v as SummarizeFn; const ok = ofOptions(fn).some(o => o.value === (m.value === undefined ? '' : String(m.value))); setMeasure(i, { fn, value: ok ? m.value : fn === 'count' ? undefined : (ofOptions(fn)[0] ? +ofOptions(fn)[0].value : undefined) }); }}
-                        options={(Object.keys(SUMMARIZE_LABEL) as SummarizeFn[]).map(f => ({ value: f, label: SUMMARIZE_LABEL[f] }))} />
-                      <span className="text-xs text-slate-500">of</span>
-                      <Select aria-label={`Y value ${i + 1} column`} value={m.value === undefined ? '' : String(m.value)}
-                        onChange={v => setMeasure(i, { ...m, value: v === '' ? undefined : +v })}
-                        options={[...(m.fn !== 'count' && m.value === undefined ? [{ value: '', label: 'Choose a column…' }] : []), ...ofOptions(m.fn)]} />
-                      {measures.length > 1 ? <button type="button" title="Remove this value" className="rounded p-1 text-slate-500 hover:bg-red-50 hover:text-red-600" onClick={() => setMeasures(ms => ms.filter((_, j) => j !== i))}><Trash2 className="h-3.5 w-3.5" /></button> : <span />}
-                    </div>
-                  ))}
-                  {split === undefined && !round(type) && <button type="button" className="text-xs font-medium text-blue-700 hover:underline" onClick={() => setMeasures(ms => [...ms, { fn: 'sum', value: source.numeric.findIndex((n, j) => n && j !== xBy) >= 0 ? source.numeric.findIndex((n, j) => n && j !== xBy) : undefined }])}>+ Add another value</button>}
-                </div>
+          {type === 'histogram' ? (
+            <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_9rem]">
+              <Field label="Numbers to group into ranges">
+                <Select aria-label="Histogram column" value={String(xBy)} onChange={v => { setXBy(+v); setErr(''); }}
+                  options={[...(xBy === NONE ? [{ value: String(NONE), label: 'Choose a column…' }] : []), ...numCols, { value: String(TABLE), label: 'Use the cells as laid out' }]} />
               </Field>
-              <div className="grid gap-2 sm:grid-cols-2">
-                {!round(type) && (
-                  <Field label="Split into series by (legend)">
-                    <Select aria-label="Split by" value={split === undefined ? '' : String(split)} onChange={v => { setSplit(v === '' ? undefined : +v); if (v !== '') setMeasures(ms => ms.slice(0, 1)); }}
-                      options={[{ value: '', label: 'None' }, ...cols.filter(o => +o.value !== xBy)]} />
-                  </Field>
-                )}
-                <Field label="Order">
-                  <Select aria-label="Order" value={order} onChange={v => setOrder(v as typeof order)}
-                    options={[{ value: 'value', label: 'Biggest first' }, { value: 'label', label: 'A to Z / oldest first' }, { value: 'none', label: 'As in the sheet' }]} />
-                </Field>
-              </div>
-            </>
+              <Field label="Number of bins"><TextInput type="number" min={1} max={60} value={bins} placeholder="Automatic" onChange={e => setBins(e.target.value)} /></Field>
+            </div>
+          ) : type === 'boxWhisker' ? (
+            <div className="grid gap-2 sm:grid-cols-2">
+              <Field label="Numbers">
+                <Select aria-label="Box values" value={measures[0]?.value === undefined ? '' : String(measures[0].value)} onChange={v => setMeasure(0, { fn: 'avg', value: v === '' ? undefined : +v })}
+                  options={[...(measures[0]?.value === undefined ? [{ value: '', label: 'Choose a column…' }] : []), ...numCols]} />
+              </Field>
+              <Field label="One box per">
+                <Select aria-label="Box groups" value={String(xBy < 0 && xBy !== TABLE ? NOGROUP : xBy)} onChange={v => { setXBy(+v); setErr(''); }}
+                  options={[{ value: String(NOGROUP), label: 'One box for all the numbers' }, ...cols.filter(o => +o.value !== measures[0]?.value), { value: String(TABLE), label: 'Each column as laid out' }]} />
+              </Field>
+            </div>
           ) : (
-            <Checkbox checked={rowsSeries} onChange={setRowsSeries} label="Series in rows (switch row/column)" />
+            <>
+              <Field label={xLabel}>
+                <Select aria-label="X axis" value={String(xBy)} onChange={v => { setXBy(+v); setErr(''); if (+v === split) setSplit(undefined); }}
+                  options={[...(xBy === NONE || xBy === NOGROUP ? [{ value: String(NONE), label: 'Choose a column…' }] : []), ...cols, { value: String(TABLE), label: 'Use the cells as laid out (no grouping)' }]} />
+              </Field>
+              {xBy !== TABLE ? (
+                <>
+                  <Field group label={PIE_LIKE.has(type) ? 'Size of each slice' : type === 'heatmap' ? 'Colour by' : type === 'gauge' || type === 'kpi' ? 'Number to show (added up)' : 'Values'}>
+                    <div className="space-y-1.5">
+                      {measures.map((m, i) => (
+                        <div key={i} className="grid grid-cols-[9rem_auto_minmax(0,1fr)_1.75rem] items-center gap-2">
+                          <Select aria-label={`Y value ${i + 1} calculation`} value={m.fn}
+                            onChange={v => { const fn = v as SummarizeFn; const ok = ofOptions(fn).some(o => o.value === (m.value === undefined ? '' : String(m.value))); setMeasure(i, { fn, value: ok ? m.value : fn === 'count' ? undefined : (ofOptions(fn)[0] ? +ofOptions(fn)[0].value : undefined) }); }}
+                            options={(Object.keys(SUMMARIZE_LABEL) as SummarizeFn[]).map(f => ({ value: f, label: SUMMARIZE_LABEL[f] }))} />
+                          <span className="text-xs text-slate-500">of</span>
+                          <Select aria-label={`Y value ${i + 1} column`} value={m.value === undefined ? '' : String(m.value)}
+                            onChange={v => setMeasure(i, { ...m, value: v === '' ? undefined : +v })}
+                            options={[...(m.fn !== 'count' && m.value === undefined ? [{ value: '', label: 'Choose a column…' }] : []), ...ofOptions(m.fn)]} />
+                          {measures.length > 1 ? <button type="button" title="Remove this value" className="rounded p-1 text-slate-500 hover:bg-red-50 hover:text-red-600" onClick={() => setMeasures(ms => ms.filter((_, j) => j !== i))}><Trash2 className="h-3.5 w-3.5" /></button> : <span />}
+                        </div>
+                      ))}
+                      {split === undefined && !oneValue && !nested && <button type="button" className="text-xs font-medium text-blue-700 hover:underline" onClick={() => setMeasures(ms => [...ms, { fn: 'sum', value: source.numeric.findIndex((n, j) => n && j !== xBy) >= 0 ? source.numeric.findIndex((n, j) => n && j !== xBy) : undefined }])}>+ Add another value</button>}
+                      {(type === 'scatter' || type === 'scatterLines' || type === 'bubble') && <p className="text-xs text-slate-500">The first value is X, the second is Y{type === 'bubble' ? ', the third sets the bubble size' : ''}. Each {headers[xBy] ?? 'category'} is one point.</p>}
+                    </div>
+                  </Field>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    {!oneValue && (
+                      <Field label={splitLabel}>
+                        <Select aria-label="Split by" value={split === undefined ? '' : String(split)} onChange={v => { setSplit(v === '' ? undefined : +v); if (v !== '') setMeasures(ms => ms.slice(0, 1)); }}
+                          options={[{ value: '', label: 'None' }, ...cols.filter(o => +o.value !== xBy)]} />
+                      </Field>
+                    )}
+                    <Field label="Order">
+                      <Select aria-label="Order" value={order} onChange={v => setOrder(v as typeof order)}
+                        options={[{ value: 'value', label: 'Biggest first' }, { value: 'label', label: 'A to Z / oldest first' }, { value: 'none', label: 'As in the sheet' }]} />
+                    </Field>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <Checkbox checked={rowsSeries} onChange={setRowsSeries} label="Series in rows (switch row/column)" />
+                  {type === 'stock' && <p className="text-xs text-slate-500">Lay the columns out as Date, High, Low, Close (or Date, Open, High, Low, Close).</p>}
+                </>
+              )}
+            </>
           )}
         </div>
 
         <Field label="Data range" hint="The cells the columns above come from. Headings in the first row name them.">
           <TextInput value={ref} onChange={e => { setRef(e.target.value); setErr(''); }} className="font-mono" />
         </Field>
-        <div className="grid gap-2 sm:grid-cols-2">
-          <Field label="Legend"><Select value={legend} onChange={v => setLegend(v as typeof legend)} options={[{ value: 'auto', label: 'Automatic' }, { value: 'top', label: 'Top' }, { value: 'bottom', label: 'Bottom' }, { value: 'right', label: 'Right' }, { value: 'none', label: 'None' }]} /></Field>
-          <div className="flex flex-col justify-end gap-1.5 pb-1">
-            <Checkbox checked={labels} onChange={setLabels} label="Data labels" />
-            {!['pie', 'donut', 'scatter'].includes(type) && <Checkbox checked={trend} onChange={setTrend} label="Linear trendline" />}
+
+        <div className="space-y-3 rounded-lg border border-slate-200 p-3">
+          <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Format</div>
+          <Field label="Chart title"><TextInput value={title} onChange={e => setTitle(e.target.value)} placeholder="Automatic" /></Field>
+          <Field group label="Colours">
+            <div className="flex flex-wrap gap-1.5">
+              {CHART_PALETTES.map((p, i) => (
+                <button type="button" key={p.name} title={p.name} aria-pressed={palette === i} onClick={() => setPalette(i)}
+                  className={cx('flex items-center gap-0.5 rounded-md border px-1.5 py-1', palette === i ? 'border-blue-600 ring-2 ring-blue-500/30' : 'border-slate-200 hover:bg-slate-50')}>
+                  {p.colors.slice(0, 6).map(c => <span key={c} className="block h-3 w-2.5 rounded-sm" style={{ background: c }} />)}
+                  <span className="ml-1 text-[11px] text-slate-600">{p.name}</span>
+                </button>
+              ))}
+            </div>
+          </Field>
+          {showAxes && (
+            <div className="grid gap-2 sm:grid-cols-2">
+              <Field label="Category axis title"><TextInput value={xTitle} onChange={e => setXTitle(e.target.value)} placeholder="None" /></Field>
+              <Field label="Value axis title"><TextInput value={yTitle} onChange={e => setYTitle(e.target.value)} placeholder="None" /></Field>
+            </div>
+          )}
+          {type === 'gauge' && (
+            <div className="grid gap-2 sm:grid-cols-2">
+              <Field label="Maximum"><TextInput type="number" value={max} placeholder="Automatic" onChange={e => setMax(e.target.value)} /></Field>
+              <Field label="Target (needle)"><TextInput type="number" value={target} placeholder="None" onChange={e => setTarget(e.target.value)} /></Field>
+            </div>
+          )}
+          <div className="grid gap-2 sm:grid-cols-2">
+            <Field label="Legend"><Select value={legend} onChange={v => setLegend(v as typeof legend)} options={[{ value: 'auto', label: 'Automatic' }, { value: 'top', label: 'Top' }, { value: 'bottom', label: 'Bottom' }, { value: 'right', label: 'Right' }, { value: 'none', label: 'None' }]} /></Field>
+            <div className="flex flex-col justify-end gap-1.5 pb-1">
+              <Checkbox checked={labels} onChange={setLabels} label="Data labels" />
+              {showAxes && <Checkbox checked={grid} onChange={setGrid} label="Gridlines" />}
+              {showTrend && <Checkbox checked={trend} onChange={setTrend} label="Linear trendline" />}
+            </div>
           </div>
         </div>
       </div>
