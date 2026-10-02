@@ -20,6 +20,7 @@ import { VersionsDialog, ExplainDialog, AskDialog } from '../insights/Insights';
 import { PrintPreviewDialog } from './SheetPrint';
 import { RecommendDialog } from '../report/Recommend';
 import { InsightsDialog } from '../insights/AutoInsights';
+import { AnomalyDialog } from '../insights/AnomalyScan';
 import { DoctorDialog, AlertsDialog, WebDataDialog, WebAutoRefresh } from '../insights/Automation';
 import { CommandPalette } from '../shell/CommandPalette';
 import { ExchangeRatesDialog } from './CurrencyDialog';
@@ -51,6 +52,7 @@ function DialogSwitch() {
     case 'alerts': return <AlertsDialog onClose={close} />;
     case 'web': return <WebDataDialog onClose={close} />;
     case 'fx': return <ExchangeRatesDialog onClose={close} />;
+    case 'anomalies': return <AnomalyDialog onClose={close} />;
     case 'ask': return <AskDialog onClose={close} initial={(dialog.payload as { q?: string } | undefined)?.q} />;
     case 'macros': return <MacroDialog onClose={close} initial={dialog.payload as MacroInitial | undefined} />;
     default: return null;
