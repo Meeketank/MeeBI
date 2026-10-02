@@ -3,7 +3,8 @@ import { dataForChart } from '../../engine/sheetChart';
 import { checkDataQuietly, autopilot } from '../insights/Automation';
 import { useStore } from '../../store/store';
 import { createWorkbook } from '../../engine/workbook';
-import { importFile, mergeImport } from '../../io/importer';
+import { mergeImport } from '../../io/importer';
+import { importFileInBackground } from '../../io/importAsync';
 import { workbookFromFile, workbookToBlob } from '../../io/persist';
 import { exportXlsx, exportCsv, downloadBlob } from '../../io/exporter';
 import { sampleWorkbook } from '../../io/sample';
@@ -36,7 +37,8 @@ export async function openFile(file: File) {
       return;
     }
     if (/\.xlsm$/i.test(file.name)) s.toast('VBA macros in .xlsm files cannot run in a browser, but the data was imported. Recreate macros under Developer > Macros.', 'info');
-    const res = await importFile(file, s.wb.settings.dateOrder);
+    if (file.size > 2_000_000) s.toast(`Opening ${file.name}...`, 'info');
+    const res = await importFileInBackground(file, s.wb.settings.dateOrder);
     const base = createWorkbook(file.name.replace(/\.[^.]+$/, ''));
     const wb = mergeImport(base, res, true);
     s.openWorkbook(wb);
@@ -64,7 +66,7 @@ export async function importIntoWorkbook(file?: File) {
   if (!f) return;
   const s = useStore.getState();
   try {
-    const res = await importFile(f, s.wb.settings.dateOrder);
+    const res = await importFileInBackground(f, s.wb.settings.dateOrder);
     const before = s.wb.sheets.length;
     s.commit(`Import ${f.name}`, wb => mergeImport(wb, res, false));
     const added = useStore.getState().wb.sheets.slice(before);

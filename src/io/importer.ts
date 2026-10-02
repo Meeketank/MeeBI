@@ -10,6 +10,7 @@ import { parseCsvText, detectDateOrder, typeGrid } from './csv';
 import { formatValue } from '../engine/format';
 import { detectTables } from './detect';
 import { fixColumnTypes } from './typefix';
+import { parseInput } from '../engine/values';
 
 export interface ImportedTable { sheetName: string; range: Range; name?: string }
 export interface ImportResult { sheets: Sheet[]; tables: ImportedTable[]; warnings: string[]; names?: NamedRange[] }
@@ -40,6 +41,24 @@ export function importCsv(text: string, baseName: string, fallbackOrder: 'dmy' |
   const order = detectDateOrder(sample, fallbackOrder === 'mdy' ? 'mdy' : 'dmy');
   const { rows, colFormats } = typeGrid(grid, order, 1);
   const sheet = createSheet(sanitizeSheetName(baseName || 'Data'), rows);
+  // a CSV can hold more than one table (blank rows between, or a second heading row);
+  // then each table gets its own formats instead of one per column for the whole sheet
+  const found = rows.length < 200_000 ? detectTables(sheet) : [];
+  if (found.length > 1) {
+    const tables: ImportedTable[] = [];
+    for (const { range: rg } of found) {
+      for (let c = rg.c1; c <= rg.c2; c++) {
+        const votes = new Map<string, number>();
+        for (let r = rg.r1 + 1; r <= rg.r2; r++) { const f = typeof rows[r]?.[c] === 'number' ? parseInput(grid[r]?.[c] ?? '', order).format : undefined; if (f) votes.set(f, (votes.get(f) ?? 0) + 1); }
+        const nf = [...votes].sort((a, b) => b[1] - a[1])[0]?.[0];
+        if (nf) for (let r = rg.r1 + 1; r <= rg.r2; r++) if (typeof rows[r]?.[c] === 'number') sheet.styles[cellKey(r, c)] = { nf };
+      }
+      styleHeaderRow(sheet, rg.r1, rg.c1, rg.c2);
+      if ((rg.r2 - rg.r1 + 1) * (rg.c2 - rg.c1 + 1) >= 4) tables.push({ sheetName: sheet.name, range: rg });
+    }
+    autoWidths(sheet);
+    return { sheets: [sheet], tables, warnings: [] };
+  }
   for (const [c, f] of Object.entries(colFormats)) sheet.colStyles[+c] = { nf: f };
   sheet.freeze = { rows: 1, cols: 0 };
   autoWidths(sheet);

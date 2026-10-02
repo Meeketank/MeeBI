@@ -78,6 +78,7 @@ export interface Sheet {
   tabColor?: string;
   hidden?: boolean;                      // hidden sheet: no tab, still usable in formulas (right-click a tab → Unhide)
   validations?: DataValidation[];
+  headerBlocks?: Range[];                // tables found by auto-format (heading row first); their heading stays in view while scrolling
   notes?: Record<string, string>;        // "r:c" -> cell note / comment
   links?: Record<string, string>;        // "r:c" -> hyperlink URL
   protected?: boolean;                   // sheet protection (locked cells can't be edited)

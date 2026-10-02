@@ -141,7 +141,7 @@ export function Ribbon() {
               <AutoTile icon={<Rocket className="h-4 w-4" />} tone="violet" label="Do everything" title="Autopilot: clean the data, build dashboards and show what stands out" onClick={() => { void autopilot(); }} />
             </Group>
             <Group label="This sheet">
-              <AutoTile icon={<Sparkles className="h-4 w-4" />} tone="violet" label="Auto-format" title="Title, bold centred headings, alignment by column, number formats, readable colours, frozen heading, fitted widths" onClick={() => { const ch = s().autoFormat(); s().toast(ch.length ? `Auto-format: ${ch.join(', ')}.` : 'This sheet is already tidy.', ch.length ? 'success' : 'info'); }} />
+              <AutoTile icon={<Sparkles className="h-4 w-4" />} tone="violet" label="Auto-format" title="Finds every table on the sheet and gives each one a title, bold centred headings, alignment by column, number formats, readable colours and fitted widths; headings stay in view while scrolling" onClick={() => { const ch = s().autoFormat(); s().toast(ch.length ? `Auto-format: ${ch.join(', ')}.` : 'This sheet is already tidy.', ch.length ? 'success' : 'info'); }} />
               <AutoTile icon={<Stethoscope className="h-4 w-4" />} tone="emerald" label="Clean data" title="Data Doctor: find and fix spaces, text numbers, text dates, spelling variants, duplicates and empty rows" onClick={() => ui.open('doctor')} />
             </Group>
             <Group label="Understand">
@@ -230,7 +230,7 @@ export function Ribbon() {
                 { label: 'Clear rules from sheet', onClick: () => s().removeCondFormats(null) },
               ]} />
               <Menu trigger={o => <MenuTrigger open={o} label="As table" icon={<Table2 className="h-4 w-4" />} />} items={TABLE_THEME_NAMES.map(n => ({ label: n[0].toUpperCase() + n.slice(1), onClick: () => formatAsTable(n) }))} />
-              <RibbonBig icon={<Sparkles className="h-4 w-4 text-violet-600" />} label="Auto-format" title="Auto-format: remove empty rows/columns on top, style and freeze the header, number formats, fit widths" onClick={() => { const ch = s().autoFormat(); s().toast(ch.length ? `Auto-format: ${ch.join(', ')}.` : 'This sheet is already tidy.', ch.length ? 'success' : 'info'); }} />
+              <RibbonBig icon={<Sparkles className="h-4 w-4 text-violet-600" />} label="Auto-format" title="Auto-format: remove empty rows/columns on top, style every table on the sheet, keep headings in view, number formats, fit widths" onClick={() => { const ch = s().autoFormat(); s().toast(ch.length ? `Auto-format: ${ch.join(', ')}.` : 'This sheet is already tidy.', ch.length ? 'success' : 'info'); }} />
               <Menu trigger={o => <MenuTrigger open={o} label="Cell styles" />} items={cellStyles.map(c => ({ label: c.label, onClick: () => { if (!Object.keys(c.style).length) s().clearRange(sheet.id, range(), 'formats'); else set(c.style); } }))} />
             </Group>
             <Group label="Cells">

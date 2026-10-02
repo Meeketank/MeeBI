@@ -352,6 +352,11 @@ export function insertOrDelete(wb: Workbook, sid: string, axis: Axis, at: number
     notes: sheet.notes && shiftStyles(sheet.notes, axis, at, n),
     links: sheet.links && shiftStyles(sheet.links, axis, at, n),
     unlocked: sheet.unlocked && shiftStyles(sheet.unlocked, axis, at, n),
+    headerBlocks: sheet.headerBlocks?.flatMap(b => {
+      if (axis === 'row' && del && at <= b.r1 && b.r1 < at + count) return [];   // its heading row is gone
+      const range = shiftRange(b, axis, at, n);
+      return range ? [range] : [];
+    }),
     validations: sheet.validations?.map(v => { const range = shiftRange(v.range, axis, at, n); return range ? { ...v, range } : null; }).filter((v): v is NonNullable<typeof v> => !!v),
     rowCount: axis === 'row' ? Math.max(DEFAULT_ROWS, sheet.rowCount + n) : sheet.rowCount,
     colCount: axis === 'col' ? Math.max(DEFAULT_COLS, sheet.colCount + n) : sheet.colCount,
@@ -450,12 +455,14 @@ export function currentRegion(sheet: Sheet, r: number, c: number): Range {
   let rg: Range = { r1: r, c1: c, r2: r, c2: c };
   const rowHas = (row: number, c1: number, c2: number) => { const x = sheet.rows[row]; if (!x) return false; for (let i = Math.max(0, c1); i <= c2; i++) if (!blank(x[i])) return true; return false; };
   const colHas = (col: number, r1: number, r2: number) => { if (col < 0) return false; for (let i = Math.max(0, r1); i <= r2; i++) if (!blank(sheet.rows[i]?.[col])) return true; return false; };
+  // grow a whole run of rows or columns at a time: one step per row would stop
+  // early on big sheets and costs a full column scan for every row added
   for (let guard = 0; guard < 10000; guard++) {
     let grew = false;
-    if (rg.r1 > 0 && rowHas(rg.r1 - 1, rg.c1 - 1, rg.c2 + 1)) { rg = { ...rg, r1: rg.r1 - 1 }; grew = true; }
-    if (rowHas(rg.r2 + 1, rg.c1 - 1, rg.c2 + 1)) { rg = { ...rg, r2: rg.r2 + 1 }; grew = true; }
-    if (rg.c1 > 0 && colHas(rg.c1 - 1, rg.r1 - 1, rg.r2 + 1)) { rg = { ...rg, c1: rg.c1 - 1 }; grew = true; }
-    if (colHas(rg.c2 + 1, rg.r1 - 1, rg.r2 + 1)) { rg = { ...rg, c2: rg.c2 + 1 }; grew = true; }
+    while (rg.r1 > 0 && rowHas(rg.r1 - 1, rg.c1 - 1, rg.c2 + 1)) { rg = { ...rg, r1: rg.r1 - 1 }; grew = true; }
+    while (rg.r2 + 1 < sheet.rows.length && rowHas(rg.r2 + 1, rg.c1 - 1, rg.c2 + 1)) { rg = { ...rg, r2: rg.r2 + 1 }; grew = true; }
+    while (rg.c1 > 0 && colHas(rg.c1 - 1, rg.r1 - 1, rg.r2 + 1)) { rg = { ...rg, c1: rg.c1 - 1 }; grew = true; }
+    while (colHas(rg.c2 + 1, rg.r1 - 1, rg.r2 + 1)) { rg = { ...rg, c2: rg.c2 + 1 }; grew = true; }
     if (!grew) break;
   }
   return rg;
