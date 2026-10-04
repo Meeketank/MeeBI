@@ -88,6 +88,9 @@ async function connectDesktop() {
     saveFile: async (blob, name) => invoke<string | null>('save_file', new Uint8Array(await blob.arrayBuffer()), { headers: { 'x-file-name': encodeURIComponent(name) } }),
   };
   document.documentElement.dataset.desktop = bridge.platform;
+  // features look for optional native helpers on window.meebiDesktop (for example `db` for the
+  // database connectors, see docs/desktop-data-bridge.md); they appear here as the app gains them
+  (window as unknown as Record<string, unknown>).meebiDesktop = bridge;
 
   // exports (Excel, CSV, Power BI, images) open the native Save As dialog
   setNativeSave((blob, name) => {
