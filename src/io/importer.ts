@@ -265,14 +265,21 @@ export function parseValidations(sheetXml: string): DataValidation[] {
     let rule: ValidationRule;
     if (type === 'list') rule = { kind: 'list', source: /^".*"$/.test(f1) ? f1.slice(1, -1) : '=' + f1 };
     else if (type === 'custom') rule = { kind: 'custom', formula: '=' + f1 };
-    else if (type === 'whole' || type === 'decimal' || type === 'date' || type === 'textLength') rule = { kind: type, op: DV_OPS[/\boperator="([^"]+)"/.exec(head)?.[1] ?? 'between'] ?? 'between', v1: f1, v2: f2 };
+    else if (type === 'whole' || type === 'decimal' || type === 'date' || type === 'time' || type === 'textLength') rule = { kind: type, op: DV_OPS[/\boperator="([^"]+)"/.exec(head)?.[1] ?? 'between'] ?? 'between', v1: f1, v2: f2 };
     else continue;
-    const strict = !/\berrorStyle="(warning|information)"/.test(head);
+    const style = /\berrorStyle="(warning|information)"/.exec(head)?.[1] as 'warning' | 'information' | undefined;
+    const strict = !style;
     const prompt = /\bprompt="([^"]*)"/.exec(head)?.[1], error = /\berror="([^"]*)"/.exec(head)?.[1];
+    const promptTitle = /\bpromptTitle="([^"]*)"/.exec(head)?.[1], errorTitle = /\berrorTitle="([^"]*)"/.exec(head)?.[1];
+    const extra: Partial<DataValidation> = {};
+    if (style) extra.errorStyle = style;
+    if (promptTitle) extra.inputTitle = unxml(promptTitle);
+    if (errorTitle) extra.errorTitle = unxml(errorTitle);
+    if (/\bshowDropDown="(1|true)"/.test(head)) extra.dropdown = false; // the attribute name is backwards in the file format
     for (const part of sqref.trim().split(/\s+/)) {
       const range = parseRange(part);
       if (!range) continue;
-      out.push({ id: newId('dv'), range, rule, allowBlank: /\ballowBlank="(1|true)"/.test(head), strict, inputMessage: prompt ? unxml(prompt) : undefined, errorMessage: error ? unxml(error) : undefined });
+      out.push({ id: newId('dv'), range, rule, allowBlank: /\ballowBlank="(1|true)"/.test(head), strict, inputMessage: prompt ? unxml(prompt) : undefined, errorMessage: error ? unxml(error) : undefined, ...extra });
     }
   }
   return mergeValidations(out);
@@ -282,7 +289,7 @@ export function parseValidations(sheetXml: string): DataValidation[] {
 function mergeValidations(list: DataValidation[]): DataValidation[] {
   const groups = new Map<string, DataValidation[]>();
   for (const v of list) {
-    const key = JSON.stringify([v.rule, v.allowBlank, v.strict, v.inputMessage, v.errorMessage]);
+    const key = JSON.stringify([v.rule, v.allowBlank, v.strict, v.inputMessage, v.errorMessage, v.errorStyle, v.inputTitle, v.errorTitle, v.dropdown]);
     (groups.get(key) ?? groups.set(key, []).get(key)!).push(v);
   }
   const out: DataValidation[] = [];

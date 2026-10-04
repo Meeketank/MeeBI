@@ -5,7 +5,8 @@ import { TopBar } from './ui/shell/TopBar';
 import { NavRail, Toasts, DropZone, StartScreen } from './ui/shell/Shell';
 import { Ribbon } from './ui/grid/Ribbon';
 import { FormulaBar } from './ui/grid/FormulaBar';
-import { Grid } from './ui/grid/Grid';
+import { SplitGrid } from './ui/grid/SplitGrid';
+import { ValidationAlertHost } from './ui/grid/GridTools';
 import { SheetTabs } from './ui/grid/SheetTabs';
 import { GridDialogs } from './ui/grid/Dialogs';
 import { ObjectDialogs } from './ui/grid/SheetObjects';
@@ -23,7 +24,7 @@ function SheetView() {
     <div className="flex min-h-0 flex-1 flex-col">
       <Ribbon />
       <FormulaBar />
-      <Grid />
+      <SplitGrid />
       <SheetTabs />
     </div>
   );
@@ -72,6 +73,7 @@ function Workspace() {
         </main>
       </div>
       <GridDialogs />
+      <ValidationAlertHost />
       <ObjectDialogs />
       <ExtraDialogs />
       <SheetPrintHost />

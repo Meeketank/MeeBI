@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { FunctionSquare, X, Check, Lightbulb, Wrench } from 'lucide-react';
+import { FunctionSquare, X, Check, Lightbulb, Wrench, ChevronDown, ChevronUp, AlignLeft, Minus } from 'lucide-react';
+import { prettyFormula, compactFormula } from '../../engine/formula/pretty';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { useEdit, editTextFor } from './edit';
@@ -34,6 +35,9 @@ export function FormulaBar() {
   // Format Cells → Protection → Hidden: on a protected sheet the formula stays out of sight
   const hidden = !!sheet.protected && !sheet.unlocked?.[`${anchor.r}:${anchor.c}`] && !!getStyle(sheet, anchor.r, anchor.c)?.hideFx;
   const text = hidden ? '' : editTextFor(sheet, anchor.r, anchor.c, engine.getValue(sheet.id, anchor.r, anchor.c));
+  // a cell filled by a dynamic array shows the formula it came from, greyed out (it can't be edited there)
+  const spill = !text && !hidden ? engine.spillRangeAt(sheet.id, anchor.r, anchor.c) : null;
+  const ghost = spill && (spill.r1 !== anchor.r || spill.c1 !== anchor.c) ? String(getRaw(sheet, spill.r1, spill.c1) ?? '') : '';
 
   const jump = () => {
     const s = useStore.getState();
@@ -62,6 +66,18 @@ export function FormulaBar() {
     focusGridSoon();
   };
 
+  const expanded = useUi(u => u.barExpanded);
+  const shown = edit.active ? edit.text : text;
+  const isF = shown.startsWith('=') && shown.length > 1;
+  /** rewrite the formula's layout (indented lines, or one line); the calculation doesn't change */
+  const relayout = (fn: (t: string) => string) => {
+    const next = fn(shown);
+    if (next === shown) return;
+    if (edit.active) { edit.setText(next, next.length); return; }
+    const err = useStore.getState().setCellInput(sheet.id, anchor.r, anchor.c, next);
+    if (err) useStore.getState().toast(err, 'error');
+  };
+
   const startBarEdit = () => {
     if (useEdit.getState().active) { useEdit.setState({ origin: 'bar' }); return; }
     edit.start(sheet.id, anchor.r, anchor.c, text, 'edit', 'bar');
@@ -88,9 +104,14 @@ export function FormulaBar() {
         ) : <span className="hidden w-[52px] sm:block" />}
         <button type="button" className="rounded p-1 hover:bg-slate-100 hover:text-blue-600" title="Insert function" onClick={() => useUi.getState().open('insertFunction')}><FunctionSquare className="h-4 w-4" /></button>
       </div>
-      <EditorInput variant="bar" readOnlyText={text} onFocusBar={startBarEdit}
-        className="block min-h-7 w-full px-2 py-1 font-mono text-[13px] leading-5 text-slate-800"
-        style={{ maxHeight: 120 }} />
+      <EditorInput variant="bar" readOnlyText={text || ghost} onFocusBar={startBarEdit} highlight={!ghost || edit.active} expanded={expanded}
+        className={`block min-h-7 w-full px-2 py-1 font-mono text-[13px] leading-5 ${ghost && !edit.active ? 'text-slate-400' : 'text-slate-800'}`} />
+      <div className="flex h-7 shrink-0 items-center text-slate-500">
+        {isF && !hidden && <button type="button" className="hidden rounded p-1 hover:bg-slate-100 hover:text-blue-600 sm:block" title="Lay the formula out over indented lines" onMouseDown={e => e.preventDefault()} onClick={() => { relayout(t => prettyFormula(t)); useUi.getState().setBarExpanded(true); }}><AlignLeft className="h-4 w-4" /></button>}
+        {isF && !hidden && /\n/.test(shown) && <button type="button" className="hidden rounded p-1 hover:bg-slate-100 hover:text-blue-600 sm:block" title="Put the formula back on one line" onMouseDown={e => e.preventDefault()} onClick={() => relayout(compactFormula)}><Minus className="h-4 w-4" /></button>}
+        <button type="button" className="rounded p-1 hover:bg-slate-100 hover:text-blue-600" title={expanded ? 'Collapse the formula bar (Ctrl+Shift+U)' : 'Expand the formula bar (Ctrl+Shift+U)'} aria-expanded={expanded}
+          onMouseDown={e => e.preventDefault()} onClick={() => useUi.getState().setBarExpanded(!expanded)}>{expanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}</button>
+      </div>
     </div>
     <FormulaAssist sheet={sheet} r={anchor.r} c={anchor.c} />
     </>

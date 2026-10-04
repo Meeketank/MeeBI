@@ -6,7 +6,8 @@
 import { lettersToCol, colToLetters, quoteSheetName } from '../address';
 
 export interface RefPart { row?: number; col?: number; rowAbs: boolean; colAbs: boolean }
-export interface RefInfo { sheet?: string; a: RefPart; b?: RefPart }
+/** `spill`: A1# — the whole dynamic array that spills from A1. */
+export interface RefInfo { sheet?: string; a: RefPart; b?: RefPart; spill?: boolean }
 
 export interface StructInfo {
   table?: string;                 // undefined → table containing the formula cell
@@ -61,6 +62,8 @@ function readRef(src: string, i: number, sheet?: string): { ref: RefInfo; len: n
           return { ref: { sheet, a, b: parseCellPart(m2) }, len: len + 1 + m2[0].length };
         }
       }
+      // A1# is the spill range of the dynamic array in A1 (an error literal never follows a reference)
+      if (rest[len] === '#' && !ERRORS.some(x => rest.slice(len, len + x.length).toUpperCase() === x)) return { ref: { sheet, a, spill: true }, len: len + 1 };
       return { ref: { sheet, a }, len };
     }
   }
@@ -231,7 +234,7 @@ export function tokenize(src: string): Token[] {
     }
     const two = src.slice(i, i + 2);
     if (two === '<=' || two === '>=' || two === '<>' || two === '&&' || two === '||') { out.push({ t: 'op', v: two, s: two }); i += 2; continue; }
-    if ('+-*/^&=<>%'.includes(ch)) { out.push({ t: 'op', v: ch, s: ch }); i++; continue; }
+    if ('+-*/^&=<>%@'.includes(ch)) { out.push({ t: 'op', v: ch, s: ch }); i++; continue; }
     if (ch === '(' || ch === ')' || ch === ',' || ch === ';' || ch === '{' || ch === '}') {
       out.push({ t: ch, s: ch } as Token); i++; continue;
     }
@@ -313,6 +316,8 @@ export function parse(src: string): Node {
       case 'name': return { k: 'name', v: t.v };
       case 'op':
         if (t.v === '-' || t.v === '+') return { k: 'un', op: t.v, e: expr(PREFIX_PREC) };
+        // @ is implicit intersection: one value from a range, in the formula's own row or column
+        if (t.v === '@') return { k: 'un', op: '@', e: expr(PERCENT_PREC + 1) };
         throw new FormulaSyntaxError(`Unexpected operator ${t.v}`);
       case '(': {
         const e = expr(0);
@@ -384,6 +389,7 @@ export function refToString(ref: RefInfo): string {
   const kind = ref.a.row === undefined ? 'col' : ref.a.col === undefined ? 'row' : 'cell';
   let s = partToString(ref.a, kind);
   if (ref.b) s += ':' + partToString(ref.b, kind);
+  else if (ref.spill) s += '#';
   return ref.sheet !== undefined ? `${quoteSheetName(ref.sheet)}!${s}` : s;
 }
 

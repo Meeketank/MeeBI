@@ -2,9 +2,9 @@ import { useMemo, useState } from 'react';
 import { Plus, Trash2, Play, Circle, Square, Keyboard } from 'lucide-react';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
-import { Modal, Btn, TextInput, Select, Field, Checkbox, cx } from '../common';
+import { Modal, Btn, TextInput, TextArea, Select, Field, Checkbox, cx } from '../common';
 import { rangeToA1, parseRange, quoteSheetName, newId } from '../../engine/address';
-import { validationAt, listOptions } from '../../engine/validation';
+import { validationAt, listOptions, errorStyleOf } from '../../engine/validation';
 import type { DataValidation, ValidationRule, NamedRange, Macro } from '../../engine/types';
 import { runMacro, MACRO_API_DOC, type MacroResult } from '../../macros/runtime';
 import { translateEnglish } from '../../macros/english';
@@ -108,24 +108,56 @@ function ValidationDialog({ onClose }: { onClose: () => void }) {
   const [v2, setV2] = useState(existing && 'v2' in existing.rule ? existing.rule.v2 ?? '' : '');
   const [formula, setFormula] = useState(existing?.rule.kind === 'custom' ? existing.rule.formula : '=');
   const [allowBlank, setAllowBlank] = useState(existing?.allowBlank ?? true);
-  const [strict, setStrict] = useState(existing?.strict ?? true);
+  const [errorStyle, setErrorStyle] = useState<'stop' | 'warning' | 'information'>(existing ? errorStyleOf(existing) : 'stop');
+  const strict = errorStyle === 'stop';
+  const [inputTitle, setInputTitle] = useState(existing?.inputTitle ?? '');
   const [inputMessage, setInputMessage] = useState(existing?.inputMessage ?? '');
+  const [showInput, setShowInput] = useState(existing?.showInput ?? true);
+  const [errorTitle, setErrorTitle] = useState(existing?.errorTitle ?? '');
   const [errorMessage, setErrorMessage] = useState(existing?.errorMessage ?? '');
+  const [dropdown, setDropdown] = useState(existing?.dropdown ?? true);
+  const [tab, setTab] = useState<'settings' | 'input' | 'error'>('settings');
   const rule: ValidationRule = kind === 'list' ? { kind, source } : kind === 'custom' ? { kind, formula } : { kind, op, v1, v2 };
   const preview = useMemo(() => (kind === 'list' && source ? listOptions({ id: '', range, rule, allowBlank, strict } as DataValidation, engine, sheet.id).slice(0, 12) : []), [kind, source, engine]); // eslint-disable-line react-hooks/exhaustive-deps
   const save = () => {
     const rg = parseRange(rangeText);
     if (!rg) { useStore.getState().toast('Enter a valid range.', 'error'); return; }
-    useStore.getState().addValidation(sheet.id, { range: rg, rule, allowBlank, strict, inputMessage: inputMessage || undefined, errorMessage: errorMessage || undefined });
+    if (kind === 'custom' && !/^=./.test(formula.trim())) { useStore.getState().toast('Write the rule as a formula, like =ISNUMBER(A1).', 'error'); return; }
+    useStore.getState().addValidation(sheet.id, {
+      range: rg, rule, allowBlank, strict, errorStyle,
+      inputTitle: inputTitle || undefined, inputMessage: inputMessage || undefined, showInput: showInput ? undefined : false,
+      errorTitle: errorTitle || undefined, errorMessage: errorMessage || undefined, dropdown: kind === 'list' && !dropdown ? false : undefined,
+    });
     onClose();
   };
   return (
     <Modal title="Data validation" onClose={onClose} width={520}
       footer={<>{existing && <Btn variant="ghost" className="mr-auto text-red-600" onClick={() => { useStore.getState().removeValidations(sheet.id, existing.range); onClose(); }}>Clear validation</Btn>}<Btn onClick={onClose}>Cancel</Btn><Btn variant="primary" onClick={save}>Apply</Btn></>}>
-      <div className="space-y-3">
+      <div className="mb-3 flex gap-1 border-b border-slate-200">
+        {([['settings', 'Settings'], ['input', 'Input message'], ['error', 'Error alert']] as const).map(([k, l]) => (
+          <button key={k} type="button" onClick={() => setTab(k)} className={`-mb-px border-b-2 px-3 py-1.5 text-sm ${tab === k ? 'border-blue-600 font-medium text-blue-700' : 'border-transparent text-slate-600 hover:text-slate-900'}`}>{l}</button>
+        ))}
+      </div>
+      {tab === 'input' && (
+        <div className="space-y-3">
+          <Checkbox checked={showInput} onChange={setShowInput} label="Show this message when the cell is selected" />
+          <Field label="Title"><TextInput value={inputTitle} onChange={e => setInputTitle(e.target.value)} placeholder="e.g. Order status" /></Field>
+          <Field label="Message"><TextArea rows={3} value={inputMessage} onChange={e => setInputMessage(e.target.value)} placeholder="e.g. Pick one of the statuses from the list." /></Field>
+        </div>
+      )}
+      {tab === 'error' && (
+        <div className="space-y-3">
+          <Field label="Style">
+            <Select value={errorStyle} onChange={v => setErrorStyle(v as typeof errorStyle)} options={[{ value: 'stop', label: 'Stop: reject the entry' }, { value: 'warning', label: 'Warning: ask whether to keep it' }, { value: 'information', label: 'Information: keep it and say so' }]} />
+          </Field>
+          <Field label="Title"><TextInput value={errorTitle} onChange={e => setErrorTitle(e.target.value)} placeholder="e.g. Not a valid status" /></Field>
+          <Field label="Message"><TextArea rows={3} value={errorMessage} onChange={e => setErrorMessage(e.target.value)} placeholder="Shown when an invalid value is entered" /></Field>
+        </div>
+      )}
+      <div className={tab === 'settings' ? 'space-y-3' : 'hidden'}>
         <Field label="Apply to"><TextInput value={rangeText} onChange={e => setRangeText(e.target.value)} className="font-mono" /></Field>
         <Field label="Allow">
-          <Select value={kind} onChange={v => setKind(v as ValidationRule['kind'])} options={[{ value: 'list', label: 'List (dropdown)' }, { value: 'whole', label: 'Whole number' }, { value: 'decimal', label: 'Decimal' }, { value: 'date', label: 'Date' }, { value: 'textLength', label: 'Text length' }, { value: 'custom', label: 'Custom formula' }]} />
+          <Select value={kind} onChange={v => setKind(v as ValidationRule['kind'])} options={[{ value: 'list', label: 'List (dropdown)' }, { value: 'whole', label: 'Whole number' }, { value: 'decimal', label: 'Decimal' }, { value: 'date', label: 'Date' }, { value: 'time', label: 'Time' }, { value: 'textLength', label: 'Text length' }, { value: 'custom', label: 'Custom formula' }]} />
         </Field>
         {kind === 'list' && (
           <Field group label="Source" hint={<>Comma-separated values (<code>Open, In progress, Done</code>) or a reference (<code>=Lists!A2:A20</code>, <code>=Products[Product]</code>).</>}>
@@ -133,20 +165,18 @@ function ValidationDialog({ onClose }: { onClose: () => void }) {
             {preview.length > 0 && <div className="mt-2 flex flex-wrap gap-1">{preview.map(p => <span key={p} className="rounded bg-slate-100 px-2 py-0.5 text-xs">{p}</span>)}</div>}
           </Field>
         )}
-        {kind === 'custom' && <Field label="Formula (TRUE = valid)" hint="Written for the top-left cell, e.g. =COUNTIF($A:$A,A2)=1 to forbid duplicates."><TextInput value={formula} onChange={e => setFormula(e.target.value)} className="font-mono" /></Field>}
+        {kind === 'custom' && <Field label="Formula (TRUE = valid)" hint="Written for the top-left cell, e.g. =ISNUMBER(A1), or =COUNTIF($A:$A,A2)=1 to forbid duplicates."><TextInput value={formula} onChange={e => setFormula(e.target.value)} className="font-mono" /></Field>}
         {kind !== 'list' && kind !== 'custom' && (
           <div className="grid grid-cols-3 gap-2">
             <Select value={op} onChange={v => setOp(v as typeof op)} options={OPS.map(([value, label]) => ({ value, label }))} />
-            <TextInput value={v1} onChange={e => setV1(e.target.value)} placeholder={kind === 'date' ? '2025-01-01' : 'Minimum'} />
-            {(op === 'between' || op === 'notBetween') && <TextInput value={v2} onChange={e => setV2(e.target.value)} placeholder={kind === 'date' ? '2025-12-31' : 'Maximum'} />}
+            <TextInput value={v1} onChange={e => setV1(e.target.value)} placeholder={kind === 'date' ? '2025-01-01' : kind === 'time' ? '09:00' : 'Minimum'} />
+            {(op === 'between' || op === 'notBetween') && <TextInput value={v2} onChange={e => setV2(e.target.value)} placeholder={kind === 'date' ? '2025-12-31' : kind === 'time' ? '17:30' : 'Maximum'} />}
           </div>
         )}
-        <div className="flex gap-4">
+        <div className="flex flex-wrap gap-4">
           <Checkbox checked={allowBlank} onChange={setAllowBlank} label="Ignore blank" />
-          <Checkbox checked={strict} onChange={setStrict} label="Reject invalid entries (otherwise warn)" />
+          {kind === 'list' && <Checkbox checked={dropdown} onChange={setDropdown} label="In-cell dropdown" />}
         </div>
-        <Field label="Input message (optional)"><TextInput value={inputMessage} onChange={e => setInputMessage(e.target.value)} placeholder="Shown when the cell is selected" /></Field>
-        <Field label="Error message (optional)"><TextInput value={errorMessage} onChange={e => setErrorMessage(e.target.value)} placeholder="Shown when an invalid value is entered" /></Field>
       </div>
     </Modal>
   );

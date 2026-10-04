@@ -3,6 +3,9 @@ import { useEdit, canInsertRef } from './edit';
 import { useStore } from '../../store/store';
 import { useSuggestions, SuggestionList, SignatureHint, type Suggestion } from './autocomplete';
 import { tokenize, refToString } from '../../engine/formula/parser';
+import { formulaSpans, matchingBracket, BRACKET_COLORS, type Span } from '../../engine/formula/pretty';
+import { REF_COLORS } from './edit';
+import { useUi } from '../../store/ui';
 import { cx } from '../common';
 
 /** Cycle $ anchoring of the reference at the caret (Excel's F4). */
@@ -36,11 +39,44 @@ interface Props {
   onFocusBar?: () => void;
   placeholder?: string;
   readOnlyText?: string;
+  /** colour the formula (functions, references, strings, bracket pairs) */
+  highlight?: boolean;
+  /** formula bar: several lines tall instead of one */
+  expanded?: boolean;
 }
 
-export function EditorInput({ variant, className, style, onPointMove, onFocusBar, placeholder, readOnlyText }: Props) {
+const KIND_CLASS: Partial<Record<Span['kind'], string>> = {
+  fn: 'text-blue-700 font-semibold', str: 'text-emerald-700', num: 'text-orange-700', bool: 'text-fuchsia-700', err: 'text-red-600 font-semibold',
+  op: 'text-slate-500', sep: 'text-slate-500', name: 'text-teal-700', struct: 'text-cyan-700',
+};
+
+/** The coloured copy of the text drawn under the (transparent) textarea. */
+function Highlight({ text, caret, active }: { text: string; caret: number; active: boolean }) {
+  const spans = formulaSpans(text);
+  const match = active ? matchingBracket(spans, caret) : null;
+  return (
+    <>
+      {spans.map(sp => {
+        let style: React.CSSProperties | undefined;
+        let cls = KIND_CLASS[sp.kind];
+        if (sp.kind === 'ref') style = { color: REF_COLORS[(sp.refIndex ?? 0) % REF_COLORS.length] };
+        if (sp.kind === 'paren') {
+          style = { color: sp.depth === -1 ? '#dc2626' : BRACKET_COLORS[(sp.depth ?? 0) % BRACKET_COLORS.length], fontWeight: 600 };
+          if (match && (sp.start === match[0] || sp.start === match[1])) style = { ...style, background: '#e2e8f0', borderRadius: 2, outline: '1px solid #94a3b8' };
+          if (sp.depth === -1) cls = 'underline decoration-wavy decoration-red-500';
+        }
+        return <span key={sp.start} className={cls} style={style}>{sp.text}</span>;
+      })}
+      {/* keep a trailing newline's line visible */}
+      {text.endsWith('\n') && ' '}
+    </>
+  );
+}
+
+export function EditorInput({ variant, className, style, onPointMove, onFocusBar, placeholder, readOnlyText, highlight, expanded }: Props) {
   const edit = useEdit();
   const ref = useRef<HTMLTextAreaElement>(null);
+  const under = useRef<HTMLDivElement>(null);
   const [acIdx, setAcIdx] = useState(0);
   const [acDismissed, setAcDismissed] = useState(false);
   const mine = edit.active && edit.origin === variant;
@@ -56,6 +92,19 @@ export function EditorInput({ variant, className, style, onPointMove, onFocusBar
     if (document.activeElement !== el) el.focus();
     if (el.selectionStart !== edit.caret || el.selectionEnd !== edit.caret) el.setSelectionRange(edit.caret, edit.caret);
   }, [mine, edit.caret, edit.text]);
+
+  const value = mine || (edit.active && variant === 'bar') ? edit.text : readOnlyText ?? '';
+  const colour = !!highlight && value.startsWith('=');
+
+  // the formula bar is one line, or grows with the formula when expanded
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || variant !== 'bar') return;
+    el.style.height = 'auto';
+    const max = Math.round(window.innerHeight * 0.45);
+    el.style.height = (expanded ? Math.min(max, Math.max(84, el.scrollHeight)) : 28) + 'px';
+    if (under.current) under.current.style.height = el.style.height;
+  }, [value, variant, expanded]);
 
   // auto-grow height for multi-line text in the cell editor
   useLayoutEffect(() => {
@@ -82,6 +131,7 @@ export function EditorInput({ variant, className, style, onPointMove, onFocusBar
       if (e.key === 'Tab' || (e.key === 'Enter' && !e.altKey)) { e.preventDefault(); accept(sugg.items[acIdx]); return; }
       if (e.key === 'Escape') { e.preventDefault(); setAcDismissed(true); return; }
     }
+    if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'u') { e.preventDefault(); useUi.getState().setBarExpanded(!useUi.getState().barExpanded); return; }
     if (e.key === 'Enter' && e.altKey) {
       e.preventDefault();
       const el = e.currentTarget;
@@ -118,10 +168,14 @@ export function EditorInput({ variant, className, style, onPointMove, onFocusBar
     }
   };
 
-  const value = mine || (edit.active && variant === 'bar') ? edit.text : readOnlyText ?? '';
-
   return (
     <div className={cx('relative', variant === 'bar' && 'flex-1')}>
+      {colour && (
+        <div ref={under} aria-hidden="true" className={cx('pointer-events-none absolute inset-x-0 top-0 overflow-hidden bg-white', className)}
+          style={{ ...style, whiteSpace: 'pre-wrap', overflowWrap: 'break-word', color: '#1e293b' }}>
+          <Highlight text={value} caret={edit.caret} active={mine} />
+        </div>
+      )}
       <textarea
         ref={ref}
         rows={1}
@@ -132,8 +186,9 @@ export function EditorInput({ variant, className, style, onPointMove, onFocusBar
         onChange={e => edit.setText(e.target.value, e.target.selectionStart)}
         onSelect={e => edit.setCaret((e.target as HTMLTextAreaElement).selectionStart)}
         onKeyDown={onKeyDown}
-        className={cx('resize-none bg-white outline-none', className)}
-        style={style}
+        onScroll={e => { if (under.current) under.current.scrollTop = e.currentTarget.scrollTop; }}
+        className={cx('relative resize-none outline-none', colour ? 'bg-transparent text-transparent caret-slate-800 selection:bg-blue-200/70' : 'bg-white', className)}
+        style={colour ? { ...style, whiteSpace: 'pre-wrap', overflowWrap: 'break-word', WebkitTextFillColor: 'transparent' } : style}
         aria-label={variant === 'bar' ? 'Formula bar' : 'Cell editor'}
       />
       {mine && (

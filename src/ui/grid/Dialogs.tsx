@@ -3,8 +3,8 @@ import { Plus, Trash2 } from 'lucide-react';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { Modal, Btn, TextInput, Select, Field, Checkbox, cx } from '../common';
-import { formatValue, isDateFormat } from '../../engine/format';
-import { getStyle, currentRegion, getRaw, setCells } from '../../engine/workbook';
+import { isDateFormat } from '../../engine/format';
+import { currentRegion, getRaw, setCells } from '../../engine/workbook';
 import { parseRange, rangeToA1, colToLetters, parseA1, normRange } from '../../engine/address';
 import { FUNCTION_HELP, FUNCTION_CATEGORIES } from '../../engine/formula/help';
 import { allFunctionNames } from '../../engine/formula/functions';
@@ -13,6 +13,7 @@ import { COND_LABEL } from '../../engine/model';
 import { HIGHLIGHT_STYLES, SCALE_PRESETS } from './condFormat';
 import { useEdit } from './edit';
 import { FormatCellsDialog } from './FormatCells';
+import { FindReplaceDialog, PasteSpecialDialog, UnhideSheetsDialog, CommentsDialog } from './GridTools';
 import type { CondOp, Range, Value } from '../../engine/types';
 import { isError } from '../../engine/types';
 import { isFormula } from '../../engine/formula/parser';
@@ -23,7 +24,10 @@ export function GridDialogs() {
   const close = () => useUi.getState().close();
   switch (dialog.kind) {
     case 'formatCells': return <FormatCellsDialog onClose={close} initialTab={(dialog.payload as { tab?: 'Number' } | undefined)?.tab} />;
-    case 'find': case 'replace': return <FindDialog replace={dialog.kind === 'replace'} onClose={close} />;
+    case 'find': case 'replace': return <FindReplaceDialog replace={dialog.kind === 'replace'} onClose={close} />;
+    case 'pasteSpecial': return <PasteSpecialDialog onClose={close} />;
+    case 'unhideSheets': return <UnhideSheetsDialog onClose={close} />;
+    case 'comments': return <CommentsDialog onClose={close} />;
     case 'sort': return <SortDialog onClose={close} payload={dialog.payload as { asc?: boolean; quick?: boolean } | undefined} />;
     case 'condFormat': return <CondFormatDialog onClose={close} initialOp={(dialog.payload as { op?: CondOp } | undefined)?.op} />;
     case 'insertFunction': return <InsertFunctionDialog onClose={close} />;
@@ -54,79 +58,6 @@ function dataRegion(): { range: Range; hasHeader: boolean } {
   const first = getRaw(sheet, region.r1, region.c1), second = getRaw(sheet, region.r1 + 1, region.c1);
   const hasHeader = typeof first === 'string' && !isFormula(first) && (typeof second !== 'string' || region.r2 - region.r1 > 0 && [...Array(region.c2 - region.c1 + 1)].some((_, i) => typeof getRaw(sheet, region.r1, region.c1 + i) === 'string' && typeof getRaw(sheet, region.r1 + 1, region.c1 + i) === 'number'));
   return { range: region, hasHeader };
-}
-
-// ── Find & replace ───────────────────────────────────────────────────────
-
-function FindDialog({ replace, onClose }: { replace: boolean; onClose: () => void }) {
-  const [find, setFind] = useState('');
-  const [rep, setRep] = useState('');
-  const [matchCase, setMatchCase] = useState(false);
-  const [whole, setWhole] = useState(false);
-  const [allSheets, setAllSheets] = useState(false);
-  const [results, setResults] = useState<{ sid: string; sheet: string; r: number; c: number; text: string }[] | null>(null);
-  const [idx, setIdx] = useState(-1);
-
-  const search = () => {
-    const s = useStore.getState();
-    const out: { sid: string; sheet: string; r: number; c: number; text: string }[] = [];
-    const needle = matchCase ? find : find.toLowerCase();
-    for (const sh of s.wb.sheets) {
-      if (!allSheets && sh.id !== s.activeSheetId) continue;
-      sh.rows.forEach((row, r) => row?.forEach((raw, c) => {
-        if (raw === null) return;
-        const v = s.engine.getValue(sh.id, r, c);
-        const text = formatValue(v, getStyle(sh, r, c)?.nf).text;
-        const hay = matchCase ? text : text.toLowerCase();
-        const rawText = matchCase ? String(raw) : String(raw).toLowerCase();
-        if (whole ? hay === needle : hay.includes(needle) || rawText.includes(needle)) out.push({ sid: sh.id, sheet: sh.name, r, c, text });
-      }));
-    }
-    setResults(out);
-    return out;
-  };
-  const goTo = (i: number, list = results ?? []) => {
-    const hit = list[i];
-    if (!hit) return;
-    const s = useStore.getState();
-    if (s.activeSheetId !== hit.sid) s.setActiveSheet(hit.sid);
-    s.select(hit.sid, { r: hit.r, c: hit.c });
-    setIdx(i);
-  };
-  const next = () => { const list = results ?? search(); if (!list.length) { useStore.getState().toast(`Couldn't find "${find}".`, 'info'); return; } goTo((idx + 1) % list.length, list); };
-  const replaceAll = () => {
-    const n = useStore.getState().findReplace(find, rep, { matchCase, whole, allSheets });
-    useStore.getState().toast(n ? `Replaced ${n} occurrence${n > 1 ? 's' : ''}.` : `Couldn't find "${find}".`, n ? 'success' : 'info');
-    setResults(null);
-  };
-  return (
-    <Modal title={replace ? 'Find and replace' : 'Find'} onClose={onClose} width={520}
-      footer={<>
-        <Btn onClick={() => { const l = search(); if (!l.length) useStore.getState().toast(`Couldn't find "${find}".`, 'info'); }} disabled={!find}>Find all</Btn>
-        <Btn onClick={next} disabled={!find}>Find next</Btn>
-        {replace && <Btn variant="primary" onClick={replaceAll} disabled={!find}>Replace all</Btn>}
-      </>}>
-      <div className="space-y-3">
-        <Field label="Find what"><TextInput autoFocus value={find} onChange={e => { setFind(e.target.value); setResults(null); setIdx(-1); }} onKeyDown={e => { if (e.key === 'Enter') next(); }} /></Field>
-        {replace && <Field label="Replace with"><TextInput value={rep} onChange={e => setRep(e.target.value)} /></Field>}
-        <div className="flex flex-wrap gap-4">
-          <Checkbox checked={matchCase} onChange={b => { setMatchCase(b); setResults(null); }} label="Match case" />
-          <Checkbox checked={whole} onChange={b => { setWhole(b); setResults(null); }} label="Match entire cell" />
-          <Checkbox checked={allSheets} onChange={b => { setAllSheets(b); setResults(null); }} label="All sheets" />
-        </div>
-        {results && (
-          <div className="max-h-56 overflow-auto rounded border border-slate-200 text-sm">
-            <div className="sticky top-0 bg-slate-50 px-2 py-1 text-xs text-slate-500">{results.length} cell{results.length === 1 ? '' : 's'} found</div>
-            {results.slice(0, 500).map((h, i) => (
-              <button type="button" key={i} onClick={() => goTo(i)} className={cx('grid w-full grid-cols-[90px_60px_1fr] gap-2 px-2 py-1 text-left', i === idx ? 'bg-blue-50' : 'hover:bg-slate-50')}>
-                <span className="truncate text-slate-500">{h.sheet}</span><span className="font-mono text-slate-600">{colToLetters(h.c)}{h.r + 1}</span><span className="truncate">{h.text}</span>
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
-    </Modal>
-  );
 }
 
 // ── Sort ─────────────────────────────────────────────────────────────────

@@ -107,6 +107,38 @@ export class CalcEngine {
     return { r1: KR(ak), c1: KC(ak), r2: KR(ak) + m.h - 1, c2: KC(ak) + m.w - 1 };
   }
 
+  /** How far typed cells and spilled arrays reach on a sheet (rows, cols). */
+  shownExtent(sid: string): { rows: number; cols: number } {
+    let rows = 0, cols = 0;
+    for (const [a, m] of this.spills) {
+      const [s, k] = splitFk(a);
+      if (s !== sid) continue;
+      rows = Math.max(rows, KR(k) + m.h); cols = Math.max(cols, KC(k) + m.w);
+    }
+    return { rows, cols };
+  }
+
+  /** The region a #SPILL! formula wanted to fill, so the grid can outline what's in the way. */
+  blockedRangeAt(sid: string, r: number, c: number): Range | null {
+    return this.blocked.get(fk(sid, K(r, c))) ?? null;
+  }
+
+  /** Cells with content inside the region a #SPILL! formula wanted (what to clear so it can spill). */
+  spillBlockers(sid: string, r: number, c: number): { r: number; c: number }[] {
+    const rg = this.blockedRangeAt(sid, r, c);
+    const sheet = this.sheets.get(sid);
+    if (!rg || !sheet) return [];
+    const out: { r: number; c: number }[] = [];
+    const key = fk(sid, K(r, c));
+    for (let rr = rg.r1; rr <= rg.r2; rr++) for (let cc = rg.c1; cc <= rg.c2; cc++) {
+      if (rr === r && cc === c) continue;
+      const raw = sheet.rows[rr]?.[cc];
+      const other = this.spillCover.get(fk(sid, K(rr, cc)));
+      if ((raw !== null && raw !== undefined && raw !== '') || (other && other !== key)) out.push({ r: rr, c: cc });
+    }
+    return out;
+  }
+
   /** Evaluate an arbitrary formula as if it were in (sid, r, c), without storing it. */
   evaluateFormula(formula: string, sid: string, r = 0, c = 0): Result {
     const sheet = this.sheets.get(sid);
@@ -432,6 +464,12 @@ export class CalcEngine {
       row: r, col: c,
       range: (sheetName, range) => this.readRange(this.resolveSheet(sheetName, sheet), range),
       struct: st => this.resolveStruct(st, sheet, r, c),
+      spill: (sheetName, rr, cc) => {
+        const s = this.resolveSheet(sheetName, sheet);
+        // reading the anchor computes it and makes this formula depend on it, so a spill that grows or shrinks flows through
+        this.readRange(s, { r1: rr, c1: cc, r2: rr, c2: cc });
+        return this.spills.has(fk(s.id, K(rr, cc))) ? this.spillRangeAt(s.id, rr, cc) : null;
+      },
       name: name => {
         const t = this.tableByName.get(name.toLowerCase());
         if (t) return this.resolveStruct({ table: t.name, thisRow: false, spec: 'data' }, sheet, r, c);
