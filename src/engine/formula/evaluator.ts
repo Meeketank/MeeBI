@@ -43,6 +43,10 @@ export interface EvalContext {
   };
   /** Exchange rates stored with the workbook (FXRATE, FXCONVERT). */
   fx?(): import('../types').FxRates | undefined;
+  /** Excel-style data table: =TABLE(row_input, col_input) in the first result cell. */
+  dataTable?(rowInput: { sheet?: string; r: number; c: number } | null, colInput: { sheet?: string; r: number; c: number } | null): Result;
+  /** Workbook settings (fiscal year start for FISCALYEAR and friends). */
+  settings?(): import('../types').WorkbookSettings;
   /** Inside a LAMBDA: whether a parameter was left out of the call (ISOMITTED). */
   omitted?(name: string): boolean;
 }

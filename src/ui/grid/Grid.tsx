@@ -67,6 +67,7 @@ export function Grid() {
   const zoom = useUi(s => s.zoom);
   const showFormulas = useUi(s => s.showFormulas);
   const trace = useUi(s => s.traceCells);
+  const arrows = useUi(s => s.arrows);
   const painter = useUi(s => s.formatPainter);
   const edit = useEdit();
   const store = useStore.getState;
@@ -864,6 +865,34 @@ export function Grid() {
       if (t.sid !== sid) continue;
       const rg = { r1: t.r, c1: t.c, r2: t.r, c2: t.c };
       if (inPane(rg)) overlays.push(<div key={`tr${t.r}:${t.c}`} className="pointer-events-none absolute" style={{ ...rectIn(rg), border: '2px dashed #7c3aed', background: '#7c3aed14', zIndex: 5 }} />);
+    }
+    // tracer arrows: blue from each precedent (a dot) to the formula (an arrowhead); a range gets a box.
+    // An arrow from another sheet is dashed and starts at a small sheet mark.
+    if (arrows?.length) {
+      const pt = (r: number, c: number) => { const R = rectIn({ r1: r, c1: c, r2: r, c2: c }); return { x: R.left + R.width / 2, y: R.top + R.height / 2 }; };
+      const lines: React.ReactNode[] = [];
+      arrows.forEach((a, i) => {
+        if (a.to.sid !== sid && a.from.sid !== sid) return;
+        const box = a.from.r1 !== a.from.r2 || a.from.c1 !== a.from.c2;
+        const other = a.from.sid !== a.to.sid;
+        if (other && a.to.sid !== sid) return;
+        const end = pt(a.to.r, a.to.c);
+        const start = other ? { x: end.x - 70, y: end.y - 34 } : box ? (() => { const R = rectIn(a.from); return { x: R.left + R.width / 2, y: R.top + R.height / 2 }; })() : pt(a.from.r1, a.from.c1);
+        if (box && !other) { const R = rectIn(a.from); lines.push(<rect key={`b${i}`} x={R.left + 1} y={R.top + 1} width={Math.max(0, R.width - 2)} height={Math.max(0, R.height - 2)} fill="none" stroke="#2563eb" strokeWidth={1.5} />); }
+        // arrows along one column or row would run over each other: bow them out to the side
+        const dx = end.x - start.x, dy = end.y - start.y, len = Math.hypot(dx, dy);
+        const bow = !other && len > 40 && (Math.abs(dx) < 2 || Math.abs(dy) < 2) ? Math.min(70, 12 + len / 12) : 0;
+        const mx = (start.x + end.x) / 2 + (bow ? (Math.abs(dx) < 2 ? bow : 0) : 0), my = (start.y + end.y) / 2 + (bow ? (Math.abs(dy) < 2 ? -bow : 0) : 0);
+        lines.push(<path key={`l${i}`} d={`M${start.x} ${start.y}Q${mx} ${my} ${end.x} ${end.y}`} fill="none" stroke={other ? '#0f172a' : '#2563eb'} strokeWidth={1.5} strokeDasharray={other ? '5 3' : undefined} markerEnd="url(#meebi-arrow)" />);
+        if (other) lines.push(<g key={`s${i}`} transform={`translate(${start.x - 9},${start.y - 7})`}><rect width={18} height={14} rx={2} fill="#ffffff" stroke="#0f172a" /><path d="M3 4h12M3 7h12M3 10h12" stroke="#0f172a" strokeWidth={1} /></g>);
+        else lines.push(<circle key={`d${i}`} cx={start.x} cy={start.y} r={3} fill="#2563eb" />);
+      });
+      if (lines.length) overlays.push(
+        <svg key="arrows" className="pointer-events-none absolute left-0 top-0 overflow-visible" width={p.width} height={p.height} style={{ zIndex: 6 }}>
+          <defs><marker id="meebi-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#2563eb" /></marker></defs>
+          {lines}
+        </svg>,
+      );
     }
     // spill range of the active cell
     const spill = engine.spillRangeAt(sid, sel.anchor.r, sel.anchor.c);

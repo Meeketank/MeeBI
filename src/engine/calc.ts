@@ -64,6 +64,14 @@ export class CalcEngine {
   private computing = new Set<FKey>();
   private depStack: Deps[] = [];
   private inSpillPass = false;
+  /** what-if evaluation in progress (data tables, Goal Seek, Solver, scenario summaries) */
+  private sandbox: { over: Map<FKey, Value>; affected: Set<FKey>; scratch: Map<FKey, Value>; computing: Set<FKey> } | null = null;
+  /** iterative calculation: cells found in a circular chain, and their values from the last pass */
+  private cycleCells = new Set<FKey>();
+  private iterPrev = new Map<FKey, Value>();
+  private iterating = false;
+  /** Iterations used by the last recalculation with circular references (0 = none). */
+  lastIterations = 0;
   /** Incremented after every recalculation; UI can use it as a cache key. */
   generation = 0;
 
@@ -79,6 +87,12 @@ export class CalcEngine {
     const sheet = this.sheets.get(sid);
     if (!sheet) return new CellError('#REF!');
     const raw = sheet.rows[r]?.[c] ?? null;
+    if (this.sandbox) {
+      const key = fk(sid, K(r, c));
+      const o = this.sandbox.over.get(key);
+      if (o !== undefined) return o;
+      if (isFormula(raw) && this.sandbox.affected.has(key)) return this.computeScratch(sheet, r, c, raw as string, key);
+    }
     if (isFormula(raw)) {
       const key = fk(sid, K(r, c));
       const v = this.values.get(key);
@@ -119,6 +133,58 @@ export class CalcEngine {
     finally { this.depStack.pop(); }
   }
 
+  /**
+   * What-if: the values the target cells would have if the input cells held other
+   * values. Nothing in the workbook changes; only formulas downstream of the inputs
+   * are worked out again, in a scratch area. Used by data tables, Goal Seek,
+   * Solver and scenario summaries.
+   */
+  whatIf(overrides: { sid: string; r: number; c: number; v: Value }[], targets: { sid: string; r: number; c: number }[]): Value[] {
+    if (this.sandbox) return targets.map(() => new CellError('#CALC!', 'A data table cannot use another data table'));
+    // make sure the targets (and so everything they read) are worked out and their links known
+    for (const t of targets) this.getValue(t.sid, t.r, t.c);
+    const over = new Map<FKey, Value>();
+    for (const o of overrides) over.set(fk(o.sid, K(o.r, o.c)), o.v);
+    const affected = new Set<FKey>();
+    const queue = [...over.keys()];
+    while (queue.length) {
+      const f = queue.pop()!;
+      for (const d of this.dependentsOfKey(f)) if (!affected.has(d)) { affected.add(d); queue.push(d); }
+    }
+    this.sandbox = { over, affected, scratch: new Map(), computing: new Set() };
+    const it = this.wb.settings.calc;
+    const loop = [...this.cycleCells].filter(k => affected.has(k));
+    const saved = loop.length && it?.iterate ? new Map(this.iterPrev) : null;
+    try {
+      let out = targets.map(t => this.getValue(t.sid, t.r, t.c));
+      if (saved) {
+        // a circular model settles over a few rounds, like the real calculation
+        const max = Math.max(1, Math.min(32767, Math.round(it!.maxIterations || 100)));
+        for (let i = 1; i < max; i++) {
+          let worst = 0;
+          for (const k of loop) {
+            const v = this.sandbox.scratch.get(k), p = this.iterPrev.get(k);
+            if (v === undefined) continue;
+            if (typeof v === 'number' && typeof p === 'number') worst = Math.max(worst, Math.abs(v - p)); else if (v !== p) worst = Infinity;
+            this.iterPrev.set(k, v);
+          }
+          if (worst <= (it!.maxChange ?? 0.001)) break;
+          this.sandbox.scratch.clear();
+          out = targets.map(t => this.getValue(t.sid, t.r, t.c));
+        }
+      }
+      return out;
+    } finally {
+      this.sandbox = null;
+      if (saved) this.iterPrev = saved;
+    }
+  }
+
+  /** Cells in circular chains found by the last calculation (iterative calculation). */
+  get circularCells(): { sid: string; r: number; c: number }[] {
+    return [...this.cycleCells].map(f => { const [s, k] = splitFk(f); return { sid: s, r: KR(k), c: KC(k) }; });
+  }
+
   /** Cells that a formula cell reads (for trace precedents). */
   precedentsOf(sid: string, r: number, c: number): { cells: { sid: string; r: number; c: number }[]; ranges: { sid: string; range: Range }[] } {
     const d = this.deps.get(fk(sid, K(r, c)));
@@ -157,6 +223,7 @@ export class CalcEngine {
       prev.tables !== next.tables ||
       prev.names !== next.names ||
       prev.fx !== next.fx ||
+      prev.settings !== next.settings ||
       prev.sheets.some((s, i) => s.id !== next.sheets[i].id || s.name !== next.sheets[i].name);
     if (structural) { this.fullRecalc(next); return; }
 
@@ -193,6 +260,7 @@ export class CalcEngine {
     this.setWorkbook(wb);
     this.values.clear(); this.spills.clear(); this.spillCover.clear(); this.blocked.clear();
     this.deps.clear(); this.cellDeps.clear(); this.rangeDeps.clear(); this.volatile.clear();
+    this.cycleCells.clear();
     const all: FKey[] = [];
     for (const s of wb.sheets) {
       s.rows.forEach((row, r) => row?.forEach((v, c) => { if (isFormula(v)) all.push(fk(s.id, K(r, c))); }));
@@ -298,15 +366,54 @@ export class CalcEngine {
         try { this.recalc([], [...again]); } finally { this.inSpillPass = false; }
       }
     }
+    // 5. iterative calculation: go round circular chains until they settle
+    const it = this.wb.settings.calc;
+    if (it?.iterate && this.cycleCells.size && !this.iterating && !this.inSpillPass) {
+      this.iterating = true;
+      const max = Math.max(1, Math.min(32767, Math.round(it.maxIterations || 100)));
+      const tol = Math.max(0, it.maxChange ?? 0.001);
+      let n = 1;
+      try {
+        this.saveIteration();
+        for (; n < max; n++) {
+          const keys = [...this.cycleCells];
+          const before = new Map(keys.map(k => [k, this.values.get(k)]));
+          this.recalc([], keys);
+          this.saveIteration();
+          let worst = 0;
+          for (const k of keys) {
+            const a = before.get(k), b = this.values.get(k);
+            if (typeof a === 'number' && typeof b === 'number') worst = Math.max(worst, Math.abs(a - b));
+            else if (a !== b && !(isError(a) && isError(b) && a.code === b.code)) worst = Infinity;
+          }
+          if (worst <= tol) break;
+        }
+      } finally { this.iterating = false; }
+      this.lastIterations = n;
+    } else if (!this.iterating && !this.inSpillPass) this.lastIterations = 0;
     this.generation++;
+  }
+
+  private saveIteration() {
+    for (const k of this.cycleCells) { const v = this.values.get(k); if (v !== undefined) this.iterPrev.set(k, v); }
   }
 
   private compute(sheet: Sheet, r: number, c: number, formula: string): Value {
     const key = fk(sheet.id, K(r, c));
-    if (this.computing.has(key)) throw new CellError('#CIRC!', 'Circular reference');
+    if (this.computing.has(key)) {
+      if (!this.wb.settings.calc?.iterate) throw new CellError('#CIRC!', 'Circular reference');
+      // iterative calculation: every cell from here up the chain is part of the loop; use the last pass's value
+      let on = false;
+      for (const f of this.computing) { if (f === key) on = true; if (on) this.cycleCells.add(f); }
+      const prev = this.iterPrev.get(key);
+      return prev === undefined ? 0 : prev;
+    }
     const ast = parseCached(formula);
     const deps: Deps = { cells: [], ranges: [], volatile: false };
     let result: Value;
+    // a real result never sees what-if values
+    const sb = this.sandbox;
+    this.sandbox = null;
     if (ast instanceof FormulaSyntaxError) {
       result = new CellError('#NAME?', ast.message);
     } else {
@@ -325,6 +432,7 @@ export class CalcEngine {
       }
       if (hasVolatile(ast)) { deps.volatile = true; this.volatile.add(key); }
     }
+    this.sandbox = sb;
     // register dependencies
     this.deps.set(key, deps);
     for (const cell of deps.cells) {
@@ -362,6 +470,66 @@ export class CalcEngine {
     return res.rows[0][0];
   }
 
+  /** A formula worked out inside a what-if, kept apart from the real results. */
+  private computeScratch(sheet: Sheet, r: number, c: number, formula: string, key: FKey): Value {
+    const sb = this.sandbox!;
+    const have = sb.scratch.get(key);
+    if (have !== undefined) return have;
+    if (sb.computing.has(key)) {
+      if (!this.wb.settings.calc?.iterate) return new CellError('#CIRC!', 'Circular reference');
+      const prev = this.iterPrev.get(key);
+      return prev === undefined ? 0 : prev;
+    }
+    const ast = parseCached(formula);
+    let result: Value;
+    if (ast instanceof FormulaSyntaxError) result = new CellError('#NAME?', ast.message);
+    else {
+      sb.computing.add(key);
+      try {
+        const res = evaluate(ast, this.makeCtx(sheet, r, c), registry);
+        result = isLambda(res) ? new CellError('#CALC!') : res instanceof Matrix ? (res.h && res.w ? res.rows[0][0] : new CellError('#CALC!')) : res;
+      } catch (e) {
+        result = e instanceof CellError ? e : e instanceof RangeError ? new CellError('#CALC!', 'Formula chain too deep') : new CellError('#VALUE!', String(e));
+      } finally { sb.computing.delete(key); }
+    }
+    sb.scratch.set(key, result);
+    return result;
+  }
+
+  /**
+   * =TABLE(row_input, col_input) in the first result cell of an Excel-style data table:
+   * input values run along the row above and/or down the column to the left, and the
+   * formula(s) to work out sit in the corner (two inputs) or along the other edge (one input).
+   */
+  private dataTable(sheet: Sheet, r: number, c: number, rowIn: { sheet?: string; r: number; c: number } | null, colIn: { sheet?: string; r: number; c: number } | null): Result {
+    if (!rowIn && !colIn) return new CellError('#VALUE!', 'TABLE needs a row input cell, a column input cell, or both');
+    if (r < 1 || c < 1) return new CellError('#REF!', 'TABLE goes in the first result cell, below and right of the input values');
+    const filled = (rr: number, cc: number) => { const v = sheet.rows[rr]?.[cc]; return v !== null && v !== undefined && v !== ''; };
+    let w = 0; while (w < 500 && filled(r - 1, c + w)) w++;
+    let h = 0; while (h < 5000 && filled(r + h, c - 1)) h++;
+    if (!w || !h) return new CellError('#REF!', 'Put the input values above and to the left of the TABLE cell');
+    const top = this.readRange(sheet, { r1: r - 1, c1: c, r2: r - 1, c2: c + w - 1 }).rows[0];
+    const left = this.readRange(sheet, { r1: r, c1: c - 1, r2: r + h - 1, c2: c - 1 }).rows.map(x => x[0]);
+    const at = (x: { sheet?: string; r: number; c: number }) => ({ sid: this.resolveSheet(x.sheet, sheet).id, r: x.r, c: x.c });
+    const out: Value[][] = [];
+    if (rowIn && colIn) {
+      const corner = { sid: sheet.id, r: r - 1, c: c - 1 };
+      this.readRange(sheet, { r1: r - 1, c1: c - 1, r2: r - 1, c2: c - 1 });
+      const ri = at(rowIn), ci = at(colIn);
+      for (let i = 0; i < h; i++) out.push(top.map(tv => this.whatIf([{ ...ri, v: tv }, { ...ci, v: left[i] }], [corner])[0]));
+    } else if (colIn) {
+      const ci = at(colIn);
+      const targets = top.map((_, j) => ({ sid: sheet.id, r: r - 1, c: c + j }));
+      for (let i = 0; i < h; i++) out.push(this.whatIf([{ ...ci, v: left[i] }], targets));
+    } else {
+      const ri = at(rowIn!);
+      const targets = left.map((_, i) => ({ sid: sheet.id, r: r + i, c: c - 1 }));
+      const cols = top.map(tv => this.whatIf([{ ...ri, v: tv }], targets));
+      for (let i = 0; i < h; i++) out.push(cols.map(col => col[i]));
+    }
+    return new Matrix(out);
+  }
+
   private resolveSheet(name: string | undefined, current: Sheet): Sheet {
     if (name === undefined) return current;
     const s = this.sheetByName.get(name.toLowerCase());
@@ -390,7 +558,7 @@ export class CalcEngine {
       const src = sheet.rows[rr];
       for (let cc = clipped.c1; cc <= clipped.c2; cc++) {
         const raw = src?.[cc] ?? null;
-        row[cc - clipped.c1] = raw === null || raw === '' || isFormula(raw) ? this.getValue(sheet.id, rr, cc) : raw;
+        row[cc - clipped.c1] = raw === null || raw === '' || isFormula(raw) || this.sandbox ? this.getValue(sheet.id, rr, cc) : raw;
       }
       rows.push(row);
     }
@@ -450,6 +618,8 @@ export class CalcEngine {
         return { rows: Math.max(1, s.rows.length), cols: Math.max(1, cols) };
       },
       fx: () => this.wb.fx,
+      dataTable: (rowIn, colIn) => this.dataTable(sheet, r, c, rowIn, colIn),
+      settings: () => this.wb.settings,
       info: {
         sheetIndex: name => (name === undefined ? this.wb.sheets.findIndex(x => x.id === sheet.id) + 1 : this.wb.sheets.findIndex(x => x.name.toLowerCase() === name.toLowerCase()) + 1),
         sheetCount: () => this.wb.sheets.length,

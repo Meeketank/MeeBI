@@ -1,5 +1,6 @@
 // Export to .xlsx (ExcelJS, with styles, formulas and cached results) and CSV.
 
+import { excelSafeFormat } from '../engine/finance/formats';
 import type { Workbook, Sheet, CellStyle, SheetChart, SheetObject } from '../engine/types';
 import { isError } from '../engine/types';
 import type { CalcEngine } from '../engine/calc';
@@ -75,7 +76,7 @@ function excelStyle(st: CellStyle | undefined) {
     out.border = b;
   }
   if (st.hideFx) out.protection = { hidden: true };
-  if (st.nf && st.nf !== 'General') out.numFmt = st.nf;
+  if (st.nf && st.nf !== 'General') out.numFmt = excelSafeFormat(st.nf);
   return out;
 }
 

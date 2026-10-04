@@ -180,7 +180,7 @@ export function exportPowerBiFile(reportId?: string) {
   if (!wb.tables.length) { toast('Make a table first (Insert > Table). Power BI needs at least one table of data.', 'error'); return; }
   if (!report) { toast('Build a dashboard first, then export it to Power BI.', 'error'); return; }
   try {
-    const out = buildPowerBiProject(wb, model, report, PALETTE);
+    const out = buildPowerBiProject(wb, model, report, report.theme?.dataColors ?? PALETTE);
     downloadBlob(new Blob([makeZip(out.entries)], { type: 'application/zip' }), `${safeName(out.name)} (Power BI).zip`);
     toast(`Downloaded the Power BI project: ${out.tables} table${out.tables === 1 ? '' : 's'}, ${out.measures} measure${out.measures === 1 ? '' : 's'}, ${out.pages} page${out.pages === 1 ? '' : 's'}, ${out.visuals} visual${out.visuals === 1 ? '' : 's'}. Unzip it and open the .pbip file in Power BI Desktop (README.txt has the steps).`, 'success');
   } catch (e) {
