@@ -426,8 +426,20 @@ export interface WorkbookSettings {
   currency: string;         // e.g. "₹", "$"
   currencyCode?: string;    // ISO code of the default currency, e.g. "INR"
   locale: string;
-  /** Month the fiscal year starts (1 to 12, default 1). 4 = April to March; FY2026 ends in 2026. */
+  /** month the fiscal year starts, 1 to 12 (default 1); 4 means April to March. FY2026 is the year ending in 2026 */
   fiscalYearStart?: number;
+  /** iterative calculation for circular models (e.g. interest on average debt) */
+  calc?: { iterate: boolean; maxIterations: number; maxChange: number };
+}
+
+/** A named set of input values (Scenario Manager): Base, Bull, Bear… */
+export interface Scenario {
+  id: string;
+  name: string;
+  sheetId: string;
+  /** the input cells and the value each takes in this scenario */
+  cells: { r: number; c: number; v: Scalar }[];
+  comment?: string;
 }
 
 /** Exchange rates saved with the workbook; downloaded only when the person asks. */
@@ -456,6 +468,8 @@ export interface Workbook {
   recipes?: Record<string, RecipeStep[]>;   // table id → recorded data-prep steps (replayed on refresh)
   alerts?: DataAlert[];
   fx?: FxRates;
+  /** Scenario Manager: named sets of input values */
+  scenarios?: Scenario[];
   version: number;          // file format version
 }
 

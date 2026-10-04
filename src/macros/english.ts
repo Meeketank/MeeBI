@@ -9,6 +9,7 @@
 import type { CondOp } from '../engine/types';
 import type { StatFn } from './runtime';
 import { matchHeaders, distance, normHeader } from './block';
+import { translateFinance } from './finance-english';
 
 export interface EnglishStep { say: string; code: string }
 export interface EnglishProgram { steps: EnglishStep[]; code: string; problems: string[] }
@@ -231,6 +232,9 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
     const code = `wb.addMeasureFromWords(${J(what)});`;
     return { steps: [{ say: `Create a measure for ${what}`, code }], code, problems: [] };
   }
+  // Goal Seek, Solver, data tables, scenarios, statement formats, templates…
+  const fin = translateFinance(input);
+  if (fin) return fin;
   const lifted = liftQuotes(input.replace(/\r/g, ''));
   const vals = lifted.vals;
   const allHeaders = [...new Set([...sheetNames.flatMap(n => headersOf(n)), ...headersOf(null)])];
@@ -1065,4 +1069,7 @@ export const ENGLISH_EXAMPLES = [
   'delete rows where Qty is empty, then add a total row',
   'format column Amount as currency in USD',
   'what is the average of Amount',
+  'set B10 to 5 million by changing B2',
+  'make a loan schedule for 50 lakh at 8.5% for 20 years',
+  'show in lakhs, then show negatives in brackets',
 ];

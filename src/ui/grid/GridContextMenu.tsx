@@ -6,6 +6,7 @@ import { ContextMenu, type MenuItem } from '../common';
 import { copyToSystem, pasteFromSystem } from './clipboard';
 import { currentRegion } from '../../engine/workbook';
 import { insertChart } from './SheetCharts';
+import { trace as traceArrows } from './actions';
 import { formatValue } from '../../engine/format';
 import { getStyle } from '../../engine/workbook';
 
@@ -16,14 +17,7 @@ export function GridContextMenu({ x, y, area, onClose }: { x: number; y: number;
   const nRows = rg.r2 - rg.r1 + 1, nCols = rg.c2 - rg.c1 + 1;
   const ui = useUi.getState();
 
-  const trace = (kind: 'pre' | 'dep') => {
-    const { r1: r, c1: c } = rg;
-    const cells = kind === 'pre'
-      ? (() => { const p = s.engine.precedentsOf(sheet.id, r, c); const out = [...p.cells]; p.ranges.forEach(x => { for (let rr = x.range.r1; rr <= Math.min(x.range.r2, x.range.r1 + 200); rr++) for (let cc = x.range.c1; cc <= Math.min(x.range.c2, x.range.c1 + 50); cc++) out.push({ sid: x.sid, r: rr, c: cc }); }); return out; })()
-      : s.engine.dependentsOf(sheet.id, r, c);
-    ui.setTrace(cells.length ? cells : null);
-    if (!cells.length) s.toast(kind === 'pre' ? 'This cell has no precedents.' : 'No formulas refer to this cell.', 'info');
-  };
+  const trace = (kind: 'pre' | 'dep') => traceArrows(kind);
 
   const sortBy = (asc: boolean) => {
     const region = rg.r1 === rg.r2 && rg.c1 === rg.c2 ? currentRegion(sheet, rg.r1, rg.c1) : rg;
