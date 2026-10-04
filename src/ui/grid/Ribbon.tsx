@@ -6,7 +6,7 @@ import {
   AlignVerticalJustifyStart, AlignVerticalJustifyCenter, AlignVerticalJustifyEnd, WrapText, Merge, Percent, Sigma, ArrowDownAZ, ArrowDownZA, Filter, FilterX,
   Search, Table2, LayoutGrid, BarChart3, FunctionSquare, Snowflake, Grid3x3, Eraser, Rows, Columns, Trash2, Crosshair, Target, Split, CopyPlus,
   Database, Link2, Calculator, ZoomIn, ZoomOut, Square, Replace, Upload, Settings2, TableProperties, Eye, ListFilter,
-  StickyNote, Tag, Sparkles, Layers, ListChecks, Lock, Unlock, History, Code2, Circle, Play, Printer, RectangleHorizontal, RectangleVertical, Crop, Expand, Heading,
+  StickyNote, Tag, Sparkles, Layers, ListChecks, Lock, Unlock, History, Code2, FileCode2, Radar, Circle, Play, Printer, RectangleHorizontal, RectangleVertical, Crop, Expand, Heading,
   Globe, ArrowRightLeft, RefreshCw, DatabaseZap, HardDrive, ListTree, MessageSquare, Rocket, Stethoscope, Lightbulb, Wand2, Indent as IndentIncrease, Outdent as IndentDecrease,
   Image as ImageIcon, MessageSquarePlus, MessagesSquare, SplitSquareHorizontal, Shapes, LineChart, BarChart2 as WinLossIcon, SlidersHorizontal, CalendarRange, Type as TypeIcon, PanelTop,
 } from 'lucide-react';
@@ -45,6 +45,7 @@ import { importIntoWorkbook } from '../shell/fileActions';
 import { insertShape, insertTextBox, insertWordArt, insertPicture, openObjectDialog, WORDART_STYLES } from './SheetObjects';
 import { SHAPES, shapePath } from '../../engine/objects';
 import type { ShapeKind, Sparkline } from '../../engine/types';
+import { finishRecording } from '../shell/recording';
 
 type Tab = 'Auto' | 'Home' | 'Insert' | 'Page Layout' | 'Formulas' | 'Data' | 'Finance' | 'Review' | 'View' | 'Developer';
 
@@ -241,6 +242,7 @@ export function Ribbon() {
             </Group>
             <Group label="Understand">
               <AutoTile icon={<Lightbulb className="h-4 w-4" />} tone="amber" label="Insights" title="What the data says: overdue items, where averages are worst, shares, unusual records, trends" onClick={() => ui.open('insights')} />
+              <AutoTile icon={<Radar className="h-4 w-4" />} tone="amber" label="Anomaly scan" title="One click: outliers, spikes and dips, trend shifts, correlations and seasonal patterns in every table" onClick={() => ui.open('anomalies')} />
               <AutoTile icon={<Wand2 className="h-4 w-4" />} tone="blue" label="Dashboards" title="Ready-made dashboards built from what the data means" onClick={() => ui.open('recommend')} />
               <AutoTile icon={<LayoutGrid className="h-4 w-4" />} tone="blue" label="Pivot tables" title="Build the pivot tables this data calls for" onClick={() => { const n = s().autoPivots(); s().toast(n ? `Built ${n} pivot table${n > 1 ? 's' : ''}. Pick one on the left.` : 'The suggested pivot tables are already here.', n ? 'success' : 'info'); }} />
               <AutoTile icon={<BarChart3 className="h-4 w-4" />} tone="blue" label="Chart" title="Chart the selected cells (or the table around the cursor)" onClick={() => quickChartFromSelection()} />
@@ -616,9 +618,10 @@ export function Ribbon() {
           <>
             <Group label="Code">
               <RibbonBig icon={<Code2 className="h-4 w-4" />} label="Macros" onClick={() => ui.open('macros')} />
+              <RibbonBig icon={<FileCode2 className="h-4 w-4 text-amber-600" />} label="Python" title="Write a Python script (pandas, NumPy and SciPy, all offline) that reads tables and writes results back" onClick={() => ui.open('macros', { lang: 'python' })} />
               <RibbonBig icon={<MessageSquare className="h-4 w-4 text-violet-600" />} label="Macro in English" title="Describe the steps in plain English, e.g. filter Name is Raju and copy the rows to a new sheet" onClick={() => ui.open('macros', { english: '' })} />
               {useStore.getState().recording
-                ? <RibbonBig icon={<Square className="h-4 w-4 text-red-600" />} label="Stop recording" onClick={() => { const lines = s().stopRecording(); ui.open('macros', { code: `// Recorded ${new Date().toLocaleString()}\n` + (lines ?? []).join('\n') }); }} />
+                ? <RibbonBig icon={<Square className="h-4 w-4 text-red-600" />} label="Stop recording" onClick={finishRecording} />
                 : <RibbonBig icon={<Circle className="h-4 w-4 text-red-600" />} label="Record macro" onClick={() => { s().startRecording(); s().toast('Recording… your edits are being written as a macro.', 'info'); }} />}
             </Group>
             <Group label="Run">

@@ -27,5 +27,6 @@ Thumbs.db
 .idea/
 *.swp
 release/
-src-tauri/target/
-src-tauri/gen/schemas/
+
+# Python (Pyodide) bundled at build time
+public/pyodide/

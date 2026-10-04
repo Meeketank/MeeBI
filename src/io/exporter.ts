@@ -12,6 +12,8 @@ import { toCsv } from './csv';
 import { sparklineExtXml, addExtToWorksheetXml } from '../engine/objects';
 
 /** Rewrite structured references (Sales[Units], [@Price]) to A1 ranges. */
+import { writeSheetExtras, addVbaProject } from './xlsxExtras';
+
 export function structToA1(formula: string, wb: Workbook, engine: CalcEngine, host: Sheet, row: number, col: number): string {
   return mapRefs(formula, r => r, (st: StructInfo, text: string) => {
     const t = st.table
@@ -194,6 +196,7 @@ export async function exportXlsx(wb: Workbook, engine: CalcEngine, opts: ExportO
       const id = book.addImage(pic);
       ws.addImage(id, { tl: pixelToAnchor(sheet, o.x, o.y), ext: { width: o.w, height: o.h }, editAs: 'oneCell' } as never);
     }
+    await writeSheetExtras(ws as never, sheet);
     const t = wb.tables.find(x => x.sheetId === sheet.id);
     if (t) ws.autoFilter = { from: { row: t.headerRow + 1, column: t.c1 + 1 }, to: { row: t.endRow + 1, column: t.c2 + 1 } };
   }
@@ -204,6 +207,8 @@ export async function exportXlsx(wb: Workbook, engine: CalcEngine, opts: ExportO
   }
   let buf: BlobPart = await book.xlsx.writeBuffer() as ArrayBuffer;
   if (wb.sheets.some(sh => sh.sparklines?.length)) buf = await addSparklines(buf as ArrayBuffer, wb) as Uint8Array<ArrayBuffer>;
+  // a workbook opened from an .xlsm gets its VBA project back
+  if (wb.vbaProject) return new Blob([await addVbaProject(buf as ArrayBuffer, wb.vbaProject) as Uint8Array<ArrayBuffer>], { type: 'application/vnd.ms-excel.sheet.macroEnabled.12' });
   return new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
 }
 

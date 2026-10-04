@@ -6,7 +6,8 @@ export type DialogKind =
   | 'note' | 'link' | 'dataValidation' | 'nameManager' | 'macros' | 'protect' | 'powerQuery' | 'versions' | 'ask' | 'explain' | 'print' | 'recommend' | 'insights' | 'doctor' | 'palette' | 'alerts' | 'refresh' | 'web' | 'fx'
   | 'solver' | 'dataTable' | 'scenarios' | 'iterative' | 'fiscalYear' | 'templates'
   | 'pasteSpecial' | 'unhideSheets' | 'comments'
-  | 'getData' | 'queryEditor' | 'bigData' | 'queries';
+  | 'getData' | 'queryEditor' | 'bigData' | 'queries'
+  | 'anomalies';
 
 export interface TraceArrow {
   from: { sid: string; r1: number; c1: number; r2: number; c2: number };

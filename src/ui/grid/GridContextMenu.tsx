@@ -1,6 +1,7 @@
 import { MessageSquare, StickyNote, Scissors, Copy, ClipboardPaste, Trash2, ArrowDownAZ, ArrowDownZA, Filter, Paintbrush, Table2, EyeOff, Eye, Crosshair, Rows, Columns, BarChart3 } from 'lucide-react';
 import { askText } from '../ask';
 import { useStore } from '../../store/store';
+import { isError } from '../../engine/types';
 import { useUi } from '../../store/ui';
 import { ContextMenu, type MenuItem } from '../common';
 import { copyToSystem, pasteFromSystem } from './clipboard';
@@ -131,7 +132,7 @@ export function GridContextMenu({ x, y, area, onClose, onComment }: { x: number;
       { label: sheet.notes?.[`${rg.r1}:${rg.c1}`] ? 'Edit note…' : 'New note…', icon: <StickyNote className="h-4 w-4" />, shortcut: 'Shift+F2', onClick: () => ui.open('note') },
       { label: sheet.links?.[`${rg.r1}:${rg.c1}`] ? 'Edit link…' : 'Link…', shortcut: 'Ctrl+K', onClick: () => ui.open('link') },
       { label: 'Data validation…', onClick: () => ui.open('dataValidation') },
-      { label: 'Explain this formula', onClick: () => ui.open('explain') },
+      { label: isError(useStore.getState().engine.getValue(sheet.id, rg.r1, rg.c1)) ? 'Explain and fix this error' : 'Explain this formula', onClick: () => ui.open('explain') },
       { label: 'Trace precedents', icon: <Crosshair className="h-4 w-4" />, onClick: () => trace('pre') },
       { label: 'Trace dependents', onClick: () => trace('dep') },
     ];

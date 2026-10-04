@@ -7,7 +7,8 @@ import { createWorkbook } from '../../engine/workbook';
 import { mergeImport } from '../../io/importer';
 import { importFileInBackground } from '../../io/importAsync';
 import { workbookFromFile, workbookToBlob } from '../../io/persist';
-import { exportXlsx, exportCsv, downloadBlob } from '../../io/exporter';
+import { exportXlsx, exportCsv, downloadBlob, structToA1 } from '../../io/exporter';
+import { exportXls } from '../../io/xlsxExtras';
 import { desktop } from '../../desktop';
 import { sampleWorkbook } from '../../io/sample';
 import { setMacrosEnabled } from '../../macros/runtime';
@@ -17,6 +18,7 @@ import { PALETTE } from '../report/visualData';
 import { objectSvg, slicerValues, timelinePeriods } from '../../engine/objects';
 import { displayText } from '../grid/geometry';
 import type { SheetObject, Sheet } from '../../engine/types';
+import { isError } from '../../engine/types';
 
 export const SPREADSHEET_ACCEPT = '.xlsx,.xlsm,.xls,.ods,.csv,.tsv,.txt,.parquet';
 export const ALL_ACCEPT = `.meebi,.tank,.json,${SPREADSHEET_ACCEPT}`;
@@ -57,7 +59,6 @@ export async function openFile(file: File) {
       return;
     }
     if (openInBigData(file)) return;
-    if (/\.xlsm$/i.test(file.name)) s.toast('VBA macros in .xlsm files cannot run in a browser, but the data was imported. Recreate macros under Developer > Macros.', 'info');
     if (file.size > 2_000_000) s.toast(`Opening ${file.name}...`, 'info');
     const res = await importFileInBackground(file, s.wb.settings.dateOrder);
     const base = createWorkbook(file.name.replace(/\.[^.]+$/, ''));
@@ -140,10 +141,22 @@ export async function exportXlsxFile() {
       },
       objectImage: (o, sheet) => objectToPng(o, sheet),
     });
-    downloadBlob(blob, `${safeName(wb.name)}.xlsx`);
+    downloadBlob(blob, `${safeName(wb.name)}.${wb.vbaProject ? 'xlsm' : 'xlsx'}`);
   } catch (e) {
     console.error(e);
     toast(`Excel export failed: ${(e as Error).message}`, 'error');
+  }
+}
+
+/** Excel 97-2003 (.xls): values, formulas, number formats, merges and widths. */
+export async function exportXlsFile() {
+  const { wb, engine, toast } = useStore.getState();
+  try {
+    const bytes = await exportXls(wb, (sh, r, c) => { const v = engine.getValue(sh.id, r, c); return isError(v) ? v.code : v; }, (sh, r, c, raw) => structToA1(raw, wb, engine, sh, r, c));
+    downloadBlob(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'application/vnd.ms-excel' }), `${safeName(wb.name)}.xls`);
+    toast('Saved as .xls. Charts, colours and other formatting need .xlsx.', 'info');
+  } catch (e) {
+    toast(`.xls export failed: ${(e as Error).message}`, 'error');
   }
 }
 
