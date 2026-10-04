@@ -106,15 +106,22 @@ export function EditorInput({ variant, className, style, onPointMove, onFocusBar
     if (under.current) under.current.style.height = el.style.height;
   }, [value, variant, expanded]);
 
-  // auto-grow height for multi-line text in the cell editor
+  // the cell editor is exactly the cell's size and only grows when the text needs more room:
+  // wider first (up to maxWidth), then taller once long text has to wrap
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el || variant !== 'cell') return;
-    el.style.height = 'auto';
-    el.style.height = Math.max(el.scrollHeight, (style?.height as number) ?? 0) + 'px';
-    el.style.width = 'auto';
-    el.style.width = Math.max(el.scrollWidth + 4, (style?.minWidth as number) ?? 0) + 'px';
-  }, [edit.text, variant, style?.height, style?.minWidth]);
+    const minW = (style?.minWidth as number) ?? 0, maxW = (style?.maxWidth as number) ?? 800, minH = (style?.height as number) ?? 0;
+    const ws = el.style.whiteSpace;
+    el.style.whiteSpace = 'pre';
+    el.style.width = minW + 'px';
+    const need = el.scrollWidth > el.clientWidth ? el.scrollWidth + (el.offsetWidth - el.clientWidth) + 2 : minW;
+    el.style.whiteSpace = ws;
+    el.style.width = Math.min(maxW, Math.max(minW, need)) + 'px';
+    el.style.height = minH + 'px';
+    if (el.scrollHeight > el.clientHeight + 1) el.style.height = el.scrollHeight + (el.offsetHeight - el.clientHeight) + 'px';
+    if (under.current) { under.current.style.width = el.style.width; under.current.style.height = el.style.height; }
+  }, [edit.text, variant, style?.height, style?.minWidth, style?.maxWidth]);
 
   const accept = (s: Suggestion) => {
     const t = edit.text;

@@ -89,7 +89,7 @@ export function fillCss(st: CellStyle): React.CSSProperties {
 /** Underline, strikethrough and super/subscript. */
 export function textDecoCss(st: CellStyle): React.CSSProperties {
   const deco = [(st.u || st.u2) && 'underline', st.s && 'line-through'].filter(Boolean).join(' ');
-  return { textDecoration: deco || undefined, textDecorationStyle: st.u2 ? 'double' : undefined };
+  return { textDecorationLine: deco || undefined, textDecorationStyle: st.u2 ? 'double' : undefined };
 }
 
 /** CSS text-align for any horizontal alignment (fill and centre-across fall back to their closest look). */
