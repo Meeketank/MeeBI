@@ -34,6 +34,8 @@ import { TABLE_THEME_NAMES } from './Grid';
 import type { CellStyle, CondOp, Range, IconSet, LineStyle } from '../../engine/types';
 import { quickChartFromSelection } from '../report/quick';
 import { insertChart } from './SheetCharts';
+import { trace as traceArrows } from './actions';
+import { FinanceRibbon } from '../finance/FinanceRibbon';
 import { CHART_TYPES, CHART_FAMILIES } from './chartConfig';
 import { ChartThumb } from './ChartThumb';
 import { importIntoWorkbook } from '../shell/fileActions';
@@ -41,7 +43,7 @@ import { insertShape, insertTextBox, insertWordArt, insertPicture, openObjectDia
 import { SHAPES, shapePath } from '../../engine/objects';
 import type { ShapeKind, Sparkline } from '../../engine/types';
 
-type Tab = 'Auto' | 'Home' | 'Insert' | 'Page Layout' | 'Formulas' | 'Data' | 'Review' | 'View' | 'Developer';
+type Tab = 'Auto' | 'Home' | 'Insert' | 'Page Layout' | 'Formulas' | 'Data' | 'Finance' | 'Review' | 'View' | 'Developer';
 
 type StyleItem = { label: string; style: CellStyle; sample?: string };
 
@@ -208,7 +210,7 @@ export function Ribbon() {
     s().updateSheet(sheet.id, x => ({ ...x, sparklines: (x.sparklines ?? []).map(p => (inSel(p) ? { ...p, ...(typeof patch === 'function' ? patch(p) : patch) } : p)) }), 'Sparklines');
   };
 
-  const tabs: Tab[] = ['Auto', 'Home', 'Insert', 'Page Layout', 'Formulas', 'Data', 'Review', 'View', 'Developer'];
+  const tabs: Tab[] = ['Auto', 'Home', 'Insert', 'Page Layout', 'Formulas', 'Data', 'Finance', 'Review', 'View', 'Developer'];
   const ps = { ...defaultPageSetup(), ...sheet.pageSetup };
   const setPage = (patch: Partial<PageSetup>, label = 'Page setup') => s().updateSheet(sheet.id, x => ({ ...x, pageSetup: { ...x.pageSetup, ...patch } }), label);
 
@@ -573,6 +575,7 @@ export function Ribbon() {
             </Group>
           </>
         )}
+        {tab === 'Finance' && <FinanceRibbon Group={Group} Big={RibbonBig} />}
         {tab === 'Review' && (
           <>
             <Group label="Notes">
@@ -631,14 +634,7 @@ export function Ribbon() {
     </div>
   );
 
-  function trace(kind: 'pre' | 'dep') {
-    const { engine } = s();
-    const cells = kind === 'pre'
-      ? (() => { const p = engine.precedentsOf(sheet.id, anchor.r, anchor.c); const out = [...p.cells]; p.ranges.forEach(x => { for (let rr = x.range.r1; rr <= Math.min(x.range.r2, x.range.r1 + 200); rr++) for (let cc = x.range.c1; cc <= Math.min(x.range.c2, x.range.c1 + 50); cc++) out.push({ sid: x.sid, r: rr, c: cc }); }); return out; })()
-      : engine.dependentsOf(sheet.id, anchor.r, anchor.c);
-    ui.setTrace(cells.length ? cells : null);
-    if (!cells.length) s().toast(kind === 'pre' ? 'The active cell has no precedents.' : 'No formulas refer to the active cell.', 'info');
-  }
+  function trace(kind: 'pre' | 'dep') { traceArrows(kind); }
 
   function insertPivot() {
     const rg = range();

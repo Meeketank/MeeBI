@@ -4,8 +4,8 @@ import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { Modal, Btn, TextInput, Select, Field, Checkbox, cx } from '../common';
 import { formatValue, isDateFormat } from '../../engine/format';
-import { getStyle, currentRegion, getRaw, setCells } from '../../engine/workbook';
-import { parseRange, rangeToA1, colToLetters, parseA1, normRange } from '../../engine/address';
+import { getStyle, currentRegion, getRaw } from '../../engine/workbook';
+import { parseRange, rangeToA1, colToLetters, normRange } from '../../engine/address';
 import { FUNCTION_HELP, FUNCTION_CATEGORIES } from '../../engine/formula/help';
 import { allFunctionNames } from '../../engine/formula/functions';
 import { suggestFunctions } from '../../engine/formula/intent';
@@ -13,9 +13,10 @@ import { COND_LABEL } from '../../engine/model';
 import { HIGHLIGHT_STYLES, SCALE_PRESETS } from './condFormat';
 import { useEdit } from './edit';
 import { FormatCellsDialog } from './FormatCells';
-import type { CondOp, Range, Value } from '../../engine/types';
+import type { CondOp, Range } from '../../engine/types';
 import { isError } from '../../engine/types';
 import { isFormula } from '../../engine/formula/parser';
+import { goalSeekAndKeep } from '../finance/actions';
 
 export function GridDialogs() {
   const dialog = useUi(s => s.dialog);
@@ -280,41 +281,16 @@ function InsertFunctionDialog({ onClose }: { onClose: () => void }) {
 // ── Goal seek ────────────────────────────────────────────────────────────
 
 function GoalSeekDialog({ onClose }: { onClose: () => void }) {
-  const { sheet, range } = useActive();
+  const { range } = useActive();
   const [setCell, setSetCell] = useState(`${colToLetters(range.c1)}${range.r1 + 1}`);
   const [target, setTarget] = useState('');
   const [changing, setChanging] = useState('');
   const [status, setStatus] = useState<string | null>(null);
   const run = () => {
-    const s = useStore.getState();
-    const a = parseA1(setCell), b = parseA1(changing), goal = Number(target);
-    if (!a || !b || isNaN(goal)) { setStatus('Enter a formula cell, a numeric target and an input cell.'); return; }
-    if (!isFormula(getRaw(sheet, a.r, a.c))) { setStatus(`${setCell} must contain a formula.`); return; }
-    if (isFormula(getRaw(sheet, b.r, b.c))) { setStatus(`${changing} must be a value, not a formula.`); return; }
-    const base = s.wb;
-    const evalAt = (x: number): number => {
-      const wb = { ...base, sheets: base.sheets.map(sh => (sh.id === sheet.id ? setCells(sh, [{ r: b.r, c: b.c, v: x }]) : sh)) };
-      s.engine.update(wb);
-      const v: Value = s.engine.getValue(sheet.id, a.r, a.c);
-      return typeof v === 'number' ? v - goal : NaN;
-    };
-    const start = getRaw(sheet, b.r, b.c);
-    let x0 = typeof start === 'number' ? start : 0;
-    let x1 = x0 === 0 ? 1 : x0 * 1.1;
-    let f0 = evalAt(x0), f1 = evalAt(x1);
-    let found: number | null = null;
-    for (let i = 0; i < 100 && !isNaN(f0) && !isNaN(f1); i++) {
-      if (Math.abs(f1) < 1e-9 * Math.max(1, Math.abs(goal))) { found = x1; break; }
-      if (f1 === f0) { x1 += 1e-6 * Math.max(1, Math.abs(x1)); f1 = evalAt(x1); continue; }
-      const x2 = x1 - (f1 * (x1 - x0)) / (f1 - f0);
-      x0 = x1; f0 = f1; x1 = x2; f1 = evalAt(x1);
-    }
-    s.engine.update(base);
-    if (found === null && Math.abs(f1) < 1e-6 * Math.max(1, Math.abs(goal))) found = x1;
-    if (found === null || !isFinite(found)) { setStatus('Goal Seek could not find a solution.'); return; }
-    const sol = parseFloat(found.toPrecision(12));
-    s.setRangeRaw(sheet.id, b.r, b.c, [[sol]], 'Goal seek');
-    setStatus(`Found a solution: ${changing} = ${sol}`);
+    const goal = Number(target.replace(/,/g, '').replace(/%$/, '')) / (/%$/.test(target.trim()) ? 100 : 1);
+    if (!setCell.trim() || !changing.trim() || !target.trim() || isNaN(goal)) { setStatus('Enter a formula cell, a numeric target and an input cell.'); return; }
+    // tried on a scratch copy of the calculation; only the answer is written to the sheet
+    setStatus(goalSeekAndKeep(setCell, goal, changing).message);
   };
   return (
     <Modal title="Goal seek" onClose={onClose} width={420} footer={<><Btn onClick={onClose}>Close</Btn><Btn variant="primary" onClick={run}>Solve</Btn></>}>

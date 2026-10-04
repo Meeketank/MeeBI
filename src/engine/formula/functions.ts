@@ -16,6 +16,7 @@ import { Matrix, lift, scalar, err, cleanFloat, refToRange, evaluate, type FnImp
 import { parseRange, colToLetters } from '../address';
 import { registerExtra } from './functions-extra';
 import { registerMore } from './functions-more';
+import { registerFinance } from './functions-finance';
 
 
 const fns = new Map<string, FnImpl>();
@@ -890,6 +891,7 @@ function jsImpl(name: string): FnImpl | undefined {
 
 registerExtra(def, { eager, num, txt, bool, asMatrix, isMissing, registry: () => registry });
 registerMore(def, { eager, num, txt, bool, asMatrix, isMissing, registry: () => registry, fallback: jsImpl, makeCriterion });
+registerFinance(def, { eager, num, isMissing });
 
 export const registry = {
   get(name: string): FnImpl | undefined {
