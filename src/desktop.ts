@@ -1,25 +1,41 @@
-// Connects the web app to its surroundings: the Windows/macOS desktop shell
-// (native menu, files opened from Explorer) and, in a browser, the installable
-// web app (service worker for offline use, files opened via "Open with").
+// Connects the web app to its surroundings: the Windows desktop app (files opened from Explorer
+// or the jump list, native Save As, silent updates, saving before the window closes) and, in a
+// browser, the installable web app (service worker for offline use, files opened via "Open with").
+//
+// The desktop app is a native program (Tauri) that shows this same interface in Windows' built-in
+// WebView2. Its code is in src-tauri/. Nothing here runs on the website: the desktop pieces are
+// loaded only when the page is inside the app.
 
 import { useStore, type View } from './store/store';
 import { useUi } from './store/ui';
+import { setNativeSave } from './io/exporter';
 import { openFile, openAnyFile, openSample, saveWorkbookFile, exportXlsxFile, exportCsvFile, importIntoWorkbook } from './ui/shell/fileActions';
 
-interface DesktopBridge {
+export interface DesktopBridge {
   platform: string;
-  onMenu(cb: (action: string) => void): () => void;
-  onOpenFile(cb: (name: string, data: Uint8Array<ArrayBuffer>) => void): () => void;
+  version: string;
+  /** Native Save As; resolves to where the file went, or null when the user cancelled. */
+  saveFile(blob: Blob, name: string): Promise<string | null>;
+  /**
+   * Calls a native command of the desktop app (see src-tauri/src/native.rs). This is how features
+   * that need more than the page can do, such as database drivers, reach the app.
+   */
+  invoke<T>(command: string, args?: Record<string, unknown>): Promise<T>;
 }
 
 declare global {
   interface Window {
-    meebiDesktop?: DesktopBridge;
+    __TAURI_INTERNALS__?: unknown;
     launchQueue?: { setConsumer(cb: (p: { files: { getFile(): Promise<File> }[] }) => void): void };
   }
 }
 
-export const isDesktop = () => !!window.meebiDesktop;
+let bridge: DesktopBridge | null = null;
+
+/** True inside the desktop app (from the very first moment, before it has finished connecting). */
+export const isDesktop = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+/** The desktop app's native features, or null on the website. */
+export const desktop = () => bridge;
 
 function runMenu(action: string) {
   const s = useStore.getState();
@@ -27,7 +43,7 @@ function runMenu(action: string) {
   if (action.startsWith('view:')) { if (s.started) s.setView(action.slice(5) as View); return; }
   switch (action) {
     case 'new': s.newWorkbook(); break;
-    case 'open': openAnyFile(); break;
+    case 'open': void openNative(); break;
     case 'sample': openSample(); break;
     case 'save': if (s.started) saveWorkbookFile(); break;
     case 'export-xlsx': if (s.started) exportXlsxFile(); break;
@@ -45,12 +61,75 @@ function runMenu(action: string) {
   }
 }
 
+const baseName = (path: string) => path.split(/[\\/]/).pop() || path;
+
+async function openPath(path: string) {
+  try {
+    const data = await bridge!.invoke<ArrayBuffer>('read_file', { path });
+    await openFile(new File([data], baseName(path)));
+  } catch (e) {
+    useStore.getState().toast(String((e as Error)?.message ?? e), 'error');
+  }
+}
+
+/** The Windows Open dialog (used by the jump list, where a browser file picker can't open). */
+async function openNative() {
+  const path = await bridge?.invoke<string | null>('pick_file');
+  if (path) await openPath(path);
+}
+
+async function connectDesktop() {
+  const [{ invoke }, { listen }] = await Promise.all([import('@tauri-apps/api/core'), import('@tauri-apps/api/event')]);
+  const version = await invoke<string>('app_version').catch(() => '');
+  bridge = {
+    platform: 'windows',
+    version,
+    invoke: (command, args) => invoke(command, args),
+    saveFile: async (blob, name) => invoke<string | null>('save_file', new Uint8Array(await blob.arrayBuffer()), { headers: { 'x-file-name': encodeURIComponent(name) } }),
+  };
+  document.documentElement.dataset.desktop = bridge.platform;
+  // features look for optional native helpers on window.meebiDesktop (for example `db` for the
+  // database connectors, see docs/desktop-data-bridge.md); they appear here as the app gains them
+  (window as unknown as Record<string, unknown>).meebiDesktop = bridge;
+
+  // exports (Excel, CSV, Power BI, images) open the native Save As dialog
+  setNativeSave((blob, name) => {
+    bridge!.saveFile(blob, name)
+      .then(where => { if (where) useStore.getState().toast(`Saved ${baseName(where)}.`, 'success'); })
+      .catch(e => useStore.getState().toast(`Couldn't save ${name}: ${(e as Error)?.message ?? e}`, 'error'));
+  });
+
+  // the browser's own right-click menu (Back, Refresh, Save page) has no place in an app; text
+  // boxes keep theirs for cut, copy and paste, and MeeBI's own menus are unaffected
+  window.addEventListener('contextmenu', e => {
+    const t = e.target as HTMLElement | null;
+    if (!t?.closest('input, textarea, [contenteditable="true"]')) e.preventDefault();
+  });
+  // files dropped on the window open like they do on the website; never navigate away
+  window.addEventListener('dragover', e => e.preventDefault());
+  window.addEventListener('drop', e => e.preventDefault());
+
+  await listen<string>('meebi:menu', e => runMenu(e.payload));
+  await listen<string>('meebi:open-path', e => { void openPath(e.payload); });
+  await listen<{ version: string }>('meebi:update-ready', e => {
+    useStore.getState().toast(`MeeBI ${e.payload.version} is ready. It installs by itself when you close MeeBI.`, 'info', {
+      label: 'Restart now',
+      run: () => { void useStore.getState().flushSave().finally(() => invoke('install_update_now')); },
+    });
+  });
+  // closing: finish writing the autosave first, then let the window go
+  await listen('meebi:closing', () => {
+    void useStore.getState().flushSave().finally(() => invoke('close_now'));
+  });
+
+  const pending = await invoke<{ files: string[]; actions: string[] }>('page_ready');
+  for (const a of pending.actions) runMenu(a);
+  for (const f of pending.files) await openPath(f);
+}
+
 export function initPlatform() {
-  const d = window.meebiDesktop;
-  if (d) {
-    document.documentElement.dataset.desktop = d.platform;
-    d.onMenu(runMenu);
-    d.onOpenFile((name, data) => openFile(new File([new Uint8Array(data)], name)));
+  if (isDesktop()) {
+    connectDesktop().catch(e => console.error('MeeBI desktop:', e));
     return;
   }
   // installed web app: offline cache + "Open with MeeBI"

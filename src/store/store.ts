@@ -84,6 +84,8 @@ interface Actions {
   setView(v: View): void;
   toast(msg: string, kind?: Toast['kind'], action?: ToastAction): void;
   dismissToast(id: number): void;
+  /** Write any autosave that is still waiting (used before the desktop app closes). */
+  flushSave(): Promise<void>;
   commit(label: string, fn: (wb: Workbook) => Workbook): void;
   undo(): void;
   redo(): void;
@@ -241,6 +243,8 @@ export type Store = State & Actions;
 
 let toastId = 0;
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
+let savePending = false;
+let saving: Promise<void> | null = null;   // an autosave being written right now
 let lastVersionAt = Date.now();
 
 /** Normalise a typed formula: upper-case function names, balance parentheses. */
@@ -336,14 +340,18 @@ export const useStore = create<Store>((set, get) => {
 
   const scheduleSave = () => {
     clearTimeout(saveTimer);
+    savePending = true;
     saveTimer = setTimeout(async () => {
+      savePending = false;
       try {
-        await saveLocal(get().wb);
+        saving = saveLocal(get().wb);
+        await saving;
         set({ lastSavedAt: Date.now() });
         // automatic version snapshot every 10 minutes of editing
         if (Date.now() - lastVersionAt > 10 * 60_000) { lastVersionAt = Date.now(); await saveVersion(get().wb, 'Automatic snapshot'); }
       }
       catch (e) { console.warn('Autosave failed', e); }
+      finally { saving = null; }
     }, 700);
   };
 
@@ -400,6 +408,14 @@ export const useStore = create<Store>((set, get) => {
       setTimeout(() => get().dismissToast(id), kind === 'error' || action ? 9000 : 4000);
     },
     dismissToast(id) { set(s => ({ toasts: s.toasts.filter(t => t.id !== id) })); },
+    async flushSave() {
+      if (saving) await saving.catch(() => undefined);
+      if (!savePending) return;
+      clearTimeout(saveTimer);
+      savePending = false;
+      try { await saveLocal(get().wb); set({ lastSavedAt: Date.now() }); }
+      catch (e) { console.warn('Autosave failed', e); }
+    },
     commit(label, fn) { apply(fn(get().wb), label); },
     undo() {
       const { undoStack, wb, engine, model } = get();

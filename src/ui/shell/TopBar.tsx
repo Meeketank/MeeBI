@@ -7,6 +7,7 @@ import { useUi } from '../../store/ui';
 import { Menu, MenuTrigger, EditableText, IconBtn, Modal, Btn, Field, Select, dateStamp } from '../common';
 import { AlertBell } from '../insights/Automation';
 import { openAnyFile, saveWorkbookFile, exportXlsxFile, exportCsvFile, exportPowerBiFile, importIntoWorkbook, openSample } from './fileActions';
+import { isDesktop } from '../../desktop';
 
 export function TopBar() {
   const name = useStore(s => s.wb.name);
@@ -66,8 +67,8 @@ export function TopBar() {
       <button type="button" onClick={() => useUi.getState().open('recommend')} title="Recommended dashboards" className="hidden items-center gap-1.5 rounded-full bg-gradient-to-r from-blue-600 to-violet-600 px-3 py-1 text-xs font-medium text-white shadow-sm transition-transform hover:scale-[1.03] md:flex">
         <Wand2 className="h-3.5 w-3.5" />Auto-build dashboards
       </button>
-      <span className="hidden items-center gap-1 text-xs text-slate-500 md:flex" title="Changes are saved automatically in this browser. Use File > Save to keep a copy as a file.">
-        {lastSavedAt ? <><CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />Saved in browser</> : 'Autosave on'}
+      <span className="hidden items-center gap-1 text-xs text-slate-500 md:flex" title={isDesktop() ? 'Changes are saved automatically on this computer. Use File > Save to keep a copy as a file.' : 'Changes are saved automatically in this browser. Use File > Save to keep a copy as a file.'}>
+        {lastSavedAt ? <><CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />{isDesktop() ? 'Saved' : 'Saved in browser'}</> : 'Autosave on'}
       </span>
       <Btn size="sm" variant="secondary" onClick={() => saveWorkbookFile()} title="Save a copy as a .meebi file (Ctrl+S)" aria-label="Save"><Save className="h-3.5 w-3.5" /><span className="hidden sm:inline">Save</span></Btn>
       <Btn size="sm" variant="primary" onClick={() => exportXlsxFile()} title="Export to Excel" aria-label="Export .xlsx"><Download className="h-3.5 w-3.5" /><span className="hidden sm:inline">Export .xlsx</span></Btn>

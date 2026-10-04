@@ -8,6 +8,7 @@ import { mergeImport } from '../../io/importer';
 import { importFileInBackground } from '../../io/importAsync';
 import { workbookFromFile, workbookToBlob } from '../../io/persist';
 import { exportXlsx, exportCsv, downloadBlob } from '../../io/exporter';
+import { desktop } from '../../desktop';
 import { sampleWorkbook } from '../../io/sample';
 import { setMacrosEnabled } from '../../macros/runtime';
 import { buildPowerBiProject } from '../../io/powerbi';
@@ -104,6 +105,14 @@ export async function saveWorkbookFile() {
   const { wb, toast } = useStore.getState();
   const blob = await workbookToBlob(wb);
   const name = `${safeName(wb.name)}.meebi`;
+  const app = desktop();
+  if (app) {
+    try {
+      const where = await app.saveFile(blob, name);
+      if (where) toast(`Saved ${where.split(/[\\/]/).pop()}.`, 'success');
+    } catch (e) { toast(`Couldn't save: ${(e as Error).message ?? e}`, 'error'); }
+    return;
+  }
   const picker = (window as unknown as { showSaveFilePicker?: (o: unknown) => Promise<{ createWritable(): Promise<{ write(b: Blob): Promise<void>; close(): Promise<void> }> }> }).showSaveFilePicker;
   if (picker) {
     try {
