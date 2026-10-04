@@ -107,3 +107,20 @@ code, kbd, .font-mono { font-family: 'JetBrains Mono', ui-monospace, monospace; 
 @media (prefers-reduced-motion: reduce) {
   .anim-pop, .anim-fade, .anim-rise, .anim-drawer-right, .anim-drawer-left, .anim-toast, .anim-shimmer { animation: none !important; }
 }
+
+/* report themes: the canvas carries --rv-* colours; plain utility colours inside visuals follow them */
+.rv-themed .text-slate-900, .rv-themed .text-slate-800, .rv-themed .text-slate-700 { color: var(--rv-fg); }
+.rv-themed .text-slate-500, .rv-themed .text-slate-400 { color: var(--rv-muted); }
+.rv-themed .border-slate-200, .rv-themed .border-slate-300 { border-color: var(--rv-border); }
+.rv-themed .bg-blue-600 { background-color: var(--rv-accent); }
+.rv-themed .border-blue-600 { border-color: var(--rv-accent); }
+.rv-themed .accent-blue-600 { accent-color: var(--rv-accent); }
+.rv-themed .range-thumb::-webkit-slider-thumb { border-color: var(--rv-accent); }
+.rv-dark select, .rv-dark input:not([type=checkbox]):not([type=range]) { background-color: var(--rv-card); color: var(--rv-fg); }
+.rv-dark .hover\:bg-slate-50:hover, .rv-dark .hover\:bg-slate-100:hover { background-color: rgba(255,255,255,.07); }
+.rv-dark .bg-white { background-color: var(--rv-card); }
+.rv-themed .bg-blue-600.text-white { color: var(--rv-card); }
+
+/* kiosk mode: a thin bar fills until the next page */
+@keyframes kiosk-progress { from { width: 0; } to { width: 100%; } }
+.kiosk-progress { animation-name: kiosk-progress; animation-timing-function: linear; animation-fill-mode: forwards; }

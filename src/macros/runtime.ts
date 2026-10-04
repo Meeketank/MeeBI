@@ -12,6 +12,7 @@ import { currencyFormat, defaultCurrencyCode } from '../engine/currency';
 import { askConfirm, askText } from '../ui/ask';
 import { formatValue } from '../engine/format';
 import { measureFromEnglish } from '../engine/quickMeasures';
+import { financeApi } from './finance-api';
 
 /** What sheet.stat / sheet.statBy can work out: the usual five, plus median, mode, spread and more ("p90" is the 90th percentile). */
 export type StatFn = 'sum' | 'average' | 'count' | 'min' | 'max' | 'median' | 'mode' | 'stdev' | 'stdevp' | 'variance' | 'distinct' | 'range' | 'product' | 'geomean' | `p${number}`;
@@ -457,6 +458,8 @@ function workbookApi() {
       return name;
     },
     recalculate() { const s = st(); s.engine.fullRecalc(s.wb); useStore.setState({ gen: s.engine.generation }); },
+    /** Goal Seek, Solver, data tables, scenarios, statement formats and templates (see MACRO_API_DOC). */
+    finance: financeApi(),
   };
 }
 
@@ -516,6 +519,12 @@ export const MACRO_API_DOC = `// Objects available in a macro:
 // wb.table("Sales")  → array of row objects              wb.evaluate("SUM(Sales[Revenue])")
 // wb.measure("Total Revenue")  await ui.prompt("Your name?")   ui.alert("Done!")
 // wb.addMeasure("Total Revenue", "SUM(Sales[Revenue])")  wb.addMeasureFromWords("revenue year to date")
+//
+// wb.finance.goalSeek("B10", 5000000, "B2")   wb.finance.template("loan", { amount: 5000000, rate: 0.085, years: 20 })
+// wb.finance.solve({ objective: "B20", goal: "max", vars: "B2:B5", constraints: [{ lhs: "B9", op: "<=", rhs: "100" }] })
+// wb.finance.dataTable({ outputs: ["B20"], colInput: "B5", colValues: [0.08, 0.1, 0.12] })
+// wb.finance.addScenario("Bull", "B3:B4", [0.12, 0.25])   wb.finance.showScenario("Bull")
+// wb.finance.scale("L")  (units, K, M, B, L, Cr)   wb.finance.negatives("parens", true)   wb.finance.line("total", "B20:F20")
 //
 // Working with data by column heading:
 // sheet.findColumn("Name") → "B"          sheet.filter("Name", "eq", "Raju")

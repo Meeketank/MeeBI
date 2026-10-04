@@ -4,6 +4,7 @@
 import { SSF } from 'xlsx';
 import { isError, type Value } from './types';
 import { numberToText } from './values';
+import { scaleTag } from './finance/formats';
 
 export interface Formatted { text: string; color?: string }
 
@@ -101,6 +102,9 @@ export function formatValue(v: Value, fmt?: string): Formatted {
   if (!isFinite(v)) return { text: '#NUM!', color: '#dc2626' };
   if (!fmt || fmt === 'General') return { text: generalNumber(v) };
   if (fmt === '@') return { text: numberToText(v) };
+  // shown in lakhs or crores: the number is divided for display only
+  const tag = fmt.charCodeAt(0) === 91 ? scaleTag(fmt) : null;
+  if (tag) return formatValue(v / tag.divide, tag.rest);
   try {
     if (INDIAN_RE.test(fmt) && !isDateFormat(fmt)) return { text: formatIndian(splitSections(fmt)[0], v) };
     if (isDateFormat(fmt) && (v < 0 || v > 2958465)) return { text: '#'.repeat(8) };
@@ -165,6 +169,8 @@ export function adjustDecimals(fmt: string | undefined, delta: number): string {
 /** A plain-English name for any Excel number format code (e.g. Excel's accounting codes). */
 export function describeFormat(code?: string): string {
   if (!code || code === 'General') return 'Automatic';
+  const tagged = scaleTag(code.trim());
+  if (tagged) return `${describeFormat(tagged.rest).replace(/ \(/, ' in ' + (tagged.divide === 1e5 ? 'lakhs' : 'crores') + ' (')}`;
   const c = code.trim();
   if (c === '@') return 'Text';
   const first = c.split(';')[0];
