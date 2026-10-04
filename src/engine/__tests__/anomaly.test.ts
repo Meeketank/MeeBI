@@ -60,6 +60,31 @@ describe('Anomaly and trend scan', () => {
     for (const a of found) expect(a.title + a.detail).not.toMatch(/[–—]/);
   });
 
+  it('keeps a one-off month out of the yearly pattern and still finds a jump hidden by the season', () => {
+    const build = (months: number) => {
+    const rows: Raw[][] = [['Month', 'Region', 'Revenue']];
+    for (let m = 0; m < months; m++) {
+      const serial = Math.round(Date.UTC(2023, m, 1) / 86400000) + 25569;
+      ['North', 'South', 'East', 'West'].forEach((region, i) => {
+        const season = 1 + 0.35 * Math.sin(((m % 12) / 12) * 2 * Math.PI);   // highest in April, lowest in October
+        let rev = Math.round((1000 + i * 150) * season * (m >= 24 ? 1.3 : 1) + ((m * 7 + i * 13) % 40));
+        if (m === 17 && region === 'East') rev *= 4;   // one June far above the others
+        rows.push([serial, region, rev]);
+      });
+    }
+    return rows;
+    };
+    const two = scanAnomalies(load(build(24), 'Sales', 0));
+    expect(two.filter(a => a.kind === 'spike' || a.kind === 'dip').map(a => a.title)).toEqual([expect.stringMatching(/^Spike in Revenue in Jun 2024/)]);
+    const found = scanAnomalies(load(build(36), 'Sales', 0));
+    const season = found.find(a => a.kind === 'seasonality')!;
+    expect(season.title).toMatch(/peaks in Apr/);
+    expect(season.detail).toMatch(/^Apr runs about \d+% above an ordinary month and Oct/);
+    expect(found.filter(a => a.kind === 'spike' && /Revenue/.test(a.title)).map(a => a.title)).toEqual([expect.stringMatching(/Jun 2024/)]);
+    expect(found.some(a => a.kind === 'dip')).toBe(false);   // the ordinary Junes are not dips
+    expect(found.find(a => a.kind === 'shift')?.title).toMatch(/from Jan 2025/);
+  });
+
   it('stays quiet on calm data', () => {
     const r = rng(3);
     const rows: Raw[][] = [['Name', 'Score']];

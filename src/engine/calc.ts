@@ -115,6 +115,7 @@ export class CalcEngine {
     if (ast instanceof FormulaSyntaxError) return new CellError('#NAME?', ast.message);
     this.depStack.push({ cells: [], ranges: [], volatile: false });
     try { return evaluate(ast, this.makeCtx(sheet, r, c), registry); }
+    catch (e) { if (e instanceof CellError) return e; throw e; }   // e.g. a sheet name that does not exist
     finally { this.depStack.pop(); }
   }
 

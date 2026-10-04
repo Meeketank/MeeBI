@@ -381,8 +381,9 @@ function MacroDialog({ onClose, initial }: { onClose: () => void; initial?: Macr
             </>}
             <Btn onClick={() => { save(); useStore.getState().toast('Macro saved with the workbook.', 'success'); }}>Save</Btn>
             {sel && <Btn variant="ghost" className="text-red-600" onClick={async () => { if (await askConfirm(`Delete macro "${sel.name}"?`)) { useStore.getState().deleteMacro(sel.id); pick(macros.find(m => m.id !== sel.id)); } }}><Trash2 className="h-4 w-4" />Delete</Btn>}
-            {result && <span className={cx('ml-auto text-xs', result.ok ? 'text-emerald-700' : 'text-red-600')}>{result.ok ? `Finished in ${Math.round(result.ms).toLocaleString()} ms` : result.error}</span>}
+            {result?.ok && <span className="ml-auto text-xs text-emerald-700">{`Finished in ${Math.round(result.ms).toLocaleString()} ms`}</span>}
           </div>
+          {result && !result.ok && <div className="mt-2 rounded border border-red-200 bg-red-50 px-2 py-1.5 text-xs text-red-700">{result.error}</div>}
           {result && result.output.length > 0 && <pre className="mt-2 max-h-48 overflow-auto rounded bg-slate-100 p-2 font-mono text-xs">{result.output.join('\n')}</pre>}
         </div>
         {mode === 'english' ? (
@@ -406,8 +407,8 @@ function MacroDialog({ onClose, initial }: { onClose: () => void; initial?: Macr
             </ul>
             <p className="mt-2">Separate steps with commas, "and", "then" or new lines. Put names with spaces in quotes. Switch to JavaScript to see or edit the code it runs.</p>
           </div>
-        ) : mode === 'python' ? <pre className="max-h-[480px] overflow-auto whitespace-pre-wrap rounded-md bg-slate-50 p-3 text-[11px] leading-5 text-slate-700">{PY_API_DOC}</pre>
-        : <pre className="max-h-[480px] overflow-auto whitespace-pre-wrap rounded-md bg-slate-50 p-3 text-[11px] leading-5 text-slate-700">{MACRO_API_DOC}{'\n\n'}// Every run is a single Undo step (Ctrl+Z).{'\n'}// VBA macros inside .xlsm files can't run here (they are kept{'\n'}// and written back when you export as .xlsm); rewrite them in{'\n'}// Python or JavaScript.</pre>}
+        ) : mode === 'python' ? <pre className="max-h-[480px] overflow-auto whitespace-pre rounded-md bg-slate-50 p-3 text-[11px] leading-5 text-slate-700">{PY_API_DOC}</pre>
+        : <pre className="max-h-[480px] overflow-auto whitespace-pre rounded-md bg-slate-50 p-3 text-[11px] leading-5 text-slate-700">{MACRO_API_DOC}{'\n\n'}// Every run is a single Undo step (Ctrl+Z).{'\n'}// VBA macros inside .xlsm files can't run here (they are kept{'\n'}// and written back when you export as .xlsm); rewrite them in{'\n'}// Python or JavaScript.</pre>}
       </div>
     </Modal>
   );

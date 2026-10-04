@@ -101,6 +101,44 @@ export function levelShift(ys: number[]): { at: number; before: number; after: n
   return { at: best.at, before, after };
 }
 
+/**
+ * Months that stand out from the same month in the other years, after allowing
+ * for each year's own level (so a busy December every year is not a spike, but
+ * one June that is double every other June is). Needs two years of months; a
+ * shorter series is compared with its own median. `clean` is the series with
+ * those months set back to what they would normally be.
+ */
+export function oneOffs(ys: number[], first: number): { z: number[]; clean: number[] } {
+  const n = ys.length;
+  if (n < 24) return { z: robustZ(ys), clean: ys.slice() };
+  const pos = ys.every(y => y > 0);
+  const tf = (y: number) => (pos ? Math.log(y) : y);
+  const yearOf = (i: number) => Math.floor((first + i) / 12);
+  const level = new Map<number, number>();
+  for (let i = 0; i < n; i++) { const y = yearOf(i); if (!level.has(y)) { const xs = ys.filter((_, j) => yearOf(j) === y).map(tf); level.set(y, xs.length >= 6 ? median(xs) : NaN); } }
+  // years with only a few months borrow the level of the nearest full year
+  const full = [...level.entries()].filter(([, v]) => !isNaN(v));
+  if (!full.length) return { z: robustZ(ys), clean: ys.slice() };
+  const lv = (i: number) => { const y = yearOf(i), v = level.get(y)!; return !isNaN(v) ? v : full.reduce((a, b) => (Math.abs(b[0] - y) < Math.abs(a[0] - y) ? b : a))[1]; };
+  const rel = ys.map((y, i) => tf(y) - lv(i));
+  // each month against the middle of the same month in every year (itself included, so one odd
+  // June does not make the ordinary Junes look odd)
+  const usual = rel.map((_, i) => median(rel.filter((_, j) => (j - i) % 12 === 0)));
+  const dev = rel.map((r, i) => r - usual[i]);
+  // with only two of a month the middle sits halfway: the odd one is the one that also stands out from its neighbours
+  const jump = (i: number) => { const nb = [i - 1, i + 1].filter(j => j >= 0 && j < n).map(j => rel[j]); return Math.abs(rel[i] - nb.reduce((a, b) => a + b, 0) / (nb.length || 1)); };
+  for (let i = 0; i < n; i++) {
+    const same = [];
+    for (let j = i % 12; j < n; j += 12) same.push(j);
+    if (same.length === 2 && i === same[0]) { const [a, b] = same; dev[jump(a) >= jump(b) ? b : a] = 0; }
+  }
+  const z = robustZ(dev);
+  const minDev = pos ? Math.log(1.25) : 0.25 * Math.abs(median(ys.map(Math.abs)) || 1);
+  const out = z.map((v, i) => (Math.abs(dev[i]) >= minDev ? v : Math.sign(v) * Math.min(Math.abs(v), 3)));
+  const clean = ys.map((y, i) => (Math.abs(out[i]) >= 3.5 ? (pos ? Math.exp(usual[i] + lv(i)) : usual[i] + lv(i)) : y));
+  return { z: out, clean };
+}
+
 /** Correlation of a series with itself a number of steps later (after removing its trend). */
 export function autocorrelation(ys: number[], lag: number): number {
   const lin = linearSse(ys);
@@ -222,17 +260,19 @@ function timePatterns(model: Model, tp: TableProfile, out: Anomaly[]) {
   for (const s of subjects) {
     const ser = monthly(dcol, s.p ? ds.cols[s.p.index] : null, s.agg);
     // a last month that stops early would look like a collapse: leave it out
-    let maxDay = 31;
-    let last = -Infinity;
-    for (const v of dcol) { const d = num(v); if (d !== null && d > last) last = d; }
-    if (isFinite(last)) maxDay = new Date(EPOCH + Math.floor(last) * 86400000).getUTCDate();
-    if (maxDay < 25 && ser.length > 3 && s.agg !== 'avg') ser.pop();
+    // (only when the last month has fewer dates in it than a usual month; monthly data dated the 1st is complete)
+    const daysIn = new Map<number, Set<number>>();
+    for (const v of dcol) { const d = num(v); if (d === null) continue; const { y, m } = ymOf(d); const k = y * 12 + m; if (!daysIn.has(k)) daysIn.set(k, new Set()); daysIn.get(k)!.add(Math.floor(d)); }
+    const lastKey = Math.max(...daysIn.keys());
+    const usualDays = median([...daysIn.entries()].filter(([k]) => k !== lastKey).map(([, v]) => v.size));
+    if (ser.length > 3 && s.agg !== 'avg' && (daysIn.get(lastKey)?.size ?? 0) < usualDays * 0.8) ser.pop();
     const f = (x: number) => (s.p ? fmt(model, s.p, tp.table.name, x) : formatValue(x, '#,##0').text);
     const ys = ser.map(x => x.value);
     const what = s.agg === 'avg' ? `average ${s.name}` : s.agg === 'count' ? s.name.toLowerCase() : s.name;
     const base = { table: tp.table.name };
-    if (ser.length >= 6) {
-      const z = robustZ(ys);
+    const odd = ser.length >= 6 ? oneOffs(ys, ser[0].key) : null;
+    if (odd) {
+      const z = odd.z;
       const typical = median(ys);
       ser.forEach((m, i) => {
         if (Math.abs(z[i]) < 3.5) return;
@@ -244,7 +284,18 @@ function timePatterns(model: Model, tp: TableProfile, out: Anomaly[]) {
         });
       });
     }
-    const shift = levelShift(ys);
+    // one-off months are set aside before looking for jumps and yearly patterns
+    const clean = odd?.clean ?? ys;
+    const cleanSer = ser.map((x, i) => ({ ...x, value: clean[i] }));
+    let shift = levelShift(clean);
+    if (!shift) {
+      // a strong yearly pattern can hide a jump: look again with the pattern taken out
+      const first = seasonality(cleanSer);
+      if (first && first.r >= 0.5 && clean.every(y => y > 0)) {
+        const found = levelShift(clean.map((y, i) => y / (first.index[ser[i].key % 12] || 1)));
+        if (found) shift = { ...found, before: median(clean.slice(0, found.at)), after: median(clean.slice(found.at)) };
+      }
+    }
     if (shift) {
       const ch = (shift.after - shift.before) / (Math.abs(shift.before) || 1);
       out.push({
@@ -255,8 +306,8 @@ function timePatterns(model: Model, tp: TableProfile, out: Anomaly[]) {
       });
     }
     // with a jump, compare each month with its own level so the jump isn't read as a season
-    const levelled = shift ? ser.map((x, i) => { const l = i < shift.at ? shift.before : shift.after; return { ...x, value: ys.every(y => y > 0) && l ? x.value / l : x.value - l + (shift.before || 1) }; }) : ser;
-    const season = seasonality(levelled);
+    const levelled = shift ? cleanSer.map((x, i) => { const l = i < shift.at ? shift.before : shift.after; return { ...x, value: ys.every(y => y > 0) && l ? x.value / l : x.value - l + (shift.before || 1) }; }) : ser;
+    const season = seasonality(shift ? levelled : cleanSer);
     if (season && season.r >= 0.5) {
       const idx = season.index.map((v, m) => ({ m, v }));
       const hi = [...idx].sort((a, b) => b.v - a.v), lo = hi[hi.length - 1];

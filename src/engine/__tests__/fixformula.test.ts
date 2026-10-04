@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { useStore } from '../../store/store';
 import { createWorkbook, createSheet, createTable } from '../workbook';
 import { suggestFixes, describeFormula, closest, type FixContext } from '../fixFormula';
+import { explainFormula } from '../explain';
 
 function load() {
   let wb = createWorkbook('t');
@@ -50,6 +51,11 @@ describe('Formula error fixer', () => {
     expect(fix('=SUM(B2,#REF!,B3)')[0]).toMatchObject({ formula: '=SUM(B2, B3)', value: '30' });
     expect(fix("=Prices2!B2")[0]).toMatchObject({ formula: '=Prices!B2', value: '3' });
     expect(fix('=SUM(Stock[Prise])')[0]).toMatchObject({ formula: '=SUM(Stock[Price])', value: '35' });
+  });
+  it('explains a formula that names a missing sheet instead of crashing', () => {
+    const sid = load();
+    const tree = explainFormula('=SUM(Pricez!B2:B3)/2', useStore.getState().engine, sid, 6, 0);
+    expect(tree.error).toBe('#REF!');
   });
   it('spots typos only when they are close', () => {
     expect(closest('VLOKUP', ['VLOOKUP', 'HLOOKUP'])).toBe('VLOOKUP');
