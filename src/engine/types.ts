@@ -5,6 +5,8 @@
 // Power BI). Tables are named regions on sheets, so editing a cell in the grid
 // immediately flows through to pivots and reports.
 
+import type { SavedQuery } from './queries';
+
 export type ErrorCode = '#NULL!' | '#DIV/0!' | '#VALUE!' | '#REF!' | '#NAME?' | '#NUM!' | '#N/A' | '#SPILL!' | '#CALC!' | '#CIRC!';
 
 export class CellError {
@@ -481,6 +483,7 @@ export interface Workbook {
   names?: NamedRange[];
   macros?: Macro[];
   recipes?: Record<string, RecipeStep[]>;   // table id → recorded data-prep steps (replayed on refresh)
+  queries?: SavedQuery[];                   // Get data: sources + applied steps, loaded into tables (refreshed only when asked)
   alerts?: DataAlert[];
   fx?: FxRates;
   /** Scenario Manager: named sets of input values */

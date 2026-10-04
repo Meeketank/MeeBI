@@ -20,6 +20,10 @@ import { InsightsDialog } from '../insights/AutoInsights';
 import { DoctorDialog, AlertsDialog, WebDataDialog, WebAutoRefresh } from '../insights/Automation';
 import { CommandPalette } from '../shell/CommandPalette';
 import { ExchangeRatesDialog } from './CurrencyDialog';
+import { GetDataDialog, QueriesDialog } from '../data/GetData';
+import { QueryEditor } from '../data/QueryEditor';
+import { BigDataDialog } from '../data/BigData';
+import type { SavedQuery } from '../../engine/queries';
 
 const EMPTY: never[] = [];
 
@@ -48,6 +52,10 @@ function DialogSwitch() {
     case 'alerts': return <AlertsDialog onClose={close} />;
     case 'web': return <WebDataDialog onClose={close} />;
     case 'fx': return <ExchangeRatesDialog onClose={close} />;
+    case 'getData': return <GetDataDialog onClose={close} initial={(dialog.payload as { view?: Parameters<typeof GetDataDialog>[0]['initial'] } | undefined)?.view} />;
+    case 'queryEditor': return <QueryEditor onClose={close} initial={(dialog.payload as { query: SavedQuery }).query} />;
+    case 'bigData': return <BigDataDialog onClose={close} files={(dialog.payload as { files?: File[] } | undefined)?.files} />;
+    case 'queries': return <QueriesDialog onClose={close} />;
     case 'ask': return <AskDialog onClose={close} initial={(dialog.payload as { q?: string } | undefined)?.q} />;
     case 'macros': return <MacroDialog onClose={close} initial={dialog.payload as { code?: string; english?: string } | undefined} />;
     default: return null;

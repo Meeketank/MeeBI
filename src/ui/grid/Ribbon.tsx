@@ -7,7 +7,7 @@ import {
   Search, Table2, LayoutGrid, BarChart3, FunctionSquare, Snowflake, Grid3x3, Eraser, Rows, Columns, Trash2, Crosshair, Target, Split, CopyPlus,
   Database, Link2, Calculator, ZoomIn, ZoomOut, Square, Replace, Upload, Settings2, TableProperties, Eye, ListFilter,
   StickyNote, Tag, Sparkles, Layers, ListChecks, Lock, Unlock, History, Code2, Circle, Play, Printer, RectangleHorizontal, RectangleVertical, Crop, Expand, Heading,
-  Globe, ArrowRightLeft, RefreshCw, MessageSquare, Rocket, Stethoscope, Lightbulb, Wand2, Indent as IndentIncrease, Outdent as IndentDecrease,
+  Globe, ArrowRightLeft, RefreshCw, DatabaseZap, HardDrive, ListTree, MessageSquare, Rocket, Stethoscope, Lightbulb, Wand2, Indent as IndentIncrease, Outdent as IndentDecrease,
   Image as ImageIcon, MessageSquarePlus, MessagesSquare, SplitSquareHorizontal, Shapes, LineChart, BarChart2 as WinLossIcon, SlidersHorizontal, CalendarRange, Type as TypeIcon, PanelTop,
 } from 'lucide-react';
 import { autopilot } from '../insights/Automation';
@@ -555,8 +555,14 @@ export function Ribbon() {
         {tab === 'Data' && (
           <>
             <Group label="Get data">
+              <RibbonBig icon={<DatabaseZap className="h-4 w-4" />} label="Get data" title="Connect a folder, database, REST or GraphQL API, big file or Parquet, and shape it with applied steps" onClick={() => ui.open('getData')} />
               <RibbonBig icon={<Upload className="h-4 w-4" />} label="Import file" onClick={() => importIntoWorkbook()} />
-              <RibbonBig icon={<Globe className="h-4 w-4" />} label="From web" title="Load a table from a link (Google Sheets, CSV, JSON API) and keep it refreshed" onClick={() => ui.open('web')} />
+              <RibbonBig icon={<Globe className="h-4 w-4" />} label="From web" title="Load a table from a link (Google Sheets, CSV, JSON API); it refreshes when you ask" onClick={() => ui.open('web')} />
+              <RibbonBig icon={<HardDrive className="h-4 w-4" />} label="Big data" title="Query CSV, Parquet or JSON files with millions of rows using SQL (DuckDB), then load the result" onClick={() => ui.open('bigData')} />
+            </Group>
+            <Group label="Queries">
+              <RibbonBig icon={<RefreshCw className="h-4 w-4" />} label="Refresh all" title="Refresh every query and web-linked table now. Nothing refreshes on its own." onClick={() => { void import('../data/queryRuntime').then(m => m.refreshAll()); }} />
+              <RibbonBig icon={<ListTree className="h-4 w-4" />} label="Queries" title="Queries and connections: refresh, edit or delete" onClick={() => ui.open('queries')} />
             </Group>
             <Group label="Sort & filter">
               <IconBtn label="Sort A to Z" onClick={() => ui.open('sort', { asc: true, quick: true })}><ArrowDownAZ className="h-4 w-4" /></IconBtn>

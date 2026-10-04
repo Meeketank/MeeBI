@@ -132,6 +132,15 @@ export function RecipePanel({ tableId }: { tableId: string }) {
 
 export function RefreshButton({ tableId }: { tableId: string }) {
   const web = useStore(s => s.wb.tables.find(t => t.id === tableId)?.web);
+  const query = useStore(s => s.wb.queries?.find(q => q.tableId === tableId));
+  if (query) {
+    return (
+      <>
+        <Btn size="sm" onClick={() => { void import('../data/queryRuntime').then(m => m.refreshQuery(query.id)); }} title={`Run the query ${query.name} again and replace this table's rows`}><RefreshCw className="h-3.5 w-3.5" />Refresh</Btn>
+        <Btn size="sm" onClick={() => useUi.getState().open('queryEditor', { query })} title="Change the source or the applied steps"><ListOrdered className="h-3.5 w-3.5" />Edit query</Btn>
+      </>
+    );
+  }
   return (
     <>
       {web && <Btn size="sm" onClick={() => refreshTableFromWeb(tableId)} title={`Load the latest data from ${web.url}`}><Globe className="h-3.5 w-3.5" />Refresh from web</Btn>}

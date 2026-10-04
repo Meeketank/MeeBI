@@ -5,7 +5,8 @@ export type DialogKind =
   | 'removeDuplicates' | 'textToColumns' | 'createTable' | 'settings' | 'shortcuts' | 'goTo' | 'about'
   | 'note' | 'link' | 'dataValidation' | 'nameManager' | 'macros' | 'protect' | 'powerQuery' | 'versions' | 'ask' | 'explain' | 'print' | 'recommend' | 'insights' | 'doctor' | 'palette' | 'alerts' | 'refresh' | 'web' | 'fx'
   | 'solver' | 'dataTable' | 'scenarios' | 'iterative' | 'fiscalYear' | 'templates'
-  | 'pasteSpecial' | 'unhideSheets' | 'comments';
+  | 'pasteSpecial' | 'unhideSheets' | 'comments'
+  | 'getData' | 'queryEditor' | 'bigData' | 'queries';
 
 export interface TraceArrow {
   from: { sid: string; r1: number; c1: number; r2: number; c2: number };
