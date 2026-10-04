@@ -6,7 +6,7 @@ import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { Menu, MenuTrigger, EditableText, IconBtn, Modal, Btn, Field, Select } from '../common';
 import { AlertBell } from '../insights/Automation';
-import { openAnyFile, saveWorkbookFile, exportXlsxFile, exportCsvFile, exportPowerBiFile, importIntoWorkbook, openSample } from './fileActions';
+import { openAnyFile, saveWorkbookFile, exportXlsxFile, exportXlsFile, exportCsvFile, exportPowerBiFile, importIntoWorkbook, openSample } from './fileActions';
 import { finishRecording } from './recording';
 
 export function TopBar() {
@@ -43,7 +43,8 @@ export function TopBar() {
         { label: 'Save as .meebi file…', icon: <Save className="h-4 w-4" />, shortcut: 'Ctrl+S', onClick: () => saveWorkbookFile() },
         { label: 'Import data into this workbook…', icon: <Upload className="h-4 w-4" />, onClick: () => importIntoWorkbook() },
         { divider: true },
-        { label: 'Export to Excel (.xlsx)', icon: <Download className="h-4 w-4" />, onClick: () => exportXlsxFile() },
+        { label: useStore.getState().wb.vbaProject ? 'Export to Excel with macros (.xlsm)' : 'Export to Excel (.xlsx)', icon: <Download className="h-4 w-4" />, onClick: () => exportXlsxFile() },
+        { label: 'Export to Excel 97-2003 (.xls)', icon: <Download className="h-4 w-4" />, onClick: () => exportXlsFile() },
         { label: 'Export sheet as CSV', icon: <FileDown className="h-4 w-4" />, onClick: () => exportCsvFile() },
         { label: 'Export dashboard to Power BI (.pbip)', icon: <Download className="h-4 w-4" />, onClick: () => exportPowerBiFile() },
         { label: view === 'report' ? 'Print / save report as PDF' : view === 'sheet' ? 'Print / save sheet as PDF…' : 'Print', icon: <Printer className="h-4 w-4" />, shortcut: 'Ctrl+P', onClick: () => (view === 'sheet' ? useUi.getState().open('print') : window.print()) },

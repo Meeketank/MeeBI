@@ -13,10 +13,11 @@ import { parseCsvText, typeGrid, decodeBytes, sepHint, detectDelimiter, detectCo
 import { formatValue } from '../engine/format';
 import { detectTables } from './detect';
 import { fixColumnTypes } from './typefix';
+import { parseDxfs, parseSheetExtras, applyPrintNames, bytesToBase64 } from './xlsxExtras';
 import { parseInput } from '../engine/values';
 
 export interface ImportedTable { sheetName: string; range: Range; name?: string }
-export interface ImportResult { sheets: Sheet[]; tables: ImportedTable[]; warnings: string[]; names?: NamedRange[] }
+export interface ImportResult { sheets: Sheet[]; tables: ImportedTable[]; warnings: string[]; names?: NamedRange[]; /** VBA project of an .xlsm (base64), kept to write back */ vbaProject?: string }
 
 export async function importFile(file: File, dateOrder: 'dmy' | 'mdy' | 'ymd'): Promise<ImportResult> {
   const name = file.name;
@@ -343,6 +344,8 @@ export function importSpreadsheet(buf: Uint8Array, dateOrder: 'dmy' | 'mdy' = 'd
   const files = (wb as unknown as { files?: XlsxFiles }).files;
   const wbRels = relsMap(fileText(files, 'xl/_rels/workbook.xml.rels'));
   const xfStyles = parseStyles(fileText(files, 'xl/styles.xml'));
+  const dxfs = parseDxfs(fileText(files, 'xl/styles.xml'));
+  const wbNames = (wb.Workbook?.Names ?? []) as { Name: string; Ref: string; Sheet?: number }[];
   const sheets: Sheet[] = [];
   const tables: ImportedTable[] = [];
   const taken: string[] = [];
@@ -412,6 +415,11 @@ export function importSpreadsheet(buf: Uint8Array, dateOrder: 'dmy' | 'mdy' = 'd
     const sheetXml = fileText(files, sheetPath);
     if (sheetXml) {
       applyXmlStyles(sheet, sheetXml, xfStyles);
+      const ex = parseSheetExtras(sheetXml, dxfs);
+      if (ex.tabColor) sheet.tabColor = ex.tabColor;
+      if (ex.pageSetup) sheet.pageSetup = ex.pageSetup;
+      if (ex.protected) sheet.protected = true;
+      if (ex.condFormats.length) sheet.condFormats = ex.condFormats;
       const dvs = parseValidations(sheetXml);
       if (dvs.length) sheet.validations = dvs;
       const sheetRels = relsMap(fileText(files, sheetPath.replace(/([^/]+)$/, '_rels/$1.rels')));
@@ -428,6 +436,7 @@ export function importSpreadsheet(buf: Uint8Array, dateOrder: 'dmy' | 'mdy' = 'd
         tables.push({ sheetName: name, range: { ...rg, r2: rg.r2 - totals }, name: attr(head, 'displayName') ?? attr(head, 'name') });
       }
     }
+    applyPrintNames(sheet, wbNames, si);
     collapseColumnStyles(sheet);
     if (!Object.keys(sheet.colWidths).length) autoWidths(sheet);
     sheets.push(sheet);
@@ -456,12 +465,17 @@ export function importSpreadsheet(buf: Uint8Array, dateOrder: 'dmy' | 'mdy' = 'd
     if (!n.Name || n.Name.startsWith('_xlnm') || n.Sheet !== undefined || n.Hidden || /#REF!/.test(n.Ref)) continue;
     names.push({ name: n.Name, ref: n.Ref.replace(/^=/, '') });
   }
-  return { sheets, tables, warnings, names };
+  // an .xlsm's macros can't run here, but they are kept and written back on export
+  const vba = files?.['xl/vbaProject.bin']?.content;
+  const vbaProject = vba && typeof vba !== 'string' ? bytesToBase64(vba instanceof Uint8Array ? vba : new Uint8Array(vba)) : undefined;
+  if (vbaProject) warnings.push('This file has VBA macros. They are kept and go back into the file when you export it (as .xlsm), but they can\'t run here: write new ones in Python or JavaScript under Developer > Macros.');
+  return { sheets, tables, warnings, names, vbaProject };
 }
 
 /** Add imported sheets/tables to a workbook (replacing it when `replace`). */
 export function mergeImport(base: Workbook, res: ImportResult, replace: boolean): Workbook {
   let wb: Workbook = replace ? { ...base, sheets: [], tables: [], relationships: [], measures: [], reports: [], pivots: [] } : base;
+  if (res.vbaProject && (replace || !wb.vbaProject)) wb = { ...wb, vbaProject: res.vbaProject };
   const nameMap = new Map<string, string>();
   const newSheets = res.sheets.map(s => {
     const name = uniqueName(s.name, wb.sheets.map(x => x.name));
