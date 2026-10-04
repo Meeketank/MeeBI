@@ -67,3 +67,92 @@ export function daxToFormula(src: string): string {
     return text;
   }
 }
+
+// ── Highlighting and formatting for the DAX editor ─────────────────────────
+
+export type DaxTokenKind = 'comment' | 'string' | 'number' | 'keyword' | 'function' | 'table' | 'column' | 'measure' | 'paren' | 'op' | 'ws' | 'text';
+export interface DaxToken { k: DaxTokenKind; s: string; at: number; depth?: number; bad?: boolean; mate?: number }
+
+const DAX_WORDS = new Set(['VAR', 'RETURN', 'IN', 'ASC', 'DESC', 'TRUE', 'FALSE', 'DAY', 'MONTH', 'QUARTER', 'YEAR', 'BOTH', 'NONE', 'ONEWAY', 'DENSE', 'SKIP', 'NOT', 'AND', 'OR', 'DEFINE', 'MEASURE', 'EVALUATE']);
+const TOKEN_RE = /(\/\/[^\n]*|--[^\n]*|\/\*[\s\S]*?(?:\*\/|$))|("(?:[^"]|"")*"?)|('(?:[^']|'')*'?)(?=\s*\[)|(\[(?:[^\]]|\]\])*\]?)|(\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)|([A-Za-z_][A-Za-z0-9_.]*)(?=\s*\()|([A-Za-z_][A-Za-z0-9_.]*)|([()])|(\s+)|(&&|\|\||<=|>=|<>|[-+*/^&=<>,;{}])|(.)/g;
+
+/** Tokens of a DAX formula for colouring: brackets carry their depth and the index of their partner. */
+export function daxTokens(src: string): DaxToken[] {
+  const out: DaxToken[] = [];
+  const stack: number[] = [];
+  let m: RegExpExecArray | null;
+  TOKEN_RE.lastIndex = 0;
+  while ((m = TOKEN_RE.exec(src))) {
+    const s = m[0], at = m.index;
+    let k: DaxTokenKind = 'text';
+    if (m[1]) k = 'comment';
+    else if (m[2]) k = 'string';
+    else if (m[3]) k = 'table';
+    else if (m[4]) k = out.length && (out[out.length - 1].k === 'table' || (out[out.length - 1].k === 'ws' && out[out.length - 2]?.k === 'table')) ? 'column' : 'measure';
+    else if (m[5]) k = 'number';
+    else if (m[6]) k = 'function';
+    else if (m[7]) {
+      const next = src.slice(at + s.length).match(/^\s*\[/);
+      k = next ? 'table' : DAX_WORDS.has(s.toUpperCase()) ? 'keyword' : 'text';
+    } else if (m[8]) {
+      k = 'paren';
+      if (s === '(') { out.push({ k, s, at, depth: stack.length }); stack.push(out.length - 1); continue; }
+      const open = stack.pop();
+      if (open === undefined) { out.push({ k, s, at, depth: 0, bad: true }); continue; }
+      out[open].mate = out.length;
+      out.push({ k, s, at, depth: out[open].depth, mate: open });
+      continue;
+    } else if (m[9]) k = 'ws';
+    else if (m[10]) k = 'op';
+    out.push({ k, s, at });
+  }
+  for (const i of stack) out[i].bad = true;
+  return out;
+}
+
+type Seq = (DaxToken | Group)[];
+interface Group { open: DaxToken; args: Seq[]; close?: DaxToken }
+const isGroup = (x: DaxToken | Group): x is Group => 'args' in x;
+
+/** Lay out a DAX formula: long function calls get one argument per line, VAR and RETURN start new lines. */
+export function formatDax(src: string, width = 60): string {
+  const toks = daxTokens(src.trim()).map(t => (t.k === 'ws' ? { ...t, s: ' ' } : t));
+  let p = 0;
+  function seq(inGroup: boolean): Seq[] {
+    const args: Seq[] = [[]];
+    while (p < toks.length) {
+      const t = toks[p];
+      if (t.k === 'paren' && t.s === ')' && !t.bad) { if (inGroup) return args; p++; continue; }
+      p++;
+      if (t.k === 'paren' && t.s === '(') {
+        const g: Group = { open: t, args: seq(true) };
+        if (p < toks.length) g.close = toks[p++];
+        args[args.length - 1].push(g);
+        continue;
+      }
+      if (inGroup && t.k === 'op' && (t.s === ',' || t.s === ';')) { args.push([]); continue; }
+      args[args.length - 1].push(t);
+    }
+    return args;
+  }
+  const flat = (q: Seq): string => q.map(x => (isGroup(x) ? `(${x.args.map(a => flat(a).trim()).join(', ')})` : x.k === 'ws' ? ' ' : x.s)).join('').replace(/ {2,}/g, ' ');
+  const render = (q: Seq, ind: string): string => {
+    let out = '';
+    q.forEach((x, i) => {
+      if (isGroup(x)) {
+        const one = flat([x]);
+        const hasComment = JSON.stringify(x).includes('"comment"');
+        if (out.length + one.length <= width && !hasComment && !one.includes('VAR ')) { out += one; return; }
+        const inner = ind + '    ';
+        out += '(\n' + x.args.map(a => inner + render(a.filter((t, j) => !(j === 0 && !isGroup(t) && t.k === 'ws')), inner).trim()).join(',\n') + '\n' + ind + ')';
+        return;
+      }
+      if (x.k === 'keyword' && (x.s.toUpperCase() === 'VAR' || x.s.toUpperCase() === 'RETURN') && out.trim()) { out = out.trimEnd() + '\n' + ind + x.s.toUpperCase(); return; }
+      if (x.k === 'comment') { out += x.s + (x.s.startsWith('/*') ? '' : '\n' + ind); return; }
+      if (x.k === 'ws') { if (!out.endsWith(' ') && !out.endsWith('\n' + ind) && i > 0) out += ' '; return; }
+      out += x.k === 'function' || x.k === 'keyword' ? x.s.toUpperCase() : x.s;
+    });
+    return out;
+  };
+  return render(seq(false).flat(), '').trim();
+}

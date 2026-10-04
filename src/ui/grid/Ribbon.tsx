@@ -17,6 +17,8 @@ import type { PageSetup } from '../../engine/types';
 import { runMacro } from '../../macros/runtime';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
+import { useDataNav } from '../data/ModelTools';
+import { CalendarDays } from 'lucide-react';
 import { IconBtn, Menu, MenuTrigger, ColorButton, cx, type MenuItem } from '../common';
 import { FORMAT_PRESETS, adjustDecimals, describeFormat } from '../../engine/format';
 import { currencyFormat, parseCurrencyFormat, defaultCurrencyCode } from '../../engine/currency';
@@ -570,8 +572,9 @@ export function Ribbon() {
             </Group>
             <Group label="Data model">
               <RibbonBig icon={<TableProperties className="h-4 w-4" />} label="Create table" onClick={() => ui.open('createTable')} />
-              <RibbonBig icon={<Link2 className="h-4 w-4" />} label="Relationships" onClick={() => s().setView('data')} />
-              <RibbonBig icon={<Database className="h-4 w-4" />} label="Measures" onClick={() => s().setView('data')} />
+              <RibbonBig icon={<Link2 className="h-4 w-4" />} label="Relationships" title="Model diagram: drag columns between tables to relate them" onClick={() => { useDataNav.getState().set({ tab: 'relationships' }); s().setView('data'); }} />
+              <RibbonBig icon={<Database className="h-4 w-4" />} label="Measures" onClick={() => { useDataNav.getState().set({ tab: 'measures' }); s().setView('data'); }} />
+              <RibbonBig icon={<CalendarDays className="h-4 w-4" />} label="Calendar table" title="Make a date table from every date in the model, with fiscal years" onClick={() => { useDataNav.getState().set({ tab: 'relationships', calendar: true }); s().setView('data'); }} />
             </Group>
           </>
         )}
