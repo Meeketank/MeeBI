@@ -18,6 +18,7 @@ import { normRange, newId, inRange, rangesIntersect, colToLetters, addrToA1, ran
 import { parseInput } from '../engine/values';
 import { shiftFormula, isFormula, tokenize, FormulaSyntaxError, parse } from '../engine/formula/parser';
 import { saveLocal, saveVersion } from '../io/persist';
+import type { SavedQuery } from '../engine/queries';
 import { isDateFormat } from '../engine/format';
 
 export type View = 'sheet' | 'data' | 'pivot' | 'report';
@@ -167,6 +168,11 @@ interface Actions {
   setAlerts(alerts: DataAlert[]): void;
   removeBlankRows(tableId: string): number;
   createTableFromGrid(name: string, grid: Raw[][], formats?: Record<string, string | undefined>): Table | null;
+  /** Save (add or update) a Get data query. */
+  saveQuery(q: SavedQuery): void;
+  deleteQuery(id: string): void;
+  /** Put a query's result into its table: a new sheet the first time, the same table (same id, so reports keep working) after that. */
+  loadQueryResult(queryId: string, headers: string[], rows: Raw[][], formats?: (string | undefined)[]): Table | null;
   addRelationship(r: Omit<Relationship, 'id'>): void;
   updateRelationship(id: string, p: Partial<Relationship>): void;
   deleteRelationship(id: string): void;
@@ -1118,6 +1124,58 @@ export const useStore = create<Store>((set, get) => {
       });
       set({ activeSheetId: sheetId });
       return created;
+    },
+    saveQuery(q) {
+      get().commit(`Save query ${q.name}`, w => {
+        const list = w.queries ?? [];
+        return { ...w, queries: list.some(x => x.id === q.id) ? list.map(x => (x.id === q.id ? q : x)) : [...list, q] };
+      });
+    },
+    deleteQuery(id) { get().commit('Delete query', w => ({ ...w, queries: (w.queries ?? []).filter(q => q.id !== id) })); },
+    loadQueryResult(queryId, headers, rows, formats) {
+      const q = get().wb.queries?.find(x => x.id === queryId);
+      if (!q) return null;
+      const grid: Raw[][] = [headers, ...rows];
+      const existing = q.tableId ? get().wb.tables.find(t => t.id === q.tableId) : undefined;
+      const sheet = existing && get().wb.sheets.find(s => s.id === existing.sheetId);
+      // reuse the table when it still sits alone at the top-left of its own sheet
+      const alone = existing && sheet && existing.headerRow === 0 && existing.c1 === 0 && !get().wb.tables.some(t => t.id !== existing.id && t.sheetId === existing.sheetId);
+      const colStyles = (sh: Sheet) => {
+        const out: Record<number, CellStyle> = { ...sh.colStyles };
+        headers.forEach((_, c) => { const f = formats?.[c]; if (f) out[c] = { ...(out[c] ?? {}), nf: f }; else if (out[c]?.nf && /[dmy]{2}/i.test(out[c].nf!)) { const { nf: _nf, ...rest } = out[c]; out[c] = rest; } });
+        return out;
+      };
+      if (existing && sheet && alone) {
+        const endRow = Math.max(1, rows.length);
+        const c2 = Math.max(0, headers.length - 1);
+        get().commit(`Refresh ${q.name}`, w => ({
+          ...mapSheet(w, sheet.id, sh => ({ ...sh, rows: grid, colStyles: colStyles(sh), rowCount: Math.max(endRow + 50, 100), colCount: Math.max(sh.colCount, c2 + 5), filter: undefined, headerBlocks: undefined })),
+          tables: w.tables.map(t => (t.id === existing.id ? { ...t, c2, endRow } : t)),
+          queries: (w.queries ?? []).map(x => (x.id === queryId ? { ...x, loadedAt: Date.now(), rows: rows.length } : x)),
+        }));
+        set({ activeSheetId: sheet.id });
+        return get().wb.tables.find(t => t.id === existing.id) ?? null;
+      }
+      const fm: Record<string, string | undefined> = {};
+      headers.forEach((h, c) => { if (formats?.[c]) fm[h.toLowerCase()] = formats[c]; });
+      const t = get().createTableFromGrid(q.name, grid, fm);
+      if (t) {
+        // fit columns to the data (not just the heading), so numbers never show as ####
+        const widths: Record<number, number> = {};
+        headers.forEach((h, c) => {
+          let len = String(h).length + 2;
+          for (let r = 0; r < Math.min(rows.length, 300); r++) {
+            const v = rows[r][c];
+            const n = v === null || v === undefined ? 0 : formats?.[c] && typeof v === 'number' ? 11 : typeof v === 'number' ? String(Math.round(v * 100) / 100).length + 1 : String(v).length;
+            if (n > len) len = n;
+          }
+          widths[c] = Math.min(320, Math.max(70, Math.round(len * 7.5 + 20)));
+        });
+        get().commit('Fit columns', w => mapSheet(w, t.sheetId, sh => ({ ...sh, colWidths: widths })));
+        useStore.setState({ undoStack: get().undoStack.slice(0, -1) });
+      }
+      if (t) get().commit('Link query', w => ({ ...w, queries: (w.queries ?? []).map(x => (x.id === queryId ? { ...x, tableId: t.id, loadedAt: Date.now(), rows: rows.length } : x)) }));
+      return t;
     },
     removeBlankRows(tableId) {
       const { wb } = get();

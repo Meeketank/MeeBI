@@ -24,8 +24,8 @@ export function DataView() {
   if (!tables.length) {
     return (
       <EmptyState icon={<Database className="h-6 w-6" />} title="Your data model is empty"
-        action={<Btn variant="primary" onClick={() => useStore.getState().setView('sheet')}>Go to sheets</Btn>}>
-        Tables are the building blocks for pivots and reports. Select a range with a header row and press <b>Ctrl+T</b>, or import an Excel or CSV file. Tables are found automatically.
+        action={<div className="flex gap-2"><Btn variant="primary" onClick={() => useUi.getState().open('getData')}>Get data</Btn><Btn onClick={() => useStore.getState().setView('sheet')}>Go to sheets</Btn></div>}>
+        Tables are the building blocks for pivots and reports. Select a range with a header row and press <b>Ctrl+T</b>, import an Excel or CSV file, or use Get data for databases, APIs, folders and big files. Tables are found automatically.
       </EmptyState>
     );
   }
