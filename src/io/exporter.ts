@@ -248,7 +248,12 @@ export function exportCsv(sheet: Sheet, engine: CalcEngine): string {
   return toCsv(rows);
 }
 
+/** In the desktop app, files go through the native Save As dialog instead of a browser download. */
+let nativeSave: ((blob: Blob, filename: string) => void) | null = null;
+export function setNativeSave(fn: typeof nativeSave) { nativeSave = fn; }
+
 export function downloadBlob(blob: Blob, filename: string) {
+  if (nativeSave) { nativeSave(blob, filename); return; }
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
