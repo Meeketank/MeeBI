@@ -136,6 +136,13 @@ export function FieldWell({ label, role, fields, onChange, max, hint, allowMeasu
       const aggs: Agg[] = type === 'number' ? ['sum', 'avg', 'min', 'max', 'median', 'count', 'countDistinct'] : type === 'date' ? ['min', 'max', 'count', 'countDistinct'] : ['count', 'countDistinct'];
       for (const a of aggs) items.push({ label: AGG_LABEL[a], checked: (f.agg ?? 'sum') === a, onClick: () => onChange(fields.map((x, j) => (j === i ? { ...x, agg: a } : x))) });
     }
+    const groups = model.wb.calcGroups?.filter(g => g.items.length) ?? [];
+    if (role === 'value' && f.measure && groups.length) {
+      // calculation groups: show this measure through an item such as YTD or YoY %
+      items.push({ header: 'Show as' });
+      items.push({ label: 'The measure itself', checked: !f.calcItem, onClick: () => onChange(fields.map((x, j) => (j === i ? { ...x, calcItem: undefined } : x))) });
+      for (const g of groups) items.push({ label: g.name, submenu: g.items.map(it => ({ label: it.name, checked: f.calcItem === it.id, onClick: () => onChange(fields.map((x, j) => (j === i ? { ...x, calcItem: it.id } : x))) })) });
+    }
     if (role === 'category' && type === 'date') {
       items.push({ header: 'Group dates by' });
       const levels: (DateLevel | undefined)[] = ['year', 'quarter', 'yearMonth', 'month', 'weekday', 'day'];
