@@ -197,7 +197,7 @@ function PivotEditor({ pivot }: { pivot: PivotDef }) {
                   const isGrand = h.kind === 'grand';
                   return (
                     <tr key={i} className={cx(isGrand ? 'bg-blue-50 font-semibold' : isGroup ? 'bg-slate-50 font-semibold' : 'hover:bg-slate-50')}>
-                      <td className={cx('sticky left-0 z-[1] whitespace-nowrap border-b border-r border-slate-300 px-3 py-1', isGrand ? 'bg-blue-50' : isGroup ? 'bg-slate-50' : 'bg-white')} style={{ paddingLeft: 12 + h.level * 18 }}>
+                      <td className={cx('sticky left-0 z-[1] whitespace-nowrap border-b border-r border-slate-300 px-3 py-1', isGrand ? 'bg-blue-50' : isGroup ? 'bg-slate-50' : 'bg-white')} style={{ paddingLeft: 26 + h.level * 18 }}>
                         {isGroup && (
                           <button type="button" className="-ml-5 mr-1 inline-flex align-middle text-slate-500 hover:text-slate-900" onClick={() => setCollapsed(c => { const n = new Set(c); if (n.has(path)) n.delete(path); else n.add(path); return n; })}>
                             {collapsed.has(path) ? <ChevronRight className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}

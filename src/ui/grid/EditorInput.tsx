@@ -73,6 +73,8 @@ function Highlight({ text, caret, active }: { text: string; caret: number; activ
   );
 }
 
+let measureCanvas: HTMLCanvasElement | undefined;
+
 export function EditorInput({ variant, className, style, onPointMove, onFocusBar, placeholder, readOnlyText, highlight, expanded }: Props) {
   const edit = useEdit();
   const ref = useRef<HTMLTextAreaElement>(null);
@@ -112,12 +114,13 @@ export function EditorInput({ variant, className, style, onPointMove, onFocusBar
     const el = ref.current;
     if (!el || variant !== 'cell') return;
     const minW = (style?.minWidth as number) ?? 0, maxW = (style?.maxWidth as number) ?? 800, minH = (style?.height as number) ?? 0;
-    const ws = el.style.whiteSpace;
-    el.style.whiteSpace = 'pre';
     el.style.width = minW + 'px';
-    const need = el.scrollWidth > el.clientWidth ? el.scrollWidth + (el.offsetWidth - el.clientWidth) + 2 : minW;
-    el.style.whiteSpace = ws;
-    el.style.width = Math.min(maxW, Math.max(minW, need)) + 'px';
+    const cs = getComputedStyle(el);
+    const ctx = (measureCanvas ??= document.createElement('canvas')).getContext('2d');
+    let text = 0;
+    if (ctx) { ctx.font = cs.font; for (const line of edit.text.split('\n')) text = Math.max(text, ctx.measureText(line).width); }
+    const chrome = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight) + parseFloat(cs.borderLeftWidth) + parseFloat(cs.borderRightWidth);
+    el.style.width = Math.min(maxW, Math.max(minW, Math.ceil(text + chrome + 4))) + 'px';
     el.style.height = minH + 'px';
     if (el.scrollHeight > el.clientHeight + 1) el.style.height = el.scrollHeight + (el.offsetHeight - el.clientHeight) + 'px';
     if (under.current) { under.current.style.width = el.style.width; under.current.style.height = el.style.height; }
