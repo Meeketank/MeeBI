@@ -6,15 +6,16 @@ import {
   AlignVerticalJustifyStart, AlignVerticalJustifyCenter, AlignVerticalJustifyEnd, WrapText, Merge, Percent, Sigma, ArrowDownAZ, ArrowDownZA, Filter, FilterX,
   Search, Table2, LayoutGrid, BarChart3, FunctionSquare, Snowflake, Grid3x3, Eraser, Rows, Columns, Trash2, Crosshair, Target, Split, CopyPlus,
   Database, Link2, Calculator, ZoomIn, ZoomOut, Square, Replace, Upload, Settings2, TableProperties, Eye, ListFilter,
-  StickyNote, Tag, Sparkles, Layers, ListChecks, Lock, Unlock, History, Code2, Circle, Play, Printer, RectangleHorizontal, RectangleVertical, Crop, Expand, Heading,
-  Globe, ArrowRightLeft, RefreshCw, MessageSquare, Rocket, Stethoscope, Lightbulb, Wand2, Indent as IndentIncrease, Outdent as IndentDecrease,
-  Image as ImageIcon, Shapes, LineChart, BarChart2 as WinLossIcon, SlidersHorizontal, CalendarRange, Type as TypeIcon, PanelTop,
+  StickyNote, Tag, Sparkles, Layers, ListChecks, Lock, Unlock, History, Code2, FileCode2, Radar, Circle, Play, Printer, RectangleHorizontal, RectangleVertical, Crop, Expand, Heading,
+  Globe, ArrowRightLeft, RefreshCw, DatabaseZap, HardDrive, ListTree, MessageSquare, Rocket, Stethoscope, Lightbulb, Wand2, Indent as IndentIncrease, Outdent as IndentDecrease,
+  Image as ImageIcon, MessageSquarePlus, MessagesSquare, SplitSquareHorizontal, Shapes, LineChart, BarChart2 as WinLossIcon, SlidersHorizontal, CalendarRange, Type as TypeIcon, PanelTop,
 } from 'lucide-react';
 import { autopilot } from '../insights/Automation';
 import { defaultPageSetup } from './SheetPrint';
 import { rangeToA1 } from '../../engine/address';
 import type { PageSetup } from '../../engine/types';
 import { runMacro } from '../../macros/runtime';
+import { toggleSplit } from './SplitGrid';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { useDataNav } from '../data/ModelTools';
@@ -44,6 +45,7 @@ import { importIntoWorkbook } from '../shell/fileActions';
 import { insertShape, insertTextBox, insertWordArt, insertPicture, openObjectDialog, WORDART_STYLES } from './SheetObjects';
 import { SHAPES, shapePath } from '../../engine/objects';
 import type { ShapeKind, Sparkline } from '../../engine/types';
+import { finishRecording } from '../shell/recording';
 
 type Tab = 'Auto' | 'Home' | 'Insert' | 'Page Layout' | 'Formulas' | 'Data' | 'Finance' | 'Review' | 'View' | 'Developer';
 
@@ -215,6 +217,8 @@ export function Ribbon() {
   const tabs: Tab[] = ['Auto', 'Home', 'Insert', 'Page Layout', 'Formulas', 'Data', 'Finance', 'Review', 'View', 'Developer'];
   const ps = { ...defaultPageSetup(), ...sheet.pageSetup };
   const setPage = (patch: Partial<PageSetup>, label = 'Page setup') => s().updateSheet(sheet.id, x => ({ ...x, pageSetup: { ...x.pageSetup, ...patch } }), label);
+  const split = useUi(u => u.splits[sheet.id]);
+  const gridBox = () => { const r = document.querySelector('[aria-label="Spreadsheet grid"]')?.parentElement?.getBoundingClientRect(); return { w: r?.width ?? 800, h: r?.height ?? 500 }; };
 
   return (
     <div className="shrink-0 border-b border-slate-200 bg-slate-50">
@@ -238,6 +242,7 @@ export function Ribbon() {
             </Group>
             <Group label="Understand">
               <AutoTile icon={<Lightbulb className="h-4 w-4" />} tone="amber" label="Insights" title="What the data says: overdue items, where averages are worst, shares, unusual records, trends" onClick={() => ui.open('insights')} />
+              <AutoTile icon={<Radar className="h-4 w-4" />} tone="amber" label="Anomaly scan" title="One click: outliers, spikes and dips, trend shifts, correlations and seasonal patterns in every table" onClick={() => ui.open('anomalies')} />
               <AutoTile icon={<Wand2 className="h-4 w-4" />} tone="blue" label="Dashboards" title="Ready-made dashboards built from what the data means" onClick={() => ui.open('recommend')} />
               <AutoTile icon={<LayoutGrid className="h-4 w-4" />} tone="blue" label="Pivot tables" title="Build the pivot tables this data calls for" onClick={() => { const n = s().autoPivots(); s().toast(n ? `Built ${n} pivot table${n > 1 ? 's' : ''}. Pick one on the left.` : 'The suggested pivot tables are already here.', n ? 'success' : 'info'); }} />
               <AutoTile icon={<BarChart3 className="h-4 w-4" />} tone="blue" label="Chart" title="Chart the selected cells (or the table around the cursor)" onClick={() => quickChartFromSelection()} />
@@ -257,6 +262,9 @@ export function Ribbon() {
                 { label: 'Paste values', onClick: () => pasteFromSystem('values') },
                 { label: 'Paste formatting', onClick: () => pasteFromSystem('formats') },
                 { label: 'Paste transposed', onClick: () => pasteFromSystem('transpose') },
+                { label: 'Paste formulas', onClick: () => pasteFromSystem('formulas') },
+                { divider: true },
+                { label: 'Paste special…', shortcut: 'Ctrl+Alt+V', onClick: () => ui.open('pasteSpecial') },
               ]} />
               <IconBtn label="Cut (Ctrl+X)" onClick={() => copyToSystem(true)}><Scissors className="h-4 w-4" /></IconBtn>
               <IconBtn label="Copy (Ctrl+C)" onClick={() => copyToSystem(false)}><Copy className="h-4 w-4" /></IconBtn>
@@ -384,6 +392,7 @@ export function Ribbon() {
                 { label: 'Unhide all rows', onClick: () => s().updateSheet(sheet.id, x => ({ ...x, hiddenRows: {} }), 'Unhide rows') },
                 { label: 'Unhide all columns', onClick: () => s().updateSheet(sheet.id, x => ({ ...x, hiddenCols: {} }), 'Unhide columns') },
                 { label: 'Hide sheet', disabled: s().wb.sheets.filter(x => !x.hidden).length < 2, onClick: () => s().hideSheet(sheet.id, true) },
+                { label: 'Unhide sheets…', disabled: !s().wb.sheets.some(x => x.hidden), onClick: () => ui.open('unhideSheets') },
                 { header: 'Organise sheets' },
                 { label: 'Rename sheet…', onClick: async () => { const n = await askText('Sheet name', sheet.name); if (n?.trim()) s().renameSheet(sheet.id, n.trim()); } },
                 { label: 'Move or copy sheet (make a copy)', onClick: () => s().duplicateSheet(sheet.id) },
@@ -410,7 +419,7 @@ export function Ribbon() {
                 { label: 'Clear all', onClick: () => s().clearRange(sheet.id, range(), 'all') },
                 { label: 'Clear formats', onClick: () => s().clearRange(sheet.id, range(), 'formats') },
                 { label: 'Clear contents', shortcut: 'Del', onClick: () => s().clearRange(sheet.id, range(), 'contents') },
-                { label: 'Clear notes', onClick: () => s().updateSheet(sheet.id, x => { const r = range(); const notes = { ...(x.notes ?? {}) }; for (const k of Object.keys(notes)) { const [rr, cc] = k.split(':').map(Number); if (rr >= r.r1 && rr <= r.r2 && cc >= r.c1 && cc <= r.c2) delete notes[k]; } return { ...x, notes }; }, 'Clear notes') },
+                { label: 'Clear notes and comments', onClick: () => s().clearRange(sheet.id, range(), 'notes') },
                 { label: 'Clear hyperlinks', onClick: () => s().updateSheet(sheet.id, x => { const r = range(); const links = { ...(x.links ?? {}) }; for (const k of Object.keys(links)) { const [rr, cc] = k.split(':').map(Number); if (rr >= r.r1 && rr <= r.r2 && cc >= r.c1 && cc <= r.c2) delete links[k]; } return { ...x, links }; }, 'Clear hyperlinks') },
                 { label: 'Clear conditional formats', onClick: () => s().removeCondFormats(range()) },
               ]} />
@@ -548,8 +557,14 @@ export function Ribbon() {
         {tab === 'Data' && (
           <>
             <Group label="Get data">
+              <RibbonBig icon={<DatabaseZap className="h-4 w-4" />} label="Get data" title="Connect a folder, database, REST or GraphQL API, big file or Parquet, and shape it with applied steps" onClick={() => ui.open('getData')} />
               <RibbonBig icon={<Upload className="h-4 w-4" />} label="Import file" onClick={() => importIntoWorkbook()} />
-              <RibbonBig icon={<Globe className="h-4 w-4" />} label="From web" title="Load a table from a link (Google Sheets, CSV, JSON API) and keep it refreshed" onClick={() => ui.open('web')} />
+              <RibbonBig icon={<Globe className="h-4 w-4" />} label="From web" title="Load a table from a link (Google Sheets, CSV, JSON API); it refreshes when you ask" onClick={() => ui.open('web')} />
+              <RibbonBig icon={<HardDrive className="h-4 w-4" />} label="Big data" title="Query CSV, Parquet or JSON files with millions of rows using SQL (DuckDB), then load the result" onClick={() => ui.open('bigData')} />
+            </Group>
+            <Group label="Queries">
+              <RibbonBig icon={<RefreshCw className="h-4 w-4" />} label="Refresh all" title="Refresh every query and web-linked table now. Nothing refreshes on its own." onClick={() => { void import('../data/queryRuntime').then(m => m.refreshAll()); }} />
+              <RibbonBig icon={<ListTree className="h-4 w-4" />} label="Queries" title="Queries and connections: refresh, edit or delete" onClick={() => ui.open('queries')} />
             </Group>
             <Group label="Sort & filter">
               <IconBtn label="Sort A to Z" onClick={() => ui.open('sort', { asc: true, quick: true })}><ArrowDownAZ className="h-4 w-4" /></IconBtn>
@@ -581,8 +596,14 @@ export function Ribbon() {
         {tab === 'Finance' && <FinanceRibbon Group={Group} Big={RibbonBig} />}
         {tab === 'Review' && (
           <>
+            <Group label="Comments">
+              <RibbonBig icon={<MessageSquarePlus className="h-4 w-4 text-violet-600" />} label={sheet.comments?.[`${anchor.r}:${anchor.c}`] ? 'Reply' : 'New comment'} title="Threaded comment (Ctrl+Alt+M)"
+                onClick={() => window.dispatchEvent(new CustomEvent('meebi:open-comment', { detail: { r: anchor.r, c: anchor.c, compose: !sheet.comments?.[`${anchor.r}:${anchor.c}`] } }))} />
+              <RibbonBig icon={<MessagesSquare className="h-4 w-4" />} label="Show comments" onClick={() => ui.open('comments')} />
+              <RibbonBig icon={<Trash2 className="h-4 w-4" />} label="Delete comment" disabled={!sheet.comments?.[`${anchor.r}:${anchor.c}`]} onClick={() => s().deleteComment(sheet.id, anchor.r, anchor.c)} />
+            </Group>
             <Group label="Notes">
-              <RibbonBig icon={<StickyNote className="h-4 w-4" />} label="New / edit note" onClick={() => ui.open('note')} />
+              <RibbonBig icon={<StickyNote className="h-4 w-4" />} label="New / edit note" title="Yellow note shown on hover (Shift+F2)" onClick={() => ui.open('note')} />
               <RibbonBig icon={<Trash2 className="h-4 w-4" />} label="Delete note" onClick={() => s().setNote(sheet.id, anchor.r, anchor.c, null)} />
             </Group>
             <Group label="Protect">
@@ -597,9 +618,10 @@ export function Ribbon() {
           <>
             <Group label="Code">
               <RibbonBig icon={<Code2 className="h-4 w-4" />} label="Macros" onClick={() => ui.open('macros')} />
+              <RibbonBig icon={<FileCode2 className="h-4 w-4 text-amber-600" />} label="Python" title="Write a Python script (pandas, NumPy and SciPy, all offline) that reads tables and writes results back" onClick={() => ui.open('macros', { lang: 'python' })} />
               <RibbonBig icon={<MessageSquare className="h-4 w-4 text-violet-600" />} label="Macro in English" title="Describe the steps in plain English, e.g. filter Name is Raju and copy the rows to a new sheet" onClick={() => ui.open('macros', { english: '' })} />
               {useStore.getState().recording
-                ? <RibbonBig icon={<Square className="h-4 w-4 text-red-600" />} label="Stop recording" onClick={() => { const lines = s().stopRecording(); ui.open('macros', { code: `// Recorded ${new Date().toLocaleString()}\n` + (lines ?? []).join('\n') }); }} />
+                ? <RibbonBig icon={<Square className="h-4 w-4 text-red-600" />} label="Stop recording" onClick={finishRecording} />
                 : <RibbonBig icon={<Circle className="h-4 w-4 text-red-600" />} label="Record macro" onClick={() => { s().startRecording(); s().toast('Recording… your edits are being written as a macro.', 'info'); }} />}
             </Group>
             <Group label="Run">
@@ -617,9 +639,18 @@ export function Ribbon() {
                 { label: 'Freeze first column', onClick: () => s().setFreeze(0, 1) },
                 { label: 'Unfreeze panes', disabled: !sheet.freeze.rows && !sheet.freeze.cols, onClick: () => s().setFreeze(0, 0) },
               ]} />
+              <Menu trigger={o => <MenuTrigger open={o} label="Split" icon={<SplitSquareHorizontal className="h-4 w-4" />} />} items={[
+                { label: split ? 'Remove split' : 'Split at the active cell', checked: !!split, onClick: () => toggleSplit() },
+                { label: 'Split top and bottom', onClick: () => ui.setSplit(sheet.id, { x: null, y: Math.round(gridBox().h / 2) }) },
+                { label: 'Split left and right', onClick: () => ui.setSplit(sheet.id, { x: Math.round(gridBox().w / 2), y: null }) },
+                { label: 'Split into four', onClick: () => ui.setSplit(sheet.id, { x: Math.round(gridBox().w / 2), y: Math.round(gridBox().h / 2) }) },
+              ]} />
             </Group>
             <Group label="Show">
               <RibbonBig icon={<Grid3x3 className="h-4 w-4" />} label="Gridlines" active={sheet.showGridlines !== false} onClick={() => s().updateSheet(sheet.id, x => ({ ...x, showGridlines: x.showGridlines === false }), 'Gridlines')} />
+              <ColorButton icon={<Grid3x3 className="h-4 w-4" style={{ color: sheet.gridColor ?? '#94a3b8' }} />} label="Gridline colour" noneLabel="Automatic (light grey)" color={sheet.gridColor}
+                onPick={c => s().updateSheet(sheet.id, x => ({ ...x, gridColor: c, showGridlines: true }), 'Gridline colour')} />
+              <RibbonBig icon={<Printer className="h-4 w-4" />} label="Print gridlines" active={!!ps.gridlines} onClick={() => setPage({ gridlines: !ps.gridlines })} />
               <RibbonBig icon={<Eye className="h-4 w-4" />} label="Formulas" active={ui.showFormulas} onClick={() => ui.setShowFormulas(!ui.showFormulas)} />
             </Group>
             <Group label="Zoom">

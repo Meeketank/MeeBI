@@ -5,6 +5,8 @@
 // Power BI). Tables are named regions on sheets, so editing a cell in the grid
 // immediately flows through to pivots and reports.
 
+import type { SavedQuery } from './queries';
+
 export type ErrorCode = '#NULL!' | '#DIV/0!' | '#VALUE!' | '#REF!' | '#NAME?' | '#NUM!' | '#N/A' | '#SPILL!' | '#CALC!' | '#CIRC!';
 
 export class CellError {
@@ -104,11 +106,13 @@ export interface Sheet {
   rowCount: number;                      // grid extent shown (grows as needed)
   colCount: number;
   showGridlines?: boolean;
+  gridColor?: string;                    // gridline colour (default light grey)
   tabColor?: string;
   hidden?: boolean;                      // hidden sheet: no tab, still usable in formulas (right-click a tab → Unhide)
   validations?: DataValidation[];
   headerBlocks?: Range[];                // tables found by auto-format (heading row first); their heading stays in view while scrolling
-  notes?: Record<string, string>;        // "r:c" -> cell note / comment
+  notes?: Record<string, string>;        // "r:c" -> cell note (the yellow hover kind)
+  comments?: Record<string, CommentThread>; // "r:c" -> threaded comment conversation
   links?: Record<string, string>;        // "r:c" -> hyperlink URL
   protected?: boolean;                   // sheet protection (locked cells can't be edited)
   unlocked?: Record<string, boolean>;    // cells left editable on a protected sheet
@@ -116,6 +120,7 @@ export interface Sheet {
   objects?: SheetObject[];               // shapes, text boxes, pictures, slicers and timelines over the cells
   sparklines?: Sparkline[];              // tiny charts drawn inside cells
   pageSetup?: PageSetup;                 // printing (Page Layout tab)
+  scriptOutput?: boolean;                // made by a Python script's meebi.set_table (the next run replaces it)
 }
 
 export interface PageSetup {
@@ -220,9 +225,14 @@ export interface SheetChart {
   target?: number;
 }
 
+/** One message in a threaded comment. `at` is a JS timestamp. */
+export interface CommentReply { id: string; author: string; text: string; at: number }
+/** A comment conversation on a cell: the first reply starts it; resolved threads stay but are greyed out. */
+export interface CommentThread { id: string; replies: CommentReply[]; resolved?: boolean }
+
 export type ValidationRule =
   | { kind: 'list'; source: string }                       // "a,b,c" or "=Sheet1!A1:A9" / "=Table[Col]"
-  | { kind: 'whole' | 'decimal' | 'date' | 'textLength'; op: 'between' | 'notBetween' | 'eq' | 'neq' | 'gt' | 'lt' | 'gte' | 'lte'; v1: string; v2?: string }
+  | { kind: 'whole' | 'decimal' | 'date' | 'time' | 'textLength'; op: 'between' | 'notBetween' | 'eq' | 'neq' | 'gt' | 'lt' | 'gte' | 'lte'; v1: string; v2?: string }
   | { kind: 'custom'; formula: string };                   // formula evaluated for the cell, TRUE = valid
 
 export interface DataValidation {
@@ -231,8 +241,16 @@ export interface DataValidation {
   rule: ValidationRule;
   allowBlank: boolean;
   strict: boolean;          // reject invalid input (otherwise warn)
+  /** Stop rejects, Warning asks "Continue?", Information just tells (default from `strict`). */
+  errorStyle?: 'stop' | 'warning' | 'information';
+  inputTitle?: string;
   inputMessage?: string;
+  errorTitle?: string;
   errorMessage?: string;
+  /** show the input message while the cell is selected (default on) */
+  showInput?: boolean;
+  /** list rules: show the in-cell dropdown arrow (default on) */
+  dropdown?: boolean;
 }
 
 export interface NamedRange { name: string; ref: string; comment?: string }  // ref is a formula body, e.g. Sheet1!$A$1:$A$10 or 0.18
@@ -240,7 +258,8 @@ export interface NamedRange { name: string; ref: string; comment?: string }  // 
 export interface Macro {
   id: string;
   name: string;
-  code: string;             // JavaScript run with the MeeBI macro API
+  code: string;             // JavaScript run with the MeeBI macro API, or Python when lang is "python"
+  lang?: 'js' | 'python';
   shortcut?: string;        // e.g. "Ctrl+Shift+M"
   description?: string;
   english?: string;         // plain-English source when the macro was written in English
@@ -466,8 +485,11 @@ export interface Workbook {
   names?: NamedRange[];
   macros?: Macro[];
   recipes?: Record<string, RecipeStep[]>;   // table id → recorded data-prep steps (replayed on refresh)
+  queries?: SavedQuery[];                   // Get data: sources + applied steps, loaded into tables (refreshed only when asked)
   alerts?: DataAlert[];
   fx?: FxRates;
+  /** the VBA project of an opened .xlsm (base64), written back when exporting as .xlsm */
+  vbaProject?: string;
   /** Scenario Manager: named sets of input values */
   scenarios?: Scenario[];
   version: number;          // file format version

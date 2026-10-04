@@ -56,7 +56,7 @@ export function checkValidation(v: DataValidation, value: Scalar, engine: CalcEn
   else if (typeof value === 'number') x = value;
   else return fail();
   if (rule.kind === 'whole' && !Number.isInteger(x)) return fail();
-  const isDate = rule.kind === 'date';
+  const isDate = rule.kind === 'date' || rule.kind === 'time';
   const a = num(rule.v1, isDate), b = num(rule.v2, isDate);
   const ok = (() => {
     switch (rule.op) {
@@ -77,7 +77,12 @@ export function defaultMessage(v: DataValidation): string {
   const r = v.rule;
   if (r.kind === 'list') return 'Pick a value from the list.';
   if (r.kind === 'custom') return 'This value does not meet the rule for this cell.';
-  const what = { whole: 'a whole number', decimal: 'a number', date: 'a date', textLength: 'text whose length is' }[r.kind];
+  const what = { whole: 'a whole number', decimal: 'a number', date: 'a date', time: 'a time', textLength: 'text whose length is' }[r.kind];
   const ops = { between: `between ${r.v1} and ${r.v2}`, notBetween: `not between ${r.v1} and ${r.v2}`, eq: `equal to ${r.v1}`, neq: `not equal to ${r.v1}`, gt: `greater than ${r.v1}`, lt: `less than ${r.v1}`, gte: `at least ${r.v1}`, lte: `at most ${r.v1}` };
   return `Enter ${what} ${ops[r.op]}.`;
+}
+
+/** How a broken rule is reported: Stop rejects, Warning asks to continue, Information only tells. */
+export function errorStyleOf(v: DataValidation): 'stop' | 'warning' | 'information' {
+  return v.errorStyle ?? (v.strict ? 'stop' : 'warning');
 }

@@ -12,6 +12,8 @@ import { toCsv } from './csv';
 import { sparklineExtXml, addExtToWorksheetXml } from '../engine/objects';
 
 /** Rewrite structured references (Sales[Units], [@Price]) to A1 ranges. */
+import { writeSheetExtras, addVbaProject } from './xlsxExtras';
+
 export function structToA1(formula: string, wb: Workbook, engine: CalcEngine, host: Sheet, row: number, col: number): string {
   return mapRefs(formula, r => r, (st: StructInfo, text: string) => {
     const t = st.table
@@ -148,6 +150,12 @@ export async function exportXlsx(wb: Workbook, engine: CalcEngine, opts: ExportO
     }
     // notes and hyperlinks
     for (const [k, text] of Object.entries(sheet.notes ?? {})) { const [r, c] = k.split(':').map(Number); ws.getCell(r + 1, c + 1).note = text; }
+    // threaded comments travel as notes (author: message, one line each) where the cell has no note of its own
+    for (const [k, th] of Object.entries(sheet.comments ?? {})) {
+      if (sheet.notes?.[k] !== undefined || !th.replies.length) continue;
+      const [r, c] = k.split(':').map(Number);
+      ws.getCell(r + 1, c + 1).note = (th.resolved ? '[Resolved]\n' : '') + th.replies.map(x => `${x.author}: ${x.text}`).join('\n');
+    }
     for (const [k, url] of Object.entries(sheet.links ?? {})) {
       const [r, c] = k.split(':').map(Number);
       const cell = ws.getCell(r + 1, c + 1);
@@ -160,8 +168,9 @@ export async function exportXlsx(wb: Workbook, engine: CalcEngine, opts: ExportO
     for (const dv of sheet.validations ?? []) {
       const rule = dv.rule;
       const spec: Record<string, unknown> = {
-        allowBlank: dv.allowBlank, showErrorMessage: true, errorStyle: dv.strict ? 'stop' : 'warning',
-        ...(dv.errorMessage ? { error: dv.errorMessage } : {}), ...(dv.inputMessage ? { showInputMessage: true, prompt: dv.inputMessage } : {}),
+        allowBlank: dv.allowBlank, showErrorMessage: true, errorStyle: dv.errorStyle ?? (dv.strict ? 'stop' : 'warning'),
+        ...(dv.errorMessage ? { error: dv.errorMessage } : {}), ...(dv.errorTitle ? { errorTitle: dv.errorTitle } : {}),
+        ...(dv.inputMessage ? { showInputMessage: dv.showInput !== false, prompt: dv.inputMessage } : {}), ...(dv.inputTitle ? { promptTitle: dv.inputTitle } : {}),
       };
       if (rule.kind === 'list') Object.assign(spec, { type: 'list', formulae: [rule.source.startsWith('=') ? structToA1(rule.source, wb, engine, sheet, dv.range.r1, dv.range.c1).slice(1) : `"${rule.source}"`] });
       else if (rule.kind === 'custom') Object.assign(spec, { type: 'custom', formulae: [rule.formula.replace(/^=/, '')] });
@@ -187,6 +196,7 @@ export async function exportXlsx(wb: Workbook, engine: CalcEngine, opts: ExportO
       const id = book.addImage(pic);
       ws.addImage(id, { tl: pixelToAnchor(sheet, o.x, o.y), ext: { width: o.w, height: o.h }, editAs: 'oneCell' } as never);
     }
+    await writeSheetExtras(ws as never, sheet);
     const t = wb.tables.find(x => x.sheetId === sheet.id);
     if (t) ws.autoFilter = { from: { row: t.headerRow + 1, column: t.c1 + 1 }, to: { row: t.endRow + 1, column: t.c2 + 1 } };
   }
@@ -197,6 +207,8 @@ export async function exportXlsx(wb: Workbook, engine: CalcEngine, opts: ExportO
   }
   let buf: BlobPart = await book.xlsx.writeBuffer() as ArrayBuffer;
   if (wb.sheets.some(sh => sh.sparklines?.length)) buf = await addSparklines(buf as ArrayBuffer, wb) as Uint8Array<ArrayBuffer>;
+  // a workbook opened from an .xlsm gets its VBA project back
+  if (wb.vbaProject) return new Blob([await addVbaProject(buf as ArrayBuffer, wb.vbaProject) as Uint8Array<ArrayBuffer>], { type: 'application/vnd.ms-excel.sheet.macroEnabled.12' });
   return new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
 }
 
@@ -249,7 +261,12 @@ export function exportCsv(sheet: Sheet, engine: CalcEngine): string {
   return toCsv(rows);
 }
 
+/** In the desktop app, files go through the native Save As dialog instead of a browser download. */
+let nativeSave: ((blob: Blob, filename: string) => void) | null = null;
+export function setNativeSave(fn: typeof nativeSave) { nativeSave = fn; }
+
 export function downloadBlob(blob: Blob, filename: string) {
+  if (nativeSave) { nativeSave(blob, filename); return; }
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;

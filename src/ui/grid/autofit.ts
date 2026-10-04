@@ -125,8 +125,13 @@ export function fitRowHeights(sheet: Sheet, rows: number[], value: (r: number, c
 }
 
 /** The selected columns (or rows) when the edge being double-clicked belongs to the selection, else just that one. */
-export function fitTargets(idx: number, lo: number, hi: number): number[] {
-  return idx >= lo && idx <= hi && hi > lo ? Array.from({ length: hi - lo + 1 }, (_, i) => lo + i) : [idx];
+export function fitTargets(idx: number, lo: number, hi: number, more: [number, number][] = []): number[] {
+  // with several selected blocks (Ctrl+click), an edge inside any of them fits every selected column or row
+  const spans: [number, number][] = [[lo, hi], ...more];
+  if (!spans.some(([a, b]) => idx >= a && idx <= b) || (spans.length === 1 && hi <= lo)) return [idx];
+  const out = new Set<number>();
+  for (const [a, b] of spans) for (let i = a; i <= b && out.size < 2000; i++) out.add(i);
+  return [...out].sort((x, y) => x - y);
 }
 
 export function withColWidths(sheet: Sheet, widths: Record<number, number>): Sheet {

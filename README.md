@@ -45,7 +45,7 @@ A table in MeeBI is simultaneously a dynamic cell grid and a modeled database en
 | **Unified Data Loop** | ❌ Separate Tools | ❌ Separate Tools | **✅ Edit Grid ➔ Model ➔ BI Visuals Live** |
 | **Offline Natural Language Query** | ❌ Cloud Copilot | ❌ Cloud Q&A | **✅ Built-in "Ask Your Data" (No API key)** |
 | **Flash Fill & Auto-Clean** | ✅ Excel Flash Fill | ⚠️ Power Query M Code | **✅ One-Click Flash Fill & Data Doctor** |
-| **Zero-Configuration Desktop Launcher** | ❌ Heavy Office Suite | ❌ Heavy Windows Installer | **✅ Instant Double-Click `start.bat` / Portable EXE** |
+| **Lightweight Desktop App** | ❌ Heavy Office Suite | ❌ Heavy Windows Installer | **✅ Small native installer, opens in about a second** |
 
 ---
 
@@ -90,10 +90,14 @@ YTD Revenue = TOTALYTD([Total Revenue], Calendar[Date])
 * **"Ask Your Data" (Local NLQ)**: Type queries such as *"top 5 products by revenue in 2025"* to generate visuals instantly without sending data to third-party AI APIs.
 
 ### 5. 🖥️ Native Windows Desktop Application
-* **Zero Localhost, Zero Browser Overhead**: Operates as a true Windows application with native window frames, taskbar integration, and memory isolation.
-* **File Associations**: Double-click `.meebi`, `.xlsx`, `.csv`, `.tsv`, or `.ods` in Windows File Explorer to open directly in MeeBI.
-* **Single-Instance Management**: Subsequent files opened from Windows Explorer open seamlessly as tabs or active windows inside your running instance.
-* **Automatic Silent Updates**: Built-in background update checker for seamless desktop maintenance.
+* **A real Windows program**: MeeBI.exe is a native app built with [Tauri](https://tauri.app) (Rust). The interface is compiled into the exe and drawn by WebView2, the engine built into Windows 10 and 11. No local server, no localhost port, no browser window, nothing downloaded while you work.
+* **Small and fast**: the installer is a few megabytes and the app starts in about a second, because it uses the WebView2 already in Windows instead of shipping its own copy of Chrome.
+* **File types**: double-click a `.meebi` workbook to open it in MeeBI. `.xlsx`, `.xls`, `.xlsm`, `.ods`, `.csv` and `.tsv` get MeeBI in their *Open with* menu without taking over Excel as the default.
+* **Taskbar jump list**: right-click MeeBI on the taskbar for recent files, *New workbook*, *Open a file…* and *Open sample workbook*.
+* **One window**: opening another file sends it to the MeeBI window already running.
+* **Native Save As** for workbooks and every export, and work is saved before the window closes.
+* **Silent updates**: new versions download in the background and install when you close MeeBI. A small *Restart now* option appears for anyone who wants the update straight away. Updates are signed, so the app only accepts builds made by MeeBI's own release workflow.
+* **Built to last**: every npm and Rust dependency and the Rust compiler are pinned to exact versions with committed lockfiles, all fonts and assets are bundled, and nothing in the app expires or needs a server to keep working. WebView2 is kept up to date by Windows itself.
 
 ---
 
@@ -111,63 +115,39 @@ YTD Revenue = TOTALYTD([Total Revenue], Calendar[Date])
 ## 🚀 Quick Start
 
 ### Option 1: Native Windows Desktop App (Recommended)
-1. **Portable Mode**: Run `release/MeeBI-Portable-2.0.0.exe` for immediate execution without installation.
-2. **Full Installer**: Run `release/MeeBI-Setup-2.0.0.exe` to install MeeBI, create desktop shortcuts, and register `.meebi` and `.xlsx` file associations.
-3. **One-Click Launcher**: Double-click **`start.bat`** in the project directory to launch the native desktop application immediately.
+1. Download **`MeeBI-Setup.exe`** from the [latest release](https://github.com/Meeketank/MeeBI-desktop/releases/latest).
+2. Run it and choose *Only for me* (no admin rights needed) or *Anyone who uses this computer*. It adds Start menu and desktop shortcuts.
+3. The installer isn't code-signed yet, so the first time Windows SmartScreen shows *More info → Run anyway*.
+
+From then on MeeBI updates itself.
 
 ### Option 2: Development & Source Build
-Requires [Node.js](https://nodejs.org/) 18+ (Node 20 recommended):
+Requires [Node.js](https://nodejs.org/) 20 and, for the desktop app, [Rust](https://rustup.rs) (the exact version is picked up from `src-tauri/rust-toolchain.toml`):
 
 ```bash
-# 1. Clone repository
 git clone https://github.com/Meeketank/MeeBI.git
 cd MeeBI
+npm ci              # exact versions from package-lock.json
 
-# 2. Install dependencies
-npm install
-
-# 3. Launch desktop development application
-npm run app
-
-# 4. Or launch browser web version
-npm run dev
+npm run app         # the desktop app, with live reload while you edit
+npm run dev         # or the web version in a browser
 ```
 
-### Packaging Windows Installers
+### Packaging the Windows installer
 ```bash
-# Build production Windows NSIS installer, portable exe, and unpacked binaries
-npm run dist:win
+npm run dist:win    # → src-tauri/target/release/bundle/nsis/MeeBI_<version>_x64-setup.exe
 ```
-Output artifacts are generated in the `release/` folder:
-* `MeeBI-Setup-2.0.0.exe` (NSIS Desktop Installer)
-* `MeeBI-Portable-2.0.0.exe` (Standalone Executable)
-* `win-unpacked/MeeBI.exe` (Unpacked Native Binary)
 
----
+### Releases and updates
+`build/desktop-workflow.yml` builds and publishes a new version on every merge to `main` (`<major>.<minor>.<build number>`), or the exact version of a `v*` tag. It needs to be copied to `.github/workflows/desktop.yml`, and needs these in this repository (*Settings → Secrets and variables → Actions*):
 
-## ⌨️ Power-User Shortcuts
+* An update signing key pair, made once on your own computer with `npx @tauri-apps/cli@2.12.1 signer generate --ci -p "" -w meebi-updater.key`. Save the contents of `meebi-updater.key` as the secret `TAURI_SIGNING_PRIVATE_KEY` and the contents of `meebi-updater.key.pub` as the variable `TAURI_UPDATER_PUBKEY`. Installed apps reject any update not signed with this key. Keep the key file safe: without it, installed copies can't be updated.
+* The secret `RELEASES_TOKEN`: a fine-grained GitHub token with *Contents: Read and write* on the release repository.
 
-| Category | Shortcut | Action |
-| :--- | :--- | :--- |
-| **Navigation & Views** | `Alt + 1` | Switch to Sheets View |
-| | `Alt + 2` | Switch to Data Model View |
-| | `Alt + 3` | Switch to Pivots View |
-| | `Alt + 4` | Switch to Reports View |
-| | `Ctrl + Shift + P` | Open Command Palette / Ask Your Data |
-| **Editing & Calculation**| `F2` | Edit Active Cell |
-| | `F4` | Toggle Absolute/Relative Reference (`$A$1`) / Repeat Last Action |
-| | `F9` | Force Full Workbook Recalculation |
-| | `Ctrl + E` | Trigger Smart Flash Fill |
-| | `Ctrl + T` | Convert Selected Range to Official Table |
-| | `Alt + =` | AutoSum Selected Range |
-| | `Ctrl + ~` | Toggle Formula View (Display formulas vs values) |
-| **Formatting** | `Ctrl + 1` | Open Format Cells Dialog |
-| | `Ctrl + Shift + $` | Apply Currency Format |
-| | `Ctrl + Shift + %` | Apply Percentage Format |
-| | `Ctrl + Shift + #` | Apply Date Format |
-| **Workflow** | `Ctrl + S` | Save Workbook (`.meebi`) |
-| | `Ctrl + Shift + E` | Export to Microsoft Excel (`.xlsx`) |
-| | `Ctrl + P` | Open Print & PDF Export Preview |
+The release repository (`Meeketank/MeeBI-desktop`, or the repository variable `DESKTOP_RELEASE_REPO`) must be **public** with at least one commit, because installed apps read it without any token. The source code stays private.
+
+### Adding native features
+Engines compiled to WebAssembly (DuckDB-WASM, Pyodide) are bundled with the page and work offline in the desktop app as they are. Features that need native code, such as database drivers, are added as commands in `src-tauri/src/native.rs` and called from the page with `desktop()?.invoke(...)` (`src/desktop.ts`).
 
 ---
 
@@ -175,13 +155,15 @@ Output artifacts are generated in the `release/` folder:
 
 ```
 MeeBI/
-├── electron/               # Native Electron desktop shell
-│   ├── main.cjs            # Main process: menus, file associations, IPC, window management
-│   ├── preload.cjs         # Context isolation bridge
-│   ├── updater.cjs         # Background update manager
-│   └── icon.ico / icon.png # Application branding assets
-├── scripts/
-│   └── afterPack.cjs       # Automated Windows PE resource & icon stamper
+├── src-tauri/              # Native Windows app (Rust, Tauri)
+│   ├── src/lib.rs          # Window, single instance, file opening, closing safely
+│   ├── src/files.rs        # Native Open / Save As
+│   ├── src/updates.rs      # Silent signed updates
+│   ├── src/windows_shell.rs# Taskbar jump list, recent files, WebView2 settings
+│   ├── src/native.rs       # Place for native commands (database drivers and the like)
+│   ├── windows/hooks.nsh   # Installer: "Open with" for spreadsheets
+│   ├── icons/              # App icon in every size
+│   └── tauri.conf.json     # App, installer and updater settings
 ├── src/
 │   ├── engine/             # Pure TypeScript calculation engine (Zero DOM dependency)
 │   │   ├── formula/        # Lexer, AST parser, and 475+ function implementations
@@ -198,8 +180,7 @@ MeeBI/
 │       ├── model/          # Visual ERD diagram canvas for data relationships
 │       ├── pivot/          # Pivot builder with row/column/value aggregation
 │       └── report/         # Drag-and-drop dashboard canvas & Chart.js visualizations
-├── build/                  # Windows build icons and deployment workflows
-└── release/                # Compiled Windows installer, portable binaries, and packages
+└── build/                  # Icon source and the desktop release workflow
 ```
 
 ---

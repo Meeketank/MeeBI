@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { askConfirm } from '../ask';
 import { Plus, ZoomIn, ZoomOut, List, Eye, EyeOff } from 'lucide-react';
 import { useStore } from '../../store/store';
@@ -17,7 +17,11 @@ export function SheetTabs() {
   const [renaming, setRenaming] = useState<string | null>(null);
   const [colorFor, setColorFor] = useState<{ id: string; rect: AnchorRect } | null>(null);
   const [listAt, setListAt] = useState<AnchorRect | null>(null);
-  const [dragId, setDragId] = useState<string | null>(null);
+  // tabs picked with Ctrl+click or Shift+click (the active sheet is always one of them)
+  const [picked, setPicked] = useState<string[]>([]);
+  // a tab being dragged: it follows the pointer and the others slide aside to show where it will land
+  const [drag, setDrag] = useState<{ id: string; x0: number; dx: number; from: number; lefts: number[]; widths: number[]; moved: boolean } | null>(null);
+  const tabRefs = useRef(new Map<string, HTMLDivElement>());
   const listBtn = useRef<HTMLButtonElement>(null);
   const s = useStore.getState;
   const visible = sheets.filter(x => !x.hidden);
@@ -27,7 +31,67 @@ export function SheetTabs() {
   const neighbour = (id: string, dir: -1 | 1) => { const v = visible.findIndex(x => x.id === id) + dir; return v >= 0 && v < visible.length ? indexOf(visible[v].id) : -1; };
   const unhideItems: MenuItem[] = hidden.map(h => ({ label: h.name, icon: <Eye className="h-3.5 w-3.5" />, onClick: () => s().hideSheet(h.id, false) }));
   const unhideAll: MenuItem[] = hidden.length > 1 ? [{ divider: true }, { label: 'Unhide all sheets', onClick: () => hidden.forEach(h => s().hideSheet(h.id, false)) }] : [];
-  const unhideItem: MenuItem = { label: hidden.length ? `Unhide… (${hidden.length} hidden)` : 'Unhide…', icon: <Eye className="h-3.5 w-3.5" />, disabled: !hidden.length, submenu: hidden.length ? [...unhideItems, ...unhideAll] : undefined };
+  const unhideItem: MenuItem = { label: hidden.length ? `Unhide (${hidden.length} hidden)` : 'Unhide', icon: <Eye className="h-3.5 w-3.5" />, disabled: !hidden.length, submenu: hidden.length ? [...unhideItems, ...unhideAll, { divider: true }, { label: 'Unhide sheets…', onClick: () => useUi.getState().open('unhideSheets') }] : undefined };
+  const group = (id: string) => (picked.includes(id) && picked.length > 1 ? picked.filter(p => sheets.some(x => x.id === p && !x.hidden)) : [id]);
+  useEffect(() => { setPicked(p => (p.length > 1 && p.includes(active) ? p : [])); }, [active]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const dragRef = useRef(drag);
+  dragRef.current = drag;
+  // where the dragged tab would land (index among the visible tabs)
+  const dropIndex = (d: NonNullable<typeof drag>) => {
+    const centre = d.lefts[d.from] + d.widths[d.from] / 2 + d.dx;
+    let to = d.from;
+    for (let i = 0; i < d.lefts.length; i++) {
+      const mid = d.lefts[i] + d.widths[i] / 2;
+      if (i < d.from && centre < mid) { to = i; break; }
+      if (i > d.from && centre > mid) to = i;
+    }
+    return to;
+  };
+  useEffect(() => {
+    if (!drag) return;
+    const move = (e: MouseEvent) => setDrag(d => (d ? { ...d, dx: e.clientX - d.x0, moved: d.moved || Math.abs(e.clientX - d.x0) > 5 } : d));
+    const up = () => {
+      // the move runs outside the state updater so the store never changes during a render
+      const d = dragRef.current;
+      setDrag(null);
+      if (d?.moved) {
+        const to = dropIndex(d);
+        if (to !== d.from) s().moveSheet(d.id, indexOf(visible[to].id));
+      }
+    };
+    window.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', up);
+    return () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); };
+  }, [drag !== null]); // eslint-disable-line react-hooks/exhaustive-deps
+  const startDrag = (e: React.MouseEvent, id: string) => {
+    if (e.button !== 0 || renaming === id) return;
+    const rects = visible.map(v => tabRefs.current.get(v.id)?.getBoundingClientRect());
+    if (rects.some(r => !r)) return;
+    setDrag({ id, x0: e.clientX, dx: 0, from: visible.findIndex(v => v.id === id), lefts: rects.map(r => r!.left), widths: rects.map(r => r!.width), moved: false });
+  };
+  const target = drag?.moved ? dropIndex(drag) : -1;
+  const shiftFor = (i: number) => {
+    if (!drag?.moved || i === drag.from) return 0;
+    const w = drag.widths[drag.from];
+    if (drag.from < target && i > drag.from && i <= target) return -w;
+    if (drag.from > target && i < drag.from && i >= target) return w;
+    return 0;
+  };
+  const pick = (e: React.MouseEvent, id: string) => {
+    if (e.ctrlKey || e.metaKey) {
+      const cur = picked.length ? picked : [active];
+      setPicked(cur.includes(id) ? cur.filter(x => x !== id || x === active) : [...cur, id]);
+      return true;
+    }
+    if (e.shiftKey) {
+      const a = visible.findIndex(v => v.id === active), b = visible.findIndex(v => v.id === id);
+      setPicked(visible.slice(Math.min(a, b), Math.max(a, b) + 1).map(v => v.id));
+      return true;
+    }
+    setPicked([]);
+    return false;
+  };
 
   return (
     <div className="flex h-9 shrink-0 items-stretch border-t border-slate-200 bg-slate-50">
@@ -40,14 +104,14 @@ export function SheetTabs() {
       </button>
       <div className="flex min-w-0 flex-1 items-stretch overflow-x-auto"
         onContextMenu={e => { if (e.target === e.currentTarget) { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY }); } }}>
-        {visible.map(sh => (
-          <div key={sh.id}
-            draggable={renaming !== sh.id}
-            onDragStart={() => setDragId(sh.id)}
-            onDragOver={e => e.preventDefault()}
-            onDrop={() => { if (dragId && dragId !== sh.id) s().moveSheet(dragId, indexOf(sh.id)); setDragId(null); }}
-            onMouseDown={e => { if (useEdit.getState().active) e.preventDefault(); }}
-            onClick={() => {
+        {visible.map((sh, i) => {
+          const isPicked = picked.length > 1 && picked.includes(sh.id);
+          const dragging = drag?.moved && drag.id === sh.id;
+          return (
+          <div key={sh.id} ref={el => { if (el) tabRefs.current.set(sh.id, el); else tabRefs.current.delete(sh.id); }}
+            onMouseDown={e => { if (useEdit.getState().active) e.preventDefault(); startDrag(e, sh.id); }}
+            onClick={e => {
+              if (drag?.moved) return;
               const ed = useEdit.getState();
               if (ed.active && ed.text.startsWith('=')) {
                 // pointing at another sheet: keep editing in the formula bar
@@ -55,41 +119,56 @@ export function SheetTabs() {
                 s().setActiveSheet(sh.id);
                 return;
               }
+              if (pick(e, sh.id)) return;
               if (ed.active) ed.commit('none');
               s().setActiveSheet(sh.id);
             }}
             onDoubleClick={() => setRenaming(sh.id)}
             onContextMenu={e => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, id: sh.id }); }}
-            className={cx('relative flex min-w-[64px] max-w-[160px] sm:min-w-[80px] sm:max-w-[200px] cursor-pointer items-center border-r border-slate-200 px-3 text-[13px]',
-              sh.id === active ? 'bg-white font-semibold text-blue-700 shadow-[inset_0_-2px_0_#2563eb]' : 'text-slate-600 hover:bg-slate-100')}
-            style={sh.tabColor ? { boxShadow: `inset 0 -3px 0 ${sh.tabColor}` } : undefined}>
+            className={cx('relative flex min-w-[64px] max-w-[160px] sm:min-w-[80px] sm:max-w-[200px] cursor-pointer select-none items-center border-r border-slate-200 px-3 text-[13px]',
+              sh.id === active ? 'bg-white font-semibold text-blue-700' : isPicked ? 'bg-blue-50 text-blue-800' : 'text-slate-600 hover:bg-slate-100',
+              dragging && 'z-10 cursor-grabbing rounded-t bg-white shadow-lg ring-1 ring-blue-300')}
+            style={{
+              boxShadow: dragging ? undefined : [sh.id === active ? 'inset 0 -2px 0 #2563eb' : isPicked ? 'inset 0 -2px 0 #93c5fd' : '', sh.tabColor ? `inset 0 ${sh.id === active ? -5 : -3}px 0 ${sh.tabColor}` : ''].filter(Boolean).join(', ') || undefined,
+              background: isPicked && sh.id !== active && !dragging ? '#dbeafe' : sh.tabColor && sh.id !== active && !dragging ? `color-mix(in srgb, ${sh.tabColor} 14%, transparent)` : undefined,
+              transform: dragging ? `translateX(${drag!.dx}px)` : drag?.moved ? `translateX(${shiftFor(i)}px)` : undefined,
+              transition: dragging || !drag?.moved ? 'none' : 'transform 150ms ease',
+            }}>
             {renaming === sh.id ? (
               <input autoFocus defaultValue={sh.name} className="w-28 rounded border border-blue-500 px-1 text-sm outline-none"
+                onMouseDown={e => e.stopPropagation()}
                 onBlur={e => { s().renameSheet(sh.id, e.target.value); setRenaming(null); }}
                 onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') setRenaming(null); }} />
             ) : <span className="truncate">{sh.name}</span>}
           </div>
-        ))}
+          );
+        })}
       </div>
       <StatusBar />
       {menu && (
         <ContextMenu x={menu.x} y={menu.y} onClose={() => setMenu(null)} items={menu.id ? [
           { label: 'Rename', onClick: () => setRenaming(menu.id!) },
-          { label: 'Duplicate', onClick: () => s().duplicateSheet(menu.id!) },
-          { label: 'Tab colour…', onClick: () => setColorFor({ id: menu.id!, rect: { left: menu.x, right: menu.x, top: menu.y - 200, bottom: menu.y - 200 } }) },
+          ...(group(menu.id).length > 1 ? [{ header: `${group(menu.id).length} sheets selected` } as MenuItem] : []),
+          { label: group(menu.id).length > 1 ? 'Duplicate sheets' : 'Duplicate', onClick: () => group(menu.id!).forEach(id => s().duplicateSheet(id)) },
+          { label: 'Tab colour…', onClick: () => setColorFor({ id: menu.id!, rect: { left: menu.x, right: menu.x, top: menu.y - 220, bottom: menu.y - 220 } }) },
+          { label: 'Select all sheets', onClick: () => setPicked(visible.map(v => v.id)) },
           { label: 'Move left', disabled: neighbour(menu.id, -1) < 0, onClick: () => s().moveSheet(menu.id!, neighbour(menu.id!, -1)) },
           { label: 'Move right', disabled: neighbour(menu.id, 1) < 0, onClick: () => s().moveSheet(menu.id!, neighbour(menu.id!, 1)) },
           { divider: true },
-          { label: 'Hide', icon: <EyeOff className="h-3.5 w-3.5" />, disabled: visible.length <= 1, onClick: () => s().hideSheet(menu.id!, true) },
+          { label: group(menu.id).length > 1 ? 'Hide sheets' : 'Hide', icon: <EyeOff className="h-3.5 w-3.5" />, disabled: visible.length <= group(menu.id).length, onClick: () => { group(menu.id!).forEach(id => s().hideSheet(id, true)); setPicked([]); } },
           unhideItem,
           { divider: true },
-          { label: 'Delete', danger: true, disabled: sheets.length <= 1, onClick: async () => { const sh = sheets.find(x => x.id === menu.id); if (sh && await askConfirm(`Delete sheet "${sh.name}"? You can undo this with Ctrl+Z.`)) s().deleteSheet(menu.id!); } },
+          { label: group(menu.id).length > 1 ? 'Delete sheets' : 'Delete', danger: true, disabled: sheets.length <= group(menu.id).length, onClick: async () => {
+            const ids = group(menu.id!);
+            const names = ids.map(id => sheets.find(x => x.id === id)?.name).filter(Boolean);
+            if (await askConfirm(ids.length > 1 ? `Delete ${ids.length} sheets (${names.join(', ')})? You can undo this with Ctrl+Z.` : `Delete sheet "${names[0]}"? You can undo this with Ctrl+Z.`)) { ids.forEach(id => s().deleteSheet(id)); setPicked([]); }
+          } },
         ] : [
           { label: 'New sheet', icon: <Plus className="h-3.5 w-3.5" />, onClick: () => s().addSheet() },
           unhideItem,
         ]} />
       )}
-      {colorFor && <Popover anchor={colorFor.rect} onClose={() => setColorFor(null)}><ColorGrid noneLabel="No colour" onPick={c => { s().setTabColor(colorFor.id, c); setColorFor(null); }} /></Popover>}
+      {colorFor && <Popover anchor={colorFor.rect} onClose={() => setColorFor(null)}><ColorGrid noneLabel="No colour" onPick={c => { group(colorFor.id).forEach(id => s().setTabColor(id, c)); setColorFor(null); }} /></Popover>}
       {listAt && (
         <Popover anchor={listAt} ignore={listBtn} onClose={() => setListAt(null)} className="w-64 py-1">
           <div className="px-3 pb-1 pt-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500">Sheets</div>

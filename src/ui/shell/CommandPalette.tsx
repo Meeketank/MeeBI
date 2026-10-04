@@ -19,6 +19,7 @@ import { refreshTableFromFile, autopilot } from '../insights/Automation';
 import { useEdit } from '../grid/edit';
 import { COMMON_CURRENCIES, currencyByCode, currencyFormat } from '../../engine/currency';
 import { portalShield, dateStamp } from '../common';
+import { finishRecording } from './recording';
 
 
 interface Command { id: string; group: string; label: string; hint?: string; icon: ReactNode; keywords?: string; run: () => void }
@@ -48,6 +49,7 @@ function buildCommands(): Command[] {
     { id: 'recommend', group: 'Automate', label: 'Recommend dashboards', hint: 'Complete dashboards designed from your data', icon: <Wand2 className={ic} />, keywords: 'auto build report dashboard suggest', run: () => ui.open('recommend') },
     { id: 'insights', group: 'Automate', label: 'Show insights', hint: 'Trends, spikes, top contributors, changes', icon: <Lightbulb className={ic} />, keywords: 'analyze findings anomalies', run: () => ui.open('insights') },
     { id: 'web', group: 'Automate', label: 'Get data from the web (link, Google Sheet, API)', icon: <Globe className={ic} />, keywords: 'url import connector csv json api google sheets live refresh', run: () => ui.open('web') },
+    { id: 'anomalies', group: 'Automate', label: 'Scan for anomalies and trends', hint: 'Outliers, shifts, correlations, seasonality', icon: <Lightbulb className={ic} />, keywords: 'outlier anomaly spike dip trend shift correlation seasonality seasonal', run: () => ui.open('anomalies') },
     { id: 'doctor', group: 'Automate', label: 'Data Doctor: find and fix data problems', icon: <Stethoscope className={ic} />, keywords: 'clean trim duplicates spaces', run: () => ui.open('doctor') },
     { id: 'alerts', group: 'Automate', label: 'Data alerts', hint: 'Get notified when a number crosses a line', icon: <Bell className={ic} />, keywords: 'notify threshold watch', run: () => ui.open('alerts') },
     { id: 'ask', group: 'Automate', label: 'Ask a question about the data', icon: <MessageSquare className={ic} />, keywords: 'natural language chart question business analysis why drivers forecast attrition churn', run: () => ui.open('ask') },
@@ -75,7 +77,8 @@ function buildCommands(): Command[] {
     { id: 'recalc', group: 'Sheet', label: 'Recalculate everything', hint: 'F9', icon: <Calculator className={ic} />, run: () => { s.engine.fullRecalc(s.wb); useStore.setState({ gen: s.engine.generation }); } },
     { id: 'macros', group: 'Automate', label: 'Macros', icon: <Code2 className={ic} />, keywords: 'script vba automate record', run: () => ui.open('macros') },
     { id: 'english-macro', group: 'Automate', label: 'Automate steps in plain English', hint: 'filter, copy to a new sheet, sort, highlight…', icon: <Code2 className={ic} />, keywords: 'macro english natural language words filter copy sheet automate', run: () => ui.open('macros', { english: '' }) },
-    { id: 'record', group: 'Automate', label: s.recording ? 'Stop recording macro' : 'Record a macro', icon: <Code2 className={ic} />, run: () => { if (s.recording) { const lines = s.stopRecording(); ui.open('macros', { code: (lines ?? []).join('\n') }); } else { s.setView('sheet'); s.startRecording(); } } },
+    { id: 'python', group: 'Automate', label: 'New Python script', keywords: 'pandas numpy scipy code script vba', icon: <Code2 className={ic} />, run: () => ui.open('macros', { lang: 'python' }) },
+    { id: 'record', group: 'Automate', label: s.recording ? 'Stop recording macro' : 'Record a macro', icon: <Code2 className={ic} />, run: () => { if (s.recording) finishRecording(); else { s.setView('sheet'); s.startRecording(); } } },
     { id: 'fx', group: 'Sheet', label: 'Exchange rates & currency converter', icon: <RefreshCw className={ic} />, keywords: 'currency forex fx convert dollar rupee euro rate', run: () => ui.open('fx') },
     { id: 'fx-refresh', group: 'Sheet', label: 'Refresh exchange rates now', hint: s.wb.fx ? `as of ${dateStamp(s.wb.fx.at, false)}` : 'not downloaded yet', icon: <RefreshCw className={ic} />, keywords: 'currency forex fx live update download', run: () => { void s.refreshFxRates(); } },
     ...COMMON_CURRENCIES.map(code => ({ id: `fmt:${code}`, group: 'Format', label: `Format as ${currencyByCode(code)!.name} (${code})`, icon: <Calculator className={ic} />, keywords: `currency money ${currencyByCode(code)!.symbol} ${code}`, run: () => { s.setView('sheet'); s.styleSelection({ nf: currencyFormat({ code }) }); } })),

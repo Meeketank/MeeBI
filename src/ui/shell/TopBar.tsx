@@ -4,9 +4,11 @@ import { defaultCurrencyCode, currencyByCode } from '../../engine/currency';
 import { CurrencySelect } from '../grid/CurrencyPicker';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
-import { Menu, MenuTrigger, EditableText, IconBtn, Modal, Btn, Field, Select, dateStamp } from '../common';
+import { Menu, MenuTrigger, EditableText, IconBtn, Modal, Btn, Field, Select } from '../common';
 import { AlertBell } from '../insights/Automation';
-import { openAnyFile, saveWorkbookFile, exportXlsxFile, exportCsvFile, exportPowerBiFile, importIntoWorkbook, openSample } from './fileActions';
+import { openAnyFile, saveWorkbookFile, exportXlsxFile, exportXlsFile, exportCsvFile, exportPowerBiFile, importIntoWorkbook, openSample } from './fileActions';
+import { finishRecording } from './recording';
+import { isDesktop } from '../../desktop';
 
 export function TopBar() {
   const name = useStore(s => s.wb.name);
@@ -42,7 +44,8 @@ export function TopBar() {
         { label: 'Save as .meebi file…', icon: <Save className="h-4 w-4" />, shortcut: 'Ctrl+S', onClick: () => saveWorkbookFile() },
         { label: 'Import data into this workbook…', icon: <Upload className="h-4 w-4" />, onClick: () => importIntoWorkbook() },
         { divider: true },
-        { label: 'Export to Excel (.xlsx)', icon: <Download className="h-4 w-4" />, onClick: () => exportXlsxFile() },
+        { label: useStore.getState().wb.vbaProject ? 'Export to Excel with macros (.xlsm)' : 'Export to Excel (.xlsx)', icon: <Download className="h-4 w-4" />, onClick: () => exportXlsxFile() },
+        { label: 'Export to Excel 97-2003 (.xls)', icon: <Download className="h-4 w-4" />, onClick: () => exportXlsFile() },
         { label: 'Export sheet as CSV', icon: <FileDown className="h-4 w-4" />, onClick: () => exportCsvFile() },
         { label: 'Export dashboard to Power BI (.pbip)', icon: <Download className="h-4 w-4" />, onClick: () => exportPowerBiFile() },
         { label: view === 'report' ? 'Print / save report as PDF' : view === 'sheet' ? 'Print / save sheet as PDF…' : 'Print', icon: <Printer className="h-4 w-4" />, shortcut: 'Ctrl+P', onClick: () => (view === 'sheet' ? useUi.getState().open('print') : window.print()) },
@@ -66,8 +69,8 @@ export function TopBar() {
       <button type="button" onClick={() => useUi.getState().open('recommend')} title="Recommended dashboards" className="hidden items-center gap-1.5 rounded-full bg-gradient-to-r from-blue-600 to-violet-600 px-3 py-1 text-xs font-medium text-white shadow-sm transition-transform hover:scale-[1.03] md:flex">
         <Wand2 className="h-3.5 w-3.5" />Auto-build dashboards
       </button>
-      <span className="hidden items-center gap-1 text-xs text-slate-500 md:flex" title="Changes are saved automatically in this browser. Use File > Save to keep a copy as a file.">
-        {lastSavedAt ? <><CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />Saved in browser</> : 'Autosave on'}
+      <span className="hidden items-center gap-1 text-xs text-slate-500 md:flex" title={isDesktop() ? 'Changes are saved automatically on this computer. Use File > Save to keep a copy as a file.' : 'Changes are saved automatically in this browser. Use File > Save to keep a copy as a file.'}>
+        {lastSavedAt ? <><CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />{isDesktop() ? 'Saved' : 'Saved in browser'}</> : 'Autosave on'}
       </span>
       <Btn size="sm" variant="secondary" onClick={() => saveWorkbookFile()} title="Save a copy as a .meebi file (Ctrl+S)" aria-label="Save"><Save className="h-3.5 w-3.5" /><span className="hidden sm:inline">Save</span></Btn>
       <Btn size="sm" variant="primary" onClick={() => exportXlsxFile()} title="Export to Excel" aria-label="Export .xlsx"><Download className="h-3.5 w-3.5" /><span className="hidden sm:inline">Export .xlsx</span></Btn>
@@ -103,9 +106,9 @@ function RecordingBadge() {
   const rec = useStore(s => s.recording);
   if (!rec) return null;
   return (
-    <button type="button" onClick={() => { const lines = useStore.getState().stopRecording(); useUi.getState().open('macros', { code: `// Recorded ${dateStamp(Date.now())}\n` + (lines ?? []).join('\n') }); }}
+    <button type="button" onClick={finishRecording}
       className="flex items-center gap-1.5 rounded-full bg-red-50 px-3 py-1 text-xs font-medium text-red-700 ring-1 ring-red-200 hover:bg-red-100">
-      <span className="h-2 w-2 animate-pulse rounded-full bg-red-600" />Recording · {rec.lines.length} step{rec.lines.length === 1 ? '' : 's'} · Stop
+      <span className="h-2 w-2 animate-pulse rounded-full bg-red-600" />Recording · {rec.steps.length} step{rec.steps.length === 1 ? '' : 's'} · Stop
     </button>
   );
 }

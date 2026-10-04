@@ -29,7 +29,7 @@ function cellText(v: unknown): string {
 }
 
 /** Flatten one level of nested objects: { user: { name } } → "user.name". */
-function flatten(o: Record<string, unknown>, prefix = '', out: Record<string, unknown> = {}, depth = 0) {
+export function flatten(o: Record<string, unknown>, prefix = '', out: Record<string, unknown> = {}, depth = 0) {
   for (const [k, v] of Object.entries(o)) {
     const key = prefix ? `${prefix}.${k}` : k;
     if (v && typeof v === 'object' && !Array.isArray(v) && depth < 2) flatten(v as Record<string, unknown>, key, out, depth + 1);
@@ -39,7 +39,7 @@ function flatten(o: Record<string, unknown>, prefix = '', out: Record<string, un
 }
 
 /** Find the list of records in a JSON response: the array itself, or the largest array inside it. */
-function findRows(j: unknown): unknown[] | null {
+export function findRows(j: unknown): unknown[] | null {
   if (Array.isArray(j)) return j;
   if (!j || typeof j !== 'object') return null;
   let best: unknown[] | null = null;

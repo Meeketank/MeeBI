@@ -4,7 +4,10 @@ export type DialogKind =
   | 'formatCells' | 'find' | 'replace' | 'sort' | 'condFormat' | 'insertFunction' | 'goalSeek'
   | 'removeDuplicates' | 'textToColumns' | 'createTable' | 'settings' | 'shortcuts' | 'goTo' | 'about'
   | 'note' | 'link' | 'dataValidation' | 'nameManager' | 'macros' | 'protect' | 'powerQuery' | 'versions' | 'ask' | 'explain' | 'print' | 'recommend' | 'insights' | 'doctor' | 'palette' | 'alerts' | 'refresh' | 'web' | 'fx'
-  | 'solver' | 'dataTable' | 'scenarios' | 'iterative' | 'fiscalYear' | 'templates';
+  | 'solver' | 'dataTable' | 'scenarios' | 'iterative' | 'fiscalYear' | 'templates'
+  | 'pasteSpecial' | 'unhideSheets' | 'comments'
+  | 'getData' | 'queryEditor' | 'bigData' | 'queries'
+  | 'anomalies';
 
 export interface TraceArrow {
   from: { sid: string; r1: number; c1: number; r2: number; c2: number };
@@ -22,6 +25,15 @@ interface UiState {
   /** tracer arrows (Trace precedents / dependents): from a cell or range to a cell */
   arrows: TraceArrow[] | null;
   formatPainter: import('../engine/types').CellStyle | null;
+  /** Split panes per sheet: where the window is divided, in pixels from the grid's top-left (null = not split that way). Not saved. */
+  splits: Record<string, { x: number | null; y: number | null }>;
+  /** the pane of a split window that has the keyboard (edits, shortcuts and dialogs act there) */
+  activePane: string;
+  /** the formula bar shows several lines (Ctrl+Shift+U) */
+  barExpanded: boolean;
+  setBarExpanded(b: boolean): void;
+  setSplit(sheetId: string, split: { x: number | null; y: number | null } | null): void;
+  setActivePane(id: string): void;
   setShowFormulas(b: boolean): void;
   setZoom(z: number): void;
   open(kind: DialogKind, payload?: unknown): void;
@@ -39,6 +51,16 @@ export const useUi = create<UiState>(set => ({
   traceCells: null,
   arrows: null,
   formatPainter: null,
+  splits: {},
+  activePane: 'main',
+  barExpanded: false,
+  setBarExpanded: barExpanded => set({ barExpanded }),
+  setSplit: (sheetId, split) => set(st => {
+    const splits = { ...st.splits };
+    if (split && (split.x !== null || split.y !== null)) splits[sheetId] = split; else delete splits[sheetId];
+    return { splits, activePane: splits[sheetId] ? st.activePane : 'main' };
+  }),
+  setActivePane: activePane => set({ activePane }),
   setShowFormulas: showFormulas => set({ showFormulas }),
   setZoom: zoom => set({ zoom: Math.max(0.5, Math.min(2, Math.round(zoom * 10) / 10)) }),
   open: (kind, payload) => set({ dialog: { kind, payload } }),

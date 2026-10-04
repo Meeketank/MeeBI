@@ -99,6 +99,8 @@ export async function askAssist(sentence: string, sheets: AssistSheet[], timeout
   const key = sentence.trim().toLowerCase() + '\u0000' + sheets.map(s => s.name + ':' + s.columns.join('|')).join('/');
   if (cache.has(key)) return cache.get(key)!;
   if (typeof fetch !== 'function' || typeof location === 'undefined' || !/^https?:$/.test(location.protocol)) return null;
+  // the helper runs on the website's server; the desktop app always uses its own understanding
+  if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) return null;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return null;
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), timeoutMs);

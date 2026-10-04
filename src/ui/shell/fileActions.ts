@@ -2,11 +2,14 @@ import { chartToPng, readerFor } from '../grid/SheetCharts';
 import { dataForChart } from '../../engine/sheetChart';
 import { checkDataQuietly, autopilot } from '../insights/Automation';
 import { useStore } from '../../store/store';
+import { useUi } from '../../store/ui';
 import { createWorkbook } from '../../engine/workbook';
 import { mergeImport } from '../../io/importer';
 import { importFileInBackground } from '../../io/importAsync';
 import { workbookFromFile, workbookToBlob } from '../../io/persist';
-import { exportXlsx, exportCsv, downloadBlob } from '../../io/exporter';
+import { exportXlsx, exportCsv, downloadBlob, structToA1 } from '../../io/exporter';
+import { exportXls } from '../../io/xlsxExtras';
+import { desktop } from '../../desktop';
 import { sampleWorkbook } from '../../io/sample';
 import { setMacrosEnabled } from '../../macros/runtime';
 import { buildPowerBiProject } from '../../io/powerbi';
@@ -15,8 +18,9 @@ import { PALETTE } from '../report/visualData';
 import { objectSvg, slicerValues, timelinePeriods } from '../../engine/objects';
 import { displayText } from '../grid/geometry';
 import type { SheetObject, Sheet } from '../../engine/types';
+import { isError } from '../../engine/types';
 
-export const SPREADSHEET_ACCEPT = '.xlsx,.xlsm,.xls,.ods,.csv,.tsv,.txt';
+export const SPREADSHEET_ACCEPT = '.xlsx,.xlsm,.xls,.ods,.csv,.tsv,.txt,.parquet';
 export const ALL_ACCEPT = `.meebi,.tank,.json,${SPREADSHEET_ACCEPT}`;
 
 export function pickFile(accept: string): Promise<File | null> {
@@ -32,6 +36,18 @@ export function pickFile(accept: string): Promise<File | null> {
 
 const isWorkbookFile = (name: string) => /\.(meebi|tank|json)$/i.test(name);
 
+/** Parquet files and very large text files open in Big data (DuckDB) instead of the grid. */
+const BIG_FILE_BYTES = 150_000_000;
+function openInBigData(file: File): boolean {
+  const parquet = /\.(parquet|pq)$/i.test(file.name);
+  if (!parquet && !(file.size > BIG_FILE_BYTES && /\.(csv|tsv|txt)$/i.test(file.name))) return false;
+  const s = useStore.getState();
+  if (!s.started) s.newWorkbook();
+  if (!parquet) s.toast(`${file.name} is ${(file.size / 1e6).toFixed(0)} MB, so it opened in Big data. Query it with SQL and load only what you need.`, 'info');
+  useUi.getState().open('bigData', { files: [file] });
+  return true;
+}
+
 export async function openFile(file: File) {
   const s = useStore.getState();
   try {
@@ -42,7 +58,7 @@ export async function openFile(file: File) {
       if (wb.macros?.length) s.toast('This workbook contains macros. They stay disabled until you choose to run one.', 'info');
       return;
     }
-    if (/\.xlsm$/i.test(file.name)) s.toast('VBA macros in .xlsm files cannot run in a browser, but the data was imported. Recreate macros under Developer > Macros.', 'info');
+    if (openInBigData(file)) return;
     if (file.size > 2_000_000) s.toast(`Opening ${file.name}...`, 'info');
     const res = await importFileInBackground(file, s.wb.settings.dateOrder);
     const base = createWorkbook(file.name.replace(/\.[^.]+$/, ''));
@@ -70,6 +86,7 @@ export async function openAnyFile() {
 export async function importIntoWorkbook(file?: File) {
   const f = file ?? (await pickFile(SPREADSHEET_ACCEPT));
   if (!f) return;
+  if (openInBigData(f)) return;
   const s = useStore.getState();
   try {
     const res = await importFileInBackground(f, s.wb.settings.dateOrder);
@@ -89,6 +106,14 @@ export async function saveWorkbookFile() {
   const { wb, toast } = useStore.getState();
   const blob = await workbookToBlob(wb);
   const name = `${safeName(wb.name)}.meebi`;
+  const app = desktop();
+  if (app) {
+    try {
+      const where = await app.saveFile(blob, name);
+      if (where) toast(`Saved ${where.split(/[\\/]/).pop()}.`, 'success');
+    } catch (e) { toast(`Couldn't save: ${(e as Error).message ?? e}`, 'error'); }
+    return;
+  }
   const picker = (window as unknown as { showSaveFilePicker?: (o: unknown) => Promise<{ createWritable(): Promise<{ write(b: Blob): Promise<void>; close(): Promise<void> }> }> }).showSaveFilePicker;
   if (picker) {
     try {
@@ -116,10 +141,22 @@ export async function exportXlsxFile() {
       },
       objectImage: (o, sheet) => objectToPng(o, sheet),
     });
-    downloadBlob(blob, `${safeName(wb.name)}.xlsx`);
+    downloadBlob(blob, `${safeName(wb.name)}.${wb.vbaProject ? 'xlsm' : 'xlsx'}`);
   } catch (e) {
     console.error(e);
     toast(`Excel export failed: ${(e as Error).message}`, 'error');
+  }
+}
+
+/** Excel 97-2003 (.xls): values, formulas, number formats, merges and widths. */
+export async function exportXlsFile() {
+  const { wb, engine, toast } = useStore.getState();
+  try {
+    const bytes = await exportXls(wb, (sh, r, c) => { const v = engine.getValue(sh.id, r, c); return isError(v) ? v.code : v; }, (sh, r, c, raw) => structToA1(raw, wb, engine, sh, r, c));
+    downloadBlob(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'application/vnd.ms-excel' }), `${safeName(wb.name)}.xls`);
+    toast('Saved as .xls. Charts, colours and other formatting need .xlsx.', 'info');
+  } catch (e) {
+    toast(`.xls export failed: ${(e as Error).message}`, 'error');
   }
 }
 
