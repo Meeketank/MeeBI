@@ -10,9 +10,15 @@
 //   capTable        cap table with seed and Series A rounds, and an exit waterfall
 //
 // Inputs follow the usual modelling colours: blue text on a light yellow fill.
+// Templates start blank: an input cell holds a number only when the person
+// gave it (in the dialog, an English command or a macro). Nothing is made up.
+// Formulas that cannot work out yet show nothing instead of an error.
+// `example: true` fills a worked example, used by the tests.
 
-import type { CellStyle, DataValidation, Raw, Sheet } from '../types';
-import { createSheet } from '../workbook';
+import type { CellStyle, DataValidation, Raw, Sheet, Workbook } from '../types';
+import { isError } from '../types';
+import { createSheet, createWorkbook } from '../workbook';
+import { CalcEngine } from '../calc';
 import { colToLetters, newId } from '../address';
 
 export type TemplateKind = 'loan' | 'dcf' | 'depreciation' | 'threeStatement' | 'capTable';
@@ -25,12 +31,17 @@ export const TEMPLATES: { kind: TemplateKind; name: string; title: string; about
   { kind: 'capTable', name: 'Cap Table', title: 'Cap table and exit waterfall', about: 'Ownership after seed and Series A rounds, and who gets what at an exit with 1x preferences.' },
 ];
 
-export interface LoanOptions { amount?: number; rate?: number; years?: number; perYear?: number; start?: number; extra?: number }
-export interface DcfOptions { revenue?: number; growth?: number; margin?: number; wacc?: number; terminalGrowth?: number; netDebt?: number; shares?: number }
-export interface DepreciationOptions { cost?: number; salvage?: number; life?: number; macrsClass?: 3 | 5 | 7 | 10 | 15 | 20 }
-export interface ThreeStatementOptions { revenue?: number; growth?: number }
-export interface CapTableOptions { exit?: number }
+/** Fill a worked example instead of leaving inputs blank (tests and demos only). */
+interface Example { example?: boolean }
+export interface LoanOptions extends Example { amount?: number; rate?: number; years?: number; perYear?: number; start?: number; extra?: number }
+export interface DcfOptions extends Example { revenue?: number; growth?: number; margin?: number; wacc?: number; terminalGrowth?: number; netDebt?: number; shares?: number }
+export interface DepreciationOptions extends Example { cost?: number; salvage?: number; life?: number; macrsClass?: 3 | 5 | 7 | 10 | 15 | 20 }
+export interface ThreeStatementOptions extends Example { revenue?: number; growth?: number }
+export interface CapTableOptions extends Example { exit?: number }
 export type TemplateOptions = LoanOptions & DcfOptions & DepreciationOptions & ThreeStatementOptions & CapTableOptions;
+
+/** The value given, else the worked example's when asked for one, else blank. */
+const pick = <T extends Raw>(given: T | undefined, example: T, o: { example?: boolean }): T | null => given ?? (o.example ? example : null);
 
 // ── styles ──────────────────────────────────────────────────────────────
 
@@ -66,8 +77,32 @@ class Builder {
   sheet(name: string, widths: Record<number, number>, freeze?: { rows: number; cols: number }): Sheet {
     for (let i = 0; i < this.rows.length; i++) { const row = this.rows[i] ?? []; for (let j = 0; j < row.length; j++) if (row[j] === undefined) row[j] = null; this.rows[i] = row; }
     const sh = createSheet(name, this.rows);
-    return { ...sh, styles: this.styles, colWidths: widths, rowHeights: { 0: 32 }, freeze: freeze ?? { rows: 0, cols: 0 }, validations: this.validations.length ? this.validations : undefined, notes: Object.keys(this.notes).length ? this.notes : undefined, showGridlines: false };
+    return quietBlanks({ ...sh, styles: this.styles, colWidths: widths, rowHeights: { 0: 32 }, freeze: freeze ?? { rows: 0, cols: 0 }, validations: this.validations.length ? this.validations : undefined, notes: Object.keys(this.notes).length ? this.notes : undefined, showGridlines: false });
   }
+}
+
+/**
+ * With inputs left blank some formulas divide by zero or work on an empty
+ * cell. Wrap just those in IFERROR(...,"") so a fresh template shows empty
+ * cells, not a page of #DIV/0!. Data tables (=TABLE) are left alone. Repeats
+ * because an emptied cell can make the cells that use it fail in turn.
+ */
+function quietBlanks(sheet: Sheet): Sheet {
+  let rows = sheet.rows;
+  for (let pass = 0; pass < 12; pass++) {
+    const wb: Workbook = { ...createWorkbook(), sheets: [{ ...sheet, rows }] };
+    const e = new CalcEngine(wb);
+    let changed = false;
+    const next = rows.map((row, r) => row.map((v, c) => {
+      if (typeof v !== 'string' || v[0] !== '=' || /^=TABLE\(/i.test(v) || /^=IFERROR\(/i.test(v)) return v;
+      if (!isError(e.getValue(sheet.id, r, c))) return v;
+      changed = true;
+      return `=IFERROR(${v.slice(1)},"")`;
+    }));
+    if (!changed) break;
+    rows = next;
+  }
+  return rows === sheet.rows ? sheet : { ...sheet, rows };
 }
 
 /** A1 reference; abs adds $ signs. */
@@ -77,19 +112,22 @@ const A = (r: number, c: number, abs = false) => (abs ? `$${colToLetters(c)}$${r
 
 export function loanTemplate(o: LoanOptions = {}, name = 'Loan Schedule'): Sheet {
   const b = new Builder();
-  const amount = o.amount ?? 5_000_000, rate = o.rate ?? 0.085, years = o.years ?? 20, perYear = o.perYear ?? 12;
-  const start = o.start ?? 46113;   // 01-04-2026
+  const amount = pick(o.amount, 5_000_000, o), rate = pick(o.rate, 0.085, o), years = pick(o.years, 20, o);
+  // monthly is the norm once a loan has been described; a blank template leaves it to the person
+  const perYear = o.perYear ?? (o.example || amount !== null || rate !== null || years !== null ? 12 : null);
+  const start = pick(o.start, 46113, o);   // 01-04-2026
   b.put(0, 0, 'Loan amortization schedule', TITLE);
-  b.put(1, 0, 'Blue cells are inputs. Every other number is a formula.', NOTE);
+  b.put(1, 0, 'Fill in the blue cells. Every other number is a formula.', NOTE);
   const L = ['Loan amount', 'Annual interest rate', 'Term (years)', 'Payments per year', 'First payment date', 'Extra payment each period'];
-  const V: [number, string][] = [[amount, NUM], [rate, '0.00%'], [years, '0'], [perYear, '0'], [start, DATE], [o.extra ?? 0, NUM]];
+  const V: [number | null, string][] = [[amount, NUM], [rate, '0.00%'], [years, '0'], [perYear, '0'], [start, DATE], [o.extra ?? null, NUM]];
   L.forEach((l, i) => { b.put(3 + i, 0, l); b.input(3 + i, 1, V[i][0], V[i][1]); });
   const [AMT, RATE, YRS, PPY, START, EXTRA] = [3, 4, 5, 6, 7, 8].map(r => A(r, 1, true));
   b.put(3, 3, 'Number of payments'); b.put(3, 4, `=${YRS}*${PPY}`, { nf: '0' });
   b.put(4, 3, 'Scheduled payment'); b.put(4, 4, `=PMT(${RATE}/${PPY},${YRS}*${PPY},-${AMT})`, { nf: NUM2, b: true });
   b.put(5, 3, 'Total interest'); b.put(6, 3, 'Total paid'); b.put(7, 3, 'Last payment date'); b.put(8, 3, 'Interest saved by extra payments');
   const head = 10, first = 11;
-  const n = Math.max(1, Math.min(1200, Math.round(years * perYear)));
+  // without a term yet, leave room for 30 years of monthly payments
+  const n = years !== null && perYear !== null ? Math.max(1, Math.min(1200, Math.round(years * perYear))) : 360;
   const rowsWanted = Math.max(n, 12);
   const last = first + rowsWanted - 1;
   ['Period', 'Payment date', 'Opening balance', 'Payment', 'Interest', 'Principal', 'Extra payment', 'Closing balance', 'Cumulative interest'].forEach((h, c) => b.put(head, c, h, { ...HEAD, ha: c < 2 ? 'left' : 'right' }));
@@ -97,18 +135,18 @@ export function loanTemplate(o: LoanOptions = {}, name = 'Loan Schedule'): Sheet
     const p = A(r, 0), prevClose = r === first ? AMT : A(r - 1, 7);
     const live = `AND(${p}<=${YRS}*${PPY},${prevClose}>0.005)`;
     b.put(r, 0, r === first ? 1 : `=${A(r - 1, 0)}+1`, { nf: '0', ha: 'left' });
-    b.put(r, 1, `=IF(${live},IF(MOD(12,${PPY})=0,EDATE(${START},(${p}-1)*12/${PPY}),${START}+ROUND((${p}-1)*365/${PPY},0)),"")`, { nf: DATE });
+    b.put(r, 1, `=IF(AND(${live},${START}<>""),IF(MOD(12,${PPY})=0,EDATE(${START},(${p}-1)*12/${PPY}),${START}+ROUND((${p}-1)*365/${PPY},0)),"")`, { nf: DATE });
     b.put(r, 2, `=IF(${live},${prevClose},0)`, { nf: NUM2 });
     b.put(r, 3, `=IF(${live},MIN(${A(4, 4, true)},${A(r, 2)}+${A(r, 4)}),0)`, { nf: NUM2 });
     b.put(r, 4, `=IF(${live},${A(r, 2)}*${RATE}/${PPY},0)`, { nf: NUM2 });
     b.put(r, 5, `=IF(${live},${A(r, 3)}-${A(r, 4)},0)`, { nf: NUM2 });
-    b.put(r, 6, `=IF(${live},MIN(${EXTRA},${A(r, 2)}-${A(r, 5)}),0)`, { nf: NUM2 });
+    b.put(r, 6, `=IF(${live},MIN(N(${EXTRA}),${A(r, 2)}-${A(r, 5)}),0)`, { nf: NUM2 });
     b.put(r, 7, `=IF(${live},${A(r, 2)}-${A(r, 5)}-${A(r, 6)},${r === first ? AMT : A(r - 1, 7)})`, { nf: NUM2 });
     b.put(r, 8, r === first ? `=${A(r, 4)}` : `=${A(r - 1, 8)}+${A(r, 4)}`, { nf: NUM2 });
   }
   b.put(5, 4, `=SUM(${A(first, 4)}:${A(last, 4)})`, { nf: NUM2 });
   b.put(6, 4, `=SUM(${A(first, 3)}:${A(last, 3)})+SUM(${A(first, 6)}:${A(last, 6)})`, { nf: NUM2 });
-  b.put(7, 4, `=MAX(${A(first, 1)}:${A(last, 1)})`, { nf: DATE });
+  b.put(7, 4, `=IF(COUNT(${A(first, 1)}:${A(last, 1)})=0,"",MAX(${A(first, 1)}:${A(last, 1)}))`, { nf: DATE });
   b.put(8, 4, `=MAX(0,${A(4, 4, true)}*${YRS}*${PPY}-${AMT}-${A(5, 4)})`, { nf: NUM2 });
   const tot = last + 1;
   b.put(tot, 0, 'Total');
@@ -118,7 +156,7 @@ export function loanTemplate(o: LoanOptions = {}, name = 'Loan Schedule'): Sheet
   b.put(tot, 6, `=SUM(${A(first, 6)}:${A(last, 6)})`, { nf: NUM2 });
   b.styleRow(tot, 0, 8, TOTAL);
   b.put(tot + 2, 0, `Rows cover ${rowsWanted} payments. Shorter terms and extra payments end the schedule early; for a longer term, build the template again.`, NOTE);
-  return b.sheet(name, { 0: 150, 1: 110, 2: 130, 3: 150, 4: 120, 5: 120, 6: 120, 7: 130, 8: 140 }, { rows: head + 1, cols: 0 });
+  return b.sheet(name, { 0: 150, 1: 110, 2: 130, 3: 150, 4: 120, 5: 120, 6: 120, 7: 130, 8: 140 });
 }
 
 // ── DCF ─────────────────────────────────────────────────────────────────
@@ -126,19 +164,21 @@ export function loanTemplate(o: LoanOptions = {}, name = 'Loan Schedule'): Sheet
 export function dcfTemplate(o: DcfOptions = {}, name = 'DCF Valuation'): Sheet {
   const b = new Builder();
   b.put(0, 0, 'Discounted cash flow (DCF) valuation', TITLE);
-  b.put(1, 0, 'Blue cells are inputs. Pick a scenario in B4; the selected column feeds the model.', NOTE);
+  b.put(1, 0, 'Fill in the blue cells. Pick a scenario in B4; the selected column feeds the model.', NOTE);
   b.put(3, 0, 'Scenario', { b: true });
   b.input(3, 1, 'Base');
   b.validations.push({ id: newId('dv'), range: { r1: 3, c1: 1, r2: 3, c2: 1 }, rule: { kind: 'list', source: 'Bear,Base,Bull' }, allowBlank: false, strict: true, inputMessage: 'Pick Bear, Base or Bull' });
   b.put(5, 0, 'Operating assumptions', HEAD); ['Selected', 'Bear', 'Base', 'Bull'].forEach((h, i) => b.put(5, 1 + i, h, HEAD));
-  const g = o.growth ?? 0.08, m = o.margin ?? 0.22;
-  const ops: [string, number[], string][] = [
-    ['Revenue growth', [Math.max(0, g - 0.04), g, g + 0.04], PCT],
-    ['EBITDA margin', [Math.max(0, m - 0.04), m, m + 0.03], PCT],
-    ['D&A, % of revenue', [0.04, 0.04, 0.04], PCT],
-    ['Capex, % of revenue', [0.06, 0.05, 0.05], PCT],
-    ['Working capital, % of revenue growth', [0.12, 0.1, 0.08], PCT],
-    ['Tax rate', [0.25, 0.25, 0.25], PCT],
+  // only the base case takes what was given; bear and bull stay for the person to set
+  const g = pick(o.growth, 0.08, o), m = pick(o.margin, 0.22, o);
+  const ex = (v: number[]) => (o.example ? v : [null, null, null]);
+  const ops: [string, (number | null)[], string][] = [
+    ['Revenue growth', o.example ? [0.04, 0.08, 0.12] : [null, g, null], PCT],
+    ['EBITDA margin', o.example ? [0.18, 0.22, 0.25] : [null, m, null], PCT],
+    ['D&A, % of revenue', ex([0.04, 0.04, 0.04]), PCT],
+    ['Capex, % of revenue', ex([0.06, 0.05, 0.05]), PCT],
+    ['Working capital, % of revenue growth', ex([0.12, 0.1, 0.08]), PCT],
+    ['Tax rate', ex([0.25, 0.25, 0.25]), PCT],
   ];
   ops.forEach(([l, vals, nf], i) => {
     const r = 6 + i;
@@ -149,19 +189,19 @@ export function dcfTemplate(o: DcfOptions = {}, name = 'DCF Valuation'): Sheet {
   const [GROW, MARGIN, DA, CAPEX, NWC, TAX] = [6, 7, 8, 9, 10, 11].map(r => A(r, 1, true));
   b.put(13, 0, 'Discount rate (WACC)', HEAD); b.styleRow(13, 1, 4, HEAD);
   const wacc: [string, Raw, string, boolean][] = [
-    ['Risk-free rate', 0.07, PCT, true],
-    ['Beta', 1.1, '0.00', true],
-    ['Equity risk premium', 0.06, PCT, true],
+    ['Risk-free rate', pick(undefined, 0.07, o), PCT, true],
+    ['Beta', pick(undefined, 1.1, o), '0.00', true],
+    ['Equity risk premium', pick(undefined, 0.06, o), PCT, true],
     ['Cost of equity', '=B15+B16*B17', PCT, false],
-    ['Pre-tax cost of debt', 0.09, PCT, true],
+    ['Pre-tax cost of debt', pick(undefined, 0.09, o), PCT, true],
     ['After-tax cost of debt', `=B19*(1-${TAX})`, PCT, false],
-    ['Debt, % of capital', 0.3, PCT, true],
+    ['Debt, % of capital', pick(undefined, 0.3, o), PCT, true],
     ['WACC', '=B18*(1-B21)+B20*B21', '0.00%', false],
   ];
   wacc.forEach(([l, v, nf, isIn], i) => { b.put(14 + i, 0, l); if (isIn) b.input(14 + i, 1, v, nf); else b.put(14 + i, 1, v, { nf, b: l === 'WACC' }); });
   if (o.wacc !== undefined) { b.input(21, 1, o.wacc, '0.00%'); b.notes['21:1'] = 'Typed in. Clear this cell and enter =B18*(1-B21)+B20*B21 to build WACC from its parts.'; }
   b.put(23, 0, 'Valuation inputs', HEAD); b.styleRow(23, 1, 4, HEAD);
-  const vin: [string, number, string][] = [['Terminal growth rate', o.terminalGrowth ?? 0.04, PCT], ['Base year revenue', o.revenue ?? 1000, NUM], ['Net debt', o.netDebt ?? 300, NUM], ['Shares outstanding', o.shares ?? 100, NUM]];
+  const vin: [string, number | null, string][] = [['Terminal growth rate', pick(o.terminalGrowth, 0.04, o), PCT], ['Base year revenue', pick(o.revenue, 1000, o), NUM], ['Net debt', pick(o.netDebt, 300, o), NUM], ['Shares outstanding', pick(o.shares, 100, o), NUM]];
   vin.forEach(([l, v, nf], i) => { b.put(24 + i, 0, l); b.input(24 + i, 1, v, nf); });
   const [TG, REV0, NETDEBT, SHARES, WACC] = ['$B$25', '$B$26', '$B$27', '$B$28', '$B$22'];
   // projection
@@ -207,11 +247,11 @@ export function dcfTemplate(o: DcfOptions = {}, name = 'DCF Valuation'): Sheet {
   b.put(S, 0, 'Sensitivity: value per share', HEAD); b.styleRow(S, 1, 6, HEAD);
   b.put(S + 1, 0, 'WACC down, terminal growth across', NOTE);
   b.put(S + 1, 1, `=${PER_SHARE}`, { nf: NUM2, fc: '#94a3b8' });
-  [0.03, 0.035, 0.04, 0.045, 0.05].forEach((v, j) => b.input(S + 1, 2 + j, v, PCT));
-  [0.09, 0.1, 0.11, 0.12, 0.13].forEach((v, i) => b.input(S + 2 + i, 1, v, PCT));
+  [0.03, 0.035, 0.04, 0.045, 0.05].forEach((v, j) => b.input(S + 1, 2 + j, pick(undefined, v, o), PCT));
+  [0.09, 0.1, 0.11, 0.12, 0.13].forEach((v, i) => b.input(S + 2 + i, 1, pick(undefined, v, o), PCT));
   b.put(S + 2, 2, `=TABLE(${A(24, 1)},${A(21, 1)})`, { nf: NUM2 });
   for (let i = 0; i < 5; i++) for (let j = 0; j < 5; j++) if (i || j) b.style(S + 2 + i, 2 + j, { nf: NUM2 });
-  b.put(S + 8, 0, 'The table is a live =TABLE() data table: change any input above and it recalculates.', NOTE);
+  b.put(S + 8, 0, 'The table is a live =TABLE() data table. Type the growth rates across and the WACC values down, and it fills in.', NOTE);
   return b.sheet(name, { 0: 260, 1: 110, 2: 100, 3: 100, 4: 100, 5: 100, 6: 100 });
 }
 
@@ -228,15 +268,18 @@ const MACRS: Record<number, number[]> = {
 
 export function depreciationTemplate(o: DepreciationOptions = {}, name = 'Depreciation'): Sheet {
   const b = new Builder();
-  const life = Math.max(1, Math.min(50, Math.round(o.life ?? 5)));
+  const given = pick(o.life, 5, o);
+  const life = given === null ? null : Math.max(1, Math.min(50, Math.round(given)));
+  const cls = pick(o.macrsClass, 5, o);
   b.put(0, 0, 'Fixed asset depreciation schedule', TITLE);
-  b.put(1, 0, 'Blue cells are inputs. MACRS uses the IRS half-year table and ignores salvage value.', NOTE);
-  const ins: [string, number, string][] = [['Asset cost', o.cost ?? 100000, NUM], ['Salvage value', o.salvage ?? 10000, NUM], ['Useful life (years)', life, '0'], ['Declining balance factor', 2, '0.0'], ['MACRS class (3, 5, 7, 10, 15 or 20)', o.macrsClass ?? 5, '0']];
+  b.put(1, 0, 'Fill in the blue cells. MACRS uses the IRS half-year table and ignores salvage value. A factor of 2 is double declining balance.', NOTE);
+  const ins: [string, number | null, string][] = [['Asset cost', pick(o.cost, 100000, o), NUM], ['Salvage value', pick(o.salvage, 10000, o), NUM], ['Useful life (years)', life, '0'], ['Declining balance factor', 2, '0.0'], ['MACRS class (3, 5, 7, 10, 15 or 20)', cls, '0']];
   ins.forEach(([l, v, nf], i) => { b.put(3 + i, 0, l); b.input(3 + i, 1, v, nf); });
   b.validations.push({ id: newId('dv'), range: { r1: 7, c1: 1, r2: 7, c2: 1 }, rule: { kind: 'list', source: '3,5,7,10,15,20' }, allowBlank: false, strict: true });
   const [COST, SALV, LIFE, FACTOR, CLASS] = ['$B$4', '$B$5', '$B$6', '$B$7', '$B$8'];
   const H = 10, first = 11;
-  const years = Math.max(life, (o.macrsClass ?? 5) + 1, 6);
+  // without a life or class yet, leave room for the longest MACRS class
+  const years = life === null && cls === null ? 21 : Math.max(life ?? 0, (cls ?? 0) + 1, 6);
   const last = first + years - 1;
   ['Year', 'Straight-line', 'Declining balance', 'Double declining (to SL)', 'Sum-of-years\' digits', 'MACRS rate', 'MACRS', 'Book value (SL)', 'Book value (DDB)'].forEach((h, c) => b.put(H, c, h, { ...HEAD, ha: c ? 'right' : 'left', wrap: true }));
   // MACRS rate table off to the right, for INDEX/MATCH
@@ -268,7 +311,7 @@ export function depreciationTemplate(o: DepreciationOptions = {}, name = 'Deprec
   b.styleRow(tot, 0, 8, TOTAL);
   b.put(tot + 1, 0, 'Should equal cost less salvage (MACRS: cost)', NOTE);
   b.put(tot + 1, 1, `=${COST}-${SALV}`, { nf: NUM, ...NOTE });
-  return b.sheet(name, { 0: 230, 1: 110, 2: 120, 3: 140, 4: 130, 5: 90, 6: 110, 7: 120, 8: 120, 9: 30, 10: 30, 11: 150 }, { rows: H + 1, cols: 0 });
+  return b.sheet(name, { 0: 230, 1: 110, 2: 120, 3: 140, 4: 130, 5: 90, 6: 110, 7: 120, 8: 120, 9: 30, 10: 30, 11: 150 });
 }
 
 // ── 3-statement model ───────────────────────────────────────────────────
@@ -276,7 +319,7 @@ export function depreciationTemplate(o: DepreciationOptions = {}, name = 'Deprec
 export function threeStatementTemplate(o: ThreeStatementOptions = {}, name = '3-Statement Model'): Sheet {
   const b = new Builder();
   b.put(0, 0, 'Three-statement financial model', TITLE);
-  b.put(1, 0, 'Blue cells are inputs. The income statement, balance sheet and cash flow are linked; the check row stays at zero.', NOTE);
+  b.put(1, 0, 'Fill in the blue cells. The income statement, balance sheet and cash flow are linked; the check row stays at zero.', NOTE);
   const C0 = 2, CN = 7;   // Year 0 (actual) in column C, years 1 to 5 in D to H
   const yearHead = (r: number, label: string) => {
     b.put(r, 0, label, SECTION); b.styleRow(r, 1, CN, SECTION);
@@ -284,12 +327,13 @@ export function threeStatementTemplate(o: ThreeStatementOptions = {}, name = '3-
   };
   // assumptions
   b.put(3, 0, 'Assumptions', SECTION); b.styleRow(3, 1, CN, SECTION);
-  const asm: [string, number, string][] = [
-    ['Revenue growth', o.growth ?? 0.1, PCT], ['Cost of sales, % of revenue', 0.55, PCT], ['Operating expenses, % of revenue', 0.2, PCT],
-    ['Depreciation, % of opening PP&E', 0.1, PCT], ['Capex, % of revenue', 0.08, PCT], ['Tax rate', 0.25, PCT],
-    ['Receivable days', 45, '0'], ['Inventory days', 60, '0'], ['Payable days', 40, '0'],
-    ['Interest rate on debt', 0.09, PCT], ['Debt repaid each year', 50, NUM], ['Dividend payout, % of profit', 0.3, PCT],
-    ['Interest rate on cash', 0.04, PCT], ['Interest on average balances (1 yes, 0 opening)', 0, '0'],
+  const X = (v: number) => pick(undefined, v, o);
+  const asm: [string, number | null, string][] = [
+    ['Revenue growth', pick(o.growth, 0.1, o), PCT], ['Cost of sales, % of revenue', X(0.55), PCT], ['Operating expenses, % of revenue', X(0.2), PCT],
+    ['Depreciation, % of opening PP&E', X(0.1), PCT], ['Capex, % of revenue', X(0.08), PCT], ['Tax rate', X(0.25), PCT],
+    ['Receivable days', X(45), '0'], ['Inventory days', X(60), '0'], ['Payable days', X(40), '0'],
+    ['Interest rate on debt', X(0.09), PCT], ['Debt repaid each year', X(50), NUM], ['Dividend payout, % of profit', X(0.3), PCT],
+    ['Interest rate on cash', X(0.04), PCT], ['Interest on average balances (1 yes, 0 opening)', 0, '0'],
   ];
   asm.forEach(([l, v, nf], i) => { b.put(4 + i, 0, l); b.input(4 + i, 1, v, nf); });
   b.notes[`${4 + 13}:1`] = 'Set to 1 to charge interest on average debt and earn it on average cash. Interest on average cash is circular, so turn on iterative calculation (Finance tab, Iterative calculation) first.';
@@ -313,10 +357,10 @@ export function threeStatementTemplate(o: ThreeStatementOptions = {}, name = '3-
   cfL.forEach((l, i) => b.put(CF + 1 + i, 0, l));
   const cr = (i: number) => CF + 1 + i;
   // year 0 actuals
-  b.input(ir(0), C0, o.revenue ?? 1000, NUM);
+  b.input(ir(0), C0, pick(o.revenue, 1000, o), NUM);
   b.put(ir(1), C0, `=${A(ir(0), C0)}*${COGS}`, { nf: NUM });
   const open: [number, number][] = [[0, 200], [1, 150], [2, 120], [3, 800], [5, 100], [6, 500], [7, 400]];
-  open.forEach(([i, v]) => b.input(br(i), C0, v, NUM));
+  open.forEach(([i, v]) => b.input(br(i), C0, X(v), NUM));
   b.put(br(8), C0, `=${A(br(4), C0)}-${A(br(5), C0)}-${A(br(6), C0)}-${A(br(7), C0)}`, { nf: NUM });
   b.put(br(4), C0, `=SUM(${A(br(0), C0)}:${A(br(3), C0)})`, { nf: NUM, ...SUBTOTAL });
   b.put(br(9), C0, `=SUM(${A(br(5), C0)}:${A(br(8), C0)})`, { nf: NUM, ...SUBTOTAL });
@@ -374,28 +418,29 @@ export function threeStatementTemplate(o: ThreeStatementOptions = {}, name = '3-
 export function capTableTemplate(o: CapTableOptions = {}, name = 'Cap Table'): Sheet {
   const b = new Builder();
   b.put(0, 0, 'Cap table and exit waterfall', TITLE);
-  b.put(1, 0, 'Blue cells are inputs. Preferred shares take the larger of their 1x preference and converting to common; Series A is paid before Seed.', NOTE);
+  b.put(1, 0, 'Fill in the blue cells. Preferred shares take the larger of their 1x preference and converting to common; Series A is paid before Seed.', NOTE);
   b.put(3, 0, 'Rounds', SECTION); b.styleRow(3, 1, 3, SECTION);
   ['', 'Seed', 'Series A'].forEach((h, i) => i && b.put(3, i, h, { ...SECTION, ha: 'right' }));
-  b.put(4, 0, 'Pre-money valuation'); b.input(4, 1, 4_000_000, NUM); b.input(4, 2, 20_000_000, NUM);
-  b.put(5, 0, 'Amount invested'); b.input(5, 1, 1_000_000, NUM); b.input(5, 2, 5_000_000, NUM);
-  b.put(6, 0, 'Liquidation preference (x)'); b.input(6, 1, 1, MULT); b.input(6, 2, 1, MULT);
+  const X = (v: number) => pick(undefined, v, o);
+  b.put(4, 0, 'Pre-money valuation'); b.input(4, 1, X(4_000_000), NUM); b.input(4, 2, X(20_000_000), NUM);
+  b.put(5, 0, 'Amount invested'); b.input(5, 1, X(1_000_000), NUM); b.input(5, 2, X(5_000_000), NUM);
+  b.put(6, 0, 'Liquidation preference (x)'); b.input(6, 1, X(1), MULT); b.input(6, 2, X(1), MULT);
   b.put(7, 0, 'Shares before the round'); b.put(7, 1, '=SUM(C13:C15)', { nf: NUM }); b.put(7, 2, '=SUM(C13:C16)', { nf: NUM });
   b.put(8, 0, 'Price per share'); b.put(8, 1, '=B5/B8', { nf: '#,##0.0000' }); b.put(8, 2, '=C5/C8', { nf: '#,##0.0000' });
   b.put(9, 0, 'Post-money valuation'); b.put(9, 1, '=B5+B6', { nf: NUM }); b.put(9, 2, '=C5+C6', { nf: NUM });
   // ownership
   b.put(11, 0, 'Holder', HEAD); ['Class', 'Shares', 'Ownership', 'Invested', 'Preference'].forEach((h, i) => b.put(11, 1 + i, h, HEAD));
   const holders: [string, string, Raw, Raw, Raw][] = [
-    ['Founder A', 'Common', 4_000_000, 0, 0],
-    ['Founder B', 'Common', 3_000_000, 0, 0],
-    ['Employee option pool', 'Common', 1_000_000, 0, 0],
+    ['Founder A', 'Common', X(4_000_000), 0, 0],
+    ['Founder B', 'Common', X(3_000_000), 0, 0],
+    ['Employee option pool', 'Common', X(1_000_000), 0, 0],
     ['Seed investors', 'Preferred', '=ROUND(B6/B9,0)', '=B6', '=B6*B7'],
     ['Series A investors', 'Preferred', '=ROUND(C6/C9,0)', '=C6', '=C6*C7'],
   ];
   holders.forEach(([h, cls, sh, inv, pref], i) => {
     const r = 12 + i;
     b.put(r, 0, h); b.put(r, 1, cls);
-    if (typeof sh === 'number') b.input(r, 2, sh, NUM); else b.put(r, 2, sh, { nf: NUM });
+    if (typeof sh === 'string') b.put(r, 2, sh, { nf: NUM }); else b.input(r, 2, sh, NUM);
     b.put(r, 3, `=C${r + 1}/$C$18`, { nf: PCT });
     b.put(r, 4, inv, { nf: NUM }); b.put(r, 5, pref, { nf: NUM });
   });
@@ -403,7 +448,7 @@ export function capTableTemplate(o: CapTableOptions = {}, name = 'Cap Table'): S
   b.styleRow(17, 0, 5, TOTAL);
   // waterfall
   b.put(19, 0, 'Exit waterfall', SECTION); b.styleRow(19, 1, 5, SECTION);
-  b.put(20, 0, 'Exit value (equity)'); b.input(20, 1, o.exit ?? 30_000_000, NUM);
+  b.put(20, 0, 'Exit value (equity)'); b.input(20, 1, pick(o.exit, 30_000_000, o), NUM);
   b.put(21, 0, 'Series A converts to common?'); b.put(21, 1, '=D17*B21>F17', { ha: 'right' });
   b.put(22, 0, 'Series A preference paid'); b.put(22, 1, '=IF(B22,0,MIN(F17,B21))', { nf: NUM });
   b.put(23, 0, 'Seed converts to common?'); b.put(23, 1, '=D16*B21>F16', { ha: 'right' });
@@ -431,7 +476,7 @@ export function capTableTemplate(o: CapTableOptions = {}, name = 'Cap Table'): S
   b.put(38, 0, 'Exit value', { b: true });
   holders.forEach((_, j) => b.put(38, 1 + j, `=B${30 + j}`, { nf: NUM, fc: '#94a3b8' }));
   const exits = [5e6, 1e7, 2e7, 3e7, 5e7, 1e8];
-  exits.forEach((v, i) => b.input(39 + i, 0, v, NUM));
+  exits.forEach((v, i) => b.input(39 + i, 0, X(v), NUM));
   b.put(39, 1, '=TABLE(,B21)', { nf: NUM });
   for (let i = 0; i < exits.length; i++) for (let j = 0; j < holders.length; j++) if (i || j) b.style(39 + i, 1 + j, { nf: NUM });
   return b.sheet(name, { 0: 260, 1: 130, 2: 130, 3: 130, 4: 130, 5: 130 });

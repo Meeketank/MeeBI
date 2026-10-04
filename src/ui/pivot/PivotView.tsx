@@ -99,7 +99,7 @@ function PivotEditor({ pivot }: { pivot: PivotDef }) {
       sheet = setStyles(sheet, { r1: 0, c1: 0, r2: 0, c2: out[0].length - 1 }, patchStyle({ b: true, bg: '#dbe5f5' }));
       sheet = setStyles(sheet, { r1: 1, c1: 1, r2: out.length - 1, c2: out[0].length - 1 }, patchStyle({ nf: fmtFor(0) }));
       result.rows.forEach((h, i) => { if (h.kind !== 'item') sheet = setStyles(sheet, { r1: i + 1, c1: 0, r2: i + 1, c2: out[0].length - 1 }, patchStyle({ b: true })); });
-      sheet = { ...sheet, colWidths: { 0: 220 }, freeze: { rows: 1, cols: 1 } };
+      sheet = { ...sheet, colWidths: { 0: 220 } };
       return { ...r.wb, sheets: r.wb.sheets.map(x => (x.id === sheet.id ? sheet : x)) };
     });
     s.setActiveSheet(createdId);

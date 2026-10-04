@@ -174,7 +174,7 @@ describe('auto-format', () => {
     expect(s.colStyles?.[2]?.ha).toBe('left');     // text
     expect(s.colStyles?.[3]?.ha).toBe('right');    // numbers
     expect(s.styles['3:0']?.nf ?? s.colStyles?.[0]?.nf).not.toMatch(/,/);   // order numbers are not 100,001
-    expect(s.freeze.rows).toBe(3);
+    expect(s.freeze.rows).toBe(0);                 // never frozen unless the person asks
   });
 
   it('keeps text readable on any fill', () => {

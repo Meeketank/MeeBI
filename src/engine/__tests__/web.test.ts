@@ -21,14 +21,14 @@ describe('web data connector', () => {
 });
 
 describe('auto-format sheet', () => {
-  it('removes empty rows on top, freezes the header and formats numbers', () => {
+  it('removes empty rows on top and formats numbers, without freezing anything', () => {
     const wb0 = createWorkbook();
     const sh = createSheet('Data', [[], [], [null, 'Date', 'Region', 'Revenue', 'Growth %'], [null, 45000, 'North', 12500.5, 0.12], [null, 45031, 'South', 9800, 0.08]]);
     const wb = { ...wb0, sheets: [sh] };
     const { wb: out, changes } = autoFormatSheet(wb, sh.id, () => null, '$');
     const s = out.sheets[0];
     expect(s.rows[0]).toEqual(['Date', 'Region', 'Revenue', 'Growth %']);
-    expect(s.freeze.rows).toBe(1);
+    expect(s.freeze).toEqual({ rows: 0, cols: 0 });   // freezing is only on request
     expect(getStyle(s, 1, 0)?.nf).toBe('dd-mmm-yyyy');
     expect(getStyle(s, 1, 2)?.nf).toBe('"$"#,##0.00');
     expect(getStyle(s, 1, 3)?.nf).toBe('0.0%');
@@ -45,8 +45,8 @@ describe('auto-format sheet', () => {
     expect(s.styles['6:0']?.b).toBe(true);           // the second heading is a heading too
     expect(getStyle(s, 7, 0)?.b).toBeFalsy();
     expect(getStyle(s, 7, 0)?.ha).toBe('right');      // ages line up as numbers
-    expect(s.headerBlocks).toEqual([{ r1: 0, c1: 0, r2: 4, c2: 0 }, { r1: 6, c1: 0, r2: 10, c2: 0 }]);
-    expect(s.freeze.rows).toBe(0);                    // one frozen row can't serve both tables
+    expect(s.headerBlocks).toBeUndefined();          // headings are not pinned unless the person asks
+    expect(s.freeze.rows).toBe(0);
     expect(changes.join(' ')).toMatch(/2 tables/);
   });
 

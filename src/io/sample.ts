@@ -46,10 +46,8 @@ export function sampleWorkbook(): Workbook {
   for (let r = 1; r < sales.length; r++) sales[r][6] = '=[@Units]*XLOOKUP([@Product],Products[Product],Products[Unit Price])*(1-[@Discount])';
 
   const salesSheet = createSheet('Sales', sales);
-  salesSheet.freeze = { rows: 1, cols: 0 };
   salesSheet.colStyles = { 1: { nf: 'dd-mmm-yyyy' }, 5: { nf: '0%' }, 6: { nf: `"${cur}"#,##0` } };
   const custSheet = createSheet('Customers', customers);
-  custSheet.freeze = { rows: 1, cols: 0 };
   const prodSheet = createSheet('Products', products);
   prodSheet.colStyles = { 2: { nf: `"${cur}"#,##0` }, 3: { nf: `"${cur}"#,##0` } };
   for (const s of [salesSheet, custSheet, prodSheet]) autoWidths(s);

@@ -1,4 +1,4 @@
-import { MessageSquare, StickyNote, Scissors, Copy, ClipboardPaste, Trash2, ArrowDownAZ, ArrowDownZA, Filter, Paintbrush, Table2, EyeOff, Eye, Crosshair, Rows, Columns, BarChart3 } from 'lucide-react';
+import { MessageSquare, StickyNote, Scissors, Copy, ClipboardPaste, Trash2, ArrowDownAZ, ArrowDownZA, Filter, Paintbrush, Table2, EyeOff, Eye, Crosshair, Rows, Columns, BarChart3, Snowflake } from 'lucide-react';
 import { askText } from '../ask';
 import { useStore } from '../../store/store';
 import { isError } from '../../engine/types';
@@ -10,6 +10,7 @@ import { insertChart } from './SheetCharts';
 import { trace as traceArrows } from './actions';
 import { formatValue } from '../../engine/format';
 import { getStyle } from '../../engine/workbook';
+import { colToLetters } from '../../engine/address';
 
 export function GridContextMenu({ x, y, area, onClose, onComment }: { x: number; y: number; area: 'cell' | 'col' | 'row'; onClose: () => void; onComment?: (compose: boolean) => void }) {
   const s = useStore.getState();
@@ -34,6 +35,23 @@ export function GridContextMenu({ x, y, area, onClose, onComment }: { x: number;
     const text = formatValue(v, getStyle(sheet, rg.r1, rg.c1)?.nf).text;
     if (!sheet.filter) s.toggleFilter();
     s.setFilterCriterion(rg.c1, { kind: 'values', values: [text] });
+  };
+
+  // freezing only ever happens from here, the View tab or an English command: never on its own
+  const fz = sheet.freeze;
+  const pinned = !!sheet.headerBlocks?.length;
+  const unfreeze = () => s.updateSheet(sheet.id, sh => ({ ...sh, freeze: { rows: 0, cols: 0 }, headerBlocks: undefined }), 'Unfreeze panes');
+  const freeze: MenuItem = {
+    label: fz.rows || fz.cols ? 'Freeze or unfreeze' : 'Freeze', icon: <Snowflake className="h-4 w-4" />, submenu: [
+      ...(area === 'cell' && (rg.r1 > 0 || rg.c1 > 0) ? [{ label: rg.r1 > 0 && rg.c1 > 0 ? `Freeze rows above and columns left of ${colToLetters(rg.c1)}${rg.r1 + 1}` : rg.r1 > 0 ? `Freeze rows above row ${rg.r1 + 1}` : `Freeze columns left of ${colToLetters(rg.c1)}`, onClick: () => s.setFreeze(rg.r1, rg.c1) }] : []),
+      ...(area !== 'col' ? [{ label: rg.r2 === 0 ? 'Freeze top row' : `Freeze rows 1 to ${rg.r2 + 1}`, onClick: () => s.setFreeze(rg.r2 + 1, area === 'row' ? 0 : fz.cols) }] : []),
+      ...(area !== 'row' ? [{ label: rg.c2 === 0 ? 'Freeze first column' : `Freeze columns A to ${colToLetters(rg.c2)}`, onClick: () => s.setFreeze(area === 'col' ? 0 : fz.rows, rg.c2 + 1) }] : []),
+      ...(area === 'cell' ? [{ label: 'Freeze top row', onClick: () => s.setFreeze(1, 0) }, { label: 'Freeze first column', onClick: () => s.setFreeze(0, 1) }].filter(x => !(rg.r2 === 0 && x.label === 'Freeze top row') && !(rg.c2 === 0 && x.label === 'Freeze first column')) : []),
+      { divider: true },
+      { label: 'Unfreeze rows', onClick: () => s.setFreeze(0, fz.cols), disabled: !fz.rows },
+      { label: 'Unfreeze columns', onClick: () => s.setFreeze(fz.rows, 0), disabled: !fz.cols },
+      { label: pinned ? 'Unfreeze all (also stops table headings staying in view)' : 'Unfreeze all', onClick: unfreeze, disabled: !fz.rows && !fz.cols && !pinned },
+    ],
   };
 
   const common: MenuItem[] = [
@@ -68,6 +86,7 @@ export function GridContextMenu({ x, y, area, onClose, onComment }: { x: number;
       { divider: true },
       { label: 'Hide', icon: <EyeOff className="h-4 w-4" />, onClick: () => s.hideCols(Array.from({ length: nCols }, (_, i) => rg.c1 + i), true) },
       { label: 'Unhide', icon: <Eye className="h-4 w-4" />, onClick: () => s.hideCols(Array.from({ length: nCols + 2 }, (_, i) => Math.max(0, rg.c1 - 1) + i), false) },
+      freeze,
       { label: 'Column width…', onClick: async () => { const w = await askText('Column width (pixels)', String(sheet.colWidths[rg.c1] ?? 100)); if (w && +w > 0) s.setColWidth(sheet.id, Array.from({ length: nCols }, (_, i) => rg.c1 + i), +w); } },
     ];
   } else if (area === 'row') {
@@ -80,6 +99,7 @@ export function GridContextMenu({ x, y, area, onClose, onComment }: { x: number;
       { divider: true },
       { label: 'Hide', icon: <EyeOff className="h-4 w-4" />, onClick: () => s.hideRows(Array.from({ length: nRows }, (_, i) => rg.r1 + i), true) },
       { label: 'Unhide', icon: <Eye className="h-4 w-4" />, onClick: () => s.hideRows(Array.from({ length: nRows + 2 }, (_, i) => Math.max(0, rg.r1 - 1) + i), false) },
+      freeze,
       { label: 'Row height…', onClick: async () => { const h = await askText('Row height (pixels)', String(sheet.rowHeights[rg.r1] ?? 24)); if (h && +h > 0) s.setRowHeight(sheet.id, Array.from({ length: nRows }, (_, i) => rg.r1 + i), +h); } },
     ];
   } else {
@@ -120,6 +140,7 @@ export function GridContextMenu({ x, y, area, onClose, onComment }: { x: number;
       { label: "Filter by this cell's value", icon: <Filter className="h-4 w-4" />, onClick: filterByValue },
       { divider: true },
       { label: 'Format cells…', icon: <Paintbrush className="h-4 w-4" />, shortcut: 'Ctrl+1', onClick: () => ui.open('formatCells') },
+      freeze,
       { label: 'Insert chart', icon: <BarChart3 className="h-4 w-4" />, onClick: () => insertChart('recommended') },
       { label: 'Create table…', icon: <Table2 className="h-4 w-4" />, shortcut: 'Ctrl+T', onClick: () => ui.open('createTable') },
       sheet.comments?.[`${rg.r1}:${rg.c1}`]

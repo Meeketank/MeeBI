@@ -265,7 +265,7 @@ function sheetApi(initialName: string) {
           if (sh.colWidths[b.c1 + j]) colWidths[j] = sh.colWidths[b.c1 + j];
           if (nf) for (let i = 1; i < rows.length; i++) styles[`${i}:${j}`] = { ...(styles[`${i}:${j}`] ?? {}), nf };
         }
-        return { ...x, styles, colWidths, freeze: { rows: 1, cols: 0 } };
+        return { ...x, styles, colWidths };
       }, 'Copy formats');
       return rows.length - 1;
     },
