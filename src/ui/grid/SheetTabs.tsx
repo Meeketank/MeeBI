@@ -129,8 +129,8 @@ export function SheetTabs() {
               sh.id === active ? 'bg-white font-semibold text-blue-700' : isPicked ? 'bg-blue-50 text-blue-800' : 'text-slate-600 hover:bg-slate-100',
               dragging && 'z-10 cursor-grabbing rounded-t bg-white shadow-lg ring-1 ring-blue-300')}
             style={{
-              boxShadow: dragging ? undefined : [sh.id === active ? 'inset 0 -2px 0 #2563eb' : '', sh.tabColor ? `inset 0 ${sh.id === active ? -5 : -3}px 0 ${sh.tabColor}` : ''].filter(Boolean).join(', ') || undefined,
-              background: sh.tabColor && sh.id !== active && !dragging ? `color-mix(in srgb, ${sh.tabColor} 14%, transparent)` : undefined,
+              boxShadow: dragging ? undefined : [sh.id === active ? 'inset 0 -2px 0 #2563eb' : isPicked ? 'inset 0 -2px 0 #93c5fd' : '', sh.tabColor ? `inset 0 ${sh.id === active ? -5 : -3}px 0 ${sh.tabColor}` : ''].filter(Boolean).join(', ') || undefined,
+              background: isPicked && sh.id !== active && !dragging ? '#dbeafe' : sh.tabColor && sh.id !== active && !dragging ? `color-mix(in srgb, ${sh.tabColor} 14%, transparent)` : undefined,
               transform: dragging ? `translateX(${drag!.dx}px)` : drag?.moved ? `translateX(${shiftFor(i)}px)` : undefined,
               transition: dragging || !drag?.moved ? 'none' : 'transform 150ms ease',
             }}>
