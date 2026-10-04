@@ -104,11 +104,13 @@ export interface Sheet {
   rowCount: number;                      // grid extent shown (grows as needed)
   colCount: number;
   showGridlines?: boolean;
+  gridColor?: string;                    // gridline colour (default light grey)
   tabColor?: string;
   hidden?: boolean;                      // hidden sheet: no tab, still usable in formulas (right-click a tab → Unhide)
   validations?: DataValidation[];
   headerBlocks?: Range[];                // tables found by auto-format (heading row first); their heading stays in view while scrolling
-  notes?: Record<string, string>;        // "r:c" -> cell note / comment
+  notes?: Record<string, string>;        // "r:c" -> cell note (the yellow hover kind)
+  comments?: Record<string, CommentThread>; // "r:c" -> threaded comment conversation
   links?: Record<string, string>;        // "r:c" -> hyperlink URL
   protected?: boolean;                   // sheet protection (locked cells can't be edited)
   unlocked?: Record<string, boolean>;    // cells left editable on a protected sheet
@@ -220,9 +222,14 @@ export interface SheetChart {
   target?: number;
 }
 
+/** One message in a threaded comment. `at` is a JS timestamp. */
+export interface CommentReply { id: string; author: string; text: string; at: number }
+/** A comment conversation on a cell: the first reply starts it; resolved threads stay but are greyed out. */
+export interface CommentThread { id: string; replies: CommentReply[]; resolved?: boolean }
+
 export type ValidationRule =
   | { kind: 'list'; source: string }                       // "a,b,c" or "=Sheet1!A1:A9" / "=Table[Col]"
-  | { kind: 'whole' | 'decimal' | 'date' | 'textLength'; op: 'between' | 'notBetween' | 'eq' | 'neq' | 'gt' | 'lt' | 'gte' | 'lte'; v1: string; v2?: string }
+  | { kind: 'whole' | 'decimal' | 'date' | 'time' | 'textLength'; op: 'between' | 'notBetween' | 'eq' | 'neq' | 'gt' | 'lt' | 'gte' | 'lte'; v1: string; v2?: string }
   | { kind: 'custom'; formula: string };                   // formula evaluated for the cell, TRUE = valid
 
 export interface DataValidation {
@@ -231,8 +238,16 @@ export interface DataValidation {
   rule: ValidationRule;
   allowBlank: boolean;
   strict: boolean;          // reject invalid input (otherwise warn)
+  /** Stop rejects, Warning asks "Continue?", Information just tells (default from `strict`). */
+  errorStyle?: 'stop' | 'warning' | 'information';
+  inputTitle?: string;
   inputMessage?: string;
+  errorTitle?: string;
   errorMessage?: string;
+  /** show the input message while the cell is selected (default on) */
+  showInput?: boolean;
+  /** list rules: show the in-cell dropdown arrow (default on) */
+  dropdown?: boolean;
 }
 
 export interface NamedRange { name: string; ref: string; comment?: string }  // ref is a formula body, e.g. Sheet1!$A$1:$A$10 or 0.18

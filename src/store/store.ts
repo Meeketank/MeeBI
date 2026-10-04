@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import type { Workbook, Sheet, CellAddr, Range, CellStyle, Raw, Table, Relationship, Measure, CalcGroup, Report, ReportPage, Visual, PivotDef, CondFormat, CondFormatInput, FilterCriterion, WorkbookSettings, DataValidation, NamedRange, Macro, RecipeStep, DataAlert, FxRates } from '../engine/types';
-import { validationAt, checkValidation } from '../engine/validation';
+import { validationAt, checkValidation, errorStyleOf } from '../engine/validation';
 import { learn, runProgram } from '../engine/flashfill';
 import { bestSpelling } from '../engine/doctor';
 import { autoFormatSheet } from '../engine/autoformat';
@@ -21,6 +21,9 @@ import { parseInput } from '../engine/values';
 import { shiftFormula, isFormula, tokenize, FormulaSyntaxError, parse } from '../engine/formula/parser';
 import { saveLocal, saveVersion } from '../io/persist';
 import { isDateFormat } from '../engine/format';
+import { seriesFor, FILL_MODE_LABELS, type FillMode } from '../engine/fill';
+import { pasteSpecial as pasteSpecialOp, copiedValidations, type CopiedBlock, type PasteOptions } from '../engine/paste';
+import { replaceAll, commentAuthor, type FindScope, type FindLookIn } from '../engine/findReplace';
 
 export type View = 'sheet' | 'data' | 'pivot' | 'report';
 export type ColumnTransform = 'trim' | 'upper' | 'lower' | 'proper' | 'toNumber' | 'toDate' | 'toText' | 'fillDown' | 'replace' | 'clean';
@@ -35,12 +38,13 @@ function withRecipe(w: Workbook, tableId: string, step: RecipeStep): Workbook {
   return { ...w, recipes: { ...(w.recipes ?? {}), [tableId]: [...cur, step] } };
 }
 
-export interface SheetSelection { anchor: CellAddr; focus: CellAddr }
+/** `extra`: further blocks picked with Ctrl+click (the anchor/focus block is the one being worked in). */
+export interface SheetSelection { anchor: CellAddr; focus: CellAddr; extra?: Range[] }
 
 export interface ToastAction { label: string; run: () => void }
 interface Toast { id: number; msg: string; kind: 'info' | 'error' | 'success'; action?: ToastAction }
 
-export interface ClipboardData { sheetId: string; range: Range; cut: boolean; rows: Raw[][]; styles: (CellStyle | undefined)[][] }
+export interface ClipboardData extends CopiedBlock { cut: boolean }
 
 export interface CrossFilter { visualId: string; filters: { field: import('../engine/types').FieldRef; values: string[] }[] }
 /** A drill-through in progress: the target page shows only the data point that was drilled from. */
@@ -120,18 +124,24 @@ interface Actions {
   stopRecording(): string[] | null;
 
   // selection & cells
-  select(sheetId: string, anchor: CellAddr, focus?: CellAddr): void;
+  select(sheetId: string, anchor: CellAddr, focus?: CellAddr, keepExtra?: boolean): void;
+  /** Ctrl+click: keep what is selected and start another block at `anchor`. */
+  addSelection(sheetId: string, anchor: CellAddr, focus?: CellAddr): void;
   selectedRange(sheetId?: string): Range;
+  /** every selected block: the current one first, then the Ctrl+click ones */
+  selectedRanges(sheetId?: string): Range[];
   setCellInput(sheetId: string, r: number, c: number, text: string): string | null;
   setRangeRaw(sheetId: string, r: number, c: number, grid: Raw[][], label?: string): void;
-  clearRange(sheetId: string, range: Range, what: 'contents' | 'formats' | 'all'): void;
+  clearRange(sheetId: string, range: Range, what: 'contents' | 'formats' | 'all' | 'notes'): void;
   styleRange(sheetId: string, range: Range, patch: Partial<CellStyle>): void;
   styleSelection(patch: Partial<CellStyle> | ((prev: CellStyle | undefined) => Partial<CellStyle>)): void;
   copy(cut: boolean): ClipboardData | null;
   pasteInternal(target: CellAddr, data: ClipboardData, mode?: 'all' | 'values' | 'formats' | 'formulas' | 'transpose'): void;
+  /** Paste Special: part of what was copied, optionally combined with what is there. */
+  pasteSpecial(target: CellAddr, data: ClipboardData, opts: PasteOptions): void;
   pasteText(target: CellAddr, text: string): void;
   fill(dir: 'down' | 'right'): void;
-  autoFill(sheetId: string, src: Range, dest: Range): void;
+  autoFill(sheetId: string, src: Range, dest: Range, mode?: FillMode): void;
   insertRows(at: number, n: number): void;
   deleteRows(at: number, n: number): void;
   insertCols(at: number, n: number): void;
@@ -150,7 +160,13 @@ interface Actions {
   setFilterCriterion(col: number, crit: FilterCriterion | null): void;
   addCondFormat(cf: CondFormatInput): void;
   removeCondFormats(range: Range | null): void;
-  findReplace(find: string, replace: string, opts: { matchCase: boolean; whole: boolean; allSheets: boolean }): number;
+  findReplace(find: string, replace: string, opts: { matchCase: boolean; whole: boolean; allSheets: boolean; regex?: boolean; scope?: FindScope; lookIn?: FindLookIn; sheetId?: string; selection?: Range }): number;
+  addComment(sheetId: string, r: number, c: number, text: string): void;
+  replyComment(sheetId: string, r: number, c: number, text: string): void;
+  editComment(sheetId: string, r: number, c: number, replyId: string, text: string): void;
+  deleteCommentReply(sheetId: string, r: number, c: number, replyId: string): void;
+  resolveComment(sheetId: string, r: number, c: number, resolved: boolean): void;
+  deleteComment(sheetId: string, r: number, c: number): void;
   removeDuplicates(range: Range, cols: number[], hasHeader: boolean): number;
   textToColumns(range: Range, delimiter: string): void;
 
@@ -292,41 +308,6 @@ function mapSheet(wb: Workbook, id: string, fn: (s: Sheet) => Sheet): Workbook {
   let changed = false;
   const sheets = wb.sheets.map(s => { if (s.id !== id) return s; const n = fn(s); if (n !== s) changed = true; return n; });
   return changed ? { ...wb, sheets } : wb;
-}
-
-function detectSeries(values: Raw[]): ((i: number) => Raw) | null {
-  // returns a generator for the i-th value after the source (i = 0 is first new cell)
-  const n = values.length;
-  if (!n) return null;
-  if (values.every(v => typeof v === 'number')) {
-    const nums = values as number[];
-    if (n === 1) return null; // single number copies (Excel default)
-    const step = (nums[n - 1] - nums[0]) / (n - 1);
-    const linear = nums.every((v, i) => Math.abs(v - (nums[0] + step * i)) < 1e-9);
-    if (!linear) return null;
-    return i => parseFloat((nums[n - 1] + step * (i + 1)).toPrecision(15));
-  }
-  if (values.every(v => typeof v === 'string' && /\d+$/.test(v))) {
-    const parts = (values as string[]).map(v => { const m = /^(.*?)(\d+)$/.exec(v)!; return { p: m[1], n: +m[2], w: m[2].length }; });
-    if (parts.every(p => p.p === parts[0].p)) {
-      const step = n > 1 ? parts[n - 1].n - parts[n - 2].n : 1;
-      return i => `${parts[0].p}${String(parts[n - 1].n + step * (i + 1)).padStart(parts[0].w, '0')}`;
-    }
-  }
-  const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
-  const DAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
-  for (const list of [MONTHS, DAYS]) {
-    const short = list.map(x => x.slice(0, 3));
-    const idx = (v: Raw) => { if (typeof v !== 'string') return -1; const l = v.toLowerCase(); let i = list.indexOf(l); if (i < 0) i = short.indexOf(l); return i; };
-    if (values.every(v => idx(v) >= 0)) {
-      const last = values[n - 1] as string;
-      const useShort = last.length <= 3;
-      const cap = (s: string) => (last === last.toUpperCase() ? s.toUpperCase() : last[0] === last[0].toUpperCase() ? s[0].toUpperCase() + s.slice(1) : s);
-      const step = n > 1 ? idx(values[n - 1]) - idx(values[n - 2]) : 1;
-      return i => { const k = (((idx(last) + step * (i + 1)) % list.length) + list.length) % list.length; return cap(useShort ? short[k] : list[k]); };
-    }
-  }
-  return null;
 }
 
 export const useStore = create<Store>((set, get) => {
@@ -594,8 +575,22 @@ export const useStore = create<Store>((set, get) => {
     },
 
     // ── selection & cells ──
-    select(sheetId, anchor, focus) {
-      set(s => ({ selections: { ...s.selections, [sheetId]: { anchor, focus: focus ?? anchor } } }));
+    select(sheetId, anchor, focus, keepExtra) {
+      set(s => {
+        const extra = keepExtra ? s.selections[sheetId]?.extra : undefined;
+        return { selections: { ...s.selections, [sheetId]: extra?.length ? { anchor, focus: focus ?? anchor, extra } : { anchor, focus: focus ?? anchor } } };
+      });
+    },
+    addSelection(sheetId, anchor, focus) {
+      set(s => {
+        const cur = s.selections[sheetId];
+        const extra = cur ? [...(cur.extra ?? []), normRange({ r1: cur.anchor.r, c1: cur.anchor.c, r2: cur.focus.r, c2: cur.focus.c })] : [];
+        return { selections: { ...s.selections, [sheetId]: { anchor, focus: focus ?? anchor, extra: extra.slice(-200) } } };
+      });
+    },
+    selectedRanges(sheetId) {
+      const sid = sheetId ?? get().activeSheetId;
+      return [get().selectedRange(sid), ...(get().selections[sid]?.extra ?? [])];
     },
     selectedRange(sheetId) {
       const sid = sheetId ?? get().activeSheetId;
@@ -613,8 +608,10 @@ export const useStore = create<Store>((set, get) => {
       const dv = validationAt(s, r, c);
       if (dv && !isFormula(upd.v)) {
         const msg = checkValidation(dv, upd.v, get().engine, sheetId, r, c);
-        if (msg && dv.strict) return msg;
-        if (msg) get().toast(`Warning: ${msg}`, 'info');
+        const style = errorStyleOf(dv);
+        if (msg && style === 'stop') return msg;
+        // Warning and Information keep the entry, then ask (the dialog can take it back with undo)
+        if (msg) setTimeout(() => window.dispatchEvent(new CustomEvent('meebi:dv-alert', { detail: { style, title: dv.errorTitle, message: msg, sheetId, r, c, text } })));
       }
       if (get().clipboard) set({ clipboard: null });
       if (!get().wb.fx && /\b(FXCONVERT|FXRATE|EXCHANGERATE|CURRENCYRATE|CONVERTCURRENCY|CURRENCYCONVERT)\(/i.test(text)) {
@@ -639,8 +636,18 @@ export const useStore = create<Store>((set, get) => {
     },
     clearRange(sheetId, range, what) {
       recordAction(`sheet.clear(${JSON.stringify(rangeToA1(range))}, ${JSON.stringify(what)});`, sheetId);
-      get().commit(what === 'formats' ? 'Clear formats' : 'Clear', wb => mapSheet(wb, sheetId, s => {
+      get().commit(what === 'formats' ? 'Clear formats' : what === 'notes' ? 'Clear notes and comments' : 'Clear', wb => mapSheet(wb, sheetId, s => {
         let x = s;
+        if (what === 'all' || what === 'notes') {
+          const drop = <T,>(m: Record<string, T> | undefined) => {
+            if (!m) return m;
+            const out: Record<string, T> = {};
+            for (const [k, v] of Object.entries(m)) { const [r, c] = k.split(':').map(Number); if (!inRange(range, r, c)) out[k] = v; }
+            return out;
+          };
+          x = { ...x, notes: drop(x.notes), comments: drop(x.comments) };
+          if (what === 'notes') return x;
+        }
         if (what !== 'formats') {
           const ext = usedExtent(s);
           const r2 = Math.min(range.r2, ext.rows - 1), c2 = Math.min(range.c2, ext.cols - 1);
@@ -661,68 +668,76 @@ export const useStore = create<Store>((set, get) => {
       const range = get().selectedRange(sid);
       set({ lastRepeat: () => get().styleSelection(patch) });
       if (typeof patch !== 'function') recordAction(`sheet.format(${JSON.stringify(rangeToA1(range))}, ${JSON.stringify(patch)});`, sid);
-      get().commit('Format', wb => mapSheet(wb, sid, s => setStyles(s, range, prev => ({ ...(prev || {}), ...(typeof patch === 'function' ? patch(prev) : patch) }))));
+      const blocks = get().selectedRanges(sid);
+      get().commit('Format', wb => mapSheet(wb, sid, s => blocks.reduce((x, rg) => setStyles(x, rg, prev => ({ ...(prev || {}), ...(typeof patch === 'function' ? patch(prev) : patch) })), s)));
     },
     copy(cut) {
       const sid = get().activeSheetId;
       const s = sheet(sid);
       const range = get().selectedRange(sid);
-      const rows: Raw[][] = [], styles: (CellStyle | undefined)[][] = [];
+      const { engine } = get();
+      const rows: Raw[][] = [], values: Raw[][] = [], styles: (CellStyle | undefined)[][] = [];
+      const notes: (string | undefined)[][] = [], comments: ClipboardData['comments'] = [];
       const ext = usedExtent(s);
       const r2 = Math.min(range.r2, Math.max(range.r1, ext.rows - 1)), c2 = Math.min(range.c2, Math.max(range.c1, ext.cols - 1));
       for (let r = range.r1; r <= r2; r++) {
-        const row: Raw[] = [], st: (CellStyle | undefined)[] = [];
-        for (let c = range.c1; c <= c2; c++) { row.push(getRaw(s, r, c)); st.push(s.styles[`${r}:${c}`]); }
-        rows.push(row); styles.push(st);
+        const row: Raw[] = [], vals: Raw[] = [], st: (CellStyle | undefined)[] = [], nt: (string | undefined)[] = [], cm: ClipboardData['comments'][number] = [];
+        for (let c = range.c1; c <= c2; c++) {
+          const k = `${r}:${c}`;
+          row.push(getRaw(s, r, c));
+          const v = engine.getValue(sid, r, c);
+          vals.push(v !== null && typeof v === 'object' ? null : v);
+          st.push(s.styles[k]); nt.push(s.notes?.[k]); cm.push(s.comments?.[k]);
+        }
+        rows.push(row); values.push(vals); styles.push(st); notes.push(nt); comments.push(cm);
       }
-      const data: ClipboardData = { sheetId: sid, range: { ...range, r2, c2 }, cut, rows, styles };
+      const block = { ...range, r2, c2 };
+      const colWidths = Array.from({ length: c2 - range.c1 + 1 }, (_, j) => s.colWidths[range.c1 + j]);
+      const data: ClipboardData = { sheetId: sid, sheetName: s.name, range: block, cut, rows, values, styles, notes, comments, validations: copiedValidations(s, block), colWidths };
       set({ clipboard: data });
       return data;
     },
     pasteInternal(target, data, mode = 'all') {
-      const sid = get().activeSheetId;
-      const { engine } = get();
-      let rows = data.rows, styles = data.styles;
-      if (mode === 'transpose') {
-        rows = rows[0].map((_, c) => rows.map(r => r[c]));
-        styles = styles[0].map((_, c) => styles.map(r => r[c]));
+      if (mode !== 'all' || !data.cut) {
+        const what = mode === 'transpose' || mode === 'all' ? 'all' : mode;
+        get().pasteSpecial(target, data, { what, op: 'none', skipBlanks: false, transpose: mode === 'transpose' });
+        return;
       }
-      const dr = target.r - data.range.r1, dc = target.c - data.range.c1;
+      // cut and paste moves the cells, formulas unchanged
+      const sid = get().activeSheetId;
       const updates: CellUpdate[] = [];
-      rows.forEach((row, i) => row.forEach((v, j) => {
-        let val = v;
-        if (mode === 'values') {
-          const srcR = data.range.r1 + (mode === 'values' ? i : 0), srcC = data.range.c1 + j;
-          val = isFormula(v) ? (engine.getValue(data.sheetId, srcR, srcC) as Raw) : v;
-          if (val !== null && typeof val === 'object') val = null;
-        } else if (isFormula(v) && !data.cut) val = shiftFormula(v as string, mode === 'transpose' ? target.r + j - (data.range.r1 + i) : dr, mode === 'transpose' ? target.c + i - (data.range.c1 + j) : dc);
-        if (mode !== 'formats') updates.push({ r: target.r + i, c: target.c + j, v: val });
-      }));
-      get().commit(data.cut ? 'Move' : 'Paste', wb => {
-        let next = wb;
-        if (data.cut) {
-          const clear: CellUpdate[] = [];
-          for (let r = data.range.r1; r <= data.range.r2; r++) for (let c = data.range.c1; c <= data.range.c2; c++) clear.push({ r, c, v: null });
-          next = mapSheet(next, data.sheetId, s => {
-            const st = { ...s.styles };
-            for (let r = data.range.r1; r <= data.range.r2; r++) for (let c = data.range.c1; c <= data.range.c2; c++) delete st[`${r}:${c}`];
-            return { ...setCells(s, clear), styles: st };
-          });
-        }
+      data.rows.forEach((row, i) => row.forEach((v, j) => updates.push({ r: target.r + i, c: target.c + j, v })));
+      get().commit('Move', wb => {
+        const clear: CellUpdate[] = [];
+        for (let r = data.range.r1; r <= data.range.r2; r++) for (let c = data.range.c1; c <= data.range.c2; c++) clear.push({ r, c, v: null });
+        let next = mapSheet(wb, data.sheetId, s => {
+          const st = { ...s.styles };
+          const notes = s.notes && { ...s.notes }, comments = s.comments && { ...s.comments };
+          for (let r = data.range.r1; r <= data.range.r2; r++) for (let c = data.range.c1; c <= data.range.c2; c++) { const k = `${r}:${c}`; delete st[k]; if (notes) delete notes[k]; if (comments) delete comments[k]; }
+          return { ...setCells(s, clear), styles: st, notes, comments };
+        });
         next = mapSheet(next, sid, s => {
-          let x = setCells(s, updates);
-          if (mode === 'all' || mode === 'formats' || mode === 'transpose') {
-            const st = { ...x.styles };
-            styles.forEach((row, i) => row.forEach((v, j) => { const k = `${target.r + i}:${target.c + j}`; if (v) st[k] = v; else delete st[k]; }));
-            x = { ...x, styles: st };
-          }
-          return x;
+          const x = setCells(s, updates);
+          const st = { ...x.styles };
+          const notes = { ...(x.notes ?? {}) }, comments = { ...(x.comments ?? {}) };
+          data.styles.forEach((row, i) => row.forEach((v, j) => { const k = `${target.r + i}:${target.c + j}`; if (v) st[k] = v; else delete st[k]; }));
+          data.notes.forEach((row, i) => row.forEach((v, j) => { if (v !== undefined) notes[`${target.r + i}:${target.c + j}`] = v; }));
+          data.comments.forEach((row, i) => row.forEach((v, j) => { if (v !== undefined) comments[`${target.r + i}:${target.c + j}`] = v; }));
+          return { ...x, styles: st, notes, comments };
         });
         return growTables(next, sid);
       });
-      if (data.cut) set({ clipboard: null });
-      const h = rows.length, w = rows[0]?.length ?? 1;
+      set({ clipboard: null });
+      const h = data.rows.length, w = data.rows[0]?.length ?? 1;
       get().select(sid, target, { r: target.r + h - 1, c: target.c + w - 1 });
+    },
+    pasteSpecial(target, data, opts) {
+      const sid = get().activeSheetId;
+      const label = opts.link ? 'Paste link' : opts.what === 'all' && opts.op === 'none' && !opts.skipBlanks ? (opts.transpose ? 'Paste transposed' : 'Paste') : 'Paste special';
+      get().commit(label, wb => growTables(mapSheet(wb, sid, s => pasteSpecialOp(s, target.r, target.c, data, opts)), sid));
+      const h = data.rows.length, w = data.rows[0]?.length ?? 1;
+      const [hh, ww] = opts.transpose ? [w, h] : [h, w];
+      get().select(sid, target, { r: target.r + hh - 1, c: target.c + ww - 1 });
     },
     pasteText(target, text) {
       const sid = get().activeSheetId;
@@ -747,10 +762,10 @@ export const useStore = create<Store>((set, get) => {
     fill(dir) {
       const sid = get().activeSheetId;
       const range = get().selectedRange(sid);
-      if (dir === 'down' && range.r2 > range.r1) get().autoFill(sid, { ...range, r2: range.r1 }, { ...range, r1: range.r1 + 1 });
-      if (dir === 'right' && range.c2 > range.c1) get().autoFill(sid, { ...range, c2: range.c1 }, { ...range, c1: range.c1 + 1 });
+      if (dir === 'down' && range.r2 > range.r1) get().autoFill(sid, { ...range, r2: range.r1 }, { ...range, r1: range.r1 + 1 }, 'copy');
+      if (dir === 'right' && range.c2 > range.c1) get().autoFill(sid, { ...range, c2: range.c1 }, { ...range, c1: range.c1 + 1 }, 'copy');
     },
-    autoFill(sheetId, src, dest) {
+    autoFill(sheetId, src, dest, mode = 'auto') {
       const s = sheet(sheetId);
       const updates: CellUpdate[] = [];
       const st = { ...s.styles };
@@ -762,23 +777,26 @@ export const useStore = create<Store>((set, get) => {
         if (vertical) for (let r = src.r1; r <= src.r2; r++) srcVals.push({ r, c: src.c1 + l, v: getRaw(s, r, src.c1 + l) });
         else for (let c = src.c1; c <= src.c2; c++) srcVals.push({ r: src.r1 + l, c, v: getRaw(s, src.r1 + l, c) });
         const ordered = forward ? srcVals : [...srcVals].reverse();
-        const series = ordered.some(x => isFormula(x.v)) ? null : detectSeries(ordered.map(x => x.v));
+        const isDate = ordered.some(x => isDateFormat(getStyle(s, x.r, x.c)?.nf));
+        const series = ordered.some(x => isFormula(x.v)) ? null : seriesFor(ordered.map(x => x.v), mode, isDate, forward ? 1 : -1);
         const count = vertical ? dest.r2 - dest.r1 + 1 : dest.c2 - dest.c1 + 1;
         for (let i = 0; i < count; i++) {
           const tr = vertical ? (forward ? dest.r1 + i : dest.r2 - i) : src.r1 + l;
           const tc = vertical ? src.c1 + l : forward ? dest.c1 + i : dest.c2 - i;
           const from = ordered[i % ordered.length];
-          let v: Raw;
-          if (series) v = series(i);
-          else if (isFormula(from.v)) v = shiftFormula(from.v as string, tr - from.r, tc - from.c);
-          else if (typeof from.v === 'number' && ordered.length === 1 && isDateFormat(getStyle(s, from.r, from.c)?.nf)) v = from.v + (i + 1) * (forward ? 1 : -1);
-          else v = from.v;
-          updates.push({ r: tr, c: tc, v });
+          if (mode !== 'formats') {
+            let v: Raw;
+            if (series) v = series(i);
+            else if (isFormula(from.v)) v = shiftFormula(from.v as string, tr - from.r, tc - from.c);
+            else v = from.v;
+            updates.push({ r: tr, c: tc, v });
+          }
+          if (mode === 'values') continue;
           const fs = s.styles[`${from.r}:${from.c}`];
           if (fs) st[`${tr}:${tc}`] = fs; else delete st[`${tr}:${tc}`];
         }
       }
-      get().commit('Fill', wb => growTables(mapSheet(wb, sheetId, sh => ({ ...setCells(sh, updates), styles: st })), sheetId));
+      get().commit(FILL_MODE_LABELS[mode] === 'Auto Fill' ? 'Fill' : FILL_MODE_LABELS[mode], wb => growTables(mapSheet(wb, sheetId, sh => ({ ...setCells(sh, updates), styles: st })), sheetId));
     },
     insertRows(at, n) { recordAction(`sheet.insertRows(${at + 1}, ${n});`, get().activeSheetId); set({ lastRepeat: () => { const r = get().selectedRange(); get().insertRows(r.r1, n); } }); get().commit('Insert rows', wb => insertOrDelete(wb, get().activeSheetId, 'row', at, n)); },
     deleteRows(at, n) { recordAction(`sheet.deleteRows(${at + 1}, ${n});`, get().activeSheetId); set({ lastRepeat: () => { const r = get().selectedRange(); get().deleteRows(r.r1, n); } }); get().commit('Delete rows', wb => insertOrDelete(wb, get().activeSheetId, 'row', at, -n)); },
@@ -844,27 +862,53 @@ export const useStore = create<Store>((set, get) => {
     findReplace(find, replace, opts) {
       if (!find) return 0;
       const { wb, activeSheetId } = get();
-      const esc = find.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const re = new RegExp(opts.whole ? `^${esc}$` : esc, opts.matchCase ? 'g' : 'gi');
-      let count = 0;
-      let next = wb;
-      for (const s of wb.sheets) {
-        if (!opts.allSheets && s.id !== activeSheetId) continue;
-        const upd: CellUpdate[] = [];
-        s.rows.forEach((row, r) => row?.forEach((v, c) => {
-          if (v === null || isFormula(v)) return;
-          const str = String(v);
-          re.lastIndex = 0;
-          if (!re.test(str)) return;
-          re.lastIndex = 0;
-          const replaced = str.replace(re, () => { count++; return replace; });
-          const p = parseInput(replaced, wb.settings.dateOrder);
-          upd.push({ r, c, v: typeof v === 'string' && typeof p.value !== 'string' && !/^\s*[-+\d.]/.test(replaced) ? replaced : p.value });
-        }));
-        if (upd.length) next = mapSheet(next, s.id, x => setCells(x, upd));
-      }
-      if (count) apply(next, 'Replace');
-      return count;
+      const res = replaceAll(wb, find, replace, {
+        matchCase: opts.matchCase, whole: opts.whole, regex: !!opts.regex,
+        scope: opts.scope ?? (opts.allSheets ? 'workbook' : 'sheet'), lookIn: opts.lookIn ?? 'formulas',
+        sheetId: opts.sheetId ?? activeSheetId, selection: opts.selection ?? get().selectedRange(activeSheetId),
+      });
+      if (res.count) apply(res.wb, 'Replace');
+      return res.count;
+    },
+    addComment(sheetId, r, c, text) {
+      const t = text.trim();
+      if (!t) return;
+      get().commit('New comment', wb => mapSheet(wb, sheetId, s => ({ ...s, comments: { ...(s.comments ?? {}), [cellKey(r, c)]: { id: newId('cm'), replies: [{ id: newId('re'), author: commentAuthor(), text: t, at: Date.now() }] } } })));
+    },
+    replyComment(sheetId, r, c, text) {
+      const t = text.trim();
+      if (!t) return;
+      get().commit('Reply', wb => mapSheet(wb, sheetId, s => {
+        const k = cellKey(r, c), th = s.comments?.[k];
+        if (!th) return s;
+        return { ...s, comments: { ...s.comments, [k]: { ...th, resolved: false, replies: [...th.replies, { id: newId('re'), author: commentAuthor(), text: t, at: Date.now() }] } } };
+      }));
+    },
+    editComment(sheetId, r, c, replyId, text) {
+      get().commit('Edit comment', wb => mapSheet(wb, sheetId, s => {
+        const k = cellKey(r, c), th = s.comments?.[k];
+        if (!th) return s;
+        return { ...s, comments: { ...s.comments, [k]: { ...th, replies: th.replies.map(x => (x.id === replyId ? { ...x, text: text.trim() || x.text } : x)) } } };
+      }));
+    },
+    deleteCommentReply(sheetId, r, c, replyId) {
+      get().commit('Delete reply', wb => mapSheet(wb, sheetId, s => {
+        const k = cellKey(r, c), th = s.comments?.[k];
+        if (!th) return s;
+        const replies = th.replies.filter(x => x.id !== replyId);
+        const comments = { ...s.comments };
+        if (replies.length && th.replies[0].id !== replyId) comments[k] = { ...th, replies }; else delete comments[k];
+        return { ...s, comments };
+      }));
+    },
+    resolveComment(sheetId, r, c, resolved) {
+      get().commit(resolved ? 'Resolve comment' : 'Reopen comment', wb => mapSheet(wb, sheetId, s => {
+        const k = cellKey(r, c), th = s.comments?.[k];
+        return th ? { ...s, comments: { ...s.comments, [k]: { ...th, resolved } } } : s;
+      }));
+    },
+    deleteComment(sheetId, r, c) {
+      get().commit('Delete comment', wb => mapSheet(wb, sheetId, s => { const comments = { ...(s.comments ?? {}) }; delete comments[cellKey(r, c)]; return { ...s, comments }; }));
     },
     removeDuplicates(range, cols, hasHeader) {
       const sid = get().activeSheetId;

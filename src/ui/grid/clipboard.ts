@@ -33,7 +33,7 @@ export async function copyToSystem(cut: boolean) {
   try { await navigator.clipboard.writeText(tsv); } catch { /* clipboard permission denied: internal clipboard still works */ }
 }
 
-export async function pasteFromSystem(mode: 'all' | 'values' | 'formats' | 'transpose' = 'all') {
+export async function pasteFromSystem(mode: 'all' | 'values' | 'formats' | 'formulas' | 'transpose' = 'all') {
   const s = useStore.getState();
   const target = s.selectedRange();
   let text = '';

@@ -27,6 +27,8 @@ export interface EvalContext {
   name(name: string): Result;
   /** Used by INDIRECT / OFFSET: returns the used extent to clip whole-column refs. */
   usedExtent?(sheet: string | undefined): { rows: number; cols: number };
+  /** The range a dynamic array in (r, c) spills into (for A1#); null when nothing spills there. */
+  spill?(sheet: string | undefined, r: number, c: number): Range | null;
   /** Data-model hooks (measures): CALCULATE filter modification and X-iterators with row context. */
   calculate?(args: Node[], caller?: EvalContext): Result;
   iterate?(table: Node, expr: Node, caller?: EvalContext): Value[];
@@ -175,6 +177,11 @@ export function evaluate(node: Node, ctx: EvalContext, fns: FunctionRegistry): R
     case 'err': return err(node.v as ErrorCode);
     case 'empty': return null;
     case 'ref': {
+      if (node.ref.spill) {
+        const at = ctx.spill?.(node.ref.sheet, node.ref.a.row ?? 0, node.ref.a.col ?? 0);
+        if (!at) return err('#REF!', 'There is no spilled array in that cell');
+        return ctx.range(node.ref.sheet, at);
+      }
       const range = refToRange(node.ref, ctx);
       return ctx.range(node.ref.sheet, range);
     }
@@ -192,6 +199,7 @@ export function evaluate(node: Node, ctx: EvalContext, fns: FunctionRegistry): R
     case 'un': {
       const v = ev(node.e);
       if (node.op === '+') return v;
+      if (node.op === '@') return intersect(v, ctx);
       return lift([v], a => arith('-', 0, a));
     }
     case 'pct': return lift([ev(node.e)], a => arith('/', a, 100));
@@ -240,6 +248,18 @@ export function evaluate(node: Node, ctx: EvalContext, fns: FunctionRegistry): R
       }
     }
   }
+}
+
+/** Implicit intersection (@): a range gives the cell in the formula's row or column, an array its first value. */
+function intersect(v: Result, ctx: EvalContext): Result {
+  if (!(v instanceof Matrix)) return v;
+  if (v.h === 0 || v.w === 0) return null;
+  if (v.h === 1 && v.w === 1) return v.rows[0][0];
+  const rg = v.origin?.range;
+  if (!rg) return v.rows[0][0];
+  if (v.w === 1 && ctx.row >= rg.r1 && ctx.row <= rg.r1 + v.h - 1) return v.rows[ctx.row - rg.r1][0];
+  if (v.h === 1 && ctx.col >= rg.c1 && ctx.col <= rg.c1 + v.w - 1) return v.rows[0][ctx.col - rg.c1];
+  return err('#VALUE!', 'The range does not share a row or column with this cell');
 }
 
 function truthy(v: Value): boolean | CellError {

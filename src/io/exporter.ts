@@ -148,6 +148,12 @@ export async function exportXlsx(wb: Workbook, engine: CalcEngine, opts: ExportO
     }
     // notes and hyperlinks
     for (const [k, text] of Object.entries(sheet.notes ?? {})) { const [r, c] = k.split(':').map(Number); ws.getCell(r + 1, c + 1).note = text; }
+    // threaded comments travel as notes (author: message, one line each) where the cell has no note of its own
+    for (const [k, th] of Object.entries(sheet.comments ?? {})) {
+      if (sheet.notes?.[k] !== undefined || !th.replies.length) continue;
+      const [r, c] = k.split(':').map(Number);
+      ws.getCell(r + 1, c + 1).note = (th.resolved ? '[Resolved]\n' : '') + th.replies.map(x => `${x.author}: ${x.text}`).join('\n');
+    }
     for (const [k, url] of Object.entries(sheet.links ?? {})) {
       const [r, c] = k.split(':').map(Number);
       const cell = ws.getCell(r + 1, c + 1);
@@ -160,8 +166,9 @@ export async function exportXlsx(wb: Workbook, engine: CalcEngine, opts: ExportO
     for (const dv of sheet.validations ?? []) {
       const rule = dv.rule;
       const spec: Record<string, unknown> = {
-        allowBlank: dv.allowBlank, showErrorMessage: true, errorStyle: dv.strict ? 'stop' : 'warning',
-        ...(dv.errorMessage ? { error: dv.errorMessage } : {}), ...(dv.inputMessage ? { showInputMessage: true, prompt: dv.inputMessage } : {}),
+        allowBlank: dv.allowBlank, showErrorMessage: true, errorStyle: dv.errorStyle ?? (dv.strict ? 'stop' : 'warning'),
+        ...(dv.errorMessage ? { error: dv.errorMessage } : {}), ...(dv.errorTitle ? { errorTitle: dv.errorTitle } : {}),
+        ...(dv.inputMessage ? { showInputMessage: dv.showInput !== false, prompt: dv.inputMessage } : {}), ...(dv.inputTitle ? { promptTitle: dv.inputTitle } : {}),
       };
       if (rule.kind === 'list') Object.assign(spec, { type: 'list', formulae: [rule.source.startsWith('=') ? structToA1(rule.source, wb, engine, sheet, dv.range.r1, dv.range.c1).slice(1) : `"${rule.source}"`] });
       else if (rule.kind === 'custom') Object.assign(spec, { type: 'custom', formulae: [rule.formula.replace(/^=/, '')] });

@@ -193,7 +193,36 @@ export function makeCriterion(crit: Value): (v: Value) => boolean {
   };
 }
 
-function ifsAggregate(args: Result[], hasTarget: boolean, reduce: (vals: number[], count: number) => Value): Value {
+/**
+ * Criteria given as an array (=SUMIFS(B:B, A:A, D1#)) give one answer per criterion, spilled
+ * like Excel. `at` are the argument positions that hold criteria.
+ */
+function perCriterion(args: Result[], at: number[], fn: (args: Result[]) => Value): Result {
+  let h = 1, w = 1, any = false;
+  for (const i of at) { const a = args[i]; if (a instanceof Matrix && (a.h > 1 || a.w > 1)) { any = true; h = Math.max(h, a.h); w = Math.max(w, a.w); } }
+  if (!any) return fn(args);
+  const rows: Value[][] = [];
+  for (let r = 0; r < h; r++) {
+    const row: Value[] = [];
+    for (let c = 0; c < w; c++) {
+      const one = args.map((a, i) => {
+        if (!at.includes(i) || !(a instanceof Matrix)) return a;
+        const rr = a.h === 1 ? 0 : r, cc = a.w === 1 ? 0 : c;
+        return rr < a.h && cc < a.w ? a.rows[rr][cc] : err('#N/A');
+      });
+      row.push(fn(one));
+    }
+    rows.push(row);
+  }
+  return new Matrix(rows);
+}
+const critAt = (n: number, hasTarget: boolean) => Array.from({ length: Math.floor((n - (hasTarget ? 1 : 0)) / 2) }, (_, k) => (hasTarget ? 2 : 1) + 2 * k);
+
+function ifsAggregate(args: Result[], hasTarget: boolean, reduce: (vals: number[], count: number) => Value): Result {
+  return perCriterion(args, critAt(args.length, hasTarget), a => ifsAggregateOne(a, hasTarget, reduce));
+}
+
+function ifsAggregateOne(args: Result[], hasTarget: boolean, reduce: (vals: number[], count: number) => Value): Value {
   // hasTarget: first arg is the range to aggregate, followed by (range, criterion) pairs
   const target = hasTarget ? asMatrix(args[0]) : null;
   const pairs = hasTarget ? args.slice(1) : args;
@@ -223,7 +252,11 @@ function ifsAggregate(args: Result[], hasTarget: boolean, reduce: (vals: number[
 }
 
 // Legacy SUMIF(range, crit, [sum_range]) where sum_range is resized to range
-function ifLegacy(args: Result[], reduce: (vals: number[], count: number) => Value): Value {
+function ifLegacy(args: Result[], reduce: (vals: number[], count: number) => Value): Result {
+  return perCriterion(args, [1], a => ifLegacyOne(a, reduce));
+}
+
+function ifLegacyOne(args: Result[], reduce: (vals: number[], count: number) => Value): Value {
   const range = asMatrix(args[0]);
   const test = makeCriterion(scalar(args[1]));
   const target = args.length > 2 && args[2] !== MISSING ? asMatrix(args[2]) : range;

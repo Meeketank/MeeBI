@@ -350,6 +350,7 @@ export function insertOrDelete(wb: Workbook, sid: string, axis: Axis, at: number
     hiddenRows: axis === 'row' ? shiftIndexMap(sheet.hiddenRows, at, n) : sheet.hiddenRows,
     merges, condFormats, filter,
     notes: sheet.notes && shiftStyles(sheet.notes, axis, at, n),
+    comments: sheet.comments && shiftStyles(sheet.comments, axis, at, n),
     links: sheet.links && shiftStyles(sheet.links, axis, at, n),
     unlocked: sheet.unlocked && shiftStyles(sheet.unlocked, axis, at, n),
     headerBlocks: sheet.headerBlocks?.flatMap(b => {

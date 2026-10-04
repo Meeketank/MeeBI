@@ -1,4 +1,4 @@
-import { Scissors, Copy, ClipboardPaste, Trash2, ArrowDownAZ, ArrowDownZA, Filter, Paintbrush, Table2, EyeOff, Eye, Crosshair, Rows, Columns, BarChart3 } from 'lucide-react';
+import { MessageSquare, StickyNote, Scissors, Copy, ClipboardPaste, Trash2, ArrowDownAZ, ArrowDownZA, Filter, Paintbrush, Table2, EyeOff, Eye, Crosshair, Rows, Columns, BarChart3 } from 'lucide-react';
 import { askText } from '../ask';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
@@ -10,7 +10,7 @@ import { trace as traceArrows } from './actions';
 import { formatValue } from '../../engine/format';
 import { getStyle } from '../../engine/workbook';
 
-export function GridContextMenu({ x, y, area, onClose }: { x: number; y: number; area: 'cell' | 'col' | 'row'; onClose: () => void }) {
+export function GridContextMenu({ x, y, area, onClose, onComment }: { x: number; y: number; area: 'cell' | 'col' | 'row'; onClose: () => void; onComment?: (compose: boolean) => void }) {
   const s = useStore.getState();
   const sheet = s.wb.sheets.find(q => q.id === s.activeSheetId)!;
   const rg = s.selectedRange();
@@ -41,9 +41,13 @@ export function GridContextMenu({ x, y, area, onClose }: { x: number; y: number;
     { label: 'Paste', icon: <ClipboardPaste className="h-4 w-4" />, shortcut: 'Ctrl+V', onClick: () => pasteFromSystem('all') },
     {
       label: 'Paste special', submenu: [
-        { label: 'Values only', onClick: () => pasteFromSystem('values'), disabled: !s.clipboard },
-        { label: 'Formats only', onClick: () => pasteFromSystem('formats'), disabled: !s.clipboard },
+        { label: 'Values', onClick: () => pasteFromSystem('values'), disabled: !s.clipboard },
+        { label: 'Formulas', onClick: () => pasteFromSystem('formulas'), disabled: !s.clipboard },
+        { label: 'Formats', onClick: () => pasteFromSystem('formats'), disabled: !s.clipboard },
         { label: 'Transpose', onClick: () => pasteFromSystem('transpose'), disabled: !s.clipboard },
+        { label: 'Paste link', onClick: () => { const t = s.selectedRange(); if (s.clipboard) s.pasteSpecial({ r: t.r1, c: t.c1 }, s.clipboard, { what: 'all', op: 'none', skipBlanks: false, transpose: false, link: true }); }, disabled: !s.clipboard },
+        { divider: true },
+        { label: 'Paste special…', shortcut: 'Ctrl+Alt+V', onClick: () => ui.open('pasteSpecial') },
       ],
     },
     { divider: true },
@@ -105,6 +109,7 @@ export function GridContextMenu({ x, y, area, onClose }: { x: number; y: number;
         label: 'Clear', submenu: [
           { label: 'Contents', shortcut: 'Del', onClick: () => s.clearRange(sheet.id, rg, 'contents') },
           { label: 'Formats', onClick: () => s.clearRange(sheet.id, rg, 'formats') },
+          { label: 'Notes and comments', onClick: () => s.clearRange(sheet.id, rg, 'notes') },
           { label: 'All', onClick: () => s.clearRange(sheet.id, rg, 'all') },
         ],
       },
@@ -116,7 +121,14 @@ export function GridContextMenu({ x, y, area, onClose }: { x: number; y: number;
       { label: 'Format cells…', icon: <Paintbrush className="h-4 w-4" />, shortcut: 'Ctrl+1', onClick: () => ui.open('formatCells') },
       { label: 'Insert chart', icon: <BarChart3 className="h-4 w-4" />, onClick: () => insertChart('recommended') },
       { label: 'Create table…', icon: <Table2 className="h-4 w-4" />, shortcut: 'Ctrl+T', onClick: () => ui.open('createTable') },
-      { label: sheet.notes?.[`${rg.r1}:${rg.c1}`] ? 'Edit note…' : 'New note…', shortcut: 'Shift+F2', onClick: () => ui.open('note') },
+      sheet.comments?.[`${rg.r1}:${rg.c1}`]
+        ? { label: 'Comment', icon: <MessageSquare className="h-4 w-4" />, submenu: [
+          { label: 'Reply…', onClick: () => onComment?.(false) },
+          { label: sheet.comments[`${rg.r1}:${rg.c1}`].resolved ? 'Reopen' : 'Resolve', onClick: () => s.resolveComment(sheet.id, rg.r1, rg.c1, !sheet.comments![`${rg.r1}:${rg.c1}`].resolved) },
+          { label: 'Delete comment', danger: true, onClick: () => s.deleteComment(sheet.id, rg.r1, rg.c1) },
+        ] }
+        : { label: 'New comment', icon: <MessageSquare className="h-4 w-4" />, shortcut: 'Ctrl+Alt+M', onClick: () => onComment?.(true) },
+      { label: sheet.notes?.[`${rg.r1}:${rg.c1}`] ? 'Edit note…' : 'New note…', icon: <StickyNote className="h-4 w-4" />, shortcut: 'Shift+F2', onClick: () => ui.open('note') },
       { label: sheet.links?.[`${rg.r1}:${rg.c1}`] ? 'Edit link…' : 'Link…', shortcut: 'Ctrl+K', onClick: () => ui.open('link') },
       { label: 'Data validation…', onClick: () => ui.open('dataValidation') },
       { label: 'Explain this formula', onClick: () => ui.open('explain') },
