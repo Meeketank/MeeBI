@@ -3,8 +3,8 @@ import { create } from 'zustand';
 export type DialogKind =
   | 'formatCells' | 'find' | 'replace' | 'sort' | 'condFormat' | 'insertFunction' | 'goalSeek'
   | 'removeDuplicates' | 'textToColumns' | 'createTable' | 'settings' | 'shortcuts' | 'goTo' | 'about'
-  | 'note' | 'link' | 'dataValidation' | 'nameManager' | 'macros' | 'protect' | 'powerQuery' | 'versions' | 'ask' | 'explain' | 'print' | 'recommend' | 'insights' | 'doctor' | 'palette' | 'alerts' | 'refresh' | 'web' | 'fx' | 'getData' | 'queryEditor' | 'bigData' | 'queries';
   | 'note' | 'link' | 'dataValidation' | 'nameManager' | 'macros' | 'protect' | 'powerQuery' | 'versions' | 'ask' | 'explain' | 'print' | 'recommend' | 'insights' | 'doctor' | 'palette' | 'alerts' | 'refresh' | 'web' | 'fx'
+  | 'getData' | 'queryEditor' | 'bigData' | 'queries'
   | 'solver' | 'dataTable' | 'scenarios' | 'iterative' | 'fiscalYear' | 'templates';
 
 export interface TraceArrow {
