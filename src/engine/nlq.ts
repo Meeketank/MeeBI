@@ -4,9 +4,10 @@
 
 import type { FieldRef, Visual, VisualType, VisualFilter, Agg, DateLevel } from './types';
 import type { Model } from './model';
-import { distinctValues } from './query';
-import { profileWorkbook, sensibleAgg } from './understand';
-import { editDistance } from './formula/intent';
+import { distinctValues, runQuery } from './query';
+import { readQuestion } from './vocabulary';
+import { profileWorkbook, sensibleAgg, pluralize as plural0 } from './understand';
+import { editDistance } from './english';
 import { SYNONYMS, conceptsOfName } from './analyst/frame';
 
 interface Phrase { words: string[]; kind: 'measure' | 'column' | 'table' | 'value'; ref: FieldRef; tableId?: string; value?: string; type?: string }
@@ -101,7 +102,9 @@ function matchPhrases(tokens: string[], phrases: Phrase[]): { start: number; end
   return found;
 }
 
-export function answer(question: string, model: Model): NlqResult | null {
+export function answer(asked: string, model: Model): NlqResult | null {
+  // short forms spelled out and typos put right ("avg slaes by regoin" reads as "average sales by region")
+  const question = readQuestion(asked, model).text || asked;
   const q = ' ' + question.toLowerCase() + ' ';
   const text = norm(question);
   if (!text) return null;
@@ -180,7 +183,7 @@ export function answer(question: string, model: Model): NlqResult | null {
     type, category, values: type === 'pie' || type === 'donut' || type === 'treemap' ? values.slice(0, 1) : values, filters,
     sort: category.some(c => c.dateLevel) || isBucket(category[0]) ? { by: 'category', dir: 'asc' } : { by: 'value', dir: bottom ? 'asc' : 'desc' },
     topN: n, format: { showLegend: true, showLabels: !!n || type === 'bar' },
-    title: question.trim().replace(/^\w/, c => c.toUpperCase()).replace(/\?$/, ''),
+    title: asked.trim().replace(/^\w/, c => c.toUpperCase()).replace(/\?$/, ''),
   };
   if (bottom && n) visual.topN = -n;
   explain.push(`Showing ${visual.values.map(v => model.fieldLabel(v)).join(', ')}`);
@@ -189,4 +192,43 @@ export function answer(question: string, model: Model): NlqResult | null {
   if (n) explain.push(`${bottom ? 'bottom' : 'top'} ${n}`);
   const confidence = Math.min(1, 0.4 + hits.length * 0.2);
   return { visual, interpretation: explain.join(' ') + ` as a ${type}.`, confidence };
+}
+
+const pluralize = (w: string) => (/[^s]s$/i.test(w) ? w : plural0(w));
+
+/** The chart's answer in words: the highest and lowest, the total, or how a trend moved. */
+export function describeAnswer(r: NlqResult, model: Model): string | null {
+  const v = r.visual;
+  if (!v.values.length) return null;
+  let res;
+  try { res = runQuery(model, { category: v.category, series: v.series, values: v.values.slice(0, 1), filters: v.filters ?? [], sort: v.sort, topN: v.topN }); } catch { return null; }
+  if (res.error) return null;
+  const label = model.fieldLabel(v.values[0]);
+  const num = (x: unknown) => (typeof x === 'number' && isFinite(x) ? x : NaN);
+  const show = (x: number) => x.toLocaleString('en-US', { maximumFractionDigits: Math.abs(x) >= 100 ? 0 : 2 });
+  const where = v.filters?.length ? ` for ${v.filters.map(f => f.values?.map(k => k.replace(/^[snby]/, '')).join(' or ')).join(', ')}` : '';
+  if (!v.category.length) {
+    const x = num(res.totals[0] ?? res.rows[0]?.values[0]);
+    return isFinite(x) ? `${label}${where} is ${show(x)}.` : null;
+  }
+  // two ways of splitting at once, or one row per record, read better as the chart itself
+  if (v.category.length > 1 || v.series) return null;
+  const rows = res.rows.map(row => ({ name: row.keys.map(k => k.label).join(', '), x: num(row.values[0]) })).filter(row => isFinite(row.x));
+  if (!rows.length || (rows.length > 60 && !v.category[0].dateLevel)) return null;
+  const what = model.fieldLabel(v.category[0]).toLowerCase();
+  if (v.category.some(c => c.dateLevel)) {
+    const first = rows[0], last = rows[rows.length - 1];
+    const peak = rows.reduce((a, b) => (b.x > a.x ? b : a)), dip = rows.reduce((a, b) => (b.x < a.x ? b : a));
+    const change = first.x ? (last.x - first.x) / Math.abs(first.x) : NaN;
+    return `${label}${where} went from ${show(first.x)} in ${first.name} to ${show(last.x)} in ${last.name}${isFinite(change) ? ` (${change >= 0 ? 'up' : 'down'} ${Math.abs(change * 100).toFixed(0)}%)` : ''}. The peak was ${show(peak.x)} in ${peak.name} and the low ${show(dip.x)} in ${dip.name}.`;
+  }
+  const sorted = rows.slice().sort((a, b) => b.x - a.x);
+  const hi = sorted[0], lo = sorted[sorted.length - 1];
+  const adds = v.values[0].agg === 'sum' || v.values[0].agg === 'count' || v.values[0].agg === 'countDistinct' || !!v.values[0].measure;
+  const total = rows.reduce((t, row) => t + row.x, 0);
+  const share = adds && total > 0 && hi.x >= 0 ? `, ${((hi.x / total) * 100).toFixed(1)}% of the total` : '';
+  if (rows.length === 1) return `${hi.name} has ${label}${where} of ${show(hi.x)}.`;
+  const ties = sorted.filter(row => row.x === hi.x);
+  const top = ties.length > 1 && ties.length <= 4 ? `${ties.map(t => t.name).join(' and ')} are tied highest` : `${hi.name} is highest`;
+  return `${label} by ${what}: ${top} at ${show(hi.x)}${share}, and ${lo.name} is lowest at ${show(lo.x)}${where}. ${rows.length} ${pluralize(what)}${adds ? `, ${show(total)} in all` : ''}${res.truncated || v.topN ? ' (shown part only)' : ''}.`;
 }

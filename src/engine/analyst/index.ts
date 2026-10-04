@@ -8,6 +8,8 @@ import { attritionRisk, engagement, payEquity, payVsPerformance, trainingRoi, wh
 import { lossDrivers, forecast, shipping, customers, marketExpansion, whatIfSales } from './commerce';
 import { drivers, relation, concentration } from './generic';
 import { valueStory, profitability } from './value';
+import { answerFact } from './facts';
+import { readQuestion } from '../vocabulary';
 import type { Analysis, Lacking } from './types';
 
 export type { Analysis, Lacking, ResultTable, Cell } from './types';
@@ -21,7 +23,7 @@ const INTENTS: Intent[] = [
   { id: 'payfit', run: payVsPerformance, needs: ['performance', 'salary'], cues: [[/(perform\w*|rating|appraisal)[\w\s,'-]{0,60}(pay|salar|reward|compensat|bonus|promot|financial|raise|hike)|(pay|salar|reward|compensat|bonus|promot|raise|hike)[\w\s,'-]{0,60}(perform\w*|rating)/, 4], [/mismatch|misalign|alignment|under[\s-]?paid|over[\s-]?paid/, 2], [/promotion\s*recency|since\s*(their\s*)?(last\s*)?promotion/, 2]] },
   { id: 'training', run: trainingRoi, needs: ['training', 'performance'], cues: [[/training|upskill|learning\s*(and|&)\s*development|\bl\s*&\s*d\b|courses?\b|workshops?/, 3], [/training\s*(summary|intensity|dashboard|allocation|strategy|hours|sessions|focus)/, 3.5], [/\broi\b|return\s*on|impact|payback|effective|worth\s*it/, 1]] },
   { id: 'whatif', run: (f, q) => (/gender|balance|\bmix\b|composition|diversity|representation|ethnic|female|women/i.test(q) && !/sales|revenue|profit/i.test(q) ? whatIfMix(f, q) : /attrition|turnover|leav|quit|resign|headcount|workforce|staff|employees?|retention|retain/i.test(q) && leftOf(f) ? (/hike|raise|pay|salary|income|bonus|stock|overtime|training|promotion|satisf|distance|travel/i.test(q) && !segmentIn(f, q) ? whatIfLever(f, q) : whatIfAttrition(f, q)) : whatIfSales(f, q)), needs: ['attrition', 'sales', 'profit'], cues: [[/what[\s-]*if|what\s*(would\s*)?happens?\s*if|suppose|imagine|scenario|simulat|sensitivity/, 4], [/\bif\b.*\b(ris|increas|grow|go(es)?\s*up|jump|drop|fall|decreas|reduc|cut|doubl|halv)/, 2], [/\bif\b[^?.]*?\d+(\.\d+)?\s*(%|percent|per\s*cent|points?)|\bif\b[^?.]*\b(doubles?|halves?)\b/, 2], [/projected\s*impact|impact\s*on|effect\s*on/, 1], [/hypothetical|assum(e|ing|ption)|illustrat\w*\s*how/, 3], [/would\s*(shift|change|move|translate)|translate\s*into|retention\s*estimate|under\s*a\s*(stated\s*)?\w+\s*polic/, 5]] },
-  { id: 'attrition', run: attritionRisk, needs: ['attrition', 'exitDate'], cues: [[/attrition|turn\s*over/, 3], [/(segment|split|break\s*down|slice|visuali[sz]e|show|track)\w*\s+(the\s+)?attrition|attrition\s+(by|rate|counts?|risk|trend|segment|pattern)/, 3], [/\bleav(e|es|ing)\b|\bleavers?\b|\bquit(s|ting)?\b|resign|\bexit(s|ing)?\b|walk(ing)?\s*out/, 2], [/flight\s*risk|retention|retain(ing)?\s*(staff|employees|people|talent)|keep\s*(our\s*)?(staff|employees|people)/, 2], [/combination|segment|intervention|mitigat|prevent|high[\s-]*risk/, 1], [/employee|staff|people|workforce|talent|team\s*members/, 0.5]] },
+  { id: 'attrition', run: attritionRisk, needs: ['attrition', 'exitDate'], cues: [[/attrition|turn\s*over/, 3], [/making\s+(people|staff|employees|them)\s+(quit|leave|resign)|(caus|reason|driv)\w*\s+(people\s+|staff\s+|employees\s+)?(to\s+)?(quit|leave|resign)|likely\s+to\s+(leave|quit|resign|go|exit)|at\s+risk\s+of\s+(leaving|quitting|resigning)|who\s+(will|might|may|could)\s+(leave|quit|resign)|(leave|quit|resign)\w*\s+(next|soon)/, 3], [/(segment|split|break\s*down|slice|visuali[sz]e|show|track)\w*\s+(the\s+)?attrition|attrition\s+(by|rate|counts?|risk|trend|segment|pattern)/, 3], [/\bleav(e|es|ing)\b|\bleavers?\b|\bquit(s|ting)?\b|resign|\bexit(s|ing)?\b|walk(ing)?\s*out/, 2], [/flight\s*risk|retention|retain(ing)?\s*(staff|employees|people|talent)|keep\s*(our\s*)?(staff|employees|people)/, 2], [/combination|segment|intervention|mitigat|prevent|high[\s-]*risk/, 1], [/employee|staff|people|workforce|talent|team\s*members/, 0.5]] },
   { id: 'value', run: valueStory, needs: ['profit', 'sales'], cues: [
     [/(creat|driv|generat|mak|bring|winn)\w*\s+(sales|revenue)[^.?]{0,40}\b(destroy|los|eros|erod|burn|kill|leak|wast)\w*|destroy\w*\s+value|value\s*(destr|leak|eros)|creating\s+value|simply\s+creating\s+sales|sales\s+but\s+(not\s+)?(weak|low|poor|negative|no|little|thin|less)?\s*(profit|margin|value)|(high|strong|good|big|lots?\s+of)\s+(sales|revenue)[^.?]{0,40}(low|weak|poor|negative|thin|little|no)\s+(profit|margin|value)|(sales|revenue)\s+(vs\.?|versus|against|and)\s+(profit|margin)/, 5],
     [/\bvalue\b|profitab|margin|bottom\s*line/, 1],
@@ -29,7 +31,7 @@ const INTENTS: Intent[] = [
     [/\beros|\berod|eating\s*(into|away)|drag\w*\s*down|weak\s*profit|lags?\s*on\s*profit/, 2],
     [/specific\s*to\s*(a|one|the)\s*\w+|is\s*the\s*problem|same\s*(issue|problem)/, 2]] },
   { id: 'profitability', run: profitability, needs: ['profit', 'sales'], cues: [[/(least|most|less|more)\s*profitab|(lowest|highest|worst|best|weakest|strongest|thinnest)\s*(profit\s*)?margin|profitab\w*\s*(by|of|per|across)|margins?\s*(by|per|across)|which\s+\w+\s+(makes?|earns?|generates?|brings?)\s*(the\s*)?(most|least|more|less)\s*(profit|money)/, 4]] },
-  { id: 'concentration', run: concentration, needs: [], cues: [[/concentrat|clustered|skewed|disproportionat|unevenly|evenly\s*spread|spread\s*(out\s*)?(across|over|evenly)|mostly\s*(in|from)|come\s*from\s*(a|one|which)|where\s*do\s*\w+\s*come\s*from|lion'?s\s*share/, 4], [/\b(return|refund|complaint|defect|cancel\w*)s?\s*(rate|ratio)|rate\s*of\s*(return|refund)/, 4]] },
+  { id: 'concentration', run: concentration, needs: [], cues: [[/concentrat|clustered|skewed|disproportionat|unevenly|evenly\s*spread|spread\s*(out\s*)?(across|over|evenly)|mostly\s*(in|from)|come\s*from\s*(a|one|which)|where\s*do\s*\w+\s*come\s*from|where\s+do\s+(most\s+(of\s+)?)?(our\s+|the\s+)?\w+\s+come\s+from|lion'?s\s*share/, 4], [/\b(return|refund|complaint|defect|cancel\w*)s?\s*(rate|ratio)|rate\s*of\s*(return|refund)/, 4]] },
   { id: 'loss', run: lossDrivers, needs: ['profit'], cues: [[/los(e|es|ing|t)\s*money|\blos(s|ses)\b|losing|unprofitab|negative\s*profit|bleed|money\s*drain/, 3], [/discount|markdown|rebate/, 2], [/pricing|profitab|margin/, 2], [/polic/, 1]] },
   { id: 'forecast', run: forecast, needs: ['orderDate', 'sales'], cues: [[/forecast|predict|projection|outlook|demand\s*plan|look\s*like\s*in|next\s*(year|quarter|month|fy)|future|expected\s*(sales|revenue|demand)|will\s+\w+\s*(sales|revenue|demand)/, 3], [/\b(fy\s*)?20[2-9]\d\b/, 1], [/reliab|accura|confiden|trust/, 1]] },
   { id: 'shipping', run: shipping, needs: ['shipMode'], cues: [[/ship|dispatch|deliver|logistic|freight|courier|supply\s*chain|fulfil/, 3], [/priorit|mode|method/, 1], [/efficien|correct|right|wrong/, 1]] },
@@ -96,23 +98,33 @@ export function splitQuestions(text: string): string[] {
   return parts.length ? parts : [text.trim()];
 }
 
-/** Answer one question, or several pasted together. Null when it isn't a business question. */
+/** Answer one question, or several pasted together. Null when it isn't a question the data can answer in words. */
 export function analyze(question: string, model: Model): AnalystResult | null {
   const text = question.trim();
   if (!text) return null;
-  const parts = splitQuestions(text).filter(isBusinessQuestion);
-  if (!parts.length) return null;
   const frames = framesOf(model);
   if (!frames.length) return null;
   const out: AnalystResult = { analyses: [], lacking: [] };
   const seen = new Set<string>();
-  for (const p of parts.slice(0, 8)) {
-    const res = runOne(p, frames, model);
-    if (!res) continue;
-    const key = `${res.intent}:${res.table}:${res.intent === 'whatif' || res.intent === 'drivers' || res.intent === 'relation' ? p : ''}`;
-    if (seen.has(key)) continue;
+  const push = (res: Analysis | Lacking, p: string) => {
+    const key = `${res.intent}:${res.table}:${res.intent === 'whatif' || res.intent === 'drivers' || res.intent === 'relation' || res.intent === 'fact' ? p : ''}`;
+    if (seen.has(key)) return;
     seen.add(key);
     if ('headline' in res) out.analyses.push(res); else out.lacking.push(res);
+  };
+  for (const raw of splitQuestions(text).slice(0, 8)) {
+    // read the sentence the way a person would: short forms spelled out, typos put right
+    const tidy = readQuestion(raw, model).text;
+    const p = isBusinessQuestion(raw) ? raw : tidy;
+    const top = intentsOf(p)[0]?.score ?? 0;
+    // a plain question ("which company has the least sales") gets a direct answer in words
+    const fact = answerFact(tidy, model);
+    const deep = top >= MIN_SCORE ? runOne(p, frames, model) : null;
+    // a strong business question leads with the deeper answer; otherwise the direct answer comes first
+    const deepFirst = deep && 'headline' in deep && top >= 4;
+    if (deepFirst) push(deep, p);
+    if (fact) push(fact, tidy);
+    if (deep && !deepFirst && !(fact && !('headline' in deep))) push(deep, p);
   }
   return out.analyses.length || out.lacking.length ? out : null;
 }
