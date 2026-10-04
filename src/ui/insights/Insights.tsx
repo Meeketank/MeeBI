@@ -6,7 +6,9 @@ import { listVersions, loadVersion, saveVersion, type VersionEntry } from '../..
 import { explainFormula, ERROR_HELP, type ExplainNode } from '../../engine/explain';
 import { suggestFixes, describeFormula, type FormulaFix } from '../../engine/fixFormula';
 import { loadLocalModel, saveLocalModel, askLocalModel, type LocalModelSettings } from '../../engine/localModel';
-import { answer, type NlqResult } from '../../engine/nlq';
+import { answer, describeAnswer, type NlqResult } from '../../engine/nlq';
+import { readQuestion } from '../../engine/vocabulary';
+import { profileWorkbook } from '../../engine/understand';
 import { isFormula } from '../../engine/formula/parser';
 import { addrToA1 } from '../../engine/address';
 import { VisualBody } from '../report/VisualBody';
@@ -193,17 +195,21 @@ export function AskDialog({ onClose, initial }: { onClose: () => void; initial?:
   const [showChart, setShowChart] = useState(false);
   const res: NlqResult | null | 'none' = !state ? null : state.chart ?? (state.deep || state.busy ? null : 'none');
   const suggestions = useMemo(() => {
+    // questions built from what the data is about, so they work on any file
     const out: string[] = [];
-    const m = measures[0]?.name;
-    const t = tables[0] ? model.dataset(tables[0].id) : null;
-    const num = t?.headers.find((_, i) => t.types[i] === 'number');
-    const cat = tables.flatMap(tb => { const d = model.dataset(tb.id); return d ? d.headers.filter((_, i) => d.types[i] === 'text' && !/id$/i.test(d.headers[i])) : []; });
-    const val = m ?? (num ? `total ${num}` : undefined);
-    if (val && cat[0]) out.push(`${val} by ${cat[0]}`);
-    if (val) out.push(`${val} by month`);
-    if (num) out.push(`what drives ${num}?`);
-    if (val && cat[1]) out.push(`top 5 ${cat[1]} by ${m ?? num}`);
-    if (tables[0]) out.push(`how many ${tables[0].name}`);
+    const p = profileWorkbook(model)[0];
+    if (!p) return out;
+    const sp = (n: string) => n.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_]+/g, ' ').replace(/\s+(cr|inr|usd|rs|lakhs?|pct)$/i, '').trim().toLowerCase();
+    const noun = (n: string) => sp(n).replace(/\s*\b(name|title|id|code)\b\s*/g, ' ').trim() || p.subject.one;
+    const money = measures[0]?.name ?? (p.money ?? p.sums[0] ?? p.measures[0])?.name;
+    const cat = p.categories[0], ent = p.entities[0];
+    if (ent && money) out.push(`which ${noun(ent.name)} has the highest ${sp(money)}`);
+    if (cat && money) out.push(`which ${sp(cat.name)} has the lowest ${sp(money)}`);
+    if (ent && cat && money) out.push(`top 3 ${noun(ent.name)} by ${sp(money)} in each ${sp(cat.name)}`);
+    if (cat?.top[0] && p.subject.many !== 'rows') out.push(`how many ${p.subject.many} are in ${cat.top[0].label}`);
+    if (money && p.trendDate) out.push(`${sp(money)} by month`);
+    if (money) out.push(`what drives ${sp(money)}?`);
+    if (!out.length && tables[0]) out.push(`how many ${tables[0].name}`);
     return out.slice(0, 5);
   }, [model, tables, measures]);
   const run = async (text = q) => {
@@ -241,8 +247,13 @@ export function AskDialog({ onClose, initial }: { onClose: () => void; initial?:
   const deep = state?.deep;
   const items = deep ? [...deep.analyses.map(a => ({ kind: 'a' as const, a })), ...deep.lacking.map(l => ({ kind: 'l' as const, l }))] : [];
   const cur = items[Math.min(tab, Math.max(0, items.length - 1))];
+  // the chart's answer in words, so a chart is never the whole answer
+  const said = useMemo(() => (res && res !== 'none' ? describeAnswer(res, model) : null), [res, model]);
+  // misspellings that were put right, shown so the reading can be checked
+  const readAs = useMemo(() => (state?.asked ? readQuestion(state.asked, model) : null), [state?.asked, model]);
   const chartBlock = preview && res && res !== 'none' && (
     <div className="mt-4">
+      {said && <p className="mb-2 rounded-lg bg-blue-50 p-3 text-sm font-medium leading-6 text-slate-800">{said}</p>}
       <p className="mb-2 text-sm text-slate-600">{res.interpretation}</p>
       <div className="h-72 rounded-lg border border-slate-200 bg-white pt-2">
         <VisualBody visual={preview} filters={preview.filters} onCross={() => undefined} />
@@ -260,6 +271,7 @@ export function AskDialog({ onClose, initial }: { onClose: () => void; initial?:
           </form>
           {!state && <div className="mt-2 flex flex-wrap gap-1.5">{suggestions.map(sg => <button type="button" key={sg} onClick={() => run(sg)} className="rounded-full bg-slate-100 px-3 py-1 text-xs text-slate-700 hover:bg-blue-50 hover:text-blue-700">{sg}</button>)}</div>}
           {state?.busy && <p className="mt-4 text-sm text-slate-500">Reading your question…</p>}
+          {!state?.busy && readAs && readAs.fixes.length > 0 && <p className="mt-2 text-xs text-slate-500">Read as: "{readAs.text}"</p>}
           {res === 'none' && <p className="mt-4 text-sm text-amber-800">I couldn't match that to your data yet. Name a column (e.g. "{measures[0]?.name ?? 'Revenue'}") and what to group by ("by Region", "by month"), or ask a business question such as "what drives {measures[0]?.name ?? 'sales'}?".</p>}
           {items.length > 0 && (
             <div className="mt-4">

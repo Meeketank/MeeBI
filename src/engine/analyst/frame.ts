@@ -73,6 +73,8 @@ export const CONCEPTS: Concept[] = [
   C('category', 'category', 'cat', /^category$|product\s*category|\bcategory\b/i, /sub/i),
   C('subCategory', 'sub-category', 'cat', /sub[\s-]*categor/i),
   C('product', 'product', 'key', /product|\bitem\b|\bsku\b|article|model\s*name/i, /categor|type|line|family|group|id\s*count/i),
+  C('company', 'company', 'key', /company|companies|\bfirm\b|organi[sz]ation|enterprise|corporat|employer|business\s*name|brand\s*name/i, /size|type|count|age|year|founded|since/i),
+  C('industry', 'industry', 'cat', /industry|industries|sector|vertical|line\s*of\s*business/i),
   C('customer', 'customer', 'key', /customer|client|buyer|shopper|account\s*name|consumer|patron/i, /segment|type|group|since|age|city|country|state|region|rating|satisf/i),
   C('order', 'order', 'key', /order\s*(id|no|number|#)|invoice\s*(id|no|number)|transaction\s*id|bill\s*no|receipt/i),
 ];
@@ -443,14 +445,14 @@ export function monthLabel(mi: number): string { return `${MONTH_NAMES[mi % 12]}
 // ── everyday words people use for each concept (for matching questions to columns) ──
 
 export const SYNONYMS: Record<string, string[]> = {
-  attrition: ['attrition', 'turnover', 'leavers', 'exits', 'resignations', 'quits', 'churn'],
+  attrition: ['attrition', 'turnover', 'leavers', 'exits', 'resignations', 'quits', 'churn', 'left', 'quit', 'resigned', 'attrited'],
   tenure: ['tenure', 'years of service', 'time at company', 'seniority', 'years at company'],
   overtime: ['overtime', 'extra hours', 'ot'],
   satisfaction: ['satisfaction', 'happiness', 'morale'],
   engagement: ['engagement', 'involvement', 'commitment'],
   performance: ['performance', 'rating', 'ratings', 'appraisal'],
   productivity: ['productivity', 'output', 'utilisation', 'utilization', 'efficiency'],
-  salary: ['salary', 'salaries', 'pay', 'wage', 'wages', 'income', 'compensation', 'ctc', 'earnings', 'remuneration'],
+  salary: ['salary', 'salaries', 'pay', 'paid', 'wage', 'wages', 'income', 'compensation', 'ctc', 'earnings', 'remuneration'],
   bonus: ['bonus', 'bonuses', 'incentive', 'incentives', 'commission'],
   gender: ['gender', 'sex'],
   age: ['age', 'ages'],
@@ -476,6 +478,8 @@ export const SYNONYMS: Record<string, string[]> = {
   category: ['category', 'categories'],
   subCategory: ['sub category', 'sub categories', 'subcategory', 'subcategories'],
   product: ['product', 'products', 'item', 'items', 'sku'],
+  company: ['company', 'companies', 'firm', 'firms', 'organisation', 'organization', 'organisations', 'organizations', 'enterprise', 'enterprises', 'corporation', 'business', 'businesses'],
+  industry: ['industry', 'industries', 'sector', 'sectors', 'vertical', 'verticals', 'line of business'],
   customer: ['customer', 'customers', 'client', 'clients', 'buyer', 'buyers', 'shopper'],
   employee: ['employee', 'employees', 'staff', 'people', 'workers', 'headcount'],
   order: ['order', 'orders'],
