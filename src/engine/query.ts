@@ -3,6 +3,10 @@
 import { CellError, isError, type FieldRef, type VisualFilter, type Value, type PivotDef } from './types';
 import { Model, Acc, keyOf, BLANK_KEY, type CatKey } from './model';
 import { naturalCompare } from './understand';
+import { fastGroups, fastTotal, fastMeasure, cachedResult, type FastValue } from './columnar';
+
+/** The columnar fast path and the result cache can be turned off (tests compare both paths). */
+export const queryOptions = { fast: true, cache: true };
 
 export interface QueryInput {
   category: FieldRef[];
@@ -64,7 +68,7 @@ function eqFilters(dims: FieldRef[], keys: CatKey[]): VisualFilter[] {
 }
 
 /** Choose a table to enumerate category combinations from when only measures are present. */
-function enumerationBase(model: Model, dims: FieldRef[], values: FieldRef[]): string | null {
+export function enumerationBase(model: Model, dims: FieldRef[], values: FieldRef[]): string | null {
   const candidates: string[] = [];
   for (const v of values) { const m = v.measure ? model.measure(v.measure) : undefined; if (m?.tableId) candidates.push(m.tableId); }
   for (const d of dims) if (d.table) candidates.push(d.table);
@@ -76,7 +80,25 @@ function enumerationBase(model: Model, dims: FieldRef[], values: FieldRef[]): st
   return null;
 }
 
+/** Run a visual query; results are kept per query until the data, measures or relationships change. */
 export function runQuery(model: Model, input: QueryInput): QueryResult {
+  if (!queryOptions.cache) return runQueryNow(model, input);
+  const res = cachedResult(model, 'q' + JSON.stringify(input), () => runQueryNow(model, input));
+  return { ...res, rows: res.rows.slice(), totals: res.totals.slice(), seriesKeys: res.seriesKeys.slice() };
+}
+
+/** Values the columnar store can add up for a query on `base`, or null where it cannot. */
+function fastSpecs(model: Model, q: QueryInput, base: string): (FastValue | null)[] {
+  const internal = q.filters.some(f => f.field.table?.startsWith('\u0000'));
+  return q.values.map(v => {
+    if (!v.measure) return v.table && v.column ? { table: v.table, column: v.column, agg: v.agg ?? 'sum' } : null;
+    const m = !v.calcItem && !internal ? model.measure(v.measure) : undefined;
+    const fm = m ? fastMeasure(model, m) : null;
+    return fm && fm.table === base ? { ...fm, measure: true } : null;
+  });
+}
+
+function runQueryNow(model: Model, input: QueryInput): QueryResult {
   // measures that are a plain SUM / AVERAGE / MIN / MAX of a column are added up in the same pass as columns
   const q: QueryInput = { ...input, values: input.values.map(v => {
     const m = v.measure && !v.calcItem ? model.measure(v.measure) : undefined;
@@ -87,10 +109,10 @@ export function runQuery(model: Model, input: QueryInput): QueryResult {
   const nCat = q.category.length;
   const maxGroups = q.maxGroups ?? 5000;
   const masks = model.masksFor(q.filters);
-  const totals = q.values.map(v => model.fieldValue(v, q.filters));
+  const totals = q.values.map(v => (queryOptions.fast && v.table ? fastTotal(model, v, masks.get(v.table)) : undefined) ?? model.fieldValue(v, q.filters));
   if (!dims.length) return { rows: [{ keys: [], values: totals }], totals, seriesKeys: [] };
 
-  type Group = { keys: CatKey[]; accs: (Acc | null)[] };
+  type Group = { keys: CatKey[]; accs: (Acc | null)[]; fixed?: (Value | undefined)[] };
   const groups = new Map<string, Group>();
   let truncated = false;
   const ensure = (keys: CatKey[]) => {
@@ -119,7 +141,18 @@ export function runQuery(model: Model, input: QueryInput): QueryResult {
   // 1. column aggregations: one pass per base table
   const byBase = new Map<string, number[]>();
   q.values.forEach((v, i) => { if (!v.measure && v.table) { const l = byBase.get(v.table) ?? []; l.push(i); byBase.set(v.table, l); } });
-  for (const [base, idxs] of byBase) {
+  const measureIdx = q.values.map((v, i) => (v.measure ? i : -1)).filter(i => i >= 0);
+  // the columnar store does it in one tight pass when all the column values share one table
+  let fast = false;
+  if (queryOptions.fast && byBase.size <= 1) {
+    const base = byBase.size ? [...byBase.keys()][0] : measureIdx.length ? enumerationBase(model, dims, q.values) : null;
+    const fg = base ? fastGroups(model, base, dims, fastSpecs(model, q, base), masks.get(base), maxGroups) : null;
+    if (fg) {
+      fast = true; truncated = fg.truncated;
+      fg.keys.forEach((keys, i) => groups.set(keys.map(k => k.key).join(SEP), { keys, accs: [], fixed: fg.values[i] }));
+    }
+  }
+  if (!fast) for (const [base, idxs] of byBase) {
     const ds = model.dataset(base);
     if (!ds) return { rows: [], totals, seriesKeys: [], error: 'Table not found.' };
     const res = resolveDims(model, base, dims);
@@ -131,9 +164,8 @@ export function runQuery(model: Model, input: QueryInput): QueryResult {
   }
 
   // 2. measures: enumerate groups (from fact rows when there are no column values) then evaluate per group
-  const measureIdx = q.values.map((v, i) => (v.measure ? i : -1)).filter(i => i >= 0);
   if (measureIdx.length) {
-    if (!byBase.size) {
+    if (!byBase.size && !fast) {
       const base = enumerationBase(model, dims, q.values);
       if (!base) return { rows: [], totals, seriesKeys: [], error: 'These fields are not related. Add a relationship in Data > Relationships.' };
       const res = resolveDims(model, base, dims);
@@ -143,15 +175,17 @@ export function runQuery(model: Model, input: QueryInput): QueryResult {
       scan(res, ds.rowCount, mask);
     }
     for (const g of groups.values()) {
+      const todo = measureIdx.filter(i => g.fixed?.[i] === undefined);
+      if (!todo.length) continue;
       const gf = [...q.filters, ...eqFilters(dims, g.keys)];
-      (g as { mvals?: Map<number, Value> }).mvals = new Map(measureIdx.map(i => [i, model.fieldValue(q.values[i], gf)]));
+      (g as { mvals?: Map<number, Value> }).mvals = new Map(todo.map(i => [i, model.fieldValue(q.values[i], gf)]));
     }
   }
 
   let rows: QueryRow[] = [...groups.values()].map(g => ({
     keys: g.keys.slice(0, nCat),
     series: q.series ? g.keys[nCat] : undefined,
-    values: q.values.map((v, i) => (v.measure ? (g as { mvals?: Map<number, Value> }).mvals?.get(i) ?? null : g.accs[i]!.result())),
+    values: q.values.map((v, i) => (g.fixed?.[i] !== undefined ? g.fixed[i]! : v.measure ? (g as { mvals?: Map<number, Value> }).mvals?.get(i) ?? null : g.accs[i]!.result())),
   }));
 
   const seriesMap = new Map<string, CatKey>();
