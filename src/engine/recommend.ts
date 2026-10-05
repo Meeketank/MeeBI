@@ -26,6 +26,7 @@ export interface TableInfo { t: Table; rows: number; cols: ColInfo[]; profile: T
 const MONEY = /revenue|sales|amount|total|value|profit|income|cost|price|spend|balance|margin|gmv/i;
 
 export const NEW_MEASURE = '@new:';
+const TIME_MEASURE = /\b(DATESYTD|DATESMTD|DATESQTD|SAMEPERIODLASTYEAR|DATEADD|PREVIOUS(DAY|MONTH|QUARTER|YEAR)|NEXT(DAY|MONTH|QUARTER|YEAR)|PARALLELPERIOD|TOTAL[YQM]TD|DATESINPERIOD|DATESBETWEEN|OPENINGBALANCE\w*|CLOSINGBALANCE\w*)\s*\(/i;
 const qt = (t: string) => (/^[A-Za-z_][A-Za-z0-9_]*$/.test(t) ? t : `'${t.replace(/'/g, "''")}'`);
 export const colRef = (table: string, col: string) => `${qt(table)}[${col.trim()}]`;
 const strLit = (s: string) => `"${s.replace(/"/g, '""')}"`;
@@ -74,7 +75,15 @@ export function analyzeModel(wb: Workbook, model: Model, tableId?: string): Mode
   const countRef: FieldRef = { table: F.id, column: P.countCol.name, agg: 'count', label: countLabel };
   const count: ValueField = { ref: countRef, label: countLabel, col: P.countCol.name, profile: P.countCol };
 
-  const factMeasures = wb.measures.filter(m => m.tableId === F.id || /\[/.test(m.formula));
+  // measures over time (last year, year to date, growth) describe one value at another time, so
+  // they are left out of the values compared across customers or products: they would repeat the
+  // value they come from, and working them out per customer is slow on big tables
+  const overTime = new Set(wb.measures.filter(m => TIME_MEASURE.test(m.formula)));
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const m of wb.measures) if (!overTime.has(m) && [...overTime].some(t => m.formula.toLowerCase().includes(`[${t.name.toLowerCase()}]`))) { overTime.add(m); grew = true; }
+  }
+  const factMeasures = wb.measures.filter(m => (m.tableId === F.id || /\[/.test(m.formula)) && !overTime.has(m));
   const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const coveredBy = (c: ColumnProfile) => factMeasures.some(m => new RegExp(`\\[${esc(c.name.trim())}\\]`, 'i').test(m.formula) && /^(SUM|AVERAGE)\(/i.test(m.formula.trim()));
   const colValue = (c: ColumnProfile): ValueField => {

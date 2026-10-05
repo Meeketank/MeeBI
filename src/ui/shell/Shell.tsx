@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { askConfirm } from '../ask';
-import { Sheet as SheetIcon, Database, LayoutGrid, BarChart3, FileSpreadsheet, FolderOpen, Sparkles, Plus, Trash2, X, Info, AlertCircle, CheckCircle2, Upload, Keyboard, Wand2, Globe } from 'lucide-react';
+import { Sheet as SheetIcon, Database, LayoutGrid, BarChart3, FileSpreadsheet, FolderOpen, Sparkles, Plus, Trash2, X, Info, AlertCircle, CheckCircle2, Upload, Keyboard, Wand2, Globe, Download } from 'lucide-react';
 import { useStore, type View } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { cx, Btn, dateStamp } from '../common';
@@ -28,7 +28,7 @@ export function NavRail() {
       {items.map(it => (
         <button type="button" key={it.id} title={it.hint}
           onClick={() => { if (useEdit.getState().active) useEdit.getState().commit('none'); useUi.getState().setPane(null); useStore.getState().setView(it.id); }}
-          className={cx('relative flex w-16 flex-col items-center gap-0.5 rounded-lg py-1.5 text-[11px] md:w-14 md:py-2 font-medium transition-colors', view === it.id ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-200/70')}>
+          className={cx('relative flex w-16 flex-col items-center gap-0.5 rounded-lg py-1.5 text-[11px] md:w-14 md:py-2 font-medium', view === it.id ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-200/70')}>
           {it.icon}
           {it.label}
           {!!it.badge && <span className={cx('absolute right-1 top-1 min-w-4 rounded-full px-1 text-[10px] leading-4', view === it.id ? 'bg-white/25 text-white' : 'bg-slate-200 text-slate-600')}>{it.badge}</span>}
@@ -140,6 +140,7 @@ export function StartScreen() {
             <input type="file" accept={ALL_ACCEPT} className="hidden" onChange={e => { const f = e.target.files?.[0]; if (f) openFile(f); e.target.value = ''; }} />
           </label>
         </div>
+        <InstallHint />
         <h2 className="mb-3 mt-12 text-sm font-semibold uppercase tracking-wide text-slate-500">Recent workbooks</h2>
         {recent.length === 0 ? (
           <p className="rounded-lg border border-slate-200 bg-white px-4 py-6 text-center text-sm text-slate-500">Workbooks you open are saved automatically in this browser and will appear here.</p>
@@ -189,3 +190,33 @@ function Feature({ title, text }: { title: string; text: string }) {
 }
 
 export { Btn };
+
+/**
+ * How to get MeeBI as an app: on iPhone and iPad, Add to Home Screen (it then opens full screen
+ * and works offline); on Windows, the installer. Hidden inside the desktop app and once installed.
+ */
+function InstallHint() {
+  const [hidden, setHidden] = useState(() => { try { return localStorage.getItem('meebi.installHint') === 'off'; } catch { return false; } });
+  const standalone = typeof window !== 'undefined' && (window.matchMedia?.('(display-mode: standalone)').matches || (navigator as { standalone?: boolean }).standalone === true);
+  if (hidden || standalone || window.__TAURI_INTERNALS__) return null;
+  const ua = navigator.userAgent;
+  const ios = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+  const windows = /Windows/.test(ua);
+  if (!ios && !windows) return null;
+  const close = () => { setHidden(true); try { localStorage.setItem('meebi.installHint', 'off'); } catch { /* private window */ } };
+  return (
+    <div className="mt-6 flex items-start gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-600">
+      <Download className="mt-0.5 h-5 w-5 shrink-0 text-blue-600" />
+      <div className="flex-1">
+        {ios ? (
+          <><div className="font-semibold text-slate-800">Use MeeBI as an app on this {/iPad/.test(ua) ? 'iPad' : 'iPhone'}</div>
+          In Safari, tap Share, then <b>Add to Home Screen</b>. MeeBI then opens full screen from its icon and works without a connection; your workbooks stay on this device.</>
+        ) : (
+          <><div className="font-semibold text-slate-800">MeeBI for Windows</div>
+          Get the desktop app: it opens Excel files from Explorer, saves with the normal Save As window, works offline and updates itself. <a className="font-medium text-blue-700 hover:underline" href="https://github.com/Meeketank/MeeBI-desktop/releases/latest/download/MeeBI-Setup.exe" rel="noopener noreferrer">Download MeeBI-Setup.exe</a></>
+        )}
+      </div>
+      <button type="button" onClick={close} className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700" aria-label="Hide this tip"><X className="h-4 w-4" /></button>
+    </div>
+  );
+}

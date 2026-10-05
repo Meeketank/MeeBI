@@ -1,0 +1,313 @@
+// The assistant behind Ask: a conversation about the open data, worked out entirely in the app.
+// It reads the question the way a person would (typos, short forms, "last year", "Q3 2024"),
+// remembers what the last answer was about so follow-ups like "what about Furniture?", "and in
+// 2023?" or "why?" carry on from it, reads the charts on the page being looked at, and answers
+// in plain sentences with the real figures, the context around them and a chart.
+
+import type { Model } from '../model';
+import type { FieldRef, VisualFilter } from '../types';
+import { analyze, intentsOf } from '../analyst';
+import { answer as chartAnswer, describeAnswer } from '../nlq';
+import { readQuestion } from '../vocabulary';
+import { readPlan, norm, labelOfKey, type Plan } from './read';
+import { solvePlan, solveWhy } from './solve';
+import { overview } from './overview';
+import { readVisual, pointsOf, addsUp } from './charts';
+import { fmt, pct, list, tidy as clean } from './say';
+import type { Reply, PageSeen, Turn, SeenVisual, Topic } from './types';
+
+export type { Reply, PageSeen, Turn, SeenVisual, Topic } from './types';
+export { readVisual } from './charts';
+
+export interface AskContext { page?: PageSeen; history?: Turn[] }
+
+const WHY = /^\s*(and\s+)?why\b|\bwhy\s+(is|are|was|were|did|does|do|has|have|so)\b|\b(reason|reasons|cause[ds]?|caused|explain\s+why|what\s+happened|how\s+come)\b/i;
+const SMALL = /^\s*(hi|hello|hey|hiya|good\s+(morning|afternoon|evening)|thanks|thank\s+you|thx|ok(ay)?|cool|great|nice|awesome)\b[\s!.]*$/i;
+const HELP = /\b(what\s+can\s+you\s+do|help(\s+me)?$|how\s+do\s+i\s+use|what\s+(should|can)\s+i\s+ask|examples?)\b/i;
+const OVERVIEW = /\b(summar(y|ise|ize)\s*(of\s*)?(the\s+|this\s+|my\s+)?(data|file|sheet|table|workbook|business)?|overview|tell\s+me\s+about\s+(the|this|my)\s+(data|file|sheet|table|business)|what('?s|\s+is)\s+(in\s+)?(this|the|my)\s+(data|file|sheet)|how\s+(are|is)\s+(we|the\s+business|business|it|things|sales)\s+(doing|going)|key\s+(insights?|takeaways?|points|findings)|highlights?|anything\s+interesting|what\s+stands\s+out|give\s+me\s+(the\s+)?(insights|summary))\b/i;
+const PAGE = /\b(this|the|current|whole|my)\s+(page|dashboard|report|screen)\b|\b(summar(y|ise|ize)|explain|describe|walk\s+me\s+through)\s+(the\s+|this\s+)?(page|dashboard|report|charts|visuals)\b|\b(these|all\s+the|the)\s+(charts|visuals|graphs)\b/i;
+const CHART = /\b(this|that|the|selected|current|first|second|third|last|top|bottom)\s+(chart|graph|visual|plot|line\s+chart|bar\s+chart|column\s+chart|pie|donut|card|kpi|table|matrix|treemap)\b|\b(in|on|from)\s+(the|this)\s+(chart|graph|visual|plot)\b|\bchart\b/i;
+
+/** Answer a question about the open data, in the context of the page and the conversation so far. */
+export function converse(question: string, model: Model, ctx: AskContext = {}): Reply | null {
+  const asked = question.trim();
+  if (!asked) return null;
+  const tidy = readQuestion(asked, model).text || asked;
+  const last = [...(ctx.history ?? [])].reverse().find(t => t.reply.topic)?.reply.topic;
+  const r = route(asked, tidy, model, ctx, last);
+  if (!r) return null;
+  r.text = clean(r.text);
+  r.points = r.points.map(clean);
+  return r;
+}
+
+function route(asked: string, q: string, model: Model, ctx: AskContext, last?: Topic): Reply | null {
+  if (SMALL.test(asked)) return { text: /thank|thx/i.test(asked) ? 'You are welcome. Ask me anything else about this data.' : 'Hello. Ask me anything about this data: totals, trends, comparisons, why something changed, or what a chart on the page shows.', points: [], followUps: starters(model), confidence: 1 };
+  if (HELP.test(asked) && asked.split(/\s+/).length <= 8) return { text: 'I read your data and answer in plain words with the real figures. I can total or average anything, rank and compare, follow a trend over months or years, say what share something makes up, explain why a number changed, read the charts on your report page, and carry on from my last answer when you ask a follow-up.', points: [], followUps: starters(model), confidence: 1 };
+
+  // the report page being looked at
+  if (ctx.page?.visuals.length) {
+    const target = chartTarget(q, ctx.page);
+    if (target) { const a = aboutChart(q, model, target, ctx.page); if (a) return a; }
+    if (PAGE.test(q)) return aboutPage(model, ctx.page);
+  }
+  if (OVERVIEW.test(q) && !/\bby\b/.test(q)) { const o = overview(model); if (o) return o; }
+
+  const measureAnswer = aboutMeasure(q, model);
+  if (measureAnswer) return measureAnswer;
+
+  // a follow-up on the last answer
+  if (last && isFollowUp(q, model)) { const f = followUp(q, model, last); if (f) return f; }
+
+  // why questions: a period or a group that stands out
+  if (WHY.test(q)) {
+    const plan = readPlan(q, model);
+    if (plan && (plan.filters.length || plan.periods)) { const w = solveWhy(plan, model); if (w) return w; }
+    if (last?.plan && plan && !plan.filters.length && plan.assumedValue) { const w = solveWhy(last.plan, model, last.lead); if (w) return w; }
+  }
+
+  // a strong business question goes to the analyst first (attrition, value story, pricing, forecast)
+  const business = intentsOf(q)[0];
+  const strongBusiness = business && business.score >= 4;
+  const plan = readPlan(q, model);
+  const planOk = plan && (plan.found >= 1) && !(plan.op === 'value' && plan.assumedValue && !plan.filters.length);
+  // plain questions with a time, a share, a ranking or a comparison: the planner answers them
+  const plannerFirst = planOk && (!strongBusiness || plan!.filters.some(f => f.op === 'between') || plan!.op === 'trend' || plan!.op === 'share' || plan!.op === 'correlate' || plan!.op === 'growth');
+  if (plannerFirst) {
+    const s = solvePlan(plan!, model);
+    if (s) { if (strongBusiness) attachAnalyst(s, q, model); return s; }
+  }
+  const deep = analyze(q, model);
+  if (deep?.analyses.length) {
+    const a = deep.analyses[0];
+    const rest = a.findings.slice(0, 4);
+    return { text: a.headline, points: rest, analyst: deep, followUps: deep.analyses.slice(1, 3).map(x => x.title), confidence: 0.8, topic: plan ? { values: plan.values, dim: plan.dim, filters: plan.filters, plan } : undefined };
+  }
+  if (planOk) { const s = solvePlan(plan!, model); if (s) return s; }
+  if (deep?.lacking.length) {
+    const l = deep.lacking[0];
+    return { text: `To answer that I would need ${list(l.need)} in the data${l.table ? ` (${l.table} has ${list(l.have.slice(0, 6))})` : ''}.`, points: [], analyst: deep, followUps: starters(model), confidence: 0.5 };
+  }
+  const c = chartAnswer(q, model);
+  if (c && c.confidence > 0.6) {
+    const said = describeAnswer(c, model);
+    return { text: said ?? c.interpretation, points: said ? [c.interpretation] : [], visual: c.visual, followUps: [], confidence: c.confidence, topic: { values: c.visual.values, dim: c.visual.category[0], filters: c.visual.filters } };
+  }
+  return null;
+}
+
+function attachAnalyst(r: Reply, q: string, model: Model) {
+  try { const deep = analyze(q, model); if (deep?.analyses.length) r.analyst = deep; } catch { /* the plain answer stands on its own */ }
+}
+
+/** Starter questions built from what the data is about. */
+export function starters(model: Model): string[] {
+  const plan = readPlan('total', model);
+  if (!plan) return [];
+  const label = model.fieldLabel(plan.values[0]).replace(/^Sum of /, '').toLowerCase();
+  const out = ['summarise this data', `${label} trend`];
+  const dim = model.wb.tables.length ? (() => { try { return readPlan(`${label} by category`, model)?.dim; } catch { return undefined; } })() : undefined;
+  if (dim && !dim.dateLevel) out.push(`which ${model.fieldLabel(dim).toLowerCase()} has the highest ${label}`);
+  out.push(`what drives ${label}?`);
+  return out;
+}
+
+// ── follow-ups ───────────────────────────────────────────────────────────
+
+const FOLLOW = /^\s*(and|what\s+about|how\s+about|what\s+of|same\s+for|now|only|just|and\s+for|for|in|but|then|ok(ay)?\s+(and|now|what\s+about))\b/i;
+
+function isFollowUp(q: string, model: Model): boolean {
+  const words = norm(q).split(' ').filter(Boolean);
+  if (FOLLOW.test(q)) return true;
+  if (/^\s*(why|why\s+(is|was)\s+(that|it)|how\s+come|explain(\s+(that|it))?)\s*\??\s*$/i.test(q)) return true;
+  if (/^\s*((which|what|who)\s+(is|was|are|were|has|had)\s+)?(the\s+)?(lowest|highest|bottom|top|worst|best|least|most|smallest|biggest)(\s+\d+)?\s*(one|ones)?\s*\??$/i.test(q)) return true;
+  if (/\b(show|make|turn|draw)\s+(it|that|this)\b|\b(instead|as\s+a\s+(pie|bar|line|table|donut|column))\b/i.test(q)) return true;
+  // just a value or a year ("Furniture?", "2024?")
+  if (words.length <= 3) { const p = readPlan(q, model); if (p && (p.filters.length || p.periods) && p.assumedValue) return true; }
+  return false;
+}
+
+function followUp(q: string, model: Model, last: Topic): Reply | null {
+  const base = last.plan;
+  if (!base) return null;
+  // why: about the item the last answer led with, or the period it covered
+  if (/^\s*(and\s+)?(why|how\s+come|explain)/i.test(q)) return solveWhy(base, model, last.lead);
+  const p = readPlan(q, model);
+  const next: Plan = { ...base, filters: [...base.filters], scope: [...base.scope] };
+  if (p) {
+    if (!p.assumedValue) next.values = p.values;
+    // new values replace the old ones on the same column; a value of the split column picks that item
+    for (const f of p.filters) {
+      if (f.values) {
+        if (base.dim && !base.dim.dateLevel && f.field.column === base.dim.column) { next.op = 'value'; next.dim = undefined; }
+        next.filters = next.filters.filter(x => !(x.values && x.field.column === f.field.column));
+        next.scope = next.scope.filter(s => !base.filters.some(x => x.values && x.field.column === f.field.column && s.includes(labelOfKey(model, x.field, x.values[0]))));
+      } else {
+        next.filters = next.filters.filter(x => x.op !== 'between');
+        next.scope = next.scope.filter(s => !/^in /.test(s));
+      }
+      next.filters.push(f);
+    }
+    next.scope.push(...p.scope.filter(s => !next.scope.includes(s)));
+    if (p.periods) { next.periods = p.periods; next.op = 'growth'; }
+    if (p.dim && p.dim.column !== base.dim?.column || (p.dim?.dateLevel && p.dim.dateLevel !== base.dim?.dateLevel)) { next.dim = p.dim; if (next.op === 'value') next.op = 'breakdown'; }
+    if (p.op === 'rank' || p.op === 'share' || p.op === 'trend' || p.op === 'compare' || p.op === 'correlate') { next.op = p.op; next.n = p.n; next.dir = p.dir; next.compare = p.compare; if (p.dim) next.dim = p.dim; }
+    if (next.dim && !p.dim && /\b(lowest|bottom|worst|least|smallest)\b/i.test(q)) { next.op = 'rank'; next.dir = 'asc'; next.n = p.n ?? 1; }
+    else if (next.dim && !p.dim && /\b(highest|top|best|most|biggest|largest)\b/i.test(q)) { next.op = 'rank'; next.dir = 'desc'; next.n = p.n ?? 1; }
+    next.found = Math.max(base.found, p.found);
+  }
+  const r = solvePlan(next, model);
+  if (r && /\b(pie|donut|bar|line|table|column|area)\b/i.test(q) && r.visual) r.visual = { ...r.visual, type: (/\bpie\b/i.exec(q) ? 'pie' : /\bdonut\b/i.exec(q) ? 'donut' : /\bline\b/i.exec(q) ? 'line' : /\btable\b/i.exec(q) ? 'table' : /\barea\b/i.exec(q) ? 'area' : /\bbar\b/i.exec(q) ? 'bar' : 'column') };
+  return r;
+}
+
+// ── measures explained ───────────────────────────────────────────────────
+
+function aboutMeasure(q: string, model: Model): Reply | null {
+  if (!/\b(what\s+is|what'?s|what\s+does|explain|define|definition|meaning|mean|how\s+is|how\s+do\s+(you|we)\s+(calculate|get|work\s+out)|calculated|formula)\b/i.test(q)) return null;
+  const s = ' ' + norm(q) + ' ';
+  const m = [...model.wb.measures].sort((a, b) => b.name.length - a.name.length).find(x => s.includes(' ' + norm(x.name) + ' '));
+  if (!m) return null;
+  if (/\b(in|for|by)\b\s+\S/.test(q.replace(new RegExp(m.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'), '')) && !/\b(calculated|formula|mean|definition|define)\b/i.test(q)) return null;
+  const v = model.fieldValue({ measure: m.id }, []);
+  const words = explainDax(m.formula, model);
+  return {
+    text: `${m.name} ${words}. Across all the data it is ${fmt(model, { measure: m.id }, v as number)}.`,
+    points: [`Its formula is ${m.formula.replace(/^\s*=?\s*/, '= ')}`],
+    followUps: [`${m.name} by month`, `${m.name} by ${model.fieldLabel(defaultDim(model) ?? { column: 'category' }).toLowerCase()}`],
+    confidence: 0.9, topic: { values: [{ measure: m.id }], filters: [] },
+  };
+}
+
+const defaultDim = (model: Model): FieldRef | undefined => readPlan('x by category', model)?.dim;
+
+/** A DAX measure in plain words, for the common shapes. */
+export function explainDax(formula: string, model: Model): string {
+  const f = formula.replace(/^\s*=\s*/, '').trim();
+  const col = (s: string) => s.replace(/^'?([^'[]+)'?\[([^\]]+)\]$/, '$2');
+  let m: RegExpExecArray | null;
+  if ((m = /^(SUM|AVERAGE|MIN|MAX|COUNT|COUNTA|DISTINCTCOUNT)\s*\(\s*([^)]+)\)$/i.exec(f))) {
+    const verb = { SUM: 'adds up', AVERAGE: 'is the average of', MIN: 'is the smallest', MAX: 'is the largest', COUNT: 'counts the numbers in', COUNTA: 'counts the filled cells of', DISTINCTCOUNT: 'counts the different values of' }[m[1].toUpperCase()]!;
+    return `${verb} ${col(m[2].trim())}, for whatever rows the chart or filter is looking at`;
+  }
+  if ((m = /^COUNTROWS\s*\(\s*'?([^')]+)'?\s*\)$/i.exec(f))) return `counts the rows of ${m[1]}`;
+  if ((m = /^CALCULATE\s*\(\s*\[([^\]]+)\]\s*,\s*SAMEPERIODLASTYEAR\s*\(/i.exec(f)) || (m = /^CALCULATE\s*\(\s*\[([^\]]+)\]\s*,\s*DATEADD\s*\([^,]+,\s*-1\s*,\s*YEAR/i.exec(f))) return `is ${m[1]} for the same period one year earlier, so each month or year can be set against the year before`;
+  if ((m = /^(?:CALCULATE\s*\(\s*\[([^\]]+)\]\s*,\s*DATESYTD|TOTALYTD\s*\(\s*\[([^\]]+)\])/i.exec(f))) return `is ${m[1] ?? m[2]} added up from the start of the year to the date being looked at (year to date)`;
+  if ((m = /^DIVIDE\s*\(\s*\[([^\]]+)\]\s*-\s*\[([^\]]+)\]\s*,\s*\[([^\]]+)\]/i.exec(f))) return `is the change from ${m[2]} to ${m[1]} as a share of ${m[3]} (growth)`;
+  if ((m = /^DIVIDE\s*\(\s*\[([^\]]+)\]\s*,\s*\[([^\]]+)\]/i.exec(f)) || (m = /^DIVIDE\s*\(\s*(SUM\([^)]+\))\s*,\s*(SUM\([^)]+\))/i.exec(f))) return `is ${m[1].replace(/SUM\(([^)]+)\)/i, (_, c) => col(c))} divided by ${m[2].replace(/SUM\(([^)]+)\)/i, (_, c) => col(c))}`;
+  if ((m = /^CALCULATE\s*\(\s*(.+?)\s*,\s*(.+)\)$/i.exec(f))) return `is ${m[1].replace(/^\[|\]$/g, '')} worked out only where ${m[2].replace(/'?([^'[]+)'?\[([^\]]+)\]/g, '$2')}`;
+  void model;
+  return 'is worked out by its own formula';
+}
+
+// ── charts and pages ─────────────────────────────────────────────────────
+
+const STOP = new Set(['the', 'a', 'an', 'of', 'by', 'in', 'on', 'for', 'and', 'to', 'is', 'what', 'chart', 'graph', 'visual', 'this', 'that', 'show', 'shows', 'does', 'it', 'me', 'tell', 'about', 'explain', 'why', 'which', 'how', 'with', 'per', 'total', 'sum']);
+
+/** The visual a question points at: the selected one, one named by its title, or the only chart. */
+function chartTarget(q: string, page: PageSeen): SeenVisual | null {
+  const charts = page.visuals.filter(s => s.v.type !== 'text' && s.v.type !== 'slicer');
+  const mentions = CHART.test(q);
+  if (/\b(this|selected|current)\s+(chart|graph|visual|plot|card|table|one)\b/i.test(q) && page.selectedId) return charts.find(s => s.v.id === page.selectedId) ?? null;
+  const qw = new Set(norm(q).split(' ').filter(w => w.length > 2 && !STOP.has(w)));
+  let best: { s: SeenVisual; score: number; hit: number; cover: number } | null = null;
+  for (const s of charts) {
+    const tw = norm(s.v.title ?? '').split(' ').filter(w => w.length > 2 && !STOP.has(w));
+    if (!tw.length) continue;
+    const hit = tw.filter(w => qw.has(w)).length;
+    const score = hit / tw.length + hit * 0.1;
+    if (hit >= Math.min(2, tw.length) && (!best || score > best.score)) best = { s, score, hit, cover: hit / Math.max(1, qw.size) };
+  }
+  // without the word "chart", only a question that is mostly a visual's own title is about it
+  // ("sales trend" is a question about the data, not about the "Total Sales" card)
+  if (best && (mentions || (best.score >= 0.99 && best.hit >= 2 && best.cover >= 0.6))) return best.s;
+  const ord = /\b(first|second|third|fourth|last)\s+(chart|graph|visual)\b/i.exec(q);
+  if (ord) { const i = { first: 0, second: 1, third: 2, fourth: 3, last: charts.length - 1 }[ord[1].toLowerCase() as 'first']; return charts[i] ?? null; }
+  if (mentions && page.selectedId) return charts.find(s => s.v.id === page.selectedId) ?? null;
+  const real = charts.filter(s => s.v.category.length);
+  if (mentions && real.length === 1) return real[0];
+  if (mentions && best) return best.s;
+  return null;
+}
+
+function aboutChart(q: string, model: Model, s: SeenVisual, page: PageSeen): Reply | null {
+  const v = s.v;
+  const reading = readVisual(model, v, s.res);
+  const name = v.title ? `"${v.title}"` : 'This chart';
+  const topic: Topic = { values: v.values, dim: v.category[0], filters: s.filters, visualId: v.id, plan: v.values[0] ? { op: v.category[0]?.dateLevel ? 'trend' : 'breakdown', values: v.values, dim: v.category[0], filters: s.filters, scope: [], table: v.values[0].table ?? (v.values[0].measure ? model.measure(v.values[0].measure)?.tableId ?? '' : ''), found: 2 } : undefined };
+  const res = s.res;
+  const value = v.values[0];
+  if (!res || res.error || !value) return { text: `${name}: ${reading.lead}`, points: reading.points, followUps: [], confidence: 0.7, topic };
+  const pts = pointsOf(res);
+  const f = (x: number) => fmt(model, value, x);
+  const label = model.fieldLabel(value);
+  const sorted = [...pts].sort((a, b) => b.x - a.x);
+  // an item of the chart named in the question ("Nov 2024", "Furniture")
+  const qn = ' ' + norm(q) + ' ';
+  const named = pts.filter(p => p.label && qn.includes(' ' + norm(p.label) + ' '));
+  const lead = (p: { key: string; label: string }) => (v.category[0] ? { field: v.category[0], key: p.key.split('\u0001')[0], label: p.label } : undefined);
+  if (WHY.test(q) && topic.plan) {
+    const item = named[0] ?? (/\b(low|lowest|dip|drop|fall|fell|worst|bad)\b/i.test(q) ? sorted[sorted.length - 1] : /\b(high|highest|peak|best|spike|jump)\b/i.test(q) ? sorted[0] : undefined);
+    if (item && v.category[0]?.dateLevel && v.category[0].table) {
+      // a period on a time chart: compare it with the period before
+      const range = periodRange(item.key);
+      if (range) {
+        const fl: VisualFilter = { field: { table: v.category[0].table, column: v.category[0].column }, op: 'between', value: String(range[0]), value2: String(range[1] + 0.99999) };
+        const w = solveWhy({ ...topic.plan, filters: [...s.filters, fl], scope: [`in ${item.label}`], dim: undefined }, model);
+        if (w) return { ...w, topic };
+      }
+    }
+    if (item && v.category[0] && !v.category[0].dateLevel) { const w = solveWhy({ ...topic.plan, dim: undefined }, model, lead(item)); if (w) return w; }
+  }
+  if (named.length >= 2) {
+    const [a, b] = named;
+    return { text: `In ${name}, ${a.label} has ${f(a.x)} and ${b.label} has ${f(b.x)}${b.x ? `: ${a.label} is ${a.x >= b.x ? `${pct((a.x - b.x) / Math.abs(b.x))} higher` : `${pct((b.x - a.x) / Math.abs(b.x))} lower`}` : ''}.`, points: [], followUps: [`why is ${a.x < b.x ? a.label : b.label} lower?`], confidence: 0.9, topic };
+  }
+  if (named.length === 1) {
+    const it = named[0];
+    const rank = sorted.findIndex(p => p.key === it.key) + 1;
+    const total = pts.reduce((t, p) => t + p.x, 0);
+    return { text: `In ${name}, ${it.label} is ${f(it.x)}${addsUp(model, value) && total > 0 ? `, ${pct(it.x / total)} of the total` : ''}, ranking ${rank} of ${pts.length}.`, points: [], followUps: [`why is ${it.label} ${rank <= pts.length / 2 ? 'high' : 'low'}?`], confidence: 0.9, topic: { ...topic, lead: lead(it) } };
+  }
+  // intent words count only outside the chart's own title ("the total sales by segment chart" is not asking for a total)
+  const qi = norm(q).replace(norm(v.title ?? ''), ' ').replace(norm(label), ' ');
+  if (/\b(highest|peak|max(imum)?|top|best|most|biggest|largest)\b/i.test(qi) && sorted[0]) return { text: `In ${name}, the highest is ${sorted[0].label} at ${f(sorted[0].x)}${sorted[1] ? `, ahead of ${sorted[1].label} at ${f(sorted[1].x)}` : ''}.`, points: [], followUps: [`why is ${sorted[0].label} the highest?`], confidence: 0.9, topic: { ...topic, lead: lead(sorted[0]) } };
+  if (/\b(lowest|min(imum)?|bottom|worst|least|smallest|dip)\b/i.test(qi) && sorted.length) { const lo = sorted[sorted.length - 1]; return { text: `In ${name}, the lowest is ${lo.label} at ${f(lo.x)}.`, points: [], followUps: [`why is ${lo.label} the lowest?`], confidence: 0.9, topic: { ...topic, lead: lead(lo) } }; }
+  if (/\b(total|sum|altogether|in\s+all)\b/i.test(qi) && addsUp(model, value)) return { text: `${name} adds up to ${f(res.totals[0] as number)} of ${label}.`, points: [], followUps: [], confidence: 0.9, topic };
+  if (/\b(average|mean)\b/i.test(qi) && pts.length) return { text: `The average ${v.category[0] ? model.fieldLabel(v.category[0]).toLowerCase() : 'item'} in ${name} has ${f(pts.reduce((t, p) => t + p.x, 0) / pts.length)} of ${label}.`, points: [], followUps: [], confidence: 0.85, topic };
+  const shown = filtersNote(model, s.filters);
+  return { text: `${name} shows ${label}${v.category.length ? ` by ${v.category.map(c => model.fieldLabel(c)).join(' and ')}` : ''}${shown}. ${reading.lead}`, points: reading.points, followUps: [`why is ${sorted[0]?.label ?? 'the top one'} the highest?`, 'summarise this page'], confidence: 0.9, topic };
+  void page;
+}
+
+function aboutPage(model: Model, page: PageSeen): Reply {
+  const lines: string[] = [];
+  let numbers = 0;
+  for (const s of page.visuals) {
+    if (s.v.type === 'text' || s.v.type === 'slicer') continue;
+    const r = readVisual(model, s.v, s.res);
+    if (r.kind === 'other') continue;
+    numbers++;
+    lines.push(`${s.v.title || r.title}: ${r.lead}${r.points[0] && r.kind !== 'single' ? ' ' + r.points[0] : ''}`);
+  }
+  const slicers = page.visuals.filter(s => s.v.type === 'slicer' && s.v.filters[0]?.values?.length);
+  const note = slicers.length ? ` The slicers are set to ${list(slicers.map(s => `${model.fieldLabel(s.v.category[0])}: ${list(s.v.filters[0].values!.map(k => labelOfKey(model, s.v.category[0], k)), 'or')}`))}.` : '';
+  return { text: `The page "${page.name}" has ${numbers} chart${numbers === 1 ? '' : 's'} with numbers.${note} Here is what each one says.`, points: lines, followUps: ['what stands out on this page?', 'summarise this data'], confidence: 0.95 };
+}
+
+function filtersNote(model: Model, filters: VisualFilter[]): string {
+  const vals = filters.filter(f => f.values?.length);
+  return vals.length ? ` for ${list(vals.map(f => list(f.values!.map(k => labelOfKey(model, f.field, k)), 'or')))}` : '';
+}
+
+/** The date range of a time key from a chart ("ym2024-3", "y2024", "q2024-2"). */
+function periodRange(key: string): [number, number] | null {
+  const serial = (y: number, m: number, d: number) => Math.round((Date.UTC(y, m - 1, d) - Date.UTC(1899, 11, 30)) / 86400000);
+  let m: RegExpExecArray | null;
+  if ((m = /^ym(\d+)-(\d+)/.exec(key))) { const y = +m[1], mo = +m[2]; return [serial(y, mo, 1), serial(mo === 12 ? y + 1 : y, mo === 12 ? 1 : mo + 1, 1) - 1]; }
+  if ((m = /^q(\d+)-(\d)/.exec(key))) { const y = +m[1], qn = +m[2]; return [serial(y, qn * 3 - 2, 1), serial(qn === 4 ? y + 1 : y, qn === 4 ? 1 : qn * 3 + 1, 1) - 1]; }
+  if ((m = /^y(\d+)/.exec(key))) return [serial(+m[1], 1, 1), serial(+m[1], 12, 31)];
+  return null;
+}
+
+

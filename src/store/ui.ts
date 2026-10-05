@@ -15,12 +15,12 @@ export interface TraceArrow {
 }
 
 /** A file being opened or reopened: shown as a full-screen progress card. */
-export interface Loading { title: string; done: number; stage: string; startedAt: number }
+export interface Loading { title: string; done: number; stage: string; startedAt: number; note?: string }
 
 interface UiState {
   loading: Loading | null;
   /** Start, move or end (null) the loading screen. `done` is 0 to 1. */
-  setLoading(l: { title?: string; done: number; stage: string } | null): void;
+  setLoading(l: { title?: string; done: number; stage: string; note?: string } | null): void;
   showFormulas: boolean;
   zoom: number;
   /** which side panel is open as a drawer on phones */
@@ -50,7 +50,7 @@ interface UiState {
 
 export const useUi = create<UiState>(set => ({
   loading: null,
-  setLoading: l => set(st => ({ loading: l ? { title: l.title ?? st.loading?.title ?? '', done: Math.max(st.loading && !l.title ? st.loading.done : 0, Math.min(1, l.done)), stage: l.stage, startedAt: st.loading && !l.title ? st.loading.startedAt : Date.now() } : null })),
+  setLoading: l => set(st => ({ loading: l ? { title: l.title ?? st.loading?.title ?? '', done: Math.max(st.loading && !l.title ? st.loading.done : 0, Math.min(1, l.done)), stage: l.stage, note: l.note ?? (l.title ? undefined : st.loading?.note), startedAt: st.loading && !l.title ? st.loading.startedAt : Date.now() } : null })),
   showFormulas: false,
   zoom: 1,
   pane: null,

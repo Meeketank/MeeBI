@@ -1,22 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Sparkles, History, RotateCcw, Save, ChevronRight, AlertTriangle, Plus, Wrench } from 'lucide-react';
+import { History, RotateCcw, Save, ChevronRight, AlertTriangle, Wrench } from 'lucide-react';
 import { useStore } from '../../store/store';
 import { Modal, Btn, TextInput, cx, EmptyState } from '../common';
 import { listVersions, loadVersion, saveVersion, type VersionEntry } from '../../io/persist';
 import { explainFormula, ERROR_HELP, type ExplainNode } from '../../engine/explain';
 import { suggestFixes, describeFormula, type FormulaFix } from '../../engine/fixFormula';
 import { loadLocalModel, saveLocalModel, askLocalModel, type LocalModelSettings } from '../../engine/localModel';
-import { answer, describeAnswer, type NlqResult } from '../../engine/nlq';
-import { readQuestion } from '../../engine/vocabulary';
-import { profileWorkbook } from '../../engine/understand';
 import { isFormula } from '../../engine/formula/parser';
 import { addrToA1 } from '../../engine/address';
-import { VisualBody } from '../report/VisualBody';
-import type { Visual } from '../../engine/types';
 import { askConfirm } from '../ask';
-import { analyze, type AnalystResult } from '../../engine/analyst';
-import { askAssist } from '../../macros/assist';
-import { AnalysisAnswer, LackingNote } from './AnalysisView';
 
 // ── Version history ─────────────────────────────────────────────────────
 
@@ -182,119 +174,5 @@ function LocalModelPanel({ formula, error }: { formula: string; error: string | 
 
 // ── Ask your data ──────────────────────────────────────────────────────
 
-export function AskDialog({ onClose, initial }: { onClose: () => void; initial?: string }) {
-  const model = useStore(s => s.model);
-  const tables = useStore(s => s.wb.tables);
-  const measures = useStore(s => s.wb.measures);
-  useStore(s => s.gen);
-  const [q, setQ] = useState(initial ?? '');
-  // the business analyst answers first; a plain chart answer is kept alongside it
-  const solve = (text: string) => ({ deep: analyze(text, useStore.getState().model), chart: answer(text, useStore.getState().model) });
-  const [state, setState] = useState<{ asked: string; deep: AnalystResult | null; chart: NlqResult | null; busy?: boolean } | null>(() => (initial ? { asked: initial, ...solve(initial) } : null));
-  const [tab, setTab] = useState(0);
-  const [showChart, setShowChart] = useState(false);
-  const res: NlqResult | null | 'none' = !state ? null : state.chart ?? (state.deep || state.busy ? null : 'none');
-  const suggestions = useMemo(() => {
-    // questions built from what the data is about, so they work on any file
-    const out: string[] = [];
-    const p = profileWorkbook(model)[0];
-    if (!p) return out;
-    const sp = (n: string) => n.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_]+/g, ' ').replace(/\s+(cr|inr|usd|rs|lakhs?|pct)$/i, '').trim().toLowerCase();
-    const noun = (n: string) => sp(n).replace(/\s*\b(name|title|id|code)\b\s*/g, ' ').trim() || p.subject.one;
-    const money = measures[0]?.name ?? (p.money ?? p.sums[0] ?? p.measures[0])?.name;
-    const cat = p.categories[0], ent = p.entities[0];
-    if (ent && money) out.push(`which ${noun(ent.name)} has the highest ${sp(money)}`);
-    if (cat && money) out.push(`which ${sp(cat.name)} has the lowest ${sp(money)}`);
-    if (ent && cat && money) out.push(`top 3 ${noun(ent.name)} by ${sp(money)} in each ${sp(cat.name)}`);
-    if (cat?.top[0] && p.subject.many !== 'rows') out.push(`how many ${p.subject.many} are in ${cat.top[0].label}`);
-    if (money && p.trendDate) out.push(`${sp(money)} by month`);
-    if (money) out.push(`what drives ${sp(money)}?`);
-    if (!out.length && tables[0]) out.push(`how many ${tables[0].name}`);
-    return out.slice(0, 5);
-  }, [model, tables, measures]);
-  const run = async (text = q) => {
-    const asked = text.trim();
-    if (!asked) return;
-    setQ(text); setTab(0); setShowChart(false);
-    // let "Reading your question" show before a big table is worked through
-    setState({ asked, deep: null, chart: null, busy: true });
-    await new Promise<void>(r => requestAnimationFrame(() => setTimeout(r, 0)));
-    const first = solve(asked);
-    // a real question that only matched one column ("where is the business creating sales but…") was not understood
-    const weak = !first.deep && !!first.chart && first.chart.confidence <= 0.6 && asked.split(/\s+/).length >= 7 && /\?\s*$|^\s*(where|why|which|what|how|is|are|does|do|did|should|can|could|would)\b/i.test(asked);
-    if (first.deep || (first.chart && !weak)) { setState({ asked, ...first }); return; }
-    // only a finished question the app can't read goes to the helper, with sheet and column names only
-    setState({ asked, deep: null, chart: null, busy: true });
-    const s = useStore.getState();
-    const outline = s.wb.tables.map(t => ({ name: t.name, columns: s.model.dataset(t.id)?.headers ?? [] }));
-    const lines = await askAssist(asked, outline, 5000);
-    let found: { deep: AnalystResult | null; chart: NlqResult | null } = { deep: null, chart: null };
-    for (const line of lines ? lines.split('\n') : []) {
-      const r = solve(line);
-      if (r.deep || r.chart) { found = r; break; }
-    }
-    // nothing better from the helper: keep the app's own reading
-    if (!found.deep && !found.chart) found = first;
-    setState(cur => (cur?.asked === asked ? { asked, ...found } : cur));
-  };
-  const addToReport = () => {
-    if (!res || res === 'none') return;
-    const s = useStore.getState();
-    if (!s.wb.reports.length) s.addReport(); else if (!s.activeReportId) s.setActiveReport(s.wb.reports[0].id);
-    s.setView('report');
-    s.addVisual({ ...res.visual });
-    s.toast('Added to the report. Change it anytime in the pane on the right.', 'success');
-    onClose();
-  };
-  const preview: Visual | null = res && res !== 'none' ? { ...res.visual, id: 'nlq-preview', layout: { x: 0, y: 0, w: 6, h: 6 } } : null;
-  const deep = state?.deep;
-  const items = deep ? [...deep.analyses.map(a => ({ kind: 'a' as const, a })), ...deep.lacking.map(l => ({ kind: 'l' as const, l }))] : [];
-  const cur = items[Math.min(tab, Math.max(0, items.length - 1))];
-  // the chart's answer in words, so a chart is never the whole answer
-  const said = useMemo(() => (res && res !== 'none' ? describeAnswer(res, model) : null), [res, model]);
-  // misspellings that were put right, shown so the reading can be checked
-  const readAs = useMemo(() => (state?.asked ? readQuestion(state.asked, model) : null), [state?.asked, model]);
-  const chartBlock = preview && res && res !== 'none' && (
-    <div className="mt-4">
-      {said && <p className="mb-2 rounded-lg bg-blue-50 p-3 text-sm font-medium leading-6 text-slate-800">{said}</p>}
-      <p className="mb-2 text-sm text-slate-600">{res.interpretation}</p>
-      <div className="h-72 rounded-lg border border-slate-200 bg-white pt-2">
-        <VisualBody visual={preview} filters={preview.filters} onCross={() => undefined} />
-      </div>
-      <div className="mt-3 flex justify-end"><Btn variant="primary" onClick={addToReport}><Plus className="h-4 w-4" />Add to report</Btn></div>
-    </div>
-  );
-  return (
-    <Modal title={<span className="flex items-center gap-2"><Sparkles className="h-4 w-4 text-blue-600" />Ask about your data</span>} onClose={onClose} width={860}>
-      {!tables.length ? <p className="text-sm text-slate-600">Create or import a table first, then ask questions like "revenue by region" or "where are we losing money?".</p> : (
-        <>
-          <form onSubmit={e => { e.preventDefault(); run(); }} className="flex gap-2">
-            <TextInput autoFocus value={q} onChange={e => setQ(e.target.value)} placeholder='Ask anything, e.g. "which employees are likely to leave and why?" or "top 10 customers by revenue"' />
-            <Btn variant="primary" type="submit" disabled={!q.trim() || !!state?.busy}>Ask</Btn>
-          </form>
-          {!state && <div className="mt-2 flex flex-wrap gap-1.5">{suggestions.map(sg => <button type="button" key={sg} onClick={() => run(sg)} className="rounded-full bg-slate-100 px-3 py-1 text-xs text-slate-700 hover:bg-blue-50 hover:text-blue-700">{sg}</button>)}</div>}
-          {state?.busy && <p className="mt-4 text-sm text-slate-500">Reading your question…</p>}
-          {!state?.busy && readAs && readAs.fixes.length > 0 && <p className="mt-2 text-xs text-slate-500">Read as: "{readAs.text}"</p>}
-          {res === 'none' && <p className="mt-4 text-sm text-amber-800">I couldn't match that to your data yet. Name a column (e.g. "{measures[0]?.name ?? 'Revenue'}") and what to group by ("by Region", "by month"), or ask a business question such as "what drives {measures[0]?.name ?? 'sales'}?".</p>}
-          {items.length > 0 && (
-            <div className="mt-4">
-              {items.length > 1 && (
-                <div className="mb-3 flex flex-wrap gap-1.5" role="tablist" aria-label="Answers">
-                  {items.map((it, k) => <button type="button" role="tab" aria-selected={k === tab} key={k} onClick={() => setTab(k)} className={cx('rounded-full px-3 py-1 text-xs', k === tab ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-700 hover:bg-blue-50')}>{it.kind === 'a' ? it.a.title : it.l.title}</button>)}
-                </div>
-              )}
-              <div className="max-h-[62vh] overflow-auto pr-1">
-                {cur?.kind === 'a' && <AnalysisAnswer key={tab} a={cur.a} onDone={onClose} />}
-                {cur?.kind === 'l' && <LackingNote l={cur.l} />}
-                {preview && !showChart && <button type="button" className="mt-3 text-xs text-blue-700 hover:underline" onClick={() => setShowChart(true)}>Just show it as a chart</button>}
-                {showChart && chartBlock}
-              </div>
-            </div>
-          )}
-          {!items.length && chartBlock}
-        </>
-      )}
-    </Modal>
-  );
-}
+export { AskDialog } from './AskChat';
 

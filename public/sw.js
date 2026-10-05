@@ -1,14 +1,44 @@
-// Offline support for the installed web app: app files are cached as they are
-// fetched, and served from the cache when the network is unavailable.
-const CACHE = 'meebi-v1';
+// Offline support for the installed web app. On install, every file the app needs (listed in
+// precache.json by the build) is cached, so it opens and works with no connection, including
+// screens not visited yet. Pages are fetched fresh when online; other files come from the cache.
+// A new build has a new version, and its cache replaces the old one.
 
-self.addEventListener('install', e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(['./', './index.html', './manifest.webmanifest', './icon.svg'])).then(() => self.skipWaiting()));
-});
+const PREFIX = 'meebi-';
+let current = PREFIX + 'boot';
+
+async function precache() {
+  try {
+    const res = await fetch('./precache.json', { cache: 'no-store' });
+    const { version, files } = await res.json();
+    current = PREFIX + version;
+    const cache = await caches.open(current);
+    // one by one, so a single missing file does not stop the rest
+    await Promise.all(['./', './index.html', ...files].map(f => cache.add(new Request(f, { cache: 'reload' })).catch(() => undefined)));
+    return current;
+  } catch {
+    const cache = await caches.open(current);
+    await cache.addAll(['./', './index.html', './manifest.webmanifest', './icon.svg']).catch(() => undefined);
+    return current;
+  }
+}
+
+self.addEventListener('install', e => { e.waitUntil(precache().then(() => self.skipWaiting())); });
 
 self.addEventListener('activate', e => {
-  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
+  e.waitUntil((async () => {
+    try {
+      const r = await fetch('./precache.json', { cache: 'no-store' });
+      current = PREFIX + (await r.json()).version;
+      // old versions go; offline, nothing is deleted
+      const keys = await caches.keys();
+      await Promise.all(keys.filter(k => k.startsWith(PREFIX) && k !== current).map(k => caches.delete(k)));
+    } catch { /* offline: keep what is cached */ }
+    await self.clients.claim();
+  })());
 });
+
+// a restarted worker finds its cache again
+caches.keys().then(keys => { const k = keys.filter(x => x.startsWith(PREFIX)); if (k.length === 1) current = k[0]; });
 
 self.addEventListener('fetch', e => {
   const req = e.request;
@@ -16,14 +46,13 @@ self.addEventListener('fetch', e => {
   const url = new URL(req.url);
   const sameOrigin = url.origin === self.location.origin;
   const font = /fonts\.(googleapis|gstatic)\.com$/.test(url.hostname);
-  if (!sameOrigin && !font) return;
-  // pages: network first (get updates), cache as fallback; assets: cache first (they are content-hashed)
+  if ((!sameOrigin && !font) || url.pathname.startsWith('/api/') || url.pathname.startsWith('/_vercel/') || url.pathname.endsWith('/precache.json')) return;
   if (req.mode === 'navigate') {
-    e.respondWith(fetch(req).then(res => { const copy = res.clone(); caches.open(CACHE).then(c => c.put('./index.html', copy)); return res; }).catch(() => caches.match('./index.html')));
+    e.respondWith(fetch(req).then(res => { const copy = res.clone(); caches.open(current).then(c => c.put('./index.html', copy)); return res; }).catch(() => caches.match('./index.html', { ignoreSearch: true })));
     return;
   }
-  e.respondWith(caches.match(req).then(hit => hit || fetch(req).then(res => {
-    if (res.ok || res.type === 'opaque') { const copy = res.clone(); caches.open(CACHE).then(c => c.put(req, copy)); }
+  e.respondWith(caches.match(req, { ignoreSearch: true }).then(hit => hit || fetch(req).then(res => {
+    if (res.ok || res.type === 'opaque') { const copy = res.clone(); caches.open(current).then(c => c.put(req, copy)); }
     return res;
   })));
 });

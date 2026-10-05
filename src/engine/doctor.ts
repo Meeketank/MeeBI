@@ -38,25 +38,34 @@ export function diagnose(wb: Workbook, model: Model): DoctorIssue[] {
     const rows = ds.rowCount;
     ds.headers.forEach((h, i) => {
       const col = ds.cols[i];
-      const texts = col.filter((v): v is string => typeof v === 'string' && v !== '');
+      // each distinct text is checked once and counted by how often it appears (fast on big tables)
+      const counts = new Map<string, number>();
+      let textCount = 0;
+      for (const v of col) if (typeof v === 'string' && v !== '') { counts.set(v, (counts.get(v) ?? 0) + 1); textCount++; }
+      const distinct = [...counts.keys()];
+      const countWhere = (test: (v: string) => boolean) => { let k = 0; for (const [v, c] of counts) if (test(v)) k += c; return k; };
       // extra spaces
-      const spaced = texts.filter(v => v !== v.replace(/\s+/g, ' ').trim()).length;
+      const spaced = countWhere(v => v !== v.replace(/\s+/g, ' ').trim());
       if (spaced) out.push({ id: id(), tableId: t.id, table: t.name, column: h, kind: 'spaces', count: spaced, severity: spaced / rows > 0.05 ? 'medium' : 'low',
         title: `${spaced.toLocaleString()} values in ${h} have extra spaces`, detail: 'Hidden spaces make "North" and "North " count as different values in filters and totals.', fix: { kind: 'transform', column: h, op: 'trim' }, fixLabel: 'Trim spaces' });
       // numbers stored as text
-      const numText = texts.filter(v => NUMERIC_TEXT.test(v)).length;
-      if (numText && numText >= texts.length * 0.8 && numText >= 2) out.push({ id: id(), tableId: t.id, table: t.name, column: h, kind: 'numberText', count: numText, severity: 'high',
-        title: `${h} holds numbers stored as text`, detail: `${numText.toLocaleString()} values like "${texts.find(v => NUMERIC_TEXT.test(v))}" can't be summed or charted until converted.`, fix: { kind: 'transform', column: h, op: 'toNumber' }, fixLabel: 'Convert to numbers' });
-      // dates stored as text
-      else if (texts.length >= 2 && ds.types[i] !== 'date') {
-        const dateText = texts.filter(v => /\d/.test(v) && /[-/.\s]/.test(v) && typeof parseInput(v, wb.settings.dateOrder).value === 'number' && !NUMERIC_TEXT.test(v)).length;
-        if (dateText >= texts.length * 0.8) out.push({ id: id(), tableId: t.id, table: t.name, column: h, kind: 'dateText', count: dateText, severity: 'high',
-          title: `${h} holds dates stored as text`, detail: `Values like "${texts[0]}" are text, so they can't be grouped by month or year.`, fix: { kind: 'transform', column: h, op: 'toDate' }, fixLabel: 'Convert to dates' });
+      const numText = countWhere(v => NUMERIC_TEXT.test(v));
+      if (numText && numText >= textCount * 0.8 && numText >= 2) out.push({ id: id(), tableId: t.id, table: t.name, column: h, kind: 'numberText', count: numText, severity: 'high',
+        title: `${h} holds numbers stored as text`, detail: `${numText.toLocaleString()} values like "${distinct.find(v => NUMERIC_TEXT.test(v))}" can't be summed or charted until converted.`, fix: { kind: 'transform', column: h, op: 'toNumber' }, fixLabel: 'Convert to numbers' });
+      // dates stored as text (a sample of distinct values first, so a column of names is ruled out quickly)
+      else if (textCount >= 2 && ds.types[i] !== 'date') {
+        const looksDate = (v: string) => /\d/.test(v) && /[-/.\s]/.test(v) && typeof parseInput(v, wb.settings.dateOrder).value === 'number' && !NUMERIC_TEXT.test(v);
+        const sample = distinct.slice(0, 50);
+        if (sample.filter(looksDate).length >= sample.length * 0.5) {
+          const dateText = countWhere(looksDate);
+          if (dateText >= textCount * 0.8) out.push({ id: id(), tableId: t.id, table: t.name, column: h, kind: 'dateText', count: dateText, severity: 'high',
+            title: `${h} holds dates stored as text`, detail: `Values like "${distinct[0]}" are text, so they can't be grouped by month or year.`, fix: { kind: 'transform', column: h, op: 'toDate' }, fixLabel: 'Convert to dates' });
+        }
       }
       // the same value spelled differently (case / spacing)
       if (ds.types[i] === 'text') {
         const groups = new Map<string, Map<string, number>>();
-        for (const v of texts) { const k = v.replace(/\s+/g, ' ').trim().toLowerCase(); const g = groups.get(k) ?? new Map(); g.set(v, (g.get(v) ?? 0) + 1); groups.set(k, g); }
+        for (const [v, c] of counts) { const k = v.replace(/\s+/g, ' ').trim().toLowerCase(); const g = groups.get(k) ?? new Map(); g.set(v, (g.get(v) ?? 0) + c); groups.set(k, g); }
         if (groups.size <= 500) {
           const map: Record<string, string> = {};
           let affected = 0, examples: string[] = [];

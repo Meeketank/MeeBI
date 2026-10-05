@@ -111,6 +111,20 @@ export class CalcEngine {
     return raw;
   }
 
+  /** Displayed values of one column from row r1 to r2 (a fast path for plain typed values). */
+  columnValues(sid: string, r1: number, r2: number, c: number): Value[] {
+    const sheet = this.sheets.get(sid);
+    const n = Math.max(0, r2 - r1 + 1);
+    const out: Value[] = new Array(n);
+    if (!sheet || this.sandbox) { for (let i = 0; i < n; i++) out[i] = this.getValue(sid, r1 + i, c); return out; }
+    const rows = sheet.rows;
+    for (let i = 0; i < n; i++) {
+      const raw = rows[r1 + i]?.[c] ?? null;
+      out[i] = typeof raw === 'number' || typeof raw === 'boolean' || (typeof raw === 'string' && raw !== '' && raw[0] !== '=') ? raw : this.getValue(sid, r1 + i, c);
+    }
+    return out;
+  }
+
   /** Spill info for rendering the blue spill border. */
   spillRangeAt(sid: string, r: number, c: number): Range | null {
     const key = fk(sid, K(r, c));

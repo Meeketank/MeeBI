@@ -18,7 +18,7 @@ export function LoadingScreen() {
   const pct = Math.round(loading.done * 100);
   const secs = Math.max(0, Math.round((Date.now() - loading.startedAt) / 1000));
   return (
-    <div className="fixed inset-0 z-[200] flex items-center justify-center bg-slate-900/40 px-4 backdrop-blur-[2px]" role="alertdialog" aria-busy="true" aria-label={`Opening ${loading.title}`}>
+    <div className="fixed inset-0 z-[200] flex items-center justify-center bg-slate-900/40 px-4 backdrop-blur-[2px]" role="alertdialog" aria-busy="true" aria-label={loading.title}>
       <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
         <div className="flex items-center gap-3">
           <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white"><FileSpreadsheet className="h-5 w-5" /></span>
@@ -32,7 +32,7 @@ export function LoadingScreen() {
           <div className="h-full rounded-full bg-blue-600 transition-[width] duration-300 ease-out" style={{ width: `${Math.max(2, pct)}%` }} />
         </div>
         <p className="mt-3 text-xs leading-5 text-slate-500">
-          {secs >= 3 ? `${secs} seconds so far. ` : ''}The file is read in the background, so this page stays responsive. Once it is open it is kept in this browser, and reopening it later is much quicker.
+          {secs >= 3 ? `${secs} seconds so far. ` : ''}{loading.note ?? 'The file is read in the background, so this page stays responsive. Once it is open it is kept in this browser, and reopening it later is much quicker.'}
         </p>
       </div>
     </div>
