@@ -81,7 +81,7 @@ export const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /** Remove long dashes from any text that reaches the person (house style). */
 export function tidy(s: string): string {
-  return s.replace(new RegExp(`\\s*[${String.fromCharCode(8211, 8212)}]\\s*`, 'g'), ', ').replace(/\s+([,.])/g, '$1').replace(/\.\./g, '.');
+  return s.replace(new RegExp(`\\s*[${String.fromCharCode(8211, 8212)}]\\s*`, 'g'), ', ').replace(/\s+([,.])(?![\w#+])/g, '$1').replace(/\.\./g, '.');
 }
 
 /** A field's label in a sentence: "Total Sales", "average Discount". */
@@ -104,5 +104,13 @@ export function labelOf(model: Model, f: FieldRef): string {
 export function sayScope(scope: string[]): string {
   if (!scope.length) return '';
   const parts = scope.map(s => (/^(in|for|with|where) /.test(s) ? s : /^not /.test(s) ? `excluding ${s.slice(4)}` : `for ${s}`));
-  return ' ' + parts.map((x, i) => (i && /^where /.test(x) && /^where /.test(parts[i - 1]) ? x.replace(/^where /, 'and ') : x)).join(', ');
+  // "where Skills includes Java and Selenium", not "where Skills includes Java, and Skills includes Selenium"
+  const merged: string[] = [];
+  for (const x of parts) {
+    const prev = merged[merged.length - 1];
+    const m = /^where (.+? (?:includes|is)) (.+)$/.exec(x), pm = prev && /^where (.+? (?:includes|is)) (.+)$/.exec(prev);
+    if (m && pm && m[1] === pm[1] && / includes$/.test(m[1])) { merged[merged.length - 1] = `${prev} and ${m[2]}`; continue; }
+    merged.push(x);
+  }
+  return ' ' + merged.map((x, i) => (i && /^where /.test(x) && /^where /.test(merged[i - 1]) ? x.replace(/^where /, 'and ') : x)).reduce((a, x, i) => (i === 0 ? x : /^and /.test(x) ? `${a} ${x}` : `${a}, ${x}`), '');
 }

@@ -73,7 +73,7 @@ export type FilterCriterion =
   | { kind: 'values'; values: string[] }              // keep only these display strings
   | { kind: 'condition'; op: CondOp; value: string; value2?: string };
 
-export type CondOp = 'eq' | 'neq' | 'gt' | 'gte' | 'lt' | 'lte' | 'between' | 'contains' | 'notContains' | 'begins' | 'ends' | 'blank' | 'notBlank' | 'top10' | 'aboveAvg' | 'belowAvg' | 'duplicate' | 'unique' | 'bottom10' | 'top10pct' | 'bottom10pct';
+export type CondOp = 'eq' | 'neq' | 'has' | 'hasNot' | 'gt' | 'gte' | 'lt' | 'lte' | 'between' | 'contains' | 'notContains' | 'begins' | 'ends' | 'blank' | 'notBlank' | 'top10' | 'aboveAvg' | 'belowAvg' | 'duplicate' | 'unique' | 'bottom10' | 'top10pct' | 'bottom10pct';
 
 export interface AutoFilter {
   range: Range;                                       // header row is range.r1
@@ -375,7 +375,9 @@ export interface Visual {
     numberFormat?: string;
     text?: string;          // text box content
     fontSize?: number;
-    slicerStyle?: 'list' | 'dropdown' | 'buttons' | 'between';
+    slicerStyle?: 'list' | 'dropdown' | 'buttons' | 'horizontal' | 'between';
+    singleSelect?: boolean; // slicers: one item at a time
+    allPages?: boolean;     // slicers: the selection filters every page of the report, not only this one
     target?: number;        // gauge max
     trend?: boolean;        // linear trend line
     forecast?: number;      // periods to forecast along the trend

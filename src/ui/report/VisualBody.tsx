@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Chart as ChartJS, CategoryScale, LinearScale, BarElement, LineElement, PointElement, ArcElement, Tooltip, Legend, Filler,
   type ChartOptions, type Plugin, type ChartData,
@@ -18,6 +19,7 @@ import { toggleSelection, splitMultiples, treeLevels, treeFilters, bestSplit } f
 import { cx } from '../common';
 import { BLANK_KEY, type CatKey } from '../../engine/model';
 import { narrative } from '../../engine/insights';
+import { listItems } from '../../engine/conditions';
 
 ChartJS.register(CategoryScale, LinearScale, BarElement, LineElement, PointElement, ArcElement, Tooltip, Legend, Filler);
 
@@ -656,64 +658,102 @@ function MatrixVisual({ visual: v, filters, cross, onCross, onPointMenu, onHover
 function SlicerVisual({ visual: v, filters }: BodyProps) {
   const model = useStore(s => s.model);
   const [q, setQ] = useState('');
+  const [open, setOpen] = useState<DOMRect | null>(null);
   const field: FieldRef | undefined = v.category[0];
   const job = useScheduled('s' + JSON.stringify([field, filters]), () => (field ? distinctValues(model, field, filters, 3000) : []), !!field);
-  const options = job.value ?? [];
+  const raw = job.value ?? [];
+  // cells that hold lists ("Testing, Selenium, Java"): the slicer offers the items, and keeps rows holding any picked one
+  const items = useMemo(() => (raw.length ? listItems(raw.map(o => o.label)) : undefined), [raw]);
+  const options = useMemo(() => (items ? [...items].sort(cmpText).map(x => ({ key: x, label: x })) : raw), [items, raw]);
   if (!field) return <Placeholder v={v} text="Add a field to filter the page by." />;
   if (job.value === undefined) return <VisualSkeleton v={v} />;
-  const selected = new Set(v.filters[0]?.values ?? []);
-  const setSel = (keys: string[] | undefined) => useStore.getState().setVisualFiltersSilently(v.id, keys && keys.length ? [{ field, values: keys }] : []);
+  const f0 = v.filters[0];
+  const selected = new Set(items ? (f0?.op === 'has' && f0.value ? f0.value.split('|') : []) : f0?.values ?? []);
+  const single = !!v.format.singleSelect;
+  const setSel = (keys: string[] | undefined) => useStore.getState().setVisualFiltersSilently(v.id, keys && keys.length ? [items ? { field, op: 'has', value: keys.join('|') } : { field, values: keys }] : []);
   const toggle = (k: string, multi: boolean) => {
-    if (multi) { const n = new Set(selected); if (n.has(k)) n.delete(k); else n.add(k); setSel([...n]); return; }
+    if (multi && !single) { const n = new Set(selected); if (n.has(k)) n.delete(k); else n.add(k); setSel([...n]); return; }
     setSel(selected.size === 1 && selected.has(k) ? undefined : [k]);
   };
+  const labelOf = (o: { key: string; label: string }) => (o.key === BLANK_KEY ? '(Blank)' : o.label);
   const style = v.format.slicerStyle ?? 'list';
   if (style === 'between') return <RangeSlicer v={v} field={field} />;
   const shown = options.filter(o => o.label.toLowerCase().includes(q.toLowerCase()));
+  const search = (
+    <div className="relative mb-1">
+      <Search className="pointer-events-none absolute left-2 top-1.5 h-3.5 w-3.5 text-slate-400" />
+      <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search" className="h-7 w-full rounded border border-slate-200 pl-7 text-xs focus:border-blue-500 focus:outline-none" />
+    </div>
+  );
+  const checks = (
+    <>
+      {!single && (
+        <label className="flex items-center gap-2 py-0.5 font-medium text-slate-700">
+          <input type="checkbox" checked={!selected.size} onChange={() => setSel(undefined)} className="accent-blue-600" /> Select all
+        </label>
+      )}
+      {shown.map(o => (
+        <label key={o.key} className="flex items-center gap-2 py-0.5 text-slate-700">
+          <input type={single ? 'radio' : 'checkbox'} name={`sl-${v.id}`} className="accent-blue-600" checked={selected.has(o.key)} onChange={() => toggle(o.key, true)} onClick={() => { if (single && selected.has(o.key)) setSel(undefined); }} />
+          <span className="truncate">{labelOf(o)}</span>
+        </label>
+      ))}
+    </>
+  );
   if (style === 'dropdown') {
+    const said = !selected.size ? 'All' : selected.size === 1 ? labelOf(options.find(o => selected.has(o.key)) ?? { key: [...selected][0], label: [...selected][0] }) : `${selected.size} selected`;
     return (
-      <div className="px-3 py-1">
-        <select multiple={false} value={selected.size === 1 ? [...selected][0] : ''} onChange={e => setSel(e.target.value ? [e.target.value] : undefined)} className="h-8 w-full rounded-md border border-slate-300 px-2 text-sm">
-          <option value="">All</option>
-          {options.map(o => <option key={o.key} value={o.key}>{o.key === BLANK_KEY ? '(Blank)' : o.label}</option>)}
-        </select>
+      <div className="relative px-3 py-1">
+        <button type="button" onClick={e => { const r = e.currentTarget.getBoundingClientRect(); setOpen(o => (o ? null : r)); }} aria-expanded={!!open} className="flex h-8 w-full items-center justify-between rounded-md border border-slate-300 bg-white px-2 text-left text-sm text-slate-800 hover:border-slate-400">
+          <span className="truncate">{said}</span><span className="text-slate-400" aria-hidden>▾</span>
+        </button>
+        {open && (
+          <FloatingPanel at={open} onClose={() => setOpen(null)}>
+            {options.length > 8 && search}
+            {checks}
+          </FloatingPanel>
+        )}
       </div>
     );
   }
-  if (style === 'buttons') {
+  if (style === 'buttons' || style === 'horizontal') {
     return (
-      <div className="flex h-full flex-wrap content-start gap-1.5 overflow-auto px-3 py-1">
-        <button type="button" onClick={() => setSel(undefined)} className={cx('rounded-full border px-3 py-1 text-xs', !selected.size ? 'border-blue-600 bg-blue-600 text-white' : 'border-slate-300 text-slate-700 hover:bg-slate-50')}>All</button>
+      <div className={cx('flex h-full gap-1.5 px-3 py-1', style === 'horizontal' ? 'items-start overflow-x-auto overflow-y-hidden whitespace-nowrap' : 'flex-wrap content-start overflow-auto')}>
+        {!single && <button type="button" onClick={() => setSel(undefined)} className={cx('shrink-0 rounded-full border px-3 py-1 text-xs', !selected.size ? 'border-blue-600 bg-blue-600 text-white' : 'border-slate-300 text-slate-700 hover:bg-slate-50')}>All</button>}
         {options.map(o => (
-          <button type="button" key={o.key} onClick={e => toggle(o.key, e.ctrlKey || e.metaKey)} title="Ctrl+click to select several"
-            className={cx('rounded-full border px-3 py-1 text-xs', selected.has(o.key) ? 'border-blue-600 bg-blue-600 text-white' : 'border-slate-300 text-slate-700 hover:bg-slate-50')}>{o.label}</button>
+          <button type="button" key={o.key} onClick={e => toggle(o.key, e.ctrlKey || e.metaKey)} title={single ? undefined : 'Ctrl+click to select several'}
+            className={cx('shrink-0 rounded-full border px-3 py-1 text-xs', selected.has(o.key) ? 'border-blue-600 bg-blue-600 text-white' : 'border-slate-300 text-slate-700 hover:bg-slate-50')}>{labelOf(o)}</button>
         ))}
       </div>
     );
   }
   return (
     <div className="flex h-full flex-col px-3 pb-2">
-      {options.length > 8 && (
-        <div className="relative mb-1">
-          <Search className="pointer-events-none absolute left-2 top-1.5 h-3.5 w-3.5 text-slate-400" />
-          <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search" className="h-7 w-full rounded border border-slate-200 pl-7 text-xs focus:border-blue-500 focus:outline-none" />
-        </div>
-      )}
-      <div className="min-h-0 flex-1 overflow-auto text-sm">
-        <label className="flex items-center gap-2 py-0.5 font-medium text-slate-700">
-          <input type="checkbox" checked={!selected.size} onChange={() => setSel(undefined)} className="accent-blue-600" /> Select all
-        </label>
-        {shown.map(o => (
-          <label key={o.key} className="flex items-center gap-2 py-0.5 text-slate-700">
-            <input type="checkbox" className="accent-blue-600" checked={selected.has(o.key)} onChange={() => { const n = new Set(selected); if (n.has(o.key)) n.delete(o.key); else n.add(o.key); setSel([...n]); }} />
-            <span className="truncate">{o.label}</span>
-          </label>
-        ))}
-      </div>
+      {options.length > 8 && search}
+      <div className="min-h-0 flex-1 overflow-auto text-sm">{checks}</div>
     </div>
   );
 }
 
+/** A list that opens below a button, drawn over the page so the visual's frame doesn't cut it off. */
+function FloatingPanel({ at, onClose, children }: { at: DOMRect; onClose: () => void; children: React.ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const away = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) onClose(); };
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    const t = window.setTimeout(() => document.addEventListener('mousedown', away), 0);
+    document.addEventListener('keydown', key);
+    return () => { window.clearTimeout(t); document.removeEventListener('mousedown', away); document.removeEventListener('keydown', key); };
+  }, [onClose]);
+  const below = window.innerHeight - at.bottom > 220;
+  return createPortal(
+    <div ref={ref} role="listbox" onMouseDown={e => e.stopPropagation()} className="fixed z-[60] max-h-64 overflow-auto rounded-md border border-slate-200 bg-white p-2 text-sm shadow-lg"
+      style={{ left: at.left, width: Math.max(at.width, 180), ...(below ? { top: at.bottom + 4 } : { bottom: window.innerHeight - at.top + 4 }) }}>
+      {children}
+    </div>, document.body);
+}
+
+const cmpText = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true });
 
 /** Squarified treemap layout (Bruls et al.). Returns one rectangle per value, in input order. */
 function squarify(values: number[], x: number, y: number, w: number, h: number): { x: number; y: number; w: number; h: number }[] {

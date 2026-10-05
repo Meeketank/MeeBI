@@ -71,7 +71,7 @@ export function solvePlan(p: Plan, model: Model): Reply | null {
           const all = num(model.fieldValue(value, rest));
           const peers = runQuery(model, { category: [vf.field], values: [value], filters: rest, sort: { by: 'value', dir: 'desc' }, maxGroups: 3000 });
           const rank = peers.rows.findIndex(r => r.keys[0].key === vf.values![0]) + 1;
-          if (all > 0) points.push(`That is ${pct(x / all)} of all ${label}${rank ? `, ${ordinal(rank)} of ${peers.rows.length} by ${model.fieldLabel(vf.field)}` : ''}.`);
+          if (all > 0) points.push(`That is ${pct(x / all)} of all ${label.replace(/^number of /, '')}${rank ? `, ${ordinal(rank)} of ${peers.rows.length} by ${model.fieldLabel(vf.field)}` : ''}.`);
         }
         if (tf && !p.filters.some(fl => fl.values)) {
           const all = num(model.fieldValue(value, []));

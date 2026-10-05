@@ -10,7 +10,7 @@ import type { CondOp } from '../engine/types';
 import type { StatFn } from './runtime';
 import { matchHeaders, distance, normHeader } from './block';
 import { translateFinance } from './finance-english';
-import { readRowConditions, type ColumnInfo } from '../engine/conditions';
+import { readRowConditions, fixPercents, type ColumnInfo } from '../engine/conditions';
 
 export interface EnglishStep { say: string; code: string }
 export interface EnglishProgram { steps: EnglishStep[]; code: string; problems: string[] }
@@ -53,7 +53,7 @@ const COLORS: Record<string, string> = {
 };
 
 const OP_SAY: Record<string, string> = {
-  eq: 'is', neq: 'is not', gt: 'is more than', gte: 'is at least', lt: 'is less than', lte: 'is at most', between: 'is between', contains: 'contains',
+  eq: 'is', neq: 'is not', has: 'includes', hasNot: "doesn't include", gt: 'is more than', gte: 'is at least', lt: 'is less than', lte: 'is at most', between: 'is between', contains: 'contains',
   notContains: "doesn't contain", begins: 'starts with', ends: 'ends with', blank: 'is empty', notBlank: 'is not empty',
 };
 
@@ -70,6 +70,7 @@ const ordinal = (n: number) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['
 export function describeCond(c: Cond): string {
   if (c.op === 'any') return `(${(c.any ?? []).map(describeCond).join(' or ')})`;
   const col = c.column ? `${c.column} ` : 'value ';
+  if ((c.op === 'has' || c.op === 'hasNot') && c.value.includes('|')) { const vs = c.value.split('|').map(v => `"${v}"`); return `${col}${OP_SAY[c.op]} ${vs.slice(0, -1).join(', ')} or ${vs[vs.length - 1]}`; }
   if (c.op === 'oneOf' || c.op === 'noneOf') { const vs = c.value.split('|').map(v => `"${v}"`); return `${col}${c.op === 'noneOf' ? 'is not' : 'is'} ${vs.length > 1 ? `${vs.slice(0, -1).join(', ')} or ${vs[vs.length - 1]}` : vs[0]}`; }
   if (c.op === 'blank' || c.op === 'notBlank') return `${col}${OP_SAY[c.op]}`;
   if (c.op === 'between') return `${col}is between ${c.value} and ${c.value2}`;
@@ -237,7 +238,7 @@ function tidyCond(body: string): string {
 
 /** Translate English instructions to a macro. `sheetNames` lets it confirm sheet names. */
 /** What each column of a sheet holds (for understanding values people type, like "Pune" or "non-billable"). */
-export interface ColumnValues { [heading: string]: { values: string[]; numeric: boolean } }
+export interface ColumnValues { [heading: string]: { values: string[]; numeric: boolean; items?: string[] } }
 
 export function translateEnglish(input: string, sheetNames: string[] = [], headersOf: (sheet: string | null) => string[] = () => [], valuesOf: (sheet: string | null) => ColumnValues = () => ({})): EnglishProgram {
   // "create a measure for revenue year to date": the data model writes the DAX
@@ -740,12 +741,18 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
     const hadVerb = verbs.test(t) || /^\s*excluding\b/.test(t);
     t = t.replace(verbs, ' ');
     if (!hadVerb && !target && !/^\s*(?:only|rows|records|entries|where|whose|with|all|everyone|every|those|the)\b/i.test(t)) return false;
-    const info: ColumnInfo[] = Object.entries(source ? valuesOf(source) : sheetValues()).map(([name, x]) => ({ name, numeric: x.numeric, values: x.values }));
+    const info: ColumnInfo[] = Object.entries(source ? valuesOf(source) : sheetValues()).map(([name, x]) => ({ name, numeric: x.numeric, values: x.values, items: x.items }));
     if (!info.length) return false;
     const r = readRowConditions(t, info, { quoted: vals, nouns: [...sheetNames, ...(sheetName ? [sheetName] : [])] });
+    if (r.unclear && r.unsupported && !r.leftovers.length) {
+      // "more than 10 years experience" with Xoriant Experience and Total Experience: ask, don't guess
+      const cs = r.unclear.columns;
+      problems.push(`"${r.unclear.word}" could mean ${cs.slice(0, -1).join(', ')} or ${cs[cs.length - 1]}. Say which one, for example "${cs[cs.length - 1]} more than 10".`);
+      return true;
+    }
     if (!r.conds.length || r.leftovers.length || r.unsupported) return false;
     const toCond = (c: (typeof r.conds)[number]): Cond => ({ column: c.column, op: c.op, value: c.value, value2: c.value2, any: c.any?.map(toCond) });
-    const conds: Cond[] = r.conds.map(toCond);
+    const conds: Cond[] = fixPercents(r.conds, col => (info.find(x => x.name === col)?.values ?? []).map(Number)).map(toCond);
     const hasAny = conds.some(c => c.op === 'any');
     if (source && source.toLowerCase() !== (sheetName ?? '').toLowerCase()) {
       sheetName = source; filters = [];

@@ -54,6 +54,22 @@ export function addSlicerToAllPages(report: Report, visualId: string, newId: () 
   return { report: { ...report, pages }, added };
 }
 
+/** A copy of a visual on every other page, at the same place (a heading card, a chart every page should show). */
+export function copyVisualToAllPages(report: Report, visualId: string, newId: () => string): { report: Report; added: number } {
+  let src: Visual | undefined;
+  for (const p of report.pages) for (const v of p.visuals) if (v.id === visualId) src = v;
+  if (!src) return { report, added: 0 };
+  if (src.type === 'slicer') return addSlicerToAllPages(report, visualId, newId);
+  const same = (v: Visual) => v.type === src!.type && JSON.stringify([v.category, v.values, v.series, v.filters]) === JSON.stringify([src!.category, src!.values, src!.series, src!.filters]);
+  let added = 0;
+  const pages = report.pages.map(p => {
+    if (p.tooltip || p.visuals.some(v => v.id === visualId || same(v))) return p;
+    added++;
+    return { ...p, visuals: [...p.visuals, { ...src!, id: newId() }] };
+  });
+  return { report: { ...report, pages }, added };
+}
+
 export const syncGroupFor = (v: Visual) => {
   const f = v.category[0];
   return f ? `${f.table ?? ''}:${(f.column ?? f.measure ?? '').toLowerCase()}:${f.dateLevel ?? ''}` : v.id;

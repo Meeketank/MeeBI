@@ -29,6 +29,8 @@ export interface Reply {
   topic?: Topic;
   /** how sure the reading is, 0 to 1 */
   confidence: number;
+  /** the question could mean more than one thing: each choice asks it one way */
+  choices?: { label: string; ask: string }[];
 }
 
 /** A visual on the page being looked at, with its numbers for the current filters. */

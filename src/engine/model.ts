@@ -13,6 +13,7 @@ import { parseCached } from './calc';
 import { FormulaSyntaxError, type Node } from './formula/parser';
 import { daxToFormula } from './dax';
 import { calendarRows, modelDateRange, wholeYears, fiscalStart } from './calendar';
+import { ITEM_SPLIT } from './conditions';
 
 export type ColType = 'number' | 'date' | 'text' | 'bool';
 
@@ -1288,6 +1289,12 @@ export function makeConditionTest(op: CondOp, value: string, value2?: string): (
     case 'lt': return v => typeof v === 'number' ? v < n : compareValues(str(v), low) < 0;
     case 'lte': return v => typeof v === 'number' ? v <= n : compareValues(str(v), low) <= 0;
     case 'between': return v => { const x = num(v); return x >= Math.min(n, n2) && x <= Math.max(n, n2); };
+    case 'has': case 'hasNot': {
+      // list cells ("Testing, Selenium"): one of the items is one of the values asked for
+      const want = new Set(value.split('|').map(x => x.trim().toLowerCase()).filter(Boolean));
+      const has = (v: Value) => str(v).split(ITEM_SPLIT).some(x => want.has(x.trim()));
+      return op === 'has' ? has : v => !has(v);
+    }
     case 'contains': return v => str(v).includes(low);
     case 'notContains': return v => !str(v).includes(low);
     case 'begins': return v => str(v).startsWith(low);
@@ -1299,7 +1306,7 @@ export function makeConditionTest(op: CondOp, value: string, value2?: string): (
 }
 
 export const COND_LABEL: Record<CondOp, string> = {
-  eq: 'equals', neq: 'does not equal', gt: 'greater than', gte: 'greater or equal', lt: 'less than', lte: 'less or equal',
+  eq: 'equals', neq: 'does not equal', has: 'has the item', hasNot: 'lacks the item', gt: 'greater than', gte: 'greater or equal', lt: 'less than', lte: 'less or equal',
   between: 'between', contains: 'contains', notContains: 'does not contain', begins: 'begins with', ends: 'ends with',
   blank: 'is blank', notBlank: 'is not blank', top10: 'top 10', aboveAvg: 'above average', belowAvg: 'below average',
   duplicate: 'duplicate values', unique: 'unique values', bottom10: 'bottom 10', top10pct: 'top 10%', bottom10pct: 'bottom 10%',

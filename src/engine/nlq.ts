@@ -9,9 +9,10 @@ import { readQuestion } from './vocabulary';
 import { profileWorkbook, sensibleAgg, pluralize as plural0 } from './understand';
 import { editDistance } from './english';
 import { SYNONYMS, conceptsOfName } from './analyst/frame';
-import { looseNames, stemWord } from './conditions';
+import { looseNames, sharedWords, stemWord, shortFor } from './conditions';
 
-export interface Phrase { words: string[]; kind: 'measure' | 'column' | 'table' | 'value'; ref: FieldRef; tableId?: string; value?: string; type?: string }
+/** alts: other headings the same words could mean ("experience" for Xoriant Experience or Total Experience) */
+export interface Phrase { words: string[]; kind: 'measure' | 'column' | 'table' | 'value'; ref: FieldRef; tableId?: string; value?: string; type?: string; alts?: FieldRef[] }
 
 export interface NlqResult { visual: Omit<Visual, 'id' | 'layout'>; interpretation: string; confidence: number }
 
@@ -80,19 +81,39 @@ export function buildPhrases(model: Model): Phrase[] {
       }
     });
   }
+  // a word several headings share ("experience"): it means one of them, but which is for the person to say
   for (const t of model.wb.tables) {
     const ds = model.dataset(t.id);
     if (!ds) continue;
+    for (const [w, hs] of sharedWords(ds.headers)) {
+      if (taken.has(w) || claimed.has(t.id + '|' + w)) continue;
+      claimed.add(t.id + '|' + w); claimed.add(w);
+      const refs = hs.map(h => ({ table: t.id, column: h }));
+      const types = hs.map(h => ds.types[ds.headers.indexOf(h)]);
+      // only headings of one kind (all numbers, or all text) are alternatives to each other
+      if (new Set(types).size !== 1) continue;
+      out.push({ words: [w], kind: 'column', ref: refs[0], tableId: t.id, type: types[0], alts: refs });
+    }
+  }
+  for (const t of model.wb.tables) {
+    const ds = model.dataset(t.id);
+    if (!ds) continue;
+    // an everyday word that fits several headings of one kind ("tenure" for two experience columns) is a choice too
+    const bySyn = new Map<string, number[]>();
     ds.headers.forEach((h, i) => {
-      for (const c of conceptsOfName(h)) {
-        for (const syn of SYNONYMS[c] ?? []) {
-          const w = norm(syn);
-          if (taken.has(w) || claimed.has(w)) continue;
-          claimed.add(w);
-          out.push({ words: w.split(' '), kind: 'column', ref: { table: t.id, column: h }, tableId: t.id, type: ds.types[i] });
-        }
+      for (const c of conceptsOfName(h)) for (const syn of SYNONYMS[c] ?? []) {
+        const w = norm(syn);
+        if (taken.has(w) || claimed.has(w)) continue;
+        const l = bySyn.get(w) ?? bySyn.set(w, []).get(w)!;
+        if (!l.includes(i)) l.push(i);
       }
     });
+    for (const [w, idx] of bySyn) {
+      claimed.add(w);
+      const same = idx.filter(i => ds.types[i] === ds.types[idx[0]]);
+      const refs = same.map(i => ({ table: t.id, column: ds.headers[i] }));
+      out.push({ words: w.split(' '), kind: 'column', ref: refs[0], tableId: t.id, type: ds.types[idx[0]], ...(refs.length > 1 ? { alts: refs } : {}) });
+    }
   }
   return out;
 }
@@ -106,7 +127,7 @@ export function matchPhrases(tokens: string[], phrases: Phrase[]): { start: numb
       const n = p.words.length;
       if (n === 0 || i + n > tokens.length) continue;
       let ok = true;
-      for (let j = 0; j < n; j++) { const a = tokens[i + j], b = p.words[j]; if (a !== b && plural(a) !== plural(b) && !(a.length >= 4 && b.length >= 4 && p.kind !== 'value' && (editDistance(a, b, 1) <= 1 || stemWord(a) === stemWord(b)))) { ok = false; break; } }
+      for (let j = 0; j < n; j++) { const a = tokens[i + j], b = p.words[j]; if (a !== b && plural(a) !== plural(b) && !(a.length >= 4 && b.length >= 4 && p.kind !== 'value' && (editDistance(a, b, 1) <= 1 || stemWord(a) === stemWord(b))) && !(p.kind !== 'value' && shortFor(a, b, n > 1))) { ok = false; break; } }
       if (!ok) continue;
       // prefer longer phrases, then measures > columns > tables > values
       const rank = { measure: 3, column: 2, table: 1, value: 0 }[p.kind];

@@ -53,7 +53,7 @@ export type MacroCondition = [string, MacroOp?, unknown?, unknown?] | { any: Mac
 const OPS: Record<string, CondOp> = { '=': 'eq', is: 'eq', '!=': 'neq', '<>': 'neq', '>': 'gt', '>=': 'gte', '<': 'lt', '<=': 'lte' };
 const toOp = (op: string): CondOp => OPS[op] ?? (op as CondOp);
 /** the value of a condition, when it helps pick between similar headings */
-const hintOf = (op: string, v: unknown) => (['eq', 'is', '=', 'contains', 'begins', 'ends'].includes(op) ? v : op === 'oneOf' || op === 'noneOf' ? String(v ?? '').split('|')[0] : undefined);
+const hintOf = (op: string, v: unknown) => (['eq', 'is', '=', 'contains', 'begins', 'ends'].includes(op) ? v : op === 'oneOf' || op === 'noneOf' || op === 'has' || op === 'hasNot' ? String(v ?? '').split('|')[0] : undefined);
 /** "oneOf" / "noneOf" take several values joined with "|" ("Pune|Mumbai"); the rest are the usual conditions. */
 function condTest(op: string, value: unknown, value2?: unknown): (v: Value) => boolean {
   if (op === 'oneOf' || op === 'noneOf') {
@@ -244,7 +244,7 @@ function sheetApi(initialName: string) {
       if (!b) throw new Error(`Sheet "${sh.name}" is empty`);
       const c = lettersToCol(this.findColumn(column, hintOf(op, value)));
       let crit: FilterCriterion;
-      if (op === 'oneOf' || op === 'noneOf') {
+      if (op === 'oneOf' || op === 'noneOf' || op === 'has' || op === 'hasNot') {
         // several values: tick those in the filter list, like picking them in Excel
         const test = condTest(op, value), keep = new Set<string>();
         for (let r = b.r1 + 1; r <= b.r2; r++) { const v = st().engine.getValue(sh.id, r, c); if (test(v)) keep.add(formatValue(v, getStyle(sh, r, c)?.nf).text); }

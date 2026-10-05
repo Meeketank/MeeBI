@@ -1,6 +1,6 @@
 import { createContext, useContext } from 'react';
 import { useStore } from '../../store/store';
-import type { Visual, VisualFilter, ReportPage, FieldRef, ReportTheme } from '../../engine/types';
+import type { Visual, VisualFilter, ReportPage, Report, FieldRef, ReportTheme } from '../../engine/types';
 import { runQuery, type QueryResult, type QueryInput } from '../../engine/query';
 import type { Model } from '../../engine/model';
 import { useScheduled, computeNow } from './schedule';
@@ -30,11 +30,20 @@ export const hasMultiples = (v: Visual) => !!v.multiples && MULTIPLES_TYPES.incl
  * Filters that apply to a visual: page filters, a drill-through, other slicers, the selection in
  * another visual (unless this visual is set to ignore it), and its own filters.
  */
-export function effectiveFilters(page: ReportPage, v: Visual, cross?: { visualId: string; filters: VisualFilter[] }, drill?: VisualFilter[]): VisualFilter[] {
+export function effectiveFilters(page: ReportPage, v: Visual, cross?: { visualId: string; filters: VisualFilter[] }, drill?: VisualFilter[], report?: Report): VisualFilter[] {
   const out: VisualFilter[] = [...page.filters.filter(f => f.values || f.op), ...(drill ?? [])];
   for (const other of page.visuals) {
     if (other.id === v.id || other.type !== 'slicer') continue;
     for (const f of other.filters) if (f.values || f.op) out.push(f);
+  }
+  // slicers set to filter every page reach the pages they are not on
+  if (report) for (const p of report.pages) {
+    if (p.id === page.id) continue;
+    for (const other of p.visuals) {
+      if (other.type !== 'slicer' || !other.format.allPages || other.id === v.id) continue;
+      if (other.format.syncGroup && page.visuals.some(x => x.type === 'slicer' && x.format.syncGroup === other.format.syncGroup)) continue;
+      for (const f of other.filters) if (f.values || f.op) out.push(f);
+    }
   }
   if (cross && cross.visualId !== v.id && v.format.interactions !== 'none') out.push(...cross.filters);
   if (v.type !== 'slicer') for (const f of v.filters) if (f.values || f.op) out.push(f);
