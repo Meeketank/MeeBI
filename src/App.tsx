@@ -92,13 +92,19 @@ export default function App() {
     const name = useStore.getState().wb.name;
     document.title = started ? `${name} | MeeBI` : 'MeeBI';
   });
+  // Enable Speed Insights only for production website (not desktop app or local dev)
+  const enableInsights = import.meta.env.PROD 
+    && typeof window !== 'undefined' 
+    && !window.__TAURI_INTERNALS__ 
+    && location.protocol === 'https:' 
+    && !/(^|\.)localhost$|^127\./.test(location.hostname);
   return (
     <DropZone>
       {started ? <Workspace /> : <StartScreen />}
       <Toasts />
       <AskHost />
       <LoadingScreen />
-      <SpeedInsights />
+      {enableInsights && <SpeedInsights />}
     </DropZone>
   );
 }
