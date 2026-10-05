@@ -16,6 +16,7 @@ import { fixColumnTypes } from './typefix';
 import { parseDxfs, parseSheetExtras, applyPrintNames, bytesToBase64 } from './xlsxExtras';
 import { parseInput } from '../engine/values';
 import { readBigXlsx, type Progress } from './fastXlsx';
+import { parseChartXml, drawingCharts, toSheetChart } from './xlsxCharts';
 
 export interface ImportedTable { sheetName: string; range: Range; name?: string }
 export interface ImportResult { sheets: Sheet[]; tables: ImportedTable[]; warnings: string[]; names?: NamedRange[]; /** VBA project of an .xlsm (base64), kept to write back */ vbaProject?: string }
@@ -396,12 +397,15 @@ export function importSpreadsheet(buf: Uint8Array, dateOrder: 'dmy' | 'mdy' = 'd
   const sheets: Sheet[] = [];
   const tables: ImportedTable[] = [];
   const taken: string[] = [];
+  const byOrigName = new Map<string, Sheet>();
+  const drawings: { sheet: Sheet; path: string }[] = [];
 
   wb.SheetNames.forEach((sname, si) => {
     const ws = wb.Sheets[sname];
     const name = uniqueName(sanitizeSheetName(sname), taken);
     taken.push(name);
     const sheet = createSheet(name, []);
+    byOrigName.set(sname.toLowerCase(), sheet);
     if (!ws || !ws['!ref']) { sheets.push(sheet); return; }
     const range = XLSX.utils.decode_range(ws['!ref']);
     const rows: Raw[][] = [];
@@ -471,6 +475,7 @@ export function importSpreadsheet(buf: Uint8Array, dateOrder: 'dmy' | 'mdy' = 'd
       const dvs = parseValidations(sheetXml);
       if (dvs.length) sheet.validations = dvs;
       const sheetRels = relsMap(fileText(files, sheetPath.replace(/([^/]+)$/, '_rels/$1.rels')));
+      for (const m of sheetXml.matchAll(/<drawing\b[^>]*r:id="([^"]+)"/g)) if (sheetRels[m[1]]) drawings.push({ sheet, path: resolvePath(sheetPath, sheetRels[m[1]]) });
       for (const m of sheetXml.matchAll(/<tablePart\b[^>]*r:id="([^"]+)"/g)) {
         const t = sheetRels[m[1]];
         if (!t) continue;
@@ -489,6 +494,21 @@ export function importSpreadsheet(buf: Uint8Array, dateOrder: 'dmy' | 'mdy' = 'd
     if (!Object.keys(sheet.colWidths).length) autoWidths(sheet);
     sheets.push(sheet);
   });
+
+  // charts: each chart part in a sheet's drawing becomes a sheet chart over the same cells
+  for (const d of drawings) {
+    const xml = fileText(files, d.path);
+    if (!xml) continue;
+    const rels = relsMap(fileText(files, d.path.replace(/([^/]+)$/, '_rels/$1.rels')));
+    for (const at of drawingCharts(xml, d.sheet)) {
+      const target = rels[at.rid];
+      const cx = target ? fileText(files, resolvePath(d.path, target)) : null;
+      const rc = cx ? parseChartXml(cx) : null;
+      const ch = rc ? toSheetChart(rc, at, d.sheet, n => byOrigName.get(n.toLowerCase())) : null;
+      if (ch) (d.sheet.charts ??= []).push(ch);
+      else if (cx) warnings.push(`A chart on ${d.sheet.name} has no cell references, so it was left out.`);
+    }
+  }
 
   return { ...finishImport(sheets, tables, warnings, dateOrder), names: workbookNames(wb), vbaProject: vbaOf(files, warnings) };
 }

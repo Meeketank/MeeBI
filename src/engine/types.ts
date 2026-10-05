@@ -225,6 +225,8 @@ export interface SheetChart {
   /** gauge: the maximum (automatic when unset) and an optional target needle */
   max?: number;
   target?: number;
+  /** own series colours (pie-like charts: one per category), e.g. kept from an Excel file; the palette fills the rest */
+  colors?: string[];
 }
 
 /** One message in a threaded comment. `at` is a JS timestamp. */

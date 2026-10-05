@@ -13,6 +13,7 @@ import { sparklineExtXml, addExtToWorksheetXml } from '../engine/objects';
 
 /** Rewrite structured references (Sales[Units], [@Price]) to A1 ranges. */
 import { writeSheetExtras, addVbaProject } from './xlsxExtras';
+import { planCharts, helperSheetName, addNativeCharts } from './xlsxCharts';
 
 export function structToA1(formula: string, wb: Workbook, engine: CalcEngine, host: Sheet, row: number, col: number): string {
   return mapRefs(formula, r => r, (st: StructInfo, text: string) => {
@@ -83,8 +84,12 @@ function excelStyle(st: CellStyle | undefined) {
 const DV_OPS_OUT: Record<string, string> = { between: 'between', notBetween: 'notBetween', eq: 'equal', neq: 'notEqual', gt: 'greaterThan', lt: 'lessThan', gte: 'greaterThanOrEqual', lte: 'lessThanOrEqual' };
 
 export interface ExportOptions {
-  /** PNG data URL for a sheet chart (charts are exported as pictures) */
+  /** PNG data URL for a sheet chart, used only with chartsAsPictures */
   chartImage?: (chart: SheetChart) => string | null;
+  /** charts go in as pictures instead of real Excel charts */
+  chartsAsPictures?: boolean;
+  /** series colours of a chart's palette (real Excel charts) */
+  chartColors?: (chart: SheetChart) => string[];
   /** PNG data URL for a shape, text box, WordArt, slicer or timeline (they are exported as pictures) */
   objectImage?: (obj: SheetObject, sheet: Sheet) => string | null | Promise<string | null>;
 }
@@ -178,8 +183,8 @@ export async function exportXlsx(wb: Workbook, engine: CalcEngine, opts: ExportO
       let n = 0;
       for (let r = dv.range.r1; r <= Math.min(dv.range.r2, dv.range.r1 + 20000) && n < 20000; r++) for (let c = dv.range.c1; c <= dv.range.c2; c++, n++) ws.getCell(r + 1, c + 1).dataValidation = spec as never;
     }
-    // charts → pictures at the same place
-    if (opts.chartImage) for (const ch of sheet.charts ?? []) {
+    // charts as pictures at the same place (when asked; otherwise they go in as real Excel charts below)
+    if (opts.chartsAsPictures && opts.chartImage) for (const ch of sheet.charts ?? []) {
       const url = opts.chartImage(ch);
       if (!url) continue;
       const id = book.addImage({ base64: url, extension: 'png' });
@@ -205,8 +210,21 @@ export async function exportXlsx(wb: Workbook, engine: CalcEngine, opts: ExportO
     if (!/!\$?[A-Z]+\$?\d+/.test(n.ref)) continue;
     try { book.definedNames.add(n.ref, n.name); } catch { /* unsupported reference */ }
   }
+  // real Excel charts; charts built from fields read their numbers from a hidden sheet
+  const helperName = helperSheetName(wb);
+  const charts = opts.chartsAsPictures ? { plans: [], helperRows: [] } : planCharts(wb, engine, helperName);
+  if (charts.helperRows.length) {
+    const ws = book.addWorksheet(helperName, { state: 'hidden' });
+    charts.helperRows.forEach((row, r) => row.forEach((v, c) => { if (v !== null && v !== undefined && v !== '') ws.getCell(r + 1, c + 1).value = v as never; }));
+  }
   let buf: BlobPart = await book.xlsx.writeBuffer() as ArrayBuffer;
-  if (wb.sheets.some(sh => sh.sparklines?.length)) buf = await addSparklines(buf as ArrayBuffer, wb) as Uint8Array<ArrayBuffer>;
+  if (wb.sheets.some(sh => sh.sparklines?.length) || charts.plans.length) {
+    const JSZip = ((await import('jszip')) as unknown as { default: typeof import('jszip') }).default;
+    const zip = await JSZip.loadAsync(buf as ArrayBuffer);
+    await addSparklines(zip, wb);
+    await addNativeCharts(zip, wb.sheets, charts.plans, ch => opts.chartColors?.(ch) ?? []);
+    buf = await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' }) as Uint8Array<ArrayBuffer>;
+  }
   // a workbook opened from an .xlsm gets its VBA project back
   if (wb.vbaProject) return new Blob([await addVbaProject(buf as ArrayBuffer, wb.vbaProject) as Uint8Array<ArrayBuffer>], { type: 'application/vnd.ms-excel.sheet.macroEnabled.12' });
   return new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
@@ -217,9 +235,7 @@ export async function exportXlsx(wb: Workbook, engine: CalcEngine, opts: ExportO
  * each worksheet with sparklines gets Excel's own sparkline extension, so
  * they stay live in Excel (they redraw when the numbers change).
  */
-async function addSparklines(buf: ArrayBuffer, wb: Workbook): Promise<Uint8Array> {
-  const JSZip = ((await import('jszip')) as unknown as { default: typeof import('jszip') }).default;
-  const zip = await JSZip.loadAsync(buf);
+async function addSparklines(zip: import('jszip'), wb: Workbook) {
   const a1 = (r: number, c: number) => `$${colToLetters(c)}$${r + 1}`;
   for (let i = 0; i < wb.sheets.length; i++) {
     const sheet = wb.sheets[i];
@@ -230,7 +246,6 @@ async function addSparklines(buf: ArrayBuffer, wb: Workbook): Promise<Uint8Array
     const xml = await file.async('string');
     zip.file(path, addExtToWorksheetXml(xml, sparklineExtXml(sheet.sparklines, quoteSheetName(sheet.name), a1)));
   }
-  return zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
 }
 
 /** Pixel offset from A1 → fractional col/row anchor for images. */

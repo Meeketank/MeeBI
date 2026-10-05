@@ -1,4 +1,5 @@
 import { chartToPng, readerFor } from '../grid/SheetCharts';
+import { CHART_PALETTES } from '../grid/chartConfig';
 import { dataForChart } from '../../engine/sheetChart';
 import { checkDataQuietly, autopilot } from '../insights/Automation';
 import { useStore } from '../../store/store';
@@ -155,6 +156,7 @@ export async function exportXlsxFile() {
       chartImage: ch => {
         try { return chartToPng(ch, dataForChart(readerFor(wb, engine, ch.source.sheetId), ch), ch.w, ch.h); } catch { return null; }
       },
+      chartColors: ch => (CHART_PALETTES[ch.palette ?? 0] ?? CHART_PALETTES[0]).colors,
       objectImage: (o, sheet) => objectToPng(o, sheet),
     });
     downloadBlob(blob, `${safeName(wb.name)}.${wb.vbaProject ? 'xlsm' : 'xlsx'}`);

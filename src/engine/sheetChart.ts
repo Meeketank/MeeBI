@@ -158,7 +158,14 @@ export function suggestSummary(read: CellReader, rg0: Range): { by: number; valu
   return null;
 }
 
-export function chartData(read: CellReader, rg: Range, seriesInRows = false): SheetChartData {
+/**
+ * Where a plain range chart finds its parts. In "series in columns" orientation `header` is the
+ * heading row, `cats` the category column, `body` the first and last data row and `series` the
+ * columns; with series in rows the same fields hold the transposed positions (header is a column).
+ */
+export interface ChartLayout { seriesInRows: boolean; header: number | null; cats: number | null; body: [number, number]; series: number[] }
+
+export function chartLayout(read: CellReader, rg: Range, seriesInRows = false): ChartLayout {
   rg = tightRange(read, rg);
   // work in "series in columns" orientation; transpose the reader if needed
   const R = seriesInRows ? transposeReader(read) : read;
@@ -179,17 +186,25 @@ export function chartData(read: CellReader, rg: Range, seriesInRows = false): Sh
     if (hasHeader && (corner === null || corner === '')) hasCats = true;
     for (let r = body1; r <= r2 && !hasCats; r++) { const v = R.value(r, box.c1); if (isText(v) || R.isDate(r, box.c1)) hasCats = true; }
   }
-  const firstSeriesCol = hasCats ? box.c1 + 1 : box.c1;
+  const series: number[] = [];
+  for (let c = hasCats ? box.c1 + 1 : box.c1; c <= box.c2; c++) series.push(c);
+  return { seriesInRows, header: hasHeader ? box.r1 : null, cats: hasCats ? box.c1 : null, body: [body1, r2], series };
+}
+
+export function chartData(read: CellReader, rg: Range, seriesInRows = false): SheetChartData {
+  const L = chartLayout(read, rg, seriesInRows);
+  const R = seriesInRows ? transposeReader(read) : read;
+  const [body1, r2] = L.body;
   const categories: string[] = [];
-  for (let r = body1; r <= r2; r++) categories.push(hasCats ? R.text(r, box.c1) : String(r - body1 + 1));
+  for (let r = body1; r <= r2; r++) categories.push(L.cats !== null ? R.text(r, L.cats) : String(r - body1 + 1));
   const series: ChartSeries[] = [];
-  for (let c = firstSeriesCol; c <= box.c2; c++) {
+  for (const c of L.series) {
     const values: (number | null)[] = [];
     for (let r = body1; r <= r2; r++) {
       const v = R.value(r, c);
       values.push(typeof v === 'number' ? v : typeof v === 'boolean' ? +v : typeof v === 'string' && v.trim() !== '' && !isNaN(+v) ? +v : isError(v) ? null : null);
     }
-    series.push({ name: hasHeader ? R.text(box.r1, c) : `Series ${series.length + 1}`, values });
+    series.push({ name: L.header !== null ? R.text(L.header, c) : `Series ${series.length + 1}`, values });
   }
   return { categories, series };
 }

@@ -313,7 +313,7 @@ ChartJS.register(
 export function chartConfig(ch: SheetChart, d: SheetChartData, forExport = false): ChartConfiguration {
   const t = ch.type;
   const pal = (CHART_PALETTES[ch.palette ?? 0] ?? CHART_PALETTES[0]).colors;
-  const color = (i: number) => pal[i % pal.length];
+  const color = (i: number) => ch.colors?.[i] || pal[i % pal.length];
   const horizontal = t === 'bar' || t === 'stackedBar' || t === 'percentBar' || t === 'funnel';
   const percent = t === 'percentColumn' || t === 'percentBar' || t === 'percentArea';
   const stacked = percent || t === 'stackedColumn' || t === 'stackedBar' || t === 'stackedLine' || t === 'stackedArea';
