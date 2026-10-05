@@ -44,10 +44,35 @@ above accuracy aggregate approximate ascending average averages bucket buckets c
 achieve affect afford alert allocate analyse appear arrive assume attract avoid become belong borrow calculate collect combine complain consume contribute convert decline deliver depend deserve destroy determine develop divide drive earn employ ensure establish estimate evaluate exceed exist expand explain extend fail founded generate grow happen identify improve include incorporated influence invest involve join launch lead lend limit maintain manage measure meet merge operate own owned pay perform predict prefer prepare produce provide purchase raise reduce reflect remain represent require retain rise save serve shift ship spend suggest supply support survive target trade underperform vary
 able basic biggest common costliest costly dear dominant expensive famous fastest favourite favorite few healthy heavy honest important inexpensive key largest leading lightest major minor modest notable poorest popular prime principal profitable richest significant slowest strong stronger strongest successful top unprofitable unusual valuable weak weaker weakest wealthiest
 also almost always especially exactly generally maybe often only quite rather really roughly simply slightly somewhat soon still together typically usually very
+accurate anomaly anomalies applicable audit blank blanks capital capitalised capitalized case casing character characters check checked checks clean cleaning cleanse consistency consistent determined determines dimension dimensions dirty duplicated empty error errors extreme extremes fix flag flagged hidden hierarchy hierarchies hygiene identifier identifiers identify integrity invalid invisible key keys label labels leading lowercase map maps mapped mismatch missing multiple nested null nulls parent parents primary profile profiling quality sanity space spaces spacing spelling surrogate test trailing trim typo typos uppercase valid validate validation whitespace
+ago arrive arrived arrives arriving basket delivered deliveries delivery dispatch dispatched elapsed fulfil fulfilment fulfill fulfillment lead lines loss-making mode modes ordering placed priority quickest receive received sequence ship shipment shipments shipped speed transit weighted yoy
 `;
 
 /** Every word MeeBI's English reader knows, lower case. */
 export const VOCAB: ReadonlySet<string> = new Set(VOCAB_TEXT.split(/\s+/).filter(Boolean));
+
+// ── the full dictionary ───────────────────────────────────────────────────
+// About 63,000 English words (British and American spellings, from the SCOWL
+// lists; see words/SCOWL-COPYRIGHT.txt). A word found here is read as typed and
+// never "corrected" into something else. It is a separate file bundled with the
+// app, loaded once in the background, so the first screen isn't held up by it.
+
+let DICT: ReadonlySet<string> = new Set();
+let dictLoad: Promise<void> | null = null;
+
+/** Load the full English dictionary (offline, once). Until it is in, the built-in vocabulary is used alone. */
+export function loadDictionary(): Promise<void> {
+  dictLoad ??= import('./words/english.txt?raw')
+    .then(m => { DICT = new Set(m.default.split('\n').map(w => w.trim()).filter(Boolean)); })
+    .catch(() => { dictLoad = null; });
+  return dictLoad;
+}
+
+/** Is this a real English word (or one of MeeBI's data words)? */
+export function isEnglishWord(w: string): boolean {
+  const low = w.toLowerCase();
+  return VOCAB.has(low) || DICT.has(low);
+}
 
 // ── short forms ───────────────────────────────────────────────────────────
 
@@ -195,7 +220,7 @@ export function tidyQuestion(sentence: string, domain: ReadonlySet<string> = new
     if (CHAT[low] && !(CHAT_IF_UNUSED.has(low) && domain.has(low))) { out.push(pre + CHAT[low] + post); continue; }
     // only plain words are spell-checked: numbers, codes (A12), dates and capitalised abbreviations are left alone
     if (!/^[a-z]+$/i.test(core) || (core.length <= 4 && core === core.toUpperCase())) { out.push(part); continue; }
-    if (known(low, [domain, VOCAB])) { out.push(part); continue; }
+    if (known(low, [domain, VOCAB, DICT])) { out.push(part); continue; }
     const fix = nearest(low, domain) ?? nearest(low, VOCAB);
     if (fix && fix !== low) {
       fixes.push([core, fix]);

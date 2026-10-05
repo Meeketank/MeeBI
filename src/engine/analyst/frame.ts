@@ -62,7 +62,7 @@ export const CONCEPTS: Concept[] = [
   C('shipCost', 'shipping cost', 'num', /ship(ping)?\s*cost|freight|delivery\s*(cost|charge|fee)|logistics\s*cost|postage|courier\s*charge/i),
   C('shipMode', 'ship mode', 'cat', /ship\s*mode|shipping\s*mode|ship\s*method|shipping\s*method|delivery\s*(mode|method|type|class)|shipping\s*class|carrier|service\s*level|shipping\s*type/i),
   C('priority', 'order priority', 'cat', /priority|urgency/i),
-  C('orderDate', 'order date', 'date', /order\s*date|date\s*of\s*order|purchase\s*date|transaction\s*date|invoice\s*date|sale\s*date|booking\s*date|^date$|txn\s*date|bill\s*date/i),
+  C('orderDate', 'order date', 'date', /order\s*date|date\s*of\s*order|purchase\s*date|transaction\s*date|invoice\s*date|sale\s*date|book(?:ing|ed)\s*(?:on|date)|^date$|txn\s*date|bill\s*date/i),
   C('shipDate', 'ship date', 'date', /ship\s*date|shipping\s*date|shipped|dispatch|delivery\s*date|delivered\s*(on|date)/i),
   C('market', 'market', 'cat', /market/i, /segment|share|cap/i),
   C('region', 'region', 'cat', /region|zone|territory/i),
@@ -76,7 +76,7 @@ export const CONCEPTS: Concept[] = [
   C('company', 'company', 'key', /company|companies|\bfirm\b|organi[sz]ation|enterprise|corporat|employer|business\s*name|brand\s*name/i, /size|type|count|age|year|founded|since/i),
   C('industry', 'industry', 'cat', /industry|industries|sector|vertical|line\s*of\s*business/i),
   C('customer', 'customer', 'key', /customer|client|buyer|shopper|account\s*name|consumer|patron/i, /segment|type|group|since|age|city|country|state|region|rating|satisf/i),
-  C('order', 'order', 'key', /order\s*(id|no|number|#)|invoice\s*(id|no|number)|transaction\s*id|bill\s*no|receipt/i),
+  C('order', 'order', 'key', /order\s*(id|no|number|#|ref|reference|code)|invoice\s*(id|no|number|#|ref|reference|code)|transaction\s*id|bill\s*no|receipt/i),
 ];
 function sumOf(a: ArrayLike<number>): number { let t = 0; for (let i = 0; i < a.length; i++) if (isFinite(a[i])) t += a[i]; return t; }
 function correlOf(a: ArrayLike<number>, b: ArrayLike<number>): number {
@@ -104,7 +104,13 @@ export interface Col {
   virtual?: boolean;
   /** a ratio column: its total for a group is sum(num) / sum(den), not an average of rows */
   ratio?: { num: Col; den: Col };
+  /** for a worked-out column: the words people use for it ("average order value", "lead time") */
+  says?: string[];
+  /** a group's value when it is not the sum or average of its rows (a margin, an average order value) */
+  combine?: (idx: number[]) => number;
 }
+
+const SHARED = new WeakMap<TableProfile, { n: number; cols: Col[]; num: Map<string, Float64Array>; txt: Map<string, string[]>; implied: Map<string, Col> }>();
 
 export class Frame {
   readonly n: number;
@@ -113,10 +119,18 @@ export class Frame {
   private txtCache = new Map<string, string[]>();
   private used = new Map<string, string>();
   constructor(public profile: TableProfile, model: Model) {
+    // the columns and worked-out figures are built once per profile (the profile is kept until the data
+    // changes), so asking several questions, or one question tried several ways, doesn't redo them
+    const hit = SHARED.get(profile);
+    if (hit) {
+      this.n = hit.n; this.cols = hit.cols; this.numCache = hit.num; this.txtCache = hit.txt; this.implied = hit.implied;
+      return;
+    }
     const ds = model.dataset(profile.table.id)!;
     this.n = ds.rowCount;
     this.cols = ds.headers.map((h, i) => ({ name: h, p: profile.columns[i], raw: ds.cols[i] }));
     this.derive();
+    SHARED.set(profile, { n: this.n, cols: this.cols, num: this.numCache, txt: this.txtCache, implied: this.implied });
   }
   /** The real columns, without the ones MeeBI worked out. */
   get sheetCols(): Col[] { return this.cols.filter(c => !c.virtual); }
@@ -152,7 +166,11 @@ export class Frame {
       const s = this.num(sales), p = this.num(profit);
       const m = this.addVirtual('Profit margin', Array.from({ length: this.n }, (_, i) => (isFinite(s[i]) && isFinite(p[i]) && s[i] !== 0 ? p[i] / s[i] : null)), 'avg', 'percent');
       m.ratio = { num: profit, den: sales };
+      m.p.note = `total ${profit.name} divided by total ${sales.name}`;
+      m.says = ['profit margin', 'profit margins', 'margin', 'margins', 'margin percent', 'profit margin percent', 'profitability', 'profit percentage', 'profit percent', 'profit ratio', 'return on sales'];
+      m.combine = idx => { let a = 0, b = 0; for (const i of idx) if (isFinite(s[i]) && isFinite(p[i])) { a += p[i]; b += s[i]; } return b ? a / b : NaN; };
     }
+    this.deriveMore(sales, profit);
     const ret = real('returns', ['num']), qty = real('quantity');
     if (ret && qty && !real('returnRate') && ret !== qty) {
       const r = this.num(ret), q = this.num(qty);
@@ -160,13 +178,107 @@ export class Frame {
       rr.ratio = { num: ret, den: qty };
     }
   }
-  private addVirtual(name: string, vals: (number | null)[], agg: 'sum' | 'avg', kind?: 'percent'): Col {
+  /**
+   * The measures an analyst builds from a flat sales table: cost, profit after shipping, list value
+   * and the weighted discount, loss-making lines, days between the order, shipping and delivery dates,
+   * and the per-order and per-customer figures (average order value). Each is found by what the
+   * columns mean and only made when its parts are there.
+   */
+  private deriveMore(sales: Col | undefined, profit: Col | undefined) {
+    const real = (id: string, kinds?: ConceptKind[]) => this.findAll(id, { kinds }).find(c => !c.virtual);
+    const sumIdx = (v: Float64Array, idx: number[]) => { let t = 0; for (const i of idx) if (isFinite(v[i])) t += v[i]; return t; };
+    const distinctIdx = (c: Col, idx: number[]) => { const t = this.txt(c); const s = new Set<string>(); for (const i of idx) if (t[i]) s.add(t[i]); return s.size; };
+    const rowsOf = (fn: (i: number) => number) => Array.from({ length: this.n }, (_, i) => { const x = fn(i); return isFinite(x) ? x : null; });
+    const key = (id: string) => { const all = this.findAll(id, { kinds: ['key'] }).filter(c => !c.virtual); return all.find(c => c.p.role === 'id') ?? all[0]; };
+    const order = key('order'), customer = key('customer');
+    const ship = real('shipCost'), disc = real('discount'), qty = real('quantity');
+    const S = sales ? this.num(sales) : undefined, P = profit ? this.num(profit) : undefined;
+    if (sales && profit && !real('cost') && S && P) {
+      this.addVirtual(`Cost (${sales.name} minus ${profit.name})`, rowsOf(i => S[i] - P[i]), 'sum', undefined, ['cost', 'costs', 'total cost', 'cost of sales', 'cost of goods', 'cost of goods sold', 'cogs']);
+    }
+    if (profit && ship && P) {
+      const sh = this.num(ship);
+      this.addVirtual(`Profit after shipping (${profit.name} minus ${ship.name})`, rowsOf(i => P[i] - sh[i]), 'sum', undefined, ['profit after shipping', 'profit after shipping cost', 'profit after shipping costs', 'profit net of shipping', 'net profit after shipping', 'profit less shipping']);
+    }
+    if (sales && disc && S) {
+      const d = this.num(disc);
+      let maxD = 0; for (let i = 0; i < this.n; i++) if (isFinite(d[i]) && d[i] > maxD) maxD = d[i];
+      if (maxD > 0 && maxD < 1) {
+        const list = this.addVirtual(`List value (${sales.name} before ${disc.name})`, rowsOf(i => (isFinite(d[i]) ? S[i] / (1 - d[i]) : S[i])), 'sum', undefined, ['list value', 'list price value', 'sales before discount', 'gross sales', 'value before discount', 'undiscounted sales']);
+        const L = this.num(list);
+        const off = this.addVirtual(`Discount given (list value minus ${sales.name})`, rowsOf(i => L[i] - S[i]), 'sum', undefined, ['discount given', 'discount amount', 'discount value', 'money given away in discounts', 'discount cost', 'total discount given']);
+        const O = this.num(off);
+        const w = this.addVirtual('Weighted average discount', rowsOf(i => d[i]), 'avg', 'percent', ['weighted average discount', 'weighted avg discount', 'weighted discount', 'effective discount', 'discount rate weighted', 'weighted mean discount', 'weighted discount rate']);
+        w.p.note = `list value given away as discount divided by list value, where list value is ${sales.name} / (1 - ${disc.name})`;
+        w.combine = idx => { const l = sumIdx(L, idx); return l ? sumIdx(O, idx) / l : NaN; };
+      }
+    }
+    if (profit && P) {
+      const loss = this.addVirtual('Share of loss-making lines', rowsOf(i => (isFinite(P[i]) ? (P[i] < 0 ? 1 : 0) : NaN)), 'avg', 'percent', ['loss making', 'loss making lines', 'loss making rows', 'loss making orders', 'loss lines', 'losing lines', 'lines that lose money', 'rows that lose money', 'lines losing money', 'unprofitable lines', 'unprofitable rows', 'loss making line', 'share of loss making lines', 'percent loss making']);
+      loss.p.note = `share of rows where ${profit.name} is below zero`;
+      loss.combine = idx => { let k = 0, n = 0; for (const i of idx) if (isFinite(P[i])) { n++; if (P[i] < 0) k++; } return n ? k / n : NaN; };
+    }
+    if (sales && ship && S) {
+      const sh = this.num(ship);
+      const r = this.addVirtual(`${ship.name} as a share of ${sales.name}`, rowsOf(i => (S[i] ? sh[i] / S[i] : NaN)), 'avg', 'percent', ['shipping cost share of sales', 'shipping cost as a share of sales', 'shipping cost percent of sales', 'shipping cost percentage of sales', 'shipping share of sales', 'shipping cost to sales', 'shipping as a share of sales', 'shipping cost of sales', 'shipping cost ratio']);
+      r.p.note = `total ${ship.name} divided by total ${sales.name}`;
+      r.combine = idx => { const s = sumIdx(S, idx); return s ? sumIdx(sh, idx) / s : NaN; };
+      if (qty) {
+        const q = this.num(qty);
+        const u = this.addVirtual(`${ship.name} per unit`, rowsOf(i => (q[i] ? sh[i] / q[i] : NaN)), 'avg', undefined, ['shipping cost per unit', 'shipping per unit', 'freight per unit', 'delivery cost per unit', 'cost to ship a unit']);
+        u.p.note = `total ${ship.name} divided by total ${qty.name}`;
+        u.combine = idx => { const t = sumIdx(q, idx); return t ? sumIdx(sh, idx) / t : NaN; };
+      }
+      if (order) {
+        const o = this.addVirtual(`${ship.name} per order`, rowsOf(i => sh[i]), 'avg', undefined, ['shipping cost per order', 'shipping per order', 'freight per order', 'delivery cost per order']);
+        o.p.note = `total ${ship.name} divided by the number of different ${order.name}s`;
+        o.combine = idx => { const k = distinctIdx(order, idx); return k ? sumIdx(sh, idx) / k : NaN; };
+      }
+    }
+    // days between the order, shipping and delivery dates
+    const dateCols = this.cols.filter(c => !c.virtual && c.p.role === 'date');
+    const delivery = dateCols.find(c => /deliver|arriv|received|receipt/i.test(c.name));
+    const shipped = dateCols.find(c => c !== delivery && /ship|dispatch|sent/i.test(c.name));
+    const ordered = dateCols.find(c => c !== delivery && c !== shipped && /order|purchase|book|transaction|invoice|sale/i.test(c.name)) ?? (this.find('orderDate') !== delivery && this.find('orderDate') !== shipped ? this.find('orderDate') : undefined);
+    const gap = (a: Col | undefined, b: Col | undefined, name: string, says: string[]) => {
+      if (!a || !b || a === b) return;
+      const x = this.num(a), y = this.num(b);
+      const d = this.addVirtual(name, rowsOf(i => y[i] - x[i]), 'avg', undefined, says);
+      d.p.kind = 'duration';
+      d.p.note = `the days from ${a.name} to ${b.name}, averaged over rows`;
+    };
+    gap(ordered, shipped, `Days to ship (${ordered?.name} to ${shipped?.name})`, ['days to ship', 'ship days', 'shipping days', 'time to ship', 'order to ship', 'processing time', 'dispatch time', 'handling time', 'days from order to ship', 'days from order to shipping', 'shipping time', 'how long to ship', 'ship time', 'days to dispatch']);
+    gap(shipped, delivery, `Delivery days (${shipped?.name} to ${delivery?.name})`, ['delivery days', 'days to deliver', 'transit time', 'transit days', 'ship to delivery', 'delivery time', 'days in transit', 'time to deliver', 'how long to deliver', 'days from ship to delivery']);
+    gap(ordered, delivery, `Lead time (${ordered?.name} to ${delivery?.name})`, ['lead time', 'lead times', 'order to delivery', 'total lead time', 'days to arrive', 'fulfilment time', 'fulfillment time', 'turnaround time', 'turnaround', 'days from order to delivery', 'delivery lead time', 'time to arrive', 'cycle time']);
+    if (sales && S && order) {
+      const aov = this.addVirtual('Average order value', rowsOf(i => S[i]), 'avg', undefined, ['average order value', 'avg order value', 'aov', 'order value', 'average basket', 'basket size', 'average basket size', 'basket value', 'sales per order', 'revenue per order', 'average sale per order', 'average order size', 'value per order']);
+      aov.p.note = `total ${sales.name} divided by the number of different ${order.name}s`;
+      aov.combine = idx => { const k = distinctIdx(order, idx); return k ? sumIdx(S, idx) / k : NaN; };
+    }
+    if (sales && S && customer) {
+      const spc = this.addVirtual('Sales per customer', rowsOf(i => S[i]), 'avg', undefined, ['sales per customer', 'revenue per customer', 'spend per customer', 'average spend per customer', 'average customer spend', 'average sales per customer', 'customer value']);
+      spc.p.note = `total ${sales.name} divided by the number of different ${customer.name}s`;
+      spc.combine = idx => { const k = distinctIdx(customer, idx); return k ? sumIdx(S, idx) / k : NaN; };
+      if (order) {
+        const opc = this.addVirtual('Orders per customer', rowsOf(() => NaN), 'avg', undefined, ['orders per customer', 'order frequency', 'average orders per customer', 'purchase frequency', 'how often customers order']);
+        opc.p.note = `different ${order.name}s divided by different ${customer.name}s`;
+        opc.combine = idx => { const k = distinctIdx(customer, idx); return k ? distinctIdx(order, idx) / k : NaN; };
+      }
+    }
+    if (profit && P && order) {
+      const ppo = this.addVirtual('Profit per order', rowsOf(i => P[i]), 'avg', undefined, ['profit per order', 'average profit per order']);
+      ppo.p.note = `total ${profit.name} divided by the number of different ${order.name}s`;
+      ppo.combine = idx => { const k = distinctIdx(order, idx); return k ? sumIdx(P, idx) / k : NaN; };
+    }
+  }
+  private addVirtual(name: string, vals: (number | null)[], agg: 'sum' | 'avg', kind?: 'percent', says?: string[]): Col {
     const nums = vals.filter((v): v is number => v !== null);
+    let lo = Infinity, hi = -Infinity; for (const x of nums) { if (x < lo) lo = x; if (x > hi) hi = x; }
     const p: ColumnProfile = {
       name, index: -1, type: 'number', role: 'measure', agg, kind: kind as ColumnProfile['kind'], distinct: new Set(nums).size, filled: nums.length, fillRate: this.n ? nums.length / this.n : 0,
-      topShare: 0, top: [], min: nums.length ? Math.min(...nums) : undefined, max: nums.length ? Math.max(...nums) : undefined, useful: 0, note: 'worked out from other columns',
+      topShare: 0, top: [], min: nums.length ? lo : undefined, max: nums.length ? hi : undefined, useful: 0, note: (says && /\(([^()]*)\)$/.exec(name)?.[1]) || 'worked out from other columns',
     };
-    const c: Col = { name, p, raw: vals, virtual: true };
+    const c: Col = { name, p, raw: vals, virtual: true, says };
     this.cols.push(c);
     return c;
   }

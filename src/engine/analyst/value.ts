@@ -82,6 +82,8 @@ function driversOf(mo: Money, prob: Grp): Driver[] {
   for (const k of known) for (const c of f.findAll(k)) if (!seen.has(c) && c.p.role === 'measure') { seen.add(c); cols.push({ c, concept: k }); break; }
   for (const c of f.cols) {
     if (seen.has(c) || c.p.role !== 'measure' || c.p.binary || c.p.kind === 'year') continue;
+    // the analyst's own worked-out figures (lead time, average order value) are answers, not drivers here
+    if (c.virtual && c.says && !c.ratio) continue;
     if (c.virtual && (c.ratio?.num === profit || c.ratio?.den === sales || sources(c).some(x => x === profit))) continue;
     if (/\b(id|code|number|no)\b/i.test(c.name.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_\-.]+/g, ' '))) continue;
     seen.add(c); cols.push({ c, concept: f.conceptOf(c) });

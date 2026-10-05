@@ -19,6 +19,7 @@ import { DataView } from './ui/data/DataView';
 import { PivotView } from './ui/pivot/PivotView';
 import { ReportView } from './ui/report/ReportView';
 import { AskHost } from './ui/ask';
+import { LoadingScreen } from './ui/shell/Loading';
 
 function SheetView() {
   return (
@@ -95,6 +96,7 @@ export default function App() {
       {started ? <Workspace /> : <StartScreen />}
       <Toasts />
       <AskHost />
+      <LoadingScreen />
     </DropZone>
   );
 }

@@ -9,6 +9,7 @@ import { lossDrivers, forecast, shipping, customers, marketExpansion, whatIfSale
 import { drivers, relation, concentration } from './generic';
 import { valueStory, profitability } from './value';
 import { answerFact } from './facts';
+import { answerStructure } from './structure';
 import { readQuestion } from '../vocabulary';
 import type { Analysis, Lacking } from './types';
 
@@ -107,7 +108,7 @@ export function analyze(question: string, model: Model): AnalystResult | null {
   const out: AnalystResult = { analyses: [], lacking: [] };
   const seen = new Set<string>();
   const push = (res: Analysis | Lacking, p: string) => {
-    const key = `${res.intent}:${res.table}:${res.intent === 'whatif' || res.intent === 'drivers' || res.intent === 'relation' || res.intent === 'fact' ? p : ''}`;
+    const key = `${res.intent}:${res.table}:${res.intent === 'whatif' || res.intent === 'drivers' || res.intent === 'relation' || res.intent === 'fact' || res.intent === 'check' ? p : ''}`;
     if (seen.has(key)) return;
     seen.add(key);
     if ('headline' in res) out.analyses.push(res); else out.lacking.push(res);
@@ -117,9 +118,12 @@ export function analyze(question: string, model: Model): AnalystResult | null {
     const tidy = readQuestion(raw, model).text;
     const p = isBusinessQuestion(raw) ? raw : tidy;
     const top = intentsOf(p)[0]?.score ?? 0;
+    // a question about how the data hangs together ("does each customer have one segment") is answered first
+    const check = answerStructure(tidy, model);
     // a plain question ("which company has the least sales") gets a direct answer in words
-    const fact = answerFact(tidy, model);
-    const deep = top >= MIN_SCORE ? runOne(p, frames, model) : null;
+    const fact = check ? null : answerFact(tidy, model);
+    const deep = top >= MIN_SCORE && (!check || top >= 5) ? runOne(p, frames, model) : null;
+    if (check) push(check, tidy);
     // a strong business question leads with the deeper answer; otherwise the direct answer comes first
     const deepFirst = deep && 'headline' in deep && top >= 4;
     if (deepFirst) push(deep, p);

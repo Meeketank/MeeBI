@@ -13,7 +13,7 @@ import { initialsOf } from '../vocabulary';
 import { pluralize as plural0 } from '../understand';
 
 /** "industry" → industries; a word already plural ("skills") stays as it is. */
-const pluralize = (w: string) => (/[^s]s$/i.test(w) ? w : plural0(w));
+export const pluralize = (w: string) => (/[^s]s$/i.test(w) ? w : plural0(w));
 import { serialToParts } from '../values';
 import type { Analysis, Cell, ResultTable } from './types';
 
@@ -44,13 +44,13 @@ const VALUE_WORDS: Record<string, string[]> = {
 };
 const QUESTION = /\b(which|what|who|whom|whose|name|list|show|find|tell|give|rank|identify|where)\b/;
 
-const sing = (w: string) => (w.length > 3 && w.endsWith('ies') ? w.slice(0, -3) + 'y' : w.length > 3 && /(ches|shes|sses|xes)$/.test(w) ? w.slice(0, -2) : w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w);
-const tokensOf = (s: string) => s.toLowerCase().replace(/(\d),(?=\d{3}\b)/g, '$1').replace(/[^a-z0-9%&/.\s-]+/g, ' ').split(/[\s/]+/).map(w => w.replace(/^[^a-z0-9]+|[^a-z0-9%]+$/g, '')).filter(Boolean);
+export const sing = (w: string) => (w.length > 3 && w.endsWith('ies') ? w.slice(0, -3) + 'y' : w.length > 3 && /(ches|shes|sses|xes)$/.test(w) ? w.slice(0, -2) : w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w);
+export const tokensOf = (s: string) => s.toLowerCase().replace(/([a-z])-(?=[a-z])/g, '$1 ').replace(/(\d),(?=\d{3}\b)/g, '$1').replace(/[^a-z0-9%&/.\s-]+/g, ' ').split(/[\s/]+/).map(w => w.replace(/^[^a-z0-9]+|[^a-z0-9%]+$/g, '')).filter(Boolean);
 
-interface Mention { col: Col; start: number; end: number; score: number; value?: string }
+export interface Mention { col: Col; start: number; end: number; score: number; value?: string }
 
 /** The heading without its unit words, as words ("annual_revenue_cr" → annual revenue). */
-function headingWords(c: Col): string[] {
+export function headingWords(c: Col): string[] {
   const w = wordsOf(c.name);
   while (w.length > 1 && UNITS[w[w.length - 1]]) w.pop();
   return w;
@@ -58,6 +58,8 @@ function headingWords(c: Col): string[] {
 
 /** A column's name as people say it: "annual_revenue_cr" → "annual revenue". */
 export function spoken(c: Col): string {
+  // a worked-out figure is called by its short name: "Lead time (Order Date to Delivery Date)" is the lead time
+  if (c.virtual) return c.name.replace(/\s*\(.*\)\s*$/, '').replace(/^\w/, x => x.toLowerCase());
   const w = headingWords(c);
   return w.join(' ') || c.name;
 }
@@ -75,19 +77,20 @@ function timeCol(f: Frame): { c: Col; older: 'low' | 'high' } | undefined {
 }
 
 /** Number with the unit its heading carries: 1,234 crore, ₹5,000, 12%. */
-function withUnit(c: Col | null, v: number, percent = false): string {
+export function withUnit(c: Col | null, v: number, percent = false): string {
   if (percent) return fmtPct(v);
   if (!c) return fmtNum(v);
   if (c.p.kind === 'percent' && Math.abs(v) <= 1.5) return fmtPct(v);
   if (c.p.type === 'date') { const d = serialToParts(Math.floor(v)); return `${String(d.d).padStart(2, '0')}-${String(d.m).padStart(2, '0')}-${d.y}`; }
   if (isYear(c) && Number.isInteger(v)) return String(v);
+  if (c.virtual && c.p.kind === 'duration') return `${fmtNum(v, Math.abs(v) >= 10 ? 0 : 1)} days`;
   const units = wordsOf(c.name).filter(w => UNITS[w]).map(w => UNITS[w]);
   const pre = units.find(u => u.prefix)?.prefix ?? '', suf = units.find(u => u.suffix)?.suffix ?? '';
   return `${pre}${fmtNum(v)}${suf}`;
 }
 
 /** Where each column, and each value of a text column, is named in the question. */
-function mentionsIn(f: Frame, tokens: string[]): { cols: Mention[]; values: Mention[] } {
+export function mentionsIn(f: Frame, tokens: string[]): { cols: Mention[]; values: Mention[] } {
   const st = tokens.map(sing);
   const cols: Mention[] = [];
   const at = (words: string[], from = 0): number => {
@@ -112,8 +115,16 @@ function mentionsIn(f: Frame, tokens: string[]): { cols: Mention[]; values: Ment
     const banded = c.p.role === 'bucket' || /slab|band|bucket|group|range|tier|bracket|class/i.test(c.name);
     for (const [w, sc] of tries) {
       if (!w.length) continue;
-      const i = at(w);
-      if (i >= 0) cols.push({ col: c, start: i, end: i + w.length, score: sc - (banded && w.length < hw.length ? 3 : 0) });
+      // every place it is said: "category" inside "sub category" and again on its own
+      for (let i = at(w); i >= 0; i = at(w, i + 1)) cols.push({ col: c, start: i, end: i + w.length, score: sc - (banded && w.length < hw.length ? 3 : 0) });
+    }
+  }
+  // figures MeeBI works out (profit margin, average order value, lead time), by the words people use for them
+  for (const c of f.cols) {
+    if (!c.virtual || !c.says) continue;
+    for (const say of c.says) {
+      const w = tokensOf(say);
+      for (let i = at(w); i >= 0; i = at(w, i + 1)) cols.push({ col: c, start: i, end: i + w.length, score: 12 + w.length * 2 });
     }
   }
   // values of text columns ("Retail", "Infosys", "IT/ITES")
@@ -152,29 +163,45 @@ function pick(ms: Mention[]): Mention[] {
 }
 
 /** What one value of a column is called: "Company Name" → company, "Industry" → industry. */
-function nounOf(f: Frame, c: Col): string {
+export function nounOf(f: Frame, c: Col): string {
   if (f.profile.subject.one !== 'row' && onePerRow(f, c) && (c.p.role === 'id' || c.p.role === 'entity')) return f.profile.subject.one;
   const w = headingWords(c).filter(x => !/^(name|names|title|id|code|no|number|label)$/.test(x));
   return w.join(' ') || (f.profile.subject.one !== 'row' ? f.profile.subject.one : spoken(c));
 }
 
 /** What the rows are, in words: companies, employees, orders. */
-function rowWord(f: Frame): string {
+export function rowWord(f: Frame): string {
   if (f.profile.subject.one !== 'row') return f.profile.subject.one;
   const n = namingCol(f);
-  return n ? nounOf(f, n) : 'row';
+  if (n && onePerRow(f, n)) return nounOf(f, n);
+  // several rows per order: each row is an order line
+  const ord = f.find('order', { kinds: ['key'] });
+  if (ord && !ord.virtual && !onePerRow(f, ord) && ord.p.distinct >= 2) return `${nounOf(f, ord).replace(/\s+(ref|reference|code|no|number|num|#)$/, '')} line`;
+  return 'row';
 }
-const rowsWord = (f: Frame) => (f.profile.subject.one !== 'row' ? f.profile.subject.many : pluralize(rowWord(f)));
+export const rowsWord = (f: Frame) => (f.profile.subject.one !== 'row' ? f.profile.subject.many : pluralize(rowWord(f)));
 
-const isNumber = (c: Col) => c.p.role === 'measure' && !c.p.binary;
+export const isNumber = (c: Col) => c.p.role === 'measure' && !c.p.binary;
 const isFlag = (c: Col) => c.p.role === 'flag' || !!c.p.binary;
-const isDim = (c: Col) => ['category', 'entity', 'id', 'bucket'].includes(c.p.role) || (c.p.role === 'measure' && c.p.kind === 'year');
+export const isDim = (c: Col) => ['category', 'entity', 'id', 'bucket'].includes(c.p.role) || (c.p.role === 'measure' && c.p.kind === 'year');
 /** The column that names each row (Company Name, Customer, Employee). */
-function namingCol(f: Frame): Col | undefined {
+export function namingCol(f: Frame): Col | undefined {
   const ent = f.profile.entities[0], id = f.profile.idCol;
   const byName = f.sheetCols.find(c => (c.p.role === 'entity' || c.p.role === 'id') && /\bname\b|^name$|title/i.test(c.name.replace(/[_-]+/g, ' ')) && c.p.type === 'text');
   const textId = f.sheetCols.find(c => c.p.role === 'id' && c.p.type === 'text' && onePerRow(f, c) && c.p.fillRate > 0.9);
   return byName ?? (ent ? f.col(ent.name) : undefined) ?? (id && id.type === 'text' ? f.col(id.name) : undefined) ?? textId ?? (id ? f.col(id.name) : undefined);
+}
+/** The readable name that goes with an ID column: Product ID → Product Name; nothing when no heading shares its words. */
+export function nameFor(f: Frame, id: Col): Col | undefined {
+  const own = headingWords(id).filter(w => !GENERIC.has(w) && !STOP.has(w));
+  if (!own.length) { const nm = namingCol(f); return nm && nm !== id && nm.p.type === 'text' && nm.p.role !== 'id' ? nm : undefined; }
+  return f.sheetCols.find(c => c !== id && c.p.type === 'text' && (c.p.role === 'entity' || c.p.role === 'category' || c.p.role === 'id') && /\bname\b|title|description|label/i.test(c.name.replace(/[_-]+/g, ' ')) && headingWords(c).some(w => own.includes(w)));
+}
+/** The ID that goes with a name column (Customer Name → Customer ID), since two people can share a name. */
+export function keyFor(f: Frame, c: Col): Col {
+  if (c.p.role === 'id') return c;
+  const own = headingWords(c).filter(w => !GENERIC.has(w) && !STOP.has(w));
+  return f.sheetCols.find(x => x !== c && x.p.role === 'id' && /\b(id|code|no|number|key)\b/i.test(x.name.replace(/[_-]+/g, ' ')) && headingWords(x).some(w => own.includes(w))) ?? c;
 }
 /** The group a row most naturally belongs to (its industry, department, region), for context. */
 function contextCol(f: Frame, not: Col): Col[] {
@@ -186,15 +213,20 @@ function contextCol(f: Frame, not: Col): Col[] {
   return c ? [c] : [];
 }
 /** Is each row a different one of these (one row per company)? */
-const onePerRow = (f: Frame, c: Col) => c.p.distinct >= c.p.filled * 0.95;
+export const onePerRow = (f: Frame, c: Col) => c.p.distinct >= c.p.filled * 0.95;
 
 // ── working out the numbers ───────────────────────────────────────────────
 
-type How = 'sum' | 'avg' | 'median' | 'count' | 'rate' | 'value';
-interface Measure { col: Col | null; how: How; label: string }
+export type How = 'sum' | 'avg' | 'median' | 'count' | 'rate' | 'value' | 'distinct';
+export interface Measure { col: Col | null; how: How; label: string }
 
-function aggregate(f: Frame, m: Measure, idx: number[]): number {
+/** A worked-out figure whose group value is its own formula (a margin is total profit over total sales). */
+const combined = (m: Measure | null | undefined) => !!m?.col?.combine && m.how !== 'median' && m.how !== 'count' && m.how !== 'distinct';
+
+export function aggregate(f: Frame, m: Measure, idx: number[]): number {
   if (m.how === 'count') return idx.length;
+  if (m.how === 'distinct') { const t = f.txt(m.col!); const s = new Set<string>(); for (const i of idx) if (t[i]) s.add(t[i]); return s.size; }
+  if (combined(m)) return m.col!.combine!(idx);
   if (m.how === 'rate') {
     const b = binaryOf(f, m.col!, false).v;
     let k = 0, n = 0; for (const i of idx) if (isFinite(b[i])) { n++; k += b[i]; }
@@ -208,12 +240,12 @@ function aggregate(f: Frame, m: Measure, idx: number[]): number {
   if (m.how === 'median') { xs.sort((a, b) => a - b); const h = xs.length / 2; return xs.length % 2 ? xs[Math.floor(h)] : (xs[h - 1] + xs[h]) / 2; }
   return xs.reduce((a, b) => a + b, 0);
 }
-const show = (m: Measure, v: number) => (m.how === 'count' ? fmtNum(v, 0) : withUnit(m.col, v, m.how === 'rate'));
+export const show = (m: Measure, v: number) => (m.how === 'count' || m.how === 'distinct' ? fmtNum(v, 0) : withUnit(m.col, v, m.how === 'rate'));
 
-const base = (f: Frame, title: string, question: string): Analysis => ({
+export const base = (f: Frame, title: string, question: string): Analysis => ({
   intent: 'fact', title, question, table: f.name, headline: '', findings: [], actions: [], tables: [], used: [], gaps: [], assumptions: [],
 });
-const cap = (s: string) => s.replace(/^\w/, c => c.toUpperCase());
+export const cap = (s: string) => s.replace(/^\w/, c => c.toUpperCase());
 
 // ── the answer ────────────────────────────────────────────────────────────
 
@@ -223,7 +255,13 @@ export function answerFact(question: string, model: Model): Analysis | null {
   if (!frames.length) return null;
   const tokens = tokensOf(question);
   if (tokens.length < 2) return null;
-  // the table the question talks about most
+  const best = pickFrame(frames, tokens);
+  if (!best) return null;
+  try { return solve(best.f, question, tokens, best.ms); } catch { return null; }
+}
+
+/** The table the question talks about most, with where each column and value is named. */
+export function pickFrame(frames: Frame[], tokens: string[]): { f: Frame; ms: ReturnType<typeof mentionsIn> } | null {
   let best: { f: Frame; ms: ReturnType<typeof mentionsIn>; s: number } | null = null;
   for (const f of frames.slice(0, 6)) {
     const ms = mentionsIn(f, tokens);
@@ -234,8 +272,7 @@ export function answerFact(question: string, model: Model): Analysis | null {
     const s = covered.size * 100 + ms.cols.reduce((a, m) => Math.max(a, m.score), 0) + ms.values.reduce((a, m) => Math.max(a, m.score), 0) + subj * 30;
     if (!best || s > best.s) best = { f, ms, s };
   }
-  if (!best) return null;
-  try { return solve(best.f, question, tokens, best.ms); } catch { return null; }
+  return best;
 }
 
 function solve(f: Frame, question: string, tokens: string[], ms: { cols: Mention[]; values: Mention[] }): Analysis | null {
@@ -245,10 +282,13 @@ function solve(f: Frame, question: string, tokens: string[], ms: { cols: Mention
   const low = LOW_WORDS.exec(q), high = HIGH_WORDS.exec(q);
   let dir: 'low' | 'high' | null = low && (!high || low.index <= high.index) ? 'low' : high ? 'high' : null;
   // "rank industries by revenue" lists them all, highest first
-  const rankQ = /\b(rank|ranked|ranking|order|arrange|sort)\b[^.]*\bby\b/.test(q) && !dir;
+  // ("order" inside a heading such as Order ID or Average order value is not a request to sort)
+  const inHeading = (k: number) => ms.cols.some(m => k >= m.start && k < m.end);
+  const rankAt = tokens.findIndex((t, k) => /^(rank|ranked|ranking|order|arrange|sort|sorted)$/.test(t) && !inHeading(k));
+  const rankQ = rankAt >= 0 && tokens.indexOf('by', rankAt) > rankAt && !dir;
   if (rankQ) dir = 'high';
   if (/^\s*(sort|filter|highlight|colou?r|format|delete|remove|hide|unhide|insert|add|create|make|build|draw|plot|chart|freeze|fill|copy|move|rename)\b/.test(q) && !rankQ) return null;
-  const countQ = /\bhow many\b|\bnumber of\b|\bcount (of|the)\b|\bhow much .* there\b/.test(q);
+  const countQ = /\bhow many\b|\bnumber of\b|\bcount (of|the)\b|\bhow much .* there\b/.test(q) && !/\bhow many days\b/.test(q);
   const nM = /\b(?:top|bottom|first|last|best|worst|highest|lowest|biggest|smallest|largest|leading|least|most)\s+(\d{1,3})\b/.exec(q) ?? /\b(\d{1,3})\s+(?:most|least|highest|lowest|biggest|smallest|largest|top|best|worst)\b/.exec(q) ?? /\b(?:which|what|the|name|list)\s+(\d{1,3})\s+[a-z]/.exec(q);
   const topN = nM ? Math.max(1, Math.min(50, +nM[1])) : rankQ ? 50 : 1;
   const avgWord = /\b(average|mean|typical|avg)\b/.test(q), medWord = /\bmedian\b/.test(q), sumWord = /\b(total|sum|overall|combined|altogether|aggregate)\b/.test(q);
@@ -279,7 +319,7 @@ function solve(f: Frame, question: string, tokens: string[], ms: { cols: Mention
     else if (target && m.col !== target && afterSuperlative(m) && onePerRow(f, m.col)) countEntity = true;
   }
   // "company" names both Company ID and Company Name: the name is the answer people want
-  if (target && target.p.role === 'id') { const nm = namingCol(f); if (nm && nm !== target && nm.p.type === 'text' && nm.p.role !== 'id') target = nm; }
+  if (target && target.p.role === 'id') { const nm = nameFor(f, target); if (nm) target = nm; }
   // "which company…" where the rows are companies, or "who…": the column that names each row
   const askWho = /\bwho\b|\bwhom\b|\bwhose\b/.test(q);
   // the thing asked about: "which product…", "how many orders…", "top 5 customers…"
@@ -325,9 +365,30 @@ function solve(f: Frame, question: string, tokens: string[], ms: { cols: Mention
     if (!target) target = namingCol(f);
     measure = { col: tc.c, how: 'value', label: spoken(tc.c) };
   }
-  const numCol = (numbers.find(m => m.col !== target && m.col !== group && !conds.some(c => c.col === m.col)) ?? numbers.find(m => m.col !== target && m.col !== group))?.col;
+  let numCol = (numbers.find(m => m.col !== target && m.col !== group && !conds.some(c => c.col === m.col)) ?? numbers.find(m => m.col !== target && m.col !== group))?.col;
+  // "which ship mode is fastest": speed is the days it takes
+  const speed = /\b(fastest|quickest|speediest|soonest|slowest|quicker|faster|slower)\b|\btakes?\s+(the\s+)?(longest|least\s+time|most\s+time)\b/.exec(q);
+  if (speed && !numCol && !measure && !/\bgr[eo]w|growth|growing|increas|declin|shrink/.test(q)) {
+    const days = f.cols.filter(c => c.virtual && c.p.kind === 'duration');
+    const pickDays = /\bship|dispatch/.test(q) && !/deliver|arriv/.test(q) ? days.find(c => /ship/i.test(c.name)) : /deliver|arriv|transit/.test(q) ? days.find(c => /deliver/i.test(c.name) && !/lead/i.test(c.name)) : undefined;
+    const c = pickDays ?? days.find(c => /lead/i.test(c.name)) ?? days[0];
+    if (c) { numCol = c; dir = /slow|longest|most\s+time/.test(speed[0]) ? 'high' : 'low'; }
+  }
+  // "how long does it take to deliver", "how many days to ship": the days between the dates
+  const longQ = /\bhow\s+(long|many\s+days|quickly|fast|soon)\b/.test(q);
+  if (longQ && !numCol && !measure) {
+    const days = f.cols.filter(c => c.virtual && c.p.kind === 'duration');
+    const c = (/\bship|dispatch/.test(q) && !/deliver|arriv|reach/.test(q) ? days.find(x => /ship/i.test(x.name)) : /deliver|arriv|reach|transit/.test(q) && /\bship/.test(q) ? days.find(x => /deliver/i.test(x.name) && !/lead/i.test(x.name)) : undefined) ?? days.find(x => /lead/i.test(x.name)) ?? days[0];
+    if (c) numCol = c;
+  }
+  // "which sub-category loses the most money": the lowest profit
+  const lossQ = /\blos(e|es|ing|t)\b[^.?]*\b(most|more|biggest|largest|highest|much)\b|\b(biggest|largest|most|highest|worst)\s+(loss|losses|loss[\s-]?making)\b|\bloss[\s-]?makers?\b/.test(q);
+  if (lossQ && !measure && (!numCol || /^profit|margin/i.test(numCol.name)) && f.find('profit')) { numCol = f.find('profit')!; if (dir || QUESTION.test(q)) dir = 'low'; }
+  // "which ship mode has the most customers": count the different customers, not their rows
+  const countedDim = dims.find(m => m.col !== target && m.col !== group && afterSuperlative(m) && (m.col.p.role === 'id' || m.col.p.role === 'entity') && !onePerRow(f, m.col));
   const how: How = avgWord ? 'avg' : medWord ? 'median' : sumWord ? 'sum' : 'value';
   if (measure) { /* already set: oldest or newest */ }
+  else if (countedDim && !numCol) { const k = keyFor(f, countedDim.col); measure = { col: k, how: 'distinct', label: `number of different ${pluralize(nounOf(f, k))}` }; }
   else if (numCol) measure = { col: numCol, how, label: spoken(numCol) };
   else if (flags.length) measure = { col: flags[0].col, how: 'rate', label: `${spoken(flags[0].col)} rate` };
   else if (countEntity || (target && !onePerRow(f, target) && /\b(most|least|fewest|more|less|many)\s+(\w+\s+)?(company|companies|firm|firms|one|ones|people|employee|employees|customer|customers|row|rows|record|records|entries|members|staff|products|items|orders)\b/.test(q))) measure = { col: null, how: 'count', label: `number of ${rowsWord(f)}` };
@@ -359,6 +420,8 @@ function solve(f: Frame, question: string, tokens: string[], ms: { cols: Mention
     for (const c of [target, group, measure?.col]) if (c) f.note(c === measure?.col ? 'measured by' : c === group ? 'split by' : 'answer from', c.name);
     for (const [c] of byCol) f.note('filtered by', c.name);
     a.used = f.usedColumns();
+    const mc = measure?.col;
+    if (mc?.virtual) a.assumptions.push(mc.p.note && mc.p.note !== 'worked out from other columns' ? `${cap(spoken(mc))} is ${mc.p.note}.` : `${mc.name} is worked out from the other columns.`);
   };
 
   // ── two or more things side by side: "are men paid more than women", "compare Sales and HR" ──
@@ -380,13 +443,16 @@ function solve(f: Frame, question: string, tokens: string[], ms: { cols: Mention
       if (m && m.how === 'value') m.how = parts.every(p => p.idx.length === 1) ? 'sum' : (m.col?.p.agg === 'avg' || /\b(paid|pay|salar|earn|income|wage|average|typical)\w*/.test(q) || m.col?.p.kind === 'rate' || m.col?.p.kind === 'percent' ? 'avg' : 'sum');
       const rows = parts.map(p => ({ label: p.label, n: p.idx.length, v: m ? aggregate(f, m, p.idx) : p.idx.length })).sort((x, y) => y.v - x.v);
       const mm: Measure = m ?? { col: null, how: 'count', label: `number of ${rowsWord(f)}` };
-      const word = mm.how === 'avg' ? 'average ' : mm.how === 'sum' ? 'total ' : mm.how === 'median' ? 'median ' : '';
+      const word = combined(mm) ? '' : mm.how === 'avg' ? 'average ' : mm.how === 'sum' ? 'total ' : mm.how === 'median' ? 'median ' : '';
       const a = base(f, `${list(rows.map(r => r.label))} compared`, question);
       const hi = rows[0], lo = rows[rows.length - 1];
       const gap = lo.v ? (hi.v - lo.v) / Math.abs(lo.v) : NaN;
-      const by = mm.how === 'rate' ? `${((hi.v - lo.v) * 100).toFixed(1)} points higher` : gap >= 1 ? `${(hi.v / lo.v).toFixed(1)} times as ${mm.how === 'count' ? 'many' : 'much'}` : `${(gap * 100).toFixed(1)}% more`;
+      const pctLike = mm.how === 'rate' || mm.col?.p.kind === 'percent';
+      const fine = pctLike && show(mm, hi.v) === show(mm, lo.v);
+      const showC = (m0: Measure, v: number) => (fine ? fmtPct(v, 2) : show(m0, v));
+      const by = pctLike ? `${((hi.v - lo.v) * 100).toFixed(fine ? 2 : 1)} points higher` : gap >= 1 ? `${(hi.v / lo.v).toFixed(1)} times as ${mm.how === 'count' ? 'many' : 'much'}` : `${(gap * 100).toFixed(1)}% more`;
       a.headline = rows.length === 2
-        ? `${hi.label} has ${mm.how === 'count' ? `more ${rowsWord(f)}` : `the higher ${word}${mm.label}`}: ${show(mm, hi.v)} against ${show(mm, lo.v)} for ${lo.label}${isFinite(gap) && hi.v !== lo.v ? `, ${by}` : ''}.`
+        ? `${hi.label} has ${mm.how === 'count' ? `more ${rowsWord(f)}` : `the higher ${word}${mm.label}`}: ${showC(mm, hi.v)} against ${showC(mm, lo.v)} for ${lo.label}${isFinite(gap) && hi.v !== lo.v ? `, ${by}` : ''}.`
         : `By ${word}${mm.label}: ${list(rows.map(r => `${r.label} ${show(mm, r.v)}`))}.`;
       // "are men paid more than women": say yes or no first
       const claim = /\b(more|higher|bigger|larger|greater|better|less|lower|smaller|fewer|worse)\s+than\b/.exec(q);
@@ -521,20 +587,22 @@ function solve(f: Frame, question: string, tokens: string[], ms: { cols: Mention
   }
 
   // ── a total or average: "what is the total revenue in Retail", "average revenue per industry" ──
-  if (!dir && measure?.col && (sumWord || avgWord || medWord || /\bhow much\b/.test(q) || (/\bwhat\b/.test(q) && !target))) {
+  if (!dir && measure?.col && (sumWord || avgWord || medWord || longQ || /\bhow much\b/.test(q) || (/\bwhat\b/.test(q) && !target))) {
     // "total sales by month" is a trend: the chart answers it, with its own words
     if (/\b(by|per|each|every|over)\s+(the\s+)?(day|week|month|quarter|year|date|time|period)s?\b|\b(monthly|weekly|quarterly|yearly|daily|trend|over time)\b/.test(q)) return null;
     if (measure.how === 'value') measure.how = measure.col.p.agg === 'avg' ? 'avg' : 'sum';
     const idx = [...mask.keys()].filter(i => mask[i]);
-    const word = { sum: 'Total', avg: 'Average', median: 'Median', rate: '', count: 'Number of', value: 'Total' }[measure.how];
+    const word = combined(measure) ? '' : { sum: 'Total', avg: 'Average', median: 'Median', rate: '', count: 'Number of', value: 'Total', distinct: 'Number of different' }[measure.how];
     const a = base(f, `${word} ${measure.label}`.trim(), question);
     const overall = aggregate(f, measure, idx);
     const split = group ?? (target && !onePerRow(f, target) ? target : undefined);
-    a.headline = `${word ? `${word} ${measure.label}` : cap(measure.label)}${scope} is ${show(measure, overall)}, across ${fmtNum(idx.length, 0)} ${rowsWord(f)}.`;
+    a.headline = `${word ? `${word} ${measure.label}` : cap(measure.label)}${scope} is ${show(measure, overall)}${measure.col.combine ? '' : `, across ${fmtNum(idx.length, 0)} ${rowsWord(f)}`}.`;
     if (split) {
       const rows = groupBy(f, split, mask).map(g => ({ label: g.label, v: aggregate(f, measure!, g.idx), n: g.idx.length })).filter(r => isFinite(r.v)).sort((x, y) => y.v - x.v);
       if (rows.length) {
         a.headline += ` By ${spoken(split)}, ${rows[0].label} is highest at ${show(measure, rows[0].v)} and ${rows[rows.length - 1].label} lowest at ${show(measure, rows[rows.length - 1].v)}.`;
+        // a ratio over distinct things (orders per customer) can sit outside every group when the same thing appears in several groups
+        if (measure.col.combine && (overall > rows[0].v || overall < rows[rows.length - 1].v)) a.findings.push(`The overall figure sits outside the range of the groups because some of what it counts appears under more than one ${spoken(split)}: each is counted once overall, but once in every ${spoken(split)} it appears in.`);
         a.tables.push({ title: `${word} ${measure.label} by ${spoken(split)}`.trim(), headers: [split.name, `${word} ${measure.label}`.trim(), `Number of ${rowsWord(f)}`], rows: rows.map(r => [r.label, r.v, r.n]), formats: [undefined, measure.how === 'rate' ? '0.0%' : '#,##0.##', '#,##0'], chart: { label: 0, value: 1, type: 'bar' } });
         group = split;
       }
@@ -548,8 +616,8 @@ function solve(f: Frame, question: string, tokens: string[], ms: { cols: Mention
   // a yes/no rate per single row (100% or 0%) says nothing: answer by the group it is in instead
   if (measure.how === 'rate' && onePerRow(f, target)) { const g = contextCol(f, target)[0]; if (!g) return null; target = g; }
   if (measure.how === 'value') measure.how = onePerRow(f, target) ? 'value' : measure.col?.p.agg === 'avg' ? 'avg' : 'sum';
-  const word = measure.how === 'avg' ? 'average ' : measure.how === 'median' ? 'median ' : measure.how === 'sum' ? 'total ' : '';
-  const label = measure.how === 'count' ? rowsWord(f) : `${word}${measure.label}`;
+  const word = combined(measure) ? '' : measure.how === 'avg' ? 'average ' : measure.how === 'median' ? 'median ' : measure.how === 'sum' ? 'total ' : '';
+  const label = measure.how === 'count' ? rowsWord(f) : measure.how === 'distinct' ? `number of different ${pluralize(nounOf(f, measure.col!))}` : `${word}${measure.label}`;
   const lowest = dir === 'low';
   const timeQ = !!tc && measure.col === tc.c;
   // "the fewest employees", not "the lowest employees"

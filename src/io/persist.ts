@@ -71,11 +71,13 @@ export function planRowChunks(wb: Workbook, prev: Map<string, SavedChunks> | und
 }
 
 /** Put the rows back together from a stored record (older records hold the rows inline). */
-async function assemble(db: IDBDatabase, stored: Workbook): Promise<{ wb: Workbook; chunks: Map<string, SavedChunks> }> {
+async function assemble(db: IDBDatabase, stored: Workbook, progress?: (done: number) => void): Promise<{ wb: Workbook; chunks: Map<string, SavedChunks> }> {
   const chunks = new Map<string, SavedChunks>();
+  const total = stored.sheets.reduce((n, sh: StoredSheet) => n + (sh.rowChunks?.length ?? 0), 0) || 1;
+  let got = 0;
   const sheets = await Promise.all(stored.sheets.map(async (sh: StoredSheet) => {
     if (!sh.rowChunks) return sh;
-    const parts = await Promise.all(sh.rowChunks.map(k => req<Raw[][] | undefined>(db.transaction(STORE).objectStore(STORE).get(k))));
+    const parts = await Promise.all(sh.rowChunks.map(k => req<Raw[][] | undefined>(db.transaction(STORE).objectStore(STORE).get(k)).then(p => { got++; progress?.(got / total); return p; })));
     const fixed = parts.map(p => p ?? []);
     const rows: Raw[][] = [];
     // empty rows come back as [] (not holes) so the next edit leaves them, and their chunk, alone
@@ -132,13 +134,13 @@ export async function listRecent(): Promise<RecentEntry[]> {
   try { return ((await tx('readonly', s => s.get('recent'))) as RecentEntry[] | undefined) ?? []; } catch { return []; }
 }
 
-export async function loadLocal(id: string): Promise<Workbook | null> {
+export async function loadLocal(id: string, progress?: (done: number) => void): Promise<Workbook | null> {
   try {
     const db = await openDb();
     try {
       const stored = await req<Workbook | undefined>(db.transaction(STORE).objectStore(STORE).get('wb:' + id));
       if (!stored) return null;
-      const { wb, chunks } = await assemble(db, stored);
+      const { wb, chunks } = await assemble(db, stored, progress);
       if (chunks.size) savedChunks.set(id, chunks);
       return wb;
     } finally { db.close(); }
