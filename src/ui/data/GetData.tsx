@@ -321,7 +321,7 @@ function DatabaseForm({ kind, onDone }: { kind: DbKind; onDone: (q: SavedQuery) 
           <Field label="Server"><TextInput value={conn.host ?? ''} onChange={e => upd({ host: e.target.value })} /></Field>
           <Field label="Port"><TextInput type="number" value={conn.port ?? ''} onChange={e => upd({ port: +e.target.value || undefined })} /></Field>
           <Field label="Database"><TextInput value={conn.database ?? ''} onChange={e => upd({ database: e.target.value })} /></Field>
-          <Field label="User"><TextInput value={conn.user ?? ''} onChange={e => upd({ user: e.target.value })} autoComplete="username" /></Field>
+          <Field label="User"><TextInput value={conn.user ?? ''} onChange={e => upd({ user: e.target.value })} autoComplete="username" placeholder={kind === 'sqlserver' ? 'Blank to sign in as you (Windows)' : undefined} /></Field>
           <Field label="Password"><TextInput type="password" value={password} onChange={e => setPassword(e.target.value)} autoComplete="current-password" /></Field>
           <div className="flex flex-col justify-end gap-1 pb-1">
             <Checkbox checked={!!conn.ssl} onChange={b => upd({ ssl: b })} label="Encrypted connection (SSL)" />
@@ -331,6 +331,7 @@ function DatabaseForm({ kind, onDone }: { kind: DbKind; onDone: (q: SavedQuery) 
       )}
       <div className="flex items-center gap-2">
         <Btn variant="primary" disabled={status.busy} onClick={() => void connect()}>{status.busy ? 'Connecting…' : tables ? 'Reconnect' : 'Connect'}</Btn>
+        {status.busy && bridge.cancel && <Btn onClick={() => void bridge.cancel!()}>Stop</Btn>}
         {status.ok && <span className="text-sm text-emerald-700">{status.ok}</span>}
         {status.err && <span className="text-sm text-red-700">{status.err}</span>}
       </div>
