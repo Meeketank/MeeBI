@@ -17,6 +17,6 @@ pub fn native_info() -> serde_json::Value {
     serde_json::json!({
         "os": std::env::consts::OS,
         "arch": std::env::consts::ARCH,
-        "features": [],
+        "features": ["db", "http", "folder"],
     })
 }

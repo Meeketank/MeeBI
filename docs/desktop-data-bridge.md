@@ -7,7 +7,24 @@ When an object is missing, the matching connector shows "works in the MeeBI
 desktop app" and nothing else changes.
 
 The TypeScript types live in `src/io/databases.ts`. Queries are described in
-`src/engine/queries.ts`.
+`src/engine/queries.ts`. The desktop app implements all three in
+`src-tauri/src/data/` (commands `db_*`, `http_fetch`, `folder_pick`, `folder_read`),
+and `src/io/desktopData.ts` puts them on `window.meebiDesktop`.
+
+How the desktop app does it:
+
+- PostgreSQL, MySQL / MariaDB and SQLite use sqlx (pure Rust, SQLite compiled in);
+  SQL Server uses tiberius with Windows' own TLS. Nothing needs installing.
+- Each call opens a connection and closes it afterwards. PostgreSQL and MySQL
+  sessions are set to read only and SQLite files are opened read only.
+- SQL Server: leave User empty to sign in as the Windows user; `SERVER\INSTANCE`
+  finds a named instance.
+- Passwords that worked are kept in memory until MeeBI closes, and in Windows
+  Credential Manager (service `MeeBI`, account = connection key) when Remember is
+  ticked. Unticking Remember removes a stored one.
+- Values: whole numbers outside JavaScript's safe range, and decimals with more
+  than 15 significant digits, come back as text; dates as ISO text in local time;
+  binary as `0x...` hex.
 
 ## `meebiDesktop.db` (DbBridge)
 
@@ -38,5 +55,7 @@ Used by the REST and GraphQL connectors so APIs that block browser requests
 ## `meebiDesktop.folder` (FolderBridge, optional)
 
 `pick()` returns `{ path, files: { name, data: Uint8Array }[] }` or `null`;
-`read(path)` returns the files again. With it, a folder query refreshes without
+`read(path)` returns the files again (CSV, text, Excel, JSON and Parquet files in
+the folder and its subfolders). The native command sends them as one binary
+message: u32 count, then per file u32 name length, name, u32 data length, data. With it, a folder query refreshes without
 asking the user to pick the folder again.
