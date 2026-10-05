@@ -99,3 +99,10 @@ export function labelOf(model: Model, f: FieldRef): string {
     default: return `total ${c}`;
   }
 }
+
+/** What rows an answer covers, as words: "for Pune", "in 2024", "excluding QE++", "where Bill Rate is above 50". */
+export function sayScope(scope: string[]): string {
+  if (!scope.length) return '';
+  const parts = scope.map(s => (/^(in|for|with|where) /.test(s) ? s : /^not /.test(s) ? `excluding ${s.slice(4)}` : `for ${s}`));
+  return ' ' + parts.map((x, i) => (i && /^where /.test(x) && /^where /.test(parts[i - 1]) ? x.replace(/^where /, 'and ') : x)).join(', ');
+}

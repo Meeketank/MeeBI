@@ -9,6 +9,7 @@ import { readQuestion } from './vocabulary';
 import { profileWorkbook, sensibleAgg, pluralize as plural0 } from './understand';
 import { editDistance } from './english';
 import { SYNONYMS, conceptsOfName } from './analyst/frame';
+import { looseNames, stemWord } from './conditions';
 
 export interface Phrase { words: string[]; kind: 'measure' | 'column' | 'table' | 'value'; ref: FieldRef; tableId?: string; value?: string; type?: string }
 
@@ -65,6 +66,20 @@ export function buildPhrases(model: Model): Phrase[] {
   // Added last, and only where no real heading already uses the word, so real names always win.
   const taken = new Set(out.filter(p => p.kind !== 'value').map(p => p.words.join(' ')));
   const claimed = new Set<string>();
+  // a heading said loosely: "experience" for Total Exp (Yrs), "bill rate" for Billing Rate (USD)
+  for (const t of model.wb.tables) {
+    const ds = model.dataset(t.id);
+    if (!ds) continue;
+    const loose = looseNames(ds.headers);
+    ds.headers.forEach((h, i) => {
+      for (const ws of loose.get(h) ?? []) {
+        const w = ws.join(' ');
+        if (taken.has(w) || claimed.has(t.id + '|' + w)) continue;
+        claimed.add(t.id + '|' + w);
+        out.push({ words: ws, kind: 'column', ref: { table: t.id, column: h }, tableId: t.id, type: ds.types[i] });
+      }
+    });
+  }
   for (const t of model.wb.tables) {
     const ds = model.dataset(t.id);
     if (!ds) continue;
@@ -91,7 +106,7 @@ export function matchPhrases(tokens: string[], phrases: Phrase[]): { start: numb
       const n = p.words.length;
       if (n === 0 || i + n > tokens.length) continue;
       let ok = true;
-      for (let j = 0; j < n; j++) { const a = tokens[i + j], b = p.words[j]; if (a !== b && plural(a) !== plural(b) && !(a.length >= 4 && b.length >= 4 && p.kind !== 'value' && editDistance(a, b, 1) <= 1)) { ok = false; break; } }
+      for (let j = 0; j < n; j++) { const a = tokens[i + j], b = p.words[j]; if (a !== b && plural(a) !== plural(b) && !(a.length >= 4 && b.length >= 4 && p.kind !== 'value' && (editDistance(a, b, 1) <= 1 || stemWord(a) === stemWord(b)))) { ok = false; break; } }
       if (!ok) continue;
       // prefer longer phrases, then measures > columns > tables > values
       const rank = { measure: 3, column: 2, table: 1, value: 0 }[p.kind];

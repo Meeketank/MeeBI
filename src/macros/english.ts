@@ -10,11 +10,12 @@ import type { CondOp } from '../engine/types';
 import type { StatFn } from './runtime';
 import { matchHeaders, distance, normHeader } from './block';
 import { translateFinance } from './finance-english';
+import { readRowConditions, type ColumnInfo } from '../engine/conditions';
 
 export interface EnglishStep { say: string; code: string }
 export interface EnglishProgram { steps: EnglishStep[]; code: string; problems: string[] }
 
-type Cond = { column: string | null; op: CondOp | 'oneOf' | 'noneOf'; value: string; value2?: string };
+type Cond = { column: string | null; op: CondOp | 'oneOf' | 'noneOf' | 'any'; value: string; value2?: string; any?: Cond[] };
 
 const J = JSON.stringify;
 
@@ -67,6 +68,7 @@ const STAT_SAY: Partial<Record<string, string>> = {
 const ordinal = (n: number) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] ?? 'th'}`;
 
 export function describeCond(c: Cond): string {
+  if (c.op === 'any') return `(${(c.any ?? []).map(describeCond).join(' or ')})`;
   const col = c.column ? `${c.column} ` : 'value ';
   if (c.op === 'oneOf' || c.op === 'noneOf') { const vs = c.value.split('|').map(v => `"${v}"`); return `${col}${c.op === 'noneOf' ? 'is not' : 'is'} ${vs.length > 1 ? `${vs.slice(0, -1).join(', ')} or ${vs[vs.length - 1]}` : vs[0]}`; }
   if (c.op === 'blank' || c.op === 'notBlank') return `${col}${OP_SAY[c.op]}`;
@@ -90,7 +92,7 @@ const COMMON = new Set(('that this them they their than then there these those w
   'data date dates done gone open over ever even here here were where while white which whom whose wish word work able also area ones once more most move ' +
   'mode made male mail main many mark mass less loss lost last list late lead left life line link load lock long look love team term test text then thin ' +
   'show slow snow shop stop stay step bold body both cold copy code coat cost total value valid saved sales city type year month week amount status region ' +
-  'older newer elder young younger every bottom paint other else tell ' ).trim().split(' '));
+  'older newer elder young younger every bottom paint other else tell listing listed lists family families skill skills testing tester testers least either neither excluding except ' ).trim().split(' '));
 
 /** Edit distance where swapping two neighbouring letters ("opne", "fliter") counts as one. */
 function typoDistance(a: string, b: string): number {
@@ -210,6 +212,19 @@ function clauses(text: string): string[] {
   return parts
     .map(p => p.replace(/\u0002/g, 'and').replace(/^\s*(?:and|then|after\s+that|afterwards|next|finally|also|please|now|ok|okay|,)\s+/i, '').replace(/^\s*(?:and|then|also|please)\s+/i, '').trim())
     .filter(p => p && !/^(?:and|then|please|ok|okay|thanks?|thank you)$/i.test(p));
+}
+
+/**
+ * Splits text into whole instructions: at sentence breaks and "then", and at "and" or a comma
+ * only when a new action follows. "the primary and secondary skills are both testing,
+ * excluding QE++" stays one instruction, so its conditions are read together.
+ */
+function instructions(text: string): string[] {
+  const ACT = '(?:go|goto|switch|navigate|sort|arrange|highlight|colou?r|copy|save|paste|export|freeze|bold|format|rename|hide|unhide|count|filter|create|make|put|move|send|then|add|apply|insert|clear|set|show|keep|calculate|find|what|how)';
+  let t = text.replace(/\bbetween\s+(\S+)\s+and\s+(\S+)/gi, 'between $1 \u0002 $2');
+  t = t.replace(/\s*(?:,\s*)?\b(?:and\s+)?(?:then|after\s+that|afterwards|finally)\b\s*/gi, '\n');
+  t = t.replace(new RegExp(`\\s*(?:,\\s*and|,|\\band)\\s+(?=(?:also\\s+|please\\s+)?${ACT}\\b)`, 'gi'), '\n');
+  return t.split(/\n|[.;!](?=\s|$)/).map(x => x.replace(/\u0002/g, 'and').trim()).filter(Boolean);
 }
 
 /** "the client name column to Xoriant" → "client name is Xoriant" */
@@ -372,7 +387,8 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
     const col = c.column ? J(c.column) : `sheet.columnWithValue(${J(c.value)})`;
     return `${col}, ${J(c.op)}, ${J(c.value)}${c.value2 !== undefined ? `, ${J(c.value2)}` : ''}`;
   };
-  const condList = (cs: Cond[]) => `[${cs.map(c => `[${c.column ? J(c.column) : `sheet.columnWithValue(${J(c.value)})`}, ${J(c.op)}, ${J(c.value)}${c.value2 !== undefined ? `, ${J(c.value2)}` : ''}]`).join(', ')}]`;
+  const condItem = (c: Cond): string => (c.op === 'any' ? `{ any: ${condList(c.any ?? [])} }` : `[${c.column ? J(c.column) : `sheet.columnWithValue(${J(c.value)})`}, ${J(c.op)}, ${J(c.value)}${c.value2 !== undefined ? `, ${J(c.value2)}` : ''}]`);
+  const condList = (cs: Cond[]): string => `[${cs.map(condItem).join(', ')}]`;
   const withColumn = (c0: Cond): Cond => {
     const c = { ...c0, column: columnFor(c0.column) };
     // "Pune or Mumbai" / "Pune, Mumbai" → any of these values
@@ -657,7 +673,122 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
 
   let lastWasFilter = false;
   let sortKeys: [string, boolean][] = [];
-  for (const raw of clauses(text)) {
+
+  /**
+   * One whole instruction about rows (make a sheet of them, copy, keep, delete or colour them),
+   * read by its structure: the action, the sheet the rows go to, and every condition however it
+   * is worded ("primary and secondary skills are both testing, excluding QE++"). Anything it
+   * can't account for word by word is left to the step patterns below.
+   */
+  const rowCommand = (instr: string): boolean => {
+    try { return rowCommandIn(instr); } catch { return false; }
+  };
+  const rowCommandIn = (instr: string): boolean => {
+    let t = ' ' + instr.replace(/\s+/g, ' ').trim() + ' ';
+    const low = t.toLowerCase();
+    if (/^\s*(?:go|goto|switch|jump|navigate|open|activate|there|use|look|check)\b/.test(low)) return false;
+    // a sheet made a moment ago is empty: which rows go into it is for the steps that find the sheet holding them
+    const onReal = !sheetName || sheetNames.some(n => n.toLowerCase() === sheetName!.toLowerCase());
+    // these have their own steps (sorting, formats, numbers about the rows, sheet housekeeping)
+    if (new RegExp(`\\b(?:sort|sorted|arrange|order\\s+by|rank|format|freeze|bold|chart|graph|plot|rename|duplicates?|totals?\\s+row|how\\s+many|count|sum|average|avg|mean|maximum|minimum|highest|lowest|biggest|smallest|largest|currency|unhide|hide|measure|cell|${EXTRA_STAT})\\b`, 'i').test(low.replace(new RegExp((onReal ? knownHeaders() : []).map(h => escRe(h.toLowerCase())).join('|') || '^$', 'g'), ' '))) return false;
+    // where the rows go
+    let target: string | null = null;
+    const STOP = '(?:containing|contains|contain|with|where|whose|that|which|having|holding|showing|listing|including|of|for|from|and|filtered|only|in|by|except|excluding|without|but|to|who|has|have|all|every|everyone|any|rows?|records?|data)';
+    const NAME = `(${Q}\\d+${Q}|(?!${STOP}\\b)[\\w.@&+#-]+(?:\\s+(?!${STOP}\\b)[\\w.@&+#-]+){0,3})`;
+    const SHEET = '(?:sheet|tab|worksheet|page)';
+    const CALLED = '(?:(?:called|named|titled|labell?ed|name(?:d)?\\s+as|with\\s+(?:the\\s+)?name|as|:)\\s*)?';
+    const targets = [
+      new RegExp(`\\s(?:(?:in|into|to|onto|on|as)\\s+)?(?:a\\s+|an\\s+|the\\s+)?(?:new|another|separate|different|fresh|blank|other|second)\\s+${SHEET}\\s+${CALLED}${NAME}(?=\\s)`, 'i'),
+      new RegExp(`^\\s(?:create|make|add|build|generate|start|insert|prepare|set\\s+up)\\s+(?:me\\s+)?(?:a\\s+|an\\s+|one\\s+)?${SHEET}\\s+${CALLED}${NAME}(?=\\s)`, 'i'),
+      new RegExp(`\\s(?:to|into|onto|in)\\s+(?:the\\s+|a\\s+|an\\s+)?${SHEET}\\s+${CALLED}${NAME}(?=\\s)`, 'i'),
+      new RegExp(`\\s(?:to|into|onto)\\s+(?:the\\s+|a\\s+)?${NAME}\\s+${SHEET}(?=\\s)`, 'i'),
+    ];
+    for (const re of targets) {
+      const m = re.exec(t);
+      if (!m) continue;
+      const name = val(m[1]).trim();
+      if (!name || /^(?:it|this|that|there|here)$/i.test(name)) continue;
+      target = name;
+      t = t.slice(0, m.index) + ' ' + t.slice(m.index + m[0].length);
+      break;
+    }
+    // where the rows come from: "from the Skills sheet"
+    let source: string | null = null;
+    for (const n of [...sheetNames].sort((a, b) => b.length - a.length)) {
+      const e = escRe(n).replace(/\\? /g, '\\s+');
+      // a short or everyday name ("data", "summary") only counts with the word sheet next to it
+      const plainOk = n.trim().length >= 3 && !FILLER.has(n.trim().toLowerCase()) && !COMMON.has(n.trim().toLowerCase()) && !/^(?:data|sheet\d*|summary|report|total|list|new)$/i.test(n.trim());
+      const re = new RegExp(`\\s(?:from|in|of|on|inside|within)\\s+(?:the\\s+)?(?:(?:${SHEET})\\s+(?:called\\s+|named\\s+)?(?:${e}|${Q}\\d+${Q})|(?:${e}|${Q}\\d+${Q})\\s+${SHEET}${plainOk ? `|${e}` : ''})(?=\\s)`, 'i');
+      const m = re.exec(t);
+      if (!m) continue;
+      const q = new RegExp(`${Q}(\\d+)${Q}`).exec(m[0]);
+      if (q && vals[+q[1]].toLowerCase() !== n.toLowerCase()) continue;
+      source = n; t = t.slice(0, m.index) + ' ' + t.slice(m.index + m[0].length);
+      break;
+    }
+    if (!source && !onReal) return false;
+    // what to do with them
+    let lt = t.toLowerCase();
+    let color: string | null = null;
+    t = t.replace(/\b(?:in|with|as|using)?\s*(red|green|yellow|blue|orange|purple|pink|grey|gray)\b(?:\s+colou?r)?/i, (_x, k: string) => { color = k.toLowerCase(); return ' '; });
+    lt = t.toLowerCase();
+    const del = /^\s*(?:delete|remove|drop|erase|discard|eliminate|get\s+rid\s+of|clear\s+out|wipe\s+out)\b/.test(lt);
+    const paint = color !== null || /^\s*(?:highlight|colou?r|paint|shade|mark|flag)\b/.test(lt);
+    const verbs = /^\s*(?:(?:please|now|also|just|then|and)\s+)*(?:create|make|build|generate|prepare|copy|move|put|save|extract|export|send|place|take|bring|pull|get|give|show|display|list|keep|filter|select|find|fetch|collect|gather|fill|populate|add|delete|remove|drop|erase|discard|eliminate|get\s+rid\s+of|clear\s+out|wipe\s+out|highlight|colou?r|paint|shade|mark|flag|only|isolate|separate|split\s+out)\b(?:\s+(?:out|up|me|it|in|with))?/i;
+    // "filter out Mumbai", "leave out the QE++ ones": what follows is what goes
+    t = t.replace(/^\s*(?:filter|leave|take|weed|throw)\s+out\b|^\s*(?:exclude|hide)\b/i, ' excluding ');
+    const hadVerb = verbs.test(t) || /^\s*excluding\b/.test(t);
+    t = t.replace(verbs, ' ');
+    if (!hadVerb && !target && !/^\s*(?:only|rows|records|entries|where|whose|with|all|everyone|every|those|the)\b/i.test(t)) return false;
+    const info: ColumnInfo[] = Object.entries(source ? valuesOf(source) : sheetValues()).map(([name, x]) => ({ name, numeric: x.numeric, values: x.values }));
+    if (!info.length) return false;
+    const r = readRowConditions(t, info, { quoted: vals, nouns: [...sheetNames, ...(sheetName ? [sheetName] : [])] });
+    if (!r.conds.length || r.leftovers.length || r.unsupported) return false;
+    const toCond = (c: (typeof r.conds)[number]): Cond => ({ column: c.column, op: c.op, value: c.value, value2: c.value2, any: c.any?.map(toCond) });
+    const conds: Cond[] = r.conds.map(toCond);
+    const hasAny = conds.some(c => c.op === 'any');
+    if (source && source.toLowerCase() !== (sheetName ?? '').toLowerCase()) {
+      sheetName = source; filters = [];
+      steps.push({ say: `Go to sheet "${source}"`, code: `sheet = wb.sheet(${J(source)}); sheet.activate();` });
+    }
+    const what = conds.map(describeCond).join(' and ');
+    if (target) {
+      const tg: string = target;
+      const fs = [...filters.filter(f => !conds.some(x => x.column === f.column)), ...conds];
+      const into = tg.toLowerCase() === (lastCreated ?? '').toLowerCase() ? `sheet "${tg}"` : sheets.has(tg.toLowerCase()) ? `sheet "${tg}" (replacing what's there)` : `a new sheet "${tg}"`;
+      steps.push({ say: `Copy rows where ${fs.map(describeCond).join(' and ')} to ${into}`, code: `{ const n = sheet.copyRowsTo(${J(tg)}, ${condList(fs)}); console.log(\`Copied \${n} row\${n === 1 ? '' : 's'} to "${tg.replace(/[`$\\]/g, '')}"\`); }` });
+      // carry on in the new sheet; the sheet the rows came from is left as it was
+      steps.push({ say: `Go to sheet "${tg}"`, code: `sheet = wb.sheet(${J(tg)}); sheet.activate();` });
+      sheetName = tg; lastCreated = tg; filters = []; column = null;
+      return true;
+    }
+    if (del) { steps.push({ say: `Delete rows where ${what}`, code: `console.log(\`Deleted \${sheet.deleteRowsWhere(${condList(conds)})} rows\`);` }); return true; }
+    if (paint) {
+      const k = color ?? 'yellow';
+      steps.push({ say: `Highlight rows where ${what} in ${k}`, code: `console.log(\`Highlighted \${sheet.highlightWhere(${condList(conds)}, 'eq', '', ${J(COLORS[k])})} rows\`);` });
+      return true;
+    }
+    if (hasAny) {
+      // the sheet's filter buttons work one column at a time, so "this or that" across columns needs a sheet of its own
+      problems.push(`A filter on the sheet can't keep rows where ${what}, because that is "or" across different columns. Say where the rows should go instead, e.g. "copy rows where ${what.replace(/[()]/g, '')} to a new sheet called Results".`);
+      return true;
+    }
+    for (const x of conds) {
+      filters.push(x);
+      column = x.column ?? column;
+      steps.push({ say: `Filter to rows where ${describeCond(x)}${x.column ? '' : ' (in whichever column has it)'}`, code: `sheet.filter(${condArgs(x)});` });
+    }
+    lastWasFilter = true;
+    return true;
+  };
+  function* units(): Generator<string> {
+    for (const ins of instructions(text)) {
+      if (rowCommand(ins)) continue;
+      yield* clauses(ins);
+    }
+  }
+
+  for (const raw of units()) {
     const wasSort = sortKeys.length > 0 && steps[steps.length - 1]?.code.startsWith('sheet.sort');
     if (!wasSort) sortKeys = [];
     const wasFilter = lastWasFilter;

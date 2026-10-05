@@ -77,7 +77,7 @@ const ID_INSIDE = /\b(id|code|uuid|guid|sku|phone|mobile|email)\b|[a-z](ID|Id|No
 /** A heading that names an identifier (Employee Id, Order No, Phone…): never something to add up. */
 export function isIdName(name: string): boolean { const n = name.trim(); return ID_NAME.test(n) || ID_INSIDE.test(n); }
 const MONEY = /revenue|sales|amount|amt|price|cost|profit|income|spend|payable|receivable|balance|salary|fee|fees|budget|gmv|margin|value|ctc|pay|wage|invoice|billing|bill\b|turnover|expense|tax|discount amount|net|gross|₹|\$|€|£|inr|usd|eur/i;
-const DURATION = /aging|ageing|\bage\b|days|day count|duration|tenure|elapsed|remaining|lead\s*time|tat|turn\s*around|delay|overdue|hours|hrs|minutes|mins|time to|cycle time|wait/i;
+const DURATION = /aging|ageing|\bage\b|days|day count|duration|tenure|experience|\byrs?\b|\byears\b|\bmonths\b|\bweeks\b|elapsed|remaining|lead\s*time|tat|turn\s*around|delay|overdue|hours|hrs|minutes|mins|time to|cycle time|wait/i;
 const RATE = /rate|price|per\b|unit cost|unit price|avg|average|mean|ratio|score|rating|grade point|percent|pct|%|index|temperature|temp\b|speed|weight|height|size|latitude|longitude|lat\b|lng\b|long\b/i;
 const QUANTITY = /qty|quantity|units|count|number of|no\. of|#|orders|items|pieces|pcs|headcount|positions|openings|open\b|offered|offers|joined|hired|sold|visits|clicks|tickets|calls|leads|stock|inventory|seats/i;
 const DUE = /\b(due|expected|target|deadline|committed|planned|eta|fulfil\w*|fulfill\w*|release|expiry|expires?|end|close by|promised|sla)\b/i;
