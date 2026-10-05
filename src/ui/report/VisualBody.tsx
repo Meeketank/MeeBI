@@ -10,6 +10,7 @@ import type { Visual, VisualFilter, Value, PivotDef, FieldRef, ReportTheme } fro
 import { isError } from '../../engine/types';
 import { runPivot, distinctValues, cmpSort, type QueryResult, type QueryRow } from '../../engine/query';
 import { formatValue } from '../../engine/format';
+import { useScheduled } from './schedule';
 import { colorAt, useVisualQuery, VISUAL_LABEL, useReportTheme, hasMultiples, fieldKey } from './visualData';
 import { mix } from '../../engine/reportTheme';
 import { niceMax } from '../../engine/chartMath';
@@ -98,6 +99,27 @@ function Placeholder({ v, text }: { v: Visual; text?: string }) {
   );
 }
 
+/** Shown while a visual's numbers are being worked out, shaped like the visual that is coming. */
+export function VisualSkeleton({ v }: { v: Visual }) {
+  const bars = v.type === 'card' || v.type === 'multiCard' || v.type === 'gauge' || v.type === 'kpi' ? 0 : v.type === 'table' || v.type === 'matrix' || v.type === 'narrative' || v.type === 'slicer' ? -1 : 7;
+  return (
+    <div className="flex h-full flex-col justify-end gap-2 p-3" role="status" aria-label="Working out this visual">
+      {bars === 0 && <div className="m-auto h-9 w-2/3 rounded-md mb-skeleton" />}
+      {bars < 0 && Array.from({ length: 5 }, (_, i) => <div key={i} className="h-3 rounded mb-skeleton" style={{ width: `${92 - i * 11}%` }} />)}
+      {bars > 0 && (
+        <div className="flex h-full items-end gap-2">
+          {Array.from({ length: bars }, (_, i) => <div key={i} className="flex-1 rounded-t mb-skeleton" style={{ height: `${30 + ((i * 37) % 60)}%` }} />)}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** A thin moving line over a visual whose numbers are being refreshed (it keeps its last picture). */
+function Refreshing({ on }: { on: boolean }) {
+  return on ? <div className="pointer-events-none absolute inset-x-0 top-0 z-10 h-0.5 overflow-hidden"><div className="mb-progress h-full w-1/3 bg-blue-500/70" /></div> : null;
+}
+
 const MONTHS3 = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 /** Label for the n-th period after a date-level category (for forecasts). */
 function futureLabel(last: CatKey | undefined, n: number): string {
@@ -123,11 +145,17 @@ function compactFmt(n: number, locale: string) {
 }
 
 function QueryVisual(props: BodyProps) {
-  const { visual: v, filters, cross, onCross, showTable, onPointMenu, onHoverPoint } = props;
+  const { visual: v, filters } = props;
   const model = useStore(s => s.model);
   const locale = useStore(s => s.wb.settings.locale);
-  const res = useVisualQuery(v, filters);
+  const { res, pending } = useVisualQuery(v, filters);
+  if (res === undefined) return <VisualSkeleton v={v} />;
   if (!res) return <Placeholder v={v} />;
+  return <div className="relative h-full"><Refreshing on={pending} /><QueryVisualBody {...props} res={res} model={model} locale={locale} /></div>;
+}
+
+function QueryVisualBody(props: BodyProps & { res: QueryResult; model: ReturnType<typeof useStore.getState>['model']; locale: string }) {
+  const { visual: v, cross, onCross, showTable, onPointMenu, onHoverPoint, res, model, locale } = props;
   if (res.error) return <div className="flex h-full items-center justify-center gap-2 px-4 text-center text-xs text-amber-700"><AlertTriangle className="h-4 w-4 shrink-0" />{res.error}</div>;
   const allValues = [...v.values, ...(v.type === 'combo' || v.type === 'scatter' || v.type === 'gauge' || v.type === 'card' || v.type === 'kpi' ? v.secondary ?? [] : [])];
   const fmts = allValues.map(f => model.fieldFormat(f) ?? '#,##0.##');
@@ -526,18 +554,15 @@ function TableVisual({ v, res, fmt, labels, cross, onCross, onPointMenu, onHover
  */
 function MatrixVisual({ visual: v, filters, cross, onCross, onPointMenu, onHoverPoint }: BodyProps) {
   const model = useStore(s => s.model);
-  const gen = useStore(s => s.gen);
   const theme = useReportTheme();
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
   const base = useMemo(() => {
     for (const f of v.values) { if (f.table) return f.table; if (f.measure) { const m = model.measure(f.measure); if (m) return m.tableId; } }
     return v.category[0]?.table;
   }, [v.values, v.category, model]);
-  const res = useMemo(() => {
-    if (!base || !v.values.length) return null;
-    const def: PivotDef = { id: v.id, name: '', tableId: base, rows: v.category, cols: v.series ? [v.series] : [], values: v.values, filters, showRowTotals: true, showColTotals: true, showSubtotals: false };
-    return runPivot(model, def);
-  }, [base, v, filters, model, gen]); // eslint-disable-line react-hooks/exhaustive-deps
+  const def: PivotDef | null = base && v.values.length ? { id: v.id, name: '', tableId: base, rows: v.category, cols: v.series ? [v.series] : [], values: v.values, filters, showRowTotals: true, showColTotals: true, showSubtotals: false } : null;
+  const job = useScheduled('m' + JSON.stringify([base, v.category, v.series, v.values, filters]), () => (def ? runPivot(model, def) : null), !!def);
+  const res = def ? job.value ?? null : null;
   // ranges per value and column, from the detail rows only (totals would flatten the bars)
   const ranges = useMemo(() => {
     if (!res || res.error) return [] as (readonly [number, number])[][];
@@ -547,6 +572,7 @@ function MatrixVisual({ visual: v, filters, cross, onCross, onPointMenu, onHover
       return [lo, hi] as const;
     }));
   }, [res, v.values]);
+  if (def && job.value === undefined) return <VisualSkeleton v={v} />;
   if (!res) return <Placeholder v={v} />;
   if (res.error) return <div className="flex h-full items-center justify-center px-4 text-center text-xs text-amber-700">{res.error}</div>;
   const fmts = v.values.map(f => v.format.numberFormat || model.fieldFormat(f) || '#,##0.##');
@@ -629,11 +655,12 @@ function MatrixVisual({ visual: v, filters, cross, onCross, onPointMenu, onHover
 
 function SlicerVisual({ visual: v, filters }: BodyProps) {
   const model = useStore(s => s.model);
-  const gen = useStore(s => s.gen);
   const [q, setQ] = useState('');
   const field: FieldRef | undefined = v.category[0];
-  const options = useMemo(() => (field ? distinctValues(model, field, filters, 3000) : []), [field, filters, model, gen]); // eslint-disable-line react-hooks/exhaustive-deps
+  const job = useScheduled('s' + JSON.stringify([field, filters]), () => (field ? distinctValues(model, field, filters, 3000) : []), !!field);
+  const options = job.value ?? [];
   if (!field) return <Placeholder v={v} text="Add a field to filter the page by." />;
+  if (job.value === undefined) return <VisualSkeleton v={v} />;
   const selected = new Set(v.filters[0]?.values ?? []);
   const setSel = (keys: string[] | undefined) => useStore.getState().setVisualFiltersSilently(v.id, keys && keys.length ? [{ field, values: keys }] : []);
   const toggle = (k: string, multi: boolean) => {
@@ -822,9 +849,9 @@ function RangeSlicer({ v, field }: { v: Visual; field: FieldRef }) {
 function NarrativeVisual({ filters }: { filters: VisualFilter[] }) {
   const wb = useStore(s => s.wb);
   const model = useStore(s => s.model);
-  const gen = useStore(s => s.gen);
-  const key = JSON.stringify(filters);
-  const lines = useMemo(() => narrative(wb, model, filters), [wb.tables, wb.measures, model, gen, key]); // eslint-disable-line react-hooks/exhaustive-deps
+  const job = useScheduled('n' + JSON.stringify(filters), () => narrative(wb, model, filters));
+  const lines = job.value ?? [];
+  if (job.value === undefined) return <VisualSkeleton v={{ type: 'narrative' } as Visual} />;
   if (!lines.length) return <div className="flex h-full items-center justify-center px-4 text-center text-xs text-slate-400">Add a table with numbers to get a written summary.</div>;
   return (
     <div className="h-full overflow-auto px-4 pb-3 text-sm leading-relaxed text-slate-700">
@@ -925,13 +952,14 @@ const NODE_W = 176, NODE_H = 36, NODE_GAP = 8, COL_GAP = 56, HEAD_H = 30;
  */
 function DecompositionVisual({ visual: v, filters, cross, onCross }: BodyProps) {
   const model = useStore(s => s.model);
-  const gen = useStore(s => s.gen);
   const theme = useReportTheme();
   const [menu, setMenu] = useState<{ x: number; y: number; at: number } | null>(null);
   const value = v.values[0];
   const dims = v.category;
   const path = useMemo(() => (v.format.treePath ?? []).filter(p => p.dim < dims.length), [v.format.treePath, dims.length]);
-  const tree = useMemo(() => (value && dims.length ? treeLevels(model, value, dims, filters, path) : null), [model, gen, value, dims, filters, path]); // eslint-disable-line react-hooks/exhaustive-deps
+  const job = useScheduled('d' + JSON.stringify([value, dims, filters, path]), () => (value && dims.length ? treeLevels(model, value, dims, filters, path) : null), !!value && dims.length > 0);
+  const tree = job.value ?? null;
+  if (value && dims.length && job.value === undefined) return <VisualSkeleton v={v} />;
   const fmtStr = v.format.numberFormat || (value ? model.fieldFormat(value) : undefined) || '#,##0.##';
   const fmt = (n: number) => formatValue(n, fmtStr).text;
   if (!value || !dims.length || !tree) return <Placeholder v={v} text="Add a value to Analyse and one or more fields to Explain by." />;

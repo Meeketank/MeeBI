@@ -1,7 +1,9 @@
-import { createContext, useContext, useMemo } from 'react';
+import { createContext, useContext } from 'react';
 import { useStore } from '../../store/store';
 import type { Visual, VisualFilter, ReportPage, FieldRef, ReportTheme } from '../../engine/types';
-import { runQuery, type QueryResult } from '../../engine/query';
+import { runQuery, type QueryResult, type QueryInput } from '../../engine/query';
+import type { Model } from '../../engine/model';
+import { useScheduled, computeNow } from './schedule';
 import { DEFAULT_THEME } from '../../engine/reportTheme';
 
 /** The colours of the report being shown. */
@@ -39,25 +41,41 @@ export function effectiveFilters(page: ReportPage, v: Visual, cross?: { visualId
   return out;
 }
 
-export function useVisualQuery(v: Visual, filters: VisualFilter[]): QueryResult | null {
+/** What a visual asks of the model, or null when it needs no query. */
+export function visualQueryInput(model: Model, v: Visual, filters: VisualFilter[]): QueryInput | null {
+  if (v.type === 'slicer' || v.type === 'text' || v.type === 'matrix' || v.type === 'narrative' || v.type === 'decomposition') return null;
+  const values = [...v.values, ...(v.type === 'combo' || v.type === 'scatter' || v.type === 'gauge' || v.type === 'card' || v.type === 'kpi' ? v.secondary ?? [] : [])];
+  if (!values.length && v.type !== 'table') return null;
+  if (v.type === 'table' && !v.category.length && !values.length) return null;
+  const needsSeries = ['bar', 'column', 'stackedBar', 'stackedColumn', 'percentColumn', 'line', 'area'].includes(v.type);
+  if (v.type === 'kpi') return { category: v.category.slice(0, 1), values, filters, sort: { by: 'category', dir: 'asc' }, maxGroups: 5000 };
+  const defaultSort = v.sort ?? defaultSortFor(v, model.columnType(v.category[0] ?? {}));
+  const multiples = hasMultiples(v) ? [v.multiples!] : [];
+  return {
+    category: v.type === 'card' || v.type === 'multiCard' || v.type === 'gauge' ? [] : [...multiples, ...v.category],
+    series: needsSeries ? v.series : undefined,
+    values, filters, sort: defaultSort, topN: v.topN, maxGroups: 5000,
+  };
+}
+
+export const visualQueryKey = (v: Visual, filters: VisualFilter[]) => 'q' + JSON.stringify([v.type, v.category, v.series, v.values, v.secondary, v.multiples, v.sort, v.topN, filters]);
+
+/** A visual's result for the current data, worked out by the model (cached per data version). */
+export function visualResult(model: Model, gen: number, v: Visual, filters: VisualFilter[]): QueryResult | null {
+  const q = visualQueryInput(model, v, filters);
+  return q ? computeNow(model, gen, visualQueryKey(v, filters), () => runQuery(model, q)) : null;
+}
+
+/**
+ * A visual's query result. `undefined` while it is first being worked out (the visual shows a
+ * skeleton); after that, the last result stays on screen with `pending` set while filters change.
+ */
+export function useVisualQuery(v: Visual, filters: VisualFilter[]): { res: QueryResult | null | undefined; pending: boolean } {
   const model = useStore(s => s.model);
-  const gen = useStore(s => s.gen);
-  const key = JSON.stringify([v.type, v.category, v.series, v.values, v.secondary, v.multiples, v.sort, v.topN, filters]);
-  return useMemo(() => {
-    if (v.type === 'slicer' || v.type === 'text' || v.type === 'matrix' || v.type === 'narrative' || v.type === 'decomposition') return null;
-    const values = [...v.values, ...(v.type === 'combo' || v.type === 'scatter' || v.type === 'gauge' || v.type === 'card' || v.type === 'kpi' ? v.secondary ?? [] : [])];
-    if (!values.length && v.type !== 'table') return null;
-    if (v.type === 'table' && !v.category.length && !values.length) return null;
-    const needsSeries = ['bar', 'column', 'stackedBar', 'stackedColumn', 'percentColumn', 'line', 'area'].includes(v.type);
-    if (v.type === 'kpi') return runQuery(model, { category: v.category.slice(0, 1), values, filters, sort: { by: 'category', dir: 'asc' }, maxGroups: 5000 });
-    const defaultSort = v.sort ?? defaultSortFor(v, model.columnType(v.category[0] ?? {}));
-    const multiples = hasMultiples(v) ? [v.multiples!] : [];
-    return runQuery(model, {
-      category: v.type === 'card' || v.type === 'multiCard' || v.type === 'gauge' ? [] : [...multiples, ...v.category],
-      series: needsSeries ? v.series : undefined,
-      values, filters, sort: defaultSort, topN: v.topN, maxGroups: 5000,
-    });
-  }, [key, model, gen]); // eslint-disable-line react-hooks/exhaustive-deps
+  const q = visualQueryInput(model, v, filters);
+  const { value, pending } = useScheduled(visualQueryKey(v, filters), () => (q ? runQuery(model, q) : null), !!q);
+  if (!q) return { res: null, pending: false };
+  return { res: value, pending };
 }
 
 export function defaultSortFor(v: Visual, catType: string | null): { by: 'category' | 'value'; dir: 'asc' | 'desc' } {

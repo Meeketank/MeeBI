@@ -322,7 +322,7 @@ export function ReportView() {
         </div>
 
         {!presenting && (
-          <SidePane side="right" width={320} open={pane === 'right'} onClose={() => useUi.getState().setPane(null)} title={selected ? 'Visual' : 'Page'} className="flex flex-col bg-white">
+          <SidePane side="right" width={320} open={pane === 'right'} onClose={() => useUi.getState().setPane(null)} title={selected ? 'Visual' : 'Page'} className="flex flex-col bg-white" foldKey="report-right">
             {selected ? <VisualPane key={selected.id} v={selected} report={report} /> : <PagePane key={page.id} page={page} report={report} />}
           </SidePane>
         )}

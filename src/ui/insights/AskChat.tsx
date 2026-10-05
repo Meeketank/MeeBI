@@ -1,0 +1,184 @@
+// Ask: a conversation about the open data. Answers come in plain sentences with the real
+// figures, a chart that can go on a report, and questions worth asking next. Follow-ups carry
+// on from the last answer, and on a report page Ask reads the charts being looked at.
+
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { create } from 'zustand';
+import { Sparkles, Plus, Send, RotateCcw, BarChart3, ChevronDown, ChevronRight, LayoutDashboard } from 'lucide-react';
+import { useStore } from '../../store/store';
+import { Modal, Btn, cx } from '../common';
+import { converse, starters, type Reply, type Turn, type PageSeen } from '../../engine/assistant';
+import { readQuestion } from '../../engine/vocabulary';
+import { askAssist } from '../../macros/assist';
+import { VisualBody } from '../report/VisualBody';
+import { effectiveFilters, visualResult } from '../report/visualData';
+import { AnalysisAnswer, LackingNote } from './AnalysisView';
+import type { Visual } from '../../engine/types';
+
+interface Msg { id: number; question: string; reply: Reply | null; readAs?: string }
+
+/** The conversation, kept while the workbook stays open (closing Ask does not lose it). */
+const useChat = create<{ wbId: string; msgs: Msg[] }>(() => ({ wbId: '', msgs: [] }));
+const NONE: Msg[] = [];
+let seq = 1;
+
+/** What the person is looking at: the report page, with each chart's numbers for its current filters. */
+function pageSeen(): PageSeen | undefined {
+  const s = useStore.getState();
+  if (s.view !== 'report') return undefined;
+  const rep = s.wb.reports.find(r => r.id === s.activeReportId) ?? s.wb.reports[0];
+  const page = rep?.pages.find(p => p.id === s.activePageId) ?? rep?.pages[0];
+  if (!page) return undefined;
+  return {
+    name: page.name, selectedId: s.selectedVisualId,
+    visuals: page.visuals.map(v => { const filters = effectiveFilters(page, v); let res = null; try { res = visualResult(s.model, s.gen, v, filters); } catch { /* a broken visual is left out */ } return { v, res, filters }; }),
+  };
+}
+
+export function AskDialog({ onClose, initial }: { onClose: () => void; initial?: string }) {
+  const wbId = useStore(s => s.wb.id);
+  const tables = useStore(s => s.wb.tables);
+  const model = useStore(s => s.model);
+  useStore(s => s.gen);
+  const msgs = useChat(s => (s.wbId === wbId ? s.msgs : NONE));
+  const [q, setQ] = useState('');
+  const [busy, setBusy] = useState(false);
+  const end = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
+  const page = useMemo(() => pageSeen(), []); // eslint-disable-line react-hooks/exhaustive-deps
+  const firstQs = useMemo(() => {
+    const base = starters(model);
+    if (page?.visuals.some(v => v.v.category.length)) base.unshift('summarise this page', 'what does the first chart show?');
+    return base.slice(0, 6);
+  }, [model, page]);
+
+  useEffect(() => { end.current?.scrollIntoView({ block: 'end', behavior: 'smooth' }); }, [msgs.length, busy]);
+  const asked = useRef(false);
+  useEffect(() => { if (initial && !asked.current) { asked.current = true; void run(initial); } }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const run = async (text = q) => {
+    const asked = text.trim();
+    if (!asked || busy) return;
+    setQ('');
+    setBusy(true);
+    // let the question and the typing dots show before a big table is worked through
+    await new Promise<void>(r => requestAnimationFrame(() => setTimeout(r, 0)));
+    const s = useStore.getState();
+    const history: Turn[] = (useChat.getState().wbId === s.wb.id ? useChat.getState().msgs : []).filter(m => m.reply).map(m => ({ question: m.question, reply: m.reply! }));
+    let reply: Reply | null = null;
+    try { reply = converse(asked, s.model, { page: pageSeen(), history }); } catch (e) { console.error(e); }
+    if (!reply && asked.split(/\s+/).length >= 4) {
+      // a finished sentence the app could not read: the helper rewords it, seeing only the sentence and the sheet and column names
+      const outline = s.wb.tables.map(t => ({ name: t.name, columns: s.model.dataset(t.id)?.headers ?? [] }));
+      const lines = await askAssist(asked, outline, 5000);
+      for (const line of lines ? lines.split('\n') : []) {
+        try { reply = converse(line, s.model, { page: pageSeen(), history }); } catch { reply = null; }
+        if (reply) break;
+      }
+    }
+    const tidied = readQuestion(asked, s.model);
+    const msg: Msg = { id: seq++, question: asked, reply, readAs: tidied.fixes.length ? tidied.text : undefined };
+    const cur = useChat.getState();
+    useChat.setState({ wbId: s.wb.id, msgs: [...(cur.wbId === s.wb.id ? cur.msgs : []), msg].slice(-40) });
+    setBusy(false);
+    requestAnimationFrame(() => input.current?.focus());
+  };
+
+  const lastFollow = [...msgs].reverse().find(m => m.reply)?.reply?.followUps ?? [];
+  return (
+    <Modal title={<span className="flex items-center gap-2"><Sparkles className="h-4 w-4 text-blue-600" />Ask about your data</span>} onClose={onClose} width={900}>
+      {!tables.length ? <p className="text-sm text-slate-600">Create or import a table first, then ask questions like "sales by region" or "why did profit fall last year?".</p> : (
+        <div className="flex h-[min(72vh,760px)] flex-col">
+          {page && <div className="mb-2 flex items-center gap-1.5 text-xs text-slate-500"><LayoutDashboard className="h-3.5 w-3.5" />Looking at the page "{page.name}" too, so you can ask about its charts.</div>}
+          <div className="min-h-0 flex-1 space-y-4 overflow-auto pr-1" aria-live="polite">
+            {!msgs.length && !busy && (
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700">
+                <p className="font-medium text-slate-900">Ask anything about this data, the way you would ask a colleague.</p>
+                <p className="mt-1 text-slate-600">Totals and averages for any period, rankings, shares, trends, comparisons, why something rose or fell, what a chart shows. Follow up with "what about 2023?" or "why?" and I carry on from my last answer.</p>
+                <div className="mt-3 flex flex-wrap gap-1.5">{firstQs.map(sg => <Chip key={sg} onClick={() => run(sg)}>{sg}</Chip>)}</div>
+              </div>
+            )}
+            {msgs.map(m => <Exchange key={m.id} m={m} onClose={onClose} onAsk={run} />)}
+            {busy && <div className="flex items-center gap-2 text-sm text-slate-500"><span className="flex gap-1">{[0, 1, 2].map(i => <span key={i} className="h-1.5 w-1.5 animate-bounce rounded-full bg-blue-500" style={{ animationDelay: `${i * 120}ms` }} />)}</span>Working it out from your data…</div>}
+            <div ref={end} />
+          </div>
+          {lastFollow.length > 0 && !busy && <div className="mt-2 flex flex-wrap gap-1.5">{lastFollow.slice(0, 4).map(sg => <Chip key={sg} onClick={() => run(sg)}>{sg}</Chip>)}</div>}
+          <form className="mt-3 flex items-end gap-2" onSubmit={e => { e.preventDefault(); void run(); }}>
+            <textarea ref={input} autoFocus rows={1} value={q} onChange={e => setQ(e.target.value)}
+              onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void run(); } }}
+              placeholder={msgs.length ? 'Ask a follow-up, e.g. "what about 2024?" or "why?"' : 'e.g. "which month had the highest sales?" or "why is Turkey losing money?"'}
+              className="max-h-32 min-h-[40px] flex-1 resize-none rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20" aria-label="Your question" />
+            {msgs.length > 0 && <Btn type="button" title="Start a new conversation" onClick={() => useChat.setState({ msgs: [] })}><RotateCcw className="h-4 w-4" /></Btn>}
+            <Btn variant="primary" type="submit" disabled={!q.trim() || busy}><Send className="h-4 w-4" />Ask</Btn>
+          </form>
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+function Chip({ children, onClick }: { children: string; onClick: () => void }) {
+  return <button type="button" onClick={onClick} className="rounded-full bg-slate-100 px-3 py-1 text-xs text-slate-700 hover:bg-blue-50 hover:text-blue-700">{children}</button>;
+}
+
+function Exchange({ m, onClose, onAsk }: { m: Msg; onClose: () => void; onAsk: (q: string) => void }) {
+  const r = m.reply;
+  const [chart, setChart] = useState(() => !!r?.visual && r.visual.type !== 'card' && r.visual.type !== 'multiCard');
+  const [more, setMore] = useState(false);
+  const preview: Visual | null = r?.visual ? { ...r.visual, id: `ask-${m.id}`, title: r.visual.title || m.question.replace(/\?$/, ''), layout: { x: 0, y: 0, w: 6, h: 6 } } : null;
+  const add = () => {
+    if (!preview) return;
+    const s = useStore.getState();
+    if (!s.wb.reports.length) s.addReport(); else if (!s.activeReportId) s.setActiveReport(s.wb.reports[0].id);
+    s.setView('report');
+    const { id: _id, layout: _l, ...rest } = preview; void _id; void _l;
+    s.addVisual(rest);
+    s.toast('Added to the report. Change it anytime in the pane on the right.', 'success');
+    onClose();
+  };
+  const analyses = r?.analyst?.analyses ?? [];
+  return (
+    <div className="space-y-2">
+      <div className="flex justify-end"><div className="max-w-[80%] rounded-2xl rounded-br-md bg-blue-600 px-3.5 py-2 text-sm text-white">{m.question}</div></div>
+      {m.readAs && <p className="text-right text-[11px] text-slate-400">Read as: "{m.readAs}"</p>}
+      <div className="flex gap-2">
+        <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-blue-600 to-violet-600 text-white"><Sparkles className="h-3.5 w-3.5" /></span>
+        <div className="min-w-0 flex-1 rounded-2xl rounded-tl-md border border-slate-200 bg-white px-4 py-3 text-sm leading-6 text-slate-800">
+          {!r ? <NotUnderstood onAsk={onAsk} /> : (
+            <>
+              <p className="font-medium text-slate-900">{r.text}</p>
+              {r.points.length > 0 && <ul className="mt-2 space-y-1.5">{r.points.map((p, i) => <li key={i} className="flex gap-2"><span className="mt-2.5 h-1.5 w-1.5 shrink-0 rounded-full bg-blue-500" /><span>{p}</span></li>)}</ul>}
+              {preview && (
+                <div className="mt-3">
+                  {chart ? (
+                    <>
+                      <div className="h-64 rounded-lg border border-slate-200 bg-white pt-2"><VisualBody visual={preview} filters={preview.filters} onCross={() => undefined} /></div>
+                      <div className="mt-2 flex gap-2"><Btn size="sm" variant="primary" onClick={add}><Plus className="h-3.5 w-3.5" />Add to report</Btn><Btn size="sm" variant="ghost" onClick={() => setChart(false)}>Hide chart</Btn></div>
+                    </>
+                  ) : <Btn size="sm" variant="ghost" onClick={() => setChart(true)}><BarChart3 className="h-3.5 w-3.5" />Show as a chart</Btn>}
+                </div>
+              )}
+              {analyses.length > 0 && (
+                <div className="mt-3 border-t border-slate-100 pt-2">
+                  <button type="button" onClick={() => setMore(x => !x)} className="flex items-center gap-1 text-xs font-medium text-blue-700 hover:underline">{more ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}{more ? 'Hide the full analysis' : `Full analysis: ${analyses[0].title}`}</button>
+                  {more && <div className="mt-2">{analyses.map((a, i) => <div key={i} className={cx(i > 0 && 'mt-4 border-t border-slate-100 pt-3')}><AnalysisAnswer a={a} onDone={onClose} /></div>)}{r.analyst?.lacking.map((l, i) => <LackingNote key={i} l={l} />)}</div>}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function NotUnderstood({ onAsk }: { onAsk: (q: string) => void }) {
+  const model = useStore(s => s.model);
+  const qs = useMemo(() => starters(model), [model]);
+  return (
+    <div>
+      <p>I could not tie that to this data. Try naming a column or a value from the sheet, for example:</p>
+      <div className="mt-2 flex flex-wrap gap-1.5">{qs.map(q => <Chip key={q} onClick={() => onAsk(q)}>{q}</Chip>)}</div>
+    </div>
+  );
+}

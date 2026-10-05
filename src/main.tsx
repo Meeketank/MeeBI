@@ -19,6 +19,11 @@ initPlatform();
 // the full English dictionary loads in the background once the first screen is up
 setTimeout(() => void loadDictionary(), 1500);
 
+// page speed for the website (Vercel Speed Insights); never in the desktop app or a local preview
+if (import.meta.env.PROD && !window.__TAURI_INTERNALS__ && location.protocol === 'https:' && !/(^|\.)localhost$|^127\./.test(location.hostname)) {
+  void import('@vercel/speed-insights').then(m => m.injectSpeedInsights({ framework: 'vite' })).catch(() => undefined);
+}
+
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <App />

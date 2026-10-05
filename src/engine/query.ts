@@ -19,23 +19,43 @@ export interface QueryResult { rows: QueryRow[]; totals: Value[]; seriesKeys: Ca
 
 const SEP = '\u0001';
 
-interface DimResolver { keys: CatKey[]; map: (row: number) => number }
+interface DimResolver { keys: CatKey[]; codes: Int32Array; uniq: CatKey[]; map: (row: number) => number; same: boolean }
 
 function resolveDims(model: Model, base: string, dims: FieldRef[]): DimResolver[] | string {
   const out: DimResolver[] = [];
   for (const d of dims) {
     if (!d.table || !d.column) return 'Categories must be columns, not measures.';
-    const keys = model.fieldKeys(d);
-    if (!keys) return `Column ${d.column} no longer exists.`;
+    const fc = model.fieldCodes(d);
+    if (!fc) return `Column ${d.column} no longer exists.`;
     const map = model.rowMapper(base, d.table);
     if (!map) {
       const a = model.table(base)?.name, b = model.table(d.table)?.name;
       return `No relationship path from ${a} to ${b}. Add one in Data > Relationships.`;
     }
-    out.push({ keys, map });
+    out.push({ keys: fc.rowKeys, codes: fc.codes, uniq: fc.keys, map, same: base === d.table });
   }
   return out;
 }
+
+/**
+ * A group id per base row for a set of dimensions: a number when the combinations fit (fast),
+ * otherwise a joined string. The blank key (a row with no related row) gets its own slot.
+ */
+function groupIdOf(res: DimResolver[]): (r: number) => number | string {
+  let space = 1;
+  for (const d of res) space *= d.uniq.length + 1;
+  if (space < 2 ** 52) {
+    if (res.length === 1 && res[0].same) { const c = res[0].codes; return r => c[r]; }
+    return r => {
+      let id = 0;
+      for (const d of res) { const t = d.same ? r : d.map(r); id = id * (d.uniq.length + 1) + (t < 0 ? d.uniq.length : d.codes[t]); }
+      return id;
+    };
+  }
+  return r => res.map(d => { const t = d.map(r); return t < 0 ? BLANK_KEY : d.keys[t].key; }).join(SEP);
+}
+
+const rowKeysOf = (res: DimResolver[], r: number): CatKey[] => res.map(d => { const t = d.same ? r : d.map(r); return t < 0 ? blankKey : d.keys[t]; });
 
 const blankKey: CatKey = { key: BLANK_KEY, label: '(Blank)', sort: '￿' };
 
@@ -56,7 +76,13 @@ function enumerationBase(model: Model, dims: FieldRef[], values: FieldRef[]): st
   return null;
 }
 
-export function runQuery(model: Model, q: QueryInput): QueryResult {
+export function runQuery(model: Model, input: QueryInput): QueryResult {
+  // measures that are a plain SUM / AVERAGE / MIN / MAX of a column are added up in the same pass as columns
+  const q: QueryInput = { ...input, values: input.values.map(v => {
+    const m = v.measure && !v.calcItem ? model.measure(v.measure) : undefined;
+    const simple = m && !input.filters.some(f => f.field.table?.startsWith('\u0000')) ? model.simpleMeasure(m) : null;
+    return simple ?? v;
+  }) };
   const dims = [...q.category, ...(q.series ? [q.series] : [])];
   const nCat = q.category.length;
   const maxGroups = q.maxGroups ?? 5000;
@@ -64,7 +90,8 @@ export function runQuery(model: Model, q: QueryInput): QueryResult {
   const totals = q.values.map(v => model.fieldValue(v, q.filters));
   if (!dims.length) return { rows: [{ keys: [], values: totals }], totals, seriesKeys: [] };
 
-  const groups = new Map<string, { keys: CatKey[]; accs: (Acc | null)[] }>();
+  type Group = { keys: CatKey[]; accs: (Acc | null)[] };
+  const groups = new Map<string, Group>();
   let truncated = false;
   const ensure = (keys: CatKey[]) => {
     const gk = keys.map(k => k.key).join(SEP);
@@ -75,6 +102,18 @@ export function runQuery(model: Model, q: QueryInput): QueryResult {
       groups.set(gk, g);
     }
     return g;
+  };
+  // per base table: rows of one group share a fast id, so keys are only looked at once per group
+  const scan = (res: DimResolver[], rowCount: number, mask: Uint8Array | undefined, each?: (g: Group, r: number) => void) => {
+    const idOf = groupIdOf(res);
+    const local = new Map<number | string, Group | null>();
+    for (let r = 0; r < rowCount; r++) {
+      if (mask && !mask[r]) continue;
+      const id = idOf(r);
+      let g = local.get(id);
+      if (g === undefined) { g = ensure(rowKeysOf(res, r)); local.set(id, g); }
+      if (g && each) each(g, r);
+    }
   };
 
   // 1. column aggregations: one pass per base table
@@ -88,13 +127,7 @@ export function runQuery(model: Model, q: QueryInput): QueryResult {
     const mask = masks.get(base);
     const cols = idxs.map(i => { const c = model.column(base, q.values[i].column!); return c ? c.ds.cols[c.idx] : null; });
     if (cols.some(c => !c)) return { rows: [], totals, seriesKeys: [], error: 'A value column no longer exists.' };
-    for (let r = 0; r < ds.rowCount; r++) {
-      if (mask && !mask[r]) continue;
-      const keys = res.map(d => { const t = d.map(r); return t < 0 ? blankKey : d.keys[t]; });
-      const g = ensure(keys);
-      if (!g) continue;
-      idxs.forEach((vi, j) => g.accs[vi]!.add(cols[j]![r]));
-    }
+    scan(res, ds.rowCount, mask, (g, r) => { for (let j = 0; j < idxs.length; j++) g.accs[idxs[j]]!.add(cols[j]![r]); });
   }
 
   // 2. measures: enumerate groups (from fact rows when there are no column values) then evaluate per group
@@ -107,10 +140,7 @@ export function runQuery(model: Model, q: QueryInput): QueryResult {
       if (typeof res === 'string') return { rows: [], totals, seriesKeys: [], error: res };
       const ds = model.dataset(base)!;
       const mask = masks.get(base);
-      for (let r = 0; r < ds.rowCount; r++) {
-        if (mask && !mask[r]) continue;
-        ensure(res.map(d => { const t = d.map(r); return t < 0 ? blankKey : d.keys[t]; }));
-      }
+      scan(res, ds.rowCount, mask);
     }
     for (const g of groups.values()) {
       const gf = [...q.filters, ...eqFilters(dims, g.keys)];

@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Lightbulb, TrendingUp, TrendingDown, Zap, Crown, PieChart, Link2, AlertTriangle, CalendarClock, Plus, Check, LayoutDashboard, BookOpen, BarChart3, Gauge, Percent, Clock, Target, ListOrdered } from 'lucide-react';
+import { useScheduled } from '../report/schedule';
 import { useStore } from '../../store/store';
 import { Modal, Btn, EmptyState, cx } from '../common';
 import { findInsights, type Insight, type InsightKind } from '../../engine/insights';
@@ -37,8 +38,8 @@ export function addVisualsToReport(visuals: Visual[], newPageName?: string) {
 export function InsightsDialog({ onClose }: { onClose: () => void }) {
   const wb = useStore(s => s.wb);
   const model = useStore(s => s.model);
-  const gen = useStore(s => s.gen);
-  const insights = useMemo(() => findInsights(wb, model, [], 16), [wb.tables, wb.measures, wb.relationships, model, gen]); // eslint-disable-line react-hooks/exhaustive-deps
+  const job = useScheduled('insights16', () => findInsights(wb, model, [], 16));
+  const insights = job.value ?? [];
   const [added, setAdded] = useState<Set<string>>(new Set());
   const [tone, setTone] = useState<'all' | 'good' | 'bad'>('all');
   const shown = insights.filter(i => tone === 'all' || i.tone === tone);
@@ -50,7 +51,12 @@ export function InsightsDialog({ onClose }: { onClose: () => void }) {
         <Btn onClick={onClose}>Close</Btn>
         <Btn variant="primary" onClick={() => { addVisualsToReport(insights.filter(i => i.visual).slice(0, 8).map(i => ({ ...i.visual!, title: i.title })), 'Insights'); onClose(); }}><LayoutDashboard className="h-4 w-4" />Put top insights on a page</Btn>
       </> : undefined}>
-      {!insights.length ? (
+      {job.value === undefined ? (
+        <div className="space-y-3 py-2" role="status" aria-label="Looking for insights">
+          <div className="text-sm text-slate-500">Looking through {wb.tables.length === 1 ? 'the table' : `${wb.tables.length} tables`} for trends, spikes and top contributors…</div>
+          <div className="grid grid-cols-2 gap-3">{Array.from({ length: 4 }, (_, i) => <div key={i} className="h-40 rounded-xl mb-skeleton" />)}</div>
+        </div>
+      ) : !insights.length ? (
         <EmptyState icon={<Lightbulb className="h-6 w-6" />} title="No insights yet">Import data with numbers (and ideally dates) and MeeBI will find trends, spikes, top contributors and changes for you.</EmptyState>
       ) : (
         <>

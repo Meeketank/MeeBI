@@ -1,6 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { X, ChevronDown, ChevronRight, Check } from 'lucide-react';
+import { X, ChevronDown, ChevronRight, ChevronLeft, Check } from 'lucide-react';
 
 export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(' ');
 
@@ -360,8 +360,35 @@ export function useIsMobile(): boolean {
 }
 
 /** A side panel on desktop; a slide-over drawer (shown while `open`) on phones. */
-export function SidePane({ side, width, open, onClose, title, className, children }: { side: 'left' | 'right'; width: number; open: boolean; onClose: () => void; title: string; className?: string; children: ReactNode }) {
+/** Whether a side pane was folded away last time (remembered in this browser only). */
+function useFolded(key?: string): [boolean, (v: boolean) => void] {
+  const [folded, setFolded] = useState(() => { if (!key) return false; try { return localStorage.getItem('meebi.fold.' + key) === '1'; } catch { return false; } });
+  const set = (v: boolean) => {
+    setFolded(v);
+    if (key) try { localStorage.setItem('meebi.fold.' + key, v ? '1' : '0'); } catch { /* private window: just not remembered */ }
+    // layouts that size themselves on window resize (the report canvas) pick up the new width
+    requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
+  };
+  return [folded, set];
+}
+
+export function SidePane({ side, width, open, onClose, title, className, children, foldKey }: { side: 'left' | 'right'; width: number; open: boolean; onClose: () => void; title: string; className?: string; children: ReactNode; foldKey?: string }) {
   const mobile = useIsMobile();
+  const [folded, setFolded] = useFolded(foldKey);
+  if (!mobile && foldKey) {
+    const In = side === 'right' ? ChevronRight : ChevronLeft, Out = side === 'right' ? ChevronLeft : ChevronRight;
+    return (
+      <div className={cx('no-print relative flex shrink-0', side === 'left' && 'flex-row-reverse')}>
+        <button type="button" onClick={() => setFolded(!folded)} aria-expanded={!folded}
+          title={folded ? `Show the ${title.toLowerCase()} pane` : `Hide the ${title.toLowerCase()} pane for a full width view`}
+          className={cx('group flex w-4 shrink-0 items-center justify-center border-slate-200 bg-slate-50 text-slate-400 hover:bg-blue-50 hover:text-blue-700', side === 'right' ? 'border-l' : 'border-r')}>
+          {folded ? <Out className="h-4 w-4" /> : <In className="h-4 w-4" />}
+          <span className="sr-only">{folded ? 'Show pane' : 'Hide pane'}</span>
+        </button>
+        {!folded && <aside className={cx('shrink-0 border-slate-200', side === 'left' ? 'border-r' : 'border-l', className)} style={{ width }}>{children}</aside>}
+      </div>
+    );
+  }
   if (!mobile) return <aside className={cx('no-print shrink-0 border-slate-200', side === 'left' ? 'border-r' : 'border-l', className)} style={{ width }}>{children}</aside>;
   if (!open) return null;
   return createPortal(

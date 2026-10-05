@@ -26,6 +26,12 @@ export interface Dataset {
   colIndex: Map<string, number>;
 }
 
+/** Category keys per dataset (a dataset is rebuilt whenever its data changes, which drops these). */
+const keyCache = new WeakMap<Dataset, Map<string, { codes: Int32Array; keys: CatKey[]; rowKeys: CatKey[] }>>();
+
+/** Measures that are a plain aggregate of one column (keyed by the measure object, which changes when edited). */
+const simpleCache = new WeakMap<Measure, FieldRef | null>();
+
 export const BLANK_KEY = '\u0000blank';
 export const BLANK_LABEL = '(Blank)';
 
@@ -180,12 +186,11 @@ export class Model {
     const n = Math.max(0, t.endRow - t.headerRow);
     const cols: Value[][] = [], types: ColType[] = [], formats: (string | undefined)[] = [];
     for (let c = t.c1; c <= t.c2; c++) {
-      const col: Value[] = new Array(n);
+      const col: Value[] = this.engine.columnValues(sid, t.headerRow + 1, t.headerRow + n, c);
       let nums = 0, texts = 0, bools = 0;
       const fmtCount = new Map<string, number>();
       for (let i = 0; i < n; i++) {
-        const v = this.engine.getValue(sid, t.headerRow + 1 + i, c);
-        col[i] = v;
+        const v = col[i];
         if (typeof v === 'number') {
           nums++;
           // the column's format is the most common one among its numbers (sampled)
@@ -324,11 +329,47 @@ export class Model {
 
   /** Row values for a field (with date level) as category keys, for rows of the field's own table. */
   fieldKeys(f: FieldRef): CatKey[] | null {
+    return this.fieldCodes(f)?.rowKeys ?? null;
+  }
+
+  /**
+   * A column's rows as category keys, built once per dataset and shared: `codes[i]` is the position
+   * of row i's key in `keys`, and `rowKeys[i]` is that key itself. Repeated values share one key
+   * object, so grouping and filtering 50,000 rows does not make 50,000 new objects every time.
+   */
+  fieldCodes(f: FieldRef): { codes: Int32Array; keys: CatKey[]; rowKeys: CatKey[] } | null {
     if (!f.table || !f.column) return null;
     const c = this.column(f.table, f.column);
     if (!c) return null;
+    let perDs = keyCache.get(c.ds);
+    if (!perDs) { perDs = new Map(); keyCache.set(c.ds, perDs); }
+    const ck = c.idx + '|' + (f.dateLevel ?? '');
+    const hit = perDs.get(ck);
+    if (hit) return hit;
     const type = c.ds.types[c.idx];
-    return c.ds.cols[c.idx].map(v => keyOf(v, type, f.dateLevel));
+    const col = c.ds.cols[c.idx];
+    const n = col.length;
+    const codes = new Int32Array(n);
+    const keys: CatKey[] = [];
+    const rowKeys: CatKey[] = new Array(n);
+    const byRaw = new Map<unknown, number>();
+    const byKey = new Map<string, number>();
+    for (let i = 0; i < n; i++) {
+      const v = col[i];
+      const raw = isError(v) ? 'e:' + v.code : v;
+      let code = byRaw.get(raw);
+      if (code === undefined) {
+        const k = keyOf(v, type, f.dateLevel);
+        code = byKey.get(k.key);
+        if (code === undefined) { code = keys.length; keys.push(k); byKey.set(k.key, code); }
+        byRaw.set(raw, code);
+      }
+      codes[i] = code;
+      rowKeys[i] = keys[code];
+    }
+    const out = { codes, keys, rowKeys };
+    perDs.set(ck, out);
+    return out;
   }
 
   private testFilter(flt: VisualFilter): ((v: Value, key: string) => boolean) | null {
@@ -361,10 +402,20 @@ export class Model {
       const c = this.column(f.table, f.column);
       const test = this.testFilter(flt);
       if (!c || !test) continue;
-      const keys = this.fieldKeys(f)!;
+      const fc = this.fieldCodes(f)!;
       const col = c.ds.cols[c.idx];
       const m = get(f.table);
-      for (let i = 0; i < m.length; i++) if (m[i] && !test(col[i], keys[i].key)) m[i] = 0;
+      if (flt.values) {
+        // test each distinct value once, then every row by its code
+        const ok = new Uint8Array(fc.keys.length);
+        const set = new Set(flt.values);
+        for (let k = 0; k < fc.keys.length; k++) ok[k] = set.has(fc.keys[k].key) ? 1 : 0;
+        const codes = fc.codes;
+        for (let i = 0; i < m.length; i++) if (m[i] && !ok[codes[i]]) m[i] = 0;
+      } else if (flt.op === 'between' && !isNaN(Number(flt.value)) && !isNaN(Number(flt.value2))) {
+        const a = Math.min(Number(flt.value), Number(flt.value2)), b = Math.max(Number(flt.value), Number(flt.value2));
+        for (let i = 0; i < m.length; i++) if (m[i]) { const v = col[i]; if (typeof v === 'number' ? v < a || v > b : !test(v, fc.rowKeys[i].key)) m[i] = 0; }
+      } else for (let i = 0; i < m.length; i++) if (m[i] && !test(col[i], fc.rowKeys[i].key)) m[i] = 0;
       constrained.add(f.table);
     }
     // propagate from one-side to many-side, repeatedly for chains
@@ -430,6 +481,11 @@ export class Model {
   /** Evaluate a measure formula under a filter context (DAX-style). */
   evalMeasure(m: Measure | string, filters: VisualFilter[], depth = 0): Value {
     if (depth > 30) return new CellError('#CIRC!', 'Measure references itself');
+    if (typeof m !== 'string' && !this.selected.length && !filters.some(x => internal(x.field.table) || x.field.column === ROWID)) {
+      // a plain SUM / AVERAGE / MIN / MAX of a column: one pass over the visible rows, no formula
+      const simple = this.simpleMeasure(m);
+      if (simple) { const v = this.fieldValue(simple, filters); if (v !== null) return v; }
+    }
     if (typeof m !== 'string') {
       // a calculation item picked in the context replaces the measure with the item's formula
       const picked = this.pickedCalcItem(filters);
@@ -1061,6 +1117,29 @@ export class Model {
       dax: (name, args, caller) => this.daxFn(name, args, caller, filters, depth, row),
     };
     return ctx;
+  }
+
+  /**
+   * A measure that is only SUM, AVERAGE, MIN, MAX or COUNTA of one column, as that column with the
+   * same aggregation. Reports can then add it up in one pass over the rows instead of working the
+   * formula out again for every bar. Null when calculation groups exist (they can replace a measure).
+   */
+  simpleMeasure(m: Measure): FieldRef | null {
+    if (this.wb.calcGroups?.length) return null;
+    const hit = simpleCache.get(m);
+    if (hit !== undefined) return hit;
+    let out: FieldRef | null = null;
+    const mt = m.formula.replace(/^\s*=/, '').match(/^\s*(SUM|AVERAGE|MIN|MAX|COUNTA)\s*\(\s*('([^']+)'|([A-Za-z_][\w ]*?))\s*\[([^\]]+)\]\s*\)\s*$/i);
+    if (mt) {
+      const t = this.tableByName(mt[3] ?? mt[4]);
+      const c = t ? this.column(t.id, mt[5]) : null;
+      if (t && c && c.ds.types[c.idx] !== 'text') {
+        const agg = ({ SUM: 'sum', AVERAGE: 'avg', MIN: 'min', MAX: 'max', COUNTA: 'count' } as const)[mt[1].toUpperCase() as 'SUM'];
+        out = { table: t.id, column: c.ds.headers[c.idx], agg };
+      }
+    }
+    simpleCache.set(m, out);
+    return out;
   }
 
   /** Aggregate or measure value for a field under a filter context. */

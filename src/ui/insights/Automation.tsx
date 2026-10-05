@@ -15,6 +15,7 @@ import { newId } from '../../engine/address';
 import { formatValue } from '../../engine/format';
 import { fetchWebGrid, nameFromUrl } from '../../io/web';
 import { typeGrid, detectDateOrder } from '../../io/csv';
+import { nextFrame } from '../shell/Loading';
 
 // ── Data Doctor ──────────────────────────────────────────────────────────
 
@@ -381,16 +382,39 @@ export function AlertsDialog({ onClose }: { onClose: () => void }) {
 
 /** One click: clean the data, build the best dashboards, then show what's interesting. */
 export async function autopilot() {
-  const { recommendDashboards } = await import('../../engine/recommend');
-  const { applyPlan } = await import('../report/Recommend');
-  autopilotAt = performance.now();
   const s = useStore.getState();
   s.toasts.forEach(t => s.dismissToast(t.id));
   if (!s.wb.tables.length) { s.toast('Autopilot needs a table. Open or import a data file first.', 'info'); return; }
-  let fixes = 0;
-  for (const i of fixOrder(diagnose(useStore.getState().wb, useStore.getState().model))) if (i.severity !== 'low' || i.kind === 'blankRows' || i.kind === 'spaces') { useStore.getState().applyStep(i.tableId, i.fix); fixes++; }
-  const plans = recommendDashboards(useStore.getState().wb, useStore.getState().model).slice(0, 3);
-  plans.forEach((p, i) => applyPlan(p, { navigate: i === 0 }));
-  useStore.getState().toast(`Autopilot: ${fixes ? `fixed ${fixes} data problem${fixes > 1 ? 's' : ''}, ` : ''}built ${plans.length} dashboard${plans.length === 1 ? '' : 's'}. Here is what stands out.`, 'success');
-  setTimeout(() => useUi.getState().open('insights'), 600);
+  autopilotAt = performance.now();
+  // every step gets its own moment on screen, so the page keeps answering and shows how far along it is
+  const ui = useUi.getState();
+  const rows = s.wb.tables.reduce((n, t) => n + Math.max(0, t.endRow - t.headerRow), 0);
+  const step = async (done: number, stage: string) => { ui.setLoading({ done, stage }); await nextFrame(); };
+  ui.setLoading({ title: 'Autopilot', done: 0.02, stage: `Checking ${rows.toLocaleString()} rows for problems`, note: 'Cleaning the data and building dashboards, one step at a time. Each chart then fills in on its own as its numbers are ready.' });
+  try {
+    await nextFrame();
+    const [{ recommendDashboards }, { applyPlan }] = await Promise.all([import('../../engine/recommend'), import('../report/Recommend')]);
+    const todo = fixOrder(diagnose(useStore.getState().wb, useStore.getState().model)).filter(i => i.severity !== 'low' || i.kind === 'blankRows' || i.kind === 'spaces');
+    let fixes = 0;
+    for (const i of todo) {
+      await step(0.1 + 0.3 * (fixes / Math.max(1, todo.length)), `Fixing: ${i.fixLabel.toLowerCase()}`);
+      useStore.getState().applyStep(i.tableId, i.fix);
+      fixes++;
+    }
+    await step(0.45, 'Choosing the dashboards that suit this data');
+    const plans = recommendDashboards(useStore.getState().wb, useStore.getState().model).slice(0, 3);
+    for (let i = 0; i < plans.length; i++) {
+      await step(0.55 + 0.35 * (i / plans.length), `Building "${plans[i].title}"`);
+      applyPlan(plans[i], { navigate: i === 0 });
+    }
+    await step(0.95, 'Drawing the first page');
+    ui.setLoading(null);
+    useStore.getState().toast(`Autopilot: ${fixes ? `fixed ${fixes} data problem${fixes > 1 ? 's' : ''}, ` : ''}built ${plans.length} dashboard${plans.length === 1 ? '' : 's'}. Here is what stands out.`, 'success');
+    // the insights open once the page's visuals are drawn, so the two do not compete
+    const { whenIdle } = await import('../report/schedule');
+    await whenIdle();
+    setTimeout(() => useUi.getState().open('insights'), 300);
+  } finally {
+    if (useUi.getState().loading) ui.setLoading(null);
+  }
 }

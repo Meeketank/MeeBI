@@ -10,7 +10,7 @@ import { profileWorkbook, sensibleAgg, pluralize as plural0 } from './understand
 import { editDistance } from './english';
 import { SYNONYMS, conceptsOfName } from './analyst/frame';
 
-interface Phrase { words: string[]; kind: 'measure' | 'column' | 'table' | 'value'; ref: FieldRef; tableId?: string; value?: string; type?: string }
+export interface Phrase { words: string[]; kind: 'measure' | 'column' | 'table' | 'value'; ref: FieldRef; tableId?: string; value?: string; type?: string }
 
 export interface NlqResult { visual: Omit<Visual, 'id' | 'layout'>; interpretation: string; confidence: number }
 
@@ -31,7 +31,7 @@ const LEVEL_WORDS: [RegExp, DateLevel][] = [
   [/\b(by|per|each) (month|months|monthly)\b/, 'yearMonth'], [/\b(by|per|each) (day|days|daily|date)\b/, 'day'], [/\b(by|per|each) (weekday|day of week)\b/, 'weekday'],
 ];
 
-function buildPhrases(model: Model): Phrase[] {
+export function buildPhrases(model: Model): Phrase[] {
   const out: Phrase[] = [];
   const profiles = profileWorkbook(model);
   for (const m of model.wb.measures) out.push({ words: norm(m.name).split(' '), kind: 'measure', ref: { measure: m.id } });
@@ -82,7 +82,7 @@ function buildPhrases(model: Model): Phrase[] {
   return out;
 }
 
-function matchPhrases(tokens: string[], phrases: Phrase[]): { start: number; end: number; p: Phrase }[] {
+export function matchPhrases(tokens: string[], phrases: Phrase[]): { start: number; end: number; p: Phrase }[] {
   const found: { start: number; end: number; p: Phrase }[] = [];
   let i = 0;
   while (i < tokens.length) {

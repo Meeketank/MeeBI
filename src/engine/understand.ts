@@ -6,7 +6,7 @@
 // ways to slice the data. Dashboards, insights, pivots and auto-format all
 // decide from this, so they agree with each other.
 
-import type { Agg, Table, Value, Workbook } from './types';
+import type { Agg, Table, Value } from './types';
 import type { ColType, Model } from './model';
 import { serialToParts } from './values';
 
@@ -328,12 +328,13 @@ function dateScore(d: ColumnProfile): number {
 }
 
 /** Profiles of every table, biggest first, cached per calculation generation. */
-const cache = new WeakMap<Workbook, { gen: number; out: TableProfile[] }>();
+const cache = new WeakMap<Table[], { gen: number; settings: unknown; sheets: unknown; out: TableProfile[] }>();
 export function profileWorkbook(model: Model, now?: number): TableProfile[] {
-  const hit = cache.get(model.wb);
-  if (hit && hit.gen === model.engine.generation && now === undefined) return hit.out;
+  // kept per table list and data version: adding a report page or a measure does not change it
+  const hit = cache.get(model.wb.tables);
+  if (hit && hit.gen === model.engine.generation && hit.settings === model.wb.settings && hit.sheets === model.wb.sheets && now === undefined) return hit.out;
   const out = model.wb.tables.map(t => profileTable(model, t, now)).filter((x): x is TableProfile => !!x && x.rows > 0);
-  if (now === undefined) cache.set(model.wb, { gen: model.engine.generation, out });
+  if (now === undefined) cache.set(model.wb.tables, { gen: model.engine.generation, settings: model.wb.settings, sheets: model.wb.sheets, out });
   return out;
 }
 
