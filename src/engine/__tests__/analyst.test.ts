@@ -214,10 +214,11 @@ describe('plain punctuation in the app', () => {
     const walk = (d: string): string[] => readdirSync(d).flatMap(n => { const p = join(d, n); return statSync(p).isDirectory() ? (n === '__tests__' ? [] : walk(p)) : /\.(ts|tsx)$/.test(n) ? [p] : []; });
     const bad: string[] = [];
     for (const f of walk('src')) {
-      readFileSync(f, 'utf8').split('\n').forEach((line, i) => {
+      // Windows checkouts end lines with \r\n, and . never matches \r, so split on both
+      readFileSync(f, 'utf8').split(/\r?\n/).forEach((line, i) => {
         const code = line.replace(/\/\/.*$/, '').replace(/^\s*(\*|\/\*).*$/, '');
         // a dash inside a regular expression only reads what people type
-        if (/—/.test(code) || (/–/.test(code) && !/\/[^/\n]*–[^/\n]*\//.test(code))) bad.push(`${f}:${i + 1}`);
+        if (/—/.test(code) || (/–/.test(code) && !/\/[^/\n]*–[^/\n]*\//.test(code))) bad.push(`${f.replace(/\\/g, '/')}:${i + 1}`);
       });
     }
     expect(bad).toEqual([]);

@@ -47,6 +47,8 @@ self.addEventListener('fetch', e => {
   const sameOrigin = url.origin === self.location.origin;
   const font = /fonts\.(googleapis|gstatic)\.com$/.test(url.hostname);
   if ((!sameOrigin && !font) || url.pathname.startsWith('/api/') || url.pathname.startsWith('/_vercel/') || url.pathname.endsWith('/precache.json')) return;
+  // the about page, sitemap and robots file are plain pages for people and search engines, not the app
+  if (/^\/about(\.html)?$/.test(url.pathname) || /^\/(sitemap\.xml|robots\.txt)$/.test(url.pathname)) return;
   if (req.mode === 'navigate') {
     e.respondWith(fetch(req).then(res => { const copy = res.clone(); caches.open(current).then(c => c.put('./index.html', copy)); return res; }).catch(() => caches.match('./index.html', { ignoreSearch: true })));
     return;

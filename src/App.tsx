@@ -86,11 +86,14 @@ function Workspace() {
   );
 }
 
+// the page's own title (set in index.html for search engines) is kept on the start screen
+const HOME_TITLE = typeof document !== 'undefined' ? document.title : 'MeeBI';
+
 export default function App() {
   const started = useStore(s => s.started);
   useEffect(() => {
     const name = useStore.getState().wb.name;
-    document.title = started ? `${name} | MeeBI` : 'MeeBI';
+    document.title = started ? `${name} | MeeBI` : HOME_TITLE;
   });
   // Enable Speed Insights only for production website (not desktop app or local dev)
   const enableInsights = import.meta.env.PROD 
