@@ -17,6 +17,7 @@ import { makeZip } from '../../io/zip';
 import { PALETTE } from '../report/visualData';
 import { objectSvg, slicerValues, timelinePeriods } from '../../engine/objects';
 import { displayText } from '../grid/geometry';
+import { nextFrame } from './Loading';
 import type { SheetObject, Sheet } from '../../engine/types';
 import { isError } from '../../engine/types';
 
@@ -52,27 +53,36 @@ export async function openFile(file: File) {
   const s = useStore.getState();
   try {
     if (isWorkbookFile(file.name)) {
-      const { wb, note } = await workbookFromFile(file);
+      const big = file.size > 1_000_000;
+      if (big) { useUi.getState().setLoading({ title: `Opening ${file.name}`, done: 0.1, stage: 'Unpacking the workbook' }); await nextFrame(); }
+      const { wb, note } = await workbookFromFile(file).finally(() => { if (big) useUi.getState().setLoading(null); });
       setMacrosEnabled(!wb.macros?.length);
       s.openWorkbook(wb, note);
       if (wb.macros?.length) s.toast('This workbook contains macros. They stay disabled until you choose to run one.', 'info');
       return;
     }
     if (openInBigData(file)) return;
-    if (file.size > 2_000_000) s.toast(`Opening ${file.name}...`, 'info');
-    const res = await importFileInBackground(file, s.wb.settings.dateOrder);
+    // a file that takes more than a moment gets the loading screen, with how far along it is
+    const ui = useUi.getState();
+    const big = file.size > 300_000;
+    if (big) { ui.setLoading({ title: `Opening ${file.name}`, done: 0, stage: `Reading ${(file.size / 1e6).toFixed(1)} MB` }); await nextFrame(); }
+    const res = await importFileInBackground(file, s.wb.settings.dateOrder, (done, stage) => { if (big) ui.setLoading({ done: done * 0.9, stage }); });
+    if (big) { ui.setLoading({ done: 0.92, stage: `Setting up ${res.sheets.length > 1 ? `${res.sheets.length} sheets` : 'the sheet'}` }); await nextFrame(); }
     const base = createWorkbook(file.name.replace(/\.[^.]+$/, ''));
     const wb = mergeImport(base, res, true);
     s.openWorkbook(wb);
+    if (big) { ui.setLoading({ done: 0.97, stage: 'Tidying headings, formats and widths' }); await nextFrame(); }
     // self-formatting: tidy each imported sheet (empty rows on top, header, formats, widths)
     const tidied = wb.sheets.map(sh => useStore.getState().autoFormat(sh.id)).filter(c => c.length);
     if (tidied.length) useStore.setState({ undoStack: [] });   // a fresh import starts with a clean history
+    if (big) { ui.setLoading({ done: 1, stage: 'Ready' }); await nextFrame(); ui.setLoading(null); }
     const n = wb.tables.length;
     s.toast(`Opened ${file.name}: ${wb.sheets.length} sheet${wb.sheets.length > 1 ? 's' : ''}${n ? `, ${n} table${n > 1 ? 's' : ''} detected` : ''}.`, 'success', n ? { label: 'Autopilot: build dashboards', run: () => autopilot() } : undefined);
     res.warnings.forEach(w => s.toast(w, 'info'));
     setTimeout(checkDataQuietly, 400);
   } catch (e) {
     console.error(e);
+    useUi.getState().setLoading(null);
     s.toast(`Couldn't open ${file.name}: ${(e as Error).message}`, 'error');
   }
 }
@@ -88,14 +98,20 @@ export async function importIntoWorkbook(file?: File) {
   if (!f) return;
   if (openInBigData(f)) return;
   const s = useStore.getState();
+  const ui = useUi.getState();
+  const big = f.size > 300_000;
   try {
-    const res = await importFileInBackground(f, s.wb.settings.dateOrder);
+    if (big) { ui.setLoading({ title: `Importing ${f.name}`, done: 0, stage: `Reading ${(f.size / 1e6).toFixed(1)} MB` }); await nextFrame(); }
+    const res = await importFileInBackground(f, s.wb.settings.dateOrder, (done, stage) => { if (big) ui.setLoading({ done: done * 0.95, stage }); });
+    if (big) { ui.setLoading({ done: 0.97, stage: 'Adding the sheets' }); await nextFrame(); }
     const before = s.wb.sheets.length;
     s.commit(`Import ${f.name}`, wb => mergeImport(wb, res, false));
     const added = useStore.getState().wb.sheets.slice(before);
     if (added[0]) s.setActiveSheet(added[0].id);
+    ui.setLoading(null);
     s.toast(`Imported ${added.length} sheet${added.length > 1 ? 's' : ''} from ${f.name}.`, 'success');
   } catch (e) {
+    ui.setLoading(null);
     s.toast(`Couldn't import ${f.name}: ${(e as Error).message}`, 'error');
   }
 }

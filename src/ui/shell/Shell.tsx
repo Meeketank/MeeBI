@@ -8,6 +8,7 @@ import { listRecent, loadLocal, forgetLocal, lastOpenedId, type RecentEntry } fr
 import { openAnyFile, openFile, openSample, ALL_ACCEPT, importIntoWorkbook, pickFile } from './fileActions';
 import { autopilot } from '../insights/Automation';
 import { useEdit } from '../grid/edit';
+import { nextFrame } from './Loading';
 
 export function NavRail() {
   const view = useStore(s => s.view);
@@ -92,9 +93,20 @@ export function StartScreen() {
   // the app always opens here; the workbook used last is one click away instead of reopening by itself
   const last = recent.find(r => r.id === lastId) ?? recent[0];
   const open = async (id: string) => {
-    const wb = await loadLocal(id);
-    if (wb) useStore.getState().openWorkbook(wb);
-    else useStore.getState().toast('That workbook is no longer stored in this browser.', 'error');
+    // a big workbook is put back together from its saved pieces, with progress shown
+    const ui = useUi.getState();
+    const name = recent.find(r => r.id === id)?.name ?? 'workbook';
+    ui.setLoading({ title: `Reopening ${name}`, done: 0, stage: 'Reading the saved rows from this browser' });
+    await nextFrame();
+    try {
+      const wb = await loadLocal(id, done => ui.setLoading({ done: done * 0.85, stage: 'Reading the saved rows from this browser' }));
+      if (!wb) { useStore.getState().toast('That workbook is no longer stored in this browser.', 'error'); return; }
+      ui.setLoading({ done: 0.9, stage: 'Setting up the sheets' });
+      await nextFrame();
+      useStore.getState().openWorkbook(wb);
+      ui.setLoading({ done: 1, stage: 'Ready' });
+      await nextFrame();
+    } finally { ui.setLoading(null); }
   };
   return (
     <div className="h-full overflow-auto bg-gradient-to-b from-slate-50 to-white">

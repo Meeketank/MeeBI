@@ -216,6 +216,9 @@ export function AskDialog({ onClose, initial }: { onClose: () => void; initial?:
     const asked = text.trim();
     if (!asked) return;
     setQ(text); setTab(0); setShowChart(false);
+    // let "Reading your question" show before a big table is worked through
+    setState({ asked, deep: null, chart: null, busy: true });
+    await new Promise<void>(r => requestAnimationFrame(() => setTimeout(r, 0)));
     const first = solve(asked);
     // a real question that only matched one column ("where is the business creating sales but…") was not understood
     const weak = !first.deep && !!first.chart && first.chart.confidence <= 0.6 && asked.split(/\s+/).length >= 7 && /\?\s*$|^\s*(where|why|which|what|how|is|are|does|do|did|should|can|could|would)\b/i.test(asked);

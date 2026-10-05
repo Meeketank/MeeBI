@@ -15,19 +15,60 @@ import { detectTables } from './detect';
 import { fixColumnTypes } from './typefix';
 import { parseDxfs, parseSheetExtras, applyPrintNames, bytesToBase64 } from './xlsxExtras';
 import { parseInput } from '../engine/values';
+import { readBigXlsx, type Progress } from './fastXlsx';
 
 export interface ImportedTable { sheetName: string; range: Range; name?: string }
 export interface ImportResult { sheets: Sheet[]; tables: ImportedTable[]; warnings: string[]; names?: NamedRange[]; /** VBA project of an .xlsm (base64), kept to write back */ vbaProject?: string }
 
-export async function importFile(file: File, dateOrder: 'dmy' | 'mdy' | 'ymd'): Promise<ImportResult> {
+/** Big .xlsx files are read by the quick reader; above this size it is worth it. */
+export const FAST_XLSX_BYTES = 1_500_000;
+
+export async function importFile(file: File, dateOrder: 'dmy' | 'mdy' | 'ymd', progress: Progress = () => undefined): Promise<ImportResult> {
   const name = file.name;
   const ext = name.split('.').pop()?.toLowerCase() ?? '';
+  progress(0.01, 'Reading the file');
   const buf = new Uint8Array(await file.arrayBuffer());
   if (['csv', 'tsv', 'txt'].includes(ext)) {
+    progress(0.2, 'Reading rows');
     const { text, encoding } = decodeBytes(buf);
-    return importCsv(text, name.replace(/\.[^.]+$/, ''), dateOrder, ext === 'tsv' ? '\t' : undefined, encoding);
+    const res = importCsv(text, name.replace(/\.[^.]+$/, ''), dateOrder, ext === 'tsv' ? '\t' : undefined, encoding);
+    progress(0.95, 'Finishing');
+    return res;
   }
-  return importSpreadsheet(buf, dateOrder === 'mdy' ? 'mdy' : 'dmy');
+  if ((ext === 'xlsx' || ext === 'xlsm') && buf.length >= FAST_XLSX_BYTES) {
+    try {
+      const fast = await importBigSpreadsheet(buf, dateOrder === 'mdy' ? 'mdy' : 'dmy', progress);
+      if (fast) return fast;
+    } catch { /* the general reader below handles anything unusual */ }
+  }
+  progress(0.1, 'Reading the workbook');
+  const res = importSpreadsheet(buf, dateOrder === 'mdy' ? 'mdy' : 'dmy');
+  progress(0.95, 'Finishing');
+  return res;
+}
+
+/** The quick path for big data workbooks; null when the file needs the general reader. */
+export async function importBigSpreadsheet(buf: Uint8Array, dateOrder: 'dmy' | 'mdy' = 'dmy', progress: Progress = () => undefined): Promise<ImportResult | null> {
+  const fast = await readBigXlsx(buf, xml => parseStyles(xml), progress);
+  if (!fast) return null;
+  progress(0.91, 'Finding tables and column types');
+  const warnings: string[] = [];
+  for (const sheet of fast.sheets) {
+    const outside = fast.sheetXml.get(sheet.name);
+    if (outside) {
+      const ex = parseSheetExtras(outside, []);
+      if (ex.tabColor) sheet.tabColor = ex.tabColor;
+      if (ex.pageSetup) sheet.pageSetup = ex.pageSetup;
+      if (ex.protected) sheet.protected = true;
+      const dvs = parseValidations(outside);
+      if (dvs.length) sheet.validations = dvs;
+    }
+    applyPrintNames(sheet, fast.printNames, fast.sheets.indexOf(sheet));
+    if (!Object.keys(sheet.colWidths).length) autoWidths(sheet);
+  }
+  const out = finishImport(fast.sheets, fast.tables, warnings, dateOrder);
+  progress(0.97, 'Finishing');
+  return { ...out, names: fast.names };
 }
 
 const DELIM_NAMES: Record<string, string> = { ',': 'comma', ';': 'semicolon', '\t': 'tab', '|': 'pipe', ':': 'colon' };
@@ -385,7 +426,8 @@ export function importSpreadsheet(buf: Uint8Array, dateOrder: 'dmy' | 'mdy' = 'd
       else if (cell.t === 'd') v = cell.v instanceof Date ? (cell.v.getTime() - Date.UTC(1899, 11, 30)) / 86400000 : null;
       if (v === null && !cell.z) continue;
       (rows[a.r] ||= [])[a.c] = v;
-      if (cell.z && cell.z !== 'General' && typeof cell.z === 'string') styles[cellKey(a.r, a.c)] = { nf: cell.z };
+      // a US-style short date from the file is shown day first, with two digits (dd-mm-yyyy)
+      if (cell.z && cell.z !== 'General' && typeof cell.z === 'string') styles[cellKey(a.r, a.c)] = { nf: /^m{1,2}\/d{1,2}\/y{2,4}$/i.test(cell.z) ? 'dd-mm-yyyy' : cell.z };
       const fill = (cell as unknown as { s?: { patternType?: string; fgColor?: { rgb?: string } } }).s;
       if (fill?.patternType === 'solid' && fill.fgColor?.rgb) styles[cellKey(a.r, a.c)] = { ...(styles[cellKey(a.r, a.c)] || {}), bg: '#' + fill.fgColor.rgb.slice(-6) };
     }
@@ -448,6 +490,11 @@ export function importSpreadsheet(buf: Uint8Array, dateOrder: 'dmy' | 'mdy' = 'd
     sheets.push(sheet);
   });
 
+  return { ...finishImport(sheets, tables, warnings, dateOrder), names: workbookNames(wb), vbaProject: vbaOf(files, warnings) };
+}
+
+/** Tables the file doesn't define are found, and numbers or dates stored as text become real ones. */
+function finishImport(sheets: Sheet[], tables: ImportedTable[], warnings: string[], dateOrder: 'dmy' | 'mdy'): { sheets: Sheet[]; tables: ImportedTable[]; warnings: string[] } {
   // auto-detect tables where the file defines none
   for (const s of sheets) {
     const existing = tables.filter(t => t.sheetName === s.name).map(t => t.range);
@@ -465,17 +512,25 @@ export function importSpreadsheet(buf: Uint8Array, dateOrder: 'dmy' | 'mdy' = 'd
     if (fixes.length) warnings.push(`Read ${fixes.map(f => `${f.column} as ${f.to === 'date' ? 'dates' : 'numbers'}`).join(', ')} (they were stored as text).`);
   }
   if (!sheets.length) warnings.push('The file contains no sheets.');
+  return { sheets, tables, warnings };
+}
+
+function workbookNames(wb: XLSX.WorkBook): NamedRange[] {
   // workbook-level defined names (skip Excel's internal _xlnm.* names and sheet-scoped ones)
   const names: NamedRange[] = [];
   for (const n of (wb.Workbook?.Names ?? []) as { Name: string; Ref: string; Sheet?: number; Hidden?: boolean }[]) {
     if (!n.Name || n.Name.startsWith('_xlnm') || n.Sheet !== undefined || n.Hidden || /#REF!/.test(n.Ref)) continue;
     names.push({ name: n.Name, ref: n.Ref.replace(/^=/, '') });
   }
+  return names;
+}
+
+function vbaOf(files: XlsxFiles | undefined, warnings: string[]): string | undefined {
   // an .xlsm's macros can't run here, but they are kept and written back on export
   const vba = files?.['xl/vbaProject.bin']?.content;
   const vbaProject = vba && typeof vba !== 'string' ? bytesToBase64(vba instanceof Uint8Array ? vba : new Uint8Array(vba)) : undefined;
   if (vbaProject) warnings.push('This file has VBA macros. They are kept and go back into the file when you export it (as .xlsm), but they can\'t run here: write new ones in Python or JavaScript under Developer > Macros.');
-  return { sheets, tables, warnings, names, vbaProject };
+  return vbaProject;
 }
 
 /** Add imported sheets/tables to a workbook (replacing it when `replace`). */
