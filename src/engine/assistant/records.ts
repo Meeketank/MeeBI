@@ -18,11 +18,12 @@ export function labelColumn(prof: TableProfile): ColumnProfile | undefined {
   const cols = prof.columns.filter(c => c.type === 'text' && unique(c));
   // people's names repeat now and then; with an ID beside them they still name the row ("Priya Rao (E1017)")
   const idOk = !!prof.idCol && unique(prof.idCol);
-  const named = prof.columns.find(c => c.type === 'text' && c.role !== 'id' && /(^|[\s_])(full\s*)?name$/i.test(c.name.trim()) && c.fillRate > 0.8 && c.distinct >= c.filled * (idOk ? 0.05 : 0.9));
+  const named = prof.columns.find(c => c.type === 'text' && c.role !== 'id' && /(^|[\s_])(full\s*)?name$/i.test(c.name.trim()) && c.fillRate > 0.8 && c.distinct >= c.filled * (idOk ? 0.5 : 0.9));
   if (named) return named;
   return cols.find(c => /(^|[\s_])(full\s*)?name$/i.test(c.name.trim()) && c.role !== 'id')
     ?? cols.find(c => /name/i.test(c.name) && c.role !== 'id')
     ?? cols.find(c => c.role === 'entity')
+    ?? cols.find(c => c.role === 'id')
     ?? (prof.idCol && unique(prof.idCol) ? prof.idCol : undefined)
     ?? prof.columns.find(c => c.role === 'id' && unique(c));
 }
@@ -33,7 +34,7 @@ export function isRowCount(model: Model, id: string): boolean {
   return !!m && /^\s*=?\s*(COUNTROWS\s*\(\s*'?[^)]*\)|COUNTA?\s*\(\s*'?[^)]*\]\s*\)|DISTINCTCOUNT\s*\(\s*'?[^)]*\]\s*\))\s*$/i.test(m.formula);
 }
 
-const PERSONISH = /\b(who|whom|whose|someone|somebody|anyone|anybody|person|people|individual|individuals|which\s+one|name\s+of|named)\b/;
+const PERSONISH = /\b(who|whos|whom|whose|someone|somebody|anyone|anybody|person|people|individual|individuals|which\s+one|name\s+of|named)\b/;
 
 /** The question is about which rows (people, orders), not a total: "who", or the word for what a row is. */
 export function asksForRecords(q: string, prof: TableProfile, tableName: string, recordHit: boolean): boolean {
@@ -63,7 +64,7 @@ function namer(model: Model, p: Plan, prof: TableProfile, label: ColumnProfile):
   const id = prof.idCol && prof.idCol.name !== label.name ? ds.headers.indexOf(prof.idCol.name) : -1;
   const repeats = label.distinct < label.filled;
   // a bare number ("1248") reads better with its heading ("Row ID 1248")
-  const numbery = label.type === 'number' || label.top.every(t => /^[\d\s.-]+$/.test(t.label));
+  const numbery = label.type === 'number' || label.role === 'id' || label.top.every(t => /^[\d\s.-]+$/.test(t.label));
   return i => {
     const raw = text(ds.cols[li][i]);
     const name = raw ? (numbery ? `${label.name} ${raw}` : raw) : `row ${i + 2}`;
@@ -101,7 +102,9 @@ export function solveRecords(p: Plan, model: Model, prof: TableProfile): Reply |
   const many = prof.subject.many === 'rows' ? 'records' : prof.subject.many;
   const name = namer(model, p, prof, label);
   const field: FieldRef = { table: p.table, column: value.column, agg: 'sum' };
-  const f = (x: number) => fmt(model, field, x);
+  // a date ("who joined first") reads as a date, and its ends are the earliest and latest
+  const isDate = model.columnType({ table: p.table, column: value.column }) === 'date';
+  const f = (x: number) => (isDate ? formatValue(x, model.fieldFormat({ table: p.table, column: value.column }) || 'dd-mm-yyyy').text : fmt(model, field, x));
   const where = sayScope(p.scope);
   const rows = rowsOf(model, p).filter(i => typeof ds.cols[vi][i] === 'number');
   const topic = { values: p.values, dim: { table: p.table, column: label.name }, filters: p.filters, plan: p };
@@ -110,7 +113,7 @@ export function solveRecords(p: Plan, model: Model, prof: TableProfile): Reply |
   const num = (i: number) => ds.cols[vi][i] as number;
   rows.sort((a, b) => (desc ? num(b) - num(a) : num(a) - num(b)));
   const n = Math.max(1, Math.min(p.n ?? 1, 50));
-  const most = desc ? 'highest' : 'lowest';
+  const most = isDate ? (desc ? 'latest' : 'earliest') : desc ? 'highest' : 'lowest';
   const col = value.column.replace(/\s*\([^)]*\)\s*$/, '');
   const skip = new Set([label.name, value.column, prof.idCol?.name ?? '']);
   const avg = rows.reduce((t, i) => t + num(i), 0) / rows.length;
@@ -122,7 +125,7 @@ export function solveRecords(p: Plan, model: Model, prof: TableProfile): Reply |
     if (tied.length === 1) {
       text = `${name(rows[0])} has the ${most} ${col}${where}: ${f(best)}.`;
       const d = detailsOf(model, p, prof, rows[0], skip);
-      if (d) points.push(`${cap(one)} details: ${d}.`);
+      if (d) points.push(`${one === 'record' ? 'Details' : `${cap(one)} details`}: ${d}.`);
       const next = rows[1];
       if (next !== undefined) points.push(`Next is ${name(next)} at ${f(num(next))}.`);
     } else {
@@ -131,17 +134,17 @@ export function solveRecords(p: Plan, model: Model, prof: TableProfile): Reply |
       const after = rows.find(i => num(i) !== best);
       if (after !== undefined) points.push(`After them comes ${name(after)} at ${f(num(after))}.`);
     }
-    points.push(`The average across ${rows.length.toLocaleString('en-US')} ${rows.length === 1 ? one : many}${where} is ${f(avg)}.`);
-    return { text, points, followUps: [`top 5 ${many} by ${col.toLowerCase()}`, `${desc ? 'lowest' : 'highest'} ${col.toLowerCase()} ${one}`], confidence: 0.9, topic: { ...topic, lead: undefined } };
+    if (!isDate) points.push(`The average across ${rows.length.toLocaleString('en-US')} ${rows.length === 1 ? one : many}${where} is ${f(avg)}.`);
+    return { text, points, followUps: isDate ? [`${desc ? 'earliest' : 'latest'} ${col.toLowerCase()} ${one}`] : [`top 5 ${many} by ${col.toLowerCase()}`, `${desc ? 'lowest' : 'highest'} ${col.toLowerCase()} ${one}`], confidence: 0.9, topic: { ...topic, lead: undefined } };
   }
   const top = rows.slice(0, n);
   // a tie at the cut-off brings in everyone on that value
   const edge = num(top[top.length - 1]);
   const extra = rows.slice(n).filter(i => num(i) === edge);
-  const text = `The ${n} ${many}${where} with the ${most} ${col} are ${list(top.map(i => `${name(i)} (${f(num(i))})`))}.`;
+  const text = `The ${n} ${many}${where} with the ${most} ${col} are ${list(top.map(i => `${name(i)} at ${f(num(i))}`))}.`;
   if (extra.length) points.push(`${extra.length} more ${extra.length === 1 ? one : many} also ${extra.length === 1 ? 'has' : 'have'} ${f(edge)}: ${list(extra.slice(0, 6).map(name).concat(extra.length > 6 ? [`${extra.length - 6} others`] : []))}.`);
-  points.push(`The average across ${rows.length.toLocaleString('en-US')} ${many}${where} is ${f(avg)}.`);
-  return { text, points, followUps: [`${desc ? 'lowest' : 'highest'} ${col.toLowerCase()} ${one}`], confidence: 0.9, topic };
+  if (!isDate) points.push(`The average across ${rows.length.toLocaleString('en-US')} ${many}${where} is ${f(avg)}.`);
+  return { text, points, followUps: [`${isDate ? (desc ? 'earliest' : 'latest') : desc ? 'lowest' : 'highest'} ${col.toLowerCase()} ${one}`], confidence: 0.9, topic };
 }
 
 /** "list the employees in Pune with more than 10 years experience": how many match, and who. */

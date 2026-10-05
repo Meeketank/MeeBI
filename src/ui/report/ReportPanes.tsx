@@ -71,7 +71,9 @@ export function VisualPane({ v, report }: { v: Visual; report: Report }) {
           {(v.type === 'card' || v.type === 'kpi') && <Checkbox checked={!!fmt.lowerIsBetter} onChange={b => fmtUpd({ lowerIsBetter: b }, 'Lower is better')} label="Lower is better (costs, returns, days late)" className="flex" />}
           {v.type === 'slicer' && (
             <>
-              <Field label="Style"><Select value={fmt.slicerStyle ?? 'list'} onChange={val => fmtUpd({ slicerStyle: val as 'list' })} options={[{ value: 'list', label: 'List' }, { value: 'buttons', label: 'Buttons' }, { value: 'dropdown', label: 'Dropdown' }, { value: 'between', label: 'Between (range of numbers or dates)' }]} /></Field>
+              <Field label="Style"><Select value={fmt.slicerStyle ?? 'list'} onChange={val => fmtUpd({ slicerStyle: val as 'list' })} options={[{ value: 'list', label: 'Vertical list' }, { value: 'dropdown', label: 'Dropdown' }, { value: 'buttons', label: 'Tiles' }, { value: 'horizontal', label: 'Horizontal tiles' }, { value: 'between', label: 'Between (range of numbers or dates)' }]} /></Field>
+              <Checkbox checked={!!fmt.singleSelect} onChange={b => fmtUpd({ singleSelect: b || undefined }, 'Slicer selection')} label="Single select" className="flex" />
+              <Checkbox checked={!!fmt.allPages} onChange={b => fmtUpd({ allPages: b || undefined }, 'Slicer filters every page')} label="Filter every page of the report" className="flex" />
               <Checkbox checked={!!fmt.syncGroup} onChange={b => fmtUpd({ syncGroup: b ? syncGroupFor(v) : undefined }, 'Sync slicer')} label="Sync with slicers on other pages" className="flex" />
               <p className="text-[11px] text-slate-500">Synced slicers on the same field share one selection on every page.</p>
               <Btn size="sm" disabled={!v.category[0]} onClick={() => {

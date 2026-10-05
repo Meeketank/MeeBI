@@ -10,7 +10,7 @@
 // words that turn the next condition around like "except" or "excluding"), and the
 // conditions are put together from the order the pieces come in. Macros and Ask both use it.
 
-export type RowOp = 'any' | 'eq' | 'neq' | 'oneOf' | 'noneOf' | 'gt' | 'gte' | 'lt' | 'lte' | 'between' | 'contains' | 'notContains' | 'begins' | 'ends' | 'blank' | 'notBlank';
+export type RowOp = 'any' | 'eq' | 'neq' | 'oneOf' | 'noneOf' | 'has' | 'hasNot' | 'gt' | 'gte' | 'lt' | 'lte' | 'between' | 'contains' | 'notContains' | 'begins' | 'ends' | 'blank' | 'notBlank';
 
 export interface RowCond {
   /** the heading, as the data writes it (null when a value is not found in any column) */
@@ -25,7 +25,25 @@ export interface RowCond {
   any?: RowCond[];
 }
 
-export interface ColumnInfo { name: string; numeric: boolean; values: string[] }
+/** items: when cells hold lists ("Testing, Selenium, Java"), the separate items in them */
+export interface ColumnInfo { name: string; numeric: boolean; values: string[]; items?: string[] }
+
+/** How list cells are cut into items: commas, semicolons, pipes and line breaks. */
+export const ITEM_SPLIT = /\s*[,;|\n]\s*/;
+
+/** The separate items of a column whose cells hold lists, or undefined when its cells are single values. */
+export function listItems(cells: Iterable<unknown>, cap = 3000): string[] | undefined {
+  let text = 0, listy = 0;
+  const items = new Set<string>();
+  for (const v of cells) {
+    if (typeof v !== 'string' || !v.trim()) continue;
+    text++;
+    const parts = v.split(ITEM_SPLIT).map(x => x.trim()).filter(Boolean);
+    if (parts.length > 1) listy++;
+    if (items.size < cap) for (const x of parts) if (x.length <= 60) items.add(x);
+  }
+  return listy >= 3 && listy >= text * 0.1 ? [...items] : undefined;
+}
 
 export interface ReadRows {
   conds: RowCond[];
@@ -35,6 +53,8 @@ export interface ReadRows {
   mentioned: string[];
   /** something was said that conditions joined by "and" can't hold ("either A or B is X") */
   unsupported?: string;
+  /** a word that fits several headings and nothing settled which ("experience" for two experience columns) */
+  unclear?: { word: string; columns: string[] };
 }
 
 // ── words ────────────────────────────────────────────────────────────────
@@ -45,7 +65,7 @@ const ABBR: Record<string, string[]> = {
   dob: ['birth'], yr: ['year'], yrs: ['year'], mth: ['month'], loc: ['location'], cnt: ['count'], pct: ['percent'], val: ['value'], rev: ['revenue'],
   exp: ['experience', 'expense'], expr: ['experience'], inv: ['invoice'], ref: ['reference'], org: ['organisation', 'organization'], co: ['company'],
   acct: ['account'], acc: ['account'], bal: ['balance'], stat: ['status'], mob: ['mobile'], desig: ['designation'], sal: ['salary'], avg: ['average'],
-  doj: ['joining'], br: ['bill', 'rate'], bu: ['business', 'unit'], sr: ['senior'], jr: ['junior'], mgmt: ['management'], tech: ['technology'],
+  doj: ['joining'], tot: ['total'], ttl: ['total'], avail: ['available'], locn: ['location'], fam: ['family'], pri: ['primary'], prim: ['primary'], sk: ['skill'], dt: ['date'], hrs: ['hour'], dur: ['duration'], pos: ['position'], cty: ['city'], ctry: ['country'], br: ['bill', 'rate'], bu: ['business', 'unit'], sr: ['senior'], jr: ['junior'], mgmt: ['management'], tech: ['technology'],
 };
 
 /** A rough word stem, so "skill" meets "Skills", "billing" meets "Bill" and "experienced" meets "Experience". */
@@ -54,6 +74,12 @@ export function stemWord(w: string): string {
   if (s.length > 4) s = s.replace(/(?:ies)$/, 'y').replace(/(?:ing|ed|es|er|ers)$/, '').replace(/s$/, '');
   if (s.length >= 4) s = s.replace(/e$/, '');
   return s;
+}
+
+/** "exp" for experience, "qty" for quantity, "yrs" for years: a known short form, or the first letters of a long word */
+export function shortFor(a: string, b: string, prefixOk = true): boolean {
+  if (ABBR[a]?.some(x => x === b || stemWord(x) === stemWord(b))) return true;
+  return prefixOk && a.length >= 3 && b.length >= a.length + 3 && b.startsWith(a);
 }
 
 const words = (s: string) => s.toLowerCase().replace(/[^a-z0-9%+#.]+/g, ' ').replace(/(^|\s)\.+|\.+(\s|$)/g, ' ').trim().split(' ').filter(Boolean);
@@ -103,7 +129,7 @@ const OPS: OpWord[] = [
 ].sort((a, b) => b.w.length - a.w.length);
 /** comparison words that only mean "equals" right after a heading ("location in Pune"), never on their own */
 const SOFT_EQ = new Set(['of', 'as', 'in', 'at', 'for', 'has', 'have', 'having', 'with', 'equal']);
-const UNITS = /^(?:%|percent|per|cent|days?|weeks?|months?|years?|yrs?|hours?|hrs?|mins?|minutes?|lakhs?|crores?|k|m|mn|million|thousand|rs|inr|usd|dollars?|rupees?)$/;
+const UNITS = /^(?:%|percent|pct|per|cent|days?|weeks?|months?|years?|yrs?|hours?|hrs?|mins?|minutes?|lakhs?|crores?|k|m|mn|million|thousand|rs|inr|usd|dollars?|rupees?)$/;
 
 // ── reading ──────────────────────────────────────────────────────────────
 
@@ -139,9 +165,14 @@ export function readRowConditions(text: string, columns: ColumnInfo[], opts: Rea
   // every value in the data, and the columns it is in
   const valueIdx = new Map<string, string[]>();
   let longest = 1;
+  // list cells ("Testing, Selenium"): each item is a value of its column too
+  const itemSets = new Map<string, Set<string>>();
+  const itemsOf = (c: ColumnInfo) => c.items ?? listItems(c.values);
   for (const c of columns) {
     if (c.numeric) continue;
-    for (const v of c.values) {
+    const its = itemsOf(c);
+    if (its) itemSets.set(c.name, new Set(its.map(x => words(x).join(' '))));
+    for (const v of [...c.values, ...(its ?? [])]) {
       const k = words(String(v)).join(' ');
       if (!k || k.length > 60) continue;
       const l = valueIdx.get(k) ?? valueIdx.set(k, []).get(k)!;
@@ -150,7 +181,7 @@ export function readRowConditions(text: string, columns: ColumnInfo[], opts: Rea
     }
   }
   const valueOf = (k: string) => {
-    for (const c of columns) { if (c.numeric) continue; const v = c.values.find(x => words(String(x)).join(' ') === k); if (v !== undefined) return String(v).trim(); }
+    for (const c of columns) { if (c.numeric) continue; const v = [...c.values, ...(itemsOf(c) ?? [])].find(x => words(String(x)).join(' ') === k); if (v !== undefined) return String(v).trim(); }
     return k;
   };
 
@@ -184,6 +215,8 @@ export function readRowConditions(text: string, columns: ColumnInfo[], opts: Rea
 
   const pieces: Piece[] = [];
   let stemIdx: Map<string, string[]> | undefined;
+  let partIdx: Map<string, string[]> | undefined;
+  let unclear: ReadRows['unclear'];
   for (let i = 0; i < toks.length;) {
     const t = toks[i];
     if (t.startsWith(Q)) { const v = opts.quoted?.[+t.slice(1, -1)] ?? ''; const k = words(v).join(' '); pieces.push({ k: 'val', text: valueIdx.has(k) ? valueOf(k) : v, cols: valueIdx.get(k) ?? [], n: 1, quoted: true }); i++; continue; }
@@ -207,7 +240,12 @@ export function readRowConditions(text: string, columns: ColumnInfo[], opts: Rea
     if (sign && !valueIdx.has(t)) { pieces.push({ k: 'op', op: sign, num: true, soft: false, n: 1 }); pieces.push({ k: 'num', text: '0', n: 0 }); i++; continue; }
     if (t === 'the' || t === 'a' || t === 'an') { pieces.push({ k: 'fill', n: 1, text: t }); i++; continue; }
     // "10 years", "60 days": a unit right after a number says what the number counts, not a heading
-    if (UNITS.test(t) && pieces[pieces.length - 1]?.k === 'num') { pieces.push({ k: 'fill', n: 1, text: t }); i++; continue; }
+    if (UNITS.test(t) && pieces[pieces.length - 1]?.k === 'num') {
+      // "10 percent" is "10%"
+      const last = pieces[pieces.length - 1] as { k: 'num'; text: string };
+      if (/^(?:percent|pct)$/.test(t) && !last.text.endsWith('%')) last.text += '%';
+      pieces.push({ k: 'fill', n: 1, text: t }); i++; continue;
+    }
     // the longest heading or value starting here; a heading said in full beats a value of the same length
     let col: { col: string; score: number; n: number; exact?: boolean } | null = null;
     for (let n = Math.min(6, toks.length - i); n >= 1 && !col; n--) {
@@ -244,6 +282,11 @@ export function readRowConditions(text: string, columns: ColumnInfo[], opts: Rea
       const keys = st.length >= 4 ? (stemIdx ??= stemIndex(valueIdx)).get(st) : undefined;
       if (keys && keys.length === 1) { pieces.push({ k: 'val', text: valueOf(keys[0]), cols: valueIdx.get(keys[0])!, n: 1 }); i++; continue; }
     }
+    // "Pune" for "Pune Office", "Mumbai" for "Mumbai Office": the one value that word picks out
+    if (!col && t.length >= 3 && !FILLER.has(t) && !PLAIN.has(t) && !UNITS.test(t) && !/^\d/.test(t)) {
+      const keys = (partIdx ??= partIndex(valueIdx)).get(t);
+      if (keys && keys.length === 1) { pieces.push({ k: 'val', text: valueOf(keys[0]), cols: valueIdx.get(keys[0])!, n: 1 }); i++; continue; }
+    }
     const neg = matchSeq(toks, i, NEGATORS);
     if (neg) { pieces.push({ k: 'neg', n: neg }); i += neg; continue; }
     const op = OPS.find(o => o.w.every((w, j) => toks[i + j] === w));
@@ -252,10 +295,17 @@ export function readRowConditions(text: string, columns: ColumnInfo[], opts: Rea
     if (FILLER.has(t) || UNITS.test(t)) { pieces.push({ k: 'fill', n: 1, text: t }); i++; continue; }
     // "orders" when there is an Order ID and an Order Date: a word of the data's own headings says what the rows are
     const st = stemWord(t);
-    if (st.length >= 3 && (nouns.has(st) || hw.some(x => x.ws.some(alts => alts.includes(st))))) { pieces.push({ k: 'fill', n: 1, text: t }); i++; continue; }
+    if (st.length >= 3 && (nouns.has(st) || hw.some(x => x.ws.some(alts => alts.includes(st))))) {
+      const holders = hw.filter(x => x.ws.some(alts => alts.includes(st))).map(x => x.c.name);
+      if (!nouns.has(st) && holders.length > 1 && !GENERIC.has(st) && !VAGUE.has(st)) unclear ??= { word: t, columns: holders };
+      pieces.push({ k: 'fill', n: 1, text: t }); i++; continue;
+    }
     pieces.push({ k: 'word', text: t, n: 1 }); i++;
   }
-  return assemble(pieces, columns);
+  const out = assemble(pieces, columns, itemSets);
+  // the word is unclear only if the conditions did not settle on one of its headings
+  if (unclear && !out.conds.some(c => unclear!.columns.includes(c.column ?? '') && !c.guessed) && !out.mentioned.some(m => unclear!.columns.includes(m))) out.unclear = unclear;
+  return out;
 }
 
 const SHOUTED = /^[A-Z]{2,}$/;
@@ -280,6 +330,17 @@ function unitColumn(unit: string, columns: ColumnInfo[]): string | null {
 function stemIndex(valueIdx: Map<string, string[]>): Map<string, string[]> {
   const out = new Map<string, string[]>();
   for (const k of valueIdx.keys()) { if (k.includes(' ')) continue; const st = stemWord(k); if (st.length < 4) continue; const l = out.get(st) ?? out.set(st, []).get(st)!; l.push(k); }
+  return out;
+}
+
+/** each word of a value of several words, and the values it is part of */
+function partIndex(valueIdx: Map<string, string[]>): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const k of valueIdx.keys()) {
+    const ws = k.split(' ');
+    if (ws.length < 2 || ws.length > 4) continue;
+    for (const w of ws) { if (w.length < 3 || FILLER.has(w)) continue; const l = out.get(w) ?? out.set(w, []).get(w)!; if (!l.includes(k)) l.push(k); }
+  }
   return out;
 }
 
@@ -343,10 +404,10 @@ function editDistance(a: string, b: string): number {
   return prev[b.length];
 }
 
-const NEG: Partial<Record<RowOp, RowOp>> = { eq: 'neq', neq: 'eq', oneOf: 'noneOf', noneOf: 'oneOf', gt: 'lte', gte: 'lt', lt: 'gte', lte: 'gt', contains: 'notContains', notContains: 'contains', blank: 'notBlank', notBlank: 'blank' };
+const NEG: Partial<Record<RowOp, RowOp>> = { has: 'hasNot', hasNot: 'has', eq: 'neq', neq: 'eq', oneOf: 'noneOf', noneOf: 'oneOf', gt: 'lte', gte: 'lt', lt: 'gte', lte: 'gt', contains: 'notContains', notContains: 'contains', blank: 'notBlank', notBlank: 'blank' };
 
 /** Put the pieces together into conditions, in the order they were said. */
-function assemble(pieces: Piece[], columns: ColumnInfo[]): ReadRows {
+function assemble(pieces: Piece[], columns: ColumnInfo[], itemSets: Map<string, Set<string>> = new Map()): ReadRows {
   const conds: RowCond[] = [];
   const leftovers: string[] = [];
   const mentioned: string[] = [];
@@ -356,7 +417,9 @@ function assemble(pieces: Piece[], columns: ColumnInfo[]): ReadRows {
   let cols: string[] = [];
   let colJoin: 'and' | 'or' | null = null;
   let op: { op: RowOp; soft: boolean; num?: boolean } | null = null;
-  let vals: { text: string; cols: string[]; num: boolean; quoted?: boolean }[] = [];
+  let vals: { text: string; cols: string[]; num: boolean; quoted?: boolean; join?: 'and' | 'or' | null }[] = [];
+  // a value that is one item of a list column ("Testing" in "Testing, Selenium")
+  const isItem = (col: string | null, v: string) => !!col && !!itemSets.get(col)?.has(words(v).join(' '));
   let neg = false;
   let lastJoin: 'and' | 'or' | null = null;
   // a number said before its heading ("more than 10 years experience") waits for the heading
@@ -395,6 +458,18 @@ function assemble(pieces: Piece[], columns: ColumnInfo[]): ReadRows {
         vals = []; op = null; neg = false; return;
       } else targets = [null];
     }
+    // "location pune and skill java": a value the said heading doesn't hold is a condition of its own
+    if ((!op || op.op === 'eq' || op.op === 'neq') && targets.length === 1 && targets[0] !== null && !isNum(targets[0]) && vals.length > 1) {
+      const misfit = (v: typeof vals[number]) => !v.num && !v.quoted && v.cols.length > 0 && !v.cols.includes(targets[0]!);
+      const rest = vals.filter(misfit);
+      if (rest.length && rest.length < vals.length) {
+        const keepOp = op, keepNeg = neg;
+        vals = vals.filter(v => !misfit(v));
+        emit();
+        for (const v of rest) { vals = [v]; op = keepOp; neg = keepNeg; emit(); }
+        return;
+      }
+    }
     // "employees in Pune" read "Emp ID is Pune": a value a heading never holds belongs to the heading that does
     if ((!op || op.op === 'eq' || op.op === 'neq') && targets.length === 1 && targets[0] !== null && !isNum(targets[0]) && vals.every(v => !v.num && v.cols.length && !v.quoted)) {
       const known = columns.find(c => c.name === targets[0]);
@@ -422,6 +497,13 @@ function assemble(pieces: Piece[], columns: ColumnInfo[]): ReadRows {
       let c: RowCond;
       if (o === 'blank' || o === 'notBlank') c = { column: col, op: o, value: '' };
       else if (o === 'between') c = { column: col, op: 'between', value: vals[0].text, value2: vals[1]?.text ?? vals[0].text };
+      else if ((o === 'eq' || o === 'neq') && vals.every(v => !v.num && isItem(col, v.text))) {
+        // a list column: "skills include testing and selenium" needs both, "testing or selenium" either
+        const vs = [...new Set(vals.map(v => v.text))];
+        const both = o === 'eq' && vs.length > 1 && vals.slice(1).every(v => v.join !== 'or');
+        if (both) { for (const v of vs.slice(0, -1)) made.push(neg ? { column: col, op: 'hasNot', value: v } : { column: col, op: 'has', value: v }); c = { column: col, op: 'has', value: vs[vs.length - 1] }; }
+        else c = { column: col, op: o === 'eq' ? 'has' : 'hasNot', value: vs.join('|') };
+      }
       else if (vals.length > 1 && (o === 'eq' || o === 'neq')) c = { column: col, op: o === 'eq' ? 'oneOf' : 'noneOf', value: [...new Set(vals.map(v => v.text))].join('|') };
       else c = { column: col, op: o, value: vals[0].text };
       if (neg) {
@@ -469,13 +551,19 @@ function assemble(pieces: Piece[], columns: ColumnInfo[]): ReadRows {
         // "and Chennai" after a finished condition on the same column adds to it
         if (!cols.length && !op && !vals.length && lastJoin && lastEmitted.length === 1 && !num && lastEmitted[0].column && v.cols.includes(lastEmitted[0].column) && !neg) {
           const c = lastEmitted[0];
-          if (c.op === 'eq' || c.op === 'oneOf') { c.op = 'oneOf'; c.value = [...new Set([...c.value.split('|'), v.text])].join('|'); }
+          if (c.op === 'has' && isItem(c.column, v.text)) {
+            // "has testing and selenium": both items; "testing or selenium": either
+            if (lastJoin === 'and') { const more: RowCond = { column: c.column, op: 'has', value: v.text }; conds.push(more); lastEmitted = [more]; }
+            else c.value = [...new Set([...c.value.split('|'), v.text])].join('|');
+          }
+          else if (c.op === 'hasNot' && isItem(c.column, v.text)) c.value = [...new Set([...c.value.split('|'), v.text])].join('|');
+          else if (c.op === 'eq' || c.op === 'oneOf') { c.op = 'oneOf'; c.value = [...new Set([...c.value.split('|'), v.text])].join('|'); }
           else if (c.op === 'neq' || c.op === 'noneOf') { c.op = 'noneOf'; c.value = [...new Set([...c.value.split('|'), v.text])].join('|'); }
           lastJoin = null; break;
         }
         if (op?.soft && !cols.length) op = null;   // "in Pune" is just the value
         if (vals.length && !lastJoin && !op?.num) emit();
-        vals.push(v);
+        vals.push({ ...v, join: vals.length ? lastJoin : null });
         lastJoin = null;
         // a number with no heading yet, and a heading right after ("10 years experience"), waits for it
         break;
@@ -585,6 +673,8 @@ export function sayCond(c: RowCond): string {
   switch (c.op) {
     case 'any': return `(${(c.any ?? []).map(sayCond).join(' or ')})`;
     case 'eq': return `${col} is ${q(c.value)}`;
+    case 'has': return `${col} includes ${list(c.value, 'or')}`;
+    case 'hasNot': return `${col} doesn't include ${list(c.value, 'or')}`;
     case 'neq': return `${col} is not ${q(c.value)}`;
     case 'oneOf': return `${col} is ${list(c.value, 'or')}`;
     case 'noneOf': return `${col} is not ${list(c.value, 'or')}`;
@@ -600,4 +690,50 @@ export function sayCond(c: RowCond): string {
     case 'blank': return `${col} is empty`;
     case 'notBlank': return `${col} is not empty`;
   }
+}
+
+/**
+ * Words several headings share that still mean something on their own ("experience" in Xoriant
+ * Experience and Total Experience, "skills" in Primary and Secondary Skills), with the headings
+ * that hold each. Said alone, such a word could mean any of them, so it is worth asking which.
+ */
+export function sharedWords(headers: string[]): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  const plainWords = (h: string) => h.replace(/\s*\([^)]*\)\s*$/, '').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter(Boolean);
+  const exact = new Set(headers.map(h => plainWords(h).join(' ')));
+  for (const h of headers) {
+    const seen = new Set<string>();
+    for (const w0 of plainWords(h)) {
+      const w = ABBR[w0]?.length === 1 ? ABBR[w0][0] : w0;
+      if (w.includes(' ') || w.length < 3 || /^\d+$/.test(w) || GENERIC.has(stemWord(w)) || VAGUE.has(stemWord(w)) || exact.has(w) || seen.has(w)) continue;
+      seen.add(w);
+      // keyed by the word as people say it ("experience", not "exp")
+      const key = [...out.keys()].find(k => stemWord(k) === stemWord(w)) ?? w;
+      const l = out.get(key) ?? out.set(key, []).get(key)!;
+      if (!l.includes(h)) l.push(h);
+    }
+  }
+  // "Customer ID" and "Customer Name" are one thing said two ways, not a choice
+  const IDISH = new Set(['id', 'code', 'key', 'no', 'number', 'num', 'name', 'ref', 'reference']);
+  for (const [k, l] of out) {
+    const rest = l.filter(h => !plainWords(h).filter(w => stemWord(w) !== stemWord(k) && stemWord(ABBR[w]?.[0] ?? w) !== stemWord(k)).every(w => IDISH.has(w)));
+    if (l.length < 2 || rest.length < 2) out.delete(k);
+  }
+  return out;
+}
+
+/**
+ * "discount over 10%": a percent compared with a column that holds fractions (0.1) means 0.1,
+ * and with a column that holds whole percents (10) means 10.
+ */
+export function fixPercents(conds: RowCond[], sample: (column: string) => number[]): RowCond[] {
+  const fix = (v: string | undefined, col: string) => {
+    if (!v || !/%$/.test(v.trim())) return v;
+    const n = Number(v.trim().slice(0, -1));
+    if (isNaN(n)) return v;
+    const xs = sample(col).filter(x => isFinite(x));
+    const fractions = xs.length > 0 && xs.every(x => Math.abs(x) <= 1.5);
+    return String(fractions ? Math.round(n * 1e6) / 1e8 : n);
+  };
+  return conds.map(c => (c.op === 'any' ? { ...c, any: fixPercents(c.any ?? [], sample) } : c.column ? { ...c, value: fix(c.value, c.column) ?? c.value, value2: fix(c.value2, c.column) } : c));
 }

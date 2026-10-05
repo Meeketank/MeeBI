@@ -19,7 +19,7 @@ import { packLayout } from '../../engine/recommend';
 import { runQuery } from '../../engine/query';
 import { formatValue } from '../../engine/format';
 import { DEFAULT_THEME, THEMES } from '../../engine/reportTheme';
-import { drillTargets } from '../../engine/reportOps';
+import { drillTargets, addSlicerToAllPages, copyVisualToAllPages, syncGroupFor } from '../../engine/reportOps';
 import { toCsv } from '../../io/csv';
 import { downloadBlob } from '../../io/exporter';
 import { exportPowerBiFile } from '../shell/fileActions';
@@ -387,7 +387,7 @@ function VisualFrame({ v, page, report, selected, cross, presenting, drillFilter
     const last = drill[drill.length - 1];
     return { ...v, category: [{ ...cat, dateLevel: DRILL[DRILL.indexOf(last.level) + 1] }, ...v.category.slice(1)] };
   }, [v, drill, cat]);
-  const filters = useMemo(() => [...effectiveFilters(page, v, cross, drillFilters), ...drill.map(d => ({ field: { ...cat!, dateLevel: d.level }, values: [d.key] }))], [page, v, cross, drill, cat, drillFilters]);
+  const filters = useMemo(() => [...effectiveFilters(page, v, cross, drillFilters, report), ...drill.map(d => ({ field: { ...cat!, dateLevel: d.level }, values: [d.key] }))], [page, v, cross, drill, cat, drillFilters, report]);
   const onCross = (cf?: CrossFilter) => {
     const level = shown.category[0]?.dateLevel;
     if (drillMode && canDrill && cf && level && level !== 'day') {
@@ -444,6 +444,7 @@ function VisualFrame({ v, page, report, selected, cross, presenting, drillFilter
       <div className={cx('visual-drag flex shrink-0 items-center gap-1 px-3 pt-2', !presenting && 'cursor-move')} style={{ minHeight: title || !presenting ? 28 : 8 }}>
         <span className="flex-1 truncate text-[13px] font-semibold" style={{ color: theme.foreground }}>{title}</span>
         {hasFilters && <span title="This visual has its own filters"><Filter className="h-3 w-3" style={{ color: theme.accent }} /></span>}
+        {v.type === 'slicer' && v.format.allPages && <span title="This slicer filters every page" className="no-print text-[10px]" style={{ color: theme.accent }}>All pages</span>}
         {v.format.interactions === 'none' && !presenting && <span title="Ignores clicks in other visuals" className="no-print text-[10px]" style={{ color: theme.muted }}>Ignores clicks</span>}
         {canDrill && (
           <span className="no-print flex items-center" onMouseDown={e => e.stopPropagation()}>
@@ -460,6 +461,11 @@ function VisualFrame({ v, page, report, selected, cross, presenting, drillFilter
               { label: 'Save as picture (PNG)', icon: <ImageDown className="h-4 w-4" />, onClick: () => picture('png') },
               { label: 'Save as picture (SVG)', icon: <ImageDown className="h-4 w-4" />, onClick: () => picture('svg') },
               { label: 'Duplicate', icon: <Copy className="h-4 w-4" />, onClick: () => s().addVisual({ ...v, id: undefined as unknown as string, layout: { ...v.layout, y: v.layout.y + v.layout.h } }) },
+              ...(v.type === 'slicer' ? slicerMenu(v, report) : [{ label: 'Put on all pages', icon: <Copy className="h-4 w-4" />, onClick: () => {
+                const out = copyVisualToAllPages(report, v.id, () => newId('vz'));
+                s().updateReport(report.id, () => out.report, 'Put visual on all pages');
+                s().toast(out.added ? `Copied to ${out.added} more page${out.added === 1 ? '' : 's'}. Each copy follows its own page's filters.` : 'Every page already has this visual.', 'success');
+              } }]),
               ...(CONVERTIBLE.includes(v.type) ? [{ label: 'Change type', submenu: CONVERTIBLE.filter(t => t !== v.type).map(t => ({ label: VISUAL_LABEL[t], onClick: () => s().updateVisual(v.id, x => ({ ...x, type: t }), 'Change visual type') })) }] : []),
               { divider: true as const },
               { label: 'Delete', icon: <Trash2 className="h-4 w-4" />, danger: true, onClick: () => s().deleteVisual(v.id) },
@@ -486,6 +492,32 @@ function VisualFrame({ v, page, report, selected, cross, presenting, drillFilter
 const TIP_W = 340, TIP_ROW = 24;
 
 /** A tooltip page drawn next to the pointer, filtered to the data point under it. */
+const SLICER_VIEWS: { style: NonNullable<Visual['format']['slicerStyle']>; label: string }[] = [
+  { style: 'list', label: 'Vertical list' }, { style: 'dropdown', label: 'Dropdown' }, { style: 'buttons', label: 'Tiles' },
+  { style: 'horizontal', label: 'Horizontal tiles' }, { style: 'between', label: 'Between (number or date range)' },
+];
+
+/** The slicer's own menu items: how it looks, one or several picks, and every page. */
+function slicerMenu(v: Visual, report: Report): MenuItem[] {
+  const s = useStore.getState;
+  const fmt = (patch: Partial<Visual['format']>, label: string) => s().updateVisual(v.id, x => ({ ...x, format: { ...x.format, ...patch } }), label);
+  const style = v.format.slicerStyle ?? 'list';
+  return [
+    { label: 'Change view', submenu: [
+      ...SLICER_VIEWS.map(o => ({ label: o.label, checked: style === o.style, onClick: () => fmt({ slicerStyle: o.style }, 'Change slicer view') })),
+      { divider: true as const },
+      { label: 'Single select', checked: !!v.format.singleSelect, onClick: () => fmt({ singleSelect: !v.format.singleSelect }, 'Slicer selection') },
+    ] },
+    { label: 'Put on all pages', icon: <Copy className="h-4 w-4" />, onClick: () => {
+      const out = addSlicerToAllPages(report, v.id, () => newId('vz'));
+      s().updateReport(report.id, () => out.report, 'Put slicer on all pages');
+      s().toast(out.added ? `Slicer put on ${out.added} more page${out.added === 1 ? '' : 's'}. Picking a value on any page filters every page.` : 'Every page already has this slicer. They now share one selection.', 'success');
+    } },
+    { label: 'Filter every page', checked: !!v.format.allPages, onClick: () => fmt({ allPages: !v.format.allPages || undefined }, 'Slicer filters every page') },
+    { label: 'Sync with same slicers on other pages', checked: !!v.format.syncGroup, onClick: () => fmt({ syncGroup: v.format.syncGroup ? undefined : syncGroupFor(v) }, 'Sync slicer') },
+  ];
+}
+
 function TooltipPage({ page, report, filters, label, x, y }: { page: ReportPage; report: Report; filters: VisualFilter[]; label: string; x: number; y: number }) {
   const theme = report.theme ?? DEFAULT_THEME;
   const ref = useRef<HTMLDivElement>(null);
@@ -510,7 +542,7 @@ function TooltipPage({ page, report, filters, label, x, y }: { page: ReportPage;
           <div key={v.id} className="absolute flex flex-col overflow-hidden rounded-md border" style={{ left: `${(v.layout.x / 12) * 100}%`, width: `${(v.layout.w / 12) * 100}%`, top: v.layout.y * TIP_ROW * scaleY, height: v.layout.h * TIP_ROW * scaleY, background: theme.card, borderColor: theme.border, padding: 2 }}>
             {v.title && <div className="truncate px-1.5 text-[10px] font-semibold" style={{ color: theme.foreground }}>{v.title}</div>}
             <div className="min-h-0 flex-1">
-              <VisualBody visual={v.type === 'card' || v.type === 'kpi' ? { ...v, format: { ...v.format, fontSize: Math.min(v.format.fontSize ?? 32, 22) } } : v} filters={effectiveFilters(page, v, undefined, filters)} onCross={noop} />
+              <VisualBody visual={v.type === 'card' || v.type === 'kpi' ? { ...v, format: { ...v.format, fontSize: Math.min(v.format.fontSize ?? 32, 22) } } : v} filters={effectiveFilters(page, v, undefined, filters, report)} onCross={noop} />
             </div>
           </div>
         ))}

@@ -157,7 +157,7 @@ describe('Ask about the rows themselves', () => {
       expect(ask('Employee with most experience')).toMatch(/highest Total Exp/);
       expect(ask('Employee with most experience')).not.toMatch(/Employees is/);
       expect(ask('least experienced employee')).toMatch(/lowest Total Exp/);
-      expect(ask('top 3 employees by bill rate')).toMatch(/^The 3 employees with the highest Bill Rate are .*R17 \(140\)/);
+      expect(ask('top 3 employees by bill rate')).toMatch(/^The 3 employees with the highest Bill Rate are .*R17 at 140/);
     }
   });
 

@@ -13,7 +13,7 @@ import { readPlan, norm, labelOfKey, type Plan } from './read';
 import { solvePlan, solveWhy } from './solve';
 import { overview } from './overview';
 import { readVisual, pointsOf, addsUp } from './charts';
-import { fmt, pct, list, tidy as clean } from './say';
+import { fmt, pct, list, cap, tidy as clean } from './say';
 import type { Reply, PageSeen, Turn, SeenVisual, Topic } from './types';
 
 export type { Reply, PageSeen, Turn, SeenVisual, Topic } from './types';
@@ -56,6 +56,26 @@ function route(asked: string, q: string, model: Model, ctx: AskContext, last?: T
   const measureAnswer = aboutMeasure(q, model);
   if (measureAnswer) return measureAnswer;
 
+  // the last answer asked which one was meant, and this names one of them ("total")
+  const asked0 = [...(ctx.history ?? [])].reverse()[0]?.reply.choices;
+  if (asked0?.length) {
+    const said = norm(q);
+    const pick = asked0.filter(c => norm(c.label) === said || (said.length >= 3 && norm(c.label).split(' ').some(w => w === said || (said.length >= 4 && w.startsWith(said)))));
+    if (pick.length === 1) return route(pick[0].ask, pick[0].ask, model, { ...ctx, history: [] }, undefined);
+  }
+  // a word that fits several headings ("experience"): ask which, rather than guess
+  const early = readPlan(q, model);
+  if (early?.choose) {
+    const c = early.choose;
+    const labels = c.options.map(o => model.fieldLabel(o));
+    return {
+      text: `Which ${c.said} do you mean: ${labels.slice(0, -1).join(', ')} or ${labels[labels.length - 1]}?`,
+      points: [`"${cap(c.said)}" fits more than one column, so pick one and I'll answer with it.`],
+      followUps: [], confidence: 0.6,
+      choices: c.options.map((o, i) => ({ label: labels[i], ask: c.asks[i] })),
+    };
+  }
+
   // a follow-up on the last answer
   if (last && isFollowUp(q, model)) { const f = followUp(q, model, last); if (f) return f; }
 
@@ -72,7 +92,7 @@ function route(asked: string, q: string, model: Model, ctx: AskContext, last?: T
   const plan = readPlan(q, model);
   const planOk = plan && (plan.found >= 1) && !(plan.op === 'value' && plan.assumedValue && !plan.filters.length);
   // plain questions with a time, a share, a ranking or a comparison: the planner answers them
-  const plannerFirst = planOk && (!strongBusiness || !!plan!.records ||plan!.filters.some(f => f.op === 'between') || plan!.op === 'trend' || plan!.op === 'share' || plan!.op === 'correlate' || plan!.op === 'growth');
+  const plannerFirst = planOk && (!strongBusiness || !!plan!.records || (/\bby\b/.test(q) && !plan!.assumedValue && !!plan!.dim && (plan!.op === 'breakdown' || plan!.op === 'rank')) ||plan!.filters.some(f => f.op === 'between') || plan!.op === 'trend' || plan!.op === 'share' || plan!.op === 'correlate' || plan!.op === 'growth');
   if (plannerFirst) {
     const s = solvePlan(plan!, model);
     if (s) { if (strongBusiness) attachAnalyst(s, q, model); return s; }

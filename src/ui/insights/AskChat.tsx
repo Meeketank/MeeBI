@@ -31,7 +31,7 @@ function pageSeen(): PageSeen | undefined {
   if (!page) return undefined;
   return {
     name: page.name, selectedId: s.selectedVisualId,
-    visuals: page.visuals.map(v => { const filters = effectiveFilters(page, v); let res = null; try { res = visualResult(s.model, s.gen, v, filters); } catch { /* a broken visual is left out */ } return { v, res, filters }; }),
+    visuals: page.visuals.map(v => { const filters = effectiveFilters(page, v, undefined, undefined, rep); let res = null; try { res = visualResult(s.model, s.gen, v, filters); } catch { /* a broken visual is left out */ } return { v, res, filters }; }),
   };
 }
 
@@ -148,6 +148,12 @@ function Exchange({ m, onClose, onAsk }: { m: Msg; onClose: () => void; onAsk: (
             <>
               <p className="font-medium text-slate-900">{r.text}</p>
               {r.points.length > 0 && <ul className="mt-2 space-y-1.5">{r.points.map((p, i) => <li key={i} className="flex gap-2"><span className="mt-2.5 h-1.5 w-1.5 shrink-0 rounded-full bg-blue-500" /><span>{p}</span></li>)}</ul>}
+              {r.choices && r.choices.length > 0 && (
+                <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Pick one">
+                  {r.choices.map(c => <button key={c.label} type="button" onClick={() => onAsk(c.ask)} title={c.ask}
+                    className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-sm font-medium text-blue-700 hover:border-blue-400 hover:bg-blue-100">{c.label}</button>)}
+                </div>
+              )}
               {preview && (
                 <div className="mt-3">
                   {chart ? (
