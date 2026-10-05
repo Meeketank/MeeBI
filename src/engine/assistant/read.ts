@@ -10,6 +10,9 @@ import type { Model } from '../model';
 import { buildPhrases, matchPhrases, type Phrase } from '../nlq';
 import { profileWorkbook, sensibleAgg, type TableProfile, type ColumnProfile } from '../understand';
 import { serialToParts } from '../values';
+import { distinctValues } from '../query';
+import { readRowConditions, type ColumnInfo, type RowCond } from '../conditions';
+import { asksForRecords, isRowCount, labelColumn } from './records';
 
 export type Op = 'value' | 'rank' | 'share' | 'trend' | 'compare' | 'growth' | 'correlate' | 'breakdown';
 
@@ -39,6 +42,8 @@ export interface Plan {
   question?: string;
   /** only the items below zero ("which countries lose money") */
   negativeOnly?: boolean;
+  /** about the rows themselves: the one(s) with the highest value, or the ones that match */
+  records?: 'rank' | 'list';
 }
 
 export interface TimeSel { label: string; range: [number, number]; level: DateLevel; key: string }
@@ -160,11 +165,12 @@ export function readPlan(question: string, model: Model): Plan | null {
   const dims: { f: FieldRef; at: number }[] = [];
   const valueHits: { f: FieldRef; key: string; label: string; at: number }[] = [];
   let tableHint: string | undefined;
+  let recordHit = false;
   for (const h of hits) {
     const p = h.p;
     if (p.kind === 'value') { valueHits.push({ f: p.ref, key: p.value!, label: tokens.slice(h.start, h.end).join(' '), at: h.start }); continue; }
-    if (p.kind === 'table') { tableHint ??= p.tableId; continue; }
-    if (p.kind === 'measure') { values.push(p.ref); continue; }
+    if (p.kind === 'table') { tableHint ??= p.tableId; recordHit = true; continue; }
+    if (p.kind === 'measure') { if (isRowCount(model, p.ref.measure!)) recordHit = true; values.push(p.ref); continue; }
     const prof = colProfile(p.ref);
     const isNum = p.type === 'number' && prof?.role === 'measure';
     const afterBy = byIdx >= 0 && h.start > byIdx;
@@ -179,10 +185,19 @@ export function readPlan(question: string, model: Model): Plan | null {
       else dims.push({ f: p.ref, at: h.start });
     } else dims.push({ f: p.ref, at: h.start });
   }
+  // "top 3 employees by bill rate": the row count the word "employees" found is the rows, not what is ranked
+  if (values.length && values.every(v => v.measure && isRowCount(model, v.measure)) && !/\bhow\s+many\b|\bnumber\s+of\b|\bcount\b/.test(q)
+    && (RANK_HI.test(q) || RANK_LO.test(q)) && dims.some(d => colProfile(d.f)?.role === 'measure' && colProfile(d.f)?.type === 'number')) {
+    const numDim = dims.find(d => colProfile(d.f)?.role === 'measure' && colProfile(d.f)?.type === 'number')!;
+    const pr = colProfile(numDim.f);
+    values.splice(0, values.length, { ...numDim.f, agg: agg && agg !== 'sum' ? agg : pr?.agg ?? 'sum' });
+    dims.splice(dims.indexOf(numDim), 1);
+    recordHit = true;
+  }
   // "top 5 countries by profit": a number after "by" is what is ranked, not how it is split
   if (!values.length) {
     const numDim = dims.find(d => { const pr = colProfile(d.f); return pr?.role === 'measure' && pr.type === 'number'; });
-    if (numDim && dims.some(d => d !== numDim && colProfile(d.f)?.role !== 'measure')) {
+    if (numDim && (dims.some(d => d !== numDim && colProfile(d.f)?.role !== 'measure') || (dims.length === 1 && (RANK_HI.test(q) || RANK_LO.test(q))))) {
       const pr = colProfile(numDim.f);
       values.push({ ...numDim.f, agg: agg && agg !== 'sum' ? agg : pr?.agg ?? 'sum' });
       dims.splice(dims.indexOf(numDim), 1);
@@ -192,6 +207,11 @@ export function readPlan(question: string, model: Model): Plan | null {
   if (!table) return null;
   const prof = mainProfile(model, table);
   const date = mainDate(model, table);
+  const counting = /\bhow\s+many\b|\bnumber\s+of\b|\bcount\b|\btotal\s+number\b/.test(q);
+  // "employee with most experience": the word for what a row is names the rows, not a count of them
+  if (!counting && values.some(v => v.measure && isRowCount(model, v.measure)) && values.some(v => v.column)) {
+    for (let i = values.length - 1; i >= 0; i--) if (values[i].measure && isRowCount(model, values[i].measure!)) values.splice(i, 1);
+  }
   const times = timesIn(question, model, date);
   const level = timeLevelIn(question);
 
@@ -231,6 +251,19 @@ export function readPlan(question: string, model: Model): Plan | null {
     scope.push(`${list2(vs.map(v => labelOfKey(model, f, v.key)))}`);
   }
 
+  // conditions read from the sentence's structure: "not", "except", "more than 10", "both A and B are X"
+  const rows = rowConditions(question, model, table);
+  if (rows.length) applyConditions(rows, filters, scope, model, table, compare?.field);
+  // "how many employees have more than 20 years exp": a heading used in a condition is not also what is counted or totalled
+  const condCols = new Set(rows.filter(c => c.op !== 'eq' && c.op !== 'oneOf').map(c => c.column));
+  if (condCols.size && values.some(v => v.column && condCols.has(v.column))) {
+    const rest = values.filter(v => !(v.column && condCols.has(v.column)));
+    if (counting || rest.length) {
+      values.splice(0, values.length, ...rest);
+      if (!values.length && prof) { const many = prof.subject.many === 'rows' ? `${model.table(table)?.name} rows` : prof.subject.many; values.push({ table, column: prof.countCol.name, agg: 'count', label: `number of ${many}` }); }
+    }
+  }
+
   // time: two periods with growth words compare them; otherwise the periods narrow the rows
   const growthWords = /\b(grow|grew|growth|change[ds]?|increase[ds]?|decrease[ds]?|decline[ds]?|rise|rose|fell|fall|drop(ped)?|from\b.*\bto\b|between\b.*\band\b|vs|versus|compared?)\b/.test(q);
   let periods: Plan['periods'];
@@ -253,6 +286,12 @@ export function readPlan(question: string, model: Model): Plan | null {
     if (pick) dim = pick.f;
     else if (dateDim && /\b(when|which\s+date|what\s+date)\b/.test(q)) dim = { ...dateDim.f, dateLevel: 'day' };
   }
+  // a heading the conditions are about is not how the answer is split ("whose primary skill is Java")
+  const condAll = new Set(rows.map(c => c.column));
+  if (dim && !dim.dateLevel && condAll.has(dim.column ?? '') && !(byIdx >= 0 && dims.some(d => d.f.column === dim!.column && d.at > byIdx))) {
+    const other = dims.find(d => d.f.column !== dim!.column && !condAll.has(d.f.column ?? '') && colProfile(d.f)?.type !== 'date');
+    dim = other?.f;
+  }
   const second = values[1];
 
   // what is asked
@@ -273,6 +312,26 @@ export function readPlan(question: string, model: Model): Plan | null {
   else if (/\b(grow|grew|growth|trend|rising|falling|declin\w*|increas\w*|decreas\w*)\b/.test(q) && date) { op = 'trend'; dim = { ...date, dateLevel: times.length ? 'yearMonth' : 'year' }; }
   else if (dim) op = 'breakdown';
 
+  // about the rows themselves: "who has the highest bill rate", "list the testers in Pune"
+  let records: Plan['records'];
+  const label = prof ? labelColumn(prof) : undefined;
+  const numberNamed = values[0]?.column && values[0].table === table && colProfile(values[0])?.type === 'number' && colProfile(values[0])?.role === 'measure';
+  const ranks = !!(topN || botN || RANK_HI.test(q) || RANK_LO.test(q));
+  if (prof && label && !counting && !compare && !periods && !level) {
+    // a column with a different value on every row names the rows themselves (a name, an employee ID)
+    const perRow = (f?: FieldRef) => { const c = f && f.table === table && !f.dateLevel ? colProfile(f) : undefined; return !!c && c.type !== 'number' && c.distinct >= c.filled * 0.9 && c.filled > 0; };
+    if (perRow(dim)) dim = { table, column: label.name };
+    const forRecords = asksForRecords(q, prof, model.table(table)?.name ?? '', recordHit) || (dim?.column === label.name && dim.table === table) || (!dim && ranks && !agg);
+    if (forRecords && numberNamed && ranks && (!dim || dim.column === label.name)) {
+      records = 'rank'; op = 'rank'; dim = { table, column: label.name };
+      dir = botN || (RANK_LO.test(q) && !topN) ? 'asc' : 'desc';
+      if (RANK_LO.test(q) && RANK_HI.test(q)) dir = q.search(RANK_LO) < q.search(RANK_HI) ? 'asc' : 'desc';
+      n = topN ? +(topN[1] ?? topN[2]) : botN ? +(botN[1] ?? botN[2]) : 1;
+    } else if (forRecords && !ranks && filters.length && (!dim || dim.column === label.name) && !/\b(total|sum|average|avg|mean|median|share|trend|percent|percentage|proportion|ratio|growth)\b/.test(q) && (!values.length || assumedValue || values.every(v => v.measure && isRowCount(model, v.measure)) || /\b(list|show|who|whom|which|give|find|display|names?|get)\b/.test(q))) {
+      records = 'list'; dim = undefined;
+    }
+  }
+
   // "which products lose money": the items below zero, worst first
   let negativeOnly = false;
   if (dim && !dim.dateLevel && /\b(los(e|es|ing|t)\s+money|loss[\s-]*making|unprofitab\w*|in\s+the\s+red|below\s+zero|negative)\b/.test(q)) { op = 'rank'; dir = 'asc'; n = n && n > 1 ? n : 10; negativeOnly = true; }
@@ -280,8 +339,116 @@ export function readPlan(question: string, model: Model): Plan | null {
   if (op === 'share' && !filters.some(f => f.values) && !dim) op = 'value';
 
   const found = hits.length + times.length + (level ? 1 : 0);
-  return { op, values: values.slice(0, 2), dim, filters, n, dir, compare, periods, scope, table, found, assumedValue, question, negativeOnly };
+  return { op, values: values.slice(0, 2), dim, filters, n, dir, compare, periods, scope, table, found, assumedValue, question, negativeOnly, records };
 }
+
+// ── conditions from the sentence ───────────────────────────────────────
+
+const infoCache = new WeakMap<Model, { gen: number; tables: unknown; byTable: Map<string, ColumnInfo[]> }>();
+/** Each column of a table with the values it holds, for reading conditions. */
+export function columnInfo(model: Model, table: string): ColumnInfo[] {
+  let hit = infoCache.get(model);
+  if (!hit || hit.gen !== model.engine.generation || hit.tables !== model.wb.tables) { hit = { gen: model.engine.generation, tables: model.wb.tables, byTable: new Map() }; infoCache.set(model, hit); }
+  const got = hit.byTable.get(table);
+  if (got) return got;
+  const ds = model.dataset(table);
+  const info: ColumnInfo[] = !ds ? [] : ds.headers.map((h, i) => ({
+    name: h, numeric: ds.types[i] === 'number',
+    values: ds.types[i] === 'text' ? distinctValues(model, { table, column: h }, [], 400).map(v => v.label) : [],
+  }));
+  hit.byTable.set(table, info);
+  return info;
+}
+
+/** The conditions a question puts on the rows, when it says more than plain values ("not", numbers, "both"). */
+export function rowConditions(question: string, model: Model, table: string): RowCond[] {
+  const quoted: string[] = [];
+  const text = question.replace(/"([^"]*)"|“([^”]*)”|'([^']{1,60})'(?=\s|[,.?!]|$)|‘([^’]*)’/g, (_m, a, b, c, d) => { quoted.push(a ?? b ?? c ?? d ?? ''); return ` \u0001${quoted.length - 1}\u0001 `; });
+  const prof = mainProfile(model, table);
+  const r = readRowConditions(text, columnInfo(model, table), { quoted, nouns: [model.table(table)?.name ?? '', prof?.subject.one ?? '', prof?.subject.many ?? ''] });
+  return r.conds.filter(c => c.column && !c.guessed && c.op !== 'any'
+    // a year or a count said in passing ("in 2024", "top 5") is not a condition on a number column
+    && !(/^(?:gt|gte|lt|lte|between|eq)$/.test(c.op) && columnInfo(model, table).find(x => x.name === c.column)?.numeric && /^(?:19|20)\d{2}$/.test(c.value) && !/\b(?:above|over|below|under|more|less|greater|at\s+least|at\s+most|between)\b/.test(question.toLowerCase())));
+}
+
+/** Fold read conditions into the plan's filters: they settle which column a value belongs to, and add "not" and number conditions. */
+function applyConditions(conds: RowCond[], filters: VisualFilter[], scope: string[], model: Model, table: string, skip?: FieldRef) {
+  // the plain reading's values on a column the conditions speak about give way to them ("excluding QE++" is not "QE")
+  const touched = new Set(conds.map(c => c.column));
+  for (let i = filters.length - 1; i >= 0; i--) {
+    const fl = filters[i];
+    if (!fl.values || fl.field.table !== table || !touched.has(fl.field.column ?? '')) continue;
+    if (skip && skip.column === fl.field.column) continue;
+    for (const k of fl.values) { const si = scope.indexOf(labelOfKey(model, fl.field, k)); if (si >= 0) scope.splice(si, 1); }
+    const label = list2(fl.values.map(k => labelOfKey(model, fl.field, k)));
+    const si = scope.indexOf(label); if (si >= 0) scope.splice(si, 1);
+    filters.splice(i, 1);
+  }
+  const keyOf = (f: FieldRef, v: string) => model.fieldCodes(f)?.keys.find(k => k.label.trim().toLowerCase() === v.trim().toLowerCase())?.key;
+  const dropValue = (key: string) => {
+    for (let i = filters.length - 1; i >= 0; i--) {
+      const fl = filters[i];
+      if (!fl.values?.includes(key)) continue;
+      fl.values = fl.values.filter(k => k !== key);
+      if (!fl.values.length) { const label = labelOfKey(model, fl.field, key); filters.splice(i, 1); const si = scope.indexOf(label); if (si >= 0) scope.splice(si, 1); }
+    }
+  };
+  for (const c of conds) {
+    const field: FieldRef = { table, column: c.column! };
+    if (skip && skip.column === field.column) continue;
+    const vs = c.value.split('|');
+    if (c.op === 'eq' || c.op === 'oneOf') {
+      const keys = vs.map(v => keyOf(field, v));
+      if (keys.some(k => !k)) {
+        // a number column said with a number: equal to it
+        if (vs.length === 1 && !isNaN(Number(vs[0]))) { filters.push({ field, op: 'eq', value: vs[0] }); scope.push(`where ${c.column} is ${vs[0]}`); }
+        continue;
+      }
+      // a value the plain reading put on another column belongs here
+      for (const k of keys) {
+        for (const fl of filters) if (fl.values && fl.field.column !== field.column && fl.values.some(x => model.fieldCodes(fl.field)?.keys.find(y => y.key === x)?.label.toLowerCase() === labelOfKey(model, field, k!).toLowerCase())) {
+          const other = fl.values.find(x => model.fieldCodes(fl.field)?.keys.find(y => y.key === x)?.label.toLowerCase() === labelOfKey(model, field, k!).toLowerCase())!;
+          const stillThere = conds.some(o => o !== c && o.column === fl.field.column && o.value.toLowerCase().split('|').includes(labelOfKey(model, field, k!).toLowerCase()));
+          if (!stillThere) dropValue(other);
+        }
+      }
+      const have = filters.find(fl => fl.values && fl.field.column === field.column);
+      if (have) { for (const k of keys) if (!have.values!.includes(k!)) have.values!.push(k!); }
+      else { filters.push({ field, values: keys as string[] }); scope.push(conds.length > 1 ? `where ${c.column} is ${list2(keys.map(k => labelOfKey(model, field, k!)))}` : list2(keys.map(k => labelOfKey(model, field, k!)))); }
+      continue;
+    }
+    if (c.op === 'neq' || c.op === 'noneOf') {
+      for (const v of vs) {
+        const k = keyOf(field, v);
+        if (k) dropValue(k);
+        filters.push({ field, op: 'neq', value: v });
+      }
+      scope.push(`not ${list2(vs)}`);
+      continue;
+    }
+    if (c.op === 'any') continue;
+    filters.push({ field, op: c.op, value: c.value, value2: c.value2 });
+    scope.push(`where ${sayOp(c)}`);
+  }
+}
+
+const sayOp = (c: RowCond) => {
+  const col = c.column!.replace(/\s*\([^)]*\)\s*$/, '');
+  switch (c.op) {
+    case 'gt': return `${col} is above ${c.value}`;
+    case 'gte': return `${col} is at least ${c.value}`;
+    case 'lt': return `${col} is below ${c.value}`;
+    case 'lte': return `${col} is at most ${c.value}`;
+    case 'between': return `${col} is between ${c.value} and ${c.value2}`;
+    case 'contains': return `${col} contains ${c.value}`;
+    case 'notContains': return `${col} does not contain ${c.value}`;
+    case 'begins': return `${col} starts with ${c.value}`;
+    case 'ends': return `${col} ends with ${c.value}`;
+    case 'blank': return `${col} is empty`;
+    case 'notBlank': return `${col} is filled in`;
+    default: return `${col} is ${c.value}`;
+  }
+};
 
 const list2 = (xs: string[]) => (xs.length <= 1 ? xs[0] ?? '' : `${xs.slice(0, -1).join(', ')} or ${xs[xs.length - 1]}`);
 

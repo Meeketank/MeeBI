@@ -72,7 +72,7 @@ function route(asked: string, q: string, model: Model, ctx: AskContext, last?: T
   const plan = readPlan(q, model);
   const planOk = plan && (plan.found >= 1) && !(plan.op === 'value' && plan.assumedValue && !plan.filters.length);
   // plain questions with a time, a share, a ranking or a comparison: the planner answers them
-  const plannerFirst = planOk && (!strongBusiness || plan!.filters.some(f => f.op === 'between') || plan!.op === 'trend' || plan!.op === 'share' || plan!.op === 'correlate' || plan!.op === 'growth');
+  const plannerFirst = planOk && (!strongBusiness || !!plan!.records ||plan!.filters.some(f => f.op === 'between') || plan!.op === 'trend' || plan!.op === 'share' || plan!.op === 'correlate' || plan!.op === 'growth');
   if (plannerFirst) {
     const s = solvePlan(plan!, model);
     if (s) { if (strongBusiness) attachAnalyst(s, q, model); return s; }

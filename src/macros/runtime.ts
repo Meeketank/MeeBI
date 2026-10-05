@@ -48,8 +48,8 @@ const plain = (v: Value) => (isError(v) ? v.code : v);
 
 /** Condition words accepted by the data helpers (filter, rowsWhere, deleteRowsWhere…). */
 export type MacroOp = CondOp | '=' | '!=' | '<>' | '>' | '>=' | '<' | '<=' | 'is' | 'contains' | 'oneOf' | 'noneOf';
-/** [column, operator, value, value2?] */
-export type MacroCondition = [string, MacroOp?, unknown?, unknown?];
+/** [column, operator, value, value2?], or { any: [...] } when any one of several conditions will do */
+export type MacroCondition = [string, MacroOp?, unknown?, unknown?] | { any: MacroCondition[] };
 const OPS: Record<string, CondOp> = { '=': 'eq', is: 'eq', '!=': 'neq', '<>': 'neq', '>': 'gt', '>=': 'gte', '<': 'lt', '<=': 'lte' };
 const toOp = (op: string): CondOp => OPS[op] ?? (op as CondOp);
 /** the value of a condition, when it helps pick between similar headings */
@@ -192,27 +192,39 @@ function sheetApi(initialName: string) {
       tick();
       const sh = s(), b = dataBlock(sh);
       if (!b) return [];
-      const conds = (Array.isArray(column) ? column : [[column, op, value, value2] as MacroCondition]).map(([col, o, v, v2]) => ({
-        c: lettersToCol(this.findColumn(col, hintOf(o ?? 'eq', v))),
-        test: condTest(o ?? 'eq', v, v2),
-        loose: toOp(o ?? 'eq') === 'eq' && typeof v === 'string' && isNaN(Number(v)) && v.trim().length >= 2 ? v.trim() : undefined,
-      }));
+      const conds = this.compileConds(Array.isArray(column) ? column : [[column, op, value, value2]]);
       const out: unknown[][] = [];
       const row = (r: number) => { const x: unknown[] = []; for (let j = b.c1; j <= b.c2; j++) x.push(plain(st().engine.getValue(sh.id, r, j))); return x; };
       out.push(row(b.r1));
-      for (let r = b.r1 + 1; r <= b.r2; r++) if (conds.every(k => k.test(st().engine.getValue(sh.id, r, k.c)))) out.push(row(r));
+      for (let r = b.r1 + 1; r <= b.r2; r++) if (conds.every(k => k.test(r))) out.push(row(r));
       // nothing matched exactly: "Support" also finds "Support Team", like a search would
       if (out.length === 1 && conds.some(k => k.loose)) {
-        const loose = conds.map(k => (k.loose ? { ...k, test: makeConditionTest('contains', k.loose, undefined) } : k));
-        for (let r = b.r1 + 1; r <= b.r2; r++) if (loose.every(k => k.test(st().engine.getValue(sh.id, r, k.c)))) out.push(row(r));
+        for (let r = b.r1 + 1; r <= b.r2; r++) if (conds.every(k => (k.loose ?? k.test)(r))) out.push(row(r));
       }
       return out;
+    },
+    /** Row tests for a list of conditions; an { any: [...] } entry holds when one of its conditions does. */
+    compileConds(list: MacroCondition[]): { test: (r: number) => boolean; loose?: (r: number) => boolean }[] {
+      const sh = s();
+      const get = (r: number, c: number) => st().engine.getValue(sh.id, r, c);
+      return list.map(item => {
+        if (!Array.isArray(item)) {
+          const subs = this.compileConds(item.any);
+          return { test: (r: number) => subs.some(k => k.test(r)) };
+        }
+        const [col, o, v, v2] = item;
+        const c = lettersToCol(this.findColumn(col, hintOf(o ?? 'eq', v)));
+        const t = condTest(o ?? 'eq', v, v2);
+        const lw = toOp(o ?? 'eq') === 'eq' && typeof v === 'string' && isNaN(Number(v)) && v.trim().length >= 2 ? makeConditionTest('contains', v.trim(), undefined) : undefined;
+        return { test: (r: number) => t(get(r, c)), loose: lw ? (r: number) => lw(get(r, c)) : undefined };
+      });
     },
     /** A test for a sheet row number: one condition, or several that must all hold. */
     rowTest(column: string | MacroCondition[], op: MacroOp = 'eq', value: unknown = '', value2?: unknown): (r: number) => boolean {
       const sh = s();
-      const conds = (Array.isArray(column) ? column : [[column, op, value, value2] as MacroCondition]).map(([col, o, v, v2]) => ({ c: lettersToCol(this.findColumn(col, hintOf(o ?? 'eq', v))), test: condTest(o ?? 'eq', v, v2) }));
-      return r => conds.every(k => k.test(st().engine.getValue(sh.id, r, k.c)));
+      void sh;
+      const conds = this.compileConds(Array.isArray(column) ? column : [[column, op, value, value2]]);
+      return r => conds.every(k => k.test(r));
     },
     /** Heading of the first column that contains `value` (used when a filter names only a value). */
     columnWithValue(value: unknown): string {
@@ -345,11 +357,11 @@ function sheetApi(initialName: string) {
       if (!b) return 0;
       // "count" with no column counts rows
       const c = column ? lettersToCol(this.findColumn(column)) : -1;
-      const conds = where.map(([col, o, v, v2]) => ({ c: lettersToCol(this.findColumn(col, hintOf(o ?? 'eq', v))), test: condTest(o ?? 'eq', v, v2) }));
+      const conds = this.compileConds(where);
       const nums: number[] = [], vals: unknown[] = [];
       let count = 0;
       for (let r = b.r1 + 1; r <= b.r2; r++) {
-        if (!conds.every(k => k.test(st().engine.getValue(sh.id, r, k.c)))) continue;
+        if (!conds.every(k => k.test(r))) continue;
         if (c < 0) { let any = false; for (let j = b.c1; j <= b.c2 && !any; j++) { const x = st().engine.getValue(sh.id, r, j); any = x !== null && x !== ''; } if (any) count++; continue; }
         const v = st().engine.getValue(sh.id, r, c); if (v !== null && v !== '') { count++; vals.push(v); } if (typeof v === 'number') nums.push(v);
       }
@@ -361,10 +373,10 @@ function sheetApi(initialName: string) {
       if (!b) return [];
       const g = lettersToCol(this.findColumn(by));
       const c = column ? lettersToCol(this.findColumn(column)) : -1;
-      const conds = where.map(([col, o, v, v2]) => ({ c: lettersToCol(this.findColumn(col, hintOf(o ?? 'eq', v))), test: condTest(o ?? 'eq', v, v2) }));
+      const conds = this.compileConds(where);
       const groups = new Map<string, { label: string; n: number; nums: number[]; vals: unknown[] }>();
       for (let r = b.r1 + 1; r <= b.r2; r++) {
-        if (!conds.every(k => k.test(st().engine.getValue(sh.id, r, k.c)))) continue;
+        if (!conds.every(k => k.test(r))) continue;
         const kv = st().engine.getValue(sh.id, r, g);
         const label = kv === null || kv === '' ? '(Blank)' : String(kv).trim();
         const x = groups.get(label.toLowerCase()) ?? { label, n: 0, nums: [], vals: [] };

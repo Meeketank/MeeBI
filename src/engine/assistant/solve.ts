@@ -10,12 +10,13 @@ import { serialToParts } from '../values';
 import type { Plan, TimeSel } from './read';
 import { mainDate, timeFilter, labelOfKey, profitColumn, mainProfile as mainProfileCache } from './read';
 import type { Reply, Topic } from './types';
-import { fmt, pct, list, change, cap, labelOf, times } from './say';
+import { fmt, pct, list, change, cap, labelOf, times, sayScope } from './say';
 import { describeTrend, describeRanking, pointsOf, addsUp, partialLast, pearson, strength } from './charts';
 import { deltaDrivers, sayDelta, standout } from './why';
+import { solveRecords, listRecords } from './records';
 
 const num = (v: unknown) => (typeof v === 'number' && isFinite(v) ? v : NaN);
-const where = (p: Plan) => (p.scope.length ? ` ${p.scope.map(s => (/^in /.test(s) ? s : `for ${s}`)).join(' ')}` : '');
+const where = (p: Plan) => sayScope(p.scope);
 
 function chart(p: Plan, type: Visual['type'], extra: Partial<Visual> = {}): Omit<Visual, 'id' | 'layout'> {
   return { type, category: p.dim ? [p.dim] : [], values: p.values.slice(0, type === 'scatter' ? 1 : 2), secondary: type === 'scatter' ? p.values.slice(1, 2) : undefined, filters: p.filters, format: { showLegend: true, showLabels: type === 'bar' }, title: '', ...extra };
@@ -37,6 +38,11 @@ function previousPeriod(f: VisualFilter): { filter: VisualFilter; label: string 
 }
 
 export function solvePlan(p: Plan, model: Model): Reply | null {
+  if (p.records) {
+    const prof = mainProfileCache(model, p.table);
+    const r = prof ? (p.records === 'rank' ? solveRecords(p, model, prof) : listRecords(p, model, prof)) : null;
+    if (r) return r;
+  }
   const value = p.values[0];
   const label = labelOf(model, value);
   const f = (x: number) => fmt(model, value, x);
