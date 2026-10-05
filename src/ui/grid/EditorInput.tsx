@@ -73,6 +73,8 @@ function Highlight({ text, caret, active }: { text: string; caret: number; activ
   );
 }
 
+let measureCanvas: HTMLCanvasElement | undefined;
+
 export function EditorInput({ variant, className, style, onPointMove, onFocusBar, placeholder, readOnlyText, highlight, expanded }: Props) {
   const edit = useEdit();
   const ref = useRef<HTMLTextAreaElement>(null);
@@ -106,15 +108,23 @@ export function EditorInput({ variant, className, style, onPointMove, onFocusBar
     if (under.current) under.current.style.height = el.style.height;
   }, [value, variant, expanded]);
 
-  // auto-grow height for multi-line text in the cell editor
+  // the cell editor is exactly the cell's size and only grows when the text needs more room:
+  // wider first (up to maxWidth), then taller once long text has to wrap
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el || variant !== 'cell') return;
-    el.style.height = 'auto';
-    el.style.height = Math.max(el.scrollHeight, (style?.height as number) ?? 0) + 'px';
-    el.style.width = 'auto';
-    el.style.width = Math.max(el.scrollWidth + 4, (style?.minWidth as number) ?? 0) + 'px';
-  }, [edit.text, variant, style?.height, style?.minWidth]);
+    const minW = (style?.minWidth as number) ?? 0, maxW = (style?.maxWidth as number) ?? 800, minH = (style?.height as number) ?? 0;
+    el.style.width = minW + 'px';
+    const cs = getComputedStyle(el);
+    const ctx = (measureCanvas ??= document.createElement('canvas')).getContext('2d');
+    let text = 0;
+    if (ctx) { ctx.font = cs.font; for (const line of edit.text.split('\n')) text = Math.max(text, ctx.measureText(line).width); }
+    const chrome = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight) + parseFloat(cs.borderLeftWidth) + parseFloat(cs.borderRightWidth);
+    el.style.width = Math.min(maxW, Math.max(minW, Math.ceil(text + chrome + 4))) + 'px';
+    el.style.height = minH + 'px';
+    if (el.scrollHeight > el.clientHeight + 1) el.style.height = el.scrollHeight + (el.offsetHeight - el.clientHeight) + 'px';
+    if (under.current) { under.current.style.width = el.style.width; under.current.style.height = el.style.height; }
+  }, [edit.text, variant, style?.height, style?.minWidth, style?.maxWidth]);
 
   const accept = (s: Suggestion) => {
     const t = edit.text;

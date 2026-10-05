@@ -93,7 +93,7 @@ export function insertTemplate(kind: TemplateKind, o: TemplateOptions = {}): str
   const sheet = buildTemplate(kind, o, name);
   s.commit(`Insert ${def.title}`, wb => ({ ...wb, sheets: [...wb.sheets, sheet] }));
   useStore.setState({ activeSheetId: sheet.id, view: 'sheet' });
-  s.toast(`${def.title} added on the sheet "${name}". Blue cells are inputs.`, 'success');
+  s.toast(`${def.title} added on the sheet "${name}". Fill in the blue cells.`, 'success');
   return name;
 }
 
@@ -246,7 +246,7 @@ export function scenarioSummarySheet(resultCells: string, ids?: string[]): strin
   rows.push([], [`Values worked out ${new Date().toLocaleDateString('en-GB').replace(/\//g, '-')}. The summary does not update by itself; build it again after changing the model.`]);
   s.commit('Scenario summary', wb => {
     const base = wb.sheets.find(x => x.id === sh.id)!;
-    let x: Sheet = { ...createSheet(name), colWidths: { 0: 240, 1: 130 }, freeze: { rows: 3, cols: 1 } };
+    let x: Sheet = { ...createSheet(name), colWidths: { 0: 240, 1: 130 } };
     x = setCells(x, rows.flatMap((row, r) => row.map((v, c) => ({ r, c, v }))));
     x = setStyles(x, { r1: 0, c1: 0, r2: 0, c2: 0 }, () => ({ b: true, fs: 16 }));
     x = setStyles(x, { r1: 2, c1: 0, r2: 2, c2: sum.headers.length - 1 }, () => ({ b: true, bg: '#1e3a8a', fc: '#ffffff', ha: 'right' }));

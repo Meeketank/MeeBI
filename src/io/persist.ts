@@ -221,7 +221,6 @@ export function legacyTankToWorkbook(data: { allCleanedTables?: Record<string, {
     }
     const name = uniqueName(sanitizeSheetName(id.replace(/_T\d+$/i, '')), wb.sheets.map(s => s.name));
     const sheet = createSheet(name, rows);
-    sheet.freeze = { rows: 1, cols: 0 };
     autoWidths(sheet);
     wb = { ...wb, sheets: [...wb.sheets, sheet] };
     if (rows.length > 1 && headers.length) wb = createTable(wb, sheet.id, { r1: 0, c1: 0, r2: rows.length - 1, c2: headers.length - 1 }, name).wb;

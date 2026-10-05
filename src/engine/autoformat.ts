@@ -4,7 +4,7 @@
 // and wrapped, aligns each column by what it holds (text left, numbers right,
 // dates, yes/no values, codes and short groups centred), picks number formats
 // (money, %, days, rates, plain integers — never thousands separators in IDs),
-// bolds a totals row, freezes the heading, fits column widths and fixes any
+// bolds a totals row, fits column widths and fixes any
 // text that can't be read on its fill colour.
 
 import type { Workbook, Sheet, Raw, CellStyle, Value, Range } from './types';
@@ -196,9 +196,6 @@ export function autoFormatSheet(wb0: Workbook, sid: string, getValue: (sid: stri
   if (fmtCols) changes.push(`chose number formats for ${fmtCols} column${fmtCols > 1 ? 's' : ''}`);
   if (blocks.length) changes.push(blocks.length > 1 ? `styled the heading rows of ${blocks.length} tables` : 'styled the heading row');
   if (totals) changes.push(totals > 1 ? `made ${totals} totals rows bold` : 'made the totals row bold');
-  const block: Range | null = blocks[0] ?? null;
-  const header = block ? block.r1 : -1;
-  const profiles = firstProfiles;
 
   // 7. text that can't be read on its fill
   let fixed = 0;
@@ -216,24 +213,8 @@ export function autoFormatSheet(wb0: Workbook, sid: string, getValue: (sid: stri
   if (fixed) changes.push(`made ${fixed} hard-to-read cell${fixed > 1 ? 's' : ''} readable`);
 
   let next: Sheet = { ...sheet, styles, colStyles, rowHeights };
-  // 8. keep headings in view. One table at the top: freeze its heading row (and the first column
-  //    when it names each row of a wide table). Several tables: each heading sticks to the top while
-  //    its own rows scroll past, so no single frozen row is right for all of them.
-  if (blocks.length > 1) {
-    next = { ...next, headerBlocks: blocks };
-    changes.push(`kept the heading of each of the ${blocks.length} tables in view while scrolling`);
-    // an earlier auto-format froze only the first table's heading; that would hide the others' headings
-    if (sheet.freeze.rows === header + 1 && !sheet.freeze.cols) next = { ...next, freeze: { rows: 0, cols: 0 } };
-  } else {
-    next = { ...next, headerBlocks: block && header >= 20 ? [block] : undefined };
-    if (header >= 0 && header < 20 && !sheet.freeze.rows) {
-      // a title in the first column would be cut off at the frozen edge, so then only the heading row is frozen
-      const titleAbove = !!block && Array.from({ length: header }, (_, r) => sheet!.rows[r]?.[block.c1]).some(filled);
-      const firstNames = !titleAbove && profiles[0] && (profiles[0].role === 'id' || profiles[0].role === 'entity') && profiles.length > 8;
-      next = { ...next, freeze: { rows: header + 1, cols: firstNames ? (block?.c1 ?? 0) + 1 : sheet.freeze.cols } };
-      changes.push(firstNames ? 'froze the heading row and first column' : 'froze the heading row');
-    }
-  }
+  // 8. nothing is frozen or pinned here: rows and columns freeze only when the person asks
+  //    (right-click a cell, View > Freeze panes, or "freeze the top row").
 
   // 9. fit column widths to the content; long headings wrap instead of making columns huge
   const widths: Record<number, number> = { ...next.colWidths };

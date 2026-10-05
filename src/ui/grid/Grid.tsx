@@ -182,11 +182,11 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
     return out;
   }, [mainR1, mainR2, mainC1, mainC2, fr, fc, scroll.x, scroll.y, FW, FH, vp.w, vp.h, hw, hh]);
 
-  // ── table headings that stay in view ──
-  // When a table's heading row has scrolled up out of sight while its rows are still on screen,
+  // ── table headings that stay in view, only for tables the person pinned ──
+  // When a pinned table's heading row has scrolled up out of sight while its rows are still on screen,
   // the heading is drawn across the top of the scrolling area, and slides away with the table's last row.
   const sticky = useMemo(() => {
-    const blocks: Range[] = [...(sheet.headerBlocks ?? []), ...sheetTables.map(t => ({ r1: t.headerRow, c1: t.c1, r2: t.endRow, c2: t.c2 }))];
+    const blocks: Range[] = sheet.headerBlocks ?? [];
     if (!blocks.length) return null;
     const viewTop = scroll.y + FH;
     let best: Range | null = null;
@@ -202,7 +202,7 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
     const h = rows.size(best.r1);
     const offset = Math.min(0, rows.pos[Math.min(best.r2, rows.count - 1) + 1] - viewTop - h);
     return { block: best, h, offset };
-  }, [sheet.headerBlocks, sheet.rows, sheetTables, scroll.y, FH, fr, rows]);
+  }, [sheet.headerBlocks, sheet.rows, scroll.y, FH, fr, rows]);
 
   // ── coordinate helpers ──
   const cellAt = useCallback((clientX: number, clientY: number, clamp = true): { r: number; c: number; area: 'cell' | 'col' | 'row' | 'corner' } => {
@@ -1187,8 +1187,8 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
     editorEl = (
       <div className="absolute" style={{ left: rc.left, top: rc.top, zIndex: 20 }} onMouseDown={e => e.stopPropagation()}>
         <EditorInput variant="cell" onPointMove={onPointMove}
-          className="block border-2 border-blue-600 px-1 text-slate-900 shadow-lg"
-          style={{ minWidth: Math.max(rc.width, 60), height: Math.max(rc.height, 24), fontSize: Math.round((st?.fs ?? 11) * 1.2 * zoom), fontWeight: st?.b ? 700 : undefined, fontFamily: st?.ff, lineHeight: `${Math.max(rc.height - 6, 16)}px`, maxWidth: 800 }} />
+          className="block overflow-hidden border-2 border-blue-600 px-1 text-slate-900"
+          style={{ minWidth: Math.max(rc.width, 24), maxWidth: Math.max(rc.width, Math.min(800, vp.w - rc.left - 8)), height: Math.max(rc.height, 20), fontSize: Math.round((st?.fs ?? 11) * 1.2 * zoom), fontWeight: st?.b ? 700 : undefined, fontFamily: st?.ff, lineHeight: `${Math.max(rc.height - 6, 14)}px` }} />
       </div>
     );
   }

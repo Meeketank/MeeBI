@@ -7,7 +7,7 @@ import { buildTemplate, TEMPLATES, type TemplateKind, type TemplateOptions } fro
 
 function load(kind: TemplateKind, o: TemplateOptions = {}, settings: Partial<Workbook['settings']> = {}) {
   const wb = createWorkbook();
-  const sheet = buildTemplate(kind, o);
+  const sheet = buildTemplate(kind, { example: true, ...o });
   const next: Workbook = { ...wb, settings: { ...wb.settings, ...settings }, sheets: [sheet] };
   const e = new CalcEngine(next);
   const at = (a1: string): Value => {
@@ -29,6 +29,27 @@ const errorsIn = (e: CalcEngine, sheet: Sheet) => {
 describe('finance templates', () => {
   for (const t of TEMPLATES) it(`${t.title} calculates without errors`, () => {
     const { e, sheet } = load(t.kind);
+    expect(errorsIn(e, sheet)).toEqual([]);
+  });
+
+  for (const t of TEMPLATES) it(`${t.title} starts blank: no made-up inputs, no errors, no frozen rows`, () => {
+    const sheet = buildTemplate(t.kind);
+    const wb: Workbook = { ...createWorkbook(), sheets: [sheet] };
+    const e = new CalcEngine(wb);
+    expect(errorsIn(e, sheet)).toEqual([]);
+    expect(sheet.freeze).toEqual({ rows: 0, cols: 0 });
+    // every blue input cell is empty, except switches that are part of the method itself
+    const filled = Object.entries(sheet.styles ?? {}).filter(([k, st]) => st.bg === '#fef9c3' && st.fc === '#1d4ed8').map(([k]) => k.split(':').map(Number)).filter(([r, c]) => sheet.rows[r]?.[c] != null);
+    const allowed = filled.filter(([r, c]) => !/factor|average balances|^Scenario/i.test(String(sheet.rows[r][0] ?? '')) && !(t.kind === 'dcf' && r === 3 && c === 1));
+    expect(allowed.map(([r, c]) => `${r + 1}:${c + 1}=${sheet.rows[r][c]}`)).toEqual([]);
+  });
+
+  it('a template fills only the inputs it was given', () => {
+    const sheet = buildTemplate('loan', { amount: 250000 });
+    expect(sheet.rows[3][1]).toBe(250000);
+    expect(sheet.rows[4][1]).toBeNull();     // rate not given, left blank
+    expect(sheet.rows[6][1]).toBe(12);       // a described loan is paid monthly unless told otherwise
+    const e = new CalcEngine({ ...createWorkbook(), sheets: [sheet] });
     expect(errorsIn(e, sheet)).toEqual([]);
   });
 

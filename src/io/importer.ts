@@ -69,7 +69,6 @@ export function importCsv(text: string, baseName: string, fallbackOrder: 'dmy' |
     return { sheets: [sheet], tables, warnings };
   }
   for (const [c, f] of Object.entries(colFormats)) sheet.colStyles[+c] = { nf: f };
-  sheet.freeze = { rows: 1, cols: 0 };
   autoWidths(sheet);
   const header = rows[0] ?? [];
   const tables: ImportedTable[] = [];

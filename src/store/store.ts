@@ -1195,7 +1195,7 @@ export const useStore = create<Store>((set, get) => {
         let sh = r.sheet;
         const colStyles: Record<number, CellStyle> = {};
         (grid[0] as Raw[]).forEach((h, c) => { const f = formats[String(h).toLowerCase()]; if (f) colStyles[c] = { nf: f }; });
-        sh = { ...sh, colStyles, freeze: { rows: 1, cols: 0 }, colWidths: Object.fromEntries((grid[0] as Raw[]).map((h, c) => [c, Math.min(260, Math.max(90, String(h).length * 8 + 30))])) };
+        sh = { ...sh, colStyles, colWidths: Object.fromEntries((grid[0] as Raw[]).map((h, c) => [c, Math.min(260, Math.max(90, String(h).length * 8 + 30))])) };
         let next = { ...r.wb, sheets: r.wb.sheets.map(x => (x.id === sh.id ? sh : x)) };
         const t = createTableOp(next, sh.id, { r1: 0, c1: 0, r2: grid.length - 1, c2: Math.max(0, grid[0].length - 1) }, name);
         created = t.table;
@@ -1310,7 +1310,7 @@ export const useStore = create<Store>((set, get) => {
           next = { ...next, tables: next.tables.map(t => (t.id === old.id ? cal : t)) };
         } else {
           const r = addSheetOp(next, 'Calendar', grid);
-          const sh: Sheet = { ...r.sheet, colStyles: { 0: { nf: 'dd-mm-yyyy' } }, freeze: { rows: 1, cols: 0 }, colWidths: Object.fromEntries(grid[0].map((h, c) => [c, Math.max(90, String(h).length * 8 + 30)])) };
+          const sh: Sheet = { ...r.sheet, colStyles: { 0: { nf: 'dd-mm-yyyy' } }, colWidths: Object.fromEntries(grid[0].map((h, c) => [c, Math.max(90, String(h).length * 8 + 30)])) };
           next = { ...r.wb, sheets: r.wb.sheets.map(x => (x.id === sh.id ? sh : x)) };
           const t = createTableOp(next, sh.id, { r1: 0, c1: 0, r2: grid.length - 1, c2: grid[0].length - 1 }, 'Calendar');
           cal = { ...t.table, dateTable: { column: 'Date', fiscalYearStart: start } };

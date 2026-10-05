@@ -539,6 +539,9 @@ export class CalcEngine {
     const filled = (rr: number, cc: number) => { const v = sheet.rows[rr]?.[cc]; return v !== null && v !== undefined && v !== ''; };
     let w = 0; while (w < 500 && filled(r - 1, c + w)) w++;
     let h = 0; while (h < 5000 && filled(r + h, c - 1)) h++;
+    // a table whose input values are still to be typed shows nothing yet
+    const noInputs = rowIn && colIn ? !w && !h : colIn ? !h : !w;
+    if (noInputs) return '';
     if (!w || !h) return new CellError('#REF!', 'Put the input values above and to the left of the TABLE cell');
     const top = this.readRange(sheet, { r1: r - 1, c1: c, r2: r - 1, c2: c + w - 1 }).rows[0];
     const left = this.readRange(sheet, { r1: r, c1: c - 1, r2: r + h - 1, c2: c - 1 }).rows.map(x => x[0]);

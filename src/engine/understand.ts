@@ -262,6 +262,15 @@ function subjectOf(t: Table, cols: ColumnProfile[], sheetName?: string): { one: 
       return { one: w, many: pluralize(w) };
     }
   }
+  // "Company Name" different on every row: each row is a company
+  const named = cols.find(c => (c.role === 'entity' || c.role === 'id') && c.distinct >= c.filled * 0.95 && c.fillRate > 0.9 && /(^|[\s_])(name|title)$/i.test(c.name.trim()));
+  if (named) {
+    const w = words(named.name.replace(/([a-z])([A-Z])/g, '$1 $2')).replace(/\b(name|names|title|full)\b/gi, '').replace(/\s+/g, ' ').trim().toLowerCase();
+    if (w && w.length <= 24 && /^[a-z ]+$/.test(w) && !/^(s|sr|row|record|item)$/.test(w)) {
+      const one = w.split(' ').map(x => SUBJECT_ABBR[x] ?? x).join(' ');
+      return { one, many: pluralize(one) };
+    }
+  }
   return { one: 'row', many: 'rows' };
 }
 

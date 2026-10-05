@@ -91,6 +91,8 @@ export function ReportView() {
     return () => { window.removeEventListener('keydown', key); document.removeEventListener('fullscreenchange', fs); };
   }, [presenting]); // eslint-disable-line react-hooks/exhaustive-deps
   const [pageMenu, setPageMenu] = useState<{ x: number; y: number; id: string } | null>(null);
+  // pages picked with Shift-click (a run) or Ctrl-click (one at a time), besides the open page
+  const [pickedPages, setPickedPages] = useState<string[]>([]);
   const mobile = useIsMobile();
   const pane = useUi(u => u.pane);
   const report = reports.find(r => r.id === activeReportId) ?? reports[0];
@@ -99,6 +101,35 @@ export function ReportView() {
   const theme = report?.theme ?? DEFAULT_THEME;
   const s = useStore.getState;
   const shownPages = report ? report.pages.filter(p => !presenting || (!p.hidden && !p.tooltip && !p.drillThrough) || p.id === page?.id) : [];
+  const picked = report ? pickedPages.filter(id => report.pages.some(p => p.id === id)) : [];
+  const pagesFor = (id: string) => (picked.length > 1 && picked.includes(id) ? picked : [id]);
+  const pickPage = (e: React.MouseEvent, id: string) => {
+    if (!report || !page) return;
+    if (e.shiftKey) {
+      const a = shownPages.findIndex(p => p.id === page.id), b = shownPages.findIndex(p => p.id === id);
+      setPickedPages(shownPages.slice(Math.min(a, b), Math.max(a, b) + 1).map(p => p.id));
+      return;
+    }
+    if (e.ctrlKey || e.metaKey) {
+      const cur = picked.length ? picked : [page.id];
+      setPickedPages(cur.includes(id) ? cur.filter(x => x !== id) : [...cur, id]);
+      return;
+    }
+    setPickedPages([]);
+    s().setActiveReport(report.id, id);
+  };
+  /** Delete pages; one page always stays. Undo brings them back. */
+  const deletePages = (ids: string[]) => {
+    if (!report) return;
+    const gone = new Set(ids);
+    if (report.pages.every(p => gone.has(p.id))) { s().toast('A report keeps at least one page, so the last page stays.', 'info'); return; }
+    const keep = report.pages.filter(p => !gone.has(p.id));
+    const openId = page && !gone.has(page.id) ? page.id : (report.pages.slice(report.pages.findIndex(p => gone.has(p.id))).find(p => !gone.has(p.id)) ?? keep[keep.length - 1]).id;
+    s().updateReport(report.id, r => ({ ...r, pages: r.pages.filter(p => !gone.has(p.id)) }), ids.length > 1 ? 'Delete pages' : 'Delete page');
+    s().setActiveReport(report.id, openId);
+    setPickedPages([]);
+    s().toast(`Deleted ${ids.length > 1 ? `${ids.length} pages` : 'the page'}. Press Ctrl+Z to bring ${ids.length > 1 ? 'them' : 'it'} back.`, 'success');
+  };
   const kiosk = useKiosk(mode === 'kiosk', report, page);
 
   if (!report || !page) {
@@ -257,13 +288,20 @@ export function ReportView() {
           </div>
 
           {/* page tabs */}
-          <div className="no-print no-scrollbar relative flex h-9 shrink-0 items-stretch overflow-x-auto border-t" style={presenting ? { background: theme.card, borderColor: theme.border } : { background: '#f8fafc', borderColor: '#e2e8f0' }}>
+          <div className="no-print no-scrollbar relative flex h-9 shrink-0 items-stretch overflow-x-auto border-t"
+            onKeyDown={e => {
+              // Delete on a page tab deletes it, or every picked page
+              if (presenting || e.key !== 'Delete' || !page || !(e.target as HTMLElement).dataset.pageId) return;
+              e.preventDefault();
+              deletePages(picked.length ? picked : [(e.target as HTMLElement).dataset.pageId!]);
+            }}
+            style={presenting ? { background: theme.card, borderColor: theme.border } : { background: '#f8fafc', borderColor: '#e2e8f0' }}>
             {shownPages.map(p => (
-              <button type="button" key={p.id} onClick={() => s().setActiveReport(report.id, p.id)} onContextMenu={e => { if (presenting) return; e.preventDefault(); setPageMenu({ x: e.clientX, y: e.clientY, id: p.id }); }}
+              <button type="button" key={p.id} data-page-id={p.id} aria-selected={p.id === page.id || picked.includes(p.id)} onClick={e => pickPage(e, p.id)} onContextMenu={e => { if (presenting) return; e.preventDefault(); if (!picked.includes(p.id)) setPickedPages([]); setPageMenu({ x: e.clientX, y: e.clientY, id: p.id }); }}
                 onDoubleClick={async () => { if (presenting) return; const n = await askText('Page name', p.name); if (n?.trim()) s().updateReport(report.id, r => ({ ...r, pages: r.pages.map(x => (x.id === p.id ? { ...x, name: n.trim() } : x)) }), 'Rename page'); }}
-                title={p.tooltip ? 'Tooltip page' : p.drillThrough ? 'Drill-through page' : p.hidden ? 'Hidden when presenting' : undefined}
+                title={p.tooltip ? 'Tooltip page' : p.drillThrough ? 'Drill-through page' : p.hidden ? 'Hidden when presenting' : presenting ? undefined : 'Shift-click or Ctrl-click to pick several pages; Delete removes the picked pages'}
                 className={cx('flex shrink-0 items-center gap-1.5 whitespace-nowrap border-r px-4 text-[13px]', p.id === page.id ? 'font-semibold' : 'opacity-80 hover:opacity-100')}
-                style={{ borderColor: presenting ? theme.border : '#e2e8f0', color: p.id === page.id ? (presenting ? theme.accent : '#1d4ed8') : (presenting ? theme.muted : '#475569'), background: p.id === page.id ? (presenting ? theme.background : '#ffffff') : undefined, boxShadow: p.id === page.id ? `inset 0 -2px 0 ${presenting ? theme.accent : '#2563eb'}` : undefined }}>
+                style={{ borderColor: presenting ? theme.border : '#e2e8f0', color: p.id === page.id ? (presenting ? theme.accent : '#1d4ed8') : (presenting ? theme.muted : '#475569'), background: p.id === page.id ? (presenting ? theme.background : '#ffffff') : !presenting && picked.length > 1 && picked.includes(p.id) ? '#dbeafe' : undefined, boxShadow: p.id === page.id ? `inset 0 -2px 0 ${presenting ? theme.accent : '#2563eb'}` : undefined }}>
                 {p.tooltip && <MessageCircle className="h-3.5 w-3.5" />}
                 {p.drillThrough && <ArrowDownToLine className="h-3.5 w-3.5" />}
                 {p.hidden && <EyeOff className="h-3.5 w-3.5" />}
@@ -278,7 +316,7 @@ export function ReportView() {
               { label: 'Rename', onClick: async () => { const pg = report.pages.find(x => x.id === pageMenu.id)!; const n = await askText('Page name', pg.name); if (n?.trim()) s().updateReport(report.id, r => ({ ...r, pages: r.pages.map(x => (x.id === pg.id ? { ...x, name: n.trim() } : x)) }), 'Rename page'); } },
               { label: 'Duplicate', onClick: () => { const pg = report.pages.find(x => x.id === pageMenu.id)!; const copy = { ...pg, id: newId('pg'), name: pg.name + ' (copy)', visuals: pg.visuals.map(v => ({ ...v, id: newId('vz') })) }; s().updateReport(report.id, r => ({ ...r, pages: [...r.pages, copy] }), 'Duplicate page'); s().setActiveReport(report.id, copy.id); } },
               { label: 'Hide when presenting', checked: !!report.pages.find(x => x.id === pageMenu.id)?.hidden, onClick: () => s().updateReport(report.id, r => ({ ...r, pages: r.pages.map(x => (x.id === pageMenu.id ? { ...x, hidden: !x.hidden || undefined } : x)) }), 'Hide page') },
-              { label: 'Delete', danger: true, disabled: report.pages.length <= 1, onClick: async () => { if (await askConfirm('Delete this page?')) { s().updateReport(report.id, r => ({ ...r, pages: r.pages.filter(x => x.id !== pageMenu.id) }), 'Delete page'); s().setActiveReport(report.id); } } },
+              { label: pagesFor(pageMenu.id).length > 1 ? `Delete ${pagesFor(pageMenu.id).length} pages` : 'Delete', shortcut: 'Del', danger: true, disabled: report.pages.length <= pagesFor(pageMenu.id).length, onClick: () => deletePages(pagesFor(pageMenu.id)) },
             ]} />}
           </div>
         </div>

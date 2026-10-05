@@ -364,7 +364,7 @@ function DatabaseForm({ kind, onDone }: { kind: DbKind; onDone: (q: SavedQuery) 
 // ── Queries and connections ──────────────────────────────────────────────
 
 export function QueriesDialog({ onClose }: { onClose: () => void }) {
-  const queries = useStore(s => s.wb.queries ?? []);
+  const queries = useStore(s => s.wb.queries) ?? [];   // a fresh [] inside the selector re-renders forever
   const tables = useStore(s => s.wb.tables);
   const [busy, setBusy] = useState<string | null>(null);
   const run = async (id: string) => { setBusy(id); try { await refreshQuery(id); } finally { setBusy(null); } };

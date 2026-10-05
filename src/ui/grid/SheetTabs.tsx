@@ -119,13 +119,22 @@ export function SheetTabs() {
                 s().setActiveSheet(sh.id);
                 return;
               }
-              if (pick(e, sh.id)) return;
+              if (pick(e, sh.id)) { e.currentTarget.focus(); return; }   // focus the tab so Delete acts on the picked sheets
               if (ed.active) ed.commit('none');
               s().setActiveSheet(sh.id);
             }}
             onDoubleClick={() => setRenaming(sh.id)}
+            tabIndex={-1}
+            onKeyDown={async e => {
+              if (e.key !== 'Delete' || renaming || picked.length < 2) return;
+              e.preventDefault(); e.stopPropagation();
+              const ids = group(picked[0]);
+              if (sheets.length <= ids.length) { s().toast('A workbook keeps at least one sheet.', 'info'); return; }
+              const names = ids.map(id => sheets.find(x => x.id === id)?.name).filter(Boolean);
+              if (await askConfirm(`Delete ${ids.length} sheets (${names.join(', ')})? You can undo this with Ctrl+Z.`)) { ids.forEach(id => s().deleteSheet(id)); setPicked([]); }
+            }}
             onContextMenu={e => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, id: sh.id }); }}
-            className={cx('relative flex min-w-[64px] max-w-[160px] sm:min-w-[80px] sm:max-w-[200px] cursor-pointer select-none items-center border-r border-slate-200 px-3 text-[13px]',
+            className={cx('relative flex min-w-[64px] max-w-[160px] sm:min-w-[80px] sm:max-w-[200px] cursor-pointer select-none items-center outline-none border-r border-slate-200 px-3 text-[13px]',
               sh.id === active ? 'bg-white font-semibold text-blue-700' : isPicked ? 'bg-blue-50 text-blue-800' : 'text-slate-600 hover:bg-slate-100',
               dragging && 'z-10 cursor-grabbing rounded-t bg-white shadow-lg ring-1 ring-blue-300')}
             style={{

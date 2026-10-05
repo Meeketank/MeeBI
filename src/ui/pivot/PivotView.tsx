@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
-import { askConfirm } from '../ask';
-import { LayoutGrid, Plus, Trash2, ChevronRight, ChevronDown, FileSpreadsheet, Table2, AlertTriangle, PanelLeft, SlidersHorizontal, BarChart3 } from 'lucide-react';
+import { askConfirm, askText } from '../ask';
+import { LayoutGrid, Plus, Trash2, ChevronRight, ChevronDown, FileSpreadsheet, Table2, AlertTriangle, PanelLeft, SlidersHorizontal, BarChart3, Pencil, Copy } from 'lucide-react';
 import { useUi } from '../../store/ui';
 import { useStore } from '../../store/store';
 import type { PivotDef, Value, Raw } from '../../engine/types';
@@ -9,8 +9,27 @@ import { runPivot, type PivotHeader } from '../../engine/query';
 import { formatValue } from '../../engine/format';
 import { FieldList, FieldWell } from '../fields';
 import { FilterWell } from '../filters';
-import { Btn, EditableText, EmptyState, Select, Checkbox, cx, Field, SidePane } from '../common';
+import { Btn, EditableText, EmptyState, Select, Checkbox, cx, Field, SidePane, ContextMenu, type MenuItem } from '../common';
+import { newId } from '../../engine/address';
 import { addSheet, setCells, setStyles, patchStyle } from '../../engine/workbook';
+
+/** Right-click menu for a pivot: rename, duplicate, delete. */
+function pivotMenu(pivot: PivotDef, extra: MenuItem[] = []): MenuItem[] {
+  const s = useStore.getState;
+  return [
+    { label: 'Rename…', icon: <Pencil className="h-4 w-4" />, onClick: async () => { const v = await askText('Rename pivot', pivot.name); if (v && v.trim()) s().updatePivot(pivot.id, { name: v.trim() }); } },
+    { label: 'Duplicate', icon: <Copy className="h-4 w-4" />, onClick: () => {
+      const names = new Set(s().wb.pivots.map(p => p.name.toLowerCase()));
+      let name = `${pivot.name} (copy)`; for (let i = 2; names.has(name.toLowerCase()); i++) name = `${pivot.name} (copy ${i})`;
+      const copy: PivotDef = { ...pivot, id: newId('pv'), name };
+      s().commit('Duplicate pivot', wb => ({ ...wb, pivots: [...wb.pivots, copy] }));
+      s().setActivePivot(copy.id);
+    } },
+    ...extra,
+    { divider: true },
+    { label: 'Delete', icon: <Trash2 className="h-4 w-4" />, danger: true, onClick: async () => { if (await askConfirm(`Delete pivot "${pivot.name}"?`, 'You can undo this with Ctrl+Z.')) s().deletePivot(pivot.id); } },
+  ];
+}
 
 export function PivotView() {
   const pivots = useStore(s => s.wb.pivots);
@@ -20,6 +39,7 @@ export function PivotView() {
   const [newTable, setNewTable] = useState('');
   const pane = useUi(u => u.pane);
   const s = useStore.getState;
+  const [menu, setMenu] = useState<{ x: number; y: number; pivot: PivotDef } | null>(null);
 
   if (!tables.length) {
     return (
@@ -42,13 +62,14 @@ export function PivotView() {
         </div>
         <div className="flex-1 overflow-auto p-2">
           {pivots.map(p => (
-            <button type="button" key={p.id} onClick={() => { s().setActivePivot(p.id); useUi.getState().setPane(null); }} className={cx('mb-1 flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm', p.id === pivot?.id ? 'bg-blue-600 text-white' : 'text-slate-700 hover:bg-slate-200/70')}>
+            <button type="button" key={p.id} title="Right-click to rename, duplicate or delete" onClick={() => { s().setActivePivot(p.id); useUi.getState().setPane(null); }} onContextMenu={e => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, pivot: p }); }} className={cx('mb-1 flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm', p.id === pivot?.id ? 'bg-blue-600 text-white' : 'text-slate-700 hover:bg-slate-200/70')}>
               <LayoutGrid className="h-4 w-4 shrink-0" /><span className="truncate">{p.name}</span>
             </button>
           ))}
           {!pivots.length && <p className="px-2 text-xs text-slate-500">Pick a source table and click + to create a pivot.</p>}
         </div>
       </SidePane>
+      {menu && <ContextMenu x={menu.x} y={menu.y} items={pivotMenu(menu.pivot)} onClose={() => setMenu(null)} />}
       {pivot ? <PivotEditor key={pivot.id} pivot={pivot} /> : (
         <EmptyState icon={<LayoutGrid className="h-6 w-6" />} title="Create your first pivot table" action={<Btn variant="primary" onClick={() => s().addPivot(tables[0].id)}><Plus className="h-4 w-4" />New pivot from {tables[0].name}</Btn>}>
           Summarise thousands of rows by any combination of fields, with subtotals, grand totals and % of total.
@@ -67,6 +88,7 @@ function PivotEditor({ pivot }: { pivot: PivotDef }) {
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const table = tables.find(t => t.id === pivot.tableId);
   const pane = useUi(u => u.pane);
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
 
   const fmtFor = (vi: number) => (pivot.valueDisplay && pivot.valueDisplay !== 'raw' ? '0.0%' : model.fieldFormat(pivot.values[vi]) ?? '#,##0.##');
   const keyPath = (h: PivotHeader) => h.keys.map(k => k.key).join('\u0001');
@@ -99,7 +121,7 @@ function PivotEditor({ pivot }: { pivot: PivotDef }) {
       sheet = setStyles(sheet, { r1: 0, c1: 0, r2: 0, c2: out[0].length - 1 }, patchStyle({ b: true, bg: '#dbe5f5' }));
       sheet = setStyles(sheet, { r1: 1, c1: 1, r2: out.length - 1, c2: out[0].length - 1 }, patchStyle({ nf: fmtFor(0) }));
       result.rows.forEach((h, i) => { if (h.kind !== 'item') sheet = setStyles(sheet, { r1: i + 1, c1: 0, r2: i + 1, c2: out[0].length - 1 }, patchStyle({ b: true })); });
-      sheet = { ...sheet, colWidths: { 0: 220 }, freeze: { rows: 1, cols: 1 } };
+      sheet = { ...sheet, colWidths: { 0: 220 } };
       return { ...r.wb, sheets: r.wb.sheets.map(x => (x.id === sheet.id ? sheet : x)) };
     });
     s.setActiveSheet(createdId);
@@ -140,25 +162,32 @@ function PivotEditor({ pivot }: { pivot: PivotDef }) {
           <Btn size="sm" onClick={toSheet} disabled={!result.rows.length} title="Copy to new sheet"><FileSpreadsheet className="h-3.5 w-3.5" /><span className="hidden sm:inline">Copy to new sheet</span></Btn>
           <Btn size="sm" variant="ghost" onClick={async () => { if (await askConfirm(`Delete pivot "${pivot.name}"?`)) useStore.getState().deletePivot(pivot.id); }} title="Delete pivot"><Trash2 className="h-3.5 w-3.5" /></Btn>
         </div>
-        <div className="min-h-0 flex-1 overflow-auto bg-white p-4">
-          {!table && <p className="text-sm text-red-600">The source table was removed. Pick another source table.</p>}
+        {menu && <ContextMenu x={menu.x} y={menu.y} onClose={() => setMenu(null)} items={pivotMenu(pivot, [
+          { label: 'Copy to new sheet', icon: <FileSpreadsheet className="h-4 w-4" />, onClick: toSheet, disabled: !result.rows.length },
+          { label: 'Pivot chart', icon: <BarChart3 className="h-4 w-4" />, onClick: pivotChart, disabled: !pivot.values.length },
+        ])} />}
+        <div className="min-h-0 flex-1 overflow-auto bg-white" onContextMenu={e => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY }); }}>
+          {!table && <p className="m-4 text-sm text-red-600">The source table was removed. Pick another source table.</p>}
           {result.error ? (
-            <div className="flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900"><AlertTriangle className="mt-0.5 h-4 w-4" />{result.error}</div>
+            <div className="m-4 flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900"><AlertTriangle className="mt-0.5 h-4 w-4" />{result.error}</div>
           ) : !pivot.rows.length && !pivot.cols.length && !pivot.values.length ? (
             <EmptyState icon={<LayoutGrid className="h-6 w-6" />} title="Build your pivot">Drag fields from the right into <b>Rows</b>, <b>Columns</b> and <b>Values</b>. Fields from related tables work too.</EmptyState>
           ) : (
-            <table className="border-collapse text-[13px]">
+            // the table sits flush with the scroll area's edges: the row labels and headings stick to the
+            // very edge, so no strip is left beside them for other cells to scroll through. Separate borders
+            // (spacing 0) keep each sticky cell's own border on it while it stays put.
+            <table className="border-separate border-spacing-0 text-[13px]">
               <thead className="sticky top-0 z-10">
                 <tr>
-                  <th rowSpan={nv > 1 ? 2 : 1} className="sticky left-0 z-20 min-w-[180px] border border-slate-300 bg-slate-100 px-3 py-1.5 text-left font-semibold text-slate-700">
+                  <th rowSpan={nv > 1 ? 2 : 1} className="sticky left-0 z-20 min-w-[180px] border-b border-r border-slate-300 bg-slate-100 px-3 py-1.5 text-left font-semibold text-slate-700">
                     {pivot.rows.map(r => model.fieldLabel(r)).join(' / ') || 'Values'}
                   </th>
                   {result.cols.map((ch, j) => (
-                    <th key={j} colSpan={nv} className={cx('border border-slate-300 px-3 py-1.5 text-center font-semibold', ch.kind === 'grand' ? 'bg-blue-100 text-blue-900' : 'bg-slate-100 text-slate-700')}>{colLabel(ch) || (nv === 1 ? model.fieldLabel(pivot.values[0] ?? {}) : '')}</th>
+                    <th key={j} colSpan={nv} className={cx('border-b border-r border-slate-300 px-3 py-1.5 text-center font-semibold', ch.kind === 'grand' ? 'bg-blue-100 text-blue-900' : 'bg-slate-100 text-slate-700')}>{colLabel(ch) || (nv === 1 ? model.fieldLabel(pivot.values[0] ?? {}) : '')}</th>
                   ))}
                 </tr>
                 {nv > 1 && (
-                  <tr>{result.cols.map((_, j) => pivot.values.map((v, vi) => <th key={`${j}-${vi}`} className="border border-slate-300 bg-slate-50 px-3 py-1 text-right text-xs font-medium text-slate-600">{model.fieldLabel(v)}</th>))}</tr>
+                  <tr>{result.cols.map((_, j) => pivot.values.map((v, vi) => <th key={`${j}-${vi}`} className="border-b border-r border-slate-300 bg-slate-50 px-3 py-1 text-right text-xs font-medium text-slate-600">{model.fieldLabel(v)}</th>))}</tr>
                 )}
               </thead>
               <tbody>
@@ -168,7 +197,7 @@ function PivotEditor({ pivot }: { pivot: PivotDef }) {
                   const isGrand = h.kind === 'grand';
                   return (
                     <tr key={i} className={cx(isGrand ? 'bg-blue-50 font-semibold' : isGroup ? 'bg-slate-50 font-semibold' : 'hover:bg-slate-50')}>
-                      <td className={cx('sticky left-0 whitespace-nowrap border border-slate-200 px-3 py-1', isGrand ? 'bg-blue-50' : isGroup ? 'bg-slate-50' : 'bg-white')} style={{ paddingLeft: 12 + h.level * 18 }}>
+                      <td className={cx('sticky left-0 z-[1] whitespace-nowrap border-b border-r border-slate-300 px-3 py-1', isGrand ? 'bg-blue-50' : isGroup ? 'bg-slate-50' : 'bg-white')} style={{ paddingLeft: 26 + h.level * 18 }}>
                         {isGroup && (
                           <button type="button" className="-ml-5 mr-1 inline-flex align-middle text-slate-500 hover:text-slate-900" onClick={() => setCollapsed(c => { const n = new Set(c); if (n.has(path)) n.delete(path); else n.add(path); return n; })}>
                             {collapsed.has(path) ? <ChevronRight className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
@@ -177,17 +206,17 @@ function PivotEditor({ pivot }: { pivot: PivotDef }) {
                         {isGrand ? 'Grand total' : h.keys[h.keys.length - 1]?.label}
                       </td>
                       {result.cols.map((ch, j) => pivot.values.length ? pivot.values.map((_, vi) => (
-                        <td key={`${j}-${vi}`} className={cx('whitespace-nowrap border border-slate-200 px-3 py-1 text-right tabular-nums', ch.kind === 'grand' && 'bg-blue-50/60 font-semibold')}>
+                        <td key={`${j}-${vi}`} className={cx('whitespace-nowrap border-b border-r border-slate-200 px-3 py-1 text-right tabular-nums', ch.kind === 'grand' && 'bg-blue-50/60 font-semibold')}>
                           {cellText(result.cells[i][j][vi], fmtFor(vi))}
                         </td>
-                      )) : <td key={j} className="border border-slate-200 px-3 py-1" />)}
+                      )) : <td key={j} className="border-b border-r border-slate-200 px-3 py-1" />)}
                     </tr>
                   );
                 })}
               </tbody>
             </table>
           )}
-          {result.truncated && <p className="mt-2 text-xs text-amber-700">Showing a truncated result: too many combinations. Add filters or fewer fields.</p>}
+          {result.truncated && <p className="m-4 mt-2 text-xs text-amber-700">Showing a truncated result: too many combinations. Add filters or fewer fields.</p>}
         </div>
       </div>
       <SidePane side="right" width={288} open={pane === 'right'} onClose={() => useUi.getState().setPane(null)} title="Pivot fields" className="flex flex-col bg-white">

@@ -287,12 +287,12 @@ function FiscalYearDialog({ onClose }: { onClose: () => void }) {
 
 // ── Templates ───────────────────────────────────────────────────────────
 
-const FIELDS: Record<TemplateKind, { key: keyof TemplateOptions; label: string; def: string; kind?: 'pct' | 'date' }[]> = {
-  loan: [{ key: 'amount', label: 'Loan amount', def: '5000000' }, { key: 'rate', label: 'Annual interest rate', def: '8.5%', kind: 'pct' }, { key: 'years', label: 'Term (years)', def: '20' }, { key: 'perYear', label: 'Payments per year', def: '12' }, { key: 'start', label: 'First payment date', def: '01-04-2026', kind: 'date' }, { key: 'extra', label: 'Extra payment each period', def: '0' }],
-  dcf: [{ key: 'revenue', label: 'Base year revenue', def: '1000' }, { key: 'growth', label: 'Revenue growth (base case)', def: '8%', kind: 'pct' }, { key: 'margin', label: 'EBITDA margin (base case)', def: '22%', kind: 'pct' }, { key: 'terminalGrowth', label: 'Terminal growth', def: '4%', kind: 'pct' }, { key: 'netDebt', label: 'Net debt', def: '300' }, { key: 'shares', label: 'Shares outstanding', def: '100' }],
-  depreciation: [{ key: 'cost', label: 'Asset cost', def: '100000' }, { key: 'salvage', label: 'Salvage value', def: '10000' }, { key: 'life', label: 'Useful life (years)', def: '5' }, { key: 'macrsClass', label: 'MACRS class (3, 5, 7, 10, 15, 20)', def: '5' }],
-  threeStatement: [{ key: 'revenue', label: 'Revenue this year', def: '1000' }, { key: 'growth', label: 'Revenue growth', def: '10%', kind: 'pct' }],
-  capTable: [{ key: 'exit', label: 'Exit value', def: '30000000' }],
+const FIELDS: Record<TemplateKind, { key: keyof TemplateOptions; label: string; hint: string; kind?: 'pct' | 'date' }[]> = {
+  loan: [{ key: 'amount', label: 'Loan amount', hint: '5000000' }, { key: 'rate', label: 'Annual interest rate', hint: '8.5%', kind: 'pct' }, { key: 'years', label: 'Term (years)', hint: '20' }, { key: 'perYear', label: 'Payments per year', hint: '12' }, { key: 'start', label: 'First payment date', hint: '01-04-2026', kind: 'date' }, { key: 'extra', label: 'Extra payment each period', hint: '0' }],
+  dcf: [{ key: 'revenue', label: 'Base year revenue', hint: '1000' }, { key: 'growth', label: 'Revenue growth (base case)', hint: '8%', kind: 'pct' }, { key: 'margin', label: 'EBITDA margin (base case)', hint: '22%', kind: 'pct' }, { key: 'terminalGrowth', label: 'Terminal growth', hint: '4%', kind: 'pct' }, { key: 'netDebt', label: 'Net debt', hint: '300' }, { key: 'shares', label: 'Shares outstanding', hint: '100' }],
+  depreciation: [{ key: 'cost', label: 'Asset cost', hint: '100000' }, { key: 'salvage', label: 'Salvage value', hint: '10000' }, { key: 'life', label: 'Useful life (years)', hint: '5' }, { key: 'macrsClass', label: 'MACRS class (3, 5, 7, 10, 15, 20)', hint: '5' }],
+  threeStatement: [{ key: 'revenue', label: 'Revenue this year', hint: '1000' }, { key: 'growth', label: 'Revenue growth', hint: '10%', kind: 'pct' }],
+  capTable: [{ key: 'exit', label: 'Exit value', hint: '30000000' }],
 };
 
 function TemplatesDialog({ onClose, initial }: { onClose: () => void; initial?: TemplateKind }) {
@@ -303,14 +303,15 @@ function TemplatesDialog({ onClose, initial }: { onClose: () => void; initial?: 
   const create = () => {
     const o: TemplateOptions = {};
     for (const f of FIELDS[kind]) {
-      const raw = (vals[`${kind}.${f.key}`] ?? f.def).trim();
+      const raw = (vals[`${kind}.${f.key}`] ?? '').trim();
+      if (!raw) continue;   // left blank on the sheet for the person to fill in
       let v: number;
       if (f.kind === 'date') { const d = parseDateString(raw, order); if (!d) { setErr(`${f.label}: type a date like 01-04-2026.`); return; } v = d.serial; }
       else { const t = raw.replace(/,/g, ''); v = /%$/.test(t) ? parseFloat(t) / 100 : parseFloat(t); }
       if (!Number.isFinite(v)) { setErr(`${f.label} must be a number.`); return; }
       (o as Record<string, number>)[f.key] = v;
     }
-    if (kind === 'depreciation' && ![3, 5, 7, 10, 15, 20].includes(o.macrsClass ?? 5)) { setErr('The MACRS class must be 3, 5, 7, 10, 15 or 20.'); return; }
+    if (kind === 'depreciation' && o.macrsClass !== undefined && ![3, 5, 7, 10, 15, 20].includes(o.macrsClass)) { setErr('The MACRS class must be 3, 5, 7, 10, 15 or 20.'); return; }
     insertTemplate(kind, o);
     onClose();
   };
@@ -323,9 +324,9 @@ function TemplatesDialog({ onClose, initial }: { onClose: () => void; initial?: 
           ))}
         </ul>
         <div className="space-y-3">
-          <p className="text-sm text-slate-600">{TEMPLATES.find(t => t.kind === kind)!.about} Every number is a live formula, so you can change any input later on the sheet.</p>
+          <p className="text-sm text-slate-600">{TEMPLATES.find(t => t.kind === kind)!.about} The sheet is built from live formulas with blank blue input cells. Type what you know here; anything left empty stays blank for you to fill in on the sheet.</p>
           <div className="grid gap-3 sm:grid-cols-2">
-            {FIELDS[kind].map(f => <Field key={f.key} label={f.label}><TextInput value={vals[`${kind}.${f.key}`] ?? f.def} onChange={e => setVals(v => ({ ...v, [`${kind}.${f.key}`]: e.target.value }))} /></Field>)}
+            {FIELDS[kind].map(f => <Field key={f.key} label={f.label}><TextInput value={vals[`${kind}.${f.key}`] ?? ''} placeholder={`e.g. ${f.hint}`} onChange={e => setVals(v => ({ ...v, [`${kind}.${f.key}`]: e.target.value }))} /></Field>)}
           </div>
           {err && <Msg tone="bad">{err}</Msg>}
         </div>
