@@ -119,6 +119,12 @@ export function solvePlan(p: Plan, model: Model): Reply | null {
         const d = describeRanking(model, value, pts, dimLabel, { adds, dir: p.op === 'rank' ? p.dir : 'desc' });
         text = p.op === 'rank' ? `${sorted[0].label} has the ${word} ${label}${where(p)}, at ${f(sorted[0].x)}${shareOf(sorted[0].x)}.` : d.lead.replace(/\.$/, `${where(p)}.`);
         points.push(...d.points);
+        // "count of employees per customer": a short breakdown is wanted in full, not just its ends
+        if (!p.dim.dateLevel && sorted.length > 2 && sorted.length <= 15 && /\b(?:per|each|every|by|wise|according\s+to|as\s+per|based\s+on|group(?:ed)?|break\s*down|breakdown|split|and|with)\b/i.test(p.question ?? '')) {
+          points.unshift(`By ${model.fieldLabel(p.dim).replace(/\s*\(.*\)$/, '')}: ${list(sorted.map(x => `${x.label} ${f(x.x)}`))}${adds && total > 0 ? `, ${f(total)} in all` : ''}.`);
+        }
+        // Ask only reads the data; a sheet is made by the same sentence in Macros
+        if (/\b(?:new\s+(?:sheet|tab)|(?:sheet|tab)\s+(?:called|named))\b/i.test(p.question ?? '')) points.push('To get this table as its own sheet, type the same sentence in Macros. Your data stays as it is.');
       }
       // a month that ranks first: say whether the same calendar month leads every year
       if (p.dim.dateLevel === 'yearMonth' && p.op === 'rank') {

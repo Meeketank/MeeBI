@@ -209,3 +209,87 @@ describe('slicers and visuals on every page', () => {
     expect(effectiveFilters(off.pages[1], chart, undefined, undefined, off)).toEqual([]);
   });
 });
+
+/** People placed at customers, with a second name column and a list column. */
+function staffRows(): unknown[][] {
+  seed = 5;
+  const rows: unknown[][] = [['Employee ID', 'Employee Name', 'Customer Name', 'Location', 'Total Experience', 'Bill Rate', 'Primary Skills']];
+  for (let i = 0; i < 300; i++) rows.push([5000 + i, `Person ${i}`, pick(['Acme Corp', 'Globex', 'Initech', 'Umbrella', 'Stark Industries']), pick(['Pune', 'Mumbai']), Math.round(rnd() * 200) / 10, Math.round(rnd() * 80), pick(['Java, SQL', 'Testing, Selenium', 'Python'])]);
+  return rows;
+}
+
+describe('a number per group, however it is said', () => {
+  const perCustomer = () => {
+    const m = new Map<string, number>();
+    for (const r of staffRows().slice(1)) m.set(r[2] as string, (m.get(r[2] as string) ?? 0) + 1);
+    return [...m.entries()].sort((a, b) => b[1] - a[1]);
+  };
+
+  it('reads every way of asking for a count per customer in Macros', () => {
+    open(staffRows(), 'Resources');
+    for (const q of ['count where Count of employees as per customer name.', 'count of employees per customer', 'how many employees for each customer name', 'employee count customer name wise', 'customer name wise count',
+      'count of employees according to customer name', 'group by customer name and count employees', 'customer name and count of employees', 'count of employees with customer name', 'headcount by customer', 'count employees grouped by customer name']) {
+      const p = plan(q);
+      expect(p.problems, q).toEqual([]);
+      expect(p.steps.map(s => s.say), q).toEqual(['Show the number of rows for each Customer Name']);
+    }
+    expect(plan('number of people location wise').steps[0].say).toBe('Show the number of rows for each Location');
+    expect(plan('average bill rate as per location').steps[0].say).toBe('Show the average of Bill Rate for each Location');
+    expect(plan('how many employees per customer where location is Pune').steps[0].say).toBe('Show the number of rows for each Customer Name where Location is "Pune"');
+  });
+
+  it("makes the 'count' sheet from the user's two lines and leaves the original alone", async () => {
+    open(staffRows(), 'Resources');
+    const before = JSON.stringify(useStore.getState().wb.sheets[0].rows);
+    const p = plan("count where Count of employees as per customer name.\ncopy data in new sheet called 'count' having count of employees and customer name");
+    expect(p.problems).toEqual([]);
+    expect(p.steps.map(s => s.say)).toEqual(['Make a new sheet "count" with the number of employees for each Customer Name: columns Customer Name and Count of Employees']);
+    const r = await runMacro({ name: 't', code: p.code });
+    expect(r.output.join(' ')).toContain('Wrote 5 rows to "count"');
+    const st = useStore.getState();
+    const out = st.wb.sheets.find(s => s.name === 'count')!;
+    const got: unknown[][] = [];
+    for (let i = 0; i <= 5; i++) got.push([st.engine.getValue(out.id, i, 0), st.engine.getValue(out.id, i, 1)]);
+    expect(got).toEqual([['Customer Name', 'Count of Employees'], ...perCustomer()]);
+    expect(JSON.stringify(st.wb.sheets[0].rows)).toBe(before);
+  });
+
+  it('chains steps in one sentence: from the new count sheet, counts above 4 go to count5', async () => {
+    open(staffRows().slice(0, 41).map((r, i) => (i && i > 20 ? [r[0], r[1], `Small ${i % 9}`, ...r.slice(3)] : r)), 'Resources');
+    const before = JSON.stringify(useStore.getState().wb.sheets[0].rows);
+    const p = plan("count where Count of employees as per customer name.\ncopy data in new sheet called 'count' having count of employees and customer name and from that new count sheet whereever the count is greater than 4 make a new sheet called count5 and add copy that details over there.");
+    expect(p.problems).toEqual([]);
+    expect(p.steps.map(s => s.say)).toEqual([
+      'Make a new sheet "count" with the number of employees for each Customer Name: columns Customer Name and Count of Employees',
+      'Go to sheet "count"',
+      'Copy rows where Count of Employees is more than 4 to a new sheet "count5"',
+    ]);
+    await runMacro({ name: 't', code: p.code });
+    const st = useStore.getState();
+    const read = (name: string) => { const o = st.wb.sheets.find(s => s.name === name)!; const g: unknown[][] = []; for (let i = 0; st.engine.getValue(o.id, i, 0) !== null; i++) g.push([st.engine.getValue(o.id, i, 0), st.engine.getValue(o.id, i, 1)]); return g; };
+    const counts = read('count'), big = read('count5');
+    expect(counts.length).toBeGreaterThan(5);
+    expect(big).toEqual([counts[0], ...counts.slice(1).filter(r => (r[1] as number) > 4)]);
+    expect(big.length).toBeGreaterThan(1);
+    expect(big.length).toBeLessThan(counts.length);
+    expect(JSON.stringify(st.wb.sheets[0].rows)).toBe(before);
+    open(staffRows().slice(0, 41), 'Resources');
+    expect(plan('make a new sheet called count with employee count customer wise. in that sheet, wherever count is at least 3, create sheet top and copy those rows there').steps.map(s => s.say).slice(1)).toEqual(['Go to sheet "count"', 'Copy rows where Count of Employees is at least 3 to a new sheet "top"']);
+  });
+
+  it('puts other grouped numbers on a new sheet, said before or after', () => {
+    open(staffRows(), 'Resources');
+    expect(plan('make a new sheet called Summary with count of employees per customer name').steps.map(s => s.say)).toEqual(['Make a new sheet "Summary" with the number of employees for each Customer Name: columns Customer Name and Count of Employees']);
+    expect(plan('total bill rate according to location to a new sheet called Totals').steps.map(s => s.say)).toEqual(['Make a new sheet "Totals" with the sum of Bill Rate for each Location: columns Location and Sum of Bill Rate']);
+    expect(plan('count of employees per customer. copy it to a new sheet called Clients').steps.map(s => s.say)).toEqual(['Make a new sheet "Clients" with the number of employees for each Customer Name: columns Customer Name and Count of Employees']);
+    // plain copies are not tables
+    expect(plan('copy rows with total experience above 10 into a new sheet called Senior').steps[0].say).toBe('Copy rows where Total Experience is more than 10 to a new sheet "Senior"');
+  });
+
+  it('answers a count per customer in Ask with every customer listed', () => {
+    open(staffRows(), 'Resources');
+    const want = `By Customer Name: ${perCustomer().map(([k, n], i, a) => `${i === a.length - 1 ? 'and ' : ''}${k} ${n}`).join(', ').replace(/, and /, ' and ')}, 300 in all.`;
+    for (const q of ['count where Count of employees as per customer name.', 'customer name wise count of employees', 'headcount by customer']) expect(say(ask(q)), q).toContain(want);
+    expect(say(ask("copy data in new sheet called 'count' having count of employees and customer name"))).toContain('type the same sentence in Macros');
+  });
+});
