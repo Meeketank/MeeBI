@@ -421,7 +421,7 @@ export function importSpreadsheet(buf: Uint8Array, dateOrder: 'dmy' | 'mdy' = 'd
       if (ln?.Target && !ln.Target.startsWith('#')) (sheet.links ??= {})[cellKey(a.r, a.c)] = ln.Target;
       let v: Raw = null;
       if (cell.f !== undefined && cell.f !== '') {
-        const fx = String(cell.f).replace(/_xlfn\.|_xlws\./gi, '');
+        const fx = String(cell.f).replace(/_xlfn\.|_xlws\.|_xlpm\./gi, '');
         v = '=' + fx;
       } else if (cell.t === 'n') v = typeof cell.v === 'number' ? cell.v : Number(cell.v);
       else if (cell.t === 's' || (cell.t as string) === 'str') v = cell.v === undefined || cell.v === '' ? null : String(cell.v);
@@ -540,7 +540,7 @@ function workbookNames(wb: XLSX.WorkBook): NamedRange[] {
   const names: NamedRange[] = [];
   for (const n of (wb.Workbook?.Names ?? []) as { Name: string; Ref: string; Sheet?: number; Hidden?: boolean }[]) {
     if (!n.Name || n.Name.startsWith('_xlnm') || n.Sheet !== undefined || n.Hidden || /#REF!/.test(n.Ref)) continue;
-    names.push({ name: n.Name, ref: n.Ref.replace(/^=/, '') });
+    names.push({ name: n.Name, ref: n.Ref.replace(/^=/, '').replace(/_xlfn\.|_xlws\.|_xlpm\./gi, '') });
   }
   return names;
 }
