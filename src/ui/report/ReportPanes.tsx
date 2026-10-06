@@ -13,12 +13,13 @@ import { wellsFor, VISUAL_LABEL, MULTIPLES_TYPES } from './visualData';
 import { THEMES, DEFAULT_THEME, parseTheme, themeToJson } from '../../engine/reportTheme';
 import { addSlicerToAllPages, syncGroupFor } from '../../engine/reportOps';
 import { downloadBlob } from '../../io/exporter';
+import { AnalyticsPane, ExtraFormat, ANALYTICS_TYPES } from './ExtraPanes';
 
-export const CONVERTIBLE: VisualType[] = ['column', 'bar', 'stackedColumn', 'stackedBar', 'percentColumn', 'line', 'area', 'combo', 'pie', 'donut', 'treemap', 'funnel', 'waterfall', 'table', 'matrix'];
-const HOVERABLE: VisualType[] = ['column', 'bar', 'stackedColumn', 'stackedBar', 'percentColumn', 'line', 'area', 'combo', 'pie', 'donut', 'treemap', 'scatter', 'waterfall', 'funnel', 'table', 'matrix'];
+export const CONVERTIBLE: VisualType[] = ['column', 'bar', 'stackedColumn', 'stackedBar', 'percentColumn', 'line', 'area', 'combo', 'pie', 'donut', 'treemap', 'funnel', 'waterfall', 'table', 'matrix', 'heatmap', 'radar', 'ribbon', 'filledMap', 'map'];
+const HOVERABLE: VisualType[] = ['column', 'bar', 'stackedColumn', 'stackedBar', 'percentColumn', 'line', 'area', 'combo', 'pie', 'donut', 'treemap', 'scatter', 'waterfall', 'funnel', 'table', 'matrix', 'filledMap', 'map', 'sankey', 'gantt', 'heatmap', 'bullet', 'ribbon', 'boxPlot'];
 
 export function VisualPane({ v, report }: { v: Visual; report: Report }) {
-  const [tab, setTab] = useState<'data' | 'format' | 'filters'>('data');
+  const [tab, setTab] = useState<'data' | 'format' | 'filters' | 'analytics'>('data');
   const s = useStore.getState;
   const upd = (fn: (x: Visual) => Visual, label?: string) => s().updateVisual(v.id, fn, label);
   const fmtUpd = (f: Partial<Visual['format']>, label?: string) => upd(x => ({ ...x, format: { ...x.format, ...f } }), label);
@@ -39,7 +40,7 @@ export function VisualPane({ v, report }: { v: Visual; report: Report }) {
         <button type="button" className="rounded p-1 text-slate-400 hover:bg-slate-100" onClick={() => s().selectVisual(undefined)} title="Close"><X className="h-4 w-4" /></button>
       </div>
       <div className="flex border-b border-slate-200 px-3">
-        {(['data', 'format', 'filters'] as const).map(t => <button type="button" key={t} onClick={() => setTab(t)} className={cx('-mb-px border-b-2 px-3 py-2 text-xs font-medium capitalize', tab === t ? 'border-blue-600 text-blue-700' : 'border-transparent text-slate-500 hover:text-slate-800')}>{t}</button>)}
+        {(['data', 'format', ...(ANALYTICS_TYPES.includes(v.type) ? ['analytics' as const] : []), 'filters'] as const).map(t => <button type="button" key={t} onClick={() => setTab(t)} className={cx('-mb-px border-b-2 px-3 py-2 text-xs font-medium capitalize', tab === t ? 'border-blue-600 text-blue-700' : 'border-transparent text-slate-500 hover:text-slate-800')}>{t}</button>)}
       </div>
       {tab === 'data' && (
         <div className="flex min-h-0 flex-1 flex-col">
@@ -85,8 +86,9 @@ export function VisualPane({ v, report }: { v: Visual; report: Report }) {
               }}><Copy className="h-3.5 w-3.5" />Add to every page, synced</Btn>
             </>
           )}
+          <ExtraFormat v={v} fmtUpd={fmtUpd} />
           {v.type === 'gauge' && <Field label="Maximum (when no target field)"><TextInput type="number" value={fmt.target ?? ''} onChange={e => fmtUpd({ target: e.target.value ? +e.target.value : undefined })} /></Field>}
-          {!['text', 'slicer'].includes(v.type) && (
+          {!['text', 'slicer', 'qa'].includes(v.type) && (
             <Field label="Number format" hint="Excel format code, e.g. #,##0 or 0.0%. Leave empty to use the field's format.">
               <TextInput className="font-mono" value={fmt.numberFormat ?? ''} placeholder="Automatic" onChange={e => fmtUpd({ numberFormat: e.target.value || undefined })} />
             </Field>
@@ -104,16 +106,11 @@ export function VisualPane({ v, report }: { v: Visual; report: Report }) {
             </>
           )}
           {v.multiples && MULTIPLES_TYPES.includes(v.type) && <Field label="Small multiples per row"><TextInput type="number" min={1} max={8} placeholder="Automatic" value={fmt.multiplesCols ?? ''} onChange={e => fmtUpd({ multiplesCols: Math.max(0, Math.min(8, +e.target.value)) || undefined })} /></Field>}
-          {!['text', 'slicer', 'card', 'multiCard', 'gauge', 'kpi', 'decomposition', 'narrative'].includes(v.type) && (
+          {!['text', 'slicer', 'card', 'multiCard', 'gauge', 'kpi', 'decomposition', 'narrative', 'qa', 'keyInfluencers'].includes(v.type) && (
             <>
               {v.type !== 'table' && v.type !== 'matrix' && <Checkbox checked={!!fmt.showLabels} onChange={b => fmtUpd({ showLabels: b })} label="Data labels" className="flex" />}
               {v.type !== 'table' && v.type !== 'matrix' && <Checkbox checked={fmt.showLegend !== false} onChange={b => fmtUpd({ showLegend: b })} label="Legend" className="flex" />}
-              {['line', 'area', 'column', 'bar', 'combo'].includes(v.type) && !v.series && !v.multiples && (
-                <>
-                  <Checkbox checked={!!fmt.trend} onChange={b => fmtUpd({ trend: b })} label="Trend line" className="flex" />
-                  <Field label="Forecast periods"><TextInput type="number" min={0} max={36} placeholder="0" value={fmt.forecast ?? ''} onChange={e => fmtUpd({ forecast: +e.target.value || undefined })} /></Field>
-                </>
-              )}
+              {ANALYTICS_TYPES.includes(v.type) && <p className="text-[11px] text-slate-500">Trend lines, forecasts, reference lines and clusters are in the Analytics tab.</p>}
               {v.type !== 'matrix' && (
                 <Field label="Sort by">
                   <Select value={v.sort ? `${v.sort.by}:${v.sort.dir}` : ''} onChange={val => upd(x => ({ ...x, sort: val ? { by: val.split(':')[0] as 'value', dir: val.split(':')[1] as 'asc' } : undefined }))}
@@ -143,6 +140,7 @@ export function VisualPane({ v, report }: { v: Visual; report: Report }) {
           )}
         </div>
       )}
+      {tab === 'analytics' && <AnalyticsPane v={v} fmtUpd={fmtUpd} />}
       {tab === 'filters' && (
         <div className="flex-1 overflow-auto p-3">
           <p className="mb-3 text-xs text-slate-500">Filters here apply only to this visual. Page filters and slicers apply to every visual on the page.</p>
