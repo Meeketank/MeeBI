@@ -91,6 +91,9 @@ async function connectDesktop() {
   // features look for optional native helpers on window.meebiDesktop (for example `db` for the
   // database connectors, see docs/desktop-data-bridge.md); they appear here as the app gains them
   (window as unknown as Record<string, unknown>).meebiDesktop = bridge;
+  // databases, plain HTTP and folders for Get data (src-tauri/src/data/)
+  const { dataBridges } = await import('./io/desktopData');
+  Object.assign(bridge, await dataBridges((command, args) => invoke(command, args)));
 
   // exports (Excel, CSV, Power BI, images) open the native Save As dialog
   setNativeSave((blob, name) => {

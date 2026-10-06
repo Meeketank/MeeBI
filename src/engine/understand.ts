@@ -9,6 +9,7 @@
 import type { Agg, Table, Value } from './types';
 import type { ColType, Model } from './model';
 import { serialToParts } from './values';
+import { readPlaces, coordRole } from './geo';
 
 export type ColumnRole = 'id' | 'measure' | 'date' | 'flag' | 'bucket' | 'category' | 'entity' | 'text' | 'constant' | 'empty';
 export type NumberKind = 'money' | 'quantity' | 'duration' | 'rate' | 'percent' | 'score' | 'year' | 'number';
@@ -42,6 +43,8 @@ export interface ColumnProfile {
   useful: number;
   /** what MeeBI concluded, in plain English */
   note: string;
+  /** a place column (countries or US states) or a coordinate (latitude, longitude) */
+  geo?: 'country' | 'state' | 'lat' | 'lon';
 }
 
 export interface TableProfile {
@@ -65,6 +68,10 @@ export interface TableProfile {
   multis: ColumnProfile[];
   ignored: ColumnProfile[];
   money?: ColumnProfile;
+  /** columns naming countries or US states, best first */
+  places: ColumnProfile[];
+  /** latitude and longitude columns, when the table has both */
+  coords?: { lat: ColumnProfile; lon: ColumnProfile };
   /** one or two sentences describing the table */
   story: string;
 }
@@ -292,10 +299,22 @@ export function profileTable(model: Model, t: Table, now?: number): TableProfile
     }
     return p;
   });
+  // places and coordinates, read from the values (any language of heading)
+  for (const p of columns) {
+    if (p.type === 'text' && !p.multi && p.role !== 'empty' && p.role !== 'constant') {
+      const g = readPlaces(ds.cols[p.index], p.name);
+      if (g) { p.geo = g.kind; p.note += `, ${g.kind === 'country' ? 'countries' : 'US states'} (shown on a map)`; }
+    } else if (p.type === 'number') {
+      const c = coordRole(p.name, ds.cols[p.index]);
+      if (c) { p.geo = c; p.agg = 'avg'; p.note = c === 'lat' ? 'a latitude, used to place points on a map' : 'a longitude, used to place points on a map'; }
+    }
+  }
+  const places = columns.filter(c => c.geo === 'country' || c.geo === 'state').sort((a, b) => b.fillRate - a.fillRate || a.distinct - b.distinct);
+  const lat = columns.find(c => c.geo === 'lat'), lon = columns.find(c => c.geo === 'lon');
   const sheetName = model.wb.sheets.find(s => s.id === t.sheetId)?.name;
   const subject = subjectOf(t, columns, sheetName);
   const by = (role: ColumnRole) => columns.filter(c => c.role === role);
-  const measures = by('measure').sort((a, b) => (KIND_RANK[b.kind ?? 'number'] - KIND_RANK[a.kind ?? 'number']) || (b.fillRate - a.fillRate) || Math.abs(b.sum ?? 0) - Math.abs(a.sum ?? 0));
+  const measures = by('measure').filter(c => c.geo !== 'lat' && c.geo !== 'lon').sort((a, b) => (KIND_RANK[b.kind ?? 'number'] - KIND_RANK[a.kind ?? 'number']) || (b.fillRate - a.fillRate) || Math.abs(b.sum ?? 0) - Math.abs(a.sum ?? 0));
   const dates = by('date').filter(d => d.fillRate >= 0.3).sort((a, b) => dateScore(b) - dateScore(a));
   const flags = by('flag').filter(f => f.topShare < 0.97).sort((a, b) => b.useful - a.useful);
   const buckets = by('bucket').sort((a, b) => b.useful - a.useful);
@@ -319,7 +338,7 @@ export function profileTable(model: Model, t: Table, now?: number): TableProfile
   if (slicers.length) parts.push(`best split by ${slicers.join(', ')}`);
   const story = parts.join('; ') + '.' + (ignored.length ? ` ${ignored.length} column${ignored.length > 1 ? 's are' : ' is'} empty or always the same, so ${ignored.length > 1 ? 'they are' : 'it is'} left out.` : '');
 
-  return { table: t, rows, subject, columns, idCol, countCol, measures, sums, averages, dates, trendDate, dueDates, flags, buckets, categories, entities, multis, ignored, money, story };
+  return { table: t, rows, subject, columns, idCol, countCol, measures, sums, averages, dates, trendDate, dueDates, flags, buckets, categories, entities, multis, ignored, money, places, coords: lat && lon ? { lat, lon } : undefined, story };
 }
 
 function dateScore(d: ColumnProfile): number {

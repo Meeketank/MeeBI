@@ -9,8 +9,10 @@
 // - one MeeBI window: opening a second file sends it to the window already running
 // - saving: native Save As dialog, files written straight to disk
 // - updates: checked in the background, downloaded silently, installed when MeeBI closes
-// - a place for native features (database drivers and the like): see `native.rs`
+// - data connectors: databases, plain HTTP and folders for Get data (see `data/`)
+// - a place for other native features: see `native.rs`
 
+mod data;
 mod files;
 mod native;
 mod updates;
@@ -148,6 +150,15 @@ pub fn run() {
             files::pick_file,
             updates::install_update_now,
             native::native_info,
+            data::db_kinds,
+            data::db_test,
+            data::db_list_tables,
+            data::db_query,
+            data::db_cancel,
+            data::db_pick_file,
+            data::http_fetch,
+            data::folder_pick,
+            data::folder_read,
         ])
         .setup(|app| {
             let handle = app.handle().clone();

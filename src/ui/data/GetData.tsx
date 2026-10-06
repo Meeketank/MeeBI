@@ -2,7 +2,7 @@
 // editor, where the user shapes the data before it lands in a sheet.
 
 import { useEffect, useRef, useState } from 'react';
-import { Database, FileSpreadsheet, FolderOpen, Globe, Braces, Webhook, HardDrive, Table2, Plus, X, Monitor, KeyRound, ChevronLeft, Search, RefreshCw, Pencil, Trash2 } from 'lucide-react';
+import { Database, FileSpreadsheet, FolderOpen, Globe, Braces, Webhook, HardDrive, Table2, Plus, X, Monitor, KeyRound, ChevronLeft, Search, RefreshCw, Pencil, Trash2, FileCode2, Link2, Share2 } from 'lucide-react';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { Modal, Btn, Select, TextInput, Field, Checkbox, cx } from '../common';
@@ -14,14 +14,15 @@ import { headersForSaving, fetchRestRecords, fetchGraphqlRecords } from '../../i
 import { filterFolderFiles, folderName, rememberFolder } from '../../io/sources';
 import { newQuery, openQueryEditor, refreshQuery, refreshAll } from './queryRuntime';
 import { askConfirm } from '../ask';
+import { FileForm, LinkForm, ODataForm } from './GetDataMore';
 import { dateStamp } from '../common';
 
-type View = 'home' | 'rest' | 'graphql' | 'folder' | 'table' | DbKind;
+type View = 'home' | 'rest' | 'graphql' | 'folder' | 'table' | 'file' | 'link' | 'odata' | DbKind;
 
 export function GetDataDialog({ onClose, initial }: { onClose: () => void; initial?: View }) {
   const [view, setView] = useState<View>(initial ?? 'home');
   const back = view !== 'home' && <button type="button" onClick={() => setView('home')} className="mr-1 rounded p-0.5 text-slate-500 hover:bg-slate-100" aria-label="Back"><ChevronLeft className="h-4 w-4" /></button>;
-  const title = view === 'home' ? 'Get data' : view === 'rest' ? 'REST API' : view === 'graphql' ? 'GraphQL API' : view === 'folder' ? 'Combine files from a folder' : view === 'table' ? 'From a table in this workbook' : DB_LABEL[view];
+  const title = view === 'home' ? 'Get data' : view === 'rest' ? 'REST API' : view === 'graphql' ? 'GraphQL API' : view === 'folder' ? 'Combine files from a folder' : view === 'table' ? 'From a table in this workbook' : view === 'file' ? 'JSON, XML, Parquet or SQLite file' : view === 'link' ? 'File from a link' : view === 'odata' ? 'OData feed' : DB_LABEL[view];
   const go = (q: SavedQuery) => { onClose(); setTimeout(() => openQueryEditor(q), 0); };
   return (
     <Modal width={view === 'home' ? 820 : 760} onClose={onClose} title={<span className="flex items-center">{back}{title}</span>}>
@@ -30,6 +31,9 @@ export function GetDataDialog({ onClose, initial }: { onClose: () => void; initi
       {view === 'graphql' && <GraphqlForm onDone={go} />}
       {view === 'folder' && <FolderForm onDone={go} />}
       {view === 'table' && <TableForm onDone={go} />}
+      {view === 'file' && <FileForm onDone={go} />}
+      {view === 'link' && <LinkForm onDone={go} />}
+      {view === 'odata' && <ODataForm onDone={go} />}
       {(view === 'postgres' || view === 'mysql' || view === 'sqlserver' || view === 'sqlite') && <DatabaseForm kind={view} onDone={go} />}
     </Modal>
   );
@@ -61,16 +65,19 @@ function Home({ onPick, onClose }: { onPick: (v: View) => void; onClose: () => v
         <Tile icon={<FileSpreadsheet className="h-5 w-5" />} tone="emerald" label="Excel or CSV file" note="Open a workbook, CSV or text file into this workbook" onClick={() => { onClose(); void importIntoWorkbook(); }} />
         <Tile icon={<FolderOpen className="h-5 w-5" />} tone="amber" label="Folder" note="Combine every CSV, Excel and JSON file in a folder into one table" onClick={() => onPick('folder')} />
         <Tile icon={<HardDrive className="h-5 w-5" />} tone="violet" label="Big file or Parquet" note="Query millions of rows with SQL (DuckDB), then load a summary" onClick={() => { onClose(); ui.open('bigData'); }} />
+        <Tile icon={<FileCode2 className="h-5 w-5" />} tone="violet" label="JSON, XML, Parquet or SQLite" note="Nested JSON and XML become columns and rows; pick a table from a SQLite file" onClick={() => onPick('file')} />
       </>)}
       {section('Databases', <>
         {(['postgres', 'mysql', 'sqlserver', 'sqlite'] as DbKind[]).map(k => (
-          <Tile key={k} icon={<Database className="h-5 w-5" />} tone="blue" badge={dbBadge} label={DB_LABEL[k]} note={k === 'sqlite' ? 'A .db or .sqlite file on this computer' : 'Pick tables or write SQL; refresh when you choose'} onClick={() => onPick(k)} />
+          <Tile key={k} icon={<Database className="h-5 w-5" />} tone="blue" badge={k === 'sqlite' ? undefined : dbBadge} label={DB_LABEL[k]} note={k === 'sqlite' ? 'A .db or .sqlite file on this computer' : 'Pick tables or write SQL; refresh when you choose'} onClick={() => onPick(k === 'sqlite' && !desktopDb ? 'file' : k)} />
         ))}
       </>)}
       {section('Online', <>
         <Tile icon={<Globe className="h-5 w-5" />} tone="sky" label="Web link" note="CSV or JSON link, Google Sheets, GitHub or Dropbox file" onClick={() => { onClose(); ui.open('web'); }} />
         <Tile icon={<Webhook className="h-5 w-5" />} tone="sky" label="REST API" note="JSON APIs with keys, POST bodies and automatic paging" onClick={() => onPick('rest')} />
         <Tile icon={<Braces className="h-5 w-5" />} tone="sky" label="GraphQL API" note="Run a GraphQL query and turn the result into a table" onClick={() => onPick('graphql')} />
+        <Tile icon={<Link2 className="h-5 w-5" />} tone="sky" label="File from a link" note="Excel online, Google Sheets, or a CSV, JSON, XML or Parquet link, shaped before loading" onClick={() => onPick('link')} />
+        <Tile icon={<Share2 className="h-5 w-5" />} tone="sky" label="OData feed" note="SharePoint lists, Dynamics, SAP and open-data feeds, every page" onClick={() => onPick('odata')} />
       </>)}
       {section('This workbook', <>
         <Tile icon={<Table2 className="h-5 w-5" />} tone="slate" label="From a table" note="Shape an existing table into a new one with applied steps" onClick={() => onPick('table')} />
@@ -94,7 +101,7 @@ function DesktopOnly({ what }: { what: string }) {
 
 // ── Headers editor (shared by REST and GraphQL) ───────────────────────────
 
-function HeadersEditor({ headers, set }: { headers: HttpHeader[]; set: (h: HttpHeader[]) => void }) {
+export function HeadersEditor({ headers, set }: { headers: HttpHeader[]; set: (h: HttpHeader[]) => void }) {
   const upd = (i: number, p: Partial<HttpHeader>) => set(headers.map((h, k) => (k === i ? { ...h, ...p } : h)));
   return (
     <div className="space-y-1">
@@ -321,7 +328,7 @@ function DatabaseForm({ kind, onDone }: { kind: DbKind; onDone: (q: SavedQuery) 
           <Field label="Server"><TextInput value={conn.host ?? ''} onChange={e => upd({ host: e.target.value })} /></Field>
           <Field label="Port"><TextInput type="number" value={conn.port ?? ''} onChange={e => upd({ port: +e.target.value || undefined })} /></Field>
           <Field label="Database"><TextInput value={conn.database ?? ''} onChange={e => upd({ database: e.target.value })} /></Field>
-          <Field label="User"><TextInput value={conn.user ?? ''} onChange={e => upd({ user: e.target.value })} autoComplete="username" /></Field>
+          <Field label="User"><TextInput value={conn.user ?? ''} onChange={e => upd({ user: e.target.value })} autoComplete="username" placeholder={kind === 'sqlserver' ? 'Blank to sign in as you (Windows)' : undefined} /></Field>
           <Field label="Password"><TextInput type="password" value={password} onChange={e => setPassword(e.target.value)} autoComplete="current-password" /></Field>
           <div className="flex flex-col justify-end gap-1 pb-1">
             <Checkbox checked={!!conn.ssl} onChange={b => upd({ ssl: b })} label="Encrypted connection (SSL)" />
@@ -331,6 +338,7 @@ function DatabaseForm({ kind, onDone }: { kind: DbKind; onDone: (q: SavedQuery) 
       )}
       <div className="flex items-center gap-2">
         <Btn variant="primary" disabled={status.busy} onClick={() => void connect()}>{status.busy ? 'Connecting…' : tables ? 'Reconnect' : 'Connect'}</Btn>
+        {status.busy && bridge.cancel && <Btn onClick={() => void bridge.cancel!()}>Stop</Btn>}
         {status.ok && <span className="text-sm text-emerald-700">{status.ok}</span>}
         {status.err && <span className="text-sm text-red-700">{status.err}</span>}
       </div>
