@@ -20,7 +20,14 @@ export const VISUAL_LABEL: Record<Visual['type'], string> = {
   percentColumn: '100% stacked column', line: 'Line chart', area: 'Area chart', combo: 'Column & line', pie: 'Pie chart', donut: 'Donut chart',
   scatter: 'Scatter chart', waterfall: 'Waterfall', funnel: 'Funnel', gauge: 'Gauge', table: 'Table', matrix: 'Matrix', slicer: 'Slicer', text: 'Text box', treemap: 'Treemap', narrative: 'Smart narrative',
   kpi: 'KPI', decomposition: 'Decomposition tree',
+  filledMap: 'Filled map', map: 'Bubble map', sankey: 'Sankey diagram', gantt: 'Gantt chart', boxPlot: 'Box plot', histogram: 'Histogram',
+  heatmap: 'Highlight table', bullet: 'Bullet chart', radar: 'Radar chart', ribbon: 'Ribbon chart', keyInfluencers: 'Key influencers', qa: 'Q&A',
 };
+
+/** Visual types whose second value well is part of the query (targets, Y values, end dates, coordinates). */
+export const usesSecondary = (t: Visual['type']) => ['combo', 'scatter', 'gauge', 'card', 'kpi', 'bullet', 'gantt', 'map'].includes(t);
+/** Visual types that read every row instead of a total per group: they have no grouped query. */
+export const ROW_VISUALS: Visual['type'][] = ['boxPlot', 'histogram', 'keyInfluencers', 'qa'];
 
 /** Chart types that can be split into small multiples. */
 export const MULTIPLES_TYPES: Visual['type'][] = ['column', 'bar', 'stackedColumn', 'stackedBar', 'percentColumn', 'line', 'area', 'pie', 'donut'];
@@ -52,11 +59,12 @@ export function effectiveFilters(page: ReportPage, v: Visual, cross?: { visualId
 
 /** What a visual asks of the model, or null when it needs no query. */
 export function visualQueryInput(model: Model, v: Visual, filters: VisualFilter[]): QueryInput | null {
-  if (v.type === 'slicer' || v.type === 'text' || v.type === 'matrix' || v.type === 'narrative' || v.type === 'decomposition') return null;
-  const values = [...v.values, ...(v.type === 'combo' || v.type === 'scatter' || v.type === 'gauge' || v.type === 'card' || v.type === 'kpi' ? v.secondary ?? [] : [])];
+  if (v.type === 'slicer' || v.type === 'text' || v.type === 'matrix' || v.type === 'narrative' || v.type === 'decomposition' || ROW_VISUALS.includes(v.type)) return null;
+  const values = [...v.values, ...(usesSecondary(v.type) ? v.secondary ?? [] : [])];
+  if (v.type === 'gantt' || v.type === 'map') return extraQueryInput(model, v, values, filters);
   if (!values.length && v.type !== 'table') return null;
   if (v.type === 'table' && !v.category.length && !values.length) return null;
-  const needsSeries = ['bar', 'column', 'stackedBar', 'stackedColumn', 'percentColumn', 'line', 'area'].includes(v.type);
+  const needsSeries = ['bar', 'column', 'stackedBar', 'stackedColumn', 'percentColumn', 'line', 'area', 'heatmap', 'ribbon', 'radar'].includes(v.type);
   if (v.type === 'kpi') return { category: v.category.slice(0, 1), values, filters, sort: { by: 'category', dir: 'asc' }, maxGroups: 5000 };
   const defaultSort = v.sort ?? defaultSortFor(v, model.columnType(v.category[0] ?? {}));
   const multiples = hasMultiples(v) ? [v.multiples!] : [];
@@ -64,6 +72,25 @@ export function visualQueryInput(model: Model, v: Visual, filters: VisualFilter[
     category: v.type === 'card' || v.type === 'multiCard' || v.type === 'gauge' ? [] : [...multiples, ...v.category],
     series: needsSeries ? v.series : undefined,
     values, filters, sort: defaultSort, topN: v.topN, maxGroups: 5000,
+  };
+}
+
+/** Gantt bars start at the earliest start date and end at the latest end; bubble maps without a location group by their coordinates. */
+function extraQueryInput(model: Model, v: Visual, values: FieldRef[], filters: VisualFilter[]): QueryInput | null {
+  if (v.type === 'gantt') {
+    if (!v.category.length || values.length < 2) return null;
+    const asDate = (f: FieldRef, agg: 'min' | 'max'): FieldRef => (f.measure || model.columnType(f) !== 'date' || f.agg === 'min' || f.agg === 'max' ? f : { ...f, agg });
+    return { category: v.category.slice(0, 1), series: v.series, values: [asDate(values[0], 'min'), asDate(values[1], 'max')], filters, sort: v.sort ?? { by: 'value', dir: 'asc' }, topN: v.topN, maxGroups: 2000 };
+  }
+  const [lat, lon] = v.secondary ?? [];
+  const coords = !!(lat?.column && lon?.column);
+  const size = v.values.slice(0, 1);
+  if (!v.category.length && !coords) return null;
+  if (!size.length && !coords) return null;
+  const avg = (f: FieldRef): FieldRef => (f.measure ? f : { table: f.table, column: f.column, agg: 'avg' });
+  return {
+    category: v.category.length ? v.category.slice(0, 1) : [{ table: lat.table, column: lat.column }, { table: lon.table, column: lon.column }],
+    values: [...size, ...(coords ? [avg(lat), avg(lon)] : [])], filters, sort: { by: 'value', dir: 'desc' }, maxGroups: 5000,
   };
 }
 
@@ -89,7 +116,7 @@ export function useVisualQuery(v: Visual, filters: VisualFilter[]): { res: Query
 
 export function defaultSortFor(v: Visual, catType: string | null): { by: 'category' | 'value'; dir: 'asc' | 'desc' } {
   if (catType === 'date' || catType === 'number' || v.type === 'line' || v.type === 'area' || v.type === 'waterfall') return { by: 'category', dir: 'asc' };
-  if (v.type === 'table' || v.type === 'pie' || v.type === 'donut' || v.type === 'bar' || v.type === 'column' || v.type === 'funnel' || v.type === 'stackedBar' || v.type === 'stackedColumn') return { by: 'value', dir: 'desc' };
+  if (v.type === 'table' || v.type === 'pie' || v.type === 'donut' || v.type === 'bar' || v.type === 'column' || v.type === 'funnel' || v.type === 'stackedBar' || v.type === 'stackedColumn' || v.type === 'sankey' || v.type === 'bullet' || v.type === 'filledMap') return { by: 'value', dir: 'desc' };
   return { by: 'category', dir: 'asc' };
 }
 
@@ -108,7 +135,18 @@ export function wellsFor(t: Visual['type']): { category?: string; series?: strin
     case 'slicer': return { category: 'Field', maxCategory: 1 };
     case 'kpi': return { values: 'Value', maxValues: 1, category: 'Trend axis (a date, e.g. month)', maxCategory: 1, secondary: 'Target (optional)', maxSecondary: 1 };
     case 'decomposition': return { values: 'Analyse', maxValues: 1, category: 'Explain by' };
-    case 'text': case 'narrative': return {};
+    case 'filledMap': return { category: 'Location (countries, ISO codes or US states)', values: 'Colour saturation', maxCategory: 1, maxValues: 1 };
+    case 'map': return { category: 'Location or details (one bubble each)', values: 'Bubble size', secondary: 'Latitude, then longitude (optional)', maxCategory: 1, maxValues: 1, maxSecondary: 2 };
+    case 'sankey': return { category: 'Source, then destination (two or more fields)', values: 'Weight', maxCategory: 4, maxValues: 1 };
+    case 'gantt': return { category: 'Task', series: 'Colour by (optional)', values: 'Start date', secondary: 'End date', maxCategory: 1, maxValues: 1, maxSecondary: 1 };
+    case 'boxPlot': return { category: 'Group by (optional)', values: 'Value (a number column)', maxCategory: 1, maxValues: 1 };
+    case 'histogram': return { values: 'Value (a number column)', maxValues: 1 };
+    case 'heatmap': return { category: 'Rows', series: 'Columns', values: 'Values', maxCategory: 1 };
+    case 'bullet': return { category: 'Categories (optional)', values: 'Actual', secondary: 'Target', maxCategory: 1, maxValues: 1, maxSecondary: 1 };
+    case 'radar': return { category: 'Axis (categories)', series: 'Legend (split by)', values: 'Values', maxCategory: 1 };
+    case 'ribbon': return { category: 'X-axis (often a date)', series: 'Legend (ranked in each column)', values: 'Value', maxCategory: 1, maxValues: 1 };
+    case 'keyInfluencers': return { values: 'Analyse (a column)', maxValues: 1, category: 'Explain by' };
+    case 'text': case 'narrative': case 'qa': return {};
   }
 }
 

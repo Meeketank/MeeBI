@@ -20,6 +20,8 @@ import { cx } from '../common';
 import { BLANK_KEY, type CatKey } from '../../engine/model';
 import { narrative } from '../../engine/insights';
 import { listItems } from '../../engine/conditions';
+import { ExtraVisual, EXTRA_TYPES } from './MoreVisuals';
+import { applyAnalytics, addTrendAndForecast, clusterLabels } from './analytics';
 
 ChartJS.register(CategoryScale, LinearScale, BarElement, LineElement, PointElement, ArcElement, Tooltip, Legend, Filler);
 
@@ -89,6 +91,7 @@ export function VisualBody(props: BodyProps) {
   if (v.type === 'slicer') return <SlicerVisual {...props} />;
   if (v.type === 'matrix') return <MatrixVisual {...props} />;
   if (v.type === 'decomposition') return <DecompositionVisual {...props} />;
+  if (EXTRA_TYPES.includes(v.type)) return <ExtraVisual {...props} />;
   return <QueryVisual {...props} />;
 }
 
@@ -301,6 +304,7 @@ function ChartVisual({ v, res, fmt, compact, cross, onCross, onPointMenu, onHove
   const tooltipOn = !v.format.tooltipPage;
 
   let chart: JSX.Element;
+  let footer: JSX.Element | null = null;
   const tooltipLabel = (label: string, value: number, i = 0) => `${label}: ${fmt(value, i)}`;
   const baseOpts = (): ChartOptions<'bar' | 'line'> => ({
     responsive: true, maintainAspectRatio: false, animation: { duration: 250 },
@@ -348,14 +352,22 @@ function ChartVisual({ v, res, fmt, compact, cross, onCross, onPointMenu, onHove
   } else if (v.type === 'scatter') {
     const pts = res.rows.map(r => ({ x: num(r.values[0]) ?? 0, y: num(r.values[1]) ?? 0, label: r.keys.map(k => k.label).join(' / ') }));
     keyAt = i => res.rows[i]?.keys[0]?.key;
-    const d = { datasets: [{ label: model.fieldLabel(v.category[0] ?? {}), data: pts, backgroundColor: res.rows.map((r, i) => dim(colorAt(0, palette), catIndex.get(r.keys[0]?.key) ?? i) + 'cc'), borderColor: theme.card, borderWidth: 1, pointRadius: 5, pointHoverRadius: 7 }] };
-    chart = <Scatter ref={chartRef as never} data={d} options={{
+    const cl = mini ? null : clusterLabels(v, pts);
+    const d = { datasets: [{ label: model.fieldLabel(v.category[0] ?? {}), data: pts, backgroundColor: res.rows.map((r, i) => dim(colorAt(cl ? cl[i] : 0, palette), catIndex.get(r.keys[0]?.key) ?? i) + 'cc'), borderColor: theme.card, borderWidth: 1, pointRadius: 5, pointHoverRadius: 7 }] };
+    const sOpts: ChartOptions<'scatter'> = {
       responsive: true, maintainAspectRatio: false, animation: { duration: 250 },
-      plugins: { legend: { display: false }, tooltip: { enabled: tooltipOn, backgroundColor: '#0f172a', callbacks: { label: c => { const p = c.raw as { x: number; y: number; label: string }; return `${p.label}: ${fmt(p.x, 0)}, ${fmt(p.y, 1)}`; } } } },
+      plugins: { legend: { display: false }, tooltip: { enabled: tooltipOn, backgroundColor: '#0f172a', callbacks: { label: c => { const p = c.raw as { x: number; y: number; label: string }; return `${p.label}: ${fmt(p.x, 0)}, ${fmt(p.y, 1)}${cl ? ` (cluster ${cl[c.dataIndex] + 1})` : ''}`; } } } },
       scales: { x: { title: { display: true, text: model.fieldLabel(v.values[0] ?? {}), color: MUTED }, grid: { color: GRID }, ticks: { color: MUTED, callback: val => compact(Number(val)) } }, y: { title: { display: true, text: model.fieldLabel(v.secondary?.[0] ?? {}), color: MUTED }, grid: { color: GRID }, ticks: { color: MUTED, callback: val => compact(Number(val)) } } },
       onClick: (e, els) => { const ne = e.native as MouseEvent | null; onClick(els.length ? els[0].index : null, !!(ne && (ne.ctrlKey || ne.metaKey))); },
       onHover: (e, els) => hover(els.length ? els[0].index : null, e.native as MouseEvent),
-    }} />;
+    };
+    if (!mini) applyAnalytics(sOpts as never, v, { x: pts.map(p => p.x), y: pts.map(p => p.y) }, 'y', n => compact(n));
+    chart = <Scatter ref={chartRef as never} data={d} options={sOpts} />;
+    if (cl) {
+      const sizes = new Map<number, number>();
+      cl.forEach(c => sizes.set(c, (sizes.get(c) ?? 0) + 1));
+      footer = <div className="flex flex-wrap gap-x-3 px-3 pb-1 text-[11px]" style={{ color: MUTED }}>{[...sizes.entries()].sort((a, b) => a[0] - b[0]).map(([c, n]) => <span key={c} className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full" style={{ background: colorAt(c, palette) }} />Cluster {c + 1} ({n})</span>)}</div>;
+    }
   } else if (v.type === 'waterfall') {
     let run = 0;
     const floats: [number, number][] = [], raw: number[] = [], colors: string[] = [];
@@ -402,36 +414,21 @@ function ChartVisual({ v, res, fmt, compact, cross, onCross, onPointMenu, onHove
         ? { ...d, type: 'line' as const, borderColor: color, backgroundColor: v.type === 'area' ? color + '33' : color, fill: v.type === 'area' ? (stacked ? 'stack' : 'origin') : false, tension: 0.25, borderWidth: 2, pointRadius: categories.length > 40 || mini ? 0 : 3, pointHoverRadius: 5, pointBackgroundColor: crossKeys ? categories.map((_, ci) => dim(color, ci)) : color, _noLabels: datasets.length > 1 }
         : { ...d, type: 'bar' as const, backgroundColor: categories.map((_, ci) => dim(color, ci)), borderRadius: 4, borderSkipped: 'start' as const, maxBarThickness: 48, categoryPercentage: 0.8, barPercentage: 0.9, borderColor: theme.card, borderWidth: stacked ? { top: 2 } : 0 };
     });
-    // linear trend line and forecast (single series)
+    // linear trend line, and a forecast with its confidence band (single series)
     const trendable = !v.series && datasets.length >= 1 && !stacked && v.type !== 'percentColumn' && !mini;
-    if (trendable && (v.format.trend || v.format.forecast)) {
-      const ys = datasets[0].data;
-      const pts = ys.map((y, i) => [i, y] as const).filter((p): p is readonly [number, number] => typeof p[1] === 'number');
-      if (pts.length >= 2) {
-        const n = pts.length, sx = pts.reduce((a, p) => a + p[0], 0), sy = pts.reduce((a, p) => a + p[1], 0);
-        const sxx = pts.reduce((a, p) => a + p[0] * p[0], 0), sxy = pts.reduce((a, p) => a + p[0] * p[1], 0);
-        const slope = (n * sxy - sx * sy) / (n * sxx - sx * sx || 1), icpt = (sy - slope * sx) / n;
-        const extra = Math.max(0, Math.min(36, v.format.forecast ?? 0));
-        for (let i = 0; i < extra; i++) labels.push(futureLabel(categories[categories.length - 1], i + 1));
-        const total = ys.length + extra;
-        styled.forEach(d => { d.data = [...d.data, ...Array(extra).fill(null)]; });
-        styled.push({
-          label: extra ? 'Trend and forecast' : 'Trend', _fmtIndex: 0, type: 'line' as const,
-          data: Array.from({ length: total }, (_, i) => (v.format.trend || i >= ys.length - 1 ? Math.round((icpt + slope * i) * 100) / 100 : null)),
-          borderColor: MUTED, backgroundColor: MUTED, borderDash: [6, 4], borderWidth: 2, pointRadius: 0, fill: false, tension: 0, _noLabels: true,
-        } as never);
-      }
-    }
+    if (trendable && (v.format.trend || v.format.forecast)) addTrendAndForecast(v, datasets[0].data, styled, labels, categories[categories.length - 1]?.key, n => futureLabel(categories[categories.length - 1], n), { line: v.format.color ?? colorAt(0, palette), muted: MUTED });
     const opts = baseOpts();
     (opts.plugins!.legend as { display: boolean }).display = v.format.showLegend !== false && styled.length > 1 && !mini;
     if (isLine) (opts.scales!.x as { grid: { display: boolean } }).grid.display = false;
     if (v.type === 'percentColumn') (opts.scales!.y as { ticks: { callback: (x: string | number) => string } }).ticks.callback = x => `${x}%`;
+    if (!mini) applyAnalytics(opts, v, { y: stacked ? categories.map((_, i) => datasets.reduce((a, d) => a + (d.data[i] ?? 0), 0)) : datasets.flatMap(d => d.data.filter((x): x is number => x !== null)) }, horizontal ? 'x' : 'y', n => (v.type === 'percentColumn' ? `${Math.round(n)}%` : compact(n)));
     const d = { labels, datasets: styled } as unknown as ChartData<'bar'>;
     chart = isLine ? <Line ref={chartRef as never} data={d as unknown as ChartData<'line'>} options={opts as ChartOptions<'line'>} /> : <Bar ref={chartRef as never} data={d} options={opts as ChartOptions<'bar'>} />;
   }
   return (
     <div className="flex h-full flex-col">
       <div className="relative min-h-0 flex-1 px-2 pb-1" onContextMenu={onContextMenu} onMouseLeave={() => { hoverKey.current = null; onHoverPoint?.(null); }}>{chart}</div>
+      {footer}
       {res.truncated && <div className="px-3 pb-1 text-[10px] text-amber-700">Showing the first 5,000 categories. Add a filter or Top N.</div>}
     </div>
   );
@@ -484,7 +481,7 @@ function cellDecor(v: Visual, x: Value, range: readonly [number, number] | undef
   return undefined;
 }
 
-function TableVisual({ v, res, fmt, labels, cross, onCross, onPointMenu, onHoverPoint }: { v: Visual; res: QueryResult; fmt: (x: Value, i?: number) => string; labels: string[]; cross?: CrossFilter; onCross: (cf?: CrossFilter) => void; onPointMenu?: (p: PointEvent) => void; onHoverPoint?: (p: PointEvent | null) => void }) {
+export function TableVisual({ v, res, fmt, labels, cross, onCross, onPointMenu, onHoverPoint }: { v: Visual; res: QueryResult; fmt: (x: Value, i?: number) => string; labels: string[]; cross?: CrossFilter; onCross: (cf?: CrossFilter) => void; onPointMenu?: (p: PointEvent) => void; onHoverPoint?: (p: PointEvent | null) => void }) {
   const theme = useReportTheme();
   const [sort, setSort] = useState<{ col: number; dir: 1 | -1 } | null>(null);
   const multiples = hasMultiples(v) && v.type !== 'table';

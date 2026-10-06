@@ -345,7 +345,8 @@ export interface FieldRef {
 export type VisualType =
   | 'card' | 'multiCard' | 'bar' | 'column' | 'stackedBar' | 'stackedColumn' | 'percentColumn'
   | 'line' | 'area' | 'combo' | 'pie' | 'donut' | 'scatter' | 'waterfall' | 'funnel' | 'gauge'
-  | 'table' | 'matrix' | 'slicer' | 'text' | 'treemap' | 'narrative' | 'kpi' | 'decomposition';
+  | 'table' | 'matrix' | 'slicer' | 'text' | 'treemap' | 'narrative' | 'kpi' | 'decomposition'
+  | 'filledMap' | 'map' | 'sankey' | 'gantt' | 'boxPlot' | 'histogram' | 'heatmap' | 'bullet' | 'radar' | 'ribbon' | 'keyInfluencers' | 'qa';
 
 export interface VisualFilter {
   field: FieldRef;
@@ -391,6 +392,12 @@ export interface Visual {
     multiplesCols?: number; // small multiples: charts per row (automatic when empty)
     lowerIsBetter?: boolean;// KPI: a value below target is good (costs, returns, days)
     treePath?: { dim: number; key?: string }[];  // decomposition tree: the expanded path
+    refLines?: { kind: 'constant' | 'average' | 'median' | 'percentile' | 'min' | 'max'; value?: number; pct?: number; label?: string; color?: string; axis?: 'x' | 'y' }[]; // analytics: reference lines
+    band?: boolean;         // analytics: confidence band around the forecast
+    clusters?: number | 'auto'; // analytics: k-means clusters on a scatter chart
+    bins?: number;          // histogram: number of bins (automatic when empty)
+    question?: string;      // Q&A visual: the question asked
+    positive?: string;      // key influencers: the value whose share is analysed, for a text column
   };
 }
 

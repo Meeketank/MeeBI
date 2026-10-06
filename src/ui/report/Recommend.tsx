@@ -7,6 +7,10 @@ import { answer } from '../../engine/nlq';
 import type { Visual, FieldRef } from '../../engine/types';
 import { newId } from '../../engine/address';
 import { VisualBody } from './VisualBody';
+import { showMe, type Suggestion } from '../../engine/showMe';
+import { profileWorkbook, type ColumnProfile } from '../../engine/understand';
+import { VISUAL_LABEL } from './visualData';
+import { ensureReport } from './quick';
 
 const BASE_W = 1000, ROW = 34, GAP = 8;
 
@@ -74,6 +78,7 @@ export function RecommendDialog({ onClose }: { onClose: () => void }) {
   const plans = useMemo(() => recommendDashboards(wb, model), [wb.tables, wb.relationships, wb.measures, model]); // eslint-disable-line react-hooks/exhaustive-deps
   const [done, setDone] = useState<Set<string>>(new Set());
   const [desc, setDesc] = useState('');
+  const [pickFields, setPickFields] = useState(false);
   const [custom, setCustom] = useState<{ plan: DashboardPlan | null; unmatched: string[] } | null>(null);
   const [cat, setCat] = useState<'all' | 'summary' | 'trend' | 'breakdown' | 'detail'>('all');
   const catOf = (p: DashboardPlan) => (p.id === 'overview' || p.id === 'scorecard' ? 'summary' : p.id === 'trends' ? 'trend' : p.id === 'mix' || p.id.startsWith('dim:') || p.id === 'leaders' ? 'breakdown' : 'detail');
@@ -105,7 +110,9 @@ export function RecommendDialog({ onClose }: { onClose: () => void }) {
             <TextInput id="dash-desc" value={desc} onChange={e => setDesc(e.target.value)} placeholder="e.g. revenue by region, monthly trend with forecast, top 10 customers, summary" />
             <Btn variant="primary" type="submit" disabled={!desc.trim()}><Wand2 className="h-4 w-4" />Build</Btn>
           </form>
-          <div className="mt-2 flex flex-wrap gap-1.5">{examples.map(e => <button type="button" key={e} onClick={() => build(e)} className="rounded-full bg-white/80 px-2.5 py-0.5 text-xs text-slate-600 ring-1 ring-slate-200 hover:text-blue-700 hover:ring-blue-300">{e}</button>)}</div>
+          <div className="mt-2 flex flex-wrap gap-1.5">{examples.map(e => <button type="button" key={e} onClick={() => build(e)} className="rounded-full bg-white/80 px-2.5 py-0.5 text-xs text-slate-600 ring-1 ring-slate-200 hover:text-blue-700 hover:ring-blue-300">{e}</button>)}
+            <button type="button" onClick={() => setPickFields(x => !x)} className="rounded-full bg-blue-600 px-2.5 py-0.5 text-xs text-white hover:bg-blue-700">{pickFields ? 'Hide Show me' : 'Show me: pick fields, get the best visuals'}</button></div>
+          {pickFields && <div className="mt-3 rounded-lg bg-white p-3"><ShowMePanel onAdded={onClose} /></div>}
           {custom && !custom.plan && <p className="mt-2 text-sm text-amber-800">Couldn't match that to your data. Mention a number (e.g. a measure or column) and what to split it by.</p>}
           {custom?.plan && (
             <div className="anim-rise mt-3 rounded-lg bg-white p-3 shadow-sm">
@@ -155,6 +162,93 @@ export function RecommendDialog({ onClose }: { onClose: () => void }) {
           ))}
         </div>
       )}
+    </Modal>
+  );
+}
+
+/**
+ * "Show me": tick some fields and see the visuals that suit them, best first, each drawn with
+ * the real data and a reason. One click puts it on the report page.
+ */
+export function ShowMePanel({ onAdded, initial }: { onAdded?: () => void; initial?: FieldRef[] }) {
+  const wb = useStore(s => s.wb);
+  const model = useStore(s => s.model);
+  const [picked, setPicked] = useState<FieldRef[]>(initial ?? []);
+  const [q, setQ] = useState('');
+  const profiles = useMemo(() => profileWorkbook(model), [model, wb.tables]); // eslint-disable-line react-hooks/exhaustive-deps
+  const suggestions = useMemo(() => { try { return showMe(model, picked); } catch { return []; } }, [model, picked]);
+  const same = (a: FieldRef, b: FieldRef) => (a.measure ? a.measure === b.measure : a.table === b.table && a.column === b.column);
+  const toggle = (f: FieldRef) => setPicked(p => (p.some(x => same(x, f)) ? p.filter(x => !same(x, f)) : [...p, f]));
+  const match = (s: string) => !q.trim() || s.toLowerCase().includes(q.trim().toLowerCase());
+  const tag = (p?: ColumnProfile, type?: string) => (p?.geo === 'country' || p?.geo === 'state' ? 'place' : p?.geo === 'lat' || p?.geo === 'lon' ? 'coordinate' : type === 'date' ? 'date' : type === 'number' && p?.role === 'measure' ? 'number' : 'text');
+  const add = (s: Suggestion) => {
+    ensureReport();
+    useStore.getState().addVisual({ ...s.visual } as Partial<Visual> & Pick<Visual, 'type'>);
+    useStore.setState({ view: 'report' });
+    useStore.getState().toast(`${VISUAL_LABEL[s.type]} added to the page. Change its fields in the pane on the right.`, 'success');
+    onAdded?.();
+  };
+  return (
+    <div className="flex min-h-[420px] flex-col gap-3 md:flex-row">
+      <div className="flex w-full shrink-0 flex-col md:w-60">
+        <TextInput value={q} onChange={e => setQ(e.target.value)} placeholder="Find a field" aria-label="Find a field" />
+        <div className="mt-2 max-h-[52vh] min-h-0 flex-1 overflow-auto pr-1 text-sm">
+          {wb.tables.map(t => {
+            const ds = model.dataset(t.id);
+            const prof = profiles.find(p => p.table.id === t.id);
+            const cols = (ds?.headers ?? []).map((h, i) => ({ h, type: ds!.types[i], p: prof?.columns[i] })).filter(c => c.h && match(c.h));
+            const ms = wb.measures.filter(m => m.tableId === t.id && match(m.name));
+            if (!cols.length && !ms.length) return null;
+            return (
+              <div key={t.id} className="mb-2">
+                <div className="sticky top-0 bg-white py-0.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500">{t.name}</div>
+                {ms.map(m => (
+                  <label key={m.id} className="flex cursor-pointer items-center gap-2 rounded px-1 py-0.5 hover:bg-slate-50">
+                    <input type="checkbox" className="accent-blue-600" checked={picked.some(x => x.measure === m.id)} onChange={() => toggle({ measure: m.id })} />
+                    <span className="flex-1 truncate">{m.name}</span><span className="text-[10px] text-amber-600">measure</span>
+                  </label>
+                ))}
+                {cols.map(c => (
+                  <label key={c.h} className="flex cursor-pointer items-center gap-2 rounded px-1 py-0.5 hover:bg-slate-50">
+                    <input type="checkbox" className="accent-blue-600" checked={picked.some(x => x.table === t.id && x.column === c.h)} onChange={() => toggle({ table: t.id, column: c.h })} />
+                    <span className="flex-1 truncate">{c.h}</span><span className="text-[10px] text-slate-400">{tag(c.p, c.type)}</span>
+                  </label>
+                ))}
+              </div>
+            );
+          })}
+        </div>
+        {picked.length > 0 && <button type="button" className="mt-1 self-start text-xs text-slate-500 hover:underline" onClick={() => setPicked([])}>Clear the {picked.length} picked</button>}
+      </div>
+      <div className="min-w-0 flex-1">
+        {!picked.length ? (
+          <EmptyState icon={<Sparkles className="h-6 w-6" />} title="Pick a few fields">Tick a number and a way to split it (a category, a date or a place). The visuals that suit them appear here, best first.</EmptyState>
+        ) : (
+          <div className="grid gap-3 sm:grid-cols-2">
+            {suggestions.slice(0, 8).map((s, i) => (
+              <div key={s.type} className="anim-rise flex flex-col rounded-xl border border-slate-200 bg-white p-2.5 shadow-sm" style={{ animationDelay: `${i * 40}ms`, animationFillMode: 'backwards' }}>
+                <div className="flex items-center gap-2">
+                  <span className="truncate text-sm font-semibold text-slate-900">{VISUAL_LABEL[s.type]}</span>
+                  {i === 0 && <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-blue-700">Best fit</span>}
+                </div>
+                <div className="pointer-events-none mt-1.5 h-40 overflow-hidden rounded-md border border-slate-100" aria-hidden>
+                  {i < 6 ? <VisualBody visual={{ ...s.visual, id: `showme-${s.type}`, layout: { x: 0, y: 0, w: 6, h: 6 } } as Visual} filters={[]} onCross={() => undefined} /> : <div className="flex h-full items-center justify-center text-xs text-slate-400">{s.title}</div>}
+                </div>
+                <p className="mt-1.5 text-xs text-slate-600">{s.why}</p>
+                <div className="mt-auto flex justify-end pt-2"><Btn size="sm" variant={i === 0 ? 'primary' : 'secondary'} onClick={() => add(s)}>Add to page</Btn></div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function ShowMeDialog({ onClose }: { onClose: () => void }) {
+  return (
+    <Modal title={<span className="flex items-center gap-2"><Sparkles className="h-4 w-4 text-blue-600" />Show me</span>} onClose={onClose} width={1080}>
+      <ShowMePanel onAdded={onClose} />
     </Modal>
   );
 }
