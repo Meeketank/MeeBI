@@ -1,0 +1,114 @@
+import { useEffect, useState } from 'react';
+import { FileSpreadsheet, FolderOpen, Save, Download, Upload, Undo2, Redo2, Plus, Settings, Keyboard, Home, CheckCircle2, Sparkles, FileDown, Printer, History, Search, Wand2 } from 'lucide-react';
+import { defaultCurrencyCode, currencyByCode } from '../../engine/currency';
+import { CurrencySelect } from '../grid/CurrencyPicker';
+import { useStore } from '../../store/store';
+import { useUi } from '../../store/ui';
+import { Menu, MenuTrigger, EditableText, IconBtn, Modal, Btn, Field, Select } from '../common';
+import { AlertBell } from '../insights/Automation';
+import { openAnyFile, saveWorkbookFile, exportXlsxFile, exportXlsFile, exportCsvFile, exportPowerBiFile, importIntoWorkbook, openSample } from './fileActions';
+import { finishRecording } from './recording';
+import { isDesktop } from '../../desktop';
+
+export function TopBar() {
+  const name = useStore(s => s.wb.name);
+  const canUndo = useStore(s => s.undoStack.length > 0);
+  const canRedo = useStore(s => s.redoStack.length > 0);
+  const undoLabel = useStore(s => s.undoStack[s.undoStack.length - 1]?.label);
+  const redoLabel = useStore(s => s.redoStack[s.redoStack.length - 1]?.label);
+  const lastSavedAt = useStore(s => s.lastSavedAt);
+  const view = useStore(s => s.view);
+  const [settings, setSettings] = useState(false);
+  const s = useStore.getState;
+
+  useEffect(() => {
+    const save = () => saveWorkbookFile();
+    const open = () => openAnyFile();
+    window.addEventListener('meebi:save', save);
+    window.addEventListener('meebi:open', open);
+    return () => { window.removeEventListener('meebi:save', save); window.removeEventListener('meebi:open', open); };
+  }, []);
+
+  return (
+    <header className="flex h-12 shrink-0 items-center gap-1 border-b border-slate-200 bg-white px-2 sm:gap-2 sm:px-3">
+      <button type="button" onClick={() => s().closeWorkbook()} className="flex items-center gap-2 rounded-md px-1.5 py-1 hover:bg-slate-100" title="Home">
+        <span className="flex h-7 w-7 items-center justify-center rounded-md bg-blue-600 text-white"><FileSpreadsheet className="h-4 w-4" /></span>
+        <span className="hidden text-[15px] font-bold tracking-tight text-slate-900 sm:inline">MeeBI</span>
+      </button>
+      <Menu trigger={o => <MenuTrigger open={o} label="File" className="h-8 px-2 text-sm" />} items={[
+        { label: 'New workbook', icon: <Plus className="h-4 w-4" />, onClick: () => s().newWorkbook() },
+        { label: 'Open…', icon: <FolderOpen className="h-4 w-4" />, shortcut: 'Ctrl+O', onClick: () => openAnyFile() },
+        { label: 'Open sample workbook', icon: <Sparkles className="h-4 w-4" />, onClick: () => openSample() },
+        { label: 'Home (recent workbooks)', icon: <Home className="h-4 w-4" />, onClick: () => s().closeWorkbook() },
+        { divider: true },
+        { label: 'Save as .meebi file…', icon: <Save className="h-4 w-4" />, shortcut: 'Ctrl+S', onClick: () => saveWorkbookFile() },
+        { label: 'Import data into this workbook…', icon: <Upload className="h-4 w-4" />, onClick: () => importIntoWorkbook() },
+        { divider: true },
+        { label: useStore.getState().wb.vbaProject ? 'Export to Excel with macros (.xlsm)' : 'Export to Excel (.xlsx)', icon: <Download className="h-4 w-4" />, onClick: () => exportXlsxFile() },
+        { label: 'Export to Excel 97-2003 (.xls)', icon: <Download className="h-4 w-4" />, onClick: () => exportXlsFile() },
+        { label: 'Export sheet as CSV', icon: <FileDown className="h-4 w-4" />, onClick: () => exportCsvFile() },
+        { label: 'Export dashboard to Power BI (.pbip)', icon: <Download className="h-4 w-4" />, onClick: () => exportPowerBiFile() },
+        { label: view === 'report' ? 'Print / save report as PDF' : view === 'sheet' ? 'Print / save sheet as PDF…' : 'Print', icon: <Printer className="h-4 w-4" />, shortcut: 'Ctrl+P', onClick: () => (view === 'sheet' ? useUi.getState().open('print') : window.print()) },
+        { divider: true },
+        { label: 'Version history…', icon: <History className="h-4 w-4" />, onClick: () => useUi.getState().open('versions') },
+        { label: 'Workbook settings…', icon: <Settings className="h-4 w-4" />, onClick: () => setSettings(true) },
+        { label: 'Keyboard shortcuts', icon: <Keyboard className="h-4 w-4" />, onClick: () => useUi.getState().open('shortcuts') },
+      ]} />
+      <div className="mx-1 hidden h-5 w-px bg-slate-200 sm:block" />
+      <IconBtn label={canUndo ? `Undo ${undoLabel} (Ctrl+Z)` : 'Undo'} disabled={!canUndo} onClick={() => s().undo()}><Undo2 className="h-4 w-4" /></IconBtn>
+      <IconBtn label={canRedo ? `Redo ${redoLabel} (Ctrl+Y)` : 'Redo'} disabled={!canRedo} onClick={() => s().redo()}><Redo2 className="h-4 w-4" /></IconBtn>
+      <div className="mx-1 hidden h-5 w-px bg-slate-200 sm:block" />
+      <EditableText value={name} onChange={v => s().setWorkbookName(v)} className="min-w-0 max-w-[40vw] truncate text-sm font-medium text-slate-800" inputClassName="text-sm w-64" />
+      <div className="flex-1" />
+      <RecordingBadge />
+      <AlertBell />
+      <button type="button" onClick={() => useUi.getState().open('palette')} title="Search anything, run any command, or ask about your data (Ctrl+Shift+P)" aria-label="Search or ask"
+        className="flex shrink-0 items-center gap-2 rounded-full border border-slate-200 bg-slate-50 p-1.5 text-xs text-slate-500 transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 lg:min-w-[220px] lg:px-3 lg:py-1">
+        <Search className="h-3.5 w-3.5 text-blue-600" /><span className="hidden flex-1 text-left lg:inline">Search or ask…</span><kbd className="hidden rounded border border-slate-200 bg-white px-1 font-sans text-[10px] text-slate-400 xl:inline">Ctrl+Shift+P</kbd>
+      </button>
+      <button type="button" onClick={() => useUi.getState().open('recommend')} title="Recommended dashboards" className="hidden items-center gap-1.5 rounded-full bg-gradient-to-r from-blue-600 to-violet-600 px-3 py-1 text-xs font-medium text-white shadow-sm transition-transform hover:scale-[1.03] md:flex">
+        <Wand2 className="h-3.5 w-3.5" />Auto-build dashboards
+      </button>
+      <span className="hidden items-center gap-1 text-xs text-slate-500 md:flex" title={isDesktop() ? 'Changes are saved automatically on this computer. Use File > Save to keep a copy as a file.' : 'Changes are saved automatically in this browser. Use File > Save to keep a copy as a file.'}>
+        {lastSavedAt ? <><CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />{isDesktop() ? 'Saved' : 'Saved in browser'}</> : 'Autosave on'}
+      </span>
+      <Btn size="sm" variant="secondary" onClick={() => saveWorkbookFile()} title="Save a copy as a .meebi file (Ctrl+S)" aria-label="Save"><Save className="h-3.5 w-3.5" /><span className="hidden sm:inline">Save</span></Btn>
+      <Btn size="sm" variant="primary" onClick={() => exportXlsxFile()} title="Export to Excel" aria-label="Export .xlsx"><Download className="h-3.5 w-3.5" /><span className="hidden sm:inline">Export .xlsx</span></Btn>
+      {settings && <SettingsDialog onClose={() => setSettings(false)} />}
+    </header>
+  );
+}
+
+function SettingsDialog({ onClose }: { onClose: () => void }) {
+  const settings = useStore(s => s.wb.settings);
+  const [order, setOrder] = useState(settings.dateOrder);
+  const [cur, setCur] = useState(defaultCurrencyCode(settings));
+  const save = () => {
+    const c = currencyByCode(cur);
+    useStore.getState().setSettings({ dateOrder: order, currencyCode: cur, currency: c ? c.symbol.trim() : cur });
+    onClose();
+  };
+  return (
+    <Modal title="Workbook settings" onClose={onClose} width={460} footer={<><Btn onClick={onClose}>Cancel</Btn><Btn variant="primary" onClick={save}>Save</Btn></>}>
+      <div className="space-y-3">
+        <Field label="Date entry order" hint="How ambiguous dates like 03/04/2025 are read when you type or import them.">
+          <Select value={order} onChange={v => setOrder(v as 'dmy')} options={[{ value: 'dmy', label: 'Day / Month / Year (03/04 = 3 April)' }, { value: 'mdy', label: 'Month / Day / Year (03/04 = March 4)' }, { value: 'ymd', label: 'Year-Month-Day' }]} />
+        </Field>
+        <Field label="Default currency" hint="Used by the currency button, Ctrl+Shift+$ and auto-formatting. Any cell can use any other currency from Home > Number.">
+          <CurrencySelect value={cur} onChange={setCur} />
+        </Field>
+      </div>
+    </Modal>
+  );
+}
+
+function RecordingBadge() {
+  const rec = useStore(s => s.recording);
+  if (!rec) return null;
+  return (
+    <button type="button" onClick={finishRecording}
+      className="flex items-center gap-1.5 rounded-full bg-red-50 px-3 py-1 text-xs font-medium text-red-700 ring-1 ring-red-200 hover:bg-red-100">
+      <span className="h-2 w-2 animate-pulse rounded-full bg-red-600" />Recording · {rec.steps.length} step{rec.steps.length === 1 ? '' : 's'} · Stop
+    </button>
+  );
+}

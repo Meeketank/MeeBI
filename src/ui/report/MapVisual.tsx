@@ -1,0 +1,211 @@
+// Filled (choropleth) and bubble maps, drawn from the outlines bundled with the app. Places are
+// read from the values (country names, ISO codes, US states), or from latitude and longitude.
+// Wheel or the buttons zoom, dragging pans, clicking a place filters the page.
+
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Plus, Minus, RotateCcw } from 'lucide-react';
+import { useStore } from '../../store/store';
+import type { Value, FieldRef } from '../../engine/types';
+import type { CatKey } from '../../engine/model';
+import { readPlaces, findPlace, type GeoPlace } from '../../engine/geo';
+import { mix } from '../../engine/reportTheme';
+import { toggleSelection } from '../../engine/reportOps';
+import { useReportTheme, colorAt, fieldKey } from './visualData';
+import { loadShapes, project, shapePath, type Shape, type ShapeSet } from './mapShapes';
+import { useBox, Note, Tip, useTip, type ExtraProps } from './extraParts';
+
+interface Pt { key: string; keys: CatKey[]; label: string; value: number | null; raw: Value; place?: GeoPlace; at?: [number, number] }
+
+function useShapes(set: ShapeSet | null): Shape[] | null | 'failed' {
+  const [shapes, setShapes] = useState<{ set: ShapeSet; s: Shape[] } | 'failed' | null>(null);
+  useEffect(() => {
+    if (!set) return;
+    let live = true;
+    loadShapes(set).then(s => { if (live) setShapes({ set, s }); }, () => { if (live) setShapes('failed'); });
+    return () => { live = false; };
+  }, [set]);
+  if (shapes === 'failed') return 'failed';
+  return shapes && shapes.set === set ? shapes.s : null;
+}
+
+const WORLD: [number, number, number, number] = [-275, -140, 275, 140];
+
+export function MapVisual({ v, res, fmt, cross, onCross, onPointMenu, onHoverPoint }: ExtraProps) {
+  const model = useStore(s => s.model);
+  const theme = useReportTheme();
+  const [boxRef, size] = useBox();
+  const svgRef = useRef<SVGSVGElement>(null);
+  const [zoom, setZoom] = useState({ k: 1, x: 0, y: 0 });
+  const drag = useRef<{ x: number; y: number; zx: number; zy: number; moved: boolean } | null>(null);
+  const { tip, show, hide } = useTip();
+  const catField = v.category[0];
+  const coordMode = v.type === 'map' && !!v.secondary?.[0]?.column && !!v.secondary?.[1]?.column;
+  const hasSize = v.values.length > 0;
+  const bubbles = v.type === 'map';
+
+  // what each row is: a place, or a point
+  const reading = useMemo(() => (coordMode ? null : readPlaces(res.rows.map(r => r.keys[0]?.label ?? ''), catField ? model.fieldLabel(catField) : '')), [res, coordMode, catField, model]);
+  const set: ShapeSet | null = coordMode ? 'world' : reading ? (reading.kind === 'state' ? 'states' : 'world') : null;
+  const pts: Pt[] = useMemo(() => res.rows.map(r => {
+    const label = r.keys.map(k => k.label).join(', ');
+    const raw = hasSize ? r.values[0] : null;
+    const value = typeof raw === 'number' ? raw : null;
+    const pt: Pt = { key: r.keys.map(k => k.key).join('|'), keys: r.keys, label, value, raw };
+    if (coordMode) {
+      const lat = r.values[hasSize ? 1 : 0], lon = r.values[hasSize ? 2 : 1];
+      if (typeof lat === 'number' && typeof lon === 'number' && Math.abs(lat) <= 90 && Math.abs(lon) <= 180) pt.at = project(lon, lat);
+    } else if (reading) pt.place = reading.places.get(r.keys[0]?.label ?? '') ?? findPlace(r.keys[0]?.label, reading.kind) ?? undefined;
+    return pt;
+  }), [res, coordMode, hasSize, reading]);
+  // points all inside the United States also get state outlines
+  const usOnly = coordMode && pts.some(p => p.at) && pts.every(p => !p.at || (p.at[0] > -150 && p.at[0] < -55 && p.at[1] > -75 && p.at[1] < -15));
+  const shapes = useShapes(set);
+  const stateLines = useShapes(usOnly ? 'statesLonLat' : null);
+
+  const byPlace = useMemo(() => { const m = new Map<string, Pt>(); for (const p of pts) if (p.place && !m.has(p.place.id)) m.set(p.place.id, p); return m; }, [pts]);
+  const vals = pts.map(p => p.value).filter((x): x is number => x !== null);
+  const lo = Math.min(0, ...vals), hi = Math.max(0, ...vals);
+  const maxAbs = Math.max(Math.abs(lo), Math.abs(hi)) || 1;
+
+  // fit the data into the box, then apply the person's zoom on top
+  const fit = useMemo(() => {
+    if (!shapes || shapes === 'failed') return null;
+    let box: [number, number, number, number];
+    if (set === 'states') {
+      box = [Infinity, Infinity, -Infinity, -Infinity];
+      for (const s of shapes) { box[0] = Math.min(box[0], s.box[0]); box[1] = Math.min(box[1], s.box[1]); box[2] = Math.max(box[2], s.box[2]); box[3] = Math.max(box[3], s.box[3]); }
+    } else {
+      const focus: [number, number][] = coordMode ? pts.filter(p => p.at).map(p => p.at!) : shapes.filter(s => byPlace.has(s.id)).flatMap(s => [[s.box[0], s.box[1]], [s.box[2], s.box[3]]] as [number, number][]);
+      if (!focus.length) box = WORLD;
+      else {
+        const xs = focus.map(p => p[0]), ys = focus.map(p => p[1]);
+        box = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+        // a little room around the data, and never closer than a region
+        const w = Math.max(box[2] - box[0], 14), h = Math.max(box[3] - box[1], 10);
+        const cx = (box[0] + box[2]) / 2, cy = (box[1] + box[3]) / 2;
+        box = [cx - w * 0.6, cy - h * 0.6, cx + w * 0.6, cy + h * 0.6];
+        if (box[2] - box[0] > (WORLD[2] - WORLD[0]) * 0.5) box = WORLD;
+      }
+    }
+    const legendH = 28, pad = 8;
+    const W = Math.max(10, size.w - pad * 2), H = Math.max(10, size.h - pad * 2 - legendH);
+    const k = Math.min(W / (box[2] - box[0]), H / (box[3] - box[1]));
+    return { k, dx: pad + (W - (box[2] - box[0]) * k) / 2 - box[0] * k, dy: pad + (H - (box[3] - box[1]) * k) / 2 - box[1] * k };
+  }, [shapes, set, coordMode, pts, byPlace, size.w, size.h]);
+  const paths = useMemo(() => (fit && shapes && shapes !== 'failed' ? shapes.map(s => ({ s, d: shapePath(s, fit.k, fit.dx, fit.dy) })) : []), [shapes, fit]);
+  const linePaths = useMemo(() => (fit && stateLines && stateLines !== 'failed' ? stateLines.map(s => shapePath(s, fit.k, fit.dx, fit.dy)) : []), [stateLines, fit]);
+  useEffect(() => setZoom({ k: 1, x: 0, y: 0 }), [set, size.w, size.h]);
+
+  // wheel zoom around the pointer (a listener that can stop the page from scrolling)
+  useEffect(() => {
+    const el = svgRef.current; if (!el) return;
+    const wheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const r = el.getBoundingClientRect(), px = e.clientX - r.left, py = e.clientY - r.top;
+      setZoom(z => { const k = Math.max(1, Math.min(40, z.k * (e.deltaY < 0 ? 1.25 : 0.8))); const f = k / z.k; return k === 1 ? { k: 1, x: 0, y: 0 } : { k, x: px - (px - z.x) * f, y: py - (py - z.y) * f }; });
+    };
+    el.addEventListener('wheel', wheel, { passive: false });
+    return () => el.removeEventListener('wheel', wheel);
+  }, [fit]);
+  const zoomBy = (f: number) => setZoom(z => { const k = Math.max(1, Math.min(40, z.k * f)); const cx = size.w / 2, cy = size.h / 2; return k === 1 ? { k: 1, x: 0, y: 0 } : { k, x: cx - (cx - z.x) * (k / z.k), y: cy - (cy - z.y) * (k / z.k) }; });
+
+  if (!coordMode && !reading) {
+    const sample = res.rows.slice(0, 3).map(r => r.keys[0]?.label).filter(Boolean).join(', ');
+    return <Note text={`${catField ? model.fieldLabel(catField) : 'This field'} doesn't look like places${sample ? ` (${sample}…)` : ''}. Use country names, ISO country codes or US states, or put latitude and longitude in the bubble map.`} />;
+  }
+  if (shapes === 'failed') return <Note text="The map outlines could not be loaded." />;
+
+  const color = v.format.color ?? colorAt(0, v.format.palette ?? theme.dataColors);
+  const empty = mix(theme.card, theme.foreground, 0.07);
+  const fillOf = (x: number | null) => {
+    if (x === null) return empty;
+    const t = Math.abs(x) / maxAbs;
+    return mix(mix(theme.card, x < 0 ? theme.bad : color, 0.12), x < 0 ? theme.bad : color, Math.sqrt(t));
+  };
+  const sel = cross?.visualId === v.id ? cross : undefined;
+  const selKeys = sel ? new Set(coordMode && !catField ? [sel.filters.map(f => f.values[0]).join('|')] : sel.filters.find(f => catField && fieldKey(f.field) === fieldKey(catField))?.values ?? []) : null;
+  const dimmed = (p: Pt) => !!selKeys && !selKeys.has(coordMode && !catField ? p.key : p.keys[0]?.key);
+  const filtersOf = (p: Pt): { field: FieldRef; values: string[] }[] => (catField ? [{ field: catField, values: [p.keys[0].key] }] : coordMode ? [{ field: { table: v.secondary![0].table, column: v.secondary![0].column }, values: [p.keys[0].key] }, { field: { table: v.secondary![1].table, column: v.secondary![1].column }, values: [p.keys[1].key] }] : []);
+  const click = (p: Pt, multi: boolean) => {
+    if (drag.current?.moved) return;
+    if (catField) { onCross(toggleSelection(cross, v.id, catField, p.keys[0].key, multi)); return; }
+    const same = selKeys?.size === 1 && selKeys.has(p.key);
+    onCross(same ? undefined : { visualId: v.id, filters: filtersOf(p) });
+  };
+  const sizeLabel = hasSize ? model.fieldLabel(v.values[0]) : '';
+  const enter = (p: Pt, e: React.MouseEvent) => {
+    if (onHoverPoint) { onHoverPoint({ filters: filtersOf(p), label: p.place?.name ?? p.label, x: e.clientX, y: e.clientY }); return; }
+    if (v.format.tooltipPage) return;
+    show(e, [p.place?.name && p.place.name.toLowerCase() !== p.label.toLowerCase() ? `${p.label} (${p.place.name})` : p.label, ...(hasSize ? [`${sizeLabel}: ${p.raw === null ? '(blank)' : fmt(p.raw)}`] : [])]);
+  };
+  const menu = (p: Pt, e: React.MouseEvent) => { if (!onPointMenu || !filtersOf(p).length) return; e.preventDefault(); onPointMenu({ filters: filtersOf(p), label: p.label, x: e.clientX, y: e.clientY }); };
+  const maxR = Math.max(8, Math.min(36, Math.min(size.w, size.h) / 12));
+  const radius = (p: Pt) => (hasSize ? Math.max(2.5, maxR * Math.sqrt(Math.abs(p.value ?? 0) / maxAbs)) : 4);
+  const centerOf = (p: Pt): [number, number] | null => {
+    if (!fit) return null;
+    if (p.at) return [p.at[0] * fit.k + fit.dx, p.at[1] * fit.k + fit.dy];
+    const s = p.place && shapes ? shapes.find(x => x.id === p.place!.id) : undefined;
+    return s ? [s.center[0] * fit.k + fit.dx, s.center[1] * fit.k + fit.dy] : null;
+  };
+  const missing = coordMode ? pts.filter(p => !p.at) : pts.filter(p => !p.place || (shapes && !shapes.some(s => s.id === p.place!.id)));
+  const ordered = bubbles ? [...pts].sort((a, b) => Math.abs(b.value ?? 0) - Math.abs(a.value ?? 0)) : [];
+  const btn = 'flex h-6 w-6 items-center justify-center rounded border bg-white/90 text-slate-600 hover:bg-white';
+  return (
+    <div ref={boxRef} data-tipbox className="relative h-full w-full overflow-hidden" onMouseLeave={() => { hide(); onHoverPoint?.(null); }}>
+      {!fit && <div className="flex h-full items-center justify-center text-xs" style={{ color: theme.muted }}>Drawing the map…</div>}
+      {fit && (
+        <svg ref={svgRef} width={size.w} height={size.h} className="block touch-none select-none" role="img" aria-label={v.type === 'filledMap' ? 'Filled map' : 'Bubble map'}
+          onPointerDown={e => { drag.current = { x: e.clientX, y: e.clientY, zx: zoom.x, zy: zoom.y, moved: false }; }}
+          onPointerMove={e => { const d = drag.current; if (!d || e.buttons !== 1) return; const mx = e.clientX - d.x, my = e.clientY - d.y; if (Math.abs(mx) + Math.abs(my) > 3) d.moved = true; if (d.moved && zoom.k > 1) setZoom(z => ({ ...z, x: d.zx + mx, y: d.zy + my })); }}
+          onPointerUp={() => { window.setTimeout(() => { drag.current = null; }, 0); }}
+          onDoubleClick={() => setZoom({ k: 1, x: 0, y: 0 })}
+          onClick={e => { if (e.target === e.currentTarget && !drag.current?.moved && sel) onCross(undefined); }}>
+          <g transform={`translate(${zoom.x},${zoom.y}) scale(${zoom.k})`}>
+            {paths.map(({ s, d }) => {
+              const p = byPlace.get(s.id);
+              const fill = v.type === 'filledMap' ? fillOf(p ? p.value : null) : mix(theme.card, theme.foreground, 0.08);
+              return (
+                <path key={s.id + d.length} d={d} fill={fill} stroke={v.type === 'filledMap' ? theme.card : mix(theme.card, theme.foreground, 0.22)} strokeWidth={0.7} vectorEffect="non-scaling-stroke"
+                  opacity={v.type === 'filledMap' && p && dimmed(p) ? 0.35 : 1} style={{ cursor: v.type === 'filledMap' && p ? 'pointer' : undefined }}
+                  onClick={v.type === 'filledMap' && p ? e => click(p, e.ctrlKey || e.metaKey) : undefined}
+                  onMouseMove={v.type === 'filledMap' && p ? e => enter(p, e) : () => hide()}
+                  onContextMenu={v.type === 'filledMap' && p ? e => menu(p, e) : undefined} />
+              );
+            })}
+            {linePaths.map((d, i) => <path key={i} d={d} fill="none" stroke={mix(theme.card, theme.foreground, 0.2)} strokeWidth={0.5} vectorEffect="non-scaling-stroke" />)}
+            {ordered.map(p => {
+              const c = centerOf(p);
+              if (!c) return null;
+              const neg = (p.value ?? 0) < 0;
+              return (
+                <circle key={p.key} cx={c[0]} cy={c[1]} r={radius(p) / zoom.k} fill={neg ? theme.bad : color} fillOpacity={dimmed(p) ? 0.15 : 0.6} stroke={theme.card} strokeWidth={1} vectorEffect="non-scaling-stroke"
+                  style={{ cursor: 'pointer' }} onClick={e => click(p, e.ctrlKey || e.metaKey)} onMouseMove={e => enter(p, e)} onContextMenu={e => menu(p, e)} />
+              );
+            })}
+          </g>
+        </svg>
+      )}
+      {fit && (
+        <div className="no-print absolute right-2 top-1 flex flex-col gap-1" onMouseDown={e => e.stopPropagation()}>
+          <button type="button" className={btn} style={{ borderColor: theme.border }} title="Zoom in" onClick={() => zoomBy(1.5)}><Plus className="h-3.5 w-3.5" /></button>
+          <button type="button" className={btn} style={{ borderColor: theme.border }} title="Zoom out" onClick={() => zoomBy(1 / 1.5)}><Minus className="h-3.5 w-3.5" /></button>
+          {zoom.k > 1 && <button type="button" className={btn} style={{ borderColor: theme.border }} title="Show the whole map" onClick={() => setZoom({ k: 1, x: 0, y: 0 })}><RotateCcw className="h-3.5 w-3.5" /></button>}
+        </div>
+      )}
+      {fit && (
+        <div className="pointer-events-none absolute bottom-1 left-2 right-2 flex items-center gap-2 text-[10px]" style={{ color: theme.muted }}>
+          {v.type === 'filledMap' && hasSize && vals.length > 0 && (
+            <>
+              <span className="tabular-nums">{fmt(lo < 0 ? lo : Math.min(...vals))}</span>
+              <span className="h-2 w-28 rounded-sm" style={{ background: lo < 0 ? `linear-gradient(to right, ${theme.bad}, ${mix(theme.card, color, 0.12)}, ${color})` : `linear-gradient(to right, ${mix(theme.card, color, 0.12)}, ${color})` }} />
+              <span className="tabular-nums">{fmt(Math.max(...vals))}</span>
+            </>
+          )}
+          {bubbles && hasSize && vals.length > 0 && <span className="flex items-center gap-1"><svg width={18} height={18}><circle cx={9} cy={9} r={8} fill={color} fillOpacity={0.6} /></svg>{sizeLabel}, largest {fmt(hi > 0 ? hi : lo)}</span>}
+          {missing.length > 0 && <span className="ml-auto truncate" title={missing.slice(0, 20).map(p => p.label).join(', ')}>{missing.length.toLocaleString()} not on the map ({missing.slice(0, 3).map(p => p.label).join(', ')}{missing.length > 3 ? ', …' : ''})</span>}
+        </div>
+      )}
+      <Tip tip={tip} />
+    </div>
+  );
+}

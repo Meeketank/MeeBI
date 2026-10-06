@@ -1,0 +1,160 @@
+// The big-data engine: DuckDB compiled to WebAssembly, running in its own
+// background worker. It reads CSV, Parquet and JSON files straight from disk
+// in slices (the file is never copied into memory as a whole), so files with
+// tens of millions of rows can be queried with SQL in a second or two. Only
+// the result of a query is brought into the workbook.
+//
+// Everything is bundled with the app (no CDN), so it works offline, and it is
+// loaded the first time it is needed, so normal start-up stays fast.
+
+import type { Frame } from '../engine/pipeline';
+import type { Raw } from '../engine/types';
+import { arrowToFrame, type ArrowTable } from './arrowFrame';
+
+type Duck = typeof import('@duckdb/duckdb-wasm');
+type AsyncDuckDB = import('@duckdb/duckdb-wasm').AsyncDuckDB;
+type AsyncConn = import('@duckdb/duckdb-wasm').AsyncDuckDBConnection;
+
+export interface BigColumn { name: string; type: string }
+export interface BigSource {
+  name: string; fileName: string; kind: 'csv' | 'parquet' | 'json'; rows: number; columns: BigColumn[]; bytes: number;
+  /** text files up to MEMORY_LIMIT are parsed once into DuckDB's compressed columnar store; larger ones (and Parquet) are read from disk per query */
+  inMemory: boolean;
+}
+
+const MEMORY_LIMIT = 800_000_000;
+
+let ready: Promise<{ duck: Duck; db: AsyncDuckDB; conn: AsyncConn }> | null = null;
+const sources = new Map<string, BigSource>();
+
+export function bigFileKind(name: string): BigSource['kind'] | null {
+  const n = name.toLowerCase();
+  if (/\.(parquet|pq)$/.test(n)) return 'parquet';
+  if (/\.(csv|tsv|txt)(\.gz)?$/.test(n)) return 'csv';
+  if (/\.(json|jsonl|ndjson)(\.gz)?$/.test(n)) return 'json';
+  return null;
+}
+
+/** A SQL-safe view name from a file name: "Sales 2024 (final).csv" → sales_2024_final */
+export function viewName(fileName: string, taken: Iterable<string> = sources.keys()): string {
+  const base = (fileName.replace(/\.(gz)$/i, '').replace(/\.[a-z0-9]+$/i, '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'data').replace(/^(\d)/, 't_$1');
+  const used = new Set([...taken].map(x => x.toLowerCase()));
+  if (!used.has(base)) return base;
+  for (let i = 2; ; i++) if (!used.has(`${base}_${i}`)) return `${base}_${i}`;
+}
+
+const qi = (s: string) => '"' + s.replace(/"/g, '""') + '"';
+const qs = (s: string) => `'${s.replace(/'/g, "''")}'`;
+
+async function engine() {
+  if (!ready) {
+    ready = (async () => {
+      const duck = await import('@duckdb/duckdb-wasm');
+      const [{ default: wasm }, { default: workerUrl }] = await Promise.all([
+        import('@duckdb/duckdb-wasm/dist/duckdb-eh.wasm?url'),
+        import('@duckdb/duckdb-wasm/dist/duckdb-browser-eh.worker.js?url'),
+      ]);
+      const worker = new Worker(workerUrl);
+      const db = new duck.AsyncDuckDB(new duck.VoidLogger(), worker);
+      await db.instantiate(wasm);
+      await db.open({ query: { castBigIntToDouble: true, castDecimalToDouble: true } });
+      const conn = await db.connect();
+      return { duck, db, conn };
+    })();
+    ready.catch(() => { ready = null; });
+  }
+  return ready;
+}
+
+export const bigEngineLoaded = () => !!ready;
+
+function readerFor(kind: BigSource['kind'], file: string) {
+  if (kind === 'parquet') return `read_parquet(${qs(file)})`;
+  if (kind === 'json') return `read_json_auto(${qs(file)})`;
+  return `read_csv_auto(${qs(file)}, sample_size = 20000)`;
+}
+
+/** Make a file queryable as a view. The file stays on disk and is read in slices. */
+export async function openBigFile(file: File, name?: string): Promise<BigSource> {
+  const kind = bigFileKind(file.name);
+  if (!kind) throw new Error(`${file.name} is not a CSV, Parquet or JSON file.`);
+  const { duck, db, conn } = await engine();
+  const view = name ?? viewName(file.name);
+  const registered = `${view}__${file.name.replace(/[^A-Za-z0-9._-]/g, '_')}`;
+  await db.registerFileHandle(registered, file, duck.DuckDBDataProtocol.BROWSER_FILEREADER, true);
+  const inMemory = kind !== 'parquet' && file.size <= MEMORY_LIMIT;
+  await conn.query(`DROP VIEW IF EXISTS ${qi(view)}`).catch(() => undefined);
+  await conn.query(`DROP TABLE IF EXISTS ${qi(view)}`).catch(() => undefined);
+  await conn.query(`CREATE ${inMemory ? 'TABLE' : 'VIEW'} ${qi(view)} AS SELECT * FROM ${readerFor(kind, registered)}`);
+  const desc = await conn.query(`DESCRIBE ${qi(view)}`) as unknown as ArrowTable;
+  const d = arrowToFrame(desc);
+  const columns = d.rows.map(r => ({ name: String(r[0]), type: String(r[1]) }));
+  const count = arrowToFrame(await conn.query(`SELECT COUNT(*) FROM ${qi(view)}`) as unknown as ArrowTable);
+  const src: BigSource = { name: view, fileName: file.name, kind, rows: Number(count.rows[0]?.[0] ?? 0), columns, bytes: file.size, inMemory };
+  sources.set(view, src);
+  return src;
+}
+
+export const bigSources = () => [...sources.values()];
+
+/** Copy a workbook table into the engine so SQL can join it with big files. */
+export async function loadFrameIntoEngine(name: string, f: Frame): Promise<void> {
+  const { db, conn } = await engine();
+  const file = `__wb_${name}.json`;
+  const recs = f.rows.map(r => Object.fromEntries(f.headers.map((h, i) => [h, r[i] ?? null])));
+  await db.registerFileText(file, JSON.stringify(recs));
+  await conn.query(`CREATE OR REPLACE TABLE ${qi(name)} AS SELECT * FROM read_json_auto(${qs(file)}, format = 'array')`);
+  await db.dropFile(file);
+}
+
+export interface SqlResult { frame: Frame; total: number; ms: number; truncated: boolean }
+
+/** Run SQL and bring back up to `limit` rows (the total row count is reported too). */
+export async function runBigSql(sql: string, limit: number): Promise<SqlResult> {
+  const { conn } = await engine();
+  const t0 = performance.now();
+  const body = sql.trim().replace(/;\s*$/, '');
+  if (!/^\s*(select|with|from|values|table|describe|show|summarize|pivot|unpivot)\b/i.test(body)) {
+    // statements (CREATE, INSERT, SET …) run as written
+    const res = await conn.query(body) as unknown as ArrowTable;
+    const frame = arrowToFrame(res, limit);
+    return { frame, total: res.numRows, ms: performance.now() - t0, truncated: res.numRows > limit };
+  }
+  const res = await conn.query(`SELECT * FROM (${body}) AS q LIMIT ${limit + 1}`) as unknown as ArrowTable;
+  let total = res.numRows;
+  const truncated = total > limit;
+  if (truncated) total = Number(arrowToFrame(await conn.query(`SELECT COUNT(*) FROM (${body}) AS q`) as unknown as ArrowTable).rows[0]?.[0] ?? total);
+  return { frame: arrowToFrame(res, limit), total, ms: performance.now() - t0, truncated };
+}
+
+/** Rows of a Parquet file already in memory (downloaded from a link, or picked as a file). */
+export async function parquetBytesToFrame(bytes: Uint8Array, limit: number): Promise<SqlResult> {
+  const { db } = await engine();
+  const file = `__pq_${Date.now()}_${Math.random().toString(36).slice(2)}.parquet`;
+  await db.registerFileBuffer(file, bytes.slice());
+  try { return await runBigSql(`SELECT * FROM read_parquet(${qs(file)})`, limit); }
+  finally { await db.dropFile(file).catch(() => undefined); }
+}
+
+export async function cancelBigSql() { if (ready) { const { conn } = await ready; await conn.cancelSent(); } }
+
+/** Write a query result to a Parquet file (compressed, columnar). */
+export async function exportParquet(sql: string): Promise<Uint8Array> {
+  const { db, conn } = await engine();
+  const out = `__out_${Date.now()}.parquet`;
+  await db.registerEmptyFileBuffer(out);
+  await conn.query(`COPY (${sql.trim().replace(/;\s*$/, '')}) TO ${qs(out)} (FORMAT PARQUET, COMPRESSION ZSTD)`);
+  const bytes = await db.copyFileToBuffer(out);
+  await db.dropFile(out);
+  return bytes;
+}
+
+/** Write rows to Parquet (used for "Save table as Parquet"). */
+export async function frameToParquet(f: Frame): Promise<Uint8Array> {
+  const name = `__export_${Date.now()}`;
+  await loadFrameIntoEngine(name, f);
+  try { return await exportParquet(`SELECT * FROM ${qi(name)}`); }
+  finally { const { conn } = await engine(); await conn.query(`DROP TABLE IF EXISTS ${qi(name)}`); }
+}
+
+export type { Raw };

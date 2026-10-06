@@ -1,0 +1,41 @@
+import type { FieldRef, Visual, VisualFilter } from '../types';
+import type { AnalystResult } from '../analyst';
+import type { QueryResult } from '../query';
+import type { Plan } from './read';
+
+/** What an answer was about, so "what about Furniture?" or "and in 2023?" can carry on from it. */
+export interface Topic {
+  values: FieldRef[];
+  dim?: FieldRef;
+  filters: VisualFilter[];
+  plan?: Plan;
+  /** the chart the answer was about, when it was one on the page */
+  visualId?: string;
+  /** the item the answer named first (the highest month, the top customer) */
+  lead?: { field: FieldRef; key: string; label: string };
+}
+
+export interface Reply {
+  /** the answer, in a few plain sentences */
+  text: string;
+  /** supporting points, each a sentence */
+  points: string[];
+  /** a chart of the answer, to show and add to a report */
+  visual?: Omit<Visual, 'id' | 'layout'>;
+  /** a deeper business answer (findings, actions, tables) shown below the text */
+  analyst?: AnalystResult;
+  /** questions worth asking next */
+  followUps: string[];
+  topic?: Topic;
+  /** how sure the reading is, 0 to 1 */
+  confidence: number;
+  /** the question could mean more than one thing: each choice asks it one way */
+  choices?: { label: string; ask: string }[];
+}
+
+/** A visual on the page being looked at, with its numbers for the current filters. */
+export interface SeenVisual { v: Visual; res: QueryResult | null; filters: VisualFilter[] }
+
+export interface PageSeen { name: string; visuals: SeenVisual[]; selectedId?: string }
+
+export interface Turn { question: string; reply: Reply }

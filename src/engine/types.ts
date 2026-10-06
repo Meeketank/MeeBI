@@ -1,0 +1,526 @@
+// Core data model for MeeBI.
+//
+// A Workbook holds Sheets (the spreadsheet side, like Excel) plus a data model
+// (Tables, Relationships, Measures) and Reports (the dashboard side, like
+// Power BI). Tables are named regions on sheets, so editing a cell in the grid
+// immediately flows through to pivots and reports.
+
+import type { SavedQuery } from './queries';
+
+export type ErrorCode = '#NULL!' | '#DIV/0!' | '#VALUE!' | '#REF!' | '#NAME?' | '#NUM!' | '#N/A' | '#SPILL!' | '#CALC!' | '#CIRC!';
+
+export class CellError {
+  constructor(public readonly code: ErrorCode, public readonly detail?: string) {}
+  toString() { return this.code; }
+}
+
+export const isError = (v: unknown): v is CellError => v instanceof CellError;
+
+/** A scalar value as stored or computed. Dates are Excel serial numbers. */
+export type Scalar = number | string | boolean | null;
+export type Value = Scalar | CellError;
+/** Raw cell input: a literal, or a string starting with "=" for a formula. */
+export type Raw = Scalar;
+
+export interface Range { r1: number; c1: number; r2: number; c2: number }
+export interface CellAddr { r: number; c: number }
+
+export type HAlign = 'left' | 'center' | 'right' | 'justify' | 'fill' | 'centerAcross' | 'distributed';
+export type VAlign = 'top' | 'middle' | 'bottom';
+
+export interface BorderSpec { t?: string; r?: string; b?: string; l?: string }
+export type LineStyle = 'hair' | 'thin' | 'dotted' | 'dashed' | 'dashDot' | 'medium' | 'mediumDashed' | 'thick' | 'double';
+/** Excel fill patterns (the Pattern Style list in Format Cells → Fill). */
+export type FillPattern =
+  | 'gray125' | 'gray0625' | 'lightGray' | 'mediumGray' | 'darkGray'
+  | 'lightHorizontal' | 'lightVertical' | 'lightDown' | 'lightUp' | 'lightGrid' | 'lightTrellis'
+  | 'darkHorizontal' | 'darkVertical' | 'darkDown' | 'darkUp' | 'darkGrid' | 'darkTrellis';
+
+export interface CellStyle {
+  b?: boolean; i?: boolean; u?: boolean; s?: boolean;
+  fc?: string;        // font colour
+  bg?: string;        // fill colour
+  fs?: number;        // font size (px)
+  ff?: string;        // font family
+  ha?: HAlign; va?: VAlign;
+  wrap?: boolean;
+  nf?: string;        // Excel-style number format code
+  bd?: BorderSpec;
+  indent?: number;
+  /** line style per border side (thin when unset) */
+  bds?: Partial<Record<keyof BorderSpec, LineStyle>>;
+  /** diagonal borders: colour of the line going up (bottom-left to top-right) and down */
+  dg?: { up?: string; down?: string; style?: LineStyle };
+  u2?: boolean;       // double underline
+  sup?: boolean;      // superscript
+  sub?: boolean;      // subscript
+  /** text angle in degrees, -90 to 90 (positive turns counterclockwise, like Excel) */
+  rot?: number;
+  /** stacked vertical text */
+  vert?: boolean;
+  /** shrink the font so the text fits the cell */
+  shrink?: boolean;
+  /** fill pattern drawn in `pc` over the fill colour */
+  pat?: FillPattern;
+  pc?: string;
+  /** two-colour gradient fill */
+  grad?: { c1: string; c2: string; dir: 'h' | 'v' | 'up' | 'down' | 'center' };
+  /** hide the formula in the formula bar when the sheet is protected */
+  hideFx?: boolean;
+}
+
+export type FilterCriterion =
+  | { kind: 'values'; values: string[] }              // keep only these display strings
+  | { kind: 'condition'; op: CondOp; value: string; value2?: string };
+
+export type CondOp = 'eq' | 'neq' | 'has' | 'hasNot' | 'gt' | 'gte' | 'lt' | 'lte' | 'between' | 'contains' | 'notContains' | 'begins' | 'ends' | 'blank' | 'notBlank' | 'top10' | 'aboveAvg' | 'belowAvg' | 'duplicate' | 'unique' | 'bottom10' | 'top10pct' | 'bottom10pct';
+
+export interface AutoFilter {
+  range: Range;                                       // header row is range.r1
+  criteria: Record<number, FilterCriterion>;          // keyed by absolute column
+}
+
+export type CondFormatInput =
+  | { kind: 'rule'; range: Range; op: CondOp; value: string; value2?: string; style: CellStyle }
+  | { kind: 'scale'; range: Range; min: string; mid?: string; max: string }
+  | { kind: 'bar'; range: Range; color: string }
+  | { kind: 'icons'; range: Range; set: IconSet; reverse?: boolean };
+/** Conditional-format icon sets (Home → Conditional formatting → Icon sets). */
+export type IconSet = 'arrows3' | 'arrows4' | 'arrows5' | 'triangles3' | 'traffic3' | 'signs3' | 'symbols3' | 'flags3' | 'stars3' | 'ratings4' | 'ratings5' | 'quarters5';
+export type CondFormat = CondFormatInput & { id: string };
+
+export interface Sheet {
+  id: string;
+  name: string;
+  rows: Raw[][];                         // sparse; rows[r]?.[c]
+  styles: Record<string, CellStyle>;     // "r:c" -> style
+  colStyles: Record<number, CellStyle>;  // column-wide defaults (e.g. date format)
+  colWidths: Record<number, number>;
+  rowHeights: Record<number, number>;
+  hiddenCols: Record<number, boolean>;
+  hiddenRows: Record<number, boolean>;   // manually hidden (filter hiding is computed)
+  merges: Range[];
+  freeze: { rows: number; cols: number };
+  filter?: AutoFilter;
+  condFormats: CondFormat[];
+  rowCount: number;                      // grid extent shown (grows as needed)
+  colCount: number;
+  showGridlines?: boolean;
+  gridColor?: string;                    // gridline colour (default light grey)
+  tabColor?: string;
+  hidden?: boolean;                      // hidden sheet: no tab, still usable in formulas (right-click a tab → Unhide)
+  validations?: DataValidation[];
+  headerBlocks?: Range[];                // tables found by auto-format (heading row first); their heading stays in view while scrolling
+  notes?: Record<string, string>;        // "r:c" -> cell note (the yellow hover kind)
+  comments?: Record<string, CommentThread>; // "r:c" -> threaded comment conversation
+  links?: Record<string, string>;        // "r:c" -> hyperlink URL
+  protected?: boolean;                   // sheet protection (locked cells can't be edited)
+  unlocked?: Record<string, boolean>;    // cells left editable on a protected sheet
+  charts?: SheetChart[];                 // charts floating over the cells
+  objects?: SheetObject[];               // shapes, text boxes, pictures, slicers and timelines over the cells
+  sparklines?: Sparkline[];              // tiny charts drawn inside cells
+  pageSetup?: PageSetup;                 // printing (Page Layout tab)
+  scriptOutput?: boolean;                // made by a Python script's meebi.set_table (the next run replaces it)
+}
+
+export interface PageSetup {
+  area?: Range;                          // print area (default: used range)
+  orientation?: 'portrait' | 'landscape';
+  paper?: 'a4' | 'letter' | 'legal' | 'a3';
+  margins?: 'normal' | 'narrow' | 'wide';
+  fit?: 'none' | 'width';
+  gridlines?: boolean;
+  headings?: boolean;
+  repeatRows?: number;                   // header rows repeated on every page
+  center?: boolean;
+  /** header and footer text, left/centre/right; codes &[Page] &[Pages] &[Date] &[Time] &[Sheet] &[File] */
+  header?: { l?: string; c?: string; r?: string };
+  footer?: { l?: string; c?: string; r?: string };
+}
+
+export type ShapeKind = 'rect' | 'roundRect' | 'ellipse' | 'triangle' | 'rightTriangle' | 'diamond' | 'pentagon' | 'hexagon' | 'star' | 'arrowRight' | 'arrowLeft' | 'arrowUp' | 'arrowDown' | 'chevron' | 'callout' | 'line' | 'heart' | 'plus';
+
+/** Something floating over the cells, positioned in unzoomed pixels from A1 like a chart. */
+export interface SheetObject {
+  id: string;
+  kind: 'shape' | 'textbox' | 'wordart' | 'picture' | 'slicer' | 'timeline';
+  x: number; y: number; w: number; h: number;
+  shape?: ShapeKind;
+  fill?: string;
+  stroke?: string;
+  text?: string;
+  fontSize?: number;
+  color?: string;
+  bold?: boolean;
+  italic?: boolean;
+  align?: 'left' | 'center' | 'right';
+  /** pictures: a data: URL */
+  src?: string;
+  /** slicers and timelines: the data (header row first) and the absolute column they filter */
+  range?: Range;
+  col?: number;
+  title?: string;
+}
+
+/** A Line, Column or Win/Loss sparkline in one cell, from a row or column of numbers. */
+export interface Sparkline {
+  id: string;
+  type: 'line' | 'column' | 'winloss';
+  data: Range;
+  at: { r: number; c: number };
+  color?: string;
+  /** mark the highest and lowest points, and negatives */
+  high?: boolean;
+  low?: boolean;
+  markers?: boolean;
+}
+
+export type SummarizeFn = 'count' | 'sum' | 'avg' | 'min' | 'max' | 'countDistinct';
+/** One number per X-axis value: fn of a column (offset in the range), or a row count when value is unset. */
+export interface ChartMeasure { value?: number; fn: SummarizeFn }
+/**
+ * A chart built from fields: X axis = `by` (a column offset in the range), Y axis = the measure
+ * (value/fn) plus any `extra` measures, optionally split into one series per value of `split`.
+ */
+export interface ChartSummary extends ChartMeasure {
+  by: number;
+  extra?: ChartMeasure[];
+  split?: number;
+  /** order of the X-axis values: biggest first (default), A→Z / oldest→newest, or as they appear */
+  sort?: 'value' | 'label' | 'none';
+}
+export type SheetChartType =
+  | 'column' | 'stackedColumn' | 'percentColumn' | 'bar' | 'stackedBar' | 'percentBar'
+  | 'line' | 'lineMarkers' | 'smoothLine' | 'stackedLine' | 'stepLine' | 'area' | 'stackedArea' | 'percentArea'
+  | 'combo' | 'comboArea' | 'pie' | 'donut' | 'halfDonut' | 'polarArea' | 'sunburst' | 'treemap'
+  | 'scatter' | 'scatterLines' | 'bubble' | 'radar' | 'filledRadar'
+  | 'histogram' | 'pareto' | 'boxWhisker' | 'waterfall' | 'funnel' | 'stock' | 'gauge' | 'kpi' | 'heatmap';
+
+/** An Excel-style chart placed on a sheet, drawn from a cell range. */
+export interface SheetChart {
+  id: string;
+  type: SheetChartType;
+  source: { sheetId: string; range: Range };
+  title?: string;
+  /** position and size in unzoomed pixels, relative to cell A1 */
+  x: number; y: number; w: number; h: number;
+  seriesInRows?: boolean;
+  /** group identical values: by = column offset in the range, value = column offset to aggregate (none = count rows) */
+  summarize?: ChartSummary;
+  /** inserted with nothing picked yet: shows a prompt until fields are chosen in Edit */
+  blank?: boolean;
+  legend?: 'top' | 'bottom' | 'right' | 'none';
+  dataLabels?: boolean;
+  trendline?: boolean;
+  /** colour theme (index into CHART_PALETTES) */
+  palette?: number;
+  xTitle?: string;
+  yTitle?: string;
+  /** hide the value gridlines */
+  noGridlines?: boolean;
+  /** histogram: number of bins (automatic when unset) */
+  bins?: number;
+  /** gauge: the maximum (automatic when unset) and an optional target needle */
+  max?: number;
+  target?: number;
+}
+
+/** One message in a threaded comment. `at` is a JS timestamp. */
+export interface CommentReply { id: string; author: string; text: string; at: number }
+/** A comment conversation on a cell: the first reply starts it; resolved threads stay but are greyed out. */
+export interface CommentThread { id: string; replies: CommentReply[]; resolved?: boolean }
+
+export type ValidationRule =
+  | { kind: 'list'; source: string }                       // "a,b,c" or "=Sheet1!A1:A9" / "=Table[Col]"
+  | { kind: 'whole' | 'decimal' | 'date' | 'time' | 'textLength'; op: 'between' | 'notBetween' | 'eq' | 'neq' | 'gt' | 'lt' | 'gte' | 'lte'; v1: string; v2?: string }
+  | { kind: 'custom'; formula: string };                   // formula evaluated for the cell, TRUE = valid
+
+export interface DataValidation {
+  id: string;
+  range: Range;
+  rule: ValidationRule;
+  allowBlank: boolean;
+  strict: boolean;          // reject invalid input (otherwise warn)
+  /** Stop rejects, Warning asks "Continue?", Information just tells (default from `strict`). */
+  errorStyle?: 'stop' | 'warning' | 'information';
+  inputTitle?: string;
+  inputMessage?: string;
+  errorTitle?: string;
+  errorMessage?: string;
+  /** show the input message while the cell is selected (default on) */
+  showInput?: boolean;
+  /** list rules: show the in-cell dropdown arrow (default on) */
+  dropdown?: boolean;
+}
+
+export interface NamedRange { name: string; ref: string; comment?: string }  // ref is a formula body, e.g. Sheet1!$A$1:$A$10 or 0.18
+
+export interface Macro {
+  id: string;
+  name: string;
+  code: string;             // JavaScript run with the MeeBI macro API, or Python when lang is "python"
+  lang?: 'js' | 'python';
+  shortcut?: string;        // e.g. "Ctrl+Shift+M"
+  description?: string;
+  english?: string;         // plain-English source when the macro was written in English
+}
+
+/** An Excel-style table: header row + data rows below, over a span of columns. */
+export interface Table {
+  id: string;
+  name: string;            // used in structured refs: Sales[Revenue]
+  sheetId: string;
+  headerRow: number;
+  c1: number;
+  c2: number;
+  endRow: number;          // last data row (inclusive); kept in sync with data
+  banded?: boolean;
+  color?: string;
+  /** loaded from a web link: refreshed on demand or every `every` minutes */
+  web?: { url: string; every?: number };
+  /** Marked as the date table (made by the calendar builder): its Date column is the key. */
+  dateTable?: { column: string; fiscalYearStart: number };
+}
+
+export interface Relationship {
+  id: string;
+  fromTable: string;       // many side (fact), table id
+  fromColumn: string;
+  toTable: string;         // one side (dimension), table id
+  toColumn: string;
+  active: boolean;
+  /** 'both': the many side filters the one side too (bidirectional). Default single. */
+  crossFilter?: 'single' | 'both';
+  /** Default many to one. One to one relationships filter both ways. */
+  cardinality?: RelCardinality;
+}
+
+export type RelCardinality = 'manyToOne' | 'oneToOne' | 'manyToMany';
+
+export interface Measure {
+  id: string;
+  name: string;
+  tableId: string;         // home table (for organisation only)
+  formula: string;         // e.g. SUM(Sales[Revenue]) / SUM(Sales[Units])
+  format?: string;
+  /** Display folder, nested with backslashes like Power BI: "Financials\\Margins". */
+  folder?: string;
+  description?: string;
+}
+
+/**
+ * A calculation group: items such as YoY % or YTD that apply to any measure
+ * through SELECTEDMEASURE(), so the formula is written once.
+ */
+export interface CalcGroup {
+  id: string;
+  name: string;            // used like a table: CALCULATE([Sales], 'Time Calcs'[Name] = "YTD")
+  column?: string;         // the item column name, "Name" by default
+  precedence?: number;
+  items: CalcItem[];
+}
+
+export interface CalcItem {
+  id: string;
+  name: string;
+  formula: string;         // e.g. CALCULATE(SELECTEDMEASURE(), DATESYTD(Calendar[Date]))
+  format?: string;         // overrides the measure's format, e.g. 0.0% for YoY %
+}
+
+// ── Reports ────────────────────────────────────────────────────────────────
+
+export type Agg = 'sum' | 'avg' | 'count' | 'countDistinct' | 'min' | 'max' | 'median' | 'first' | 'none';
+export type DateLevel = 'year' | 'quarter' | 'month' | 'yearMonth' | 'day' | 'weekday';
+
+export interface FieldRef {
+  table?: string;          // table id (column field)
+  column?: string;
+  measure?: string;        // measure id
+  agg?: Agg;               // for column fields used as values
+  dateLevel?: DateLevel;   // for date columns used as categories
+  label?: string;          // display override
+  calcItem?: string;       // calculation item id applied to a measure (calculation groups)
+}
+
+export type VisualType =
+  | 'card' | 'multiCard' | 'bar' | 'column' | 'stackedBar' | 'stackedColumn' | 'percentColumn'
+  | 'line' | 'area' | 'combo' | 'pie' | 'donut' | 'scatter' | 'waterfall' | 'funnel' | 'gauge'
+  | 'table' | 'matrix' | 'slicer' | 'text' | 'treemap' | 'narrative' | 'kpi' | 'decomposition'
+  | 'filledMap' | 'map' | 'sankey' | 'gantt' | 'boxPlot' | 'histogram' | 'heatmap' | 'bullet' | 'radar' | 'ribbon' | 'keyInfluencers' | 'qa';
+
+export interface VisualFilter {
+  field: FieldRef;
+  values?: string[];                  // keep these category keys
+  op?: CondOp; value?: string; value2?: string;
+  group?: boolean;                    // set by the visual's own rows and columns (ALLSELECTED removes only these)
+}
+
+export interface Visual {
+  id: string;
+  type: VisualType;
+  title?: string;
+  layout: { x: number; y: number; w: number; h: number };
+  category: FieldRef[];     // axis / rows / slicer field
+  series?: FieldRef;        // legend / matrix columns
+  values: FieldRef[];       // measures / aggregated columns
+  secondary?: FieldRef[];   // combo line values, gauge target, scatter y, KPI target
+  multiples?: FieldRef;     // small multiples: one small chart per value of this field
+  filters: VisualFilter[];
+  sort?: { by: 'category' | 'value'; dir: 'asc' | 'desc' };
+  topN?: number;
+  format: {
+    showLabels?: boolean;
+    showLegend?: boolean;
+    color?: string;
+    palette?: string[];
+    numberFormat?: string;
+    text?: string;          // text box content
+    fontSize?: number;
+    slicerStyle?: 'list' | 'dropdown' | 'buttons' | 'horizontal' | 'between';
+    singleSelect?: boolean; // slicers: one item at a time
+    allPages?: boolean;     // slicers: the selection filters every page of the report, not only this one
+    target?: number;        // gauge max
+    trend?: boolean;        // linear trend line
+    forecast?: number;      // periods to forecast along the trend
+    colorScale?: boolean;   // table/matrix background scale
+    dataBars?: boolean;     // table/matrix bars behind the numbers
+    stepped?: boolean;      // matrix: stepped (indented) rows; false shows one column per row field
+    subtotals?: boolean;    // matrix: subtotals on parent rows (default on)
+    interactions?: 'filter' | 'none';   // how this visual reacts when another visual is clicked
+    syncGroup?: string;     // slicers: slicers in the same group share their selection across pages
+    tooltipPage?: string;   // report page shown as the hover tooltip
+    multiplesCols?: number; // small multiples: charts per row (automatic when empty)
+    lowerIsBetter?: boolean;// KPI: a value below target is good (costs, returns, days)
+    treePath?: { dim: number; key?: string }[];  // decomposition tree: the expanded path
+    refLines?: { kind: 'constant' | 'average' | 'median' | 'percentile' | 'min' | 'max'; value?: number; pct?: number; label?: string; color?: string; axis?: 'x' | 'y' }[]; // analytics: reference lines
+    band?: boolean;         // analytics: confidence band around the forecast
+    clusters?: number | 'auto'; // analytics: k-means clusters on a scatter chart
+    bins?: number;          // histogram: number of bins (automatic when empty)
+    question?: string;      // Q&A visual: the question asked
+    positive?: string;      // key influencers: the value whose share is analysed, for a text column
+  };
+}
+
+export interface ReportPage {
+  id: string;
+  name: string;
+  visuals: Visual[];
+  filters: VisualFilter[];  // page-level filters
+  drillThrough?: FieldRef[];  // this page is a drill-through target for these fields
+  tooltip?: boolean;          // this page is a tooltip page (shown when hovering other visuals)
+  hidden?: boolean;           // hidden while presenting
+}
+
+/** Colours of a report. Same shape as the useful part of a Power BI theme file. */
+export interface ReportTheme {
+  name: string;
+  dataColors: string[];
+  background: string;   // canvas behind the visuals
+  card: string;         // visual background
+  foreground: string;   // titles and numbers
+  muted: string;        // axis labels and secondary text
+  grid: string;         // gridlines
+  border: string;       // visual borders
+  accent: string;       // selections, slicer buttons
+  good: string;         // KPI on target
+  bad: string;          // KPI off target
+  dark?: boolean;
+}
+
+export interface Report {
+  id: string;
+  name: string;
+  pages: ReportPage[];
+  theme?: ReportTheme;
+  kioskSeconds?: number;      // kiosk mode: seconds on each page before moving to the next
+}
+
+export interface PivotDef {
+  id: string;
+  name: string;
+  tableId: string;
+  rows: FieldRef[];
+  cols: FieldRef[];
+  values: FieldRef[];
+  filters: VisualFilter[];
+  showRowTotals: boolean;
+  showColTotals: boolean;
+  showSubtotals: boolean;
+  valueDisplay?: 'raw' | 'pctGrand' | 'pctRow' | 'pctCol';
+}
+
+export interface WorkbookSettings {
+  dateOrder: 'dmy' | 'mdy' | 'ymd';
+  currency: string;         // e.g. "₹", "$"
+  currencyCode?: string;    // ISO code of the default currency, e.g. "INR"
+  locale: string;
+  /** month the fiscal year starts, 1 to 12 (default 1); 4 means April to March. FY2026 is the year ending in 2026 */
+  fiscalYearStart?: number;
+  /** iterative calculation for circular models (e.g. interest on average debt) */
+  calc?: { iterate: boolean; maxIterations: number; maxChange: number };
+}
+
+/** A named set of input values (Scenario Manager): Base, Bull, Bear… */
+export interface Scenario {
+  id: string;
+  name: string;
+  sheetId: string;
+  /** the input cells and the value each takes in this scenario */
+  cells: { r: number; c: number; v: Scalar }[];
+  comment?: string;
+}
+
+/** Exchange rates saved with the workbook; downloaded only when the person asks. */
+export interface FxRates {
+  base: string;                       // e.g. "USD"
+  rates: Record<string, number>;      // units of each currency per 1 base
+  at: string;                         // ISO time they were downloaded or typed
+  source: string;                     // where they came from ("open.er-api.com", "manual")
+}
+
+export interface Workbook {
+  id: string;
+  name: string;
+  sheets: Sheet[];
+  tables: Table[];
+  relationships: Relationship[];
+  measures: Measure[];
+  calcGroups?: CalcGroup[];
+  /** Positions of table cards on the model diagram, by table id. */
+  modelLayout?: Record<string, { x: number; y: number }>;
+  reports: Report[];
+  pivots: PivotDef[];
+  settings: WorkbookSettings;
+  names?: NamedRange[];
+  macros?: Macro[];
+  recipes?: Record<string, RecipeStep[]>;   // table id → recorded data-prep steps (replayed on refresh)
+  queries?: SavedQuery[];                   // Get data: sources + applied steps, loaded into tables (refreshed only when asked)
+  alerts?: DataAlert[];
+  fx?: FxRates;
+  /** the VBA project of an opened .xlsm (base64), written back when exporting as .xlsm */
+  vbaProject?: string;
+  /** Scenario Manager: named sets of input values */
+  scenarios?: Scenario[];
+  version: number;          // file format version
+}
+
+/** One recorded data-preparation step for a table. */
+export type RecipeStep =
+  | { kind: 'transform'; column: string; op: 'trim' | 'upper' | 'lower' | 'proper' | 'toNumber' | 'toDate' | 'toText' | 'fillDown' | 'replace' | 'clean'; arg?: { find?: string; replace?: string } }
+  | { kind: 'unify'; column: string; map: Record<string, string>; auto?: boolean }   // auto: also unify new variants (most common spelling wins)
+  | { kind: 'calc'; name: string; formula: string }
+  | { kind: 'dedupe' }
+  | { kind: 'dropBlankRows' };
+
+/** A data alert: notify when a number crosses a threshold. */
+export interface DataAlert {
+  id: string;
+  name: string;
+  field: FieldRef;          // measure or aggregated column
+  op: 'gt' | 'lt' | 'gte' | 'lte' | 'changeUp' | 'changeDown';
+  value: number;            // threshold (or % for change ops, e.g. 10 = 10%)
+  enabled: boolean;
+}
+
+export const FILE_FORMAT = 'MEEBI_WORKBOOK';
+export const FILE_VERSION = 2;

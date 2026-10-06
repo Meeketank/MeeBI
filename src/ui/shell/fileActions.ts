@@ -1,0 +1,241 @@
+import { chartToPng, readerFor } from '../grid/SheetCharts';
+import { dataForChart } from '../../engine/sheetChart';
+import { checkDataQuietly, autopilot } from '../insights/Automation';
+import { useStore } from '../../store/store';
+import { useUi } from '../../store/ui';
+import { createWorkbook } from '../../engine/workbook';
+import { mergeImport } from '../../io/importer';
+import { importFileInBackground } from '../../io/importAsync';
+import { workbookFromFile, workbookToBlob } from '../../io/persist';
+import { exportXlsx, exportCsv, downloadBlob, structToA1 } from '../../io/exporter';
+import { exportXls } from '../../io/xlsxExtras';
+import { desktop } from '../../desktop';
+import { sampleWorkbook } from '../../io/sample';
+import { setMacrosEnabled } from '../../macros/runtime';
+import { buildPowerBiProject } from '../../io/powerbi';
+import { makeZip } from '../../io/zip';
+import { PALETTE } from '../report/visualData';
+import { objectSvg, slicerValues, timelinePeriods } from '../../engine/objects';
+import { displayText } from '../grid/geometry';
+import { nextFrame } from './Loading';
+import type { SheetObject, Sheet } from '../../engine/types';
+import { isError } from '../../engine/types';
+
+export const SPREADSHEET_ACCEPT = '.xlsx,.xlsm,.xls,.ods,.csv,.tsv,.txt,.parquet';
+export const ALL_ACCEPT = `.meebi,.tank,.json,${SPREADSHEET_ACCEPT}`;
+
+export function pickFile(accept: string): Promise<File | null> {
+  return new Promise(resolve => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = accept;
+    input.onchange = () => resolve(input.files?.[0] ?? null);
+    input.addEventListener('cancel', () => resolve(null));
+    input.click();
+  });
+}
+
+const isWorkbookFile = (name: string) => /\.(meebi|tank|json)$/i.test(name);
+
+/** Parquet files and very large text files open in Big data (DuckDB) instead of the grid. */
+const BIG_FILE_BYTES = 150_000_000;
+function openInBigData(file: File): boolean {
+  const parquet = /\.(parquet|pq)$/i.test(file.name);
+  if (!parquet && !(file.size > BIG_FILE_BYTES && /\.(csv|tsv|txt)$/i.test(file.name))) return false;
+  const s = useStore.getState();
+  if (!s.started) s.newWorkbook();
+  if (!parquet) s.toast(`${file.name} is ${(file.size / 1e6).toFixed(0)} MB, so it opened in Big data. Query it with SQL and load only what you need.`, 'info');
+  useUi.getState().open('bigData', { files: [file] });
+  return true;
+}
+
+export async function openFile(file: File) {
+  const s = useStore.getState();
+  try {
+    if (isWorkbookFile(file.name)) {
+      const big = file.size > 1_000_000;
+      if (big) { useUi.getState().setLoading({ title: `Opening ${file.name}`, done: 0.1, stage: 'Unpacking the workbook' }); await nextFrame(); }
+      const { wb, note } = await workbookFromFile(file).finally(() => { if (big) useUi.getState().setLoading(null); });
+      setMacrosEnabled(!wb.macros?.length);
+      s.openWorkbook(wb, note);
+      if (wb.macros?.length) s.toast('This workbook contains macros. They stay disabled until you choose to run one.', 'info');
+      return;
+    }
+    if (openInBigData(file)) return;
+    // a file that takes more than a moment gets the loading screen, with how far along it is
+    const ui = useUi.getState();
+    const big = file.size > 300_000;
+    if (big) { ui.setLoading({ title: `Opening ${file.name}`, done: 0, stage: `Reading ${(file.size / 1e6).toFixed(1)} MB` }); await nextFrame(); }
+    const res = await importFileInBackground(file, s.wb.settings.dateOrder, (done, stage) => { if (big) ui.setLoading({ done: done * 0.9, stage }); });
+    if (big) { ui.setLoading({ done: 0.92, stage: `Setting up ${res.sheets.length > 1 ? `${res.sheets.length} sheets` : 'the sheet'}` }); await nextFrame(); }
+    const base = createWorkbook(file.name.replace(/\.[^.]+$/, ''));
+    const wb = mergeImport(base, res, true);
+    s.openWorkbook(wb);
+    if (big) { ui.setLoading({ done: 0.97, stage: 'Tidying headings, formats and widths' }); await nextFrame(); }
+    // self-formatting: tidy each imported sheet (empty rows on top, header, formats, widths)
+    const tidied = wb.sheets.map(sh => useStore.getState().autoFormat(sh.id)).filter(c => c.length);
+    if (tidied.length) useStore.setState({ undoStack: [] });   // a fresh import starts with a clean history
+    if (big) { ui.setLoading({ done: 1, stage: 'Ready' }); await nextFrame(); ui.setLoading(null); }
+    const n = wb.tables.length;
+    s.toast(`Opened ${file.name}: ${wb.sheets.length} sheet${wb.sheets.length > 1 ? 's' : ''}${n ? `, ${n} table${n > 1 ? 's' : ''} detected` : ''}.`, 'success', n ? { label: 'Autopilot: build dashboards', run: () => autopilot() } : undefined);
+    res.warnings.forEach(w => s.toast(w, 'info'));
+    setTimeout(checkDataQuietly, 400);
+  } catch (e) {
+    console.error(e);
+    useUi.getState().setLoading(null);
+    s.toast(`Couldn't open ${file.name}: ${(e as Error).message}`, 'error');
+  }
+}
+
+export async function openAnyFile() {
+  const f = await pickFile(ALL_ACCEPT);
+  if (f) await openFile(f);
+}
+
+/** Add the sheets of a spreadsheet file to the current workbook. */
+export async function importIntoWorkbook(file?: File) {
+  const f = file ?? (await pickFile(SPREADSHEET_ACCEPT));
+  if (!f) return;
+  if (openInBigData(f)) return;
+  const s = useStore.getState();
+  const ui = useUi.getState();
+  const big = f.size > 300_000;
+  try {
+    if (big) { ui.setLoading({ title: `Importing ${f.name}`, done: 0, stage: `Reading ${(f.size / 1e6).toFixed(1)} MB` }); await nextFrame(); }
+    const res = await importFileInBackground(f, s.wb.settings.dateOrder, (done, stage) => { if (big) ui.setLoading({ done: done * 0.95, stage }); });
+    if (big) { ui.setLoading({ done: 0.97, stage: 'Adding the sheets' }); await nextFrame(); }
+    const before = s.wb.sheets.length;
+    s.commit(`Import ${f.name}`, wb => mergeImport(wb, res, false));
+    const added = useStore.getState().wb.sheets.slice(before);
+    if (added[0]) s.setActiveSheet(added[0].id);
+    ui.setLoading(null);
+    s.toast(`Imported ${added.length} sheet${added.length > 1 ? 's' : ''} from ${f.name}.`, 'success');
+  } catch (e) {
+    ui.setLoading(null);
+    s.toast(`Couldn't import ${f.name}: ${(e as Error).message}`, 'error');
+  }
+}
+
+const safeName = (n: string) => n.replace(/[\\/:*?"<>|]+/g, '_').trim() || 'workbook';
+
+export async function saveWorkbookFile() {
+  const { wb, toast } = useStore.getState();
+  const blob = await workbookToBlob(wb);
+  const name = `${safeName(wb.name)}.meebi`;
+  const app = desktop();
+  if (app) {
+    try {
+      const where = await app.saveFile(blob, name);
+      if (where) toast(`Saved ${where.split(/[\\/]/).pop()}.`, 'success');
+    } catch (e) { toast(`Couldn't save: ${(e as Error).message ?? e}`, 'error'); }
+    return;
+  }
+  const picker = (window as unknown as { showSaveFilePicker?: (o: unknown) => Promise<{ createWritable(): Promise<{ write(b: Blob): Promise<void>; close(): Promise<void> }> }> }).showSaveFilePicker;
+  if (picker) {
+    try {
+      const handle = await picker({ suggestedName: name, types: [{ description: 'MeeBI workbook', accept: { 'application/octet-stream': ['.meebi'] } }] });
+      const w = await handle.createWritable();
+      await w.write(blob);
+      await w.close();
+      toast(`Saved ${name}.`, 'success');
+      return;
+    } catch (e) {
+      if ((e as Error).name === 'AbortError') return;
+    }
+  }
+  downloadBlob(blob, name);
+  toast(`Downloaded ${name}. Open it later with File > Open.`, 'success');
+}
+
+export async function exportXlsxFile() {
+  const { wb, engine, toast } = useStore.getState();
+  try {
+    toast('Preparing Excel file…', 'info');
+    const blob = await exportXlsx(wb, engine, {
+      chartImage: ch => {
+        try { return chartToPng(ch, dataForChart(readerFor(wb, engine, ch.source.sheetId), ch), ch.w, ch.h); } catch { return null; }
+      },
+      objectImage: (o, sheet) => objectToPng(o, sheet),
+    });
+    downloadBlob(blob, `${safeName(wb.name)}.${wb.vbaProject ? 'xlsm' : 'xlsx'}`);
+  } catch (e) {
+    console.error(e);
+    toast(`Excel export failed: ${(e as Error).message}`, 'error');
+  }
+}
+
+/** Excel 97-2003 (.xls): values, formulas, number formats, merges and widths. */
+export async function exportXlsFile() {
+  const { wb, engine, toast } = useStore.getState();
+  try {
+    const bytes = await exportXls(wb, (sh, r, c) => { const v = engine.getValue(sh.id, r, c); return isError(v) ? v.code : v; }, (sh, r, c, raw) => structToA1(raw, wb, engine, sh, r, c));
+    downloadBlob(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'application/vnd.ms-excel' }), `${safeName(wb.name)}.xls`);
+    toast('Saved as .xls. Charts, colours and other formatting need .xlsx.', 'info');
+  } catch (e) {
+    toast(`.xls export failed: ${(e as Error).message}`, 'error');
+  }
+}
+
+/** Draw a shape, text box, WordArt, slicer or timeline as a PNG (2x for sharpness), for the .xlsx file. */
+async function objectToPng(o: SheetObject, sheet: Sheet): Promise<string | null> {
+  if (o.kind === 'picture') return pictureToPng(o);
+  const { engine } = useStore.getState();
+  const value = (r: number, c: number) => engine.getValue(sheet.id, r, c);
+  const text = (r: number, c: number) => displayText(sheet, r, c, value(r, c));
+  const items = o.range && o.col !== undefined
+    ? o.kind === 'slicer' ? slicerValues(o.range, o.col, text) : o.kind === 'timeline' ? timelinePeriods(o.range, o.col, value, text, 'months').map(p => p.label) : []
+    : [];
+  const svg = objectSvg(o, items);
+  return drawToPng('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg), o.w, o.h);
+}
+
+/** Pictures Excel cannot hold as they are (SVG, WebP, BMP) are redrawn as PNG. */
+function pictureToPng(o: SheetObject): Promise<string | null> {
+  return o.src ? drawToPng(o.src, o.w, o.h) : Promise.resolve(null);
+}
+
+function drawToPng(src: string, w: number, h: number): Promise<string | null> {
+  return new Promise(resolve => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(w * 2)); canvas.height = Math.max(1, Math.round(h * 2));
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return resolve(null);
+        ctx.scale(2, 2);
+        ctx.drawImage(img, 0, 0, w, h);
+        resolve(canvas.toDataURL('image/png'));
+      } catch { resolve(null); }
+    };
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
+}
+
+/** Download the active dashboard and its data model as a Power BI project (.zip with a .pbip inside). */
+export function exportPowerBiFile(reportId?: string) {
+  const { wb, model, toast, activeReportId } = useStore.getState();
+  const report = wb.reports.find(r => r.id === (reportId ?? activeReportId)) ?? wb.reports[0];
+  if (!wb.tables.length) { toast('Make a table first (Insert > Table). Power BI needs at least one table of data.', 'error'); return; }
+  if (!report) { toast('Build a dashboard first, then export it to Power BI.', 'error'); return; }
+  try {
+    const out = buildPowerBiProject(wb, model, report, report.theme?.dataColors ?? PALETTE);
+    downloadBlob(new Blob([makeZip(out.entries)], { type: 'application/zip' }), `${safeName(out.name)} (Power BI).zip`);
+    toast(`Downloaded the Power BI project: ${out.tables} table${out.tables === 1 ? '' : 's'}, ${out.measures} measure${out.measures === 1 ? '' : 's'}, ${out.pages} page${out.pages === 1 ? '' : 's'}, ${out.visuals} visual${out.visuals === 1 ? '' : 's'}. Unzip it and open the .pbip file in Power BI Desktop (README.txt has the steps).`, 'success');
+  } catch (e) {
+    console.error(e);
+    toast(`Power BI export failed: ${(e as Error).message}`, 'error');
+  }
+}
+
+export function exportCsvFile() {
+  const { wb, engine, activeSheetId } = useStore.getState();
+  const sheet = wb.sheets.find(s => s.id === activeSheetId)!;
+  const csv = exportCsv(sheet, engine);
+  downloadBlob(new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' }), `${safeName(wb.name)} - ${safeName(sheet.name)}.csv`);
+}
+
+export function openSample() {
+  useStore.getState().openWorkbook(sampleWorkbook(), 'Sample workbook loaded. Explore the Sales sheet, the Data model, the pivot and the report.');
+}

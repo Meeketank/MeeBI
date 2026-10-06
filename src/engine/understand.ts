@@ -1,0 +1,386 @@
+// Data understanding: reads a table the way an analyst would before building
+// anything. Every column gets a role (identifier, date, number to total,
+// number to average, yes/no flag, ordered bucket, category, name, free text,
+// or something to ignore) and a plain-English note saying why. The table gets
+// a subject ("each row is a requisition"), its headline numbers and its best
+// ways to slice the data. Dashboards, insights, pivots and auto-format all
+// decide from this, so they agree with each other.
+
+import type { Agg, Table, Value } from './types';
+import type { ColType, Model } from './model';
+import { serialToParts } from './values';
+import { readPlaces, coordRole } from './geo';
+
+export type ColumnRole = 'id' | 'measure' | 'date' | 'flag' | 'bucket' | 'category' | 'entity' | 'text' | 'constant' | 'empty';
+export type NumberKind = 'money' | 'quantity' | 'duration' | 'rate' | 'percent' | 'score' | 'year' | 'number';
+export type DateMeaning = 'event' | 'due' | 'start' | 'end' | 'birth' | 'other';
+
+export interface ColumnProfile {
+  name: string;
+  index: number;
+  type: ColType;
+  role: ColumnRole;
+  /** how the number is best summarised: added up, or averaged (days, rates, prices…) */
+  agg?: 'sum' | 'avg';
+  kind?: NumberKind;
+  /** a 0/1 column (e.g. Offered): its total is a count and its average a rate */
+  binary?: boolean;
+  /** the value of a yes/no column worth counting (Yes, Critical, Billable…) */
+  flagValue?: string;
+  /** bucket labels in their natural order (0-7, 8-15, … > 75) */
+  bucketOrder?: string[];
+  /** several values in one cell (e.g. Java^SQL^Azure), with the separator */
+  multi?: string;
+  dateMeaning?: DateMeaning;
+  distinct: number;
+  filled: number;
+  fillRate: number;
+  /** share of rows taken by the most common value */
+  topShare: number;
+  top: { label: string; count: number }[];
+  min?: number; max?: number; mean?: number; sum?: number;
+  /** how useful the column is for slicing the data (higher is better) */
+  useful: number;
+  /** what MeeBI concluded, in plain English */
+  note: string;
+  /** a place column (countries or US states) or a coordinate (latitude, longitude) */
+  geo?: 'country' | 'state' | 'lat' | 'lon';
+}
+
+export interface TableProfile {
+  table: Table;
+  rows: number;
+  subject: { one: string; many: string };
+  columns: ColumnProfile[];
+  idCol?: ColumnProfile;
+  /** a column filled on every row, for counting rows */
+  countCol: ColumnProfile;
+  measures: ColumnProfile[];     // most important first
+  sums: ColumnProfile[];         // measures that add up
+  averages: ColumnProfile[];     // measures that are averaged
+  dates: ColumnProfile[];        // best trend date first
+  trendDate?: ColumnProfile;
+  dueDates: ColumnProfile[];
+  flags: ColumnProfile[];
+  buckets: ColumnProfile[];
+  categories: ColumnProfile[];   // best first
+  entities: ColumnProfile[];     // best first
+  multis: ColumnProfile[];
+  ignored: ColumnProfile[];
+  money?: ColumnProfile;
+  /** columns naming countries or US states, best first */
+  places: ColumnProfile[];
+  /** latitude and longitude columns, when the table has both */
+  coords?: { lat: ColumnProfile; lon: ColumnProfile };
+  /** one or two sentences describing the table */
+  story: string;
+}
+
+// ── name hints ─────────────────────────────────────────────────────────────
+
+const ID_NAME = /(^|[\s_\-./(])(id|ids|code|no|nos|num|number|key|sku|uuid|guid|ref|reference|zip|pin|pincode|postcode|phone|mobile|tel|email|e-?mail|url|link|aadhaar|pan|gstin|ifsc|account\s*no)\.?\)?$|^(id|sr|s\.?no|sl|#)$/i;
+const ID_INSIDE = /\b(id|code|uuid|guid|sku|phone|mobile|email)\b|[a-z](ID|Id|No|Code|Number|Num|Key)$/;
+
+/** A heading that names an identifier (Employee Id, Order No, Phone…): never something to add up. */
+export function isIdName(name: string): boolean { const n = name.trim(); return ID_NAME.test(n) || ID_INSIDE.test(n); }
+const MONEY = /revenue|sales|amount|amt|price|cost|profit|income|spend|payable|receivable|balance|salary|fee|fees|budget|gmv|margin|value|ctc|pay|wage|invoice|billing|bill\b|turnover|expense|tax|discount amount|net|gross|₹|\$|€|£|inr|usd|eur/i;
+const DURATION = /aging|ageing|\bage\b|days|day count|duration|tenure|experience|\byrs?\b|\byears\b|\bmonths\b|\bweeks\b|elapsed|remaining|lead\s*time|tat|turn\s*around|delay|overdue|hours|hrs|minutes|mins|time to|cycle time|wait/i;
+const RATE = /rate|price|per\b|unit cost|unit price|avg|average|mean|ratio|score|rating|grade point|percent|pct|%|index|temperature|temp\b|speed|weight|height|size|latitude|longitude|lat\b|lng\b|long\b/i;
+const QUANTITY = /qty|quantity|units|count|number of|no\. of|#|orders|items|pieces|pcs|headcount|positions|openings|open\b|offered|offers|joined|hired|sold|visits|clicks|tickets|calls|leads|stock|inventory|seats/i;
+const DUE = /\b(due|expected|target|deadline|committed|planned|eta|fulfil\w*|fulfill\w*|release|expiry|expires?|end|close by|promised|sla)\b/i;
+const START = /start|begin|from|open(ed)?\s*date|joining|onboard/i;
+const EVENT = /created|approved|order|invoice|transaction|posted|raised|logged|booked|requested|received|submitted|entry|recorded|date$/i;
+const BIRTH = /birth|dob/i;
+const ENTITY_NAME = /name|customer|client|account|vendor|supplier|partner|employee|recruiter|manager|owner|agent|rep\b|salesperson|seller|buyer|user|member|student|patient|doctor|company|project|product|item|store|branch|brand|title|role|designation|hiring/i;
+const KEY_ENTITY = /customer|client|account|vendor|supplier|partner|project|product|company|store|branch|employee|brand/i;
+const CATEGORY_NAME = /department|dept|region|zone|area|territory|state|country|city|location|branch|practice|segment|category|type|class|group|team|unit|division|bu\b|du\b|channel|source|status|stage|priority|criticality|severity|level|grade|band|tier|gender|bucket|mode|method|plan|family|line|function|vertical|domain|industry|sector|shift|quarter|month|year|allocation|billing type|staffing/i;
+const POSITIVE = /^(yes|y|true|1|active|open|critical|high|urgent|billable|approved|won|pass|passed|completed|complete|done|paid|present|eligible|selected|offered|hired|joined|success|successful|valid|enabled|on|in stock|available|delivered|closed won)$/i;
+const NEGATIVE = /^(no|n|false|0|inactive|closed|normal|low|non[\s-]?billable|rejected|lost|fail|failed|pending|incomplete|unpaid|absent|ineligible|not selected|invalid|disabled|off|out of stock|unavailable)$/i;
+const BUCKET_VALUE = /(\d+(?:\.\d+)?\s*(?:-|–|to)\s*\d+(?:\.\d+)?)|([<>≤≥]=?\s*\d+)|(\d+\s*\+)|(\b(?:under|below|over|above|less than|more than|upto|up to)\s+\d+)/i;
+
+const blank = (v: Value) => v === null || v === '' || (typeof v === 'string' && !v.trim());
+const words = (s: string) => s.replace(/[_\-./()]+/g, ' ').replace(/\s+/g, ' ').trim();
+
+/** "requisition" → "requisitions", "category" → "categories". */
+export function pluralize(w: string): string {
+  if (!w) return w;
+  if (/[^aeiou]y$/i.test(w)) return w.slice(0, -1) + 'ies';
+  if (/(s|x|z|ch|sh)$/i.test(w)) return w + 'es';
+  return w + 's';
+}
+const GENERIC_TABLE = /^(sheet|table|data|export|report|query|book|list|untitled|dataset|output|result|raw|tab)\s*\d*$/i;
+
+/** Sort key for a bucket label: "0-7" → 0, "8-15" → 8, "> 75" → 75.5, "< 5" → 4.5, "30+" → 30.5. */
+export function bucketRank(label: string): number | null {
+  const s = label.toLowerCase();
+  const m = /(-?\d+(?:\.\d+)?)/.exec(s.replace(/,/g, ''));
+  if (!m) return null;
+  let n = parseFloat(m[1]);
+  const before = s.slice(0, m.index);
+  const after = s.slice(m.index + m[1].length);
+  if (/(>|≥|over|above|more than|greater than|beyond)\s*=?\s*$/.test(before) || /^\s*\+/.test(after) || /^\s*(and|or)\s+(above|more|over)/.test(after)) n += 0.5;
+  else if (/(<|≤|under|below|less than|upto|up to|within)\s*=?\s*$/.test(before)) n -= 0.5;
+  return n;
+}
+
+/** Natural order for text that carries numbers ("Item 2" before "Item 10", "0-7" before "8-15"). */
+export function naturalCompare(a: string, b: string): number {
+  const ra = bucketRank(a), rb = bucketRank(b);
+  if (ra !== null && rb !== null) {
+    const pa = a.toLowerCase().replace(/[<>≤≥=+]|\b(under|below|over|above|more than|less than|upto|up to)\b/g, '').replace(/[\d.,\s\-–to]+.*$/, '').trim();
+    const pb = b.toLowerCase().replace(/[<>≤≥=+]|\b(under|below|over|above|more than|less than|upto|up to)\b/g, '').replace(/[\d.,\s\-–to]+.*$/, '').trim();
+    if (pa === pb && ra !== rb) return ra - rb;
+  }
+  return a.toLowerCase() < b.toLowerCase() ? -1 : a.toLowerCase() > b.toLowerCase() ? 1 : 0;
+}
+
+/** Profile one column of values (see ColumnProfile). */
+export function profileColumn(name: string, index: number, type: ColType, col: Value[], rows: number, now: number): ColumnProfile {
+  const counts = new Map<string, { label: string; count: number }>();
+  let filled = 0, nums = 0, ints = 0, sum = 0, min = Infinity, max = -Infinity, totalLen = 0, multiHits = 0;
+  const sepCount: Record<string, number> = { '^': 0, ';': 0, '|': 0 };
+  for (const v of col) {
+    if (blank(v)) continue;
+    filled++;
+    const label = typeof v === 'string' ? v.trim() : typeof v === 'boolean' ? (v ? 'TRUE' : 'FALSE') : String(v);
+    const k = label.toLowerCase();
+    const e = counts.get(k);
+    if (e) e.count++; else counts.set(k, { label, count: 1 });
+    if (typeof v === 'number') { nums++; sum += v; if (Number.isInteger(v)) ints++; if (v < min) min = v; if (v > max) max = v; }
+    if (typeof v === 'string') {
+      totalLen += label.length;
+      for (const sep of Object.keys(sepCount)) if (label.includes(sep)) sepCount[sep]++;
+    }
+  }
+  const distinct = counts.size;
+  const top = [...counts.values()].sort((a, b) => b.count - a.count);
+  const topShare = filled ? top[0].count / filled : 0;
+  const fillRate = rows ? filled / rows : 0;
+  const base: ColumnProfile = { name, index, type, role: 'text', distinct, filled, fillRate, topShare, top: top.slice(0, 8), useful: 0, note: '' };
+  const n = words(name);
+  const say = (role: ColumnRole, note: string, extra: Partial<ColumnProfile> = {}) => ({ ...base, role, note, ...extra });
+
+  if (!filled) return say('empty', 'empty, ignored');
+  if (fillRate < 0.15 && rows >= 20) return say('empty', `only ${Math.round(fillRate * 100)}% filled, ignored`);
+  if (distinct === 1 && rows > 2) {
+    const one = say('constant', `always "${top[0].label}", nothing to compare`);
+    if (type === 'number') { one.min = min; one.max = max; one.sum = sum; one.mean = sum / Math.max(1, nums); }
+    return one;
+  }
+
+  // identifiers: by name, or unique text that isn't a name
+  const unique = distinct >= filled * 0.95 && filled >= 5;
+  const idName = ID_NAME.test(n) || ID_INSIDE.test(name);
+  if (idName && (unique || distinct >= filled * 0.5 || type !== 'number' || !/amount|qty|count|total/i.test(n))) {
+    if (!(type === 'number' && !unique && distinct < 50 && distinct < filled * 0.8)) return say('id', 'an identifier, used to count but never added up');
+  }
+
+  if (type === 'date') {
+    const lo = isFinite(min) ? min : 0, hi = isFinite(max) ? max : 0;
+    const meaning: DateMeaning = BIRTH.test(n) ? 'birth' : DUE.test(n) ? 'due' : START.test(n) ? 'start' : /\b(end|closed|completed|resolved|exit|left)\b/i.test(n) ? 'end' : EVENT.test(n) ? 'event' : 'other';
+    const future = hi > now + 1;
+    const range = lo && hi ? `${fmtDate(lo)} to ${fmtDate(hi)}` : '';
+    return say('date', `a date${range ? ` (${range})` : ''}${meaning === 'due' ? ', a target date' : ''}${future && meaning !== 'due' ? ', includes future dates' : ''}`, { dateMeaning: meaning, min: lo, max: hi });
+  }
+
+  if (type === 'number') {
+    const mean = sum / Math.max(1, nums);
+    const extra: Partial<ColumnProfile> = { min, max, mean, sum };
+    // years stored as numbers (2019, 2020…) are categories
+    if (ints === nums && min >= 1900 && max <= 2100 && distinct <= 60 && /year|yr|fy|batch|session/i.test(n)) return say('category', 'a year, used to group', { ...extra, kind: 'year', useful: 40 });
+    const binary = ints === nums && min >= 0 && max <= 1 && distinct === 2;
+    if (binary) return say('measure', `a 0/1 marker: the total counts the ${n.toLowerCase()} rows and the average is a rate`, { ...extra, agg: 'sum', kind: 'quantity', binary: true });
+    let kind: NumberKind = 'number';
+    if (/%|percent|pct|share|ratio/i.test(n) || (max <= 1.0001 && min >= -1 && ints < nums * 0.5 && /rate|margin|growth|yield|discount/i.test(n))) kind = 'percent';
+    else if (DURATION.test(n)) kind = 'duration';
+    else if (MONEY.test(n) && !RATE.test(n)) kind = 'money';
+    else if (RATE.test(n)) kind = 'rate';
+    else if (QUANTITY.test(n)) kind = 'quantity';
+    else if (/score|rating|marks|points|nps|csat/i.test(n)) kind = 'score';
+    // numbers with very few distinct small integer values are often codes or ratings
+    if (kind === 'number' && ints === nums && distinct <= 6 && max <= 10 && min >= 0) kind = 'score';
+    const agg: 'sum' | 'avg' = kind === 'money' || kind === 'quantity' || kind === 'number' ? 'sum' : 'avg';
+    const what = { money: 'an amount', quantity: 'a quantity', duration: 'a length of time', rate: 'a rate or price', percent: 'a percentage', score: 'a score', year: 'a year', number: 'a number' }[kind];
+    return say('measure', `${what}, ${agg === 'sum' ? 'added up' : 'averaged (adding it up would mean nothing)'}`, { ...extra, agg, kind });
+  }
+
+  const avgLen0 = filled ? totalLen / filled : 0;
+  const twoWords = distinct === 2 && top.every(t => !POSITIVE.test(t.label) && !NEGATIVE.test(t.label) && !/^(yes|no|y|n|true|false)$/i.test(t.label));
+  // two places or groups (Goa / Pune, Male / Female) are a split, not a yes/no
+  const plainSplit = twoWords && /city|state|region|country|branch|location|zone|area|department|dept|gender|sex|team|site|office|plant|division|unit|segment|channel/i.test(n);
+  if ((type === 'bool' || distinct === 2) && !plainSplit && avgLen0 <= 45) {
+    const [a, b] = top;
+    const pos = POSITIVE.test(a.label) && !POSITIVE.test(b.label) ? a : POSITIVE.test(b.label) && !POSITIVE.test(a.label) ? b
+      : NEGATIVE.test(a.label) && !NEGATIVE.test(b.label) ? b : NEGATIVE.test(b.label) && !NEGATIVE.test(a.label) ? a : b;   // otherwise the less common value
+    const yesNo = /^(yes|no|y|n|true|false)$/i.test(pos.label);
+    return say('flag', `two values (${a.label} / ${b.label}), shown as the share that ${yesNo ? `say ${pos.label}` : `are ${pos.label}`}`, { flagValue: pos.label, useful: 50 + (CATEGORY_NAME.test(n) ? 10 : 0) + (POSITIVE.test(pos.label) && !yesNo ? 20 : 0) - Math.max(0, topShare - 0.9) * 200 });
+  }
+
+  // several values in one cell
+  const multiSep = Object.entries(sepCount).sort((x, y) => y[1] - x[1])[0];
+  if (multiSep && multiSep[1] >= filled * 0.3 && distinct > 10) multiHits = multiSep[1];
+  if (multiHits) return say('text', `a list of several values per row (separated by ${multiSep[0]}), counted value by value`, { multi: multiSep[0] });
+
+  // ordered buckets like "0-7", "8-15", "> 75"
+  const bucketish = top.filter(t => BUCKET_VALUE.test(t.label)).length;
+  if (distinct >= 3 && distinct <= 20 && bucketish >= distinct * 0.7) {
+    const order = top.map(t => t.label).sort(naturalCompare);
+    return say('bucket', `ordered groups (${order[0]} … ${order[order.length - 1]})`, { bucketOrder: order, useful: 75 });
+  }
+
+  const avgLen = filled ? totalLen / filled : 0;
+  if ((avgLen > 60 && distinct > filled * 0.5) || avgLen > 45) return say('text', 'long free text (notes or descriptions)');
+  if (unique && distinct > 30) {
+    return ENTITY_NAME.test(n) ? say('entity', 'different on almost every row, so it names each row', { useful: 5 }) : say('id', 'different on every row, used as a label');
+  }
+
+  // categories and entities
+  const nameBoost = (CATEGORY_NAME.test(n) ? 18 : 0) + (ENTITY_NAME.test(n) ? 4 : 0);
+  if (distinct <= 30) {
+    const sweet = distinct >= 3 && distinct <= 12 ? 30 : distinct <= 20 ? 18 : 8;
+    const balance = (1 - Math.max(0, topShare - 0.5) * 1.6) * 25;
+    return say('category', `${distinct} groups${topShare > 0.6 ? `, mostly "${top[0].label}" (${Math.round(topShare * 100)}%)` : ''}`, { useful: sweet + balance + nameBoost + fillRate * 15 - (avgLen > 30 ? 15 : 0) });
+  }
+  const entityScore = (ENTITY_NAME.test(n) ? 30 : 10) + (KEY_ENTITY.test(n) ? 20 : 0) + Math.min(10, distinct / 5) + fillRate * 20 - (avgLen > 35 ? 20 : 0) - (distinct > rows * 0.4 ? 15 : 0) - (distinct > rows * 0.8 ? 25 : 0);
+  return say('entity', `${distinct} different names`, { useful: entityScore });
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+function fmtDate(serial: number) { const p = serialToParts(Math.floor(serial)); return `${MONTHS[p.m - 1]} ${p.y}`; }
+
+const SUBJECT_ABBR: Record<string, string> = { emp: 'employee', empl: 'employee', cust: 'customer', inv: 'invoice', txn: 'transaction', trans: 'transaction', prod: 'product', req: 'requisition', ord: 'order', acct: 'account', acc: 'account', stu: 'student', pt: 'patient', tkt: 'ticket', po: 'purchase order', so: 'sales order', sup: 'supplier', vend: 'vendor' };
+
+function subjectOf(t: Table, cols: ColumnProfile[], sheetName?: string): { one: string; many: string } {
+  // "Requisition ID" → requisition; "Order No" → order; "Employee Code" → employee
+  // contact details (Email, Phone) and postcodes identify a row but do not say what it is
+  const id = cols.find(c => c.role === 'id' && c.distinct >= c.filled * 0.95 && c.fillRate > 0.9 && !/e-?mail|phone|mobile|tel\b|url|link|zip|pin|postcode|aadhaar|pan\b|gstin|ifsc/i.test(c.name));
+  if (id) {
+    const w = words(id.name.replace(/([a-z])([A-Z])/g, '$1 $2')).replace(/\b(id|ids|code|no|nos|num|number|key|ref|reference|sku|uuid|guid)\b\.?/gi, '').replace(/\s+/g, ' ').trim();
+    if (w && w.length <= 24 && /^[a-z ]+$/i.test(w) && !/^(s|sr|sl|serial|row|line|unique|record)$/i.test(w)) {
+      const one = w.toLowerCase().split(' ').map(x => SUBJECT_ABBR[x] ?? x).join(' ');
+      return { one, many: pluralize(one) };
+    }
+  }
+  for (const name of [t.name, sheetName]) {
+    if (!name || GENERIC_TABLE.test(name.trim())) continue;
+    const w = words(name).replace(/\b(report|data|table|sheet|list|export|v\d+|\d+|master|details?|register|log)\b/gi, '').replace(/\s+/g, ' ').trim().toLowerCase();
+    if (w && w.length <= 24 && /^[a-z ]+$/.test(w)) {
+      if (/s$/.test(w) && !/ss$/.test(w)) return { one: w.replace(/ies$/, 'y').replace(/s$/, ''), many: w };
+      return { one: w, many: pluralize(w) };
+    }
+  }
+  // "Company Name" different on every row: each row is a company
+  const named = cols.find(c => (c.role === 'entity' || c.role === 'id') && c.distinct >= c.filled * 0.95 && c.fillRate > 0.9 && /(^|[\s_])(name|title)$/i.test(c.name.trim()));
+  if (named) {
+    const w = words(named.name.replace(/([a-z])([A-Z])/g, '$1 $2')).replace(/\b(name|names|title|full)\b/gi, '').replace(/\s+/g, ' ').trim().toLowerCase();
+    if (w && w.length <= 24 && /^[a-z ]+$/.test(w) && !/^(s|sr|row|record|item)$/.test(w)) {
+      const one = w.split(' ').map(x => SUBJECT_ABBR[x] ?? x).join(' ');
+      return { one, many: pluralize(one) };
+    }
+  }
+  return { one: 'row', many: 'rows' };
+}
+
+const KIND_RANK: Record<NumberKind, number> = { money: 6, quantity: 4, duration: 5, rate: 3, percent: 3, score: 2, number: 1, year: 0 };
+
+/** Profile one table of the data model. `now` is the date serial used for "overdue" (defaults to today). */
+export function profileTable(model: Model, t: Table, now?: number): TableProfile | null {
+  const ds = model.dataset(t.id);
+  if (!ds) return null;
+  const today = now ?? Math.floor((Date.now() - Date.UTC(1899, 11, 30)) / 86400000);
+  const rows = ds.rowCount;
+  const columns = ds.headers.map((h, i) => {
+    const p = profileColumn(h, i, ds.types[i], ds.cols[i], rows, today);
+    // a currency or percent number format settles the kind
+    const f = ds.formats[i] ?? '';
+    if (p.role === 'measure' && !p.binary) {
+      if (/%/.test(f)) { p.kind = 'percent'; p.agg = 'avg'; p.note = 'a percentage, averaged'; }
+      else if (/[₹$€£¥]|\[\$/.test(f) && p.kind !== 'rate') { p.kind = 'money'; p.agg = 'sum'; p.note = 'an amount, added up'; }
+    }
+    return p;
+  });
+  // places and coordinates, read from the values (any language of heading)
+  for (const p of columns) {
+    if (p.type === 'text' && !p.multi && p.role !== 'empty' && p.role !== 'constant') {
+      const g = readPlaces(ds.cols[p.index], p.name);
+      if (g) { p.geo = g.kind; p.note += `, ${g.kind === 'country' ? 'countries' : 'US states'} (shown on a map)`; }
+    } else if (p.type === 'number') {
+      const c = coordRole(p.name, ds.cols[p.index]);
+      if (c) { p.geo = c; p.agg = 'avg'; p.note = c === 'lat' ? 'a latitude, used to place points on a map' : 'a longitude, used to place points on a map'; }
+    }
+  }
+  const places = columns.filter(c => c.geo === 'country' || c.geo === 'state').sort((a, b) => b.fillRate - a.fillRate || a.distinct - b.distinct);
+  const lat = columns.find(c => c.geo === 'lat'), lon = columns.find(c => c.geo === 'lon');
+  const sheetName = model.wb.sheets.find(s => s.id === t.sheetId)?.name;
+  const subject = subjectOf(t, columns, sheetName);
+  const by = (role: ColumnRole) => columns.filter(c => c.role === role);
+  const measures = by('measure').filter(c => c.geo !== 'lat' && c.geo !== 'lon').sort((a, b) => (KIND_RANK[b.kind ?? 'number'] - KIND_RANK[a.kind ?? 'number']) || (b.fillRate - a.fillRate) || Math.abs(b.sum ?? 0) - Math.abs(a.sum ?? 0));
+  const dates = by('date').filter(d => d.fillRate >= 0.3).sort((a, b) => dateScore(b) - dateScore(a));
+  const flags = by('flag').filter(f => f.topShare < 0.97).sort((a, b) => b.useful - a.useful);
+  const buckets = by('bucket').sort((a, b) => b.useful - a.useful);
+  const categories = by('category').filter(c => c.topShare < 0.97).sort((a, b) => b.useful - a.useful);
+  const entities = by('entity').sort((a, b) => b.useful - a.useful);
+  const multis = columns.filter(c => c.multi);
+  const ignored = columns.filter(c => c.role === 'empty' || c.role === 'constant');
+  const idCol = columns.find(c => c.role === 'id' && c.fillRate === 1) ?? columns.find(c => c.role === 'id');
+  const countCol = idCol && idCol.fillRate === 1 ? idCol : columns.find(c => c.fillRate === 1) ?? columns.slice().sort((a, b) => b.fillRate - a.fillRate)[0];
+  const trendDate = dates.find(d => d.dateMeaning !== 'due' && d.dateMeaning !== 'birth' && (d.max ?? 0) - (d.min ?? 0) >= 28);
+  const dueDates = dates.filter(d => d.dateMeaning === 'due');
+  const sums = measures.filter(m => m.agg === 'sum');
+  const averages = measures.filter(m => m.agg === 'avg');
+  const money = measures.find(m => m.kind === 'money');
+
+  const parts: string[] = [`Each row is ${/^[aeiou]/i.test(subject.one) ? 'an' : 'a'} ${subject.one} (${rows.toLocaleString()} in total)`];
+  if (money) parts.push(`the key amount is ${money.name}`);
+  else if (averages[0]) parts.push(`${averages[0].name} is averaged`);
+  if (trendDate) parts.push(`dated by ${trendDate.name}`);
+  const slicers = [...buckets, ...categories].slice(0, 3).map(c => c.name);
+  if (slicers.length) parts.push(`best split by ${slicers.join(', ')}`);
+  const story = parts.join('; ') + '.' + (ignored.length ? ` ${ignored.length} column${ignored.length > 1 ? 's are' : ' is'} empty or always the same, so ${ignored.length > 1 ? 'they are' : 'it is'} left out.` : '');
+
+  return { table: t, rows, subject, columns, idCol, countCol, measures, sums, averages, dates, trendDate, dueDates, flags, buckets, categories, entities, multis, ignored, money, places, coords: lat && lon ? { lat, lon } : undefined, story };
+}
+
+function dateScore(d: ColumnProfile): number {
+  const meaning = { event: 30, start: 18, other: 15, end: 10, due: 4, birth: 0 }[d.dateMeaning ?? 'other'];
+  return meaning + d.fillRate * 40 + Math.min(20, d.distinct / 3);
+}
+
+/** Profiles of every table, biggest first, cached per calculation generation. */
+const cache = new WeakMap<Table[], { gen: number; settings: unknown; sheets: unknown; out: TableProfile[] }>();
+export function profileWorkbook(model: Model, now?: number): TableProfile[] {
+  // kept per table list and data version: adding a report page or a measure does not change it
+  const hit = cache.get(model.wb.tables);
+  if (hit && hit.gen === model.engine.generation && hit.settings === model.wb.settings && hit.sheets === model.wb.sheets && now === undefined) return hit.out;
+  const out = model.wb.tables.map(t => profileTable(model, t, now)).filter((x): x is TableProfile => !!x && x.rows > 0);
+  if (now === undefined) cache.set(model.wb.tables, { gen: model.engine.generation, settings: model.wb.settings, sheets: model.wb.sheets, out });
+  return out;
+}
+
+/** The aggregation that makes sense for a column used as a value. */
+export function sensibleAgg(p: ColumnProfile | undefined): Agg {
+  if (!p) return 'sum';
+  if (p.role === 'measure') return p.agg ?? 'sum';
+  return 'count';
+}
+
+/** A short label for a summarised column: "Average Aging", "Total Revenue", "Requisitions". */
+export function valueLabel(p: ColumnProfile): string {
+  if (p.binary) return `${p.name} (total)`;
+  return p.agg === 'avg' ? `Average ${p.name.trim()}` : `Total ${p.name.trim()}`;
+}
+
+/** Split a multi-value cell ("Java^SQL^Azure") into its parts. */
+export function splitMulti(v: Value, sep: string): string[] {
+  if (typeof v !== 'string') return [];
+  return v.split(sep).map(x => x.trim()).filter(Boolean);
+}
+
+/**
+ * The date a table describes. A report exported a while ago (its latest date is more than a month
+ * before `now`) is read as of that latest date, so "overdue" means overdue when it was made.
+ */
+export function asOfSerial(p: TableProfile, now = Math.floor((Date.now() - Date.UTC(1899, 11, 30)) / 86400000)): number {
+  const latest = p.trendDate?.max;
+  return latest && now - latest > 30 ? Math.floor(latest) : now;
+}

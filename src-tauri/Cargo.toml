@@ -1,0 +1,58 @@
+[package]
+name = "meebi"
+version = "2.0.0"
+description = "MeeBI: spreadsheets, data models, pivots and reports in one offline app"
+authors = ["Meeket Tank"]
+edition = "2021"
+rust-version = "1.85"
+publish = false
+
+[lib]
+name = "meebi_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+# Every version is pinned exactly (and Cargo.lock is committed), so a build made years from now
+# uses the same code as today and nothing changes underneath the app.
+[build-dependencies]
+tauri-build = { version = "=2.7.1", features = [] }
+
+[dependencies]
+tauri = { version = "=2.12.1", features = [] }
+tauri-plugin-single-instance = "=2.5.2"
+tauri-plugin-updater = "=2.13.1"
+tauri-plugin-dialog = "=2.8.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# data connectors (src/data/): database drivers, plain HTTP and the password store
+tokio = { version = "=1.53.1", features = ["time", "net", "sync", "rt", "macros"] }
+tokio-util = { version = "=0.7.19", features = ["compat"] }
+futures-util = { version = "=0.3.34", default-features = false, features = ["std"] }
+chrono = { version = "=0.4.45", default-features = false, features = ["std", "clock"] }
+rust_decimal = { version = "=1.43.0", default-features = false, features = ["std"] }
+uuid = { version = "=1.26.1", default-features = false, features = ["std"] }
+sqlx = { version = "=0.9.0", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-native-roots", "postgres", "mysql", "mysql-rsa", "sqlite-bundled", "chrono", "rust_decimal", "uuid", "json"] }
+rustls = { version = "=0.23.45", default-features = false, features = ["ring", "std"] }
+reqwest = { version = "=0.13.5", default-features = false, features = ["rustls-no-provider", "charset", "gzip", "system-proxy"] }
+keyring = { version = "=3.6.3", features = ["windows-native"] }
+
+[target.'cfg(windows)'.dependencies]
+webview2-com = "=0.39.1"
+# SQL Server: Windows' own TLS (schannel), Windows sign-in and named instances (SERVER\SQLEXPRESS)
+tiberius = { version = "=0.13.0", default-features = false, features = ["tds73", "winauth", "native-tls", "chrono", "rust_decimal", "sql-browser-tokio"] }
+windows = { version = "=0.62.2", features = [
+  "Win32_Foundation",
+  "Win32_System_Com",
+  "Win32_System_Com_StructuredStorage",
+  "Win32_System_Variant",
+  "Win32_UI_Shell",
+  "Win32_UI_Shell_Common",
+  "Win32_UI_Shell_PropertiesSystem",
+  "Win32_Storage_EnhancedStorage",
+] }
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true

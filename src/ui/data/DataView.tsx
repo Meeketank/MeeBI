@@ -1,0 +1,469 @@
+import { useMemo, useRef, useState } from 'react';
+import { askConfirm } from '../ask';
+import { Database, Table2, Link2, Calculator, Plus, Trash2, ExternalLink, LayoutGrid, Wand2, MoreHorizontal, AlertTriangle, CheckCircle2, ArrowRight, Sparkles, Stethoscope, CalendarDays, Layers, Folder } from 'lucide-react';
+import { useStore } from '../../store/store';
+import { useUi } from '../../store/ui';
+import { RecipePanel, RefreshButton } from '../insights/Automation';
+import type { Table, Measure, Relationship, Value } from '../../engine/types';
+import { isError } from '../../engine/types';
+import { keyOf, type ColType } from '../../engine/model';
+import { formatValue, describeFormat } from '../../engine/format';
+import { rangeToA1 } from '../../engine/address';
+import { Btn, EditableText, EmptyState, Select, TextInput, Field, Menu, cx, Checkbox, Modal } from '../common';
+import { typeIcon } from '../fields';
+import { DescribeMeasure, QuickMeasureDialog, WhatIfDialog, DaxSuggest, formatFor } from './MeasureTools';
+import { ModelDiagram, RelationshipEditor, uniqueness, CARD_LABEL } from './ModelDiagram';
+import { CalendarDialog, CalcGroupsPanel, useDataNav } from './ModelTools';
+import { DaxEditor, type DaxEditorHandle } from './DaxEditor';
+
+export function DataView() {
+  const tables = useStore(s => s.wb.tables);
+  const tab = useDataNav(s => s.tab);
+  const calendar = useDataNav(s => s.calendar);
+  const setTab = (t: typeof tab) => useDataNav.getState().set({ tab: t });
+  const [sel, setSel] = useState<string | undefined>(tables[0]?.id);
+  const table = tables.find(t => t.id === sel) ?? tables[0];
+
+  if (!tables.length) {
+    return (
+      <EmptyState icon={<Database className="h-6 w-6" />} title="Your data model is empty"
+        action={<div className="flex gap-2"><Btn variant="primary" onClick={() => useUi.getState().open('getData')}>Get data</Btn><Btn onClick={() => useStore.getState().setView('sheet')}>Go to sheets</Btn></div>}>
+        Tables are the building blocks for pivots and reports. Select a range with a header row and press <b>Ctrl+T</b>, import an Excel or CSV file, or use Get data for databases, APIs, folders and big files. Tables are found automatically.
+      </EmptyState>
+    );
+  }
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="no-scrollbar flex items-center gap-1 overflow-x-auto border-b border-slate-200 bg-white px-2 sm:px-4">
+        {([['tables', 'Tables & columns', <Table2 key="t" className="h-4 w-4" />], ['relationships', 'Model & relationships', <Link2 key="r" className="h-4 w-4" />], ['measures', 'Measures', <Calculator key="m" className="h-4 w-4" />], ['calcGroups', 'Calculation groups', <Layers key="c" className="h-4 w-4" />]] as const).map(([id, label, icon]) => (
+          <button type="button" key={id} onClick={() => setTab(id)} className={cx('-mb-px flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2.5 text-sm', tab === id ? 'border-blue-600 font-medium text-blue-700' : 'border-transparent text-slate-600 hover:text-slate-900')}>{icon}{label}</button>
+        ))}
+      </div>
+      {tab === 'tables' && (
+        <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+          <aside className="max-h-36 w-full shrink-0 overflow-auto border-b border-slate-200 bg-slate-50 p-2 md:max-h-none md:w-56 md:border-b-0 md:border-r">
+            {tables.map(t => (
+              <button type="button" key={t.id} onClick={() => setSel(t.id)} className={cx('mb-1 flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm', t.id === table?.id ? 'bg-blue-600 text-white' : 'text-slate-700 hover:bg-slate-200/70')}>
+                <Table2 className="h-4 w-4 shrink-0" /><span className="flex-1 truncate">{t.name}</span>
+                <span className={cx('text-xs', t.id === table?.id ? 'text-blue-100' : 'text-slate-400')}>{Math.max(0, t.endRow - t.headerRow)}</span>
+              </button>
+            ))}
+            <p className="mt-3 px-2 text-[11px] text-slate-500">Add more tables from the Sheets view with Ctrl+T.</p>
+            <Btn size="sm" className="mt-2 w-full" onClick={() => useDataNav.getState().set({ calendar: true })}><CalendarDays className="h-3.5 w-3.5" />{tables.some(t => t.dateTable) ? 'Update calendar table' : 'Calendar table'}</Btn>
+          </aside>
+          {table && <TableDetails key={table.id} table={table} />}
+        </div>
+      )}
+      {tab === 'relationships' && <Relationships />}
+      {tab === 'measures' && <Measures />}
+      {tab === 'calcGroups' && <CalcGroupsPanel />}
+      {calendar && <CalendarDialog onClose={() => useDataNav.getState().set({ calendar: false })} />}
+    </div>
+  );
+}
+
+// ── Tables ────────────────────────────────────────────────────────────────
+
+const COLUMN_FORMATS: { label: string; code: string }[] = [
+  { label: 'Whole number', code: '#,##0' }, { label: 'Decimal', code: '#,##0.00' }, { label: 'Currency', code: 'CUR' },
+  { label: 'Percentage', code: '0.0%' }, { label: 'Date', code: 'dd-mmm-yyyy' }, { label: 'Date & time', code: 'dd-mmm-yyyy hh:mm' },
+  { label: 'Month-year', code: 'mmm yyyy' }, { label: 'Text', code: '@' }, { label: 'General', code: 'General' },
+];
+
+function TableDetails({ table }: { table: Table }) {
+  const model = useStore(s => s.model);
+  const gen = useStore(s => s.gen);
+  const sheet = useStore(s => s.wb.sheets.find(x => x.id === table.sheetId));
+  const currency = useStore(s => s.wb.settings.currency);
+  const ds = useMemo(() => model.dataset(table.id), [model, table, gen]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [calcName, setCalcName] = useState('');
+  const [calcFormula, setCalcFormula] = useState('');
+  const [replaceFor, setReplaceFor] = useState<string | null>(null);
+  const s = useStore.getState;
+
+  const stats = useMemo(() => {
+    if (!ds) return [];
+    return ds.headers.map((h, i) => {
+      const col = ds.cols[i];
+      const distinct = new Set<string>();
+      let blanks = 0, errors = 0, min: number | null = null, max: number | null = null, texts = 0, nums = 0;
+      for (const v of col) {
+        if (v === null || v === '') { blanks++; continue; }
+        if (isError(v)) { errors++; continue; }
+        distinct.add(keyOf(v, 'text').key);
+        if (typeof v === 'number') { nums++; if (min === null || v < min) min = v; if (max === null || v > max) max = v; } else if (typeof v === 'string') texts++;
+      }
+      const samples = [...new Set(col.filter(v => v !== null && v !== '' && !isError(v)).slice(0, 50).map(v => formatValue(v, ds.formats[i]).text))].slice(0, 3);
+      return { name: h, type: ds.types[i], fmt: ds.formats[i], distinct: distinct.size, blanks, errors, min, max, samples, mixed: nums > 0 && texts > 0, numericText: texts > 0 && nums === 0 && col.filter(v => typeof v === 'string').slice(0, 50).every(v => /^[\s₹$€£(-]*[\d,]+(\.\d+)?%?\)?\s*$/.test(String(v))) };
+    });
+  }, [ds]);
+
+  if (!ds || !sheet) return <div className="p-6 text-sm text-slate-500">Table data not available.</div>;
+  const fmtNum = (v: number | null, f?: string) => (v === null ? '' : formatValue(v, f && f !== 'General' ? f : '#,##0.##').text);
+  const addCalc = () => {
+    const err = s().addCalculatedColumn(table.id, calcName || 'New column', calcFormula);
+    if (err) s().toast(err, 'error'); else { setCalcName(''); setCalcFormula(''); s().toast('Calculated column added.', 'success'); }
+  };
+
+  return (
+    <div className="min-w-0 flex-1 overflow-auto p-3 sm:p-5">
+      <div className="mb-4 flex flex-wrap items-center gap-3">
+        <EditableText value={table.name} onChange={v => s().renameTable(table.id, v)} className="text-lg font-semibold text-slate-900" inputClassName="text-lg" />
+        <span className="text-sm text-slate-500">{ds.rowCount.toLocaleString()} rows · {ds.headers.length} columns · {sheet.name}!{rangeToA1({ r1: table.headerRow, c1: table.c1, r2: table.endRow, c2: table.c2 })}</span>
+        <div className="flex-1" />
+        <Btn size="sm" onClick={() => { s().setActiveSheet(table.sheetId); s().select(table.sheetId, { r: table.headerRow, c: table.c1 }, { r: table.endRow, c: table.c2 }); }}><ExternalLink className="h-3.5 w-3.5" />Open in sheet</Btn>
+        <Btn size="sm" onClick={() => s().addPivot(table.id)}><LayoutGrid className="h-3.5 w-3.5" />New pivot</Btn>
+        <Btn size="sm" onClick={() => useUi.getState().open('powerQuery', { tableId: table.id })}><Wand2 className="h-3.5 w-3.5" />Transform</Btn>
+        <Btn size="sm" onClick={() => useUi.getState().open('doctor')}><Stethoscope className="h-3.5 w-3.5" />Data Doctor</Btn>
+        <RefreshButton tableId={table.id} />
+        <Menu align="end" trigger={() => <Btn size="sm" variant="ghost"><MoreHorizontal className="h-4 w-4" /></Btn>} items={[
+          { label: 'Remove blank rows', onClick: () => { const n = s().removeBlankRows(table.id); s().toast(n ? `Removed ${n} blank row${n > 1 ? 's' : ''}.` : 'No blank rows.', 'info'); } },
+          { label: 'Remove duplicate rows', onClick: () => { s().setActiveSheet(table.sheetId); const n = s().removeDuplicates({ r1: table.headerRow, c1: table.c1, r2: table.endRow, c2: table.c2 }, Array.from({ length: table.c2 - table.c1 + 1 }, (_, i) => table.c1 + i), true); s().setView('data'); s().toast(n ? `Removed ${n} duplicate row${n > 1 ? 's' : ''}.` : 'No duplicate rows.', 'info'); } },
+          { label: 'Banded rows', checked: table.banded !== false, onClick: () => s().commit('Table style', wb => ({ ...wb, tables: wb.tables.map(t => (t.id === table.id ? { ...t, banded: t.banded === false } : t)) })) },
+          { divider: true },
+          { label: 'Remove table (keep the data)', danger: true, onClick: async () => { if (await askConfirm(`Remove table ${table.name}? The cells stay on the sheet, but pivots, relationships and report fields that use it will break.`)) s().deleteTable(table.id); } },
+        ]} />
+      </div>
+      <RecipePanel tableId={table.id} />
+
+      <div className="overflow-hidden rounded-lg border border-slate-200 bg-white">
+        <table className="w-full text-sm">
+          <thead className="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
+            <tr><th className="px-3 py-2">Column</th><th className="px-3 py-2">Type</th><th className="px-3 py-2">Format</th><th className="px-3 py-2 text-right">Distinct</th><th className="px-3 py-2 text-right">Blank</th><th className="px-3 py-2">Range / examples</th><th className="w-10" /></tr>
+          </thead>
+          <tbody>
+            {stats.map(c => (
+              <tr key={c.name} className="border-t border-slate-100 hover:bg-slate-50/60">
+                <td className="px-3 py-1.5 font-medium text-slate-800"><EditableText value={c.name} onChange={v => s().renameTableColumn(table.id, c.name, v)} /></td>
+                <td className="px-3 py-1.5"><span className="inline-flex items-center gap-1.5 text-slate-600">{typeIcon(c.type)}{typeLabel(c.type)}</span>
+                  {c.mixed && <span className="ml-2 inline-flex items-center gap-1 text-xs text-amber-700" title="This column mixes numbers and text"><AlertTriangle className="h-3 w-3" />mixed</span>}
+                  {c.numericText && <button type="button" className="ml-2 text-xs text-blue-600 hover:underline" onClick={() => { const n = s().transformColumn(table.id, c.name, 'toNumber'); s().toast(`Converted ${n} value${n === 1 ? '' : 's'} to numbers.`, 'success'); }}>Convert to numbers</button>}
+                  {c.errors > 0 && <span className="ml-2 text-xs text-red-600">{c.errors} error{c.errors > 1 ? 's' : ''}</span>}
+                </td>
+                <td className="px-3 py-1.5">
+                  {c.type === 'text' ? <span className="text-xs text-slate-400" title="Number formats only apply to numbers and dates">Text</span> : (
+                  <select className="max-w-[220px] rounded border border-slate-200 bg-white px-1 py-0.5 text-xs" title={c.fmt && c.fmt !== 'General' ? `Excel format code: ${c.fmt}` : undefined} value={COLUMN_FORMATS.find(f => (f.code === 'CUR' ? c.fmt?.includes(currency) && !/;/.test(c.fmt) : f.code === c.fmt))?.code ?? ''} onChange={e => s().setColumnFormat(table.id, c.name, e.target.value === 'CUR' ? `"${currency}"#,##0.00` : e.target.value)}>
+                    <option value="">{describeFormat(c.fmt)}</option>
+                    {COLUMN_FORMATS.map(f => <option key={f.code} value={f.code}>{f.label}</option>)}
+                  </select>)}
+                </td>
+                <td className="px-3 py-1.5 text-right tabular-nums text-slate-600">{c.distinct.toLocaleString()}</td>
+                <td className={cx('px-3 py-1.5 text-right tabular-nums', c.blanks ? 'text-amber-700' : 'text-slate-400')}>{c.blanks.toLocaleString()}</td>
+                <td className="max-w-[280px] truncate px-3 py-1.5 text-xs text-slate-500">
+                  {c.type === 'number' || c.type === 'date' ? `${fmtNum(c.min, c.fmt)} to ${fmtNum(c.max, c.fmt)}` : c.samples.join(', ')}
+                </td>
+                <td className="px-1">
+                  <Menu align="end" trigger={() => <button type="button" className="rounded p-1 text-slate-400 hover:bg-slate-200 hover:text-slate-700" title="Transform column"><Wand2 className="h-3.5 w-3.5" /></button>} items={[
+                    { header: 'Clean up' },
+                    { label: 'Trim spaces', onClick: () => report(s().transformColumn(table.id, c.name, 'trim')) },
+                    { label: 'Clean (remove non-printing characters)', onClick: () => report(s().transformColumn(table.id, c.name, 'clean')) },
+                    { label: 'UPPER CASE', onClick: () => report(s().transformColumn(table.id, c.name, 'upper')) },
+                    { label: 'lower case', onClick: () => report(s().transformColumn(table.id, c.name, 'lower')) },
+                    { label: 'Proper Case', onClick: () => report(s().transformColumn(table.id, c.name, 'proper')) },
+                    { label: 'Fill down blanks', onClick: () => report(s().transformColumn(table.id, c.name, 'fillDown')) },
+                    { label: 'Replace values…', onClick: () => setReplaceFor(c.name) },
+                    { header: 'Change type' },
+                    { label: 'Convert text to numbers', onClick: () => report(s().transformColumn(table.id, c.name, 'toNumber')) },
+                    { label: 'Convert text to dates', onClick: () => report(s().transformColumn(table.id, c.name, 'toDate')) },
+                    { label: 'Convert to text', onClick: () => report(s().transformColumn(table.id, c.name, 'toText')) },
+                  ]} />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      <div className="mt-5 rounded-lg border border-slate-200 bg-white p-4">
+        <h3 className="mb-1 flex items-center gap-2 text-sm font-semibold text-slate-800"><Plus className="h-4 w-4 text-blue-600" />Add a calculated column</h3>
+        <p className="mb-3 text-xs text-slate-500">Computed for every row, like Excel table formulas. Refer to columns of the same row with <code>[@Column]</code>, and look up other tables with XLOOKUP.</p>
+        <div className="flex flex-wrap gap-2">
+          <TextInput className="w-44" placeholder="Column name" value={calcName} onChange={e => setCalcName(e.target.value)} />
+          <TextInput className="min-w-[280px] flex-1 font-mono" placeholder={`=[@${ds.headers.find((_, i) => ds.types[i] === 'number') ?? 'Units'}] * 2`} value={calcFormula} onChange={e => setCalcFormula(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') addCalc(); }} />
+          <Btn variant="primary" onClick={addCalc} disabled={!calcFormula.trim()}>Add column</Btn>
+        </div>
+      </div>
+
+      <h3 className="mb-2 mt-6 text-sm font-semibold text-slate-800">Preview</h3>
+      <div className="overflow-auto rounded-lg border border-slate-200 bg-white">
+        <table className="text-xs">
+          <thead className="bg-slate-50"><tr>{ds.headers.map(h => <th key={h} className="whitespace-nowrap border-b border-slate-200 px-3 py-1.5 text-left font-semibold text-slate-600">{h}</th>)}</tr></thead>
+          <tbody>
+            {Array.from({ length: Math.min(30, ds.rowCount) }, (_, r) => (
+              <tr key={r} className="border-b border-slate-100 last:border-0">
+                {ds.cols.map((col, c) => <td key={c} className={cx('whitespace-nowrap px-3 py-1', typeof col[r] === 'number' ? 'text-right tabular-nums' : '', isError(col[r]) && 'text-red-600')}>{formatValue(col[r], ds.formats[c]).text}</td>)}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {ds.rowCount > 30 && <div className="border-t border-slate-100 px-3 py-1.5 text-xs text-slate-500">Showing 30 of {ds.rowCount.toLocaleString()} rows.</div>}
+      </div>
+      {replaceFor && <ReplaceDialog table={table} column={replaceFor} onClose={() => setReplaceFor(null)} />}
+    </div>
+  );
+
+  function report(n: number) { s().toast(n ? `Updated ${n} value${n === 1 ? '' : 's'}.` : 'Nothing to change.', n ? 'success' : 'info'); }
+}
+
+function ReplaceDialog({ table, column, onClose }: { table: Table; column: string; onClose: () => void }) {
+  const [find, setFind] = useState('');
+  const [rep, setRep] = useState('');
+  return (
+    <Modal title={`Replace values in ${column}`} onClose={onClose} width={400} footer={<><Btn onClick={onClose}>Cancel</Btn><Btn variant="primary" disabled={!find} onClick={() => { const n = useStore.getState().transformColumn(table.id, column, 'replace', { find, replace: rep }); useStore.getState().toast(`Replaced in ${n} cell${n === 1 ? '' : 's'}.`, 'success'); onClose(); }}>Replace</Btn></>}>
+      <div className="space-y-3">
+        <Field label="Find"><TextInput autoFocus value={find} onChange={e => setFind(e.target.value)} /></Field>
+        <Field label="Replace with"><TextInput value={rep} onChange={e => setRep(e.target.value)} /></Field>
+      </div>
+    </Modal>
+  );
+}
+
+const typeLabel = (t: ColType) => ({ number: 'Number', date: 'Date', text: 'Text', bool: 'True/False' }[t]);
+
+// ── Relationships ────────────────────────────────────────────────────────
+
+function Relationships() {
+  const tables = useStore(s => s.wb.tables);
+  const rels = useStore(s => s.wb.relationships);
+  const model = useStore(s => s.model);
+  const gen = useStore(s => s.gen);
+  const [fromT, setFromT] = useState(''), [fromC, setFromC] = useState(''), [toT, setToT] = useState(''), [toC, setToC] = useState('');
+  const [selRel, setSelRel] = useState<string | undefined>();
+  const editing = rels.find(r => r.id === selRel);
+  const s = useStore.getState;
+  const headers = (tid: string) => model.dataset(tid)?.headers ?? [];
+  const tname = (id: string) => tables.find(t => t.id === id)?.name ?? '?';
+
+  const suggestions = useMemo(() => {
+    const out: { fromTable: string; fromColumn: string; toTable: string; toColumn: string; overlap: number }[] = [];
+    for (const a of tables) for (const b of tables) {
+      if (a.id === b.id) continue;
+      for (const ca of headers(a.id)) for (const cb of headers(b.id)) {
+        const same = ca.toLowerCase() === cb.toLowerCase() || ca.toLowerCase() === `${b.name}${cb}`.toLowerCase() || `${b.name}id`.toLowerCase() === ca.toLowerCase().replace(/[^a-z]/g, '') && /id$/i.test(cb);
+        if (!same) continue;
+        if (rels.some(r => r.fromTable === a.id && r.toTable === b.id && r.fromColumn === ca && r.toColumn === cb)) continue;
+        const ub = uniqueness(model, b.id, cb);
+        if (!ub.unique || !ub.count) continue;
+        const ua = uniqueness(model, a.id, ca);
+        if (ua.unique && ua.count <= ub.count && a.endRow - a.headerRow <= b.endRow - b.headerRow) continue; // prefer many→one direction
+        let hit = 0;
+        for (const k of ua.values) if (ub.values.has(k)) hit++;
+        const overlap = ua.values.size ? hit / ua.values.size : 0;
+        if (overlap >= 0.5) out.push({ fromTable: a.id, fromColumn: ca, toTable: b.id, toColumn: cb, overlap });
+      }
+    }
+    return out;
+  }, [tables, rels, model, gen]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const validation = useMemo(() => {
+    if (!fromT || !fromC || !toT || !toC) return null;
+    if (fromT === toT) return { ok: false, msg: 'Pick two different tables.' };
+    const u = uniqueness(model, toT, toC);
+    if (u.unique) return { ok: true, msg: `One ${tname(toT)} row per ${toC}; many ${tname(fromT)} rows can point to it.` };
+    const uf = uniqueness(model, fromT, fromC);
+    if (uf.unique) return { ok: false, swap: true, msg: `${tname(toT)}[${toC}] has duplicate values, but ${tname(fromT)}[${fromC}] is unique. Swap the direction.` };
+    return { ok: true, manyToMany: true, msg: `Neither column has unique values, so this will be a many to many relationship (filters match on the shared values).` };
+  }, [fromT, fromC, toT, toC, model, gen]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  return (
+    <div className="min-h-0 flex-1 overflow-auto p-3 sm:p-5">
+      <p className="mb-4 max-w-3xl text-sm text-slate-600">Relationships connect a <b>many</b> side (e.g. Sales, one row per order) to a <b>one</b> side (e.g. Customers, one row per customer). Then filters and categories from Customers apply to Sales in pivots and reports, with no VLOOKUP needed.</p>
+      <ModelDiagram selected={selRel} onSelect={setSelRel} onCalendar={() => useDataNav.getState().set({ calendar: true })} />
+      {editing && <RelationshipEditor key={editing.id} rel={editing} onClose={() => setSelRel(undefined)} />}
+      {suggestions.length > 0 && (
+        <div className="mb-4 rounded-lg border border-blue-200 bg-blue-50/60 p-3">
+          <div className="mb-2 flex items-center gap-2 text-sm font-semibold text-blue-900"><Sparkles className="h-4 w-4" />Suggested relationships</div>
+          {suggestions.map((sg, i) => (
+            <div key={i} className="flex items-center gap-2 py-1 text-sm">
+              <span className="font-mono text-xs">{tname(sg.fromTable)}[{sg.fromColumn}]</span><ArrowRight className="h-3.5 w-3.5 text-slate-400" /><span className="font-mono text-xs">{tname(sg.toTable)}[{sg.toColumn}]</span>
+              <span className="text-xs text-slate-500">{Math.round(sg.overlap * 100)}% of values match</span>
+              <Btn size="sm" className="ml-auto" onClick={() => s().addRelationship({ fromTable: sg.fromTable, fromColumn: sg.fromColumn, toTable: sg.toTable, toColumn: sg.toColumn, active: true })}>Add</Btn>
+            </div>
+          ))}
+        </div>
+      )}
+      <div className="mb-4 overflow-hidden rounded-lg border border-slate-200 bg-white">
+        <table className="w-full text-sm">
+          <thead className="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-slate-500"><tr><th className="px-3 py-2">From (many)</th><th /><th className="px-3 py-2">To (one)</th><th className="hidden px-3 py-2 sm:table-cell">Cardinality</th><th className="hidden px-3 py-2 sm:table-cell">Filters</th><th className="px-3 py-2">Active</th><th /></tr></thead>
+          <tbody>
+            {rels.map(r => <RelRow key={r.id} r={r} tname={tname} selected={r.id === selRel} onEdit={() => setSelRel(r.id === selRel ? undefined : r.id)} />)}
+            {!rels.length && <tr><td colSpan={7} className="px-3 py-4 text-center text-sm text-slate-500">No relationships yet.</td></tr>}
+          </tbody>
+        </table>
+      </div>
+      <div className="rounded-lg border border-slate-200 bg-white p-4">
+        <h3 className="mb-3 text-sm font-semibold text-slate-800">New relationship</h3>
+        <div className="grid items-end gap-2 md:grid-cols-[1fr_1fr_auto_1fr_1fr_auto]">
+          <Field label="Many side table"><Select value={fromT} onChange={v => { setFromT(v); setFromC(''); }} placeholder="Table…" options={tables.map(t => ({ value: t.id, label: t.name }))} /></Field>
+          <Field label="Column"><Select value={fromC} onChange={v => { setFromC(v); if (!toC && toT) { const m = headers(toT).find(h => h.toLowerCase() === v.toLowerCase()); if (m) setToC(m); } }} placeholder="Column…" options={headers(fromT).map(h => ({ value: h, label: h }))} /></Field>
+          <ArrowRight className="mb-2 h-4 w-4 text-slate-400" />
+          <Field label="One side table"><Select value={toT} onChange={v => { setToT(v); const m = headers(v).find(h => h.toLowerCase() === fromC.toLowerCase()); setToC(m ?? ''); }} placeholder="Table…" options={tables.filter(t => t.id !== fromT).map(t => ({ value: t.id, label: t.name }))} /></Field>
+          <Field label="Column"><Select value={toC} onChange={setToC} placeholder="Column…" options={headers(toT).map(h => ({ value: h, label: h }))} /></Field>
+          <Btn variant="primary" disabled={!validation?.ok} onClick={() => { s().addRelationship({ fromTable: fromT, fromColumn: fromC, toTable: toT, toColumn: toC, active: !rels.some(r => r.active && [r.fromTable, r.toTable].sort().join() === [fromT, toT].sort().join()), ...(validation?.manyToMany ? { cardinality: 'manyToMany' as const } : {}) }); setFromC(''); setToC(''); }}>Create</Btn>
+        </div>
+        {validation && (
+          <p className={cx('mt-2 flex items-center gap-1.5 text-xs', validation.ok && !validation.manyToMany ? 'text-emerald-700' : 'text-amber-700')}>
+            {validation.ok && !validation.manyToMany ? <CheckCircle2 className="h-3.5 w-3.5" /> : <AlertTriangle className="h-3.5 w-3.5" />}{validation.msg}
+            {validation.swap && <button type="button" className="ml-1 text-blue-600 underline" onClick={() => { setFromT(toT); setFromC(toC); setToT(fromT); setToC(fromC); }}>Swap</button>}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function RelRow({ r, tname, selected, onEdit }: { r: Relationship; tname: (id: string) => string; selected: boolean; onEdit: () => void }) {
+  const s = useStore.getState;
+  const both = r.crossFilter === 'both' || r.cardinality === 'oneToOne';
+  return (
+    <tr className={cx('border-t border-slate-100', selected && 'bg-blue-50/60')}>
+      <td className="px-3 py-2 font-mono text-xs">{tname(r.fromTable)}[{r.fromColumn}]</td>
+      <td className="text-slate-400"><ArrowRight className="h-3.5 w-3.5" /></td>
+      <td className="px-3 py-2 font-mono text-xs">{tname(r.toTable)}[{r.toColumn}]</td>
+      <td className="hidden px-3 py-2 text-xs text-slate-600 sm:table-cell">{CARD_LABEL[r.cardinality ?? 'manyToOne']}</td>
+      <td className="hidden px-3 py-2 text-xs text-slate-600 sm:table-cell">{both ? 'Both ways' : 'Single'}</td>
+      <td className="px-3 py-2"><Checkbox checked={r.active} onChange={b => s().updateRelationship(r.id, { active: b })} label="" /></td>
+      <td className="whitespace-nowrap px-2 text-right">
+        <button type="button" className="rounded px-1.5 py-0.5 text-xs text-blue-700 hover:bg-blue-50" onClick={onEdit}>Edit</button>
+        <button type="button" className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600" onClick={() => s().deleteRelationship(r.id)} aria-label="Delete relationship"><Trash2 className="h-4 w-4" /></button>
+      </td>
+    </tr>
+  );
+}
+
+// ── Measures ─────────────────────────────────────────────────────────────
+
+
+function Measures() {
+  const measures = useStore(s => s.wb.measures);
+  const tables = useStore(s => s.wb.tables);
+  const model = useStore(s => s.model);
+  const gen = useStore(s => s.gen);
+  const [selId, setSelId] = useState<string | 'new' | undefined>(measures[0]?.id ?? 'new');
+  const [whatIf, setWhatIf] = useState(false);
+  const sel = measures.find(m => m.id === selId);
+  const values = useMemo(() => new Map(measures.map(m => [m.id, model.evalMeasure(m, [])])), [measures, model, gen]);
+  return (
+    <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+      <aside className="max-h-48 w-full shrink-0 overflow-auto border-b border-slate-200 bg-slate-50 p-2 md:max-h-none md:w-72 md:border-b-0 md:border-r">
+        <Btn size="sm" variant="primary" className="mb-1 w-full" onClick={() => setSelId('new')}><Plus className="h-3.5 w-3.5" />New measure</Btn>
+        <Btn size="sm" className="mb-2 w-full" onClick={() => setWhatIf(true)}>What-if parameter</Btn>
+        {whatIf && <WhatIfDialog onClose={() => setWhatIf(false)} onMade={id => { setWhatIf(false); setSelId(id); }} />}
+        {[...tables.map(t => ({ id: t.id, name: t.name })), { id: '', name: 'Other' }].map(t => {
+          const ms = measures.filter(m => (t.id ? m.tableId === t.id : !tables.some(x => x.id === m.tableId)));
+          if (!ms.length) return null;
+          // display folders nest with backslashes or slashes: Financials \ Margins
+          const folders = [...new Set(ms.map(m => folderPath(m.folder)))].sort((a, b) => (a === '' ? -1 : b === '' ? 1 : a.localeCompare(b)));
+          return (
+            <div key={t.id || 'other'} className="mb-2">
+              <div className="px-2 py-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500">{t.name}</div>
+              {folders.map(f => (
+                <div key={f}>
+                  {f && <div className="flex items-center gap-1.5 px-2 pb-0.5 pt-1 text-xs font-medium text-slate-600"><Folder className="h-3.5 w-3.5 shrink-0 text-amber-500" /><span className="truncate">{f}</span></div>}
+                  {ms.filter(m => folderPath(m.folder) === f).map(m => {
+                    const v = values.get(m.id) ?? null;
+                    return (
+                      <button type="button" key={m.id} onClick={() => setSelId(m.id)} className={cx('mb-0.5 flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm', m.id === selId ? 'bg-blue-600 text-white' : 'text-slate-700 hover:bg-slate-200/70')} style={f ? { paddingLeft: 20 } : undefined}>
+                        <Calculator className="h-3.5 w-3.5 shrink-0" /><span className="flex-1 truncate">{m.name}</span>
+                        <span className={cx('text-xs tabular-nums', m.id === selId ? 'text-blue-100' : isError(v) ? 'text-red-600' : 'text-slate-500')}>{formatValue(v, m.format ?? '#,##0.##').text}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
+            </div>
+          );
+        })}
+        {!measures.length && <p className="px-2 text-xs text-slate-500">Measures are reusable calculations, like <code>SUM(Sales[Revenue])</code>, that recalculate for every filter, slicer, row and column they're used in.</p>}
+      </aside>
+      <MeasureEditor key={selId ?? 'none'} measure={sel} onSaved={id => setSelId(id)} onDeleted={() => setSelId(measures.find(m => m.id !== selId)?.id ?? 'new')} />
+    </div>
+  );
+}
+
+/** A display folder as shown and typed: parts joined with " / " (stored with backslashes, like Power BI). */
+const folderPath = (f?: string) => (f ?? '').split(/[\\/]/).map(x => x.trim()).filter(Boolean).join(' / ');
+
+function MeasureEditor({ measure, onSaved, onDeleted }: { measure?: Measure; onSaved: (id: string) => void; onDeleted: () => void }) {
+  const tables = useStore(s => s.wb.tables);
+  const measures = useStore(s => s.wb.measures);
+  const model = useStore(s => s.model);
+  const gen = useStore(s => s.gen);
+  const currency = useStore(s => s.wb.settings.currency);
+  const [name, setName] = useState(measure?.name ?? '');
+  const [tableId, setTableId] = useState(measure?.tableId ?? tables[0]?.id ?? '');
+  const [formula, setFormula] = useState(measure?.formula ?? '');
+  const [format, setFormat] = useState(measure?.format ?? '#,##0.00');
+  const [folder, setFolder] = useState(folderPath(measure?.folder));
+  const [description, setDescription] = useState(measure?.description ?? '');
+  const folders = [...new Set(measures.map(m => folderPath(m.folder)).filter(Boolean))].sort();
+  const t = tables.find(x => x.id === tableId);
+  const ds = t ? model.dataset(t.id) : null;
+  const firstNum = ds?.headers.find((_, i) => ds.types[i] === 'number') ?? ds?.headers[0] ?? 'Column';
+  const preview: Value = useMemo(() => (formula.trim() ? model.evalMeasure(formula, []) : null), [formula, model, gen]); // eslint-disable-line react-hooks/exhaustive-deps
+  const nameClash = measures.some(m => m.id !== measure?.id && m.name.toLowerCase() === name.trim().toLowerCase());
+  const insert = (text: string) => setFormula(f => (f ? f + (f.endsWith(' ') || f.endsWith('(') ? '' : ' ') : '') + text);
+  const area = useRef<DaxEditorHandle>(null);
+  const [caret, setCaret] = useState(0);
+  const [quick, setQuick] = useState(false);
+  const fill = (n: string, f: string, fmt?: string) => { if (!name.trim() || !measure) setName(n); setFormula(f); if (fmt) setFormat(fmt); };
+  const pick = (from: number, text: string) => {
+    const next = formula.slice(0, from) + text + formula.slice(caret);
+    setFormula(next);
+    const at = from + text.length;
+    requestAnimationFrame(() => { area.current?.setCaret(at); setCaret(at); });
+  };
+  const save = () => {
+    const s = useStore.getState();
+    const extra = { folder: folderPath(folder).replace(/ \/ /g, '\\') || undefined, description: description.trim() || undefined };
+    if (measure) { s.updateMeasure(measure.id, { name: name.trim(), tableId, formula: formula.replace(/^=/, ''), format, ...extra }); onSaved(measure.id); }
+    else { const m = s.addMeasure({ name: name.trim(), tableId, formula: formula.replace(/^=/, ''), format, ...extra }); onSaved(m.id); }
+    s.toast(`Measure "${name.trim()}" saved. Use it in pivots and reports.`, 'success');
+  };
+  return (
+    <div className="min-w-0 flex-1 overflow-auto p-3 sm:p-5">
+      <h2 className="mb-4 text-lg font-semibold text-slate-900">{measure ? 'Edit measure' : 'New measure'}</h2>
+      {!measure && <DescribeMeasure onMade={m => fill(m.name, m.formula, formatFor(m.format))} />}
+      {quick && <QuickMeasureDialog onClose={() => setQuick(false)} onUse={(n, f, fmt) => { fill(n, f, fmt); setQuick(false); }} />}
+      <div className="grid max-w-3xl gap-3 md:grid-cols-3">
+        <Field label="Name"><TextInput value={name} onChange={e => setName(e.target.value)} placeholder="e.g. Total Revenue" autoFocus={!measure} /></Field>
+        <Field label="Home table"><Select value={tableId} onChange={setTableId} options={tables.map(x => ({ value: x.id, label: x.name }))} /></Field>
+        <Field label="Format">
+          <Select value={format} onChange={setFormat} options={[{ value: '#,##0', label: 'Whole number' }, { value: '#,##0.00', label: 'Decimal' }, { value: `"${currency}"#,##0`, label: `Currency (${currency})` }, { value: `"${currency}"#,##0.00`, label: `Currency (${currency}, 2 dp)` }, { value: '0.0%', label: 'Percentage' }, { value: 'General', label: 'General' }].concat(format && ![`#,##0`, '#,##0.00', `"${currency}"#,##0`, `"${currency}"#,##0.00`, '0.0%', 'General'].includes(format) ? [{ value: format, label: format }] : [])} />
+        </Field>
+      </div>
+      <div className="mt-3 grid max-w-3xl gap-3 md:grid-cols-3">
+        <Field label="Display folder" hint="Nest with a slash, e.g. Financials / Margins">
+          <TextInput value={folder} onChange={e => setFolder(e.target.value)} list="meebi-measure-folders" placeholder="No folder" />
+          <datalist id="meebi-measure-folders">{folders.map(f => <option key={f} value={f} />)}</datalist>
+        </Field>
+        <div className="md:col-span-2"><Field label="Description"><TextInput value={description} onChange={e => setDescription(e.target.value)} placeholder="What this measure means (shown in Power BI too)" /></Field></div>
+      </div>
+      <div className="mt-3 max-w-3xl">
+        <Field group label="Formula (DAX)" hint={<>Aggregate columns with <code>SUM(Table[Column])</code>, reuse measures with <code>[Measure]</code>, change filters with <code>CALCULATE(…, Table[Column] = "x")</code>, <code>FILTER</code> or <code>ALL(Table)</code>, go row by row with <code>SUMX(Table, …)</code>, and name steps with <code>VAR x = … RETURN …</code>.</>}>
+          <DaxEditor ref={area} value={formula} onChange={setFormula} onCaret={setCaret} rows={5} placeholder={`SUM(${t?.name ?? 'Sales'}[${firstNum}])`} />
+          <DaxSuggest text={formula} caret={caret} onPick={pick} />
+        </Field>
+        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+          <Btn size="sm" onClick={() => setQuick(true)}>Quick measure</Btn>
+          <Menu trigger={() => <Btn size="sm">Insert column</Btn>} items={() => tables.map(x => ({ label: x.name, submenu: (model.dataset(x.id)?.headers ?? []).map(h => ({ label: h, onClick: () => insert(`${x.name}[${h}]`) })) }))} />
+          <Menu trigger={() => <Btn size="sm" disabled={!measures.length}>Insert measure</Btn>} items={measures.filter(m => m.id !== measure?.id).map(m => ({ label: m.name, onClick: () => insert(`[${m.name}]`) }))} />
+          {['SUM(', 'COUNTROWS(', 'DISTINCTCOUNT(', 'DIVIDE(', 'CALCULATE(', 'FILTER(', 'ALL(', 'SUMX(', 'RANKX(', 'TOTALYTD('].map(fn => <button type="button" key={fn} onClick={() => insert(fn)} className="rounded bg-slate-100 px-2 py-1 font-mono text-xs text-slate-700 hover:bg-slate-200">{fn.slice(0, -1)}</button>)}
+        </div>
+        <div className={cx('mt-4 rounded-lg border px-4 py-3', isError(preview) ? 'border-red-200 bg-red-50' : 'border-slate-200 bg-slate-50')}>
+          <div className="text-xs font-medium uppercase tracking-wide text-slate-500">Result with no filters</div>
+          <div className={cx('mt-0.5 text-2xl font-semibold tabular-nums', isError(preview) ? 'text-red-700' : 'text-slate-900')}>
+            {formula.trim() ? formatValue(preview, format).text || '(blank)' : 'Nothing yet'}
+          </div>
+          {isError(preview) && preview.detail && <div className="mt-1 text-xs text-red-700">{preview.detail}</div>}
+        </div>
+        <div className="mt-4 flex gap-2">
+          <Btn variant="primary" onClick={save} disabled={!name.trim() || !formula.trim() || nameClash}>{measure ? 'Save changes' : 'Create measure'}</Btn>
+          {measure && <Btn variant="ghost" className="text-red-600" onClick={async () => { if (await askConfirm(`Delete measure "${measure.name}"?`)) { useStore.getState().deleteMeasure(measure.id); onDeleted(); } }}><Trash2 className="h-4 w-4" />Delete</Btn>}
+          {nameClash && <span className="self-center text-xs text-red-600">A measure with this name already exists.</span>}
+        </div>
+      </div>
+    </div>
+  );
+}

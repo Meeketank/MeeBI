@@ -1,0 +1,1284 @@
+import { readableOn } from '../../engine/color';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, ChevronDown, Filter as FilterIcon } from 'lucide-react';
+import { currencyFormat, defaultCurrencyCode } from '../../engine/currency';
+import { useStore } from '../../store/store';
+import { useUi } from '../../store/ui';
+import { useEdit, editTextFor, formulaRefs, valueTitle, canInsertRef, tabStart } from './edit';
+import { EditorInput } from './EditorInput';
+import { HEADER_H, HEADER_W, colAxis, rowAxis, filterHiddenRows, type Axis } from './geometry';
+import { buildCondFormats } from './condFormat';
+import { borderCss, fillCss, textDecoCss, textAlignCss, textSpanCss } from './cellCss';
+import { FilterMenu } from './FilterMenu';
+import { GridContextMenu } from './GridContextMenu';
+import { rememberCopied, lastTsv } from './clipboard';
+import { outlineBorder, trace as traceCells } from './actions';
+import type { Range, CellStyle, Sheet, Value, Raw } from '../../engine/types';
+import { isError } from '../../engine/types';
+import { colToLetters, normRange, inRange, cellKey } from '../../engine/address';
+import { getStyle, usedExtent, currentRegion, DEFAULT_COL_WIDTH, setCells } from '../../engine/workbook';
+import { SheetChartLayer, insertChart } from './SheetCharts';
+import { objectPanes, gridViewport } from './objectPanes';
+import { SheetObjectLayer, SparklineSvg } from './SheetObjects';
+import { fitColumnWidths, fitRowHeights, fitTargets, withColWidths, withRowHeights } from './autofit';
+import { formatValue } from '../../engine/format';
+import { isFormula } from '../../engine/formula/parser';
+import { Popover, closedJustNowBy, type AnchorRect } from '../common';
+import { validationAt, listOptions } from '../../engine/validation';
+import { CellCard, fillMenuItems } from './GridTools';
+import { ContextMenu } from '../common';
+import type { FillMode } from '../../engine/fill';
+
+const COARSE = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
+const DEFAULT_SEL = { anchor: { r: 0, c: 0 }, focus: { r: 0, c: 0 } };
+
+interface PaneSpec { key: string; r1: number; r2: number; c1: number; c2: number; x0: number; y0: number; left: number; top: number; width: number; height: number }
+
+export const TABLE_THEMES: Record<string, { head: string; band: string; line: string }> = {
+  blue: { head: '#4472c4', band: '#dbe5f5', line: '#8eaadb' },
+  green: { head: '#70ad47', band: '#e2efda', line: '#a9d08e' },
+  orange: { head: '#ed7d31', band: '#fbe4d5', line: '#f4b183' },
+  gray: { head: '#595959', band: '#ededed', line: '#bfbfbf' },
+  purple: { head: '#7030a0', band: '#e8dcf2', line: '#b4a0d0' },
+};
+export const TABLE_THEME_NAMES = Object.keys(TABLE_THEMES);
+
+// text widths are asked for on every cell drawn; the same texts come back as the grid scrolls
+let measureCtx: CanvasRenderingContext2D | null = null;
+let measureFont = '';
+const measured = new Map<string, number>();
+function measureText(text: string, font: string): number {
+  const key = font + '|' + text;
+  const hit = measured.get(key);
+  if (hit !== undefined) return hit;
+  measureCtx ??= document.createElement('canvas').getContext('2d')!;
+  if (measureFont !== font) { measureCtx.font = font; measureFont = font; }
+  const w = measureCtx.measureText(text).width;
+  if (measured.size > 20000) measured.clear();
+  measured.set(key, w);
+  return w;
+}
+
+export interface GridProps {
+  /** which pane of a split window this is ('main' when the window isn't split) */
+  paneId?: string;
+  /** split windows don't freeze (like Excel, split and freeze are either/or) */
+  noFreeze?: boolean;
+  initialScroll?: { x: number; y: number };
+}
+
+export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridProps = {}) {
+  const sheet = useStore(s => s.wb.sheets.find(x => x.id === s.activeSheetId) ?? s.wb.sheets[0]);
+  const tables = useStore(s => s.wb.tables);
+  const sheetsAll = useStore(s => s.wb.sheets);
+  const gen = useStore(s => s.gen);
+  const engine = useStore(s => s.engine);
+  const sel = useStore(s => s.selections[sheet.id]) ?? DEFAULT_SEL;
+  const clipboard = useStore(s => s.clipboard);
+  const zoom = useUi(s => s.zoom);
+  const showFormulas = useUi(s => s.showFormulas);
+  const trace = useUi(s => s.traceCells);
+  const arrows = useUi(s => s.arrows);
+  const painter = useUi(s => s.formatPainter);
+  const edit = useEdit();
+  const store = useStore.getState;
+  // in a split window only the pane being worked in edits, answers shortcuts and global requests
+  const activePane = useUi(s => s.activePane);
+  const isActive = paneId === activePane || !useUi.getState().splits[useStore.getState().activeSheetId];
+  const activeRef = useRef(isActive);
+  activeRef.current = isActive;
+
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const focusRef = useRef<HTMLTextAreaElement>(null);
+  const [vp, setVp] = useState({ w: 800, h: 500 });
+  const [scroll, setScroll] = useState({ x: 0, y: 0 });
+  const [resizing, setResizing] = useState<{ kind: 'col' | 'row'; idx: number; start: number; orig: number; size: number } | null>(null);
+  const [fillDrag, setFillDrag] = useState<Range | null>(null);
+  const [filterMenu, setFilterMenu] = useState<{ col: number; rect: AnchorRect } | null>(null);
+  const [dvMenu, setDvMenu] = useState<{ r: number; c: number; rect: AnchorRect } | null>(null);
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; area: 'cell' | 'col' | 'row' } | null>(null);
+  // the last fill-handle drag, so its Auto Fill Options button can redo it another way
+  const [lastFill, setLastFill] = useState<{ sid: string; src: Range; dest: Range; mode: FillMode } | null>(null);
+  const [fillMenu, setFillMenu] = useState<{ x: number; y: number; src: Range; dest: Range; redo: boolean } | null>(null);
+  const rightFillRef = useRef(false);
+  // the note or comment card shown next to a cell (hovered, or pinned open to reply)
+  const [card, setCard] = useState<{ r: number; c: number; pinned: boolean; compose?: boolean } | null>(null);
+  const hoverTimer = useRef(0);
+
+  const sid = sheet.id;
+  const getValue = useCallback((r: number, c: number) => engine.getValue(sid, r, c), [engine, sid, gen]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const hidden = useMemo(() => filterHiddenRows(sheet, getValue), [sheet.filter, sheet.rows, getValue]); // eslint-disable-line react-hooks/exhaustive-deps
+  const cols = useMemo(() => colAxis(sheet, zoom), [sheet.colWidths, sheet.hiddenCols, sheet.colCount, zoom]); // eslint-disable-line react-hooks/exhaustive-deps
+  const rows = useMemo(() => rowAxis(sheet, hidden, zoom), [sheet.rowHeights, sheet.hiddenRows, sheet.rowCount, hidden, zoom]); // eslint-disable-line react-hooks/exhaustive-deps
+  const cf = useMemo(() => buildCondFormats(sheet, getValue), [sheet.condFormats, getValue]); // eslint-disable-line react-hooks/exhaustive-deps
+  const sparkAt = useMemo(() => new Map((sheet.sparklines ?? []).map(sp => [cellKey(sp.at.r, sp.at.c), sp])), [sheet.sparklines]);
+  const sheetTables = useMemo(() => tables.filter(t => t.sheetId === sid), [tables, sid]);
+  const mergeInfo = useMemo(() => {
+    const anchors = new Map<string, Range>(), covered = new Set<string>();
+    for (const m of sheet.merges) {
+      anchors.set(cellKey(m.r1, m.c1), m);
+      for (let r = m.r1; r <= m.r2; r++) for (let c = m.c1; c <= m.c2; c++) if (r !== m.r1 || c !== m.c1) covered.add(cellKey(r, c));
+    }
+    return { anchors, covered };
+  }, [sheet.merges]);
+
+  const fr = noFreeze ? 0 : Math.min(sheet.freeze.rows, sheet.rowCount), fc = noFreeze ? 0 : Math.min(sheet.freeze.cols, sheet.colCount);
+  const FW = cols.pos[fc], FH = rows.pos[fr];
+  const hw = HEADER_W * Math.max(1, zoom * 0.9), hh = HEADER_H;
+
+  // ── viewport size & scroll ──
+  useLayoutEffect(() => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setVp({ w: el.clientWidth, h: el.clientHeight }));
+    ro.observe(el);
+    setVp({ w: el.clientWidth, h: el.clientHeight });
+    return () => ro.disconnect();
+  }, []);
+  const firstScroll = useRef(initialScroll);
+  useEffect(() => {
+    const el = scrollerRef.current;
+    const at = firstScroll.current ?? { x: 0, y: 0 };
+    firstScroll.current = undefined;
+    if (el) { el.scrollTop = at.y; el.scrollLeft = at.x; }
+    setScroll({ x: el?.scrollLeft ?? 0, y: el?.scrollTop ?? 0 });
+  }, [sid]);
+  const rafRef = useRef(0);
+  const onScroll = () => {
+    cancelAnimationFrame(rafRef.current);
+    rafRef.current = requestAnimationFrame(() => {
+      const el = scrollerRef.current;
+      if (el) setScroll({ x: el.scrollLeft, y: el.scrollTop });
+    });
+  };
+
+  // visible ranges
+  const mainC1 = Math.max(fc, cols.indexAt(scroll.x + FW));
+  const mainC2 = Math.min(cols.count - 1, cols.indexAt(scroll.x + vp.w - hw));
+  const mainR1 = Math.max(fr, rows.indexAt(scroll.y + FH));
+  const mainR2 = Math.min(rows.count - 1, rows.indexAt(scroll.y + vp.h - hh));
+
+  // grow the sheet as the user scrolls toward the end
+  useEffect(() => {
+    if (mainR2 > sheet.rowCount - 30 || mainC2 > sheet.colCount - 5) store().growSheet(sid, sheet.rowCount + (mainR2 > sheet.rowCount - 30 ? 500 : 0), sheet.colCount + (mainC2 > sheet.colCount - 5 ? 10 : 0));
+  }, [mainR2, mainC2, sheet.rowCount, sheet.colCount, sid, store]);
+
+  const panes: PaneSpec[] = useMemo(() => {
+    const out: PaneSpec[] = [];
+    const mk = (key: string, r1: number, r2: number, c1: number, c2: number, frozenR: boolean, frozenC: boolean) => {
+      if (r2 < r1 || c2 < c1) return;
+      out.push({
+        key, r1, r2, c1, c2,
+        x0: frozenC ? 0 : scroll.x + FW, y0: frozenR ? 0 : scroll.y + FH,
+        left: hw + (frozenC ? 0 : FW), top: hh + (frozenR ? 0 : FH),
+        width: frozenC ? FW : Math.max(0, vp.w - hw - FW), height: frozenR ? FH : Math.max(0, vp.h - hh - FH),
+      });
+    };
+    mk('main', mainR1, mainR2, mainC1, mainC2, false, false);
+    if (fr) mk('top', 0, fr - 1, mainC1, mainC2, true, false);
+    if (fc) mk('left', mainR1, mainR2, 0, fc - 1, false, true);
+    if (fr && fc) mk('corner', 0, fr - 1, 0, fc - 1, true, true);
+    return out;
+  }, [mainR1, mainR2, mainC1, mainC2, fr, fc, scroll.x, scroll.y, FW, FH, vp.w, vp.h, hw, hh]);
+
+  // ── table headings that stay in view, only for tables the person pinned ──
+  // When a pinned table's heading row has scrolled up out of sight while its rows are still on screen,
+  // the heading is drawn across the top of the scrolling area, and slides away with the table's last row.
+  const sticky = useMemo(() => {
+    const blocks: Range[] = sheet.headerBlocks ?? [];
+    if (!blocks.length) return null;
+    const viewTop = scroll.y + FH;
+    let best: Range | null = null;
+    for (const b of blocks) {
+      if (b.r1 < fr || b.r1 >= rows.count || b.c2 < 0) continue;
+      const h = rows.size(b.r1);
+      if (!h || rows.pos[b.r1] >= viewTop) continue;                        // heading still on screen
+      if (rows.pos[Math.min(b.r2, rows.count - 1) + 1] <= viewTop + h) continue;   // the table has scrolled past too
+      if (!(sheet.rows[b.r1] ?? []).some((v, c) => c >= b.c1 && c <= b.c2 && v !== null && v !== '')) continue;
+      if (!best || b.r1 > best.r1) best = b;
+    }
+    if (!best) return null;
+    const h = rows.size(best.r1);
+    const offset = Math.min(0, rows.pos[Math.min(best.r2, rows.count - 1) + 1] - viewTop - h);
+    return { block: best, h, offset };
+  }, [sheet.headerBlocks, sheet.rows, scroll.y, FH, fr, rows]);
+
+  // ── coordinate helpers ──
+  const cellAt = useCallback((clientX: number, clientY: number, clamp = true): { r: number; c: number; area: 'cell' | 'col' | 'row' | 'corner' } => {
+    const rect = scrollerRef.current!.getBoundingClientRect();
+    const px = clientX - rect.left - hw, py = clientY - rect.top - hh;
+    const cx = px < FW ? px : px + scroll.x;
+    const cy = py < FH ? py : py + scroll.y;
+    const c = cols.indexAt(Math.max(0, cx));
+    let r = rows.indexAt(Math.max(0, cy));
+    // a click on a kept heading lands on the heading, not the row hidden under it
+    if (sticky && py >= FH && py < FH + sticky.h + sticky.offset && c >= sticky.block.c1 && c <= sticky.block.c2) r = sticky.block.r1;
+    const area = px < 0 && py < 0 ? 'corner' : py < 0 ? 'col' : px < 0 ? 'row' : 'cell';
+    return { r: clamp ? Math.max(0, r) : r, c: clamp ? Math.max(0, c) : c, area };
+  }, [hw, hh, FW, FH, scroll.x, scroll.y, cols, rows, sticky]);
+
+  /** Screen rectangle (relative to the viewport) of a content range; used for overlays like the editor. */
+  const screenRect = useCallback((rg: Range) => {
+    const x1 = cols.pos[rg.c1], x2 = cols.pos[rg.c2 + 1], y1 = rows.pos[rg.r1], y2 = rows.pos[rg.r2 + 1];
+    const left = hw + (rg.c1 < fc ? x1 : x1 - scroll.x), top = hh + (rg.r1 < fr ? y1 : y1 - scroll.y);
+    return { left, top, width: x2 - x1, height: y2 - y1 };
+  }, [cols, rows, hw, hh, fc, fr, scroll.x, scroll.y]);
+
+  const selRange = normRange({ r1: sel.anchor.r, c1: sel.anchor.c, r2: sel.focus.r, c2: sel.focus.c });
+  const extraSel = sel.extra ?? [];
+  const colSpans = (): [number, number][] => extraSel.map(x => [x.c1, x.c2]);
+  const rowSpans = (): [number, number][] => extraSel.map(x => [x.r1, x.r2]);
+  const fullCols = selRange.r1 === 0 && selRange.r2 >= sheet.rowCount - 1;
+  const fullRows = selRange.c1 === 0 && selRange.c2 >= sheet.colCount - 1;
+
+  useEffect(() => {
+    if (!lastFill) return;
+    const u = unionOf(lastFill.src, lastFill.dest);
+    if (lastFill.sid !== sid || u.r1 !== selRange.r1 || u.r2 !== selRange.r2 || u.c1 !== selRange.c1 || u.c2 !== selRange.c2) setLastFill(null);
+  }, [sid, selRange.r1, selRange.r2, selRange.c1, selRange.c2]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setCard(null); }, [sid]);
+
+  // keep the focused cell visible
+  const ensureVisible = useCallback((r: number, c: number) => {
+    const el = scrollerRef.current; if (!el) return;
+    if (c >= fc) {
+      const x1 = cols.pos[c] - FW, x2 = cols.pos[c + 1] - FW;
+      const viewW = vp.w - hw - FW;
+      if (x1 < el.scrollLeft) el.scrollLeft = x1;
+      else if (x2 > el.scrollLeft + viewW) el.scrollLeft = x2 - viewW;
+    }
+    if (r >= fr) {
+      const y1 = rows.pos[r] - FH, y2 = rows.pos[r + 1] - FH;
+      const viewH = vp.h - hh - FH;
+      if (y1 < el.scrollTop) el.scrollTop = y1;
+      else if (y2 > el.scrollTop + viewH) el.scrollTop = y2 - viewH;
+    }
+  }, [cols, rows, fc, fr, FW, FH, vp.w, vp.h, hw, hh]);
+
+  const focusGrid = () => { if (!useEdit.getState().active && activeRef.current) focusRef.current?.focus({ preventScroll: true }); };
+  useEffect(() => { if (!edit.active) focusGrid(); }, [edit.active, sid]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const h = () => { if (!activeRef.current) return; focusGrid(); const a = store().selections[sid]?.anchor; if (a) ensureVisible(a.r, a.c); };
+    const reveal = () => { if (!activeRef.current) return; const a = store().selections[sid]?.anchor; if (a) ensureVisible(a.r, a.c); };
+    const openComment = (e: Event) => {
+      if (!activeRef.current) return; const d = (e as CustomEvent<{ r: number; c: number; compose?: boolean }>).detail; setCard({ r: d.r, c: d.c, pinned: true, compose: d.compose }); };
+    window.addEventListener('meebi:focus-grid', h);
+    window.addEventListener('meebi:reveal', reveal);
+    window.addEventListener('meebi:open-comment', openComment);
+    return () => { window.removeEventListener('meebi:focus-grid', h); window.removeEventListener('meebi:reveal', reveal); window.removeEventListener('meebi:open-comment', openComment); };
+  });
+
+  // ── selection helpers ──
+  const select = (anchor: { r: number; c: number }, focus?: { r: number; c: number }) => {
+    let a = anchor, f = focus ?? anchor;
+    if (!focus) {
+      const m = sheet.merges.find(x => inRange(x, anchor.r, anchor.c));
+      if (m) { a = { r: m.r1, c: m.c1 }; f = { r: m.r2, c: m.c2 }; }
+    }
+    store().select(sid, a, f);
+  };
+
+  const applyPainter = () => {
+    const p = useUi.getState().formatPainter;
+    if (!p) return;
+    const rg = store().selectedRange(sid);
+    store().updateSheet(sid, s => {
+      const styles = { ...s.styles };
+      for (let r = rg.r1; r <= Math.min(rg.r2, rg.r1 + 5000); r++) for (let c = rg.c1; c <= rg.c2; c++) { if (Object.keys(p).length) styles[cellKey(r, c)] = p; else delete styles[cellKey(r, c)]; }
+      return { ...s, styles };
+    }, 'Paste formatting');
+    useUi.getState().setFormatPainter(null);
+  };
+
+  // ── mouse ──
+  const dragRef = useRef<{ kind: 'select' | 'point' | 'fill'; anchor: { r: number; c: number }; area: string; keep?: boolean } | null>(null);
+  const lastMouse = useRef({ x: 0, y: 0 });
+
+  /** Fill the dragged area a particular way; `redo` first takes back the plain fill that was just made. */
+  const runFill = (src: Range, dest: Range, mode: FillMode, redo: boolean) => {
+    if (redo) store().undo();
+    store().autoFill(sid, src, dest, mode);
+    setLastFill({ sid, src, dest, mode });
+    store().select(sid, { r: Math.min(src.r1, dest.r1), c: Math.min(src.c1, dest.c1) }, { r: Math.max(src.r2, dest.r2), c: Math.max(src.c2, dest.c2) });
+  };
+  const autoScrollRef = useRef<number>(0);
+
+  const onMouseDown = (e: React.MouseEvent) => {
+    if (e.button !== 0 && e.button !== 2) return;
+    if (!activeRef.current) { useUi.getState().setActivePane(paneId); activeRef.current = true; }
+    const target = e.target as HTMLElement;
+    if (target.closest('[data-noselect]')) return;
+    const hit = cellAt(e.clientX, e.clientY);
+    const ed = useEdit.getState();
+    tabStart.clear();
+    if ((e.ctrlKey || e.metaKey) && hit.area === 'cell' && !ed.active) {
+      const url = sheet.links?.[cellKey(hit.r, hit.c)];
+      if (url) { e.preventDefault(); window.open(/^[a-z]+:/i.test(url) ? url : 'https://' + url, '_blank', 'noopener,noreferrer'); return; }
+    }
+    // resize handles
+    if (target.dataset.resize === 'col') {
+      const c = +target.dataset.idx!;
+      setResizing({ kind: 'col', idx: c, start: e.clientX, orig: cols.size(c), size: cols.size(c) });
+      e.preventDefault();
+      return;
+    }
+    if (target.dataset.resize === 'row') {
+      const r = +target.dataset.idx!;
+      setResizing({ kind: 'row', idx: r, start: e.clientY, orig: rows.size(r), size: rows.size(r) });
+      e.preventDefault();
+      return;
+    }
+    if (target.dataset.fill) {
+      rightFillRef.current = e.button === 2;
+      dragRef.current = { kind: 'fill', anchor: { r: selRange.r2, c: selRange.c2 }, area: 'cell' };
+      e.preventDefault();
+      return;
+    }
+    if (e.button === 2) {
+      if (hit.area === 'cell' && !inRange(selRange, hit.r, hit.c)) select({ r: hit.r, c: hit.c });
+      if (hit.area === 'col' && !(fullCols && hit.c >= selRange.c1 && hit.c <= selRange.c2)) store().select(sid, { r: 0, c: hit.c }, { r: sheet.rowCount - 1, c: hit.c });
+      if (hit.area === 'row' && !(fullRows && hit.r >= selRange.r1 && hit.r <= selRange.r2)) store().select(sid, { r: hit.r, c: 0 }, { r: hit.r, c: sheet.colCount - 1 });
+      return;
+    }
+    // point mode while editing a formula
+    if (ed.active && hit.area === 'cell' && canInsertRef(ed.text, ed.caret, ed.refSpan)) {
+      e.preventDefault();
+      ed.insertRef(sid, { r: hit.r, c: hit.c }, { r: hit.r, c: hit.c }, false);
+      dragRef.current = { kind: 'point', anchor: { r: hit.r, c: hit.c }, area: 'cell' };
+      return;
+    }
+    if (ed.active) {
+      if (!ed.commit('none')) return;
+    }
+    e.preventDefault();
+    focusGrid();
+    if (hit.area === 'corner') { store().select(sid, { r: 0, c: 0 }, { r: sheet.rowCount - 1, c: sheet.colCount - 1 }); return; }
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.button === 0) {
+      // Ctrl+click keeps what is selected and starts another block (cells, columns or rows)
+      if (hit.area === 'col') { store().addSelection(sid, { r: 0, c: hit.c }, { r: sheet.rowCount - 1, c: hit.c }); dragRef.current = { kind: 'select', anchor: { r: 0, c: hit.c }, area: 'col', keep: true }; return; }
+      if (hit.area === 'row') { store().addSelection(sid, { r: hit.r, c: 0 }, { r: hit.r, c: sheet.colCount - 1 }); dragRef.current = { kind: 'select', anchor: { r: hit.r, c: 0 }, area: 'row', keep: true }; return; }
+      store().addSelection(sid, { r: hit.r, c: hit.c });
+      dragRef.current = { kind: 'select', anchor: { r: hit.r, c: hit.c }, area: 'cell', keep: true };
+      return;
+    }
+    if (hit.area === 'col') {
+      if (e.shiftKey) store().select(sid, { r: 0, c: sel.anchor.c }, { r: sheet.rowCount - 1, c: hit.c }, true);
+      else store().select(sid, { r: 0, c: hit.c }, { r: sheet.rowCount - 1, c: hit.c });
+      dragRef.current = { kind: 'select', anchor: { r: 0, c: e.shiftKey ? sel.anchor.c : hit.c }, area: 'col', keep: e.shiftKey };
+      return;
+    }
+    if (hit.area === 'row') {
+      if (e.shiftKey) store().select(sid, { r: sel.anchor.r, c: 0 }, { r: hit.r, c: sheet.colCount - 1 }, true);
+      else store().select(sid, { r: hit.r, c: 0 }, { r: hit.r, c: sheet.colCount - 1 });
+      dragRef.current = { kind: 'select', anchor: { r: e.shiftKey ? sel.anchor.r : hit.r, c: 0 }, area: 'row', keep: e.shiftKey };
+      return;
+    }
+    // Shift+click (and Ctrl+Shift+click) stretches the current block and keeps the other blocks
+    if (e.shiftKey) { store().select(sid, sel.anchor, { r: hit.r, c: hit.c }, true); dragRef.current = { kind: 'select', anchor: sel.anchor, area: 'cell', keep: true }; return; }
+    select({ r: hit.r, c: hit.c });
+    dragRef.current = { kind: 'select', anchor: { r: hit.r, c: hit.c }, area: 'cell' };
+  };
+
+  useEffect(() => {
+    const move = (e: MouseEvent) => {
+      lastMouse.current = { x: e.clientX, y: e.clientY };
+      if (resizing) {
+        const d = (resizing.kind === 'col' ? e.clientX : e.clientY) - resizing.start;
+        setResizing(r => (r ? { ...r, size: Math.max(6, r.orig + d) } : r));
+        return;
+      }
+      const drag = dragRef.current;
+      if (!drag) return;
+      const el = scrollerRef.current!;
+      const rect = el.getBoundingClientRect();
+      // auto-scroll near edges
+      clearInterval(autoScrollRef.current);
+      const dx = e.clientX > rect.right - 20 ? 30 : e.clientX < rect.left + hw ? -30 : 0;
+      const dy = e.clientY > rect.bottom - 20 ? 30 : e.clientY < rect.top + hh ? -30 : 0;
+      if ((dx || dy) && drag.kind !== 'point') autoScrollRef.current = window.setInterval(() => { el.scrollLeft += dx; el.scrollTop += dy; }, 50);
+      const hit = cellAt(e.clientX, e.clientY);
+      if (drag.kind === 'point') { useEdit.getState().insertRef(sid, drag.anchor, { r: hit.r, c: hit.c }, true); return; }
+      if (drag.kind === 'fill') {
+        const src = selRange;
+        const down = hit.r - src.r2, up = src.r1 - hit.r, right = hit.c - src.c2, left = src.c1 - hit.c;
+        const best = Math.max(down, up, right, left);
+        if (best <= 0) setFillDrag(null);
+        else if (best === down) setFillDrag({ r1: src.r2 + 1, r2: hit.r, c1: src.c1, c2: src.c2 });
+        else if (best === up) setFillDrag({ r1: hit.r, r2: src.r1 - 1, c1: src.c1, c2: src.c2 });
+        else if (best === right) setFillDrag({ r1: src.r1, r2: src.r2, c1: src.c2 + 1, c2: hit.c });
+        else setFillDrag({ r1: src.r1, r2: src.r2, c1: hit.c, c2: src.c1 - 1 });
+        return;
+      }
+      if (drag.area === 'col') store().select(sid, drag.anchor, { r: sheet.rowCount - 1, c: hit.c }, drag.keep);
+      else if (drag.area === 'row') store().select(sid, drag.anchor, { r: hit.r, c: sheet.colCount - 1 }, drag.keep);
+      else store().select(sid, drag.anchor, { r: hit.r, c: hit.c }, drag.keep);
+    };
+    const up = () => {
+      clearInterval(autoScrollRef.current);
+      if (resizing) {
+        const s = store();
+        // a click (or the first half of a double-click) on the edge changes nothing
+        if (resizing.size === resizing.orig) { setResizing(null); return; }
+        if (resizing.kind === 'col') s.setColWidth(sid, fitTargets(resizing.idx, selRange.c1, selRange.c2, colSpans()), resizing.size / zoom);
+        else s.setRowHeight(sid, fitTargets(resizing.idx, selRange.r1, selRange.r2, rowSpans()), resizing.size / zoom);
+        setResizing(null);
+        return;
+      }
+      const drag = dragRef.current;
+      dragRef.current = null;
+      if (drag?.kind === 'fill' && fillDrag) {
+        if (rightFillRef.current) {
+          // right-drag: ask how to fill, like Excel
+          setFillMenu({ x: lastMouse.current.x, y: lastMouse.current.y, src: selRange, dest: fillDrag, redo: false });
+        } else {
+          store().autoFill(sid, selRange, fillDrag);
+          setLastFill({ sid, src: selRange, dest: fillDrag, mode: 'auto' });
+          store().select(sid, { r: Math.min(selRange.r1, fillDrag.r1), c: Math.min(selRange.c1, fillDrag.c1) }, { r: Math.max(selRange.r2, fillDrag.r2), c: Math.max(selRange.c2, fillDrag.c2) });
+          setFillDrag(null);
+        }
+      } else if (drag?.kind === 'fill') rightFillRef.current = false;
+      if (drag?.kind === 'select') applyPainter();
+    };
+    const tmove = (e: TouchEvent) => {
+      if (!dragRef.current && !resizing) return;
+      e.preventDefault();
+      const t = e.touches[0];
+      if (t) move({ clientX: t.clientX, clientY: t.clientY } as MouseEvent);
+    };
+    const tend = () => { if (dragRef.current || resizing) up(); };
+    window.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', up);
+    window.addEventListener('touchmove', tmove, { passive: false });
+    window.addEventListener('touchend', tend);
+    return () => {
+      window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up);
+      window.removeEventListener('touchmove', tmove); window.removeEventListener('touchend', tend);
+    };
+  });
+
+  // double-clicking a header edge fits every selected column (or row) to its own text, like Excel
+  const autoFitCols = (c: number) => {
+    const targets = fitTargets(c, selRange.c1, selRange.c2, colSpans());
+    const widths = fitColumnWidths(sheet, targets, getValue, sheetTables);
+    store().updateSheet(sid, s => withColWidths(s, widths), targets.length > 1 ? 'AutoFit columns' : 'AutoFit column');
+  };
+  const autoFitRows = (r: number) => {
+    const targets = fitTargets(r, selRange.r1, selRange.r2, rowSpans());
+    const heights = fitRowHeights(sheet, targets, getValue);
+    store().updateSheet(sid, s => withRowHeights(s, heights), targets.length > 1 ? 'AutoFit rows' : 'AutoFit row');
+  };
+
+  const onDoubleClick = (e: React.MouseEvent) => {
+    const target = e.target as HTMLElement;
+    if (target.dataset.resize === 'col') { autoFitCols(+target.dataset.idx!); return; }
+    if (target.dataset.resize === 'row') { autoFitRows(+target.dataset.idx!); return; }
+    const hit = cellAt(e.clientX, e.clientY);
+    if (hit.area !== 'cell') return;
+    const m = sheet.merges.find(x => inRange(x, hit.r, hit.c));
+    const r = m ? m.r1 : hit.r, c = m ? m.c1 : hit.c;
+    edit.start(sid, r, c, editTextFor(sheet, r, c, getValue(r, c)), 'edit');
+  };
+
+  // hovering a cell with a note or comment shows it beside the cell
+  const onHover = (e: React.MouseEvent) => {
+    if (dragRef.current || resizing || e.buttons) return;
+    const hit = cellAt(e.clientX, e.clientY, false);
+    const k = hit.area === 'cell' ? cellKey(hit.r, hit.c) : '';
+    const has = !!k && (sheet.notes?.[k] !== undefined || !!sheet.comments?.[k]);
+    if (card?.pinned) return;
+    clearTimeout(hoverTimer.current);
+    if (has && (card?.r !== hit.r || card?.c !== hit.c)) hoverTimer.current = window.setTimeout(() => setCard({ r: hit.r, c: hit.c, pinned: false }), 250);
+    else if (!has && card) hoverTimer.current = window.setTimeout(() => setCard(null), 300);
+  };
+  useEffect(() => {
+    const keep = () => clearTimeout(hoverTimer.current);
+    window.addEventListener('meebi:card-hover', keep);
+    return () => window.removeEventListener('meebi:card-hover', keep);
+  }, []);
+
+  // ── touch: tap selects, double-tap edits, long-press opens the menu, drag the round handle to extend ──
+  const touchRef = useRef<{ x: number; y: number; moved: boolean; long: boolean; timer: number; mode: 'tap' | 'drag' } | null>(null);
+  const lastTapRef = useRef<{ t: number; r: number; c: number } | null>(null);
+  const fakeMouse = (t: { clientX: number; clientY: number }, target: EventTarget, button = 0) =>
+    ({ button, target, clientX: t.clientX, clientY: t.clientY, shiftKey: false, ctrlKey: false, metaKey: false, preventDefault() { /* synthetic */ } }) as unknown as React.MouseEvent;
+  const onTouchStart = (e: React.TouchEvent) => {
+    if (touchRef.current) clearTimeout(touchRef.current.timer);
+    touchRef.current = null;
+    if (e.touches.length !== 1) return;
+    const t = e.touches[0];
+    const target = e.target as HTMLElement;
+    if (target.closest('[data-noselect]')) return;
+    if (target.dataset.extend) {
+      dragRef.current = { kind: 'select', anchor: sel.anchor, area: 'cell' };
+      touchRef.current = { x: t.clientX, y: t.clientY, moved: true, long: false, timer: 0, mode: 'drag' };
+      return;
+    }
+    if (target.dataset.resize || target.dataset.fill) {
+      onMouseDown(fakeMouse(t, target));
+      touchRef.current = { x: t.clientX, y: t.clientY, moved: true, long: false, timer: 0, mode: 'drag' };
+      return;
+    }
+    const pt = { clientX: t.clientX, clientY: t.clientY };
+    const timer = window.setTimeout(() => {
+      const tr = touchRef.current;
+      if (!tr || tr.moved) return;
+      tr.long = true;
+      onMouseDown(fakeMouse(pt, target, 2));
+      const hit = cellAt(pt.clientX, pt.clientY);
+      setCtxMenu({ x: pt.clientX, y: pt.clientY, area: hit.area === 'col' ? 'col' : hit.area === 'row' ? 'row' : 'cell' });
+      navigator.vibrate?.(10);
+    }, 500);
+    touchRef.current = { x: t.clientX, y: t.clientY, moved: false, long: false, timer, mode: 'tap' };
+  };
+  const onTouchMove = (e: React.TouchEvent) => {
+    const tr = touchRef.current;
+    if (!tr || tr.mode !== 'tap' || tr.moved) return;
+    const t = e.touches[0];
+    if (Math.abs(t.clientX - tr.x) + Math.abs(t.clientY - tr.y) > 10) { tr.moved = true; clearTimeout(tr.timer); }
+  };
+  const onTouchEnd = (e: React.TouchEvent) => {
+    const tr = touchRef.current;
+    touchRef.current = null;
+    if (!tr) return;
+    clearTimeout(tr.timer);
+    if (tr.mode === 'drag' || tr.long) { e.preventDefault(); return; } // the window listener finishes drags
+    if (tr.moved) return; // it was a scroll
+    e.preventDefault(); // no emulated mouse events
+    const t = e.changedTouches[0];
+    const hit = cellAt(t.clientX, t.clientY);
+    const last = lastTapRef.current;
+    if (hit.area === 'cell' && last && Date.now() - last.t < 400 && last.r === hit.r && last.c === hit.c) {
+      lastTapRef.current = null;
+      onDoubleClick(fakeMouse(t, e.target));
+      return;
+    }
+    lastTapRef.current = hit.area === 'cell' ? { t: Date.now(), r: hit.r, c: hit.c } : null;
+    onMouseDown(fakeMouse(t, e.target));
+    dragRef.current = null;
+  };
+
+  // ── keyboard ──
+  const isHiddenRow = (r: number) => rows.size(r) === 0;
+  const isHiddenCol = (c: number) => cols.size(c) === 0;
+  const step = (pos: { r: number; c: number }, dr: number, dc: number) => {
+    let { r, c } = pos;
+    if (dr) { do { r += dr; } while (r > 0 && r < sheet.rowCount - 1 && isHiddenRow(r)); }
+    if (dc) { do { c += dc; } while (c > 0 && c < sheet.colCount - 1 && isHiddenCol(c)); }
+    return { r: Math.max(0, Math.min(sheet.rowCount - 1, r)), c: Math.max(0, Math.min(sheet.colCount - 1, c)) };
+  };
+  const isEmpty = (r: number, c: number) => { const v = getValue(r, c); return v === null || v === ''; };
+  const jump = (pos: { r: number; c: number }, dr: number, dc: number) => {
+    const ext = usedExtent(sheet);
+    const maxR = Math.max(ext.rows, 1) - 1, maxC = Math.max(ext.cols, 1) - 1;
+    let { r, c } = pos;
+    const inb = (rr: number, cc: number) => rr >= 0 && cc >= 0 && rr <= Math.max(maxR, pos.r) && cc <= Math.max(maxC, pos.c);
+    const nr = r + dr, nc = c + dc;
+    if (!inb(nr, nc)) return dr > 0 ? { r: Math.max(maxR, r), c } : dc > 0 ? { r, c: Math.max(maxC, c) } : { r: dr < 0 ? 0 : r, c: dc < 0 ? 0 : c };
+    if (!isEmpty(r, c) && !isEmpty(nr, nc)) {
+      while (inb(r + dr, c + dc) && !isEmpty(r + dr, c + dc)) { r += dr; c += dc; }
+      return { r, c };
+    }
+    r = nr; c = nc;
+    while (inb(r, c) && isEmpty(r, c)) { if (!inb(r + dr, c + dc)) break; r += dr; c += dc; }
+    return { r, c };
+  };
+
+  const moveSel = (focus: { r: number; c: number }, extend: boolean) => {
+    if (extend) store().select(sid, sel.anchor, focus, true);
+    else select(focus);
+    ensureVisible(focus.r, focus.c);
+  };
+
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    const s = store();
+    const ctrl = e.ctrlKey || e.metaKey;
+    const k = e.key;
+    const cur = sel.focus;
+    if (k.startsWith('Arrow') || k === 'Home' || k === 'PageUp' || k === 'PageDown') tabStart.clear();
+    const pageRows = Math.max(1, Math.floor((vp.h - hh) / (24 * zoom)) - 1);
+    const arrows: Record<string, [number, number]> = { ArrowDown: [1, 0], ArrowUp: [-1, 0], ArrowRight: [0, 1], ArrowLeft: [0, -1] };
+    if (k === 'ArrowDown' && e.altKey) { e.preventDefault(); openValidationList(); return; }
+    if (arrows[k]) {
+      e.preventDefault();
+      const [dr, dc] = arrows[k];
+      moveSel(ctrl ? jump(cur, dr, dc) : step(cur, dr, dc), e.shiftKey);
+      return;
+    }
+    if (k === 'PageDown' || k === 'PageUp') { e.preventDefault(); moveSel(step(cur, k === 'PageDown' ? pageRows : -pageRows, 0), e.shiftKey); return; }
+    if (k === 'Home') { e.preventDefault(); moveSel(ctrl ? { r: 0, c: 0 } : { r: cur.r, c: 0 }, e.shiftKey); return; }
+    if (k === 'End' && ctrl) { e.preventDefault(); const ext = usedExtent(sheet); moveSel({ r: Math.max(0, ext.rows - 1), c: Math.max(0, ext.cols - 1) }, e.shiftKey); return; }
+    if (k === 'Tab') { e.preventDefault(); if (e.shiftKey) tabStart.clear(); else tabStart.note(sel.anchor.c); moveSel(step(sel.anchor, 0, e.shiftKey ? -1 : 1), false); return; }
+    if (k === 'Enter') {
+      e.preventDefault();
+      const tc = tabStart.take();
+      if (tc !== null && !e.shiftKey && selRange.r1 === selRange.r2 && selRange.c1 === selRange.c2) { moveSel({ r: cur.r + 1, c: tc }, false); return; }
+      if (selRange.r1 !== selRange.r2 || selRange.c1 !== selRange.c2) {
+        // move within the selection like Excel
+        let { r, c } = sel.anchor;
+        r += e.shiftKey ? -1 : 1;
+        if (r > selRange.r2) { r = selRange.r1; c = c + 1 > selRange.c2 ? selRange.c1 : c + 1; }
+        if (r < selRange.r1) { r = selRange.r2; c = c - 1 < selRange.c1 ? selRange.c2 : c - 1; }
+        s.select(sid, { r, c }, sel.focus);
+        return;
+      }
+      moveSel(step(cur, e.shiftKey ? -1 : 1, 0), false);
+      return;
+    }
+    if (k === 'F2' && !e.shiftKey) { e.preventDefault(); edit.start(sid, sel.anchor.r, sel.anchor.c, editTextFor(sheet, sel.anchor.r, sel.anchor.c, getValue(sel.anchor.r, sel.anchor.c)), 'edit'); return; }
+    if (k === 'Delete' || k === 'Backspace') {
+      e.preventDefault();
+      if (k === 'Backspace' && selRange.r1 === selRange.r2 && selRange.c1 === selRange.c2) { edit.start(sid, sel.anchor.r, sel.anchor.c, '', 'enter'); return; }
+      for (const rg of s.selectedRanges(sid)) s.clearRange(sid, rg, 'contents');
+      return;
+    }
+    if (k === 'Escape') {
+      // let go of everything: copy marquee, format painter, traces, and a multi-cell selection (back to the active cell)
+      if (s.clipboard) useStore.setState({ clipboard: null });
+      useUi.getState().setFormatPainter(null); useUi.getState().setTrace(null);
+      setCard(null); setLastFill(null);
+      if (sel.anchor.r !== sel.focus.r || sel.anchor.c !== sel.focus.c || extraSel.length) s.select(sid, sel.anchor, sel.anchor);
+      return;
+    }
+    if (k === 'F4' && !ctrl) { e.preventDefault(); s.repeatLast(); return; }
+    if (k === 'F9') { e.preventDefault(); s.engine.fullRecalc(s.wb); useStore.setState({ gen: s.engine.generation }); return; }
+    if (k === 'F11' && e.shiftKey) { e.preventDefault(); s.addSheet(); return; }
+    if (k === 'F11') { e.preventDefault(); insertChart('recommended', true); return; }
+    if (k === 'F1' && e.altKey) { e.preventDefault(); insertChart('recommended'); return; }
+    if (k === 'F2' && e.shiftKey) { e.preventDefault(); useUi.getState().open('note'); return; }
+    if (ctrl && (k === 'PageDown' || k === 'PageUp')) {
+      e.preventDefault();
+      const shown = s.wb.sheets.filter(x => !x.hidden);
+      const i = shown.findIndex(x => x.id === sid);
+      const next = shown[(i + (k === 'PageDown' ? 1 : -1) + shown.length) % shown.length];
+      if (next) s.setActiveSheet(next.id);
+      return;
+    }
+    if (ctrl && e.shiftKey && k.toLowerCase() === 'u') { e.preventDefault(); useUi.getState().setBarExpanded(!useUi.getState().barExpanded); return; }
+    if (ctrl && e.altKey && (k.toLowerCase() === 'v' || k.toLowerCase() === 'm')) {
+      e.preventDefault();
+      if (k.toLowerCase() === 'v') useUi.getState().open('pasteSpecial');
+      else setCard({ r: sel.anchor.r, c: sel.anchor.c, pinned: true, compose: !sheet.comments?.[cellKey(sel.anchor.r, sel.anchor.c)] });
+      return;
+    }
+    if (ctrl && e.shiftKey) {
+      // number format and border shortcuts (Ctrl+Shift+$ % # @ ! ~ ^ & _)
+      const fmts: Record<string, string | undefined> = { '$': currencyFormat({ code: defaultCurrencyCode(s.wb.settings) }), '%': '0%', '#': 'dd-mmm-yy', '@': 'h:mm AM/PM', '!': '#,##0.00', '~': undefined, '^': '0.00E+00' };
+      if (k in fmts) { e.preventDefault(); s.styleSelection({ nf: fmts[k] }); return; }
+      if (k === '&') { e.preventDefault(); outlineBorder(); return; }
+      if (k === '_') { e.preventDefault(); s.styleSelection({ bd: undefined }); return; }
+      if (k === ':') { e.preventDefault(); const n = new Date(); s.setCellInput(sid, sel.anchor.r, sel.anchor.c, `${n.getHours()}:${String(n.getMinutes()).padStart(2, '0')}`); return; }
+      if (k === '"') { e.preventDefault(); if (sel.anchor.r > 0) { const v = getValue(sel.anchor.r - 1, sel.anchor.c); edit.start(sid, sel.anchor.r, sel.anchor.c, v === null || isError(v) ? '' : String(v), 'enter'); } return; }
+      if (k === '*') { e.preventDefault(); const rg = currentRegion(sheet, sel.anchor.r, sel.anchor.c); s.select(sid, { r: rg.r1, c: rg.c1 }, { r: rg.r2, c: rg.c2 }); return; }
+      if (k === '(') { e.preventDefault(); s.hideRows(Array.from({ length: selRange.r2 - selRange.r1 + 3 }, (_, i) => Math.max(0, selRange.r1 - 1) + i), false); return; }
+      if (k === ')') { e.preventDefault(); s.hideCols(Array.from({ length: selRange.c2 - selRange.c1 + 3 }, (_, i) => Math.max(0, selRange.c1 - 1) + i), false); return; }
+    }
+    if (ctrl) {
+      const lk = k.toLowerCase();
+      if (lk === 'e') { e.preventDefault(); const n = s.flashFill(sid, sel.anchor.r, sel.anchor.c); s.toast(n ? `Flash Fill filled ${n} cell${n > 1 ? 's' : ''}.` : 'Flash Fill needs one or two examples typed next to your data, then press Ctrl+E below them.', n ? 'success' : 'info'); return; }
+      if (lk === 'k') { e.preventDefault(); useUi.getState().open('link'); return; }
+      if (k === '5') { e.preventDefault(); const st = getStyle(sheet, sel.anchor.r, sel.anchor.c); s.styleSelection({ s: !st?.s }); return; }
+      if (k === '9') { e.preventDefault(); s.hideRows(s.selectedRanges(sid).flatMap(rg => Array.from({ length: Math.min(rg.r2 - rg.r1 + 1, 100000) }, (_, i) => rg.r1 + i)), true); return; }
+      if (k === '0') { e.preventDefault(); s.hideCols(s.selectedRanges(sid).flatMap(rg => Array.from({ length: rg.c2 - rg.c1 + 1 }, (_, i) => rg.c1 + i)), true); return; }
+      if (k === "'") { e.preventDefault(); if (sel.anchor.r > 0) { const raw = sheet.rows[sel.anchor.r - 1]?.[sel.anchor.c]; edit.start(sid, sel.anchor.r, sel.anchor.c, raw === null || raw === undefined ? '' : String(raw), 'edit'); } return; }
+      if (k === '[') { e.preventDefault(); traceCells('pre'); return; }
+      if (k === ']') { e.preventDefault(); traceCells('dep'); return; }
+      if (k === 'Backspace') { e.preventDefault(); ensureVisible(sel.anchor.r, sel.anchor.c); return; }
+      if (lk === 'p') { e.preventDefault(); useUi.getState().open('print'); return; }
+      if (lk === 'a') { e.preventDefault(); s.select(sid, { r: 0, c: 0 }, { r: sheet.rowCount - 1, c: sheet.colCount - 1 }); return; }
+      if (lk === 'z') { e.preventDefault(); if (e.shiftKey) s.redo(); else s.undo(); return; }
+      if (lk === 'y') { e.preventDefault(); s.redo(); return; }
+      if (lk === 'b') { e.preventDefault(); const st = getStyle(sheet, sel.anchor.r, sel.anchor.c); s.styleSelection({ b: !st?.b }); return; }
+      if (lk === 'i') { e.preventDefault(); const st = getStyle(sheet, sel.anchor.r, sel.anchor.c); s.styleSelection({ i: !st?.i }); return; }
+      if (lk === 'u') { e.preventDefault(); const st = getStyle(sheet, sel.anchor.r, sel.anchor.c); s.styleSelection({ u: !st?.u }); return; }
+      if (lk === 'd') { e.preventDefault(); s.fill('down'); return; }
+      if (lk === 'r') { e.preventDefault(); s.fill('right'); return; }
+      if (lk === 'f') { e.preventDefault(); useUi.getState().open('find'); return; }
+      if (lk === 'h') { e.preventDefault(); useUi.getState().open('replace'); return; }
+      if (lk === 'g') { e.preventDefault(); useUi.getState().open('goTo'); return; }
+      if (lk === '1') { e.preventDefault(); useUi.getState().open('formatCells'); return; }
+      if (lk === 't' || lk === 'l') { e.preventDefault(); if (lk === 'l' && e.shiftKey) s.toggleFilter(); else useUi.getState().open('createTable'); return; }
+      if (k === ';') { e.preventDefault(); const n = new Date(); s.setCellInput(sid, sel.anchor.r, sel.anchor.c, `${n.getFullYear()}-${n.getMonth() + 1}-${n.getDate()}`); return; }
+      if (k === '`') { e.preventDefault(); useUi.getState().setShowFormulas(!useUi.getState().showFormulas); return; }
+      if (k === ' ') { e.preventDefault(); s.select(sid, { r: 0, c: selRange.c1 }, { r: sheet.rowCount - 1, c: selRange.c2 }); return; }
+      if (k === '-' ) { e.preventDefault(); if (fullRows) s.deleteRows(selRange.r1, selRange.r2 - selRange.r1 + 1); else if (fullCols) s.deleteCols(selRange.c1, selRange.c2 - selRange.c1 + 1); return; }
+      if (k === '+' || k === '=') { e.preventDefault(); if (fullRows) s.insertRows(selRange.r1, selRange.r2 - selRange.r1 + 1); else if (fullCols) s.insertCols(selRange.c1, selRange.c2 - selRange.c1 + 1); return; }
+      if (lk === 's') { e.preventDefault(); window.dispatchEvent(new CustomEvent('meebi:save')); return; }
+      if (lk === 'c' || lk === 'x') {
+        // put the TSV in the focus textarea and select it so the browser's native copy fires
+        const ta = focusRef.current;
+        if (ta) { ta.value = selectionTsv() || ' '; ta.select(); }
+        return;
+      }
+      if (lk === 'o') { e.preventDefault(); window.dispatchEvent(new CustomEvent('meebi:open')); return; }
+      return; // let copy/cut/paste events fire
+    }
+    if (e.shiftKey && k === ' ') { e.preventDefault(); s.select(sid, { r: selRange.r1, c: 0 }, { r: selRange.r2, c: sheet.colCount - 1 }); return; }
+    if (e.altKey && k === '=') { e.preventDefault(); autoSum(); return; }
+    if (k.length === 1 && !e.altKey) {
+      e.preventDefault();
+      edit.start(sid, sel.anchor.r, sel.anchor.c, k, 'enter');
+    }
+  };
+
+  const autoSum = (fn = 'SUM') => {
+    const rg = selRange;
+    const isNum = (r: number, c: number) => typeof getValue(r, c) === 'number';
+    const blank = (r: number, c: number) => { const v = getValue(r, c); return v === null || v === ''; };
+    if ((rg.r1 !== rg.r2 || rg.c1 !== rg.c2) && !fullCols && !fullRows) {
+      // Excel: totals go in the empty last row of the selection, or in the row just below it
+      let lastBlank = rg.r2 > rg.r1;
+      for (let c = rg.c1; c <= rg.c2 && lastBlank; c++) if (!blank(rg.r2, c)) lastBlank = false;
+      const target = lastBlank ? rg.r2 : rg.r2 + 1, end = lastBlank ? rg.r2 - 1 : rg.r2;
+      const updates: { r: number; c: number; v: Raw }[] = [];
+      for (let c = rg.c1; c <= rg.c2; c++) {
+        let any = false;
+        for (let r = rg.r1; r <= end && !any; r++) any = isNum(r, c);
+        if (any) updates.push({ r: target, c, v: `=${fn}(${colToLetters(c)}${rg.r1 + 1}:${colToLetters(c)}${end + 1})` });
+      }
+      if (!updates.length) { store().toast('Select cells that contain numbers first.', 'info'); return; }
+      store().updateSheet(sid, sh => setCells(sh, updates), `AutoSum (${fn})`);
+      store().select(sid, { r: target, c: updates[0].c }, { r: target, c: updates[updates.length - 1].c });
+      return;
+    }
+    // single cell: use the numbers above (or to the left)
+    const { r, c } = sel.anchor;
+    let r0 = r - 1;
+    while (r0 >= 0 && isNum(r0, c)) r0--;
+    if (r0 < r - 1) { store().setCellInput(sid, r, c, `=${fn}(${colToLetters(c)}${r0 + 2}:${colToLetters(c)}${r})`); return; }
+    let c0 = c - 1;
+    while (c0 >= 0 && isNum(r, c0)) c0--;
+    if (c0 < c - 1) { store().setCellInput(sid, r, c, `=${fn}(${colToLetters(c0 + 1)}${r + 1}:${colToLetters(c - 1)}${r + 1})`); return; }
+    edit.start(sid, r, c, `=${fn}()`, 'edit');
+    useEdit.setState({ caret: fn.length + 2 });
+  };
+  useEffect(() => {
+    const h = (e: Event) => { if (activeRef.current) autoSum((e as CustomEvent<string | undefined>).detail || 'SUM'); };
+    window.addEventListener('meebi:autosum', h);
+    return () => window.removeEventListener('meebi:autosum', h);
+  });
+
+  // clipboard
+  const selectionTsv = () => {
+    const ext = usedExtent(sheet);
+    const r2 = Math.min(selRange.r2, Math.max(selRange.r1, ext.rows - 1)), c2 = Math.min(selRange.c2, Math.max(selRange.c1, ext.cols - 1));
+    const lines: string[] = [];
+    for (let r = selRange.r1; r <= r2; r++) {
+      if (hidden.has(r)) continue;
+      const cells: string[] = [];
+      for (let c = selRange.c1; c <= c2; c++) {
+        const t = formatValue(getValue(r, c), getStyle(sheet, r, c)?.nf).text;
+        cells.push(/[\t\n"]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t);
+      }
+      lines.push(cells.join('\t'));
+    }
+    return lines.join('\n');
+  };
+  const onCopy = (e: React.ClipboardEvent<HTMLTextAreaElement>, cut: boolean) => {
+    e.preventDefault();
+    const ta = e.currentTarget;
+    setTimeout(() => { ta.value = ''; });
+    const tsv = selectionTsv();
+    e.clipboardData.setData('text/plain', tsv);
+    rememberCopied(tsv);
+    store().copy(cut);
+  };
+  const onPaste = (e: React.ClipboardEvent) => {
+    e.preventDefault();
+    const text = e.clipboardData.getData('text/plain');
+    const cb = store().clipboard;
+    if (cb && text === lastTsv()) store().pasteInternal(sel.anchor, cb);
+    else if (text) store().pasteText(sel.anchor, text);
+  };
+
+  // ── point-mode arrows from the editor ──
+  const onPointMove = (dr: number, dc: number, extend: boolean) => {
+    const ed = useEdit.getState();
+    const base = ed.refSpan ? ed.refSpan.focus : { r: ed.r, c: ed.c };
+    const next = step(base, dr, dc);
+    const anchor = extend && ed.refSpan ? ed.refSpan.anchor : next;
+    ed.insertRef(sid, anchor, next, !!ed.refSpan);
+    ensureVisible(next.r, next.c);
+  };
+
+  // ── rendering helpers ──
+  const tableStyleAt = (r: number, c: number): CellStyle | undefined => {
+    for (const t of sheetTables) {
+      if (c < t.c1 || c > t.c2 || r < t.headerRow || r > t.endRow) continue;
+      if (t.banded === false) return undefined;
+      const th = TABLE_THEMES[t.color ?? 'blue'] ?? TABLE_THEMES.blue;
+      if (r === t.headerRow) return { bg: th.head, fc: '#ffffff', b: true };
+      return (r - t.headerRow) % 2 === 1 ? { bg: th.band } : undefined;
+    }
+    return undefined;
+  };
+
+  const renderCell = (p: PaneSpec, r: number, c: number, spanR?: Range): React.ReactNode => {
+    const rgn = spanR ?? { r1: r, c1: c, r2: r, c2: c };
+    let width = cols.pos[rgn.c2 + 1] - cols.pos[rgn.c1];
+    const height = rows.pos[rgn.r2 + 1] - rows.pos[rgn.r1];
+    if (width <= 0 || height <= 0) return null;
+    const raw = sheet.rows[r]?.[c] ?? null;
+    const v = getValue(r, c);
+    const own = getStyle(sheet, r, c);
+    const tstyle = tableStyleAt(r, c);
+    const cfr = cf(r, c, v);
+    const st: CellStyle = { ...(tstyle || {}), ...(own || {}), ...(cfr?.style || {}) };
+    let text: string;
+    let color = st.fc;
+    if (showFormulas && isFormula(raw)) text = raw as string;
+    else { const f = formatValue(v, st.nf); text = f.text; if (f.color) color = f.color; }
+    // never draw text that can't be seen on its fill (e.g. dark text on a table's dark header)
+    color = readableOn(color, st.bg);
+    const isNum = typeof v === 'number' && !(showFormulas && isFormula(raw));
+    if (isNum && !st.wrap && text.length > 3) {
+      // numbers that don't fit show ### like Excel
+      const w = measureText(text, `${st.b ? 'bold ' : ''}${Math.round((st.fs ?? 11) * 1.2 * zoom)}px "Inter Variable", Inter, system-ui, sans-serif`) + 8;
+      if (w > width) text = '#'.repeat(Math.max(1, Math.floor((width - 6) / (7 * zoom))));
+    }
+    // "Fill" repeats the text across the cell, like Excel
+    if (st.ha === 'fill' && text) { const w1 = measureText(text, `${Math.round((st.fs ?? 11) * 1.2 * zoom)}px "Inter Variable", Inter, system-ui, sans-serif`); if (w1 > 0) text = text.repeat(Math.max(1, Math.floor((width - 8) / w1))); }
+    const align = st.ha ?? (isNum ? 'right' : typeof v === 'boolean' || isError(v) ? 'center' : 'left');
+    // overflow into empty neighbours
+    let z: number | undefined;
+    if (!spanR && text && !st.wrap && !st.shrink && !st.rot && !st.vert && align === 'left' && !isNum) {
+      const need = measureText(text, `${st.b ? 'bold ' : ''}${Math.round((st.fs ?? 11) * 1.2 * zoom)}px "Inter Variable", Inter, system-ui, sans-serif`) + 8;
+      let cc = c + 1;
+      while (width < need && cc <= p.c2 + 3 && cc < sheet.colCount) {
+        const nraw = sheet.rows[r]?.[cc];
+        const nv = getValue(r, cc);
+        if ((nraw !== null && nraw !== undefined && nraw !== '') || (nv !== null && nv !== undefined && nv !== '') || mergeInfo.covered.has(cellKey(r, cc)) || mergeInfo.anchors.has(cellKey(r, cc))) break;
+        width += cols.size(cc);
+        cc++;
+      }
+      if (cc > c + 1) z = 1;
+    }
+    const left = cols.pos[rgn.c1] - p.x0, top = rows.pos[rgn.r1] - p.y0;
+    const grid = sheet.showGridlines === false ? 'transparent' : sheet.gridColor ?? '#e2e8f0';
+    let fontPx = Math.round((st.fs ?? 11) * 1.2 * zoom);
+    // Shrink to fit: smaller type until the text fits the cell
+    if (st.shrink && text && !st.wrap) { const need = measureText(text, `${st.b ? 'bold ' : ''}${fontPx}px "Inter Variable", Inter, system-ui, sans-serif`) + 8; if (need > width) fontPx = Math.max(5, Math.floor((fontPx * width) / need)); }
+    const style: React.CSSProperties = {
+      left, top, width, height,
+      backgroundColor: st.bg ?? (z ? '#ffffff' : undefined),
+      ...fillCss(st),
+      color,
+      fontWeight: st.b ? 700 : undefined,
+      fontStyle: st.i ? 'italic' : undefined,
+      ...textDecoCss(st),
+      fontSize: fontPx,
+      fontFamily: st.ff,
+      justifyContent: align === 'center' || align === 'centerAcross' || st.rot || st.vert ? 'center' : align === 'right' ? 'flex-end' : 'flex-start',
+      alignItems: st.va === 'top' ? 'flex-start' : st.va === 'middle' || st.rot || st.vert ? 'center' : 'flex-end',
+      whiteSpace: st.wrap || align === 'justify' || align === 'distributed' ? 'pre-wrap' : 'pre',
+      textAlign: textAlignCss(align),
+      paddingLeft: st.indent && align !== 'right' ? 4 + st.indent * 10 : undefined,
+      paddingRight: st.indent && align === 'right' ? 4 + st.indent * 10 : undefined,
+      borderRight: st.bd?.r ? borderCss(st.bd.r, st.bds?.r) : `1px solid ${z ? 'transparent' : grid}`,
+      borderBottom: st.bd?.b ? borderCss(st.bd.b, st.bds?.b) : `1px solid ${grid}`,
+      borderTop: st.bd?.t ? borderCss(st.bd.t, st.bds?.t) : undefined,
+      borderLeft: st.bd?.l ? borderCss(st.bd.l, st.bds?.l) : undefined,
+      zIndex: z ?? (spanR ? 1 : undefined),
+      wordBreak: st.wrap ? 'break-word' : undefined,
+    };
+    const note = sheet.notes?.[cellKey(r, c)];
+    const thread = sheet.comments?.[cellKey(r, c)];
+    const link = sheet.links?.[cellKey(r, c)];
+    const inFilterHeader = sheet.filter && r === sheet.filter.range.r1 && c >= sheet.filter.range.c1 && c <= sheet.filter.range.c2;
+    return (
+      <div key={spanR ? `m${r}:${c}` : slotKey(p, r, c)} className="gc" style={style} title={note || thread ? undefined : [link && `${link}\nCtrl+click to open`, valueTitle(v) ?? (text.length > 30 && !st.wrap ? text : undefined)].filter(Boolean).join('\n') || undefined}>
+        {note && !thread && <span className="pointer-events-none absolute right-0 top-0 h-0 w-0 border-l-[6px] border-t-[6px] border-l-transparent border-t-red-500" />}
+        {thread && <span className={`pointer-events-none absolute right-0 top-0 h-0 w-0 border-l-[8px] border-t-[8px] border-l-transparent ${thread.resolved ? 'border-t-slate-400' : 'border-t-violet-600'}`} />}
+        {cfr?.icon && <span className="relative mr-1 shrink-0 self-center text-[0.85em] leading-none" style={{ color: cfr.icon.color }} aria-hidden="true">{cfr.icon.glyph}</span>}
+        {cfr?.icon && align !== 'left' && <span className="flex-1" />}
+        {sparkAt.get(cellKey(r, c)) && <SparklineSvg sp={sparkAt.get(cellKey(r, c))!} w={cols.pos[rgn.c2 + 1] - cols.pos[rgn.c1]} h={height} value={getValue} />}
+        {cfr?.bar && <div className="absolute inset-y-[3px] left-0.5 rounded-sm opacity-70" style={{ width: `${cfr.bar.pct * 100}%`, background: `linear-gradient(90deg, ${cfr.bar.color}, ${cfr.bar.color}55)` }} />}
+        <span className="relative truncate-none" style={textSpanCss(st)}>{text}</span>
+        {inFilterHeader && (
+          <button type="button" data-noselect
+            className={`absolute right-0.5 top-1/2 flex h-[18px] w-[18px] -translate-y-1/2 items-center justify-center rounded border ${sheet.filter!.criteria[c] ? 'border-blue-500 bg-blue-50 text-blue-700' : 'border-slate-300 bg-white text-slate-600'} hover:bg-slate-100`}
+            onMouseDown={e => { e.stopPropagation(); e.preventDefault(); }}
+            onClick={e => { e.stopPropagation(); if (closedJustNowBy(e.currentTarget)) return; const rc = e.currentTarget.getBoundingClientRect(); setFilterMenu({ col: c, rect: rc }); }}
+            title="Filter">
+            {sheet.filter!.criteria[c] ? <FilterIcon className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+          </button>
+        )}
+      </div>
+    );
+  };
+
+  // Cells are laid out in sheet coordinates inside a layer that moves with the scroll, so
+  // scrolling changes one transform instead of every cell's position; and while the same
+  // rows and columns stay in view the cells aren't rebuilt at all.
+  const cellCache = useRef(new Map<string, { deps: unknown[]; items: React.ReactNode[]; overflow: React.ReactNode[] }>());
+  const paneCells = (p: PaneSpec) => {
+    const deps: unknown[] = [p.r1, p.r2, p.c1, p.c2, sheet, getValue, cf, sheetTables, showFormulas, zoom, cols, rows, mergeInfo];
+    const hit = cellCache.current.get(p.key);
+    if (hit && hit.deps.every((d, i) => d === deps[i])) return hit;
+    const cp: PaneSpec = { ...p, x0: 0, y0: 0 };
+    const items: React.ReactNode[] = [];
+    const drawn = new Set<string>();
+    // merged regions intersecting the pane
+    for (const m of sheet.merges) {
+      if (m.r2 < p.r1 || m.r1 > p.r2 || m.c2 < p.c1 || m.c1 > p.c2) continue;
+      items.push(renderCell(cp, m.r1, m.c1, m));
+      drawn.add(cellKey(m.r1, m.c1));
+    }
+    const overflow: React.ReactNode[] = [];
+    for (let r = p.r1; r <= p.r2; r++) {
+      if (rows.size(r) === 0) continue;
+      for (let c = p.c1; c <= p.c2; c++) {
+        if (cols.size(c) === 0) continue;
+        const k = cellKey(r, c);
+        if (drawn.has(k) || mergeInfo.covered.has(k)) continue;
+        const node = renderCell(cp, r, c);
+        if (node && (node as React.ReactElement).props?.style?.zIndex === 1) overflow.push(node); else items.push(node);
+      }
+    }
+    const out = { deps, items, overflow };
+    cellCache.current.set(p.key, out);
+    return out;
+  };
+
+  const renderPane = (p: PaneSpec) => {
+    const { items, overflow: overflowCells } = paneCells(p);
+    // overlays
+    const overlays: React.ReactNode[] = [];
+    const rectIn = (rg: Range) => {
+      const x1 = cols.pos[rg.c1] - p.x0, x2 = cols.pos[Math.min(rg.c2, cols.count - 1) + 1] - p.x0;
+      const y1 = rows.pos[rg.r1] - p.y0, y2 = rows.pos[Math.min(rg.r2, rows.count - 1) + 1] - p.y0;
+      return { left: x1, top: y1, width: x2 - x1, height: y2 - y1 };
+    };
+    const inPane = (rg: Range) => !(rg.r2 < p.r1 || rg.r1 > p.r2 || rg.c2 < p.c1 || rg.c1 > p.c2);
+    // formula reference highlights
+    if (edit.active && edit.sheetId && edit.text.startsWith('=')) {
+      const editSheetName = sheetsAll.find(x => x.id === edit.sheetId)?.name ?? '';
+      for (const ref of formulaRefs(edit.text, editSheetName)) {
+        const refSheet = ref.sheet ?? editSheetName;
+        if (refSheet.toLowerCase() !== sheet.name.toLowerCase() || !inPane(ref.range)) continue;
+        overlays.push(<div key={`ref${ref.start}`} className="pointer-events-none absolute" style={{ ...rectIn(ref.range), border: `2px solid ${ref.color}`, background: ref.color + '14', zIndex: 5 }} />);
+      }
+    }
+    // trace precedents / dependents
+    if (trace) for (const t of trace) {
+      if (t.sid !== sid) continue;
+      const rg = { r1: t.r, c1: t.c, r2: t.r, c2: t.c };
+      if (inPane(rg)) overlays.push(<div key={`tr${t.r}:${t.c}`} className="pointer-events-none absolute" style={{ ...rectIn(rg), border: '2px dashed #7c3aed', background: '#7c3aed14', zIndex: 5 }} />);
+    }
+    // tracer arrows: blue from each precedent (a dot) to the formula (an arrowhead); a range gets a box.
+    // An arrow from another sheet is dashed and starts at a small sheet mark.
+    if (arrows?.length) {
+      const pt = (r: number, c: number) => { const R = rectIn({ r1: r, c1: c, r2: r, c2: c }); return { x: R.left + R.width / 2, y: R.top + R.height / 2 }; };
+      const lines: React.ReactNode[] = [];
+      arrows.forEach((a, i) => {
+        if (a.to.sid !== sid && a.from.sid !== sid) return;
+        const box = a.from.r1 !== a.from.r2 || a.from.c1 !== a.from.c2;
+        const other = a.from.sid !== a.to.sid;
+        if (other && a.to.sid !== sid) return;
+        const end = pt(a.to.r, a.to.c);
+        const start = other ? { x: end.x - 70, y: end.y - 34 } : box ? (() => { const R = rectIn(a.from); return { x: R.left + R.width / 2, y: R.top + R.height / 2 }; })() : pt(a.from.r1, a.from.c1);
+        if (box && !other) { const R = rectIn(a.from); lines.push(<rect key={`b${i}`} x={R.left + 1} y={R.top + 1} width={Math.max(0, R.width - 2)} height={Math.max(0, R.height - 2)} fill="none" stroke="#2563eb" strokeWidth={1.5} />); }
+        // arrows along one column or row would run over each other: bow them out to the side
+        const dx = end.x - start.x, dy = end.y - start.y, len = Math.hypot(dx, dy);
+        const bow = !other && len > 40 && (Math.abs(dx) < 2 || Math.abs(dy) < 2) ? Math.min(70, 12 + len / 12) : 0;
+        const mx = (start.x + end.x) / 2 + (bow ? (Math.abs(dx) < 2 ? bow : 0) : 0), my = (start.y + end.y) / 2 + (bow ? (Math.abs(dy) < 2 ? -bow : 0) : 0);
+        lines.push(<path key={`l${i}`} d={`M${start.x} ${start.y}Q${mx} ${my} ${end.x} ${end.y}`} fill="none" stroke={other ? '#0f172a' : '#2563eb'} strokeWidth={1.5} strokeDasharray={other ? '5 3' : undefined} markerEnd="url(#meebi-arrow)" />);
+        if (other) lines.push(<g key={`s${i}`} transform={`translate(${start.x - 9},${start.y - 7})`}><rect width={18} height={14} rx={2} fill="#ffffff" stroke="#0f172a" /><path d="M3 4h12M3 7h12M3 10h12" stroke="#0f172a" strokeWidth={1} /></g>);
+        else lines.push(<circle key={`d${i}`} cx={start.x} cy={start.y} r={3} fill="#2563eb" />);
+      });
+      if (lines.length) overlays.push(
+        <svg key="arrows" className="pointer-events-none absolute left-0 top-0 overflow-visible" width={p.width} height={p.height} style={{ zIndex: 6 }}>
+          <defs><marker id="meebi-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#2563eb" /></marker></defs>
+          {lines}
+        </svg>,
+      );
+    }
+    // spill range of the active cell
+    const spill = engine.spillRangeAt(sid, sel.anchor.r, sel.anchor.c);
+    if (spill && inPane(spill)) overlays.push(<div key="spill" className="pointer-events-none absolute" style={{ ...rectIn(spill), border: '1.5px solid #2563eb', zIndex: 5 }} />);
+    // a #SPILL! formula: outline the cells it wants, and mark what's in the way
+    const blocked = engine.blockedRangeAt(sid, sel.anchor.r, sel.anchor.c);
+    if (blocked && inPane(blocked)) {
+      overlays.push(<div key="blocked" className="pointer-events-none absolute" style={{ ...rectIn(blocked), border: '1.5px dashed #2563eb', background: 'rgba(37,99,235,0.04)', zIndex: 5 }} />);
+      for (const b of engine.spillBlockers(sid, sel.anchor.r, sel.anchor.c).slice(0, 400)) {
+        const rg = { r1: b.r, c1: b.c, r2: b.r, c2: b.c };
+        if (inPane(rg)) overlays.push(<div key={`sb${b.r}:${b.c}`} className="pointer-events-none absolute" style={{ ...rectIn(rg), background: 'rgba(220,38,38,0.12)', boxShadow: 'inset 0 0 0 1px rgba(220,38,38,0.6)', zIndex: 5 }} />);
+      }
+    }
+    // Auto Fill Options button after a fill-handle drag
+    if (lastFill && lastFill.sid === sid && !edit.active) {
+      const u = unionOf(lastFill.src, lastFill.dest);
+      if (u.r2 >= p.r1 && u.r2 <= p.r2 && u.c2 >= p.c1 && u.c2 <= p.c2) {
+        const R = rectIn(u);
+        overlays.push(
+          <button key="fillopts" type="button" data-noselect title="Auto Fill Options"
+            className="absolute flex h-[20px] items-center gap-0.5 rounded border border-slate-300 bg-white px-1 text-[10px] font-medium text-slate-600 shadow-sm hover:border-blue-400 hover:text-blue-700"
+            style={{ left: R.left + R.width + 3, top: R.top + R.height + 3, zIndex: 9 }}
+            onMouseDown={e => { e.stopPropagation(); e.preventDefault(); }}
+            onClick={e => { const rc = e.currentTarget.getBoundingClientRect(); setFillMenu({ x: rc.left, y: rc.bottom + 2, src: lastFill.src, dest: lastFill.dest, redo: true }); }}>
+            <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect x="1" y="1" width="7" height="7" fill="none" stroke="currentColor" /><path d="M5 9v2h6V5H9" fill="none" stroke="currentColor" /></svg>
+            <ChevronDown className="h-2.5 w-2.5" />
+          </button>,
+        );
+      }
+    }
+    // copy marquee
+    if (clipboard && clipboard.sheetId === sid && inPane(clipboard.range)) overlays.push(<div key="clip" className="marching pointer-events-none absolute" style={{ ...rectIn(clipboard.range), zIndex: 6 }} />);
+    // blocks added with Ctrl+click
+    extraSel.forEach((x, i) => {
+      if (!inPane(x)) return;
+      overlays.push(<div key={`xs${i}`} className="pointer-events-none absolute border border-blue-500" style={{ ...rectIn(x), background: 'rgba(37,99,235,0.10)', zIndex: 7 }} />);
+    });
+    // selection
+    if (inPane(selRange) && !(edit.active && edit.sheetId === sid && edit.text.startsWith('=') && edit.refSpan)) {
+      const R = rectIn(selRange);
+      const a = rectIn(mergeRangeAt(sheet, sel.anchor.r, sel.anchor.c));
+      const multi = selRange.r1 !== selRange.r2 || selRange.c1 !== selRange.c2;
+      overlays.push(
+        <div key="sel" className="pointer-events-none absolute" style={{ ...R, zIndex: 7 }}>
+          {multi && (
+            <svg className="absolute inset-0" width={Math.max(0, R.width)} height={Math.max(0, R.height)}>
+              <path fillRule="evenodd" fill="rgba(37,99,235,0.10)" d={`M0 0H${R.width}V${R.height}H0Z M${a.left - R.left} ${a.top - R.top}h${a.width}v${a.height}h${-a.width}Z`} />
+            </svg>
+          )}
+          <div className="absolute inset-0 border-2 border-blue-600" />
+        </div>,
+      );
+      overlays.push(<div key="act" className="pointer-events-none absolute" style={{ ...a, zIndex: 8, boxShadow: multi ? 'inset 0 0 0 1px #2563eb' : undefined }} />);
+      // fill handle
+      const hx = R.left + R.width - 4, hy = R.top + R.height - 4;
+      const handleInPane = selRange.r2 >= p.r1 && selRange.r2 <= p.r2 && selRange.c2 >= p.c1 && selRange.c2 <= p.c2;
+      if (handleInPane && !edit.active && !fullCols && !fullRows) {
+        if (COARSE) {
+          overlays.push(<div key="xh" data-extend="1" title="Drag to extend the selection" className="absolute h-[22px] w-[22px] rounded-full border-2 border-blue-600 bg-white shadow" style={{ left: R.left + R.width - 11, top: R.top + R.height - 11, zIndex: 9, touchAction: 'none' }} />);
+        } else overlays.push(<div key="fh" data-fill="1" className="absolute h-[7px] w-[7px] cursor-crosshair border border-white bg-blue-600" style={{ left: hx, top: hy, zIndex: 9 }} />);
+      }
+    }
+    if (fillDrag && inPane(fillDrag)) overlays.push(<div key="fd" className="pointer-events-none absolute border-2 border-dashed border-slate-500" style={{ ...rectIn(fillDrag), zIndex: 9 }} />);
+    return (
+      <div key={p.key} className="absolute overflow-hidden" style={{ left: p.left, top: p.top, width: p.width, height: p.height }}>
+        <div className="absolute left-0 top-0" style={{ transform: `translate(${-p.x0}px, ${-p.y0}px)` }}>
+          {items}
+          {overflowCells}
+        </div>
+        {overlays}
+      </div>
+    );
+  };
+
+  const renderSticky = () => {
+    if (!sticky) return null;
+    const { block: b, h, offset } = sticky;
+    const out: React.ReactNode[] = [];
+    const part = (key: string, c1: number, c2: number, frozenC: boolean) => {
+      if (c2 < c1) return;
+      const p: PaneSpec = {
+        key, r1: b.r1, r2: b.r1, c1, c2,
+        x0: frozenC ? 0 : scroll.x + FW, y0: rows.pos[b.r1] - offset,
+        left: hw + (frozenC ? 0 : FW), top: hh + FH,
+        width: frozenC ? FW : Math.max(0, vp.w - hw - FW), height: h + offset,
+      };
+      const cells: React.ReactNode[] = [];
+      for (let c = c1; c <= c2; c++) if (cols.size(c) && !mergeInfo.covered.has(cellKey(b.r1, c))) cells.push(renderCell(p, b.r1, c));
+      const x1 = cols.pos[c1] - p.x0, x2 = cols.pos[c2 + 1] - p.x0;
+      out.push(
+        <div key={key} className="absolute overflow-hidden" style={{ left: p.left, top: p.top, width: p.width, height: Math.max(0, h + offset) + 6, zIndex: 11 }}>
+          <div className="absolute bg-white" style={{ left: x1, top: offset, width: x2 - x1, height: h }} />
+          {cells}
+          <div className="absolute" style={{ left: x1, top: offset + h, width: x2 - x1, height: 6, background: 'linear-gradient(rgba(15,23,42,0.18), rgba(15,23,42,0))' }} />
+        </div>,
+      );
+    };
+    part('sticky-main', Math.max(b.c1, mainC1), Math.min(b.c2, mainC2), false);
+    if (fc) part('sticky-left', b.c1, Math.min(b.c2, fc - 1), true);
+    return out;
+  };
+
+  const colHeaders = (c1: number, c2: number, x0: number, left: number, width: number, key: string) => {
+    const out: React.ReactNode[] = [];
+    for (let c = c1; c <= c2; c++) {
+      const w = resizing?.kind === 'col' && resizing.idx === c ? resizing.size : cols.size(c);
+      if (w === 0) continue;
+      const active = (c >= selRange.c1 && c <= selRange.c2) || extraSel.some(x => c >= x.c1 && c <= x.c2);
+      out.push(
+        <div key={c} className={`gh absolute flex items-center justify-center border-b border-r border-slate-300 text-[11px] ${active ? (fullCols ? 'bg-blue-600 text-white' : 'bg-blue-100 font-semibold text-blue-800') : 'bg-slate-100 text-slate-600'}`}
+          style={{ left: cols.pos[c] - x0, top: 0, width: w, height: hh }}>
+          {colToLetters(c)}
+          <div data-resize="col" data-idx={c} className="absolute -right-[3px] top-0 z-10 h-full w-[6px] cursor-col-resize hover:bg-blue-400/60" />
+        </div>,
+      );
+    }
+    return <div key={key} className="absolute overflow-hidden" style={{ left, top: 0, width, height: hh }}>{out}</div>;
+  };
+  const rowHeaders = (r1: number, r2: number, y0: number, top: number, height: number, key: string) => {
+    const out: React.ReactNode[] = [];
+    for (let r = r1; r <= r2; r++) {
+      const h = resizing?.kind === 'row' && resizing.idx === r ? resizing.size : rows.size(r);
+      if (h === 0) continue;
+      const active = (r >= selRange.r1 && r <= selRange.r2) || extraSel.some(x => r >= x.r1 && r <= x.r2);
+      out.push(
+        <div key={r} className={`gh absolute flex items-center justify-center border-b border-r border-slate-300 text-[11px] ${active ? (fullRows ? 'bg-blue-600 text-white' : 'bg-blue-100 font-semibold text-blue-800') : 'bg-slate-100 text-slate-600'}`}
+          style={{ left: 0, top: rows.pos[r] - y0, width: hw, height: h }}>
+          {r + 1}
+          <div data-resize="row" data-idx={r} className="absolute -bottom-[3px] left-0 z-10 h-[6px] w-full cursor-row-resize hover:bg-blue-400/60" />
+        </div>,
+      );
+    }
+    return <div key={key} className="absolute overflow-hidden" style={{ left: 0, top, width: hw, height }}>{out}</div>;
+  };
+
+  const activeDv = validationAt(sheet, sel.anchor.r, sel.anchor.c);
+  function openValidationList() {
+    const dv = validationAt(sheet, sel.anchor.r, sel.anchor.c);
+    if (!dv || dv.rule.kind !== 'list') return;
+    const rc = screenRect(mergeRangeAt(sheet, sel.anchor.r, sel.anchor.c));
+    const box = scrollerRef.current!.getBoundingClientRect();
+    setDvMenu({ r: sel.anchor.r, c: sel.anchor.c, rect: { left: box.left + rc.left, right: box.left + rc.left + rc.width, top: box.top + rc.top, bottom: box.top + rc.top + rc.height } });
+  }
+  let dvEl: React.ReactNode = null;
+  if (activeDv && !edit.active && selRange.r1 === selRange.r2 && selRange.c1 === selRange.c2) {
+    const rc = screenRect(mergeRangeAt(sheet, sel.anchor.r, sel.anchor.c));
+    dvEl = (
+      <>
+        {activeDv.rule.kind === 'list' && activeDv.dropdown !== false && (
+          <button type="button" data-noselect title="Choose from list (Alt+Down)" onMouseDown={e => { e.stopPropagation(); e.preventDefault(); openValidationList(); }}
+            className="absolute z-[15] flex h-[18px] w-[18px] items-center justify-center rounded-sm border border-slate-300 bg-white text-slate-600 shadow-sm hover:bg-slate-100"
+            style={{ left: rc.left + rc.width + 2, top: rc.top + Math.max(0, (rc.height - 18) / 2) }}><ChevronDown className="h-3 w-3" /></button>
+        )}
+        {(activeDv.inputMessage || activeDv.inputTitle) && activeDv.showInput !== false && (
+          <div className="pointer-events-none absolute z-[15] max-w-[240px] rounded border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] text-amber-900 shadow" style={{ left: rc.left + 8, top: rc.top + rc.height + 4 }}>
+            {activeDv.inputTitle && <div className="font-semibold">{activeDv.inputTitle}</div>}
+            {activeDv.inputMessage && <div className="whitespace-pre-wrap">{activeDv.inputMessage}</div>}
+          </div>
+        )}
+      </>
+    );
+  }
+
+  // the #SPILL! cell gets a chip that explains it and selects what's in the way
+  let spillEl: React.ReactNode = null;
+  const anchorVal = getValue(sel.anchor.r, sel.anchor.c);
+  if (!edit.active && isError(anchorVal) && anchorVal.code === '#SPILL!' && engine.blockedRangeAt(sid, sel.anchor.r, sel.anchor.c)) {
+    const rc = screenRect(mergeRangeAt(sheet, sel.anchor.r, sel.anchor.c));
+    const blockers = engine.spillBlockers(sid, sel.anchor.r, sel.anchor.c);
+    spillEl = (
+      <button type="button" data-noselect title="Select the cells that are in the way"
+        className="absolute z-[15] flex items-center gap-1 rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-900 shadow-sm hover:bg-amber-100"
+        style={{ left: rc.left - 2, top: rc.top >= hh + 22 ? rc.top - 22 : rc.top + rc.height + 2 }}
+        onMouseDown={e => { e.stopPropagation(); e.preventDefault(); }}
+        onClick={() => {
+          if (!blockers.length) return;
+          const r1 = Math.min(...blockers.map(b => b.r)), r2 = Math.max(...blockers.map(b => b.r)), c1 = Math.min(...blockers.map(b => b.c)), c2 = Math.max(...blockers.map(b => b.c));
+          store().select(sid, { r: r1, c: c1 }, { r: r2, c: c2 });
+          store().toast(`${blockers.length} cell${blockers.length === 1 ? ' is' : 's are'} in the way. Clear ${blockers.length === 1 ? 'it' : 'them'} (Delete) and the array will spill.`, 'info');
+          focusGrid();
+        }}>
+        <AlertTriangle className="h-3 w-3 text-amber-600" />Spill range isn't blank. Select what's in the way
+      </button>
+    );
+  }
+
+  // editor overlay position
+  let editorEl: React.ReactNode = null;
+  if (edit.active && edit.sheetId === sid && edit.origin === 'cell' && isActive) {
+    const m = mergeRangeAt(sheet, edit.r, edit.c);
+    const rc = screenRect(m);
+    const st = getStyle(sheet, edit.r, edit.c);
+    editorEl = (
+      <div className="absolute" style={{ left: rc.left, top: rc.top, zIndex: 20 }} onMouseDown={e => e.stopPropagation()}>
+        <EditorInput variant="cell" onPointMove={onPointMove}
+          className="block overflow-hidden border-2 border-blue-600 px-1 text-slate-900"
+          style={{ minWidth: Math.max(rc.width, 24), maxWidth: Math.max(rc.width, Math.min(800, vp.w - rc.left - 8)), height: Math.max(rc.height, 20), fontSize: Math.round((st?.fs ?? 11) * 1.2 * zoom), fontWeight: st?.b ? 700 : undefined, fontFamily: st?.ff, lineHeight: `${Math.max(rc.height - 6, 14)}px` }} />
+      </div>
+    );
+  }
+
+  const spacerW = hw + cols.total + 100, spacerH = hh + rows.total + 100;
+  if (isActive) Object.assign(gridViewport, { x: scroll.x / zoom, y: scroll.y / zoom, w: (vp.w - hw) / zoom, h: (vp.h - hh) / zoom, fw: FW / zoom, fh: FH / zoom });
+  const objPanes = objectPanes({ hw, hh, vw: vp.w, vh: vp.h, fw: FW, fh: FH, scroll, stickyH: sticky ? Math.max(0, sticky.h + sticky.offset) : 0 });
+  // the cell editor and list arrow belong to their cell's pane: a cell scrolled under the frozen rows or columns is cut off there too
+  const clipFor = (r: number, c: number): React.CSSProperties => ({ clipPath: `inset(${r < fr ? 0 : hh + FH}px 0 0 ${c < fc ? 0 : hw + FW}px)` });
+
+  return (
+    <div className="relative min-h-0 flex-1 select-none bg-white" onContextMenu={e => {
+      e.preventDefault();
+      if (rightFillRef.current || (e.target as HTMLElement).dataset.fill) return;   // a right-drag on the fill handle gets the fill menu instead
+      if ((e.target as HTMLElement).closest('[data-noselect]')) return;
+      const hit = cellAt(e.clientX, e.clientY);
+      setCtxMenu({ x: e.clientX, y: e.clientY, area: hit.area === 'col' ? 'col' : hit.area === 'row' ? 'row' : 'cell' });
+    }}>
+      <div ref={scrollerRef} className="absolute inset-0 overflow-auto" onScroll={onScroll} onMouseDown={onMouseDown} onMouseMove={onHover} onDoubleClick={onDoubleClick} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd}
+        style={{ cursor: painter ? 'copy' : resizing ? (resizing.kind === 'col' ? 'col-resize' : 'row-resize') : 'cell' }}>
+        <div className="sticky left-0 top-0 z-[1] overflow-hidden" style={{ width: vp.w, height: vp.h }}>
+          {panes.map(renderPane)}
+          {renderSticky()}
+          {/* frozen dividers */}
+          {fc > 0 && <div className="absolute z-[11] w-px bg-slate-400" style={{ left: hw + FW, top: 0, height: vp.h }} />}
+          {fr > 0 && <div className="absolute z-[11] h-px bg-slate-400" style={{ top: hh + FH, left: 0, width: vp.w }} />}
+          {/* headers */}
+          <div className="absolute z-[12]" style={{ left: 0, top: 0, width: vp.w, height: hh }}>
+            {colHeaders(mainC1, mainC2, scroll.x + FW, hw + FW, Math.max(0, vp.w - hw - FW), 'ch-main')}
+            {fc > 0 && colHeaders(0, fc - 1, 0, hw, FW, 'ch-frozen')}
+          </div>
+          <div className="absolute z-[12]" style={{ left: 0, top: 0, width: hw, height: vp.h }}>
+            {rowHeaders(mainR1, mainR2, scroll.y + FH, hh + FH, Math.max(0, vp.h - hh - FH), 'rh-main')}
+            {fr > 0 && rowHeaders(0, fr - 1, 0, hh, FH, 'rh-frozen')}
+          </div>
+          <div className="absolute left-0 top-0 z-[13] border-b border-r border-slate-300 bg-slate-100" style={{ width: hw, height: hh }} title="Select all">
+            <div className="absolute bottom-1 right-1 h-0 w-0 border-b-[8px] border-l-[8px] border-b-slate-400 border-l-transparent" />
+          </div>
+          <SheetChartLayer sheet={sheet} zoom={zoom} panes={objPanes} />
+          <SheetObjectLayer sheet={sheet} zoom={zoom} panes={objPanes} />
+          {editorEl && <div className="pointer-events-none absolute inset-0 z-[20] [&>*]:pointer-events-auto" style={clipFor(edit.r, edit.c)}>{editorEl}</div>}
+          {dvEl && <div className="pointer-events-none absolute inset-0 z-[15] [&>*]:pointer-events-auto" style={clipFor(sel.anchor.r, sel.anchor.c)}>{dvEl}</div>}
+          {spillEl && <div className="pointer-events-none absolute inset-0 z-[15] [&>*]:pointer-events-auto">{spillEl}</div>}
+        </div>
+        <div style={{ width: spacerW, height: spacerH, marginTop: -vp.h }} />
+      </div>
+      <textarea ref={focusRef} aria-label="Spreadsheet grid" inputMode={COARSE ? 'none' : undefined} className="absolute left-0 top-0 h-px w-px resize-none opacity-0" defaultValue=""
+        onKeyDown={onKeyDown} onCopy={e => onCopy(e, false)} onCut={e => onCopy(e, true)} onPaste={onPaste}
+        onChange={e => { e.currentTarget.value = ''; }} />
+      {filterMenu && sheet.filter && <FilterMenu col={filterMenu.col} anchor={filterMenu.rect} onClose={() => setFilterMenu(null)} getValue={getValue} />}
+      {dvMenu && (
+        <Popover anchor={dvMenu.rect} onClose={() => { setDvMenu(null); focusGrid(); }} className="max-h-72 min-w-[160px] overflow-auto py-1">
+          {listOptions(validationAt(sheet, dvMenu.r, dvMenu.c)!, engine, sid, dvMenu.r, dvMenu.c).map(o => (
+            <button type="button" key={o} className="block w-full px-3 py-1 text-left text-sm hover:bg-blue-50" onClick={() => { const err = store().setCellInput(sid, dvMenu.r, dvMenu.c, o); if (err) store().toast(err, 'error'); setDvMenu(null); focusGrid(); }}>{o}</button>
+          ))}
+        </Popover>
+      )}
+      {ctxMenu && <GridContextMenu x={ctxMenu.x} y={ctxMenu.y} area={ctxMenu.area} onClose={() => { setCtxMenu(null); focusGrid(); }}
+        onComment={compose => setCard({ r: sel.anchor.r, c: sel.anchor.c, pinned: true, compose })} />}
+      {fillMenu && (
+        <ContextMenu x={fillMenu.x} y={fillMenu.y}
+          onClose={() => { setFillMenu(null); setFillDrag(null); rightFillRef.current = false; focusGrid(); }}
+          items={fillMenuItems(sid, fillMenu.src, fillMenu.dest, m => runFill(fillMenu.src, fillMenu.dest, m, fillMenu.redo), fillMenu.redo ? lastFill?.mode : undefined)} />
+      )}
+      {card && (() => {
+        const rc = screenRect(mergeRangeAt(sheet, card.r, card.c));
+        const box = scrollerRef.current?.getBoundingClientRect();
+        if (!box) return null;
+        return <CellCard sheetId={sid} r={card.r} c={card.c} at={{ left: box.left + rc.left + rc.width + 6, top: box.top + rc.top }} pinned={card.pinned} compose={card.compose}
+          onPin={() => setCard(cd => (cd ? { ...cd, pinned: true } : cd))} onClose={() => { setCard(null); focusGrid(); }} />;
+      })()}
+    </div>
+  );
+}
+
+/**
+ * Cells are keyed by a recycled screen slot rather than their address: a row scrolling in
+ * takes over the DOM nodes of a row that scrolled out, so even a big jump updates existing
+ * nodes instead of tearing hundreds down and building them again.
+ */
+function slotKey(p: PaneSpec, r: number, c: number): string {
+  const R = Math.ceil((p.r2 - p.r1 + 5) / 16) * 16, C = Math.ceil((p.c2 - p.c1 + 3) / 8) * 8;
+  return `${r % R}:${c % C}`;
+}
+
+const unionOf = (a: Range, b: Range): Range => ({ r1: Math.min(a.r1, b.r1), c1: Math.min(a.c1, b.c1), r2: Math.max(a.r2, b.r2), c2: Math.max(a.c2, b.c2) });
+
+export function mergeRangeAt(sheet: Sheet, r: number, c: number): Range {
+  return sheet.merges.find(m => inRange(m, r, c)) ?? { r1: r, c1: c, r2: r, c2: c };
+}
+
+export { DEFAULT_COL_WIDTH };
+export type { Axis, Value };

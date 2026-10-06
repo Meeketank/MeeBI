@@ -1,0 +1,117 @@
+# GitHub does not let Claude add workflow files, so this lives here until it is copied to
+# .github/workflows/desktop.yml (on GitHub: Add file, Create new file, paste this file).
+#
+# Builds the MeeBI Windows app (a native Tauri program, code in src-tauri/) from the same code as
+# the website, so every change merged to main becomes an app update.
+#
+# Every merge to main builds a new version (<major>.<minor>.<build number>, major and minor from
+# package.json) and publishes it to GitHub Releases. Installed copies find it there, download it
+# silently and install it when MeeBI is closed. Pushing a tag like v2.1.0 publishes that exact
+# version instead. It can also be run by hand from the Actions tab.
+#
+# Set up once, in this repository's Settings > Secrets and variables > Actions:
+#   - an update signing key pair, made on your own computer with
+#       npx @tauri-apps/cli@2.12.1 signer generate --ci -p "" -w meebi-updater.key
+#     secret TAURI_SIGNING_PRIVATE_KEY: the contents of meebi-updater.key
+#     variable TAURI_UPDATER_PUBKEY: the contents of meebi-updater.key.pub
+#     Installed apps only accept updates signed with this key, so nobody else can push an update
+#     to them. Keep the key file somewhere safe: without it, installed copies can't be updated.
+#   - secret RELEASES_TOKEN: a GitHub token with Contents read/write on the release repository.
+#   - the release repository must be PUBLIC (default Meeketank/MeeBI-desktop, or set the variable
+#     DESKTOP_RELEASE_REPO to owner/name), because installed apps read it without any token.
+# Without the secrets the installer is still built and attached to the workflow run as a download.
+name: Desktop app
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    env:
+      RELEASE_REPO: ${{ vars.DESKTOP_RELEASE_REPO || 'Meeketank/MeeBI-desktop' }}
+      HAS_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' && vars.TAURI_UPDATER_PUBKEY != '' }}
+      UPDATER_PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY }}
+      HAS_TOKEN: ${{ secrets.RELEASES_TOKEN != '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - name: Install the pinned Rust toolchain
+        shell: bash
+        run: rustup show active-toolchain || rustup toolchain install
+        working-directory: src-tauri
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - name: Test the desktop shell
+        run: cargo test --locked
+        working-directory: src-tauri
+
+      - name: Set the app version
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            BASE=$(node -p "require('./package.json').version.split('.').slice(0,2).join('.')")
+            VERSION="$BASE.${{ github.run_number }}"
+          fi
+          npm version "$VERSION" --no-git-tag-version --allow-same-version
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "Building MeeBI $VERSION"
+
+      - name: Build the installer
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
+        run: |
+          if [[ "$HAS_KEY" == "true" ]]; then
+            # the update settings go into release builds only: where to look, and the public key
+            CONFIG=$(node -e "console.log(JSON.stringify({bundle: {createUpdaterArtifacts: true}, plugins: {updater: {pubkey: process.argv[1].trim(), endpoints: ['https://github.com/' + process.argv[2] + '/releases/latest/download/latest.json'], windows: {installMode: 'quiet'}}}}))" "$UPDATER_PUBKEY" "$RELEASE_REPO")
+          else
+            echo "::warning::No update signing key (secret TAURI_SIGNING_PRIVATE_KEY and variable TAURI_UPDATER_PUBKEY), so this build is not published as an update."
+            CONFIG='{}'
+          fi
+          npx tauri build --ci --config "$CONFIG" -- --locked
+          mkdir -p release
+          cp "src-tauri/target/release/bundle/nsis/MeeBI_${VERSION}_x64-setup.exe" "release/MeeBI-Setup-${VERSION}.exe"
+          cp "release/MeeBI-Setup-${VERSION}.exe" release/MeeBI-Setup.exe
+          if [[ "$HAS_KEY" == "true" ]]; then
+            SIG=$(cat "src-tauri/target/release/bundle/nsis/MeeBI_${VERSION}_x64-setup.exe.sig")
+            URL="https://github.com/$RELEASE_REPO/releases/download/v${VERSION}/MeeBI-Setup-${VERSION}.exe"
+            node -e "require('fs').writeFileSync('release/latest.json', JSON.stringify({version: process.argv[1], notes: 'MeeBI ' + process.argv[1], pub_date: new Date().toISOString(), platforms: {'windows-x86_64': {signature: process.argv[2], url: process.argv[3]}}}, null, 2))" "$VERSION" "$SIG" "$URL"
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MeeBI-Windows-${{ env.VERSION }}
+          path: release/MeeBI-Setup-${{ env.VERSION }}.exe
+
+      - name: Publish the release
+        if: env.HAS_KEY == 'true' && env.HAS_TOKEN == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+        run: |
+          gh release create "v${VERSION}" \
+            "release/MeeBI-Setup-${VERSION}.exe" release/MeeBI-Setup.exe release/latest.json \
+            --repo "$RELEASE_REPO" --title "MeeBI ${VERSION}" \
+            --notes "Download **MeeBI-Setup.exe** and run it. Installed copies update themselves."
