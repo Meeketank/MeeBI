@@ -14,6 +14,8 @@ import { sparklineExtXml, addExtToWorksheetXml } from '../engine/objects';
 /** Rewrite structured references (Sales[Units], [@Price]) to A1 ranges. */
 import { writeSheetExtras, addVbaProject } from './xlsxExtras';
 import { planCharts, helperSheetName, addNativeCharts } from './xlsxCharts';
+import { planPivots, addNativePivots } from './xlsxPivots';
+import { Model } from '../engine/model';
 
 export function structToA1(formula: string, wb: Workbook, engine: CalcEngine, host: Sheet, row: number, col: number): string {
   return mapRefs(formula, r => r, (st: StructInfo, text: string) => {
@@ -210,19 +212,35 @@ export async function exportXlsx(wb: Workbook, engine: CalcEngine, opts: ExportO
     if (!/!\$?[A-Z]+\$?\d+/.test(n.ref)) continue;
     try { book.definedNames.add(n.ref, n.name); } catch { /* unsupported reference */ }
   }
+  // pivots: a sheet each with the numbers, plus a real Excel PivotTable over the source table
+  const pivots = wb.pivots?.length ? planPivots(wb, new Model(wb, engine), wb.sheets.map(s => s.name)) : [];
+  for (const p of pivots) {
+    const ws = book.addWorksheet(p.sheetName);
+    p.rows.forEach((row, r) => row.forEach((v, c) => {
+      if (v === null || v === undefined || v === '') return;
+      const cell = ws.getCell(r + 1, c + 1);
+      cell.value = v as never;
+      const nf = r > p.top && r < p.top + p.height ? p.formats[c] : undefined;
+      if (nf && typeof v === 'number') cell.numFmt = excelSafeFormat(nf);
+      if (r === p.top || (r < p.top && c === 0) || (r === p.top + p.height - 1 && p.rows[r][0] === 'Grand Total')) cell.font = { bold: true };
+    }));
+    ws.getColumn(1).width = Math.min(50, Math.max(14, ...p.rows.map(r => String(r[0] ?? '').length + 2)));
+    for (let c = 2; c <= p.width; c++) ws.getColumn(c).width = 16;
+  }
   // real Excel charts; charts built from fields read their numbers from a hidden sheet
-  const helperName = helperSheetName(wb);
+  const helperName = helperSheetName(wb, pivots.map(p => p.sheetName));
   const charts = opts.chartsAsPictures ? { plans: [], helperRows: [] } : planCharts(wb, engine, helperName);
   if (charts.helperRows.length) {
     const ws = book.addWorksheet(helperName, { state: 'hidden' });
     charts.helperRows.forEach((row, r) => row.forEach((v, c) => { if (v !== null && v !== undefined && v !== '') ws.getCell(r + 1, c + 1).value = v as never; }));
   }
   let buf: BlobPart = await book.xlsx.writeBuffer() as ArrayBuffer;
-  if (wb.sheets.some(sh => sh.sparklines?.length) || charts.plans.length) {
+  if (wb.sheets.some(sh => sh.sparklines?.length) || charts.plans.length || pivots.some(p => p.native)) {
     const JSZip = ((await import('jszip')) as unknown as { default: typeof import('jszip') }).default;
     const zip = await JSZip.loadAsync(buf as ArrayBuffer);
     await addSparklines(zip, wb);
     await addNativeCharts(zip, wb.sheets, charts.plans, ch => opts.chartColors?.(ch) ?? []);
+    await addNativePivots(zip, pivots.map((plan, i) => ({ plan, sheetIndex: wb.sheets.length + i })));
     buf = await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' }) as Uint8Array<ArrayBuffer>;
   }
   // a workbook opened from an .xlsm gets its VBA project back

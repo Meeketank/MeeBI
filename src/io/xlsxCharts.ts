@@ -56,8 +56,8 @@ export function seriesFromLayout(sheetName: string, read: CellReader, L: ChartLa
 }
 
 /** Pick a name for the hidden sheet that holds summaries of charts built from fields. */
-export function helperSheetName(wb: Workbook): string {
-  const taken = new Set(wb.sheets.map(s => s.name.toLowerCase()));
+export function helperSheetName(wb: Workbook, also: string[] = []): string {
+  const taken = new Set([...wb.sheets.map(s => s.name), ...also].map(n => n.toLowerCase()));
   let name = 'Chart data';
   for (let i = 2; taken.has(name.toLowerCase()); i++) name = `Chart data ${i}`;
   return name;
