@@ -261,11 +261,11 @@ const SHEET_TARGET = new RegExp(`(?:^|\\s+)(?:(?:to|in|into|on|onto|as|under)\\s
 
 const GROUP_STAT_RE = new RegExp(`\\b(?:${GROUP_STAT}|head\\s*counts?|tally)\\b`, 'i');
 /** The heading some words are, all of them (filler aside), or null. Text headings only unless `any`. */
-function headingFinder(headers: string[], numeric: Set<string>, any = false): (words: string) => string | null {
+function headingFinder(headers: string[], numeric: Set<string>, any = false, statWordsOk = false): (words: string) => string | null {
   const pool = any ? headers : headers.filter(h => !numeric.has(h));
   return (words: string) => {
     const w = words.toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\b(?:the|a|an|each|every|all|their|its|respective|column|field|wise|different|corresponding|related|names?\s+of\s+the)\b/g, ' ').replace(/\s+/g, ' ').trim();
-    if (!w || GROUP_STAT_RE.test(w)) return null;
+    if (!w || (!statWordsOk && GROUP_STAT_RE.test(w))) return null;
     const exact = pool.filter(h => h.trim().toLowerCase() === w);
     if (exact.length === 1) return exact[0];
     let m = matchHeaders(w, pool);
@@ -287,6 +287,57 @@ export function countedNoun(head: string): string | null {
 }
 export const plural = (w: string) => (/s$/i.test(w) ? w : /[^aeiou]y$/i.test(w) ? w.slice(0, -1) + 'ies' : w + 's');
 const singular = (w: string) => w.toLowerCase().replace(/ies$/, 'y').replace(/(?<!s)s$/, '');
+
+// ── only some columns: "give me just the name and employee code of employees" ──
+const PICK = '\u0007';
+/**
+ * Finds a list of the file's own headings that says which columns to keep ("just the name and
+ * employee code", "only Name, Grade columns", "name and code, nothing else"). Each such list
+ * leaves a marker at the start of its sentence and is replaced by "rows", so the rest of the
+ * sentence (conditions, target sheet) reads as before. No list: nothing changes, all columns stay.
+ */
+export function pickColumns(text: string, headers: string[]): { text: string; picks: string[][] } {
+  const picks: string[][] = [];
+  if (!headers.length) return { text, picks };
+  const heading = headingFinder(headers, new Set(), true, true);
+  const VERB = '(?:give(?:\\s+me)?|show(?:\\s+me)?|get(?:\\s+me)?|copy|bring|put|extract|keep|take|list|pull(?:\\s+out)?|display|fetch|select|pick|send|move|paste|save|add|write|with|containing|having|showing|including|holding|want|need)';
+  const STOP = '(?=\\s+(?:columns?\\s+|fields?\\s+|details?\\s+)?(?:of|for|from|in|inside|where|whose|who|which|that|to|into|on|onto|nothing\\s+else|and\\s+nothing|only|alone|but|then|if|when)\\b|\\s*[,.;!?]?\\s*$)';
+  const re = new RegExp(`\\b${VERB}\\s+(?:me\\s+)?((?:(?:just|only|solely|simply|merely|the|their|its|columns?|fields?)\\s+)*)(.+?)${STOP}`, 'gi');
+  const parts = text.split(/((?:[.;!?](?=\s|$)|\n)+|\s+then\s+)/i);
+  for (let pi = 0; pi < parts.length; pi += 2) {
+    const sentence = parts[pi];
+    if (!sentence || !/\S/.test(sentence)) continue;
+    // the thing the rows are ("of employees"), to tell "name" (Employee Name) from Customer Name
+    const noun = /\bof\s+(?:the\s+|all\s+|those\s+|these\s+)?([a-z]+)/i.exec(sentence)?.[1];
+    const resolve = (item: string): string | null => {
+      const w = item.replace(/\b(?:the|their|its|his|her|columns?|fields?|details?|values?)\b/gi, ' ').replace(/\s+/g, ' ').trim();
+      if (!w) return null;
+      const own = noun && !/^(?:rows?|records?|data)$/i.test(noun) ? heading(`${noun.toLowerCase().replace(/ies$/, 'y').replace(/(?<!s)s$/, '')} ${w}`) : null;
+      const one = w.split(' ').map(x => x.replace(/ies$/i, 'y').replace(/(?<![su])s$/i, '')).join(' ');
+      return own ?? heading(w) ?? (one !== w ? heading(one) : null);
+    };
+    let out = sentence, done = false;
+    for (const m of sentence.matchAll(re)) {
+      if (done) break;
+      const lead = m[1] ?? '';
+      const items = m[2].split(/\s*(?:,|\band\b|&|\/|\bplus\b|\bas\s+well\s+as\b)\s*/i).map(x => x.trim()).filter(Boolean);
+      if (!items.length || items.some(x => x.includes(Q) || /\d/.test(x))) continue;
+      const cols = items.map(resolve);
+      if (cols.some(c => !c)) continue;
+      const after = sentence.slice((m.index ?? 0) + m[0].length);
+      const said = /\b(?:just|only|solely|simply|merely|columns?|fields?)\b/i.test(lead) || /^\s*(?:columns?|fields?)?\s*(?:only|alone|and\s+nothing\s+else|nothing\s+else)\b/i.test(after) || /\bnothing\s+else\b|\bonly\b/i.test(sentence);
+      // a single heading after "with" is a condition ("with category technical"), not a pick
+      if (!said && (cols.length < 2 || /^(?:with|containing|having|including|holding)$/i.test(m[0].trim().split(/\s+/)[0]))) continue;
+      picks.push([...new Set(cols as string[])]);
+      const start = (m.index ?? 0) + m[0].length - m[2].length - lead.length;
+      const rest = after.replace(/^\s*(?:columns?|fields?)\b/i, '').replace(/^\s*(?:,\s*)?(?:only|alone|and\s+nothing\s+else|nothing\s+else|but\s+nothing\s+else)\b/i, '');
+      out = `${PICK}${picks.length - 1}${PICK} ${sentence.slice(0, start)}rows${rest}`.replace(/\s*,?\s*\b(?:and\s+)?nothing\s+else\b/gi, '').replace(/\s+/g, ' ');
+      done = true;
+    }
+    parts[pi] = out;
+  }
+  return { text: parts.join(''), picks };
+}
 
 /**
  * A grouped count said over several clauses, in any order:
@@ -517,7 +568,8 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
   }
   const numericHeads = new Set<string>();
   for (const cv of [valuesOf(null), ...sheetNames.map(n => valuesOf(n))]) for (const [h, x] of Object.entries(cv)) if (x.numeric) numericHeads.add(h);
-  const text = groupPhrasing(groupFlow(chainPhrasing(joinValueLists(normalise(fixTypos(spaced, [...sheetNames, ...allHeaders, ...valueCols.keys()])), valueCols)), allHeaders, numericHeads), allHeaders, numericHeads);
+  const picked = pickColumns(groupPhrasing(groupFlow(chainPhrasing(joinValueLists(normalise(fixTypos(spaced, [...sheetNames, ...allHeaders, ...valueCols.keys()])), valueCols)), allHeaders, numericHeads), allHeaders, numericHeads), allHeaders);
+  const text = picked.text;
   const val = (s: string | undefined) => {
     if (s === undefined) return '';
     const m = new RegExp(`^${Q}(\\d+)${Q}$`).exec(s.trim());
@@ -1066,7 +1118,24 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
     }
   }
 
-  for (const raw of units()) {
+  // the columns a sentence asked to keep, for the next copy it makes
+  let pendingCols: string[] | null = null;
+  let colsChecked = 0;
+  /** the first copy made after a column list keeps only those columns */
+  const applyCols = () => {
+    for (; colsChecked < steps.length; colsChecked++) {
+      const st = steps[colsChecked];
+      if (!pendingCols || !st.code.includes('sheet.copyRowsTo(')) continue;
+      const cols: string[] = pendingCols;
+      st.code = st.code.replace(/((?:const|let)\s+\w+\s*=\s*)?sheet\.copyRowsTo\(/, (_x, lhs) => `sheet.onlyColumns(${J(cols)}); ${lhs ?? ''}sheet.copyRowsTo(`);
+      st.say = `${st.say}, keeping only ${cols.length > 1 ? `${cols.slice(0, -1).join(', ')} and ${cols[cols.length - 1]}` : cols[0]}`;
+      pendingCols = null;
+    }
+  };
+  for (const raw0 of units()) {
+    applyCols();
+    const raw = raw0.replace(new RegExp(`${PICK}(\\d+)${PICK}\\s*`, 'g'), (_x, i) => { pendingCols = picked.picks[+i]; return ''; }).trim();
+    if (!raw) continue;
     const wasSort = sortKeys.length > 0 && steps[steps.length - 1]?.code.startsWith('sheet.sort');
     if (!wasSort) sortKeys = [];
     const wasFilter = lastWasFilter;
@@ -1538,6 +1607,7 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
     if (freeForm(c, shown)) { lastWasFilter = steps[steps.length - 1]?.code.startsWith('sheet.filter(') ?? false; continue; }
     problems.push(`I didn't understand: "${shown}". Name a value from your data (like Pune) or a column (like Aging) and I'll pick it up.`);
   }
+  applyCols();
 
   // copying rows to another sheet never changes the sheet they come from: the copy already carries
   // the conditions, so a filter set on the source only for that copy is dropped

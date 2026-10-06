@@ -67,6 +67,8 @@ function sheetApi(initialName: string) {
   let sheetName = initialName;
   /** which table on the sheet the data helpers work on ("table 2", or a table name); default: the biggest */
   let tableSel: string | number | undefined;
+  /** the columns the next copyRowsTo keeps ("just the name and employee code"); all when unset */
+  let onlyCols: string[] | null = null;
   const dataBlock = (sh: Sheet): Range | null => findBlock(sh, useStore.getState().wb.tables, tableSel);
   const s = () => {
     const st = useStore.getState();
@@ -258,23 +260,30 @@ function sheetApi(initialName: string) {
      * Copy the heading row and the matching rows (all rows when no condition) to
      * another sheet, keeping number formats and column widths. Returns the number of rows copied.
      */
+    /** Keep only these columns (headings or letters, in this order) in the next copyRowsTo. */
+    onlyColumns(columns: string[]) { onlyCols = columns.length ? columns : null; },
     copyRowsTo(target: string, column?: string | MacroCondition[], op?: MacroOp, value?: unknown, value2?: unknown): number {
       tick();
       const sh = s(), b = dataBlock(sh);
       if (!b) return 0;
-      const rows = column && (!Array.isArray(column) || column.length) ? this.rowsWhere(column, op ?? 'eq', value, value2) : this.getValues(rangeToA1(b));
+      let rows = column && (!Array.isArray(column) || column.length) ? this.rowsWhere(column, op ?? 'eq', value, value2) : this.getValues(rangeToA1(b));
+      // only the columns asked for, in the order they were named
+      const keep = onlyCols ? onlyCols.map(c => lettersToCol(this.findColumn(c)) - b.c1) : null;
+      onlyCols = null;
+      if (keep) rows = rows.map(r => keep.map(j => r[j]));
       const out = workbookApi().sheetOrNew(target);
       if (out.name.toLowerCase() === sh.name.toLowerCase()) throw new Error('Pick a different sheet to copy the results to');
       out.clear(out.usedRange(), 'all');
       out.setValues('A1', rows);
-      const n = b.c2 - b.c1 + 1;
+      const n = keep ? keep.length : b.c2 - b.c1 + 1;
+      const src = (j: number) => b.c1 + (keep ? keep[j] : j);
       out.format(`A1:${colToLetters(n - 1)}1`, { bold: true });
       const dst = st().wb.sheets.find(x => x.name.toLowerCase() === out.name.toLowerCase())!;
       st().updateSheet(dst.id, x => {
         const styles = { ...x.styles }, colWidths = { ...x.colWidths };
         for (let j = 0; j < n; j++) {
-          const nf = getStyle(sh, b.r1 + 1, b.c1 + j)?.nf;
-          if (sh.colWidths[b.c1 + j]) colWidths[j] = sh.colWidths[b.c1 + j];
+          const nf = getStyle(sh, b.r1 + 1, src(j))?.nf;
+          if (sh.colWidths[src(j)]) colWidths[j] = sh.colWidths[src(j)];
           if (nf) for (let i = 1; i < rows.length; i++) styles[`${i}:${j}`] = { ...(styles[`${i}:${j}`] ?? {}), nf };
         }
         return { ...x, styles, colWidths };
@@ -600,6 +609,7 @@ export const MACRO_API_DOC = `// Objects available in a macro:
 // sheet.stat("Amount", "average")        wb.sheetOrNew("B")   wb.hideSheet("B")
 // sheet.statBy("Region", "Amount", "sum") → [["North", 900], ["South", 400]]
 // sheet.statByTo("By region", "Region", "Amount", "sum")   (the same table on a new sheet)
+// sheet.onlyColumns(["Name", "Code"]); sheet.copyRowsTo("Short", [["Grade", "eq", "G4"]])   (only those columns)
 // Conditions: eq neq gt gte lt lte between contains notContains begins ends blank notBlank`;
 
 export type SheetApi = ReturnType<typeof sheetApi>;

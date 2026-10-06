@@ -354,3 +354,44 @@ describe('a grouped count said over several clauses', () => {
     expect(a).toContain('By Customer Name: Acme 15, Initech 10');
   });
 });
+
+describe('only the columns asked for', () => {
+  /** People with a code, a name, a category and the customer's name too (two "name" columns). */
+  const rows = () => {
+    const r: unknown[][] = [['Employee Code', 'Employee Name', 'Category', 'Customer Name', 'Location', 'Total Experience']];
+    for (let i = 0; i < 40; i++) r.push([`E${1000 + i}`, `Person ${i}`, ['Technical', 'Functional', 'Management'][i % 3], ['Acme', 'Globex'][i % 2], ['Pune', 'Mumbai'][i % 2], i % 15]);
+    return r;
+  };
+  const sheetRows = (name: string) => {
+    const st = useStore.getState();
+    const o = st.wb.sheets.find(s => s.name === name)!;
+    const g: unknown[][] = [];
+    for (let i = 0; st.engine.getValue(o.id, i, 0) !== null; i++) { const row: unknown[] = []; for (let c = 0; st.engine.getValue(o.id, 0, c) !== null; c++) row.push(st.engine.getValue(o.id, i, c)); g.push(row); }
+    return g;
+  };
+
+  it("copies just the name and employee code for the user's sentence, and leaves the original alone", async () => {
+    open(rows(), 'Resources');
+    const before = JSON.stringify(useStore.getState().wb.sheets[0].rows);
+    const p = plan('Give me just the name and employee code of employees nothing else in Technical category in a new sheet called technical');
+    expect(p.problems).toEqual([]);
+    expect(p.steps[0].say).toBe('Copy rows where Category is "Technical" to a new sheet "technical", keeping only Employee Name and Employee Code');
+    const r = await runMacro({ name: 't', code: p.code });
+    expect(r.output.join(' ')).toContain('Copied 14 rows');
+    const got = sheetRows('technical');
+    expect(got[0]).toEqual(['Employee Name', 'Employee Code']);
+    expect(got.slice(1)).toEqual(rows().slice(1).filter(x => x[2] === 'Technical').map(x => [x[1], x[0]]));
+    expect(JSON.stringify(useStore.getState().wb.sheets[0].rows)).toBe(before);
+  });
+
+  it('reads other ways of naming the columns, and keeps every column when none are named', () => {
+    open(rows(), 'Resources');
+    const keep = (q: string) => plan(q).steps.find(s => s.code.includes('copyRowsTo'))!.say.replace(/^.*?(?:, keeping only (.*))?$/, '$1');
+    expect(keep('copy only employee code, location and total experience of technical employees to a new sheet called T2')).toBe('Employee Code, Location and Total Experience');
+    expect(keep('put the employee names and their codes only for Functional category into a sheet named F')).toBe('Employee Name and Employee Code');
+    expect(keep('Show only Employee Name and Location where category is Management in new sheet called M')).toBe('Employee Name and Location');
+    expect(keep('copy employee name and customer name where location is Pune to a new sheet called P')).toBe('Employee Name and Customer Name');
+    expect(keep('copy technical employees to a new sheet called Tech')).toBe('');
+    expect(keep('copy rows with category technical to a new sheet called Tech')).toBe('');
+  });
+});
