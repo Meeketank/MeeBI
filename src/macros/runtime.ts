@@ -386,6 +386,24 @@ function sheetApi(initialName: string) {
       }
       return [...groups.values()].map(x => [x.label, reduceStat(fn, x.nums, x.vals, x.n)] as [string, number]).sort((a, b2) => b2[1] - a[1]);
     },
+    /**
+     * The same table as statBy written to another sheet (made if missing), with headings:
+     * statByTo("Count", "Customer Name", "", "count", [], "Count of Employees"). This sheet is
+     * left as it is. Returns the number of groups written.
+     */
+    statByTo(target: string, by: string, column: string, fn: StatFn, where: MacroCondition[] = [], valueHeading?: string): number {
+      tick();
+      const sh = s();
+      if (target.trim().toLowerCase() === sh.name.toLowerCase()) throw new Error('Pick a different sheet for the table, so this one stays as it is');
+      const t = this.statBy(by, column, fn, where);
+      const heads = this.headers();
+      const byHead = heads.find(h => h.toLowerCase() === by.toLowerCase()) ?? heads[lettersToCol(this.findColumn(by)) - (dataBlock(sh)?.c1 ?? 0)] ?? by;
+      const out = workbookApi().sheetOrNew(target);
+      out.clear(out.usedRange(), 'all');
+      out.setValues('A1', [[byHead, valueHeading || (fn === 'count' ? 'Count' : `${fn} of ${column}`)], ...t.map(([k, v]) => [k, Number.isFinite(v) ? Math.round(v * 1e6) / 1e6 : v])]);
+      out.format('A1:B1', { bold: true });
+      return t.length;
+    },
     /** Sort the data block by a column (heading name or letter). */
     sortBy(column: string, ascending = true) {
       const b = dataBlock(s());
@@ -548,6 +566,7 @@ export const MACRO_API_DOC = `// Objects available in a macro:
 // sheet.formatColumn("Amount", "currency", "USD")      sheet.addTotalRow()
 // sheet.stat("Amount", "average")        wb.sheetOrNew("B")   wb.hideSheet("B")
 // sheet.statBy("Region", "Amount", "sum") → [["North", 900], ["South", 400]]
+// sheet.statByTo("By region", "Region", "Amount", "sum")   (the same table on a new sheet)
 // Conditions: eq neq gt gte lt lte between contains notContains begins ends blank notBlank`;
 
 export type SheetApi = ReturnType<typeof sheetApi>;
