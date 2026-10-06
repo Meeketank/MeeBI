@@ -391,7 +391,7 @@ function sheetApi(initialName: string) {
      * statByTo("Count", "Customer Name", "", "count", [], "Count of Employees"). This sheet is
      * left as it is. Returns the number of groups written.
      */
-    statByTo(target: string, by: string, column: string, fn: StatFn, where: MacroCondition[] = [], valueHeading?: string): number {
+    statByTo(target: string, by: string, column: string, fn: StatFn, where: MacroCondition[] = [], valueHeading?: string, extra: string[] = []): number {
       tick();
       const sh = s();
       if (target.trim().toLowerCase() === sh.name.toLowerCase()) throw new Error('Pick a different sheet for the table, so this one stays as it is');
@@ -400,8 +400,23 @@ function sheetApi(initialName: string) {
       const byHead = heads.find(h => h.toLowerCase() === by.toLowerCase()) ?? heads[lettersToCol(this.findColumn(by)) - (dataBlock(sh)?.c1 ?? 0)] ?? by;
       const out = workbookApi().sheetOrNew(target);
       out.clear(out.usedRange(), 'all');
-      out.setValues('A1', [[byHead, valueHeading || (fn === 'count' ? 'Count' : `${fn} of ${column}`)], ...t.map(([k, v]) => [k, Number.isFinite(v) ? Math.round(v * 1e6) / 1e6 : v])]);
-      out.format('A1:B1', { bold: true });
+      // more about each group: the values of other columns on its rows ("Customer Success Unit" of each customer)
+      const b = dataBlock(sh)!;
+      const g = lettersToCol(this.findColumn(by));
+      const xs = extra.map(x => lettersToCol(this.findColumn(x)));
+      const conds = this.compileConds(where);
+      const seen = new Map<string, Set<string>[]>();
+      for (let r = b.r1 + 1; r <= b.r2 && xs.length; r++) {
+        if (!conds.every(k => k.test(r))) continue;
+        const kv = st().engine.getValue(sh.id, r, g);
+        const key = (kv === null || kv === '' ? '(Blank)' : String(kv).trim()).toLowerCase();
+        const sets = seen.get(key) ?? xs.map(() => new Set<string>());
+        seen.set(key, sets);
+        xs.forEach((c, j) => { const v = st().engine.getValue(sh.id, r, c); if (v !== null && v !== '') sets[j].add(String(plain(v)).trim()); });
+      }
+      const extraHeads = xs.map(c => heads[c - b.c1] ?? '');
+      out.setValues('A1', [[byHead, valueHeading || (fn === 'count' ? 'Count' : `${fn} of ${column}`), ...extraHeads], ...t.map(([k, v]) => [k, Number.isFinite(v) ? Math.round(v * 1e6) / 1e6 : v, ...(seen.get(k.toLowerCase()) ?? []).map(set => [...set].join(', '))])]);
+      out.format(`A1:${colToLetters(1 + xs.length)}1`, { bold: true });
       return t.length;
     },
     /** Sort the data block by a column (heading name or letter). */

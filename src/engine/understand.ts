@@ -172,7 +172,7 @@ export function profileColumn(name: string, index: number, type: ColType, col: V
   const unique = distinct >= filled * 0.95 && filled >= 5;
   const idName = ID_NAME.test(n) || ID_INSIDE.test(name);
   if (idName && (unique || distinct >= filled * 0.5 || type !== 'number' || !/amount|qty|count|total/i.test(n))) {
-    if (!(type === 'number' && !unique && distinct < 50)) return say('id', 'an identifier, used to count but never added up');
+    if (!(type === 'number' && !unique && distinct < 50 && distinct < filled * 0.8)) return say('id', 'an identifier, used to count but never added up');
   }
 
   if (type === 'date') {

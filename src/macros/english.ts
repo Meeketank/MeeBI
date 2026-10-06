@@ -226,6 +226,128 @@ const GROUP_STAT = String.raw`how\s+many|count|counts|number\s+of|sum|total|aver
 /** "copy data in a new sheet called X having …", "… to a new sheet named X": the sheet a grouped table goes to */
 const SHEET_TARGET = new RegExp(`(?:^|\\s+)(?:(?:to|in|into|on|onto|as|under)\\s+)?(?:a\\s+|an\\s+|the\\s+)?(?:(?:new|another|separate|different|fresh|blank|seperate)\\s+)*(?:sheet|tab|worksheet)(?![a-z])\\s*(?:(?:called|named|titled|name[d]?\\s+as|with\\s+(?:the\\s+)?name|:)\\s*)?(${Q}\\d+${Q}|[\\w-]+)(?=\\s|$)`, 'i');
 
+const GROUP_STAT_RE = new RegExp(`\\b(?:${GROUP_STAT}|head\\s*counts?|tally)\\b`, 'i');
+/** The heading some words are, all of them (filler aside), or null. Text headings only unless `any`. */
+function headingFinder(headers: string[], numeric: Set<string>, any = false): (words: string) => string | null {
+  const pool = any ? headers : headers.filter(h => !numeric.has(h));
+  return (words: string) => {
+    const w = words.toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\b(?:the|a|an|each|every|all|their|its|respective|column|field|wise|different|corresponding|related|names?\s+of\s+the)\b/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!w || GROUP_STAT_RE.test(w)) return null;
+    const exact = pool.filter(h => h.trim().toLowerCase() === w);
+    if (exact.length === 1) return exact[0];
+    let m = matchHeaders(w, pool);
+    // "customer" for Customer Name and Customer Success Unit: the thing itself is its name or ID
+    if (m.length > 1) { const own = m.filter(h => new RegExp(`^${escRe(w)}s?\\s+(?:name|full\\s+name|title|id|code)$`, 'i').test(h.trim())); if (own.length) m = [own.find(h => /name|title/i.test(h)) ?? own[0]]; }
+    const h = m.length === 1 || (m.length > 1 && w.split(' ').length > 1 && normHeader(m[0]) === normHeader(w)) ? m[0] : null;
+    // every word said belongs to the heading ("people location" is not Location)
+    const hw = h ? h.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean) : [];
+    return h && w.split(' ').every(x => hw.some(y => y === x || y.startsWith(x) || x.startsWith(y) || distance(x, y, 1) <= 1)) ? h : null;
+  };
+}
+/** What a count is of: "count of employees", "count the employees", "how many staff", "employee count". */
+export function countedNoun(head: string): string | null {
+  const n = /\b(?:count|number)\s+of\s+(?:the\s+|all\s+|total\s+)*([a-z][a-z-]+)/i.exec(head)?.[1]
+    ?? /\bhow\s+many\s+([a-z][a-z-]+)/i.exec(head)?.[1]
+    ?? /\bcount\s+(?:up\s+)?(?:the\s+|all\s+|total\s+)*([a-z][a-z-]+)/i.exec(head)?.[1]
+    ?? /\b([a-z][a-z-]+)\s+counts?\b/i.exec(head)?.[1];
+  return n && !/^(?:rows?|records?|entries|entry|the|all|data|lines?|items?|values?|times?|each|every|per|of|is|are|where|by|for|in)$/i.test(n) ? n : null;
+}
+export const plural = (w: string) => (/s$/i.test(w) ? w : /[^aeiou]y$/i.test(w) ? w.slice(0, -1) + 'ies' : w + 's');
+const singular = (w: string) => w.toLowerCase().replace(/ies$/, 'y').replace(/(?<!s)s$/, '');
+
+/**
+ * A grouped count said over several clauses, in any order:
+ *   "count the employees per customer and save this in a new sheet called 'count', add column
+ *    Customer Success Unit as per customer name. Then, pull the customers with more than 4
+ *    employees and put them in another sheet called 'count5'"
+ * becomes
+ *   "count of employees per Customer Name into a new sheet called count with extra columns
+ *    Customer Success Unit then go to sheet count then copy rows where Count of Employees is more
+ *    than 4 to a new sheet called count5".
+ * Only rewrites when a clause is a number per one of the file's own headings.
+ */
+export function groupFlow(text: string, headers: string[], numeric: Set<string> = new Set()): string {
+  if (!headers.length || !GROUP_STAT_RE.test(text)) return text;
+  const textHeading = headingFinder(headers, numeric), anyHeading = headingFinder(headers, numeric, true);
+  const NAME = `(${Q}\\d+${Q}|[\\w-]+)`;
+  const SHEET = `(?:a\\s+|an\\s+|the\\s+)?(?:(?:new|another|separate|different|fresh|blank|second|other)\\s+)*(?:sheet|tab|worksheet)\\s*(?:(?:called|named|titled|name[d]?\\s+as|with\\s+(?:the\\s+)?name)\\s+)?${NAME}`;
+  const IT = `(?:(?:this|that|it|them|these|those|the|all|result|results|data|table|output|summary|counts?|list|rows?|records?|ones|details?|customers?|same)\\s+)*`;
+  const saveRe = new RegExp(`^(?:(?:also|then|and|please)\\s+)*(?:save|store|put|copy|paste|write|move|send|keep|place|output|dump|export|transfer|add|show|bring)\\s+${IT}(?:in|into|to|on|onto|as|under)\\s+${SHEET}\\s*$`, 'i');
+  const AGAINST = '(?:as\\s+per|per|for\\s+each|for\\s+every|against(?:\\s+each)?|by|according\\s+to|from|based\\s+on|of|for|next\\s+to|beside|alongside|matching|with)';
+  const addRe = new RegExp(`^(?:(?:also|then|and|please)\\s+)*(?:add|include|insert|append|show|bring|put|attach|pull\\s+in|get|with|plus)\\s+(?:(?:a|an|the|new|one|more|extra|another|its|their)\\s+)*(?:(?:columns?|cols?|fields?)\\s+)?(?:(?:name[ds]?|called|for|of|with|showing)\\s+)?(.+?)(?:\\s+(?:columns?|fields?))?(?:\\s+${AGAINST}\\s+(?:the\\s+|each\\s+|every\\s+)*(.+?))?(?:\\s+(?:too|also|as\\s+well))?\\s*$`, 'i');
+  const pickRe = /^(?:(?:also|then|and|please|now)\s+)*(?:pull|get|take|extract|find|select|pick|filter|keep|list|show|copy|bring|fetch|grab|move|put)\s+(?:out\s+)?(?:only\s+)?(?:all\s+)?(?:the\s+|those\s+|these\s+)?(?:[a-z]+\s+){0,2}?(?:with|having|where|whose|that\s+have|which\s+have|who\s+have|that\s+has|which\s+has|who\s+has)\s+(.+?)\s*$/i;
+  const CMP = '(more\\s+than|greater\\s+than|over|above|at\\s+least|less\\s+than|fewer\\s+than|under|below|at\\s+most|exactly|equal\\s+to|>=|<=|>|<|=)';
+  const out: string[] = [];
+  for (const sentence of text.split(/(\n)/)) {
+    if (sentence === '\n') { out.push(sentence); continue; }
+    const pieces = sentence.split(/\s*[.;!?](?=\s|$)\s*|\s*,\s*|\s+(?:and\s+)?then\s*,?\s+|\s+and\s+(?=(?:then\s+)?(?:also\s+)?(?:save|store|put|copy|paste|write|move|send|keep|place|output|dump|export|add|include|insert|append|attach|show|bring|pull|get|take|extract|make|create|filter|select|pick|list|fetch|grab)\b)/i).map(x => x.trim()).filter(Boolean);
+    if (pieces.length < 2) { out.push(sentence); continue; }
+    let group: { at: number; stat: string; by: string; target: string | null; extra: string[]; noun: string | null } | null = null;
+    const res: string[] = [];
+    let used = false;
+    for (let i = 0; i < pieces.length; i++) {
+      let piece = pieces[i].replace(/^(?:then|and|also|now|next|after\s+that|afterwards|finally)\s*,?\s+/i, '');
+      // the sheet named inside the counting clause: "make a new sheet called count with employee count per customer"
+      let inTarget: string | null = null;
+      if (!group && GROUP_STAT_RE.test(piece)) {
+        const tm = new RegExp(`(?:^|\\s+)(?:(?:make|create|add|build|prepare|generate|start|open|in|into|to|on|onto|under)\\s+)+${SHEET}(?:\\s+(?:with|having|containing|showing|holding|listing|of|for|that\\s+has|which\\s+has))?(?=\\s|$)`, 'i').exec(piece);
+        if (tm) { inTarget = tm[1]; piece = `${piece.slice(0, tm.index)} ${piece.slice(tm.index + tm[0].length)}`.replace(/\s+/g, ' ').trim(); }
+        // "for every customer name count the employees": the group said first
+        const lead = /^(?:per|for\s+each|for\s+every|in\s+each|by|across)\s+(.+)$/i.exec(piece);
+        if (lead) {
+          const ws = lead[1].split(/\s+/);
+          for (let k = Math.min(4, ws.length - 1); k >= 1; k--) {
+            const rest = ws.slice(k).join(' ');
+            if (GROUP_STAT_RE.test(rest) && textHeading(ws.slice(0, k).join(' '))) { piece = `${rest} per ${ws.slice(0, k).join(' ')}`; break; }
+          }
+        }
+      }
+      // a number per heading: "count the employees per customer", "employee count customer wise"
+      const g = /^(.*?\b(?:how\s+many|count|counts|number\s+of|sum|total|average|avg|mean|maximum|max|minimum|min|head\s*counts?)\b.*?)\s+(?:per|by|for\s+each|for\s+every|in\s+each|as\s+per|according\s+to|grouped\s+by|based\s+on|across)\s+(?:the\s+|each\s+)*(.+?)(?:\s+wise)?$/i.exec(piece)
+        ?? /^(.*?\b(?:count|counts|number\s+of|head\s*counts?)\b.*?)\s+(.+?)\s*-?\s*wise$/i.exec(piece);
+      const gBy = g ? textHeading(g[2]) : null;
+      if (g && gBy && !group) {
+        group = { at: res.length, stat: g[1].replace(/^(?:please\s+)?(?:first\s+)?/i, ''), by: gBy, target: inTarget, extra: [], noun: countedNoun(g[1]) };
+        res.push('');
+        used = true;
+        continue;
+      }
+      if (group) {
+        // "save this in a new sheet called count"
+        const sv = saveRe.exec(piece);
+        if (sv && !group.target) { group.target = sv[1]; used = true; continue; }
+        // "add column Customer Success Unit as per customer name"
+        const ad = addRe.exec(piece);
+        const col = ad ? anyHeading(ad[1].replace(/\b(?:name|named|called)\b/gi, ' ')) : null;
+        if (ad && col && col !== group.by && (!ad[2] || textHeading(ad[2]) === group.by || /^(?:it|that|them|each|every|customer|row|one)$/i.test(ad[2].trim()))) { group.extra.push(col); used = true; continue; }
+        // "pull the customers with more than 4 employees and put them in another sheet called count5"
+        const pk = pickRe.exec(piece);
+        const next = pieces[i + 1] ? saveRe.exec(pieces[i + 1].replace(/^(?:then|and|also)\s+/i, '')) : null;
+        if (pk && group.target) {
+          const valueHead = group.noun ? `Count of ${plural(group.noun).replace(/^./, x => x.toUpperCase())}` : null;
+          const own = new RegExp(`\\s+(?:to|into|in|onto|on)\\s+${SHEET}\\s*$`, 'i').exec(pk[1]);
+          let cond = (own ? pk[1].slice(0, own.index) : pk[1]).replace(/\s+(?:in|on|from)\s+(?:the\s+)?(?:new\s+|that\s+|this\s+)?(?:sheet|tab)\b.*$/i, '');
+          const c1 = new RegExp(`^${CMP}\\s+(\\d+(?:\\.\\d+)?)\\s+([a-z]+)$`, 'i').exec(cond);
+          if (c1 && valueHead && (singular(c1[3]) === singular(group.noun!) || /^(?:count|counts|people|members|staff|heads?)$/i.test(c1[3]))) cond = `${valueHead} is ${c1[1]} ${c1[2]}`;
+          const tg = next ? next[1] : own?.[1];
+          if (!/^go\s+to\s+sheet\b/i.test(res[res.length - 1] ?? '')) res.push(`go to sheet ${group.target}`);
+          res.push(tg ? `copy rows where ${cond} to a new sheet called ${tg}` : `filter rows where ${cond}`);
+          if (next) i++;
+          used = true;
+          continue;
+        }
+      }
+      res.push(pieces[i].replace(/^(?:then|and|also|now|next|after\s+that|afterwards|finally)\s*,?\s+/i, ''));
+    }
+    if (!used || !group) { out.push(sentence); continue; }
+    const noun = group.noun ? ` of ${plural(group.noun)}` : '';
+    const stat = /^\s*(?:count|counts|how\s+many|number\s+of|head\s*counts?)\b/i.test(group.stat) || /\bcount\b/i.test(group.stat) && !/\b(?:sum|total|average|avg|mean|max|min)\b/i.test(group.stat) ? `count${noun}` : group.stat;
+    res[group.at] = `${stat} per ${group.by}${group.target ? ` into a new sheet called ${group.target}` : ''}${group.extra.length ? ` with extra columns ${group.extra.join(` ${OR} `)}` : ''}`;
+    out.push(res.filter(Boolean).join(' then ') + (/[.!?]\s*$/.test(sentence) ? '.' : ''));
+  }
+  return out.join('');
+}
+
 /**
  * Rewrites the many ways of asking for a number per group into "count of employees per
  * Customer Name": "as per", "according to", "customer wise", "group by X and count",
@@ -235,20 +357,8 @@ const SHEET_TARGET = new RegExp(`(?:^|\\s+)(?:(?:to|in|into|on|onto|as|under)\\s
  */
 export function groupPhrasing(text: string, headers: string[], numeric: Set<string> = new Set()): string {
   if (!headers.length) return text;
-  const statRe = new RegExp(`\\b(?:${GROUP_STAT}|head\\s*counts?|tally)\\b`, 'i');
-  const textHeads = headers.filter(h => !numeric.has(h));
-  /** the heading the words are, all of them (filler aside), or null */
-  const headingOf = (words: string): string | null => {
-    const w = words.toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\b(?:the|a|an|each|every|all|their|its|respective|column|field|wise|different|corresponding|related|names?\s+of\s+the)\b/g, ' ').replace(/\s+/g, ' ').trim();
-    if (!w || statRe.test(w)) return null;
-    const exact = textHeads.filter(h => h.trim().toLowerCase() === w);
-    if (exact.length === 1) return exact[0];
-    const m = matchHeaders(w, textHeads);
-    const h = m.length === 1 || (m.length > 1 && w.split(' ').length > 1 && normHeader(m[0]) === normHeader(w)) ? m[0] : null;
-    // every word said belongs to the heading ("people location" is not Location)
-    const hw = h ? h.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean) : [];
-    return h && w.split(' ').every(x => hw.some(y => y === x || y.startsWith(x) || x.startsWith(y) || distance(x, y, 1) <= 1)) ? h : null;
-  };
+  const statRe = GROUP_STAT_RE;
+  const headingOf = headingFinder(headers, numeric);
   const one = (s: string): string => {
     if (!statRe.test(s)) return s;
     let t = ` ${s.trim()} `;
@@ -369,7 +479,7 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
   }
   const numericHeads = new Set<string>();
   for (const cv of [valuesOf(null), ...sheetNames.map(n => valuesOf(n))]) for (const [h, x] of Object.entries(cv)) if (x.numeric) numericHeads.add(h);
-  const text = groupPhrasing(chainPhrasing(joinValueLists(normalise(fixTypos(spaced, [...sheetNames, ...allHeaders, ...valueCols.keys()])), valueCols)), allHeaders, numericHeads);
+  const text = groupPhrasing(groupFlow(chainPhrasing(joinValueLists(normalise(fixTypos(spaced, [...sheetNames, ...allHeaders, ...valueCols.keys()])), valueCols)), allHeaders, numericHeads), allHeaders, numericHeads);
   const val = (s: string | undefined) => {
     if (s === undefined) return '';
     const m = new RegExp(`^${Q}(\\d+)${Q}$`).exec(s.trim());
@@ -384,13 +494,20 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
   let lastCreated: string | null = null;
   let clauseSheet: string | null = null;     // the sheet in use when the current instruction started
   /** a grouped table now lives on sheet `tg`: later steps can go there and filter its two columns */
-  const madeTable = (tg: string, by: string, valueHead: string) => {
-    made.set(tg.toLowerCase(), { [by]: { values: sheetValues()[by]?.values ?? [], numeric: false }, [valueHead]: { values: [], numeric: true } });
+  const madeTable = (tg: string, by: string, valueHead: string, extra: string[] = []) => {
+    const here = sheetValues();
+    made.set(tg.toLowerCase(), { [by]: { values: here[by]?.values ?? [], numeric: false }, [valueHead]: { values: [], numeric: true }, ...Object.fromEntries(extra.map(x => [x, here[x] ?? { values: [], numeric: false }])) });
     if (!sheetNames.some(n => n.toLowerCase() === tg.toLowerCase())) sheetNames = [...sheetNames, tg];
     sheets.add(tg.toLowerCase());
   };
   // the last number-per-group table, so "copy it to a new sheet called X" can put it there
-  let lastGroup: { at: number; by: string; col: string | null; fn: StatFn; conds: Cond[]; valueHead: string; shownWhat: string } | null = null;
+  type GroupTable = { by: string; col: string | null; fn: StatFn; conds: Cond[]; valueHead: string; shownWhat: string; extra: string[] };
+  let lastGroup: (GroupTable & { at: number }) | null = null;
+  /** the step that writes a grouped table to sheet `tg` */
+  const groupSheetStep = (tg: string, g: GroupTable): EnglishStep => ({
+    say: `Make ${sheets.has(tg.toLowerCase()) ? `sheet "${tg}" (replacing what's there)` : `a new sheet "${tg}"`} with the ${g.shownWhat}: columns ${[g.by, g.valueHead, ...g.extra].slice(0, -1).join(', ')} and ${[g.by, g.valueHead, ...g.extra].slice(-1)[0]}`,
+    code: `{ const n = sheet.statByTo(${J(tg)}, ${J(g.by)}, ${J(g.col ?? '')}, ${J(g.fn)}, ${condList(g.conds)}, ${J(g.valueHead)}${g.extra.length ? `, ${J(g.extra)}` : ''}); console.log(\`Wrote \${n} row\${n === 1 ? '' : 's'} to "${tg.replace(/[`$\\]/g, '')}"\`); wb.sheet(${J(tg)}).activate(); }`,
+  });
 
   const knownHeaders = () => headersOf(sheetName);
   const flat = (x: string) => x.toLowerCase().replace(/[^a-z0-9]+/g, '');
@@ -948,8 +1065,8 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
     if (lastGroup && lastGroup.at === steps.length - 1 && (m = new RegExp(`^(?:copy|put|paste|move|save|send|write|place|store|export|output|show|keep|add)\\s+(?:(?:the|this|that|these|those|it|them|all|data|results?|output|table|summary|counts?|numbers?|above|same|details?)\\s+)*(?:to|in|into|on|onto|as)\\s+(?:a\\s+|an\\s+|the\\s+)?(?:(?:new|another|separate|different|fresh|blank)\\s+)*(?:sheet|tab|worksheet)\\s*(?:called|named|titled|name[d]?\\s+as|:)?\\s*${VV}\\s*$`, 'i').exec(c))) {
       const g = lastGroup, tg = sheetExpr(val(m[1]));
       if (!/^(?:sheet|tab)$/i.test(tg)) {
-        steps[g.at] = { say: `Make ${sheets.has(tg.toLowerCase()) ? `sheet "${tg}" (replacing what's there)` : `a new sheet "${tg}"`} with the ${g.shownWhat}: columns ${g.by} and ${g.valueHead}`, code: `{ const n = sheet.statByTo(${J(tg)}, ${J(g.by)}, ${J(g.col ?? '')}, ${J(g.fn)}, ${condList(g.conds)}, ${J(g.valueHead)}); console.log(\`Wrote \${n} row\${n === 1 ? '' : 's'} to "${tg.replace(/[`$\\]/g, '')}"\`); wb.sheet(${J(tg)}).activate(); }` };
-        madeTable(tg, g.by, g.valueHead);
+        steps[g.at] = groupSheetStep(tg, g);
+        madeTable(tg, g.by, g.valueHead, g.extra);
         continue;
       }
     }
@@ -960,6 +1077,11 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
     let groupTarget: string | null = null;
     const gt = new RegExp(`\\s+into\\s+a\\s+new\\s+sheet\\s+called\\s+${V}\\s*$`, 'i').exec(cg);
     if (gt) { groupTarget = sheetExpr(val(gt[1])); cg = cg.slice(0, gt.index); }
+    // "… with extra columns Customer Success Unit": more about each group on the new sheet
+    let groupExtra: string[] = [];
+    const gx = /\s+with\s+extra\s+columns?\s+(.+)$/i.exec(cg);
+    if (gx) { groupExtra = gx[1].split(new RegExp(`\\s*(?:${OR}|,|\\band\\b)\\s*`)).map(x => x.trim()).filter(Boolean); cg = cg.slice(0, gx.index); }
+    if (!gt && gx) { const gt2 = new RegExp(`\\s+into\\s+a\\s+new\\s+sheet\\s+called\\s+${V}\\s*$`, 'i').exec(cg); if (gt2) { groupTarget = sheetExpr(val(gt2[1])); cg = cg.slice(0, gt2.index); } }
     const onSheet = /^(.*)\s+(?:in|on|from|of)\s+(?:the\s+)?(.+?)\s+(?:sheet|tab|worksheet)\s*\??$/i.exec(cg);
     if (onSheet && isSheet(val(onSheet[2]))) cg = onSheet[1];
     if (new RegExp(`\\b(?:${EXTRA_STAT}|how\\s+many|count|number\\s+of|sum|total|average|avg|mean|maximum|max|highest|minimum|min|lowest)\\b`, 'i').test(cg)
@@ -975,7 +1097,9 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
         const other = sheetNames.find(n => matchHeaders(val(m![2]), headersOf(n)).length > 0);
         if (other) { moved = true; sheetName = other; }
       }
-      const by = columnFor(val(m[2])) ?? headerIn(m[2]);
+      let by = columnFor(val(m[2])) ?? headerIn(m[2]);
+      // "per customer" with Customer Name and Customer Success Unit: the customer's name
+      if (by && knownHeaders().length && !knownHeaders().includes(by)) by = headingFinder(knownHeaders(), new Set(), true)(by) ?? by;
       if (!by) sheetName = prevSheet;
       if (by && !/\b(?:sort|arrange|order|rank|organi[sz]e|alphabeti[sz]e)\b/i.test(m[1]) && new RegExp(`\\b(?:${EXTRA_STAT}|how\\s+many|count|number\\s+of|sum|total|average|avg|mean|maximum|max|highest|minimum|min|lowest)\\b`, 'i').test(m[1].replace(/\s+(?:where|with|whose|if|when|for\s+rows\s+where)\s+.*$/i, ''))) {
         if (moved && sheetName !== prevSheet) { filters = []; steps.push({ say: `Go to sheet "${sheetName}"`, code: `sheet = wb.sheet(${J(sheetName!)}); sheet.activate();` }); }
@@ -989,23 +1113,33 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
           const conds = whereTxt ? smartConds(whereTxt, false) : [];
           const what = `${fn === 'count' ? 'number of rows' : `${statName(fn)} of ${col}`} for each ${by}${conds.length ? ' where ' + conds.map(describeCond).join(' and ') : ''}`;
           // what is being counted, for the new sheet's heading ("Count of Employees")
-          const noun = fn === 'count' ? (/\b(?:count|number)\s+of\s+(?:the\s+)?(?:all\s+)?([a-z][a-z-]+)/i.exec(head)?.[1] ?? /\bhow\s+many\s+([a-z][a-z-]+)/i.exec(head)?.[1] ?? /\b([a-z][a-z-]+)\s+counts?\b/i.exec(head)?.[1]) : undefined;
-          const counted = noun && !/^(?:rows?|records?|entries|entry|the|all|data|lines?|items?|values?|times?|each|every|per)$/i.test(noun) && !headerIn(noun) ? (/s$/i.test(noun) ? noun : /[^aeiou]y$/i.test(noun) ? noun.slice(0, -1) + 'ies' : noun + 's').replace(/^./, x => x.toUpperCase()) : null;
+          const noun = fn === 'count' ? countedNoun(head) : null;
+          const counted = noun && !headerIn(noun) ? plural(noun).replace(/^./, x => x.toUpperCase()) : null;
+          // a count of people is of different people: the ID (or name) column that goes with the word, when one does
+          let cfn: StatFn = fn, ccol = col;
+          if (fn === 'count' && noun) {
+            const stem = singular(noun).slice(0, Math.max(3, Math.min(5, singular(noun).length)));
+            const own = knownHeaders().filter(h => h !== by && h.toLowerCase().split(/[^a-z0-9]+/).some(w => w.startsWith(stem)));
+            const idc = own.find(h => /\b(?:id|code|number|no|num|key)\b|#/i.test(h)) ?? own.find(h => /\bname\b/i.test(h));
+            if (idc) { cfn = 'distinct'; ccol = idc; }
+          }
           const valueHead = fn === 'count' ? (counted ? `Count of ${counted}` : 'Count') : `${statName(fn).replace(/^./, x => x.toUpperCase())} of ${col}`;
-          const shownWhat = `${fn === 'count' ? (counted ? `number of ${counted.toLowerCase()}` : 'number of rows') : `${statName(fn)} of ${col}`} for each ${by}${conds.length ? ' where ' + conds.map(describeCond).join(' and ') : ''}`;
+          const shownWhat = `${fn === 'count' ? (counted ? `number of ${counted.toLowerCase()}${cfn === 'distinct' ? ` (different ${ccol})` : ''}` : 'number of rows') : `${statName(fn)} of ${col}`} for each ${by}${conds.length ? ' where ' + conds.map(describeCond).join(' and ') : ''}`;
+          const extraCols = groupExtra.map(x => headerIn(x) ?? x).filter(x => x !== by);
           if (groupTarget) {
             const tg = groupTarget;
             if (tg.toLowerCase() === (sheetName ?? clauseSheet ?? '').toLowerCase()) problems.push(`The table can't replace the sheet it is worked out from. Give the new sheet another name than "${tg}".`);
             // the same table shown a moment ago ("count … per customer. copy it to a new sheet …") is replaced, not shown twice
             const prev = steps[steps.length - 1];
-            if (prev?.code.includes(`sheet.statBy(${J(by)}, ${J(col ?? '')}, ${J(fn)}`)) steps.pop();
-            steps.push({ say: `Make ${sheets.has(tg.toLowerCase()) ? `sheet "${tg}" (replacing what's there)` : `a new sheet "${tg}"`} with the ${shownWhat}: columns ${by} and ${valueHead}`, code: `{ const n = sheet.statByTo(${J(tg)}, ${J(by)}, ${J(col ?? '')}, ${J(fn)}, ${condList(conds)}, ${J(valueHead)}); console.log(\`Wrote \${n} row\${n === 1 ? '' : 's'} to "${tg.replace(/[`$\\]/g, '')}"\`); wb.sheet(${J(tg)}).activate(); }` });
-            lastGroup = { at: steps.length - 1, by, col, fn, conds, valueHead, shownWhat };
-            madeTable(tg, by, valueHead);
+            if (prev?.code.includes(`sheet.statBy(${J(by)}, ${J(col ?? '')}, ${J(fn)}`) || prev?.code.includes(`sheet.statBy(${J(by)}, ${J(ccol ?? '')}, ${J(cfn)}`)) steps.pop();
+            steps.push(groupSheetStep(tg, { by, col: ccol, fn: cfn, conds, valueHead, shownWhat, extra: extraCols }));
+            lastGroup = { at: steps.length - 1, by, col: ccol, fn: cfn, conds, valueHead, shownWhat, extra: extraCols };
+            madeTable(tg, by, valueHead, extraCols);
             continue;
           }
-          lastGroup = { at: steps.length, by, col, fn, conds, valueHead, shownWhat };
-          steps.push({ say: `Show the ${what}`, code: `{ const t = sheet.statBy(${J(by)}, ${J(col ?? '')}, ${J(fn)}${conds.length ? `, ${condList(conds)}` : ''}); const lines = t.map(([k, v]) => k + ': ' + v.toLocaleString(undefined, { maximumFractionDigits: 2 })); console.log(${J(`${what}:`)}); lines.forEach(l => console.log(l)); ui.alert(${J(`${what[0].toUpperCase()}${what.slice(1)}:\n`)} + lines.join('\\n')); }` });
+          lastGroup = { at: steps.length, by, col: ccol, fn: cfn, conds, valueHead, shownWhat, extra: extraCols };
+          const sayWhat = cfn === 'distinct' && fn === 'count' ? shownWhat : what;
+          steps.push({ say: `Show the ${sayWhat}`, code: `{ const t = sheet.statBy(${J(by)}, ${J(ccol ?? '')}, ${J(cfn)}${conds.length ? `, ${condList(conds)}` : ''}); const lines = t.map(([k, v]) => k + ': ' + v.toLocaleString(undefined, { maximumFractionDigits: 2 })); console.log(${J(`${sayWhat}:`)}); lines.forEach(l => console.log(l)); ui.alert(${J(`${sayWhat[0].toUpperCase()}${sayWhat.slice(1)}:\n`)} + lines.join('\\n')); }` });
           continue;
         }
         if (moved && sheetName !== prevSheet) steps.pop();

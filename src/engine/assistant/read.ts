@@ -233,8 +233,11 @@ export function readPlan(asked: string, model: Model): Plan | null {
         // ... and so does the word for the rows ("employees") that found the Employee Name column
         const subj = (profiles.find(x => x.table.id === p.ref.table)?.subject.one ?? 'row').toLowerCase();
         const saidRows = subj !== 'row' && (p.ref.column ?? '').toLowerCase().includes(subj) && !tokens.slice(h.start, h.end).some(t => /^(name|names|id|ids|code|codes)$/.test(t)) && /(^|[\s_])(full\s*)?name$/i.test(p.ref.column ?? '');
+        // "employees" that found Employee ID or Employee Name: the count is of employees
+        const hw = tokens.slice(h.start, h.end);
+        const saidWord = hw.length === 1 && /s$/.test(hw[0]) && !/^(names|ids|codes)$/.test(hw[0]) && (p.ref.column ?? '').toLowerCase().includes(hw[0].replace(/ies$/, 'y').replace(/s$/, '')) ? hw[0] : null;
         const perRow = !!prof && prof.filled > 0 && (prof.distinct >= prof.filled * 0.98 || saidRows);
-        values.push(perRow && tp && tp.subject.many !== 'rows' ? { table: p.ref.table, column: tp.countCol.name, agg: 'count', label: `number of ${tp.subject.many}` } : { ...p.ref, agg: 'countDistinct', label: `number of different ${p.ref.column}` });
+        values.push(perRow && tp && tp.subject.many !== 'rows' ? { table: p.ref.table, column: tp.countCol.name, agg: 'count', label: `number of ${tp.subject.many}` } : { ...p.ref, agg: 'countDistinct', label: tp && tp.subject.many !== 'rows' && (p.ref.column ?? '').toLowerCase().includes(subj) ? `number of ${tp.subject.many}` : saidWord ? `number of ${saidWord}` : `number of different ${p.ref.column}` });
       }
       else dims.push({ f: p.ref, at: h.start });
     } else dims.push({ f: p.ref, at: h.start });
