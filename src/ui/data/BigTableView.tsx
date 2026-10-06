@@ -4,11 +4,14 @@
 // file runs in DuckDB's own worker with progress, so the page keeps answering.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { HardDrive, Link2, Zap } from 'lucide-react';
+import { HardDrive, Layers, Link2, X, Zap } from 'lucide-react';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { Btn, cx } from '../common';
-import type { Raw, Table } from '../../engine/types';
+import type { AggregationDef, DateLevel, Raw, Table } from '../../engine/types';
+import { newId } from '../../engine/address';
+import { duckType } from '../../engine/bigQuery';
+import { LEVEL_LABEL } from '../../engine/model';
 import { formatValue } from '../../engine/format';
 import { addSheet, createTable } from '../../engine/workbook';
 import { BIG_PREVIEW_ROWS, bigPage } from '../../io/bigTables';
@@ -83,6 +86,8 @@ export function BigTableView({ table }: { table: Table }) {
   const [view, setView] = useState({ top: 0, h: 600 });
   const [open, setOpen] = useState<boolean | null>(null);
   const [, bump] = useState(0);
+  const [aggOpen, setAggOpen] = useState(false);
+  const aggCount = useStore(s => (s.wb.aggregations ?? []).filter(a => a.tableId === table.id).length);
   const pages = useRef(new Map<number, Raw[][]>());
   const asked = useRef(new Set<number>());
   const formats = useRef<(string | undefined)[]>([]);
@@ -162,8 +167,10 @@ export function BigTableView({ table }: { table: Table }) {
         <span>{total.toLocaleString()} rows · {big.columns.length} columns{big.bytes ? ` · ${size(big.bytes)}` : ''} · {big.inMemory ? 'in DuckDB\'s columnar store' : 'read from the file'}</span>
         <span className="flex items-center gap-1 text-emerald-700"><Zap className="h-3 w-3" />Visuals on this table run in DuckDB</span>
         <div className="flex-1" />
+        <Btn size="sm" onClick={() => setAggOpen(o => !o)} title="Pre-aggregated copies of this table that visuals use automatically when their grain allows"><Layers className="h-3.5 w-3.5" />Summary tables{aggCount ? ` (${aggCount})` : ''}</Btn>
         {open === false && <Btn onClick={() => void reconnect()}><Link2 className="h-3.5 w-3.5" />Open {big.fileName} again to show the rows</Btn>}
       </div>
+      {aggOpen && <AggregationsPanel table={table} onClose={() => setAggOpen(false)} />}
       <div ref={box} className="relative min-h-0 flex-1 overflow-auto" onScroll={e => { const t = e.currentTarget.scrollTop; setView(v => (v.top === t ? v : { ...v, top: t })); }}>
         <div style={{ height: trackH + ROW_H, width: numW + widths.reduce((a, b) => a + b, 0) }} className="relative">
           <div className="sticky top-0 z-10 flex border-b border-slate-300 bg-slate-100 text-xs font-semibold text-slate-700" style={{ height: ROW_H }}>
@@ -182,6 +189,55 @@ export function BigTableView({ table }: { table: Table }) {
             ))}
           </div>
         </div>
+      </div>
+    </div>
+  );
+}
+
+/** Define the summary tables of a big table: group-by columns, with dates at a level. */
+function AggregationsPanel({ table, onClose }: { table: Table; onClose: () => void }) {
+  const aggs = useStore(s => (s.wb.aggregations ?? []).filter(a => a.tableId === table.id));
+  const cols = table.big!.columns;
+  const [pick, setPick] = useState<Record<string, DateLevel | '' | undefined>>({});
+  const chosen = Object.entries(pick).filter(([, v]) => v !== undefined);
+  const save = (next: AggregationDef[]) => useStore.getState().commit('Summary tables', wb => ({ ...wb, aggregations: [...(wb.aggregations ?? []).filter(a => a.tableId !== table.id), ...next] }));
+  const add = () => {
+    if (!chosen.length) return;
+    save([...aggs, { id: newId('agg'), tableId: table.id, groupBy: chosen.map(([column, lv]) => ({ column, ...(lv ? { dateLevel: lv } : {}) })) }]);
+    setPick({});
+  };
+  const describe = (a: AggregationDef) => a.groupBy.map(g => (g.dateLevel ? `${g.column} (${LEVEL_LABEL[g.dateLevel]})` : g.column)).join(', ');
+  return (
+    <div className="border-b border-slate-200 bg-white px-3 py-2 text-xs text-slate-700">
+      <div className="mb-1.5 flex items-center gap-2">
+        <span className="font-semibold">Summary tables</span>
+        <span className="text-slate-500">A visual whose categories, filters and values all fit a summary reads it instead of every row. Built in DuckDB the first time a visual needs it.</span>
+        <div className="flex-1" />
+        <button type="button" title="Close" onClick={onClose} className="rounded p-0.5 hover:bg-slate-100"><X className="h-3.5 w-3.5" /></button>
+      </div>
+      {aggs.map(a => (
+        <div key={a.id} className="mb-1 flex items-center gap-2 rounded bg-slate-50 px-2 py-1">
+          <Layers className="h-3 w-3 text-violet-600" /><span className="flex-1">Grouped by {describe(a)}</span>
+          <button type="button" title="Remove this summary" onClick={() => save(aggs.filter(x => x.id !== a.id))} className="rounded p-0.5 hover:bg-slate-200"><X className="h-3 w-3" /></button>
+        </div>
+      ))}
+      <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
+        <span className="text-slate-500">Group by:</span>
+        {cols.map(c => {
+          const on = pick[c.name] !== undefined;
+          const isDate = duckType(c.type) === 'date';
+          return (
+            <span key={c.name} className="flex items-center gap-1">
+              <label className="flex items-center gap-1"><input type="checkbox" checked={on} onChange={e => setPick(p => ({ ...p, [c.name]: e.target.checked ? (isDate ? 'yearMonth' : '') : undefined }))} />{c.name}</label>
+              {on && isDate && (
+                <select aria-label={`${c.name} level`} value={pick[c.name] ?? ''} onChange={e => setPick(p => ({ ...p, [c.name]: e.target.value as DateLevel | '' }))} className="h-6 rounded border border-slate-300 px-1">
+                  <option value="">Each date</option>{(['day', 'yearMonth', 'quarter', 'year'] as DateLevel[]).map(l => <option key={l} value={l}>{LEVEL_LABEL[l]}</option>)}
+                </select>
+              )}
+            </span>
+          );
+        })}
+        <Btn size="sm" variant="primary" disabled={!chosen.length} onClick={add}>Add summary</Btn>
       </div>
     </div>
   );

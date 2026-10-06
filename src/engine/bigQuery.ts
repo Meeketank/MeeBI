@@ -23,7 +23,11 @@ export interface SqlTable {
   rowNumber?: string;
 }
 export interface SqlSchema { tables: SqlTable[]; relationships: Relationship[] }
-export interface SqlValue { table: string; column?: string; agg: FastAgg; measure?: boolean }
+export interface SqlValue {
+  table: string; column?: string; agg: FastAgg; measure?: boolean;
+  /** read from a summary table: adds up partial sums, counts, minimums or maximums (avg: sum over count) */
+  pre?: { kind: 'sum' | 'avg' | 'min' | 'max' | 'count'; col: string; den?: string };
+}
 
 export interface FoldedVisual {
   sql: string;
@@ -61,7 +65,7 @@ function joinKey(x: string, type: ColType): string {
 }
 
 /** A value that groups dates the way a date level does (any date in the same year, month and so on). */
-function levelExpr(x: string, level: DateLevel): string {
+export function levelExpr(x: string, level: DateLevel): string {
   // the CASE keeps a blank date blank (date_trunc on a missing date can give -infinity)
   return `CASE WHEN ${x} IS NULL THEN NULL ELSE ${levelValue(x, level)} END`;
 }
@@ -161,7 +165,7 @@ export function foldVisualQuery(q: QueryInput, values: (SqlValue | null)[], base
   const column = (t: SqlTable, name: string) => t.columns.find(c => c.name.toLowerCase() === name.toLowerCase()) ?? t.columns.find(c => c.name.trim().toLowerCase() === name.trim().toLowerCase());
   const B = table(base);
   if (!B) return null;
-  if (values.some(v => !v || v.table !== base || v.agg === 'first' || v.agg === 'none')) return null;
+  if (values.some(v => !v || v.table !== base || (!v.pre && (v.agg === 'first' || v.agg === 'none')))) return null;
   const vals = values as SqlValue[];
 
   // joins for dimensions on related tables (each related row once: the first one with the key)
@@ -246,6 +250,16 @@ export function foldVisualQuery(q: QueryInput, values: (SqlValue | null)[], base
   // values
   const valueExpr = (v: SqlValue, grouped: boolean): string | null => {
     const filter = grouped && v.measure && hitAliases.size ? ` FILTER (WHERE ${[...hitAliases].map(a => `${a}.__hit IS NOT NULL`).join(' AND ')})` : '';
+    if (v.pre) {
+      const col = `b.${qi(v.pre.col)}`;
+      switch (v.pre.kind) {
+        case 'sum': return `SUM(${col})${filter}`;
+        case 'min': return `MIN(${col})${filter}`;
+        case 'max': return `MAX(${col})${filter}`;
+        case 'count': return `coalesce(SUM(${col})${filter}, 0)`;
+        case 'avg': return `(SUM(${col})${filter} / NULLIF(SUM(b.${qi(v.pre.den!)})${filter}, 0))`;
+      }
+    }
     if (v.agg === 'rows') return `COUNT(*)${filter}`;
     const c = v.column ? column(B, v.column) : undefined;
     if (!c) return null;

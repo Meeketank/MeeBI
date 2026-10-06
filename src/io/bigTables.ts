@@ -8,6 +8,7 @@ import type { QueryInput, QueryResult } from '../engine/query';
 import type { Table, FieldRef } from '../engine/types';
 import type { Frame } from '../engine/pipeline';
 import { foldVisualQuery, foldedResult, sqlValues, modelTableLoad, duckType, type SqlSchema, type SqlTable } from '../engine/bigQuery';
+import { pickAggregation } from '../engine/aggregations';
 
 /** Rows of a big table kept in its sheet, so the model knows its columns and types. */
 export const BIG_PREVIEW_ROWS = 1000;
@@ -74,10 +75,33 @@ export async function runBigVisualQuery(model: Model, q: QueryInput): Promise<Qu
   const { bigSourceOpen, queryFrame } = await import('./duck');
   if (!bigSourceOpen(base.big.view)) throw new Error(`Open ${base.big.fileName} again from the ${base.name} sheet to show this. A browser can only read a file you pick.`);
   const schema = await schemaFor(model, base);
-  const f = foldVisualQuery(q, sqlValues(model, q), base.id, schema);
+  const values = sqlValues(model, q);
+  // a summary table answers when the visual's grain allows it (the smallest that fits)
+  const aggs = (model.wb.aggregations ?? []).filter(a => a.tableId === base.id).sort((a, b) => a.groupBy.length - b.groupBy.length);
+  const agg = pickAggregation(aggs, q, values, base.id, schema);
+  let f = null;
+  if (agg) {
+    await ensureBuilt(agg.sql, `${base.big.fileName}|${base.big.rows}`);
+    f = foldVisualQuery(agg.query, agg.values, agg.schema.tables[agg.schema.tables.length - 1].id, agg.schema);
+  }
+  f ??= foldVisualQuery(q, values, base.id, schema);
   if (!f) return null;
   const [rows, totals] = await Promise.all([f.sql ? queryFrame(f.sql) : Promise.resolve({ headers: [], rows: [] } as Frame), queryFrame(f.totalsSql)]);
   return foldedResult(q, f, rows.rows, totals.rows[0] ?? []);
+}
+
+/** Summary tables built in this session, by the SQL that builds them (rebuilt when the file changes). */
+const built = new Map<string, Promise<void>>();
+async function ensureBuilt(sql: string, version: string) {
+  const key = sql + '|' + version;
+  let p = built.get(key);
+  if (!p) {
+    const { queryFrame } = await import('./duck');
+    p = queryFrame(sql).then(() => undefined);
+    built.set(key, p);
+    p.catch(() => built.delete(key));
+  }
+  return p;
 }
 
 /** One window of a big table's rows, in file order. */

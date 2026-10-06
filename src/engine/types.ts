@@ -284,6 +284,13 @@ export interface Table {
   big?: BigTableRef;
 }
 
+/** A pre-aggregated summary of a big table, grouped by some of its columns (dates at a level). */
+export interface AggregationDef {
+  id: string;
+  tableId: string;
+  groupBy: { column: string; dateLevel?: DateLevel }[];
+}
+
 export interface BigTableRef {
   view: string;
   fileName: string;
@@ -514,6 +521,8 @@ export interface Workbook {
   vbaProject?: string;
   /** Scenario Manager: named sets of input values */
   scenarios?: Scenario[];
+  /** Summary tables for big tables: used instead of the full table when a visual's grain allows. */
+  aggregations?: AggregationDef[];
   version: number;          // file format version
 }
 

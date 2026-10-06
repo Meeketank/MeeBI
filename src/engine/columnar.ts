@@ -77,7 +77,7 @@ interface ModelCache { deps: unknown[]; rel: Map<string, Int32Array | null>; dim
 const modelCache = new WeakMap<Model, ModelCache>();
 
 /** Everything a query result depends on; when any of it changes the caches start again. */
-const depsOf = (m: Model) => [m.engine.generation, m.wb.tables, m.wb.sheets, m.wb.measures, m.wb.relationships, m.wb.calcGroups];
+const depsOf = (m: Model) => [m.engine.generation, m.wb.tables, m.wb.sheets, m.wb.measures, m.wb.relationships, m.wb.calcGroups, m.wb.aggregations];
 
 function cacheFor(m: Model): ModelCache {
   const deps = depsOf(m);
