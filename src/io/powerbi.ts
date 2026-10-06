@@ -26,6 +26,9 @@ export const PBI_VISUAL: Record<Visual['type'], string> = {
   combo: 'lineClusteredColumnComboChart', pie: 'pieChart', donut: 'donutChart', scatter: 'scatterChart', waterfall: 'waterfallChart',
   funnel: 'funnel', gauge: 'gauge', table: 'tableEx', matrix: 'pivotTable', slicer: 'slicer', text: 'textbox', treemap: 'treemap', narrative: 'textbox',
   kpi: 'kpi', decomposition: 'decompositionTreeVisual',
+  // the nearest built-in Power BI visual where Power BI has none of its own (noted in the read-me)
+  filledMap: 'filledMap', map: 'map', sankey: 'tableEx', gantt: 'tableEx', boxPlot: 'tableEx', histogram: 'clusteredColumnChart',
+  heatmap: 'pivotTable', bullet: 'clusteredBarChart', radar: 'lineChart', ribbon: 'ribbonChart', keyInfluencers: 'decompositionTreeVisual', qa: 'textbox',
 };
 
 const PAGE_W = 1280, COLS = 12, ROW_H = 36, GAP = 12;
@@ -388,8 +391,9 @@ const str = (s: string) => lit(`'${s.replace(/'/g, "''")}'`);
 export function visualConfig(v: Visual, pos: Pos, cat: CatFn, val: ValFn, skipped: string[]): Record<string, unknown> | null {
   const visualType = PBI_VISUAL[v.type];
   const base = { name: hex20(), layouts: [{ id: 0, position: { x: pos.x, y: pos.y, z: pos.z, width: pos.width, height: pos.height, tabOrder: pos.tab } }] };
-  if (v.type === 'text' || v.type === 'narrative') {
-    const text = v.type === 'text' ? v.format.text ?? v.title ?? '' : v.title ?? 'Summary';
+  if (v.type === 'text' || v.type === 'narrative' || v.type === 'qa') {
+    const text = v.type === 'text' ? v.format.text ?? v.title ?? '' : v.type === 'qa' ? `${v.title ?? 'Q&A'}${v.format.question ? `\n${v.format.question}` : ''}` : v.title ?? 'Summary';
+    if (v.type === 'qa') skipped.push(`the Q&A visual "${v.title ?? 'Q&A'}" (it opens as a text box with the question; add a Q&A visual in Power BI)`);
     return { ...base, singleVisual: { visualType: 'textbox', drillFilterOtherVisuals: true, objects: { general: [{ properties: { paragraphs: text.split('\n').map(line => ({ textRuns: [{ value: line }] })) } }] } } };
   }
   const from = new Map<string, string>();
@@ -430,6 +434,22 @@ export function visualConfig(v: Visual, pos: Pos, cat: CatFn, val: ValFn, skippe
     case 'slicer': put('Values', [addCat(v.category[0])]); break;
     case 'kpi': put('Indicator', [addVal(v.values[0])]); put('TrendLine', [addCat(v.category[0])]); if (v.secondary?.[0]) put('Goal', [addVal(v.secondary[0])]); break;
     case 'decomposition': put('Analyze', [addVal(v.values[0])]); put('ExplainBy', v.category.map(addCat)); break;
+    case 'filledMap': put('Category', [addCat(v.category[0])]); put('Gradient', [addVal(v.values[0])]); break;
+    case 'map': put('Category', [addCat(v.category[0])]); put('Size', [addVal(v.values[0])]); if (v.secondary?.length === 2) { put('Y', [addVal({ ...v.secondary[0], agg: 'avg' })]); put('X', [addVal({ ...v.secondary[1], agg: 'avg' })]); } break;
+    case 'sankey': case 'gantt': case 'boxPlot':
+      put('Values', [...v.category.map(addCat), ...(v.series ? [addCat(v.series)] : []), ...vals(), ...(v.secondary ?? []).map(addVal)]);
+      skipped.push(`the ${v.type === 'sankey' ? 'Sankey diagram' : v.type === 'gantt' ? 'Gantt chart' : 'box plot'} "${v.title ?? visualType}" (Power BI has no built-in one, so it opens as a table of its fields)`);
+      break;
+    case 'histogram': put('Category', [addCat(v.values[0])]); put('Y', [addVal(v.values[0] && { ...v.values[0], agg: 'count', label: undefined })]);
+      skipped.push(`the bins of "${v.title ?? 'Histogram'}" (in Power BI, right-click the field and choose New group > Bins)`); break;
+    case 'heatmap': put('Rows', v.category.map(addCat)); if (v.series) put('Columns', [addCat(v.series)]); put('Values', vals());
+      skipped.push(`the colours of "${v.title ?? 'Highlight table'}" (it opens as a matrix; add a background colour scale under Cell elements)`); break;
+    case 'bullet': put('Category', v.category.map(addCat)); put('Y', [...vals(), ...(v.secondary ?? []).map(addVal)]);
+      skipped.push(`"${v.title ?? 'Bullet chart'}" opens as a bar chart of the actual and target values`); break;
+    case 'radar': put('Category', v.category.map(addCat)); put('Y', vals()); if (v.series) put('Series', [addCat(v.series)]);
+      skipped.push(`"${v.title ?? 'Radar chart'}" opens as a line chart (Power BI has no built-in radar)`); break;
+    case 'keyInfluencers': put('Analyze', [addVal(v.values[0] && { ...v.values[0], agg: v.values[0].agg ?? 'avg' })]); put('ExplainBy', v.category.map(addCat));
+      skipped.push(`"${v.title ?? 'Key influencers'}" opens as a decomposition tree with the same fields (Power BI's own Key influencers visual can take them too)`); break;
     default: put('Category', v.category.map(addCat)); put('Y', vals()); if (v.series) put('Series', [addCat(v.series)]); if (v.multiples) skipped.push(`the small multiples split in "${v.title ?? visualType}" (set it again in Power BI)`);
   }
   if (!select.length) return null;
