@@ -12,6 +12,10 @@ import { fetchRestRecords, fetchGraphqlRecords, recordsToFrame } from './rest';
 import { dbBridge, dbResultToFrame, dialectOf, folderBridge } from './databases';
 import { bigFileKind } from './duck';
 import { detectDateOrder } from './csv';
+import { incrementalSql, rowsAfter } from '../engine/incremental';
+
+/** Only rows past this value of a column (incremental refresh). */
+export interface RowsAfter { column: string; value: Raw; isDate: boolean }
 
 /** The most rows a query brings into a sheet (Excel's own limit). */
 export const MAX_SHEET_ROWS = 1_048_575;
@@ -115,10 +119,13 @@ export interface RunContext {
 
 export interface RunOutput { frame: Frame; error?: { step: number; message: string }; folded: number; total?: number; truncated?: boolean; note?: string }
 
-async function sqlSource(src: Extract<QuerySource, { kind: 'bigfile' | 'database' }>, q: SavedQuery, limit: number, ctx: RunContext): Promise<{ frame: Frame; folded: number; total?: number; truncated: boolean }> {
+async function sqlSource(src: Extract<QuerySource, { kind: 'bigfile' | 'database' }>, q: SavedQuery, limit: number, ctx: RunContext, after?: RowsAfter): Promise<{ frame: Frame; folded: number; total?: number; truncated: boolean }> {
   const base = src.kind === 'bigfile' ? (src.sql?.trim() || `SELECT * FROM "${src.view.replace(/"/g, '""')}"`) : src.sql;
   const dialect = src.kind === 'bigfile' ? 'duckdb' : dialectOf(src.conn.kind);
   const fold = foldSteps(base, src.columns, q.steps, dialect);
+  // incremental refresh: when every step ran in SQL, the database only sends the newer rows
+  const col = after && fold.folded === q.steps.length ? fold.columns.find(c => c.toLowerCase() === after.column.toLowerCase()) : undefined;
+  if (after && col) fold.sql = incrementalSql(fold.sql, col, after.value, after.isDate, dialect);
   if (src.kind === 'bigfile') {
     const { runBigSql, bigSources } = await import('./duck');
     if (!bigSources().some(s => s.name === src.view)) throw new Error(`Open ${src.fileName} again to refresh this query. A browser can only read a file you pick.`);
@@ -171,13 +178,20 @@ export async function readSource(src: QuerySource, ctx: RunContext): Promise<Fra
  * steps that can run in SQL still see all rows), `upTo` stops after that many
  * steps (for clicking a step in the Applied Steps list).
  */
-export async function runSavedQuery(q: SavedQuery, ctx: RunContext, opts: { preview?: boolean; upTo?: number; cached?: Frame } = {}): Promise<RunOutput> {
+export async function runSavedQuery(q: SavedQuery, ctx: RunContext, opts: { preview?: boolean; upTo?: number; cached?: Frame; after?: RowsAfter; /** set by the incremental run: the SQL part of the filter */ sqlAfter?: RowsAfter } = {}): Promise<RunOutput> {
   const upTo = opts.upTo ?? q.steps.length;
   const tables: StepContext = { table: n => ctx.table(n) };
+  if (opts.after) {
+    // the newer rows only (filtered in SQL when the source allows, and here either way)
+    const out = await runSavedQuery(q, ctx, { ...opts, after: undefined, sqlAfter: opts.after });
+    if (out.error) return out;
+    const frame = rowsAfter(out.frame, opts.after.column, opts.after.value);
+    return { ...out, frame, total: frame.rows.length };
+  }
   if (q.source.kind === 'bigfile' || q.source.kind === 'database') {
     const head = { ...q, steps: q.steps.slice(0, upTo) };
     const limit = opts.preview ? PREVIEW_ROWS : MAX_SHEET_ROWS;
-    const r = await sqlSource(q.source, head, limit, ctx);
+    const r = await sqlSource(q.source, head, limit, ctx, opts.sqlAfter);
     const rest = runSteps(r.frame, head.steps.slice(r.folded), tables, ctx.dateOrder);
     return {
       frame: rest.frame, folded: r.folded, total: r.total, truncated: r.truncated,

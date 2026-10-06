@@ -3,6 +3,7 @@
 // it was at that point; new steps go in after the selected one.
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { incrementalBlocker } from '../../engine/incremental';
 import { ListOrdered, X, ArrowUp, ArrowDown, Columns, Rows, Wand2, Combine, Database, Play, Save, AlertTriangle, Zap } from 'lucide-react';
 import { useStore } from '../../store/store';
 import { Modal, Btn, Select, TextInput, Field, Checkbox, Menu, MenuTrigger, cx, type MenuItem } from '../common';
@@ -141,6 +142,12 @@ export function QueryEditor({ onClose, initial }: { onClose: () => void; initial
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <TextInput aria-label="Query name" value={q.name} onChange={e => setQ(x => ({ ...x, name: e.target.value }))} className="!w-56 font-medium" />
         <span className="truncate text-xs text-slate-500" title={describeSource(q.source)}>{SOURCE_LABEL[q.source.kind]}: {describeSource(q.source)}</span>
+        <label className="flex items-center gap-1 text-xs text-slate-600" title="On refresh, only rows past the highest value of this date or ID column are read, and they are added to the table">Incremental refresh
+          <select aria-label="Incremental refresh column" value={q.incremental?.column ?? ''} onChange={e => setQ(x => ({ ...x, incremental: e.target.value ? { column: e.target.value } : undefined }))} className="h-7 rounded border border-slate-300 bg-white px-1 text-xs">
+            <option value="">Off</option>{headers.map(h => <option key={h} value={h}>{h}</option>)}
+          </select>
+        </label>
+        {q.incremental && incrementalBlocker(q.steps) && <span className="text-xs text-amber-700">{incrementalBlocker(q.steps)} Refresh reads everything.</span>}
         <div className="flex-1" />
         {menus.map(m => <Menu key={m.label} items={m.items} trigger={open => <MenuTrigger label={m.label} icon={m.icon} open={open} className="h-8 rounded-md border border-slate-300 bg-white px-2.5 text-sm shadow-sm" />} />)}
       </div>
