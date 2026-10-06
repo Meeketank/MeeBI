@@ -182,12 +182,17 @@ function runQueryNow(model: Model, input: QueryInput): QueryResult {
     }
   }
 
-  let rows: QueryRow[] = [...groups.values()].map(g => ({
+  const rows: QueryRow[] = [...groups.values()].map(g => ({
     keys: g.keys.slice(0, nCat),
     series: q.series ? g.keys[nCat] : undefined,
     values: q.values.map((v, i) => (g.fixed?.[i] !== undefined ? g.fixed[i]! : v.measure ? (g as { mvals?: Map<number, Value> }).mvals?.get(i) ?? null : g.accs[i]!.result())),
   }));
 
+  return finishQuery(rows, q, totals, truncated);
+}
+
+/** Series keys, sorting and top N: the last part of every query, wherever the groups came from. */
+export function finishQuery(rows: QueryRow[], q: QueryInput, totals: Value[], truncated: boolean): QueryResult {
   const seriesMap = new Map<string, CatKey>();
   for (const r of rows) if (r.series) seriesMap.set(r.series.key, r.series);
   const seriesKeys = [...seriesMap.values()].sort((a, b) => cmpSort(a.sort, b.sort));

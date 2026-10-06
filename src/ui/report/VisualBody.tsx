@@ -22,6 +22,7 @@ import { narrative } from '../../engine/insights';
 import { listItems } from '../../engine/conditions';
 import { ExtraVisual, EXTRA_TYPES } from './MoreVisuals';
 import { applyAnalytics, addTrendAndForecast, clusterLabels } from './analytics';
+import { useBigVisualQuery } from './bigVisual';
 
 ChartJS.register(CategoryScale, LinearScale, BarElement, LineElement, PointElement, ArcElement, Tooltip, Legend, Filler);
 
@@ -657,13 +658,17 @@ function SlicerVisual({ visual: v, filters }: BodyProps) {
   const [q, setQ] = useState('');
   const [open, setOpen] = useState<DOMRect | null>(null);
   const field: FieldRef | undefined = v.category[0];
-  const job = useScheduled('s' + JSON.stringify([field, filters]), () => (field ? distinctValues(model, field, filters, 3000) : []), !!field);
-  const raw = job.value ?? [];
+  // on a big table the slicer's values come from DuckDB
+  const big = useBigVisualQuery(field ? { category: [field], values: [], filters, maxGroups: 3000, sort: { by: 'category', dir: 'asc' } } : null, 's' + JSON.stringify([field, filters]));
+  const job = useScheduled('s' + JSON.stringify([field, filters]), () => (field ? distinctValues(model, field, filters, 3000) : []), !!field && !big.active);
+  const bigKeys = useMemo(() => big.res?.rows.map(r => r.keys[0]), [big.res]);
+  const loaded = big.active ? bigKeys : job.value;
+  const raw = loaded ?? [];
   // cells that hold lists ("Testing, Selenium, Java"): the slicer offers the items, and keeps rows holding any picked one
   const items = useMemo(() => (raw.length ? listItems(raw.map(o => o.label)) : undefined), [raw]);
   const options = useMemo(() => (items ? [...items].sort(cmpText).map(x => ({ key: x, label: x })) : raw), [items, raw]);
   if (!field) return <Placeholder v={v} text="Add a field to filter the page by." />;
-  if (job.value === undefined) return <VisualSkeleton v={v} />;
+  if (loaded === undefined) return <VisualSkeleton v={v} />;
   const f0 = v.filters[0];
   const selected = new Set(items ? (f0?.op === 'has' && f0.value ? f0.value.split('|') : []) : f0?.values ?? []);
   const single = !!v.format.singleSelect;

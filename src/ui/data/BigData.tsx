@@ -91,6 +91,24 @@ export function BigDataDialog({ onClose, files: initialFiles }: { onClose: () =>
     finally { setBusy(''); }
   };
 
+  /** Keep the file in DuckDB and add it to the model as a big table (visuals on it run as SQL). */
+  const addAsBigTable = async () => {
+    if (!main) return;
+    setBusy('load');
+    try {
+      const d = await import('../../io/duck');
+      const { addBigTable } = await import('./BigTableView');
+      const { BIG_PREVIEW_ROWS } = await import('../../io/bigTables');
+      const preview = await d.queryFrame(`SELECT * FROM ${qi(main.name)} LIMIT ${BIG_PREVIEW_ROWS}`);
+      if (addBigTable(main, preview.headers, preview.rows, preview.formats)) {
+        useStore.getState().toast(`${main.name} is in the model as a big table: ${main.rows.toLocaleString()} rows stay in DuckDB and visuals on it run there.`, 'success');
+        useStore.getState().setView('sheet');
+        onClose();
+      }
+    } catch (e) { setErr(friendly(e)); }
+    finally { setBusy(''); }
+  };
+
   const saveParquet = async () => {
     setBusy('parquet');
     try {
@@ -119,6 +137,7 @@ export function BigDataDialog({ onClose, files: initialFiles }: { onClose: () =>
       title={<span className="flex items-center gap-2"><HardDrive className="h-4 w-4 text-violet-600" />Big data (DuckDB)</span>}
       footer={<>
         <span className="mr-auto self-center text-xs text-slate-500">Runs on this computer in the background. Files are read from disk in slices and never uploaded.</span>
+        <Btn disabled={!main || !!busy} title="Keep every row in DuckDB and build reports on it" onClick={() => void addAsBigTable()}><Zap className="h-3.5 w-3.5" />Add as big table</Btn>
         <Btn disabled={!res || !!busy} onClick={() => void saveParquet()}><Download className="h-3.5 w-3.5" />{busy === 'parquet' ? 'Saving…' : 'Save result as Parquet'}</Btn>
         <Btn disabled={!res || !!busy} onClick={() => { const q = asQuery(); if (q) { onClose(); setTimeout(() => openQueryEditor(q), 0); } }}><Wand2 className="h-3.5 w-3.5" />Shape in query editor</Btn>
         <Btn variant="primary" disabled={!res || !!busy} onClick={() => void load()}><Table2 className="h-3.5 w-3.5" />{busy === 'load' ? 'Loading…' : 'Load result to a sheet'}</Btn>

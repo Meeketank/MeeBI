@@ -280,6 +280,19 @@ export interface Table {
   web?: { url: string; every?: number };
   /** Marked as the date table (made by the calendar builder): its Date column is the key. */
   dateTable?: { column: string; fiscalYearStart: number };
+  /** A big table: its rows stay in DuckDB (the sheet holds only a preview) and visuals run there as SQL. */
+  big?: BigTableRef;
+}
+
+export interface BigTableRef {
+  view: string;
+  fileName: string;
+  kind: 'csv' | 'parquet' | 'json';
+  rows: number;
+  bytes?: number;
+  columns: { name: string; type: string }[];
+  /** loaded into DuckDB's compressed columnar store (true) or read from the file per query */
+  inMemory?: boolean;
 }
 
 export interface Relationship {
