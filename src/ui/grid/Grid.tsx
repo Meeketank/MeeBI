@@ -23,6 +23,7 @@ import { SheetObjectLayer, SparklineSvg } from './SheetObjects';
 import { fitColumnWidths, fitRowHeights, fitTargets, withColWidths, withRowHeights } from './autofit';
 import { formatValue } from '../../engine/format';
 import { isFormula } from '../../engine/formula/parser';
+import { cellImage, imageCss } from '../../engine/cellImage';
 import { Popover, closedJustNowBy, type AnchorRect } from '../common';
 import { validationAt, listOptions } from '../../engine/validation';
 import { CellCard, fillMenuItems } from './GridTools';
@@ -819,6 +820,7 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
     const height = rows.pos[rgn.r2 + 1] - rows.pos[rgn.r1];
     if (width <= 0 || height <= 0) return null;
     const raw = sheet.rows[r]?.[c] ?? null;
+    const img = showFormulas ? null : cellImage(raw, f => engine.evaluateFormula(f, sid, r, c));
     const v = getValue(r, c);
     const own = getStyle(sheet, r, c);
     const tstyle = tableStyleAt(r, c);
@@ -893,7 +895,7 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
         {cfr?.icon && align !== 'left' && <span className="flex-1" />}
         {sparkAt.get(cellKey(r, c)) && <SparklineSvg sp={sparkAt.get(cellKey(r, c))!} w={cols.pos[rgn.c2 + 1] - cols.pos[rgn.c1]} h={height} value={getValue} />}
         {cfr?.bar && <div className="absolute inset-y-[3px] left-0.5 rounded-sm opacity-70" style={{ width: `${cfr.bar.pct * 100}%`, background: `linear-gradient(90deg, ${cfr.bar.color}, ${cfr.bar.color}55)` }} />}
-        <span className="relative truncate-none" style={textSpanCss(st)}>{text}</span>
+        {img ? <img src={img.src} alt={img.alt} title={img.alt || undefined} referrerPolicy="no-referrer" loading="lazy" draggable={false} className="relative m-auto block" style={imageCss(img, width, height)} /> : <span className="relative truncate-none" style={textSpanCss(st)}>{text}</span>}
         {inFilterHeader && (
           <button type="button" data-noselect
             className={`absolute right-0.5 top-1/2 flex h-[18px] w-[18px] -translate-y-1/2 items-center justify-center rounded border ${sheet.filter!.criteria[c] ? 'border-blue-500 bg-blue-50 text-blue-700' : 'border-slate-300 bg-white text-slate-600'} hover:bg-slate-100`}

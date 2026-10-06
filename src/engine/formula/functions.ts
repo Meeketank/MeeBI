@@ -18,6 +18,7 @@ import { parseRange, colToLetters } from '../address';
 import { registerExtra } from './functions-extra';
 import { registerMore } from './functions-more';
 import { registerFinance } from './functions-finance';
+import { register365 } from './functions-365';
 
 
 const fns = new Map<string, FnImpl>();
@@ -962,6 +963,7 @@ function jsImpl(name: string): FnImpl | undefined {
 registerExtra(def, { eager, num, txt, bool, asMatrix, isMissing, registry: () => registry });
 registerMore(def, { eager, num, txt, bool, asMatrix, isMissing, registry: () => registry, fallback: jsImpl, makeCriterion });
 registerFinance(def, { eager, num, isMissing });
+register365(def, { eager, txt, registry: () => registry });
 
 export const registry = {
   get(name: string): FnImpl | undefined {
