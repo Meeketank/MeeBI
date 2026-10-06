@@ -42,7 +42,7 @@ export function filterFolderFiles(files: File[], include?: string): File[] {
   return files.filter(f => FOLDER_EXT.test(f.name) && !/^~\$/.test(f.name) && (!pat || pat.test(f.name))).sort((a, b) => a.name.localeCompare(b.name));
 }
 
-async function fileToFrame(file: File, dateOrder: 'dmy' | 'mdy'): Promise<Frame> {
+export async function fileToFrame(file: File, dateOrder: 'dmy' | 'mdy'): Promise<Frame> {
   if (/\.json$/i.test(file.name)) {
     const { findRows } = await import('./web');
     const j = JSON.parse(await file.text());
@@ -161,6 +161,7 @@ export async function readSource(src: QuerySource, ctx: RunContext): Promise<Fra
       const keep = new Set(filterFolderFiles(files.map(f => f.file), pat).map(f => f.name));
       return combineFiles(files.filter(f => keep.has(f.name)), ctx.dateOrder);
     }
+    case 'file': case 'link': case 'odata': { const { readConnectorSource } = await import('./connectorSources'); return readConnectorSource(src, ctx.dateOrder); }
     case 'bigfile': case 'database': throw new Error('Use runSavedQuery for SQL sources.');
   }
 }

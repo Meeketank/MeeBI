@@ -21,7 +21,7 @@ export function headersForSaving(url: string, hs: HttpHeader[]): HttpHeader[] {
   return hs.filter(h => h.name.trim()).map(h => { rememberSecret(url, h); return h.secret ? { name: h.name.trim(), value: '', secret: true } : { name: h.name.trim(), value: h.value }; });
 }
 
-function resolveHeaders(url: string, hs: HttpHeader[]): Record<string, string> {
+export function resolveHeaders(url: string, hs: HttpHeader[]): Record<string, string> {
   const out: Record<string, string> = {};
   for (const h of hs) {
     if (!h.name.trim()) continue;
@@ -44,7 +44,7 @@ export function getPath(obj: unknown, path: string): unknown {
 
 export interface HttpResult { status: number; statusText: string; headers: Record<string, string>; text: string }
 
-async function http(url: string, method: string, headers: Record<string, string>, body?: string): Promise<HttpResult> {
+export async function http(url: string, method: string, headers: Record<string, string>, body?: string): Promise<HttpResult> {
   const bridge = httpBridge();
   if (bridge) return bridge.fetch(url, { method, headers, body });
   let res: Response;

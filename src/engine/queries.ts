@@ -32,7 +32,14 @@ export type QuerySource =
   | { kind: 'graphql'; url: string; query: string; variables?: string; headers: HttpHeader[]; recordsPath?: string }
   | { kind: 'folder'; folder: string; files: string[]; include?: string; path?: string }
   | { kind: 'bigfile'; view: string; fileName: string; sql?: string; columns: string[] }
-  | { kind: 'database'; conn: DbConnection; sql: string; table?: string; columns: string[] };
+  | { kind: 'database'; conn: DbConnection; sql: string; table?: string; columns: string[] }
+  /** a JSON, XML, Parquet, SQLite or Excel file picked on this computer (picked again to refresh in a browser) */
+  | { kind: 'file'; fileName: string; format: DataFormat; recordsPath?: string; table?: string; expand?: boolean }
+  /** a file at a web address: CSV, JSON, XML, Parquet, SQLite, Excel online or Google Sheets */
+  | { kind: 'link'; url: string; format: DataFormat | 'auto'; recordsPath?: string; table?: string; expand?: boolean }
+  | { kind: 'odata'; url: string; headers: HttpHeader[]; maxPages: number; expand?: boolean };
+
+export type DataFormat = 'csv' | 'json' | 'xml' | 'parquet' | 'excel' | 'sqlite';
 
 export interface SavedQuery {
   id: string;
@@ -47,6 +54,7 @@ export interface SavedQuery {
 
 export const SOURCE_LABEL: Record<QuerySource['kind'], string> = {
   table: 'Workbook table', rest: 'REST API', graphql: 'GraphQL API', folder: 'Folder', bigfile: 'Big file (DuckDB)', database: 'Database',
+  file: 'File', link: 'Web file', odata: 'OData feed',
 };
 
 export const DB_LABEL: Record<DbKind, string> = { postgres: 'PostgreSQL', mysql: 'MySQL / MariaDB', sqlserver: 'SQL Server', sqlite: 'SQLite' };
@@ -59,6 +67,9 @@ export function describeSource(s: QuerySource): string {
     case 'graphql': return `GraphQL ${s.url}`;
     case 'folder': return `Folder ${s.folder} (${s.files.length} file${s.files.length === 1 ? '' : 's'})`;
     case 'bigfile': return `${s.fileName}${s.sql ? ' (SQL)' : ''}`;
+    case 'file': return `${s.fileName}${s.table ? `, ${s.table}` : ''}`;
+    case 'link': return `${s.url}${s.table ? `, ${s.table}` : ''}`;
+    case 'odata': return s.url;
     case 'database': return `${DB_LABEL[s.conn.kind]} ${s.conn.kind === 'sqlite' ? s.conn.file ?? '' : `${s.conn.host ?? ''}/${s.conn.database ?? ''}`}${s.table ? `, ${s.table}` : ''}`;
   }
 }

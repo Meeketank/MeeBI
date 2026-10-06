@@ -127,6 +127,15 @@ export async function runBigSql(sql: string, limit: number): Promise<SqlResult> 
   return { frame: arrowToFrame(res, limit), total, ms: performance.now() - t0, truncated };
 }
 
+/** Rows of a Parquet file already in memory (downloaded from a link, or picked as a file). */
+export async function parquetBytesToFrame(bytes: Uint8Array, limit: number): Promise<SqlResult> {
+  const { db } = await engine();
+  const file = `__pq_${Date.now()}_${Math.random().toString(36).slice(2)}.parquet`;
+  await db.registerFileBuffer(file, bytes.slice());
+  try { return await runBigSql(`SELECT * FROM read_parquet(${qs(file)})`, limit); }
+  finally { await db.dropFile(file).catch(() => undefined); }
+}
+
 export async function cancelBigSql() { if (ready) { const { conn } = await ready; await conn.cancelSent(); } }
 
 /** Write a query result to a Parquet file (compressed, columnar). */
