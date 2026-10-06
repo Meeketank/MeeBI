@@ -380,6 +380,41 @@ export function recommendDashboards(wb: Workbook, model: Model): DashboardPlan[]
     });
   }
 
+  // ── Where: places on a map (countries, US states, or latitude and longitude) ──
+  {
+    const placeIn: { tid: string; c: ColumnProfile }[] = [...P.places.map(c => ({ tid: F.id, c }))];
+    for (const r of wb.relationships.filter(r => r.fromTable === F.id && r.active)) {
+      const d = infos.find(i => i.t.id === r.toTable);
+      if (d) placeIn.push(...d.profile.places.map(c => ({ tid: d.t.id, c })));
+    }
+    const place = placeIn[0];
+    const coords = P.coords;
+    if (place || coords) {
+      const vis: Visual[] = [];
+      const placeRef: FieldRef | undefined = place ? { table: place.tid, column: place.c.name } : undefined;
+      const where = place ? place.c.name.trim() : 'location';
+      const kind = place?.c.geo === 'state' ? 'state' : 'country';
+      if (placeRef) {
+        vis.push(mk({ type: 'filledMap', title: `${valLabel} by ${where}`, category: [placeRef], values: [mainRef], layout: { x: 0, y: 0, w: 8, h: 10 } }));
+        vis.push(mk({ type: 'bar', title: `Top ${where} by ${valLabel}`, category: [placeRef], values: [mainRef], sort: { by: 'value', dir: 'desc' }, topN: 15, layout: { x: 0, y: 0, w: 4, h: 10 }, format: { showLabels: true } }));
+        if (avg) vis.push(mk({ type: 'map', title: `${avg.label} by ${where}`, category: [placeRef], values: [avg.ref], layout: { x: 0, y: 0, w: 6, h: 9 } }));
+        if (small.find(d => d.ref.column !== place.c.name)) { const d = small.find(x => x.ref.column !== place.c.name)!; vis.push(mk({ type: 'heatmap', title: `${valLabel} by ${where} and ${d.label}`, category: [placeRef], series: d.ref, values: [mainRef], sort: { by: 'value', dir: 'desc' }, topN: 15, layout: { x: 0, y: 0, w: 6, h: 9 } })); }
+      }
+      if (coords) {
+        const detail = entities[0]?.ref ?? small[0]?.ref;
+        vis.push(mk({ type: 'map', title: `${valLabel} on the map`, category: detail ? [detail] : [], values: main ? [mainRef] : [], secondary: [{ table: F.id, column: coords.lat.name, agg: 'avg' }, { table: F.id, column: coords.lon.name, agg: 'avg' }], layout: { x: 0, y: 0, w: 12, h: 10 } }));
+      }
+      if (small[0] && small[0].ref.column !== place?.c.name) vis.push(mk({ type: 'slicer', title: small[0].label, category: [small[0].ref], values: [], layout: { x: 0, y: 0, w: 3, h: 2 } }));
+      plans.push({
+        id: 'where', title: 'Where: map view', score: 88,
+        summary: place ? `${valLabel} on a map of each ${kind}, with the leading places ranked.` : `Every point placed on a map by its latitude and longitude.`,
+        why: place ? `${where} holds ${kind === 'state' ? 'US states' : 'countries'}, so the numbers can be shown where they happen.` : `${F.name} has latitude and longitude (${coords!.lat.name}, ${coords!.lon.name}).`,
+        answers: place ? [`Which ${kind === 'state' ? 'states' : 'countries'} lead on ${valLabel}?`, `Where is ${valLabel} low?`, 'Click a place to filter everything else'] : ['Where are the points?', 'Which areas cluster together?'],
+        visuals: vis, measures: [],
+      });
+    }
+  }
+
   // distinct values per slicer field, to size the filter bar
   const distinctOf = (v: Visual) => { const f = v.category[0]; const i = infos.find(x => x.t.id === f?.table); return i?.cols.find(c => c.name === f?.column)?.distinct ?? 99; };
   for (const p of plans) p.visuals = packLayout(p.visuals, distinctOf);
@@ -388,7 +423,7 @@ export function recommendDashboards(wb: Workbook, model: Model): DashboardPlan[]
 
 // ── gap-free layout ────────────────────────────────────────────────────────
 
-const PREF_H: Partial<Record<Visual['type'], number>> = { table: 9, matrix: 9, narrative: 8, treemap: 8, scatter: 8, line: 7, area: 7 };
+const PREF_H: Partial<Record<Visual['type'], number>> = { table: 9, matrix: 9, narrative: 8, treemap: 8, scatter: 8, line: 7, area: 7, filledMap: 10, map: 10, heatmap: 9, sankey: 9, gantt: 9 };
 
 /**
  * Lays visuals out on the 12-column grid with no holes: slicers become a compact filter
@@ -420,7 +455,7 @@ export function packLayout(visuals: Visual[], distinctOf?: (v: Visual) => number
   if (trendIdx >= 0) { const [t] = queue.splice(trendIdx, 1); row([t], PREF_H[t.type] ?? 7); }
   while (queue.length) {
     const a = queue.shift()!;
-    const wide = a.type === 'matrix' || (a.type === 'table' && a.values.length > 3);
+    const wide = a.type === 'matrix' || a.type === 'gantt' || (a.type === 'table' && a.values.length > 3) || (a.type === 'map' && !!a.secondary?.length);
     if (wide || !queue.length) { row([a], PREF_H[a.type] ?? 8); continue; }
     const b = queue.shift()!;
     row([a, b], Math.max(PREF_H[a.type] ?? 8, PREF_H[b.type] ?? 8));

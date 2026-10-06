@@ -1,9 +1,9 @@
 import { useStore } from '../../store/store';
 import type { FieldRef, Visual, Table } from '../../engine/types';
 import { newId } from '../../engine/address';
-import { isIdName } from '../../engine/understand';
+import { isIdName, profileTable } from '../../engine/understand';
 
-function ensureReport(): { reportId: string; pageId: string } {
+export function ensureReport(): { reportId: string; pageId: string } {
   const s = useStore.getState();
   let rep = s.wb.reports.find(r => r.id === s.activeReportId) ?? s.wb.reports[0];
   if (!rep) rep = s.addReport();
@@ -91,6 +91,9 @@ export function autoReport(tableId: string) {
   y += 8;
   p.cats.slice(0, 2).forEach((c, i) => vis.push(mk({ type: i === 0 ? 'bar' : 'donut', title: main ? `${main} by ${c}` : `Rows by ${c}`, category: [{ table: t.id, column: c }], values: [main ? { table: t.id, column: main, agg: 'sum' } : { table: t.id, column: c, agg: 'count' }], sort: { by: 'value', dir: 'desc' }, topN: i === 0 ? 15 : undefined, layout: { x: i * 6, y, w: 6, h: 8 }, format: { showLegend: true, showLabels: i === 0 } })));
   y += 8;
+  // a column of countries or US states gets a map
+  const place = profileTable(s.model, t)?.places[0];
+  if (place) { vis.push(mk({ type: 'filledMap', title: main ? `${main} by ${place.name}` : `Rows by ${place.name}`, category: [{ table: t.id, column: place.name }], values: [main ? { table: t.id, column: main, agg: 'sum' } : { table: t.id, column: place.name, agg: 'count' }], layout: { x: 0, y, w: 12, h: 10 } })); y += 10; }
   if (p.cats[0] && p.nums.length) vis.push(mk({ type: 'table', title: `Summary by ${p.cats[0]}`, category: [{ table: t.id, column: p.cats[0] }], values: p.nums.slice(0, 4).map(c => ({ table: t.id, column: c, agg: 'sum' as const })), sort: { by: 'value', dir: 'desc' }, layout: { x: 0, y, w: 12, h: 8 } }));
   ensureReport();
   const st = useStore.getState();

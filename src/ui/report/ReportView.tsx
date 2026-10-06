@@ -6,6 +6,7 @@ import {
   BarChart3, BarChartHorizontal, LineChart, AreaChart, PieChart, Donut, ScatterChart, Gauge, Table2, LayoutGrid, SlidersHorizontal, Type, Hash,
   Plus, Trash2, Copy, MoreHorizontal, Printer, Sparkles, Filter, FilterX, TableProperties, Maximize2, Layers, Rows, Download, ArrowUp, ArrowDownToLine, MessageSquare, PanelRight, LayoutDashboard, Wand2, ScrollText, Lightbulb,
   Target, Network, Palette, MonitorPlay, ImageDown, FileDown, ArrowLeft, MessageCircle, EyeOff, Timer, Check,
+  Globe, MapPin, Workflow, GanttChart, CandlestickChart, BarChart, Grid3x3, Radar, Waves, HelpCircle, AlignStartVertical,
 } from 'lucide-react';
 import { useStore, type CrossFilter } from '../../store/store';
 import { useUi } from '../../store/ui';
@@ -23,6 +24,8 @@ import { drillTargets, addSlicerToAllPages, copyVisualToAllPages, syncGroupFor }
 import { toCsv } from '../../io/csv';
 import { downloadBlob } from '../../io/exporter';
 import { exportPowerBiFile } from '../shell/fileActions';
+import { NO_DRILL, extraCsv } from './MoreVisuals';
+import { ShowMeDialog } from './Recommend';
 // picture and PDF making loads only when someone exports
 const capture = () => import('./capture');
 
@@ -52,7 +55,22 @@ const TYPES: { type: VisualType; icon: ReactNode }[] = [
   { type: 'slicer', icon: <SlidersHorizontal className="h-4 w-4" /> },
   { type: 'text', icon: <Type className="h-4 w-4" /> },
   { type: 'narrative', icon: <ScrollText className="h-4 w-4" /> },
+  { type: 'filledMap', icon: <Globe className="h-4 w-4" /> },
+  { type: 'map', icon: <MapPin className="h-4 w-4" /> },
+  { type: 'histogram', icon: <BarChart className="h-4 w-4" /> },
+  { type: 'boxPlot', icon: <CandlestickChart className="h-4 w-4" /> },
+  { type: 'heatmap', icon: <Grid3x3 className="h-4 w-4" /> },
+  { type: 'bullet', icon: <AlignStartVertical className="h-4 w-4" /> },
+  { type: 'radar', icon: <Radar className="h-4 w-4" /> },
+  { type: 'ribbon', icon: <Waves className="h-4 w-4" /> },
+  { type: 'sankey', icon: <Workflow className="h-4 w-4" /> },
+  { type: 'gantt', icon: <GanttChart className="h-4 w-4" /> },
+  { type: 'keyInfluencers', icon: <Lightbulb className="h-4 w-4 text-amber-500" /> },
+  { type: 'qa', icon: <HelpCircle className="h-4 w-4" /> },
 ];
+
+/** Starting sizes (grid columns and rows) for visuals that need more room than the default. */
+const START_SIZE: Partial<Record<VisualType, [number, number]>> = { filledMap: [6, 9], map: [6, 9], sankey: [8, 9], gantt: [12, 8], keyInfluencers: [8, 9], qa: [6, 9], heatmap: [6, 8] };
 
 type Mode = 'edit' | 'present' | 'kiosk';
 
@@ -93,6 +111,7 @@ export function ReportView() {
   const [pageMenu, setPageMenu] = useState<{ x: number; y: number; id: string } | null>(null);
   // pages picked with Shift-click (a run) or Ctrl-click (one at a time), besides the open page
   const [pickedPages, setPickedPages] = useState<string[]>([]);
+  const [showMe, setShowMe] = useState(false);
   const mobile = useIsMobile();
   const pane = useUi(u => u.pane);
   const report = reports.find(r => r.id === activeReportId) ?? reports[0];
@@ -157,6 +176,8 @@ export function ReportView() {
     format: { showLegend: true, slicerStyle: type === 'slicer' ? 'list' : undefined },
     ...(type === 'kpi' ? { layout: { x: 0, y: page.visuals.reduce((m, x) => Math.max(m, x.layout.y + x.layout.h), 0), w: 4, h: 5 } } : {}),
     ...(type === 'decomposition' ? { layout: { x: 0, y: page.visuals.reduce((m, x) => Math.max(m, x.layout.y + x.layout.h), 0), w: 12, h: 10 } } : {}),
+    ...(START_SIZE[type] ? { layout: { x: 0, y: page.visuals.reduce((m, x) => Math.max(m, x.layout.y + x.layout.h), 0), w: START_SIZE[type]![0], h: START_SIZE[type]![1] } } : {}),
+    ...(type === 'qa' ? { title: 'Q&A' } : {}),
   });
   const activeFilters = page.visuals.filter(v => v.type === 'slicer' && v.filters.some(f => f.values?.length || f.op)).length + (cross ? 1 : 0);
 
@@ -236,6 +257,7 @@ export function ReportView() {
               </div>
               {activeFilters > 0 && <Btn size="sm" variant="ghost" title="Clear selections" onClick={() => { s().setCrossFilter(undefined); page.visuals.filter(v => v.type === 'slicer').forEach(v => s().setVisualFiltersSilently(v.id, [])); }}><FilterX className="h-3.5 w-3.5" /><span className="hidden lg:inline">Clear selections</span></Btn>}
               {tables.length > 0 && <Btn size="sm" onClick={() => useUi.getState().open('ask')} title="Ask a question"><MessageSquare className="h-3.5 w-3.5" /><span className="hidden sm:inline">Ask</span></Btn>}
+              {tables.length > 0 && <Btn size="sm" onClick={() => setShowMe(true)} title="Show me: pick fields and get the visuals that suit them, best first"><Sparkles className="h-3.5 w-3.5 text-blue-600" /><span className="hidden lg:inline">Show me</span></Btn>}
               {tables.length > 0 && <Btn size="sm" onClick={() => useUi.getState().open('insights')} title="Insights found in your data"><Lightbulb className="h-3.5 w-3.5 text-amber-500" /><span className="hidden lg:inline">Insights</span></Btn>}
               {tables.length > 0 && <Btn size="sm" variant="primary" onClick={() => useUi.getState().open('recommend')} title="Auto-generate: pick from dashboards designed for your data, or describe your own"><Wand2 className="h-3.5 w-3.5" /><span className="hidden sm:inline">Auto-generate</span></Btn>}
               {page.visuals.length > 1 && <Btn size="sm" onClick={() => setPage(p => ({ ...p, visuals: packLayout(p.visuals) }), 'Auto-arrange')} title="Auto-arrange: fill the page with no gaps"><LayoutDashboard className="h-3.5 w-3.5" /><span className="hidden lg:inline">Arrange</span></Btn>}
@@ -327,6 +349,7 @@ export function ReportView() {
           </SidePane>
         )}
       </div>
+      {showMe && <ShowMeDialog onClose={() => setShowMe(false)} />}
     </ThemeContext.Provider>
   );
 }
@@ -379,7 +402,7 @@ function VisualFrame({ v, page, report, selected, cross, presenting, drillFilter
   const model0 = useStore(st => st.model);
   // date drill-down: year → quarter → month → day
   const cat = v.category[0];
-  const canDrill = !!cat && !!cat.dateLevel && DRILL.includes(cat.dateLevel) && cat.dateLevel !== 'day' && model0.columnType(cat) === 'date' && !['slicer', 'card', 'multiCard', 'gauge', 'text', 'matrix', 'kpi', 'decomposition'].includes(v.type);
+  const canDrill = !!cat && !!cat.dateLevel && DRILL.includes(cat.dateLevel) && cat.dateLevel !== 'day' && model0.columnType(cat) === 'date' && !['slicer', 'card', 'multiCard', 'gauge', 'text', 'matrix', 'kpi', 'decomposition', ...NO_DRILL].includes(v.type);
   const [drillMode, setDrillMode] = useState(false);
   const [drill, setDrill] = useState<{ level: DateLevel; key: string; label: string }[]>([]);
   const shown: Visual = useMemo(() => {
@@ -426,6 +449,8 @@ function VisualFrame({ v, page, report, selected, cross, presenting, drillFilter
   }, [!!tip]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const exportData = () => {
+    const extra = extraCsv(model, shown, filters);
+    if (extra) { downloadBlob(new Blob(['\ufeff' + toCsv(extra)], { type: 'text/csv' }), `${title || 'visual'}.csv`); return; }
     const res = runQuery(model, { category: [...(v.multiples ? [v.multiples] : []), ...v.category], series: v.series, values: [...v.values, ...(v.secondary ?? [])], filters });
     const head = [...(v.multiples ? [model.fieldLabel(v.multiples)] : []), ...v.category.map(c => model.fieldLabel(c)), ...(v.series ? [model.fieldLabel(v.series)] : []), ...[...v.values, ...(v.secondary ?? [])].map(f => model.fieldLabel(f))];
     const rows = res.rows.map(r => [...r.keys.map(k => k.label), ...(v.series ? [r.series?.label ?? ''] : []), ...r.values.map(x => (x === null ? '' : typeof x === 'number' ? String(x) : formatValue(x).text))]);
@@ -455,9 +480,9 @@ function VisualFrame({ v, page, report, selected, cross, presenting, drillFilter
         {cross?.visualId === v.id && <button type="button" title="Clear the selection" onMouseDown={e => e.stopPropagation()} onClick={() => s().setCrossFilter(undefined)} className="no-print rounded px-1.5 text-[10px] font-medium hover:bg-black/5" style={{ color: theme.accent }}>Clear</button>}
         {!presenting && (
           <span className={cx('no-print flex transition-opacity md:opacity-0 md:group-hover:opacity-100', selected && 'md:opacity-100')} onMouseDown={e => e.stopPropagation()}>
-            {!['text', 'slicer', 'table', 'matrix', 'decomposition', 'kpi'].includes(v.type) && <button type="button" title={tableView ? 'Show chart' : 'Show as table'} onClick={() => setTableView(t => !t)} className="rounded p-1 hover:bg-black/5" style={{ color: theme.muted }}><TableProperties className="h-3.5 w-3.5" /></button>}
+            {!['text', 'slicer', 'table', 'matrix', 'decomposition', 'kpi', 'qa'].includes(v.type) && <button type="button" title={tableView ? 'Show chart' : 'Show as table'} onClick={() => setTableView(t => !t)} className="rounded p-1 hover:bg-black/5" style={{ color: theme.muted }}><TableProperties className="h-3.5 w-3.5" /></button>}
             <Menu align="end" trigger={() => <span className="flex rounded p-1 hover:bg-black/5" style={{ color: theme.muted }}><MoreHorizontal className="h-3.5 w-3.5" /></span>} items={[
-              ...(v.type !== 'text' && v.type !== 'slicer' && v.type !== 'decomposition' ? [{ label: 'Export data (CSV)', icon: <Download className="h-4 w-4" />, onClick: exportData }] : []),
+              ...(v.type !== 'text' && v.type !== 'slicer' && v.type !== 'decomposition' && v.type !== 'qa' ? [{ label: 'Export data (CSV)', icon: <Download className="h-4 w-4" />, onClick: exportData }] : []),
               { label: 'Save as picture (PNG)', icon: <ImageDown className="h-4 w-4" />, onClick: () => picture('png') },
               { label: 'Save as picture (SVG)', icon: <ImageDown className="h-4 w-4" />, onClick: () => picture('svg') },
               { label: 'Duplicate', icon: <Copy className="h-4 w-4" />, onClick: () => s().addVisual({ ...v, id: undefined as unknown as string, layout: { ...v.layout, y: v.layout.y + v.layout.h } }) },
@@ -557,6 +582,11 @@ function autoTitle(v: Visual, model: ReturnType<typeof useStore.getState>['model
   if (v.type === 'slicer') return v.category[0] ? model.fieldLabel(v.category[0]) : '';
   if (v.type === 'card' || v.type === 'gauge' || v.type === 'kpi') return vals[0] ?? '';
   if (v.type === 'decomposition') return vals[0] ? `${vals[0]} breakdown` : '';
+  const col = v.values[0] ? model.fieldLabel({ ...v.values[0], agg: undefined, label: undefined }) : '';
+  if (v.type === 'histogram' || v.type === 'boxPlot') return col ? `Spread of ${col}${v.type === 'boxPlot' && v.category[0] ? ` by ${model.fieldLabel(v.category[0])}` : ''}` : '';
+  if (v.type === 'keyInfluencers') return col ? `What influences ${col}` : 'Key influencers';
+  if (v.type === 'gantt') return v.category[0] ? `${model.fieldLabel(v.category[0])} timeline` : '';
+  if (v.type === 'qa') return 'Q&A';
   if (!vals.length) return v.category.map(c => model.fieldLabel(c)).join(', ');
   const by = v.category.map(c => model.fieldLabel(c)).concat(v.series ? [model.fieldLabel(v.series)] : []);
   return `${vals.join(', ')}${by.length ? ' by ' + by.join(' and ') : ''}${v.multiples ? `, for each ${model.fieldLabel(v.multiples)}` : ''}`;
