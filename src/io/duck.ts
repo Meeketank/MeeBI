@@ -23,7 +23,9 @@ export interface BigSource {
   inMemory: boolean;
 }
 
-const MEMORY_LIMIT = 800_000_000;
+// a 1 GB CSV usually takes a third of that in DuckDB's compressed columns; past this (or when
+// memory runs out) the file is read per query instead
+const MEMORY_LIMIT = 1_200_000_000;
 
 let ready: Promise<{ duck: Duck; db: AsyncDuckDB; conn: AsyncConn }> | null = null;
 const sources = new Map<string, BigSource>();
@@ -103,15 +105,23 @@ export async function openBigFile(file: File, name?: string, onProgress?: (done:
   const view = name ?? viewName(file.name);
   const registered = `${view}__${file.name.replace(/[^A-Za-z0-9._-]/g, '_')}`;
   await db.registerFileHandle(registered, file, duck.DuckDBDataProtocol.BROWSER_FILEREADER, true);
-  const inMemory = kind !== 'parquet' && file.size <= MEMORY_LIMIT;
+  let inMemory = kind !== 'parquet' && file.size <= MEMORY_LIMIT;
   await conn.query(`DROP VIEW IF EXISTS ${qi(view)}`).catch(() => undefined);
   await conn.query(`DROP TABLE IF EXISTS ${qi(view)}`).catch(() => undefined);
   await conn.query('SET enable_progress_bar = true').catch(() => undefined);
+  await conn.query('SET enable_progress_bar_print = false').catch(() => undefined);
   const mb = (file.size / 1e6).toFixed(file.size < 1e7 ? 1 : 0);
   const stop = watchProgress(db, inMemory ? file.size : file.size / 4, inMemory ? `Reading ${mb} MB into the columnar store` : `Counting the rows of ${mb} MB`, onProgress);
   let columns: BigColumn[], count: Frame;
   try {
-    await conn.query(`CREATE ${inMemory ? 'TABLE' : 'VIEW'} ${qi(view)} AS SELECT * FROM ${readerFor(kind, registered)}`);
+    try { await conn.query(`CREATE ${inMemory ? 'TABLE' : 'VIEW'} ${qi(view)} AS SELECT * FROM ${readerFor(kind, registered)}`); }
+    catch (e) {
+      if (!inMemory || !/memory|allocat/i.test((e as Error).message ?? '')) throw e;
+      // not enough memory to hold it: read it from the file per query instead
+      inMemory = false;
+      await conn.query(`DROP TABLE IF EXISTS ${qi(view)}`).catch(() => undefined);
+      await conn.query(`CREATE VIEW ${qi(view)} AS SELECT * FROM ${readerFor(kind, registered)}`);
+    }
     const desc = await conn.query(`DESCRIBE ${qi(view)}`) as unknown as ArrowTable;
     columns = arrowToFrame(desc).rows.map(r => ({ name: String(r[0]), type: String(r[1]) }));
     count = arrowToFrame(await conn.query(`SELECT COUNT(*) FROM ${qi(view)}`) as unknown as ArrowTable);
