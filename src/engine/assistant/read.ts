@@ -11,7 +11,7 @@ import { buildPhrases, matchPhrases, type Phrase } from '../nlq';
 import { profileWorkbook, sensibleAgg, type TableProfile, type ColumnProfile } from '../understand';
 import { serialToParts } from '../values';
 import { distinctValues } from '../query';
-import { readRowConditions, listItems, fixPercents, type ColumnInfo, type RowCond } from '../conditions';
+import { readRowConditions, listItems, fixPercents, stemWord, type ColumnInfo, type RowCond } from '../conditions';
 import { asksForRecords, isRowCount, labelColumn } from './records';
 
 export type Op = 'value' | 'rank' | 'share' | 'trend' | 'compare' | 'growth' | 'correlate' | 'breakdown';
@@ -143,7 +143,7 @@ export function timeLevelIn(q: string): DateLevel | undefined {
   if (/\b(by|per|each|every|which|what|in\s+which|busiest|best|worst|peak)\s+(months?)\b|\bmonthly\b|\bmonth\s+(by|on|over)\s+month\b|\bmom\b/.test(s)) return 'yearMonth';
   if (/\b(by|per|each|every|which|what|in\s+which|best|worst)\s+(years?)\b|\b(yearly|annual(ly)?|year\s+(by|on|over)\s+year|yoy)\b/.test(s)) return 'year';
   if (/\b(by|per|each|which|what)\s+(day|date)s?\b|\bdaily\b/.test(s)) return 'day';
-  if (/\b(trend|over\s+time|time\s+series|through\s+the\s+years|across\s+(the\s+)?(months|years)|history|timeline)\b/.test(s)) return 'yearMonth';
+  if (/\b(trend|over\s+time|time\s+series|through\s+the\s+(years|months)|(across|over|throughout)\s+(the\s+)?(months|years|period)|month\s+after\s+month|history|timeline)\b/.test(s)) return 'yearMonth';
   return undefined;
 }
 
@@ -218,6 +218,10 @@ export function readPlan(asked: string, model: Model): Plan | null {
     if (p.kind === 'table') { tableHint ??= p.tableId; recordHit = true; continue; }
     if (p.kind === 'measure') { if (isRowCount(model, p.ref.measure!)) recordHit = true; values.push(p.ref); continue; }
     const prof = colProfile(p.ref);
+    // "quantity sold", "amount paid": a word standing in for another number, right after a number that was named, only describes it
+    const prev = hits[hits.indexOf(h) - 1];
+    if (prof?.role === 'measure' && prev && prev.end === h.start && (prev.p.kind === 'measure' || (prev.p.kind === 'column' && colProfile(prev.p.ref)?.role === 'measure'))
+      && !norm(p.ref.column ?? '').split(' ').some(w => p.words.some(x => x === w || stemWord(x) === stemWord(w)))) continue;
     const isNum = p.type === 'number' && prof?.role === 'measure';
     const afterBy = byIdx >= 0 && h.start > byIdx;
     const which = h.start > 0 && /^(which|what|each|every|per|top|bottom|best|worst)$/.test(tokens[h.start - 1] ?? '') || /^\d+$/.test(tokens[h.start - 1] ?? '');
@@ -358,6 +362,11 @@ export function readPlan(asked: string, model: Model): Plan | null {
   if (dim && !dim.dateLevel && condAll.has(dim.column ?? '') && !(byIdx >= 0 && dims.some(d => d.f.column === dim!.column && d.at > byIdx))) {
     const other = dims.find(d => d.f.column !== dim!.column && !condAll.has(d.f.column ?? '') && colProfile(d.f)?.type !== 'date');
     dim = other?.f;
+  }
+  // "average profit per order" with one row per order: "per order" says what is averaged over, not how to split
+  if (dim && !dim.dateLevel && values.length && values.every(v => v.agg === 'avg') && byIdx >= 0 && /^(per|each)$/.test(tokens[byIdx]) && !RANK_HI.test(q) && !RANK_LO.test(q)) {
+    const c = colProfile(dim);
+    if (c && c.type !== 'number' && c.filled > 0 && c.distinct >= c.filled * 0.98) dim = undefined;
   }
   const second = values[1];
 

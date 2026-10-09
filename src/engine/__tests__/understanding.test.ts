@@ -395,3 +395,59 @@ describe('only the columns asked for', () => {
     expect(keep('copy rows with category technical to a new sheet called Tech')).toBe('');
   });
 });
+
+describe('charts asked for in words', () => {
+  beforeEach(() => open(storeRows(), 'Orders'));
+  const vis = (q: string) => { const r = ask(q); return r?.visual ? { type: r.visual.type, by: r.visual.category.map(c => c.column), across: r.visual.series?.column, y: r.visual.secondary?.map(c => c.column) } : null; };
+
+  it('draws a waterfall of a number by month', () => {
+    const r = ask('make a waterfall model of profit by month');
+    expect(r?.visual?.type).toBe('waterfall');
+    expect(r?.visual?.category[0].column).toBe('Order Date');
+    expect(say(r)).toMatch(/waterfall builds total Profit step by step/);
+    expect(vis('draw something showing how profit adds up over the months')?.type).toBe('waterfall');
+  });
+
+  it('draws a heatmap of a value against two columns, however it is said', () => {
+    expect(vis('make a heat map of sales by region and category')).toMatchObject({ type: 'heatmap', by: ['Region'], across: 'Category' });
+    expect(vis('heat model representing profit with respect to segment and region')).toMatchObject({ type: 'heatmap', by: ['Segment'], across: 'Region' });
+    expect(vis('show me the colourful grid of profit across region and category')).toMatchObject({ type: 'heatmap', by: ['Region'], across: 'Category' });
+    expect(say(ask('make a heat map of sales by region and category'))).toMatch(/the highest cell is \w+ with [\w ]+ at/);
+    expect(vis('show me a matrix of profit by region and category')).toMatchObject({ type: 'matrix', across: 'Category' });
+  });
+
+  it('draws the other kinds named, and a second split said as "split by"', () => {
+    expect(vis('show sales by region as a treemap')?.type).toBe('treemap');
+    expect(vis('create a funnel of sales by category')?.type).toBe('funnel');
+    expect(vis('draw a pie of profit by segment')?.type).toBe('pie');
+    expect(vis('chart sales by category split by region')).toMatchObject({ type: 'stackedColumn', by: ['Category'], across: 'Region' });
+    expect(vis('sales by region broken down by segment')).toMatchObject({ type: 'stackedColumn', by: ['Region'], across: 'Segment' });
+  });
+
+  it('sets two numbers against each other as a scatter', () => {
+    const r = ask('plot quantity against sales');
+    expect(r?.visual).toMatchObject({ type: 'scatter' });
+    expect(r?.visual?.secondary?.[0].column).toBe('Sales');
+    expect(r?.text).toMatch(/correlation -?\d\.\d\d/);
+  });
+});
+
+describe('loosely worded sentences', () => {
+  beforeEach(() => open(storeRows(), 'Orders'));
+
+  it('reads everyday questions in Ask', () => {
+    expect(ask('could you kindly let me know the overall quantity sold to corporate folks')?.visual?.values.map(v => v.column)).toEqual(['Quantity']);
+    expect(ask('i wanna know sales numbers for furniture stuff')?.text).toMatch(/^Total Sales for Furniture is/);
+    expect(ask('whats the avg profit per order in west')?.text).toMatch(/^Average Profit for West is/);
+  });
+
+  it('reads casual macro sentences', () => {
+    const say1 = (t: string) => { const p = plan(t); expect(p.problems).toEqual([]); return p.steps[0].say; };
+    expect(say1("i'd like you to grab every east region record and dump it into a sheet called eastside")).toBe('Copy rows where Region is "East" to a new sheet "eastside"');
+    expect(say1('can you highlight the rows where profit went negative in red')).toBe('Highlight rows where Profit is less than 0 in red');
+    expect(say1('whatever orders have profit more than 100 move them to big wins sheet')).toBe('Copy rows where Profit is more than 100 to a new sheet "big wins"');
+    expect(say1('kindly make a separate tab containing just customer name and sales for corporate guys')).toBe('Copy rows where Segment is "Corporate" to a new sheet "Corporate", keeping only Customer Name and Sales');
+    expect(say1('hey could you pls pull out every furniture order with sales above 300 and stick them in a new tab')).toBe('Copy rows where Category is "Furniture" and Sales is more than 300 to a new sheet "Furniture"');
+    expect(say1('ditch the rows where segment is consumer')).toBe('Delete rows where Segment is "Consumer"');
+  });
+});
