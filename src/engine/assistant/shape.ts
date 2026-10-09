@@ -100,7 +100,8 @@ const CHART_NAME: Partial<Record<VisualType, string>> = {
 export function shapeChart(q: string, r: Reply, p: Plan | null, model: Model): Reply {
   let kind = askedChart(q);
   const against = AGAINST.test(q.toLowerCase());
-  if (!kind && !against && !SPLIT.test(q.toLowerCase())) return r;
+  const twoSplits = /\b(?:per|by|each|wise)\b.+\b(?:per|by|and|each)\s+(?:each\s+)?\w/.test(q.toLowerCase());
+  if (!kind && !against && !twoSplits && !SPLIT.test(q.toLowerCase())) return r;
   if (!p) return r;
   const table = p.table;
   const values = p.values.length ? p.values : r.visual?.values ?? [];
@@ -138,6 +139,11 @@ export function shapeChart(q: string, r: Reply, p: Plan | null, model: Model): R
       }
     }
     return r;
+  }
+  // "sales per customer per region", "profit by region and segment": the second split as side-by-side bars
+  if (!kind && r.visual && (r.visual.type === 'column' || r.visual.type === 'bar') && !r.visual.series && r.visual.category.length === 1 && second && second.column !== r.visual.category[0].column
+    && twoSplits) {
+    return { ...r, visual: { ...r.visual, series: second, title: `${r.visual.title || label} and ${second.column}` }, points: [`Each ${r.visual.category[0].column} is split by ${second.column}.`, ...r.points] };
   }
   if (!kind) return r;
 
@@ -199,4 +205,25 @@ function corr(pts: [number, number][]): number | null {
   let sxy = 0, sxx = 0, syy = 0;
   for (const [a, b] of pts) { sxy += (a - mx) * (b - my); sxx += (a - mx) ** 2; syy += (b - my) ** 2; }
   return sxx && syy ? sxy / Math.sqrt(sxx * syy) : null;
+}
+
+/** "range of profit", "how spread out are sales", "min and max sales": the lowest, typical and highest single value. */
+const SPREAD = /\b(?:range|spread(?:\s+out)?|vary|varies|variation|min(?:imum)?\s+(?:and|&|to)\s+max(?:imum)?|lowest\s+(?:and|&|to)\s+highest|smallest\s+(?:and|&|to)\s+(?:largest|biggest)|from\s+lowest\s+to\s+highest)\b/i;
+
+export function spreadAnswer(q: string, r: Reply, p: Plan | null, model: Model): Reply {
+  if (!p || (p.dim && !p.records) || !SPREAD.test(q)) return r;
+  const v = p.values[0];
+  if (!v?.column || model.columnType(v) !== 'number') return r;
+  const col = { table: v.table, column: v.column };
+  const res = runQuery(model, { category: [], values: [{ ...col, agg: 'min' }, { ...col, agg: 'median' }, { ...col, agg: 'max' }, { ...col, agg: 'avg' }], filters: p.filters });
+  const [lo, mid, hi, avg] = (res.rows[0]?.values ?? []) as number[];
+  if (typeof lo !== 'number' || typeof hi !== 'number') return r;
+  const f = (x: number) => fmt(model, { ...col, agg: 'sum' }, x);
+  const scope = p.scope.length ? ` (${p.scope.join(', ')})` : '';
+  return {
+    ...r,
+    text: `${v.column}${scope} runs from ${f(lo)} to ${f(hi)}, a range of ${f(hi - lo)}.`,
+    points: [`The middle value is ${f(mid)} and the average is ${f(avg)}.`],
+    visual: { filters: p.filters, format: { showLegend: false }, title: `Spread of ${v.column}`, type: 'histogram', category: [], values: [col] },
+  };
 }

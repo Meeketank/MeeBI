@@ -16,7 +16,7 @@ import { readVisual, pointsOf, addsUp } from './charts';
 import { fmt, pct, list, cap, tidy as clean } from './say';
 import type { Reply, PageSeen, Turn, SeenVisual, Topic } from './types';
 import { translateEnglish } from '../../macros/english';
-import { shapeChart } from './shape';
+import { shapeChart, spreadAnswer } from './shape';
 
 export type { Reply, PageSeen, Turn, SeenVisual, Topic } from './types';
 export { readVisual } from './charts';
@@ -38,7 +38,8 @@ export function converse(question: string, model: Model, ctx: AskContext = {}): 
   const last = [...(ctx.history ?? [])].reverse().find(t => t.reply.topic)?.reply.topic;
   const routed = route(asked, tidy, model, ctx, last);
   if (!routed) return null;
-  const r = shapeChart(asked, routed, readPlan(tidy, model), model);
+  const plan = readPlan(tidy, model);
+  const r = spreadAnswer(asked, shapeChart(asked, routed, plan, model), plan, model);
   r.text = clean(r.text);
   r.points = r.points.map(clean);
   return r;
