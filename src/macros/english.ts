@@ -191,6 +191,74 @@ function coverOf(cv: ColumnValues, text: string): number {
 }
 const escRe = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
+/**
+ * Everyday wording put the way the steps below read it, from the file's own headings and values:
+ * greetings and polite openers dropped, casual verbs ("grab", "dump it in", "ditch") made plain,
+ * "east region rows" read as the value East, "corporate guys" as Corporate, "went negative" as below 0,
+ * "a fresh tab" as a new sheet, and "any orders that have X, move them to Y" as copy rows where X to Y.
+ */
+function casual(text: string, valueCols: Map<string, Set<string>>, headers: string[]): string {
+  let s = text
+    .replace(/(^|[\n.;!?]\s*)(?:(?:yo|hey|hi|hello|hiya|ok(?:ay)?|so|well|right|alright|um+|uh+|hmm+)\b[\s,!]*)+/gi, '$1')
+    .replace(/\bi'?d\s+(?:really\s+)?(?:like|love|want)\s+(?:you\s+)?to\s+/gi, '').replace(/\bi\s+(?:wanna|want\s+to|need\s+to|gotta)\s+/gi, '')
+    .replace(/\b(?:do\s+me\s+a\s+favou?r\s+(?:and\s+)?|if\s+you\s+(?:can|could|don'?t\s+mind|would)\b,?\s*|for\s+me\b|please\b|kindly\b|plz\b|pls\b|thanks?(?:\s+you)?\b|cheers\b)/gi, '')
+    .replace(/\b(?:can|could|would|will)\s+(?:you|u)\s+(?:please\s+)?(?:go\s+(?:and\s+)?)?/gi, '')
+    // casual verbs
+    .replace(/\b(?:dump|chuck|stick|shove|throw|stash|plonk|pop|drop)\s+((?:it|them|those|these|that|everything|all\s+of\s+(?:it|them))\s+)?(?=(?:in|into|onto|on|to|over\s+to)\b)/gi, 'copy $1')
+    .replace(/\b(?:grab|fish\s+out|scoop\s+up|pull\s+together|round\s+up|collect\s+up)\b/gi, 'copy')
+    .replace(/\b(?:ditch|trash|toss|nuke|bin|scrap|throw\s+(?:away|out)|chuck\s+out|wipe)\b(?=\s+(?:the\s+|all\s+|any\s+|every\s+)*(?:rows?|records?|entries|lines|ones|data)\b)/gi, 'delete')
+    // "a fresh tab", "a separate sheet": a new sheet
+    .replace(/\b(?:brand\s+new|fresh|separate|blank|empty|clean|another)\s+(sheet|tab|worksheet|page)\b/gi, 'new $1')
+    // "sort everything by sales": the whole sheet is sorted anyway
+    .replace(/\b(sort|arrange|order)\s+(?:everything|it\s+all|all\s+of\s+it|the\s+whole\s+(?:thing|sheet|lot)|the\s+(?:data|sheet|rows|table)|it)\s+(?=by\b)/gi, '$1 ')
+    // "went negative", "is in the red": below zero; "turned positive": above zero
+    .replace(/\b(?:is|are|was|were|went|goes|go|gone|turned|turns|became|becomes|fell|falls|dropped|drops)\s+(?:into\s+)?(?:negative|below\s+zero|under\s+zero|in\s+the\s+red|in\s+(?:a\s+)?loss|a\s+loss)\b/gi, 'is less than 0')
+    .replace(/\b(?:is|are|was|were|went|goes|turned|became|stays?)\s+(?:positive|above\s+zero|over\s+zero|in\s+the\s+(?:black|green)|in\s+profit)\b/gi, 'is more than 0');
+  // "whatever orders have profit more than 100, move them to big wins": copy the rows where it holds there
+  s = s.replace(/\b(?:whatever|whichever|any|all|every)\s+(?:of\s+the\s+)?((?:[a-z]+\s+){0,2}?)(?:that|which|who|where)?\s*(?:have|has|had|with|where|whose)\s+(.+?)\s*,?\s+(?:and\s+)?(?:then\s+)?(?:just\s+)?(?:copy|move|put|send|place|transfer|shift|add|paste|bring|take)\s+(?:them|those|these|it|all|those\s+ones|those\s+rows)\s+(?:over\s+)?(?:to|into|in|onto)\s+(?:the\s+)?(.+?)$/gim, (_m, nouns: string, cond: string, dest: string) => {
+    const d = dest.replace(/^(?:a|an)\s+/i, '');
+    const sheetSaid = /^new\s+(?:sheet|tab|worksheet)\b/i.test(d) ? `a ${d}` : /\b(?:sheet|tab|worksheet)\b/i.test(d) ? d.replace(/^(.+?)\s+(sheet|tab|worksheet)$/i, '$2 called $1') : `sheet called ${d}`;
+    return `copy ${nouns}rows where ${cond} to ${sheetSaid}`;
+  });
+  // "move rows where … to big wins": a sheet, even when the word "sheet" is left out
+  s = s.replace(/\b(copy|move|put|send|transfer)\s+(rows?|records?|entries|data)\s+(where|with|whose)\s+(.+?)\s+(?:over\s+)?(?:to|into|onto)\s+(?!(?:a|an|the)?\s*(?:new\s+)?(?:sheet|tab|worksheet)\b)([\w -]+?)\s*$/gim, (_m, v: string, r: string, w: string, cond: string, dest: string) =>
+    `${v} ${r} ${w} ${cond} to a sheet called ${dest.replace(/\s+(?:sheet|tab|worksheet)$/i, '')}`);
+  // a new sheet with no name is named after the first value the sentence picks ("for corporate guys" gives Corporate)
+  const firstValue = () => {
+    const low = ` ${s.toLowerCase().replace(/[^a-z0-9& -]+/g, ' ')} `;
+    let best: { at: number; v: string } | null = null;
+    for (const k of valueCols.keys()) { if (k.length < 3) continue; const at = low.indexOf(` ${k} `); if (at >= 0 && (!best || at < best.at)) best = { at, v: k }; }
+    return best ? best.v.replace(/\b\w/g, c => c.toUpperCase()) : 'Results';
+  };
+  // "make a new tab containing just name and sales for corporate": those columns of those rows, copied there
+  s = s.replace(/^(\s*)(?:make|create|add|open|build|set\s+up|start)\s+(?:me\s+)?(?:a\s+|an\s+)?new\s+(sheet|tab|worksheet)\s+(?:(?:called|named|titled)\s+(\S+)\s+)?(?:containing|with|having|showing|holding|that\s+(?:has|shows)|which\s+(?:has|shows)|of)\s+((?:just|only)\b.+)$/gim,
+    (_m, sp: string, kind: string, name: string | undefined, rest: string) => `${sp}give me ${rest} in a new ${kind} called ${name ?? firstValue()}`);
+  s = s.replace(/\b(in|into|to|onto|on)\s+(?:a\s+)?new\s+(sheet|tab|worksheet)\b(?!\s+(?:called|named|titled|name|as)\b)(?!\s*,?\s*(?:and\s+)?(?:then\s+)?(?:name|call|title|label)\b)(?=\s*(?:[.;!?\n]|$|\band\b|\bthen\b))/gim, (_m, prep: string, kind: string) => `${prep} a new ${kind} called ${firstValue()}`);
+  if (!valueCols.size) return s;
+  const heads = new Map(headers.map(h => [h.toLowerCase(), h]));
+  const words = s.split(/(\s+)/);
+  // "east region rows": the heading after a value of that heading only says which column the value is in
+  // "corporate guys", "furniture stuff": everyday words after a value say nothing more
+  const out: string[] = [];
+  for (let i = 0; i < words.length; i++) {
+    out.push(words[i]);
+    if (/^\s+$/.test(words[i])) continue;
+    for (let n = 3; n >= 1; n--) {
+      const val = words.slice(i - 2 * (n - 1), i + 1).join('').toLowerCase();
+      const cols = valueCols.get(val.replace(/[^a-z0-9& -]+/g, ''));
+      if (!cols) continue;
+      // a sheet's name is kept as written ("a sheet called Java folks")
+      if (/^(?:called|named|titled|as|sheet|tab)$/i.test(words[i - 2 * n] ?? '')) break;
+      const next = (words[i + 2] ?? '').toLowerCase(), next2 = `${next} ${(words[i + 4] ?? '').toLowerCase()}`;
+      const head = [next2, next].find(h => heads.has(h) && cols.has(heads.get(h)!) || [...cols].some(c => c.toLowerCase() === h || singular(c) === singular(h)));
+      if (head && !valueCols.has(head)) { words.splice(i + 1, head.split(' ').length * 2); break; }
+      if (/^(?:guys|gals|folks|people|lot|crowd|ones|stuff|things|type|types|kind|bunch|team|side|lads|peeps)$/.test(next)) { words.splice(i + 1, 2); break; }
+      break;
+    }
+  }
+  return out.join('').replace(/[^\S\n]+/g, ' ');
+}
+
 /** a list of values from one column ("Pune and Mumbai", "Pune, Mumbai or Delhi") becomes one "or" list, so "and" doesn't split it into two steps */
 const OR = '\u0003';
 function joinValueLists(text: string, valueCols: Map<string, Set<string>>): string {
@@ -261,11 +329,11 @@ const SHEET_TARGET = new RegExp(`(?:^|\\s+)(?:(?:to|in|into|on|onto|as|under)\\s
 
 const GROUP_STAT_RE = new RegExp(`\\b(?:${GROUP_STAT}|head\\s*counts?|tally)\\b`, 'i');
 /** The heading some words are, all of them (filler aside), or null. Text headings only unless `any`. */
-function headingFinder(headers: string[], numeric: Set<string>, any = false): (words: string) => string | null {
+function headingFinder(headers: string[], numeric: Set<string>, any = false, statWordsOk = false): (words: string) => string | null {
   const pool = any ? headers : headers.filter(h => !numeric.has(h));
   return (words: string) => {
     const w = words.toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\b(?:the|a|an|each|every|all|their|its|respective|column|field|wise|different|corresponding|related|names?\s+of\s+the)\b/g, ' ').replace(/\s+/g, ' ').trim();
-    if (!w || GROUP_STAT_RE.test(w)) return null;
+    if (!w || (!statWordsOk && GROUP_STAT_RE.test(w))) return null;
     const exact = pool.filter(h => h.trim().toLowerCase() === w);
     if (exact.length === 1) return exact[0];
     let m = matchHeaders(w, pool);
@@ -287,6 +355,57 @@ export function countedNoun(head: string): string | null {
 }
 export const plural = (w: string) => (/s$/i.test(w) ? w : /[^aeiou]y$/i.test(w) ? w.slice(0, -1) + 'ies' : w + 's');
 const singular = (w: string) => w.toLowerCase().replace(/ies$/, 'y').replace(/(?<!s)s$/, '');
+
+// ── only some columns: "give me just the name and employee code of employees" ──
+const PICK = '\u0007';
+/**
+ * Finds a list of the file's own headings that says which columns to keep ("just the name and
+ * employee code", "only Name, Grade columns", "name and code, nothing else"). Each such list
+ * leaves a marker at the start of its sentence and is replaced by "rows", so the rest of the
+ * sentence (conditions, target sheet) reads as before. No list: nothing changes, all columns stay.
+ */
+export function pickColumns(text: string, headers: string[]): { text: string; picks: string[][] } {
+  const picks: string[][] = [];
+  if (!headers.length) return { text, picks };
+  const heading = headingFinder(headers, new Set(), true, true);
+  const VERB = '(?:give(?:\\s+me)?|show(?:\\s+me)?|get(?:\\s+me)?|copy|bring|put|extract|keep|take|list|pull(?:\\s+out)?|display|fetch|select|pick|send|move|paste|save|add|write|with|containing|having|showing|including|holding|want|need)';
+  const STOP = '(?=\\s+(?:columns?\\s+|fields?\\s+|details?\\s+)?(?:of|for|from|in|inside|where|whose|who|which|that|to|into|on|onto|nothing\\s+else|and\\s+nothing|only|alone|but|then|if|when)\\b|\\s*[,.;!?]?\\s*$)';
+  const re = new RegExp(`\\b${VERB}\\s+(?:me\\s+)?((?:(?:just|only|solely|simply|merely|the|their|its|columns?|fields?)\\s+)*)(.+?)${STOP}`, 'gi');
+  const parts = text.split(/((?:[.;!?](?=\s|$)|\n)+|\s+then\s+)/i);
+  for (let pi = 0; pi < parts.length; pi += 2) {
+    const sentence = parts[pi];
+    if (!sentence || !/\S/.test(sentence)) continue;
+    // the thing the rows are ("of employees"), to tell "name" (Employee Name) from Customer Name
+    const noun = /\bof\s+(?:the\s+|all\s+|those\s+|these\s+)?([a-z]+)/i.exec(sentence)?.[1];
+    const resolve = (item: string): string | null => {
+      const w = item.replace(/\b(?:the|their|its|his|her|columns?|fields?|details?|values?)\b/gi, ' ').replace(/\s+/g, ' ').trim();
+      if (!w) return null;
+      const own = noun && !/^(?:rows?|records?|data)$/i.test(noun) ? heading(`${noun.toLowerCase().replace(/ies$/, 'y').replace(/(?<!s)s$/, '')} ${w}`) : null;
+      const one = w.split(' ').map(x => x.replace(/ies$/i, 'y').replace(/(?<![su])s$/i, '')).join(' ');
+      return own ?? heading(w) ?? (one !== w ? heading(one) : null);
+    };
+    let out = sentence, done = false;
+    for (const m of sentence.matchAll(re)) {
+      if (done) break;
+      const lead = m[1] ?? '';
+      const items = m[2].split(/\s*(?:,|\band\b|&|\/|\bplus\b|\bas\s+well\s+as\b)\s*/i).map(x => x.trim()).filter(Boolean);
+      if (!items.length || items.some(x => x.includes(Q) || /\d/.test(x))) continue;
+      const cols = items.map(resolve);
+      if (cols.some(c => !c)) continue;
+      const after = sentence.slice((m.index ?? 0) + m[0].length);
+      const said = /\b(?:just|only|solely|simply|merely|columns?|fields?)\b/i.test(lead) || /^\s*(?:columns?|fields?)?\s*(?:only|alone|and\s+nothing\s+else|nothing\s+else)\b/i.test(after) || /\bnothing\s+else\b|\bonly\b/i.test(sentence);
+      // a single heading after "with" is a condition ("with category technical"), not a pick
+      if (!said && (cols.length < 2 || /^(?:with|containing|having|including|holding)$/i.test(m[0].trim().split(/\s+/)[0]))) continue;
+      picks.push([...new Set(cols as string[])]);
+      const start = (m.index ?? 0) + m[0].length - m[2].length - lead.length;
+      const rest = after.replace(/^\s*(?:columns?|fields?)\b/i, '').replace(/^\s*(?:,\s*)?(?:only|alone|and\s+nothing\s+else|nothing\s+else|but\s+nothing\s+else)\b/i, '');
+      out = `${PICK}${picks.length - 1}${PICK} ${sentence.slice(0, start)}rows${rest}`.replace(/\s*,?\s*\b(?:and\s+)?nothing\s+else\b/gi, '').replace(/\s+/g, ' ');
+      done = true;
+    }
+    parts[pi] = out;
+  }
+  return { text: parts.join(''), picks };
+}
 
 /**
  * A grouped count said over several clauses, in any order:
@@ -517,7 +636,8 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
   }
   const numericHeads = new Set<string>();
   for (const cv of [valuesOf(null), ...sheetNames.map(n => valuesOf(n))]) for (const [h, x] of Object.entries(cv)) if (x.numeric) numericHeads.add(h);
-  const text = groupPhrasing(groupFlow(chainPhrasing(joinValueLists(normalise(fixTypos(spaced, [...sheetNames, ...allHeaders, ...valueCols.keys()])), valueCols)), allHeaders, numericHeads), allHeaders, numericHeads);
+  const picked = pickColumns(groupPhrasing(groupFlow(chainPhrasing(joinValueLists(normalise(casual(fixTypos(spaced, [...sheetNames, ...allHeaders, ...valueCols.keys()]), valueCols, allHeaders)), valueCols)), allHeaders, numericHeads), allHeaders, numericHeads), allHeaders);
+  const text = picked.text;
   const val = (s: string | undefined) => {
     if (s === undefined) return '';
     const m = new RegExp(`^${Q}(\\d+)${Q}$`).exec(s.trim());
@@ -1066,7 +1186,24 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
     }
   }
 
-  for (const raw of units()) {
+  // the columns a sentence asked to keep, for the next copy it makes
+  let pendingCols: string[] | null = null;
+  let colsChecked = 0;
+  /** the first copy made after a column list keeps only those columns */
+  const applyCols = () => {
+    for (; colsChecked < steps.length; colsChecked++) {
+      const st = steps[colsChecked];
+      if (!pendingCols || !st.code.includes('sheet.copyRowsTo(')) continue;
+      const cols: string[] = pendingCols;
+      st.code = st.code.replace(/((?:const|let)\s+\w+\s*=\s*)?sheet\.copyRowsTo\(/, (_x, lhs) => `sheet.onlyColumns(${J(cols)}); ${lhs ?? ''}sheet.copyRowsTo(`);
+      st.say = `${st.say}, keeping only ${cols.length > 1 ? `${cols.slice(0, -1).join(', ')} and ${cols[cols.length - 1]}` : cols[0]}`;
+      pendingCols = null;
+    }
+  };
+  for (const raw0 of units()) {
+    applyCols();
+    const raw = raw0.replace(new RegExp(`${PICK}(\\d+)${PICK}\\s*`, 'g'), (_x, i) => { pendingCols = picked.picks[+i]; return ''; }).trim();
+    if (!raw) continue;
     const wasSort = sortKeys.length > 0 && steps[steps.length - 1]?.code.startsWith('sheet.sort');
     if (!wasSort) sortKeys = [];
     const wasFilter = lastWasFilter;
@@ -1538,6 +1675,7 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
     if (freeForm(c, shown)) { lastWasFilter = steps[steps.length - 1]?.code.startsWith('sheet.filter(') ?? false; continue; }
     problems.push(`I didn't understand: "${shown}". Name a value from your data (like Pune) or a column (like Aging) and I'll pick it up.`);
   }
+  applyCols();
 
   // copying rows to another sheet never changes the sheet they come from: the copy already carries
   // the conditions, so a filter set on the source only for that copy is dropped

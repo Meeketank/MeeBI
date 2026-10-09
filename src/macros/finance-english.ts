@@ -183,7 +183,9 @@ const display = (t: string): Hit => {
   }
   const neg = /\bnegatives?\b|\bnegative\s+(?:numbers|values|amounts|figures)\b|\blosses\b/i.test(t);
   const zero = /\bzeros?(?:es)?\b.*\b(?:dash|hyphen|-)/i.test(t);
-  if ((neg && /(bracket|parenthes|\(|red|minus)/i.test(t)) || zero) {
+  // "highlight the rows where profit went negative" picks rows; it is not how negatives are written
+  const rowsPicked = /\b(?:rows?|records?|entries|lines)\s+(?:where|with|whose|that|which|having)\b|\bwhere(?:ever)?\b/i.test(t);
+  if (((neg && /(bracket|parenthes|\(|red|minus)/i.test(t)) || zero) && !rowsPicked) {
     const red = /\bred\b/i.test(t), paren = /bracket|parenthes|\(/i.test(t);
     const style = paren ? (red ? 'redParens' : 'parens') : red ? 'redMinus' : neg ? 'minus' : 'parens';
     const rg = rangeIn(t);

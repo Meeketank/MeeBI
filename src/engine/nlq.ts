@@ -7,7 +7,7 @@ import type { Model } from './model';
 import { distinctValues, runQuery } from './query';
 import { readQuestion } from './vocabulary';
 import { profileWorkbook, sensibleAgg, pluralize as plural0 } from './understand';
-import { editDistance } from './english';
+import { editDistance, isEnglishWord } from './english';
 import { SYNONYMS, conceptsOfName } from './analyst/frame';
 import { looseNames, sharedWords, stemWord, shortFor } from './conditions';
 
@@ -118,6 +118,9 @@ export function buildPhrases(model: Model): Phrase[] {
   return out;
 }
 
+/** "stuff" is not a typo for "staff": a real word is only read as another word that is one letter off when it is not a word itself. */
+const realOther = (a: string, b: string) => a !== b && isEnglishWord(a) && isEnglishWord(b) && stemWord(a) !== stemWord(b);
+
 export function matchPhrases(tokens: string[], phrases: Phrase[]): { start: number; end: number; p: Phrase }[] {
   const found: { start: number; end: number; p: Phrase }[] = [];
   let i = 0;
@@ -127,7 +130,7 @@ export function matchPhrases(tokens: string[], phrases: Phrase[]): { start: numb
       const n = p.words.length;
       if (n === 0 || i + n > tokens.length) continue;
       let ok = true;
-      for (let j = 0; j < n; j++) { const a = tokens[i + j], b = p.words[j]; if (a !== b && plural(a) !== plural(b) && !(a.length >= 4 && b.length >= 4 && p.kind !== 'value' && (editDistance(a, b, 1) <= 1 || stemWord(a) === stemWord(b))) && !(p.kind !== 'value' && shortFor(a, b, n > 1))) { ok = false; break; } }
+      for (let j = 0; j < n; j++) { const a = tokens[i + j], b = p.words[j]; if (a !== b && plural(a) !== plural(b) && !(a.length >= 4 && b.length >= 4 && p.kind !== 'value' && ((editDistance(a, b, 1) <= 1 && !realOther(a, b)) || stemWord(a) === stemWord(b))) && !(p.kind !== 'value' && shortFor(a, b, n > 1))) { ok = false; break; } }
       if (!ok) continue;
       // prefer longer phrases, then measures > columns > tables > values
       const rank = { measure: 3, column: 2, table: 1, value: 0 }[p.kind];
