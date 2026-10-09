@@ -27,6 +27,7 @@ import { ExchangeRatesDialog } from './CurrencyDialog';
 import { GetDataDialog, QueriesDialog } from '../data/GetData';
 import { QueryEditor } from '../data/QueryEditor';
 import { BigDataDialog } from '../data/BigData';
+import { PasteDataDialog } from '../data/PasteDataDialog';
 import type { SavedQuery } from '../../engine/queries';
 
 const EMPTY: never[] = [];
@@ -63,6 +64,7 @@ function DialogSwitch() {
     case 'anomalies': return <AnomalyDialog onClose={close} />;
     case 'ask': return <AskDialog onClose={close} initial={(dialog.payload as { q?: string } | undefined)?.q} />;
     case 'macros': return <MacroDialog onClose={close} initial={dialog.payload as MacroInitial | undefined} />;
+    case 'pasteData': return <PasteDataDialog onClose={close} initialText={(dialog.payload as { text?: string } | undefined)?.text} />;
     default: return null;
   }
 }

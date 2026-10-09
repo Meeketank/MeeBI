@@ -7,7 +7,8 @@ export type DialogKind =
   | 'solver' | 'dataTable' | 'scenarios' | 'iterative' | 'fiscalYear' | 'templates'
   | 'pasteSpecial' | 'unhideSheets' | 'comments'
   | 'getData' | 'queryEditor' | 'bigData' | 'queries'
-  | 'anomalies';
+  | 'anomalies'
+  | 'pasteData';
 
 export interface TraceArrow {
   from: { sid: string; r1: number; c1: number; r2: number; c2: number };

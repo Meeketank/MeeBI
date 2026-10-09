@@ -1,0 +1,188 @@
+import { it, expect, describe } from 'vitest';
+import { parsePastedData, createWorkbookFromPastedData, addSheetFromPastedData } from '../../io/pasteParser';
+import { createWorkbook } from '../workbook';
+
+describe('pasteParser', () => {
+  it('parses user email example 1 (repeated headers and interleaved candidate + role)', () => {
+    const sample1 = `f the candidate
+
+Roll Applied(As mentioned on JDs)
+Preference 1
+
+Name of the candidate
+
+Roll Applied(As mentioned on JDs)
+Preference 1
+
+Name of the candidate
+
+Roll Applied(As mentioned on JDs)
+Preference 1
+
+Name of the candidate
+
+Roll Applied(As mentioned on JDs)
+Preference 1
+
+Aashish Desai
+
+Associate Consultant  - Analytics
+
+Divanshi Jain
+
+Associate Consultant Financial Services Risk Consulting (FSRM)
+
+Nandini Modgil
+
+Associate Consultant (Tech Assurance -Tech Risk)
+
+Shounak Jawle
+
+Associate Consultant  - Analytics
+
+Abhideep Sahni
+
+Associate Consultant - AI & Digital Engineering
+
+Diya Agarwal
+
+Associate Consultant Financial Services Risk Consulting (FSRM)
+
+Neelansh Singhal
+
+Associate Consultant Financial Services Risk Consulting (FSRM)`;
+
+    const res = parsePastedData(sample1);
+    expect(res.detectedFormat).toContain('Email Shortlist');
+    expect(res.headers.length).toBe(2);
+    expect(res.headers[0]).toContain('Candidate Name');
+    expect(res.headers[1]).toContain('Role');
+    expect(res.rows.length).toBe(7);
+    expect(res.rows[0][0]).toBe('Aashish Desai');
+    expect(res.rows[0][1]).toBe('Associate Consultant  - Analytics');
+    expect(res.rows[1][0]).toBe('Divanshi Jain');
+    expect(res.rows[2][0]).toBe('Nandini Modgil');
+  });
+
+  it('parses user example 2 (profile header followed by candidate names)', () => {
+    const sample2 = `Profile 1 - Online Assessment Shortlist
+Aashish Desai
+Aryan Baheti
+Kinjal Maheshwari
+Priyansh Kasliwal
+Shreyansh Jain
+Abhinav Katiyar
+Ashay Patil
+Krish Pajwani
+Priyanshu Padhi
+Shriniwas Ahirrao`;
+
+    const res = parsePastedData(sample2);
+    expect(res.detectedFormat).toBe('Profile Shortlist');
+    expect(res.title).toContain('Profile 1 - Online Assessment Shortlist');
+    expect(res.headers).toEqual(['Candidate Name']);
+    expect(res.rows.length).toBe(10);
+    expect(res.rows[0][0]).toBe('Aashish Desai');
+    expect(res.rows[9][0]).toBe('Shriniwas Ahirrao');
+  });
+
+  it('parses multi-profile shortlists into combined table with category column', () => {
+    const multiProfile = `Profile 1 - Online Assessment Shortlist
+Aashish Desai
+Aryan Baheti
+
+Profile 2 - Technical Interview Shortlist
+Divanshi Jain
+Nandini Modgil`;
+
+    const res = parsePastedData(multiProfile);
+    expect(res.detectedFormat).toBe('Multi-Profile Shortlist');
+    expect(res.headers).toEqual(['Candidate Name', 'Profile / Category']);
+    expect(res.rows.length).toBe(4);
+    expect(res.rows[0]).toEqual(['Aashish Desai', 'Profile 1 - Online Assessment Shortlist']);
+    expect(res.rows[2]).toEqual(['Divanshi Jain', 'Profile 2 - Technical Interview Shortlist']);
+  });
+
+  it('parses tab-separated data from web / excel clipboard', () => {
+    const tsv = `Candidate Name\tRole\tScore
+Aashish Desai\tAnalytics\t95
+Divanshi Jain\tFSRM\t92`;
+
+    const res = parsePastedData(tsv);
+    expect(res.detectedFormat).toContain('Tab-separated');
+    expect(res.headers).toEqual(['Candidate Name', 'Role', 'Score']);
+    expect(res.rows.length).toBe(2);
+    expect(res.rows[0]).toEqual(['Aashish Desai', 'Analytics', 95]);
+  });
+
+  it('parses key-value pairs', () => {
+    const kv = `Name: Aashish Desai
+Role: Analytics
+Score: 95
+
+Name: Divanshi Jain
+Role: FSRM
+Score: 92`;
+
+    const res = parsePastedData(kv);
+    expect(res.detectedFormat).toBe('Key-Value Records');
+    expect(res.headers).toContain('Name');
+    expect(res.headers).toContain('Role');
+    expect(res.headers).toContain('Score');
+    expect(res.rows.length).toBe(2);
+  });
+
+  it('parses inline dash separated lines', () => {
+    const inline = `Aashish Desai - Associate Consultant - Analytics
+Divanshi Jain - Associate Consultant (FSRM)
+Nandini Modgil - Associate Consultant (Tech Assurance)`;
+
+    const res = parsePastedData(inline);
+    expect(res.detectedFormat).toContain('Separated by "-"');
+    expect(res.rows.length).toBe(3);
+    expect(res.rows[0][0]).toBe('Aashish Desai');
+    expect(res.rows[0][1]).toBe('Associate Consultant - Analytics');
+  });
+
+  it('cleans email envelope (greetings and signatures)', () => {
+    const email = `Dear Students,
+Greetings!
+Please find below the shortlist:
+
+Aashish Desai - Analytics
+Divanshi Jain - FSRM
+
+Thanks & Regards,
+Placement Committee`;
+
+    const res = parsePastedData(email);
+    expect(res.rows.length).toBe(2);
+    expect(res.rows[0][0]).toBe('Aashish Desai');
+  });
+
+  it('creates workbook with table and autoformats', () => {
+    const sample = `Profile 1 - Shortlist
+Aashish Desai
+Divanshi Jain`;
+    const parsed = parsePastedData(sample);
+    const wb = createWorkbookFromPastedData(parsed);
+
+    expect(wb.sheets.length).toBe(1);
+    expect(wb.tables.length).toBe(1);
+    expect(wb.tables[0].name).toBe('Shortlist');
+    expect(wb.sheets[0].rows.length).toBe(3); // 1 header + 2 rows
+    expect(wb.sheets[0].rows[0][0]).toBe('Candidate Name');
+    expect(wb.sheets[0].rows[1][0]).toBe('Aashish Desai');
+  });
+
+  it('adds sheet to existing workbook', () => {
+    const initialWb = createWorkbook('My Workbook');
+    const parsed = parsePastedData(`Name,Role\nAashish,Analytics\nDivanshi,FSRM`);
+    const { wb, sheetId } = addSheetFromPastedData(initialWb, parsed);
+
+    expect(wb.sheets.length).toBe(2);
+    const newSheet = wb.sheets.find(s => s.id === sheetId);
+    expect(newSheet).toBeDefined();
+    expect(wb.tables.length).toBe(1);
+  });
+});

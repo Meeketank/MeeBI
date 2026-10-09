@@ -6,7 +6,7 @@ import { createPortal } from 'react-dom';
 import {
   Search, Sheet as SheetIcon, Database, LayoutGrid, BarChart3, Wand2, Lightbulb, Stethoscope, Bell, MessageSquare, History, Printer, Download, Save,
   FolderOpen, Upload, Plus, Sparkles, Keyboard, Code2, Play, Layers, Table2, FunctionSquare, RefreshCw, Filter, Snowflake, Eye, ArrowRight, Calculator,
-  Globe,
+  Globe, ClipboardPaste,
 } from 'lucide-react';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
@@ -66,6 +66,7 @@ function buildCommands(): Command[] {
     { id: 'versions', group: 'File', label: 'Version history', icon: <History className={ic} />, keywords: 'restore snapshot backup', run: () => ui.open('versions') },
     { id: 'new', group: 'File', label: 'New workbook', icon: <Plus className={ic} />, run: () => s.newWorkbook() },
     { id: 'sample', group: 'File', label: 'Open the sample workbook', icon: <Sparkles className={ic} />, run: () => openSample() },
+    { id: 'pasteData', group: 'Data', label: 'Paste data into sheet', hint: 'turn unformatted text, emails or tables into a clean sheet', icon: <ClipboardPaste className={ic} />, run: () => ui.open('pasteData') },
     { id: 'autoformat', group: 'Sheet', label: 'Auto-format this sheet', hint: 'tidy layout, formats, widths', icon: <Sparkles className={ic} />, keywords: 'format tidy clean layout blank rows widths', run: () => { s.setView('sheet'); const ch = useStore.getState().autoFormat(); useStore.getState().toast(ch.length ? `Auto-format: ${ch.join(', ')}.` : 'This sheet is already tidy.', 'success'); } },
     { id: 'chart', group: 'Sheet', label: 'Insert recommended chart from selection', hint: 'Alt+F1', icon: <BarChart3 className={ic} />, run: () => { s.setView('sheet'); insertChart('recommended'); } },
     { id: 'table', group: 'Sheet', label: 'Create table from selection', hint: 'Ctrl+T', icon: <Table2 className={ic} />, run: () => { s.setView('sheet'); ui.open('createTable'); } },
