@@ -348,6 +348,8 @@ export function insertOrDelete(wb: Workbook, sid: string, axis: Axis, at: number
     hiddenCols: axis === 'col' ? shiftIndexMap(sheet.hiddenCols, at, n) : sheet.hiddenCols,
     rowHeights: axis === 'row' ? shiftIndexMap(sheet.rowHeights, at, n) : sheet.rowHeights,
     hiddenRows: axis === 'row' ? shiftIndexMap(sheet.hiddenRows, at, n) : sheet.hiddenRows,
+    rowLevels: axis === 'row' && sheet.rowLevels ? shiftIndexMap(sheet.rowLevels, at, n) : sheet.rowLevels,
+    colLevels: axis === 'col' && sheet.colLevels ? shiftIndexMap(sheet.colLevels, at, n) : sheet.colLevels,
     merges, condFormats, filter,
     notes: sheet.notes && shiftStyles(sheet.notes, axis, at, n),
     comments: sheet.comments && shiftStyles(sheet.comments, axis, at, n),
@@ -507,7 +509,7 @@ export function growTables(wb: Workbook, sid: string): Workbook {
     const colHas = (c: number) => { if (wb.tables.some(o => o !== t && o.sheetId === sid && o.c1 === c && o.headerRow <= endRow && o.endRow >= t.headerRow)) return false; for (let r = t.headerRow; r <= endRow; r++) if (!blank(s.rows[r]?.[c])) return true; return false; };
     for (let guard = 0; guard < 1000; guard++) {
       let grew = false;
-      while (rowHas(endRow + 1)) { endRow++; grew = true; }
+      while (!t.totals && rowHas(endRow + 1)) { endRow++; grew = true; }   // a Total Row stays the last row
       if (colHas(c2 + 1)) { c2++; grew = true; }
       if (!grew) break;
     }

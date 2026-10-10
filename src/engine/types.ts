@@ -121,6 +121,8 @@ export interface Sheet {
   sparklines?: Sparkline[];              // tiny charts drawn inside cells
   pageSetup?: PageSetup;                 // printing (Page Layout tab)
   scriptOutput?: boolean;                // made by a Python script's meebi.set_table (the next run replaces it)
+  rowLevels?: Record<number, number>;    // Group/outline level of each grouped row (1 to 7)
+  colLevels?: Record<number, number>;    // Group/outline level of each grouped column
 }
 
 export interface PageSetup {
@@ -284,6 +286,8 @@ export interface Table {
   web?: { url: string; every?: number };
   /** Marked as the date table (made by the calendar builder): its Date column is the key. */
   dateTable?: { column: string; fiscalYearStart: number };
+  /** Total row under the data (row endRow + 1): column heading to its total, as in Excel's table Total Row */
+  totals?: Record<string, TotalFn>;
   /** Display folders for columns in the field list, by column name ("Address\\Geo") */
   columnFolders?: Record<string, string>;
   /** made by a calculated table (DAX), refreshed from it when asked */
@@ -309,6 +313,9 @@ export interface BigTableRef {
   /** loaded into DuckDB's compressed columnar store (true) or read from the file per query */
   inMemory?: boolean;
 }
+
+/** What a table's Total Row shows under a column (Excel's choices). */
+export type TotalFn = 'sum' | 'average' | 'count' | 'countNums' | 'min' | 'max' | 'stdDev' | 'var' | 'none';
 
 export interface Relationship {
   id: string;
@@ -541,6 +548,8 @@ export interface Workbook {
   calcTables?: CalcTable[];
   /** Automations: a trigger (open, a cell change, a refresh, a button, a timer) and the steps it runs */
   automations?: Automation[];
+  /** Watch Window: cells whose values are kept in view while working elsewhere */
+  watches?: { sheetId: string; r: number; c: number }[];
   version: number;          // file format version
 }
 

@@ -17,6 +17,8 @@ import { planCharts, helperSheetName, addNativeCharts } from './xlsxCharts';
 import { planPivots, addNativePivots } from './xlsxPivots';
 import { Model } from '../engine/model';
 import { toFileFormula, markDynamicArrays, addDefinedNames } from './xlsxFormulas';
+import { planTables, addTableParts } from './xlsxTables';
+import { outlineXml } from './xlsxOutline';
 
 export function structToA1(formula: string, wb: Workbook, engine: CalcEngine, host: Sheet, row: number, col: number): string {
   return mapRefs(formula, r => r, (st: StructInfo, text: string) => {
@@ -33,8 +35,8 @@ export function structToA1(formula: string, wb: Workbook, engine: CalcEngine, ho
     if (st.thisRow) {
       return c1 === c2 ? `${prefix}${colToLetters(c1)}${row + 1}` : `${prefix}${colToLetters(c1)}${row + 1}:${colToLetters(c2)}${row + 1}`;
     }
-    const r1 = st.spec === 'headers' || st.spec === 'all' ? t.headerRow : t.headerRow + 1;
-    const r2 = st.spec === 'headers' ? t.headerRow : t.endRow;
+    const r1 = st.spec === 'headers' || st.spec === 'all' ? t.headerRow : st.spec === 'totals' ? t.endRow + 1 : t.headerRow + 1;
+    const r2 = st.spec === 'headers' ? t.headerRow : st.spec === 'totals' || (st.spec === 'all' && t.totals) ? t.endRow + 1 : t.endRow;
     return `${prefix}$${colToLetters(c1)}$${r1 + 1}:$${colToLetters(c2)}$${r2 + 1}`;
   });
 }
@@ -114,6 +116,7 @@ export async function exportXlsx(wb: Workbook, engine: CalcEngine, opts: ExportO
   // Excel works every formula out again when the file opens (its results can differ in the last digit)
   book.calcProperties.fullCalcOnLoad = true;
   const dynamic = new Map<number, Set<string>>();
+  const tables = planTables(wb, engine);
   for (const sheet of wb.sheets) {
     const spillCells = new Set<string>();
     dynamic.set(wb.sheets.indexOf(sheet), spillCells);
@@ -124,22 +127,26 @@ export async function exportXlsx(wb: Workbook, engine: CalcEngine, opts: ExportO
         : [{ showGridLines: sheet.showGridlines !== false }],
     });
     const ext = usedExtent(sheet);
-    const maxCol = Math.max(ext.cols, ...Object.keys(sheet.colWidths).map(Number).map(c => c + 1), 0);
+    const maxCol = Math.max(ext.cols, ...Object.keys(sheet.colWidths).map(Number).map(c => c + 1), ...Object.keys(sheet.colLevels ?? {}).map(c => +c + 1), 0);
     for (let c = 0; c < maxCol; c++) {
       const col = ws.getColumn(c + 1);
       const w = sheet.colWidths[c];
       if (w !== undefined) col.width = Math.max(1, Math.round(((w - 5) / 7) * 10) / 10);
       if (sheet.hiddenCols[c]) col.hidden = true;
+      if (sheet.colLevels?.[c]) col.outlineLevel = sheet.colLevels[c];
       const cs = excelStyle(sheet.colStyles[c]);
       if (cs) col.style = cs as never;
     }
-    for (let r = 0; r < ext.rows; r++) {
+    const lastRow = Math.max(ext.rows, ...Object.keys(sheet.rowLevels ?? {}).map(r => +r + 1));
+    for (let r = 0; r < lastRow; r++) {
       const src = sheet.rows[r];
       const hasHeight = sheet.rowHeights[r] !== undefined;
-      if (!src && !hasHeight) continue;
+      const level = sheet.rowLevels?.[r];
+      if (!src && !hasHeight && !level) continue;
       const row = ws.getRow(r + 1);
       if (hasHeight) row.height = sheet.rowHeights[r] * 0.75;
       if (sheet.hiddenRows[r]) row.hidden = true;
+      if (level) row.outlineLevel = level;
       src?.forEach((raw, c) => {
         const cell = row.getCell(c + 1);
         if (isFormula(raw)) {
@@ -220,7 +227,8 @@ export async function exportXlsx(wb: Workbook, engine: CalcEngine, opts: ExportO
       ws.addImage(id, { tl: pixelToAnchor(sheet, o.x, o.y), ext: { width: o.w, height: o.h }, editAs: 'oneCell' } as never);
     }
     await writeSheetExtras(ws as never, sheet);
-    const t = wb.tables.find(x => x.sheetId === sheet.id);
+    // real tables carry their own filter; the others keep a sheet filter
+    const t = wb.tables.find(x => x.sheetId === sheet.id && !tables.some(p => p.table.id === x.id));
     if (t) ws.autoFilter = { from: { row: t.headerRow + 1, column: t.c1 + 1 }, to: { row: t.endRow + 1, column: t.c2 + 1 } };
   }
   // range names go through ExcelJS; constants, formulas and named LAMBDAs are added to the file afterwards
@@ -253,7 +261,7 @@ export async function exportXlsx(wb: Workbook, engine: CalcEngine, opts: ExportO
     charts.helperRows.forEach((row, r) => row.forEach((v, c) => { if (v !== null && v !== undefined && v !== '') ws.getCell(r + 1, c + 1).value = v as never; }));
   }
   let buf: BlobPart = await book.xlsx.writeBuffer() as ArrayBuffer;
-  if (wb.sheets.some(sh => sh.sparklines?.length) || charts.plans.length || pivots.some(p => p.native) || [...dynamic.values()].some(x => x.size) || otherNames.length) {
+  if (wb.sheets.some(sh => sh.sparklines?.length) || charts.plans.length || pivots.some(p => p.native) || [...dynamic.values()].some(x => x.size) || otherNames.length || tables.length || wb.sheets.some(sh => sh.rowLevels || sh.colLevels)) {
     const JSZip = ((await import('jszip')) as unknown as { default: typeof import('jszip') }).default;
     const zip = await JSZip.loadAsync(buf as ArrayBuffer);
     await addSparklines(zip, wb);
@@ -261,6 +269,11 @@ export async function exportXlsx(wb: Workbook, engine: CalcEngine, opts: ExportO
     await addNativePivots(zip, pivots.map((plan, i) => ({ plan, sheetIndex: wb.sheets.length + i })));
     await markDynamicArrays(zip, dynamic);
     await addDefinedNames(zip, otherNames);
+    await addTableParts(zip, tables);
+    for (const [i, sh] of wb.sheets.entries()) {
+      const f = zip.file(`xl/worksheets/sheet${i + 1}.xml`);
+      if (f && (sh.rowLevels || sh.colLevels)) zip.file(`xl/worksheets/sheet${i + 1}.xml`, outlineXml(await f.async('string'), sh));
+    }
     buf = await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' }) as Uint8Array<ArrayBuffer>;
   }
   // a workbook opened from an .xlsm gets its VBA project back

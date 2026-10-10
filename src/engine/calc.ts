@@ -640,8 +640,9 @@ export class CalcEngine {
       if (tsheet.id !== sheet.id || r <= t.headerRow || r > t.endRow) throw new CellError('#VALUE!', '@ row is outside the table');
       return this.readRange(tsheet, { r1: r, c1, r2: r, c2 });
     }
-    const first = st.spec === 'headers' || st.spec === 'all' ? t.headerRow : t.headerRow + 1;
-    const last = st.spec === 'headers' ? t.headerRow : Math.max(t.endRow, t.headerRow + 1);
+    if (st.spec === 'totals' && !t.totals) throw new CellError('#REF!', `${t.name} has no Total Row`);
+    const first = st.spec === 'headers' || st.spec === 'all' ? t.headerRow : st.spec === 'totals' ? t.endRow + 1 : t.headerRow + 1;
+    const last = st.spec === 'headers' ? t.headerRow : st.spec === 'totals' || (st.spec === 'all' && t.totals) ? t.endRow + 1 : Math.max(t.endRow, t.headerRow + 1);
     return this.readRange(tsheet, { r1: first, c1, r2: last, c2 });
   }
 

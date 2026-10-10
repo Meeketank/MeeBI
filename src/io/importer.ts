@@ -3,7 +3,7 @@
 // definitions), and .csv/.tsv/.txt via the CSV parser.
 
 import * as XLSX from 'xlsx';
-import type { Raw, Sheet, CellStyle, Range, Workbook, BorderSpec, DataValidation, ValidationRule, NamedRange, FillPattern, LineStyle } from '../engine/types';
+import type { TotalFn, Raw, Sheet, CellStyle, Range, Workbook, BorderSpec, DataValidation, ValidationRule, NamedRange, FillPattern, LineStyle } from '../engine/types';
 
 const PATTERN_NAMES = new Set(['gray125', 'gray0625', 'lightGray', 'mediumGray', 'darkGray', 'lightHorizontal', 'lightVertical', 'lightDown', 'lightUp', 'lightGrid', 'lightTrellis', 'darkHorizontal', 'darkVertical', 'darkDown', 'darkUp', 'darkGrid', 'darkTrellis']);
 const LINE_NAMES = new Set(['hair', 'thin', 'dotted', 'dashed', 'dashDot', 'medium', 'mediumDashed', 'thick', 'double']);
@@ -17,8 +17,10 @@ import { parseDxfs, parseSheetExtras, applyPrintNames, bytesToBase64 } from './x
 import { parseInput } from '../engine/values';
 import { readBigXlsx, type Progress } from './fastXlsx';
 import { parseChartXml, drawingCharts, toSheetChart } from './xlsxCharts';
+import { readTotals } from './xlsxTables';
+import { readLevels } from './xlsxOutline';
 
-export interface ImportedTable { sheetName: string; range: Range; name?: string }
+export interface ImportedTable { sheetName: string; range: Range; name?: string; totals?: Record<string, TotalFn> }
 export interface ImportResult { sheets: Sheet[]; tables: ImportedTable[]; warnings: string[]; names?: NamedRange[]; /** VBA project of an .xlsm (base64), kept to write back */ vbaProject?: string }
 
 /** Big .xlsx files are read by the quick reader; above this size it is worth it. */
@@ -458,6 +460,10 @@ export function importSpreadsheet(buf: Uint8Array, dateOrder: 'dmy' | 'mdy' = 'd
       if (row.hpx) sheet.rowHeights[r] = Math.max(16, Math.round(row.hpx * 1.1));
       if (row.hidden) sheet.hiddenRows[r] = true;
     });
+    // Group/outline levels
+    const rowLevels = readLevels(ws['!rows'] as never), colLevels = readLevels(ws['!cols'] as never);
+    if (rowLevels) sheet.rowLevels = rowLevels;
+    if (colLevels) sheet.colLevels = colLevels;
     // hidden sheets (Hidden: 1 hidden, 2 very hidden)
     if ((wb.Workbook?.Sheets?.[si] as { Hidden?: number } | undefined)?.Hidden) sheet.hidden = true;
     // XML-level extras: fonts/borders/alignment, freeze panes, tables
@@ -486,7 +492,8 @@ export function importSpreadsheet(buf: Uint8Array, dateOrder: 'dmy' | 'mdy' = 'd
         const rg = ref ? parseRange(ref) : null;
         if (!rg || attr(head, 'headerRowCount') === '0') continue;
         const totals = +(attr(head, 'totalsRowCount') ?? 0);
-        tables.push({ sheetName: name, range: { ...rg, r2: rg.r2 - totals }, name: attr(head, 'displayName') ?? attr(head, 'name') });
+        const tt = totals ? readTotals(txml!, i => sheet.rows[rg.r2]?.[rg.c1 + i]) : undefined;
+        tables.push({ sheetName: name, range: { ...rg, r2: rg.r2 - totals }, name: attr(head, 'displayName') ?? attr(head, 'name'), ...(tt ? { totals: tt } : {}) });
       }
     }
     applyPrintNames(sheet, wbNames, si);
@@ -568,7 +575,8 @@ export function mergeImport(base: Workbook, res: ImportResult, replace: boolean)
     const sheet = wb.sheets.find(s => s.name === (nameMap.get(t.sheetName) ?? t.sheetName));
     if (!sheet) continue;
     // Excel-defined names are kept exactly so structured refs keep working
-    wb = createTable(wb, sheet.id, t.range, t.name || sheet.name).wb;
+    const made = createTable(wb, sheet.id, t.range, t.name || sheet.name);
+    wb = t.totals ? { ...made.wb, tables: made.wb.tables.map(x => (x.id === made.table.id ? { ...x, totals: t.totals } : x)) } : made.wb;
   }
   if (res.names?.length) {
     const have = new Set((wb.names ?? []).map(n => n.name.toLowerCase()));
