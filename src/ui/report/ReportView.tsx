@@ -26,6 +26,7 @@ import { downloadBlob } from '../../io/exporter';
 import { exportPowerBiFile } from '../shell/fileActions';
 import { NO_DRILL, extraCsv } from './MoreVisuals';
 import { ShowMeDialog } from './Recommend';
+import { ViewAsButton, useVisualExtras } from './reportExtras';
 // picture and PDF making loads only when someone exports
 const capture = () => import('./capture');
 
@@ -261,6 +262,7 @@ export function ReportView() {
               {tables.length > 0 && <Btn size="sm" onClick={() => useUi.getState().open('insights')} title="Insights found in your data"><Lightbulb className="h-3.5 w-3.5 text-amber-500" /><span className="hidden lg:inline">Insights</span></Btn>}
               {tables.length > 0 && <Btn size="sm" variant="primary" onClick={() => useUi.getState().open('recommend')} title="Auto-generate: pick from dashboards designed for your data, or describe your own"><Wand2 className="h-3.5 w-3.5" /><span className="hidden sm:inline">Auto-generate</span></Btn>}
               {page.visuals.length > 1 && <Btn size="sm" onClick={() => setPage(p => ({ ...p, visuals: packLayout(p.visuals) }), 'Auto-arrange')} title="Auto-arrange: fill the page with no gaps"><LayoutDashboard className="h-3.5 w-3.5" /><span className="hidden lg:inline">Arrange</span></Btn>}
+              <ViewAsButton />
               <Menu align="end" trigger={() => <Btn size="sm" title="Report theme: colours for every page"><Palette className="h-3.5 w-3.5" /><span className="hidden xl:inline">Theme</span></Btn>} items={themeItems} />
               <Menu align="end" trigger={() => <Btn size="sm" title="Present full screen, or run as a kiosk that moves through the pages"><Maximize2 className="h-3.5 w-3.5" /><span className="hidden sm:inline">Present</span></Btn>} items={presentItems} />
               <Menu align="end" className="hidden sm:inline-flex" trigger={() => <Btn size="sm" disabled={exporting} title="Save the report as a PDF or a picture"><FileDown className="h-3.5 w-3.5" />{exporting ? 'Saving…' : 'Export'}</Btn>} items={exportItems} />
@@ -400,18 +402,21 @@ function VisualFrame({ v, page, report, selected, cross, presenting, drillFilter
   const [tableView, setTableView] = useState(false);
   const frameRef = useRef<HTMLDivElement>(null);
   const model0 = useStore(st => st.model);
+  // field parameters and hierarchy drill (reportExtras.tsx)
+  const ext = useVisualExtras(v, theme.accent, theme.muted);
   // date drill-down: year → quarter → month → day
-  const cat = v.category[0];
+  const cat = ext.visual.category[0];
   const canDrill = !!cat && !!cat.dateLevel && DRILL.includes(cat.dateLevel) && cat.dateLevel !== 'day' && model0.columnType(cat) === 'date' && !['slicer', 'card', 'multiCard', 'gauge', 'text', 'matrix', 'kpi', 'decomposition', ...NO_DRILL].includes(v.type);
   const [drillMode, setDrillMode] = useState(false);
   const [drill, setDrill] = useState<{ level: DateLevel; key: string; label: string }[]>([]);
   const shown: Visual = useMemo(() => {
-    if (!drill.length || !cat) return v;
+    if (!drill.length || !cat) return ext.visual;
     const last = drill[drill.length - 1];
-    return { ...v, category: [{ ...cat, dateLevel: DRILL[DRILL.indexOf(last.level) + 1] }, ...v.category.slice(1)] };
-  }, [v, drill, cat]);
-  const filters = useMemo(() => [...effectiveFilters(page, v, cross, drillFilters, report), ...drill.map(d => ({ field: { ...cat!, dateLevel: d.level }, values: [d.key] }))], [page, v, cross, drill, cat, drillFilters, report]);
+    return { ...ext.visual, category: [{ ...cat, dateLevel: DRILL[DRILL.indexOf(last.level) + 1] }, ...ext.visual.category.slice(1)] };
+  }, [ext.visual, drill, cat]);
+  const filters = useMemo(() => [...effectiveFilters(page, v, cross, drillFilters, report), ...ext.filters, ...drill.map(d => ({ field: { ...cat!, dateLevel: d.level }, values: [d.key] }))], [page, v, cross, drill, cat, drillFilters, report, ext.filters]);
   const onCross = (cf?: CrossFilter) => {
+    if (ext.onCross(cf)) return;
     const level = shown.category[0]?.dateLevel;
     if (drillMode && canDrill && cf && level && level !== 'day') {
       const key = cf.filters[cf.filters.length - 1]?.values[0];
@@ -471,6 +476,7 @@ function VisualFrame({ v, page, report, selected, cross, presenting, drillFilter
         {hasFilters && <span title="This visual has its own filters"><Filter className="h-3 w-3" style={{ color: theme.accent }} /></span>}
         {v.type === 'slicer' && v.format.allPages && <span title="This slicer filters every page" className="no-print text-[10px]" style={{ color: theme.accent }}>All pages</span>}
         {v.format.interactions === 'none' && !presenting && <span title="Ignores clicks in other visuals" className="no-print text-[10px]" style={{ color: theme.muted }}>Ignores clicks</span>}
+        {ext.controls}
         {canDrill && (
           <span className="no-print flex items-center" onMouseDown={e => e.stopPropagation()}>
             {drill.length > 0 && <button type="button" title="Drill up" onClick={() => setDrill(d => d.slice(0, -1))} className="rounded p-1 hover:bg-black/5" style={{ color: theme.accent }}><ArrowUp className="h-3.5 w-3.5" /></button>}

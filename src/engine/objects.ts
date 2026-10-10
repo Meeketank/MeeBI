@@ -247,6 +247,8 @@ export function objectSvg(o: SheetObject, items: string[] = []): string {
     }
   }
   if (o.kind === 'textbox') parts.push(`<rect x="0.5" y="0.5" width="${w - 1}" height="${h - 1}" fill="${o.fill ?? 'none'}" stroke="${o.stroke ?? 'none'}"/>`);
+  // an automation's button, drawn as it looks on the sheet
+  if (o.kind === 'button') parts.push(`<rect x="3" y="3" width="${w - 6}" height="${h - 6}" rx="6" fill="${o.fill ?? '#2563eb'}"/>`, `<text x="${w / 2}" y="${h / 2}" text-anchor="middle" dominant-baseline="central" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="600" fill="${o.color ?? '#ffffff'}">${esc(o.text ?? 'Run')}</text>`);
   if ((o.kind === 'shape' && o.shape !== 'line') || o.kind === 'textbox' || o.kind === 'wordart') {
     const art = o.kind === 'wordart';
     const fs = (o.fontSize ?? (art ? 40 : 12)) * (art ? 1 : 1.2);

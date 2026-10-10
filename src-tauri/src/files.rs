@@ -106,6 +106,52 @@ pub async fn save_file(app: tauri::AppHandle, request: Request<'_>) -> Result<Op
     Ok(Some(path.to_string_lossy().to_string()))
 }
 
+/// The Windows folder picker, for automations that export into a folder.
+#[tauri::command]
+pub async fn pick_folder(app: tauri::AppHandle) -> Option<String> {
+    let mut dialog = app.dialog().file().set_title("Choose a folder for exports");
+    if let Some(dir) = dirs_documents() {
+        dialog = dialog.set_directory(dir);
+    }
+    let path = dialog.blocking_pick_folder()?.into_path().ok()?;
+    Some(path.to_string_lossy().to_string())
+}
+
+/// Exports an automation makes can only be these kinds of file.
+const EXPORTABLE: &[&str] = &["pdf", "xlsx", "csv"];
+
+/// A plain file name (no folders in it) of a kind an automation can export.
+fn export_name_ok(name: &str) -> bool {
+    let p = Path::new(name);
+    !name.is_empty()
+        && !name.contains(['/', '\\', ':'])
+        && name != "."
+        && name != ".."
+        && p.extension().and_then(|e| e.to_str()).map(|e| EXPORTABLE.contains(&e.to_ascii_lowercase().as_str())).unwrap_or(false)
+}
+
+/// Writes an automation's export (PDF, Excel or CSV) into a folder the user chose, with no
+/// dialog. Returns the full path of the file.
+#[tauri::command]
+pub async fn save_to_folder(request: Request<'_>) -> Result<String, String> {
+    let folder = header(&request, "x-folder").ok_or("no folder")?;
+    let name = header(&request, "x-file-name").ok_or("no file name")?;
+    if !export_name_ok(&name) {
+        return Err(format!("MeeBI won't write {name}"));
+    }
+    let dir = PathBuf::from(&folder);
+    if !dir.is_dir() {
+        return Err(format!("The folder {folder} doesn't exist"));
+    }
+    let data = match request.body() {
+        InvokeBody::Raw(bytes) => bytes.clone(),
+        InvokeBody::Json(_) => return Err("no file data".into()),
+    };
+    let path = dir.join(&name);
+    std::fs::write(&path, data).map_err(|e| format!("Couldn't save {}: {e}", path.display()))?;
+    Ok(path.to_string_lossy().to_string())
+}
+
 fn dirs_documents() -> Option<PathBuf> {
     std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join("Documents")).filter(|p| p.is_dir())
 }
@@ -127,5 +173,15 @@ mod tests {
         assert_eq!(percent_decode("Q3%20sales%20%E2%82%B9.xlsx"), "Q3 sales ₹.xlsx");
         assert_eq!(percent_decode("plain.csv"), "plain.csv");
         assert_eq!(percent_decode("bad%2"), "bad%2");
+    }
+
+    #[test]
+    fn export_names() {
+        assert!(export_name_ok("Sales 06-10-2026.pdf"));
+        assert!(export_name_ok("Book.XLSX"));
+        assert!(!export_name_ok("../evil.csv"));
+        assert!(!export_name_ok("C:evil.csv"));
+        assert!(!export_name_ok("run.exe"));
+        assert!(!export_name_ok(""));
     }
 }

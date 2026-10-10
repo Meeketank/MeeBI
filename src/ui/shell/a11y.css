@@ -1,0 +1,30 @@
+/* High contrast: black text on white, strong borders, a thick yellow and black focus ring and
+   underlined links. Turned on with Help > High contrast or "turn on high contrast". */
+html[data-contrast="high"] body { color: #000; }
+html[data-contrast="high"] .text-slate-400,
+html[data-contrast="high"] .text-slate-500,
+html[data-contrast="high"] .text-slate-600,
+html[data-contrast="high"] .text-gray-400,
+html[data-contrast="high"] .text-gray-500 { color: #1f1f1f !important; }
+html[data-contrast="high"] .text-slate-700,
+html[data-contrast="high"] .text-slate-800,
+html[data-contrast="high"] .text-slate-900 { color: #000 !important; }
+html[data-contrast="high"] .border-slate-100,
+html[data-contrast="high"] .border-slate-200,
+html[data-contrast="high"] .border-slate-300 { border-color: #000 !important; }
+html[data-contrast="high"] .bg-slate-50,
+html[data-contrast="high"] .bg-slate-100 { background-color: #fff !important; }
+html[data-contrast="high"] .text-blue-600,
+html[data-contrast="high"] .text-blue-700 { color: #0033aa !important; }
+html[data-contrast="high"] .bg-blue-600 { background-color: #0033aa !important; color: #fff !important; }
+html[data-contrast="high"] .hover\:bg-slate-100:hover,
+html[data-contrast="high"] .hover\:bg-slate-50:hover,
+html[data-contrast="high"] [role="menuitem"]:focus { background-color: #ffeb3b !important; color: #000 !important; }
+html[data-contrast="high"] a { text-decoration: underline; }
+html[data-contrast="high"] *:focus-visible { outline: 3px solid #000 !important; box-shadow: 0 0 0 6px #ffeb3b !important; }
+html[data-contrast="high"] .gh { color: #000; background-color: #f0f0f0; }
+html[data-contrast="high"] .gc { color: #000; }
+html[data-contrast="high"] [role="dialog"] { border: 2px solid #000; }
+
+/* the guided tour's spotlight */
+.tour-ring { position: fixed; z-index: 1190; border-radius: 10px; box-shadow: 0 0 0 4px #2563eb, 0 0 0 9999px rgba(15, 23, 42, .45); pointer-events: none; transition: all .2s ease; }

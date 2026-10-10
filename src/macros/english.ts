@@ -10,6 +10,7 @@ import type { CondOp } from '../engine/types';
 import type { StatFn } from './runtime';
 import { matchHeaders, distance, normHeader } from './block';
 import { translateFinance } from './finance-english';
+import { translateMore } from './more-english';
 import { readRowConditions, fixPercents, type ColumnInfo } from '../engine/conditions';
 import { isEnglishWord } from '../engine/english';
 
@@ -713,6 +714,9 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
   // Goal Seek, Solver, data tables, scenarios, statement formats, templates…
   const fin = translateFinance(input);
   if (fin) return fin;
+  // automations, hierarchies, roles, field parameters, the help centre, the tour…
+  const more = translateMore(input);
+  if (more) return more;
   // sheets this macro makes (a grouped table) answer for their own headings, so a later step can filter them
   const made = new Map<string, ColumnValues>();
   const baseHeaders = headersOf, baseValues = valuesOf;

@@ -8,6 +8,7 @@ export type DialogKind =
   | 'pasteSpecial' | 'unhideSheets' | 'comments'
   | 'getData' | 'queryEditor' | 'bigData' | 'queries'
   | 'anomalies'
+  | 'help' | 'tour' | 'history' | 'automations' | 'modelExtras'
   | 'pasteData';
 
 export interface TraceArrow {

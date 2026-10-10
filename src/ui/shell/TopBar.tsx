@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { FileSpreadsheet, FolderOpen, Save, Download, Upload, Undo2, Redo2, Plus, Settings, Keyboard, Home, CheckCircle2, Sparkles, FileDown, Printer, History, Search, Wand2, ClipboardPaste } from 'lucide-react';
+import { FileSpreadsheet, FolderOpen, Save, Download, Upload, Undo2, Redo2, Plus, Settings, Keyboard, Home, CheckCircle2, Sparkles, FileDown, Printer, History, Search, Wand2, ClipboardPaste, LifeBuoy, Compass, Zap, Network, Contrast } from 'lucide-react';
 import { defaultCurrencyCode, currencyByCode } from '../../engine/currency';
 import { CurrencySelect } from '../grid/CurrencyPicker';
 import { useStore } from '../../store/store';
@@ -9,6 +9,7 @@ import { AlertBell } from '../insights/Automation';
 import { openAnyFile, saveWorkbookFile, exportXlsxFile, exportXlsFile, exportCsvFile, exportPowerBiFile, importIntoWorkbook, openSample } from './fileActions';
 import { finishRecording } from './recording';
 import { isDesktop } from '../../desktop';
+import { isHighContrast, setHighContrast } from './a11y';
 
 export function TopBar() {
   const name = useStore(s => s.wb.name);
@@ -63,6 +64,17 @@ export function TopBar() {
       <div className="flex-1" />
       <RecordingBadge />
       <AlertBell />
+      <Menu align="end" trigger={o => <MenuTrigger open={o} label="Help" className="h-8 px-2 text-sm" />} items={() => [
+        { label: 'Help centre', icon: <LifeBuoy className="h-4 w-4" />, onClick: () => useUi.getState().open('help') },
+        { label: 'Guided tour', icon: <Compass className="h-4 w-4" />, onClick: () => useUi.getState().open('tour') },
+        { label: 'Keyboard shortcuts', icon: <Keyboard className="h-4 w-4" />, shortcut: 'F1', onClick: () => useUi.getState().open('shortcuts') },
+        { label: 'Undo history', icon: <History className="h-4 w-4" />, onClick: () => useUi.getState().open('history') },
+        { divider: true },
+        { label: 'Automations', icon: <Zap className="h-4 w-4" />, onClick: () => useUi.getState().open('automations') },
+        { label: 'Model extras (hierarchies, roles, parameters)', icon: <Network className="h-4 w-4" />, onClick: () => useUi.getState().open('modelExtras') },
+        { divider: true },
+        { label: 'High contrast', icon: <Contrast className="h-4 w-4" />, checked: isHighContrast(), onClick: () => setHighContrast(!isHighContrast()) },
+      ]} />
       <button type="button" onClick={() => useUi.getState().open('palette')} title="Search anything, run any command, or ask about your data (Ctrl+Shift+P)" aria-label="Search or ask"
         className="flex shrink-0 items-center gap-2 rounded-full border border-slate-200 bg-slate-50 p-1.5 text-xs text-slate-500 transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 lg:min-w-[220px] lg:px-3 lg:py-1">
         <Search className="h-3.5 w-3.5 text-blue-600" /><span className="hidden flex-1 text-left lg:inline">Search or ask…</span><kbd className="hidden rounded border border-slate-200 bg-white px-1 font-sans text-[10px] text-slate-400 xl:inline">Ctrl+Shift+P</kbd>

@@ -21,6 +21,7 @@ import { PivotView } from './ui/pivot/PivotView';
 import { ReportView } from './ui/report/ReportView';
 import { AskHost } from './ui/ask';
 import { LoadingScreen } from './ui/shell/Loading';
+import { HelpDialogs, AppHelpers } from './ui/shell/HelpCentre';
 
 function SheetView() {
   return (
@@ -82,6 +83,8 @@ function Workspace() {
       <ExtraDialogs />
       <SheetPrintHost />
       <AlertWatcher />
+      <HelpDialogs />
+      <AppHelpers />
     </div>
   );
 }

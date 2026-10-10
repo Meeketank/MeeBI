@@ -9,6 +9,7 @@ import { openAnyFile, openFile, ALL_ACCEPT, importIntoWorkbook, pickFile } from 
 import { autopilot } from '../insights/Automation';
 import { useEdit } from '../grid/edit';
 import { nextFrame } from './Loading';
+import { SampleGallery } from './gallery';
 import { PasteDataDialog } from '../data/PasteDataDialog';
 
 export function NavRail() {
@@ -161,6 +162,7 @@ export function StartScreen() {
             <input type="file" accept={ALL_ACCEPT} className="hidden" onChange={e => { const f = e.target.files?.[0]; if (f) openFile(f); e.target.value = ''; }} />
           </label>
         </div>
+        <SampleGallery />
         {pasteOpen && <PasteDataDialog onClose={() => { setPasteOpen(false); setPastedText(''); }} initialText={pastedText} />}
         <InstallHint />
         <h2 className="mb-3 mt-12 text-sm font-semibold uppercase tracking-wide text-slate-500">Recent workbooks</h2>

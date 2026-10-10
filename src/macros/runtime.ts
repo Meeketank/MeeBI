@@ -13,6 +13,8 @@ import { askConfirm, askText } from '../ui/ask';
 import { formatValue } from '../engine/format';
 import { measureFromEnglish } from '../engine/quickMeasures';
 import { financeApi } from './finance-api';
+import { automateApi } from './automate';
+import { modelApi, appApi } from './extras-api';
 
 /** What sheet.stat / sheet.statBy can work out: the usual five, plus median, mode, spread and more ("p90" is the 90th percentile). */
 export type StatFn = 'sum' | 'average' | 'count' | 'min' | 'max' | 'median' | 'mode' | 'stdev' | 'stdevp' | 'variance' | 'distinct' | 'range' | 'product' | 'geomean' | `p${number}`;
@@ -534,6 +536,12 @@ export function workbookApi() {
     recalculate() { const s = st(); s.engine.fullRecalc(s.wb); useStore.setState({ gen: s.engine.generation }); },
     /** Goal Seek, Solver, data tables, scenarios, statement formats and templates (see MACRO_API_DOC). */
     finance: financeApi(),
+    /** Automations: wb.automate.add({ trigger, actions }), list(), enable(name), run(name) */
+    automate: automateApi(),
+    /** Data model extras: hierarchies, roles, view as, field parameters, perspectives, calculated tables */
+    model: modelApi(),
+    /** The app itself: help, the tour, shortcuts, samples, undo history, high contrast */
+    app: appApi(),
   };
 }
 

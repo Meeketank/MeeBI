@@ -105,7 +105,7 @@ const SIZES = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 36, 48];
 
 function Group({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="flex shrink-0 flex-col items-center border-r border-slate-200 px-2 last:border-r-0">
+    <div className="flex shrink-0 flex-col items-center border-r border-slate-200 px-2 last:border-r-0" role="group" aria-label={label}>
       <div className="flex h-[30px] items-center gap-0.5">{children}</div>
       <div className="mt-1.5 text-[10px] leading-3 text-slate-400">{label}</div>
     </div>
@@ -222,15 +222,15 @@ export function Ribbon() {
 
   return (
     <div className="shrink-0 border-b border-slate-200 bg-slate-50">
-      <div className="no-scrollbar flex items-center gap-1 overflow-x-auto px-2 pt-1">
+      <div className="no-scrollbar flex items-center gap-1 overflow-x-auto px-2 pt-1" role="tablist" aria-label="Ribbon">
         {tabs.map(t => (
-          <button type="button" key={t} onClick={() => setTab(t)}
+          <button type="button" key={t} onClick={() => setTab(t)} role="tab" aria-selected={tab === t}
             className={cx('shrink-0 whitespace-nowrap rounded-t-md px-3 py-1 text-[13px]', tab === t ? 'bg-white font-semibold text-blue-700 shadow-[0_-1px_0_#e2e8f0,1px_0_0_#e2e8f0,-1px_0_0_#e2e8f0]' : 'text-slate-600 hover:bg-slate-200/60')}>
             {t === 'Auto' ? <span className="flex items-center gap-1"><Sparkles className="h-3.5 w-3.5 text-violet-600" />Auto</span> : t}
           </button>
         ))}
       </div>
-      <div className="flex min-h-[48px] items-stretch overflow-x-auto bg-white px-1 py-1">
+      <div className="flex min-h-[48px] items-stretch overflow-x-auto bg-white px-1 py-1" role="toolbar" aria-label={`${tab} tools`}>
         {tab === 'Auto' && (
           <>
             <Group label="One click">
@@ -693,7 +693,7 @@ const TILE_TONE: Record<string, string> = {
 /** A prominent one-click button on the Auto tab. */
 function AutoTile({ icon, label, onClick, title, tone = 'slate' }: { icon: ReactNode; label: string; onClick: () => void; title?: string; tone?: keyof typeof TILE_TONE }) {
   return (
-    <button type="button" onClick={onClick} title={title ?? label}
+    <button type="button" onClick={onClick} title={title ?? label} aria-label={title ?? label}
       className={cx('mx-0.5 flex h-[30px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-xs font-medium ring-1 transition-colors', TILE_TONE[tone])}>
       {icon}<span>{label}</span>
     </button>
@@ -702,7 +702,7 @@ function AutoTile({ icon, label, onClick, title, tone = 'slate' }: { icon: React
 
 function RibbonBig({ icon, label, onClick, active, disabled, title }: { icon: ReactNode; label: string; onClick: () => void; active?: boolean; disabled?: boolean; title?: string }) {
   return (
-    <button type="button" onClick={onClick} title={title ?? label} disabled={disabled} aria-pressed={active}
+    <button type="button" onClick={onClick} title={title ?? label} aria-label={title ?? label} disabled={disabled} aria-pressed={active}
       className={cx('flex h-[30px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded px-2 text-xs text-slate-700 hover:bg-slate-200/70 disabled:pointer-events-none disabled:opacity-40', active && 'bg-blue-100 text-blue-700')}>
       {icon}<span>{label}</span>
     </button>

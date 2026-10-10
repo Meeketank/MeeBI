@@ -77,6 +77,8 @@ export async function refreshQuery(id: string, quiet = false): Promise<boolean> 
   try {
     const out = await loadQuery(q);
     if (!quiet) s.toast(`Refreshed ${q.name}: ${out.frame.rows.length.toLocaleString()} rows.${out.note ? ` ${out.note}` : ''}`, out.note ? 'info' : 'success');
+    // a refresh the person asked for can set off their "when it is refreshed" automations
+    if (!quiet) announceRefresh([q.id]);
     return true;
   } catch (e) {
     s.toast(`Couldn't refresh ${q.name}: ${(e as Error).message}`, 'error');
@@ -92,14 +94,21 @@ export async function refreshAll(): Promise<void> {
   if (!queries.length && !web.length) { s.toast('Nothing to refresh yet. Use Get data to connect a source; it refreshes only when you click Refresh.', 'info'); return; }
   const failed: string[] = [];
   let ok = 0;
+  const done: string[] = [];
   for (const q of queries) {
-    try { await loadQuery(useStore.getState().wb.queries?.find(x => x.id === q.id) ?? q); ok++; }
+    try { await loadQuery(useStore.getState().wb.queries?.find(x => x.id === q.id) ?? q); ok++; done.push(q.id); }
     catch (e) { failed.push(`${q.name} (${(e as Error).message})`); }
   }
   if (web.length) {
     const { refreshTableFromWeb } = await import('../insights/Automation');
     for (const t of web) { if (await refreshTableFromWeb(t.id, true)) ok++; else failed.push(t.name); }
   }
+  if (done.length) announceRefresh(done);
   if (failed.length) s.toast(`Refreshed ${ok} of ${ok + failed.length}. Not refreshed: ${failed.join('; ')}`, 'error');
   else s.toast(`Refreshed ${ok} ${ok === 1 ? 'source' : 'sources'}. Reports and pivots are up to date.`, 'success');
+}
+
+/** Tells automations (see src/macros/automationWatch.ts) which queries the person just refreshed. */
+function announceRefresh(queries: string[]) {
+  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('meebi:refreshed', { detail: { queries } }));
 }

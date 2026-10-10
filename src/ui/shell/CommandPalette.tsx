@@ -20,6 +20,8 @@ import { useEdit } from '../grid/edit';
 import { COMMON_CURRENCIES, currencyByCode, currencyFormat } from '../../engine/currency';
 import { portalShield, dateStamp } from '../common';
 import { finishRecording } from './recording';
+import { translateMore } from '../../macros/more-english';
+import { SAMPLES } from '../../io/samples';
 
 
 interface Command { id: string; group: string; label: string; hint?: string; icon: ReactNode; keywords?: string; run: () => void }
@@ -84,6 +86,14 @@ function buildCommands(): Command[] {
     { id: 'fx-refresh', group: 'Sheet', label: 'Refresh exchange rates now', hint: s.wb.fx ? `as of ${dateStamp(s.wb.fx.at, false)}` : 'not downloaded yet', icon: <RefreshCw className={ic} />, keywords: 'currency forex fx live update download', run: () => { void s.refreshFxRates(); } },
     ...COMMON_CURRENCIES.map(code => ({ id: `fmt:${code}`, group: 'Format', label: `Format as ${currencyByCode(code)!.name} (${code})`, icon: <Calculator className={ic} />, keywords: `currency money ${currencyByCode(code)!.symbol} ${code}`, run: () => { s.setView('sheet'); s.styleSelection({ nf: currencyFormat({ code }) }); } })),
     { id: 'shortcuts', group: 'Help', label: 'Keyboard shortcuts', icon: <Keyboard className={ic} />, run: () => ui.open('shortcuts') },
+    { id: 'help', group: 'Help', label: 'Help centre', hint: 'how to do anything, with the English for it', icon: <Lightbulb className={ic} />, keywords: 'how do i guide docs documentation', run: () => ui.open('help') },
+    { id: 'tour', group: 'Help', label: 'Guided tour', icon: <Eye className={ic} />, keywords: 'intro walkthrough tutorial', run: () => ui.open('tour') },
+    { id: 'history', group: 'Help', label: 'Undo history', icon: <History className={ic} />, keywords: 'undo redo steps back', run: () => ui.open('history') },
+    { id: 'contrast', group: 'Help', label: 'Turn high contrast on or off', icon: <Eye className={ic} />, keywords: 'accessibility theme colours colors vision', run: () => { void import('./a11y').then(m => m.setHighContrast(!m.isHighContrast())); } },
+    { id: 'automations', group: 'Automate', label: 'Automations', hint: 'when something happens, do steps', icon: <Bell className={ic} />, keywords: 'trigger when open change timer button schedule workflow rule', run: () => ui.open('automations') },
+    { id: 'model-extras', group: 'Data model', label: 'Model extras: hierarchies, roles, field parameters, perspectives, calculated tables', icon: <Database className={ic} />, keywords: 'rls security drill hierarchy parameter perspective calculated table view as', run: () => ui.open('modelExtras') },
+    ...(s.wb.roles ?? []).map(r => ({ id: `viewas:${r.id}`, group: 'Data model', label: `View as ${r.name}`, icon: <Eye className={ic} />, keywords: 'role rls security', run: () => { void import('../../store/viewAs').then(m => m.setViewAs(r.id)); } })),
+    ...SAMPLES.map(x => ({ id: `sample:${x.kind}`, group: 'File', label: `Open the ${x.title} sample`, icon: <Sparkles className={ic} />, keywords: `example demo ${x.words}`, run: () => { void import('./gallery').then(m => m.openSampleKind(x.kind)); } })),
   ];
   for (const sh of s.wb.sheets) {
     if (sh.hidden) cmds.push({ id: `unhide:${sh.id}`, group: 'Sheets', label: `Unhide sheet: ${sh.name}`, hint: 'hidden', icon: <SheetIcon className={ic} />, run: () => s.hideSheet(sh.id, false) });
@@ -123,6 +133,9 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
       return [...rec, ...all.filter(c => !rec.some(r => r.id === c.id)).slice(0, 24)];
     }
     const scored = all.map(c => ({ c, s: Math.max(score(query, c.label), score(query, `${c.label} ${c.keywords ?? ''} ${c.group}`) - 2) })).filter(x => x.s >= 0).sort((a, b) => b.s - a.s).map(x => x.c).slice(0, 30);
+    // automations, roles, hierarchies, help and samples said in plain English run straight away
+    const more = query.length > 6 ? translateMore(query) : null;
+    if (more?.steps.length) scored.unshift({ id: 'do:more', group: 'Do it', label: more.steps.map(x => x.say).join('. '), hint: 'plain English', icon: <Play className="h-4 w-4" />, run: () => { void runMacro({ name: query, code: more.code }).then(r => { if (!r.ok) useStore.getState().toast(r.error ?? 'That did not work', 'error'); }); } });
     // anything that reads like a question goes to "Ask your data"
     scored.push({ id: 'ask:q', group: 'Ask your data', label: `“${query}”`, hint: 'Answer it', icon: <MessageSquare className="h-4 w-4" />, run: () => useUi.getState().open('ask', { q: query }) });
     if (/^(show|what|which|how|top|total|average|sum|compare|trend|who|by\b)|\bby\b/i.test(query)) scored.unshift(scored.pop()!);

@@ -39,6 +39,7 @@ export function DataView() {
         {([['tables', 'Tables & columns', <Table2 key="t" className="h-4 w-4" />], ['relationships', 'Model & relationships', <Link2 key="r" className="h-4 w-4" />], ['measures', 'Measures', <Calculator key="m" className="h-4 w-4" />], ['calcGroups', 'Calculation groups', <Layers key="c" className="h-4 w-4" />]] as const).map(([id, label, icon]) => (
           <button type="button" key={id} onClick={() => setTab(id)} className={cx('-mb-px flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2.5 text-sm', tab === id ? 'border-blue-600 font-medium text-blue-700' : 'border-transparent text-slate-600 hover:text-slate-900')}>{icon}{label}</button>
         ))}
+        <button type="button" onClick={() => useUi.getState().open('modelExtras')} title="Hierarchies, roles (row-level security), field parameters, perspectives and calculated tables" className="-mb-px flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 border-transparent px-3 py-2.5 text-sm text-slate-600 hover:text-slate-900"><Folder className="h-4 w-4" />Model extras</button>
       </div>
       {tab === 'tables' && (
         <div className="flex min-h-0 flex-1 flex-col md:flex-row">
