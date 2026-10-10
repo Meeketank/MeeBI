@@ -38,6 +38,7 @@ import type { CellStyle, CondOp, Range, IconSet, LineStyle } from '../../engine/
 import { quickChartFromSelection } from '../report/quick';
 import { insertChart } from './SheetCharts';
 import { trace as traceArrows } from './actions';
+import { OutlineRibbon, AuditingExtras } from './ExcelTools';
 import { FinanceRibbon } from '../finance/FinanceRibbon';
 import { CHART_TYPES, CHART_FAMILIES } from './chartConfig';
 import { ChartThumb } from './ChartThumb';
@@ -548,6 +549,7 @@ export function Ribbon() {
               <RibbonBig icon={<Crosshair className="h-4 w-4" />} label="Dependents" onClick={() => trace('dep')} />
               <RibbonBig icon={<Eraser className="h-4 w-4" />} label="Remove arrows" onClick={() => ui.setTrace(null)} />
               <RibbonBig icon={<Eye className="h-4 w-4" />} label="Show formulas" active={ui.showFormulas} onClick={() => ui.setShowFormulas(!ui.showFormulas)} />
+              <AuditingExtras Big={RibbonBig} />
             </Group>
             <Group label="Calculation">
               <RibbonBig icon={<Calculator className="h-4 w-4" />} label="Calculate now" onClick={() => { const { engine, wb } = s(); engine.fullRecalc(wb); useStore.setState({ gen: engine.generation }); s().toast('Workbook recalculated.', 'success'); }} />
@@ -581,6 +583,7 @@ export function Ribbon() {
               <RibbonBig icon={<CopyPlus className="h-4 w-4" />} label="Remove duplicates" onClick={() => ui.open('removeDuplicates')} />
               <RibbonBig icon={<Target className="h-4 w-4" />} label="Goal seek" onClick={() => ui.open('goalSeek')} />
             </Group>
+            <OutlineRibbon Group={Group} Big={RibbonBig} />
             <Group label="Currency">
               <RibbonBig icon={<ArrowRightLeft className="h-4 w-4" />} label="Exchange rates" title="Convert currencies, see and type rates, insert FXCONVERT formulas" onClick={() => ui.open('fx')} />
               <RibbonBig icon={<RefreshCw className="h-4 w-4" />} label="Refresh rates" title={s().wb.fx ? `Rates as of ${new Date(s().wb.fx!.at).toLocaleString()}. Click to download the latest.` : 'Download current exchange rates (only when you click)'} onClick={() => { void s().refreshFxRates(); }} />

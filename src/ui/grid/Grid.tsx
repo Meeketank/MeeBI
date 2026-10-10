@@ -24,6 +24,7 @@ import { fitColumnWidths, fitRowHeights, fitTargets, withColWidths, withRowHeigh
 import { formatValue } from '../../engine/format';
 import { isFormula } from '../../engine/formula/parser';
 import { cellImage, imageCss } from '../../engine/cellImage';
+import { OutlineMark } from './ExcelTools';
 import { Popover, closedJustNowBy, type AnchorRect } from '../common';
 import { validationAt, listOptions } from '../../engine/validation';
 import { CellCard, fillMenuItems } from './GridTools';
@@ -1106,6 +1107,7 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
         <div key={c} className={`gh absolute flex items-center justify-center border-b border-r border-slate-300 text-[11px] ${active ? (fullCols ? 'bg-blue-600 text-white' : 'bg-blue-100 font-semibold text-blue-800') : 'bg-slate-100 text-slate-600'}`}
           style={{ left: cols.pos[c] - x0, top: 0, width: w, height: hh }}>
           {colToLetters(c)}
+          <OutlineMark sheet={sheet} axis="cols" at={c} />
           <div data-resize="col" data-idx={c} className="absolute -right-[3px] top-0 z-10 h-full w-[6px] cursor-col-resize hover:bg-blue-400/60" />
         </div>,
       );
@@ -1122,6 +1124,7 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
         <div key={r} className={`gh absolute flex items-center justify-center border-b border-r border-slate-300 text-[11px] ${active ? (fullRows ? 'bg-blue-600 text-white' : 'bg-blue-100 font-semibold text-blue-800') : 'bg-slate-100 text-slate-600'}`}
           style={{ left: 0, top: rows.pos[r] - y0, width: hw, height: h }}>
           {r + 1}
+          <OutlineMark sheet={sheet} axis="rows" at={r} />
           <div data-resize="row" data-idx={r} className="absolute -bottom-[3px] left-0 z-10 h-[6px] w-full cursor-row-resize hover:bg-blue-400/60" />
         </div>,
       );
