@@ -5,7 +5,7 @@ import type { Workbook, Sheet, CellStyle, SheetChart, SheetObject } from '../eng
 import { isError } from '../engine/types';
 import type { CalcEngine } from '../engine/calc';
 import { mapRefs, isFormula, type StructInfo } from '../engine/formula/parser';
-import { colToLetters, quoteSheetName } from '../engine/address';
+import { colToLetters, quoteSheetName, rangeToA1 } from '../engine/address';
 import { formatValue, isDateFormat } from '../engine/format';
 import { getStyle, usedExtent, DEFAULT_COL_WIDTH, DEFAULT_ROW_HEIGHT } from '../engine/workbook';
 import { toCsv } from './csv';
@@ -13,6 +13,12 @@ import { sparklineExtXml, addExtToWorksheetXml } from '../engine/objects';
 
 /** Rewrite structured references (Sales[Units], [@Price]) to A1 ranges. */
 import { writeSheetExtras, addVbaProject } from './xlsxExtras';
+import { planCharts, helperSheetName, addNativeCharts } from './xlsxCharts';
+import { planPivots, addNativePivots } from './xlsxPivots';
+import { Model } from '../engine/model';
+import { toFileFormula, markDynamicArrays, addDefinedNames } from './xlsxFormulas';
+import { planTables, addTableParts } from './xlsxTables';
+import { outlineXml } from './xlsxOutline';
 
 export function structToA1(formula: string, wb: Workbook, engine: CalcEngine, host: Sheet, row: number, col: number): string {
   return mapRefs(formula, r => r, (st: StructInfo, text: string) => {
@@ -29,8 +35,8 @@ export function structToA1(formula: string, wb: Workbook, engine: CalcEngine, ho
     if (st.thisRow) {
       return c1 === c2 ? `${prefix}${colToLetters(c1)}${row + 1}` : `${prefix}${colToLetters(c1)}${row + 1}:${colToLetters(c2)}${row + 1}`;
     }
-    const r1 = st.spec === 'headers' || st.spec === 'all' ? t.headerRow : t.headerRow + 1;
-    const r2 = st.spec === 'headers' ? t.headerRow : t.endRow;
+    const r1 = st.spec === 'headers' || st.spec === 'all' ? t.headerRow : st.spec === 'totals' ? t.endRow + 1 : t.headerRow + 1;
+    const r2 = st.spec === 'headers' ? t.headerRow : st.spec === 'totals' || (st.spec === 'all' && t.totals) ? t.endRow + 1 : t.endRow;
     return `${prefix}$${colToLetters(c1)}$${r1 + 1}:$${colToLetters(c2)}$${r2 + 1}`;
   });
 }
@@ -83,8 +89,12 @@ function excelStyle(st: CellStyle | undefined) {
 const DV_OPS_OUT: Record<string, string> = { between: 'between', notBetween: 'notBetween', eq: 'equal', neq: 'notEqual', gt: 'greaterThan', lt: 'lessThan', gte: 'greaterThanOrEqual', lte: 'lessThanOrEqual' };
 
 export interface ExportOptions {
-  /** PNG data URL for a sheet chart (charts are exported as pictures) */
+  /** PNG data URL for a sheet chart, used only with chartsAsPictures */
   chartImage?: (chart: SheetChart) => string | null;
+  /** charts go in as pictures instead of real Excel charts */
+  chartsAsPictures?: boolean;
+  /** series colours of a chart's palette (real Excel charts) */
+  chartColors?: (chart: SheetChart) => string[];
   /** PNG data URL for a shape, text box, WordArt, slicer or timeline (they are exported as pictures) */
   objectImage?: (obj: SheetObject, sheet: Sheet) => string | null | Promise<string | null>;
 }
@@ -103,7 +113,13 @@ export async function exportXlsx(wb: Workbook, engine: CalcEngine, opts: ExportO
   const book = new ExcelJS.Workbook();
   book.creator = 'MeeBI';
   book.created = new Date();
+  // Excel works every formula out again when the file opens (its results can differ in the last digit)
+  book.calcProperties.fullCalcOnLoad = true;
+  const dynamic = new Map<number, Set<string>>();
+  const tables = planTables(wb, engine);
   for (const sheet of wb.sheets) {
+    const spillCells = new Set<string>();
+    dynamic.set(wb.sheets.indexOf(sheet), spillCells);
     const ws = book.addWorksheet(sheet.name, {
       state: sheet.hidden ? 'hidden' : 'visible',
       views: sheet.freeze.rows || sheet.freeze.cols
@@ -111,29 +127,43 @@ export async function exportXlsx(wb: Workbook, engine: CalcEngine, opts: ExportO
         : [{ showGridLines: sheet.showGridlines !== false }],
     });
     const ext = usedExtent(sheet);
-    const maxCol = Math.max(ext.cols, ...Object.keys(sheet.colWidths).map(Number).map(c => c + 1), 0);
+    const maxCol = Math.max(ext.cols, ...Object.keys(sheet.colWidths).map(Number).map(c => c + 1), ...Object.keys(sheet.colLevels ?? {}).map(c => +c + 1), 0);
     for (let c = 0; c < maxCol; c++) {
       const col = ws.getColumn(c + 1);
       const w = sheet.colWidths[c];
       if (w !== undefined) col.width = Math.max(1, Math.round(((w - 5) / 7) * 10) / 10);
       if (sheet.hiddenCols[c]) col.hidden = true;
+      if (sheet.colLevels?.[c]) col.outlineLevel = sheet.colLevels[c];
       const cs = excelStyle(sheet.colStyles[c]);
       if (cs) col.style = cs as never;
     }
-    for (let r = 0; r < ext.rows; r++) {
+    const lastRow = Math.max(ext.rows, ...Object.keys(sheet.rowLevels ?? {}).map(r => +r + 1));
+    for (let r = 0; r < lastRow; r++) {
       const src = sheet.rows[r];
       const hasHeight = sheet.rowHeights[r] !== undefined;
-      if (!src && !hasHeight) continue;
+      const level = sheet.rowLevels?.[r];
+      if (!src && !hasHeight && !level) continue;
       const row = ws.getRow(r + 1);
       if (hasHeight) row.height = sheet.rowHeights[r] * 0.75;
       if (sheet.hiddenRows[r]) row.hidden = true;
+      if (level) row.outlineLevel = level;
       src?.forEach((raw, c) => {
         const cell = row.getCell(c + 1);
         if (isFormula(raw)) {
           const v = engine.getValue(sheet.id, r, c);
-          const formula = structToA1(raw as string, wb, engine, sheet, r, c).slice(1);
+          const formula = toFileFormula(structToA1(raw as string, wb, engine, sheet, r, c).slice(1));
           const result = isError(v) ? { error: v.code } : v === null ? undefined : v;
-          cell.value = { formula, result } as never;
+          const spill = engine.spillRangeAt(sheet.id, r, c);
+          if (spill && spill.r1 === r && spill.c1 === c && (spill.r2 > r || spill.c2 > c)) {
+            // a dynamic array: the formula with the range it spills into, and the spilled values
+            cell.value = { formula, result, shareType: 'array', ref: rangeToA1(spill) } as never;
+            spillCells.add(colToLetters(c) + (r + 1));
+            for (let rr = spill.r1; rr <= spill.r2; rr++) for (let cc = spill.c1; cc <= spill.c2; cc++) {
+              if (rr === r && cc === c) continue;
+              const sv = engine.getValue(sheet.id, rr, cc);
+              if (sv !== null && sv !== undefined && !isError(sv)) ws.getCell(rr + 1, cc + 1).value = sv as never;
+            }
+          } else cell.value = { formula, result } as never;
         } else if (raw !== null && raw !== undefined) {
           cell.value = raw as never;
         }
@@ -173,13 +203,13 @@ export async function exportXlsx(wb: Workbook, engine: CalcEngine, opts: ExportO
         ...(dv.inputMessage ? { showInputMessage: dv.showInput !== false, prompt: dv.inputMessage } : {}), ...(dv.inputTitle ? { promptTitle: dv.inputTitle } : {}),
       };
       if (rule.kind === 'list') Object.assign(spec, { type: 'list', formulae: [rule.source.startsWith('=') ? structToA1(rule.source, wb, engine, sheet, dv.range.r1, dv.range.c1).slice(1) : `"${rule.source}"`] });
-      else if (rule.kind === 'custom') Object.assign(spec, { type: 'custom', formulae: [rule.formula.replace(/^=/, '')] });
+      else if (rule.kind === 'custom') Object.assign(spec, { type: 'custom', formulae: [toFileFormula(rule.formula.replace(/^=/, ''))] });
       else Object.assign(spec, { type: rule.kind, operator: DV_OPS_OUT[rule.op], formulae: rule.v2 !== undefined && (rule.op === 'between' || rule.op === 'notBetween') ? [rule.v1, rule.v2] : [rule.v1] });
       let n = 0;
       for (let r = dv.range.r1; r <= Math.min(dv.range.r2, dv.range.r1 + 20000) && n < 20000; r++) for (let c = dv.range.c1; c <= dv.range.c2; c++, n++) ws.getCell(r + 1, c + 1).dataValidation = spec as never;
     }
-    // charts → pictures at the same place
-    if (opts.chartImage) for (const ch of sheet.charts ?? []) {
+    // charts as pictures at the same place (when asked; otherwise they go in as real Excel charts below)
+    if (opts.chartsAsPictures && opts.chartImage) for (const ch of sheet.charts ?? []) {
       const url = opts.chartImage(ch);
       if (!url) continue;
       const id = book.addImage({ base64: url, extension: 'png' });
@@ -197,16 +227,55 @@ export async function exportXlsx(wb: Workbook, engine: CalcEngine, opts: ExportO
       ws.addImage(id, { tl: pixelToAnchor(sheet, o.x, o.y), ext: { width: o.w, height: o.h }, editAs: 'oneCell' } as never);
     }
     await writeSheetExtras(ws as never, sheet);
-    const t = wb.tables.find(x => x.sheetId === sheet.id);
+    // real tables carry their own filter; the others keep a sheet filter
+    const t = wb.tables.find(x => x.sheetId === sheet.id && !tables.some(p => p.table.id === x.id));
     if (t) ws.autoFilter = { from: { row: t.headerRow + 1, column: t.c1 + 1 }, to: { row: t.endRow + 1, column: t.c2 + 1 } };
   }
+  // range names go through ExcelJS; constants, formulas and named LAMBDAs are added to the file afterwards
+  const otherNames: { name: string; body: string; comment?: string }[] = [];
   for (const n of wb.names ?? []) {
-    // only range names can be written through ExcelJS; constants stay in MeeBI
-    if (!/!\$?[A-Z]+\$?\d+/.test(n.ref)) continue;
-    try { book.definedNames.add(n.ref, n.name); } catch { /* unsupported reference */ }
+    let ok = false;
+    if (/^'?[^!]+'?!\$?[A-Z]+\$?\d+(:\$?[A-Z]+\$?\d+)?$/i.test(n.ref.trim())) { try { book.definedNames.add(n.ref, n.name); ok = true; } catch { /* written below */ } }
+    if (!ok) otherNames.push({ name: n.name, body: n.ref.replace(/^=/, ''), comment: n.comment });
+  }
+  // pivots: a sheet each with the numbers, plus a real Excel PivotTable over the source table
+  const pivots = wb.pivots?.length ? planPivots(wb, new Model(wb, engine), wb.sheets.map(s => s.name)) : [];
+  for (const p of pivots) {
+    const ws = book.addWorksheet(p.sheetName);
+    p.rows.forEach((row, r) => row.forEach((v, c) => {
+      if (v === null || v === undefined || v === '') return;
+      const cell = ws.getCell(r + 1, c + 1);
+      cell.value = v as never;
+      const nf = r > p.top && r < p.top + p.height ? p.formats[c] : undefined;
+      if (nf && typeof v === 'number') cell.numFmt = excelSafeFormat(nf);
+      if (r === p.top || (r < p.top && c === 0) || (r === p.top + p.height - 1 && p.rows[r][0] === 'Grand Total')) cell.font = { bold: true };
+    }));
+    ws.getColumn(1).width = Math.min(50, Math.max(14, ...p.rows.map(r => String(r[0] ?? '').length + 2)));
+    for (let c = 2; c <= p.width; c++) ws.getColumn(c).width = 16;
+  }
+  // real Excel charts; charts built from fields read their numbers from a hidden sheet
+  const helperName = helperSheetName(wb, pivots.map(p => p.sheetName));
+  const charts = opts.chartsAsPictures ? { plans: [], helperRows: [] } : planCharts(wb, engine, helperName);
+  if (charts.helperRows.length) {
+    const ws = book.addWorksheet(helperName, { state: 'hidden' });
+    charts.helperRows.forEach((row, r) => row.forEach((v, c) => { if (v !== null && v !== undefined && v !== '') ws.getCell(r + 1, c + 1).value = v as never; }));
   }
   let buf: BlobPart = await book.xlsx.writeBuffer() as ArrayBuffer;
-  if (wb.sheets.some(sh => sh.sparklines?.length)) buf = await addSparklines(buf as ArrayBuffer, wb) as Uint8Array<ArrayBuffer>;
+  if (wb.sheets.some(sh => sh.sparklines?.length) || charts.plans.length || pivots.some(p => p.native) || [...dynamic.values()].some(x => x.size) || otherNames.length || tables.length || wb.sheets.some(sh => sh.rowLevels || sh.colLevels)) {
+    const JSZip = ((await import('jszip')) as unknown as { default: typeof import('jszip') }).default;
+    const zip = await JSZip.loadAsync(buf as ArrayBuffer);
+    await addSparklines(zip, wb);
+    await addNativeCharts(zip, wb.sheets, charts.plans, ch => opts.chartColors?.(ch) ?? []);
+    await addNativePivots(zip, pivots.map((plan, i) => ({ plan, sheetIndex: wb.sheets.length + i })));
+    await markDynamicArrays(zip, dynamic);
+    await addDefinedNames(zip, otherNames);
+    await addTableParts(zip, tables);
+    for (const [i, sh] of wb.sheets.entries()) {
+      const f = zip.file(`xl/worksheets/sheet${i + 1}.xml`);
+      if (f && (sh.rowLevels || sh.colLevels)) zip.file(`xl/worksheets/sheet${i + 1}.xml`, outlineXml(await f.async('string'), sh));
+    }
+    buf = await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' }) as Uint8Array<ArrayBuffer>;
+  }
   // a workbook opened from an .xlsm gets its VBA project back
   if (wb.vbaProject) return new Blob([await addVbaProject(buf as ArrayBuffer, wb.vbaProject) as Uint8Array<ArrayBuffer>], { type: 'application/vnd.ms-excel.sheet.macroEnabled.12' });
   return new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
@@ -217,9 +286,7 @@ export async function exportXlsx(wb: Workbook, engine: CalcEngine, opts: ExportO
  * each worksheet with sparklines gets Excel's own sparkline extension, so
  * they stay live in Excel (they redraw when the numbers change).
  */
-async function addSparklines(buf: ArrayBuffer, wb: Workbook): Promise<Uint8Array> {
-  const JSZip = ((await import('jszip')) as unknown as { default: typeof import('jszip') }).default;
-  const zip = await JSZip.loadAsync(buf);
+async function addSparklines(zip: import('jszip'), wb: Workbook) {
   const a1 = (r: number, c: number) => `$${colToLetters(c)}$${r + 1}`;
   for (let i = 0; i < wb.sheets.length; i++) {
     const sheet = wb.sheets[i];
@@ -230,7 +297,6 @@ async function addSparklines(buf: ArrayBuffer, wb: Workbook): Promise<Uint8Array
     const xml = await file.async('string');
     zip.file(path, addExtToWorksheetXml(xml, sparklineExtXml(sheet.sparklines, quoteSheetName(sheet.name), a1)));
   }
-  return zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
 }
 
 /** Pixel offset from A1 → fractional col/row anchor for images. */

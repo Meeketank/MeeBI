@@ -3,11 +3,12 @@ import { askText } from './ask';
 // shared by the pivot builder and the report editor.
 
 import { useMemo, useState, type ReactNode } from 'react';
-import { ChevronDown, ChevronRight, Hash, Type, Calendar, Calculator, ToggleLeft, Search, X, GripVertical, Plus, Table2 } from 'lucide-react';
+import { ChevronDown, ChevronRight, Hash, Type, Calendar, Calculator, ToggleLeft, Search, X, GripVertical, Plus, Table2, Folder, ListTree, SlidersHorizontal } from 'lucide-react';
 import { useStore } from '../store/store';
 import type { FieldRef, Agg, DateLevel } from '../engine/types';
 import { AGG_LABEL, LEVEL_LABEL, type ColType } from '../engine/model';
 import { Popover, MenuList, cx, closedJustNowBy, type AnchorRect, type MenuItem } from './common';
+import { perspectiveScope, pickedField } from '../engine/modelExtras';
 
 const DND = 'application/x-meebi-field';
 
@@ -46,8 +47,31 @@ export function FieldList({ onPick, compact }: { onPick?: (f: FieldRef, type: Co
   const [q, setQ] = useState('');
   const [closed, setClosed] = useState<Record<string, boolean>>({});
   const ql = q.toLowerCase();
+  // perspectives, hierarchies, field parameters and display folders (Data model > Model extras)
+  const wb = useStore(s => s.wb);
+  const model = useStore(s => s.model);
+  const [persp, setPersp] = useState('');
+  const scope = perspectiveScope(wb, persp || undefined);
+  const params = (wb.fieldParams ?? []).filter(p => !ql || p.name.toLowerCase().includes(ql));
+  const paramItem = (pid: string): { field: FieldRef; type: ColType | 'measure' } | null => {
+    const p = wb.fieldParams?.find(x => x.id === pid);
+    const f = p && pickedField(p);
+    if (!f) return null;
+    return { field: { ...f, param: pid }, type: f.measure ? 'measure' : model.columnType(f) ?? 'text' };
+  };
+  const byFolder = <T,>(items: T[], folder: (x: T) => string | undefined) => {
+    const groups = new Map<string, T[]>();
+    for (const x of items) { const k = folder(x)?.trim() ?? ''; (groups.get(k) ?? groups.set(k, []).get(k)!).push(x); }
+    return [...groups.entries()].sort((a, b) => (a[0] ? 1 : 0) - (b[0] ? 1 : 0) || a[0].localeCompare(b[0]));
+  };
   return (
     <div className="flex h-full min-h-0 flex-col">
+      {!!wb.perspectives?.length && (
+        <select value={persp} onChange={e => setPersp(e.target.value)} aria-label="Perspective" className="mb-2 h-7 shrink-0 rounded-md border border-slate-300 px-1 text-xs">
+          <option value="">All fields</option>
+          {wb.perspectives.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+        </select>
+      )}
       <div className="relative mb-2 shrink-0">
         <Search className="pointer-events-none absolute left-2 top-2 h-3.5 w-3.5 text-slate-400" />
         <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search fields" className="h-7 w-full rounded-md border border-slate-300 pl-7 pr-2 text-xs focus:border-blue-500 focus:outline-none" />
@@ -56,10 +80,20 @@ export function FieldList({ onPick, compact }: { onPick?: (f: FieldRef, type: Co
         {catalog.length === 0 && (
           <p className="rounded-md bg-amber-50 p-2 text-xs text-amber-800">No tables yet. Select your data in a sheet and use <b>Insert &gt; Table</b> (Ctrl+T), or import a file. Tables are detected automatically.</p>
         )}
-        {catalog.map(({ table, columns, measures, rows }) => {
+        {params.length > 0 && (
+          <div className="mb-1">
+            <div className="flex items-center gap-1 px-1 py-1 text-xs font-semibold text-slate-700"><SlidersHorizontal className="h-3.5 w-3.5 text-violet-600" />Field parameters</div>
+            <div className="ml-4">
+              {params.map(p => { const it = paramItem(p.id); return it && <FieldItem key={p.id} label={p.name} icon={<SlidersHorizontal className="h-3.5 w-3.5 text-violet-500" />} field={it.field} type={it.type} onPick={onPick} />; })}
+            </div>
+          </div>
+        )}
+        {catalog.filter(({ table }) => scope.table(table.id)).map(({ table, columns, measures: allMs, rows }) => {
+          const measures = allMs.filter(m => scope.measure(m.id, table.id));
           const cols = columns.filter(c => !ql || c.name.toLowerCase().includes(ql) || table.name.toLowerCase().includes(ql));
           const ms = measures.filter(m => !ql || m.name.toLowerCase().includes(ql));
-          if (ql && !cols.length && !ms.length) return null;
+          const hs = (wb.hierarchies ?? []).filter(h => h.tableId === table.id && (!ql || h.name.toLowerCase().includes(ql)));
+          if (ql && !cols.length && !ms.length && !hs.length) return null;
           const isClosed = closed[table.id] && !ql;
           return (
             <div key={table.id} className="mb-1">
@@ -71,11 +105,14 @@ export function FieldList({ onPick, compact }: { onPick?: (f: FieldRef, type: Co
               </button>
               {!isClosed && (
                 <div className="ml-4">
-                  {ms.map(m => (
-                    <FieldItem key={m.id} label={m.name} icon={typeIcon('measure')} field={{ measure: m.id }} type="measure" onPick={onPick} />
+                  {hs.map(h => (
+                    <FieldItem key={h.id} label={h.name} icon={<ListTree className="h-3.5 w-3.5 text-blue-600" />} field={{ table: table.id, column: h.levels[0], hier: h.id }} type={columns.find(c => c.name === h.levels[0])?.type ?? 'text'} onPick={onPick} />
                   ))}
-                  {cols.map(c => (
-                    <FieldItem key={c.name} label={c.name} icon={typeIcon(c.type)} field={{ table: table.id, column: c.name }} type={c.type} onPick={onPick} />
+                  {byFolder(ms, m => m.folder).map(([folder, list]) => (
+                    <FolderGroup key={`m${folder}`} folder={folder}>{list.map(m => <FieldItem key={m.id} label={m.name} icon={typeIcon('measure')} field={{ measure: m.id }} type="measure" onPick={onPick} />)}</FolderGroup>
+                  ))}
+                  {byFolder(cols, c => table.columnFolders?.[c.name]).map(([folder, list]) => (
+                    <FolderGroup key={`c${folder}`} folder={folder}>{list.map(c => <FieldItem key={c.name} label={c.name} icon={typeIcon(c.type)} field={{ table: table.id, column: c.name }} type={c.type} onPick={onPick} />)}</FolderGroup>
                   ))}
                 </div>
               )}
@@ -83,6 +120,17 @@ export function FieldList({ onPick, compact }: { onPick?: (f: FieldRef, type: Co
           );
         })}
       </div>
+    </div>
+  );
+}
+
+/** A display folder in the field list ("Money\\Margins" shows as Money / Margins). */
+function FolderGroup({ folder, children }: { folder: string; children: ReactNode }) {
+  if (!folder) return <>{children}</>;
+  return (
+    <div>
+      <div className="flex items-center gap-1 px-1.5 py-[3px] text-[11px] font-medium text-slate-500"><Folder className="h-3.5 w-3.5 text-amber-500" />{folder.split('\\').join(' / ')}</div>
+      <div className="ml-3">{children}</div>
     </div>
   );
 }
@@ -122,7 +170,8 @@ export function FieldWell({ label, role, fields, onChange, max, hint, allowMeasu
 
   const add = (f: FieldRef, type: ColType | 'measure') => {
     if (type === 'measure' && !allowMeasures) { useStore.getState().toast('Measures can only go in value wells.', 'error'); return; }
-    const ref = type === 'measure' ? f : defaultFieldFor(f.table!, f.column!, type, role);
+    // a hierarchy or a field parameter keeps its link, so the visual can drill or switch
+    const ref = type === 'measure' ? f : { ...defaultFieldFor(f.table!, f.column!, type, role), ...(f.hier ? { hier: f.hier } : {}), ...(f.param ? { param: f.param } : {}) };
     const next = max === 1 ? [ref] : [...fields, ref];
     onChange(max ? next.slice(-max) : next);
   };

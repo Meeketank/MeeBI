@@ -10,6 +10,7 @@
 import type { Frame } from '../engine/pipeline';
 import type { Raw } from '../engine/types';
 import { arrowToFrame, type ArrowTable } from './arrowFrame';
+import { csvField } from '../engine/bigQuery';
 
 type Duck = typeof import('@duckdb/duckdb-wasm');
 type AsyncDuckDB = import('@duckdb/duckdb-wasm').AsyncDuckDB;
@@ -22,7 +23,9 @@ export interface BigSource {
   inMemory: boolean;
 }
 
-const MEMORY_LIMIT = 800_000_000;
+// a 1 GB CSV usually takes a third of that in DuckDB's compressed columns; past this (or when
+// memory runs out) the file is read per query instead
+const MEMORY_LIMIT = 1_200_000_000;
 
 let ready: Promise<{ duck: Duck; db: AsyncDuckDB; conn: AsyncConn }> | null = null;
 const sources = new Map<string, BigSource>();
@@ -74,22 +77,56 @@ function readerFor(kind: BigSource['kind'], file: string) {
   return `read_csv_auto(${qs(file)}, sample_size = 20000)`;
 }
 
+/**
+ * How far a long statement has got: DuckDB's own progress when its worker reports it, otherwise an
+ * estimate from the file size and the time so far (it never claims to be finished early).
+ */
+function watchProgress(db: AsyncDuckDB, bytes: number, stage: string, report?: (done: number, stage: string) => void) {
+  if (!report) return () => undefined;
+  const t0 = performance.now();
+  let real = -1;
+  const handlers = (db as unknown as { _onExecutionProgress?: ((p: { percentage: string }) => void)[] })._onExecutionProgress;
+  const onReal = (p: { percentage: string }) => { const x = Number(p.percentage); if (isFinite(x) && x >= 0) real = x / 100; };
+  handlers?.push(onReal);
+  const expected = 1.5 + bytes / 60e6;   // seconds; a rough rate for reading text in the browser
+  const timer = setInterval(() => {
+    const secs = (performance.now() - t0) / 1000;
+    report(Math.min(0.97, real >= 0 ? real : 1 - Math.exp(-secs / expected)), `${stage} (${Math.round(secs)} s)`);
+  }, 250);
+  return () => { clearInterval(timer); if (handlers) { const i = handlers.indexOf(onReal); if (i >= 0) handlers.splice(i, 1); } };
+}
+
 /** Make a file queryable as a view. The file stays on disk and is read in slices. */
-export async function openBigFile(file: File, name?: string): Promise<BigSource> {
+export async function openBigFile(file: File, name?: string, onProgress?: (done: number, stage: string) => void): Promise<BigSource> {
   const kind = bigFileKind(file.name);
   if (!kind) throw new Error(`${file.name} is not a CSV, Parquet or JSON file.`);
+  onProgress?.(0.02, 'Starting the big-data engine');
   const { duck, db, conn } = await engine();
   const view = name ?? viewName(file.name);
   const registered = `${view}__${file.name.replace(/[^A-Za-z0-9._-]/g, '_')}`;
   await db.registerFileHandle(registered, file, duck.DuckDBDataProtocol.BROWSER_FILEREADER, true);
-  const inMemory = kind !== 'parquet' && file.size <= MEMORY_LIMIT;
+  let inMemory = kind !== 'parquet' && file.size <= MEMORY_LIMIT;
   await conn.query(`DROP VIEW IF EXISTS ${qi(view)}`).catch(() => undefined);
   await conn.query(`DROP TABLE IF EXISTS ${qi(view)}`).catch(() => undefined);
-  await conn.query(`CREATE ${inMemory ? 'TABLE' : 'VIEW'} ${qi(view)} AS SELECT * FROM ${readerFor(kind, registered)}`);
-  const desc = await conn.query(`DESCRIBE ${qi(view)}`) as unknown as ArrowTable;
-  const d = arrowToFrame(desc);
-  const columns = d.rows.map(r => ({ name: String(r[0]), type: String(r[1]) }));
-  const count = arrowToFrame(await conn.query(`SELECT COUNT(*) FROM ${qi(view)}`) as unknown as ArrowTable);
+  await conn.query('SET enable_progress_bar = true').catch(() => undefined);
+  await conn.query('SET enable_progress_bar_print = false').catch(() => undefined);
+  const mb = (file.size / 1e6).toFixed(file.size < 1e7 ? 1 : 0);
+  const stop = watchProgress(db, inMemory ? file.size : file.size / 4, inMemory ? `Reading ${mb} MB into the columnar store` : `Counting the rows of ${mb} MB`, onProgress);
+  let columns: BigColumn[], count: Frame;
+  try {
+    try { await conn.query(`CREATE ${inMemory ? 'TABLE' : 'VIEW'} ${qi(view)} AS SELECT * FROM ${readerFor(kind, registered)}`); }
+    catch (e) {
+      if (!inMemory || !/memory|allocat/i.test((e as Error).message ?? '')) throw e;
+      // not enough memory to hold it: read it from the file per query instead
+      inMemory = false;
+      await conn.query(`DROP TABLE IF EXISTS ${qi(view)}`).catch(() => undefined);
+      await conn.query(`CREATE VIEW ${qi(view)} AS SELECT * FROM ${readerFor(kind, registered)}`);
+    }
+    const desc = await conn.query(`DESCRIBE ${qi(view)}`) as unknown as ArrowTable;
+    columns = arrowToFrame(desc).rows.map(r => ({ name: String(r[0]), type: String(r[1]) }));
+    count = arrowToFrame(await conn.query(`SELECT COUNT(*) FROM ${qi(view)}`) as unknown as ArrowTable);
+  } finally { stop(); }
+  onProgress?.(0.98, 'Ready');
   const src: BigSource = { name: view, fileName: file.name, kind, rows: Number(count.rows[0]?.[0] ?? 0), columns, bytes: file.size, inMemory };
   sources.set(view, src);
   return src;
@@ -97,15 +134,31 @@ export async function openBigFile(file: File, name?: string): Promise<BigSource>
 
 export const bigSources = () => [...sources.values()];
 
-/** Copy a workbook table into the engine so SQL can join it with big files. */
+/**
+ * Copy a workbook table into the engine so SQL can join it with big files. It goes in as CSV,
+ * which DuckDB reads by itself (JSON would need an extension downloaded from the internet).
+ */
 export async function loadFrameIntoEngine(name: string, f: Frame): Promise<void> {
-  const { db, conn } = await engine();
-  const file = `__wb_${name}.json`;
-  const recs = f.rows.map(r => Object.fromEntries(f.headers.map((h, i) => [h, r[i] ?? null])));
-  await db.registerFileText(file, JSON.stringify(recs));
-  await conn.query(`CREATE OR REPLACE TABLE ${qi(name)} AS SELECT * FROM read_json_auto(${qs(file)}, format = 'array')`);
-  await db.dropFile(file);
+  const file = `__wb_${name.replace(/[^A-Za-z0-9_]/g, '_')}.csv`;
+  const csv = [f.headers.map(csvField).join(','), ...f.rows.map(r => f.headers.map((_, i) => csvField(r[i] ?? null)).join(','))].join('\n');
+  await runWithCsv(file, csv, `CREATE OR REPLACE TABLE ${qi(name)} AS SELECT * FROM read_csv(${qs(file)}, header = true, quote = '"', escape = '"', sample_size = -1)`);
 }
+
+/** Register CSV text as a file, run the SQL that reads it, then let the file go. */
+export async function runWithCsv(file: string, csv: string, sql: string): Promise<void> {
+  const { db, conn } = await engine();
+  await db.registerFileText(file, csv);
+  try { await conn.query(sql); } finally { await db.dropFile(file).catch(() => undefined); }
+}
+
+/** Run a query and bring back every row (for small results: a visual's groups, one page of a big table). */
+export async function queryFrame(sql: string): Promise<Frame> {
+  const { conn } = await engine();
+  return arrowToFrame(await conn.query(sql) as unknown as ArrowTable);
+}
+
+/** Is a view still open in this session (a browser forgets picked files when the page reloads)? */
+export const bigSourceOpen = (view: string) => sources.has(view);
 
 export interface SqlResult { frame: Frame; total: number; ms: number; truncated: boolean }
 

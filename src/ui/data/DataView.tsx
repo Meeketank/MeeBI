@@ -15,6 +15,7 @@ import { DescribeMeasure, QuickMeasureDialog, WhatIfDialog, DaxSuggest, formatFo
 import { ModelDiagram, RelationshipEditor, uniqueness, CARD_LABEL } from './ModelDiagram';
 import { CalendarDialog, CalcGroupsPanel, useDataNav } from './ModelTools';
 import { DaxEditor, type DaxEditorHandle } from './DaxEditor';
+import { daxEnglish } from '../../engine/explainEnglish';
 
 export function DataView() {
   const tables = useStore(s => s.wb.tables);
@@ -39,6 +40,7 @@ export function DataView() {
         {([['tables', 'Tables & columns', <Table2 key="t" className="h-4 w-4" />], ['relationships', 'Model & relationships', <Link2 key="r" className="h-4 w-4" />], ['measures', 'Measures', <Calculator key="m" className="h-4 w-4" />], ['calcGroups', 'Calculation groups', <Layers key="c" className="h-4 w-4" />]] as const).map(([id, label, icon]) => (
           <button type="button" key={id} onClick={() => setTab(id)} className={cx('-mb-px flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2.5 text-sm', tab === id ? 'border-blue-600 font-medium text-blue-700' : 'border-transparent text-slate-600 hover:text-slate-900')}>{icon}{label}</button>
         ))}
+        <button type="button" onClick={() => useUi.getState().open('modelExtras')} title="Hierarchies, roles (row-level security), field parameters, perspectives and calculated tables" className="-mb-px flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 border-transparent px-3 py-2.5 text-sm text-slate-600 hover:text-slate-900"><Folder className="h-4 w-4" />Model extras</button>
       </div>
       {tab === 'tables' && (
         <div className="flex min-h-0 flex-1 flex-col md:flex-row">
@@ -364,7 +366,7 @@ function Measures() {
                   {ms.filter(m => folderPath(m.folder) === f).map(m => {
                     const v = values.get(m.id) ?? null;
                     return (
-                      <button type="button" key={m.id} onClick={() => setSelId(m.id)} className={cx('mb-0.5 flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm', m.id === selId ? 'bg-blue-600 text-white' : 'text-slate-700 hover:bg-slate-200/70')} style={f ? { paddingLeft: 20 } : undefined}>
+                      <button type="button" key={m.id} onClick={() => setSelId(m.id)} title={daxEnglish(m.formula, { isMeasure: n => measures.some(x => x.name.toLowerCase() === n.toLowerCase()) }) ?? m.formula} className={cx('mb-0.5 flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm', m.id === selId ? 'bg-blue-600 text-white' : 'text-slate-700 hover:bg-slate-200/70')} style={f ? { paddingLeft: 20 } : undefined}>
                         <Calculator className="h-3.5 w-3.5 shrink-0" /><span className="flex-1 truncate">{m.name}</span>
                         <span className={cx('text-xs tabular-nums', m.id === selId ? 'text-blue-100' : isError(v) ? 'text-red-600' : 'text-slate-500')}>{formatValue(v, m.format ?? '#,##0.##').text}</span>
                       </button>

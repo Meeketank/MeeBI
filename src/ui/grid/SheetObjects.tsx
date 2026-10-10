@@ -17,6 +17,7 @@ import { panesFor, toolbarTop, toolbarRight, placeInView, type ObjPane } from '.
 import { Modal, Btn, TextInput, Field, Select, Checkbox, cx } from '../common';
 import { useEdit } from './edit';
 import { HeaderFooterDialog } from './SheetPrint';
+import { SheetButton } from './SheetButton';
 
 const SWATCHES = ['#ffffff', '#f2f2f2', '#000000', '#1f3864', '#4472c4', '#5b9bd5', '#70ad47', '#ffc000', '#ed7d31', '#c00000', '#7030a0', 'transparent'];
 
@@ -195,7 +196,7 @@ function ObjectBox({ o, sheet, zoom, pane, primary, selected, editing, onSelect,
 
   const onPointerDown = (e: React.PointerEvent, mode: 'move' | 'size') => {
     if (e.button !== 0 || editing) return;
-    if (interactive && mode === 'move' && (e.target as HTMLElement).closest('[data-slicer-item]')) return;
+    if ((interactive || o.kind === 'button') && mode === 'move' && (e.target as HTMLElement).closest('[data-slicer-item]')) return;
     e.stopPropagation();
     if (!selected) onSelect();
     boxRef.current?.focus();
@@ -234,6 +235,7 @@ function ObjectBox({ o, sheet, zoom, pane, primary, selected, editing, onSelect,
       {textual && <TextObject o={o} w={g.w * zoom} h={g.h * zoom} zoom={zoom} editing={editing} onDone={text => { onEdit(false); if (text !== (o.text ?? '')) update({ text }, 'Edit text'); }} />}
       {o.kind === 'slicer' && <SlicerBody o={o} sheet={sheet} zoom={zoom} />}
       {o.kind === 'timeline' && <TimelineBody o={o} sheet={sheet} zoom={zoom} />}
+      {o.kind === 'button' && <SheetButton o={o} zoom={zoom} />}
       {selected && primary && !editing && (
         <>
           <div className="absolute z-[1] flex items-center gap-0.5 whitespace-nowrap rounded-md border border-slate-200 bg-white p-0.5 shadow" style={{ top: toolbarTop(pane, pos.top, pos.height), right: toolbarRight(pane, pos.left, pos.width, 300) }} onPointerDown={e => e.stopPropagation()}>

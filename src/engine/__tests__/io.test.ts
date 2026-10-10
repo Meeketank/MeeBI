@@ -13,14 +13,16 @@ it('round-trips the sample workbook through .xlsx', async () => {
   const blob = await exportXlsx(wb, eng);
   const buf = new Uint8Array(await blob.arrayBuffer());
   const res = importSpreadsheet(buf);
-  expect(res.sheets.map(s => s.name)).toEqual(['Sales', 'Customers', 'Products']);
+  expect(res.sheets.map(s => s.name).slice(0, 3)).toEqual(['Sales', 'Customers', 'Products']);
+  // each pivot comes along as its own sheet (an Excel PivotTable with its numbers)
+  expect(res.sheets.slice(3).map(s => s.name)).toEqual(wb.pivots.map(p => expect.stringMatching(new RegExp('^Pivot ' + p.name.slice(0, 5)))));
   const back = mergeImport(createWorkbook(), res, true);
   const eng2 = new CalcEngine(back);
   const s0 = back.sheets[0];
   // structured refs were rewritten to A1 refs and still compute the same values
   expect(String(s0.rows[1][6])).toMatch(/^=E2\*XLOOKUP\(D2,Products!\$A\$2:\$A\$9/);
   for (let r = 1; r <= 5; r++) expect(eng2.getValue(s0.id, r, 6)).toBe(eng.getValue(wb.sheets[0].id, r, 6));
-  expect(back.tables.length).toBe(3);
+  expect(back.tables.filter(t => back.sheets.findIndex(s => s.id === t.sheetId) < 3).length).toBe(3);
   expect(s0.colStyles[1]?.nf ?? s0.styles['1:1']?.nf).toMatch(/yy/);
 });
 

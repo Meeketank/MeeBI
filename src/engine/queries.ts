@@ -3,6 +3,7 @@
 // the file unless the user ticks "Save in this workbook".
 
 import type { QueryStep } from './pipeline';
+import type { IncrementalRefresh } from './incremental';
 
 export type DbKind = 'postgres' | 'mysql' | 'sqlserver' | 'sqlite';
 
@@ -50,6 +51,8 @@ export interface SavedQuery {
   tableId?: string;
   loadedAt?: number;
   rows?: number;
+  /** refresh only brings in rows past the highest value of this column, and adds them to the table */
+  incremental?: IncrementalRefresh;
 }
 
 export const SOURCE_LABEL: Record<QuerySource['kind'], string> = {

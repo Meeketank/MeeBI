@@ -14,6 +14,7 @@ import { FormulaSyntaxError, type Node } from './formula/parser';
 import { daxToFormula } from './dax';
 import { calendarRows, modelDateRange, wholeYears, fiscalStart } from './calendar';
 import { ITEM_SPLIT } from './conditions';
+import { moreDax, type DaxApi } from './daxMore';
 
 export type ColType = 'number' | 'date' | 'text' | 'bool';
 
@@ -162,6 +163,42 @@ export interface FilterSpec extends VisualFilter { }
 export class Model {
   private cache = new Map<string, { gen: number; wb: Workbook; ds: Dataset }>();
   constructor(public wb: Workbook, public engine: CalcEngine) {}
+  /** "View as": a row-level security role (and the user name USERPRINCIPALNAME() returns). */
+  viewAs?: { role?: string; user?: string };
+  private roleKey = '';
+  private roleCache: VisualFilter[] = [];
+  private inRole = false;
+
+  /** The rows a role may see, as filters on each table it limits (empty when not viewing as a role). */
+  roleFilters(): VisualFilter[] {
+    const role = this.viewAs?.role ? this.wb.roles?.find(r => r.id === this.viewAs!.role) : undefined;
+    if (!role || this.inRole) return [];
+    const key = `${role.id}|${JSON.stringify(role.filters)}|${this.engine.generation}|${this.viewAs?.user ?? ''}|${this.wb.tables.length}`;
+    if (key === this.roleKey) return this.roleCache;
+    this.inRole = true;
+    const out: VisualFilter[] = [];
+    try {
+      for (const [tid, dax] of Object.entries(role.filters)) {
+        if (!dax.trim() || !this.table(tid)) continue;
+        const ast = parseCached('=' + daxToFormula(dax));
+        const all = this.tableRows(tid, null);
+        const keep: string[] = [];
+        if (!(ast instanceof FormulaSyntaxError)) for (let i = 0; i < all.h; i++) {
+          let v: Value;
+          try { v = scalar(evaluate(ast, this.measureCtx([], 1, { t: all, i }), registry)); } catch { v = false; }
+          if (v === true || (typeof v === 'number' && v !== 0)) keep.push(String(all.base!.idx[i]));
+        }
+        out.push({ field: { table: tid, column: ROWID }, values: keep });
+      }
+    } finally { this.inRole = false; }
+    this.roleKey = key; this.roleCache = out;
+    return out;
+  }
+
+  /** Rows a role leaves of a table when every other filter is cleared (ALL still respects security). */
+  private secureMask(tid: string): Mask | undefined {
+    return this.viewAs?.role && !this.inRole ? this.masksFor([]).get(tid) : undefined;
+  }
 
   setWorkbook(wb: Workbook) { this.wb = wb; }
 
@@ -381,6 +418,8 @@ export class Model {
 
   /** Compute a row mask per table for a set of filters, with relationship propagation. */
   masks(filters: VisualFilter[]): Map<string, Mask> {
+    const secure = this.roleFilters();
+    if (secure.length) filters = [...secure, ...filters];
     const out = new Map<string, Mask>();
     const get = (tid: string) => {
       let m = out.get(tid);
@@ -466,7 +505,7 @@ export class Model {
   /** Row masks for a filter context, memoised per recalculation generation. */
   masksFor(filters: VisualFilter[]): Map<string, Mask> {
     if (this.maskGen !== this.engine.generation) { this.maskCache.clear(); this.maskGen = this.engine.generation; }
-    const key = JSON.stringify(filters);
+    const key = (this.viewAs?.role && !this.inRole ? this.viewAs.role + '\u0002' : '') + JSON.stringify(filters);
     let m = this.maskCache.get(key);
     if (!m) {
       m = this.masks(filters);
@@ -525,7 +564,7 @@ export class Model {
   /** Rows of a table visible under a filter context, as a table value. */
   private tableRows(tid: string, filters: VisualFilter[] | null, c1?: number, c2?: number): DaxTable {
     const ds = this.dataset(tid)!;
-    const mask = filters ? this.masksFor(filters).get(tid) : undefined;
+    const mask = filters ? this.masksFor(filters).get(tid) : this.secureMask(tid);
     const idx: number[] = [];
     for (let i = 0; i < ds.rowCount; i++) if (!mask || mask[i]) idx.push(i);
     const a = c1 ?? 0, b = c2 ?? ds.headers.length - 1;
@@ -615,6 +654,8 @@ export class Model {
     const r = evaluate(n, ctx, registry);
     if (r instanceof DaxTable) return r;
     if (isError(r)) throw r;
+    // a DAX list {"a", "b"} is a one column table
+    if (r instanceof Matrix && n.k === 'arr' && r.h === 1 && r.w > 1) return new DaxTable(r.rows[0].map(v => [v]), [{ column: 'Value' }]);
     if (r instanceof Matrix) return new DaxTable(r.rows, Array.from({ length: r.w }, (_, i) => ({ column: i ? `Value${i + 1}` : 'Value' })));
     return new DaxTable([[r]], [{ column: 'Value' }]);
   }
@@ -625,7 +666,7 @@ export class Model {
     if (cols.some(c => c.table.id !== tid)) throw new CellError('#VALUE!', 'All columns must come from the same table');
     const ds = this.dataset(tid)!;
     const idx = cols.map(c => { const x = this.column(tid, c.column); if (!x) throw new CellError('#REF!', `No column ${c.table.name}[${c.column}]`); return x.idx; });
-    const mask = filters ? this.masksFor(filters).get(tid) : undefined;
+    const mask = filters ? this.masksFor(filters).get(tid) : this.secureMask(tid);
     const seen = new Set<string>();
     const rows: Value[][] = [];
     for (let i = 0; i < ds.rowCount; i++) {
@@ -1050,10 +1091,34 @@ export class Model {
       case 'USERELATIONSHIP': case 'CROSSFILTER': case 'KEEPFILTERS': case 'TREATAS':
         if (name === 'KEEPFILTERS' && args[0]) return evaluate(args[0], caller, registry);
         return new CellError('#VALUE!', `${name}() only works as a filter inside CALCULATE`);
-      case 'USERPRINCIPALNAME': case 'USERNAME': case 'PATH':
-        return new CellError('#N/A', `${name}() is part of Power BI features this app does not have (row-level security)`);
     }
-    return undefined;
+    return moreDax(this.daxApi(caller, filters, depth, row), name, args);
+  }
+
+  /** A DAX table expression (a calculated table) worked out with no filters. */
+  evalTable(dax: string): DaxTable | CellError {
+    const ast = parseCached('=' + daxToFormula(dax));
+    if (ast instanceof FormulaSyntaxError) return new CellError('#NAME?', ast.message);
+    try { return this.tableArg(ast, this.measureCtx([], 0)); } catch (e) { return e instanceof CellError ? e : new CellError('#VALUE!', String((e as Error)?.message ?? e)); }
+  }
+
+  /** What the extra DAX functions (daxMore.ts) need from the model, for one call. */
+  private daxApi(caller: EvalContext, filters: VisualFilter[], depth: number, row?: RowCtx): DaxApi {
+    return {
+      model: this, filters, row, caller,
+      ev: (n, c = caller) => scalar(evaluate(n, c, registry)),
+      evRaw: (n, c = caller) => evaluate(n, c, registry),
+      table: (n, c = caller) => this.tableArg(n, c),
+      rowCtx: (t, i, f = filters) => this.measureCtx(f, depth + 1, { t, i, outer: row }, caller),
+      ctxFor: f => this.measureCtx(f, depth + 1, undefined, caller),
+      columnOf: n => this.columnOf(n),
+      tableOf: n => this.resolveTableRef(n),
+      rowValue: (r, tid, col) => this.rowValue(r, tid, col),
+      tableRows: (tid, f) => this.tableRows(tid, f),
+      distinctOf: (cols, f) => this.distinctOf(cols, f),
+      transition: (f, r) => this.transition(f, r),
+      user: () => this.viewAs?.user || 'me@meebi.local',
+    };
   }
 
   private measureCtx(filters: VisualFilter[], depth: number, row?: RowCtx, outer?: EvalContext): EvalContext {

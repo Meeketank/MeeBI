@@ -9,12 +9,16 @@ import { Grid } from './Grid';
 import { gridViewport } from './objectPanes';
 import { HEADER_H, HEADER_W } from './geometry';
 import { DEFAULT_COL_WIDTH, DEFAULT_ROW_HEIGHT } from '../../engine/workbook';
+import { BigTableView } from '../data/BigTableView';
 
 const MIN = 60;    // a pane smaller than this closes when the divider is let go
 
 export function SplitGrid() {
   const sid = useStore(s => s.activeSheetId);
   const split = useUi(s => s.splits[sid]);
+  // a big table's rows stay in DuckDB: the grid pages through them a window at a time
+  const big = useStore(s => s.wb.tables.find(t => t.big && t.sheetId === sid));
+  if (big) return <BigTableView key={big.id} table={big} />;
   if (!split) return <Grid />;
   return <SplitView key={sid} sid={sid} split={split} />;
 }

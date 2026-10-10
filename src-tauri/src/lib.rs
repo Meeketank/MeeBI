@@ -148,6 +148,8 @@ pub fn run() {
             files::read_file,
             files::save_file,
             files::pick_file,
+            files::pick_folder,
+            files::save_to_folder,
             updates::install_update_now,
             native::native_info,
             data::db_kinds,

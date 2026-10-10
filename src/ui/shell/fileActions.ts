@@ -1,4 +1,5 @@
 import { chartToPng, readerFor } from '../grid/SheetCharts';
+import { CHART_PALETTES } from '../grid/chartConfig';
 import { dataForChart } from '../../engine/sheetChart';
 import { checkDataQuietly, autopilot } from '../insights/Automation';
 import { useStore } from '../../store/store';
@@ -37,15 +38,15 @@ export function pickFile(accept: string): Promise<File | null> {
 
 const isWorkbookFile = (name: string) => /\.(meebi|tank|json)$/i.test(name);
 
-/** Parquet files and very large text files open in Big data (DuckDB) instead of the grid. */
-const BIG_FILE_BYTES = 150_000_000;
+/** Parquet files and very large text files open as big tables: their rows stay in DuckDB. */
+// about a million rows of a typical CSV
+const BIG_FILE_BYTES = 80_000_000;
 function openInBigData(file: File): boolean {
   const parquet = /\.(parquet|pq)$/i.test(file.name);
   if (!parquet && !(file.size > BIG_FILE_BYTES && /\.(csv|tsv|txt)$/i.test(file.name))) return false;
   const s = useStore.getState();
   if (!s.started) s.newWorkbook();
-  if (!parquet) s.toast(`${file.name} is ${(file.size / 1e6).toFixed(0)} MB, so it opened in Big data. Query it with SQL and load only what you need.`, 'info');
-  useUi.getState().open('bigData', { files: [file] });
+  void import('../data/BigTableView').then(m => m.openBigTable(file)).then(t => { if (!t) useUi.getState().open('bigData', { files: [file] }); });
   return true;
 }
 
@@ -155,6 +156,7 @@ export async function exportXlsxFile() {
       chartImage: ch => {
         try { return chartToPng(ch, dataForChart(readerFor(wb, engine, ch.source.sheetId), ch), ch.w, ch.h); } catch { return null; }
       },
+      chartColors: ch => (CHART_PALETTES[ch.palette ?? 0] ?? CHART_PALETTES[0]).colors,
       objectImage: (o, sheet) => objectToPng(o, sheet),
     });
     downloadBlob(blob, `${safeName(wb.name)}.${wb.vbaProject ? 'xlsm' : 'xlsx'}`);

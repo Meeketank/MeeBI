@@ -13,6 +13,9 @@ import { askConfirm, askText } from '../ui/ask';
 import { formatValue } from '../engine/format';
 import { measureFromEnglish } from '../engine/quickMeasures';
 import { financeApi } from './finance-api';
+import { automateApi } from './automate';
+import { modelApi, appApi } from './extras-api';
+import { excelApi } from './excel-api';
 
 /** What sheet.stat / sheet.statBy can work out: the usual five, plus median, mode, spread and more ("p90" is the 90th percentile). */
 export type StatFn = 'sum' | 'average' | 'count' | 'min' | 'max' | 'median' | 'mode' | 'stdev' | 'stdevp' | 'variance' | 'distinct' | 'range' | 'product' | 'geomean' | `p${number}`;
@@ -534,6 +537,14 @@ export function workbookApi() {
     recalculate() { const s = st(); s.engine.fullRecalc(s.wb); useStore.setState({ gen: s.engine.generation }); },
     /** Goal Seek, Solver, data tables, scenarios, statement formats and templates (see MACRO_API_DOC). */
     finance: financeApi(),
+    /** Automations: wb.automate.add({ trigger, actions }), list(), enable(name), run(name) */
+    automate: automateApi(),
+    /** Data model extras: hierarchies, roles, view as, field parameters, perspectives, calculated tables */
+    model: modelApi(),
+    /** The app itself: help, the tour, shortcuts, samples, undo history, high contrast */
+    app: appApi(),
+    /** Group/outline, table Total Row, Watch Window and Evaluate Formula (see MACRO_API_DOC). */
+    excel: excelApi(),
   };
 }
 
@@ -599,6 +610,8 @@ export const MACRO_API_DOC = `// Objects available in a macro:
 // wb.finance.solve({ objective: "B20", goal: "max", vars: "B2:B5", constraints: [{ lhs: "B9", op: "<=", rhs: "100" }] })
 // wb.finance.dataTable({ outputs: ["B20"], colInput: "B5", colValues: [0.08, 0.1, 0.12] })
 // wb.finance.addScenario("Bull", "B3:B4", [0.12, 0.25])   wb.finance.showScenario("Bull")
+// wb.excel.group("3:8")  wb.excel.ungroup("C:E")  wb.excel.collapse("3:8")  wb.excel.expand()  wb.excel.showLevel(1)  wb.excel.clearOutline()
+// wb.excel.totalRow("Sales", true)  wb.excel.setTotal("Sales", "Units", "average")  wb.excel.watch("B10")  wb.excel.evaluate("B10")
 // wb.finance.scale("L")  (units, K, M, B, L, Cr)   wb.finance.negatives("parens", true)   wb.finance.line("total", "B20:F20")
 //
 // Working with data by column heading:

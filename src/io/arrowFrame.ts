@@ -8,7 +8,7 @@ import type { Raw } from '../engine/types';
 // structural types, so this file does not pull Arrow into the main bundle
 interface ArrowType { typeId: number; scale?: number; unit?: number; toString(): string }
 interface ArrowField { name: string; type: ArrowType }
-interface ArrowVector { get(i: number): unknown }
+interface ArrowVector { get(i: number): unknown; isValid?(i: number): boolean }
 export interface ArrowTable { numRows: number; schema: { fields: ArrowField[] }; getChildAt(i: number): ArrowVector | null }
 
 const T_INT = 2, T_FLOAT = 3, T_DECIMAL = 7, T_DATE = 8, T_TIME = 9, T_TIMESTAMP = 10;
@@ -54,7 +54,8 @@ export function arrowToFrame(table: ArrowTable, limit = Infinity): Frame {
   const rows: Raw[][] = new Array(n);
   for (let r = 0; r < n; r++) {
     const row: Raw[] = new Array(fields.length);
-    for (let c = 0; c < fields.length; c++) row[c] = toRaw(cols[c]?.get(r), fields[c].type);
+    // a null date can come back as its raw day number, so the validity bits are checked first
+    for (let c = 0; c < fields.length; c++) { const v = cols[c]; row[c] = v && v.isValid && !v.isValid(r) ? null : toRaw(v?.get(r), fields[c].type); }
     rows[r] = row;
   }
   return { headers: fields.map(f => f.name), rows, formats: fields.map(f => formatFor(f.type)) };

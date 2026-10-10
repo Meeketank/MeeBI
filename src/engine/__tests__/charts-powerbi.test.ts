@@ -6,6 +6,7 @@ import { CalcEngine } from '../calc';
 import { Model } from '../model';
 import { buildPowerBiProject, pbiFormat, daxTable, PBI_VISUAL } from '../../io/powerbi';
 import { makeZip, readZip, crc32 } from '../../io/zip';
+import { validatePbip } from '../../io/pbiValidate';
 import type { Value } from '../types';
 
 describe('chart maths', () => {
@@ -81,55 +82,38 @@ describe('Power BI export', () => {
   const name = out.name;
 
   it('writes a complete Power BI project folder', () => {
-    for (const f of [`${name}.pbip`, `${name}.Report/definition.pbir`, `${name}.Report/report.json`, `${name}.SemanticModel/definition.pbism`, `${name}.SemanticModel/model.bim`, 'README.txt', 'Measures.dax', 'MeeBI theme.json']) expect(files.has(f), f).toBe(true);
+    for (const f of [`${name}.pbip`, `${name}.Report/definition.pbir`, `${name}.Report/definition/report.json`, `${name}.SemanticModel/definition.pbism`, `${name}.SemanticModel/definition/model.tmdl`, 'README.txt', 'Measures.dax', 'MeeBI theme.json']) expect(files.has(f), f).toBe(true);
+    expect(files.has(`${name}.SemanticModel/model.bim`)).toBe(false);
     const pbip = JSON.parse(files.get(`${name}.pbip`)!);
     expect(pbip.artifacts[0].report.path).toBe(`${name}.Report`);
     const pbir = JSON.parse(files.get(`${name}.Report/definition.pbir`)!);
     expect(pbir.datasetReference.byPath.path).toBe(`../${name}.SemanticModel`);
-    expect(files.get('README.txt')).not.toMatch(/—/);
+    expect(files.get('README.txt')).not.toMatch(/\u2014/);
   });
 
   it('carries every table with its data, the relationships and the measures', () => {
-    const bim = JSON.parse(files.get(`${name}.SemanticModel/model.bim`)!);
-    expect(bim.model.tables).toHaveLength(wb.tables.length);
-    expect(bim.model.relationships.length).toBe(wb.relationships.length);
-    const names = new Set(bim.model.tables.map((t: { name: string }) => t.name));
-    for (const r of bim.model.relationships) { expect(names.has(r.fromTable)).toBe(true); expect(names.has(r.toTable)).toBe(true); }
-    const measures = bim.model.tables.flatMap((t: { measures: { name: string }[] }) => t.measures.map(m => m.name));
-    for (const m of wb.measures) expect(measures).toContain(m.name);
-    expect(new Set(measures.map((m: string) => m.toLowerCase())).size).toBe(measures.length);
+    const tables = [...files.keys()].filter(f => f.startsWith(`${name}.SemanticModel/definition/tables/`));
+    expect(tables).toHaveLength(wb.tables.length);
+    const rels = files.get(`${name}.SemanticModel/definition/relationships.tmdl`)!;
+    expect(rels.match(/^relationship /gm)).toHaveLength(wb.relationships.length);
+    const all = tables.map(t => files.get(t)!).join('\n');
+    for (const m of wb.measures) expect(all).toMatch(new RegExp(`\tmeasure '?${m.name}'? =`));
     // the rows travel inside the M query and decode back to the table
-    const t0 = bim.model.tables[0];
-    const m = t0.partitions[0].source.expression.join('\n');
-    const b64 = /Binary\.FromText\("([^"]+)"/.exec(m)![1];
+    const t0 = files.get(`${name}.SemanticModel/definition/tables/${wb.tables[0].name}.tmdl`)!;
+    const b64 = /Binary\.FromText\("([^"]+)"/.exec(t0)![1];
     const rows = JSON.parse(Buffer.from(b64, 'base64').toString('utf8'));
     const ds = model.dataset(wb.tables[0].id)!;
     expect(rows).toHaveLength(ds.rowCount);
-    expect(rows[0]).toHaveLength(ds.headers.length);
-    expect(m).toMatch(/Table\.TransformColumnTypes/);
-    const dateCol = t0.columns.find((c: { dataType: string }) => c.dataType === 'dateTime');
-    if (dateCol) expect(rows[0][t0.columns.indexOf(dateCol)]).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(t0).toMatch(/Table\.TransformColumnTypes/);
+    expect(rows[0][ds.types.indexOf('date')]).toMatch(/^\d{4}-\d{2}-\d{2}$/);
   });
 
-  it('maps every visual to a Power BI visual whose fields point at its query', () => {
-    const rep = JSON.parse(files.get(`${name}.Report/report.json`)!);
-    expect(rep.sections).toHaveLength(wb.reports[0].pages.length);
-    const containers = rep.sections.flatMap((s: { visualContainers: { config: string }[] }) => s.visualContainers);
-    expect(containers.length).toBe(out.visuals);
+  it('maps every visual to a Power BI visual whose fields are in the model', () => {
+    const visuals = [...files.keys()].filter(f => f.endsWith('/visual.json'));
+    expect(visuals.length).toBe(out.visuals);
     expect(out.visuals).toBe(wb.reports[0].pages.reduce((n, p) => n + p.visuals.length, 0));
-    const bim = JSON.parse(files.get(`${name}.SemanticModel/model.bim`)!);
-    const fields = new Set<string>(bim.model.tables.flatMap((t: { name: string; columns: { name: string }[]; measures: { name: string }[] }) => [...t.columns, ...t.measures].map(c => `${t.name}.${c.name}`)));
-    for (const c of containers) {
-      const cfg = JSON.parse(c.config);
-      const sv = cfg.singleVisual;
-      expect(Object.values(PBI_VISUAL)).toContain(sv.visualType);
-      if (sv.visualType === 'textbox') continue;
-      const names = new Set(sv.prototypeQuery.Select.map((x: { Name: string }) => x.Name));
-      for (const role of Object.values(sv.projections) as { queryRef: string }[][]) for (const p of role) expect(names.has(p.queryRef), p.queryRef).toBe(true);
-      for (const n of names) expect(fields.has(n as string), n as string).toBe(true);
-      const aliases = new Set(sv.prototypeQuery.From.map((f: { Name: string }) => f.Name));
-      for (const sel of sv.prototypeQuery.Select) expect(aliases.has((sel.Column ?? sel.Measure).Expression.SourceRef.Source)).toBe(true);
-    }
+    for (const v of visuals) expect(Object.values(PBI_VISUAL)).toContain(JSON.parse(files.get(v)!).visual.visualType);
+    expect(validatePbip(out.entries).problems).toEqual([]);
   });
 
   it('converts formats and quotes table names for DAX', () => {

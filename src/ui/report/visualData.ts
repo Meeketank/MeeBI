@@ -5,6 +5,7 @@ import { runQuery, type QueryResult, type QueryInput } from '../../engine/query'
 import type { Model } from '../../engine/model';
 import { useScheduled, computeNow } from './schedule';
 import { DEFAULT_THEME } from '../../engine/reportTheme';
+import { useBigVisualQuery } from './bigVisual';
 
 /** The colours of the report being shown. */
 export const ThemeContext = createContext<ReportTheme>(DEFAULT_THEME);
@@ -109,8 +110,11 @@ export function visualResult(model: Model, gen: number, v: Visual, filters: Visu
 export function useVisualQuery(v: Visual, filters: VisualFilter[]): { res: QueryResult | null | undefined; pending: boolean } {
   const model = useStore(s => s.model);
   const q = visualQueryInput(model, v, filters);
-  const { value, pending } = useScheduled(visualQueryKey(v, filters), () => (q ? runQuery(model, q) : null), !!q);
+  // a visual on a big table runs in DuckDB
+  const big = useBigVisualQuery(q, visualQueryKey(v, filters));
+  const { value, pending } = useScheduled(visualQueryKey(v, filters), () => (q ? runQuery(model, q) : null), !!q && !big.active);
   if (!q) return { res: null, pending: false };
+  if (big.active) return { res: big.res, pending: big.pending };
   return { res: value, pending };
 }
 

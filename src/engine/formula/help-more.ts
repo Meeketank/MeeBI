@@ -179,7 +179,7 @@ export const MORE_HELP: [string, string, string, string][] = [
   ['PIVOTBY', 'PIVOTBY(row_fields, col_fields, values, function, [field_headers], [row_total_depth], [row_sort_order], [col_total_depth], [col_sort_order], [filter_array])', 'A pivot table as a formula: rows by columns with totals.', 'Lookup'],
   ['LOOKUP', 'LOOKUP(lookup_value, lookup_vector, [result_vector])', 'Finds the last value not above the one you look for in sorted data.', 'Lookup'],
   ['TRIMRANGE', 'TRIMRANGE(range, [trim_rows], [trim_cols])', 'Cuts empty rows and columns off the edges of a range.', 'Lookup'],
-  ['IMAGE', 'IMAGE(source, [alt_text], [sizing], [height], [width])', 'In Excel, a picture in a cell. MeeBI shows its alt text or link.', 'Lookup'],
+  ['IMAGE', 'IMAGE(source, [alt_text], [sizing], [height], [width])', 'Shows a picture from a web link (or a data: picture) in the cell. Sizing: 0 fit, 1 fill, 2 original size, 3 your height and width. Its value is the alt text.', 'Lookup'],
 
   // Text
   ['ASC', 'ASC(text)', 'Full-width (double-byte) letters to half-width.', 'Text'],
@@ -207,8 +207,8 @@ export const MORE_HELP: [string, string, string, string][] = [
   ['T', 'T(value)', 'The value if it is text, otherwise empty text.', 'Text'],
   ['UNICHAR', 'UNICHAR(number)', 'The Unicode character for a number.', 'Text'],
   ['UNICODE', 'UNICODE(text)', 'Unicode number of the first character.', 'Text'],
-  ['DETECTLANGUAGE', 'DETECTLANGUAGE(text)', 'Needs Microsoft\'s online translator; not available offline.', 'Text'],
-  ['TRANSLATE', 'TRANSLATE(text, [source_language], [target_language])', 'Needs Microsoft\'s online translator; not available offline.', 'Text'],
+  ['DETECTLANGUAGE', 'DETECTLANGUAGE(text)', 'The language of a piece of text as a code (en, fr, hi, zh-Hans...). Works offline from the writing system and common words.', 'Text'],
+  ['TRANSLATE', 'TRANSLATE(text, [source_language], [target_language])', 'Needs an online translation service, which MeeBI never calls, so it returns #N/A. DETECTLANGUAGE works offline.', 'Text'],
 
   // Date and time
   ['DAYS360', 'DAYS360(start_date, end_date, [method])', 'Days between dates on a 360-day year.', 'Date & Time'],

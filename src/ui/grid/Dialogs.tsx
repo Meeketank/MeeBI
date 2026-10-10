@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
@@ -18,6 +18,7 @@ import type { CondOp, Range } from '../../engine/types';
 import { isError } from '../../engine/types';
 import { isFormula } from '../../engine/formula/parser';
 import { goalSeekAndKeep } from '../finance/actions';
+import { ShortcutsSheet } from '../shell/HelpCentre';
 
 export function GridDialogs() {
   const dialog = useUi(s => s.dialog);
@@ -37,7 +38,7 @@ export function GridDialogs() {
     case 'textToColumns': return <TextToColumnsDialog onClose={close} />;
     case 'createTable': return <CreateTableDialog onClose={close} />;
     case 'goTo': return <GoToDialog onClose={close} />;
-    case 'shortcuts': return <ShortcutsDialog onClose={close} />;
+    case 'shortcuts': return <ShortcutsSheet onClose={close} />;
     default: return null;
   }
 }
@@ -341,17 +342,5 @@ export const SHORTCUTS: [string, string][] = [
   ['Ctrl + `', 'Show formulas'], ['F9', 'Recalculate'], ['Shift + F11', 'New sheet'], ['Alt + F1', 'Insert a chart of the selection'], ['F11', 'Chart on a new sheet'], ['Tab … Enter', 'Type across a row, then return to its first column'], ['Ctrl + Backspace', 'Scroll to the active cell'],
   ['Ctrl + S / O / P', 'Save / open / print'], ['Your own', 'Assign any Ctrl/Alt shortcut to a macro (Developer > Macros)'],
 ];
-
-function ShortcutsDialog({ onClose }: { onClose: () => void }) {
-  return (
-    <Modal title="Keyboard shortcuts" onClose={onClose} width={560}>
-      <div className="grid grid-cols-[200px_1fr] gap-x-4 gap-y-1.5 text-sm">
-        {SHORTCUTS.map(([k, d]) => (
-          <Fragment key={k}><kbd className="rounded border border-slate-300 bg-slate-50 px-2 py-0.5 text-center font-mono text-xs text-slate-700">{k}</kbd><span className="text-slate-600">{d}</span></Fragment>
-        ))}
-      </div>
-    </Modal>
-  );
-}
 
 export { isError, isDateFormat };

@@ -11,9 +11,15 @@ export function stripDaxComments(src: string): string {
 
 const isKw = (t: Token | undefined, kw: string) => !!t && t.t === 'name' && t.v.toUpperCase() === kw;
 
+/** DAX table constructors {{1, "a"}, {2, "b"}} as the engine's array syntax {1, "a"; 2, "b"}. */
+function flattenRows(src: string): string {
+  if (!/\{\s*\{/.test(src)) return src;
+  return src.replace(/("(?:[^"]|"")*")|\{\s*\{|\}\s*,\s*\{|\}\s*\}/g, (m, str) => (str ? str : m.startsWith('{') ? '{' : m.includes(',') ? ';' : '}'));
+}
+
 /** Rewrite a DAX measure body into the engine's formula syntax (no leading =). */
 export function daxToFormula(src: string): string {
-  const text = stripDaxComments(src).trim().replace(/^=/, '').trim();
+  const text = flattenRows(stripDaxComments(src).trim().replace(/^=/, '').trim());
   if (!/\bVAR\b/i.test(text)) return text;
   let toks: Token[];
   try { toks = tokenize(text).filter(t => t.t !== 'ws'); } catch { return text; }

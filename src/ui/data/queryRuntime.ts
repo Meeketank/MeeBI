@@ -6,7 +6,10 @@ import { useUi } from '../../store/ui';
 import type { SavedQuery } from '../../engine/queries';
 import type { Frame } from '../../engine/pipeline';
 import { newId } from '../../engine/address';
-import { frameFromDataset, runSavedQuery, type RunContext, type RunOutput } from '../../io/sources';
+import { frameFromDataset, runSavedQuery, type RunContext, type RunOutput, type RowsAfter } from '../../io/sources';
+import { appendRows, incrementalBlocker, watermark } from '../../engine/incremental';
+import { colIndex } from '../../engine/pipeline';
+import { formatValue } from '../../engine/format';
 
 export function runContext(): RunContext {
   const s = useStore.getState();
@@ -31,15 +34,40 @@ export function safeName(n: string): string {
 
 export function openQueryEditor(q: SavedQuery) { useUi.getState().open('queryEditor', { query: q }); }
 
-/** Run a query fully and put the result in its table. Returns the run output, or throws. */
+/** For a query set to refresh incrementally: the rows already loaded and where the new ones start. */
+function incrementalPlan(q: SavedQuery): { old: Frame; after: RowsAfter } | null {
+  if (!q.incremental?.column || !q.tableId || incrementalBlocker(q.steps)) return null;
+  const s = useStore.getState();
+  const ds = s.wb.tables.some(t => t.id === q.tableId) ? s.model.dataset(q.tableId) : null;
+  if (!ds?.rowCount) return null;
+  const old = frameFromDataset(ds);
+  const i = colIndex(old, q.incremental.column);
+  if (i < 0) return null;
+  const value = watermark(old, q.incremental.column);
+  return value === null ? null : { old, after: { column: q.incremental.column, value, isDate: ds.types[i] === 'date' } };
+}
+
+/**
+ * Run a query and put the result in its table. Returns the run output, or throws. A query set to
+ * refresh incrementally only reads the rows past the highest value already loaded and adds them.
+ */
 export async function loadQuery(q: SavedQuery): Promise<RunOutput> {
   const s = useStore.getState();
   if (!s.wb.queries?.some(x => x.id === q.id)) s.saveQuery(q);
-  const out = await runSavedQuery(q, runContext());
+  const plan = incrementalPlan(q);
+  const out = await runSavedQuery(q, runContext(), plan ? { after: plan.after } : {});
   if (out.error) throw new Error(`Step ${out.error.step + 1} failed: ${out.error.message}`);
   if (!out.frame.headers.length) throw new Error('The query returned no columns.');
-  useStore.getState().loadQueryResult(q.id, out.frame.headers, out.frame.rows, out.frame.formats);
-  return out;
+  const frame = plan ? appendRows(plan.old, out.frame) : out.frame;
+  useStore.getState().loadQueryResult(q.id, frame.headers, frame.rows, frame.formats);
+  if (q.incremental) {
+    const last = watermark(frame, q.incremental.column);
+    const cur = useStore.getState().wb.queries?.find(x => x.id === q.id) ?? q;
+    useStore.getState().saveQuery({ ...cur, incremental: { ...q.incremental, last } });
+  }
+  if (!plan) return out;
+  const was = typeof plan.after.value === 'number' && plan.after.isDate ? formatValue(plan.after.value, 'dd-mm-yyyy').text : String(plan.after.value);
+  return { ...out, frame, note: `Added ${out.frame.rows.length.toLocaleString()} new row${out.frame.rows.length === 1 ? '' : 's'} after ${plan.after.column} ${was}.` };
 }
 
 export async function refreshQuery(id: string, quiet = false): Promise<boolean> {
@@ -49,6 +77,8 @@ export async function refreshQuery(id: string, quiet = false): Promise<boolean> 
   try {
     const out = await loadQuery(q);
     if (!quiet) s.toast(`Refreshed ${q.name}: ${out.frame.rows.length.toLocaleString()} rows.${out.note ? ` ${out.note}` : ''}`, out.note ? 'info' : 'success');
+    // a refresh the person asked for can set off their "when it is refreshed" automations
+    if (!quiet) announceRefresh([q.id]);
     return true;
   } catch (e) {
     s.toast(`Couldn't refresh ${q.name}: ${(e as Error).message}`, 'error');
@@ -64,14 +94,21 @@ export async function refreshAll(): Promise<void> {
   if (!queries.length && !web.length) { s.toast('Nothing to refresh yet. Use Get data to connect a source; it refreshes only when you click Refresh.', 'info'); return; }
   const failed: string[] = [];
   let ok = 0;
+  const done: string[] = [];
   for (const q of queries) {
-    try { await loadQuery(useStore.getState().wb.queries?.find(x => x.id === q.id) ?? q); ok++; }
+    try { await loadQuery(useStore.getState().wb.queries?.find(x => x.id === q.id) ?? q); ok++; done.push(q.id); }
     catch (e) { failed.push(`${q.name} (${(e as Error).message})`); }
   }
   if (web.length) {
     const { refreshTableFromWeb } = await import('../insights/Automation');
     for (const t of web) { if (await refreshTableFromWeb(t.id, true)) ok++; else failed.push(t.name); }
   }
+  if (done.length) announceRefresh(done);
   if (failed.length) s.toast(`Refreshed ${ok} of ${ok + failed.length}. Not refreshed: ${failed.join('; ')}`, 'error');
   else s.toast(`Refreshed ${ok} ${ok === 1 ? 'source' : 'sources'}. Reports and pivots are up to date.`, 'success');
+}
+
+/** Tells automations (see src/macros/automationWatch.ts) which queries the person just refreshed. */
+function announceRefresh(queries: string[]) {
+  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('meebi:refreshed', { detail: { queries } }));
 }

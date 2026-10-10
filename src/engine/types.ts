@@ -121,6 +121,8 @@ export interface Sheet {
   sparklines?: Sparkline[];              // tiny charts drawn inside cells
   pageSetup?: PageSetup;                 // printing (Page Layout tab)
   scriptOutput?: boolean;                // made by a Python script's meebi.set_table (the next run replaces it)
+  rowLevels?: Record<number, number>;    // Group/outline level of each grouped row (1 to 7)
+  colLevels?: Record<number, number>;    // Group/outline level of each grouped column
 }
 
 export interface PageSetup {
@@ -143,7 +145,9 @@ export type ShapeKind = 'rect' | 'roundRect' | 'ellipse' | 'triangle' | 'rightTr
 /** Something floating over the cells, positioned in unzoomed pixels from A1 like a chart. */
 export interface SheetObject {
   id: string;
-  kind: 'shape' | 'textbox' | 'wordart' | 'picture' | 'slicer' | 'timeline';
+  kind: 'shape' | 'textbox' | 'wordart' | 'picture' | 'slicer' | 'timeline' | 'button';
+  /** buttons: the automation they run */
+  automation?: string;
   x: number; y: number; w: number; h: number;
   shape?: ShapeKind;
   fill?: string;
@@ -223,6 +227,8 @@ export interface SheetChart {
   /** gauge: the maximum (automatic when unset) and an optional target needle */
   max?: number;
   target?: number;
+  /** own series colours (pie-like charts: one per category), e.g. kept from an Excel file; the palette fills the rest */
+  colors?: string[];
 }
 
 /** One message in a threaded comment. `at` is a JS timestamp. */
@@ -280,7 +286,36 @@ export interface Table {
   web?: { url: string; every?: number };
   /** Marked as the date table (made by the calendar builder): its Date column is the key. */
   dateTable?: { column: string; fiscalYearStart: number };
+  /** Total row under the data (row endRow + 1): column heading to its total, as in Excel's table Total Row */
+  totals?: Record<string, TotalFn>;
+  /** Display folders for columns in the field list, by column name ("Address\\Geo") */
+  columnFolders?: Record<string, string>;
+  /** made by a calculated table (DAX), refreshed from it when asked */
+  calcTable?: string;
+  /** A big table: its rows stay in DuckDB (the sheet holds only a preview) and visuals run there as SQL. */
+  big?: BigTableRef;
 }
+
+/** A pre-aggregated summary of a big table, grouped by some of its columns (dates at a level). */
+export interface AggregationDef {
+  id: string;
+  tableId: string;
+  groupBy: { column: string; dateLevel?: DateLevel }[];
+}
+
+export interface BigTableRef {
+  view: string;
+  fileName: string;
+  kind: 'csv' | 'parquet' | 'json';
+  rows: number;
+  bytes?: number;
+  columns: { name: string; type: string }[];
+  /** loaded into DuckDB's compressed columnar store (true) or read from the file per query */
+  inMemory?: boolean;
+}
+
+/** What a table's Total Row shows under a column (Excel's choices). */
+export type TotalFn = 'sum' | 'average' | 'count' | 'countNums' | 'min' | 'max' | 'stdDev' | 'var' | 'none';
 
 export interface Relationship {
   id: string;
@@ -340,6 +375,8 @@ export interface FieldRef {
   dateLevel?: DateLevel;   // for date columns used as categories
   label?: string;          // display override
   calcItem?: string;       // calculation item id applied to a measure (calculation groups)
+  hier?: string;           // the hierarchy this category came from (drill down through its levels)
+  param?: string;          // a field parameter: the field picked in it is used here
 }
 
 export type VisualType =
@@ -501,6 +538,18 @@ export interface Workbook {
   vbaProject?: string;
   /** Scenario Manager: named sets of input values */
   scenarios?: Scenario[];
+  /** Summary tables for big tables: used instead of the full table when a visual's grain allows. */
+  aggregations?: AggregationDef[];
+  /** Data model extras like Power BI: drill hierarchies, row-level security roles, field parameters, perspectives, calculated tables */
+  hierarchies?: Hierarchy[];
+  roles?: Role[];
+  fieldParams?: FieldParameter[];
+  perspectives?: Perspective[];
+  calcTables?: CalcTable[];
+  /** Automations: a trigger (open, a cell change, a refresh, a button, a timer) and the steps it runs */
+  automations?: Automation[];
+  /** Watch Window: cells whose values are kept in view while working elsewhere */
+  watches?: { sheetId: string; r: number; c: number }[];
   version: number;          // file format version
 }
 
@@ -524,3 +573,47 @@ export interface DataAlert {
 
 export const FILE_FORMAT = 'MEEBI_WORKBOOK';
 export const FILE_VERSION = 2;
+
+/** A drill path through columns of one table, e.g. Category, Subcategory, Product. */
+export interface Hierarchy { id: string; name: string; tableId: string; levels: string[] }
+
+/** A row-level security role: a DAX true/false filter per table, by table id. */
+export interface Role { id: string; name: string; filters: Record<string, string>; members?: string[] }
+
+/** A field parameter: a list of fields a viewer picks from; visuals using it show the picked one. */
+export interface FieldParameter { id: string; name: string; fields: FieldRef[]; pick?: number }
+
+/** A perspective: the part of the model a group of people needs (empty lists mean all). */
+export interface Perspective { id: string; name: string; tables: string[]; measures: string[] }
+
+/** A table worked out by a DAX table expression, written to its own sheet. */
+export interface CalcTable { id: string; name: string; dax: string }
+
+export type AutomationTrigger =
+  | { kind: 'open' }
+  | { kind: 'change'; sheet: string; column?: string; range?: string; op?: CondOp; value?: string }
+  | { kind: 'refresh'; queries?: string[] }
+  | { kind: 'button'; sheet: string; label: string }
+  | { kind: 'timer'; minutes: number };
+
+export type AutomationAction =
+  | { kind: 'macro'; macro: string }
+  | { kind: 'refresh'; queries: string[] }
+  | { kind: 'copyRow'; to: string; move?: boolean }
+  | { kind: 'copyRows'; from?: string; to: string; where?: { column: string; op: CondOp; value: string } }
+  | { kind: 'setValue'; column?: string; cell?: string; sheet?: string; value: string }
+  | { kind: 'notify'; message: string }
+  | { kind: 'export'; format: 'pdf' | 'xlsx' | 'csv'; folder?: string }
+  | { kind: 'steps'; english: string };
+
+export interface Automation {
+  id: string;
+  name: string;
+  enabled: boolean;
+  trigger: AutomationTrigger;
+  actions: AutomationAction[];
+  /** the sentence it was made from, when made in plain English */
+  english?: string;
+  lastRun?: number;
+  lastResult?: string;
+}

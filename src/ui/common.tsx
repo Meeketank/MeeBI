@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useFocusTrap, menuKeys, focusFirstItem } from './shell/a11y';
 import { createPortal } from 'react-dom';
 import { X, ChevronDown, ChevronRight, ChevronLeft, Check } from 'lucide-react';
 
@@ -188,7 +189,7 @@ export function MenuList({ items, onClose }: { items: MenuItem[]; onClose: () =>
   const leave = () => { clearTimeout(timer.current); timer.current = window.setTimeout(() => setSub(null), 280); };
   useEffect(() => () => clearTimeout(timer.current), []);
   return (
-    <div className="min-w-[200px] py-1 text-sm" role="menu" onMouseLeave={leave} onMouseEnter={keep}>
+    <div className="min-w-[200px] py-1 text-sm" role="menu" ref={focusFirstItem} onKeyDown={menuKeys} onMouseLeave={leave} onMouseEnter={keep}>
       {items.map((it, i) => {
         if ('divider' in it) return <div key={i} className="my-1 border-t border-slate-100" />;
         if ('header' in it) return <div key={i} className="px-3 pt-2 pb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-400">{it.header}</div>;
@@ -262,9 +263,11 @@ export function Modal({ title, onClose, children, footer, width = 480 }: { title
     document.addEventListener('keydown', k, true);
     return () => document.removeEventListener('keydown', k, true);
   }, [onClose]);
+  const box = useRef<HTMLDivElement>(null);
+  useFocusTrap(box);
   return createPortal(
     <div className="anim-fade fixed inset-0 z-[900] flex items-end justify-center bg-slate-900/40 backdrop-blur-[1px] sm:items-center sm:p-4" {...portalShield} onMouseDown={e => { e.stopPropagation(); if (e.target === e.currentTarget) onClose(); }}>
-      <div role="dialog" aria-modal="true" className="anim-rise flex max-h-[92dvh] w-full flex-col rounded-t-2xl bg-white shadow-2xl sm:max-h-[90vh] sm:rounded-xl" style={{ maxWidth: width }}>
+      <div ref={box} role="dialog" aria-modal="true" aria-label={typeof title === 'string' ? title : undefined} className="anim-rise flex max-h-[92dvh] w-full flex-col rounded-t-2xl bg-white shadow-2xl sm:max-h-[90vh] sm:rounded-xl" style={{ maxWidth: width }}>
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3">
           <h2 className="text-base font-semibold text-slate-900">{title}</h2>
           <button type="button" onClick={onClose} className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700" aria-label="Close"><X className="h-4 w-4" /></button>

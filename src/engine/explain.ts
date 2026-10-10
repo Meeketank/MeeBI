@@ -9,8 +9,11 @@ import { Matrix, type Result } from './formula/evaluator';
 import { isError, type Value } from './types';
 import { FUNCTION_HELP } from './formula/help';
 import { formatValue } from './format';
+import { englishOf } from './explainEnglish';
 
-export interface ExplainNode { text: string; what: string; value: string; error?: string; children: ExplainNode[] }
+export { formulaEnglish, daxEnglish, englishOf } from './explainEnglish';
+
+export interface ExplainNode { text: string; what: string; value: string; error?: string; children: ExplainNode[]; /** this part read as plain English */ english?: string }
 
 export function nodeToString(n: Node): string {
   switch (n.k) {
@@ -115,7 +118,8 @@ export function explainFormula(formula: string, engine: CalcEngine, sid: string,
       case 'un': what = n.op === '-' ? 'negates the value' : 'the value'; children = [walk(n.e)]; break;
       case 'pct': what = 'divides by 100 (percent)'; children = [walk(n.e)]; break;
     }
-    return { text, what, value, error, children };
+    const english = n.k === 'call' || n.k === 'bin' ? englishOf(n) : undefined;
+    return { text, what, value, error, children, ...(english ? { english } : {}) };
   };
   return walk(ast);
 }
