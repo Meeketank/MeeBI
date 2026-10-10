@@ -6,7 +6,8 @@ import { listItems } from '../engine/conditions';
 // right heading row, and "table 2" means the second table on the sheet.
 
 import type { Range, Sheet, Table } from '../engine/types';
-import { usedExtent, currentRegion } from '../engine/workbook';
+import { usedExtent, currentRegion, getStyle } from '../engine/workbook';
+import { isDateFormat } from '../engine/format';
 import { detectTables } from '../io/detect';
 
 export interface SheetBlock { range: Range; name?: string }
@@ -144,27 +145,27 @@ export function matchHeaders(name: string, headers: string[]): string[] {
  * What each heading of the data block holds: its distinct values (up to `cap`) and whether it
  * is a number column. Plain-English commands use it to recognise values people type ("Pune").
  */
-export function blockValues(sh: Sheet, tables: Table[] = [], getValue: (r: number, c: number) => unknown = (r, c) => sh.rows[r]?.[c], cap = 400): Record<string, { values: string[]; numeric: boolean; items?: string[] }> {
+export function blockValues(sh: Sheet, tables: Table[] = [], getValue: (r: number, c: number) => unknown = (r, c) => sh.rows[r]?.[c], cap = 400): Record<string, { values: string[]; numeric: boolean; items?: string[]; date?: boolean }> {
   let b: Range | null = null;
   try { b = dataBlock(sh, tables); } catch { b = null; }
   if (!b) return {};
-  const out: Record<string, { values: string[]; numeric: boolean; items?: string[] }> = {};
+  const out: Record<string, { values: string[]; numeric: boolean; items?: string[]; date?: boolean }> = {};
   for (let c = b.c1; c <= b.c2; c++) {
     const h = sh.rows[b.r1]?.[c];
     if (!filled(h)) continue;
     const seen = new Set<string>();
-    let nums = 0, filledN = 0;
+    let nums = 0, filledN = 0, dates = 0;
     const texts: string[] = [];
     for (let r = b.r1 + 1; r <= b.r2; r++) {
       const v = getValue(r, c);
       if (!filled(v)) continue;
       filledN++;
-      if (typeof v === 'number') { nums++; if (seen.size < cap) seen.add(String(v)); continue; }
+      if (typeof v === 'number') { nums++; if (isDateFormat(getStyle(sh, r, c)?.nf)) dates++; if (seen.size < cap) seen.add(String(v)); continue; }
       if (typeof v === 'string') { texts.push(v); if (seen.size < cap) seen.add(v.trim()); }
       if (typeof v === 'boolean' && seen.size < cap) seen.add(v ? 'TRUE' : 'FALSE');
     }
     const items = listItems(texts);
-    out[String(h).trim()] = { values: [...seen], numeric: filledN > 0 && nums >= filledN * 0.8, ...(items ? { items } : {}) };
+    out[String(h).trim()] = { values: [...seen], numeric: filledN > 0 && nums >= filledN * 0.8, ...(nums > 0 && dates >= nums * 0.8 ? { date: true } : {}), ...(items ? { items } : {}) };
   }
   return out;
 }

@@ -451,3 +451,48 @@ describe('loosely worded sentences', () => {
     expect(say1('ditch the rows where segment is consumer')).toBe('Delete rows where Segment is "Consumer"');
   });
 });
+
+describe('more everyday English', () => {
+  beforeEach(() => open(storeRows(), 'Orders'));
+  const sheetRows = (name: string) => { const st = useStore.getState(); const o = st.wb.sheets.find(s => s.name === name)!; let n = 0; for (let i = 1; st.engine.getValue(o.id, i, 0) !== null; i++) n++; return n; };
+  const src = () => storeRows().slice(1);
+
+  it('answers money, counts and periods said loosely in Ask', () => {
+    expect(ask('how much money did we make')?.text).toMatch(/^Total Profit is/);
+    expect(ask('how much did we sell')?.text).toMatch(/^Total Sales is/);
+    expect(ask('number of customers')?.visual?.values[0]).toMatchObject({ column: 'Customer Name', agg: 'countDistinct' });
+    const lost = src().filter(r => (r[13] as number) < 0).length;
+    expect(ask('how many orders lost money')?.text).toContain(`${lost} orders where Profit is below 0`);
+    expect(ask('avg order value')?.visual?.values[0]).toMatchObject({ column: 'Sales', agg: 'avg' });
+    expect(ask('sales in q2')?.text).toMatch(/Q2 20\d\d/);
+    expect(ask('sales ytd')?.text).toMatch(/20\d\d so far/);
+    expect(ask('range of profit')?.text).toMatch(/^Profit runs from -?[\d,.]+ to [\d,.]+, a range of/);
+    expect(ask('sales per customer per region')?.visual?.series?.column).toBe('Region');
+  });
+
+  it('runs casual macros: losses, years, blanks, unnamed and multi-word sheets', async () => {
+    const run = async (t: string) => { const p = plan(t); expect(p.problems).toEqual([]); await runMacro({ name: 't', code: p.code }); return p.steps.map(s => s.say); };
+    await run('copy orders from 2023 to sheet y2023');
+    expect(sheetRows('y2023')).toBe(src().filter(r => (r[2] as Date).getUTCFullYear() === 2023).length);
+    open(storeRows(), 'Orders');
+    expect((await run('put loss making orders on a new tab named losses'))[0]).toBe('Copy rows where Profit is less than 0 to a new sheet "losses"');
+    expect(sheetRows('losses')).toBe(src().filter(r => (r[13] as number) < 0).length);
+    open(storeRows(), 'Orders');
+    expect((await run('sum of sales by category in a new sheet called cat totals'))[0]).toMatch(/^Make a new sheet "cat totals"/);
+    open(storeRows(), 'Orders');
+    expect(plan('make a new sheet with total profit by customer').steps[0].say).toMatch(/^Make a new sheet "Total Profit By Customer"/);
+    expect(plan('delete rows with blank customer').steps[0].say).toBe('Delete rows where Customer Name is empty');
+    expect(plan('total sales for furniture').steps[0].say).toBe('Show the sum of Sales where Category is "Furniture"');
+    expect(plan('copy andrew allen orders to aa').steps[0].say).toMatch(/to a new sheet "aa"$/);
+  });
+
+  it('splits the data into one sheet per value, leaving it as it was', async () => {
+    const before = JSON.stringify(useStore.getState().wb.sheets[0].rows);
+    for (const t of ['split by region into sheets', 'one sheet per region', 'split the data region wise into separate tabs']) expect(plan(t).steps).toHaveLength(4);
+    const p = plan('separate corporate and consumer into two sheets');
+    expect(p.steps.map(s => s.say)).toEqual(['Copy rows where Segment is "Corporate" to a new sheet "Corporate"', 'Copy rows where Segment is "Consumer" to a new sheet "Consumer"']);
+    await runMacro({ name: 't', code: plan('split by segment into sheets').code });
+    expect(sheetRows('Home Office')).toBe(src().filter(r => r[6] === 'Home Office').length);
+    expect(JSON.stringify(useStore.getState().wb.sheets[0].rows)).toBe(before);
+  });
+});

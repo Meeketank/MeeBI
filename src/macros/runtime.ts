@@ -61,7 +61,9 @@ function condTest(op: string, value: unknown, value2?: unknown): (v: Value) => b
     const keep = op === 'oneOf';
     return v => { const t = v === null ? '' : String(plain(v)).trim().toLowerCase(); return want.has(t) === keep; };
   }
-  return makeConditionTest(toOp(op), String(value ?? ''), value2 === undefined ? undefined : String(value2));
+  // a date written as 2023-01-31 is compared as the date it is, against date cells
+  const day = (x: unknown) => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(x ?? '').trim()); return m ? String(Math.round((Date.UTC(+m[1], +m[2] - 1, +m[3]) - Date.UTC(1899, 11, 30)) / 86400000)) : x; };
+  return makeConditionTest(toOp(op), String(day(value) ?? ''), value2 === undefined ? undefined : String(day(value2)));
 }
 function sheetApi(initialName: string) {
   let sheetName = initialName;

@@ -118,6 +118,32 @@ export function timesIn(q: string, model: Model, date: FieldRef | undefined): Ti
     out.push({ label: `${MON3[mi]} ${y}`, range: [serial(y, mi + 1, 1), endOfMonth(y, mi + 1)], level: 'yearMonth', key: `ym${y}-${mi + 1}` });
     take(m);
   }
+  // "q2", "in march", "ytd", "this month": the latest one the data reaches
+  const endP = span ? serialToParts(span[1]) : { y: lastYear, m: 12 };
+  const bq = /\b(?:q([1-4])|quarter\s*([1-4])|(first|second|third|fourth|1st|2nd|3rd|4th)\s+quarter)\b/g;
+  while ((m = bq.exec(s))) {
+    if (!free(m)) continue;
+    const qn = m[1] ? +m[1] : m[2] ? +m[2] : ['first', 'second', 'third', 'fourth'].indexOf(m[3]) + 1 || ['1st', '2nd', '3rd', '4th'].indexOf(m[3]) + 1;
+    const y = qn * 3 - 2 > endP.m ? endP.y - 1 : endP.y;
+    out.push({ label: `Q${qn} ${y}`, range: [serial(y, qn * 3 - 2, 1), endOfMonth(y, qn * 3)], level: 'quarter', key: `q${y}-${qn}` });
+    take(m);
+  }
+  const bm = /\b(?:in|during|for|of|on)\s+(january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec)\b/g;
+  while ((m = bm.exec(s))) {
+    if (!free(m)) continue;
+    const mi = monthOf(m[1]); if (mi < 0) continue;
+    const y = mi + 1 > endP.m ? endP.y - 1 : endP.y;
+    out.push({ label: `${MON3[mi]} ${y}`, range: [serial(y, mi + 1, 1), endOfMonth(y, mi + 1)], level: 'yearMonth', key: `ym${y}-${mi + 1}` });
+    take(m);
+  }
+  const ytd = /\b(?:ytd|year\s+to\s+date|this\s+year\s+so\s+far|so\s+far\s+this\s+year)\b/g;
+  while ((m = ytd.exec(s))) { if (!free(m)) continue; out.push({ label: `${endP.y} so far`, range: [serial(endP.y, 1, 1), span ? span[1] : serial(endP.y, 12, 31)], level: 'year', key: 'ytd' + endP.y }); take(m); }
+  const relM: [RegExp, number][] = [[/\b(this|current|latest|the\s+latest)\s+month\b/g, 0], [/\b(last|previous|prior)\s+month\b/g, -1]];
+  for (const [re, d] of relM) while ((m = re.exec(s))) {
+    if (!free(m)) continue;
+    let y = endP.y, mo = endP.m + d; if (mo < 1) { mo += 12; y--; }
+    out.push({ label: `${MON3[mo - 1]} ${y}`, range: [serial(y, mo, 1), endOfMonth(y, mo)], level: 'yearMonth', key: `ym${y}-${mo}` }); take(m);
+  }
   // relative years
   const rel: [RegExp, number][] = [[/\b(this|current|latest|the latest)\s+year\b/g, 0], [/\b(last|previous|prior)\s+year\b/g, -1], [/\byear\s+before\s+last\b/g, -2]];
   for (const [re, d] of rel) while ((m = re.exec(s))) { if (!free(m)) continue; const y = lastYear + d; out.push({ label: String(y), range: [serial(y, 1, 1), serial(y, 12, 31)], level: 'year', key: 'y' + y }); take(m); }
@@ -179,6 +205,10 @@ export function plainSuperlatives(q: string, headers: string[]): string {
   const profit = find(/profit|margin|earning|gain|p\s*&\s*l|pnl/i) ?? sales;
   if (profit) s = s.replace(/\b(best|top|strongest)[\s-]+perform(ing|er|ers)\b|\bperforms?\s+(the\s+)?best\b/gi, `highest ${profit}`)
     .replace(/\b(worst|weakest|poorest|under)[\s-]*perform(ing|er|ers)\b|\bperforms?\s+(the\s+)?worst\b/gi, `lowest ${profit}`);
+  // "how much money did we make", "what did we earn": what was kept; "how much did we sell", "takings": what came in
+  const kept = find(/profit|earning|gain|net\s*income|p\s*&\s*l|pnl|surplus/i);
+  if (kept) s = s.replace(/\b(?:money|cash)\s+(?:did|do|have|has)\s+(?:we|i|they|you|it)\s+(?:make|made|earn|earned)\b|\b(?:did|do|have)\s+(?:we|i|they)\s+(?:earn|earned|make\s+money|made\s+money)\b|\b(?:our|the)\s+(?:income|earnings|bottom\s+line|net)\b|\bnet\s+(?:income|earnings?)\b|\bbottom\s+line\b/gi, ` ${kept} `);
+  if (sales) s = s.replace(/\b(?:did|do|have)\s+(?:we|i|they)\s+(?:sell|sold|bring\s+in|brought\s+in|take\s+in|took\s+in|bill|billed)\b|\b(?:takings|turnover|top\s+line|gross\s+income|money\s+(?:coming|came)\s+in)\b/gi, ` ${sales} `);
   const join = find(/join|hire|hiring|\bdoj\b|start\s*date|onboard/i);
   // "newest employee", "oldest member" with no age in the file: when they joined
   const who = '(employees?|members?|associates?|staff|persons?|people|resources?|colleagues?|joiners?|joinees?|hires?|recruits?)';
@@ -231,7 +261,7 @@ export function readPlan(asked: string, model: Model): Plan | null {
       dims.push({ f: p.ref, at: h.start });
     } else if (!isNum) {
       // "how many customers" counts them; otherwise a text column splits the answer
-      if (/\bhow\s+many\b|\bnumber\s+of\b|\bcount\b/.test(q) && !afterBy && !which && (prof?.role === 'entity' || prof?.role === 'id')) {
+      if (/\bhow\s+many\b|\bnumber\s+of\b|\bcount\b/.test(q) && !afterBy && !which && (prof?.role === 'entity' || prof?.role === 'id' || (/^(of|many|distinct|different|unique)$/.test(tokens[h.start - 1] ?? '') && /s$/.test(tokens[h.end - 1] ?? '')))) {
         // a column with a different value on every row (the employee ID) counts the rows themselves
         const tp = profiles.find(x => x.table.id === p.ref.table);
         // ... and so does the word for the rows ("employees") that found the Employee Name column
@@ -322,6 +352,13 @@ export function readPlan(asked: string, model: Model): Plan | null {
     scope.push(`${list2(vs.map(v => labelOfKey(model, f, v.key)))}`);
   }
 
+  // "how many orders lost money", "loss making orders": the rows whose profit is below zero
+  const lossWords = /\b(los(?:e|es|ing|t)\s+money|loss[\s-]*making|money[\s-]*losing|made\s+a\s+loss|unprofitab\w*|in\s+the\s+red)\b/.test(q);
+  const gainWords = /\b(made\s+money|profitable|money[\s-]*making|in\s+the\s+black)\b/.test(q) && !/\bun\s*profitable\b/.test(q);
+  if ((lossWords || gainWords) && (counting || !values.some(v => v.column && colProfile(v)?.role === 'measure'))) {
+    const pc = prof ? profitColumn(prof.sums) : undefined;
+    if (pc) { filters.push({ field: { table, column: pc.name }, op: lossWords ? 'lt' : 'gt', value: '0' }); scope.push(`where ${pc.name} is ${lossWords ? 'below' : 'above'} 0`); }
+  }
   // conditions read from the sentence's structure: "not", "except", "more than 10", "both A and B are X"
   const rows = rowConditions(question, model, table);
   if (rows.length) applyConditions(rows, filters, scope, model, table, compare?.field);
@@ -362,6 +399,13 @@ export function readPlan(asked: string, model: Model): Plan | null {
   if (dim && !dim.dateLevel && condAll.has(dim.column ?? '') && !(byIdx >= 0 && dims.some(d => d.f.column === dim!.column && d.at > byIdx))) {
     const other = dims.find(d => d.f.column !== dim!.column && !condAll.has(d.f.column ?? '') && colProfile(d.f)?.type !== 'date');
     dim = other?.f;
+  }
+  // "average order value", "avg deal size": the main amount averaged over the rows
+  const aov = /\b(?:average|avg|mean|typical)\s+([a-z]+)\s+(?:value|size|amount|worth|spend|ticket)\b/.exec(q);
+  if (aov && prof && (prof.money ?? prof.sums[0]) && (assumedValue || !values.some(v => v.column && colProfile(v)?.role === 'measure'))) {
+    const one = aov[1].replace(/s$/, '');
+    const rowWord = prof.subject.one.toLowerCase() === one || (prof.idCol?.name.toLowerCase().includes(one) ?? false);
+    if (rowWord) { const mc = (prof.money ?? prof.sums[0])!; values.splice(0, values.length, { table, column: mc.name, agg: 'avg' }); assumedValue = false; if (dim && !dim.dateLevel && (dim.column === prof.idCol?.name || colProfile(dim)?.distinct === prof.rows)) dim = undefined; }
   }
   // "average profit per order" with one row per order: "per order" says what is averaged over, not how to split
   if (dim && !dim.dateLevel && values.length && values.every(v => v.agg === 'avg') && byIdx >= 0 && /^(per|each)$/.test(tokens[byIdx]) && !RANK_HI.test(q) && !RANK_LO.test(q)) {

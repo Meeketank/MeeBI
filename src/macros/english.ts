@@ -197,7 +197,13 @@ const escRe = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
  * "east region rows" read as the value East, "corporate guys" as Corporate, "went negative" as below 0,
  * "a fresh tab" as a new sheet, and "any orders that have X, move them to Y" as copy rows where X to Y.
  */
-function casual(text: string, valueCols: Map<string, Set<string>>, headers: string[]): string {
+function casual(text: string, valueCols: Map<string, Set<string>>, headers: string[], cv: ColumnValues = {}, vals: string[] = []): string {
+  const quote = (v: string) => { vals.push(v); return `${Q}${vals.length - 1}${Q}`; };
+  const heads = new Map(headers.map(h => [h.toLowerCase(), h]));
+  const numHeads = Object.keys(cv).filter(h => cv[h].numeric && !cv[h].date);
+  const dateHead = Object.keys(cv).find(h => cv[h].date);
+  // the number that says whether money was made or lost, found from its heading's meaning
+  const gainHead = numHeads.find(h => /\b(?:net\s+)?(?:profit|margin|income|gain|earnings?|p\s*&\s*l|pnl|surplus|return)s?\b/i.test(h));
   let s = text
     .replace(/(^|[\n.;!?]\s*)(?:(?:yo|hey|hi|hello|hiya|ok(?:ay)?|so|well|right|alright|um+|uh+|hmm+)\b[\s,!]*)+/gi, '$1')
     .replace(/\bi'?d\s+(?:really\s+)?(?:like|love|want)\s+(?:you\s+)?to\s+/gi, '').replace(/\bi\s+(?:wanna|want\s+to|need\s+to|gotta)\s+/gi, '')
@@ -214,6 +220,43 @@ function casual(text: string, valueCols: Map<string, Set<string>>, headers: stri
     // "went negative", "is in the red": below zero; "turned positive": above zero
     .replace(/\b(?:is|are|was|were|went|goes|go|gone|turned|turns|became|becomes|fell|falls|dropped|drops)\s+(?:into\s+)?(?:negative|below\s+zero|under\s+zero|in\s+the\s+red|in\s+(?:a\s+)?loss|a\s+loss)\b/gi, 'is less than 0')
     .replace(/\b(?:is|are|was|were|went|goes|turned|became|stays?)\s+(?:positive|above\s+zero|over\s+zero|in\s+the\s+(?:black|green)|in\s+profit)\b/gi, 'is more than 0');
+  // "loss making orders", "unprofitable deals": rows whose profit is below zero
+  if (gainHead) s = s
+    .replace(/\b(?:loss[\s-]*making|money[\s-]*losing|losing|unprofitable|loss|negative[\s-]*profit|in[\s-]*loss)\s+((?:[a-z]+\s+){0,1}?(?:orders|rows|records|entries|deals|items|sales|lines|ones|products|transactions|invoices|customers|accounts|data))\b/gi, `$1 where ${gainHead} is less than 0`)
+    .replace(/\b(?:profitable|money[\s-]*making|in[\s-]*profit)\s+((?:orders|rows|records|entries|deals|items|sales|lines|ones|products|transactions|invoices|customers|accounts|data))\b/gi, `$1 where ${gainHead} is more than 0`)
+    .replace(/\b(?:that|which|who|where)?\s*(?:lost|lose|loses|losing|made\s+a\s+loss|make\s+a\s+loss)\s+(?:money|cash)\b/gi, ` where ${gainHead} is less than 0`)
+    .replace(/(?<!(?:called|named|titled|as)\s+)\b(?:the\s+)?(?:losses|loss[\s-]*makers)\b(?!\s+(?:sheet|tab))/gi, `rows where ${gainHead} is less than 0`);
+  // "in 2023", "from March 2024", "before 2023": the date column's own dates
+  if (dateHead) {
+    const MON = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+    const iso = (y: number, m: number, d: number) => `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    const end = (y: number, m: number) => new Date(Date.UTC(y, m, 0)).getUTCDate();
+    const monthRe = '(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
+    const dh = dateHead;
+    s = s
+      .replace(new RegExp(`\\b(?:in|from|during|for|of|on|dated)\\s+(?:the\\s+month\\s+of\\s+)?${monthRe},?\\s+((?:19|20)\\d\\d)\\b`, 'gi'), (_m, mo: string, y: string) => {
+        const m = MON.indexOf(mo.slice(0, 3).toLowerCase()) + 1; return `where ${dh} is between ${quote(iso(+y, m, 1))} and ${quote(iso(+y, m, end(+y, m)))}`; })
+      .replace(/\b(?:in|from|during|for|of|dated)\s+(?:the\s+)?(?:year\s+)?((?:19|20)\d\d)\b(?!\s*(?:-|to|and)\s*\d)/gi, (_m, y: string) => `where ${dh} is between ${quote(iso(+y, 1, 1))} and ${quote(iso(+y, 12, 31))}`)
+      .replace(/\b(?:before|prior\s+to|earlier\s+than)\s+((?:19|20)\d\d)\b/gi, (_m, y: string) => `where ${dh} is less than ${quote(iso(+y, 1, 1))}`)
+      .replace(/\b(?:after|later\s+than)\s+((?:19|20)\d\d)\b/gi, (_m, y: string) => `where ${dh} is more than ${quote(iso(+y, 12, 31))}`)
+      .replace(/\b(?:since|from)\s+((?:19|20)\d\d)\s+onwards?\b|\bsince\s+((?:19|20)\d\d)\b/gi, (_m, a: string, b: string) => `where ${dh} is at least ${quote(iso(+(a ?? b), 1, 1))}`)
+      .replace(/\bwhere\s+(.+?)\s+where\s+/gi, 'where $1 and ');
+  }
+  // "a sheet called cat totals": a name of several words stays whole
+  const STOP = '(?:then|and|with|where|having|containing|for|by|from|to|in|into|on|showing|keeping|only|just|which|that|filter|copy|put|save|add|take|sort|delete|highlight|go|calculate|write|format|count|make|create|also|please|after|before|so|listing|list|showing|holding|including|of|at|as|if|when|whose|who|but|or)';
+  s = s.replace(new RegExp(`\\b((?:sheet|tab|worksheet)\\s+(?:called|named|titled|name[d]?\\s+as))\\s+(?!${Q})([a-z0-9][\\w-]*(?:\\s+(?!${STOP}\\b)[a-z0-9][\\w-]*){1,4})(?=\\s*(?:$|[.,;!?\\n]|\\s${STOP}\\b))`, 'gim'), (_m, lead: string, name: string) => `${lead} ${quote(name)}`);
+  // "make a sheet of the orders where profit is less than 0": those rows, copied to a new sheet
+  const STAT = /\b(?:count|number|how\s+many|sum|total|average|avg|mean|max|min|highest|lowest|median|per|each|wise|by)\b/i;
+  s = s.replace(/^(\s*)(?:make|create|add|open|build|set\s+up|start|prepare|generate)\s+(?:me\s+)?(?:a\s+|an\s+)?(?:new\s+)?(sheet|tab|worksheet)\s+(?:(?:called|named|titled)\s+(\S+)\s+)?(?:containing|with|having|showing|holding|that\s+(?:has|shows)|which\s+(?:has|shows)|of|for)\s+(?!(?:just|only)\b)(.+)$/gim,
+    (m, sp: string, kind: string, name: string | undefined, rest: string) => {
+      if (STAT.test(rest)) {
+        // a number per group: named after what it holds when no name was given
+        if (name) return m;
+        const title = rest.replace(new RegExp(`${Q}\\d+${Q}`, 'g'), '').replace(/\b(?:the|a|an|of|all)\b/gi, ' ').replace(/\s+/g, ' ').trim().replace(/\b\w/g, c => c.toUpperCase());
+        return `${sp}${rest} in a new ${kind} called ${quote(title.slice(0, 31))}`;
+      }
+      return `${sp}copy ${rest} to a new ${kind} called ${name ?? 'NONAME'}`;
+    });
   // "whatever orders have profit more than 100, move them to big wins": copy the rows where it holds there
   s = s.replace(/\b(?:whatever|whichever|any|all|every)\s+(?:of\s+the\s+)?((?:[a-z]+\s+){0,2}?)(?:that|which|who|where)?\s*(?:have|has|had|with|where|whose)\s+(.+?)\s*,?\s+(?:and\s+)?(?:then\s+)?(?:just\s+)?(?:copy|move|put|send|place|transfer|shift|add|paste|bring|take)\s+(?:them|those|these|it|all|those\s+ones|those\s+rows)\s+(?:over\s+)?(?:to|into|in|onto)\s+(?:the\s+)?(.+?)$/gim, (_m, nouns: string, cond: string, dest: string) => {
     const d = dest.replace(/^(?:a|an)\s+/i, '');
@@ -223,6 +266,21 @@ function casual(text: string, valueCols: Map<string, Set<string>>, headers: stri
   // "move rows where … to big wins": a sheet, even when the word "sheet" is left out
   s = s.replace(/\b(copy|move|put|send|transfer)\s+(rows?|records?|entries|data)\s+(where|with|whose)\s+(.+?)\s+(?:over\s+)?(?:to|into|onto)\s+(?!(?:a|an|the)?\s*(?:new\s+)?(?:sheet|tab|worksheet)\b)([\w -]+?)\s*$/gim, (_m, v: string, r: string, w: string, cond: string, dest: string) =>
     `${v} ${r} ${w} ${cond} to a sheet called ${dest.replace(/\s+(?:sheet|tab|worksheet)$/i, '')}`);
+  // "rows with blank customer", "missing email": the heading those words name is empty
+  s = s.replace(/\b(?:blank|empty|missing|no)\s+([a-z][\w]*(?:\s+[a-z][\w]*)?)/gi, (m, w: string) => {
+    const ws = w.toLowerCase().split(/\s+/);
+    for (const n of [2, 1]) {
+      if (ws.length < n) continue;
+      const said = ws.slice(0, n).map(singular);
+      const hits = headers.filter(h => { const hw = h.toLowerCase().split(/[^a-z0-9]+/).map(singular); return said.every(x => hw.includes(x)); });
+      const best = hits.find(h => /\b(?:name|title)\b/i.test(h)) ?? hits[0];
+      if (hits.length && best) return `${best} is empty${ws.length > n ? ' ' + w.split(/\s+/).slice(n).join(' ') : ''}`;
+    }
+    return m;
+  });
+  // "copy bob ray orders to bob": a name that is not a heading or a value is a sheet
+  s = s.replace(/^(\s*(?:copy|move|put|send|transfer|paste)\s+(?!.*\b(?:sheet|tab|worksheet)\b)(?!.*\bwhere\b).+?\s+(?:over\s+)?(?:to|into|onto))\s+(?!(?:a|an|the|new)\b)([a-z0-9][\w-]*(?:\s+[a-z0-9][\w-]*){0,3})\s*$/gim, (m, lead: string, name: string) =>
+    heads.has(name.toLowerCase()) || valueCols.has(name.toLowerCase()) ? m : `${lead} a sheet called ${quote(name)}`);
   // a new sheet with no name is named after the first value the sentence picks ("for corporate guys" gives Corporate)
   const firstValue = () => {
     const low = ` ${s.toLowerCase().replace(/[^a-z0-9& -]+/g, ' ')} `;
@@ -231,11 +289,11 @@ function casual(text: string, valueCols: Map<string, Set<string>>, headers: stri
     return best ? best.v.replace(/\b\w/g, c => c.toUpperCase()) : 'Results';
   };
   // "make a new tab containing just name and sales for corporate": those columns of those rows, copied there
+  s = s.replace(/NONAME/g, () => quote(firstValue()));
   s = s.replace(/^(\s*)(?:make|create|add|open|build|set\s+up|start)\s+(?:me\s+)?(?:a\s+|an\s+)?new\s+(sheet|tab|worksheet)\s+(?:(?:called|named|titled)\s+(\S+)\s+)?(?:containing|with|having|showing|holding|that\s+(?:has|shows)|which\s+(?:has|shows)|of)\s+((?:just|only)\b.+)$/gim,
     (_m, sp: string, kind: string, name: string | undefined, rest: string) => `${sp}give me ${rest} in a new ${kind} called ${name ?? firstValue()}`);
   s = s.replace(/\b(in|into|to|onto|on)\s+(?:a\s+)?new\s+(sheet|tab|worksheet)\b(?!\s+(?:called|named|titled|name|as)\b)(?!\s*,?\s*(?:and\s+)?(?:then\s+)?(?:name|call|title|label)\b)(?=\s*(?:[.;!?\n]|$|\band\b|\bthen\b))/gim, (_m, prep: string, kind: string) => `${prep} a new ${kind} called ${firstValue()}`);
   if (!valueCols.size) return s;
-  const heads = new Map(headers.map(h => [h.toLowerCase(), h]));
   const words = s.split(/(\s+)/);
   // "east region rows": the heading after a value of that heading only says which column the value is in
   // "corporate guys", "furniture stuff": everyday words after a value say nothing more
@@ -257,6 +315,49 @@ function casual(text: string, valueCols: Map<string, Set<string>>, headers: stri
     }
   }
   return out.join('').replace(/[^\S\n]+/g, ' ');
+}
+
+/** One new sheet for each value of a column (or for each value named), copied from the sheet in use, which stays as it is. */
+function splitIntoSheets(text: string, cv: ColumnValues, sheetNames: string[]): EnglishProgram | null {
+  const t = text.toLowerCase().replace(/\s+/g, ' ').trim().replace(/[.!?]+$/, '');
+  const heads = Object.keys(cv);
+  const headIn = (w: string) => {
+    const said = w.toLowerCase().split(/[^a-z0-9]+/).filter(x => x && !/^(the|a|an|each|every|column|field|wise)$/.test(x)).map(singular);
+    if (!said.length) return undefined;
+    const hits = heads.filter(h => { const hw = h.toLowerCase().split(/[^a-z0-9]+/).map(singular); return said.every(x => hw.includes(x)); });
+    return hits.find(h => !cv[h].numeric) ?? hits[0];
+  };
+  const SHEETS = '(?:separate|different|individual|their\\s+own|its\\s+own|own|new|multiple|many|\\w+)?\\s*(?:sheets|tabs|worksheets|pages)';
+  let head: string | undefined, values: string[] = [];
+  let m = new RegExp(`^(?:please\\s+)?(?:split|separate|break|divide|distribute|segregate|spread)\\s+(?:up\\s+|out\\s+)?(?:the\\s+|this\\s+|my\\s+|all\\s+)?(?:data|rows|records|sheet|table|everything|it|orders|entries)?\\s*(?:by|per|on|based\\s+on|according\\s+to|as\\s+per|for\\s+each|into)\\s+(?:each\\s+|every\\s+)?([a-z0-9 _-]+?)(?:\\s+wise)?(?:\\s+(?:in|into|onto|to|across)\\s+(?:a\\s+)?${SHEETS})?$`).exec(t)
+    ?? new RegExp(`^(?:please\\s+)?(?:split|separate|break|divide|segregate|distribute)\\s+(?:up\\s+|out\\s+)?(?:the\\s+|this\\s+|my\\s+|all\\s+)?(?:data|rows|records|sheet|table|everything|it|orders|entries)?\\s*([a-z0-9 _]+?)[\\s-]wise(?:\\s+(?:in|into|onto|to|across)\\s+(?:a\\s+)?${SHEETS})?$`).exec(t)
+    ?? new RegExp(`^(?:please\\s+)?(?:make|create|give\\s+me|build|put|copy)?\\s*(?:a\\s+|one\\s+|separate\\s+|new\\s+)*(?:sheet|tab|worksheet)s?\\s+(?:for|per)\\s+(?:each|every|all)?\\s*([a-z0-9 _-]+?)$`).exec(t)
+    ?? new RegExp(`^(?:please\\s+)?(?:make|create|give\\s+me|build)\\s+(?:separate|different|individual)?\\s*(?:sheets|tabs)\\s+(?:by|per|for\\s+each|for\\s+every|for)\\s+([a-z0-9 _-]+?)$`).exec(t);
+  if (m && !/\binto\b/.test(t.slice(0, t.indexOf(m[1]))) || (m && new RegExp(`\\b(?:in|into|onto|to|across)\\s+(?:a\\s+)?${SHEETS}$`).test(t))) {
+    head = headIn(m![1]);
+    if (head) values = cv[head].values.filter(v => v !== '');
+    // "split by region into sheets" said the column; "split corporate and consumer into sheets" said values
+    if (!head) m = null;
+  }
+  if (!head) {
+    const mv = new RegExp(`^(?:please\\s+)?(?:split|separate|segregate|divide|put|copy|move)\\s+(?:the\\s+)?(.+?)\\s+(?:rows\\s+|records\\s+|orders\\s+|data\\s+)?(?:in|into|onto|to)\\s+(?:two|three|four|five|\\d+)?\\s*${SHEETS}$`).exec(t);
+    if (!mv) return null;
+    const items = mv[1].split(/\s*(?:,|\band\b|&|\bor\b)\s*/).map(x => x.trim()).filter(Boolean);
+    for (const h of heads) {
+      if (cv[h].numeric) continue;
+      const have = new Map(cv[h].values.map(v => [v.trim().toLowerCase(), v.trim()]));
+      if (items.length >= 2 && items.every(x => have.has(x))) { head = h; values = items.map(x => have.get(x)!); break; }
+    }
+    if (!head) return null;
+  }
+  if (!head || !values.length) return null;
+  if (values.length > 40) return { steps: [], code: '', problems: [`${head} has ${values.length} different values, too many to make a sheet for each. Pick a column with fewer values, or name the values you want.`] };
+  const taken = new Set(sheetNames.map(n => n.toLowerCase()));
+  const steps: EnglishStep[] = values.map(v => {
+    const name = v.replace(/[\\/?*[\]:]/g, ' ').trim().slice(0, 31) || 'Blank';
+    return { say: `Copy rows where ${head} is "${v}" to ${taken.has(name.toLowerCase()) ? `sheet "${name}" (replacing what's there)` : `a new sheet "${name}"`}`, code: `{ const n = sheet.copyRowsTo(${J(name)}, [[${J(head)}, 'eq', ${J(v)}]]); console.log(\`Copied \${n} row\${n === 1 ? '' : 's'} to "${name.replace(/[`$\\]/g, '')}"\`); }` };
+  });
+  return { steps, code: steps.map(x => x.code).join('\n'), problems: [] };
 }
 
 /** a list of values from one column ("Pune and Mumbai", "Pune, Mumbai or Delhi") becomes one "or" list, so "and" doesn't split it into two steps */
@@ -599,7 +700,7 @@ function tidyCond(body: string): string {
 
 /** Translate English instructions to a macro. `sheetNames` lets it confirm sheet names. */
 /** What each column of a sheet holds (for understanding values people type, like "Pune" or "non-billable"). */
-export interface ColumnValues { [heading: string]: { values: string[]; numeric: boolean; items?: string[] } }
+export interface ColumnValues { [heading: string]: { values: string[]; numeric: boolean; items?: string[]; date?: boolean } }
 
 export function translateEnglish(input: string, sheetNames: string[] = [], headersOf: (sheet: string | null) => string[] = () => [], valuesOf: (sheet: string | null) => ColumnValues = () => ({})): EnglishProgram {
   // "create a measure for revenue year to date": the data model writes the DAX
@@ -636,7 +737,10 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
   }
   const numericHeads = new Set<string>();
   for (const cv of [valuesOf(null), ...sheetNames.map(n => valuesOf(n))]) for (const [h, x] of Object.entries(cv)) if (x.numeric) numericHeads.add(h);
-  const picked = pickColumns(groupPhrasing(groupFlow(chainPhrasing(joinValueLists(normalise(casual(fixTypos(spaced, [...sheetNames, ...allHeaders, ...valueCols.keys()]), valueCols, allHeaders)), valueCols)), allHeaders, numericHeads), allHeaders, numericHeads), allHeaders);
+  // "split the data by region into sheets", "one tab per category", "separate corporate and consumer into two sheets"
+  const split = splitIntoSheets(lifted.text, valuesOf(null), sheetNames);
+  if (split) return split;
+  const picked = pickColumns(groupPhrasing(groupFlow(chainPhrasing(joinValueLists(normalise(casual(fixTypos(spaced, [...sheetNames, ...allHeaders, ...valueCols.keys()]), valueCols, allHeaders, { ...Object.assign({}, ...sheetNames.map(n => valuesOf(n))), ...valuesOf(null) }, vals)), valueCols)), allHeaders, numericHeads), allHeaders, numericHeads), allHeaders);
   const text = picked.text;
   const val = (s: string | undefined) => {
     if (s === undefined) return '';
@@ -1461,7 +1565,7 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
     }
 
     // multi-column sum: "take sum of value of english_marks, hindi_marks, maths_marks and give that total value"
-    if ((m = /^(?:take\s+|calculate\s+|find\s+|get\s+|give\s+(?:me\s+)?|show\s+)?(?:the\s+)?(?:sum|total)\s+(?:of\s+)?(?:values?\s+of\s+)?(.+?)(?:\s+and\s+give\s+(?:that\s+|the\s+)?total(?:\s+value)?|\s+and\s+show\s+(?:that\s+|the\s+)?total)?$/i.exec(c))) {
+    if ((m = /^(?:take\s+|calculate\s+|find\s+|get\s+|give\s+(?:me\s+)?|show\s+)?(?:the\s+)?(?:sum|total)\s+(?:of\s+)?(?:values?\s+of\s+)?(.+?)(?:\s+and\s+give\s+(?:that\s+|the\s+)?total(?:\s+value)?|\s+and\s+show\s+(?:that\s+|the\s+)?total)?$/i.exec(c)) && !/\b(?:where|whose|for|in|with|among|across|by|per|each|wise|if|when)\b/i.test(m[1])) {
       const rawCols = m[1].split(new RegExp(`\\s*(?:${OR}|,|\\band\\b)\\s*`)).map(x => x.trim().replace(/^values?\s+of\s+/i, '').replace(/^column\s+/i, '').replace(/\s+column$/i, '')).filter(Boolean);
       if (rawCols.length > 1 || (rawCols.length === 1 && knownHeaders().length && matchHeaders(rawCols[0], knownHeaders()).length > 0)) {
         const matchedCols = rawCols.map(rc => {
