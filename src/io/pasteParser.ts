@@ -57,6 +57,12 @@ export function parsePastedData(rawInput: string): ParsedTableData {
     return emptyResult();
   }
 
+  // 3b. A table copied from a web page or PDF that arrived one cell per line: headings first, then each row's cells
+  const stacked = parseStackedCells(lines, detectedTitle);
+  if (stacked) {
+    return buildResult(stacked);
+  }
+
   // 4. Check for Interleaved Email Data with repeated headers (User's Example 1)
   const emailInterleaved = parseEmailInterleaved(lines, detectedTitle);
   if (emailInterleaved) {
@@ -537,6 +543,56 @@ function parseSpaceAligned(lines: string[], detectedTitle?: string): RawParseOut
 /**
  * Fallback: Single column list (stripping numbering, bullets).
  */
+/** The shape of a cell, for telling columns apart: a whole number, a number, a date, or text. */
+function cellShape(v: string): 'int' | 'num' | 'date' | 'text' {
+  const t = v.replace(/[,\s]/g, '');
+  if (/^[-+]?\d+$/.test(t)) return 'int';
+  if (/^[-+]?(?:[$€£₹]|rs\.?)?\d*\.?\d+%?$/i.test(t)) return 'num';
+  if (/^\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}$/.test(t) || /^\d{1,2}\s+[a-z]{3,9},?\s+\d{2,4}$/i.test(v.trim())) return 'date';
+  return 'text';
+}
+
+/**
+ * Cells pasted one per line ("Sr. No.", "Program", "Current Sem", "1", "MBA (Tech)", "Sem IX", "2", ...).
+ * Tries each column count: the first lines are headings (words, not numbers), the rest fill rows of that
+ * many cells, and every column keeps one shape all the way down. A column of numbers under a word heading,
+ * or a running 1, 2, 3, is what shows the count is right; a plain list of names never has one.
+ */
+function parseStackedCells(lines: string[], detectedTitle?: string): RawParseOutcome | null {
+  const n = lines.length;
+  let best: { k: number; score: number } | null = null;
+  for (let k = 2; k <= Math.min(20, Math.floor(n / 2)); k++) {
+    const body = n - k;
+    if (body < k || body % k !== 0) continue;
+    const head = lines.slice(0, k);
+    if (head.some(h => cellShape(h) !== 'text' || h.length > 60)) continue;
+    if (new Set(head.map(h => h.toLowerCase())).size < k) continue;
+    const rows = body / k;
+    let consistent = 0, telling = 0;
+    for (let j = 0; j < k; j++) {
+      const col = Array.from({ length: rows }, (_, r) => lines[k + r * k + j]);
+      const shapes = col.map(cellShape);
+      const top = (['int', 'num', 'date', 'text'] as const).map(sh => shapes.filter(x => x === sh).length).sort((a, b) => b - a)[0];
+      if (top / rows >= 0.8) consistent++;
+      const numeric = shapes.every(x => x !== 'text');
+      const running = shapes.every(x => x === 'int') && col.every((v, i) => i === 0 || +v.replace(/\D/g, '') === +col[i - 1].replace(/\D/g, '') + 1);
+      // a heading-like word sitting in a data cell means this count lines the rows up wrongly
+      if (running) telling += 2; else if (numeric) telling += 1;
+    }
+    if (consistent < k || !telling) continue;
+    // a column count that is a multiple of the real one puts two records on one row; its headings would hold data
+    const score = telling / k + (lines.slice(k).some(v => head.includes(v)) ? -1 : 0);
+    if (!best || score > best.score + 1e-9) best = { k, score };
+  }
+  if (!best) return null;
+  const k = best.k;
+  const headers = cleanHeaders(lines.slice(0, k));
+  const rows: Raw[][] = [];
+  for (let i = k; i + k <= n; i += k) rows.push(lines.slice(i, i + k).map(v => { const t = v.replace(/,/g, ''); return /^[-+]?\d+(?:\.\d+)?$/.test(t) ? Number(t) : v; }));
+  const title = detectedTitle || 'Pasted Table';
+  return { title, sheetName: title.slice(0, 31), tableName: 'Table', headers, rows, detectedFormat: 'Table pasted one cell per line' };
+}
+
 function parseSingleColumn(lines: string[], detectedTitle?: string): RawParseOutcome {
   const cleanItems = lines
     .map(l => l.replace(/^[\d+*•\-\)]+\.?\s*/, '').trim())

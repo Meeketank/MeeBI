@@ -186,3 +186,18 @@ Divanshi Jain`;
     expect(wb.tables.length).toBe(1);
   });
 });
+
+describe('a table pasted one cell per line', () => {
+  it('puts the headings and rows back into their columns', () => {
+    const t = 'Sr. No.\n\nProgram\n\nCurrent Sem -AY 26-27\n\n1\n\nMBA (Tech) (Info. Tech)\n\nSem IX\n\n2\n\nMBA (Tech) (Elec & Telecomm.)\n\nSem IX\n\n3\n\nMBA (Tech) (Computer)\n\nSem IX\n\n4\n\nMBA (Tech) (Artificial Intelligence)\n\nSem IX\n\n5\n\nMBA (Tech) (Data Science)\n\nSem IX ';
+    const r = parsePastedData(t);
+    expect(r.headers).toEqual(['Sr. No.', 'Program', 'Current Sem -AY 26-27']);
+    expect(r.rows).toHaveLength(5);
+    expect(r.rows[4]).toEqual([5, 'MBA (Tech) (Data Science)', 'Sem IX']);
+    expect(parsePastedData('Name\nAge\nCity\nAnn\n31\nPune\nBob\n42\nDelhi').rows).toEqual([['Ann', 31, 'Pune'], ['Bob', 42, 'Delhi']]);
+  });
+
+  it('leaves a plain list of names as one column', () => {
+    expect(parsePastedData('Ann Lee\nBob Ray\nCy Fox\nDan Po').rows).toEqual([['Ann Lee'], ['Bob Ray'], ['Cy Fox'], ['Dan Po']]);
+  });
+});
