@@ -216,6 +216,27 @@ export function mSourceSteps(src: QuerySource, ctx: MContext, problems: string[]
       if (src.sql) problems.push('the SQL run on the big file in MeeBI is not carried over; the whole file is read');
       return { steps, refreshable: true };
     }
+    case 'file': case 'link': {
+      const where = src.kind === 'file' ? src.fileName : src.url;
+      const contents = src.kind === 'file' ? `File.Contents(${ctx.dataFolder ?? mText('C:\\MeeBI')} & ${mText('\\' + src.fileName)})` : `Web.Contents(${mText(src.url)})`;
+      const ext = (where.split(/[?#]/)[0].split('.').pop() ?? '').toLowerCase();
+      const format = src.format !== 'auto' ? src.format : ext === 'json' ? 'json' : ext === 'xml' ? 'xml' : /^(parquet|pq)$/.test(ext) ? 'parquet' : /^xls/.test(ext) ? 'excel' : /^(sqlite|db)$/.test(ext) ? 'sqlite' : 'csv';
+      if (src.kind === 'file') problems.push(`put ${src.fileName} in the data folder the "MeeBI data folder" parameter points at`);
+      const read = `Read ${src.kind === 'file' ? 'the file' : 'the web file'} ${where}`;
+      switch (format) {
+        case 'json': return { steps: [step('Source', read, `Json.Document(${contents})`), step('Records', src.recordsPath ? `Go to ${src.recordsPath} in the file` : 'Take the records of the file', `Table.FromRecords(${pathSteps('Source', src.recordsPath)})`)], refreshable: true };
+        case 'xml': return { steps: [step('Source', read, `Xml.Tables(${contents})`)], refreshable: true };
+        case 'parquet': return { steps: [step('Source', read, `Parquet.Document(${contents})`)], refreshable: true };
+        case 'excel': return { steps: [step('Source', read, `Excel.Workbook(${contents}, true)`), step('Sheet', src.table ? `Take the sheet ${src.table}` : 'Take the first sheet', src.table ? `Source{[Item = ${mText(src.table)}, Kind = "Sheet"]}[Data]` : 'Source{0}[Data]')], refreshable: true };
+        case 'sqlite': problems.push('a SQLite file cannot be read by Power Query directly; its rows are kept as they were loaded'); return { steps: [step('Source', read, mText(where))], refreshable: false };
+        default: return { steps: [step('Source', read, `Table.PromoteHeaders(Csv.Document(${contents}, [Delimiter = ",", Encoding = 65001, QuoteStyle = QuoteStyle.Csv]), [PromoteAllScalars = true])`)], refreshable: true };
+      }
+    }
+    case 'odata': {
+      if (src.headers.some(h => h.secret)) problems.push('secret headers (API keys) are left empty; type them into Power Query');
+      const opts = src.headers.length ? `, null, [Headers = ${headerRecord(src.headers)}]` : '';
+      return { steps: [step('Source', `Read the OData feed ${src.url}`, `OData.Feed(${mText(src.url)}${opts})`)], refreshable: true };
+    }
   }
 }
 

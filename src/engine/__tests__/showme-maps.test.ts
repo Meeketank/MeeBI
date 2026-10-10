@@ -4,7 +4,8 @@ import { recommendDashboards } from '../recommend';
 import { profileTable } from '../understand';
 import { CalcEngine } from '../calc';
 import { Model } from '../model';
-import { PBI_VISUAL, visualConfig } from '../../io/powerbi';
+import { PBI_VISUAL, buildPowerBiProject } from '../../io/powerbi';
+import { validatePbip } from '../../io/pbiValidate';
 import type { Workbook, Raw, Visual, VisualType, FieldRef } from '../types';
 
 function wbOf(rows: Raw[][]): Workbook {
@@ -65,26 +66,32 @@ describe('auto dashboards with places', () => {
 });
 
 describe('Power BI export of the new visuals', () => {
-  const pos = { x: 0, y: 0, width: 400, height: 300, z: 0, tab: 0 };
-  const cat = (r: FieldRef) => ({ table: 'Orders', column: r.column ?? '' });
-  const val = () => ({ table: 'Orders', measure: 'Amount' });
+  /** The visual.json Power BI gets for one visual, and the notes of what did not carry over. */
+  const exported = (v: Visual) => {
+    const report = { id: 'r', name: 'Report', pages: [{ id: 'p', name: 'Page 1', visuals: [v], filters: [] }] };
+    const out = buildPowerBiProject(wb, model, report, ['#2a78d6']);
+    expect(validatePbip(out.entries).problems).toEqual([]);
+    const e = out.entries.find(x => x.path.endsWith('/visual.json'))!;
+    return { json: String(e.data), skipped: out.skipped };
+  };
   const vis = (type: VisualType, extra: Partial<Visual> = {}): Visual => ({ id: 'v', type, layout: { x: 0, y: 0, w: 6, h: 6 }, category: [f('Country')], values: [{ ...f('Amount'), agg: 'sum' }], filters: [], format: {}, ...extra });
   it('has a Power BI visual for every type', () => {
     for (const t of ['filledMap', 'map', 'sankey', 'gantt', 'boxPlot', 'histogram', 'heatmap', 'bullet', 'radar', 'ribbon', 'keyInfluencers', 'qa'] as VisualType[]) expect(PBI_VISUAL[t]).toBeTruthy();
   });
   it('writes a filled map and a bubble map with their roles', () => {
-    const skipped: string[] = [];
-    const filled = JSON.stringify(visualConfig(vis('filledMap'), pos, cat, val, skipped));
+    const filled = exported(vis('filledMap')).json;
     expect(filled).toContain('filledMap');
     expect(filled).toContain('Category');
-    const bubble = JSON.stringify(visualConfig(vis('map', { secondary: [f('Lat'), f('Long')] }), pos, cat, val, skipped));
+    const bubble = exported(vis('map', { secondary: [f('Lat'), f('Long')] })).json;
     expect(bubble).toContain('Size');
   });
   it('turns the Q&A visual into a text box and says so', () => {
-    const skipped: string[] = [];
-    const qa = JSON.stringify(visualConfig(vis('qa', { format: { question: 'total amount by country' } }), pos, cat, val, skipped));
-    expect(qa).toContain('textbox');
-    expect(qa).toContain('total amount by country');
-    expect(skipped.join(' ')).toMatch(/Q&A/);
+    const qa = exported(vis('qa', { format: { question: 'total amount by country' } }));
+    expect(qa.json).toContain('textbox');
+    expect(qa.json).toContain('total amount by country');
+    expect(qa.skipped.join(' ')).toMatch(/Q&A/);
+  });
+  it('exports every new visual type to a project Power BI can open', () => {
+    for (const t of ['sankey', 'gantt', 'boxPlot', 'histogram', 'heatmap', 'bullet', 'radar', 'ribbon', 'keyInfluencers'] as VisualType[]) expect(exported(vis(t, { series: f('Segment') })).json).toContain(PBI_VISUAL[t]);
   });
 });

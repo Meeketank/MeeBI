@@ -7,6 +7,7 @@ import { calendarRows, fiscalParts, isoWeek, wholeYears, modelDateRange, yearEnd
 import type { Raw, Workbook, VisualFilter, Relationship } from '../types';
 import { dateToSerial, serialToParts } from '../values';
 import { buildPowerBiProject } from '../../io/powerbi';
+import { validatePbip } from '../../io/pbiValidate';
 
 const D = (y: number, m: number, d: number) => dateToSerial(y, m, d);
 
@@ -212,22 +213,22 @@ describe('Power BI export of the model', () => {
     ]);
     const report = { id: 'rp', name: 'Report', pages: [{ id: 'p', name: 'Page 1', visuals: [{ id: 'v', type: 'card' as const, layout: { x: 0, y: 0, w: 3, h: 3 }, category: [], values: [{ measure: 'm1', calcItem: 'i2' }], format: {} }], filters: [] }] };
     const out = buildPowerBiProject({ ...wb, reports: [report as never] }, model, report as never, ['#000000']);
-    const bim = JSON.parse(String(out.entries.find(e => e.path.endsWith('model.bim'))!.data));
-    const rels = bim.model.relationships;
-    expect(rels[0].crossFilteringBehavior).toBe('bothDirections');
-    expect(rels[2].isActive).toBe(false);
-    const sales = bim.model.tables.find((t: { name: string }) => t.name === 'Sales');
-    const rev = sales.measures.find((m: { name: string }) => m.name === 'Total Revenue');
-    expect(rev.displayFolder).toBe('Financials\\Margins');
-    expect(rev.description).toBe('All sales');
-    expect(sales.measures.some((m: { name: string; expression: string }) => m.name === 'Total Revenue (FYTD)' && m.expression === `CALCULATE([Total Revenue], 'Time Calcs'[Name] = "FYTD")`)).toBe(true);
-    const cal = bim.model.tables.find((t: { name: string }) => t.name === 'Calendar');
-    expect(cal.dataCategory).toBe('Time');
-    expect(cal.columns.find((c: { name: string }) => c.name === 'Date').isKey).toBe(true);
-    const cg = bim.model.tables.find((t: { name: string }) => t.name === 'Time Calcs');
-    expect(cg.calculationGroup.calculationItems[0]).toMatchObject({ name: 'FYTD', ordinal: 0, formatStringDefinition: { expression: '"#,0"' } });
-    expect(cg.partitions[0].source.type).toBe('calculationGroup');
-    expect(bim.model.discourageImplicitMeasures).toBe(true);
+    const file = (end: string) => String(out.entries.find(e => e.path.endsWith(end))!.data);
+    const rels = file('/relationships.tmdl').split(/\n(?=relationship )/);
+    expect(rels[0]).toContain('crossFilteringBehavior: bothDirections');
+    expect(rels[2]).toContain('isActive: false');
+    const sales = file('/tables/Sales.tmdl');
+    expect(sales).toMatch(/\t\/\/\/ All sales\n\tmeasure 'Total Revenue' = SUM\(Sales\[Revenue\]\)\n(\t\t.*\n)*\t\tdisplayFolder: Financials\\Margins/);
+    expect(sales).toContain(`measure 'Total Revenue (FYTD)' = CALCULATE([Total Revenue], 'Time Calcs'[Name] = "FYTD")`);
+    const cal = file('/tables/Calendar.tmdl');
+    expect(cal).toContain('\tdataCategory: Time');
+    expect(cal).toMatch(/column Date\n\t\tdataType: dateTime\n\t\tisKey/);
+    const cg = file('/tables/Time Calcs.tmdl');
+    expect(cg).toContain('\t\tcalculationItem FYTD = CALCULATE(SELECTEDMEASURE(), DATESYTD(Calendar[Date], "03-31"))');
+    expect(cg).toContain('\t\t\tformatStringDefinition = "#,0"');
+    expect(cg).not.toContain('partition');
+    expect(file('/model.tmdl')).toContain('\tdiscourageImplicitMeasures');
+    expect(validatePbip(out.entries).problems).toEqual([]);
     expect(S).toBeTruthy();
   });
 });

@@ -7,7 +7,7 @@ import type { FieldRef, Report, Visual } from '../types';
 import { toggleSelection, syncSlicers, addSlicerToAllPages, drillTargets, splitMultiples, treeLevels, treeFilters, bestSplit, syncGroupFor } from '../reportOps';
 import { THEMES, DEFAULT_THEME, parseTheme, themeToJson, luminance } from '../reportTheme';
 import { buildPdf, jpegSize } from '../../io/pdf';
-import { PBI_VISUAL, visualConfig } from '../../io/powerbi';
+import { PBI_VISUAL, buildPowerBiProject } from '../../io/powerbi';
 import { effectiveFilters, wellsFor, VISUAL_LABEL } from '../../ui/report/visualData';
 
 const wb = sampleWorkbook();
@@ -257,22 +257,25 @@ describe('new visuals', () => {
       expect(wellsFor(t).values).toBeTruthy();
     }
   });
+  /** The visual.json files Power BI gets for these visuals, in order. */
+  const exported = (visuals: Visual[]) => {
+    const report = { id: 'r', name: 'Report', pages: [{ id: 'p', name: 'Page 1', visuals, filters: [] }] };
+    const out = buildPowerBiProject(wb, model, report, ['#2a78d6']);
+    return out.entries.filter(e => e.path.endsWith('/visual.json')).map(e => JSON.parse(e.data as string) as { visual: { visualType: string; query: { queryState: Record<string, { projections: unknown[] }> } } });
+  };
   it('export to Power BI with their roles filled', () => {
-    const cat = (f: FieldRef) => (f.table && f.column ? { table: wb.tables.find(t => t.id === f.table)!.name, column: f.column } : null);
-    const val = () => ({ table: 'Sales', measure: 'Total Revenue' });
-    const pos = { x: 0, y: 0, width: 100, height: 100, z: 0, tab: 0 };
-    const kpi = visualConfig(vis({ type: 'kpi', values: [revenue], category: [col(S.id, 'Date', { dateLevel: 'yearMonth' })], secondary: [revenue] }), pos, cat, val, []) as { singleVisual: { visualType: string; projections: Record<string, unknown> } };
-    expect(kpi.singleVisual.visualType).toBe('kpi');
-    expect(Object.keys(kpi.singleVisual.projections).sort()).toEqual(['Goal', 'Indicator', 'TrendLine']);
-    const tree = visualConfig(vis({ type: 'decomposition', values: [revenue], category: [col(C.id, 'Region'), col(P.id, 'Category')] }), pos, cat, val, []) as { singleVisual: { visualType: string; projections: Record<string, unknown[]> } };
-    expect(tree.singleVisual.visualType).toBe('decompositionTreeVisual');
-    expect(tree.singleVisual.projections.ExplainBy).toHaveLength(2);
+    const [kpi, tree] = exported([
+      vis({ type: 'kpi', values: [revenue], category: [col(S.id, 'Date', { dateLevel: 'yearMonth' })], secondary: [revenue] }),
+      vis({ type: 'decomposition', values: [revenue], category: [col(C.id, 'Region'), col(P.id, 'Category')] }),
+    ]);
+    expect(kpi.visual.visualType).toBe('kpi');
+    expect(Object.keys(kpi.visual.query.queryState).sort()).toEqual(['Goal', 'Indicator', 'TrendLine']);
+    expect(tree.visual.visualType).toBe('decompositionTreeVisual');
+    expect(tree.visual.query.queryState.ExplainBy.projections).toHaveLength(2);
   });
-  it('notes when a small multiples split cannot go to Power BI', () => {
-    const skipped: string[] = [];
-    const cat = (f: FieldRef) => (f.table && f.column ? { table: 'T', column: f.column } : null);
-    visualConfig(vis({ type: 'column', title: 'By region', values: [revenue], category: [col(P.id, 'Category')], multiples: col(C.id, 'Region') }), { x: 0, y: 0, width: 1, height: 1, z: 0, tab: 0 }, cat, () => ({ table: 'T', measure: 'M' }), skipped);
-    expect(skipped.join(' ')).toMatch(/small multiples/);
+  it('carries a small multiples split to Power BI', () => {
+    const [v] = exported([vis({ type: 'column', title: 'By region', values: [revenue], category: [col(P.id, 'Category')], multiples: col(C.id, 'Region') })]);
+    expect(v.visual.query.queryState.SmallMultiples.projections).toHaveLength(1);
   });
   it('the default theme keeps the palette charts used before themes', () => {
     expect(DEFAULT_THEME.dataColors[0]).toBe('#2a78d6');
