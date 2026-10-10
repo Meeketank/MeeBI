@@ -15,6 +15,7 @@ import { DescribeMeasure, QuickMeasureDialog, WhatIfDialog, DaxSuggest, formatFo
 import { ModelDiagram, RelationshipEditor, uniqueness, CARD_LABEL } from './ModelDiagram';
 import { CalendarDialog, CalcGroupsPanel, useDataNav } from './ModelTools';
 import { DaxEditor, type DaxEditorHandle } from './DaxEditor';
+import { daxEnglish } from '../../engine/explainEnglish';
 
 export function DataView() {
   const tables = useStore(s => s.wb.tables);
@@ -365,7 +366,7 @@ function Measures() {
                   {ms.filter(m => folderPath(m.folder) === f).map(m => {
                     const v = values.get(m.id) ?? null;
                     return (
-                      <button type="button" key={m.id} onClick={() => setSelId(m.id)} className={cx('mb-0.5 flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm', m.id === selId ? 'bg-blue-600 text-white' : 'text-slate-700 hover:bg-slate-200/70')} style={f ? { paddingLeft: 20 } : undefined}>
+                      <button type="button" key={m.id} onClick={() => setSelId(m.id)} title={daxEnglish(m.formula, { isMeasure: n => measures.some(x => x.name.toLowerCase() === n.toLowerCase()) }) ?? m.formula} className={cx('mb-0.5 flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm', m.id === selId ? 'bg-blue-600 text-white' : 'text-slate-700 hover:bg-slate-200/70')} style={f ? { paddingLeft: 20 } : undefined}>
                         <Calculator className="h-3.5 w-3.5 shrink-0" /><span className="flex-1 truncate">{m.name}</span>
                         <span className={cx('text-xs tabular-nums', m.id === selId ? 'text-blue-100' : isError(v) ? 'text-red-600' : 'text-slate-500')}>{formatValue(v, m.format ?? '#,##0.##').text}</span>
                       </button>

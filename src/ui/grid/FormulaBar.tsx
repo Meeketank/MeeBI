@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { FunctionSquare, X, Check, Lightbulb, Wrench, ChevronDown, ChevronUp, AlignLeft, Minus } from 'lucide-react';
+import { FunctionSquare, X, Check, Lightbulb, Wrench, ChevronDown, ChevronUp, AlignLeft, Minus, BookOpen } from 'lucide-react';
 import { prettyFormula, compactFormula } from '../../engine/formula/pretty';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
@@ -10,6 +10,10 @@ import { fixFormula, type FormulaFix } from '../../engine/formula/intent';
 import { getRaw, getStyle } from '../../engine/workbook';
 import { isFormula } from '../../engine/formula/parser';
 import type { Sheet } from '../../engine/types';
+import { formulaEnglish } from '../../engine/explainEnglish';
+
+const MEANING_KEY = 'meebi.formulaMeaning';
+const readMeaning = () => { try { return localStorage.getItem(MEANING_KEY) === '1'; } catch { return false; } };
 
 export const focusGridSoon = () => {
   // focus now so the very next keystroke reaches the grid, and again after React re-renders
@@ -69,6 +73,10 @@ export function FormulaBar() {
   const expanded = useUi(u => u.barExpanded);
   const shown = edit.active ? edit.text : text;
   const isF = shown.startsWith('=') && shown.length > 1;
+  // what the formula does, in plain English: a tooltip on the book button, and a strip when it is switched on
+  const meaning = useMemo(() => (isF && !hidden && !edit.active ? formulaEnglish(shown) : null), [isF, hidden, edit.active, shown]);
+  const [showMeaning, setShowMeaning] = useState(readMeaning);
+  const toggleMeaning = () => { const next = !showMeaning; setShowMeaning(next); try { localStorage.setItem(MEANING_KEY, next ? '1' : '0'); } catch { /* the choice lasts this session only */ } };
   /** rewrite the formula's layout (indented lines, or one line); the calculation doesn't change */
   const relayout = (fn: (t: string) => string) => {
     const next = fn(shown);
@@ -107,12 +115,18 @@ export function FormulaBar() {
       <EditorInput variant="bar" readOnlyText={text || ghost} onFocusBar={startBarEdit} highlight={!ghost || edit.active} expanded={expanded}
         className={`block min-h-7 w-full px-2 py-1 font-mono text-[13px] leading-5 ${ghost && !edit.active ? 'text-slate-400' : 'text-slate-800'}`} />
       <div className="flex h-7 shrink-0 items-center text-slate-500">
+        {meaning && <button type="button" className={`rounded p-1 hover:bg-slate-100 hover:text-blue-600 ${showMeaning ? 'text-blue-600' : ''}`} title={`In plain English: ${meaning}\n\nClick to ${showMeaning ? 'hide' : 'keep'} this under the formula bar.`} aria-pressed={showMeaning} onMouseDown={e => e.preventDefault()} onClick={toggleMeaning}><BookOpen className="h-4 w-4" /></button>}
         {isF && !hidden && <button type="button" className="hidden rounded p-1 hover:bg-slate-100 hover:text-blue-600 sm:block" title="Lay the formula out over indented lines" onMouseDown={e => e.preventDefault()} onClick={() => { relayout(t => prettyFormula(t)); useUi.getState().setBarExpanded(true); }}><AlignLeft className="h-4 w-4" /></button>}
         {isF && !hidden && /\n/.test(shown) && <button type="button" className="hidden rounded p-1 hover:bg-slate-100 hover:text-blue-600 sm:block" title="Put the formula back on one line" onMouseDown={e => e.preventDefault()} onClick={() => relayout(compactFormula)}><Minus className="h-4 w-4" /></button>}
         <button type="button" className="rounded p-1 hover:bg-slate-100 hover:text-blue-600" title={expanded ? 'Collapse the formula bar (Ctrl+Shift+U)' : 'Expand the formula bar (Ctrl+Shift+U)'} aria-expanded={expanded}
           onMouseDown={e => e.preventDefault()} onClick={() => useUi.getState().setBarExpanded(!expanded)}>{expanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}</button>
       </div>
     </div>
+    {meaning && showMeaning && (
+      <div className="flex items-start gap-2 border-b border-slate-200 bg-slate-50 px-3 py-1 text-[12px] text-slate-700" role="note" aria-label="Formula in plain English">
+        <BookOpen className="mt-0.5 h-3.5 w-3.5 shrink-0 text-blue-600" /><span>{meaning}</span>
+      </div>
+    )}
     <FormulaAssist sheet={sheet} r={anchor.r} c={anchor.c} />
     </>
   );

@@ -404,7 +404,7 @@ function params(sig: string | undefined): string[] {
 function fromHelp(name: string, args: Node[], s: string[], c: Ctx): string {
   const h = FUNCTION_HELP[name];
   const desc = (c.dax && DAX_DESC[name]) || h?.desc || DAX_DESC[name];
-  const lead = desc ? desc.split(/(?<=[a-z0-9)])\. /)[0].replace(/\.$/, '').replace(/, e\.g\..*$/, '') : `the ${name} function`;
+  const lead = desc ? desc.split(/(?<=[a-z0-9)])\. /)[0].replace(/\.$/, '').replace(/, e\.g\..*$/, '').replace(/:\s[^:]*\b[A-Z][A-Z0-9.]*\(.*$/, '') : `the ${name} function`;
   if (!args.length) return lowerFirst(lead);
   const ps = params(h?.sig ?? DAX_HELP.find(d => d[0] === name)?.[1]);
   const given = args.map((a, i) => (a.k === 'empty' ? '' : `${ps[Math.min(i, ps.length - 1)] ?? 'value'} = ${s[i]}`)).filter(Boolean);

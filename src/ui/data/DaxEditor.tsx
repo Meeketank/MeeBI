@@ -4,6 +4,8 @@
 import { forwardRef, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { daxTokens, formatDax, type DaxToken } from '../../engine/dax';
 import { cx } from '../common';
+import { daxEnglish } from '../../engine/explainEnglish';
+import { useStore } from '../../store/store';
 
 const KIND_CLASS: Record<DaxToken['k'], string> = {
   comment: 'text-emerald-700 italic', string: 'text-rose-700', number: 'text-teal-700', keyword: 'font-semibold text-purple-700',
@@ -40,6 +42,10 @@ export const DaxEditor = forwardRef<DaxEditorHandle, Props>(function DaxEditor({
     return i < 0 ? null : new Set([i, toks[i].mate ?? -1]);
   }, [toks, caret]);
   const unbalanced = toks.some(t => t.bad);
+  const measures = useStore(s => s.wb.measures);
+  const measureNames = useMemo(() => new Set(measures.map(m => m.name.toLowerCase())), [measures]);
+  // what the formula does, read from its syntax tree
+  const meaning = useMemo(() => (value.trim() && !unbalanced ? daxEnglish(value, { isMeasure: n => measureNames.has(n.toLowerCase()) }) : null), [value, unbalanced, measureNames]);
   const lines = Math.max(rows, value.split('\n').length);
   const track = (el: HTMLTextAreaElement) => { setCaretState(el.selectionStart); onCaret?.(el.selectionStart); };
   const sync = () => {
@@ -97,6 +103,7 @@ export const DaxEditor = forwardRef<DaxEditorHandle, Props>(function DaxEditor({
         </span>
         {unbalanced && <span className="ml-auto text-amber-700">A bracket is not closed (shown in red)</span>}
       </div>
+      {meaning && <p className="mt-1 rounded bg-slate-50 px-2 py-1 text-[12px] leading-5 text-slate-700" aria-label="Formula in plain English"><span className="font-medium text-slate-500">In plain English: </span>{meaning}</p>}
     </div>
   );
 });
