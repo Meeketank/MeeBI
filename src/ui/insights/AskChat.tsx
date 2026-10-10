@@ -14,6 +14,8 @@ import { VisualBody } from '../report/VisualBody';
 import { effectiveFilters, visualResult } from '../report/visualData';
 import { AnalysisAnswer, LackingNote } from './AnalysisView';
 import type { Visual } from '../../engine/types';
+import { useUi } from '../../store/ui';
+import { docRequest } from '../../engine/workbookDoc';
 
 interface Msg { id: number; question: string; reply: Reply | null; readAs?: string }
 
@@ -59,6 +61,9 @@ export function AskDialog({ onClose, initial }: { onClose: () => void; initial?:
   const run = async (text = q) => {
     const asked = text.trim();
     if (!asked || busy) return;
+    // "document this workbook", "download all formulas": the documentation download
+    const docAsk = docRequest(asked);
+    if (docAsk) { setQ(''); useUi.getState().open('workbookDoc', docAsk); return; }
     setQ('');
     setBusy(true);
     // let the question and the typing dots show before a big table is worked through

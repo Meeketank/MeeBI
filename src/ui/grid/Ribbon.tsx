@@ -592,6 +592,7 @@ export function Ribbon() {
               <RibbonBig icon={<TableProperties className="h-4 w-4" />} label="Create table" onClick={() => ui.open('createTable')} />
               <RibbonBig icon={<Link2 className="h-4 w-4" />} label="Relationships" title="Model diagram: drag columns between tables to relate them" onClick={() => { useDataNav.getState().set({ tab: 'relationships' }); s().setView('data'); }} />
               <RibbonBig icon={<Database className="h-4 w-4" />} label="Measures" onClick={() => { useDataNav.getState().set({ tab: 'measures' }); s().setView('data'); }} />
+              <RibbonBig icon={<FileCode2 className="h-4 w-4" />} label="Document workbook" title="Download every formula, measure, query step and visual with what it does in plain English" onClick={() => ui.open('workbookDoc')} />
               <RibbonBig icon={<CalendarDays className="h-4 w-4" />} label="Calendar table" title="Make a date table from every date in the model, with fiscal years" onClick={() => { useDataNav.getState().set({ tab: 'relationships', calendar: true }); s().setView('data'); }} />
             </Group>
           </>
