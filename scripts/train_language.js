@@ -87,17 +87,42 @@ async function trainLanguage() {
     }
     return out;
   };
-  const looksLikeTypo = (w, f) => {
-    if (w.length <= 3) return f < 2000; // short codes need to be common to count as words
-    for (const n of neighbours(w)) if ((wordFreq.get(n) || 0) >= f * 4) return true;
-    return false;
+  // Only the slips people actually make count: two letters swapped ("teh",
+  // "becuase"), a letter doubled or not ("begining", "prefered") and, in long
+  // words, one vowel for another ("seperate"). Anything else one letter away
+  // ("murine" by "marine", "donut" by "donuts") is a word in its own right.
+  const rank = new Map(Array.from(wordFreq.entries()).filter(([, f]) => f >= 8).sort((a, b) => b[1] - a[1]).slice(0, 25000).map(([w], i) => [w, i + 1]));
+  const VOWEL = /[aeiou]/;
+  const slip = (w, n) => {
+    if (w.length === n.length) {
+      const d = [];
+      for (let i = 0; i < w.length; i++) if (w[i] !== n[i]) d.push(i);
+      if (d.length === 2 && d[1] === d[0] + 1 && w[d[0]] === n[d[1]] && w[d[1]] === n[d[0]]) return 'swap';
+      if (d.length === 1 && VOWEL.test(w[d[0]]) && VOWEL.test(n[d[0]])) return 'vowel';
+      return null;
+    }
+    const [a, b] = w.length > n.length ? [w, n] : [n, w];
+    for (let i = 0; i < a.length; i++) if (a.slice(0, i) + a.slice(i + 1) === b) return a[i] === a[i - 1] || a[i] === a[i + 1] ? 'double' : null;
+    return null;
+  };
+  const looksLikeTypo = (w) => {
+    const own = rank.get(w);
+    for (const n of neighbours(w)) {
+      const r = rank.get(n);
+      if (!r || r > 10000 || (own && own <= r * 10)) continue;
+      const kind = slip(w, n);
+      if (kind === 'swap' && (w.length <= 3 || !own)) return true;
+      if (kind === 'double') return true;
+      if (kind === 'vowel' && w.length >= 8 && !own && r <= 3000) return true;
+    }
+    return w.length <= 3 && !own; // short codes need to be common to count as words
   };
 
   const newWords = [];
   let typos = 0;
   for (const [w, f] of wordFreq.entries()) {
     if (f >= 4 && isValidWord(w) && !existingWords.has(w)) {
-      if (looksLikeTypo(w, f)) typos++;
+      if (looksLikeTypo(w)) typos++;
       else newWords.push(w);
     }
   }
