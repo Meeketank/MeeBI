@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import { askConfirm } from '../ask';
-import { Database, Table2, Link2, Calculator, Plus, Trash2, ExternalLink, LayoutGrid, Wand2, MoreHorizontal, AlertTriangle, CheckCircle2, ArrowRight, Sparkles, Stethoscope, CalendarDays, Layers, Folder } from 'lucide-react';
+import { Database, Table2, Link2, Calculator, Plus, Trash2, ExternalLink, LayoutGrid, Wand2, MoreHorizontal, AlertTriangle, CheckCircle2, ArrowRight, Sparkles, Stethoscope, CalendarDays, Layers, Folder, TerminalSquare } from 'lucide-react';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { RecipePanel, RefreshButton } from '../insights/Automation';
@@ -16,6 +16,7 @@ import { ModelDiagram, RelationshipEditor, uniqueness, CARD_LABEL } from './Mode
 import { CalendarDialog, CalcGroupsPanel, useDataNav } from './ModelTools';
 import { DaxEditor, type DaxEditorHandle } from './DaxEditor';
 import { daxEnglish } from '../../engine/explainEnglish';
+import { DaxQueryView } from './DaxQueryView';
 
 export function DataView() {
   const tables = useStore(s => s.wb.tables);
@@ -37,7 +38,7 @@ export function DataView() {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="no-scrollbar flex items-center gap-1 overflow-x-auto border-b border-slate-200 bg-white px-2 sm:px-4">
-        {([['tables', 'Tables & columns', <Table2 key="t" className="h-4 w-4" />], ['relationships', 'Model & relationships', <Link2 key="r" className="h-4 w-4" />], ['measures', 'Measures', <Calculator key="m" className="h-4 w-4" />], ['calcGroups', 'Calculation groups', <Layers key="c" className="h-4 w-4" />]] as const).map(([id, label, icon]) => (
+        {([['tables', 'Tables & columns', <Table2 key="t" className="h-4 w-4" />], ['relationships', 'Model & relationships', <Link2 key="r" className="h-4 w-4" />], ['measures', 'Measures', <Calculator key="m" className="h-4 w-4" />], ['calcGroups', 'Calculation groups', <Layers key="c" className="h-4 w-4" />], ['query', 'DAX query', <TerminalSquare key="q" className="h-4 w-4" />]] as const).map(([id, label, icon]) => (
           <button type="button" key={id} onClick={() => setTab(id)} className={cx('-mb-px flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2.5 text-sm', tab === id ? 'border-blue-600 font-medium text-blue-700' : 'border-transparent text-slate-600 hover:text-slate-900')}>{icon}{label}</button>
         ))}
         <button type="button" onClick={() => useUi.getState().open('modelExtras')} title="Hierarchies, roles (row-level security), field parameters, perspectives and calculated tables" className="-mb-px flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 border-transparent px-3 py-2.5 text-sm text-slate-600 hover:text-slate-900"><Folder className="h-4 w-4" />Model extras</button>
@@ -60,6 +61,7 @@ export function DataView() {
       {tab === 'relationships' && <Relationships />}
       {tab === 'measures' && <Measures />}
       {tab === 'calcGroups' && <CalcGroupsPanel />}
+      {tab === 'query' && <DaxQueryView />}
       {calendar && <CalendarDialog onClose={() => useDataNav.getState().set({ calendar: false })} />}
     </div>
   );

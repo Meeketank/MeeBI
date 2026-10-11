@@ -153,7 +153,7 @@ export function StartScreen() {
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           <StartCard icon={<Plus className="h-5 w-5" />} title="Blank workbook" desc="Start typing, add formulas, build from scratch." onClick={() => useStore.getState().newWorkbook()} />
           <StartCard icon={<FolderOpen className="h-5 w-5" />} title="Open a file" desc="Excel, CSV, or a saved .meebi workbook." onClick={() => openAnyFile()} primary />
-          <StartCard icon={<ClipboardPaste className="h-5 w-5" />} title="Paste data" desc="Paste email shortlists, unformatted text or tables into a clean sheet." onClick={() => setPasteOpen(true)} />
+          <StartCard icon={<ClipboardPaste className="h-5 w-5" />} title="Paste data" desc="Paste CSV, a table from a web page or email, or a plain list into a clean sheet." onClick={() => setPasteOpen(true)} />
           <StartCard icon={<Wand2 className="h-5 w-5" />} title="Autopilot a file" desc="Pick a file: it gets cleaned, dashboards are built and insights found, in one click." onClick={async () => { const f = await pickFile(ALL_ACCEPT); if (f) { await openFile(f); await autopilot(); } }} accent />
           <StartCard icon={<Globe className="h-5 w-5" />} title="Get data" desc="Databases, APIs, web links, whole folders and big files with millions of rows." onClick={() => { useStore.getState().newWorkbook(); useUi.getState().open('getData'); }} />
           <label className="flex cursor-pointer flex-col justify-center rounded-xl border-2 border-dashed border-slate-300 bg-white p-4 text-center text-sm text-slate-500 hover:border-blue-400 hover:bg-blue-50/40">

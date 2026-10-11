@@ -18,6 +18,8 @@ export interface EvalStep {
   end: number;
   /** What that part comes to */
   value: string;
+  /** The part is one cell ("B2", "Sales!C4"): Step In can open that cell's own formula */
+  cell?: { sheet?: string; r: number; c: number };
 }
 export interface EvalSteps { steps: EvalStep[]; result: string; error?: string }
 
@@ -126,7 +128,9 @@ export function evaluateSteps(formula: string, engine: CalcEngine, sid: string, 
     const mark = { s: 0, e: 0 };
     const text = render(root, t, mark).join('');
     const value = showValue(evalNode(t.n));
-    steps.push({ text: '=' + text, start: mark.s + 1, end: mark.e + 1, value });
+    const ref = t.n.k === 'ref' ? t.n.ref : null;
+    const cell = ref && !ref.b && !ref.spill && ref.a.row !== undefined && ref.a.col !== undefined ? { sheet: ref.sheet, r: ref.a.row, c: ref.a.col } : undefined;
+    steps.push({ text: '=' + text, start: mark.s + 1, end: mark.e + 1, value, ...(cell ? { cell } : {}) });
     t.done = value;
     // once an IF test is known, the branch it does not take is left alone
     markBranches(root);

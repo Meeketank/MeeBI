@@ -292,6 +292,10 @@ export function reportFiles(wb: Workbook, model: Model, report: Report, b: Model
       const role = v.sort.by === 'category' ? queryState.Category ?? queryState.Group ?? queryState.Rows ?? queryState.Values : queryState.Y ?? queryState.Values ?? queryState.Size;
       const proj = v.sort.by === 'value' && v.type === 'table' ? queryState.Values?.projections.find(p => 'Measure' in (p.field as object)) : role?.projections[0];
       if (proj) sortDefinition = { sort: [{ field: proj.field, direction: v.sort.dir === 'asc' ? 'Ascending' : 'Descending' }], isDefaultSort: false };
+    } else if (v.category[0]?.dateLevel || (v.category[0] && model.columnType(v.category[0]) === 'date')) {
+      // months, quarters and years read in time order; Power BI would otherwise sort a bar or column chart by its value
+      const proj = (queryState.Category ?? queryState.Rows ?? queryState.Group)?.projections[0];
+      if (proj) sortDefinition = { sort: [{ field: proj.field, direction: 'Ascending' }], isDefaultSort: false };
     }
 
     // visual-level filters, the Top N limit and a slicer's picked values
@@ -307,11 +311,25 @@ export function reportFiles(wb: Workbook, model: Model, report: Report, b: Model
       const catRef = (queryState.Category ?? queryState.Rows ?? queryState.Values)?.projections.find(p => 'Column' in (p.field as object));
       const valRef = (queryState.Y ?? queryState.Values)?.projections.find(p => 'Measure' in (p.field as object));
       if (catRef && valRef) {
+        // written the way Power BI Desktop saves a Top N filter: a subquery of the top items, and the column kept to them
         const cf = catRef.field as { Column: { Expression: { SourceRef: { Entity: string } }; Property: string } };
-        const entity = cf.Column.Expression.SourceRef.Entity;
+        const mf = valRef.field as { Measure: { Expression: { SourceRef: { Entity: string } }; Property: string } };
+        const entity = cf.Column.Expression.SourceRef.Entity, mEntity = mf.Measure.Expression.SourceRef.Entity;
+        const col = (src: string) => ({ Column: { Expression: { SourceRef: { Source: src } }, Property: cf.Column.Property } });
+        const from = [{ Name: 'c', Entity: entity, Type: 0 }, ...(mEntity !== entity ? [{ Name: 'm', Entity: mEntity, Type: 0 }] : [])];
+        const sub = {
+          Version: 2, From: from,
+          Select: [{ ...col('c'), Name: 'field' }],
+          OrderBy: [{ Direction: v.sort?.dir === 'asc' ? 1 : 2, Expression: { Measure: { Expression: { SourceRef: { Source: mEntity !== entity ? 'm' : 'c' } }, Property: mf.Measure.Property } } }],
+          Top: Math.round(v.topN),
+        };
         filters.push({
           name: hex20(), field: cf, type: 'TopN',
-          filter: { Version: 2, From: [{ Name: 't', Entity: entity, Type: 0 }], Where: [{ Condition: { VisualTopN: { Expression: { Column: { Expression: { SourceRef: { Source: 't' } }, Property: cf.Column.Property } }, Count: { Literal: { Value: `${Math.round(v.topN)}L` } }, OrderBy: valRef.field, IsAscending: v.sort?.dir === 'asc' } } }] },
+          filter: {
+            Version: 2,
+            From: [{ Name: 'subquery', Expression: { Subquery: { Query: sub } }, Type: 2 }, { Name: 'c', Entity: entity, Type: 0 }],
+            Where: [{ Condition: { In: { Expressions: [col('c')], Table: { SourceRef: { Source: 'subquery' } } } } }],
+          },
         });
       }
     }

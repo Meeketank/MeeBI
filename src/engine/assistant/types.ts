@@ -31,6 +31,8 @@ export interface Reply {
   confidence: number;
   /** the question could mean more than one thing: each choice asks it one way */
   choices?: { label: string; ask: string }[];
+  /** the question was a command for the sheets: this sentence runs as an English macro */
+  macro?: string;
 }
 
 /** A visual on the page being looked at, with its numbers for the current filters. */

@@ -33,7 +33,6 @@ describe('User conversational macros and Ask session scenarios', () => {
 
     const prompt = 'Make a new sheet called employees filter the name from employee column named ketan and add all the data of it in the sheet';
     const prog = plan(prompt);
-    console.log('PROG 1:', JSON.stringify(prog, null, 2));
 
     expect(prog.steps.length).toBeGreaterThanOrEqual(1);
     expect(prog.problems).toEqual([]);
@@ -159,5 +158,37 @@ describe('User conversational macros and Ask session scenarios', () => {
     expect(repAvg).not.toBeNull();
     const avgText = [repAvg!.text, ...repAvg!.points].join(' ');
     expect(avgText).toContain('75,000'); // (90+60+95+55)/4 = 75k
+  });
+
+  it('writes a total in a format onto a new sheet, never over the data it read', async () => {
+    open([
+      ['Student Name', 'english_marks', 'hindi_marks'],
+      ['asha', 70, 80],
+      ['ravi', 50, 60],
+    ], 'Marks');
+    const prog = plan('take sum of english_marks, hindi_marks and give that total value then write in format name and total');
+    expect(prog.problems).toEqual([]);
+    const res = await runMacro({ name: 'totals', code: prog.code, lang: 'js' });
+    expect(res.ok).toBe(true);
+    const s = useStore.getState();
+    const marks = s.wb.sheets.find(x => x.name === 'Marks')!;
+    expect(s.engine.getValue(marks.id, 1, 0)).toBe('asha');
+    const summary = s.wb.sheets.find(x => x.name === 'Summary')!;
+    expect(summary).toBeDefined();
+    expect(s.engine.getValue(summary.id, 1, 0)).toBe('Total');
+    expect(s.engine.getValue(summary.id, 1, 1)).toBe(260);
+  });
+
+  it('offers a sheet command from Ask as a macro to run', () => {
+    open([
+      ['Employee', 'Department', 'Salary'],
+      ['ketan', 'Engineering', 90000],
+      ['rahul', 'Sales', 60000],
+    ], 'Staff');
+    const q = 'go to sheet Staff and filter employee is ketan into a new sheet called K';
+    const reply = converse(q, useStore.getState().model);
+    expect(reply?.macro).toBe(q);
+    expect(reply!.points.join(' ').toLowerCase()).toContain('ketan');
+    expect(reply!.followUps).not.toContain('open Macros');
   });
 });

@@ -62,9 +62,11 @@ sheet sheets worksheet worksheets tab tabs table tables column columns row rows 
 export const VOCAB: ReadonlySet<string> = new Set(VOCAB_TEXT.split(/\s+/).filter(Boolean));
 
 // ── the full dictionary ───────────────────────────────────────────────────
-// About 63,000 English words (British and American spellings, from the SCOWL
-// lists; see words/SCOWL-COPYRIGHT.txt). Loaded synchronously so the dictionary
-// is fully and immediately available offline everywhere.
+// About 90,000 English words: the SCOWL lists (British and American spellings;
+// see words/SCOWL-COPYRIGHT.txt) plus words learned from a training corpus by
+// scripts/train_language.js, which leaves out any word that looks like a typo of
+// a commoner one ("teh", "recieve"), so those still get put right. Loaded
+// synchronously so the dictionary is fully and immediately available offline.
 
 let DICT: ReadonlySet<string> = new Set(rawDict.split('\n').map(w => w.trim().toLowerCase()).filter(Boolean));
 const dictIndex = new Map<string, string[]>();
@@ -78,7 +80,8 @@ for (const w of DICT) {
     const k2 = `${w[1]}:${w.length}`;
     let l2 = dictIndex.get(k2);
     if (!l2) { l2 = []; dictIndex.set(k2, l2); }
-    if (!l2.includes(w)) l2.push(w);
+    // the first-letter list already holds it when the first two letters match
+    if (w[1] !== w[0]) l2.push(w);
   }
 }
 
@@ -209,6 +212,17 @@ function nearestDict(w: string): string | undefined {
   return nearest(w, candidates);
 }
 
+/** A three-letter word typed with two letters swapped ("teh", "adn", "hte"): too short for the edit rule, so only very common words are tried. */
+function swappedShort(w: string): string | undefined {
+  if (w.length !== 3) return undefined;
+  let best: string | undefined;
+  for (const c of [w[1] + w[0] + w[2], w[0] + w[2] + w[1], w[2] + w[1] + w[0]]) {
+    const r = WORD_FREQ[c];
+    if (r !== undefined && r <= 300 && (!best || r < WORD_FREQ[best])) best = c;
+  }
+  return best;
+}
+
 /** Simple plural and verb endings, so "companies" is known when "company" is. */
 function stems(w0: string): string[] {
   // one plural or verb ending first ("earners" → earner), then the word's own ending (earner → earn)
@@ -277,7 +291,7 @@ export function tidyQuestion(sentence: string, domain: ReadonlySet<string> = new
     // only plain words are spell-checked: numbers, codes (A12), dates and capitalised abbreviations are left alone
     if (!/^[a-z]+$/i.test(core) || (core.length <= 4 && core === core.toUpperCase())) { out.push(part); continue; }
     if (known(low, [domain, VOCAB, DICT])) { out.push(part); continue; }
-    const fix = nearest(low, domain) ?? nearest(low, VOCAB) ?? nearestDict(low);
+    const fix = nearest(low, domain) ?? nearest(low, VOCAB) ?? nearestDict(low) ?? swappedShort(low);
     if (fix && fix !== low) {
       fixes.push([core, fix]);
       out.push(pre + (core[0] === core[0].toUpperCase() && core.slice(1) === core.slice(1).toLowerCase() ? fix[0].toUpperCase() + fix.slice(1) : fix) + post);

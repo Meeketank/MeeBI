@@ -1,3 +1,4 @@
+import { inflateSync } from 'fflate';
 import { describe, it, expect } from 'vitest';
 import { histogram, boxStats, pareto, waterfall, percentOfCategory, squarify, niceMax } from '../chartMath';
 import { distributionData, type CellReader } from '../sheetChart';
@@ -98,10 +99,11 @@ describe('Power BI export', () => {
     expect(rels.match(/^relationship /gm)).toHaveLength(wb.relationships.length);
     const all = tables.map(t => files.get(t)!).join('\n');
     for (const m of wb.measures) expect(all).toMatch(new RegExp(`\tmeasure '?${m.name}'? =`));
-    // the rows travel inside the M query and decode back to the table
+    // the rows travel inside the M query, deflated as Power BI's own typed-in tables are, and decode back to the table
     const t0 = files.get(`${name}.SemanticModel/definition/tables/${wb.tables[0].name}.tmdl`)!;
-    const b64 = /Binary\.FromText\("([^"]+)"/.exec(t0)![1];
-    const rows = JSON.parse(Buffer.from(b64, 'base64').toString('utf8'));
+    expect(t0).toMatch(/Binary\.Decompress\(Binary\.FromText\(.*BinaryEncoding\.Base64\), Compression\.Deflate\)/s);
+    const b64 = [.../Binary\.FromText\(([\s\S]*?), BinaryEncoding/.exec(t0)![1].matchAll(/"([^"]+)"/g)].map(m => m[1]).join('');
+    const rows = JSON.parse(new TextDecoder().decode(inflateSync(Buffer.from(b64, 'base64'))));
     const ds = model.dataset(wb.tables[0].id)!;
     expect(rows).toHaveLength(ds.rowCount);
     expect(t0).toMatch(/Table\.TransformColumnTypes/);

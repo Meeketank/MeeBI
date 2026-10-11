@@ -178,6 +178,7 @@ Divanshi Jain`;
   it('adds sheet to existing workbook', () => {
     const initialWb = createWorkbook('My Workbook');
     const parsed = parsePastedData(`Name,Role\nAashish,Analytics\nDivanshi,FSRM`);
+    expect(parsed.headers).toEqual(['Name', 'Role']);
     const { wb, sheetId } = addSheetFromPastedData(initialWb, parsed);
 
     expect(wb.sheets.length).toBe(2);
@@ -201,3 +202,44 @@ describe('a table pasted one cell per line', () => {
     expect(parsePastedData('Ann Lee\nBob Ray\nCy Fox\nDan Po').rows).toEqual([['Ann Lee'], ['Bob Ray'], ['Cy Fox'], ['Dan Po']]);
   });
 });
+
+describe('delimited text and numbers people paste', () => {
+  it('reads a CSV with quoted commas and grouped numbers', () => {
+    const r = parsePastedData('Name,City,Amount\n"Shah, Ravi",Pune,"1,200"\nAsha,"Mumbai",300');
+    expect(r.headers).toEqual(['Name', 'City', 'Amount']);
+    expect(r.rows).toEqual([['Shah, Ravi', 'Pune', 1200], ['Asha', 'Mumbai', 300]]);
+  });
+
+  it('reads semicolon files with European decimals', () => {
+    const r = parsePastedData('Name;Amount\nRavi;1.200,50\nAsha;300,00');
+    expect(r.rows).toEqual([['Ravi', 1200.5], ['Asha', 300]]);
+  });
+
+  it('turns currency, Indian grouping and bracketed negatives into numbers', () => {
+    const r = parsePastedData('Item\tPrice\tChange\nPen\t₹1,20,000\t(1,234)\nBook\t$45.50\t-5\nCode\t007\t0');
+    expect(r.rows).toEqual([['Pen', 120000, -1234], ['Book', 45.5, -5], ['Code', '007', 0]]);
+  });
+
+  it('keeps line breaks inside a quoted cell', () => {
+    expect(parsePastedData('Name\tNote\nRavi\t"line one\nline two"\nAsha\tok').rows).toEqual([['Ravi', 'line one\nline two'], ['Asha', 'ok']]);
+  });
+
+  it('reads columns lined up with spaces', () => {
+    const r = parsePastedData('Name    Age   City\nRavi    30    Pune\nAsha    25    New Delhi');
+    expect(r.headers).toEqual(['Name', 'Age', 'City']);
+    expect(r.rows[1]).toEqual(['Asha', 25, 'New Delhi']);
+  });
+
+  it('finds a CSV inside an email', () => {
+    const r = parsePastedData('Hi team,\nName,Score\nRavi,90\nAsha,85\nThanks & Regards,\nOps');
+    expect(r.headers).toEqual(['Name', 'Score']);
+    expect(r.rows).toEqual([['Ravi', 90], ['Asha', 85]]);
+  });
+
+  it('calls a plain list items, not candidates', () => {
+    const r = parsePastedData('apple\nbanana\ncherry');
+    expect(r.headers).toEqual(['Item']);
+    expect(r.rows).toEqual([['apple'], ['banana'], ['cherry']]);
+  });
+});
+

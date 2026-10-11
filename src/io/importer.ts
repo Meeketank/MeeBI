@@ -2,6 +2,7 @@
 // xlsx XML for fonts, borders, alignment, frozen panes and table
 // definitions), and .csv/.tsv/.txt via the CSV parser.
 
+import { readCsvFast, typeKernelGrid, kernelCell, loadCsvKernel } from './csvKernel';
 import * as XLSX from 'xlsx';
 import type { TotalFn, Raw, Sheet, CellStyle, Range, Workbook, BorderSpec, DataValidation, ValidationRule, NamedRange, FillPattern, LineStyle } from '../engine/types';
 
@@ -34,6 +35,7 @@ export async function importFile(file: File, dateOrder: 'dmy' | 'mdy' | 'ymd', p
   if (['csv', 'tsv', 'txt'].includes(ext)) {
     progress(0.2, 'Reading rows');
     const { text, encoding } = decodeBytes(buf);
+    if (text.length > 100_000) await loadCsvKernel();
     const res = importCsv(text, name.replace(/\.[^.]+$/, ''), dateOrder, ext === 'tsv' ? '\t' : undefined, encoding);
     progress(0.95, 'Finishing');
     return res;
@@ -80,10 +82,16 @@ const ENC_NAMES: Record<string, string> = { 'utf-8': 'UTF-8', 'utf-16le': 'UTF-1
 export function importCsv(text: string, baseName: string, fallbackOrder: 'dmy' | 'mdy' | 'ymd', delimiter?: string, encoding: TextEncodingName = 'utf-8'): ImportResult {
   if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
   const d = delimiter ?? sepHint(text) ?? detectDelimiter(text);
-  const grid = parseCsvText(text, d);
-  const orders = detectColumnDateOrders(grid, fallbackOrder === 'mdy' ? 'mdy' : 'dmy');
-  const decimalComma = detectDecimalComma(grid, d);
-  const { rows, colFormats } = typeGrid(grid, orders, 1, { decimalComma });
+  // the Rust reader (when loaded) for anything sizeable; the same rows either way
+  const fast = text.length > 100_000 ? readCsvFast(sepHint(text) ? text.slice(text.indexOf('\n') + 1) : text, d) : null;
+  let grid: string[][] | null = fast ? null : parseCsvText(text, d);
+  const head = fast ? fast.head : grid!;
+  const orders = detectColumnDateOrders(head, fallbackOrder === 'mdy' ? 'mdy' : 'dmy');
+  const decimalComma = detectDecimalComma(head, d);
+  // decimal commas rewrite every cell first, which the TypeScript reader does
+  if (fast && decimalComma) grid = parseCsvText(text, d);
+  const { rows, colFormats } = fast && !decimalComma ? typeKernelGrid(fast, orders) : typeGrid(grid!, orders, 1, { decimalComma });
+  const cellAt = (r: number, c: number) => (grid ? grid[r]?.[c] ?? '' : kernelCell(fast!, r, c));
   // say how the file was read when it wasn't the plain default, so a wrong guess is easy to spot
   const facts: string[] = [];
   if (encoding !== 'utf-8') facts.push(`${ENC_NAMES[encoding]} text`);
@@ -102,7 +110,7 @@ export function importCsv(text: string, baseName: string, fallbackOrder: 'dmy' |
     for (const { range: rg } of found) {
       for (let c = rg.c1; c <= rg.c2; c++) {
         const votes = new Map<string, number>();
-        for (let r = rg.r1 + 1; r <= rg.r2; r++) { const cell = grid[r]?.[c] ?? ''; const f = typeof rows[r]?.[c] === 'number' ? parseInput(decimalComma ? fromDecimalComma(cell) : cell, orders[c] ?? 'dmy').format : undefined; if (f) votes.set(f, (votes.get(f) ?? 0) + 1); }
+        for (let r = rg.r1 + 1; r <= rg.r2; r++) { const cell = cellAt(r, c); const f = typeof rows[r]?.[c] === 'number' ? parseInput(decimalComma ? fromDecimalComma(cell) : cell, orders[c] ?? 'dmy').format : undefined; if (f) votes.set(f, (votes.get(f) ?? 0) + 1); }
         const nf = [...votes].sort((a, b) => b[1] - a[1])[0]?.[0];
         if (nf) for (let r = rg.r1 + 1; r <= rg.r2; r++) if (typeof rows[r]?.[c] === 'number') sheet.styles[cellKey(r, c)] = { nf };
       }

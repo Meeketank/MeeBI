@@ -460,8 +460,20 @@ export function validatePbip(entries: ZipEntry[]): PbipCheck {
   };
   const checkFilterBody = (filter: any, where: string) => {
     if (filter.Version !== 2) problems.push(`${where}: filter Version must be 2`);
-    const aliases = new Map<string, string>((filter.From ?? []).map((x: { Name: string; Entity: string }) => [x.Name, x.Entity]));
+    // a Top N filter reads from a subquery of the top items (Type 2), which is checked as a query of its own
+    const from: { Name: string; Entity?: string; Type?: number; Expression?: any }[] = filter.From ?? [];
+    const aliases = new Map<string, string>(from.filter(x => x.Type !== 2).map(x => [x.Name, x.Entity ?? '']));
     for (const e of aliases.values()) if (!model.tables.has(e)) problems.push(`${where}: ${e} is not a table`);
+    for (const x of from.filter(y => y.Type === 2)) {
+      const q = x.Expression?.Subquery?.Query;
+      if (!q) { problems.push(`${where}: subquery ${x.Name} has no query`); continue; }
+      const subAliases = new Map<string, string>((q.From ?? []).map((y: { Name: string; Entity: string }) => [y.Name, y.Entity]));
+      for (const e of subAliases.values()) if (!model.tables.has(e)) problems.push(`${where}: ${e} is not a table`);
+      const subRefs: any[] = [];
+      conditionFields(q.Select, subRefs);
+      conditionFields(q.OrderBy, subRefs);
+      for (const r of subRefs) { const p = fieldProblem(r, where, subAliases); if (p) problems.push(p); }
+    }
     const refs: any[] = [];
     conditionFields(filter.Where, refs);
     if (!refs.length) problems.push(`${where}: filter has no condition`);

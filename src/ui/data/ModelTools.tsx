@@ -15,7 +15,7 @@ import { askConfirm } from '../ask';
 import { DaxEditor } from './DaxEditor';
 
 /** Which Data view tab is open, and whether the calendar dialog is up (the ribbon opens these too). */
-export const useDataNav = create<{ tab: 'tables' | 'relationships' | 'measures' | 'calcGroups'; calendar: boolean; set(p: Partial<{ tab: 'tables' | 'relationships' | 'measures' | 'calcGroups'; calendar: boolean }>): void }>(set => ({
+export const useDataNav = create<{ tab: 'tables' | 'relationships' | 'measures' | 'calcGroups' | 'query'; calendar: boolean; set(p: Partial<{ tab: 'tables' | 'relationships' | 'measures' | 'calcGroups' | 'query'; calendar: boolean }>): void }>(set => ({
   tab: 'tables', calendar: false, set: p => set(p),
 }));
 

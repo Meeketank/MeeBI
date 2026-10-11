@@ -24,6 +24,14 @@ describe('Evaluate Formula steps', () => {
     expect(r.result).toBe('32');
   });
 
+  it('marks a single cell so Step In can open its formula', () => {
+    const { e, sid } = eng();
+    const r = evaluateSteps('=C2+SUM(A1:B1)+Sheet9!B4', e, sid, 5, 5);
+    expect(r.steps[0].cell).toEqual({ sheet: undefined, r: 1, c: 2 });
+    expect(r.steps.find(s => s.text.slice(s.start, s.end) === 'A1:B1')?.cell).toBeUndefined();
+    expect(r.steps.find(s => s.text.slice(s.start, s.end).endsWith('B4'))?.cell).toEqual({ sheet: 'Sheet9', r: 3, c: 1 });
+  });
+
   it('keeps brackets that matter and shows text and arrays like Excel', () => {
     const { e, sid } = eng();
     const r = evaluateSteps('=(A1+B1)*2&"!"', e, sid, 5, 5);

@@ -4,14 +4,15 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { create } from 'zustand';
-import { Sparkles, Plus, Send, RotateCcw, BarChart3, ChevronDown, ChevronRight, LayoutDashboard } from 'lucide-react';
+import { Sparkles, Plus, Send, RotateCcw, BarChart3, ChevronDown, ChevronRight, LayoutDashboard, Play } from 'lucide-react';
 import { useStore } from '../../store/store';
 import { Modal, Btn, cx } from '../common';
 import { converse, starters, type Reply, type Turn, type PageSeen } from '../../engine/assistant';
 import { readQuestion } from '../../engine/vocabulary';
 import { askAssist } from '../../macros/assist';
 import { VisualBody } from '../report/VisualBody';
-import { effectiveFilters, visualResult } from '../report/visualData';
+import { effectiveFilters, visualQueryInput } from '../report/visualData';
+import { runQuery } from '../../engine/query';
 import { AnalysisAnswer, LackingNote } from './AnalysisView';
 import type { Visual } from '../../engine/types';
 import { useUi } from '../../store/ui';
@@ -33,7 +34,7 @@ function pageSeen(): PageSeen | undefined {
   if (!page) return undefined;
   return {
     name: page.name, selectedId: s.selectedVisualId,
-    visuals: page.visuals.map(v => { const filters = effectiveFilters(page, v, undefined, undefined, rep); let res = null; try { res = visualResult(s.model, s.gen, v, filters); } catch { /* a broken visual is left out */ } return { v, res, filters }; }),
+    visuals: page.visuals.map(v => { const filters = effectiveFilters(page, v, undefined, undefined, rep); let res = null; try { const q = visualQueryInput(s.model, v, filters); res = q ? runQuery(s.model, q) : null; } catch { /* a broken visual is left out */ } return { v, res, filters }; }),
   };
 }
 
@@ -71,13 +72,16 @@ export function AskDialog({ onClose, initial }: { onClose: () => void; initial?:
     const s = useStore.getState();
     const history: Turn[] = (useChat.getState().wbId === s.wb.id ? useChat.getState().msgs : []).filter(m => m.reply).map(m => ({ question: m.question, reply: m.reply! }));
     let reply: Reply | null = null;
-    try { reply = converse(asked, s.model, { page: pageSeen(), history }); } catch (e) { console.error(e); }
+    // on a big table the numbers come from DuckDB, so totals cover every row, not the preview
+    const { withBigAnswers } = await import('../../io/bigTables');
+    // the page's charts are read inside the pass too, so their numbers come from DuckDB as well
+    try { reply = await withBigAnswers(s.model, () => converse(asked, s.model, { page: pageSeen(), history })); } catch (e) { console.error(e); }
     if (!reply && asked.split(/\s+/).length >= 4) {
       // a finished sentence the app could not read: the helper rewords it, seeing only the sentence and the sheet and column names
       const outline = s.wb.tables.map(t => ({ name: t.name, columns: s.model.dataset(t.id)?.headers ?? [] }));
       const lines = await askAssist(asked, outline, 5000);
       for (const line of lines ? lines.split('\n') : []) {
-        try { reply = converse(line, s.model, { page: pageSeen(), history }); } catch { reply = null; }
+        try { reply = await withBigAnswers(s.model, () => converse(line, s.model, { page: pageSeen(), history })); } catch { reply = null; }
         if (reply) break;
       }
     }
@@ -157,6 +161,11 @@ function Exchange({ m, onClose, onAsk }: { m: Msg; onClose: () => void; onAsk: (
                 <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Pick one">
                   {r.choices.map(c => <button key={c.label} type="button" onClick={() => onAsk(c.ask)} title={c.ask}
                     className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-sm font-medium text-blue-700 hover:border-blue-400 hover:bg-blue-100">{c.label}</button>)}
+                </div>
+              )}
+              {r.macro && (
+                <div className="mt-3">
+                  <Btn size="sm" variant="primary" onClick={() => { onClose(); useUi.getState().open('macros', { english: r.macro }); }}><Play className="h-3.5 w-3.5" />Run in Macros</Btn>
                 </div>
               )}
               {preview && (

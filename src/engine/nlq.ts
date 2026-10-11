@@ -66,7 +66,18 @@ export function buildPhrases(model: Model): Phrase[] {
   // everyday words for a column: "revenue" finds Sales, "pay" finds MonthlyIncome, "staff" counts employees.
   // Added last, and only where no real heading already uses the word, so real names always win.
   const taken = new Set(out.filter(p => p.kind !== 'value').map(p => p.words.join(' ')));
+  // words only a table's name uses: "sales" for a table called Sales still means its money column
+  const tableOnly = new Set([...taken].filter(w => !out.some(p => (p.kind === 'column' || p.kind === 'measure') && p.words.join(' ') === w)));
   const claimed = new Set<string>();
+  // everyday names for a value: "mobile" for Phone, "tv" for Television
+  const valueWords = new Set(out.filter(p => p.kind === 'value').map(p => p.words.join(' ')));
+  for (const p of out.filter(x => x.kind === 'value' && x.words.length <= 2)) {
+    for (const alt of valueSynonyms(p.words.join(' '))) {
+      if (valueWords.has(alt) || taken.has(alt)) continue;
+      valueWords.add(alt);
+      out.push({ ...p, words: alt.split(' ') });
+    }
+  }
   // a heading said loosely: "experience" for Total Exp (Yrs), "bill rate" for Billing Rate (USD)
   for (const t of model.wb.tables) {
     const ds = model.dataset(t.id);
@@ -103,7 +114,7 @@ export function buildPhrases(model: Model): Phrase[] {
     ds.headers.forEach((h, i) => {
       for (const c of conceptsOfName(h)) for (const syn of SYNONYMS[c] ?? []) {
         const w = norm(syn);
-        if (taken.has(w) || claimed.has(w)) continue;
+        if ((taken.has(w) && !(c === 'sales' && tableOnly.has(w) && ds.types[i] === 'number')) || claimed.has(w)) continue;
         const l = bySyn.get(w) ?? bySyn.set(w, []).get(w)!;
         if (!l.includes(i)) l.push(i);
       }
@@ -116,6 +127,23 @@ export function buildPhrases(model: Model): Phrase[] {
     }
   }
   return out;
+}
+
+/** Groups of words people use for the same thing. A value in the data answers to every word of its group. */
+const VALUE_GROUPS: string[][] = [
+  ['phone', 'phones', 'mobile', 'mobiles', 'mobile phone', 'mobile phones', 'cellphone', 'cell phone', 'smartphone', 'smartphones', 'handset'],
+  ['laptop', 'laptops', 'notebook', 'notebooks'], ['tv', 'tvs', 'television', 'televisions'], ['headset', 'headsets', 'headphone', 'headphones', 'earphones'],
+  ['monitor', 'monitors', 'screen', 'screens'], ['sofa', 'sofas', 'couch'], ['fridge', 'refrigerator'], ['bike', 'bicycle'],
+  ['car', 'cars', 'automobile', 'vehicle'], ['usa', 'u s a', 'united states', 'america', 'united states of america'], ['uk', 'united kingdom', 'britain', 'great britain', 'england'],
+  ['uae', 'united arab emirates', 'emirates'], ['india', 'bharat'], ['mumbai', 'bombay'], ['chennai', 'madras'], ['kolkata', 'calcutta'], ['bengaluru', 'bangalore'], ['gurugram', 'gurgaon'],
+  ['north', 'northern'], ['south', 'southern'], ['east', 'eastern'], ['west', 'western'], ['male', 'man', 'men', 'm'], ['female', 'woman', 'women', 'f'],
+  ['yes', 'y', 'true'], ['no', 'n', 'false'], ['printer', 'printers'], ['chair', 'chairs'], ['desk', 'desks'], ['keyboard', 'keyboards'], ['mouse', 'mice'],
+];
+const VALUE_SYN = new Map<string, string[]>();
+for (const g of VALUE_GROUPS) for (const w of g) VALUE_SYN.set(w, g.filter(x => x !== w));
+/** Other words for a value ("mobile" for "Phone"); none for most values. */
+export function valueSynonyms(value: string): string[] {
+  return (VALUE_SYN.get(value) ?? []).filter(w => w.length > 1);
 }
 
 /** "stuff" is not a typo for "staff": a real word is only read as another word that is one letter off when it is not a word itself. */

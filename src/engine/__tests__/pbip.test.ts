@@ -159,9 +159,37 @@ describe('Power BI project (PBIP) validator', () => {
     const types = bar.filterConfig.filters.map((f: { type: string }) => f.type);
     expect(types).toEqual(['Categorical', 'Advanced', 'TopN']);
     expect(bar.filterConfig.filters[0].filter.Where[0].Condition.In.Values).toEqual([[{ Literal: { Value: "'North'" } }], [{ Literal: { Value: "'East'" } }]]);
+    // Top N as Power BI Desktop saves it: the column kept to a subquery of the top 5 by the measure
+    const top = bar.filterConfig.filters[2].filter;
+    const sub = top.From[0].Expression.Subquery.Query;
+    expect(top.From[0]).toMatchObject({ Name: 'subquery', Type: 2 });
+    expect(sub.Top).toBe(5);
+    expect(sub.OrderBy[0].Direction).toBe(2);
+    expect(sub.OrderBy[0].Expression.Measure.Property).toBe('Total Revenue');
+    expect(top.Where[0].Condition.In.Table.SourceRef.Source).toBe('subquery');
     const byMonth = visuals.find(v => v.visual.visualContainerObjects?.title?.[0].properties.text.expr.Literal.Value === "'By month'");
     expect(byMonth.visual.query.queryState.Y.projections[0].queryRef).toBe('Sales.Total Revenue (Prior year)');
     expect(byMonth.filterConfig.filters[0].filter.Where[0].Condition.In.Values[0][0].Literal.Value).toBe('2024L');
+  });
+
+  it('sorts a date axis in time order and keeps big tables inside the model', () => {
+    const wb = sampleWorkbook();
+    const S = wb.tables[0];
+    const rep: Report = { id: 'r', name: 'Months', pages: [{ id: 'p', name: 'P', filters: [], visuals: [
+      { id: 'm', type: 'column', title: 'By month', layout: { x: 0, y: 0, w: 6, h: 4 }, category: [{ table: S.id, column: 'Date', dateLevel: 'yearMonth' }], values: [{ measure: wb.measures[0].id }], filters: [], format: {} },
+    ] }] };
+    // a table of 600,000 cells: too big for the old limit, still inside the project now
+    const big = createSheet('Big', [['Key', 'Group', 'Amount', 'When', 'Flag'], ...Array.from({ length: 120_000 }, (_, i) => [`K${i}`, `G${i % 40}`, i % 997, 45000 + (i % 700), i % 3 ? 'yes' : 'no'])]);
+    let w2: Workbook = { ...wb, sheets: [...wb.sheets, big] };
+    w2 = createTable(w2, big.id, { r1: 0, c1: 0, r2: 120_000, c2: 4 }, 'Big').wb;
+    const out = buildPowerBiProject(w2, new Model(w2, new CalcEngine(w2)), rep, ['#2a78d6']);
+    const v = JSON.parse(text(out.entries.find(e => e.path.endsWith('/visual.json'))!));
+    expect(v.visual.query.sortDefinition.sort[0]).toMatchObject({ direction: 'Ascending', field: { Column: { Property: 'Date Year-Month' } } });
+    expect(out.csvTables).toEqual([]);
+    const bigTmdl = text(out.entries.find(e => e.path.endsWith('/tables/Big.tmdl'))!);
+    expect(bigTmdl).toMatch(/Compression\.Deflate/);
+    expect(bigTmdl).not.toMatch(/File\.Contents/);
+    expect(validatePbip(out.entries).problems).toEqual([]);
   });
 
   it('catches broken projects', () => {

@@ -139,35 +139,72 @@ export function WatchWindow() {
   );
 }
 
-/** Evaluate Formula: underline the next part, click Evaluate to see its value. */
+/**
+ * Evaluate Formula: underline the next part, click Evaluate to see its value. When the underlined
+ * part is a cell holding a formula, Step In works that formula out first, and Step Out goes back.
+ */
 export function EvaluateDialog({ onClose }: { onClose: () => void }) {
-  const sheet = useStore(s => s.wb.sheets.find(x => x.id === s.activeSheetId)!);
+  const wb = useStore(s => s.wb);
   const engine = useStore(s => s.engine);
-  const rg = useStore.getState().selectedRange();
-  const raw = sheet.rows[rg.r1]?.[rg.c1] ?? null;
-  const run = useMemo(() => (isFormula(raw) ? evaluateSteps(raw as string, engine, sheet.id, rg.r1, rg.c1) : null), [raw, engine, sheet.id, rg.r1, rg.c1]);
-  const [i, setI] = useState(0);
-  const where = `${quoteSheetName(sheet.name)}!${colToLetters(rg.c1)}${rg.r1 + 1}`;
+  const start = useMemo(() => { const s = useStore.getState(); const rg = s.selectedRange(); return { sheetId: s.activeSheetId, r: rg.r1, c: rg.c1 }; }, []);
+  // the cells being worked out: the selected one first, then each one stepped into
+  const [frames, setFrames] = useState<{ sheetId: string; r: number; c: number; i: number }[]>([{ ...start, i: 0 }]);
+  const runs = useMemo(() => frames.map(f => {
+    const sh = wb.sheets.find(x => x.id === f.sheetId);
+    const raw = sh?.rows[f.r]?.[f.c] ?? null;
+    return { sheet: sh, raw, run: sh && isFormula(raw) ? evaluateSteps(raw as string, engine, sh.id, f.r, f.c) : null };
+  }), [frames, wb, engine]);
+  const top = frames.length - 1;
+  const { run, sheet } = runs[top];
+  const i = frames[top].i;
+  const setI = (n: number) => setFrames(fs => fs.map((f, k) => (k === top ? { ...f, i: n } : f)));
+  const where = (k: number) => { const f = frames[k], sh = runs[k].sheet; return `${quoteSheetName(sh?.name ?? '')}!${colToLetters(f.c)}${f.r + 1}`; };
   const step = run?.steps[i];
   const finished = !!run && i >= run.steps.length;
+  // the underlined cell, when it holds a formula of its own
+  const into = useMemo(() => {
+    if (!step?.cell || !sheet) return null;
+    const sh = step.cell.sheet ? wb.sheets.find(x => x.name.toLowerCase() === step.cell!.sheet!.toLowerCase()) : sheet;
+    if (!sh || !isFormula(sh.rows[step.cell.r]?.[step.cell.c] ?? null)) return null;
+    if (frames.some(f => f.sheetId === sh.id && f.r === step.cell!.r && f.c === step.cell!.c)) return null; // a circular reference
+    return { sheetId: sh.id, r: step.cell.r, c: step.cell.c };
+  }, [step, sheet, wb.sheets, frames]);
+  const stepIn = () => { if (into) setFrames(fs => [...fs, { ...into, i: 0 }]); };
+  const stepOut = () => setFrames(fs => fs.slice(0, -1));
+  const shown = (k: number) => {
+    const r = runs[k].run, st = r?.steps[frames[k].i];
+    if (!r) return <span className="text-slate-500">{String(runs[k].raw ?? '')}</span>;
+    return st ? <>{st.text.slice(0, st.start)}<u className="decoration-2 underline-offset-2 text-blue-700">{st.text.slice(st.start, st.end)}</u>{st.text.slice(st.end)}</> : <b>{r.result}</b>;
+  };
   return (
     <Modal title="Evaluate formula" onClose={onClose} width={620} footer={
       <>
         <Btn onClick={() => setI(0)} disabled={!run || i === 0}>Restart</Btn>
         <Btn variant="primary" onClick={() => setI(i + 1)} disabled={!run || finished || !!run.error}>Evaluate</Btn>
+        <Btn onClick={stepIn} disabled={!into} title={into ? 'Work out the formula in the underlined cell first' : 'The underlined part is not a cell with a formula'}>Step In</Btn>
+        <Btn onClick={stepOut} disabled={top === 0} title="Go back to the formula that uses this cell">Step Out</Btn>
         <Btn onClick={onClose}>Close</Btn>
       </>
     }>
-      <p className="mb-2 text-xs text-slate-500">Reference: <span className="font-mono text-slate-700">{where}</span></p>
+      {top > 0 && (
+        <div className="mb-2 space-y-1">
+          {frames.slice(0, -1).map((_, k) => (
+            <div key={k} className="rounded border border-slate-200 bg-white px-3 py-1.5 font-mono text-xs text-slate-500" style={{ marginLeft: k * 12 }}>
+              <span className="mr-2 text-[10px] text-slate-400">{where(k)}</span>{shown(k)}
+            </div>
+          ))}
+        </div>
+      )}
+      <p className="mb-2 text-xs text-slate-500">Reference: <span className="font-mono text-slate-700">{where(top)}</span>{top > 0 && <span className="ml-2 text-blue-700">stepped in {top} level{top > 1 ? 's' : ''}</span>}</p>
       {!run && <p className="text-sm text-slate-600">Select a cell with a formula first.</p>}
       {run?.error && <p className="text-sm text-red-600">This formula cannot be read: {run.error}</p>}
       {run && !run.error && (
         <>
-          <div className="min-h-[64px] break-all rounded border border-slate-300 bg-slate-50 p-3 font-mono text-sm text-slate-800">
-            {step ? <>{step.text.slice(0, step.start)}<u className="decoration-2 underline-offset-2 text-blue-700">{step.text.slice(step.start, step.end)}</u>{step.text.slice(step.end)}</> : <b>{run.result}</b>}
+          <div className="min-h-[64px] break-all rounded border border-slate-300 bg-slate-50 p-3 font-mono text-sm text-slate-800" style={{ marginLeft: top * 12 }}>
+            {shown(top)}
           </div>
           <p className="mt-2 text-xs text-slate-500">
-            {step ? <>Step {i + 1} of {run.steps.length}. The underlined part comes to <span className="font-mono text-slate-700">{step.value}</span>.</> : 'That is the result.'}
+            {step ? <>Step {i + 1} of {run.steps.length}. The underlined part comes to <span className="font-mono text-slate-700">{step.value}</span>.{into && ' It is a cell with its own formula: Step In to work that out first.'}</> : top > 0 ? 'That is the value of this cell. Step Out to go back.' : 'That is the result.'}
           </p>
         </>
       )}

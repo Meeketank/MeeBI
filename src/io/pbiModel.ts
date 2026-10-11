@@ -5,6 +5,7 @@
 // TMDL files (definition/database.tmdl, model.tmdl, tables/*.tmdl and so on),
 // the format Power BI Desktop saves projects in.
 
+import { deflateSync } from 'fflate';
 import type { Workbook, FieldRef, Agg, DateLevel } from '../engine/types';
 import { isError } from '../engine/types';
 import type { Model, ColType } from '../engine/model';
@@ -17,7 +18,10 @@ import { TmdlWriter, tmdlName, tmdlColumnRef } from './tmdl';
 import type { ZipEntry } from './zip';
 
 /** Tables bigger than this (cells) load from their CSV file instead of travelling inside the model. */
-export const EMBED_LIMIT = 300_000;
+/** Tables up to this many cells ride inside the model, compressed the way Power BI's own "Enter data" stores them. */
+export const EMBED_LIMIT = 5_000_000;
+/** and up to this much compressed text; anything bigger loads from the CSV files beside the project */
+const EMBED_BYTES = 40_000_000;
 export const FOLDER_PARAM = 'MeeBI data folder';
 
 let uid = 0;
@@ -127,8 +131,20 @@ function isoDate(serial: number, withTime: boolean): string {
   return `${d}T${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}`;
 }
 
-function base64Utf8(text: string): string {
-  const bytes = new TextEncoder().encode(text);
+/** The rows as deflated JSON in base64, the form Power BI Desktop writes for typed-in tables. */
+function packedRows(rows: unknown[][]): string {
+  return base64Bytes(deflateSync(new TextEncoder().encode(JSON.stringify(rows)), { level: 9 }));
+}
+
+/** Base64 text as an M expression: one string, or Text.Combine of pieces so no line is huge. */
+function mBase64(b64: string): string {
+  if (b64.length <= 32_000) return `"${b64}"`;
+  const parts: string[] = [];
+  for (let i = 0; i < b64.length; i += 32_000) parts.push(`"${b64.slice(i, i + 32_000)}"`);
+  return `Text.Combine({\n${parts.join(',\n')}\n})`;
+}
+
+function base64Bytes(bytes: Uint8Array): string {
   let bin = '';
   for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(bin);
@@ -257,9 +273,10 @@ export function buildModel(wb: Workbook, model: Model, projName: string): ModelB
         continue;
       }
     }
-    t.load = t.rows.length * Math.max(1, t.cols.length) <= EMBED_LIMIT ? 'embedded' : 'csv';
+    const packed = t.rows.length * Math.max(1, t.cols.length) <= EMBED_LIMIT ? packedRows(t.rows) : null;
+    t.load = packed !== null && packed.length <= EMBED_BYTES ? 'embedded' : 'csv';
     const source = t.load === 'embedded'
-      ? `Table.FromRows(Json.Document(Text.FromBinary(Binary.FromText("${base64Utf8(JSON.stringify(t.rows))}", BinaryEncoding.Base64), TextEncoding.Utf8)), {${t.cols.map(c => mText(c.name)).join(', ')}})`
+      ? `Table.FromRows(Json.Document(Binary.Decompress(Binary.FromText(${mBase64(packed!)}, BinaryEncoding.Base64), Compression.Deflate)), {${t.cols.map(c => mText(c.name)).join(', ')}})`
       : `Table.PromoteHeaders(Csv.Document(File.Contents(${mName(FOLDER_PARAM)} & ${mText('\\' + csvName(t.name))}), [Delimiter = ",", Encoding = 65001, QuoteStyle = QuoteStyle.Csv]), [PromoteAllScalars = true])`;
     t.m = letExpression([{ name: 'Source', m: source }, { name: 'Typed', m: typedStep(t, 'Source') }]);
   }
@@ -463,7 +480,7 @@ export function modelFiles(b: ModelBuild, dir: string): ZipEntry[] {
     for (const c of t.calc) {
       w.blank().object(1, `column ${tmdlName(c.name)}`, c.expression)
         .prop(2, 'dataType', c.dataType).prop(2, 'isHidden', !!c.hidden).prop(2, 'isDataTypeInferred', true).prop(2, 'formatString', c.format).prop(2, 'lineageTag', guid())
-        .prop(2, 'summarizeBy', 'none').prop(2, 'sortByColumn', c.sortBy ? tmdlName(c.sortBy) : undefined)
+        .prop(2, 'summarizeBy', c.formula && (c.dataType === 'double' || c.dataType === 'int64') && !isIdName(c.name) && !/^(year|month|quarter|week|day)/i.test(c.name) ? 'sum' : 'none').prop(2, 'sortByColumn', c.sortBy ? tmdlName(c.sortBy) : undefined)
         .blank().annotation(2, 'SummarizationSetBy', 'Automatic');
     }
     for (const h of t.hierarchies) {

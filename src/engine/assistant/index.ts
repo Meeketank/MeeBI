@@ -7,9 +7,9 @@
 import type { Model } from '../model';
 import type { FieldRef, VisualFilter } from '../types';
 import { analyze, intentsOf } from '../analyst';
-import { answer as chartAnswer, describeAnswer } from '../nlq';
+import { answer as chartAnswer, describeAnswer, matchPhrases, valueSynonyms } from '../nlq';
 import { readQuestion } from '../vocabulary';
-import { readPlan, norm, labelOfKey, type Plan } from './read';
+import { readPlan, norm, labelOfKey, phrasesFor, type Plan } from './read';
 import { solvePlan, solveWhy } from './solve';
 import { overview } from './overview';
 import { readVisual, pointsOf, addsUp } from './charts';
@@ -17,6 +17,7 @@ import { fmt, pct, list, cap, tidy as clean } from './say';
 import type { Reply, PageSeen, Turn, SeenVisual, Topic } from './types';
 import { translateEnglish } from '../../macros/english';
 import { shapeChart, spreadAnswer } from './shape';
+import { asksForList, asksForGraphOf, answerList, graphOfLast } from './lists';
 
 export type { Reply, PageSeen, Turn, SeenVisual, Topic } from './types';
 export { readVisual } from './charts';
@@ -38,11 +39,28 @@ export function converse(question: string, model: Model, ctx: AskContext = {}): 
   const last = [...(ctx.history ?? [])].reverse().find(t => t.reply.topic)?.reply.topic;
   const routed = route(asked, tidy, model, ctx, last);
   if (!routed) return null;
-  const plan = readPlan(tidy, model);
+  // "show it as a pie chart" after a list: the chart is of the last answer's numbers
+  const plan = (last?.plan && asksForGraphOf(tidy, model) ? last.plan : null) ?? readPlan(tidy, model);
   const r = spreadAnswer(asked, shapeChart(asked, routed, plan, model), plan, model);
+  const missing = notInData(tidy, plan, model);
+  if (missing && !r.choices && !/^There is no /.test(r.text)) r.points = [`I could not find "${missing}" in this data, so this covers all of it.`, ...r.points];
   r.text = clean(r.text);
   r.points = r.points.map(clean);
   return r;
+}
+
+const NOT_A_VALUE = new Set('it this that them these those all everything data file sheet table time times year years month months week weeks day days quarter quarters today yesterday now total totals sum average each every one ones items things stuff business company us me you numbers values rows records last next previous current latest recent first second third top bottom best worst year-to-date ytd mtd qtd'.split(' '));
+
+/** A thing the question names that is not in the data ("the sales of mobile" when nothing is called Mobile). */
+function notInData(q: string, plan: Plan | null, model: Model): string | null {
+  const m = /\b(?:of|for|on|about)\s+(?:the\s+|our\s+|my\s+|all\s+)?([a-z][a-z-]{2,}(?:\s+[a-z][a-z-]{2,})?)\s*(?:[?.!]|$|\s+(?:by|in|over|across|per|during|from|this|last|and|as|with)\b)/i.exec(q.toLowerCase());
+  if (!m) return null;
+  const words = m[1].split(/\s+/).filter(w => !NOT_A_VALUE.has(w));
+  if (!words.length || words.some(w => /^(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)/.test(w))) return null;
+  const said = words.join(' ');
+  if (plan?.filters.length || matchPhrases(norm(said).split(' '), phrasesFor(model)).length) return null;
+  // a word people use for things that are sold, kept, or counted ("mobile"), or a plain noun that is not about time
+  return valueSynonyms(said).length || valueSynonyms(words[words.length - 1]).length ? said : null;
 }
 
 function route(asked: string, q: string, model: Model, ctx: AskContext, last?: Topic): Reply | null {
@@ -60,46 +78,53 @@ function route(asked: string, q: string, model: Model, ctx: AskContext, last?: T
   const measureAnswer = aboutMeasure(q, model);
   if (measureAnswer) return measureAnswer;
 
-  const isSheetCommand = /\b(?:make|create|add)\s+(?:a\s+|an\s+)?(?:new\s+)?(?:sheet|tab)\b|\b(?:copy|save|add)\s+all\s+(?:the\s+)?data\b|\bwrite\s+in\s+format\b/i.test(asked);
+  // a command for the sheets ("make a new sheet with all the data", "go to sheet A and filter Raju
+  // into a new sheet B"): the Macros reader writes the steps, and the answer offers to run them there
+  const isSheetCommand = /\b(?:make|create|add)\s+(?:a\s+|an\s+)?(?:new\s+)?(?:sheet|tab)\b|\b(?:in|into|to|on)\s+(?:a\s+)?new\s+(?:sheet|tab)\b|\b(?:copy|save|add)\s+all\s+(?:the\s+)?data\b|\bwrite\s+in\s+format\b|^\s*(?:please\s+)?(?:go\s+to|open|switch\s+to)\s+(?:the\s+)?(?:sheet|tab)\b|\brename\s+(?:the\s+)?(?:sheet|tab)\b/i.test(asked);
   if (isSheetCommand) {
     const sheetNames = model.wb.sheets.map(s => s.name);
-    const headersOf = (_sh: string | null) => {
-      const all: string[] = [];
-      for (const t of model.wb.tables) {
-        const ds = model.dataset(t.id);
-        if (ds) all.push(...ds.headers);
-      }
-      return [...new Set(all)];
+    // the tables on the named sheet; with no sheet named, every table (the first heading of a name wins)
+    const tablesOn = (sheet: string | null) => {
+      const sh = sheet ? model.wb.sheets.find(x => x.name.toLowerCase() === sheet.toLowerCase()) : undefined;
+      const on = sh ? model.wb.tables.filter(t => t.sheetId === sh.id) : [];
+      return on.length ? on : model.wb.tables;
     };
-    const valuesOf = (_sh: string | null) => {
-      const res: Record<string, { numeric: boolean; values: string[]; items: string[] }> = {};
-      for (const t of model.wb.tables) {
+    const headersOf = (sheet: string | null) => [...new Set(tablesOn(sheet).flatMap(t => model.dataset(t.id)?.headers ?? []))];
+    const valuesOf = (sheet: string | null) => {
+      // distinct values only, at most 400 a column, as the Macros dialog reads them (a million-row column stays cheap)
+      const res: Record<string, { numeric: boolean; values: string[] }> = {};
+      for (const t of tablesOn(sheet)) {
         const ds = model.dataset(t.id);
         if (!ds) continue;
-        for (let c = 0; c < ds.headers.length; c++) {
-          const h = ds.headers[c];
-          const isNum = ds.types[c] === 'number';
-          const colVals = ds.cols[c] ?? [];
-          const vs = colVals.map(v => (v === null || v === undefined ? '' : String(v)));
-          res[h] = { numeric: isNum, values: vs, items: vs };
-        }
+        ds.headers.forEach((h, c) => {
+          if (res[h]) return;
+          const seen = new Set<string>();
+          for (const v of ds.cols[c] ?? []) {
+            if (v === null || v === undefined || v === '') continue;
+            seen.add(String(v).trim());
+            if (seen.size >= 400) break;
+          }
+          res[h] = { numeric: ds.types[c] === 'number', values: [...seen] };
+        });
       }
       return res;
     };
     const prog = translateEnglish(asked, sheetNames, headersOf, valuesOf);
     if (prog.steps.length > 0) {
+      // the numbers the command works with, when the sentence also reads as a question ("count of employees per customer")
       const plan = readPlan(q, model);
-      const s = plan ? solvePlan(plan, model) : null;
-      const lead = s ? `${s.text} ` : '';
+      const s = plan && plan.found >= 1 && !(plan.op === 'value' && plan.assumedValue && !plan.filters.length) ? solvePlan(plan, model) : null;
       return {
-        text: `${lead}I have prepared the macro steps for this sheet: ${prog.steps.map(st => st.say).join(', ')}.`,
+        text: `${s ? `${s.text} ` : ''}Here are the steps for that. Press "Run in Macros" to do them on your workbook${prog.problems.length ? ', after checking the notes below' : ''}.`,
         points: [
-          ...(s ? s.points : []),
+          ...(s ? s.points.filter(x => !/type the same sentence in Macros/.test(x)) : []),
           ...prog.steps.map((st, i) => `Step ${i + 1}: ${st.say}`),
-          'You can run this directly in the Macros tab to execute it on your workbook.'
+          ...prog.problems.map(p => `Note: ${p}`),
         ],
-        followUps: ['open Macros', ...starters(model)],
-        confidence: 0.95
+        ...(s?.visual ? { visual: s.visual } : {}),
+        followUps: starters(model),
+        confidence: prog.problems.length ? 0.7 : 0.95,
+        macro: asked,
       };
     }
   }
@@ -123,6 +148,11 @@ function route(asked: string, q: string, model: Model, ctx: AskContext, last?: T
       choices: c.options.map((o, i) => ({ label: labels[i], ask: c.asks[i] })),
     };
   }
+
+  // "give graphical representation", "show it as a chart": the last answer, drawn
+  if (last && asksForGraphOf(q, model)) { const g = graphOfLast(q, last, model); if (g) return g; }
+  // "name the products", "list the regions": the names alone, no chart
+  if (asksForList(asked) || asksForList(q)) { const l = answerList(q, model); if (l) return l; }
 
   // a follow-up on the last answer
   if (last && isFollowUp(q, model)) { const f = followUp(q, model, last); if (f) return f; }

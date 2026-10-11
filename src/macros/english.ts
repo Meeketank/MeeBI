@@ -1604,10 +1604,21 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
           h2 = parts[1].trim().replace(/^(?:(?:in\s+)?next\s+column\s+(?:its\s+)?|its\s+)/i, '').replace(/\b[a-z]/g, x => x.toUpperCase());
         }
       }
-      const val1 = lastPersonVal ?? 'meeket';
+      // the person the total is for, or "Total" when the sentence named nobody
+      const val1 = lastPersonVal ?? 'Total';
+      // only a sheet this macro has just made is written over; otherwise the answer goes on a new
+      // sheet, so the data being read is never wiped
+      const madeSheet = steps.some(x => /\bwb\.(?:sheetOrNew|addSheet)\(/.test(x.code));
+      let into = '';
+      if (!madeSheet) {
+        const taken = new Set(sheetNames.map(n => n.toLowerCase()));
+        let name = 'Summary';
+        for (let k = 2; taken.has(name.toLowerCase()); k++) name = `Summary ${k}`;
+        into = `sheet = wb.sheetOrNew(${J(name)}); sheet.activate(); `;
+      }
       steps.push({
-        say: `Write ${h1} and ${h2} into the sheet`,
-        code: `{ sheet.clear(sheet.usedRange(), "all"); sheet.setValues("A1", [[${J(h1)}, ${J(h2)}], [${J(val1)}, typeof total !== 'undefined' ? total : 0]]); sheet.format("A1:B1", { bold: true }); }`
+        say: `Write ${h1} and ${h2} into ${madeSheet ? 'the new sheet' : 'a new sheet'}`,
+        code: `{ ${into}sheet.clear(sheet.usedRange(), "all"); sheet.setValues("A1", [[${J(h1)}, ${J(h2)}], [${J(val1)}, typeof total !== 'undefined' ? total : 0]]); sheet.format("A1:B1", { bold: true }); }`
       });
       continue;
     }

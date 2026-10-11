@@ -134,6 +134,64 @@ export async function openBigFile(file: File, name?: string, onProgress?: (done:
 
 export const bigSources = () => [...sources.values()];
 
+// ── kept in this browser: a picked file is forgotten when the page reloads, so a copy of each big
+// file goes to the browser's private file storage (OPFS) and is opened from there next time,
+// without picking the file again ──
+
+const KEEP_DIR = 'meebi-big';
+const keepName = (view: string, rows: number, file: string) => `${view}__${rows}__${file}`;
+const restoring = new Map<string, Promise<boolean>>();
+
+async function keepDir(create: boolean): Promise<FileSystemDirectoryHandle | null> {
+  const root = await navigator.storage?.getDirectory?.();
+  return root ? root.getDirectoryHandle(KEEP_DIR, { create }) : null;
+}
+
+/** Copy the picked file to the browser's private storage, so the table is still there after a reload. */
+export async function keepBigSource(view: string, file: File): Promise<boolean> {
+  const src = sources.get(view);
+  if (!src || typeof navigator === 'undefined') return false;
+  try {
+    const dir = await keepDir(true);
+    if (!dir) return false;
+    const est = await navigator.storage.estimate?.();
+    if (est?.quota !== undefined && est.usage !== undefined && est.quota - est.usage < file.size * 1.2) return false;
+    void navigator.storage.persist?.();
+    const name = keepName(view, src.rows, file.name);
+    const fh = await dir.getFileHandle(name, { create: true });
+    const w = await (fh as FileSystemFileHandle & { createWritable(): Promise<FileSystemWritableFileStream> }).createWritable();
+    // streamed, so a file of several GB never sits in memory as a whole
+    await file.stream().pipeTo(w);
+    // older copies of the same table go
+    for await (const old of (dir as unknown as { keys(): AsyncIterable<string> }).keys()) if (old.startsWith(`${view}__`) && old !== name) await dir.removeEntry(old).catch(() => undefined);
+    return true;
+  } catch (e) { console.warn('Could not keep a copy of the big table in this browser', String(e)); return false; }
+}
+
+/** Open a big table again from the copy kept in this browser. False when there is none. */
+export function restoreBigSource(view: string, rows: number): Promise<boolean> {
+  if (sources.has(view)) return Promise.resolve(true);
+  if (typeof navigator === 'undefined') return Promise.resolve(false);
+  let p = restoring.get(view);
+  if (!p) {
+    p = (async () => {
+      try {
+        const dir = await keepDir(false);
+        if (!dir) return false;
+        for await (const name of (dir as unknown as { keys(): AsyncIterable<string> }).keys()) {
+          if (!name.startsWith(`${view}__${rows}__`)) continue;
+          await openBigFile(await (await dir.getFileHandle(name)).getFile(), view);
+          return true;
+        }
+        return false;
+      } catch { return false; }
+    })();
+    restoring.set(view, p);
+    void p.then(ok => { if (!ok) restoring.delete(view); });
+  }
+  return p;
+}
+
 /**
  * Copy a workbook table into the engine so SQL can join it with big files. It goes in as CSV,
  * which DuckDB reads by itself (JSON would need an extension downloaded from the internet).
@@ -196,7 +254,13 @@ export async function exportParquet(sql: string): Promise<Uint8Array> {
   const { db, conn } = await engine();
   const out = `__out_${Date.now()}.parquet`;
   await db.registerEmptyFileBuffer(out);
-  await conn.query(`COPY (${sql.trim().replace(/;\s*$/, '')}) TO ${qs(out)} (FORMAT PARQUET, COMPRESSION ZSTD)`);
+  // ZSTD is smallest; some builds of the engine lack it, so the next codec is tried
+  let done = false, last: unknown;
+  for (const codec of ['ZSTD', 'SNAPPY', 'UNCOMPRESSED']) {
+    try { await conn.query(`COPY (${sql.trim().replace(/;\s*$/, '')}) TO ${qs(out)} (FORMAT PARQUET, COMPRESSION ${codec})`); done = true; break; }
+    catch (e) { last = e; }
+  }
+  if (!done) { await db.dropFile(out).catch(() => undefined); throw last; }
   const bytes = await db.copyFileToBuffer(out);
   await db.dropFile(out);
   return bytes;
