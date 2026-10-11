@@ -62,7 +62,7 @@ sheet sheets worksheet worksheets tab tabs table tables column columns row rows 
 export const VOCAB: ReadonlySet<string> = new Set(VOCAB_TEXT.split(/\s+/).filter(Boolean));
 
 // ── the full dictionary ───────────────────────────────────────────────────
-// About 90,000 English words: the SCOWL lists (British and American spellings;
+// About 105,000 English words: the SCOWL lists (British and American spellings;
 // see words/SCOWL-COPYRIGHT.txt) plus words learned from a training corpus by
 // scripts/train_language.js, which leaves out any word that looks like a typo of
 // a commoner one ("teh", "recieve"), so those still get put right. Loaded
