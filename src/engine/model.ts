@@ -16,6 +16,12 @@ import { calendarRows, modelDateRange, wholeYears, fiscalStart } from './calenda
 import { ITEM_SPLIT } from './conditions';
 import { moreDax, type DaxApi } from './daxMore';
 
+/**
+ * Answers worked out elsewhere for queries on big tables (rows in DuckDB). Set only while a
+ * synchronous pass runs (see io/bigTables withBigAnswers); undefined means use the rows in memory.
+ */
+export const bigAnswers: { lookup: ((model: Model, input: import('./query').QueryInput) => import('./query').QueryResult | undefined) | null } = { lookup: null };
+
 export type ColType = 'number' | 'date' | 'text' | 'bool';
 
 export interface Dataset {
@@ -1210,6 +1216,8 @@ export class Model {
 
   /** Aggregate or measure value for a field under a filter context. */
   fieldValue(f: FieldRef, filters: VisualFilter[]): Value {
+    const big = bigAnswers.lookup?.(this, { category: [], values: [f], filters });
+    if (big) return big.totals[0] ?? big.rows[0]?.values[0] ?? null;
     if (f.measure) {
       const m = this.measure(f.measure);
       if (!m) return new CellError('#REF!', 'Measure was deleted');

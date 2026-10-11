@@ -1,7 +1,7 @@
 // Grouped queries for report visuals, and pivot tables.
 
 import { CellError, isError, type FieldRef, type VisualFilter, type Value, type PivotDef } from './types';
-import { Model, Acc, keyOf, BLANK_KEY, type CatKey } from './model';
+import { Model, Acc, keyOf, BLANK_KEY, bigAnswers, type CatKey } from './model';
 import { naturalCompare } from './understand';
 import { fastGroups, fastTotal, fastMeasure, cachedResult, type FastValue } from './columnar';
 
@@ -80,8 +80,12 @@ export function enumerationBase(model: Model, dims: FieldRef[], values: FieldRef
   return null;
 }
 
+export { bigAnswers } from './model';
+
 /** Run a visual query; results are kept per query until the data, measures or relationships change. */
 export function runQuery(model: Model, input: QueryInput): QueryResult {
+  const big = bigAnswers.lookup?.(model, input);
+  if (big) return { ...big, rows: big.rows.slice(), totals: big.totals.slice(), seriesKeys: big.seriesKeys.slice() };
   if (!queryOptions.cache) return runQueryNow(model, input);
   const res = cachedResult(model, 'q' + JSON.stringify(input), () => runQueryNow(model, input));
   return { ...res, rows: res.rows.slice(), totals: res.totals.slice(), seriesKeys: res.seriesKeys.slice() };

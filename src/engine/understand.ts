@@ -330,7 +330,7 @@ export function profileTable(model: Model, t: Table, now?: number): TableProfile
   const averages = measures.filter(m => m.agg === 'avg');
   const money = measures.find(m => m.kind === 'money');
 
-  const parts: string[] = [`Each row is ${/^[aeiou]/i.test(subject.one) ? 'an' : 'a'} ${subject.one} (${rows.toLocaleString()} in total)`];
+  const parts: string[] = [`Each row is ${/^[aeiou]/i.test(subject.one) ? 'an' : 'a'} ${subject.one} (${(t.big?.rows ?? rows).toLocaleString()} in total)`];
   if (money) parts.push(`the key amount is ${money.name}`);
   else if (averages[0]) parts.push(`${averages[0].name} is averaged`);
   if (trendDate) parts.push(`dated by ${trendDate.name}`);

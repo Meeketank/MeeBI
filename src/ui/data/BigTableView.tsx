@@ -42,12 +42,31 @@ export async function openBigTable(file: File): Promise<Table | null> {
     const table = addBigTable(src, preview.headers, preview.rows, preview.formats);
     ui.setLoading(null);
     s.toast(`${file.name}: ${src.rows.toLocaleString()} rows stay in DuckDB${src.inMemory ? ' (loaded into its columnar store)' : ' (read from the file)'}. Visuals on it run there.`, 'success');
+    if (table) void summarise(table).then(() => keep(table, file));
     return table;
   } catch (e) {
     ui.setLoading(null);
     s.toast(`Couldn't open ${file.name}: ${(e as Error).message}`, 'error');
     return null;
   }
+}
+
+/** Add and build summary tables in the background, so dashboards and Ask on millions of rows answer at once. */
+async function summarise(table: Table) {
+  try {
+    if ((useStore.getState().wb.aggregations ?? []).some(a => a.tableId === table.id)) return;
+    const { suggestAggregations, warmAggregations } = await import('../../io/bigTables');
+    const defs = await suggestAggregations(table);
+    if (!defs.length) return;
+    useStore.getState().commit('Summary tables', wb => ({ ...wb, aggregations: [...(wb.aggregations ?? []), ...defs] }));
+    await warmAggregations(table, defs);
+  } catch (e) { console.warn('summary tables', e); }
+}
+
+/** Keep a copy in the browser's own storage, so the table is still there after a reload. */
+async function keep(table: Table, file: File) {
+  const { keepBigSource } = await import('../../io/duck');
+  if (await keepBigSource(table.big!.view, file)) useStore.getState().toast(`${table.name} is kept in this browser, so it opens again after a reload without picking the file.`, 'info');
 }
 
 /** Put a big source into the workbook as a sheet holding the preview and a table marked big. */
@@ -96,7 +115,8 @@ export function BigTableView({ table }: { table: Table }) {
   useEffect(() => {
     let live = true;
     pages.current.clear(); asked.current.clear(); gen.current++;
-    void import('../../io/duck').then(d => { if (live) setOpen(d.bigSourceOpen(big.view)); });
+    // after a reload the copy kept in this browser opens by itself
+    void import('../../io/duck').then(d => d.restoreBigSource(big.view, big.rows)).then(ok => { if (live) setOpen(ok); });
     return () => { live = false; };
   }, [big.view, open]);
 
