@@ -148,8 +148,11 @@ export function shapeChart(q: string, r: Reply, p: Plan | null, model: Model): R
   if (!kind) return r;
 
   if (kind === 'heatmap' || kind === 'matrix') {
-    if (!first) return r;
     const prof = profileWorkbook(model).find(x => x.table.id === table);
+    // nothing to split by was said: the table's best category, unless a filter already holds it to one value
+    const held = new Set(p.filters.filter(f => f.values?.length === 1).map(f => f.field.column));
+    const first = p.dim ?? r.visual?.category[0] ?? dims[0] ?? (() => { const c = prof?.categories.find(x => !held.has(x.name)) ?? prof?.categories[0]; return c ? { table, column: c.name } : undefined; })();
+    if (!first) return r;
     // a heatmap needs two sides: the second column said, else months of the main date
     const date = prof?.dates[0];
     const across: FieldRef | undefined = second ?? (date && first.column !== date.name ? { table, column: date.name, dateLevel: 'month' } : undefined);

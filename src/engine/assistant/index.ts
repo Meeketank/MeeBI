@@ -7,9 +7,9 @@
 import type { Model } from '../model';
 import type { FieldRef, VisualFilter } from '../types';
 import { analyze, intentsOf } from '../analyst';
-import { answer as chartAnswer, describeAnswer } from '../nlq';
+import { answer as chartAnswer, describeAnswer, matchPhrases, valueSynonyms } from '../nlq';
 import { readQuestion } from '../vocabulary';
-import { readPlan, norm, labelOfKey, type Plan } from './read';
+import { readPlan, norm, labelOfKey, phrasesFor, type Plan } from './read';
 import { solvePlan, solveWhy } from './solve';
 import { overview } from './overview';
 import { readVisual, pointsOf, addsUp } from './charts';
@@ -17,6 +17,7 @@ import { fmt, pct, list, cap, tidy as clean } from './say';
 import type { Reply, PageSeen, Turn, SeenVisual, Topic } from './types';
 import { translateEnglish } from '../../macros/english';
 import { shapeChart, spreadAnswer } from './shape';
+import { asksForList, asksForGraphOf, answerList, graphOfLast } from './lists';
 
 export type { Reply, PageSeen, Turn, SeenVisual, Topic } from './types';
 export { readVisual } from './charts';
@@ -38,11 +39,28 @@ export function converse(question: string, model: Model, ctx: AskContext = {}): 
   const last = [...(ctx.history ?? [])].reverse().find(t => t.reply.topic)?.reply.topic;
   const routed = route(asked, tidy, model, ctx, last);
   if (!routed) return null;
-  const plan = readPlan(tidy, model);
+  // "show it as a pie chart" after a list: the chart is of the last answer's numbers
+  const plan = (last?.plan && asksForGraphOf(tidy, model) ? last.plan : null) ?? readPlan(tidy, model);
   const r = spreadAnswer(asked, shapeChart(asked, routed, plan, model), plan, model);
+  const missing = notInData(tidy, plan, model);
+  if (missing && !r.choices && !/^There is no /.test(r.text)) r.points = [`I could not find "${missing}" in this data, so this covers all of it.`, ...r.points];
   r.text = clean(r.text);
   r.points = r.points.map(clean);
   return r;
+}
+
+const NOT_A_VALUE = new Set('it this that them these those all everything data file sheet table time times year years month months week weeks day days quarter quarters today yesterday now total totals sum average each every one ones items things stuff business company us me you numbers values rows records last next previous current latest recent first second third top bottom best worst year-to-date ytd mtd qtd'.split(' '));
+
+/** A thing the question names that is not in the data ("the sales of mobile" when nothing is called Mobile). */
+function notInData(q: string, plan: Plan | null, model: Model): string | null {
+  const m = /\b(?:of|for|on|about)\s+(?:the\s+|our\s+|my\s+|all\s+)?([a-z][a-z-]{2,}(?:\s+[a-z][a-z-]{2,})?)\s*(?:[?.!]|$|\s+(?:by|in|over|across|per|during|from|this|last|and|as|with)\b)/i.exec(q.toLowerCase());
+  if (!m) return null;
+  const words = m[1].split(/\s+/).filter(w => !NOT_A_VALUE.has(w));
+  if (!words.length || words.some(w => /^(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)/.test(w))) return null;
+  const said = words.join(' ');
+  if (plan?.filters.length || matchPhrases(norm(said).split(' '), phrasesFor(model)).length) return null;
+  // a word people use for things that are sold, kept, or counted ("mobile"), or a plain noun that is not about time
+  return valueSynonyms(said).length || valueSynonyms(words[words.length - 1]).length ? said : null;
 }
 
 function route(asked: string, q: string, model: Model, ctx: AskContext, last?: Topic): Reply | null {
@@ -130,6 +148,11 @@ function route(asked: string, q: string, model: Model, ctx: AskContext, last?: T
       choices: c.options.map((o, i) => ({ label: labels[i], ask: c.asks[i] })),
     };
   }
+
+  // "give graphical representation", "show it as a chart": the last answer, drawn
+  if (last && asksForGraphOf(q, model)) { const g = graphOfLast(q, last, model); if (g) return g; }
+  // "name the products", "list the regions": the names alone, no chart
+  if (asksForList(asked) || asksForList(q)) { const l = answerList(q, model); if (l) return l; }
 
   // a follow-up on the last answer
   if (last && isFollowUp(q, model)) { const f = followUp(q, model, last); if (f) return f; }
