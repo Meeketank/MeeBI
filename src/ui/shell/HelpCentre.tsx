@@ -16,6 +16,7 @@ import { runMacro } from '../../macros/runtime';
 import { translateEnglish } from '../../macros/english';
 import { AutomationsDialog } from '../insights/AutomationsManager';
 import { ModelExtrasDialog } from '../data/ModelExtras';
+import { WhatsNewDialog } from './whatsNew';
 
 /** Run a help example through the English macro path, like typing it in Macros > English. */
 async function trySay(say: string) {
@@ -191,6 +192,7 @@ export function HelpDialogs() {
     case 'history': return <HistoryPanel onClose={close} />;
     case 'automations': return <AutomationsDialog onClose={close} />;
     case 'modelExtras': return <ModelExtrasDialog onClose={close} />;
+    case 'whatsNew': return <WhatsNewDialog onClose={close} />;
     default: return null;
   }
 }

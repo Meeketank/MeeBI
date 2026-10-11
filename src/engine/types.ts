@@ -402,6 +402,7 @@ export interface Visual {
   values: FieldRef[];       // measures / aggregated columns
   secondary?: FieldRef[];   // combo line values, gauge target, scatter y, KPI target
   multiples?: FieldRef;     // small multiples: one small chart per value of this field
+  play?: FieldRef;          // play axis: the chart steps through this field's values one at a time
   filters: VisualFilter[];
   sort?: { by: 'category' | 'value'; dir: 'asc' | 'desc' };
   topN?: number;

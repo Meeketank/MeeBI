@@ -1,9 +1,10 @@
 // Report interactions that do not depend on the screen: cross-filter selection, synced slicers,
-// drill-through targets, small multiples and the decomposition tree.
+// drill-through targets, small multiples, the play axis and the decomposition tree.
 
 import type { FieldRef, Report, ReportPage, Visual, VisualFilter, Value } from './types';
 import type { Model, CatKey } from './model';
-import { runQuery, type QueryResult, type QueryRow } from './query';
+import { BLANK_KEY } from './model';
+import { runQuery, type QueryInput, type QueryResult, type QueryRow } from './query';
 
 export interface Selection { visualId: string; filters: { field: FieldRef; values: string[] }[] }
 
@@ -191,4 +192,26 @@ export function bestSplit(model: Model, value: FieldRef, dims: FieldRef[], used:
   });
   const b = best as { dim: number; key: string; score: number } | null;
   return b ? { dim: b.dim, key: b.key } : null;
+}
+
+/** Visuals that can animate along a play axis, like Power BI's scatter play axis. */
+export const PLAY_TYPES: Visual['type'][] = ['scatter', 'column', 'bar', 'stackedColumn', 'stackedBar', 'percentColumn', 'pie', 'donut', 'treemap', 'filledMap', 'map', 'funnel', 'card', 'multiCard', 'gauge', 'table'];
+
+/** The query for a play axis's frames: each value of the field, in order. */
+export function playQuery(field: FieldRef, filters: VisualFilter[]): QueryInput {
+  return { category: [field], values: [{ table: field.table, column: field.column, agg: 'count' }], filters: filters.filter(f => !sameField(f.field, field)), sort: { by: 'category', dir: 'asc' }, maxGroups: 5000 };
+}
+
+/** The frames of a play axis, blanks left out. */
+export function playFrames(res: QueryResult | null | undefined): CatKey[] {
+  return (res?.rows ?? []).map(r => r.keys[0]).filter(k => k && k.key !== BLANK_KEY);
+}
+
+/** The filter that shows one frame of the play axis. */
+export function playFilter(field: FieldRef, key: string): VisualFilter {
+  return { field, values: [key] };
+}
+
+function sameField(a: FieldRef, b: FieldRef) {
+  return a.table === b.table && a.column === b.column && (a.dateLevel ?? '') === (b.dateLevel ?? '');
 }

@@ -4,7 +4,7 @@ import { CalcEngine } from '../calc';
 import { Model } from '../model';
 import { runQuery } from '../query';
 import type { FieldRef, Report, Visual } from '../types';
-import { toggleSelection, syncSlicers, addSlicerToAllPages, drillTargets, splitMultiples, treeLevels, treeFilters, bestSplit, syncGroupFor } from '../reportOps';
+import { toggleSelection, syncSlicers, addSlicerToAllPages, drillTargets, splitMultiples, treeLevels, treeFilters, bestSplit, syncGroupFor, playQuery, playFrames, playFilter } from '../reportOps';
 import { THEMES, DEFAULT_THEME, parseTheme, themeToJson, luminance } from '../reportTheme';
 import { buildPdf, jpegSize } from '../../io/pdf';
 import { PBI_VISUAL, buildPowerBiProject } from '../../io/powerbi';
@@ -279,5 +279,22 @@ describe('new visuals', () => {
   });
   it('the default theme keeps the palette charts used before themes', () => {
     expect(DEFAULT_THEME.dataColors[0]).toBe('#2a78d6');
+  });
+});
+
+describe('play axis', () => {
+  const year = col(S.id, 'Date', { dateLevel: 'year' });
+  const region = col(C.id, 'Region');
+  it('has one frame per value, in order, and each frame shows only that value', () => {
+    const frames = playFrames(runQuery(model, playQuery(year, [])));
+    expect(frames.length).toBeGreaterThan(1);
+    expect(frames.map(f => f.sort)).toEqual([...frames.map(f => f.sort)].sort());
+    const all = runQuery(model, { category: [region], values: [revenue], filters: [] }).totals[0] as number;
+    const parts = frames.map(f => runQuery(model, { category: [region], values: [revenue], filters: [playFilter(year, f.key)] }).totals[0] as number);
+    expect(parts.reduce((a, b) => a + (b ?? 0), 0)).toBeCloseTo(all, 6);
+  });
+  it('keeps the page filters but not a filter on the play field itself', () => {
+    const q = playQuery(year, [{ field: region, values: ['North'] }, playFilter(year, 'x')]);
+    expect(q.filters).toEqual([{ field: region, values: ['North'] }]);
   });
 });

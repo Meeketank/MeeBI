@@ -635,7 +635,7 @@ function parseHtmlTable(html: string): RawParseOutcome | null {
 function parseMarkdownTable(lines: string[]): RawParseOutcome | null {
   const grid = lines
     .map(l => l.replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim()))
-    .filter(row => !row.every(c => /^[-:\s]+$/.test(c)));
+    .filter(row => !row.every(c => /^(?:-|:|\s)+$/.test(c)));
 
   if (grid.length < 1) return null;
   const headers = grid[0].map((h, i) => h || `Column ${i + 1}`);

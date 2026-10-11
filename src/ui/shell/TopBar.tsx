@@ -10,8 +10,10 @@ import { openAnyFile, saveWorkbookFile, exportXlsxFile, exportXlsFile, exportCsv
 import { finishRecording } from './recording';
 import { isDesktop } from '../../desktop';
 import { isHighContrast, setHighContrast } from './a11y';
+import { hasUnseenNews } from './whatsNew';
 
 export function TopBar() {
+  const [news, setNews] = useState(hasUnseenNews);
   const name = useStore(s => s.wb.name);
   const canUndo = useStore(s => s.undoStack.length > 0);
   const canRedo = useStore(s => s.redoStack.length > 0);
@@ -65,7 +67,8 @@ export function TopBar() {
       <div className="flex-1" />
       <RecordingBadge />
       <AlertBell />
-      <Menu align="end" trigger={o => <MenuTrigger open={o} label="Help" className="h-8 px-2 text-sm" />} items={() => [
+      <Menu align="end" trigger={o => <MenuTrigger open={o} label="Help" className="h-8 px-2 text-sm" icon={news ? <span className="h-1.5 w-1.5 rounded-full bg-blue-600" title="Something new: see What's new" /> : undefined} />} items={() => [
+        { label: "What's new", icon: <Sparkles className="h-4 w-4" />, onClick: () => { setNews(false); useUi.getState().open('whatsNew'); } },
         { label: 'Help centre', icon: <LifeBuoy className="h-4 w-4" />, onClick: () => useUi.getState().open('help') },
         { label: 'Guided tour', icon: <Compass className="h-4 w-4" />, onClick: () => useUi.getState().open('tour') },
         { label: 'Keyboard shortcuts', icon: <Keyboard className="h-4 w-4" />, shortcut: 'F1', onClick: () => useUi.getState().open('shortcuts') },
