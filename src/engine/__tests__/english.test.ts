@@ -38,4 +38,11 @@ describe('reading everyday English', () => {
     expect(closeWords('sales', 'tales')).toBe(false);
     expect(closeWords('cat', 'car')).toBe(false);
   });
+
+  it('still puts right common typos that a training corpus repeats', () => {
+    expect(tidyQuestion('whats teh total sales').text).toBe('what is the total sales');
+    expect(tidyQuestion('recieve and seperate').text).toBe('receive and separate');
+    expect(tidyQuestion('sales adn profit').text).toBe('sales and profit');
+  });
 });
+

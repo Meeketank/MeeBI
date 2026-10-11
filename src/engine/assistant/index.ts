@@ -60,46 +60,48 @@ function route(asked: string, q: string, model: Model, ctx: AskContext, last?: T
   const measureAnswer = aboutMeasure(q, model);
   if (measureAnswer) return measureAnswer;
 
-  const isSheetCommand = /\b(?:make|create|add)\s+(?:a\s+|an\s+)?(?:new\s+)?(?:sheet|tab)\b|\b(?:copy|save|add)\s+all\s+(?:the\s+)?data\b|\bwrite\s+in\s+format\b/i.test(asked);
+  // a command for the sheets ("make a new sheet with all the data", "go to sheet A and filter Raju
+  // into a new sheet B"): the Macros reader writes the steps, and the answer offers to run them there
+  const isSheetCommand = /\b(?:make|create|add)\s+(?:a\s+|an\s+)?(?:new\s+)?(?:sheet|tab)\b|\b(?:in|into|to|on)\s+(?:a\s+)?new\s+(?:sheet|tab)\b|\b(?:copy|save|add)\s+all\s+(?:the\s+)?data\b|\bwrite\s+in\s+format\b|^\s*(?:please\s+)?(?:go\s+to|open|switch\s+to)\s+(?:the\s+)?(?:sheet|tab)\b|\brename\s+(?:the\s+)?(?:sheet|tab)\b/i.test(asked);
   if (isSheetCommand) {
     const sheetNames = model.wb.sheets.map(s => s.name);
-    const headersOf = (_sh: string | null) => {
-      const all: string[] = [];
-      for (const t of model.wb.tables) {
-        const ds = model.dataset(t.id);
-        if (ds) all.push(...ds.headers);
-      }
-      return [...new Set(all)];
+    // the tables on the named sheet; with no sheet named, every table (the first heading of a name wins)
+    const tablesOn = (sheet: string | null) => {
+      const sh = sheet ? model.wb.sheets.find(x => x.name.toLowerCase() === sheet.toLowerCase()) : undefined;
+      const on = sh ? model.wb.tables.filter(t => t.sheetId === sh.id) : [];
+      return on.length ? on : model.wb.tables;
     };
-    const valuesOf = (_sh: string | null) => {
-      const res: Record<string, { numeric: boolean; values: string[]; items: string[] }> = {};
-      for (const t of model.wb.tables) {
+    const headersOf = (sheet: string | null) => [...new Set(tablesOn(sheet).flatMap(t => model.dataset(t.id)?.headers ?? []))];
+    const valuesOf = (sheet: string | null) => {
+      // distinct values only, at most 400 a column, as the Macros dialog reads them (a million-row column stays cheap)
+      const res: Record<string, { numeric: boolean; values: string[] }> = {};
+      for (const t of tablesOn(sheet)) {
         const ds = model.dataset(t.id);
         if (!ds) continue;
-        for (let c = 0; c < ds.headers.length; c++) {
-          const h = ds.headers[c];
-          const isNum = ds.types[c] === 'number';
-          const colVals = ds.cols[c] ?? [];
-          const vs = colVals.map(v => (v === null || v === undefined ? '' : String(v)));
-          res[h] = { numeric: isNum, values: vs, items: vs };
-        }
+        ds.headers.forEach((h, c) => {
+          if (res[h]) return;
+          const seen = new Set<string>();
+          for (const v of ds.cols[c] ?? []) {
+            if (v === null || v === undefined || v === '') continue;
+            seen.add(String(v).trim());
+            if (seen.size >= 400) break;
+          }
+          res[h] = { numeric: ds.types[c] === 'number', values: [...seen] };
+        });
       }
       return res;
     };
     const prog = translateEnglish(asked, sheetNames, headersOf, valuesOf);
     if (prog.steps.length > 0) {
-      const plan = readPlan(q, model);
-      const s = plan ? solvePlan(plan, model) : null;
-      const lead = s ? `${s.text} ` : '';
       return {
-        text: `${lead}I have prepared the macro steps for this sheet: ${prog.steps.map(st => st.say).join(', ')}.`,
+        text: `Here are the steps for that. Press "Run in Macros" to do them on your workbook${prog.problems.length ? ', after checking the notes below' : ''}.`,
         points: [
-          ...(s ? s.points : []),
           ...prog.steps.map((st, i) => `Step ${i + 1}: ${st.say}`),
-          'You can run this directly in the Macros tab to execute it on your workbook.'
+          ...prog.problems.map(p => `Note: ${p}`),
         ],
-        followUps: ['open Macros', ...starters(model)],
-        confidence: 0.95
+        followUps: starters(model),
+        confidence: prog.problems.length ? 0.7 : 0.95,
+        macro: asked,
       };
     }
   }

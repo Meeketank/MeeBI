@@ -5,108 +5,49 @@ import { useStore } from '../../store/store';
 import { parsePastedData, createWorkbookFromPastedData, addSheetFromPastedData, type ParsedTableData } from '../../io/pasteParser';
 import { autopilot } from '../insights/Automation';
 
-// Sample 1 from user: Repeated headers + candidate names & roles
-const SAMPLE_EMAIL_ROLES = `f the candidate
-
-Roll Applied(As mentioned on JDs)
-Preference 1
+// Samples to try. The people and figures are made up.
+const SAMPLE_EMAIL_ROLES = `Dear Students,
+Please find below the shortlist:
 
 Name of the candidate
 
-Roll Applied(As mentioned on JDs)
+Role Applied
 Preference 1
 
-Name of the candidate
+Asha Verma
 
-Roll Applied(As mentioned on JDs)
-Preference 1
+Associate Consultant - Analytics
 
-Aashish Desai
+Rohan Mehta
 
-Associate Consultant  - Analytics
+Associate Consultant - Risk Consulting
 
-Divanshi Jain
+Neha Kapoor
 
-Associate Consultant Financial Services Risk Consulting (FSRM)
+Associate Consultant - Tech Consulting
 
-Nandini Modgil
+Vikram Rao
 
-Associate Consultant (Tech Assurance -Tech Risk)
+Associate Consultant - Analytics
 
-Shounak Jawle
+Thanks & Regards,
+Placement Committee`;
 
-Associate Consultant  - Analytics
-
-Abhideep Sahni
-
-Associate Consultant - AI & Digital Engineering
-
-Diya Agarwal
-
-Associate Consultant Financial Services Risk Consulting (FSRM)
-
-Neelansh Singhal
-
-Associate Consultant Financial Services Risk Consulting (FSRM)
-
-Shravani Katre
-
-Associate Consultant Financial Services Risk Consulting (FSRM)
-
-Abhinav Katiyar
-
-Associate Consultant Financial Services Risk Consulting (FSRM)
-
-Diya Khapekar
-
-Associate Consultant Financial Services Risk Consulting (FSRM)
-
-Neev Mhatre
-
-Associate Consultant - Tech Consulting  - SAP
-
-Shreeya Dutta
-
-Associate Consultant Financial Services Risk Consulting (FSRM)
-
-Abhipushp Maurya
-
-Associate Consultant - AI & Digital Engineering
-
-Drashti Vithalani
-
-Associate Consultant Financial Services Risk Consulting (FSRM)
-
-Neha Shah
-
-Associate Consultant  - Analytics
-
-Shrey Singh
-
-Associate Consultant - AI & Digital Engineering`;
-
-// Sample 2 from user: Assessment Shortlist with section header
 const SAMPLE_ASSESSMENT_LIST = `Profile 1 - Online Assessment Shortlist
-Aashish Desai
-Aryan Baheti
-Kinjal Maheshwari
-Priyansh Kasliwal
-Shreyansh Jain
-Abhinav Katiyar
-Ashay Patil
-Krish Pajwani
-Priyanshu Padhi
-Shriniwas Ahirrao
-Abhishek Mundra
-Ayush Gupta
-Krish Sharma
-Raj Solanki
-Shubhika Maheshwari
-Adarshdeep Gupta
-Ayushi Verma
-Mausam Shah
-Riddhesh Chaudhari
-Soham Walvekar`;
+Asha Verma
+Rohan Mehta
+Neha Kapoor
+Vikram Rao
+Priya Nair
+Arjun Iyer
+Kavya Menon
+Siddharth Joshi`;
+
+const SAMPLE_CSV = `Region,Product,Units,Revenue
+North,Laptop,12,"1,44,000"
+South,Phone,30,"₹4,50,000"
+East,Tablet,8,96000
+West,Laptop,15,"1,80,000"`;
 
 export function PasteDataDialog({ onClose, initialText }: { onClose: () => void; initialText?: string }) {
   const [text, setText] = useState(initialText || '');
@@ -176,7 +117,7 @@ export function PasteDataDialog({ onClose, initialText }: { onClose: () => void;
 
     if (!started) {
       // Create new workbook
-      const wb = createWorkbookFromPastedData(payload);
+      const wb = createWorkbookFromPastedData(payload, { table: makeTable });
       useStore.getState().openWorkbook(wb, `Loaded pasted data: ${payload.rowCount} rows into "${payload.sheetName}".`);
       useStore.getState().setView('sheet');
       useStore.getState().toast(
@@ -187,7 +128,7 @@ export function PasteDataDialog({ onClose, initialText }: { onClose: () => void;
     } else {
       // Add sheet to current workbook
       const currentWb = useStore.getState().wb;
-      const { wb: nextWb, sheetId } = addSheetFromPastedData(currentWb, payload);
+      const { wb: nextWb, sheetId } = addSheetFromPastedData(currentWb, payload, { table: makeTable });
       useStore.getState().commit(`Paste data (${payload.sheetName})`, () => nextWb);
       useStore.getState().setActiveSheet(sheetId);
       useStore.getState().setView('sheet');
@@ -270,6 +211,13 @@ export function PasteDataDialog({ onClose, initialText }: { onClose: () => void;
               className="rounded-md bg-violet-50 px-2 py-1 font-medium text-violet-700 hover:bg-violet-100"
             >
               Assessment List
+            </button>
+            <button
+              type="button"
+              onClick={() => setText(SAMPLE_CSV)}
+              className="rounded-md bg-emerald-50 px-2 py-1 font-medium text-emerald-700 hover:bg-emerald-100"
+            >
+              Sales CSV
             </button>
           </div>
           {text && (

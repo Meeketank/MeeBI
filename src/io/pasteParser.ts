@@ -41,18 +41,15 @@ export function parsePastedData(rawInput: string): ParsedTableData {
     if (mdRes && mdRes.rows.length > 0) return buildResult(mdRes);
   }
 
-  // 3. Check for Tab-separated text (standard copy from Excel, Google Sheets, or web tables)
-  const tabLines = cleanInput.split('\n').filter(l => l.trim().length > 0);
-  const tabCounts = tabLines.map(l => (l.match(/\t/g) || []).length);
-  const maxTabs = Math.max(...tabCounts, 0);
-  if (maxTabs > 0 && tabCounts.filter(c => c > 0).length >= tabLines.length * 0.6) {
-    const tsvRes = parseDelimited(tabLines, '\t', 'Tab-separated Table (from Excel/web)');
-    if (tsvRes && tsvRes.rows.length > 0) return buildResult(tsvRes);
-  }
-
-  // Clean email intros/greetings and trailing sign-offs on non-empty lines
+  // 3. Tab, comma, semicolon or pipe separated text (a copy from Excel, Google Sheets, a CSV file or a web table)
+  // (inside an email, only the lines between the greeting and the sign-off; otherwise the text as
+  // pasted, so empty first cells and line breaks inside quotes survive)
   const nonBlankLines = allLines.filter(l => l.length > 0);
   const { lines, detectedTitle } = extractEmailContent(nonBlankLines);
+  const sniffed = lines.length < nonBlankLines.length ? sniffDelimited(lines.join('\n'), detectedTitle) : sniffDelimited(cleanInput);
+  if (sniffed) return buildResult(sniffed);
+
+  // Clean email intros/greetings and trailing sign-offs on non-empty lines
   if (lines.length === 0) {
     return emptyResult();
   }
@@ -85,14 +82,6 @@ export function parsePastedData(rawInput: string): ParsedTableData {
   const sectioned = parseSectionedShortlist(lines, detectedTitle);
   if (sectioned) {
     return buildResult(sectioned);
-  }
-
-  // 8. Check for CSV / Comma-separated or Semicolon-separated
-  const commaCounts = lines.map(l => (l.match(/,/g) || []).length);
-  const maxCommas = Math.max(...commaCounts, 0);
-  if (maxCommas > 0 && commaCounts.filter(c => c === maxCommas).length >= lines.length * 0.7) {
-    const csvRes = parseDelimited(lines, ',', 'Comma-separated (CSV)');
-    if (csvRes && csvRes.rows.length > 0) return buildResult(csvRes);
   }
 
   // 9. Check for Fixed-width / multi-space aligned columns
@@ -156,12 +145,8 @@ function buildResult(outcome: RawParseOutcome): ParsedTableData {
         cleanRow.push(null);
       } else if (typeof v === 'string') {
         const trimmed = v.trim();
-        // check if numeric
-        if (/^-?\d+(\.\d+)?$/.test(trimmed) && !/^0\d+/.test(trimmed) && trimmed.length <= 15) {
-          cleanRow.push(Number(trimmed));
-        } else {
-          cleanRow.push(trimmed);
-        }
+        const n = pastedNumber(trimmed);
+        cleanRow.push(n ?? trimmed);
       } else {
         cleanRow.push(v);
       }
@@ -250,13 +235,11 @@ function extractEmailContent(allLines: string[]): { lines: string[]; detectedTit
     }
   }
 
+  // the sign-off and anything short under it (the sender's name, team or phone)
   let end = allLines.length;
   for (let i = allLines.length - 1; i >= Math.max(start, allLines.length - 8); i--) {
-    if (isSignOffOrFooter(allLines[i])) {
-      end = i;
-    } else {
-      break;
-    }
+    if (isSignOffOrFooter(allLines[i])) end = i;
+    else if (allLines[i].length > 60) break;
   }
 
   const lines = allLines.slice(start, end).filter(l => l.length > 0);
@@ -402,7 +385,7 @@ function parseSectionedShortlist(lines: string[], detectedTitle?: string): RawPa
     sections.push({ title: currentSection || 'Shortlist', items: currentItems });
   }
 
-  if (sections.length === 1 && sections[0].items.length > 0) {
+  if (sections.length === 1 && sections[0].items.length > 0 && currentSection) {
     const title = sections[0].title || detectedTitle || 'Candidate Shortlist';
     const rows = sections[0].items.map(name => [name]);
     return {
@@ -595,7 +578,7 @@ function parseStackedCells(lines: string[], detectedTitle?: string): RawParseOut
 
 function parseSingleColumn(lines: string[], detectedTitle?: string): RawParseOutcome {
   const cleanItems = lines
-    .map(l => l.replace(/^[\d+*•\-\)]+\.?\s*/, '').trim())
+    .map(l => l.replace(/^(?:\d{1,3}[.)]|[*•\-+])\s+/, '').trim())
     .filter(Boolean);
 
   const title = detectedTitle || 'Pasted List';
@@ -603,7 +586,8 @@ function parseSingleColumn(lines: string[], detectedTitle?: string): RawParseOut
     title,
     sheetName: title.slice(0, 31),
     tableName: 'Items',
-    headers: ['Candidate Name'],
+    // a list of people's names ("Aashish Desai") is a list of candidates; anything else is a list of items
+    headers: [cleanItems.length && cleanItems.filter(looksLikePersonName).length >= cleanItems.length * 0.8 ? 'Candidate Name' : 'Item'],
     rows: cleanItems.map(it => [it]),
     detectedFormat: 'Single-column List'
   };
@@ -666,22 +650,90 @@ function parseMarkdownTable(lines: string[]): RawParseOutcome | null {
   };
 }
 
+/** Two or three capitalised words, as a person's name is written ("Aashish Desai", "Krish R. Pajwani"). */
+function looksLikePersonName(s: string): boolean {
+  return /^[A-Z][a-z'’-]+(?:\s+(?:[A-Z]\.|[A-Z][a-z'’-]+)){1,3}$/.test(s.trim());
+}
+
+/** Split text into records and fields on `delim`, the way Excel reads CSV: "quoted, cells" and "" inside quotes, line breaks inside quotes kept. */
+export function splitDelimited(text: string, delim: string): string[][] {
+  const out: string[][] = [];
+  let row: string[] = [], cell = '', quoted = false, startOfCell = true;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quoted) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') { cell += '"'; i++; } else quoted = false;
+      } else cell += ch;
+      continue;
+    }
+    if (ch === '"' && startOfCell) { quoted = true; startOfCell = false; continue; }
+    if (ch === delim) { row.push(cell); cell = ''; startOfCell = true; continue; }
+    if (ch === '\n') { row.push(cell); out.push(row); row = []; cell = ''; startOfCell = true; continue; }
+    cell += ch;
+    if (ch !== ' ') startOfCell = false;
+  }
+  if (cell || row.length) { row.push(cell); out.push(row); }
+  return out.filter(r => r.some(c => c.trim()));
+}
+
+const DELIMITERS: [string, string][] = [['\t', 'Tab-separated Table (from Excel/web)'], [',', 'Comma-separated (CSV)'], [';', 'Semicolon-separated (CSV)'], ['|', 'Pipe-separated']];
+
 /**
- * Generic delimiter parser (CSV, TSV).
+ * Text whose lines split into the same number of cells (two or more) on a tab, comma, semicolon or
+ * pipe. Sentences with a comma or two vary from line to line, so an email is not mistaken for a CSV.
  */
-function parseDelimited(lines: string[], delim: string, formatName: string): RawParseOutcome | null {
-  if (lines.length === 0) return null;
-  const grid = lines.map(l => l.split(delim).map(c => c.trim()));
-  const headers = grid[0].map((h, i) => h || `Column ${i + 1}`);
-  const dataRows = grid.slice(1);
-  return {
-    title: 'Imported Data',
-    sheetName: 'Data',
-    tableName: 'Data',
-    headers,
-    rows: dataRows,
-    detectedFormat: formatName
-  };
+function sniffDelimited(text: string, detectedTitle?: string): RawParseOutcome | null {
+  let best: { delim: string; name: string; grid: string[][]; score: number } | null = null;
+  for (const [delim, name] of DELIMITERS) {
+    if (!text.includes(delim)) continue;
+    const grid = splitDelimited(text, delim);
+    if (grid.length < 2) continue;
+    const counts = new Map<number, number>();
+    for (const r of grid) counts.set(r.length, (counts.get(r.length) ?? 0) + 1);
+    const [width, rows] = [...counts].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0];
+    if (width < 2) continue;
+    const share = rows / grid.length;
+    // a tab only comes from a copied table, so it may be ragged; the other marks need lines that agree
+    // (a ragged CSV still counts when every line has at least two cells)
+    if (share < (delim === '\t' || grid.every(r => r.length >= 2) ? 0.6 : 0.8)) continue;
+    // prose with commas: long cells full of words
+    if (delim === ',' && grid.flat().filter(c => c.trim().split(/\s+/).length > 6).length > grid.length) continue;
+    const score = share * Math.min(width, 12);
+    if (!best || score > best.score) best = { delim, name, grid, score };
+  }
+  if (!best) return null;
+  const width = Math.max(...best.grid.map(r => r.length));
+  const headers = best.grid[0].map(c => c.trim());
+  while (headers.length < width) headers.push(`Column ${headers.length + 1}`);
+  const europe = best.delim === ';';
+  const rows: Raw[][] = best.grid.slice(1).map(r => r.map(c => {
+    const t = c.trim();
+    // "1.200,50" in a semicolon file is twelve hundred and a half
+    if (europe && /^-?\d{1,3}(?:\.\d{3})*(?:,\d+)?$|^-?\d+,\d+$/.test(t)) return t.replace(/\./g, '').replace(',', '.');
+    return t;
+  }));
+  return { title: detectedTitle || 'Imported Data', sheetName: 'Data', tableName: 'Data', headers: headers.map((h, i) => h || `Column ${i + 1}`), rows, detectedFormat: best.name };
+}
+
+/**
+ * A number as it is often typed or copied: "1,200", "1,20,000", "₹ 45.50", "$1,234", "(1,234)" for a
+ * negative, "-5". Codes with a leading zero ("007") and long digit strings (phone numbers) stay text.
+ */
+export function pastedNumber(v: string): number | null {
+  let t = v.trim();
+  if (!t || t.length > 24) return null;
+  let neg = false;
+  const paren = /^\((.*)\)$/.exec(t);
+  if (paren) { neg = true; t = paren[1].trim(); }
+  if (t.startsWith('-')) { neg = !neg; t = t.slice(1).trim(); } else if (t.startsWith('+')) t = t.slice(1).trim();
+  t = t.replace(/^(?:[$€£₹¥]|rs\.?|inr|usd)\s*/i, '');
+  if (/^0\d/.test(t)) return null;
+  // grouped thousands, Western (1,234,567) or Indian (12,34,567)
+  if (/^\d{1,3}(?:,\d{3})+(?:\.\d+)?$/.test(t) || /^\d{1,2}(?:,\d{2})*,\d{3}(?:\.\d+)?$/.test(t)) t = t.replace(/,/g, '');
+  if (!/^\d+(?:\.\d+)?$|^\.\d+$/.test(t) || t.replace(/\D/g, '').length > 15) return null;
+  const n = Number(t);
+  return Number.isFinite(n) ? (neg ? -n : n) : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -691,7 +743,7 @@ function parseDelimited(lines: string[], delim: string, formatName: string): Raw
 /**
  * Creates a brand new Workbook populated with the parsed table.
  */
-export function createWorkbookFromPastedData(parsed: ParsedTableData): Workbook {
+export function createWorkbookFromPastedData(parsed: ParsedTableData, opts: { table?: boolean } = {}): Workbook {
   const wb = createWorkbook(parsed.title || parsed.sheetName || 'Pasted Data');
   const sheet = wb.sheets[0];
   sheet.name = sanitizeSheetName(parsed.sheetName || 'Data');
@@ -705,7 +757,8 @@ export function createWorkbookFromPastedData(parsed: ParsedTableData): Workbook 
   sheet.colCount = Math.max(DEFAULT_COLS, parsed.headers.length + 5);
 
   const range = { r1: 0, c1: 0, r2: gridRows.length - 1, c2: parsed.headers.length - 1 };
-  const { wb: wbWithTable } = createTable(wb, sheet.id, range, parsed.tableName || parsed.sheetName);
+  // a plain range when the person unticks "Create formatted table"
+  const wbWithTable = opts.table === false ? wb : createTable(wb, sheet.id, range, parsed.tableName || parsed.sheetName).wb;
   const { wb: formattedWb } = autoFormatSheet(wbWithTable, sheet.id, (_sid, r, c) => sheet.rows[r]?.[c] ?? null);
 
   return formattedWb;
@@ -714,7 +767,7 @@ export function createWorkbookFromPastedData(parsed: ParsedTableData): Workbook 
 /**
  * Adds a new sheet into an existing Workbook populated with the parsed table.
  */
-export function addSheetFromPastedData(wb: Workbook, parsed: ParsedTableData): { wb: Workbook; sheetId: string } {
+export function addSheetFromPastedData(wb: Workbook, parsed: ParsedTableData, opts: { table?: boolean } = {}): { wb: Workbook; sheetId: string } {
   const gridRows: Raw[][] = [
     parsed.headers,
     ...parsed.rows
@@ -722,7 +775,7 @@ export function addSheetFromPastedData(wb: Workbook, parsed: ParsedTableData): {
 
   const { wb: wb2, sheet } = addSheet(wb, parsed.sheetName || 'Data', gridRows);
   const range = { r1: 0, c1: 0, r2: gridRows.length - 1, c2: parsed.headers.length - 1 };
-  const { wb: wbWithTable } = createTable(wb2, sheet.id, range, parsed.tableName || parsed.sheetName);
+  const wbWithTable = opts.table === false ? wb2 : createTable(wb2, sheet.id, range, parsed.tableName || parsed.sheetName).wb;
   const { wb: formattedWb } = autoFormatSheet(wbWithTable, sheet.id, (_sid, r, c) => sheet.rows[r]?.[c] ?? null);
 
   return { wb: formattedWb, sheetId: sheet.id };

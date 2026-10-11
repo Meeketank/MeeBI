@@ -4,7 +4,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { create } from 'zustand';
-import { Sparkles, Plus, Send, RotateCcw, BarChart3, ChevronDown, ChevronRight, LayoutDashboard } from 'lucide-react';
+import { Sparkles, Plus, Send, RotateCcw, BarChart3, ChevronDown, ChevronRight, LayoutDashboard, Play } from 'lucide-react';
 import { useStore } from '../../store/store';
 import { Modal, Btn, cx } from '../common';
 import { converse, starters, type Reply, type Turn, type PageSeen } from '../../engine/assistant';
@@ -157,6 +157,11 @@ function Exchange({ m, onClose, onAsk }: { m: Msg; onClose: () => void; onAsk: (
                 <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Pick one">
                   {r.choices.map(c => <button key={c.label} type="button" onClick={() => onAsk(c.ask)} title={c.ask}
                     className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-sm font-medium text-blue-700 hover:border-blue-400 hover:bg-blue-100">{c.label}</button>)}
+                </div>
+              )}
+              {r.macro && (
+                <div className="mt-3">
+                  <Btn size="sm" variant="primary" onClick={() => { onClose(); useUi.getState().open('macros', { english: r.macro }); }}><Play className="h-3.5 w-3.5" />Run in Macros</Btn>
                 </div>
               )}
               {preview && (

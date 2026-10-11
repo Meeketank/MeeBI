@@ -66,12 +66,42 @@ async function trainLanguage() {
     return true;
   };
 
+  // A corpus word that is one typing slip away from a dictionary word used far
+  // more often ("teh" next to "the", "recieve" next to "receive") is a typo,
+  // not a word: adding it would stop the spell fixer from putting it right.
+  const oneEditIndex = new Map();
+  const indexKey = (k, w) => { let a = oneEditIndex.get(k); if (!a) { a = []; oneEditIndex.set(k, a); } a.push(w); };
+  for (const w of existingWords) {
+    if (w.length < 3) continue;
+    indexKey(w, w);
+    for (let i = 0; i < w.length; i++) indexKey(w.slice(0, i) + w.slice(i + 1), w);
+  }
+  const neighbours = (w) => {
+    const out = new Set();
+    const keys = [w];
+    for (let i = 0; i < w.length; i++) keys.push(w.slice(0, i) + w.slice(i + 1));
+    for (const k of keys) for (const c of oneEditIndex.get(k) ?? []) if (c !== w) out.add(c);
+    for (let i = 0; i + 1 < w.length; i++) {
+      const swapped = w.slice(0, i) + w[i + 1] + w[i] + w.slice(i + 2);
+      if (swapped !== w && existingWords.has(swapped)) out.add(swapped);
+    }
+    return out;
+  };
+  const looksLikeTypo = (w, f) => {
+    if (w.length <= 3) return f < 2000; // short codes need to be common to count as words
+    for (const n of neighbours(w)) if ((wordFreq.get(n) || 0) >= f * 4) return true;
+    return false;
+  };
+
   const newWords = [];
+  let typos = 0;
   for (const [w, f] of wordFreq.entries()) {
     if (f >= 4 && isValidWord(w) && !existingWords.has(w)) {
-      newWords.push(w);
+      if (looksLikeTypo(w, f)) typos++;
+      else newWords.push(w);
     }
   }
+  console.log(`Left out ${typos.toLocaleString()} likely typos of commoner words.`);
   console.log(`New verified words added from training corpus: ${newWords.length.toLocaleString()}`);
 
   const combinedWords = Array.from(new Set([...existingWords, ...newWords])).sort();
