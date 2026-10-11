@@ -291,7 +291,10 @@ describe('a number per group, however it is said', () => {
     open(staffRows(), 'Resources');
     const want = `By Customer Name: ${perCustomer().map(([k, n], i, a) => `${i === a.length - 1 ? 'and ' : ''}${k} ${n}`).join(', ').replace(/, and /, ' and ')}, 300 in all.`;
     for (const q of ['count where Count of employees as per customer name.', 'customer name wise count of employees', 'headcount by customer']) expect(say(ask(q)), q).toContain(want);
-    expect(say(ask("copy data in new sheet called 'count' having count of employees and customer name"))).toContain('type the same sentence in Macros');
+    // a command for a new sheet: the counts, and the steps to run in Macros
+    const cmd = ask("copy data in new sheet called 'count' having count of employees and customer name");
+    expect(say(cmd)).toContain(want);
+    expect(cmd?.macro).toBe("copy data in new sheet called 'count' having count of employees and customer name");
   });
 });
 

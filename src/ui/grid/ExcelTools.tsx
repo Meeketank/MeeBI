@@ -190,7 +190,7 @@ export function EvaluateDialog({ onClose }: { onClose: () => void }) {
         <div className="mb-2 space-y-1">
           {frames.slice(0, -1).map((_, k) => (
             <div key={k} className="rounded border border-slate-200 bg-white px-3 py-1.5 font-mono text-xs text-slate-500" style={{ marginLeft: k * 12 }}>
-              <span className="mr-2 text-[10px] uppercase tracking-wide text-slate-400">{where(k)}</span>{shown(k)}
+              <span className="mr-2 text-[10px] text-slate-400">{where(k)}</span>{shown(k)}
             </div>
           ))}
         </div>

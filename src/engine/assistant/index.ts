@@ -93,12 +93,17 @@ function route(asked: string, q: string, model: Model, ctx: AskContext, last?: T
     };
     const prog = translateEnglish(asked, sheetNames, headersOf, valuesOf);
     if (prog.steps.length > 0) {
+      // the numbers the command works with, when the sentence also reads as a question ("count of employees per customer")
+      const plan = readPlan(q, model);
+      const s = plan && plan.found >= 1 && !(plan.op === 'value' && plan.assumedValue && !plan.filters.length) ? solvePlan(plan, model) : null;
       return {
-        text: `Here are the steps for that. Press "Run in Macros" to do them on your workbook${prog.problems.length ? ', after checking the notes below' : ''}.`,
+        text: `${s ? `${s.text} ` : ''}Here are the steps for that. Press "Run in Macros" to do them on your workbook${prog.problems.length ? ', after checking the notes below' : ''}.`,
         points: [
+          ...(s ? s.points.filter(x => !/type the same sentence in Macros/.test(x)) : []),
           ...prog.steps.map((st, i) => `Step ${i + 1}: ${st.say}`),
           ...prog.problems.map(p => `Note: ${p}`),
         ],
+        ...(s?.visual ? { visual: s.visual } : {}),
         followUps: starters(model),
         confidence: prog.problems.length ? 0.7 : 0.95,
         macro: asked,
