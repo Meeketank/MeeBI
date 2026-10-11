@@ -156,7 +156,8 @@ fn pg_cell(row: &PgRow, i: usize) -> Cell {
         "OID" => get!(row, i, Oid).map(|v| Cell::Int(v.0.into())),
         "FLOAT4" => get!(row, i, f32).map(|v| Cell::float(v.into())),
         "FLOAT8" => get!(row, i, f64).map(Cell::float),
-        "NUMERIC" => get!(row, i, rust_decimal::Decimal).map(|d| Cell::decimal(&d.to_string())),
+        // read from the wire format, so numbers past the 28 digits a Decimal holds keep every digit
+        "NUMERIC" => pg_numeric_text(&raw).or_else(|| get!(row, i, rust_decimal::Decimal).map(|d| d.to_string())).map(|t| Cell::decimal(&t)),
         "MONEY" => get!(row, i, PgMoney).map(|m| Cell::decimal(&m.to_decimal(2).to_string())),
         "DATE" => get!(row, i, chrono::NaiveDate).map(Cell::date),
         "TIME" => get!(row, i, chrono::NaiveTime).map(Cell::time),
@@ -177,10 +178,52 @@ fn pg_cell(row: &PgRow, i: usize) -> Cell {
     v.unwrap_or_else(|| fallback_text(row, i, &ty))
 }
 
+/// A PostgreSQL NUMERIC written out in full from its binary form (base-10000 digits, a weight, a
+/// sign and the digits after the point), or None when it didn't arrive as binary. NaN and infinities
+/// come out as words; the page shows them as text.
+fn pg_numeric_text(raw: &sqlx::postgres::PgValueRef<'_>) -> Option<String> {
+    if raw.format() != sqlx::postgres::PgValueFormat::Binary {
+        return None;
+    }
+    numeric_from_binary(raw.as_bytes().ok()?)
+}
+
+fn numeric_from_binary(b: &[u8]) -> Option<String> {
+    let word = |k: usize| -> Option<u16> { Some(u16::from_be_bytes([*b.get(k)?, *b.get(k + 1)?])) };
+    let ndigits = word(0)? as usize;
+    let weight = word(2)? as i16 as i64;
+    let sign = word(4)?;
+    let dscale = word(6)? as usize;
+    match sign {
+        0xC000 => return Some("NaN".into()),
+        0xD000 => return Some("Infinity".into()),
+        0xF000 => return Some("-Infinity".into()),
+        0x0000 | 0x4000 => {}
+        _ => return None,
+    }
+    let digits: Vec<u16> = (0..ndigits).map(|k| word(8 + 2 * k)).collect::<Option<_>>()?;
+    let group = |k: i64| -> u16 { if k >= 0 && (k as usize) < digits.len() { digits[k as usize] } else { 0 } };
+    let mut int = String::new();
+    for k in 0..=weight.max(-1) {
+        let g = group(k);
+        if int.is_empty() { if g != 0 { int = g.to_string(); } } else { int.push_str(&format!("{g:04}")); }
+    }
+    if int.is_empty() { int.push('0'); }
+    let mut frac = String::new();
+    let mut k = weight + 1;
+    while frac.len() < dscale {
+        frac.push_str(&format!("{:04}", group(k)));
+        k += 1;
+    }
+    frac.truncate(dscale);
+    let neg = sign == 0x4000 && (int != "0" || frac.chars().any(|c| c != '0'));
+    Some(format!("{}{}{}{}", if neg { "-" } else { "" }, int, if frac.is_empty() { "" } else { "." }, frac))
+}
+
 fn interval_text(months: i32, days: i32, micros: i64) -> String {
     let mut parts = Vec::new();
-    if months != 0 { parts.push(format!("{months} mons")); }
-    if days != 0 { parts.push(format!("{days} days")); }
+    if months != 0 { parts.push(format!("{months} mon{}", if months.abs() == 1 { "" } else { "s" })); }
+    if days != 0 { parts.push(format!("{days} day{}", if days.abs() == 1 { "" } else { "s" })); }
     if micros != 0 || parts.is_empty() {
         let s = micros.abs() / 1_000_000;
         parts.push(format!("{}{:02}:{:02}:{:02}", if micros < 0 { "-" } else { "" }, s / 3600, s / 60 % 60, s % 60));
@@ -238,7 +281,9 @@ mod tests {
     #[test]
     fn intervals_read_like_postgres() {
         assert_eq!(interval_text(0, 0, 0), "00:00:00");
-        assert_eq!(interval_text(1, 2, 3_723_000_000), "1 mons 2 days 01:02:03");
+        // as PostgreSQL itself writes them: "1 mon", "1 day", "2 mons"
+        assert_eq!(interval_text(1, 2, 3_723_000_000), "1 mon 2 days 01:02:03");
+        assert_eq!(interval_text(2, 1, 0), "2 mons 1 day");
         assert_eq!(interval_text(0, 3, 0), "3 days");
     }
 
@@ -276,5 +321,24 @@ mod tests {
         assert!(c.query("DELETE FROM sales", 10).await.is_err());
         c.close().await;
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The binary NUMERIC PostgreSQL sends: digit count, weight, sign, scale, then base-10000 digits.
+    fn wire(weight: i16, neg: bool, dscale: u16, digits: &[u16]) -> Vec<u8> {
+        let mut b = Vec::new();
+        for w in [digits.len() as u16, weight as u16, if neg { 0x4000 } else { 0 }, dscale] { b.extend(w.to_be_bytes()); }
+        for d in digits { b.extend(d.to_be_bytes()); }
+        b
+    }
+
+    #[test]
+    fn writes_numerics_out_in_full() {
+        // 12345678901234567890.1234567891: more digits than a 28-digit Decimal keeps
+        assert_eq!(numeric_from_binary(&wire(4, false, 10, &[1234, 5678, 9012, 3456, 7890, 1234, 5678, 9100])).unwrap(), "12345678901234567890.1234567891");
+        assert_eq!(numeric_from_binary(&wire(0, true, 3, &[5])).unwrap(), "-5.000");
+        assert_eq!(numeric_from_binary(&wire(-1, true, 4, &[1])).unwrap(), "-0.0001");
+        assert_eq!(numeric_from_binary(&wire(1, false, 0, &[1])).unwrap(), "10000");
+        assert_eq!(numeric_from_binary(&wire(0, false, 0, &[])).unwrap(), "0");
+        assert_eq!(numeric_from_binary(&[0, 0, 0, 0, 0xC0, 0, 0, 0]).unwrap(), "NaN");
     }
 }
