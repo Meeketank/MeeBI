@@ -12,7 +12,7 @@ export const RELEASES: Release[] = [
   {
     id: '2026-10-12', date: '12 October 2026', title: 'Edit tables with millions of rows',
     items: [
-      'Files of any size your disk can hold: big tables are kept on this device's disk instead of in browser memory, so a 1.3 GB file with 25 million rows opens and can be edited, and it opens again in seconds after a reload.',
+      'Files of any size your disk can hold: big tables are kept on this device\'s disk instead of in browser memory, so a 1.3 GB file with 25 million rows opens and can be edited, and it opens again in seconds after a reload.',
       'Big tables are editable like any sheet: type in a cell, clear it, add or delete rows, and add, rename or delete columns. Ctrl+Z takes any change back.',
       'Formula columns on big tables: =[Units]*[Price], IF, ROUND, YEAR and more, worked out for every row and again when a cell they read changes.',
       'Sort, filter to a value, find text in every row, and delete every row with a value, on millions of rows.',
