@@ -12,6 +12,10 @@ type Step = { [K in BigEdit['op']]: Omit<Extract<BigEdit, { op: K }>, 'id'> }[Bi
 
 const tableOf = (id: string) => useStore.getState().wb.tables.find(t => t.id === id);
 
+/** Why a big table read from the file per query can't be edited, and what to do. */
+export const NOT_EDITABLE = (fileName: string) =>
+  `${fileName} is read from the file on each query, so it can't be edited in this tab. That happens when this browser has no storage for the app's database (or the app is already open in another tab) and the file is too big for memory. Close the other tab and reload, or filter or summarise it into a smaller table to edit that.`;
+
 /** Why a value can't go in a column, or null when it fits. */
 export function misfit(v: Raw, col: { name: string; type: string }): string | null {
   if (fitsType(v, col.type)) return null;
@@ -49,7 +53,7 @@ export async function changeBig(tableId: string, step: Step, label: string): Pro
   if (!t?.big) return false;
   const s = useStore.getState();
   if (!t.big.inMemory) {
-    s.toast(`${t.big.fileName} is too big to hold in this browser's memory, so it is read from the file on each query and can't be edited. Filter or summarise it into a smaller table to edit that.`, 'error');
+    s.toast(NOT_EDITABLE(t.big.fileName), 'error');
     return false;
   }
   const e = { ...step, id: newId('be') } as BigEdit;

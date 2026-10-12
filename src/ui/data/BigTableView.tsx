@@ -19,7 +19,7 @@ import { BIG_PREVIEW_ROWS, bigPage, bigCount, bigCsv, formulaType, readyBig, typ
 import { downloadBlob } from '../../io/exporter';
 import { bigVersion, formulaToSql, typeKind } from '../../engine/bigEdits';
 import { parseInput } from '../../engine/values';
-import { changeBig, freeName, misfit, newRowId } from './bigActions';
+import { NOT_EDITABLE, changeBig, freeName, misfit, newRowId } from './bigActions';
 import type { BigSource } from '../../io/duck';
 
 const ROW_H = 24;
@@ -46,7 +46,7 @@ export async function openBigTable(file: File, asNew = false): Promise<Table | n
     const preview = await d.queryFrame(`SELECT * FROM "${src.name.replace(/"/g, '""')}" LIMIT ${BIG_PREVIEW_ROWS}`);
     const table = addBigTable(src, preview.headers, preview.rows, preview.formats, asNew);
     ui.setLoading(null);
-    s.toast(`${file.name}: ${src.rows.toLocaleString()} rows stay in DuckDB${src.inMemory ? ' (loaded into its columnar store)' : ' (read from the file)'}. Visuals on it run there.`, 'success');
+    s.toast(`${file.name}: ${src.rows.toLocaleString()} rows are in DuckDB${src.inMemory ? ', ready to edit' : ' (read from the file)'}. Visuals on it run there.`, 'success');
     // the copy kept in this browser starts at once, so a reload soon after still finds the table
     if (table) { void keep(table, file); void summarise(table); }
     return table;
@@ -148,6 +148,11 @@ export function BigTableView({ table }: { table: Table }) {
     setFiltered(null);
     void readyBig(table).then(async ok => {
       if (!live) return;
+      if (ok) {
+        // a table read from the file before can be edited once it is held in the engine's store on disk
+        const editable = (await import('../../io/duck')).bigSourceEditable(big.view);
+        if (editable !== !!big.inMemory) useStore.getState().commitQuiet('Big table', wb => ({ ...wb, tables: wb.tables.map(x => (x.id === table.id && x.big ? { ...x, big: { ...x.big, inMemory: editable } } : x)) }));
+      }
       if (ok && (filter || search)) { const n = await bigCount(table, { filter, search }); if (live) setFiltered(n); }
       setOpen(ok);
       bump(n => n + 1);
@@ -237,7 +242,7 @@ export function BigTableView({ table }: { table: Table }) {
 
   // ── changes ──
   const startEdit = (pos: number, col: number, text?: string) => {
-    if (!canEdit) { if (open && !big.inMemory) useStore.getState().toast(`${big.fileName} is read from the file on each query because it is too big for this browser's memory, so it can't be edited.`, 'error'); return; }
+    if (!canEdit) { if (open && !big.inMemory) useStore.getState().toast(NOT_EDITABLE(big.fileName), 'error'); return; }
     const r = rowAt(pos)?.r;
     if (!r) return;
     setEditing({ pos, col, text: text ?? show(r[col] ?? null, col) });
@@ -418,7 +423,7 @@ export function BigTableView({ table }: { table: Table }) {
       <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-600">
         <HardDrive className="h-3.5 w-3.5 text-violet-600" />
         <span className="font-semibold text-slate-800">{table.name}</span>
-        <span>{big.rows.toLocaleString()} rows · {big.columns.length} columns{big.bytes ? ` · ${size(big.bytes)}` : ''} · {big.inMemory ? 'in DuckDB\'s columnar store' : 'read from the file'}</span>
+        <span>{big.rows.toLocaleString()} rows · {big.columns.length} columns{big.bytes ? ` · ${size(big.bytes)}` : ''} · {big.inMemory ? 'in DuckDB\'s columnar store' : 'read from the file, not editable'}</span>
         {edits > 0 && <span className="text-slate-500" title="Your changes are kept in the workbook and applied to the rows each time it opens">{edits.toLocaleString()} change{edits === 1 ? '' : 's'}</span>}
         <span className="hidden items-center gap-1 text-emerald-700 lg:flex"><Zap className="h-3 w-3" />Visuals on this table run in DuckDB</span>
         <div className="flex-1" />
