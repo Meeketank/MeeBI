@@ -414,7 +414,7 @@ export function Ribbon() {
                 { label: 'Fill right', shortcut: 'Ctrl+R', onClick: () => s().fill('right') },
                 { label: 'Series (continue the pattern down)', onClick: () => { const r = range(); if (r.r2 > r.r1) s().autoFill(sheet.id, { ...r, r2: r.r1 + Math.max(0, filledRows(r) - 1) }, r); } },
                 { label: 'Series (continue the pattern right)', onClick: () => { const r = range(); if (r.c2 > r.c1) s().autoFill(sheet.id, { ...r, c2: r.c1 + Math.max(0, filledCols(r) - 1) }, r); } },
-                { label: 'Flash Fill', shortcut: 'Ctrl+E', onClick: () => { const a = s().selectedRange(); const n = s().flashFill(sheet.id, a.r1, a.c1); s().toast(n ? `Flash Fill filled ${n} cells.` : 'Type one or two examples next to your data, select the next empty cell and try again.', n ? 'success' : 'info'); } },
+                { label: 'Flash Fill', shortcut: 'Ctrl+E', onClick: () => { const a = s().selectedRange(); const n = s().flashFill(sheet.id, a.r1, a.c1); if (n < 0) return; s().toast(n ? `Flash Fill filled ${n} cells.` : 'Type one or two examples next to your data, select the next empty cell and try again.', n ? 'success' : 'info'); } },
               ]} />
               <Menu trigger={o => <MenuTrigger open={o} label="Clear" icon={<Eraser className="h-4 w-4" />} compact />} items={[
                 { label: 'Clear all', onClick: () => s().clearRange(sheet.id, range(), 'all') },
@@ -576,7 +576,7 @@ export function Ribbon() {
               <RibbonBig icon={<FilterX className="h-4 w-4" />} label="Clear" title="Clear filters" disabled={!sheet.filter || !Object.keys(sheet.filter.criteria).length} onClick={() => s().updateSheet(sheet.id, x => (x.filter ? { ...x, filter: { ...x.filter, criteria: {} } } : x), 'Clear filters')} />
             </Group>
             <Group label="Data tools">
-              <RibbonBig icon={<Sparkles className="h-4 w-4" />} label="Flash fill" onClick={() => { const a = s().selectedRange(); const n = s().flashFill(sheet.id, a.r1, a.c1); s().toast(n ? `Flash Fill filled ${n} cells.` : 'Type one or two examples next to your data, select the next empty cell and try again.', n ? 'success' : 'info'); }} />
+              <RibbonBig icon={<Sparkles className="h-4 w-4" />} label="Flash fill" onClick={() => { const a = s().selectedRange(); const n = s().flashFill(sheet.id, a.r1, a.c1); if (n < 0) return; s().toast(n ? `Flash Fill filled ${n} cells.` : 'Type one or two examples next to your data, select the next empty cell and try again.', n ? 'success' : 'info'); }} />
               <RibbonBig icon={<ListChecks className="h-4 w-4" />} label="Validation" onClick={() => ui.open('dataValidation')} />
               <RibbonBig icon={<Layers className="h-4 w-4" />} label="Transform data" onClick={() => ui.open('powerQuery')} />
               <RibbonBig icon={<Split className="h-4 w-4" />} label="Text to columns" onClick={() => ui.open('textToColumns')} />

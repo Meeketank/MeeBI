@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { bigBridge } from '../../store/bigBridge';
 import { Plus, Trash2 } from 'lucide-react';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
@@ -26,7 +27,12 @@ export function GridDialogs() {
   const close = () => useUi.getState().close();
   switch (dialog.kind) {
     case 'formatCells': return <FormatCellsDialog onClose={close} initialTab={(dialog.payload as { tab?: 'Number' } | undefined)?.tab} />;
-    case 'find': case 'replace': return <FindReplaceDialog replace={dialog.kind === 'replace'} onClose={close} />;
+    case 'find': case 'replace': {
+      // a big table finds and replaces in every row, from its own bar
+      const bb = bigBridge(useStore.getState().activeSheetId);
+      if (bb) { queueMicrotask(() => { close(); bb.openFind(dialog.kind === 'replace'); }); return null; }
+      return <FindReplaceDialog replace={dialog.kind === 'replace'} onClose={close} />;
+    }
     case 'pasteSpecial': return <PasteSpecialDialog onClose={close} />;
     case 'unhideSheets': return <UnhideSheetsDialog onClose={close} />;
     case 'comments': return <CommentsDialog onClose={close} />;
@@ -183,6 +189,8 @@ function InsertFunctionDialog({ onClose }: { onClose: () => void }) {
     const s = useStore.getState();
     const ed = useEdit.getState();
     const a = s.selectedRange();
+    const bb = bigBridge(s.activeSheetId);
+    if (bb) { bb.type(`=${sel}(`); onClose(); return; }
     if (ed.active) { const t = ed.text.slice(0, ed.caret) + sel + '(' + ed.text.slice(ed.caret); ed.setText(t, ed.caret + sel.length + 1); }
     else ed.start(s.activeSheetId, a.r1, a.c1, `=${sel}(`, 'edit');
     onClose();
@@ -247,6 +255,7 @@ function RemoveDuplicatesDialog({ onClose }: { onClose: () => void }) {
   const [checked, setChecked] = useState(new Set(cols));
   const run = () => {
     const n = useStore.getState().removeDuplicates(init.range, [...checked], hasHeader);
+    if (n < 0) { onClose(); return; }
     useStore.getState().toast(n ? `Removed ${n} duplicate row${n > 1 ? 's' : ''}.` : 'No duplicates found.', n ? 'success' : 'info');
     onClose();
   };
@@ -307,7 +316,7 @@ function GoToDialog({ onClose }: { onClose: () => void }) {
   const go = (ref: string) => {
     const s = useStore.getState();
     const t = tables.find(x => x.name.toLowerCase() === ref.toLowerCase());
-    if (t) { s.setActiveSheet(t.sheetId); s.select(t.sheetId, { r: t.headerRow, c: t.c1 }, { r: t.endRow, c: t.c2 }); onClose(); return; }
+    if (t) { s.setActiveSheet(t.sheetId); s.select(t.sheetId, { r: t.headerRow, c: t.c1 }, { r: t.endRow, c: t.c2 }); onClose(); requestAnimationFrame(() => window.dispatchEvent(new Event('meebi:reveal'))); return; }
     const bang = ref.lastIndexOf('!');
     let sid = s.activeSheetId;
     if (bang > 0) { const sh = s.wb.sheets.find(x => x.name.toLowerCase() === ref.slice(0, bang).replace(/^'|'$/g, '').toLowerCase()); if (!sh) { s.toast('Unknown sheet.', 'error'); return; } sid = sh.id; s.setActiveSheet(sid); }
@@ -316,6 +325,7 @@ function GoToDialog({ onClose }: { onClose: () => void }) {
     s.growSheet(sid, rg.r1 + 50, rg.c1 + 5);
     s.select(sid, { r: rg.r1, c: rg.c1 }, { r: Math.min(rg.r2, rg.r1 + 100000), c: rg.c2 });
     onClose();
+    requestAnimationFrame(() => window.dispatchEvent(new Event('meebi:reveal')));
   };
   return (
     <Modal title="Go to" onClose={onClose} width={380} footer={<><Btn onClick={onClose}>Cancel</Btn><Btn variant="primary" onClick={() => go(text)}>Go</Btn></>}>

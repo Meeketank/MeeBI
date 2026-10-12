@@ -29,6 +29,7 @@ import { seriesFor, FILL_MODE_LABELS, type FillMode } from '../engine/fill';
 import { pasteSpecial as pasteSpecialOp, copiedValidations, type CopiedBlock, type PasteOptions } from '../engine/paste';
 import { replaceAll, commentAuthor, type FindScope, type FindLookIn } from '../engine/findReplace';
 import type { RecordedStep } from '../macros/recorded';
+import { bigBridge } from './bigBridge';
 
 export type View = 'sheet' | 'data' | 'pivot' | 'report';
 export type ColumnTransform = 'trim' | 'upper' | 'lower' | 'proper' | 'toNumber' | 'toDate' | 'toText' | 'fillDown' | 'replace' | 'clean';
@@ -496,7 +497,9 @@ export const useStore = create<Store>((set, get) => {
       const next = rest.slice(0, Math.max(0, idx)).reverse().find(s => !s.hidden) ?? rest.find(s => !s.hidden) ?? rest[0];
       if (get().activeSheetId === id || !rest.some(s => s.id === get().activeSheetId)) set({ activeSheetId: next.id });
     },
-    duplicateSheet(id) { get().commit('Duplicate sheet', wb => duplicateSheetOp(wb, id)); },
+    duplicateSheet(id) {
+      if (get().wb.tables.some(t => t.big && t.sheetId === id)) { get().toast('A big table\'s sheet can\'t be copied: its rows live in DuckDB. Download it as CSV or add a formula column instead.', 'info'); return; }
+      get().commit('Duplicate sheet', wb => duplicateSheetOp(wb, id)); },
     moveSheet(id, to) { get().commit('Move sheet', wb => moveSheetOp(wb, id, to)); },
     hideSheet(id, hide) {
       const { wb, activeSheetId } = get();
@@ -547,6 +550,7 @@ export const useStore = create<Store>((set, get) => {
       }, unlocked ? 'Unlock cells' : 'Lock cells');
     },
     flashFill(sheetId, r, c) {
+      if (bigBridge(sheetId)) { get().toast('On a big table, add a formula column (such as =LEFT([Name], 3)) to fill a column from the others for every row.', 'info'); return -1; }
       // examples: filled cells in column c next to a source block on the left/right
       const s = sheet(sheetId);
       const { engine } = get();
@@ -675,6 +679,8 @@ export const useStore = create<Store>((set, get) => {
       get().commit(label, wb => growTables(mapSheet(wb, sheetId, s => setCells(s, updates)), sheetId));
     },
     clearRange(sheetId, range, what) {
+      const bb = bigBridge(sheetId);
+      if (bb && (what === 'all' || what === 'contents')) { bb.clear(); return; }
       recordAction('clear', [rangeToA1(range), what], sheetId);
       get().commit(what === 'formats' ? 'Clear formats' : what === 'notes' ? 'Clear notes and comments' : 'Clear', wb => mapSheet(wb, sheetId, s => {
         let x = s;
@@ -738,6 +744,8 @@ export const useStore = create<Store>((set, get) => {
       return data;
     },
     pasteInternal(target, data, mode = 'all') {
+      const bb = bigBridge(get().activeSheetId);
+      if (bb) { void bb.paste(data.values.map(r => r.map(v => (v === null ? '' : String(v))).join('\t')).join('\n')); return; }
       if (mode !== 'all' || !data.cut) {
         const what = mode === 'transpose' || mode === 'all' ? 'all' : mode;
         get().pasteSpecial(target, data, { what, op: 'none', skipBlanks: false, transpose: mode === 'transpose' });
@@ -773,6 +781,8 @@ export const useStore = create<Store>((set, get) => {
     },
     pasteSpecial(target, data, opts) {
       const sid = get().activeSheetId;
+      const bb = bigBridge(sid);
+      if (bb) { void bb.paste(data.values.map(r => r.map(v => (v === null ? '' : String(v))).join('\t')).join('\n')); return; }
       const label = opts.link ? 'Paste link' : opts.what === 'all' && opts.op === 'none' && !opts.skipBlanks ? (opts.transpose ? 'Paste transposed' : 'Paste') : 'Paste special';
       get().commit(label, wb => growTables(mapSheet(wb, sid, s => pasteSpecialOp(s, target.r, target.c, data, opts)), sid));
       const h = data.rows.length, w = data.rows[0]?.length ?? 1;
@@ -781,6 +791,8 @@ export const useStore = create<Store>((set, get) => {
     },
     pasteText(target, text) {
       const sid = get().activeSheetId;
+      const bb = bigBridge(sid);
+      if (bb) { void bb.paste(text); return; }
       const s = sheet(sid);
       const lines = text.replace(/\r\n/g, '\n').replace(/\n$/, '').split('\n');
       // plain notes with several topics ("Fruits" / "Vegetables:" / "## Team A") go one topic per column;
@@ -804,11 +816,15 @@ export const useStore = create<Store>((set, get) => {
     },
     fill(dir) {
       const sid = get().activeSheetId;
+      const bb = bigBridge(sid);
+      if (bb) { bb.fill(dir); return; }
       const range = get().selectedRange(sid);
       if (dir === 'down' && range.r2 > range.r1) get().autoFill(sid, { ...range, r2: range.r1 }, { ...range, r1: range.r1 + 1 }, 'copy');
       if (dir === 'right' && range.c2 > range.c1) get().autoFill(sid, { ...range, c2: range.c1 }, { ...range, c1: range.c1 + 1 }, 'copy');
     },
     autoFill(sheetId, src, dest, mode = 'auto') {
+      const bb = bigBridge(sheetId);
+      if (bb) { bb.fill(dest.c1 === src.c1 && dest.c2 === src.c2 ? 'down' : 'right'); return; }
       const s = sheet(sheetId);
       const updates: CellUpdate[] = [];
       const st = { ...s.styles };
@@ -841,11 +857,13 @@ export const useStore = create<Store>((set, get) => {
       }
       get().commit(FILL_MODE_LABELS[mode] === 'Auto Fill' ? 'Fill' : FILL_MODE_LABELS[mode], wb => growTables(mapSheet(wb, sheetId, sh => ({ ...setCells(sh, updates), styles: st })), sheetId));
     },
-    insertRows(at, n) { recordAction('insertRows', [at + 1, n], get().activeSheetId); set({ lastRepeat: () => { const r = get().selectedRange(); get().insertRows(r.r1, n); } }); get().commit('Insert rows', wb => insertOrDelete(wb, get().activeSheetId, 'row', at, n)); },
-    deleteRows(at, n) { recordAction('deleteRows', [at + 1, n], get().activeSheetId); set({ lastRepeat: () => { const r = get().selectedRange(); get().deleteRows(r.r1, n); } }); get().commit('Delete rows', wb => insertOrDelete(wb, get().activeSheetId, 'row', at, -n)); },
-    insertCols(at, n) { recordAction('insertColumns', [colToLetters(at), n], get().activeSheetId); set({ lastRepeat: () => { const r = get().selectedRange(); get().insertCols(r.c1, n); } }); get().commit('Insert columns', wb => insertOrDelete(wb, get().activeSheetId, 'col', at, n)); },
-    deleteCols(at, n) { recordAction('deleteColumns', [colToLetters(at), n], get().activeSheetId); set({ lastRepeat: () => { const r = get().selectedRange(); get().deleteCols(r.c1, n); } }); get().commit('Delete columns', wb => insertOrDelete(wb, get().activeSheetId, 'col', at, -n)); },
+    insertRows(at, n) { const bb = bigBridge(get().activeSheetId); if (bb) { bb.insertRows(); return; } recordAction('insertRows', [at + 1, n], get().activeSheetId); set({ lastRepeat: () => { const r = get().selectedRange(); get().insertRows(r.r1, n); } }); get().commit('Insert rows', wb => insertOrDelete(wb, get().activeSheetId, 'row', at, n)); },
+    deleteRows(at, n) { const bb = bigBridge(get().activeSheetId); if (bb) { bb.deleteRows(); return; } recordAction('deleteRows', [at + 1, n], get().activeSheetId); set({ lastRepeat: () => { const r = get().selectedRange(); get().deleteRows(r.r1, n); } }); get().commit('Delete rows', wb => insertOrDelete(wb, get().activeSheetId, 'row', at, -n)); },
+    insertCols(at, n) { const bb = bigBridge(get().activeSheetId); if (bb) { bb.insertCols(); return; } recordAction('insertColumns', [colToLetters(at), n], get().activeSheetId); set({ lastRepeat: () => { const r = get().selectedRange(); get().insertCols(r.c1, n); } }); get().commit('Insert columns', wb => insertOrDelete(wb, get().activeSheetId, 'col', at, n)); },
+    deleteCols(at, n) { const bb = bigBridge(get().activeSheetId); if (bb) { bb.deleteCols(Array.from({ length: n }, (_, i) => at + i)); return; } recordAction('deleteColumns', [colToLetters(at), n], get().activeSheetId); set({ lastRepeat: () => { const r = get().selectedRange(); get().deleteCols(r.c1, n); } }); get().commit('Delete columns', wb => insertOrDelete(wb, get().activeSheetId, 'col', at, -n)); },
     sort(range, keys, hasHeader) {
+      const bb = bigBridge(get().activeSheetId);
+      if (bb) { bb.sort(keys); return; }
       recordAction('sort', [rangeToA1(range), keys.map(k => ({ column: colToLetters(k.col), ascending: k.asc })), hasHeader], get().activeSheetId);
       const sid = get().activeSheetId;
       const { engine } = get();
@@ -853,6 +871,7 @@ export const useStore = create<Store>((set, get) => {
     },
     merge(range, mode) {
       if (range.r1 === range.r2 && range.c1 === range.c2) return;
+      if (bigBridge(get().activeSheetId)) { get().toast('Cells in a big table can\'t be merged: each row stays a row of the data.', 'info'); return; }
       const sid = get().activeSheetId;
       get().updateSheet(sid, s => {
         const others = s.merges.filter(m => !rangesIntersect(m, range));
@@ -871,7 +890,7 @@ export const useStore = create<Store>((set, get) => {
       get().updateSheet(sheetId, s => { const rh = { ...s.rowHeights }; rows.forEach(r => (rh[r] = Math.max(8, Math.round(h)))); return { ...s, rowHeights: rh }; }, 'Row height');
     },
     hideCols(cols, hide) { get().updateSheet(get().activeSheetId, s => { const h = { ...s.hiddenCols }; cols.forEach(c => (hide ? (h[c] = true) : delete h[c])); return { ...s, hiddenCols: h }; }, hide ? 'Hide columns' : 'Unhide columns'); },
-    hideRows(rows, hide) { get().updateSheet(get().activeSheetId, s => { const h = { ...s.hiddenRows }; rows.forEach(r => (hide ? (h[r] = true) : delete h[r])); return { ...s, hiddenRows: h }; }, hide ? 'Hide rows' : 'Unhide rows'); },
+    hideRows(rows, hide) { if (bigBridge(get().activeSheetId)) { get().toast('To hide rows of a big table, filter them out (Ctrl+Shift+L).', 'info'); return; } get().updateSheet(get().activeSheetId, s => { const h = { ...s.hiddenRows }; rows.forEach(r => (hide ? (h[r] = true) : delete h[r])); return { ...s, hiddenRows: h }; }, hide ? 'Hide rows' : 'Unhide rows'); },
     autoFormat(sheetId) {
       const sid = sheetId ?? get().activeSheetId;
       const { engine, wb } = get();
@@ -881,6 +900,8 @@ export const useStore = create<Store>((set, get) => {
     },
     toggleFilter() {
       const sid = get().activeSheetId;
+      const bb = bigBridge(sid);
+      if (bb) { bb.toggleFilter(); return; }
       recordAction('autoFilter', [], sid);
       const s = sheet(sid);
       if (s.filter) { get().updateSheet(sid, x => ({ ...x, filter: undefined }), 'Remove filter'); return; }
@@ -906,6 +927,8 @@ export const useStore = create<Store>((set, get) => {
     findReplace(find, replace, opts) {
       if (!find) return 0;
       const { wb, activeSheetId } = get();
+      const bb = bigBridge(opts.sheetId ?? activeSheetId);
+      if (bb) { void bb.replace(find, replace, { matchCase: opts.matchCase, whole: opts.whole, regex: !!opts.regex }); return -1; }
       const res = replaceAll(wb, find, replace, {
         matchCase: opts.matchCase, whole: opts.whole, regex: !!opts.regex,
         scope: opts.scope ?? (opts.allSheets ? 'workbook' : 'sheet'), lookIn: opts.lookIn ?? 'formulas',
@@ -956,6 +979,8 @@ export const useStore = create<Store>((set, get) => {
     },
     removeDuplicates(range, cols, hasHeader) {
       const sid = get().activeSheetId;
+      const bb = bigBridge(sid);
+      if (bb) { void bb.removeDuplicates(cols); return -1; }
       const s = sheet(sid);
       const { engine } = get();
       const start = range.r1 + (hasHeader ? 1 : 0);
@@ -978,6 +1003,8 @@ export const useStore = create<Store>((set, get) => {
     },
     textToColumns(range, delimiter) {
       const sid = get().activeSheetId;
+      const bb = bigBridge(sid);
+      if (bb) { void bb.textToColumns(range.c1, delimiter); return; }
       const s = sheet(sid);
       const upd: CellUpdate[] = [];
       for (let r = range.r1; r <= range.r2; r++) {
