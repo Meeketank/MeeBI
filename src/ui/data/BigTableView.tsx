@@ -33,7 +33,7 @@ import { currencyFormat, defaultCurrencyCode } from '../../engine/currency';
 import { insertChart } from '../grid/SheetCharts';
 import type { BigEdit, CondOp } from '../../engine/types';
 
-const ROW_H = 24;
+const BASE_ROW_H = 24;
 const PAGE = 256;
 const MAX_PAGES = 48;
 /** Browsers cap how tall an element can be, so very long tables scroll on a scaled track. */
@@ -268,6 +268,10 @@ export function BigTableView({ table }: { table: Table }) {
   useEffect(() => { if (editing) editBox.current?.focus(); }, [editing?.pos, editing?.col]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // scaled scrolling: the track is at most MAX_TRACK pixels and maps onto every row
+  // View → Zoom and the gridlines setting apply here as on a sheet
+  const zoom = useUi(s => s.zoom);
+  const ROW_H = Math.round(BASE_ROW_H * zoom);
+  const zs: React.CSSProperties = zoom === 1 ? {} : { fontSize: Math.round(12 * zoom), lineHeight: `${ROW_H}px` };
   const fullH = span * ROW_H;
   const trackH = Math.min(fullH, MAX_TRACK);
   const visible = Math.ceil(Math.max(0, view.h - ROW_H) / ROW_H) + 1;
@@ -318,9 +322,9 @@ export function BigTableView({ table }: { table: Table }) {
   const colWidths = useStore(s => s.wb.sheets.find(x => x.id === table.sheetId)?.colWidths);
   const [dragW, setDragW] = useState<{ col: number; w: number } | null>(null);
   const widths = useMemo(() => [
-    ...big.columns.map((c, j) => (sheetOf?.hiddenCols?.[table.c1 + j] ? 0 : dragW?.col === j ? dragW.w : colWidths?.[table.c1 + j] ?? Math.min(260, Math.max(96, c.name.length * 8 + 40, /^(DATE|TIMESTAMP)/i.test(c.type) ? 110 : 0)))),
-    ...Array<number>(SPARE_COLS).fill(96),
-  ], [big.columns, colWidths, dragW, table.c1, sheetOf?.hiddenCols]);
+    ...big.columns.map((c, j) => (sheetOf?.hiddenCols?.[table.c1 + j] ? 0 : dragW?.col === j ? dragW.w : Math.round(zoom * (colWidths?.[table.c1 + j] ?? Math.min(260, Math.max(96, c.name.length * 8 + 40, /^(DATE|TIMESTAMP)/i.test(c.type) ? 110 : 0)))))),
+    ...Array<number>(SPARE_COLS).fill(Math.round(96 * zoom)),
+  ], [big.columns, colWidths, dragW, table.c1, sheetOf?.hiddenCols, zoom]);
   /** Double-click a heading's edge: the column as wide as what is on screen in it, as on a sheet. */
   const autofit = (j: number) => {
     let n = big.columns[j].name.length + 3;
@@ -336,7 +340,7 @@ export function BigTableView({ table }: { table: Table }) {
     const up = () => {
       window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up);
       setDragW(null);
-      if (w !== w0) useStore.getState().commit('Column width', wb => ({ ...wb, sheets: wb.sheets.map(sh => (sh.id === table.sheetId ? { ...sh, colWidths: { ...sh.colWidths, [table.c1 + j]: w } } : sh)) }));
+      if (w !== w0) useStore.getState().commit('Column width', wb => ({ ...wb, sheets: wb.sheets.map(sh => (sh.id === table.sheetId ? { ...sh, colWidths: { ...sh.colWidths, [table.c1 + j]: Math.round(w / zoom) } } : sh)) }));
     };
     window.addEventListener('mousemove', move); window.addEventListener('mouseup', up);
   };
@@ -384,6 +388,7 @@ export function BigTableView({ table }: { table: Table }) {
   };
   // hidden and frozen columns are kept on the sheet (Home → Format, View → Freeze panes)
   const hiddenCol = (j: number) => j < big.columns.length && !!sheetOf?.hiddenCols?.[table.c1 + j];
+  const noGrid = sheetOf?.showGridlines === false;
   const frozen = Math.min(big.columns.length, Math.max(0, (sheetOf?.freeze?.cols ?? 0) - table.c1));
 
   const derived = sel ? {
@@ -1225,13 +1230,13 @@ export function BigTableView({ table }: { table: Table }) {
       <div ref={box} tabIndex={0} onKeyDown={onKey} onCopy={e => onCopy(e, false)} onCut={e => onCopy(e, true)} onPaste={onPaste} aria-label={`${table.name}: ${total.toLocaleString()} rows. Arrow keys move, Enter edits, right-click for more.`}
         className="relative min-h-0 flex-1 overflow-auto focus:outline-none" onScroll={e => { const t = e.currentTarget.scrollTop; setView(v => (v.top === t ? v : { ...v, top: t })); }}>
         <div style={{ height: trackH + ROW_H, width: numW + widths.slice(0, nCols).reduce((a, b) => a + b, 0) }} className="relative">
-          <div className="sticky top-0 z-10 flex border-b border-slate-300 bg-slate-100 text-xs font-semibold text-slate-700" style={{ height: ROW_H }}>
+          <div className="sticky top-0 z-10 flex border-b border-slate-300 bg-slate-100 text-xs font-semibold text-slate-700" style={{ height: ROW_H, ...zs }}>
             <div role="button" aria-label="Select everything" title="Select everything (Ctrl+A)" onMouseDown={e => { e.preventDefault(); selectAll(); box.current?.focus(); }}
-              className="sticky left-0 z-[13] shrink-0 cursor-pointer bg-slate-100 border-r border-slate-300 hover:bg-slate-200" style={{ width: numW }} />
+              className="sticky left-0 z-[13] shrink-0 cursor-pointer bg-slate-100 border-r border-slate-300 hover:bg-slate-200" style={{ width: numW, ...zs }} />
             {big.columns.map((c, j) => (
               <div key={c.name} title={`${c.name} (${c.type.toLowerCase()}). Click to select the column; right-click or ▾ to sort, filter, rename or delete.`} onContextMenu={e => headMenu(e, j)}
                 onMouseDown={e => headDown(e, j)} onMouseEnter={() => headEnter(j)}
-                className={cx('group relative flex shrink-0 cursor-pointer select-none items-center gap-1 truncate border-r border-slate-200 px-2 leading-6 hover:bg-slate-200', rect && j >= rect.c1 && j <= rect.c2 && (wholeCols ? 'bg-blue-200 text-blue-900' : 'bg-blue-100/70'))} style={{ ...stick(j, true), width: widths[j], display: hiddenCol(j) ? 'none' : undefined }}>
+                className={cx('group relative flex shrink-0 cursor-pointer select-none items-center gap-1 truncate border-r border-slate-200 px-2 leading-6 hover:bg-slate-200', rect && j >= rect.c1 && j <= rect.c2 && (wholeCols ? 'bg-blue-200 text-blue-900' : 'bg-blue-100/70'))} style={{ ...stick(j, true), width: widths[j], ...zs, display: hiddenCol(j) ? 'none' : undefined }}>
                 <span className="flex-1 truncate">{c.name}</span>
                 {sortAt(c.name) >= 0 && <span className="flex shrink-0 items-center text-blue-600">{sorts[sortAt(c.name)].desc ? <ArrowDownAZ className="h-3 w-3" /> : <ArrowUpAZ className="h-3 w-3" />}{sorts.length > 1 && <sub>{sortAt(c.name) + 1}</sub>}</span>}
                 {filter?.col === c.name && <Filter className="h-3 w-3 shrink-0 text-blue-600" />}
@@ -1252,9 +1257,9 @@ export function BigTableView({ table }: { table: Table }) {
           </div>
           <div className="absolute left-0" style={{ top: ROW_H + view.top }}>
             {rows.map(({ i, r }) => (
-              <div key={i} className={cx('flex border-b border-slate-100 text-xs', inRowSel(i) && 'bg-blue-50')} style={{ height: ROW_H }}>
+              <div key={i} className={cx('flex border-b border-slate-100 text-xs', inRowSel(i) && 'bg-blue-50')} style={{ height: ROW_H, ...zs, ...(noGrid ? { borderColor: 'transparent' } : {}) }}>
                 <div onMouseDown={e => { if (e.button === 0) { rowHeadClick(e, i); rowDrag.current = true; } }} onMouseEnter={() => { if (rowDrag.current) setRowSel(rs => (rs ? { ...rs, b: i } : rs)); }} onContextMenu={e => cellMenu(e, i, sel?.col ?? 0)}
-                  className={cx('sticky left-0 z-[2] shrink-0 cursor-pointer border-r border-slate-200 pr-2 text-right leading-6 tabular-nums hover:bg-slate-200', inRowSel(i) || sel?.pos === i ? 'bg-blue-100 text-blue-800' : 'bg-slate-50 text-slate-400')} style={{ width: numW }}>{(i + 1).toLocaleString()}</div>
+                  className={cx('sticky left-0 z-[2] shrink-0 cursor-pointer border-r border-slate-200 pr-2 text-right leading-6 tabular-nums hover:bg-slate-200', inRowSel(i) || sel?.pos === i ? 'bg-blue-100 text-blue-800' : 'bg-slate-50 text-slate-400')} style={{ width: numW, ...zs }}>{(i + 1).toLocaleString()}</div>
                 {widths.slice(0, nCols).map((_, c) => {
                   const v = r ? r[c] ?? null : null;
                   const spare = i >= total || c >= big.columns.length;
@@ -1294,7 +1299,7 @@ export function BigTableView({ table }: { table: Table }) {
                   const look = r && !spare ? cellLook(c, v) : { css: {} as React.CSSProperties };
                   return (
                     <div key={c} data-active={here ? '1' : undefined} onMouseDown={e => cellDown(e, i, c)} onMouseEnter={() => cellEnter(i, c)} onDoubleClick={() => startEdit(i, c)} onContextMenu={e => cellMenu(e, i, c)}
-                      className={cx('shrink-0 cursor-cell select-none truncate border-r border-slate-100 px-2 leading-6', multi && inRect(i, c) && !here && 'bg-blue-100/60', typeof v === 'number' && 'text-right tabular-nums', !r && 'text-slate-300', here && 'outline outline-2 -outline-offset-2 outline-blue-500')} style={{ ...stick(c), width: widths[c], ...look.css, display: hiddenCol(c) ? 'none' : undefined }}>
+                      className={cx('shrink-0 cursor-cell select-none truncate border-r border-slate-100 px-2 leading-6', multi && inRect(i, c) && !here && 'bg-blue-100/60', typeof v === 'number' && 'text-right tabular-nums', !r && 'text-slate-300', here && 'outline outline-2 -outline-offset-2 outline-blue-500')} style={{ ...stick(c), width: widths[c], ...zs, ...(noGrid ? { borderRightColor: 'transparent' } : {}), ...look.css, display: hiddenCol(c) ? 'none' : undefined }}>
                       {look.icon && <span className="mr-1" style={{ color: look.icon.color }}>{look.icon.glyph}</span>}
                       {r && c < big.columns.length ? show(v, c) : spare || open === false ? '' : '...'}
                     </div>
