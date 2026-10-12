@@ -324,17 +324,18 @@ export type BigEdit =
   | { id: string; op: 'delete'; rids: number[] }
   | { id: string; op: 'deleteWhere'; col: string; type: string; value: Raw; count: number }
   | { id: string; op: 'append'; rid: number; values: Raw[]; cols: string[]; types: string[] }
-  | { id: string; op: 'addColumn'; name: string; type: string; formula?: string }
+  /** a new column: empty, worked out by a formula for every row, or one part of another column's text (Text to columns) */
+  | { id: string; op: 'addColumn'; name: string; type: string; formula?: string; split?: { col: string; delim: string; part: number } }
   | { id: string; op: 'renameColumn'; from: string; to: string }
   | { id: string; op: 'dropColumn'; name: string }
   /** a clean-up of every value in a text column (fill down works on any column, in row order) */
   | { id: string; op: 'transform'; col: string; type: string; fn: BigTextFn }
   /** a piece of text replaced inside every value of a column */
-  | { id: string; op: 'replace'; col: string; type: string; find: string; to: string }
+  | { id: string; op: 'replace'; col: string; type: string; find: string; to: string; matchCase?: boolean; whole?: boolean; regex?: boolean }
   /** a column changed to numbers, dates or text (values that don't convert become blank) */
   | { id: string; op: 'retype'; col: string; from: string; to: string; order?: 'dmy' | 'mdy' | 'ymd' }
-  /** rows that repeat an earlier row in every column removed */
-  | { id: string; op: 'dedupe'; count: number }
+  /** rows that repeat an earlier row in every column (or in the key columns) removed */
+  | { id: string; op: 'dedupe'; count: number; keys?: string[] }
   /** rows with every column blank removed */
   | { id: string; op: 'dropBlankRows'; count: number }
   /** several cells changed at once: a paste, a fill, or clearing a block */

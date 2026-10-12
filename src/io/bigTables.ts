@@ -9,7 +9,7 @@ import type { Table, FieldRef, AggregationDef, Raw } from '../engine/types';
 import type { Frame } from '../engine/pipeline';
 import { foldVisualQuery, foldedResult, sqlValues, modelTableLoad, duckType, type SqlSchema, type SqlTable } from '../engine/bigQuery';
 import { pickAggregation, aggregationSql } from '../engine/aggregations';
-import { bigVersion, columnStatsSql, RID, whereEquals } from '../engine/bigEdits';
+import { bigVersion, columnStatsSql, criterionSql, RID, whereEquals, type BigCriterion } from '../engine/bigEdits';
 import { bigStats, type BigStat } from '../engine/bigStats';
 
 /** Rows of a big table kept in its sheet, so the model knows its columns and types. */
@@ -210,12 +210,28 @@ async function ensureBuilt(sql: string, version: string) {
   return p;
 }
 
-export interface BigView { sort?: { col: string; desc: boolean }; filter?: { col: string; type: string; value: Raw }; search?: string }
+export interface BigView {
+  sort?: { col: string; desc: boolean };
+  /** more sort levels after the first (the Sort dialog's "Then by") */
+  thenBy?: { col: string; desc: boolean }[];
+  filter?: { col: string; type: string; value: Raw };
+  /** the filter's conditions, one or more per column, all of which a row must meet */
+  where?: BigCriterion[];
+  search?: string;
+}
+
+/** ORDER BY for a sorted view (nothing when it isn't sorted). */
+function orderOf(view: BigView, rid: string): string {
+  if (!view.sort) return '';
+  const keys = [view.sort, ...(view.thenBy ?? [])].map(k => `${qi(k.col)} ${k.desc ? 'DESC' : 'ASC'} NULLS LAST`);
+  return ` ORDER BY ${keys.join(', ')}${rid === 'NULL' ? '' : `, ${rid}`}`;
+}
 
 /** The WHERE of a filtered or searched view (a search looks in every column). */
 function whereOf(t: Table, view: BigView): string {
   const parts: string[] = [];
   if (view.filter) parts.push(whereEquals(view.filter.col, view.filter.type, view.filter.value));
+  for (const k of view.where ?? []) parts.push(criterionSql(t.big!.view, k));
   const q = view.search?.trim();
   if (q) {
     const like = "'%" + q.replace(/'/g, "''").replace(/([%_\\])/g, '\\$1') + "%'";
@@ -231,7 +247,7 @@ export async function bigPage(t: Table, offset: number, limit: number, view: Big
   const cols = t.big!.columns.map(c => qi(c.name)).join(', ');
   const rid = ridExpr(t.big!.view);
   const where = whereOf(t, view);
-  const order = view.sort ? ` ORDER BY ${qi(view.sort.col)} ${view.sort.desc ? 'DESC' : 'ASC'} NULLS LAST, ${rid}` : '';
+  const order = orderOf(view, rid);
   const f = await queryFrame(`SELECT ${rid} AS ${RID}, ${cols} FROM ${qi(t.big!.view)}${where}${order} LIMIT ${Math.max(0, Math.floor(limit))} OFFSET ${Math.max(0, Math.floor(offset))}`);
   return { headers: f.headers.slice(1), rows: f.rows.map(r => r.slice(1)), formats: f.formats?.slice(1), rids: f.rows.map(r => Number(r[0])) };
 }
@@ -242,6 +258,16 @@ export async function bigCount(t: Table, view: BigView = {}): Promise<number> {
   if (!(await readyBig(t))) return 0;
   const where = whereOf(t, view);
   return Number((await queryFrame(`SELECT COUNT(*) FROM ${qi(t.big!.view)}${where}`)).rows[0]?.[0] ?? 0);
+}
+
+/** A column's values with how many rows have each, most common first (the filter's tick list). */
+export async function bigDistinct(t: Table, col: string, view: BigView = {}, limit = 500): Promise<{ values: { value: Raw; n: number }[]; more: boolean }> {
+  const { queryFrame } = await import('./duck');
+  if (!(await readyBig(t))) return { values: [], more: false };
+  const c = qi(col);
+  const f = await queryFrame(`SELECT ${c}, COUNT(*) AS n FROM ${qi(t.big!.view)}${whereOf(t, view)} GROUP BY 1 ORDER BY 2 DESC, 1 NULLS FIRST LIMIT ${limit + 1}`);
+  const values = f.rows.slice(0, limit).map(r => ({ value: (r[0] ?? null) as Raw, n: Number(r[1] ?? 0) }));
+  return { values, more: f.rows.length > limit };
 }
 
 export interface BigColumnStats { distinct: number; blanks: number; min: Raw; max: Raw }
@@ -274,7 +300,7 @@ export async function bigCsv(t: Table, view: BigView = {}): Promise<Uint8Array> 
   if (!(await readyBig(t))) throw new Error(`Open ${t.big!.fileName} again first.`);
   const rid = ridExpr(t.big!.view);
   const where = whereOf(t, view);
-  const order = view.sort ? ` ORDER BY ${qi(view.sort.col)} ${view.sort.desc ? 'DESC' : 'ASC'} NULLS LAST${rid === 'NULL' ? '' : `, ${rid}`}` : '';
+  const order = orderOf(view, rid);
   return exportCsv(`SELECT ${t.big!.columns.map(c => qi(c.name)).join(', ')} FROM ${qi(t.big!.view)}${where}${order}`);
 }
 

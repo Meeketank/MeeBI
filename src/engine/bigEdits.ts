@@ -67,6 +67,7 @@ export function editSql(view: string, e: BigEdit, cols?: string[]): string[] {
     case 'addColumn': {
       const add = `ALTER TABLE ${t} ADD COLUMN ${qi(e.name)} ${e.type}`;
       const f = e.formula ? formulaToSql(e.formula, cols ?? []) : null;
+      if (e.split) return [add, `UPDATE ${t} SET ${qi(e.name)} = TRY_CAST(NULLIF(trim(split_part(CAST(${qi(e.split.col)} AS VARCHAR), ${qs(e.split.delim)}, ${e.split.part})), '') AS ${e.type})`];
       return f && 'sql' in f ? [add, `UPDATE ${t} SET ${qi(e.name)} = TRY_CAST(${f.sql} AS ${e.type})`] : [add];
     }
     case 'renameColumn': return [`ALTER TABLE ${t} RENAME COLUMN ${qi(e.from)} TO ${qi(e.to)}`];
@@ -80,6 +81,15 @@ export function editSql(view: string, e: BigEdit, cols?: string[]): string[] {
     }
     case 'replace': {
       const c = qi(e.col);
+      const rx = replaceRegex(e);
+      if (rx) {
+        // match case off, whole cell or a pattern: worked out as a regular expression
+        const s = typeKind(e.type) === 'text' ? c : `CAST(${c} AS VARCHAR)`;
+        const to = e.regex ? e.to.replace(/\$(\d)/g, '\\$1') : e.to.replace(/\\/g, '\\\\');
+        const out = `regexp_replace(${s}, ${qs(rx.re)}, ${qs(to)}, ${qs(rx.flags + 'g')})`;
+        const hit = `regexp_matches(${s}, ${qs(rx.re)}, ${qs(rx.flags)})`;
+        return typeKind(e.type) === 'text' ? [`UPDATE ${t} SET ${c} = ${out} WHERE ${hit}`] : [`UPDATE ${t} SET ${c} = coalesce(TRY_CAST(${out} AS ${e.type}), ${c}) WHERE ${hit}`];
+      }
       if (typeKind(e.type) === 'text') return [`UPDATE ${t} SET ${c} = replace(${c}, ${qs(e.find)}, ${qs(e.to)}) WHERE strpos(${c}, ${qs(e.find)}) > 0`];
       // a number or date is changed as text and read back; one that no longer fits keeps its value
       const s = `CAST(${c} AS VARCHAR)`;
@@ -87,8 +97,9 @@ export function editSql(view: string, e: BigEdit, cols?: string[]): string[] {
     }
     case 'retype': return [`ALTER TABLE ${t} ALTER COLUMN ${qi(e.col)} SET DATA TYPE ${e.to} USING ${convertSql(qi(e.col), e.from, e.to, e.order)}`];
     case 'dedupe': {
-      if (!cols?.length) return [];
-      return [`DELETE FROM ${t} WHERE ${RID} IN (SELECT r FROM (SELECT ${RID} AS r, row_number() OVER (PARTITION BY ${cols.map(qi).join(', ')} ORDER BY ${RID}) AS n FROM ${t}) WHERE n > 1)`];
+      const keys = e.keys?.length ? e.keys : cols;
+      if (!keys?.length) return [];
+      return [`DELETE FROM ${t} WHERE ${RID} IN (SELECT r FROM (SELECT ${RID} AS r, row_number() OVER (PARTITION BY ${keys.map(qi).join(', ')} ORDER BY ${RID}) AS n FROM ${t}) WHERE n > 1)`];
     }
     case 'dropBlankRows': return cols?.length ? [`DELETE FROM ${t} WHERE ${blankRowSql(cols)}`] : [];
   }
@@ -158,13 +169,16 @@ export function stepCountSql(view: string, e: BigEdit, cols: string[], rid = RID
       if (typeKind(e.type) !== 'text') return 'SELECT 0';
       return `SELECT COUNT(*) FROM ${t} WHERE ${c} IS DISTINCT FROM ${textFnSql(e.fn, c)}`;
     }
-    case 'replace': return `SELECT COUNT(*) FROM ${t} WHERE strpos(CAST(${qi(e.col)} AS VARCHAR), ${qs(e.find)}) > 0`;
+    case 'replace': {
+      const rx = replaceRegex(e);
+      return rx ? `SELECT COUNT(*) FROM ${t} WHERE regexp_matches(CAST(${qi(e.col)} AS VARCHAR), ${qs(rx.re)}, ${qs(rx.flags)})` : `SELECT COUNT(*) FROM ${t} WHERE strpos(CAST(${qi(e.col)} AS VARCHAR), ${qs(e.find)}) > 0`;
+    }
     case 'retype': {
       const c = qi(e.col), v = convertSql(c, e.from, e.to, e.order);
       const filled = `coalesce(CAST(${c} AS VARCHAR), '') <> ''`;
       return `SELECT COUNT(*) FILTER (WHERE ${filled} AND ${v} IS NOT NULL), COUNT(*) FILTER (WHERE ${filled} AND ${v} IS NULL), first(CAST(${c} AS VARCHAR)) FILTER (WHERE ${filled} AND ${v} IS NULL) FROM ${t}`;
     }
-    case 'dedupe': return cols.length ? `SELECT COUNT(*) FROM (SELECT row_number() OVER (PARTITION BY ${cols.map(qi).join(', ')}) AS n FROM ${t}) WHERE n > 1` : 'SELECT 0';
+    case 'dedupe': { const keys = e.keys?.length ? e.keys : cols; return keys.length ? `SELECT COUNT(*) FROM (SELECT row_number() OVER (PARTITION BY ${keys.map(qi).join(', ')}) AS n FROM ${t}) WHERE n > 1` : 'SELECT 0'; }
     case 'dropBlankRows': return cols.length ? `SELECT COUNT(*) FROM ${t} WHERE ${blankRowSql(cols)}` : 'SELECT 0';
     default: return null;
   }
@@ -190,6 +204,58 @@ export function undoSql(view: string, e: BigEdit): string[] | null {
     // numbers or dates made text read back exactly; other conversions lose what didn't convert
     case 'retype': return typeKind(e.to) === 'text' && typeKind(e.from) !== 'text' ? [`ALTER TABLE ${t} ALTER COLUMN ${qi(e.col)} SET DATA TYPE ${e.from} USING TRY_CAST(${qi(e.col)} AS ${e.from})`] : null;
     default: return null;
+  }
+}
+
+/** A replace that is not a plain, case-sensitive piece of text, as a regular expression and its flags. */
+function replaceRegex(e: Extract<BigEdit, { op: 'replace' }>): { re: string; flags: string } | null {
+  if (!e.regex && !e.whole && e.matchCase !== false) return null;
+  const body = e.regex ? e.find : e.find.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return { re: e.whole ? `^(?:${body})$` : body, flags: e.matchCase === false ? 'i' : '' };
+}
+
+/** One condition of a big table's filter, as on a sheet's filter (values ticked, or a rule). */
+export interface BigCriterion { col: string; type: string; op: string; value?: Raw; value2?: Raw; values?: Raw[] }
+
+/** The SQL test for one filter condition over every row of the table. */
+export function criterionSql(view: string, k: BigCriterion): string {
+  const c = qi(k.col), t = qi(view), kind = typeKind(k.type);
+  const s = `CAST(${c} AS VARCHAR)`;
+  const blank = kind === 'text' ? `(${c} IS NULL OR ${c} = '')` : `${c} IS NULL`;
+  const like = (pre: string, post: string) => `${s} ILIKE ${qs(pre + String(k.value ?? '').replace(/([%_\\])/g, '\\$1') + post)} ESCAPE '\\'`;
+  const lit = (v: Raw | undefined) => (kind === 'text' ? qs(String(v ?? '')) : sqlLiteral(v ?? null, k.type));
+  const cmp = (o: string) => (kind === 'text' ? `lower(${c}) ${o} lower(${lit(k.value)})` : `${c} ${o} ${lit(k.value)}`);
+  const n = Math.max(1, Math.floor(Number(k.value) || 10));
+  switch (k.op) {
+    case 'values': {
+      const vals = k.values ?? [];
+      const some = vals.filter(v => v !== null && v !== '');
+      const parts = some.length ? [`${c} IN (${some.map(v => sqlLiteral(v, k.type)).join(', ')})`] : [];
+      if (some.length < vals.length) parts.push(blank);
+      return parts.length ? `(${parts.join(' OR ')})` : 'FALSE';
+    }
+    case 'eq': return cmp('=');
+    case 'neq': return `(${cmp('<>')} OR ${c} IS NULL)`;
+    case 'gt': return cmp('>');
+    case 'gte': return cmp('>=');
+    case 'lt': return cmp('<');
+    case 'lte': return cmp('<=');
+    case 'between': return kind === 'text' ? `lower(${c}) BETWEEN lower(${lit(k.value)}) AND lower(${lit(k.value2)})` : `${c} BETWEEN ${lit(k.value)} AND ${lit(k.value2)}`;
+    case 'contains': case 'has': return like('%', '%');
+    case 'notContains': case 'hasNot': return `(${c} IS NULL OR NOT (${like('%', '%')}))`;
+    case 'begins': return like('', '%');
+    case 'ends': return like('%', '');
+    case 'blank': return blank;
+    case 'notBlank': return `NOT ${blank}`;
+    case 'top10': return `${c} >= (SELECT min(x) FROM (SELECT ${c} AS x FROM ${t} WHERE ${c} IS NOT NULL ORDER BY ${c} DESC LIMIT ${n}))`;
+    case 'bottom10': return `${c} <= (SELECT max(x) FROM (SELECT ${c} AS x FROM ${t} WHERE ${c} IS NOT NULL ORDER BY ${c} ASC LIMIT ${n}))`;
+    case 'top10pct': return `${c} >= (SELECT quantile_disc(${c}, ${1 - Math.min(100, n) / 100}) FROM ${t})`;
+    case 'bottom10pct': return `${c} <= (SELECT quantile_disc(${c}, ${Math.min(100, n) / 100}) FROM ${t})`;
+    case 'aboveAvg': return `${c} > (SELECT avg(${c}) FROM ${t})`;
+    case 'belowAvg': return `${c} < (SELECT avg(${c}) FROM ${t})`;
+    case 'duplicate': return `${c} IN (SELECT ${c} FROM ${t} WHERE ${c} IS NOT NULL GROUP BY ${c} HAVING COUNT(*) > 1)`;
+    case 'unique': return `${c} IN (SELECT ${c} FROM ${t} WHERE ${c} IS NOT NULL GROUP BY ${c} HAVING COUNT(*) = 1)`;
+    default: return 'TRUE';
   }
 }
 

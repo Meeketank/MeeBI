@@ -444,7 +444,7 @@ export function fillMenuItems(sheetId: string, src: Range, dest: Range, onPick: 
   void dest;
   const modes = fillModesFor(vals, isDate);
   const items: MenuItem[] = modes.map(m => ({ label: FILL_MODE_LABELS[m], icon: current === m ? <Check className="h-4 w-4" /> : undefined, onClick: () => onPick(m) }));
-  items.push({ divider: true }, { label: 'Flash Fill', shortcut: 'Ctrl+E', onClick: () => { const n = s.flashFill(sheetId, dest.r1, dest.c1); s.toast(n ? `Flash Fill filled ${n} cells.` : 'Flash Fill needs one or two examples typed next to your data.', n ? 'success' : 'info'); } });
+  items.push({ divider: true }, { label: 'Flash Fill', shortcut: 'Ctrl+E', onClick: () => { const n = s.flashFill(sheetId, dest.r1, dest.c1); if (n < 0) return; s.toast(n ? `Flash Fill filled ${n} cells.` : 'Flash Fill needs one or two examples typed next to your data.', n ? 'success' : 'info'); } });
   return items;
 }
 

@@ -677,7 +677,7 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
     }
     if (ctrl) {
       const lk = k.toLowerCase();
-      if (lk === 'e') { e.preventDefault(); const n = s.flashFill(sid, sel.anchor.r, sel.anchor.c); s.toast(n ? `Flash Fill filled ${n} cell${n > 1 ? 's' : ''}.` : 'Flash Fill needs one or two examples typed next to your data, then press Ctrl+E below them.', n ? 'success' : 'info'); return; }
+      if (lk === 'e') { e.preventDefault(); const n = s.flashFill(sid, sel.anchor.r, sel.anchor.c); if (n < 0) return; s.toast(n ? `Flash Fill filled ${n} cell${n > 1 ? 's' : ''}.` : 'Flash Fill needs one or two examples typed next to your data, then press Ctrl+E below them.', n ? 'success' : 'info'); return; }
       if (lk === 'k') { e.preventDefault(); useUi.getState().open('link'); return; }
       if (k === '5') { e.preventDefault(); const st = getStyle(sheet, sel.anchor.r, sel.anchor.c); s.styleSelection({ s: !st?.s }); return; }
       if (k === '9') { e.preventDefault(); s.hideRows(s.selectedRanges(sid).flatMap(rg => Array.from({ length: Math.min(rg.r2 - rg.r1 + 1, 100000) }, (_, i) => rg.r1 + i)), true); return; }

@@ -1,6 +1,7 @@
 import { useStore } from '../../store/store';
 import { formatValue } from '../../engine/format';
 import { getStyle, usedExtent } from '../../engine/workbook';
+import { bigBridge } from '../../store/bigBridge';
 
 let last = '';
 export const lastTsv = () => last;
@@ -27,6 +28,8 @@ export function selectionTsv(): string {
 export function rememberCopied(tsv: string) { last = tsv; }
 
 export async function copyToSystem(cut: boolean) {
+  const bb = bigBridge(useStore.getState().activeSheetId);
+  if (bb) return bb.copy(cut);
   const tsv = selectionTsv();
   last = tsv;
   useStore.getState().copy(cut);
@@ -35,6 +38,8 @@ export async function copyToSystem(cut: boolean) {
 
 export async function pasteFromSystem(mode: 'all' | 'values' | 'formats' | 'formulas' | 'transpose' = 'all') {
   const s = useStore.getState();
+  const bb = bigBridge(s.activeSheetId);
+  if (bb) return bb.paste();
   const target = s.selectedRange();
   let text = '';
   try { text = await navigator.clipboard.readText(); } catch { /* fall back to the internal clipboard */ }

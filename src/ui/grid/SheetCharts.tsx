@@ -65,6 +65,8 @@ function placeNear(sheet: Sheet, rg: Range, w: number, h: number) {
 /** Insert → Chart. Uses the selection (or the data around the active cell). */
 export function insertChart(type: SheetChartType | 'recommended', onNewSheet = false) {
   const s = useStore.getState();
+  // a big table's chart is a report visual worked out by DuckDB over every row, not over the preview
+  if (s.wb.tables.some(t => t.big && t.sheetId === s.activeSheetId)) { void import('../report/quick').then(m => m.quickChartFromSelection()); return; }
   const sheet = s.wb.sheets.find(x => x.id === s.activeSheetId)!;
   const picked = s.selectedRange(sheet.id);
   const single = picked.r1 === picked.r2 && picked.c1 === picked.c2;

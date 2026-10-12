@@ -15,9 +15,9 @@ import { duckType } from '../../engine/bigQuery';
 import { LEVEL_LABEL } from '../../engine/model';
 import { formatValue } from '../../engine/format';
 import { addSheet, createTable, createWorkbook } from '../../engine/workbook';
-import { BIG_PREVIEW_ROWS, bigPage, bigCount, bigCsv, formulaType, readyBig, type BigView } from '../../io/bigTables';
+import { BIG_PREVIEW_ROWS, bigPage, bigCount, bigCsv, bigDistinct, formulaType, readyBig, type BigView } from '../../io/bigTables';
 import { downloadBlob } from '../../io/exporter';
-import { bigVersion, formulaToSql, typeKind } from '../../engine/bigEdits';
+import { bigVersion, formulaToSql, stepCountSql, typeKind, type BigCriterion } from '../../engine/bigEdits';
 import { parseInput } from '../../engine/values';
 import { NOT_EDITABLE, changeBig, freeName, misfit, newRowId } from './bigActions';
 import { SignatureHint, SuggestionList, useSuggestions, type Suggestion } from '../grid/autocomplete';
@@ -26,6 +26,12 @@ import { splitDelimited } from '../../io/pasteParser';
 import { Matrix } from '../../engine/formula/evaluator';
 import { isDateFormat } from '../../engine/format';
 import type { BigSource } from '../../io/duck';
+import { setBigBridge, type BigBridge, type FindOptions } from '../../store/bigBridge';
+import { validationAt, checkValidation, errorStyleOf } from '../../engine/validation';
+import { bigRules, bigRuleStats, bigCellFormat } from './bigCondFormat';
+import { currencyFormat, defaultCurrencyCode } from '../../engine/currency';
+import { insertChart } from '../grid/SheetCharts';
+import type { BigEdit, CondOp } from '../../engine/types';
 
 const ROW_H = 24;
 const PAGE = 256;
@@ -175,8 +181,18 @@ export function BigTableView({ table }: { table: Table }) {
   const [aggOpen, setAggOpen] = useState(false);
   const aggCount = useStore(s => (s.wb.aggregations ?? []).filter(a => a.tableId === table.id).length);
   const dateOrder = useStore(s => s.wb.settings.dateOrder);
-  const [sort, setSort] = useState<BigView['sort']>();
+  // sort levels (the first, then "then by"), as the Sort dialog sets them
+  const [sorts, setSorts] = useState<{ col: string; desc: boolean }[]>([]);
+  const sort = sorts[0] as BigView['sort'];
+  const setSort = (v?: { col: string; desc: boolean }) => setSorts(v ? [v] : []);
   const [filter, setFilter] = useState<BigView['filter']>();
+  // the filter's conditions (Ctrl+Shift+L, then a heading's filter button), as on a sheet
+  const [where, setWhere] = useState<BigCriterion[]>([]);
+  const [filterOn, setFilterOn] = useState(false);
+  const [filterAt, setFilterAt] = useState<{ col: number; x: number; y: number } | null>(null);
+  const [replaceOpen, setReplaceOpen] = useState(false);
+  const [replText, setReplText] = useState('');
+  const [fOpts, setFOpts] = useState<FindOptions>({ matchCase: false, whole: false, regex: false });
   const [filtered, setFiltered] = useState<number | null>(null);
   const [search, setSearch] = useState('');
   const [searchText, setSearchText] = useState('');
@@ -206,10 +222,14 @@ export function BigTableView({ table }: { table: Table }) {
   const formats = useRef<(string | undefined)[]>([]);
   const gen = useRef(0);
 
-  const version = `${bigVersion(big)}|${big.columns.map(c => c.name).join('\u0001')}|${JSON.stringify(sort ?? null)}|${JSON.stringify(filter ?? null)}|${search}`;
-  const narrowed = !!filter || !!search;
+  const version = `${bigVersion(big)}|${big.columns.map(c => c.name).join('\u0001')}|${JSON.stringify(sorts)}|${JSON.stringify(filter ?? null)}|${JSON.stringify(where)}|${search}`;
+  const narrowed = !!filter || !!search || where.length > 0;
+  const shown: BigView = { sort, thenBy: sorts.slice(1), filter, where, search };
+  // the sheet's own settings: protection, hidden and frozen columns, and its formatting rules
+  const sheetOf = useStore(s => s.wb.sheets.find(x => x.id === table.sheetId));
+  const locked = !!sheetOf?.protected;
   const total = narrowed ? filtered ?? 0 : big.rows;
-  const canEdit = !!big.inMemory && open === true;
+  const canEdit = !!big.inMemory && open === true && !locked;
   // past the last row and column there is room to type, as on a sheet
   const spareR = canEdit && !narrowed ? SPARE_ROWS : 0;
   const spareC = canEdit ? SPARE_COLS : 0;
@@ -228,7 +248,7 @@ export function BigTableView({ table }: { table: Table }) {
         const editable = (await import('../../io/duck')).bigSourceEditable(big.view);
         if (editable !== !!big.inMemory) useStore.getState().commitQuiet('Big table', wb => ({ ...wb, tables: wb.tables.map(x => (x.id === table.id && x.big ? { ...x, big: { ...x.big, inMemory: editable } } : x)) }));
       }
-      if (ok && (filter || search)) { const n = await bigCount(table, { filter, search }); if (live) setFiltered(n); }
+      if (ok && (filter || search || where.length)) { const n = await bigCount(table, { filter, where, search }); if (live) setFiltered(n); }
       setOpen(ok);
       bump(n => n + 1);
     }).catch(e => { if (live) { setOpen(true); useStore.getState().toast(`The rows couldn't be read: ${(e as Error).message}`, 'error'); } });
@@ -261,7 +281,7 @@ export function BigTableView({ table }: { table: Table }) {
       if (pages.current.has(p) || asked.current.has(p)) continue;
       asked.current.add(p);
       const g = gen.current;
-      void bigPage(table, p * PAGE, PAGE, { sort, filter, search }).then(f => {
+      void bigPage(table, p * PAGE, PAGE, shown).then(f => {
         if (g !== gen.current) return;
         formats.current = f.formats ?? [];
         pages.current.set(p, { rows: f.rows, rids: f.rids });
@@ -274,7 +294,7 @@ export function BigTableView({ table }: { table: Table }) {
         bump(n => n + 1);
       }).catch(() => asked.current.delete(p));
     }
-  }, [first, visible, open, table, sort, filter, search]);
+  }, [first, visible, open, table, version]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => { const t = setTimeout(fetchPages, 40); return () => clearTimeout(t); }, [fetchPages]);
 
@@ -298,9 +318,9 @@ export function BigTableView({ table }: { table: Table }) {
   const colWidths = useStore(s => s.wb.sheets.find(x => x.id === table.sheetId)?.colWidths);
   const [dragW, setDragW] = useState<{ col: number; w: number } | null>(null);
   const widths = useMemo(() => [
-    ...big.columns.map((c, j) => (dragW?.col === j ? dragW.w : colWidths?.[table.c1 + j] ?? Math.min(260, Math.max(96, c.name.length * 8 + 40, /^(DATE|TIMESTAMP)/i.test(c.type) ? 110 : 0)))),
+    ...big.columns.map((c, j) => (sheetOf?.hiddenCols?.[table.c1 + j] ? 0 : dragW?.col === j ? dragW.w : colWidths?.[table.c1 + j] ?? Math.min(260, Math.max(96, c.name.length * 8 + 40, /^(DATE|TIMESTAMP)/i.test(c.type) ? 110 : 0)))),
     ...Array<number>(SPARE_COLS).fill(96),
-  ], [big.columns, colWidths, dragW, table.c1]);
+  ], [big.columns, colWidths, dragW, table.c1, sheetOf?.hiddenCols]);
   /** Double-click a heading's edge: the column as wide as what is on screen in it, as on a sheet. */
   const autofit = (j: number) => {
     let n = big.columns[j].name.length + 3;
@@ -332,11 +352,39 @@ export function BigTableView({ table }: { table: Table }) {
     const nf = styleOf(c)?.nf ?? formats.current[c];
     return typeof v === 'number' ? (nf ? formatValue(v, nf).text : String(Math.round(v * 1e6) / 1e6)) : String(v);
   };
-  const cssOf = (c: number): React.CSSProperties => {
-    const st = styleOf(c);
+  const cssOf = (c: number, st: CellStyle | undefined = styleOf(c)): React.CSSProperties => {
     if (!st) return {};
-    return { fontWeight: st.b ? 600 : undefined, fontStyle: st.i ? 'italic' : undefined, textDecoration: [st.u && 'underline', st.s && 'line-through'].filter(Boolean).join(' ') || undefined, color: st.fc, background: st.bg, textAlign: st.ha === 'center' ? 'center' : st.ha === 'right' ? 'right' : st.ha === 'left' ? 'left' : undefined };
+    const line = (x?: string) => (x ? `1px solid ${x}` : undefined);
+    return {
+      fontWeight: st.b ? 600 : undefined, fontStyle: st.i ? 'italic' : undefined,
+      textDecoration: [(st.u || st.u2) && 'underline', st.s && 'line-through'].filter(Boolean).join(' ') || undefined, textDecorationStyle: st.u2 ? 'double' : undefined,
+      color: st.fc, background: st.bg, textAlign: st.ha === 'center' ? 'center' : st.ha === 'right' ? 'right' : st.ha === 'left' ? 'left' : undefined,
+      fontFamily: st.ff, fontSize: st.fs ? Math.min(st.fs, 16) : st.sup || st.sub ? 9 : undefined, verticalAlign: st.sup ? 'super' : st.sub ? 'sub' : undefined,
+      paddingLeft: st.indent ? 8 + st.indent * 9 : undefined, whiteSpace: st.wrap ? 'normal' : undefined, lineHeight: st.wrap ? '11px' : undefined,
+      borderTop: line(st.bd?.t), borderBottom: line(st.bd?.b), borderLeft: line(st.bd?.l), borderRight: line(st.bd?.r),
+    };
   };
+  // conditional formatting on the sheet applies to every row, worked out with DuckDB's numbers
+  const rules = useMemo(() => bigRules(table, sheetOf?.condFormats ?? []), [table, sheetOf?.condFormats]);
+  const [ruleStats, setRuleStats] = useState<Awaited<ReturnType<typeof bigRuleStats>>>(new Map());
+  useEffect(() => {
+    if (!rules.length || !open) { setRuleStats(new Map()); return; }
+    let live = true;
+    void bigRuleStats(table, rules).then(m => { if (live) setRuleStats(m); }).catch(() => undefined);
+    return () => { live = false; };
+  }, [rules, open, bigVersion(big)]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** A cell's look: its column's format, then its conditional formatting. */
+  const cellLook = (c: number, v: Raw): { css: React.CSSProperties; icon?: { glyph: string; color: string } } => {
+    if (c >= big.columns.length) return { css: {} };
+    const cf = rules.length ? bigCellFormat(table, rules, ruleStats, c, v) : null;
+    if (!cf) return { css: cssOf(c) };
+    const css = cssOf(c, cf.style ? { ...(styleOf(c) ?? {}), ...cf.style } : styleOf(c));
+    if (cf.bar) css.background = `linear-gradient(90deg, ${cf.bar.color}99 ${Math.round(cf.bar.pct * 100)}%, transparent ${Math.round(cf.bar.pct * 100)}%)`;
+    return { css, icon: cf.icon };
+  };
+  // hidden and frozen columns are kept on the sheet (Home → Format, View → Freeze panes)
+  const hiddenCol = (j: number) => j < big.columns.length && !!sheetOf?.hiddenCols?.[table.c1 + j];
+  const frozen = Math.min(big.columns.length, Math.max(0, (sheetOf?.freeze?.cols ?? 0) - table.c1));
 
   const derived = sel ? {
     r1: Math.min(sel.pos, corner?.pos ?? sel.pos), r2: Math.max(sel.pos, corner?.pos ?? sel.pos),
@@ -375,7 +423,7 @@ export function BigTableView({ table }: { table: Table }) {
 
   // ── changes ──
   const startEdit = (pos: number, col: number, text?: string, typed = text !== undefined) => {
-    if (!canEdit) { if (open && !big.inMemory) useStore.getState().toast(NOT_EDITABLE(big.fileName), 'error'); return; }
+    if (!canEdit) { if (locked) useStore.getState().toast('This sheet is protected. Unprotect it on the Review tab to change it.', 'info'); else if (open && !big.inMemory) useStore.getState().toast(NOT_EDITABLE(big.fileName), 'error'); return; }
     const blank = pos >= total || col >= big.columns.length;
     const r = pos < total ? rowAt(pos)?.r : null;
     if (!r && !blank) return;
@@ -443,6 +491,7 @@ export function BigTableView({ table }: { table: Table }) {
     } else if (typeKind(c.type) === 'text' && value !== null && typeof value !== 'string') value = String(value);
     const why = misfit(value, c);
     if (why) { toast(why, 'error'); return; }
+    if (!newCol && invalid(value, col)) return;
     if (newRow) {
       const t = useStore.getState().wb.tables.find(x => x.id === table.id)!;
       const cols = t.big!.columns;
@@ -498,16 +547,20 @@ export function BigTableView({ table }: { table: Table }) {
     const name = (await askText(`Rename ${c.name}`, c.name))?.trim();
     if (!name || name === c.name) return;
     if (big.columns.some(x => x.name.toLowerCase() === name.toLowerCase() && x !== c)) { useStore.getState().toast(`There is already a column called ${name}.`, 'error'); return; }
-    if (sort?.col === c.name) setSort(undefined);
-    if (filter?.col === c.name) setFilter(undefined);
+    forget(c.name);
     await changeBig(table.id, { op: 'renameColumn', from: c.name, to: name }, `Rename ${c.name}`, wb => renameFieldRefs(wb, table.id, c.name, name));
+  };
+  /** A column renamed or deleted leaves the sort and the filter. */
+  const forget = (name: string) => {
+    setSorts(ks => ks.filter(k => k.col !== name));
+    if (filter?.col === name) setFilter(undefined);
+    setWhere(w => w.filter(k => k.col !== name));
   };
   const dropColumn = async (col: number) => {
     const c = big.columns[col];
     if (big.columns.length < 2) return;
     if (!(await askConfirm(`Delete the ${c.name} column?`, 'You can undo this with Ctrl+Z.'))) return;
-    if (sort?.col === c.name) setSort(undefined);
-    if (filter?.col === c.name) setFilter(undefined);
+    forget(c.name);
     await changeBig(table.id, { op: 'dropColumn', name: c.name }, `Delete column ${c.name}`);
   };
   const deleteWhere = async (col: number, value: Raw) => {
@@ -524,7 +577,7 @@ export function BigTableView({ table }: { table: Table }) {
     const rs: Raw[][] = [], ids: number[] = [];
     for (let p = lo; p <= hi; p++) {
       const at = rowAt(p);
-      if (!at?.r) { const f = await bigPage(table, lo, hi - lo + 1, { sort, filter, search }); return { rows: f.rows, rids: f.rids }; }
+      if (!at?.r) { const f = await bigPage(table, lo, hi - lo + 1, shown); return { rows: f.rows, rids: f.rids }; }
       rs.push(at.r); ids.push(at.rid);
     }
     return { rows: rs, rids: ids };
@@ -538,6 +591,19 @@ export function BigTableView({ table }: { table: Table }) {
   const asValue = (text: string, c: { name: string; type: string }): Raw => {
     if (typeKind(c.type) === 'text') return text === '' ? null : text;
     return parseInput(text, dateOrder).value as Raw;
+  };
+  /** The sheet's data validation on a column, checked as typing into the cell would be (a Stop rule refuses). */
+  const invalid = (v: Raw, j: number): boolean => {
+    const st = useStore.getState();
+    const sh = st.wb.sheets.find(x => x.id === table.sheetId);
+    const r = table.headerRow + 1, c = table.c1 + j;
+    const dv = sh && validationAt(sh, r, c);
+    if (!dv) return false;
+    const why = checkValidation(dv, v, st.engine, table.sheetId, r, c);
+    if (!why) return false;
+    if (errorStyleOf(dv) === 'stop') { st.toast(why, 'error'); return true; }
+    st.toast(why, 'info');
+    return false;
   };
   /** Change the cells of a block in one step; `valueAt` gives a cell's new value (undefined: leave it). */
   const changeBlock = async (r1: number, r2: number, c1: number, c2: number, label: string,
@@ -560,6 +626,7 @@ export function BigTableView({ table }: { table: Table }) {
           if (typeKind(c.type) === 'text' && v !== null && typeof v !== 'string') v = String(v);
           const why = misfit(v, c);
           if (why) { toast(why, 'error'); return; }
+          if (v !== old && invalid(v, j)) return;
           if (v !== old) cells.push({ rid: rids[k], col: c.name, type: c.type, value: v, old });
         }
       }
@@ -664,7 +731,7 @@ export function BigTableView({ table }: { table: Table }) {
         if (typeKind(cols[j].type) === 'text' && v !== null && typeof v !== 'string') v = String(v);
         return v;
       };
-      const bad = (v: Raw, j: number) => { const why = misfit(v, cols[j]); if (why) toast(why, 'error'); return !!why; };
+      const bad = (v: Raw, j: number) => { const why = misfit(v, cols[j]); if (why) toast(why, 'error'); return !!why || (j < big.columns.length && invalid(v, j)); };
       const inRows = Math.max(0, Math.min(h, total - r0));
       if (inRows) {
         const { rows: all, rids } = await rowsIn(r0, r0 + inRows - 1);
@@ -754,6 +821,26 @@ export function BigTableView({ table }: { table: Table }) {
     const mod = e.ctrlKey || e.metaKey;
     const k = e.key.toLowerCase();
     const st = useStore.getState();
+    // the sheet's other keys: paste special, filter, go to, find and replace, repeat, charts, sheets
+    if (mod && e.altKey && k === 'v') { e.preventDefault(); void pasteIn(); return; }
+    if (mod && e.shiftKey && k === 'l') { e.preventDefault(); toggleFilter(); return; }
+    if (mod && !e.shiftKey && k === 'g') { e.preventDefault(); useUi.getState().open('goTo'); return; }
+    if (mod && !e.shiftKey && k === 'h') { e.preventDefault(); tools.current!.openFind(true); return; }
+    if (mod && !e.shiftKey && k === 'e') { e.preventDefault(); st.flashFill(table.sheetId, 0, 0); return; }
+    if (mod && !e.shiftKey && k === 'k') { e.preventDefault(); st.toast('Links go on a sheet cell; a big table keeps its rows as data.', 'info'); return; }
+    if (mod && (k === '9' || k === '0') && !e.shiftKey) { e.preventDefault(); if (k === '9') st.hideRows([], true); else if (rect) st.hideCols(Array.from({ length: Math.min(rect.c2, big.columns.length - 1) - rect.c1 + 1 }, (_, i) => table.c1 + rect.c1 + i), true); return; }
+    if (mod && (e.key === 'PageDown' || e.key === 'PageUp')) {
+      e.preventDefault();
+      const list = st.wb.sheets.filter(x => !x.hidden);
+      const i = list.findIndex(x => x.id === table.sheetId);
+      const next = list[(i + (e.key === 'PageDown' ? 1 : -1) + list.length) % list.length];
+      if (next) st.setActiveSheet(next.id);
+      return;
+    }
+    if (e.key === 'F4' && !mod) { e.preventDefault(); st.repeatLast(); return; }
+    if (e.key === 'F11' && e.shiftKey) { e.preventDefault(); st.addSheet(); return; }
+    if (e.key === 'F11' || (e.key === 'F1' && e.altKey)) { e.preventDefault(); insertChart('recommended'); return; }
+    if (e.key === 'F9') { e.preventDefault(); bump(n => n + 1); pages.current.clear(); asked.current.clear(); gen.current++; return; }
     // Ctrl+C, X and V come as copy, cut and paste events; Ctrl+Z, Y, S, O and P are the app's own
     if (mod && !e.shiftKey && ['c', 'x', 'v', 'z', 'y', 's', 'o', 'p'].includes(k)) return;
     if (mod && k === 'a') { e.preventDefault(); selectAll(); return; }
@@ -769,7 +856,7 @@ export function BigTableView({ table }: { table: Table }) {
       return;
     }
     if (mod && e.shiftKey) {
-      const fmts: Record<string, string | undefined> = { '$': '"$"#,##0.00', '%': '0%', '#': 'dd-mmm-yy', '@': 'h:mm AM/PM', '!': '#,##0.00', '~': undefined, '^': '0.00E+00' };
+      const fmts: Record<string, string | undefined> = { '$': currencyFormat({ code: defaultCurrencyCode(st.wb.settings) }), '%': '0%', '#': 'dd-mmm-yy', '@': 'h:mm AM/PM', '!': '#,##0.00', '~': undefined, '^': '0.00E+00' };
       if (e.key in fmts) { e.preventDefault(); st.styleSelection({ nf: fmts[e.key] }); return; }
       if (e.key === ':') { e.preventDefault(); const n = new Date(); startEdit(sel.pos, sel.col, `${n.getHours()}:${String(n.getMinutes()).padStart(2, '0')}`); return; }
       if (e.key === '"') { e.preventDefault(); copyAbove(); return; }
@@ -777,7 +864,7 @@ export function BigTableView({ table }: { table: Table }) {
     if (mod && k === '1') { e.preventDefault(); useUi.getState().open('formatCells'); return; }
     if (mod && k === ';') { e.preventDefault(); const n = new Date(); startEdit(sel.pos, sel.col, `${n.getFullYear()}-${n.getMonth() + 1}-${n.getDate()}`); return; }
     if (mod && k === "'") { e.preventDefault(); copyAbove(); return; }
-    if (mod && (k === 'f' || k === 'h')) { e.preventDefault(); findBox.current?.focus(); findBox.current?.select(); return; }
+    if (mod && k === 'f') { e.preventDefault(); findBox.current?.focus(); findBox.current?.select(); return; }
     // Ctrl+- deletes the selected rows; Ctrl++ adds a row (or, with whole columns selected, a column)
     if (mod && e.key === '-') { e.preventDefault(); if (rowSel) void deleteRows(rowSel.a, rowSel.b); else if (rect && !wholeCols) void deleteRows(rect.r1, Math.min(rect.r2, total - 1)); return; }
     if (mod && (e.key === '+' || e.key === '=')) { e.preventDefault(); if (wholeCols) void addColumn('VARCHAR'); else void addRow(); return; }
@@ -839,12 +926,161 @@ export function BigTableView({ table }: { table: Table }) {
     if (r) startEdit(sel.pos, sel.col, show(r[sel.col] ?? null, sel.col));
   };
   /** Alt+= : the total of the column above the active cell (every row of it) typed in as a formula. */
-  const autoSum = async () => {
+  const autoSum = async (fn = 'SUM') => {
     if (!sel || sel.col >= big.columns.length) return;
     const c = big.columns[sel.col];
-    if (typeKind(c.type) !== 'number') { useStore.getState().toast(`${c.name} isn't a number column.`, 'info'); return; }
-    startEdit(sel.pos, sel.col, `=SUM(${table.name}[${colRef(sel.col)}])`, false);
+    if (typeKind(c.type) !== 'number' && fn !== 'COUNT' && fn !== 'COUNTA') { useStore.getState().toast(`${c.name} isn't a number column.`, 'info'); return; }
+    startEdit(sel.pos, sel.col, `=${fn}(${table.name}[${colRef(sel.col)}])`, false);
   };
+
+  // ── the ribbon's and dialogs' tools, on every row ──
+  const colsOf = (cols: number[]) => [...new Set(cols.map(c => c - table.c1).filter(j => j >= 0 && j < big.columns.length))];
+  const countOf = async (e: Parameters<typeof changeBig>[1]): Promise<number> => {
+    const { queryFrame } = await import('../../io/duck');
+    const sql = stepCountSql(big.view, { id: 'count', ...e } as BigEdit, big.columns.map(c => c.name));
+    return sql ? Number((await queryFrame(sql)).rows[0]?.[0] ?? 0) : 0;
+  };
+  /** Replace all: in the selected columns, or in every column, over every row. */
+  const replaceAll = async (find: string, to: string, o: FindOptions): Promise<number> => {
+    const toast = useStore.getState().toast;
+    if (!find) return 0;
+    if (!canEdit) { toast(locked ? 'This sheet is protected.' : NOT_EDITABLE(big.fileName), 'error'); return 0; }
+    if (o.regex) { try { new RegExp(find); } catch (e) { toast(`That pattern doesn't work: ${(e as Error).message}`, 'error'); return 0; } }
+    const cols = multi && rect ? big.columns.slice(rect.c1, Math.min(rect.c2, big.columns.length - 1) + 1) : big.columns;
+    const ui = useUi.getState();
+    ui.setLoading({ title: `Replacing "${find}"`, done: 0.3, stage: `${big.rows.toLocaleString()} rows` });
+    let n = 0;
+    try {
+      for (const c of cols) {
+        const step = { op: 'replace' as const, col: c.name, type: c.type, find, to, matchCase: !!o.matchCase, whole: !!o.whole, regex: !!o.regex };
+        const k = await countOf(step);
+        if (k && (await changeBig(table.id, step, `Replace in ${c.name}`))) n += k;
+      }
+    } catch (e) { toast(`That couldn't be replaced: ${(e as Error).message}`, 'error'); }
+    finally { ui.setLoading(null); }
+    toast(n ? `Replaced in ${n.toLocaleString()} cell${n === 1 ? '' : 's'}.` : `Couldn't find "${find}".`, n ? 'success' : 'info');
+    return n;
+  };
+  /** Remove duplicates: rows repeating an earlier row in the key columns go, over every row. */
+  const removeDuplicates = async (keyCols: number[]) => {
+    const toast = useStore.getState().toast;
+    if (!canEdit) { toast(locked ? 'This sheet is protected.' : NOT_EDITABLE(big.fileName), 'error'); return; }
+    const keys = colsOf(keyCols).map(j => big.columns[j].name);
+    if (!keys.length) return;
+    const n = await countOf({ op: 'dedupe', count: 0, keys });
+    if (!n) { toast('No duplicates found.', 'info'); return; }
+    if (await changeBig(table.id, { op: 'dedupe', count: n, keys }, 'Remove duplicates')) toast(`Removed ${n.toLocaleString()} duplicate row${n === 1 ? '' : 's'}.`, 'success');
+  };
+  /** Text to columns: each part of a column's text in a new column beside the others, for every row. */
+  const textToColumns = async (col: number, delim: string) => {
+    const toast = useStore.getState().toast;
+    const j = col - table.c1;
+    const c = big.columns[j];
+    if (!c || !delim) return;
+    if (!canEdit) { toast(locked ? 'This sheet is protected.' : NOT_EDITABLE(big.fileName), 'error'); return; }
+    const { queryFrame } = await import('../../io/duck');
+    const s = `CAST(${qid(c.name)} AS VARCHAR)`, d = "'" + delim.replace(/'/g, "''") + "'";
+    const parts = Math.min(20, Number((await queryFrame(`SELECT max(len(string_split(${s}, ${d}))) FROM ${qid(big.view)}`)).rows[0]?.[0] ?? 0));
+    if (parts < 2) { toast(`No value in ${c.name} has "${delim}" in it.`, 'info'); return; }
+    // a part that is a number in every row becomes a number column
+    const part = (i: number) => `NULLIF(trim(split_part(${s}, ${d}, ${i})), '')`;
+    const nums = (await queryFrame(`SELECT ${Array.from({ length: parts }, (_, i) => `bool_and(${part(i + 1)} IS NULL OR TRY_CAST(${part(i + 1)} AS DOUBLE) IS NOT NULL)`).join(', ')} FROM ${qid(big.view)}`)).rows[0] ?? [];
+    const ui = useUi.getState();
+    ui.setLoading({ title: `Splitting ${c.name}`, done: 0.3, stage: `${parts} columns` });
+    try {
+      for (let i = 1; i <= parts; i++) {
+        const name = freeName(useStore.getState().wb.tables.find(x => x.id === table.id)!, `${c.name} ${i}`);
+        if (!(await changeBig(table.id, { op: 'addColumn', name, type: nums[i - 1] ? 'DOUBLE' : 'VARCHAR', split: { col: c.name, delim, part: i } }, `Split ${c.name}`))) break;
+      }
+      toast(`Split ${c.name} into ${parts} columns at the end of the table.`, 'success');
+    } finally { ui.setLoading(null); }
+  };
+  const deleteCols = async (cols: number[]) => {
+    const js = colsOf(cols);
+    if (!js.length || !canEdit) return;
+    if (js.length === 1) { await dropColumn(js[0]); return; }
+    if (js.length >= big.columns.length) { useStore.getState().toast('A table keeps at least one column.', 'error'); return; }
+    if (!(await askConfirm(`Delete ${js.length} columns?`, 'You can undo this with Ctrl+Z.'))) return;
+    const names = js.map(j => big.columns[j].name);
+    for (const n of names) { forget(n); if (!(await changeBig(table.id, { op: 'dropColumn', name: n }, `Delete column ${n}`))) break; }
+  };
+  const copyOut = async (cut: boolean) => {
+    const tsv = await blockTsv();
+    if (tsv === null) return;
+    try { await navigator.clipboard.writeText(tsv); } catch { useStore.getState().toast('Press Ctrl+C to copy here.', 'info'); return; }
+    useStore.getState().toast(rowSel ? 'Copied the rows.' : multi ? 'Copied the cells.' : 'Copied.', 'success');
+    if (cut) void clearBlock();
+  };
+  const pasteIn = async (text?: string) => {
+    let t = text;
+    if (t === undefined) { try { t = await navigator.clipboard.readText(); } catch { useStore.getState().toast('Press Ctrl+V to paste here.', 'info'); return; } }
+    if (t) await pasteText(t);
+  };
+  const typeIn = (text: string) => {
+    const e = editingRef.current;
+    if (e) { const t = e.text.slice(0, e.caret) + text + e.text.slice(e.caret); setEditing({ ...e, text: t, caret: e.caret + text.length }); caretTo.current = e.caret + text.length; requestAnimationFrame(() => editBox.current?.focus()); return; }
+    if (sel) startEdit(sel.pos, sel.col, text, false);
+  };
+  const toggleFilter = () => {
+    if (filterOn || where.length || filter) { setFilterOn(false); setWhere([]); setFilter(undefined); setFilterAt(null); return; }
+    setFilterOn(true);
+    useStore.getState().toast('Use the filter button on a heading to pick values or a condition.', 'info');
+  };
+  /** Go to the cell the store has selected (Go To, a match found elsewhere). */
+  const reveal = () => {
+    const st = useStore.getState();
+    if (st.activeSheetId !== table.sheetId) return;
+    const rg = st.selectedRange(table.sheetId);
+    const col = Math.max(0, Math.min(nCols - 1, rg.c1 - table.c1));
+    const pos = rg.r1 - table.headerRow - 1;
+    if (rg.r2 - rg.r1 > 1000 && pos <= 0) { selectColumns(col, Math.max(col, Math.min(big.columns.length - 1, rg.c2 - table.c1))); return; }
+    go(Math.max(0, pos), col);
+    box.current?.focus();
+  };
+  const tools = useRef<BigBridge | null>(null);
+  tools.current = {
+    sheetId: table.sheetId,
+    sort: keys => {
+      const ks = keys.map(k => ({ col: big.columns[k.col - table.c1]?.name, desc: !k.asc })).filter((k): k is { col: string; desc: boolean } => !!k.col);
+      setSorts(ks);
+      if (ks.length) useStore.getState().toast(`Sorted ${total.toLocaleString()} rows by ${ks.map(k => k.col).join(', then ')}.`, 'success');
+    },
+    toggleFilter,
+    insertRows: () => { if (canEdit) { void addRow(); useStore.getState().toast('New rows of a big table go at the end. Sort it to put them in order.', 'info'); } },
+    deleteRows: () => { if (!canEdit) return; if (rowSel) void deleteRows(rowSel.a, rowSel.b); else if (rect && rect.r1 < total) void deleteRows(rect.r1, Math.min(rect.r2, total - 1)); },
+    insertCols: () => { if (canEdit) void addColumn('VARCHAR'); },
+    deleteCols: cols => void deleteCols(cols),
+    fill: dir => fillFrom(dir === 'down'),
+    clear: () => { if (canEdit) void clearBlock(); },
+    copy: copyOut,
+    paste: pasteIn,
+    openFind: rep => { setReplaceOpen(rep); requestAnimationFrame(() => { findBox.current?.focus(); findBox.current?.select(); }); },
+    replace: replaceAll,
+    removeDuplicates,
+    textToColumns,
+    autoSum: fn => void autoSum(fn),
+    type: typeIn,
+    reveal,
+  };
+  useEffect(() => {
+    const b: BigBridge = {
+      sheetId: table.sheetId,
+      sort: k => tools.current!.sort(k), toggleFilter: () => tools.current!.toggleFilter(),
+      insertRows: () => tools.current!.insertRows(), deleteRows: () => tools.current!.deleteRows(),
+      insertCols: () => tools.current!.insertCols(), deleteCols: c => tools.current!.deleteCols(c),
+      fill: d => tools.current!.fill(d), clear: () => tools.current!.clear(),
+      copy: c => tools.current!.copy(c), paste: t => tools.current!.paste(t),
+      openFind: r => tools.current!.openFind(r), replace: (f, t, o) => tools.current!.replace(f, t, o),
+      removeDuplicates: c => tools.current!.removeDuplicates(c), textToColumns: (c, d) => tools.current!.textToColumns(c, d),
+      autoSum: f => tools.current!.autoSum(f), type: t => tools.current!.type(t), reveal: () => tools.current!.reveal(),
+    };
+    setBigBridge(b);
+    const sum = (e: Event) => { if (useStore.getState().activeSheetId === table.sheetId) tools.current!.autoSum((e as CustomEvent<string | undefined>).detail); };
+    const rev = () => tools.current!.reveal();
+    window.addEventListener('meebi:autosum', sum);
+    window.addEventListener('meebi:reveal', rev);
+    return () => { setBigBridge(null, b); window.removeEventListener('meebi:autosum', sum); window.removeEventListener('meebi:reveal', rev); };
+  }, [table.sheetId]);
 
   const cellDown = (e: React.MouseEvent, pos: number, col: number) => {
     if (e.button !== 0) return;
@@ -899,6 +1135,10 @@ export function BigTableView({ table }: { table: Table }) {
       { label: 'Sort largest to smallest', icon: <ArrowDownAZ className="h-4 w-4" />, checked: sort?.col === c.name && sort.desc, onClick: () => setSort({ col: c.name, desc: true }) },
       ...(sort ? [{ label: 'Original order', onClick: () => setSort(undefined) }] : []),
       ...(filter ? [{ label: `Show all rows (clear the ${filter.col} filter)`, icon: <FilterX className="h-4 w-4" />, onClick: () => setFilter(undefined) }] : []),
+      { label: 'Filter…', icon: <Filter className="h-4 w-4" />, shortcut: 'Ctrl+Shift+L', onClick: () => { setFilterOn(true); setFilterAt({ col, x: ev.clientX, y: ev.clientY }); } },
+      ...(crit(c.name).length ? [{ label: `Clear the filter on ${c.name}`, icon: <FilterX className="h-4 w-4" />, onClick: () => setWhere(w => w.filter(k => k.col !== c.name)) }] : []),
+      { label: 'Hide column', onClick: () => useStore.getState().hideCols([table.c1 + col], true) },
+      ...(big.columns.some((_, k) => hiddenCol(k)) ? [{ label: 'Unhide all columns', onClick: () => useStore.getState().hideCols(big.columns.map((_, k) => table.c1 + k), false) }] : []),
       { divider: true },
       { label: 'Rename column…', icon: <Pencil className="h-4 w-4" />, disabled: !canEdit, onClick: () => void renameColumn(col) },
       { label: 'Add a text column…', icon: <Plus className="h-4 w-4" />, disabled: !canEdit, onClick: () => void addColumn('VARCHAR') },
@@ -931,11 +1171,15 @@ export function BigTableView({ table }: { table: Table }) {
     const ui = useUi.getState();
     ui.setLoading({ title: `Writing ${table.name}.csv`, done: 0.3, stage: `${total.toLocaleString()} rows` });
     try {
-      const bytes = await bigCsv(table, { sort, filter, search });
+      const bytes = await bigCsv(table, shown);
       downloadBlob(new Blob([bytes as BlobPart], { type: 'text/csv' }), `${table.name}${filter ? ` (${filter.col} ${String(filter.value ?? 'empty')})` : ''}.csv`);
     } catch (e) { useStore.getState().toast(`The CSV couldn't be written: ${(e as Error).message}`, 'error'); }
     finally { ui.setLoading(null); }
   };
+  /** Frozen columns stay at the left while the others scroll under them. */
+  const stick = (j: number, head = false): React.CSSProperties => (j < frozen ? { position: 'sticky', left: numW + widths.slice(0, j).reduce((a, b) => a + b, 0), zIndex: head ? 12 : 1, background: head ? '#f1f5f9' : '#fff' } : {});
+  const sortAt = (name: string) => sorts.findIndex(k => k.col === name);
+  const crit = (name: string) => where.filter(k => k.col === name);
   const inRowSel = (pos: number) => !!rowSel && pos >= Math.min(rowSel.a, rowSel.b) && pos <= Math.max(rowSel.a, rowSel.b);
   const edits = big.edits?.length ?? 0;
 
@@ -953,9 +1197,23 @@ export function BigTableView({ table }: { table: Table }) {
           <input ref={findBox} value={searchText} onChange={e => setSearchText(e.target.value)} placeholder="Find in every row" aria-label="Find in every row" className="w-32 bg-transparent text-xs focus:outline-none sm:w-40" />
           {searchText && <button type="button" title="Clear" onClick={() => setSearchText('')} className="rounded p-0.5 hover:bg-slate-100"><X className="h-3 w-3" /></button>}
         </label>
+        {canEdit && !replaceOpen && <Btn size="sm" onClick={() => setReplaceOpen(true)} title="Replace text in every row (Ctrl+H)">Replace</Btn>}
+        {replaceOpen && (
+          <span className="flex flex-wrap items-center gap-1.5">
+            <input value={replText} onChange={e => setReplText(e.target.value)} placeholder="Replace with" aria-label="Replace with"
+              onKeyDown={e => { if (e.key === 'Enter') void replaceAll(searchText, replText, fOpts); if (e.key === 'Escape') setReplaceOpen(false); }}
+              className="h-7 w-28 rounded-md border border-slate-300 bg-white px-2 text-xs focus:border-blue-400 focus:outline-none" />
+            {(['matchCase', 'whole', 'regex'] as const).map(k => (
+              <label key={k} className="flex items-center gap-1"><input type="checkbox" checked={!!fOpts[k]} onChange={e => setFOpts(o => ({ ...o, [k]: e.target.checked }))} />{k === 'matchCase' ? 'Match case' : k === 'whole' ? 'Whole cell' : 'Pattern'}</label>
+            ))}
+            <Btn size="sm" variant="primary" disabled={!searchText || !canEdit} onClick={() => void replaceAll(searchText, replText, fOpts)} title={multi ? 'Replace in the selected columns, in every row' : 'Replace in every column and row'}>Replace all</Btn>
+            <button type="button" title="Close" onClick={() => setReplaceOpen(false)} className="rounded p-0.5 hover:bg-slate-200"><X className="h-3 w-3" /></button>
+          </span>
+        )}
         {search && <span className="rounded-full bg-blue-50 px-2 py-0.5 text-blue-700">{filtered === null ? 'Finding…' : `${(filtered ?? 0).toLocaleString()} rows contain "${search}"`}</span>}
         {filter && <span className="flex items-center gap-1 rounded-full bg-blue-50 px-2 py-0.5 text-blue-700"><Filter className="h-3 w-3" />{filter.col} = {filter.value === null ? '(empty)' : String(filter.value)} · {total.toLocaleString()} rows<button type="button" title="Show all rows" onClick={() => setFilter(undefined)} className="rounded p-0.5 hover:bg-blue-100"><X className="h-3 w-3" /></button></span>}
-        {sort && <span className="flex items-center gap-1 rounded-full bg-blue-50 px-2 py-0.5 text-blue-700">Sorted by {sort.col}{sort.desc ? ', largest first' : ''}<button type="button" title="Original order" onClick={() => setSort(undefined)} className="rounded p-0.5 hover:bg-blue-100"><X className="h-3 w-3" /></button></span>}
+        {where.length > 0 && <span className="flex items-center gap-1 rounded-full bg-blue-50 px-2 py-0.5 text-blue-700"><Filter className="h-3 w-3" />{[...new Set(where.map(k => k.col))].join(', ')} · {filtered === null ? '…' : total.toLocaleString()} rows<button type="button" title="Clear the filter" onClick={() => setWhere([])} className="rounded p-0.5 hover:bg-blue-100"><X className="h-3 w-3" /></button></span>}
+        {sort && <span className="flex items-center gap-1 rounded-full bg-blue-50 px-2 py-0.5 text-blue-700">Sorted by {sorts.map(k => `${k.col}${k.desc ? ' (largest first)' : ''}`).join(', then ')}<button type="button" title="Original order" onClick={() => setSort(undefined)} className="rounded p-0.5 hover:bg-blue-100"><X className="h-3 w-3" /></button></span>}
         {canEdit && <Btn size="sm" onClick={() => void addRow()} title="Add an empty row at the end"><Plus className="h-3.5 w-3.5" />Row</Btn>}
         {canEdit && <Btn size="sm" onClick={() => void addColumn('VARCHAR')} title="Add a column at the end"><Plus className="h-3.5 w-3.5" />Column</Btn>}
         {canEdit && <Btn size="sm" onClick={() => void addFormulaColumn()} title="Add a column worked out by a formula for every row, such as =[Units]*[Price]"><Sigma className="h-3.5 w-3.5" />Formula</Btn>}
@@ -969,14 +1227,19 @@ export function BigTableView({ table }: { table: Table }) {
         <div style={{ height: trackH + ROW_H, width: numW + widths.slice(0, nCols).reduce((a, b) => a + b, 0) }} className="relative">
           <div className="sticky top-0 z-10 flex border-b border-slate-300 bg-slate-100 text-xs font-semibold text-slate-700" style={{ height: ROW_H }}>
             <div role="button" aria-label="Select everything" title="Select everything (Ctrl+A)" onMouseDown={e => { e.preventDefault(); selectAll(); box.current?.focus(); }}
-              className="shrink-0 cursor-pointer border-r border-slate-300 hover:bg-slate-200" style={{ width: numW }} />
+              className="sticky left-0 z-[13] shrink-0 cursor-pointer bg-slate-100 border-r border-slate-300 hover:bg-slate-200" style={{ width: numW }} />
             {big.columns.map((c, j) => (
               <div key={c.name} title={`${c.name} (${c.type.toLowerCase()}). Click to select the column; right-click or ▾ to sort, filter, rename or delete.`} onContextMenu={e => headMenu(e, j)}
                 onMouseDown={e => headDown(e, j)} onMouseEnter={() => headEnter(j)}
-                className={cx('group relative flex shrink-0 cursor-pointer select-none items-center gap-1 truncate border-r border-slate-200 px-2 leading-6 hover:bg-slate-200', rect && j >= rect.c1 && j <= rect.c2 && (wholeCols ? 'bg-blue-200 text-blue-900' : 'bg-blue-100/70'))} style={{ width: widths[j] }}>
+                className={cx('group relative flex shrink-0 cursor-pointer select-none items-center gap-1 truncate border-r border-slate-200 px-2 leading-6 hover:bg-slate-200', rect && j >= rect.c1 && j <= rect.c2 && (wholeCols ? 'bg-blue-200 text-blue-900' : 'bg-blue-100/70'))} style={{ ...stick(j, true), width: widths[j], display: hiddenCol(j) ? 'none' : undefined }}>
                 <span className="flex-1 truncate">{c.name}</span>
-                {sort?.col === c.name && (sort.desc ? <ArrowDownAZ className="h-3 w-3 shrink-0 text-blue-600" /> : <ArrowUpAZ className="h-3 w-3 shrink-0 text-blue-600" />)}
+                {sortAt(c.name) >= 0 && <span className="flex shrink-0 items-center text-blue-600">{sorts[sortAt(c.name)].desc ? <ArrowDownAZ className="h-3 w-3" /> : <ArrowUpAZ className="h-3 w-3" />}{sorts.length > 1 && <sub>{sortAt(c.name) + 1}</sub>}</span>}
                 {filter?.col === c.name && <Filter className="h-3 w-3 shrink-0 text-blue-600" />}
+                {filterOn && (
+                  <button type="button" title={`Filter ${c.name}`} aria-label={`Filter ${c.name}`} onMouseDown={e => e.stopPropagation()}
+                    onClick={e => { e.stopPropagation(); const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); setFilterAt({ col: j, x: r.left, y: r.bottom + 2 }); }}
+                    className={cx('shrink-0 rounded border px-0.5', crit(c.name).length ? 'border-blue-500 bg-blue-500 text-white' : 'border-slate-300 bg-white text-slate-500 hover:bg-slate-50')}><Filter className="h-3 w-3" /></button>
+                )}
                 <button type="button" title={`Sort, filter or change ${c.name}`} aria-label={`${c.name} menu`} onMouseDown={e => e.stopPropagation()} onClick={e => headMenu(e, j)}
                   className="shrink-0 rounded px-0.5 text-slate-400 opacity-0 hover:bg-slate-300 hover:text-slate-700 group-hover:opacity-100"><ChevronDown className="h-3 w-3" /></button>
                 <span role="separator" aria-label={`Resize ${c.name}`} title="Drag to resize" onMouseDown={e => startResize(e, j)} onClick={e => e.stopPropagation()} onDoubleClick={e => { e.stopPropagation(); autofit(j); }}
@@ -991,7 +1254,7 @@ export function BigTableView({ table }: { table: Table }) {
             {rows.map(({ i, r }) => (
               <div key={i} className={cx('flex border-b border-slate-100 text-xs', inRowSel(i) && 'bg-blue-50')} style={{ height: ROW_H }}>
                 <div onMouseDown={e => { if (e.button === 0) { rowHeadClick(e, i); rowDrag.current = true; } }} onMouseEnter={() => { if (rowDrag.current) setRowSel(rs => (rs ? { ...rs, b: i } : rs)); }} onContextMenu={e => cellMenu(e, i, sel?.col ?? 0)}
-                  className={cx('shrink-0 cursor-pointer border-r border-slate-200 pr-2 text-right leading-6 tabular-nums hover:bg-slate-200', inRowSel(i) || sel?.pos === i ? 'bg-blue-100 text-blue-800' : 'bg-slate-50 text-slate-400')} style={{ width: numW }}>{(i + 1).toLocaleString()}</div>
+                  className={cx('sticky left-0 z-[2] shrink-0 cursor-pointer border-r border-slate-200 pr-2 text-right leading-6 tabular-nums hover:bg-slate-200', inRowSel(i) || sel?.pos === i ? 'bg-blue-100 text-blue-800' : 'bg-slate-50 text-slate-400')} style={{ width: numW }}>{(i + 1).toLocaleString()}</div>
                 {widths.slice(0, nCols).map((_, c) => {
                   const v = r ? r[c] ?? null : null;
                   const spare = i >= total || c >= big.columns.length;
@@ -1028,9 +1291,11 @@ export function BigTableView({ table }: { table: Table }) {
                       </div>
                     );
                   }
+                  const look = r && !spare ? cellLook(c, v) : { css: {} as React.CSSProperties };
                   return (
                     <div key={c} data-active={here ? '1' : undefined} onMouseDown={e => cellDown(e, i, c)} onMouseEnter={() => cellEnter(i, c)} onDoubleClick={() => startEdit(i, c)} onContextMenu={e => cellMenu(e, i, c)}
-                      className={cx('shrink-0 cursor-cell select-none truncate border-r border-slate-100 px-2 leading-6', multi && inRect(i, c) && !here && 'bg-blue-100/60', typeof v === 'number' && 'text-right tabular-nums', !r && 'text-slate-300', here && 'outline outline-2 -outline-offset-2 outline-blue-500')} style={{ width: widths[c], ...cssOf(c) }}>
+                      className={cx('shrink-0 cursor-cell select-none truncate border-r border-slate-100 px-2 leading-6', multi && inRect(i, c) && !here && 'bg-blue-100/60', typeof v === 'number' && 'text-right tabular-nums', !r && 'text-slate-300', here && 'outline outline-2 -outline-offset-2 outline-blue-500')} style={{ ...stick(c), width: widths[c], ...look.css, display: hiddenCol(c) ? 'none' : undefined }}>
+                      {look.icon && <span className="mr-1" style={{ color: look.icon.color }}>{look.icon.glyph}</span>}
                       {r && c < big.columns.length ? show(v, c) : spare || open === false ? '' : '...'}
                     </div>
                   );
@@ -1048,6 +1313,14 @@ export function BigTableView({ table }: { table: Table }) {
         <span className="hidden sm:inline">{canEdit ? 'Double-click or type to edit · drag or Shift to select · Ctrl+C, Ctrl+V, Del, Ctrl+D · right-click for more' : big.inMemory ? 'Opening the rows…' : 'Read from the file: click a heading to sort'}</span>
       </div>
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
+      {filterAt && big.columns[filterAt.col] && (
+        <FilterPanel key={filterAt.col} table={table} col={big.columns[filterAt.col]} x={filterAt.x} y={filterAt.y}
+          others={{ filter, where: where.filter(k => k.col !== big.columns[filterAt.col].name), search }} current={crit(big.columns[filterAt.col].name)}
+          show={v => show(v, filterAt.col)} dateOrder={dateOrder}
+          onSort={desc => { setSort({ col: big.columns[filterAt.col].name, desc }); setFilterAt(null); }}
+          onApply={ks => { const name = big.columns[filterAt.col].name; setWhere(w => [...w.filter(k => k.col !== name), ...ks]); setSel(null); setCorner(null); setFilterAt(null); }}
+          onClose={() => setFilterAt(null)} />
+      )}
     </div>
   );
 }
@@ -1096,6 +1369,97 @@ function AggregationsPanel({ table, onClose }: { table: Table; onClose: () => vo
           );
         })}
         <Btn size="sm" variant="primary" disabled={!chosen.length} onClick={add}>Add summary</Btn>
+      </div>
+    </div>
+  );
+}
+
+const OPS: { op: CondOp; label: string; two?: boolean; none?: boolean; kinds?: string[] }[] = [
+  { op: 'eq', label: 'Equals' }, { op: 'neq', label: 'Does not equal' },
+  { op: 'gt', label: 'Greater than' }, { op: 'gte', label: 'Greater than or equal to' },
+  { op: 'lt', label: 'Less than' }, { op: 'lte', label: 'Less than or equal to' },
+  { op: 'between', label: 'Between', two: true },
+  { op: 'contains', label: 'Contains' }, { op: 'notContains', label: 'Does not contain' },
+  { op: 'begins', label: 'Begins with' }, { op: 'ends', label: 'Ends with' },
+  { op: 'blank', label: 'Is empty', none: true }, { op: 'notBlank', label: 'Is not empty', none: true },
+  { op: 'top10', label: 'Top N', kinds: ['number', 'date'] }, { op: 'bottom10', label: 'Bottom N', kinds: ['number', 'date'] },
+  { op: 'top10pct', label: 'Top N %', kinds: ['number'] }, { op: 'aboveAvg', label: 'Above average', none: true, kinds: ['number'] },
+  { op: 'belowAvg', label: 'Below average', none: true, kinds: ['number'] },
+  { op: 'duplicate', label: 'Repeated values', none: true }, { op: 'unique', label: 'Values that appear once', none: true },
+];
+
+/** A heading's filter on a big table, as on a sheet: tick the values to keep, or set a condition. */
+function FilterPanel({ table, col, x, y, others, current, show, dateOrder, onSort, onApply, onClose }: {
+  table: Table; col: { name: string; type: string }; x: number; y: number; others: BigView; current: BigCriterion[];
+  show: (v: Raw) => string; dateOrder: 'dmy' | 'mdy' | 'ymd'; onSort: (desc: boolean) => void; onApply: (ks: BigCriterion[]) => void; onClose: () => void;
+}) {
+  const kind = typeKind(col.type);
+  const [list, setList] = useState<{ values: { value: Raw; n: number }[]; more: boolean } | null>(null);
+  const had = current.find(k => k.op === 'values');
+  const cond0 = current.find(k => k.op !== 'values');
+  const [ticked, setTicked] = useState<Set<string> | null>(had ? new Set((had.values ?? []).map(v => String(v))) : null);
+  const [q, setQ] = useState('');
+  const [op, setOp] = useState<string>(cond0?.op ?? '');
+  const [v1, setV1] = useState(cond0?.value == null ? '' : kind === 'date' && typeof cond0.value === 'number' ? formatValue(cond0.value, 'yyyy-mm-dd').text : String(cond0.value));
+  const [v2, setV2] = useState(cond0?.value2 == null ? '' : kind === 'date' && typeof cond0.value2 === 'number' ? formatValue(cond0.value2, 'yyyy-mm-dd').text : String(cond0.value2));
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => { let live = true; void bigDistinct(table, col.name, others).then(l => { if (live) setList(l); }).catch(() => live && setList({ values: [], more: false })); return () => { live = false; }; }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const down = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) onClose(); };
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('mousedown', down); window.addEventListener('keydown', key);
+    return () => { window.removeEventListener('mousedown', down); window.removeEventListener('keydown', key); };
+  }, [onClose]);
+  const keyOf = (v: Raw) => String(v);
+  const label = (v: Raw) => (v === null || v === '' ? '(Empty)' : show(v));
+  const shownVals = (list?.values ?? []).filter(v => !q || label(v.value).toLowerCase().includes(q.toLowerCase()));
+  const isOn = (v: Raw) => !ticked || ticked.has(keyOf(v));
+  const flip = (v: Raw) => setTicked(t => { const all = new Set(t ?? (list?.values ?? []).map(x => keyOf(x.value))); if (all.has(keyOf(v))) all.delete(keyOf(v)); else all.add(keyOf(v)); return all; });
+  const parse = (t: string): Raw => (kind === 'text' ? t : t.trim() === '' ? null : (parseInput(t, dateOrder).value as Raw));
+  const ops = OPS.filter(o => !o.kinds || o.kinds.includes(kind));
+  const sel = OPS.find(o => o.op === op);
+  const apply = () => {
+    const out: BigCriterion[] = [];
+    if (ticked && list) {
+      const keep = list.values.filter(v => ticked.has(keyOf(v.value))).map(v => v.value);
+      if (keep.length < list.values.length || list.more) out.push({ col: col.name, type: col.type, op: 'values', values: keep });
+    }
+    if (op) out.push({ col: col.name, type: col.type, op, value: op.startsWith('top') || op.startsWith('bottom') ? Number(v1) || 10 : parse(v1), value2: sel?.two ? parse(v2) : undefined });
+    onApply(out);
+  };
+  const left = Math.max(8, Math.min(x, window.innerWidth - 280));
+  const top = Math.max(8, Math.min(y, window.innerHeight - 440));
+  return (
+    <div ref={ref} role="dialog" aria-label={`Filter ${col.name}`} className="fixed z-[900] flex w-[268px] flex-col gap-2 rounded-lg border border-slate-200 bg-white p-2 text-xs text-slate-700 shadow-xl" style={{ left, top }}>
+      <div className="flex gap-1">
+        <button type="button" onClick={() => onSort(false)} className="flex flex-1 items-center gap-1 rounded px-2 py-1 hover:bg-slate-100"><ArrowUpAZ className="h-3.5 w-3.5" />{kind === 'text' ? 'A to Z' : 'Smallest first'}</button>
+        <button type="button" onClick={() => onSort(true)} className="flex flex-1 items-center gap-1 rounded px-2 py-1 hover:bg-slate-100"><ArrowDownAZ className="h-3.5 w-3.5" />{kind === 'text' ? 'Z to A' : 'Largest first'}</button>
+      </div>
+      <div className="flex flex-col gap-1 border-t border-slate-100 pt-2">
+        <select aria-label="Condition" value={op} onChange={e => setOp(e.target.value)} className="h-7 rounded border border-slate-300 px-1">
+          <option value="">No condition</option>
+          {ops.map(o => <option key={o.op} value={o.op}>{o.label}</option>)}
+        </select>
+        {op && !sel?.none && <input value={v1} onChange={e => setV1(e.target.value)} placeholder={op.startsWith('top') || op.startsWith('bottom') ? '10' : 'Value'} aria-label="Value" className="h-7 rounded border border-slate-300 px-2" />}
+        {sel?.two && <input value={v2} onChange={e => setV2(e.target.value)} placeholder="and" aria-label="And" className="h-7 rounded border border-slate-300 px-2" />}
+      </div>
+      <div className="flex flex-col gap-1 border-t border-slate-100 pt-2">
+        <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search values" aria-label="Search values" className="h-7 rounded border border-slate-300 px-2" />
+        <label className="flex items-center gap-1.5 px-1 font-medium"><input type="checkbox" checked={!ticked || (list?.values.every(v => ticked.has(keyOf(v.value))) ?? true)} onChange={e => setTicked(e.target.checked ? null : new Set())} />(Select all)</label>
+        <div className="max-h-52 overflow-auto rounded border border-slate-100">
+          {!list ? <div className="p-2 text-slate-400">Reading the values…</div> : shownVals.map(v => (
+            <label key={keyOf(v.value)} className="flex items-center gap-1.5 px-2 py-0.5 hover:bg-slate-50">
+              <input type="checkbox" checked={isOn(v.value)} onChange={() => flip(v.value)} />
+              <span className="flex-1 truncate">{label(v.value)}</span><span className="text-slate-400 tabular-nums">{v.n.toLocaleString()}</span>
+            </label>
+          ))}
+          {list?.more && <div className="p-2 text-slate-400">The 500 most common values are listed; use a condition for the rest.</div>}
+        </div>
+      </div>
+      <div className="flex justify-end gap-1">
+        {current.length > 0 && <Btn size="sm" onClick={() => onApply([])}>Clear</Btn>}
+        <Btn size="sm" onClick={onClose}>Cancel</Btn>
+        <Btn size="sm" variant="primary" onClick={apply}>OK</Btn>
       </div>
     </div>
   );

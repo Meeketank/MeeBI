@@ -123,7 +123,7 @@ export function GridContextMenu({ x, y, area, onClose, onComment }: { x: number;
         label: 'Fill', submenu: [
           { label: 'Down', shortcut: 'Ctrl+D', onClick: () => s.fill('down') },
           { label: 'Right', shortcut: 'Ctrl+R', onClick: () => s.fill('right') },
-          { label: 'Flash fill', shortcut: 'Ctrl+E', onClick: () => { const n = s.flashFill(sheet.id, rg.r1, rg.c1); s.toast(n ? `Flash Fill filled ${n} cells.` : 'Type one or two examples next to your data, select the next empty cell and try again.', n ? 'success' : 'info'); } },
+          { label: 'Flash fill', shortcut: 'Ctrl+E', onClick: () => { const n = s.flashFill(sheet.id, rg.r1, rg.c1); if (n < 0) return; s.toast(n ? `Flash Fill filled ${n} cells.` : 'Type one or two examples next to your data, select the next empty cell and try again.', n ? 'success' : 'info'); } },
         ],
       },
       {
