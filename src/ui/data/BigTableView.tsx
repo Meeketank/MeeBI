@@ -5,7 +5,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDownAZ, ArrowUpAZ, Copy, Download, Eraser, Filter, FilterX, HardDrive, Layers, Link2, Pencil, Plus, Search, Sigma, Trash2, X, Zap } from 'lucide-react';
-import { useStore } from '../../store/store';
+import { useStore, renameFieldRefs } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { Btn, ContextMenu, cx, type MenuItem } from '../common';
 import { askConfirm, askText } from '../ask';
@@ -317,7 +317,7 @@ export function BigTableView({ table }: { table: Table }) {
     if (big.columns.some(x => x.name.toLowerCase() === name.toLowerCase() && x !== c)) { useStore.getState().toast(`There is already a column called ${name}.`, 'error'); return; }
     if (sort?.col === c.name) setSort(undefined);
     if (filter?.col === c.name) setFilter(undefined);
-    await changeBig(table.id, { op: 'renameColumn', from: c.name, to: name }, `Rename ${c.name}`);
+    await changeBig(table.id, { op: 'renameColumn', from: c.name, to: name }, `Rename ${c.name}`, wb => renameFieldRefs(wb, table.id, c.name, name));
   };
   const dropColumn = async (col: number) => {
     const c = big.columns[col];

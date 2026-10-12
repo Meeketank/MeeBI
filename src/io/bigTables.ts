@@ -9,7 +9,7 @@ import type { Table, FieldRef, AggregationDef, Raw } from '../engine/types';
 import type { Frame } from '../engine/pipeline';
 import { foldVisualQuery, foldedResult, sqlValues, modelTableLoad, duckType, type SqlSchema, type SqlTable } from '../engine/bigQuery';
 import { pickAggregation, aggregationSql } from '../engine/aggregations';
-import { bigVersion, RID, whereEquals } from '../engine/bigEdits';
+import { bigVersion, columnStatsSql, RID, whereEquals } from '../engine/bigEdits';
 
 /** Rows of a big table kept in its sheet, so the model knows its columns and types. */
 export const BIG_PREVIEW_ROWS = 1000;
@@ -220,6 +220,30 @@ export async function bigCount(t: Table, view: BigView = {}): Promise<number> {
   if (!(await readyBig(t))) return 0;
   const where = whereOf(t, view);
   return Number((await queryFrame(`SELECT COUNT(*) FROM ${qi(t.big!.view)}${where}`)).rows[0]?.[0] ?? 0);
+}
+
+export interface BigColumnStats { distinct: number; blanks: number; min: Raw; max: Raw }
+
+/** Column statistics already worked out, by table version, so going back to the Data tab is instant. */
+const statsCache = new Map<string, Promise<{ rows: number; columns: BigColumnStats[] }>>();
+
+/** Distinct values, blanks and the range of every column, over all the rows (one query in DuckDB). */
+export function bigColumnStats(t: Table): Promise<{ rows: number; columns: BigColumnStats[] }> {
+  const big = t.big!;
+  const key = `${bigVersion(big)}|${big.columns.map(c => `${c.name}:${c.type}`).join('\u0001')}`;
+  let p = statsCache.get(key);
+  if (!p) {
+    p = (async () => {
+      const { queryFrame } = await import('./duck');
+      if (!(await readyBig(t))) throw new Error(`Open ${big.fileName} again to see its columns.`);
+      const row = (await queryFrame(columnStatsSql(big.view, big.columns))).rows[0] ?? [];
+      return { rows: Number(row[0] ?? 0), columns: big.columns.map((_, i) => ({ distinct: Number(row[1 + i * 4] ?? 0), blanks: Number(row[2 + i * 4] ?? 0), min: row[3 + i * 4] ?? null, max: row[4 + i * 4] ?? null })) };
+    })();
+    statsCache.set(key, p);
+    p.catch(() => statsCache.delete(key));
+    while (statsCache.size > 20) statsCache.delete(statsCache.keys().next().value!);
+  }
+  return p;
 }
 
 /** The whole table, with every change, as a CSV file. */

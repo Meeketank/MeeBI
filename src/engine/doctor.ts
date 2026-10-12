@@ -33,6 +33,9 @@ export function diagnose(wb: Workbook, model: Model): DoctorIssue[] {
   let n = 0;
   const id = () => `dr${n++}`;
   for (const t of wb.tables) {
+    // a big table's sheet holds only a preview, so its counts and fixes would be wrong; its own
+    // column tools in the Data tab run on every row instead
+    if (t.big) continue;
     const ds = model.dataset(t.id);
     if (!ds || !ds.rowCount) continue;
     const rows = ds.rowCount;
