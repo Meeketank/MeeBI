@@ -11,6 +11,7 @@ import { fmt, list, change, pct, cap, labelOf } from './say';
 import { pointsOf } from './charts';
 import { splitFor, marginPair } from './solve';
 import type { FieldRef } from '../types';
+import { realRows } from '../bigStats';
 
 export function overview(model: Model): Reply | null {
   const p = mainProfile(model);
@@ -21,7 +22,7 @@ export function overview(model: Model): Reply | null {
   const value: FieldRef | undefined = main ? { measure: main.id } : col ? { table, column: col.name, agg: 'sum' } : undefined;
   const points: string[] = [];
   const many = p.subject.many === 'rows' ? 'rows' : p.subject.many;
-  let text = `${model.table(table)?.name ?? 'The table'} has ${p.rows.toLocaleString('en-US')} ${many}.`;
+  let text = `${model.table(table)?.name ?? 'The table'} has ${realRows(model, table).toLocaleString('en-US')} ${many}.`;
   if (p.story && p.subject.many !== 'rows') text += ' ' + p.story.replace(/\s+$/, '').replace(/([^.])$/, '$1.');
   if (value) {
     const label = labelOf(model, value);

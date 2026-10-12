@@ -4,10 +4,15 @@
 
 import type { FieldRef, Value, VisualFilter } from './types';
 import type { Model, CatKey, ColType } from './model';
-import { BLANK_KEY } from './model';
+import { BLANK_KEY, keyOf } from './model';
+import { askBig } from './bigStats';
 
 export interface RowColumn { field: FieldRef; type: ColType; values: Value[]; keys?: CatKey[] }
-export interface RowSet { base: string; rows: number[]; cols: RowColumn[]; error?: string }
+export interface RowSet {
+  base: string; rows: number[]; cols: RowColumn[]; error?: string;
+  /** read from a uniform random sample of a big table's rows: how many were read, of how many */
+  sample?: { n: number; of: number };
+}
 
 /** The table a set of fields is read from: the one the others can be reached from (the fact table). */
 export function rowBase(model: Model, fields: FieldRef[]): string | null {
@@ -28,6 +33,19 @@ export function readRows(model: Model, fields: FieldRef[], filters: VisualFilter
   if (!base) return { base: '', rows: [], cols: [], error: 'These fields are not related. Add a relationship in Data > Relationships.' };
   const ds = model.dataset(base);
   if (!ds) return { base, rows: [], cols: [], error: 'Table not found.' };
+  // a big table: up to `limit` rows drawn at random from all of them (the sheet holds only the first)
+  const bt = model.table(base);
+  if (bt?.big && fields.every(f => f.table === base && f.column)) {
+    const big = askBig(model, bt, { kind: 'sample', columns: fields.map(f => f.column!), filters, rows: limit });
+    if (big) {
+      const cols = fields.map((f, i): RowColumn => {
+        const type = model.columnType(f) ?? 'text';
+        const values = big.cols[i];
+        return { field: f, type, values, keys: values.map(v => keyOf(v, type, type === 'date' ? f.dateLevel : undefined)) };
+      });
+      return { base, rows: Array.from({ length: big.n }, (_, i) => i), cols, sample: big.n < big.of ? { n: big.n, of: big.of } : undefined };
+    }
+  }
   const mask = model.masksFor(filters).get(base);
   const rows: number[] = [];
   for (let r = 0; r < ds.rowCount && rows.length < limit; r++) if (!mask || mask[r]) rows.push(r);

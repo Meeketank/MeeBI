@@ -2,11 +2,12 @@
 // level, numbers that move together and yearly or weekly patterns, across
 // every table in the workbook.
 
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { Radar, Crosshair, Check } from 'lucide-react';
 import { useStore } from '../../store/store';
 import { Modal, Btn, EmptyState, cx } from '../common';
 import { scanAnomalies, type Anomaly, type AnomalyKind, type AnomalyPoint } from '../../engine/anomaly';
+import { useScheduled } from '../report/schedule';
 
 const KIND: Record<AnomalyKind, { label: string; tone: string }> = {
   outlier: { label: 'Outlier', tone: 'bg-red-50 text-red-700 ring-red-200' },
@@ -37,9 +38,11 @@ function Bars({ points }: { points: AnomalyPoint[] }) {
 
 export function AnomalyDialog({ onClose }: { onClose: () => void }) {
   const model = useStore(s => s.model);
-  const gen = useStore(s => s.gen);
   const tables = useStore(s => s.wb.tables.length);
-  const found = useMemo(() => scanAnomalies(model), [model, gen]); // eslint-disable-line react-hooks/exhaustive-deps
+  const bigRows = useStore(s => s.wb.tables.reduce((n, t) => n + (t.big?.rows ?? 0), 0));
+  // a big table is scanned over all its rows: DuckDB works out each statistic between passes
+  const job = useScheduled('anomalies', () => scanAnomalies(model), true, { big: 6 });
+  const found = job.value ?? [];
   const [only, setOnly] = useState<AnomalyKind | 'all'>('all');
   const kinds = [...new Set(found.map(a => a.kind))];
   const shown = only === 'all' ? found : found.filter(a => a.kind === only);
@@ -54,7 +57,12 @@ export function AnomalyDialog({ onClose }: { onClose: () => void }) {
   return (
     <Modal title={<span className="flex items-center gap-2"><Radar className="h-4 w-4 text-violet-600" />Anomaly and trend scan</span>} onClose={onClose} width={820}
       footer={<><span className="mr-auto self-center text-xs text-slate-500">{found.length ? `${found.length} finding${found.length > 1 ? 's' : ''} across ${tables} table${tables > 1 ? 's' : ''}. Nothing in your data was changed.` : ''}</span><Btn onClick={onClose}>Close</Btn></>}>
-      {!found.length ? (
+      {job.value === undefined ? (
+        <div className="space-y-2 py-2" role="status" aria-label="Scanning">
+          <div className="text-sm text-slate-500">Scanning {bigRows ? `all ${bigRows.toLocaleString()} rows` : 'every table'} for outliers, spikes, jumps and patterns…</div>
+          {Array.from({ length: 4 }, (_, i) => <div key={i} className="h-16 rounded-lg mb-skeleton" />)}
+        </div>
+      ) : !found.length ? (
         <EmptyState icon={<Check className="h-6 w-6 text-emerald-600" />} title={tables ? 'Nothing unusual found' : 'No tables yet'}>
           {tables ? 'Checked every number column for outliers, spikes, dips and jumps, every pair of numbers for correlation, and dates for yearly and weekly patterns.' : 'Import data or create a table, then scan it.'}
         </EmptyState>

@@ -6,9 +6,9 @@
 // Rows are named by a stable id (__rid): the row's position in the file, or a new number for a
 // row added later, so a step still finds its row after other rows are deleted.
 
-import type { BigEdit, BigTableRef, Raw } from './types';
+import type { BigEdit, BigTableRef, BigTextFn, Raw } from './types';
 
-export type { BigEdit };
+export type { BigEdit, BigTextFn };
 
 /** The hidden column that names each row. */
 export const RID = '__rid';
@@ -68,6 +68,102 @@ export function editSql(view: string, e: BigEdit, cols?: string[]): string[] {
     }
     case 'renameColumn': return [`ALTER TABLE ${t} RENAME COLUMN ${qi(e.from)} TO ${qi(e.to)}`];
     case 'dropColumn': return [`ALTER TABLE ${t} DROP COLUMN ${qi(e.name)}`];
+    case 'transform': {
+      const c = qi(e.col);
+      if (e.fn === 'fillDown') return [`UPDATE ${t} SET ${c} = f.v FROM (${fillDownFrom(t, c, e.type, RID)}) AS f WHERE ${t}.${RID} = f.r AND f.blank AND f.v IS NOT NULL`];
+      if (typeKind(e.type) !== 'text') return [];
+      const x = textFnSql(e.fn, c);
+      return [`UPDATE ${t} SET ${c} = ${x} WHERE ${c} IS DISTINCT FROM ${x}`];
+    }
+    case 'replace': {
+      const c = qi(e.col);
+      if (typeKind(e.type) === 'text') return [`UPDATE ${t} SET ${c} = replace(${c}, ${qs(e.find)}, ${qs(e.to)}) WHERE strpos(${c}, ${qs(e.find)}) > 0`];
+      // a number or date is changed as text and read back; one that no longer fits keeps its value
+      const s = `CAST(${c} AS VARCHAR)`;
+      return [`UPDATE ${t} SET ${c} = coalesce(TRY_CAST(replace(${s}, ${qs(e.find)}, ${qs(e.to)}) AS ${e.type}), ${c}) WHERE strpos(${s}, ${qs(e.find)}) > 0`];
+    }
+    case 'retype': return [`ALTER TABLE ${t} ALTER COLUMN ${qi(e.col)} SET DATA TYPE ${e.to} USING ${convertSql(qi(e.col), e.from, e.to, e.order)}`];
+    case 'dedupe': {
+      if (!cols?.length) return [];
+      return [`DELETE FROM ${t} WHERE ${RID} IN (SELECT r FROM (SELECT ${RID} AS r, row_number() OVER (PARTITION BY ${cols.map(qi).join(', ')} ORDER BY ${RID}) AS n FROM ${t}) WHERE n > 1)`];
+    }
+    case 'dropBlankRows': return cols?.length ? [`DELETE FROM ${t} WHERE ${blankRowSql(cols)}`] : [];
+  }
+}
+
+// ── whole-column clean-ups, written in SQL so they run on every row in DuckDB ──
+
+/** Excel's PROPER: the first letter of each run of letters in capitals, the rest in lower case. */
+export function properSql(x: string): string {
+  // (an empty text has no runs, and joining no runs gives NULL, so it is kept as it is)
+  return `if(${x} = '', '', array_to_string(list_transform(regexp_extract_all(lower(${x}), '\\p{L}+|\\P{L}+'), s -> upper(left(s, 1)) || substr(s, 2)), ''))`;
+}
+
+/** A text clean-up of one value, as the in-memory tables do it. */
+export function textFnSql(fn: Exclude<BigTextFn, 'fillDown'>, x: string): string {
+  switch (fn) {
+    case 'trim': return `trim(regexp_replace(${x}, '\\s+', ' ', 'g'))`;
+    case 'clean': return `trim(regexp_replace(regexp_replace(${x}, '[\\x00-\\x1f\\x{a0}]', ' ', 'g'), '\\s+', ' ', 'g'))`;
+    case 'upper': return `upper(${x})`;
+    case 'lower': return `lower(${x})`;
+    case 'proper': return properSql(x);
+  }
+}
+
+/** Each row with whether its value is blank and the last value above it that isn't (in row order). */
+function fillDownFrom(t: string, c: string, type: string, rid: string): string {
+  const text = typeKind(type) === 'text';
+  const blank = text ? `(${c} IS NULL OR ${c} = '')` : `${c} IS NULL`;
+  const value = text ? `NULLIF(${c}, '')` : c;
+  return `SELECT ${rid} AS r, ${blank} AS blank, last_value(${value} IGNORE NULLS) OVER (ORDER BY ${rid} ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS v FROM ${t}`;
+}
+
+/** A row with every column empty. */
+function blankRowSql(cols: string[]): string {
+  return cols.map(c => `coalesce(CAST(${qi(c)} AS VARCHAR), '') = ''`).join(' AND ');
+}
+
+const DATE_FORMATS: Record<'dmy' | 'mdy' | 'ymd', string[]> = {
+  dmy: ['%d/%m/%Y', '%d-%m-%Y', '%d.%m.%Y', '%d/%m/%y', '%d-%m-%y', '%d %b %Y', '%d-%b-%Y', '%d %B %Y', '%b %d, %Y', '%B %d, %Y', '%Y/%m/%d', '%Y-%m-%d %H:%M:%S', '%d/%m/%Y %H:%M', '%d/%m/%Y %H:%M:%S'],
+  mdy: ['%m/%d/%Y', '%m-%d-%Y', '%m.%d.%Y', '%m/%d/%y', '%m-%d-%y', '%d %b %Y', '%d-%b-%Y', '%d %B %Y', '%b %d, %Y', '%B %d, %Y', '%Y/%m/%d', '%Y-%m-%d %H:%M:%S', '%m/%d/%Y %H:%M', '%m/%d/%Y %H:%M:%S'],
+  ymd: ['%Y/%m/%d', '%Y.%m.%d', '%Y%m%d', '%Y-%m-%d %H:%M:%S', '%Y/%m/%d %H:%M', '%d %b %Y', '%b %d, %Y'],
+};
+
+/** A column's value converted to another type: NULL where it doesn't convert. */
+export function convertSql(x: string, from: string, to: string, order: 'dmy' | 'mdy' | 'ymd' = 'dmy'): string {
+  const kind = typeKind(to), text = typeKind(from) === 'text';
+  if (kind === 'text') return `CAST(${x} AS VARCHAR)`;
+  if (kind === 'number' && text) {
+    // "1,234", "₹ 50", "(12)" for -12 and "15%" for 0.15, read as the in-memory tables read them
+    return `CASE WHEN regexp_matches(${x}, '%\\s*$') THEN TRY_CAST(regexp_replace(${x}, '[%,\\s]', '', 'g') AS DOUBLE) / 100 ELSE TRY_CAST(regexp_replace(regexp_replace(${x}, '[,\\s₹$€£]', '', 'g'), '^\\((.*)\\)$', '-\\1') AS DOUBLE) END`;
+  }
+  if (kind === 'date' && text) return `coalesce(TRY_CAST(${x} AS DATE), TRY_CAST(try_strptime(${x}, [${DATE_FORMATS[order].map(qs).join(', ')}]) AS DATE))`;
+  return `TRY_CAST(${x} AS ${to})`;
+}
+
+/**
+ * How many values or rows a step would change, worked out before it is made (for the message, and so
+ * a step that changes nothing isn't kept). For a retype: the values that convert, the ones that would
+ * become blank, and one of those as an example.
+ */
+export function stepCountSql(view: string, e: BigEdit, cols: string[], rid = RID): string | null {
+  const t = qi(view);
+  switch (e.op) {
+    case 'transform': {
+      const c = qi(e.col);
+      if (e.fn === 'fillDown') return `SELECT COUNT(*) FROM (${fillDownFrom(t, c, e.type, rid)}) WHERE blank AND v IS NOT NULL`;
+      if (typeKind(e.type) !== 'text') return 'SELECT 0';
+      return `SELECT COUNT(*) FROM ${t} WHERE ${c} IS DISTINCT FROM ${textFnSql(e.fn, c)}`;
+    }
+    case 'replace': return `SELECT COUNT(*) FROM ${t} WHERE strpos(CAST(${qi(e.col)} AS VARCHAR), ${qs(e.find)}) > 0`;
+    case 'retype': {
+      const c = qi(e.col), v = convertSql(c, e.from, e.to, e.order);
+      const filled = `coalesce(CAST(${c} AS VARCHAR), '') <> ''`;
+      return `SELECT COUNT(*) FILTER (WHERE ${filled} AND ${v} IS NOT NULL), COUNT(*) FILTER (WHERE ${filled} AND ${v} IS NULL), first(CAST(${c} AS VARCHAR)) FILTER (WHERE ${filled} AND ${v} IS NULL) FROM ${t}`;
+    }
+    case 'dedupe': return cols.length ? `SELECT COUNT(*) FROM (SELECT row_number() OVER (PARTITION BY ${cols.map(qi).join(', ')}) AS n FROM ${t}) WHERE n > 1` : 'SELECT 0';
+    case 'dropBlankRows': return cols.length ? `SELECT COUNT(*) FROM ${t} WHERE ${blankRowSql(cols)}` : 'SELECT 0';
+    default: return null;
   }
 }
 
@@ -79,12 +175,29 @@ export function undoSql(view: string, e: BigEdit): string[] | null {
     case 'append': return [`DELETE FROM ${t} WHERE ${RID} = ${e.rid}`];
     case 'addColumn': return [`ALTER TABLE ${t} DROP COLUMN ${qi(e.name)}`];
     case 'renameColumn': return [`ALTER TABLE ${t} RENAME COLUMN ${qi(e.to)} TO ${qi(e.from)}`];
+    // numbers or dates made text read back exactly; other conversions lose what didn't convert
+    case 'retype': return typeKind(e.to) === 'text' && typeKind(e.from) !== 'text' ? [`ALTER TABLE ${t} ALTER COLUMN ${qi(e.col)} SET DATA TYPE ${e.from} USING TRY_CAST(${qi(e.col)} AS ${e.from})`] : null;
     default: return null;
   }
 }
 
 export function whereEquals(col: string, type: string, value: Raw): string {
   return value === null || value === '' ? `${qi(col)} IS NULL` : `${qi(col)} = ${sqlLiteral(value, type)}`;
+}
+
+/**
+ * One pass over every row for the Data tab's column list: the row count, then for each column its
+ * distinct values, blanks, and smallest and largest value (numbers and dates only).
+ */
+export function columnStatsSql(view: string, columns: readonly { name: string; type: string }[]): string {
+  const parts = ['COUNT(*)'];
+  for (const col of columns) {
+    const c = qi(col.name), kind = typeKind(col.type);
+    if (kind === 'text') parts.push(`COUNT(DISTINCT NULLIF(${c}, ''))`, `COUNT(*) FILTER (WHERE ${c} IS NULL OR ${c} = '')`);
+    else parts.push(`COUNT(DISTINCT ${c})`, `COUNT(*) - COUNT(${c})`);
+    parts.push(...(kind === 'number' || kind === 'date' ? [`MIN(${c})`, `MAX(${c})`] : ['NULL', 'NULL']));
+  }
+  return `SELECT ${parts.join(', ')} FROM ${qi(view)}`;
 }
 
 /** How many steps two lists share from the start. */
@@ -111,6 +224,8 @@ export function withBigEdit(ref: BigTableRef, e: BigEdit): BigTableRef {
     case 'addColumn': next.columns = [...ref.columns, { name: e.name, type: e.type }]; break;
     case 'renameColumn': next.columns = ref.columns.map(c => (c.name === e.from ? { ...c, name: e.to } : c)); break;
     case 'dropColumn': next.columns = ref.columns.filter(c => c.name !== e.name); break;
+    case 'retype': next.columns = ref.columns.map(c => (c.name === e.col ? { ...c, type: e.to } : c)); break;
+    case 'dedupe': case 'dropBlankRows': next.rows = Math.max(0, ref.rows - e.count); break;
   }
   return next;
 }
@@ -126,7 +241,7 @@ export function bigVersion(ref: BigTableRef): string {
 const FUNCS: Record<string, string> = {
   ROUND: 'round', ABS: 'abs', SQRT: 'sqrt', LN: 'ln', EXP: 'exp', POWER: 'pow', INT: 'floor', MOD: 'fmod', CEILING: 'ceil', FLOOR: 'floor',
   IF: 'if', AND: '__and', OR: '__or', NOT: '__not', MIN: 'least', MAX: 'greatest', COALESCE: 'coalesce', IFERROR: 'coalesce',
-  UPPER: 'upper', LOWER: 'lower', PROPER: 'initcap', LEN: 'length', LEFT: 'left', RIGHT: 'right', MID: 'substr', TRIM: 'trim', CONCAT: 'concat', SUBSTITUTE: 'replace',
+  UPPER: 'upper', LOWER: 'lower', PROPER: '__proper', LEN: 'length', LEFT: 'left', RIGHT: 'right', MID: 'substr', TRIM: 'trim', CONCAT: 'concat', SUBSTITUTE: 'replace',
   YEAR: 'year', MONTH: 'month', DAY: 'day', WEEKDAY: 'dayofweek', TODAY: 'current_date', ISBLANK: '__isblank', TEXT: '__text', VALUE: '__value',
 };
 
@@ -135,7 +250,8 @@ const FUNCS: Record<string, string> = {
  * "=YEAR([Date])") as a DuckDB expression, with the columns it reads.
  */
 export function formulaToSql(formula: string, columns: string[]): { sql: string; refs: string[] } | { error: string } {
-  const src = formula.trim().replace(/^=/, '');
+  // [@[Unit Price]] is how Excel writes a column of the same row whose name has spaces
+  const src = formula.trim().replace(/^=/, '').replace(/\[@\[([^\]]*)\]\]/g, '[$1]');
   if (!src) return { error: 'Type a formula, such as =[Units]*[Price].' };
   const refs = new Set<string>();
   const out: string[] = [];
@@ -194,10 +310,16 @@ export function formulaToSql(formula: string, columns: string[]): { sql: string;
 
 /** Excel functions whose SQL form is not a plain function call. */
 function rewriteCalls(s: string): string {
-  // innermost first, so arguments are already plain SQL
+  // innermost first, so arguments are already plain SQL; each call worked out is set aside as a
+  // token, so the call around it sees no brackets inside it however deep its SQL goes
+  const done: string[] = [];
   for (;;) {
     const m = /\u0001([A-Z]+)\(([^\u0001()]*(?:\([^\u0001()]*\)[^\u0001()]*)*)\)/.exec(s);
-    if (!m) return s.replace(/\u0001/g, '');
+    if (!m) {
+      s = s.replace(/\u0001/g, '');
+      while (/\u0002\d+\u0002/.test(s)) s = s.replace(/\u0002(\d+)\u0002/g, (_, k: string) => done[Number(k)]);
+      return s;
+    }
     const [all, fn, args] = m;
     const parts = splitArgs(args);
     let sql: string;
@@ -212,9 +334,11 @@ function rewriteCalls(s: string): string {
       case 'IFERROR': sql = `coalesce(${parts.join(', ')})`; break;
       case 'IF': sql = `CASE WHEN ${parts[0]} THEN ${parts[1] ?? 'TRUE'} ELSE ${parts[2] ?? 'FALSE'} END`; break;
       case 'ROUND': sql = `round(${parts[0]}, ${parts[1] ?? '0'})`; break;
+      case 'PROPER': sql = properSql(parts[0]); break;
       default: sql = `${FUNCS[fn]}(${parts.join(', ')})`;
     }
-    s = s.replace(all, sql);
+    done.push(sql);
+    s = s.replace(all, () => `\u0002${done.length - 1}\u0002`);
   }
 }
 
@@ -249,19 +373,22 @@ export function formulaColumns(edits: readonly BigEdit[], base: string[]): Map<s
       out.delete(e.name);
       // a formula that read the dropped column keeps the values it had
       for (const [k, v] of [...out]) if (v.refs.includes(e.name)) out.delete(k);
+    } else if (e.op === 'transform' || e.op === 'replace' || e.op === 'retype') {
+      // a formula column cleaned up or converted keeps its new values, as cells typed over do
+      out.delete(e.col);
     }
   }
   return out;
 }
 
-/** After a row changes, its formula columns are worked out again. */
-export function recalcSql(view: string, edits: readonly BigEdit[], base: string[], rid: number, changed: string | null): string[] {
+/** After a row (or, with no row id, every row) changes, its formula columns are worked out again. */
+export function recalcSql(view: string, edits: readonly BigEdit[], base: string[], rid: number | null, changed: string | null): string[] {
   const cols = columnsAfter(edits, base);
   const out: string[] = [];
   for (const [name, f] of formulaColumns(edits, base)) {
     if (changed !== null && !f.refs.includes(changed)) continue;
     const s = formulaToSql(f.formula, cols);
-    if ('sql' in s) out.push(`UPDATE ${qi(view)} SET ${qi(name)} = TRY_CAST(${s.sql} AS ${f.type}) WHERE ${RID} = ${rid}`);
+    if ('sql' in s) out.push(`UPDATE ${qi(view)} SET ${qi(name)} = TRY_CAST(${s.sql} AS ${f.type})${rid === null ? '' : ` WHERE ${RID} = ${rid}`}`);
   }
   return out;
 }

@@ -10,6 +10,7 @@ import type { Agg, Table, Value } from './types';
 import type { ColType, Model } from './model';
 import { serialToParts } from './values';
 import { readPlaces, coordRole } from './geo';
+import { bigTotals, bigColumnTotals, bigTotalsVersion, type BigColumnTotals } from './bigStats';
 
 export type ColumnRole = 'id' | 'measure' | 'date' | 'flag' | 'bucket' | 'category' | 'entity' | 'text' | 'constant' | 'empty';
 export type NumberKind = 'money' | 'quantity' | 'duration' | 'rate' | 'percent' | 'score' | 'year' | 'number';
@@ -134,8 +135,13 @@ export function naturalCompare(a: string, b: string): number {
   return a.toLowerCase() < b.toLowerCase() ? -1 : a.toLowerCase() > b.toLowerCase() ? 1 : 0;
 }
 
-/** Profile one column of values (see ColumnProfile). */
-export function profileColumn(name: string, index: number, type: ColType, col: Value[], rows: number, now: number): ColumnProfile {
+/**
+ * Profile one column of values (see ColumnProfile). For a big table `exact` holds the totals of
+ * every row (filled, different values, smallest, largest, total, each value's count); the values
+ * at hand (the preview) then only say what the values look like (whole numbers, list separators,
+ * length).
+ */
+export function profileColumn(name: string, index: number, type: ColType, col: Value[], rows: number, now: number, exact?: BigColumnTotals): ColumnProfile {
   const counts = new Map<string, { label: string; count: number }>();
   let filled = 0, nums = 0, ints = 0, sum = 0, min = Infinity, max = -Infinity, totalLen = 0, multiHits = 0;
   const sepCount: Record<string, number> = { '^': 0, ';': 0, '|': 0 };
@@ -152,9 +158,20 @@ export function profileColumn(name: string, index: number, type: ColType, col: V
       for (const sep of Object.keys(sepCount)) if (label.includes(sep)) sepCount[sep]++;
     }
   }
-  const distinct = counts.size;
-  const top = [...counts.values()].sort((a, b) => b.count - a.count);
-  const topShare = filled ? top[0].count / filled : 0;
+  let distinct = counts.size;
+  let top = [...counts.values()].sort((a, b) => b.count - a.count);
+  // shapes of the values at hand, which hold for a big table's preview as for the whole table
+  const allInts = ints === nums, fewInts = ints < nums * 0.5;
+  if (exact && exact.filled > 0) {
+    const scale = filled ? exact.filled / filled : 0;
+    for (const k of Object.keys(sepCount)) sepCount[k] *= scale;
+    totalLen *= scale;
+    filled = exact.filled;
+    distinct = exact.distinct;
+    if (exact.min !== undefined && exact.max !== undefined) { min = exact.min; max = exact.max; sum = exact.sum ?? sum; nums = exact.nums ?? nums; }
+    top = exact.values ? exact.values.map(v => ({ ...v })) : top.map(t => ({ ...t, count: Math.max(1, Math.round(t.count * scale)) }));
+  } else if (exact) filled = 0;
+  const topShare = filled && top.length ? top[0].count / filled : 0;
   const fillRate = rows ? filled / rows : 0;
   const base: ColumnProfile = { name, index, type, role: 'text', distinct, filled, fillRate, topShare, top: top.slice(0, 8), useful: 0, note: '' };
   const n = words(name);
@@ -187,18 +204,18 @@ export function profileColumn(name: string, index: number, type: ColType, col: V
     const mean = sum / Math.max(1, nums);
     const extra: Partial<ColumnProfile> = { min, max, mean, sum };
     // years stored as numbers (2019, 2020…) are categories
-    if (ints === nums && min >= 1900 && max <= 2100 && distinct <= 60 && /year|yr|fy|batch|session/i.test(n)) return say('category', 'a year, used to group', { ...extra, kind: 'year', useful: 40 });
-    const binary = ints === nums && min >= 0 && max <= 1 && distinct === 2;
+    if (allInts && min >= 1900 && max <= 2100 && distinct <= 60 && /year|yr|fy|batch|session/i.test(n)) return say('category', 'a year, used to group', { ...extra, kind: 'year', useful: 40 });
+    const binary = allInts && min >= 0 && max <= 1 && distinct === 2;
     if (binary) return say('measure', `a 0/1 marker: the total counts the ${n.toLowerCase()} rows and the average is a rate`, { ...extra, agg: 'sum', kind: 'quantity', binary: true });
     let kind: NumberKind = 'number';
-    if (/%|percent|pct|share|ratio/i.test(n) || (max <= 1.0001 && min >= -1 && ints < nums * 0.5 && /rate|margin|growth|yield|discount/i.test(n))) kind = 'percent';
+    if (/%|percent|pct|share|ratio/i.test(n) || (max <= 1.0001 && min >= -1 && fewInts && /rate|margin|growth|yield|discount/i.test(n))) kind = 'percent';
     else if (DURATION.test(n)) kind = 'duration';
     else if (MONEY.test(n) && !RATE.test(n)) kind = 'money';
     else if (RATE.test(n)) kind = 'rate';
     else if (QUANTITY.test(n)) kind = 'quantity';
     else if (/score|rating|marks|points|nps|csat/i.test(n)) kind = 'score';
     // numbers with very few distinct small integer values are often codes or ratings
-    if (kind === 'number' && ints === nums && distinct <= 6 && max <= 10 && min >= 0) kind = 'score';
+    if (kind === 'number' && allInts && distinct <= 6 && max <= 10 && min >= 0) kind = 'score';
     const agg: 'sum' | 'avg' = kind === 'money' || kind === 'quantity' || kind === 'number' ? 'sum' : 'avg';
     const what = { money: 'an amount', quantity: 'a quantity', duration: 'a length of time', rate: 'a rate or price', percent: 'a percentage', score: 'a score', year: 'a year', number: 'a number' }[kind];
     return say('measure', `${what}, ${agg === 'sum' ? 'added up' : 'averaged (adding it up would mean nothing)'}`, { ...extra, agg, kind });
@@ -288,9 +305,11 @@ export function profileTable(model: Model, t: Table, now?: number): TableProfile
   const ds = model.dataset(t.id);
   if (!ds) return null;
   const today = now ?? Math.floor((Date.now() - Date.UTC(1899, 11, 30)) / 86400000);
-  const rows = ds.rowCount;
+  // a big table: every row's totals from DuckDB, once they are known (io/bigStats)
+  const exact = bigTotals(t);
+  const rows = exact?.rows ?? ds.rowCount;
   const columns = ds.headers.map((h, i) => {
-    const p = profileColumn(h, i, ds.types[i], ds.cols[i], rows, today);
+    const p = profileColumn(h, i, ds.types[i], ds.cols[i], rows, today, exact ? bigColumnTotals(t, h) : undefined);
     // a currency or percent number format settles the kind
     const f = ds.formats[i] ?? '';
     if (p.role === 'measure' && !p.binary) {
@@ -347,13 +366,15 @@ function dateScore(d: ColumnProfile): number {
 }
 
 /** Profiles of every table, biggest first, cached per calculation generation. */
-const cache = new WeakMap<Table[], { gen: number; settings: unknown; sheets: unknown; out: TableProfile[] }>();
+const cache = new WeakMap<Table[], { gen: number; settings: unknown; sheets: unknown; big: number; out: TableProfile[] }>();
 export function profileWorkbook(model: Model, now?: number): TableProfile[] {
   // kept per table list and data version: adding a report page or a measure does not change it
+  // (new totals of a big table, worked out after its preview was profiled, start it again)
+  const big = bigTotalsVersion();
   const hit = cache.get(model.wb.tables);
-  if (hit && hit.gen === model.engine.generation && hit.settings === model.wb.settings && hit.sheets === model.wb.sheets && now === undefined) return hit.out;
+  if (hit && hit.gen === model.engine.generation && hit.settings === model.wb.settings && hit.sheets === model.wb.sheets && hit.big === big && now === undefined) return hit.out;
   const out = model.wb.tables.map(t => profileTable(model, t, now)).filter((x): x is TableProfile => !!x && x.rows > 0);
-  if (now === undefined) cache.set(model.wb.tables, { gen: model.engine.generation, settings: model.wb.settings, sheets: model.wb.sheets, out });
+  if (now === undefined) cache.set(model.wb.tables, { gen: model.engine.generation, settings: model.wb.settings, sheets: model.wb.sheets, big, out });
   return out;
 }
 

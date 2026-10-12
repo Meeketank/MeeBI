@@ -19,7 +19,7 @@ export function useBigPivot(def: PivotDef | null, key: string): { active: boolea
   const entry = active ? cachedResult<Entry>(model, 'bigpivot' + key, () => {
     const e: Entry = { value: undefined, done: false, wait: Promise.resolve() };
     e.wait = import('../../io/bigTables')
-      .then(({ withBigAnswers }) => withBigAnswers(model, () => runPivot(model, def!), 2))
+      .then(({ withBigAnswers }) => withBigAnswers(model, () => runPivot(model, def!), 2, { totals: false }))
       .then(r => { e.value = r; })
       .catch(err => { e.value = { rows: [], cols: [], cells: [], error: (err as Error)?.message ?? String(err) }; })
       .finally(() => { e.done = true; });

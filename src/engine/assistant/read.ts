@@ -13,6 +13,7 @@ import { serialToParts } from '../values';
 import { distinctValues } from '../query';
 import { readRowConditions, listItems, fixPercents, stemWord, type ColumnInfo, type RowCond } from '../conditions';
 import { asksForRecords, isRowCount, labelColumn } from './records';
+import { bigColumnTotals, bigTotalsVersion } from '../bigStats';
 
 export type Op = 'value' | 'rank' | 'share' | 'trend' | 'compare' | 'growth' | 'correlate' | 'breakdown';
 
@@ -57,12 +58,13 @@ const serial = (y: number, m: number, d: number) => Math.round((Date.UTC(y, m - 
 const endOfMonth = (y: number, m: number) => serial(m === 12 ? y + 1 : y, m === 12 ? 1 : m + 1, 1) - 1;
 
 // phrases are built from every heading and value of the file, so they are kept per data version
-const cache = new WeakMap<Model, { gen: number; tables: unknown; measures: unknown; phrases: Phrase[] }>();
+// (a big table's values come from the totals of all its rows, which arrive after the preview)
+const cache = new WeakMap<Model, { gen: number; tables: unknown; measures: unknown; big: number; phrases: Phrase[] }>();
 export function phrasesFor(model: Model): Phrase[] {
   const hit = cache.get(model);
-  if (hit && hit.gen === model.engine.generation && hit.tables === model.wb.tables && hit.measures === model.wb.measures) return hit.phrases;
+  if (hit && hit.gen === model.engine.generation && hit.tables === model.wb.tables && hit.measures === model.wb.measures && hit.big === bigTotalsVersion()) return hit.phrases;
   const phrases = buildPhrases(model);
-  cache.set(model, { gen: model.engine.generation, tables: model.wb.tables, measures: model.wb.measures, phrases });
+  cache.set(model, { gen: model.engine.generation, tables: model.wb.tables, measures: model.wb.measures, big: bigTotalsVersion(), phrases });
   return phrases;
 }
 
@@ -85,6 +87,9 @@ export function mainDate(model: Model, tableId: string): FieldRef | undefined {
 export function dateSpan(model: Model, f: FieldRef): [number, number] | null {
   const c = f.table && f.column ? model.column(f.table, f.column) : null;
   if (!c) return null;
+  // a big table: the first and last date of every row
+  const big = c.ds.table.big ? bigColumnTotals(c.ds.table, f.column!) : undefined;
+  if (big?.min !== undefined && big.max !== undefined) return [big.min, big.max];
   let lo = Infinity, hi = -Infinity;
   for (const v of c.ds.cols[c.idx]) if (typeof v === 'number') { if (v < lo) lo = v; if (v > hi) hi = v; }
   return isFinite(lo) ? [lo, hi] : null;
@@ -490,11 +495,11 @@ export function readPlan(asked: string, model: Model): Plan | null {
 
 // ── conditions from the sentence ───────────────────────────────────────
 
-const infoCache = new WeakMap<Model, { gen: number; tables: unknown; byTable: Map<string, ColumnInfo[]> }>();
+const infoCache = new WeakMap<Model, { gen: number; tables: unknown; big: number; byTable: Map<string, ColumnInfo[]> }>();
 /** Each column of a table with the values it holds, for reading conditions. */
 export function columnInfo(model: Model, table: string): ColumnInfo[] {
   let hit = infoCache.get(model);
-  if (!hit || hit.gen !== model.engine.generation || hit.tables !== model.wb.tables) { hit = { gen: model.engine.generation, tables: model.wb.tables, byTable: new Map() }; infoCache.set(model, hit); }
+  if (!hit || hit.gen !== model.engine.generation || hit.tables !== model.wb.tables || hit.big !== bigTotalsVersion()) { hit = { gen: model.engine.generation, tables: model.wb.tables, big: bigTotalsVersion(), byTable: new Map() }; infoCache.set(model, hit); }
   const got = hit.byTable.get(table);
   if (got) return got;
   const ds = model.dataset(table);

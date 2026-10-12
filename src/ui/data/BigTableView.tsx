@@ -3,9 +3,9 @@
 // million rows costs the same as scrolling through a thousand. Opening a big
 // file runs in DuckDB's own worker with progress, so the page keeps answering.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDownAZ, ArrowUpAZ, Copy, Download, Eraser, Filter, FilterX, HardDrive, Layers, Link2, Pencil, Plus, Search, Sigma, Trash2, X, Zap } from 'lucide-react';
-import { useStore } from '../../store/store';
+import { useStore, renameFieldRefs } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { Btn, ContextMenu, cx, type MenuItem } from '../common';
 import { askConfirm, askText } from '../ask';
@@ -20,6 +20,10 @@ import { downloadBlob } from '../../io/exporter';
 import { bigVersion, formulaToSql, typeKind } from '../../engine/bigEdits';
 import { parseInput } from '../../engine/values';
 import { NOT_EDITABLE, changeBig, freeName, misfit, newRowId } from './bigActions';
+import { SignatureHint, SuggestionList, useSuggestions, type Suggestion } from '../grid/autocomplete';
+import { CellError } from '../../engine/types';
+import { Matrix } from '../../engine/formula/evaluator';
+import { isDateFormat } from '../../engine/format';
 import type { BigSource } from '../../io/duck';
 
 const ROW_H = 24;
@@ -27,6 +31,50 @@ const PAGE = 256;
 const MAX_PAGES = 48;
 /** Browsers cap how tall an element can be, so very long tables scroll on a scaled track. */
 const MAX_TRACK = 12_000_000;
+/** Empty rows and columns past the data, as on a sheet: typing in one adds a row or a column. */
+const SPARE_ROWS = 30;
+const SPARE_COLS = 4;
+
+const qText = (s: string) => '"' + s.replace(/"/g, '""') + '"';
+
+/**
+ * A formula typed into one cell of a big table, worked out as a sheet formula: this row's columns
+ * ([Units], [@Units], Sales[@Units]) read the row's values, and whole columns such as
+ * SUM(Sales[Revenue]) are worked out by DuckDB over every row.
+ */
+async function workOutCell(formula: string, table: Table, row: Raw[] | null): Promise<Raw | CellError> {
+  const cols = table.big!.columns;
+  const lit = (name: string): string | null => {
+    const i = cols.findIndex(c => c.name.toLowerCase() === name.trim().toLowerCase());
+    if (i < 0) return null;
+    const v = row?.[i] ?? null;
+    if (v === null) return typeKind(cols[i].type) === 'text' ? '""' : '0';
+    return typeof v === 'number' ? `(${v})` : typeof v === 'boolean' ? (v ? 'TRUE' : 'FALSE') : qText(String(v));
+  };
+  const tname = table.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  // Sales[@Units] or [Units] / [@Units] alone; Sales[Units] is the whole column
+  const own = new RegExp(String.raw`(^|[^A-Za-z0-9_.\]])(?:${tname}\[@|\[@?)(?:\[([^\]]+)\]|([^\[\]]+))\]`, 'gi');
+  let missing = '';
+  // swap this row's columns for their values, outside quoted text
+  const text = formula.split('"').map((part, k) => {
+    if (k % 2 === 1) return part;
+    return part.replace(own, (m, pre: string, a?: string, b?: string) => {
+      const name = (a ?? b ?? '').trim();
+      if (/^#/.test(name)) return m;
+      const v = lit(name);
+      if (v === null) { missing ||= name; return m; }
+      return pre + v;
+    });
+  }).join('"');
+  if (missing) return new CellError('#REF!', `There is no column called ${missing}`);
+  for (let tries = 0; tries < 3000; tries++) {
+    const r = useStore.getState().engine.evaluateFormula(text, table.sheetId, 0, 0);
+    const v = r instanceof Matrix ? r.rows[0]?.[0] ?? null : r;
+    if (!(v instanceof CellError) || v.code !== '#GETTING_DATA') return v as Raw | CellError;
+    await new Promise(res => setTimeout(res, 100));
+  }
+  return new CellError('#GETTING_DATA', 'This took too long to work out');
+}
 
 const size = (b: number) => (b > 1e9 ? `${(b / 1e9).toFixed(1)} GB` : b > 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1e3))} KB`);
 
@@ -128,7 +176,13 @@ export function BigTableView({ table }: { table: Table }) {
   const [searchText, setSearchText] = useState('');
   const [sel, setSel] = useState<{ pos: number; col: number } | null>(null);
   const [rowSel, setRowSel] = useState<{ a: number; b: number } | null>(null);
-  const [editing, setEditingState] = useState<{ pos: number; col: number; text: string } | null>(null);
+  const [editing, setEditingState] = useState<{ pos: number; col: number; text: string; caret: number } | null>(null);
+  const [acIdx, setAcIdx] = useState(0);
+  const [acOff, setAcOff] = useState(false);
+  const caretTo = useRef<number | null>(null);
+  // after a suggestion is picked, the caret goes to the end of what it put in
+  useLayoutEffect(() => { if (caretTo.current !== null) { editBox.current?.setSelectionRange(caretTo.current, caretTo.current); caretTo.current = null; } });
+  const sugg = useSuggestions(editing?.text ?? '', editing?.caret ?? 0);
   const editingRef = useRef(editing);
   const setEditing = (e: typeof editing) => { editingRef.current = e; setEditingState(e); };
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
@@ -140,6 +194,12 @@ export function BigTableView({ table }: { table: Table }) {
   const version = `${bigVersion(big)}|${big.columns.map(c => c.name).join('\u0001')}|${JSON.stringify(sort ?? null)}|${JSON.stringify(filter ?? null)}|${search}`;
   const narrowed = !!filter || !!search;
   const total = narrowed ? filtered ?? 0 : big.rows;
+  const canEdit = !!big.inMemory && open === true;
+  // past the last row and column there is room to type, as on a sheet
+  const spareR = canEdit && !narrowed ? SPARE_ROWS : 0;
+  const spareC = canEdit ? SPARE_COLS : 0;
+  const span = total + spareR;
+  const nCols = big.columns.length + spareC;
 
   // a change, undo, redo, sort or filter: the rows on screen are read again
   useEffect(() => {
@@ -173,10 +233,10 @@ export function BigTableView({ table }: { table: Table }) {
   useEffect(() => { if (editing) editBox.current?.focus(); }, [editing?.pos, editing?.col]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // scaled scrolling: the track is at most MAX_TRACK pixels and maps onto every row
-  const fullH = total * ROW_H;
+  const fullH = span * ROW_H;
   const trackH = Math.min(fullH, MAX_TRACK);
   const visible = Math.ceil(Math.max(0, view.h - ROW_H) / ROW_H) + 1;
-  const maxFirst = Math.max(0, total - visible + 1);
+  const maxFirst = Math.max(0, span - visible + 1);
   const first = trackH > view.h ? Math.min(maxFirst, Math.floor((view.top / Math.max(1, trackH - view.h)) * maxFirst)) : 0;
 
   const fetchPages = useCallback(() => {
@@ -219,13 +279,12 @@ export function BigTableView({ table }: { table: Table }) {
     finally { ui.setLoading(null); }
   };
 
-  const widths = useMemo(() => big.columns.map(c => Math.min(260, Math.max(96, c.name.length * 8 + 40, /^(DATE|TIMESTAMP)/i.test(c.type) ? 110 : 0))), [big.columns]);
-  const numW = Math.max(56, String(total).length * 8 + 16);
+  const widths = useMemo(() => [...big.columns.map(c => Math.min(260, Math.max(96, c.name.length * 8 + 40, /^(DATE|TIMESTAMP)/i.test(c.type) ? 110 : 0))), ...Array<number>(SPARE_COLS).fill(96)], [big.columns]);
+  const numW = Math.max(56, String(span).length * 8 + 16);
   const rowAt = (pos: number) => { const pg = pages.current.get(Math.floor(pos / PAGE)); return pg ? { r: pg.rows[pos % PAGE] ?? null, rid: pg.rids[pos % PAGE] } : null; };
   const rows: { i: number; r: Raw[] | null }[] = [];
-  for (let i = first; i < Math.min(total, first + visible); i++) rows.push({ i, r: rowAt(i)?.r ?? null });
+  for (let i = first; i < Math.min(span, first + visible); i++) rows.push({ i, r: i < total ? rowAt(i)?.r ?? null : null });
   const show = (v: Raw, c: number) => (v === null ? '' : typeof v === 'number' ? (formats.current[c] ? formatValue(v, formats.current[c]!).text : String(Math.round(v * 1e6) / 1e6)) : String(v));
-  const canEdit = !!big.inMemory && open === true;
 
   // ── moving around ──
   const scrollTo = (pos: number) => {
@@ -236,16 +295,40 @@ export function BigTableView({ table }: { table: Table }) {
     el.scrollTop = top;
   };
   const go = (pos: number, col: number) => {
-    const p = Math.max(0, Math.min(total - 1, pos)), c = Math.max(0, Math.min(big.columns.length - 1, col));
+    const p = Math.max(0, Math.min(span - 1, pos)), c = Math.max(0, Math.min(nCols - 1, col));
     setSel({ pos: p, col: c }); setRowSel(null); scrollTo(p);
   };
 
   // ── changes ──
   const startEdit = (pos: number, col: number, text?: string) => {
     if (!canEdit) { if (open && !big.inMemory) useStore.getState().toast(NOT_EDITABLE(big.fileName), 'error'); return; }
-    const r = rowAt(pos)?.r;
-    if (!r) return;
-    setEditing({ pos, col, text: text ?? show(r[col] ?? null, col) });
+    const blank = pos >= total || col >= big.columns.length;
+    const r = pos < total ? rowAt(pos)?.r : null;
+    if (!r && !blank) return;
+    const t = text ?? (r && col < big.columns.length ? show(r[col] ?? null, col) : '');
+    setEditing({ pos, col, text: t, caret: t.length });
+    setAcIdx(0);
+  };
+  // [ on its own lists this row's columns, as in a table on a sheet
+  const ownCols = (() => {
+    if (!editing || !editing.text.startsWith('=')) return null;
+    const m = /(^|[^A-Za-z0-9_.\]])\[(@?)([^\]\[]*)$/.exec(editing.text.slice(0, editing.caret));
+    if (!m) return null;
+    const pref = m[3].toLowerCase();
+    const items: Suggestion[] = big.columns.filter(c => c.name.toLowerCase().startsWith(pref)).slice(0, 12)
+      .map(c => ({ text: c.name, insert: m[2] + (/[^A-Za-z0-9_ ]/.test(c.name) ? `[${c.name}]` : c.name) + ']', kind: 'column', hint: 'This row' }));
+    return { start: editing.caret - m[3].length - m[2].length, items };
+  })();
+  const ac = ownCols ?? sugg;
+  const showAc = !!editing && !acOff && ac.items.length > 0;
+  const accept = (sg: Suggestion) => {
+    const e = editingRef.current;
+    if (!e) return;
+    const text = e.text.slice(0, ac.start) + sg.insert + e.text.slice(e.caret);
+    const caret = ac.start + sg.insert.length;
+    setEditing({ ...e, text, caret });
+    setAcIdx(0);
+    caretTo.current = caret;
   };
   const commitEdit = async (move: 0 | 1 | -1 = 1) => {
     // Enter commits and moves focus away, which blurs the box and would commit a second time
@@ -255,17 +338,46 @@ export function BigTableView({ table }: { table: Table }) {
     const { pos, col, text } = cur;
     setEditing(null);
     box.current?.focus();
-    const at = rowAt(pos);
-    const c = big.columns[col];
-    if (!at?.r || !c) return;
-    const kind = typeKind(c.type);
-    const value: Raw = kind === 'text' ? (text === '' ? null : text) : parseInput(text, dateOrder).value as Raw;
-    const old = at.r[col] ?? null;
+    const newRow = pos >= total;
+    const newCol = col >= big.columns.length;
+    const at = newRow ? null : rowAt(pos);
+    if (!newRow && !at?.r) return;
     if (move) go(pos + move, col);
-    if (value === old || show(value, col) === show(old, col) && kind !== 'text') return;
+    if ((newRow || newCol) && text.trim() === '') return;
+    const toast = useStore.getState().toast;
+    const formula = text.startsWith('=') && text.trim().length > 1;
+    // a formula typed in the empty column next to the data works for every row, as a table's calculated column does
+    if (formula && newCol && !newRow && !('error' in formulaToSql(text, big.columns.map(c => c.name)))) {
+      await makeFormulaColumn(freeName(table, 'Column'), text);
+      return;
+    }
+    let value: Raw;
+    let parsedDate = false;
+    if (formula) {
+      const v = await workOutCell(text, table, at?.r ?? null);
+      if (v instanceof CellError) { toast(`${text} gives ${v.code}${v.detail ? `: ${v.detail}` : ''}`, 'error'); return; }
+      value = v;
+    } else if (!newCol && typeKind(big.columns[col].type) === 'text') value = text === '' ? null : text;
+    else { const p = parseInput(text, dateOrder); value = p.value as Raw; parsedDate = !!p.format && isDateFormat(p.format); }
+    let c = big.columns[col];
+    if (newCol) {
+      const type = typeof value === 'number' ? (parsedDate ? 'DATE' : 'DOUBLE') : 'VARCHAR';
+      if (type === 'VARCHAR' && value !== null) value = String(value);
+      const name = freeName(table, 'Column');
+      if (!(await changeBig(table.id, { op: 'addColumn', name, type }, `Add column ${name}`))) return;
+      c = { name, type };
+    } else if (typeKind(c.type) === 'text' && value !== null && typeof value !== 'string') value = String(value);
     const why = misfit(value, c);
-    if (why) { useStore.getState().toast(why, 'error'); return; }
-    await changeBig(table.id, { op: 'set', rid: at.rid, col: c.name, type: c.type, value, old }, `Edit ${c.name}`);
+    if (why) { toast(why, 'error'); return; }
+    if (newRow) {
+      const t = useStore.getState().wb.tables.find(x => x.id === table.id)!;
+      const cols = t.big!.columns;
+      await changeBig(table.id, { op: 'append', rid: newRowId(t), values: cols.map(x => (x.name === c.name ? value : null)), cols: cols.map(x => x.name), types: cols.map(x => x.type) }, 'Add a row');
+      return;
+    }
+    const old = newCol ? null : at!.r![col] ?? null;
+    if (!newCol && (value === old || show(value, col) === show(old, col) && typeKind(c.type) !== 'text')) return;
+    await changeBig(table.id, { op: 'set', rid: at!.rid, col: c.name, type: c.type, value, old }, `Edit ${c.name}`);
   };
   const clearCell = (pos: number, col: number) => {
     const at = rowAt(pos);
@@ -301,6 +413,9 @@ export function BigTableView({ table }: { table: Table }) {
     const example = big.columns.filter(c => typeKind(c.type) === 'number').slice(0, 2).map(c => `[${c.name}]`).join('*') || `[${big.columns[0].name}]`;
     const formula = (await askText(`Formula for ${name}`, `=${example}`, 'Use column names in square brackets, with + - * / & and functions such as IF, ROUND, YEAR, MONTH, LEFT, UPPER. It is worked out for every row, and again for a row when you change a cell it reads.'))?.trim();
     if (!formula) return;
+    await makeFormulaColumn(name, formula);
+  };
+  const makeFormulaColumn = async (name: string, formula: string) => {
     const f = formulaToSql(formula, big.columns.map(c => c.name));
     if ('error' in f) { useStore.getState().toast(f.error, 'error'); return; }
     const ty = await formulaType(table, f.sql);
@@ -317,7 +432,7 @@ export function BigTableView({ table }: { table: Table }) {
     if (big.columns.some(x => x.name.toLowerCase() === name.toLowerCase() && x !== c)) { useStore.getState().toast(`There is already a column called ${name}.`, 'error'); return; }
     if (sort?.col === c.name) setSort(undefined);
     if (filter?.col === c.name) setFilter(undefined);
-    await changeBig(table.id, { op: 'renameColumn', from: c.name, to: name }, `Rename ${c.name}`);
+    await changeBig(table.id, { op: 'renameColumn', from: c.name, to: name }, `Rename ${c.name}`, wb => renameFieldRefs(wb, table.id, c.name, name));
   };
   const dropColumn = async (col: number) => {
     const c = big.columns[col];
@@ -364,6 +479,7 @@ export function BigTableView({ table }: { table: Table }) {
 
   const cellMenu = (ev: React.MouseEvent, pos: number, col: number) => {
     ev.preventDefault();
+    if (pos >= total || col >= big.columns.length) { setSel({ pos, col }); setRowSel(null); return; }
     const inRows = rowSel && pos >= Math.min(rowSel.a, rowSel.b) && pos <= Math.max(rowSel.a, rowSel.b);
     if (!inRows) { setSel({ pos, col }); setRowSel(null); }
     const v = rowAt(pos)?.r?.[col] ?? null;
@@ -445,7 +561,7 @@ export function BigTableView({ table }: { table: Table }) {
       {aggOpen && <AggregationsPanel table={table} onClose={() => setAggOpen(false)} />}
       <div ref={box} tabIndex={0} onKeyDown={onKey} aria-label={`${table.name}: ${total.toLocaleString()} rows. Arrow keys move, Enter edits, right-click for more.`}
         className="relative min-h-0 flex-1 overflow-auto focus:outline-none" onScroll={e => { const t = e.currentTarget.scrollTop; setView(v => (v.top === t ? v : { ...v, top: t })); }}>
-        <div style={{ height: trackH + ROW_H, width: numW + widths.reduce((a, b) => a + b, 0) }} className="relative">
+        <div style={{ height: trackH + ROW_H, width: numW + widths.slice(0, nCols).reduce((a, b) => a + b, 0) }} className="relative">
           <div className="sticky top-0 z-10 flex border-b border-slate-300 bg-slate-100 text-xs font-semibold text-slate-700" style={{ height: ROW_H }}>
             <div className="shrink-0 border-r border-slate-300" style={{ width: numW }} />
             {big.columns.map((c, j) => (
@@ -457,32 +573,50 @@ export function BigTableView({ table }: { table: Table }) {
                 {filter?.col === c.name && <Filter className="h-3 w-3 shrink-0 text-blue-600" />}
               </div>
             ))}
+            {Array.from({ length: spareC }, (_, k) => (
+              <div key={`spare${k}`} title="Type in this column to add it to the table" className={cx('shrink-0 border-r border-slate-200 px-2 leading-6 font-normal text-slate-400', sel?.col === big.columns.length + k && 'bg-blue-100/70')} style={{ width: widths[big.columns.length + k] }} />
+            ))}
           </div>
           <div className="absolute left-0" style={{ top: ROW_H + view.top }}>
             {rows.map(({ i, r }) => (
               <div key={i} className={cx('flex border-b border-slate-100 text-xs', inRowSel(i) && 'bg-blue-50')} style={{ height: ROW_H }}>
                 <div onClick={e => rowHeadClick(e, i)} onContextMenu={e => cellMenu(e, i, sel?.col ?? 0)}
                   className={cx('shrink-0 cursor-pointer border-r border-slate-200 pr-2 text-right leading-6 tabular-nums hover:bg-slate-200', inRowSel(i) || sel?.pos === i ? 'bg-blue-100 text-blue-800' : 'bg-slate-50 text-slate-400')} style={{ width: numW }}>{(i + 1).toLocaleString()}</div>
-                {big.columns.map((_, c) => {
+                {widths.slice(0, nCols).map((_, c) => {
                   const v = r ? r[c] ?? null : null;
+                  const spare = i >= total || c >= big.columns.length;
                   const here = sel?.pos === i && sel.col === c;
                   if (editing && editing.pos === i && editing.col === c) {
                     return (
-                      <input key={c} ref={editBox} value={editing.text} aria-label={`Edit ${big.columns[c].name}`}
-                        onChange={e => setEditing({ ...editing, text: e.target.value })}
-                        onBlur={() => void commitEdit(0)}
-                        onKeyDown={e => {
-                          if (e.key === 'Enter') { e.preventDefault(); void commitEdit(e.shiftKey ? -1 : 1); }
-                          else if (e.key === 'Tab') { e.preventDefault(); void commitEdit(0).then(() => go(i, c + (e.shiftKey ? -1 : 1))); }
-                          else if (e.key === 'Escape') { e.preventDefault(); setEditing(null); box.current?.focus(); }
-                        }}
-                        className="shrink-0 border-2 border-blue-500 px-1.5 text-xs leading-5 outline-none" style={{ width: widths[c], height: ROW_H }} />
+                      <div key={c} className="relative shrink-0" style={{ width: widths[c], height: ROW_H }}>
+                        <input ref={editBox} value={editing.text} aria-label={`Edit ${big.columns[c]?.name ?? 'a new column'}`} autoComplete="off" spellCheck={false}
+                          onChange={e => { if (!editingRef.current) return; setEditing({ ...editingRef.current, text: e.target.value, caret: e.target.selectionStart ?? e.target.value.length }); setAcIdx(0); setAcOff(false); }}
+                          onSelect={e => { const cur = editingRef.current, k = e.currentTarget.selectionStart ?? 0; if (cur && k !== cur.caret) setEditing({ ...cur, caret: k }); }}
+                          onBlur={() => void commitEdit(0)}
+                          onKeyDown={e => {
+                            if (showAc) {
+                              if (e.key === 'ArrowDown') { e.preventDefault(); setAcIdx(k => (k + 1) % ac.items.length); return; }
+                              if (e.key === 'ArrowUp') { e.preventDefault(); setAcIdx(k => (k - 1 + ac.items.length) % ac.items.length); return; }
+                              if (e.key === 'Tab' || e.key === 'Enter') { e.preventDefault(); accept(ac.items[Math.min(acIdx, ac.items.length - 1)]); return; }
+                              if (e.key === 'Escape') { e.preventDefault(); setAcOff(true); return; }
+                            }
+                            if (e.key === 'Enter') { e.preventDefault(); void commitEdit(e.shiftKey ? -1 : 1); }
+                            else if (e.key === 'Tab') { e.preventDefault(); void commitEdit(0).then(() => go(i, c + (e.shiftKey ? -1 : 1))); }
+                            else if (e.key === 'Escape') { e.preventDefault(); setEditing(null); box.current?.focus(); }
+                          }}
+                          className="h-full w-full border-2 border-blue-500 px-1.5 text-xs leading-5 outline-none" />
+                        {editing.text.startsWith('=') && (
+                          <div className="absolute left-0 top-full z-30 mt-1 flex flex-col gap-1">
+                            {showAc ? <SuggestionList items={ac.items} active={Math.min(acIdx, ac.items.length - 1)} onPick={accept} /> : <SignatureHint text={editing.text} caret={editing.caret} />}
+                          </div>
+                        )}
+                      </div>
                     );
                   }
                   return (
-                    <div key={c} onMouseDown={() => { setSel({ pos: i, col: c }); setRowSel(null); setEditing(null); }} onDoubleClick={() => startEdit(i, c)} onContextMenu={e => cellMenu(e, i, c)}
+                    <div key={c} onMouseDown={() => { if (editingRef.current) void commitEdit(0); setSel({ pos: i, col: c }); setRowSel(null); }} onDoubleClick={() => startEdit(i, c)} onContextMenu={e => cellMenu(e, i, c)}
                       className={cx('shrink-0 cursor-cell truncate border-r border-slate-100 px-2 leading-6', typeof v === 'number' && 'text-right tabular-nums', !r && 'text-slate-300', here && 'outline outline-2 -outline-offset-2 outline-blue-500')} style={{ width: widths[c] }}>
-                      {r ? show(v, c) : open === false ? '' : '...'}
+                      {r && c < big.columns.length ? show(v, c) : spare || open === false ? '' : '...'}
                     </div>
                   );
                 })}

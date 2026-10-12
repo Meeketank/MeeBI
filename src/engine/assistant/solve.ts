@@ -14,6 +14,7 @@ import { fmt, pct, list, change, cap, labelOf, times, sayScope } from './say';
 import { describeTrend, describeRanking, pointsOf, addsUp, partialLast, pearson, strength } from './charts';
 import { deltaDrivers, sayDelta, standout } from './why';
 import { solveRecords, listRecords } from './records';
+import { askBig } from '../bigStats';
 
 const num = (v: unknown) => (typeof v === 'number' && isFinite(v) ? v : NaN);
 const where = (p: Plan) => sayScope(p.scope);
@@ -241,7 +242,10 @@ export function solvePlan(p: Plan, model: Model): Reply | null {
       const a = other.table && value.table && !value.measure && !other.measure ? model.column(t, value.column!) : null;
       const b = a ? model.column(t, other.column!) : null;
       let rowR: number | null = null;
-      if (a && b) {
+      // a big table: row by row over every row, in DuckDB
+      const big = a && b ? askBig(model, model.table(t), { kind: 'corr', a: value.column!, b: other.column!, filters: p.filters }) : undefined;
+      if (big) { if (big.n >= 10) rowR = big.r; }
+      else if (a && b) {
         const mask = model.masksFor(p.filters).get(t);
         const xs: number[] = [], ys: number[] = [];
         const ca = a.ds.cols[a.idx], cb = b.ds.cols[b.idx];

@@ -2,6 +2,7 @@ import { useStore } from '../../store/store';
 import type { FieldRef, Visual, Table } from '../../engine/types';
 import { newId } from '../../engine/address';
 import { isIdName, profileTable } from '../../engine/understand';
+import { bigColumnTotals, realRows } from '../../engine/bigStats';
 
 export function ensureReport(): { reportId: string; pageId: string } {
   const s = useStore.getState();
@@ -17,25 +18,30 @@ function profile(t: Table) {
   const { model } = useStore.getState();
   const ds = model.dataset(t.id);
   if (!ds) return null;
-  const distinct = (i: number) => new Set(ds.cols[i].map(v => (typeof v === 'string' ? v.toLowerCase() : v))).size;
+  // a big table: totals of every row when they are known (the sheet holds only a preview)
+  const exact = (i: number) => (t.big ? bigColumnTotals(t, ds.headers[i]) : undefined);
+  const distinct = (i: number) => exact(i)?.distinct ?? new Set(ds.cols[i].map(v => (typeof v === 'string' ? v.toLowerCase() : v))).size;
+  const rows = realRows(model, t.id);
   const idLike = (h: string) => isIdName(h) || /id$/.test(h);
   const numsWithScore: { h: string; score: number }[] = [], dates: string[] = [], catsWithD: { h: string; d: number }[] = [], rates: string[] = [];
   ds.headers.forEach((h, i) => {
     if (ds.types[i] === 'number') {
       if (idLike(h) || /^year$/i.test(h)) return;
       if (ds.formats[i]?.includes('%')) { rates.push(h); return; }
-      let sum = 0; for (const v of ds.cols[i]) if (typeof v === 'number') sum += Math.abs(v);
+      let sum = Math.abs(exact(i)?.sum ?? 0); if (!exact(i)) for (const v of ds.cols[i]) if (typeof v === 'number') sum += Math.abs(v);
       const money = /revenue|sales|amount|total|value|profit|income|cost|price|spend|balance/i.test(h) || /[₹$€£]/.test(ds.formats[i] ?? '');
       numsWithScore.push({ h, score: (money ? 1e15 : 0) + sum });
     } else if (ds.types[i] === 'date') dates.push(h);
-    else if (ds.types[i] === 'text' && !idLike(h)) { const d = distinct(i); if (d >= 2 && d <= 60 && d < ds.rowCount) catsWithD.push({ h, d }); }
+    else if (ds.types[i] === 'text' && !idLike(h)) { const d = distinct(i); if (d >= 2 && d <= 60 && d < rows) catsWithD.push({ h, d }); }
   });
   const nums = numsWithScore.sort((a, b) => b.score - a.score).map(x => x.h);
   const cats = catsWithD.sort((a, b) => a.d - b.d).map(x => x.h);
   return { ds, nums, dates, cats, rates };
 }
 
-export function quickChartFromSelection() {
+export async function quickChartFromSelection() {
+  // a big table's columns are judged on all its rows
+  if (useStore.getState().wb.tables.some(t => t.big)) await (await import('../../io/bigStats')).loadAllBigTotals(useStore.getState().model).catch(() => undefined);
   const s = useStore.getState();
   const rg = s.selectedRange();
   const inside = s.wb.tables.find(x => x.sheetId === s.activeSheetId && rg.c1 >= x.c1 && rg.c1 <= x.c2 && rg.r1 >= x.headerRow && rg.r1 <= x.endRow);

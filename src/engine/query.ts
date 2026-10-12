@@ -3,6 +3,7 @@
 import { CellError, isError, type FieldRef, type VisualFilter, type Value, type PivotDef } from './types';
 import { Model, Acc, keyOf, BLANK_KEY, bigAnswers, type CatKey } from './model';
 import { naturalCompare } from './understand';
+import { bigColumnTotals } from './bigStats';
 import { fastGroups, fastTotal, fastMeasure, cachedResult, type FastValue } from './columnar';
 
 /** The columnar fast path and the result cache can be turned off (tests compare both paths). */
@@ -243,12 +244,26 @@ export function cmpSort(a: number | string, b: number | string): number {
 /** Distinct values of a field (for slicers and filter pickers), respecting other filters. */
 export function distinctValues(model: Model, f: FieldRef, filters: VisualFilter[] = [], limit = 2000): CatKey[] {
   if (!f.table || !f.column) return [];
+  // a big table's sheet holds a preview: its values come from every row (the column totals, or DuckDB in a pass)
+  const big = model.table(f.table)?.big ? bigDistinct(model, f, filters, limit) : null;
+  if (big) return big;
   const keys = model.fieldKeys(f);
   if (!keys) return [];
   const mask = model.masksFor(filters).get(f.table);
   const seen = new Map<string, CatKey>();
   for (let i = 0; i < keys.length && seen.size < limit; i++) if (!mask || mask[i]) if (!seen.has(keys[i].key)) seen.set(keys[i].key, keys[i]);
   return [...seen.values()].sort((a, b) => cmpSort(a.sort, b.sort));
+}
+
+/** The values of a big table's column over every row, or null when they are not known here. */
+function bigDistinct(model: Model, f: FieldRef, filters: VisualFilter[], limit: number): CatKey[] | null {
+  const type = model.columnType(f);
+  const tot = !filters.length && !f.dateLevel ? bigColumnTotals(model.table(f.table), f.column!) : undefined;
+  if (tot?.values && (type === 'text' || type === 'bool')) {
+    return tot.values.slice(0, limit).map(v => keyOf(type === 'bool' ? /^true$/i.test(v.label) : v.label, type)).sort((a, b) => cmpSort(a.sort, b.sort));
+  }
+  const res = bigAnswers.lookup?.(model, { category: [f], values: [], filters, maxGroups: limit });
+  return res ? res.rows.map(r => r.keys[0]).filter((k): k is CatKey => !!k).sort((a, b) => cmpSort(a.sort, b.sort)) : null;
 }
 
 // ── Pivot tables ──────────────────────────────────────────────────────────
