@@ -13,6 +13,7 @@ import { analyzeModel, type DimField, type ModelAnalysis } from './recommend';
 import { formatValue } from './format';
 import { BLANK_KEY } from './model';
 import { splitMulti, asOfSerial, type ColumnProfile } from './understand';
+import { askBig, bigColumnTotals } from './bigStats';
 
 export type InsightKind = 'summary' | 'trend' | 'change' | 'spike' | 'dip' | 'top' | 'concentration' | 'rising' | 'falling' | 'correlation' | 'quality'
   | 'bucket' | 'average' | 'share' | 'overdue' | 'outlier' | 'list';
@@ -111,9 +112,11 @@ const fmtNum = (model: Model, f: FieldRef, x: number) => {
   if (fm) return formatValue(x, fm).text;
   return Math.abs(x) >= 100 || Number.isInteger(x) ? Math.round(x).toLocaleString('en-US') : x.toFixed(1);
 };
-const groupRows = (model: Model, d: DimField | FieldRef, v: FieldRef, filters: VisualFilter[]): QueryRow[] =>
-  runQuery(model, { category: ['ref' in d ? d.ref : d], values: [v], filters }).rows
+const groupRows = (model: Model, d: DimField | FieldRef, v: FieldRef, filters: VisualFilter[], maxGroups?: number): QueryRow[] =>
+  runQuery(model, { category: ['ref' in d ? d.ref : d], values: [v], filters, ...(maxGroups ? { maxGroups } : {}) }).rows
     .filter(r => num(r.values[0]) !== null && r.keys[0]?.key !== BLANK_KEY);
+/** On a big table names can run to millions: every group is read, not the first 5,000. */
+const allGroups = (a: ModelAnalysis) => (a.F.big ? 200_000 : undefined);
 const countOf = (a: ModelAnalysis, model: Model, filters: VisualFilter[]) => num(model.fieldValue(a.count.ref, filters)) ?? 0;
 const many = (a: ModelAnalysis, k = 2) => (k === 1 ? a.profile.subject.one : a.profile.subject.many);
 const noun = (a: ModelAnalysis, k: number) => `${k.toLocaleString('en-US')} ${k === 1 ? many(a, 1) : many(a)}`;
@@ -133,7 +136,7 @@ function summaryInsight(a: ModelAnalysis, model: Model, filters: VisualFilter[],
   const bits: string[] = [];
   const e = a.entities.find(x => x.profile?.role === 'entity' && x.distinct < total && entityNoun(x.label) !== a.profile.subject.many);
   if (e) {
-    const k = groupRows(model, e, a.count.ref, filters).length;
+    const k = groupRows(model, e, a.count.ref, filters, allGroups(a)).length;
     if (k > 1) bits.push(`across ${k.toLocaleString('en-US')} ${entityNoun(e.label)}`);
   }
   const money = a.values.find(v => v.profile?.kind === 'money');
@@ -154,14 +157,19 @@ function dueInsights(a: ModelAnalysis, model: Model, filters: VisualFilter[], ou
   if (!ds) return;
   const mask = maskOf(model, a, filters);
   for (const d of a.profile.dueDates.filter(x => x.fillRate >= 0.5).slice(0, 2)) {
-    const col = ds.cols[d.index];
     let past = 0, soon = 0, filled = 0, oldest = Infinity;
-    for (let i = 0; i < col.length; i++) {
-      if (mask && !mask[i]) continue;
-      const v = col[i];
-      if (typeof v !== 'number') continue;
-      filled++;
-      if (v < now) { past++; if (v < oldest) oldest = v; } else if (v <= now + 30) soon++;
+    // a big table: counted over every row in DuckDB
+    const big = askBig(model, a.F, { kind: 'due', column: d.name, now, filters });
+    if (big) { past = big.past; soon = big.soon; filled = big.filled; oldest = big.oldest ?? Infinity; }
+    else {
+      const col = ds.cols[d.index];
+      for (let i = 0; i < col.length; i++) {
+        if (mask && !mask[i]) continue;
+        const v = col[i];
+        if (typeof v !== 'number') continue;
+        filled++;
+        if (v < now) { past++; if (v < oldest) oldest = v; } else if (v <= now + 30) soon++;
+      }
     }
     if (!filled) continue;
     const name = plainName(d.name);
@@ -300,6 +308,18 @@ function outlierInsights(a: ModelAnalysis, model: Model, filters: VisualFilter[]
   const ctx = a.entities[0]?.profile ?? a.profile.categories[0];
   for (const v of [...a.averages.slice(0, 1), ...a.values.filter(x => x.profile?.kind === 'money').slice(0, 1)]) {
     const p = v.profile; if (!p) continue;
+    const f = (x: number) => fmtNum(model, { table: a.F.id, column: p.name }, x);
+    const others = ctx !== label ? ctx : undefined;
+    // a big table: the median and the far values over every row, from DuckDB
+    const big = askBig(model, a.F, { kind: 'robust', column: p.name, labels: [label?.name, others?.name].filter((x): x is string => !!x), filters, high: true, spread: 'range' });
+    if (big) {
+      if (big.n < 12 || !big.far || big.far > big.n * 0.1) continue;
+      const top = big.top[0];
+      const text = (x: Value | undefined) => (x === null || x === undefined ? '' : String(x));
+      const who = [label ? `${label.name.trim()} ${text(top.labels[0])}` : '', others ? text(top.labels[label ? 1 : 0]) : ''].filter(Boolean).join(', ');
+      out.push(outlierInsight(a, p, label, big.far, f, big.median, top.x, who, big.top.slice(1, 4).map(o => o.x)));
+      continue;
+    }
     const col = ds.cols[p.index];
     const xs: { i: number; x: number }[] = [];
     for (let i = 0; i < col.length; i++) { if (mask && !mask[i]) continue; const x = num(col[i]); if (x !== null) xs.push({ i, x }); }
@@ -311,15 +331,18 @@ function outlierInsights(a: ModelAnalysis, model: Model, filters: VisualFilter[]
     if (!far.length || far.length > xs.length * 0.1) continue;
     const top = far[0];
     const name = (c?: ColumnProfile) => (c ? String(ds.cols[c.index][top.i] ?? '') : '');
-    const who = [label ? `${label.name.trim()} ${name(label)}` : '', name(ctx !== label ? ctx : undefined)].filter(Boolean).join(', ');
-    const f = (x: number) => fmtNum(model, { table: a.F.id, column: p.name }, x);
-    out.push({
-      id: iid(), kind: 'outlier', tone: p.kind === 'duration' ? 'bad' : 'neutral', score: 66 + Math.min(14, far.length),
-      title: `${far.length === 1 ? `One ${many(a, 1)} stands out` : `${far.length} ${many(a)} stand out`} on ${p.name.trim()}: up to ${f(top.x)}`,
-      detail: `A typical ${many(a, 1)} has ${f(med)}. The highest is ${who ? `${who} ` : ''}at ${f(top.x)}.${far.length > 1 ? ` Others: ${far.slice(1, 4).map(o => f(o.x)).join(', ')}.` : ''}`,
-      visual: label ? mkVisual({ type: 'table', title: `Highest ${p.name.trim()}`, category: [{ table: a.F.id, column: label.name }], values: [{ table: a.F.id, column: p.name, agg: 'max' }], sort: { by: 'value', dir: 'desc' }, topN: 10 }) : undefined,
-    });
+    const who = [label ? `${label.name.trim()} ${name(label)}` : '', name(others)].filter(Boolean).join(', ');
+    out.push(outlierInsight(a, p, label, far.length, f, med, top.x, who, far.slice(1, 4).map(o => o.x)));
   }
+}
+
+function outlierInsight(a: ModelAnalysis, p: ColumnProfile, label: ColumnProfile | undefined, far: number, f: (x: number) => string, med: number, top: number, who: string, others: number[]): Insight {
+  return {
+    id: iid(), kind: 'outlier', tone: p.kind === 'duration' ? 'bad' : 'neutral', score: 66 + Math.min(14, far),
+    title: `${far === 1 ? `One ${many(a, 1)} stands out` : `${far.toLocaleString('en-US')} ${many(a)} stand out`} on ${p.name.trim()}: up to ${f(top)}`,
+    detail: `A typical ${many(a, 1)} has ${f(med)}. The highest is ${who ? `${who} ` : ''}at ${f(top)}.${others.length ? ` Others: ${others.map(f).join(', ')}.` : ''}`,
+    visual: label ? mkVisual({ type: 'table', title: `Highest ${p.name.trim()}`, category: [{ table: a.F.id, column: label.name }], values: [{ table: a.F.id, column: p.name, agg: 'max' }], sort: { by: 'value', dir: 'desc' }, topN: 10 }) : undefined,
+  };
 }
 
 // ── list columns: most common items ("Java^SQL^Azure") ─────────────────────
@@ -329,6 +352,12 @@ function listInsights(a: ModelAnalysis, model: Model, filters: VisualFilter[], o
   if (!ds) return;
   const mask = maskOf(model, a, filters);
   for (const m of a.profile.multis.slice(0, 2)) {
+    // a big table: the items of every row, counted in DuckDB
+    const big = askBig(model, a.F, { kind: 'list', column: m.name, sep: m.multi!, filters });
+    if (big) {
+      if (big.top.length >= 3 && big.rows) out.push(listInsight(a, m, big.top, big.distinct, big.rows));
+      continue;
+    }
     const counts = new Map<string, { label: string; n: number }>();
     let rows = 0;
     ds.cols[m.index].forEach((v, i) => {
@@ -343,12 +372,17 @@ function listInsights(a: ModelAnalysis, model: Model, filters: VisualFilter[], o
     });
     const top = [...counts.values()].sort((x, y) => y.n - x.n).slice(0, 5);
     if (top.length < 3 || !rows) continue;
-    out.push({
-      id: iid(), kind: 'list', tone: 'neutral', score: 57 + Math.min(10, (top[0].n / rows) * 30),
-      title: `Most common in ${m.name.trim()}: ${top.slice(0, 3).map(t => `${t.label} (${t.n})`).join(', ')}`,
-      detail: `Each row lists several values, so they were counted one by one: ${counts.size.toLocaleString('en-US')} different values over ${rows.toLocaleString('en-US')} ${many(a)}. Next: ${top.slice(3).map(t => `${t.label} (${t.n})`).join(', ')}.`,
-    });
+    out.push(listInsight(a, m, top, counts.size, rows));
   }
+}
+
+function listInsight(a: ModelAnalysis, m: ColumnProfile, top: { label: string; n: number }[], distinct: number, rows: number): Insight {
+  const n = (k: number) => k.toLocaleString('en-US');
+  return {
+    id: iid(), kind: 'list', tone: 'neutral', score: 57 + Math.min(10, (top[0].n / rows) * 30),
+    title: `Most common in ${m.name.trim()}: ${top.slice(0, 3).map(t => `${t.label} (${n(t.n)})`).join(', ')}`,
+    detail: `Each row lists several values, so they were counted one by one: ${n(distinct)} different values over ${n(rows)} ${many(a)}. Next: ${top.slice(3).map(t => `${t.label} (${n(t.n)})`).join(', ')}.`,
+  };
 }
 
 // ── over time ────────────────────────────────────────────────────────────
@@ -367,8 +401,8 @@ function timeInsights(a: ModelAnalysis, model: Model, filters: VisualFilter[], o
   if (monthRows.length >= 3 && a.dateCol) {
     const ds = model.dataset(a.F.id);
     const idx = ds ? ds.headers.indexOf(a.dateCol.name) : -1;
-    let max = -Infinity;
-    if (ds && idx >= 0) for (const v of ds.cols[idx]) if (typeof v === 'number' && v > max) max = v;
+    let max = bigColumnTotals(a.F, a.dateCol.name)?.max ?? -Infinity;
+    if (ds && idx >= 0 && !a.F.big) for (const v of ds.cols[idx]) if (typeof v === 'number' && v > max) max = v;
     const day = isFinite(max) ? new Date(Date.UTC(1899, 11, 30) + Math.floor(max) * 86400000).getUTCDate() : 31;
     if (day < 25) partial = monthRows.pop();
   }
@@ -440,7 +474,7 @@ function contributorInsights(a: ModelAnalysis, model: Model, filters: VisualFilt
     });
   }
   for (const e of a.entities.slice(0, 1)) {
-    const rows = groupRows(model, e, V.ref, filters).sort((x, y) => num(y.values[0])! - num(x.values[0])!);
+    const rows = groupRows(model, e, V.ref, filters, allGroups(a)).sort((x, y) => num(y.values[0])! - num(x.values[0])!);
     if (rows.length < 8) continue;
     const total = rows.reduce((s, r) => s + Math.max(0, num(r.values[0])!), 0);
     if (!total) continue;
@@ -451,7 +485,7 @@ function contributorInsights(a: ModelAnalysis, model: Model, filters: VisualFilt
     out.push({
       id: iid(), kind: 'concentration', tone: sh < 0.3 ? 'bad' : 'neutral',
       title: `The top 5 ${e.label} hold ${share(top5 / total)} of ${name}`,
-      detail: `${rows[0].keys[0].label} leads with ${f(num(rows[0].values[0])!)}, then ${rows.slice(1, 3).map(r => `${r.keys[0].label} (${f(num(r.values[0])!)})`).join(', ')}. ${k} of ${rows.length} (${share(sh)}) make up 80%${sh < 0.3 ? ', so a few matter a lot' : ''}.`,
+      detail: `${rows[0].keys[0].label} leads with ${f(num(rows[0].values[0])!)}, then ${rows.slice(1, 3).map(r => `${r.keys[0].label} (${f(num(r.values[0])!)})`).join(', ')}. ${k.toLocaleString('en-US')} of ${rows.length.toLocaleString('en-US')} (${share(sh)}) make up 80%${sh < 0.3 ? ', so a few matter a lot' : ''}.`,
       score: 50 + (1 - sh) * 30, visual: mkVisual({ type: 'bar', title: `Top 10 ${e.label} by ${V.label}`, category: [e.ref], values: [V.ref], sort: { by: 'value', dir: 'desc' }, topN: 10, format: { showLabels: true } }),
     });
   }
@@ -499,7 +533,7 @@ function correlationInsights(a: ModelAnalysis, model: Model, filters: VisualFilt
   const e = a.entities[0];
   if (!e || a.values.length < 2) return;
   for (const other of a.values.filter(v => v !== V).slice(0, 3)) {
-    const res = runQuery(model, { category: [e.ref], values: [V.ref, other.ref], filters });
+    const res = runQuery(model, { category: [e.ref], values: [V.ref, other.ref], filters, ...(allGroups(a) ? { maxGroups: allGroups(a) } : {}) });
     const pairs = res.rows.map(r => [num(r.values[0]), num(r.values[1])]).filter((p): p is [number, number] => p[0] !== null && p[1] !== null);
     const r = pearson(pairs.map(p => p[0]), pairs.map(p => p[1]));
     if (Math.abs(r) < 0.7 || pairs.length < 8) continue;

@@ -90,11 +90,16 @@ export function computeNow<T>(model: Model, gen: number, key: string, compute: (
   return v;
 }
 
+/** Work running with the big-data engine, by job, so two visuals asking for the same thing share it. */
+const bigRunning = new Map<string, Promise<void>>();
+
 /**
  * A value worked out off the render path. Returns the result when it is ready; until then the
  * previous result for this visual (so filtering does not blank a chart) and `pending: true`.
+ * With `big` (a number of rounds), a workbook with big tables works it out with every row of them:
+ * the computation runs in passes (io/bigTables withBigAnswers) that DuckDB answers between.
  */
-export function useScheduled<T>(key: string, compute: () => T, enabled = true): { value: T | undefined; pending: boolean } {
+export function useScheduled<T>(key: string, compute: () => T, enabled = true, opts: { big?: number } = {}): { value: T | undefined; pending: boolean } {
   const model = useStore(s => s.model);
   const gen = useStore(s => s.gen);
   const [, bump] = useReducer((n: number) => n + 1, 0);
@@ -109,15 +114,27 @@ export function useScheduled<T>(key: string, compute: () => T, enabled = true): 
     let set = listeners.get(jobKey);
     if (!set) { set = new Set(); listeners.set(jobKey, set); }
     set.add(bump);
+    const done = () => { const ls = listeners.get(jobKey); listeners.delete(jobKey); ls?.forEach(f => f()); };
+    if (opts.big && model.wb.tables.some(t => t.big)) {
+      if (!bigRunning.has(jobKey)) {
+        const run = () => latest.current();
+        const job = import('../../io/bigTables')
+          .then(({ withBigAnswers }) => withBigAnswers(model, run, opts.big))
+          // the big-data engine could not answer: the preview's result, as before
+          .catch(e => { console.error(e); return run(); })
+          .then(v => { const m = store(model, gen); if (m.size > 400) m.clear(); m.set(key, v); })
+          .finally(() => { bigRunning.delete(jobKey); done(); });
+        bigRunning.set(jobKey, job);
+      }
+      return () => { listeners.get(jobKey)?.delete(bump); };
+    }
     enqueue(jobKey, () => {
       const m = store(model, gen);
       if (!m.has(key)) { const v = latest.current(); if (m.size > 400) m.clear(); m.set(key, v); }
-      const ls = listeners.get(jobKey);
-      listeners.delete(jobKey);
-      ls?.forEach(f => f());
+      done();
     });
     return () => { listeners.get(jobKey)?.delete(bump); };
-  }, [key, gen, model, ready]);
+  }, [key, gen, model, ready]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!enabled) return { value: undefined, pending: false };
   if (ready) { const v = map.get(key) as T; last.current = v; return { value: v, pending: false }; }
   return { value: last.current, pending: true };

@@ -29,7 +29,8 @@ export function useFieldCatalog() {
     const ds = model.dataset(t.id);
     return {
       table: t,
-      rows: ds?.rowCount ?? 0,
+      // a big table's sheet holds a preview; the count is of every row
+      rows: t.big?.rows ?? ds?.rowCount ?? 0,
       columns: (ds?.headers ?? []).map((h, i) => ({ name: h, type: ds!.types[i] })),
       measures: measures.filter(m => m.tableId === t.id),
     };
@@ -101,7 +102,7 @@ export function FieldList({ onPick, compact }: { onPick?: (f: FieldRef, type: Co
                 {isClosed ? <ChevronRight className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
                 <Table2 className="h-3.5 w-3.5 text-blue-600" />
                 <span className="flex-1 truncate">{table.name}</span>
-                {!compact && <span className="font-normal text-slate-400">{rows}</span>}
+                {!compact && <span className="font-normal text-slate-400">{rows.toLocaleString()}</span>}
               </button>
               {!isClosed && (
                 <div className="ml-4">

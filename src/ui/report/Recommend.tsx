@@ -11,6 +11,8 @@ import { showMe, type Suggestion } from '../../engine/showMe';
 import { profileWorkbook, type ColumnProfile } from '../../engine/understand';
 import { VISUAL_LABEL } from './visualData';
 import { ensureReport } from './quick';
+import { useBigTotals } from './bigVisual';
+import { bigTotalsVersion } from '../../engine/bigStats';
 
 const BASE_W = 1000, ROW = 34, GAP = 8;
 
@@ -75,7 +77,9 @@ export function applyPlan(plan: DashboardPlan, opts: { navigate?: boolean } = {}
 export function RecommendDialog({ onClose }: { onClose: () => void }) {
   const wb = useStore(s => s.wb);
   const model = useStore(s => s.model);
-  const plans = useMemo(() => recommendDashboards(wb, model), [wb.tables, wb.relationships, wb.measures, model]); // eslint-disable-line react-hooks/exhaustive-deps
+  // a big table is profiled from the totals of all its rows, so the plans wait for them
+  const ready = useBigTotals();
+  const plans = useMemo(() => (ready ? recommendDashboards(wb, model) : []), [wb.tables, wb.relationships, wb.measures, model, ready, bigTotalsVersion()]); // eslint-disable-line react-hooks/exhaustive-deps
   const [done, setDone] = useState<Set<string>>(new Set());
   const [desc, setDesc] = useState('');
   const [pickFields, setPickFields] = useState(false);
@@ -132,7 +136,12 @@ export function RecommendDialog({ onClose }: { onClose: () => void }) {
           ))}
         </div>
       )}
-      {!plans.length ? (
+      {!ready ? (
+        <div className="space-y-3 py-2" role="status" aria-label="Reading the data">
+          <div className="text-sm text-slate-500">Reading all {wb.tables.reduce((n, t) => n + (t.big?.rows ?? 0), 0).toLocaleString()} rows to design dashboards for them…</div>
+          <div className="grid grid-cols-2 gap-4">{Array.from({ length: 2 }, (_, i) => <div key={i} className="h-56 rounded-xl mb-skeleton" />)}</div>
+        </div>
+      ) : !plans.length ? (
         <EmptyState icon={<LayoutDashboard className="h-6 w-6" />} title="Nothing to recommend yet">Open or import data first. As soon as there is a table, MeeBI designs dashboards for it.</EmptyState>
       ) : (
         <div className="grid gap-4 md:grid-cols-2">

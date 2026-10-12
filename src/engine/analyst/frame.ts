@@ -6,6 +6,7 @@ import type { Model } from '../model';
 import type { Value } from '../types';
 import { profileWorkbook, type ColumnProfile, type TableProfile } from '../understand';
 import { serialToParts } from '../values';
+import { askBig, bigStats } from '../bigStats';
 
 // ── business concepts and the column names that carry them ───────────────
 
@@ -110,27 +111,37 @@ export interface Col {
   combine?: (idx: number[]) => number;
 }
 
-const SHARED = new WeakMap<TableProfile, { n: number; cols: Col[]; num: Map<string, Float64Array>; txt: Map<string, string[]>; implied: Map<string, Col> }>();
+const SHARED = new WeakMap<TableProfile, { n: number; cols: Col[]; num: Map<string, Float64Array>; txt: Map<string, string[]>; implied: Map<string, Col>; epoch: number; sample?: { n: number; of: number } }>();
+
+/** Rows of a big table the analyst reads: a uniform random sample (its sheet holds only the first rows). */
+export const BIG_SAMPLE_ROWS = 200_000;
 
 export class Frame {
   readonly n: number;
   readonly cols: Col[];
+  /** for a big table, the random sample of its rows the frame holds (n of how many) */
+  readonly sample?: { n: number; of: number };
   private numCache = new Map<string, Float64Array>();
   private txtCache = new Map<string, string[]>();
   private used = new Map<string, string>();
   constructor(public profile: TableProfile, model: Model) {
     // the columns and worked-out figures are built once per profile (the profile is kept until the data
     // changes), so asking several questions, or one question tried several ways, doesn't redo them
+    // (a big table's frame lasts one round of a pass: the next round may have its sample)
+    const big = profile.table.big;
     const hit = SHARED.get(profile);
-    if (hit) {
-      this.n = hit.n; this.cols = hit.cols; this.numCache = hit.num; this.txtCache = hit.txt; this.implied = hit.implied;
+    if (hit && (!big || hit.epoch === bigStats.epoch)) {
+      this.n = hit.n; this.cols = hit.cols; this.numCache = hit.num; this.txtCache = hit.txt; this.implied = hit.implied; this.sample = hit.sample;
       return;
     }
     const ds = model.dataset(profile.table.id)!;
-    this.n = ds.rowCount;
-    this.cols = ds.headers.map((h, i) => ({ name: h, p: profile.columns[i], raw: ds.cols[i] }));
+    // a big table: a random sample of every row, from DuckDB, when a pass has it (else the preview)
+    const s = big ? askBig(model, profile.table, { kind: 'sample', columns: ds.headers, filters: [], rows: BIG_SAMPLE_ROWS }) : undefined;
+    this.n = s ? s.n : ds.rowCount;
+    this.cols = ds.headers.map((h, i) => ({ name: h, p: profile.columns[i], raw: s ? s.cols[i] : ds.cols[i] }));
+    if (s && s.n < s.of) this.sample = { n: s.n, of: s.of };
     this.derive();
-    SHARED.set(profile, { n: this.n, cols: this.cols, num: this.numCache, txt: this.txtCache, implied: this.implied });
+    SHARED.set(profile, { n: this.n, cols: this.cols, num: this.numCache, txt: this.txtCache, implied: this.implied, epoch: bigStats.epoch, sample: this.sample });
   }
   /** The real columns, without the ones MeeBI worked out. */
   get sheetCols(): Col[] { return this.cols.filter(c => !c.virtual); }

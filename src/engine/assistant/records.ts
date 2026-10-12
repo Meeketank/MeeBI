@@ -11,6 +11,7 @@ import type { Plan } from './read';
 import type { Reply } from './types';
 import { fmt, list, cap, sayScope } from './say';
 import { formatValue } from '../format';
+import { askBig, realRows } from '../bigStats';
 
 /** The column that names each row: a name-like column with a different value on (nearly) every row, else the ID. */
 export function labelColumn(prof: TableProfile): ColumnProfile | undefined {
@@ -60,37 +61,63 @@ function rowsOf(model: Model, p: Plan): number[] {
 
 const text = (v: Value): string => (v === null || v === undefined ? '' : typeof v === 'object' && 'code' in v ? v.code : String(v).trim());
 
-/** "Ravi Sharma (E1043)" when the name column has repeats and an ID tells them apart. */
-function namer(model: Model, p: Plan, prof: TableProfile, label: ColumnProfile): (i: number) => string {
+/** A cell of a row, by column name: the rows in memory, or rows read from a big table. */
+type Cell = (column: string, i: number) => Value;
+function cellsOf(model: Model, p: Plan): Cell {
   const ds = model.dataset(p.table)!;
-  const li = ds.headers.indexOf(label.name);
-  const id = prof.idCol && prof.idCol.name !== label.name ? ds.headers.indexOf(prof.idCol.name) : -1;
+  const at = new Map<string, number>();
+  return (column, i) => {
+    let c = at.get(column);
+    if (c === undefined) { c = ds.headers.indexOf(column); at.set(column, c); }
+    return ds.cols[c]?.[i] ?? null;
+  };
+}
+
+/** "Ravi Sharma (E1043)" when the name column has repeats and an ID tells them apart. */
+function namer(cell: Cell, prof: TableProfile, label: ColumnProfile): (i: number) => string {
+  const id = prof.idCol && prof.idCol.name !== label.name ? prof.idCol.name : null;
   const repeats = label.distinct < label.filled;
   // a bare number ("1248") reads better with its heading ("Row ID 1248")
   const numbery = label.type === 'number' || label.role === 'id' || label.top.every(t => /^[\d\s.-]+$/.test(t.label));
   return i => {
-    const raw = text(ds.cols[li][i]);
+    const raw = text(cell(label.name, i));
     const name = raw ? (numbery ? `${label.name} ${raw}` : raw) : `row ${i + 2}`;
-    return repeats && id >= 0 ? `${name} (${text(ds.cols[id][i])})` : name;
+    return repeats && id ? `${name} (${text(cell(id, i))})` : name;
   };
 }
 
-/** A few other things the data says about a row: its categories and dates, not its IDs or long text. */
-function detailsOf(model: Model, p: Plan, prof: TableProfile, i: number, skip: Set<string>): string {
-  const ds = model.dataset(p.table)!;
+/** The columns detailsOf reads. */
+function detailColumns(prof: TableProfile, skip: Set<string>): ColumnProfile[] {
   // other names and IDs first (the order a line belongs to, the customer), then categories, dates and numbers
   const names = prof.columns.filter(c => !skip.has(c.name) && c.type === 'text' && (c.role === 'entity' || c.role === 'id') && c.fillRate > 0.5).slice(0, 2);
   const rest = prof.columns.filter(c => !skip.has(c.name) && c.fillRate > 0.3 && (c.role === 'category' || c.role === 'flag' || c.role === 'bucket' || c.role === 'date' || (c.role === 'measure' && c.type === 'number')))
     .sort((a, b) => b.useful - a.useful).slice(0, 5 - names.length);
+  return [...names, ...rest];
+}
+
+/** A few other things the data says about a row: its categories and dates, not its IDs or long text. */
+function detailsOf(model: Model, p: Plan, prof: TableProfile, cell: Cell, i: number, skip: Set<string>): string {
   const parts: string[] = [];
-  for (const c of [...names, ...rest]) {
-    const v = ds.cols[ds.headers.indexOf(c.name)][i];
+  for (const c of detailColumns(prof, skip)) {
+    const v = cell(c.name, i);
     if (v === null || v === '') continue;
     const shown = c.type === 'date' && typeof v === 'number' ? formatValue(v, model.fieldFormat({ table: p.table, column: c.name }) || 'dd-mm-yyyy').text
       : c.type === 'number' ? fmt(model, { table: p.table, column: c.name, agg: 'sum' }, v) : text(v);
     parts.push(`${c.name} ${shown}`);
   }
   return parts.length ? `${list(parts)}` : '';
+}
+
+/**
+ * Rows of a big table from DuckDB (the sheet holds only a preview): how many pass the plan's filters,
+ * the first `limit` of them (sorted by `order`), and their cells. Undefined until a pass has them.
+ */
+function bigRecords(model: Model, p: Plan, prof: TableProfile, label: ColumnProfile, more: string[], order: { column: string; desc: boolean } | undefined, limit: number) {
+  const columns = [...new Set([label.name, ...(prof.idCol ? [prof.idCol.name] : []), ...more])];
+  const r = askBig(model, model.table(p.table), { kind: 'records', columns, filters: p.filters, order, limit });
+  if (!r) return undefined;
+  const cell: Cell = (column, i) => { const c = columns.indexOf(column); return c < 0 ? null : r.rows[i]?.[c] ?? null; };
+  return { count: r.count, avg: r.avg, rows: r.rows.map((_, i) => i), cell };
 }
 
 /** "who has the highest bill rate", "top 3 employees by experience": the rows themselves, ties included. */
@@ -103,23 +130,27 @@ export function solveRecords(p: Plan, model: Model, prof: TableProfile): Reply |
   if (vi < 0) return null;
   const one = prof.subject.one === 'row' ? 'record' : prof.subject.one;
   const many = prof.subject.many === 'rows' ? 'records' : prof.subject.many;
-  const name = namer(model, p, prof, label);
+  const skip = new Set([label.name, value.column, prof.idCol?.name ?? '']);
+  const desc = p.dir !== 'asc';
+  // a big table: the top rows of all of them, sorted in DuckDB
+  const big = ds.table.big ? bigRecords(model, p, prof, label, [value.column, ...detailColumns(prof, skip).map(c => c.name)], { column: value.column, desc }, 200) : undefined;
+  const cell = big?.cell ?? cellsOf(model, p);
+  const name = namer(cell, prof, label);
   const field: FieldRef = { table: p.table, column: value.column, agg: 'sum' };
   // a date ("who joined first") reads as a date, and its ends are the earliest and latest
   const isDate = model.columnType({ table: p.table, column: value.column }) === 'date';
   const f = (x: number) => (isDate ? formatValue(x, model.fieldFormat({ table: p.table, column: value.column }) || 'dd-mm-yyyy').text : fmt(model, field, x));
   const where = sayScope(p.scope);
-  const rows = rowsOf(model, p).filter(i => typeof ds.cols[vi][i] === 'number');
+  const rows = big ? big.rows : rowsOf(model, p).filter(i => typeof ds.cols[vi][i] === 'number');
   const topic = { values: p.values, dim: { table: p.table, column: label.name }, filters: p.filters, plan: p };
   if (!rows.length) return { text: `No ${many}${where} have a ${value.column} to compare.`, points: [], followUps: [], confidence: 0.8, topic };
-  const desc = p.dir !== 'asc';
-  const num = (i: number) => ds.cols[vi][i] as number;
-  rows.sort((a, b) => (desc ? num(b) - num(a) : num(a) - num(b)));
+  const num = big ? (i: number) => cell(value.column!, i) as number : (i: number) => ds.cols[vi][i] as number;
+  if (!big) rows.sort((a, b) => (desc ? num(b) - num(a) : num(a) - num(b)));
+  const count = big?.count ?? rows.length;
   const n = Math.max(1, Math.min(p.n ?? 1, 50));
   const most = isDate ? (desc ? 'latest' : 'earliest') : desc ? 'highest' : 'lowest';
   const col = value.column.replace(/\s*\([^)]*\)\s*$/, '');
-  const skip = new Set([label.name, value.column, prof.idCol?.name ?? '']);
-  const avg = rows.reduce((t, i) => t + num(i), 0) / rows.length;
+  const avg = big?.avg ?? rows.reduce((t, i) => t + num(i), 0) / rows.length;
   const points: string[] = [];
   if (n === 1) {
     const best = num(rows[0]);
@@ -127,7 +158,7 @@ export function solveRecords(p: Plan, model: Model, prof: TableProfile): Reply |
     let text: string;
     if (tied.length === 1) {
       text = `${name(rows[0])} has the ${most} ${col}${where}: ${f(best)}.`;
-      const d = detailsOf(model, p, prof, rows[0], skip);
+      const d = detailsOf(model, p, prof, cell, rows[0], skip);
       if (d) points.push(`${one === 'record' ? 'Details' : `${cap(one)} details`}: ${d}.`);
       const next = rows[1];
       if (next !== undefined) points.push(`Next is ${name(next)} at ${f(num(next))}.`);
@@ -137,7 +168,7 @@ export function solveRecords(p: Plan, model: Model, prof: TableProfile): Reply |
       const after = rows.find(i => num(i) !== best);
       if (after !== undefined) points.push(`After them comes ${name(after)} at ${f(num(after))}.`);
     }
-    if (!isDate) points.push(`The average across ${rows.length.toLocaleString('en-US')} ${rows.length === 1 ? one : many}${where} is ${f(avg)}.`);
+    if (!isDate) points.push(`The average across ${count.toLocaleString('en-US')} ${count === 1 ? one : many}${where} is ${f(avg)}.`);
     return { text, points, followUps: isDate ? [`${desc ? 'earliest' : 'latest'} ${col.toLowerCase()} ${one}`] : [`top 5 ${many} by ${col.toLowerCase()}`, `${desc ? 'lowest' : 'highest'} ${col.toLowerCase()} ${one}`], confidence: 0.9, topic: { ...topic, lead: undefined } };
   }
   const top = rows.slice(0, n);
@@ -146,7 +177,7 @@ export function solveRecords(p: Plan, model: Model, prof: TableProfile): Reply |
   const extra = rows.slice(n).filter(i => num(i) === edge);
   const text = `The ${n} ${many}${where} with the ${most} ${col} are ${list(top.map(i => `${name(i)} at ${f(num(i))}`))}.`;
   if (extra.length) points.push(`${extra.length} more ${extra.length === 1 ? one : many} also ${extra.length === 1 ? 'has' : 'have'} ${f(edge)}: ${list(extra.slice(0, 6).map(name).concat(extra.length > 6 ? [`${extra.length - 6} others`] : []))}.`);
-  if (!isDate) points.push(`The average across ${rows.length.toLocaleString('en-US')} ${many}${where} is ${f(avg)}.`);
+  if (!isDate) points.push(`The average across ${count.toLocaleString('en-US')} ${many}${where} is ${f(avg)}.`);
   return { text, points, followUps: [`${isDate ? (desc ? 'earliest' : 'latest') : desc ? 'lowest' : 'highest'} ${col.toLowerCase()} ${one}`], confidence: 0.9, topic };
 }
 
@@ -157,15 +188,18 @@ export function listRecords(p: Plan, model: Model, prof: TableProfile): Reply | 
   if (!ds || !label || !p.filters.length) return null;
   const one = prof.subject.one === 'row' ? 'record' : prof.subject.one;
   const many = prof.subject.many === 'rows' ? 'records' : prof.subject.many;
-  const rows = rowsOf(model, p);
-  const name = namer(model, p, prof, label);
+  // a big table: how many of all its rows match, and the first of them, from DuckDB
+  const big = ds.table.big ? bigRecords(model, p, prof, label, [], undefined, 12) : undefined;
+  const rows = big?.rows ?? rowsOf(model, p);
+  const count = big?.count ?? rows.length;
+  const name = namer(big?.cell ?? cellsOf(model, p), prof, label);
   const where = sayScope(p.scope);
   const topic = { values: p.values, dim: { table: p.table, column: label.name }, filters: p.filters, plan: p };
-  if (!rows.length) return { text: `No ${many} match${where}.`, points: [], followUps: [], confidence: 0.85, topic };
+  if (!count) return { text: `No ${many} match${where}.`, points: [], followUps: [], confidence: 0.85, topic };
   const shown = rows.slice(0, 12).map(name);
-  const text = `${rows.length.toLocaleString('en-US')} ${rows.length === 1 ? one : many} match${rows.length === 1 ? 'es' : ''}${where}: ${list(rows.length > 12 ? [...shown, `${(rows.length - 12).toLocaleString('en-US')} more`] : shown)}.`;
+  const text = `${count.toLocaleString('en-US')} ${count === 1 ? one : many} match${count === 1 ? 'es' : ''}${where}: ${list(count > 12 ? [...shown, `${(count - 12).toLocaleString('en-US')} more`] : shown)}.`;
   const points: string[] = [];
-  const total = ds.rowCount;
-  if (total) points.push(`That is ${((rows.length / total) * 100).toFixed(1).replace(/\.0$/, '')}% of all ${total.toLocaleString('en-US')} ${many}.`);
+  const total = realRows(model, p.table);
+  if (total) points.push(`That is ${((count / total) * 100).toFixed(1).replace(/\.0$/, '')}% of all ${total.toLocaleString('en-US')} ${many}.`);
   return { text, points, followUps: [`how many ${many}${where}`], confidence: 0.85, topic };
 }

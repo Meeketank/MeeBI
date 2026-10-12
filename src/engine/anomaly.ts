@@ -11,6 +11,7 @@ import type { Value } from './types';
 import type { Model } from './model';
 import { profileWorkbook, type ColumnProfile, type TableProfile } from './understand';
 import { formatValue } from './format';
+import { askBig } from './bigStats';
 
 export type AnomalyKind = 'outlier' | 'spike' | 'dip' | 'shift' | 'correlation' | 'seasonality' | 'weekday';
 
@@ -201,6 +202,22 @@ function outliers(model: Model, tp: TableProfile, out: Anomaly[]) {
   const ds = model.dataset(tp.table.id)!;
   const label = tp.idCol ?? tp.entities[0] ?? tp.categories[0];
   for (const p of tp.measures.filter(worth).slice(0, 8)) {
+    // a big table: the median and the furthest values over every row, from DuckDB
+    const big = askBig(model, tp.table, { kind: 'robust', column: p.name, labels: label ? [label.name] : [], filters: [], spread: 'mean' });
+    if (big) {
+      if (big.n < 12 || !big.far || big.far > big.n * 0.05) continue;
+      const top = big.top[0];
+      const f = (x: number) => fmt(model, p, tp.table.name, x);
+      const name = (o: typeof top) => (label && o.labels[0] !== null && o.labels[0] !== undefined ? String(o.labels[0]).trim() : '');
+      const who = name(top);
+      out.push({
+        id: aid(), kind: 'outlier', table: tp.table.name, score: 60 + Math.min(25, big.far * 2 + Math.abs(top.z)),
+        title: `${big.far.toLocaleString()} unusual ${p.name.trim()} value${big.far > 1 ? 's' : ''} in ${tp.table.name}`,
+        detail: `Typical is ${f(big.median)}. The most extreme is ${f(top.x)}${who ? ` (${label!.name.trim()} ${who})` : ''}, out of ${big.n.toLocaleString()} rows.${big.high && big.low ? ` ${big.high.toLocaleString()} high and ${big.low.toLocaleString()} low.` : ''}`,
+        series: big.top.map((o, i) => ({ label: name(o) || `Value ${i + 1}`, value: o.x, flag: true })),
+      });
+      continue;
+    }
     const col = ds.cols[p.index];
     const xs: { i: number; x: number }[] = [];
     col.forEach((v, i) => { const x = num(v); if (x !== null) xs.push({ i, x }); });
@@ -236,6 +253,11 @@ export function monthly(dates: Value[], vals: Value[] | null, agg: 'sum' | 'avg'
     const a = acc.get(k) ?? { s: 0, n: 0 };
     a.s += x; a.n++; acc.set(k, a);
   }
+  return monthSeries(acc, agg);
+}
+
+/** Totals and counts per month (y * 12 + month) as a series, oldest first, with empty months filled in. */
+export function monthSeries(acc: Map<number, { s: number; n: number }>, agg: 'sum' | 'avg' | 'count'): { key: number; label: string; value: number }[] {
   if (!acc.size) return [];
   const keys = [...acc.keys()].sort((a, b) => a - b);
   const out: { key: number; label: string; value: number }[] = [];
@@ -258,14 +280,21 @@ function timePatterns(model: Model, tp: TableProfile, out: Anomaly[]) {
   ];
   if (!subjects.length) subjects.push({ name: `Number of ${tp.subject.many}`, agg: 'count' });
   for (const s of subjects) {
-    const ser = monthly(dcol, s.p ? ds.cols[s.p.index] : null, s.agg);
+    // a big table: the months of every row, from DuckDB
+    const big = askBig(model, tp.table, { kind: 'months', date: date.name, value: s.p?.name });
+    const ser = big ? monthSeries(new Map(big.filter(m => m.n > 0).map(m => [m.key, { s: m.sum, n: m.n }])), s.agg) : monthly(dcol, s.p ? ds.cols[s.p.index] : null, s.agg);
     // a last month that stops early would look like a collapse: leave it out
     // (only when the last month has fewer dates in it than a usual month; monthly data dated the 1st is complete)
-    const daysIn = new Map<number, Set<number>>();
-    for (const v of dcol) { const d = num(v); if (d === null) continue; const { y, m } = ymOf(d); const k = y * 12 + m; if (!daysIn.has(k)) daysIn.set(k, new Set()); daysIn.get(k)!.add(Math.floor(d)); }
+    const daysIn = new Map<number, number>();
+    if (big) for (const m of big) daysIn.set(m.key, m.days);
+    else {
+      const sets = new Map<number, Set<number>>();
+      for (const v of dcol) { const d = num(v); if (d === null) continue; const { y, m } = ymOf(d); const k = y * 12 + m; if (!sets.has(k)) sets.set(k, new Set()); sets.get(k)!.add(Math.floor(d)); }
+      for (const [k, v] of sets) daysIn.set(k, v.size);
+    }
     const lastKey = Math.max(...daysIn.keys());
-    const usualDays = median([...daysIn.entries()].filter(([k]) => k !== lastKey).map(([, v]) => v.size));
-    if (ser.length > 3 && s.agg !== 'avg' && (daysIn.get(lastKey)?.size ?? 0) < usualDays * 0.8) ser.pop();
+    const usualDays = median([...daysIn.entries()].filter(([k]) => k !== lastKey).map(([, v]) => v));
+    if (ser.length > 3 && s.agg !== 'avg' && (daysIn.get(lastKey) ?? 0) < usualDays * 0.8) ser.pop();
     const f = (x: number) => (s.p ? fmt(model, s.p, tp.table.name, x) : formatValue(x, '#,##0').text);
     const ys = ser.map(x => x.value);
     const what = s.agg === 'avg' ? `average ${s.name}` : s.agg === 'count' ? s.name.toLowerCase() : s.name;
@@ -323,7 +352,11 @@ function timePatterns(model: Model, tp: TableProfile, out: Anomaly[]) {
       }
     }
     // days of the week, for data with dates on most days
-    if (s === subjects[0] && s.agg !== 'avg') weekdays(dcol, s.p ? ds.cols[s.p.index] : null, what, f, base.table, out);
+    if (s === subjects[0] && s.agg !== 'avg') {
+      const bigDays = big ? askBig(model, tp.table, { kind: 'days', date: date.name, value: s.p?.name }) : undefined;
+      if (bigDays) weekdayPattern(new Map(bigDays.map(d => [d.day, d.sum])), what, f, base.table, out);
+      else if (!big) weekdays(dcol, s.p ? ds.cols[s.p.index] : null, what, f, base.table, out);
+    }
   }
 }
 
@@ -334,6 +367,11 @@ function weekdays(dates: Value[], vals: Value[] | null, what: string, f: (x: num
     const x = vals ? num(vals[i]) : 1; if (x === null) continue;
     days.set(Math.floor(d), (days.get(Math.floor(d)) ?? 0) + x);
   }
+  weekdayPattern(days, what, f, table, out);
+}
+
+/** Days of the week from the total of each day (its serial), for data with dates on most days. */
+function weekdayPattern(days: Map<number, number>, what: string, f: (x: number) => string, table: string, out: Anomaly[]) {
   if (days.size < 56) return;
   const keys = [...days.keys()].sort((a, b) => a - b);
   const span = keys[keys.length - 1] - keys[0] + 1;
@@ -358,20 +396,29 @@ function correlations(model: Model, tp: TableProfile, out: Anomaly[]) {
   const ms = tp.measures.filter(worth).slice(0, 6);
   const found: Anomaly[] = [];
   for (let i = 0; i < ms.length; i++) for (let j = i + 1; j < ms.length; j++) {
-    const a: number[] = [], b: number[] = [];
-    const ca = ds.cols[ms[i].index], cb = ds.cols[ms[j].index];
-    for (let k = 0; k < ca.length; k++) { const x = num(ca[k]), y = num(cb[k]); if (x !== null && y !== null) { a.push(x); b.push(y); } }
-    if (a.length < 10) continue;
-    // unusual rows (reported above as outliers) would swamp the relationship
-    const za = robustZ(a), zb = robustZ(b);
-    const keep = a.map((_, k) => Math.abs(za[k]) <= 3.5 && Math.abs(zb[k]) <= 3.5);
-    const r = pearson(a.filter((_, k) => keep[k]), b.filter((_, k) => keep[k]));
+    let n: number, r: number;
+    // a big table: worked out over every row in DuckDB
+    const big = askBig(model, tp.table, { kind: 'corr', a: ms[i].name, b: ms[j].name, filters: [], trim: true });
+    if (big) {
+      if (big.n < 10) continue;
+      ({ n, r } = big);
+    } else {
+      const a: number[] = [], b: number[] = [];
+      const ca = ds.cols[ms[i].index], cb = ds.cols[ms[j].index];
+      for (let k = 0; k < ca.length; k++) { const x = num(ca[k]), y = num(cb[k]); if (x !== null && y !== null) { a.push(x); b.push(y); } }
+      if (a.length < 10) continue;
+      // unusual rows (reported above as outliers) would swamp the relationship
+      const za = robustZ(a), zb = robustZ(b);
+      const keep = a.map((_, k) => Math.abs(za[k]) <= 3.5 && Math.abs(zb[k]) <= 3.5);
+      n = a.length;
+      r = pearson(a.filter((_, k) => keep[k]), b.filter((_, k) => keep[k]));
+    }
     if (Math.abs(r) < 0.5 || Math.abs(r) > 0.9999) continue;
     const strength = Math.abs(r) >= 0.8 ? 'strongly' : 'clearly';
     found.push({
       id: aid(), kind: 'correlation', table: tp.table.name, score: 40 + Math.abs(r) * 30,
       title: `${ms[i].name.trim()} and ${ms[j].name.trim()} ${r > 0 ? 'rise together' : 'move in opposite directions'} (r = ${r.toFixed(2)})`,
-      detail: `Across ${a.length.toLocaleString()} ${tp.subject.many}, they are ${strength} ${r > 0 ? 'positively' : 'negatively'} related; ${Math.round(r * r * 100)}% of the ups and downs in one line up with the other.`,
+      detail: `Across ${n.toLocaleString()} ${tp.subject.many}, they are ${strength} ${r > 0 ? 'positively' : 'negatively'} related; ${Math.round(r * r * 100)}% of the ups and downs in one line up with the other.`,
     });
   }
   out.push(...found.sort((x, y) => y.score - x.score).slice(0, 3));

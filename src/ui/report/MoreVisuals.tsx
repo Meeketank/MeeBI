@@ -16,6 +16,7 @@ import { toggleSelection } from '../../engine/reportOps';
 import { histogram, boxStats, niceStep, quantile, type BoxStats, type Bin } from '../../engine/vizStats';
 import { readRows } from '../../engine/rows';
 import { keyInfluencers, sayInfluencer, type InfluenceResult, type Influencer } from '../../engine/influencers';
+import { sampleNote } from '../../engine/bigStats';
 import { converse, starters } from '../../engine/assistant';
 import { serialToParts } from '../../engine/values';
 import { useScheduled } from './schedule';
@@ -521,8 +522,8 @@ function BulletVisual({ v, res, fmt, cross, onCross, onPointMenu, onHoverPoint }
 // ── Row-level visuals: histogram, box plot, key influencers ─────────────
 
 type RowOut =
-  | { kind: 'histogram'; bins: Bin[]; keys: string[][]; n: number; mean: number; median: number; error?: string }
-  | { kind: 'boxPlot'; groups: { key?: string; label: string; stats: BoxStats }[]; more: number; error?: string }
+  | { kind: 'histogram'; bins: Bin[]; keys: string[][]; n: number; mean: number; median: number; error?: string; sample?: { n: number; of: number } }
+  | { kind: 'boxPlot'; groups: { key?: string; label: string; stats: BoxStats }[]; more: number; error?: string; sample?: { n: number; of: number } }
   | { kind: 'keyInfluencers'; result: InfluenceResult; error?: string }
   | { kind: 'error'; error: string };
 
@@ -552,7 +553,7 @@ export function rowVisualData(model: Model, v: Visual, filters: VisualFilter[]):
       const k = set.cols[0].keys?.[i]?.key;
       if (k && keys[bi].size < 20000) keys[bi].add(k);
     });
-    return { kind: 'histogram', bins, keys: keys.map(s => [...s]), n: nums.length, mean: nums.reduce((a, b) => a + b, 0) / Math.max(1, nums.length), median: quantile(nums, 0.5) };
+    return { kind: 'histogram', bins, keys: keys.map(s => [...s]), n: nums.length, mean: nums.reduce((a, b) => a + b, 0) / Math.max(1, nums.length), median: quantile(nums, 0.5), sample: set.sample };
   }
   const groups = new Map<string, { key?: string; label: string; sort: number | string; xs: number[] }>();
   xs.forEach((x, i) => {
@@ -565,13 +566,13 @@ export function rowVisualData(model: Model, v: Visual, filters: VisualFilter[]):
   });
   const all = [...groups.values()].sort((a, b) => b.xs.length - a.xs.length);
   const kept = all.slice(0, 40).sort((a, b) => cmpSort(a.sort, b.sort));
-  return { kind: 'boxPlot', groups: kept.map(g => ({ key: g.key, label: g.label, stats: boxStats(g.xs)! })), more: all.length - kept.length };
+  return { kind: 'boxPlot', groups: kept.map(g => ({ key: g.key, label: g.label, stats: boxStats(g.xs)! })), more: all.length - kept.length, sample: set.sample };
 }
 
 function RowVisual({ visual: v, filters, cross, onCross, showTable, onPointMenu, onHoverPoint }: BodyProps) {
   const model = useStore(s => s.model);
   const ready = !!v.values[0] && (v.type !== 'keyInfluencers' || v.category.length > 0);
-  const job = useScheduled('x' + JSON.stringify([v.type, v.values, v.category, filters, v.format.bins, v.format.positive]), () => rowVisualData(model, v, filters), ready);
+  const job = useScheduled('x' + JSON.stringify([v.type, v.values, v.category, filters, v.format.bins, v.format.positive]), () => rowVisualData(model, v, filters), ready, { big: 3 });
   if (!ready) return <Note text={v.type === 'keyInfluencers' ? 'Add a column to Analyse and the fields that might explain it to Explain by.' : `Add a number column as the value of the ${VISUAL_LABEL[v.type].toLowerCase()}.`} />;
   if (job.value === undefined) return <VisualSkeleton v={v} />;
   const out = job.value;
@@ -583,9 +584,13 @@ function RowVisual({ visual: v, filters, cross, onCross, showTable, onPointMenu,
     const t = rowTable(model, v, out, fmt);
     return <MiniTable head={t[0]} rows={t.slice(1)} />;
   }
-  if (out.kind === 'histogram') return <HistogramVisual v={v} out={out} fmt={fmt} cross={cross} onCross={onCross} />;
-  if (out.kind === 'boxPlot') return <BoxPlotVisual v={v} out={out} fmt={fmt} cross={cross} onCross={onCross} onPointMenu={onPointMenu} onHoverPoint={onHoverPoint} />;
-  return <InfluencersVisual v={v} r={out.result} fmt={fmt} cross={cross} onCross={onCross} />;
+  const body = out.kind === 'histogram' ? <HistogramVisual v={v} out={out} fmt={fmt} cross={cross} onCross={onCross} />
+    : out.kind === 'boxPlot' ? <BoxPlotVisual v={v} out={out} fmt={fmt} cross={cross} onCross={onCross} onPointMenu={onPointMenu} onHoverPoint={onHoverPoint} />
+    : <InfluencersVisual v={v} r={out.result} fmt={fmt} cross={cross} onCross={onCross} />;
+  // a big table's rows are read as a random sample: say so
+  const note = sampleNote(out.kind === 'keyInfluencers' ? out.result.sample : out.sample);
+  if (!note) return body;
+  return <div className="relative h-full w-full">{body}<div className="pointer-events-none absolute bottom-0 left-3 text-[10px] text-slate-500">{note}</div></div>;
 }
 
 /** A row-level visual as a table (for "Show as table" and CSV export). */
@@ -784,7 +789,7 @@ function QaVisual({ visual: v, filters }: BodyProps) {
   const theme = useReportTheme();
   const [q, setQ] = useState(v.format.question ?? '');
   const asked = v.format.question?.trim();
-  const job = useScheduled('qa' + JSON.stringify([asked]), () => (asked ? converse(asked, model) : null), !!asked);
+  const job = useScheduled('qa' + JSON.stringify([asked]), () => (asked ? converse(asked, model) : null), !!asked, { big: 4 });
   const ideas = useMemo(() => { try { return starters(model).slice(0, 4); } catch { return []; } }, [model]);
   const ask = (text: string) => { setQ(text); useStore.getState().setVisualFormatSilently(v.id, { question: text.trim() || undefined }); };
   const reply = asked ? job.value : null;

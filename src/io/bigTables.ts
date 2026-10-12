@@ -10,6 +10,7 @@ import type { Frame } from '../engine/pipeline';
 import { foldVisualQuery, foldedResult, sqlValues, modelTableLoad, duckType, type SqlSchema, type SqlTable } from '../engine/bigQuery';
 import { pickAggregation, aggregationSql } from '../engine/aggregations';
 import { bigVersion, RID, whereEquals } from '../engine/bigEdits';
+import { bigStats, type BigStat } from '../engine/bigStats';
 
 /** Rows of a big table kept in its sheet, so the model knows its columns and types. */
 export const BIG_PREVIEW_ROWS = 1000;
@@ -65,7 +66,7 @@ export function bigSqlTable(t: Table): SqlTable {
 }
 
 /** The schema DuckDB sees: the big tables as they are, every other related table copied in. */
-async function schemaFor(model: Model, base: Table): Promise<SqlSchema> {
+export async function schemaFor(model: Model, base: Table): Promise<SqlSchema> {
   const reach = model.reachable(base.id);
   const tables: SqlTable[] = [];
   for (const t of model.wb.tables) {
@@ -153,15 +154,23 @@ export async function warmAggregations(t: Table, defs: AggregationDef[]): Promis
 /**
  * Run a synchronous question-answering pass with the real numbers of big tables. Queries on a big
  * table that are not answered yet are noted on a pass, run in DuckDB, and the pass is repeated, so
- * Ask totals 10 million rows instead of the preview.
+ * Ask totals 10 million rows instead of the preview. Row-level statistics (engine/bigStats askBig:
+ * outliers, months, correlations, samples) are answered the same way, and the column totals that
+ * profiles read are worked out first (unless `totals` is false: a pivot needs no profile), so every
+ * round already sees the whole table.
  */
-export async function withBigAnswers<T>(model: Model, run: () => T, rounds = 4): Promise<T> {
-  const open = await Promise.all(model.wb.tables.filter(t => t.big).map(t => readyBig(t).catch(() => false)));
+export async function withBigAnswers<T>(model: Model, run: () => T, rounds = 4, opts: { totals?: boolean } = {}): Promise<T> {
+  const bigs = model.wb.tables.filter(t => t.big);
+  const open = await Promise.all(bigs.map(t => readyBig(t).catch(() => false)));
   if (!open.some(Boolean)) return run();
+  const { loadBigTotals, runBigStat } = await import('./bigStats');
+  if (opts.totals !== false) await Promise.all(bigs.filter((_, i) => open[i]).map(t => loadBigTotals(t).catch(() => null)));
   const answers = new Map<string, QueryResult | null>();
+  const stats = new Map<string, unknown>();
   const keyOf = (q: QueryInput) => JSON.stringify(q);
   for (let i = 0; ; i++) {
     const missed = new Map<string, QueryInput>();
+    const missedStats = new Map<string, { t: Table; stat: BigStat }>();
     bigAnswers.lookup = (m, q) => {
       if (m !== model || !bigTableFor(m, q)) return undefined;
       const k = keyOf(q);
@@ -169,10 +178,23 @@ export async function withBigAnswers<T>(model: Model, run: () => T, rounds = 4):
       missed.set(k, q);
       return undefined;
     };
+    bigStats.lookup = (m, tid, stat) => {
+      const t = m === model ? m.table(tid) : undefined;
+      if (!t?.big) return undefined;
+      const k = tid + '\u0001' + JSON.stringify(stat);
+      if (stats.has(k)) return stats.get(k) ?? undefined;
+      missedStats.set(k, { t, stat });
+      return undefined;
+    };
+    // work kept from an earlier round (an analyst's frame of a big table) is made again with this round's answers
+    bigStats.epoch++;
     let out: T;
-    try { out = run(); } finally { bigAnswers.lookup = null; }
-    if (!missed.size || i >= rounds) return out;
-    await Promise.all([...missed].map(async ([k, q]) => { try { answers.set(k, await runBigVisualQuery(model, q)); } catch { answers.set(k, null); } }));
+    try { out = run(); } finally { bigAnswers.lookup = null; bigStats.lookup = null; bigStats.epoch++; }
+    if ((!missed.size && !missedStats.size) || i >= rounds) return out;
+    await Promise.all([
+      ...[...missed].map(async ([k, q]) => { try { answers.set(k, await runBigVisualQuery(model, q)); } catch { answers.set(k, null); } }),
+      ...[...missedStats].map(async ([k, x]) => { try { stats.set(k, await runBigStat(model, x.t, x.stat)); } catch (e) { console.warn('Big-table statistic not worked out:', e); stats.set(k, null); } }),
+    ]);
   }
 }
 

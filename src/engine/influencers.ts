@@ -29,6 +29,8 @@ export interface InfluenceResult {
   positive?: string;
   overall: number;
   rows: number;
+  /** worked out on a random sample of a big table's rows */
+  sample?: { n: number; of: number };
   up: Influencer[];
   down: Influencer[];
   error?: string;
@@ -132,7 +134,7 @@ export function keyInfluencers(model: Model, target: FieldRef, explainBy: FieldR
   const size = (x: Influencer) => (kind === 'rate' ? Math.abs(Math.log(Math.max(1e-6, x.ratio === Infinity ? 1e6 : x.ratio))) : Math.abs(x.diff));
   const up = found.filter(x => x.diff > 0).sort((a, b) => size(b) - size(a)).slice(0, max);
   const down = found.filter(x => x.diff < 0).sort((a, b) => size(b) - size(a)).slice(0, max);
-  return { kind, targetLabel, positive, overall, rows: total.n, up, down };
+  return { kind, targetLabel, positive, overall, rows: total.n, up, down, ...(set.sample ? { sample: set.sample } : {}) };
 }
 
 /** One influencer in a sentence: "When Region is West, the average Profit is 1.8 times as high (520 against 290)." */

@@ -8,6 +8,7 @@ import type { FieldRef, Visual, VisualFilter } from '../types';
 import type { Model } from '../model';
 import type { QueryResult } from '../query';
 import { fmt, pct, list, change, times, cap, labelOf } from './say';
+import { bigColumnTotals } from '../bigStats';
 
 export interface Point { label: string; key: string; x: number }
 
@@ -198,8 +199,9 @@ export function partialLast(model: Model, dim: FieldRef | undefined, res: QueryR
   if (!dim?.dateLevel || !dim.table || !dim.column || !res.rows.length) return false;
   const c = model.column(dim.table, dim.column);
   if (!c) return false;
-  let hi = -Infinity;
-  for (const v of c.ds.cols[c.idx]) if (typeof v === 'number' && v > hi) hi = v;
+  // a big table: the last date of every row, not of the preview
+  let hi = (c.ds.table.big ? bigColumnTotals(c.ds.table, dim.column)?.max : undefined) ?? -Infinity;
+  if (!c.ds.table.big || !isFinite(hi)) for (const v of c.ds.cols[c.idx]) if (typeof v === 'number' && v > hi) hi = v;
   if (!isFinite(hi)) return false;
   const d = new Date(Date.UTC(1899, 11, 30) + hi * 86400000);
   const day = d.getUTCDate(), month = d.getUTCMonth();
