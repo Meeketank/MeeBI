@@ -126,6 +126,18 @@ export function EditorInput({ variant, className, style, onPointMove, onFocusBar
     if (under.current) { under.current.style.width = el.style.width; under.current.style.height = el.style.height; }
   }, [edit.text, variant, style?.height, style?.minWidth, style?.maxWidth]);
 
+  // near the bottom of the window the list opens above the cell, so it is never cut off
+  const pop = useRef<HTMLDivElement>(null);
+  const [popUp, setPopUp] = useState(false);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || !mine) return;
+    const r = el.getBoundingClientRect();
+    const need = Math.max(pop.current?.offsetHeight ?? 0, 120);
+    const up = window.innerHeight - r.bottom < need + 8 && r.top > window.innerHeight - r.bottom;
+    if (up !== popUp) setPopUp(up);
+  });
+
   const accept = (s: Suggestion) => {
     const t = edit.text;
     const next = t.slice(0, sugg.start) + s.insert + t.slice(edit.caret);
@@ -202,7 +214,7 @@ export function EditorInput({ variant, className, style, onPointMove, onFocusBar
         aria-label={variant === 'bar' ? 'Formula bar' : 'Cell editor'}
       />
       {mine && (
-        <div className="absolute left-0 top-full z-50 mt-1 flex flex-col gap-1">
+        <div ref={pop} className={cx('absolute left-0 z-50 flex flex-col gap-1', popUp ? 'bottom-full mb-1' : 'top-full mt-1')}>
           {showAc ? <SuggestionList items={sugg.items} active={acIdx} onPick={accept} /> : <SignatureHint text={edit.text} caret={edit.caret} />}
         </div>
       )}
