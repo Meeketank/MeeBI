@@ -11,6 +11,7 @@ import { valueStory, profitability } from './value';
 import { answerFact } from './facts';
 import { answerStructure } from './structure';
 import { readQuestion } from '../vocabulary';
+import { sampleNote } from '../bigStats';
 import type { Analysis, Lacking } from './types';
 
 export type { Analysis, Lacking, ResultTable, Cell } from './types';
@@ -129,6 +130,11 @@ export function analyze(question: string, model: Model): AnalystResult | null {
     if (deepFirst) push(deep, p);
     if (fact) push(fact, tidy);
     if (deep && !deepFirst && !(fact && !('headline' in deep))) push(deep, p);
+  }
+  // a big table is read as a random sample of its rows: each answer on it says so
+  for (const a of out.analyses) {
+    const note = sampleNote(frames.find(f => f.name === a.table)?.sample);
+    if (note && !a.assumptions.includes(note)) a.assumptions.unshift(note);
   }
   return out.analyses.length || out.lacking.length ? out : null;
 }

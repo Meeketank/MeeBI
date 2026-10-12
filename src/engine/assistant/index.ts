@@ -178,7 +178,8 @@ function route(asked: string, q: string, model: Model, ctx: AskContext, last?: T
   const deep = analyze(q, model);
   if (deep?.analyses.length) {
     const a = deep.analyses[0];
-    const rest = a.findings.slice(0, 4);
+    // on a big table the analyst reads a random sample of the rows, and the answer says so
+    const rest = [...a.findings.slice(0, 4), ...a.assumptions.filter(x => /^Worked out on a random sample/.test(x))];
     return { text: a.headline, points: rest, analyst: deep, followUps: deep.analyses.slice(1, 3).map(x => x.title), confidence: 0.8, topic: plan ? { values: plan.values, dim: plan.dim, filters: plan.filters, plan } : undefined };
   }
   if (planOk) { const s = solvePlan(plan!, model); if (s) return s; }

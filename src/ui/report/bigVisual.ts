@@ -2,11 +2,12 @@
 // visual keeps its last picture until the answer is back. Answers are kept per
 // data version like every other visual result.
 
-import { useEffect, useReducer, useRef } from 'react';
+import { useEffect, useReducer, useRef, useState } from 'react';
 import { useStore } from '../../store/store';
 import { runQuery, type QueryInput, type QueryResult } from '../../engine/query';
 import { cachedResult } from '../../engine/columnar';
 import { bigTableFor, runBigVisualQuery } from '../../io/bigTables';
+import { bigTotals } from '../../engine/bigStats';
 
 interface Entry { value: QueryResult | null | undefined; done: boolean; wait: Promise<void> }
 
@@ -37,4 +38,24 @@ export function useBigVisualQuery(q: QueryInput | null, key: string): { active: 
   if (!entry) return { active: false, res: undefined, pending: false };
   if (entry.done) { last.current = entry.value; return { active: true, res: entry.value, pending: false }; }
   return { active: true, res: last.current, pending: true };
+}
+
+/**
+ * Column totals of every big table (filled cells, different values, ranges over all rows), worked
+ * out once per version of the rows, so profiles and recommendations read the whole table rather
+ * than the preview. True once they are in, or could not be worked out (the file has to be picked
+ * again), so callers never wait for ever.
+ */
+export function useBigTotals(): boolean {
+  const model = useStore(s => s.model);
+  const tables = useStore(s => s.wb.tables);
+  const need = tables.some(t => t.big && !bigTotals(t));
+  const [tried, setTried] = useState<unknown>(null);
+  useEffect(() => {
+    if (!need) return;
+    let live = true;
+    void import('../../io/bigStats').then(m => m.loadAllBigTotals(model)).catch(() => undefined).finally(() => { if (live) setTried(tables); });
+    return () => { live = false; };
+  }, [need, model, tables]);
+  return !need || tried === tables;
 }

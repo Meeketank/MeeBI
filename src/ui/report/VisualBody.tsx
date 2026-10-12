@@ -23,7 +23,8 @@ import { narrative } from '../../engine/insights';
 import { listItems } from '../../engine/conditions';
 import { ExtraVisual, EXTRA_TYPES } from './MoreVisuals';
 import { applyAnalytics, addTrendAndForecast, clusterLabels } from './analytics';
-import { useBigVisualQuery } from './bigVisual';
+import { useBigVisualQuery, useBigTotals } from './bigVisual';
+import { bigColumnTotals, bigTotalsVersion } from '../../engine/bigStats';
 
 ChartJS.register(CategoryScale, LinearScale, BarElement, LineElement, PointElement, ArcElement, Tooltip, Legend, Filler);
 
@@ -849,13 +850,18 @@ function RangeSlicer({ v, field }: { v: Visual; field: FieldRef }) {
   const model = useStore(s => s.model);
   const gen = useStore(s => s.gen);
   const type = model.columnType(field);
+  // a big table: the range of every row (its sheet holds only a preview)
+  const ready = useBigTotals();
   const bounds = useMemo(() => {
+    const t = model.table(field.table);
+    const big = t?.big && field.column ? bigColumnTotals(t, field.column) : undefined;
+    if (big?.min !== undefined && big.max !== undefined) return { lo: big.min, hi: big.max };
     const ds = field.table ? model.dataset(field.table) : null;
     const idx = ds ? ds.headers.findIndex(h => h.toLowerCase() === (field.column ?? '').toLowerCase()) : -1;
     let lo = Infinity, hi = -Infinity;
     if (ds && idx >= 0) for (const x of ds.cols[idx]) if (typeof x === 'number') { if (x < lo) lo = x; if (x > hi) hi = x; }
     return lo <= hi ? { lo, hi } : null;
-  }, [model, field, gen]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [model, field, gen, ready, bigTotalsVersion()]); // eslint-disable-line react-hooks/exhaustive-deps
   if (type !== 'number' && type !== 'date') return <Placeholder v={v} text="A range slicer needs a number or date column." />;
   if (!bounds) return <Placeholder v={v} text="No values to filter." />;
   const cur = v.filters[0]?.op === 'between' ? { lo: Number(v.filters[0].value), hi: Number(v.filters[0].value2) } : bounds;
@@ -894,7 +900,7 @@ function RangeSlicer({ v, field }: { v: Visual; field: FieldRef }) {
 function NarrativeVisual({ filters }: { filters: VisualFilter[] }) {
   const wb = useStore(s => s.wb);
   const model = useStore(s => s.model);
-  const job = useScheduled('n' + JSON.stringify(filters), () => narrative(wb, model, filters));
+  const job = useScheduled('n' + JSON.stringify(filters), () => narrative(wb, model, filters), true, { big: 6 });
   const lines = job.value ?? [];
   if (job.value === undefined) return <VisualSkeleton v={{ type: 'narrative' } as Visual} />;
   if (!lines.length) return <div className="flex h-full items-center justify-center px-4 text-center text-xs text-slate-400">Add a table with numbers to get a written summary.</div>;
@@ -1002,7 +1008,7 @@ function DecompositionVisual({ visual: v, filters, cross, onCross }: BodyProps) 
   const value = v.values[0];
   const dims = v.category;
   const path = useMemo(() => (v.format.treePath ?? []).filter(p => p.dim < dims.length), [v.format.treePath, dims.length]);
-  const job = useScheduled('d' + JSON.stringify([value, dims, filters, path]), () => (value && dims.length ? treeLevels(model, value, dims, filters, path) : null), !!value && dims.length > 0);
+  const job = useScheduled('d' + JSON.stringify([value, dims, filters, path]), () => (value && dims.length ? treeLevels(model, value, dims, filters, path) : null), !!value && dims.length > 0, { big: 4 });
   const tree = job.value ?? null;
   if (value && dims.length && job.value === undefined) return <VisualSkeleton v={v} />;
   const fmtStr = v.format.numberFormat || (value ? model.fieldFormat(value) : undefined) || '#,##0.##';

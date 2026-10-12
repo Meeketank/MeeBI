@@ -388,7 +388,8 @@ export async function autopilot() {
   autopilotAt = performance.now();
   // every step gets its own moment on screen, so the page keeps answering and shows how far along it is
   const ui = useUi.getState();
-  const rows = s.wb.tables.reduce((n, t) => n + Math.max(0, t.endRow - t.headerRow), 0);
+  // a big table counts every row, not the preview in its sheet
+  const rows = s.wb.tables.reduce((n, t) => n + (t.big?.rows ?? Math.max(0, t.endRow - t.headerRow)), 0);
   const step = async (done: number, stage: string) => { ui.setLoading({ done, stage }); await nextFrame(); };
   ui.setLoading({ title: 'Autopilot', done: 0.02, stage: `Checking ${rows.toLocaleString()} rows for problems`, note: 'Cleaning the data and building dashboards, one step at a time. Each chart then fills in on its own as its numbers are ready.' });
   try {
@@ -402,6 +403,8 @@ export async function autopilot() {
       fixes++;
     }
     await step(0.45, 'Choosing the dashboards that suit this data');
+    // big tables are profiled from the totals of all their rows
+    if (useStore.getState().wb.tables.some(t => t.big)) await (await import('../../io/bigStats')).loadAllBigTotals(useStore.getState().model);
     const plans = recommendDashboards(useStore.getState().wb, useStore.getState().model).slice(0, 3);
     for (let i = 0; i < plans.length; i++) {
       await step(0.55 + 0.35 * (i / plans.length), `Building "${plans[i].title}"`);

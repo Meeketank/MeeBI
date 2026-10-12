@@ -4,6 +4,7 @@
 
 import type { Model } from './model';
 import type { Table } from './types';
+import { bigColumnTotals } from './bigStats';
 
 export interface QuickInputs {
   /** The value being calculated, e.g. [Total Sales] or SUM(Sales[Revenue]). */
@@ -171,7 +172,8 @@ function findValue(model: Model, text: string, skip: Set<string>): { table: Tabl
     ds.headers.forEach((h, i) => {
       if (ds.types[i] !== 'text' || skip.has(table.id + '|' + h)) return;
       const seen = new Set<string>();
-      for (const v of ds.cols[i]) {
+      // a big table's sheet holds a preview: its values over every row, when known
+      for (const v of (table.big && bigColumnTotals(table, h)?.values?.map(x => x.label)) || ds.cols[i]) {
         if (typeof v !== 'string' || v.length < 2) continue;
         const n = norm(v);
         if (seen.has(n)) continue;

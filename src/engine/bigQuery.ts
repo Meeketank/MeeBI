@@ -211,41 +211,8 @@ export function foldVisualQuery(q: QueryInput, values: (SqlValue | null)[], base
     dimInfo.push({ type: c.type, level });
   }
 
-  // filters: on the base table directly, on related tables through the keys they let through
-  const byTable = new Map<string, string[]>();
-  for (const f of q.filters) {
-    if (f.field.measure) continue;   // measure filters apply to visual results, as in memory
-    if (!f.field.table || !f.field.column) continue;
-    if (f.field.table.startsWith('\u0000')) return null;
-    const t = table(f.field.table);
-    const c = t ? column(t, f.field.column) : undefined;
-    if (!t || !c) return null;
-    const x = t.id === base ? `b.${qi(c.name)}` : qi(c.name);
-    const p = f.values ? keysPredicate(x, c.type, c.type === 'date' ? f.field.dateLevel : undefined, f.values) : f.op ? opPredicate(x, c.type, f) : null;
-    if (f.values || f.op) { if (!p) return null; }
-    else continue;
-    const l = byTable.get(t.id) ?? [];
-    l.push(p!);
-    byTable.set(t.id, l);
-  }
-  const where: string[] = [];
-  for (const [tid, preds] of byTable) {
-    if (tid === base) { where.push(...preds); continue; }
-    const hops = pathTo(rels, base, tid);
-    if (!hops) continue;   // a table that does not reach the base table does not filter it
-    let inner = '';
-    for (let i = hops.length - 1; i >= 0; i--) {
-      const h = hops[i];
-      const tt = table(h.toTable)!, tc = column(tt, h.toColumn);
-      if (!tc) return null;
-      const cond = i === hops.length - 1 ? preds.map(p => `(${p})`).join(' AND ') : (() => { const n = hops[i + 1]; const fc = column(tt, n.fromColumn); return fc ? `${joinKey(qi(fc.name), fc.type)} IN (${inner})` : null; })();
-      if (!cond) return null;
-      inner = `SELECT ${joinKey(qi(tc.name), tc.type)} FROM ${tt.relation} WHERE ${cond}`;
-    }
-    const fc = column(B, hops[0].fromColumn);
-    if (!fc) return null;
-    where.push(`${joinKey(`b.${qi(fc.name)}`, fc.type)} IN (${inner})`);
-  }
+  const where = foldFilters(q.filters, base, schema);
+  if (!where) return null;
 
   // values
   const valueExpr = (v: SqlValue, grouped: boolean): string | null => {
@@ -287,6 +254,54 @@ export function foldVisualQuery(q: QueryInput, values: (SqlValue | null)[], base
     : '';
   const totalsSql = `SELECT ${plain.length ? plain.map((x, i) => `${x} AS t${i}`).join(', ') : '1 AS t'} FROM ${B.relation} b${whereSql}`;
   return { sql, totalsSql, dims: dimInfo, values: vals, limit };
+}
+
+/**
+ * A query's filters as SQL conditions on the base table (named b): on its own columns directly,
+ * on related tables through the keys they let through. Null when one cannot be written exactly.
+ */
+export function foldFilters(filters: VisualFilter[], base: string, schema: SqlSchema): string[] | null {
+  const rels = schema.relationships.filter(r => r.active);
+  const table = (id?: string) => schema.tables.find(t => t.id === id);
+  const column = (t: SqlTable, name: string) => t.columns.find(c => c.name.toLowerCase() === name.toLowerCase()) ?? t.columns.find(c => c.name.trim().toLowerCase() === name.trim().toLowerCase());
+  const B = table(base);
+  if (!B) return null;
+  if (filters.some(f => f.field.table && f.field.table !== base) && rels.some(r => r.crossFilter === 'both' || r.cardinality === 'oneToOne')) return null;
+  const byTable = new Map<string, string[]>();
+  for (const f of filters) {
+    if (f.field.measure) continue;   // measure filters apply to visual results, as in memory
+    if (!f.field.table || !f.field.column) continue;
+    if (f.field.table.startsWith('\u0000')) return null;
+    const t = table(f.field.table);
+    const c = t ? column(t, f.field.column) : undefined;
+    if (!t || !c) return null;
+    const x = t.id === base ? `b.${qi(c.name)}` : qi(c.name);
+    const p = f.values ? keysPredicate(x, c.type, c.type === 'date' ? f.field.dateLevel : undefined, f.values) : f.op ? opPredicate(x, c.type, f) : null;
+    if (f.values || f.op) { if (!p) return null; }
+    else continue;
+    const l = byTable.get(t.id) ?? [];
+    l.push(p!);
+    byTable.set(t.id, l);
+  }
+  const where: string[] = [];
+  for (const [tid, preds] of byTable) {
+    if (tid === base) { where.push(...preds); continue; }
+    const hops = pathTo(rels, base, tid);
+    if (!hops) continue;   // a table that does not reach the base table does not filter it
+    let inner = '';
+    for (let i = hops.length - 1; i >= 0; i--) {
+      const h = hops[i];
+      const tt = table(h.toTable)!, tc = column(tt, h.toColumn);
+      if (!tc) return null;
+      const cond = i === hops.length - 1 ? preds.map(p => `(${p})`).join(' AND ') : (() => { const n = hops[i + 1]; const fc = column(tt, n.fromColumn); return fc ? `${joinKey(qi(fc.name), fc.type)} IN (${inner})` : null; })();
+      if (!cond) return null;
+      inner = `SELECT ${joinKey(qi(tc.name), tc.type)} FROM ${tt.relation} WHERE ${cond}`;
+    }
+    const fc = column(B, hops[0].fromColumn);
+    if (!fc) return null;
+    where.push(`${joinKey(`b.${qi(fc.name)}`, fc.type)} IN (${inner})`);
+  }
+  return where;
 }
 
 const cleanSum = (n: number) => (Number.isInteger(n) ? n : parseFloat(n.toPrecision(15)));

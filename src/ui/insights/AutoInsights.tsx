@@ -7,6 +7,7 @@ import { findInsights, type Insight, type InsightKind } from '../../engine/insig
 import { profileWorkbook, type ColumnProfile } from '../../engine/understand';
 import { MiniDashboard } from '../report/Recommend';
 import { packLayout } from '../../engine/recommend';
+import { bigTotalsVersion } from '../../engine/bigStats';
 import { newId } from '../../engine/address';
 import type { Visual } from '../../engine/types';
 
@@ -38,8 +39,10 @@ export function addVisualsToReport(visuals: Visual[], newPageName?: string) {
 export function InsightsDialog({ onClose }: { onClose: () => void }) {
   const wb = useStore(s => s.wb);
   const model = useStore(s => s.model);
-  const job = useScheduled('insights16', () => findInsights(wb, model, [], 16));
+  // on a big table every finding is worked out over all its rows (DuckDB answers between passes)
+  const job = useScheduled('insights16', () => findInsights(wb, model, [], 16), true, { big: 6 });
   const insights = job.value ?? [];
+  const bigRows = wb.tables.reduce((n, t) => n + (t.big?.rows ?? 0), 0);
   const [added, setAdded] = useState<Set<string>>(new Set());
   const [tone, setTone] = useState<'all' | 'good' | 'bad'>('all');
   const shown = insights.filter(i => tone === 'all' || i.tone === tone);
@@ -53,7 +56,7 @@ export function InsightsDialog({ onClose }: { onClose: () => void }) {
       </> : undefined}>
       {job.value === undefined ? (
         <div className="space-y-3 py-2" role="status" aria-label="Looking for insights">
-          <div className="text-sm text-slate-500">Looking through {wb.tables.length === 1 ? 'the table' : `${wb.tables.length} tables`} for trends, spikes and top contributors…</div>
+          <div className="text-sm text-slate-500">Looking through {bigRows ? `all ${bigRows.toLocaleString()} rows${wb.tables.length > 1 ? ` of ${wb.tables.length} tables` : ''}` : wb.tables.length === 1 ? 'the table' : `${wb.tables.length} tables`} for trends, spikes and top contributors…</div>
           <div className="grid grid-cols-2 gap-3">{Array.from({ length: 4 }, (_, i) => <div key={i} className="h-40 rounded-xl mb-skeleton" />)}</div>
         </div>
       ) : !insights.length ? (
@@ -98,7 +101,7 @@ function DataUnderstanding() {
   const model = useStore(s => s.model);
   const gen = useStore(s => s.gen);
   const wb = useStore(s => s.wb);
-  const profiles = useMemo(() => profileWorkbook(model), [model, gen, wb.tables]); // eslint-disable-line react-hooks/exhaustive-deps
+  const profiles = useMemo(() => profileWorkbook(model), [model, gen, wb.tables, bigTotalsVersion()]); // eslint-disable-line react-hooks/exhaustive-deps
   const [open, setOpen] = useState(false);
   const p = profiles[0] && [...profiles].sort((a, b) => b.rows - a.rows)[0];
   if (!p) return null;
