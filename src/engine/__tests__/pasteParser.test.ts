@@ -1,5 +1,5 @@
 import { it, expect, describe } from 'vitest';
-import { parsePastedData, createWorkbookFromPastedData, addSheetFromPastedData } from '../../io/pasteParser';
+import { parsePastedData, createWorkbookFromPastedData, addSheetFromPastedData, detectTopicSections, topicGrid } from '../../io/pasteParser';
 import { createWorkbook } from '../workbook';
 
 describe('pasteParser', () => {
@@ -240,6 +240,74 @@ describe('delimited text and numbers people paste', () => {
     const r = parsePastedData('apple\nbanana\ncherry');
     expect(r.headers).toEqual(['Item']);
     expect(r.rows).toEqual([['apple'], ['banana'], ['cherry']]);
+  });
+});
+
+describe('notes with several topics', () => {
+  it('puts each topic in its own column, heading on top', () => {
+    const r = parsePastedData('Fruits\nApple\nBanana\nMango\n\nVegetables:\nCarrot\nPotato');
+    expect(r.detectedFormat).toBe('Topics as Columns');
+    expect(r.headers).toEqual(['Fruits', 'Vegetables']);
+    expect(r.rows).toEqual([['Apple', 'Carrot'], ['Banana', 'Potato'], ['Mango', null]]);
+  });
+
+  it('reads markdown headings with bullets', () => {
+    const r = parsePastedData('## Team A\n- Ravi\n- Asha\n\n## Team B\n* Kiran\n* Meera\n* Joseph');
+    expect(r.headers).toEqual(['Team A', 'Team B']);
+    expect(r.rows).toEqual([['Ravi', 'Kiran'], ['Asha', 'Meera'], [null, 'Joseph']]);
+  });
+
+  it('reads numbered items, bold and ALL-CAPS headings, with no blank lines', () => {
+    const r = parsePastedData('Pending tasks:\n1. Call vendor\n2. Book hall\nDone:\n1) Send invite\n**Ideas**\na) Quiz night');
+    expect(r.headers).toEqual(['Pending tasks', 'Done', 'Ideas']);
+    expect(r.rows).toEqual([['Call vendor', 'Send invite', 'Quiz night'], ['Book hall', null, null]]);
+    const caps = parsePastedData('TEAM A\nRavi Kumar\nAsha Rao\n\nTEAM B\nKiran Shah');
+    expect(caps.headers).toEqual(['TEAM A', 'TEAM B']);
+    expect(caps.rows).toEqual([['Ravi Kumar', 'Kiran Shah'], ['Asha Rao', null]]);
+  });
+
+  it('pads uneven sections and keeps a title line above the topics', () => {
+    const r = parsePastedData('Weekly notes\n\nNorth:\n- Pune\n\nSouth:\n- Chennai\n- Bengaluru\n- Kochi\n\nEast:\n- Kolkata\n- Patna');
+    expect(r.title).toBe('Weekly notes');
+    expect(r.headers).toEqual(['North', 'South', 'East']);
+    expect(r.rows).toEqual([['Pune', 'Chennai', 'Kolkata'], [null, 'Bengaluru', 'Patna'], [null, 'Kochi', null]]);
+  });
+
+  it('reads headings over indented items', () => {
+    const r = parsePastedData('1. North\n    a) Pune\n    b) Nashik\n2. South\n    a) Chennai');
+    expect(r.headers).toEqual(['North', 'South']);
+    expect(r.rows).toEqual([['Pune', 'Chennai'], ['Nashik', null]]);
+  });
+
+  it('keeps a topic that is a table as a table', () => {
+    const t = detectTopicSections('Sales\nRegion\tAmount\nNorth\t10\nSouth\t20\n\nContacts:\nName: Ravi\nPhone: 98200\n\nNotes:\n- call back');
+    expect(t?.sections.map(s => s.heading)).toEqual(['Sales', 'Contacts', 'Notes']);
+    expect(topicGrid(t!)).toEqual([
+      ['Sales', '', '', 'Contacts', '', '', 'Notes'],
+      ['Region', 'Amount', '', 'Name', 'Phone', '', 'call back'],
+      ['North', '10', '', 'Ravi', '98200', '', ''],
+      ['South', '20', '', '', '', '', ''],
+    ]);
+    const r = parsePastedData('Sales\nRegion,Amount\nNorth,10\nSouth,20\n\nCosts\nItem,Amount\nRent,5');
+    expect(r.headers).toEqual(['Sales - Region', 'Sales - Amount', 'Costs - Item', 'Costs - Amount']);
+    expect(r.rows).toEqual([['North', 10, 'Rent', 5], ['South', 20, null, null]]);
+  });
+
+  it('leaves a plain list, a list split by blank lines and a nested list alone', () => {
+    expect(parsePastedData('Apple\nBanana\nMango\nCarrot').rows).toEqual([['Apple'], ['Banana'], ['Mango'], ['Carrot']]);
+    expect(detectTopicSections('Ann Lee\nBob Ray\nCy Fox\n\nDan Po\nEd Wu\nFay Li')).toBeNull();
+    expect(detectTopicSections('- Buy milk\n  - 2 litres\n- Call mom\n- Pay rent')).toBeNull();
+    expect(detectTopicSections('1. Apple\n2. Banana\n3. Mango')).toBeNull();
+  });
+
+  it('does not touch tab-separated or CSV pastes', () => {
+    const tsv = parsePastedData('Name\tScore\nRavi\t90\nAsha\t85');
+    expect(tsv.detectedFormat).toContain('Tab-separated');
+    expect(tsv.rows).toEqual([['Ravi', 90], ['Asha', 85]]);
+    const csv = parsePastedData('Name,City,Score\nRavi,Pune,90\nAsha,Delhi,85');
+    expect(csv.detectedFormat).toBe('Comma-separated (CSV)');
+    expect(csv.rows).toEqual([['Ravi', 'Pune', 90], ['Asha', 'Delhi', 85]]);
+    expect(detectTopicSections('Name\tScore\nRavi\t90\n\nAsha\t85')).toBeNull();
   });
 });
 

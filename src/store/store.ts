@@ -22,6 +22,7 @@ import { normRange, newId, inRange, rangesIntersect, colToLetters, addrToA1, ran
 import { parseInput } from '../engine/values';
 import { shiftFormula, isFormula, tokenize, FormulaSyntaxError, parse } from '../engine/formula/parser';
 import { saveLocal, saveVersion } from '../io/persist';
+import { detectTopicSections, topicGrid } from '../io/pasteParser';
 import type { SavedQuery } from '../engine/queries';
 import { isDateFormat } from '../engine/format';
 import { seriesFor, FILL_MODE_LABELS, type FillMode } from '../engine/fill';
@@ -772,7 +773,10 @@ export const useStore = create<Store>((set, get) => {
       const sid = get().activeSheetId;
       const s = sheet(sid);
       const lines = text.replace(/\r\n/g, '\n').replace(/\n$/, '').split('\n');
-      const grid = lines.map(l => l.split('\t'));
+      // plain notes with several topics ("Fruits" / "Vegetables:" / "## Team A") go one topic per column;
+      // a copy from a spreadsheet (tabs) or a single list pastes line by line as before
+      const topics = text.includes('\t') ? null : detectTopicSections(text, { stripEmail: false });
+      const grid = topics ? topicGrid(topics) : lines.map(l => l.split('\t'));
       const updates: CellUpdate[] = [];
       const fmts: { r: number; c: number; nf: string }[] = [];
       grid.forEach((row, i) => row.forEach((cell, j) => {
