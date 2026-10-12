@@ -91,7 +91,11 @@ async function engine() {
       let db: AsyncDuckDB;
       try {
         if (typeof navigator === 'undefined' || !navigator.storage?.getDirectory) throw new Error('no private file storage');
-        db = await start(DB_PATH);
+        // just after a reload the page before may still hold the file for a moment
+        for (let i = 0; ; i++) {
+          try { db = await start(DB_PATH); break; }
+          catch (e) { if (i >= 5 || !/access handle|NoModificationAllowed|locked/i.test(String(e))) throw e; await new Promise(r => setTimeout(r, 400 * (i + 1))); }
+        }
         onDisk = true;
       } catch (e) {
         // no disk storage here, or the database is open in another tab
