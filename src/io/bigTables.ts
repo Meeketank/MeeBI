@@ -5,10 +5,11 @@
 
 import type { Model, Dataset } from '../engine/model';
 import { bigAnswers, type QueryInput, type QueryResult } from '../engine/query';
-import type { Table, FieldRef, AggregationDef } from '../engine/types';
+import type { Table, FieldRef, AggregationDef, Raw } from '../engine/types';
 import type { Frame } from '../engine/pipeline';
 import { foldVisualQuery, foldedResult, sqlValues, modelTableLoad, duckType, type SqlSchema, type SqlTable } from '../engine/bigQuery';
 import { pickAggregation, aggregationSql } from '../engine/aggregations';
+import { bigVersion, RID, whereEquals } from '../engine/bigEdits';
 
 /** Rows of a big table kept in its sheet, so the model knows its columns and types. */
 export const BIG_PREVIEW_ROWS = 1000;
@@ -48,6 +49,17 @@ async function copyIntoDuck(id: string, ds: Dataset): Promise<SqlTable> {
   return p;
 }
 
+/**
+ * Make a big table ready to query: open again from the copy kept in this browser after a reload,
+ * then bring its rows in line with the workbook's edits. False when the file has to be picked again.
+ */
+export async function readyBig(t: Table): Promise<boolean> {
+  const { restoreBigSource, syncBigEdits } = await import('./duck');
+  if (!(await restoreBigSource(t.big!.view, t.big!.fileRows ?? t.big!.rows))) return false;
+  await syncBigEdits(t.big!.view, t.big!.edits ?? []);
+  return true;
+}
+
 export function bigSqlTable(t: Table): SqlTable {
   return { id: t.id, relation: qi(t.big!.view), columns: t.big!.columns.map(c => ({ name: c.name, type: duckType(c.type) })) };
 }
@@ -72,8 +84,8 @@ async function schemaFor(model: Model, base: Table): Promise<SqlSchema> {
 export async function runBigVisualQuery(model: Model, q: QueryInput): Promise<QueryResult | null> {
   const base = bigTableFor(model, q);
   if (!base?.big) return null;
-  const { restoreBigSource, queryFrame } = await import('./duck');
-  if (!(await restoreBigSource(base.big.view, base.big.rows))) throw new Error(`Open ${base.big.fileName} again from the ${base.name} sheet to show this. A browser can only read a file you pick.`);
+  const { queryFrame } = await import('./duck');
+  if (!(await readyBig(base))) throw new Error(`Open ${base.big.fileName} again from the ${base.name} sheet to show this. A browser can only read a file you pick.`);
   const schema = await schemaFor(model, base);
   const values = sqlValues(model, q);
   // a summary table answers when the visual's grain allows it (the smallest that fits)
@@ -81,12 +93,12 @@ export async function runBigVisualQuery(model: Model, q: QueryInput): Promise<Qu
   const agg = pickAggregation(aggs, q, values, base.id, schema);
   let f = null;
   if (agg) {
-    await ensureBuilt(agg.sql, `${base.big.fileName}|${base.big.rows}`);
+    await ensureBuilt(agg.sql, bigVersion(base.big));
     f = foldVisualQuery(agg.query, agg.values, agg.schema.tables[agg.schema.tables.length - 1].id, agg.schema);
   }
   f ??= foldVisualQuery(q, values, base.id, schema);
   if (!f) return null;
-  const version = `${base.big.fileName}|${base.big.rows}|${model.engine.generation}`;
+  const version = `${bigVersion(base.big)}|${model.engine.generation}`;
   const [rows, totals] = await Promise.all([f.sql ? memoFrame(queryFrame, f.sql, version) : Promise.resolve({ headers: [], rows: [] } as Frame), memoFrame(queryFrame, f.totalsSql, version)]);
   return foldedResult(q, f, rows.rows, totals.rows[0] ?? []);
 }
@@ -134,7 +146,8 @@ export async function suggestAggregations(t: Table): Promise<AggregationDef[]> {
 export async function warmAggregations(t: Table, defs: AggregationDef[]): Promise<void> {
   if (!t.big) return;
   const base = bigSqlTable(t);
-  await Promise.all(defs.map(a => { const b = aggregationSql(a, base); return b ? ensureBuilt(b.sql, `${t.big!.fileName}|${t.big!.rows}`) : Promise.resolve(); }));
+  if (!(await readyBig(t))) return;
+  await Promise.all(defs.map(a => { const b = aggregationSql(a, base); return b ? ensureBuilt(b.sql, bigVersion(t.big!)) : Promise.resolve(); }));
 }
 
 /**
@@ -143,8 +156,7 @@ export async function warmAggregations(t: Table, defs: AggregationDef[]): Promis
  * Ask totals 10 million rows instead of the preview.
  */
 export async function withBigAnswers<T>(model: Model, run: () => T, rounds = 4): Promise<T> {
-  const { restoreBigSource } = await import('./duck');
-  const open = await Promise.all(model.wb.tables.filter(t => t.big).map(t => restoreBigSource(t.big!.view, t.big!.rows)));
+  const open = await Promise.all(model.wb.tables.filter(t => t.big).map(t => readyBig(t).catch(() => false)));
   if (!open.some(Boolean)) return run();
   const answers = new Map<string, QueryResult | null>();
   const keyOf = (q: QueryInput) => JSON.stringify(q);
@@ -164,23 +176,72 @@ export async function withBigAnswers<T>(model: Model, run: () => T, rounds = 4):
   }
 }
 
-/** Summary tables built in this session, by the SQL that builds them (rebuilt when the file changes). */
-const built = new Map<string, Promise<void>>();
+/** Summary tables built in this session, by the SQL that builds them, with the version of the rows they were built from. */
+const built = new Map<string, { version: string; p: Promise<void> }>();
 async function ensureBuilt(sql: string, version: string) {
-  const key = sql + '|' + version;
-  let p = built.get(key);
-  if (!p) {
-    const { queryFrame } = await import('./duck');
-    p = queryFrame(sql).then(() => undefined);
-    built.set(key, p);
-    p.catch(() => built.delete(key));
-  }
+  const had = built.get(sql);
+  if (had?.version === version) return had.p;
+  const { queryFrame } = await import('./duck');
+  const p = (had?.p ?? Promise.resolve()).catch(() => undefined).then(() => queryFrame(sql)).then(() => undefined);
+  built.set(sql, { version, p });
+  p.catch(() => { if (built.get(sql)?.p === p) built.delete(sql); });
   return p;
 }
 
-/** One window of a big table's rows, in file order. */
-export async function bigPage(t: Table, offset: number, limit: number): Promise<Frame> {
-  const { queryFrame, restoreBigSource } = await import('./duck');
-  await restoreBigSource(t.big!.view, t.big!.rows);
-  return queryFrame(`SELECT * FROM ${qi(t.big!.view)} LIMIT ${Math.max(0, Math.floor(limit))} OFFSET ${Math.max(0, Math.floor(offset))}`);
+export interface BigView { sort?: { col: string; desc: boolean }; filter?: { col: string; type: string; value: Raw }; search?: string }
+
+/** The WHERE of a filtered or searched view (a search looks in every column). */
+function whereOf(t: Table, view: BigView): string {
+  const parts: string[] = [];
+  if (view.filter) parts.push(whereEquals(view.filter.col, view.filter.type, view.filter.value));
+  const q = view.search?.trim();
+  if (q) {
+    const like = "'%" + q.replace(/'/g, "''").replace(/([%_\\])/g, '\\$1') + "%'";
+    parts.push('(' + t.big!.columns.map(c => `CAST(${qi(c.name)} AS VARCHAR) ILIKE ${like} ESCAPE '\\'`).join(' OR ') + ')');
+  }
+  return parts.length ? ` WHERE ${parts.join(' AND ')}` : '';
+}
+
+/** The rows on screen and the id of each, in the order the grid shows them. */
+export async function bigPage(t: Table, offset: number, limit: number, view: BigView = {}): Promise<Frame & { rids: number[] }> {
+  const { queryFrame, ridExpr } = await import('./duck');
+  if (!(await readyBig(t))) throw new Error('closed');
+  const cols = t.big!.columns.map(c => qi(c.name)).join(', ');
+  const rid = ridExpr(t.big!.view);
+  const where = whereOf(t, view);
+  const order = view.sort ? ` ORDER BY ${qi(view.sort.col)} ${view.sort.desc ? 'DESC' : 'ASC'} NULLS LAST, ${rid}` : '';
+  const f = await queryFrame(`SELECT ${rid} AS ${RID}, ${cols} FROM ${qi(t.big!.view)}${where}${order} LIMIT ${Math.max(0, Math.floor(limit))} OFFSET ${Math.max(0, Math.floor(offset))}`);
+  return { headers: f.headers.slice(1), rows: f.rows.map(r => r.slice(1)), formats: f.formats?.slice(1), rids: f.rows.map(r => Number(r[0])) };
+}
+
+/** How many rows a filter keeps. */
+export async function bigCount(t: Table, view: BigView = {}): Promise<number> {
+  const { queryFrame } = await import('./duck');
+  if (!(await readyBig(t))) return 0;
+  const where = whereOf(t, view);
+  return Number((await queryFrame(`SELECT COUNT(*) FROM ${qi(t.big!.view)}${where}`)).rows[0]?.[0] ?? 0);
+}
+
+/** The whole table, with every change, as a CSV file. */
+export async function bigCsv(t: Table, view: BigView = {}): Promise<Uint8Array> {
+  const { exportCsv, ridExpr } = await import('./duck');
+  if (!(await readyBig(t))) throw new Error(`Open ${t.big!.fileName} again first.`);
+  const rid = ridExpr(t.big!.view);
+  const where = whereOf(t, view);
+  const order = view.sort ? ` ORDER BY ${qi(view.sort.col)} ${view.sort.desc ? 'DESC' : 'ASC'} NULLS LAST${rid === 'NULL' ? '' : `, ${rid}`}` : '';
+  return exportCsv(`SELECT ${t.big!.columns.map(c => qi(c.name)).join(', ')} FROM ${qi(t.big!.view)}${where}${order}`);
+}
+
+/** The DuckDB type a formula over the table's columns works out to, or why it can't be worked out. */
+export async function formulaType(t: Table, sql: string): Promise<{ type: string } | { error: string }> {
+  const { queryFrame } = await import('./duck');
+  if (!(await readyBig(t))) return { error: `Open ${t.big!.fileName} again first.` };
+  try {
+    const d = await queryFrame(`DESCRIBE SELECT ${sql} AS x FROM ${qi(t.big!.view)} LIMIT 1`);
+    let type = String(d.rows[0]?.[1] ?? 'VARCHAR');
+    if (/_LITERAL$/.test(type)) type = type.startsWith('INTEGER') ? 'BIGINT' : type.startsWith('DECIMAL') ? 'DOUBLE' : 'VARCHAR';
+    if (/^DECIMAL/.test(type)) type = 'DOUBLE';
+    if (type === '"NULL"' || type === 'NULL') type = 'VARCHAR';
+    return { type };
+  } catch (e) { return { error: ((e as Error).message ?? String(e)).split('\n')[0].replace(/^[A-Za-z ]+Error:\s*/, '') }; }
 }

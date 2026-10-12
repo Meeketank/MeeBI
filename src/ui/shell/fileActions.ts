@@ -41,12 +41,11 @@ const isWorkbookFile = (name: string) => /\.(meebi|tank|json)$/i.test(name);
 /** Parquet files and very large text files open as big tables: their rows stay in DuckDB. */
 // about a million rows of a typical CSV
 const BIG_FILE_BYTES = 80_000_000;
-function openInBigData(file: File): boolean {
+/** `asNew`: opened (a workbook of its own, named after the file), not added to the open workbook. */
+function openInBigData(file: File, asNew: boolean): boolean {
   const parquet = /\.(parquet|pq)$/i.test(file.name);
   if (!parquet && !(file.size > BIG_FILE_BYTES && /\.(csv|tsv|txt)$/i.test(file.name))) return false;
-  const s = useStore.getState();
-  if (!s.started) s.newWorkbook();
-  void import('../data/BigTableView').then(m => m.openBigTable(file)).then(t => { if (!t) useUi.getState().open('bigData', { files: [file] }); });
+  void import('../data/BigTableView').then(m => m.openBigTable(file, asNew || !useStore.getState().started)).then(t => { if (!t) useUi.getState().open('bigData', { files: [file] }); });
   return true;
 }
 
@@ -62,7 +61,7 @@ export async function openFile(file: File) {
       if (wb.macros?.length) s.toast('This workbook contains macros. They stay disabled until you choose to run one.', 'info');
       return;
     }
-    if (openInBigData(file)) return;
+    if (openInBigData(file, true)) return;
     // a file that takes more than a moment gets the loading screen, with how far along it is
     const ui = useUi.getState();
     const big = file.size > 300_000;
@@ -97,7 +96,7 @@ export async function openAnyFile() {
 export async function importIntoWorkbook(file?: File) {
   const f = file ?? (await pickFile(SPREADSHEET_ACCEPT));
   if (!f) return;
-  if (openInBigData(f)) return;
+  if (openInBigData(f, false)) return;
   const s = useStore.getState();
   const ui = useUi.getState();
   const big = f.size > 300_000;

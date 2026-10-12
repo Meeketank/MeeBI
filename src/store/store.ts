@@ -8,6 +8,8 @@ import { recommendPivots } from '../engine/autopivot';
 import { fetchFxRates } from '../engine/currency';
 import { formatValue } from '../engine/format';
 import { CalcEngine } from '../engine/calc';
+import { whenBigFormulasWanted, takeBigFormulaQuestions, putBigFormulaAnswer } from '../engine/bigFormulas';
+import { CellError, type Value } from '../engine/types';
 import { Model } from '../engine/model';
 import { syncSlicers } from '../engine/reportOps';
 import { calendarRows, modelDateRange, wholeYears, dateColumns } from '../engine/calendar';
@@ -20,6 +22,7 @@ import { normRange, newId, inRange, rangesIntersect, colToLetters, addrToA1, ran
 import { parseInput } from '../engine/values';
 import { shiftFormula, isFormula, tokenize, FormulaSyntaxError, parse } from '../engine/formula/parser';
 import { saveLocal, saveVersion } from '../io/persist';
+import { detectTopicSections, topicGrid } from '../io/pasteParser';
 import type { SavedQuery } from '../engine/queries';
 import { isDateFormat } from '../engine/format';
 import { seriesFor, FILL_MODE_LABELS, type FillMode } from '../engine/fill';
@@ -88,6 +91,8 @@ interface Actions {
   /** Write any autosave that is still waiting (used before the desktop app closes). */
   flushSave(): Promise<void>;
   commit(label: string, fn: (wb: Workbook) => Workbook): void;
+  /** A change that is not an undo step of its own (a big table's preview catching up with its rows). */
+  commitQuiet(label: string, fn: (wb: Workbook) => Workbook): void;
   undo(): void;
   redo(): void;
   setWorkbookName(name: string): void;
@@ -418,6 +423,7 @@ export const useStore = create<Store>((set, get) => {
       catch (e) { console.warn('Autosave failed', e); }
     },
     commit(label, fn) { apply(fn(get().wb), label); },
+    commitQuiet(label, fn) { apply(fn(get().wb), label, false); },
     undo() {
       const { undoStack, wb, engine, model } = get();
       const last = undoStack[undoStack.length - 1];
@@ -767,7 +773,10 @@ export const useStore = create<Store>((set, get) => {
       const sid = get().activeSheetId;
       const s = sheet(sid);
       const lines = text.replace(/\r\n/g, '\n').replace(/\n$/, '').split('\n');
-      const grid = lines.map(l => l.split('\t'));
+      // plain notes with several topics ("Fruits" / "Vegetables:" / "## Team A") go one topic per column;
+      // a copy from a spreadsheet (tabs) or a single list pastes line by line as before
+      const topics = text.includes('\t') ? null : detectTopicSections(text, { stripEmail: false });
+      const grid = topics ? topicGrid(topics) : lines.map(l => l.split('\t'));
       const updates: CellUpdate[] = [];
       const fmts: { r: number; c: number; nf: string }[] = [];
       grid.forEach((row, i) => row.forEach((cell, j) => {
@@ -1437,5 +1446,27 @@ if (typeof window !== 'undefined') {
     useStore.setState({ gen: engine.generation });
   }, 60_000);
 }
+
+// Sheet formulas over a big table's columns (=SUM(Sales[Revenue])) are worked out by DuckDB over every
+// row; when the answers are in, those formulas are worked out again.
+whenBigFormulasWanted(() => {
+  void (async () => {
+    const asked = takeBigFormulaQuestions();
+    if (!asked.length) return;
+    const [{ readyBig }, { queryFrame }] = await Promise.all([import('../io/bigTables'), import('../io/duck')]);
+    for (const q of asked) {
+      const t = useStore.getState().wb.tables.find(x => x.id === q.tableId);
+      try {
+        if (!t?.big || !(await readyBig(t))) { putBigFormulaAnswer(q.key, new CellError('#REF!', `Open ${t?.big?.fileName ?? 'the big file'} again to work this out`)); continue; }
+        const f = await queryFrame(q.sql);
+        const v = f.rows[0]?.[0] ?? null;
+        putBigFormulaAnswer(q.key, typeof v === 'bigint' ? Number(v) : (v as Value));
+      } catch (e) { putBigFormulaAnswer(q.key, new CellError('#VALUE!', (e as Error).message)); }
+    }
+    const { engine } = useStore.getState();
+    engine.recalcVolatile();
+    useStore.setState({ gen: engine.generation });
+  })();
+});
 
 export const sheetById = (wb: Workbook, id: string) => wb.sheets.find(s => s.id === id);

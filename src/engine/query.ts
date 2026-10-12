@@ -284,7 +284,15 @@ export function runPivot(model: Model, def: PivotDef): PivotResult {
   const colTree = new Map<string, CatKey[]>();
   const MAXK = 200_000;
   let truncated = false;
-  for (let r = 0; r < ds.rowCount; r++) {
+  // a big table: each level of rows × columns is one grouped query over all its rows (run in DuckDB
+  // by withBigAnswers), instead of the preview rows in memory
+  const grouped = ds.table.big ? bigPivot(model, def, values) : null;
+  if (grouped) {
+    truncated = grouped.truncated;
+    for (const [k, keys] of grouped.rowTree) rowTree.set(k, keys);
+    for (const [k, keys] of grouped.colTree) colTree.set(k, keys);
+  }
+  for (let r = 0; r < (grouped ? 0 : ds.rowCount); r++) {
     if (mask && !mask[r]) continue;
     const rk = rowRes.map(d => { const t = d.map(r); return t < 0 ? blankKey : d.keys[t]; });
     const ck = colRes.map(d => { const t = d.map(r); return t < 0 ? blankKey : d.keys[t]; });
@@ -336,6 +344,7 @@ export function runPivot(model: Model, def: PivotDef): PivotResult {
 
   const cells: Value[][][] = rows.map(rh => cols.map(ch => {
     const key = rh.keys.map(x => x.key).join(SEP) + '|' + ch.keys.map(x => x.key).join(SEP);
+    if (grouped) return grouped.cells.get(key)?.slice() ?? values.map(() => null);
     const a = accs.get(key);
     return values.map((v, vi) => {
       if (v.measure) {
@@ -366,6 +375,33 @@ export function runPivot(model: Model, def: PivotDef): PivotResult {
     }
   }
   return { rows, cols, cells, truncated };
+}
+
+/**
+ * A pivot on a big table from grouped queries, one per level of rows and columns (with every row
+ * and column level, subtotals and totals are exact even for averages and distinct counts). Null
+ * when an answer isn't in yet or can't be written as SQL: the preview rows are used for now.
+ */
+function bigPivot(model: Model, def: PivotDef, values: FieldRef[]) {
+  if (!bigAnswers.lookup) return null;
+  const R = def.rows.length, C = def.cols.length;
+  const rowTree = new Map<string, CatKey[]>(), colTree = new Map<string, CatKey[]>();
+  const cells = new Map<string, Value[]>();
+  let truncated = false, missing = false;
+  for (let i = 0; i <= R; i++) for (let j = 0; j <= C; j++) {
+    const res = bigAnswers.lookup(model, { category: [...def.rows.slice(0, i), ...def.cols.slice(0, j)], values, filters: def.filters, maxGroups: 200_000 });
+    if (!res || res.error) { missing = true; continue; }
+    if (res.truncated) truncated = true;
+    if (i + j === 0) { cells.set('|', res.totals.slice()); rowTree.set('', []); colTree.set('', []); continue; }
+    for (const row of res.rows) {
+      const rk = row.keys.slice(0, i), ck = row.keys.slice(i);
+      const rp = rk.map(x => x.key).join(SEP), cp = ck.map(x => x.key).join(SEP);
+      if (!rowTree.has(rp)) rowTree.set(rp, rk);
+      if (!colTree.has(cp)) colTree.set(cp, ck);
+      cells.set(rp + '|' + cp, row.values.slice());
+    }
+  }
+  return missing ? null : { rowTree, colTree, cells, truncated };
 }
 
 export { keyOf, isError };

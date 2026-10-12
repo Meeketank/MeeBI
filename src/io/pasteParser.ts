@@ -33,7 +33,13 @@ export function parsePastedData(rawInput: string): ParsedTableData {
     if (htmlRes && htmlRes.rows.length > 0) return buildResult(htmlRes);
   }
 
-  // 2. Check for Markdown Table (| col1 | col2 |)
+  // 2. Notes with several topics ("Fruits" / "Vegetables:" / "## Team A" / "PENDING TASKS"), each heading over
+  // its own items: one column per topic (or a table per topic, side by side). Runs before the delimiter sniff,
+  // so a topic whose items are a small tab or comma table is not read as one ragged table.
+  const topics = detectTopicSections(cleanInput);
+  if (topics) return buildResult(topicOutcome(topics));
+
+  // 2b. Check for Markdown Table (| col1 | col2 |)
   const allLines = cleanInput.split('\n').map(l => l.trim());
   const pipeLines = allLines.filter(l => l.startsWith('|') && l.endsWith('|'));
   if (pipeLines.length >= 2) {
@@ -189,7 +195,7 @@ function cleanHeaders(headers: string[]): string[] {
  * Strips email envelopes like "Dear Candidates,", "Please find below the shortlist",
  * and signatures like "Thanks & Regards, Placement Committee".
  */
-function extractEmailContent(allLines: string[]): { lines: string[]; detectedTitle?: string } {
+function extractEmailContent(allLines: string[]): { lines: string[]; detectedTitle?: string; start: number; end: number } {
   const isGreetingOrIntro = (s: string) => {
     const l = s.trim().toLowerCase();
     return /^(dear\b|hi\b|hello\b|greetings|good\s+(morning|afternoon|evening)|pfa\b|please\s+find|fyi\b|subject:|from:|to:|date:|sent:)/i.test(l) ||
@@ -243,7 +249,7 @@ function extractEmailContent(allLines: string[]): { lines: string[]; detectedTit
   }
 
   const lines = allLines.slice(start, end).filter(l => l.length > 0);
-  return { lines, detectedTitle };
+  return { lines, detectedTitle, start, end };
 }
 
 /**
@@ -352,12 +358,15 @@ function parseEmailInterleaved(lines: string[], detectedTitle?: string): RawPars
  * Handles User Example 2:
  * Sections like "Profile 1 - Online Assessment Shortlist", followed by names.
  */
+/** "Profile 1 - Online Assessment Shortlist", "Round 2", "Final shortlist": a heading in a placement email. */
+function isShortlistHeader(s: string): boolean {
+  if (/^[A-Za-z0-9 _-]{2,20}:\s+\S+/.test(s) && !/^(profile|round|batch)\s*\d+:/i.test(s)) return false;
+  return /^(profile|round|batch|group|category|section|list|shortlist|track|slot|stream)\s*[\d\w\-:]+/i.test(s) ||
+    /\b(online assessment shortlist|interview shortlist|assessment shortlist|selected candidates|final shortlist)\b/i.test(s);
+}
+
 function parseSectionedShortlist(lines: string[], detectedTitle?: string): RawParseOutcome | null {
-  const isSectionHeader = (s: string) => {
-    if (/^[A-Za-z0-9 _-]{2,20}:\s+\S+/.test(s) && !/^(profile|round|batch)\s*\d+:/i.test(s)) return false;
-    return /^(profile|round|batch|group|category|section|list|shortlist|track|slot|stream)\s*[\d\w\-:]+/i.test(s) ||
-      /\b(online assessment shortlist|interview shortlist|assessment shortlist|selected candidates|final shortlist)\b/i.test(s);
-  };
+  const isSectionHeader = isShortlistHeader;
 
   const sections: { title: string; items: string[] }[] = [];
   let currentSection: string | null = null;
@@ -416,6 +425,206 @@ function parseSectionedShortlist(lines: string[], detectedTitle?: string): RawPa
   }
 
   return null;
+}
+
+// ---------------------------------------------------------------------------
+// Topics: notes with several headed sections, one column (or table) per topic
+// ---------------------------------------------------------------------------
+
+/** One topic of pasted notes: its heading and the items under it, or a small table when `header` is set. */
+export interface TopicSection {
+  heading: string;
+  header?: string[];
+  rows: string[][];
+}
+
+export interface TopicSections {
+  /** a single line above the first heading ("Weekly notes") */
+  title?: string;
+  sections: TopicSection[];
+}
+
+/** A bullet or list number in front of an item: "-", "*", "•", "1.", "2)", "a)", "[ ]". */
+const TOPIC_BULLET = /^(?:[-*•+▪◦–·]|\d{1,3}[.)]|[a-z][.)]|[A-Z]\)|\[[ xX]?\])\s+/;
+
+const stripBullet = (s: string) => s.replace(TOPIC_BULLET, '').replace(/^(\*\*|__)(.+)\1$/, '$2').trim();
+
+/** "Fruits:" / "**Fruits**" / "## Fruits" with the marks taken off. */
+const cleanHeading = (s: string) => stripBullet(s.replace(/^#{1,6}\s+/, '').replace(/\s+#+$/, '')).replace(/\s*:$/, '').replace(/^(\*\*|__)(.+)\1$/, '$2').trim();
+
+/** Short enough, and shaped like a name for a group rather than a sentence, a number or a row of a table. */
+function plausibleHeading(s: string): boolean {
+  return s.length > 0 && s.length <= 50 && s.split(/\s+/).length <= 6 && !/[\t,;|]/.test(s) && !/[.!?,;]$/.test(s) &&
+    cellShape(s) === 'text' && !/^[^:]{1,30}:\s*\S/.test(s);
+}
+
+/**
+ * Finds the topics in pasted notes and the items under each:
+ *
+ *   Fruits          ## Team A        PENDING TASKS     1. North
+ *   Apple           - Ravi           Call vendor          a) Pune
+ *   Banana          - Asha                                b) Nashik
+ *                                    DONE              2. South
+ *   Vegetables:     ## Team B        Book hall            a) Chennai
+ *   Carrot          - Kiran
+ *
+ * A heading is a line ending in ":", a markdown "#" heading, a **bold** line, a short ALL-CAPS line among
+ * mixed-case text, a short line followed by bulleted, numbered or indented items, or the first line of a
+ * block that a blank line starts. The last kind alone is weak (a list of names split by a blank line looks
+ * the same), so when no heading has a stronger mark each block needs two items and must not be a list of
+ * names under a name. Two topics at least, each with an item; otherwise null and the other readers decide.
+ * `stripEmail` drops a greeting and sign-off around the notes, as the Paste Data dialog does.
+ */
+export function detectTopicSections(text: string, opts: { stripEmail?: boolean } = {}): TopicSections | null {
+  let raw = normalizePastedText(text).split('\n');
+  if (opts.stripEmail !== false) {
+    const nonBlank = raw.map((l, i) => ({ l: l.trim(), i })).filter(x => x.l);
+    if (nonBlank.length === 0) return null;
+    const env = extractEmailContent(nonBlank.map(x => x.l));
+    if (env.lines.length === 0) return null;
+    raw = raw.slice(nonBlank[env.start].i, nonBlank[env.end - 1].i + 1);
+  }
+  const entries: { text: string; indent: number; afterBlank: boolean; bullet: boolean }[] = [];
+  let blank = false;
+  for (const l of raw) {
+    const text = l.trim();
+    if (!text) { blank = true; continue; }
+    const indent = (/^[ \t]*/.exec(l)?.[0] ?? '').replace(/\t/g, '    ').length;
+    entries.push({ text, indent, afterBlank: blank, bullet: TOPIC_BULLET.test(text) });
+    blank = false;
+  }
+  if (entries.length < 3) return null;
+  const mixedCase = entries.some(e => /[a-z]/.test(e.text));
+
+  // a heading with a mark of its own, wherever it sits
+  const markedHeading = (e: typeof entries[number], i: number): string | null => {
+    if (e.text.includes('\t')) return null;
+    if (/^#{1,6}\s+\S/.test(e.text) || /^(\*\*|__)[^*_]+\1:?$/.test(e.text)) return cleanHeading(e.text) || null;
+    if (e.bullet) return null;
+    if (/:$/.test(e.text) && e.text.length <= 60 && e.text.split(/\s+/).length <= 8 && !/[.!?]\s*:$/.test(e.text)) return cleanHeading(e.text) || null;
+    // "TEAM B", "PENDING TASKS": a lone capitalised word mid-list ("IBM") is an item, so it must open a block or have a space
+    const letters = e.text.replace(/[^A-Za-z]/g, '');
+    if (mixedCase && !/[a-z]/.test(e.text) && letters.length >= 3 && e.text.length <= 40 && e.text.split(/\s+/).length <= 5 &&
+      cellShape(e.text) === 'text' && (i === 0 || e.afterBlank || /\s/.test(e.text))) return cleanHeading(e.text) || null;
+    return null;
+  };
+
+  type Kind = 'marked' | 'lead' | 'indent' | 'block';
+  const sections: { heading: string; kind: Kind; indent: number; items: string[]; loose?: boolean }[] = [];
+  const preamble: string[] = [];
+  for (let i = 0; i < entries.length; i++) {
+    const e = entries[i], next = entries[i + 1];
+    const follows = !!next && !next.afterBlank;
+    let heading = markedHeading(e, i);
+    let kind: Kind = 'marked';
+    if (!heading && follows && next.indent > e.indent && plausibleHeading(stripBullet(e.text))) { heading = stripBullet(e.text); kind = 'indent'; }
+    else if (!heading && follows && next.bullet && !e.bullet && plausibleHeading(e.text)) { heading = e.text; kind = 'lead'; }
+    else if (!heading && (i === 0 || e.afterBlank) && follows && !e.bullet && !/^[a-z]/.test(e.text) && plausibleHeading(e.text)) { heading = e.text; kind = 'block'; }
+    const cur = sections[sections.length - 1];
+    if (heading) {
+      sections.push({ heading, kind, indent: e.indent, items: [] });
+    } else if (!cur) {
+      preamble.push(stripBullet(e.text));
+    } else {
+      // an outline whose next line steps back out to the heading's level is a nested list, not topics
+      if (cur.kind === 'indent' && e.indent <= cur.indent) return null;
+      cur.items.push(e.text);
+      if (e.afterBlank) cur.loose = true;
+    }
+  }
+
+  if (sections.length < 2 || sections.some(s => s.items.length === 0)) return null;
+  // "Profile 1 - Online Assessment Shortlist" sections are read as one long list with a profile column
+  if (sections.every(s => isShortlistHeader(s.heading))) return null;
+  if (sections.every(s => s.kind === 'block')) {
+    // every blank-line block must open with its own heading, and no heading may repeat ("Name", "Role", "Name", ...)
+    if (sections.some(s => s.items.length < 2 || s.loose)) return null;
+    if (new Set(sections.map(s => s.heading.toLowerCase())).size < sections.length) return null;
+    const items = sections.flatMap(s => s.items.map(stripBullet));
+    const lower = new Set(items.map(x => x.toLowerCase()));
+    if (sections.some(s => lower.has(s.heading.toLowerCase()))) return null;
+    // a list of people split into groups: the "heading" is just the first name of each group
+    if (sections.every(s => looksLikePersonName(s.heading)) && items.filter(looksLikePersonName).length >= items.length * 0.8) return null;
+  }
+  let title: string | undefined;
+  if (preamble.length === 1 && preamble[0].length <= 80) title = preamble[0];
+  else if (preamble.length > 1) {
+    // loose lines before the first topic only become a topic of their own when the headings are clearly marked
+    if (sections.some(s => s.kind === 'block')) return null;
+    sections.unshift({ heading: 'Notes', kind: 'marked', indent: 0, items: preamble });
+  }
+  return { title, sections: sections.map(s => topicSection(s.heading, s.items)) };
+}
+
+/**
+ * The items under one topic, as a table when they plainly are one: tab or pipe separated, "Key: value"
+ * lines, or comma/semicolon rows of one width with a number or date under word headings. Otherwise a list,
+ * bullets and numbering taken off.
+ */
+function topicSection(heading: string, lines: string[]): TopicSection {
+  const list = (): TopicSection => ({ heading, rows: lines.map(l => [stripBullet(l)]).filter(r => r[0]) });
+  if (lines.length < 2) return list();
+  if (lines.every(l => l.startsWith('|') && l.endsWith('|'))) {
+    const md = parseMarkdownTable(lines);
+    if (md && md.rows.length) return { heading, header: md.headers, rows: md.rows.map(r => r.map(c => String(c ?? ''))) };
+  }
+  for (const delim of ['\t', '|', ',', ';']) {
+    if (!lines.every(l => l.includes(delim))) continue;
+    const grid = splitDelimited(lines.join('\n'), delim).map(r => r.map(c => c.trim()));
+    const width = grid[0].length;
+    if (width < 2 || grid.length < 2) continue;
+    if (delim !== '\t' && grid.some(r => r.length !== width)) continue;
+    // "Ravi, Asha" lines are a list of names; a comma table shows itself with numbers or dates under word headings
+    if ((delim === ',' || delim === ';') && !(grid[0].every(h => cellShape(h) === 'text') && grid.slice(1).some(r => r.some(c => c && cellShape(c) !== 'text')))) continue;
+    return { heading, header: grid[0], rows: grid.slice(1) };
+  }
+  const items = lines.map(stripBullet);
+  if (items.every(l => /^[A-Za-z0-9 _-]{2,30}\s*[:=]\s*\S/.test(l))) {
+    const kv = parseKeyValueRecords(items);
+    if (kv) return { heading, header: kv.headers, rows: kv.rows.map(r => r.map(c => String(c ?? ''))) };
+  }
+  return list();
+}
+
+/**
+ * Topics laid out on a sheet: each topic's heading in the top row with its items under it, one column per
+ * topic. When a topic is a table, the topics sit side by side with an empty column between them, and each
+ * table's own column headings go in the row under the topic heading.
+ */
+export function topicGrid(t: TopicSections): string[][] {
+  const gap = t.sections.some(s => s.header) ? 1 : 0;
+  const blocks = t.sections.map(s => s.header
+    ? [[s.heading, ...s.header.slice(1).map(() => '')], s.header, ...s.rows]
+    : [[s.heading], ...s.rows]);
+  const widths = t.sections.map(s => s.header ? s.header.length : 1);
+  const height = Math.max(...blocks.map(b => b.length));
+  const grid: string[][] = [];
+  for (let r = 0; r < height; r++) {
+    const row: string[] = [];
+    blocks.forEach((b, i) => {
+      if (i > 0) for (let g = 0; g < gap; g++) row.push('');
+      for (let c = 0; c < widths[i]; c++) row.push(b[r]?.[c] ?? '');
+    });
+    grid.push(row);
+  }
+  return t.title ? [[t.title], ...grid] : grid;
+}
+
+/**
+ * Topics as one table for the Paste Data dialog: a column per topic headed by its heading; a topic that is
+ * a table gives a column per field, headed "Topic - Field". No spacer columns, since this becomes one table.
+ */
+function topicOutcome(t: TopicSections): RawParseOutcome {
+  const headers: string[] = [];
+  const cols: string[][] = [];
+  for (const s of t.sections) {
+    if (s.header) s.header.forEach((h, j) => { headers.push(`${s.heading} - ${h || `Column ${j + 1}`}`); cols.push(s.rows.map(r => r[j] ?? '')); });
+    else { headers.push(s.heading); cols.push(s.rows.map(r => r[0])); }
+  }
+  const height = Math.max(...cols.map(c => c.length));
+  const rows: Raw[][] = Array.from({ length: height }, (_, r) => cols.map(c => c[r] ?? ''));
+  const title = t.title || 'Pasted Topics';
+  return { title, sheetName: title.slice(0, 31), tableName: 'Topics', headers, rows, detectedFormat: t.sections.some(s => s.header) ? 'Topics side by side (tables)' : 'Topics as Columns' };
 }
 
 /**

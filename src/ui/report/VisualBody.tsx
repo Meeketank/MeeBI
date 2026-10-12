@@ -10,6 +10,7 @@ import { useStore, type CrossFilter } from '../../store/store';
 import type { Visual, VisualFilter, Value, PivotDef, FieldRef, ReportTheme } from '../../engine/types';
 import { isError } from '../../engine/types';
 import { runPivot, distinctValues, cmpSort, type QueryResult, type QueryRow } from '../../engine/query';
+import { useBigPivot } from '../pivot/bigPivot';
 import { formatValue } from '../../engine/format';
 import { useScheduled } from './schedule';
 import { colorAt, useVisualQuery, VISUAL_LABEL, useReportTheme, hasMultiples, fieldKey } from './visualData';
@@ -561,8 +562,10 @@ function MatrixVisual({ visual: v, filters, cross, onCross, onPointMenu, onHover
     return v.category[0]?.table;
   }, [v.values, v.category, model]);
   const def: PivotDef | null = base && v.values.length ? { id: v.id, name: '', tableId: base, rows: v.category, cols: v.series ? [v.series] : [], values: v.values, filters, showRowTotals: true, showColTotals: true, showSubtotals: false } : null;
-  const job = useScheduled('m' + JSON.stringify([base, v.category, v.series, v.values, filters]), () => (def ? runPivot(model, def) : null), !!def);
-  const res = def ? job.value ?? null : null;
+  const mkey = 'm' + JSON.stringify([base, v.category, v.series, v.values, filters]);
+  const big = useBigPivot(def, mkey);
+  const job = useScheduled(mkey, () => (def ? runPivot(model, def) : null), !!def && !(big.active && big.res));
+  const res = def ? (big.active && big.res ? big.res : job.value ?? null) : null;
   // ranges per value and column, from the detail rows only (totals would flatten the bars)
   const ranges = useMemo(() => {
     if (!res || res.error) return [] as (readonly [number, number])[][];
@@ -572,7 +575,7 @@ function MatrixVisual({ visual: v, filters, cross, onCross, onPointMenu, onHover
       return [lo, hi] as const;
     }));
   }, [res, v.values]);
-  if (def && job.value === undefined) return <VisualSkeleton v={v} />;
+  if (def && !res) return <VisualSkeleton v={v} />;
   if (!res) return <Placeholder v={v} />;
   if (res.error) return <div className="flex h-full items-center justify-center px-4 text-center text-xs text-amber-700">{res.error}</div>;
   const fmts = v.values.map(f => v.format.numberFormat || model.fieldFormat(f) || '#,##0.##');
