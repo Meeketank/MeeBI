@@ -27,6 +27,7 @@ import { exportPowerBiFile } from '../shell/fileActions';
 import { NO_DRILL, extraCsv } from './MoreVisuals';
 import { ShowMeDialog } from './Recommend';
 import { ViewAsButton, useVisualExtras } from './reportExtras';
+import { usePlayAxis } from './PlayAxis';
 // picture and PDF making loads only when someone exports
 const capture = () => import('./capture');
 
@@ -414,7 +415,10 @@ function VisualFrame({ v, page, report, selected, cross, presenting, drillFilter
     const last = drill[drill.length - 1];
     return { ...ext.visual, category: [{ ...cat, dateLevel: DRILL[DRILL.indexOf(last.level) + 1] }, ...ext.visual.category.slice(1)] };
   }, [ext.visual, drill, cat]);
-  const filters = useMemo(() => [...effectiveFilters(page, v, cross, drillFilters, report), ...ext.filters, ...drill.map(d => ({ field: { ...cat!, dateLevel: d.level }, values: [d.key] }))], [page, v, cross, drill, cat, drillFilters, report, ext.filters]);
+  const baseFilters = useMemo(() => [...effectiveFilters(page, v, cross, drillFilters, report), ...ext.filters, ...drill.map(d => ({ field: { ...cat!, dateLevel: d.level }, values: [d.key] }))], [page, v, cross, drill, cat, drillFilters, report, ext.filters]);
+  // play axis: one frame at a time (PlayAxis.tsx)
+  const play = usePlayAxis(v, baseFilters, theme.accent, theme.muted);
+  const filters = useMemo(() => (play.filter ? [...baseFilters, play.filter] : baseFilters), [baseFilters, play.filter?.values?.[0]]); // eslint-disable-line react-hooks/exhaustive-deps
   const onCross = (cf?: CrossFilter) => {
     if (ext.onCross(cf)) return;
     const level = shown.category[0]?.dateLevel;
@@ -507,6 +511,7 @@ function VisualFrame({ v, page, report, selected, cross, presenting, drillFilter
       <div className="min-h-0 flex-1 pb-1" onMouseDown={e => { if (presenting) e.stopPropagation(); }}>
         <VisualBody visual={shown} filters={filters} cross={cross} onCross={onCross} showTable={tableView} onPointMenu={onPointMenu} onHoverPoint={tipPage ? onHoverPoint : undefined} />
       </div>
+      {play.bar}
       {pointMenu && <ContextMenu x={pointMenu.x} y={pointMenu.y} onClose={() => setPointMenu(null)} items={[
         { header: pointMenu.label || 'This item' },
         ...(targets.length

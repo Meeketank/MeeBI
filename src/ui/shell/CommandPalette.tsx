@@ -88,6 +88,7 @@ function buildCommands(): Command[] {
     ...COMMON_CURRENCIES.map(code => ({ id: `fmt:${code}`, group: 'Format', label: `Format as ${currencyByCode(code)!.name} (${code})`, icon: <Calculator className={ic} />, keywords: `currency money ${currencyByCode(code)!.symbol} ${code}`, run: () => { s.setView('sheet'); s.styleSelection({ nf: currencyFormat({ code }) }); } })),
     { id: 'shortcuts', group: 'Help', label: 'Keyboard shortcuts', icon: <Keyboard className={ic} />, run: () => ui.open('shortcuts') },
     { id: 'help', group: 'Help', label: 'Help centre', hint: 'how to do anything, with the English for it', icon: <Lightbulb className={ic} />, keywords: 'how do i guide docs documentation', run: () => ui.open('help') },
+    { id: 'whats-new', group: 'Help', label: "What's new", icon: <Lightbulb className={ic} />, keywords: 'changelog release notes updates latest features', run: () => ui.open('whatsNew') },
     { id: 'tour', group: 'Help', label: 'Guided tour', icon: <Eye className={ic} />, keywords: 'intro walkthrough tutorial', run: () => ui.open('tour') },
     { id: 'history', group: 'Help', label: 'Undo history', icon: <History className={ic} />, keywords: 'undo redo steps back', run: () => ui.open('history') },
     { id: 'contrast', group: 'Help', label: 'Turn high contrast on or off', icon: <Eye className={ic} />, keywords: 'accessibility theme colours colors vision', run: () => { void import('./a11y').then(m => m.setHighContrast(!m.isHighContrast())); } },

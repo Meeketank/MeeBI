@@ -10,6 +10,7 @@ import { EditableText, Select, Checkbox, Field, TextInput, cx, Btn } from '../co
 import { FieldList, FieldWell } from '../fields';
 import { FilterWell } from '../filters';
 import { wellsFor, VISUAL_LABEL, MULTIPLES_TYPES } from './visualData';
+import { PLAY_TYPES } from '../../engine/reportOps';
 import { THEMES, DEFAULT_THEME, parseTheme, themeToJson } from '../../engine/reportTheme';
 import { addSlicerToAllPages, syncGroupFor } from '../../engine/reportOps';
 import { downloadBlob } from '../../io/exporter';
@@ -51,6 +52,7 @@ export function VisualPane({ v, report }: { v: Visual; report: Report }) {
             {wells.values && <FieldWell label={wells.values} role="value" fields={v.values} max={wells.maxValues} onChange={values => upd(x => ({ ...x, values }))} />}
             {wells.secondary && <FieldWell label={wells.secondary} role="value" fields={v.secondary ?? []} max={wells.maxSecondary} onChange={secondary => upd(x => ({ ...x, secondary }))} />}
             {MULTIPLES_TYPES.includes(v.type) && <FieldWell label="Small multiples (one chart per value)" role="category" fields={v.multiples ? [v.multiples] : []} max={1} onChange={f => upd(x => ({ ...x, multiples: f[0] }), 'Small multiples')} />}
+            {PLAY_TYPES.includes(v.type) && <FieldWell label="Play axis (animate through each value)" role="category" fields={v.play ? [v.play] : []} max={1} hint="Drop a year, month or other field here to step the chart through its values" onChange={f => upd(x => ({ ...x, play: f[0] }), 'Play axis')} />}
             {v.type === 'decomposition' && <p className="text-[11px] text-slate-500">Click the + beside a bar to split it by one of the Explain by fields, or let High value and Low value pick the field that explains the most.</p>}
             {v.type === 'kpi' && <p className="text-[11px] text-slate-500">The KPI shows the latest period on the trend axis, compared with the target and with the period before.</p>}
           </div>
