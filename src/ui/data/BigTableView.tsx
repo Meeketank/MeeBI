@@ -183,10 +183,15 @@ export function BigTableView({ table }: { table: Table }) {
   const [sel, setSel] = useState<{ pos: number; col: number } | null>(null);
   const [rowSel, setRowSel] = useState<{ a: number; b: number } | null>(null);
   // the other corner of a block of cells, as on a sheet (none: just the active cell)
-  const [corner, setCorner] = useState<{ pos: number; col: number } | null>(null);
+  const [corner, setCornerState] = useState<{ pos: number; col: number } | null>(null);
+  const [fixed, setFixed] = useState<{ r1: number; r2: number; c1: number; c2: number } | null>(null);
+  const setCorner: typeof setCornerState = v => { setFixed(null); setCornerState(v); };
   const dragging = useRef(false);
-  useEffect(() => { const up = () => { dragging.current = false; }; window.addEventListener('mouseup', up); return () => window.removeEventListener('mouseup', up); }, []);
-  const [editing, setEditingState] = useState<{ pos: number; col: number; text: string; caret: number } | null>(null);
+  const rowDrag = useRef(false);
+  useEffect(() => { const up = () => { dragging.current = false; rowDrag.current = false; }; window.addEventListener('mouseup', up); return () => window.removeEventListener('mouseup', up); }, []);
+  // typed: started by typing over the cell, so arrow keys finish it and move, as on a sheet
+  const [editing, setEditingState] = useState<{ pos: number; col: number; text: string; caret: number; typed?: boolean } | null>(null);
+  const findBox = useRef<HTMLInputElement>(null);
   const [acIdx, setAcIdx] = useState(0);
   const [acOff, setAcOff] = useState(false);
   const caretTo = useRef<number | null>(null);
@@ -296,6 +301,13 @@ export function BigTableView({ table }: { table: Table }) {
     ...big.columns.map((c, j) => (dragW?.col === j ? dragW.w : colWidths?.[table.c1 + j] ?? Math.min(260, Math.max(96, c.name.length * 8 + 40, /^(DATE|TIMESTAMP)/i.test(c.type) ? 110 : 0)))),
     ...Array<number>(SPARE_COLS).fill(96),
   ], [big.columns, colWidths, dragW, table.c1]);
+  /** Double-click a heading's edge: the column as wide as what is on screen in it, as on a sheet. */
+  const autofit = (j: number) => {
+    let n = big.columns[j].name.length + 3;
+    for (let p = first; p < Math.min(total, first + visible); p++) { const r = rowAt(p)?.r; if (r) n = Math.max(n, show(r[j] ?? null, j).length); }
+    const w = Math.min(480, Math.max(48, Math.round(n * 7 + 20)));
+    useStore.getState().commit('Column width', wb => ({ ...wb, sheets: wb.sheets.map(sh => (sh.id === table.sheetId ? { ...sh, colWidths: { ...sh.colWidths, [table.c1 + j]: w } } : sh)) }));
+  };
   const startResize = (e: React.MouseEvent, j: number) => {
     e.preventDefault(); e.stopPropagation();
     const x0 = e.clientX, w0 = widths[j];
@@ -326,10 +338,12 @@ export function BigTableView({ table }: { table: Table }) {
     return { fontWeight: st.b ? 600 : undefined, fontStyle: st.i ? 'italic' : undefined, textDecoration: [st.u && 'underline', st.s && 'line-through'].filter(Boolean).join(' ') || undefined, color: st.fc, background: st.bg, textAlign: st.ha === 'center' ? 'center' : st.ha === 'right' ? 'right' : st.ha === 'left' ? 'left' : undefined };
   };
 
-  const rect = sel ? {
+  const derived = sel ? {
     r1: Math.min(sel.pos, corner?.pos ?? sel.pos), r2: Math.max(sel.pos, corner?.pos ?? sel.pos),
     c1: Math.min(sel.col, corner?.col ?? sel.col), c2: Math.max(sel.col, corner?.col ?? sel.col),
   } : null;
+  // Enter and Tab move the active cell inside a block without changing the block
+  const rect = fixed && sel && sel.pos >= fixed.r1 && sel.pos <= fixed.r2 && sel.col >= fixed.c1 && sel.col <= fixed.c2 ? fixed : derived;
   const inRect = (pos: number, col: number) => !!rect && pos >= rect.r1 && pos <= rect.r2 && col >= rect.c1 && col <= rect.c2;
   const multi = !!rect && (rect.r1 !== rect.r2 || rect.c1 !== rect.c2);
   const wholeCols = !!rect && rect.r1 === 0 && rect.r2 >= total - 1 && !narrowed;
@@ -356,16 +370,17 @@ export function BigTableView({ table }: { table: Table }) {
     if (!total) return;
     setSel({ pos: 0, col: c1 }); setCorner({ pos: total - 1, col: c2 }); setRowSel(null); scrollTo(0);
   };
-  const selectAll = () => { if (total) { setSel({ pos: 0, col: 0 }); setCorner({ pos: total - 1, col: big.columns.length - 1 }); setRowSel(null); } };
+  // Ctrl+A or the corner: everything, as on a sheet (the empty rows and columns past the data too)
+  const selectAll = () => { if (span) { setSel({ pos: 0, col: 0 }); setCorner({ pos: span - 1, col: nCols - 1 }); setRowSel(null); } };
 
   // ── changes ──
-  const startEdit = (pos: number, col: number, text?: string) => {
+  const startEdit = (pos: number, col: number, text?: string, typed = text !== undefined) => {
     if (!canEdit) { if (open && !big.inMemory) useStore.getState().toast(NOT_EDITABLE(big.fileName), 'error'); return; }
     const blank = pos >= total || col >= big.columns.length;
     const r = pos < total ? rowAt(pos)?.r : null;
     if (!r && !blank) return;
     const t = text ?? (r && col < big.columns.length ? show(r[col] ?? null, col) : '');
-    setEditing({ pos, col, text: t, caret: t.length });
+    setEditing({ pos, col, text: t, caret: t.length, typed });
     setAcIdx(0);
   };
   // [ on its own lists this row's columns, as in a table on a sheet
@@ -738,31 +753,97 @@ export function BigTableView({ table }: { table: Table }) {
     if (editing) return;
     const mod = e.ctrlKey || e.metaKey;
     const k = e.key.toLowerCase();
-    // Ctrl+C, Ctrl+X and Ctrl+V come as copy, cut and paste events; Ctrl+Z and Ctrl+Y are the app's undo and redo
-    if (mod && (k === 'c' || k === 'x' || k === 'v' || k === 'z' || k === 'y')) return;
+    const st = useStore.getState();
+    // Ctrl+C, X and V come as copy, cut and paste events; Ctrl+Z, Y, S, O and P are the app's own
+    if (mod && !e.shiftKey && ['c', 'x', 'v', 'z', 'y', 's', 'o', 'p'].includes(k)) return;
     if (mod && k === 'a') { e.preventDefault(); selectAll(); return; }
-    if (!sel) { if (e.key.startsWith('Arrow')) { e.preventDefault(); go(0, 0); } return; }
+    if (!sel) { if (e.key.startsWith('Arrow') || e.key === 'Enter') { e.preventDefault(); go(0, 0); } return; }
     if (mod && k === 'd') { e.preventDefault(); fillFrom(true); return; }
     if (mod && k === 'r') { e.preventDefault(); fillFrom(false); return; }
+    // formats, fonts and colours apply to the selected columns (every row), as the Home tab does
+    const head = styleOf(sel.col);
+    if (mod && !e.shiftKey && (k === 'b' || k === 'i' || k === 'u' || k === '5')) {
+      e.preventDefault();
+      const key = k === '5' ? 's' : k;
+      st.styleSelection({ [key]: !head?.[key as 'b' | 'i' | 'u' | 's'] });
+      return;
+    }
+    if (mod && e.shiftKey) {
+      const fmts: Record<string, string | undefined> = { '$': '"$"#,##0.00', '%': '0%', '#': 'dd-mmm-yy', '@': 'h:mm AM/PM', '!': '#,##0.00', '~': undefined, '^': '0.00E+00' };
+      if (e.key in fmts) { e.preventDefault(); st.styleSelection({ nf: fmts[e.key] }); return; }
+      if (e.key === ':') { e.preventDefault(); const n = new Date(); startEdit(sel.pos, sel.col, `${n.getHours()}:${String(n.getMinutes()).padStart(2, '0')}`); return; }
+      if (e.key === '"') { e.preventDefault(); copyAbove(); return; }
+    }
+    if (mod && k === '1') { e.preventDefault(); useUi.getState().open('formatCells'); return; }
+    if (mod && k === ';') { e.preventDefault(); const n = new Date(); startEdit(sel.pos, sel.col, `${n.getFullYear()}-${n.getMonth() + 1}-${n.getDate()}`); return; }
+    if (mod && k === "'") { e.preventDefault(); copyAbove(); return; }
+    if (mod && (k === 'f' || k === 'h')) { e.preventDefault(); findBox.current?.focus(); findBox.current?.select(); return; }
+    // Ctrl+- deletes the selected rows; Ctrl++ adds a row (or, with whole columns selected, a column)
+    if (mod && e.key === '-') { e.preventDefault(); if (rowSel) void deleteRows(rowSel.a, rowSel.b); else if (rect && !wholeCols) void deleteRows(rect.r1, Math.min(rect.r2, total - 1)); return; }
+    if (mod && (e.key === '+' || e.key === '=')) { e.preventDefault(); if (wholeCols) void addColumn('VARCHAR'); else void addRow(); return; }
+    if (e.altKey && e.key === '=') { e.preventDefault(); void autoSum(); return; }
     const step = Math.max(1, visible - 2);
     const moves: Record<string, [number, number]> = { ArrowDown: [1, 0], ArrowUp: [-1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1], PageDown: [step, 0], PageUp: [-step, 0] };
     if (moves[e.key]) {
       e.preventDefault();
       const [dr, dc] = moves[e.key];
       const from = e.shiftKey ? corner ?? sel : sel;
-      const p = mod && dr ? (dr > 0 ? total - 1 : 0) : from.pos + dr;
-      const c = mod && dc ? (dc > 0 ? big.columns.length - 1 : 0) : from.col + dc;
+      // Ctrl+arrow goes to the edge of the data (from past it, back to the data's edge), as on a sheet
+      const p = mod && dr ? (dr > 0 ? (from.pos >= total - 1 ? span - 1 : total - 1) : (from.pos > total ? total - 1 : 0)) : from.pos + dr;
+      const c = mod && dc ? (dc > 0 ? (from.col >= big.columns.length - 1 ? nCols - 1 : big.columns.length - 1) : (from.col > big.columns.length ? big.columns.length - 1 : 0)) : from.col + dc;
       if (e.shiftKey) extend(p, c); else go(p, c);
       return;
     }
-    if (e.key === 'Tab') { e.preventDefault(); go(sel.pos, sel.col + (e.shiftKey ? -1 : 1)); return; }
+    if (e.key === 'Tab') { e.preventDefault(); if (multi) moveInBlock(0, e.shiftKey ? -1 : 1); else go(sel.pos, sel.col + (e.shiftKey ? -1 : 1)); return; }
+    // Enter moves down (within a selected block, as on a sheet); F2 edits
+    if (e.key === 'Enter') { e.preventDefault(); if (multi) moveInBlock(e.shiftKey ? -1 : 1, 0); else go(sel.pos + (e.shiftKey ? -1 : 1), sel.col); return; }
+    if (e.key === ' ' && mod && e.shiftKey) { e.preventDefault(); selectAll(); return; }
     if (e.key === ' ' && mod) { e.preventDefault(); selectColumns(rect!.c1, rect!.c2); return; }
+    if (e.key === ' ' && e.shiftKey) { e.preventDefault(); setRowSel({ a: rect!.r1, b: rect!.r2 }); setCorner(null); return; }
     if (e.key === 'Home') { e.preventDefault(); if (e.shiftKey) extend(mod ? 0 : (corner ?? sel).pos, 0); else go(mod ? 0 : sel.pos, 0); return; }
     if (e.key === 'End') { e.preventDefault(); if (e.shiftKey) extend(mod ? total - 1 : (corner ?? sel).pos, big.columns.length - 1); else go(mod ? total - 1 : sel.pos, big.columns.length - 1); return; }
-    if (e.key === 'Enter' || e.key === 'F2') { e.preventDefault(); startEdit(sel.pos, sel.col); return; }
-    if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); if (rowSel) void deleteRows(rowSel.a, rowSel.b); else if (canEdit) void clearBlock(); return; }
+    if (e.key === 'F2') { e.preventDefault(); startEdit(sel.pos, sel.col, undefined, false); return; }
+    if (e.key === 'Delete') { e.preventDefault(); if (rowSel) void deleteRows(rowSel.a, rowSel.b); else if (canEdit) void clearBlock(); return; }
+    // Backspace empties the cell and starts typing in it, as on a sheet
+    if (e.key === 'Backspace') { e.preventDefault(); if (rowSel) void deleteRows(rowSel.a, rowSel.b); else if (multi) void clearBlock(); else startEdit(sel.pos, sel.col, ''); return; }
+    if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
+      e.preventDefault();
+      const el = box.current?.querySelector('[data-active="1"]') as HTMLElement | null;
+      const r = el?.getBoundingClientRect() ?? box.current!.getBoundingClientRect();
+      cellMenu({ preventDefault() {}, clientX: r.left + 8, clientY: r.bottom } as unknown as React.MouseEvent, sel.pos, sel.col);
+      return;
+    }
     if (e.key === 'Escape') { setRowSel(null); setCorner(null); return; }
     if (e.key.length === 1 && !mod && !e.altKey) { e.preventDefault(); startEdit(sel.pos, sel.col, e.key); }
+  };
+  /** The active cell moves through the block (Enter, Tab), wrapping as on a sheet. */
+  const moveInBlock = (dr: number, dc: number) => {
+    if (!rect || !sel) return;
+    let { pos, col } = sel;
+    pos += dr; col += dc;
+    if (dr) {
+      if (pos > rect.r2) { pos = rect.r1; col = col + 1 > rect.c2 ? rect.c1 : col + 1; }
+      if (pos < rect.r1) { pos = rect.r2; col = col - 1 < rect.c1 ? rect.c2 : col - 1; }
+    } else {
+      if (col > rect.c2) { col = rect.c1; pos = pos + 1 > rect.r2 ? rect.r1 : pos + 1; }
+      if (col < rect.c1) { col = rect.c2; pos = pos - 1 < rect.r1 ? rect.r2 : pos - 1; }
+    }
+    setFixed(rect);
+    setSel({ pos, col });
+    scrollTo(pos);
+  };
+  /** Ctrl+' : the value from the cell above, ready to change. */
+  const copyAbove = () => {
+    if (!sel || sel.pos === 0 || sel.col >= big.columns.length) return;
+    const r = rowAt(sel.pos - 1)?.r;
+    if (r) startEdit(sel.pos, sel.col, show(r[sel.col] ?? null, sel.col));
+  };
+  /** Alt+= : the total of the column above the active cell (every row of it) typed in as a formula. */
+  const autoSum = async () => {
+    if (!sel || sel.col >= big.columns.length) return;
+    const c = big.columns[sel.col];
+    if (typeKind(c.type) !== 'number') { useStore.getState().toast(`${c.name} isn't a number column.`, 'info'); return; }
+    startEdit(sel.pos, sel.col, `=SUM(${table.name}[${colRef(sel.col)}])`, false);
   };
 
   const cellDown = (e: React.MouseEvent, pos: number, col: number) => {
@@ -869,7 +950,7 @@ export function BigTableView({ table }: { table: Table }) {
         <div className="flex-1" />
         <label className="flex h-7 items-center gap-1 rounded-md border border-slate-300 bg-white px-2 focus-within:border-blue-400">
           <Search className="h-3.5 w-3.5 text-slate-400" />
-          <input value={searchText} onChange={e => setSearchText(e.target.value)} placeholder="Find in every row" aria-label="Find in every row" className="w-32 bg-transparent text-xs focus:outline-none sm:w-40" />
+          <input ref={findBox} value={searchText} onChange={e => setSearchText(e.target.value)} placeholder="Find in every row" aria-label="Find in every row" className="w-32 bg-transparent text-xs focus:outline-none sm:w-40" />
           {searchText && <button type="button" title="Clear" onClick={() => setSearchText('')} className="rounded p-0.5 hover:bg-slate-100"><X className="h-3 w-3" /></button>}
         </label>
         {search && <span className="rounded-full bg-blue-50 px-2 py-0.5 text-blue-700">{filtered === null ? 'Finding…' : `${(filtered ?? 0).toLocaleString()} rows contain "${search}"`}</span>}
@@ -887,7 +968,8 @@ export function BigTableView({ table }: { table: Table }) {
         className="relative min-h-0 flex-1 overflow-auto focus:outline-none" onScroll={e => { const t = e.currentTarget.scrollTop; setView(v => (v.top === t ? v : { ...v, top: t })); }}>
         <div style={{ height: trackH + ROW_H, width: numW + widths.slice(0, nCols).reduce((a, b) => a + b, 0) }} className="relative">
           <div className="sticky top-0 z-10 flex border-b border-slate-300 bg-slate-100 text-xs font-semibold text-slate-700" style={{ height: ROW_H }}>
-            <div className="shrink-0 border-r border-slate-300" style={{ width: numW }} />
+            <div role="button" aria-label="Select everything" title="Select everything (Ctrl+A)" onMouseDown={e => { e.preventDefault(); selectAll(); box.current?.focus(); }}
+              className="shrink-0 cursor-pointer border-r border-slate-300 hover:bg-slate-200" style={{ width: numW }} />
             {big.columns.map((c, j) => (
               <div key={c.name} title={`${c.name} (${c.type.toLowerCase()}). Click to select the column; right-click or ▾ to sort, filter, rename or delete.`} onContextMenu={e => headMenu(e, j)}
                 onMouseDown={e => headDown(e, j)} onMouseEnter={() => headEnter(j)}
@@ -897,18 +979,18 @@ export function BigTableView({ table }: { table: Table }) {
                 {filter?.col === c.name && <Filter className="h-3 w-3 shrink-0 text-blue-600" />}
                 <button type="button" title={`Sort, filter or change ${c.name}`} aria-label={`${c.name} menu`} onMouseDown={e => e.stopPropagation()} onClick={e => headMenu(e, j)}
                   className="shrink-0 rounded px-0.5 text-slate-400 opacity-0 hover:bg-slate-300 hover:text-slate-700 group-hover:opacity-100"><ChevronDown className="h-3 w-3" /></button>
-                <span role="separator" aria-label={`Resize ${c.name}`} title="Drag to resize" onMouseDown={e => startResize(e, j)} onClick={e => e.stopPropagation()}
+                <span role="separator" aria-label={`Resize ${c.name}`} title="Drag to resize" onMouseDown={e => startResize(e, j)} onClick={e => e.stopPropagation()} onDoubleClick={e => { e.stopPropagation(); autofit(j); }}
                   className="absolute right-0 top-0 h-full w-1.5 cursor-col-resize hover:bg-blue-400" />
               </div>
             ))}
             {Array.from({ length: spareC }, (_, k) => (
-              <div key={`spare${k}`} title="Type in this column to add it to the table" className={cx('shrink-0 border-r border-slate-200 px-2 leading-6 font-normal text-slate-400', sel?.col === big.columns.length + k && 'bg-blue-100/70')} style={{ width: widths[big.columns.length + k] }} />
+              <div key={`spare${k}`} title="Type in this column to add it to the table" onMouseDown={e => { if (e.button === 0) { e.preventDefault(); selectColumns(big.columns.length + k, big.columns.length + k); box.current?.focus(); } }} className={cx('shrink-0 border-r border-slate-200 px-2 leading-6 font-normal text-slate-400', sel?.col === big.columns.length + k && 'bg-blue-100/70')} style={{ width: widths[big.columns.length + k] }} />
             ))}
           </div>
           <div className="absolute left-0" style={{ top: ROW_H + view.top }}>
             {rows.map(({ i, r }) => (
               <div key={i} className={cx('flex border-b border-slate-100 text-xs', inRowSel(i) && 'bg-blue-50')} style={{ height: ROW_H }}>
-                <div onClick={e => rowHeadClick(e, i)} onContextMenu={e => cellMenu(e, i, sel?.col ?? 0)}
+                <div onMouseDown={e => { if (e.button === 0) { rowHeadClick(e, i); rowDrag.current = true; } }} onMouseEnter={() => { if (rowDrag.current) setRowSel(rs => (rs ? { ...rs, b: i } : rs)); }} onContextMenu={e => cellMenu(e, i, sel?.col ?? 0)}
                   className={cx('shrink-0 cursor-pointer border-r border-slate-200 pr-2 text-right leading-6 tabular-nums hover:bg-slate-200', inRowSel(i) || sel?.pos === i ? 'bg-blue-100 text-blue-800' : 'bg-slate-50 text-slate-400')} style={{ width: numW }}>{(i + 1).toLocaleString()}</div>
                 {widths.slice(0, nCols).map((_, c) => {
                   const v = r ? r[c] ?? null : null;
@@ -930,7 +1012,10 @@ export function BigTableView({ table }: { table: Table }) {
                             }
                             // Ctrl+Enter puts what was typed into every selected cell
                             if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && multi) { e.preventDefault(); const t = editing.text; editingRef.current = null; setEditing(null); box.current?.focus(); void fillBlock(t); return; }
-                            if (e.key === 'Enter') { e.preventDefault(); void commitEdit(e.shiftKey ? -1 : 1); }
+                            if (e.key === 'Enter') { e.preventDefault(); void commitEdit(e.shiftKey ? -1 : 1); return; }
+                            // typed over the cell: an arrow finishes it and moves on, as on a sheet
+                            const arrow: Record<string, [number, number]> = { ArrowDown: [1, 0], ArrowUp: [-1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] };
+                            if (arrow[e.key] && editing.typed && !pointing()) { e.preventDefault(); const [dr, dc] = arrow[e.key]; void commitEdit(0).then(() => go(i + dr, c + dc)); return; }
                             else if (e.key === 'Tab') { e.preventDefault(); void commitEdit(0).then(() => go(i, c + (e.shiftKey ? -1 : 1))); }
                             else if (e.key === 'Escape') { e.preventDefault(); setEditing(null); box.current?.focus(); }
                           }}
@@ -944,7 +1029,7 @@ export function BigTableView({ table }: { table: Table }) {
                     );
                   }
                   return (
-                    <div key={c} onMouseDown={e => cellDown(e, i, c)} onMouseEnter={() => cellEnter(i, c)} onDoubleClick={() => startEdit(i, c)} onContextMenu={e => cellMenu(e, i, c)}
+                    <div key={c} data-active={here ? '1' : undefined} onMouseDown={e => cellDown(e, i, c)} onMouseEnter={() => cellEnter(i, c)} onDoubleClick={() => startEdit(i, c)} onContextMenu={e => cellMenu(e, i, c)}
                       className={cx('shrink-0 cursor-cell select-none truncate border-r border-slate-100 px-2 leading-6', multi && inRect(i, c) && !here && 'bg-blue-100/60', typeof v === 'number' && 'text-right tabular-nums', !r && 'text-slate-300', here && 'outline outline-2 -outline-offset-2 outline-blue-500')} style={{ width: widths[c], ...cssOf(c) }}>
                       {r && c < big.columns.length ? show(v, c) : spare || open === false ? '' : '...'}
                     </div>
