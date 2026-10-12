@@ -336,7 +336,15 @@ export type BigEdit =
   /** rows that repeat an earlier row in every column removed */
   | { id: string; op: 'dedupe'; count: number }
   /** rows with every column blank removed */
-  | { id: string; op: 'dropBlankRows'; count: number };
+  | { id: string; op: 'dropBlankRows'; count: number }
+  /** several cells changed at once: a paste, a fill, or clearing a block */
+  | { id: string; op: 'cells'; cells: BigCellChange[] }
+  /** several rows added at the end at once (a paste past the last row) */
+  | { id: string; op: 'appendRows'; rids: number[]; rows: Raw[][]; cols: string[]; types: string[] }
+  /** every value of a column set to one value (filling or clearing a whole column) */
+  | { id: string; op: 'fillColumn'; col: string; type: string; value: Raw };
+
+export interface BigCellChange { rid: number; col: string; type: string; value: Raw; old: Raw }
 
 export type BigTextFn = 'trim' | 'clean' | 'upper' | 'lower' | 'proper' | 'fillDown';
 

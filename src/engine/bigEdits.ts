@@ -6,7 +6,7 @@
 // Rows are named by a stable id (__rid): the row's position in the file, or a new number for a
 // row added later, so a step still finds its row after other rows are deleted.
 
-import type { BigEdit, BigTableRef, BigTextFn, Raw } from './types';
+import type { BigCellChange, BigEdit, BigTableRef, BigTextFn, Raw } from './types';
 
 export type { BigEdit, BigTextFn };
 
@@ -58,6 +58,9 @@ export function editSql(view: string, e: BigEdit, cols?: string[]): string[] {
   const t = qi(view);
   switch (e.op) {
     case 'set': return [`UPDATE ${t} SET ${qi(e.col)} = ${sqlLiteral(e.value, e.type)} WHERE ${RID} = ${e.rid}`];
+    case 'cells': return cellsSql(t, e.cells, 'value');
+    case 'appendRows': return e.rows.length ? [`INSERT INTO ${t} (${[...e.cols.map(qi), RID].join(', ')}) VALUES ${e.rows.map((r, k) => `(${[...e.types.map((ty, i) => sqlLiteral(r[i] ?? null, ty)), String(e.rids[k])].join(', ')})`).join(', ')}`] : [];
+    case 'fillColumn': return [`UPDATE ${t} SET ${qi(e.col)} = ${sqlLiteral(e.value, e.type)}`];
     case 'delete': return e.rids.length ? [`DELETE FROM ${t} WHERE ${RID} IN (${e.rids.join(',')})`] : [];
     case 'deleteWhere': return [`DELETE FROM ${t} WHERE ${whereEquals(e.col, e.type, e.value)}`];
     case 'append': return [`INSERT INTO ${t} (${[...e.cols.map(qi), RID].join(', ')}) VALUES (${[...e.values.map((v, i) => sqlLiteral(v, e.types[i])), String(e.rid)].join(', ')})`];
@@ -167,12 +170,21 @@ export function stepCountSql(view: string, e: BigEdit, cols: string[], rid = RID
   }
 }
 
+/** Many cells set in one statement per column: the new values, or the old ones to take it back. */
+function cellsSql(t: string, cells: readonly BigCellChange[], which: 'value' | 'old'): string[] {
+  const byCol = new Map<string, BigCellChange[]>();
+  for (const c of cells) { const l = byCol.get(c.col); if (l) l.push(c); else byCol.set(c.col, [c]); }
+  return [...byCol].map(([col, l]) => `UPDATE ${t} SET ${qi(col)} = CAST(v.x AS ${l[0].type}) FROM (VALUES ${l.map(c => `(${c.rid}, ${sqlLiteral(c[which], c.type)})`).join(', ')}) AS v(r, x) WHERE ${t}.${RID} = v.r`);
+}
+
 /** The statements that take a step back, or null when only reading the file again can (deleted rows are gone). */
 export function undoSql(view: string, e: BigEdit): string[] | null {
   const t = qi(view);
   switch (e.op) {
     case 'set': return [`UPDATE ${t} SET ${qi(e.col)} = ${sqlLiteral(e.old, e.type)} WHERE ${RID} = ${e.rid}`];
     case 'append': return [`DELETE FROM ${t} WHERE ${RID} = ${e.rid}`];
+    case 'cells': return cellsSql(t, e.cells, 'old');
+    case 'appendRows': return e.rids.length ? [`DELETE FROM ${t} WHERE ${RID} IN (${e.rids.join(',')})`] : [];
     case 'addColumn': return [`ALTER TABLE ${t} DROP COLUMN ${qi(e.name)}`];
     case 'renameColumn': return [`ALTER TABLE ${t} RENAME COLUMN ${qi(e.to)} TO ${qi(e.from)}`];
     // numbers or dates made text read back exactly; other conversions lose what didn't convert
@@ -210,7 +222,10 @@ export function sharedSteps(a: readonly BigEdit[], b: readonly BigEdit[]): numbe
 /** The id the next added row gets. */
 export function nextRid(ref: BigTableRef): number {
   let n = ref.fileRows ?? ref.rows;
-  for (const e of ref.edits ?? []) if (e.op === 'append') n = Math.max(n, e.rid + 1);
+  for (const e of ref.edits ?? []) {
+    if (e.op === 'append') n = Math.max(n, e.rid + 1);
+    else if (e.op === 'appendRows') for (const r of e.rids) n = Math.max(n, r + 1);
+  }
   return n;
 }
 
@@ -221,6 +236,7 @@ export function withBigEdit(ref: BigTableRef, e: BigEdit): BigTableRef {
     case 'delete': next.rows = Math.max(0, ref.rows - e.rids.length); break;
     case 'deleteWhere': next.rows = Math.max(0, ref.rows - e.count); break;
     case 'append': next.rows = ref.rows + 1; break;
+    case 'appendRows': next.rows = ref.rows + e.rows.length; break;
     case 'addColumn': next.columns = [...ref.columns, { name: e.name, type: e.type }]; break;
     case 'renameColumn': next.columns = ref.columns.map(c => (c.name === e.from ? { ...c, name: e.to } : c)); break;
     case 'dropColumn': next.columns = ref.columns.filter(c => c.name !== e.name); break;

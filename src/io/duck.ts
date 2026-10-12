@@ -414,6 +414,9 @@ async function syncNow(view: string, edits: readonly BigEdit[]): Promise<void> {
   const recalc = (list: readonly BigEdit[], e: BigEdit) => (
     e.op === 'set' ? recalcSql(view, list, base, e.rid, e.col)
     : e.op === 'append' ? recalcSql(view, list, base, e.rid, null)
+    : e.op === 'appendRows' ? recalcSql(view, list, base, null, null)
+    : e.op === 'cells' ? [...new Set(e.cells.map(c => c.col))].flatMap(c => recalcSql(view, list, base, null, c))
+    : e.op === 'fillColumn' ? recalcSql(view, list, base, null, e.col)
     : e.op === 'transform' || e.op === 'replace' || e.op === 'retype' ? recalcSql(view, list, base, null, e.col)
     : []);
   let k = sharedSteps(have, edits);
@@ -423,7 +426,7 @@ async function syncNow(view: string, edits: readonly BigEdit[]): Promise<void> {
       for (let j = have.length - 1; j >= k; j--) {
         await step(async () => {
           await run(back[j - k]!);
-          if (have[j].op === 'set' || have[j].op === 'retype') await run(recalc(have.slice(0, j + 1), have[j]));
+          if (have[j].op === 'set' || have[j].op === 'cells' || have[j].op === 'retype') await run(recalc(have.slice(0, j + 1), have[j]));
           applied.set(view, have.slice(0, j));
         });
       }
