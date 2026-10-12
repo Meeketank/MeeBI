@@ -10,7 +10,7 @@ import { dateToSerial } from '../values';
 
 const COLS = ['Name', 'Amt', 'When', 'Price'];
 const ref: BigTableRef = { view: 't', fileName: 't.csv', kind: 'csv', rows: 8, columns: [{ name: 'Name', type: 'VARCHAR' }, { name: 'Amt', type: 'VARCHAR' }, { name: 'When', type: 'VARCHAR' }, { name: 'Price', type: 'DOUBLE' }], inMemory: true };
-const step = <T extends Omit<BigEdit, 'id'>>(e: T) => ({ id: 'x', ...e }) as BigEdit;
+const step = <T extends Omit<BigEdit, 'id'>>(e: T) => ({ id: 'x', ...e }) as unknown as BigEdit;
 
 describe('big table clean-ups in DuckDB', () => {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
