@@ -410,8 +410,12 @@ async function syncNow(view: string, edits: readonly BigEdit[]): Promise<void> {
     catch (e) { await conn.query('ROLLBACK').catch(() => undefined); applied.set(view, before); throw e; }
   };
   const base = src.columns.map(c => c.name);
-  // after a row's cell changes, the formula columns that read it are worked out again
-  const recalc = (list: readonly BigEdit[], e: BigEdit) => (e.op === 'set' ? recalcSql(view, list, base, e.rid, e.col) : e.op === 'append' ? recalcSql(view, list, base, e.rid, null) : []);
+  // after a row's cell (or a whole column) changes, the formula columns that read it are worked out again
+  const recalc = (list: readonly BigEdit[], e: BigEdit) => (
+    e.op === 'set' ? recalcSql(view, list, base, e.rid, e.col)
+    : e.op === 'append' ? recalcSql(view, list, base, e.rid, null)
+    : e.op === 'transform' || e.op === 'replace' || e.op === 'retype' ? recalcSql(view, list, base, null, e.col)
+    : []);
   let k = sharedSteps(have, edits);
   if (k < have.length) {
     const back = have.slice(k).map(e => undoSql(view, e));
@@ -419,7 +423,7 @@ async function syncNow(view: string, edits: readonly BigEdit[]): Promise<void> {
       for (let j = have.length - 1; j >= k; j--) {
         await step(async () => {
           await run(back[j - k]!);
-          if (have[j].op === 'set') await run(recalc(have.slice(0, j + 1), have[j]));
+          if (have[j].op === 'set' || have[j].op === 'retype') await run(recalc(have.slice(0, j + 1), have[j]));
           applied.set(view, have.slice(0, j));
         });
       }

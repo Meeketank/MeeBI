@@ -326,7 +326,19 @@ export type BigEdit =
   | { id: string; op: 'append'; rid: number; values: Raw[]; cols: string[]; types: string[] }
   | { id: string; op: 'addColumn'; name: string; type: string; formula?: string }
   | { id: string; op: 'renameColumn'; from: string; to: string }
-  | { id: string; op: 'dropColumn'; name: string };
+  | { id: string; op: 'dropColumn'; name: string }
+  /** a clean-up of every value in a text column (fill down works on any column, in row order) */
+  | { id: string; op: 'transform'; col: string; type: string; fn: BigTextFn }
+  /** a piece of text replaced inside every value of a column */
+  | { id: string; op: 'replace'; col: string; type: string; find: string; to: string }
+  /** a column changed to numbers, dates or text (values that don't convert become blank) */
+  | { id: string; op: 'retype'; col: string; from: string; to: string; order?: 'dmy' | 'mdy' | 'ymd' }
+  /** rows that repeat an earlier row in every column removed */
+  | { id: string; op: 'dedupe'; count: number }
+  /** rows with every column blank removed */
+  | { id: string; op: 'dropBlankRows'; count: number };
+
+export type BigTextFn = 'trim' | 'clean' | 'upper' | 'lower' | 'proper' | 'fillDown';
 
 
 /** What a table's Total Row shows under a column (Excel's choices). */

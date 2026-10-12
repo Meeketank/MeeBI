@@ -33,6 +33,16 @@ import type { RecordedStep } from '../macros/recorded';
 export type View = 'sheet' | 'data' | 'pivot' | 'report';
 export type ColumnTransform = 'trim' | 'upper' | 'lower' | 'proper' | 'toNumber' | 'toDate' | 'toText' | 'fillDown' | 'replace' | 'clean';
 
+/** Pivots and report visuals that use a renamed column follow it to its new name. */
+export function renameFieldRefs(wb: Workbook, tableId: string, oldName: string, newName: string): Workbook {
+  const fix = (f: import('../engine/types').FieldRef) => (f.table === tableId && f.column?.toLowerCase() === oldName.toLowerCase() ? { ...f, column: newName } : f);
+  return {
+    ...wb,
+    pivots: wb.pivots.map(p => ({ ...p, rows: p.rows.map(fix), cols: p.cols.map(fix), values: p.values.map(fix), filters: p.filters.map(x => ({ ...x, field: fix(x.field) })) })),
+    reports: wb.reports.map(rep => ({ ...rep, pages: rep.pages.map(pg => ({ ...pg, filters: pg.filters.map(x => ({ ...x, field: fix(x.field) })), visuals: pg.visuals.map(v => ({ ...v, category: v.category.map(fix), series: v.series && fix(v.series), values: v.values.map(fix), secondary: v.secondary?.map(fix), filters: v.filters.map(x => ({ ...x, field: fix(x.field) })) })) })) })),
+  };
+}
+
 // Data-prep steps are recorded per table so they can be replayed when the data is refreshed.
 let replaying = false;
 function withRecipe(w: Workbook, tableId: string, step: RecipeStep): Workbook {
@@ -1002,16 +1012,7 @@ export const useStore = create<Store>((set, get) => {
     renameTable(id, name) { if (name.trim()) get().commit('Rename table', wb => renameTableOp(wb, id, name)); },
     renameTableColumn(tableId, oldName, newName) {
       if (!newName.trim() || oldName === newName) return;
-      get().commit('Rename column', wb => {
-        let next = renameTableColumnOp(wb, tableId, oldName, newName.trim());
-        const fix = (f: import('../engine/types').FieldRef) => (f.table === tableId && f.column?.toLowerCase() === oldName.toLowerCase() ? { ...f, column: newName.trim() } : f);
-        next = {
-          ...next,
-          pivots: next.pivots.map(p => ({ ...p, rows: p.rows.map(fix), cols: p.cols.map(fix), values: p.values.map(fix), filters: p.filters.map(x => ({ ...x, field: fix(x.field) })) })),
-          reports: next.reports.map(rep => ({ ...rep, pages: rep.pages.map(pg => ({ ...pg, filters: pg.filters.map(x => ({ ...x, field: fix(x.field) })), visuals: pg.visuals.map(v => ({ ...v, category: v.category.map(fix), series: v.series && fix(v.series), values: v.values.map(fix), secondary: v.secondary?.map(fix), filters: v.filters.map(x => ({ ...x, field: fix(x.field) })) })) })) })),
-        };
-        return next;
-      });
+      get().commit('Rename column', wb => renameFieldRefs(renameTableColumnOp(wb, tableId, oldName, newName.trim()), tableId, oldName, newName.trim()));
     },
     setColumnFormat(tableId, column, nf) {
       const { wb, engine } = get();

@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { askConfirm } from '../ask';
 import { Database, Table2, Link2, Calculator, Plus, Trash2, ExternalLink, LayoutGrid, Wand2, MoreHorizontal, AlertTriangle, CheckCircle2, ArrowRight, Sparkles, Stethoscope, CalendarDays, Layers, Folder, TerminalSquare } from 'lucide-react';
 import { useStore } from '../../store/store';
@@ -17,6 +17,11 @@ import { CalendarDialog, CalcGroupsPanel, useDataNav } from './ModelTools';
 import { DaxEditor, type DaxEditorHandle } from './DaxEditor';
 import { daxEnglish } from '../../engine/explainEnglish';
 import { DaxQueryView } from './DaxQueryView';
+import type { ColumnTransform } from '../../store/store';
+import type { Frame } from '../../engine/pipeline';
+import { bigVersion, typeKind } from '../../engine/bigEdits';
+import { bigColumnStats, bigPage, type BigColumnStats } from '../../io/bigTables';
+import { addFormulaColumnBig, removeRowsBig, renameColumnBig, transformBig } from './bigActions';
 
 export function DataView() {
   const tables = useStore(s => s.wb.tables);
@@ -49,7 +54,7 @@ export function DataView() {
             {tables.map(t => (
               <button type="button" key={t.id} onClick={() => setSel(t.id)} className={cx('mb-1 flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm', t.id === table?.id ? 'bg-blue-600 text-white' : 'text-slate-700 hover:bg-slate-200/70')}>
                 <Table2 className="h-4 w-4 shrink-0" /><span className="flex-1 truncate">{t.name}</span>
-                <span className={cx('text-xs', t.id === table?.id ? 'text-blue-100' : 'text-slate-400')}>{Math.max(0, t.endRow - t.headerRow)}</span>
+                <span className={cx('text-xs', t.id === table?.id ? 'text-blue-100' : 'text-slate-400')}>{t.big ? t.big.rows.toLocaleString() : Math.max(0, t.endRow - t.headerRow)}</span>
               </button>
             ))}
             <p className="mt-3 px-2 text-[11px] text-slate-500">Add more tables from the Sheets view with Ctrl+T.</p>
@@ -75,6 +80,42 @@ const COLUMN_FORMATS: { label: string; code: string }[] = [
   { label: 'Month-year', code: 'mmm yyyy' }, { label: 'Text', code: '@' }, { label: 'General', code: 'General' },
 ];
 
+const NUMERIC_TEXT = /^[\s₹$€£(-]*[\d,]+(\.\d+)?%?\)?\s*$/;
+
+interface ColStat {
+  name: string; type: ColType; fmt?: string;
+  /** null while a big table's counts are still being worked out */
+  distinct: number | null; blanks: number | null;
+  errors: number; min: number | null; max: number | null; samples: string[]; mixed: boolean; numericText: boolean;
+}
+
+/**
+ * A big table's column counts and first rows, read from DuckDB over every row (the sheet holds only
+ * a preview). Worked out again when the rows change.
+ */
+function useBigDetails(table: Table): { stats?: { rows: number; columns: BigColumnStats[] }; page?: Frame; error?: string } {
+  const big = table.big;
+  const key = big ? `${table.id}|${bigVersion(big)}|${big.columns.map(c => `${c.name}:${c.type}`).join('\u0001')}` : '';
+  const [state, setState] = useState<{ key: string; stats?: { rows: number; columns: BigColumnStats[] }; page?: Frame; error?: string }>({ key: '' });
+  useEffect(() => {
+    if (!big) return;
+    let live = true;
+    void (async () => {
+      try {
+        const page = await bigPage(table, 0, 50);
+        if (live) setState(st => ({ ...(st.key === key ? st : {}), key, page }));
+        const stats = await bigColumnStats(table);
+        if (live) setState(st => ({ ...(st.key === key ? st : {}), key, stats }));
+      } catch (e) {
+        const msg = (e as Error).message;
+        if (live) setState({ key, error: msg === 'closed' ? `Open ${big.fileName} again from the ${table.name} sheet to see its rows here.` : msg });
+      }
+    })();
+    return () => { live = false; };
+  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  return state.key === key ? state : {};
+}
+
 function TableDetails({ table }: { table: Table }) {
   const model = useStore(s => s.model);
   const gen = useStore(s => s.gen);
@@ -85,8 +126,27 @@ function TableDetails({ table }: { table: Table }) {
   const [calcFormula, setCalcFormula] = useState('');
   const [replaceFor, setReplaceFor] = useState<string | null>(null);
   const s = useStore.getState;
+  const big = table.big;
+  const bd = useBigDetails(table);
 
-  const stats = useMemo(() => {
+  const stats = useMemo((): ColStat[] => {
+    if (big) {
+      // a big table: counts and ranges from DuckDB over every row, examples from its first rows
+      const page = bd.page;
+      return big.columns.map((c, i) => {
+        const type = typeKind(c.type) as ColType;
+        const di = ds ? ds.headers.indexOf(c.name) : -1;
+        const fmt = (di >= 0 ? ds!.formats[di] : undefined) ?? page?.formats?.[i];
+        const st = bd.stats?.columns[i];
+        const vals = page ? page.rows.map(r => r[i] ?? null).filter(v => v !== null && v !== '') : [];
+        const num = (v: unknown) => (typeof v === 'number' ? v : null);
+        return {
+          name: c.name, type, fmt, distinct: st ? st.distinct : null, blanks: st ? st.blanks : null, errors: 0, min: num(st?.min), max: num(st?.max),
+          samples: [...new Set(vals.map(v => formatValue(v, fmt).text))].slice(0, 3), mixed: false,
+          numericText: type === 'text' && vals.length > 0 && vals.every(v => typeof v === 'string' && NUMERIC_TEXT.test(v)),
+        };
+      });
+    }
     if (!ds) return [];
     return ds.headers.map((h, i) => {
       const col = ds.cols[i];
@@ -99,36 +159,59 @@ function TableDetails({ table }: { table: Table }) {
         if (typeof v === 'number') { nums++; if (min === null || v < min) min = v; if (max === null || v > max) max = v; } else if (typeof v === 'string') texts++;
       }
       const samples = [...new Set(col.filter(v => v !== null && v !== '' && !isError(v)).slice(0, 50).map(v => formatValue(v, ds.formats[i]).text))].slice(0, 3);
-      return { name: h, type: ds.types[i], fmt: ds.formats[i], distinct: distinct.size, blanks, errors, min, max, samples, mixed: nums > 0 && texts > 0, numericText: texts > 0 && nums === 0 && col.filter(v => typeof v === 'string').slice(0, 50).every(v => /^[\s₹$€£(-]*[\d,]+(\.\d+)?%?\)?\s*$/.test(String(v))) };
+      return { name: h, type: ds.types[i], fmt: ds.formats[i], distinct: distinct.size, blanks, errors, min, max, samples, mixed: nums > 0 && texts > 0, numericText: texts > 0 && nums === 0 && col.filter(v => typeof v === 'string').slice(0, 50).every(v => NUMERIC_TEXT.test(String(v))) };
     });
-  }, [ds]);
+  }, [ds, big, bd]);
 
   if (!ds || !sheet) return <div className="p-6 text-sm text-slate-500">Table data not available.</div>;
   const fmtNum = (v: number | null, f?: string) => (v === null ? '' : formatValue(v, f && f !== 'General' ? f : '#,##0.##').text);
-  const addCalc = () => {
+  const addCalc = async () => {
+    if (big) {
+      const err = await addFormulaColumnBig(table.id, calcName, calcFormula);
+      if (err) s().toast(err, 'error');
+      else if (err === null) { setCalcName(''); setCalcFormula(''); s().toast(`Calculated column added for all ${big.rows.toLocaleString()} rows.`, 'success'); }
+      return;
+    }
     const err = s().addCalculatedColumn(table.id, calcName || 'New column', calcFormula);
     if (err) s().toast(err, 'error'); else { setCalcName(''); setCalcFormula(''); s().toast('Calculated column added.', 'success'); }
   };
+  // a big table's clean-ups run in DuckDB on every row; a workbook table's on its cells
+  const transform = (column: string, op: ColumnTransform) => {
+    if (big) void transformBig(table.id, column, op);
+    else report(s().transformColumn(table.id, column, op));
+  };
+  const rowCount = big ? big.rows : ds.rowCount;
+  const previewHeaders = big ? big.columns.map(c => c.name) : ds.headers;
+  const previewRows: Value[][] = big ? (bd.page?.rows ?? []).slice(0, 30) : Array.from({ length: Math.min(30, ds.rowCount) }, (_, r) => ds.cols.map(col => col[r]));
+  const previewFormats = big ? stats.map(c => c.fmt) : ds.formats;
 
   return (
     <div className="min-w-0 flex-1 overflow-auto p-3 sm:p-5">
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <EditableText value={table.name} onChange={v => s().renameTable(table.id, v)} className="text-lg font-semibold text-slate-900" inputClassName="text-lg" />
-        <span className="text-sm text-slate-500">{ds.rowCount.toLocaleString()} rows · {ds.headers.length} columns · {sheet.name}!{rangeToA1({ r1: table.headerRow, c1: table.c1, r2: table.endRow, c2: table.c2 })}</span>
+        <span className="text-sm text-slate-500">{rowCount.toLocaleString()} rows · {stats.length} columns · {big ? `${big.fileName}, in DuckDB` : `${sheet.name}!${rangeToA1({ r1: table.headerRow, c1: table.c1, r2: table.endRow, c2: table.c2 })}`}</span>
         <div className="flex-1" />
         <Btn size="sm" onClick={() => { s().setActiveSheet(table.sheetId); s().select(table.sheetId, { r: table.headerRow, c: table.c1 }, { r: table.endRow, c: table.c2 }); }}><ExternalLink className="h-3.5 w-3.5" />Open in sheet</Btn>
         <Btn size="sm" onClick={() => s().addPivot(table.id)}><LayoutGrid className="h-3.5 w-3.5" />New pivot</Btn>
-        <Btn size="sm" onClick={() => useUi.getState().open('powerQuery', { tableId: table.id })}><Wand2 className="h-3.5 w-3.5" />Transform</Btn>
-        <Btn size="sm" onClick={() => useUi.getState().open('doctor')}><Stethoscope className="h-3.5 w-3.5" />Data Doctor</Btn>
-        <RefreshButton tableId={table.id} />
+        <Btn size="sm" disabled={!!big} onClick={() => useUi.getState().open('powerQuery', { tableId: table.id })}><Wand2 className="h-3.5 w-3.5" />Transform</Btn>
+        <Btn size="sm" disabled={!!big} onClick={() => useUi.getState().open('doctor')}><Stethoscope className="h-3.5 w-3.5" />Data Doctor</Btn>
+        {!big && <RefreshButton tableId={table.id} />}
         <Menu align="end" trigger={() => <Btn size="sm" variant="ghost"><MoreHorizontal className="h-4 w-4" /></Btn>} items={[
-          { label: 'Remove blank rows', onClick: () => { const n = s().removeBlankRows(table.id); s().toast(n ? `Removed ${n} blank row${n > 1 ? 's' : ''}.` : 'No blank rows.', 'info'); } },
-          { label: 'Remove duplicate rows', onClick: () => { s().setActiveSheet(table.sheetId); const n = s().removeDuplicates({ r1: table.headerRow, c1: table.c1, r2: table.endRow, c2: table.c2 }, Array.from({ length: table.c2 - table.c1 + 1 }, (_, i) => table.c1 + i), true); s().setView('data'); s().toast(n ? `Removed ${n} duplicate row${n > 1 ? 's' : ''}.` : 'No duplicate rows.', 'info'); } },
+          { label: 'Remove blank rows', onClick: () => { if (big) { void removeRowsBig(table.id, 'dropBlankRows'); return; } const n = s().removeBlankRows(table.id); s().toast(n ? `Removed ${n} blank row${n > 1 ? 's' : ''}.` : 'No blank rows.', 'info'); } },
+          { label: 'Remove duplicate rows', onClick: () => { if (big) { void removeRowsBig(table.id, 'dedupe'); return; } s().setActiveSheet(table.sheetId); const n = s().removeDuplicates({ r1: table.headerRow, c1: table.c1, r2: table.endRow, c2: table.c2 }, Array.from({ length: table.c2 - table.c1 + 1 }, (_, i) => table.c1 + i), true); s().setView('data'); s().toast(n ? `Removed ${n} duplicate row${n > 1 ? 's' : ''}.` : 'No duplicate rows.', 'info'); } },
           { label: 'Banded rows', checked: table.banded !== false, onClick: () => s().commit('Table style', wb => ({ ...wb, tables: wb.tables.map(t => (t.id === table.id ? { ...t, banded: t.banded === false } : t)) })) },
           { divider: true },
           { label: 'Remove table (keep the data)', danger: true, onClick: async () => { if (await askConfirm(`Remove table ${table.name}? The cells stay on the sheet, but pivots, relationships and report fields that use it will break.`)) s().deleteTable(table.id); } },
         ]} />
       </div>
+      {big && (
+        <div className="mb-4 rounded-lg border border-blue-200 bg-blue-50/60 px-3 py-2 text-xs text-slate-600">
+          All {big.rows.toLocaleString()} rows are in DuckDB, and the counts, column tools, calculated columns and preview on this page use every one of them.
+          {' '}Transform, Data Doctor and Refresh from file work on tables held in the sheet, so they are off for this table: clean a column with the wand at the end of its row below.
+          {!bd.stats && !bd.error && <span className="ml-1 animate-pulse text-blue-700">Counting every row…</span>}
+          {bd.error && <span className="ml-1 text-amber-700">{bd.error}</span>}
+        </div>
+      )}
       <RecipePanel tableId={table.id} />
 
       <div className="overflow-hidden rounded-lg border border-slate-200 bg-white">
@@ -139,10 +222,10 @@ function TableDetails({ table }: { table: Table }) {
           <tbody>
             {stats.map(c => (
               <tr key={c.name} className="border-t border-slate-100 hover:bg-slate-50/60">
-                <td className="px-3 py-1.5 font-medium text-slate-800"><EditableText value={c.name} onChange={v => s().renameTableColumn(table.id, c.name, v)} /></td>
+                <td className="px-3 py-1.5 font-medium text-slate-800"><EditableText value={c.name} onChange={v => { if (big) void renameColumnBig(table.id, c.name, v); else s().renameTableColumn(table.id, c.name, v); }} /></td>
                 <td className="px-3 py-1.5"><span className="inline-flex items-center gap-1.5 text-slate-600">{typeIcon(c.type)}{typeLabel(c.type)}</span>
                   {c.mixed && <span className="ml-2 inline-flex items-center gap-1 text-xs text-amber-700" title="This column mixes numbers and text"><AlertTriangle className="h-3 w-3" />mixed</span>}
-                  {c.numericText && <button type="button" className="ml-2 text-xs text-blue-600 hover:underline" onClick={() => { const n = s().transformColumn(table.id, c.name, 'toNumber'); s().toast(`Converted ${n} value${n === 1 ? '' : 's'} to numbers.`, 'success'); }}>Convert to numbers</button>}
+                  {c.numericText && <button type="button" className="ml-2 text-xs text-blue-600 hover:underline" onClick={() => { if (big) { void transformBig(table.id, c.name, 'toNumber'); return; } const n = s().transformColumn(table.id, c.name, 'toNumber'); s().toast(`Converted ${n} value${n === 1 ? '' : 's'} to numbers.`, 'success'); }}>Convert to numbers</button>}
                   {c.errors > 0 && <span className="ml-2 text-xs text-red-600">{c.errors} error{c.errors > 1 ? 's' : ''}</span>}
                 </td>
                 <td className="px-3 py-1.5">
@@ -152,25 +235,25 @@ function TableDetails({ table }: { table: Table }) {
                     {COLUMN_FORMATS.map(f => <option key={f.code} value={f.code}>{f.label}</option>)}
                   </select>)}
                 </td>
-                <td className="px-3 py-1.5 text-right tabular-nums text-slate-600">{c.distinct.toLocaleString()}</td>
-                <td className={cx('px-3 py-1.5 text-right tabular-nums', c.blanks ? 'text-amber-700' : 'text-slate-400')}>{c.blanks.toLocaleString()}</td>
+                <td className="px-3 py-1.5 text-right tabular-nums text-slate-600">{c.distinct === null ? <span className="animate-pulse text-slate-300">…</span> : c.distinct.toLocaleString()}</td>
+                <td className={cx('px-3 py-1.5 text-right tabular-nums', c.blanks ? 'text-amber-700' : 'text-slate-400')}>{c.blanks === null ? <span className="animate-pulse text-slate-300">…</span> : c.blanks.toLocaleString()}</td>
                 <td className="max-w-[280px] truncate px-3 py-1.5 text-xs text-slate-500">
-                  {c.type === 'number' || c.type === 'date' ? `${fmtNum(c.min, c.fmt)} to ${fmtNum(c.max, c.fmt)}` : c.samples.join(', ')}
+                  {c.type === 'number' || c.type === 'date' ? (c.min === null ? '' : `${fmtNum(c.min, c.fmt)} to ${fmtNum(c.max, c.fmt)}`) : c.samples.join(', ')}
                 </td>
                 <td className="px-1">
-                  <Menu align="end" trigger={() => <button type="button" className="rounded p-1 text-slate-400 hover:bg-slate-200 hover:text-slate-700" title="Transform column"><Wand2 className="h-3.5 w-3.5" /></button>} items={[
+                  <Menu align="end" trigger={() => <button type="button" className="rounded p-1 text-slate-400 hover:bg-slate-200 hover:text-slate-700" title={big ? `Transform column (all ${big.rows.toLocaleString()} rows)` : 'Transform column'}><Wand2 className="h-3.5 w-3.5" /></button>} items={[
                     { header: 'Clean up' },
-                    { label: 'Trim spaces', onClick: () => report(s().transformColumn(table.id, c.name, 'trim')) },
-                    { label: 'Clean (remove non-printing characters)', onClick: () => report(s().transformColumn(table.id, c.name, 'clean')) },
-                    { label: 'UPPER CASE', onClick: () => report(s().transformColumn(table.id, c.name, 'upper')) },
-                    { label: 'lower case', onClick: () => report(s().transformColumn(table.id, c.name, 'lower')) },
-                    { label: 'Proper Case', onClick: () => report(s().transformColumn(table.id, c.name, 'proper')) },
-                    { label: 'Fill down blanks', onClick: () => report(s().transformColumn(table.id, c.name, 'fillDown')) },
+                    { label: 'Trim spaces', onClick: () => transform(c.name, 'trim') },
+                    { label: 'Clean (remove non-printing characters)', onClick: () => transform(c.name, 'clean') },
+                    { label: 'UPPER CASE', onClick: () => transform(c.name, 'upper') },
+                    { label: 'lower case', onClick: () => transform(c.name, 'lower') },
+                    { label: 'Proper Case', onClick: () => transform(c.name, 'proper') },
+                    { label: 'Fill down blanks', onClick: () => transform(c.name, 'fillDown') },
                     { label: 'Replace values…', onClick: () => setReplaceFor(c.name) },
                     { header: 'Change type' },
-                    { label: 'Convert text to numbers', onClick: () => report(s().transformColumn(table.id, c.name, 'toNumber')) },
-                    { label: 'Convert text to dates', onClick: () => report(s().transformColumn(table.id, c.name, 'toDate')) },
-                    { label: 'Convert to text', onClick: () => report(s().transformColumn(table.id, c.name, 'toText')) },
+                    { label: 'Convert text to numbers', onClick: () => transform(c.name, 'toNumber') },
+                    { label: 'Convert text to dates', onClick: () => transform(c.name, 'toDate') },
+                    { label: 'Convert to text', onClick: () => transform(c.name, 'toText') },
                   ]} />
                 </td>
               </tr>
@@ -181,27 +264,30 @@ function TableDetails({ table }: { table: Table }) {
 
       <div className="mt-5 rounded-lg border border-slate-200 bg-white p-4">
         <h3 className="mb-1 flex items-center gap-2 text-sm font-semibold text-slate-800"><Plus className="h-4 w-4 text-blue-600" />Add a calculated column</h3>
-        <p className="mb-3 text-xs text-slate-500">Computed for every row, like Excel table formulas. Refer to columns of the same row with <code>[@Column]</code>, and look up other tables with XLOOKUP.</p>
+        {big
+          ? <p className="mb-3 text-xs text-slate-500">Worked out by DuckDB for all {big.rows.toLocaleString()} rows, like Excel table formulas. Refer to columns of the same row with <code>[@Column]</code>, with + - * / &amp; and functions such as IF, ROUND, YEAR, MONTH, LEFT, UPPER and PROPER. Looking up other tables (XLOOKUP) isn't available on a big table; join them in a pivot or report through a relationship instead.</p>
+          : <p className="mb-3 text-xs text-slate-500">Computed for every row, like Excel table formulas. Refer to columns of the same row with <code>[@Column]</code>, and look up other tables with XLOOKUP.</p>}
         <div className="flex flex-wrap gap-2">
           <TextInput className="w-44" placeholder="Column name" value={calcName} onChange={e => setCalcName(e.target.value)} />
-          <TextInput className="min-w-[280px] flex-1 font-mono" placeholder={`=[@${ds.headers.find((_, i) => ds.types[i] === 'number') ?? 'Units'}] * 2`} value={calcFormula} onChange={e => setCalcFormula(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') addCalc(); }} />
-          <Btn variant="primary" onClick={addCalc} disabled={!calcFormula.trim()}>Add column</Btn>
+          <TextInput className="min-w-[280px] flex-1 font-mono" placeholder={`=[@${stats.find(c => c.type === 'number')?.name ?? 'Units'}] * 2`} value={calcFormula} onChange={e => setCalcFormula(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') void addCalc(); }} />
+          <Btn variant="primary" onClick={() => void addCalc()} disabled={!calcFormula.trim()}>Add column</Btn>
         </div>
       </div>
 
       <h3 className="mb-2 mt-6 text-sm font-semibold text-slate-800">Preview</h3>
       <div className="overflow-auto rounded-lg border border-slate-200 bg-white">
         <table className="text-xs">
-          <thead className="bg-slate-50"><tr>{ds.headers.map(h => <th key={h} className="whitespace-nowrap border-b border-slate-200 px-3 py-1.5 text-left font-semibold text-slate-600">{h}</th>)}</tr></thead>
+          <thead className="bg-slate-50"><tr>{previewHeaders.map(h => <th key={h} className="whitespace-nowrap border-b border-slate-200 px-3 py-1.5 text-left font-semibold text-slate-600">{h}</th>)}</tr></thead>
           <tbody>
-            {Array.from({ length: Math.min(30, ds.rowCount) }, (_, r) => (
+            {previewRows.map((row, r) => (
               <tr key={r} className="border-b border-slate-100 last:border-0">
-                {ds.cols.map((col, c) => <td key={c} className={cx('whitespace-nowrap px-3 py-1', typeof col[r] === 'number' ? 'text-right tabular-nums' : '', isError(col[r]) && 'text-red-600')}>{formatValue(col[r], ds.formats[c]).text}</td>)}
+                {previewHeaders.map((_, c) => { const v = row[c] ?? null; return <td key={c} className={cx('whitespace-nowrap px-3 py-1', typeof v === 'number' ? 'text-right tabular-nums' : '', isError(v) && 'text-red-600')}>{formatValue(v, previewFormats[c]).text}</td>; })}
               </tr>
             ))}
           </tbody>
         </table>
-        {ds.rowCount > 30 && <div className="border-t border-slate-100 px-3 py-1.5 text-xs text-slate-500">Showing 30 of {ds.rowCount.toLocaleString()} rows.</div>}
+        {big && !bd.page && <div className="px-3 py-1.5 text-xs text-slate-500">{bd.error ?? <span className="animate-pulse">Reading the first rows…</span>}</div>}
+        {rowCount > previewRows.length && previewRows.length > 0 && <div className="border-t border-slate-100 px-3 py-1.5 text-xs text-slate-500">Showing {previewRows.length} of {rowCount.toLocaleString()} rows.</div>}
       </div>
       {replaceFor && <ReplaceDialog table={table} column={replaceFor} onClose={() => setReplaceFor(null)} />}
     </div>
@@ -214,7 +300,12 @@ function ReplaceDialog({ table, column, onClose }: { table: Table; column: strin
   const [find, setFind] = useState('');
   const [rep, setRep] = useState('');
   return (
-    <Modal title={`Replace values in ${column}`} onClose={onClose} width={400} footer={<><Btn onClick={onClose}>Cancel</Btn><Btn variant="primary" disabled={!find} onClick={() => { const n = useStore.getState().transformColumn(table.id, column, 'replace', { find, replace: rep }); useStore.getState().toast(`Replaced in ${n} cell${n === 1 ? '' : 's'}.`, 'success'); onClose(); }}>Replace</Btn></>}>
+    <Modal title={`Replace values in ${column}`} onClose={onClose} width={400} footer={<><Btn onClick={onClose}>Cancel</Btn><Btn variant="primary" disabled={!find} onClick={() => {
+      onClose();
+      // a big table's values are replaced in DuckDB, in every row
+      if (table.big) { void transformBig(table.id, column, 'replace', { find, replace: rep }); return; }
+      const n = useStore.getState().transformColumn(table.id, column, 'replace', { find, replace: rep }); useStore.getState().toast(`Replaced in ${n} cell${n === 1 ? '' : 's'}.`, 'success');
+    }}>Replace</Btn></>}>
       <div className="space-y-3">
         <Field label="Find"><TextInput autoFocus value={find} onChange={e => setFind(e.target.value)} /></Field>
         <Field label="Replace with"><TextInput value={rep} onChange={e => setRep(e.target.value)} /></Field>
