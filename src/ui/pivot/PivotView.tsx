@@ -6,6 +6,7 @@ import { useStore } from '../../store/store';
 import type { PivotDef, Value, Raw } from '../../engine/types';
 import { isError } from '../../engine/types';
 import { runPivot, type PivotHeader } from '../../engine/query';
+import { useBigPivot } from './bigPivot';
 import { formatValue } from '../../engine/format';
 import { FieldList, FieldWell } from '../fields';
 import { FilterWell } from '../filters';
@@ -84,7 +85,9 @@ function PivotEditor({ pivot }: { pivot: PivotDef }) {
   const gen = useStore(s => s.gen);
   const tables = useStore(s => s.wb.tables);
   const upd = (p: Partial<PivotDef>) => useStore.getState().updatePivot(pivot.id, p);
-  const result = useMemo(() => runPivot(model, pivot), [model, pivot, gen]); // eslint-disable-line react-hooks/exhaustive-deps
+  const big = useBigPivot(pivot, JSON.stringify(pivot));
+  const memo = useMemo(() => (big.active && big.res ? null : runPivot(model, pivot)), [model, pivot, gen, big.active, big.res]); // eslint-disable-line react-hooks/exhaustive-deps
+  const result = big.res ?? memo!;
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const table = tables.find(t => t.id === pivot.tableId);
   const pane = useUi(u => u.pane);

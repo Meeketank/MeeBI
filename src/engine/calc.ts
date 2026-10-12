@@ -11,6 +11,7 @@ import { evaluate, Matrix, scalar, isLambda, type EvalContext, type Result } fro
 import { registry } from './formula/functions';
 import { inRange } from './address';
 import { valueConfig } from './values';
+import { bigFormulaCall } from './bigFormulas';
 
 const COLS = 20000;
 const K = (r: number, c: number) => r * COLS + c;
@@ -476,7 +477,7 @@ export class CalcEngine {
         this.depStack.pop();
         this.computing.delete(key);
       }
-      if (hasVolatile(ast)) { deps.volatile = true; this.volatile.add(key); }
+      if (deps.volatile || hasVolatile(ast)) { deps.volatile = true; this.volatile.add(key); }
     }
     this.sandbox = sb;
     // register dependencies
@@ -651,6 +652,12 @@ export class CalcEngine {
       row: r, col: c,
       range: (sheetName, range) => this.readRange(this.resolveSheet(sheetName, sheet), range),
       struct: st => this.resolveStruct(st, sheet, r, c),
+      big: this.wb.tables.some(t => t.big) ? (name, args, ev) => {
+        const v = bigFormulaCall(name, args, n => this.tableByName.get(n.toLowerCase()), n => ev(n) as Value);
+        // worked out again on every change: the rows it reads aren't on any sheet
+        if (v !== undefined) { const d = this.depStack[this.depStack.length - 1]; if (d) d.volatile = true; }
+        return v;
+      } : undefined,
       spill: (sheetName, rr, cc) => {
         const s = this.resolveSheet(sheetName, sheet);
         // reading the anchor computes it and makes this formula depend on it, so a spill that grows or shrinks flows through

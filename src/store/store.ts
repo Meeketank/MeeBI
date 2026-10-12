@@ -8,6 +8,8 @@ import { recommendPivots } from '../engine/autopivot';
 import { fetchFxRates } from '../engine/currency';
 import { formatValue } from '../engine/format';
 import { CalcEngine } from '../engine/calc';
+import { whenBigFormulasWanted, takeBigFormulaQuestions, putBigFormulaAnswer } from '../engine/bigFormulas';
+import { CellError, type Value } from '../engine/types';
 import { Model } from '../engine/model';
 import { syncSlicers } from '../engine/reportOps';
 import { calendarRows, modelDateRange, wholeYears, dateColumns } from '../engine/calendar';
@@ -1440,5 +1442,27 @@ if (typeof window !== 'undefined') {
     useStore.setState({ gen: engine.generation });
   }, 60_000);
 }
+
+// Sheet formulas over a big table's columns (=SUM(Sales[Revenue])) are worked out by DuckDB over every
+// row; when the answers are in, those formulas are worked out again.
+whenBigFormulasWanted(() => {
+  void (async () => {
+    const asked = takeBigFormulaQuestions();
+    if (!asked.length) return;
+    const [{ readyBig }, { queryFrame }] = await Promise.all([import('../io/bigTables'), import('../io/duck')]);
+    for (const q of asked) {
+      const t = useStore.getState().wb.tables.find(x => x.id === q.tableId);
+      try {
+        if (!t?.big || !(await readyBig(t))) { putBigFormulaAnswer(q.key, new CellError('#REF!', `Open ${t?.big?.fileName ?? 'the big file'} again to work this out`)); continue; }
+        const f = await queryFrame(q.sql);
+        const v = f.rows[0]?.[0] ?? null;
+        putBigFormulaAnswer(q.key, typeof v === 'bigint' ? Number(v) : (v as Value));
+      } catch (e) { putBigFormulaAnswer(q.key, new CellError('#VALUE!', (e as Error).message)); }
+    }
+    const { engine } = useStore.getState();
+    engine.recalcVolatile();
+    useStore.setState({ gen: engine.generation });
+  })();
+});
 
 export const sheetById = (wb: Workbook, id: string) => wb.sheets.find(s => s.id === id);

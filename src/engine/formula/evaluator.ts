@@ -34,6 +34,8 @@ export interface EvalContext {
   iterate?(table: Node, expr: Node, caller?: EvalContext): Value[];
   /** Data-model functions that need filter context (FILTER over a table, VALUES, RANKX…). Undefined = not handled. */
   dax?(name: string, args: Node[], caller: EvalContext): Result | undefined;
+  /** Calls over a big table's columns (=SUM(Sales[Revenue])), worked out on all its rows. Undefined = not handled. */
+  big?(name: string, args: Node[], ev: (n: Node) => Result): Result | undefined;
   /** Workbook information for SHEET, SHEETS, CELL, FORMULATEXT, ISFORMULA. */
   info?: {
     sheetIndex(sheet?: string): number;     // 1-based; 0 = no such sheet
@@ -229,6 +231,10 @@ export function evaluate(node: Node, ctx: EvalContext, fns: FunctionRegistry): R
     case 'call': {
       if (ctx.dax) {
         const d = ctx.dax(node.name, node.args, ctx);
+        if (d !== undefined) return d;
+      }
+      if (ctx.big) {
+        const d = ctx.big(node.name, node.args, ev);
         if (d !== undefined) return d;
       }
       const f = fns.get(node.name);
