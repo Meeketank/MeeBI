@@ -312,7 +312,22 @@ export interface BigTableRef {
   columns: { name: string; type: string }[];
   /** loaded into DuckDB's compressed columnar store (true) or read from the file per query */
   inMemory?: boolean;
+  /** rows in the file itself; rows changes as rows are added and deleted */
+  fileRows?: number;
+  /** changes made to the rows, replayed on DuckDB's copy (engine/bigEdits.ts) */
+  edits?: BigEdit[];
 }
+
+/** One change to a big table's rows or columns (engine/bigEdits.ts). */
+export type BigEdit =
+  | { id: string; op: 'set'; rid: number; col: string; type: string; value: Raw; old: Raw }
+  | { id: string; op: 'delete'; rids: number[] }
+  | { id: string; op: 'deleteWhere'; col: string; type: string; value: Raw; count: number }
+  | { id: string; op: 'append'; rid: number; values: Raw[]; cols: string[]; types: string[] }
+  | { id: string; op: 'addColumn'; name: string; type: string; formula?: string }
+  | { id: string; op: 'renameColumn'; from: string; to: string }
+  | { id: string; op: 'dropColumn'; name: string };
+
 
 /** What a table's Total Row shows under a column (Excel's choices). */
 export type TotalFn = 'sum' | 'average' | 'count' | 'countNums' | 'min' | 'max' | 'stdDev' | 'var' | 'none';

@@ -4,17 +4,22 @@
 // file runs in DuckDB's own worker with progress, so the page keeps answering.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { HardDrive, Layers, Link2, X, Zap } from 'lucide-react';
+import { ArrowDownAZ, ArrowUpAZ, Copy, Download, Eraser, Filter, FilterX, HardDrive, Layers, Link2, Pencil, Plus, Search, Sigma, Trash2, X, Zap } from 'lucide-react';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
-import { Btn, cx } from '../common';
+import { Btn, ContextMenu, cx, type MenuItem } from '../common';
+import { askConfirm, askText } from '../ask';
 import type { AggregationDef, DateLevel, Raw, Table } from '../../engine/types';
 import { newId } from '../../engine/address';
 import { duckType } from '../../engine/bigQuery';
 import { LEVEL_LABEL } from '../../engine/model';
 import { formatValue } from '../../engine/format';
-import { addSheet, createTable } from '../../engine/workbook';
-import { BIG_PREVIEW_ROWS, bigPage } from '../../io/bigTables';
+import { addSheet, createTable, createWorkbook } from '../../engine/workbook';
+import { BIG_PREVIEW_ROWS, bigPage, bigCount, bigCsv, formulaType, readyBig, type BigView } from '../../io/bigTables';
+import { downloadBlob } from '../../io/exporter';
+import { bigVersion, formulaToSql, typeKind } from '../../engine/bigEdits';
+import { parseInput } from '../../engine/values';
+import { changeBig, freeName, misfit, newRowId } from './bigActions';
 import type { BigSource } from '../../io/duck';
 
 const ROW_H = 24;
@@ -30,7 +35,7 @@ const size = (b: number) => (b > 1e9 ? `${(b / 1e9).toFixed(1)} GB` : b > 1e6 ? 
  * the loading screen), a preview goes into a new sheet so the model knows the columns, and the
  * table is marked big so visuals and the grid go to DuckDB for the rows.
  */
-export async function openBigTable(file: File): Promise<Table | null> {
+export async function openBigTable(file: File, asNew = false): Promise<Table | null> {
   const s = useStore.getState();
   const ui = useUi.getState();
   ui.setLoading({ title: `Opening ${file.name}`, done: 0, stage: `Reading ${size(file.size)} in the background` });
@@ -39,10 +44,11 @@ export async function openBigTable(file: File): Promise<Table | null> {
     const src = await d.openBigFile(file, undefined, (done, stage) => ui.setLoading({ done: done * 0.9, stage }));
     ui.setLoading({ done: 0.92, stage: 'Reading a preview of the rows' });
     const preview = await d.queryFrame(`SELECT * FROM "${src.name.replace(/"/g, '""')}" LIMIT ${BIG_PREVIEW_ROWS}`);
-    const table = addBigTable(src, preview.headers, preview.rows, preview.formats);
+    const table = addBigTable(src, preview.headers, preview.rows, preview.formats, asNew);
     ui.setLoading(null);
     s.toast(`${file.name}: ${src.rows.toLocaleString()} rows stay in DuckDB${src.inMemory ? ' (loaded into its columnar store)' : ' (read from the file)'}. Visuals on it run there.`, 'success');
-    if (table) void summarise(table).then(() => keep(table, file));
+    // the copy kept in this browser starts at once, so a reload soon after still finds the table
+    if (table) { void keep(table, file); void summarise(table); }
     return table;
   } catch (e) {
     ui.setLoading(null);
@@ -70,17 +76,22 @@ async function keep(table: Table, file: File) {
 }
 
 /** Put a big source into the workbook as a sheet holding the preview and a table marked big. */
-export function addBigTable(src: BigSource, headers: string[], rows: Raw[][], formats?: (string | undefined)[]): Table | null {
+export function addBigTable(src: BigSource, headers: string[], rows: Raw[][], formats?: (string | undefined)[], asNew = false): Table | null {
   const s = useStore.getState();
-  if (!s.started) s.newWorkbook();
+  // opened as a workbook of its own: named after the file, with no empty sheet beside it, so it
+  // shows under its own name in Recent workbooks
+  const fresh = asNew || !s.started;
+  if (fresh) s.openWorkbook(createWorkbook(src.fileName.replace(/\.[^.]+$/, '') || 'Big table'));
   let made: Table | null = null;
   useStore.getState().commit(`Open ${src.fileName}`, wb => {
-    const r = addSheet(wb, src.name, [headers, ...rows]);
+    const r0 = addSheet(wb, src.name, [headers, ...rows]);
+    // the empty sheet a new workbook starts with goes
+    const r = fresh ? { ...r0, wb: { ...r0.wb, sheets: r0.wb.sheets.filter(sh => sh.id === r0.sheet.id || sh.rows.some(row => row?.some(v => v !== null && v !== ''))) } } : r0;
     const colStyles = { ...r.sheet.colStyles };
     formats?.forEach((f, c) => { if (f) colStyles[c] = { ...(colStyles[c] ?? {}), nf: f }; });
     const w1 = { ...r.wb, sheets: r.wb.sheets.map(sh => (sh.id === r.sheet.id ? { ...sh, colStyles } : sh)) };
     const t = createTable(w1, r.sheet.id, { r1: 0, c1: 0, r2: Math.max(1, rows.length), c2: Math.max(0, headers.length - 1) }, src.name);
-    made = { ...t.table, big: { view: src.name, fileName: src.fileName, kind: src.kind, rows: src.rows, bytes: src.bytes, columns: src.columns, inMemory: src.inMemory } };
+    made = { ...t.table, big: { view: src.name, fileName: src.fileName, kind: src.kind, rows: src.rows, fileRows: src.rows, bytes: src.bytes, columns: src.columns, inMemory: src.inMemory } };
     return { ...t.wb, tables: t.wb.tables.map(x => (x.id === t.table.id ? made! : x)) };
   });
   const sheetId = (made as Table | null)?.sheetId;
@@ -98,27 +109,51 @@ function pickFile(accept: string): Promise<File | null> {
   });
 }
 
+interface Page { rows: Raw[][]; rids: number[] }
+
 export function BigTableView({ table }: { table: Table }) {
   const big = table.big!;
-  const total = big.rows;
   const box = useRef<HTMLDivElement>(null);
+  const editBox = useRef<HTMLInputElement>(null);
   const [view, setView] = useState({ top: 0, h: 600 });
   const [open, setOpen] = useState<boolean | null>(null);
   const [, bump] = useState(0);
   const [aggOpen, setAggOpen] = useState(false);
   const aggCount = useStore(s => (s.wb.aggregations ?? []).filter(a => a.tableId === table.id).length);
-  const pages = useRef(new Map<number, Raw[][]>());
+  const dateOrder = useStore(s => s.wb.settings.dateOrder);
+  const [sort, setSort] = useState<BigView['sort']>();
+  const [filter, setFilter] = useState<BigView['filter']>();
+  const [filtered, setFiltered] = useState<number | null>(null);
+  const [search, setSearch] = useState('');
+  const [searchText, setSearchText] = useState('');
+  const [sel, setSel] = useState<{ pos: number; col: number } | null>(null);
+  const [rowSel, setRowSel] = useState<{ a: number; b: number } | null>(null);
+  const [editing, setEditingState] = useState<{ pos: number; col: number; text: string } | null>(null);
+  const editingRef = useRef(editing);
+  const setEditing = (e: typeof editing) => { editingRef.current = e; setEditingState(e); };
+  const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
+  const pages = useRef(new Map<number, Page>());
   const asked = useRef(new Set<number>());
   const formats = useRef<(string | undefined)[]>([]);
   const gen = useRef(0);
 
+  const version = `${bigVersion(big)}|${big.columns.map(c => c.name).join('\u0001')}|${JSON.stringify(sort ?? null)}|${JSON.stringify(filter ?? null)}|${search}`;
+  const narrowed = !!filter || !!search;
+  const total = narrowed ? filtered ?? 0 : big.rows;
+
+  // a change, undo, redo, sort or filter: the rows on screen are read again
   useEffect(() => {
     let live = true;
     pages.current.clear(); asked.current.clear(); gen.current++;
-    // after a reload the copy kept in this browser opens by itself
-    void import('../../io/duck').then(d => d.restoreBigSource(big.view, big.rows)).then(ok => { if (live) setOpen(ok); });
+    setFiltered(null);
+    void readyBig(table).then(async ok => {
+      if (!live) return;
+      if (ok && (filter || search)) { const n = await bigCount(table, { filter, search }); if (live) setFiltered(n); }
+      setOpen(ok);
+      bump(n => n + 1);
+    }).catch(e => { if (live) { setOpen(true); useStore.getState().toast(`The rows couldn't be read: ${(e as Error).message}`, 'error'); } });
     return () => { live = false; };
-  }, [big.view, open]);
+  }, [version]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const el = box.current;
@@ -128,10 +163,14 @@ export function BigTableView({ table }: { table: Table }) {
     return () => ro.disconnect();
   }, []);
 
+  useEffect(() => { const t = setTimeout(() => setSearch(searchText.trim()), 350); return () => clearTimeout(t); }, [searchText]);
+
+  useEffect(() => { if (editing) editBox.current?.focus(); }, [editing?.pos, editing?.col]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // scaled scrolling: the track is at most MAX_TRACK pixels and maps onto every row
   const fullH = total * ROW_H;
   const trackH = Math.min(fullH, MAX_TRACK);
-  const visible = Math.ceil(view.h / ROW_H) + 1;
+  const visible = Math.ceil(Math.max(0, view.h - ROW_H) / ROW_H) + 1;
   const maxFirst = Math.max(0, total - visible + 1);
   const first = trackH > view.h ? Math.min(maxFirst, Math.floor((view.top / Math.max(1, trackH - view.h)) * maxFirst)) : 0;
 
@@ -142,10 +181,10 @@ export function BigTableView({ table }: { table: Table }) {
       if (pages.current.has(p) || asked.current.has(p)) continue;
       asked.current.add(p);
       const g = gen.current;
-      void bigPage(table, p * PAGE, PAGE).then(f => {
+      void bigPage(table, p * PAGE, PAGE, { sort, filter, search }).then(f => {
         if (g !== gen.current) return;
         formats.current = f.formats ?? [];
-        pages.current.set(p, f.rows);
+        pages.current.set(p, { rows: f.rows, rids: f.rids });
         asked.current.delete(p);
         // keep memory flat: forget the pages furthest from where the user is
         if (pages.current.size > MAX_PAGES) {
@@ -155,7 +194,7 @@ export function BigTableView({ table }: { table: Table }) {
         bump(n => n + 1);
       }).catch(() => asked.current.delete(p));
     }
-  }, [first, visible, open, table]);
+  }, [first, visible, open, table, sort, filter, search]);
 
   useEffect(() => { const t = setTimeout(fetchPages, 40); return () => clearTimeout(t); }, [fetchPages]);
 
@@ -167,49 +206,292 @@ export function BigTableView({ table }: { table: Table }) {
     try {
       const d = await import('../../io/duck');
       const src = await d.openBigFile(f, big.view, (done, stage) => ui.setLoading({ done, stage }));
-      useStore.getState().commit(`Reconnect ${f.name}`, wb => ({ ...wb, tables: wb.tables.map(t => (t.id === table.id ? { ...t, big: { ...big, fileName: f.name, rows: src.rows, bytes: src.bytes, columns: src.columns, inMemory: src.inMemory } } : t)) }));
-      setOpen(true);
+      // the edits made before are replayed on the file picked now
+      useStore.getState().commit(`Reconnect ${f.name}`, wb => ({ ...wb, tables: wb.tables.map(t => (t.id === table.id ? { ...t, big: { ...big, fileName: f.name, fileRows: src.rows, bytes: src.bytes, inMemory: src.inMemory } } : t)) }));
+      setOpen(null);
+      bump(n => n + 1);
     } catch (e) { useStore.getState().toast(`Couldn't open ${f.name}: ${(e as Error).message}`, 'error'); }
     finally { ui.setLoading(null); }
   };
 
-  const widths = useMemo(() => big.columns.map(c => Math.min(260, Math.max(90, c.name.length * 8 + 28))), [big.columns]);
+  const widths = useMemo(() => big.columns.map(c => Math.min(260, Math.max(96, c.name.length * 8 + 40, /^(DATE|TIMESTAMP)/i.test(c.type) ? 110 : 0))), [big.columns]);
   const numW = Math.max(56, String(total).length * 8 + 16);
+  const rowAt = (pos: number) => { const pg = pages.current.get(Math.floor(pos / PAGE)); return pg ? { r: pg.rows[pos % PAGE] ?? null, rid: pg.rids[pos % PAGE] } : null; };
   const rows: { i: number; r: Raw[] | null }[] = [];
-  for (let i = first; i < Math.min(total, first + visible); i++) rows.push({ i, r: pages.current.get(Math.floor(i / PAGE))?.[i % PAGE] ?? null });
+  for (let i = first; i < Math.min(total, first + visible); i++) rows.push({ i, r: rowAt(i)?.r ?? null });
   const show = (v: Raw, c: number) => (v === null ? '' : typeof v === 'number' ? (formats.current[c] ? formatValue(v, formats.current[c]!).text : String(Math.round(v * 1e6) / 1e6)) : String(v));
+  const canEdit = !!big.inMemory && open === true;
+
+  // ── moving around ──
+  const scrollTo = (pos: number) => {
+    const el = box.current;
+    if (!el || pos >= first && pos < first + visible - 1) return;
+    const want = pos < first ? pos : pos - visible + 2;
+    const top = maxFirst ? (Math.max(0, Math.min(maxFirst, want)) / maxFirst) * Math.max(0, trackH - view.h) : 0;
+    el.scrollTop = top;
+  };
+  const go = (pos: number, col: number) => {
+    const p = Math.max(0, Math.min(total - 1, pos)), c = Math.max(0, Math.min(big.columns.length - 1, col));
+    setSel({ pos: p, col: c }); setRowSel(null); scrollTo(p);
+  };
+
+  // ── changes ──
+  const startEdit = (pos: number, col: number, text?: string) => {
+    if (!canEdit) { if (open && !big.inMemory) useStore.getState().toast(`${big.fileName} is read from the file on each query because it is too big for this browser's memory, so it can't be edited.`, 'error'); return; }
+    const r = rowAt(pos)?.r;
+    if (!r) return;
+    setEditing({ pos, col, text: text ?? show(r[col] ?? null, col) });
+  };
+  const commitEdit = async (move: 0 | 1 | -1 = 1) => {
+    // Enter commits and moves focus away, which blurs the box and would commit a second time
+    const cur = editingRef.current;
+    if (!cur) return;
+    editingRef.current = null;
+    const { pos, col, text } = cur;
+    setEditing(null);
+    box.current?.focus();
+    const at = rowAt(pos);
+    const c = big.columns[col];
+    if (!at?.r || !c) return;
+    const kind = typeKind(c.type);
+    const value: Raw = kind === 'text' ? (text === '' ? null : text) : parseInput(text, dateOrder).value as Raw;
+    const old = at.r[col] ?? null;
+    if (move) go(pos + move, col);
+    if (value === old || show(value, col) === show(old, col) && kind !== 'text') return;
+    const why = misfit(value, c);
+    if (why) { useStore.getState().toast(why, 'error'); return; }
+    await changeBig(table.id, { op: 'set', rid: at.rid, col: c.name, type: c.type, value, old }, `Edit ${c.name}`);
+  };
+  const clearCell = (pos: number, col: number) => {
+    const at = rowAt(pos);
+    const c = big.columns[col];
+    if (!at?.r || !c || at.r[col] === null) return;
+    void changeBig(table.id, { op: 'set', rid: at.rid, col: c.name, type: c.type, value: null, old: at.r[col] ?? null }, `Clear ${c.name}`);
+  };
+  const addRow = async () => {
+    const t = useStore.getState().wb.tables.find(x => x.id === table.id)!;
+    const ok = await changeBig(table.id, { op: 'append', rid: newRowId(t), values: big.columns.map(() => null), cols: big.columns.map(c => c.name), types: big.columns.map(c => c.type) }, 'Add a row');
+    if (ok && !sort && !narrowed) setTimeout(() => go(big.rows, 0), 60);
+  };
+  const deleteRows = async (a: number, b: number) => {
+    const lo = Math.min(a, b), hi = Math.max(a, b);
+    if (hi - lo + 1 > 10_000) { useStore.getState().toast('Delete up to 10,000 rows at a time this way, or filter to a value and use "Delete every row with this value".', 'error'); return; }
+    const rids: number[] = [];
+    for (let p = lo; p <= hi; p++) { const at = rowAt(p); if (!at) { useStore.getState().toast('Scroll through the rows first so they are loaded, then delete them.', 'error'); return; } rids.push(at.rid); }
+    if (rids.length > 1 && !(await askConfirm(`Delete ${rids.length.toLocaleString()} rows?`, 'You can undo this with Ctrl+Z.'))) return;
+    if (await changeBig(table.id, { op: 'delete', rids }, rids.length === 1 ? 'Delete a row' : `Delete ${rids.length} rows`)) { setRowSel(null); setSel(s => (s ? { ...s, pos: Math.min(s.pos, Math.max(0, total - rids.length - 1)) } : s)); }
+  };
+  const addColumn = async (type: 'VARCHAR' | 'DOUBLE' | 'DATE') => {
+    const t = useStore.getState().wb.tables.find(x => x.id === table.id)!;
+    const name = (await askText('New column heading', freeName(t, type === 'DOUBLE' ? 'Amount' : type === 'DATE' ? 'Date' : 'Notes')))?.trim();
+    if (!name) return;
+    if (big.columns.some(c => c.name.toLowerCase() === name.toLowerCase())) { useStore.getState().toast(`There is already a column called ${name}.`, 'error'); return; }
+    await changeBig(table.id, { op: 'addColumn', name, type }, `Add column ${name}`);
+  };
+  const addFormulaColumn = async () => {
+    const t = useStore.getState().wb.tables.find(x => x.id === table.id)!;
+    const name = (await askText('New formula column heading', freeName(t, 'Calculated')))?.trim();
+    if (!name) return;
+    if (big.columns.some(c => c.name.toLowerCase() === name.toLowerCase())) { useStore.getState().toast(`There is already a column called ${name}.`, 'error'); return; }
+    const example = big.columns.filter(c => typeKind(c.type) === 'number').slice(0, 2).map(c => `[${c.name}]`).join('*') || `[${big.columns[0].name}]`;
+    const formula = (await askText(`Formula for ${name}`, `=${example}`, 'Use column names in square brackets, with + - * / & and functions such as IF, ROUND, YEAR, MONTH, LEFT, UPPER. It is worked out for every row, and again for a row when you change a cell it reads.'))?.trim();
+    if (!formula) return;
+    const f = formulaToSql(formula, big.columns.map(c => c.name));
+    if ('error' in f) { useStore.getState().toast(f.error, 'error'); return; }
+    const ty = await formulaType(table, f.sql);
+    if ('error' in ty) { useStore.getState().toast(`That formula doesn't work out: ${ty.error}`, 'error'); return; }
+    const ui = useUi.getState();
+    ui.setLoading({ title: `Working out ${name}`, done: 0.4, stage: `${big.rows.toLocaleString()} rows` });
+    try { await changeBig(table.id, { op: 'addColumn', name, type: ty.type, formula: formula.startsWith('=') ? formula : `=${formula}` }, `Add formula column ${name}`); }
+    finally { ui.setLoading(null); }
+  };
+  const renameColumn = async (col: number) => {
+    const c = big.columns[col];
+    const name = (await askText(`Rename ${c.name}`, c.name))?.trim();
+    if (!name || name === c.name) return;
+    if (big.columns.some(x => x.name.toLowerCase() === name.toLowerCase() && x !== c)) { useStore.getState().toast(`There is already a column called ${name}.`, 'error'); return; }
+    if (sort?.col === c.name) setSort(undefined);
+    if (filter?.col === c.name) setFilter(undefined);
+    await changeBig(table.id, { op: 'renameColumn', from: c.name, to: name }, `Rename ${c.name}`);
+  };
+  const dropColumn = async (col: number) => {
+    const c = big.columns[col];
+    if (big.columns.length < 2) return;
+    if (!(await askConfirm(`Delete the ${c.name} column?`, 'You can undo this with Ctrl+Z.'))) return;
+    if (sort?.col === c.name) setSort(undefined);
+    if (filter?.col === c.name) setFilter(undefined);
+    await changeBig(table.id, { op: 'dropColumn', name: c.name }, `Delete column ${c.name}`);
+  };
+  const deleteWhere = async (col: number, value: Raw) => {
+    const c = big.columns[col];
+    const f = { col: c.name, type: c.type, value };
+    const count = await bigCount(table, { filter: f });
+    if (!count) return;
+    if (!(await askConfirm(`Delete ${count.toLocaleString()} rows where ${c.name} is ${value === null ? 'empty' : show(value, col)}?`, 'You can undo this with Ctrl+Z.'))) return;
+    if (await changeBig(table.id, { op: 'deleteWhere', col: c.name, type: c.type, value, count }, `Delete rows where ${c.name} is ${value === null ? 'empty' : show(value, col)}`)) setFilter(undefined);
+  };
+  const copy = () => {
+    const lines: string[] = [];
+    if (rowSel) {
+      const lo = Math.min(rowSel.a, rowSel.b), hi = Math.min(Math.max(rowSel.a, rowSel.b), lo + 9_999);
+      lines.push(big.columns.map(c => c.name).join('\t'));
+      for (let p = lo; p <= hi; p++) { const r = rowAt(p)?.r; if (r) lines.push(r.map((v, c) => show(v, c)).join('\t')); }
+    } else if (sel) { const r = rowAt(sel.pos)?.r; if (r) lines.push(show(r[sel.col] ?? null, sel.col)); }
+    if (lines.length) void navigator.clipboard?.writeText(lines.join('\n')).then(() => useStore.getState().toast(rowSel ? `Copied ${lines.length - 1} rows.` : 'Copied.', 'success'), () => undefined);
+  };
+
+  const onKey = (e: React.KeyboardEvent) => {
+    if (editing) return;
+    const mod = e.ctrlKey || e.metaKey;
+    if (mod && e.key.toLowerCase() === 'c') { e.preventDefault(); copy(); return; }
+    // Ctrl+Z and Ctrl+Y are the app's own undo and redo, which take changes here back too
+    if (!sel) { if (e.key.startsWith('Arrow')) { e.preventDefault(); go(0, 0); } return; }
+    const step = Math.max(1, visible - 2);
+    const moves: Record<string, [number, number]> = { ArrowDown: [1, 0], ArrowUp: [-1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1], PageDown: [step, 0], PageUp: [-step, 0], Tab: [0, e.shiftKey ? -1 : 1] };
+    if (moves[e.key]) { e.preventDefault(); const [dr, dc] = moves[e.key]; go(mod && dr ? (dr > 0 ? total - 1 : 0) : sel.pos + dr, mod && dc ? (dc > 0 ? big.columns.length - 1 : 0) : sel.col + dc); return; }
+    if (e.key === 'Home') { e.preventDefault(); go(mod ? 0 : sel.pos, 0); return; }
+    if (e.key === 'End') { e.preventDefault(); go(mod ? total - 1 : sel.pos, big.columns.length - 1); return; }
+    if (e.key === 'Enter' || e.key === 'F2') { e.preventDefault(); startEdit(sel.pos, sel.col); return; }
+    if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); if (rowSel) void deleteRows(rowSel.a, rowSel.b); else if (canEdit) clearCell(sel.pos, sel.col); return; }
+    if (e.key === 'Escape') { setRowSel(null); return; }
+    if (e.key.length === 1 && !mod && !e.altKey) { e.preventDefault(); startEdit(sel.pos, sel.col, e.key); }
+  };
+
+  const cellMenu = (ev: React.MouseEvent, pos: number, col: number) => {
+    ev.preventDefault();
+    const inRows = rowSel && pos >= Math.min(rowSel.a, rowSel.b) && pos <= Math.max(rowSel.a, rowSel.b);
+    if (!inRows) { setSel({ pos, col }); setRowSel(null); }
+    const v = rowAt(pos)?.r?.[col] ?? null;
+    const c = big.columns[col];
+    const n = inRows ? Math.abs(rowSel!.b - rowSel!.a) + 1 : 1;
+    setMenu({ x: ev.clientX, y: ev.clientY, items: [
+      { label: 'Copy', icon: <Copy className="h-4 w-4" />, shortcut: 'Ctrl+C', onClick: copy },
+      { divider: true },
+      { label: 'Edit cell', icon: <Pencil className="h-4 w-4" />, shortcut: 'F2', disabled: !canEdit || !!inRows, onClick: () => startEdit(pos, col) },
+      { label: 'Clear cell', icon: <Eraser className="h-4 w-4" />, shortcut: 'Del', disabled: !canEdit || !!inRows || v === null, onClick: () => clearCell(pos, col) },
+      { label: 'Add a row at the end', icon: <Plus className="h-4 w-4" />, disabled: !canEdit, onClick: () => void addRow() },
+      { label: n > 1 ? `Delete ${n.toLocaleString()} rows` : 'Delete this row', icon: <Trash2 className="h-4 w-4" />, danger: true, disabled: !canEdit, onClick: () => void (inRows ? deleteRows(rowSel!.a, rowSel!.b) : deleteRows(pos, pos)) },
+      { divider: true },
+      { label: `Show only ${c.name} = ${v === null ? '(empty)' : show(v, col).slice(0, 30)}`, icon: <Filter className="h-4 w-4" />, onClick: () => { setFilter({ col: c.name, type: c.type, value: v }); setSel(null); } },
+      { label: `Delete every row where ${c.name} = ${v === null ? '(empty)' : show(v, col).slice(0, 24)}`, icon: <Trash2 className="h-4 w-4" />, danger: true, disabled: !canEdit, onClick: () => void deleteWhere(col, v) },
+    ] });
+  };
+  const headMenu = (ev: React.MouseEvent, col: number) => {
+    ev.preventDefault();
+    const c = big.columns[col];
+    setMenu({ x: ev.clientX, y: ev.clientY, items: [
+      { header: c.name },
+      { label: 'Sort smallest to largest', icon: <ArrowUpAZ className="h-4 w-4" />, checked: sort?.col === c.name && !sort.desc, onClick: () => setSort({ col: c.name, desc: false }) },
+      { label: 'Sort largest to smallest', icon: <ArrowDownAZ className="h-4 w-4" />, checked: sort?.col === c.name && sort.desc, onClick: () => setSort({ col: c.name, desc: true }) },
+      ...(sort ? [{ label: 'Original order', onClick: () => setSort(undefined) }] : []),
+      ...(filter ? [{ label: `Show all rows (clear the ${filter.col} filter)`, icon: <FilterX className="h-4 w-4" />, onClick: () => setFilter(undefined) }] : []),
+      { divider: true },
+      { label: 'Rename column…', icon: <Pencil className="h-4 w-4" />, disabled: !canEdit, onClick: () => void renameColumn(col) },
+      { label: 'Add a text column…', icon: <Plus className="h-4 w-4" />, disabled: !canEdit, onClick: () => void addColumn('VARCHAR') },
+      { label: 'Add a number column…', icon: <Plus className="h-4 w-4" />, disabled: !canEdit, onClick: () => void addColumn('DOUBLE') },
+      { label: 'Add a date column…', icon: <Plus className="h-4 w-4" />, disabled: !canEdit, onClick: () => void addColumn('DATE') },
+      { label: 'Add a formula column…', icon: <Sigma className="h-4 w-4" />, disabled: !canEdit, onClick: () => void addFormulaColumn() },
+      { label: 'Delete column', icon: <Trash2 className="h-4 w-4" />, danger: true, disabled: !canEdit || big.columns.length < 2, onClick: () => void dropColumn(col) },
+    ] });
+  };
+  const rowHeadClick = (ev: React.MouseEvent, pos: number) => {
+    setEditing(null);
+    if (ev.shiftKey && (rowSel || sel)) setRowSel({ a: rowSel?.a ?? sel!.pos, b: pos });
+    else setRowSel({ a: pos, b: pos });
+    setSel({ pos, col: sel?.col ?? 0 });
+    box.current?.focus();
+  };
+  const download = async () => {
+    const ui = useUi.getState();
+    ui.setLoading({ title: `Writing ${table.name}.csv`, done: 0.3, stage: `${total.toLocaleString()} rows` });
+    try {
+      const bytes = await bigCsv(table, { sort, filter, search });
+      downloadBlob(new Blob([bytes as BlobPart], { type: 'text/csv' }), `${table.name}${filter ? ` (${filter.col} ${String(filter.value ?? 'empty')})` : ''}.csv`);
+    } catch (e) { useStore.getState().toast(`The CSV couldn't be written: ${(e as Error).message}`, 'error'); }
+    finally { ui.setLoading(null); }
+  };
+  const inRowSel = (pos: number) => !!rowSel && pos >= Math.min(rowSel.a, rowSel.b) && pos <= Math.max(rowSel.a, rowSel.b);
+  const edits = big.edits?.length ?? 0;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-white">
       <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-600">
         <HardDrive className="h-3.5 w-3.5 text-violet-600" />
         <span className="font-semibold text-slate-800">{table.name}</span>
-        <span>{total.toLocaleString()} rows · {big.columns.length} columns{big.bytes ? ` · ${size(big.bytes)}` : ''} · {big.inMemory ? 'in DuckDB\'s columnar store' : 'read from the file'}</span>
-        <span className="flex items-center gap-1 text-emerald-700"><Zap className="h-3 w-3" />Visuals on this table run in DuckDB</span>
+        <span>{big.rows.toLocaleString()} rows · {big.columns.length} columns{big.bytes ? ` · ${size(big.bytes)}` : ''} · {big.inMemory ? 'in DuckDB\'s columnar store' : 'read from the file'}</span>
+        {edits > 0 && <span className="text-slate-500" title="Your changes are kept in the workbook and applied to the rows each time it opens">{edits.toLocaleString()} change{edits === 1 ? '' : 's'}</span>}
+        <span className="hidden items-center gap-1 text-emerald-700 lg:flex"><Zap className="h-3 w-3" />Visuals on this table run in DuckDB</span>
         <div className="flex-1" />
+        <label className="flex h-7 items-center gap-1 rounded-md border border-slate-300 bg-white px-2 focus-within:border-blue-400">
+          <Search className="h-3.5 w-3.5 text-slate-400" />
+          <input value={searchText} onChange={e => setSearchText(e.target.value)} placeholder="Find in every row" aria-label="Find in every row" className="w-32 bg-transparent text-xs focus:outline-none sm:w-40" />
+          {searchText && <button type="button" title="Clear" onClick={() => setSearchText('')} className="rounded p-0.5 hover:bg-slate-100"><X className="h-3 w-3" /></button>}
+        </label>
+        {search && <span className="rounded-full bg-blue-50 px-2 py-0.5 text-blue-700">{filtered === null ? 'Finding…' : `${(filtered ?? 0).toLocaleString()} rows contain "${search}"`}</span>}
+        {filter && <span className="flex items-center gap-1 rounded-full bg-blue-50 px-2 py-0.5 text-blue-700"><Filter className="h-3 w-3" />{filter.col} = {filter.value === null ? '(empty)' : String(filter.value)} · {total.toLocaleString()} rows<button type="button" title="Show all rows" onClick={() => setFilter(undefined)} className="rounded p-0.5 hover:bg-blue-100"><X className="h-3 w-3" /></button></span>}
+        {sort && <span className="flex items-center gap-1 rounded-full bg-blue-50 px-2 py-0.5 text-blue-700">Sorted by {sort.col}{sort.desc ? ', largest first' : ''}<button type="button" title="Original order" onClick={() => setSort(undefined)} className="rounded p-0.5 hover:bg-blue-100"><X className="h-3 w-3" /></button></span>}
+        {canEdit && <Btn size="sm" onClick={() => void addRow()} title="Add an empty row at the end"><Plus className="h-3.5 w-3.5" />Row</Btn>}
+        {canEdit && <Btn size="sm" onClick={() => void addColumn('VARCHAR')} title="Add a column at the end"><Plus className="h-3.5 w-3.5" />Column</Btn>}
+        {canEdit && <Btn size="sm" onClick={() => void addFormulaColumn()} title="Add a column worked out by a formula for every row, such as =[Units]*[Price]"><Sigma className="h-3.5 w-3.5" />Formula</Btn>}
+        <Btn size="sm" onClick={() => void download()} title={filter || sort ? 'Download the rows as shown (filtered and sorted) as a CSV file' : 'Download every row, with your changes, as a CSV file'}><Download className="h-3.5 w-3.5" />CSV</Btn>
         <Btn size="sm" onClick={() => setAggOpen(o => !o)} title="Pre-aggregated copies of this table that visuals use automatically when their grain allows"><Layers className="h-3.5 w-3.5" />Summary tables{aggCount ? ` (${aggCount})` : ''}</Btn>
         {open === false && <Btn onClick={() => void reconnect()}><Link2 className="h-3.5 w-3.5" />Open {big.fileName} again to show the rows</Btn>}
       </div>
       {aggOpen && <AggregationsPanel table={table} onClose={() => setAggOpen(false)} />}
-      <div ref={box} className="relative min-h-0 flex-1 overflow-auto" onScroll={e => { const t = e.currentTarget.scrollTop; setView(v => (v.top === t ? v : { ...v, top: t })); }}>
+      <div ref={box} tabIndex={0} onKeyDown={onKey} aria-label={`${table.name}: ${total.toLocaleString()} rows. Arrow keys move, Enter edits, right-click for more.`}
+        className="relative min-h-0 flex-1 overflow-auto focus:outline-none" onScroll={e => { const t = e.currentTarget.scrollTop; setView(v => (v.top === t ? v : { ...v, top: t })); }}>
         <div style={{ height: trackH + ROW_H, width: numW + widths.reduce((a, b) => a + b, 0) }} className="relative">
           <div className="sticky top-0 z-10 flex border-b border-slate-300 bg-slate-100 text-xs font-semibold text-slate-700" style={{ height: ROW_H }}>
             <div className="shrink-0 border-r border-slate-300" style={{ width: numW }} />
-            {big.columns.map((c, j) => <div key={c.name} title={`${c.name} (${c.type.toLowerCase()})`} className="shrink-0 truncate border-r border-slate-200 px-2 leading-6" style={{ width: widths[j] }}>{c.name}</div>)}
+            {big.columns.map((c, j) => (
+              <div key={c.name} title={`${c.name} (${c.type.toLowerCase()}). Right-click to sort, filter, rename or delete.`} onContextMenu={e => headMenu(e, j)}
+                onClick={e => headMenu(e, j)}
+                className={cx('flex shrink-0 cursor-pointer items-center gap-1 truncate border-r border-slate-200 px-2 leading-6 hover:bg-slate-200', sel?.col === j && 'bg-blue-100/70')} style={{ width: widths[j] }}>
+                <span className="truncate">{c.name}</span>
+                {sort?.col === c.name && (sort.desc ? <ArrowDownAZ className="h-3 w-3 shrink-0 text-blue-600" /> : <ArrowUpAZ className="h-3 w-3 shrink-0 text-blue-600" />)}
+                {filter?.col === c.name && <Filter className="h-3 w-3 shrink-0 text-blue-600" />}
+              </div>
+            ))}
           </div>
           <div className="absolute left-0" style={{ top: ROW_H + view.top }}>
             {rows.map(({ i, r }) => (
-              <div key={i} className="flex border-b border-slate-100 text-xs" style={{ height: ROW_H }}>
-                <div className="shrink-0 border-r border-slate-200 bg-slate-50 pr-2 text-right leading-6 text-slate-400 tabular-nums" style={{ width: numW }}>{(i + 1).toLocaleString()}</div>
+              <div key={i} className={cx('flex border-b border-slate-100 text-xs', inRowSel(i) && 'bg-blue-50')} style={{ height: ROW_H }}>
+                <div onClick={e => rowHeadClick(e, i)} onContextMenu={e => cellMenu(e, i, sel?.col ?? 0)}
+                  className={cx('shrink-0 cursor-pointer border-r border-slate-200 pr-2 text-right leading-6 tabular-nums hover:bg-slate-200', inRowSel(i) || sel?.pos === i ? 'bg-blue-100 text-blue-800' : 'bg-slate-50 text-slate-400')} style={{ width: numW }}>{(i + 1).toLocaleString()}</div>
                 {big.columns.map((_, c) => {
                   const v = r ? r[c] ?? null : null;
-                  return <div key={c} className={cx('shrink-0 truncate border-r border-slate-100 px-2 leading-6', typeof v === 'number' && 'text-right tabular-nums', !r && 'text-slate-300')} style={{ width: widths[c] }}>{r ? show(v, c) : open === false ? '' : '...'}</div>;
+                  const here = sel?.pos === i && sel.col === c;
+                  if (editing && editing.pos === i && editing.col === c) {
+                    return (
+                      <input key={c} ref={editBox} value={editing.text} aria-label={`Edit ${big.columns[c].name}`}
+                        onChange={e => setEditing({ ...editing, text: e.target.value })}
+                        onBlur={() => void commitEdit(0)}
+                        onKeyDown={e => {
+                          if (e.key === 'Enter') { e.preventDefault(); void commitEdit(e.shiftKey ? -1 : 1); }
+                          else if (e.key === 'Tab') { e.preventDefault(); void commitEdit(0).then(() => go(i, c + (e.shiftKey ? -1 : 1))); }
+                          else if (e.key === 'Escape') { e.preventDefault(); setEditing(null); box.current?.focus(); }
+                        }}
+                        className="shrink-0 border-2 border-blue-500 px-1.5 text-xs leading-5 outline-none" style={{ width: widths[c], height: ROW_H }} />
+                    );
+                  }
+                  return (
+                    <div key={c} onMouseDown={() => { setSel({ pos: i, col: c }); setRowSel(null); setEditing(null); }} onDoubleClick={() => startEdit(i, c)} onContextMenu={e => cellMenu(e, i, c)}
+                      className={cx('shrink-0 cursor-cell truncate border-r border-slate-100 px-2 leading-6', typeof v === 'number' && 'text-right tabular-nums', !r && 'text-slate-300', here && 'outline outline-2 -outline-offset-2 outline-blue-500')} style={{ width: widths[c] }}>
+                      {r ? show(v, c) : open === false ? '' : '...'}
+                    </div>
+                  );
                 })}
               </div>
             ))}
           </div>
+          {open && total === 0 && <div className="absolute left-0 right-0 text-center text-sm text-slate-500" style={{ top: ROW_H * 3 }}>{narrowed ? 'No rows match.' : 'This table has no rows.'}</div>}
         </div>
       </div>
+      <div className="flex items-center gap-3 border-t border-slate-200 bg-slate-50 px-3 py-1 text-[11px] text-slate-500">
+        <span>{sel ? `Row ${(sel.pos + 1).toLocaleString()} of ${total.toLocaleString()} · ${big.columns[sel.col]?.name ?? ''}` : `${total.toLocaleString()} rows`}</span>
+        <span className="hidden sm:inline">{canEdit ? 'Double-click or type to edit · Del clears · right-click for rows and columns · click a heading to sort or filter' : big.inMemory ? 'Opening the rows…' : 'Read from the file: click a heading to sort'}</span>
+      </div>
+      {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
     </div>
   );
 }

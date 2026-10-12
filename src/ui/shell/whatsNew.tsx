@@ -10,6 +10,17 @@ export interface Release { id: string; date: string; title: string; items: strin
 /** Newest first. Add an entry for every change people will notice. */
 export const RELEASES: Release[] = [
   {
+    id: '2026-10-12', date: '12 October 2026', title: 'Edit tables with millions of rows',
+    items: [
+      'Big tables are editable like any sheet: type in a cell, clear it, add or delete rows, and add, rename or delete columns. Ctrl+Z takes any change back.',
+      'Formula columns on big tables: =[Units]*[Price], IF, ROUND, YEAR and more, worked out for every row and again when a cell they read changes.',
+      'Sort, filter to a value, find text in every row, and delete every row with a value, on millions of rows.',
+      'Download a big table, with your changes, as a CSV file.',
+      'Your changes are kept with the workbook and come back after a reload.',
+      'A big file opens as a workbook named after the file, so it shows in Recent workbooks.',
+    ],
+  },
+  {
     id: '2026-10-11b', date: '11 October 2026', title: 'Play axis, and a fuller dictionary',
     items: [
       'Charts can play through time: drop a year, month or any field on "Play axis" and press play to watch the chart change frame by frame.',

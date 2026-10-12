@@ -11,6 +11,7 @@ import type { Frame } from '../engine/pipeline';
 import type { Raw } from '../engine/types';
 import { arrowToFrame, type ArrowTable } from './arrowFrame';
 import { csvField } from '../engine/bigQuery';
+import { editSql, undoSql, sharedSteps, recalcSql, columnsAfter, RID, type BigEdit } from '../engine/bigEdits';
 
 type Duck = typeof import('@duckdb/duckdb-wasm');
 type AsyncDuckDB = import('@duckdb/duckdb-wasm').AsyncDuckDB;
@@ -29,6 +30,12 @@ const MEMORY_LIMIT = 1_200_000_000;
 
 let ready: Promise<{ duck: Duck; db: AsyncDuckDB; conn: AsyncConn }> | null = null;
 const sources = new Map<string, BigSource>();
+/** The file each big table was read from, so it can be read again (to take back deleted rows). */
+const files = new Map<string, File>();
+/** The edits each DuckDB table carries now, in order. */
+const applied = new Map<string, BigEdit[]>();
+/** Edits to one table run one after another. */
+const syncing = new Map<string, Promise<void>>();
 
 export function bigFileKind(name: string): BigSource['kind'] | null {
   const n = name.toLowerCase();
@@ -105,7 +112,8 @@ export async function openBigFile(file: File, name?: string, onProgress?: (done:
   const view = name ?? viewName(file.name);
   const registered = `${view}__${file.name.replace(/[^A-Za-z0-9._-]/g, '_')}`;
   await db.registerFileHandle(registered, file, duck.DuckDBDataProtocol.BROWSER_FILEREADER, true);
-  let inMemory = kind !== 'parquet' && file.size <= MEMORY_LIMIT;
+  // Parquet is compressed, so it grows several times over in memory
+  let inMemory = file.size <= (kind === 'parquet' ? MEMORY_LIMIT / 4 : MEMORY_LIMIT);
   await conn.query(`DROP VIEW IF EXISTS ${qi(view)}`).catch(() => undefined);
   await conn.query(`DROP TABLE IF EXISTS ${qi(view)}`).catch(() => undefined);
   await conn.query('SET enable_progress_bar = true').catch(() => undefined);
@@ -129,6 +137,8 @@ export async function openBigFile(file: File, name?: string, onProgress?: (done:
   onProgress?.(0.98, 'Ready');
   const src: BigSource = { name: view, fileName: file.name, kind, rows: Number(count.rows[0]?.[0] ?? 0), columns, bytes: file.size, inMemory };
   sources.set(view, src);
+  files.set(view, file);
+  applied.delete(view);
   return src;
 }
 
@@ -250,6 +260,17 @@ export async function parquetBytesToFrame(bytes: Uint8Array, limit: number): Pro
 export async function cancelBigSql() { if (ready) { const { conn } = await ready; await conn.cancelSent(); } }
 
 /** Write a query result to a Parquet file (compressed, columnar). */
+/** A query's rows as a CSV file (with headings), written by DuckDB without passing through the page. */
+export async function exportCsv(sql: string): Promise<Uint8Array> {
+  const { db, conn } = await engine();
+  const out = `__out_${Date.now()}.csv`;
+  await db.registerEmptyFileBuffer(out);
+  try {
+    await conn.query(`COPY (${sql.trim().replace(/;\s*$/, '')}) TO ${qs(out)} (FORMAT CSV, HEADER)`);
+    return await db.copyFileToBuffer(out);
+  } finally { await db.dropFile(out).catch(() => undefined); }
+}
+
 export async function exportParquet(sql: string): Promise<Uint8Array> {
   const { db, conn } = await engine();
   const out = `__out_${Date.now()}.parquet`;
@@ -275,3 +296,69 @@ export async function frameToParquet(f: Frame): Promise<Uint8Array> {
 }
 
 export type { Raw };
+
+// ── edits: the steps kept in the workbook, replayed on DuckDB's copy ──
+
+/**
+ * Bring a big table's DuckDB copy in line with its list of edits: new steps are applied, steps
+ * that were undone are taken back (or, for deleted rows, the file is read again and every step
+ * replayed). Only a table held in DuckDB's columnar store can be edited.
+ */
+export function syncBigEdits(view: string, edits: readonly BigEdit[]): Promise<void> {
+  const prev = syncing.get(view) ?? Promise.resolve();
+  const p = prev.catch(() => undefined).then(() => syncNow(view, edits));
+  syncing.set(view, p);
+  return p;
+}
+
+async function syncNow(view: string, edits: readonly BigEdit[]): Promise<void> {
+  const src = sources.get(view);
+  if (!src) throw new Error('The big table is not open.');
+  let have = applied.get(view) ?? [];
+  if (!edits.length && !have.length) return;
+  if (!src.inMemory) throw new Error(`${src.fileName} is read from the file on each query because it is too big to hold in memory, so it can't be edited here.`);
+  const { conn } = await engine();
+  const run = async (sql: string[]) => { for (const q of sql) await conn.query(q); };
+  const base = src.columns.map(c => c.name);
+  // after a row's cell changes, the formula columns that read it are worked out again
+  const recalc = (list: readonly BigEdit[], e: BigEdit) => (e.op === 'set' ? recalcSql(view, list, base, e.rid, e.col) : e.op === 'append' ? recalcSql(view, list, base, e.rid, null) : []);
+  let k = sharedSteps(have, edits);
+  if (k < have.length) {
+    const back = have.slice(k).map(e => undoSql(view, e));
+    if (back.every(Boolean)) {
+      for (let j = have.length - 1; j >= k; j--) { await run(back[j - k]!); if (have[j].op === 'set') await run(recalc(have.slice(0, j + 1), have[j])); }
+      have = have.slice(0, k);
+    }
+    else {
+      // a deleted row can only come back from the file: read it again and replay every step
+      const file = files.get(view);
+      if (!file) throw new Error(`Open ${src.fileName} again to take back that change.`);
+      await openBigFile(file, view);
+      have = []; k = 0;
+    }
+  }
+  if (k < edits.length) {
+    await ensureRid(view);
+    const out = have.slice();
+    applied.set(view, out);
+    for (let j = k; j < edits.length; j++) {
+      const e = edits[j];
+      await run(editSql(view, e, columnsAfter(edits.slice(0, j), base)));
+      out.push(e);
+      await run(recalc(edits.slice(0, j + 1), e));
+    }
+  }
+  applied.set(view, edits.slice());
+}
+
+/** The hidden row id column, filled with each row's place in the file the first time a table is edited. */
+async function ensureRid(view: string) {
+  const { conn } = await engine();
+  const cols = arrowToFrame(await conn.query(`DESCRIBE ${qi(view)}`) as unknown as ArrowTable).rows.map(r => String(r[0]));
+  if (cols.includes(RID)) return;
+  await conn.query(`ALTER TABLE ${qi(view)} ADD COLUMN ${RID} BIGINT`);
+  await conn.query(`UPDATE ${qi(view)} SET ${RID} = rowid`);
+}
+
+/** The row ids of a table's rows, in the same order a page query returns them. */
+export const ridExpr = (view: string) => (applied.get(view)?.length ? RID : sources.get(view)?.inMemory ? 'rowid' : 'NULL');

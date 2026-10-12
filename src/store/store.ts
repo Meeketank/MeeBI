@@ -88,6 +88,8 @@ interface Actions {
   /** Write any autosave that is still waiting (used before the desktop app closes). */
   flushSave(): Promise<void>;
   commit(label: string, fn: (wb: Workbook) => Workbook): void;
+  /** A change that is not an undo step of its own (a big table's preview catching up with its rows). */
+  commitQuiet(label: string, fn: (wb: Workbook) => Workbook): void;
   undo(): void;
   redo(): void;
   setWorkbookName(name: string): void;
@@ -418,6 +420,7 @@ export const useStore = create<Store>((set, get) => {
       catch (e) { console.warn('Autosave failed', e); }
     },
     commit(label, fn) { apply(fn(get().wb), label); },
+    commitQuiet(label, fn) { apply(fn(get().wb), label, false); },
     undo() {
       const { undoStack, wb, engine, model } = get();
       const last = undoStack[undoStack.length - 1];
