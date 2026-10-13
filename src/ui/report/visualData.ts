@@ -22,7 +22,7 @@ export const VISUAL_LABEL: Record<Visual['type'], string> = {
   scatter: 'Scatter chart', waterfall: 'Waterfall', funnel: 'Funnel', gauge: 'Gauge', table: 'Table', matrix: 'Matrix', slicer: 'Slicer', text: 'Text box', treemap: 'Treemap', narrative: 'Smart narrative',
   kpi: 'KPI', decomposition: 'Decomposition tree',
   filledMap: 'Filled map', map: 'Bubble map', sankey: 'Sankey diagram', gantt: 'Gantt chart', boxPlot: 'Box plot', histogram: 'Histogram',
-  heatmap: 'Highlight table', bullet: 'Bullet chart', radar: 'Radar chart', ribbon: 'Ribbon chart', keyInfluencers: 'Key influencers', qa: 'Q&A',
+  heatmap: 'Highlight table', bullet: 'Bullet chart', radar: 'Radar chart', ribbon: 'Ribbon chart', keyInfluencers: 'Key influencers', qa: 'Q&A', button: 'Button',
 };
 
 /** Visual types whose second value well is part of the query (targets, Y values, end dates, coordinates). */
@@ -34,9 +34,14 @@ export const ROW_VISUALS: Visual['type'][] = ['boxPlot', 'histogram', 'keyInflue
 export const MULTIPLES_TYPES: Visual['type'][] = ['column', 'bar', 'stackedColumn', 'stackedBar', 'percentColumn', 'line', 'area', 'pie', 'donut'];
 export const hasMultiples = (v: Visual) => !!v.multiples && MULTIPLES_TYPES.includes(v.type);
 
+/** Charts that can highlight a click in another visual: one bar per category, drawn full and dimmed. */
+export const HIGHLIGHT_TYPES: Visual['type'][] = ['bar', 'column'];
+/** This visual highlights clicks in other visuals instead of being filtered by them (others fall back to filtering). */
+export const highlights = (v: Visual) => v.format.interactions === 'highlight' && HIGHLIGHT_TYPES.includes(v.type) && !v.series && v.values.length <= 1 && !hasMultiples(v);
+
 /**
  * Filters that apply to a visual: page filters, a drill-through, other slicers, the selection in
- * another visual (unless this visual is set to ignore it), and its own filters.
+ * another visual (unless this visual is set to ignore or highlight it), and its own filters.
  */
 export function effectiveFilters(page: ReportPage, v: Visual, cross?: { visualId: string; filters: VisualFilter[] }, drill?: VisualFilter[], report?: Report): VisualFilter[] {
   const out: VisualFilter[] = [...page.filters.filter(f => f.values || f.op), ...(drill ?? [])];
@@ -53,7 +58,7 @@ export function effectiveFilters(page: ReportPage, v: Visual, cross?: { visualId
       for (const f of other.filters) if (f.values || f.op) out.push(f);
     }
   }
-  if (cross && cross.visualId !== v.id && v.format.interactions !== 'none') out.push(...cross.filters);
+  if (cross && cross.visualId !== v.id && v.format.interactions !== 'none' && !highlights(v)) out.push(...cross.filters);
   if (v.type !== 'slicer') for (const f of v.filters) if (f.values || f.op) out.push(f);
   return out;
 }
@@ -150,7 +155,7 @@ export function wellsFor(t: Visual['type']): { category?: string; series?: strin
     case 'radar': return { category: 'Axis (categories)', series: 'Legend (split by)', values: 'Values', maxCategory: 1 };
     case 'ribbon': return { category: 'X-axis (often a date)', series: 'Legend (ranked in each column)', values: 'Value', maxCategory: 1, maxValues: 1 };
     case 'keyInfluencers': return { values: 'Analyse (a column)', maxValues: 1, category: 'Explain by' };
-    case 'text': case 'narrative': case 'qa': return {};
+    case 'text': case 'narrative': case 'qa': case 'button': return {};
   }
 }
 

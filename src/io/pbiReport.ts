@@ -142,6 +142,8 @@ export function reportFiles(wb: Workbook, model: Model, report: Report, b: Model
   };
 
   // ── pages ──
+  // bookmarks hold MeeBI's own view state, which a .pbip report cannot carry
+  if (report.bookmarks?.length) skipped.push(`${report.bookmarks.length === 1 ? 'the bookmark' : `${report.bookmarks.length} bookmarks`} (make ${report.bookmarks.length === 1 ? 'it' : 'them'} again in Power BI's Bookmarks pane)`);
   const pageNames = report.pages.map(() => hex20());
   const syncNames = new Map<string, string>();
   report.pages.forEach((page, pi) => {
@@ -194,8 +196,13 @@ export function reportFiles(wb: Workbook, model: Model, report: Report, b: Model
 
   function visualJson(v: Visual, name: string, position: { x: number; y: number; z: number; width: number; height: number; tabOrder: number }): Record<string, unknown> | null {
     const { type: visualType, standIn } = pbiVisualType(v);
-    const base = { $schema: PBIR_SCHEMAS.visual, name, position };
+    // a visual hidden in the selection pane stays hidden in Power BI
+    const base = { $schema: PBIR_SCHEMAS.visual, name, position, ...(v.hidden ? { isHidden: true } : {}) };
     const title = v.title ? { title: [{ properties: { show: bool(true), text: str(v.title) } }] } : undefined;
+    if (v.type === 'button') {
+      skipped.push(`the ${v.format.navigator ? 'page navigator' : `button "${v.title ?? v.format.text ?? 'Button'}"`} (add it again in Power BI under Insert > Buttons)`);
+      return null;
+    }
     if (v.type === 'text' || v.type === 'narrative' || v.type === 'qa') {
       const text = v.type === 'text' ? v.format.text ?? v.title ?? '' : v.type === 'qa' ? `${v.title ?? 'Q&A'}${v.format.question ? `\n${v.format.question}` : ''}` : v.title ?? 'Summary';
       if (v.type === 'qa') skipped.push(`the Q&A visual "${v.title ?? 'Q&A'}" (it opens as a text box with the question; add a Q&A visual in Power BI)`);

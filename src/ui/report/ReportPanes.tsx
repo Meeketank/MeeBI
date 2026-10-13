@@ -1,7 +1,7 @@
 // The right-hand pane of the report editor: settings for the selected visual, or for the page
 // and the report theme when nothing is selected.
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { X, Upload, Download, Copy } from 'lucide-react';
 import { useStore } from '../../store/store';
 import type { Visual, VisualType, ReportPage, Report, ReportTheme } from '../../engine/types';
@@ -9,7 +9,7 @@ import { newId } from '../../engine/address';
 import { EditableText, Select, Checkbox, Field, TextInput, cx, Btn } from '../common';
 import { FieldList, FieldWell } from '../fields';
 import { FilterWell } from '../filters';
-import { wellsFor, VISUAL_LABEL, MULTIPLES_TYPES } from './visualData';
+import { wellsFor, VISUAL_LABEL, MULTIPLES_TYPES, HIGHLIGHT_TYPES } from './visualData';
 import { PLAY_TYPES } from '../../engine/reportOps';
 import { THEMES, DEFAULT_THEME, parseTheme, themeToJson } from '../../engine/reportTheme';
 import { addSlicerToAllPages, syncGroupFor } from '../../engine/reportOps';
@@ -19,8 +19,9 @@ import { AnalyticsPane, ExtraFormat, ANALYTICS_TYPES } from './ExtraPanes';
 export const CONVERTIBLE: VisualType[] = ['column', 'bar', 'stackedColumn', 'stackedBar', 'percentColumn', 'line', 'area', 'combo', 'pie', 'donut', 'treemap', 'funnel', 'waterfall', 'table', 'matrix', 'heatmap', 'radar', 'ribbon', 'filledMap', 'map'];
 const HOVERABLE: VisualType[] = ['column', 'bar', 'stackedColumn', 'stackedBar', 'percentColumn', 'line', 'area', 'combo', 'pie', 'donut', 'treemap', 'scatter', 'waterfall', 'funnel', 'table', 'matrix', 'filledMap', 'map', 'sankey', 'gantt', 'heatmap', 'bullet', 'ribbon', 'boxPlot'];
 
-export function VisualPane({ v, report }: { v: Visual; report: Report }) {
-  const [tab, setTab] = useState<'data' | 'format' | 'filters' | 'analytics'>('data');
+/** `buttonFormat` is the Format tab of a button (ReportNav.tsx), passed in to keep this file free of it. */
+export function VisualPane({ v, report, buttonFormat }: { v: Visual; report: Report; buttonFormat?: ReactNode }) {
+  const [tab, setTab] = useState<'data' | 'format' | 'filters' | 'analytics'>(v.type === 'button' ? 'format' : 'data');
   const s = useStore.getState;
   const upd = (fn: (x: Visual) => Visual, label?: string) => s().updateVisual(v.id, fn, label);
   const fmtUpd = (f: Partial<Visual['format']>, label?: string) => upd(x => ({ ...x, format: { ...x.format, ...f } }), label);
@@ -47,6 +48,7 @@ export function VisualPane({ v, report }: { v: Visual; report: Report }) {
         <div className="flex min-h-0 flex-1 flex-col">
           <div className="max-h-[55%] overflow-auto border-b border-slate-200 p-3">
             {v.type === 'text' && <p className="text-xs text-slate-500">Text boxes have no data. Edit the text in the Format tab.</p>}
+            {v.type === 'button' && <p className="text-xs text-slate-500">Buttons have no data. Set what the button does in the Format tab.</p>}
             {wells.category && <FieldWell label={wells.category} role="category" fields={v.category} max={wells.maxCategory} onChange={category => upd(x => ({ ...x, category, format: x.type === 'decomposition' ? { ...x.format, treePath: undefined } : x.format }))} />}
             {wells.series && <FieldWell label={wells.series} role="category" fields={v.series ? [v.series] : []} max={1} onChange={f => upd(x => ({ ...x, series: f[0] }))} />}
             {wells.values && <FieldWell label={wells.values} role="value" fields={v.values} max={wells.maxValues} onChange={values => upd(x => ({ ...x, values }))} />}
@@ -64,7 +66,8 @@ export function VisualPane({ v, report }: { v: Visual; report: Report }) {
       )}
       {tab === 'format' && (
         <div className="flex-1 space-y-3 overflow-auto p-3">
-          <Field label="Title"><TextInput value={v.title ?? ''} placeholder="Automatic" onChange={e => upd(x => ({ ...x, title: e.target.value || undefined }), 'Title')} /></Field>
+          <Field label={v.type === 'button' ? 'Name (in the Selection pane)' : 'Title'}><TextInput value={v.title ?? ''} placeholder="Automatic" onChange={e => upd(x => ({ ...x, title: e.target.value || undefined }), 'Title')} /></Field>
+          {v.type === 'button' && buttonFormat}
           {v.type === 'text' && (
             <Field label="Text" hint="Use # for headings and **bold**.">
               <textarea value={fmt.text ?? ''} rows={6} onChange={e => fmtUpd({ text: e.target.value }, 'Text')} className="w-full rounded-md border border-slate-300 p-2 text-sm focus:border-blue-500 focus:outline-none" />
@@ -90,7 +93,7 @@ export function VisualPane({ v, report }: { v: Visual; report: Report }) {
           )}
           <ExtraFormat v={v} fmtUpd={fmtUpd} />
           {v.type === 'gauge' && <Field label="Maximum (when no target field)"><TextInput type="number" value={fmt.target ?? ''} onChange={e => fmtUpd({ target: e.target.value ? +e.target.value : undefined })} /></Field>}
-          {!['text', 'slicer', 'qa'].includes(v.type) && (
+          {!['text', 'slicer', 'qa', 'button'].includes(v.type) && (
             <Field label="Number format" hint="Excel format code, e.g. #,##0 or 0.0%. Leave empty to use the field's format.">
               <TextInput className="font-mono" value={fmt.numberFormat ?? ''} placeholder="Automatic" onChange={e => fmtUpd({ numberFormat: e.target.value || undefined })} />
             </Field>
@@ -108,7 +111,7 @@ export function VisualPane({ v, report }: { v: Visual; report: Report }) {
             </>
           )}
           {v.multiples && MULTIPLES_TYPES.includes(v.type) && <Field label="Small multiples per row"><TextInput type="number" min={1} max={8} placeholder="Automatic" value={fmt.multiplesCols ?? ''} onChange={e => fmtUpd({ multiplesCols: Math.max(0, Math.min(8, +e.target.value)) || undefined })} /></Field>}
-          {!['text', 'slicer', 'card', 'multiCard', 'gauge', 'kpi', 'decomposition', 'narrative', 'qa', 'keyInfluencers'].includes(v.type) && (
+          {!['text', 'slicer', 'card', 'multiCard', 'gauge', 'kpi', 'decomposition', 'narrative', 'qa', 'keyInfluencers', 'button'].includes(v.type) && (
             <>
               {v.type !== 'table' && v.type !== 'matrix' && <Checkbox checked={!!fmt.showLabels} onChange={b => fmtUpd({ showLabels: b })} label="Data labels" className="flex" />}
               {v.type !== 'table' && v.type !== 'matrix' && <Checkbox checked={fmt.showLegend !== false} onChange={b => fmtUpd({ showLegend: b })} label="Legend" className="flex" />}
@@ -130,9 +133,10 @@ export function VisualPane({ v, report }: { v: Visual; report: Report }) {
               )}
             </>
           )}
-          {!['text', 'narrative'].includes(v.type) && (
-            <Field label="When another visual is clicked" hint="Filter: this visual shows only what was clicked. Ignore: it keeps showing everything.">
-              <Select value={fmt.interactions ?? 'filter'} onChange={val => fmtUpd({ interactions: val === 'none' ? 'none' : undefined }, 'Interactions')} options={[{ value: 'filter', label: 'Filter' }, { value: 'none', label: 'Ignore' }]} />
+          {!['text', 'narrative', 'button'].includes(v.type) && (
+            <Field label="When another visual is clicked" hint={`Filter: this visual shows only what was clicked.${HIGHLIGHT_TYPES.includes(v.type) ? ' Highlight: every bar stays, faded, with the part that matches the click picked out (one value, no legend).' : ''} Ignore: it keeps showing everything.`}>
+              <Select value={fmt.interactions ?? 'filter'} onChange={val => fmtUpd({ interactions: val === 'filter' ? undefined : val as 'none' | 'highlight' }, 'Interactions')}
+                options={[{ value: 'filter', label: 'Filter' }, ...(HIGHLIGHT_TYPES.includes(v.type) || fmt.interactions === 'highlight' ? [{ value: 'highlight', label: 'Highlight' }] : []), { value: 'none', label: 'Ignore' }]} />
             </Field>
           )}
           {HOVERABLE.includes(v.type) && (

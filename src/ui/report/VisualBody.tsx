@@ -85,11 +85,15 @@ export interface BodyProps {
   onPointMenu?: (p: PointEvent) => void;
   /** pointer over a data point, or null when it leaves (tooltip pages) */
   onHoverPoint?: (p: PointEvent | null) => void;
+  /** a click in another visual this one highlights instead of being filtered by (its filters) */
+  highlight?: VisualFilter[];
 }
 
 export function VisualBody(props: BodyProps) {
   const { visual: v } = props;
   if (v.type === 'text') return <TextVisual v={v} />;
+  // buttons are drawn by the report canvas (ReportNav.tsx); elsewhere, such as a tooltip page, they are inert
+  if (v.type === 'button') return <Placeholder v={v} text={v.format.text ?? ''} />;
   if (v.type === 'narrative') return <NarrativeVisual filters={props.filters} />;
   if (v.type === 'slicer') return <SlicerVisual {...props} />;
   if (v.type === 'matrix') return <MatrixVisual {...props} />;
@@ -157,13 +161,16 @@ function QueryVisual(props: BodyProps) {
   const model = useStore(s => s.model);
   const locale = useStore(s => s.wb.settings.locale);
   const { res, pending } = useVisualQuery(v, filters);
+  // cross-highlighting: the same query again with the click in the other visual added
+  const hlOn = !!props.highlight?.length;
+  const hl = useVisualQuery(v, hlOn ? [...filters, ...props.highlight!] : filters);
   if (res === undefined) return <VisualSkeleton v={v} />;
   if (!res) return <Placeholder v={v} />;
-  return <div className="relative h-full"><Refreshing on={pending} /><QueryVisualBody {...props} res={res} model={model} locale={locale} /></div>;
+  return <div className="relative h-full"><Refreshing on={pending || (hlOn && hl.pending)} /><QueryVisualBody {...props} res={res} hl={hlOn ? hl.res ?? undefined : undefined} model={model} locale={locale} /></div>;
 }
 
-function QueryVisualBody(props: BodyProps & { res: QueryResult; model: ReturnType<typeof useStore.getState>['model']; locale: string }) {
-  const { visual: v, cross, onCross, showTable, onPointMenu, onHoverPoint, res, model, locale } = props;
+function QueryVisualBody(props: BodyProps & { res: QueryResult; hl?: QueryResult; model: ReturnType<typeof useStore.getState>['model']; locale: string }) {
+  const { visual: v, cross, onCross, showTable, onPointMenu, onHoverPoint, res, hl, model, locale } = props;
   if (res.error) return <div className="flex h-full items-center justify-center gap-2 px-4 text-center text-xs text-amber-700"><AlertTriangle className="h-4 w-4 shrink-0" />{res.error}</div>;
   const allValues = [...v.values, ...(v.type === 'combo' || v.type === 'scatter' || v.type === 'gauge' || v.type === 'card' || v.type === 'kpi' ? v.secondary ?? [] : [])];
   const fmts = allValues.map(f => model.fieldFormat(f) ?? '#,##0.##');
@@ -189,7 +196,7 @@ function QueryVisualBody(props: BodyProps & { res: QueryResult; model: ReturnTyp
   if (!res.rows.length) return <Placeholder v={v} text="No data for the current filters." />;
   if (v.type === 'treemap') return <TreemapVisual v={v} res={res} fmt={fmt} cross={cross} onCross={onCross} {...point} />;
   if (hasMultiples(v)) return <MultiplesVisual v={v} res={res} fmt={fmt} compact={n => compactFmt(n, locale)} cross={cross} onCross={onCross} {...point} />;
-  return <ChartVisual v={v} res={res} fmt={fmt} compact={n => compactFmt(n, locale)} cross={cross} onCross={onCross} {...point} />;
+  return <ChartVisual v={v} res={res} hl={hl} fmt={fmt} compact={n => compactFmt(n, locale)} cross={cross} onCross={onCross} {...point} />;
 }
 
 function CardVisual({ v, value, label, fmt, compare, compareLabel }: { v: Visual; value: Value; label: string; fmt: (x: Value) => string; compare?: Value; compareLabel?: string }) {
@@ -247,9 +254,11 @@ interface ChartProps {
   scope?: { field: FieldRef; key: string; label: string };
   axis?: { min: number; max: number };
   mini?: boolean;
+  /** cross-highlighting: the part of each bar picked out by a click in another visual */
+  hl?: QueryResult;
 }
 
-function ChartVisual({ v, res, fmt, compact, cross, onCross, onPointMenu, onHoverPoint, scope, axis, mini }: ChartProps) {
+function ChartVisual({ v, res, hl, fmt, compact, cross, onCross, onPointMenu, onHoverPoint, scope, axis, mini }: ChartProps) {
   const model = useStore(s => s.model);
   const theme = useReportTheme();
   const { INK, MUTED, GRID } = chartColors(theme);
@@ -417,11 +426,20 @@ function ChartVisual({ v, res, fmt, compact, cross, onCross, onPointMenu, onHove
         ? { ...d, type: 'line' as const, borderColor: color, backgroundColor: v.type === 'area' ? color + '33' : color, fill: v.type === 'area' ? (stacked ? 'stack' : 'origin') : false, tension: 0.25, borderWidth: 2, pointRadius: categories.length > 40 || mini ? 0 : 3, pointHoverRadius: 5, pointBackgroundColor: crossKeys ? categories.map((_, ci) => dim(color, ci)) : color, _noLabels: datasets.length > 1 }
         : { ...d, type: 'bar' as const, backgroundColor: categories.map((_, ci) => dim(color, ci)), borderRadius: 4, borderSkipped: 'start' as const, maxBarThickness: 48, categoryPercentage: 0.8, barPercentage: 0.9, borderColor: theme.card, borderWidth: stacked ? { top: 2 } : 0 };
     });
+    // cross-highlighting: the whole bar faint behind the part that matches the click elsewhere
+    const highlighted = !!hl && styled.length === 1 && styled[0].type === 'bar';
+    if (highlighted) {
+      const full = styled[0] as Extract<typeof styled[number], { type: 'bar' }>;
+      const color = datasets.length === 1 && v.format.color ? v.format.color : colorAt(0, palette);
+      const part = categories.map(c => num(hl!.rows.find(r => (r.keys[0]?.key ?? 'all') === c.key)?.values[0] ?? null));
+      styled[0] = { ...full, backgroundColor: categories.map(() => color + '40'), grouped: false, order: 2 } as typeof full;
+      styled.push({ ...full, label: `${full.label} (highlighted)`, data: part, backgroundColor: categories.map(() => color), grouped: false, order: 1, _noLabels: true } as typeof full);
+    }
     // linear trend line, and a forecast with its confidence band (single series)
     const trendable = !v.series && datasets.length >= 1 && !stacked && v.type !== 'percentColumn' && !mini;
     if (trendable && (v.format.trend || v.format.forecast)) addTrendAndForecast(v, datasets[0].data, styled, labels, categories[categories.length - 1]?.key, n => futureLabel(categories[categories.length - 1], n), { line: v.format.color ?? colorAt(0, palette), muted: MUTED });
     const opts = baseOpts();
-    (opts.plugins!.legend as { display: boolean }).display = v.format.showLegend !== false && styled.length > 1 && !mini;
+    (opts.plugins!.legend as { display: boolean }).display = v.format.showLegend !== false && styled.length > 1 && !mini && !highlighted;
     if (isLine) (opts.scales!.x as { grid: { display: boolean } }).grid.display = false;
     if (v.type === 'percentColumn') (opts.scales!.y as { ticks: { callback: (x: string | number) => string } }).ticks.callback = x => `${x}%`;
     if (!mini) applyAnalytics(opts, v, { y: stacked ? categories.map((_, i) => datasets.reduce((a, d) => a + (d.data[i] ?? 0), 0)) : datasets.flatMap(d => d.data.filter((x): x is number => x !== null)) }, horizontal ? 'x' : 'y', n => (v.type === 'percentColumn' ? `${Math.round(n)}%` : compact(n)));
