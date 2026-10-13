@@ -17,6 +17,8 @@ export function GridContextMenu({ x, y, area, onClose, onComment }: { x: number;
   const sheet = s.wb.sheets.find(q => q.id === s.activeSheetId)!;
   const rg = s.selectedRange();
   const nRows = rg.r2 - rg.r1 + 1, nCols = rg.c2 - rg.c1 + 1;
+  // inside a table (as an imported file's data is), the menu offers the table's own options, as Excel does
+  const inTable = s.wb.tables.find(t => t.sheetId === sheet.id && !t.big && rg.c1 >= t.c1 && rg.c1 <= t.c2 && rg.r1 >= t.headerRow && rg.r1 <= t.endRow);
   const ui = useUi.getState();
 
   const trace = (kind: 'pre' | 'dep') => traceArrows(kind);
@@ -142,7 +144,15 @@ export function GridContextMenu({ x, y, area, onClose, onComment }: { x: number;
       { label: 'Format cells…', icon: <Paintbrush className="h-4 w-4" />, shortcut: 'Ctrl+1', onClick: () => ui.open('formatCells') },
       freeze,
       { label: 'Insert chart', icon: <BarChart3 className="h-4 w-4" />, onClick: () => insertChart('recommended') },
-      { label: 'Create table…', icon: <Table2 className="h-4 w-4" />, shortcut: 'Ctrl+T', onClick: () => ui.open('createTable') },
+      inTable
+        ? { label: `Table ${inTable.name}`, icon: <Table2 className="h-4 w-4" />, submenu: [
+          { label: 'Rename table…', onClick: async () => { const n = await askText('Table name', inTable.name); if (n) s.renameTable(inTable.id, n); } },
+          { label: 'Total row', checked: !!inTable.totals, onClick: () => s.commit('Total row', wb => ({ ...wb, tables: wb.tables.map(t => (t.id === inTable.id ? { ...t, totals: t.totals ? undefined : { [String(sheet.rows[t.headerRow]?.[t.c2] ?? '')]: 'sum' } } : t)) })) },
+          { label: 'Banded rows', checked: inTable.banded !== false, onClick: () => s.commit('Banded rows', wb => ({ ...wb, tables: wb.tables.map(t => (t.id === inTable.id ? { ...t, banded: t.banded === false } : t)) })) },
+          { label: 'Select table', onClick: () => s.select(sheet.id, { r: inTable.headerRow, c: inTable.c1 }, { r: inTable.endRow, c: inTable.c2 }) },
+          { label: 'Convert to range', onClick: () => s.deleteTable(inTable.id) },
+        ] }
+        : { label: 'Create table…', icon: <Table2 className="h-4 w-4" />, shortcut: 'Ctrl+T', onClick: () => ui.open('createTable') },
       sheet.comments?.[`${rg.r1}:${rg.c1}`]
         ? { label: 'Comment', icon: <MessageSquare className="h-4 w-4" />, submenu: [
           { label: 'Reply…', onClick: () => onComment?.(false) },

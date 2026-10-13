@@ -165,6 +165,9 @@ export async function readBigXlsx(buf: Uint8Array, looks: (stylesXml: string | n
     if (/<f[\s>/]/.test(data)) return null;
     const outside = dataAt >= 0 ? xml.slice(0, dataAt) + (dataEnd > 0 ? xml.slice(dataEnd) : '') : xml;
     sheetXml.set(name, outside);
+    // conditional formats, links, notes, charts and grouped rows or columns need the general reader,
+    // so a big workbook keeps everything a small one does
+    if (/<(conditionalFormatting|hyperlinks?|drawing|legacyDrawing)\b/.test(outside) || /\boutlineLevel(Row|Col)?="[1-9]/.test(xml)) return null;
 
     const rows: Raw[][] = [];
     // how often each column uses each look, so one look per column is kept instead of one per cell

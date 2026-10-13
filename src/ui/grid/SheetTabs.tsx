@@ -125,6 +125,7 @@ export function SheetTabs() {
             }}
             onDoubleClick={() => setRenaming(sh.id)}
             tabIndex={-1}
+            data-sheet-tab-active={sh.id === active ? '1' : undefined}
             onKeyDown={async e => {
               if (e.key !== 'Delete' || renaming || picked.length < 2) return;
               e.preventDefault(); e.stopPropagation();

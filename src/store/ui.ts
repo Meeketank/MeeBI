@@ -11,7 +11,8 @@ export type DialogKind =
   | 'help' | 'tour' | 'history' | 'automations' | 'modelExtras' | 'whatsNew'
   | 'pasteData'
   | 'evaluate'
-  | 'workbookDoc';
+  | 'workbookDoc'
+  | 'insertCells';
 
 export interface TraceArrow {
   from: { sid: string; r1: number; c1: number; r2: number; c2: number };

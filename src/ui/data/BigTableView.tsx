@@ -20,7 +20,7 @@ import { downloadBlob } from '../../io/exporter';
 import { bigVersion, formulaToSql, stepCountSql, typeKind, type BigCriterion } from '../../engine/bigEdits';
 import { parseInput } from '../../engine/values';
 import { NOT_EDITABLE, changeBig, freeName, misfit, newRowId } from './bigActions';
-import { SignatureHint, SuggestionList, useSuggestions, type Suggestion } from '../grid/autocomplete';
+import { SignatureHint, SuggestionList, useSuggestions, argNamesAt, type Suggestion } from '../grid/autocomplete';
 import { CellError, type BigCellChange, type CellStyle } from '../../engine/types';
 import { splitDelimited } from '../../io/pasteParser';
 import { Matrix } from '../../engine/formula/evaluator';
@@ -31,9 +31,10 @@ import { validationAt, checkValidation, errorStyleOf } from '../../engine/valida
 import { bigRules, bigRuleStats, bigCellFormat } from './bigCondFormat';
 import { currencyFormat, defaultCurrencyCode } from '../../engine/currency';
 import { insertChart } from '../grid/SheetCharts';
+import { appShortcut } from '../grid/appKeys';
 import type { BigEdit, CondOp } from '../../engine/types';
 
-const ROW_H = 24;
+const BASE_ROW_H = 24;
 const PAGE = 256;
 const MAX_PAGES = 48;
 /** Browsers cap how tall an element can be, so very long tables scroll on a scaled track. */
@@ -268,6 +269,10 @@ export function BigTableView({ table }: { table: Table }) {
   useEffect(() => { if (editing) editBox.current?.focus(); }, [editing?.pos, editing?.col]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // scaled scrolling: the track is at most MAX_TRACK pixels and maps onto every row
+  // View → Zoom and the gridlines setting apply here as on a sheet
+  const zoom = useUi(s => s.zoom);
+  const ROW_H = Math.round(BASE_ROW_H * zoom);
+  const zs: React.CSSProperties = zoom === 1 ? {} : { fontSize: Math.round(12 * zoom), lineHeight: `${ROW_H}px` };
   const fullH = span * ROW_H;
   const trackH = Math.min(fullH, MAX_TRACK);
   const visible = Math.ceil(Math.max(0, view.h - ROW_H) / ROW_H) + 1;
@@ -318,9 +323,9 @@ export function BigTableView({ table }: { table: Table }) {
   const colWidths = useStore(s => s.wb.sheets.find(x => x.id === table.sheetId)?.colWidths);
   const [dragW, setDragW] = useState<{ col: number; w: number } | null>(null);
   const widths = useMemo(() => [
-    ...big.columns.map((c, j) => (sheetOf?.hiddenCols?.[table.c1 + j] ? 0 : dragW?.col === j ? dragW.w : colWidths?.[table.c1 + j] ?? Math.min(260, Math.max(96, c.name.length * 8 + 40, /^(DATE|TIMESTAMP)/i.test(c.type) ? 110 : 0)))),
-    ...Array<number>(SPARE_COLS).fill(96),
-  ], [big.columns, colWidths, dragW, table.c1, sheetOf?.hiddenCols]);
+    ...big.columns.map((c, j) => (sheetOf?.hiddenCols?.[table.c1 + j] ? 0 : dragW?.col === j ? dragW.w : Math.round(zoom * (colWidths?.[table.c1 + j] ?? Math.min(260, Math.max(96, c.name.length * 8 + 40, /^(DATE|TIMESTAMP)/i.test(c.type) ? 110 : 0)))))),
+    ...Array<number>(SPARE_COLS).fill(Math.round(96 * zoom)),
+  ], [big.columns, colWidths, dragW, table.c1, sheetOf?.hiddenCols, zoom]);
   /** Double-click a heading's edge: the column as wide as what is on screen in it, as on a sheet. */
   const autofit = (j: number) => {
     let n = big.columns[j].name.length + 3;
@@ -336,7 +341,7 @@ export function BigTableView({ table }: { table: Table }) {
     const up = () => {
       window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up);
       setDragW(null);
-      if (w !== w0) useStore.getState().commit('Column width', wb => ({ ...wb, sheets: wb.sheets.map(sh => (sh.id === table.sheetId ? { ...sh, colWidths: { ...sh.colWidths, [table.c1 + j]: w } } : sh)) }));
+      if (w !== w0) useStore.getState().commit('Column width', wb => ({ ...wb, sheets: wb.sheets.map(sh => (sh.id === table.sheetId ? { ...sh, colWidths: { ...sh.colWidths, [table.c1 + j]: Math.round(w / zoom) } } : sh)) }));
     };
     window.addEventListener('mousemove', move); window.addEventListener('mouseup', up);
   };
@@ -384,6 +389,7 @@ export function BigTableView({ table }: { table: Table }) {
   };
   // hidden and frozen columns are kept on the sheet (Home → Format, View → Freeze panes)
   const hiddenCol = (j: number) => j < big.columns.length && !!sheetOf?.hiddenCols?.[table.c1 + j];
+  const noGrid = sheetOf?.showGridlines === false;
   const frozen = Math.min(big.columns.length, Math.max(0, (sheetOf?.freeze?.cols ?? 0) - table.c1));
 
   const derived = sel ? {
@@ -418,8 +424,16 @@ export function BigTableView({ table }: { table: Table }) {
     if (!total) return;
     setSel({ pos: 0, col: c1 }); setCorner({ pos: total - 1, col: c2 }); setRowSel(null); scrollTo(0);
   };
-  // Ctrl+A or the corner: everything, as on a sheet (the empty rows and columns past the data too)
+  // the corner: everything, as on a sheet (the empty rows and columns past the data too)
   const selectAll = () => { if (span) { setSel({ pos: 0, col: 0 }); setCorner({ pos: span - 1, col: nCols - 1 }); setRowSel(null); } };
+  // Ctrl+A: the data first, then (pressed again) everything, as on a sheet
+  const selectData = () => {
+    if (!total || !big.columns.length) return selectAll();
+    if (rect && rect.r1 === 0 && rect.c1 === 0 && rect.r2 === total - 1 && rect.c2 === big.columns.length - 1) return selectAll();
+    setSel({ pos: 0, col: 0 }); setCorner({ pos: total - 1, col: big.columns.length - 1 }); setRowSel(null); scrollTo(0);
+  };
+  // F8 extends with the arrows; End then an arrow goes to the data's edge
+  const keyMode = useRef({ extend: false, end: false });
 
   // ── changes ──
   const startEdit = (pos: number, col: number, text?: string, typed = text !== undefined) => {
@@ -776,6 +790,8 @@ export function BigTableView({ table }: { table: Table }) {
     caretTo.current = e.caret + ref.length;
     requestAnimationFrame(() => editBox.current?.focus());
   };
+  // the column reference the arrow keys last put into a formula, replaced as they move on
+  const pointSpan = useRef<{ start: number; end: number; col: number; whole: boolean } | null>(null);
   const colRef = (j: number) => { const n = big.columns[j]?.name ?? ''; return /[^A-Za-z0-9_ ]/.test(n) ? `[${n}]` : n; };
 
   // the Home tab works on the selected columns: their formats, fonts and colours apply to every row
@@ -818,9 +834,18 @@ export function BigTableView({ table }: { table: Table }) {
 
   const onKey = (e: React.KeyboardEvent) => {
     if (editing) return;
+    if (appShortcut(e)) return;
     const mod = e.ctrlKey || e.metaKey;
-    const k = e.key.toLowerCase();
+    // Ctrl+2, 3 and 4 are Excel's other keys for bold, italic and underline
+    const k = mod && !e.shiftKey && !e.altKey ? ({ '2': 'b', '3': 'i', '4': 'u' } as Record<string, string>)[e.key] ?? e.key.toLowerCase() : e.key.toLowerCase();
     const st = useStore.getState();
+    const km = keyMode.current;
+    if (e.key === 'F8' && !mod && !e.altKey) { e.preventDefault(); km.extend = !km.extend; st.toast(km.extend ? 'Extend selection: the arrow keys now stretch the selection. F8 or Esc to stop.' : 'Extend selection is off.', 'info'); return; }
+    if (e.key === 'End' && !mod && !e.shiftKey && !e.altKey) { e.preventDefault(); km.end = !km.end; return; }
+    const endJump = km.end && e.key.startsWith('Arrow');
+    if (e.key !== 'Shift') km.end = false;
+    if (e.key === 'Escape') km.extend = false;
+    if (e.key === 'Backspace' && e.shiftKey && sel) { e.preventDefault(); setCorner(null); setRowSel(null); return; }
     // the sheet's other keys: paste special, filter, go to, find and replace, repeat, charts, sheets
     if (mod && e.altKey && k === 'v') { e.preventDefault(); void pasteIn(); return; }
     if (mod && e.shiftKey && k === 'l') { e.preventDefault(); toggleFilter(); return; }
@@ -843,7 +868,7 @@ export function BigTableView({ table }: { table: Table }) {
     if (e.key === 'F9') { e.preventDefault(); bump(n => n + 1); pages.current.clear(); asked.current.clear(); gen.current++; return; }
     // Ctrl+C, X and V come as copy, cut and paste events; Ctrl+Z, Y, S, O and P are the app's own
     if (mod && !e.shiftKey && ['c', 'x', 'v', 'z', 'y', 's', 'o', 'p'].includes(k)) return;
-    if (mod && k === 'a') { e.preventDefault(); selectAll(); return; }
+    if (mod && k === 'a') { e.preventDefault(); selectData(); return; }
     if (!sel) { if (e.key.startsWith('Arrow') || e.key === 'Enter') { e.preventDefault(); go(0, 0); } return; }
     if (mod && k === 'd') { e.preventDefault(); fillFrom(true); return; }
     if (mod && k === 'r') { e.preventDefault(); fillFrom(false); return; }
@@ -871,23 +896,33 @@ export function BigTableView({ table }: { table: Table }) {
     if (e.altKey && e.key === '=') { e.preventDefault(); void autoSum(); return; }
     const step = Math.max(1, visible - 2);
     const moves: Record<string, [number, number]> = { ArrowDown: [1, 0], ArrowUp: [-1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1], PageDown: [step, 0], PageUp: [-step, 0] };
+    if (moves[e.key] && e.altKey && (e.key === 'PageDown' || e.key === 'PageUp')) {
+      // Alt+Page Down / Up: a screen to the right or left
+      e.preventDefault();
+      const n = Math.max(1, Math.floor((box.current?.clientWidth ?? 800) / 140)), from = e.shiftKey || km.extend ? corner ?? sel : sel;
+      const c = from.col + (e.key === 'PageDown' ? n : -n);
+      if (e.shiftKey || km.extend) extend(from.pos, c); else go(from.pos, c);
+      return;
+    }
     if (moves[e.key]) {
       e.preventDefault();
       const [dr, dc] = moves[e.key];
-      const from = e.shiftKey ? corner ?? sel : sel;
+      const ext = e.shiftKey || km.extend;
+      const jumpTo = mod || endJump;
+      const from = ext ? corner ?? sel : sel;
       // Ctrl+arrow goes to the edge of the data (from past it, back to the data's edge), as on a sheet
-      const p = mod && dr ? (dr > 0 ? (from.pos >= total - 1 ? span - 1 : total - 1) : (from.pos > total ? total - 1 : 0)) : from.pos + dr;
-      const c = mod && dc ? (dc > 0 ? (from.col >= big.columns.length - 1 ? nCols - 1 : big.columns.length - 1) : (from.col > big.columns.length ? big.columns.length - 1 : 0)) : from.col + dc;
-      if (e.shiftKey) extend(p, c); else go(p, c);
+      const p = jumpTo && dr ? (dr > 0 ? (from.pos >= total - 1 ? span - 1 : total - 1) : (from.pos > total ? total - 1 : 0)) : from.pos + dr;
+      const c = jumpTo && dc ? (dc > 0 ? (from.col >= big.columns.length - 1 ? nCols - 1 : big.columns.length - 1) : (from.col > big.columns.length ? big.columns.length - 1 : 0)) : from.col + dc;
+      if (ext) extend(p, c); else go(p, c);
       return;
     }
     if (e.key === 'Tab') { e.preventDefault(); if (multi) moveInBlock(0, e.shiftKey ? -1 : 1); else go(sel.pos, sel.col + (e.shiftKey ? -1 : 1)); return; }
     // Enter moves down (within a selected block, as on a sheet); F2 edits
     if (e.key === 'Enter') { e.preventDefault(); if (multi) moveInBlock(e.shiftKey ? -1 : 1, 0); else go(sel.pos + (e.shiftKey ? -1 : 1), sel.col); return; }
-    if (e.key === ' ' && mod && e.shiftKey) { e.preventDefault(); selectAll(); return; }
+    if (e.key === ' ' && mod && e.shiftKey) { e.preventDefault(); selectData(); return; }
     if (e.key === ' ' && mod) { e.preventDefault(); selectColumns(rect!.c1, rect!.c2); return; }
     if (e.key === ' ' && e.shiftKey) { e.preventDefault(); setRowSel({ a: rect!.r1, b: rect!.r2 }); setCorner(null); return; }
-    if (e.key === 'Home') { e.preventDefault(); if (e.shiftKey) extend(mod ? 0 : (corner ?? sel).pos, 0); else go(mod ? 0 : sel.pos, 0); return; }
+    if (e.key === 'Home') { e.preventDefault(); if (e.shiftKey || km.extend) extend(mod ? 0 : (corner ?? sel).pos, 0); else go(mod ? 0 : sel.pos, 0); return; }
     if (e.key === 'End') { e.preventDefault(); if (e.shiftKey) extend(mod ? total - 1 : (corner ?? sel).pos, big.columns.length - 1); else go(mod ? total - 1 : sel.pos, big.columns.length - 1); return; }
     if (e.key === 'F2') { e.preventDefault(); startEdit(sel.pos, sel.col, undefined, false); return; }
     if (e.key === 'Delete') { e.preventDefault(); if (rowSel) void deleteRows(rowSel.a, rowSel.b); else if (canEdit) void clearBlock(); return; }
@@ -1077,9 +1112,11 @@ export function BigTableView({ table }: { table: Table }) {
     setBigBridge(b);
     const sum = (e: Event) => { if (useStore.getState().activeSheetId === table.sheetId) tools.current!.autoSum((e as CustomEvent<string | undefined>).detail); };
     const rev = () => tools.current!.reveal();
+    const back = () => { if (useStore.getState().activeSheetId === table.sheetId) box.current?.focus(); };
     window.addEventListener('meebi:autosum', sum);
     window.addEventListener('meebi:reveal', rev);
-    return () => { setBigBridge(null, b); window.removeEventListener('meebi:autosum', sum); window.removeEventListener('meebi:reveal', rev); };
+    window.addEventListener('meebi:focus-grid', back);
+    return () => { setBigBridge(null, b); window.removeEventListener('meebi:autosum', sum); window.removeEventListener('meebi:reveal', rev); window.removeEventListener('meebi:focus-grid', back); };
   }, [table.sheetId]);
 
   const cellDown = (e: React.MouseEvent, pos: number, col: number) => {
@@ -1222,16 +1259,16 @@ export function BigTableView({ table }: { table: Table }) {
         {open === false && <Btn onClick={() => void reconnect()}><Link2 className="h-3.5 w-3.5" />Open {big.fileName} again to show the rows</Btn>}
       </div>
       {aggOpen && <AggregationsPanel table={table} onClose={() => setAggOpen(false)} />}
-      <div ref={box} tabIndex={0} onKeyDown={onKey} onCopy={e => onCopy(e, false)} onCut={e => onCopy(e, true)} onPaste={onPaste} aria-label={`${table.name}: ${total.toLocaleString()} rows. Arrow keys move, Enter edits, right-click for more.`}
+      <div ref={box} tabIndex={0} data-big-grid="1" onKeyDown={onKey} onCopy={e => onCopy(e, false)} onCut={e => onCopy(e, true)} onPaste={onPaste} aria-label={`${table.name}: ${total.toLocaleString()} rows. Arrow keys move, Enter edits, right-click for more.`}
         className="relative min-h-0 flex-1 overflow-auto focus:outline-none" onScroll={e => { const t = e.currentTarget.scrollTop; setView(v => (v.top === t ? v : { ...v, top: t })); }}>
         <div style={{ height: trackH + ROW_H, width: numW + widths.slice(0, nCols).reduce((a, b) => a + b, 0) }} className="relative">
-          <div className="sticky top-0 z-10 flex border-b border-slate-300 bg-slate-100 text-xs font-semibold text-slate-700" style={{ height: ROW_H }}>
+          <div className="sticky top-0 z-10 flex border-b border-slate-300 bg-slate-100 text-xs font-semibold text-slate-700" style={{ height: ROW_H, ...zs }}>
             <div role="button" aria-label="Select everything" title="Select everything (Ctrl+A)" onMouseDown={e => { e.preventDefault(); selectAll(); box.current?.focus(); }}
-              className="sticky left-0 z-[13] shrink-0 cursor-pointer bg-slate-100 border-r border-slate-300 hover:bg-slate-200" style={{ width: numW }} />
+              className="sticky left-0 z-[13] shrink-0 cursor-pointer bg-slate-100 border-r border-slate-300 hover:bg-slate-200" style={{ width: numW, ...zs }} />
             {big.columns.map((c, j) => (
               <div key={c.name} title={`${c.name} (${c.type.toLowerCase()}). Click to select the column; right-click or ▾ to sort, filter, rename or delete.`} onContextMenu={e => headMenu(e, j)}
                 onMouseDown={e => headDown(e, j)} onMouseEnter={() => headEnter(j)}
-                className={cx('group relative flex shrink-0 cursor-pointer select-none items-center gap-1 truncate border-r border-slate-200 px-2 leading-6 hover:bg-slate-200', rect && j >= rect.c1 && j <= rect.c2 && (wholeCols ? 'bg-blue-200 text-blue-900' : 'bg-blue-100/70'))} style={{ ...stick(j, true), width: widths[j], display: hiddenCol(j) ? 'none' : undefined }}>
+                className={cx('group relative flex shrink-0 cursor-pointer select-none items-center gap-1 truncate border-r border-slate-200 px-2 leading-6 hover:bg-slate-200', rect && j >= rect.c1 && j <= rect.c2 && (wholeCols ? 'bg-blue-200 text-blue-900' : 'bg-blue-100/70'))} style={{ ...stick(j, true), width: widths[j], ...zs, display: hiddenCol(j) ? 'none' : undefined }}>
                 <span className="flex-1 truncate">{c.name}</span>
                 {sortAt(c.name) >= 0 && <span className="flex shrink-0 items-center text-blue-600">{sorts[sortAt(c.name)].desc ? <ArrowDownAZ className="h-3 w-3" /> : <ArrowUpAZ className="h-3 w-3" />}{sorts.length > 1 && <sub>{sortAt(c.name) + 1}</sub>}</span>}
                 {filter?.col === c.name && <Filter className="h-3 w-3 shrink-0 text-blue-600" />}
@@ -1252,9 +1289,9 @@ export function BigTableView({ table }: { table: Table }) {
           </div>
           <div className="absolute left-0" style={{ top: ROW_H + view.top }}>
             {rows.map(({ i, r }) => (
-              <div key={i} className={cx('flex border-b border-slate-100 text-xs', inRowSel(i) && 'bg-blue-50')} style={{ height: ROW_H }}>
+              <div key={i} className={cx('flex border-b border-slate-100 text-xs', inRowSel(i) && 'bg-blue-50')} style={{ height: ROW_H, ...zs, ...(noGrid ? { borderColor: 'transparent' } : {}) }}>
                 <div onMouseDown={e => { if (e.button === 0) { rowHeadClick(e, i); rowDrag.current = true; } }} onMouseEnter={() => { if (rowDrag.current) setRowSel(rs => (rs ? { ...rs, b: i } : rs)); }} onContextMenu={e => cellMenu(e, i, sel?.col ?? 0)}
-                  className={cx('sticky left-0 z-[2] shrink-0 cursor-pointer border-r border-slate-200 pr-2 text-right leading-6 tabular-nums hover:bg-slate-200', inRowSel(i) || sel?.pos === i ? 'bg-blue-100 text-blue-800' : 'bg-slate-50 text-slate-400')} style={{ width: numW }}>{(i + 1).toLocaleString()}</div>
+                  className={cx('sticky left-0 z-[2] shrink-0 cursor-pointer border-r border-slate-200 pr-2 text-right leading-6 tabular-nums hover:bg-slate-200', inRowSel(i) || sel?.pos === i ? 'bg-blue-100 text-blue-800' : 'bg-slate-50 text-slate-400')} style={{ width: numW, ...zs }}>{(i + 1).toLocaleString()}</div>
                 {widths.slice(0, nCols).map((_, c) => {
                   const v = r ? r[c] ?? null : null;
                   const spare = i >= total || c >= big.columns.length;
@@ -1263,7 +1300,7 @@ export function BigTableView({ table }: { table: Table }) {
                     return (
                       <div key={c} className="relative shrink-0" style={{ width: widths[c], height: ROW_H }}>
                         <input ref={editBox} value={editing.text} aria-label={`Edit ${big.columns[c]?.name ?? 'a new column'}`} autoComplete="off" spellCheck={false}
-                          onChange={e => { if (!editingRef.current) return; setEditing({ ...editingRef.current, text: e.target.value, caret: e.target.selectionStart ?? e.target.value.length }); setAcIdx(0); setAcOff(false); }}
+                          onChange={e => { if (!editingRef.current) return; pointSpan.current = null; setEditing({ ...editingRef.current, text: e.target.value, caret: e.target.selectionStart ?? e.target.value.length }); setAcIdx(0); setAcOff(false); }}
                           onSelect={e => { const cur = editingRef.current, k = e.currentTarget.selectionStart ?? 0; if (cur && k !== cur.caret) setEditing({ ...cur, caret: k }); }}
                           onBlur={() => void commitEdit(0)}
                           onKeyDown={e => {
@@ -1278,6 +1315,35 @@ export function BigTableView({ table }: { table: Table }) {
                             if (e.key === 'Enter') { e.preventDefault(); void commitEdit(e.shiftKey ? -1 : 1); return; }
                             // typed over the cell: an arrow finishes it and moves on, as on a sheet
                             const arrow: Record<string, [number, number]> = { ArrowDown: [1, 0], ArrowUp: [-1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] };
+                            const ctl = e.ctrlKey || e.metaKey;
+                            if (ctl && e.shiftKey && e.key.toLowerCase() === 'a') {
+                              // fill in the function's argument names, as Excel does
+                              e.preventDefault();
+                              const el = e.currentTarget, at = el.selectionStart ?? editing.text.length, add = argNamesAt(editing.text, at);
+                              if (add) { const text = editing.text.slice(0, at) + add + editing.text.slice(el.selectionEnd ?? at); setEditing({ ...editing, text, caret: at + add.length }); caretTo.current = at + add.length; }
+                              return;
+                            }
+                            if (ctl && e.key === 'Delete') { e.preventDefault(); const at = e.currentTarget.selectionStart ?? 0; setEditing({ ...editing, text: editing.text.slice(0, at), caret: at }); return; }
+                            if (arrow[e.key] && editing.typed && editing.text.startsWith('=')) {
+                              // pointing with the arrows: Left and Right pick this row's value of a column, Up and Down
+                              // (or Ctrl+Shift) the whole column; the next arrow moves the reference along
+                              const cur = editingRef.current!;
+                              const ps = pointSpan.current && pointSpan.current.end === cur.caret ? pointSpan.current : null;
+                              if (ps || pointing()) {
+                                e.preventDefault();
+                                const [dr, dc] = arrow[e.key];
+                                const col = Math.max(0, Math.min(big.columns.length - 1, (ps ? ps.col : c) + dc));
+                                const whole = dr !== 0 || ctl || !!ps?.whole;
+                                const ref = whole ? `${table.name}[${colRef(col)}]` : `[${colRef(col)}]`;
+                                const start = ps ? ps.start : cur.caret, end = ps ? ps.end : cur.caret;
+                                setEditing({ ...cur, text: cur.text.slice(0, start) + ref + cur.text.slice(end), caret: start + ref.length });
+                                caretTo.current = start + ref.length;
+                                pointSpan.current = { start, end: start + ref.length, col, whole };
+                                return;
+                              }
+                            }
+                            // with Ctrl or Shift held, Left and Right move or select through the text
+                            if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && (ctl || e.shiftKey)) return;
                             if (arrow[e.key] && editing.typed && !pointing()) { e.preventDefault(); const [dr, dc] = arrow[e.key]; void commitEdit(0).then(() => go(i + dr, c + dc)); return; }
                             else if (e.key === 'Tab') { e.preventDefault(); void commitEdit(0).then(() => go(i, c + (e.shiftKey ? -1 : 1))); }
                             else if (e.key === 'Escape') { e.preventDefault(); setEditing(null); box.current?.focus(); }
@@ -1294,7 +1360,7 @@ export function BigTableView({ table }: { table: Table }) {
                   const look = r && !spare ? cellLook(c, v) : { css: {} as React.CSSProperties };
                   return (
                     <div key={c} data-active={here ? '1' : undefined} onMouseDown={e => cellDown(e, i, c)} onMouseEnter={() => cellEnter(i, c)} onDoubleClick={() => startEdit(i, c)} onContextMenu={e => cellMenu(e, i, c)}
-                      className={cx('shrink-0 cursor-cell select-none truncate border-r border-slate-100 px-2 leading-6', multi && inRect(i, c) && !here && 'bg-blue-100/60', typeof v === 'number' && 'text-right tabular-nums', !r && 'text-slate-300', here && 'outline outline-2 -outline-offset-2 outline-blue-500')} style={{ ...stick(c), width: widths[c], ...look.css, display: hiddenCol(c) ? 'none' : undefined }}>
+                      className={cx('shrink-0 cursor-cell select-none truncate border-r border-slate-100 px-2 leading-6', multi && inRect(i, c) && !here && 'bg-blue-100/60', typeof v === 'number' && 'text-right tabular-nums', !r && 'text-slate-300', here && 'outline outline-2 -outline-offset-2 outline-blue-500')} style={{ ...stick(c), width: widths[c], ...zs, ...(noGrid ? { borderRightColor: 'transparent' } : {}), ...look.css, display: hiddenCol(c) ? 'none' : undefined }}>
                       {look.icon && <span className="mr-1" style={{ color: look.icon.color }}>{look.icon.glyph}</span>}
                       {r && c < big.columns.length ? show(v, c) : spare || open === false ? '' : '...'}
                     </div>

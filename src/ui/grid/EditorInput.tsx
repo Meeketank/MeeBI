@@ -1,7 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useEdit, canInsertRef } from './edit';
 import { useStore } from '../../store/store';
-import { useSuggestions, SuggestionList, SignatureHint, type Suggestion } from './autocomplete';
+import { useSuggestions, SuggestionList, SignatureHint, argNamesAt, type Suggestion } from './autocomplete';
 import { tokenize, refToString } from '../../engine/formula/parser';
 import { formulaSpans, matchingBracket, BRACKET_COLORS, type Span } from '../../engine/formula/pretty';
 import { REF_COLORS } from './edit';
@@ -35,7 +35,7 @@ interface Props {
   className?: string;
   style?: React.CSSProperties;
   /** Move the point-mode cursor (cell editor only); returns the new cell. */
-  onPointMove?: (dr: number, dc: number, extend: boolean) => void;
+  onPointMove?: (dr: number, dc: number, extend: boolean, edge?: boolean) => void;
   onFocusBar?: () => void;
   placeholder?: string;
   readOnlyText?: string;
@@ -92,7 +92,9 @@ export function EditorInput({ variant, className, style, onPointMove, onFocusBar
     const el = ref.current;
     if (!el || !mine) return;
     if (document.activeElement !== el) el.focus();
-    if (el.selectionStart !== edit.caret || el.selectionEnd !== edit.caret) el.setSelectionRange(edit.caret, edit.caret);
+    // a selection the user made (Shift or Ctrl+Shift with the arrows, a drag) ends at the caret: keep it
+    const userSel = el.value === edit.text && el.selectionStart !== el.selectionEnd && (el.selectionStart === edit.caret || el.selectionEnd === edit.caret);
+    if (!userSel && (el.selectionStart !== edit.caret || el.selectionEnd !== edit.caret)) el.setSelectionRange(edit.caret, edit.caret);
   }, [mine, edit.caret, edit.text]);
 
   const value = mine || (edit.active && variant === 'bar') ? edit.text : readOnlyText ?? '';
@@ -154,6 +156,20 @@ export function EditorInput({ variant, className, style, onPointMove, onFocusBar
       if (e.key === 'Escape') { e.preventDefault(); setAcDismissed(true); return; }
     }
     if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'u') { e.preventDefault(); useUi.getState().setBarExpanded(!useUi.getState().barExpanded); return; }
+    if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'a') {
+      // fill in the function's argument names, as Excel does
+      e.preventDefault();
+      const el = e.currentTarget, add = argNamesAt(edit.text, el.selectionStart);
+      if (add) edit.setText(edit.text.slice(0, el.selectionStart) + add + edit.text.slice(el.selectionEnd), el.selectionStart + add.length);
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Delete') {
+      // delete from the caret to the end of the line
+      e.preventDefault();
+      const el = e.currentTarget, nl = edit.text.indexOf('\n', el.selectionStart);
+      edit.setText(edit.text.slice(0, el.selectionStart) + (nl < 0 ? '' : edit.text.slice(nl)), el.selectionStart);
+      return;
+    }
     if (e.key === 'Enter' && e.altKey) {
       e.preventDefault();
       const el = e.currentTarget;
@@ -182,9 +198,11 @@ export function EditorInput({ variant, className, style, onPointMove, onFocusBar
       const [dr, dc] = arrows[e.key];
       if (onPointMove && canInsertRef(edit.text, e.currentTarget.selectionStart, edit.refSpan)) {
         e.preventDefault();
-        onPointMove(dr, dc, e.shiftKey);
+        onPointMove(dr, dc, e.shiftKey, e.ctrlKey || e.metaKey);
         return;
       }
+      // with Ctrl or Shift held, Left and Right move or select through the text, as in Excel's editor
+      if (dc !== 0 && (e.ctrlKey || e.metaKey || e.shiftKey)) return;
       e.preventDefault();
       edit.commit(dr === 1 ? 'down' : dr === -1 ? 'up' : dc === 1 ? 'right' : 'left');
     }
