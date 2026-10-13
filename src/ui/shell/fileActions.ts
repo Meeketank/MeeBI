@@ -17,6 +17,7 @@ import { buildPowerBiProject } from '../../io/powerbi';
 import { makeZip } from '../../io/zip';
 import { PALETTE } from '../report/visualData';
 import { objectSvg, slicerValues, timelinePeriods } from '../../engine/objects';
+import { distinctValues } from '../../engine/query';
 import { displayText } from '../grid/geometry';
 import { nextFrame } from './Loading';
 import type { SheetObject, Sheet } from '../../engine/types';
@@ -183,7 +184,10 @@ async function objectToPng(o: SheetObject, sheet: Sheet): Promise<string | null>
   const { engine } = useStore.getState();
   const value = (r: number, c: number) => engine.getValue(sheet.id, r, c);
   const text = (r: number, c: number) => displayText(sheet, r, c, value(r, c));
-  const items = o.range && o.col !== undefined
+  const pv = o.pivot ? useStore.getState().wb.pivots.find(p => p.id === o.pivot) : undefined;
+  const items = pv && o.field
+    ? distinctValues(useStore.getState().model, { table: pv.tableId, column: o.field }).map(k => k.label)
+    : o.range && o.col !== undefined
     ? o.kind === 'slicer' ? slicerValues(o.range, o.col, text) : o.kind === 'timeline' ? timelinePeriods(o.range, o.col, value, text, 'months').map(p => p.label) : []
     : [];
   const svg = objectSvg(o, items);

@@ -18,18 +18,25 @@ import { AlertWatcher } from './ui/insights/Automation';
 import { runMacro } from './macros/runtime';
 import { DataView } from './ui/data/DataView';
 import { PivotView } from './ui/pivot/PivotView';
+import { PivotFieldsPane, CreatePivotHost, useActivePivotId } from './ui/pivot/SheetPivot';
 import { ReportView } from './ui/report/ReportView';
 import { AskHost } from './ui/ask';
 import { LoadingScreen } from './ui/shell/Loading';
 import { HelpDialogs, AppHelpers } from './ui/shell/HelpCentre';
 
 function SheetView() {
+  // a cell inside a PivotTable brings up its PivotTable Fields pane, as in Excel
+  const pivotId = useActivePivotId();
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <Ribbon />
       <FormulaBar />
-      <SplitGrid />
+      <div className="flex min-h-0 flex-1">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col"><SplitGrid /></div>
+        {pivotId && <PivotFieldsPane pivotId={pivotId} />}
+      </div>
       <SheetTabs />
+      <CreatePivotHost />
     </div>
   );
 }

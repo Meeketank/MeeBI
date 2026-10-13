@@ -163,6 +163,9 @@ export interface SheetObject {
   /** slicers and timelines: the data (header row first) and the absolute column they filter */
   range?: Range;
   col?: number;
+  /** a slicer connected to a PivotTable: the pivot it filters and the source column it lists */
+  pivot?: string;
+  field?: string;
   title?: string;
 }
 
@@ -413,6 +416,17 @@ export interface FieldRef {
   calcItem?: string;       // calculation item id applied to a measure (calculation groups)
   hier?: string;           // the hierarchy this category came from (drill down through its levels)
   param?: string;          // a field parameter: the field picked in it is used here
+  showAs?: PivotShowAs;    // pivot values: Show Values As (% of total, difference, running total, rank)
+}
+
+/** Excel's Show Values As for a pivot value field. */
+export type ShowAsKind = 'pctGrand' | 'pctCol' | 'pctRow' | 'pctParentRow' | 'pctParentCol' | 'pctParent' | 'difference' | 'pctDifference' | 'runningTotal' | 'rank';
+export interface PivotShowAs {
+  kind: ShowAsKind;
+  /** base field for % of parent, difference, running total and rank: a row or column field, as "column|dateLevel" */
+  base?: string;
+  /** base item for difference: '(previous)', '(next)' or an item key */
+  item?: string;
 }
 
 export type VisualType =
@@ -426,6 +440,7 @@ export interface VisualFilter {
   values?: string[];                  // keep these category keys
   op?: CondOp; value?: string; value2?: string;
   group?: boolean;                    // set by the visual's own rows and columns (ALLSELECTED removes only these)
+  slicer?: boolean;                   // set by a slicer on a sheet (a PivotTable shows it on the slicer, not as a report filter)
 }
 
 export interface Visual {
@@ -521,6 +536,14 @@ export interface PivotDef {
   showColTotals: boolean;
   showSubtotals: boolean;
   valueDisplay?: 'raw' | 'pctGrand' | 'pctRow' | 'pctCol';
+  /** Excel-style PivotTable drawn into a sheet: the top-left cell of the report (filters first) */
+  place?: { sheetId: string; r: number; c: number };
+  /** the cells it filled when it was last drawn (on place.sheetId) */
+  out?: Range;
+  /** Compact (one indented row-label column), Outline or Tabular form */
+  layout?: 'compact' | 'outline' | 'tabular';
+  /** row groups that are collapsed, as their key paths (keys joined by U+0001) */
+  collapsed?: string[];
 }
 
 export interface WorkbookSettings {

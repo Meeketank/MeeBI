@@ -91,7 +91,12 @@ export async function refreshAll(): Promise<void> {
   const s = useStore.getState();
   const queries = s.wb.queries ?? [];
   const web = s.wb.tables.filter(t => t.web);
-  if (!queries.length && !web.length) { s.toast('Nothing to refresh yet. Use Get data to connect a source; it refreshes only when you click Refresh.', 'info'); return; }
+  const pivots = s.wb.pivots.filter(p => p.place).length;
+  if (!queries.length && !web.length) {
+    if (pivots) { await s.refreshPivots(); s.toast(`Refreshed ${pivots} PivotTable${pivots === 1 ? '' : 's'}.`, 'success'); return; }
+    s.toast('Nothing to refresh yet. Use Get data to connect a source; it refreshes only when you click Refresh.', 'info');
+    return;
+  }
   const failed: string[] = [];
   let ok = 0;
   const done: string[] = [];
@@ -104,6 +109,7 @@ export async function refreshAll(): Promise<void> {
     for (const t of web) { if (await refreshTableFromWeb(t.id, true)) ok++; else failed.push(t.name); }
   }
   if (done.length) announceRefresh(done);
+  if (pivots) await useStore.getState().refreshPivots();
   if (failed.length) s.toast(`Refreshed ${ok} of ${ok + failed.length}. Not refreshed: ${failed.join('; ')}`, 'error');
   else s.toast(`Refreshed ${ok} ${ok === 1 ? 'source' : 'sources'}. Reports and pivots are up to date.`, 'success');
 }

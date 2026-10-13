@@ -1,10 +1,11 @@
 // Grouped queries for report visuals, and pivot tables.
 
-import { CellError, isError, type FieldRef, type VisualFilter, type Value, type PivotDef } from './types';
+import { isError, type FieldRef, type VisualFilter, type Value, type PivotDef } from './types';
 import { Model, Acc, keyOf, BLANK_KEY, bigAnswers, type CatKey } from './model';
 import { naturalCompare } from './understand';
 import { bigColumnTotals } from './bigStats';
 import { fastGroups, fastTotal, fastMeasure, cachedResult, type FastValue } from './columnar';
+import { applyShowAs, resolveShowAs } from './pivotCalc';
 
 /** The columnar fast path and the result cache can be turned off (tests compare both paths). */
 export const queryOptions = { fast: true, cache: true };
@@ -354,10 +355,11 @@ export function runPivot(model: Model, def: PivotDef): PivotResult {
     if (grand || depth === 0) out.push({ keys: [], level: 0, kind: 'grand' });
     return out;
   };
-  const rows = order(rowTree, R, true, def.showColTotals !== false, true);
-  const cols = order(colTree, C, def.showSubtotals && C > 1, def.showRowTotals !== false, false).filter(h => C === 0 || h.kind !== 'subtotal' || def.showSubtotals);
+  // every subtotal and grand total is worked out (Show Values As needs them), then hidden as asked
+  const allRows = order(rowTree, R, true, true, true);
+  const allCols = order(colTree, C, C > 1, true, false);
 
-  const cells: Value[][][] = rows.map(rh => cols.map(ch => {
+  const allCells: Value[][][] = allRows.map(rh => allCols.map(ch => {
     const key = rh.keys.map(x => x.key).join(SEP) + '|' + ch.keys.map(x => x.key).join(SEP);
     if (grouped) return grouped.cells.get(key)?.slice() ?? values.map(() => null);
     const a = accs.get(key);
@@ -371,24 +373,14 @@ export function runPivot(model: Model, def: PivotDef): PivotResult {
     });
   }));
 
-  // show values as % of …
-  if (def.valueDisplay && def.valueDisplay !== 'raw') {
-    const gi = rows.findIndex(r => r.kind === 'grand');
-    const gj = cols.findIndex(c => c.kind === 'grand');
-    const num = (v: Value) => (typeof v === 'number' ? v : null);
-    const orig = cells.map(r => r.map(c => c.slice()));
-    for (let i = 0; i < rows.length; i++) for (let j = 0; j < cols.length; j++) {
-      cells[i][j] = cells[i][j].map((v, vi) => {
-        const x = num(v); if (x === null) return v;
-        let d: Value = null;
-        if (def.valueDisplay === 'pctGrand') d = gi >= 0 && gj >= 0 ? orig[gi][gj][vi] : null;
-        else if (def.valueDisplay === 'pctRow') d = gj >= 0 ? orig[i][gj][vi] : null;
-        else if (def.valueDisplay === 'pctCol') d = gi >= 0 ? orig[gi][j][vi] : null;
-        const dn = num(d);
-        return dn ? x / dn : dn === 0 ? new CellError('#DIV/0!') : null;
-      });
-    }
-  }
+  // show values as % of …, difference from, running total, rank
+  applyShowAs(allRows, allCols, allCells, values.map(v => resolveShowAs(v, def.rows, def.cols, def.valueDisplay)));
+
+  const keepRow = allRows.map(h => h.kind !== 'grand' || R === 0 || def.showColTotals !== false);
+  const keepCol = allCols.map(h => (h.kind === 'grand' ? C === 0 || def.showRowTotals !== false : h.kind !== 'subtotal' || !!def.showSubtotals));
+  const rows = allRows.filter((_, i) => keepRow[i]);
+  const cols = allCols.filter((_, j) => keepCol[j]);
+  const cells = allCells.filter((_, i) => keepRow[i]).map(r => r.filter((_, j) => keepCol[j]));
   return { rows, cols, cells, truncated };
 }
 

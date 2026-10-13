@@ -4,7 +4,8 @@
 import { create } from 'zustand';
 import type { Range, Raw, Sheet, Value } from '../../engine/types';
 import { isError } from '../../engine/types';
-import { useStore, isLocked } from '../../store/store';
+import { useStore, isLocked, PIVOT_READ_ONLY } from '../../store/store';
+import { pivotAt } from '../../engine/pivotLayout';
 import { getRaw, getStyle } from '../../engine/workbook';
 import { isFormula, tokenize } from '../../engine/formula/parser';
 import { formatValue, isDateFormat } from '../../engine/format';
@@ -90,6 +91,7 @@ export const useEdit = create<EditState>((set, get) => ({
   start(sheetId, r, c, text, mode, origin = 'cell') {
     const sh = useStore.getState().wb.sheets.find(x => x.id === sheetId);
     if (sh && isLocked(sh, r, c)) { useStore.getState().toast('This cell is protected. Use Review > Unprotect sheet to edit it.', 'error'); return; }
+    if (pivotAt(useStore.getState().wb, sheetId, r, c)) { useStore.getState().toast(PIVOT_READ_ONLY, 'error'); return; }
     set({ active: true, sheetId, r, c, text, caret: text.length, mode, origin, refSpan: undefined, error: undefined });
     useStore.getState().setEditing(true);
   },

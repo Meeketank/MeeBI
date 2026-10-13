@@ -37,6 +37,7 @@ import { TABLE_THEME_NAMES } from './Grid';
 import type { CellStyle, CondOp, Range, IconSet, LineStyle } from '../../engine/types';
 import { quickChartFromSelection } from '../report/quick';
 import { insertChart } from './SheetCharts';
+import { openCreatePivot } from '../pivot/SheetPivot';
 import { trace as traceArrows } from './actions';
 import { OutlineRibbon, AuditingExtras } from './ExcelTools';
 import { FinanceRibbon } from '../finance/FinanceRibbon';
@@ -464,7 +465,7 @@ export function Ribbon() {
         {tab === 'Insert' && (
           <>
             <Group label="Tables">
-              <RibbonBig icon={<LayoutGrid className="h-4 w-4" />} label="PivotTable" onClick={() => insertPivot()} />
+              <RibbonBig icon={<LayoutGrid className="h-4 w-4" />} label="PivotTable" title="Insert a PivotTable on a new or existing sheet" onClick={() => insertPivot()} />
               <RibbonBig icon={<Sparkles className="h-4 w-4 text-violet-600" />} label="Recommended PivotTables" title="Build the pivot tables this data calls for" onClick={() => { const n = s().autoPivots(); s().toast(n ? `Built ${n} pivot table${n > 1 ? 's' : ''}. Pick one on the left.` : 'The suggested pivot tables are already here.', n ? 'success' : 'info'); }} />
               <RibbonBig icon={<Table2 className="h-4 w-4" />} label="Table" onClick={() => ui.open('createTable')} />
             </Group>
@@ -584,7 +585,7 @@ export function Ribbon() {
               <RibbonBig icon={<HardDrive className="h-4 w-4" />} label="Big data" title="Query CSV, Parquet or JSON files with millions of rows using SQL (DuckDB), then load the result" onClick={() => ui.open('bigData')} />
             </Group>
             <Group label="Queries">
-              <RibbonBig icon={<RefreshCw className="h-4 w-4" />} label="Refresh all" title="Refresh every query and web-linked table now. Nothing refreshes on its own." onClick={() => { void import('../data/queryRuntime').then(m => m.refreshAll()); }} />
+              <RibbonBig icon={<RefreshCw className="h-4 w-4" />} label="Refresh all" title="Refresh every query, web-linked table and PivotTable now. Queries and web tables refresh only when you ask." onClick={() => { void import('../data/queryRuntime').then(m => m.refreshAll()); }} />
               <RibbonBig icon={<ListTree className="h-4 w-4" />} label="Queries" title="Queries and connections: refresh, edit or delete" onClick={() => ui.open('queries')} />
             </Group>
             <Group label="Sort & filter">
@@ -695,15 +696,10 @@ export function Ribbon() {
 
   function insertPivot() {
     const rg = range();
-    const t = s().wb.tables.find(t => t.sheetId === sheet.id && rg.r1 >= t.headerRow && rg.r1 <= t.endRow && rg.c1 >= t.c1 && rg.c1 <= t.c2) ?? s().wb.tables[0];
-    if (!t) {
-      const region = currentRegion(sheet, rg.r1, rg.c1);
-      const created = region.r2 > region.r1 ? s().createTable(sheet.id, region) : null;
-      if (!created) { s().toast('Select a cell inside your data first (a header row plus data rows).', 'error'); return; }
-      s().addPivot(created.id);
-      return;
-    }
-    s().addPivot(t.id);
+    const inTable = s().wb.tables.some(t => t.sheetId === sheet.id && rg.r1 >= t.headerRow && rg.r1 <= t.endRow && rg.c1 >= t.c1 && rg.c1 <= t.c2);
+    const region = currentRegion(sheet, rg.r1, rg.c1);
+    if (!inTable && !s().wb.tables.length && region.r2 <= region.r1) { s().toast('Select a cell inside your data first (a header row plus data rows).', 'error'); return; }
+    openCreatePivot();
   }
 }
 

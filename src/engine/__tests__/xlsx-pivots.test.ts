@@ -120,4 +120,24 @@ describe('Excel PivotTables', () => {
     const s2 = res.sheets.find(s => s.name === 'Pivot By year')!;
     expect(s2.rows[0]).toEqual(['Region', 'North']);
   });
+
+  it('writes a PivotTable placed on a sheet over its own cells', async () => {
+    const wb = book();
+    const sid = wb.sheets[0].id;
+    const T = wb.tables[0].id;
+    wb.pivots = [{ ...wb.pivots[0], id: 'pp', name: 'Placed', filters: [], place: { sheetId: sid, r: 2, c: 7 }, layout: 'tabular',
+      values: [{ table: T, column: 'Units', agg: 'sum', showAs: { kind: 'runningTotal', base: 'Region|' } }] }];
+    const { syncPivots } = await import('../pivotLayout');
+    const { Model } = await import('../model');
+    const drawn = syncPivots(wb, new Model(wb, new CalcEngine(wb))).wb;
+    expect(drawn.sheets[0].rows[2][7]).toBe('Sum of Units');
+    const { zip } = await exported(drawn);
+    expect(Object.keys(zip.files).filter(f => /worksheets\/sheet\d+\.xml$/.test(f)).length).toBe(1);
+    const rels = await text(zip, 'xl/worksheets/_rels/sheet1.xml.rels');
+    expect(rels).toContain('pivotTables/pivotTable1.xml');
+    const pt = await text(zip, 'xl/pivotTables/pivotTable1.xml');
+    expect(pt).toMatch(/<location ref="H3:/);
+    expect(pt).toContain('showDataAs="runTotal" baseField="0"');
+    expect(pt).toContain('outline="0" outlineData="0"');
+  });
 });

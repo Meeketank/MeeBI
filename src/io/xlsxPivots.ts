@@ -18,6 +18,8 @@ import { colToLetters } from '../engine/address';
 import { sanitizeSheetName } from '../engine/workbook';
 import { serialToParts } from '../engine/values';
 import { addRel, addOverride } from './xlsxCharts';
+import { layoutPivot } from '../engine/pivotLayout';
+import { baseFieldKey } from '../engine/pivotCalc';
 
 type Zip = import('jszip');
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -35,6 +37,10 @@ export interface PivotSheetPlan {
   /** the Excel pivot parts, or why there are none */
   native?: NativePivot;
   why?: string;
+  /** a PivotTable placed on a sheet of the workbook: its numbers are already in the cells there */
+  onSheet?: string;
+  /** where its table (below the report filters) starts on that sheet */
+  at?: { r: number; c: number };
 }
 
 interface CacheField { name: string; type: ColType; values: Value[]; shared?: Value[]; group?: 'years' | 'quarters' | 'months'; par?: number; extra?: { base: number; group: 'years' } }
@@ -42,7 +48,12 @@ interface NativePivot { sourceSheet: string; ref: string; fields: CacheField[]; 
 
 const AGG_OUT: Record<string, string> = { sum: 'sum', avg: 'average', count: 'count', min: 'min', max: 'max' };
 const AGG_WORD: Record<string, string> = { sum: 'Sum', avg: 'Average', count: 'Count', min: 'Min', max: 'Max' };
-const SHOW_AS: Record<string, string> = { pctGrand: 'percentOfTotal', pctRow: 'percentOfRow', pctCol: 'percentOfCol' };
+const SHOW_AS: Record<string, string> = {
+  pctGrand: 'percentOfTotal', pctRow: 'percentOfRow', pctCol: 'percentOfCol', pctParentRow: 'percentOfParentRow', pctParentCol: 'percentOfParentCol',
+  pctParent: 'percentOfParent', difference: 'difference', pctDifference: 'percentDiff', runningTotal: 'runTotal',
+};
+const PERCENT_SHOW = new Set(['pctGrand', 'pctRow', 'pctCol', 'pctParentRow', 'pctParentCol', 'pctParent', 'pctDifference']);
+const showKind = (def: PivotDef, v: FieldRef) => v.showAs?.kind ?? (def.valueDisplay && def.valueDisplay !== 'raw' ? def.valueDisplay : undefined);
 
 /** Plain cache value: booleans and errors become text, which Excel groups the same way. */
 const plain = (v: Value): string | number | null => (v === null || v === '' ? null : typeof v === 'number' ? v : typeof v === 'boolean' ? (v ? 'TRUE' : 'FALSE') : isError(v) ? v.code : String(v).slice(0, 255));
@@ -78,6 +89,9 @@ function unsupported(model: Model, def: PivotDef): string | undefined {
     if (v.measure) return `${model.fieldLabel(v)} is a measure, which Excel PivotTables over cells cannot hold`;
     if (!own(v)) return `${v.column ?? 'a value'} comes from another table`;
     if (!AGG_OUT[v.agg ?? 'sum']) return `Excel PivotTables over cells have no ${v.agg === 'countDistinct' ? 'distinct count' : v.agg}`;
+    const k = showKind(def, v);
+    if (k && !SHOW_AS[k]) return `${model.fieldLabel(v)} is shown as a rank, which this export cannot write`;
+    if (v.showAs?.item && v.showAs.item !== '(previous)' && v.showAs.item !== '(next)') return `${model.fieldLabel(v)} is shown as a difference from one named item`;
   }
   for (const f of def.filters) {
     if (!own(f.field)) return 'a filter uses a field from another table or a measure';
@@ -98,6 +112,18 @@ function unsupported(model: Model, def: PivotDef): string | undefined {
 export function planPivots(wb: Workbook, model: Model, takenNames: string[]): PivotSheetPlan[] {
   const taken = new Set(takenNames.map(n => n.toLowerCase()));
   return wb.pivots.map(def => {
+    const placedOn = def.place && wb.sheets.find(s => s.id === def.place!.sheetId);
+    if (placedOn) {
+      // drawn on a sheet already: only the Excel parts are added, over the cells it fills there
+      const block = layoutPivot(model, def);
+      const plan: PivotSheetPlan = { def, sheetName: placedOn.name, rows: [], formats: [], top: 0, height: block.height - block.tableTop, width: block.width, onSheet: placedOn.id, at: { r: def.place!.r + block.tableTop, c: def.place!.c } };
+      if (block.result.error) { plan.why = block.result.error; return plan; }
+      const why = unsupported(model, def);
+      if (why || (!def.rows.length && !def.cols.length && !def.values.length)) { plan.why = why ?? 'it has no fields yet'; return plan; }
+      const pages = def.filters.filter(f => !def.rows.concat(def.cols).some(r => r.column?.toLowerCase() === f.field.column?.toLowerCase()));
+      plan.native = nativePivot(model, def, pages);
+      return plan;
+    }
     const sheetName = pivotSheetName(def.name, taken);
     const res = runPivot(model, def);
     const plan: PivotSheetPlan = { def, sheetName, rows: [], formats: [], top: 0, height: 0, width: 0 };
@@ -116,8 +142,7 @@ export function planPivots(wb: Workbook, model: Model, takenNames: string[]): Pi
     const header: Raw[] = [def.rows.map(r => model.fieldLabel(r)).join(' / ') || 'Row Labels'];
     for (const ch of res.cols) for (let vi = 0; vi < nv; vi++) header.push([colLabel(ch), def.values[vi] ? model.fieldLabel(def.values[vi]) : ''].filter(Boolean).join(', ') || 'Value');
     plan.rows.push(header);
-    const pct = def.valueDisplay && def.valueDisplay !== 'raw';
-    plan.formats = [undefined, ...res.cols.flatMap(() => def.values.map(v => (pct ? '0.0%' : model.fieldFormat(v))))];
+    plan.formats = [undefined, ...res.cols.flatMap(() => def.values.map(v => { const k = showKind(def, v); return k && PERCENT_SHOW.has(k) ? '0.0%' : model.fieldFormat(v); }))];
     res.rows.forEach((rh, i) => {
       const row: Raw[] = [rh.kind === 'grand' ? 'Grand Total' : '  '.repeat(rh.level) + (rh.keys[rh.keys.length - 1]?.label ?? '')];
       res.cols.forEach((_, j) => { for (let vi = 0; vi < nv; vi++) { const v = res.cells[i][j][vi]; row.push(isError(v) ? v.code : (v as Raw)); } });
@@ -162,7 +187,10 @@ function nativePivot(model: Model, def: PivotDef, pages: PivotDef['filters']): N
     }
     return [i];
   };
-  const rowIdx = def.rows.flatMap(axisOf), colIdx = def.cols.flatMap(axisOf);
+  const fieldIdx = new Map<FieldRef, number>();
+  const axisIdx = (f: FieldRef) => { const xs = axisOf(f); fieldIdx.set(f, xs[xs.length - 1]); return xs; };
+  const rowIdx = def.rows.flatMap(axisIdx), colIdx = def.cols.flatMap(axisIdx);
+  const layout = def.layout ?? 'compact';
   const pageIdx = pages.map(f => idxOf(f.field));
   // shared items for every field on an axis or a page (dates by value; grouped dates use group items)
   const enumerated = new Set([...rowIdx, ...colIdx, ...pageIdx].filter(i => !fields[i].group && !fields[i].extra));
@@ -201,7 +229,8 @@ function nativePivot(model: Model, def: PivotDef, pages: PivotDef['filters']): N
       }
       items = `<items count="${xs.length + (subtotal ? 0 : 1)}">${xs.map(o => `<item${o.hidden && !(axis === 'axisPage' && !multi) ? ' h="1"' : ''} x="${o.x}"/>`).join('')}${subtotal ? '' : '<item t="default"/>'}</items>`;
     }
-    return `<pivotField${axis ? ` axis="${axis}"` : ''}${isData ? ' dataField="1"' : ''}${multi} showAll="0"${subtotal}>${items}</pivotField>`;
+    const form = layout === 'compact' ? '' : layout === 'outline' ? ' compact="0"' : ' compact="0" outline="0"';
+    return `<pivotField${axis ? ` axis="${axis}"` : ''}${isData ? ' dataField="1"' : ''}${form}${multi} showAll="0"${subtotal}>${items}</pivotField>`;
   };
   const pageFieldXml = (i: number) => {
     const flt = filterOf(i);
@@ -218,8 +247,12 @@ function nativePivot(model: Model, def: PivotDef, pages: PivotDef['filters']): N
     let name = v.label ?? `${AGG_WORD[agg]} of ${v.column}`;
     while (names.has(name.toLowerCase())) name += ' ';
     names.add(name.toLowerCase());
-    const show = def.valueDisplay && def.valueDisplay !== 'raw' ? ` showDataAs="${SHOW_AS[def.valueDisplay]}" numFmtId="10"` : '';
-    return `<dataField name="${esc(name)}" fld="${dataIdx[k]}" subtotal="${AGG_OUT[agg]}"${show} baseField="0" baseItem="0"/>`;
+    const kind = showKind(def, v);
+    const show = kind && SHOW_AS[kind] ? ` showDataAs="${SHOW_AS[kind]}"${PERCENT_SHOW.has(kind) ? ' numFmtId="10"' : ''}` : '';
+    const baseRef = v.showAs?.base ? [...def.rows, ...def.cols].find(f => baseFieldKey(f) === v.showAs!.base) : undefined;
+    const baseField = baseRef ? fieldIdx.get(baseRef) ?? 0 : rowIdx[0] ?? colIdx[0] ?? 0;
+    const baseItem = v.showAs?.item === '(next)' ? 1048829 : kind === 'difference' || kind === 'pctDifference' ? 1048828 : 0;
+    return `<dataField name="${esc(name)}" fld="${dataIdx[k]}" subtotal="${AGG_OUT[agg]}"${show} baseField="${baseField}" baseItem="${baseItem}"/>`;
   };
 
   const ref = `${colToLetters(t.c1)}${t.headerRow + 1}:${colToLetters(t.c2)}${t.endRow + 1}`;
@@ -228,7 +261,7 @@ function nativePivot(model: Model, def: PivotDef, pages: PivotDef['filters']): N
     xml: (cacheId, name, loc) => {
       const colFields = [...colIdx, ...(def.values.length > 1 ? [-2] : [])];
       return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
-        + `<pivotTableDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" name="${esc(name)}" cacheId="${cacheId}" applyNumberFormats="0" applyBorderFormats="0" applyFontFormats="0" applyPatternFormats="0" applyAlignmentFormats="0" applyWidthHeightFormats="1" dataCaption="Values" updatedVersion="6" minRefreshableVersion="3" useAutoFormatting="1" rowGrandTotals="${def.showRowTotals === false ? 0 : 1}" colGrandTotals="${def.showColTotals === false ? 0 : 1}" itemPrintTitles="1" createdVersion="6" indent="0" outline="1" outlineData="1" multipleFieldFilters="0">`
+        + `<pivotTableDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" name="${esc(name)}" cacheId="${cacheId}" applyNumberFormats="0" applyBorderFormats="0" applyFontFormats="0" applyPatternFormats="0" applyAlignmentFormats="0" applyWidthHeightFormats="1" dataCaption="Values" updatedVersion="6" minRefreshableVersion="3" useAutoFormatting="1" rowGrandTotals="${def.showRowTotals === false ? 0 : 1}" colGrandTotals="${def.showColTotals === false ? 0 : 1}" itemPrintTitles="1" createdVersion="6" indent="0"${layout === 'compact' ? '' : ' compact="0" compactData="0"'}${layout === 'tabular' ? ' outline="0" outlineData="0"' : ' outline="1" outlineData="1"'} multipleFieldFilters="0">`
         + `<location ref="${loc}" firstHeaderRow="1" firstDataRow="${colIdx.length ? 2 : 1}" firstDataCol="1"${pageIdx.length ? ` rowPageCount="${pageIdx.length}" colPageCount="1"` : ''}/>`
         + `<pivotFields count="${fields.length}">${fields.map(pivotFieldXml).join('')}</pivotFields>`
         + (rowIdx.length ? `<rowFields count="${rowIdx.length}">${rowIdx.map(x => `<field x="${x}"/>`).join('')}</rowFields>` : '')
@@ -333,7 +366,8 @@ export async function addNativePivots(zip: Zip, plans: { plan: PivotSheetPlan; s
     const wbRid = await addRel(zip, 'xl/_rels/workbook.xml.rels', REL + 'pivotCacheDefinition', `pivotCache/pivotCacheDefinition${k}.xml`, 'rIdPvc');
     const cacheId = 100 + k;
     caches += `<pivotCache cacheId="${cacheId}" r:id="${wbRid}"/>`;
-    const loc = `${colToLetters(0)}${plan.top + 1}:${colToLetters(Math.max(0, plan.width - 1))}${plan.top + plan.height}`;
+    const r0 = plan.at ? plan.at.r : plan.top, c0 = plan.at ? plan.at.c : 0;
+    const loc = `${colToLetters(c0)}${r0 + 1}:${colToLetters(c0 + Math.max(0, plan.width - 1))}${r0 + plan.height}`;
     zip.file(`xl/pivotTables/pivotTable${k}.xml`, n.xml(cacheId, `PivotTable${k}`, loc));
     zip.file(`xl/pivotTables/_rels/pivotTable${k}.xml.rels`, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL}pivotCacheDefinition" Target="../pivotCache/pivotCacheDefinition${k}.xml"/></Relationships>`);
     await addOverride(zip, `/xl/pivotTables/pivotTable${k}.xml`, CT + 'pivotTable+xml');
