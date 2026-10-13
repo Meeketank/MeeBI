@@ -67,6 +67,64 @@ export function toFileFormula(body: string): string {
 /** A formula read from a file, without the storage prefixes. */
 export const fromFileFormula = (f: string) => f.replace(/_xlfn\.|_xlws\.|_xlpm\./gi, '');
 
+// Google Sheets saves its own functions (QUERY, SPLIT, ARRAYFORMULA, …) as
+// =IFERROR(__xludf.DUMMYFUNCTION("QUERY(…)"), cached value), and each other
+// cell of a spilled result as a COMPUTED_VALUE placeholder. Excel
+// shows the cached values; MeeBI can work the real formula out instead.
+const GOOGLE_RE = /^=\s*IFERROR\(\s*__xludf\.DUMMYFUNCTION\(\s*"((?:[^"]|"")*)"\s*\)\s*,[\s\S]*\)\s*$/i;
+
+/** The formula inside a Google Sheets placeholder, or null when the cell is not one. */
+export function googleFormula(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const m = GOOGLE_RE.exec(raw);
+  return m ? m[1].replace(/""/g, '"') : null;
+}
+
+/**
+ * Turn Google Sheets placeholders back into live formulas, in place. Only
+ * formulas whose functions all work here (`works(name)`) are brought back;
+ * the cells their results spilled into are emptied so they can spill again.
+ * The rest keep showing the values Google saved.
+ */
+export function unwrapGoogleFormulas(rows: unknown[][], works: (fn: string) => boolean) {
+  const COMPUTED = '"COMPUTED_VALUE"';
+  const live = new Set<string>();
+  for (let r = 0; r < rows.length; r++) {
+    const row = rows[r];
+    if (!row) continue;
+    for (let c = 0; c < row.length; c++) {
+      const body = googleFormula(row[c]);
+      if (body === null || body === COMPUTED) continue;
+      let toks: Token[];
+      try { toks = tokenize(body); } catch { continue; }
+      if (!toks.every(t => t.t !== 'func' || works(t.v.toUpperCase()))) continue;
+      row[c] = '=' + body;
+      live.add(`${r},${c}`);
+    }
+  }
+  if (!live.size) return;
+  const computed = (r: number, c: number) => googleFormula(rows[r]?.[c]) === COMPUTED;
+  const clear: [number, number][] = [];
+  for (let r = 0; r < rows.length; r++) {
+    const row = rows[r];
+    if (!row) continue;
+    for (let c = 0; c < row.length; c++) {
+      if (!computed(r, c)) continue;
+      // the formula sits to the left on this row, or above the first spilled cell of the row
+      let cl = c;
+      while (cl > 0 && computed(r, cl - 1)) cl--;
+      let owner = cl > 0 ? `${r},${cl - 1}` : '';
+      if (!live.has(owner)) {
+        let ru = r;
+        while (ru > 0 && computed(ru - 1, cl)) ru--;
+        owner = ru > 0 ? `${ru - 1},${cl}` : '';
+      }
+      if (live.has(owner)) clear.push([r, c]);
+    }
+  }
+  for (const [r, c] of clear) rows[r][c] = null;
+}
+
 /** Cell metadata that marks formulas as dynamic arrays (they spill rather than being old-style array formulas). */
 export const DYNAMIC_ARRAY_METADATA = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
   + '<metadata xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:xda="http://schemas.microsoft.com/office/spreadsheetml/2017/dynamicarray">'

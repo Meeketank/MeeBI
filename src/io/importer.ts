@@ -20,6 +20,9 @@ import { readBigXlsx, type Progress } from './fastXlsx';
 import { parseChartXml, drawingCharts, toSheetChart } from './xlsxCharts';
 import { readTotals } from './xlsxTables';
 import { readLevels } from './xlsxOutline';
+import { unwrapGoogleFormulas } from './xlsxFormulas';
+import { registry } from '../engine/formula/functions';
+import { GOOGLE_ONLINE } from '../engine/formula/functions-google';
 
 export interface ImportedTable { sheetName: string; range: Range; name?: string; totals?: Record<string, TotalFn> }
 export interface ImportResult { sheets: Sheet[]; tables: ImportedTable[]; warnings: string[]; names?: NamedRange[]; /** VBA project of an .xlsm (base64), kept to write back */ vbaProject?: string }
@@ -445,6 +448,7 @@ export function importSpreadsheet(buf: Uint8Array, dateOrder: 'dmy' | 'mdy' = 'd
       const fill = (cell as unknown as { s?: { patternType?: string; fgColor?: { rgb?: string } } }).s;
       if (fill?.patternType === 'solid' && fill.fgColor?.rgb) styles[cellKey(a.r, a.c)] = { ...(styles[cellKey(a.r, a.c)] || {}), bg: '#' + fill.fgColor.rgb.slice(-6) };
     }
+    unwrapGoogleFormulas(rows, fn => registry.has(fn) && !GOOGLE_ONLINE.includes(fn));
     for (let r = 0; r < rows.length; r++) {
       if (!rows[r]) { rows[r] = []; continue; }
       const row = rows[r];

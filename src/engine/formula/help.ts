@@ -5,6 +5,7 @@ import { MORE_HELP } from './help-more';
 import { DAX_HELP } from './help-dax';
 import { FINANCE_HELP } from './functions-finance';
 import { HELP_365 } from './functions-365';
+import { HELP_GOOGLE } from './functions-google';
 
 export interface FnHelp { name: string; sig: string; desc: string; cat: string }
 
@@ -215,7 +216,7 @@ const H: [string, string, string, string][] = [
   ['FXDATE', 'FXDATE()', 'When the stored exchange rates were downloaded.', 'Currency'],
 ];
 
-const known = new Set([...MORE_HELP, ...H, ...HELP_365].map(x => x[0]));
+const known = new Set([...MORE_HELP, ...H, ...HELP_365, ...HELP_GOOGLE].map(x => x[0]));
 const DAX_ONLY = DAX_HELP.filter(([n]) => !known.has(n) && n !== 'VAR').map(([n, sig, desc]) => [n, sig, desc, 'Data model'] as [string, string, string, string]);
-export const FUNCTION_HELP: Record<string, FnHelp> = Object.fromEntries([...MORE_HELP, ...H, ...FINANCE_HELP, ...HELP_365, ...DAX_ONLY].map(([name, sig, desc, cat]) => [name, { name, sig, desc, cat }]));
+export const FUNCTION_HELP: Record<string, FnHelp> = Object.fromEntries([...MORE_HELP, ...H, ...FINANCE_HELP, ...HELP_365, ...HELP_GOOGLE, ...DAX_ONLY].map(([name, sig, desc, cat]) => [name, { name, sig, desc, cat }]));
 export const FUNCTION_CATEGORIES = ['Math', 'Statistical', 'Logical', 'Lookup', 'Text', 'Date & Time', 'Financial', 'Engineering', 'Database', 'Information', 'Lambda', 'Currency', 'Data model', 'Compatibility', 'Web', 'Cube', 'Add-in'];
