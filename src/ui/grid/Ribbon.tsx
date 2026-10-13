@@ -556,6 +556,7 @@ export function Ribbon() {
             <Group label="Function library">
               <RibbonBig icon={<FunctionSquare className="h-4 w-4" />} label="Insert" onClick={() => ui.open('insertFunction')} />
               <RibbonBig icon={<Sigma className="h-4 w-4" />} label="AutoSum" onClick={() => window.dispatchEvent(new CustomEvent('meebi:autosum'))} />
+              <RibbonBig icon={<Sparkles className="h-4 w-4 text-violet-600" />} label="DAX from English" title="Write DAX from your own words: measures, new columns and pivots (typos are fine)" onClick={() => ui.open('daxEnglish')} />
               {FUNCTION_CATEGORIES.map(cat => (
                 <Menu key={cat} trigger={o => <MenuTrigger open={o} label={cat} />} items={Object.values(FUNCTION_HELP).filter(f => f.cat === cat).map(f => ({ label: f.name, onClick: () => insertFn(f.name) }))} />
               ))}
@@ -609,6 +610,7 @@ export function Ribbon() {
               <RibbonBig icon={<RefreshCw className="h-4 w-4" />} label="Refresh rates" title={s().wb.fx ? `Rates as of ${new Date(s().wb.fx!.at).toLocaleString()}. Click to download the latest.` : 'Download current exchange rates (only when you click)'} onClick={() => { void s().refreshFxRates(); }} />
             </Group>
             <Group label="Data model">
+              <RibbonBig icon={<Sparkles className="h-4 w-4 text-violet-600" />} label="DAX from English" title="Type what you want in your own words (typos are fine) and get the DAX for a measure, a new column or a pivot" onClick={() => ui.open('daxEnglish')} />
               <RibbonBig icon={<TableProperties className="h-4 w-4" />} label="Create table" onClick={() => ui.open('createTable')} />
               <RibbonBig icon={<Link2 className="h-4 w-4" />} label="Relationships" title="Model diagram: drag columns between tables to relate them" onClick={() => { useDataNav.getState().set({ tab: 'relationships' }); s().setView('data'); }} />
               <RibbonBig icon={<Database className="h-4 w-4" />} label="Measures" onClick={() => { useDataNav.getState().set({ tab: 'measures' }); s().setView('data'); }} />

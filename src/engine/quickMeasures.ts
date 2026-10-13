@@ -153,7 +153,7 @@ function findNames(model: Model, text: string) {
   return { cols: cols.filter(c => !covered(c)).sort((a, b) => b.len - a.len), measures, text: t };
 }
 
-function dateColumnFor(model: Model, table: Table): { table: Table; column: string } | undefined {
+export function dateColumnFor(model: Model, table: Table): { table: Table; column: string } | undefined {
   const tables = [table, ...model.wb.tables.filter(x => x.id !== table.id && model.reachable(table.id).has(x.id))];
   for (const t of tables) {
     const ds = model.dataset(t.id);
