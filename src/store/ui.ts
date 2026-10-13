@@ -12,7 +12,8 @@ export type DialogKind =
   | 'pasteData'
   | 'evaluate'
   | 'workbookDoc'
-  | 'insertCells';
+  | 'insertCells'
+  | 'customViews' | 'accessibility';
 
 export interface TraceArrow {
   from: { sid: string; r1: number; c1: number; r2: number; c2: number };

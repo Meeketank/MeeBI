@@ -200,7 +200,7 @@ function ChartBox({ ch, sheetId, zoom, pane, primary, selected, onSelect, onEdit
   const nudge = (dx: number, dy: number) => update({ x: Math.max(0, ch.x + dx), y: Math.max(0, ch.y + dy) }, 'Move chart');
 
   return (
-    <div ref={boxRef} data-sheet-chart tabIndex={0} role="figure" aria-label={ch.title || 'Chart'}
+    <div ref={boxRef} data-sheet-chart tabIndex={0} role="figure" aria-label={ch.alt || ch.title || 'Chart'}
       className={cx('pointer-events-auto absolute flex flex-col rounded-md border bg-white shadow-sm outline-none', selected ? 'border-blue-500 ring-2 ring-blue-500/30' : 'border-slate-300')}
       style={{ ...pos, touchAction: selected ? 'none' : 'auto', cursor: selected ? 'move' : 'default' }}
       onMouseDown={e => e.stopPropagation()} onTouchStart={e => e.stopPropagation()} onTouchEnd={e => e.stopPropagation()} onContextMenu={e => e.stopPropagation()}

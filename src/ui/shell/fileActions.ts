@@ -177,6 +177,25 @@ export async function exportXlsFile() {
   }
 }
 
+/** OpenDocument spreadsheet (.ods) for LibreOffice and others: values, simple formulas, basic styles, every sheet. */
+export async function exportOdsFile() {
+  const { wb, engine, toast } = useStore.getState();
+  try {
+    const { exportOds } = await import('../../io/ods');
+    const stats = { sheets: 0, cells: 0, formulas: 0, valuesOnly: 0 };
+    const bytes = exportOds(wb, {
+      valueOf: (sh, r, c) => { const v = engine.getValue(sh.id, r, c); return isError(v) ? v.code : v; },
+      formulaOf: (sh, r, c, raw) => structToA1(raw, wb, engine, sh, r, c),
+    }, stats);
+    downloadBlob(new Blob([bytes], { type: 'application/vnd.oasis.opendocument.spreadsheet' }), `${safeName(wb.name)}.ods`);
+    toast(stats.valuesOnly
+      ? `Saved as .ods. ${stats.valuesOnly} formula${stats.valuesOnly === 1 ? '' : 's'} that only MeeBI or Excel understand went in as their values; charts and pivots need .xlsx.`
+      : 'Saved as .ods (OpenDocument). Charts, pivots and conditional formats need .xlsx.', 'success');
+  } catch (e) {
+    toast(`.ods export failed: ${(e as Error).message}`, 'error');
+  }
+}
+
 /** Draw a shape, text box, WordArt, slicer or timeline as a PNG (2x for sharpness), for the .xlsx file. */
 async function objectToPng(o: SheetObject, sheet: Sheet): Promise<string | null> {
   if (o.kind === 'picture') return pictureToPng(o);

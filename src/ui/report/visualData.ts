@@ -1,7 +1,7 @@
 import { createContext, useContext } from 'react';
 import { useStore } from '../../store/store';
 import type { Visual, VisualFilter, ReportPage, Report, FieldRef, ReportTheme } from '../../engine/types';
-import { runQuery, type QueryResult, type QueryInput } from '../../engine/query';
+import { runQuery, isActiveFilter, type QueryResult, type QueryInput } from '../../engine/query';
 import type { Model } from '../../engine/model';
 import { useScheduled, computeNow } from './schedule';
 import { DEFAULT_THEME } from '../../engine/reportTheme';
@@ -35,11 +35,11 @@ export const MULTIPLES_TYPES: Visual['type'][] = ['column', 'bar', 'stackedColum
 export const hasMultiples = (v: Visual) => !!v.multiples && MULTIPLES_TYPES.includes(v.type);
 
 /**
- * Filters that apply to a visual: page filters, a drill-through, other slicers, the selection in
- * another visual (unless this visual is set to ignore it), and its own filters.
+ * Filters that apply to a visual: report filters (all pages), page filters, a drill-through, other
+ * slicers, the selection in another visual (unless this visual is set to ignore it), and its own filters.
  */
 export function effectiveFilters(page: ReportPage, v: Visual, cross?: { visualId: string; filters: VisualFilter[] }, drill?: VisualFilter[], report?: Report): VisualFilter[] {
-  const out: VisualFilter[] = [...page.filters.filter(f => f.values || f.op), ...(drill ?? [])];
+  const out: VisualFilter[] = [...(report?.filters ?? []).filter(isActiveFilter), ...page.filters.filter(isActiveFilter), ...(drill ?? [])];
   for (const other of page.visuals) {
     if (other.id === v.id || other.type !== 'slicer') continue;
     for (const f of other.filters) if (f.values || f.op) out.push(f);
@@ -54,7 +54,7 @@ export function effectiveFilters(page: ReportPage, v: Visual, cross?: { visualId
     }
   }
   if (cross && cross.visualId !== v.id && v.format.interactions !== 'none') out.push(...cross.filters);
-  if (v.type !== 'slicer') for (const f of v.filters) if (f.values || f.op) out.push(f);
+  if (v.type !== 'slicer') for (const f of v.filters) if (isActiveFilter(f)) out.push(f);
   return out;
 }
 

@@ -9,6 +9,7 @@ import {
   StickyNote, Tag, Sparkles, Layers, ListChecks, Lock, Unlock, History, Code2, FileCode2, Radar, Circle, Play, Printer, RectangleHorizontal, RectangleVertical, Crop, Expand, Heading,
   Globe, ArrowRightLeft, RefreshCw, DatabaseZap, HardDrive, ListTree, MessageSquare, Rocket, Stethoscope, Lightbulb, Wand2, Indent as IndentIncrease, Outdent as IndentDecrease,
   Image as ImageIcon, MessageSquarePlus, MessagesSquare, SplitSquareHorizontal, Shapes, LineChart, BarChart2 as WinLossIcon, SlidersHorizontal, CalendarRange, Type as TypeIcon, PanelTop,
+  Accessibility, LayoutTemplate,
 } from 'lucide-react';
 import { autopilot } from '../insights/Automation';
 import { defaultPageSetup } from './SheetPrint';
@@ -629,6 +630,9 @@ export function Ribbon() {
               <RibbonBig icon={<StickyNote className="h-4 w-4" />} label="New / edit note" title="Yellow note shown on hover (Shift+F2)" onClick={() => ui.open('note')} />
               <RibbonBig icon={<Trash2 className="h-4 w-4" />} label="Delete note" onClick={() => s().setNote(sheet.id, anchor.r, anchor.c, null)} />
             </Group>
+            <Group label="Accessibility">
+              <RibbonBig icon={<Accessibility className="h-4 w-4 text-blue-600" />} label="Check accessibility" title="Find charts and pictures without alt text, merged cells, default sheet names, hard-to-read text and tables without headers" onClick={() => ui.open('accessibility')} />
+            </Group>
             <Group label="Protect">
               <RibbonBig icon={sheet.protected ? <Unlock className="h-4 w-4" /> : <Lock className="h-4 w-4" />} label={sheet.protected ? 'Unprotect sheet' : 'Protect sheet'} active={sheet.protected} onClick={() => ui.open('protect')} />
             </Group>
@@ -655,6 +659,9 @@ export function Ribbon() {
         )}
         {tab === 'View' && (
           <>
+            <Group label="Workbook views">
+              <RibbonBig icon={<LayoutTemplate className="h-4 w-4" />} label={`Custom views${(sheet.views ?? []).length ? ` (${sheet.views!.length})` : ''}`} title="Save and show named views: hidden rows and columns, filter, zoom and selection" onClick={() => ui.open('customViews')} />
+            </Group>
             <Group label="Window">
               <Menu trigger={o => <MenuTrigger open={o} label="Freeze panes" icon={<Snowflake className="h-4 w-4" />} />} items={[
                 { label: 'Freeze panes at selection', onClick: () => s().setFreeze(anchor.r, anchor.c) },

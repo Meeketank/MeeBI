@@ -231,7 +231,7 @@ function ObjectBox({ o, sheet, zoom, pane, primary, selected, editing, onSelect,
         else if (e.key.startsWith('Arrow')) { e.preventDefault(); const st = e.shiftKey ? 1 : 10; update({ x: Math.max(0, o.x + (e.key === 'ArrowLeft' ? -st : e.key === 'ArrowRight' ? st : 0)), y: Math.max(0, o.y + (e.key === 'ArrowUp' ? -st : e.key === 'ArrowDown' ? st : 0)) }, 'Move object'); }
         else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) useStore.getState().redo(); else useStore.getState().undo(); }
       }}>
-      {o.kind === 'picture' && o.src && <img src={o.src} alt={o.title ?? 'Picture'} draggable={false} className="h-full w-full select-none object-fill" style={{ border: o.stroke ? `2px solid ${o.stroke}` : undefined }} />}
+      {o.kind === 'picture' && o.src && <img src={o.src} alt={o.alt ?? o.title ?? 'Picture'} draggable={false} className="h-full w-full select-none object-fill" style={{ border: o.stroke ? `2px solid ${o.stroke}` : undefined }} />}
       {textual && <TextObject o={o} w={g.w * zoom} h={g.h * zoom} zoom={zoom} editing={editing} onDone={text => { onEdit(false); if (text !== (o.text ?? '')) update({ text }, 'Edit text'); }} />}
       {o.kind === 'slicer' && <SlicerBody o={o} sheet={sheet} zoom={zoom} />}
       {o.kind === 'timeline' && <TimelineBody o={o} sheet={sheet} zoom={zoom} />}
