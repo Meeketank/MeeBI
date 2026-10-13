@@ -14,7 +14,7 @@
 
 import { CellError, isError, type Value } from '../types';
 import { Matrix, Lambda, isLambda, invokeLambda, scalar, err, cleanFloat, lift, type FnImpl, type Result, type EvalContext, type FunctionRegistry } from './evaluator';
-import { compareValues } from '../values';
+import { compareValues, serialToParts } from '../values';
 import { addMonths, lastOfMonth, dayCount, yearFrac, couponDates } from './functions-extra';
 
 interface Helpers {
@@ -296,6 +296,28 @@ const EURO: Record<string, [number, number]> = {
 };
 
 // ── Holt-Winters additive smoothing (FORECAST.ETS family) ────────────────
+/**
+ * Dates a whole number of months apart (same day of the month, or all month ends): the
+ * position of any date in those steps from the first one. Null when the timeline is not like that.
+ */
+function monthPosition(times: number[]): ((t: number) => number) | null {
+  if (times.length < 2 || times[0] < 1) return null;
+  const dim = (y: number, m: number) => new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const parts = times.map(t => serialToParts(Math.floor(t)));
+  const ends = parts.every(p => p.d === dim(p.y, p.m));
+  if (!ends && !parts.every(p => p.d === parts[0].d)) return null;
+  const month = (t: number) => {
+    const p = serialToParts(Math.floor(t));
+    return p.y * 12 + p.m - 1 + (p.d - (ends ? dim(p.y, p.m) : parts[0].d)) / 31;
+  };
+  let step = Infinity;
+  for (let i = 1; i < times.length; i++) step = Math.min(step, month(times[i]) - month(times[i - 1]));
+  if (!(step >= 1) || Math.abs(step - Math.round(step)) > 1e-9) return null;
+  const m0 = month(times[0]);
+  for (const t of times) { const k = (month(t) - m0) / step; if (Math.abs(k - Math.round(k)) > 1e-9) return null; }
+  return t => (month(t) - m0) / step;
+}
+
 interface EtsFit { alpha: number; beta: number; gamma: number; m: number; level: number; trend: number; season: number[]; resid: number[]; sse: number; fitted: number[] }
 function etsRun(y: number[], m: number, alpha: number, beta: number, gamma: number): EtsFit {
   const n = y.length;
@@ -855,10 +877,18 @@ export function registerMore(def: (names: string | string[], impl: FnImpl) => vo
     if (times.length < 3) throw new CellError('#VALUE!', 'At least three points are needed');
     let step = Infinity;
     for (let i = 1; i < times.length; i++) step = Math.min(step, times[i] - times[i - 1]);
-    for (let i = 1; i < times.length; i++) { const k = (times[i] - times[0]) / step; if (Math.abs(k - Math.round(k)) > 1e-9) throw new CellError('#NUM!', 'The timeline needs a constant step'); }
-    const n = Math.round((times[times.length - 1] - times[0]) / step) + 1;
+    const whole = (k: number) => Math.abs(k - Math.round(k)) <= 1e-9;
+    // position of a time on the timeline, in steps from the first point: a constant step,
+    // or (like Excel) whole months for dates a month, quarter or year apart
+    let pos = (t: number) => (t - times[0]) / step;
+    if (!times.every(t => whole(pos(t)))) {
+      const months = monthPosition(times);
+      if (!months) throw new CellError('#NUM!', 'The timeline needs a constant step');
+      pos = months;
+    }
+    const n = Math.round(pos(times[times.length - 1])) + 1;
     const y: number[] = new Array(n).fill(NaN);
-    for (const t of times) y[Math.round((t - times[0]) / step)] = reduce(agg.get(t)!);
+    for (const t of times) y[Math.round(pos(t))] = reduce(agg.get(t)!);
     // fill gaps: average of neighbours, or zero
     for (let i = 0; i < n; i++) if (isNaN(y[i])) {
       if (completion === 0) { y[i] = 0; continue; }
@@ -867,7 +897,10 @@ export function registerMore(def: (names: string | string[], impl: FnImpl) => vo
       y[i] = a < 0 ? y[b] : b >= n ? y[a] : y[a] + ((y[b] - y[a]) * (i - a)) / (b - a);
     }
     if (n > 2 * 10000) throw new CellError('#NUM!');
-    return { y, start: times[0], step, last: times[times.length - 1] };
+    const last = times[times.length - 1];
+    /** steps from the last point to t (fractions between points) */
+    const ahead = (t: number) => pos(t) - pos(last);
+    return { y, start: times[0], step, last, ahead };
   };
   const seasonArg = (y: number[], s: Result | undefined) => {
     const v = s === undefined || isMissing(scalar(s)) ? 1 : Math.trunc(num(scalar(s)));
@@ -885,9 +918,9 @@ export function registerMore(def: (names: string | string[], impl: FnImpl) => vo
     return fit.level + h * fit.trend + s;
   };
   def('FORECAST.ETS', eager(args => {
-    const { fit, y, last, step } = etsModel(args, 1);
+    const { fit, y, ahead } = etsModel(args, 1);
     return lift([args[0]], t => {
-      const h = (num(t) - last) / step;
+      const h = ahead(num(t));
       if (h <= -y.length) return err('#NUM!');
       if (h <= 0) { const i = y.length - 1 + Math.round(h); return cleanFloat(fit.fitted[i]); }
       return cleanFloat(etsForecast(fit, y.length, h));
@@ -898,11 +931,11 @@ export function registerMore(def: (names: string | string[], impl: FnImpl) => vo
     if (conf <= 0 || conf >= 1) return err('#NUM!');
     const off = 1;
     const shifted = [args[0], args[1], args[2], args[4], args[5], args[6]];
-    const { fit, last, step, y } = etsModel(shifted, off);
+    const { fit, ahead, y } = etsModel(shifted, off);
     const sigma = Math.sqrt(fit.sse / Math.max(1, y.length - 1));
     const z = normInv(0.5 + conf / 2);
     return lift([args[0]], t => {
-      const h = Math.max(1, Math.ceil((num(t) - last) / step));
+      const h = Math.max(1, Math.ceil(ahead(num(t)) - 1e-9));
       let v = 1;
       for (let j = 1; j < h; j++) v += (fit.alpha * (1 + j * fit.beta) + (fit.m > 1 && j % fit.m === 0 ? fit.gamma : 0)) ** 2;
       return cleanFloat(z * sigma * Math.sqrt(v));

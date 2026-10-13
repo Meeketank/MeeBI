@@ -31,6 +31,7 @@ import { PasteDataDialog } from '../data/PasteDataDialog';
 import { WorkbookDocDialog } from '../data/WorkbookDocDialog';
 import type { SavedQuery } from '../../engine/queries';
 import { EvaluateDialog, WatchWindow } from './ExcelTools';
+import { SubtotalDialog, ConsolidateDialog, ForecastSheetDialog } from './DataWizards';
 
 const EMPTY: never[] = [];
 
@@ -67,6 +68,9 @@ function DialogSwitch() {
     case 'ask': return <AskDialog onClose={close} initial={(dialog.payload as { q?: string } | undefined)?.q} />;
     case 'macros': return <MacroDialog onClose={close} initial={dialog.payload as MacroInitial | undefined} />;
     case 'evaluate': return <EvaluateDialog onClose={close} />;
+    case 'subtotal': return <SubtotalDialog onClose={close} />;
+    case 'consolidate': return <ConsolidateDialog onClose={close} />;
+    case 'forecastSheet': return <ForecastSheetDialog onClose={close} />;
     case 'pasteData': return <PasteDataDialog onClose={close} initialText={(dialog.payload as { text?: string } | undefined)?.text} />;
     case 'workbookDoc': return <WorkbookDocDialog onClose={close} format={(dialog.payload as { format?: 'xlsx' | 'pdf' | 'md' } | undefined)?.format} />;
     default: return null;

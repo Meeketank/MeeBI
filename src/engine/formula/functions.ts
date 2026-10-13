@@ -340,12 +340,32 @@ def('AVERAGEIFS', eager(a => ifsAggregate(a, true, v => (v.length ? cleanFloat(m
 def('MAXIFS', eager(a => ifsAggregate(a, true, v => (v.length ? Math.max(...v) : 0))));
 def('MINIFS', eager(a => ifsAggregate(a, true, v => (v.length ? Math.min(...v) : 0))));
 
-def('SUBTOTAL', (nodes, ev) => {
+const SUBTOTAL_CELL = /^=.*\bSUBTOTAL\s*\(/i;
+def('SUBTOTAL', (nodes, ev, ctx) => {
   const code = num(scalar(ev(nodes[0]))) % 100;
   const map: Record<number, string> = { 1: 'AVERAGE', 2: 'COUNT', 3: 'COUNTA', 4: 'MAX', 5: 'MIN', 6: 'PRODUCT', 7: 'STDEV', 8: 'STDEVP', 9: 'SUM', 10: 'VAR', 11: 'VARP' };
   const f = fns.get(map[code]);
   if (!f) return err('#VALUE!');
-  return f(nodes.slice(1), ev, undefined as unknown as EvalContext);
+  // like Excel, cells that hold a SUBTOTAL themselves are left out, so a grand total over
+  // a block of subtotals (Data > Subtotal) is not counted twice
+  const raw = ctx?.info?.raw;
+  const args = nodes.slice(1);
+  const seen = new Map<Node, Result>();
+  if (raw) for (const n of args) {
+    if (n.k !== 'ref') continue;
+    const v = ev(n);
+    if (v instanceof Matrix && v.origin) {
+      const { sheet, range } = v.origin;
+      let hit = false;
+      const rows = v.rows.map((row, i) => row.map((x, j) => {
+        const cell = raw(sheet, range.r1 + i, range.c1 + j);
+        if (typeof cell === 'string' && SUBTOTAL_CELL.test(cell)) { hit = true; return null; }
+        return x;
+      }));
+      seen.set(n, hit ? new Matrix(rows, v.origin) : v);
+    } else seen.set(n, v);
+  }
+  return f(args, n => seen.get(n) ?? ev(n), ctx);
 });
 
 def('ROUND', sfn(1, 2, (x, d) => round(num(x), isMissing(d) ? 0 : Math.trunc(num(d)), 'half')));
