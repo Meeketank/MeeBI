@@ -407,10 +407,19 @@ export function insertOrDelete(wb: Workbook, sid: string, axis: Axis, at: number
       return range ? [{ ...ch, source: { ...ch.source, range } }] : [];
     }) };
   };
+  // PivotTables placed on this sheet move with their cells
+  const pivotsMoved = wb.pivots.some(p => p.place?.sheetId === sid);
+  const pivots = !pivotsMoved ? wb.pivots : wb.pivots.map(p => {
+    if (p.place?.sheetId !== sid) return p;
+    const at1 = shiftRange({ r1: p.place.r, c1: p.place.c, r2: p.place.r, c2: p.place.c }, axis, at, n) ?? { r1: axis === 'row' ? at : p.place.r, c1: axis === 'col' ? at : p.place.c, r2: 0, c2: 0 };
+    const out = p.out && (shiftRange(p.out, axis, at, n) ?? undefined);
+    return { ...p, place: { ...p.place, r: at1.r1, c: at1.c1 }, out };
+  });
   let next: Workbook = {
     ...wb,
     sheets: wb.sheets.map(s => shiftCharts(s.id === sid ? newSheet : s)),
     tables: tablesChanged ? tables : wb.tables,
+    pivots,
   };
   const target = sheet.name.toLowerCase();
   next = mapAllFormulas(next, (f, host) => mapRefs(f, ref => {

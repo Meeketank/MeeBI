@@ -35,6 +35,8 @@ import { ContextMenu } from '../common';
 import type { FillMode } from '../../engine/fill';
 import { paginate } from '../../engine/pagination';
 import { pageBreakOverlays, type BreakDrag } from './PageBreakPreview';
+import { pivotAt, pivotBlock } from '../../engine/pivotLayout';
+import { FilterEditor } from '../filters';
 
 const COARSE = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
 const DEFAULT_SEL = { anchor: { r: 0, c: 0 }, focus: { r: 0, c: 0 } };
@@ -103,6 +105,7 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
   const [resizing, setResizing] = useState<{ kind: 'col' | 'row'; idx: number; start: number; orig: number; size: number } | null>(null);
   const [fillDrag, setFillDrag] = useState<Range | null>(null);
   const [filterMenu, setFilterMenu] = useState<{ col: number; rect: AnchorRect } | null>(null);
+  const [pivotFilter, setPivotFilter] = useState<{ pivot: string; index: number; rect: AnchorRect } | null>(null);
   const [dvMenu, setDvMenu] = useState<{ r: number; c: number; rect: AnchorRect } | null>(null);
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; area: 'cell' | 'col' | 'row' } | null>(null);
   // the last fill-handle drag, so its Auto Fill Options button can redo it another way
@@ -128,6 +131,19 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
   const pageBreakPreview = useUi(s => s.pageBreakPreview);
   const pageLayout = useMemo(() => (pageBreakPreview ? paginate(sheet, hidden) : null), [pageBreakPreview, sheet, hidden]);
   const [breakDrag, setBreakDrag] = useState<BreakDrag | null>(null);
+  // PivotTables on this sheet: their expand/collapse buttons and report filter dropdowns
+  const pivots = useStore(s => s.wb.pivots);
+  const model = useStore(s => s.model);
+  const pivotMarks = useMemo(() => {
+    const m = new Map<string, { pivot: string; toggle?: { path: string; collapsed: boolean }; filter?: number }>();
+    for (const p of pivots) {
+      if (p.place?.sheetId !== sid || !p.out) continue;
+      const b = pivotBlock(model, p);
+      for (const t of b.toggles) m.set(cellKey(p.place.r + t.r, p.place.c + t.c), { pivot: p.id, toggle: { path: t.path, collapsed: t.collapsed } });
+      for (const f of b.filters) m.set(cellKey(p.place.r + f.r, p.place.c + f.c), { pivot: p.id, filter: f.index });
+    }
+    return m;
+  }, [pivots, sid, model, gen]); // eslint-disable-line react-hooks/exhaustive-deps
   const mergeInfo = useMemo(() => {
     const anchors = new Map<string, Range>(), covered = new Set<string>();
     for (const m of sheet.merges) {
@@ -521,6 +537,13 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
     if (hit.area !== 'cell') return;
     const m = sheet.merges.find(x => inRange(x, hit.r, hit.c));
     const r = m ? m.r1 : hit.r, c = m ? m.c1 : hit.c;
+    // in a PivotTable: a value shows the rows behind it, a group label expands or collapses
+    if (pivotAt(store().wb, sid, r, c)) {
+      const pm = pivotMarks.get(cellKey(r, c));
+      if (pm?.toggle) store().togglePivotGroup(pm.pivot, pm.toggle.path);
+      else store().drillPivot(sid, r, c);
+      return;
+    }
     edit.start(sid, r, c, editTextFor(sheet, r, c, getValue(r, c)), 'edit');
   };
 
@@ -1048,6 +1071,9 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
     // background error checking: only cells being drawn are looked at
     const issue = errorChecking && !showFormulas ? cellIssue(sheet, r, c) : null;
     const boxPx = Math.round(13 * zoom);
+    const pm = pivotMarks.get(cellKey(r, c));
+    if (pm?.toggle) style.paddingLeft = (typeof style.paddingLeft === 'number' ? style.paddingLeft : 4) + 14 * Math.max(1, zoom);
+    if (pm?.filter !== undefined) style.paddingRight = 22;
     return (
       <div key={spanR ? `m${r}:${c}` : slotKey(p, r, c)} className="gc" style={style} title={note || thread ? undefined : [link && `${link}\nCtrl+click to open`, valueTitle(v) ?? (text.length > 30 && !st.wrap ? text : undefined)].filter(Boolean).join('\n') || undefined}>
         {issue && <span className="pointer-events-none absolute left-0 top-0 h-0 w-0 border-r-[6px] border-t-[6px] border-r-transparent border-t-green-700" />}
@@ -1063,6 +1089,24 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
             {v === true && <Check className="text-white" style={{ width: boxPx - 3, height: boxPx - 3 }} strokeWidth={3} />}
           </span>
         ) : img ? <img src={img.src} alt={img.alt} title={img.alt || undefined} referrerPolicy="no-referrer" loading="lazy" draggable={false} className="relative m-auto block" style={imageCss(img, width, height)} /> : <span className="relative truncate-none" style={textSpanCss(st)}>{text}</span>}
+{pm?.toggle && (
+          <button type="button" data-noselect aria-label={pm.toggle.collapsed ? 'Expand' : 'Collapse'} title={pm.toggle.collapsed ? 'Expand' : 'Collapse'}
+            className="absolute top-1/2 flex h-[11px] w-[11px] -translate-y-1/2 items-center justify-center border border-slate-500 bg-white text-[10px] font-bold leading-none text-slate-700 hover:bg-blue-50"
+            style={{ left: 3 + (st.indent ?? 0) * 10 }}
+            onMouseDown={e => { e.stopPropagation(); e.preventDefault(); }}
+            onDoubleClick={e => e.stopPropagation()}
+            onClick={e => { e.stopPropagation(); store().togglePivotGroup(pm.pivot, pm.toggle!.path); }}>
+            {pm.toggle.collapsed ? '+' : '\u2212'}
+          </button>
+        )}
+        {pm?.filter !== undefined && (
+          <button type="button" data-noselect title="Filter this PivotTable"
+            className="absolute right-0.5 top-1/2 flex h-[18px] w-[18px] -translate-y-1/2 items-center justify-center rounded border border-slate-300 bg-white text-slate-600 hover:bg-slate-100"
+            onMouseDown={e => { e.stopPropagation(); e.preventDefault(); }}
+            onClick={e => { e.stopPropagation(); if (closedJustNowBy(e.currentTarget)) return; setPivotFilter({ pivot: pm.pivot, index: pm.filter!, rect: e.currentTarget.getBoundingClientRect() }); }}>
+            <ChevronDown className="h-3 w-3" />
+          </button>
+        )}
         {inFilterHeader && (
           <button type="button" data-noselect
             className={`absolute right-0.5 top-1/2 flex h-[18px] w-[18px] -translate-y-1/2 items-center justify-center rounded border ${sheet.filter!.criteria[c] ? 'border-blue-500 bg-blue-50 text-blue-700' : 'border-slate-300 bg-white text-slate-600'} hover:bg-slate-100`}
@@ -1081,7 +1125,7 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
   // rows and columns stay in view the cells aren't rebuilt at all.
   const cellCache = useRef(new Map<string, { deps: unknown[]; items: React.ReactNode[]; overflow: React.ReactNode[] }>());
   const paneCells = (p: PaneSpec) => {
-    const deps: unknown[] = [p.r1, p.r2, p.c1, p.c2, sheet, getValue, cf, sheetTables, showFormulas, zoom, cols, rows, mergeInfo, errorChecking];
+    const deps: unknown[] = [p.r1, p.r2, p.c1, p.c2, sheet, getValue, cf, sheetTables, showFormulas, zoom, cols, rows, mergeInfo, errorChecking, pivotMarks];
     const hit = cellCache.current.get(p.key);
     if (hit && hit.deps.every((d, i) => d === deps[i])) return hit;
     const cp: PaneSpec = { ...p, x0: 0, y0: 0 };
@@ -1428,6 +1472,13 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
       <textarea ref={focusRef} aria-label="Spreadsheet grid" inputMode={COARSE ? 'none' : undefined} className="absolute left-0 top-0 h-px w-px resize-none opacity-0" defaultValue=""
         onKeyDown={onKeyDown} onCopy={e => onCopy(e, false)} onCut={e => onCopy(e, true)} onPaste={onPaste}
         onChange={e => { e.currentTarget.value = ''; }} />
+      {pivotFilter && (() => {
+        const def = pivots.find(p => p.id === pivotFilter.pivot);
+        const f = def?.filters[pivotFilter.index];
+        if (!def || !f) return null;
+        return <FilterEditor anchor={pivotFilter.rect} filter={f} onClose={() => { setPivotFilter(null); focusGrid(); }}
+          onChange={nf => store().updatePivot(def.id, { filters: def.filters.map((x, j) => (j === pivotFilter.index ? nf : x)) })} />;
+      })()}
       {filterMenu && sheet.filter && <FilterMenu col={filterMenu.col} anchor={filterMenu.rect} onClose={() => setFilterMenu(null)} getValue={getValue} />}
       {dvMenu && (
         <Popover anchor={dvMenu.rect} onClose={() => { setDvMenu(null); focusGrid(); }} className="max-h-72 min-w-[160px] overflow-auto py-1">

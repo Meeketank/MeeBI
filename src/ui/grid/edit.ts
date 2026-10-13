@@ -4,9 +4,10 @@
 import { create } from 'zustand';
 import type { Range, Raw, Sheet, Value } from '../../engine/types';
 import { isError } from '../../engine/types';
-import { useStore, isLocked } from '../../store/store';
+import { useStore, isLocked, PIVOT_READ_ONLY } from '../../store/store';
 import { PROTECTED_MESSAGE, allowRangeAt } from '../../engine/protection';
 import { useUi } from '../../store/ui';
+import { pivotAt } from '../../engine/pivotLayout';
 import { getRaw, getStyle } from '../../engine/workbook';
 import { isFormula, tokenize } from '../../engine/formula/parser';
 import { formatValue, isDateFormat } from '../../engine/format';
@@ -97,6 +98,7 @@ export const useEdit = create<EditState>((set, get) => ({
       useStore.getState().toast(PROTECTED_MESSAGE, 'error');
       return;
     }
+    if (pivotAt(useStore.getState().wb, sheetId, r, c)) { useStore.getState().toast(PIVOT_READ_ONLY, 'error'); return; }
     set({ active: true, sheetId, r, c, text, caret: text.length, mode, origin, refSpan: undefined, error: undefined });
     useStore.getState().setEditing(true);
   },

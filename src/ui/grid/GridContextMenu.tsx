@@ -10,7 +10,9 @@ import { insertChart } from './SheetCharts';
 import { trace as traceArrows } from './actions';
 import { formatValue } from '../../engine/format';
 import { getStyle } from '../../engine/workbook';
-import { colToLetters } from '../../engine/address';
+import { colToLetters, cellKey } from '../../engine/address';
+import { pivotAt, pivotBlock } from '../../engine/pivotLayout';
+import { askConfirm } from '../ask';
 
 export function GridContextMenu({ x, y, area, onClose, onComment }: { x: number; y: number; area: 'cell' | 'col' | 'row'; onClose: () => void; onComment?: (compose: boolean) => void }) {
   const s = useStore.getState();
@@ -75,7 +77,34 @@ export function GridContextMenu({ x, y, area, onClose, onComment }: { x: number;
   ];
 
   let items: MenuItem[];
-  if (area === 'col') {
+  const pivot = area === 'cell' ? pivotAt(s.wb, sheet.id, rg.r1, rg.c1) : undefined;
+  if (pivot?.place) {
+    // a cell of a PivotTable: Excel's PivotTable menu
+    const block = pivotBlock(s.model, pivot);
+    const rr = rg.r1 - pivot.place.r, cc = rg.c1 - pivot.place.c;
+    const toggle = block.toggles.find(t => t.r === rr && t.c === cc);
+    const upd = (p: Partial<typeof pivot>) => s.updatePivot(pivot.id, p);
+    items = [
+      common[1],
+      { divider: true },
+      { label: 'Refresh', icon: <Rows className="h-4 w-4" />, onClick: () => { void s.refreshPivots(pivot.id); } },
+      ...(block.values.has(cellKey(rr, cc)) ? [{ label: 'Show details', onClick: () => s.drillPivot(sheet.id, rg.r1, rg.c1) }] : []),
+      ...(toggle ? [{ label: toggle.collapsed ? 'Expand' : 'Collapse', onClick: () => s.togglePivotGroup(pivot.id, toggle.path) }] : []),
+      ...(pivot.collapsed?.length ? [{ label: 'Expand entire field', onClick: () => upd({ collapsed: [] }) }] : []),
+      { divider: true },
+      { label: 'Report layout', submenu: (['compact', 'outline', 'tabular'] as const).map(l => ({ label: `${l[0].toUpperCase()}${l.slice(1)} form`, checked: (pivot.layout ?? 'compact') === l, onClick: () => upd({ layout: l }) })) },
+      { label: 'Subtotals', checked: !!pivot.showSubtotals, onClick: () => upd({ showSubtotals: !pivot.showSubtotals }) },
+      { label: 'Grand totals', submenu: [
+        { label: 'On for rows and columns', checked: pivot.showRowTotals !== false && pivot.showColTotals !== false, onClick: () => upd({ showRowTotals: true, showColTotals: true }) },
+        { label: 'Off for rows and columns', checked: pivot.showRowTotals === false && pivot.showColTotals === false, onClick: () => upd({ showRowTotals: false, showColTotals: false }) },
+        { label: 'On for rows only', checked: pivot.showRowTotals !== false && pivot.showColTotals === false, onClick: () => upd({ showRowTotals: true, showColTotals: false }) },
+        { label: 'On for columns only', checked: pivot.showRowTotals === false && pivot.showColTotals !== false, onClick: () => upd({ showRowTotals: false, showColTotals: true }) },
+      ] },
+      { label: 'Format cells…', icon: <Paintbrush className="h-4 w-4" />, shortcut: 'Ctrl+1', onClick: () => ui.open('formatCells') },
+      { divider: true },
+      { label: 'Delete PivotTable', icon: <Trash2 className="h-4 w-4" />, danger: true, onClick: async () => { if (await askConfirm(`Delete ${pivot.name}?`, 'Its cells are cleared. You can undo this with Ctrl+Z.')) s.deletePivot(pivot.id); } },
+    ];
+  } else if (area === 'col') {
     items = [
       ...common,
       { label: `Insert ${nCols} column${nCols > 1 ? 's' : ''} left`, icon: <Columns className="h-4 w-4" />, onClick: () => s.insertCols(rg.c1, nCols) },

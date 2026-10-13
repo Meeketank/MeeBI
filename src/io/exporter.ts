@@ -241,6 +241,7 @@ export async function exportXlsx(wb: Workbook, engine: CalcEngine, opts: ExportO
   // pivots: a sheet each with the numbers, plus a real Excel PivotTable over the source table
   const pivots = wb.pivots?.length ? planPivots(wb, new Model(wb, engine), wb.sheets.map(s => s.name)) : [];
   for (const p of pivots) {
+    if (p.onSheet) continue; // drawn on its own sheet already
     const ws = book.addWorksheet(p.sheetName);
     p.rows.forEach((row, r) => row.forEach((v, c) => {
       if (v === null || v === undefined || v === '') return;
@@ -254,7 +255,7 @@ export async function exportXlsx(wb: Workbook, engine: CalcEngine, opts: ExportO
     for (let c = 2; c <= p.width; c++) ws.getColumn(c).width = 16;
   }
   // real Excel charts; charts built from fields read their numbers from a hidden sheet
-  const helperName = helperSheetName(wb, pivots.map(p => p.sheetName));
+  const helperName = helperSheetName(wb, pivots.filter(p => !p.onSheet).map(p => p.sheetName));
   const charts = opts.chartsAsPictures ? { plans: [], helperRows: [] } : planCharts(wb, engine, helperName);
   if (charts.helperRows.length) {
     const ws = book.addWorksheet(helperName, { state: 'hidden' });
@@ -266,7 +267,8 @@ export async function exportXlsx(wb: Workbook, engine: CalcEngine, opts: ExportO
     const zip = await JSZip.loadAsync(buf as ArrayBuffer);
     await addSparklines(zip, wb);
     await addNativeCharts(zip, wb.sheets, charts.plans, ch => opts.chartColors?.(ch) ?? []);
-    await addNativePivots(zip, pivots.map((plan, i) => ({ plan, sheetIndex: wb.sheets.length + i })));
+    let extra = 0;
+    await addNativePivots(zip, pivots.map(plan => ({ plan, sheetIndex: plan.onSheet ? wb.sheets.findIndex(x => x.id === plan.onSheet) : wb.sheets.length + extra++ })));
     await markDynamicArrays(zip, dynamic);
     await addDefinedNames(zip, otherNames);
     await addTableParts(zip, tables);

@@ -37,6 +37,9 @@ import {
 } from '../engine/protection';
 import { createFilterView as createFilterViewOp, showFilterView as showFilterViewOp, renameFilterView as renameFilterViewOp, deleteFilterView as deleteFilterViewOp, duplicateFilterView as duplicateFilterViewOp, rememberViewSort } from '../engine/filterViews';
 import { insertPageBreak as insertPageBreakOp, removePageBreak as removePageBreakOp, resetPageBreaks as resetPageBreaksOp, moveBreak, printRange } from '../engine/pagination';
+import { syncPivots, pivotAt, pivotBlock, layoutPivot, erasePivot, drillRows, resetPivotCache, type PivotBlock } from '../engine/pivotLayout';
+
+export const PIVOT_READ_ONLY = 'You can\'t change this part of a PivotTable. Change its fields in the PivotTable Fields pane, or use Data > Refresh.';
 
 export type View = 'sheet' | 'data' | 'pivot' | 'report';
 export type ColumnTransform = 'trim' | 'upper' | 'lower' | 'proper' | 'toNumber' | 'toDate' | 'toText' | 'fillDown' | 'replace' | 'clean';
@@ -273,6 +276,19 @@ interface Actions {
   updatePivot(id: string, p: Partial<PivotDef>): void;
   deletePivot(id: string): void;
   setActivePivot(id?: string): void;
+  /**
+   * Insert > PivotTable: an Excel-style PivotTable drawn into a sheet, from a table or a range (made
+   * into a table so the pivot follows it), on a new sheet or at a cell. Returns the pivot's id.
+   */
+  insertPivotTable(source: { tableId: string } | { sheetId: string; range: Range }, dest: 'new' | { sheetId: string; r: number; c: number }): string | null;
+  /** Put a pivot onto a sheet, or move it to another place. */
+  placePivot(id: string, dest: 'new' | { sheetId: string; r: number; c: number }): void;
+  /** Data > Refresh: draw placed pivots again from their source (all of them, or one). */
+  refreshPivots(id?: string): Promise<void>;
+  /** Expand or collapse a row group of a placed pivot. */
+  togglePivotGroup(id: string, path: string): void;
+  /** Double-click a pivot value: its source rows on a new sheet. False when the cell holds no value of a pivot. */
+  drillPivot(sheetId: string, r: number, c: number): boolean;
 
   // reports
   addReport(): Report;
@@ -404,14 +420,23 @@ export const useStore = create<Store>((set, get) => {
   const initial = createWorkbook();
   const engine = new CalcEngine(initial);
 
-  const apply = (next: Workbook, label: string, record = true) => {
+  const apply = (next: Workbook, label: string, record = true, blocks?: Map<string, PivotBlock>, force?: Set<string>) => {
     const { wb, engine, model } = get();
-    if (next === wb) return;
-    // protected sheets and a protected workbook structure: refuse the change, with Excel's message
-    const why = checkWorkbookChange(wb, next, allowance);
-    if (why) { get().toast(why, 'error'); return; }
+    if (next === wb && !blocks && !force) return;
+    if (next !== wb) {
+      // protected sheets and a protected workbook structure: refuse the change, with Excel's message
+      const why = checkWorkbookChange(wb, next, allowance);
+      if (why) { get().toast(why, 'error'); return; }
+    }
     engine.update(next);
     model.setWorkbook(next);
+    // placed PivotTables follow their definition and source, in the same undo step
+    if (next.pivots.some(p => p.place)) {
+      const synced = syncPivots(next, model, { blocks, force });
+      if (synced.wb !== next) { next = synced.wb; engine.update(next); model.setWorkbook(next); }
+      if (synced.stale.length) setTimeout(() => { void refreshBig(synced.stale); });
+    }
+    if (next === wb) return;
     set(s => ({
       wb: next,
       gen: engine.generation,
@@ -436,6 +461,19 @@ export const useStore = create<Store>((set, get) => {
       catch (e) { console.warn('Autosave failed', e); }
       finally { saving = null; }
     }, 700);
+  };
+
+  // a big table's pivot is answered by DuckDB over every row, then drawn again
+  const refreshBig = async (ids: string[], record = false) => {
+    const { withBigAnswers } = await import('../io/bigTables');
+    const blocks = new Map<string, PivotBlock>();
+    for (const id of ids) {
+      const def = get().wb.pivots.find(p => p.id === id);
+      if (!def?.place) continue;
+      try { blocks.set(id, await withBigAnswers(get().model, () => layoutPivot(get().model, def), 4, { totals: false })); }
+      catch (e) { console.warn('Pivot refresh failed', e); }
+    }
+    if (blocks.size) apply(get().wb, 'Refresh PivotTable', record, blocks);
   };
 
   const sheet = (id?: string) => { const { wb, activeSheetId } = get(); return wb.sheets.find(s => s.id === (id ?? activeSheetId)) ?? wb.sheets[0]; };
@@ -472,6 +510,7 @@ export const useStore = create<Store>((set, get) => {
 
     openWorkbook(wb, note) {
       const { engine, model } = get();
+      resetPivotCache();
       engine.fullRecalc(wb);
       model.setWorkbook(wb);
       set({
@@ -792,6 +831,7 @@ export const useStore = create<Store>((set, get) => {
       }
       const s = sheet(sheetId);
       if (isLocked(s, r, c)) return PROTECTED_MESSAGE;
+      if (pivotAt(get().wb, sheetId, r, c)) return PIVOT_READ_ONLY;
       const { upd, nf } = inputToUpdates(s, r, c, text);
       const dv = validationAt(s, r, c);
       if (dv && !isFormula(upd.v)) {
@@ -1588,10 +1628,100 @@ export const useStore = create<Store>((set, get) => {
     },
     updatePivot(id, p) { get().commit('Edit pivot', wb => ({ ...wb, pivots: wb.pivots.map(x => (x.id === id ? { ...x, ...p } : x)) })); },
     deletePivot(id) {
-      get().commit('Delete pivot', wb => ({ ...wb, pivots: wb.pivots.filter(x => x.id !== id) }));
+      get().commit('Delete pivot', wb => {
+        const def = wb.pivots.find(x => x.id === id);
+        const w = def ? erasePivot(wb, def) : wb;
+        return {
+          ...w,
+          pivots: w.pivots.filter(x => x.id !== id),
+          // its slicers go with it
+          sheets: w.sheets.map(sh => (sh.objects?.some(o => o.pivot === id) ? { ...sh, objects: sh.objects.filter(o => o.pivot !== id) } : sh)),
+        };
+      });
       set({ activePivotId: get().wb.pivots[0]?.id });
     },
     setActivePivot(id) { set({ activePivotId: id, view: 'pivot' }); },
+    insertPivotTable(source, dest) {
+      const { wb } = get();
+      const tableIn = (w: Workbook, sid: string, rg: Range) => w.tables.find(t => t.sheetId === sid && rangesIntersect({ r1: t.headerRow, c1: t.c1, r2: t.endRow, c2: t.c2 }, rg));
+      if ('range' in source && !tableIn(wb, source.sheetId, source.range) && source.range.r2 <= source.range.r1) {
+        get().toast('Pick a range with a header row and at least one row of data.', 'error');
+        return null;
+      }
+      let name = '';
+      for (let i = wb.pivots.length + 1; !name || wb.pivots.some(p => p.name.toLowerCase() === name.toLowerCase()); i++) name = `PivotTable${i}`;
+      const id = newId('pv');
+      let target = '';
+      const at = dest === 'new' ? { r: 2, c: 0 } : { r: dest.r, c: dest.c };
+      get().commit('Insert PivotTable', w0 => {
+        let w = w0;
+        let tableId: string;
+        if ('tableId' in source) tableId = source.tableId;
+        else {
+          const hit = tableIn(w, source.sheetId, source.range);
+          if (hit) tableId = hit.id;
+          else { const made = createTableOp(w, source.sheetId, source.range); w = made.wb; tableId = made.table.id; }
+        }
+        if (dest === 'new') { const r = addSheetOp(w); w = r.wb; target = r.sheet.id; }
+        else target = dest.sheetId;
+        const p: PivotDef = { id, name, tableId, rows: [], cols: [], values: [], filters: [], showRowTotals: true, showColTotals: true, showSubtotals: true, layout: 'compact', place: { sheetId: target, ...at } };
+        return { ...w, pivots: [...w.pivots, p] };
+      });
+      set(s => ({ activeSheetId: target, view: 'sheet', activePivotId: id, selections: { ...s.selections, [target]: { anchor: at, focus: at } } }));
+      return id;
+    },
+    placePivot(id, dest) {
+      let target = '';
+      const at = dest === 'new' ? { r: 2, c: 0 } : { r: dest.r, c: dest.c };
+      get().commit('Move PivotTable', w0 => {
+        const def = w0.pivots.find(p => p.id === id);
+        if (!def) return w0;
+        let w = erasePivot(w0, def);
+        if (dest === 'new') { const r = addSheetOp(w); w = r.wb; target = r.sheet.id; }
+        else target = dest.sheetId;
+        return { ...w, pivots: w.pivots.map(p => (p.id === id ? { ...p, place: { sheetId: target, ...at }, out: undefined } : p)) };
+      });
+      if (target) set(s => ({ activeSheetId: target, view: 'sheet', activePivotId: id, selections: { ...s.selections, [target]: { anchor: at, focus: at } } }));
+    },
+    async refreshPivots(id) {
+      const { wb } = get();
+      const placed = wb.pivots.filter(p => p.place && (!id || p.id === id));
+      if (!placed.length) return;
+      const isBig = (p: PivotDef) => !!wb.tables.find(t => t.id === p.tableId)?.big;
+      const small = new Set(placed.filter(p => !isBig(p)).map(p => p.id));
+      if (small.size) apply(get().wb, 'Refresh PivotTable', true, undefined, small);
+      const big = placed.filter(isBig).map(p => p.id);
+      if (big.length) await refreshBig(big, !small.size);
+    },
+    togglePivotGroup(id, path) {
+      const def = get().wb.pivots.find(p => p.id === id);
+      if (!def) return;
+      const cur = new Set(def.collapsed ?? []);
+      const shut = !cur.has(path);
+      if (shut) cur.add(path); else cur.delete(path);
+      get().commit(shut ? 'Collapse field' : 'Expand field', wb => ({ ...wb, pivots: wb.pivots.map(p => (p.id === id ? { ...p, collapsed: [...cur] } : p)) }));
+    },
+    drillPivot(sheetId, r, c) {
+      const { wb, model } = get();
+      const def = pivotAt(wb, sheetId, r, c);
+      if (!def?.place) return false;
+      const det = drillRows(model, def, pivotBlock(model, def), r - def.place.r, c - def.place.c);
+      if (!det) return false;
+      if (det.rows.length > 200_000) { get().toast('Too many rows to list on a sheet (over 200,000). Filter the pivot first.', 'error'); return true; }
+      let created = '';
+      get().commit('Show details', w => {
+        const made = addSheetOp(w, `Details ${def.name}`.slice(0, 31), [det.headers, ...det.rows]);
+        created = made.sheet.id;
+        const colStyles = { ...made.sheet.colStyles };
+        det.formats.forEach((f, k) => { if (f) colStyles[k] = { nf: f }; });
+        const sh = { ...made.sheet, colStyles };
+        const w2 = { ...made.wb, sheets: made.wb.sheets.map(x => (x.id === sh.id ? sh : x)) };
+        return createTableOp(w2, sh.id, { r1: 0, c1: 0, r2: det.rows.length, c2: Math.max(0, det.headers.length - 1) }, `Details ${def.name}`).wb;
+      });
+      if (created) set({ activeSheetId: created });
+      get().toast(`${det.rows.length} source ${det.rows.length === 1 ? 'row' : 'rows'} behind this value, on a new sheet.`, 'success');
+      return true;
+    },
 
     // ── reports ──
     addReport() {
