@@ -75,6 +75,16 @@ export function canInsertRef(text: string, caret: number, refSpan?: { end: numbe
   return REF_ALLOWED_BEFORE.has(text[i]);
 }
 
+/** A cell reference typed just before the caret and followed by a colon ("=SUM(N5:"), so pointing extends from it. */
+export function typedRangeStart(text: string, caret: number): { start: number; cell: { r: number; c: number } } | null {
+  const m = /(\$?([A-Za-z]{1,3})\$?(\d+)):$/.exec(text.slice(0, caret));
+  if (!m) return null;
+  const before = text[m.index - 1];
+  if (before !== undefined && /[A-Za-z0-9_.!]/.test(before)) return null;
+  const c = m[2].toUpperCase().split('').reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1;
+  return { start: m.index, cell: { r: parseInt(m[3], 10) - 1, c } };
+}
+
 export const useEdit = create<EditState>((set, get) => ({
   active: false, sheetId: '', r: 0, c: 0, text: '', caret: 0, origin: 'cell', mode: 'enter',
   start(sheetId, r, c, text, mode, origin = 'cell') {

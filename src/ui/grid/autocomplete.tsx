@@ -63,6 +63,15 @@ export function useSuggestions(text: string, caret: number): { start: number; it
 }
 
 /** Innermost function call around the caret, for the signature tooltip. */
+/** Excel's Ctrl+Shift+A: after a function name, the text that fills in its argument names and parentheses. */
+export function argNamesAt(text: string, caret: number): string | null {
+  const m = /([A-Za-z][A-Za-z0-9._]*)(\(?)$/.exec(text.slice(0, caret));
+  const help = m ? FUNCTION_HELP[m[1].toUpperCase()] : undefined;
+  const sig = help && /\((.*)\)$/.exec(help.sig);
+  if (!m || !sig) return null;
+  return (m[2] ? '' : '(') + sig[1].split(/,\s*/).join(',') + ')';
+}
+
 export function fnAtCaret(text: string, caret: number): { name: string; argIndex: number } | null {
   if (!text.startsWith('=')) return null;
   const stack: { name: string; args: number }[] = [];

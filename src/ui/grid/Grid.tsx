@@ -4,7 +4,7 @@ import { AlertTriangle, ChevronDown, Filter as FilterIcon } from 'lucide-react';
 import { currencyFormat, defaultCurrencyCode } from '../../engine/currency';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
-import { useEdit, editTextFor, formulaRefs, valueTitle, canInsertRef, tabStart } from './edit';
+import { useEdit, editTextFor, formulaRefs, valueTitle, canInsertRef, tabStart, typedRangeStart } from './edit';
 import { EditorInput } from './EditorInput';
 import { HEADER_H, HEADER_W, colAxis, rowAxis, filterHiddenRows, type Axis } from './geometry';
 import { buildCondFormats } from './condFormat';
@@ -28,6 +28,7 @@ import { OutlineMark } from './ExcelTools';
 import { Popover, closedJustNowBy, type AnchorRect } from '../common';
 import { validationAt, listOptions } from '../../engine/validation';
 import { CellCard, fillMenuItems } from './GridTools';
+import { appShortcut } from './appKeys';
 import { ContextMenu } from '../common';
 import type { FillMode } from '../../engine/fill';
 
@@ -356,7 +357,7 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
     e.preventDefault();
     focusGrid();
     if (hit.area === 'corner') { store().select(sid, { r: 0, c: 0 }, { r: sheet.rowCount - 1, c: sheet.colCount - 1 }); return; }
-    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.button === 0) {
+    if ((e.ctrlKey || e.metaKey || keyMode.current.add) && !e.shiftKey && e.button === 0) {
       // Ctrl+click keeps what is selected and starts another block (cells, columns or rows)
       if (hit.area === 'col') { store().addSelection(sid, { r: 0, c: hit.c }, { r: sheet.rowCount - 1, c: hit.c }); dragRef.current = { kind: 'select', anchor: { r: 0, c: hit.c }, area: 'col', keep: true }; return; }
       if (hit.area === 'row') { store().addSelection(sid, { r: hit.r, c: 0 }, { r: hit.r, c: sheet.colCount - 1 }); dragRef.current = { kind: 'select', anchor: { r: hit.r, c: 0 }, area: 'row', keep: true }; return; }
@@ -569,6 +570,7 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
     if (dc) { do { c += dc; } while (c > 0 && c < sheet.colCount - 1 && isHiddenCol(c)); }
     return { r: Math.max(0, Math.min(sheet.rowCount - 1, r)), c: Math.max(0, Math.min(sheet.colCount - 1, c)) };
   };
+  const arrowsOf = (k: string) => ({ ArrowDown: 1, ArrowUp: 1, ArrowRight: 1, ArrowLeft: 1 } as Record<string, number>)[k];
   const isEmpty = (r: number, c: number) => { const v = getValue(r, c); return v === null || v === ''; };
   const jump = (pos: { r: number; c: number }, dr: number, dc: number) => {
     const ext = usedExtent(sheet);
@@ -586,6 +588,20 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
     return { r, c };
   };
 
+  // F8 extends the selection with the arrows, Shift+F8 adds blocks by clicking, End then an arrow jumps to the data's edge
+  const keyMode = useRef<{ extend: boolean; add: boolean; end: boolean }>({ extend: false, add: false, end: false });
+  /** Ctrl+A: the table or the block of data around the cell first, then (pressed again) the whole sheet. */
+  const selectAllSmart = () => {
+    const s = store();
+    const { r, c } = sel.anchor;
+    const t = sheetTables.find(x => !x.big && r >= x.headerRow && r <= x.endRow && c >= x.c1 && c <= x.c2);
+    const rg = t ? { r1: t.headerRow, c1: t.c1, r2: t.endRow, c2: t.c2 } : currentRegion(sheet, r, c);
+    const same = rg.r1 === selRange.r1 && rg.r2 === selRange.r2 && rg.c1 === selRange.c1 && rg.c2 === selRange.c2;
+    const lone = rg.r1 === rg.r2 && rg.c1 === rg.c2 && isEmpty(rg.r1, rg.c1);
+    if (same || lone) s.select(sid, { r: 0, c: 0 }, { r: sheet.rowCount - 1, c: sheet.colCount - 1 });
+    else { s.select(sid, { r: rg.r1, c: rg.c1 }, { r: rg.r2, c: rg.c2 }); }
+  };
+
   const moveSel = (focus: { r: number; c: number }, extend: boolean) => {
     if (extend) store().select(sid, sel.anchor, focus, true);
     else select(focus);
@@ -598,18 +614,46 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
     const k = e.key;
     const cur = sel.focus;
     if (k.startsWith('Arrow') || k === 'Home' || k === 'PageUp' || k === 'PageDown') tabStart.clear();
+    if (appShortcut(e)) return;
+    const mode = keyMode.current;
+    if (k === 'F8' && !ctrl && !e.altKey) {
+      e.preventDefault();
+      if (e.shiftKey) { mode.add = !mode.add; mode.extend = false; s.toast(mode.add ? 'Add to selection: click or drag to add more cells. Shift+F8 or Esc to stop.' : 'Add to selection is off.', 'info'); }
+      else { mode.extend = !mode.extend; mode.add = false; s.toast(mode.extend ? 'Extend selection: the arrow keys now stretch the selection. F8 or Esc to stop.' : 'Extend selection is off.', 'info'); }
+      return;
+    }
+    if (k === 'End' && !ctrl && !e.altKey) { e.preventDefault(); mode.end = !mode.end; return; }
+    const endJump = mode.end && !!arrowsOf(k);
+    if (k !== 'Shift' && k !== 'End') mode.end = false;
+    if (e.altKey && (k === 'PageDown' || k === 'PageUp')) {
+      e.preventDefault();
+      const n = Math.max(1, mainC2 - mainC1);
+      moveSel(step(cur, 0, k === 'PageDown' ? n : -n), e.shiftKey || mode.extend);
+      return;
+    }
+    if (k === 'Backspace' && e.shiftKey && !ctrl) { e.preventDefault(); s.select(sid, sel.anchor, sel.anchor); return; }
+    if (ctrl && k === '.') {
+      // Excel: Ctrl+. moves the active cell clockwise round the corners of the selection
+      e.preventDefault();
+      const corners = [{ r: selRange.r1, c: selRange.c1 }, { r: selRange.r1, c: selRange.c2 }, { r: selRange.r2, c: selRange.c2 }, { r: selRange.r2, c: selRange.c1 }];
+      const i = corners.findIndex(p => p.r === sel.anchor.r && p.c === sel.anchor.c);
+      const a = corners[(i + 1) % 4];
+      s.select(sid, a, corners[(i + 3) % 4]);
+      ensureVisible(a.r, a.c);
+      return;
+    }
     const pageRows = Math.max(1, Math.floor((vp.h - hh) / (24 * zoom)) - 1);
     const arrows: Record<string, [number, number]> = { ArrowDown: [1, 0], ArrowUp: [-1, 0], ArrowRight: [0, 1], ArrowLeft: [0, -1] };
     if (k === 'ArrowDown' && e.altKey) { e.preventDefault(); openValidationList(); return; }
     if (arrows[k]) {
       e.preventDefault();
       const [dr, dc] = arrows[k];
-      moveSel(ctrl ? jump(cur, dr, dc) : step(cur, dr, dc), e.shiftKey);
+      moveSel(ctrl || endJump ? jump(cur, dr, dc) : step(cur, dr, dc), e.shiftKey || mode.extend);
       return;
     }
-    if (k === 'PageDown' || k === 'PageUp') { e.preventDefault(); moveSel(step(cur, k === 'PageDown' ? pageRows : -pageRows, 0), e.shiftKey); return; }
-    if (k === 'Home') { e.preventDefault(); moveSel(ctrl ? { r: 0, c: 0 } : { r: cur.r, c: 0 }, e.shiftKey); return; }
-    if (k === 'End' && ctrl) { e.preventDefault(); const ext = usedExtent(sheet); moveSel({ r: Math.max(0, ext.rows - 1), c: Math.max(0, ext.cols - 1) }, e.shiftKey); return; }
+    if (k === 'PageDown' || k === 'PageUp') { e.preventDefault(); moveSel(step(cur, k === 'PageDown' ? pageRows : -pageRows, 0), e.shiftKey || mode.extend); return; }
+    if (k === 'Home') { e.preventDefault(); moveSel(ctrl ? { r: 0, c: 0 } : { r: cur.r, c: 0 }, e.shiftKey || mode.extend); return; }
+    if (k === 'End' && ctrl) { e.preventDefault(); const ext = usedExtent(sheet); moveSel({ r: Math.max(0, ext.rows - 1), c: Math.max(0, ext.cols - 1) }, e.shiftKey || mode.extend); return; }
     if (k === 'Tab') { e.preventDefault(); if (e.shiftKey) tabStart.clear(); else tabStart.note(sel.anchor.c); moveSel(step(sel.anchor, 0, e.shiftKey ? -1 : 1), false); return; }
     if (k === 'Enter') {
       e.preventDefault();
@@ -635,6 +679,7 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
       return;
     }
     if (k === 'Escape') {
+      mode.extend = false; mode.add = false; mode.end = false;
       // let go of everything: copy marquee, format painter, traces, and a multi-cell selection (back to the active cell)
       if (s.clipboard) useStore.setState({ clipboard: null });
       useUi.getState().setFormatPainter(null); useUi.getState().setTrace(null);
@@ -647,6 +692,7 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
     if (k === 'F11' && e.shiftKey) { e.preventDefault(); s.addSheet(); return; }
     if (k === 'F11') { e.preventDefault(); insertChart('recommended', true); return; }
     if (k === 'F1' && e.altKey) { e.preventDefault(); insertChart('recommended'); return; }
+    if (k === 'F2' && e.shiftKey && ctrl) { e.preventDefault(); setCard({ r: sel.anchor.r, c: sel.anchor.c, pinned: true, compose: !sheet.comments?.[cellKey(sel.anchor.r, sel.anchor.c)] }); return; }
     if (k === 'F2' && e.shiftKey) { e.preventDefault(); useUi.getState().open('note'); return; }
     if (ctrl && (k === 'PageDown' || k === 'PageUp')) {
       e.preventDefault();
@@ -671,12 +717,30 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
       if (k === '_') { e.preventDefault(); s.styleSelection({ bd: undefined }); return; }
       if (k === ':') { e.preventDefault(); const n = new Date(); s.setCellInput(sid, sel.anchor.r, sel.anchor.c, `${n.getHours()}:${String(n.getMinutes()).padStart(2, '0')}`); return; }
       if (k === '"') { e.preventDefault(); if (sel.anchor.r > 0) { const v = getValue(sel.anchor.r - 1, sel.anchor.c); edit.start(sid, sel.anchor.r, sel.anchor.c, v === null || isError(v) ? '' : String(v), 'enter'); } return; }
+      if (k === ' ') { e.preventDefault(); selectAllSmart(); return; }
+      if (k === '+' || k === '=') { e.preventDefault(); if (fullRows) s.insertRows(selRange.r1, selRange.r2 - selRange.r1 + 1); else if (fullCols) s.insertCols(selRange.c1, selRange.c2 - selRange.c1 + 1); else useUi.getState().open('insertCells', { insert: true }); return; }
+      if (k.toLowerCase() === 'o') {
+        // select the cells with notes or comments
+        e.preventDefault();
+        const keys = [...Object.keys(sheet.notes ?? {}), ...Object.keys(sheet.comments ?? {})].map(x => x.split(':').map(Number));
+        if (!keys.length) { s.toast('No cells on this sheet have notes or comments.', 'info'); return; }
+        keys.forEach(([r, c], i) => { if (i === 0) s.select(sid, { r, c }, { r, c }); else s.addSelection(sid, { r, c }); });
+        return;
+      }
+      if (k.toLowerCase() === 't') {
+        // a table's total row on and off
+        e.preventDefault();
+        const t = sheetTables.find(x => !x.big && sel.anchor.r >= x.headerRow && sel.anchor.r <= x.endRow + 1 && sel.anchor.c >= x.c1 && sel.anchor.c <= x.c2);
+        if (t) s.commit('Total row', wb => ({ ...wb, tables: wb.tables.map(x => (x.id === t.id ? { ...x, totals: x.totals ? undefined : { [String(sheet.rows[x.headerRow]?.[x.c2] ?? '')]: 'sum' } } : x)) }));
+        return;
+      }
       if (k === '*') { e.preventDefault(); const rg = currentRegion(sheet, sel.anchor.r, sel.anchor.c); s.select(sid, { r: rg.r1, c: rg.c1 }, { r: rg.r2, c: rg.c2 }); return; }
       if (k === '(') { e.preventDefault(); s.hideRows(Array.from({ length: selRange.r2 - selRange.r1 + 3 }, (_, i) => Math.max(0, selRange.r1 - 1) + i), false); return; }
       if (k === ')') { e.preventDefault(); s.hideCols(Array.from({ length: selRange.c2 - selRange.c1 + 3 }, (_, i) => Math.max(0, selRange.c1 - 1) + i), false); return; }
     }
     if (ctrl) {
-      const lk = k.toLowerCase();
+      // Ctrl+2, 3 and 4 are Excel's other keys for bold, italic and underline
+      const lk = !e.shiftKey && !e.altKey ? ({ '2': 'b', '3': 'i', '4': 'u' } as Record<string, string>)[k] ?? k.toLowerCase() : k.toLowerCase();
       if (lk === 'e') { e.preventDefault(); const n = s.flashFill(sid, sel.anchor.r, sel.anchor.c); if (n < 0) return; s.toast(n ? `Flash Fill filled ${n} cell${n > 1 ? 's' : ''}.` : 'Flash Fill needs one or two examples typed next to your data, then press Ctrl+E below them.', n ? 'success' : 'info'); return; }
       if (lk === 'k') { e.preventDefault(); useUi.getState().open('link'); return; }
       if (k === '5') { e.preventDefault(); const st = getStyle(sheet, sel.anchor.r, sel.anchor.c); s.styleSelection({ s: !st?.s }); return; }
@@ -687,7 +751,7 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
       if (k === ']') { e.preventDefault(); traceCells('dep'); return; }
       if (k === 'Backspace') { e.preventDefault(); ensureVisible(sel.anchor.r, sel.anchor.c); return; }
       if (lk === 'p') { e.preventDefault(); useUi.getState().open('print'); return; }
-      if (lk === 'a') { e.preventDefault(); s.select(sid, { r: 0, c: 0 }, { r: sheet.rowCount - 1, c: sheet.colCount - 1 }); return; }
+      if (lk === 'a') { e.preventDefault(); selectAllSmart(); return; }
       if (lk === 'z') { e.preventDefault(); if (e.shiftKey) s.redo(); else s.undo(); return; }
       if (lk === 'y') { e.preventDefault(); s.redo(); return; }
       if (lk === 'b') { e.preventDefault(); const st = getStyle(sheet, sel.anchor.r, sel.anchor.c); s.styleSelection({ b: !st?.b }); return; }
@@ -702,9 +766,9 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
       if (lk === 't' || lk === 'l') { e.preventDefault(); if (lk === 'l' && e.shiftKey) s.toggleFilter(); else useUi.getState().open('createTable'); return; }
       if (k === ';') { e.preventDefault(); const n = new Date(); s.setCellInput(sid, sel.anchor.r, sel.anchor.c, `${n.getFullYear()}-${n.getMonth() + 1}-${n.getDate()}`); return; }
       if (k === '`') { e.preventDefault(); useUi.getState().setShowFormulas(!useUi.getState().showFormulas); return; }
-      if (k === ' ') { e.preventDefault(); s.select(sid, { r: 0, c: selRange.c1 }, { r: sheet.rowCount - 1, c: selRange.c2 }); return; }
-      if (k === '-' ) { e.preventDefault(); if (fullRows) s.deleteRows(selRange.r1, selRange.r2 - selRange.r1 + 1); else if (fullCols) s.deleteCols(selRange.c1, selRange.c2 - selRange.c1 + 1); return; }
-      if (k === '+' || k === '=') { e.preventDefault(); if (fullRows) s.insertRows(selRange.r1, selRange.r2 - selRange.r1 + 1); else if (fullCols) s.insertCols(selRange.c1, selRange.c2 - selRange.c1 + 1); return; }
+      if (k === ' ') { e.preventDefault(); if (e.shiftKey) selectAllSmart(); else s.select(sid, { r: 0, c: selRange.c1 }, { r: sheet.rowCount - 1, c: selRange.c2 }); return; }
+      if (k === '-' ) { e.preventDefault(); if (fullRows) s.deleteRows(selRange.r1, selRange.r2 - selRange.r1 + 1); else if (fullCols) s.deleteCols(selRange.c1, selRange.c2 - selRange.c1 + 1); else useUi.getState().open('insertCells', { insert: false }); return; }
+      if (k === '+' || k === '=') { e.preventDefault(); if (fullRows) s.insertRows(selRange.r1, selRange.r2 - selRange.r1 + 1); else if (fullCols) s.insertCols(selRange.c1, selRange.c2 - selRange.c1 + 1); else useUi.getState().open('insertCells', { insert: true }); return; }
       if (lk === 's') { e.preventDefault(); window.dispatchEvent(new CustomEvent('meebi:save')); return; }
       if (lk === 'c' || lk === 'x') {
         // put the TSV in the focus textarea and select it so the browser's native copy fires
@@ -794,11 +858,15 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
   };
 
   // ── point-mode arrows from the editor ──
-  const onPointMove = (dr: number, dc: number, extend: boolean) => {
-    const ed = useEdit.getState();
-    const base = ed.refSpan ? ed.refSpan.focus : { r: ed.r, c: ed.c };
-    const next = step(base, dr, dc);
-    const anchor = extend && ed.refSpan ? ed.refSpan.anchor : next;
+  // Ctrl jumps to the edge of the data and Shift stretches the range, as on the sheet itself
+  const onPointMove = (dr: number, dc: number, extend: boolean, edge?: boolean) => {
+    let ed = useEdit.getState();
+    const typed = !ed.refSpan ? typedRangeStart(ed.text, ed.caret) : null;
+    if (typed) { useEdit.setState({ refSpan: { start: typed.start, end: ed.caret, anchor: typed.cell, focus: typed.cell, sheetId: sid } }); ed = useEdit.getState(); extend = true; }
+    const go = (p: { r: number; c: number }) => edge ? jump(p, dr, dc) : step(p, dr, dc);
+    let anchor: { r: number; c: number }, next: { r: number; c: number };
+    if (ed.refSpan) { next = go(ed.refSpan.focus); anchor = extend ? ed.refSpan.anchor : next; }
+    else { anchor = step({ r: ed.r, c: ed.c }, dr, dc); next = extend && edge ? jump(anchor, dr, dc) : edge ? jump({ r: ed.r, c: ed.c }, dr, dc) : anchor; if (!extend) anchor = next; }
     ed.insertRef(sid, anchor, next, !!ed.refSpan);
     ensureVisible(next.r, next.c);
   };

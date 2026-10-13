@@ -196,6 +196,34 @@ export function PasteSpecialDialog({ onClose }: { onClose: () => void }) {
 
 // ── Unhide sheets ────────────────────────────────────────────────────────
 
+/** Excel's Insert / Delete dialog (Ctrl+Shift+Plus, Ctrl+Minus on cells): shift cells, or whole rows or columns. */
+export function InsertCellsDialog({ onClose, insert }: { onClose: () => void; insert: boolean }) {
+  const [pick, setPick] = useState<'move' | 'other' | 'row' | 'col'>('other');
+  const opts: [typeof pick, string][] = insert
+    ? [['move', 'Shift cells right'], ['other', 'Shift cells down'], ['row', 'Entire row'], ['col', 'Entire column']]
+    : [['move', 'Shift cells left'], ['other', 'Shift cells up'], ['row', 'Entire row'], ['col', 'Entire column']];
+  const run = () => {
+    const s = useStore.getState();
+    const rg = s.selectedRange();
+    if (pick === 'row') { if (insert) s.insertRows(rg.r1, rg.r2 - rg.r1 + 1); else s.deleteRows(rg.r1, rg.r2 - rg.r1 + 1); }
+    else if (pick === 'col') { if (insert) s.insertCols(rg.c1, rg.c2 - rg.c1 + 1); else s.deleteCols(rg.c1, rg.c2 - rg.c1 + 1); }
+    else s.shiftCells(rg, pick === 'move' ? 'right' : 'down', insert);
+    onClose();
+  };
+  return (
+    <Modal title={insert ? 'Insert' : 'Delete'} onClose={onClose} width={320}
+      footer={<><Btn onClick={onClose}>Cancel</Btn><Btn variant="primary" onClick={run}>OK</Btn></>}>
+      <div className="flex flex-col gap-2" onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); run(); } }}>
+        {opts.map(([k, label]) => (
+          <label key={k} className="flex cursor-pointer items-center gap-2 text-sm">
+            <input type="radio" name="insertCells" checked={pick === k} onChange={() => setPick(k)} autoFocus={pick === k} />{label}
+          </label>
+        ))}
+      </div>
+    </Modal>
+  );
+}
+
 export function UnhideSheetsDialog({ onClose }: { onClose: () => void }) {
   const sheets = useStore(s => s.wb.sheets);
   const hidden = sheets.filter(x => x.hidden);

@@ -166,6 +166,8 @@ interface Actions {
   deleteRows(at: number, n: number): void;
   insertCols(at: number, n: number): void;
   deleteCols(at: number, n: number): void;
+  /** Insert or delete just the selected cells, shifting the rest of their rows or columns (Excel's Insert/Delete cells). */
+  shiftCells(range: Range, dir: 'down' | 'right', insert: boolean): void;
   sort(range: Range, keys: SortKey[], hasHeader: boolean): void;
   merge(range: Range, mode: 'merge' | 'center' | 'across'): void;
   unmerge(range: Range): void;
@@ -861,6 +863,31 @@ export const useStore = create<Store>((set, get) => {
     deleteRows(at, n) { const bb = bigBridge(get().activeSheetId); if (bb) { bb.deleteRows(); return; } recordAction('deleteRows', [at + 1, n], get().activeSheetId); set({ lastRepeat: () => { const r = get().selectedRange(); get().deleteRows(r.r1, n); } }); get().commit('Delete rows', wb => insertOrDelete(wb, get().activeSheetId, 'row', at, -n)); },
     insertCols(at, n) { const bb = bigBridge(get().activeSheetId); if (bb) { bb.insertCols(); return; } recordAction('insertColumns', [colToLetters(at), n], get().activeSheetId); set({ lastRepeat: () => { const r = get().selectedRange(); get().insertCols(r.c1, n); } }); get().commit('Insert columns', wb => insertOrDelete(wb, get().activeSheetId, 'col', at, n)); },
     deleteCols(at, n) { const bb = bigBridge(get().activeSheetId); if (bb) { bb.deleteCols(Array.from({ length: n }, (_, i) => at + i)); return; } recordAction('deleteColumns', [colToLetters(at), n], get().activeSheetId); set({ lastRepeat: () => { const r = get().selectedRange(); get().deleteCols(r.c1, n); } }); get().commit('Delete columns', wb => insertOrDelete(wb, get().activeSheetId, 'col', at, -n)); },
+    shiftCells(range, dir, insert) {
+      const sid = get().activeSheetId;
+      if (bigBridge(sid)) { if (insert) get().insertRows(range.r1, range.r2 - range.r1 + 1); else get().deleteRows(range.r1, range.r2 - range.r1 + 1); return; }
+      const down = dir === 'down';
+      const n = down ? range.r2 - range.r1 + 1 : range.c2 - range.c1 + 1;
+      get().commit(`${insert ? 'Insert' : 'Delete'} cells`, wb => mapSheet(wb, sid, s => {
+        const ext = usedExtent(s);
+        const end = (down ? Math.max(ext.rows, range.r2 + 1) : Math.max(ext.cols, range.c2 + 1)) + n;
+        const from = down ? range.r1 : range.c1;
+        const updates: CellUpdate[] = [];
+        const st = { ...s.styles };
+        for (let a = from; a < end; a++) {
+          const src = insert ? a - n : a + n;
+          for (let b = down ? range.c1 : range.r1; b <= (down ? range.c2 : range.r2); b++) {
+            const [r, c] = down ? [a, b] : [b, a];
+            const [sr, sc] = down ? [src, b] : [b, src];
+            const ok = src >= from;
+            updates.push({ r, c, v: ok ? getRaw(s, sr, sc) : null });
+            const sk = `${sr}:${sc}`, k = `${r}:${c}`;
+            if (ok && s.styles[sk]) st[k] = s.styles[sk]; else delete st[k];
+          }
+        }
+        return { ...setCells(s, updates), styles: st };
+      }));
+    },
     sort(range, keys, hasHeader) {
       const bb = bigBridge(get().activeSheetId);
       if (bb) { bb.sort(keys); return; }

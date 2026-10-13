@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { fitColumnWidths, fitRowHeights, withColWidths, withRowHeights } from './autofit';
 import { askConfirm, askText } from '../ask';
 import {
@@ -115,6 +115,18 @@ function Group({ label, children }: { label: string; children: ReactNode }) {
 
 export function Ribbon() {
   const [tab, setTab] = useState<Tab>('Home');
+  // Ctrl+F1 folds the ribbon to its tab names; Alt + a key tip opens a tab (see appKeys)
+  const [folded, setFolded] = useState(false);
+  useEffect(() => {
+    const h = (e: Event) => {
+      const d = (e as CustomEvent<{ tab?: Tab; toggle?: boolean; focus?: boolean }>).detail ?? {};
+      if (d.toggle) setFolded(f => !f);
+      if (d.tab) { setTab(d.tab); setFolded(false); }
+      if (d.focus) requestAnimationFrame(() => document.querySelector<HTMLElement>('[role="tablist"][aria-label="Ribbon"] [aria-selected="true"]')?.focus());
+    };
+    window.addEventListener('meebi:ribbon', h);
+    return () => window.removeEventListener('meebi:ribbon', h);
+  }, []);
   const sheet = useStore(s => s.wb.sheets.find(x => x.id === s.activeSheetId) ?? s.wb.sheets[0]);
   const sel = useStore(s => s.selections[s.activeSheetId]);
   useStore(s => s.gen);
@@ -223,15 +235,22 @@ export function Ribbon() {
 
   return (
     <div className="shrink-0 border-b border-slate-200 bg-slate-50">
-      <div className="no-scrollbar flex items-center gap-1 overflow-x-auto px-2 pt-1" role="tablist" aria-label="Ribbon">
+      <div className="no-scrollbar flex items-center gap-1 overflow-x-auto px-2 pt-1" role="tablist" aria-label="Ribbon"
+        onKeyDown={e => {
+          // after Alt or F10: arrows move between tabs, Down goes into the tools, Esc goes back to the sheet
+          const i = tabs.indexOf(tab);
+          if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); const t = tabs[(i + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length]; setTab(t); requestAnimationFrame(() => document.querySelector<HTMLElement>('[role="tablist"][aria-label="Ribbon"] [aria-selected="true"]')?.focus()); }
+          else if (e.key === 'ArrowDown') { e.preventDefault(); setFolded(false); requestAnimationFrame(() => document.querySelector<HTMLElement>('[role="toolbar"][aria-label$=" tools"] button')?.focus()); }
+          else if (e.key === 'Escape') { e.preventDefault(); window.dispatchEvent(new CustomEvent('meebi:focus-grid')); }
+        }}>
         {tabs.map(t => (
-          <button type="button" key={t} onClick={() => setTab(t)} role="tab" aria-selected={tab === t}
+          <button type="button" key={t} onClick={() => { setTab(t); setFolded(false); }} onDoubleClick={() => setFolded(f => !f)} role="tab" aria-selected={tab === t}
             className={cx('shrink-0 whitespace-nowrap rounded-t-md px-3 py-1 text-[13px]', tab === t ? 'bg-white font-semibold text-blue-700 shadow-[0_-1px_0_#e2e8f0,1px_0_0_#e2e8f0,-1px_0_0_#e2e8f0]' : 'text-slate-600 hover:bg-slate-200/60')}>
             {t === 'Auto' ? <span className="flex items-center gap-1"><Sparkles className="h-3.5 w-3.5 text-violet-600" />Auto</span> : t}
           </button>
         ))}
       </div>
-      <div className="flex min-h-[48px] items-stretch overflow-x-auto bg-white px-1 py-1" role="toolbar" aria-label={`${tab} tools`}>
+      <div className={cx('min-h-[48px] items-stretch overflow-x-auto bg-white px-1 py-1', folded ? 'hidden' : 'flex')} role="toolbar" aria-label={`${tab} tools`}>
         {tab === 'Auto' && (
           <>
             <Group label="One click">

@@ -14,7 +14,7 @@ import { COND_LABEL } from '../../engine/model';
 import { HIGHLIGHT_STYLES, SCALE_PRESETS } from './condFormat';
 import { useEdit } from './edit';
 import { FormatCellsDialog } from './FormatCells';
-import { FindReplaceDialog, PasteSpecialDialog, UnhideSheetsDialog, CommentsDialog } from './GridTools';
+import { FindReplaceDialog, PasteSpecialDialog, UnhideSheetsDialog, CommentsDialog, InsertCellsDialog } from './GridTools';
 import type { CondOp, Range } from '../../engine/types';
 import { isError } from '../../engine/types';
 import { isFormula } from '../../engine/formula/parser';
@@ -35,6 +35,7 @@ export function GridDialogs() {
     }
     case 'pasteSpecial': return <PasteSpecialDialog onClose={close} />;
     case 'unhideSheets': return <UnhideSheetsDialog onClose={close} />;
+    case 'insertCells': return <InsertCellsDialog onClose={close} insert={!!(dialog.payload as { insert?: boolean } | undefined)?.insert} />;
     case 'comments': return <CommentsDialog onClose={close} />;
     case 'sort': return <SortDialog onClose={close} payload={dialog.payload as { asc?: boolean; quick?: boolean } | undefined} />;
     case 'condFormat': return <CondFormatDialog onClose={close} initialOp={(dialog.payload as { op?: CondOp } | undefined)?.op} />;
@@ -345,11 +346,20 @@ export const SHORTCUTS: [string, string][] = [
   ['Ctrl + C / X / V', 'Copy / cut / paste'], ['Ctrl + Z / Y', 'Undo / redo'], ['Delete', 'Clear contents'],
   ['Ctrl + B / I / U / 5', 'Bold / italic / underline / strikethrough'], ['Ctrl + 1', 'Format cells'],
   ['Ctrl + Shift + $ % # @ ! ~ ^', 'Currency / percent / date / time / number / general / scientific'], ['Ctrl + Shift + & / _', 'Outline border / remove borders'],
-  ['Ctrl + 9 / 0', 'Hide rows / columns'], ['Ctrl + Shift + ( / )', 'Unhide rows / columns'], ['Ctrl + + / -', 'Insert / delete selected rows or columns'],
-  ['Ctrl + Space / Shift + Space', 'Select column / row'], ['Ctrl + A / Ctrl + Shift + *', 'Select all / current region'],
+  ['Ctrl + 9 / 0', 'Hide rows / columns'], ['Ctrl + Shift + ( / )', 'Unhide rows / columns'], ['Ctrl + + / -', 'Insert / delete rows, columns or cells (shift down or right)'],
+  ['Ctrl + Space / Shift + Space', 'Select column / row'], ['Ctrl + A / Ctrl + Shift + Space', 'Select the data (press again for the whole sheet)'], ['Ctrl + Shift + *', 'Select the current region'],
   ['Ctrl + F / H / G', 'Find / replace / go to'], ['Ctrl + K', 'Insert link'], ['Shift + F2', 'Add or edit a note'],
   ['Ctrl + T', 'Create table'], ['Ctrl + Shift + L', 'Toggle filter'], ['Ctrl + [ / ]', 'Trace precedents / dependents'],
   ['Ctrl + `', 'Show formulas'], ['F9', 'Recalculate'], ['Shift + F11', 'New sheet'], ['Alt + F1', 'Insert a chart of the selection'], ['F11', 'Chart on a new sheet'], ['Tab … Enter', 'Type across a row, then return to its first column'], ['Ctrl + Backspace', 'Scroll to the active cell'],
+  ['Ctrl + 2 / 3 / 4', 'Bold / italic / underline'], ['Ctrl + Shift + F', 'Format cells (font)'], ['Ctrl + .', 'Next corner of the selection'],
+  ['Shift + Backspace', 'Select only the active cell'], ['F8 / Shift + F8', 'Extend selection / add to selection mode'], ['End, then an arrow', 'Jump to the edge of the data'],
+  ['Alt + Page Up / Down', 'One screen left / right'], ['Ctrl + Shift + O', 'Select cells with notes or comments'], ['Ctrl + Shift + T', 'Table total row on / off'],
+  ['Ctrl + Shift + arrows (in a formula)', 'Point at a range to the edge of the data'], ['Ctrl + Shift + A (in a formula)', 'Fill in the argument names'], ['Ctrl + Delete (editing)', 'Delete to the end of the line'],
+  ['Alt + H / N / P / M / A / R / W / L', 'Home / Insert / Page Layout / Formulas / Data / Review / View / Developer tab'], ['Alt + Q', 'Search for a command'],
+  ['F10', 'Go to the ribbon (arrows move, Esc returns)'], ['Ctrl + F1', 'Show or hide the ribbon'], ['Ctrl + Shift + F1', 'Full screen'], ['F6 / Shift + F6', 'Move between sheet, formula bar, ribbon and tabs'],
+  ['F3 / Shift + F3', 'Names / insert function'], ['F5', 'Go to'], ['F7', 'Check spelling and data (Data Doctor)'], ['F12', 'Save as'], ['Alt + F5', 'Refresh all queries'],
+  ['Alt + F8 / Alt + F11', 'Macros'], ['Alt + F12', 'Power Query editor'], ['Ctrl + Shift + G', 'Workbook statistics'], ['Ctrl + Q', 'Quick analysis'], ['Ctrl + Alt + = / -', 'Zoom in / out'],
+  ['Ctrl + Shift + F2', 'Add a comment'], ['Alt + Shift + F1', 'New sheet'],
   ['Ctrl + S / O / P', 'Save / open / print'], ['Your own', 'Assign any Ctrl/Alt shortcut to a macro (Developer > Macros)'],
 ];
 
