@@ -359,6 +359,7 @@ export function insertOrDelete(wb: Workbook, sid: string, axis: Axis, at: number
     rowLevels: axis === 'row' && sheet.rowLevels ? shiftIndexMap(sheet.rowLevels, at, n) : sheet.rowLevels,
     colLevels: axis === 'col' && sheet.colLevels ? shiftIndexMap(sheet.colLevels, at, n) : sheet.colLevels,
     merges, condFormats, filter,
+    pageSetup: axis === 'row' && sheet.pageSetup?.rowBreaks ? { ...sheet.pageSetup, rowBreaks: sheet.pageSetup.rowBreaks.flatMap(r => (r < at ? [r] : del ? (r < at + count ? [] : [r - count]) : [r + count])) } : sheet.pageSetup,
     notes: sheet.notes && shiftStyles(sheet.notes, axis, at, n),
     comments: sheet.comments && shiftStyles(sheet.comments, axis, at, n),
     links: sheet.links && shiftStyles(sheet.links, axis, at, n),

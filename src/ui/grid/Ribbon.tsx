@@ -8,7 +8,7 @@ import {
   Database, Link2, Calculator, ZoomIn, ZoomOut, Square, Replace, Upload, Settings2, TableProperties, Eye, ListFilter,
   StickyNote, Tag, Sparkles, Layers, ListChecks, Lock, Unlock, History, Code2, FileCode2, Radar, Circle, Play, Printer, RectangleHorizontal, RectangleVertical, Crop, Expand, Heading,
   Globe, ArrowRightLeft, RefreshCw, DatabaseZap, HardDrive, ListTree, MessageSquare, Rocket, Stethoscope, Lightbulb, Wand2, Indent as IndentIncrease, Outdent as IndentDecrease,
-  Image as ImageIcon, MessageSquarePlus, MessagesSquare, SplitSquareHorizontal, Shapes, LineChart, BarChart2 as WinLossIcon, SlidersHorizontal, CalendarRange, Type as TypeIcon, PanelTop,
+  Image as ImageIcon, MessageSquarePlus, MessagesSquare, SplitSquareHorizontal, Shapes, LineChart, BarChart2 as WinLossIcon, SlidersHorizontal, CalendarRange, Type as TypeIcon, PanelTop, Combine, TrendingUp,
 } from 'lucide-react';
 import { autopilot } from '../insights/Automation';
 import { defaultPageSetup } from './SheetPrint';
@@ -607,7 +607,11 @@ export function Ribbon() {
               <RibbonBig icon={<Layers className="h-4 w-4" />} label="Transform data" onClick={() => ui.open('powerQuery')} />
               <RibbonBig icon={<Split className="h-4 w-4" />} label="Text to columns" onClick={() => ui.open('textToColumns')} />
               <RibbonBig icon={<CopyPlus className="h-4 w-4" />} label="Remove duplicates" onClick={() => ui.open('removeDuplicates')} />
+              <RibbonBig icon={<Combine className="h-4 w-4" />} label="Consolidate" title="Combine ranges from several sheets into one, matching by labels (Sum, Average, Count…)" onClick={() => ui.open('consolidate')} />
               <RibbonBig icon={<Target className="h-4 w-4" />} label="Goal seek" onClick={() => ui.open('goalSeek')} />
+            </Group>
+            <Group label="Forecast">
+              <RibbonBig icon={<TrendingUp className="h-4 w-4" />} label="Forecast sheet" title="Forecast a timeline of values on a new sheet, with confidence bounds and a chart" onClick={() => ui.open('forecastSheet')} />
             </Group>
             <OutlineRibbon Group={Group} Big={RibbonBig} />
             <Group label="Currency">

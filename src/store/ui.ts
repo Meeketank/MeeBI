@@ -14,7 +14,8 @@ export type DialogKind =
   | 'workbookDoc'
   | 'insertCells'
   | 'daxEnglish'
-  | 'manageRules';
+  | 'manageRules'
+  | 'subtotal' | 'consolidate' | 'forecastSheet';
 
 export interface TraceArrow {
   from: { sid: string; r1: number; c1: number; r2: number; c2: number };

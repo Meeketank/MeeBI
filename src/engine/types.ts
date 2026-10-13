@@ -139,6 +139,7 @@ export interface PageSetup {
   gridlines?: boolean;
   headings?: boolean;
   repeatRows?: number;                   // header rows repeated on every page
+  rowBreaks?: number[];                  // manual page breaks: each row starts a new printed page
   center?: boolean;
   /** header and footer text, left/centre/right; codes &[Page] &[Pages] &[Date] &[Time] &[Sheet] &[File] */
   header?: { l?: string; c?: string; r?: string };
@@ -214,6 +215,8 @@ export interface SheetChart {
   /** position and size in unzoomed pixels, relative to cell A1 */
   x: number; y: number; w: number; h: number;
   seriesInRows?: boolean;
+  /** the first column (row) holds the X-axis labels even when they are plain numbers (e.g. years or periods) */
+  categoriesFirst?: boolean;
   /** group identical values: by = column offset in the range, value = column offset to aggregate (none = count rows) */
   summarize?: ChartSummary;
   /** inserted with nothing picked yet: shows a prompt until fields are chosen in Edit */

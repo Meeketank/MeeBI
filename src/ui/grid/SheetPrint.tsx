@@ -25,7 +25,7 @@ import { headerFooterCss, headerFooterText, HF_CODES } from '../../engine/object
 const PAPER = { a4: { w: 794, h: 1123, label: 'A4' }, letter: { w: 816, h: 1056, label: 'Letter' }, legal: { w: 816, h: 1344, label: 'Legal' }, a3: { w: 1123, h: 1587, label: 'A3' } } as const;
 const MARGINS = { normal: 72, narrow: 36, wide: 96 } as const;
 
-export function defaultPageSetup(): Required<Omit<PageSetup, 'area' | 'header' | 'footer'>> & Pick<PageSetup, 'area' | 'header' | 'footer'> {
+export function defaultPageSetup(): Required<Omit<PageSetup, 'area' | 'header' | 'footer' | 'rowBreaks'>> & Pick<PageSetup, 'area' | 'header' | 'footer' | 'rowBreaks'> {
   return { orientation: 'portrait', paper: 'a4', margins: 'normal', fit: 'width', gridlines: false, headings: false, repeatRows: 0, center: false, area: undefined };
 }
 
@@ -84,8 +84,9 @@ function SheetTable({ wb, engine, sheet, ps }: { wb: Workbook; engine: CalcEngin
       }}><span style={textSpanCss(st)}>{text}</span></td>
     );
   };
+  const breaks = new Set(ps.rowBreaks ?? []);
   const row = (r: number) => (
-    <tr key={r} style={{ height: sheet.rowHeights[r] ?? DEFAULT_ROW_HEIGHT }}>
+    <tr key={r} style={{ height: sheet.rowHeights[r] ?? DEFAULT_ROW_HEIGHT, breakBefore: breaks.has(r) ? 'page' : undefined }}>
       {ps.headings && <th className="ph">{r + 1}</th>}
       {cols.map(c => cell(r, c))}
     </tr>

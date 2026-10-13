@@ -2,7 +2,7 @@
 // dialog for the Excel tools in toolActions.ts.
 
 import { useMemo, useState, type ReactNode } from 'react';
-import { ListPlus, ListMinus, ChevronsDownUp, ChevronsUpDown, Eraser, Sigma, Eye, Footprints, X, Trash2, Layers, AlertTriangle } from 'lucide-react';
+import { ListPlus, ListMinus, ChevronsDownUp, ChevronsUpDown, Eraser, Sigma, SigmaSquare, Eye, Footprints, X, Trash2, Layers, AlertTriangle } from 'lucide-react';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { Menu, MenuTrigger, Modal, Btn, type MenuItem } from '../common';
@@ -54,6 +54,7 @@ export function OutlineRibbon({ Group, Big }: { Group: GroupC; Big: BigC }) {
       <Big icon={<ChevronsUpDown className="h-4 w-4" />} label="Show detail" disabled={!depthR && !depthC} onClick={() => { if (!showDetail(true)) toast('Select a row inside a group, or its summary row.'); }} />
       <Big icon={<ChevronsDownUp className="h-4 w-4" />} label="Hide detail" disabled={!depthR && !depthC} onClick={() => { if (!showDetail(false)) toast('Select a row inside a group, or its summary row.'); }} />
       {levels.length > 0 && <Menu trigger={o => <MenuTrigger open={o} label="Levels" icon={<Layers className="h-4 w-4" />} />} items={levels} />}
+      <Big icon={<SigmaSquare className="h-4 w-4" />} label="Subtotal" title="Total each group of rows with SUBTOTAL formulas and outline them (Data > Outline > Subtotal)" onClick={() => useUi.getState().open('subtotal')} />
       <Menu trigger={o => <MenuTrigger open={o} label="Total row" icon={<Sigma className="h-4 w-4" />} />} items={totals} />
     </Group>
   );
