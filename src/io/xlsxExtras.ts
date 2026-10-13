@@ -8,6 +8,7 @@ import type { CellStyle, CondFormat, CondOp, IconSet, PageSetup, Range, Sheet, W
 import { parseRange, rangeToA1, newId, cellKey } from '../engine/address';
 import { shiftFormula } from '../engine/formula/parser';
 import { toFileFormula, fromFileFormula } from './xlsxFormulas';
+import { DEFAULT_PROTECTION_OPTIONS, type AllowEditRange, type ProtectionHash, type SheetProtection, type SheetProtectionOptions, type WorkbookProtection } from '../engine/protection';
 
 const attr = (tag: string, name: string): string | undefined => new RegExp(`\\b${name}="([^"]*)"`).exec(tag)?.[1];
 const unxml = (t: string) => t.replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
@@ -133,7 +134,141 @@ export function hfOut(p?: { l?: string; c?: string; r?: string }): string | unde
   return s || undefined;
 }
 
-export interface SheetExtras { tabColor?: string; pageSetup?: PageSetup; protected?: boolean; condFormats: CondFormat[] }
+export interface SheetExtras { tabColor?: string; pageSetup?: PageSetup; protected?: boolean; protection?: SheetProtection; allowRanges?: AllowEditRange[]; condFormats: CondFormat[] }
+
+// ── protection ──────────────────────────────────────────────────────────────
+// <sheetProtection> attributes say what is *protected*: formatCells="0" means
+// formatting is allowed. Most default to protected; selecting cells, objects
+// and scenarios default to not protected.
+const PROTECT_ATTRS: { key: keyof SheetProtectionOptions; attr: string; protectedByDefault: boolean }[] = [
+  { key: 'selectLockedCells', attr: 'selectLockedCells', protectedByDefault: false },
+  { key: 'selectUnlockedCells', attr: 'selectUnlockedCells', protectedByDefault: false },
+  { key: 'formatCells', attr: 'formatCells', protectedByDefault: true },
+  { key: 'formatColumns', attr: 'formatColumns', protectedByDefault: true },
+  { key: 'formatRows', attr: 'formatRows', protectedByDefault: true },
+  { key: 'insertColumns', attr: 'insertColumns', protectedByDefault: true },
+  { key: 'insertRows', attr: 'insertRows', protectedByDefault: true },
+  { key: 'insertHyperlinks', attr: 'insertHyperlinks', protectedByDefault: true },
+  { key: 'deleteColumns', attr: 'deleteColumns', protectedByDefault: true },
+  { key: 'deleteRows', attr: 'deleteRows', protectedByDefault: true },
+  { key: 'sort', attr: 'sort', protectedByDefault: true },
+  { key: 'autoFilter', attr: 'autoFilter', protectedByDefault: true },
+  { key: 'pivotTables', attr: 'pivotTables', protectedByDefault: true },
+  { key: 'editObjects', attr: 'objects', protectedByDefault: false },
+  { key: 'editScenarios', attr: 'scenarios', protectedByDefault: false },
+];
+const on = (v: string | undefined) => v === '1' || v === 'true';
+
+/** A password hash from an element's attributes: SHA-512 style (with an optional name prefix, e.g. "workbook") or the legacy hex hash. */
+export function hashFromAttrs(tag: string, prefix = '', legacyAttr = 'password'): ProtectionHash | undefined {
+  const P = (n: string) => (prefix ? prefix + n : n[0].toLowerCase() + n.slice(1));
+  const algo = attr(tag, P('AlgorithmName')), hash = attr(tag, P('HashValue'));
+  if (algo && hash) return { algorithm: 'SHA-512', hash, salt: attr(tag, P('SaltValue')), spinCount: +(attr(tag, P('SpinCount')) ?? 100000) };
+  const legacy = attr(tag, legacyAttr);
+  return legacy && /^[0-9A-F]{1,4}$/i.test(legacy) ? { algorithm: 'legacy', hash: legacy.toUpperCase().padStart(4, '0') } : undefined;
+}
+
+function hashAttrs(h: ProtectionHash | undefined, prefix = '', legacyAttr = 'password'): string {
+  if (!h) return '';
+  if (h.algorithm === 'legacy') return ` ${legacyAttr}="${h.hash}"`;
+  const P = (n: string) => (prefix ? prefix + n : n[0].toLowerCase() + n.slice(1));
+  return ` ${P('AlgorithmName')}="SHA-512" ${P('HashValue')}="${h.hash}" ${P('SaltValue')}="${h.salt ?? ''}" ${P('SpinCount')}="${h.spinCount ?? 100000}"`;
+}
+
+export function parseSheetProtection(tag: string): SheetProtection {
+  const allow = { ...DEFAULT_PROTECTION_OPTIONS };
+  for (const a of PROTECT_ATTRS) {
+    const v = attr(tag, a.attr);
+    allow[a.key] = v === undefined ? !a.protectedByDefault : !on(v);
+  }
+  return { password: hashFromAttrs(tag), allow };
+}
+
+export function sheetProtectionXml(sheet: Sheet): string {
+  const allow = { ...DEFAULT_PROTECTION_OPTIONS, ...(sheet.protection?.allow ?? {}) };
+  const opts = PROTECT_ATTRS.map(a => (allow[a.key] === !a.protectedByDefault ? '' : ` ${a.attr}="${allow[a.key] ? 0 : 1}"`)).join('');
+  return `<sheetProtection${hashAttrs(sheet.protection?.password)} sheet="1"${opts}/>`;
+}
+
+export function parseWorkbookProtection(workbookXml: string | null | undefined): WorkbookProtection | undefined {
+  const tag = workbookXml ? /<workbookProtection\b[^>]*\/?>/.exec(workbookXml)?.[0] : undefined;
+  if (!tag || !on(attr(tag, 'lockStructure'))) return undefined;
+  return { structure: true, windows: on(attr(tag, 'lockWindows')) || undefined, password: hashFromAttrs(tag, 'workbook', 'workbookPassword') };
+}
+
+export function workbookProtectionXml(p: WorkbookProtection): string {
+  return `<workbookProtection${hashAttrs(p.password, 'workbook', 'workbookPassword')} lockStructure="1"${p.windows ? ' lockWindows="1"' : ''}/>`;
+}
+
+const xmlEsc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+function parseProtectedRanges(sheetXml: string): AllowEditRange[] {
+  const out: AllowEditRange[] = [];
+  for (const m of sheetXml.matchAll(/<protectedRange\b[^>]*\/?>/g)) {
+    const name = unxml(attr(m[0], 'name') ?? 'Range');
+    const password = hashFromAttrs(m[0]);
+    for (const part of (attr(m[0], 'sqref') ?? '').split(/\s+/)) {
+      const range = parseRange(part);
+      if (range) out.push({ id: newId('er'), name, range, ...(password ? { password } : {}) });
+    }
+  }
+  return out;
+}
+
+function protectedRangesXml(list: AllowEditRange[]): string {
+  return `<protectedRanges>${list.map(a => `<protectedRange${hashAttrs(a.password)} sqref="${rangeToA1(a.range)}" name="${xmlEsc(a.name)}"/>`).join('')}</protectedRanges>`;
+}
+
+const breaksIn = (sheetXml: string, tag: 'rowBreaks' | 'colBreaks') => {
+  const body = new RegExp(`<${tag}\\b[^>]*>([\\s\\S]*?)</${tag}>`).exec(sheetXml)?.[1];
+  if (!body) return undefined;
+  const list = [...body.matchAll(/<brk\b[^>]*\/?>/g)].filter(m => attr(m[0], 'man') !== '0').map(m => +(attr(m[0], 'id') ?? 0)).filter(n => n > 0);
+  return list.length ? [...new Set(list)].sort((a, b) => a - b) : undefined;
+};
+
+function breaksXml(tag: 'rowBreaks' | 'colBreaks', list: number[]): string {
+  const max = tag === 'rowBreaks' ? 16383 : 1048575;
+  return `<${tag} count="${list.length}" manualBreakCount="${list.length}">${list.map(b => `<brk id="${b}" max="${max}" man="1"/>`).join('')}</${tag}>`;
+}
+
+// the order of a worksheet's elements (ECMA-376 CT_Worksheet), so added ones go in the right place
+const WS_ORDER = ['sheetPr', 'dimension', 'sheetViews', 'sheetFormatPr', 'cols', 'sheetData', 'sheetCalcPr', 'sheetProtection', 'protectedRanges', 'scenarios', 'autoFilter', 'sortState', 'dataConsolidate', 'customSheetViews',
+  'mergeCells', 'phoneticPr', 'conditionalFormatting', 'dataValidations', 'hyperlinks', 'printOptions', 'pageMargins', 'pageSetup', 'headerFooter', 'rowBreaks', 'colBreaks', 'customProperties', 'cellWatches', 'ignoredErrors',
+  'smartTags', 'drawing', 'legacyDrawing', 'legacyDrawingHF', 'drawingHF', 'picture', 'oleObjects', 'controls', 'webPublishItems', 'tableParts', 'extLst'];
+
+/** Put `el` (a worksheet child named `name`) into the worksheet XML, replacing one already there. */
+export function putWorksheetElement(xml: string, name: string, el: string): string {
+  xml = xml.replace(new RegExp(`<${name}\\b[^>]*/>|<${name}\\b[^>]*>[\\s\\S]*?</${name}>`), '');
+  const dataEnd = Math.max(xml.indexOf('</sheetData>'), xml.indexOf('<sheetData/>'));
+  const from = dataEnd >= 0 ? dataEnd : 0;
+  const after = WS_ORDER.slice(WS_ORDER.indexOf(name) + 1);
+  let at = -1;
+  for (const t of after) {
+    const m = new RegExp(`<${t}[\\s/>]`).exec(xml.slice(from));
+    if (m && (at < 0 || from + m.index < at)) at = from + m.index;
+  }
+  if (at < 0) at = xml.lastIndexOf('</worksheet>');
+  return xml.slice(0, at) + el + xml.slice(at);
+}
+
+/** Sheet protection, edit ranges and manual page breaks, written into a worksheet's XML. */
+export function protectionAndBreaksXml(xml: string, sheet: Sheet): string {
+  if (sheet.protected) xml = putWorksheetElement(xml, 'sheetProtection', sheetProtectionXml(sheet));
+  if (sheet.allowRanges?.length) xml = putWorksheetElement(xml, 'protectedRanges', protectedRangesXml(sheet.allowRanges));
+  if (sheet.pageSetup?.rowBreaks?.length) xml = putWorksheetElement(xml, 'rowBreaks', breaksXml('rowBreaks', sheet.pageSetup.rowBreaks));
+  if (sheet.pageSetup?.colBreaks?.length) xml = putWorksheetElement(xml, 'colBreaks', breaksXml('colBreaks', sheet.pageSetup.colBreaks));
+  return xml;
+}
+
+export const needsProtectionXml = (sheet: Sheet) => !!(sheet.protected || sheet.allowRanges?.length || sheet.pageSetup?.rowBreaks?.length || sheet.pageSetup?.colBreaks?.length);
+
+/** The workbook's structure protection, written into xl/workbook.xml. */
+export function workbookXmlWithProtection(xml: string, p: WorkbookProtection | undefined): string {
+  xml = xml.replace(/<workbookProtection\b[^>]*\/>/, '');
+  if (!p?.structure) return xml;
+  const m = /<(bookViews|sheets)[\s/>]/.exec(xml);
+  return m ? xml.slice(0, m.index) + workbookProtectionXml(p) + xml.slice(m.index) : xml;
+}
 
 export function parseSheetExtras(sheetXml: string, dxfs: CellStyle[]): SheetExtras {
   const out: SheetExtras = { condFormats: parseCondFormats(sheetXml, dxfs) };
@@ -159,9 +294,14 @@ export function parseSheetExtras(sheetXml: string, dxfs: CellStyle[]): SheetExtr
     ps.header = hfIn(/<oddHeader>([\s\S]*?)<\/oddHeader>/.exec(hf)?.[1]);
     ps.footer = hfIn(/<oddFooter>([\s\S]*?)<\/oddFooter>/.exec(hf)?.[1]);
   }
+  const rowBreaks = breaksIn(sheetXml, 'rowBreaks'), colBreaks = breaksIn(sheetXml, 'colBreaks');
+  if (rowBreaks) ps.rowBreaks = rowBreaks;
+  if (colBreaks) ps.colBreaks = colBreaks;
   if (Object.values(ps).some(v => v !== undefined)) out.pageSetup = ps;
   const prot = /<sheetProtection\b[^>]*\/?>/.exec(sheetXml)?.[0];
-  if (prot && /\bsheet="(1|true)"/.test(prot)) out.protected = true;
+  if (prot && /\bsheet="(1|true)"/.test(prot)) { out.protected = true; out.protection = parseSheetProtection(prot); }
+  const ranges = parseProtectedRanges(sheetXml);
+  if (ranges.length) out.allowRanges = ranges;
   return out;
 }
 
@@ -267,12 +407,12 @@ export async function writeSheetExtras(ws: ExcelWs, sheet: Sheet) {
     priority++;
     try { ws.addConditionalFormatting({ ref: rangeToA1(cf.range), rules: [rule] }); } catch { /* a rule Excel can't hold */ }
   }
-  if (sheet.protected) {
-    for (const k of Object.keys(sheet.unlocked ?? {})) {
-      const [r, c] = k.split(':').map(Number);
-      ws.getCell(r + 1, c + 1).protection = { locked: false };
-    }
-    await ws.protect('', { selectLockedCells: true, selectUnlockedCells: true });
+  // unlocked cells keep their Format Cells > Protection setting; the <sheetProtection> element itself
+  // (with the password hash and options) is written into the file afterwards by protectionAndBreaksXml
+  for (const k of Object.keys(sheet.unlocked ?? {})) {
+    const [r, c] = k.split(':').map(Number);
+    const cell = ws.getCell(r + 1, c + 1);
+    cell.protection = { ...((cell.protection as object | undefined) ?? {}), locked: false };
   }
 }
 

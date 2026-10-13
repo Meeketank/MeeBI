@@ -14,7 +14,8 @@ import { parseCsvText, typeGrid, decodeBytes, sepHint, detectDelimiter, detectCo
 import { formatValue } from '../engine/format';
 import { detectTables } from './detect';
 import { fixColumnTypes } from './typefix';
-import { parseDxfs, parseSheetExtras, applyPrintNames, bytesToBase64 } from './xlsxExtras';
+import { parseDxfs, parseSheetExtras, applyPrintNames, bytesToBase64, parseWorkbookProtection, type SheetExtras } from './xlsxExtras';
+import type { WorkbookProtection } from '../engine/protection';
 import { parseInput } from '../engine/values';
 import { readBigXlsx, type Progress } from './fastXlsx';
 import { parseChartXml, drawingCharts, toSheetChart } from './xlsxCharts';
@@ -25,7 +26,13 @@ import { registry } from '../engine/formula/functions';
 import { GOOGLE_ONLINE } from '../engine/formula/functions-google';
 
 export interface ImportedTable { sheetName: string; range: Range; name?: string; totals?: Record<string, TotalFn> }
-export interface ImportResult { sheets: Sheet[]; tables: ImportedTable[]; warnings: string[]; names?: NamedRange[]; /** VBA project of an .xlsm (base64), kept to write back */ vbaProject?: string }
+export interface ImportResult { sheets: Sheet[]; tables: ImportedTable[]; warnings: string[]; names?: NamedRange[]; /** VBA project of an .xlsm (base64), kept to write back */ vbaProject?: string; /** Protect Workbook (structure) */ workbookProtection?: WorkbookProtection }
+
+/** Sheet protection (with its password hash and options) and Allow Edit Ranges read from the file. */
+function applyProtection(sheet: Sheet, ex: SheetExtras) {
+  if (ex.protected) { sheet.protected = true; if (ex.protection) sheet.protection = ex.protection; }
+  if (ex.allowRanges) sheet.allowRanges = ex.allowRanges;
+}
 
 /** Big .xlsx files are read by the quick reader; above this size it is worth it. */
 export const FAST_XLSX_BYTES = 1_500_000;
@@ -68,7 +75,7 @@ export async function importBigSpreadsheet(buf: Uint8Array, dateOrder: 'dmy' | '
       const ex = parseSheetExtras(outside, []);
       if (ex.tabColor) sheet.tabColor = ex.tabColor;
       if (ex.pageSetup) sheet.pageSetup = ex.pageSetup;
-      if (ex.protected) sheet.protected = true;
+      applyProtection(sheet, ex);
       const dvs = parseValidations(outside);
       if (dvs.length) sheet.validations = dvs;
     }
@@ -77,7 +84,7 @@ export async function importBigSpreadsheet(buf: Uint8Array, dateOrder: 'dmy' | '
   }
   const out = finishImport(fast.sheets, fast.tables, warnings, dateOrder);
   progress(0.97, 'Finishing');
-  return { ...out, names: fast.names };
+  return { ...out, names: fast.names, workbookProtection: parseWorkbookProtection(fast.workbookXml) };
 }
 
 const DELIM_NAMES: Record<string, string> = { ',': 'comma', ';': 'semicolon', '\t': 'tab', '|': 'pipe', ':': 'colon' };
@@ -279,11 +286,23 @@ function parseStyles(xml: string | null, checkboxes = false): (CellStyle | null)
       if (attr(al, 'shrinkToFit') === '1' || attr(al, 'shrinkToFit') === 'true') s.shrink = true;
     }
     if (checkboxes && /<xfpb:xfComplement\b/.test(xf)) s.cb = true;
+    // Format Cells > Protection > Hidden: the formula stays out of sight on a protected sheet
+    const pr = /<protection\b[^>]*>/.exec(xf)?.[0];
+    if (pr && /\bhidden="(1|true)"/.test(pr)) s.hideFx = true;
     return Object.keys(s).length ? s : null;
   });
 }
 
-function applyXmlStyles(sheet: Sheet, sheetXml: string, xfStyles: (CellStyle | null)[]) {
+/** cellXfs indexes whose cells are unlocked (Format Cells > Protection > Locked off). */
+function unlockedXfIndexes(xml: string | null): Set<number> {
+  const out = new Set<number>();
+  const sec = xml ? /<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/.exec(xml)?.[1] : undefined;
+  if (!sec) return out;
+  [...sec.matchAll(/<xf\b[^>]*\/>|<xf\b[^>]*>[\s\S]*?<\/xf>/g)].forEach((m, i) => { if (/<protection\b[^>]*\blocked="(0|false)"/.test(m[0])) out.add(i); });
+  return out;
+}
+
+function applyXmlStyles(sheet: Sheet, sheetXml: string, xfStyles: (CellStyle | null)[], unlockedXfs: Set<number> = new Set()) {
   if (!xfStyles.length || sheetXml.length > 40_000_000) return;
   const re = /<c\b[^>]*\br="([A-Z]+\d+)"[^>]*\bs="(\d+)"|<c\b[^>]*\bs="(\d+)"[^>]*\br="([A-Z]+\d+)"/g;
   let m: RegExpExecArray | null;
@@ -292,10 +311,13 @@ function applyXmlStyles(sheet: Sheet, sheetXml: string, xfStyles: (CellStyle | n
     const ref = m[1] ?? m[4];
     const idx = +(m[2] ?? m[3]);
     const st = xfStyles[idx];
-    if (!st) continue;
+    const unlocked = unlockedXfs.has(idx);
+    if (!st && !unlocked) continue;
     const a = parseA1(ref);
     if (!a) continue;
     const k = cellKey(a.r, a.c);
+    if (unlocked) (sheet.unlocked ??= {})[k] = true;
+    if (!st) continue;
     sheet.styles[k] = { ...st, ...(sheet.styles[k] || {}) };
     if (++n > 1_500_000) break;
   }
@@ -408,6 +430,7 @@ export function importSpreadsheet(buf: Uint8Array, dateOrder: 'dmy' | 'mdy' = 'd
   const files = (wb as unknown as { files?: XlsxFiles }).files;
   const wbRels = relsMap(fileText(files, 'xl/_rels/workbook.xml.rels'));
   const xfStyles = parseStyles(fileText(files, 'xl/styles.xml'), /type="Checkbox"/.test(fileText(files, 'xl/featurePropertyBag/featurePropertyBag.xml') ?? ''));
+  const unlockedXfs = unlockedXfIndexes(fileText(files, 'xl/styles.xml'));
   const dxfs = parseDxfs(fileText(files, 'xl/styles.xml'));
   const wbNames = (wb.Workbook?.Names ?? []) as { Name: string; Ref: string; Sheet?: number }[];
   const sheets: Sheet[] = [];
@@ -487,11 +510,11 @@ export function importSpreadsheet(buf: Uint8Array, dateOrder: 'dmy' | 'mdy' = 'd
     const sheetPath = target ? resolvePath('xl/workbook.xml', target) : `xl/worksheets/sheet${si + 1}.xml`;
     const sheetXml = fileText(files, sheetPath);
     if (sheetXml) {
-      applyXmlStyles(sheet, sheetXml, xfStyles);
+      applyXmlStyles(sheet, sheetXml, xfStyles, unlockedXfs);
       const ex = parseSheetExtras(sheetXml, dxfs);
       if (ex.tabColor) sheet.tabColor = ex.tabColor;
       if (ex.pageSetup) sheet.pageSetup = ex.pageSetup;
-      if (ex.protected) sheet.protected = true;
+      applyProtection(sheet, ex);
       if (ex.condFormats.length) sheet.condFormats = ex.condFormats;
       const dvs = parseValidations(sheetXml);
       if (dvs.length) sheet.validations = dvs;
@@ -532,7 +555,7 @@ export function importSpreadsheet(buf: Uint8Array, dateOrder: 'dmy' | 'mdy' = 'd
     }
   }
 
-  return { ...finishImport(sheets, tables, warnings, dateOrder), names: workbookNames(wb), vbaProject: vbaOf(files, warnings) };
+  return { ...finishImport(sheets, tables, warnings, dateOrder), names: workbookNames(wb), vbaProject: vbaOf(files, warnings), workbookProtection: parseWorkbookProtection(fileText(files, 'xl/workbook.xml')) };
 }
 
 /** Tables the file doesn't define are found, and numbers or dates stored as text become real ones. */
@@ -579,6 +602,7 @@ function vbaOf(files: XlsxFiles | undefined, warnings: string[]): string | undef
 export function mergeImport(base: Workbook, res: ImportResult, replace: boolean): Workbook {
   let wb: Workbook = replace ? { ...base, sheets: [], tables: [], relationships: [], measures: [], reports: [], pivots: [] } : base;
   if (res.vbaProject && (replace || !wb.vbaProject)) wb = { ...wb, vbaProject: res.vbaProject };
+  if (replace) wb = { ...wb, protection: res.workbookProtection };
   const nameMap = new Map<string, string>();
   const newSheets = res.sheets.map(s => {
     const name = uniqueName(s.name, wb.sheets.map(x => x.name));

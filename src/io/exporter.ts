@@ -12,7 +12,7 @@ import { toCsv } from './csv';
 import { sparklineExtXml, addExtToWorksheetXml } from '../engine/objects';
 
 /** Rewrite structured references (Sales[Units], [@Price]) to A1 ranges. */
-import { writeSheetExtras, addVbaProject } from './xlsxExtras';
+import { writeSheetExtras, addVbaProject, protectionAndBreaksXml, needsProtectionXml, workbookXmlWithProtection } from './xlsxExtras';
 import { planCharts, helperSheetName, addNativeCharts } from './xlsxCharts';
 import { planPivots, addNativePivots } from './xlsxPivots';
 import { Model } from '../engine/model';
@@ -261,7 +261,7 @@ export async function exportXlsx(wb: Workbook, engine: CalcEngine, opts: ExportO
     charts.helperRows.forEach((row, r) => row.forEach((v, c) => { if (v !== null && v !== undefined && v !== '') ws.getCell(r + 1, c + 1).value = v as never; }));
   }
   let buf: BlobPart = await book.xlsx.writeBuffer() as ArrayBuffer;
-  if (wb.sheets.some(sh => sh.sparklines?.length) || charts.plans.length || pivots.some(p => p.native) || [...dynamic.values()].some(x => x.size) || otherNames.length || tables.length || wb.sheets.some(sh => sh.rowLevels || sh.colLevels)) {
+  if (wb.sheets.some(sh => sh.sparklines?.length) || charts.plans.length || pivots.some(p => p.native) || [...dynamic.values()].some(x => x.size) || otherNames.length || tables.length || wb.sheets.some(sh => sh.rowLevels || sh.colLevels || needsProtectionXml(sh)) || wb.protection?.structure) {
     const JSZip = ((await import('jszip')) as unknown as { default: typeof import('jszip') }).default;
     const zip = await JSZip.loadAsync(buf as ArrayBuffer);
     await addSparklines(zip, wb);
@@ -273,6 +273,15 @@ export async function exportXlsx(wb: Workbook, engine: CalcEngine, opts: ExportO
     for (const [i, sh] of wb.sheets.entries()) {
       const f = zip.file(`xl/worksheets/sheet${i + 1}.xml`);
       if (f && (sh.rowLevels || sh.colLevels)) zip.file(`xl/worksheets/sheet${i + 1}.xml`, outlineXml(await f.async('string'), sh));
+    }
+    // sheet protection (password hash and options), edit ranges, manual page breaks, and workbook structure protection
+    for (const [i, sh] of wb.sheets.entries()) {
+      const f = zip.file(`xl/worksheets/sheet${i + 1}.xml`);
+      if (f && needsProtectionXml(sh)) zip.file(`xl/worksheets/sheet${i + 1}.xml`, protectionAndBreaksXml(await f.async('string'), sh));
+    }
+    if (wb.protection?.structure) {
+      const f = zip.file('xl/workbook.xml');
+      if (f) zip.file('xl/workbook.xml', workbookXmlWithProtection(await f.async('string'), wb.protection));
     }
     buf = await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' }) as Uint8Array<ArrayBuffer>;
   }

@@ -6,6 +6,7 @@
 // immediately flows through to pivots and reports.
 
 import type { SavedQuery } from './queries';
+import type { SheetProtection, AllowEditRange, WorkbookProtection } from './protection';
 
 export type ErrorCode = '#NULL!' | '#DIV/0!' | '#VALUE!' | '#REF!' | '#NAME?' | '#NUM!' | '#N/A' | '#SPILL!' | '#CALC!' | '#CIRC!' | '#GETTING_DATA';
 
@@ -120,6 +121,11 @@ export interface Sheet {
   links?: Record<string, string>;        // "r:c" -> hyperlink URL
   protected?: boolean;                   // sheet protection (locked cells can't be edited)
   unlocked?: Record<string, boolean>;    // cells left editable on a protected sheet
+  protection?: SheetProtection;          // password hash and what is still allowed while protected (Review > Protect Sheet)
+  allowRanges?: AllowEditRange[];        // Review > Allow Edit Ranges: cells editable on the protected sheet
+  filterViews?: FilterView[];            // saved, named filter and sort states (Data > Filter views)
+  activeFilterView?: string;             // the filter view being shown; `filter` is then that view's filter
+  baseFilter?: AutoFilter | null;        // the sheet's own filter, kept aside while a filter view is shown
   charts?: SheetChart[];                 // charts floating over the cells
   objects?: SheetObject[];               // shapes, text boxes, pictures, slicers and timelines over the cells
   sparklines?: Sparkline[];              // tiny charts drawn inside cells
@@ -130,8 +136,20 @@ export interface Sheet {
   ignoredErrors?: Record<string, boolean>; // "r:c" -> error checking told to ignore this cell (green triangle)
 }
 
+/** A saved, named filter and sort (Google Sheets' filter views). */
+export interface FilterView {
+  id: string;
+  name: string;
+  filter: AutoFilter;
+  /** sort keys on absolute columns, applied to the rows under the filter's header */
+  sort?: { col: number; asc: boolean }[];
+}
+
 export interface PageSetup {
-  area?: Range;                          // print area (default: used range)
+  area?: Range;
+  /** manual page breaks: a new page starts at each of these rows / columns (Excel's rowBreaks / colBreaks) */
+  rowBreaks?: number[];
+  colBreaks?: number[];                          // print area (default: used range)
   orientation?: 'portrait' | 'landscape';
   paper?: 'a4' | 'letter' | 'legal' | 'a3';
   margins?: 'normal' | 'narrow' | 'wide';
@@ -139,7 +157,6 @@ export interface PageSetup {
   gridlines?: boolean;
   headings?: boolean;
   repeatRows?: number;                   // header rows repeated on every page
-  rowBreaks?: number[];                  // manual page breaks: each row starts a new printed page
   center?: boolean;
   /** header and footer text, left/centre/right; codes &[Page] &[Pages] &[Date] &[Time] &[Sheet] &[File] */
   header?: { l?: string; c?: string; r?: string };
@@ -620,6 +637,8 @@ export interface Workbook {
   automations?: Automation[];
   /** Watch Window: cells whose values are kept in view while working elsewhere */
   watches?: { sheetId: string; r: number; c: number }[];
+  /** Review > Protect Workbook */
+  protection?: WorkbookProtection;
   version: number;          // file format version
 }
 
