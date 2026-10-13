@@ -170,6 +170,7 @@ export function valueTitle(v: Value): string | undefined {
       '#DIV/0!': 'Division by zero.', '#N/A': 'Value not available (lookup found no match).', '#NAME?': 'Unknown function or name, or a formula syntax problem.',
       '#REF!': 'Invalid cell reference.', '#VALUE!': 'Wrong type of argument.', '#NUM!': 'Invalid number.', '#SPILL!': 'The result needs empty cells to spill into.',
       '#CIRC!': 'Circular reference: the formula refers to its own result.', '#CALC!': 'Calculation problem (empty array or chain too deep).',
+      '#BUSY!': 'The answer is still being worked out.', '#PYTHON!': 'The Python code failed.',
     };
     return `${v.code}: ${v.detail ? v.detail + '. ' : ''}${help[v.code] ?? ''}`;
   }

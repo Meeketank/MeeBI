@@ -7,7 +7,8 @@ import { version as PYODIDE_VERSION } from 'pyodide/package.json';
 import { useStore } from '../store/store';
 import { workbookApi, type MacroResult } from '../macros/runtime';
 import { buildSnapshot, applyOps } from './bridge';
-import type { PyOp, PyRunResult } from './core';
+import type { PyOp, PyRunResult, PyVisualData, PyVisualResult } from './core';
+import type { PyCellAnswer, PyCellJob } from '../engine/pyCells';
 
 export type PythonState = 'off' | 'starting' | 'ready' | 'running';
 export const usePython = create<{ state: PythonState }>(() => ({ state: 'off' }));
@@ -47,6 +48,25 @@ export function stopPython(reason = 'Stopped.') {
   for (const cb of pending.values()) cb({ ok: false, error: reason, ops: [], output: [] });
   pending.clear();
   usePython.setState({ state: 'off' });
+}
+
+const canRun = () => typeof Worker !== 'undefined' && typeof document !== 'undefined';
+
+/** One =PY() cell, run in the worker. */
+export async function runPyCell(job: PyCellJob): Promise<PyCellAnswer> {
+  if (!canRun()) return { ok: false, error: 'Python runs in the app only.' };
+  const r = await call({ type: 'cell', code: job.code, inputs: job.inputs, returnType: job.returnType }) as unknown as PyCellAnswer & { ok: boolean; error?: string };
+  if (!r.ok) return { ok: false, error: r.error ?? 'Python failed.', output: r.output };
+  if (usePython.getState().state === 'off' && worker) usePython.setState({ state: 'ready' });
+  return r;
+}
+
+/** A report's Python visual, run in the worker. */
+export async function runPyVisual(script: string, data: PyVisualData, size: { width: number; height: number }): Promise<PyVisualResult> {
+  if (!canRun()) return { ok: false, error: 'Python runs in the app only.', output: [] };
+  const r = await call({ type: 'visual', code: script, data, ...size }) as unknown as PyVisualResult;
+  if (usePython.getState().state === 'off' && worker) usePython.setState({ state: 'ready' });
+  return { ok: !!r.ok, png: r.png, error: r.error, missing: r.missing, output: r.output ?? [] };
 }
 
 export async function runPython(m: { name: string; code: string }): Promise<MacroResult & { result?: string }> {

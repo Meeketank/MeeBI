@@ -26,7 +26,13 @@ export const PY_API_DOC = `# Python runs on this computer, with no internet.
 #
 # print() shows in the output. The last line's value is shown too.
 # Reads see the workbook as it was when the script started.
-# A whole run is one Undo step (Ctrl+Z).`;
+# A whole run is one Undo step (Ctrl+Z).
+#
+# In a cell, as in Excel:  =PY("xl(""A1:C20"", headers=True)")
+#   xl() reads a range (a DataFrame with pandas, else a list of rows),
+#   the last line is the result and spills; #BUSY! while it runs,
+#   #PYTHON! with the message when it fails.
+# In a report, a Python visual draws \`dataset\` with matplotlib.`;
 
 export const PY_SAMPLES: { name: string; code: string }[] = [
   {

@@ -30,7 +30,7 @@ ChartJS.register(RadialLinearScale);
 
 export const EXTRA_TYPES: VisualType[] = ['filledMap', 'map', 'sankey', 'gantt', 'boxPlot', 'histogram', 'heatmap', 'bullet', 'radar', 'ribbon', 'keyInfluencers', 'qa'];
 /** New visuals that have no date drill-down (their axis is not a single category). */
-export const NO_DRILL: VisualType[] = ['filledMap', 'map', 'sankey', 'gantt', 'boxPlot', 'histogram', 'bullet', 'keyInfluencers', 'qa'];
+export const NO_DRILL: VisualType[] = ['filledMap', 'map', 'sankey', 'gantt', 'boxPlot', 'histogram', 'bullet', 'keyInfluencers', 'qa', 'python', 'rScript'];
 
 const plain = (f: FieldRef): FieldRef => ({ table: f.table, column: f.column, dateLevel: f.dateLevel });
 const num = (x: Value | undefined) => (typeof x === 'number' && Number.isFinite(x) ? x : null);

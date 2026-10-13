@@ -22,6 +22,7 @@ import { BLANK_KEY, type CatKey } from '../../engine/model';
 import { narrative } from '../../engine/insights';
 import { listItems } from '../../engine/conditions';
 import { ExtraVisual, EXTRA_TYPES } from './MoreVisuals';
+import { ScriptVisual } from './ScriptVisual';
 import { applyAnalytics, addTrendAndForecast, clusterLabels } from './analytics';
 import { useBigVisualQuery, useBigTotals } from './bigVisual';
 import { bigColumnTotals, bigTotalsVersion } from '../../engine/bigStats';
@@ -95,6 +96,7 @@ export function VisualBody(props: BodyProps) {
   if (v.type === 'matrix') return <MatrixVisual {...props} />;
   if (v.type === 'decomposition') return <DecompositionVisual {...props} />;
   if (EXTRA_TYPES.includes(v.type)) return <ExtraVisual {...props} />;
+  if (v.type === 'python' || v.type === 'rScript') return <ScriptVisual {...props} />;
   return <QueryVisual {...props} />;
 }
 

@@ -7,7 +7,7 @@
 
 import type { SavedQuery } from './queries';
 
-export type ErrorCode = '#NULL!' | '#DIV/0!' | '#VALUE!' | '#REF!' | '#NAME?' | '#NUM!' | '#N/A' | '#SPILL!' | '#CALC!' | '#CIRC!' | '#GETTING_DATA';
+export type ErrorCode = '#NULL!' | '#DIV/0!' | '#VALUE!' | '#REF!' | '#NAME?' | '#NUM!' | '#N/A' | '#SPILL!' | '#CALC!' | '#CIRC!' | '#GETTING_DATA' | '#BUSY!' | '#PYTHON!';
 
 export class CellError {
   constructor(public readonly code: ErrorCode, public readonly detail?: string) {}
@@ -419,7 +419,7 @@ export type VisualType =
   | 'card' | 'multiCard' | 'bar' | 'column' | 'stackedBar' | 'stackedColumn' | 'percentColumn'
   | 'line' | 'area' | 'combo' | 'pie' | 'donut' | 'scatter' | 'waterfall' | 'funnel' | 'gauge'
   | 'table' | 'matrix' | 'slicer' | 'text' | 'treemap' | 'narrative' | 'kpi' | 'decomposition'
-  | 'filledMap' | 'map' | 'sankey' | 'gantt' | 'boxPlot' | 'histogram' | 'heatmap' | 'bullet' | 'radar' | 'ribbon' | 'keyInfluencers' | 'qa';
+  | 'filledMap' | 'map' | 'sankey' | 'gantt' | 'boxPlot' | 'histogram' | 'heatmap' | 'bullet' | 'radar' | 'ribbon' | 'keyInfluencers' | 'qa' | 'python' | 'rScript';
 
 export interface VisualFilter {
   field: FieldRef;
@@ -472,6 +472,7 @@ export interface Visual {
     bins?: number;          // histogram: number of bins (automatic when empty)
     question?: string;      // Q&A visual: the question asked
     positive?: string;      // key influencers: the value whose share is analysed, for a text column
+    script?: string;        // Python (or R) visual: the script that draws it from `dataset`
   };
 }
 

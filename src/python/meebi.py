@@ -439,3 +439,116 @@ def set_table(name, data, index=True):
 def alert(message):
     """Show a short message when the script finishes."""
     _op(t="alert", message=str(message))
+
+
+# ── =PY() cells ──────────────────────────────────────────────────────────
+# xl("A1:B10", headers=True) reads a range of the sheet. The formula engine reads
+# every range the code names before it runs, so these are just looked up here.
+
+_xl_inputs = {}
+
+
+def _xl_key(ref):
+    return str(ref).replace("$", "").strip().lower()
+
+
+def _set_xl(inputs_json):
+    global _xl_inputs
+    _xl_inputs = {_xl_key(k): v for k, v in _json.loads(inputs_json).items()}
+
+
+def xl(ref, headers=False):
+    """A range, table or name of the workbook, as in Excel's Python in a cell:
+    a pandas DataFrame when pandas is there (headers=True takes the first row as
+    the column names), otherwise a list of rows. A single cell is its value."""
+    key = _xl_key(ref)
+    if key not in _xl_inputs:
+        raise KeyError(f'xl("{ref}"): write the reference as text right in the code, e.g. xl("A1:B10")')
+    rows = [[_from_cell(v) for v in row] for row in _xl_inputs[key]]
+    if not headers and len(rows) == 1 and len(rows[0]) == 1:
+        return rows[0][0]
+    try:
+        import pandas as pd
+    except ImportError:
+        return rows
+    if headers:
+        if not rows:
+            return pd.DataFrame()
+        cols = [str(h) if h is not None else f"Column{i + 1}" for i, h in enumerate(rows[0])]
+        return pd.DataFrame(rows[1:], columns=cols)
+    return pd.DataFrame(rows)
+
+
+def _describe(v):
+    t = type(v).__name__
+    if t == "DataFrame":
+        return f"DataFrame ({v.shape[0]} rows × {v.shape[1]} columns)"
+    if t == "Series":
+        return f"Series ({len(v)})"
+    if t == "ndarray":
+        return f"ndarray {tuple(v.shape)}"
+    if isinstance(v, (list, tuple, dict, set)):
+        return f"{t} ({len(v)})"
+    text = repr(v)
+    return text if len(text) <= 255 else text[:254] + "…"
+
+
+def _cell_result(v, return_type=1):
+    """A =PY() cell's result: one value, or rows that spill into the grid."""
+    if v is None:
+        return _json.dumps({"value": ""})
+    t = type(v).__name__
+    container = t in ("DataFrame", "Series", "ndarray", "Index") or isinstance(v, (list, tuple, dict, set, range))
+    if return_type == 0 and container:
+        return _json.dumps({"value": _describe(v)})
+    if t == "ndarray" and getattr(v, "ndim", 1) == 0:
+        return _json.dumps({"value": _cell(v.item())}, allow_nan=False)
+    if container:
+        if t in ("ndarray", "Index"):
+            v = v.tolist()
+        elif isinstance(v, (set, range)):
+            v = list(v)
+        if isinstance(v, (list, tuple)):
+            v = [x.tolist() if type(x).__name__ == "ndarray" else x for x in v]
+        return _json.dumps({"rows": _rows(v, True)}, allow_nan=False)
+    if t == "Figure":
+        return _json.dumps({"value": "Figure (use a Python visual in a report to see charts)"})
+    return _json.dumps({"value": _cell(v)}, allow_nan=False)
+
+
+# ── Python visuals in reports ─────────────────────────────────────────────
+
+def _dataset(data_json):
+    """The visual's fields as `dataset`: a pandas DataFrame when pandas is there,
+    otherwise a dict of columns (dataset["Region"] works the same way)."""
+    d = _json.loads(data_json)
+    cols = {}
+    for h, kind, col in zip(d["headers"], d["types"], d["cols"]):
+        cols[h] = [_from_cell(v, kind) for v in col]
+    try:
+        import pandas as pd
+    except ImportError:
+        return cols
+    df = pd.DataFrame(cols)
+    for h, kind in zip(d["headers"], d["types"]):
+        if kind == "date":
+            df[h] = pd.to_datetime(df[h], errors="coerce")
+    return df
+
+
+def _figure_png(width_px, height_px, dpi=96):
+    """The current matplotlib figure as a PNG (base64), or None when the script drew nothing."""
+    import base64
+    import io
+    import matplotlib.pyplot as plt
+    if not plt.get_fignums():
+        return None
+    fig = plt.gcf()
+    try:
+        fig.set_dpi(dpi)
+        fig.set_size_inches(max(1.0, width_px / dpi), max(1.0, height_px / dpi))
+        buf = io.BytesIO()
+        fig.savefig(buf, format="png", dpi=dpi)
+        return base64.b64encode(buf.getvalue()).decode("ascii")
+    finally:
+        plt.close("all")

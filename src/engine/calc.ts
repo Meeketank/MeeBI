@@ -47,6 +47,17 @@ function hasVolatile(n: Node): boolean {
   }
 }
 
+/** Whether a formula calls a function anywhere inside it. */
+function callsFn(n: Node, name: string): boolean {
+  switch (n.k) {
+    case 'call': return n.name === name || n.args.some(a => callsFn(a, name));
+    case 'bin': return callsFn(n.l, name) || callsFn(n.r, name);
+    case 'un': case 'pct': return callsFn(n.e, name);
+    case 'arr': return n.rows.some(r => r.some(x => callsFn(x, name)));
+    default: return false;
+  }
+}
+
 export interface TableColumnInfo { table: Table; sheet: Sheet; headers: string[] }
 
 export class CalcEngine {
@@ -62,6 +73,8 @@ export class CalcEngine {
   private cellDeps = new Map<FKey, Set<FKey>>();
   private rangeDeps = new Map<FKey, { sid: string; range: Range }[]>();
   private volatile = new Set<FKey>();
+  /** formulas that run Python (=PY): worked out again when a Python answer comes in */
+  private python = new Set<FKey>();
   private computing = new Set<FKey>();
   private depStack: Deps[] = [];
   private inSpillPass = false;
@@ -297,6 +310,14 @@ export class CalcEngine {
 
   get volatileCount() { return this.volatile.size; }
 
+  /** Formulas that run Python (=PY). */
+  get pythonCount() { return this.python.size; }
+
+  /** Work out the =PY() cells again: their answers from Python have come in. */
+  recalcPython() {
+    if (this.python.size) this.recalc([], [...this.python]);
+  }
+
   /** Recompute volatile functions (NOW, RAND…). */
   recalcVolatile() {
     this.recalc([], [...this.volatile]);
@@ -306,7 +327,7 @@ export class CalcEngine {
     valueConfig.dateOrder = wb.settings.dateOrder;
     this.setWorkbook(wb);
     this.values.clear(); this.spills.clear(); this.spillCover.clear(); this.blocked.clear();
-    this.deps.clear(); this.cellDeps.clear(); this.rangeDeps.clear(); this.volatile.clear();
+    this.deps.clear(); this.cellDeps.clear(); this.rangeDeps.clear(); this.volatile.clear(); this.python.clear();
     this.cycleCells.clear();
     const all: FKey[] = [];
     for (const s of wb.sheets) {
@@ -351,6 +372,7 @@ export class CalcEngine {
     }
     this.rangeDeps.delete(f);
     this.volatile.delete(f);
+    this.python.delete(f);
     const m = this.spills.get(f);
     const freed: FKey[] = [];
     if (m) {
@@ -478,6 +500,7 @@ export class CalcEngine {
         this.computing.delete(key);
       }
       if (deps.volatile || hasVolatile(ast)) { deps.volatile = true; this.volatile.add(key); }
+      if (callsFn(ast, 'PY')) this.python.add(key);
     }
     this.sandbox = sb;
     // register dependencies

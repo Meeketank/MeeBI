@@ -1,7 +1,7 @@
 // Bundles Python into the app so scripts run with no internet.
 //
 // Pyodide itself comes from the exact version pinned in package.json. The
-// packages scripts can import (NumPy, pandas, SciPy and what they need) are
+// packages scripts can import (NumPy, pandas, SciPy, matplotlib and what they need) are
 // downloaded once from Pyodide's own CDN for that same version, and every file
 // is checked against the SHA-256 in Pyodide's lock file before it is kept.
 // Everything lands in public/pyodide/v<version>/, so the web build and the
@@ -15,7 +15,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 
-const WANT = ['numpy', 'pandas', 'scipy'];
+const WANT = ['numpy', 'pandas', 'scipy', 'matplotlib'];
 const CORE = ['pyodide.mjs', 'pyodide.asm.mjs', 'pyodide.asm.wasm', 'python_stdlib.zip', 'pyodide-lock.json'];
 
 const sha256 = buf => crypto.createHash('sha256').update(buf).digest('hex');

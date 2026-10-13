@@ -5,6 +5,7 @@ import { Plus, X } from 'lucide-react';
 import type { Visual, VisualType } from '../../engine/types';
 import { Select, Checkbox, Field, TextInput, Btn } from '../common';
 import { REF_COLORS } from './analytics';
+import { ScriptEditor } from './ScriptVisual';
 
 /** Charts the analytics tab applies to. */
 export const ANALYTICS_TYPES: VisualType[] = ['column', 'bar', 'stackedColumn', 'stackedBar', 'percentColumn', 'line', 'area', 'combo', 'scatter'];
@@ -75,6 +76,8 @@ export function ExtraFormat({ v, fmtUpd }: { v: Visual; fmtUpd: (f: Partial<Fmt>
       return <Field label="Value to explain (text columns)" hint="For a text or yes/no column: which value's share to explain. Empty picks the yes value or the most common one."><TextInput value={v.format.positive ?? ''} placeholder="Automatic" onChange={e => fmtUpd({ positive: e.target.value || undefined }, 'Value to explain')} /></Field>;
     case 'qa':
       return <Field label="Question" hint="People can also type a new question on the visual itself."><TextInput value={v.format.question ?? ''} placeholder="e.g. sales by region" onChange={e => fmtUpd({ question: e.target.value || undefined }, 'Q&A question')} /></Field>;
+    case 'python': case 'rScript':
+      return <ScriptEditor v={v} fmtUpd={fmtUpd} />;
     case 'bullet':
       return <Checkbox checked={!!v.format.lowerIsBetter} onChange={b => fmtUpd({ lowerIsBetter: b || undefined }, 'Lower is better')} label="Lower is better (costs, days late)" className="flex" />;
     case 'filledMap': case 'map':

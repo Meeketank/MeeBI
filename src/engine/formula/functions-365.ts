@@ -2,10 +2,11 @@
 // online services. DETECTLANGUAGE works offline (writing system first, then
 // common words and letters for languages that share the Latin alphabet).
 // Those that truly need Microsoft's cloud (TRANSLATE, COPILOT, FIELDVALUE
-// of linked data types, PY) return #N/A with a note saying what to use
+// of linked data types) return #N/A with a note saying what to use
 // instead.
 
 import { type Value } from '../types';
+import { pyCellFunction } from '../pyCells';
 import { err, scalar, type FnImpl, type Result, type EvalContext, type FunctionRegistry } from './evaluator';
 
 interface Helpers {
@@ -79,7 +80,8 @@ export function register365(def: (names: string | string[], impl: FnImpl) => voi
   offline(['TRANSLATE'], 'TRANSLATE needs an online translation service, which MeeBI does not call. DETECTLANGUAGE works offline.');
   offline(['COPILOT'], 'COPILOT sends your prompt to Microsoft\'s online AI. In MeeBI ask in plain English with Auto > Ask a question instead.');
   offline(['FIELDVALUE'], 'FIELDVALUE reads Stocks and Geography data types, which come from Microsoft\'s online service. Import the figures as a table instead.');
-  offline(['PY'], 'PY runs Python in Microsoft\'s cloud. MeeBI runs Python on your own computer: Developer > Python.');
+  // Python in a cell runs on this computer, in the background Python worker
+  def('PY', pyCellFunction);
   offline(['IMPORTCSV', 'IMPORTTEXT'], 'A formula cannot read files from your disk in MeeBI. Use Data > Get data to load the file; it refreshes when you ask.');
 }
 
@@ -87,7 +89,7 @@ export const HELP_365: [string, string, string, string][] = [
   ['ECMA.CEILING', 'ECMA.CEILING(number, significance)', 'Rounds up to a multiple of significance (the Excel 2010 version of CEILING).', 'Compatibility'],
   ['FIELDVALUE', 'FIELDVALUE(value, field_name)', 'In Excel, a field of a Stocks or Geography data type. Those need Microsoft\'s online service, so MeeBI returns #N/A.', 'Lookup'],
   ['COPILOT', 'COPILOT(prompt, [context], ...)', 'In Excel, asks Microsoft\'s online AI. MeeBI never sends data away, so it returns #N/A: use Auto > Ask a question.', 'Text'],
-  ['PY', 'PY(code, return_type)', 'In Excel, Python run in Microsoft\'s cloud. MeeBI runs Python on your computer under Developer > Python, so PY returns #N/A.', 'Add-in'],
+  ['PY', 'PY(code, [return_type])', 'Runs Python on this computer. xl("A1:B10", headers=True) reads a range (a pandas DataFrame when pandas is bundled, else a list of rows); the last line is the result and spills into the grid. Shows #BUSY! while it runs and #PYTHON! with the message when it fails. return_type 0 shows a Python object\'s description instead of its values.', 'Add-in'],
   ['IMPORTCSV', 'IMPORTCSV(path, [skip_rows], [take_rows], [locale])', 'In Excel, reads a CSV file into the grid. In MeeBI use Data > Get data, which refreshes only when you ask.', 'Web'],
   ['IMPORTTEXT', 'IMPORTTEXT(path, [delimiter], [skip_rows], [take_rows], [encoding], [locale])', 'In Excel, reads a text file into the grid. In MeeBI use Data > Get data, which refreshes only when you ask.', 'Web'],
 ];

@@ -6,7 +6,7 @@ import {
   BarChart3, BarChartHorizontal, LineChart, AreaChart, PieChart, Donut, ScatterChart, Gauge, Table2, LayoutGrid, SlidersHorizontal, Type, Hash,
   Plus, Trash2, Copy, MoreHorizontal, Printer, Sparkles, Filter, FilterX, TableProperties, Maximize2, Layers, Rows, Download, ArrowUp, ArrowDownToLine, MessageSquare, PanelRight, LayoutDashboard, Wand2, ScrollText, Lightbulb,
   Target, Network, Palette, MonitorPlay, ImageDown, FileDown, ArrowLeft, MessageCircle, EyeOff, Timer, Check,
-  Globe, MapPin, Workflow, GanttChart, CandlestickChart, BarChart, Grid3x3, Radar, Waves, HelpCircle, AlignStartVertical,
+  Globe, MapPin, Workflow, GanttChart, CandlestickChart, BarChart, Grid3x3, Radar, Waves, HelpCircle, AlignStartVertical, Code2, Sigma,
 } from 'lucide-react';
 import { useStore, type CrossFilter } from '../../store/store';
 import { useUi } from '../../store/ui';
@@ -25,6 +25,7 @@ import { toCsv } from '../../io/csv';
 import { downloadBlob } from '../../io/exporter';
 import { exportPowerBiFile } from '../shell/fileActions';
 import { NO_DRILL, extraCsv } from './MoreVisuals';
+import { PY_VISUAL_SAMPLE, R_VISUAL_SAMPLE } from './ScriptVisual';
 import { ShowMeDialog } from './Recommend';
 import { ViewAsButton, useVisualExtras } from './reportExtras';
 import { usePlayAxis } from './PlayAxis';
@@ -69,10 +70,12 @@ const TYPES: { type: VisualType; icon: ReactNode }[] = [
   { type: 'gantt', icon: <GanttChart className="h-4 w-4" /> },
   { type: 'keyInfluencers', icon: <Lightbulb className="h-4 w-4 text-amber-500" /> },
   { type: 'qa', icon: <HelpCircle className="h-4 w-4" /> },
+  { type: 'python', icon: <Code2 className="h-4 w-4 text-sky-600" /> },
+  { type: 'rScript', icon: <Sigma className="h-4 w-4 text-slate-500" /> },
 ];
 
 /** Starting sizes (grid columns and rows) for visuals that need more room than the default. */
-const START_SIZE: Partial<Record<VisualType, [number, number]>> = { filledMap: [6, 9], map: [6, 9], sankey: [8, 9], gantt: [12, 8], keyInfluencers: [8, 9], qa: [6, 9], heatmap: [6, 8] };
+const START_SIZE: Partial<Record<VisualType, [number, number]>> = { filledMap: [6, 9], map: [6, 9], sankey: [8, 9], gantt: [12, 8], keyInfluencers: [8, 9], qa: [6, 9], heatmap: [6, 8], python: [6, 9], rScript: [6, 9] };
 
 type Mode = 'edit' | 'present' | 'kiosk';
 
@@ -180,6 +183,7 @@ export function ReportView() {
     ...(type === 'decomposition' ? { layout: { x: 0, y: page.visuals.reduce((m, x) => Math.max(m, x.layout.y + x.layout.h), 0), w: 12, h: 10 } } : {}),
     ...(START_SIZE[type] ? { layout: { x: 0, y: page.visuals.reduce((m, x) => Math.max(m, x.layout.y + x.layout.h), 0), w: START_SIZE[type]![0], h: START_SIZE[type]![1] } } : {}),
     ...(type === 'qa' ? { title: 'Q&A' } : {}),
+    ...(type === 'python' || type === 'rScript' ? { format: { showLegend: true, script: type === 'python' ? PY_VISUAL_SAMPLE : R_VISUAL_SAMPLE } } : {}),
   });
   const activeFilters = page.visuals.filter(v => v.type === 'slicer' && v.filters.some(f => f.values?.length || f.op)).length + (cross ? 1 : 0);
 
@@ -598,6 +602,7 @@ function autoTitle(v: Visual, model: ReturnType<typeof useStore.getState>['model
   if (v.type === 'keyInfluencers') return col ? `What influences ${col}` : 'Key influencers';
   if (v.type === 'gantt') return v.category[0] ? `${model.fieldLabel(v.category[0])} timeline` : '';
   if (v.type === 'qa') return 'Q&A';
+  if (v.type === 'python' || v.type === 'rScript') return VISUAL_LABEL[v.type];
   if (!vals.length) return v.category.map(c => model.fieldLabel(c)).join(', ');
   const by = v.category.map(c => model.fieldLabel(c)).concat(v.series ? [model.fieldLabel(v.series)] : []);
   return `${vals.join(', ')}${by.length ? ' by ' + by.join(' and ') : ''}${v.multiples ? `, for each ${model.fieldLabel(v.multiples)}` : ''}`;

@@ -9,6 +9,7 @@ import { fetchFxRates } from '../engine/currency';
 import { formatValue } from '../engine/format';
 import { CalcEngine } from '../engine/calc';
 import { whenBigFormulasWanted, takeBigFormulaQuestions, putBigFormulaAnswer } from '../engine/bigFormulas';
+import { whenPyCellsWanted, takePyCellJobs, putPyCellAnswer, type PyCellAnswer, type PyCellJob } from '../engine/pyCells';
 import { CellError, type Value } from '../engine/types';
 import { Model } from '../engine/model';
 import { syncSlicers } from '../engine/reportOps';
@@ -1521,6 +1522,26 @@ whenBigFormulasWanted(() => {
     const { engine } = useStore.getState();
     engine.recalcVolatile();
     useStore.setState({ gen: engine.generation });
+  })();
+});
+
+// =PY() cells run in the background Python worker, one after another; each cell
+// shows #BUSY! until its answer is in, and is worked out again then.
+whenPyCellsWanted(() => {
+  void (async () => {
+    const jobs = takePyCellJobs();
+    if (!jobs.length) return;
+    let run: (j: PyCellJob) => Promise<PyCellAnswer>;
+    try { run = (await import('../python/run')).runPyCell; }
+    catch (e) { run = async () => ({ ok: false, error: `Python could not start: ${(e as Error).message}` }); }
+    await Promise.all(jobs.map(async j => {
+      let a: PyCellAnswer;
+      try { a = await run(j); } catch (e) { a = { ok: false, error: (e as Error).message }; }
+      putPyCellAnswer(j.key, a);
+      const { engine } = useStore.getState();
+      engine.recalcPython();
+      useStore.setState({ gen: engine.generation });
+    }));
   })();
 });
 
