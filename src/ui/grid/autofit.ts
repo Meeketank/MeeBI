@@ -3,17 +3,17 @@ import { DEFAULT_COL_WIDTH, DEFAULT_ROW_HEIGHT, getStyle } from '../../engine/wo
 import { formatValue } from '../../engine/format';
 import { usedExtent } from '../../engine/workbook';
 
-const MAX_ROWS = 5000, MAX_COLS = 200, MAX_W = 800, MIN_CONTENT_W = 64, MAX_H = 400;
+const MAX_W = 800, MIN_CONTENT_W = 64, MAX_H = 400;
 
 let ctx: CanvasRenderingContext2D | null = null;
-function measure(text: string, font: string): number {
+export function measure(text: string, font: string): number {
   if (!ctx && typeof document !== 'undefined') ctx = document.createElement('canvas').getContext('2d');
   if (!ctx) return text.length * 7.5;
   ctx.font = font;
   return ctx.measureText(text).width;
 }
 
-const fontFor = (st: ReturnType<typeof getStyle>) => `${st?.i ? 'italic ' : ''}${st?.b ? 'bold ' : ''}${Math.round((st?.fs ?? 11) * 1.2)}px ${st?.ff ? `"${st.ff}", ` : ''}"Inter Variable", Inter, system-ui, sans-serif`;
+export const fontFor = (st: ReturnType<typeof getStyle>) => `${st?.i ? 'italic ' : ''}${st?.b ? 'bold ' : ''}${Math.round((st?.fs ?? 11) * 1.2)}px ${st?.ff ? `"${st.ff}", ` : ''}"Inter Variable", Inter, system-ui, sans-serif`;
 const lineHeight = (st: ReturnType<typeof getStyle>) => Math.round((st?.fs ?? 11) * 1.2 * 1.3);
 
 /** Cells covered by a merge are left out: their text belongs to the whole merged area. */
@@ -32,9 +32,12 @@ export function fitColumnWidths(
   const maxTableEnd = tables
     .filter(t => t.sheetId === sheet.id)
     .reduce((m, t) => Math.max(m, t.endRow + 1), 0);
-  const rows = Math.min(Math.max(usedExtent(sheet).rows, sheet.rows.length, maxTableEnd), MAX_ROWS);
+  // every row, as Excel does: a long value or a total far down the column counts too
+  const rows = Math.max(usedExtent(sheet).rows, sheet.rows.length, maxTableEnd + 1);
 
-  for (const c of cols.slice(0, MAX_COLS)) {
+  const usedCols = Math.max(usedExtent(sheet).cols, ...tables.filter(t => t.sheetId === sheet.id).map(t => t.c2 + 1));
+  for (const c of cols) {
+    if (c >= usedCols) { out[c] = sheet.colWidths[c] ?? DEFAULT_COL_WIDTH; continue; }
     let maxW = 0;
     let hasContent = false;
 
@@ -62,6 +65,8 @@ export function fitColumnWidths(
         const widestWord = words.length ? Math.max(...words.map(w => measure(w, font))) : measure(text, font);
         maxW = Math.max(maxW, widestWord + cellPad + indentPx + filterRoom);
       } else {
+        // no character is narrower than about 3px, so text too short to beat the widest so far is not measured
+        if (text.length * 3 + cellPad + indentPx + filterRoom <= maxW) continue;
         const widest = Math.max(...text.split('\n').map(line => measure(line, font)));
         maxW = Math.max(maxW, widest + cellPad + indentPx + filterRoom);
       }
@@ -96,8 +101,10 @@ function wrappedLines(text: string, font: string, width: number): number {
 /** The height each row needs: taller fonts, line breaks and wrapped text. Rows that need no more than the default get `undefined`. */
 export function fitRowHeights(sheet: Sheet, rows: number[], value: (r: number, c: number) => Value | null | undefined): Record<number, number | undefined> {
   const out: Record<number, number | undefined> = {};
-  const cols = Math.min(usedExtent(sheet).cols, MAX_COLS);
-  for (const r of rows.slice(0, 5000)) {
+  const ext = usedExtent(sheet);
+  const cols = ext.cols;
+  for (const r of rows) {
+    if (r >= ext.rows) { out[r] = undefined; continue; }
     let h = DEFAULT_ROW_HEIGHT;
     for (let c = 0; c < cols; c++) {
       if (sheet.hiddenCols[c]) continue;
@@ -130,7 +137,7 @@ export function fitTargets(idx: number, lo: number, hi: number, more: [number, n
   const spans: [number, number][] = [[lo, hi], ...more];
   if (!spans.some(([a, b]) => idx >= a && idx <= b) || (spans.length === 1 && hi <= lo)) return [idx];
   const out = new Set<number>();
-  for (const [a, b] of spans) for (let i = a; i <= b && out.size < 2000; i++) out.add(i);
+  for (const [a, b] of spans) for (let i = a; i <= b && out.size < 1_100_000; i++) out.add(i);
   return [...out].sort((x, y) => x - y);
 }
 
