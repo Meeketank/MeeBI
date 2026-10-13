@@ -67,6 +67,8 @@ export interface CellStyle {
   grad?: { c1: string; c2: string; dir: 'h' | 'v' | 'up' | 'down' | 'center' };
   /** hide the formula in the formula bar when the sheet is protected */
   hideFx?: boolean;
+  /** checkbox cell (Insert → Checkbox): TRUE and FALSE show as a box that a click or Space ticks */
+  cb?: boolean;
 }
 
 export type FilterCriterion =
@@ -84,7 +86,9 @@ export type CondFormatInput =
   | { kind: 'rule'; range: Range; op: CondOp; value: string; value2?: string; style: CellStyle }
   | { kind: 'scale'; range: Range; min: string; mid?: string; max: string }
   | { kind: 'bar'; range: Range; color: string }
-  | { kind: 'icons'; range: Range; set: IconSet; reverse?: boolean };
+  | { kind: 'icons'; range: Range; set: IconSet; reverse?: boolean }
+  /** "Use a formula to determine which cells to format": written for the range's top-left cell, shifted like a copy for the others */
+  | { kind: 'formula'; range: Range; formula: string; style: CellStyle };
 /** Conditional-format icon sets (Home → Conditional formatting → Icon sets). */
 export type IconSet = 'arrows3' | 'arrows4' | 'arrows5' | 'triangles3' | 'traffic3' | 'signs3' | 'symbols3' | 'flags3' | 'stars3' | 'ratings4' | 'ratings5' | 'quarters5';
 export type CondFormat = CondFormatInput & { id: string };
@@ -123,6 +127,7 @@ export interface Sheet {
   scriptOutput?: boolean;                // made by a Python script's meebi.set_table (the next run replaces it)
   rowLevels?: Record<number, number>;    // Group/outline level of each grouped row (1 to 7)
   colLevels?: Record<number, number>;    // Group/outline level of each grouped column
+  ignoredErrors?: Record<string, boolean>; // "r:c" -> error checking told to ignore this cell (green triangle)
 }
 
 export interface PageSetup {

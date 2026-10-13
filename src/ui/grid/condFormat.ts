@@ -1,9 +1,10 @@
-// Conditional formatting evaluation (highlight rules, colour scales, data bars).
+// Conditional formatting evaluation (highlight rules, colour scales, data bars, formula rules).
 
-import type { Sheet, Value, CellStyle, CondFormat, IconSet } from '../../engine/types';
+import type { Sheet, Value, CellStyle, CondFormat, IconSet, Range } from '../../engine/types';
 import { isError } from '../../engine/types';
-import { makeConditionTest } from '../../engine/model';
-import { inRange } from '../../engine/address';
+import { makeConditionTest, COND_LABEL } from '../../engine/model';
+import { inRange, rangeToA1 } from '../../engine/address';
+import { shiftFormula } from '../../engine/formula/parser';
 
 export interface CfResult { style?: CellStyle; bar?: { pct: number; color: string }; icon?: { glyph: string; color: string } }
 
@@ -29,12 +30,51 @@ function mix(a: string, b: string, t: number): string {
   return '#' + pa.map((x, i) => Math.round(x + (pb[i] - x) * t).toString(16).padStart(2, '0')).join('');
 }
 
-export function buildCondFormats(sheet: Sheet, getValue: (r: number, c: number) => Value): (r: number, c: number, v: Value) => CfResult | null {
+/** A formula rule's formula as it reads for cell (r, c): written for the range's top-left cell, shifted like a copy. */
+export function cfFormulaAt(formula: string, range: Range, r: number, c: number): string {
+  const f = formula.trim().startsWith('=') ? formula.trim() : '=' + formula.trim();
+  return shiftFormula(f, r - range.r1, c - range.c1);
+}
+
+/** Excel formats the cell when the formula gives TRUE or a number other than 0. */
+export const cfTruthy = (v: Value): boolean => v === true || (typeof v === 'number' && v !== 0);
+
+/** Works out a formula as if it sat in (r, c) of the sheet. */
+export type CfEval = (formula: string, r: number, c: number) => Value;
+
+/** One line describing a rule, for the Manage rules list. */
+export function cfDescription(cf: CondFormat): string {
+  switch (cf.kind) {
+    case 'rule': return `Cell value ${COND_LABEL[cf.op] ?? cf.op}${cf.value ? ' ' + cf.value : ''}${cf.op === 'between' && cf.value2 ? ' and ' + cf.value2 : ''}`;
+    case 'formula': return `Formula: ${cf.formula.startsWith('=') ? cf.formula : '=' + cf.formula}`;
+    case 'scale': return cf.mid ? 'Graded colour scale (3 colours)' : 'Graded colour scale';
+    case 'bar': return 'Data bar';
+    case 'icons': return `Icon set: ${ICON_SETS[cf.set]?.label ?? cf.set}`;
+  }
+}
+
+/** Where a rule applies, as A1 text. */
+export const cfRangeText = (cf: CondFormat) => rangeToA1(cf.range);
+
+export function buildCondFormats(sheet: Sheet, getValue: (r: number, c: number) => Value, evalAt?: CfEval): (r: number, c: number, v: Value) => CfResult | null {
   if (!sheet.condFormats.length) return () => null;
+  // formula rules: one answer per cell while the values stay the same (this function is rebuilt when they change)
+  const formulaHits = new Map<string, boolean>();
+  const formulaHit = (cf: Extract<CondFormat, { kind: 'formula' }>, r: number, c: number): boolean => {
+    if (!evalAt) return false;
+    const key = `${cf.id}|${r}|${c}`;
+    let hit = formulaHits.get(key);
+    if (hit === undefined) {
+      try { hit = cfTruthy(evalAt(cfFormulaAt(cf.formula, cf.range, r, c), r, c)); } catch { hit = false; }
+      if (formulaHits.size > 50_000) formulaHits.clear();
+      formulaHits.set(key, hit);
+    }
+    return hit;
+  };
   const compiled = sheet.condFormats.map((cf: CondFormat) => {
     const nums: number[] = [];
     const counts = new Map<string, number>();
-    const needStats = cf.kind !== 'rule' || ['top10', 'bottom10', 'top10pct', 'bottom10pct', 'aboveAvg', 'belowAvg', 'duplicate', 'unique'].includes(cf.op);
+    const needStats = cf.kind === 'rule' ? ['top10', 'bottom10', 'top10pct', 'bottom10pct', 'aboveAvg', 'belowAvg', 'duplicate', 'unique'].includes(cf.op) : cf.kind !== 'formula';
     if (needStats) {
       const r2 = Math.min(cf.range.r2, sheet.rows.length - 1);
       for (let r = cf.range.r1; r <= r2; r++) for (let c = cf.range.c1; c <= cf.range.c2; c++) {
@@ -73,6 +113,8 @@ export function buildCondFormats(sheet: Sheet, getValue: (r: number, c: number) 
       if (!inRange(cf.range, r, c)) continue;
       if (cf.kind === 'rule') {
         if (test(v)) out = { ...(out || {}), style: { ...(out?.style || {}), ...cf.style } };
+      } else if (cf.kind === 'formula') {
+        if (formulaHit(cf, r, c)) out = { ...(out || {}), style: { ...(out?.style || {}), ...cf.style } };
       } else if (cf.kind === 'scale' && typeof v === 'number') {
         const t = max === min ? 0.5 : (v - min) / (max - min);
         const bg = cf.mid ? (t < 0.5 ? mix(cf.min, cf.mid, t * 2) : mix(cf.mid, cf.max, (t - 0.5) * 2)) : mix(cf.min, cf.max, t);

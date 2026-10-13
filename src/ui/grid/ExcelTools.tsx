@@ -2,7 +2,7 @@
 // dialog for the Excel tools in toolActions.ts.
 
 import { useMemo, useState, type ReactNode } from 'react';
-import { ListPlus, ListMinus, ChevronsDownUp, ChevronsUpDown, Eraser, Sigma, Eye, Footprints, X, Trash2, Layers } from 'lucide-react';
+import { ListPlus, ListMinus, ChevronsDownUp, ChevronsUpDown, Eraser, Sigma, Eye, Footprints, X, Trash2, Layers, AlertTriangle } from 'lucide-react';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { Menu, MenuTrigger, Modal, Btn, type MenuItem } from '../common';
@@ -62,10 +62,12 @@ export function OutlineRibbon({ Group, Big }: { Group: GroupC; Big: BigC }) {
 /** Formulas tab, Auditing: Evaluate Formula and Watch Window. */
 export function AuditingExtras({ Big }: { Big: BigC }) {
   const open = useWatch(s => s.open);
+  const checking = useUi(s => s.errorChecking);
   return (
     <>
       <Big icon={<Footprints className="h-4 w-4" />} label="Evaluate formula" title="Work the formula out one step at a time" onClick={() => useUi.getState().open('evaluate')} />
       <Big icon={<Eye className="h-4 w-4" />} label="Watch window" active={open} title="Keep an eye on cells while you work elsewhere" onClick={() => useWatch.getState().set(!open)} />
+      <Big icon={<AlertTriangle className="h-4 w-4 text-green-700" />} label="Error checking" active={checking} title="Background error checking: a green triangle marks numbers stored as text and formulas that don't match their neighbours" onClick={() => useUi.getState().setErrorChecking(!checking)} />
     </>
   );
 }

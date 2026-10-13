@@ -6,6 +6,8 @@
 
 import type { CellStyle, CondFormat, CondOp, IconSet, PageSetup, Range, Sheet, Workbook } from '../engine/types';
 import { parseRange, rangeToA1, newId, cellKey } from '../engine/address';
+import { shiftFormula } from '../engine/formula/parser';
+import { toFileFormula, fromFileFormula } from './xlsxFormulas';
 
 const attr = (tag: string, name: string): string | undefined => new RegExp(`\\b${name}="([^"]*)"`).exec(tag)?.[1];
 const unxml = (t: string) => t.replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
@@ -82,6 +84,19 @@ export function parseCondFormats(sheetXml: string, dxfs: CellStyle[]): CondForma
         const tag = /<iconSet\b[^>]*>/.exec(body)?.[0] ?? '';
         const set = ICONS_IN[attr(tag, 'iconSet') ?? '3TrafficLights1'] ?? 'traffic3';
         make = range => ({ id: newId('cf'), kind: 'icons', range, set, reverse: attr(tag, 'reverse') === '1' || undefined });
+      } else if (type === 'expression' && formulas[0]) {
+        // "Use a formula": written for the first range's top-left cell; each further range gets it shifted to its own corner
+        const f = '=' + fromFileFormula(unxml(formulas[0]).trim());
+        const first = ranges[0];
+        make = range => {
+          const own = first ? shiftFormula(f, range.r1 - first.r1, range.c1 - first.c1) : f;
+          // the blank / not blank rules MeeBI writes come back as themselves
+          const tl = rangeToA1({ ...range, r2: range.r1, c2: range.c1 });
+          const blank = own.replace(/\$/g, '').toUpperCase();
+          if (blank === `=LEN(TRIM(${tl}))=0`) return { id: newId('cf'), kind: 'rule', range, op: 'blank', value: '', style };
+          if (blank === `=LEN(TRIM(${tl}))>0`) return { id: newId('cf'), kind: 'rule', range, op: 'notBlank', value: '', style };
+          return { id: newId('cf'), kind: 'formula', range, formula: own, style };
+        };
       }
       if (make) for (const r of ranges) out.push(make(r));
     }
@@ -200,6 +215,7 @@ export function cfRuleOut(cf: CondFormat, priority: number): Record<string, unkn
     return { type: 'colorScale', priority, cfvo, color };
   }
   if (cf.kind === 'bar') return { type: 'dataBar', priority, cfvo: [{ type: 'min' }, { type: 'max' }], color: { argb: argb(cf.color) }, gradient: true };
+  if (cf.kind === 'formula') return { type: 'expression', priority, style: dxfOut(cf.style), formulae: [toFileFormula(cf.formula.replace(/^=/, ''))] };
   if (cf.kind === 'icons') return { type: 'iconSet', priority, iconSet: ICONS_OUT[cf.set] ?? '3TrafficLights1', reverse: !!cf.reverse, cfvo: [{ type: 'percent', value: 0 }, { type: 'percent', value: 33 }, { type: 'percent', value: 67 }] };
   const style = dxfOut(cf.style);
   const op = cf.op;

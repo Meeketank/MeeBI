@@ -14,6 +14,7 @@ import { formatValue } from '../../engine/format';
 import { isError } from '../../engine/types';
 import { cellKey, colToLetters, rangeToA1, parseRange } from '../../engine/address';
 import { buildCondFormats } from './condFormat';
+import { scalar } from '../../engine/formula/evaluator';
 import { TABLE_THEMES } from './Grid';
 import { dataForChart } from '../../engine/sheetChart';
 import { borderCss, fillCss, textDecoCss, textAlignCss, textSpanCss } from './cellCss';
@@ -45,7 +46,7 @@ export function pageContentWidth(ps: ReturnType<typeof defaultPageSetup>) {
 function SheetTable({ wb, engine, sheet, ps }: { wb: Workbook; engine: CalcEngine; sheet: Sheet; ps: ReturnType<typeof defaultPageSetup> }) {
   const rg = printRange(sheet);
   const getValue = (r: number, c: number) => engine.getValue(sheet.id, r, c);
-  const cf = buildCondFormats(sheet, getValue);
+  const cf = buildCondFormats(sheet, getValue, (f, r, c) => scalar(engine.evaluateFormula(f, sheet.id, r, c)));
   const cols: number[] = [], rows: number[] = [];
   for (let c = rg.c1; c <= rg.c2; c++) if (!sheet.hiddenCols[c]) cols.push(c);
   for (let r = rg.r1; r <= Math.min(rg.r2, rg.r1 + 20000); r++) if (!sheet.hiddenRows[r]) rows.push(r);

@@ -28,12 +28,13 @@ import { isDateFormat } from '../../engine/format';
 import type { BigSource } from '../../io/duck';
 import { setBigBridge, type BigBridge, type FindOptions } from '../../store/bigBridge';
 import { validationAt, checkValidation, errorStyleOf } from '../../engine/validation';
-import { bigRules, bigRuleStats, bigCellFormat } from './bigCondFormat';
+import { bigRules, bigRuleStats, bigCellFormat, bigFormulaText } from './bigCondFormat';
 import { currencyFormat, defaultCurrencyCode } from '../../engine/currency';
 import { insertChart } from '../grid/SheetCharts';
 import { appShortcut } from '../grid/appKeys';
 import { measure } from '../grid/autofit';
-import type { BigEdit, CondOp } from '../../engine/types';
+import type { BigEdit, CondFormat, CondOp } from '../../engine/types';
+import { cfTruthy } from '../grid/condFormat';
 
 const BASE_ROW_H = 24;
 const PAGE = 256;
@@ -394,10 +395,27 @@ export function BigTableView({ table }: { table: Table }) {
     void bigRuleStats(table, rules).then(m => { if (live) setRuleStats(m); }).catch(() => undefined);
     return () => { live = false; };
   }, [rules, open, bigVersion(big)]); // eslint-disable-line react-hooks/exhaustive-deps
+  // formula rules: the row's own cells swapped for its values, worked out like a sheet formula (one answer per text)
+  const formulaAnswers = useRef(new Map<string, boolean>());
+  useEffect(() => { formulaAnswers.current.clear(); }, [rules, bigVersion(big)]); // eslint-disable-line react-hooks/exhaustive-deps
+  const formulaHit = (pos: number, j: number, row: Raw[] | null) => (cf: Extract<CondFormat, { kind: 'formula' }>): boolean => {
+    const text = bigFormulaText(table, cf, pos, j, row, sheetOf?.name);
+    if (!text) return false;
+    const key = `${table.headerRow + 1 + pos}|${table.c1 + j}|${text}`;
+    let hit = formulaAnswers.current.get(key);
+    if (hit === undefined) {
+      const res = useStore.getState().engine.evaluateFormula(text, table.sheetId, table.headerRow + 1 + pos, table.c1 + j);
+      const v = res instanceof Matrix ? res.rows[0]?.[0] ?? null : res;
+      hit = cfTruthy(v);
+      if (formulaAnswers.current.size > 20_000) formulaAnswers.current.clear();
+      formulaAnswers.current.set(key, hit);
+    }
+    return hit;
+  };
   /** A cell's look: its column's format, then its conditional formatting. */
-  const cellLook = (c: number, v: Raw): { css: React.CSSProperties; icon?: { glyph: string; color: string } } => {
+  const cellLook = (c: number, v: Raw, pos = 0, row: Raw[] | null = null): { css: React.CSSProperties; icon?: { glyph: string; color: string } } => {
     if (c >= big.columns.length) return { css: {} };
-    const cf = rules.length ? bigCellFormat(table, rules, ruleStats, c, v) : null;
+    const cf = rules.length ? bigCellFormat(table, rules, ruleStats, c, v, formulaHit(pos, c, row)) : null;
     if (!cf) return { css: cssOf(c) };
     const css = cssOf(c, cf.style ? { ...(styleOf(c) ?? {}), ...cf.style } : styleOf(c));
     if (cf.bar) css.background = `linear-gradient(90deg, ${cf.bar.color}99 ${Math.round(cf.bar.pct * 100)}%, transparent ${Math.round(cf.bar.pct * 100)}%)`;
@@ -1374,7 +1392,7 @@ export function BigTableView({ table }: { table: Table }) {
                       </div>
                     );
                   }
-                  const look = r && !spare ? cellLook(c, v) : { css: {} as React.CSSProperties };
+                  const look = r && !spare ? cellLook(c, v, i, r) : { css: {} as React.CSSProperties };
                   return (
                     <div key={c} data-active={here ? '1' : undefined} onMouseDown={e => cellDown(e, i, c)} onMouseEnter={() => cellEnter(i, c)} onDoubleClick={() => startEdit(i, c)} onContextMenu={e => cellMenu(e, i, c)}
                       className={cx('shrink-0 cursor-cell select-none truncate border-r border-slate-100 px-2 leading-6', multi && inRect(i, c) && !here && 'bg-blue-100/60', typeof v === 'number' && 'text-right tabular-nums', !r && 'text-slate-300', here && 'outline outline-2 -outline-offset-2 outline-blue-500')} style={{ ...stick(c), width: widths[c], ...zs, ...(noGrid ? { borderRightColor: 'transparent' } : {}), ...look.css, display: hiddenCol(c) ? 'none' : undefined }}>

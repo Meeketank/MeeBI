@@ -1,6 +1,6 @@
 import { readableOn } from '../../engine/color';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, ChevronDown, Filter as FilterIcon } from 'lucide-react';
+import { AlertTriangle, Check, ChevronDown, Filter as FilterIcon } from 'lucide-react';
 import { currencyFormat, defaultCurrencyCode } from '../../engine/currency';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
@@ -23,6 +23,8 @@ import { SheetObjectLayer, SparklineSvg } from './SheetObjects';
 import { fitColumnWidths, fitRowHeights, fitTargets, withColWidths, withRowHeights } from './autofit';
 import { formatValue } from '../../engine/format';
 import { isFormula } from '../../engine/formula/parser';
+import { cellIssue, issueText, type CellIssue } from '../../engine/errorCheck';
+import { scalar } from '../../engine/formula/evaluator';
 import { cellImage, imageCss } from '../../engine/cellImage';
 import { OutlineMark } from './ExcelTools';
 import { Popover, closedJustNowBy, type AnchorRect } from '../common';
@@ -83,6 +85,7 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
   const trace = useUi(s => s.traceCells);
   const arrows = useUi(s => s.arrows);
   const painter = useUi(s => s.formatPainter);
+  const errorChecking = useUi(s => s.errorChecking);
   const edit = useEdit();
   const store = useStore.getState;
   // in a split window only the pane being worked in edits, answers shortcuts and global requests
@@ -107,6 +110,8 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
   // the note or comment card shown next to a cell (hovered, or pinned open to reply)
   const [card, setCard] = useState<{ r: number; c: number; pinned: boolean; compose?: boolean } | null>(null);
   const hoverTimer = useRef(0);
+  // the menu of the active cell's error-checking button
+  const [issueMenu, setIssueMenu] = useState<{ x: number; y: number; r: number; c: number; issue: CellIssue } | null>(null);
 
   const sid = sheet.id;
   const getValue = useCallback((r: number, c: number) => engine.getValue(sid, r, c), [engine, sid, gen]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -114,7 +119,7 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
   const hidden = useMemo(() => filterHiddenRows(sheet, getValue), [sheet.filter, sheet.rows, getValue]); // eslint-disable-line react-hooks/exhaustive-deps
   const cols = useMemo(() => colAxis(sheet, zoom), [sheet.colWidths, sheet.hiddenCols, sheet.colCount, zoom]); // eslint-disable-line react-hooks/exhaustive-deps
   const rows = useMemo(() => rowAxis(sheet, hidden, zoom), [sheet.rowHeights, sheet.hiddenRows, sheet.rowCount, hidden, zoom]); // eslint-disable-line react-hooks/exhaustive-deps
-  const cf = useMemo(() => buildCondFormats(sheet, getValue), [sheet.condFormats, getValue]); // eslint-disable-line react-hooks/exhaustive-deps
+  const cf = useMemo(() => buildCondFormats(sheet, getValue, (f, r, c) => scalar(engine.evaluateFormula(f, sid, r, c))), [sheet.condFormats, getValue]); // eslint-disable-line react-hooks/exhaustive-deps
   const sparkAt = useMemo(() => new Map((sheet.sparklines ?? []).map(sp => [cellKey(sp.at.r, sp.at.c), sp])), [sheet.sparklines]);
   const sheetTables = useMemo(() => tables.filter(t => t.sheetId === sid), [tables, sid]);
   const mergeInfo = useMemo(() => {
@@ -377,6 +382,8 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
       dragRef.current = { kind: 'select', anchor: { r: e.shiftKey ? sel.anchor.r : hit.r, c: 0 }, area: 'row', keep: e.shiftKey };
       return;
     }
+    // a click on a checkbox ticks it (the cell is selected too)
+    if (e.button === 0 && !e.shiftKey && target.closest('[data-cb]')) { select({ r: hit.r, c: hit.c }); store().toggleCheckboxes(sid, [{ r: hit.r, c: hit.c }]); return; }
     // Shift+click (and Ctrl+Shift+click) stretches the current block and keeps the other blocks
     if (e.shiftKey) { store().select(sid, sel.anchor, { r: hit.r, c: hit.c }, true); dragRef.current = { kind: 'select', anchor: sel.anchor, area: 'cell', keep: true }; return; }
     select({ r: hit.r, c: hit.c });
@@ -608,6 +615,48 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
     ensureVisible(focus.r, focus.c);
   };
 
+  /** The checkbox cells of the selection (Space ticks them), within the data. */
+  const checkboxCells = () => {
+    const out: { r: number; c: number }[] = [];
+    const lastRow = Math.max(sel.anchor.r, sheet.rows.length - 1);
+    for (const rg of store().selectedRanges(sid)) {
+      for (let r = rg.r1; r <= Math.min(rg.r2, lastRow) && out.length < 100_000; r++) for (let c = rg.c1; c <= rg.c2; c++) if (getStyle(sheet, r, c)?.cb) out.push({ r, c });
+    }
+    return out;
+  };
+
+  /** The error-checking menu's fixes, for every selected cell with the same kind of issue. */
+  const fixIssue = (r: number, c: number, issue: CellIssue, how: 'fix' | 'ignore') => {
+    const cells: { r: number; c: number; issue: CellIssue }[] = [];
+    const lastRow = sheet.rows.length - 1;
+    for (const rg of store().selectedRanges(sid)) {
+      for (let rr = rg.r1; rr <= Math.min(rg.r2, lastRow) && cells.length < 100_000; rr++) for (let cc = rg.c1; cc <= rg.c2; cc++) {
+        const it = rr === r && cc === c ? issue : cellIssue(sheet, rr, cc);
+        if (it && it.kind === issue.kind) cells.push({ r: rr, c: cc, issue: it });
+      }
+    }
+    if (!cells.some(x => x.r === r && x.c === c)) cells.push({ r, c, issue });
+    if (how === 'ignore') {
+      store().updateSheet(sid, x => ({ ...x, ignoredErrors: { ...(x.ignoredErrors ?? {}), ...Object.fromEntries(cells.map(p => [cellKey(p.r, p.c), true])) } }), 'Ignore error');
+      return;
+    }
+    const updates = cells.map(p => ({ r: p.r, c: p.c, v: p.issue.kind === 'numberAsText' ? p.issue.value : p.issue.formula }));
+    store().commit(issue.kind === 'numberAsText' ? 'Convert to number' : 'Copy formula', wb => ({
+      ...wb,
+      sheets: wb.sheets.map(x => {
+        if (x.id !== sid) return x;
+        let y = setCells(x, updates);
+        // numbers kept as text by a Text (@) format lose that format, so they stay numbers
+        if (issue.kind === 'numberAsText') {
+          const styles = { ...y.styles };
+          for (const p of cells) { const k = cellKey(p.r, p.c); if (styles[k]?.nf === '@') { const { nf: _nf, ...rest } = styles[k]; if (Object.keys(rest).length) styles[k] = rest; else delete styles[k]; } }
+          y = { ...y, styles };
+        }
+        return y;
+      }),
+    }));
+  };
+
   const onKeyDown = (e: React.KeyboardEvent) => {
     const s = store();
     const ctrl = e.ctrlKey || e.metaKey;
@@ -675,6 +724,8 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
     if (k === 'Delete' || k === 'Backspace') {
       e.preventDefault();
       if (k === 'Backspace' && selRange.r1 === selRange.r2 && selRange.c1 === selRange.c2) { edit.start(sid, sel.anchor.r, sel.anchor.c, '', 'enter'); return; }
+      // checkboxes: Delete unticks them, and on unticked ones removes them (like Excel)
+      if (s.deleteCheckboxes(sid, s.selectedRanges(sid))) return;
       for (const rg of s.selectedRanges(sid)) s.clearRange(sid, rg, 'contents');
       return;
     }
@@ -781,6 +832,7 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
     }
     if (e.shiftKey && k === ' ') { e.preventDefault(); s.select(sid, { r: selRange.r1, c: 0 }, { r: selRange.r2, c: sheet.colCount - 1 }); return; }
     if (e.altKey && k === '=') { e.preventDefault(); autoSum(); return; }
+    if (k === ' ' && !e.altKey) { const boxes = checkboxCells(); if (boxes.length && s.toggleCheckboxes(sid, boxes)) { e.preventDefault(); return; } }
     if (k.length === 1 && !e.altKey) {
       e.preventDefault();
       edit.start(sid, sel.anchor.r, sel.anchor.c, k, 'enter');
@@ -895,9 +947,12 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
     const tstyle = tableStyleAt(r, c);
     const cfr = cf(r, c, v);
     const st: CellStyle = { ...(tstyle || {}), ...(own || {}), ...(cfr?.style || {}) };
+    // a checkbox cell draws TRUE / FALSE (or nothing yet) as a box
+    const box = !!st.cb && !(showFormulas && isFormula(raw)) && (typeof v === 'boolean' || v === null || v === '');
     let text: string;
     let color = st.fc;
-    if (showFormulas && isFormula(raw)) text = raw as string;
+    if (box) text = '';
+    else if (showFormulas && isFormula(raw)) text = raw as string;
     else { const f = formatValue(v, st.nf); text = f.text; if (f.color) color = f.color; }
     // never draw text that can't be seen on its fill (e.g. dark text on a table's dark header)
     color = readableOn(color, st.bg);
@@ -909,7 +964,7 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
     }
     // "Fill" repeats the text across the cell, like Excel
     if (st.ha === 'fill' && text) { const w1 = measureText(text, `${Math.round((st.fs ?? 11) * 1.2 * zoom)}px "Inter Variable", Inter, system-ui, sans-serif`); if (w1 > 0) text = text.repeat(Math.max(1, Math.floor((width - 8) / w1))); }
-    const align = st.ha ?? (isNum ? 'right' : typeof v === 'boolean' || isError(v) ? 'center' : 'left');
+    const align = st.ha ?? (isNum ? 'right' : box || typeof v === 'boolean' || isError(v) ? 'center' : 'left');
     // overflow into empty neighbours
     let z: number | undefined;
     if (!spanR && text && !st.wrap && !st.shrink && !st.rot && !st.vert && align === 'left' && !isNum) {
@@ -956,15 +1011,24 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
     const thread = sheet.comments?.[cellKey(r, c)];
     const link = sheet.links?.[cellKey(r, c)];
     const inFilterHeader = sheet.filter && r === sheet.filter.range.r1 && c >= sheet.filter.range.c1 && c <= sheet.filter.range.c2;
+    // background error checking: only cells being drawn are looked at
+    const issue = errorChecking && !showFormulas ? cellIssue(sheet, r, c) : null;
+    const boxPx = Math.round(13 * zoom);
     return (
       <div key={spanR ? `m${r}:${c}` : slotKey(p, r, c)} className="gc" style={style} title={note || thread ? undefined : [link && `${link}\nCtrl+click to open`, valueTitle(v) ?? (text.length > 30 && !st.wrap ? text : undefined)].filter(Boolean).join('\n') || undefined}>
+        {issue && <span className="pointer-events-none absolute left-0 top-0 h-0 w-0 border-r-[6px] border-t-[6px] border-r-transparent border-t-green-700" />}
         {note && !thread && <span className="pointer-events-none absolute right-0 top-0 h-0 w-0 border-l-[6px] border-t-[6px] border-l-transparent border-t-red-500" />}
         {thread && <span className={`pointer-events-none absolute right-0 top-0 h-0 w-0 border-l-[8px] border-t-[8px] border-l-transparent ${thread.resolved ? 'border-t-slate-400' : 'border-t-violet-600'}`} />}
         {cfr?.icon && <span className="relative mr-1 shrink-0 self-center text-[0.85em] leading-none" style={{ color: cfr.icon.color }} aria-hidden="true">{cfr.icon.glyph}</span>}
         {cfr?.icon && align !== 'left' && <span className="flex-1" />}
         {sparkAt.get(cellKey(r, c)) && <SparklineSvg sp={sparkAt.get(cellKey(r, c))!} w={cols.pos[rgn.c2 + 1] - cols.pos[rgn.c1]} h={height} value={getValue} />}
         {cfr?.bar && <div className="absolute inset-y-[3px] left-0.5 rounded-sm opacity-70" style={{ width: `${cfr.bar.pct * 100}%`, background: `linear-gradient(90deg, ${cfr.bar.color}, ${cfr.bar.color}55)` }} />}
-        {img ? <img src={img.src} alt={img.alt} title={img.alt || undefined} referrerPolicy="no-referrer" loading="lazy" draggable={false} className="relative m-auto block" style={imageCss(img, width, height)} /> : <span className="relative truncate-none" style={textSpanCss(st)}>{text}</span>}
+        {box ? (
+          <span data-cb role="checkbox" aria-checked={v === true} className="relative flex shrink-0 cursor-pointer items-center justify-center self-center rounded-[3px] border"
+            style={{ width: boxPx, height: boxPx, background: v === true ? '#2563eb' : '#ffffff', borderColor: v === true ? '#2563eb' : '#64748b' }}>
+            {v === true && <Check className="text-white" style={{ width: boxPx - 3, height: boxPx - 3 }} strokeWidth={3} />}
+          </span>
+        ) : img ? <img src={img.src} alt={img.alt} title={img.alt || undefined} referrerPolicy="no-referrer" loading="lazy" draggable={false} className="relative m-auto block" style={imageCss(img, width, height)} /> : <span className="relative truncate-none" style={textSpanCss(st)}>{text}</span>}
         {inFilterHeader && (
           <button type="button" data-noselect
             className={`absolute right-0.5 top-1/2 flex h-[18px] w-[18px] -translate-y-1/2 items-center justify-center rounded border ${sheet.filter!.criteria[c] ? 'border-blue-500 bg-blue-50 text-blue-700' : 'border-slate-300 bg-white text-slate-600'} hover:bg-slate-100`}
@@ -983,7 +1047,7 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
   // rows and columns stay in view the cells aren't rebuilt at all.
   const cellCache = useRef(new Map<string, { deps: unknown[]; items: React.ReactNode[]; overflow: React.ReactNode[] }>());
   const paneCells = (p: PaneSpec) => {
-    const deps: unknown[] = [p.r1, p.r2, p.c1, p.c2, sheet, getValue, cf, sheetTables, showFormulas, zoom, cols, rows, mergeInfo];
+    const deps: unknown[] = [p.r1, p.r2, p.c1, p.c2, sheet, getValue, cf, sheetTables, showFormulas, zoom, cols, rows, mergeInfo, errorChecking];
     const hit = cellCache.current.get(p.key);
     if (hit && hit.deps.every((d, i) => d === deps[i])) return hit;
     const cp: PaneSpec = { ...p, x0: 0, y0: 0 };
@@ -1251,6 +1315,23 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
     );
   }
 
+  // error checking: a warning button beside the active cell when it has a green triangle
+  let issueEl: React.ReactNode = null;
+  const activeIssue = errorChecking && !showFormulas && !edit.active && !spillEl ? cellIssue(sheet, sel.anchor.r, sel.anchor.c) : null;
+  if (activeIssue) {
+    const rc = screenRect(mergeRangeAt(sheet, sel.anchor.r, sel.anchor.c));
+    const { r, c } = sel.anchor;
+    issueEl = (
+      <button type="button" data-noselect title={issueText(activeIssue)} aria-label={`Error checking: ${issueText(activeIssue)}`}
+        className="absolute z-[15] flex h-[18px] w-[18px] items-center justify-center rounded-sm border border-amber-300 bg-amber-50 text-amber-600 shadow-sm hover:bg-amber-100"
+        style={{ left: Math.max(hw, rc.left - 21), top: rc.top + Math.max(0, (rc.height - 18) / 2) }}
+        onMouseDown={e => { e.stopPropagation(); e.preventDefault(); }}
+        onClick={e => { const b = e.currentTarget.getBoundingClientRect(); setIssueMenu({ x: b.left, y: b.bottom + 2, r, c, issue: activeIssue }); }}>
+        <AlertTriangle className="h-3 w-3" />
+      </button>
+    );
+  }
+
   // editor overlay position
   let editorEl: React.ReactNode = null;
   if (edit.active && edit.sheetId === sid && edit.origin === 'cell' && isActive) {
@@ -1305,6 +1386,7 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
           {editorEl && <div className="pointer-events-none absolute inset-0 z-[20] [&>*]:pointer-events-auto" style={clipFor(edit.r, edit.c)}>{editorEl}</div>}
           {dvEl && <div className="pointer-events-none absolute inset-0 z-[15] [&>*]:pointer-events-auto" style={clipFor(sel.anchor.r, sel.anchor.c)}>{dvEl}</div>}
           {spillEl && <div className="pointer-events-none absolute inset-0 z-[15] [&>*]:pointer-events-auto">{spillEl}</div>}
+          {issueEl && <div className="pointer-events-none absolute inset-0 z-[15] [&>*]:pointer-events-auto" style={clipFor(sel.anchor.r, sel.anchor.c)}>{issueEl}</div>}
         </div>
         <div style={{ width: spacerW, height: spacerH, marginTop: -vp.h }} />
       </div>
@@ -1321,6 +1403,18 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
       )}
       {ctxMenu && <GridContextMenu x={ctxMenu.x} y={ctxMenu.y} area={ctxMenu.area} onClose={() => { setCtxMenu(null); focusGrid(); }}
         onComment={compose => setCard({ r: sel.anchor.r, c: sel.anchor.c, pinned: true, compose })} />}
+      {issueMenu && (
+        <ContextMenu x={issueMenu.x} y={issueMenu.y} onClose={() => { setIssueMenu(null); focusGrid(); }}
+          items={[
+            { header: issueText(issueMenu.issue) },
+            issueMenu.issue.kind === 'numberAsText'
+              ? { label: 'Convert to number', onClick: () => fixIssue(issueMenu.r, issueMenu.c, issueMenu.issue, 'fix') }
+              : { label: issueMenu.issue.from === 'above' ? 'Copy formula from above' : 'Copy formula from left', onClick: () => fixIssue(issueMenu.r, issueMenu.c, issueMenu.issue, 'fix') },
+            { label: 'Ignore error', onClick: () => fixIssue(issueMenu.r, issueMenu.c, issueMenu.issue, 'ignore') },
+            { divider: true },
+            { label: 'Turn off background error checking', onClick: () => useUi.getState().setErrorChecking(false) },
+          ]} />
+      )}
       {fillMenu && (
         <ContextMenu x={fillMenu.x} y={fillMenu.y}
           onClose={() => { setFillMenu(null); setFillDrag(null); rightFillRef.current = false; focusGrid(); }}

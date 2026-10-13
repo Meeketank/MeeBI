@@ -172,7 +172,15 @@ function mapAllFormulas(wb: Workbook, fn: (formula: string, host: Sheet) => stri
         }
       });
     });
-    if (rowsCopy) { changed = true; return { ...s, rows: rowsCopy }; }
+    // formula rules of conditional formatting follow the cells like any formula
+    let cfs: CondFormat[] | null = null;
+    s.condFormats.forEach((cf, i) => {
+      if (cf.kind !== 'formula') return;
+      const f = cf.formula.startsWith('=') ? cf.formula : '=' + cf.formula;
+      const nf = fn(f, s);
+      if (nf !== f) { cfs ??= s.condFormats.slice(); cfs[i] = { ...cf, formula: nf }; }
+    });
+    if (rowsCopy || cfs) { changed = true; return { ...s, rows: rowsCopy ?? s.rows, condFormats: cfs ?? s.condFormats }; }
     return s;
   });
   const measures = wb.measures.map(m => {
