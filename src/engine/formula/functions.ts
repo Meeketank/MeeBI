@@ -19,6 +19,7 @@ import { registerExtra } from './functions-extra';
 import { registerMore } from './functions-more';
 import { registerFinance } from './functions-finance';
 import { register365 } from './functions-365';
+import { registerGoogle } from './functions-google';
 
 
 const fns = new Map<string, FnImpl>();
@@ -964,6 +965,7 @@ registerExtra(def, { eager, num, txt, bool, asMatrix, isMissing, registry: () =>
 registerMore(def, { eager, num, txt, bool, asMatrix, isMissing, registry: () => registry, fallback: jsImpl, makeCriterion });
 registerFinance(def, { eager, num, isMissing });
 register365(def, { eager, txt, registry: () => registry });
+registerGoogle(def, { eager, txt, bool, num, asMatrix, isMissing, registry: () => registry });
 
 export const registry = {
   get(name: string): FnImpl | undefined {
