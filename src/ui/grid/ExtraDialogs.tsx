@@ -31,6 +31,7 @@ import { PasteDataDialog } from '../data/PasteDataDialog';
 import { WorkbookDocDialog } from '../data/WorkbookDocDialog';
 import type { SavedQuery } from '../../engine/queries';
 import { EvaluateDialog, WatchWindow } from './ExcelTools';
+import { ProtectSheetDialog, ProtectWorkbookDialog, AllowEditRangesDialog, UnlockRangeDialog, FilterViewsDialog } from './ProtectionDialogs';
 
 const EMPTY: never[] = [];
 
@@ -47,7 +48,11 @@ function DialogSwitch() {
     case 'link': return <LinkDialog onClose={close} />;
     case 'dataValidation': return <ValidationDialog onClose={close} />;
     case 'nameManager': return <NameManager onClose={close} />;
-    case 'protect': return <ProtectDialog onClose={close} />;
+    case 'protect': return <ProtectSheetDialog onClose={close} />;
+    case 'protectWorkbook': return <ProtectWorkbookDialog onClose={close} />;
+    case 'allowEditRanges': return <AllowEditRangesDialog onClose={close} />;
+    case 'unlockRange': return <UnlockRangeDialog onClose={close} rangeId={(dialog.payload as { rangeId: string }).rangeId} />;
+    case 'filterViews': return <FilterViewsDialog onClose={close} />;
     case 'powerQuery': return <PowerQueryDialog onClose={close} initialTable={(dialog.payload as { tableId?: string } | undefined)?.tableId} />;
     case 'versions': return <VersionsDialog onClose={close} />;
     case 'explain': return <ExplainDialog onClose={close} />;
@@ -239,22 +244,6 @@ function NameManager({ onClose }: { onClose: () => void }) {
         <TextInput className="flex-1 font-mono" value={ref} onChange={e => setRef(e.target.value)} placeholder="Sheet1!$A$1:$A$10 or 0.18" />
         <Btn disabled={!valid || !ref.trim()} onClick={() => { setList(l => [...l, { name, ref: ref.replace(/^=/, '') }]); setName(''); }}><Plus className="h-4 w-4" />Add</Btn>
       </div>
-    </Modal>
-  );
-}
-
-function ProtectDialog({ onClose }: { onClose: () => void }) {
-  const { sheet, range } = useActive();
-  const s = useStore.getState;
-  return (
-    <Modal title={sheet.protected ? 'Sheet is protected' : 'Protect sheet'} onClose={onClose} width={440}
-      footer={<><Btn onClick={onClose}>Close</Btn><Btn variant="primary" onClick={() => { s().protectSheet(sheet.id, !sheet.protected); onClose(); }}>{sheet.protected ? 'Unprotect sheet' : 'Protect sheet'}</Btn></>}>
-      <p className="mb-3 text-sm text-slate-600">A protected sheet blocks edits to every cell except the ones you unlock. This is useful for templates where people should only fill in inputs.</p>
-      <div className="flex gap-2">
-        <Btn size="sm" onClick={() => { s().setUnlocked(sheet.id, range, true); s().toast(`Unlocked ${rangeToA1(range)} for editing.`, 'success'); }}>Unlock selected cells ({rangeToA1(range)})</Btn>
-        <Btn size="sm" variant="ghost" onClick={() => s().setUnlocked(sheet.id, range, false)}>Lock them again</Btn>
-      </div>
-      <p className="mt-2 text-xs text-slate-500">{Object.keys(sheet.unlocked ?? {}).length} unlocked cell(s) on this sheet.</p>
     </Modal>
   );
 }

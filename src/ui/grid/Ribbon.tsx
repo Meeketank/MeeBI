@@ -12,6 +12,9 @@ import {
 } from 'lucide-react';
 import { autopilot } from '../insights/Automation';
 import { defaultPageSetup } from './SheetPrint';
+import { hasManualBreak } from '../../engine/pagination';
+import { filterViewsOf, activeFilterView as activeFilterViewOf } from '../../engine/filterViews';
+import { BookLock, LockKeyhole, SeparatorHorizontal, Bookmark } from 'lucide-react';
 import { rangeToA1 } from '../../engine/address';
 import type { PageSetup } from '../../engine/types';
 import { runMacro } from '../../macros/runtime';
@@ -229,6 +232,9 @@ export function Ribbon() {
 
   const tabs: Tab[] = ['Auto', 'Home', 'Insert', 'Page Layout', 'Formulas', 'Data', 'Finance', 'Review', 'View', 'Developer'];
   const ps = { ...defaultPageSetup(), ...sheet.pageSetup };
+  const views = filterViewsOf(sheet);
+  const activeView = activeFilterViewOf(sheet);
+  const wbProtected = !!s().wb.protection?.structure;
   const setPage = (patch: Partial<PageSetup>, label = 'Page setup') => s().updateSheet(sheet.id, x => ({ ...x, pageSetup: { ...x.pageSetup, ...patch } }), label);
   const split = useUi(u => u.splits[sheet.id]);
   const gridBox = () => { const r = document.querySelector('[aria-label="Spreadsheet grid"]')?.parentElement?.getBoundingClientRect(); return { w: r?.width ?? 800, h: r?.height ?? 500 }; };
@@ -419,6 +425,7 @@ export function Ribbon() {
                 { label: 'Tab colour', submenu: [undefined, '#c00000', '#ff0000', '#ffc000', '#ffff00', '#92d050', '#00b050', '#00b0f0', '#0070c0', '#7030a0'].map(c => ({ label: c ? c : 'No colour', checked: sheet.tabColor === c, icon: <span className="block h-3 w-4 rounded-sm border border-slate-200" style={{ background: c }} />, onClick: () => s().setTabColor(sheet.id, c) })) },
                 { header: 'Protection' },
                 { label: sheet.protected ? 'Unprotect sheet…' : 'Protect sheet…', onClick: () => ui.open('protect') },
+                { label: s().wb.protection?.structure ? 'Unprotect workbook…' : 'Protect workbook…', onClick: () => ui.open('protectWorkbook') },
                 { label: 'Lock cell', checked: !sheet.unlocked?.[`${anchor.r}:${anchor.c}`], onClick: () => s().setUnlocked(sheet.id, range(), !sheet.unlocked?.[`${anchor.r}:${anchor.c}`]) },
                 { label: 'Format cells…', shortcut: 'Ctrl+1', onClick: () => ui.open('formatCells') },
               ]} />
@@ -536,6 +543,13 @@ export function Ribbon() {
                 { label: 'Set print area to selection', onClick: () => { const r = range(); setPage({ area: r }, 'Set print area'); s().toast(`Print area set to ${rangeToA1(r)}.`, 'success'); } },
                 { label: 'Clear print area', disabled: !ps.area, onClick: () => setPage({ area: undefined }, 'Clear print area') },
               ]} />
+              <Menu trigger={o => <MenuTrigger open={o} label="Breaks" icon={<SeparatorHorizontal className="h-4 w-4" />} />} items={[
+                { label: 'Insert page break', onClick: () => s().insertPageBreak() },
+                { label: 'Remove page break', disabled: !hasManualBreak(sheet.pageSetup, anchor), onClick: () => s().removePageBreak() },
+                { label: 'Reset all page breaks', disabled: !sheet.pageSetup?.rowBreaks?.length && !sheet.pageSetup?.colBreaks?.length, onClick: () => s().resetPageBreaks() },
+                { divider: true },
+                { label: 'Page Break Preview', checked: ui.pageBreakPreview, onClick: () => ui.setPageBreakPreview(!ui.pageBreakPreview) },
+              ]} />
               <Menu trigger={o => <MenuTrigger open={o} label="Print titles" icon={<Heading className="h-4 w-4" />} />} items={[0, 1, 2, 3].map(n => ({ label: n ? `Repeat the first ${n} row${n > 1 ? 's' : ''} on every page` : 'Don\'t repeat rows', checked: ps.repeatRows === n, onClick: () => setPage({ repeatRows: n }) }))} />
             </Group>
             <Group label="Scale to fit">
@@ -593,6 +607,16 @@ export function Ribbon() {
               <RibbonBig icon={<ListFilter className="h-4 w-4" />} label="Sort…" onClick={() => ui.open('sort')} />
               <RibbonBig icon={<Filter className="h-4 w-4" />} label="Filter" active={!!sheet.filter} onClick={() => s().toggleFilter()} />
               <RibbonBig icon={<FilterX className="h-4 w-4" />} label="Clear" title="Clear filters" disabled={!sheet.filter || !Object.keys(sheet.filter.criteria).length} onClick={() => s().updateSheet(sheet.id, x => (x.filter ? { ...x, filter: { ...x.filter, criteria: {} } } : x), 'Clear filters')} />
+              <Menu trigger={o => <MenuTrigger open={o} label={activeView ? `View: ${activeView.name}` : 'Filter views'} icon={<Bookmark className={cx('h-4 w-4', activeView && 'text-blue-600')} />} />} items={() => [
+                { label: 'New filter view', onClick: () => s().createFilterView() },
+                { label: 'Close filter view', disabled: !activeView, onClick: () => s().showFilterView(null) },
+                ...(views.length ? [{ header: 'Show' } as MenuItem, ...views.map(v => ({ label: v.name, checked: v.id === sheet.activeFilterView, onClick: () => s().showFilterView(v.id === sheet.activeFilterView ? null : v.id) }))] : []),
+                { divider: true },
+                { label: 'Rename this view…', disabled: !activeView, onClick: async () => { if (!activeView) return; const n = await askText('Filter view name', activeView.name); if (n) s().renameFilterView(activeView.id, n); } },
+                { label: 'Duplicate this view', disabled: !activeView, onClick: () => activeView && s().duplicateFilterView(activeView.id) },
+                { label: 'Delete this view', disabled: !activeView, danger: true, onClick: () => activeView && s().deleteFilterView(activeView.id) },
+                { label: 'Manage filter views…', onClick: () => ui.open('filterViews') },
+              ]} />
             </Group>
             <Group label="Data tools">
               <RibbonBig icon={<Sparkles className="h-4 w-4" />} label="Flash fill" onClick={() => { const a = s().selectedRange(); const n = s().flashFill(sheet.id, a.r1, a.c1); if (n < 0) return; s().toast(n ? `Flash Fill filled ${n} cells.` : 'Type one or two examples next to your data, select the next empty cell and try again.', n ? 'success' : 'info'); }} />
@@ -630,7 +654,9 @@ export function Ribbon() {
               <RibbonBig icon={<Trash2 className="h-4 w-4" />} label="Delete note" onClick={() => s().setNote(sheet.id, anchor.r, anchor.c, null)} />
             </Group>
             <Group label="Protect">
-              <RibbonBig icon={sheet.protected ? <Unlock className="h-4 w-4" /> : <Lock className="h-4 w-4" />} label={sheet.protected ? 'Unprotect sheet' : 'Protect sheet'} active={sheet.protected} onClick={() => ui.open('protect')} />
+              <RibbonBig icon={sheet.protected ? <Unlock className="h-4 w-4" /> : <Lock className="h-4 w-4" />} label={sheet.protected ? 'Unprotect sheet' : 'Protect sheet'} active={sheet.protected} title="Lock cells, with an optional password and a list of what stays allowed" onClick={() => ui.open('protect')} />
+              <RibbonBig icon={<BookLock className="h-4 w-4" />} label={wbProtected ? 'Unprotect workbook' : 'Protect workbook'} active={wbProtected} title="Stop sheets being added, deleted, renamed, moved or hidden" onClick={() => ui.open('protectWorkbook')} />
+              <RibbonBig icon={<LockKeyhole className="h-4 w-4" />} label="Allow edit ranges" title="Ranges people may change while the sheet is protected" onClick={() => ui.open('allowEditRanges')} />
             </Group>
             <Group label="History">
               <RibbonBig icon={<History className="h-4 w-4" />} label="Version history" onClick={() => ui.open('versions')} />
@@ -655,6 +681,10 @@ export function Ribbon() {
         )}
         {tab === 'View' && (
           <>
+            <Group label="Workbook views">
+              <RibbonBig icon={<Grid3x3 className="h-4 w-4" />} label="Normal" active={!ui.pageBreakPreview} onClick={() => ui.setPageBreakPreview(false)} />
+              <RibbonBig icon={<SeparatorHorizontal className="h-4 w-4" />} label="Page Break Preview" title="See where the pages break; drag the blue lines to move them" active={ui.pageBreakPreview} onClick={() => ui.setPageBreakPreview(!ui.pageBreakPreview)} />
+            </Group>
             <Group label="Window">
               <Menu trigger={o => <MenuTrigger open={o} label="Freeze panes" icon={<Snowflake className="h-4 w-4" />} />} items={[
                 { label: 'Freeze panes at selection', onClick: () => s().setFreeze(anchor.r, anchor.c) },

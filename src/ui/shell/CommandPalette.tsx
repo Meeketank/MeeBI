@@ -6,7 +6,7 @@ import { createPortal } from 'react-dom';
 import {
   Search, Sheet as SheetIcon, Database, LayoutGrid, BarChart3, Wand2, Lightbulb, Stethoscope, Bell, MessageSquare, History, Printer, Download, Save,
   FolderOpen, Upload, Plus, Sparkles, Keyboard, Code2, Play, Layers, Table2, FunctionSquare, RefreshCw, Filter, Snowflake, Eye, ArrowRight, Calculator,
-  Globe, ClipboardPaste,
+  Globe, ClipboardPaste, Lock,
 } from 'lucide-react';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
@@ -46,6 +46,7 @@ function buildCommands(): Command[] {
   const s = useStore.getState(), ui = useUi.getState();
   const ic = 'h-4 w-4';
   const go = (v: 'sheet' | 'data' | 'pivot' | 'report') => () => s.setView(v);
+  const activeSheet = s.wb.sheets.find(x => x.id === s.activeSheetId);
   const cmds: Command[] = [
     { id: 'autopilot', group: 'Automate', label: 'Autopilot: clean data, build dashboards, show insights', icon: <Sparkles className={ic} />, keywords: 'auto everything magic one click', run: () => autopilot() },
     { id: 'recommend', group: 'Automate', label: 'Recommend dashboards', hint: 'Complete dashboards designed from your data', icon: <Wand2 className={ic} />, keywords: 'auto build report dashboard suggest', run: () => ui.open('recommend') },
@@ -75,6 +76,17 @@ function buildCommands(): Command[] {
     { id: 'table', group: 'Sheet', label: 'Create table from selection', hint: 'Ctrl+T', icon: <Table2 className={ic} />, run: () => { s.setView('sheet'); ui.open('createTable'); } },
     { id: 'transform', group: 'Sheet', label: 'Transform data (group, unpivot, merge, append)', icon: <Layers className={ic} />, run: () => ui.open('powerQuery') },
     { id: 'filter', group: 'Sheet', label: 'Toggle filter', hint: 'Ctrl+Shift+L', icon: <Filter className={ic} />, run: () => { s.setView('sheet'); s.toggleFilter(); } },
+    { id: 'filter-view-new', group: 'Sheet', label: 'New filter view from the current filter', icon: <Filter className={ic} />, keywords: 'save filter sort view google sheets named', run: () => { s.setView('sheet'); s.createFilterView(); } },
+    { id: 'filter-views', group: 'Sheet', label: 'Manage filter views', icon: <Filter className={ic} />, keywords: 'rename delete switch saved filter sort view', run: () => { s.setView('sheet'); ui.open('filterViews'); } },
+    { id: 'protect-sheet', group: 'Sheet', label: activeSheet?.protected ? 'Unprotect sheet' : 'Protect sheet', hint: 'password, allowed actions', icon: <Lock className={ic} />, keywords: 'lock locked cells password protection review', run: () => { s.setView('sheet'); ui.open('protect'); } },
+    { id: 'protect-workbook', group: 'Sheet', label: s.wb.protection?.structure ? 'Unprotect workbook' : 'Protect workbook structure', icon: <Lock className={ic} />, keywords: 'lock sheets structure password protection review add delete rename move hide', run: () => ui.open('protectWorkbook') },
+    { id: 'allow-edit-ranges', group: 'Sheet', label: 'Allow edit ranges', hint: 'cells editable on a protected sheet', icon: <Lock className={ic} />, keywords: 'protection unlock range password review', run: () => { s.setView('sheet'); ui.open('allowEditRanges'); } },
+    { id: 'page-break-preview', group: 'Sheet', label: ui.pageBreakPreview ? 'Back to Normal view' : 'Page Break Preview', icon: <Printer className={ic} />, keywords: 'pages print breaks view layout', run: () => { s.setView('sheet'); ui.setPageBreakPreview(!ui.pageBreakPreview); } },
+    { id: 'insert-page-break', group: 'Sheet', label: 'Insert page break', hint: 'above and left of the active cell', icon: <Printer className={ic} />, keywords: 'print manual break page layout', run: () => { s.setView('sheet'); s.insertPageBreak(); } },
+    { id: 'remove-page-break', group: 'Sheet', label: 'Remove page break', icon: <Printer className={ic} />, keywords: 'print manual break page layout delete', run: () => { s.setView('sheet'); s.removePageBreak(); } },
+    { id: 'reset-page-breaks', group: 'Sheet', label: 'Reset all page breaks', icon: <Printer className={ic} />, keywords: 'print manual break page layout clear', run: () => { s.setView('sheet'); s.resetPageBreaks(); } },
+    ...(activeSheet?.filterViews ?? []).map(v => ({ id: `filter-view:${v.id}`, group: 'Sheet', label: `Show filter view: ${v.name}`, hint: v.id === activeSheet?.activeFilterView ? 'shown' : undefined, icon: <Filter className={ic} />, keywords: 'filter view switch', run: () => { s.setView('sheet'); s.showFilterView(v.id); } })),
+    ...(activeSheet?.activeFilterView ? [{ id: 'filter-view-close', group: 'Sheet', label: 'Close filter view', icon: <Filter className={ic} />, keywords: 'filter view exit default', run: () => s.showFilterView(null) }] : []),
     { id: 'freeze', group: 'Sheet', label: 'Freeze top row', icon: <Snowflake className={ic} />, run: () => { s.setView('sheet'); s.setFreeze(1, 0); } },
     { id: 'formulas', group: 'Sheet', label: 'Show / hide formulas', hint: 'Ctrl+`', icon: <Eye className={ic} />, run: () => ui.setShowFormulas(!ui.showFormulas) },
     { id: 'explain', group: 'Sheet', label: 'Explain the formula in the active cell', icon: <Sparkles className={ic} />, run: () => { s.setView('sheet'); ui.open('explain'); } },

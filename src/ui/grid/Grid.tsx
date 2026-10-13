@@ -31,6 +31,8 @@ import { CellCard, fillMenuItems } from './GridTools';
 import { appShortcut } from './appKeys';
 import { ContextMenu } from '../common';
 import type { FillMode } from '../../engine/fill';
+import { paginate } from '../../engine/pagination';
+import { pageBreakOverlays, type BreakDrag } from './PageBreakPreview';
 
 const COARSE = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
 const DEFAULT_SEL = { anchor: { r: 0, c: 0 }, focus: { r: 0, c: 0 } };
@@ -117,6 +119,10 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
   const cf = useMemo(() => buildCondFormats(sheet, getValue), [sheet.condFormats, getValue]); // eslint-disable-line react-hooks/exhaustive-deps
   const sparkAt = useMemo(() => new Map((sheet.sparklines ?? []).map(sp => [cellKey(sp.at.r, sp.at.c), sp])), [sheet.sparklines]);
   const sheetTables = useMemo(() => tables.filter(t => t.sheetId === sid), [tables, sid]);
+  // View > Page Break Preview: where the printed pages break
+  const pageBreakPreview = useUi(s => s.pageBreakPreview);
+  const pageLayout = useMemo(() => (pageBreakPreview ? paginate(sheet, hidden) : null), [pageBreakPreview, sheet, hidden]);
+  const [breakDrag, setBreakDrag] = useState<BreakDrag | null>(null);
   const mergeInfo = useMemo(() => {
     const anchors = new Map<string, Range>(), covered = new Set<string>();
     for (const m of sheet.merges) {
@@ -220,6 +226,34 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
     const area = px < 0 && py < 0 ? 'corner' : py < 0 ? 'col' : px < 0 ? 'row' : 'cell';
     return { r: clamp ? Math.max(0, r) : r, c: clamp ? Math.max(0, c) : c, area };
   }, [hw, hh, FW, FH, scroll.x, scroll.y, cols, rows, sticky]);
+
+  // dragging a page break in Page Break Preview: the break follows the row/column boundary nearest the pointer
+  const breakBoundary = useRef<(ev: MouseEvent, axis: 'row' | 'col') => number>(() => 0);
+  breakBoundary.current = (ev, axis) => {
+    const rect = scrollerRef.current!.getBoundingClientRect();
+    const ax = axis === 'row' ? rows : cols;
+    const p0 = axis === 'row' ? ev.clientY - rect.top - hh : ev.clientX - rect.left - hw;
+    const frozen = axis === 'row' ? FH : FW;
+    const at = p0 < frozen ? p0 : p0 + (axis === 'row' ? scroll.y : scroll.x);
+    const i = ax.indexAt(Math.max(0, at));
+    // past the middle of the row (column) under the pointer: the break goes after it
+    return at - ax.pos[i] > ax.size(i) / 2 ? i + 1 : i;
+  };
+  const startBreakDrag = (axis: 'row' | 'col', at: number, e: React.MouseEvent) => {
+    e.preventDefault(); e.stopPropagation();
+    let cur: BreakDrag = { axis, from: at, to: at };
+    setBreakDrag(cur);
+    const boundary = (ev: MouseEvent) => breakBoundary.current(ev, axis);
+    const move = (ev: MouseEvent) => { const to = boundary(ev); if (to !== cur.to) { cur = { ...cur, to }; setBreakDrag(cur); } };
+    const up = () => {
+      window.removeEventListener('mousemove', move);
+      window.removeEventListener('mouseup', up);
+      setBreakDrag(null);
+      if (cur.to !== cur.from) store().movePageBreak(axis, cur.from, cur.to);
+    };
+    window.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', up);
+  };
 
   /** Screen rectangle (relative to the viewport) of a content range; used for overlays like the editor. */
   const screenRect = useCallback((rg: Range) => {
@@ -1125,6 +1159,7 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
         } else overlays.push(<div key="fh" data-fill="1" className="absolute h-[7px] w-[7px] cursor-crosshair border border-white bg-blue-600" style={{ left: hx, top: hy, zIndex: 9 }} />);
       }
     }
+    if (pageLayout) overlays.push(...pageBreakOverlays({ layout: pageLayout, rectIn, inPane, drag: breakDrag, onStart: startBreakDrag }));
     if (fillDrag && inPane(fillDrag)) overlays.push(<div key="fd" className="pointer-events-none absolute border-2 border-dashed border-slate-500" style={{ ...rectIn(fillDrag), zIndex: 9 }} />);
     return (
       <div key={p.key} className="absolute overflow-hidden" style={{ left: p.left, top: p.top, width: p.width, height: p.height }}>

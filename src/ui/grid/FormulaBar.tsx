@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { FunctionSquare, X, Check, Lightbulb, Wrench, ChevronDown, ChevronUp, AlignLeft, Minus, BookOpen } from 'lucide-react';
 import { prettyFormula, compactFormula } from '../../engine/formula/pretty';
-import { useStore } from '../../store/store';
+import { useStore, isLocked } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { useEdit, editTextFor } from './edit';
 import { EditorInput } from './EditorInput';
@@ -37,7 +37,7 @@ export function FormulaBar() {
   useEffect(() => setNameBox(label), [label]);
   void gen;
   // Format Cells → Protection → Hidden: on a protected sheet the formula stays out of sight
-  const hidden = !!sheet.protected && !sheet.unlocked?.[`${anchor.r}:${anchor.c}`] && !!getStyle(sheet, anchor.r, anchor.c)?.hideFx;
+  const hidden = isLocked(sheet, anchor.r, anchor.c) && !!getStyle(sheet, anchor.r, anchor.c)?.hideFx;
   const text = hidden ? '' : editTextFor(sheet, anchor.r, anchor.c, engine.getValue(sheet.id, anchor.r, anchor.c));
   // a cell filled by a dynamic array shows the formula it came from, greyed out (it can't be edited there)
   const spill = !text && !hidden ? engine.spillRangeAt(sheet.id, anchor.r, anchor.c) : null;

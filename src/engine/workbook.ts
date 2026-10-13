@@ -330,15 +330,26 @@ export function insertOrDelete(wb: Workbook, sid: string, axis: Axis, at: number
   const condFormats = sheet.condFormats
     .map(cf => { const range = shiftRange(cf.range, axis, at, n); return range ? ({ ...cf, range } as CondFormat) : null; })
     .filter((x): x is CondFormat => !!x);
-  let filter: AutoFilter | undefined = sheet.filter;
-  if (filter) {
-    const range = shiftRange(filter.range, axis, at, n);
-    if (!range) filter = undefined;
-    else {
-      const criteria = axis === 'col' ? shiftIndexMap(filter.criteria, at, n) : filter.criteria;
-      filter = { range, criteria };
-    }
-  }
+  const shiftFilter = (f: AutoFilter | undefined): AutoFilter | undefined => {
+    if (!f) return f;
+    const range = shiftRange(f.range, axis, at, n);
+    if (!range) return undefined;
+    return { range, criteria: axis === 'col' ? shiftIndexMap(f.criteria, at, n) : f.criteria };
+  };
+  const shiftIndex = (i: number, ax: Axis): number | null => (ax !== axis ? i : n > 0 ? (i >= at ? i + n : i) : i < at ? i : i < at - n ? null : i + n);
+  const filter = shiftFilter(sheet.filter);
+  // filter views and the default filter kept aside while one is shown
+  const filterViews = sheet.filterViews?.flatMap(v => {
+    const f = shiftFilter(v.filter);
+    if (!f) return [];
+    return [{ ...v, filter: f, sort: v.sort?.flatMap(k => { const col = shiftIndex(k.col, 'col'); return col === null ? [] : [{ ...k, col }]; }) }];
+  });
+  const baseFilter = sheet.baseFilter ? shiftFilter(sheet.baseFilter) ?? null : sheet.baseFilter;
+  // manual page breaks move with their rows / columns
+  const shiftBreaks = (list: number[] | undefined, ax: Axis) => list && [...new Set(list.map(b => shiftIndex(b, ax)).filter((b): b is number => b !== null && b > 0))].sort((a, b) => a - b);
+  const pageSetup = sheet.pageSetup && (sheet.pageSetup.rowBreaks || sheet.pageSetup.colBreaks)
+    ? { ...sheet.pageSetup, rowBreaks: shiftBreaks(sheet.pageSetup.rowBreaks, 'row'), colBreaks: shiftBreaks(sheet.pageSetup.colBreaks, 'col') }
+    : sheet.pageSetup;
   const newSheet: Sheet = {
     ...sheet,
     rows,
@@ -350,7 +361,12 @@ export function insertOrDelete(wb: Workbook, sid: string, axis: Axis, at: number
     hiddenRows: axis === 'row' ? shiftIndexMap(sheet.hiddenRows, at, n) : sheet.hiddenRows,
     rowLevels: axis === 'row' && sheet.rowLevels ? shiftIndexMap(sheet.rowLevels, at, n) : sheet.rowLevels,
     colLevels: axis === 'col' && sheet.colLevels ? shiftIndexMap(sheet.colLevels, at, n) : sheet.colLevels,
-    merges, condFormats, filter,
+    merges, condFormats, pageSetup,
+    // a shown filter view whose range was deleted closes, and the default filter comes back
+    ...(sheet.activeFilterView && !filterViews?.some(v => v.id === sheet.activeFilterView)
+      ? { filter: baseFilter ?? undefined, baseFilter: undefined, activeFilterView: undefined, filterViews: filterViews?.length ? filterViews : undefined }
+      : { filter, baseFilter, filterViews }),
+    allowRanges: sheet.allowRanges?.flatMap(a => { const range = shiftRange(a.range, axis, at, n); return range ? [{ ...a, range }] : []; }),
     notes: sheet.notes && shiftStyles(sheet.notes, axis, at, n),
     comments: sheet.comments && shiftStyles(sheet.comments, axis, at, n),
     links: sheet.links && shiftStyles(sheet.links, axis, at, n),

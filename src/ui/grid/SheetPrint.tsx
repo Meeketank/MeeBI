@@ -9,7 +9,8 @@ import { Printer } from 'lucide-react';
 import { useStore } from '../../store/store';
 import type { Sheet, Range, PageSetup, Workbook } from '../../engine/types';
 import type { CalcEngine } from '../../engine/calc';
-import { getStyle, usedExtent, DEFAULT_COL_WIDTH, DEFAULT_ROW_HEIGHT } from '../../engine/workbook';
+import { getStyle, DEFAULT_COL_WIDTH, DEFAULT_ROW_HEIGHT } from '../../engine/workbook';
+import { PAPER, MARGINS, defaultPageSetup, printRange, pageContentWidth } from '../../engine/pagination';
 import { formatValue } from '../../engine/format';
 import { isError } from '../../engine/types';
 import { cellKey, colToLetters, rangeToA1, parseRange } from '../../engine/address';
@@ -21,28 +22,10 @@ import { chartToPng, readerFor } from './SheetCharts';
 import { Modal, Btn, Select, Checkbox, Field, TextInput } from '../common';
 import { headerFooterCss, headerFooterText, HF_CODES } from '../../engine/objects';
 
-const PAPER = { a4: { w: 794, h: 1123, label: 'A4' }, letter: { w: 816, h: 1056, label: 'Letter' }, legal: { w: 816, h: 1344, label: 'Legal' }, a3: { w: 1123, h: 1587, label: 'A3' } } as const;
-const MARGINS = { normal: 72, narrow: 36, wide: 96 } as const;
+export { defaultPageSetup, printRange, pageContentWidth };
+type FullPS = ReturnType<typeof defaultPageSetup>;
 
-export function defaultPageSetup(): Required<Omit<PageSetup, 'area' | 'header' | 'footer'>> & Pick<PageSetup, 'area' | 'header' | 'footer'> {
-  return { orientation: 'portrait', paper: 'a4', margins: 'normal', fit: 'width', gridlines: false, headings: false, repeatRows: 0, center: false, area: undefined };
-}
-
-export function printRange(sheet: Sheet): Range {
-  if (sheet.pageSetup?.area) return sheet.pageSetup.area;
-  const ext = usedExtent(sheet);
-  let r2 = Math.max(0, ext.rows - 1), c2 = Math.max(0, ext.cols - 1);
-  for (const m of sheet.merges) { r2 = Math.max(r2, m.r2); c2 = Math.max(c2, m.c2); }
-  return { r1: 0, c1: 0, r2, c2 };
-}
-
-/** Printable page content width in CSS pixels. */
-export function pageContentWidth(ps: ReturnType<typeof defaultPageSetup>) {
-  const paper = PAPER[ps.paper];
-  return (ps.orientation === 'landscape' ? paper.h : paper.w) - 2 * MARGINS[ps.margins];
-}
-
-function SheetTable({ wb, engine, sheet, ps }: { wb: Workbook; engine: CalcEngine; sheet: Sheet; ps: ReturnType<typeof defaultPageSetup> }) {
+function SheetTable({ wb, engine, sheet, ps }: { wb: Workbook; engine: CalcEngine; sheet: Sheet; ps: FullPS }) {
   const rg = printRange(sheet);
   const getValue = (r: number, c: number) => engine.getValue(sheet.id, r, c);
   const cf = buildCondFormats(sheet, getValue);
@@ -83,8 +66,9 @@ function SheetTable({ wb, engine, sheet, ps }: { wb: Workbook; engine: CalcEngin
       }}><span style={textSpanCss(st)}>{text}</span></td>
     );
   };
+  const manualBreaks = new Set(ps.rowBreaks ?? []);
   const row = (r: number) => (
-    <tr key={r} style={{ height: sheet.rowHeights[r] ?? DEFAULT_ROW_HEIGHT }}>
+    <tr key={r} style={{ height: sheet.rowHeights[r] ?? DEFAULT_ROW_HEIGHT, breakBefore: manualBreaks.has(r) && r > rg.r1 ? 'page' : undefined }}>
       {ps.headings && <th className="ph">{r + 1}</th>}
       {cols.map(c => cell(r, c))}
     </tr>
@@ -110,7 +94,7 @@ function SheetTable({ wb, engine, sheet, ps }: { wb: Workbook; engine: CalcEngin
   );
 }
 
-function pageCss(ps: ReturnType<typeof defaultPageSetup>, ctx: { sheet: string; file: string }) {
+function pageCss(ps: FullPS, ctx: { sheet: string; file: string }) {
   // header and footer go in the page margin boxes, so every printed page gets them with its own page number
   const box = (where: string, s?: string) => (s?.trim() ? `@${where} { content: ${headerFooterCss(s, ctx)}; font: 9pt Inter, Arial, sans-serif; color: #334155; }` : '');
   const hf = [box('top-left', ps.header?.l), box('top-center', ps.header?.c), box('top-right', ps.header?.r), box('bottom-left', ps.footer?.l), box('bottom-center', ps.footer?.c), box('bottom-right', ps.footer?.r)].join(' ');
