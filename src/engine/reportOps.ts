@@ -1,7 +1,8 @@
 // Report interactions that do not depend on the screen: cross-filter selection, synced slicers,
-// drill-through targets, small multiples, the play axis and the decomposition tree.
+// drill-through targets, small multiples, the play axis, the decomposition tree, bookmarks,
+// buttons and the selection pane.
 
-import type { FieldRef, Report, ReportPage, Visual, VisualFilter, Value } from './types';
+import type { Bookmark, ButtonAction, FieldRef, Report, ReportPage, Visual, VisualFilter, Value } from './types';
 import type { Model, CatKey } from './model';
 import { BLANK_KEY } from './model';
 import { runQuery, type QueryInput, type QueryResult, type QueryRow } from './query';
@@ -214,4 +215,124 @@ export function playFilter(field: FieldRef, key: string): VisualFilter {
 
 function sameField(a: FieldRef, b: FieldRef) {
   return a.table === b.table && a.column === b.column && (a.dateLevel ?? '') === (b.dateLevel ?? '');
+}
+
+// ── Bookmarks ──────────────────────────────────────────────────────────────
+
+/** Slicers on other pages that filter every page: a bookmark keeps their selection too. */
+const reportWideSlicers = (report: Report, pageId: string) =>
+  report.pages.filter(p => p.id !== pageId).flatMap(p => p.visuals.filter(v => v.type === 'slicer' && v.format.allPages));
+
+/** Capture a page as a bookmark: its slicers, visual filters, page filters, hidden visuals and selection. */
+export function captureBookmark(report: Report, pageId: string, name: string, id: string, selection?: Bookmark['selection']): Bookmark | null {
+  const page = report.pages.find(p => p.id === pageId);
+  if (!page) return null;
+  const filters: Record<string, VisualFilter[]> = {};
+  for (const v of [...page.visuals, ...reportWideSlicers(report, pageId)]) filters[v.id] = v.filters;
+  const keep = selection && page.visuals.some(v => v.id === selection.visualId) ? selection : undefined;
+  return { id, name, pageId, filters, pageFilters: page.filters, hidden: page.visuals.filter(v => v.hidden).map(v => v.id), ...(keep ? { selection: keep } : {}) };
+}
+
+/**
+ * Put a bookmark's view back: the filters of every visual it knows, the page filters and which
+ * visuals are hidden. Synced slicers on other pages take the restored selection, like a click.
+ * Visuals added after the bookmark was made keep their own filters.
+ */
+export function applyBookmark(report: Report, b: Bookmark): Report {
+  if (!report.pages.some(p => p.id === b.pageId)) return report;
+  const hidden = new Set(b.hidden);
+  let out: Report = {
+    ...report,
+    pages: report.pages.map(p => ({
+      ...p,
+      ...(p.id === b.pageId ? { filters: b.pageFilters } : {}),
+      visuals: p.visuals.map(v => {
+        const f = b.filters[v.id];
+        const hide = p.id === b.pageId ? hidden.has(v.id) || undefined : v.hidden;
+        return f === undefined && hide === v.hidden ? v : { ...v, ...(f !== undefined ? { filters: f } : {}), hidden: hide };
+      }),
+    })),
+  };
+  for (const v of out.pages.find(p => p.id === b.pageId)!.visuals) if (v.type === 'slicer' && v.format.syncGroup) out = syncSlicers(out, v.id, v.filters);
+  return out;
+}
+
+/** Clear every slicer that filters a page: its own, synced ones elsewhere and report-wide ones. */
+export function clearSlicers(report: Report, pageId: string): Report {
+  const page = report.pages.find(p => p.id === pageId);
+  if (!page) return report;
+  let out = report;
+  for (const v of [...page.visuals, ...reportWideSlicers(report, pageId)]) if (v.type === 'slicer' && v.filters.length) out = syncSlicers(out, v.id, []);
+  return out;
+}
+
+// ── Buttons ────────────────────────────────────────────────────────────────
+
+/** Pages a page navigator shows: the ones shown when presenting. */
+export const navigatorPages = (report: Report) => report.pages.filter(p => !p.hidden && !p.tooltip && !p.drillThrough?.length);
+
+/** What clicking a button leads to, or why it does nothing. */
+export type ButtonOutcome =
+  | { kind: 'page'; pageId: string }
+  | { kind: 'bookmark'; bookmark: Bookmark }
+  | { kind: 'clearSlicers' }
+  | { kind: 'back' }
+  | { kind: 'url'; url: string }
+  | { kind: 'none'; why: string };
+
+export function resolveButton(report: Report, action: ButtonAction | undefined): ButtonOutcome {
+  if (!action) return { kind: 'none', why: 'This button has no action yet. Pick one in the Format pane.' };
+  switch (action.kind) {
+    case 'page': {
+      const p = report.pages.find(x => x.id === action.target);
+      return p ? { kind: 'page', pageId: p.id } : { kind: 'none', why: 'Pick the page this button goes to in the Format pane.' };
+    }
+    case 'bookmark': {
+      const b = report.bookmarks?.find(x => x.id === action.target);
+      return b ? { kind: 'bookmark', bookmark: b } : { kind: 'none', why: 'Pick the bookmark this button applies in the Format pane.' };
+    }
+    case 'clearSlicers': return { kind: 'clearSlicers' };
+    case 'back': return { kind: 'back' };
+    case 'url': {
+      const url = safeUrl(action.target ?? '');
+      return url ? { kind: 'url', url } : { kind: 'none', why: 'Give the button a web address starting with https:// or http://.' };
+    }
+  }
+}
+
+/** A web address a button may open: http, https or mailto only; "www." is taken as https. */
+export function safeUrl(text: string): string | null {
+  const t = text.trim();
+  if (!t) return null;
+  try {
+    const u = new URL(/^www\./i.test(t) ? `https://${t}` : t);
+    return ['http:', 'https:', 'mailto:'].includes(u.protocol) ? u.href : null;
+  } catch { return null; }
+}
+
+/** The page to go back to: the last page visited before this one that is still in the report. */
+export function backTarget(report: Report, history: string[], currentPageId: string): { pageId?: string; history: string[] } {
+  const h = [...history];
+  while (h.length) {
+    const id = h.pop()!;
+    if (id !== currentPageId && report.pages.some(p => p.id === id)) return { pageId: id, history: h };
+  }
+  return { history: h };
+}
+
+// ── Selection pane ─────────────────────────────────────────────────────────
+
+/**
+ * Move a visual one layer forward or backward, or to the front or back. A page's visuals are
+ * kept in layer order (the last one is on top), which is also their tab order.
+ */
+export function moveVisual(page: ReportPage, visualId: string, to: 'forward' | 'backward' | 'front' | 'back'): ReportPage {
+  const i = page.visuals.findIndex(v => v.id === visualId);
+  if (i < 0) return page;
+  const list = [...page.visuals];
+  const [v] = list.splice(i, 1);
+  const j = to === 'front' ? list.length : to === 'back' ? 0 : to === 'forward' ? Math.min(list.length, i + 1) : Math.max(0, i - 1);
+  if (j === i) return page;
+  list.splice(j, 0, v);
+  return { ...page, visuals: list };
 }

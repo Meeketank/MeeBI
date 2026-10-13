@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { Workbook, Sheet, CellAddr, Range, CellStyle, Raw, Table, Relationship, Measure, CalcGroup, Report, ReportPage, Visual, PivotDef, CondFormat, CondFormatInput, FilterCriterion, WorkbookSettings, DataValidation, NamedRange, Macro, RecipeStep, DataAlert, FxRates } from '../engine/types';
+import type { Workbook, Sheet, CellAddr, Range, CellStyle, Raw, Table, Relationship, Measure, CalcGroup, Report, ReportPage, Visual, Bookmark, ButtonAction, PivotDef, CondFormat, CondFormatInput, FilterCriterion, WorkbookSettings, DataValidation, NamedRange, Macro, RecipeStep, DataAlert, FxRates } from '../engine/types';
 import { validationAt, checkValidation, errorStyleOf } from '../engine/validation';
 import { learn, runProgram } from '../engine/flashfill';
 import { bestSpelling } from '../engine/doctor';
@@ -11,7 +11,7 @@ import { CalcEngine } from '../engine/calc';
 import { whenBigFormulasWanted, takeBigFormulaQuestions, putBigFormulaAnswer } from '../engine/bigFormulas';
 import { CellError, type Value } from '../engine/types';
 import { Model } from '../engine/model';
-import { syncSlicers } from '../engine/reportOps';
+import { syncSlicers, captureBookmark, applyBookmark as applyBookmarkTo, clearSlicers as clearSlicersOn, resolveButton, backTarget, moveVisual, type ButtonOutcome } from '../engine/reportOps';
 import { calendarRows, modelDateRange, wholeYears, dateColumns } from '../engine/calendar';
 import {
   createWorkbook, setCells, setStyles, patchStyle, addSheet as addSheetOp, renameSheet as renameSheetOp, deleteSheet as deleteSheetOp,
@@ -81,6 +81,8 @@ interface State {
   selectedVisualId?: string;
   crossFilter?: CrossFilter;
   drill?: DrillState;
+  /** pages visited before the open one, for Back buttons */
+  pageHistory: string[];
   undoStack: { wb: Workbook; label: string }[];
   redoStack: { wb: Workbook; label: string }[];
   lastSavedAt?: number;
@@ -256,6 +258,21 @@ interface Actions {
   drillBack(): void;
   /** Visual settings changed by using the visual (a decomposition tree path): saved, not added to undo. */
   setVisualFormatSilently(id: string, format: Partial<Visual['format']>): void;
+  /** Selection pane: show or hide a visual, and move it through the layers. */
+  setVisualHidden(id: string, hidden: boolean): void;
+  moveVisualLayer(id: string, to: 'forward' | 'backward' | 'front' | 'back'): void;
+  /** Bookmarks of the open report: capture the open page, re-capture, rename, delete and apply. */
+  addBookmark(name?: string): Bookmark | null;
+  updateBookmark(id: string): void;
+  renameBookmark(id: string, name: string): void;
+  deleteBookmark(id: string): void;
+  applyBookmark(id: string): void;
+  /** Clear every slicer that filters the open page, and any selection in a visual. */
+  clearAllSlicers(): void;
+  /** Go back to the page visited before this one (or out of a drill-through). */
+  pageBack(): boolean;
+  /** Do what a button does; a web address is returned for the caller to open. */
+  runButtonAction(action: ButtonAction | undefined): ButtonOutcome;
 }
 
 export type Store = State & Actions;
@@ -404,6 +421,7 @@ export const useStore = create<Store>((set, get) => {
     toasts: [],
     clipboard: null,
     editing: false,
+    pageHistory: [],
 
     openWorkbook(wb, note) {
       const { engine, model } = get();
@@ -413,7 +431,7 @@ export const useStore = create<Store>((set, get) => {
         wb, gen: engine.generation, started: true, view: 'sheet',
         activeSheetId: shownSheetId(wb), selections: {}, undoStack: [], redoStack: [],
         activeReportId: wb.reports[0]?.id, activePageId: wb.reports[0]?.pages[0]?.id, activePivotId: wb.pivots[0]?.id,
-        selectedVisualId: undefined, crossFilter: undefined, drill: undefined, clipboard: null,
+        selectedVisualId: undefined, crossFilter: undefined, drill: undefined, clipboard: null, pageHistory: [],
       });
       scheduleSave();
       if (note) get().toast(note, 'info');
@@ -1441,7 +1459,11 @@ export const useStore = create<Store>((set, get) => {
     },
     setActiveReport(id, pageId) {
       const r = get().wb.reports.find(x => x.id === id);
-      set({ activeReportId: id, activePageId: pageId ?? r?.pages[0]?.id, view: 'report', selectedVisualId: undefined, crossFilter: undefined, drill: undefined });
+      const { activeReportId, activePageId, pageHistory } = get();
+      const next = pageId ?? r?.pages[0]?.id;
+      // the page left behind is where a Back button returns to
+      const history = activeReportId !== id ? [] : activePageId && activePageId !== next ? [...pageHistory.slice(-49), activePageId] : pageHistory;
+      set({ activeReportId: id, activePageId: next, view: 'report', selectedVisualId: undefined, crossFilter: undefined, drill: undefined, pageHistory: history });
     },
     addPage() {
       const { activeReportId, wb } = get();
@@ -1489,6 +1511,82 @@ export const useStore = create<Store>((set, get) => {
     },
     selectVisual(id) { set({ selectedVisualId: id }); },
     setCrossFilter(cf) { set({ crossFilter: cf }); },
+    setVisualHidden(id, hidden) {
+      get().updateVisual(id, v => ({ ...v, hidden: hidden || undefined }), hidden ? 'Hide visual' : 'Show visual');
+      if (hidden) set(s => ({ crossFilter: s.crossFilter?.visualId === id ? undefined : s.crossFilter }));
+    },
+    moveVisualLayer(id, to) { get().updatePage(p => moveVisual(p, id, to), to === 'forward' || to === 'front' ? 'Bring forward' : 'Send backward'); },
+    addBookmark(name) {
+      const { wb, activeReportId, activePageId, crossFilter } = get();
+      const rep = wb.reports.find(r => r.id === activeReportId);
+      if (!rep || !activePageId) return null;
+      const b = captureBookmark(rep, activePageId, name?.trim() || `Bookmark ${(rep.bookmarks?.length ?? 0) + 1}`, newId('bm'), crossFilter);
+      if (!b) return null;
+      get().updateReport(rep.id, r => ({ ...r, bookmarks: [...(r.bookmarks ?? []), b] }), 'Add bookmark');
+      return b;
+    },
+    updateBookmark(id) {
+      const { wb, activeReportId, activePageId, crossFilter } = get();
+      const rep = wb.reports.find(r => r.id === activeReportId);
+      const old = rep?.bookmarks?.find(b => b.id === id);
+      if (!rep || !old || !activePageId) return;
+      const b = captureBookmark(rep, activePageId, old.name, old.id, crossFilter);
+      if (b) get().updateReport(rep.id, r => ({ ...r, bookmarks: (r.bookmarks ?? []).map(x => (x.id === id ? b : x)) }), 'Update bookmark');
+    },
+    renameBookmark(id, name) {
+      const { activeReportId } = get();
+      if (activeReportId && name.trim()) get().updateReport(activeReportId, r => ({ ...r, bookmarks: (r.bookmarks ?? []).map(b => (b.id === id ? { ...b, name: name.trim() } : b)) }), 'Rename bookmark');
+    },
+    deleteBookmark(id) {
+      const { activeReportId } = get();
+      if (activeReportId) get().updateReport(activeReportId, r => ({ ...r, bookmarks: (r.bookmarks ?? []).filter(b => b.id !== id) }), 'Delete bookmark');
+    },
+    applyBookmark(id) {
+      const { wb, activeReportId } = get();
+      const rep = wb.reports.find(r => r.id === activeReportId);
+      const b = rep?.bookmarks?.find(x => x.id === id);
+      if (!rep || !b) return;
+      if (!rep.pages.some(p => p.id === b.pageId)) { get().toast(`The page of bookmark "${b.name}" is no longer in the report.`, 'error'); return; }
+      // like a slicer click, applying a bookmark changes the view, not the report: no undo step
+      const next = applyBookmarkTo(rep, b);
+      apply({ ...wb, reports: wb.reports.map(r => (r.id === rep.id ? next : r)) }, 'Bookmark', false);
+      get().setActiveReport(rep.id, b.pageId);
+      const sel = b.selection && next.pages.find(p => p.id === b.pageId)?.visuals.some(v => v.id === b.selection!.visualId && !v.hidden) ? b.selection : undefined;
+      set({ crossFilter: sel });
+    },
+    clearAllSlicers() {
+      const { wb, activeReportId, activePageId } = get();
+      const rep = wb.reports.find(r => r.id === activeReportId);
+      if (!rep || !activePageId) return;
+      const next = clearSlicersOn(rep, activePageId);
+      if (next !== rep) apply({ ...wb, reports: wb.reports.map(r => (r.id === rep.id ? next : r)) }, 'Slicer', false);
+      set({ crossFilter: undefined });
+    },
+    pageBack() {
+      const { wb, activeReportId, activePageId, drill, pageHistory } = get();
+      if (drill && drill.pageId === activePageId) { get().drillBack(); return true; }
+      const rep = wb.reports.find(r => r.id === activeReportId);
+      if (!rep || !activePageId) return false;
+      const back = backTarget(rep, pageHistory, activePageId);
+      if (!back.pageId) return false;
+      set({ activePageId: back.pageId, pageHistory: back.history, selectedVisualId: undefined, crossFilter: undefined, drill: undefined });
+      return true;
+    },
+    runButtonAction(action) {
+      const { wb, activeReportId } = get();
+      const rep = wb.reports.find(r => r.id === activeReportId);
+      if (!rep) return { kind: 'none', why: 'Open a report first.' };
+      const out = resolveButton(rep, action);
+      switch (out.kind) {
+        case 'page': get().setActiveReport(rep.id, out.pageId); break;
+        case 'bookmark': get().applyBookmark(out.bookmark.id); break;
+        case 'clearSlicers': get().clearAllSlicers(); break;
+        case 'back': if (!get().pageBack()) get().toast('There is no earlier page to go back to.', 'info'); break;
+        case 'none': get().toast(out.why, 'info'); break;
+        case 'url': break;
+      }
+      return out;
+    },
   };
 });
 

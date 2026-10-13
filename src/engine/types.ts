@@ -419,7 +419,13 @@ export type VisualType =
   | 'card' | 'multiCard' | 'bar' | 'column' | 'stackedBar' | 'stackedColumn' | 'percentColumn'
   | 'line' | 'area' | 'combo' | 'pie' | 'donut' | 'scatter' | 'waterfall' | 'funnel' | 'gauge'
   | 'table' | 'matrix' | 'slicer' | 'text' | 'treemap' | 'narrative' | 'kpi' | 'decomposition'
-  | 'filledMap' | 'map' | 'sankey' | 'gantt' | 'boxPlot' | 'histogram' | 'heatmap' | 'bullet' | 'radar' | 'ribbon' | 'keyInfluencers' | 'qa';
+  | 'filledMap' | 'map' | 'sankey' | 'gantt' | 'boxPlot' | 'histogram' | 'heatmap' | 'bullet' | 'radar' | 'ribbon' | 'keyInfluencers' | 'qa' | 'button';
+
+/** What a button does when it is clicked (Ctrl+click while editing the report). */
+export interface ButtonAction {
+  kind: 'page' | 'bookmark' | 'clearSlicers' | 'back' | 'url';
+  target?: string;         // page id, bookmark id or web address
+}
 
 export interface VisualFilter {
   field: FieldRef;
@@ -440,6 +446,7 @@ export interface Visual {
   multiples?: FieldRef;     // small multiples: one small chart per value of this field
   play?: FieldRef;          // play axis: the chart steps through this field's values one at a time
   filters: VisualFilter[];
+  hidden?: boolean;         // hidden in the selection pane: not drawn when viewing the report
   sort?: { by: 'category' | 'value'; dir: 'asc' | 'desc' };
   topN?: number;
   format: {
@@ -460,7 +467,7 @@ export interface Visual {
     dataBars?: boolean;     // table/matrix bars behind the numbers
     stepped?: boolean;      // matrix: stepped (indented) rows; false shows one column per row field
     subtotals?: boolean;    // matrix: subtotals on parent rows (default on)
-    interactions?: 'filter' | 'none';   // how this visual reacts when another visual is clicked
+    interactions?: 'filter' | 'highlight' | 'none';   // how this visual reacts when another visual is clicked
     syncGroup?: string;     // slicers: slicers in the same group share their selection across pages
     tooltipPage?: string;   // report page shown as the hover tooltip
     multiplesCols?: number; // small multiples: charts per row (automatic when empty)
@@ -472,6 +479,9 @@ export interface Visual {
     bins?: number;          // histogram: number of bins (automatic when empty)
     question?: string;      // Q&A visual: the question asked
     positive?: string;      // key influencers: the value whose share is analysed, for a text column
+    action?: ButtonAction;  // buttons: what a click does
+    icon?: 'none' | 'left' | 'right' | 'home' | 'bookmark' | 'clear' | 'link' | 'info';  // buttons: the icon beside the text
+    navigator?: boolean;    // buttons: a page navigator, one button per page shown when presenting
   };
 }
 
@@ -507,6 +517,21 @@ export interface Report {
   pages: ReportPage[];
   theme?: ReportTheme;
   kioskSeconds?: number;      // kiosk mode: seconds on each page before moving to the next
+  bookmarks?: Bookmark[];
+}
+
+/**
+ * A saved view of a report: the page, the slicer selections and visual filters on it (and on
+ * report-wide slicers), its page filters, which visuals are hidden and any selected data point.
+ */
+export interface Bookmark {
+  id: string;
+  name: string;
+  pageId: string;
+  filters: Record<string, VisualFilter[]>;   // by visual id
+  pageFilters: VisualFilter[];
+  hidden: string[];                          // visual ids hidden on the page
+  selection?: { visualId: string; filters: { field: FieldRef; values: string[] }[] };
 }
 
 export interface PivotDef {
