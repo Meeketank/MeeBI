@@ -12,7 +12,8 @@ export type DialogKind =
   | 'pasteData'
   | 'evaluate'
   | 'workbookDoc'
-  | 'insertCells';
+  | 'insertCells'
+  | 'manageRules';
 
 export interface TraceArrow {
   from: { sid: string; r1: number; c1: number; r2: number; c2: number };
@@ -43,6 +44,9 @@ interface UiState {
   /** the formula bar shows several lines (Ctrl+Shift+U) */
   barExpanded: boolean;
   setBarExpanded(b: boolean): void;
+  /** Background error checking: green triangles on cells with a likely mistake (on unless turned off, remembered on this device) */
+  errorChecking: boolean;
+  setErrorChecking(b: boolean): void;
   setSplit(sheetId: string, split: { x: number | null; y: number | null } | null): void;
   setActivePane(id: string): void;
   setShowFormulas(b: boolean): void;
@@ -68,6 +72,8 @@ export const useUi = create<UiState>(set => ({
   activePane: 'main',
   barExpanded: false,
   setBarExpanded: barExpanded => set({ barExpanded }),
+  errorChecking: (() => { try { return localStorage.getItem('meebi.errorChecking') !== 'off'; } catch { return true; } })(),
+  setErrorChecking: errorChecking => { try { localStorage.setItem('meebi.errorChecking', errorChecking ? 'on' : 'off'); } catch { /* not kept */ } set({ errorChecking }); },
   setSplit: (sheetId, split) => set(st => {
     const splits = { ...st.splits };
     if (split && (split.x !== null || split.y !== null)) splits[sheetId] = split; else delete splits[sheetId];

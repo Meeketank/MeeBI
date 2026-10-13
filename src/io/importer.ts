@@ -54,7 +54,8 @@ export async function importFile(file: File, dateOrder: 'dmy' | 'mdy' | 'ymd', p
 
 /** The quick path for big data workbooks; null when the file needs the general reader. */
 export async function importBigSpreadsheet(buf: Uint8Array, dateOrder: 'dmy' | 'mdy' = 'dmy', progress: Progress = () => undefined): Promise<ImportResult | null> {
-  const fast = await readBigXlsx(buf, xml => parseStyles(xml), progress);
+  // the in-cell checkbox is the only cell control Excel has, so its mark on a format is enough here
+  const fast = await readBigXlsx(buf, xml => parseStyles(xml, true), progress);
   if (!fast) return null;
   progress(0.91, 'Finding tables and column types');
   const warnings: string[] = [];
@@ -209,7 +210,8 @@ function argb(tag: string | undefined): string | undefined {
 }
 
 /** Parse styles.xml into a CellStyle per cellXfs index (fonts, fills, borders, alignment). */
-function parseStyles(xml: string | null): (CellStyle | null)[] {
+/** Cell formats by xf index; `checkboxes` when the file has Excel's in-cell checkboxes (a cell control on the xf). */
+function parseStyles(xml: string | null, checkboxes = false): (CellStyle | null)[] {
   if (!xml) return [];
   const section = (name: string) => new RegExp(`<${name}\\b[^>]*>([\\s\\S]*?)</${name}>`).exec(xml)?.[1] ?? '';
   const items = (body: string, tag: string) => {
@@ -273,6 +275,7 @@ function parseStyles(xml: string | null): (CellStyle | null)[] {
       if (rot === '255') s.vert = true; else if (rot && +rot > 0) s.rot = +rot > 90 ? 90 - +rot : +rot;
       if (attr(al, 'shrinkToFit') === '1' || attr(al, 'shrinkToFit') === 'true') s.shrink = true;
     }
+    if (checkboxes && /<xfpb:xfComplement\b/.test(xf)) s.cb = true;
     return Object.keys(s).length ? s : null;
   });
 }
@@ -401,7 +404,7 @@ export function importSpreadsheet(buf: Uint8Array, dateOrder: 'dmy' | 'mdy' = 'd
   const wb = XLSX.read(buf, { type: 'array', cellFormula: true, cellNF: true, cellStyles: true, cellDates: false, bookFiles: true, dense: false });
   const files = (wb as unknown as { files?: XlsxFiles }).files;
   const wbRels = relsMap(fileText(files, 'xl/_rels/workbook.xml.rels'));
-  const xfStyles = parseStyles(fileText(files, 'xl/styles.xml'));
+  const xfStyles = parseStyles(fileText(files, 'xl/styles.xml'), /type="Checkbox"/.test(fileText(files, 'xl/featurePropertyBag/featurePropertyBag.xml') ?? ''));
   const dxfs = parseDxfs(fileText(files, 'xl/styles.xml'));
   const wbNames = (wb.Workbook?.Names ?? []) as { Name: string; Ref: string; Sheet?: number }[];
   const sheets: Sheet[] = [];

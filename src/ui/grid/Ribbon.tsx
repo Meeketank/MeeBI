@@ -19,7 +19,7 @@ import { toggleSplit } from './SplitGrid';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { useDataNav } from '../data/ModelTools';
-import { CalendarDays } from 'lucide-react';
+import { CalendarDays, CheckSquare } from 'lucide-react';
 import { IconBtn, Menu, MenuTrigger, ColorButton, cx, type MenuItem } from '../common';
 import { FORMAT_PRESETS, adjustDecimals, describeFormat } from '../../engine/format';
 import { currencyFormat, parseCurrencyFormat, defaultCurrencyCode } from '../../engine/currency';
@@ -374,6 +374,8 @@ export function Ribbon() {
                 { label: 'Colour scales', submenu: SCALE_PRESETS.map(p => ({ label: p.label, icon: <span className="block h-3 w-8 rounded-sm" style={{ background: `linear-gradient(90deg, ${p.min}, ${p.mid ?? p.min}, ${p.max})` }} />, onClick: () => s().addCondFormat({ kind: 'scale', range: range(), min: p.min, mid: p.mid, max: p.max }) })) },
                 { label: 'Icon sets', submenu: (Object.keys(ICON_SETS) as IconSet[]).map(k => ({ label: ICON_SETS[k].label, icon: <span className="flex w-14 gap-0.5 text-[11px] leading-none">{ICON_SETS[k].icons.map((ic, i) => <span key={i} style={{ color: ic.color }}>{ic.glyph.slice(-1)}</span>)}</span>, onClick: () => s().addCondFormat({ kind: 'icons', range: range(), set: k }) })) },
                 { label: 'More rules…', onClick: () => ui.open('condFormat') },
+                { label: 'Use a formula…', onClick: () => ui.open('condFormat', { kind: 'formula' }) },
+                { label: 'Manage rules…', onClick: () => ui.open('manageRules') },
                 { divider: true },
                 { label: 'Clear rules from selection', onClick: () => s().removeCondFormats(range()) },
                 { label: 'Clear rules from sheet', onClick: () => s().removeCondFormats(null) },
@@ -497,6 +499,9 @@ export function Ribbon() {
             <Group label="Links & notes">
               <RibbonBig icon={<Link2 className="h-4 w-4" />} label="Link" onClick={() => ui.open('link')} />
               <RibbonBig icon={<StickyNote className="h-4 w-4" />} label="Note" onClick={() => ui.open('note')} />
+            </Group>
+            <Group label="Cell controls">
+              <RibbonBig icon={<CheckSquare className="h-4 w-4" />} label="Checkbox" title="Show the selection as checkboxes: TRUE is ticked, FALSE is not, and empty cells become FALSE. Click or press Space to tick" onClick={() => s().insertCheckboxes()} />
             </Group>
             <Group label="Charts">
               <RibbonBig icon={<BarChart3 className="h-4 w-4" />} label="Recommended" title="Recommended chart for the selection (Alt+F1)" onClick={() => insertChart('recommended')} />

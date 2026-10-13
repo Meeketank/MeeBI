@@ -30,6 +30,7 @@ import { pasteSpecial as pasteSpecialOp, copiedValidations, type CopiedBlock, ty
 import { replaceAll, commentAuthor, type FindScope, type FindLookIn } from '../engine/findReplace';
 import type { RecordedStep } from '../macros/recorded';
 import { bigBridge } from './bigBridge';
+import { insertCheckboxes as insertCheckboxesOp, toggleCheckboxes as toggleCheckboxesOp, deleteCheckboxes as deleteCheckboxesOp } from '../engine/checkbox';
 
 export type View = 'sheet' | 'data' | 'pivot' | 'report';
 export type ColumnTransform = 'trim' | 'upper' | 'lower' | 'proper' | 'toNumber' | 'toDate' | 'toText' | 'fillDown' | 'replace' | 'clean';
@@ -154,6 +155,12 @@ interface Actions {
   setRangeRaw(sheetId: string, r: number, c: number, grid: Raw[][], label?: string): void;
   clearRange(sheetId: string, range: Range, what: 'contents' | 'formats' | 'all' | 'notes'): void;
   styleRange(sheetId: string, range: Range, patch: Partial<CellStyle>): void;
+  /** Insert → Checkbox: the selection shows TRUE/FALSE as checkboxes (its empty cells become FALSE). */
+  insertCheckboxes(sheetId?: string): void;
+  /** Tick or untick checkbox cells (all ticked → all unticked, else all ticked). False when none is a checkbox. */
+  toggleCheckboxes(sheetId: string, cells: CellAddr[]): boolean;
+  /** Delete on checkbox cells: untick, or remove the checkboxes when none is ticked. False when the ranges have none. */
+  deleteCheckboxes(sheetId: string, ranges: Range[]): boolean;
   styleSelection(patch: Partial<CellStyle> | ((prev: CellStyle | undefined) => Partial<CellStyle>)): void;
   copy(cut: boolean): ClipboardData | null;
   pasteInternal(target: CellAddr, data: ClipboardData, mode?: 'all' | 'values' | 'formats' | 'formulas' | 'transpose'): void;
@@ -709,6 +716,29 @@ export const useStore = create<Store>((set, get) => {
         }
         return x;
       }));
+    },
+    insertCheckboxes(sheetId) {
+      const sid = sheetId ?? get().activeSheetId;
+      if (bigBridge(sid)) { get().toast('Checkboxes go on sheet cells; a big table keeps TRUE and FALSE as they are.', 'info'); return; }
+      const blocks = get().selectedRanges(sid);
+      get().commit('Checkbox', wb => mapSheet(wb, sid, s => blocks.reduce((x, rg) => insertCheckboxesOp(x, rg), s)));
+    },
+    toggleCheckboxes(sheetId, cells) {
+      const s = sheet(sheetId);
+      const next = toggleCheckboxesOp(s, cells.filter(({ r, c }) => !isLocked(s, r, c)));
+      if (!next) return false;
+      get().commit('Checkbox', wb => mapSheet(wb, sheetId, () => next));
+      return true;
+    },
+    deleteCheckboxes(sheetId, ranges) {
+      const s = sheet(sheetId);
+      if (s.protected) return false;
+      let x: Sheet | null = null;
+      for (const rg of ranges) x = deleteCheckboxesOp(x ?? s, rg) ?? x;
+      if (!x) return false;
+      const next = x;
+      get().commit('Clear', wb => mapSheet(wb, sheetId, () => next));
+      return true;
     },
     styleRange(sheetId, range, patch) { get().commit('Format', wb => mapSheet(wb, sheetId, s => setStyles(s, range, patchStyle(patch)))); },
     styleSelection(patch) {

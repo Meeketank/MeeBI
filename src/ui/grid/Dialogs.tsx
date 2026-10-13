@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { bigBridge } from '../../store/bigBridge';
-import { Plus, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { Modal, Btn, TextInput, Select, Field, Checkbox, cx } from '../common';
@@ -11,13 +11,14 @@ import { FUNCTION_HELP, FUNCTION_CATEGORIES } from '../../engine/formula/help';
 import { allFunctionNames } from '../../engine/formula/functions';
 import { suggestFunctions } from '../../engine/formula/intent';
 import { COND_LABEL } from '../../engine/model';
-import { HIGHLIGHT_STYLES, SCALE_PRESETS } from './condFormat';
+import { HIGHLIGHT_STYLES, SCALE_PRESETS, cfDescription } from './condFormat';
+import { bigFormulaSupported } from '../data/bigCondFormat';
 import { useEdit } from './edit';
 import { FormatCellsDialog } from './FormatCells';
 import { FindReplaceDialog, PasteSpecialDialog, UnhideSheetsDialog, CommentsDialog, InsertCellsDialog } from './GridTools';
-import type { CondOp, Range } from '../../engine/types';
+import type { CellStyle, CondFormat, CondOp, Range } from '../../engine/types';
 import { isError } from '../../engine/types';
-import { isFormula } from '../../engine/formula/parser';
+import { isFormula, parse } from '../../engine/formula/parser';
 import { goalSeekAndKeep } from '../finance/actions';
 import { ShortcutsSheet } from '../shell/HelpCentre';
 
@@ -38,7 +39,8 @@ export function GridDialogs() {
     case 'insertCells': return <InsertCellsDialog onClose={close} insert={!!(dialog.payload as { insert?: boolean } | undefined)?.insert} />;
     case 'comments': return <CommentsDialog onClose={close} />;
     case 'sort': return <SortDialog onClose={close} payload={dialog.payload as { asc?: boolean; quick?: boolean } | undefined} />;
-    case 'condFormat': return <CondFormatDialog onClose={close} initialOp={(dialog.payload as { op?: CondOp } | undefined)?.op} />;
+    case 'condFormat': { const p = dialog.payload as { op?: CondOp; kind?: 'formula'; edit?: string; back?: boolean } | undefined; return <CondFormatDialog onClose={p?.back ? () => useUi.getState().open('manageRules') : close} initialOp={p?.op} initialKind={p?.kind} editId={p?.edit} />; }
+    case 'manageRules': return <ManageRulesDialog onClose={close} />;
     case 'insertFunction': return <InsertFunctionDialog onClose={close} />;
     case 'goalSeek': return <GoalSeekDialog onClose={close} />;
     case 'removeDuplicates': return <RemoveDuplicatesDialog onClose={close} />;
@@ -103,31 +105,63 @@ function SortDialog({ onClose, payload }: { onClose: () => void; payload?: { asc
 
 const RULE_OPS: CondOp[] = ['gt', 'gte', 'lt', 'lte', 'between', 'eq', 'neq', 'contains', 'notContains', 'begins', 'ends', 'blank', 'notBlank', 'duplicate', 'unique', 'top10', 'aboveAvg', 'belowAvg'];
 
-function CondFormatDialog({ onClose, initialOp }: { onClose: () => void; initialOp?: CondOp }) {
-  const { range } = useActive();
-  const [kind, setKind] = useState<'rule' | 'scale' | 'bar'>('rule');
-  const [rangeText, setRangeText] = useState(rangeToA1({ ...range, r2: Math.min(range.r2, useStore.getState().wb.sheets.find(s => s.id === useStore.getState().activeSheetId)!.rows.length - 1) }));
-  const [op, setOp] = useState<CondOp>(initialOp ?? 'gt');
-  const [v1, setV1] = useState('');
-  const [v2, setV2] = useState('');
-  const [styleIdx, setStyleIdx] = useState(0);
+type RuleKind = 'rule' | 'formula' | 'scale' | 'bar';
+
+const sameStyle = (a: CellStyle, b: CellStyle) => JSON.stringify(a) === JSON.stringify(b);
+
+function CondFormatDialog({ onClose, initialOp, initialKind, editId }: { onClose: () => void; initialOp?: CondOp; initialKind?: 'formula'; editId?: string }) {
+  const { sheet, range } = useActive();
+  // editing a rule from Manage rules: start from what it has
+  const editing = editId ? sheet.condFormats.find(x => x.id === editId) : undefined;
+  const [kind, setKind] = useState<RuleKind>(editing && editing.kind !== 'icons' ? editing.kind : initialKind ?? 'rule');
+  const [rangeText, setRangeText] = useState(editing ? rangeToA1(editing.range) : rangeToA1({ ...range, r2: Math.min(range.r2, Math.max(range.r1, sheet.rows.length - 1)) }));
+  const [op, setOp] = useState<CondOp>(editing?.kind === 'rule' ? editing.op : initialOp ?? 'gt');
+  const [v1, setV1] = useState(editing?.kind === 'rule' ? editing.value : '');
+  const [v2, setV2] = useState(editing?.kind === 'rule' ? editing.value2 ?? '' : '');
+  const [formula, setFormula] = useState(editing?.kind === 'formula' ? editing.formula : '=');
+  const ownStyle = editing && (editing.kind === 'rule' || editing.kind === 'formula') ? editing.style : undefined;
+  const known = ownStyle ? HIGHLIGHT_STYLES.findIndex(h => sameStyle(h.style, ownStyle)) : 0;
+  // -1: the rule's own format (e.g. from an Excel file), kept unless another is picked
+  const [styleIdx, setStyleIdx] = useState(ownStyle && known < 0 ? -1 : Math.max(0, known));
   const [scaleIdx, setScaleIdx] = useState(0);
-  const [barColor, setBarColor] = useState('#638ec6');
+  const [barColor, setBarColor] = useState(editing?.kind === 'bar' ? editing.color : '#638ec6');
   const needsValue = !['blank', 'notBlank', 'duplicate', 'unique', 'aboveAvg', 'belowAvg'].includes(op);
+  const styleList = ownStyle && known < 0 ? [{ label: 'Format from the rule', style: ownStyle }, ...HIGHLIGHT_STYLES] : HIGHLIGHT_STYLES;
+  const pickedStyle = styleIdx < 0 ? ownStyle! : HIGHLIGHT_STYLES[styleIdx].style;
   const ok = () => {
     const rg = parseRange(rangeText);
     if (!rg) { useStore.getState().toast('Enter a valid range like B2:B100.', 'error'); return; }
+    let cf: CondFormat;
+    const id = editing?.id ?? '';
+    if (kind === 'rule') cf = { id, kind: 'rule', range: rg, op, value: op === 'top10' ? v1 || '10' : v1, value2: v2, style: pickedStyle };
+    else if (kind === 'formula') {
+      const f = formula.trim().startsWith('=') ? formula.trim() : '=' + formula.trim();
+      if (f === '=') { useStore.getState().toast('Type a formula, such as =$C2>100.', 'error'); return; }
+      try { parse(f.slice(1)); } catch (e) { useStore.getState().toast(`This formula has a problem: ${(e as Error).message}`, 'error'); return; }
+      cf = { id, kind: 'formula', range: rg, formula: f, style: pickedStyle };
+    } else if (kind === 'scale') { const p = SCALE_PRESETS[scaleIdx]; cf = { id, kind: 'scale', range: rg, min: p.min, mid: p.mid, max: p.max }; }
+    else cf = { id, kind: 'bar', range: rg, color: barColor };
     const s = useStore.getState();
-    if (kind === 'rule') s.addCondFormat({ kind: 'rule', range: rg, op, value: op === 'top10' ? v1 || '10' : v1, value2: v2, style: HIGHLIGHT_STYLES[styleIdx].style });
-    else if (kind === 'scale') { const p = SCALE_PRESETS[scaleIdx]; s.addCondFormat({ kind: 'scale', range: rg, min: p.min, mid: p.mid, max: p.max }); }
-    else s.addCondFormat({ kind: 'bar', range: rg, color: barColor });
+    if (editing) s.updateSheet(sheet.id, x => ({ ...x, condFormats: x.condFormats.map(y => (y.id === editing.id ? cf : y)) }), 'Edit rule');
+    else { const { id: _id, ...input } = cf; s.addCondFormat(input); }
     onClose();
   };
+  const styles = (
+    <Field group label="Format with">
+      <div className="grid grid-cols-1 gap-1">
+        {styleList.map((h, i) => {
+          const idx = styleList === HIGHLIGHT_STYLES ? i : i - 1;
+          return <button type="button" key={i} onClick={() => setStyleIdx(idx)} className={cx('rounded border px-3 py-1.5 text-left text-sm', idx === styleIdx ? 'border-blue-500 ring-2 ring-blue-500/20' : 'border-slate-200')} style={{ background: h.style.bg, color: h.style.fc, fontWeight: h.style.b ? 700 : undefined, fontStyle: h.style.i ? 'italic' : undefined }}>{h.label}</button>;
+        })}
+      </div>
+    </Field>
+  );
+  const tl = parseRange(rangeText);
   return (
-    <Modal title="New formatting rule" onClose={onClose} width={500} footer={<><Btn onClick={onClose}>Cancel</Btn><Btn variant="primary" onClick={ok}>OK</Btn></>}>
+    <Modal title={editing ? 'Edit formatting rule' : 'New formatting rule'} onClose={onClose} width={500} footer={<><Btn onClick={onClose}>Cancel</Btn><Btn variant="primary" onClick={ok}>OK</Btn></>}>
       <div className="space-y-3">
         <Field label="Apply to"><TextInput value={rangeText} onChange={e => setRangeText(e.target.value)} className="font-mono" /></Field>
-        <Field label="Rule type"><Select value={kind} onChange={v => setKind(v as 'rule')} options={[{ value: 'rule', label: 'Format cells that…' }, { value: 'scale', label: 'Colour scale' }, { value: 'bar', label: 'Data bars' }]} /></Field>
+        <Field label="Rule type"><Select value={kind} onChange={v => setKind(v as RuleKind)} options={[{ value: 'rule', label: 'Format cells that…' }, { value: 'formula', label: 'Use a formula to determine which cells to format' }, { value: 'scale', label: 'Colour scale' }, { value: 'bar', label: 'Data bars' }]} /></Field>
         {kind === 'rule' && (
           <>
             <div className="flex gap-2">
@@ -135,13 +169,15 @@ function CondFormatDialog({ onClose, initialOp }: { onClose: () => void; initial
               {needsValue && <TextInput autoFocus placeholder={op === 'top10' ? '10' : 'value'} value={v1} onChange={e => setV1(e.target.value)} />}
               {op === 'between' && <TextInput placeholder="and" value={v2} onChange={e => setV2(e.target.value)} />}
             </div>
-            <Field group label="Format with">
-              <div className="grid grid-cols-1 gap-1">
-                {HIGHLIGHT_STYLES.map((h, i) => (
-                  <button type="button" key={i} onClick={() => setStyleIdx(i)} className={cx('rounded border px-3 py-1.5 text-left text-sm', i === styleIdx ? 'border-blue-500 ring-2 ring-blue-500/20' : 'border-slate-200')} style={{ background: h.style.bg, color: h.style.fc, fontWeight: h.style.b ? 700 : undefined }}>{h.label}</button>
-                ))}
-              </div>
+            {styles}
+          </>
+        )}
+        {kind === 'formula' && (
+          <>
+            <Field label="Format values where this formula is true" hint={<>Write it for the first cell, <b className="font-mono">{tl ? colToLetters(tl.c1) + (tl.r1 + 1) : 'the top-left cell'}</b>; it is copied to the other cells like a fill, so use <span className="font-mono">$</span> to keep a column or row fixed. For example <span className="font-mono">=$C2&gt;100</span>, <span className="font-mono">=MOD(ROW(),2)=0</span> or <span className="font-mono">=AND($B2="East",$D2&lt;0)</span>.</>}>
+              <TextInput autoFocus value={formula} onChange={e => setFormula(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') ok(); }} className="font-mono" spellCheck={false} />
             </Field>
+            {styles}
           </>
         )}
         {kind === 'scale' && (
@@ -161,6 +197,73 @@ function CondFormatDialog({ onClose, initialOp }: { onClose: () => void; initial
           </div>
         )}
       </div>
+    </Modal>
+  );
+}
+
+/** Conditional formatting → Manage rules: every rule on the sheet (or in the selection), in the order they are drawn. */
+function ManageRulesDialog({ onClose }: { onClose: () => void }) {
+  const { sheet, range } = useActive();
+  const tables = useStore(s => s.wb.tables);
+  const [scope, setScope] = useState<'selection' | 'sheet'>('sheet');
+  const s = useStore.getState;
+  const rules = sheet.condFormats.filter(cf => scope === 'sheet' || (cf.range.r1 <= range.r2 && cf.range.r2 >= range.r1 && cf.range.c1 <= range.c2 && cf.range.c2 >= range.c1));
+  const bigTables = tables.filter(t => t.sheetId === sheet.id && t.big);
+  const change = (fn: (cfs: CondFormat[]) => CondFormat[], label: string) => s().updateSheet(sheet.id, x => ({ ...x, condFormats: fn(x.condFormats) }), label);
+  const move = (id: string, d: -1 | 1) => change(cfs => {
+    const i = cfs.findIndex(x => x.id === id), j = i + d;
+    if (i < 0 || j < 0 || j >= cfs.length) return cfs;
+    const out = cfs.slice();
+    [out[i], out[j]] = [out[j], out[i]];
+    return out;
+  }, 'Move rule');
+  const setRange = (id: string, text: string) => {
+    const rg = parseRange(text);
+    if (!rg) { s().toast('Enter a valid range like B2:B100.', 'error'); return; }
+    change(cfs => cfs.map(x => (x.id === id ? { ...x, range: rg } : x)), 'Rule range');
+  };
+  // a formula rule that reads other rows can't be worked out over a big table's rows
+  const notOnBig = (cf: CondFormat) => cf.kind === 'formula' && bigTables.some(t => t.big && cf.range.c2 >= t.c1 && cf.range.c1 < t.c1 + t.big.columns.length && cf.range.r2 > t.headerRow && !bigFormulaSupported(t, cf, sheet.name));
+  return (
+    <Modal title="Conditional formatting rules" onClose={onClose} width={720} footer={<Btn variant="primary" onClick={onClose}>Close</Btn>}>
+      <div className="mb-3 flex items-center gap-2">
+        <span className="text-xs text-slate-600">Show rules for</span>
+        <Select className="w-44" value={scope} onChange={v => setScope(v as 'sheet')} options={[{ value: 'sheet', label: 'This sheet' }, { value: 'selection', label: 'Current selection' }]} />
+        <span className="flex-1" />
+        <Btn size="sm" onClick={() => useUi.getState().open('condFormat', { back: true })}><Plus className="h-3.5 w-3.5" />New rule</Btn>
+      </div>
+      {!rules.length ? <p className="py-6 text-center text-sm text-slate-500">No rules {scope === 'sheet' ? 'on this sheet' : 'in the selection'}.</p> : (
+        <div className="max-h-[50vh] overflow-auto rounded border border-slate-200">
+          <table className="w-full text-sm">
+            <thead className="sticky top-0 bg-slate-50 text-left text-xs text-slate-500"><tr><th className="px-2 py-1.5 font-medium">Rule (later rules are drawn over earlier ones)</th><th className="px-2 py-1.5 font-medium">Format</th><th className="px-2 py-1.5 font-medium">Applies to</th><th /></tr></thead>
+            <tbody>
+              {rules.map(cf => {
+                const st = cf.kind === 'rule' || cf.kind === 'formula' ? cf.style : undefined;
+                return (
+                  <tr key={cf.id} className="border-t border-slate-100 align-middle">
+                    <td className="max-w-[300px] px-2 py-1.5">
+                      <div className={cx('truncate', cf.kind === 'formula' && 'font-mono text-xs')} title={cfDescription(cf)}>{cfDescription(cf)}</div>
+                      {notOnBig(cf) && <div className="text-[11px] text-amber-700">Not applied to the big table's rows: the formula reads other rows.</div>}
+                    </td>
+                    <td className="px-2 py-1.5">
+                      {st ? <span className="inline-block rounded border border-slate-200 px-2 py-0.5 text-xs" style={{ background: st.bg, color: st.fc, fontWeight: st.b ? 700 : undefined, fontStyle: st.i ? 'italic' : undefined }}>AaBbCc</span>
+                        : cf.kind === 'bar' ? <span className="inline-block h-3 w-12 rounded-sm" style={{ background: `linear-gradient(90deg, ${cf.color}, ${cf.color}33)` }} />
+                        : cf.kind === 'scale' ? <span className="inline-block h-3 w-12 rounded-sm" style={{ background: `linear-gradient(90deg, ${cf.min}, ${cf.mid ?? cf.max}, ${cf.max})` }} /> : null}
+                    </td>
+                    <td className="px-2 py-1.5"><TextInput key={rangeToA1(cf.range)} defaultValue={rangeToA1(cf.range)} aria-label="Applies to" className="h-7 w-32 font-mono text-xs" onBlur={e => { if (e.target.value !== rangeToA1(cf.range)) setRange(cf.id, e.target.value); }} onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} /></td>
+                    <td className="whitespace-nowrap px-1 py-1.5 text-right">
+                      {cf.kind !== 'icons' && <button type="button" title="Edit rule" className="rounded p-1 text-slate-500 hover:bg-slate-100" onClick={() => useUi.getState().open('condFormat', { edit: cf.id, back: true })}><Pencil className="h-3.5 w-3.5" /></button>}
+                      <button type="button" title="Move up" className="rounded p-1 text-slate-500 hover:bg-slate-100" onClick={() => move(cf.id, -1)}><ArrowUp className="h-3.5 w-3.5" /></button>
+                      <button type="button" title="Move down" className="rounded p-1 text-slate-500 hover:bg-slate-100" onClick={() => move(cf.id, 1)}><ArrowDown className="h-3.5 w-3.5" /></button>
+                      <button type="button" title="Delete rule" className="rounded p-1 text-slate-400 hover:text-red-600" onClick={() => change(cfs => cfs.filter(x => x.id !== cf.id), 'Delete rule')}><Trash2 className="h-3.5 w-3.5" /></button>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
     </Modal>
   );
 }
