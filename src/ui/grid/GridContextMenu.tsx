@@ -15,6 +15,11 @@ import { pivotAt, pivotBlock } from '../../engine/pivotLayout';
 import { askConfirm } from '../ask';
 
 export function GridContextMenu({ x, y, area, onClose, onComment }: { x: number; y: number; area: 'cell' | 'col' | 'row'; onClose: () => void; onComment?: (compose: boolean) => void }) {
+  return <ContextMenu x={x} y={y} items={gridMenuItems(area, onComment)} onClose={onClose} />;
+}
+
+/** The right-click menu of a cell, a column or a row, for the sheet and (with `big`) for a big table, which shares most of it. */
+export function gridMenuItems(area: 'cell' | 'col' | 'row', onComment?: (compose: boolean) => void, big?: { filterByValue: () => void }): MenuItem[] {
   const s = useStore.getState();
   const sheet = s.wb.sheets.find(q => q.id === s.activeSheetId)!;
   const rg = s.selectedRange();
@@ -35,6 +40,7 @@ export function GridContextMenu({ x, y, area, onClose, onComment }: { x: number;
   };
 
   const filterByValue = () => {
+    if (big) { big.filterByValue(); return; }
     const v = s.engine.getValue(sheet.id, rg.r1, rg.c1);
     const text = formatValue(v, getStyle(sheet, rg.r1, rg.c1)?.nf).text;
     if (!sheet.filter) s.toggleFilter();
@@ -173,7 +179,8 @@ export function GridContextMenu({ x, y, area, onClose, onComment }: { x: number;
       { label: 'Format cells…', icon: <Paintbrush className="h-4 w-4" />, shortcut: 'Ctrl+1', onClick: () => ui.open('formatCells') },
       freeze,
       { label: 'Insert chart', icon: <BarChart3 className="h-4 w-4" />, onClick: () => insertChart('recommended') },
-      inTable
+      big ? undefined
+      : inTable
         ? { label: `Table ${inTable.name}`, icon: <Table2 className="h-4 w-4" />, submenu: [
           { label: 'Rename table…', onClick: async () => { const n = await askText('Table name', inTable.name); if (n) s.renameTable(inTable.id, n); } },
           { label: 'Total row', checked: !!inTable.totals, onClick: () => s.commit('Total row', wb => ({ ...wb, tables: wb.tables.map(t => (t.id === inTable.id ? { ...t, totals: t.totals ? undefined : { [String(sheet.rows[t.headerRow]?.[t.c2] ?? '')]: 'sum' } } : t)) })) },
@@ -192,10 +199,12 @@ export function GridContextMenu({ x, y, area, onClose, onComment }: { x: number;
       { label: sheet.notes?.[`${rg.r1}:${rg.c1}`] ? 'Edit note…' : 'New note…', icon: <StickyNote className="h-4 w-4" />, shortcut: 'Shift+F2', onClick: () => ui.open('note') },
       { label: sheet.links?.[`${rg.r1}:${rg.c1}`] ? 'Edit link…' : 'Link…', shortcut: 'Ctrl+K', onClick: () => ui.open('link') },
       { label: 'Data validation…', onClick: () => ui.open('dataValidation') },
-      { label: isError(useStore.getState().engine.getValue(sheet.id, rg.r1, rg.c1)) ? 'Explain and fix this error' : 'Explain this formula', onClick: () => ui.open('explain') },
-      { label: 'Trace precedents', icon: <Crosshair className="h-4 w-4" />, onClick: () => trace('pre') },
-      { label: 'Trace dependents', onClick: () => trace('dep') },
-    ];
+      ...(big ? [] : [
+        { label: isError(useStore.getState().engine.getValue(sheet.id, rg.r1, rg.c1)) ? 'Explain and fix this error' : 'Explain this formula', onClick: () => ui.open('explain') },
+        { label: 'Trace precedents', icon: <Crosshair className="h-4 w-4" />, onClick: () => trace('pre') },
+        { label: 'Trace dependents', onClick: () => trace('dep') },
+      ]),
+    ].filter((i): i is MenuItem => !!i);
   }
-  return <ContextMenu x={x} y={y} items={items} onClose={onClose} />;
+  return items;
 }

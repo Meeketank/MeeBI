@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { FunctionSquare, X, Check, Lightbulb, Wrench, ChevronDown, ChevronUp, AlignLeft, Minus, BookOpen } from 'lucide-react';
 import { prettyFormula, compactFormula } from '../../engine/formula/pretty';
 import { useStore, isLocked } from '../../store/store';
@@ -11,6 +11,7 @@ import { getRaw, getStyle } from '../../engine/workbook';
 import { isFormula } from '../../engine/formula/parser';
 import type { Sheet } from '../../engine/types';
 import { formulaEnglish } from '../../engine/explainEnglish';
+import { bigBridge, bigActiveNow, subscribeBigActive } from '../../store/bigBridge';
 
 const MEANING_KEY = 'meebi.formulaMeaning';
 const readMeaning = () => { try { return localStorage.getItem(MEANING_KEY) === '1'; } catch { return false; } };
@@ -38,9 +39,12 @@ export function FormulaBar() {
   void gen;
   // Format Cells → Protection → Hidden: on a protected sheet the formula stays out of sight
   const hidden = isLocked(sheet, anchor.r, anchor.c) && !!getStyle(sheet, anchor.r, anchor.c)?.hideFx;
-  const text = hidden ? '' : editTextFor(sheet, anchor.r, anchor.c, engine.getValue(sheet.id, anchor.r, anchor.c));
+  // a big table's rows are in DuckDB, not in the sheet: its grid says what the active cell holds
+  const bigNow = useSyncExternalStore(subscribeBigActive, bigActiveNow);
+  const bigCell = bigNow && bigNow.sheetId === sheet.id ? bigNow : null;
+  const text = bigCell ? bigCell.text : hidden ? '' : editTextFor(sheet, anchor.r, anchor.c, engine.getValue(sheet.id, anchor.r, anchor.c));
   // a cell filled by a dynamic array shows the formula it came from, greyed out (it can't be edited there)
-  const spill = !text && !hidden ? engine.spillRangeAt(sheet.id, anchor.r, anchor.c) : null;
+  const spill = !text && !hidden && !bigCell ? engine.spillRangeAt(sheet.id, anchor.r, anchor.c) : null;
   const ghost = spill && (spill.r1 !== anchor.r || spill.c1 !== anchor.c) ? String(getRaw(sheet, spill.r1, spill.c1) ?? '') : '';
 
   const jump = () => {
@@ -87,6 +91,8 @@ export function FormulaBar() {
   };
 
   const startBarEdit = () => {
+    const bb = bigBridge(sheet.id);
+    if (bb) { bb.editActive(); return; }
     if (useEdit.getState().active) { useEdit.setState({ origin: 'bar' }); return; }
     edit.start(sheet.id, anchor.r, anchor.c, text, 'edit', 'bar');
   };

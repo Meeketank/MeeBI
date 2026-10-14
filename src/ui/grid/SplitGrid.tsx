@@ -9,6 +9,7 @@ import { Grid } from './Grid';
 import { gridViewport } from './objectPanes';
 import { HEADER_H, HEADER_W } from './geometry';
 import { DEFAULT_COL_WIDTH, DEFAULT_ROW_HEIGHT } from '../../engine/workbook';
+import type { Table } from '../../engine/types';
 import { BigTableView } from '../data/BigTableView';
 
 const MIN = 60;    // a pane smaller than this closes when the divider is let go
@@ -18,12 +19,12 @@ export function SplitGrid() {
   const split = useUi(s => s.splits[sid]);
   // a big table's rows stay in DuckDB: the grid pages through them a window at a time
   const big = useStore(s => s.wb.tables.find(t => t.big && t.sheetId === sid));
-  if (big) return <BigTableView key={big.id} table={big} />;
+  if (big && !split) return <BigTableView key={big.id} table={big} />;
   if (!split) return <Grid />;
-  return <SplitView key={sid} sid={sid} split={split} />;
+  return <SplitView key={sid} sid={sid} split={split} big={big} />;
 }
 
-function SplitView({ sid, split }: { sid: string; split: { x: number | null; y: number | null } }) {
+function SplitView({ sid, split, big }: { sid: string; split: { x: number | null; y: number | null }; big?: Table }) {
   const box = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [drag, setDrag] = useState<null | 'x' | 'y' | 'xy'>(null);
@@ -73,7 +74,7 @@ function SplitView({ sid, split }: { sid: string; split: { x: number | null; y: 
     <div ref={box} className="relative min-h-0 flex-1 overflow-hidden bg-slate-300">
       {W > 0 && panes.map(p => (
         <div key={p.id} className="absolute flex flex-col overflow-hidden bg-white" style={{ left: p.left, top: p.top, width: p.width, height: p.height }}>
-          <Grid paneId={p.id} noFreeze initialScroll={{ x: base.current.x + p.dx, y: base.current.y + p.dy }} />
+          {big ? <BigTableView table={big} paneId={p.id} /> : <Grid paneId={p.id} noFreeze initialScroll={{ x: base.current.x + p.dx, y: base.current.y + p.dy }} />}
         </div>
       ))}
       {x !== null && (

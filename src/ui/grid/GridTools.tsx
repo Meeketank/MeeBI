@@ -17,6 +17,8 @@ import type { CommentThread, Range } from '../../engine/types';
 import { useEdit } from './edit';
 import { commentPeople, mentionQuery, matchPeople, insertMention, findMentions, mentionSpans, needsMe } from '../../engine/comments';
 import { askText } from '../ask';
+import { bigBridge } from '../../store/bigBridge';
+import { lastTsv } from './clipboard';
 
 const cellName = (r: number, c: number) => `${colToLetters(c)}${r + 1}`;
 
@@ -148,8 +150,17 @@ export function PasteSpecialDialog({ onClose }: { onClose: () => void }) {
   const [op, setOp] = useState<PasteOp>('none');
   const [skipBlanks, setSkipBlanks] = useState(false);
   const [transpose, setTranspose] = useState(false);
-  const run = (link = false) => {
+  const bb = bigBridge(useStore.getState().activeSheetId);
+  const run = async (link = false) => {
     const s = useStore.getState();
+    if (bb) {
+      let t = '';
+      try { t = await navigator.clipboard.readText(); } catch { /* use what was copied here */ }
+      if (link) s.toast('Paste link points at cells of a sheet, so it is not available on a big table.', 'info');
+      else void bb.pasteSpecial(t || lastTsv(), { what, op, skipBlanks, transpose });
+      onClose();
+      return;
+    }
     if (!clip) return;
     const target = s.selectedRange();
     s.pasteSpecial({ r: target.r1, c: target.c1 }, clip, { what, op, skipBlanks, transpose, link });
@@ -159,13 +170,13 @@ export function PasteSpecialDialog({ onClose }: { onClose: () => void }) {
   return (
     <Modal title="Paste special" onClose={onClose} width={520}
       footer={<>
-        <Btn variant="ghost" className="mr-auto" onClick={() => run(true)} disabled={!clip} title="Paste formulas that point back at the copied cells">Paste link</Btn>
+        <Btn variant="ghost" className="mr-auto" onClick={() => void run(true)} disabled={!clip && !bb} title="Paste formulas that point back at the copied cells">Paste link</Btn>
         <Btn onClick={onClose}>Cancel</Btn>
-        <Btn variant="primary" onClick={() => run()} disabled={!clip}>OK</Btn>
+        <Btn variant="primary" onClick={() => void run()} disabled={!clip && !bb}>OK</Btn>
       </>}>
-      {!clip ? <p className="text-sm text-slate-600">Copy some cells first (Ctrl+C), then open Paste special with Ctrl+Alt+V.</p> : (
-        <div className="space-y-4" onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter') run(); }}>
-          <p className="text-xs text-slate-500">Copied {clip.cut ? 'for moving' : ''} {clip.sheetName}!{cellName(clip.range.r1, clip.range.c1)}:{cellName(clip.range.r2, clip.range.c2)}</p>
+      {!clip && !bb ? <p className="text-sm text-slate-600">Copy some cells first (Ctrl+C), then open Paste special with Ctrl+Alt+V.</p> : (
+        <div className="space-y-4" onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter') void run(); }}>
+          {clip && <p className="text-xs text-slate-500">Copied {clip.cut ? 'for moving' : ''} {clip.sheetName}!{cellName(clip.range.r1, clip.range.c1)}:{cellName(clip.range.r2, clip.range.c2)}</p>}
           <fieldset>
             <legend className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500">Paste</legend>
             <div className="grid grid-cols-2 gap-x-4 gap-y-1">

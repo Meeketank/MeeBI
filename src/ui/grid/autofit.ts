@@ -99,9 +99,10 @@ function wrappedLines(text: string, font: string, width: number): number {
 }
 
 /** The height each row needs: taller fonts, line breaks and wrapped text. Rows that need no more than the default get `undefined`. */
-export function fitRowHeights(sheet: Sheet, rows: number[], value: (r: number, c: number) => Value | null | undefined): Record<number, number | undefined> {
+export function fitRowHeights(sheet: Sheet, rows: number[], value: (r: number, c: number) => Value | null | undefined, extent?: { rows: number; cols: number }): Record<number, number | undefined> {
   const out: Record<number, number | undefined> = {};
-  const ext = usedExtent(sheet);
+  // a big table's rows are not in the sheet, so its grid says how far they go
+  const ext = extent ?? usedExtent(sheet);
   const cols = ext.cols;
   for (const r of rows) {
     if (r >= ext.rows) { out[r] = undefined; continue; }

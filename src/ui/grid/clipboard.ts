@@ -39,7 +39,12 @@ export async function copyToSystem(cut: boolean) {
 export async function pasteFromSystem(mode: 'all' | 'values' | 'formats' | 'formulas' | 'transpose' = 'all') {
   const s = useStore.getState();
   const bb = bigBridge(s.activeSheetId);
-  if (bb) return bb.paste();
+  if (bb) {
+    if (mode === 'all') return bb.paste();
+    let t = '';
+    try { t = await navigator.clipboard.readText(); } catch { /* use what was copied here */ }
+    return bb.pasteSpecial(t || last, { what: mode === 'transpose' ? 'all' : mode, op: 'none', skipBlanks: false, transpose: mode === 'transpose' });
+  }
   const target = s.selectedRange();
   let text = '';
   try { text = await navigator.clipboard.readText(); } catch { /* fall back to the internal clipboard */ }

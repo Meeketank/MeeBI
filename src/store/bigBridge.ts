@@ -27,7 +27,35 @@ export interface BigBridge {
   type(text: string): void;
   /** go to the store's selected cell (Go To, a found match) */
   reveal(): void;
+  /** fit sheet rows (the sheet's row numbers) to their tallest cell */
+  autoFitRows(rows: number[]): void;
+  /** Paste Special: the text on the clipboard put in as the dialog asked */
+  pasteSpecial(text: string, opts: { what: string; op: string; skipBlanks: boolean; transpose: boolean }): Promise<void>;
+  /** Insert > Checkbox: the selected TRUE/FALSE columns show as checkboxes. Says why not for the others. */
+  insertCheckboxes(): void;
+  /** Space on a checkbox cell; false when the active cell is not one. */
+  toggleCheckboxes(): boolean;
+  /** show only the rows that have the active cell's value */
+  filterByValue(): void;
+  /** open the active cell's editor (the formula bar was clicked) */
+  editActive(): void;
+  /** put text in the active cell, as typing it and pressing Enter would */
+  setActiveText(text: string): Promise<void>;
+  /** apply the format painter's format to the selection */
+  applyPainter(): void;
 }
+
+/** The active cell of the big table on screen, for the formula bar to show (its rows are not in the sheet). */
+export interface BigActive { sheetId: string; text: string; editable: boolean }
+let active: BigActive | null = null;
+const listeners = new Set<() => void>();
+export function setBigActive(a: BigActive | null) {
+  if (active === a || (active && a && active.sheetId === a.sheetId && active.text === a.text && active.editable === a.editable)) return;
+  active = a;
+  listeners.forEach(l => l());
+}
+export const bigActiveNow = () => active;
+export function subscribeBigActive(l: () => void) { listeners.add(l); return () => { listeners.delete(l); }; }
 
 let current: BigBridge | null = null;
 

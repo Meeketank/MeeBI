@@ -32,6 +32,7 @@ import { replaceAll, commentAuthor, type FindScope, type FindLookIn } from '../e
 import { commentPeople, findMentions } from '../engine/comments';
 import type { RecordedStep } from '../macros/recorded';
 import { bigBridge } from './bigBridge';
+import { MAX_ROWS_PER_STEP } from '../engine/bigRows';
 import { insertCheckboxes as insertCheckboxesOp, toggleCheckboxes as toggleCheckboxesOp, deleteCheckboxes as deleteCheckboxesOp } from '../engine/checkbox';
 import {
   checkWorkbookChange, checkOp, cellIsLocked, canSelectCell, checkPassword, hashPassword, PROTECTED_MESSAGE, STRUCTURE_MESSAGE, DEFAULT_PROTECTION_OPTIONS,
@@ -415,6 +416,12 @@ export function shownSheetId(wb: Workbook, id?: string): string {
   return (wb.sheets.find(x => !x.hidden) ?? wb.sheets[0]).id;
 }
 
+/** A format over many rows of a big table goes on its whole columns, as one column format, instead of one entry per cell. */
+function bigWide(sheetId: string, range: Range): Range {
+  if (range.r2 - range.r1 + 1 <= 20_000 || range.r1 === 0 || !bigBridge(sheetId)) return range;
+  return { ...range, r1: 0, r2: 1_048_575 };
+}
+
 function mapSheet(wb: Workbook, id: string, fn: (s: Sheet) => Sheet): Workbook {
   let changed = false;
   const sheets = wb.sheets.map(s => { if (s.id !== id) return s; const n = fn(s); if (n !== s) changed = true; return n; });
@@ -647,12 +654,16 @@ export const useStore = create<Store>((set, get) => {
       get().commit(text ? 'Note' : 'Delete note', wb => mapSheet(wb, sheetId, s => { const notes = { ...(s.notes ?? {}) }; if (text) notes[cellKey(r, c)] = text; else delete notes[cellKey(r, c)]; return { ...s, notes }; }));
     },
     setLink(sheetId, r, c, url, label) {
+      const bb = bigBridge(sheetId);
+      const big = !!bb;
+      if (bb && url && label !== undefined && label.trim()) void bb.setActiveText(label);
       get().commit(url ? 'Hyperlink' : 'Remove link', wb => mapSheet(wb, sheetId, s => {
         const links = { ...(s.links ?? {}) };
         let x = s;
         if (url) {
           links[cellKey(r, c)] = url;
-          if (label !== undefined || getRaw(s, r, c) === null) x = setCells(x, [{ r, c, v: label || url }]);
+          // a big table's cells are DuckDB's: the text is changed there (below), not in the preview sheet
+          if (!big && (label !== undefined || getRaw(s, r, c) === null)) x = setCells(x, [{ r, c, v: label || url }]);
           x = setStyles(x, { r1: r, c1: c, r2: r, c2: c }, patchStyle({ fc: '#1d4ed8', u: true }));
         } else {
           delete links[cellKey(r, c)];
@@ -875,8 +886,9 @@ export const useStore = create<Store>((set, get) => {
     },
     clearRange(sheetId, range, what) {
       const bb = bigBridge(sheetId);
-      if (bb && (what === 'all' || what === 'contents')) { bb.clear(); return; }
+      if (bb && (what === 'all' || what === 'contents')) { bb.clear(); if (what === 'contents') return; }
       recordAction('clear', [rangeToA1(range), what], sheetId);
+      if (bb) range = bigWide(sheetId, range);
       get().commit(what === 'formats' ? 'Clear formats' : what === 'notes' ? 'Clear notes and comments' : 'Clear', wb => mapSheet(wb, sheetId, s => {
         let x = s;
         if (what === 'all' || what === 'notes') {
@@ -889,7 +901,7 @@ export const useStore = create<Store>((set, get) => {
           x = { ...x, notes: drop(x.notes), comments: drop(x.comments) };
           if (what === 'notes') return x;
         }
-        if (what !== 'formats') {
+        if (what !== 'formats' && !bb) {
           const ext = usedExtent(s);
           const r2 = Math.min(range.r2, ext.rows - 1), c2 = Math.min(range.c2, ext.cols - 1);
           const upd: CellUpdate[] = [];
@@ -905,7 +917,7 @@ export const useStore = create<Store>((set, get) => {
     },
     insertCheckboxes(sheetId) {
       const sid = sheetId ?? get().activeSheetId;
-      if (bigBridge(sid)) { get().toast('Checkboxes go on sheet cells; a big table keeps TRUE and FALSE as they are.', 'info'); return; }
+      { const bb = bigBridge(sid); if (bb) { bb.insertCheckboxes(); return; } }
       const blocks = get().selectedRanges(sid);
       get().commit('Checkbox', wb => mapSheet(wb, sid, s => blocks.reduce((x, rg) => insertCheckboxesOp(x, rg), s)));
     },
@@ -926,13 +938,13 @@ export const useStore = create<Store>((set, get) => {
       get().commit('Clear', wb => mapSheet(wb, sheetId, () => next));
       return true;
     },
-    styleRange(sheetId, range, patch) { get().commit('Format', wb => mapSheet(wb, sheetId, s => setStyles(s, range, patchStyle(patch)))); },
+    styleRange(sheetId, range, patch) { const rg = bigWide(sheetId, range); get().commit('Format', wb => mapSheet(wb, sheetId, s => setStyles(s, rg, patchStyle(patch)))); },
     styleSelection(patch) {
       const sid = get().activeSheetId;
       const range = get().selectedRange(sid);
       set({ lastRepeat: () => get().styleSelection(patch) });
       if (typeof patch !== 'function') recordAction('format', [rangeToA1(range), patch], sid);
-      const blocks = get().selectedRanges(sid);
+      const blocks = get().selectedRanges(sid).map(rg => bigWide(sid, rg));
       get().commit('Format', wb => mapSheet(wb, sid, s => blocks.reduce((x, rg) => setStyles(x, rg, prev => ({ ...(prev || {}), ...(typeof patch === 'function' ? patch(prev) : patch) })), s)));
     },
     copy(cut) {
@@ -1000,7 +1012,7 @@ export const useStore = create<Store>((set, get) => {
     pasteSpecial(target, data, opts) {
       const sid = get().activeSheetId;
       const bb = bigBridge(sid);
-      if (bb) { void bb.paste(data.values.map(r => r.map(v => (v === null ? '' : String(v))).join('\t')).join('\n')); return; }
+      if (bb) { void bb.pasteSpecial(data.values.map(r => r.map(v => (v === null ? '' : String(v))).join('\t')).join('\n'), opts); return; }
       const label = opts.link ? 'Paste link' : opts.what === 'all' && opts.op === 'none' && !opts.skipBlanks ? (opts.transpose ? 'Paste transposed' : 'Paste') : 'Paste special';
       get().commit(label, wb => growTables(mapSheet(wb, sid, s => pasteSpecialOp(s, target.r, target.c, data, opts)), sid));
       const h = data.rows.length, w = data.rows[0]?.length ?? 1;
@@ -1132,10 +1144,11 @@ export const useStore = create<Store>((set, get) => {
       get().updateSheet(sheetId, s => { const cw = { ...s.colWidths }; cols.forEach(c => (cw[c] = Math.max(8, Math.round(w)))); return { ...s, colWidths: cw }; }, 'Column width');
     },
     setRowHeight(sheetId, rows, h) {
+      if (rows.length > MAX_ROWS_PER_STEP && bigBridge(sheetId)) { get().toast(`Set the height of up to ${MAX_ROWS_PER_STEP.toLocaleString()} rows of a big table at a time.`, 'info'); return; }
       get().updateSheet(sheetId, s => { const rh = { ...s.rowHeights }; rows.forEach(r => (rh[r] = Math.max(8, Math.round(h)))); return { ...s, rowHeights: rh }; }, 'Row height');
     },
     hideCols(cols, hide) { get().updateSheet(get().activeSheetId, s => { const h = { ...s.hiddenCols }; cols.forEach(c => (hide ? (h[c] = true) : delete h[c])); return { ...s, hiddenCols: h }; }, hide ? 'Hide columns' : 'Unhide columns'); },
-    hideRows(rows, hide) { if (bigBridge(get().activeSheetId)) { get().toast('To hide rows of a big table, filter them out (Ctrl+Shift+L).', 'info'); return; } get().updateSheet(get().activeSheetId, s => { const h = { ...s.hiddenRows }; rows.forEach(r => (hide ? (h[r] = true) : delete h[r])); return { ...s, hiddenRows: h }; }, hide ? 'Hide rows' : 'Unhide rows'); },
+    hideRows(rows, hide) { if (bigBridge(get().activeSheetId) && rows.length > MAX_ROWS_PER_STEP) { get().toast(`Hide up to ${MAX_ROWS_PER_STEP.toLocaleString()} rows of a big table at a time. To take out more, filter them out (Ctrl+Shift+L).`, 'info'); return; } get().updateSheet(get().activeSheetId, s => { const h = { ...s.hiddenRows }; rows.forEach(r => (hide ? (h[r] = true) : delete h[r])); return { ...s, hiddenRows: h }; }, hide ? 'Hide rows' : 'Unhide rows'); },
     autoFormat(sheetId) {
       const sid = sheetId ?? get().activeSheetId;
       const { engine, wb } = get();

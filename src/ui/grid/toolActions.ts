@@ -6,6 +6,7 @@ import { useStore } from '../../store/store';
 import type { Range, Table, TotalFn } from '../../engine/types';
 import { group, ungroup, outlineGroups, groupAt, groupsEndingAt, setCollapsed, showLevel, clearOutline, type Axis } from '../../engine/outline';
 import { setTotalRow, setTotalFn } from '../../engine/tableTotals';
+import { MAX_ROWS_PER_STEP } from '../../engine/bigRows';
 import { parseRange, parseA1 } from '../../engine/address';
 
 const st = () => useStore.getState();
@@ -32,6 +33,7 @@ function rangeOr(a1?: string): Range {
 export function groupSelection(axis?: Axis, a1?: string) {
   const rg = rangeOr(a1), ax = axis ?? axisOf(rg);
   const [a, b] = span(rg, ax);
+  if (ax === 'rows' && b - a + 1 > MAX_ROWS_PER_STEP && st().wb.tables.some(t => t.big && t.sheetId === active().id)) { st().toast(`Group up to ${MAX_ROWS_PER_STEP.toLocaleString()} rows of a big table at a time.`, 'info'); return; }
   st().updateSheet(active().id, s => group(s, ax, a, b), ax === 'rows' ? 'Group rows' : 'Group columns');
 }
 export function ungroupSelection(axis?: Axis, a1?: string) {
