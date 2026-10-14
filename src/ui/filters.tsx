@@ -5,11 +5,25 @@ import type { VisualFilter, CondOp, FieldRef } from '../engine/types';
 import { distinctValues } from '../engine/query';
 import { COND_LABEL } from '../engine/model';
 import { Popover, closedJustNowBy, Btn, TextInput, Select, cx, type AnchorRect } from './common';
-import { FieldList, typeIcon } from './fields';
+import { FieldList, typeIcon, useFieldCatalog } from './fields';
 
 const OPS: CondOp[] = ['eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'between', 'contains', 'notContains', 'begins', 'ends', 'blank', 'notBlank'];
 
-export function filterSummary(f: VisualFilter, labelOf: (k: string) => string): string {
+/** "Top 5 by Revenue" for a Top N filter. */
+export function topNSummary(f: VisualFilter, fieldLabel: (f: FieldRef) => string): string {
+  return f.topN ? `${f.topN.bottom ? 'Bottom' : 'Top'} ${f.topN.n} by ${fieldLabel(f.topN.by)}` : '';
+}
+
+/** A ranking field as a select value, and back. */
+const byKey = (f?: FieldRef) => (!f ? '' : f.measure ? `m:${f.measure}` : `c:${f.table}:${f.agg ?? 'sum'}:${f.column}`);
+const byField = (k: string): FieldRef | undefined => {
+  if (k.startsWith('m:')) return { measure: k.slice(2) };
+  const m = /^c:([^:]*):([^:]*):(.*)$/.exec(k);
+  return m ? { table: m[1], column: m[3], agg: m[2] as FieldRef['agg'] } : undefined;
+};
+
+export function filterSummary(f: VisualFilter, labelOf: (k: string) => string, fieldLabel?: (f: FieldRef) => string): string {
+  if (f.topN && !f.values) return fieldLabel ? topNSummary(f, fieldLabel) : `${f.topN.bottom ? 'Bottom' : 'Top'} ${f.topN.n}`;
   if (f.values) {
     if (!f.values.length) return 'none';
     const shown = f.values.slice(0, 3).map(labelOf).join(', ');
@@ -23,7 +37,16 @@ export function FilterEditor({ filter, onChange, onClose, anchor }: { filter: Vi
   const model = useStore(s => s.model);
   useStore(s => s.gen);
   const values = useMemo(() => distinctValues(model, filter.field, [], 5000), [model, filter.field]);
-  const [mode, setMode] = useState<'basic' | 'advanced'>(filter.op ? 'advanced' : 'basic');
+  const catalog = useFieldCatalog();
+  const [mode, setMode] = useState<'basic' | 'advanced' | 'topN'>(filter.topN ? 'topN' : filter.op ? 'advanced' : 'basic');
+  const [n, setN] = useState(String(filter.topN?.n ?? 5));
+  const [bottom, setBottom] = useState(!!filter.topN?.bottom);
+  const byOptions = catalog.flatMap(t => [
+    ...t.measures.map(m => ({ value: `m:${m.id}`, label: m.name })),
+    ...t.columns.filter(c => c.type === 'number').map(c => ({ value: `c:${t.table.id}:sum:${c.name}`, label: `Sum of ${t.table.name}[${c.name}]` })),
+    ...(t.columns[0] ? [{ value: `c:${t.table.id}:count:${t.columns[0].name}`, label: `Count of ${t.table.name} rows` }] : []),
+  ]);
+  const [by, setBy] = useState(byKey(filter.topN?.by) || byOptions[0]?.value || '');
   const [checked, setChecked] = useState<Set<string>>(new Set(filter.values ?? values.map(v => v.key)));
   const [q, setQ] = useState('');
   const [op, setOp] = useState<CondOp>(filter.op ?? 'gt');
@@ -31,7 +54,11 @@ export function FilterEditor({ filter, onChange, onClose, anchor }: { filter: Vi
   const [v2, setV2] = useState(filter.value2 ?? '');
   const shown = values.filter(v => v.label.toLowerCase().includes(q.toLowerCase()));
   const apply = () => {
-    if (mode === 'advanced') onChange({ field: filter.field, op, value: v1, value2: v2 });
+    if (mode === 'topN') {
+      const count = Math.round(Number(n)), f = byField(by);
+      if (!(count > 0) || !f) { useStore.getState().toast('Pick how many items to show (1 or more) and the value to rank them by.', 'error'); return; }
+      onChange({ field: filter.field, topN: { n: count, by: f, ...(bottom ? { bottom: true } : {}) } });
+    } else if (mode === 'advanced') onChange({ field: filter.field, op, value: v1, value2: v2 });
     else onChange({ field: filter.field, values: checked.size === values.length ? undefined : [...checked] });
     onClose();
   };
@@ -39,9 +66,19 @@ export function FilterEditor({ filter, onChange, onClose, anchor }: { filter: Vi
     <Popover anchor={anchor} onClose={onClose} className="w-72 p-3 text-sm">
       <div className="mb-2 font-medium text-slate-800">{model.fieldLabel(filter.field)}</div>
       <div className="mb-2 flex rounded-md bg-slate-100 p-0.5 text-xs">
-        {(['basic', 'advanced'] as const).map(m => <button type="button" key={m} onClick={() => setMode(m)} className={cx('flex-1 rounded px-2 py-1', mode === m ? 'bg-white font-medium shadow-sm' : 'text-slate-600')}>{m === 'basic' ? 'Pick values' : 'Condition'}</button>)}
+        {(['basic', 'advanced', 'topN'] as const).map(m => <button type="button" key={m} onClick={() => setMode(m)} className={cx('flex-1 rounded px-2 py-1', mode === m ? 'bg-white font-medium shadow-sm' : 'text-slate-600')} title={m === 'basic' ? 'Basic filtering' : m === 'advanced' ? 'Advanced filtering' : 'Top N'}>{m === 'basic' ? 'Basic' : m === 'advanced' ? 'Advanced' : 'Top N'}</button>)}
       </div>
-      {mode === 'basic' ? (
+      {mode === 'topN' ? (
+        <div className="space-y-2 text-xs">
+          <div className="flex gap-2">
+            <Select value={bottom ? 'bottom' : 'top'} onChange={v => setBottom(v === 'bottom')} options={[{ value: 'top', label: 'Top' }, { value: 'bottom', label: 'Bottom' }]} />
+            <TextInput type="number" min={1} value={n} onChange={e => setN(e.target.value)} aria-label="How many items" />
+          </div>
+          <div className="text-slate-500">By value</div>
+          <Select value={by} onChange={setBy} options={byOptions.length ? byOptions : [{ value: '', label: 'No number fields or measures yet', disabled: true }]} />
+          <p className="text-[11px] text-slate-500">Keeps the {bottom ? 'lowest' : 'highest'} {Number(n) > 0 ? Math.round(Number(n)) : 'N'} {model.fieldLabel(filter.field)} values, ranked under the other filters.</p>
+        </div>
+      ) : mode === 'basic' ? (
         <>
           <TextInput placeholder="Search" value={q} onChange={e => setQ(e.target.value)} autoFocus />
           <div className="mt-2 max-h-56 overflow-auto rounded border border-slate-200 p-1 text-xs">
@@ -72,7 +109,7 @@ export function FilterEditor({ filter, onChange, onClose, anchor }: { filter: Vi
   );
 }
 
-export function FilterWell({ label, filters, onChange }: { label: string; filters: VisualFilter[]; onChange: (f: VisualFilter[]) => void }) {
+export function FilterWell({ label, filters, onChange, hint }: { label: string; filters: VisualFilter[]; onChange: (f: VisualFilter[]) => void; hint?: string }) {
   const model = useStore(s => s.model);
   useStore(s => s.gen);
   const [edit, setEdit] = useState<{ i: number; rect: AnchorRect } | null>(null);
@@ -99,13 +136,13 @@ export function FilterWell({ label, filters, onChange }: { label: string; filter
           onChange([...filters, { field }]);
         }}
         className="min-h-[34px] rounded-md border border-dashed border-slate-300 bg-slate-50/60 p-1">
-        {filters.length === 0 && <div className="px-1.5 py-1 text-[11px] text-slate-400">Drag columns here to filter</div>}
+        {filters.length === 0 && <div className="px-1.5 py-1 text-[11px] text-slate-400">{hint ?? 'Drag columns here to filter'}</div>}
         {filters.map((f, i) => (
           <div key={i} className="mb-0.5 flex items-center gap-1 rounded border border-slate-200 bg-white px-1.5 py-1 text-xs shadow-sm last:mb-0">
-            <Filter className={cx('h-3 w-3', f.values || f.op ? 'text-blue-600' : 'text-slate-300')} />
+            <Filter className={cx('h-3 w-3', f.values || f.op || f.topN ? 'text-blue-600' : 'text-slate-300')} />
             <button type="button" className="flex-1 truncate text-left" onClick={e => setEdit({ i, rect: e.currentTarget.getBoundingClientRect() })}>
               <span className="font-medium">{model.fieldLabel(f.field)}</span>
-              <span className="text-slate-500"> · {filterSummary(f, labelOf(f.field))}</span>
+              <span className="text-slate-500"> · {filterSummary(f, labelOf(f.field), x => model.fieldLabel(x))}</span>
             </button>
             <button type="button" className="rounded p-0.5 text-slate-400 hover:text-red-600" onClick={() => onChange(filters.filter((_, j) => j !== i))} aria-label="Remove"><X className="h-3 w-3" /></button>
           </div>

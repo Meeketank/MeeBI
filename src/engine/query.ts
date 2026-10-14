@@ -84,8 +84,29 @@ export function enumerationBase(model: Model, dims: FieldRef[], values: FieldRef
 
 export { bigAnswers } from './model';
 
+/** A filter that narrows anything: picked values, a condition, or a Top N. */
+export const isActiveFilter = (f: VisualFilter) => !!(f.values || f.op || (f.topN && f.topN.n > 0 && f.topN.by));
+
+/**
+ * Top N filters become plain value filters: the N values of the field with the highest (or
+ * lowest) total of the ranking field, worked out under the other filters (not the visual's own
+ * groups), the way Power BI does it.
+ */
+export function resolveTopNFilters(model: Model, filters: VisualFilter[]): VisualFilter[] {
+  if (!filters.some(f => f.topN && !f.values)) return filters;
+  const context = filters.filter(f => !f.topN && !f.group);
+  return filters.map(f => {
+    if (!f.topN || f.values) return f;
+    const { n, by, bottom } = f.topN;
+    if (!(n > 0) || !by || !f.field.table || !f.field.column) return { field: f.field };
+    const res = runQuery(model, { category: [f.field], values: [by], filters: context, sort: { by: 'value', dir: bottom ? 'asc' : 'desc' }, topN: bottom ? -Math.round(n) : Math.round(n), maxGroups: 100000 });
+    return { field: f.field, values: res.rows.map(r => r.keys[0]?.key).filter((k): k is string => k !== undefined), ...(f.group ? { group: true } : {}) };
+  });
+}
+
 /** Run a visual query; results are kept per query until the data, measures or relationships change. */
 export function runQuery(model: Model, input: QueryInput): QueryResult {
+  if (input.filters.some(f => f.topN && !f.values)) input = { ...input, filters: resolveTopNFilters(model, input.filters) };
   const big = bigAnswers.lookup?.(model, input);
   if (big) return { ...big, rows: big.rows.slice(), totals: big.totals.slice(), seriesKeys: big.seriesKeys.slice() };
   if (!queryOptions.cache) return runQueryNow(model, input);
@@ -246,6 +267,7 @@ export function cmpSort(a: number | string, b: number | string): number {
 export function distinctValues(model: Model, f: FieldRef, filters: VisualFilter[] = [], limit = 2000): CatKey[] {
   if (!f.table || !f.column) return [];
   // a big table's sheet holds a preview: its values come from every row (the column totals, or DuckDB in a pass)
+  filters = resolveTopNFilters(model, filters);
   const big = model.table(f.table)?.big ? bigDistinct(model, f, filters, limit) : null;
   if (big) return big;
   const keys = model.fieldKeys(f);
@@ -279,6 +301,7 @@ export interface PivotResult {
 }
 
 export function runPivot(model: Model, def: PivotDef): PivotResult {
+  if (def.filters.some(f => f.topN && !f.values)) def = { ...def, filters: resolveTopNFilters(model, def.filters) };
   const empty: PivotResult = { rows: [], cols: [], cells: [] };
   const base = def.tableId;
   const ds = model.dataset(base);

@@ -134,6 +134,18 @@ export interface Sheet {
   rowLevels?: Record<number, number>;    // Group/outline level of each grouped row (1 to 7)
   colLevels?: Record<number, number>;    // Group/outline level of each grouped column
   ignoredErrors?: Record<string, boolean>; // "r:c" -> error checking told to ignore this cell (green triangle)
+  views?: CustomView[];                  // View > Custom Views: named ways of looking at the sheet
+}
+
+/** View > Custom Views: hidden rows and columns, the filter, the zoom and the selection, saved under a name. */
+export interface CustomView {
+  id: string;
+  name: string;
+  hiddenRows: number[];
+  hiddenCols: number[];
+  filter?: AutoFilter;
+  zoom: number;
+  selection: { anchor: CellAddr; focus: CellAddr };
 }
 
 /** A saved, named filter and sort (Google Sheets' filter views). */
@@ -190,6 +202,8 @@ export interface SheetObject {
   pivot?: string;
   field?: string;
   title?: string;
+  /** alternative text read out by screen readers (Review > Check accessibility) */
+  alt?: string;
 }
 
 /** A Line, Column or Win/Loss sparkline in one cell, from a row or column of numbers. */
@@ -232,6 +246,8 @@ export interface SheetChart {
   type: SheetChartType;
   source: { sheetId: string; range: Range };
   title?: string;
+  /** alternative text read out by screen readers (Review > Check accessibility) */
+  alt?: string;
   /** position and size in unzoomed pixels, relative to cell A1 */
   x: number; y: number; w: number; h: number;
   seriesInRows?: boolean;
@@ -472,6 +488,8 @@ export interface VisualFilter {
   op?: CondOp; value?: string; value2?: string;
   group?: boolean;                    // set by the visual's own rows and columns (ALLSELECTED removes only these)
   slicer?: boolean;                   // set by a slicer on a sheet (a PivotTable shows it on the slicer, not as a report filter)
+  /** Top N filter: keep the N (or the bottom N) values of the field ranked by another field or measure */
+  topN?: { n: number; by: FieldRef; bottom?: boolean };
 }
 
 export interface Visual {
@@ -533,9 +551,14 @@ export interface ReportPage {
   drillThrough?: FieldRef[];  // this page is a drill-through target for these fields
   tooltip?: boolean;          // this page is a tooltip page (shown when hovering other visuals)
   hidden?: boolean;           // hidden while presenting
+  /** phone layout: the visuals shown on a phone, top to bottom, each with its height in pixels */
+  mobile?: MobileSlot[];
 }
 
 /** Colours of a report. Same shape as the useful part of a Power BI theme file. */
+/** One visual placed on the phone canvas of a page. */
+export interface MobileSlot { visualId: string; h: number }
+
 export interface ReportTheme {
   name: string;
   dataColors: string[];
@@ -557,6 +580,7 @@ export interface Report {
   pages: ReportPage[];
   theme?: ReportTheme;
   kioskSeconds?: number;      // kiosk mode: seconds on each page before moving to the next
+  filters?: VisualFilter[];   // report-level filters: they apply to every page
   bookmarks?: Bookmark[];
 }
 

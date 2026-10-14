@@ -6,7 +6,7 @@ import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { Menu, MenuTrigger, EditableText, IconBtn, Modal, Btn, Field, Select } from '../common';
 import { AlertBell } from '../insights/Automation';
-import { openAnyFile, saveWorkbookFile, exportXlsxFile, exportXlsFile, exportCsvFile, exportPowerBiFile, importIntoWorkbook, openSample } from './fileActions';
+import { openAnyFile, saveWorkbookFile, exportXlsxFile, exportXlsFile, exportOdsFile, exportCsvFile, exportPowerBiFile, importIntoWorkbook, openSample } from './fileActions';
 import { finishRecording } from './recording';
 import { isDesktop } from '../../desktop';
 import { isHighContrast, setHighContrast } from './a11y';
@@ -50,6 +50,7 @@ export function TopBar() {
         { divider: true },
         { label: useStore.getState().wb.vbaProject ? 'Export to Excel with macros (.xlsm)' : 'Export to Excel (.xlsx)', icon: <Download className="h-4 w-4" />, onClick: () => exportXlsxFile() },
         { label: 'Export to Excel 97-2003 (.xls)', icon: <Download className="h-4 w-4" />, onClick: () => exportXlsFile() },
+        { label: 'Export to OpenDocument (.ods)', icon: <Download className="h-4 w-4" />, onClick: () => exportOdsFile() },
         { label: 'Export sheet as CSV', icon: <FileDown className="h-4 w-4" />, onClick: () => exportCsvFile() },
         { label: 'Export dashboard to Power BI (.pbip)', icon: <Download className="h-4 w-4" />, onClick: () => exportPowerBiFile() },
         { label: 'Workbook documentation (all formulas in plain English)…', icon: <FileDown className="h-4 w-4" />, onClick: () => useUi.getState().open('workbookDoc') },

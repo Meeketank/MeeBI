@@ -12,7 +12,7 @@ import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { cx } from '../common';
 import { FUNCTION_HELP } from '../../engine/formula/help';
-import { openAnyFile, openSample, saveWorkbookFile, exportXlsxFile, exportPowerBiFile, importIntoWorkbook } from './fileActions';
+import { openAnyFile, openSample, saveWorkbookFile, exportXlsxFile, exportOdsFile, exportPowerBiFile, importIntoWorkbook } from './fileActions';
 import { runMacro } from '../../macros/runtime';
 import { insertChart } from '../grid/SheetCharts';
 import { refreshTableFromFile, autopilot } from '../insights/Automation';
@@ -64,6 +64,7 @@ function buildCommands(): Command[] {
     { id: 'import', group: 'File', label: 'Import data into this workbook…', icon: <Upload className={ic} />, run: () => importIntoWorkbook() },
     { id: 'save', group: 'File', label: 'Save as .meebi', hint: 'Ctrl+S', icon: <Save className={ic} />, run: () => saveWorkbookFile() },
     { id: 'export', group: 'File', label: 'Export to Excel (.xlsx)', icon: <Download className={ic} />, run: () => exportXlsxFile() },
+    { id: 'export:ods', group: 'File', label: 'Export to OpenDocument spreadsheet (.ods)', icon: <Download className={ic} />, keywords: 'libreoffice openoffice calc opendocument ods save', run: () => exportOdsFile() },
     { id: 'export:doc', group: 'File', label: 'Workbook documentation: download all formulas in plain English', icon: <Download className={ic} />, keywords: 'document this workbook download all formulas documentation explain formulas measures dax queries english list every formula', run: () => useUi.getState().open('workbookDoc') },
     { id: 'export:pbi', group: 'File', label: 'Export dashboard to Power BI (.pbip)', icon: <Download className={ic} />, keywords: 'powerbi pbix pbip dashboard report', run: () => exportPowerBiFile() },
     { id: 'print', group: 'File', label: 'Print / save as PDF…', hint: 'Ctrl+P', icon: <Printer className={ic} />, run: () => (s.view === 'sheet' ? ui.open('print') : window.print()) },
@@ -92,6 +93,11 @@ function buildCommands(): Command[] {
     ...(activeSheet?.filterViews ?? []).map(v => ({ id: `filter-view:${v.id}`, group: 'Sheet', label: `Show filter view: ${v.name}`, hint: v.id === activeSheet?.activeFilterView ? 'shown' : undefined, icon: <Filter className={ic} />, keywords: 'filter view switch', run: () => { s.setView('sheet'); s.showFilterView(v.id); } })),
     ...(activeSheet?.activeFilterView ? [{ id: 'filter-view-close', group: 'Sheet', label: 'Close filter view', icon: <Filter className={ic} />, keywords: 'filter view exit default', run: () => s.showFilterView(null) }] : []),
     { id: 'freeze', group: 'Sheet', label: 'Freeze top row', icon: <Snowflake className={ic} />, run: () => { s.setView('sheet'); s.setFreeze(1, 0); } },
+    { id: 'custom-views', group: 'Sheet', label: 'Custom views', hint: 'save and show named views', icon: <Eye className={ic} />, keywords: 'view hidden rows columns filter zoom selection save show', run: () => { s.setView('sheet'); ui.open('customViews'); } },
+    { id: 'accessibility', group: 'Sheet', label: 'Check accessibility', hint: 'alt text, merged cells, contrast, headers', icon: <Eye className={ic} />, keywords: 'a11y screen reader alt text alternative contrast merged cells sheet names table headers review', run: () => { s.setView('sheet'); ui.open('accessibility'); } },
+    { id: 'report:filters', group: 'Report', label: 'Filters pane', hint: 'this visual, this page, all pages', icon: <Filter className={ic} />, keywords: 'report filter top n advanced basic all pages dashboard', run: () => { s.setView('report'); void import('../report/perf').then(m => m.useReportUi.getState().set({ filtersPane: true })); } },
+    { id: 'report:perf', group: 'Report', label: 'Performance analyzer', hint: 'query and render time per visual', icon: <BarChart3 className={ic} />, keywords: 'report slow speed timing dax query copy performance', run: () => { s.setView('report'); void import('../report/perf').then(m => m.useReportUi.getState().set({ perfPane: true })); } },
+    { id: 'report:mobile', group: 'Report', label: 'Mobile layout', hint: 'arrange visuals for phones', icon: <BarChart3 className={ic} />, keywords: 'phone mobile layout report dashboard narrow screen', run: () => { s.setView('report'); void import('../report/perf').then(m => m.useReportUi.getState().set({ mobileEdit: true })); } },
     { id: 'formulas', group: 'Sheet', label: 'Show / hide formulas', hint: 'Ctrl+`', icon: <Eye className={ic} />, run: () => ui.setShowFormulas(!ui.showFormulas) },
     { id: 'explain', group: 'Sheet', label: 'Explain the formula in the active cell', icon: <Sparkles className={ic} />, run: () => { s.setView('sheet'); ui.open('explain'); } },
     { id: 'recalc', group: 'Sheet', label: 'Recalculate everything', hint: 'F9', icon: <Calculator className={ic} />, run: () => { s.engine.fullRecalc(s.wb); useStore.setState({ gen: s.engine.generation }); } },

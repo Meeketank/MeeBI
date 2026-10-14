@@ -191,6 +191,7 @@ export function PagePane({ page, report }: { page: ReportPage; report: Report })
           </div>
           <div className="border-b border-slate-200 p-3">
             <FilterWell label="Filters on this page" filters={page.filters} onChange={filters => s().updatePage(p => ({ ...p, filters }), 'Page filter')} />
+            <FilterWell label="Filters on all pages" filters={report.filters ?? []} hint="Drag columns here to filter the whole report" onChange={filters => s().updateReport(report.id, r => ({ ...r, filters: filters.length ? filters : undefined }), 'Report filter')} />
             <p className="text-[11px] text-slate-500">Tip: click a bar, slice or table row to filter the page; Ctrl+click to pick several; click again to clear.</p>
           </div>
           <div className="min-h-0 flex-1 p-3">
