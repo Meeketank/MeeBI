@@ -93,7 +93,7 @@ export function VisualPane({ v, report, buttonFormat }: { v: Visual; report: Rep
           )}
           <ExtraFormat v={v} fmtUpd={fmtUpd} />
           {v.type === 'gauge' && <Field label="Maximum (when no target field)"><TextInput type="number" value={fmt.target ?? ''} onChange={e => fmtUpd({ target: e.target.value ? +e.target.value : undefined })} /></Field>}
-          {!['text', 'slicer', 'qa', 'button'].includes(v.type) && (
+          {!['text', 'slicer', 'qa', 'button', 'python', 'rScript'].includes(v.type) && (
             <Field label="Number format" hint="Excel format code, e.g. #,##0 or 0.0%. Leave empty to use the field's format.">
               <TextInput className="font-mono" value={fmt.numberFormat ?? ''} placeholder="Automatic" onChange={e => fmtUpd({ numberFormat: e.target.value || undefined })} />
             </Field>
@@ -111,7 +111,7 @@ export function VisualPane({ v, report, buttonFormat }: { v: Visual; report: Rep
             </>
           )}
           {v.multiples && MULTIPLES_TYPES.includes(v.type) && <Field label="Small multiples per row"><TextInput type="number" min={1} max={8} placeholder="Automatic" value={fmt.multiplesCols ?? ''} onChange={e => fmtUpd({ multiplesCols: Math.max(0, Math.min(8, +e.target.value)) || undefined })} /></Field>}
-          {!['text', 'slicer', 'card', 'multiCard', 'gauge', 'kpi', 'decomposition', 'narrative', 'qa', 'keyInfluencers', 'button'].includes(v.type) && (
+          {!['text', 'slicer', 'card', 'multiCard', 'gauge', 'kpi', 'decomposition', 'narrative', 'qa', 'keyInfluencers', 'button', 'python', 'rScript'].includes(v.type) && (
             <>
               {v.type !== 'table' && v.type !== 'matrix' && <Checkbox checked={!!fmt.showLabels} onChange={b => fmtUpd({ showLabels: b })} label="Data labels" className="flex" />}
               {v.type !== 'table' && v.type !== 'matrix' && <Checkbox checked={fmt.showLegend !== false} onChange={b => fmtUpd({ showLegend: b })} label="Legend" className="flex" />}

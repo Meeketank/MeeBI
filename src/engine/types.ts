@@ -8,7 +8,7 @@
 import type { SavedQuery } from './queries';
 import type { SheetProtection, AllowEditRange, WorkbookProtection } from './protection';
 
-export type ErrorCode = '#NULL!' | '#DIV/0!' | '#VALUE!' | '#REF!' | '#NAME?' | '#NUM!' | '#N/A' | '#SPILL!' | '#CALC!' | '#CIRC!' | '#GETTING_DATA';
+export type ErrorCode = '#NULL!' | '#DIV/0!' | '#VALUE!' | '#REF!' | '#NAME?' | '#NUM!' | '#N/A' | '#SPILL!' | '#CALC!' | '#CIRC!' | '#GETTING_DATA' | '#BUSY!' | '#PYTHON!';
 
 export class CellError {
   constructor(public readonly code: ErrorCode, public readonly detail?: string) {}
@@ -474,7 +474,7 @@ export type VisualType =
   | 'card' | 'multiCard' | 'bar' | 'column' | 'stackedBar' | 'stackedColumn' | 'percentColumn'
   | 'line' | 'area' | 'combo' | 'pie' | 'donut' | 'scatter' | 'waterfall' | 'funnel' | 'gauge'
   | 'table' | 'matrix' | 'slicer' | 'text' | 'treemap' | 'narrative' | 'kpi' | 'decomposition'
-  | 'filledMap' | 'map' | 'sankey' | 'gantt' | 'boxPlot' | 'histogram' | 'heatmap' | 'bullet' | 'radar' | 'ribbon' | 'keyInfluencers' | 'qa' | 'button';
+  | 'filledMap' | 'map' | 'sankey' | 'gantt' | 'boxPlot' | 'histogram' | 'heatmap' | 'bullet' | 'radar' | 'ribbon' | 'keyInfluencers' | 'qa' | 'button' | 'python' | 'rScript';
 
 /** What a button does when it is clicked (Ctrl+click while editing the report). */
 export interface ButtonAction {
@@ -540,6 +540,7 @@ export interface Visual {
     action?: ButtonAction;  // buttons: what a click does
     icon?: 'none' | 'left' | 'right' | 'home' | 'bookmark' | 'clear' | 'link' | 'info';  // buttons: the icon beside the text
     navigator?: boolean;    // buttons: a page navigator, one button per page shown when presenting
+    script?: string;        // Python (or R) visual: the script that draws it from `dataset`
   };
 }
 

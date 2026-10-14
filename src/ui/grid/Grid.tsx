@@ -1392,6 +1392,15 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
         <AlertTriangle className="h-3 w-3 text-amber-600" />Spill range isn't blank. Select what's in the way
       </button>
     );
+  } else if (!edit.active && isError(anchorVal) && anchorVal.code === '#PYTHON!' && anchorVal.detail) {
+    // a =PY() cell that failed shows Python's message under it
+    const rc = screenRect(mergeRangeAt(sheet, sel.anchor.r, sel.anchor.c));
+    spillEl = (
+      <div data-noselect className="absolute z-[15] max-w-[420px] select-text whitespace-pre-wrap rounded border border-red-200 bg-red-50 px-2 py-1 font-mono text-[11px] text-red-900 shadow-sm"
+        style={{ left: rc.left - 2, top: rc.top + rc.height + 2 }} onMouseDown={e => e.stopPropagation()}>
+        <AlertTriangle className="mr-1 inline h-3 w-3 text-red-600" />{anchorVal.detail}
+      </div>
+    );
   }
 
   // error checking: a warning button beside the active cell when it has a green triangle

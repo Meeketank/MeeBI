@@ -23,6 +23,7 @@ export const VISUAL_LABEL: Record<Visual['type'], string> = {
   kpi: 'KPI', decomposition: 'Decomposition tree',
   filledMap: 'Filled map', map: 'Bubble map', sankey: 'Sankey diagram', gantt: 'Gantt chart', boxPlot: 'Box plot', histogram: 'Histogram',
   heatmap: 'Highlight table', bullet: 'Bullet chart', radar: 'Radar chart', ribbon: 'Ribbon chart', keyInfluencers: 'Key influencers', qa: 'Q&A', button: 'Button',
+  python: 'Python visual', rScript: 'R script visual',
 };
 
 /** Visual types whose second value well is part of the query (targets, Y values, end dates, coordinates). */
@@ -68,6 +69,9 @@ export function visualQueryInput(model: Model, v: Visual, filters: VisualFilter[
   if (v.type === 'slicer' || v.type === 'text' || v.type === 'matrix' || v.type === 'narrative' || v.type === 'decomposition' || ROW_VISUALS.includes(v.type)) return null;
   const values = [...v.values, ...(usesSecondary(v.type) ? v.secondary ?? [] : [])];
   if (v.type === 'gantt' || v.type === 'map') return extraQueryInput(model, v, values, filters);
+  // a Python visual gets one row per distinct combination of its columns, as Power BI's `dataset`
+  if (v.type === 'python') return v.category.length || v.values.length ? { category: v.category, values: v.values, filters, sort: { by: 'category', dir: 'asc' }, maxGroups: 150_000 } : null;
+  if (v.type === 'rScript') return null;
   if (!values.length && v.type !== 'table') return null;
   if (v.type === 'table' && !v.category.length && !values.length) return null;
   const needsSeries = ['bar', 'column', 'stackedBar', 'stackedColumn', 'percentColumn', 'line', 'area', 'heatmap', 'ribbon', 'radar'].includes(v.type);
@@ -155,6 +159,7 @@ export function wellsFor(t: Visual['type']): { category?: string; series?: strin
     case 'radar': return { category: 'Axis (categories)', series: 'Legend (split by)', values: 'Values', maxCategory: 1 };
     case 'ribbon': return { category: 'X-axis (often a date)', series: 'Legend (ranked in each column)', values: 'Value', maxCategory: 1, maxValues: 1 };
     case 'keyInfluencers': return { values: 'Analyse (a column)', maxValues: 1, category: 'Explain by' };
+    case 'python': case 'rScript': return { category: 'Values (columns, one dataset column each)', values: 'Values (summarised)' };
     case 'text': case 'narrative': case 'qa': case 'button': return {};
   }
 }

@@ -32,6 +32,8 @@ export const PBI_VISUAL: Record<string, string> = {
   // the nearest built-in Power BI visual where Power BI has none of its own (noted in the read-me)
   sankey: 'tableEx', gantt: 'tableEx', boxPlot: 'tableEx', histogram: 'clusteredColumnChart', heatmap: 'pivotTable', bullet: 'clusteredBarChart',
   radar: 'lineChart', keyInfluencers: 'decompositionTreeVisual', qa: 'textbox',
+  // script visuals are Power BI's own
+  python: 'pythonVisual', rScript: 'scriptVisual',
 };
 
 const PAGE_W = 1280, COLS = 12, ROW_H = 36, GAP = 12;
@@ -280,6 +282,10 @@ export function reportFiles(wb: Workbook, model: Model, report: Report, b: Model
         put('Analyze', [addVal(v.values[0] && { ...v.values[0], agg: v.values[0].agg ?? 'avg' })]); put('ExplainBy', v.category.map(addCat));
         skipped.push(`"${v.title ?? 'Key influencers'}" opens as a decomposition tree with the same fields (Power BI's own Key influencers visual can take them too)`);
         break;
+      case 'python': case 'rScript':
+        // Power BI hands every field to the script as one `dataset`
+        put('Values', [...v.category.map(addCat), ...vals()]);
+        break;
       default:
         if (visualType === 'map' || visualType === 'azureMap' || visualType === 'filledMap' || visualType === 'shapeMap') {
           put('Category', [addCat(v.category[0])]);
@@ -343,7 +349,8 @@ export function reportFiles(wb: Workbook, model: Model, report: Report, b: Model
 
     // formatting
     const objects: Record<string, unknown[]> = {};
-    const charty = !['card', 'multiCard', 'slicer', 'table', 'matrix', 'kpi', 'gauge'].includes(v.type);
+    const charty = !['card', 'multiCard', 'slicer', 'table', 'matrix', 'kpi', 'gauge', 'python', 'rScript'].includes(v.type);
+    if ((v.type === 'python' || v.type === 'rScript') && v.format.script) objects.script = [{ properties: { source: str(v.format.script), provider: str(v.type === 'python' ? 'Python' : 'R') } }];
     if (v.format.showLabels !== undefined && charty) objects.labels = [{ properties: { show: bool(!!v.format.showLabels) } }];
     if (v.format.showLegend !== undefined && charty) objects.legend = [{ properties: { show: bool(!!v.format.showLegend) } }];
     if (v.format.color && charty) objects.dataPoint = [{ properties: { fill: color(v.format.color) } }];
