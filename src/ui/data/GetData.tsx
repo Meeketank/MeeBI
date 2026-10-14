@@ -12,7 +12,7 @@ import { DB_LABEL, DB_PORT, describeSource, SOURCE_LABEL } from '../../engine/qu
 import { dbBridge, folderBridge, tableSql, dbResultToFrame, type DbTableInfo } from '../../io/databases';
 import { headersForSaving, fetchRestRecords, fetchGraphqlRecords } from '../../io/rest';
 import { filterFolderFiles, folderName, rememberFolder } from '../../io/sources';
-import { newQuery, openQueryEditor, refreshQuery, refreshAll } from './queryRuntime';
+import { newQuery, openQueryEditor, openBlankMQuery, refreshQuery, refreshAll } from './queryRuntime';
 import { askConfirm } from '../ask';
 import { FileForm, LinkForm, ODataForm } from './GetDataMore';
 import { dateStamp } from '../common';
@@ -81,6 +81,7 @@ function Home({ onPick, onClose }: { onPick: (v: View) => void; onClose: () => v
       </>)}
       {section('This workbook', <>
         <Tile icon={<Table2 className="h-5 w-5" />} tone="slate" label="From a table" note="Shape an existing table into a new one with applied steps" onClick={() => onPick('table')} />
+        <Tile icon={<FileCode2 className="h-5 w-5" />} tone="slate" label="Blank query (M)" note="Type or paste Power Query M from Excel or Power BI in the Advanced Editor" onClick={() => { onClose(); setTimeout(() => openBlankMQuery(), 0); }} />
       </>)}
       <p className="text-xs text-slate-500">Connected data never refreshes on its own. Use Refresh or Refresh all on the Data tab when you want the latest.</p>
     </div>

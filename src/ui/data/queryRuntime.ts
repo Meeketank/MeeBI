@@ -10,6 +10,7 @@ import { frameFromDataset, runSavedQuery, type RunContext, type RunOutput, type 
 import { appendRows, incrementalBlocker, watermark } from '../../engine/incremental';
 import { colIndex } from '../../engine/pipeline';
 import { formatValue } from '../../engine/format';
+import { mText } from '../../engine/powerQueryM';
 
 export function runContext(): RunContext {
   const s = useStore.getState();
@@ -32,7 +33,15 @@ export function safeName(n: string): string {
   return x ? (/^\d/.test(x) ? `Query ${x}` : x) : 'Query';
 }
 
-export function openQueryEditor(q: SavedQuery) { useUi.getState().open('queryEditor', { query: q }); }
+export function openQueryEditor(q: SavedQuery, opts: { advanced?: boolean } = {}) { useUi.getState().open('queryEditor', { query: q, advanced: opts.advanced }); }
+
+/** A new query written in M, opened in the Advanced Editor (from a workbook table when one is given). */
+export function openBlankMQuery(table?: string) {
+  const code = table
+    ? `let\n    Source = Excel.CurrentWorkbook(){[Name = ${mText(table)}]}[Content]\nin\n    Source`
+    : 'let\n    Source = Excel.CurrentWorkbook()\nin\n    Source';
+  openQueryEditor(newQuery(table ? `${table} M` : 'Query', { kind: 'm', code }), { advanced: true });
+}
 
 /** For a query set to refresh incrementally: the rows already loaded and where the new ones start. */
 function incrementalPlan(q: SavedQuery): { old: Frame; after: RowsAfter } | null {
