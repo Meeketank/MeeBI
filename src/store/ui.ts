@@ -12,7 +12,14 @@ export type DialogKind =
   | 'pasteData'
   | 'evaluate'
   | 'workbookDoc'
-  | 'insertCells';
+  | 'insertCells'
+  | 'daxEnglish'
+  | 'manageRules'
+  | 'subtotal' | 'consolidate' | 'forecastSheet'
+  | 'protectWorkbook' | 'allowEditRanges' | 'unlockRange' | 'filterViews'
+  | 'customViews' | 'accessibility'
+  | 'compare'
+  | 'paginated';
 
 export interface TraceArrow {
   from: { sid: string; r1: number; c1: number; r2: number; c2: number };
@@ -27,6 +34,9 @@ interface UiState {
   /** Start, move or end (null) the loading screen. `done` is 0 to 1. */
   setLoading(l: { title?: string; done: number; stage: string; note?: string } | null): void;
   showFormulas: boolean;
+  /** View > Page Break Preview: pages drawn over the grid, with draggable breaks. Not saved. */
+  pageBreakPreview: boolean;
+  setPageBreakPreview(b: boolean): void;
   zoom: number;
   /** which side panel is open as a drawer on phones */
   pane: 'left' | 'right' | null;
@@ -43,6 +53,9 @@ interface UiState {
   /** the formula bar shows several lines (Ctrl+Shift+U) */
   barExpanded: boolean;
   setBarExpanded(b: boolean): void;
+  /** Background error checking: green triangles on cells with a likely mistake (on unless turned off, remembered on this device) */
+  errorChecking: boolean;
+  setErrorChecking(b: boolean): void;
   setSplit(sheetId: string, split: { x: number | null; y: number | null } | null): void;
   setActivePane(id: string): void;
   setShowFormulas(b: boolean): void;
@@ -57,6 +70,8 @@ export const useUi = create<UiState>(set => ({
   loading: null,
   setLoading: l => set(st => ({ loading: l ? { title: l.title ?? st.loading?.title ?? '', done: Math.max(st.loading && !l.title ? st.loading.done : 0, Math.min(1, l.done)), stage: l.stage, note: l.note ?? (l.title ? undefined : st.loading?.note), startedAt: st.loading && !l.title ? st.loading.startedAt : Date.now() } : null })),
   showFormulas: false,
+  pageBreakPreview: false,
+  setPageBreakPreview: pageBreakPreview => set({ pageBreakPreview }),
   zoom: 1,
   pane: null,
   setPane: pane => set({ pane }),
@@ -68,6 +83,8 @@ export const useUi = create<UiState>(set => ({
   activePane: 'main',
   barExpanded: false,
   setBarExpanded: barExpanded => set({ barExpanded }),
+  errorChecking: (() => { try { return localStorage.getItem('meebi.errorChecking') !== 'off'; } catch { return true; } })(),
+  setErrorChecking: errorChecking => { try { localStorage.setItem('meebi.errorChecking', errorChecking ? 'on' : 'off'); } catch { /* not kept */ } set({ errorChecking }); },
   setSplit: (sheetId, split) => set(st => {
     const splits = { ...st.splits };
     if (split && (split.x !== null || split.y !== null)) splits[sheetId] = split; else delete splits[sheetId];

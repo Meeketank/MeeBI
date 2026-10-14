@@ -17,6 +17,9 @@ import { buildPowerBiProject } from '../../io/powerbi';
 import { makeZip } from '../../io/zip';
 import { PALETTE } from '../report/visualData';
 import { objectSvg, slicerValues, timelinePeriods } from '../../engine/objects';
+import { distinctValues } from '../../engine/query';
+import { smartArtSvgParts } from '../../engine/smartart';
+import { cameraPicture, cameraSvgParts } from '../../engine/camera';
 import { displayText } from '../grid/geometry';
 import { nextFrame } from './Loading';
 import type { SheetObject, Sheet } from '../../engine/types';
@@ -73,7 +76,7 @@ export async function openFile(file: File) {
     s.openWorkbook(wb);
     if (big) { ui.setLoading({ done: 0.97, stage: 'Tidying headings, formats and widths' }); await nextFrame(); }
     // self-formatting: tidy each imported sheet (empty rows on top, header, formats, widths)
-    const tidied = wb.sheets.map(sh => useStore.getState().autoFormat(sh.id)).filter(c => c.length);
+    const tidied = wb.sheets.filter(sh => !wb.pivots.some(p => p.place?.sheetId === sh.id)).map(sh => useStore.getState().autoFormat(sh.id)).filter(c => c.length);
     if (tidied.length) useStore.setState({ undoStack: [] });   // a fresh import starts with a clean history
     if (big) { ui.setLoading({ done: 1, stage: 'Ready' }); await nextFrame(); ui.setLoading(null); }
     const n = wb.tables.length;
@@ -177,16 +180,45 @@ export async function exportXlsFile() {
   }
 }
 
+/** OpenDocument spreadsheet (.ods) for LibreOffice and others: values, simple formulas, basic styles, every sheet. */
+export async function exportOdsFile() {
+  const { wb, engine, toast } = useStore.getState();
+  try {
+    const { exportOds } = await import('../../io/ods');
+    const stats = { sheets: 0, cells: 0, formulas: 0, valuesOnly: 0 };
+    const bytes = exportOds(wb, {
+      valueOf: (sh, r, c) => { const v = engine.getValue(sh.id, r, c); return isError(v) ? v.code : v; },
+      formulaOf: (sh, r, c, raw) => structToA1(raw, wb, engine, sh, r, c),
+    }, stats);
+    downloadBlob(new Blob([bytes], { type: 'application/vnd.oasis.opendocument.spreadsheet' }), `${safeName(wb.name)}.ods`);
+    toast(stats.valuesOnly
+      ? `Saved as .ods. ${stats.valuesOnly} formula${stats.valuesOnly === 1 ? '' : 's'} that only MeeBI or Excel understand went in as their values; charts and pivots need .xlsx.`
+      : 'Saved as .ods (OpenDocument). Charts, pivots and conditional formats need .xlsx.', 'success');
+  } catch (e) {
+    toast(`.ods export failed: ${(e as Error).message}`, 'error');
+  }
+}
+
 /** Draw a shape, text box, WordArt, slicer or timeline as a PNG (2x for sharpness), for the .xlsx file. */
 async function objectToPng(o: SheetObject, sheet: Sheet): Promise<string | null> {
   if (o.kind === 'picture') return pictureToPng(o);
   const { engine } = useStore.getState();
   const value = (r: number, c: number) => engine.getValue(sheet.id, r, c);
   const text = (r: number, c: number) => displayText(sheet, r, c, value(r, c));
-  const items = o.range && o.col !== undefined
+  const pv = o.pivot ? useStore.getState().wb.pivots.find(p => p.id === o.pivot) : undefined;
+  const items = pv && o.field
+    ? distinctValues(useStore.getState().model, { table: pv.tableId, column: o.field }).map(k => k.label)
+    : o.range && o.col !== undefined
     ? o.kind === 'slicer' ? slicerValues(o.range, o.col, text) : o.kind === 'timeline' ? timelinePeriods(o.range, o.col, value, text, 'months').map(p => p.label) : []
     : [];
-  const svg = objectSvg(o, items);
+  let body = '';
+  if (o.kind === 'smartart') body = smartArtSvgParts(o.layout ?? 'list', o.text ?? '', o.w, o.h, o);
+  if (o.kind === 'camera' && o.range) {
+    const src = useStore.getState().wb.sheets.find(x => x.id === o.source) ?? sheet;
+    const v = (r: number, c: number) => engine.getValue(src.id, r, c);
+    body = cameraSvgParts(cameraPicture(src, o.range, v, (r, c) => displayText(src, r, c, v(r, c))), o.w, o.h, src.showGridlines !== false);
+  }
+  const svg = objectSvg(o, items, body);
   return drawToPng('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg), o.w, o.h);
 }
 

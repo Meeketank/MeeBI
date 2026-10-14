@@ -165,7 +165,7 @@ export function suggestSummary(read: CellReader, rg0: Range): { by: number; valu
  */
 export interface ChartLayout { seriesInRows: boolean; header: number | null; cats: number | null; body: [number, number]; series: number[] }
 
-export function chartLayout(read: CellReader, rg: Range, seriesInRows = false): ChartLayout {
+export function chartLayout(read: CellReader, rg: Range, seriesInRows = false, firstIsCategories = false): ChartLayout {
   rg = tightRange(read, rg);
   // work in "series in columns" orientation; transpose the reader if needed
   const R = seriesInRows ? transposeReader(read) : read;
@@ -180,8 +180,8 @@ export function chartLayout(read: CellReader, rg: Range, seriesInRows = false): 
   if (r2 > box.r1) for (let c = box.c1; c <= box.c2; c++) if (isText(R.value(box.r1, c)) && (c > box.c1 || box.c1 === box.c2)) hasHeader = true;
   const body1 = hasHeader ? box.r1 + 1 : box.r1;
   // category column: first column has text or dates, or the corner cell is blank above a header
-  let hasCats = false;
-  if (box.c2 > box.c1) {
+  let hasCats = firstIsCategories && box.c2 > box.c1;
+  if (box.c2 > box.c1 && !hasCats) {
     const corner = R.value(box.r1, box.c1);
     if (hasHeader && (corner === null || corner === '')) hasCats = true;
     for (let r = body1; r <= r2 && !hasCats; r++) { const v = R.value(r, box.c1); if (isText(v) || R.isDate(r, box.c1)) hasCats = true; }
@@ -191,8 +191,8 @@ export function chartLayout(read: CellReader, rg: Range, seriesInRows = false): 
   return { seriesInRows, header: hasHeader ? box.r1 : null, cats: hasCats ? box.c1 : null, body: [body1, r2], series };
 }
 
-export function chartData(read: CellReader, rg: Range, seriesInRows = false): SheetChartData {
-  const L = chartLayout(read, rg, seriesInRows);
+export function chartData(read: CellReader, rg: Range, seriesInRows = false, firstIsCategories = false): SheetChartData {
+  const L = chartLayout(read, rg, seriesInRows, firstIsCategories);
   const R = seriesInRows ? transposeReader(read) : read;
   const [body1, r2] = L.body;
   const categories: string[] = [];
@@ -228,10 +228,10 @@ export function recommendChart(read: CellReader, rg: Range): SheetChartType {
 }
 
 /** The data a sheet chart shows (a plain range, or a summary of it). */
-export function dataForChart(read: CellReader, ch: { type?: SheetChartType; source: { range: Range }; seriesInRows?: boolean; summarize?: ChartSummary; blank?: boolean; bins?: number }): SheetChartData {
+export function dataForChart(read: CellReader, ch: { type?: SheetChartType; source: { range: Range }; seriesInRows?: boolean; categoriesFirst?: boolean; summarize?: ChartSummary; blank?: boolean; bins?: number }): SheetChartData {
   if (ch.blank) return { categories: [], series: [] };
   if (ch.type === 'histogram' || ch.type === 'boxWhisker') return distributionData(read, ch as Parameters<typeof distributionData>[1]);
-  return ch.summarize ? summarizeData(read, ch.source.range, ch.summarize) : chartData(read, ch.source.range, ch.seriesInRows);
+  return ch.summarize ? summarizeData(read, ch.source.range, ch.summarize) : chartData(read, ch.source.range, ch.seriesInRows, ch.categoriesFirst);
 }
 
 /** Numbers in one column of a range (below its heading), optionally grouped by another column. */

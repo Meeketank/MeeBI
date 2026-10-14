@@ -10,6 +10,7 @@ import { frameFromDataset, runSavedQuery, type RunContext, type RunOutput, type 
 import { appendRows, incrementalBlocker, watermark } from '../../engine/incremental';
 import { colIndex } from '../../engine/pipeline';
 import { formatValue } from '../../engine/format';
+import { mText } from '../../engine/powerQueryM';
 
 export function runContext(): RunContext {
   const s = useStore.getState();
@@ -32,7 +33,15 @@ export function safeName(n: string): string {
   return x ? (/^\d/.test(x) ? `Query ${x}` : x) : 'Query';
 }
 
-export function openQueryEditor(q: SavedQuery) { useUi.getState().open('queryEditor', { query: q }); }
+export function openQueryEditor(q: SavedQuery, opts: { advanced?: boolean } = {}) { useUi.getState().open('queryEditor', { query: q, advanced: opts.advanced }); }
+
+/** A new query written in M, opened in the Advanced Editor (from a workbook table when one is given). */
+export function openBlankMQuery(table?: string) {
+  const code = table
+    ? `let\n    Source = Excel.CurrentWorkbook(){[Name = ${mText(table)}]}[Content]\nin\n    Source`
+    : 'let\n    Source = Excel.CurrentWorkbook()\nin\n    Source';
+  openQueryEditor(newQuery(table ? `${table} M` : 'Query', { kind: 'm', code }), { advanced: true });
+}
 
 /** For a query set to refresh incrementally: the rows already loaded and where the new ones start. */
 function incrementalPlan(q: SavedQuery): { old: Frame; after: RowsAfter } | null {
@@ -91,7 +100,12 @@ export async function refreshAll(): Promise<void> {
   const s = useStore.getState();
   const queries = s.wb.queries ?? [];
   const web = s.wb.tables.filter(t => t.web);
-  if (!queries.length && !web.length) { s.toast('Nothing to refresh yet. Use Get data to connect a source; it refreshes only when you click Refresh.', 'info'); return; }
+  const pivots = s.wb.pivots.filter(p => p.place).length;
+  if (!queries.length && !web.length) {
+    if (pivots) { await s.refreshPivots(); s.toast(`Refreshed ${pivots} PivotTable${pivots === 1 ? '' : 's'}.`, 'success'); return; }
+    s.toast('Nothing to refresh yet. Use Get data to connect a source; it refreshes only when you click Refresh.', 'info');
+    return;
+  }
   const failed: string[] = [];
   let ok = 0;
   const done: string[] = [];
@@ -104,6 +118,7 @@ export async function refreshAll(): Promise<void> {
     for (const t of web) { if (await refreshTableFromWeb(t.id, true)) ok++; else failed.push(t.name); }
   }
   if (done.length) announceRefresh(done);
+  if (pivots) await useStore.getState().refreshPivots();
   if (failed.length) s.toast(`Refreshed ${ok} of ${ok + failed.length}. Not refreshed: ${failed.join('; ')}`, 'error');
   else s.toast(`Refreshed ${ok} ${ok === 1 ? 'source' : 'sources'}. Reports and pivots are up to date.`, 'success');
 }

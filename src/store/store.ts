@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { Workbook, Sheet, CellAddr, Range, CellStyle, Raw, Table, Relationship, Measure, CalcGroup, Report, ReportPage, Visual, PivotDef, CondFormat, CondFormatInput, FilterCriterion, WorkbookSettings, DataValidation, NamedRange, Macro, RecipeStep, DataAlert, FxRates } from '../engine/types';
+import type { Workbook, Sheet, CellAddr, Range, CellStyle, Raw, Table, Relationship, Measure, CalcGroup, Report, ReportPage, Visual, Bookmark, ButtonAction, PivotDef, CommentThread, CondFormat, CondFormatInput, FilterCriterion, WorkbookSettings, DataValidation, NamedRange, Macro, RecipeStep, DataAlert, FxRates } from '../engine/types';
 import { validationAt, checkValidation, errorStyleOf } from '../engine/validation';
 import { learn, runProgram } from '../engine/flashfill';
 import { bestSpelling } from '../engine/doctor';
@@ -9,9 +9,10 @@ import { fetchFxRates } from '../engine/currency';
 import { formatValue } from '../engine/format';
 import { CalcEngine } from '../engine/calc';
 import { whenBigFormulasWanted, takeBigFormulaQuestions, putBigFormulaAnswer } from '../engine/bigFormulas';
+import { whenPyCellsWanted, takePyCellJobs, putPyCellAnswer, type PyCellAnswer, type PyCellJob } from '../engine/pyCells';
 import { CellError, type Value } from '../engine/types';
 import { Model } from '../engine/model';
-import { syncSlicers } from '../engine/reportOps';
+import { syncSlicers, captureBookmark, applyBookmark as applyBookmarkTo, clearSlicers as clearSlicersOn, resolveButton, backTarget, moveVisual, type ButtonOutcome } from '../engine/reportOps';
 import { calendarRows, modelDateRange, wholeYears, dateColumns } from '../engine/calendar';
 import {
   createWorkbook, setCells, setStyles, patchStyle, addSheet as addSheetOp, renameSheet as renameSheetOp, deleteSheet as deleteSheetOp,
@@ -28,8 +29,19 @@ import { isDateFormat } from '../engine/format';
 import { seriesFor, FILL_MODE_LABELS, type FillMode } from '../engine/fill';
 import { pasteSpecial as pasteSpecialOp, copiedValidations, type CopiedBlock, type PasteOptions } from '../engine/paste';
 import { replaceAll, commentAuthor, type FindScope, type FindLookIn } from '../engine/findReplace';
+import { commentPeople, findMentions } from '../engine/comments';
 import type { RecordedStep } from '../macros/recorded';
 import { bigBridge } from './bigBridge';
+import { insertCheckboxes as insertCheckboxesOp, toggleCheckboxes as toggleCheckboxesOp, deleteCheckboxes as deleteCheckboxesOp } from '../engine/checkbox';
+import {
+  checkWorkbookChange, checkOp, cellIsLocked, canSelectCell, checkPassword, hashPassword, PROTECTED_MESSAGE, STRUCTURE_MESSAGE, DEFAULT_PROTECTION_OPTIONS,
+  type ChangeAllowance, type ProtectedOp, type SheetProtectionOptions, type ProtectionHash, type AllowEditRange,
+} from '../engine/protection';
+import { createFilterView as createFilterViewOp, showFilterView as showFilterViewOp, renameFilterView as renameFilterViewOp, deleteFilterView as deleteFilterViewOp, duplicateFilterView as duplicateFilterViewOp, rememberViewSort } from '../engine/filterViews';
+import { insertPageBreak as insertPageBreakOp, removePageBreak as removePageBreakOp, resetPageBreaks as resetPageBreaksOp, moveBreak, printRange } from '../engine/pagination';
+import { syncPivots, pivotAt, pivotBlock, layoutPivot, erasePivot, drillRows, resetPivotCache, type PivotBlock } from '../engine/pivotLayout';
+
+export const PIVOT_READ_ONLY = 'You can\'t change this part of a PivotTable. Change its fields in the PivotTable Fields pane, or use Data > Refresh.';
 
 export type View = 'sheet' | 'data' | 'pivot' | 'report';
 export type ColumnTransform = 'trim' | 'upper' | 'lower' | 'proper' | 'toNumber' | 'toDate' | 'toText' | 'fillDown' | 'replace' | 'clean';
@@ -81,6 +93,8 @@ interface State {
   selectedVisualId?: string;
   crossFilter?: CrossFilter;
   drill?: DrillState;
+  /** pages visited before the open one, for Back buttons */
+  pageHistory: string[];
   undoStack: { wb: Workbook; label: string }[];
   redoStack: { wb: Workbook; label: string }[];
   lastSavedAt?: number;
@@ -132,8 +146,30 @@ interface Actions {
   setNote(sheetId: string, r: number, c: number, text: string | null): void;
   setLink(sheetId: string, r: number, c: number, url: string | null, label?: string): void;
   setNames(names: NamedRange[]): void;
-  protectSheet(sheetId: string, on: boolean): void;
+  /** Protect (with an optional password hash and Excel's options) or unprotect a sheet. Unprotecting a sheet with a password needs unprotectSheet. */
+  protectSheet(sheetId: string, on: boolean, opts?: { password?: ProtectionHash; allow?: Partial<SheetProtectionOptions> }): void;
+  /** Unprotect after checking the password; false (and a message) when it's wrong. */
+  unprotectSheet(sheetId: string, password?: string): boolean;
   setUnlocked(sheetId: string, range: Range, unlocked: boolean): void;
+  /** Review > Allow Edit Ranges (only while the sheet is unprotected, like Excel). */
+  setAllowRanges(sheetId: string, ranges: AllowEditRange[]): void;
+  /** Review > Protect Workbook: protect the structure (with an optional password), or unprotect it (checking the password). */
+  protectWorkbook(on: boolean, password?: string): boolean;
+  /** Is this structural change allowed on a protected sheet? Shows Excel's message when not. */
+  allowedOn(sheetId: string, op: ProtectedOp, range?: Range): boolean;
+  // filter views (Data tab)
+  createFilterView(name?: string): void;
+  /** Show a filter view (null: back to the sheet's own filter). */
+  showFilterView(id: string | null): void;
+  renameFilterView(id: string, name: string): void;
+  deleteFilterView(id: string): void;
+  duplicateFilterView(id: string): void;
+  // page breaks (Page Layout tab)
+  insertPageBreak(): void;
+  removePageBreak(): void;
+  resetPageBreaks(): void;
+  /** Page Break Preview: drag a break from one row/column to another (out of the print range removes it). */
+  movePageBreak(axis: 'row' | 'col', from: number, to: number): void;
   flashFill(sheetId: string, r: number, c: number): number;
   fillSelectionWith(text: string): string | null;
   repeatLast(): void;
@@ -154,6 +190,12 @@ interface Actions {
   setRangeRaw(sheetId: string, r: number, c: number, grid: Raw[][], label?: string): void;
   clearRange(sheetId: string, range: Range, what: 'contents' | 'formats' | 'all' | 'notes'): void;
   styleRange(sheetId: string, range: Range, patch: Partial<CellStyle>): void;
+  /** Insert → Checkbox: the selection shows TRUE/FALSE as checkboxes (its empty cells become FALSE). */
+  insertCheckboxes(sheetId?: string): void;
+  /** Tick or untick checkbox cells (all ticked → all unticked, else all ticked). False when none is a checkbox. */
+  toggleCheckboxes(sheetId: string, cells: CellAddr[]): boolean;
+  /** Delete on checkbox cells: untick, or remove the checkboxes when none is ticked. False when the ranges have none. */
+  deleteCheckboxes(sheetId: string, ranges: Range[]): boolean;
   styleSelection(patch: Partial<CellStyle> | ((prev: CellStyle | undefined) => Partial<CellStyle>)): void;
   copy(cut: boolean): ClipboardData | null;
   pasteInternal(target: CellAddr, data: ClipboardData, mode?: 'all' | 'values' | 'formats' | 'formulas' | 'transpose'): void;
@@ -183,8 +225,11 @@ interface Actions {
   addCondFormat(cf: CondFormatInput): void;
   removeCondFormats(range: Range | null): void;
   findReplace(find: string, replace: string, opts: { matchCase: boolean; whole: boolean; allSheets: boolean; regex?: boolean; scope?: FindScope; lookIn?: FindLookIn; sheetId?: string; selection?: Range }): number;
-  addComment(sheetId: string, r: number, c: number, text: string): void;
-  replyComment(sheetId: string, r: number, c: number, text: string): void;
+  /** Start a comment thread; `assign` assigns it to a person (usually one @mentioned in it). */
+  addComment(sheetId: string, r: number, c: number, text: string, opts?: { assign?: string }): void;
+  replyComment(sheetId: string, r: number, c: number, text: string, opts?: { assign?: string }): void;
+  /** Assign a comment thread to a person, or take the assignment off (null). */
+  assignComment(sheetId: string, r: number, c: number, person: string | null): void;
   editComment(sheetId: string, r: number, c: number, replyId: string, text: string): void;
   deleteCommentReply(sheetId: string, r: number, c: number, replyId: string): void;
   resolveComment(sheetId: string, r: number, c: number, resolved: boolean): void;
@@ -236,6 +281,19 @@ interface Actions {
   updatePivot(id: string, p: Partial<PivotDef>): void;
   deletePivot(id: string): void;
   setActivePivot(id?: string): void;
+  /**
+   * Insert > PivotTable: an Excel-style PivotTable drawn into a sheet, from a table or a range (made
+   * into a table so the pivot follows it), on a new sheet or at a cell. Returns the pivot's id.
+   */
+  insertPivotTable(source: { tableId: string } | { sheetId: string; range: Range }, dest: 'new' | { sheetId: string; r: number; c: number }): string | null;
+  /** Put a pivot onto a sheet, or move it to another place. */
+  placePivot(id: string, dest: 'new' | { sheetId: string; r: number; c: number }): void;
+  /** Data > Refresh: draw placed pivots again from their source (all of them, or one). */
+  refreshPivots(id?: string): Promise<void>;
+  /** Expand or collapse a row group of a placed pivot. */
+  togglePivotGroup(id: string, path: string): void;
+  /** Double-click a pivot value: its source rows on a new sheet. False when the cell holds no value of a pivot. */
+  drillPivot(sheetId: string, r: number, c: number): boolean;
 
   // reports
   addReport(): Report;
@@ -256,6 +314,21 @@ interface Actions {
   drillBack(): void;
   /** Visual settings changed by using the visual (a decomposition tree path): saved, not added to undo. */
   setVisualFormatSilently(id: string, format: Partial<Visual['format']>): void;
+  /** Selection pane: show or hide a visual, and move it through the layers. */
+  setVisualHidden(id: string, hidden: boolean): void;
+  moveVisualLayer(id: string, to: 'forward' | 'backward' | 'front' | 'back'): void;
+  /** Bookmarks of the open report: capture the open page, re-capture, rename, delete and apply. */
+  addBookmark(name?: string): Bookmark | null;
+  updateBookmark(id: string): void;
+  renameBookmark(id: string, name: string): void;
+  deleteBookmark(id: string): void;
+  applyBookmark(id: string): void;
+  /** Clear every slicer that filters the open page, and any selection in a visual. */
+  clearAllSlicers(): void;
+  /** Go back to the page visited before this one (or out of a drill-through). */
+  pageBack(): boolean;
+  /** Do what a button does; a web address is returned for the caller to open. */
+  runButtonAction(action: ButtonAction | undefined): ButtonOutcome;
 }
 
 export type Store = State & Actions;
@@ -318,8 +391,17 @@ export function inferFormulaFormat(formula: string, wb: Workbook, host: Sheet): 
   return f;
 }
 
+/** A cell on a protected sheet that can't be changed (locked, and not in an allow-edit range). */
 export function isLocked(s: Sheet, r: number, c: number) {
-  return !!s.protected && !s.unlocked?.[`${r}:${c}`];
+  return cellIsLocked(s, r, c);
+}
+
+// What the next commit may skip in the protection check: a change already checked by its action.
+let allowance: ChangeAllowance = {};
+function trusted<T>(a: ChangeAllowance, fn: () => T): T {
+  const prev = allowance;
+  allowance = a;
+  try { return fn(); } finally { allowance = prev; }
 }
 
 // Macro recorder hook: store actions write down steps while recording (turned into JavaScript or Python when it stops).
@@ -343,11 +425,23 @@ export const useStore = create<Store>((set, get) => {
   const initial = createWorkbook();
   const engine = new CalcEngine(initial);
 
-  const apply = (next: Workbook, label: string, record = true) => {
+  const apply = (next: Workbook, label: string, record = true, blocks?: Map<string, PivotBlock>, force?: Set<string>) => {
     const { wb, engine, model } = get();
-    if (next === wb) return;
+    if (next === wb && !blocks && !force) return;
+    if (next !== wb) {
+      // protected sheets and a protected workbook structure: refuse the change, with Excel's message
+      const why = checkWorkbookChange(wb, next, allowance);
+      if (why) { get().toast(why, 'error'); return; }
+    }
     engine.update(next);
     model.setWorkbook(next);
+    // placed PivotTables follow their definition and source, in the same undo step
+    if (next.pivots.some(p => p.place)) {
+      const synced = syncPivots(next, model, { blocks, force });
+      if (synced.wb !== next) { next = synced.wb; engine.update(next); model.setWorkbook(next); }
+      if (synced.stale.length) setTimeout(() => { void refreshBig(synced.stale); });
+    }
+    if (next === wb) return;
     set(s => ({
       wb: next,
       gen: engine.generation,
@@ -372,6 +466,19 @@ export const useStore = create<Store>((set, get) => {
       catch (e) { console.warn('Autosave failed', e); }
       finally { saving = null; }
     }, 700);
+  };
+
+  // a big table's pivot is answered by DuckDB over every row, then drawn again
+  const refreshBig = async (ids: string[], record = false) => {
+    const { withBigAnswers } = await import('../io/bigTables');
+    const blocks = new Map<string, PivotBlock>();
+    for (const id of ids) {
+      const def = get().wb.pivots.find(p => p.id === id);
+      if (!def?.place) continue;
+      try { blocks.set(id, await withBigAnswers(get().model, () => layoutPivot(get().model, def), 4, { totals: false })); }
+      catch (e) { console.warn('Pivot refresh failed', e); }
+    }
+    if (blocks.size) apply(get().wb, 'Refresh PivotTable', record, blocks);
   };
 
   const sheet = (id?: string) => { const { wb, activeSheetId } = get(); return wb.sheets.find(s => s.id === (id ?? activeSheetId)) ?? wb.sheets[0]; };
@@ -404,16 +511,24 @@ export const useStore = create<Store>((set, get) => {
     toasts: [],
     clipboard: null,
     editing: false,
+    pageHistory: [],
 
     openWorkbook(wb, note) {
       const { engine, model } = get();
+      resetPivotCache();
       engine.fullRecalc(wb);
       model.setWorkbook(wb);
+      // placed PivotTables (an opened .xlsx's among them) are drawn from their source straight away
+      if (wb.pivots.some(p => p.place)) {
+        const synced = syncPivots(wb, model);
+        if (synced.wb !== wb) { wb = synced.wb; engine.update(wb); model.setWorkbook(wb); }
+        if (synced.stale.length) setTimeout(() => { void refreshBig(synced.stale); });
+      }
       set({
         wb, gen: engine.generation, started: true, view: 'sheet',
         activeSheetId: shownSheetId(wb), selections: {}, undoStack: [], redoStack: [],
         activeReportId: wb.reports[0]?.id, activePageId: wb.reports[0]?.pages[0]?.id, activePivotId: wb.pivots[0]?.id,
-        selectedVisualId: undefined, crossFilter: undefined, drill: undefined, clipboard: null,
+        selectedVisualId: undefined, crossFilter: undefined, drill: undefined, clipboard: null, pageHistory: [],
       });
       scheduleSave();
       if (note) get().toast(note, 'info');
@@ -483,14 +598,16 @@ export const useStore = create<Store>((set, get) => {
       set({ activeSheetId: id, view: 'sheet' });
     },
     addSheet() {
+      if (get().wb.protection?.structure) { get().toast(STRUCTURE_MESSAGE, 'error'); return; }
       const r = addSheetOp(get().wb);
       recordAction('addSheet', [r.sheet.name], r.sheet.id);
       apply(r.wb, 'Add sheet');
       set({ activeSheetId: r.sheet.id, view: 'sheet' });
     },
-    renameSheet(id, name) { if (name.trim()) recordAction('rename', [name.trim()], id); if (name.trim()) get().commit('Rename sheet', wb => renameSheetOp(wb, id, name)); },
+    renameSheet(id, name) { if (get().wb.protection?.structure) { get().toast(STRUCTURE_MESSAGE, 'error'); return; } if (name.trim()) recordAction('rename', [name.trim()], id); if (name.trim()) get().commit('Rename sheet', wb => renameSheetOp(wb, id, name)); },
     deleteSheet(id) {
       const { wb } = get();
+      if (wb.protection?.structure) { get().toast(STRUCTURE_MESSAGE, 'error'); return; }
       if (wb.sheets.length <= 1) { get().toast('A workbook needs at least one sheet.', 'error'); return; }
       if (!wb.sheets.find(s => s.id === id)?.hidden && wb.sheets.filter(s => !s.hidden).length <= 1) { get().toast('A workbook must keep at least one visible sheet. Unhide another sheet first.', 'error'); return; }
       const idx = wb.sheets.findIndex(s => s.id === id);
@@ -500,13 +617,15 @@ export const useStore = create<Store>((set, get) => {
       if (get().activeSheetId === id || !rest.some(s => s.id === get().activeSheetId)) set({ activeSheetId: next.id });
     },
     duplicateSheet(id) {
+      if (get().wb.protection?.structure) { get().toast(STRUCTURE_MESSAGE, 'error'); return; }
       if (get().wb.tables.some(t => t.big && t.sheetId === id)) { get().toast('A big table\'s sheet can\'t be copied: its rows live in DuckDB. Download it as CSV or add a formula column instead.', 'info'); return; }
       get().commit('Duplicate sheet', wb => duplicateSheetOp(wb, id)); },
-    moveSheet(id, to) { get().commit('Move sheet', wb => moveSheetOp(wb, id, to)); },
+    moveSheet(id, to) { if (get().wb.protection?.structure) { get().toast(STRUCTURE_MESSAGE, 'error'); return; } get().commit('Move sheet', wb => moveSheetOp(wb, id, to)); },
     hideSheet(id, hide) {
       const { wb, activeSheetId } = get();
       const sh = wb.sheets.find(x => x.id === id);
       if (!sh || !!sh.hidden === hide) return;
+      if (wb.protection?.structure) { get().toast(STRUCTURE_MESSAGE, 'error'); return; }
       if (hide && wb.sheets.filter(x => !x.hidden).length <= 1) { get().toast('A workbook must keep at least one visible sheet.', 'error'); return; }
       get().commit(hide ? 'Hide sheet' : 'Unhide sheet', w => mapSheet(w, id, x => ({ ...x, hidden: hide || undefined })));
       if (hide && activeSheetId === id) {
@@ -543,7 +662,78 @@ export const useStore = create<Store>((set, get) => {
       }));
     },
     setNames(names) { get().commit('Names', wb => ({ ...wb, names })); },
-    protectSheet(sheetId, on) { get().updateSheet(sheetId, s => ({ ...s, protected: on }), on ? 'Protect sheet' : 'Unprotect sheet'); },
+    protectSheet(sheetId, on, opts) {
+      const sh = sheet(sheetId);
+      if (!on && sh.protection?.password) { get().toast('This sheet has a password. Use Review > Unprotect Sheet and type it.', 'error'); return; }
+      if (on) get().updateSheet(sheetId, s => ({ ...s, protected: true, protection: { password: opts?.password, allow: { ...DEFAULT_PROTECTION_OPTIONS, ...(opts?.allow ?? {}) } } }), 'Protect sheet');
+      else get().updateSheet(sheetId, s => ({ ...s, protected: undefined, protection: undefined }), 'Unprotect sheet');
+    },
+    unprotectSheet(sheetId, password = '') {
+      const sh = sheet(sheetId);
+      if (!sh.protected) return true;
+      if (!checkPassword(password, sh.protection?.password)) { get().toast('The password you supplied is not correct. Check that the CAPS LOCK key is off and be sure to use the correct capitalisation.', 'error'); return false; }
+      get().updateSheet(sheetId, s => ({ ...s, protected: undefined, protection: undefined }), 'Unprotect sheet');
+      return true;
+    },
+    setAllowRanges(sheetId, ranges) {
+      if (sheet(sheetId).protected) { get().toast('Edit ranges can only be changed while the sheet is unprotected.', 'error'); return; }
+      get().updateSheet(sheetId, s => ({ ...s, allowRanges: ranges.length ? ranges : undefined }), 'Allow edit ranges');
+    },
+    protectWorkbook(on, password = '') {
+      const p = get().wb.protection;
+      if (on) { get().commit('Protect workbook', wb => ({ ...wb, protection: { structure: true, password: hashPassword(password) } })); return true; }
+      if (!p) return true;
+      if (!checkPassword(password, p.password)) { get().toast('The password you supplied is not correct.', 'error'); return false; }
+      get().commit('Unprotect workbook', wb => ({ ...wb, protection: undefined }));
+      return true;
+    },
+    allowedOn(sheetId, op, range) {
+      const sh = sheet(sheetId);
+      const why = checkOp(sh, op, range, usedExtent(sh));
+      if (why) get().toast(why, 'error');
+      return !why;
+    },
+    createFilterView(name) {
+      const sid = get().activeSheetId;
+      if (bigBridge(sid)) { get().toast('Filter views work on sheet data. A big table keeps its own filter (Ctrl+Shift+L).', 'info'); return; }
+      const s = sheet(sid);
+      const sel = get().selectedRange(sid);
+      const t = get().wb.tables.find(t => t.sheetId === sid && inRange({ r1: t.headerRow, c1: t.c1, r2: t.endRow, c2: t.c2 }, sel.r1, sel.c1));
+      const range: Range = t ? { r1: t.headerRow, c1: t.c1, r2: t.endRow, c2: t.c2 } : sel.r1 === sel.r2 && sel.c1 === sel.c2 ? currentRegion(s, sel.r1, sel.c1) : sel;
+      const made = createFilterViewOp(s, range, name);
+      if (!made) { get().toast('Select a range with a header row and data, or turn on a filter, to make a filter view.', 'error'); return; }
+      trusted({ filter: true }, () => get().updateSheet(sid, () => made.sheet, 'New filter view'));
+      if (sheet(sid).activeFilterView === made.view.id) get().toast(`Filter view "${made.view.name}" made from the current filter. Changes to its filters and sort are saved with it.`, 'success');
+    },
+    showFilterView(id) {
+      const sid = get().activeSheetId;
+      const { engine } = get();
+      const s = sheet(sid);
+      if ((s.activeFilterView ?? null) === id) return;
+      const name = id ? s.filterViews?.find(v => v.id === id)?.name : undefined;
+      trusted({ filter: true }, () => get().updateSheet(sid, x => showFilterViewOp(x, id, (r, c) => engine.getValue(sid, r, c)), name ? `Filter view: ${name}` : 'Close filter view'));
+    },
+    renameFilterView(id, name) { const sid = get().activeSheetId; trusted({ filter: true }, () => get().updateSheet(sid, s => renameFilterViewOp(s, id, name), 'Rename filter view')); },
+    deleteFilterView(id) { const sid = get().activeSheetId; trusted({ filter: true }, () => get().updateSheet(sid, s => deleteFilterViewOp(s, id), 'Delete filter view')); },
+    duplicateFilterView(id) { const sid = get().activeSheetId; trusted({ filter: true }, () => get().updateSheet(sid, s => duplicateFilterViewOp(s, id), 'Duplicate filter view')); },
+    insertPageBreak() {
+      const sid = get().activeSheetId;
+      const a = get().selections[sid]?.anchor ?? { r: 0, c: 0 };
+      if (a.r === 0 && a.c === 0) { get().toast('Select the cell below and right of where the new page should start (row 1 and column A already start a page).', 'info'); return; }
+      get().updateSheet(sid, s => ({ ...s, pageSetup: insertPageBreakOp(s.pageSetup, a) }), 'Insert page break');
+    },
+    removePageBreak() {
+      const sid = get().activeSheetId;
+      const a = get().selections[sid]?.anchor ?? { r: 0, c: 0 };
+      const ps = sheet(sid).pageSetup;
+      if (!ps?.rowBreaks?.includes(a.r) && !ps?.colBreaks?.includes(a.c)) { get().toast('There is no manual page break above or left of the active cell.', 'info'); return; }
+      get().updateSheet(sid, s => ({ ...s, pageSetup: removePageBreakOp(s.pageSetup, a) }), 'Remove page break');
+    },
+    resetPageBreaks() { get().updateSheet(get().activeSheetId, s => ({ ...s, pageSetup: resetPageBreaksOp(s.pageSetup) }), 'Reset all page breaks'); },
+    movePageBreak(axis, from, to) {
+      if (from === to) return;
+      get().updateSheet(get().activeSheetId, s => ({ ...s, pageSetup: moveBreak(s.pageSetup, axis, from, to, printRange(s)) }), 'Move page break');
+    },
     setUnlocked(sheetId, range, unlocked) {
       get().updateSheet(sheetId, s => {
         const u = { ...(s.unlocked ?? {}) };
@@ -622,6 +812,8 @@ export const useStore = create<Store>((set, get) => {
 
     // ── selection & cells ──
     select(sheetId, anchor, focus, keepExtra) {
+      const sh = get().wb.sheets.find(x => x.id === sheetId);
+      if (sh?.protected && !canSelectCell(sh, anchor.r, anchor.c)) return;
       set(s => {
         const extra = keepExtra ? s.selections[sheetId]?.extra : undefined;
         return { selections: { ...s.selections, [sheetId]: extra?.length ? { anchor, focus: focus ?? anchor, extra } : { anchor, focus: focus ?? anchor } } };
@@ -649,7 +841,8 @@ export const useStore = create<Store>((set, get) => {
         if (e) return e;
       }
       const s = sheet(sheetId);
-      if (isLocked(s, r, c)) return 'This cell is on a protected sheet. Unprotect the sheet (Review > Unprotect) to change it.';
+      if (isLocked(s, r, c)) return PROTECTED_MESSAGE;
+      if (pivotAt(get().wb, sheetId, r, c)) return PIVOT_READ_ONLY;
       const { upd, nf } = inputToUpdates(s, r, c, text);
       const dv = validationAt(s, r, c);
       if (dv && !isFormula(upd.v)) {
@@ -709,6 +902,29 @@ export const useStore = create<Store>((set, get) => {
         }
         return x;
       }));
+    },
+    insertCheckboxes(sheetId) {
+      const sid = sheetId ?? get().activeSheetId;
+      if (bigBridge(sid)) { get().toast('Checkboxes go on sheet cells; a big table keeps TRUE and FALSE as they are.', 'info'); return; }
+      const blocks = get().selectedRanges(sid);
+      get().commit('Checkbox', wb => mapSheet(wb, sid, s => blocks.reduce((x, rg) => insertCheckboxesOp(x, rg), s)));
+    },
+    toggleCheckboxes(sheetId, cells) {
+      const s = sheet(sheetId);
+      const next = toggleCheckboxesOp(s, cells.filter(({ r, c }) => !isLocked(s, r, c)));
+      if (!next) return false;
+      get().commit('Checkbox', wb => mapSheet(wb, sheetId, () => next));
+      return true;
+    },
+    deleteCheckboxes(sheetId, ranges) {
+      const s = sheet(sheetId);
+      if (s.protected) return false;
+      let x: Sheet | null = null;
+      for (const rg of ranges) x = deleteCheckboxesOp(x ?? s, rg) ?? x;
+      if (!x) return false;
+      const next = x;
+      get().commit('Clear', wb => mapSheet(wb, sheetId, () => next));
+      return true;
     },
     styleRange(sheetId, range, patch) { get().commit('Format', wb => mapSheet(wb, sheetId, s => setStyles(s, range, patchStyle(patch)))); },
     styleSelection(patch) {
@@ -859,10 +1075,10 @@ export const useStore = create<Store>((set, get) => {
       }
       get().commit(FILL_MODE_LABELS[mode] === 'Auto Fill' ? 'Fill' : FILL_MODE_LABELS[mode], wb => growTables(mapSheet(wb, sheetId, sh => ({ ...setCells(sh, updates), styles: st })), sheetId));
     },
-    insertRows(at, n) { const bb = bigBridge(get().activeSheetId); if (bb) { bb.insertRows(); return; } recordAction('insertRows', [at + 1, n], get().activeSheetId); set({ lastRepeat: () => { const r = get().selectedRange(); get().insertRows(r.r1, n); } }); get().commit('Insert rows', wb => insertOrDelete(wb, get().activeSheetId, 'row', at, n)); },
-    deleteRows(at, n) { const bb = bigBridge(get().activeSheetId); if (bb) { bb.deleteRows(); return; } recordAction('deleteRows', [at + 1, n], get().activeSheetId); set({ lastRepeat: () => { const r = get().selectedRange(); get().deleteRows(r.r1, n); } }); get().commit('Delete rows', wb => insertOrDelete(wb, get().activeSheetId, 'row', at, -n)); },
-    insertCols(at, n) { const bb = bigBridge(get().activeSheetId); if (bb) { bb.insertCols(); return; } recordAction('insertColumns', [colToLetters(at), n], get().activeSheetId); set({ lastRepeat: () => { const r = get().selectedRange(); get().insertCols(r.c1, n); } }); get().commit('Insert columns', wb => insertOrDelete(wb, get().activeSheetId, 'col', at, n)); },
-    deleteCols(at, n) { const bb = bigBridge(get().activeSheetId); if (bb) { bb.deleteCols(Array.from({ length: n }, (_, i) => at + i)); return; } recordAction('deleteColumns', [colToLetters(at), n], get().activeSheetId); set({ lastRepeat: () => { const r = get().selectedRange(); get().deleteCols(r.c1, n); } }); get().commit('Delete columns', wb => insertOrDelete(wb, get().activeSheetId, 'col', at, -n)); },
+    insertRows(at, n) { const bb = bigBridge(get().activeSheetId); if (bb) { bb.insertRows(); return; } if (!get().allowedOn(get().activeSheetId, 'insertRows')) return; recordAction('insertRows', [at + 1, n], get().activeSheetId); set({ lastRepeat: () => { const r = get().selectedRange(); get().insertRows(r.r1, n); } }); trusted({ cells: true, layout: true }, () => get().commit('Insert rows', wb => insertOrDelete(wb, get().activeSheetId, 'row', at, n))); },
+    deleteRows(at, n) { const bb = bigBridge(get().activeSheetId); if (bb) { bb.deleteRows(); return; } if (!get().allowedOn(get().activeSheetId, 'deleteRows', { r1: at, r2: at + n - 1, c1: 0, c2: 0 })) return; recordAction('deleteRows', [at + 1, n], get().activeSheetId); set({ lastRepeat: () => { const r = get().selectedRange(); get().deleteRows(r.r1, n); } }); trusted({ cells: true, layout: true }, () => get().commit('Delete rows', wb => insertOrDelete(wb, get().activeSheetId, 'row', at, -n))); },
+    insertCols(at, n) { const bb = bigBridge(get().activeSheetId); if (bb) { bb.insertCols(); return; } if (!get().allowedOn(get().activeSheetId, 'insertColumns')) return; recordAction('insertColumns', [colToLetters(at), n], get().activeSheetId); set({ lastRepeat: () => { const r = get().selectedRange(); get().insertCols(r.c1, n); } }); trusted({ cells: true, layout: true }, () => get().commit('Insert columns', wb => insertOrDelete(wb, get().activeSheetId, 'col', at, n))); },
+    deleteCols(at, n) { const bb = bigBridge(get().activeSheetId); if (bb) { bb.deleteCols(Array.from({ length: n }, (_, i) => at + i)); return; } if (!get().allowedOn(get().activeSheetId, 'deleteColumns', { r1: 0, r2: 0, c1: at, c2: at + n - 1 })) return; recordAction('deleteColumns', [colToLetters(at), n], get().activeSheetId); set({ lastRepeat: () => { const r = get().selectedRange(); get().deleteCols(r.c1, n); } }); trusted({ cells: true, layout: true }, () => get().commit('Delete columns', wb => insertOrDelete(wb, get().activeSheetId, 'col', at, -n))); },
     shiftCells(range, dir, insert) {
       const sid = get().activeSheetId;
       if (bigBridge(sid)) { if (insert) get().insertRows(range.r1, range.r2 - range.r1 + 1); else get().deleteRows(range.r1, range.r2 - range.r1 + 1); return; }
@@ -894,7 +1110,9 @@ export const useStore = create<Store>((set, get) => {
       recordAction('sort', [rangeToA1(range), keys.map(k => ({ column: colToLetters(k.col), ascending: k.asc })), hasHeader], get().activeSheetId);
       const sid = get().activeSheetId;
       const { engine } = get();
-      get().commit('Sort', wb => mapSheet(wb, sid, s => sortRangeOp(s, range, keys, hasHeader, (r, c) => engine.getValue(sid, r, c))));
+      if (!get().allowedOn(sid, 'sort', range)) return;
+      // a sort of a shown filter view's rows is saved with the view
+      trusted({ cells: true, filter: true }, () => get().commit('Sort', wb => mapSheet(wb, sid, s => rememberViewSort(sortRangeOp(s, range, keys, hasHeader, (r, c) => engine.getValue(sid, r, c)), range, keys))));
     },
     merge(range, mode) {
       if (range.r1 === range.r2 && range.c1 === range.c2) return;
@@ -929,8 +1147,9 @@ export const useStore = create<Store>((set, get) => {
       const sid = get().activeSheetId;
       const bb = bigBridge(sid);
       if (bb) { bb.toggleFilter(); return; }
-      recordAction('autoFilter', [], sid);
       const s = sheet(sid);
+      if (s.protected) { get().toast(PROTECTED_MESSAGE, 'error'); return; }
+      recordAction('autoFilter', [], sid);
       if (s.filter) { get().updateSheet(sid, x => ({ ...x, filter: undefined }), 'Remove filter'); return; }
       const sel = get().selectedRange(sid);
       const t = get().wb.tables.find(t => t.sheetId === sid && inRange({ r1: t.headerRow, c1: t.c1, r2: t.endRow, c2: t.c2 }, sel.r1, sel.c1));
@@ -964,25 +1183,49 @@ export const useStore = create<Store>((set, get) => {
       if (res.count) apply(res.wb, 'Replace');
       return res.count;
     },
-    addComment(sheetId, r, c, text) {
+    addComment(sheetId, r, c, text, opts) {
       const t = text.trim();
       if (!t) return;
-      get().commit('New comment', wb => mapSheet(wb, sheetId, s => ({ ...s, comments: { ...(s.comments ?? {}), [cellKey(r, c)]: { id: newId('cm'), replies: [{ id: newId('re'), author: commentAuthor(), text: t, at: Date.now() }] } } })));
+      get().commit('New comment', wb => mapSheet(wb, sheetId, s => {
+        const mentions = findMentions(t, commentPeople(wb, opts?.assign ? [opts.assign] : []));
+        const th: CommentThread = { id: newId('cm'), replies: [{ id: newId('re'), author: commentAuthor(), text: t, at: Date.now(), ...(mentions.length ? { mentions } : {}) }], ...(opts?.assign?.trim() ? { assignee: opts.assign.trim() } : {}) };
+        return { ...s, comments: { ...(s.comments ?? {}), [cellKey(r, c)]: th } };
+      }));
     },
-    replyComment(sheetId, r, c, text) {
+    replyComment(sheetId, r, c, text, opts) {
       const t = text.trim();
       if (!t) return;
       get().commit('Reply', wb => mapSheet(wb, sheetId, s => {
         const k = cellKey(r, c), th = s.comments?.[k];
         if (!th) return s;
-        return { ...s, comments: { ...s.comments, [k]: { ...th, resolved: false, replies: [...th.replies, { id: newId('re'), author: commentAuthor(), text: t, at: Date.now() }] } } };
+        const mentions = findMentions(t, commentPeople(wb, opts?.assign ? [opts.assign] : []));
+        const reply = { id: newId('re'), author: commentAuthor(), text: t, at: Date.now(), ...(mentions.length ? { mentions } : {}) };
+        return { ...s, comments: { ...s.comments, [k]: { ...th, resolved: false, replies: [...th.replies, reply], ...(opts?.assign?.trim() ? { assignee: opts.assign.trim() } : {}) } } };
+      }));
+    },
+    assignComment(sheetId, r, c, person) {
+      const who = person?.trim() || undefined;
+      get().commit(who ? `Assign comment to ${who}` : 'Unassign comment', wb => mapSheet(wb, sheetId, s => {
+        const k = cellKey(r, c), th = s.comments?.[k];
+        if (!th || th.assignee === who) return s;
+        const next: CommentThread = { ...th, assignee: who };
+        if (!who) delete next.assignee;
+        return { ...s, comments: { ...s.comments, [k]: next } };
       }));
     },
     editComment(sheetId, r, c, replyId, text) {
       get().commit('Edit comment', wb => mapSheet(wb, sheetId, s => {
         const k = cellKey(r, c), th = s.comments?.[k];
         if (!th) return s;
-        return { ...s, comments: { ...s.comments, [k]: { ...th, replies: th.replies.map(x => (x.id === replyId ? { ...x, text: text.trim() || x.text } : x)) } } };
+        const people = commentPeople(wb);
+        return { ...s, comments: { ...s.comments, [k]: { ...th, replies: th.replies.map(x => {
+          if (x.id !== replyId) return x;
+          const t = text.trim() || x.text;
+          const mentions = findMentions(t, people);
+          const { mentions: _old, ...rest } = x;
+          void _old;
+          return { ...rest, text: t, ...(mentions.length ? { mentions } : {}) };
+        }) } } };
       }));
     },
     deleteCommentReply(sheetId, r, c, replyId) {
@@ -1420,10 +1663,100 @@ export const useStore = create<Store>((set, get) => {
     },
     updatePivot(id, p) { get().commit('Edit pivot', wb => ({ ...wb, pivots: wb.pivots.map(x => (x.id === id ? { ...x, ...p } : x)) })); },
     deletePivot(id) {
-      get().commit('Delete pivot', wb => ({ ...wb, pivots: wb.pivots.filter(x => x.id !== id) }));
+      get().commit('Delete pivot', wb => {
+        const def = wb.pivots.find(x => x.id === id);
+        const w = def ? erasePivot(wb, def) : wb;
+        return {
+          ...w,
+          pivots: w.pivots.filter(x => x.id !== id),
+          // its slicers go with it
+          sheets: w.sheets.map(sh => (sh.objects?.some(o => o.pivot === id) ? { ...sh, objects: sh.objects.filter(o => o.pivot !== id) } : sh)),
+        };
+      });
       set({ activePivotId: get().wb.pivots[0]?.id });
     },
     setActivePivot(id) { set({ activePivotId: id, view: 'pivot' }); },
+    insertPivotTable(source, dest) {
+      const { wb } = get();
+      const tableIn = (w: Workbook, sid: string, rg: Range) => w.tables.find(t => t.sheetId === sid && rangesIntersect({ r1: t.headerRow, c1: t.c1, r2: t.endRow, c2: t.c2 }, rg));
+      if ('range' in source && !tableIn(wb, source.sheetId, source.range) && source.range.r2 <= source.range.r1) {
+        get().toast('Pick a range with a header row and at least one row of data.', 'error');
+        return null;
+      }
+      let name = '';
+      for (let i = wb.pivots.length + 1; !name || wb.pivots.some(p => p.name.toLowerCase() === name.toLowerCase()); i++) name = `PivotTable${i}`;
+      const id = newId('pv');
+      let target = '';
+      const at = dest === 'new' ? { r: 2, c: 0 } : { r: dest.r, c: dest.c };
+      get().commit('Insert PivotTable', w0 => {
+        let w = w0;
+        let tableId: string;
+        if ('tableId' in source) tableId = source.tableId;
+        else {
+          const hit = tableIn(w, source.sheetId, source.range);
+          if (hit) tableId = hit.id;
+          else { const made = createTableOp(w, source.sheetId, source.range); w = made.wb; tableId = made.table.id; }
+        }
+        if (dest === 'new') { const r = addSheetOp(w); w = r.wb; target = r.sheet.id; }
+        else target = dest.sheetId;
+        const p: PivotDef = { id, name, tableId, rows: [], cols: [], values: [], filters: [], showRowTotals: true, showColTotals: true, showSubtotals: true, layout: 'compact', place: { sheetId: target, ...at } };
+        return { ...w, pivots: [...w.pivots, p] };
+      });
+      set(s => ({ activeSheetId: target, view: 'sheet', activePivotId: id, selections: { ...s.selections, [target]: { anchor: at, focus: at } } }));
+      return id;
+    },
+    placePivot(id, dest) {
+      let target = '';
+      const at = dest === 'new' ? { r: 2, c: 0 } : { r: dest.r, c: dest.c };
+      get().commit('Move PivotTable', w0 => {
+        const def = w0.pivots.find(p => p.id === id);
+        if (!def) return w0;
+        let w = erasePivot(w0, def);
+        if (dest === 'new') { const r = addSheetOp(w); w = r.wb; target = r.sheet.id; }
+        else target = dest.sheetId;
+        return { ...w, pivots: w.pivots.map(p => (p.id === id ? { ...p, place: { sheetId: target, ...at }, out: undefined } : p)) };
+      });
+      if (target) set(s => ({ activeSheetId: target, view: 'sheet', activePivotId: id, selections: { ...s.selections, [target]: { anchor: at, focus: at } } }));
+    },
+    async refreshPivots(id) {
+      const { wb } = get();
+      const placed = wb.pivots.filter(p => p.place && (!id || p.id === id));
+      if (!placed.length) return;
+      const isBig = (p: PivotDef) => !!wb.tables.find(t => t.id === p.tableId)?.big;
+      const small = new Set(placed.filter(p => !isBig(p)).map(p => p.id));
+      if (small.size) apply(get().wb, 'Refresh PivotTable', true, undefined, small);
+      const big = placed.filter(isBig).map(p => p.id);
+      if (big.length) await refreshBig(big, !small.size);
+    },
+    togglePivotGroup(id, path) {
+      const def = get().wb.pivots.find(p => p.id === id);
+      if (!def) return;
+      const cur = new Set(def.collapsed ?? []);
+      const shut = !cur.has(path);
+      if (shut) cur.add(path); else cur.delete(path);
+      get().commit(shut ? 'Collapse field' : 'Expand field', wb => ({ ...wb, pivots: wb.pivots.map(p => (p.id === id ? { ...p, collapsed: [...cur] } : p)) }));
+    },
+    drillPivot(sheetId, r, c) {
+      const { wb, model } = get();
+      const def = pivotAt(wb, sheetId, r, c);
+      if (!def?.place) return false;
+      const det = drillRows(model, def, pivotBlock(model, def), r - def.place.r, c - def.place.c);
+      if (!det) return false;
+      if (det.rows.length > 200_000) { get().toast('Too many rows to list on a sheet (over 200,000). Filter the pivot first.', 'error'); return true; }
+      let created = '';
+      get().commit('Show details', w => {
+        const made = addSheetOp(w, `Details ${def.name}`.slice(0, 31), [det.headers, ...det.rows]);
+        created = made.sheet.id;
+        const colStyles = { ...made.sheet.colStyles };
+        det.formats.forEach((f, k) => { if (f) colStyles[k] = { nf: f }; });
+        const sh = { ...made.sheet, colStyles };
+        const w2 = { ...made.wb, sheets: made.wb.sheets.map(x => (x.id === sh.id ? sh : x)) };
+        return createTableOp(w2, sh.id, { r1: 0, c1: 0, r2: det.rows.length, c2: Math.max(0, det.headers.length - 1) }, `Details ${def.name}`).wb;
+      });
+      if (created) set({ activeSheetId: created });
+      get().toast(`${det.rows.length} source ${det.rows.length === 1 ? 'row' : 'rows'} behind this value, on a new sheet.`, 'success');
+      return true;
+    },
 
     // ── reports ──
     addReport() {
@@ -1441,7 +1774,11 @@ export const useStore = create<Store>((set, get) => {
     },
     setActiveReport(id, pageId) {
       const r = get().wb.reports.find(x => x.id === id);
-      set({ activeReportId: id, activePageId: pageId ?? r?.pages[0]?.id, view: 'report', selectedVisualId: undefined, crossFilter: undefined, drill: undefined });
+      const { activeReportId, activePageId, pageHistory } = get();
+      const next = pageId ?? r?.pages[0]?.id;
+      // the page left behind is where a Back button returns to
+      const history = activeReportId !== id ? [] : activePageId && activePageId !== next ? [...pageHistory.slice(-49), activePageId] : pageHistory;
+      set({ activeReportId: id, activePageId: next, view: 'report', selectedVisualId: undefined, crossFilter: undefined, drill: undefined, pageHistory: history });
     },
     addPage() {
       const { activeReportId, wb } = get();
@@ -1489,6 +1826,82 @@ export const useStore = create<Store>((set, get) => {
     },
     selectVisual(id) { set({ selectedVisualId: id }); },
     setCrossFilter(cf) { set({ crossFilter: cf }); },
+    setVisualHidden(id, hidden) {
+      get().updateVisual(id, v => ({ ...v, hidden: hidden || undefined }), hidden ? 'Hide visual' : 'Show visual');
+      if (hidden) set(s => ({ crossFilter: s.crossFilter?.visualId === id ? undefined : s.crossFilter }));
+    },
+    moveVisualLayer(id, to) { get().updatePage(p => moveVisual(p, id, to), to === 'forward' || to === 'front' ? 'Bring forward' : 'Send backward'); },
+    addBookmark(name) {
+      const { wb, activeReportId, activePageId, crossFilter } = get();
+      const rep = wb.reports.find(r => r.id === activeReportId);
+      if (!rep || !activePageId) return null;
+      const b = captureBookmark(rep, activePageId, name?.trim() || `Bookmark ${(rep.bookmarks?.length ?? 0) + 1}`, newId('bm'), crossFilter);
+      if (!b) return null;
+      get().updateReport(rep.id, r => ({ ...r, bookmarks: [...(r.bookmarks ?? []), b] }), 'Add bookmark');
+      return b;
+    },
+    updateBookmark(id) {
+      const { wb, activeReportId, activePageId, crossFilter } = get();
+      const rep = wb.reports.find(r => r.id === activeReportId);
+      const old = rep?.bookmarks?.find(b => b.id === id);
+      if (!rep || !old || !activePageId) return;
+      const b = captureBookmark(rep, activePageId, old.name, old.id, crossFilter);
+      if (b) get().updateReport(rep.id, r => ({ ...r, bookmarks: (r.bookmarks ?? []).map(x => (x.id === id ? b : x)) }), 'Update bookmark');
+    },
+    renameBookmark(id, name) {
+      const { activeReportId } = get();
+      if (activeReportId && name.trim()) get().updateReport(activeReportId, r => ({ ...r, bookmarks: (r.bookmarks ?? []).map(b => (b.id === id ? { ...b, name: name.trim() } : b)) }), 'Rename bookmark');
+    },
+    deleteBookmark(id) {
+      const { activeReportId } = get();
+      if (activeReportId) get().updateReport(activeReportId, r => ({ ...r, bookmarks: (r.bookmarks ?? []).filter(b => b.id !== id) }), 'Delete bookmark');
+    },
+    applyBookmark(id) {
+      const { wb, activeReportId } = get();
+      const rep = wb.reports.find(r => r.id === activeReportId);
+      const b = rep?.bookmarks?.find(x => x.id === id);
+      if (!rep || !b) return;
+      if (!rep.pages.some(p => p.id === b.pageId)) { get().toast(`The page of bookmark "${b.name}" is no longer in the report.`, 'error'); return; }
+      // like a slicer click, applying a bookmark changes the view, not the report: no undo step
+      const next = applyBookmarkTo(rep, b);
+      apply({ ...wb, reports: wb.reports.map(r => (r.id === rep.id ? next : r)) }, 'Bookmark', false);
+      get().setActiveReport(rep.id, b.pageId);
+      const sel = b.selection && next.pages.find(p => p.id === b.pageId)?.visuals.some(v => v.id === b.selection!.visualId && !v.hidden) ? b.selection : undefined;
+      set({ crossFilter: sel });
+    },
+    clearAllSlicers() {
+      const { wb, activeReportId, activePageId } = get();
+      const rep = wb.reports.find(r => r.id === activeReportId);
+      if (!rep || !activePageId) return;
+      const next = clearSlicersOn(rep, activePageId);
+      if (next !== rep) apply({ ...wb, reports: wb.reports.map(r => (r.id === rep.id ? next : r)) }, 'Slicer', false);
+      set({ crossFilter: undefined });
+    },
+    pageBack() {
+      const { wb, activeReportId, activePageId, drill, pageHistory } = get();
+      if (drill && drill.pageId === activePageId) { get().drillBack(); return true; }
+      const rep = wb.reports.find(r => r.id === activeReportId);
+      if (!rep || !activePageId) return false;
+      const back = backTarget(rep, pageHistory, activePageId);
+      if (!back.pageId) return false;
+      set({ activePageId: back.pageId, pageHistory: back.history, selectedVisualId: undefined, crossFilter: undefined, drill: undefined });
+      return true;
+    },
+    runButtonAction(action) {
+      const { wb, activeReportId } = get();
+      const rep = wb.reports.find(r => r.id === activeReportId);
+      if (!rep) return { kind: 'none', why: 'Open a report first.' };
+      const out = resolveButton(rep, action);
+      switch (out.kind) {
+        case 'page': get().setActiveReport(rep.id, out.pageId); break;
+        case 'bookmark': get().applyBookmark(out.bookmark.id); break;
+        case 'clearSlicers': get().clearAllSlicers(); break;
+        case 'back': if (!get().pageBack()) get().toast('There is no earlier page to go back to.', 'info'); break;
+        case 'none': get().toast(out.why, 'info'); break;
+        case 'url': break;
+      }
+      return out;
+    },
   };
 });
 
@@ -1521,6 +1934,26 @@ whenBigFormulasWanted(() => {
     const { engine } = useStore.getState();
     engine.recalcVolatile();
     useStore.setState({ gen: engine.generation });
+  })();
+});
+
+// =PY() cells run in the background Python worker, one after another; each cell
+// shows #BUSY! until its answer is in, and is worked out again then.
+whenPyCellsWanted(() => {
+  void (async () => {
+    const jobs = takePyCellJobs();
+    if (!jobs.length) return;
+    let run: (j: PyCellJob) => Promise<PyCellAnswer>;
+    try { run = (await import('../python/run')).runPyCell; }
+    catch (e) { run = async () => ({ ok: false, error: `Python could not start: ${(e as Error).message}` }); }
+    await Promise.all(jobs.map(async j => {
+      let a: PyCellAnswer;
+      try { a = await run(j); } catch (e) { a = { ok: false, error: (e as Error).message }; }
+      putPyCellAnswer(j.key, a);
+      const { engine } = useStore.getState();
+      engine.recalcPython();
+      useStore.setState({ gen: engine.generation });
+    }));
   })();
 });
 

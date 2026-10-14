@@ -8,7 +8,7 @@ import { normalizeWebUrl } from './web';
 import type { DataFormat } from '../engine/queries';
 export type { DataFormat };
 
-export const FORMAT_LABEL: Record<DataFormat, string> = { csv: 'CSV or text', json: 'JSON', xml: 'XML', parquet: 'Parquet', excel: 'Excel', sqlite: 'SQLite' };
+export const FORMAT_LABEL: Record<DataFormat, string> = { csv: 'CSV or text', json: 'JSON', xml: 'XML', parquet: 'Parquet', excel: 'Excel', sqlite: 'SQLite', pdf: 'PDF' };
 
 // ── Nested JSON ───────────────────────────────────────────────────────────
 
@@ -306,6 +306,7 @@ export function dataLinkUrl(input: string): string {
 export function sniffFormat(bytes: Uint8Array, contentType = '', name = ''): DataFormat {
   const head = String.fromCharCode(...bytes.subarray(0, 16));
   if (head.startsWith('PAR1')) return 'parquet';
+  if (head.startsWith('%PDF')) return 'pdf';
   if (head.startsWith('SQLite format 3')) return 'sqlite';
   if (head.startsWith('PK\u0003\u0004') || (bytes[0] === 0xd0 && bytes[1] === 0xcf)) return 'excel';
   const ct = contentType.toLowerCase();
@@ -329,5 +330,6 @@ export function formatFromName(name: string): DataFormat | null {
   if (/\.(sqlite|sqlite3|db|db3|s3db|sl3)$/.test(n)) return 'sqlite';
   if (/\.(xlsx|xlsm|xls|ods)$/.test(n)) return 'excel';
   if (/\.(csv|tsv|txt)$/.test(n)) return 'csv';
+  if (/\.pdf$/.test(n)) return 'pdf';
   return null;
 }

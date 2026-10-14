@@ -6,13 +6,13 @@ import { createPortal } from 'react-dom';
 import {
   Search, Sheet as SheetIcon, Database, LayoutGrid, BarChart3, Wand2, Lightbulb, Stethoscope, Bell, MessageSquare, History, Printer, Download, Save,
   FolderOpen, Upload, Plus, Sparkles, Keyboard, Code2, Play, Layers, Table2, FunctionSquare, RefreshCw, Filter, Snowflake, Eye, ArrowRight, Calculator,
-  Globe, ClipboardPaste,
+  Globe, ClipboardPaste, SigmaSquare, Combine, TrendingUp, Lock, FileText, BookOpenText, Network, Camera,
 } from 'lucide-react';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { cx } from '../common';
 import { FUNCTION_HELP } from '../../engine/formula/help';
-import { openAnyFile, openSample, saveWorkbookFile, exportXlsxFile, exportPowerBiFile, importIntoWorkbook } from './fileActions';
+import { openAnyFile, openSample, saveWorkbookFile, exportXlsxFile, exportOdsFile, exportPowerBiFile, importIntoWorkbook } from './fileActions';
 import { runMacro } from '../../macros/runtime';
 import { insertChart } from '../grid/SheetCharts';
 import { refreshTableFromFile, autopilot } from '../insights/Automation';
@@ -22,6 +22,8 @@ import { portalShield, dateStamp } from '../common';
 import { finishRecording } from './recording';
 import { translateMore } from '../../macros/more-english';
 import { SAMPLES } from '../../io/samples';
+import { insertSmartArt, openObjectDialog } from '../grid/SheetObjects';
+import { SMARTART_LAYOUTS } from '../../engine/smartart';
 
 
 interface Command { id: string; group: string; label: string; hint?: string; icon: ReactNode; keywords?: string; run: () => void }
@@ -46,6 +48,7 @@ function buildCommands(): Command[] {
   const s = useStore.getState(), ui = useUi.getState();
   const ic = 'h-4 w-4';
   const go = (v: 'sheet' | 'data' | 'pivot' | 'report') => () => s.setView(v);
+  const activeSheet = s.wb.sheets.find(x => x.id === s.activeSheetId);
   const cmds: Command[] = [
     { id: 'autopilot', group: 'Automate', label: 'Autopilot: clean data, build dashboards, show insights', icon: <Sparkles className={ic} />, keywords: 'auto everything magic one click', run: () => autopilot() },
     { id: 'recommend', group: 'Automate', label: 'Recommend dashboards', hint: 'Complete dashboards designed from your data', icon: <Wand2 className={ic} />, keywords: 'auto build report dashboard suggest', run: () => ui.open('recommend') },
@@ -63,19 +66,47 @@ function buildCommands(): Command[] {
     { id: 'import', group: 'File', label: 'Import data into this workbook…', icon: <Upload className={ic} />, run: () => importIntoWorkbook() },
     { id: 'save', group: 'File', label: 'Save as .meebi', hint: 'Ctrl+S', icon: <Save className={ic} />, run: () => saveWorkbookFile() },
     { id: 'export', group: 'File', label: 'Export to Excel (.xlsx)', icon: <Download className={ic} />, run: () => exportXlsxFile() },
+    { id: 'export:ods', group: 'File', label: 'Export to OpenDocument spreadsheet (.ods)', icon: <Download className={ic} />, keywords: 'libreoffice openoffice calc opendocument ods save', run: () => exportOdsFile() },
     { id: 'export:doc', group: 'File', label: 'Workbook documentation: download all formulas in plain English', icon: <Download className={ic} />, keywords: 'document this workbook download all formulas documentation explain formulas measures dax queries english list every formula', run: () => useUi.getState().open('workbookDoc') },
     { id: 'export:pbi', group: 'File', label: 'Export dashboard to Power BI (.pbip)', icon: <Download className={ic} />, keywords: 'powerbi pbix pbip dashboard report', run: () => exportPowerBiFile() },
     { id: 'print', group: 'File', label: 'Print / save as PDF…', hint: 'Ctrl+P', icon: <Printer className={ic} />, run: () => (s.view === 'sheet' ? ui.open('print') : window.print()) },
     { id: 'versions', group: 'File', label: 'Version history', icon: <History className={ic} />, keywords: 'restore snapshot backup', run: () => ui.open('versions') },
+    { id: 'compare', group: 'File', label: 'Compare with another workbook', hint: 'values, formulas, formats, added and removed sheets', icon: <Combine className={ic} />, keywords: 'spreadsheet compare diff differences changes review xlsx meebi file version', run: () => { s.setView('sheet'); ui.open('compare'); } },
+    { id: 'comments', group: 'Sheet', label: 'Show comments', hint: 'assigned to you, @mentions, resolve and reopen', icon: <MessageSquare className={ic} />, keywords: 'threaded comments mention assign assigned task resolve reopen review', run: () => { s.setView('sheet'); ui.open('comments'); } },
     { id: 'new', group: 'File', label: 'New workbook', icon: <Plus className={ic} />, run: () => s.newWorkbook() },
     { id: 'sample', group: 'File', label: 'Open the sample workbook', icon: <Sparkles className={ic} />, run: () => openSample() },
+    { id: 'daxEnglish', group: 'Data', label: 'Write DAX from English', hint: 'measures, new columns and pivots from your own words, typos and all', keywords: 'dax measure formula english plain words calculated column pivot query generate write auto', icon: <Sparkles className={ic} />, run: () => ui.open('daxEnglish') },
+    { id: 'pdfData', group: 'Data', label: 'Get data from PDF', hint: 'find the tables in a PDF and load one', icon: <FileText className={ic} />, keywords: 'pdf import extract table statement invoice text layer', run: () => ui.open('getData', { view: 'pdf' }) },
+    { id: 'paginated', group: 'File', label: 'Paginated report: print a table or matrix as pages', hint: 'groups, subtotals, page numbers', icon: <BookOpenText className={ic} />, keywords: 'report builder print pdf pages subtotal group header footer matrix', run: () => ui.open('paginated') },
+    ...(s.wb.paginatedReports ?? []).map(r => ({ id: `paginated:${r.id}`, group: 'File', label: `Open paginated report: ${r.name}`, icon: <BookOpenText className={ic} />, keywords: 'print report pages', run: () => ui.open('paginated', { id: r.id }) })),
+    ...SMARTART_LAYOUTS.map(l => ({ id: `smartart:${l.layout}`, group: 'Sheet', label: `Insert SmartArt: ${l.label.toLowerCase()}`, hint: l.note, icon: <Network className={ic} />, keywords: 'diagram smartart org chart process cycle list flow', run: () => { s.setView('sheet'); insertSmartArt(l.layout); } })),
+    { id: 'camera', group: 'Sheet', label: 'Camera: insert a linked picture of a range', hint: 'updates when the cells change', icon: <Camera className={ic} />, keywords: 'camera linked picture snapshot live image range', run: () => { s.setView('sheet'); openObjectDialog({ kind: 'camera' }); } },
     { id: 'pasteData', group: 'Data', label: 'Paste data into sheet', hint: 'turn unformatted text, emails or tables into a clean sheet', icon: <ClipboardPaste className={ic} />, run: () => ui.open('pasteData') },
+    { id: 'subtotal', group: 'Data', label: 'Subtotal: total each group of rows', hint: 'Data > Outline', icon: <SigmaSquare className={ic} />, keywords: 'subtotals group outline levels grand total at each change in sum count average', run: () => { s.setView('sheet'); ui.open('subtotal'); } },
+    { id: 'consolidate', group: 'Data', label: 'Consolidate ranges from several sheets', hint: 'Data > Data Tools', icon: <Combine className={ic} />, keywords: 'combine merge sheets sum by label top row left column', run: () => { s.setView('sheet'); ui.open('consolidate'); } },
+    { id: 'forecastSheet', group: 'Data', label: 'Forecast sheet', hint: 'predict a timeline with confidence bounds and a chart', icon: <TrendingUp className={ic} />, keywords: 'forecast predict future trend ets exponential smoothing seasonality projection', run: () => { s.setView('sheet'); ui.open('forecastSheet'); } },
     { id: 'autoformat', group: 'Sheet', label: 'Auto-format this sheet', hint: 'tidy layout, formats, widths', icon: <Sparkles className={ic} />, keywords: 'format tidy clean layout blank rows widths', run: () => { s.setView('sheet'); const ch = useStore.getState().autoFormat(); useStore.getState().toast(ch.length ? `Auto-format: ${ch.join(', ')}.` : 'This sheet is already tidy.', 'success'); } },
     { id: 'chart', group: 'Sheet', label: 'Insert recommended chart from selection', hint: 'Alt+F1', icon: <BarChart3 className={ic} />, run: () => { s.setView('sheet'); insertChart('recommended'); } },
     { id: 'table', group: 'Sheet', label: 'Create table from selection', hint: 'Ctrl+T', icon: <Table2 className={ic} />, run: () => { s.setView('sheet'); ui.open('createTable'); } },
     { id: 'transform', group: 'Sheet', label: 'Transform data (group, unpivot, merge, append)', icon: <Layers className={ic} />, run: () => ui.open('powerQuery') },
     { id: 'filter', group: 'Sheet', label: 'Toggle filter', hint: 'Ctrl+Shift+L', icon: <Filter className={ic} />, run: () => { s.setView('sheet'); s.toggleFilter(); } },
+    { id: 'filter-view-new', group: 'Sheet', label: 'New filter view from the current filter', icon: <Filter className={ic} />, keywords: 'save filter sort view google sheets named', run: () => { s.setView('sheet'); s.createFilterView(); } },
+    { id: 'filter-views', group: 'Sheet', label: 'Manage filter views', icon: <Filter className={ic} />, keywords: 'rename delete switch saved filter sort view', run: () => { s.setView('sheet'); ui.open('filterViews'); } },
+    { id: 'protect-sheet', group: 'Sheet', label: activeSheet?.protected ? 'Unprotect sheet' : 'Protect sheet', hint: 'password, allowed actions', icon: <Lock className={ic} />, keywords: 'lock locked cells password protection review', run: () => { s.setView('sheet'); ui.open('protect'); } },
+    { id: 'protect-workbook', group: 'Sheet', label: s.wb.protection?.structure ? 'Unprotect workbook' : 'Protect workbook structure', icon: <Lock className={ic} />, keywords: 'lock sheets structure password protection review add delete rename move hide', run: () => ui.open('protectWorkbook') },
+    { id: 'allow-edit-ranges', group: 'Sheet', label: 'Allow edit ranges', hint: 'cells editable on a protected sheet', icon: <Lock className={ic} />, keywords: 'protection unlock range password review', run: () => { s.setView('sheet'); ui.open('allowEditRanges'); } },
+    { id: 'page-break-preview', group: 'Sheet', label: ui.pageBreakPreview ? 'Back to Normal view' : 'Page Break Preview', icon: <Printer className={ic} />, keywords: 'pages print breaks view layout', run: () => { s.setView('sheet'); ui.setPageBreakPreview(!ui.pageBreakPreview); } },
+    { id: 'insert-page-break', group: 'Sheet', label: 'Insert page break', hint: 'above and left of the active cell', icon: <Printer className={ic} />, keywords: 'print manual break page layout', run: () => { s.setView('sheet'); s.insertPageBreak(); } },
+    { id: 'remove-page-break', group: 'Sheet', label: 'Remove page break', icon: <Printer className={ic} />, keywords: 'print manual break page layout delete', run: () => { s.setView('sheet'); s.removePageBreak(); } },
+    { id: 'reset-page-breaks', group: 'Sheet', label: 'Reset all page breaks', icon: <Printer className={ic} />, keywords: 'print manual break page layout clear', run: () => { s.setView('sheet'); s.resetPageBreaks(); } },
+    ...(activeSheet?.filterViews ?? []).map(v => ({ id: `filter-view:${v.id}`, group: 'Sheet', label: `Show filter view: ${v.name}`, hint: v.id === activeSheet?.activeFilterView ? 'shown' : undefined, icon: <Filter className={ic} />, keywords: 'filter view switch', run: () => { s.setView('sheet'); s.showFilterView(v.id); } })),
+    ...(activeSheet?.activeFilterView ? [{ id: 'filter-view-close', group: 'Sheet', label: 'Close filter view', icon: <Filter className={ic} />, keywords: 'filter view exit default', run: () => s.showFilterView(null) }] : []),
     { id: 'freeze', group: 'Sheet', label: 'Freeze top row', icon: <Snowflake className={ic} />, run: () => { s.setView('sheet'); s.setFreeze(1, 0); } },
+    { id: 'custom-views', group: 'Sheet', label: 'Custom views', hint: 'save and show named views', icon: <Eye className={ic} />, keywords: 'view hidden rows columns filter zoom selection save show', run: () => { s.setView('sheet'); ui.open('customViews'); } },
+    { id: 'accessibility', group: 'Sheet', label: 'Check accessibility', hint: 'alt text, merged cells, contrast, headers', icon: <Eye className={ic} />, keywords: 'a11y screen reader alt text alternative contrast merged cells sheet names table headers review', run: () => { s.setView('sheet'); ui.open('accessibility'); } },
+    { id: 'report:filters', group: 'Report', label: 'Filters pane', hint: 'this visual, this page, all pages', icon: <Filter className={ic} />, keywords: 'report filter top n advanced basic all pages dashboard', run: () => { s.setView('report'); void import('../report/perf').then(m => m.useReportUi.getState().set({ filtersPane: true })); } },
+    { id: 'report:perf', group: 'Report', label: 'Performance analyzer', hint: 'query and render time per visual', icon: <BarChart3 className={ic} />, keywords: 'report slow speed timing dax query copy performance', run: () => { s.setView('report'); void import('../report/perf').then(m => m.useReportUi.getState().set({ perfPane: true })); } },
+    { id: 'report:mobile', group: 'Report', label: 'Mobile layout', hint: 'arrange visuals for phones', icon: <BarChart3 className={ic} />, keywords: 'phone mobile layout report dashboard narrow screen', run: () => { s.setView('report'); void import('../report/perf').then(m => m.useReportUi.getState().set({ mobileEdit: true })); } },
     { id: 'formulas', group: 'Sheet', label: 'Show / hide formulas', hint: 'Ctrl+`', icon: <Eye className={ic} />, run: () => ui.setShowFormulas(!ui.showFormulas) },
     { id: 'explain', group: 'Sheet', label: 'Explain the formula in the active cell', icon: <Sparkles className={ic} />, run: () => { s.setView('sheet'); ui.open('explain'); } },
     { id: 'recalc', group: 'Sheet', label: 'Recalculate everything', hint: 'F9', icon: <Calculator className={ic} />, run: () => { s.engine.fullRecalc(s.wb); useStore.setState({ gen: s.engine.generation }); } },

@@ -8,6 +8,8 @@ import { gridToFrame, http, resolveHeaders } from './rest';
 import { parseWebPayload } from './web';
 import { dbResultToFrame, httpBridge } from './databases';
 import { SqliteFile } from './sqliteFile';
+import { readPdfText } from './pdfRead';
+import { findPdfTables, pickPdfTable, type PdfTable } from '../engine/pdfTables';
 
 const MAX_ROWS = 1_048_575;
 
@@ -35,6 +37,12 @@ export async function bytesToFrame(bytes: Uint8Array, format: DataFormat, o: Par
       const { parquetBytesToFrame } = await import('./duck');
       return (await parquetBytesToFrame(bytes, MAX_ROWS)).frame;
     }
+    case 'pdf': {
+      const { tables } = pdfTables(bytes);
+      const t = pickPdfTable(tables, o.table);
+      if (!t) throw new Error(tables.length ? `This PDF has no ${o.table}. It has ${tables.map(x => x.name).join(', ')}.` : 'No tables were found in this PDF\'s text. A scanned PDF holds pictures of pages, which have no text to read.');
+      return gridToFrame(t.rows, dateOrder);
+    }
     case 'excel': {
       const { fileToFrame } = await import('./sources');
       const name = /\.(xlsx|xlsm|xls|ods)$/i.test(o.name ?? '') ? o.name! : 'download.xlsx';
@@ -46,6 +54,12 @@ export async function bytesToFrame(bytes: Uint8Array, format: DataFormat, o: Par
 function recsToFrame(rows: Record<string, unknown>[], dateOrder: 'dmy' | 'mdy'): Frame {
   if (!rows.length) return { headers: [], rows: [] };
   return gridToFrame(recordsToGrid(rows), dateOrder);
+}
+
+/** Tables found in a PDF's text layer, with notes on anything that couldn't be read. */
+export function pdfTables(bytes: Uint8Array): { tables: PdfTable[]; pages: number; notes: string[] } {
+  const text = readPdfText(bytes);
+  return { tables: findPdfTables(text.items), pages: text.pages, notes: text.notes };
 }
 
 /** Table names in a SQLite file, for the picker. */

@@ -158,10 +158,14 @@ export interface WellProps {
   max?: number;
   hint?: string;
   allowMeasures?: boolean;
+  /** more items for a field's menu (a PivotTable's Show Values As and date grouping) */
+  extraMenu?: (i: number) => MenuItem[];
+  /** what a field dropped or picked becomes (instead of the usual default) */
+  makeField?: (f: FieldRef, type: ColType | 'measure') => FieldRef;
 }
 
 /** A drop target listing fields, each with an options menu. */
-export function FieldWell({ label, role, fields, onChange, max, hint, allowMeasures = role === 'value' }: WellProps) {
+export function FieldWell({ label, role, fields, onChange, max, hint, allowMeasures = role === 'value', extraMenu, makeField }: WellProps) {
   const model = useStore(s => s.model);
   useStore(s => s.gen);
   const [over, setOver] = useState(false);
@@ -172,7 +176,7 @@ export function FieldWell({ label, role, fields, onChange, max, hint, allowMeasu
   const add = (f: FieldRef, type: ColType | 'measure') => {
     if (type === 'measure' && !allowMeasures) { useStore.getState().toast('Measures can only go in value wells.', 'error'); return; }
     // a hierarchy or a field parameter keeps its link, so the visual can drill or switch
-    const ref = type === 'measure' ? f : { ...defaultFieldFor(f.table!, f.column!, type, role), ...(f.hier ? { hier: f.hier } : {}), ...(f.param ? { param: f.param } : {}) };
+    const ref = makeField ? makeField(f, type) : type === 'measure' ? f : { ...defaultFieldFor(f.table!, f.column!, type, role), ...(f.hier ? { hier: f.hier } : {}), ...(f.param ? { param: f.param } : {}) };
     const next = max === 1 ? [ref] : [...fields, ref];
     onChange(max ? next.slice(-max) : next);
   };
@@ -198,6 +202,7 @@ export function FieldWell({ label, role, fields, onChange, max, hint, allowMeasu
       const levels: (DateLevel | undefined)[] = ['year', 'quarter', 'yearMonth', 'month', 'weekday', 'day'];
       for (const l of levels) items.push({ label: l ? LEVEL_LABEL[l] : 'Exact date', checked: f.dateLevel === l, onClick: () => onChange(fields.map((x, j) => (j === i ? { ...x, dateLevel: l } : x))) });
     }
+    if (extraMenu) items.push(...extraMenu(i));
     items.push({ divider: true });
     items.push({ label: 'Rename for this visual…', onClick: async () => { const n = await askText('Display name', model.fieldLabel(f)); if (n !== null) onChange(fields.map((x, j) => (j === i ? { ...x, label: n.trim() || undefined } : x))); } });
     if (i > 0) items.push({ label: 'Move up', onClick: () => { const n = [...fields]; [n[i - 1], n[i]] = [n[i], n[i - 1]]; onChange(n); } });

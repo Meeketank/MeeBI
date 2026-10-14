@@ -6,8 +6,9 @@
 // immediately flows through to pivots and reports.
 
 import type { SavedQuery } from './queries';
+import type { SheetProtection, AllowEditRange, WorkbookProtection } from './protection';
 
-export type ErrorCode = '#NULL!' | '#DIV/0!' | '#VALUE!' | '#REF!' | '#NAME?' | '#NUM!' | '#N/A' | '#SPILL!' | '#CALC!' | '#CIRC!' | '#GETTING_DATA';
+export type ErrorCode = '#NULL!' | '#DIV/0!' | '#VALUE!' | '#REF!' | '#NAME?' | '#NUM!' | '#N/A' | '#SPILL!' | '#CALC!' | '#CIRC!' | '#GETTING_DATA' | '#BUSY!' | '#PYTHON!';
 
 export class CellError {
   constructor(public readonly code: ErrorCode, public readonly detail?: string) {}
@@ -67,6 +68,8 @@ export interface CellStyle {
   grad?: { c1: string; c2: string; dir: 'h' | 'v' | 'up' | 'down' | 'center' };
   /** hide the formula in the formula bar when the sheet is protected */
   hideFx?: boolean;
+  /** checkbox cell (Insert → Checkbox): TRUE and FALSE show as a box that a click or Space ticks */
+  cb?: boolean;
 }
 
 export type FilterCriterion =
@@ -84,7 +87,9 @@ export type CondFormatInput =
   | { kind: 'rule'; range: Range; op: CondOp; value: string; value2?: string; style: CellStyle }
   | { kind: 'scale'; range: Range; min: string; mid?: string; max: string }
   | { kind: 'bar'; range: Range; color: string }
-  | { kind: 'icons'; range: Range; set: IconSet; reverse?: boolean };
+  | { kind: 'icons'; range: Range; set: IconSet; reverse?: boolean }
+  /** "Use a formula to determine which cells to format": written for the range's top-left cell, shifted like a copy for the others */
+  | { kind: 'formula'; range: Range; formula: string; style: CellStyle };
 /** Conditional-format icon sets (Home → Conditional formatting → Icon sets). */
 export type IconSet = 'arrows3' | 'arrows4' | 'arrows5' | 'triangles3' | 'traffic3' | 'signs3' | 'symbols3' | 'flags3' | 'stars3' | 'ratings4' | 'ratings5' | 'quarters5';
 export type CondFormat = CondFormatInput & { id: string };
@@ -116,6 +121,11 @@ export interface Sheet {
   links?: Record<string, string>;        // "r:c" -> hyperlink URL
   protected?: boolean;                   // sheet protection (locked cells can't be edited)
   unlocked?: Record<string, boolean>;    // cells left editable on a protected sheet
+  protection?: SheetProtection;          // password hash and what is still allowed while protected (Review > Protect Sheet)
+  allowRanges?: AllowEditRange[];        // Review > Allow Edit Ranges: cells editable on the protected sheet
+  filterViews?: FilterView[];            // saved, named filter and sort states (Data > Filter views)
+  activeFilterView?: string;             // the filter view being shown; `filter` is then that view's filter
+  baseFilter?: AutoFilter | null;        // the sheet's own filter, kept aside while a filter view is shown
   charts?: SheetChart[];                 // charts floating over the cells
   objects?: SheetObject[];               // shapes, text boxes, pictures, slicers and timelines over the cells
   sparklines?: Sparkline[];              // tiny charts drawn inside cells
@@ -123,10 +133,35 @@ export interface Sheet {
   scriptOutput?: boolean;                // made by a Python script's meebi.set_table (the next run replaces it)
   rowLevels?: Record<number, number>;    // Group/outline level of each grouped row (1 to 7)
   colLevels?: Record<number, number>;    // Group/outline level of each grouped column
+  ignoredErrors?: Record<string, boolean>; // "r:c" -> error checking told to ignore this cell (green triangle)
+  views?: CustomView[];                  // View > Custom Views: named ways of looking at the sheet
+}
+
+/** View > Custom Views: hidden rows and columns, the filter, the zoom and the selection, saved under a name. */
+export interface CustomView {
+  id: string;
+  name: string;
+  hiddenRows: number[];
+  hiddenCols: number[];
+  filter?: AutoFilter;
+  zoom: number;
+  selection: { anchor: CellAddr; focus: CellAddr };
+}
+
+/** A saved, named filter and sort (Google Sheets' filter views). */
+export interface FilterView {
+  id: string;
+  name: string;
+  filter: AutoFilter;
+  /** sort keys on absolute columns, applied to the rows under the filter's header */
+  sort?: { col: number; asc: boolean }[];
 }
 
 export interface PageSetup {
-  area?: Range;                          // print area (default: used range)
+  area?: Range;
+  /** manual page breaks: a new page starts at each of these rows / columns (Excel's rowBreaks / colBreaks) */
+  rowBreaks?: number[];
+  colBreaks?: number[];                          // print area (default: used range)
   orientation?: 'portrait' | 'landscape';
   paper?: 'a4' | 'letter' | 'legal' | 'a3';
   margins?: 'normal' | 'narrow' | 'wide';
@@ -145,7 +180,7 @@ export type ShapeKind = 'rect' | 'roundRect' | 'ellipse' | 'triangle' | 'rightTr
 /** Something floating over the cells, positioned in unzoomed pixels from A1 like a chart. */
 export interface SheetObject {
   id: string;
-  kind: 'shape' | 'textbox' | 'wordart' | 'picture' | 'slicer' | 'timeline' | 'button';
+  kind: 'shape' | 'textbox' | 'wordart' | 'picture' | 'slicer' | 'timeline' | 'button' | 'smartart' | 'camera';
   /** buttons: the automation they run */
   automation?: string;
   x: number; y: number; w: number; h: number;
@@ -160,10 +195,19 @@ export interface SheetObject {
   align?: 'left' | 'center' | 'right';
   /** pictures: a data: URL */
   src?: string;
-  /** slicers and timelines: the data (header row first) and the absolute column they filter */
+  /** SmartArt: how its items are laid out (the items are `text`, one per line, tabs for levels) */
+  layout?: 'list' | 'process' | 'cycle' | 'hierarchy';
+  /** camera (linked picture): the sheet the pictured `range` is on */
+  source?: string;
+  /** slicers and timelines: the data (header row first) and the absolute column they filter; cameras: the cells pictured */
   range?: Range;
   col?: number;
+  /** a slicer connected to a PivotTable: the pivot it filters and the source column it lists */
+  pivot?: string;
+  field?: string;
   title?: string;
+  /** alternative text read out by screen readers (Review > Check accessibility) */
+  alt?: string;
 }
 
 /** A Line, Column or Win/Loss sparkline in one cell, from a row or column of numbers. */
@@ -206,9 +250,13 @@ export interface SheetChart {
   type: SheetChartType;
   source: { sheetId: string; range: Range };
   title?: string;
+  /** alternative text read out by screen readers (Review > Check accessibility) */
+  alt?: string;
   /** position and size in unzoomed pixels, relative to cell A1 */
   x: number; y: number; w: number; h: number;
   seriesInRows?: boolean;
+  /** the first column (row) holds the X-axis labels even when they are plain numbers (e.g. years or periods) */
+  categoriesFirst?: boolean;
   /** group identical values: by = column offset in the range, value = column offset to aggregate (none = count rows) */
   summarize?: ChartSummary;
   /** inserted with nothing picked yet: shows a prompt until fields are chosen in Edit */
@@ -232,9 +280,9 @@ export interface SheetChart {
 }
 
 /** One message in a threaded comment. `at` is a JS timestamp. */
-export interface CommentReply { id: string; author: string; text: string; at: number }
+export interface CommentReply { id: string; author: string; text: string; at: number; /** people @mentioned in the text */ mentions?: string[] }
 /** A comment conversation on a cell: the first reply starts it; resolved threads stay but are greyed out. */
-export interface CommentThread { id: string; replies: CommentReply[]; resolved?: boolean }
+export interface CommentThread { id: string; replies: CommentReply[]; resolved?: boolean; /** the person it is assigned to */ assignee?: string }
 
 export type ValidationRule =
   | { kind: 'list'; source: string }                       // "a,b,c" or "=Sheet1!A1:A9" / "=Table[Col]"
@@ -413,19 +461,40 @@ export interface FieldRef {
   calcItem?: string;       // calculation item id applied to a measure (calculation groups)
   hier?: string;           // the hierarchy this category came from (drill down through its levels)
   param?: string;          // a field parameter: the field picked in it is used here
+  showAs?: PivotShowAs;    // pivot values: Show Values As (% of total, difference, running total, rank)
+}
+
+/** Excel's Show Values As for a pivot value field. */
+export type ShowAsKind = 'pctGrand' | 'pctCol' | 'pctRow' | 'pctParentRow' | 'pctParentCol' | 'pctParent' | 'difference' | 'pctDifference' | 'runningTotal' | 'rank';
+export interface PivotShowAs {
+  kind: ShowAsKind;
+  /** base field for % of parent, difference, running total and rank: a row or column field, as "column|dateLevel" */
+  base?: string;
+  /** base item for difference: '(previous)', '(next)' or an item key */
+  item?: string;
 }
 
 export type VisualType =
   | 'card' | 'multiCard' | 'bar' | 'column' | 'stackedBar' | 'stackedColumn' | 'percentColumn'
   | 'line' | 'area' | 'combo' | 'pie' | 'donut' | 'scatter' | 'waterfall' | 'funnel' | 'gauge'
   | 'table' | 'matrix' | 'slicer' | 'text' | 'treemap' | 'narrative' | 'kpi' | 'decomposition'
-  | 'filledMap' | 'map' | 'sankey' | 'gantt' | 'boxPlot' | 'histogram' | 'heatmap' | 'bullet' | 'radar' | 'ribbon' | 'keyInfluencers' | 'qa';
+  | 'filledMap' | 'map' | 'sankey' | 'gantt' | 'boxPlot' | 'histogram' | 'heatmap' | 'bullet' | 'radar' | 'ribbon' | 'keyInfluencers' | 'qa' | 'button' | 'python' | 'rScript';
+
+/** What a button does when it is clicked (Ctrl+click while editing the report). */
+export interface ButtonAction {
+  kind: 'page' | 'bookmark' | 'clearSlicers' | 'back' | 'url';
+  target?: string;         // page id, bookmark id or web address
+}
 
 export interface VisualFilter {
   field: FieldRef;
   values?: string[];                  // keep these category keys
   op?: CondOp; value?: string; value2?: string;
   group?: boolean;                    // set by the visual's own rows and columns (ALLSELECTED removes only these)
+  slicer?: boolean;                   // set by a slicer on a sheet (a PivotTable shows it on the slicer, not as a report filter)
+  axis?: boolean;                     // hides items of a PivotTable row or column field (Excel's Row Labels filter), not a report filter
+  /** Top N filter: keep the N (or the bottom N) values of the field ranked by another field or measure */
+  topN?: { n: number; by: FieldRef; bottom?: boolean };
 }
 
 export interface Visual {
@@ -440,6 +509,7 @@ export interface Visual {
   multiples?: FieldRef;     // small multiples: one small chart per value of this field
   play?: FieldRef;          // play axis: the chart steps through this field's values one at a time
   filters: VisualFilter[];
+  hidden?: boolean;         // hidden in the selection pane: not drawn when viewing the report
   sort?: { by: 'category' | 'value'; dir: 'asc' | 'desc' };
   topN?: number;
   format: {
@@ -460,7 +530,7 @@ export interface Visual {
     dataBars?: boolean;     // table/matrix bars behind the numbers
     stepped?: boolean;      // matrix: stepped (indented) rows; false shows one column per row field
     subtotals?: boolean;    // matrix: subtotals on parent rows (default on)
-    interactions?: 'filter' | 'none';   // how this visual reacts when another visual is clicked
+    interactions?: 'filter' | 'highlight' | 'none';   // how this visual reacts when another visual is clicked
     syncGroup?: string;     // slicers: slicers in the same group share their selection across pages
     tooltipPage?: string;   // report page shown as the hover tooltip
     multiplesCols?: number; // small multiples: charts per row (automatic when empty)
@@ -472,6 +542,10 @@ export interface Visual {
     bins?: number;          // histogram: number of bins (automatic when empty)
     question?: string;      // Q&A visual: the question asked
     positive?: string;      // key influencers: the value whose share is analysed, for a text column
+    action?: ButtonAction;  // buttons: what a click does
+    icon?: 'none' | 'left' | 'right' | 'home' | 'bookmark' | 'clear' | 'link' | 'info';  // buttons: the icon beside the text
+    navigator?: boolean;    // buttons: a page navigator, one button per page shown when presenting
+    script?: string;        // Python (or R) visual: the script that draws it from `dataset`
   };
 }
 
@@ -483,9 +557,14 @@ export interface ReportPage {
   drillThrough?: FieldRef[];  // this page is a drill-through target for these fields
   tooltip?: boolean;          // this page is a tooltip page (shown when hovering other visuals)
   hidden?: boolean;           // hidden while presenting
+  /** phone layout: the visuals shown on a phone, top to bottom, each with its height in pixels */
+  mobile?: MobileSlot[];
 }
 
 /** Colours of a report. Same shape as the useful part of a Power BI theme file. */
+/** One visual placed on the phone canvas of a page. */
+export interface MobileSlot { visualId: string; h: number }
+
 export interface ReportTheme {
   name: string;
   dataColors: string[];
@@ -507,6 +586,22 @@ export interface Report {
   pages: ReportPage[];
   theme?: ReportTheme;
   kioskSeconds?: number;      // kiosk mode: seconds on each page before moving to the next
+  filters?: VisualFilter[];   // report-level filters: they apply to every page
+  bookmarks?: Bookmark[];
+}
+
+/**
+ * A saved view of a report: the page, the slicer selections and visual filters on it (and on
+ * report-wide slicers), its page filters, which visuals are hidden and any selected data point.
+ */
+export interface Bookmark {
+  id: string;
+  name: string;
+  pageId: string;
+  filters: Record<string, VisualFilter[]>;   // by visual id
+  pageFilters: VisualFilter[];
+  hidden: string[];                          // visual ids hidden on the page
+  selection?: { visualId: string; filters: { field: FieldRef; values: string[] }[] };
 }
 
 export interface PivotDef {
@@ -521,6 +616,14 @@ export interface PivotDef {
   showColTotals: boolean;
   showSubtotals: boolean;
   valueDisplay?: 'raw' | 'pctGrand' | 'pctRow' | 'pctCol';
+  /** Excel-style PivotTable drawn into a sheet: the top-left cell of the report (filters first) */
+  place?: { sheetId: string; r: number; c: number };
+  /** the cells it filled when it was last drawn (on place.sheetId) */
+  out?: Range;
+  /** Compact (one indented row-label column), Outline or Tabular form */
+  layout?: 'compact' | 'outline' | 'tabular';
+  /** row groups that are collapsed, as their key paths (keys joined by U+0001) */
+  collapsed?: string[];
 }
 
 export interface WorkbookSettings {
@@ -587,6 +690,10 @@ export interface Workbook {
   automations?: Automation[];
   /** Watch Window: cells whose values are kept in view while working elsewhere */
   watches?: { sheetId: string; r: number; c: number }[];
+  /** Review > Protect Workbook */
+  protection?: WorkbookProtection;
+  /** Paginated reports: printable multi-page tables and matrices (see engine/paginated.ts) */
+  paginatedReports?: import('./paginated').PaginatedSpec[];
   version: number;          // file format version
 }
 

@@ -78,7 +78,7 @@ export function planCharts(wb: Workbook, engine: CalcEngine, helperName: string)
       const read = cellReader(wb, engine, src.id);
       const kind = excelKind(ch.type);
       if (!ch.summarize && ch.type !== 'histogram' && ch.type !== 'boxWhisker') {
-        const L = chartLayout(read, ch.source.range, ch.seriesInRows);
+        const L = chartLayout(read, ch.source.range, ch.seriesInRows, ch.categoriesFirst);
         if (!L.series.length) continue;
         let series = seriesFromLayout(src.name, read, L);
         if (kind.family === 'pie' || kind.family === 'doughnut') series = series.slice(0, 1);

@@ -14,7 +14,7 @@ import type { ImportedTable } from './importer';
 
 export type Progress = (done: number, stage: string) => void;
 
-export interface FastResult { sheets: Sheet[]; tables: ImportedTable[]; names: NamedRange[]; printNames: { Name: string; Ref: string; Sheet?: number }[]; sheetXml: Map<string, string> }
+export interface FastResult { sheets: Sheet[]; tables: ImportedTable[]; names: NamedRange[]; printNames: { Name: string; Ref: string; Sheet?: number }[]; sheetXml: Map<string, string>; workbookXml?: string }
 
 const ENT: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
 /** XML text to plain text, including Excel's _x000D_ escapes. */
@@ -306,5 +306,5 @@ export async function readBigXlsx(buf: Uint8Array, looks: (stylesXml: string | n
     if (!nm || local !== undefined || /hidden="(1|true)"/.test(m[1]) || /#REF!/.test(ref)) continue;
     names.push({ name: nm, ref: ref.replace(/^=/, '') });
   }
-  return { sheets, tables, names, printNames, sheetXml };
+  return { sheets, tables, names, printNames, sheetXml, workbookXml: wbXml };
 }

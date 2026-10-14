@@ -1,10 +1,11 @@
 // Grouped queries for report visuals, and pivot tables.
 
-import { CellError, isError, type FieldRef, type VisualFilter, type Value, type PivotDef } from './types';
+import { isError, type FieldRef, type VisualFilter, type Value, type PivotDef } from './types';
 import { Model, Acc, keyOf, BLANK_KEY, bigAnswers, type CatKey } from './model';
 import { naturalCompare } from './understand';
 import { bigColumnTotals } from './bigStats';
 import { fastGroups, fastTotal, fastMeasure, cachedResult, type FastValue } from './columnar';
+import { applyShowAs, resolveShowAs } from './pivotCalc';
 
 /** The columnar fast path and the result cache can be turned off (tests compare both paths). */
 export const queryOptions = { fast: true, cache: true };
@@ -83,8 +84,29 @@ export function enumerationBase(model: Model, dims: FieldRef[], values: FieldRef
 
 export { bigAnswers } from './model';
 
+/** A filter that narrows anything: picked values, a condition, or a Top N. */
+export const isActiveFilter = (f: VisualFilter) => !!(f.values || f.op || (f.topN && f.topN.n > 0 && f.topN.by));
+
+/**
+ * Top N filters become plain value filters: the N values of the field with the highest (or
+ * lowest) total of the ranking field, worked out under the other filters (not the visual's own
+ * groups), the way Power BI does it.
+ */
+export function resolveTopNFilters(model: Model, filters: VisualFilter[]): VisualFilter[] {
+  if (!filters.some(f => f.topN && !f.values)) return filters;
+  const context = filters.filter(f => !f.topN && !f.group);
+  return filters.map(f => {
+    if (!f.topN || f.values) return f;
+    const { n, by, bottom } = f.topN;
+    if (!(n > 0) || !by || !f.field.table || !f.field.column) return { field: f.field };
+    const res = runQuery(model, { category: [f.field], values: [by], filters: context, sort: { by: 'value', dir: bottom ? 'asc' : 'desc' }, topN: bottom ? -Math.round(n) : Math.round(n), maxGroups: 100000 });
+    return { field: f.field, values: res.rows.map(r => r.keys[0]?.key).filter((k): k is string => k !== undefined), ...(f.group ? { group: true } : {}) };
+  });
+}
+
 /** Run a visual query; results are kept per query until the data, measures or relationships change. */
 export function runQuery(model: Model, input: QueryInput): QueryResult {
+  if (input.filters.some(f => f.topN && !f.values)) input = { ...input, filters: resolveTopNFilters(model, input.filters) };
   const big = bigAnswers.lookup?.(model, input);
   if (big) return { ...big, rows: big.rows.slice(), totals: big.totals.slice(), seriesKeys: big.seriesKeys.slice() };
   if (!queryOptions.cache) return runQueryNow(model, input);
@@ -245,6 +267,7 @@ export function cmpSort(a: number | string, b: number | string): number {
 export function distinctValues(model: Model, f: FieldRef, filters: VisualFilter[] = [], limit = 2000): CatKey[] {
   if (!f.table || !f.column) return [];
   // a big table's sheet holds a preview: its values come from every row (the column totals, or DuckDB in a pass)
+  filters = resolveTopNFilters(model, filters);
   const big = model.table(f.table)?.big ? bigDistinct(model, f, filters, limit) : null;
   if (big) return big;
   const keys = model.fieldKeys(f);
@@ -278,6 +301,7 @@ export interface PivotResult {
 }
 
 export function runPivot(model: Model, def: PivotDef): PivotResult {
+  if (def.filters.some(f => f.topN && !f.values)) def = { ...def, filters: resolveTopNFilters(model, def.filters) };
   const empty: PivotResult = { rows: [], cols: [], cells: [] };
   const base = def.tableId;
   const ds = model.dataset(base);
@@ -354,10 +378,11 @@ export function runPivot(model: Model, def: PivotDef): PivotResult {
     if (grand || depth === 0) out.push({ keys: [], level: 0, kind: 'grand' });
     return out;
   };
-  const rows = order(rowTree, R, true, def.showColTotals !== false, true);
-  const cols = order(colTree, C, def.showSubtotals && C > 1, def.showRowTotals !== false, false).filter(h => C === 0 || h.kind !== 'subtotal' || def.showSubtotals);
+  // every subtotal and grand total is worked out (Show Values As needs them), then hidden as asked
+  const allRows = order(rowTree, R, true, true, true);
+  const allCols = order(colTree, C, C > 1, true, false);
 
-  const cells: Value[][][] = rows.map(rh => cols.map(ch => {
+  const allCells: Value[][][] = allRows.map(rh => allCols.map(ch => {
     const key = rh.keys.map(x => x.key).join(SEP) + '|' + ch.keys.map(x => x.key).join(SEP);
     if (grouped) return grouped.cells.get(key)?.slice() ?? values.map(() => null);
     const a = accs.get(key);
@@ -371,24 +396,14 @@ export function runPivot(model: Model, def: PivotDef): PivotResult {
     });
   }));
 
-  // show values as % of …
-  if (def.valueDisplay && def.valueDisplay !== 'raw') {
-    const gi = rows.findIndex(r => r.kind === 'grand');
-    const gj = cols.findIndex(c => c.kind === 'grand');
-    const num = (v: Value) => (typeof v === 'number' ? v : null);
-    const orig = cells.map(r => r.map(c => c.slice()));
-    for (let i = 0; i < rows.length; i++) for (let j = 0; j < cols.length; j++) {
-      cells[i][j] = cells[i][j].map((v, vi) => {
-        const x = num(v); if (x === null) return v;
-        let d: Value = null;
-        if (def.valueDisplay === 'pctGrand') d = gi >= 0 && gj >= 0 ? orig[gi][gj][vi] : null;
-        else if (def.valueDisplay === 'pctRow') d = gj >= 0 ? orig[i][gj][vi] : null;
-        else if (def.valueDisplay === 'pctCol') d = gi >= 0 ? orig[gi][j][vi] : null;
-        const dn = num(d);
-        return dn ? x / dn : dn === 0 ? new CellError('#DIV/0!') : null;
-      });
-    }
-  }
+  // show values as % of …, difference from, running total, rank
+  applyShowAs(allRows, allCols, allCells, values.map(v => resolveShowAs(v, def.rows, def.cols, def.valueDisplay)));
+
+  const keepRow = allRows.map(h => h.kind !== 'grand' || R === 0 || def.showColTotals !== false);
+  const keepCol = allCols.map(h => (h.kind === 'grand' ? C === 0 || def.showRowTotals !== false : h.kind !== 'subtotal' || !!def.showSubtotals));
+  const rows = allRows.filter((_, i) => keepRow[i]);
+  const cols = allCols.filter((_, j) => keepCol[j]);
+  const cells = allCells.filter((_, i) => keepRow[i]).map(r => r.filter((_, j) => keepCol[j]));
   return { rows, cols, cells, truncated };
 }
 

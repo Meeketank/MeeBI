@@ -9,11 +9,13 @@ import { Printer } from 'lucide-react';
 import { useStore } from '../../store/store';
 import type { Sheet, Range, PageSetup, Workbook } from '../../engine/types';
 import type { CalcEngine } from '../../engine/calc';
-import { getStyle, usedExtent, DEFAULT_COL_WIDTH, DEFAULT_ROW_HEIGHT } from '../../engine/workbook';
+import { getStyle, DEFAULT_COL_WIDTH, DEFAULT_ROW_HEIGHT } from '../../engine/workbook';
+import { PAPER, MARGINS, defaultPageSetup, printRange, pageContentWidth } from '../../engine/pagination';
 import { formatValue } from '../../engine/format';
 import { isError } from '../../engine/types';
 import { cellKey, colToLetters, rangeToA1, parseRange } from '../../engine/address';
 import { buildCondFormats } from './condFormat';
+import { scalar } from '../../engine/formula/evaluator';
 import { TABLE_THEMES } from './Grid';
 import { dataForChart } from '../../engine/sheetChart';
 import { borderCss, fillCss, textDecoCss, textAlignCss, textSpanCss } from './cellCss';
@@ -21,31 +23,13 @@ import { chartToPng, readerFor } from './SheetCharts';
 import { Modal, Btn, Select, Checkbox, Field, TextInput } from '../common';
 import { headerFooterCss, headerFooterText, HF_CODES } from '../../engine/objects';
 
-const PAPER = { a4: { w: 794, h: 1123, label: 'A4' }, letter: { w: 816, h: 1056, label: 'Letter' }, legal: { w: 816, h: 1344, label: 'Legal' }, a3: { w: 1123, h: 1587, label: 'A3' } } as const;
-const MARGINS = { normal: 72, narrow: 36, wide: 96 } as const;
+export { defaultPageSetup, printRange, pageContentWidth };
+type FullPS = ReturnType<typeof defaultPageSetup>;
 
-export function defaultPageSetup(): Required<Omit<PageSetup, 'area' | 'header' | 'footer'>> & Pick<PageSetup, 'area' | 'header' | 'footer'> {
-  return { orientation: 'portrait', paper: 'a4', margins: 'normal', fit: 'width', gridlines: false, headings: false, repeatRows: 0, center: false, area: undefined };
-}
-
-export function printRange(sheet: Sheet): Range {
-  if (sheet.pageSetup?.area) return sheet.pageSetup.area;
-  const ext = usedExtent(sheet);
-  let r2 = Math.max(0, ext.rows - 1), c2 = Math.max(0, ext.cols - 1);
-  for (const m of sheet.merges) { r2 = Math.max(r2, m.r2); c2 = Math.max(c2, m.c2); }
-  return { r1: 0, c1: 0, r2, c2 };
-}
-
-/** Printable page content width in CSS pixels. */
-export function pageContentWidth(ps: ReturnType<typeof defaultPageSetup>) {
-  const paper = PAPER[ps.paper];
-  return (ps.orientation === 'landscape' ? paper.h : paper.w) - 2 * MARGINS[ps.margins];
-}
-
-function SheetTable({ wb, engine, sheet, ps }: { wb: Workbook; engine: CalcEngine; sheet: Sheet; ps: ReturnType<typeof defaultPageSetup> }) {
+function SheetTable({ wb, engine, sheet, ps }: { wb: Workbook; engine: CalcEngine; sheet: Sheet; ps: FullPS }) {
   const rg = printRange(sheet);
   const getValue = (r: number, c: number) => engine.getValue(sheet.id, r, c);
-  const cf = buildCondFormats(sheet, getValue);
+  const cf = buildCondFormats(sheet, getValue, (f, r, c) => scalar(engine.evaluateFormula(f, sheet.id, r, c)));
   const cols: number[] = [], rows: number[] = [];
   for (let c = rg.c1; c <= rg.c2; c++) if (!sheet.hiddenCols[c]) cols.push(c);
   for (let r = rg.r1; r <= Math.min(rg.r2, rg.r1 + 20000); r++) if (!sheet.hiddenRows[r]) rows.push(r);
@@ -83,8 +67,9 @@ function SheetTable({ wb, engine, sheet, ps }: { wb: Workbook; engine: CalcEngin
       }}><span style={textSpanCss(st)}>{text}</span></td>
     );
   };
+  const manualBreaks = new Set(ps.rowBreaks ?? []);
   const row = (r: number) => (
-    <tr key={r} style={{ height: sheet.rowHeights[r] ?? DEFAULT_ROW_HEIGHT }}>
+    <tr key={r} style={{ height: sheet.rowHeights[r] ?? DEFAULT_ROW_HEIGHT, breakBefore: manualBreaks.has(r) && r > rg.r1 ? 'page' : undefined }}>
       {ps.headings && <th className="ph">{r + 1}</th>}
       {cols.map(c => cell(r, c))}
     </tr>
@@ -110,7 +95,7 @@ function SheetTable({ wb, engine, sheet, ps }: { wb: Workbook; engine: CalcEngin
   );
 }
 
-function pageCss(ps: ReturnType<typeof defaultPageSetup>, ctx: { sheet: string; file: string }) {
+function pageCss(ps: FullPS, ctx: { sheet: string; file: string }) {
   // header and footer go in the page margin boxes, so every printed page gets them with its own page number
   const box = (where: string, s?: string) => (s?.trim() ? `@${where} { content: ${headerFooterCss(s, ctx)}; font: 9pt Inter, Arial, sans-serif; color: #334155; }` : '');
   const hf = [box('top-left', ps.header?.l), box('top-center', ps.header?.c), box('top-right', ps.header?.r), box('bottom-left', ps.footer?.l), box('bottom-center', ps.footer?.c), box('bottom-right', ps.footer?.r)].join(' ');
@@ -176,20 +161,27 @@ export function HeaderFooterDialog({ onClose }: { onClose: () => void }) {
   );
 }
 
-/** Print the active sheet (renders an off-screen table, then opens the browser print dialog). */
-export function printSheet() {
-  window.dispatchEvent(new Event('meebi:print-sheet'));
+/** Something other than the active sheet to print through the same path: its pages and their @page rule. */
+export interface PrintJob { render: () => React.ReactNode; css: string }
+
+/**
+ * Print the active sheet (renders an off-screen table, then opens the browser print dialog).
+ * Paginated reports pass their own pages as a job; they print the same way.
+ */
+export function printSheet(job?: PrintJob) {
+  window.dispatchEvent(new CustomEvent('meebi:print-sheet', { detail: job }));
 }
 
 /** Mounted once: renders the printable table while printing. */
 export function SheetPrintHost() {
   const [on, setOn] = useState(false);
+  const [job, setJob] = useState<PrintJob | null>(null);
   const wb = useStore(s => s.wb);
   const engine = useStore(s => s.engine);
   const sid = useStore(s => s.activeSheetId);
   useEffect(() => {
-    const go = () => setOn(true);
-    const done = () => { setOn(false); document.body.classList.remove('printing-sheet'); };
+    const go = (e: Event) => { setJob((e as CustomEvent<PrintJob | undefined>).detail ?? null); setOn(true); };
+    const done = () => { setOn(false); setJob(null); document.body.classList.remove('printing-sheet'); };
     window.addEventListener('meebi:print-sheet', go);
     window.addEventListener('afterprint', done);
     return () => { window.removeEventListener('meebi:print-sheet', go); window.removeEventListener('afterprint', done); };
@@ -201,6 +193,7 @@ export function SheetPrintHost() {
     return () => clearTimeout(t);
   }, [on]);
   if (!on) return null;
+  if (job) return createPortal(<div className="sheet-print"><style>{job.css}</style>{job.render()}</div>, document.body);
   const sheet = wb.sheets.find(s => s.id === sid);
   if (!sheet) return null;
   const ps = { ...defaultPageSetup(), ...sheet.pageSetup };
@@ -229,7 +222,7 @@ export function PrintPreviewDialog({ onClose }: { onClose: () => void }) {
   return (
     <Modal title="Print" onClose={onClose} width={980}
       footer={<><span className="mr-auto self-center text-xs text-slate-500">Printing {sheet.name}!{rangeToA1(rg)} · {cells.toLocaleString()} cells{sheet.charts?.length ? ` · ${sheet.charts.length} chart${sheet.charts.length > 1 ? 's' : ''}` : ''}</span>
-        <Btn onClick={onClose}>Cancel</Btn><Btn variant="primary" onClick={() => { onClose(); setTimeout(printSheet, 50); }}><Printer className="h-4 w-4" />Print / Save as PDF</Btn></>}>
+        <Btn onClick={onClose}>Cancel</Btn><Btn variant="primary" onClick={() => { onClose(); setTimeout(() => printSheet(), 50); }}><Printer className="h-4 w-4" />Print / Save as PDF</Btn></>}>
       <div className="grid gap-5 md:grid-cols-[260px_1fr]">
         <div className="space-y-3">
           <Field label="Orientation"><Select value={ps.orientation} onChange={v => set({ orientation: v as PageSetup['orientation'] })} options={[{ value: 'portrait', label: 'Portrait' }, { value: 'landscape', label: 'Landscape' }]} /></Field>

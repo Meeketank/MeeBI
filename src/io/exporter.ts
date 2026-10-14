@@ -12,13 +12,14 @@ import { toCsv } from './csv';
 import { sparklineExtXml, addExtToWorksheetXml } from '../engine/objects';
 
 /** Rewrite structured references (Sales[Units], [@Price]) to A1 ranges. */
-import { writeSheetExtras, addVbaProject } from './xlsxExtras';
+import { writeSheetExtras, addVbaProject, protectionAndBreaksXml, needsProtectionXml, workbookXmlWithProtection } from './xlsxExtras';
 import { planCharts, helperSheetName, addNativeCharts } from './xlsxCharts';
 import { planPivots, addNativePivots } from './xlsxPivots';
 import { Model } from '../engine/model';
 import { toFileFormula, markDynamicArrays, addDefinedNames } from './xlsxFormulas';
 import { planTables, addTableParts } from './xlsxTables';
 import { outlineXml } from './xlsxOutline';
+import { addThreadedComments } from './xlsxThreaded';
 
 export function structToA1(formula: string, wb: Workbook, engine: CalcEngine, host: Sheet, row: number, col: number): string {
   return mapRefs(formula, r => r, (st: StructInfo, text: string) => {
@@ -241,6 +242,7 @@ export async function exportXlsx(wb: Workbook, engine: CalcEngine, opts: ExportO
   // pivots: a sheet each with the numbers, plus a real Excel PivotTable over the source table
   const pivots = wb.pivots?.length ? planPivots(wb, new Model(wb, engine), wb.sheets.map(s => s.name)) : [];
   for (const p of pivots) {
+    if (p.onSheet) continue; // drawn on its own sheet already
     const ws = book.addWorksheet(p.sheetName);
     p.rows.forEach((row, r) => row.forEach((v, c) => {
       if (v === null || v === undefined || v === '') return;
@@ -254,25 +256,36 @@ export async function exportXlsx(wb: Workbook, engine: CalcEngine, opts: ExportO
     for (let c = 2; c <= p.width; c++) ws.getColumn(c).width = 16;
   }
   // real Excel charts; charts built from fields read their numbers from a hidden sheet
-  const helperName = helperSheetName(wb, pivots.map(p => p.sheetName));
+  const helperName = helperSheetName(wb, pivots.filter(p => !p.onSheet).map(p => p.sheetName));
   const charts = opts.chartsAsPictures ? { plans: [], helperRows: [] } : planCharts(wb, engine, helperName);
   if (charts.helperRows.length) {
     const ws = book.addWorksheet(helperName, { state: 'hidden' });
     charts.helperRows.forEach((row, r) => row.forEach((v, c) => { if (v !== null && v !== undefined && v !== '') ws.getCell(r + 1, c + 1).value = v as never; }));
   }
   let buf: BlobPart = await book.xlsx.writeBuffer() as ArrayBuffer;
-  if (wb.sheets.some(sh => sh.sparklines?.length) || charts.plans.length || pivots.some(p => p.native) || [...dynamic.values()].some(x => x.size) || otherNames.length || tables.length || wb.sheets.some(sh => sh.rowLevels || sh.colLevels)) {
+  if (wb.sheets.some(sh => sh.sparklines?.length) || charts.plans.length || pivots.some(p => p.native) || [...dynamic.values()].some(x => x.size) || otherNames.length || tables.length || wb.sheets.some(sh => sh.rowLevels || sh.colLevels || needsProtectionXml(sh)) || wb.protection?.structure || wb.sheets.some(sh => Object.keys(sh.comments ?? {}).length)) {
     const JSZip = ((await import('jszip')) as unknown as { default: typeof import('jszip') }).default;
     const zip = await JSZip.loadAsync(buf as ArrayBuffer);
     await addSparklines(zip, wb);
     await addNativeCharts(zip, wb.sheets, charts.plans, ch => opts.chartColors?.(ch) ?? []);
-    await addNativePivots(zip, pivots.map((plan, i) => ({ plan, sheetIndex: wb.sheets.length + i })));
+    let extra = 0;
+    await addNativePivots(zip, pivots.map(plan => ({ plan, sheetIndex: plan.onSheet ? wb.sheets.findIndex(x => x.id === plan.onSheet) : wb.sheets.length + extra++ })));
     await markDynamicArrays(zip, dynamic);
     await addDefinedNames(zip, otherNames);
     await addTableParts(zip, tables);
+    await addThreadedComments(zip, wb.sheets);
     for (const [i, sh] of wb.sheets.entries()) {
       const f = zip.file(`xl/worksheets/sheet${i + 1}.xml`);
       if (f && (sh.rowLevels || sh.colLevels)) zip.file(`xl/worksheets/sheet${i + 1}.xml`, outlineXml(await f.async('string'), sh));
+    }
+    // sheet protection (password hash and options), edit ranges, manual page breaks, and workbook structure protection
+    for (const [i, sh] of wb.sheets.entries()) {
+      const f = zip.file(`xl/worksheets/sheet${i + 1}.xml`);
+      if (f && needsProtectionXml(sh)) zip.file(`xl/worksheets/sheet${i + 1}.xml`, protectionAndBreaksXml(await f.async('string'), sh));
+    }
+    if (wb.protection?.structure) {
+      const f = zip.file('xl/workbook.xml');
+      if (f) zip.file('xl/workbook.xml', workbookXmlWithProtection(await f.async('string'), wb.protection));
     }
     buf = await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' }) as Uint8Array<ArrayBuffer>;
   }

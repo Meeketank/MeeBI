@@ -233,11 +233,14 @@ function wrapLines(text: string, width: number, fs: number): string[] {
 
 /**
  * A stand-alone SVG drawing of a shape, text box, WordArt, slicer or timeline,
- * the size it has on the sheet. `items` are the buttons a slicer or timeline shows.
+ * the size it has on the sheet. `items` are the buttons a slicer or timeline shows;
+ * `body` is drawing made elsewhere (SmartArt from engine/smartart.ts, a linked picture
+ * from engine/camera.ts), put in as it is.
  */
-export function objectSvg(o: SheetObject, items: string[] = []): string {
+export function objectSvg(o: SheetObject, items: string[] = [], body = ''): string {
   const w = Math.max(1, Math.round(o.w)), h = Math.max(1, Math.round(o.h));
   const parts: string[] = [];
+  if (body) parts.push(body);
   if (o.kind === 'shape' && o.shape) {
     if (o.shape === 'line') {
       const c = o.stroke ?? '#4472c4';

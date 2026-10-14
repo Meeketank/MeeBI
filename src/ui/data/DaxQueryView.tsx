@@ -1,7 +1,7 @@
 // DAX query view, as in Power BI Desktop: write DEFINE / EVALUATE / ORDER BY and see the tables.
 // Query measures exist for the query only; "Copy to a new sheet" keeps a result.
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Play, Copy, TerminalSquare } from 'lucide-react';
 import { useStore } from '../../store/store';
 import { addSheet } from '../../engine/workbook';
@@ -27,6 +27,13 @@ function examples(tableName: string, column: string, numeric?: string): string[]
   ];
 }
 
+let pending: string | null = null;
+/** Open the DAX query view with this query, and run it. */
+export function openDaxQuery(q: string) {
+  pending = q;
+  window.dispatchEvent(new CustomEvent('meebi:dax-query-here', { detail: q }));
+}
+
 export function DaxQueryView() {
   const wb = useStore(s => s.wb);
   const model = useStore(s => s.model);
@@ -42,12 +49,18 @@ export function DaxQueryView() {
     const num = nums.find(h => /revenue|sales|amount|profit|value|price|cost/i.test(h)) ?? nums[0];
     return examples(first.name, text, num);
   }, [first, ds]);
-  const [text, setText] = useState(() => samples[1] ?? 'EVALUATE ');
-  const [results, setResults] = useState<DaxQueryResult[] | null>(null);
-  const run = () => {
+  const [text, setText] = useState(() => pending ?? samples[1] ?? 'EVALUATE ');
+  const [results, setResults] = useState<DaxQueryResult[] | null>(() => { if (!pending) return null; const s = useStore.getState(); const r = runDaxQuery(s.wb, s.engine, pending); pending = null; return r; });
+  const run = (q = text) => {
     const s = useStore.getState();
-    setResults(runDaxQuery(s.wb, s.engine, text));
+    setResults(runDaxQuery(s.wb, s.engine, q));
   };
+  // a query written from English arrives here to be run and changed
+  useEffect(() => {
+    const h = (e: Event) => { const q = (e as CustomEvent<string>).detail; pending = null; setText(q); run(q); };
+    window.addEventListener('meebi:dax-query-here', h);
+    return () => window.removeEventListener('meebi:dax-query-here', h);
+  });
   const toSheet = (r: DaxQueryResult) => {
     const grid: Raw[][] = [r.headers, ...r.rows.map(row => row.map(v => v as Raw))];
     let id = '';
@@ -65,7 +78,7 @@ export function DaxQueryView() {
         onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); run(); } }}
         className="min-h-[140px] w-full resize-y rounded-lg border border-slate-300 bg-slate-50 p-3 font-mono text-sm text-slate-800 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20" />
       <div className="flex flex-wrap items-center gap-2">
-        <Btn variant="primary" onClick={run}><Play className="h-4 w-4" />Run</Btn>
+        <Btn variant="primary" onClick={() => run()}><Play className="h-4 w-4" />Run</Btn>
         <span className="ml-2 text-xs text-slate-500">Examples:</span>
         {samples.map((q, i) => <button key={i} type="button" onClick={() => setText(q)} title={q} className="max-w-[16rem] truncate rounded-full bg-slate-100 px-3 py-1 font-mono text-[11px] text-slate-700 hover:bg-blue-50 hover:text-blue-700">{q.replace(/\s+/g, ' ')}</button>)}
       </div>

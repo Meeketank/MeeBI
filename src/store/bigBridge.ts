@@ -21,6 +21,8 @@ export interface BigBridge {
   removeDuplicates(cols: number[]): Promise<void>;
   textToColumns(col: number, delim: string): Promise<void>;
   autoSum(fn?: string): void;
+  /** fit sheet columns to their longest value in every row */
+  autoFit(cols: number[]): void;
   /** type text into the active cell's editor (Insert function, symbols) */
   type(text: string): void;
   /** go to the store's selected cell (Go To, a found match) */

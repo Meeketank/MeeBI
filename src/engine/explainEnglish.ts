@@ -302,6 +302,8 @@ const READ: Record<string, Say> = {
   FIND: (_a, s) => `the position of ${s[0]} in ${s[1]}`, SEARCH: (_a, s) => `the position of ${s[0]} in ${s[1]} (ignoring case)`, REPT: (_a, s) => `${s[0]} repeated ${s[1]} times`, EXACT: (_a, s) => `${s[0]} is exactly the same as ${s[1]}`,
   TEXTBEFORE: (_a, s) => `the text of ${s[0]} before ${s[1]}`, TEXTAFTER: (_a, s) => `the text of ${s[0]} after ${s[1]}`, TEXTSPLIT: (_a, s) => `${s[0]} split at each ${s[1]}`,
   CHAR: (_a, s) => `the character with code ${s[0]}`, CODE: (_a, s) => `the character code of the first letter of ${s[0]}`, T: (_a, s) => `${s[0]} if it is text`, N: (_a, s) => `${s[0]} as a number`,
+  SPLIT: (_a, s) => `${s[0]} split at each ${s[1]}`, JOIN: (_a, s) => `${list(s.slice(1))} joined with ${s[0]} between them`, REGEXMATCH: (_a, s) => `${s[0]} matches the pattern ${s[1]}`,
+  QUERY: (_a, s) => `the result of the query ${s[1]} on ${s[0]}`, ARRAYFORMULA: (_a, s) => `${s[0]}, worked out for every value`, COUNTUNIQUE: (_a, s) => `number of different values in ${list(s)}`,
   REGEXTEST: (_a, s) => `${s[0]} matches the pattern ${s[1]}`, REGEXEXTRACT: (_a, s) => `the part of ${s[0]} matching the pattern ${s[1]}`, REGEXREPLACE: (_a, s) => `${s[0]} with text matching ${s[1]} replaced by ${s[2]}`,
   // dates
   TODAY: () => "today's date", NOW: () => 'the date and time now', DATE: (_a, s) => `the date ${s[2]}-${s[1]}-${s[0]} (day-month-year)`, TIME: (_a, s) => `the time ${s[0]}:${s[1]}:${s[2]}`,

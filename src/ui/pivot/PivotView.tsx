@@ -13,6 +13,7 @@ import { FilterWell } from '../filters';
 import { Btn, EditableText, EmptyState, Select, Checkbox, cx, Field, SidePane, ContextMenu, type MenuItem } from '../common';
 import { newId } from '../../engine/address';
 import { addSheet, setCells, setStyles, patchStyle } from '../../engine/workbook';
+import { valueFormat } from '../../engine/pivotLayout';
 
 /** Right-click menu for a pivot: rename, duplicate, delete. */
 function pivotMenu(pivot: PivotDef, extra: MenuItem[] = []): MenuItem[] {
@@ -22,11 +23,14 @@ function pivotMenu(pivot: PivotDef, extra: MenuItem[] = []): MenuItem[] {
     { label: 'Duplicate', icon: <Copy className="h-4 w-4" />, onClick: () => {
       const names = new Set(s().wb.pivots.map(p => p.name.toLowerCase()));
       let name = `${pivot.name} (copy)`; for (let i = 2; names.has(name.toLowerCase()); i++) name = `${pivot.name} (copy ${i})`;
-      const copy: PivotDef = { ...pivot, id: newId('pv'), name };
+      const copy: PivotDef = { ...pivot, id: newId('pv'), name, place: undefined, out: undefined };
       s().commit('Duplicate pivot', wb => ({ ...wb, pivots: [...wb.pivots, copy] }));
       s().setActivePivot(copy.id);
     } },
     ...extra,
+    pivot.place
+      ? { label: 'Go to its sheet', icon: <FileSpreadsheet className="h-4 w-4" />, onClick: () => { const p = pivot.place!; useStore.setState(st => ({ view: 'sheet', activeSheetId: p.sheetId, selections: { ...st.selections, [p.sheetId]: { anchor: { r: p.r, c: p.c }, focus: { r: p.r, c: p.c } } } })); } }
+      : { label: 'Put on a new sheet as a PivotTable', icon: <FileSpreadsheet className="h-4 w-4" />, onClick: () => s().placePivot(pivot.id, 'new') },
     { divider: true },
     { label: 'Delete', icon: <Trash2 className="h-4 w-4" />, danger: true, onClick: async () => { if (await askConfirm(`Delete pivot "${pivot.name}"?`, 'You can undo this with Ctrl+Z.')) s().deletePivot(pivot.id); } },
   ];
@@ -93,7 +97,7 @@ function PivotEditor({ pivot }: { pivot: PivotDef }) {
   const pane = useUi(u => u.pane);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
 
-  const fmtFor = (vi: number) => (pivot.valueDisplay && pivot.valueDisplay !== 'raw' ? '0.0%' : model.fieldFormat(pivot.values[vi]) ?? '#,##0.##');
+  const fmtFor = (vi: number) => (pivot.values[vi] ? valueFormat(model, pivot, pivot.values[vi]) : '#,##0.##');
   const keyPath = (h: PivotHeader) => h.keys.map(k => k.key).join('\u0001');
   const visibleRows = result.rows.map((h, i) => ({ h, i })).filter(({ h }) => {
     // hidden when any ancestor group is collapsed

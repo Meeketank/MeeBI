@@ -4,7 +4,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { incrementalBlocker } from '../../engine/incremental';
-import { ListOrdered, X, ArrowUp, ArrowDown, Columns, Rows, Wand2, Combine, Database, Play, Save, AlertTriangle, Zap } from 'lucide-react';
+import { ListOrdered, X, ArrowUp, ArrowDown, Columns, Rows, Wand2, Combine, Database, Play, Save, AlertTriangle, Zap, Code2 } from 'lucide-react';
 import { useStore } from '../../store/store';
 import { Modal, Btn, Select, TextInput, Field, Checkbox, Menu, MenuTrigger, cx, type MenuItem } from '../common';
 import type { SavedQuery } from '../../engine/queries';
@@ -13,14 +13,16 @@ import { describeQueryStep, FILTER_OPS, type Frame, type QueryStep, type FilterO
 import type { Agg, Raw } from '../../engine/types';
 import { AGG_LABEL } from '../../engine/model';
 import { formatValue } from '../../engine/format';
-import { readSource, runSavedQuery, sourceColumns, type RunOutput } from '../../io/sources';
+import { readSource, readMSource, runSavedQuery, sourceColumns, type RunOutput } from '../../io/sources';
+import { describeM, type MStepInfo } from '../../engine/mSteps';
+import { AdvancedEditor } from './AdvancedEditor';
 import { runContext, loadQuery, safeName } from './queryRuntime';
 
 type FormKind = QueryStep['kind'];
 
 const PREVIEW_SHOW = 200;
 
-export function QueryEditor({ onClose, initial }: { onClose: () => void; initial: SavedQuery }) {
+export function QueryEditor({ onClose, initial, startAdvanced }: { onClose: () => void; initial: SavedQuery; startAdvanced?: boolean }) {
   const [q, setQ] = useState<SavedQuery>(initial);
   const [sel, setSel] = useState(initial.steps.length);   // number of steps applied in the preview
   const [src, setSrc] = useState<Frame | null>(null);
@@ -30,7 +32,16 @@ export function QueryEditor({ onClose, initial }: { onClose: () => void; initial
   const [cols, setCols] = useState<string[]>([]);
   const [form, setForm] = useState<FormKind | null>(null);
   const [loading, setLoading] = useState(false);
+  const [advanced, setAdvanced] = useState(!!startAdvanced);
+  // M source: the let step being previewed (null = the end of the M)
+  const [mAt, setMAt] = useState<string | null>(null);
+  const [mOut, setMOut] = useState<RunOutput | null>(null);
   const tables = useStore(s => s.wb.tables);
+  const tableNames = useMemo(() => tables.map(t => t.name), [tables]);
+  const mInfo = useMemo((): MStepInfo[] | null => {
+    if (q.source.kind !== 'm') return null;
+    try { return describeM(q.source.code, tableNames); } catch { return [{ name: 'Source', english: 'M code', code: q.source.code }]; }
+  }, [q.source, tableNames]);
   const sqlSource = q.source.kind === 'bigfile' || q.source.kind === 'database';
 
   // read the source once (API calls, folders and tables); SQL sources run per preview instead
@@ -38,6 +49,8 @@ export function QueryEditor({ onClose, initial }: { onClose: () => void; initial
     if (sqlSource) return;
     let live = true;
     setSrcErr('');
+    setSrc(null);
+    setOut(null);
     readSource(q.source, runContext()).then(f => { if (live) setSrc(f); }).catch(e => { if (live) setSrcErr((e as Error).message); });
     return () => { live = false; };
   }, [q.source, sqlSource]);
@@ -56,11 +69,29 @@ export function QueryEditor({ onClose, initial }: { onClose: () => void; initial
     return () => window.clearTimeout(t);
   }, [q, sel, src, sqlSource]);
 
-  const frame = out?.frame ?? null;
+  useEffect(() => {
+    if (mAt === null || q.source.kind !== 'm') { setMOut(null); return; }
+    let live = true;
+    readMSource(q.source.code, runContext(), mAt)
+      .then(f => { if (live) setMOut({ frame: f, folded: 0 }); })
+      .catch(e => { if (live) setMOut({ frame: { headers: [], rows: [] }, folded: 0, error: { step: -1, message: (e as Error).message } }); });
+    return () => { live = false; };
+  }, [mAt, q.source]);
+
+  const shown = mAt !== null ? mOut : out;
+  const frame = shown?.frame ?? null;
   const headers = frame?.headers ?? sourceColumns(q.source) ?? [];
   useEffect(() => { setCols(c => c.filter(x => headers.includes(x))); }, [headers.join('\u0001')]);   // eslint-disable-line react-hooks/exhaustive-deps
 
+  const applyM = (next: SavedQuery, note: string) => {
+    setQ(next);
+    setSel(next.steps.length);
+    setMAt(null);
+    setAdvanced(false);
+    useStore.getState().toast(note, 'info');
+  };
   const addStep = (s: QueryStep) => {
+    setMAt(null);
     setQ(x => ({ ...x, steps: [...x.steps.slice(0, sel), s, ...x.steps.slice(sel)] }));
     setSel(n => n + 1);
     setForm(null);
@@ -126,6 +157,7 @@ export function QueryEditor({ onClose, initial }: { onClose: () => void; initial
   };
 
   const stepErr = out?.error;
+  const shownErr = shown?.error;
   return (
     <Modal width={1240} onClose={onClose}
       title={<span className="flex items-center gap-2"><Database className="h-4 w-4 text-blue-600" />Query editor</span>}
@@ -149,27 +181,36 @@ export function QueryEditor({ onClose, initial }: { onClose: () => void; initial
         </label>
         {q.incremental && incrementalBlocker(q.steps) && <span className="text-xs text-amber-700">{incrementalBlocker(q.steps)} Refresh reads everything.</span>}
         <div className="flex-1" />
-        {menus.map(m => <Menu key={m.label} items={m.items} trigger={open => <MenuTrigger label={m.label} icon={m.icon} open={open} className="h-8 rounded-md border border-slate-300 bg-white px-2.5 text-sm shadow-sm" />} />)}
+        {!advanced && menus.map(m => <Menu key={m.label} items={m.items} trigger={open => <MenuTrigger label={m.label} icon={m.icon} open={open} className="h-8 rounded-md border border-slate-300 bg-white px-2.5 text-sm shadow-sm" />} />)}
+        {!advanced && <button type="button" onClick={() => { setForm(null); setAdvanced(true); }} title="See, edit or paste the query as Power Query M" className="flex h-8 items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 text-sm shadow-sm hover:bg-slate-50"><Code2 className="h-4 w-4" />Advanced Editor</button>}
       </div>
-      {form && <StepForm kind={form} headers={headers} selected={cols} tables={tables.map(t => t.name)} onAdd={addStep} onCancel={() => setForm(null)} />}
-      <div className="grid min-h-[420px] gap-3 lg:grid-cols-[1fr_300px]">
+      {advanced && <AdvancedEditor query={q} tables={tableNames} onCancel={() => setAdvanced(false)} onDone={applyM} />}
+      {!advanced && form && <StepForm kind={form} headers={headers} selected={cols} tables={tables.map(t => t.name)} onAdd={addStep} onCancel={() => setForm(null)} />}
+      {!advanced && <div className="grid min-h-[420px] gap-3 lg:grid-cols-[1fr_300px]">
         <div className="min-w-0">
-          {srcErr ? <Problem text={srcErr} /> : stepErr ? <Problem text={stepErr.step >= 0 ? `Step ${stepErr.step + 1} (${describeQueryStep(q.steps[stepErr.step])}) can't run: ${stepErr.message}` : stepErr.message} /> : null}
+          {mAt === null && srcErr ? <Problem text={srcErr} /> : shownErr ? <Problem text={shownErr.step >= 0 ? `Step ${shownErr.step + 1 + (mInfo?.length ?? 0)} (${describeQueryStep(q.steps[shownErr.step])}) can't run: ${shownErr.message}` : shownErr.message} /> : null}
           <Preview frame={frame} selected={cols} onToggle={(h, add) => setCols(c => (add ? (c.includes(h) ? c.filter(x => x !== h) : [...c, h]) : c.length === 1 && c[0] === h ? [] : [h]))} />
           <p className="mt-1.5 text-[11px] text-slate-500">Click a column heading to select it (Ctrl or Shift for more), then pick a transform. Steps go in after the highlighted step.</p>
         </div>
         <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-2">
           <div className="mb-1 flex items-center gap-1.5 px-1 text-xs font-semibold uppercase tracking-wide text-slate-500"><ListOrdered className="h-3.5 w-3.5" />Applied steps</div>
           <ol className="space-y-0.5 text-sm">
-            <StepRow n={0} label={`Source: ${SOURCE_LABEL[q.source.kind]}`} active={sel === 0} onClick={() => setSel(0)} />
+            {mInfo
+              ? mInfo.map((b, i) => {
+                const last = i === mInfo.length - 1;
+                return <StepRow key={`m${i}`} n={i + 1} badge="M" label={b.english} title={`${b.name} = ${b.code}`} active={last ? mAt === null && sel === 0 : mAt === b.name} failed={last && !!srcErr}
+                  onClick={() => { setSel(0); setMAt(last ? null : b.name); }} />;
+              })
+              : <StepRow n={0} label={`Source: ${SOURCE_LABEL[q.source.kind]}`} active={sel === 0} onClick={() => setSel(0)} />}
             {q.steps.map((s, i) => (
-              <StepRow key={i} n={i + 1} label={describeQueryStep(s)} active={sel === i + 1} failed={stepErr?.step === i} pushed={!!out && i < out.folded}
-                onClick={() => setSel(i + 1)} onRemove={() => removeStep(i)} onUp={i > 0 ? () => moveStep(i, -1) : undefined} onDown={i < q.steps.length - 1 ? () => moveStep(i, 1) : undefined} />
+              <StepRow key={i} n={i + 1 + (mInfo?.length ?? 0)} label={describeQueryStep(s)} active={mAt === null && sel === i + 1} failed={stepErr?.step === i} pushed={!!out && i < out.folded}
+                onClick={() => { setMAt(null); setSel(i + 1); }} onRemove={() => removeStep(i)} onUp={i > 0 ? () => moveStep(i, -1) : undefined} onDown={i < q.steps.length - 1 ? () => moveStep(i, 1) : undefined} />
             ))}
           </ol>
-          {!q.steps.length && <p className="px-1 pt-2 text-xs text-slate-500">No steps yet. Every change you make is recorded here and repeated on each refresh.</p>}
+          {mInfo && <p className="px-1 pt-2 text-[11px] text-slate-500">Steps marked M run as Power Query M. Open the Advanced Editor to change them.</p>}
+          {!q.steps.length && !mInfo && <p className="px-1 pt-2 text-xs text-slate-500">No steps yet. Every change you make is recorded here and repeated on each refresh.</p>}
         </div>
-      </div>
+      </div>}
     </Modal>
   );
 }
@@ -178,12 +219,13 @@ function Problem({ text }: { text: string }) {
   return <div className="mb-2 flex items-start gap-2 rounded-lg bg-amber-50 p-2.5 text-sm text-amber-800"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />{text}</div>;
 }
 
-function StepRow({ n, label, active, failed, pushed, onClick, onRemove, onUp, onDown }: { n: number; label: string; active: boolean; failed?: boolean; pushed?: boolean; onClick: () => void; onRemove?: () => void; onUp?: () => void; onDown?: () => void }) {
+function StepRow({ n, label, title, badge, active, failed, pushed, onClick, onRemove, onUp, onDown }: { n: number; label: string; title?: string; badge?: string; active: boolean; failed?: boolean; pushed?: boolean; onClick: () => void; onRemove?: () => void; onUp?: () => void; onDown?: () => void }) {
   return (
     <li className={cx('group flex items-start gap-1.5 rounded-md px-1.5 py-1', active ? 'bg-blue-600 text-white' : 'hover:bg-white')}>
       <button type="button" onClick={onClick} className="flex min-w-0 flex-1 items-start gap-1.5 text-left leading-5">
         <span className={cx('flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-semibold', active ? 'bg-white/20' : failed ? 'bg-amber-100 text-amber-700' : 'bg-slate-200 text-slate-600')}>{n}</span>
-        <span className="line-clamp-2 break-words" title={label}>{label}</span>
+        <span className="line-clamp-2 break-words" title={title ?? label}>{label}</span>
+        {badge && <span className={cx('shrink-0 rounded px-1 text-[9px] font-semibold leading-4', active ? 'bg-white/20' : 'bg-violet-100 text-violet-700')}>{badge}</span>}
         {pushed && <span title="Runs inside the source"><Zap className={cx('h-3 w-3 shrink-0', active ? 'text-white' : 'text-emerald-600')} /></span>}
       </button>
       {onRemove && (

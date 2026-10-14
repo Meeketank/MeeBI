@@ -6,6 +6,7 @@ import { groupBy, unpivot, merge, append, type JoinKind, type Grid } from '../..
 import { AGG_LABEL } from '../../engine/model';
 import type { Agg, Raw } from '../../engine/types';
 import { formatValue } from '../../engine/format';
+import { openBlankMQuery } from './queryRuntime';
 
 type Op = 'group' | 'unpivot' | 'merge' | 'append';
 
@@ -60,7 +61,7 @@ export function PowerQueryDialog({ onClose, initialTable }: { onClose: () => voi
 
   return (
     <Modal title="Transform data" onClose={onClose} width={900}
-      footer={<><span className="mr-auto self-center text-xs text-slate-500">{result ? `${result.length - 1} rows × ${result[0].length} columns` : 'Configure the step to see a preview.'}</span><Btn onClick={onClose}>Cancel</Btn><Btn variant="primary" disabled={!result} onClick={create}>Create new table</Btn></>}>
+      footer={<><Btn variant="ghost" onClick={() => { const name = ds?.table.name; onClose(); setTimeout(() => openBlankMQuery(name), 0); }} title="Write or paste Power Query M for this table">Advanced Editor (M)</Btn><span className="mr-auto self-center text-xs text-slate-500">{result ? `${result.length - 1} rows × ${result[0].length} columns` : 'Configure the step to see a preview.'}</span><Btn onClick={onClose}>Cancel</Btn><Btn variant="primary" disabled={!result} onClick={create}>Create new table</Btn></>}>
       <div className="mb-4 flex flex-wrap gap-1 rounded-lg bg-slate-100 p-1 text-sm">
         {([['group', 'Group by'], ['unpivot', 'Unpivot columns'], ['merge', 'Merge (join) tables'], ['append', 'Append tables']] as const).map(([id, label]) => (
           <button type="button" key={id} onClick={() => setOp(id)} className={cx('flex-1 rounded-md px-3 py-1.5', op === id ? 'bg-white font-medium shadow-sm' : 'text-slate-600')}>{label}</button>

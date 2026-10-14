@@ -4,7 +4,10 @@
 import { create } from 'zustand';
 import type { Range, Raw, Sheet, Value } from '../../engine/types';
 import { isError } from '../../engine/types';
-import { useStore, isLocked } from '../../store/store';
+import { useStore, isLocked, PIVOT_READ_ONLY } from '../../store/store';
+import { PROTECTED_MESSAGE, allowRangeAt } from '../../engine/protection';
+import { useUi } from '../../store/ui';
+import { pivotAt } from '../../engine/pivotLayout';
 import { getRaw, getStyle } from '../../engine/workbook';
 import { isFormula, tokenize } from '../../engine/formula/parser';
 import { formatValue, isDateFormat } from '../../engine/format';
@@ -89,7 +92,13 @@ export const useEdit = create<EditState>((set, get) => ({
   active: false, sheetId: '', r: 0, c: 0, text: '', caret: 0, origin: 'cell', mode: 'enter',
   start(sheetId, r, c, text, mode, origin = 'cell') {
     const sh = useStore.getState().wb.sheets.find(x => x.id === sheetId);
-    if (sh && isLocked(sh, r, c)) { useStore.getState().toast('This cell is protected. Use Review > Unprotect sheet to edit it.', 'error'); return; }
+    if (sh && isLocked(sh, r, c)) {
+      const er = allowRangeAt(sh, r, c, false);
+      if (er?.password) { useUi.getState().open('unlockRange', { rangeId: er.id }); return; }
+      useStore.getState().toast(PROTECTED_MESSAGE, 'error');
+      return;
+    }
+    if (pivotAt(useStore.getState().wb, sheetId, r, c)) { useStore.getState().toast(PIVOT_READ_ONLY, 'error'); return; }
     set({ active: true, sheetId, r, c, text, caret: text.length, mode, origin, refSpan: undefined, error: undefined });
     useStore.getState().setEditing(true);
   },
@@ -170,6 +179,7 @@ export function valueTitle(v: Value): string | undefined {
       '#DIV/0!': 'Division by zero.', '#N/A': 'Value not available (lookup found no match).', '#NAME?': 'Unknown function or name, or a formula syntax problem.',
       '#REF!': 'Invalid cell reference.', '#VALUE!': 'Wrong type of argument.', '#NUM!': 'Invalid number.', '#SPILL!': 'The result needs empty cells to spill into.',
       '#CIRC!': 'Circular reference: the formula refers to its own result.', '#CALC!': 'Calculation problem (empty array or chain too deep).',
+      '#BUSY!': 'The answer is still being worked out.', '#PYTHON!': 'The Python code failed.',
     };
     return `${v.code}: ${v.detail ? v.detail + '. ' : ''}${help[v.code] ?? ''}`;
   }

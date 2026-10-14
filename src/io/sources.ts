@@ -8,7 +8,7 @@ import type { SavedQuery, QuerySource } from '../engine/queries';
 import type { Raw } from '../engine/types';
 import { isError } from '../engine/types';
 import type { Dataset } from '../engine/model';
-import { fetchRestRecords, fetchGraphqlRecords, recordsToFrame } from './rest';
+import { fetchRestRecords, fetchGraphqlRecords, recordsToFrame, http } from './rest';
 import { dbBridge, dbResultToFrame, dialectOf, folderBridge } from './databases';
 import { bigFileKind } from './duck';
 import { detectDateOrder } from './csv';
@@ -169,8 +169,29 @@ export async function readSource(src: QuerySource, ctx: RunContext): Promise<Fra
       return combineFiles(files.filter(f => keep.has(f.name)), ctx.dateOrder);
     }
     case 'file': case 'link': case 'odata': { const { readConnectorSource } = await import('./connectorSources'); return readConnectorSource(src, ctx.dateOrder); }
+    case 'm': return readMSource(src.code, ctx);
     case 'bigfile': case 'database': throw new Error('Use runSavedQuery for SQL sources.');
   }
+}
+
+/** Web.Contents in M: the same fetch as REST sources (through the desktop app when there is one). */
+async function mWebFetch(req: { url: string; headers?: Record<string, string>; content?: string }): Promise<string> {
+  const r = await http(req.url, req.content !== undefined ? 'POST' : 'GET', req.headers ?? {}, req.content);
+  if (r.status >= 400) throw new Error(`Web.Contents: ${req.url} answered ${r.status}${r.statusText ? ` ${r.statusText}` : ''}.`);
+  return r.text;
+}
+
+/**
+ * Run M from the Advanced Editor against this workbook's tables. `step` stops
+ * at that step of the let (for clicking it in Applied Steps).
+ */
+export async function readMSource(code: string, ctx: RunContext, step?: string): Promise<Frame> {
+  const { runMToFrame, mErrorMessage } = await import('../engine/mEval');
+  try {
+    const { errors, ...frame } = await runMToFrame(code, { dateOrder: ctx.dateOrder, table: n => ctx.table(n), tableNames: () => ctx.tableNames?.() ?? [] }, mWebFetch, { step });
+    void errors;
+    return frame;
+  } catch (e) { throw new Error(mErrorMessage(e)); }
 }
 
 /**

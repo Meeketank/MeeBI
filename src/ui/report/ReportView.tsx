@@ -6,7 +6,7 @@ import {
   BarChart3, BarChartHorizontal, LineChart, AreaChart, PieChart, Donut, ScatterChart, Gauge, Table2, LayoutGrid, SlidersHorizontal, Type, Hash,
   Plus, Trash2, Copy, MoreHorizontal, Printer, Sparkles, Filter, FilterX, TableProperties, Maximize2, Layers, Rows, Download, ArrowUp, ArrowDownToLine, MessageSquare, PanelRight, LayoutDashboard, Wand2, ScrollText, Lightbulb,
   Target, Network, Palette, MonitorPlay, ImageDown, FileDown, ArrowLeft, MessageCircle, EyeOff, Timer, Check,
-  Globe, MapPin, Workflow, GanttChart, CandlestickChart, BarChart, Grid3x3, Radar, Waves, HelpCircle, AlignStartVertical,
+  Globe, MapPin, Workflow, GanttChart, CandlestickChart, BarChart, Grid3x3, Radar, Waves, HelpCircle, AlignStartVertical, MousePointerClick, Bookmark, Eye, Gauge as PerfIcon, Smartphone, Code2, Sigma,
 } from 'lucide-react';
 import { useStore, type CrossFilter } from '../../store/store';
 import { useUi } from '../../store/ui';
@@ -14,10 +14,10 @@ import type { Visual, VisualType, ReportPage, DateLevel, Report, ReportTheme, Vi
 import { newId } from '../../engine/address';
 import { Btn, EmptyState, Menu, cx, ContextMenu, SidePane, useIsMobile, type MenuItem } from '../common';
 import { VisualBody, type PointEvent } from './VisualBody';
-import { effectiveFilters, VISUAL_LABEL, ThemeContext } from './visualData';
+import { effectiveFilters, VISUAL_LABEL, ThemeContext, highlights } from './visualData';
 import { VisualPane, PagePane, CONVERTIBLE } from './ReportPanes';
 import { packLayout } from '../../engine/recommend';
-import { runQuery } from '../../engine/query';
+import { runQuery, resolveTopNFilters } from '../../engine/query';
 import { formatValue } from '../../engine/format';
 import { DEFAULT_THEME, THEMES } from '../../engine/reportTheme';
 import { drillTargets, addSlicerToAllPages, copyVisualToAllPages, syncGroupFor } from '../../engine/reportOps';
@@ -25,9 +25,13 @@ import { toCsv } from '../../io/csv';
 import { downloadBlob } from '../../io/exporter';
 import { exportPowerBiFile } from '../shell/fileActions';
 import { NO_DRILL, extraCsv } from './MoreVisuals';
+import { PY_VISUAL_SAMPLE, R_VISUAL_SAMPLE } from './ScriptVisual';
 import { ShowMeDialog } from './Recommend';
 import { ViewAsButton, useVisualExtras } from './reportExtras';
 import { usePlayAxis } from './PlayAxis';
+import { ButtonFrame, ButtonFormat, SelectionPane, BookmarksPane, bookmarkItems, buttonText, BUTTON_PRESETS } from './ReportNav';
+import { useReportUi, usePerfProbe } from './perf';
+import { FiltersPane, PerfPane, MobileCanvas, PhonePage } from './ViewPanes';
 // picture and PDF making loads only when someone exports
 const capture = () => import('./capture');
 
@@ -69,10 +73,13 @@ const TYPES: { type: VisualType; icon: ReactNode }[] = [
   { type: 'gantt', icon: <GanttChart className="h-4 w-4" /> },
   { type: 'keyInfluencers', icon: <Lightbulb className="h-4 w-4 text-amber-500" /> },
   { type: 'qa', icon: <HelpCircle className="h-4 w-4" /> },
+  { type: 'python', icon: <Code2 className="h-4 w-4 text-sky-600" /> },
+  { type: 'rScript', icon: <Sigma className="h-4 w-4 text-slate-500" /> },
+  { type: 'button', icon: <MousePointerClick className="h-4 w-4" /> },
 ];
 
 /** Starting sizes (grid columns and rows) for visuals that need more room than the default. */
-const START_SIZE: Partial<Record<VisualType, [number, number]>> = { filledMap: [6, 9], map: [6, 9], sankey: [8, 9], gantt: [12, 8], keyInfluencers: [8, 9], qa: [6, 9], heatmap: [6, 8] };
+const START_SIZE: Partial<Record<VisualType, [number, number]>> = { filledMap: [6, 9], map: [6, 9], sankey: [8, 9], gantt: [12, 8], keyInfluencers: [8, 9], qa: [6, 9], heatmap: [6, 8], button: [2, 2], python: [6, 9], rScript: [6, 9] };
 
 type Mode = 'edit' | 'present' | 'kiosk';
 
@@ -114,8 +121,12 @@ export function ReportView() {
   // pages picked with Shift-click (a run) or Ctrl-click (one at a time), besides the open page
   const [pickedPages, setPickedPages] = useState<string[]>([]);
   const [showMe, setShowMe] = useState(false);
+  // the right-hand pane shows the visual or page settings, or the Bookmarks or Selection pane
+  const [sidePane, setSidePane] = useState<'props' | 'bookmarks' | 'selection'>('props');
+  const togglePane = (which: 'bookmarks' | 'selection') => { setSidePane(cur => (cur === which ? 'props' : which)); useUi.getState().setPane('right'); };
   const mobile = useIsMobile();
   const pane = useUi(u => u.pane);
+  const viewUi = { ...useReportUi.getState(), filtersPane: useReportUi(u => u.filtersPane), perfPane: useReportUi(u => u.perfPane), mobileEdit: useReportUi(u => u.mobileEdit) };
   const report = reports.find(r => r.id === activeReportId) ?? reports[0];
   const page = report?.pages.find(p => p.id === activePageId) ?? report?.pages[0];
   const selected = page?.visuals.find(v => v.id === selectedId);
@@ -180,7 +191,27 @@ export function ReportView() {
     ...(type === 'decomposition' ? { layout: { x: 0, y: page.visuals.reduce((m, x) => Math.max(m, x.layout.y + x.layout.h), 0), w: 12, h: 10 } } : {}),
     ...(START_SIZE[type] ? { layout: { x: 0, y: page.visuals.reduce((m, x) => Math.max(m, x.layout.y + x.layout.h), 0), w: START_SIZE[type]![0], h: START_SIZE[type]![1] } } : {}),
     ...(type === 'qa' ? { title: 'Q&A' } : {}),
+    ...(type === 'python' || type === 'rScript' ? { format: { showLegend: true, script: type === 'python' ? PY_VISUAL_SAMPLE : R_VISUAL_SAMPLE } } : {}),
   });
+  const addButton = (format: Partial<Visual['format']>) => s().addVisual({
+    type: 'button', format,
+    layout: { x: 0, y: page.visuals.reduce((m, x) => Math.max(m, x.layout.y + x.layout.h), 0), w: format.navigator ? 12 : 2, h: format.navigator ? 1 : 2 },
+  });
+  const nameOf = (v: Visual) => v.title || (v.type === 'button' ? `${buttonText(v, report)} (button)` : autoTitle(v, s().model) || VISUAL_LABEL[v.type]);
+  /** A visual on the canvas: hidden ones leave their space empty when presenting and show faded while editing. */
+  const frame = (v: Visual) => {
+    if (v.hidden && presenting) return null;
+    const body = v.type === 'button'
+      ? <ButtonFrame v={v} report={report} page={page} selected={v.id === selectedId && !presenting} presenting={presenting} />
+      : <VisualFrame v={v} page={page} report={report} selected={v.id === selectedId && !presenting} cross={cross} presenting={presenting} drillFilters={drillHere?.filters} />;
+    if (!v.hidden) return body;
+    return (
+      <div className="no-print relative h-full opacity-40" title="Hidden: not shown when presenting. Show it again in the Selection pane.">
+        {body}
+        <span className="pointer-events-none absolute left-2 top-2 flex items-center gap-1 rounded bg-slate-800/80 px-1.5 py-0.5 text-[10px] text-white"><EyeOff className="h-3 w-3" />Hidden</span>
+      </div>
+    );
+  };
   const activeFilters = page.visuals.filter(v => v.type === 'slicer' && v.filters.some(f => f.values?.length || f.op)).length + (cross ? 1 : 0);
 
   const runExport = async (what: 'pdfPage' | 'pdfAll' | 'png' | 'svg') => {
@@ -230,6 +261,16 @@ export function ReportView() {
       else if (n !== null) s().toast('Use a number of seconds from 5 to 3600.', 'error');
     } },
   ];
+  const viewItems: MenuItem[] = [
+    { header: 'Show panes' },
+    { label: 'Filters', icon: <Filter className="h-4 w-4" />, checked: viewUi.filtersPane, onClick: () => viewUi.toggle('filtersPane') },
+    { label: 'Performance analyzer', icon: <PerfIcon className="h-4 w-4" />, checked: viewUi.perfPane, onClick: () => { if (viewUi.perfPane) { viewUi.set({ perfPane: false }); viewUi.stopRecording(); } else viewUi.set({ perfPane: true }); } },
+    { divider: true },
+    { header: 'Layout' },
+    { label: 'Desktop layout', checked: !viewUi.mobileEdit, onClick: () => viewUi.set({ mobileEdit: false }) },
+    { label: 'Mobile layout', icon: <Smartphone className="h-4 w-4" />, checked: viewUi.mobileEdit, onClick: () => viewUi.set({ mobileEdit: true }) },
+  ];
+  const renderFrame = frame;
   const themeItems: MenuItem[] = [
     ...THEMES.map(t => ({ label: t.name, checked: theme.name === t.name, onClick: () => s().updateReport(report.id, r => ({ ...r, theme: t.name === DEFAULT_THEME.name ? undefined : t }), 'Report theme') })),
     { divider: true },
@@ -248,22 +289,27 @@ export function ReportView() {
                 { divider: true },
                 { label: 'New report', icon: <Plus className="h-4 w-4" />, onClick: () => s().addReport() },
                 { label: 'Rename report…', onClick: async () => { const n = await askText('Report name', report.name); if (n?.trim()) s().updateReport(report.id, r => ({ ...r, name: n.trim() }), 'Rename report'); } },
-                { label: 'Duplicate report', onClick: () => { const copy = { ...report, id: newId('rp'), name: report.name + ' (copy)', pages: report.pages.map(p => ({ ...p, id: newId('pg'), visuals: p.visuals.map(v => ({ ...v, id: newId('vz') })) })) }; s().commit('Duplicate report', wb => ({ ...wb, reports: [...wb.reports, copy] })); s().setActiveReport(copy.id); } },
+                { label: 'Duplicate report', onClick: () => { const copy = { ...report, bookmarks: undefined, id: newId('rp'), name: report.name + ' (copy)', pages: report.pages.map(p => ({ ...p, id: newId('pg'), visuals: p.visuals.map(v => ({ ...v, id: newId('vz') })) })) }; s().commit('Duplicate report', wb => ({ ...wb, reports: [...wb.reports, copy] })); s().setActiveReport(copy.id); } },
                 { label: 'Delete report', danger: true, onClick: async () => { if (await askConfirm(`Delete report "${report.name}"?`)) s().deleteReport(report.id); } },
               ]} />
               <div className="mx-1 hidden h-5 w-px bg-slate-200 sm:block" />
               <div className="no-scrollbar flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto">
-                {TYPES.map(t => (
-                  <button type="button" key={t.type} title={`Add ${VISUAL_LABEL[t.type]}`} onClick={() => add(t.type)} className="flex h-8 w-8 shrink-0 items-center justify-center rounded text-slate-600 hover:bg-blue-50 hover:text-blue-700">{t.icon}</button>
+                {TYPES.map(t => (t.type === 'button'
+                  ? <Menu key={t.type} trigger={() => <span title="Add a button: go to a page, apply a bookmark, clear slicers, go back or open a link" className="flex h-8 w-8 shrink-0 items-center justify-center rounded text-slate-600 hover:bg-blue-50 hover:text-blue-700">{t.icon}</span>}
+                    items={[{ header: 'Buttons' }, ...BUTTON_PRESETS.map(b => ({ label: b.label, onClick: () => addButton(b.format) }))]} />
+                  : <button type="button" key={t.type} title={`Add ${VISUAL_LABEL[t.type]}`} onClick={() => add(t.type)} className="flex h-8 w-8 shrink-0 items-center justify-center rounded text-slate-600 hover:bg-blue-50 hover:text-blue-700">{t.icon}</button>
                 ))}
               </div>
-              {activeFilters > 0 && <Btn size="sm" variant="ghost" title="Clear selections" onClick={() => { s().setCrossFilter(undefined); page.visuals.filter(v => v.type === 'slicer').forEach(v => s().setVisualFiltersSilently(v.id, [])); }}><FilterX className="h-3.5 w-3.5" /><span className="hidden lg:inline">Clear selections</span></Btn>}
+              {activeFilters > 0 && <Btn size="sm" variant="ghost" title="Clear selections" onClick={() => s().clearAllSlicers()}><FilterX className="h-3.5 w-3.5" /><span className="hidden lg:inline">Clear selections</span></Btn>}
               {tables.length > 0 && <Btn size="sm" onClick={() => useUi.getState().open('ask')} title="Ask a question"><MessageSquare className="h-3.5 w-3.5" /><span className="hidden sm:inline">Ask</span></Btn>}
               {tables.length > 0 && <Btn size="sm" onClick={() => setShowMe(true)} title="Show me: pick fields and get the visuals that suit them, best first"><Sparkles className="h-3.5 w-3.5 text-blue-600" /><span className="hidden lg:inline">Show me</span></Btn>}
               {tables.length > 0 && <Btn size="sm" onClick={() => useUi.getState().open('insights')} title="Insights found in your data"><Lightbulb className="h-3.5 w-3.5 text-amber-500" /><span className="hidden lg:inline">Insights</span></Btn>}
               {tables.length > 0 && <Btn size="sm" variant="primary" onClick={() => useUi.getState().open('recommend')} title="Auto-generate: pick from dashboards designed for your data, or describe your own"><Wand2 className="h-3.5 w-3.5" /><span className="hidden sm:inline">Auto-generate</span></Btn>}
               {page.visuals.length > 1 && <Btn size="sm" onClick={() => setPage(p => ({ ...p, visuals: packLayout(p.visuals) }), 'Auto-arrange')} title="Auto-arrange: fill the page with no gaps"><LayoutDashboard className="h-3.5 w-3.5" /><span className="hidden lg:inline">Arrange</span></Btn>}
+              <Btn size="sm" variant={sidePane === 'bookmarks' ? 'primary' : 'secondary'} onClick={() => togglePane('bookmarks')} title="Bookmarks: save this view of the page and come back to it"><Bookmark className="h-3.5 w-3.5" /><span className="hidden xl:inline">Bookmarks</span></Btn>
+              <Btn size="sm" variant={sidePane === 'selection' ? 'primary' : 'secondary'} onClick={() => togglePane('selection')} title="Selection: show, hide, rename and layer the visuals on this page"><Eye className="h-3.5 w-3.5" /><span className="hidden xl:inline">Selection</span></Btn>
               <ViewAsButton />
+              <Menu align="end" trigger={() => <Btn size="sm" title="View: Filters pane, Performance analyzer, Mobile layout"><Eye className="h-3.5 w-3.5" /><span className="hidden xl:inline">View</span></Btn>} items={viewItems} />
               <Menu align="end" trigger={() => <Btn size="sm" title="Report theme: colours for every page"><Palette className="h-3.5 w-3.5" /><span className="hidden xl:inline">Theme</span></Btn>} items={themeItems} />
               <Menu align="end" trigger={() => <Btn size="sm" title="Present full screen, or run as a kiosk that moves through the pages"><Maximize2 className="h-3.5 w-3.5" /><span className="hidden sm:inline">Present</span></Btn>} items={presentItems} />
               <Menu align="end" className="hidden sm:inline-flex" trigger={() => <Btn size="sm" disabled={exporting} title="Save the report as a PDF or a picture"><FileDown className="h-3.5 w-3.5" />{exporting ? 'Saving…' : 'Export'}</Btn>} items={exportItems} />
@@ -279,6 +325,7 @@ export function ReportView() {
           )}
 
           {/* canvas */}
+          {viewUi.mobileEdit && !presenting && !mobile ? <MobileCanvas report={report} page={page} renderVisual={v => <VisualFrame v={v} page={page} report={report} selected={false} cross={cross} presenting drillFilters={drillHere?.filters} />} /> : (
           <div className={cx('print-area rv-themed min-h-0 flex-1 overflow-auto', theme.dark && 'rv-dark')} style={themeStyle(theme)}
             onMouseDown={e => { if (e.target === e.currentTarget) { s().selectVisual(undefined); } }}>
             <div ref={exportRef} className="min-h-full p-2 sm:p-3" style={{ background: theme.background }} onMouseDown={e => { if (e.target === e.currentTarget) { s().selectVisual(undefined); } }}>
@@ -291,26 +338,21 @@ export function ReportView() {
                   {page.tooltip ? 'Add a few small visuals. They appear when hovering a visual that uses this page as its tooltip.' : 'Add a visual from the toolbar, then drag fields onto it from the pane on the right.'}
                 </EmptyState>
               ) : mobile ? (
-                <div className="flex flex-col gap-3">
-                  {[...page.visuals].sort((a, b) => a.layout.y - b.layout.y || a.layout.x - b.layout.x).map(v => (
-                    <div key={v.id} style={{ height: v.type === 'card' ? 110 : Math.max(160, Math.min(420, v.layout.h * 44)) }}>
-                      <VisualFrame v={v} page={page} report={report} selected={v.id === selectedId && !presenting} cross={cross} presenting={presenting} drillFilters={drillHere?.filters} />
-                    </div>
-                  ))}
-                </div>
+                <PhonePage page={presenting ? { ...page, visuals: page.visuals.filter(v => !v.hidden) } : page} renderVisual={renderFrame} />
               ) : (
                 <Grid className="layout" cols={12} rowHeight={36} margin={[12, 12]} containerPadding={[0, 0]} compactType="vertical"
-                  layout={page.visuals.map(v => ({ i: v.id, ...v.layout, minW: 2, minH: 2 }))}
+                  layout={page.visuals.map(v => ({ i: v.id, ...v.layout, minW: v.type === 'button' ? 1 : 2, minH: v.type === 'button' ? 1 : 2 }))}
                   draggableHandle=".visual-drag" onDragStop={onLayout} onResizeStop={onLayout} isDraggable={!presenting} isResizable={!presenting}>
                   {page.visuals.map(v => (
                     <div key={v.id}>
-                      <VisualFrame v={v} page={page} report={report} selected={v.id === selectedId && !presenting} cross={cross} presenting={presenting} drillFilters={drillHere?.filters} />
+                      {frame(v)}
                     </div>
                   ))}
                 </Grid>
               )}
             </div>
           </div>
+          )}
 
           {/* page tabs */}
           <div className="no-print no-scrollbar relative flex h-9 shrink-0 items-stretch overflow-x-auto border-t"
@@ -335,6 +377,7 @@ export function ReportView() {
             ))}
             {!presenting && <button type="button" title="New page" onClick={() => s().addPage()} className="flex w-9 items-center justify-center text-slate-500 hover:bg-slate-200"><Plus className="h-4 w-4" /></button>}
             {presenting && <div className="flex-1" />}
+            {presenting && !!report.bookmarks?.length && <Menu align="end" trigger={() => <span className="flex h-full items-center gap-1 px-3 text-xs" style={{ color: theme.muted }}><Bookmark className="h-3.5 w-3.5" />Bookmarks</span>} items={bookmarkItems(report)} />}
             {presenting && <button type="button" onClick={() => setMode('edit')} className="px-3 text-xs" style={{ color: theme.muted }}>{mode === 'kiosk' ? 'Kiosk mode' : 'Presenting'}: press Esc to exit</button>}
             {mode === 'kiosk' && kiosk.seconds > 0 && <div key={`${page.id}-${kiosk.cycle}`} className="kiosk-progress absolute bottom-0 left-0 h-0.5" style={{ background: theme.accent, animationDuration: `${kiosk.seconds}s` }} />}
             {pageMenu && <ContextMenu x={pageMenu.x} y={pageMenu.y} onClose={() => setPageMenu(null)} items={[
@@ -346,9 +389,14 @@ export function ReportView() {
           </div>
         </div>
 
+        {!presenting && viewUi.filtersPane && <FiltersPane report={report} page={page} visual={selected} />}
+        {!presenting && viewUi.perfPane && <PerfPane page={page} />}
         {!presenting && (
-          <SidePane side="right" width={320} open={pane === 'right'} onClose={() => useUi.getState().setPane(null)} title={selected ? 'Visual' : 'Page'} className="flex flex-col bg-white" foldKey="report-right">
-            {selected ? <VisualPane key={selected.id} v={selected} report={report} /> : <PagePane key={page.id} page={page} report={report} />}
+          <SidePane side="right" width={320} open={pane === 'right'} onClose={() => useUi.getState().setPane(null)} title={sidePane === 'bookmarks' ? 'Bookmarks' : sidePane === 'selection' ? 'Selection' : selected ? 'Visual' : 'Page'} className="flex flex-col bg-white" foldKey="report-right">
+            {sidePane === 'bookmarks' ? <BookmarksPane report={report} onClose={() => setSidePane('props')} />
+              : sidePane === 'selection' ? <SelectionPane page={page} selectedId={selectedId} nameOf={nameOf} onClose={() => setSidePane('props')} />
+              : selected ? <VisualPane key={selected.id} v={selected} report={report} buttonFormat={selected.type === 'button' ? <ButtonFormat v={selected} report={report} fmtUpd={(f, label) => s().updateVisual(selected.id, x => ({ ...x, format: { ...x.format, ...f } }), label)} /> : undefined} />
+              : <PagePane key={page.id} page={page} report={report} />}
           </SidePane>
         )}
       </div>
@@ -403,6 +451,7 @@ function VisualFrame({ v, page, report, selected, cross, presenting, drillFilter
   const [tableView, setTableView] = useState(false);
   const frameRef = useRef<HTMLDivElement>(null);
   const model0 = useStore(st => st.model);
+  const gen0 = useStore(st => st.gen);
   // field parameters and hierarchy drill (reportExtras.tsx)
   const ext = useVisualExtras(v, theme.accent, theme.muted);
   // date drill-down: year → quarter → month → day
@@ -415,7 +464,7 @@ function VisualFrame({ v, page, report, selected, cross, presenting, drillFilter
     const last = drill[drill.length - 1];
     return { ...ext.visual, category: [{ ...cat, dateLevel: DRILL[DRILL.indexOf(last.level) + 1] }, ...ext.visual.category.slice(1)] };
   }, [ext.visual, drill, cat]);
-  const baseFilters = useMemo(() => [...effectiveFilters(page, v, cross, drillFilters, report), ...ext.filters, ...drill.map(d => ({ field: { ...cat!, dateLevel: d.level }, values: [d.key] }))], [page, v, cross, drill, cat, drillFilters, report, ext.filters]);
+  const baseFilters = useMemo(() => resolveTopNFilters(model0, [...effectiveFilters(page, v, cross, drillFilters, report), ...ext.filters, ...drill.map(d => ({ field: { ...cat!, dateLevel: d.level }, values: [d.key] }))]), [page, v, cross, drill, cat, drillFilters, report, ext.filters, model0, gen0]);
   // play axis: one frame at a time (PlayAxis.tsx)
   const play = usePlayAxis(v, baseFilters, theme.accent, theme.muted);
   const filters = useMemo(() => (play.filter ? [...baseFilters, play.filter] : baseFilters), [baseFilters, play.filter?.values?.[0]]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -431,6 +480,8 @@ function VisualFrame({ v, page, report, selected, cross, presenting, drillFilter
   const s = useStore.getState;
   const model = useStore(st => st.model);
   const title = v.title ?? (v.type === 'text' ? '' : autoTitle(v, model));
+  // performance analyzer: time the query and the drawing while it records
+  const drawKey = usePerfProbe(v, shown, filters, title);
 
   // drill-through: right-click a data point
   const [pointMenu, setPointMenu] = useState<PointEvent | null>(null);
@@ -470,7 +521,9 @@ function VisualFrame({ v, page, report, selected, cross, presenting, drillFilter
     try { const c = await capture(); await (kind === 'png' ? c.exportPng : c.exportSvg)(frameRef.current, title || VISUAL_LABEL[v.type]); s().toast(`Picture saved (${kind.toUpperCase()}).`, 'success'); }
     catch (e) { s().toast(`The picture could not be made: ${(e as Error).message}`, 'error'); }
   };
-  const hasFilters = v.filters.some(f => f.values || f.op) && v.type !== 'slicer';
+  const hasFilters = v.filters.some(f => f.values || f.op || f.topN) && v.type !== 'slicer';
+  // cross-highlighting: a click elsewhere picks out part of each bar instead of filtering
+  const highlight = cross && cross.visualId !== v.id && highlights(v) ? cross.filters : undefined;
   return (
     <div ref={frameRef} onMouseDown={() => { if (!presenting) s().selectVisual(v.id); }} onMouseLeave={() => { if (tip) { tipKey.current = ''; setTip(null); } }}
       className={cx('group flex h-full flex-col overflow-hidden rounded-xl border shadow-sm', selected && 'ring-2 ring-blue-500/30')}
@@ -501,6 +554,7 @@ function VisualFrame({ v, page, report, selected, cross, presenting, drillFilter
                 s().updateReport(report.id, () => out.report, 'Put visual on all pages');
                 s().toast(out.added ? `Copied to ${out.added} more page${out.added === 1 ? '' : 's'}. Each copy follows its own page's filters.` : 'Every page already has this visual.', 'success');
               } }]),
+              { label: v.hidden ? 'Show' : 'Hide', icon: v.hidden ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />, onClick: () => s().setVisualHidden(v.id, !v.hidden) },
               ...(CONVERTIBLE.includes(v.type) ? [{ label: 'Change type', submenu: CONVERTIBLE.filter(t => t !== v.type).map(t => ({ label: VISUAL_LABEL[t], onClick: () => s().updateVisual(v.id, x => ({ ...x, type: t }), 'Change visual type') })) }] : []),
               { divider: true as const },
               { label: 'Delete', icon: <Trash2 className="h-4 w-4" />, danger: true, onClick: () => s().deleteVisual(v.id) },
@@ -509,7 +563,7 @@ function VisualFrame({ v, page, report, selected, cross, presenting, drillFilter
         )}
       </div>
       <div className="min-h-0 flex-1 pb-1" onMouseDown={e => { if (presenting) e.stopPropagation(); }}>
-        <VisualBody visual={shown} filters={filters} cross={cross} onCross={onCross} showTable={tableView} onPointMenu={onPointMenu} onHoverPoint={tipPage ? onHoverPoint : undefined} />
+        <VisualBody key={drawKey} visual={shown} filters={filters} cross={cross} onCross={onCross} showTable={tableView} onPointMenu={onPointMenu} onHoverPoint={tipPage ? onHoverPoint : undefined} highlight={highlight} />
       </div>
       {play.bar}
       {pointMenu && <ContextMenu x={pointMenu.x} y={pointMenu.y} onClose={() => setPointMenu(null)} items={[
@@ -598,6 +652,7 @@ function autoTitle(v: Visual, model: ReturnType<typeof useStore.getState>['model
   if (v.type === 'keyInfluencers') return col ? `What influences ${col}` : 'Key influencers';
   if (v.type === 'gantt') return v.category[0] ? `${model.fieldLabel(v.category[0])} timeline` : '';
   if (v.type === 'qa') return 'Q&A';
+  if (v.type === 'python' || v.type === 'rScript') return VISUAL_LABEL[v.type];
   if (!vals.length) return v.category.map(c => model.fieldLabel(c)).join(', ');
   const by = v.category.map(c => model.fieldLabel(c)).concat(v.series ? [model.fieldLabel(v.series)] : []);
   return `${vals.join(', ')}${by.length ? ' by ' + by.join(' and ') : ''}${v.multiples ? `, for each ${model.fieldLabel(v.multiples)}` : ''}`;

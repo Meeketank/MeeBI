@@ -9,6 +9,8 @@ import { formatValue } from '../../engine/format';
 import { QUICK_MEASURES, measureFromEnglish, whatIfParts, colRef, type QuickInputs, type EnglishMeasure } from '../../engine/quickMeasures';
 import { DAX_HELP, DAX_KEYWORDS } from '../../engine/formula/help-dax';
 import { askAssist } from '../../macros/assist';
+import { daxFromEnglish } from '../../engine/daxFromEnglish';
+import { useUi } from '../../store/ui';
 import { Btn, Field, Modal, Select, TextInput, cx } from '../common';
 
 export const formatFor = (f?: 'percent' | 'whole') => (f === 'percent' ? '0.0%' : f === 'whole' ? '#,##0' : undefined);
@@ -24,6 +26,10 @@ export function DescribeMeasure({ onMade }: { onMade: (m: EnglishMeasure) => voi
     if (!text) return;
     setMsg(null);
     let m = measureFromEnglish(model, text);
+    // the full reader: typos, everyday words, filters like "east or west", "in 2025", "not widget"
+    const d = daxFromEnglish(model, text);
+    if (d && d.kind === 'measure' && (!m || d.dax.length >= m.formula.length)) m = { name: d.name, formula: d.dax, format: d.format, explain: d.explain };
+    if (d && d.kind !== 'measure') { useUi.getState().open('daxEnglish', { text }); return; }
     if (!m) {
       setBusy(true);
       const s = useStore.getState();

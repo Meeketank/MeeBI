@@ -2,7 +2,7 @@
 // editor, where the user shapes the data before it lands in a sheet.
 
 import { useEffect, useRef, useState } from 'react';
-import { Database, FileSpreadsheet, FolderOpen, Globe, Braces, Webhook, HardDrive, Table2, Plus, X, Monitor, KeyRound, ChevronLeft, Search, RefreshCw, Pencil, Trash2, FileCode2, Link2, Share2 } from 'lucide-react';
+import { Database, FileSpreadsheet, FolderOpen, Globe, Braces, Webhook, HardDrive, Table2, Plus, X, Monitor, KeyRound, ChevronLeft, Search, RefreshCw, Pencil, Trash2, FileCode2, Link2, Share2, FileText } from 'lucide-react';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { Modal, Btn, Select, TextInput, Field, Checkbox, cx } from '../common';
@@ -12,17 +12,18 @@ import { DB_LABEL, DB_PORT, describeSource, SOURCE_LABEL } from '../../engine/qu
 import { dbBridge, folderBridge, tableSql, dbResultToFrame, type DbTableInfo } from '../../io/databases';
 import { headersForSaving, fetchRestRecords, fetchGraphqlRecords } from '../../io/rest';
 import { filterFolderFiles, folderName, rememberFolder } from '../../io/sources';
-import { newQuery, openQueryEditor, refreshQuery, refreshAll } from './queryRuntime';
+import { newQuery, openQueryEditor, openBlankMQuery, refreshQuery, refreshAll } from './queryRuntime';
 import { askConfirm } from '../ask';
 import { FileForm, LinkForm, ODataForm } from './GetDataMore';
+import { PdfForm } from './PdfData';
 import { dateStamp } from '../common';
 
-type View = 'home' | 'rest' | 'graphql' | 'folder' | 'table' | 'file' | 'link' | 'odata' | DbKind;
+type View = 'home' | 'rest' | 'graphql' | 'folder' | 'table' | 'file' | 'link' | 'odata' | 'pdf' | DbKind;
 
 export function GetDataDialog({ onClose, initial }: { onClose: () => void; initial?: View }) {
   const [view, setView] = useState<View>(initial ?? 'home');
   const back = view !== 'home' && <button type="button" onClick={() => setView('home')} className="mr-1 rounded p-0.5 text-slate-500 hover:bg-slate-100" aria-label="Back"><ChevronLeft className="h-4 w-4" /></button>;
-  const title = view === 'home' ? 'Get data' : view === 'rest' ? 'REST API' : view === 'graphql' ? 'GraphQL API' : view === 'folder' ? 'Combine files from a folder' : view === 'table' ? 'From a table in this workbook' : view === 'file' ? 'JSON, XML, Parquet or SQLite file' : view === 'link' ? 'File from a link' : view === 'odata' ? 'OData feed' : DB_LABEL[view];
+  const title = view === 'home' ? 'Get data' : view === 'rest' ? 'REST API' : view === 'graphql' ? 'GraphQL API' : view === 'folder' ? 'Combine files from a folder' : view === 'table' ? 'From a table in this workbook' : view === 'file' ? 'JSON, XML, Parquet or SQLite file' : view === 'link' ? 'File from a link' : view === 'odata' ? 'OData feed' : view === 'pdf' ? 'Tables from a PDF' : DB_LABEL[view];
   const go = (q: SavedQuery) => { onClose(); setTimeout(() => openQueryEditor(q), 0); };
   return (
     <Modal width={view === 'home' ? 820 : 760} onClose={onClose} title={<span className="flex items-center">{back}{title}</span>}>
@@ -34,6 +35,7 @@ export function GetDataDialog({ onClose, initial }: { onClose: () => void; initi
       {view === 'file' && <FileForm onDone={go} />}
       {view === 'link' && <LinkForm onDone={go} />}
       {view === 'odata' && <ODataForm onDone={go} />}
+      {view === 'pdf' && <PdfForm onDone={go} onClose={onClose} />}
       {(view === 'postgres' || view === 'mysql' || view === 'sqlserver' || view === 'sqlite') && <DatabaseForm kind={view} onDone={go} />}
     </Modal>
   );
@@ -65,6 +67,7 @@ function Home({ onPick, onClose }: { onPick: (v: View) => void; onClose: () => v
         <Tile icon={<FileSpreadsheet className="h-5 w-5" />} tone="emerald" label="Excel or CSV file" note="Open a workbook, CSV or text file into this workbook" onClick={() => { onClose(); void importIntoWorkbook(); }} />
         <Tile icon={<FolderOpen className="h-5 w-5" />} tone="amber" label="Folder" note="Combine every CSV, Excel and JSON file in a folder into one table" onClick={() => onPick('folder')} />
         <Tile icon={<HardDrive className="h-5 w-5" />} tone="violet" label="Big file or Parquet" note="Query millions of rows with SQL (DuckDB), then load a summary" onClick={() => { onClose(); ui.open('bigData'); }} />
+        <Tile icon={<FileText className="h-5 w-5" />} tone="amber" label="PDF" note="Find the tables in a PDF's text, pick one and load it or shape it first" onClick={() => onPick('pdf')} />
         <Tile icon={<FileCode2 className="h-5 w-5" />} tone="violet" label="JSON, XML, Parquet or SQLite" note="Nested JSON and XML become columns and rows; pick a table from a SQLite file" onClick={() => onPick('file')} />
       </>)}
       {section('Databases', <>
@@ -81,6 +84,7 @@ function Home({ onPick, onClose }: { onPick: (v: View) => void; onClose: () => v
       </>)}
       {section('This workbook', <>
         <Tile icon={<Table2 className="h-5 w-5" />} tone="slate" label="From a table" note="Shape an existing table into a new one with applied steps" onClick={() => onPick('table')} />
+        <Tile icon={<FileCode2 className="h-5 w-5" />} tone="slate" label="Blank query (M)" note="Type or paste Power Query M from Excel or Power BI in the Advanced Editor" onClick={() => { onClose(); setTimeout(() => openBlankMQuery(), 0); }} />
       </>)}
       <p className="text-xs text-slate-500">Connected data never refreshes on its own. Use Refresh or Refresh all on the Data tab when you want the latest.</p>
     </div>

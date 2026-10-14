@@ -4,10 +4,11 @@
 // filter, so the rows they leave out are hidden the same way a filter hides them.
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Trash2, FilterX, BringToFront, SendToBack, Bold, Italic, AlignLeft, AlignCenter, AlignRight } from 'lucide-react';
+import { Trash2, FilterX, BringToFront, SendToBack, Bold, Italic, AlignLeft, AlignCenter, AlignRight, Crosshair, Maximize2 } from 'lucide-react';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
-import type { Range, Sheet, SheetObject, ShapeKind, Sparkline, Value } from '../../engine/types';
+import type { Range, Sheet, SheetObject, ShapeKind, Sparkline, Value, VisualFilter } from '../../engine/types';
+import { distinctValues } from '../../engine/query';
 import { newId, rangeToA1, parseRange, colToLetters } from '../../engine/address';
 import { isDateFormat } from '../../engine/format';
 import { currentRegion, getStyle, usedExtent, DEFAULT_COL_WIDTH, DEFAULT_ROW_HEIGHT } from '../../engine/workbook';
@@ -18,6 +19,9 @@ import { Modal, Btn, TextInput, Field, Select, Checkbox, cx } from '../common';
 import { useEdit } from './edit';
 import { HeaderFooterDialog } from './SheetPrint';
 import { SheetButton } from './SheetButton';
+import { SmartArtBody, CameraBody, CameraDialog } from './ObjectExtras';
+import { SMARTART_LAYOUTS, type SmartArtLayout } from '../../engine/smartart';
+import { cameraPicture, cameraRef } from '../../engine/camera';
 
 const SWATCHES = ['#ffffff', '#f2f2f2', '#000000', '#1f3864', '#4472c4', '#5b9bd5', '#70ad47', '#ffc000', '#ed7d31', '#c00000', '#7030a0', 'transparent'];
 
@@ -92,6 +96,30 @@ export function insertPicture() {
   input.click();
 }
 
+/** Insert > SmartArt: a diagram with sample items, ready to type over. */
+export function insertSmartArt(layout: SmartArtLayout) {
+  const def = SMARTART_LAYOUTS.find(x => x.layout === layout) ?? SMARTART_LAYOUTS[0];
+  const o = addObject({ kind: 'smartart', layout, text: def.sample, w: layout === 'list' ? 320 : 460, h: layout === 'process' ? 140 : layout === 'list' ? 200 : 280, fill: '#4472c4', color: '#ffffff', fontSize: 12 }, 'Insert SmartArt');
+  setTimeout(() => window.dispatchEvent(new CustomEvent('meebi:object-edit', { detail: o.id })), 60);
+}
+
+/** Insert > Camera: a live picture of `range` on `sourceId`, placed on `targetId` at the range's own size. */
+export function insertCamera(sourceId: string, range: Range, targetId: string) {
+  const s = useStore.getState();
+  const src = s.wb.sheets.find(x => x.id === sourceId);
+  const target = s.wb.sheets.find(x => x.id === targetId);
+  if (!src || !target) return;
+  const pic = cameraPicture(src, range, () => null, () => '');
+  const k = Math.min(1, 900 / pic.width, 700 / pic.height);
+  const w = Math.max(40, Math.round(pic.width * k)), h = Math.max(20, Math.round(pic.height * k));
+  if (target.id !== s.activeSheetId) s.setActiveSheet(target.id);
+  const at = spot(target, w, h);
+  const obj: SheetObject = { id: newId('ob'), kind: 'camera', source: src.id, range, w, h, ...at, title: cameraRef(src.name, range) };
+  s.updateSheet(target.id, sh => ({ ...sh, objects: [...(sh.objects ?? []), obj] }), 'Insert linked picture');
+  if (pic.clipped) s.toast('The range is large, so the picture shows only its first few thousand cells.', 'info');
+  setTimeout(() => window.dispatchEvent(new CustomEvent('meebi:object-selected', { detail: obj.id })), 30);
+}
+
 /** The table or data region around the selection, header row first. */
 export function slicerRange(): Range | null {
   const { s, sheet } = active();
@@ -113,8 +141,33 @@ export function insertSlicers(range: Range, cols: number[], kind: 'slicer' | 'ti
   s.updateSheet(sheet.id, sh => ({ ...sh, objects: [...(sh.objects ?? []), ...objs] }), kind === 'timeline' ? 'Insert timeline' : 'Insert slicer');
 }
 
+/** Slicers for a PivotTable, next to it: each lists a source column and filters the pivot. */
+export function insertPivotSlicers(pivotId: string, columns: string[]) {
+  const s = useStore.getState();
+  const def = s.wb.pivots.find(p => p.id === pivotId);
+  const sheet = def?.place && s.wb.sheets.find(x => x.id === def.place!.sheetId);
+  if (!def?.place || !sheet || !columns.length) return;
+  const right = def.out?.c2 ?? def.place.c;
+  let x = 24, y = 0;
+  for (let c = 0; c <= right; c++) if (!sheet.hiddenCols[c]) x += sheet.colWidths[c] ?? DEFAULT_COL_WIDTH;
+  for (let r = 0; r < def.place.r; r++) if (!sheet.hiddenRows[r]) y += sheet.rowHeights[r] ?? DEFAULT_ROW_HEIGHT;
+  const objs: SheetObject[] = columns.map((col, i) => ({ id: newId('ob'), kind: 'slicer', pivot: pivotId, field: col, title: col, x: x + i * 24, y: y + i * 24, w: 190, h: 250 }));
+  s.updateSheet(sheet.id, sh => ({ ...sh, objects: [...(sh.objects ?? []), ...objs] }), 'Insert slicer');
+}
+
+/** A pivot slicer's filter: the keys it keeps, or null for all. */
+function pivotSlicerFilter(o: SheetObject, values: string[] | null) {
+  const s = useStore.getState();
+  const def = s.wb.pivots.find(p => p.id === o.pivot);
+  if (!def || !o.field) return;
+  const mine = (f: VisualFilter) => !!f.slicer && f.field.table === def.tableId && f.field.column === o.field && !f.field.dateLevel;
+  const rest = def.filters.filter(f => !mine(f));
+  s.updatePivot(def.id, { filters: values ? [...rest, { field: { table: def.tableId, column: o.field }, values, slicer: true }] : rest });
+}
+
 /** Point the sheet's filter at the slicer's data (keeping other columns' filters when it already covers it). */
 function setSlicerFilter(sheetId: string, o: SheetObject, values: string[] | null) {
+  if (o.pivot) { pivotSlicerFilter(o, values); return; }
   if (!o.range || o.col === undefined) return;
   const col = o.col, rg = o.range;
   useStore.getState().updateSheet(sheetId, sh => {
@@ -214,28 +267,31 @@ function ObjectBox({ o, sheet, zoom, pane, primary, selected, editing, onSelect,
     setDraft(null);
   };
   const textual = o.kind === 'shape' || o.kind === 'textbox' || o.kind === 'wordart';
+  const editable = textual || o.kind === 'smartart';
 
   return (
     <div ref={boxRef} data-sheet-object tabIndex={0} role="figure" aria-label={o.title ?? o.text ?? o.kind}
       className={cx('pointer-events-auto absolute outline-none', selected && 'ring-2 ring-blue-500/60')}
       style={{ ...pos, cursor: editing ? 'text' : selected ? 'move' : interactive ? 'default' : 'pointer', touchAction: selected ? 'none' : 'auto' }}
       onMouseDown={e => e.stopPropagation()} onTouchStart={e => e.stopPropagation()} onTouchEnd={e => e.stopPropagation()} onContextMenu={e => e.stopPropagation()}
-      onDoubleClick={e => { e.stopPropagation(); if (textual) onEdit(true); }}
+      onDoubleClick={e => { e.stopPropagation(); if (editable) onEdit(true); else if (o.kind === 'camera') goToSource(o); }}
       onPointerDown={e => onPointerDown(e, 'move')} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp}
       onKeyDown={e => {
         if (editing) return;
         e.stopPropagation();
         if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); remove(); window.dispatchEvent(new Event('meebi:focus-grid')); }
         else if (e.key === 'Escape') window.dispatchEvent(new Event('meebi:focus-grid'));
-        else if ((e.key === 'Enter' || e.key === 'F2') && textual) { e.preventDefault(); onEdit(true); }
+        else if ((e.key === 'Enter' || e.key === 'F2') && editable) { e.preventDefault(); onEdit(true); }
         else if (e.key.startsWith('Arrow')) { e.preventDefault(); const st = e.shiftKey ? 1 : 10; update({ x: Math.max(0, o.x + (e.key === 'ArrowLeft' ? -st : e.key === 'ArrowRight' ? st : 0)), y: Math.max(0, o.y + (e.key === 'ArrowUp' ? -st : e.key === 'ArrowDown' ? st : 0)) }, 'Move object'); }
         else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) useStore.getState().redo(); else useStore.getState().undo(); }
       }}>
-      {o.kind === 'picture' && o.src && <img src={o.src} alt={o.title ?? 'Picture'} draggable={false} className="h-full w-full select-none object-fill" style={{ border: o.stroke ? `2px solid ${o.stroke}` : undefined }} />}
+      {o.kind === 'picture' && o.src && <img src={o.src} alt={o.alt ?? o.title ?? 'Picture'} draggable={false} className="h-full w-full select-none object-fill" style={{ border: o.stroke ? `2px solid ${o.stroke}` : undefined }} />}
       {textual && <TextObject o={o} w={g.w * zoom} h={g.h * zoom} zoom={zoom} editing={editing} onDone={text => { onEdit(false); if (text !== (o.text ?? '')) update({ text }, 'Edit text'); }} />}
-      {o.kind === 'slicer' && <SlicerBody o={o} sheet={sheet} zoom={zoom} />}
+      {o.kind === 'slicer' && (o.pivot ? <PivotSlicerBody o={o} zoom={zoom} /> : <SlicerBody o={o} sheet={sheet} zoom={zoom} />)}
       {o.kind === 'timeline' && <TimelineBody o={o} sheet={sheet} zoom={zoom} />}
       {o.kind === 'button' && <SheetButton o={o} zoom={zoom} />}
+      {o.kind === 'smartart' && <SmartArtBody o={o} w={g.w * zoom} h={g.h * zoom} zoom={zoom} editing={editing} onDone={text => { onEdit(false); if (text !== (o.text ?? '')) update({ text }, 'Edit SmartArt text'); }} />}
+      {o.kind === 'camera' && <CameraBody o={draft ? { ...o, ...draft } : o} zoom={zoom} />}
       {selected && primary && !editing && (
         <>
           <div className="absolute z-[1] flex items-center gap-0.5 whitespace-nowrap rounded-md border border-slate-200 bg-white p-0.5 shadow" style={{ top: toolbarTop(pane, pos.top, pos.height), right: toolbarRight(pane, pos.left, pos.width, 300) }} onPointerDown={e => e.stopPropagation()}>
@@ -258,6 +314,27 @@ function ObjectBox({ o, sheet, zoom, pane, primary, selected, editing, onSelect,
                 )}
               </>
             )}
+            {o.kind === 'smartart' && (
+              <>
+                <select aria-label="SmartArt layout" className="h-7 rounded bg-slate-50 px-1 text-xs" value={o.layout ?? 'list'} onChange={e => update({ layout: e.target.value as SmartArtLayout }, 'Change SmartArt layout')}>
+                  {SMARTART_LAYOUTS.map(l => <option key={l.layout} value={l.layout}>{l.label}</option>)}
+                </select>
+                <Swatch title="Colour" value={o.fill} onPick={c => update({ fill: c ?? '#4472c4' }, 'SmartArt colour')} />
+                <Swatch title="Text colour" value={o.color} onPick={c => update({ color: c }, 'Text colour')} letter />
+                <select aria-label="Font size" className="h-7 rounded bg-slate-50 px-1 text-xs" value={o.fontSize ?? 12} onChange={e => update({ fontSize: +e.target.value }, 'Font size')}>
+                  {[8, 9, 10, 11, 12, 14, 16, 18, 20, 24].map(n => <option key={n} value={n}>{n}</option>)}
+                </select>
+                <MiniBtn title="Bold" on={o.bold} onClick={() => update({ bold: !o.bold }, 'Bold')}><Bold className="h-3.5 w-3.5" /></MiniBtn>
+                <MiniBtn title="Edit text (Enter)" onClick={() => onEdit(true)}><span className="px-0.5 text-[11px] font-semibold">Text</span></MiniBtn>
+              </>
+            )}
+            {o.kind === 'camera' && (
+              <>
+                <Swatch title="Outline" value={o.stroke} onPick={c => update({ stroke: c }, 'Picture outline')} ring />
+                <MiniBtn title="Go to the pictured cells" onClick={() => goToSource(o)}><Crosshair className="h-3.5 w-3.5" /></MiniBtn>
+                <MiniBtn title="Reset to the cells' size" onClick={() => resetCameraSize(sheet.id, o)}><Maximize2 className="h-3.5 w-3.5" /></MiniBtn>
+              </>
+            )}
             {interactive && <MiniBtn title="Clear filter" onClick={() => setSlicerFilter(sheet.id, o, null)}><FilterX className="h-3.5 w-3.5" /></MiniBtn>}
             <MiniBtn title="Bring to front" onClick={() => order(true)}><BringToFront className="h-3.5 w-3.5" /></MiniBtn>
             <MiniBtn title="Send to back" onClick={() => order(false)}><SendToBack className="h-3.5 w-3.5" /></MiniBtn>
@@ -269,6 +346,23 @@ function ObjectBox({ o, sheet, zoom, pane, primary, selected, editing, onSelect,
       )}
     </div>
   );
+}
+
+/** Select the cells a linked picture shows (on their own sheet). */
+function goToSource(o: SheetObject) {
+  const s = useStore.getState();
+  if (!o.range || !o.source || !s.wb.sheets.some(x => x.id === o.source)) return;
+  s.setActiveSheet(o.source);
+  s.select(o.source, { r: o.range.r1, c: o.range.c1 }, { r: o.range.r2, c: o.range.c2 });
+  window.dispatchEvent(new Event('meebi:focus-grid'));
+}
+
+function resetCameraSize(sheetId: string, o: SheetObject) {
+  const s = useStore.getState();
+  const src = s.wb.sheets.find(x => x.id === o.source);
+  if (!src || !o.range) return;
+  const pic = cameraPicture(src, o.range, () => null, () => '');
+  s.updateSheet(sheetId, sh => ({ ...sh, objects: (sh.objects ?? []).map(x => (x.id === o.id ? { ...x, w: pic.width, h: pic.height } : x)) }), 'Reset picture size');
 }
 
 function MiniBtn({ title, on, danger, onClick, children }: { title: string; on?: boolean; danger?: boolean; onClick: () => void; children: React.ReactNode }) {
@@ -343,6 +437,46 @@ function useCellReaders(sheetId: string) {
     const text = (r: number, c: number) => displayText(sh, r, c, value(r, c));
     return { value, text, gen };
   }, [engine, wb, gen, sheetId]);
+}
+
+/** A slicer connected to a PivotTable: the items of a source column; picking some filters the pivot. */
+function PivotSlicerBody({ o, zoom }: { o: SheetObject; zoom: number }) {
+  const def = useStore(s => s.wb.pivots.find(p => p.id === o.pivot));
+  const model = useStore(s => s.model);
+  const gen = useStore(s => s.gen);
+  const field = useMemo(() => (def && o.field ? { table: def.tableId, column: o.field } : null), [def?.tableId, o.field]); // eslint-disable-line react-hooks/exhaustive-deps
+  const items = useMemo(() => (field ? distinctValues(model, field) : []), [model, field, gen]); // eslint-disable-line react-hooks/exhaustive-deps
+  const crit = def?.filters.find(f => f.slicer && f.field.column === o.field && !f.field.dateLevel && f.values);
+  const picked = crit?.values ? new Set(crit.values) : null;
+  const [multi, setMulti] = useState(false);
+  const toggle = (k: string, add: boolean) => {
+    let next: Set<string>;
+    if (add || multi) { next = new Set(picked ?? items.map(i => i.key)); if (next.has(k)) next.delete(k); else next.add(k); }
+    else next = picked && picked.size === 1 && picked.has(k) ? new Set() : new Set([k]);
+    pivotSlicerFilter(o, next.size && next.size < items.length ? [...next] : null);
+  };
+  const fs = Math.max(10, 12 * zoom);
+  if (!def) return <div className="flex h-full items-center justify-center rounded-md border border-slate-300 bg-white p-2 text-center text-xs text-slate-500">The PivotTable for this slicer was deleted.</div>;
+  return (
+    <div className="flex h-full flex-col overflow-hidden rounded-md border border-slate-300 bg-white shadow-sm" style={{ fontSize: fs }}>
+      <div className="flex shrink-0 items-center gap-1 border-b border-slate-200 px-2 py-1">
+        <span className="min-w-0 flex-1 truncate font-semibold text-slate-700" title={`Filters ${def.name}`}>{o.title}</span>
+        <button type="button" data-slicer-item title="Multi-select" aria-pressed={multi} className={cx('rounded px-1 text-[11px]', multi ? 'bg-blue-600 text-white' : 'text-slate-500 hover:bg-slate-100')} onClick={() => setMulti(m => !m)}>☰</button>
+        <button type="button" data-slicer-item title="Clear filter" disabled={!picked} className="rounded p-0.5 text-slate-500 hover:bg-slate-100 disabled:opacity-30" onClick={() => pivotSlicerFilter(o, null)}><FilterX className="h-3.5 w-3.5" /></button>
+      </div>
+      <div className="min-h-0 flex-1 space-y-1 overflow-auto p-1.5">
+        {items.map(it => {
+          const on = !picked || picked.has(it.key);
+          return (
+            <button key={it.key} type="button" data-slicer-item onClick={e => toggle(it.key, e.ctrlKey || e.metaKey)}
+              className={cx('block w-full truncate rounded border px-2 py-1 text-left', on ? 'border-blue-300 bg-blue-100 text-blue-900' : 'border-slate-200 bg-white text-slate-400')}>
+              {it.label || '(Blank)'}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
 }
 
 function SlicerBody({ o, sheet, zoom }: { o: SheetObject; sheet: Sheet; zoom: number }) {
@@ -573,7 +707,7 @@ export function SymbolDialog({ onClose }: { onClose: () => void }) {
 
 /** Opens the matching dialog from Insert (kept here so the ribbon only fires events). */
 export function ObjectDialogs() {
-  const [d, setD] = useState<{ kind: 'sparkline'; type: Sparkline['type'] } | { kind: 'slicer' | 'timeline' | 'symbol' | 'headerFooter' } | null>(null);
+  const [d, setD] = useState<{ kind: 'sparkline'; type: Sparkline['type'] } | { kind: 'slicer' | 'timeline' | 'symbol' | 'headerFooter' | 'camera' } | null>(null);
   useEffect(() => {
     const h = (e: Event) => setD((e as CustomEvent).detail);
     window.addEventListener('meebi:object-dialog', h);
@@ -585,9 +719,10 @@ export function ObjectDialogs() {
   if (d.kind === 'sparkline') return <SparklineDialog type={d.type} onClose={close} />;
   if (d.kind === 'symbol') return <SymbolDialog onClose={close} />;
   if (d.kind === 'headerFooter') return <HeaderFooterDialog onClose={close} />;
+  if (d.kind === 'camera') return <CameraDialog onClose={close} onInsert={insertCamera} />;
   return <SlicerDialog kind={d.kind} onClose={close} />;
 }
 
-export function openObjectDialog(detail: { kind: 'sparkline'; type: Sparkline['type'] } | { kind: 'slicer' | 'timeline' | 'symbol' | 'headerFooter' }) {
+export function openObjectDialog(detail: { kind: 'sparkline'; type: Sparkline['type'] } | { kind: 'slicer' | 'timeline' | 'symbol' | 'headerFooter' | 'camera' }) {
   window.dispatchEvent(new CustomEvent('meebi:object-dialog', { detail }));
 }

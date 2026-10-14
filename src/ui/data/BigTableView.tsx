@@ -28,11 +28,13 @@ import { isDateFormat } from '../../engine/format';
 import type { BigSource } from '../../io/duck';
 import { setBigBridge, type BigBridge, type FindOptions } from '../../store/bigBridge';
 import { validationAt, checkValidation, errorStyleOf } from '../../engine/validation';
-import { bigRules, bigRuleStats, bigCellFormat } from './bigCondFormat';
+import { bigRules, bigRuleStats, bigCellFormat, bigFormulaText } from './bigCondFormat';
 import { currencyFormat, defaultCurrencyCode } from '../../engine/currency';
 import { insertChart } from '../grid/SheetCharts';
 import { appShortcut } from '../grid/appKeys';
-import type { BigEdit, CondOp } from '../../engine/types';
+import { measure } from '../grid/autofit';
+import type { BigEdit, CondFormat, CondOp } from '../../engine/types';
+import { cfTruthy } from '../grid/condFormat';
 
 const BASE_ROW_H = 24;
 const PAGE = 256;
@@ -327,11 +329,26 @@ export function BigTableView({ table }: { table: Table }) {
     ...Array<number>(SPARE_COLS).fill(Math.round(96 * zoom)),
   ], [big.columns, colWidths, dragW, table.c1, sheetOf?.hiddenCols, zoom]);
   /** Double-click a heading's edge: the column as wide as what is on screen in it, as on a sheet. */
-  const autofit = (j: number) => {
-    let n = big.columns[j].name.length + 3;
-    for (let p = first; p < Math.min(total, first + visible); p++) { const r = rowAt(p)?.r; if (r) n = Math.max(n, show(r[j] ?? null, j).length); }
-    const w = Math.min(480, Math.max(48, Math.round(n * 7 + 20)));
-    useStore.getState().commit('Column width', wb => ({ ...wb, sheets: wb.sheets.map(sh => (sh.id === table.sheetId ? { ...sh, colWidths: { ...sh.colWidths, [table.c1 + j]: w } } : sh)) }));
+  // double-clicking a column's edge fits it to its longest value in every row (DuckDB finds the candidates),
+  // and fits every selected column when the column is part of the selection, as on a sheet
+  const autofit = (j: number) => fitCols(rect && wholeCols && j >= rect.c1 && j <= rect.c2 ? Array.from({ length: Math.min(rect.c2, big.columns.length - 1) - rect.c1 + 1 }, (_, i) => rect.c1 + i) : [j]);
+  const fitCols = async (cols: number[]) => {
+    cols = cols.filter(k => k >= 0 && k < big.columns.length);
+    if (!cols.length) return;
+    const { queryFrame } = await import('../../io/duck');
+    const widths: Record<number, number> = {};
+    for (const k of cols) {
+      const col = big.columns[k], c = qid(col.name), t = qid(big.view);
+      const st = styleOf(k);
+      const font = `${st?.i ? 'italic ' : ''}${st?.b ? 'bold ' : ''}${st?.fs ? Math.round(st.fs * 1.1) : 12}px ${st?.ff ? `"${st.ff}", ` : ''}"Inter Variable", Inter, system-ui, sans-serif`;
+      let w = measure(col.name, 'bold 12px "Inter Variable", Inter, system-ui, sans-serif') + 44;
+      try {
+        const f = await queryFrame(`SELECT v FROM (SELECT ${c} AS v FROM ${t} WHERE ${c} IS NOT NULL ORDER BY length(CAST(${c} AS VARCHAR)) DESC LIMIT 40) UNION ALL SELECT max(${c}) FROM ${t} UNION ALL SELECT min(${c}) FROM ${t}`);
+        for (const row of f.rows) if (row[0] !== null && row[0] !== undefined) w = Math.max(w, measure(show(row[0] as Raw, k), font) + 20);
+      } catch { /* keep the heading's width */ }
+      widths[table.c1 + k] = Math.min(800, Math.max(48, Math.ceil(w)));
+    }
+    useStore.getState().commit(cols.length > 1 ? 'AutoFit columns' : 'AutoFit column', wb => ({ ...wb, sheets: wb.sheets.map(sh => (sh.id === table.sheetId ? { ...sh, colWidths: { ...sh.colWidths, ...widths } } : sh)) }));
   };
   const startResize = (e: React.MouseEvent, j: number) => {
     e.preventDefault(); e.stopPropagation();
@@ -378,10 +395,27 @@ export function BigTableView({ table }: { table: Table }) {
     void bigRuleStats(table, rules).then(m => { if (live) setRuleStats(m); }).catch(() => undefined);
     return () => { live = false; };
   }, [rules, open, bigVersion(big)]); // eslint-disable-line react-hooks/exhaustive-deps
+  // formula rules: the row's own cells swapped for its values, worked out like a sheet formula (one answer per text)
+  const formulaAnswers = useRef(new Map<string, boolean>());
+  useEffect(() => { formulaAnswers.current.clear(); }, [rules, bigVersion(big)]); // eslint-disable-line react-hooks/exhaustive-deps
+  const formulaHit = (pos: number, j: number, row: Raw[] | null) => (cf: Extract<CondFormat, { kind: 'formula' }>): boolean => {
+    const text = bigFormulaText(table, cf, pos, j, row, sheetOf?.name);
+    if (!text) return false;
+    const key = `${table.headerRow + 1 + pos}|${table.c1 + j}|${text}`;
+    let hit = formulaAnswers.current.get(key);
+    if (hit === undefined) {
+      const res = useStore.getState().engine.evaluateFormula(text, table.sheetId, table.headerRow + 1 + pos, table.c1 + j);
+      const v = res instanceof Matrix ? res.rows[0]?.[0] ?? null : res;
+      hit = cfTruthy(v);
+      if (formulaAnswers.current.size > 20_000) formulaAnswers.current.clear();
+      formulaAnswers.current.set(key, hit);
+    }
+    return hit;
+  };
   /** A cell's look: its column's format, then its conditional formatting. */
-  const cellLook = (c: number, v: Raw): { css: React.CSSProperties; icon?: { glyph: string; color: string } } => {
+  const cellLook = (c: number, v: Raw, pos = 0, row: Raw[] | null = null): { css: React.CSSProperties; icon?: { glyph: string; color: string } } => {
     if (c >= big.columns.length) return { css: {} };
-    const cf = rules.length ? bigCellFormat(table, rules, ruleStats, c, v) : null;
+    const cf = rules.length ? bigCellFormat(table, rules, ruleStats, c, v, formulaHit(pos, c, row)) : null;
     if (!cf) return { css: cssOf(c) };
     const css = cssOf(c, cf.style ? { ...(styleOf(c) ?? {}), ...cf.style } : styleOf(c));
     if (cf.bar) css.background = `linear-gradient(90deg, ${cf.bar.color}99 ${Math.round(cf.bar.pct * 100)}%, transparent ${Math.round(cf.bar.pct * 100)}%)`;
@@ -1094,6 +1128,7 @@ export function BigTableView({ table }: { table: Table }) {
     removeDuplicates,
     textToColumns,
     autoSum: fn => void autoSum(fn),
+    autoFit: cols => void fitCols(cols.map(c => c - table.c1)),
     type: typeIn,
     reveal,
   };
@@ -1107,7 +1142,7 @@ export function BigTableView({ table }: { table: Table }) {
       copy: c => tools.current!.copy(c), paste: t => tools.current!.paste(t),
       openFind: r => tools.current!.openFind(r), replace: (f, t, o) => tools.current!.replace(f, t, o),
       removeDuplicates: c => tools.current!.removeDuplicates(c), textToColumns: (c, d) => tools.current!.textToColumns(c, d),
-      autoSum: f => tools.current!.autoSum(f), type: t => tools.current!.type(t), reveal: () => tools.current!.reveal(),
+      autoSum: f => tools.current!.autoSum(f), autoFit: c => tools.current!.autoFit(c), type: t => tools.current!.type(t), reveal: () => tools.current!.reveal(),
     };
     setBigBridge(b);
     const sum = (e: Event) => { if (useStore.getState().activeSheetId === table.sheetId) tools.current!.autoSum((e as CustomEvent<string | undefined>).detail); };
@@ -1279,7 +1314,7 @@ export function BigTableView({ table }: { table: Table }) {
                 )}
                 <button type="button" title={`Sort, filter or change ${c.name}`} aria-label={`${c.name} menu`} onMouseDown={e => e.stopPropagation()} onClick={e => headMenu(e, j)}
                   className="shrink-0 rounded px-0.5 text-slate-400 opacity-0 hover:bg-slate-300 hover:text-slate-700 group-hover:opacity-100"><ChevronDown className="h-3 w-3" /></button>
-                <span role="separator" aria-label={`Resize ${c.name}`} title="Drag to resize" onMouseDown={e => startResize(e, j)} onClick={e => e.stopPropagation()} onDoubleClick={e => { e.stopPropagation(); autofit(j); }}
+                <span role="separator" aria-label={`Resize ${c.name}`} title="Drag to resize" onMouseDown={e => startResize(e, j)} onClick={e => e.stopPropagation()} onDoubleClick={e => { e.stopPropagation(); void autofit(j); }}
                   className="absolute right-0 top-0 h-full w-1.5 cursor-col-resize hover:bg-blue-400" />
               </div>
             ))}
@@ -1357,7 +1392,7 @@ export function BigTableView({ table }: { table: Table }) {
                       </div>
                     );
                   }
-                  const look = r && !spare ? cellLook(c, v) : { css: {} as React.CSSProperties };
+                  const look = r && !spare ? cellLook(c, v, i, r) : { css: {} as React.CSSProperties };
                   return (
                     <div key={c} data-active={here ? '1' : undefined} onMouseDown={e => cellDown(e, i, c)} onMouseEnter={() => cellEnter(i, c)} onDoubleClick={() => startEdit(i, c)} onContextMenu={e => cellMenu(e, i, c)}
                       className={cx('shrink-0 cursor-cell select-none truncate border-r border-slate-100 px-2 leading-6', multi && inRect(i, c) && !here && 'bg-blue-100/60', typeof v === 'number' && 'text-right tabular-nums', !r && 'text-slate-300', here && 'outline outline-2 -outline-offset-2 outline-blue-500')} style={{ ...stick(c), width: widths[c], ...zs, ...(noGrid ? { borderRightColor: 'transparent' } : {}), ...look.css, display: hiddenCol(c) ? 'none' : undefined }}>
