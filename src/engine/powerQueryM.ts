@@ -8,6 +8,8 @@ import type { Agg } from './types';
 import type { QueryStep, FilterOp, ColType } from './pipeline';
 import { describeQueryStep } from './pipeline';
 import type { SavedQuery, QuerySource } from './queries';
+import { parseM } from './mLang';
+import { describeM } from './mSteps';
 
 /** M text literal. */
 export const mText = (s: string) => `"${s.replace(/"/g, '""').replace(/\r?\n/g, '#(lf)')}"`;
@@ -231,6 +233,17 @@ export function mSourceSteps(src: QuerySource, ctx: MContext, problems: string[]
         case 'sqlite': problems.push('a SQLite file cannot be read by Power Query directly; its rows are kept as they were loaded'); return { steps: [step('Source', read, mText(where))], refreshable: false };
         default: return { steps: [step('Source', read, `Table.PromoteHeaders(Csv.Document(${contents}, [Delimiter = ",", Encoding = 65001, QuoteStyle = QuoteStyle.Csv]), [PromoteAllScalars = true])`)], refreshable: true };
       }
+    }
+    case 'm': {
+      // the person's own M: each of its let steps, as written
+      try {
+        const root = parseM(src.code);
+        if (root.t === 'let' && root.body.t === 'id' && root.body.name === root.binds[root.binds.length - 1].name) {
+          const words = describeM(src.code);
+          return { steps: root.binds.map((b, i) => step(b.name, words[i]?.english ?? 'M step', src.code.slice(b.e.s, b.e.en))), refreshable: true };
+        }
+      } catch (e) { problems.push(`the M code does not parse: ${(e as Error).message}`); }
+      return { steps: [step('Source', 'M code', src.code.trim())], refreshable: true };
     }
     case 'odata': {
       if (src.headers.some(h => h.secret)) problems.push('secret headers (API keys) are left empty; type them into Power Query');

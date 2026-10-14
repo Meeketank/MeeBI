@@ -60,7 +60,7 @@ function DialogSwitch() {
     case 'web': return <WebDataDialog onClose={close} />;
     case 'fx': return <ExchangeRatesDialog onClose={close} />;
     case 'getData': return <GetDataDialog onClose={close} initial={(dialog.payload as { view?: Parameters<typeof GetDataDialog>[0]['initial'] } | undefined)?.view} />;
-    case 'queryEditor': return <QueryEditor onClose={close} initial={(dialog.payload as { query: SavedQuery }).query} />;
+    case 'queryEditor': return <QueryEditor onClose={close} initial={(dialog.payload as { query: SavedQuery }).query} startAdvanced={(dialog.payload as { advanced?: boolean }).advanced} />;
     case 'bigData': return <BigDataDialog onClose={close} files={(dialog.payload as { files?: File[] } | undefined)?.files} />;
     case 'queries': return <QueriesDialog onClose={close} />;
     case 'anomalies': return <AnomalyDialog onClose={close} />;

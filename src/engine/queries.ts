@@ -38,7 +38,9 @@ export type QuerySource =
   | { kind: 'file'; fileName: string; format: DataFormat; recordsPath?: string; table?: string; expand?: boolean }
   /** a file at a web address: CSV, JSON, XML, Parquet, SQLite, Excel online or Google Sheets */
   | { kind: 'link'; url: string; format: DataFormat | 'auto'; recordsPath?: string; table?: string; expand?: boolean }
-  | { kind: 'odata'; url: string; headers: HttpHeader[]; maxPages: number; expand?: boolean };
+  | { kind: 'odata'; url: string; headers: HttpHeader[]; maxPages: number; expand?: boolean }
+  /** Power Query M typed or pasted into the Advanced Editor, run by MeeBI's M interpreter */
+  | { kind: 'm'; code: string };
 
 export type DataFormat = 'csv' | 'json' | 'xml' | 'parquet' | 'excel' | 'sqlite';
 
@@ -57,7 +59,7 @@ export interface SavedQuery {
 
 export const SOURCE_LABEL: Record<QuerySource['kind'], string> = {
   table: 'Workbook table', rest: 'REST API', graphql: 'GraphQL API', folder: 'Folder', bigfile: 'Big file (DuckDB)', database: 'Database',
-  file: 'File', link: 'Web file', odata: 'OData feed',
+  file: 'File', link: 'Web file', odata: 'OData feed', m: 'M code',
 };
 
 export const DB_LABEL: Record<DbKind, string> = { postgres: 'PostgreSQL', mysql: 'MySQL / MariaDB', sqlserver: 'SQL Server', sqlite: 'SQLite' };
@@ -73,6 +75,7 @@ export function describeSource(s: QuerySource): string {
     case 'file': return `${s.fileName}${s.table ? `, ${s.table}` : ''}`;
     case 'link': return `${s.url}${s.table ? `, ${s.table}` : ''}`;
     case 'odata': return s.url;
+    case 'm': { const n = (s.code.match(/^\s*(?:#"(?:[^"]|"")*"|[A-Za-z_][\w.]*)\s*=(?!>)/gm) ?? []).length; return n > 1 ? `${n} steps of M` : 'M expression'; }
     case 'database': return `${DB_LABEL[s.conn.kind]} ${s.conn.kind === 'sqlite' ? s.conn.file ?? '' : `${s.conn.host ?? ''}/${s.conn.database ?? ''}`}${s.table ? `, ${s.table}` : ''}`;
   }
 }
