@@ -145,7 +145,7 @@ export type ShapeKind = 'rect' | 'roundRect' | 'ellipse' | 'triangle' | 'rightTr
 /** Something floating over the cells, positioned in unzoomed pixels from A1 like a chart. */
 export interface SheetObject {
   id: string;
-  kind: 'shape' | 'textbox' | 'wordart' | 'picture' | 'slicer' | 'timeline' | 'button';
+  kind: 'shape' | 'textbox' | 'wordart' | 'picture' | 'slicer' | 'timeline' | 'button' | 'smartart' | 'camera';
   /** buttons: the automation they run */
   automation?: string;
   x: number; y: number; w: number; h: number;
@@ -160,7 +160,11 @@ export interface SheetObject {
   align?: 'left' | 'center' | 'right';
   /** pictures: a data: URL */
   src?: string;
-  /** slicers and timelines: the data (header row first) and the absolute column they filter */
+  /** SmartArt: how its items are laid out (the items are `text`, one per line, tabs for levels) */
+  layout?: 'list' | 'process' | 'cycle' | 'hierarchy';
+  /** camera (linked picture): the sheet the pictured `range` is on */
+  source?: string;
+  /** slicers and timelines: the data (header row first) and the absolute column they filter; cameras: the cells pictured */
   range?: Range;
   col?: number;
   title?: string;
@@ -587,6 +591,8 @@ export interface Workbook {
   automations?: Automation[];
   /** Watch Window: cells whose values are kept in view while working elsewhere */
   watches?: { sheetId: string; r: number; c: number }[];
+  /** Paginated reports: printable multi-page tables and matrices (see engine/paginated.ts) */
+  paginatedReports?: import('./paginated').PaginatedSpec[];
   version: number;          // file format version
 }
 

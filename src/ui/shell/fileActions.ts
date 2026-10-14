@@ -17,6 +17,8 @@ import { buildPowerBiProject } from '../../io/powerbi';
 import { makeZip } from '../../io/zip';
 import { PALETTE } from '../report/visualData';
 import { objectSvg, slicerValues, timelinePeriods } from '../../engine/objects';
+import { smartArtSvgParts } from '../../engine/smartart';
+import { cameraPicture, cameraSvgParts } from '../../engine/camera';
 import { displayText } from '../grid/geometry';
 import { nextFrame } from './Loading';
 import type { SheetObject, Sheet } from '../../engine/types';
@@ -186,7 +188,14 @@ async function objectToPng(o: SheetObject, sheet: Sheet): Promise<string | null>
   const items = o.range && o.col !== undefined
     ? o.kind === 'slicer' ? slicerValues(o.range, o.col, text) : o.kind === 'timeline' ? timelinePeriods(o.range, o.col, value, text, 'months').map(p => p.label) : []
     : [];
-  const svg = objectSvg(o, items);
+  let body = '';
+  if (o.kind === 'smartart') body = smartArtSvgParts(o.layout ?? 'list', o.text ?? '', o.w, o.h, o);
+  if (o.kind === 'camera' && o.range) {
+    const src = useStore.getState().wb.sheets.find(x => x.id === o.source) ?? sheet;
+    const v = (r: number, c: number) => engine.getValue(src.id, r, c);
+    body = cameraSvgParts(cameraPicture(src, o.range, v, (r, c) => displayText(src, r, c, v(r, c))), o.w, o.h, src.showGridlines !== false);
+  }
+  const svg = objectSvg(o, items, body);
   return drawToPng('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg), o.w, o.h);
 }
 

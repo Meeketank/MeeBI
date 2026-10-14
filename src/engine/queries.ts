@@ -40,7 +40,7 @@ export type QuerySource =
   | { kind: 'link'; url: string; format: DataFormat | 'auto'; recordsPath?: string; table?: string; expand?: boolean }
   | { kind: 'odata'; url: string; headers: HttpHeader[]; maxPages: number; expand?: boolean };
 
-export type DataFormat = 'csv' | 'json' | 'xml' | 'parquet' | 'excel' | 'sqlite';
+export type DataFormat = 'csv' | 'json' | 'xml' | 'parquet' | 'excel' | 'sqlite' | 'pdf';
 
 export interface SavedQuery {
   id: string;

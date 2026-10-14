@@ -19,7 +19,8 @@ import { toggleSplit } from './SplitGrid';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { useDataNav } from '../data/ModelTools';
-import { CalendarDays } from 'lucide-react';
+import { CalendarDays, Camera, FileText, BookOpenText, Network } from 'lucide-react';
+import { layoutSmartArt, parseSmartArtText, SMARTART_LAYOUTS, type SmartArtLayout } from '../../engine/smartart';
 import { IconBtn, Menu, MenuTrigger, ColorButton, cx, type MenuItem } from '../common';
 import { FORMAT_PRESETS, adjustDecimals, describeFormat } from '../../engine/format';
 import { currencyFormat, parseCurrencyFormat, defaultCurrencyCode } from '../../engine/currency';
@@ -43,7 +44,7 @@ import { FinanceRibbon } from '../finance/FinanceRibbon';
 import { CHART_TYPES, CHART_FAMILIES } from './chartConfig';
 import { ChartThumb } from './ChartThumb';
 import { importIntoWorkbook } from '../shell/fileActions';
-import { insertShape, insertTextBox, insertWordArt, insertPicture, openObjectDialog, WORDART_STYLES } from './SheetObjects';
+import { insertShape, insertTextBox, insertWordArt, insertPicture, openObjectDialog, WORDART_STYLES, insertSmartArt } from './SheetObjects';
 import { SHAPES, shapePath } from '../../engine/objects';
 import type { ShapeKind, Sparkline } from '../../engine/types';
 import { finishRecording } from '../shell/recording';
@@ -99,6 +100,18 @@ function cellStyleGallery(currency: string): { group: string; items: StyleItem[]
 
 function ShapeIcon({ kind }: { kind: ShapeKind }) {
   return <svg width="20" height="14" viewBox="-1 -1 22 16" aria-hidden="true">{kind === 'line' ? <path d="M0,7 L20,7" stroke="#2f5597" strokeWidth="1.6" /> : <path d={shapePath(kind, 20, 14)} fill="#dbe5f5" stroke="#2f5597" strokeWidth="1.2" />}</svg>;
+}
+
+/** A thumbnail of a SmartArt layout, drawn by the same layout code as the real thing. */
+function SmartArtIcon({ layout }: { layout: SmartArtLayout }) {
+  const sample = layout === 'hierarchy' ? 'a\n\tb\n\tc' : 'a\nb\nc';
+  const { nodes, links } = layoutSmartArt(layout, parseSmartArtText(sample), 90, 60);
+  return (
+    <svg width="22" height="15" viewBox="0 0 90 60" aria-hidden="true">
+      {links.map((l, i) => <path key={i} d={l.d} fill={l.arrow ? '#2f5597' : 'none'} stroke={l.arrow ? 'none' : '#2f5597'} strokeWidth={3} />)}
+      {nodes.map((n, i) => <path key={i} d={shapePath(n.shape, n.w, n.h)} transform={`translate(${n.x},${n.y})`} fill="#dbe5f5" stroke="#2f5597" strokeWidth={3} />)}
+    </svg>
+  );
 }
 
 const FONTS = ['Inter', 'Arial', 'Calibri', 'Cambria', 'Courier New', 'Georgia', 'Segoe UI', 'Tahoma', 'Times New Roman', 'Verdana'];
@@ -474,6 +487,14 @@ export function Ribbon() {
                 { header: g } as MenuItem,
                 ...SHAPES.filter(x => x.group === g).map(x => ({ label: x.label, icon: <ShapeIcon kind={x.kind} />, onClick: () => insertShape(x.kind) })),
               ])} />
+              <Menu trigger={o => <MenuTrigger open={o} label="SmartArt" icon={<Network className="h-4 w-4" />} compact />} items={[
+                { header: 'SmartArt' } as MenuItem,
+                ...SMARTART_LAYOUTS.map(l => ({ label: `${l.label}: ${l.note.toLowerCase()}`, icon: <SmartArtIcon layout={l.layout} />, onClick: () => insertSmartArt(l.layout) })),
+              ]} />
+              <RibbonBig icon={<Camera className="h-4 w-4" />} label="Camera" title="Linked picture: a live picture of a range that changes when its cells do" onClick={() => openObjectDialog({ kind: 'camera' })} />
+            </Group>
+            <Group label="Reports">
+              <RibbonBig icon={<BookOpenText className="h-4 w-4" />} label="Paginated report" title="A printable multi-page table or matrix with row groups, subtotals, page numbers and headings on every page" onClick={() => ui.open('paginated')} />
             </Group>
             <Group label="Sparklines">
               <RibbonBig icon={<LineChart className="h-4 w-4" />} label="Line" title="Line sparklines: a tiny line chart in a cell for each row" onClick={() => openObjectDialog({ kind: 'sparkline', type: 'line' })} />
@@ -547,6 +568,7 @@ export function Ribbon() {
             </Group>
             <Group label="Print">
               <RibbonBig icon={<Printer className="h-4 w-4" />} label="Print preview" title="Print preview (Ctrl+P)" onClick={() => ui.open('print')} />
+              <RibbonBig icon={<BookOpenText className="h-4 w-4" />} label="Paginated report" title="Print a table as pages with row groups, subtotals, page numbers and headings on every page" onClick={() => ui.open('paginated')} />
             </Group>
           </>
         )}
@@ -580,6 +602,7 @@ export function Ribbon() {
             <Group label="Get data">
               <RibbonBig icon={<DatabaseZap className="h-4 w-4" />} label="Get data" title="Connect a folder, database, REST or GraphQL API, big file or Parquet, and shape it with applied steps" onClick={() => ui.open('getData')} />
               <RibbonBig icon={<Upload className="h-4 w-4" />} label="Import file" onClick={() => importIntoWorkbook()} />
+              <RibbonBig icon={<FileText className="h-4 w-4" />} label="From PDF" title="Find the tables in a PDF, pick one and load it" onClick={() => ui.open('getData', { view: 'pdf' })} />
               <RibbonBig icon={<Globe className="h-4 w-4" />} label="From web" title="Load a table from a link (Google Sheets, CSV, JSON API); it refreshes when you ask" onClick={() => ui.open('web')} />
               <RibbonBig icon={<HardDrive className="h-4 w-4" />} label="Big data" title="Query CSV, Parquet or JSON files with millions of rows using SQL (DuckDB), then load the result" onClick={() => ui.open('bigData')} />
             </Group>

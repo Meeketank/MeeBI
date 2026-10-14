@@ -6,7 +6,7 @@ import { createPortal } from 'react-dom';
 import {
   Search, Sheet as SheetIcon, Database, LayoutGrid, BarChart3, Wand2, Lightbulb, Stethoscope, Bell, MessageSquare, History, Printer, Download, Save,
   FolderOpen, Upload, Plus, Sparkles, Keyboard, Code2, Play, Layers, Table2, FunctionSquare, RefreshCw, Filter, Snowflake, Eye, ArrowRight, Calculator,
-  Globe, ClipboardPaste,
+  Globe, ClipboardPaste, FileText, BookOpenText, Network, Camera,
 } from 'lucide-react';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
@@ -22,6 +22,8 @@ import { portalShield, dateStamp } from '../common';
 import { finishRecording } from './recording';
 import { translateMore } from '../../macros/more-english';
 import { SAMPLES } from '../../io/samples';
+import { insertSmartArt, openObjectDialog } from '../grid/SheetObjects';
+import { SMARTART_LAYOUTS } from '../../engine/smartart';
 
 
 interface Command { id: string; group: string; label: string; hint?: string; icon: ReactNode; keywords?: string; run: () => void }
@@ -69,6 +71,11 @@ function buildCommands(): Command[] {
     { id: 'versions', group: 'File', label: 'Version history', icon: <History className={ic} />, keywords: 'restore snapshot backup', run: () => ui.open('versions') },
     { id: 'new', group: 'File', label: 'New workbook', icon: <Plus className={ic} />, run: () => s.newWorkbook() },
     { id: 'sample', group: 'File', label: 'Open the sample workbook', icon: <Sparkles className={ic} />, run: () => openSample() },
+    { id: 'pdfData', group: 'Data', label: 'Get data from PDF', hint: 'find the tables in a PDF and load one', icon: <FileText className={ic} />, keywords: 'pdf import extract table statement invoice text layer', run: () => ui.open('getData', { view: 'pdf' }) },
+    { id: 'paginated', group: 'File', label: 'Paginated report: print a table or matrix as pages', hint: 'groups, subtotals, page numbers', icon: <BookOpenText className={ic} />, keywords: 'report builder print pdf pages subtotal group header footer matrix', run: () => ui.open('paginated') },
+    ...(s.wb.paginatedReports ?? []).map(r => ({ id: `paginated:${r.id}`, group: 'File', label: `Open paginated report: ${r.name}`, icon: <BookOpenText className={ic} />, keywords: 'print report pages', run: () => ui.open('paginated', { id: r.id }) })),
+    ...SMARTART_LAYOUTS.map(l => ({ id: `smartart:${l.layout}`, group: 'Sheet', label: `Insert SmartArt: ${l.label.toLowerCase()}`, hint: l.note, icon: <Network className={ic} />, keywords: 'diagram smartart org chart process cycle list flow', run: () => { s.setView('sheet'); insertSmartArt(l.layout); } })),
+    { id: 'camera', group: 'Sheet', label: 'Camera: insert a linked picture of a range', hint: 'updates when the cells change', icon: <Camera className={ic} />, keywords: 'camera linked picture snapshot live image range', run: () => { s.setView('sheet'); openObjectDialog({ kind: 'camera' }); } },
     { id: 'pasteData', group: 'Data', label: 'Paste data into sheet', hint: 'turn unformatted text, emails or tables into a clean sheet', icon: <ClipboardPaste className={ic} />, run: () => ui.open('pasteData') },
     { id: 'autoformat', group: 'Sheet', label: 'Auto-format this sheet', hint: 'tidy layout, formats, widths', icon: <Sparkles className={ic} />, keywords: 'format tidy clean layout blank rows widths', run: () => { s.setView('sheet'); const ch = useStore.getState().autoFormat(); useStore.getState().toast(ch.length ? `Auto-format: ${ch.join(', ')}.` : 'This sheet is already tidy.', 'success'); } },
     { id: 'chart', group: 'Sheet', label: 'Insert recommended chart from selection', hint: 'Alt+F1', icon: <BarChart3 className={ic} />, run: () => { s.setView('sheet'); insertChart('recommended'); } },
