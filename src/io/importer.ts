@@ -21,12 +21,14 @@ import { readBigXlsx, type Progress } from './fastXlsx';
 import { parseChartXml, drawingCharts, toSheetChart } from './xlsxCharts';
 import { readTotals } from './xlsxTables';
 import { readLevels } from './xlsxOutline';
+import { readThreadedComments, readPersons } from './xlsxThreaded';
+import { readSheetPivots, pivotAreas, placeImportedPivots, type ImportedPivot } from './xlsxPivotImport';
 import { unwrapGoogleFormulas } from './xlsxFormulas';
 import { registry } from '../engine/formula/functions';
 import { GOOGLE_ONLINE } from '../engine/formula/functions-google';
 
 export interface ImportedTable { sheetName: string; range: Range; name?: string; totals?: Record<string, TotalFn> }
-export interface ImportResult { sheets: Sheet[]; tables: ImportedTable[]; warnings: string[]; names?: NamedRange[]; /** VBA project of an .xlsm (base64), kept to write back */ vbaProject?: string; /** Protect Workbook (structure) */ workbookProtection?: WorkbookProtection }
+export interface ImportResult { sheets: Sheet[]; tables: ImportedTable[]; warnings: string[]; names?: NamedRange[]; /** VBA project of an .xlsm (base64), kept to write back */ vbaProject?: string; /** Protect Workbook (structure) */ workbookProtection?: WorkbookProtection; /** Excel PivotTables, placed when the workbook is put together */ pivots?: ImportedPivot[] }
 
 /** Sheet protection (with its password hash and options) and Allow Edit Ranges read from the file. */
 function applyProtection(sheet: Sheet, ex: SheetExtras) {
@@ -438,6 +440,9 @@ export function importSpreadsheet(buf: Uint8Array, dateOrder: 'dmy' | 'mdy' = 'd
   const taken: string[] = [];
   const byOrigName = new Map<string, Sheet>();
   const drawings: { sheet: Sheet; path: string }[] = [];
+  const pivotParts: { sheetPath: string; sheetXml: string; rels: Record<string, string>; name: string }[] = [];
+  const personsTarget = Object.values(wbRels).find(t => /persons?\/person\d*\.xml$/i.test(t));
+  const persons = readPersons(personsTarget ? fileText(files, resolvePath('xl/workbook.xml', personsTarget)) : null);
 
   wb.SheetNames.forEach((sname, si) => {
     const ws = wb.Sheets[sname];
@@ -519,6 +524,15 @@ export function importSpreadsheet(buf: Uint8Array, dateOrder: 'dmy' | 'mdy' = 'd
       const dvs = parseValidations(sheetXml);
       if (dvs.length) sheet.validations = dvs;
       const sheetRels = relsMap(fileText(files, sheetPath.replace(/([^/]+)$/, '_rels/$1.rels')));
+      // threaded comments (Excel 365) replace the plain notes Excel writes for them
+      for (const t of Object.values(sheetRels).filter(t => /threadedComment\d*\.xml$/i.test(t))) {
+        const tx = fileText(files, resolvePath(sheetPath, t));
+        const threads = tx ? readThreadedComments(tx, persons) : {};
+        for (const k of Object.keys(threads)) if (sheet.notes) delete sheet.notes[k];
+        if (Object.keys(threads).length) sheet.comments = { ...(sheet.comments ?? {}), ...threads };
+      }
+      if (sheet.notes && !Object.keys(sheet.notes).length) delete sheet.notes;
+      if (Object.values(sheetRels).some(t => /pivotTable\d*\.xml$/i.test(t))) pivotParts.push({ sheetPath, sheetXml, rels: sheetRels, name });
       for (const m of sheetXml.matchAll(/<drawing\b[^>]*r:id="([^"]+)"/g)) if (sheetRels[m[1]]) drawings.push({ sheet, path: resolvePath(sheetPath, sheetRels[m[1]]) });
       for (const m of sheetXml.matchAll(/<tablePart\b[^>]*r:id="([^"]+)"/g)) {
         const t = sheetRels[m[1]];
@@ -555,14 +569,17 @@ export function importSpreadsheet(buf: Uint8Array, dateOrder: 'dmy' | 'mdy' = 'd
     }
   }
 
-  return { ...finishImport(sheets, tables, warnings, dateOrder), names: workbookNames(wb), vbaProject: vbaOf(files, warnings), workbookProtection: parseWorkbookProtection(fileText(files, 'xl/workbook.xml')) };
+  // PivotTables: read now, placed over their source when the workbook is put together
+  const pivots = pivotParts.flatMap(p => readSheetPivots(path => fileText(files, path), p.sheetPath, p.sheetXml, p.rels, p.name, n => byOrigName.get(n.toLowerCase())?.name, resolvePath));
+
+  return { ...finishImport(sheets, tables, warnings, dateOrder, pivots), ...(pivots.length ? { pivots } : {}), names: workbookNames(wb), vbaProject: vbaOf(files, warnings), workbookProtection: parseWorkbookProtection(fileText(files, 'xl/workbook.xml')) };
 }
 
 /** Tables the file doesn't define are found, and numbers or dates stored as text become real ones. */
-function finishImport(sheets: Sheet[], tables: ImportedTable[], warnings: string[], dateOrder: 'dmy' | 'mdy'): { sheets: Sheet[]; tables: ImportedTable[]; warnings: string[] } {
-  // auto-detect tables where the file defines none
+function finishImport(sheets: Sheet[], tables: ImportedTable[], warnings: string[], dateOrder: 'dmy' | 'mdy', pivots: ImportedPivot[] = []): { sheets: Sheet[]; tables: ImportedTable[]; warnings: string[] } {
+  // auto-detect tables where the file defines none (the cells a PivotTable fills are not a table)
   for (const s of sheets) {
-    const existing = tables.filter(t => t.sheetName === s.name).map(t => t.range);
+    const existing = [...tables.filter(t => t.sheetName === s.name).map(t => t.range), ...pivotAreas(pivots, s.name)];
     for (const d of detectTables(s, existing)) {
       const cells = (d.range.r2 - d.range.r1 + 1) * (d.range.c2 - d.range.c1 + 1);
       if (cells < 4) continue;
@@ -621,6 +638,7 @@ export function mergeImport(base: Workbook, res: ImportResult, replace: boolean)
     const have = new Set((wb.names ?? []).map(n => n.name.toLowerCase()));
     wb = { ...wb, names: [...(wb.names ?? []), ...res.names.filter(n => !have.has(n.name.toLowerCase()))] };
   }
+  if (res.pivots?.length) { const placed = placeImportedPivots(wb, res.pivots, n => nameMap.get(n) ?? n); wb = placed.wb; res.warnings.push(...placed.warnings.filter(w => !res.warnings.includes(w))); }
   if (!wb.sheets.length) wb = { ...wb, sheets: [createSheet('Sheet1')] };
   // a workbook always keeps one visible sheet
   if (wb.sheets.every(s => s.hidden)) wb = { ...wb, sheets: wb.sheets.map((s, i) => (i === 0 ? { ...s, hidden: undefined } : s)) };

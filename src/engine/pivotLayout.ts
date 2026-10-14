@@ -84,7 +84,7 @@ export function layoutPivot(model: Model, def: PivotDef, res: PivotResult = runP
   // report filters on top, a blank row under them (slicers show their own filters)
   let fr = 0;
   def.filters.forEach((f, k) => {
-    if (f.slicer) return;
+    if (f.slicer || f.axis) return;
     put(fr, 0, model.fieldLabel(f.field), { b: true });
     put(fr, 1, filterCaption(model, f), { bg: '#f1f5f9' });
     block.filters.push({ r: fr, c: 1, index: k });

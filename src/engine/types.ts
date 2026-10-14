@@ -276,9 +276,9 @@ export interface SheetChart {
 }
 
 /** One message in a threaded comment. `at` is a JS timestamp. */
-export interface CommentReply { id: string; author: string; text: string; at: number }
+export interface CommentReply { id: string; author: string; text: string; at: number; /** people @mentioned in the text */ mentions?: string[] }
 /** A comment conversation on a cell: the first reply starts it; resolved threads stay but are greyed out. */
-export interface CommentThread { id: string; replies: CommentReply[]; resolved?: boolean }
+export interface CommentThread { id: string; replies: CommentReply[]; resolved?: boolean; /** the person it is assigned to */ assignee?: string }
 
 export type ValidationRule =
   | { kind: 'list'; source: string }                       // "a,b,c" or "=Sheet1!A1:A9" / "=Table[Col]"
@@ -488,6 +488,7 @@ export interface VisualFilter {
   op?: CondOp; value?: string; value2?: string;
   group?: boolean;                    // set by the visual's own rows and columns (ALLSELECTED removes only these)
   slicer?: boolean;                   // set by a slicer on a sheet (a PivotTable shows it on the slicer, not as a report filter)
+  axis?: boolean;                     // hides items of a PivotTable row or column field (Excel's Row Labels filter), not a report filter
   /** Top N filter: keep the N (or the bottom N) values of the field ranked by another field or measure */
   topN?: { n: number; by: FieldRef; bottom?: boolean };
 }

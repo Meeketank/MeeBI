@@ -35,6 +35,7 @@ import { DaxEnglishDialog } from '../data/DaxEnglish';
 import { SubtotalDialog, ConsolidateDialog, ForecastSheetDialog } from './DataWizards';
 import { ProtectSheetDialog, ProtectWorkbookDialog, AllowEditRangesDialog, UnlockRangeDialog, FilterViewsDialog } from './ProtectionDialogs';
 import { CustomViewsDialog, AccessibilityPane } from './SheetViewTools';
+import { CompareDialog } from './CompareDialog';
 
 const EMPTY: never[] = [];
 
@@ -81,6 +82,7 @@ function DialogSwitch() {
     case 'forecastSheet': return <ForecastSheetDialog onClose={close} />;
     case 'customViews': return <CustomViewsDialog onClose={close} />;
     case 'accessibility': return <AccessibilityPane onClose={close} />;
+    case 'compare': return <CompareDialog onClose={close} />;
     case 'pasteData': return <PasteDataDialog onClose={close} initialText={(dialog.payload as { text?: string } | undefined)?.text} />;
     case 'workbookDoc': return <WorkbookDocDialog onClose={close} format={(dialog.payload as { format?: 'xlsx' | 'pdf' | 'md' } | undefined)?.format} />;
     default: return null;

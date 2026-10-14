@@ -74,7 +74,7 @@ export async function openFile(file: File) {
     s.openWorkbook(wb);
     if (big) { ui.setLoading({ done: 0.97, stage: 'Tidying headings, formats and widths' }); await nextFrame(); }
     // self-formatting: tidy each imported sheet (empty rows on top, header, formats, widths)
-    const tidied = wb.sheets.map(sh => useStore.getState().autoFormat(sh.id)).filter(c => c.length);
+    const tidied = wb.sheets.filter(sh => !wb.pivots.some(p => p.place?.sheetId === sh.id)).map(sh => useStore.getState().autoFormat(sh.id)).filter(c => c.length);
     if (tidied.length) useStore.setState({ undoStack: [] });   // a fresh import starts with a clean history
     if (big) { ui.setLoading({ done: 1, stage: 'Ready' }); await nextFrame(); ui.setLoading(null); }
     const n = wb.tables.length;

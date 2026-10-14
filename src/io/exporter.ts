@@ -19,6 +19,7 @@ import { Model } from '../engine/model';
 import { toFileFormula, markDynamicArrays, addDefinedNames } from './xlsxFormulas';
 import { planTables, addTableParts } from './xlsxTables';
 import { outlineXml } from './xlsxOutline';
+import { addThreadedComments } from './xlsxThreaded';
 
 export function structToA1(formula: string, wb: Workbook, engine: CalcEngine, host: Sheet, row: number, col: number): string {
   return mapRefs(formula, r => r, (st: StructInfo, text: string) => {
@@ -262,7 +263,7 @@ export async function exportXlsx(wb: Workbook, engine: CalcEngine, opts: ExportO
     charts.helperRows.forEach((row, r) => row.forEach((v, c) => { if (v !== null && v !== undefined && v !== '') ws.getCell(r + 1, c + 1).value = v as never; }));
   }
   let buf: BlobPart = await book.xlsx.writeBuffer() as ArrayBuffer;
-  if (wb.sheets.some(sh => sh.sparklines?.length) || charts.plans.length || pivots.some(p => p.native) || [...dynamic.values()].some(x => x.size) || otherNames.length || tables.length || wb.sheets.some(sh => sh.rowLevels || sh.colLevels || needsProtectionXml(sh)) || wb.protection?.structure) {
+  if (wb.sheets.some(sh => sh.sparklines?.length) || charts.plans.length || pivots.some(p => p.native) || [...dynamic.values()].some(x => x.size) || otherNames.length || tables.length || wb.sheets.some(sh => sh.rowLevels || sh.colLevels || needsProtectionXml(sh)) || wb.protection?.structure || wb.sheets.some(sh => Object.keys(sh.comments ?? {}).length)) {
     const JSZip = ((await import('jszip')) as unknown as { default: typeof import('jszip') }).default;
     const zip = await JSZip.loadAsync(buf as ArrayBuffer);
     await addSparklines(zip, wb);
@@ -272,6 +273,7 @@ export async function exportXlsx(wb: Workbook, engine: CalcEngine, opts: ExportO
     await markDynamicArrays(zip, dynamic);
     await addDefinedNames(zip, otherNames);
     await addTableParts(zip, tables);
+    await addThreadedComments(zip, wb.sheets);
     for (const [i, sh] of wb.sheets.entries()) {
       const f = zip.file(`xl/worksheets/sheet${i + 1}.xml`);
       if (f && (sh.rowLevels || sh.colLevels)) zip.file(`xl/worksheets/sheet${i + 1}.xml`, outlineXml(await f.async('string'), sh));

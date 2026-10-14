@@ -23,7 +23,7 @@ import { toggleSplit } from './SplitGrid';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { useDataNav } from '../data/ModelTools';
-import { CalendarDays, CheckSquare } from 'lucide-react';
+import { CalendarDays, CheckSquare, FileDiff, UserCheck } from 'lucide-react';
 import { IconBtn, Menu, MenuTrigger, ColorButton, cx, type MenuItem } from '../common';
 import { FORMAT_PRESETS, adjustDecimals, describeFormat } from '../../engine/format';
 import { currencyFormat, parseCurrencyFormat, defaultCurrencyCode } from '../../engine/currency';
@@ -661,6 +661,10 @@ export function Ribbon() {
               <RibbonBig icon={<MessageSquarePlus className="h-4 w-4 text-violet-600" />} label={sheet.comments?.[`${anchor.r}:${anchor.c}`] ? 'Reply' : 'New comment'} title="Threaded comment (Ctrl+Alt+M)"
                 onClick={() => window.dispatchEvent(new CustomEvent('meebi:open-comment', { detail: { r: anchor.r, c: anchor.c, compose: !sheet.comments?.[`${anchor.r}:${anchor.c}`] } }))} />
               <RibbonBig icon={<MessagesSquare className="h-4 w-4" />} label="Show comments" onClick={() => ui.open('comments')} />
+              <RibbonBig icon={<UserCheck className="h-4 w-4 text-violet-600" />} label="Assign to…" disabled={!sheet.comments?.[`${anchor.r}:${anchor.c}`]} title="Assign this cell's comment to someone (or type @name in a comment)"
+                onClick={() => { void askText('Assign this comment to', sheet.comments?.[`${anchor.r}:${anchor.c}`]?.assignee ?? '', 'Type a name, or leave it empty to unassign.').then(who => { if (who !== null) s().assignComment(sheet.id, anchor.r, anchor.c, who.trim() || null); }); }} />
+              <RibbonBig icon={<ListChecks className="h-4 w-4" />} label={sheet.comments?.[`${anchor.r}:${anchor.c}`]?.resolved ? 'Reopen' : 'Resolve'} disabled={!sheet.comments?.[`${anchor.r}:${anchor.c}`]}
+                onClick={() => s().resolveComment(sheet.id, anchor.r, anchor.c, !sheet.comments?.[`${anchor.r}:${anchor.c}`]?.resolved)} />
               <RibbonBig icon={<Trash2 className="h-4 w-4" />} label="Delete comment" disabled={!sheet.comments?.[`${anchor.r}:${anchor.c}`]} onClick={() => s().deleteComment(sheet.id, anchor.r, anchor.c)} />
             </Group>
             <Group label="Notes">
@@ -674,6 +678,9 @@ export function Ribbon() {
               <RibbonBig icon={sheet.protected ? <Unlock className="h-4 w-4" /> : <Lock className="h-4 w-4" />} label={sheet.protected ? 'Unprotect sheet' : 'Protect sheet'} active={sheet.protected} title="Lock cells, with an optional password and a list of what stays allowed" onClick={() => ui.open('protect')} />
               <RibbonBig icon={<BookLock className="h-4 w-4" />} label={wbProtected ? 'Unprotect workbook' : 'Protect workbook'} active={wbProtected} title="Stop sheets being added, deleted, renamed, moved or hidden" onClick={() => ui.open('protectWorkbook')} />
               <RibbonBig icon={<LockKeyhole className="h-4 w-4" />} label="Allow edit ranges" title="Ranges people may change while the sheet is protected" onClick={() => ui.open('allowEditRanges')} />
+            </Group>
+            <Group label="Compare">
+              <RibbonBig icon={<FileDiff className="h-4 w-4 text-blue-600" />} label="Compare files" title="Compare this workbook with another .xlsx or .meebi file: changed values, formulas and formats, added and removed sheets" onClick={() => ui.open('compare')} />
             </Group>
             <Group label="History">
               <RibbonBig icon={<History className="h-4 w-4" />} label="Version history" onClick={() => ui.open('versions')} />

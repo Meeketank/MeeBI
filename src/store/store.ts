@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { Workbook, Sheet, CellAddr, Range, CellStyle, Raw, Table, Relationship, Measure, CalcGroup, Report, ReportPage, Visual, Bookmark, ButtonAction, PivotDef, CondFormat, CondFormatInput, FilterCriterion, WorkbookSettings, DataValidation, NamedRange, Macro, RecipeStep, DataAlert, FxRates } from '../engine/types';
+import type { Workbook, Sheet, CellAddr, Range, CellStyle, Raw, Table, Relationship, Measure, CalcGroup, Report, ReportPage, Visual, Bookmark, ButtonAction, PivotDef, CommentThread, CondFormat, CondFormatInput, FilterCriterion, WorkbookSettings, DataValidation, NamedRange, Macro, RecipeStep, DataAlert, FxRates } from '../engine/types';
 import { validationAt, checkValidation, errorStyleOf } from '../engine/validation';
 import { learn, runProgram } from '../engine/flashfill';
 import { bestSpelling } from '../engine/doctor';
@@ -29,6 +29,7 @@ import { isDateFormat } from '../engine/format';
 import { seriesFor, FILL_MODE_LABELS, type FillMode } from '../engine/fill';
 import { pasteSpecial as pasteSpecialOp, copiedValidations, type CopiedBlock, type PasteOptions } from '../engine/paste';
 import { replaceAll, commentAuthor, type FindScope, type FindLookIn } from '../engine/findReplace';
+import { commentPeople, findMentions } from '../engine/comments';
 import type { RecordedStep } from '../macros/recorded';
 import { bigBridge } from './bigBridge';
 import { insertCheckboxes as insertCheckboxesOp, toggleCheckboxes as toggleCheckboxesOp, deleteCheckboxes as deleteCheckboxesOp } from '../engine/checkbox';
@@ -224,8 +225,11 @@ interface Actions {
   addCondFormat(cf: CondFormatInput): void;
   removeCondFormats(range: Range | null): void;
   findReplace(find: string, replace: string, opts: { matchCase: boolean; whole: boolean; allSheets: boolean; regex?: boolean; scope?: FindScope; lookIn?: FindLookIn; sheetId?: string; selection?: Range }): number;
-  addComment(sheetId: string, r: number, c: number, text: string): void;
-  replyComment(sheetId: string, r: number, c: number, text: string): void;
+  /** Start a comment thread; `assign` assigns it to a person (usually one @mentioned in it). */
+  addComment(sheetId: string, r: number, c: number, text: string, opts?: { assign?: string }): void;
+  replyComment(sheetId: string, r: number, c: number, text: string, opts?: { assign?: string }): void;
+  /** Assign a comment thread to a person, or take the assignment off (null). */
+  assignComment(sheetId: string, r: number, c: number, person: string | null): void;
   editComment(sheetId: string, r: number, c: number, replyId: string, text: string): void;
   deleteCommentReply(sheetId: string, r: number, c: number, replyId: string): void;
   resolveComment(sheetId: string, r: number, c: number, resolved: boolean): void;
@@ -514,6 +518,12 @@ export const useStore = create<Store>((set, get) => {
       resetPivotCache();
       engine.fullRecalc(wb);
       model.setWorkbook(wb);
+      // placed PivotTables (an opened .xlsx's among them) are drawn from their source straight away
+      if (wb.pivots.some(p => p.place)) {
+        const synced = syncPivots(wb, model);
+        if (synced.wb !== wb) { wb = synced.wb; engine.update(wb); model.setWorkbook(wb); }
+        if (synced.stale.length) setTimeout(() => { void refreshBig(synced.stale); });
+      }
       set({
         wb, gen: engine.generation, started: true, view: 'sheet',
         activeSheetId: shownSheetId(wb), selections: {}, undoStack: [], redoStack: [],
@@ -1173,25 +1183,49 @@ export const useStore = create<Store>((set, get) => {
       if (res.count) apply(res.wb, 'Replace');
       return res.count;
     },
-    addComment(sheetId, r, c, text) {
+    addComment(sheetId, r, c, text, opts) {
       const t = text.trim();
       if (!t) return;
-      get().commit('New comment', wb => mapSheet(wb, sheetId, s => ({ ...s, comments: { ...(s.comments ?? {}), [cellKey(r, c)]: { id: newId('cm'), replies: [{ id: newId('re'), author: commentAuthor(), text: t, at: Date.now() }] } } })));
+      get().commit('New comment', wb => mapSheet(wb, sheetId, s => {
+        const mentions = findMentions(t, commentPeople(wb, opts?.assign ? [opts.assign] : []));
+        const th: CommentThread = { id: newId('cm'), replies: [{ id: newId('re'), author: commentAuthor(), text: t, at: Date.now(), ...(mentions.length ? { mentions } : {}) }], ...(opts?.assign?.trim() ? { assignee: opts.assign.trim() } : {}) };
+        return { ...s, comments: { ...(s.comments ?? {}), [cellKey(r, c)]: th } };
+      }));
     },
-    replyComment(sheetId, r, c, text) {
+    replyComment(sheetId, r, c, text, opts) {
       const t = text.trim();
       if (!t) return;
       get().commit('Reply', wb => mapSheet(wb, sheetId, s => {
         const k = cellKey(r, c), th = s.comments?.[k];
         if (!th) return s;
-        return { ...s, comments: { ...s.comments, [k]: { ...th, resolved: false, replies: [...th.replies, { id: newId('re'), author: commentAuthor(), text: t, at: Date.now() }] } } };
+        const mentions = findMentions(t, commentPeople(wb, opts?.assign ? [opts.assign] : []));
+        const reply = { id: newId('re'), author: commentAuthor(), text: t, at: Date.now(), ...(mentions.length ? { mentions } : {}) };
+        return { ...s, comments: { ...s.comments, [k]: { ...th, resolved: false, replies: [...th.replies, reply], ...(opts?.assign?.trim() ? { assignee: opts.assign.trim() } : {}) } } };
+      }));
+    },
+    assignComment(sheetId, r, c, person) {
+      const who = person?.trim() || undefined;
+      get().commit(who ? `Assign comment to ${who}` : 'Unassign comment', wb => mapSheet(wb, sheetId, s => {
+        const k = cellKey(r, c), th = s.comments?.[k];
+        if (!th || th.assignee === who) return s;
+        const next: CommentThread = { ...th, assignee: who };
+        if (!who) delete next.assignee;
+        return { ...s, comments: { ...s.comments, [k]: next } };
       }));
     },
     editComment(sheetId, r, c, replyId, text) {
       get().commit('Edit comment', wb => mapSheet(wb, sheetId, s => {
         const k = cellKey(r, c), th = s.comments?.[k];
         if (!th) return s;
-        return { ...s, comments: { ...s.comments, [k]: { ...th, replies: th.replies.map(x => (x.id === replyId ? { ...x, text: text.trim() || x.text } : x)) } } };
+        const people = commentPeople(wb);
+        return { ...s, comments: { ...s.comments, [k]: { ...th, replies: th.replies.map(x => {
+          if (x.id !== replyId) return x;
+          const t = text.trim() || x.text;
+          const mentions = findMentions(t, people);
+          const { mentions: _old, ...rest } = x;
+          void _old;
+          return { ...rest, text: t, ...(mentions.length ? { mentions } : {}) };
+        }) } } };
       }));
     },
     deleteCommentReply(sheetId, r, c, replyId) {
