@@ -42,7 +42,7 @@ export type QuerySource =
   /** Power Query M typed or pasted into the Advanced Editor, run by MeeBI's M interpreter */
   | { kind: 'm'; code: string };
 
-export type DataFormat = 'csv' | 'json' | 'xml' | 'parquet' | 'excel' | 'sqlite';
+export type DataFormat = 'csv' | 'json' | 'xml' | 'parquet' | 'excel' | 'sqlite' | 'pdf';
 
 export interface SavedQuery {
   id: string;

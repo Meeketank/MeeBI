@@ -161,20 +161,27 @@ export function HeaderFooterDialog({ onClose }: { onClose: () => void }) {
   );
 }
 
-/** Print the active sheet (renders an off-screen table, then opens the browser print dialog). */
-export function printSheet() {
-  window.dispatchEvent(new Event('meebi:print-sheet'));
+/** Something other than the active sheet to print through the same path: its pages and their @page rule. */
+export interface PrintJob { render: () => React.ReactNode; css: string }
+
+/**
+ * Print the active sheet (renders an off-screen table, then opens the browser print dialog).
+ * Paginated reports pass their own pages as a job; they print the same way.
+ */
+export function printSheet(job?: PrintJob) {
+  window.dispatchEvent(new CustomEvent('meebi:print-sheet', { detail: job }));
 }
 
 /** Mounted once: renders the printable table while printing. */
 export function SheetPrintHost() {
   const [on, setOn] = useState(false);
+  const [job, setJob] = useState<PrintJob | null>(null);
   const wb = useStore(s => s.wb);
   const engine = useStore(s => s.engine);
   const sid = useStore(s => s.activeSheetId);
   useEffect(() => {
-    const go = () => setOn(true);
-    const done = () => { setOn(false); document.body.classList.remove('printing-sheet'); };
+    const go = (e: Event) => { setJob((e as CustomEvent<PrintJob | undefined>).detail ?? null); setOn(true); };
+    const done = () => { setOn(false); setJob(null); document.body.classList.remove('printing-sheet'); };
     window.addEventListener('meebi:print-sheet', go);
     window.addEventListener('afterprint', done);
     return () => { window.removeEventListener('meebi:print-sheet', go); window.removeEventListener('afterprint', done); };
@@ -186,6 +193,7 @@ export function SheetPrintHost() {
     return () => clearTimeout(t);
   }, [on]);
   if (!on) return null;
+  if (job) return createPortal(<div className="sheet-print"><style>{job.css}</style>{job.render()}</div>, document.body);
   const sheet = wb.sheets.find(s => s.id === sid);
   if (!sheet) return null;
   const ps = { ...defaultPageSetup(), ...sheet.pageSetup };
@@ -214,7 +222,7 @@ export function PrintPreviewDialog({ onClose }: { onClose: () => void }) {
   return (
     <Modal title="Print" onClose={onClose} width={980}
       footer={<><span className="mr-auto self-center text-xs text-slate-500">Printing {sheet.name}!{rangeToA1(rg)} · {cells.toLocaleString()} cells{sheet.charts?.length ? ` · ${sheet.charts.length} chart${sheet.charts.length > 1 ? 's' : ''}` : ''}</span>
-        <Btn onClick={onClose}>Cancel</Btn><Btn variant="primary" onClick={() => { onClose(); setTimeout(printSheet, 50); }}><Printer className="h-4 w-4" />Print / Save as PDF</Btn></>}>
+        <Btn onClick={onClose}>Cancel</Btn><Btn variant="primary" onClick={() => { onClose(); setTimeout(() => printSheet(), 50); }}><Printer className="h-4 w-4" />Print / Save as PDF</Btn></>}>
       <div className="grid gap-5 md:grid-cols-[260px_1fr]">
         <div className="space-y-3">
           <Field label="Orientation"><Select value={ps.orientation} onChange={v => set({ orientation: v as PageSetup['orientation'] })} options={[{ value: 'portrait', label: 'Portrait' }, { value: 'landscape', label: 'Landscape' }]} /></Field>

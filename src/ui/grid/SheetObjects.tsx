@@ -4,7 +4,7 @@
 // filter, so the rows they leave out are hidden the same way a filter hides them.
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Trash2, FilterX, BringToFront, SendToBack, Bold, Italic, AlignLeft, AlignCenter, AlignRight } from 'lucide-react';
+import { Trash2, FilterX, BringToFront, SendToBack, Bold, Italic, AlignLeft, AlignCenter, AlignRight, Crosshair, Maximize2 } from 'lucide-react';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
 import type { Range, Sheet, SheetObject, ShapeKind, Sparkline, Value, VisualFilter } from '../../engine/types';
@@ -19,6 +19,9 @@ import { Modal, Btn, TextInput, Field, Select, Checkbox, cx } from '../common';
 import { useEdit } from './edit';
 import { HeaderFooterDialog } from './SheetPrint';
 import { SheetButton } from './SheetButton';
+import { SmartArtBody, CameraBody, CameraDialog } from './ObjectExtras';
+import { SMARTART_LAYOUTS, type SmartArtLayout } from '../../engine/smartart';
+import { cameraPicture, cameraRef } from '../../engine/camera';
 
 const SWATCHES = ['#ffffff', '#f2f2f2', '#000000', '#1f3864', '#4472c4', '#5b9bd5', '#70ad47', '#ffc000', '#ed7d31', '#c00000', '#7030a0', 'transparent'];
 
@@ -91,6 +94,30 @@ export function insertPicture() {
     reader.readAsDataURL(f);
   };
   input.click();
+}
+
+/** Insert > SmartArt: a diagram with sample items, ready to type over. */
+export function insertSmartArt(layout: SmartArtLayout) {
+  const def = SMARTART_LAYOUTS.find(x => x.layout === layout) ?? SMARTART_LAYOUTS[0];
+  const o = addObject({ kind: 'smartart', layout, text: def.sample, w: layout === 'list' ? 320 : 460, h: layout === 'process' ? 140 : layout === 'list' ? 200 : 280, fill: '#4472c4', color: '#ffffff', fontSize: 12 }, 'Insert SmartArt');
+  setTimeout(() => window.dispatchEvent(new CustomEvent('meebi:object-edit', { detail: o.id })), 60);
+}
+
+/** Insert > Camera: a live picture of `range` on `sourceId`, placed on `targetId` at the range's own size. */
+export function insertCamera(sourceId: string, range: Range, targetId: string) {
+  const s = useStore.getState();
+  const src = s.wb.sheets.find(x => x.id === sourceId);
+  const target = s.wb.sheets.find(x => x.id === targetId);
+  if (!src || !target) return;
+  const pic = cameraPicture(src, range, () => null, () => '');
+  const k = Math.min(1, 900 / pic.width, 700 / pic.height);
+  const w = Math.max(40, Math.round(pic.width * k)), h = Math.max(20, Math.round(pic.height * k));
+  if (target.id !== s.activeSheetId) s.setActiveSheet(target.id);
+  const at = spot(target, w, h);
+  const obj: SheetObject = { id: newId('ob'), kind: 'camera', source: src.id, range, w, h, ...at, title: cameraRef(src.name, range) };
+  s.updateSheet(target.id, sh => ({ ...sh, objects: [...(sh.objects ?? []), obj] }), 'Insert linked picture');
+  if (pic.clipped) s.toast('The range is large, so the picture shows only its first few thousand cells.', 'info');
+  setTimeout(() => window.dispatchEvent(new CustomEvent('meebi:object-selected', { detail: obj.id })), 30);
 }
 
 /** The table or data region around the selection, header row first. */
@@ -240,20 +267,21 @@ function ObjectBox({ o, sheet, zoom, pane, primary, selected, editing, onSelect,
     setDraft(null);
   };
   const textual = o.kind === 'shape' || o.kind === 'textbox' || o.kind === 'wordart';
+  const editable = textual || o.kind === 'smartart';
 
   return (
     <div ref={boxRef} data-sheet-object tabIndex={0} role="figure" aria-label={o.title ?? o.text ?? o.kind}
       className={cx('pointer-events-auto absolute outline-none', selected && 'ring-2 ring-blue-500/60')}
       style={{ ...pos, cursor: editing ? 'text' : selected ? 'move' : interactive ? 'default' : 'pointer', touchAction: selected ? 'none' : 'auto' }}
       onMouseDown={e => e.stopPropagation()} onTouchStart={e => e.stopPropagation()} onTouchEnd={e => e.stopPropagation()} onContextMenu={e => e.stopPropagation()}
-      onDoubleClick={e => { e.stopPropagation(); if (textual) onEdit(true); }}
+      onDoubleClick={e => { e.stopPropagation(); if (editable) onEdit(true); else if (o.kind === 'camera') goToSource(o); }}
       onPointerDown={e => onPointerDown(e, 'move')} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp}
       onKeyDown={e => {
         if (editing) return;
         e.stopPropagation();
         if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); remove(); window.dispatchEvent(new Event('meebi:focus-grid')); }
         else if (e.key === 'Escape') window.dispatchEvent(new Event('meebi:focus-grid'));
-        else if ((e.key === 'Enter' || e.key === 'F2') && textual) { e.preventDefault(); onEdit(true); }
+        else if ((e.key === 'Enter' || e.key === 'F2') && editable) { e.preventDefault(); onEdit(true); }
         else if (e.key.startsWith('Arrow')) { e.preventDefault(); const st = e.shiftKey ? 1 : 10; update({ x: Math.max(0, o.x + (e.key === 'ArrowLeft' ? -st : e.key === 'ArrowRight' ? st : 0)), y: Math.max(0, o.y + (e.key === 'ArrowUp' ? -st : e.key === 'ArrowDown' ? st : 0)) }, 'Move object'); }
         else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) useStore.getState().redo(); else useStore.getState().undo(); }
       }}>
@@ -262,6 +290,8 @@ function ObjectBox({ o, sheet, zoom, pane, primary, selected, editing, onSelect,
       {o.kind === 'slicer' && (o.pivot ? <PivotSlicerBody o={o} zoom={zoom} /> : <SlicerBody o={o} sheet={sheet} zoom={zoom} />)}
       {o.kind === 'timeline' && <TimelineBody o={o} sheet={sheet} zoom={zoom} />}
       {o.kind === 'button' && <SheetButton o={o} zoom={zoom} />}
+      {o.kind === 'smartart' && <SmartArtBody o={o} w={g.w * zoom} h={g.h * zoom} zoom={zoom} editing={editing} onDone={text => { onEdit(false); if (text !== (o.text ?? '')) update({ text }, 'Edit SmartArt text'); }} />}
+      {o.kind === 'camera' && <CameraBody o={draft ? { ...o, ...draft } : o} zoom={zoom} />}
       {selected && primary && !editing && (
         <>
           <div className="absolute z-[1] flex items-center gap-0.5 whitespace-nowrap rounded-md border border-slate-200 bg-white p-0.5 shadow" style={{ top: toolbarTop(pane, pos.top, pos.height), right: toolbarRight(pane, pos.left, pos.width, 300) }} onPointerDown={e => e.stopPropagation()}>
@@ -284,6 +314,27 @@ function ObjectBox({ o, sheet, zoom, pane, primary, selected, editing, onSelect,
                 )}
               </>
             )}
+            {o.kind === 'smartart' && (
+              <>
+                <select aria-label="SmartArt layout" className="h-7 rounded bg-slate-50 px-1 text-xs" value={o.layout ?? 'list'} onChange={e => update({ layout: e.target.value as SmartArtLayout }, 'Change SmartArt layout')}>
+                  {SMARTART_LAYOUTS.map(l => <option key={l.layout} value={l.layout}>{l.label}</option>)}
+                </select>
+                <Swatch title="Colour" value={o.fill} onPick={c => update({ fill: c ?? '#4472c4' }, 'SmartArt colour')} />
+                <Swatch title="Text colour" value={o.color} onPick={c => update({ color: c }, 'Text colour')} letter />
+                <select aria-label="Font size" className="h-7 rounded bg-slate-50 px-1 text-xs" value={o.fontSize ?? 12} onChange={e => update({ fontSize: +e.target.value }, 'Font size')}>
+                  {[8, 9, 10, 11, 12, 14, 16, 18, 20, 24].map(n => <option key={n} value={n}>{n}</option>)}
+                </select>
+                <MiniBtn title="Bold" on={o.bold} onClick={() => update({ bold: !o.bold }, 'Bold')}><Bold className="h-3.5 w-3.5" /></MiniBtn>
+                <MiniBtn title="Edit text (Enter)" onClick={() => onEdit(true)}><span className="px-0.5 text-[11px] font-semibold">Text</span></MiniBtn>
+              </>
+            )}
+            {o.kind === 'camera' && (
+              <>
+                <Swatch title="Outline" value={o.stroke} onPick={c => update({ stroke: c }, 'Picture outline')} ring />
+                <MiniBtn title="Go to the pictured cells" onClick={() => goToSource(o)}><Crosshair className="h-3.5 w-3.5" /></MiniBtn>
+                <MiniBtn title="Reset to the cells' size" onClick={() => resetCameraSize(sheet.id, o)}><Maximize2 className="h-3.5 w-3.5" /></MiniBtn>
+              </>
+            )}
             {interactive && <MiniBtn title="Clear filter" onClick={() => setSlicerFilter(sheet.id, o, null)}><FilterX className="h-3.5 w-3.5" /></MiniBtn>}
             <MiniBtn title="Bring to front" onClick={() => order(true)}><BringToFront className="h-3.5 w-3.5" /></MiniBtn>
             <MiniBtn title="Send to back" onClick={() => order(false)}><SendToBack className="h-3.5 w-3.5" /></MiniBtn>
@@ -295,6 +346,23 @@ function ObjectBox({ o, sheet, zoom, pane, primary, selected, editing, onSelect,
       )}
     </div>
   );
+}
+
+/** Select the cells a linked picture shows (on their own sheet). */
+function goToSource(o: SheetObject) {
+  const s = useStore.getState();
+  if (!o.range || !o.source || !s.wb.sheets.some(x => x.id === o.source)) return;
+  s.setActiveSheet(o.source);
+  s.select(o.source, { r: o.range.r1, c: o.range.c1 }, { r: o.range.r2, c: o.range.c2 });
+  window.dispatchEvent(new Event('meebi:focus-grid'));
+}
+
+function resetCameraSize(sheetId: string, o: SheetObject) {
+  const s = useStore.getState();
+  const src = s.wb.sheets.find(x => x.id === o.source);
+  if (!src || !o.range) return;
+  const pic = cameraPicture(src, o.range, () => null, () => '');
+  s.updateSheet(sheetId, sh => ({ ...sh, objects: (sh.objects ?? []).map(x => (x.id === o.id ? { ...x, w: pic.width, h: pic.height } : x)) }), 'Reset picture size');
 }
 
 function MiniBtn({ title, on, danger, onClick, children }: { title: string; on?: boolean; danger?: boolean; onClick: () => void; children: React.ReactNode }) {
@@ -639,7 +707,7 @@ export function SymbolDialog({ onClose }: { onClose: () => void }) {
 
 /** Opens the matching dialog from Insert (kept here so the ribbon only fires events). */
 export function ObjectDialogs() {
-  const [d, setD] = useState<{ kind: 'sparkline'; type: Sparkline['type'] } | { kind: 'slicer' | 'timeline' | 'symbol' | 'headerFooter' } | null>(null);
+  const [d, setD] = useState<{ kind: 'sparkline'; type: Sparkline['type'] } | { kind: 'slicer' | 'timeline' | 'symbol' | 'headerFooter' | 'camera' } | null>(null);
   useEffect(() => {
     const h = (e: Event) => setD((e as CustomEvent).detail);
     window.addEventListener('meebi:object-dialog', h);
@@ -651,9 +719,10 @@ export function ObjectDialogs() {
   if (d.kind === 'sparkline') return <SparklineDialog type={d.type} onClose={close} />;
   if (d.kind === 'symbol') return <SymbolDialog onClose={close} />;
   if (d.kind === 'headerFooter') return <HeaderFooterDialog onClose={close} />;
+  if (d.kind === 'camera') return <CameraDialog onClose={close} onInsert={insertCamera} />;
   return <SlicerDialog kind={d.kind} onClose={close} />;
 }
 
-export function openObjectDialog(detail: { kind: 'sparkline'; type: Sparkline['type'] } | { kind: 'slicer' | 'timeline' | 'symbol' | 'headerFooter' }) {
+export function openObjectDialog(detail: { kind: 'sparkline'; type: Sparkline['type'] } | { kind: 'slicer' | 'timeline' | 'symbol' | 'headerFooter' | 'camera' }) {
   window.dispatchEvent(new CustomEvent('meebi:object-dialog', { detail }));
 }

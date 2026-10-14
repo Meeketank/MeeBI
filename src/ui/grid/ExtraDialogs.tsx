@@ -29,6 +29,7 @@ import { QueryEditor } from '../data/QueryEditor';
 import { BigDataDialog } from '../data/BigData';
 import { PasteDataDialog } from '../data/PasteDataDialog';
 import { WorkbookDocDialog } from '../data/WorkbookDocDialog';
+import { PaginatedReportDialog } from '../report/PaginatedReport';
 import type { SavedQuery } from '../../engine/queries';
 import { EvaluateDialog, WatchWindow } from './ExcelTools';
 import { DaxEnglishDialog } from '../data/DaxEnglish';
@@ -85,6 +86,7 @@ function DialogSwitch() {
     case 'compare': return <CompareDialog onClose={close} />;
     case 'pasteData': return <PasteDataDialog onClose={close} initialText={(dialog.payload as { text?: string } | undefined)?.text} />;
     case 'workbookDoc': return <WorkbookDocDialog onClose={close} format={(dialog.payload as { format?: 'xlsx' | 'pdf' | 'md' } | undefined)?.format} />;
+    case 'paginated': return <PaginatedReportDialog onClose={close} reportId={(dialog.payload as { id?: string } | undefined)?.id} />;
     default: return null;
   }
 }
