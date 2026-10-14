@@ -10,7 +10,7 @@ import { useUi } from '../../store/ui';
 import { Btn, ContextMenu, cx, type MenuItem } from '../common';
 import { askConfirm, askText } from '../ask';
 import type { AggregationDef, DateLevel, Raw, Table } from '../../engine/types';
-import { newId } from '../../engine/address';
+import { newId, colToLetters } from '../../engine/address';
 import { duckType } from '../../engine/bigQuery';
 import { LEVEL_LABEL } from '../../engine/model';
 import { formatValue } from '../../engine/format';
@@ -275,9 +275,10 @@ export function BigTableView({ table }: { table: Table }) {
   const zoom = useUi(s => s.zoom);
   const ROW_H = Math.round(BASE_ROW_H * zoom);
   const zs: React.CSSProperties = zoom === 1 ? {} : { fontSize: Math.round(12 * zoom), lineHeight: `${ROW_H}px` };
+  const HEAD_H = ROW_H * 2; // the column letters, then the field names (row 1 of the sheet)
   const fullH = span * ROW_H;
   const trackH = Math.min(fullH, MAX_TRACK);
-  const visible = Math.ceil(Math.max(0, view.h - ROW_H) / ROW_H) + 1;
+  const visible = Math.ceil(Math.max(0, view.h - HEAD_H) / ROW_H) + 1;
   const maxFirst = Math.max(0, span - visible + 1);
   const first = trackH > view.h ? Math.min(maxFirst, Math.floor((view.top / Math.max(1, trackH - view.h)) * maxFirst)) : 0;
 
@@ -362,7 +363,9 @@ export function BigTableView({ table }: { table: Table }) {
     };
     window.addEventListener('mousemove', move); window.addEventListener('mouseup', up);
   };
-  const numW = Math.max(56, String(span).length * 8 + 16);
+  const numW = Math.max(56, String(span + table.headerRow + 2).length * 8 + 16);
+  /** the sheet's row number of a record: the field names are the header row, records follow it */
+  const sheetRow = (pos: number) => table.headerRow + 2 + pos;
   const rowAt = (pos: number) => { const pg = pages.current.get(Math.floor(pos / PAGE)); return pg ? { r: pg.rows[pos % PAGE] ?? null, rid: pg.rids[pos % PAGE] } : null; };
   const rows: { i: number; r: Raw[] | null }[] = [];
   for (let i = first; i < Math.min(span, first + visible); i++) rows.push({ i, r: i < total ? rowAt(i)?.r ?? null : null });
@@ -1296,10 +1299,26 @@ export function BigTableView({ table }: { table: Table }) {
       {aggOpen && <AggregationsPanel table={table} onClose={() => setAggOpen(false)} />}
       <div ref={box} tabIndex={0} data-big-grid="1" onKeyDown={onKey} onCopy={e => onCopy(e, false)} onCut={e => onCopy(e, true)} onPaste={onPaste} aria-label={`${table.name}: ${total.toLocaleString()} rows. Arrow keys move, Enter edits, right-click for more.`}
         className="relative min-h-0 flex-1 overflow-auto focus:outline-none" onScroll={e => { const t = e.currentTarget.scrollTop; setView(v => (v.top === t ? v : { ...v, top: t })); }}>
-        <div style={{ height: trackH + ROW_H, width: numW + widths.slice(0, nCols).reduce((a, b) => a + b, 0) }} className="relative">
-          <div className="sticky top-0 z-10 flex border-b border-slate-300 bg-slate-100 text-xs font-semibold text-slate-700" style={{ height: ROW_H, ...zs }}>
+        <div style={{ height: trackH + HEAD_H, width: numW + widths.slice(0, nCols).reduce((a, b) => a + b, 0) }} className="relative">
+          <div className="sticky top-0 z-10 text-xs font-semibold text-slate-700" style={{ height: HEAD_H }}>
+          <div className="flex border-b border-slate-300 bg-slate-100" style={{ height: ROW_H, ...zs }}>
             <div role="button" aria-label="Select everything" title="Select everything (Ctrl+A)" onMouseDown={e => { e.preventDefault(); selectAll(); box.current?.focus(); }}
               className="sticky left-0 z-[13] shrink-0 cursor-pointer bg-slate-100 border-r border-slate-300 hover:bg-slate-200" style={{ width: numW, ...zs }} />
+            {big.columns.map((c, j) => (
+              <div key={`L${c.name}`} data-col-letter={colToLetters(table.c1 + j)} title={`Column ${colToLetters(table.c1 + j)}. Click to select it, right-click for more, drag the edge to resize, double-click the edge to fit.`} onContextMenu={e => headMenu(e, j)}
+                onMouseDown={e => headDown(e, j)} onMouseEnter={() => headEnter(j)}
+                className={cx('relative flex shrink-0 cursor-pointer select-none items-center justify-center border-r border-slate-300 hover:bg-slate-200', rect && j >= rect.c1 && j <= rect.c2 && (wholeCols ? 'bg-blue-200 text-blue-900' : 'bg-blue-100/70'))} style={{ ...stick(j, true), width: widths[j], ...zs, display: hiddenCol(j) ? 'none' : undefined }}>
+                {colToLetters(table.c1 + j)}
+                <span role="separator" aria-label={`Resize column ${colToLetters(table.c1 + j)}`} title="Drag to resize, double-click to fit the longest value" onMouseDown={e => startResize(e, j)} onClick={e => e.stopPropagation()} onDoubleClick={e => { e.stopPropagation(); void autofit(j); }}
+                  className="absolute right-0 top-0 h-full w-1.5 cursor-col-resize hover:bg-blue-400" />
+              </div>
+            ))}
+            {Array.from({ length: spareC }, (_, k) => (
+              <div key={`LS${k}`} onMouseDown={e => { if (e.button === 0) { e.preventDefault(); selectColumns(big.columns.length + k, big.columns.length + k); box.current?.focus(); } }} className={cx('flex shrink-0 cursor-pointer select-none items-center justify-center border-r border-slate-300 hover:bg-slate-200', sel?.col === big.columns.length + k && 'bg-blue-100/70')} style={{ width: widths[big.columns.length + k], ...zs }}>{colToLetters(table.c1 + big.columns.length + k)}</div>
+            ))}
+          </div>
+          <div className="flex border-b border-slate-300 bg-slate-100" style={{ height: ROW_H, ...zs }}>
+            <div className="sticky left-0 z-[13] shrink-0 border-r border-slate-300 bg-slate-100 pr-2 text-right font-normal leading-6 tabular-nums text-slate-400" style={{ width: numW, ...zs }}>{(table.headerRow + 1).toLocaleString()}</div>
             {big.columns.map((c, j) => (
               <div key={c.name} title={`${c.name} (${c.type.toLowerCase()}). Click to select the column; right-click or ▾ to sort, filter, rename or delete.`} onContextMenu={e => headMenu(e, j)}
                 onMouseDown={e => headDown(e, j)} onMouseEnter={() => headEnter(j)}
@@ -1322,11 +1341,12 @@ export function BigTableView({ table }: { table: Table }) {
               <div key={`spare${k}`} title="Type in this column to add it to the table" onMouseDown={e => { if (e.button === 0) { e.preventDefault(); selectColumns(big.columns.length + k, big.columns.length + k); box.current?.focus(); } }} className={cx('shrink-0 border-r border-slate-200 px-2 leading-6 font-normal text-slate-400', sel?.col === big.columns.length + k && 'bg-blue-100/70')} style={{ width: widths[big.columns.length + k] }} />
             ))}
           </div>
-          <div className="absolute left-0" style={{ top: ROW_H + view.top }}>
+          </div>
+          <div className="absolute left-0" style={{ top: HEAD_H + view.top }}>
             {rows.map(({ i, r }) => (
               <div key={i} className={cx('flex border-b border-slate-100 text-xs', inRowSel(i) && 'bg-blue-50')} style={{ height: ROW_H, ...zs, ...(noGrid ? { borderColor: 'transparent' } : {}) }}>
                 <div onMouseDown={e => { if (e.button === 0) { rowHeadClick(e, i); rowDrag.current = true; } }} onMouseEnter={() => { if (rowDrag.current) setRowSel(rs => (rs ? { ...rs, b: i } : rs)); }} onContextMenu={e => cellMenu(e, i, sel?.col ?? 0)}
-                  className={cx('sticky left-0 z-[2] shrink-0 cursor-pointer border-r border-slate-200 pr-2 text-right leading-6 tabular-nums hover:bg-slate-200', inRowSel(i) || sel?.pos === i ? 'bg-blue-100 text-blue-800' : 'bg-slate-50 text-slate-400')} style={{ width: numW, ...zs }}>{(i + 1).toLocaleString()}</div>
+                  className={cx('sticky left-0 z-[2] shrink-0 cursor-pointer border-r border-slate-200 pr-2 text-right leading-6 tabular-nums hover:bg-slate-200', inRowSel(i) || sel?.pos === i ? 'bg-blue-100 text-blue-800' : 'bg-slate-50 text-slate-400')} style={{ width: numW, ...zs }}>{sheetRow(i).toLocaleString()}</div>
                 {widths.slice(0, nCols).map((_, c) => {
                   const v = r ? r[c] ?? null : null;
                   const spare = i >= total || c >= big.columns.length;
@@ -1404,11 +1424,11 @@ export function BigTableView({ table }: { table: Table }) {
               </div>
             ))}
           </div>
-          {open && total === 0 && <div className="absolute left-0 right-0 text-center text-sm text-slate-500" style={{ top: ROW_H * 3 }}>{narrowed ? 'No rows match.' : 'This table has no rows.'}</div>}
+          {open && total === 0 && <div className="absolute left-0 right-0 text-center text-sm text-slate-500" style={{ top: HEAD_H + ROW_H * 2 }}>{narrowed ? 'No rows match.' : 'This table has no rows.'}</div>}
         </div>
       </div>
       <div className="flex items-center gap-3 border-t border-slate-200 bg-slate-50 px-3 py-1 text-[11px] text-slate-500">
-        <span>{sel ? `Row ${(sel.pos + 1).toLocaleString()} of ${total.toLocaleString()} · ${big.columns[sel.col]?.name ?? ''}` : `${total.toLocaleString()} rows`}</span>
+        <span>{sel ? `Row ${sheetRow(sel.pos).toLocaleString()} (record ${(sel.pos + 1).toLocaleString()} of ${total.toLocaleString()}) · ${big.columns[sel.col]?.name ?? ''}` : `${total.toLocaleString()} rows`}</span>
         {multi && rect && <span className="text-slate-600">{`${(Math.min(rect.r2, total - 1) - rect.r1 + 1).toLocaleString()} × ${Math.min(rect.c2, big.columns.length - 1) - rect.c1 + 1} selected`}</span>}
         {blockStats && <span className="font-medium text-slate-700">{blockStats.nums ? `Sum ${formatValue(blockStats.sum, '#,##0.##').text} · Average ${formatValue(blockStats.sum / blockStats.nums, '#,##0.##').text} · ` : ''}Count {blockStats.count.toLocaleString()}</span>}
         <span className="hidden sm:inline">{canEdit ? 'Double-click or type to edit · drag or Shift to select · Ctrl+C, Ctrl+V, Del, Ctrl+D · right-click for more' : big.inMemory ? 'Opening the rows…' : 'Read from the file: click a heading to sort'}</span>
