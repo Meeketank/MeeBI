@@ -32,6 +32,7 @@ export function createWorkbook(name = 'Untitled workbook'): Workbook {
     id: newId('wb'), name,
     sheets: [createSheet('Sheet1')],
     tables: [], relationships: [], measures: [], reports: [], pivots: [],
+    customFormulas: [],
     settings: { dateOrder, currency: dateOrder === 'mdy' ? '$' : '₹', locale: typeof navigator !== 'undefined' ? navigator.language : 'en-IN' },
     version: FILE_VERSION,
   };

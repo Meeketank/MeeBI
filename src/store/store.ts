@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { useUi } from './ui';
-import type { Workbook, Sheet, CellAddr, Range, CellStyle, Raw, Table, Relationship, Measure, CalcGroup, Report, ReportPage, Visual, Bookmark, ButtonAction, PivotDef, CommentThread, CondFormat, CondFormatInput, FilterCriterion, WorkbookSettings, DataValidation, NamedRange, Macro, RecipeStep, DataAlert, FxRates } from '../engine/types';
+import type { Workbook, Sheet, CellAddr, Range, CellStyle, Raw, Table, Relationship, Measure, CalcGroup, Report, ReportPage, Visual, Bookmark, ButtonAction, PivotDef, CommentThread, CondFormat, CondFormatInput, FilterCriterion, WorkbookSettings, DataValidation, NamedRange, Macro, RecipeStep, DataAlert, FxRates, CustomFormula } from '../engine/types';
 import { validationAt, checkValidation, errorStyleOf } from '../engine/validation';
 import { learn, runProgram } from '../engine/flashfill';
 import { bestSpelling } from '../engine/doctor';
@@ -23,6 +23,7 @@ import {
 import { normRange, newId, inRange, rangesIntersect, colToLetters, addrToA1, rangeToA1, cellKey } from '../engine/address';
 import { parseInput } from '../engine/values';
 import { shiftFormula, isFormula, tokenize, FormulaSyntaxError, parse } from '../engine/formula/parser';
+import { evaluateCustomFormula } from '../engine/customFormula';
 import { saveLocal, saveVersion } from '../io/persist';
 import { detectTopicSections, topicGrid } from '../io/pasteParser';
 import type { SavedQuery } from '../engine/queries';
@@ -113,7 +114,7 @@ interface Actions {
   newWorkbook(): void;
   closeWorkbook(): void;
   setView(v: View): void;
-  toast(msg: string, kind?: Toast['kind'], action?: ToastAction): void;
+  toast(msg: string, kind?: Toast['kind'], action?: ToastAction, durationMs?: number): void;
   dismissToast(id: number): void;
   /** Write any autosave that is still waiting (used before the desktop app closes). */
   flushSave(): Promise<void>;
@@ -278,6 +279,12 @@ interface Actions {
   deleteCalcGroup(id: string): void;
   /** Where a table card sits on the model diagram. */
   moveModelCard(tableId: string, pos: { x: number; y: number }): void;
+
+  // custom formulas
+  addCustomFormula(f: Omit<CustomFormula, 'id'> & { id?: string }): CustomFormula;
+  deleteCustomFormula(id: string): void;
+  importCustomFormulas(imported: CustomFormula[]): number;
+  applyCustomFormula(id: string, targetTableId: string, outputColName: string): boolean;
 
   // pivots
   addPivot(tableId: string): void;
@@ -555,10 +562,10 @@ export const useStore = create<Store>((set, get) => {
     newWorkbook() { get().openWorkbook(createWorkbook()); },
     closeWorkbook() { set({ started: false }); },
     setView(view) { set({ view, editing: false }); },
-    toast(msg, kind = 'info', action) {
+    toast(msg, kind = 'info', action, durationMs) {
       const id = ++toastId;
       set(s => ({ toasts: [...s.toasts.slice(-3), { id, msg, kind, action }] }));
-      setTimeout(() => get().dismissToast(id), kind === 'error' || action ? 9000 : 4000);
+      setTimeout(() => get().dismissToast(id), durationMs ?? (kind === 'error' || action ? 9000 : 4000));
     },
     dismissToast(id) { set(s => ({ toasts: s.toasts.filter(t => t.id !== id) })); },
     async flushSave() {
@@ -1798,6 +1805,71 @@ export const useStore = create<Store>((set, get) => {
     updateCalcGroup(id, p) { get().commit('Edit calculation group', wb => ({ ...wb, calcGroups: (wb.calcGroups ?? []).map(g => (g.id === id ? { ...g, ...p } : g)) })); },
     deleteCalcGroup(id) { get().commit('Delete calculation group', wb => ({ ...wb, calcGroups: (wb.calcGroups ?? []).filter(g => g.id !== id) })); },
     moveModelCard(tableId, pos) { get().commit('Move table card', wb => ({ ...wb, modelLayout: { ...wb.modelLayout, [tableId]: pos } })); },
+
+    // ── custom formulas ──
+    addCustomFormula(f) {
+      const formula: CustomFormula = { ...f, id: f.id || newId('cf'), createdAt: f.createdAt || new Date().toISOString() };
+      get().commit('Add custom formula', wb => ({ ...wb, customFormulas: [...(wb.customFormulas ?? []), formula] }));
+      return formula;
+    },
+    deleteCustomFormula(id) {
+      get().commit('Delete custom formula', wb => ({ ...wb, customFormulas: (wb.customFormulas ?? []).filter(f => f.id !== id) }));
+    },
+    importCustomFormulas(imported) {
+      if (!imported.length) return 0;
+      get().commit('Import custom formulas', wb => {
+        const existing = new Set((wb.customFormulas ?? []).map(f => f.name.toLowerCase()));
+        const toAdd = imported.filter(f => !existing.has(f.name.toLowerCase()));
+        return { ...wb, customFormulas: [...(wb.customFormulas ?? []), ...toAdd] };
+      });
+      return imported.length;
+    },
+    applyCustomFormula(id, targetTableId, outputColName) {
+      const { wb, model } = get();
+      const formula = (wb.customFormulas ?? []).find(f => f.id === id);
+      if (!formula) return false;
+      const res = evaluateCustomFormula(formula, wb, model);
+      if (!res.success) {
+        get().toast(res.error || 'Failed to evaluate custom formula', 'error');
+        return false;
+      }
+      const table = wb.tables.find(t => t.id === targetTableId);
+      if (!table) {
+        get().toast(`Target table not found`, 'error');
+        return false;
+      }
+      const colName = (outputColName || formula.name).trim();
+      const sheet = wb.sheets.find(s => s.id === table.sheetId);
+      if (sheet) {
+        get().commit(`Calculate column: ${colName}`, w => {
+          const t = w.tables.find(x => x.id === targetTableId)!;
+          const sh = w.sheets.find(x => x.id === t.sheetId)!;
+          const newCol = t.c2 + 1;
+          const updates: CellUpdate[] = [{ r: t.headerRow, c: newCol, v: colName }];
+          const dataLen = res.values.length;
+          for (let r = 0; r < dataLen; r++) {
+            const v = res.values[r];
+            updates.push({ r: t.headerRow + 1 + r, c: newCol, v: v !== null ? v : null });
+          }
+          const updatedSheet = setCells(sh, updates);
+          updatedSheet.styles = { ...updatedSheet.styles, [cellKey(t.headerRow, newCol)]: { b: true } };
+          updatedSheet.colWidths = { ...updatedSheet.colWidths, [newCol]: Math.max(100, colName.length * 9 + 30) };
+          const updatedTable: Table = {
+            ...t,
+            c2: newCol,
+            endRow: Math.max(t.endRow, t.headerRow + dataLen),
+          };
+          return {
+            ...w,
+            sheets: w.sheets.map(x => (x.id === updatedSheet.id ? updatedSheet : x)),
+            tables: w.tables.map(x => (x.id === updatedTable.id ? updatedTable : x)),
+          };
+        });
+        get().toast(`Added calculated column "${colName}" (${res.values.length} rows calculated).`, 'success');
+        return true;
+      }
+      return false;
+    },
 
     // ── pivots ──
     addPivot(tableId) {

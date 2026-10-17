@@ -702,6 +702,8 @@ export interface Workbook {
   protection?: WorkbookProtection;
   /** Paginated reports: printable multi-page tables and matrices (see engine/paginated.ts) */
   paginatedReports?: import('./paginated').PaginatedSpec[];
+  /** Custom multi-sheet cross-table formulas (exportable/importable via encrypted .tank) */
+  customFormulas?: CustomFormula[];
   version: number;          // file format version
 }
 
@@ -769,3 +771,27 @@ export interface Automation {
   lastRun?: number;
   lastResult?: string;
 }
+
+// ── Custom Cross-Sheet Formulas ──────────────────────────────────────────
+
+export type CustomFormulaFn = 'add' | 'subtract' | 'multiply' | 'divide' | 'sum' | 'avg' | 'min' | 'max' | 'ratio' | 'pct' | 'diffPct' | 'delete' | 'custom';
+
+export interface CustomFormulaParam {
+  sheetOrTable: string;
+  column: string;
+  /** 'R' for full data row, or range e.g. 'A1:A17', or cell list e.g. 'A1, A7, A10' */
+  selection: string;
+}
+
+export interface CustomFormula {
+  id: string;
+  name: string;               // e.g. "MyRoI"
+  fn: CustomFormulaFn;        // dropdown operation: divide, add, sum, delete, etc.
+  rawExpression: string;      // e.g. "=MyROI({sheet1[Cash], R}, {sheet2[Debt], R})"
+  params: CustomFormulaParam[];
+  targetTableId?: string;     // target table for resulting column
+  outputColumn?: string;      // name of the output calculated column
+  description?: string;
+  createdAt?: string;
+}
+

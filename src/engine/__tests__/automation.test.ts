@@ -53,4 +53,11 @@ describe('Data Doctor + recipes', () => {
     const vals = Array.from({ length: t.endRow - t.headerRow }, (_, i) => [0, 1, 3].map(c => s.engine.getValue(sid, t.headerRow + 1 + i, c)));
     expect(vals).toEqual([['South', 10, 20], ['South', 5, 10], ['West', 7, 14]]);
   });
+
+  it('recommends and creates auto pivots on the data', () => {
+    load();
+    const count = useStore.getState().autoPivots();
+    expect(count).toBeGreaterThan(0);
+    expect(useStore.getState().wb.pivots.length).toBeGreaterThan(0);
+  });
 });

@@ -407,12 +407,27 @@ export async function autopilot() {
     if (useStore.getState().wb.tables.some(t => t.big)) await (await import('../../io/bigStats')).loadAllBigTotals(useStore.getState().model);
     const plans = recommendDashboards(useStore.getState().wb, useStore.getState().model).slice(0, 3);
     for (let i = 0; i < plans.length; i++) {
-      await step(0.55 + 0.35 * (i / plans.length), `Building "${plans[i].title}"`);
+      await step(0.55 + 0.32 * (i / Math.max(1, plans.length)), `Building "${plans[i].title}"`);
       applyPlan(plans[i], { navigate: i === 0 });
     }
-    await step(0.95, 'Drawing the first page');
+    await step(0.90, 'Creating analytical pivot tables');
+    let addedPivots = 0;
+    try {
+      const { recommendPivots } = await import('../../engine/autopivot');
+      const st = useStore.getState();
+      const have = new Set(st.wb.pivots.map(p => p.name.toLowerCase()));
+      const pivotDefs = recommendPivots(st.wb, st.model).map(p => p.def).filter(d => !have.has(d.name.toLowerCase()));
+      if (pivotDefs.length > 0) {
+        useStore.getState().commit('Auto pivots (Autopilot)', w => ({ ...w, pivots: [...w.pivots, ...pivotDefs] }));
+        addedPivots = pivotDefs.length;
+      }
+    } catch (e) {
+      console.warn('Auto pivots failed in autopilot:', e);
+    }
+    await step(0.96, 'Drawing the first page');
     ui.setLoading(null);
-    useStore.getState().toast(`Autopilot: ${fixes ? `fixed ${fixes} data problem${fixes > 1 ? 's' : ''}, ` : ''}built ${plans.length} dashboard${plans.length === 1 ? '' : 's'}. Here is what stands out.`, 'success');
+    const pivotMsg = addedPivots ? ` and ${addedPivots} pivot table${addedPivots > 1 ? 's' : ''}` : '';
+    useStore.getState().toast(`Autopilot: ${fixes ? `fixed ${fixes} data problem${fixes > 1 ? 's' : ''}, ` : ''}built ${plans.length} dashboard${plans.length === 1 ? '' : 's'}${pivotMsg}. Here is what stands out.`, 'success');
     // the insights open once the page's visuals are drawn, so the two do not compete
     const { whenIdle } = await import('../report/schedule');
     await whenIdle();

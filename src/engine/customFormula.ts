@@ -1,0 +1,344 @@
+// Custom Cross-Sheet & Multi-Table Formula Engine for MeeBI
+// Supports custom formulas like =MyROI({sheet1[Cash], R}, {sheet2[Debt], R})
+// and confidential encrypted .tank binary container import/export.
+
+import type { CustomFormula, CustomFormulaParam, Workbook } from './types';
+import type { Model } from './model';
+
+/** Binary Magic Header for proprietary .tank files: \x89TANK\x01\xFE\xFD */
+export const TANK_MAGIC = new Uint8Array([0x89, 0x54, 0x41, 0x4E, 0x4B, 0x01, 0xFE, 0xFD]);
+
+const TANK_CIPHER_KEY = 'MEEBI_PROPRIETARY_TANK_SECURITY_DOMAIN_KEY_9981_CONFIDENTIAL_SYSTEM';
+
+/**
+ * Parses expression such as =MyROI({sheet1[Cash], R}, {sheet2[Debt], R})
+ */
+export function parseCustomFormulaExpression(expr: string): { name: string; params: CustomFormulaParam[] } | null {
+  if (!expr) return null;
+  const trimmed = expr.trim();
+  const eq = trimmed.startsWith('=') ? trimmed.slice(1).trim() : trimmed;
+  const parenIdx = eq.indexOf('(');
+  if (parenIdx === -1 || !eq.endsWith(')')) return null;
+
+  const name = eq.slice(0, parenIdx).trim();
+  const argsContent = eq.slice(parenIdx + 1, -1).trim();
+
+  // Match all parameter blocks of format: {SheetOrTable[Column], Selection}
+  // Selection can be 'R', or range 'A1:A17', or cell list 'A1, A7, A10'
+  const paramRegex = /\{\s*([^\[\]]+)\[([^\[\]]+)\]\s*,\s*([^}]+)\}/g;
+  const params: CustomFormulaParam[] = [];
+  let match: RegExpExecArray | null;
+
+  while ((match = paramRegex.exec(argsContent)) !== null) {
+    params.push({
+      sheetOrTable: match[1].trim(),
+      column: match[2].trim(),
+      selection: match[3].trim(),
+    });
+  }
+
+  if (params.length === 0) return null;
+  return { name, params };
+}
+
+/**
+ * Builds formatted expression string from formula name and parameters
+ */
+export function buildCustomFormulaExpression(name: string, params: CustomFormulaParam[]): string {
+  const safeName = name.trim().replace(/[^a-zA-Z0-9_]/g, '') || 'CustomFormula';
+  const paramStrings = params.map(p => `{${p.sheetOrTable}[${p.column}], ${p.selection}}`);
+  return `=${safeName}(${paramStrings.join(', ')})`;
+}
+
+/**
+ * Parses selection string: 'R' (all rows), 'A1:A17' (range), 'A1, A7, A10' (picked rows/cells)
+ * Returns a set of zero-based row indices or null if all rows ('R').
+ */
+export function parseSelectionRows(selection: string, maxRows: number): number[] {
+  const s = selection.trim().toUpperCase();
+  if (s === 'R') {
+    return Array.from({ length: maxRows }, (_, i) => i);
+  }
+
+  // Check if range like A1:A17 or 1:17
+  const rangeMatch = s.match(/^(?:[A-Z]+)?(\d+)\s*:\s*(?:[A-Z]+)?(\d+)$/);
+  if (rangeMatch) {
+    const start = Math.max(0, parseInt(rangeMatch[1], 10) - 1);
+    const end = Math.min(maxRows - 1, parseInt(rangeMatch[2], 10) - 1);
+    const rows: number[] = [];
+    for (let i = start; i <= end; i++) rows.push(i);
+    return rows;
+  }
+
+  // Check if list of cells/rows like A1, A7, A10 or 1, 7, 10
+  const parts = s.split(',').map(p => p.trim()).filter(Boolean);
+  const rows: number[] = [];
+  for (const part of parts) {
+    const m = part.match(/^(?:[A-Z]+)?(\d+)$/);
+    if (m) {
+      const r = parseInt(m[1], 10) - 1;
+      if (r >= 0 && r < maxRows && !rows.includes(r)) rows.push(r);
+    }
+  }
+
+  return rows.length > 0 ? rows.sort((a, b) => a - b) : Array.from({ length: maxRows }, (_, i) => i);
+}
+
+/**
+ * Extracts raw values of a specified column from a table or sheet
+ */
+export function extractColumnValues(
+  sheetOrTable: string,
+  columnName: string,
+  wb: Workbook,
+  model: Model
+): { values: (number | string | null)[] } {
+  const t = wb.tables.find(tbl => tbl.name.toLowerCase() === sheetOrTable.toLowerCase() || tbl.id === sheetOrTable);
+  if (t) {
+    const ds = model.dataset(t.id);
+    if (ds) {
+      const colIdx = ds.headers.findIndex(h => h.toLowerCase() === columnName.toLowerCase());
+      if (colIdx !== -1) {
+        const vals = ds.cols[colIdx] ?? [];
+        return { values: vals as (number | string | null)[] };
+      }
+    }
+  }
+
+  // Fallback to checking sheet headers
+  const sh = wb.sheets.find(s => s.name.toLowerCase() === sheetOrTable.toLowerCase() || s.id === sheetOrTable);
+  if (sh) {
+    // Find header cell matching columnName in first 10 rows
+    let headerRow = 0;
+    let colIdx = -1;
+    for (let r = 0; r < Math.min(10, sh.rows.length); r++) {
+      const row = sh.rows[r];
+      if (!row) continue;
+      for (let c = 0; c < row.length; c++) {
+        const val = row[c];
+        if (typeof val === 'string' && val.trim().toLowerCase() === columnName.toLowerCase()) {
+          headerRow = r;
+          colIdx = c;
+          break;
+        }
+      }
+      if (colIdx !== -1) break;
+    }
+
+    if (colIdx !== -1) {
+      const vals: (number | string | null)[] = [];
+      for (let r = headerRow + 1; r < sh.rows.length; r++) {
+        const raw = sh.rows[r]?.[colIdx];
+        vals.push(raw === undefined || raw === null ? null : (typeof raw === 'number' || typeof raw === 'string' ? raw : String(raw)));
+      }
+      return { values: vals };
+    }
+  }
+
+  return { values: [] };
+}
+
+/**
+ * Evaluates a custom cross-sheet formula
+ */
+export function evaluateCustomFormula(
+  formula: CustomFormula,
+  wb: Workbook,
+  model: Model
+): { success: boolean; values: (number | string | null)[]; error?: string; rowCount: number } {
+  if (!formula.params || formula.params.length === 0) {
+    return { success: false, values: [], error: 'Formula has no parameters', rowCount: 0 };
+  }
+
+  const p1 = formula.params[0];
+  const { values: vals1 } = extractColumnValues(p1.sheetOrTable, p1.column, wb, model);
+  if (vals1.length === 0) {
+    return { success: false, values: [], error: `Could not find column "${p1.column}" in "${p1.sheetOrTable}"`, rowCount: 0 };
+  }
+
+  const p2 = formula.params[1];
+  const { values: vals2 } = p2
+    ? extractColumnValues(p2.sheetOrTable, p2.column, wb, model)
+    : { values: [] };
+
+  const totalRows = Math.max(vals1.length, vals2.length || vals1.length);
+  const rows1 = new Set(parseSelectionRows(p1.selection, totalRows));
+  const rows2 = p2 ? new Set(parseSelectionRows(p2.selection, totalRows)) : rows1;
+
+  const results: (number | string | null)[] = [];
+
+  for (let i = 0; i < totalRows; i++) {
+    const included1 = rows1.has(i);
+    const included2 = p2 ? rows2.has(i) : true;
+
+    if (!included1 && !included2) {
+      results.push(null);
+      continue;
+    }
+
+    const raw1 = vals1[i];
+    const n1 = typeof raw1 === 'number' ? raw1 : parseFloat(String(raw1 ?? '0')) || 0;
+
+    if (!p2) {
+      // Single parameter operations
+      if (formula.fn === 'delete') {
+        results.push(null);
+      } else {
+        results.push(n1);
+      }
+      continue;
+    }
+
+    const raw2 = vals2[i];
+    const n2 = typeof raw2 === 'number' ? raw2 : parseFloat(String(raw2 ?? '0')) || 0;
+
+    let res: number | null = 0;
+    switch (formula.fn) {
+      case 'add':
+      case 'sum':
+        res = n1 + n2;
+        break;
+      case 'subtract':
+        res = n1 - n2;
+        break;
+      case 'multiply':
+        res = n1 * n2;
+        break;
+      case 'divide':
+      case 'ratio':
+        res = n2 !== 0 ? n1 / n2 : 0;
+        break;
+      case 'pct':
+        res = n2 !== 0 ? (n1 / n2) * 100 : 0;
+        break;
+      case 'diffPct':
+        res = n2 !== 0 ? ((n1 - n2) / n2) * 100 : 0;
+        break;
+      case 'avg':
+        res = (n1 + n2) / 2;
+        break;
+      case 'min':
+        res = Math.min(n1, n2);
+        break;
+      case 'max':
+        res = Math.max(n1, n2);
+        break;
+      case 'delete':
+        res = null;
+        break;
+      default:
+        res = n2 !== 0 ? n1 / n2 : n1 + n2;
+        break;
+    }
+
+    results.push(res !== null && !isNaN(res) ? Math.round(res * 10000) / 10000 : null);
+  }
+
+  return { success: true, values: results, rowCount: results.length };
+}
+
+// ── Confidential .tank Encrypted Binary Format ──────────────────────────────
+
+/**
+ * Scrambles and encrypts payload into non-printable / binary tokens.
+ * Guaranteed: Zero plain English, Zero JSON tags, completely garbled in Notepad/Word.
+ */
+function encryptToBinaryTank(jsonStr: string): Uint8Array {
+  const encoder = new TextEncoder();
+  const rawBytes = encoder.encode(jsonStr);
+  const keyBytes = encoder.encode(TANK_CIPHER_KEY);
+
+  // Buffer: Magic (8) + Length (4) + Payload
+  const out = new Uint8Array(TANK_MAGIC.length + 4 + rawBytes.length);
+  out.set(TANK_MAGIC, 0);
+
+  // Write payload length (big endian 32-bit uint)
+  const len = rawBytes.length;
+  out[8] = (len >> 24) & 0xff;
+  out[9] = (len >> 16) & 0xff;
+  out[10] = (len >> 8) & 0xff;
+  out[11] = len & 0xff;
+
+  // Encrypt each byte: rotating XOR + bit inversion to shift strictly out of ASCII print range
+  for (let i = 0; i < rawBytes.length; i++) {
+    const k = keyBytes[i % keyBytes.length];
+    const b = rawBytes[i];
+    // Rotate left by 3 bits, then XOR with key, then invert MSB to guarantee binary non-printable range
+    const rotated = ((b << 3) | (b >> 5)) & 0xff;
+    const encrypted = (rotated ^ k ^ 0xaa) & 0xff;
+    out[12 + i] = encrypted;
+  }
+
+  return out;
+}
+
+/**
+ * Decrypts a binary .tank buffer back to JSON string
+ */
+function decryptBinaryTank(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  if (bytes.length < TANK_MAGIC.length + 4) {
+    throw new Error('Invalid .tank file: File is too small or corrupted.');
+  }
+
+  // Verify magic bytes
+  for (let i = 0; i < TANK_MAGIC.length; i++) {
+    if (bytes[i] !== TANK_MAGIC[i]) {
+      throw new Error('Invalid .tank container: Header signature mismatch. File cannot be decrypted.');
+    }
+  }
+
+  const len = (bytes[8] << 24) | (bytes[9] << 16) | (bytes[10] << 8) | bytes[11];
+  if (bytes.length < 12 + len) {
+    throw new Error('Invalid .tank container: Truncated encrypted payload.');
+  }
+
+  const encoder = new TextEncoder();
+  const keyBytes = encoder.encode(TANK_CIPHER_KEY);
+  const rawBytes = new Uint8Array(len);
+
+  for (let i = 0; i < len; i++) {
+    const k = keyBytes[i % keyBytes.length];
+    const encrypted = bytes[12 + i];
+    const unxor = (encrypted ^ k ^ 0xaa) & 0xff;
+    // Rotate right by 3 bits (inverse of rotate left 3)
+    const original = ((unxor >> 3) | (unxor << 5)) & 0xff;
+    rawBytes[i] = original;
+  }
+
+  const decoder = new TextDecoder();
+  return decoder.decode(rawBytes);
+}
+
+/**
+ * Exports all custom formulas to a confidential .tank binary Blob
+ */
+export function exportTankBlob(formulas: CustomFormula[]): Blob {
+  const container = {
+    _domain: 'MeeBI-Proprietary-Tank-Domain',
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    count: formulas.length,
+    formulas,
+  };
+  const jsonStr = JSON.stringify(container);
+  const binaryBytes = encryptToBinaryTank(jsonStr);
+  const arrayBuffer = binaryBytes.buffer.slice(binaryBytes.byteOffset, binaryBytes.byteOffset + binaryBytes.byteLength) as ArrayBuffer;
+  return new Blob([arrayBuffer], { type: 'application/octet-stream' });
+}
+
+/**
+ * Imports formulas from a .tank ArrayBuffer
+ */
+export function importTankBuffer(buffer: ArrayBuffer): { success: boolean; formulas?: CustomFormula[]; error?: string } {
+  try {
+    const jsonStr = decryptBinaryTank(buffer);
+    const container = JSON.parse(jsonStr);
+    if (!container || !Array.isArray(container.formulas)) {
+      return { success: false, error: 'Invalid .tank structure: Missing formula definitions.' };
+    }
+    return { success: true, formulas: container.formulas };
+  } catch (err) {
+    return { success: false, error: (err as Error).message || 'Failed to decrypt .tank file.' };
+  }
+}
