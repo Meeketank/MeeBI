@@ -1,0 +1,795 @@
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { askConfirm, askText } from '../ask';
+import GridLayout, { WidthProvider, type Layout } from 'react-grid-layout';
+import {
+  BarChart3, BarChartHorizontal, LineChart, AreaChart, PieChart, Donut, ScatterChart, Gauge, Table2, LayoutGrid, SlidersHorizontal, Type, Hash,
+  Plus, Trash2, Copy, MoreHorizontal, Printer, Sparkles, Filter, FilterX, TableProperties, Maximize2, Layers, Rows, Download, ArrowUp, ArrowDownToLine, MessageSquare, PanelRight, LayoutDashboard, Wand2, ScrollText, Lightbulb,
+  Target, Network, Palette, MonitorPlay, ImageDown, FileDown, ArrowLeft, MessageCircle, EyeOff, Timer, Check,
+  Globe, MapPin, Workflow, GanttChart, CandlestickChart, BarChart, Grid3x3, Radar, Waves, HelpCircle, AlignStartVertical, MousePointerClick, Bookmark, Eye, Gauge as PerfIcon, Smartphone, Code2, Sigma, ChevronDown, Calculator, FileText,
+} from 'lucide-react';
+import { useStore, type CrossFilter } from '../../store/store';
+import { useUi } from '../../store/ui';
+import type { Visual, VisualType, ReportPage, DateLevel, Report, ReportTheme, VisualFilter } from '../../engine/types';
+import { newId } from '../../engine/address';
+import { Btn, EmptyState, Menu, cx, ContextMenu, SidePane, useIsMobile, VisualErrorBoundary, type MenuItem } from '../common';
+import { VisualBody, type PointEvent } from './VisualBody';
+import { effectiveFilters, VISUAL_LABEL, ThemeContext, highlights } from './visualData';
+import { VisualPane, PagePane, CONVERTIBLE } from './ReportPanes';
+import { packLayout } from '../../engine/recommend';
+import { runQuery, resolveTopNFilters } from '../../engine/query';
+import { formatValue } from '../../engine/format';
+import { DEFAULT_THEME, THEMES } from '../../engine/reportTheme';
+import { drillTargets, addSlicerToAllPages, copyVisualToAllPages, syncGroupFor } from '../../engine/reportOps';
+import { toCsv } from '../../io/csv';
+import { downloadBlob } from '../../io/exporter';
+import { exportPowerBiFile } from '../shell/fileActions';
+import { NO_DRILL, extraCsv } from './MoreVisuals';
+import { PY_VISUAL_SAMPLE, R_VISUAL_SAMPLE } from './ScriptVisual';
+import { ShowMeDialog } from './Recommend';
+import { ViewAsButton, useVisualExtras } from './reportExtras';
+import { usePlayAxis } from './PlayAxis';
+import { ButtonFrame, ButtonFormat, SelectionPane, BookmarksPane, bookmarkItems, buttonText, BUTTON_PRESETS } from './ReportNav';
+import { useReportUi, usePerfProbe } from './perf';
+import { FiltersPane, PerfPane, MobileCanvas, PhonePage } from './ViewPanes';
+// picture and PDF making loads only when someone exports
+const capture = () => import('./capture');
+
+const DRILL: DateLevel[] = ['year', 'quarter', 'yearMonth', 'day'];
+const Grid = WidthProvider(GridLayout);
+
+const TYPES: { type: VisualType; icon: ReactNode }[] = [
+  { type: 'card', icon: <Hash className="h-4 w-4" /> },
+  { type: 'kpi', icon: <Target className="h-4 w-4" /> },
+  { type: 'multiCard', icon: <Rows className="h-4 w-4" /> },
+  { type: 'column', icon: <BarChart3 className="h-4 w-4" /> },
+  { type: 'bar', icon: <BarChartHorizontal className="h-4 w-4" /> },
+  { type: 'stackedColumn', icon: <Layers className="h-4 w-4" /> },
+  { type: 'line', icon: <LineChart className="h-4 w-4" /> },
+  { type: 'area', icon: <AreaChart className="h-4 w-4" /> },
+  { type: 'combo', icon: <BarChart3 className="h-4 w-4 text-orange-500" /> },
+  { type: 'pie', icon: <PieChart className="h-4 w-4" /> },
+  { type: 'donut', icon: <Donut className="h-4 w-4" /> },
+  { type: 'treemap', icon: <LayoutDashboard className="h-4 w-4" /> },
+  { type: 'scatter', icon: <ScatterChart className="h-4 w-4" /> },
+  { type: 'waterfall', icon: <BarChart3 className="h-4 w-4 text-emerald-600" /> },
+  { type: 'funnel', icon: <BarChartHorizontal className="h-4 w-4 text-violet-600" /> },
+  { type: 'gauge', icon: <Gauge className="h-4 w-4" /> },
+  { type: 'decomposition', icon: <Network className="h-4 w-4 -rotate-90" /> },
+  { type: 'table', icon: <Table2 className="h-4 w-4" /> },
+  { type: 'matrix', icon: <LayoutGrid className="h-4 w-4" /> },
+  { type: 'slicer', icon: <SlidersHorizontal className="h-4 w-4" /> },
+  { type: 'text', icon: <Type className="h-4 w-4" /> },
+  { type: 'narrative', icon: <ScrollText className="h-4 w-4" /> },
+  { type: 'filledMap', icon: <Globe className="h-4 w-4" /> },
+  { type: 'map', icon: <MapPin className="h-4 w-4" /> },
+  { type: 'histogram', icon: <BarChart className="h-4 w-4" /> },
+  { type: 'boxPlot', icon: <CandlestickChart className="h-4 w-4" /> },
+  { type: 'heatmap', icon: <Grid3x3 className="h-4 w-4" /> },
+  { type: 'bullet', icon: <AlignStartVertical className="h-4 w-4" /> },
+  { type: 'radar', icon: <Radar className="h-4 w-4" /> },
+  { type: 'ribbon', icon: <Waves className="h-4 w-4" /> },
+  { type: 'sankey', icon: <Workflow className="h-4 w-4" /> },
+  { type: 'gantt', icon: <GanttChart className="h-4 w-4" /> },
+  { type: 'keyInfluencers', icon: <Lightbulb className="h-4 w-4 text-amber-500" /> },
+  { type: 'qa', icon: <HelpCircle className="h-4 w-4" /> },
+  { type: 'python', icon: <Code2 className="h-4 w-4 text-sky-600" /> },
+  { type: 'rScript', icon: <Sigma className="h-4 w-4 text-slate-500" /> },
+  { type: 'button', icon: <MousePointerClick className="h-4 w-4" /> },
+];
+
+/** Starting sizes (grid columns and rows) for visuals that need more room than the default. */
+const START_SIZE: Partial<Record<VisualType, [number, number]>> = { filledMap: [6, 9], map: [6, 9], sankey: [8, 9], gantt: [12, 8], keyInfluencers: [8, 9], qa: [6, 9], heatmap: [6, 8], button: [2, 2], python: [6, 9], rScript: [6, 9] };
+
+type Mode = 'edit' | 'present' | 'kiosk';
+
+/** CSS variables and classes that carry the report theme into the canvas. */
+function themeStyle(t: ReportTheme): CSSProperties {
+  return { background: t.background, '--rv-fg': t.foreground, '--rv-muted': t.muted, '--rv-card': t.card, '--rv-border': t.border, '--rv-accent': t.accent, '--rv-grid': t.grid } as CSSProperties;
+}
+
+export function ReportView() {
+  const reports = useStore(s => s.wb.reports);
+  const tables = useStore(s => s.wb.tables);
+  const activeReportId = useStore(s => s.activeReportId);
+  const activePageId = useStore(s => s.activePageId);
+  const selectedId = useStore(s => s.selectedVisualId);
+  const cross = useStore(s => s.crossFilter);
+  const drill = useStore(s => s.drill);
+  const [mode, setModeState] = useState<Mode>('edit');
+  const presenting = mode !== 'edit';
+  const [exporting, setExporting] = useState(false);
+  const exportRef = useRef<HTMLDivElement>(null);
+  // presentation and kiosk modes fill the screen; Esc (or leaving full screen) ends them
+  const setMode = (next: Mode) => setModeState(() => {
+    try {
+      if (next !== 'edit' && !document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => undefined);
+      if (next === 'edit' && document.fullscreenElement) document.exitFullscreen?.().catch(() => undefined);
+    } catch { /* full screen not allowed */ }
+    if (next !== 'edit') useStore.getState().selectVisual(undefined);
+    return next;
+  });
+  useEffect(() => {
+    if (!presenting) return;
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape' && !document.querySelector('[role=dialog]')) { e.preventDefault(); setMode('edit'); } };
+    const fs = () => { if (!document.fullscreenElement) setModeState('edit'); };
+    window.addEventListener('keydown', key);
+    document.addEventListener('fullscreenchange', fs);
+    return () => { window.removeEventListener('keydown', key); document.removeEventListener('fullscreenchange', fs); };
+  }, [presenting]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [pageMenu, setPageMenu] = useState<{ x: number; y: number; id: string } | null>(null);
+  // pages picked with Shift-click (a run) or Ctrl-click (one at a time), besides the open page
+  const [pickedPages, setPickedPages] = useState<string[]>([]);
+  const [showMe, setShowMe] = useState(false);
+  // the right-hand pane shows the visual or page settings, or the Bookmarks or Selection pane
+  const [sidePane, setSidePane] = useState<'props' | 'bookmarks' | 'selection'>('props');
+  const togglePane = (which: 'bookmarks' | 'selection') => { setSidePane(cur => (cur === which ? 'props' : which)); useUi.getState().setPane('right'); };
+  const mobile = useIsMobile();
+  const pane = useUi(u => u.pane);
+  const viewUi = { ...useReportUi.getState(), filtersPane: useReportUi(u => u.filtersPane), perfPane: useReportUi(u => u.perfPane), mobileEdit: useReportUi(u => u.mobileEdit) };
+  const report = reports.find(r => r.id === activeReportId) ?? reports[0];
+  const page = report?.pages?.find(p => p.id === activePageId) ?? report?.pages?.[0];
+  const selected = page?.visuals?.find(v => v.id === selectedId);
+  const theme = report?.theme ?? DEFAULT_THEME;
+  const s = useStore.getState;
+  const shownPages = report?.pages ? report.pages.filter(p => !presenting || (!p.hidden && !p.tooltip && !p.drillThrough) || p.id === page?.id) : [];
+  const picked = report?.pages ? pickedPages.filter(id => report.pages.some(p => p.id === id)) : [];
+  const pagesFor = (id: string) => (picked.length > 1 && picked.includes(id) ? picked : [id]);
+  const pickPage = (e: React.MouseEvent, id: string) => {
+    if (!report || !page) return;
+    if (e.shiftKey) {
+      const a = shownPages.findIndex(p => p.id === page.id), b = shownPages.findIndex(p => p.id === id);
+      setPickedPages(shownPages.slice(Math.min(a, b), Math.max(a, b) + 1).map(p => p.id));
+      return;
+    }
+    if (e.ctrlKey || e.metaKey) {
+      const cur = picked.length ? picked : [page.id];
+      setPickedPages(cur.includes(id) ? cur.filter(x => x !== id) : [...cur, id]);
+      return;
+    }
+    setPickedPages([]);
+    s().setActiveReport(report.id, id);
+  };
+  /** Delete pages; one page always stays. Undo brings them back. */
+  const deletePages = async (ids: string[]) => {
+    if (!report) return;
+    const gone = new Set(ids);
+    if (report.pages.every(p => gone.has(p.id))) { s().toast('A report keeps at least one page, so the last page stays.', 'info'); return; }
+    const keep = report.pages.filter(p => !gone.has(p.id));
+    const openId = page && !gone.has(page.id) ? page.id : (report.pages.slice(report.pages.findIndex(p => gone.has(p.id))).find(p => !gone.has(p.id)) ?? keep[keep.length - 1]).id;
+
+    const hasBigOrHeavy = tables.some(t => t.big || (t.endRow - t.headerRow > 50_000));
+    const ui = useUi.getState();
+    const nextFrame = () =>
+      typeof requestAnimationFrame === 'function'
+        ? new Promise<void>(r => requestAnimationFrame(() => setTimeout(r, 0)))
+        : new Promise<void>(r => setTimeout(r, 0));
+
+    if (hasBigOrHeavy || ids.length > 1) {
+      ui.setLoading({
+        title: ids.length > 1 ? `Deleting ${ids.length} pages` : 'Deleting page',
+        stage: 'Balancing model and clearing visual queries...',
+        done: 0.25,
+      });
+      await nextFrame();
+    }
+
+    try {
+      const { cancelScheduledWork } = await import('./schedule');
+      cancelScheduledWork();
+      const { clearBigFrames } = await import('../../io/bigTables');
+      clearBigFrames();
+    } catch {}
+
+    s().updateReport(report.id, r => ({ ...r, pages: r.pages.filter(p => !gone.has(p.id)) }), ids.length > 1 ? 'Delete pages' : 'Delete page');
+    s().setActiveReport(report.id, openId);
+    setPickedPages([]);
+
+    if (hasBigOrHeavy || ids.length > 1) {
+      ui.setLoading({
+        title: ids.length > 1 ? `Deleting ${ids.length} pages` : 'Deleting page',
+        stage: 'Completed',
+        done: 1.0,
+      });
+      await nextFrame();
+      ui.setLoading(null);
+    }
+    s().toast(`Deleted ${ids.length > 1 ? `${ids.length} pages` : 'the page'}. Press Ctrl+Z to bring ${ids.length > 1 ? 'them' : 'it'} back.`, 'success');
+  };
+  const kiosk = useKiosk(mode === 'kiosk', report, page);
+
+  if (!report || !page) {
+    return (
+      <EmptyState icon={<BarChart3 className="h-6 w-6" />} title="Build an interactive report"
+        action={<div className="flex gap-2">
+          <Btn variant="primary" onClick={() => s().addReport()}><Plus className="h-4 w-4" />New blank report</Btn>
+          {tables[0] && <Btn onClick={() => useUi.getState().open('recommend')}><Wand2 className="h-4 w-4" />Recommended dashboards</Btn>}
+        </div>}>
+        Reports are dashboards of cards, charts, tables and slicers built on your tables and measures. Everything cross-filters: click a bar to filter the rest of the page.
+        {!tables.length && <><br /><br />First create a table from your data (Sheets, select data, then Ctrl+T).</>}
+      </EmptyState>
+    );
+  }
+
+  const drillHere = drill?.pageId === page.id ? drill : undefined;
+  const setPage = (fn: (p: ReportPage) => ReportPage, label?: string) => s().updatePage(fn, label);
+  const onLayout = (layout: Layout[]) => {
+    const changed = layout.some(l => { const v = page.visuals.find(x => x.id === l.i); return v && (v.layout.x !== l.x || v.layout.y !== l.y || v.layout.w !== l.w || v.layout.h !== l.h); });
+    if (!changed) return;
+    setPage(p => ({ ...p, visuals: p.visuals.map(v => { const l = layout.find(x => x.i === v.id); return l ? { ...v, layout: { x: l.x, y: l.y, w: l.w, h: l.h } } : v; }) }), 'Move visual');
+  };
+  const add = (type: VisualType) => s().addVisual({
+    type, title: type === 'narrative' ? 'Summary' : undefined,
+    format: { showLegend: true, slicerStyle: type === 'slicer' ? 'list' : undefined },
+    ...(type === 'kpi' ? { layout: { x: 0, y: page.visuals.reduce((m, x) => Math.max(m, x.layout.y + x.layout.h), 0), w: 3, h: 3 } } : {}),
+    ...(type === 'decomposition' ? { layout: { x: 0, y: page.visuals.reduce((m, x) => Math.max(m, x.layout.y + x.layout.h), 0), w: 12, h: 10 } } : {}),
+    ...(START_SIZE[type] ? { layout: { x: 0, y: page.visuals.reduce((m, x) => Math.max(m, x.layout.y + x.layout.h), 0), w: START_SIZE[type]![0], h: START_SIZE[type]![1] } } : {}),
+    ...(type === 'qa' ? { title: 'Q&A' } : {}),
+    ...(type === 'python' || type === 'rScript' ? { format: { showLegend: true, script: type === 'python' ? PY_VISUAL_SAMPLE : R_VISUAL_SAMPLE } } : {}),
+  });
+  const addButton = (format: Partial<Visual['format']>) => s().addVisual({
+    type: 'button', format,
+    layout: { x: 0, y: page.visuals.reduce((m, x) => Math.max(m, x.layout.y + x.layout.h), 0), w: format.navigator ? 12 : 2, h: format.navigator ? 1 : 2 },
+  });
+  const nameOf = (v: Visual) => v.title || (v.type === 'button' ? `${buttonText(v, report)} (button)` : autoTitle(v, s().model) || VISUAL_LABEL[v.type]);
+  /** A visual on the canvas: hidden ones leave their space empty when presenting and show faded while editing. */
+  const frame = (v: Visual) => {
+    if (v.hidden && presenting) return null;
+    const body = v.type === 'button'
+      ? <ButtonFrame v={v} report={report} page={page} selected={v.id === selectedId && !presenting} presenting={presenting} />
+      : <VisualFrame v={v} page={page} report={report} selected={v.id === selectedId && !presenting} cross={cross} presenting={presenting} drillFilters={drillHere?.filters} />;
+    return (
+      <VisualErrorBoundary visualTitle={nameOf(v)} key={v.id}>
+        {v.hidden ? (
+          <div className="no-print relative h-full opacity-40" title="Hidden: not shown when presenting. Show it again in the Selection pane.">
+            {body}
+            <span className="pointer-events-none absolute left-2 top-2 flex items-center gap-1 rounded bg-slate-800/80 px-1.5 py-0.5 text-[10px] text-white"><EyeOff className="h-3 w-3" />Hidden</span>
+          </div>
+        ) : body}
+      </VisualErrorBoundary>
+    );
+  };
+  const activeFilters = (page?.visuals ?? []).filter(v => v.type === 'slicer' && v.filters.some(f => f.values?.length || f.op)).length + (cross ? 1 : 0);
+
+  const runExport = async (what: 'pdfPage' | 'pdfAll' | 'png' | 'svg') => {
+    if (exporting) return;
+    setExporting(true);
+    const startPage = page.id;
+    const name = what === 'pdfAll' ? report.name : `${report.name} - ${page.name}`;
+    try {
+      if (what === 'png' || what === 'svg') {
+        if (!exportRef.current) return;
+        const c = await capture();
+        await (what === 'png' ? c.exportPng : c.exportSvg)(exportRef.current, name);
+      } else {
+        const list = what === 'pdfAll' ? report.pages.filter(p => !p.tooltip && !p.hidden) : [page];
+        const c = await capture();
+        await c.exportPdf(list.length, async i => {
+          if (list[i].id !== useStore.getState().activePageId) { s().setActiveReport(report.id, list[i].id); await c.settle(400); }
+          return exportRef.current;
+        }, name, i => { if (list.length > 1) s().toast(`Saving page ${i + 1} of ${list.length} to PDF`, 'info'); });
+        if (useStore.getState().activePageId !== startPage) s().setActiveReport(report.id, startPage);
+      }
+      s().toast(what === 'png' ? 'Picture saved (PNG).' : what === 'svg' ? 'Picture saved (SVG).' : 'PDF saved.', 'success');
+    } catch (e) {
+      s().toast(`The export did not finish: ${(e as Error).message || 'unknown problem'}`, 'error');
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const exportItems: MenuItem[] = [
+    { header: 'Save as' },
+    { label: 'PDF, this page', icon: <FileDown className="h-4 w-4" />, onClick: () => runExport('pdfPage') },
+    { label: 'PDF, all pages', icon: <FileDown className="h-4 w-4" />, onClick: () => runExport('pdfAll'), disabled: report.pages.filter(p => !p.tooltip && !p.hidden).length < 2 },
+    { label: 'Consolidated Report (Full Visuals & Analysis)…', icon: <FileText className="h-4 w-4 text-violet-600" />, onClick: () => useStore.getState().setView('consolidated') },
+    { label: 'Picture, PNG', icon: <ImageDown className="h-4 w-4" />, onClick: () => runExport('png') },
+    { label: 'Picture, SVG', icon: <ImageDown className="h-4 w-4" />, onClick: () => runExport('svg') },
+    { divider: true },
+    { label: 'Print', icon: <Printer className="h-4 w-4" />, onClick: () => window.print() },
+    ...(tables.length ? [{ label: 'Power BI project (.pbip)', icon: <Download className="h-4 w-4" />, onClick: () => exportPowerBiFile(report.id) }] : []),
+  ];
+  const presentItems: MenuItem[] = [
+    { label: 'Present (full screen)', icon: <Maximize2 className="h-4 w-4" />, onClick: () => setMode('present') },
+    { label: `Kiosk mode (next page every ${report.kioskSeconds ?? 20} seconds)`, icon: <MonitorPlay className="h-4 w-4" />, onClick: () => setMode('kiosk') },
+    { label: 'Kiosk timing…', icon: <Timer className="h-4 w-4" />, onClick: async () => {
+      const n = await askText('Seconds on each page in kiosk mode', String(report.kioskSeconds ?? 20));
+      const v = Math.round(Number(n));
+      if (n !== null && v >= 5 && v <= 3600) s().updateReport(report.id, r => ({ ...r, kioskSeconds: v }), 'Kiosk timing');
+      else if (n !== null) s().toast('Use a number of seconds from 5 to 3600.', 'error');
+    } },
+  ];
+  const viewItems: MenuItem[] = [
+    { header: 'Show panes' },
+    { label: 'Filters', icon: <Filter className="h-4 w-4" />, checked: viewUi.filtersPane, onClick: () => viewUi.toggle('filtersPane') },
+    { label: 'Performance analyzer', icon: <PerfIcon className="h-4 w-4" />, checked: viewUi.perfPane, onClick: () => { if (viewUi.perfPane) { viewUi.set({ perfPane: false }); viewUi.stopRecording(); } else viewUi.set({ perfPane: true }); } },
+    { divider: true },
+    { header: 'Layout' },
+    { label: 'Desktop layout', checked: !viewUi.mobileEdit, onClick: () => viewUi.set({ mobileEdit: false }) },
+    { label: 'Mobile layout', icon: <Smartphone className="h-4 w-4" />, checked: viewUi.mobileEdit, onClick: () => viewUi.set({ mobileEdit: true }) },
+  ];
+  const renderFrame = frame;
+  const [canvasMenu, setCanvasMenu] = useState<{ x: number; y: number } | null>(null);
+
+  const visualAddItems: MenuItem[] = [
+    { header: 'KPIs & Cards' },
+    { label: 'KPI card (trend & sub-metrics)', icon: <Target className="h-4 w-4" />, onClick: () => add('kpi') },
+    { label: 'Card (single value)', icon: <Hash className="h-4 w-4" />, onClick: () => add('card') },
+    { label: 'Multi-row card', icon: <LayoutGrid className="h-4 w-4" />, onClick: () => add('multiCard') },
+    { label: 'Gauge', icon: <Gauge className="h-4 w-4" />, onClick: () => add('gauge') },
+    { header: 'Charts' },
+    { label: 'Column chart', icon: <BarChart3 className="h-4 w-4" />, onClick: () => add('column') },
+    { label: 'Bar chart', icon: <BarChartHorizontal className="h-4 w-4" />, onClick: () => add('bar') },
+    { label: 'Line chart', icon: <LineChart className="h-4 w-4" />, onClick: () => add('line') },
+    { label: 'Area chart', icon: <AreaChart className="h-4 w-4" />, onClick: () => add('area') },
+    { label: 'Pie chart', icon: <PieChart className="h-4 w-4" />, onClick: () => add('pie') },
+    { label: 'Donut chart', icon: <Donut className="h-4 w-4" />, onClick: () => add('donut') },
+    { header: 'Tables & Layout' },
+    { label: 'Table', icon: <Table2 className="h-4 w-4" />, onClick: () => add('table') },
+    { label: 'Matrix', icon: <Grid3x3 className="h-4 w-4" />, onClick: () => add('matrix') },
+    { label: 'Slicer (filter)', icon: <SlidersHorizontal className="h-4 w-4" />, onClick: () => add('slicer') },
+    { label: 'Treemap', icon: <LayoutDashboard className="h-4 w-4" />, onClick: () => add('treemap') },
+    { label: 'Smart narrative', icon: <ScrollText className="h-4 w-4" />, onClick: () => add('narrative') },
+  ];
+
+  const canvasMenuItems: MenuItem[] = [
+    { header: 'Report Canvas' },
+    { label: 'Add visual', icon: <Plus className="h-4 w-4" />, submenu: visualAddItems },
+    { label: 'Create Derived KPI (cells & formulas)…', icon: <Calculator className="h-4 w-4 text-violet-600" />, onClick: () => useUi.getState().open('derivedKpi') },
+    ...(tables.length ? [{ label: 'Auto-generate dashboards…', icon: <Wand2 className="h-4 w-4" />, onClick: () => useUi.getState().open('recommend') }] : []),
+    { label: 'Add new page', icon: <Plus className="h-4 w-4" />, onClick: () => s().addPage() },
+    ...(page.visuals.length > 1 ? [{ label: 'Auto-arrange visuals', icon: <LayoutDashboard className="h-4 w-4" />, onClick: () => setPage(p => ({ ...p, visuals: packLayout(p.visuals) }), 'Auto-arrange') }] : []),
+    ...(activeFilters > 0 ? [{ label: 'Clear selections', icon: <FilterX className="h-4 w-4" />, onClick: () => s().clearAllSlicers() }] : []),
+    { divider: true as const },
+    { label: 'Report theme…', icon: <Palette className="h-4 w-4" />, onClick: () => { s().selectVisual(undefined); useUi.getState().setPane('right'); window.dispatchEvent(new CustomEvent('meebi:theme-tab')); } },
+  ];
+
+  const themeItems: MenuItem[] = [
+    ...THEMES.map(t => ({ label: t.name, checked: theme.name === t.name, onClick: () => s().updateReport(report.id, r => ({ ...r, theme: t.name === DEFAULT_THEME.name ? undefined : t }), 'Report theme') })),
+    { divider: true },
+    { label: 'Customise or import…', icon: <Palette className="h-4 w-4" />, onClick: () => { s().selectVisual(undefined); useUi.getState().setPane('right'); window.dispatchEvent(new CustomEvent('meebi:theme-tab')); } },
+  ];
+
+  return (
+    <ThemeContext.Provider value={theme}>
+      <div className={cx('flex min-h-0 flex-1', presenting && 'fixed inset-0 z-[500]', kiosk.idle && 'cursor-none')} style={presenting ? { background: theme.background } : undefined}>
+        <div className="flex min-w-0 flex-1 flex-col">
+          {/* toolbar */}
+          {!presenting && (
+            <div className="no-print flex items-center gap-1 border-b border-slate-200 bg-white px-2 py-1.5 sm:gap-2 sm:px-3 overflow-x-auto scrollbar-none whitespace-nowrap min-w-0">
+              <Menu trigger={() => <button type="button" className="flex shrink-0 max-w-[180px] items-center gap-1 whitespace-nowrap rounded px-1.5 py-1 text-sm font-semibold text-slate-900 hover:bg-slate-100"><span className="truncate">{report.name}</span><MoreHorizontal className="h-4 w-4 text-slate-400 shrink-0" /></button>} items={[
+                ...reports.map(r => ({ label: r.name, checked: r.id === report.id, onClick: () => s().setActiveReport(r.id) })),
+                { divider: true },
+                { label: 'New report', icon: <Plus className="h-4 w-4" />, onClick: () => s().addReport() },
+                { label: 'Rename report…', onClick: async () => { const n = await askText('Report name', report.name); if (n?.trim()) s().updateReport(report.id, r => ({ ...r, name: n.trim() }), 'Rename report'); } },
+                { label: 'Duplicate report', onClick: () => { const copy = { ...report, bookmarks: undefined, id: newId('rp'), name: report.name + ' (copy)', pages: report.pages.map(p => ({ ...p, id: newId('pg'), visuals: p.visuals.map(v => ({ ...v, id: newId('vz') })) })) }; s().commit('Duplicate report', wb => ({ ...wb, reports: [...wb.reports, copy] })); s().setActiveReport(copy.id); } },
+                { label: 'Delete report', danger: true, onClick: async () => { if (await askConfirm(`Delete report "${report.name}"?`)) await s().deleteReport(report.id); } },
+              ]} />
+              <div className="mx-1 hidden h-5 w-px bg-slate-200 sm:block" />
+              <Menu align="start" trigger={() => <button type="button" className="flex shrink-0 items-center gap-1.5 rounded-md bg-blue-50 px-2 py-1 text-xs font-semibold text-blue-700 hover:bg-blue-100"><Plus className="h-3.5 w-3.5" /><span className="hidden sm:inline">Add visual</span><ChevronDown className="h-3 w-3 opacity-70" /></button>} items={visualAddItems} />
+              <button
+                type="button"
+                onClick={() => useUi.getState().open('derivedKpi')}
+                className="flex shrink-0 items-center gap-1.5 rounded-md border border-violet-200 bg-violet-50 px-2.5 py-1 text-xs font-semibold text-violet-700 hover:bg-violet-100 shadow-sm"
+                title="Create Derived KPI from sheet cells (e.g. A1*B2, SUM(A1:A20)) or columns"
+              >
+                <Calculator className="h-3.5 w-3.5 text-violet-600" />
+                <span className="hidden sm:inline">Derived KPI</span>
+              </button>
+              <div className="mx-1 hidden h-5 w-px bg-slate-200 sm:block" />
+              <div className="no-scrollbar flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto">
+                {TYPES.map(t => (t.type === 'button'
+                  ? <Menu key={t.type} trigger={() => <span title="Add a button: go to a page, apply a bookmark, clear slicers, go back or open a link" className="flex h-8 w-8 shrink-0 items-center justify-center rounded text-slate-600 hover:bg-blue-50 hover:text-blue-700">{t.icon}</span>}
+                    items={[{ header: 'Buttons' }, ...BUTTON_PRESETS.map(b => ({ label: b.label, onClick: () => addButton(b.format) }))]} />
+                  : <button type="button" key={t.type} title={`Add ${VISUAL_LABEL[t.type]}`} onClick={() => add(t.type)} className="flex h-8 w-8 shrink-0 items-center justify-center rounded text-slate-600 hover:bg-blue-50 hover:text-blue-700">{t.icon}</button>
+                ))}
+              </div>
+              {activeFilters > 0 && <Btn size="sm" variant="ghost" title="Clear selections" onClick={() => s().clearAllSlicers()}><FilterX className="h-3.5 w-3.5" /><span className="hidden lg:inline">Clear selections</span></Btn>}
+              {tables.length > 0 && <Btn size="sm" onClick={() => useUi.getState().open('ask')} title="Ask a question"><MessageSquare className="h-3.5 w-3.5" /><span className="hidden sm:inline">Ask</span></Btn>}
+              {tables.length > 0 && <Btn size="sm" onClick={() => setShowMe(true)} title="Show me: pick fields and get the visuals that suit them, best first"><Sparkles className="h-3.5 w-3.5 text-blue-600" /><span className="hidden lg:inline">Show me</span></Btn>}
+              {tables.length > 0 && <Btn size="sm" onClick={() => useUi.getState().open('insights')} title="Insights found in your data"><Lightbulb className="h-3.5 w-3.5 text-amber-500" /><span className="hidden lg:inline">Insights</span></Btn>}
+              {tables.length > 0 && <Btn size="sm" variant="primary" onClick={() => useUi.getState().open('recommend')} title="Auto-generate: pick from dashboards designed for your data, or describe your own"><Wand2 className="h-3.5 w-3.5" /><span className="hidden sm:inline">Auto-generate</span></Btn>}
+              {page.visuals.length > 1 && <Btn size="sm" onClick={() => setPage(p => ({ ...p, visuals: packLayout(p.visuals) }), 'Auto-arrange')} title="Auto-arrange: fill the page with no gaps"><LayoutDashboard className="h-3.5 w-3.5" /><span className="hidden lg:inline">Arrange</span></Btn>}
+              <Btn size="sm" variant={sidePane === 'bookmarks' ? 'primary' : 'secondary'} onClick={() => togglePane('bookmarks')} title="Bookmarks: save this view of the page and come back to it"><Bookmark className="h-3.5 w-3.5" /><span className="hidden xl:inline">Bookmarks</span></Btn>
+              <Btn size="sm" variant={sidePane === 'selection' ? 'primary' : 'secondary'} onClick={() => togglePane('selection')} title="Selection: show, hide, rename and layer the visuals on this page"><Eye className="h-3.5 w-3.5" /><span className="hidden xl:inline">Selection</span></Btn>
+              <ViewAsButton />
+              <Menu align="end" trigger={() => <Btn size="sm" title="View: Filters pane, Performance analyzer, Mobile layout"><Eye className="h-3.5 w-3.5" /><span className="hidden xl:inline">View</span></Btn>} items={viewItems} />
+              <Menu align="end" trigger={() => <Btn size="sm" title="Report theme: colours for every page"><Palette className="h-3.5 w-3.5" /><span className="hidden xl:inline">Theme</span></Btn>} items={themeItems} />
+              <Menu align="end" trigger={() => <Btn size="sm" title="Present full screen, or run as a kiosk that moves through the pages"><Maximize2 className="h-3.5 w-3.5" /><span className="hidden sm:inline">Present</span></Btn>} items={presentItems} />
+              <Menu align="end" className="hidden sm:inline-flex" trigger={() => <Btn size="sm" disabled={exporting} title="Save the report as a PDF or a picture"><FileDown className="h-3.5 w-3.5" />{exporting ? 'Saving…' : 'Export'}</Btn>} items={exportItems} />
+              <Btn size="sm" variant="primary" className="md:hidden" title={selected ? 'Edit visual' : 'Page filters'} onClick={() => useUi.getState().setPane('right')}><PanelRight className="h-3.5 w-3.5" />{selected ? 'Edit' : 'Filters'}</Btn>
+            </div>
+          )}
+
+          {drillHere && (
+            <div className="no-print flex items-center gap-2 border-b px-3 py-1.5 text-xs" style={{ background: theme.card, borderColor: theme.border, color: theme.foreground }}>
+              <button type="button" onClick={() => s().drillBack()} className="flex items-center gap-1 rounded px-2 py-1 font-medium hover:bg-black/5" style={{ color: theme.accent }}><ArrowLeft className="h-3.5 w-3.5" />Back</button>
+              <span>Showing <b>{drillHere.label}</b> only</span>
+            </div>
+          )}
+
+          {/* canvas */}
+          {viewUi.mobileEdit && !presenting && !mobile ? <MobileCanvas report={report} page={page} renderVisual={v => <VisualFrame v={v} page={page} report={report} selected={false} cross={cross} presenting drillFilters={drillHere?.filters} />} /> : (
+          <div className={cx('print-area rv-themed min-h-0 flex-1 overflow-auto', theme.dark && 'rv-dark')} style={themeStyle(theme)}
+            onMouseDown={e => { if (e.target === e.currentTarget) { s().selectVisual(undefined); } }}
+            onContextMenu={e => {
+              if (presenting) return;
+              const target = e.target as HTMLElement;
+              if (target === e.currentTarget || target.classList.contains('print-area') || target.classList.contains('react-grid-layout')) {
+                e.preventDefault();
+                setCanvasMenu({ x: e.clientX, y: e.clientY });
+              }
+            }}>
+            <div ref={exportRef} className="min-h-full p-2 sm:p-3" style={{ background: theme.background }}
+              onMouseDown={e => { if (e.target === e.currentTarget) { s().selectVisual(undefined); } }}
+              onContextMenu={e => {
+                if (presenting) return;
+                const target = e.target as HTMLElement;
+                if (target === e.currentTarget || target.classList.contains('react-grid-layout') || !target.closest('.visual-drag')) {
+                  e.preventDefault();
+                  setCanvasMenu({ x: e.clientX, y: e.clientY });
+                }
+              }}>
+              {page.visuals.length === 0 ? (
+                <EmptyState icon={<Plus className="h-6 w-6" />} title={page.tooltip ? 'This is a tooltip page' : 'This page is empty'}
+                  action={<div className="flex flex-wrap justify-center gap-2">
+                    {(['card', 'kpi', 'column', 'line', 'table', 'slicer'] as VisualType[]).map(t => <Btn key={t} onClick={() => add(t)}>{TYPES.find(x => x.type === t)?.icon}{VISUAL_LABEL[t]}</Btn>)}
+                    {tables[0] && <Btn variant="primary" onClick={() => useUi.getState().open('recommend')}><Sparkles className="h-4 w-4" />Auto-generate</Btn>}
+                  </div>}>
+                  {page.tooltip ? 'Add a few small visuals. They appear when hovering a visual that uses this page as its tooltip.' : 'Add a visual from the toolbar, then drag fields onto it from the pane on the right.'}
+                </EmptyState>
+              ) : mobile ? (
+                <PhonePage page={presenting ? { ...page, visuals: (page?.visuals ?? []).filter(v => !v.hidden) } : page} renderVisual={renderFrame} />
+              ) : (
+                <Grid className="layout" cols={12} rowHeight={36} margin={[12, 12]} containerPadding={[0, 0]} compactType="vertical"
+                  layout={(page?.visuals ?? []).map(v => ({ i: v.id, ...v.layout, minW: v.type === 'button' ? 1 : 2, minH: v.type === 'button' ? 1 : 2 }))}
+                  draggableHandle=".visual-drag" onDragStop={onLayout} onResizeStop={onLayout} isDraggable={!presenting} isResizable={!presenting}>
+                  {(page?.visuals ?? []).map(v => (
+                    <div key={v.id}>
+                      {frame(v)}
+                    </div>
+                  ))}
+                </Grid>
+              )}
+            </div>
+          </div>
+          )}
+
+          {/* page tabs */}
+          <div className="no-print no-scrollbar relative flex h-9 shrink-0 items-stretch overflow-x-auto border-t"
+            onKeyDown={e => {
+              // Delete on a page tab deletes it, or every picked page
+              if (presenting || e.key !== 'Delete' || !page || !(e.target as HTMLElement).dataset.pageId) return;
+              e.preventDefault();
+              deletePages(picked.length ? picked : [(e.target as HTMLElement).dataset.pageId!]);
+            }}
+            style={presenting ? { background: theme.card, borderColor: theme.border } : { background: '#f8fafc', borderColor: '#e2e8f0' }}>
+            {shownPages.map(p => (
+              <button type="button" key={p.id} data-page-id={p.id} aria-selected={p.id === page.id || picked.includes(p.id)} onClick={e => pickPage(e, p.id)} onContextMenu={e => { if (presenting) return; e.preventDefault(); if (!picked.includes(p.id)) setPickedPages([]); setPageMenu({ x: e.clientX, y: e.clientY, id: p.id }); }}
+                onDoubleClick={async () => { if (presenting) return; const n = await askText('Page name', p.name); if (n?.trim()) s().updateReport(report.id, r => ({ ...r, pages: r.pages.map(x => (x.id === p.id ? { ...x, name: n.trim() } : x)) }), 'Rename page'); }}
+                title={p.tooltip ? 'Tooltip page' : p.drillThrough ? 'Drill-through page' : p.hidden ? 'Hidden when presenting' : presenting ? undefined : 'Shift-click or Ctrl-click to pick several pages; Delete removes the picked pages'}
+                className={cx('flex shrink-0 items-center gap-1.5 whitespace-nowrap border-r px-4 text-[13px]', p.id === page.id ? 'font-semibold' : 'opacity-80 hover:opacity-100')}
+                style={{ borderColor: presenting ? theme.border : '#e2e8f0', color: p.id === page.id ? (presenting ? theme.accent : '#1d4ed8') : (presenting ? theme.muted : '#475569'), background: p.id === page.id ? (presenting ? theme.background : '#ffffff') : !presenting && picked.length > 1 && picked.includes(p.id) ? '#dbeafe' : undefined, boxShadow: p.id === page.id ? `inset 0 -2px 0 ${presenting ? theme.accent : '#2563eb'}` : undefined }}>
+                {p.tooltip && <MessageCircle className="h-3.5 w-3.5" />}
+                {p.drillThrough && <ArrowDownToLine className="h-3.5 w-3.5" />}
+                {p.hidden && <EyeOff className="h-3.5 w-3.5" />}
+                {p.name}
+              </button>
+            ))}
+            {!presenting && <button type="button" title="New page" onClick={() => s().addPage()} className="flex w-9 items-center justify-center text-slate-500 hover:bg-slate-200"><Plus className="h-4 w-4" /></button>}
+            {presenting && <div className="flex-1" />}
+            {presenting && !!report.bookmarks?.length && <Menu align="end" trigger={() => <span className="flex h-full items-center gap-1 px-3 text-xs" style={{ color: theme.muted }}><Bookmark className="h-3.5 w-3.5" />Bookmarks</span>} items={bookmarkItems(report)} />}
+            {presenting && <button type="button" onClick={() => setMode('edit')} className="px-3 text-xs" style={{ color: theme.muted }}>{mode === 'kiosk' ? 'Kiosk mode' : 'Presenting'}: press Esc to exit</button>}
+            {mode === 'kiosk' && kiosk.seconds > 0 && <div key={`${page.id}-${kiosk.cycle}`} className="kiosk-progress absolute bottom-0 left-0 h-0.5" style={{ background: theme.accent, animationDuration: `${kiosk.seconds}s` }} />}
+            {pageMenu && <ContextMenu x={pageMenu.x} y={pageMenu.y} onClose={() => setPageMenu(null)} items={[
+              { label: 'Rename', onClick: async () => { const pg = report.pages.find(x => x.id === pageMenu.id)!; const n = await askText('Page name', pg.name); if (n?.trim()) s().updateReport(report.id, r => ({ ...r, pages: r.pages.map(x => (x.id === pg.id ? { ...x, name: n.trim() } : x)) }), 'Rename page'); } },
+              { label: 'Duplicate', onClick: () => { const pg = report.pages.find(x => x.id === pageMenu.id)!; const copy = { ...pg, id: newId('pg'), name: pg.name + ' (copy)', visuals: pg.visuals.map(v => ({ ...v, id: newId('vz') })) }; s().updateReport(report.id, r => ({ ...r, pages: [...r.pages, copy] }), 'Duplicate page'); s().setActiveReport(report.id, copy.id); } },
+              { label: 'Hide when presenting', checked: !!report.pages.find(x => x.id === pageMenu.id)?.hidden, onClick: () => s().updateReport(report.id, r => ({ ...r, pages: r.pages.map(x => (x.id === pageMenu.id ? { ...x, hidden: !x.hidden || undefined } : x)) }), 'Hide page') },
+              { label: pagesFor(pageMenu.id).length > 1 ? `Delete ${pagesFor(pageMenu.id).length} pages` : 'Delete', shortcut: 'Del', danger: true, disabled: report.pages.length <= pagesFor(pageMenu.id).length, onClick: () => deletePages(pagesFor(pageMenu.id)) },
+            ]} />}
+          </div>
+        </div>
+
+        {!presenting && viewUi.filtersPane && <FiltersPane report={report} page={page} visual={selected} />}
+        {!presenting && viewUi.perfPane && <PerfPane page={page} />}
+        {!presenting && (
+          <SidePane side="right" width={320} open={pane === 'right'} onClose={() => useUi.getState().setPane(null)} title={sidePane === 'bookmarks' ? 'Bookmarks' : sidePane === 'selection' ? 'Selection' : selected ? 'Visual' : 'Page'} className="flex flex-col bg-white" foldKey="report-right">
+            {sidePane === 'bookmarks' ? <BookmarksPane report={report} onClose={() => setSidePane('props')} />
+              : sidePane === 'selection' ? <SelectionPane page={page} selectedId={selectedId} nameOf={nameOf} onClose={() => setSidePane('props')} />
+              : selected ? <VisualPane key={selected.id} v={selected} report={report} buttonFormat={selected.type === 'button' ? <ButtonFormat v={selected} report={report} fmtUpd={(f, label) => s().updateVisual(selected.id, x => ({ ...x, format: { ...x.format, ...f } }), label)} /> : undefined} />
+              : <PagePane key={page.id} page={page} report={report} />}
+          </SidePane>
+        )}
+      </div>
+      {showMe && <ShowMeDialog onClose={() => setShowMe(false)} />}
+      {canvasMenu && <ContextMenu x={canvasMenu.x} y={canvasMenu.y} onClose={() => setCanvasMenu(null)} items={canvasMenuItems} />}
+    </ThemeContext.Provider>
+  );
+}
+
+/**
+ * Kiosk mode: move to the next page every few seconds, start again after the last, clear
+ * selections between pages, and hide the pointer when nobody is using it. Any use of the mouse
+ * or keyboard restarts the countdown, so a person reading a page is not interrupted.
+ */
+function useKiosk(on: boolean, report: Report | undefined, page: ReportPage | undefined) {
+  const [idle, setIdle] = useState(false);
+  const [cycle, setCycle] = useState(0);
+  const seconds = report?.kioskSeconds ?? 20;
+  useEffect(() => {
+    if (!on || !report || !page) { setIdle(false); return; }
+    const pages = report.pages.filter(p => !p.tooltip && !p.hidden && !p.drillThrough);
+    let advance = 0, hide = 0;
+    const arm = () => {
+      clearTimeout(advance); clearTimeout(hide);
+      setIdle(false);
+      hide = window.setTimeout(() => setIdle(true), 3000);
+      advance = window.setTimeout(() => {
+        if (pages.length < 2) { setCycle(c => c + 1); arm(); return; }
+        const i = pages.findIndex(p => p.id === page.id);
+        useStore.getState().setActiveReport(report.id, pages[(i + 1) % pages.length].id);
+      }, seconds * 1000);
+    };
+    let last = 0;
+    const activity = () => { const now = Date.now(); if (now - last < 800) return; last = now; setCycle(c => c + 1); arm(); };
+    arm();
+    window.addEventListener('mousemove', activity);
+    window.addEventListener('mousedown', activity);
+    window.addEventListener('keydown', activity);
+    window.addEventListener('wheel', activity);
+    return () => {
+      clearTimeout(advance); clearTimeout(hide);
+      window.removeEventListener('mousemove', activity);
+      window.removeEventListener('mousedown', activity);
+      window.removeEventListener('keydown', activity);
+      window.removeEventListener('wheel', activity);
+    };
+  }, [on, report?.id, page?.id, seconds]); // eslint-disable-line react-hooks/exhaustive-deps
+  return { idle: on && idle, cycle, seconds: on ? seconds : 0 };
+}
+
+function VisualFrame({ v, page, report, selected, cross, presenting, drillFilters }: { v: Visual; page: ReportPage; report: Report; selected: boolean; cross?: CrossFilter; presenting: boolean; drillFilters?: VisualFilter[] }) {
+  const theme = useMemo(() => report.theme ?? DEFAULT_THEME, [report.theme]);
+  const [tableView, setTableView] = useState(false);
+  const frameRef = useRef<HTMLDivElement>(null);
+  const model0 = useStore(st => st.model);
+  const gen0 = useStore(st => st.gen);
+  // field parameters and hierarchy drill (reportExtras.tsx)
+  const ext = useVisualExtras(v, theme.accent, theme.muted);
+  // date drill-down: year → quarter → month → day
+  const cat = ext.visual.category[0];
+  const canDrill = !!cat && !!cat.dateLevel && DRILL.includes(cat.dateLevel) && cat.dateLevel !== 'day' && model0.columnType(cat) === 'date' && !['slicer', 'card', 'multiCard', 'gauge', 'text', 'matrix', 'kpi', 'decomposition', ...NO_DRILL].includes(v.type);
+  const [drillMode, setDrillMode] = useState(false);
+  const [drill, setDrill] = useState<{ level: DateLevel; key: string; label: string }[]>([]);
+  const shown: Visual = useMemo(() => {
+    if (!drill.length || !cat) return ext.visual;
+    const last = drill[drill.length - 1];
+    return { ...ext.visual, category: [{ ...cat, dateLevel: DRILL[DRILL.indexOf(last.level) + 1] }, ...ext.visual.category.slice(1)] };
+  }, [ext.visual, drill, cat]);
+  const baseFilters = useMemo(() => resolveTopNFilters(model0, [...effectiveFilters(page, v, cross, drillFilters, report), ...ext.filters, ...drill.map(d => ({ field: { ...cat!, dateLevel: d.level }, values: [d.key] }))]), [page, v, cross, drill, cat, drillFilters, report, ext.filters, model0, gen0]);
+  // play axis: one frame at a time (PlayAxis.tsx)
+  const play = usePlayAxis(v, baseFilters, theme.accent, theme.muted);
+  const filters = useMemo(() => (play.filter ? [...baseFilters, play.filter] : baseFilters), [baseFilters, play.filter?.values?.[0]]); // eslint-disable-line react-hooks/exhaustive-deps
+  const onCross = (cf?: CrossFilter) => {
+    if (ext.onCross(cf)) return;
+    const level = shown.category[0]?.dateLevel;
+    if (drillMode && canDrill && cf && level && level !== 'day') {
+      const key = cf.filters[cf.filters.length - 1]?.values[0];
+      if (key) { setDrill(d => [...d, { level, key, label: key }]); return; }
+    }
+    useStore.getState().setCrossFilter(cf);
+  };
+  const s = useStore.getState;
+  const model = useStore(st => st.model);
+  const title = v.title ?? (v.type === 'text' ? '' : autoTitle(v, model));
+  // performance analyzer: time the query and the drawing while it records
+  const drawKey = usePerfProbe(v, shown, filters, title);
+
+  // drill-through: right-click a data point
+  const [pointMenu, setPointMenu] = useState<PointEvent | null>(null);
+  const onPointMenu = (p: PointEvent) => setPointMenu(p);
+  const targets = pointMenu ? [...new Map(pointMenu.filters.flatMap(f => drillTargets(model, report, page.id, f.field)).map(p => [p.id, p])).values()] : [];
+
+  // tooltip pages: hover a data point
+  const tipPage = v.format.tooltipPage ? report.pages.find(p => p.id === v.format.tooltipPage && p.tooltip) : undefined;
+  const [tip, setTip] = useState<{ filters: VisualFilter[]; label: string; x: number; y: number } | null>(null);
+  const tipKey = useRef('');
+  const onHoverPoint = (p: PointEvent | null) => {
+    if (!p) { tipKey.current = ''; setTip(null); return; }
+    const k = JSON.stringify(p.filters);
+    if (k !== tipKey.current) { tipKey.current = k; setTip(p); return; }
+    setTip(t => (t && (Math.abs(t.x - p.x) > 2 || Math.abs(t.y - p.y) > 2) ? { ...t, x: p.x, y: p.y } : t));
+  };
+
+  // a tooltip never outlives the pointer: scrolling or leaving the visual hides it
+  useEffect(() => {
+    if (!tip) return;
+    const hide = () => { tipKey.current = ''; setTip(null); };
+    window.addEventListener('scroll', hide, true);
+    window.addEventListener('blur', hide);
+    return () => { window.removeEventListener('scroll', hide, true); window.removeEventListener('blur', hide); };
+  }, [!!tip]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const exportData = () => {
+    const extra = extraCsv(model, shown, filters);
+    if (extra) { downloadBlob(new Blob(['\ufeff' + toCsv(extra)], { type: 'text/csv' }), `${title || 'visual'}.csv`); return; }
+    const res = runQuery(model, { category: [...(v.multiples ? [v.multiples] : []), ...v.category], series: v.series, values: [...v.values, ...(v.secondary ?? [])], filters });
+    const head = [...(v.multiples ? [model.fieldLabel(v.multiples)] : []), ...v.category.map(c => model.fieldLabel(c)), ...(v.series ? [model.fieldLabel(v.series)] : []), ...[...v.values, ...(v.secondary ?? [])].map(f => model.fieldLabel(f))];
+    const rows = res.rows.map(r => [...r.keys.map(k => k.label), ...(v.series ? [r.series?.label ?? ''] : []), ...r.values.map(x => (x === null ? '' : typeof x === 'number' ? String(x) : formatValue(x).text))]);
+    downloadBlob(new Blob(['﻿' + toCsv([head, ...rows])], { type: 'text/csv' }), `${title || 'visual'}.csv`);
+  };
+  const picture = async (kind: 'png' | 'svg') => {
+    if (!frameRef.current) return;
+    try { const c = await capture(); await (kind === 'png' ? c.exportPng : c.exportSvg)(frameRef.current, title || VISUAL_LABEL[v.type]); s().toast(`Picture saved (${kind.toUpperCase()}).`, 'success'); }
+    catch (e) { s().toast(`The picture could not be made: ${(e as Error).message}`, 'error'); }
+  };
+  const hasFilters = v.filters.some(f => f.values || f.op || f.topN) && v.type !== 'slicer';
+  // cross-highlighting: a click elsewhere picks out part of each bar instead of filtering
+  const highlight = cross && cross.visualId !== v.id && highlights(v) ? cross.filters : undefined;
+  const [visualMenu, setVisualMenu] = useState<{ x: number; y: number } | null>(null);
+
+  const addSubKpi = async () => {
+    const title = await askText('Sub-KPI Title (e.g. Profit, Cash)', 'Sub-metric');
+    if (!title?.trim()) return;
+    const id = newId('skpi');
+    const existing = v.format.subKpis ?? [];
+    const targetH = Math.max(v.layout.h, 4);
+    const targetW = Math.max(v.layout.w, 4);
+    s().updateVisual(v.id, x => ({
+      ...x,
+      type: 'kpi',
+      layout: { ...x.layout, h: targetH, w: targetW },
+      format: { ...x.format, subKpis: [...existing, { id, title: title.trim() }] }
+    }), 'Add sub-KPI');
+    s().toast(`Added ${title.trim()} sub-KPI. Select it in the Format pane to link a field.`, 'success');
+  };
+
+  const visualMenuItems: MenuItem[] = [
+    { header: title || VISUAL_LABEL[v.type] },
+    ...((v.type === 'kpi' || v.type === 'card') ? [
+      { label: 'Add subsection (Sub-KPI)...', icon: <Plus className="h-4 w-4" />, onClick: () => void addSubKpi() },
+      { label: 'Create & Link Derived KPI...', icon: <Calculator className="h-4 w-4 text-violet-600" />, onClick: () => useUi.getState().open('derivedKpi', { visualId: v.id, target: 'value' }) },
+    ] : []),
+    ...(v.type !== 'text' && v.type !== 'slicer' && v.type !== 'decomposition' && v.type !== 'qa' ? [{ label: 'Export data (CSV)', icon: <Download className="h-4 w-4" />, onClick: exportData }] : []),
+    { label: 'Save as picture (PNG)', icon: <ImageDown className="h-4 w-4" />, onClick: () => picture('png') },
+    { label: 'Save as picture (SVG)', icon: <ImageDown className="h-4 w-4" />, onClick: () => picture('svg') },
+    { label: 'Duplicate', icon: <Copy className="h-4 w-4" />, onClick: () => s().addVisual({ ...v, id: undefined as unknown as string, layout: { ...v.layout, y: v.layout.y + v.layout.h } }) },
+    ...(v.type === 'slicer' ? slicerMenu(v, report) : [{ label: 'Put on all pages', icon: <Copy className="h-4 w-4" />, onClick: () => {
+      const out = copyVisualToAllPages(report, v.id, () => newId('vz'));
+      s().updateReport(report.id, () => out.report, 'Put visual on all pages');
+      s().toast(out.added ? `Copied to ${out.added} more page${out.added === 1 ? '' : 's'}. Each copy follows its own page's filters.` : 'Every page already has this visual.', 'success');
+    } }]),
+    { label: v.hidden ? 'Show' : 'Hide', icon: v.hidden ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />, onClick: () => s().setVisualHidden(v.id, !v.hidden) },
+    ...(CONVERTIBLE.includes(v.type) ? [{ label: 'Change type', submenu: CONVERTIBLE.filter(t => t !== v.type).map(t => ({ label: VISUAL_LABEL[t], onClick: () => s().updateVisual(v.id, x => ({ ...x, type: t }), 'Change visual type') })) }] : []),
+    { divider: true as const },
+    { label: 'Delete', icon: <Trash2 className="h-4 w-4" />, danger: true, onClick: () => s().deleteVisual(v.id) },
+  ];
+
+  return (
+    <div ref={frameRef} onMouseDown={() => { if (!presenting) s().selectVisual(v.id); }} onMouseLeave={() => { if (tip) { tipKey.current = ''; setTip(null); } }}
+      onContextMenu={e => {
+        if (presenting) return;
+        const target = e.target as HTMLElement;
+        if (target.closest('button') || target.closest('select') || target.closest('input')) return;
+        e.preventDefault();
+        e.stopPropagation();
+        setVisualMenu({ x: e.clientX, y: e.clientY });
+      }}
+      className={cx('group flex h-full flex-col overflow-hidden rounded-xl border shadow-sm', selected && 'ring-2 ring-blue-500/30')}
+      style={{ background: theme.card, borderColor: selected ? '#3b82f6' : theme.border }}>
+      <div className={cx('visual-drag flex shrink-0 items-center gap-1 px-3 pt-2', !presenting && 'cursor-move')} style={{ minHeight: title || !presenting ? 28 : 8 }}>
+        <span className={cx('flex-1 truncate text-[13px] font-semibold', (v.type === 'kpi' || v.type === 'card') && 'text-center pl-6')} style={{ color: theme.foreground }}>{title}</span>
+        {hasFilters && <span title="This visual has its own filters"><Filter className="h-3 w-3" style={{ color: theme.accent }} /></span>}
+        {v.type === 'slicer' && v.format.allPages && <span title="This slicer filters every page" className="no-print text-[10px]" style={{ color: theme.accent }}>All pages</span>}
+        {v.format.interactions === 'none' && !presenting && <span title="Ignores clicks in other visuals" className="no-print text-[10px]" style={{ color: theme.muted }}>Ignores clicks</span>}
+        {ext.controls}
+        {canDrill && (
+          <span className="no-print flex items-center" onMouseDown={e => e.stopPropagation()}>
+            {drill.length > 0 && <button type="button" title="Drill up" onClick={() => setDrill(d => d.slice(0, -1))} className="rounded p-1 hover:bg-black/5" style={{ color: theme.accent }}><ArrowUp className="h-3.5 w-3.5" /></button>}
+            <button type="button" title={drillMode ? 'Drill mode on: click a bar to drill into it' : 'Turn on drill down'} onClick={() => setDrillMode(m => !m)} className={cx('rounded p-1', drillMode ? 'bg-blue-500/15' : 'hover:bg-black/5')} style={{ color: drillMode ? theme.accent : theme.muted }}><ArrowDownToLine className="h-3.5 w-3.5" /></button>
+          </span>
+        )}
+        {cross?.visualId === v.id && <button type="button" title="Clear the selection" onMouseDown={e => e.stopPropagation()} onClick={() => s().setCrossFilter(undefined)} className="no-print rounded px-1.5 text-[10px] font-medium hover:bg-black/5" style={{ color: theme.accent }}>Clear</button>}
+        {!presenting && (
+          <span className={cx('no-print flex transition-opacity md:opacity-0 md:group-hover:opacity-100', selected && 'md:opacity-100')} onMouseDown={e => e.stopPropagation()}>
+            {!['text', 'slicer', 'table', 'matrix', 'decomposition', 'kpi', 'card', 'multiCard', 'gauge', 'qa'].includes(v.type) && <button type="button" title={tableView ? 'Show chart' : 'Show as table'} onClick={() => setTableView(t => !t)} className="rounded p-1 hover:bg-black/5" style={{ color: theme.muted }}><TableProperties className="h-3.5 w-3.5" /></button>}
+            <Menu align="end" trigger={() => <span className="flex rounded p-1 hover:bg-black/5" style={{ color: theme.muted }}><MoreHorizontal className="h-3.5 w-3.5" /></span>} items={visualMenuItems.slice(1)} />
+          </span>
+        )}
+      </div>
+      <div className="min-h-0 flex-1 pb-1" onMouseDown={e => { if (presenting) e.stopPropagation(); }}>
+        <VisualBody key={drawKey} visual={shown} filters={filters} cross={cross} onCross={onCross} showTable={tableView} onPointMenu={onPointMenu} onHoverPoint={tipPage ? onHoverPoint : undefined} highlight={highlight} />
+      </div>
+      {play.bar}
+      {visualMenu && <ContextMenu x={visualMenu.x} y={visualMenu.y} onClose={() => setVisualMenu(null)} items={visualMenuItems} />}
+      {pointMenu && <ContextMenu x={pointMenu.x} y={pointMenu.y} onClose={() => setPointMenu(null)} items={[
+        { header: pointMenu.label || 'This item' },
+        ...(targets.length
+          ? targets.map(t => ({ label: `Drill through to ${t.name}`, icon: <ArrowDownToLine className="h-4 w-4" />, onClick: () => s().drillThrough({ pageId: t.id, fromPageId: page.id, filters: [...filters, ...pointMenu.filters], label: pointMenu.label }) }))
+          : [{ label: 'Drill through: no page set up for this field', disabled: true }]),
+        { label: 'Select this item', icon: <Check className="h-4 w-4" />, onClick: () => onCross({ visualId: v.id, filters: pointMenu.filters.map(f => ({ field: f.field, values: f.values ?? [] })) }) },
+        ...(cross?.visualId === v.id ? [{ label: 'Clear the selection', icon: <FilterX className="h-4 w-4" />, onClick: () => s().setCrossFilter(undefined) }] : []),
+      ]} />}
+      {tip && tipPage && <TooltipPage page={tipPage} report={report} filters={[...filters, ...tip.filters]} label={tip.label} x={tip.x} y={tip.y} />}
+    </div>
+  );
+}
+
+const TIP_W = 340, TIP_ROW = 24;
+
+/** A tooltip page drawn next to the pointer, filtered to the data point under it. */
+const SLICER_VIEWS: { style: NonNullable<Visual['format']['slicerStyle']>; label: string }[] = [
+  { style: 'list', label: 'Vertical list' }, { style: 'dropdown', label: 'Dropdown' }, { style: 'buttons', label: 'Tiles' },
+  { style: 'horizontal', label: 'Horizontal tiles' }, { style: 'between', label: 'Between (number or date range)' },
+];
+
+/** The slicer's own menu items: how it looks, one or several picks, and every page. */
+function slicerMenu(v: Visual, report: Report): MenuItem[] {
+  const s = useStore.getState;
+  const fmt = (patch: Partial<Visual['format']>, label: string) => s().updateVisual(v.id, x => ({ ...x, format: { ...x.format, ...patch } }), label);
+  const style = v.format.slicerStyle ?? 'list';
+  return [
+    { label: 'Change view', submenu: [
+      ...SLICER_VIEWS.map(o => ({ label: o.label, checked: style === o.style, onClick: () => fmt({ slicerStyle: o.style }, 'Change slicer view') })),
+      { divider: true as const },
+      { label: 'Single select', checked: !!v.format.singleSelect, onClick: () => fmt({ singleSelect: !v.format.singleSelect }, 'Slicer selection') },
+    ] },
+    { label: 'Put on all pages', icon: <Copy className="h-4 w-4" />, onClick: () => {
+      const out = addSlicerToAllPages(report, v.id, () => newId('vz'));
+      s().updateReport(report.id, () => out.report, 'Put slicer on all pages');
+      s().toast(out.added ? `Slicer put on ${out.added} more page${out.added === 1 ? '' : 's'}. Picking a value on any page filters every page.` : 'Every page already has this slicer. They now share one selection.', 'success');
+    } },
+    { label: 'Filter every page', checked: !!v.format.allPages, onClick: () => fmt({ allPages: !v.format.allPages || undefined }, 'Slicer filters every page') },
+    { label: 'Sync with same slicers on other pages', checked: !!v.format.syncGroup, onClick: () => fmt({ syncGroup: v.format.syncGroup ? undefined : syncGroupFor(v) }, 'Sync slicer') },
+  ];
+}
+
+function TooltipPage({ page, report, filters, label, x, y }: { page: ReportPage; report: Report; filters: VisualFilter[]; label: string; x: number; y: number }) {
+  const theme = report.theme ?? DEFAULT_THEME;
+  const ref = useRef<HTMLDivElement>(null);
+  const rows = Math.max(4, ...page.visuals.map(v => v.layout.y + v.layout.h));
+  const h = Math.min(420, rows * TIP_ROW);
+  const scaleY = h / (rows * TIP_ROW);
+  const [pos, setPos] = useState({ left: x + 16, top: y + 16 });
+  useLayoutEffect(() => {
+    const w = TIP_W + 2, hh = h + 30;
+    const left = x + 16 + w > window.innerWidth ? Math.max(4, x - 16 - w) : x + 16;
+    const top = y + 16 + hh > window.innerHeight ? Math.max(4, y - 16 - hh) : y + 16;
+    setPos({ left, top });
+  }, [x, y, h]);
+  const noop = () => undefined;
+  return createPortal(
+    <div ref={ref} className={cx('rv-themed pointer-events-none fixed z-[900] overflow-hidden rounded-lg border shadow-xl', theme.dark && 'rv-dark')}
+      style={{ ...themeStyle(theme), left: pos.left, top: pos.top, width: TIP_W, background: theme.background, borderColor: theme.border }}>
+      <div className="truncate px-2 pt-1.5 text-xs font-semibold" style={{ color: theme.foreground }}>{label}</div>
+      <div className="relative" style={{ height: h }}>
+        {page.visuals.length === 0 && <div className="p-3 text-xs" style={{ color: theme.muted }}>The tooltip page "{page.name}" has no visuals yet.</div>}
+        {page.visuals.map(v => (
+          <div key={v.id} className="absolute flex flex-col overflow-hidden rounded-md border" style={{ left: `${(v.layout.x / 12) * 100}%`, width: `${(v.layout.w / 12) * 100}%`, top: v.layout.y * TIP_ROW * scaleY, height: v.layout.h * TIP_ROW * scaleY, background: theme.card, borderColor: theme.border, padding: 2 }}>
+            {v.title && <div className="truncate px-1.5 text-[10px] font-semibold" style={{ color: theme.foreground }}>{v.title}</div>}
+            <div className="min-h-0 flex-1">
+              <VisualBody visual={v.type === 'card' || v.type === 'kpi' ? { ...v, format: { ...v.format, fontSize: Math.min(v.format.fontSize ?? 32, 22) } } : v} filters={effectiveFilters(page, v, undefined, filters, report)} onCross={noop} />
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+function autoTitle(v: Visual, model: ReturnType<typeof useStore.getState>['model']): string {
+  const vals = v.values.map(f => model.fieldLabel(f));
+  if (v.type === 'slicer') return v.category[0] ? model.fieldLabel(v.category[0]) : '';
+  if (v.type === 'card' || v.type === 'gauge' || v.type === 'kpi') return vals[0] ?? '';
+  if (v.type === 'decomposition') return vals[0] ? `${vals[0]} breakdown` : '';
+  const col = v.values[0] ? model.fieldLabel({ ...v.values[0], agg: undefined, label: undefined }) : '';
+  if (v.type === 'histogram' || v.type === 'boxPlot') return col ? `Spread of ${col}${v.type === 'boxPlot' && v.category[0] ? ` by ${model.fieldLabel(v.category[0])}` : ''}` : '';
+  if (v.type === 'keyInfluencers') return col ? `What influences ${col}` : 'Key influencers';
+  if (v.type === 'gantt') return v.category[0] ? `${model.fieldLabel(v.category[0])} timeline` : '';
+  if (v.type === 'qa') return 'Q&A';
+  if (v.type === 'python' || v.type === 'rScript') return VISUAL_LABEL[v.type];
+  if (!vals.length) return v.category.map(c => model.fieldLabel(c)).join(', ');
+  const by = v.category.map(c => model.fieldLabel(c)).concat(v.series ? [model.fieldLabel(v.series)] : []);
+  return `${vals.join(', ')}${by.length ? ' by ' + by.join(' and ') : ''}${v.multiples ? `, for each ${model.fieldLabel(v.multiples)}` : ''}`;
+}

@@ -1,0 +1,26 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main",
+  "description": "What the MeeBI page may do: receive events from the app, and call MeeBI's own commands for files, saving, updates and the data connectors (databases, plain HTTP, folders).",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "allow-page-ready",
+    "allow-close-now",
+    "allow-app-version",
+    "allow-read-file",
+    "allow-save-file",
+    "allow-pick-file",
+    "allow-install-update-now",
+    "allow-native-info",
+    "allow-db-kinds",
+    "allow-db-test",
+    "allow-db-list-tables",
+    "allow-db-query",
+    "allow-db-cancel",
+    "allow-db-pick-file",
+    "allow-http-fetch",
+    "allow-folder-pick",
+    "allow-folder-read"
+  ]
+}

@@ -1,0 +1,631 @@
+// Pure, immutable operations on workbooks and sheets.
+//
+// Every function returns new objects and shares untouched rows, which lets the
+// calc engine detect edits by reference and keeps undo snapshots cheap.
+
+import type { Workbook, Sheet, Raw, CellStyle, Range, Table, CondFormat, AutoFilter } from './types';
+import { FILE_VERSION } from './types';
+import { cellKey, parseKey, newId, colToLetters } from './address';
+import { mapRefs, isFormula, structToString, type RefInfo, type RefPart } from './formula/parser';
+import { compareValues } from './values';
+import type { Value, Scalar } from './types';
+import { isError } from './types';
+
+export const DEFAULT_ROWS = 200;
+export const DEFAULT_COLS = 26;
+export const DEFAULT_COL_WIDTH = 100;
+export const DEFAULT_ROW_HEIGHT = 24;
+
+export function createSheet(name: string, rows: Raw[][] = []): Sheet {
+  return {
+    id: newId('sh'), name, rows,
+    styles: {}, colStyles: {}, colWidths: {}, rowHeights: {}, hiddenCols: {}, hiddenRows: {},
+    merges: [], freeze: { rows: 0, cols: 0 }, condFormats: [],
+    rowCount: Math.max(DEFAULT_ROWS, rows.length + 50),
+    colCount: Math.max(DEFAULT_COLS, maxCols(rows) + 5),
+  };
+}
+
+export function createWorkbook(name = 'Untitled workbook'): Workbook {
+  const dateOrder = typeof navigator !== 'undefined' && /^en-US/i.test(navigator.language) ? 'mdy' : 'dmy';
+  return {
+    id: newId('wb'), name,
+    sheets: [createSheet('Sheet1')],
+    tables: [], relationships: [], measures: [], reports: [], pivots: [],
+    settings: { dateOrder, currency: dateOrder === 'mdy' ? '$' : '₹', locale: typeof navigator !== 'undefined' ? navigator.language : 'en-IN' },
+    version: FILE_VERSION,
+  };
+}
+
+export function maxCols(rows: Raw[][]): number {
+  let m = 0;
+  for (const r of rows) if (r && r.length > m) m = r.length;
+  return m;
+}
+
+/** Used extent (last non-empty row/col + 1). */
+export function usedExtent(sheet: Sheet): { rows: number; cols: number } {
+  let rows = 0, cols = 0;
+  sheet.rows.forEach((row, r) => {
+    if (!row) return;
+    for (let c = row.length - 1; c >= 0; c--) {
+      const v = row[c];
+      if (v !== null && v !== undefined && v !== '') { rows = r + 1; if (c + 1 > cols) cols = c + 1; break; }
+    }
+  });
+  return { rows, cols };
+}
+
+export const getRaw = (s: Sheet, r: number, c: number): Raw => s.rows[r]?.[c] ?? null;
+
+export function getStyle(s: Sheet, r: number, c: number): CellStyle | undefined {
+  const cs = s.styles[cellKey(r, c)];
+  const col = s.colStyles[c];
+  if (!col) return cs;
+  if (!cs) return col;
+  return { ...col, ...cs };
+}
+
+export interface CellUpdate { r: number; c: number; v: Raw }
+
+export function setCells(sheet: Sheet, updates: CellUpdate[]): Sheet {
+  if (!updates.length) return sheet;
+  const rows = sheet.rows.slice();
+  const touched = new Set<number>();
+  let maxR = sheet.rowCount, maxC = sheet.colCount;
+  for (const { r, c, v } of updates) {
+    if (!touched.has(r)) {
+      rows[r] = rows[r] ? rows[r].slice() : [];
+      touched.add(r);
+    }
+    const val = v === '' || v === undefined ? null : v;
+    rows[r][c] = val;
+    if (r + 20 > maxR) maxR = r + 50;
+    if (c + 3 > maxC) maxC = c + 5;
+  }
+  // fill holes in touched rows so sparse arrays behave predictably, and trim trailing nulls
+  for (const r of touched) {
+    const row = rows[r];
+    if (!row) continue;
+    for (let i = 0; i < row.length; i++) if (row[i] === undefined) row[i] = null;
+    let end = row.length;
+    while (end > 0 && (row[end - 1] === null || row[end - 1] === undefined)) end--;
+    row.length = end;
+  }
+  for (const r of touched) {
+    if (rows[r] === undefined) rows[r] = [];
+  }
+  const maxTouched = touched.size ? Math.max(...touched) : 0;
+  if (maxTouched >= sheet.rows.length) {
+    const lim = Math.min(maxTouched, 100_000);
+    for (let i = sheet.rows.length; i <= lim; i++) if (rows[i] === undefined) rows[i] = [];
+  }
+  let end = rows.length;
+  while (end > 0 && (!rows[end - 1] || rows[end - 1].length === 0)) end--;
+  rows.length = end;
+  return { ...sheet, rows, rowCount: maxR, colCount: maxC };
+}
+
+export function setStyles(sheet: Sheet, range: Range, fn: (prev: CellStyle | undefined) => CellStyle | undefined): Sheet {
+  const styles = { ...sheet.styles };
+  const area = (range.r2 - range.r1 + 1) * (range.c2 - range.c1 + 1);
+  // whole-column selections go to column styles to stay cheap
+  if (area > 50_000 && range.r1 === 0) {
+    const colStyles = { ...sheet.colStyles };
+    for (let c = range.c1; c <= range.c2; c++) {
+      const next = fn(colStyles[c]);
+      if (next && Object.keys(next).length) colStyles[c] = next; else delete colStyles[c];
+    }
+    // also update explicit cell styles in those columns
+    for (const k of Object.keys(styles)) {
+      const { c } = parseKey(k);
+      if (c >= range.c1 && c <= range.c2) { const nx = fn(styles[k]); if (nx && Object.keys(nx).length) styles[k] = nx; else delete styles[k]; }
+    }
+    return { ...sheet, colStyles, styles };
+  }
+  for (let r = range.r1; r <= range.r2; r++) for (let c = range.c1; c <= range.c2; c++) {
+    const k = cellKey(r, c);
+    const next = fn(styles[k] ?? sheet.colStyles[c]);
+    if (next && Object.keys(next).length) styles[k] = next; else delete styles[k];
+  }
+  return { ...sheet, styles };
+}
+
+export const patchStyle = (patch: Partial<CellStyle>) => (prev: CellStyle | undefined): CellStyle => {
+  const out: CellStyle = { ...(prev || {}), ...patch };
+  for (const k of Object.keys(out) as (keyof CellStyle)[]) if (out[k] === undefined) delete out[k];
+  return out;
+};
+
+// ── Sheets ─────────────────────────────────────────────────────────────────
+
+export function uniqueName(base: string, taken: string[]): string {
+  const low = new Set(taken.map(t => t.toLowerCase()));
+  if (!low.has(base.toLowerCase())) return base;
+  for (let i = 2; ; i++) { const n = `${base}${i}`; if (!low.has(n.toLowerCase())) return n; }
+}
+
+export function sanitizeSheetName(n: string): string {
+  return n.replace(/[\\/?*[\]:]/g, ' ').trim().slice(0, 31) || 'Sheet';
+}
+
+export function sanitizeTableName(n: string): string {
+  let s = n.replace(/[^A-Za-z0-9_]/g, '_').replace(/_+/g, '_').replace(/^_|_$/g, '');
+  if (!s || /^\d/.test(s)) s = 'T_' + s;
+  if (/^[A-Za-z]{1,3}\d+$/.test(s) || /^(TRUE|FALSE)$/i.test(s)) s = s + '_';
+  return s.slice(0, 60);
+}
+
+export function addSheet(wb: Workbook, name?: string, rows?: Raw[][]): { wb: Workbook; sheet: Sheet } {
+  const sheet = createSheet(uniqueName(sanitizeSheetName(name || 'Sheet'), wb.sheets.map(s => s.name)), rows);
+  if (!name) sheet.name = uniqueName('Sheet' + (wb.sheets.length + 1), wb.sheets.map(s => s.name));
+  return { wb: { ...wb, sheets: [...wb.sheets, sheet] }, sheet };
+}
+
+/** Rewrite every formula in the workbook. */
+function mapAllFormulas(wb: Workbook, fn: (formula: string, host: Sheet) => string): Workbook {
+  let changed = false;
+  const sheets = wb.sheets.map(s => {
+    let rowsCopy: Raw[][] | null = null;
+    s.rows.forEach((row, r) => {
+      if (!row) return;
+      let rowCopy: Raw[] | null = null;
+      row.forEach((v, c) => {
+        if (!isFormula(v)) return;
+        const nv = fn(v as string, s);
+        if (nv !== v) {
+          if (!rowsCopy) rowsCopy = s.rows.slice();
+          if (!rowCopy) { rowCopy = row.slice(); rowsCopy[r] = rowCopy; }
+          rowCopy[c] = nv;
+        }
+      });
+    });
+    // formula rules of conditional formatting follow the cells like any formula
+    let cfs: CondFormat[] | null = null;
+    s.condFormats.forEach((cf, i) => {
+      if (cf.kind !== 'formula') return;
+      const f = cf.formula.startsWith('=') ? cf.formula : '=' + cf.formula;
+      const nf = fn(f, s);
+      if (nf !== f) { cfs ??= s.condFormats.slice(); cfs[i] = { ...cf, formula: nf }; }
+    });
+    if (rowsCopy || cfs) { changed = true; return { ...s, rows: rowsCopy ?? s.rows, condFormats: cfs ?? s.condFormats }; }
+    return s;
+  });
+  const measures = wb.measures.map(m => {
+    const nf = fn('=' + m.formula, wb.sheets[0]).slice(1);
+    if (nf !== m.formula) { changed = true; return { ...m, formula: nf }; }
+    return m;
+  });
+  const names = wb.names?.map(n => {
+    const nf = fn('=' + n.ref.replace(/^=/, ''), wb.sheets[0]).slice(1);
+    if (nf !== n.ref) { changed = true; return { ...n, ref: nf }; }
+    return n;
+  });
+  return changed ? { ...wb, sheets, measures, names } : wb;
+}
+
+export function renameSheet(wb: Workbook, sid: string, newName: string): Workbook {
+  const sheet = wb.sheets.find(s => s.id === sid);
+  if (!sheet) return wb;
+  const name = uniqueName(sanitizeSheetName(newName), wb.sheets.filter(s => s.id !== sid).map(s => s.name));
+  const old = sheet.name.toLowerCase();
+  let next: Workbook = { ...wb, sheets: wb.sheets.map(s => (s.id === sid ? { ...s, name } : s)) };
+  next = mapAllFormulas(next, f => mapRefs(f, ref => (ref.sheet?.toLowerCase() === old ? { ...ref, sheet: name } : ref)));
+  return next;
+}
+
+export function deleteSheet(wb: Workbook, sid: string): Workbook {
+  if (wb.sheets.length <= 1) return wb;
+  const sheet = wb.sheets.find(s => s.id === sid);
+  if (!sheet) return wb;
+  const old = sheet.name.toLowerCase();
+  const removedTables = new Set(wb.tables.filter(t => t.sheetId === sid).map(t => t.id));
+  let next: Workbook = {
+    ...wb,
+    sheets: wb.sheets.filter(s => s.id !== sid),
+    tables: wb.tables.filter(t => !removedTables.has(t.id)),
+    relationships: wb.relationships.filter(r => !removedTables.has(r.fromTable) && !removedTables.has(r.toTable)),
+    pivots: wb.pivots.filter(p => !removedTables.has(p.tableId)),
+  };
+  next = mapAllFormulas(next, f => mapRefs(f, ref => (ref.sheet?.toLowerCase() === old ? null : ref)));
+  return next;
+}
+
+export function duplicateSheet(wb: Workbook, sid: string): Workbook {
+  const idx = wb.sheets.findIndex(s => s.id === sid);
+  if (idx < 0) return wb;
+  const src = wb.sheets[idx];
+  const copy: Sheet = { ...src, id: newId('sh'), name: uniqueName(src.name + ' (2)', wb.sheets.map(s => s.name)) };
+  const sheets = [...wb.sheets];
+  sheets.splice(idx + 1, 0, copy);
+  return { ...wb, sheets };
+}
+
+export function moveSheet(wb: Workbook, sid: string, toIndex: number): Workbook {
+  const sheets = [...wb.sheets];
+  const i = sheets.findIndex(s => s.id === sid);
+  if (i < 0) return wb;
+  const [s] = sheets.splice(i, 1);
+  sheets.splice(Math.max(0, Math.min(toIndex, sheets.length)), 0, s);
+  return { ...wb, sheets };
+}
+
+// ── Row / column insertion & deletion ─────────────────────────────────────
+
+type Axis = 'row' | 'col';
+
+function shiftPart(p: RefPart, axis: Axis, at: number, n: number): RefPart {
+  const v = axis === 'row' ? p.row : p.col;
+  if (v === undefined || v < at) return p;
+  return axis === 'row' ? { ...p, row: v + n } : { ...p, col: v + n };
+}
+
+function adjustRefForInsert(ref: RefInfo, axis: Axis, at: number, n: number): RefInfo {
+  return { ...ref, a: shiftPart(ref.a, axis, at, n), b: ref.b ? shiftPart(ref.b, axis, at, n) : undefined };
+}
+
+function adjustRefForDelete(ref: RefInfo, axis: Axis, at: number, n: number): RefInfo | null {
+  const get = (p: RefPart) => (axis === 'row' ? p.row : p.col);
+  const set = (p: RefPart, v: number): RefPart => (axis === 'row' ? { ...p, row: v } : { ...p, col: v });
+  const end = at + n - 1;
+  const a = get(ref.a);
+  if (a === undefined) return ref; // whole row/col refs along other axis
+  if (!ref.b) {
+    if (a < at) return ref;
+    if (a <= end) return null;
+    return { ...ref, a: set(ref.a, a - n) };
+  }
+  const b = get(ref.b)!;
+  const lo = Math.min(a, b), hi = Math.max(a, b);
+  if (hi < at) return ref;
+  if (lo > end) return { ...ref, a: set(ref.a, a - n), b: set(ref.b, b - n) };
+  if (lo >= at && hi <= end) return null;
+  const nlo = lo < at ? lo : at;
+  const nhi = hi > end ? hi - n : at - 1;
+  return { ...ref, a: set(ref.a, nlo), b: set(ref.b, nhi) };
+}
+
+function shiftIndexMap<T>(map: Record<number, T>, at: number, n: number): Record<number, T> {
+  const out: Record<number, T> = {};
+  for (const [k, v] of Object.entries(map)) {
+    const i = +k;
+    if (n < 0 && i >= at && i < at - n) continue;
+    out[i >= at ? i + n : i] = v;
+  }
+  return out;
+}
+
+function shiftStyles<T>(styles: Record<string, T>, axis: Axis, at: number, n: number): Record<string, T> {
+  const out: Record<string, T> = {};
+  for (const [k, v] of Object.entries(styles)) {
+    const { r, c } = parseKey(k);
+    const x = axis === 'row' ? r : c;
+    if (n < 0 && x >= at && x < at - n) continue;
+    const nx = x >= at ? x + n : x;
+    out[axis === 'row' ? cellKey(nx, c) : cellKey(r, nx)] = v;
+  }
+  return out;
+}
+
+function shiftRange(rg: Range, axis: Axis, at: number, n: number): Range | null {
+  const [lo, hi] = axis === 'row' ? [rg.r1, rg.r2] : [rg.c1, rg.c2];
+  let nlo = lo, nhi = hi;
+  if (n > 0) {
+    if (lo >= at) nlo += n;
+    if (hi >= at) nhi += n;
+  } else {
+    const d = -n, end = at + d - 1;
+    if (lo >= at && hi <= end) return null;
+    if (lo > end) nlo -= d; else if (lo >= at) nlo = at;
+    if (hi > end) nhi -= d; else if (hi >= at) nhi = at - 1;
+  }
+  return axis === 'row' ? { ...rg, r1: nlo, r2: nhi } : { ...rg, c1: nlo, c2: nhi };
+}
+
+export function insertOrDelete(wb: Workbook, sid: string, axis: Axis, at: number, n: number): Workbook {
+  // n > 0 inserts n rows/cols before `at`; n < 0 deletes -n starting at `at`
+  const sheet = wb.sheets.find(s => s.id === sid);
+  if (!sheet || n === 0) return wb;
+  const del = n < 0;
+  const count = Math.abs(n);
+  let rows: Raw[][];
+  if (axis === 'row') {
+    rows = sheet.rows.slice();
+    if (del) rows.splice(at, count);
+    else if (at < rows.length) rows.splice(at, 0, ...Array.from({ length: count }, () => [] as Raw[]));
+  } else {
+    rows = sheet.rows.map(row => {
+      if (!row || row.length <= at) return row;
+      const nr = row.slice();
+      if (del) nr.splice(at, count);
+      else nr.splice(at, 0, ...Array(count).fill(null));
+      return nr;
+    });
+  }
+  const merges = sheet.merges.map(m => shiftRange(m, axis, at, n)).filter((m): m is Range => !!m);
+  const condFormats = sheet.condFormats
+    .map(cf => { const range = shiftRange(cf.range, axis, at, n); return range ? ({ ...cf, range } as CondFormat) : null; })
+    .filter((x): x is CondFormat => !!x);
+  const shiftFilter = (f: AutoFilter | undefined): AutoFilter | undefined => {
+    if (!f) return f;
+    const range = shiftRange(f.range, axis, at, n);
+    if (!range) return undefined;
+    return { range, criteria: axis === 'col' ? shiftIndexMap(f.criteria, at, n) : f.criteria };
+  };
+  const shiftIndex = (i: number, ax: Axis): number | null => (ax !== axis ? i : n > 0 ? (i >= at ? i + n : i) : i < at ? i : i < at - n ? null : i + n);
+  const filter = shiftFilter(sheet.filter);
+  // filter views and the default filter kept aside while one is shown
+  const filterViews = sheet.filterViews?.flatMap(v => {
+    const f = shiftFilter(v.filter);
+    if (!f) return [];
+    return [{ ...v, filter: f, sort: v.sort?.flatMap(k => { const col = shiftIndex(k.col, 'col'); return col === null ? [] : [{ ...k, col }]; }) }];
+  });
+  const baseFilter = sheet.baseFilter ? shiftFilter(sheet.baseFilter) ?? null : sheet.baseFilter;
+  // manual page breaks move with their rows / columns
+  const shiftBreaks = (list: number[] | undefined, ax: Axis) => list && [...new Set(list.map(b => shiftIndex(b, ax)).filter((b): b is number => b !== null && b > 0))].sort((a, b) => a - b);
+  const pageSetup = sheet.pageSetup && (sheet.pageSetup.rowBreaks || sheet.pageSetup.colBreaks)
+    ? { ...sheet.pageSetup, rowBreaks: shiftBreaks(sheet.pageSetup.rowBreaks, 'row'), colBreaks: shiftBreaks(sheet.pageSetup.colBreaks, 'col') }
+    : sheet.pageSetup;
+  const newSheet: Sheet = {
+    ...sheet,
+    rows,
+    styles: shiftStyles(sheet.styles, axis, at, n),
+    colStyles: axis === 'col' ? shiftIndexMap(sheet.colStyles, at, n) : sheet.colStyles,
+    colWidths: axis === 'col' ? shiftIndexMap(sheet.colWidths, at, n) : sheet.colWidths,
+    hiddenCols: axis === 'col' ? shiftIndexMap(sheet.hiddenCols, at, n) : sheet.hiddenCols,
+    rowHeights: axis === 'row' ? shiftIndexMap(sheet.rowHeights, at, n) : sheet.rowHeights,
+    hiddenRows: axis === 'row' ? shiftIndexMap(sheet.hiddenRows, at, n) : sheet.hiddenRows,
+    rowLevels: axis === 'row' && sheet.rowLevels ? shiftIndexMap(sheet.rowLevels, at, n) : sheet.rowLevels,
+    colLevels: axis === 'col' && sheet.colLevels ? shiftIndexMap(sheet.colLevels, at, n) : sheet.colLevels,
+    merges, condFormats, pageSetup,
+    // a shown filter view whose range was deleted closes, and the default filter comes back
+    ...(sheet.activeFilterView && !filterViews?.some(v => v.id === sheet.activeFilterView)
+      ? { filter: baseFilter ?? undefined, baseFilter: undefined, activeFilterView: undefined, filterViews: filterViews?.length ? filterViews : undefined }
+      : { filter, baseFilter, filterViews }),
+    allowRanges: sheet.allowRanges?.flatMap(a => { const range = shiftRange(a.range, axis, at, n); return range ? [{ ...a, range }] : []; }),
+    notes: sheet.notes && shiftStyles(sheet.notes, axis, at, n),
+    comments: sheet.comments && shiftStyles(sheet.comments, axis, at, n),
+    links: sheet.links && shiftStyles(sheet.links, axis, at, n),
+    unlocked: sheet.unlocked && shiftStyles(sheet.unlocked, axis, at, n),
+    headerBlocks: sheet.headerBlocks?.flatMap(b => {
+      if (axis === 'row' && del && at <= b.r1 && b.r1 < at + count) return [];   // its heading row is gone
+      const range = shiftRange(b, axis, at, n);
+      return range ? [range] : [];
+    }),
+    validations: sheet.validations?.map(v => { const range = shiftRange(v.range, axis, at, n); return range ? { ...v, range } : null; }).filter((v): v is NonNullable<typeof v> => !!v),
+    rowCount: axis === 'row' ? Math.max(DEFAULT_ROWS, sheet.rowCount + n) : sheet.rowCount,
+    colCount: axis === 'col' ? Math.max(DEFAULT_COLS, sheet.colCount + n) : sheet.colCount,
+  };
+  // tables on this sheet
+  const tables: Table[] = [];
+  for (const t of wb.tables) {
+    if (t.sheetId !== sid) { tables.push(t); continue; }
+    const rg = shiftRange({ r1: t.headerRow, c1: t.c1, r2: t.endRow, c2: t.c2 }, axis, at, n);
+    if (!rg) continue;
+    if (axis === 'row' && del && at <= t.headerRow && t.headerRow < at + count) continue; // header deleted
+    tables.push({ ...t, headerRow: rg.r1, endRow: rg.r2, c1: rg.c1, c2: rg.c2 });
+  }
+  const tablesChanged = tables.length !== wb.tables.length || tables.some((t, i) => t !== wb.tables[i]);
+  // charts (on any sheet) whose data lives on this sheet follow the cells
+  const shiftCharts = (s: Sheet): Sheet => {
+    if (!s.charts?.some(ch => ch.source.sheetId === sid)) return s;
+    return { ...s, charts: s.charts.flatMap(ch => {
+      if (ch.source.sheetId !== sid) return [ch];
+      const range = shiftRange(ch.source.range, axis, at, n);
+      return range ? [{ ...ch, source: { ...ch.source, range } }] : [];
+    }) };
+  };
+  // PivotTables placed on this sheet move with their cells
+  const pivotsMoved = wb.pivots.some(p => p.place?.sheetId === sid);
+  const pivots = !pivotsMoved ? wb.pivots : wb.pivots.map(p => {
+    if (p.place?.sheetId !== sid) return p;
+    const at1 = shiftRange({ r1: p.place.r, c1: p.place.c, r2: p.place.r, c2: p.place.c }, axis, at, n) ?? { r1: axis === 'row' ? at : p.place.r, c1: axis === 'col' ? at : p.place.c, r2: 0, c2: 0 };
+    const out = p.out && (shiftRange(p.out, axis, at, n) ?? undefined);
+    return { ...p, place: { ...p.place, r: at1.r1, c: at1.c1 }, out };
+  });
+  let next: Workbook = {
+    ...wb,
+    sheets: wb.sheets.map(s => shiftCharts(s.id === sid ? newSheet : s)),
+    tables: tablesChanged ? tables : wb.tables,
+    pivots,
+  };
+  const target = sheet.name.toLowerCase();
+  next = mapAllFormulas(next, (f, host) => mapRefs(f, ref => {
+    const refSheet = (ref.sheet ?? host.name).toLowerCase();
+    if (refSheet !== target) return ref;
+    return del ? adjustRefForDelete(ref, axis, at, count) : adjustRefForInsert(ref, axis, at, count);
+  }));
+  if (next.measures?.length) {
+    next = {
+      ...next,
+      measures: next.measures.map(m => ({
+        ...m,
+        formula: mapRefs(m.formula, ref => {
+          const refSheet = (ref.sheet ?? sheet.name).toLowerCase();
+          if (refSheet !== target) return ref;
+          return del ? adjustRefForDelete(ref, axis, at, count) : adjustRefForInsert(ref, axis, at, count);
+        })
+      }))
+    };
+  }
+  return next;
+}
+
+// ── Sorting ───────────────────────────────────────────────────────────────
+
+export interface SortKey { col: number; asc: boolean }
+
+/**
+ * Sort the rows of `range` (excluding a header row if hasHeader). `valueOf`
+ * returns computed values so formula results sort correctly. Styles move with
+ * their rows.
+ */
+export function sortRange(sheet: Sheet, range: Range, keys: SortKey[], hasHeader: boolean, valueOf: (r: number, c: number) => Value): Sheet {
+  const start = range.r1 + (hasHeader ? 1 : 0);
+  if (start > range.r2) return sheet;
+  const idx: number[] = [];
+  for (let r = start; r <= range.r2; r++) idx.push(r);
+  const rank = (v: Value): [number, Scalar] => {
+    if (v === null || v === '') return [2, null];      // blanks last
+    if (isError(v)) return [1, v.code];
+    return [0, v as Scalar];
+  };
+  idx.sort((a, b) => {
+    for (const k of keys) {
+      const [ra, va] = rank(valueOf(a, k.col));
+      const [rb, vb] = rank(valueOf(b, k.col));
+      if (ra !== rb) return ra - rb;
+      if (ra === 2) continue;
+      const c = compareValues(va, vb);
+      if (c) return k.asc ? c : -c;
+    }
+    return a - b;
+  });
+  const rows = sheet.rows.slice();
+  const styles = { ...sheet.styles };
+  const oldStyles = sheet.styles;
+  const heights = { ...sheet.rowHeights };
+  for (let r = start; r <= range.r2; r++) for (let c = range.c1; c <= range.c2; c++) delete styles[cellKey(r, c)];
+  idx.forEach((src, i) => {
+    const dst = start + i;
+    const srcRow = sheet.rows[src] ?? [];
+    const dstRow = (sheet.rows[dst] ?? []).slice();
+    for (let c = range.c1; c <= range.c2; c++) {
+      dstRow[c] = srcRow[c] ?? null;
+      const st = oldStyles[cellKey(src, c)];
+      if (st) styles[cellKey(dst, c)] = st;
+    }
+    for (let i2 = 0; i2 < dstRow.length; i2++) if (dstRow[i2] === undefined) dstRow[i2] = null;
+    rows[dst] = dstRow;
+    if (sheet.rowHeights[src] !== undefined) heights[dst] = sheet.rowHeights[src]; else delete heights[dst];
+  });
+  for (let i = 0; i < rows.length; i++) if (!rows[i]) rows[i] = [];
+  return { ...sheet, rows, styles, rowHeights: heights };
+}
+
+// ── Tables ────────────────────────────────────────────────────────────────
+
+const blank = (v: Raw | undefined) => v === null || v === undefined || v === '';
+
+/** Excel's "current region": the contiguous non-blank block around (r, c). */
+export function currentRegion(sheet: Sheet, r: number, c: number): Range {
+  let rg: Range = { r1: r, c1: c, r2: r, c2: c };
+  const rowHas = (row: number, c1: number, c2: number) => { const x = sheet.rows[row]; if (!x) return false; for (let i = Math.max(0, c1); i <= c2; i++) if (!blank(x[i])) return true; return false; };
+  const colHas = (col: number, r1: number, r2: number) => { if (col < 0) return false; for (let i = Math.max(0, r1); i <= r2; i++) if (!blank(sheet.rows[i]?.[col])) return true; return false; };
+  // grow a whole run of rows or columns at a time: one step per row would stop
+  // early on big sheets and costs a full column scan for every row added
+  for (let guard = 0; guard < 10000; guard++) {
+    let grew = false;
+    while (rg.r1 > 0 && rowHas(rg.r1 - 1, rg.c1 - 1, rg.c2 + 1)) { rg = { ...rg, r1: rg.r1 - 1 }; grew = true; }
+    while (rg.r2 + 1 < sheet.rows.length && rowHas(rg.r2 + 1, rg.c1 - 1, rg.c2 + 1)) { rg = { ...rg, r2: rg.r2 + 1 }; grew = true; }
+    while (rg.c1 > 0 && colHas(rg.c1 - 1, rg.r1 - 1, rg.r2 + 1)) { rg = { ...rg, c1: rg.c1 - 1 }; grew = true; }
+    while (colHas(rg.c2 + 1, rg.r1 - 1, rg.r2 + 1)) { rg = { ...rg, c2: rg.c2 + 1 }; grew = true; }
+    if (!grew) break;
+  }
+  return rg;
+}
+
+export function createTable(wb: Workbook, sid: string, range: Range, name?: string): { wb: Workbook; table: Table } {
+  const sheet = wb.sheets.find(s => s.id === sid)!;
+  const base = sanitizeTableName(name || sheet.name);
+  const tname = uniqueName(base, wb.tables.map(t => t.name));
+  // ensure header cells are non-empty, unique text
+  const updates: CellUpdate[] = [];
+  const seen = new Set<string>();
+  for (let c = range.c1; c <= range.c2; c++) {
+    const v = getRaw(sheet, range.r1, c);
+    let h = blank(v) ? `Column${c - range.c1 + 1}` : String(v).trim();
+    const orig = h;
+    let i = 2;
+    while (seen.has(h.toLowerCase())) h = `${orig}${i++}`;
+    seen.add(h.toLowerCase());
+    if (h !== v) updates.push({ r: range.r1, c, v: h });
+  }
+  let s2 = setCells(sheet, updates);
+  const table: Table = { id: newId('tb'), name: tname, sheetId: sid, headerRow: range.r1, c1: range.c1, c2: range.c2, endRow: Math.max(range.r2, range.r1), banded: true };
+  s2 = s2 === sheet ? sheet : s2;
+  return { wb: { ...wb, sheets: wb.sheets.map(s => (s.id === sid ? s2 : s)), tables: [...wb.tables, table] }, table };
+}
+
+/**
+ * Excel auto-expansion: a table grows when data is typed in the row directly
+ * below it or the column directly to its right.
+ */
+export function growTables(wb: Workbook, sid: string): Workbook {
+  let changed = false;
+  let sheet = wb.sheets.find(s => s.id === sid);
+  if (!sheet) return wb;
+  const tables = wb.tables.map(t => {
+    if (t.sheetId !== sid) return t;
+    const s = sheet!;
+    let { endRow, c2 } = t;
+    const rowHas = (r: number) => { const x = s.rows[r]; if (!x) return false; for (let c = t.c1; c <= c2; c++) if (!blank(x[c])) return true; return false; };
+    const colHas = (c: number) => { if (wb.tables.some(o => o !== t && o.sheetId === sid && o.c1 === c && o.headerRow <= endRow && o.endRow >= t.headerRow)) return false; for (let r = t.headerRow; r <= endRow; r++) if (!blank(s.rows[r]?.[c])) return true; return false; };
+    for (let guard = 0; guard < 1000; guard++) {
+      let grew = false;
+      while (!t.totals && rowHas(endRow + 1)) { endRow++; grew = true; }   // a Total Row stays the last row
+      if (colHas(c2 + 1)) { c2++; grew = true; }
+      if (!grew) break;
+    }
+    if (endRow === t.endRow && c2 === t.c2) return t;
+    changed = true;
+    if (c2 > t.c2) {
+      // give new columns a header name
+      const taken: string[] = [];
+      for (let c = t.c1; c <= t.c2; c++) taken.push(String(getRaw(s, t.headerRow, c) ?? ''));
+      const updates: CellUpdate[] = [];
+      for (let c = t.c2 + 1; c <= c2; c++) {
+        const h = getRaw(s, t.headerRow, c);
+        if (blank(h)) { const n = uniqueName(`Column${c - t.c1 + 1}`, taken); taken.push(n); updates.push({ r: t.headerRow, c, v: n }); }
+        else taken.push(String(h));
+      }
+      sheet = setCells(s, updates);
+    }
+    return { ...t, endRow, c2 };
+  });
+  if (!changed) return wb;
+  const finalSheet = sheet;
+  return { ...wb, tables, sheets: wb.sheets.map(s => (s.id === sid ? finalSheet : s)) };
+}
+
+export function renameTable(wb: Workbook, tid: string, newName: string): Workbook {
+  const t = wb.tables.find(x => x.id === tid);
+  if (!t) return wb;
+  const name = uniqueName(sanitizeTableName(newName), wb.tables.filter(x => x.id !== tid).map(x => x.name));
+  const old = t.name.toLowerCase();
+  let next: Workbook = { ...wb, tables: wb.tables.map(x => (x.id === tid ? { ...x, name } : x)) };
+  next = mapAllFormulas(next, f => mapRefs(f, r => r, (st, s) => (st.table?.toLowerCase() === old ? name + s.slice(st.table.length) : s)));
+  return next;
+}
+
+/** Rename a table column (header cell) and update structured references. */
+export function renameTableColumn(wb: Workbook, tid: string, oldName: string, newName: string): Workbook {
+  const t = wb.tables.find(x => x.id === tid);
+  if (!t) return wb;
+  const sheet = wb.sheets.find(s => s.id === t.sheetId)!;
+  let col = -1;
+  for (let c = t.c1; c <= t.c2; c++) if (String(getRaw(sheet, t.headerRow, c) ?? '').toLowerCase() === oldName.toLowerCase()) col = c;
+  if (col < 0) return wb;
+  const s2 = setCells(sheet, [{ r: t.headerRow, c: col, v: newName }]);
+  let next: Workbook = { ...wb, sheets: wb.sheets.map(s => (s.id === sheet.id ? s2 : s)) };
+  const low = oldName.toLowerCase();
+  next = mapAllFormulas(next, (f, host) => mapRefs(f, r => r, (st, text) => {
+    const targets = st.table ? st.table.toLowerCase() === t.name.toLowerCase() : host.id === t.sheetId;
+    if (!targets || !st.cols?.some(c => c?.toLowerCase() === low)) return text;
+    const cols = st.cols.map(c => (c && c.toLowerCase() === low ? newName : c)) as [string, string?];
+    return structToString({ ...st, cols });
+  }));
+  // fields in reports / pivots / relationships reference columns by name
+  const rn = (tableId: string | undefined, column: string | undefined) => (tableId === tid && column?.toLowerCase() === oldName.toLowerCase() ? newName : column);
+  next = {
+    ...next,
+    relationships: next.relationships.map(r => ({ ...r, fromColumn: rn(r.fromTable, r.fromColumn)!, toColumn: rn(r.toTable, r.toColumn)! })),
+  };
+  return next;
+}
+
+export function defaultTableName(sheetName: string, idx: number) {
+  return sanitizeTableName(idx > 0 ? `${sheetName}_${idx + 1}` : sheetName);
+}
+
+export { colToLetters };

@@ -1,0 +1,283 @@
+import { useState, useMemo } from 'react';
+import {
+  FileText, Printer, Download, Settings,
+} from 'lucide-react';
+import JSZip from 'jszip';
+import { useStore } from '../../store/store';
+import { Btn, TextInput, Select, cx, Checkbox } from '../common';
+import {
+  ConsolidatedReportDoc,
+  printConsolidatedReport,
+  getPageLabel,
+  type DossierSection
+} from '../export/ConsolidatedReportDoc';
+import type { PageNumberFormat } from '../../engine/types';
+import { downloadBlob } from '../../io/exporter';
+
+export function ConsolidatedReportView() {
+  const wb = useStore(s => s.wb);
+  const model = useStore(s => s.model);
+
+  const [docTitle, setDocTitle] = useState(wb.name || 'MeeBI Analytics Report');
+  const [includeFirstPageHeader, setIncludeFirstPageHeader] = useState(true);
+  const [showPageNumbers, setShowPageNumbers] = useState(true);
+  const [pageNumberFormat, setPageNumberFormat] = useState<PageNumberFormat>('decimal');
+  const [splitRomanLimit, setSplitRomanLimit] = useState(3);
+  const [startPageNumber, setStartPageNumber] = useState(1);
+  const [showSettings, setShowSettings] = useState(false);
+
+  const [activeSection, setActiveSection] = useState<DossierSection>('all');
+
+  const stats = useMemo(() => {
+    const totalTables = wb.tables.length;
+    const totalRelationships = wb.relationships?.length ?? 0;
+    const totalMeasures = wb.measures?.length ?? 0;
+    const totalPivots = wb.pivots.length;
+    const totalVisuals = wb.reports.reduce((acc, r) => acc + (r.pages?.reduce((pAcc, p) => pAcc + (p.visuals?.length ?? 0), 0) ?? 0), 0);
+    return { totalTables, totalRelationships, totalMeasures, totalPivots, totalVisuals };
+  }, [wb]);
+
+  const handlePrint = () => {
+    printConsolidatedReport({
+      wb,
+      model,
+      docTitle,
+      includeFirstPageHeader,
+      showPageNumbers,
+      pageNumberFormat,
+      splitRomanLimit,
+      startPageNumber,
+      sectionFilter: activeSection,
+    });
+  };
+
+  const handleDownloadDocx = async () => {
+    try {
+      let resp = await fetch('/report-template.docx');
+      if (!resp.ok) {
+        resp = await fetch('/Exports/Report.docx');
+      }
+      const arrayBuffer = await resp.arrayBuffer();
+      const zip = await JSZip.loadAsync(arrayBuffer);
+
+      let docXml = await zip.file('word/document.xml')?.async('text');
+      if (docXml) {
+        const safeName = (docTitle || wb.name || 'FILE NAME').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        docXml = docXml.replace(/(<w:t>FILE <\/w:t>[\s\S]*?<w:t>)NAME(<\/w:t>)/, `$1${safeName}$2`);
+        docXml = docXml.replace(/<w:bookmarkStart w:name="FILE NAME" w:id="1"\/>/g, `<w:bookmarkStart w:name="FILE NAME" w:id="1"/><w:r><w:rPr><w:b/><w:color w:val="203650"/><w:sz w:val="24"/></w:rPr><w:t>${safeName}</w:t></w:r>`);
+
+        const footerLabel = getPageLabel(1, 10, pageNumberFormat, splitRomanLimit, startPageNumber);
+        docXml = docXml.replace(/(<w:t>Page<\/w:t>[\s\S]*?<w:t>)1(<\/w:t>)/, `$1${footerLabel}$2`);
+
+        zip.file('word/document.xml', docXml);
+      }
+
+      const generatedBlob = await zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
+      downloadBlob(generatedBlob, `${(wb.name || 'Report').replace(/[^a-zA-Z0-9_-]/g, '_')}_Consolidated_Report.docx`);
+      useStore.getState().toast('Downloaded formatted Word Report (.docx)', 'success');
+    } catch (err) {
+      console.error('Word export failed:', err);
+      useStore.getState().toast('Failed to download Word report. Use Print / Save as PDF.', 'error');
+    }
+  };
+
+  const handleDownloadHtml = () => {
+    const html = `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>${docTitle || wb.name}</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; margin: 40px; color: #1e293b; background: #fff; }
+    .header-bar { background: #f4f4f4; padding: 12px 20px; display: flex; align-items: center; justify-content: space-between; border-bottom: 2px solid #203650; margin-bottom: 30px; }
+    .logo-text { font-weight: 800; font-size: 14px; letter-spacing: 2px; }
+    .file-title { font-size: 20px; font-weight: bold; color: #203650; }
+    h2 { color: #203650; border-bottom: 1px solid #cbd5e1; padding-bottom: 6px; margin-top: 36px; }
+    table { width: 100%; border-collapse: collapse; margin-bottom: 24px; font-size: 12px; }
+    th, td { border: 1px solid #cbd5e1; padding: 6px 10px; text-align: left; }
+    th { background: #f1f5f9; font-weight: 600; color: #334155; }
+    .footer-strip { background: #3270ec; color: #f4f4f4; padding: 8px 20px; font-weight: bold; font-size: 12px; text-align: right; margin-top: 40px; }
+  </style>
+</head>
+<body>
+  <div class="header-bar">
+    <div class="logo-text">
+      <span style="color:#265EE1">M</span> <span style="color:#FABE24">E</span> <span style="color:#3270EC">E</span> <span style="color:#FABE24">B</span> <span style="color:#265EE1">I</span>
+    </div>
+    <div class="file-title">${docTitle || wb.name}</div>
+    <div style="font-size: 12px; color: #64748b;">${new Date().toLocaleDateString()}</div>
+  </div>
+  <h2>1. Data Overview & Table Schema</h2>
+  <p>Consolidated data schema generated by MeeBI.</p>
+</body>
+</html>`;
+    const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+    downloadBlob(blob, `${(wb.name || 'Report').replace(/[^a-zA-Z0-9_-]/g, '_')}_Consolidated_Report.html`);
+    useStore.getState().toast('Downloaded HTML Dossier', 'success');
+  };
+
+  return (
+    <div className="flex flex-col h-full min-h-0 w-full overflow-hidden bg-slate-200/70">
+      {/* Top Action & Navigation Bar */}
+      <div className="no-print flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-3 sm:px-4 py-2.5 shadow-xs shrink-0 z-10">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-2">
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-600 text-white shadow-xs shrink-0">
+              <FileText className="h-4 w-4" />
+            </span>
+            <div className="hidden sm:block">
+              <div className="text-xs font-bold text-slate-900 leading-tight">Consolidated Report</div>
+              <div className="text-[10px] text-slate-500">Full Visuals, Formulas, Schema & Conclusion</div>
+            </div>
+          </div>
+
+          <div className="hidden sm:block h-5 w-px bg-slate-200" />
+
+          {/* Document Title Editor */}
+          <div className="flex items-center gap-1.5">
+            <span className="text-[11px] font-medium text-slate-500 shrink-0">Title:</span>
+            <TextInput
+              value={docTitle}
+              onChange={e => setDocTitle(e.target.value)}
+              className="text-xs font-semibold text-[#203650] w-36 sm:w-56 h-7"
+            />
+          </div>
+
+          {/* Section Selector Dropdown (Replaces horizontal pills to save space & support mobile) */}
+          <div className="flex items-center gap-1.5">
+            <span className="text-[11px] font-medium text-slate-500 shrink-0">Section:</span>
+            <Select
+              value={activeSection}
+              onChange={v => setActiveSection(v as DossierSection)}
+              options={[
+                { value: 'all', label: `All Pages (Complete Dossier)` },
+                { value: 'schema', label: `1. Schema (${stats.totalTables})` },
+                ...(stats.totalRelationships > 0 ? [{ value: 'relationships', label: `2. Relations (${stats.totalRelationships})` }] : []),
+                ...(stats.totalMeasures > 0 ? [{ value: 'measures', label: `3. Measures (${stats.totalMeasures})` }] : []),
+                ...(stats.totalPivots > 0 ? [{ value: 'pivots', label: `4. Pivots (${stats.totalPivots})` }] : []),
+                { value: 'visuals', label: `5. Visuals (${stats.totalVisuals})` },
+                { value: 'conclusion', label: `6. Conclusion & Audit` },
+              ]}
+              className="text-xs font-semibold text-[#203650] h-7 w-44 sm:w-56"
+            />
+          </div>
+        </div>
+
+        {/* Action Buttons */}
+        <div className="flex items-center gap-2">
+          <Select
+            value={pageNumberFormat}
+            onChange={v => setPageNumberFormat(v as PageNumberFormat)}
+            options={[
+              { value: 'decimal', label: 'Page 1, 2, 3…' },
+              { value: 'page-of-pages', label: 'Page 1 of N' },
+              { value: 'roman-lower', label: 'Roman i, ii, iii…' },
+              { value: 'split-roman-decimal', label: 'Split Roman' },
+            ]}
+            className="text-xs h-7 w-28 sm:w-32"
+          />
+
+          <button
+            type="button"
+            onClick={() => setShowSettings(!showSettings)}
+            className={cx('p-1.5 rounded-md border text-slate-600 hover:bg-slate-50 transition-colors shrink-0', showSettings ? 'bg-blue-50 border-blue-300 text-blue-700' : 'border-slate-200')}
+            title="Report Page & Layout Settings"
+          >
+            <Settings className="h-3.5 w-3.5" />
+          </button>
+
+          <Btn onClick={handleDownloadDocx} variant="ghost" size="sm" className="hidden sm:inline-flex gap-1 text-xs text-blue-700 hover:bg-blue-50 border border-blue-200 h-7 shrink-0">
+            <Download className="h-3 w-3" />
+            Word (.docx)
+          </Btn>
+
+          <Btn onClick={handleDownloadHtml} variant="ghost" size="sm" className="hidden md:inline-flex gap-1 text-xs text-slate-600 h-7 shrink-0">
+            <Download className="h-3 w-3" />
+            HTML
+          </Btn>
+
+          <Btn variant="primary" size="sm" onClick={handlePrint} className="gap-1.5 bg-[#265EE1] hover:bg-blue-700 text-xs font-semibold h-7 shadow-xs shrink-0">
+            <Printer className="h-3.5 w-3.5" />
+            <span>Print / Save as PDF</span>
+          </Btn>
+        </div>
+      </div>
+
+      {/* Settings Bar (if opened) */}
+      {showSettings && (
+        <div className="bg-white border-b border-slate-200 px-4 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-4 text-xs text-slate-700 shadow-xs shrink-0">
+          <div className="flex flex-wrap items-center gap-6">
+            <Checkbox
+              checked={includeFirstPageHeader}
+              onChange={setIncludeFirstPageHeader}
+              label="MeeBI First Page Header"
+            />
+            <Checkbox
+              checked={showPageNumbers}
+              onChange={setShowPageNumbers}
+              label="Blue Strip Footer with Page Numbers"
+            />
+          </div>
+          <div className="flex items-center gap-4">
+            {pageNumberFormat === 'split-roman-decimal' && (
+              <div className="flex items-center gap-1.5">
+                <span className="text-[11px] text-slate-500">Roman limit:</span>
+                <TextInput
+                  type="number"
+                  min="1"
+                  max="10"
+                  value={String(splitRomanLimit)}
+                  onChange={e => setSplitRomanLimit(Math.max(1, parseInt(e.target.value) || 1))}
+                  className="w-12 h-6 text-xs text-center font-bold"
+                />
+              </div>
+            )}
+            <div className="flex items-center gap-1.5">
+              <span className="text-[11px] text-slate-500">Start Page:</span>
+              <TextInput
+                type="number"
+                min="1"
+                value={String(startPageNumber)}
+                onChange={e => setStartPageNumber(Math.max(1, parseInt(e.target.value) || 1))}
+                className="w-12 h-6 text-xs text-center"
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Main Document Preview Container (Fully scrollable with authentic page paper look) */}
+      <div className="flex-1 min-h-0 w-full overflow-y-auto overflow-x-auto p-3 sm:p-6 md:p-8 flex flex-col items-center">
+        <style>{`
+          .consolidated-preview-container .dossier-page {
+            box-shadow: 0 4px 14px rgba(0, 0, 0, 0.08);
+            border: 1px solid #cbd5e1;
+            border-radius: 6px;
+            overflow: hidden;
+            background: #ffffff;
+          }
+          .consolidated-preview-container .dossier-landscape {
+            box-shadow: 0 4px 14px rgba(0, 0, 0, 0.08);
+            border: 1px solid #cbd5e1;
+            border-radius: 6px;
+            overflow: hidden;
+            background: #ffffff;
+          }
+        `}</style>
+        <div className="w-full max-w-[1080px] consolidated-preview-container">
+          <ConsolidatedReportDoc
+            wb={wb}
+            model={model}
+            docTitle={docTitle}
+            includeFirstPageHeader={includeFirstPageHeader}
+            showPageNumbers={showPageNumbers}
+            pageNumberFormat={pageNumberFormat}
+            splitRomanLimit={splitRomanLimit}
+            startPageNumber={startPageNumber}
+            sectionFilter={activeSection}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
