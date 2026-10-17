@@ -153,4 +153,51 @@ describe('Dossier Export and KPI Layout', () => {
       expect(chunks[2].length).toBe(1);
     });
   });
+
+  describe('buildVisualBatches for automated paper layout', () => {
+    it('pairs 4 KPI cards and 2 charts on a single executive landscape page', async () => {
+      const { buildVisualBatches } = await import('../../ui/export/ConsolidatedReportDoc');
+      const cards: Visual[] = Array.from({ length: 4 }, (_, i) => ({
+        id: `c${i}`,
+        type: 'card' as const,
+        category: [],
+        values: [],
+        filters: [],
+        format: {},
+        layout: { x: i * 3, y: 0, w: 3, h: 2 }
+      }));
+      const charts: Visual[] = Array.from({ length: 2 }, (_, i) => ({
+        id: `ch${i}`,
+        type: 'bar' as const,
+        category: [],
+        values: [],
+        filters: [],
+        format: {},
+        layout: { x: i * 6, y: 2, w: 6, h: 4 }
+      }));
+
+      const batches = buildVisualBatches([...cards, ...charts]);
+      expect(batches.length).toBe(1);
+      expect(batches[0].cards.length).toBe(4);
+      expect(batches[0].charts.length).toBe(2);
+    });
+
+    it('batches only cards in up to 8 cards per page', async () => {
+      const { buildVisualBatches } = await import('../../ui/export/ConsolidatedReportDoc');
+      const cards: Visual[] = Array.from({ length: 4 }, (_, i) => ({
+        id: `c${i}`,
+        type: 'kpi' as const,
+        category: [],
+        values: [],
+        filters: [],
+        format: {},
+        layout: { x: i * 3, y: 0, w: 3, h: 2 }
+      }));
+
+      const batches = buildVisualBatches(cards);
+      expect(batches.length).toBe(1);
+      expect(batches[0].cards.length).toBe(4);
+      expect(batches[0].charts.length).toBe(0);
+    });
+  });
 });

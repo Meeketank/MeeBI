@@ -193,7 +193,7 @@ function QueryVisualBody(props: BodyProps & { res: QueryResult; hl?: QueryResult
   const fmt = (x: Value, i = 0) => (x === null ? '' : formatValue(x, v.format.numberFormat || fmts[i]).text);
 
   const point = { onPointMenu, onHoverPoint };
-  if (showTable || v.type === 'table') return <TableVisual v={v} res={res} fmt={fmt} labels={[...(hasMultiples(v) && v.type !== 'table' ? [model.fieldLabel(v.multiples!)] : []), ...v.category.map(c => model.fieldLabel(c)), ...(v.series && v.type !== 'table' ? [model.fieldLabel(v.series)] : []), ...allValues.map(f => model.fieldLabel(f))]} cross={cross} onCross={onCross} {...point} />;
+  if (showTable || v.type === 'table') return <TableVisual v={v} res={res} fmt={fmt} labels={[...(hasMultiples(v) && v.type !== 'table' ? [model.fieldLabel(v.multiples!)] : []), ...v.category.map(c => model.fieldLabel(c)), ...(v.series && v.type !== 'table' ? [model.fieldLabel(v.series)] : []), ...allValues.map(f => model.fieldLabel(f))]} cross={cross} onCross={onCross} forPrint={props.forPrint} {...point} />;
   if (v.type === 'kpi' || (v.type === 'card' && (v.format.subKpis?.length ?? 0) > 0)) return <KpiVisual v={v} res={res} fmt={fmt} label={v.values[0] ? model.fieldLabel(v.values[0]) : ''} targetLabel={v.secondary?.[0] ? model.fieldLabel(v.secondary[0]) : ''} filters={props.filters} />;
   if (v.type === 'card') return <CardVisual v={v} value={res.totals[0]} compare={v.secondary?.length ? res.totals[1] : undefined} compareLabel={v.secondary?.[0] ? model.fieldLabel(v.secondary[0]) : ''} label={v.values[0] ? model.fieldLabel(v.values[0]) : ''} fmt={fmt} />;
   if (v.type === 'multiCard') {
@@ -519,7 +519,7 @@ function cellDecor(v: Visual, x: Value, range: readonly [number, number] | undef
   return undefined;
 }
 
-export function TableVisual({ v, res, fmt, labels, cross, onCross, onPointMenu, onHoverPoint }: { v: Visual; res: QueryResult; fmt: (x: Value, i?: number) => string; labels: string[]; cross?: CrossFilter; onCross: (cf?: CrossFilter) => void; onPointMenu?: (p: PointEvent) => void; onHoverPoint?: (p: PointEvent | null) => void }) {
+export function TableVisual({ v, res, fmt, labels, cross, onCross, onPointMenu, onHoverPoint, forPrint }: { v: Visual; res: QueryResult; fmt: (x: Value, i?: number) => string; labels: string[]; cross?: CrossFilter; onCross: (cf?: CrossFilter) => void; onPointMenu?: (p: PointEvent) => void; onHoverPoint?: (p: PointEvent | null) => void; forPrint?: boolean }) {
   const theme = useReportTheme();
   const [sort, setSort] = useState<{ col: number; dir: 1 | -1 } | null>(null);
   const multiples = hasMultiples(v) && v.type !== 'table';
@@ -544,8 +544,9 @@ export function TableVisual({ v, res, fmt, labels, cross, onCross, onPointMenu, 
   }) ?? [], [res]);
   const sortBy = (col: number) => setSort(s => (s?.col === col ? (s.dir === 1 ? { col, dir: -1 } : null) : { col, dir: col < nCat ? 1 : -1 }));
   const point = (r: QueryRow, e: React.MouseEvent): PointEvent => ({ filters: r.keys.slice(0, dims.length).map((k, i) => ({ field: dims[i], values: [k.key] })), label: r.keys.map(k => k.label).join(', '), x: e.clientX, y: e.clientY });
+  const rowLimit = forPrint ? 14 : 2000;
   return (
-    <div className="h-full overflow-auto px-1" onMouseLeave={() => onHoverPoint?.(null)}>
+    <div className={cx('h-full px-1', forPrint ? 'overflow-hidden' : 'overflow-auto')} onMouseLeave={() => onHoverPoint?.(null)}>
       <table className="w-full text-xs">
         <thead className="sticky top-0" style={{ background: theme.card }}>
           <tr>{labels.map((l, i) => (
@@ -555,7 +556,7 @@ export function TableVisual({ v, res, fmt, labels, cross, onCross, onPointMenu, 
           ))}</tr>
         </thead>
         <tbody>
-          {rows.slice(0, 2000).map((r, i) => {
+          {rows.slice(0, rowLimit).map((r, i) => {
             const key = r.keys[0]?.key;
             return (
               <tr key={i} onClick={e => { if (!field || !key) return; onCross(toggleSelection(cross, v.id, field, key, e.ctrlKey || e.metaKey)); }}
@@ -579,7 +580,8 @@ export function TableVisual({ v, res, fmt, labels, cross, onCross, onPointMenu, 
           </tfoot>
         )}
       </table>
-      {rows.length > 2000 && <div className="p-2 text-[11px]" style={{ color: theme.muted }}>Showing 2,000 of {rows.length.toLocaleString()} rows.</div>}
+      {forPrint && rows.length > 14 && <div className="p-1 text-center text-[10px] italic text-slate-400">Showing top 14 of {rows.length.toLocaleString()} rows.</div>}
+      {!forPrint && rows.length > 2000 && <div className="p-2 text-[11px]" style={{ color: theme.muted }}>Showing 2,000 of {rows.length.toLocaleString()} rows.</div>}
     </div>
   );
 }
@@ -589,7 +591,7 @@ export function TableVisual({ v, res, fmt, labels, cross, onCross, onPointMenu, 
  * under their parent with a button to expand or collapse it; the outline layout gives each row
  * field its own column. Data bars and a colour scale are optional.
  */
-function MatrixVisual({ visual: v, filters, cross, onCross, onPointMenu, onHoverPoint }: BodyProps) {
+function MatrixVisual({ visual: v, filters, cross, onCross, onPointMenu, onHoverPoint, forPrint }: BodyProps) {
   const model = useStore(s => s.model);
   const theme = useReportTheme();
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
@@ -646,7 +648,7 @@ function MatrixVisual({ visual: v, filters, cross, onCross, onPointMenu, onHover
           <button type="button" className="hover:underline" onClick={() => setAll(false)}>Collapse all</button>
         </div>
       )}
-      <div className="min-h-0 flex-1 overflow-auto px-1" onMouseLeave={() => onHoverPoint?.(null)}>
+      <div className={cx('min-h-0 flex-1 px-1', forPrint ? 'overflow-hidden' : 'overflow-auto')} onMouseLeave={() => onHoverPoint?.(null)}>
         <table className="w-full border-collapse text-xs">
           <thead className="sticky top-0" style={{ background: theme.card }}>
             <tr>

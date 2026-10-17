@@ -473,7 +473,7 @@ export function SheetPrintHost() {
       done: 0.85,
       note: 'Please select "Save as PDF" or your printer in the print dialog.',
     });
-    const delay = job ? 600 : 120;
+    const delay = job ? 800 : 150;
     const t = setTimeout(() => {
       window.print();
       setTimeout(() => {

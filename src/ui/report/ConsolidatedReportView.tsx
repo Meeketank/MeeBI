@@ -248,23 +248,7 @@ export function ConsolidatedReportView() {
 
       {/* Main Document Preview Container (Fully scrollable with authentic page paper look) */}
       <div className="flex-1 min-h-0 w-full overflow-y-auto overflow-x-auto p-3 sm:p-6 md:p-8 flex flex-col items-center">
-        <style>{`
-          .consolidated-preview-container .dossier-page {
-            box-shadow: 0 4px 14px rgba(0, 0, 0, 0.08);
-            border: 1px solid #cbd5e1;
-            border-radius: 6px;
-            overflow: hidden;
-            background: #ffffff;
-          }
-          .consolidated-preview-container .dossier-landscape {
-            box-shadow: 0 4px 14px rgba(0, 0, 0, 0.08);
-            border: 1px solid #cbd5e1;
-            border-radius: 6px;
-            overflow: hidden;
-            background: #ffffff;
-          }
-        `}</style>
-        <div className="w-full max-w-[1080px] consolidated-preview-container">
+        <div className="w-full max-w-[1080px] consolidated-preview-container flex flex-col items-center">
           <ConsolidatedReportDoc
             wb={wb}
             model={model}
