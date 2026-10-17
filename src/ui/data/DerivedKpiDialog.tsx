@@ -6,6 +6,8 @@ import { formatValue } from '../../engine/format';
 import { isError, CellError, type Value, type Measure, type Sheet } from '../../engine/types';
 import { newId, colToLetters, lettersToCol, parseRange } from '../../engine/address';
 import { daxFromEnglish } from '../../engine/daxFromEnglish';
+import { bigColumnTotals } from '../../engine/bigStats';
+import { loadBigTotals } from '../../io/bigStats';
 
 export interface DerivedKpiPayload {
   visualId?: string;
@@ -59,8 +61,33 @@ export function DerivedKpiDialog({ onClose, payload }: { onClose: () => void; pa
   const activeTable = useMemo(() => wb.tables.find(t => t.sheetId === activeSheetId) || wb.tables[0], [wb, activeSheetId]);
   const defaultSheet = activeSheet?.name || wb.sheets[0]?.name || 'Sheet1';
   const defaultTargetName = activeTable?.name || defaultSheet;
-  const [name, setName] = useState(opts.initialName || 'Custom_KPI');
-  const [formula, setFormula] = useState(opts.initialFormula || `{${defaultTargetName}[${activeTable ? 'Salary' : 'A1'}]}`);
+
+  // First numeric column of active table or sheet
+  const firstNumCol = useMemo(() => {
+    if (activeTable?.big?.columns) {
+      const col = activeTable.big.columns.find(c => /int|float|double|num|dec|real/i.test(c.type));
+      return col?.name;
+    }
+    const ds = activeTable ? model.dataset(activeTable.id) : null;
+    if (ds) {
+      const idx = ds.types.findIndex(t => t === 'number');
+      if (idx >= 0) return ds.headers[idx];
+      return ds.headers[0];
+    }
+    return undefined;
+  }, [activeTable, model]);
+
+  const defaultCol = firstNumCol || (activeTable ? (activeTable.big?.columns[0]?.name || 'Amount') : 'A1');
+  const [name, setName] = useState(opts.initialName || (activeTable ? `${activeTable.name}_KPI` : 'Custom_KPI'));
+  const [formula, setFormula] = useState(
+    opts.initialFormula || (firstNumCol ? `SumAllC({${defaultTargetName}[${firstNumCol}]})` : `{${defaultTargetName}[${defaultCol}]}`)
+  );
+
+  useEffect(() => {
+    if (activeTable?.big) {
+      loadBigTotals(activeTable).catch(() => null);
+    }
+  }, [activeTable]);
   // currencySymbol is the user-chosen symbol; formatType tracks which base template is selected
   const [currencySymbol, setCurrencySymbol] = useState(currency);
   const [formatType, setFormatType] = useState<'curr_whole' | 'curr_2dp' | 'whole' | 'decimal' | 'pct' | 'general'>('general');
@@ -282,7 +309,7 @@ export function DerivedKpiDialog({ onClose, payload }: { onClose: () => void; pa
         cols = t.big.columns.map((c, i) => ({
           name: c.name,
           cell: `${colToLetters(t.c1 + i)}${t.headerRow + 2}`,
-          range: `${colToLetters(t.c1 + i)}${t.headerRow + 2}:${colToLetters(t.c1 + i)}${Math.max(t.headerRow + 2, t.endRow + 1)}`,
+          range: `${colToLetters(t.c1 + i)}${t.headerRow + 2}:${colToLetters(t.c1 + i)}${t.headerRow + 1 + t.big!.rows}`,
           type: (/int|float|double|num|dec|real/i.test(c.type) ? 'number' : /date|time/i.test(c.type) ? 'date' : 'text') as 'number' | 'text' | 'date',
         }));
       } else if (ds && ds.headers.length > 0) {
@@ -1117,10 +1144,19 @@ export function DerivedKpiDialog({ onClose, payload }: { onClose: () => void; pa
       const tName = innerRefMatch ? innerRefMatch[1].trim() : '';
       const cName = innerRefMatch ? innerRefMatch[2].trim() : '';
       const colNums = getColumnNumbers(tName, cName);
+      const table = wb.tables.find(t => t.name.toLowerCase() === tName.toLowerCase());
+      const bt = table?.big ? bigColumnTotals(table, cName) : undefined;
+      const totalRowCount = table?.big ? table.big.rows : colNums.length;
 
       let fn = 'SUM';
       let val = 0;
-      if (rawFn.startsWith('SUM')) {
+      if (bt) {
+        if (rawFn.startsWith('SUM')) { fn = 'SUM'; val = bt.sum ?? 0; }
+        else if (rawFn.startsWith('AVG')) { fn = 'AVERAGE'; val = bt.nums ? (bt.sum ?? 0) / bt.nums : 0; }
+        else if (rawFn.startsWith('MAX')) { fn = 'MAX'; val = bt.max ?? 0; }
+        else if (rawFn.startsWith('MIN')) { fn = 'MIN'; val = bt.min ?? 0; }
+        else if (rawFn.startsWith('COUNT')) { fn = 'COUNT'; val = bt.filled; }
+      } else if (rawFn.startsWith('SUM')) {
         fn = 'SUM';
         val = colNums.reduce((a, b) => a + b, 0);
       } else if (rawFn.startsWith('AVG')) {
@@ -1136,11 +1172,10 @@ export function DerivedKpiDialog({ onClose, payload }: { onClose: () => void; pa
         fn = 'COUNT';
         val = colNums.length;
       }
-      const table = wb.tables.find(t => t.name.toLowerCase() === tName.toLowerCase());
       return {
         dax: `${fn}('${table ? table.name : tName}'[${cName}])`,
         tableId: table?.id,
-        explain: `${rawFn} across entire column ${cName} (all ${colNums.length} rows)`,
+        explain: `${rawFn} across entire column ${cName} (all ${totalRowCount.toLocaleString()} rows)`,
         calculatedValue: val,
       };
     }
@@ -1381,8 +1416,100 @@ export function DerivedKpiDialog({ onClose, payload }: { onClose: () => void; pa
     return { dax: f };
   }, [formula, model, wb]);
 
+  // Asynchronous DuckDB preview calculation for big tables
+  const [bigPreview, setBigPreview] = useState<{ key: string; val: Value } | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    const f = resolved.dax.trim();
+    if (!f) return;
+    const referencedTable = wb.tables.find(t => t.big && (
+      f.toLowerCase().includes(t.name.toLowerCase()) ||
+      (t.id === tableId) ||
+      (t.id === activeTable?.id)
+    ));
+    if (!referencedTable?.big) return;
+
+    const timer = setTimeout(async () => {
+      try {
+        const { queryFrame } = await import('../../io/duck');
+        const view = referencedTable.big!.view;
+        const qid = (s: string) => `"${s.replace(/"/g, '""')}"`;
+
+        if (/^COUNTROWS\b/i.test(f)) {
+          if (active) setBigPreview({ key: f, val: referencedTable.big!.rows });
+          return;
+        }
+
+        const aggMatch = f.match(/^(SUM|AVERAGE|AVG|MIN|MAX|COUNT|COUNTA|MEDIAN|DISTINCTCOUNT)\s*\(\s*(?:'[^']+'|[^\[]+)?\[([^\]]+)\](?:\s*,\s*([A-Za-z0-9:$,\s]+))?\s*\)$/i);
+        if (aggMatch) {
+          const fn = aggMatch[1].toUpperCase();
+          const colName = aggMatch[2];
+          const series = aggMatch[3];
+          const aggSql =
+            fn === 'SUM' ? `COALESCE(SUM(TRY_CAST(${qid(colName)} AS DOUBLE)), 0)` :
+            fn === 'AVERAGE' || fn === 'AVG' ? `AVG(TRY_CAST(${qid(colName)} AS DOUBLE))` :
+            fn === 'MIN' ? `MIN(TRY_CAST(${qid(colName)} AS DOUBLE))` :
+            fn === 'MAX' ? `MAX(TRY_CAST(${qid(colName)} AS DOUBLE))` :
+            fn === 'COUNT' ? `COUNT(TRY_CAST(${qid(colName)} AS DOUBLE))` :
+            fn === 'COUNTA' ? `COUNT(NULLIF(CAST(${qid(colName)} AS VARCHAR), ''))` :
+            fn === 'MEDIAN' ? `MEDIAN(TRY_CAST(${qid(colName)} AS DOUBLE))` :
+            `COUNT(DISTINCT ${qid(colName)})`;
+
+          let sql: string;
+          if (series) {
+            const m = series.trim().match(/^(\$?[A-Za-z]+)?\$?(\d+)\s*:\s*(\$?[A-Za-z]+)?\$?(\d+)$/i);
+            if (m) {
+              const r1 = parseInt(m[2], 10);
+              const r2 = parseInt(m[4], 10);
+              const rMin = Math.min(r1, r2);
+              const rMax = Math.max(r1, r2);
+              const dataStart = referencedTable.headerRow + 2;
+              const offset = Math.max(0, rMin - dataStart);
+              const limit = Math.max(1, rMax - rMin + 1);
+              sql = `SELECT ${aggSql} FROM (SELECT ${qid(colName)} FROM ${qid(view)} LIMIT ${limit} OFFSET ${offset}) AS sub`;
+            } else {
+              sql = `SELECT ${aggSql} FROM ${qid(view)}`;
+            }
+          } else {
+            sql = `SELECT ${aggSql} FROM ${qid(view)}`;
+          }
+
+          const res = await queryFrame(sql);
+          const raw = res.rows[0]?.[0];
+          const val = typeof raw === 'bigint' ? Number(raw) : (typeof raw === 'number' ? raw : Number(raw ?? 0));
+          if (active) setBigPreview({ key: f, val });
+          return;
+        }
+
+        const weightedMatch = f.match(/DIVIDE\s*\(\s*SUMX\s*\(\s*(?:'[^']+'|[^,]+)\s*,\s*(?:'[^']+'|[^\[]+)?\[([^\]]+)\]\s*\*\s*(?:'[^']+'|[^\[]+)?\[([^\]]+)\]\s*\)\s*,\s*SUM\s*\(\s*(?:'[^']+'|[^\[]+)?\[([^\]]+)\]\s*\)\s*\)/i);
+        if (weightedMatch) {
+          const col1 = weightedMatch[1];
+          const col2 = weightedMatch[2];
+          const wCol = weightedMatch[3];
+          const sql = `SELECT COALESCE(SUM(TRY_CAST(${qid(col1)} AS DOUBLE) * TRY_CAST(${qid(col2)} AS DOUBLE)) / NULLIF(SUM(TRY_CAST(${qid(wCol)} AS DOUBLE)), 0), 0) FROM ${qid(view)}`;
+          const res = await queryFrame(sql);
+          const raw = res.rows[0]?.[0];
+          const val = typeof raw === 'bigint' ? Number(raw) : (typeof raw === 'number' ? raw : Number(raw ?? 0));
+          if (active) setBigPreview({ key: f, val });
+          return;
+        }
+      } catch {
+        // ignore errors
+      }
+    }, 120);
+
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [resolved.dax, tableId, activeTable, wb.tables]);
+
   // Live preview evaluation
   const preview: Value = useMemo(() => {
+    if (bigPreview && bigPreview.key === resolved.dax.trim()) {
+      return bigPreview.val;
+    }
     if (resolved.calculatedValue !== undefined && resolved.calculatedValue !== null) {
       return resolved.calculatedValue;
     }
@@ -1404,7 +1531,7 @@ export function DerivedKpiDialog({ onClose, payload }: { onClose: () => void; pa
     } catch (err: unknown) {
       return new CellError('#VALUE!', err instanceof Error ? err.message : String(err));
     }
-  }, [resolved.dax, resolved.calculatedValue, model]);
+  }, [resolved.dax, resolved.calculatedValue, bigPreview, model]);
 
   const handleSave = () => {
     const cleanName = name.trim();
@@ -1474,13 +1601,13 @@ export function DerivedKpiDialog({ onClose, payload }: { onClose: () => void; pa
       }
     >
       <div className="space-y-4">
-        <div className="rounded-lg bg-blue-50/70 p-2.5 text-xs text-blue-900 border border-blue-100 dark:border-blue-900/40 dark:bg-blue-950/30 dark:text-blue-300">
+        <div className="rounded-lg bg-blue-50/70 p-2.5 text-xs text-blue-900 border border-blue-100">
           <div className="flex items-center gap-1.5 font-semibold">
             <Lightbulb className="h-3.5 w-3.5 text-blue-600" />
             <span>Smart Custom KPI Syntax:</span>
           </div>
           <p className="mt-1 leading-relaxed">
-            Series of cells: <code className="bg-blue-100 dark:bg-blue-900 px-1 py-0.5 rounded font-mono">{`SUM({Sheet[Col]}, A1:A17)`}</code>, <code className="bg-blue-100 dark:bg-blue-900 px-1 py-0.5 rounded font-mono">{`SUM({Sheet[Col]}, A1, A5, A7)`}</code>. Entire column (All rows): <code className="bg-blue-100 dark:bg-blue-900 px-1 py-0.5 rounded font-mono">{`SumAllC({Sheet[Col]})`}</code>, <code className="bg-blue-100 dark:bg-blue-900 px-1 py-0.5 rounded font-mono">{`MaxAllC({Sheet[Col]})`}</code>, or <code className="bg-blue-100 dark:bg-blue-900 px-1 py-0.5 rounded font-mono">{`{Sheet[Col(SumAllC)]}`}</code>.
+            Series of cells: <code className="bg-blue-100 px-1 py-0.5 rounded font-mono">{`SUM({Sheet[Col]}, A1:A17)`}</code>, <code className="bg-blue-100 px-1 py-0.5 rounded font-mono">{`SUM({Sheet[Col]}, A1, A5, A7)`}</code>. Entire column (All rows): <code className="bg-blue-100 px-1 py-0.5 rounded font-mono">{`SumAllC({Sheet[Col]})`}</code>, <code className="bg-blue-100 px-1 py-0.5 rounded font-mono">{`MaxAllC({Sheet[Col]})`}</code>, or <code className="bg-blue-100 px-1 py-0.5 rounded font-mono">{`{Sheet[Col(SumAllC)]}`}</code>.
           </p>
         </div>
 
@@ -1492,7 +1619,7 @@ export function DerivedKpiDialog({ onClose, payload }: { onClose: () => void; pa
               value={name}
               onChange={e => setName(e.target.value)}
               placeholder="e.g. Weighted_Profit_KPI"
-              className="w-full rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm dark:border-slate-700 dark:bg-slate-900"
+              className="w-full rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-primary-500"
             />
           </Field>
           <Field label="Format">
@@ -1573,11 +1700,11 @@ export function DerivedKpiDialog({ onClose, payload }: { onClose: () => void; pa
                 }}
                 onKeyUp={e => setCursorPos((e.target as HTMLInputElement).selectionStart)}
                 placeholder={`e.g. WEIGHTEDAVG({${defaultTargetName}[Salary]}, {${defaultTargetName}[Performance]})`}
-                className="w-full rounded-md border border-slate-300 bg-white px-3 py-1.5 font-mono text-sm dark:border-slate-700 dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-primary-500"
+                className="w-full rounded-md border border-slate-300 bg-white px-3 py-1.5 font-mono text-sm text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-primary-500"
               />
             </div>
             {resolved.dax && resolved.dax !== formula.trim() && (
-              <div className="mt-1.5 flex items-center gap-1.5 rounded bg-violet-50/80 px-2 py-1 text-xs text-violet-700 dark:bg-violet-950/40 dark:text-violet-300 font-mono">
+              <div className="mt-1.5 flex items-center gap-1.5 rounded bg-violet-50/80 px-2 py-1 text-xs text-violet-700 font-mono">
                 <Sparkles className="h-3.5 w-3.5 shrink-0 text-violet-600" />
                 <span className="truncate">Interpreted DAX: <strong>{resolved.dax}</strong></span>
               </div>
@@ -1744,13 +1871,13 @@ export function DerivedKpiDialog({ onClose, payload }: { onClose: () => void; pa
         </div>
 
         {/* Live Calculation Preview */}
-        <div className={cx('rounded-xl border p-3.5 transition-colors', isError(preview) ? 'border-red-200 bg-red-50/70' : 'border-slate-200 bg-slate-50/70 dark:border-slate-800 dark:bg-slate-900/50')}>
+        <div className={cx('rounded-xl border p-3.5 transition-colors', isError(preview) ? 'border-red-200 bg-red-50/70' : 'border-slate-200 bg-slate-50/90')}>
           <div className="flex items-center justify-between text-xs font-medium text-slate-500">
             <span className="flex items-center gap-1.5"><Sparkles className="h-3.5 w-3.5 text-violet-600" />Real-time Live Calculation Preview</span>
             <span className="text-[11px] font-mono">{format}</span>
           </div>
           <div className="mt-1.5 flex items-baseline gap-2">
-            <span className={cx('text-2xl font-bold tabular-nums', isError(preview) ? 'text-red-600' : 'text-slate-900 dark:text-white')}>
+            <span className={cx('text-2xl font-bold tabular-nums', isError(preview) ? 'text-red-600' : 'text-slate-900')}>
               {formula.trim() ? (isError(preview) ? preview.code : formatValue(preview, format).text || '(blank)') : 'Enter a formula above'}
             </span>
           </div>

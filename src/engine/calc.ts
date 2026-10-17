@@ -12,6 +12,7 @@ import { registry } from './formula/functions';
 import { inRange } from './address';
 import { valueConfig } from './values';
 import { bigFormulaCall } from './bigFormulas';
+import { getTrainedFormulas } from '../io/persist';
 
 const COLS = 20000;
 const K = (r: number, c: number) => r * COLS + c;
@@ -613,11 +614,13 @@ export class CalcEngine {
   private readRange(sheet: Sheet, range: Range): Matrix {
     const deps = this.depStack[this.depStack.length - 1];
     let { r2, c2 } = range;
-    // clip enormous ranges to the used area
-    const usedRows = sheet.rows.length;
+    // clip enormous ranges to the used area (taking into account big table rows)
+    const bigTable = this.wb.tables.find(t => t.sheetId === sheet.id && t.big);
+    const usedRows = Math.max(sheet.rows.length, bigTable ? bigTable.headerRow + 1 + bigTable.big!.rows : 0);
     if (r2 - range.r1 > 5000 && r2 >= usedRows) r2 = Math.max(range.r1, usedRows - 1);
     if (c2 - range.c1 > 500) {
-      let maxC = 0; for (const row of sheet.rows) if (row && row.length > maxC) maxC = row.length;
+      let maxC = bigTable ? bigTable.big!.columns.length : 0;
+      for (const row of sheet.rows) if (row && row.length > maxC) maxC = row.length;
       if (c2 >= maxC) c2 = Math.max(range.c1, maxC - 1);
     }
     const clipped = { r1: range.r1, c1: range.c1, r2, c2 };
@@ -709,12 +712,27 @@ export class CalcEngine {
           if (ast instanceof FormulaSyntaxError) return new CellError('#NAME?', `Bad definition for ${nr.name}`);
           return evaluate(ast, this.makeCtx(sheet, r, c), registry);
         }
+        // Fallback to trained custom formulas:
+        try {
+          const trained = getTrainedFormulas();
+          const tf = trained?.find(x => x.name.toLowerCase() === name.toLowerCase());
+          if (tf) {
+            const formulaText = tf.lambdaRef || tf.expr;
+            if (formulaText) {
+              const ast = parseCached('=' + formulaText.replace(/^=/, ''));
+              if (!(ast instanceof FormulaSyntaxError)) return evaluate(ast, this.makeCtx(sheet, r, c), registry);
+            }
+          }
+        } catch { /* ignore */ }
         return new CellError('#NAME?', `Unknown name ${name}`);
       },
       usedExtent: sheetName => {
         const s = this.resolveSheet(sheetName, sheet);
-        let cols = 0; for (const row of s.rows) if (row && row.length > cols) cols = row.length;
-        return { rows: Math.max(1, s.rows.length), cols: Math.max(1, cols) };
+        const bigTable = this.wb.tables.find(t => t.sheetId === s.id && t.big);
+        let cols = bigTable ? bigTable.big!.columns.length : 0;
+        for (const row of s.rows) if (row && row.length > cols) cols = row.length;
+        const totalRows = Math.max(1, s.rows.length, bigTable ? bigTable.headerRow + 1 + bigTable.big!.rows : 0);
+        return { rows: totalRows, cols: Math.max(1, cols) };
       },
       fx: () => this.wb.fx,
       dataTable: (rowIn, colIn) => this.dataTable(sheet, r, c, rowIn, colIn),

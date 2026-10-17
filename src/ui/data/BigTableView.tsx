@@ -4,7 +4,7 @@
 // file runs in DuckDB's own worker with progress, so the page keeps answering.
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, ArrowDownAZ, ArrowUpAZ, Check, ChevronDown, Download, Filter, FilterX, HardDrive, Layers, Link2, Pencil, Plus, RefreshCw, Search, Sigma, Trash2, X, Zap } from 'lucide-react';
+import { AlertTriangle, ArrowDownAZ, ArrowUpAZ, Check, ChevronDown, Download, Filter, FilterX, HardDrive, Layers, Link2, Pencil, Plus, RefreshCw, Search, Sigma, Sparkles, Trash2, X, Zap } from 'lucide-react';
 import { useStore, renameFieldRefs } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { Btn, ContextMenu, Popover, cx, type MenuItem } from '../common';
@@ -1046,7 +1046,7 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
   }, [isActive, sel?.pos, sel?.col, activeText, canEdit, table.sheetId]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => { if (activeRef.current) setBigActive(null); }, []);
 
-  // the sum, average and count of the block, as on a sheet's status bar
+  // the sum, average and count of the block, as on a sheet's status bar (evaluated via DuckDB over all rows)
   const [blockStats, setBlockStats] = useState<{ count: number; nums: number; sum: number } | null>(null);
   const rectKey = rect ? `${rect.r1},${rect.r2},${rect.c1},${rect.c2}|${version}` : '';
   useEffect(() => {
@@ -1058,23 +1058,35 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
       if (c2 < rect.c1 || r2 < rect.r1) return;
       const cols = big.columns.slice(rect.c1, c2 + 1);
       try {
-        if (wholeCols) {
-          const { queryFrame } = await import('../../io/duck');
-          const parts = cols.flatMap(c => [`COUNT(NULLIF(CAST(${qid(c.name)} AS VARCHAR), ''))`, typeKind(c.type) === 'number' ? `COUNT(${qid(c.name)})` : '0', typeKind(c.type) === 'number' ? `COALESCE(SUM(${qid(c.name)}), 0)` : '0']);
-          const f = await queryFrame(`SELECT ${parts.join(', ')} FROM ${qid(big.view)}`);
-          const r = (f.rows[0] ?? []).map(v => Number(v ?? 0));
-          let count = 0, nums = 0, sum = 0;
-          for (let k = 0; k < cols.length; k++) { count += r[k * 3]; nums += r[k * 3 + 1]; sum += r[k * 3 + 2]; }
-          if (live) setBlockStats({ count, nums, sum });
-          return;
+        const { queryFrame, ridExpr } = await import('../../io/duck');
+        const { whereOf, orderOf } = await import('../../io/bigTables');
+        const parts = cols.flatMap(c => [
+          `COUNT(NULLIF(CAST(${qid(c.name)} AS VARCHAR), ''))`,
+          `COUNT(TRY_CAST(${qid(c.name)} AS DOUBLE))`,
+          `COALESCE(SUM(TRY_CAST(${qid(c.name)} AS DOUBLE)), 0)`
+        ]);
+
+        let f: import('../../engine/pipeline').Frame;
+        if (rect.r1 === 0 && r2 >= total - 1) {
+          const whereSql = whereOf(table, shown);
+          f = await queryFrame(`SELECT ${parts.join(', ')} FROM ${qid(big.view)}${whereSql}`);
+        } else {
+          const rid = ridExpr(big.view);
+          const whereSql = whereOf(table, shown);
+          const orderSql = orderOf(shown, rid);
+          const subLimit = r2 - rect.r1 + 1;
+          const subOffset = rect.r1;
+          const colList = cols.map(c => qid(c.name)).join(', ');
+          f = await queryFrame(
+            `SELECT ${parts.join(', ')} FROM (SELECT ${colList} FROM ${qid(big.view)}${whereSql}${orderSql} LIMIT ${subLimit} OFFSET ${subOffset}) AS sub`
+          );
         }
-        if (r2 - rect.r1 + 1 > BLOCK_ROWS) return;
-        const { rows: all } = await rowsIn(rect.r1, r2);
+        const r = (f.rows[0] ?? []).map(v => Number(v ?? 0));
         let count = 0, nums = 0, sum = 0;
-        for (const r of all) for (let j = rect.c1; j <= c2; j++) { const v = r[j]; if (v !== null && v !== '' && v !== undefined) count++; if (typeof v === 'number') { nums++; sum += v; } }
+        for (let k = 0; k < cols.length; k++) { count += r[k * 3]; nums += r[k * 3 + 1]; sum += r[k * 3 + 2]; }
         if (live) setBlockStats({ count, nums, sum });
-      } catch { /* the bar just stays empty */ }
-    }, 200);
+      } catch { /* the bar stays empty on error */ }
+    }, 150);
     return () => { live = false; clearTimeout(t); };
   }, [rectKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -2149,6 +2161,7 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
         {canEdit && <Btn size="sm" onClick={() => void addRow()} title="Add an empty row at the end"><Plus className="h-3.5 w-3.5" />Row</Btn>}
         {canEdit && <Btn size="sm" onClick={() => void addColumn('VARCHAR')} title="Add a column at the end"><Plus className="h-3.5 w-3.5" />Column</Btn>}
         {canEdit && <Btn size="sm" onClick={() => void addFormulaColumn()} title="Add a column worked out by a formula for every row, such as =[Units]*[Price]"><Sigma className="h-3.5 w-3.5" />Formula</Btn>}
+        <Btn size="sm" onClick={() => useUi.getState().open('derivedKpi', { initialName: `${table.name}_KPI`, initialFormula: '' })} title="Create custom KPI or smart formula over this table"><Sparkles className="h-3.5 w-3.5 text-violet-600" />KPI / Formula</Btn>
         <Btn size="sm" onClick={() => void download()} title={filter || sort ? 'Download the rows as shown (filtered and sorted) as a CSV file' : 'Download every row, with your changes, as a CSV file'}><Download className="h-3.5 w-3.5" />CSV</Btn>
         <Btn size="sm" onClick={() => setAggOpen(o => !o)} title="Pre-aggregated copies of this table that visuals use automatically when their grain allows"><Layers className="h-3.5 w-3.5" />Summary tables{aggCount ? ` (${aggCount})` : ''}</Btn>
         {open === false && <Btn onClick={() => void reconnect()}><Link2 className="h-3.5 w-3.5" />Open {big.fileName} again to show the rows</Btn>}

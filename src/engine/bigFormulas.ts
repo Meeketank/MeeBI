@@ -105,7 +105,7 @@ export function bigFormulaCall(
 ): Value | undefined {
   const fn = name.toUpperCase();
   // which big table and column an argument names: Sales[Revenue], or the whole table for ROWS(Sales)
-  const colOf = (n: Node): { t: Table; col?: { name: string; type: string } } | null => {
+  const colOf = (n: Node): { t: Table; col?: { name: string; type: string }; slice?: { limit: number; offset: number } } | null => {
     let st: StructInfo | null = null;
     if (n.k === 'struct') st = n.st;
     else if (n.k === 'name') st = { table: n.v, thisRow: false, spec: 'data' };
@@ -124,7 +124,21 @@ export function bigFormulaCall(
       const a = n.ref.a, b = n.ref.b;
       if (a.col !== undefined && (b === undefined || b.col === undefined || b.col === a.col)) {
         const found = tableAtCol(a.col, n.ref.sheet);
-        if (found) return found;
+        if (found) {
+          let slice: { limit: number; offset: number } | undefined;
+          if (a.row !== undefined && b?.row !== undefined && found.t.big) {
+            const rMin = Math.min(a.row, b.row);
+            const rMax = Math.max(a.row, b.row);
+            const dataStart = found.t.headerRow + 1;
+            const fullRows = found.t.big.rows;
+            if (rMin > dataStart || rMax < dataStart + fullRows - 1) {
+              const offset = Math.max(0, rMin - dataStart);
+              const limit = Math.max(1, rMax - rMin + 1);
+              slice = { limit, offset };
+            }
+          }
+          return { ...found, slice };
+        }
       }
     }
     return null;
@@ -176,7 +190,10 @@ export function bigFormulaCall(
   } else return undefined;
 
   if (!t?.big) return undefined;
-  const sql = `SELECT ${select} FROM ${qi(t.big.view)}${where.length ? ` WHERE ${where.join(' AND ')}` : ''}`;
+  const aFirst = colOf(args[0]);
+  const sql = aFirst?.slice
+    ? `SELECT ${select} FROM (SELECT ${aFirst.col ? qi(aFirst.col.name) : '*'} FROM ${qi(t.big.view)} LIMIT ${aFirst.slice.limit} OFFSET ${aFirst.slice.offset}) AS sub`
+    : `SELECT ${select} FROM ${qi(t.big.view)}${where.length ? ` WHERE ${where.join(' AND ')}` : ''}`;
   const key = `${t.id}\u0001${bigVersion(t.big)}\u0001${sql}`;
   if (answers.has(key)) {
     const v = answers.get(key)!;

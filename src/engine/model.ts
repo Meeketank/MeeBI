@@ -16,6 +16,8 @@ import { calendarRows, modelDateRange, wholeYears, fiscalStart } from './calenda
 import { ITEM_SPLIT } from './conditions';
 import { moreDax, type DaxApi } from './daxMore';
 import { lettersToCol } from './address';
+import { bigColumnTotals } from './bigStats';
+import { bigFormulaCall } from './bigFormulas';
 
 /**
  * Answers worked out elsewhere for queries on big tables (rows in DuckDB). Set only while a
@@ -134,7 +136,8 @@ export interface DaxCol { table?: string; column: string; source?: string }
 /** A table value inside a measure: rows with known columns, and the model rows they came from when they are whole rows. */
 export class DaxTable extends Matrix {
   private index?: Map<string, number>;
-  constructor(rows: Value[][], public cols: DaxCol[], public base?: { table: string; idx: number[] }) { super(rows); }
+  constructor(rows: Value[][], public cols: DaxCol[], public base?: { table: string; idx: number[] }, public totalRowCount?: number) { super(rows); }
+  get h() { return this.totalRowCount !== undefined ? this.totalRowCount : this.rows.length; }
   get w() { return this.cols.length; }
   /** Column position by table id and name (or by name alone). */
   find(table: string | undefined, column: string): number {
@@ -529,7 +532,7 @@ export class Model {
   /** Evaluate a measure formula under a filter context (DAX-style). */
   evalMeasure(m: Measure | string, filters: VisualFilter[], depth = 0): Value {
     if (depth > 30) return new CellError('#CIRC!', 'Measure references itself');
-    if (typeof m !== 'string' && !this.selected.length && !filters.some(x => internal(x.field.table) || x.field.column === ROWID)) {
+    if (!this.selected.length && !filters.some(x => internal(x.field.table) || x.field.column === ROWID)) {
       // a plain SUM / AVERAGE / MIN / MAX of a column: one pass over the visible rows, no formula
       const simple = this.simpleMeasure(m);
       if (simple) { const v = this.fieldValue(simple, filters); if (v !== null) return v; }
@@ -578,7 +581,9 @@ export class Model {
     const a = c1 ?? 0, b = c2 ?? ds.headers.length - 1;
     const cols: DaxCol[] = [];
     for (let c = a; c <= b; c++) cols.push({ table: tid, column: ds.headers[c] });
-    return new DaxTable(idx.map(i => { const row: Value[] = []; for (let c = a; c <= b; c++) row.push(ds.cols[c][i]); return row; }), cols, { table: tid, idx });
+    const t = this.table(tid);
+    const totalRowCount = (!filters || filters.length === 0) && t?.big ? t.big.rows : undefined;
+    return new DaxTable(idx.map(i => { const row: Value[] = []; for (let c = a; c <= b; c++) row.push(ds.cols[c][i]); return row; }), cols, { table: tid, idx }, totalRowCount);
   }
 
   private tableMatrix(tid: string, c1: number, c2: number, filters: VisualFilter[]): Matrix {
@@ -1242,6 +1247,23 @@ export class Model {
         for (let i = 0; i < t.h; i++) out.push(scalar(evaluate(expr, this.measureCtx(filters, depth + 1, { t, i, outer: row }, caller ?? outer), registry)));
         return out;
       },
+      big: this.wb.tables.some(t => t.big) ? (name, args, ev) => {
+        const v = bigFormulaCall(
+          name,
+          args,
+          n => this.tableByName(n),
+          n => ev(n) as Value,
+          (col, sheetName) => {
+            const sh = sheetName ? this.wb.sheets.find(s => s.name.toLowerCase() === sheetName.toLowerCase()) : this.wb.sheets[0];
+            if (!sh) return null;
+            const t = this.wb.tables.find(tbl => tbl.big && tbl.sheetId === sh.id && col >= tbl.c1 && col <= tbl.c2);
+            if (!t || !t.big) return null;
+            const c = t.big.columns[col - t.c1];
+            return c ? { t, col: c } : null;
+          }
+        );
+        return v;
+      } : undefined,
       dax: (name, args, caller) => this.daxFn(name, args, caller, filters, depth, row),
     };
     return ctx;
@@ -1252,12 +1274,13 @@ export class Model {
    * same aggregation. Reports can then add it up in one pass over the rows instead of working the
    * formula out again for every bar. Null when calculation groups exist (they can replace a measure).
    */
-  simpleMeasure(m: Measure): FieldRef | null {
+  simpleMeasure(m: Measure | string): FieldRef | null {
     if (this.wb.calcGroups?.length) return null;
-    const hit = simpleCache.get(m);
+    const hit = typeof m !== 'string' ? simpleCache.get(m) : undefined;
     if (hit !== undefined) return hit;
     let out: FieldRef | null = null;
-    const mt = m.formula.replace(/^\s*=/, '').match(/^\s*(SUM|AVERAGE|MIN|MAX|COUNTA)\s*\(\s*('([^']+)'|([A-Za-z_][\w ]*?))\s*\[([^\]]+)\]\s*\)\s*$/i);
+    const formula = typeof m === 'string' ? m : m.formula;
+    const mt = formula.replace(/^\s*=/, '').match(/^\s*(SUM|AVERAGE|MIN|MAX|COUNTA)\s*\(\s*('([^']+)'|([A-Za-z_][\w ]*?))\s*\[([^\]]+)\]\s*\)\s*$/i);
     if (mt) {
       const t = this.tableByName(mt[3] ?? mt[4]);
       const c = t ? this.column(t.id, mt[5]) : null;
@@ -1266,7 +1289,7 @@ export class Model {
         out = { table: t.id, column: c.ds.headers[c.idx], agg };
       }
     }
-    simpleCache.set(m, out);
+    if (typeof m !== 'string') simpleCache.set(m, out);
     return out;
   }
 
@@ -1282,6 +1305,18 @@ export class Model {
       return this.evalMeasure(m, filters);
     }
     if (!f.table || !f.column) return null;
+    const t = this.table(f.table);
+    if (t?.big && (!filters || filters.length === 0)) {
+      const bt = bigColumnTotals(t, f.column);
+      if (bt) {
+        if (f.agg === 'sum') return bt.sum ?? 0;
+        if (f.agg === 'avg') return bt.nums ? (bt.sum ?? 0) / bt.nums : null;
+        if (f.agg === 'min') return bt.min ?? null;
+        if (f.agg === 'max') return bt.max ?? null;
+        if (f.agg === 'count') return bt.filled;
+        if (f.agg === 'countDistinct') return bt.distinct;
+      }
+    }
     const c = this.column(f.table, f.column);
     if (!c) return new CellError('#REF!', `Column ${f.column} not found`);
     const acc = new Acc(f.agg ?? 'sum');

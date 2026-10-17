@@ -225,14 +225,14 @@ export interface BigView {
 }
 
 /** ORDER BY for a sorted view (nothing when it isn't sorted). */
-function orderOf(view: BigView, rid: string): string {
+export function orderOf(view: BigView, rid: string): string {
   if (!view.sort) return '';
   const keys = [view.sort, ...(view.thenBy ?? [])].map(k => `${qi(k.col)} ${k.desc ? 'DESC' : 'ASC'} NULLS LAST`);
   return ` ORDER BY ${keys.join(', ')}${rid === 'NULL' ? '' : `, ${rid}`}`;
 }
 
 /** The WHERE of a filtered or searched view (a search looks in every column). */
-function whereOf(t: Table, view: BigView): string {
+export function whereOf(t: Table, view: BigView): string {
   const parts: string[] = [];
   if (view.filter) parts.push(whereEquals(view.filter.col, view.filter.type, view.filter.value));
   for (const k of view.where ?? []) parts.push(criterionSql(t.big!.view, k));

@@ -1,7 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useFocusTrap, menuKeys, focusFirstItem } from './shell/a11y';
 import { createPortal } from 'react-dom';
-import { X, ChevronDown, ChevronRight, ChevronLeft, Check, AlertTriangle } from 'lucide-react';
+import { X, ChevronDown, ChevronRight, ChevronLeft, Check, AlertTriangle, GripHorizontal } from 'lucide-react';
 
 export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(' ');
 
@@ -257,23 +257,121 @@ export function ContextMenu({ x, y, items, onClose }: { x: number; y: number; it
 // ── Modal ─────────────────────────────────────────────────────────────────
 
 export function Modal({ title, onClose, children, footer, width = 480 }: { title: ReactNode; onClose: () => void; children: ReactNode; footer?: ReactNode; width?: number }) {
+  const [offset, setOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [isDragging, setIsDragging] = useState(false);
+  const dragStart = useRef<{ mouseX: number; mouseY: number; startX: number; startY: number } | null>(null);
+
   useEffect(() => {
     // an open menu inside the dialog takes Escape first
     const k = (e: KeyboardEvent) => { if (e.key === 'Escape' && !layers.length) { e.stopPropagation(); onClose(); } };
     document.addEventListener('keydown', k, true);
     return () => document.removeEventListener('keydown', k, true);
   }, [onClose]);
+
+  const handleHeaderMouseDown = (e: React.MouseEvent) => {
+    // Don't drag if clicking buttons, inputs, links, or controls inside header
+    if ((e.target as HTMLElement).closest('button, input, a, select, [data-nodrag]')) return;
+    e.preventDefault();
+    setIsDragging(true);
+    dragStart.current = {
+      mouseX: e.clientX,
+      mouseY: e.clientY,
+      startX: offset.x,
+      startY: offset.y,
+    };
+
+    const handleMouseMove = (moveEv: MouseEvent) => {
+      if (!dragStart.current) return;
+      const dx = moveEv.clientX - dragStart.current.mouseX;
+      const dy = moveEv.clientY - dragStart.current.mouseY;
+      // Clamp within viewport
+      const halfW = (window.innerWidth - (width || 480)) / 2;
+      const maxDeltaX = Math.max(0, halfW + 100);
+      const maxDeltaY = Math.max(0, (window.innerHeight - 300) / 2);
+      const clampedX = Math.max(-maxDeltaX, Math.min(maxDeltaX, dragStart.current.startX + dx));
+      const clampedY = Math.max(-maxDeltaY, Math.min(maxDeltaY, dragStart.current.startY + dy));
+      setOffset({ x: clampedX, y: clampedY });
+    };
+
+    const handleMouseUp = () => {
+      setIsDragging(false);
+      dragStart.current = null;
+      window.removeEventListener('mousemove', handleMouseMove);
+      window.removeEventListener('mouseup', handleMouseUp);
+    };
+
+    window.addEventListener('mousemove', handleMouseMove);
+    window.addEventListener('mouseup', handleMouseUp);
+  };
+
   const box = useRef<HTMLDivElement>(null);
   useFocusTrap(box);
+
   return createPortal(
-    <div className="anim-fade fixed inset-0 z-[900] flex items-end justify-center bg-slate-900/40 backdrop-blur-[1px] sm:items-center sm:p-4" {...portalShield} onMouseDown={e => { e.stopPropagation(); if (e.target === e.currentTarget) onClose(); }}>
-      <div ref={box} role="dialog" aria-modal="true" aria-label={typeof title === 'string' ? title : undefined} className="anim-rise flex max-h-[92dvh] w-full flex-col rounded-t-2xl bg-white shadow-2xl sm:max-h-[90vh] sm:rounded-xl" style={{ maxWidth: width }}>
-        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3">
-          <h2 className="text-base font-semibold text-slate-900">{title}</h2>
-          <button type="button" onClick={onClose} className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700" aria-label="Close"><X className="h-4 w-4" /></button>
+    <div
+      className="anim-fade fixed inset-0 z-[900] flex items-end justify-center bg-slate-900/35 backdrop-blur-[0.5px] sm:items-center sm:p-4"
+      {...portalShield}
+      onMouseDown={e => {
+        e.stopPropagation();
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        ref={box}
+        role="dialog"
+        aria-modal="true"
+        aria-label={typeof title === 'string' ? title : undefined}
+        className={cx(
+          'anim-rise flex max-h-[92dvh] w-full flex-col rounded-t-2xl bg-white shadow-2xl sm:max-h-[90vh] sm:rounded-xl border border-slate-200 transition-shadow',
+          isDragging && 'shadow-[0_25px_50px_-12px_rgba(0,0,0,0.35)] select-none'
+        )}
+        style={{
+          maxWidth: width,
+          transform: offset.x !== 0 || offset.y !== 0 ? `translate(${offset.x}px, ${offset.y}px)` : undefined,
+          transition: isDragging ? 'none' : 'transform 0.15s ease-out',
+        }}
+      >
+        {/* Draggable Header */}
+        <div
+          onMouseDown={handleHeaderMouseDown}
+          onDoubleClick={() => setOffset({ x: 0, y: 0 })}
+          title="Drag header to move dialog (double-click to reset)"
+          className={cx(
+            'flex items-center justify-between border-b border-slate-200 px-5 py-3 cursor-grab select-none active:cursor-grabbing bg-slate-50/70 sm:rounded-t-xl',
+            isDragging && 'cursor-grabbing bg-blue-50/50'
+          )}
+        >
+          <div className="flex items-center gap-2 min-w-0 pr-2">
+            <GripHorizontal className="h-4 w-4 text-slate-400 shrink-0 hover:text-slate-600 transition-colors" />
+            <h2 className="text-base font-semibold text-slate-900 truncate">{title}</h2>
+          </div>
+          <div className="flex items-center gap-1 shrink-0" data-nodrag>
+            {(offset.x !== 0 || offset.y !== 0) && (
+              <button
+                type="button"
+                onClick={() => setOffset({ x: 0, y: 0 })}
+                className="rounded px-1.5 py-0.5 text-[11px] font-medium text-slate-500 hover:bg-slate-200 hover:text-slate-800 transition-colors"
+                title="Reset dialog to center"
+              >
+                Reset position
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition-colors"
+              aria-label="Close"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         </div>
-        <div className="overflow-auto px-4 py-4 sm:px-5">{children}</div>
-        {footer && <div className="flex flex-wrap justify-end gap-2 border-t border-slate-200 px-5 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">{footer}</div>}
+        <div className="overflow-auto px-4 py-4 sm:px-5 bg-white text-slate-900">{children}</div>
+        {footer && (
+          <div className="flex flex-wrap justify-end gap-2 border-t border-slate-200 bg-slate-50/50 px-5 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:rounded-b-xl">
+            {footer}
+          </div>
+        )}
       </div>
     </div>,
     document.body,
