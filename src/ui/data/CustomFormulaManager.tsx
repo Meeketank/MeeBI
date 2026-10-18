@@ -1,4 +1,4 @@
-import { useState, useMemo, useRef, Component, type ErrorInfo, type ReactNode } from 'react';
+import { useState, useMemo, useRef, useEffect, Component, type ErrorInfo, type ReactNode } from 'react';
 import {
   Calculator, Plus, Download, Upload, Trash2,
   Play, Sparkles, Copy, FileCode, Check
@@ -10,8 +10,10 @@ import {
   evaluateCustomFormula,
   exportTankBlob,
   importTankBuffer,
-  findColumnMeta
+  findColumnMeta,
+  type CustomFormulaResult
 } from '../../engine/customFormula';
+import { loadBigTotals } from '../../io/bigStats';
 import { downloadBlob } from '../../io/exporter';
 import { Btn, Select, TextInput, EmptyState, cx } from '../common';
 
@@ -98,8 +100,14 @@ function CustomFormulaManagerInner() {
 
   const [targetTableId, setTargetTableId] = useState<string>('');
   const [outputCol, setOutputCol] = useState('MyRoI');
-  const [previewRows, setPreviewRows] = useState<(number | string | null)[] | null>(null);
+  const [previewResult, setPreviewResult] = useState<CustomFormulaResult | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  useEffect(() => {
+    wb.tables.forEach(t => {
+      if (t.big) loadBigTotals(t).catch(() => null);
+    });
+  }, [wb.tables]);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -208,7 +216,12 @@ function CustomFormulaManagerInner() {
   }, [formulaName, activeParams]);
 
   // Test / Preview Formula evaluation
-  const handleTestPreview = () => {
+  const handleTestPreview = async () => {
+    const t1 = wb.tables.find(t => t.name.toLowerCase() === activeSheet1.toLowerCase() || t.id === activeSheet1);
+    const t2 = wb.tables.find(t => t.name.toLowerCase() === activeSheet2.toLowerCase() || t.id === activeSheet2);
+    if (t1?.big) await loadBigTotals(t1).catch(() => null);
+    if (t2?.big) await loadBigTotals(t2).catch(() => null);
+
     const tempFormula: CustomFormula = {
       id: 'preview',
       name: formulaName,
@@ -217,11 +230,16 @@ function CustomFormulaManagerInner() {
       params: activeParams,
     };
     const res = evaluateCustomFormula(tempFormula, wb, model);
+    setPreviewResult(res);
     if (res.success) {
-      setPreviewRows(res.values.slice(0, 8));
-      useStore.getState().toast(`Preview evaluated: ${res.rowCount} rows calculated.`, 'info');
+      if (res.warning) {
+        useStore.getState().toast(res.warning, 'info');
+      } else if (res.isScalar) {
+        useStore.getState().toast(`Evaluated column total aggregate: ${res.scalarResult ?? 0}`, 'info');
+      } else {
+        useStore.getState().toast(`Preview evaluated: ${res.rowCount} rows calculated.`, 'info');
+      }
     } else {
-      setPreviewRows(null);
       useStore.getState().toast(res.error || 'Evaluation failed. Check column names.', 'error');
     }
   };
@@ -858,22 +876,135 @@ function CustomFormulaManagerInner() {
             </div>
           </div>
 
-          {/* Evaluation Preview Table (if tested) */}
-          {previewRows && (
-            <div className="mt-3 p-3 bg-blue-50/60 rounded-lg border border-blue-200">
-              <div className="text-xs font-bold text-blue-900 mb-2 flex items-center justify-between">
-                <span>Evaluation Sample (First 8 Rows):</span>
-                <span className="text-[11px] font-normal text-blue-700">Formula validated</span>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {previewRows.map((val, idx) => (
-                  <div key={idx} className="bg-white border border-blue-200 rounded px-2.5 py-1 text-xs font-mono text-slate-800 shadow-2xs">
-                    <span className="text-slate-400 mr-1.5">R{idx + 1}:</span>
-                    <span className="font-bold text-[#203650]">{val !== null ? String(val) : 'null'}</span>
+          {/* Evaluation Preview Card (if tested) */}
+          {previewResult && previewResult.success && (
+            previewResult.isScalar ? (
+              <div className="mt-4 p-4 bg-gradient-to-br from-blue-50/90 via-indigo-50/50 to-slate-50 rounded-xl border border-blue-200/90 shadow-xs space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-blue-200/60 pb-2.5">
+                  <div className="flex items-center gap-2">
+                    <span className="flex h-5 w-5 items-center justify-center rounded-full bg-blue-600 text-[10px] font-bold text-white shadow-2xs">∑</span>
+                    <span className="text-xs font-bold text-blue-900 uppercase tracking-wider">
+                      Total Column Aggregate Calculation Result
+                    </span>
                   </div>
-                ))}
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-blue-100 text-blue-800 font-semibold border border-blue-200">
+                      {previewResult.formulaDesc}
+                    </span>
+                    <span className="text-[11px] text-emerald-700 font-bold bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                      Formula Validated
+                    </span>
+                  </div>
+                </div>
+
+                {/* Non-numeric warning if any */}
+                {previewResult.warning && (
+                  <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs flex items-center gap-2">
+                    <span className="text-sm">⚠️</span>
+                    <span>{previewResult.warning}</span>
+                  </div>
+                )}
+
+                {/* Grand Calculation Flow / KPI Breakdown */}
+                <div className="grid grid-cols-1 md:grid-cols-7 gap-2 items-center">
+                  {/* Parameter 1 Box */}
+                  <div className="md:col-span-3 bg-white p-3 rounded-lg border border-slate-200 shadow-2xs">
+                    <div className="text-[11px] font-semibold text-slate-500 uppercase flex items-center justify-between">
+                      <span className="truncate">{previewResult.col1Name || 'Parameter 1'}</span>
+                      <span className="text-[10px] font-mono font-bold text-blue-700 bg-blue-50 px-1.5 py-0.5 rounded">
+                        {previewResult.col1Op}
+                      </span>
+                    </div>
+                    <div className="text-lg font-extrabold text-slate-900 font-mono mt-1 tabular-nums">
+                      {previewResult.col1Total !== undefined
+                        ? previewResult.col1Total.toLocaleString(undefined, { maximumFractionDigits: 2 })
+                        : '0'}
+                    </div>
+                    <div className="text-[10px] text-slate-400 mt-0.5">
+                      ∑ Total across {previewResult.col1Count?.toLocaleString() ?? 0} data rows
+                    </div>
+                  </div>
+
+                  {/* Operator */}
+                  <div className="flex flex-col items-center justify-center text-slate-500 font-bold text-base md:col-span-1">
+                    <span className="h-7 w-7 rounded-full bg-slate-200/80 flex items-center justify-center text-slate-700 shadow-2xs">
+                      {fn === 'divide' || fn === 'colSumRatio' || fn === 'ratio' || fn === 'pct' ? '÷' :
+                       fn === 'multiply' ? '×' :
+                       fn === 'subtract' || fn === 'colSumSubtract' ? '-' :
+                       fn === 'min' ? 'min' :
+                       fn === 'max' ? 'max' :
+                       fn === 'avg' ? 'avg' : '+'}
+                    </span>
+                    <span className="text-[9px] uppercase tracking-wider text-slate-400 mt-0.5">
+                      {fn === 'divide' || fn === 'colSumRatio' ? 'Ratio' : fn === 'multiply' ? 'Product' : fn === 'subtract' || fn === 'colSumSubtract' ? 'Difference' : 'Sum'}
+                    </span>
+                  </div>
+
+                  {/* Parameter 2 Box (if present) */}
+                  <div className="md:col-span-3 bg-white p-3 rounded-lg border border-slate-200 shadow-2xs">
+                    <div className="text-[11px] font-semibold text-slate-500 uppercase flex items-center justify-between">
+                      <span className="truncate">{previewResult.col2Name || 'Parameter 2'}</span>
+                      <span className="text-[10px] font-mono font-bold text-violet-700 bg-violet-50 px-1.5 py-0.5 rounded">
+                        {previewResult.col2Op}
+                      </span>
+                    </div>
+                    <div className="text-lg font-extrabold text-slate-900 font-mono mt-1 tabular-nums">
+                      {previewResult.col2Total !== undefined
+                        ? previewResult.col2Total.toLocaleString(undefined, { maximumFractionDigits: 2 })
+                        : '0'}
+                    </div>
+                    <div className="text-[10px] text-slate-400 mt-0.5">
+                      ∑ Total across {previewResult.col2Count?.toLocaleString() ?? 0} data rows
+                    </div>
+                  </div>
+                </div>
+
+                {/* Grand Result Banner */}
+                <div className="p-3.5 bg-gradient-to-r from-emerald-600 via-teal-600 to-blue-600 rounded-lg text-white shadow-xs flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="text-[11px] uppercase tracking-wider font-semibold text-emerald-100">
+                      Grand Aggregate Calculated Metric
+                    </div>
+                    <div className="text-2xl font-black font-mono tracking-tight text-white mt-0.5">
+                      {previewResult.scalarResult !== null && previewResult.scalarResult !== undefined
+                        ? (fn === 'pct' ? `${previewResult.scalarResult.toFixed(2)}%` : previewResult.scalarResult.toLocaleString(undefined, { maximumFractionDigits: 4 }))
+                        : 'null'}
+                    </div>
+                  </div>
+                  <div className="text-right text-xs text-emerald-100 max-w-xs">
+                    <span>Constant aggregate value. When saved, all <strong>{previewResult.rowCount.toLocaleString()}</strong> rows in target table column <code>"{outputCol || formulaName}"</code> will receive this calculated metric.</span>
+                  </div>
+                </div>
+
+                {/* Row Broadcast Preview */}
+                <div className="bg-white/80 p-2.5 rounded-lg border border-blue-200/60 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="text-slate-600 font-medium">Row Data Preview (Broadcast across table):</span>
+                  <div className="flex flex-wrap gap-1.5 font-mono">
+                    {previewResult.values.slice(0, 6).map((v, i) => (
+                      <span key={i} className="px-2 py-0.5 rounded bg-blue-50 text-blue-900 border border-blue-200 font-semibold text-[11px]">
+                        R{i + 1}: {v !== null ? String(v) : 'null'}
+                      </span>
+                    ))}
+                    <span className="text-slate-400 text-xs self-center">... ({previewResult.rowCount.toLocaleString()} rows total)</span>
+                  </div>
+                </div>
               </div>
-            </div>
+            ) : (
+              <div className="mt-3 p-3 bg-blue-50/60 rounded-lg border border-blue-200">
+                <div className="text-xs font-bold text-blue-900 mb-2 flex items-center justify-between">
+                  <span>Evaluation Sample (First 8 Rows):</span>
+                  <span className="text-[11px] font-normal text-blue-700">Formula validated ({previewResult.rowCount} rows)</span>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {previewResult.values.slice(0, 8).map((val, idx) => (
+                    <div key={idx} className="bg-white border border-blue-200 rounded px-2.5 py-1 text-xs font-mono text-slate-800 shadow-2xs">
+                      <span className="text-slate-400 mr-1.5">R{idx + 1}:</span>
+                      <span className="font-bold text-[#203650]">{val !== null ? String(val) : 'null'}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )
           )}
         </div>
 

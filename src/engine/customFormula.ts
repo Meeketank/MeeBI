@@ -304,6 +304,74 @@ export function extractColumnValues(
   return { values: [] };
 }
 
+export interface CustomFormulaResult {
+  success: boolean;
+  values: (number | string | null)[];
+  error?: string;
+  warning?: string;
+  rowCount: number;
+  isScalar?: boolean;
+  scalarResult?: number | null;
+  col1Total?: number;
+  col1Name?: string;
+  col1Op?: string;
+  col1Count?: number;
+  col1IsNumeric?: boolean;
+  col2Total?: number;
+  col2Name?: string;
+  col2Op?: string;
+  col2Count?: number;
+  col2IsNumeric?: boolean;
+  formulaDesc?: string;
+}
+
+import { bigColumnTotals } from './bigStats';
+
+/**
+ * Resolves aggregate value and row count for a column, checking Big Table DuckDB statistics first
+ */
+export function getColumnAggregate(
+  sheetOrTable: string,
+  columnName: string,
+  selection: string,
+  wb: Workbook,
+  model: Model
+): { value: number; count: number; isNumeric: boolean; isBig: boolean } {
+  const normTarget = (sheetOrTable || '').trim().toLowerCase();
+  const normCol = (columnName || '').trim().toLowerCase();
+  const sel = (selection || 'SUM').trim().toUpperCase();
+
+  const table = wb.tables.find(t => t.name.toLowerCase() === normTarget || t.id.toLowerCase() === normTarget);
+  if (table?.big) {
+    const bct = bigColumnTotals(table, normCol);
+    if (bct) {
+      const isNumeric = (bct.nums ?? 0) > 0;
+      let val = 0;
+      if (sel === 'AVG' || sel === 'AVERAGE') {
+        val = bct.nums ? (bct.sum ?? 0) / bct.nums : 0;
+      } else if (sel === 'MIN') {
+        val = bct.min ?? 0;
+      } else if (sel === 'MAX') {
+        val = bct.max ?? 0;
+      } else if (sel === 'COUNT') {
+        val = bct.filled;
+      } else {
+        // Default to SUM / TOTAL
+        val = bct.sum ?? 0;
+      }
+      return { value: val, count: table.big.rows, isNumeric, isBig: true };
+    }
+  }
+
+  const { values } = extractColumnValues(sheetOrTable, columnName, wb, model);
+  const nums = values
+    .map(v => (typeof v === 'number' ? v : parseFloat(String(v ?? ''))))
+    .filter(n => !isNaN(n));
+  const isNumeric = nums.length > 0;
+  const val = computeAggregate(values, sel);
+  return { value: val, count: values.length, isNumeric, isBig: false };
+}
+
 /**
  * Evaluates a custom cross-sheet formula
  */
@@ -311,14 +379,19 @@ export function evaluateCustomFormula(
   formula: CustomFormula,
   wb: Workbook,
   model: Model
-): { success: boolean; values: (number | string | null)[]; error?: string; rowCount: number } {
+): CustomFormulaResult {
   if (!formula.params || formula.params.length === 0) {
     return { success: false, values: [], error: 'Formula has no parameters', rowCount: 0 };
   }
 
   const p1 = formula.params[0];
   const { values: vals1 } = extractColumnValues(p1.sheetOrTable, p1.column, wb, model);
-  if (vals1.length === 0) {
+  
+  // Also check if p1 exists in a Big Table
+  const t1 = wb.tables.find(tbl => tbl.name.toLowerCase() === p1.sheetOrTable.toLowerCase() || tbl.id === p1.sheetOrTable);
+  const p1InBig = !!(t1?.big && t1.big.columns.some(c => c.name.toLowerCase() === p1.column.toLowerCase()));
+
+  if (vals1.length === 0 && !p1InBig) {
     return { success: false, values: [], error: `Could not find column "${p1.column}" in "${p1.sheetOrTable}"`, rowCount: 0 };
   }
 
@@ -326,17 +399,38 @@ export function evaluateCustomFormula(
   const { values: vals2 } = p2
     ? extractColumnValues(p2.sheetOrTable, p2.column, wb, model)
     : { values: [] };
+  const t2 = p2 ? wb.tables.find(tbl => tbl.name.toLowerCase() === p2.sheetOrTable.toLowerCase() || tbl.id === p2.sheetOrTable) : undefined;
+  const p2InBig = !!(t2?.big && p2 && t2.big.columns.some(c => c.name.toLowerCase() === p2.column.toLowerCase()));
 
-  const totalRows = Math.max(vals1.length, vals2.length || vals1.length);
-  const rows1 = new Set(parseSelectionRows(p1.selection, totalRows));
-  const rows2 = p2 ? new Set(parseSelectionRows(p2.selection, totalRows)) : rows1;
+  if (p2 && vals2.length === 0 && !p2InBig) {
+    return { success: false, values: [], error: `Could not find column "${p2.column}" in "${p2.sheetOrTable}"`, rowCount: 0 };
+  }
 
   const forceColSum = formula.fn === 'colSumRatio' || formula.fn === 'colSumAdd' || formula.fn === 'colSumSubtract';
   const isAgg1 = forceColSum || isAggregateSelection(p1.selection);
   const isAgg2 = p2 ? (forceColSum || isAggregateSelection(p2.selection)) : false;
 
-  const agg1 = isAgg1 ? computeAggregate(vals1, forceColSum ? 'SUM' : p1.selection) : 0;
-  const agg2 = isAgg2 && p2 ? computeAggregate(vals2, forceColSum ? 'SUM' : p2.selection) : 0;
+  const agg1Info = isAgg1
+    ? getColumnAggregate(p1.sheetOrTable, p1.column, forceColSum ? 'SUM' : p1.selection, wb, model)
+    : { value: 0, count: vals1.length, isNumeric: true, isBig: false };
+  const agg2Info = (isAgg2 && p2)
+    ? getColumnAggregate(p2.sheetOrTable, p2.column, forceColSum ? 'SUM' : p2.selection, wb, model)
+    : { value: 0, count: vals2.length, isNumeric: true, isBig: false };
+
+  const agg1 = agg1Info.value;
+  const agg2 = agg2Info.value;
+
+  // Non-numeric warnings
+  let warning: string | undefined;
+  if (isAgg1 && !agg1Info.isNumeric) {
+    warning = `Column "${p1.column}" is text (non-numeric). Sum is 0.`;
+  } else if (isAgg2 && p2 && !agg2Info.isNumeric) {
+    warning = `Column "${p2.column}" is text (non-numeric). Sum is 0.`;
+  }
+
+  const effectiveRows1 = agg1Info.isBig ? agg1Info.count : vals1.length;
+  const effectiveRows2 = agg2Info.isBig ? agg2Info.count : (vals2.length || effectiveRows1);
+  const totalRows = Math.max(effectiveRows1, effectiveRows2, 1);
 
   // Case 1: Both parameters are column aggregate sums (or single aggregate parameter)
   if (isAgg1 && (isAgg2 || !p2)) {
@@ -361,9 +455,11 @@ export function evaluateCustomFormula(
         case 'divide':
         case 'ratio':
           scalarRes = agg2 !== 0 ? agg1 / agg2 : 0;
+          if (agg2 === 0) warning = warning || 'Denominator total is 0. Result is 0.';
           break;
         case 'pct':
           scalarRes = agg2 !== 0 ? (agg1 / agg2) * 100 : 0;
+          if (agg2 === 0) warning = warning || 'Denominator total is 0. Result is 0%.';
           break;
         case 'diffPct':
           scalarRes = agg2 !== 0 ? ((agg1 - agg2) / agg2) * 100 : 0;
@@ -386,11 +482,39 @@ export function evaluateCustomFormula(
       }
     }
     const finalVal = scalarRes !== null && !isNaN(scalarRes) ? Math.round(scalarRes * 10000) / 10000 : null;
-    const results = Array.from({ length: totalRows }, () => finalVal);
-    return { success: true, values: results, rowCount: results.length };
+    const sampleLength = Math.min(totalRows, 100);
+    const results = Array.from({ length: sampleLength }, () => finalVal);
+    
+    const op1Label = isAgg1 ? (forceColSum ? 'SUM' : p1.selection.trim().toUpperCase()) : 'R';
+    const op2Label = p2 ? (isAgg2 ? (forceColSum ? 'SUM' : p2.selection.trim().toUpperCase()) : 'R') : '';
+    const formulaDesc = p2
+      ? `${op1Label}(${p1.column}) ${formula.fn === 'divide' || formula.fn === 'colSumRatio' ? '/' : formula.fn === 'multiply' ? '*' : formula.fn === 'subtract' || formula.fn === 'colSumSubtract' ? '-' : '+'} ${op2Label}(${p2.column})`
+      : `${op1Label}(${p1.column})`;
+
+    return {
+      success: true,
+      values: results,
+      rowCount: totalRows,
+      warning,
+      isScalar: true,
+      scalarResult: finalVal,
+      col1Total: agg1,
+      col1Name: p1.column,
+      col1Op: op1Label,
+      col1Count: agg1Info.count,
+      col1IsNumeric: agg1Info.isNumeric,
+      col2Total: p2 ? agg2 : undefined,
+      col2Name: p2?.column,
+      col2Op: op2Label,
+      col2Count: p2 ? agg2Info.count : undefined,
+      col2IsNumeric: p2 ? agg2Info.isNumeric : undefined,
+      formulaDesc,
+    };
   }
 
   // Case 2: Row-by-row or mixed (one aggregate column, one row-by-row)
+  const rows1 = new Set(parseSelectionRows(p1.selection, totalRows));
+  const rows2 = p2 ? new Set(parseSelectionRows(p2.selection, totalRows)) : rows1;
   const results: (number | string | null)[] = [];
 
   for (let i = 0; i < totalRows; i++) {

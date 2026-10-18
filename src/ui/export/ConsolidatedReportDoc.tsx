@@ -20,13 +20,22 @@ import { cx } from '../common';
 
 export { getPageLabel };
 
-export const CONSOLIDATED_REPORT_CSS = `
+export function getConsolidatedReportCss(
+  paperFormat: 'a4' | 'letter' | 'legal' | 'auto' = 'auto',
+  orientation: 'auto' | 'portrait' | 'landscape' = 'auto'
+): string {
+  const sizeRule = paperFormat === 'letter' ? 'letter' : paperFormat === 'legal' ? 'legal' : paperFormat === 'a4' ? 'A4' : 'auto';
+  const portraitSize = sizeRule === 'auto' ? 'auto' : `${sizeRule} portrait`;
+  const landscapeSize = sizeRule === 'auto' ? 'landscape' : `${sizeRule} landscape`;
+  const mainSize = orientation === 'landscape' ? landscapeSize : (orientation === 'portrait' ? portraitSize : (sizeRule === 'auto' ? 'auto' : portraitSize));
+
+  return `
   @page {
-    size: A4 portrait;
+    size: ${mainSize};
     margin: 0mm !important;
   }
   @page landscape-page {
-    size: A4 landscape;
+    size: ${landscapeSize};
     margin: 0mm !important;
   }
   .consolidated-report-doc *::-webkit-scrollbar,
@@ -57,8 +66,8 @@ export const CONSOLIDATED_REPORT_CSS = `
     break-inside: avoid !important;
     width: 100%;
     max-width: 820px;
-    min-height: 1120px;
-    height: 1120px;
+    min-height: 1060px;
+    height: 1060px;
     display: flex;
     flex-direction: column;
     justify-content: space-between;
@@ -80,8 +89,8 @@ export const CONSOLIDATED_REPORT_CSS = `
     break-inside: avoid !important;
     width: 100%;
     max-width: 1060px;
-    min-height: 730px;
-    height: 730px;
+    min-height: 720px;
+    height: 720px;
     display: flex;
     flex-direction: column;
     justify-content: space-between;
@@ -97,13 +106,13 @@ export const CONSOLIDATED_REPORT_CSS = `
   }
   .dossier-header-first-page {
     width: 100% !important;
-    height: 54px !important;
+    height: 50px !important;
     background-color: #f1f5f9 !important;
     border-bottom: 2px solid #203650 !important;
     display: flex !important;
     align-items: center !important;
     justify-content: space-between !important;
-    padding: 0 28px !important;
+    padding: 0 24px !important;
     box-sizing: border-box !important;
     margin: 0 !important;
     flex-shrink: 0 !important;
@@ -112,13 +121,13 @@ export const CONSOLIDATED_REPORT_CSS = `
   }
   .dossier-blue-footer {
     width: 100% !important;
-    height: 28px !important;
+    height: 26px !important;
     background-color: #3270ec !important;
     color: #ffffff !important;
     display: flex !important;
     align-items: center !important;
     justify-content: flex-end !important;
-    padding: 0 28px !important;
+    padding: 0 24px !important;
     font-family: 'Inter Variable', Inter, Arial, sans-serif !important;
     font-size: 11px !important;
     font-weight: bold !important;
@@ -134,6 +143,7 @@ export const CONSOLIDATED_REPORT_CSS = `
   @media print {
     html, body {
       width: 100% !important;
+      height: 100% !important;
       margin: 0 !important;
       padding: 0 !important;
       font-family: 'Inter Variable', Inter, Arial, sans-serif !important;
@@ -142,12 +152,13 @@ export const CONSOLIDATED_REPORT_CSS = `
       background: #ffffff !important;
     }
     .no-print { display: none !important; }
-    .dossier-page {
-      page: auto !important;
-      width: 210mm !important;
-      height: 297mm !important;
-      min-height: 297mm !important;
-      max-height: 297mm !important;
+    .dossier-page,
+    .dossier-landscape {
+      width: 100% !important;
+      max-width: 100% !important;
+      height: 100vh !important;
+      max-height: calc(100vh - 1px) !important;
+      min-height: 0 !important;
       margin: 0 !important;
       padding: 0 !important;
       page-break-after: always !important;
@@ -158,32 +169,43 @@ export const CONSOLIDATED_REPORT_CSS = `
       border: none !important;
       border-radius: 0 !important;
       overflow: hidden !important;
+      display: flex !important;
+      flex-direction: column !important;
+      justify-content: space-between !important;
+      box-sizing: border-box !important;
     }
     .dossier-landscape {
       page: landscape-page !important;
-      width: 297mm !important;
-      height: 210mm !important;
-      min-height: 210mm !important;
-      max-height: 210mm !important;
-      margin: 0 !important;
-      padding: 0 !important;
-      page-break-after: always !important;
-      break-after: page !important;
-      page-break-inside: avoid !important;
-      break-inside: avoid !important;
-      box-shadow: none !important;
-      border: none !important;
-      border-radius: 0 !important;
+    }
+    .dossier-body {
+      flex: 1 1 auto !important;
+      min-height: 0 !important;
+      max-height: 100% !important;
       overflow: hidden !important;
+      display: flex !important;
+      flex-direction: column !important;
+      box-sizing: border-box !important;
+      padding-top: 10px !important;
+      padding-bottom: 8px !important;
     }
     .dossier-header-first-page {
       border-radius: 0 !important;
+      height: 48px !important;
+      flex-shrink: 0 !important;
     }
     .dossier-blue-footer {
       border-radius: 0 !important;
+      height: 24px !important;
+      font-size: 10px !important;
+      margin-top: auto !important;
+      margin-bottom: 0 !important;
+      flex-shrink: 0 !important;
     }
   }
 `;
+}
+
+export const CONSOLIDATED_REPORT_CSS = getConsolidatedReportCss();
 
 /** Format category keys safely to avoid [object Object] */
 export function formatCatKeys(keys: unknown[]): string {
@@ -369,6 +391,15 @@ export function chunkVisuals(visuals: Visual[], chunkSize: number = 4): Visual[]
 
 export type DossierSection = 'all' | 'schema' | 'relationships' | 'measures' | 'pivots' | 'visuals' | 'conclusion';
 
+export interface DossierSectionsConfig {
+  schema?: boolean;
+  relationships?: boolean;
+  measures?: boolean;
+  pivots?: boolean;
+  visuals?: boolean;
+  conclusion?: boolean;
+}
+
 export interface ConsolidatedReportDocProps {
   wb: Workbook;
   model: Model;
@@ -379,6 +410,9 @@ export interface ConsolidatedReportDocProps {
   splitRomanLimit?: number;
   startPageNumber?: number;
   sectionFilter?: DossierSection;
+  sectionsConfig?: DossierSectionsConfig;
+  paperFormat?: 'a4' | 'letter' | 'legal' | 'auto';
+  layoutOrientation?: 'auto' | 'portrait' | 'landscape';
 }
 
 export function ConsolidatedReportDoc({
@@ -391,6 +425,9 @@ export function ConsolidatedReportDoc({
   splitRomanLimit = 3,
   startPageNumber = 1,
   sectionFilter = 'all',
+  sectionsConfig,
+  paperFormat = 'auto',
+  layoutOrientation = 'auto',
 }: ConsolidatedReportDocProps) {
   const report = wb.reports[0];
   const reportPages: ReportPage[] = report?.pages ?? [];
@@ -477,38 +514,31 @@ export function ConsolidatedReportDoc({
     return list;
   }, [reportPages, model, report]);
 
-  // Total pages calculation for numbering, respecting sectionFilter
-  const totalPages = useMemo(() => {
-    if (sectionFilter === 'schema') return 1;
-    if (sectionFilter === 'relationships') return (wb.relationships && wb.relationships.length > 0) ? 1 : 0;
-    if (sectionFilter === 'measures') return (wb.measures && wb.measures.length > 0) ? 1 : 0;
-    if (sectionFilter === 'pivots') return pivotResults.length;
-    if (sectionFilter === 'visuals') return Math.max(1, visualPages.length);
-    if (sectionFilter === 'conclusion') return 1;
+  const showAll = sectionFilter === 'all';
+  const showSchema = sectionsConfig ? !!sectionsConfig.schema : (showAll || sectionFilter === 'schema');
+  const showRels = sectionsConfig ? !!sectionsConfig.relationships : (showAll || sectionFilter === 'relationships');
+  const showMeasures = sectionsConfig ? !!sectionsConfig.measures : (showAll || sectionFilter === 'measures');
+  const showPivots = sectionsConfig ? !!sectionsConfig.pivots : (showAll || sectionFilter === 'pivots');
+  const showVisuals = sectionsConfig ? !!sectionsConfig.visuals : (showAll || sectionFilter === 'visuals');
+  const showConclusion = sectionsConfig ? !!sectionsConfig.conclusion : (showAll || sectionFilter === 'conclusion');
 
-    // All pages
-    let p = 1; // 1. Schema
-    if (wb.relationships && wb.relationships.length > 0) p += 1; // 2. Relationships
-    if (wb.measures && wb.measures.length > 0) p += 1; // 3. Measures
-    p += pivotResults.length; // 4. Pivots (1 page per pivot table for proper pagination)
-    p += Math.max(1, visualPages.length); // 5. Visuals (chunked in landscape)
-    p += 1; // 6. Conclusion
-    return p;
-  }, [sectionFilter, wb.relationships, wb.measures, pivotResults.length, visualPages.length]);
+  // Total pages calculation for numbering, respecting sectionFilter and sectionsConfig
+  const totalPages = useMemo(() => {
+    let p = 0;
+    if (showSchema) p += 1;
+    if (showRels && wb.relationships && wb.relationships.length > 0) p += 1;
+    if (showMeasures && wb.measures && wb.measures.length > 0) p += 1;
+    if (showPivots) p += pivotResults.length;
+    if (showVisuals) p += Math.max(1, visualPages.length);
+    if (showConclusion) p += 1;
+    return Math.max(1, p);
+  }, [showSchema, showRels, showMeasures, showPivots, showVisuals, showConclusion, wb.relationships, wb.measures, pivotResults.length, visualPages.length]);
 
   let curPage = 1;
 
-  const showAll = sectionFilter === 'all';
-  const showSchema = showAll || sectionFilter === 'schema';
-  const showRels = showAll || sectionFilter === 'relationships';
-  const showMeasures = showAll || sectionFilter === 'measures';
-  const showPivots = showAll || sectionFilter === 'pivots';
-  const showVisuals = showAll || sectionFilter === 'visuals';
-  const showConclusion = showAll || sectionFilter === 'conclusion';
-
   return (
     <div className="consolidated-report-doc font-sans text-slate-900 bg-transparent">
-      <style>{CONSOLIDATED_REPORT_CSS}</style>
+      <style>{getConsolidatedReportCss(paperFormat, layoutOrientation)}</style>
 
       {/* SECTION 1: Data Tab / Schema - Column | Type | Format | Distinct | Blank */}
       {showSchema && (
@@ -773,98 +803,64 @@ export function ConsolidatedReportDoc({
         </div>
       ))}
 
-      {/* SECTION 5: Report Visualizations in LANDSCAPE */}
-      {showVisuals && visualPages.map((item, idx) => (
-        <div key={`${item.pageIndex}-${item.batchIndex}-${idx}`} className="dossier-landscape">
-          <div className="dossier-body flex-1 px-8 py-4 flex flex-col justify-start min-h-0 overflow-hidden box-border">
-            <div className="mb-3 flex items-center justify-between border-b-2 border-[#203650] pb-2 shrink-0">
-              <div className="flex items-center gap-3">
-                <h3 className="text-base font-bold text-[#203650] flex items-center gap-2">
-                  <BarChart2 className="h-5 w-5 text-blue-600" />
-                  5. Visualizations &mdash; Page {item.pageIndex}: {item.pageName}
-                  {item.totalBatches > 1 && (
-                    <span className="text-xs font-normal text-slate-500">
-                      (Part {item.batchIndex} of {item.totalBatches})
-                    </span>
-                  )}
-                </h3>
-              </div>
-              <div className="flex items-center gap-3">
-                {/* Active Filter text badge as requested */}
-                <div className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-slate-100 text-slate-700 font-mono text-xs font-semibold border border-slate-300">
-                  <Filter className="h-3.5 w-3.5 text-blue-600 shrink-0" />
-                  <span>{item.filterText}</span>
+      {/* SECTION 5: Report Visualizations */}
+      {showVisuals && visualPages.map((item, idx) => {
+        const isPortrait = layoutOrientation === 'portrait';
+        const pageCls = isPortrait ? 'dossier-page' : 'dossier-landscape';
+        return (
+          <div key={`${item.pageIndex}-${item.batchIndex}-${idx}`} className={pageCls}>
+            <div className="dossier-body flex-1 px-6 sm:px-8 py-3 sm:py-4 flex flex-col justify-between min-h-0 overflow-hidden box-border">
+              <div className="mb-2 sm:mb-3 flex items-center justify-between border-b-2 border-[#203650] pb-2 shrink-0">
+                <div className="flex items-center gap-3">
+                  <h3 className="text-base font-bold text-[#203650] flex items-center gap-2">
+                    <BarChart2 className="h-5 w-5 text-blue-600" />
+                    5. Visualizations - Page {item.pageIndex}: {item.pageName}
+                    {item.totalBatches > 1 && (
+                      <span className="text-xs font-normal text-slate-500">
+                        (Part {item.batchIndex} of {item.totalBatches})
+                      </span>
+                    )}
+                  </h3>
                 </div>
-                <span className="text-xs font-semibold text-slate-500">
-                  {item.batchVisualCount} Visuals
-                </span>
-              </div>
-            </div>
-
-            {item.batchVisualCount === 0 ? (
-              <div className="p-12 text-center text-slate-400 italic bg-slate-50 rounded-lg border border-slate-200">
-                No active charts or visual cards configured on this report page.
-              </div>
-            ) : (
-              <div className="flex-1 min-h-0 flex flex-col justify-between overflow-hidden">
-                {/* 1. KPI Cards Row (if any) */}
-                {item.batch.cards.length > 0 && (
-                  <div className={cx(
-                    'grid gap-3 w-full shrink-0',
-                    item.batch.charts.length > 0 ? 'mb-3' : 'my-auto',
-                    item.batch.cards.length === 1 ? 'grid-cols-1 max-w-sm mx-auto' :
-                    item.batch.cards.length === 2 ? 'grid-cols-2' :
-                    item.batch.cards.length === 3 ? 'grid-cols-3' :
-                    'grid-cols-4'
-                  )}>
-                    {item.batch.cards.map((v: Visual) => (
-                      <div
-                        key={v.id}
-                        className="border border-slate-200 rounded-lg p-2.5 bg-slate-50/70 flex flex-col overflow-hidden shadow-xs box-border"
-                        style={{ height: item.batch.charts.length > 0 ? '100px' : (item.batch.cards.length > 4 ? '110px' : '130px') }}
-                      >
-                        <div className="text-xs font-bold text-[#203650] mb-1 truncate flex items-center justify-between shrink-0">
-                          <span className="truncate">{v.title || `${v.type.toUpperCase()} Visual`}</span>
-                          <span className="text-[10px] text-slate-400 font-normal uppercase tracking-wider shrink-0 ml-1">{v.type}</span>
-                        </div>
-                        <div className="w-full flex-1 bg-white rounded border border-slate-200 p-1.5 overflow-hidden box-border flex items-center justify-center">
-                          <VisualBody
-                            visual={v}
-                            filters={item.filtersMap[v.id] || []}
-                            precomputedResult={item.precomputed[v.id]}
-                            forPrint={true}
-                            onCross={() => undefined}
-                          />
-                        </div>
-                      </div>
-                    ))}
+                <div className="flex items-center gap-3">
+                  {/* Active Filter text badge as requested */}
+                  <div className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-slate-100 text-slate-700 font-mono text-xs font-semibold border border-slate-300">
+                    <Filter className="h-3.5 w-3.5 text-blue-600 shrink-0" />
+                    <span>{item.filterText}</span>
                   </div>
-                )}
+                  <span className="text-xs font-semibold text-slate-500">
+                    {item.batchVisualCount} Visuals
+                  </span>
+                </div>
+              </div>
 
-                {/* 2. Charts Grid (Full View, No Scrollbars) */}
-                {item.batch.charts.length > 0 && (
-                  <div className={cx(
-                    'grid gap-3 w-full flex-1 min-h-0',
-                    item.batch.charts.length === 1 ? 'grid-cols-1' :
-                    'grid-cols-2'
-                  )}>
-                    {item.batch.charts.map((v: Visual) => {
-                      const isSingle = item.batch.charts.length === 1;
-                      const hasCards = item.batch.cards.length > 0;
-                      const h = hasCards
-                        ? (isSingle ? '380px' : '360px')
-                        : (isSingle ? '500px' : item.batch.charts.length === 2 ? '480px' : '235px');
-                      return (
+              {item.batchVisualCount === 0 ? (
+                <div className="p-12 text-center text-slate-400 italic bg-slate-50 rounded-lg border border-slate-200">
+                  No active charts or visual cards configured on this report page.
+                </div>
+              ) : (
+                <div className="flex-1 min-h-0 flex flex-col justify-between overflow-hidden">
+                  {/* 1. KPI Cards Row (if any) */}
+                  {item.batch.cards.length > 0 && (
+                    <div className={cx(
+                      'grid gap-2.5 w-full shrink-0',
+                      item.batch.charts.length > 0 ? 'mb-2.5' : 'my-auto',
+                      item.batch.cards.length === 1 ? 'grid-cols-1 max-w-sm mx-auto' :
+                      item.batch.cards.length === 2 ? 'grid-cols-2' :
+                      item.batch.cards.length === 3 ? 'grid-cols-3' :
+                      isPortrait ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-4'
+                    )}>
+                      {item.batch.cards.map((v: Visual) => (
                         <div
                           key={v.id}
-                          className="border border-slate-200 rounded-lg p-2.5 bg-slate-50/70 flex flex-col overflow-hidden shadow-xs box-border min-h-0"
-                          style={{ height: h }}
+                          className="border border-slate-200 rounded-lg p-2 bg-slate-50/70 flex flex-col overflow-hidden shadow-xs box-border shrink-0"
+                          style={{ height: item.batch.charts.length > 0 ? '90px' : (item.batch.cards.length > 4 ? '100px' : '115px') }}
                         >
-                          <div className="text-xs font-bold text-[#203650] mb-1 truncate flex items-center justify-between shrink-0">
+                          <div className="text-xs font-bold text-[#203650] mb-0.5 truncate flex items-center justify-between shrink-0">
                             <span className="truncate">{v.title || `${v.type.toUpperCase()} Visual`}</span>
                             <span className="text-[10px] text-slate-400 font-normal uppercase tracking-wider shrink-0 ml-1">{v.type}</span>
                           </div>
-                          <div className="w-full flex-1 bg-white rounded border border-slate-200 p-1.5 overflow-hidden box-border">
+                          <div className="w-full flex-1 bg-white rounded border border-slate-200 p-1 overflow-hidden box-border flex items-center justify-center min-h-0">
                             <VisualBody
                               visual={v}
                               filters={item.filtersMap[v.id] || []}
@@ -874,16 +870,49 @@ export function ConsolidatedReportDoc({
                             />
                           </div>
                         </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            )}
+                      ))}
+                    </div>
+                  )}
+
+                  {/* 2. Charts Grid (Full View, No Scrollbars) */}
+                  {item.batch.charts.length > 0 && (
+                    <div className={cx(
+                      'grid gap-2.5 w-full flex-1 min-h-0',
+                      item.batch.charts.length === 1 ? 'grid-cols-1' :
+                      isPortrait ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-2'
+                    )}>
+                      {item.batch.charts.map((v: Visual) => {
+                        return (
+                          <div
+                            key={v.id}
+                            className="border border-slate-200 rounded-lg p-2 bg-slate-50/70 flex flex-col overflow-hidden shadow-xs box-border flex-1 min-h-0"
+                            style={{ minHeight: isPortrait ? '220px' : '200px', maxHeight: '100%' }}
+                          >
+                            <div className="text-xs font-bold text-[#203650] mb-1 truncate flex items-center justify-between shrink-0">
+                              <span className="truncate">{v.title || `${v.type.toUpperCase()} Visual`}</span>
+                              <span className="text-[10px] text-slate-400 font-normal uppercase tracking-wider shrink-0 ml-1">{v.type}</span>
+                            </div>
+                            <div className="w-full flex-1 bg-white rounded border border-slate-200 p-1 overflow-hidden box-border min-h-0">
+                              <VisualBody
+                                visual={v}
+                                filters={item.filtersMap[v.id] || []}
+                                precomputedResult={item.precomputed[v.id]}
+                                forPrint={true}
+                                onCross={() => undefined}
+                              />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+            {showPageNumbers && renderConsolidatedFooter(curPage++, totalPages, pageNumberFormat, splitRomanLimit, startPageNumber)}
           </div>
-          {showPageNumbers && renderConsolidatedFooter(curPage++, totalPages, pageNumberFormat, splitRomanLimit, startPageNumber)}
-        </div>
-      ))}
+        );
+      })}
 
       {/* SECTION 6: Executive Conclusion & Analytics Summary */}
       {showConclusion && (
@@ -995,17 +1024,24 @@ export async function printConsolidatedReport(opts: {
   splitRomanLimit?: number;
   startPageNumber?: number;
   sectionFilter?: DossierSection;
+  sectionsConfig?: DossierSectionsConfig;
+  paperFormat?: 'a4' | 'letter' | 'legal' | 'auto';
+  layoutOrientation?: 'auto' | 'portrait' | 'landscape';
 }) {
+  const paper = opts.paperFormat || 'auto';
+  const orientation = opts.layoutOrientation || 'auto';
+  const reportCss = getConsolidatedReportCss(paper, orientation);
+
   useUi.getState().setLoading({
-    title: 'Preparing Consolidated Report (Landscape)...',
+    title: `Preparing Consolidated Report (${orientation === 'portrait' ? 'Portrait' : orientation === 'landscape' ? 'Landscape' : 'Adaptive'})...`,
     done: 0.6,
-    stage: 'Formatting landscape visuals & document pages',
+    stage: 'Formatting document pages for print',
   });
   await nextFrame();
 
   try {
     printSheet({
-      css: CONSOLIDATED_REPORT_CSS,
+      css: reportCss,
       render: () => (
         <ConsolidatedReportDoc
           wb={opts.wb}
@@ -1017,6 +1053,9 @@ export async function printConsolidatedReport(opts: {
           splitRomanLimit={opts.splitRomanLimit}
           startPageNumber={opts.startPageNumber}
           sectionFilter={opts.sectionFilter}
+          sectionsConfig={opts.sectionsConfig}
+          paperFormat={paper}
+          layoutOrientation={orientation}
         />
       ),
     });

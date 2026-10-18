@@ -195,7 +195,7 @@ function QueryVisualBody(props: BodyProps & { res: QueryResult; hl?: QueryResult
   const point = { onPointMenu, onHoverPoint };
   if (showTable || v.type === 'table') return <TableVisual v={v} res={res} fmt={fmt} labels={[...(hasMultiples(v) && v.type !== 'table' ? [model.fieldLabel(v.multiples!)] : []), ...v.category.map(c => model.fieldLabel(c)), ...(v.series && v.type !== 'table' ? [model.fieldLabel(v.series)] : []), ...allValues.map(f => model.fieldLabel(f))]} cross={cross} onCross={onCross} forPrint={props.forPrint} {...point} />;
   if (v.type === 'kpi' || (v.type === 'card' && (v.format.subKpis?.length ?? 0) > 0)) return <KpiVisual v={v} res={res} fmt={fmt} label={v.values[0] ? model.fieldLabel(v.values[0]) : ''} targetLabel={v.secondary?.[0] ? model.fieldLabel(v.secondary[0]) : ''} filters={props.filters} />;
-  if (v.type === 'card') return <CardVisual v={v} value={res.totals[0]} compare={v.secondary?.length ? res.totals[1] : undefined} compareLabel={v.secondary?.[0] ? model.fieldLabel(v.secondary[0]) : ''} label={v.values[0] ? model.fieldLabel(v.values[0]) : ''} fmt={fmt} />;
+  if (v.type === 'card') return <CardVisual v={v} value={res.totals[0]} compare={v.secondary?.length ? res.totals[1] : undefined} compareLabel={v.secondary?.[0] ? model.fieldLabel(v.secondary[0]) : ''} label={v.values[0] ? model.fieldLabel(v.values[0]) : ''} fmt={fmt} forPrint={props.forPrint} />;
   if (v.type === 'multiCard') {
     return (
       <div className="grid h-full grid-cols-[repeat(auto-fit,minmax(120px,1fr))] items-center gap-3 px-3">
@@ -215,7 +215,7 @@ function QueryVisualBody(props: BodyProps & { res: QueryResult; hl?: QueryResult
   return <ChartVisual v={v} res={res} hl={hl} fmt={fmt} compact={n => compactFmt(n, locale)} cross={cross} onCross={onCross} forPrint={props.forPrint} {...point} />;
 }
 
-function CardVisual({ v, value, label, fmt, compare, compareLabel }: { v: Visual; value: Value; label: string; fmt: (x: Value) => string; compare?: Value; compareLabel?: string }) {
+function CardVisual({ v, value, label, fmt, compare, compareLabel, forPrint }: { v: Visual; value: Value; label: string; fmt: (x: Value) => string; compare?: Value; compareLabel?: string; forPrint?: boolean }) {
   const theme = useReportTheme();
   const ref = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(240);
@@ -226,19 +226,24 @@ function CardVisual({ v, value, label, fmt, compare, compareLabel }: { v: Visual
     return () => ro.disconnect();
   }, []);
   const text = isError(value) ? value.code : value === null ? '(blank)' : fmt(value);
-  // shrink the number to fit the card instead of truncating it
-  const max = v.format.fontSize ?? 32;
-  const size = Math.max(12, Math.min(max, (max * (width - 28)) / Math.max(1, measure(text, `600 ${max}px "Inter Variable", Inter, system-ui, sans-serif`))));
+  const effectiveWidth = forPrint ? Math.min(width, 160) : width;
+  const max = forPrint ? (compare !== undefined ? 18 : 22) : (v.format.fontSize ?? 32);
+  const size = Math.max(11, Math.min(max, (max * (effectiveWidth - 20)) / Math.max(1, measure(text, `600 ${max}px "Inter Variable", Inter, system-ui, sans-serif`))));
   return (
-    <div ref={ref} className="flex h-full flex-col items-center justify-center px-3 text-center">
-      <div className="max-w-full truncate font-semibold tabular-nums leading-tight" style={{ fontSize: size, color: theme.foreground }}>
+    <div ref={ref} className="flex h-full flex-col items-center justify-center px-2 text-center min-w-0 overflow-hidden">
+      <div className="w-full truncate font-semibold tabular-nums" style={{ fontSize: size, color: theme.foreground, lineHeight: 1.25 }}>
         {isError(value) ? <span style={{ color: theme.bad }} title={value.detail}>{value.code}</span> : value === null ? '(blank)' : fmt(value)}
       </div>
       <span className="sr-only">{label}</span>
       {typeof value === 'number' && typeof compare === 'number' && compare !== 0 && (() => {
         const d = (value - compare) / Math.abs(compare);
         const good = v.format.lowerIsBetter ? d <= 0 : d >= 0;
-        return <div className="mt-1 flex items-center gap-1 text-xs font-medium" style={{ color: good ? theme.good : theme.bad }}>{d >= 0 ? <TrendingUp className="h-3.5 w-3.5" /> : <TrendingDown className="h-3.5 w-3.5" />}{Math.abs(d * 100).toFixed(1)}% vs {compareLabel}</div>;
+        return (
+          <div className="mt-1 flex items-center justify-center gap-1 text-[11px] font-medium leading-none w-full truncate" style={{ color: good ? theme.good : theme.bad }}>
+            {d >= 0 ? <TrendingUp className="h-3 w-3 shrink-0" /> : <TrendingDown className="h-3 w-3 shrink-0" />}
+            <span className="truncate">{Math.abs(d * 100).toFixed(1)}% vs {compareLabel}</span>
+          </div>
+        );
       })()}
     </div>
   );
@@ -547,10 +552,10 @@ export function TableVisual({ v, res, fmt, labels, cross, onCross, onPointMenu, 
   const rowLimit = forPrint ? 14 : 2000;
   return (
     <div className={cx('h-full px-1', forPrint ? 'overflow-hidden' : 'overflow-auto')} onMouseLeave={() => onHoverPoint?.(null)}>
-      <table className="w-full text-xs">
+      <table className={cx('w-full', forPrint ? 'text-[10px]' : 'text-xs')}>
         <thead className="sticky top-0" style={{ background: theme.card }}>
           <tr>{labels.map((l, i) => (
-            <th key={i} onClick={() => sortBy(i)} style={{ color: theme.muted, borderColor: theme.border }} className={cx('cursor-pointer select-none whitespace-nowrap border-b-2 px-2 py-1.5 font-semibold', i >= nCat + (hasSeries ? 1 : 0) ? 'text-right' : 'text-left')}>
+            <th key={i} onClick={() => sortBy(i)} style={{ color: theme.muted, borderColor: theme.border }} className={cx('cursor-pointer select-none whitespace-nowrap border-b-2 font-semibold', forPrint ? 'px-1.5 py-1' : 'px-2 py-1.5', i >= nCat + (hasSeries ? 1 : 0) ? 'text-right' : 'text-left')}>
               {l}{sort?.col === i ? (sort.dir === 1 ? ' ▲' : ' ▼') : <ArrowUpDown className="ml-1 inline h-3 w-3 opacity-30" />}
             </th>
           ))}</tr>
@@ -564,9 +569,9 @@ export function TableVisual({ v, res, fmt, labels, cross, onCross, onPointMenu, 
                 onMouseMove={e => { if (onHoverPoint && field && key) onHoverPoint(point(r, e)); }}
                 style={{ borderColor: theme.grid }}
                 className={cx('cursor-pointer border-b hover:bg-blue-500/5', crossKeys && !crossKeys.has(key ?? '') && 'opacity-40')}>
-                {r.keys.map((k, j) => <td key={j} className="whitespace-nowrap px-2 py-1" style={{ color: theme.foreground }}>{k.label}</td>)}
-                {hasSeries && <td className="whitespace-nowrap px-2 py-1" style={{ color: theme.foreground }}>{r.series?.label}</td>}
-                {r.values.map((x, j) => <td key={j} style={{ color: isError(x) ? theme.bad : theme.foreground, ...cellDecor(v, x, ranges[j], theme.dataColors[0] ?? theme.accent, theme.bad) }} className="whitespace-nowrap px-2 py-1 text-right tabular-nums">{fmt(x, j)}</td>)}
+                {r.keys.map((k, j) => <td key={j} className={cx('whitespace-nowrap', forPrint ? 'px-1.5 py-0.5' : 'px-2 py-1')} style={{ color: theme.foreground }}>{k.label}</td>)}
+                {hasSeries && <td className={cx('whitespace-nowrap', forPrint ? 'px-1.5 py-0.5' : 'px-2 py-1')} style={{ color: theme.foreground }}>{r.series?.label}</td>}
+                {r.values.map((x, j) => <td key={j} style={{ color: isError(x) ? theme.bad : theme.foreground, ...cellDecor(v, x, ranges[j], theme.dataColors[0] ?? theme.accent, theme.bad) }} className={cx('whitespace-nowrap text-right tabular-nums', forPrint ? 'px-1.5 py-0.5' : 'px-2 py-1')}>{fmt(x, j)}</td>)}
               </tr>
             );
           })}

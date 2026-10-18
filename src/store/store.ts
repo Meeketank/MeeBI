@@ -1846,10 +1846,12 @@ export const useStore = create<Store>((set, get) => {
           const sh = w.sheets.find(x => x.id === t.sheetId)!;
           const newCol = t.c2 + 1;
           const updates: CellUpdate[] = [{ r: t.headerRow, c: newCol, v: colName }];
-          const dataLen = res.values.length;
+          const tableRows = Math.max(1, t.endRow - t.headerRow);
+          const dataLen = res.isScalar ? tableRows : res.values.length;
           for (let r = 0; r < dataLen; r++) {
-            const v = res.values[r];
-            updates.push({ r: t.headerRow + 1 + r, c: newCol, v: v !== null ? v : null });
+            const rawVal = res.isScalar ? res.scalarResult : res.values[r];
+            const v: Raw = (rawVal === undefined || rawVal === null) ? null : rawVal;
+            updates.push({ r: t.headerRow + 1 + r, c: newCol, v });
           }
           const updatedSheet = setCells(sh, updates);
           updatedSheet.styles = { ...updatedSheet.styles, [cellKey(t.headerRow, newCol)]: { b: true } };
@@ -1865,7 +1867,10 @@ export const useStore = create<Store>((set, get) => {
             tables: w.tables.map(x => (x.id === updatedTable.id ? updatedTable : x)),
           };
         });
-        get().toast(`Added calculated column "${colName}" (${res.values.length} rows calculated).`, 'success');
+        const summaryMsg = res.isScalar
+          ? `Added calculated column "${colName}" with constant aggregate (${res.scalarResult ?? 0}).`
+          : `Added calculated column "${colName}" (${res.values.length} rows calculated).`;
+        get().toast(summaryMsg, 'success');
         return true;
       }
       return false;

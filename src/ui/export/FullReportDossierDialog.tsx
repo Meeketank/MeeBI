@@ -81,6 +81,8 @@ export function FullReportDossierDialog({ onClose }: { onClose: () => void }) {
   const [pageNumberFormat, setPageNumberFormat] = useState<PageNumberFormat>('decimal');
   const [splitRomanLimit, setSplitRomanLimit] = useState(3);
   const [startPageNumber, setStartPageNumber] = useState(1);
+  const [paperFormat, setPaperFormat] = useState<'auto' | 'a4' | 'letter' | 'legal'>('auto');
+  const [layoutOrientation, setLayoutOrientation] = useState<'auto' | 'portrait' | 'landscape'>('auto');
 
   // Section inclusion options (in strict required order)
   const [includeSchema, setIncludeSchema] = useState(true);
@@ -133,6 +135,16 @@ export function FullReportDossierDialog({ onClose }: { onClose: () => void }) {
       pageNumberFormat,
       splitRomanLimit,
       startPageNumber,
+      paperFormat,
+      layoutOrientation,
+      sectionsConfig: {
+        schema: includeSchema,
+        relationships: includeRelationships,
+        measures: includeMeasures,
+        pivots: includePivots,
+        visuals: includeVisuals,
+        conclusion: includeConclusion,
+      },
     });
   };
 
@@ -315,12 +327,43 @@ export function FullReportDossierDialog({ onClose }: { onClose: () => void }) {
           )}
 
           <div className="space-y-2 border-t border-slate-200 pt-3">
+            <div className="text-xs font-semibold text-[#203650] uppercase tracking-wider">Print Paper & Orientation</div>
+            <div className="space-y-2">
+              <div>
+                <label className="text-[11px] text-slate-600 block mb-0.5">Paper Format (PDF / Print)</label>
+                <Select
+                  value={paperFormat}
+                  onChange={v => setPaperFormat(v as 'auto' | 'a4' | 'letter' | 'legal')}
+                  options={[
+                    { value: 'auto', label: 'Auto (Match Printer / Window)' },
+                    { value: 'a4', label: 'A4 (210 x 297 mm)' },
+                    { value: 'letter', label: 'US Letter (8.5 x 11 in - Default Windows PDF)' },
+                    { value: 'legal', label: 'US Legal (8.5 x 14 in)' },
+                  ]}
+                />
+              </div>
+              <div>
+                <label className="text-[11px] text-slate-600 block mb-0.5">Orientation Mode</label>
+                <Select
+                  value={layoutOrientation}
+                  onChange={v => setLayoutOrientation(v as 'auto' | 'portrait' | 'landscape')}
+                  options={[
+                    { value: 'auto', label: 'Auto-Adaptive (Portrait + Landscape Visuals)' },
+                    { value: 'portrait', label: 'All Portrait (Standard)' },
+                    { value: 'landscape', label: 'All Landscape (Wide)' },
+                  ]}
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-2 border-t border-slate-200 pt-3">
             <div className="text-xs font-semibold text-[#203650] uppercase tracking-wider">Report Order & Sections</div>
             <Checkbox checked={includeSchema} onChange={setIncludeSchema} label="1. Data Schema (Column, Type, Format, Distinct, Blank)" />
             <Checkbox checked={includeRelationships} onChange={setIncludeRelationships} label={`2. Model Relationships (${stats.totalRelationships})`} />
             <Checkbox checked={includeMeasures} onChange={setIncludeMeasures} label={`3. Measures & Formulas (${stats.totalMeasures})`} />
             <Checkbox checked={includePivots} onChange={setIncludePivots} label={`4. Pivot Tables (${stats.totalPivots})`} />
-            <Checkbox checked={includeVisuals} onChange={setIncludeVisuals} label="5. Visualizations (Landscape - No Cutoff)" />
+            <Checkbox checked={includeVisuals} onChange={setIncludeVisuals} label="5. Visualizations (Auto Fit - No Cutoff)" />
             <Checkbox checked={includeConclusion} onChange={setIncludeConclusion} label="6. Executive Conclusion & Summary" />
           </div>
 
