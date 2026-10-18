@@ -51,9 +51,15 @@ export function useSuggestions(text: string, caret: number): { start: number; it
     if (/^[A-Za-z]{1,7}\d+$/.test(m[0])) return { start: caret, items: [] }; // looks like a cell ref
     const up = m[0].toUpperCase();
     const fnItems: Suggestion[] = names().filter(n => n.startsWith(up)).sort((a, b) => (FUNCTION_HELP[b] ? 1 : 0) - (FUNCTION_HELP[a] ? 1 : 0) || a.length - b.length || a.localeCompare(b))
-      .slice(0, 10).map(n => ({ text: n, insert: n + '(', kind: 'fn', hint: FUNCTION_HELP[n]?.desc }));
+      .slice(0, 10).map(n => ({
+        text: n,
+        insert: n + '(',
+        kind: 'fn',
+        hint: FUNCTION_HELP[n]?.desc,
+        example: n === 'EXCHANGERATE' ? '=EXCHANGERATE(Rupee, Dollar)' : undefined
+      }));
     const tItems: Suggestion[] = wb.tables.filter(t => t.name.toUpperCase().startsWith(up)).slice(0, 5).map(t => ({ text: t.name, insert: t.name + '[', kind: 'table', hint: 'Table' }));
-    // plain English or a misspelling: =biggestvalue → MAX, =vlokup → VLOOKUP
+    // plain English or a misspelling: =biggestvalue → MAX, =vlokup → VLOOKUP, =exhcange rate → EXCHANGERATE
     const exact = fnItems.some(f => f.text === up);
     const ideas = m[0].length >= 3 && !exact ? ideasFor(m[0], new Set(fnItems.map(f => f.text)), fnItems.length >= 6 ? 2 : 4) : [];
     const items = [...tItems, ...fnItems.slice(0, 10 - ideas.length), ...ideas];
@@ -90,19 +96,126 @@ export function fnAtCaret(text: string, caret: number): { name: string; argIndex
   return top && top.name ? { name: top.name, argIndex: top.args } : null;
 }
 
-export function SignatureHint({ text, caret }: { text: string; caret: number }) {
+const CURRENCY_SUGGESTIONS = [
+  { label: '₹ Rupee', code: 'Rupee' },
+  { label: '$ Dollar', code: 'Dollar' },
+  { label: '€ Euro', code: 'Euro' },
+  { label: '£ Pound', code: 'Pound' },
+  { label: 'AED Dirham', code: 'AED' },
+  { label: '¥ Yen', code: 'Yen' },
+];
+
+export function SignatureHint({
+  text,
+  caret,
+  onInsert,
+}: {
+  text: string;
+  caret: number;
+  onInsert?: (snippet: string) => void;
+}) {
   const at = fnAtCaret(text, caret);
   const help = at ? FUNCTION_HELP[at.name] : undefined;
   if (!at || !help) return null;
   const m = /^([^(]+)\((.*)\)$/.exec(help.sig);
   const args = m ? m[2].split(/,\s*/) : [];
+  const activeArgIdx = Math.min(at.argIndex, Math.max(0, args.length - 1));
+  const activeArgName = args[activeArgIdx] ?? '';
+
+  const isCurrencyFn = ['EXCHANGERATE', 'CURRENCYRATE', 'FXRATE', 'FXCONVERT', 'CONVERTCURRENCY', 'CURRENCYCONVERT'].includes(at.name);
+
+  // Step-by-step guidance on what to fill next
+  let stepHelp = '';
+  let exampleText = '';
+  if (isCurrencyFn) {
+    if (activeArgIdx === 0) {
+      stepHelp = 'Step 1 of 2 (or 3): Enter amount to convert (e.g. C1 or 100), OR source currency for 1-unit rate (e.g. Rupee, Dollar, "USD").';
+      exampleText = '=EXCHANGERATE(Rupee, Dollar)  or  =EXCHANGERATE(C1, Dollar, Rupee)';
+    } else if (activeArgIdx === 1) {
+      stepHelp = 'Step 2: Enter source currency (if Step 1 was an amount) OR destination currency (e.g. Dollar, Rupee) to convert into.';
+      exampleText = '=EXCHANGERATE(Rupee, Dollar)  or  =EXCHANGERATE(C1, Dollar, Rupee)';
+    } else {
+      stepHelp = 'Step 3: Enter destination currency to convert into (e.g. Rupee, Dollar, "INR").';
+      exampleText = '=EXCHANGERATE(C1, Dollar, Rupee)';
+    }
+  } else {
+    stepHelp = activeArgIdx < args.length - 1
+      ? `Step ${activeArgIdx + 1} of ${args.length}: Type comma (,) to fill next parameter: ${args[activeArgIdx + 1]}`
+      : `Step ${activeArgIdx + 1} of ${args.length}: Type closing bracket ')' to complete the formula.`;
+  }
+
   return (
-    <div className="max-w-[460px] select-none rounded-md border border-slate-200/90 bg-white/95 px-2.5 py-1.5 text-xs text-slate-600 shadow-lg backdrop-blur-sm transition-transform">
-      <span className="font-semibold text-slate-800">{m?.[1] ?? at.name}</span>(
-      {args.map((a, i) => (
-        <span key={i}>{i > 0 && ', '}<span className={cx(i === Math.min(at.argIndex, args.length - 1) && 'font-semibold text-blue-700')}>{a}</span></span>
-      ))})
-      <div className="mt-0.5 text-slate-500">{help.desc}</div>
+    <div className="max-w-[480px] select-none rounded-lg border border-slate-200/90 bg-white/95 p-3 text-xs text-slate-600 shadow-xl backdrop-blur-md transition-all">
+      {/* Signature line with active argument highlight */}
+      <div className="flex flex-wrap items-center gap-1 font-mono text-[12px]">
+        <span className="font-bold text-slate-800">{m?.[1] ?? at.name}</span>
+        <span className="text-slate-400">(</span>
+        {args.map((a, i) => {
+          const isActive = i === activeArgIdx;
+          return (
+            <span key={i} className="flex items-center">
+              {i > 0 && <span className="mr-1 text-slate-400">,</span>}
+              <span
+                className={cx(
+                  'rounded px-1.5 py-0.5 transition-colors',
+                  isActive
+                    ? 'bg-blue-100 font-bold text-blue-700 ring-1 ring-blue-300'
+                    : 'text-slate-500 font-normal'
+                )}
+              >
+                {a}
+              </span>
+            </span>
+          );
+        })}
+        <span className="text-slate-400">)</span>
+      </div>
+
+      {/* Step guidance banner */}
+      <div className="mt-2 rounded-md bg-slate-50 border border-slate-100 px-2.5 py-1.5 text-[11px] text-slate-700 leading-relaxed">
+        <div className="font-medium text-blue-800 flex items-center gap-1">
+          <span>👉 Fill parameter:</span>
+          <span className="font-bold font-mono">{activeArgName}</span>
+        </div>
+        <div className="text-slate-600 mt-0.5">{stepHelp}</div>
+        {exampleText && (
+          <div className="mt-1 font-mono text-[10px] text-emerald-700 bg-emerald-50/70 border border-emerald-200/50 rounded px-1.5 py-0.5">
+            {exampleText}
+          </div>
+        )}
+      </div>
+
+      {/* Currency quick suggestion chips */}
+      {isCurrencyFn && (
+        <div className="mt-2 pt-1.5 border-t border-slate-100">
+          <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">
+            Quick Currency Suggestions (Click to insert):
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {CURRENCY_SUGGESTIONS.map(c => (
+              <button
+                key={c.code}
+                type="button"
+                onMouseDown={e => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (onInsert) {
+                    onInsert(c.code);
+                  }
+                }}
+                className="rounded-md border border-slate-200 bg-slate-50 hover:bg-blue-50 hover:border-blue-300 hover:text-blue-700 px-2 py-0.5 text-[11px] font-medium text-slate-700 shadow-sm transition-all active:scale-95 cursor-pointer"
+              >
+                {c.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Description */}
+      <div className="mt-2 text-[11px] text-slate-500 border-t border-slate-100 pt-1.5">
+        {help.desc}
+      </div>
     </div>
   );
 }

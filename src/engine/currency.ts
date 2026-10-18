@@ -112,15 +112,114 @@ export function parseCurrencyFormat(code?: string): CurrencyFormatOptions | null
 
 // ── exchange rates ───────────────────────────────────────────────────────
 
+export const CURRENCY_ALIASES: Record<string, string> = {
+  // Indian Rupee
+  'RUPEE': 'INR', 'RUPEES': 'INR', 'RUPPEE': 'INR', 'RUPPEES': 'INR',
+  'INR': 'INR', 'RS': 'INR', 'RS.': 'INR', '₹': 'INR', 'INDIAN RUPEE': 'INR',
+  // US Dollar
+  'DOLLAR': 'USD', 'DOLLARS': 'USD', 'USD': 'USD', '$': 'USD', 'US DOLLAR': 'USD', 'BUCKS': 'USD',
+  // Euro
+  'EURO': 'EUR', 'EUROS': 'EUR', 'EUR': 'EUR', '€': 'EUR',
+  // British Pound
+  'POUND': 'GBP', 'POUNDS': 'GBP', 'GBP': 'GBP', '£': 'GBP', 'STERLING': 'GBP', 'QUID': 'GBP',
+  // Japanese Yen
+  'YEN': 'JPY', 'JPY': 'JPY', '¥': 'JPY', 'JAPANESE YEN': 'JPY',
+  // Chinese Yuan
+  'YUAN': 'CNY', 'CNY': 'CNY', 'RMB': 'CNY', 'RENMINBI': 'CNY',
+  // Canadian Dollar
+  'CAD': 'CAD', 'C$': 'CAD', 'CANADIAN DOLLAR': 'CAD',
+  // Australian Dollar
+  'AUD': 'AUD', 'A$': 'AUD', 'AUSTRALIAN DOLLAR': 'AUD',
+  // Swiss Franc
+  'CHF': 'CHF', 'FRANC': 'CHF', 'SWISS FRANC': 'CHF',
+  // UAE Dirham
+  'AED': 'AED', 'DIRHAM': 'AED', 'DIRHAMS': 'AED', 'UAE DIRHAM': 'AED',
+  // Saudi Riyal
+  'SAR': 'SAR', 'RIYAL': 'SAR', 'RIYALS': 'SAR', 'SAUDI RIYAL': 'SAR',
+  // Singapore Dollar
+  'SGD': 'SGD', 'S$': 'SGD', 'SINGAPORE DOLLAR': 'SGD',
+  // Russian Ruble
+  'RUB': 'RUB', 'RUBLE': 'RUB', 'RUBLES': 'RUB', '₽': 'RUB',
+  // Kuwaiti Dinar
+  'KWD': 'KWD', 'DINAR': 'KWD', 'KUWAITI DINAR': 'KWD',
+  // Brazilian Real
+  'BRL': 'BRL', 'REAL': 'BRL', 'R$': 'BRL',
+};
+
+export const DEFAULT_BASELINE_RATES: Record<string, number> = {
+  USD: 1,
+  INR: 84.07,
+  EUR: 0.92,
+  GBP: 0.77,
+  JPY: 152.1,
+  AED: 3.67,
+  SAR: 3.75,
+  CAD: 1.38,
+  AUD: 1.51,
+  CHF: 0.86,
+  CNY: 7.12,
+  SGD: 1.32,
+  NZD: 1.66,
+  ZAR: 17.65,
+  BRL: 5.70,
+  RUB: 96.5,
+  TRY: 34.2,
+  KWD: 0.31,
+};
+
+export function normalizeCurrencyCode(input: unknown): string {
+  if (input == null) return '';
+  if (typeof input === 'object' && input && 'eta' in (input as any)) {
+    input = (input as any).eta;
+  }
+  const str = typeof input === 'string' ? input : typeof input === 'number' ? String(input) : (input as any)?.toString ? String(input) : '';
+  const clean = str.trim().replace(/^['"]|['"]$/g, '').toUpperCase();
+  if (!clean) return '';
+  if (CURRENCY_ALIASES[clean]) return CURRENCY_ALIASES[clean];
+  const byCode = currencyByCode(clean);
+  if (byCode) return byCode.code;
+  const bySym = currencyForSymbol(clean);
+  if (bySym) return bySym.code;
+  const byName = CURRENCIES.find(c => c.name.toUpperCase() === clean || c.name.toUpperCase().startsWith(clean));
+  if (byName) return byName.code;
+  return clean;
+}
+
+export function isCurrencyName(input: unknown): boolean {
+  if (input == null) return false;
+  const str = typeof input === 'string' ? input : typeof input === 'number' ? String(input) : '';
+  if (!str) return false;
+  const clean = str.trim().replace(/^['"]|['"]$/g, '').toUpperCase();
+  if (!clean) return false;
+  return Boolean(
+    CURRENCY_ALIASES[clean] ||
+    currencyByCode(clean) ||
+    currencyForSymbol(clean) ||
+    CURRENCIES.some(c => c.name.toUpperCase() === clean)
+  );
+}
+
 /** Cross rate between two currencies from a rates table (units of `to` per 1 `from`). */
-export function crossRate(fx: FxRates | undefined, from: string, to: string): number | null {
-  const f = from.trim().toUpperCase(), t = to.trim().toUpperCase();
+export function crossRate(fx: FxRates | undefined, from: unknown, to: unknown): number | null {
+  const f = normalizeCurrencyCode(from);
+  const t = normalizeCurrencyCode(to);
+  if (!f || !t) return null;
   if (f === t) return 1;
-  if (!fx) return null;
-  const rf = f === fx.base ? 1 : fx.rates[f];
-  const rt = t === fx.base ? 1 : fx.rates[t];
-  if (!rf || !rt) return null;
-  return rt / rf;
+
+  if (fx && fx.rates) {
+    const rf = f === fx.base ? 1 : fx.rates[f];
+    const rt = t === fx.base ? 1 : fx.rates[t];
+    if (rf && rt) return rt / rf;
+  }
+
+  // Fallback to baseline default rates if rates haven't been fetched yet
+  const baseF = DEFAULT_BASELINE_RATES[f];
+  const baseT = DEFAULT_BASELINE_RATES[t];
+  if (baseF && baseT) {
+    return baseT / baseF;
+  }
+
+  return null;
 }
 
 const SOURCES: { name: string; url: (base: string) => string; read: (j: Record<string, unknown>) => Record<string, number> | null }[] = [

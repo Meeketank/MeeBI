@@ -2038,8 +2038,20 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
             }}
             className="h-full w-full border-2 border-blue-500 px-1.5 text-xs leading-5 outline-none" />
           {editing.text.startsWith('=') && (
-            <div className={cx('absolute left-0 z-30 flex flex-col gap-1', !showAc && 'pointer-events-none select-none', rowList.indexOf(i) > visible - 4 ? 'bottom-full mb-1' : 'top-full mt-1')}>
-              {showAc ? <SuggestionList items={ac.items} active={Math.min(acIdx, ac.items.length - 1)} onPick={accept} /> : <SignatureHint text={editing.text} caret={editing.caret} />}
+            <div className={cx('absolute left-0 z-30 flex flex-col gap-1', !showAc && 'pointer-events-auto select-none', rowList.indexOf(i) > visible - 4 ? 'bottom-full mb-1' : 'top-full mt-1')}>
+              {showAc ? (
+                <SuggestionList items={ac.items} active={Math.min(acIdx, ac.items.length - 1)} onPick={accept} />
+              ) : (
+                <SignatureHint
+                  text={editing.text}
+                  caret={editing.caret}
+                  onInsert={snippet => {
+                    const before = editing.text.slice(0, editing.caret);
+                    const after = editing.text.slice(editing.caret);
+                    setEditing({ ...editing, text: before + snippet + after, caret: editing.caret + snippet.length });
+                  }}
+                />
+              )}
             </div>
           )}
         </div>

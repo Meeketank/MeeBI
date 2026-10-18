@@ -234,7 +234,19 @@ export function EditorInput({ variant, className, style, onPointMove, onFocusBar
             posClass
           )}
         >
-          {showAc ? <SuggestionList items={sugg.items} active={acIdx} onPick={accept} /> : <SignatureHint text={edit.text} caret={edit.caret} />}
+          {showAc ? (
+            <SuggestionList items={sugg.items} active={acIdx} onPick={accept} />
+          ) : (
+            <SignatureHint
+              text={edit.text}
+              caret={edit.caret}
+              onInsert={snippet => {
+                const before = edit.text.slice(0, edit.caret);
+                const after = edit.text.slice(edit.caret);
+                edit.setText(before + snippet + after, edit.caret + snippet.length);
+              }}
+            />
+          )}
         </div>
       )}
     </div>

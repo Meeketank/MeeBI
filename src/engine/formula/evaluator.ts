@@ -2,6 +2,7 @@ import { CellError, isError, type Range, type Value, type Scalar, type ErrorCode
 import { compareValues, toNumber, toText } from '../values';
 import type { Node, StructInfo, RefInfo } from './parser';
 import { MAX_COLS, MAX_ROWS } from '../address';
+import { isCurrencyName } from '../currency';
 
 /** A 2-D block of values (a range or an array result). */
 export class Matrix {
@@ -191,7 +192,11 @@ export function evaluate(node: Node, ctx: EvalContext, fns: FunctionRegistry): R
     case 'name': {
       const r = ctx.name(node.v);
       // a bare function name is a function value (eta lambda): BYROW(A1:C9, SUM)
-      if (isError(r) && r.code === '#NAME?' && fns.get(node.v.toUpperCase())) return new Lambda([], { k: 'empty' }, ctx, node.v.toUpperCase()) as unknown as Result;
+      if (isError(r) && r.code === '#NAME?') {
+        if (fns.get(node.v.toUpperCase())) return new Lambda([], { k: 'empty' }, ctx, node.v.toUpperCase()) as unknown as Result;
+        // Recognize unquoted currency names in formulas: e.g. EXCHANGERATE(Rupee, Dollar) or EXCHANGERATE(c1, dollar, ruppee)
+        if (isCurrencyName(node.v)) return node.v;
+      }
       return r;
     }
     case 'arr': {

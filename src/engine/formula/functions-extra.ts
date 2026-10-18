@@ -290,13 +290,38 @@ export function registerExtra(def: (names: string | string[], impl: FnImpl) => v
     ? `No exchange rate from ${from.toUpperCase()} to ${to.toUpperCase()}`
     : 'No exchange rates yet. Use Data > Exchange rates > Refresh to download them');
   const fxRate = (ctx: EvalContext, from: Value, to: Value): Value => {
-    const f = h.txt(from), t = h.txt(to);
+    const f = (from && typeof from === 'object' && 'eta' in (from as any)) ? (from as any).eta : h.txt(from);
+    const t = (to && typeof to === 'object' && 'eta' in (to as any)) ? (to as any).eta : h.txt(to);
     const r = crossRate(ctx.fx?.(), f, t);
     return r === null ? fxErr(ctx, f, t) : r;
   };
   def(['FXRATE', 'EXCHANGERATE', 'CURRENCYRATE'], eager((args, ctx) => {
-    if (args.length !== 2) return err('#VALUE!', 'FXRATE(from, to)');
-    return lift(args, (a, b) => { try { return fxRate(ctx, a, b); } catch (e) { if (e instanceof CellError) return e; throw e; } });
+    if (args.length === 2) {
+      return lift(args, (a, b) => {
+        try { return fxRate(ctx, a, b); } catch (e) { if (e instanceof CellError) return e; throw e; }
+      });
+    }
+    if (args.length === 3) {
+      return lift(args, (arg0, arg1, arg2) => {
+        try {
+          // Standard form: EXCHANGERATE(amount, from, to)
+          if (typeof arg0 === 'number' || (arg0 !== '' && !isNaN(Number(arg0)) && isNaN(Number(arg1)))) {
+            if (arg0 === null || arg0 === '') return null;
+            const r = fxRate(ctx, arg1, arg2);
+            return isError(r) ? r : h.num(arg0) * (r as number);
+          }
+          // Alternative form: EXCHANGERATE(from, to, amount)
+          if (typeof arg2 === 'number' || (arg2 !== '' && !isNaN(Number(arg2)) && isNaN(Number(arg0)))) {
+            if (arg2 === null || arg2 === '') return null;
+            const r = fxRate(ctx, arg0, arg1);
+            return isError(r) ? r : h.num(arg2) * (r as number);
+          }
+          const r = fxRate(ctx, arg1, arg2);
+          return isError(r) ? r : h.num(arg0) * (r as number);
+        } catch (e) { if (e instanceof CellError) return e; throw e; }
+      });
+    }
+    return err('#VALUE!', 'EXCHANGERATE([amount], from_currency, to_currency)');
   }));
   def(['FXCONVERT', 'CONVERTCURRENCY', 'CURRENCYCONVERT'], eager((args, ctx) => {
     if (args.length !== 3) return err('#VALUE!', 'FXCONVERT(amount, from, to)');

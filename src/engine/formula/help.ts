@@ -220,7 +220,11 @@ const H: [string, string, string, string][] = [
   ['COUPNCD', 'COUPNCD(settlement, maturity, frequency, [basis])', 'Next coupon date after settlement.', 'Financial'],
   ['ACCRINTM', 'ACCRINTM(issue, settlement, rate, [par], [basis])', 'Accrued interest of a security paying at maturity.', 'Financial'],
   // Currency (rates are downloaded only when you ask: Data > Refresh rates)
+  ['EXCHANGERATE', 'EXCHANGERATE([amount], from_currency, to_currency)', 'Exchange rate or currency converter. Use EXCHANGERATE(from, to) for 1-unit rate (e.g. Rupee, Dollar) or EXCHANGERATE(amount, from, to) to convert a cell value.', 'Currency'],
+  ['CURRENCYRATE', 'CURRENCYRATE([amount], from_currency, to_currency)', 'Exchange rate: how many units of to_currency one unit of from_currency buys.', 'Currency'],
   ['FXCONVERT', 'FXCONVERT(amount, from_currency, to_currency)', 'Converts an amount between currencies using the workbook\'s stored exchange rates.', 'Currency'],
+  ['CONVERTCURRENCY', 'CONVERTCURRENCY(amount, from_currency, to_currency)', 'Converts an amount between currencies.', 'Currency'],
+  ['CURRENCYCONVERT', 'CURRENCYCONVERT(amount, from_currency, to_currency)', 'Converts an amount between currencies.', 'Currency'],
   ['FXRATE', 'FXRATE(from_currency, to_currency)', 'Exchange rate: how many units of to_currency one unit of from_currency buys.', 'Currency'],
   ['FXDATE', 'FXDATE()', 'When the stored exchange rates were downloaded.', 'Currency'],
 ];
