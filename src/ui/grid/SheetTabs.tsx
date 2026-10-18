@@ -224,6 +224,7 @@ function StatusBar() {
   const gen = useStore(s => s.gen);
   const engine = useStore(s => s.engine);
   const zoom = useUi(s => s.zoom);
+  const bigSel = useUi(s => s.bigSelStats);
 
   const [activeWidgetIds, setActiveWidgetIds] = useState<string[]>(() => getStoredWidgetIds());
   const [menu, setMenu] = useState<{
@@ -273,6 +274,19 @@ function StatusBar() {
     const c1 = Math.min(sel.anchor.c, sel.focus.c), c2 = Math.max(sel.anchor.c, sel.focus.c);
     if (r1 === r2 && c1 === c2) return null;
 
+    // A big table's rows are in DuckDB, not in the sheet: its view works the block out over every row it shows
+    if (table?.big) {
+      if (!bigSel || bigSel.sheetId !== sheet.id || bigSel.count === 0) return null;
+      const average = bigSel.nums > 0 ? bigSel.sum / bigSel.nums : null;
+      return {
+        count: bigSel.count, nums: bigSel.nums, sum: bigSel.sum, average,
+        min: bigSel.min, max: bigSel.max, median: null, distinct: 0,
+        countNumbers: bigSel.nums, countBlank: 0, stdev: null, variance: null,
+        range: bigSel.min != null && bigSel.max != null ? bigSel.max - bigSel.min : null,
+        first: null, last: null, nf: undefined,
+      };
+    }
+
     // Fast-path: If entire column in a DuckDB table, check pre-computed totals
     if (selectionScope?.isEntireColumn && table?.big && selectionScope.colName) {
       const bTotals = bigColumnTotals(table, selectionScope.colName);
@@ -287,7 +301,7 @@ function StatusBar() {
           average,
           min: bTotals.min ?? null,
           max: bTotals.max ?? null,
-          median: average,
+          median: null,
           distinct: bTotals.distinct,
           countNumbers: nums,
           countBlank: 0,
@@ -323,7 +337,7 @@ function StatusBar() {
     if (!valArr.length) return null;
     const totalBounding = (lastR - r1 + 1) * (c2 - c1 + 1);
     return computeSelectionStats(numArr, valArr, totalBounding, nf);
-  }, [sel, sheet, table, engine, gen, selectionScope]);
+  }, [sel, sheet, table, engine, gen, selectionScope, bigSel]);
 
   const f = (n: number | null | undefined) => {
     if (n === null || n === undefined) return '';

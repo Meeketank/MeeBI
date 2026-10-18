@@ -43,8 +43,6 @@ import { objectPanes, gridViewport } from '../grid/objectPanes';
 import { fitRowHeights, withRowHeights } from '../grid/autofit';
 import { rememberCopied } from '../grid/clipboard';
 import { OutlineMark } from '../grid/ExcelTools';
-import { STATUS_BAR_WIDGETS, detectSelectionScope, type StatusBarWidgetDef, type SelectionScopeInfo } from '../grid/statusBarStats';
-import { SaveDynamicKpiModal } from '../grid/SaveDynamicKpiModal';
 import { readableOn } from '../../engine/color';
 import { validationAt, checkValidation, errorStyleOf } from '../../engine/validation';
 import { bigRules, bigRuleStats, bigCellFormat, bigFormulaText } from './bigCondFormat';
@@ -1060,11 +1058,6 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
 
   // the sum, average, count, min and max of the block, as on a sheet's status bar (evaluated via DuckDB over all rows)
   const [blockStats, setBlockStats] = useState<{ count: number; nums: number; sum: number; min: number | null; max: number | null } | null>(null);
-  const [bigKpiModal, setBigKpiModal] = useState<{
-    widget: StatusBarWidgetDef;
-    scope: SelectionScopeInfo;
-    val: number | string | null;
-  } | null>(null);
 
   const rectKey = rect ? `${rect.r1},${rect.r2},${rect.c1},${rect.c2}|${version}` : '';
   useEffect(() => {
@@ -1123,6 +1116,15 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
     }, 150);
     return () => { live = false; clearTimeout(t); };
   }, [rectKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  // the numbers go to the status bar at the bottom, next to the zoom, as on any sheet
+  useEffect(() => {
+    if (!isActive) return;
+    useUi.getState().setBigSelStats(blockStats ? { sheetId: table.sheetId, ...blockStats } : null);
+  }, [isActive, blockStats, table.sheetId]);
+  useEffect(() => () => {
+    const cur = useUi.getState().bigSelStats;
+    if (cur?.sheetId === table.sheetId) useUi.getState().setBigSelStats(null);
+  }, [table.sheetId]);
 
   const onKey = (e: React.KeyboardEvent) => {
     if (editing) return;
@@ -2218,9 +2220,9 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
         {canEdit && <Btn size="sm" onClick={() => void addRow()} title="Add an empty row at the end"><Plus className="h-3.5 w-3.5" />Row</Btn>}
         {canEdit && <Btn size="sm" onClick={() => void addColumn('VARCHAR')} title="Add a column at the end"><Plus className="h-3.5 w-3.5" />Column</Btn>}
         {canEdit && <Btn size="sm" onClick={() => void addFormulaColumn()} title="Add a column worked out by a formula for every row, such as =[Units]*[Price]"><Sigma className="h-3.5 w-3.5" />Formula</Btn>}
-        <Btn size="sm" onClick={() => useUi.getState().open('derivedKpi', { initialName: `${table.name}_KPI`, initialFormula: '' })} title="Create custom KPI or smart formula over this table"><Sparkles className="h-3.5 w-3.5 text-violet-600" />KPI / Formula</Btn>
+        <Btn size="sm" onClick={() => useUi.getState().open('derivedKpi', { initialName: `${table.name}_KPI`, initialFormula: '' })} title="Make a KPI (one number, such as total sales or average order value) or a formula worked out over every row of this table"><Sparkles className="h-3.5 w-3.5 text-violet-600" />KPI / Formula</Btn>
         <Btn size="sm" onClick={() => void download()} title={filter || sort ? 'Download the rows as shown (filtered and sorted) as a CSV file' : 'Download every row, with your changes, as a CSV file'}><Download className="h-3.5 w-3.5" />CSV</Btn>
-        <Btn size="sm" onClick={() => setAggOpen(o => !o)} title="Pre-aggregated copies of this table that visuals use automatically when their grain allows"><Layers className="h-3.5 w-3.5" />Summary tables{aggCount ? ` (${aggCount})` : ''}</Btn>
+        <Btn size="sm" onClick={() => setAggOpen(o => !o)} title="Ready-made totals of this table (for example by Region and Month) that charts read instead of every row, so they answer at once"><Layers className="h-3.5 w-3.5" />Summary tables{aggCount ? ` (${aggCount})` : ''}</Btn>
         {open === false && <Btn onClick={() => void reconnect()}><Link2 className="h-3.5 w-3.5" />Open {big.fileName} again to show the rows</Btn>}
       </div>
       {aggOpen && <AggregationsPanel table={table} onClose={() => setAggOpen(false)} />}
@@ -2301,120 +2303,6 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
           )}
         </div>
       </div>
-      <div className="flex items-center gap-3 border-t border-slate-200 bg-slate-50 px-3 py-1 text-[11px] text-slate-500">
-        <span>{sel ? `Row ${sheetRow(sel.pos).toLocaleString()} (record ${(sel.pos + 1).toLocaleString()} of ${total.toLocaleString()}) · ${big.columns[sel.col]?.name ?? ''}` : `${total.toLocaleString()} rows`}</span>
-        {multi && rect && <span className="text-slate-600">{`${(Math.min(rect.r2, total - 1) - rect.r1 + 1).toLocaleString()} × ${Math.min(rect.c2, big.columns.length - 1) - rect.c1 + 1} selected`}</span>}
-        {blockStats && (
-          <div className="flex items-center gap-1.5 font-medium text-slate-700">
-            {blockStats.nums > 0 && (
-              <>
-                <button
-                  type="button"
-                  onContextMenu={e => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    const s = storeSel();
-                    if (!s) return;
-                    const scope = detectSelectionScope(s, sheetOf ?? { id: table.sheetId, name: table.name, rows: [], colCount: big.columns.length, hiddenRows: {} } as any, table);
-                    const w = STATUS_BAR_WIDGETS.find(x => x.id === 'sum')!;
-                    setBigKpiModal({ widget: w, scope, val: blockStats.sum });
-                  }}
-                  className="rounded px-1 hover:bg-slate-200/80 cursor-context-menu"
-                  title="Right-click to save Sum as Dynamic KPI"
-                >
-                  Sum {formatValue(blockStats.sum, '#,##0.##').text}
-                </button>
-                <span>·</span>
-                <button
-                  type="button"
-                  onContextMenu={e => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    const s = storeSel();
-                    if (!s) return;
-                    const scope = detectSelectionScope(s, sheetOf ?? { id: table.sheetId, name: table.name, rows: [], colCount: big.columns.length, hiddenRows: {} } as any, table);
-                    const w = STATUS_BAR_WIDGETS.find(x => x.id === 'average')!;
-                    setBigKpiModal({ widget: w, scope, val: blockStats.sum / blockStats.nums });
-                  }}
-                  className="rounded px-1 hover:bg-slate-200/80 cursor-context-menu"
-                  title="Right-click to save Average as Dynamic KPI"
-                >
-                  Average {formatValue(blockStats.sum / blockStats.nums, '#,##0.##').text}
-                </button>
-                <span>·</span>
-              </>
-            )}
-            <button
-              type="button"
-              onContextMenu={e => {
-                e.preventDefault();
-                e.stopPropagation();
-                const s = storeSel();
-                if (!s) return;
-                const scope = detectSelectionScope(s, sheetOf ?? { id: table.sheetId, name: table.name, rows: [], colCount: big.columns.length, hiddenRows: {} } as any, table);
-                const w = STATUS_BAR_WIDGETS.find(x => x.id === 'count')!;
-                setBigKpiModal({ widget: w, scope, val: blockStats.count });
-              }}
-              className="rounded px-1 hover:bg-slate-200/80 cursor-context-menu"
-              title="Right-click to save Count as Dynamic KPI"
-            >
-              Count {blockStats.count.toLocaleString()}
-            </button>
-            {blockStats.min !== null && (
-              <>
-                <span>·</span>
-                <button
-                  type="button"
-                  onContextMenu={e => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    const s = storeSel();
-                    if (!s) return;
-                    const scope = detectSelectionScope(s, sheetOf ?? { id: table.sheetId, name: table.name, rows: [], colCount: big.columns.length, hiddenRows: {} } as any, table);
-                    const w = STATUS_BAR_WIDGETS.find(x => x.id === 'min')!;
-                    setBigKpiModal({ widget: w, scope, val: blockStats.min });
-                  }}
-                  className="rounded px-1 hover:bg-slate-200/80 cursor-context-menu"
-                  title="Right-click to save Min as Dynamic KPI"
-                >
-                  Min {formatValue(blockStats.min, '#,##0.##').text}
-                </button>
-              </>
-            )}
-            {blockStats.max !== null && (
-              <>
-                <span>·</span>
-                <button
-                  type="button"
-                  onContextMenu={e => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    const s = storeSel();
-                    if (!s) return;
-                    const scope = detectSelectionScope(s, sheetOf ?? { id: table.sheetId, name: table.name, rows: [], colCount: big.columns.length, hiddenRows: {} } as any, table);
-                    const w = STATUS_BAR_WIDGETS.find(x => x.id === 'max')!;
-                    setBigKpiModal({ widget: w, scope, val: blockStats.max });
-                  }}
-                  className="rounded px-1 hover:bg-slate-200/80 cursor-context-menu"
-                  title="Right-click to save Max as Dynamic KPI"
-                >
-                  Max {formatValue(blockStats.max, '#,##0.##').text}
-                </button>
-              </>
-            )}
-          </div>
-        )}
-        <span className="hidden sm:inline">{canEdit ? 'Double-click or type to edit · drag or Shift to select · Ctrl+C, Ctrl+V, Del, Ctrl+D · right-click for more' : big.inMemory ? 'Opening the rows…' : 'Read from the file: click a heading to sort'}</span>
-      </div>
-
-      {bigKpiModal && (
-        <SaveDynamicKpiModal
-          widget={bigKpiModal.widget}
-          scope={bigKpiModal.scope}
-          currentValue={bigKpiModal.val}
-          onClose={() => setBigKpiModal(null)}
-        />
-      )}
       {activeDv && activeDv.rule.kind === 'list' && activeRect && !dvMenu && (
         <button type="button" aria-label="Show the list" title="Show the list (Alt+Down)" onMouseDown={e => { e.preventDefault(); e.stopPropagation(); openList(); }}
           className="fixed z-30 flex items-center justify-center border border-slate-400 bg-slate-100 text-slate-600 hover:bg-slate-200" style={{ left: activeRect.right - 18, top: activeRect.top + 1, width: 17, height: Math.max(14, activeRect.bottom - activeRect.top - 2) }}><ChevronDown className="h-3 w-3" /></button>
@@ -2457,13 +2345,18 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
 
 /** Define the summary tables of a big table: group-by columns, with dates at a level. */
 function AggregationsPanel({ table, onClose }: { table: Table; onClose: () => void }) {
-  const aggs = useStore(s => (s.wb.aggregations ?? []).filter(a => a.tableId === table.id));
+  // pick the list, then filter it: a selector that builds a new array each time re-renders forever
+  const all = useStore(s => s.wb.aggregations);
+  const aggs = useMemo(() => (all ?? []).filter(a => a.tableId === table.id), [all, table.id]);
   const cols = table.big!.columns;
   const [pick, setPick] = useState<Record<string, DateLevel | '' | undefined>>({});
   const chosen = Object.entries(pick).filter(([, v]) => v !== undefined);
   const save = (next: AggregationDef[]) => useStore.getState().commit('Summary tables', wb => ({ ...wb, aggregations: [...(wb.aggregations ?? []).filter(a => a.tableId !== table.id), ...next] }));
+  const keyOf = (g: AggregationDef['groupBy']) => g.map(x => `${x.column}|${x.dateLevel ?? ''}`).sort().join(',');
   const add = () => {
     if (!chosen.length) return;
+    const groupBy = chosen.map(([column, lv]) => ({ column, ...(lv ? { dateLevel: lv } : {}) }));
+    if (aggs.some(a => keyOf(a.groupBy) === keyOf(groupBy))) { useStore.getState().toast('That summary table is already there.', 'info'); setPick({}); return; }
     save([...aggs, { id: newId('agg'), tableId: table.id, groupBy: chosen.map(([column, lv]) => ({ column, ...(lv ? { dateLevel: lv } : {}) })) }]);
     setPick({});
   };
@@ -2471,11 +2364,12 @@ function AggregationsPanel({ table, onClose }: { table: Table; onClose: () => vo
   return (
     <div className="border-b border-slate-200 bg-white px-3 py-2 text-xs text-slate-700">
       <div className="mb-1.5 flex items-center gap-2">
-        <span className="font-semibold">Summary tables</span>
-        <span className="text-slate-500">A visual whose categories, filters and values all fit a summary reads it instead of every row. Built in DuckDB the first time a visual needs it.</span>
+        <span className="shrink-0 whitespace-nowrap font-semibold">Summary tables</span>
+        <span className="text-slate-500">Small ready-made totals of this table, such as sales by Region and Month. A chart, card or Ask question that only needs those totals reads the summary instead of all {table.big!.rows.toLocaleString()} rows, so it answers at once. MeeBI adds a few by itself; add your own below.</span>
         <div className="flex-1" />
         <button type="button" title="Close" onClick={onClose} className="rounded p-0.5 hover:bg-slate-100"><X className="h-3.5 w-3.5" /></button>
       </div>
+      {aggs.length === 0 && <div className="mb-1 rounded bg-slate-50 px-2 py-1 text-slate-500">No summary tables yet. Tick the columns you group by most, then Add summary.</div>}
       {aggs.map(a => (
         <div key={a.id} className="mb-1 flex items-center gap-2 rounded bg-slate-50 px-2 py-1">
           <Layers className="h-3 w-3 text-violet-600" /><span className="flex-1">Grouped by {describe(a)}</span>

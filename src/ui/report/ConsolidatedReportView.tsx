@@ -277,7 +277,7 @@ export function ConsolidatedReportView() {
             </div>
           </div>
         ) : (
-          <div className="w-full max-w-[1080px] consolidated-preview-container flex flex-col items-center">
+          <div className="w-max min-w-full consolidated-preview-container flex flex-col items-center">
             <ConsolidatedReportDoc
               wb={wb}
               model={model}

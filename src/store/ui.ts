@@ -68,6 +68,9 @@ interface UiState {
   close(): void;
   setTrace(t: UiState['traceCells'], arrows?: TraceArrow[] | null): void;
   setFormatPainter(s: UiState['formatPainter']): void;
+  /** Sum, count, min and max of the block selected in a big (DuckDB) table, worked out by the table view and shown on the status bar */
+  bigSelStats: { sheetId: string; count: number; nums: number; sum: number; min: number | null; max: number | null } | null;
+  setBigSelStats(s: UiState['bigSelStats']): void;
 }
 
 export const useUi = create<UiState>(set => ({
@@ -101,4 +104,6 @@ export const useUi = create<UiState>(set => ({
   close: () => { set({ dialog: null }); requestAnimationFrame(() => window.dispatchEvent(new Event('meebi:focus-grid'))); },
   setTrace: (traceCells, arrows = null) => set({ traceCells, arrows: traceCells ? arrows : null }),
   setFormatPainter: formatPainter => set({ formatPainter }),
+  bigSelStats: null,
+  setBigSelStats: bigSelStats => set({ bigSelStats }),
 }));

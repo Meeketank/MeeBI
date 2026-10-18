@@ -20,189 +20,97 @@ import { cx } from '../common';
 
 export { getPageLabel };
 
+/** Paper sizes in millimetres (portrait). "auto" prints on A4, the most common paper. */
+const PAPER_MM: Record<'a4' | 'letter' | 'legal', { w: number; h: number }> = {
+  a4: { w: 210, h: 297 },
+  letter: { w: 215.9, h: 279.4 },
+  legal: { w: 215.9, h: 355.6 },
+};
+export function paperSizeMm(paperFormat: 'a4' | 'letter' | 'legal' | 'auto' = 'auto') {
+  return PAPER_MM[paperFormat === 'auto' ? 'a4' : paperFormat];
+}
+const MM_PX = 96 / 25.4;
+
+/**
+ * Each report page is drawn at the exact size of the paper it prints on (portrait pages on the
+ * portrait paper, visual pages on the same paper turned sideways), so a page never spills its
+ * footer or half a chart onto the next sheet and no blank sheet is left at the end.
+ */
 export function getConsolidatedReportCss(
   paperFormat: 'a4' | 'letter' | 'legal' | 'auto' = 'auto',
   orientation: 'auto' | 'portrait' | 'landscape' = 'auto'
 ): string {
-  const sizeRule = paperFormat === 'letter' ? 'letter' : paperFormat === 'legal' ? 'legal' : paperFormat === 'a4' ? 'A4' : 'auto';
-  const portraitSize = sizeRule === 'auto' ? 'auto' : `${sizeRule} portrait`;
-  const landscapeSize = sizeRule === 'auto' ? 'landscape' : `${sizeRule} landscape`;
-  const mainSize = orientation === 'landscape' ? landscapeSize : (orientation === 'portrait' ? portraitSize : (sizeRule === 'auto' ? 'auto' : portraitSize));
-
+  const { w, h } = paperSizeMm(paperFormat);
+  // a hair under the paper's height, so rounding never pushes a page onto a second sheet
+  const fit = 0.6;
+  const portraitW = orientation === 'landscape' ? h : w;
+  const portraitH = orientation === 'landscape' ? w : h;
   return `
-  @page {
-    size: ${mainSize};
-    margin: 0mm !important;
-  }
-  @page landscape-page {
-    size: ${landscapeSize};
-    margin: 0mm !important;
-  }
+  @page { size: ${portraitW}mm ${portraitH}mm; margin: 0; }
+  @page landscape-page { size: ${h}mm ${w}mm; margin: 0; }
   .consolidated-report-doc *::-webkit-scrollbar,
-  .sheet-print *::-webkit-scrollbar,
-  .dossier-landscape *::-webkit-scrollbar,
-  .dossier-page *::-webkit-scrollbar {
-    display: none !important;
-    width: 0 !important;
-    height: 0 !important;
-  }
-  .consolidated-report-doc *,
-  .sheet-print *,
-  .dossier-landscape *,
-  .dossier-page * {
-    scrollbar-width: none !important;
-    -ms-overflow-style: none !important;
-  }
-  .consolidated-report-doc {
-    width: 100%;
-    margin: 0;
+  .sheet-print *::-webkit-scrollbar { display: none !important; width: 0 !important; height: 0 !important; }
+  .consolidated-report-doc *, .sheet-print * { scrollbar-width: none !important; -ms-overflow-style: none !important; }
+  .consolidated-report-doc { width: 100%; margin: 0; padding: 0; background: transparent; display: flex; flex-direction: column; align-items: center; }
+  .dossier-page, .dossier-landscape {
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+    background: #ffffff;
     padding: 0;
-    background: transparent;
-  }
-  .dossier-page {
-    page-break-after: always;
-    break-after: page;
-    page-break-inside: avoid !important;
-    break-inside: avoid !important;
-    width: 100%;
-    max-width: 820px;
-    min-height: 1060px;
-    height: 1060px;
-    display: flex;
-    flex-direction: column;
-    justify-content: space-between;
-    box-sizing: border-box;
-    background: #ffffff;
-    padding: 0 !important;
     margin: 0 auto 36px auto;
     box-shadow: 0 4px 18px rgba(0, 0, 0, 0.08);
     border: 1px solid #cbd5e1;
     border-radius: 6px;
     overflow: hidden;
     position: relative;
+    flex-shrink: 0;
+    break-inside: avoid;
+    page-break-inside: avoid;
   }
-  .dossier-landscape {
-    page: landscape-page;
-    page-break-after: always;
-    break-after: page;
-    page-break-inside: avoid !important;
-    break-inside: avoid !important;
-    width: 100%;
-    max-width: 1060px;
-    min-height: 720px;
-    height: 720px;
-    display: flex;
-    flex-direction: column;
-    justify-content: space-between;
-    box-sizing: border-box;
-    background: #ffffff;
-    padding: 0 !important;
-    margin: 0 auto 36px auto;
-    box-shadow: 0 4px 18px rgba(0, 0, 0, 0.08);
-    border: 1px solid #cbd5e1;
-    border-radius: 6px;
-    overflow: hidden;
-    position: relative;
-  }
+  .dossier-page { width: ${portraitW}mm; height: ${portraitH - fit}mm; }
+  .dossier-landscape { width: ${h}mm; height: ${w - fit}mm; }
+  .dossier-body { flex: 1 1 auto; min-height: 0; overflow: hidden; display: flex; flex-direction: column; box-sizing: border-box; }
   .dossier-header-first-page {
-    width: 100% !important;
-    height: 50px !important;
-    background-color: #f1f5f9 !important;
-    border-bottom: 2px solid #203650 !important;
-    display: flex !important;
-    align-items: center !important;
-    justify-content: space-between !important;
-    padding: 0 24px !important;
-    box-sizing: border-box !important;
-    margin: 0 !important;
-    flex-shrink: 0 !important;
-    -webkit-print-color-adjust: exact !important;
-    print-color-adjust: exact !important;
+    width: 100% !important; height: 50px !important; background-color: #f1f5f9 !important;
+    border-bottom: 2px solid #203650 !important; display: flex !important; align-items: center !important;
+    justify-content: space-between !important; padding: 0 24px !important; box-sizing: border-box !important;
+    margin: 0 !important; flex-shrink: 0 !important;
+    -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important;
   }
   .dossier-blue-footer {
-    width: 100% !important;
-    height: 26px !important;
-    background-color: #3270ec !important;
-    color: #ffffff !important;
-    display: flex !important;
-    align-items: center !important;
-    justify-content: flex-end !important;
-    padding: 0 24px !important;
-    font-family: 'Inter Variable', Inter, Arial, sans-serif !important;
-    font-size: 11px !important;
-    font-weight: bold !important;
-    margin-top: auto !important;
-    margin-bottom: 0 !important;
-    margin-left: 0 !important;
-    margin-right: 0 !important;
-    flex-shrink: 0 !important;
-    box-sizing: border-box !important;
-    -webkit-print-color-adjust: exact !important;
-    print-color-adjust: exact !important;
+    width: 100% !important; height: 26px !important; background-color: #3270ec !important; color: #ffffff !important;
+    display: flex !important; align-items: center !important; justify-content: flex-end !important;
+    padding: 0 24px !important; font-family: 'Inter Variable', Inter, Arial, sans-serif !important;
+    font-size: 11px !important; font-weight: bold !important; margin: auto 0 0 0 !important;
+    flex-shrink: 0 !important; box-sizing: border-box !important;
+    -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important;
   }
   @media print {
     html, body {
-      width: 100% !important;
-      height: 100% !important;
-      margin: 0 !important;
-      padding: 0 !important;
+      margin: 0 !important; padding: 0 !important; background: #ffffff !important;
       font-family: 'Inter Variable', Inter, Arial, sans-serif !important;
-      -webkit-print-color-adjust: exact !important;
-      print-color-adjust: exact !important;
-      background: #ffffff !important;
+      -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important;
     }
     .no-print { display: none !important; }
-    .dossier-page,
-    .dossier-landscape {
-      width: 100% !important;
-      max-width: 100% !important;
-      height: 100vh !important;
-      max-height: calc(100vh - 1px) !important;
-      min-height: 0 !important;
-      margin: 0 !important;
-      padding: 0 !important;
-      page-break-after: always !important;
-      break-after: page !important;
-      page-break-inside: avoid !important;
-      break-inside: avoid !important;
-      box-shadow: none !important;
-      border: none !important;
-      border-radius: 0 !important;
-      overflow: hidden !important;
-      display: flex !important;
-      flex-direction: column !important;
-      justify-content: space-between !important;
-      box-sizing: border-box !important;
+    .consolidated-report-doc { display: block !important; }
+    .dossier-page, .dossier-landscape {
+      margin: 0 !important; box-shadow: none !important; border: none !important; border-radius: 0 !important;
+      break-after: page !important; page-break-after: always !important;
     }
-    .dossier-landscape {
-      page: landscape-page !important;
-    }
-    .dossier-body {
-      flex: 1 1 auto !important;
-      min-height: 0 !important;
-      max-height: 100% !important;
-      overflow: hidden !important;
-      display: flex !important;
-      flex-direction: column !important;
-      box-sizing: border-box !important;
-      padding-top: 10px !important;
-      padding-bottom: 8px !important;
-    }
-    .dossier-header-first-page {
-      border-radius: 0 !important;
-      height: 48px !important;
-      flex-shrink: 0 !important;
-    }
-    .dossier-blue-footer {
-      border-radius: 0 !important;
-      height: 24px !important;
-      font-size: 10px !important;
-      margin-top: auto !important;
-      margin-bottom: 0 !important;
-      flex-shrink: 0 !important;
-    }
+    .dossier-landscape { page: landscape-page; }
+    /* no empty sheet after the last page */
+    .dossier-page:last-child, .dossier-landscape:last-child { break-after: auto !important; page-break-after: auto !important; }
   }
 `;
+}
+
+/** Height in CSS pixels left for a page's content below its title (used to decide what fits on each page). */
+export function contentBudgetPx(paperFormat: 'a4' | 'letter' | 'legal' | 'auto', landscape: boolean, withHeader: boolean): number {
+  const { w, h } = paperSizeMm(paperFormat);
+  const pageH = (landscape ? w : h) * MM_PX;
+  // header 50, footer 26, body padding 40, section title 54, and a small safety margin
+  return pageH - (withHeader ? 50 : 0) - 26 - 40 - 54 - 12;
 }
 
 export const CONSOLIDATED_REPORT_CSS = getConsolidatedReportCss();
@@ -415,6 +323,33 @@ export interface ConsolidatedReportDocProps {
   layoutOrientation?: 'auto' | 'portrait' | 'landscape';
 }
 
+/** One table's share of a schema page: a run of its columns (a long table carries on to the next page). */
+interface SchemaChunk {
+  table: Table;
+  rowCount: number;
+  totalCols: number;
+  start: number;
+  cols: { name: string; type: string; format: string; distinct: number; blank: number }[];
+}
+
+// approximate heights in CSS pixels, used to decide what fits on a page
+const SCHEMA_ROW = 33.5, SCHEMA_TABLE = 115, REL_ROW = 38, PIVOT_ROW = 33.5, PIVOT_HEAD = 72;
+const MAX_PIVOT_ROWS = 300;
+
+/** Fills pages with items of the given heights, never splitting an item. */
+function packByHeight<T>(items: T[], height: (t: T) => number, firstBudget: number, budget: number): T[][] {
+  const pages: T[][] = [];
+  let cur: T[] = [], left = firstBudget;
+  for (const it of items) {
+    const h = height(it);
+    if (cur.length && h > left) { pages.push(cur); cur = []; left = budget; }
+    cur.push(it);
+    left -= h;
+  }
+  if (cur.length) pages.push(cur);
+  return pages;
+}
+
 export function ConsolidatedReportDoc({
   wb,
   model,
@@ -469,22 +404,14 @@ export function ConsolidatedReportDoc({
       const batches = buildVisualBatches(contentVisuals);
       if (batches.length === 0) {
         list.push({
-          pageName: pg.name,
-          pageIndex: pi + 1,
-          batchIndex: 1,
-          totalBatches: 1,
-          filterText,
-          batch: { cards: [], charts: [] },
-          batchVisualCount: 0,
-          precomputed: {},
-          filtersMap: {},
+          pageName: pg.name, pageIndex: pi + 1, batchIndex: 1, totalBatches: 1, filterText,
+          batch: { cards: [], charts: [] }, batchVisualCount: 0, precomputed: {}, filtersMap: {},
         });
       } else {
         batches.forEach((b, bi) => {
           const precomputed: Record<string, QueryResult | null> = {};
           const filtersMap: Record<string, ReturnType<typeof effectiveFilters>> = {};
           const allBatchVisuals = [...b.cards, ...b.charts];
-
           for (const v of allBatchVisuals) {
             const eff = effectiveFilters(pg, v, undefined, undefined, report);
             filtersMap[v.id] = eff;
@@ -496,17 +423,9 @@ export function ConsolidatedReportDoc({
               precomputed[v.id] = null;
             }
           }
-
           list.push({
-            pageName: pg.name,
-            pageIndex: pi + 1,
-            batchIndex: bi + 1,
-            totalBatches: batches.length,
-            filterText,
-            batch: b,
-            batchVisualCount: allBatchVisuals.length,
-            precomputed,
-            filtersMap,
+            pageName: pg.name, pageIndex: pi + 1, batchIndex: bi + 1, totalBatches: batches.length, filterText,
+            batch: b, batchVisualCount: allBatchVisuals.length, precomputed, filtersMap,
           });
         });
       }
@@ -516,127 +435,171 @@ export function ConsolidatedReportDoc({
 
   const showAll = sectionFilter === 'all';
   const showSchema = sectionsConfig ? !!sectionsConfig.schema : (showAll || sectionFilter === 'schema');
-  const showRels = sectionsConfig ? !!sectionsConfig.relationships : (showAll || sectionFilter === 'relationships');
-  const showMeasures = sectionsConfig ? !!sectionsConfig.measures : (showAll || sectionFilter === 'measures');
+  const showRels = (sectionsConfig ? !!sectionsConfig.relationships : (showAll || sectionFilter === 'relationships')) && (wb.relationships?.length ?? 0) > 0;
+  const showMeasures = (sectionsConfig ? !!sectionsConfig.measures : (showAll || sectionFilter === 'measures')) && (wb.measures?.length ?? 0) > 0;
   const showPivots = sectionsConfig ? !!sectionsConfig.pivots : (showAll || sectionFilter === 'pivots');
   const showVisuals = sectionsConfig ? !!sectionsConfig.visuals : (showAll || sectionFilter === 'visuals');
   const showConclusion = sectionsConfig ? !!sectionsConfig.conclusion : (showAll || sectionFilter === 'conclusion');
 
-  // Total pages calculation for numbering, respecting sectionFilter and sectionsConfig
-  const totalPages = useMemo(() => {
-    let p = 0;
-    if (showSchema) p += 1;
-    if (showRels && wb.relationships && wb.relationships.length > 0) p += 1;
-    if (showMeasures && wb.measures && wb.measures.length > 0) p += 1;
-    if (showPivots) p += pivotResults.length;
-    if (showVisuals) p += Math.max(1, visualPages.length);
-    if (showConclusion) p += 1;
-    return Math.max(1, p);
-  }, [showSchema, showRels, showMeasures, showPivots, showVisuals, showConclusion, wb.relationships, wb.measures, pivotResults.length, visualPages.length]);
+  // The header goes on the very first page printed, whichever section that is
+  const firstSection = showSchema ? 'schema' : showRels ? 'rels' : showMeasures ? 'measures' : showPivots && pivotResults.length ? 'pivots' : showVisuals ? 'visuals' : 'conclusion';
+  const sideways = layoutOrientation === 'landscape';
+  const budget = (section: string) => ({
+    first: contentBudgetPx(paperFormat, sideways, includeFirstPageHeader && firstSection === section),
+    rest: contentBudgetPx(paperFormat, sideways, false),
+  });
+  const pageWidthPx = (sideways ? paperSizeMm(paperFormat).h : paperSizeMm(paperFormat).w) * (96 / 25.4);
+
+  // Section 1: every column of every table, flowing over as many pages as it needs
+  const schemaPages = useMemo(() => {
+    if (!showSchema) return [] as SchemaChunk[][];
+    const b = budget('schema');
+    const pages: SchemaChunk[][] = [];
+    let cur: SchemaChunk[] = [], left = b.first;
+    const turn = () => { pages.push(cur); cur = []; left = b.rest; };
+    for (const table of wb.tables) {
+      const ds = model.dataset(table.id);
+      const cols = ds ? ds.headers.map((name, i) => {
+        const st = computeColumnStats(ds, i);
+        return { name, type: ds.types[i] ?? 'string', format: ds.formats[i] ?? 'General', distinct: st.distinct, blank: st.blank };
+      }) : [];
+      let at = 0;
+      do {
+        let fit = Math.floor((left - SCHEMA_TABLE) / SCHEMA_ROW);
+        // start a fresh page rather than leave a stub of two or three rows
+        if (cur.length && fit < Math.min(4, cols.length - at)) { turn(); fit = Math.floor((left - SCHEMA_TABLE) / SCHEMA_ROW); }
+        const take = Math.max(1, Math.min(fit, cols.length - at));
+        cur.push({ table, rowCount: ds?.rowCount ?? 0, totalCols: cols.length, start: at, cols: cols.slice(at, at + take) });
+        left -= SCHEMA_TABLE + SCHEMA_ROW * take;
+        at += take;
+        if (at < cols.length) turn();
+      } while (at < cols.length);
+    }
+    if (cur.length || !pages.length) pages.push(cur);
+    return pages;
+  }, [showSchema, wb.tables, model, paperFormat, sideways, includeFirstPageHeader, firstSection]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Section 2: relationships, as many rows as fit on each page
+  const relPages = useMemo(() => {
+    if (!showRels) return [];
+    const b = budget('rels');
+    return packByHeight(wb.relationships.map((r, i) => ({ r, i })), () => REL_ROW, b.first - 50, b.rest - 50);
+  }, [showRels, wb.relationships, paperFormat, sideways, includeFirstPageHeader, firstSection]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Section 3: every measure; a card grows with its formula and description
+  const measurePages = useMemo(() => {
+    if (!showMeasures) return [];
+    const b = budget('measures');
+    const perLine = Math.max(40, Math.floor((pageWidthPx - 64 - 40) / 7.4));
+    const h = (m: Workbook['measures'][number]) =>
+      92 + Math.ceil(((m.formula ?? '').length + 9) / perLine) * 20 + (m.description ? Math.ceil(m.description.length / (perLine * 1.15)) * 18 + 8 : 0) + 16;
+    return packByHeight(wb.measures.map((m, i) => ({ m, i })), x => h(x.m), b.first, b.rest);
+  }, [showMeasures, wb.measures, paperFormat, sideways, includeFirstPageHeader, firstSection, pageWidthPx]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Section 4: each pivot on its own page(s); long pivots carry on with their headings repeated
+  const pivotPages = useMemo(() => {
+    if (!showPivots) return [];
+    const b = budget('pivots');
+    const out: { pivot: typeof pivotResults[number]['pivot']; res: typeof pivotResults[number]['res']; pidx: number; from: number; to: number; part: number; parts: number }[] = [];
+    let first = true;
+    pivotResults.forEach(({ pivot, res }, pidx) => {
+      const n = Math.min(res.rows.length, MAX_PIVOT_ROWS);
+      const firstFit = Math.max(1, Math.floor(((first ? b.first : b.rest) - PIVOT_HEAD) / PIVOT_ROW));
+      const restFit = Math.max(1, Math.floor((b.rest - PIVOT_HEAD) / PIVOT_ROW));
+      const ranges: [number, number][] = [];
+      if (n <= firstFit) ranges.push([0, n]);
+      else { ranges.push([0, firstFit]); for (let s = firstFit; s < n; s += restFit) ranges.push([s, Math.min(n, s + restFit)]); }
+      ranges.forEach(([from, to], k) => out.push({ pivot, res, pidx, from, to, part: k + 1, parts: ranges.length }));
+      first = false;
+    });
+    return out;
+  }, [showPivots, pivotResults, paperFormat, sideways, includeFirstPageHeader, firstSection]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const totalPages = Math.max(1,
+    schemaPages.length + relPages.length + measurePages.length + pivotPages.length
+    + (showVisuals ? visualPages.length : 0) + (showConclusion ? 1 : 0));
 
   let curPage = 1;
+  let headerDone = !includeFirstPageHeader;
+  const header = () => { if (headerDone) return null; headerDone = true; return renderConsolidatedHeader(docTitle); };
+  const footer = () => (showPageNumbers ? renderConsolidatedFooter(curPage++, totalPages, pageNumberFormat, splitRomanLimit, startPageNumber) : null);
+  const sectionTitle = (icon: React.ReactNode, title: string, right: React.ReactNode) => (
+    <div className="mb-4 flex items-center justify-between border-b-2 border-[#203650] pb-2 shrink-0">
+      <h3 className="text-lg font-bold text-[#203650] flex items-center gap-2">{icon}{title}</h3>
+      <span className="text-xs font-semibold text-slate-500">{right}</span>
+    </div>
+  );
+  const cont = (k: number, n: number) => (n > 1 ? ` (${k} of ${n})` : '');
 
   return (
     <div className="consolidated-report-doc font-sans text-slate-900 bg-transparent">
       <style>{getConsolidatedReportCss(paperFormat, layoutOrientation)}</style>
 
       {/* SECTION 1: Data Tab / Schema - Column | Type | Format | Distinct | Blank */}
-      {showSchema && (
-        <div className="dossier-page">
-          {includeFirstPageHeader && renderConsolidatedHeader(docTitle)}
-          <div className="dossier-body flex-1 px-8 py-5 flex flex-col justify-start min-h-0 overflow-hidden box-border">
-            <div className="mb-4 flex items-center justify-between border-b-2 border-[#203650] pb-2 shrink-0">
-              <h3 className="text-lg font-bold text-[#203650] flex items-center gap-2">
-                <Database className="h-5 w-5 text-[#265EE1]" />
-                1. Data Overview & Table Schema
-              </h3>
-              <span className="text-xs font-semibold text-slate-500">{wb.tables.length} Tables Registered</span>
-            </div>
-            <div className="space-y-6 overflow-hidden">
-              {wb.tables.map((table: Table) => {
-                const ds = model.dataset(table.id);
-                const cols = ds ? ds.headers.map((name, i) => {
-                  const stats = computeColumnStats(ds, i);
-                  return {
-                    name,
-                    type: ds.types[i] ?? 'string',
-                    format: ds.formats[i] ?? 'General',
-                    distinct: stats.distinct,
-                    blank: stats.blank,
-                  };
-                }) : [];
-                const displayedCols = cols.slice(0, 20);
-                return (
-                  <div key={table.id} className="border border-slate-200 rounded-lg p-4 bg-white shadow-sm overflow-hidden">
-                    <div className="flex justify-between items-center mb-3">
-                      <div>
-                        <span className="font-bold text-[#203650] text-sm">{table.name}</span>
-                        <span className="ml-2 text-xs text-slate-500 font-medium">
-                          ({ds?.rowCount.toLocaleString() ?? 0} rows, {cols.length} variables)
-                        </span>
-                      </div>
+      {schemaPages.map((chunks, si) => (
+        <div key={`schema-${si}`} className="dossier-page">
+          {header()}
+          <div className="dossier-body px-8 py-5 justify-start">
+            {sectionTitle(<Database className="h-5 w-5 text-[#265EE1]" />, `1. Data Overview & Table Schema${cont(si + 1, schemaPages.length)}`, `${wb.tables.length} Tables Registered`)}
+            <div className="space-y-6">
+              {chunks.length === 0 && <div className="p-8 text-center text-xs italic text-slate-400">No tables in this workbook yet.</div>}
+              {chunks.map(ch => (
+                <div key={`${ch.table.id}-${ch.start}`} className="border border-slate-200 rounded-lg p-4 bg-white shadow-sm">
+                  <div className="flex justify-between items-center mb-3">
+                    <div>
+                      <span className="font-bold text-[#203650] text-sm">{ch.table.name}</span>
+                      <span className="ml-2 text-xs text-slate-500 font-medium">
+                        ({ch.rowCount.toLocaleString()} rows, {ch.totalCols} variables)
+                      </span>
                     </div>
-                    <table className="w-full text-left text-xs border-collapse">
-                      <thead>
-                        <tr className="bg-slate-100 text-slate-700">
-                          <th className="p-2.5 border border-slate-200 font-bold">Column</th>
-                          <th className="p-2.5 border border-slate-200 font-bold">Type</th>
-                          <th className="p-2.5 border border-slate-200 font-bold">Format</th>
-                          <th className="p-2.5 border border-slate-200 font-bold text-right">Distinct</th>
-                          <th className="p-2.5 border border-slate-200 font-bold text-right">Blank</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {displayedCols.map(c => (
-                          <tr key={c.name} className="even:bg-slate-50">
-                            <td className="p-2 border border-slate-200 font-mono font-semibold text-slate-800">{c.name}</td>
-                            <td className="p-2 border border-slate-200">
-                              <span className="px-1.5 py-0.5 rounded text-[11px] font-medium bg-blue-50 text-blue-700 border border-blue-200">
-                                {c.type}
-                              </span>
-                            </td>
-                            <td className="p-2 border border-slate-200 text-slate-600 font-mono text-[11px]">{c.format}</td>
-                            <td className="p-2 border border-slate-200 font-mono text-right font-semibold text-slate-800">
-                              {c.distinct.toLocaleString()}
-                            </td>
-                            <td className="p-2 border border-slate-200 font-mono text-right">
-                              {c.blank > 0 ? (
-                                <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
-                                  {c.blank.toLocaleString()}
-                                </span>
-                              ) : (
-                                <span className="text-slate-400">0</span>
-                              )}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                    {cols.length > 20 && (
-                      <div className="mt-2 text-right text-[11px] text-slate-400 italic">
-                        Showing top 20 of {cols.length} total columns
-                      </div>
+                    {ch.totalCols > ch.cols.length && (
+                      <span className="text-[11px] text-slate-400">Columns {ch.start + 1} to {ch.start + ch.cols.length} of {ch.totalCols}{ch.start > 0 ? ' (continued)' : ''}</span>
                     )}
                   </div>
-                );
-              })}
+                  <table className="w-full text-left text-xs border-collapse" style={{ tableLayout: 'fixed' }}>
+                    <thead>
+                      <tr className="bg-slate-100 text-slate-700">
+                        <th className="p-2 border border-slate-200 font-bold" style={{ width: '34%' }}>Column</th>
+                        <th className="p-2 border border-slate-200 font-bold" style={{ width: '14%' }}>Type</th>
+                        <th className="p-2 border border-slate-200 font-bold" style={{ width: '24%' }}>Format</th>
+                        <th className="p-2 border border-slate-200 font-bold text-right" style={{ width: '14%' }}>Distinct</th>
+                        <th className="p-2 border border-slate-200 font-bold text-right" style={{ width: '14%' }}>Blank</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {ch.cols.map(c => (
+                        <tr key={c.name} className="even:bg-slate-50">
+                          <td className="p-2 border border-slate-200 font-mono font-semibold text-slate-800 truncate" title={c.name}>{c.name}</td>
+                          <td className="p-2 border border-slate-200">
+                            <span className="px-1.5 py-0.5 rounded text-[11px] font-medium bg-blue-50 text-blue-700 border border-blue-200">{c.type}</span>
+                          </td>
+                          <td className="p-2 border border-slate-200 text-slate-600 font-mono text-[11px] truncate">{c.format}</td>
+                          <td className="p-2 border border-slate-200 font-mono text-right font-semibold text-slate-800">{c.distinct.toLocaleString()}</td>
+                          <td className="p-2 border border-slate-200 font-mono text-right">
+                            {c.blank > 0 ? (
+                              <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">{c.blank.toLocaleString()}</span>
+                            ) : (
+                              <span className="text-slate-400">0</span>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ))}
             </div>
           </div>
-          {showPageNumbers && renderConsolidatedFooter(curPage++, totalPages, pageNumberFormat, splitRomanLimit, startPageNumber)}
+          {footer()}
         </div>
-      )}
+      ))}
 
       {/* SECTION 2: Data Model Relationships */}
-      {showRels && wb.relationships && wb.relationships.length > 0 && (
-        <div className="dossier-page">
-          <div className="dossier-body flex-1 px-8 py-5 flex flex-col justify-start min-h-0 overflow-hidden box-border">
-            <div className="mb-4 flex items-center justify-between border-b-2 border-[#203650] pb-2 shrink-0">
-              <h3 className="text-lg font-bold text-[#203650] flex items-center gap-2">
-                <GitBranch className="h-5 w-5 text-[#265EE1]" />
-                2. Data Model Relationships
-              </h3>
-              <span className="text-xs font-semibold text-slate-500">{wb.relationships.length} Relationships Active</span>
-            </div>
+      {relPages.map((rows, pi) => (
+        <div key={`rels-${pi}`} className="dossier-page">
+          {header()}
+          <div className="dossier-body px-8 py-5 justify-start">
+            {sectionTitle(<GitBranch className="h-5 w-5 text-[#265EE1]" />, `2. Data Model Relationships${cont(pi + 1, relPages.length)}`, `${wb.relationships.length} Relationships Active`)}
             <div className="border border-slate-200 rounded-lg overflow-hidden bg-white shadow-sm">
               <table className="w-full text-left text-xs border-collapse">
                 <thead>
@@ -651,7 +614,7 @@ export function ConsolidatedReportDoc({
                   </tr>
                 </thead>
                 <tbody>
-                  {wb.relationships.map((rel, ri) => {
+                  {rows.map(({ r: rel, i: ri }) => {
                     const fromT = model.table(rel.fromTable)?.name ?? rel.fromTable;
                     const toT = model.table(rel.toTable)?.name ?? rel.toTable;
                     return (
@@ -669,13 +632,11 @@ export function ConsolidatedReportDoc({
                           <span className="font-mono text-slate-700">{rel.toColumn}</span>
                         </td>
                         <td className="p-2.5 border border-slate-200 text-center">
-                          <span className="px-2 py-0.5 rounded text-[11px] font-medium bg-amber-50 text-amber-800 border border-amber-200">
-                            {rel.cardinality === 'oneToOne' ? '1 : 1' : rel.cardinality === 'manyToMany' ? '* : *' : '* : 1 (Many to One)'}
+                          <span className="px-2 py-0.5 rounded text-[11px] font-medium bg-amber-50 text-amber-800 border border-amber-200 whitespace-nowrap">
+                            {rel.cardinality === 'oneToOne' ? '1 : 1' : rel.cardinality === 'manyToMany' ? '* : *' : '* : 1'}
                           </span>
                         </td>
-                        <td className="p-2.5 border border-slate-200 text-center text-slate-600">
-                          {rel.crossFilter === 'both' ? 'Both (Bidirectional)' : 'Single'}
-                        </td>
+                        <td className="p-2.5 border border-slate-200 text-center text-slate-600">{rel.crossFilter === 'both' ? 'Both' : 'Single'}</td>
                         <td className="p-2.5 border border-slate-200 text-center">
                           <span className={cx('px-2 py-0.5 rounded text-[11px] font-semibold', rel.active ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-slate-100 text-slate-500')}>
                             {rel.active ? 'Active' : 'Inactive'}
@@ -688,120 +649,92 @@ export function ConsolidatedReportDoc({
               </table>
             </div>
           </div>
-          {showPageNumbers && renderConsolidatedFooter(curPage++, totalPages, pageNumberFormat, splitRomanLimit, startPageNumber)}
+          {footer()}
         </div>
-      )}
+      ))}
 
       {/* SECTION 3: Derived Models, Measures & Formulas */}
-      {showMeasures && wb.measures && wb.measures.length > 0 && (
-        <div className="dossier-page">
-          <div className="dossier-body flex-1 px-8 py-5 flex flex-col justify-start min-h-0 overflow-hidden box-border">
-            <div className="mb-4 flex items-center justify-between border-b-2 border-[#203650] pb-2 shrink-0">
-              <h3 className="text-lg font-bold text-[#203650] flex items-center gap-2">
-                <Calculator className="h-5 w-5 text-violet-600" />
-                3. Derived Measures & Calculated KPIs
-              </h3>
-              <span className="text-xs font-semibold text-slate-500">{wb.measures.length} Measures Defined</span>
-            </div>
-            <div className="space-y-4 overflow-hidden">
-              {wb.measures.slice(0, 8).map((m, mi) => {
+      {measurePages.map((items, pi) => (
+        <div key={`measures-${pi}`} className="dossier-page">
+          {header()}
+          <div className="dossier-body px-8 py-5 justify-start">
+            {sectionTitle(<Calculator className="h-5 w-5 text-violet-600" />, `3. Derived Measures & Calculated KPIs${cont(pi + 1, measurePages.length)}`, `${wb.measures.length} Measures Defined`)}
+            <div className="space-y-4">
+              {items.map(({ m, i: mi }) => {
                 const homeT = model.table(m.tableId)?.name ?? 'Model';
                 return (
                   <div key={m.id || mi} className="border border-slate-200 rounded-lg p-4 bg-white shadow-sm">
-                    <div className="flex items-center justify-between mb-2">
-                      <div className="flex items-center gap-2">
-                        <span className="font-bold text-sm text-[#203650]">{m.name}</span>
-                        <span className="px-2 py-0.5 rounded text-[11px] font-medium bg-violet-50 text-violet-700 border border-violet-200">
-                          Table: {homeT}
-                        </span>
-                        {m.format && (
-                          <span className="px-2 py-0.5 rounded text-[11px] font-mono text-slate-500 bg-slate-100 border border-slate-200">
-                            Format: {m.format}
-                          </span>
-                        )}
-                      </div>
+                    <div className="flex items-center gap-2 mb-2 flex-wrap">
+                      <span className="font-bold text-sm text-[#203650]">{m.name}</span>
+                      <span className="px-2 py-0.5 rounded text-[11px] font-medium bg-violet-50 text-violet-700 border border-violet-200">Table: {homeT}</span>
+                      {m.format && <span className="px-2 py-0.5 rounded text-[11px] font-mono text-slate-500 bg-slate-100 border border-slate-200">Format: {m.format}</span>}
                     </div>
-                    <div className="p-2.5 rounded bg-slate-900 text-slate-100 font-mono text-xs overflow-x-auto leading-relaxed">
+                    <div className="p-2.5 rounded bg-slate-900 text-slate-100 font-mono text-xs leading-relaxed break-all whitespace-pre-wrap">
                       <code className="text-emerald-400 font-bold">Formula: </code>
                       <code className="text-amber-300">{m.formula}</code>
                     </div>
-                    {m.description && (
-                      <p className="mt-2 text-xs text-slate-500 italic">{m.description}</p>
-                    )}
+                    {m.description && <p className="mt-2 text-xs text-slate-500 italic">{m.description}</p>}
                   </div>
                 );
               })}
             </div>
-            {wb.measures.length > 8 && (
-              <div className="mt-2 text-right text-[11px] text-slate-400 italic">
-                Showing top 8 of {wb.measures.length} measures
-              </div>
-            )}
           </div>
-          {showPageNumbers && renderConsolidatedFooter(curPage++, totalPages, pageNumberFormat, splitRomanLimit, startPageNumber)}
-        </div>
-      )}
-
-      {/* SECTION 4: Pivot Tables - Paginated into distinct page blocks */}
-      {showPivots && pivotResults.map(({ pivot, res }, pidx) => (
-        <div key={pivot.id || pidx} className="dossier-page">
-          <div className="dossier-body flex-1 px-8 py-5 flex flex-col justify-start min-h-0 overflow-hidden box-border">
-            <div className="mb-4 flex items-center justify-between border-b-2 border-[#203650] pb-2 shrink-0">
-              <h3 className="text-lg font-bold text-[#203650] flex items-center gap-2">
-                <Layers className="h-5 w-5 text-indigo-600" />
-                4. Pivot Tables: {pivot.name}
-              </h3>
-              <span className="text-xs font-semibold text-slate-500">
-                Pivot {pidx + 1} of {pivotResults.length} &bull; Source: {model.table(pivot.tableId)?.name ?? 'Table'}
-              </span>
-            </div>
-
-            <div className="border border-slate-200 rounded-lg p-4 bg-white shadow-sm overflow-hidden">
-              {res.error ? (
-                <div className="p-3 text-xs text-red-600 bg-red-50 rounded border border-red-200">{res.error}</div>
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-xs border-collapse">
-                    <thead>
-                      <tr className="bg-slate-100 text-slate-700">
-                        <th className="p-2.5 border border-slate-200 text-left font-bold">Category</th>
-                        {res.cols.map((col, ci) => (
-                          <th key={ci} className="p-2.5 border border-slate-200 text-right font-bold whitespace-nowrap">
-                            {formatCatKeys(col.keys) || 'Total'}
-                          </th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {res.rows.slice(0, 20).map((r, ri) => (
-                        <tr key={ri} className="even:bg-slate-50">
-                          <td className="p-2.5 border border-slate-200 font-medium text-slate-800 whitespace-nowrap">
-                            {formatCatKeys(r.keys) || 'All'}
-                          </td>
-                          {res.cols.map((_, ci) => {
-                            const v = res.cells[ri]?.[ci]?.[0];
-                            return (
-                              <td key={ci} className="p-2.5 border border-slate-200 text-right font-mono text-slate-700 whitespace-nowrap">
-                                {v !== null && v !== undefined ? formatValue(v).text : '-'}
-                              </td>
-                            );
-                          })}
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                  {res.rows.length > 20 && (
-                    <div className="mt-2 text-right text-[11px] text-slate-400 italic">
-                      Showing top 20 rows of {res.rows.length.toLocaleString()} total rows
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          </div>
-          {showPageNumbers && renderConsolidatedFooter(curPage++, totalPages, pageNumberFormat, splitRomanLimit, startPageNumber)}
+          {footer()}
         </div>
       ))}
+
+      {/* SECTION 4: Pivot Tables - each on its own page(s) */}
+      {pivotPages.map(({ pivot, res, pidx, from, to, part, parts }) => {
+        const many = res.cols.length > 6;
+        const cell = many ? 'p-1.5 text-[10px]' : 'p-2 whitespace-nowrap';
+        return (
+          <div key={`${pivot.id || pidx}-${part}`} className="dossier-page">
+            {header()}
+            <div className="dossier-body px-8 py-5 justify-start">
+              {sectionTitle(<Layers className="h-5 w-5 text-indigo-600" />, `4. Pivot Tables: ${pivot.name}${cont(part, parts)}`,
+                <>Pivot {pidx + 1} of {pivotResults.length} &bull; Source: {model.table(pivot.tableId)?.name ?? 'Table'}</>)}
+              <div className="border border-slate-200 rounded-lg p-4 bg-white shadow-sm">
+                {res.error ? (
+                  <div className="p-3 text-xs text-red-600 bg-red-50 rounded border border-red-200">{res.error}</div>
+                ) : (
+                  <>
+                    <table className="w-full text-xs border-collapse" style={many ? { tableLayout: 'fixed' } : undefined}>
+                      <thead>
+                        <tr className="bg-slate-100 text-slate-700">
+                          <th className={cx(cell, 'border border-slate-200 text-left font-bold')}>Category</th>
+                          {res.cols.map((col, ci) => (
+                            <th key={ci} className={cx(cell, 'border border-slate-200 text-right font-bold break-words')}>{formatCatKeys(col.keys) || 'Total'}</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {res.rows.slice(from, to).map((r, k) => {
+                          const ri = from + k;
+                          return (
+                            <tr key={ri} className="even:bg-slate-50">
+                              <td className={cx(cell, 'border border-slate-200 font-medium text-slate-800 break-words')}>{formatCatKeys(r.keys) || 'All'}</td>
+                              {res.cols.map((_, ci) => {
+                                const v = res.cells[ri]?.[ci]?.[0];
+                                return <td key={ci} className={cx(cell, 'border border-slate-200 text-right font-mono text-slate-700')}>{v !== null && v !== undefined ? formatValue(v).text : '-'}</td>;
+                              })}
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                    {part === parts && res.rows.length > MAX_PIVOT_ROWS && (
+                      <div className="mt-2 text-right text-[11px] text-slate-400 italic">
+                        Showing the first {MAX_PIVOT_ROWS} of {res.rows.length.toLocaleString()} rows
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
+            {footer()}
+          </div>
+        );
+      })}
 
       {/* SECTION 5: Report Visualizations */}
       {showVisuals && visualPages.map((item, idx) => {
@@ -809,6 +742,7 @@ export function ConsolidatedReportDoc({
         const pageCls = isPortrait ? 'dossier-page' : 'dossier-landscape';
         return (
           <div key={`${item.pageIndex}-${item.batchIndex}-${idx}`} className={pageCls}>
+            {header()}
             <div className="dossier-body flex-1 px-6 sm:px-8 py-3 sm:py-4 flex flex-col justify-between min-h-0 overflow-hidden box-border">
               <div className="mb-2 sm:mb-3 flex items-center justify-between border-b-2 border-[#203650] pb-2 shrink-0">
                 <div className="flex items-center gap-3">
@@ -909,7 +843,7 @@ export function ConsolidatedReportDoc({
                 </div>
               )}
             </div>
-            {showPageNumbers && renderConsolidatedFooter(curPage++, totalPages, pageNumberFormat, splitRomanLimit, startPageNumber)}
+            {footer()}
           </div>
         );
       })}
@@ -917,6 +851,7 @@ export function ConsolidatedReportDoc({
       {/* SECTION 6: Executive Conclusion & Analytics Summary */}
       {showConclusion && (
         <div className="dossier-page">
+          {header()}
           <div className="dossier-body flex-1 px-8 py-5 flex flex-col justify-start min-h-0 overflow-hidden box-border">
             <div className="mb-4 flex items-center justify-between border-b-2 border-[#203650] pb-2 shrink-0">
               <h3 className="text-lg font-bold text-[#203650] flex items-center gap-2">
@@ -1003,7 +938,7 @@ export function ConsolidatedReportDoc({
               </div>
             </div>
           </div>
-          {showPageNumbers && renderConsolidatedFooter(curPage++, totalPages, pageNumberFormat, splitRomanLimit, startPageNumber)}
+          {footer()}
         </div>
       )}
     </div>
