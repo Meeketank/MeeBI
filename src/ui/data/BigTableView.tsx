@@ -43,6 +43,8 @@ import { objectPanes, gridViewport } from '../grid/objectPanes';
 import { fitRowHeights, withRowHeights } from '../grid/autofit';
 import { rememberCopied } from '../grid/clipboard';
 import { OutlineMark } from '../grid/ExcelTools';
+import { STATUS_BAR_WIDGETS, detectSelectionScope, type StatusBarWidgetDef, type SelectionScopeInfo } from '../grid/statusBarStats';
+import { SaveDynamicKpiModal } from '../grid/SaveDynamicKpiModal';
 import { readableOn } from '../../engine/color';
 import { validationAt, checkValidation, errorStyleOf } from '../../engine/validation';
 import { bigRules, bigRuleStats, bigCellFormat, bigFormulaText } from './bigCondFormat';
@@ -1046,8 +1048,14 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
   }, [isActive, sel?.pos, sel?.col, activeText, canEdit, table.sheetId]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => { if (activeRef.current) setBigActive(null); }, []);
 
-  // the sum, average and count of the block, as on a sheet's status bar (evaluated via DuckDB over all rows)
-  const [blockStats, setBlockStats] = useState<{ count: number; nums: number; sum: number } | null>(null);
+  // the sum, average, count, min and max of the block, as on a sheet's status bar (evaluated via DuckDB over all rows)
+  const [blockStats, setBlockStats] = useState<{ count: number; nums: number; sum: number; min: number | null; max: number | null } | null>(null);
+  const [bigKpiModal, setBigKpiModal] = useState<{
+    widget: StatusBarWidgetDef;
+    scope: SelectionScopeInfo;
+    val: number | string | null;
+  } | null>(null);
+
   const rectKey = rect ? `${rect.r1},${rect.r2},${rect.c1},${rect.c2}|${version}` : '';
   useEffect(() => {
     setBlockStats(null);
@@ -1063,7 +1071,9 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
         const parts = cols.flatMap(c => [
           `COUNT(NULLIF(CAST(${qid(c.name)} AS VARCHAR), ''))`,
           `COUNT(TRY_CAST(${qid(c.name)} AS DOUBLE))`,
-          `COALESCE(SUM(TRY_CAST(${qid(c.name)} AS DOUBLE)), 0)`
+          `COALESCE(SUM(TRY_CAST(${qid(c.name)} AS DOUBLE)), 0)`,
+          `MIN(TRY_CAST(${qid(c.name)} AS DOUBLE))`,
+          `MAX(TRY_CAST(${qid(c.name)} AS DOUBLE))`
         ]);
 
         let f: import('../../engine/pipeline').Frame;
@@ -1081,10 +1091,24 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
             `SELECT ${parts.join(', ')} FROM (SELECT ${colList} FROM ${qid(big.view)}${whereSql}${orderSql} LIMIT ${subLimit} OFFSET ${subOffset}) AS sub`
           );
         }
-        const r = (f.rows[0] ?? []).map(v => Number(v ?? 0));
+        const r = (f.rows[0] ?? []).map(v => (v != null ? Number(v) : null));
         let count = 0, nums = 0, sum = 0;
-        for (let k = 0; k < cols.length; k++) { count += r[k * 3]; nums += r[k * 3 + 1]; sum += r[k * 3 + 2]; }
-        if (live) setBlockStats({ count, nums, sum });
+        let min: number | null = null;
+        let max: number | null = null;
+        for (let k = 0; k < cols.length; k++) {
+          count += Number(r[k * 5] ?? 0);
+          nums += Number(r[k * 5 + 1] ?? 0);
+          sum += Number(r[k * 5 + 2] ?? 0);
+          const cMin = r[k * 5 + 3];
+          const cMax = r[k * 5 + 4];
+          if (cMin !== null) {
+            min = min === null ? cMin : Math.min(min, cMin);
+          }
+          if (cMax !== null) {
+            max = max === null ? cMax : Math.max(max, cMax);
+          }
+        }
+        if (live) setBlockStats({ count, nums, sum, min, max });
       } catch { /* the bar stays empty on error */ }
     }, 150);
     return () => { live = false; clearTimeout(t); };
@@ -2247,9 +2271,117 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
       <div className="flex items-center gap-3 border-t border-slate-200 bg-slate-50 px-3 py-1 text-[11px] text-slate-500">
         <span>{sel ? `Row ${sheetRow(sel.pos).toLocaleString()} (record ${(sel.pos + 1).toLocaleString()} of ${total.toLocaleString()}) · ${big.columns[sel.col]?.name ?? ''}` : `${total.toLocaleString()} rows`}</span>
         {multi && rect && <span className="text-slate-600">{`${(Math.min(rect.r2, total - 1) - rect.r1 + 1).toLocaleString()} × ${Math.min(rect.c2, big.columns.length - 1) - rect.c1 + 1} selected`}</span>}
-        {blockStats && <span className="font-medium text-slate-700">{blockStats.nums ? `Sum ${formatValue(blockStats.sum, '#,##0.##').text} · Average ${formatValue(blockStats.sum / blockStats.nums, '#,##0.##').text} · ` : ''}Count {blockStats.count.toLocaleString()}</span>}
+        {blockStats && (
+          <div className="flex items-center gap-1.5 font-medium text-slate-700">
+            {blockStats.nums > 0 && (
+              <>
+                <button
+                  type="button"
+                  onContextMenu={e => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const s = storeSel();
+                    if (!s) return;
+                    const scope = detectSelectionScope(s, sheetOf ?? { id: table.sheetId, name: table.name, rows: [], colCount: big.columns.length, hiddenRows: {} } as any, table);
+                    const w = STATUS_BAR_WIDGETS.find(x => x.id === 'sum')!;
+                    setBigKpiModal({ widget: w, scope, val: blockStats.sum });
+                  }}
+                  className="rounded px-1 hover:bg-slate-200/80 cursor-context-menu"
+                  title="Right-click to save Sum as Dynamic KPI"
+                >
+                  Sum {formatValue(blockStats.sum, '#,##0.##').text}
+                </button>
+                <span>·</span>
+                <button
+                  type="button"
+                  onContextMenu={e => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const s = storeSel();
+                    if (!s) return;
+                    const scope = detectSelectionScope(s, sheetOf ?? { id: table.sheetId, name: table.name, rows: [], colCount: big.columns.length, hiddenRows: {} } as any, table);
+                    const w = STATUS_BAR_WIDGETS.find(x => x.id === 'average')!;
+                    setBigKpiModal({ widget: w, scope, val: blockStats.sum / blockStats.nums });
+                  }}
+                  className="rounded px-1 hover:bg-slate-200/80 cursor-context-menu"
+                  title="Right-click to save Average as Dynamic KPI"
+                >
+                  Average {formatValue(blockStats.sum / blockStats.nums, '#,##0.##').text}
+                </button>
+                <span>·</span>
+              </>
+            )}
+            <button
+              type="button"
+              onContextMenu={e => {
+                e.preventDefault();
+                e.stopPropagation();
+                const s = storeSel();
+                if (!s) return;
+                const scope = detectSelectionScope(s, sheetOf ?? { id: table.sheetId, name: table.name, rows: [], colCount: big.columns.length, hiddenRows: {} } as any, table);
+                const w = STATUS_BAR_WIDGETS.find(x => x.id === 'count')!;
+                setBigKpiModal({ widget: w, scope, val: blockStats.count });
+              }}
+              className="rounded px-1 hover:bg-slate-200/80 cursor-context-menu"
+              title="Right-click to save Count as Dynamic KPI"
+            >
+              Count {blockStats.count.toLocaleString()}
+            </button>
+            {blockStats.min !== null && (
+              <>
+                <span>·</span>
+                <button
+                  type="button"
+                  onContextMenu={e => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const s = storeSel();
+                    if (!s) return;
+                    const scope = detectSelectionScope(s, sheetOf ?? { id: table.sheetId, name: table.name, rows: [], colCount: big.columns.length, hiddenRows: {} } as any, table);
+                    const w = STATUS_BAR_WIDGETS.find(x => x.id === 'min')!;
+                    setBigKpiModal({ widget: w, scope, val: blockStats.min });
+                  }}
+                  className="rounded px-1 hover:bg-slate-200/80 cursor-context-menu"
+                  title="Right-click to save Min as Dynamic KPI"
+                >
+                  Min {formatValue(blockStats.min, '#,##0.##').text}
+                </button>
+              </>
+            )}
+            {blockStats.max !== null && (
+              <>
+                <span>·</span>
+                <button
+                  type="button"
+                  onContextMenu={e => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const s = storeSel();
+                    if (!s) return;
+                    const scope = detectSelectionScope(s, sheetOf ?? { id: table.sheetId, name: table.name, rows: [], colCount: big.columns.length, hiddenRows: {} } as any, table);
+                    const w = STATUS_BAR_WIDGETS.find(x => x.id === 'max')!;
+                    setBigKpiModal({ widget: w, scope, val: blockStats.max });
+                  }}
+                  className="rounded px-1 hover:bg-slate-200/80 cursor-context-menu"
+                  title="Right-click to save Max as Dynamic KPI"
+                >
+                  Max {formatValue(blockStats.max, '#,##0.##').text}
+                </button>
+              </>
+            )}
+          </div>
+        )}
         <span className="hidden sm:inline">{canEdit ? 'Double-click or type to edit · drag or Shift to select · Ctrl+C, Ctrl+V, Del, Ctrl+D · right-click for more' : big.inMemory ? 'Opening the rows…' : 'Read from the file: click a heading to sort'}</span>
       </div>
+
+      {bigKpiModal && (
+        <SaveDynamicKpiModal
+          widget={bigKpiModal.widget}
+          scope={bigKpiModal.scope}
+          currentValue={bigKpiModal.val}
+          onClose={() => setBigKpiModal(null)}
+        />
+      )}
       {activeDv && activeDv.rule.kind === 'list' && activeRect && !dvMenu && (
         <button type="button" aria-label="Show the list" title="Show the list (Alt+Down)" onMouseDown={e => { e.preventDefault(); e.stopPropagation(); openList(); }}
           className="fixed z-30 flex items-center justify-center border border-slate-400 bg-slate-100 text-slate-600 hover:bg-slate-200" style={{ left: activeRect.right - 18, top: activeRect.top + 1, width: 17, height: Math.max(14, activeRect.bottom - activeRect.top - 2) }}><ChevronDown className="h-3 w-3" /></button>

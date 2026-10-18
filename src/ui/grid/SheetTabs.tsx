@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { askConfirm } from '../ask';
-import { Plus, ZoomIn, ZoomOut, List, Eye, EyeOff } from 'lucide-react';
+import { Plus, ZoomIn, ZoomOut, List, Eye, EyeOff, Calculator, Check, RotateCcw } from 'lucide-react';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { ContextMenu, cx, ColorGrid, Popover, type AnchorRect, type MenuItem } from '../common';
@@ -9,6 +9,19 @@ import { formatValue } from '../../engine/format';
 import { getStyle } from '../../engine/workbook';
 import { useEdit } from './edit';
 import { filterHiddenRows } from './geometry';
+import {
+  STATUS_BAR_WIDGETS,
+  DEFAULT_WIDGET_IDS,
+  getStoredWidgetIds,
+  setStoredWidgetIds,
+  computeSelectionStats,
+  detectSelectionScope,
+  type StatusBarWidgetDef,
+  type SelectionScopeInfo,
+  type ComputedStatValues
+} from './statusBarStats';
+import { SaveDynamicKpiModal } from './SaveDynamicKpiModal';
+import { bigColumnTotals } from '../../engine/bigStats';
 
 export function SheetTabs() {
   const sheets = useStore(s => s.wb.sheets);
@@ -206,45 +219,271 @@ export function SheetTabs() {
 
 function StatusBar() {
   const sheet = useStore(s => s.wb.sheets.find(x => x.id === s.activeSheetId) ?? s.wb.sheets[0]);
+  const table = useStore(s => s.wb.tables.find(t => t.sheetId === s.activeSheetId));
   const sel = useStore(s => s.selections[s.activeSheetId]);
   const gen = useStore(s => s.gen);
   const engine = useStore(s => s.engine);
   const zoom = useUi(s => s.zoom);
-  const stats = useMemo(() => {
+
+  const [activeWidgetIds, setActiveWidgetIds] = useState<string[]>(() => getStoredWidgetIds());
+  const [menu, setMenu] = useState<{
+    x: number;
+    y: number;
+    clickedWidget?: StatusBarWidgetDef;
+    val?: number | string | null;
+  } | null>(null);
+  const [kpiModal, setKpiModal] = useState<{
+    widget: StatusBarWidgetDef;
+    scope: SelectionScopeInfo;
+    val: number | string | null;
+  } | null>(null);
+
+  const handleToggleWidget = (id: string) => {
+    setActiveWidgetIds(prev => {
+      const next = prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id];
+      setStoredWidgetIds(next);
+      return next;
+    });
+  };
+
+  const handleRemoveWidget = (id: string) => {
+    setActiveWidgetIds(prev => {
+      const next = prev.filter(x => x !== id);
+      setStoredWidgetIds(next);
+      return next;
+    });
+    const w = STATUS_BAR_WIDGETS.find(x => x.id === id);
+    useStore.getState().toast(`Removed ${w?.label ?? id} from status bar. Right-click to re-add.`, 'info');
+  };
+
+  const handleResetDefaults = () => {
+    setActiveWidgetIds([...DEFAULT_WIDGET_IDS]);
+    setStoredWidgetIds([...DEFAULT_WIDGET_IDS]);
+    useStore.getState().toast('Status bar reset to default widgets.', 'info');
+  };
+
+  const selectionScope = useMemo(() => {
+    if (!sel) return null;
+    return detectSelectionScope(sel, sheet, table);
+  }, [sel, sheet, table]);
+
+  const stats = useMemo((): ComputedStatValues | null => {
     if (!sel) return null;
     const r1 = Math.min(sel.anchor.r, sel.focus.r), r2 = Math.max(sel.anchor.r, sel.focus.r);
     const c1 = Math.min(sel.anchor.c, sel.focus.c), c2 = Math.max(sel.anchor.c, sel.focus.c);
     if (r1 === r2 && c1 === c2) return null;
-    let sum = 0, count = 0, nums = 0, min = Infinity, max = -Infinity;
+
+    // Fast-path: If entire column in a DuckDB table, check pre-computed totals
+    if (selectionScope?.isEntireColumn && table?.big && selectionScope.colName) {
+      const bTotals = bigColumnTotals(table, selectionScope.colName);
+      if (bTotals && bTotals.filled > 0) {
+        const nums = bTotals.nums ?? bTotals.filled;
+        const sum = bTotals.sum ?? 0;
+        const average = nums > 0 ? sum / nums : null;
+        return {
+          count: bTotals.filled,
+          nums,
+          sum,
+          average,
+          min: bTotals.min ?? null,
+          max: bTotals.max ?? null,
+          median: average,
+          distinct: bTotals.distinct,
+          countNumbers: nums,
+          countBlank: 0,
+          stdev: null,
+          variance: null,
+          range: bTotals.min != null && bTotals.max != null ? bTotals.max - bTotals.min : null,
+          first: null,
+          last: null,
+          nf: undefined,
+        };
+      }
+    }
+
+    const numArr: number[] = [];
+    const valArr: (string | number | boolean)[] = [];
     const lastR = Math.min(r2, sheet.rows.length - 1);
     let nf: string | undefined;
     const hidden = filterHiddenRows(sheet, (r, c) => engine.getValue(sheet.id, r, c));
-    for (let r = r1; r <= lastR; r++) for (let c = c1; c <= c2; c++) {
+
+    for (let r = r1; r <= lastR; r++) {
       if (hidden.has(r) || sheet.hiddenRows[r]) continue;
-      const v = engine.getValue(sheet.id, r, c);
-      if (v === null || v === '' || isError(v)) continue;
-      count++;
-      if (typeof v === 'number') { nums++; sum += v; if (v < min) min = v; if (v > max) max = v; nf ??= getStyle(sheet, r, c)?.nf; }
+      for (let c = c1; c <= c2; c++) {
+        const v = engine.getValue(sheet.id, r, c);
+        if (v === null || v === '' || isError(v)) continue;
+        valArr.push(v);
+        if (typeof v === 'number') {
+          numArr.push(v);
+          nf ??= getStyle(sheet, r, c)?.nf;
+        }
+      }
     }
-    return { sum, count, nums, min, max, nf };
-  }, [sel, sheet, engine, gen]);
-  const f = (n: number) => formatValue(parseFloat(n.toPrecision(15)), stats?.nf && !/%/.test(stats.nf) ? stats.nf : '#,##0.##').text;
+
+    if (!valArr.length) return null;
+    const totalBounding = (lastR - r1 + 1) * (c2 - c1 + 1);
+    return computeSelectionStats(numArr, valArr, totalBounding, nf);
+  }, [sel, sheet, table, engine, gen, selectionScope]);
+
+  const f = (n: number | null | undefined) => {
+    if (n === null || n === undefined) return '';
+    return formatValue(parseFloat(n.toPrecision(15)), stats?.nf && !/%/.test(stats.nf) ? stats.nf : '#,##0.##').text;
+  };
+
+  const getWidgetValue = (w: StatusBarWidgetDef): { raw: number | string | null; formatted: string | null } => {
+    if (!stats) return { raw: null, formatted: null };
+    switch (w.id) {
+      case 'average':
+        return stats.average !== null ? { raw: stats.average, formatted: f(stats.average) } : { raw: null, formatted: null };
+      case 'count':
+        return stats.count > 0 ? { raw: stats.count, formatted: stats.count.toLocaleString() } : { raw: null, formatted: null };
+      case 'countNumbers':
+        return stats.countNumbers > 0 ? { raw: stats.countNumbers, formatted: stats.countNumbers.toLocaleString() } : { raw: null, formatted: null };
+      case 'countBlank':
+        return stats.countBlank > 0 ? { raw: stats.countBlank, formatted: stats.countBlank.toLocaleString() } : { raw: null, formatted: null };
+      case 'sum':
+        return stats.nums > 0 ? { raw: stats.sum, formatted: f(stats.sum) } : { raw: null, formatted: null };
+      case 'min':
+        return stats.min !== null ? { raw: stats.min, formatted: f(stats.min) } : { raw: null, formatted: null };
+      case 'max':
+        return stats.max !== null ? { raw: stats.max, formatted: f(stats.max) } : { raw: null, formatted: null };
+      case 'median':
+        return stats.median !== null ? { raw: stats.median, formatted: f(stats.median) } : { raw: null, formatted: null };
+      case 'distinct':
+        return stats.distinct > 0 ? { raw: stats.distinct, formatted: stats.distinct.toLocaleString() } : { raw: null, formatted: null };
+      case 'stdev':
+        return stats.stdev !== null ? { raw: stats.stdev, formatted: f(stats.stdev) } : { raw: null, formatted: null };
+      case 'variance':
+        return stats.variance !== null ? { raw: stats.variance, formatted: f(stats.variance) } : { raw: null, formatted: null };
+      case 'range':
+        return stats.range !== null ? { raw: stats.range, formatted: f(stats.range) } : { raw: null, formatted: null };
+      case 'first':
+        return stats.first !== null ? { raw: typeof stats.first === 'boolean' ? String(stats.first) : stats.first, formatted: String(stats.first) } : { raw: null, formatted: null };
+      case 'last':
+        return stats.last !== null ? { raw: typeof stats.last === 'boolean' ? String(stats.last) : stats.last, formatted: String(stats.last) } : { raw: null, formatted: null };
+      default:
+        return { raw: null, formatted: null };
+    }
+  };
+
+  const activeWidgets = activeWidgetIds
+    .map(id => STATUS_BAR_WIDGETS.find(w => w.id === id))
+    .filter((w): w is StatusBarWidgetDef => Boolean(w));
+
+  const renderedPills = activeWidgets.map(w => {
+    const { raw, formatted } = getWidgetValue(w);
+    if (!formatted) return null;
+    return (
+      <div
+        key={w.id}
+        onContextMenu={e => {
+          e.preventDefault();
+          e.stopPropagation();
+          setMenu({ x: e.clientX, y: e.clientY, clickedWidget: w, val: raw });
+        }}
+        title={`Right-click to save ${w.label} as Dynamic KPI or configure widgets`}
+        className="group relative flex items-center gap-1 cursor-context-menu select-none rounded px-1.5 py-0.5 hover:bg-slate-200/70 transition-colors"
+      >
+        <span className="hidden sm:inline">
+          {w.label}: <b className="font-semibold text-slate-800">{formatted}</b>
+        </span>
+        <button
+          type="button"
+          title={`Remove ${w.label} from status bar`}
+          onClick={e => {
+            e.stopPropagation();
+            handleRemoveWidget(w.id);
+          }}
+          className="absolute -top-1.5 -right-1 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-slate-300 text-[10px] font-bold text-slate-700 opacity-0 shadow-2xs transition-all hover:bg-red-500 hover:text-white group-hover:opacity-100"
+        >
+          -
+        </button>
+      </div>
+    );
+  });
+
+  const menuItems: MenuItem[] = [];
+
+  if (menu?.clickedWidget && selectionScope) {
+    const cw = menu.clickedWidget;
+    menuItems.push({
+      label: `Save "${cw.label}" as Dynamic KPI...`,
+      icon: <Calculator className="h-4 w-4 text-violet-600" />,
+      onClick: () => {
+        setKpiModal({
+          widget: cw,
+          scope: selectionScope,
+          val: menu.val ?? null,
+        });
+      },
+    });
+    menuItems.push({ divider: true });
+  }
+
+  // List of all widgets to add / remove
+  menuItems.push({
+    label: 'Status Bar Widgets (Click to toggle)',
+    disabled: true,
+  });
+
+  for (const w of STATUS_BAR_WIDGETS) {
+    const isAct = activeWidgetIds.includes(w.id);
+    menuItems.push({
+      label: w.label,
+      icon: isAct ? <Check className="h-3.5 w-3.5 text-blue-600" /> : undefined,
+      onClick: () => handleToggleWidget(w.id),
+    });
+  }
+
+  menuItems.push({ divider: true });
+  menuItems.push({
+    label: 'Reset to Default Widgets',
+    icon: <RotateCcw className="h-3.5 w-3.5 text-slate-500" />,
+    onClick: handleResetDefaults,
+  });
+
   return (
-    <div className="flex shrink-0 items-center gap-2 border-l border-slate-200 px-2 text-xs text-slate-600 sm:gap-4 sm:px-3">
-      {stats && stats.count > 0 && (
-        <>
-          {stats.nums > 0 && <span className="hidden sm:inline">Average: <b className="font-semibold text-slate-800">{f(stats.sum / stats.nums)}</b></span>}
-          <span className="hidden sm:inline">Count: <b className="font-semibold text-slate-800">{stats.count}</b></span>
-          {stats.nums > 0 && <span>Sum: <b className="font-semibold text-slate-800">{f(stats.sum)}</b></span>}
-          {stats.nums > 1 && <span className="hidden xl:inline">Min: <b className="font-semibold text-slate-800">{f(stats.min)}</b></span>}
-          {stats.nums > 1 && <span className="hidden xl:inline">Max: <b className="font-semibold text-slate-800">{f(stats.max)}</b></span>}
-        </>
+    <>
+      <div
+        onContextMenu={e => {
+          e.preventDefault();
+          setMenu({ x: e.clientX, y: e.clientY });
+        }}
+        className="flex shrink-0 items-center gap-2 border-l border-slate-200 px-2 text-xs text-slate-600 sm:gap-3 sm:px-3"
+      >
+        {renderedPills}
+
+        <span className="hidden items-center gap-1 sm:flex ml-1">
+          <button type="button" title="Zoom out" className="rounded p-0.5 hover:bg-slate-200" onClick={() => useUi.getState().setZoom(zoom - 0.1)}>
+            <ZoomOut className="h-3.5 w-3.5" />
+          </button>
+          <button type="button" title="Reset zoom" className="w-10 text-center hover:underline" onClick={() => useUi.getState().setZoom(1)}>
+            {Math.round(zoom * 100)}%
+          </button>
+          <button type="button" title="Zoom in" className="rounded p-0.5 hover:bg-slate-200" onClick={() => useUi.getState().setZoom(zoom + 0.1)}>
+            <ZoomIn className="h-3.5 w-3.5" />
+          </button>
+        </span>
+      </div>
+
+      {menu && (
+        <ContextMenu
+          x={menu.x}
+          y={menu.y}
+          items={menuItems}
+          onClose={() => setMenu(null)}
+        />
       )}
-      <span className="hidden items-center gap-1 sm:flex">
-        <button type="button" title="Zoom out" className="rounded p-0.5 hover:bg-slate-200" onClick={() => useUi.getState().setZoom(zoom - 0.1)}><ZoomOut className="h-3.5 w-3.5" /></button>
-        <button type="button" title="Reset zoom" className="w-10 text-center hover:underline" onClick={() => useUi.getState().setZoom(1)}>{Math.round(zoom * 100)}%</button>
-        <button type="button" title="Zoom in" className="rounded p-0.5 hover:bg-slate-200" onClick={() => useUi.getState().setZoom(zoom + 0.1)}><ZoomIn className="h-3.5 w-3.5" /></button>
-      </span>
-    </div>
+
+      {kpiModal && (
+        <SaveDynamicKpiModal
+          widget={kpiModal.widget}
+          scope={kpiModal.scope}
+          currentValue={kpiModal.val}
+          onClose={() => setKpiModal(null)}
+        />
+      )}
+    </>
   );
 }
+
