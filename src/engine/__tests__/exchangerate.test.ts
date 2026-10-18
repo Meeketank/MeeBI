@@ -26,12 +26,12 @@ describe('EXCHANGERATE Formula and Currency Intelligence', () => {
   });
 
   it('computes crossRate for Rupee to Dollar and Dollar to Rupee using defaults or live rates', () => {
-    const rupeeToDollar = crossRate(undefined, 'Rupee', 'Dollar');
+    const rupeeToDollar = crossRate(undefined, 'Rupee', 'Dollar', true);
     expect(rupeeToDollar).not.toBeNull();
     expect(rupeeToDollar!).toBeLessThan(0.02);
     expect(rupeeToDollar!).toBeGreaterThan(0.01);
 
-    const dollarToRupee = crossRate(undefined, 'Dollar', 'Rupee');
+    const dollarToRupee = crossRate(undefined, 'Dollar', 'Rupee', true);
     expect(dollarToRupee).not.toBeNull();
     expect(dollarToRupee!).toBeGreaterThan(80);
     expect(dollarToRupee!).toBeLessThan(90);

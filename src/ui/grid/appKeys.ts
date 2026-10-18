@@ -66,8 +66,9 @@ export function appShortcut(e: { key: string; ctrlKey: boolean; metaKey: boolean
   if (ctrl && e.shiftKey && (lk === 'f' || lk === 'p')) return done(() => ui.open('formatCells'));
   if (ctrl && e.shiftKey && lk === 'g') return done(workbookStatistics);
   if (ctrl && !e.shiftKey && !e.altKey && lk === 'q') return done(() => ui.open('recommend'));
-  // zoom
-  if (ctrl && e.altKey && (k === '=' || k === '+')) return done(() => ui.setZoom(Math.min(4, Math.round((ui.zoom + 0.1) * 10) / 10)));
-  if (ctrl && e.altKey && k === '-') return done(() => ui.setZoom(Math.max(0.1, Math.round((ui.zoom - 0.1) * 10) / 10)));
+  // zoom: zoom in/out sheet cells (preventing browser full-page zoom)
+  if (ctrl && (k === '=' || k === '+' || k === 'Add')) return done(() => ui.setZoom(Math.min(3, Math.round((ui.zoom + 0.1) * 10) / 10)));
+  if (ctrl && (k === '-' || k === '_' || k === 'Subtract')) return done(() => ui.setZoom(Math.max(0.4, Math.round((ui.zoom - 0.1) * 10) / 10)));
+  if (ctrl && (k === '0' || k === 'Numpad0')) return done(() => ui.setZoom(1));
   return false;
 }

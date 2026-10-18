@@ -729,7 +729,7 @@ function nextSmallerLinear(needle: Value, arr: Value[]): number {
 def('VLOOKUP', eager(a => {
   const table = asMatrix(a[1]); const col = num(scalar(a[2]));
   const approx = a[3] === undefined || isMissing(scalar(a[3])) ? true : bool(scalar(a[3]));
-  if (col < 1 || col > table.w) return err('#REF!');
+  if (col < 1 || col > table.w) return err('#REF!', `Column index ${col} is outside the table range (range has ${table.w} column${table.w === 1 ? '' : 's'})`);
   const keys = table.rows.map(r => r[0]);
   return lift([a[0]], needle => {
     if (isError(needle)) return needle;
@@ -740,7 +740,7 @@ def('VLOOKUP', eager(a => {
 def('HLOOKUP', eager(a => {
   const table = asMatrix(a[1]); const row = num(scalar(a[2]));
   const approx = a[3] === undefined || isMissing(scalar(a[3])) ? true : bool(scalar(a[3]));
-  if (row < 1 || row > table.h) return err('#REF!');
+  if (row < 1 || row > table.h) return err('#REF!', `Row index ${row} is outside the table range (range has ${table.h} row${table.h === 1 ? '' : 's'})`);
   const keys = table.rows[0];
   return lift([a[0]], needle => {
     const i = approx ? lookupIndex(needle, keys, 1) : lookupIndex(needle, keys, typeof needle === 'string' && /[*?]/.test(needle) ? 2 : 0);

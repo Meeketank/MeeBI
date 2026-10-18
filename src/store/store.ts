@@ -883,8 +883,13 @@ export const useStore = create<Store>((set, get) => {
         if (msg) setTimeout(() => window.dispatchEvent(new CustomEvent('meebi:dv-alert', { detail: { style, title: dv.errorTitle, message: msg, sheetId, r, c, text } })));
       }
       if (get().clipboard) set({ clipboard: null });
-      if (!get().wb.fx && /\b(FXCONVERT|FXRATE|EXCHANGERATE|CURRENCYRATE|CONVERTCURRENCY|CURRENCYCONVERT)\(/i.test(text)) {
-        get().toast('Currency formulas need exchange rates. They are downloaded only when you ask.', 'info', { label: 'Download rates now', run: () => { void get().refreshFxRates(); } });
+      if (/\b(FXCONVERT|FXRATE|EXCHANGERATE|CURRENCYRATE|CONVERTCURRENCY|CURRENCYCONVERT)\(/i.test(text)) {
+        const fx = get().wb.fx;
+        const isStale = !fx || (Date.now() - Date.parse(fx.at)) > 24 * 3600 * 1000;
+        if (isStale) {
+          get().toast('Fetching recent live exchange rates...', 'info');
+          void get().refreshFxRates();
+        }
       }
       recordAction('setValue', [addrToA1(r, c), text], sheetId);
       get().commit('Edit cell', wb => {

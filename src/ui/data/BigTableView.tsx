@@ -640,6 +640,14 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
     if ((newRow || newCol) && text.trim() === '') return;
     const toast = useStore.getState().toast;
     const formula = text.startsWith('=') && text.trim().length > 1;
+    if (formula && /\b(FXCONVERT|FXRATE|EXCHANGERATE|CURRENCYRATE|CONVERTCURRENCY|CURRENCYCONVERT)\(/i.test(text)) {
+      const fx = useStore.getState().wb.fx;
+      const isStale = !fx || (Date.now() - Date.parse(fx.at)) > 24 * 3600 * 1000;
+      if (isStale) {
+        useStore.getState().toast('Fetching recent live exchange rates...', 'info');
+        void useStore.getState().refreshFxRates();
+      }
+    }
     // a formula typed in the empty column next to the data works for every row, as a table's calculated column does
     if (formula && newCol && !newRow && !('error' in formulaToSql(text, big.columns.map(c => c.name)))) {
       await makeFormulaColumn(freeName(table, 'Column'), text);

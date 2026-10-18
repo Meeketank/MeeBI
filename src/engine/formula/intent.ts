@@ -147,8 +147,8 @@ const BASE_INTENTS: Intent[] = [
   { fn: 'NPER', words: ['number of periods', 'how many payments', 'how many months to pay'], why: 'Number of payment periods', example: '=NPER(9%/12, -10000, 500000)' },
   { fn: 'SLN', words: ['depreciation', 'straight line', 'straight line depreciation'], why: 'Straight-line depreciation', example: '=SLN(100000, 10000, 5)' },
   // currency (MeeBI)
-  { fn: 'EXCHANGERATE', words: ['exchange rate', 'exhcange rate', 'exchangerate', 'currency rate', 'dollar to rupee', 'rupee to dollar', 'fx rate', 'conversion rate', 'convert currency', 'forex rate', 'rate of dollar', 'inr to usd', 'usd to inr'], why: 'Exchange rate between currencies (e.g. Rupee, Dollar) or converts an amount', example: '=EXCHANGERATE("Rupee", "Dollar")' },
-  { fn: 'FXCONVERT', words: ['convert currency', 'currency conversion', 'euro to dollar', 'forex', 'exchange', 'convert money', 'in dollars', 'in rupees', 'currency'], why: 'Converts an amount between currencies (rates refresh when you ask)', example: '=EXCHANGERATE(B2, "Dollar", "Rupee")' },
+  { fn: 'FXCONVERT', words: ['dollar to rupee', 'convert currency', 'currency conversion', 'euro to dollar', 'forex', 'exchange', 'convert money', 'in dollars', 'in rupees', 'currency'], why: 'Converts an amount between currencies (rates refresh when you ask)', example: '=EXCHANGERATE(B2, "Dollar", "Rupee")' },
+  { fn: 'EXCHANGERATE', words: ['exchange rate', 'exhcange rate', 'exchangerate', 'currency rate', 'rupee to dollar', 'fx rate', 'conversion rate', 'convert currency', 'forex rate', 'rate of dollar', 'inr to usd', 'usd to inr'], why: 'Exchange rate between currencies (e.g. Rupee, Dollar) or converts an amount', example: '=EXCHANGERATE("Rupee", "Dollar")' },
   { fn: 'FXRATE', words: ['fx rate', 'conversion rate', 'currency rate', 'forex rate'], why: 'Exchange rate between two currencies', example: '=EXCHANGERATE("USD", "INR")' },
   // information
   { fn: 'ISBLANK', words: ['is empty', 'is blank', 'blank check', 'empty check', 'check empty'], why: 'TRUE if the cell is empty', example: '=ISBLANK(A2)' },

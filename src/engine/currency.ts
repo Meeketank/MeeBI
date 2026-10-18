@@ -200,7 +200,7 @@ export function isCurrencyName(input: unknown): boolean {
 }
 
 /** Cross rate between two currencies from a rates table (units of `to` per 1 `from`). */
-export function crossRate(fx: FxRates | undefined, from: unknown, to: unknown): number | null {
+export function crossRate(fx: FxRates | undefined, from: unknown, to: unknown, allowFallback = false): number | null {
   const f = normalizeCurrencyCode(from);
   const t = normalizeCurrencyCode(to);
   if (!f || !t) return null;
@@ -212,11 +212,13 @@ export function crossRate(fx: FxRates | undefined, from: unknown, to: unknown): 
     if (rf && rt) return rt / rf;
   }
 
-  // Fallback to baseline default rates if rates haven't been fetched yet
-  const baseF = DEFAULT_BASELINE_RATES[f];
-  const baseT = DEFAULT_BASELINE_RATES[t];
-  if (baseF && baseT) {
-    return baseT / baseF;
+  // Fallback to baseline default rates if permitted or if rates haven't been fetched yet
+  if (allowFallback) {
+    const baseF = DEFAULT_BASELINE_RATES[f];
+    const baseT = DEFAULT_BASELINE_RATES[t];
+    if (baseF && baseT) {
+      return baseT / baseF;
+    }
   }
 
   return null;

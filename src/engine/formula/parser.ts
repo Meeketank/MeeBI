@@ -193,7 +193,7 @@ export function tokenize(src: string): Token[] {
         i = end; continue;
       }
       if (src[j + 1] !== '!') {
-        if (src[j] === "'") { out.push({ t: 'name', v: name, s: src.slice(i, j + 1) }); i = j + 1; continue; }
+        if (src[j] === "'") { out.push({ t: 'str', v: name, s: src.slice(i, j + 1) }); i = j + 1; continue; }
         throw new FormulaSyntaxError('Expected ! after sheet name');
       }
       const r = readRef(src, j + 2, name);
