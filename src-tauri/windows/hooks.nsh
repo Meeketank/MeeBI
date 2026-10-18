@@ -4,13 +4,6 @@
 ; .ods, .csv, .tsv) get MeeBI added to their "Open with" list without taking over the default
 ; program, so Excel keeps opening them on double-click unless the user chooses otherwise.
 
-VIAddVersionKey "CompanyName" "Meeket Tank"
-VIAddVersionKey "FileDescription" "MeeBI - Modern Business Intelligence & Spreadsheets"
-VIAddVersionKey "LegalCopyright" "Copyright © Meeket Tank"
-VIAddVersionKey "ProductName" "MeeBI"
-VIAddVersionKey "Comments" "MeeBI by Meeket Tank"
-BrandingText "Meeket Tank - MeeBI"
-
 !macro MEEBI_OPENWITH EXT
   WriteRegStr SHCTX "Software\Classes\${EXT}\OpenWithProgids" "MeeBI.Data" ""
 !macroend

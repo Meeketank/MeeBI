@@ -284,7 +284,7 @@ interface Actions {
   addCustomFormula(f: Omit<CustomFormula, 'id'> & { id?: string }): CustomFormula;
   deleteCustomFormula(id: string): void;
   importCustomFormulas(imported: CustomFormula[]): number;
-  applyCustomFormula(id: string, targetTableId: string, outputColName: string): boolean;
+  applyCustomFormula(id: string, targetTableId: string, outputColName: string, placement?: 'single' | 'broadcast'): boolean;
 
   // pivots
   addPivot(tableId: string): void;
@@ -1824,7 +1824,7 @@ export const useStore = create<Store>((set, get) => {
       });
       return imported.length;
     },
-    applyCustomFormula(id, targetTableId, outputColName) {
+    applyCustomFormula(id, targetTableId, outputColName, placement = 'single') {
       const { wb, model } = get();
       const formula = (wb.customFormulas ?? []).find(f => f.id === id);
       if (!formula) return false;
@@ -1847,9 +1847,11 @@ export const useStore = create<Store>((set, get) => {
           const newCol = t.c2 + 1;
           const updates: CellUpdate[] = [{ r: t.headerRow, c: newCol, v: colName }];
           const tableRows = Math.max(1, t.endRow - t.headerRow);
-          const dataLen = res.isScalar ? tableRows : res.values.length;
+          const effectivePlacement = placement ?? formula.placement ?? 'single';
+          const shouldBroadcast = res.isScalar && effectivePlacement === 'broadcast';
+          const dataLen = shouldBroadcast ? tableRows : res.values.length;
           for (let r = 0; r < dataLen; r++) {
-            const rawVal = res.isScalar ? res.scalarResult : res.values[r];
+            const rawVal = shouldBroadcast ? res.scalarResult : res.values[r];
             const v: Raw = (rawVal === undefined || rawVal === null) ? null : rawVal;
             updates.push({ r: t.headerRow + 1 + r, c: newCol, v });
           }
@@ -1867,8 +1869,11 @@ export const useStore = create<Store>((set, get) => {
             tables: w.tables.map(x => (x.id === updatedTable.id ? updatedTable : x)),
           };
         });
+        const effectivePlacement = placement ?? formula.placement ?? 'single';
         const summaryMsg = res.isScalar
-          ? `Added calculated column "${colName}" with constant aggregate (${res.scalarResult ?? 0}).`
+          ? (effectivePlacement === 'broadcast'
+              ? `Added calculated column "${colName}" populated across all rows (${res.scalarResult ?? 0}).`
+              : `Added calculated column "${colName}" with 1 single cell answer (${res.scalarResult ?? 0}).`)
           : `Added calculated column "${colName}" (${res.values.length} rows calculated).`;
         get().toast(summaryMsg, 'success');
         return true;

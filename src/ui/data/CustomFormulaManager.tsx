@@ -100,6 +100,7 @@ function CustomFormulaManagerInner() {
 
   const [targetTableId, setTargetTableId] = useState<string>('');
   const [outputCol, setOutputCol] = useState('MyRoI');
+  const [scalarPlacement, setScalarPlacement] = useState<'single' | 'broadcast'>('single');
   const [previewResult, setPreviewResult] = useState<CustomFormulaResult | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
@@ -259,13 +260,14 @@ function CustomFormulaManagerInner() {
       params: activeParams,
       targetTableId: targetId || undefined,
       outputColumn: outputCol.trim() || formulaName.trim(),
+      placement: previewResult?.isScalar ? scalarPlacement : undefined,
       createdAt: new Date().toISOString(),
     };
 
     const saved = useStore.getState().addCustomFormula(newFormula);
 
     if (targetId) {
-      useStore.getState().applyCustomFormula(saved.id, targetId, newFormula.outputColumn || formulaName);
+      useStore.getState().applyCustomFormula(saved.id, targetId, newFormula.outputColumn || formulaName, scalarPlacement);
     }
   };
 
@@ -972,21 +974,75 @@ function CustomFormulaManagerInner() {
                     </div>
                   </div>
                   <div className="text-right text-xs text-emerald-100 max-w-xs">
-                    <span>Constant aggregate value. When saved, all <strong>{previewResult.rowCount.toLocaleString()}</strong> rows in target table column <code>"{outputCol || formulaName}"</code> will receive this calculated metric.</span>
+                    {scalarPlacement === 'single' ? (
+                      <span>Single cell answer. When saved, <strong>only 1 cell (Row 1)</strong> in target column <code>"{outputCol || formulaName}"</code> will receive this calculated metric.</span>
+                    ) : (
+                      <span>Broadcast across table. When saved, all <strong>{(previewResult.tableRowCount ?? previewResult.rowCount).toLocaleString()}</strong> rows in target column <code>"{outputCol || formulaName}"</code> will receive this calculated metric.</span>
+                    )}
                   </div>
                 </div>
 
-                {/* Row Broadcast Preview */}
-                <div className="bg-white/80 p-2.5 rounded-lg border border-blue-200/60 flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <span className="text-slate-600 font-medium">Row Data Preview (Broadcast across table):</span>
-                  <div className="flex flex-wrap gap-1.5 font-mono">
-                    {previewResult.values.slice(0, 6).map((v, i) => (
-                      <span key={i} className="px-2 py-0.5 rounded bg-blue-50 text-blue-900 border border-blue-200 font-semibold text-[11px]">
-                        R{i + 1}: {v !== null ? String(v) : 'null'}
-                      </span>
-                    ))}
-                    <span className="text-slate-400 text-xs self-center">... ({previewResult.rowCount.toLocaleString()} rows total)</span>
+                {/* Placement Options and Preview */}
+                <div className="bg-white/95 p-3 rounded-lg border border-blue-200 shadow-2xs space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-slate-800">
+                      Placement Option for Single Answer:
+                    </span>
+                    <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-xs font-semibold">
+                      <button
+                        type="button"
+                        onClick={() => setScalarPlacement('single')}
+                        className={cx(
+                          'px-3 py-1 rounded-md transition-all cursor-pointer flex items-center gap-1.5',
+                          scalarPlacement === 'single'
+                            ? 'bg-white text-blue-700 shadow-2xs font-bold'
+                            : 'text-slate-600 hover:text-slate-900'
+                        )}
+                      >
+                        <span>🔘 Single Cell (Row 1 Only)</span>
+                        <span className="text-[10px] bg-blue-50 text-blue-700 px-1.5 py-0.2 rounded border border-blue-100 font-bold">1 Cell</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setScalarPlacement('broadcast')}
+                        className={cx(
+                          'px-3 py-1 rounded-md transition-all cursor-pointer flex items-center gap-1.5',
+                          scalarPlacement === 'broadcast'
+                            ? 'bg-white text-emerald-700 shadow-2xs font-bold'
+                            : 'text-slate-600 hover:text-slate-900'
+                        )}
+                      >
+                        <span>Populate All Rows (Broadcast)</span>
+                        <span className="text-[10px] bg-emerald-50 text-emerald-700 px-1.5 py-0.2 rounded border border-emerald-100 font-bold">
+                          {(previewResult.tableRowCount ?? previewResult.rowCount).toLocaleString()} Rows
+                        </span>
+                      </button>
+                    </div>
                   </div>
+
+                  {scalarPlacement === 'single' ? (
+                    <div className="flex items-center gap-2.5 p-2.5 rounded-md bg-blue-50/70 border border-blue-200/80 text-xs">
+                      <span className="font-semibold text-blue-900">1 Cell Output Preview:</span>
+                      <span className="px-3 py-1 rounded-md bg-white text-blue-900 font-mono font-bold border border-blue-300 shadow-2xs text-sm">
+                        Row 1: {previewResult.scalarResult !== null && previewResult.scalarResult !== undefined ? String(previewResult.scalarResult) : 'null'}
+                      </span>
+                      <span className="text-slate-500 text-[11px]">
+                        (Row 1 has the answer; subsequent rows will remain blank/empty)
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs p-2 rounded-md bg-slate-50 border border-slate-200">
+                      <span className="text-slate-600 font-medium">Broadcast across all rows preview:</span>
+                      <div className="flex flex-wrap gap-1.5 font-mono">
+                        {[0, 1, 2, 3, 4, 5].map((i) => (
+                          <span key={i} className="px-2 py-0.5 rounded bg-blue-50 text-blue-900 border border-blue-200 font-semibold text-[11px]">
+                            R{i + 1}: {previewResult.scalarResult !== null && previewResult.scalarResult !== undefined ? String(previewResult.scalarResult) : 'null'}
+                          </span>
+                        ))}
+                        <span className="text-slate-400 text-xs self-center">... ({(previewResult.tableRowCount ?? previewResult.rowCount).toLocaleString()} rows total)</span>
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
             ) : (

@@ -807,6 +807,7 @@ export interface CustomFormula {
   params: CustomFormulaParam[];
   targetTableId?: string;     // target table for resulting column
   outputColumn?: string;      // name of the output calculated column
+  placement?: 'single' | 'broadcast';
   description?: string;
   createdAt?: string;
 }

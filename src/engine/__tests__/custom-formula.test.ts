@@ -150,9 +150,28 @@ describe('Custom Cross-Sheet Formulas', () => {
 
     const res = evaluateCustomFormula(formula, wb, model);
     expect(res.success).toBe(true);
-    expect(res.values[0]).toBe(1.1333);
-    expect(res.values[1]).toBe(1.1333);
-    expect(res.values[2]).toBe(1.1333);
+    expect(res.isScalar).toBe(true);
+    expect(res.rowCount).toBe(1);
+    expect(res.scalarResult).toBe(1.1333);
+    expect(res.values).toEqual([1.1333]);
+
+    // Combination 2: Single cell / aggregate on col 1 divided by multiple rows on col 2
+    // Cash total = 8500. Debt rows = [500, 5000, 2000].
+    // 8500 / 500 = 17, 8500 / 5000 = 1.7, 8500 / 2000 = 4.25
+    const f2: CustomFormula = {
+      id: 'f_scalar_over_rows',
+      name: 'TotalOverRows',
+      fn: 'divide',
+      rawExpression: '=TotalOverRows({sheet1[Cash], SUM}, {sheet2[Debt], R})',
+      params: [
+        { sheetOrTable: 'sheet1', column: 'Cash', selection: 'SUM' },
+        { sheetOrTable: 'sheet2', column: 'Debt', selection: 'R' },
+      ],
+    };
+    const res2 = evaluateCustomFormula(f2, wb, model);
+    expect(res2.success).toBe(true);
+    expect(res2.isScalar).toBeFalsy();
+    expect(res2.values).toEqual([17, 1.7, 4.25]);
   });
 
   it('evaluates colSumAdd and row divided by column sum', () => {

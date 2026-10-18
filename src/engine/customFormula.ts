@@ -2,7 +2,7 @@
 // Supports custom formulas like =MyROI({sheet1[Cash], R}, {sheet2[Debt], R})
 // and confidential encrypted .tank binary container import/export.
 
-import type { CustomFormula, CustomFormulaParam, Workbook } from './types';
+import type { CustomFormula, CustomFormulaFn, CustomFormulaParam, Workbook } from './types';
 import type { Model } from './model';
 import { colToLetters, lettersToCol } from './address';
 
@@ -323,6 +323,7 @@ export interface CustomFormulaResult {
   col2Count?: number;
   col2IsNumeric?: boolean;
   formulaDesc?: string;
+  tableRowCount?: number;
 }
 
 import { bigColumnTotals } from './bigStats';
@@ -432,78 +433,99 @@ export function evaluateCustomFormula(
   const effectiveRows2 = agg2Info.isBig ? agg2Info.count : (vals2.length || effectiveRows1);
   const totalRows = Math.max(effectiveRows1, effectiveRows2, 1);
 
-  // Case 1: Both parameters are column aggregate sums (or single aggregate parameter)
-  if (isAgg1 && (isAgg2 || !p2)) {
-    let scalarRes: number | null = 0;
-    if (!p2) {
-      scalarRes = formula.fn === 'delete' ? null : agg1;
-    } else {
-      switch (formula.fn) {
-        case 'colSumAdd':
-        case 'add':
-        case 'sum':
-          scalarRes = agg1 + agg2;
-          break;
-        case 'colSumSubtract':
-        case 'subtract':
-          scalarRes = agg1 - agg2;
-          break;
-        case 'multiply':
-          scalarRes = agg1 * agg2;
-          break;
-        case 'colSumRatio':
-        case 'divide':
-        case 'ratio':
-          scalarRes = agg2 !== 0 ? agg1 / agg2 : 0;
-          if (agg2 === 0) warning = warning || 'Denominator total is 0. Result is 0.';
-          break;
-        case 'pct':
-          scalarRes = agg2 !== 0 ? (agg1 / agg2) * 100 : 0;
-          if (agg2 === 0) warning = warning || 'Denominator total is 0. Result is 0%.';
-          break;
-        case 'diffPct':
-          scalarRes = agg2 !== 0 ? ((agg1 - agg2) / agg2) * 100 : 0;
-          break;
-        case 'avg':
-          scalarRes = (agg1 + agg2) / 2;
-          break;
-        case 'min':
-          scalarRes = Math.min(agg1, agg2);
-          break;
-        case 'max':
-          scalarRes = Math.max(agg1, agg2);
-          break;
-        case 'delete':
-          scalarRes = null;
-          break;
-        default:
-          scalarRes = agg2 !== 0 ? agg1 / agg2 : agg1 + agg2;
-          break;
-      }
+  // Parse explicit selected row indices for both parameters
+  const selRows1 = parseSelectionRows(p1.selection, totalRows);
+  const selRows2 = p2 ? parseSelectionRows(p2.selection, totalRows) : [];
+
+  const isScalar1 = isAgg1 || (selRows1.length === 1 && !forceColSum && p1.selection.trim().toUpperCase() !== 'R');
+  const isScalar2 = p2 ? (isAgg2 || (selRows2.length === 1 && !forceColSum && p2.selection.trim().toUpperCase() !== 'R')) : true;
+
+  // Single cell or aggregate scalar value for parameter 1
+  const singleVal1 = isAgg1
+    ? agg1
+    : (typeof vals1[selRows1[0]] === 'number'
+        ? (vals1[selRows1[0]] as number)
+        : parseFloat(String(vals1[selRows1[0]] ?? '0')) || 0);
+
+  // Single cell or aggregate scalar value for parameter 2
+  const singleVal2 = p2
+    ? (isAgg2
+        ? agg2
+        : (typeof vals2[selRows2[0]] === 'number'
+            ? (vals2[selRows2[0]] as number)
+            : parseFloat(String(vals2[selRows2[0]] ?? '0')) || 0))
+    : undefined;
+
+  const applyOp = (fn: CustomFormulaFn, n1: number, n2?: number): number | null => {
+    if (n2 === undefined) {
+      if (fn === 'delete') return null;
+      return n1;
     }
-    const finalVal = scalarRes !== null && !isNaN(scalarRes) ? Math.round(scalarRes * 10000) / 10000 : null;
-    const sampleLength = Math.min(totalRows, 100);
-    const results = Array.from({ length: sampleLength }, () => finalVal);
-    
-    const op1Label = isAgg1 ? (forceColSum ? 'SUM' : p1.selection.trim().toUpperCase()) : 'R';
-    const op2Label = p2 ? (isAgg2 ? (forceColSum ? 'SUM' : p2.selection.trim().toUpperCase()) : 'R') : '';
-    const formulaDesc = p2
-      ? `${op1Label}(${p1.column}) ${formula.fn === 'divide' || formula.fn === 'colSumRatio' ? '/' : formula.fn === 'multiply' ? '*' : formula.fn === 'subtract' || formula.fn === 'colSumSubtract' ? '-' : '+'} ${op2Label}(${p2.column})`
-      : `${op1Label}(${p1.column})`;
+    switch (fn) {
+      case 'colSumAdd':
+      case 'add':
+      case 'sum':
+        return n1 + n2;
+      case 'colSumSubtract':
+      case 'subtract':
+        return n1 - n2;
+      case 'multiply':
+        return n1 * n2;
+      case 'colSumRatio':
+      case 'divide':
+      case 'ratio':
+        if (n2 === 0) {
+          warning = warning || 'Denominator is 0. Result is 0.';
+          return 0;
+        }
+        return n1 / n2;
+      case 'pct':
+        if (n2 === 0) {
+          warning = warning || 'Denominator is 0. Result is 0%.';
+          return 0;
+        }
+        return (n1 / n2) * 100;
+      case 'diffPct':
+        if (n2 === 0) return 0;
+        return ((n1 - n2) / n2) * 100;
+      case 'avg':
+        return (n1 + n2) / 2;
+      case 'min':
+        return Math.min(n1, n2);
+      case 'max':
+        return Math.max(n1, n2);
+      case 'delete':
+        return null;
+      default:
+        return n2 !== 0 ? n1 / n2 : n1 + n2;
+    }
+  };
+
+  const op1Label = isAgg1 ? (forceColSum ? 'SUM' : p1.selection.trim().toUpperCase()) : (isScalar1 ? `Cell ${p1.selection}` : 'R');
+  const op2Label = p2 ? (isAgg2 ? (forceColSum ? 'SUM' : p2.selection.trim().toUpperCase()) : (isScalar2 ? `Cell ${p2.selection}` : 'R')) : '';
+  const formulaDesc = p2
+    ? `${op1Label}(${p1.column}) ${formula.fn === 'divide' || formula.fn === 'colSumRatio' ? '/' : formula.fn === 'multiply' ? '*' : formula.fn === 'subtract' || formula.fn === 'colSumSubtract' ? '-' : '+'} ${op2Label}(${p2.column})`
+    : `${op1Label}(${p1.column})`;
+
+  // Combination 1: One cell & One cell (or single cell parameter) -> Exactly 1 Cell as Answer
+  if (isScalar1 && isScalar2) {
+    const rawRes = applyOp(formula.fn, singleVal1, singleVal2);
+    const finalVal = rawRes !== null && !isNaN(rawRes) ? Math.round(rawRes * 10000) / 10000 : null;
 
     return {
       success: true,
-      values: results,
-      rowCount: totalRows,
+      values: [finalVal],
+      rowCount: 1,
+      tableRowCount: totalRows,
       warning,
       isScalar: true,
       scalarResult: finalVal,
-      col1Total: agg1,
+      col1Total: isAgg1 ? agg1 : singleVal1,
       col1Name: p1.column,
       col1Op: op1Label,
       col1Count: agg1Info.count,
       col1IsNumeric: agg1Info.isNumeric,
-      col2Total: p2 ? agg2 : undefined,
+      col2Total: p2 ? (isAgg2 ? agg2 : singleVal2) : undefined,
       col2Name: p2?.column,
       col2Op: op2Label,
       col2Count: p2 ? agg2Info.count : undefined,
@@ -512,82 +534,92 @@ export function evaluateCustomFormula(
     };
   }
 
-  // Case 2: Row-by-row or mixed (one aggregate column, one row-by-row)
-  const rows1 = new Set(parseSelectionRows(p1.selection, totalRows));
-  const rows2 = p2 ? new Set(parseSelectionRows(p2.selection, totalRows)) : rows1;
-  const results: (number | string | null)[] = [];
-
-  for (let i = 0; i < totalRows; i++) {
-    const included1 = isAgg1 ? true : rows1.has(i);
-    const included2 = p2 ? (isAgg2 ? true : rows2.has(i)) : true;
-
-    if (!included1 && !included2) {
-      results.push(null);
-      continue;
+  // Combination 2: Single cell 1 and Multiple rows 2 -> Broadcast cell 1 against each row of 2
+  if (isScalar1 && !isScalar2 && p2) {
+    const results: (number | string | null)[] = [];
+    for (let i = 0; i < selRows2.length; i++) {
+      const r = selRows2[i];
+      const raw2 = vals2[r];
+      const n2 = typeof raw2 === 'number' ? raw2 : parseFloat(String(raw2 ?? '0')) || 0;
+      const res = applyOp(formula.fn, singleVal1, n2);
+      results.push(res !== null && !isNaN(res) ? Math.round(res * 10000) / 10000 : null);
     }
-
-    const raw1 = vals1[i];
-    const n1 = isAgg1 ? agg1 : (typeof raw1 === 'number' ? raw1 : parseFloat(String(raw1 ?? '0')) || 0);
-
-    if (!p2) {
-      // Single parameter operations
-      if (formula.fn === 'delete') {
-        results.push(null);
-      } else {
-        results.push(n1);
-      }
-      continue;
-    }
-
-    const raw2 = vals2[i];
-    const n2 = isAgg2 ? agg2 : (typeof raw2 === 'number' ? raw2 : parseFloat(String(raw2 ?? '0')) || 0);
-
-    let res: number | null = 0;
-    switch (formula.fn) {
-      case 'colSumAdd':
-      case 'add':
-      case 'sum':
-        res = n1 + n2;
-        break;
-      case 'colSumSubtract':
-      case 'subtract':
-        res = n1 - n2;
-        break;
-      case 'multiply':
-        res = n1 * n2;
-        break;
-      case 'colSumRatio':
-      case 'divide':
-      case 'ratio':
-        res = n2 !== 0 ? n1 / n2 : 0;
-        break;
-      case 'pct':
-        res = n2 !== 0 ? (n1 / n2) * 100 : 0;
-        break;
-      case 'diffPct':
-        res = n2 !== 0 ? ((n1 - n2) / n2) * 100 : 0;
-        break;
-      case 'avg':
-        res = (n1 + n2) / 2;
-        break;
-      case 'min':
-        res = Math.min(n1, n2);
-        break;
-      case 'max':
-        res = Math.max(n1, n2);
-        break;
-      case 'delete':
-        res = null;
-        break;
-      default:
-        res = n2 !== 0 ? n1 / n2 : n1 + n2;
-        break;
-    }
-
-    results.push(res !== null && !isNaN(res) ? Math.round(res * 10000) / 10000 : null);
+    return {
+      success: true,
+      values: results,
+      rowCount: results.length,
+      warning,
+      formulaDesc,
+      col1Total: isAgg1 ? agg1 : singleVal1,
+      col1Name: p1.column,
+      col1Op: op1Label,
+      col2Total: isAgg2 ? agg2 : undefined,
+      col2Name: p2?.column,
+      col2Op: op2Label,
+    };
   }
 
-  return { success: true, values: results, rowCount: results.length };
+  // Combination 3: Multiple rows 1 and Single cell 2 -> Apply each row of 1 with cell 2
+  if (!isScalar1 && isScalar2 && p2) {
+    const results: (number | string | null)[] = [];
+    for (let i = 0; i < selRows1.length; i++) {
+      const r = selRows1[i];
+      const raw1 = vals1[r];
+      const n1 = typeof raw1 === 'number' ? raw1 : parseFloat(String(raw1 ?? '0')) || 0;
+      const res = applyOp(formula.fn, n1, singleVal2);
+      results.push(res !== null && !isNaN(res) ? Math.round(res * 10000) / 10000 : null);
+    }
+    return {
+      success: true,
+      values: results,
+      rowCount: results.length,
+      warning,
+      formulaDesc,
+      col1Total: isAgg1 ? agg1 : undefined,
+      col1Name: p1.column,
+      col1Op: op1Label,
+      col2Total: isAgg2 ? agg2 : singleVal2,
+      col2Name: p2?.column,
+      col2Op: op2Label,
+    };
+  }
+
+  // Combination 4: Multiple rows 1 and Multiple rows 2 (aligned row-by-row)
+  const isBothAllRows = p1.selection.trim().toUpperCase() === 'R' && (!p2 || p2.selection.trim().toUpperCase() === 'R');
+  const results: (number | string | null)[] = [];
+
+  if (isBothAllRows) {
+    for (let i = 0; i < totalRows; i++) {
+      const raw1 = vals1[i];
+      const n1 = typeof raw1 === 'number' ? raw1 : parseFloat(String(raw1 ?? '0')) || 0;
+      if (!p2) {
+        results.push(formula.fn === 'delete' ? null : n1);
+        continue;
+      }
+      const raw2 = vals2[i];
+      const n2 = typeof raw2 === 'number' ? raw2 : parseFloat(String(raw2 ?? '0')) || 0;
+      const res = applyOp(formula.fn, n1, n2);
+      results.push(res !== null && !isNaN(res) ? Math.round(res * 10000) / 10000 : null);
+    }
+  } else {
+    const maxLen = Math.max(selRows1.length, selRows2.length);
+    for (let k = 0; k < maxLen; k++) {
+      const r1 = selRows1[Math.min(k, selRows1.length - 1)];
+      const raw1 = vals1[r1];
+      const n1 = typeof raw1 === 'number' ? raw1 : parseFloat(String(raw1 ?? '0')) || 0;
+      if (!p2) {
+        results.push(formula.fn === 'delete' ? null : n1);
+        continue;
+      }
+      const r2 = selRows2[Math.min(k, selRows2.length - 1)];
+      const raw2 = vals2[r2];
+      const n2 = typeof raw2 === 'number' ? raw2 : parseFloat(String(raw2 ?? '0')) || 0;
+      const res = applyOp(formula.fn, n1, n2);
+      results.push(res !== null && !isNaN(res) ? Math.round(res * 10000) / 10000 : null);
+    }
+  }
+
+  return { success: true, values: results, rowCount: results.length, warning, formulaDesc };
 }
 
 // ── Confidential .tank Encrypted Binary Format ──────────────────────────────

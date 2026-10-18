@@ -150,7 +150,8 @@ export function DerivedKpiDialog({ onClose, payload }: { onClose: () => void; pa
         let colIdx = headerRow.findIndex(h => String(h ?? '').trim().toLowerCase() === colName.toLowerCase());
         if (colIdx >= 0) {
           const nums: number[] = [];
-          for (let r = table.headerRow + 1; r < tSheet.rows.length; r++) {
+          const maxR = Math.min(tSheet.rows.length, table.headerRow + 1 + 500);
+          for (let r = table.headerRow + 1; r < maxR; r++) {
             const v = tSheet.rows[r]?.[colIdx];
             const num = typeof v === 'number' ? v : parseFloat(String(v ?? ''));
             if (!isNaN(num) && isFinite(num)) nums.push(num);
@@ -166,7 +167,8 @@ export function DerivedKpiDialog({ onClose, payload }: { onClose: () => void; pa
       if (colIdx === -1 && /^[A-Za-z]+$/.test(colName)) colIdx = lettersToCol(colName);
       if (colIdx >= 0) {
         const nums: number[] = [];
-        for (let r = 1; r < sheet.rows.length; r++) {
+        const maxR = Math.min(sheet.rows.length, 501);
+        for (let r = 1; r < maxR; r++) {
           const v = sheet.rows[r]?.[colIdx];
           const num = typeof v === 'number' ? v : parseFloat(String(v ?? ''));
           if (!isNaN(num) && isFinite(num)) nums.push(num);
@@ -965,8 +967,8 @@ export function DerivedKpiDialog({ onClose, payload }: { onClose: () => void; pa
     const lastCloseBrace = textBefore.lastIndexOf('}');
     if (lastCloseBrace > lastOpenBrace) {
       // User has closed {...} and is typing arguments (e.g. after comma, or colon in range)
-      // e.g. "Sum({t_5m_sales_records[Order ID]}, " or "Sum({Sheet[Col]}, G2:"
-      const commaArgMatch = textBefore.match(/\{([^\[]+)\[([^\]\(\)]+)[^\]]*\}\s*,\s*([^,)]*)$/i);
+      // e.g. "SumAllC({Table[Col]}, " or "Sum({Sheet[Col]}, G2:"
+      const commaArgMatch = textBefore.match(/\{([^\[]+)\[([^\]\(\)]+)(?:\([^)]*\))?\]\}\s*,\s*([^,)]*)$/i);
       if (commaArgMatch) {
         const sheetPart = commaArgMatch[1].trim();
         const colPart = commaArgMatch[2].trim();
@@ -977,13 +979,15 @@ export function DerivedKpiDialog({ onClose, payload }: { onClose: () => void; pa
         const startR = meta.startRow;
         const endR = meta.endRow;
         const replaceStart = pos - typed.length;
+        const afterText = formula.slice(pos).trim();
+        const closing = afterText.startsWith(')') ? '' : ')';
 
         const results: Suggestion[] = [];
 
         if (typedTrimmed.endsWith(':')) {
           // Colon continuation: Suggest ending cell in column
           results.push({
-            insert: `${colL}${endR})`,
+            insert: `${colL}${endR}${closing}`,
             title: `${typed}${colL}${endR}`,
             detail: `End cell for column ${colL} (${colPart})`,
             badge: `Col ${colL} End`,
@@ -991,7 +995,7 @@ export function DerivedKpiDialog({ onClose, payload }: { onClose: () => void; pa
             replaceStart: pos,
           });
           results.push({
-            insert: `${colL}${meta.rowCount})`,
+            insert: `${colL}${meta.rowCount}${closing}`,
             title: `${typed}${colL}${meta.rowCount}`,
             detail: `Full column end row (${meta.rowCount} rows)`,
             badge: `Col ${colL} Max`,
@@ -999,9 +1003,11 @@ export function DerivedKpiDialog({ onClose, payload }: { onClose: () => void; pa
             replaceStart: pos,
           });
         } else {
-          // Suggest range, cells, first cell, SUM, R
+          const spacePrefix = typed.endsWith(' ') ? '' : typed ? ' ' : '';
+
+          // 1. Column ranges & cells
           results.push({
-            insert: `${typed.endsWith(' ') ? '' : typed ? ' ' : ''}${meta.defaultRange})`,
+            insert: `${spacePrefix}${meta.defaultRange}${closing}`,
             title: meta.defaultRange,
             detail: `Range for ${colPart} (${colL}${startR} to ${colL}${endR})`,
             badge: `Col ${colL} Range`,
@@ -1010,7 +1016,7 @@ export function DerivedKpiDialog({ onClose, payload }: { onClose: () => void; pa
           });
 
           results.push({
-            insert: `${typed.endsWith(' ') ? '' : typed ? ' ' : ''}${meta.defaultCells})`,
+            insert: `${spacePrefix}${meta.defaultCells}${closing}`,
             title: meta.defaultCells,
             detail: `Sample cells in column ${colL} (${colPart})`,
             badge: `Col ${colL} Cells`,
@@ -1019,7 +1025,7 @@ export function DerivedKpiDialog({ onClose, payload }: { onClose: () => void; pa
           });
 
           results.push({
-            insert: `${typed.endsWith(' ') ? '' : typed ? ' ' : ''}${colL}${startR})`,
+            insert: `${spacePrefix}${colL}${startR}${closing}`,
             title: `${colL}${startR}`,
             detail: `First data cell of ${colPart}`,
             badge: `Cell ${colL}${startR}`,
@@ -1028,7 +1034,7 @@ export function DerivedKpiDialog({ onClose, payload }: { onClose: () => void; pa
           });
 
           results.push({
-            insert: `${typed.endsWith(' ') ? '' : typed ? ' ' : ''}SUM)`,
+            insert: `${spacePrefix}SUM${closing}`,
             title: `SUM`,
             detail: `Sum of entire column ${colPart}`,
             badge: `Col Total`,
@@ -1037,7 +1043,7 @@ export function DerivedKpiDialog({ onClose, payload }: { onClose: () => void; pa
           });
 
           results.push({
-            insert: `${typed.endsWith(' ') ? '' : typed ? ' ' : ''}R)`,
+            insert: `${spacePrefix}R${closing}`,
             title: `R`,
             detail: `Full data rows (row-by-row)`,
             badge: `All Rows`,
@@ -1045,20 +1051,34 @@ export function DerivedKpiDialog({ onClose, payload }: { onClose: () => void; pa
             replaceStart,
           });
 
-          // Also suggest other columns if it's a multi-column formula
+          // 2. Next columns in the same table/sheet
           const target = sheetsAndColumns.find(s => s.name.toLowerCase() === sheetPart.toLowerCase()) || sheetsAndColumns[0];
           if (target) {
-            for (const otherCol of target.columns.slice(0, 5)) {
+            for (const otherCol of target.columns) {
               if (otherCol.name.toLowerCase() !== colPart.toLowerCase()) {
                 results.push({
-                  insert: `{${target.name}[${otherCol.name}]})`,
+                  insert: `${spacePrefix}{${target.name}[${otherCol.name}]}${closing}`,
                   title: `{${target.name}[${otherCol.name}]}`,
-                  detail: `Second column: ${otherCol.name}`,
-                  badge: 'Col Ref',
+                  detail: `Column: ${otherCol.name} (${otherCol.type})`,
+                  badge: otherCol.type === 'number' ? 'Num Col' : 'Column',
                   type: 'column',
                   replaceStart,
                 });
               }
+            }
+          }
+
+          // 3. Other tables & sheets
+          for (const sc of sheetsAndColumns) {
+            if (sc.name.toLowerCase() !== sheetPart.toLowerCase()) {
+              results.push({
+                insert: `${spacePrefix}{${sc.name}[`,
+                title: `{${sc.name}[...]}`,
+                detail: `${sc.isTable ? 'Table' : 'Sheet'}: ${sc.name} (${sc.columns.length} cols)`,
+                badge: sc.isTable ? 'Table' : 'Sheet',
+                type: 'sheet',
+                replaceStart,
+              });
             }
           }
         }
@@ -1129,7 +1149,7 @@ export function DerivedKpiDialog({ onClose, payload }: { onClose: () => void; pa
     const textAfter = formula.slice(pos);
 
     // 1. Check if user is typing after `{SheetOrTable[Col]}` and comma `,`
-    const commaArgMatch = textBefore.match(/\{([^\[]+)\[([^\]\(\)]+)[^\]]*\}\s*,\s*([^,)]*)$/i);
+    const commaArgMatch = textBefore.match(/\{([^\[]+)\[([^\]\(\)]+)(?:\([^)]*\))?\]\}\s*,\s*([^,)]*)$/i);
     if (commaArgMatch) {
       const sheetPart = commaArgMatch[1].trim();
       const colPart = commaArgMatch[2].trim();
@@ -1604,7 +1624,8 @@ export function DerivedKpiDialog({ onClose, payload }: { onClose: () => void; pa
             let maxVal = -Infinity;
             let minVal = Infinity;
             const unique = new Set<string>();
-            for (let r = 1; r < sheet.rows.length; r++) {
+            const maxR = Math.min(sheet.rows.length, 501);
+            for (let r = 1; r < maxR; r++) {
               const v = sheet.rows[r]?.[colIdx];
               if (v !== null && v !== undefined && String(v).trim() !== '') {
                 unique.add(String(v));
@@ -1940,7 +1961,7 @@ export function DerivedKpiDialog({ onClose, payload }: { onClose: () => void; pa
         )}
 
         <div className="relative">
-          <Field label="Formula" hint="Start typing { or column name to see recommendations">
+          <Field label="Formula" hint="Start typing { or column name to see recommendations" group>
             <div className="relative">
               {/* Ghost inline autosuggestion in light color */}
               {ghostSuggestion && (
@@ -1962,6 +1983,7 @@ export function DerivedKpiDialog({ onClose, payload }: { onClose: () => void; pa
               <input
                 ref={inputRef}
                 type="text"
+                spellCheck={false}
                 value={formula}
                 onFocus={e => {
                   setCursorPos(e.target.selectionStart ?? e.target.value.length);
@@ -1984,6 +2006,44 @@ export function DerivedKpiDialog({ onClose, payload }: { onClose: () => void; pa
                   ghostSuggestion ? 'bg-transparent' : 'bg-white'
                 )}
               />
+
+              {/* Autocomplete Recommendations Dropdown directly anchored to input */}
+              {suggestions.length > 0 && (
+                <div className="absolute z-50 left-0 right-0 top-full mt-1 max-h-72 overflow-y-auto rounded-lg border border-slate-200 bg-white shadow-xl dark:border-slate-700 dark:bg-slate-800 animate-in fade-in slide-in-from-top-1 duration-150">
+                  <div className="sticky top-0 z-10 bg-slate-50 px-3 py-1.5 text-[11px] font-semibold text-slate-500 border-b border-slate-100 dark:bg-slate-800/95 dark:border-slate-700 flex items-center justify-between backdrop-blur-sm">
+                    <span>Recommendations ({suggestions.length} available - scroll down to see all)</span>
+                    <span className="text-[10px] text-slate-400">Esc to dismiss</span>
+                  </div>
+                  <div className="py-1 divide-y divide-slate-100/60 dark:divide-slate-700/40">
+                    {suggestions.map((s, idx) => (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={() => applySuggestion(s)}
+                        className={cx(
+                          'w-full text-left px-3 py-2 text-xs flex items-center justify-between transition-colors',
+                          idx === selectedIndex
+                            ? 'bg-primary-50 text-primary-900 dark:bg-primary-950/50 dark:text-primary-200 font-medium'
+                            : 'text-slate-700 hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-slate-700/50'
+                        )}
+                      >
+                        <div className="flex items-center gap-2 truncate">
+                          {s.type === 'sheet' ? (
+                            <Layers className="h-3.5 w-3.5 text-blue-500 shrink-0" />
+                          ) : (
+                            <Table2 className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
+                          )}
+                          <span className="font-mono truncate">{s.title}</span>
+                          <span className="text-[11px] text-slate-400 truncate font-normal">({s.detail})</span>
+                        </div>
+                        <span className="text-[10px] px-1.5 py-0.5 rounded font-mono bg-slate-100 text-slate-600 dark:bg-slate-700 dark:text-slate-300 shrink-0">
+                          {s.badge}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Clickable Ghost Recommendation Pill */}
@@ -2016,44 +2076,6 @@ export function DerivedKpiDialog({ onClose, payload }: { onClose: () => void; pa
               </div>
             )}
           </Field>
-
-          {/* Autocomplete Recommendations Dropdown */}
-          {suggestions.length > 0 && (
-            <div className="absolute z-50 left-0 right-0 mt-1 max-h-80 overflow-y-auto rounded-lg border border-slate-200 bg-white shadow-xl dark:border-slate-700 dark:bg-slate-800 animate-in fade-in slide-in-from-top-1 duration-150">
-              <div className="sticky top-0 z-10 bg-slate-50 px-3 py-1.5 text-[11px] font-semibold text-slate-500 border-b border-slate-100 dark:bg-slate-800/95 dark:border-slate-700 flex items-center justify-between backdrop-blur-sm">
-                <span>Recommendations ({suggestions.length} available - scroll down to see all)</span>
-                <span className="text-[10px] text-slate-400">Esc to dismiss</span>
-              </div>
-              <div className="py-1 divide-y divide-slate-100/60 dark:divide-slate-700/40">
-                {suggestions.map((s, idx) => (
-                  <button
-                    key={idx}
-                    type="button"
-                    onClick={() => applySuggestion(s)}
-                    className={cx(
-                      'w-full text-left px-3 py-2 text-xs flex items-center justify-between transition-colors',
-                      idx === selectedIndex
-                        ? 'bg-primary-50 text-primary-900 dark:bg-primary-950/50 dark:text-primary-200 font-medium'
-                        : 'text-slate-700 hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-slate-700/50'
-                    )}
-                  >
-                    <div className="flex items-center gap-2 truncate">
-                      {s.type === 'sheet' ? (
-                        <Layers className="h-3.5 w-3.5 text-blue-500 shrink-0" />
-                      ) : (
-                        <Table2 className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
-                      )}
-                      <span className="font-mono truncate">{s.title}</span>
-                      <span className="text-[11px] text-slate-400 truncate font-normal">({s.detail})</span>
-                    </div>
-                    <span className="text-[10px] px-1.5 py-0.5 rounded font-mono bg-slate-100 text-slate-600 dark:bg-slate-700 dark:text-slate-300 shrink-0">
-                      {s.badge}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
 
           {/* Quick Modern Formula Chips */}
           <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
