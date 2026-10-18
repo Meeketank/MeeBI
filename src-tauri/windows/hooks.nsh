@@ -16,11 +16,13 @@
   ; Check if an existing installation of MeeBI is detected
   ${If} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
     MessageBox MB_YESNOCANCEL|MB_ICONQUESTION \
-      "MeeBI is already installed on your system in:$\r$\n$INSTDIR$\r$\n$\r$\nChoose an option to proceed:$\r$\n$\r$\n• Click [YES] to UPDATE to the latest version (preserves all workbooks, custom formulas and settings).$\r$\n• Click [NO] to REPAIR file associations and application shortcuts.$\r$\n• Click [CANCEL] to perform a clean REINSTALL." \
+      "MeeBI is already installed on your system in:$\r$\n$INSTDIR$\r$\n$\r$\nChoose an option to proceed:$\r$\n$\r$\n* Click [YES] to UPDATE to the latest version (preserves all workbooks, custom formulas and settings).$\r$\n* Click [NO] to REPAIR file associations and application shortcuts.$\r$\n* Click [CANCEL] to perform a clean REINSTALL." \
       /SD IDYES \
       IDYES meebi_update \
-      IDNO meebi_repair \
-      IDCANCEL meebi_reinstall
+      IDNO meebi_repair
+
+    ; User chose CANCEL -> proceed with clean reinstall
+    Goto meebi_reinstall
 
     meebi_repair:
       ; Call post-install macros to repair associations and shortcuts, then exit
