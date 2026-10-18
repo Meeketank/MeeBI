@@ -12,22 +12,71 @@ import {
   importTankBuffer
 } from '../../engine/customFormula';
 import { downloadBlob } from '../../io/exporter';
-import { Btn, Select, TextInput, EmptyState } from '../common';
+import { Btn, Select, TextInput, EmptyState, cx } from '../common';
 
 const EMPTY_CUSTOM_FORMULAS: CustomFormula[] = [];
 
 const FUNCTION_OPTIONS: { value: CustomFormulaFn; label: string; desc: string }[] = [
-  { value: 'divide', label: 'Divide / Ratio / ROI (A / B)', desc: 'Calculates ratio of Param 1 to Param 2 (e.g. Cash / Debt)' },
-  { value: 'add', label: 'Add / Sum (A + B)', desc: 'Sums both columns across rows' },
-  { value: 'subtract', label: 'Subtract (A - B)', desc: 'Subtracts Param 2 from Param 1' },
-  { value: 'multiply', label: 'Multiply (A * B)', desc: 'Multiplies both values' },
-  { value: 'avg', label: 'Average ((A + B) / 2)', desc: 'Calculates arithmetic mean' },
-  { value: 'pct', label: 'Percentage (A / B × 100)', desc: 'Returns percentage share' },
-  { value: 'diffPct', label: 'Growth % ((A - B) / B × 100)', desc: 'Percentage delta between values' },
-  { value: 'min', label: 'Minimum (Min(A, B))', desc: 'Picks the lower of the two values' },
-  { value: 'max', label: 'Maximum (Max(A, B))', desc: 'Picks the higher of the two values' },
+  { value: 'divide', label: 'Divide / Ratio / ROI (Col 1 / Col 2)', desc: 'Calculates ratio of Param 1 to Param 2 (e.g. Cash / Debt)' },
+  { value: 'add', label: 'Add / Sum (Col 1 + Col 2)', desc: 'Sums both columns across rows or total sums' },
+  { value: 'colSumRatio', label: '∑ Sum of Entire Col 1 / ∑ Sum of Entire Col 2 (Total Column Ratio)', desc: 'Totals entire Column 1 and divides by Total of entire Column 2' },
+  { value: 'colSumAdd', label: '∑ Sum of Entire Col 1 + ∑ Sum of Entire Col 2 (Combined Total Sum)', desc: 'Totals entire Column 1 and adds Total of entire Column 2' },
+  { value: 'colSumSubtract', label: '∑ Sum of Entire Col 1 - ∑ Sum of Entire Col 2 (Net Column Difference)', desc: 'Subtracts Total of entire Column 2 from Total of entire Column 1' },
+  { value: 'subtract', label: 'Subtract (Col 1 - Col 2)', desc: 'Subtracts Param 2 from Param 1' },
+  { value: 'multiply', label: 'Multiply (Col 1 * Col 2)', desc: 'Multiplies both values' },
+  { value: 'avg', label: 'Average ((Col 1 + Col 2) / 2)', desc: 'Calculates arithmetic mean' },
+  { value: 'pct', label: 'Percentage (Col 1 / Col 2 × 100)', desc: 'Returns percentage share' },
+  { value: 'diffPct', label: 'Growth % ((Col 1 - Col 2) / Col 2 × 100)', desc: 'Percentage delta between values' },
+  { value: 'min', label: 'Minimum (Min(Col 1, Col 2))', desc: 'Picks the lower of the two values' },
+  { value: 'max', label: 'Maximum (Max(Col 1, Col 2))', desc: 'Picks the higher of the two values' },
   { value: 'delete', label: 'Delete / Clear Values', desc: 'Clears or masks the matched rows' },
 ];
+
+const SELECTION_PRESET_OPTIONS = [
+  { value: 'R', label: 'R (Full Data Rows — row-by-row)' },
+  { value: 'SUM', label: 'SUM (Sum of Entire Column)' },
+  { value: 'AVG', label: 'AVG (Average of Entire Column)' },
+  { value: 'MIN', label: 'MIN (Minimum of Entire Column)' },
+  { value: 'MAX', label: 'MAX (Maximum of Entire Column)' },
+  { value: 'range', label: 'Custom Range (e.g. A1:A25)' },
+  { value: 'cells', label: 'Specific Cells (e.g. A1, A5, A10)' },
+  { value: 'custom', label: 'Custom Freeform Input' },
+];
+
+function inferSelectionMode(sel: string): string {
+  const s = sel.trim().toUpperCase();
+  if (s === 'R') return 'R';
+  if (s === 'SUM' || s === 'TOTAL') return 'SUM';
+  if (s === 'AVG' || s === 'AVERAGE') return 'AVG';
+  if (s === 'MIN') return 'MIN';
+  if (s === 'MAX') return 'MAX';
+  if (sel.includes(':')) return 'range';
+  if (sel.includes(',')) return 'cells';
+  return 'custom';
+}
+
+function getSelectionBadge(sel: string): { label: string; cls: string } {
+  const s = sel.trim().toUpperCase();
+  if (s === 'SUM' || s === 'TOTAL') {
+    return { label: '∑ Total Column Sum Aggregate', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' };
+  }
+  if (s === 'AVG' || s === 'AVERAGE') {
+    return { label: 'x̄ Column Average Aggregate', cls: 'bg-violet-50 text-violet-700 border-violet-200' };
+  }
+  if (s === 'MIN') {
+    return { label: '↓ Column Minimum Aggregate', cls: 'bg-indigo-50 text-indigo-700 border-indigo-200' };
+  }
+  if (s === 'MAX') {
+    return { label: '↑ Column Maximum Aggregate', cls: 'bg-indigo-50 text-indigo-700 border-indigo-200' };
+  }
+  if (sel.includes(':')) {
+    return { label: `📐 Range Filter: ${sel}`, cls: 'bg-amber-50 text-amber-700 border-amber-200' };
+  }
+  if (sel.includes(',')) {
+    return { label: `🎯 Discrete Cells: ${sel}`, cls: 'bg-purple-50 text-purple-700 border-purple-200' };
+  }
+  return { label: '⚡ Row-by-Row Evaluation', cls: 'bg-blue-50 text-blue-700 border-blue-200' };
+}
 
 function CustomFormulaManagerInner() {
   const wb = useStore(s => s.wb);
@@ -40,15 +89,11 @@ function CustomFormulaManagerInner() {
   const [fn, setFn] = useState<CustomFormulaFn>('divide');
   const [sheet1, setSheet1] = useState<string>('');
   const [col1, setCol1] = useState<string>('');
-  const [selection1, setSelection1] = useState<'R' | 'range' | 'cells'>('R');
-  const [customRange1, setCustomRange1] = useState('A1:A17');
-  const [customCells1, setCustomCells1] = useState('A1, A7, A10');
+  const [selection1, setSelection1] = useState<string>('R');
 
   const [sheet2, setSheet2] = useState<string>('');
   const [col2, setCol2] = useState<string>('');
-  const [selection2, setSelection2] = useState<'R' | 'range' | 'cells'>('R');
-  const [customRange2, setCustomRange2] = useState('A1:A17');
-  const [customCells2, setCustomCells2] = useState('A1, A7, A10');
+  const [selection2, setSelection2] = useState<string>('R');
 
   const [targetTableId, setTargetTableId] = useState<string>('');
   const [outputCol, setOutputCol] = useState('MyRoI');
@@ -120,15 +165,11 @@ function CustomFormulaManagerInner() {
     ? cols2.map(c => ({ value: c, label: c }))
     : [{ value: activeCol2, label: activeCol2 || 'No columns found' }];
 
-  // Effective selection strings
-  const effectiveSel1 = selection1 === 'R' ? 'R' : selection1 === 'range' ? customRange1 : customCells1;
-  const effectiveSel2 = selection2 === 'R' ? 'R' : selection2 === 'range' ? customRange2 : customCells2;
-
   // Dynamic formula string representation
   const activeParams: CustomFormulaParam[] = useMemo(() => [
-    { sheetOrTable: activeSheet1, column: activeCol1, selection: effectiveSel1 },
-    { sheetOrTable: activeSheet2, column: activeCol2, selection: effectiveSel2 },
-  ], [activeSheet1, activeCol1, effectiveSel1, activeSheet2, activeCol2, effectiveSel2]);
+    { sheetOrTable: activeSheet1, column: activeCol1, selection: selection1.trim() || 'R' },
+    { sheetOrTable: activeSheet2, column: activeCol2, selection: selection2.trim() || 'R' },
+  ], [activeSheet1, activeCol1, selection1, activeSheet2, activeCol2, selection2]);
 
   const liveExpression = useMemo(() => {
     return buildCustomFormulaExpression(formulaName, activeParams);
@@ -307,134 +348,314 @@ function CustomFormulaManagerInner() {
               <label className="block text-xs font-semibold text-slate-700 mb-1">Function Operation:</label>
               <Select
                 value={fn}
-                onChange={v => setFn(v as CustomFormulaFn)}
+                onChange={v => {
+                  const chosen = v as CustomFormulaFn;
+                  setFn(chosen);
+                  if (chosen === 'colSumRatio' || chosen === 'colSumAdd' || chosen === 'colSumSubtract') {
+                    setSelection1('SUM');
+                    setSelection2('SUM');
+                  }
+                }}
                 options={FUNCTION_OPTIONS.map(opt => ({ value: opt.value, label: opt.label }))}
                 className="text-xs font-medium text-[#203650] h-8"
               />
+              <p className="text-[11px] text-slate-500 mt-1">
+                {FUNCTION_OPTIONS.find(opt => opt.value === fn)?.desc}
+              </p>
             </div>
           </div>
 
           {/* Parameter 1 Definition */}
-          <div className="bg-slate-50/80 rounded-lg p-3.5 border border-slate-200 space-y-3">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-slate-800 uppercase tracking-wider">Parameter 1 (e.g. Cash / Numerator)</span>
-              <span className="text-[11px] text-slate-400">Sheet 1 Column</span>
+          <div className="bg-slate-50/90 rounded-xl p-4 border border-slate-200 space-y-3 shadow-2xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="flex h-5 w-5 items-center justify-center rounded-full bg-blue-600 text-[11px] font-bold text-white">1</span>
+                <span className="text-xs font-bold text-slate-800 uppercase tracking-wider">Parameter 1 (e.g. Cash / Numerator / First Column)</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className={cx('text-[11px] px-2 py-0.5 rounded border font-medium', getSelectionBadge(selection1).cls)}>
+                  {getSelectionBadge(selection1).label}
+                </span>
+                <span className="text-[11px] font-mono font-bold text-slate-700 bg-white px-2 py-0.5 rounded border border-slate-200">
+                  {`{${activeSheet1}[${activeCol1}], ${selection1.trim() || 'R'}}`}
+                </span>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
-                <span className="text-[11px] text-slate-500">Source Table / Sheet:</span>
+                <span className="text-[11px] font-semibold text-slate-600">Source Table / Sheet:</span>
                 <Select
                   value={activeSheet1}
                   onChange={setSheet1}
                   options={safeSourceOptions}
-                  className="text-xs h-7 mt-0.5"
+                  className="text-xs h-8 mt-1 font-medium"
                 />
               </div>
 
               <div>
-                <span className="text-[11px] text-slate-500">Column Name:</span>
+                <span className="text-[11px] font-semibold text-slate-600">Column Name:</span>
                 <Select
                   value={activeCol1}
                   onChange={setCol1}
                   options={col1Options}
-                  className="text-xs h-7 mt-0.5"
+                  className="text-xs h-8 mt-1 font-medium"
                 />
               </div>
 
               <div>
-                <span className="text-[11px] text-slate-500">Row Selection:</span>
-                <div className="flex items-center gap-2 mt-0.5">
-                  <Select
-                    value={selection1}
-                    onChange={v => setSelection1(v as any)}
-                    options={[
-                      { value: 'R', label: 'R (Full Data Row)' },
-                      { value: 'range', label: 'Range (A1:A17)' },
-                      { value: 'cells', label: 'Cells (A1, A7, A10)' },
-                    ]}
-                    className="text-xs h-7 flex-1"
-                  />
-                  {selection1 === 'range' && (
-                    <TextInput
-                      value={customRange1}
-                      onChange={e => setCustomRange1(e.target.value)}
-                      className="w-20 h-7 text-xs"
-                      placeholder="A1:A17"
-                    />
+                <span className="text-[11px] font-semibold text-slate-600">Selection Mode Preset:</span>
+                <Select
+                  value={inferSelectionMode(selection1)}
+                  onChange={v => {
+                    if (v === 'R') setSelection1('R');
+                    else if (v === 'SUM') setSelection1('SUM');
+                    else if (v === 'AVG') setSelection1('AVG');
+                    else if (v === 'MIN') setSelection1('MIN');
+                    else if (v === 'MAX') setSelection1('MAX');
+                    else if (v === 'range') setSelection1(selection1.includes(':') ? selection1 : 'A1:A25');
+                    else if (v === 'cells') setSelection1(selection1.includes(',') ? selection1 : 'A1, A7, A10');
+                  }}
+                  options={SELECTION_PRESET_OPTIONS}
+                  className="text-xs h-8 mt-1 font-medium"
+                />
+              </div>
+            </div>
+
+            {/* Direct User Input & Quick Presets */}
+            <div className="bg-white rounded-lg p-3 border border-slate-200 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-1">
+                <label className="text-xs font-semibold text-slate-700">
+                  User Input — Row Selection / Range / Series:
+                </label>
+                <span className="text-[11px] text-slate-400">
+                  Type <code className="bg-slate-100 text-blue-700 px-1 py-0.5 rounded font-bold">R</code> for full rows, <code className="bg-emerald-50 text-emerald-700 px-1 py-0.5 rounded font-bold">SUM</code> for column total, or any range/cells
+                </span>
+              </div>
+
+              <TextInput
+                value={selection1}
+                onChange={e => setSelection1(e.target.value)}
+                placeholder="Enter selection: R, SUM, A1:A25, B2:B50, or A1, A7, A10"
+                className="text-xs h-8 font-mono font-bold text-slate-900 border-slate-300 w-full"
+              />
+
+              {/* Quick Preset Buttons */}
+              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                <span className="text-[10px] font-semibold text-slate-400 mr-1">Quick presets:</span>
+                <button
+                  type="button"
+                  onClick={() => setSelection1('R')}
+                  className={cx(
+                    'px-2 py-0.5 rounded text-[11px] font-mono border transition-all cursor-pointer',
+                    selection1.trim().toUpperCase() === 'R'
+                      ? 'bg-blue-600 text-white border-blue-600 font-bold shadow-2xs'
+                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                   )}
-                  {selection1 === 'cells' && (
-                    <TextInput
-                      value={customCells1}
-                      onChange={e => setCustomCells1(e.target.value)}
-                      className="w-24 h-7 text-xs"
-                      placeholder="A1, A7, A10"
-                    />
+                  title="Full data row (Row-by-Row evaluation)"
+                >
+                  ⚡ R (All Rows)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelection1('SUM')}
+                  className={cx(
+                    'px-2 py-0.5 rounded text-[11px] font-mono border transition-all cursor-pointer',
+                    selection1.trim().toUpperCase() === 'SUM'
+                      ? 'bg-emerald-600 text-white border-emerald-600 font-bold shadow-2xs'
+                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                   )}
-                </div>
+                  title="Sum of entire column (Column total aggregate)"
+                >
+                  ∑ SUM (Col Total)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelection1('AVG')}
+                  className={cx(
+                    'px-2 py-0.5 rounded text-[11px] font-mono border transition-all cursor-pointer',
+                    selection1.trim().toUpperCase() === 'AVG'
+                      ? 'bg-violet-600 text-white border-violet-600 font-bold shadow-2xs'
+                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                  )}
+                  title="Average of entire column"
+                >
+                  x̄ AVG (Column Mean)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelection1('A1:A25')}
+                  className={cx(
+                    'px-2 py-0.5 rounded text-[11px] font-mono border transition-all cursor-pointer',
+                    selection1.includes(':')
+                      ? 'bg-amber-600 text-white border-amber-600 font-bold shadow-2xs'
+                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                  )}
+                  title="Custom range format"
+                >
+                  Range (A1:A25)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelection1('A1, A7, A10')}
+                  className={cx(
+                    'px-2 py-0.5 rounded text-[11px] font-mono border transition-all cursor-pointer',
+                    selection1.includes(',')
+                      ? 'bg-purple-600 text-white border-purple-600 font-bold shadow-2xs'
+                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                  )}
+                  title="Specific individual cells"
+                >
+                  Cells (A1, A7, A10)
+                </button>
               </div>
             </div>
           </div>
 
           {/* Parameter 2 Definition */}
           {fn !== 'delete' && (
-            <div className="bg-slate-50/80 rounded-lg p-3.5 border border-slate-200 space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-800 uppercase tracking-wider">Parameter 2 (e.g. Debt / Denominator)</span>
-                <span className="text-[11px] text-slate-400">Can be same sheet or different sheet</span>
+            <div className="bg-slate-50/90 rounded-xl p-4 border border-slate-200 space-y-3 shadow-2xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="flex h-5 w-5 items-center justify-center rounded-full bg-violet-600 text-[11px] font-bold text-white">2</span>
+                  <span className="text-xs font-bold text-slate-800 uppercase tracking-wider">Parameter 2 (e.g. Debt / Denominator / Second Column)</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className={cx('text-[11px] px-2 py-0.5 rounded border font-medium', getSelectionBadge(selection2).cls)}>
+                    {getSelectionBadge(selection2).label}
+                  </span>
+                  <span className="text-[11px] font-mono font-bold text-slate-700 bg-white px-2 py-0.5 rounded border border-slate-200">
+                    {`{${activeSheet2}[${activeCol2}], ${selection2.trim() || 'R'}}`}
+                  </span>
+                </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <span className="text-[11px] text-slate-500">Source Table / Sheet:</span>
+                  <span className="text-[11px] font-semibold text-slate-600">Source Table / Sheet:</span>
                   <Select
                     value={activeSheet2}
                     onChange={setSheet2}
                     options={safeSourceOptions}
-                    className="text-xs h-7 mt-0.5"
+                    className="text-xs h-8 mt-1 font-medium"
                   />
                 </div>
 
                 <div>
-                  <span className="text-[11px] text-slate-500">Column Name:</span>
+                  <span className="text-[11px] font-semibold text-slate-600">Column Name:</span>
                   <Select
                     value={activeCol2}
                     onChange={setCol2}
                     options={col2Options}
-                    className="text-xs h-7 mt-0.5"
+                    className="text-xs h-8 mt-1 font-medium"
                   />
                 </div>
 
                 <div>
-                  <span className="text-[11px] text-slate-500">Row Selection:</span>
-                  <div className="flex items-center gap-2 mt-0.5">
-                    <Select
-                      value={selection2}
-                      onChange={v => setSelection2(v as any)}
-                      options={[
-                        { value: 'R', label: 'R (Full Data Row)' },
-                        { value: 'range', label: 'Range (A1:A17)' },
-                        { value: 'cells', label: 'Cells (A1, A7, A10)' },
-                      ]}
-                      className="text-xs h-7 flex-1"
-                    />
-                    {selection2 === 'range' && (
-                      <TextInput
-                        value={customRange2}
-                        onChange={e => setCustomRange2(e.target.value)}
-                        className="w-20 h-7 text-xs"
-                        placeholder="A1:A17"
-                      />
+                  <span className="text-[11px] font-semibold text-slate-600">Selection Mode Preset:</span>
+                  <Select
+                    value={inferSelectionMode(selection2)}
+                    onChange={v => {
+                      if (v === 'R') setSelection2('R');
+                      else if (v === 'SUM') setSelection2('SUM');
+                      else if (v === 'AVG') setSelection2('AVG');
+                      else if (v === 'MIN') setSelection2('MIN');
+                      else if (v === 'MAX') setSelection2('MAX');
+                      else if (v === 'range') setSelection2(selection2.includes(':') ? selection2 : 'A1:A25');
+                      else if (v === 'cells') setSelection2(selection2.includes(',') ? selection2 : 'A1, A7, A10');
+                    }}
+                    options={SELECTION_PRESET_OPTIONS}
+                    className="text-xs h-8 mt-1 font-medium"
+                  />
+                </div>
+              </div>
+
+              {/* Direct User Input & Quick Presets */}
+              <div className="bg-white rounded-lg p-3 border border-slate-200 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-1">
+                  <label className="text-xs font-semibold text-slate-700">
+                    User Input — Row Selection / Range / Series:
+                  </label>
+                  <span className="text-[11px] text-slate-400">
+                    Type <code className="bg-slate-100 text-blue-700 px-1 py-0.5 rounded font-bold">R</code> for full rows, <code className="bg-emerald-50 text-emerald-700 px-1 py-0.5 rounded font-bold">SUM</code> for column total, or any range/cells
+                  </span>
+                </div>
+
+                <TextInput
+                  value={selection2}
+                  onChange={e => setSelection2(e.target.value)}
+                  placeholder="Enter selection: R, SUM, AVG, A1:A25, B2:B50, or A1, A7, A10"
+                  className="text-xs h-8 font-mono font-bold text-slate-900 border-slate-300 w-full"
+                />
+
+                {/* Quick Preset Buttons */}
+                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                  <span className="text-[10px] font-semibold text-slate-400 mr-1">Quick presets:</span>
+                  <button
+                    type="button"
+                    onClick={() => setSelection2('R')}
+                    className={cx(
+                      'px-2 py-0.5 rounded text-[11px] font-mono border transition-all cursor-pointer',
+                      selection2.trim().toUpperCase() === 'R'
+                        ? 'bg-blue-600 text-white border-blue-600 font-bold shadow-2xs'
+                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                     )}
-                    {selection2 === 'cells' && (
-                      <TextInput
-                        value={customCells2}
-                        onChange={e => setCustomCells2(e.target.value)}
-                        className="w-24 h-7 text-xs"
-                        placeholder="A1, A7, A10"
-                      />
+                    title="Full data row (Row-by-Row evaluation)"
+                  >
+                    ⚡ R (All Rows)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelection2('SUM')}
+                    className={cx(
+                      'px-2 py-0.5 rounded text-[11px] font-mono border transition-all cursor-pointer',
+                      selection2.trim().toUpperCase() === 'SUM'
+                        ? 'bg-emerald-600 text-white border-emerald-600 font-bold shadow-2xs'
+                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                     )}
-                  </div>
+                    title="Sum of entire column (Column total aggregate)"
+                  >
+                    ∑ SUM (Col Total)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelection2('AVG')}
+                    className={cx(
+                      'px-2 py-0.5 rounded text-[11px] font-mono border transition-all cursor-pointer',
+                      selection2.trim().toUpperCase() === 'AVG'
+                        ? 'bg-violet-600 text-white border-violet-600 font-bold shadow-2xs'
+                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                    )}
+                    title="Average of entire column"
+                  >
+                    x̄ AVG (Column Mean)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelection2('A1:A25')}
+                    className={cx(
+                      'px-2 py-0.5 rounded text-[11px] font-mono border transition-all cursor-pointer',
+                      selection2.includes(':')
+                        ? 'bg-amber-600 text-white border-amber-600 font-bold shadow-2xs'
+                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                    )}
+                    title="Custom range"
+                  >
+                    Range (A1:A25)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelection2('A1, A7, A10')}
+                    className={cx(
+                      'px-2 py-0.5 rounded text-[11px] font-mono border transition-all cursor-pointer',
+                      selection2.includes(',')
+                        ? 'bg-purple-600 text-white border-purple-600 font-bold shadow-2xs'
+                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                    )}
+                    title="Discrete individual cells"
+                  >
+                    Cells (A1, A7, A10)
+                  </button>
                 </div>
               </div>
             </div>

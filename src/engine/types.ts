@@ -774,12 +774,28 @@ export interface Automation {
 
 // ── Custom Cross-Sheet Formulas ──────────────────────────────────────────
 
-export type CustomFormulaFn = 'add' | 'subtract' | 'multiply' | 'divide' | 'sum' | 'avg' | 'min' | 'max' | 'ratio' | 'pct' | 'diffPct' | 'delete' | 'custom';
+export type CustomFormulaFn =
+  | 'add'
+  | 'subtract'
+  | 'multiply'
+  | 'divide'
+  | 'sum'
+  | 'avg'
+  | 'min'
+  | 'max'
+  | 'ratio'
+  | 'pct'
+  | 'diffPct'
+  | 'colSumRatio'
+  | 'colSumAdd'
+  | 'colSumSubtract'
+  | 'delete'
+  | 'custom';
 
 export interface CustomFormulaParam {
   sheetOrTable: string;
   column: string;
-  /** 'R' for full data row, or range e.g. 'A1:A17', or cell list e.g. 'A1, A7, A10' */
+  /** 'R' for full data row, 'SUM' for sum of entire column, 'AVG', 'MIN', 'MAX', or range e.g. 'A1:A17', or cell list e.g. 'A1, A7, A10' */
   selection: string;
 }
 

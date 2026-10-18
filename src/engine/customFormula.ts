@@ -56,7 +56,7 @@ export function buildCustomFormulaExpression(name: string, params: CustomFormula
  */
 export function parseSelectionRows(selection: string, maxRows: number): number[] {
   const s = selection.trim().toUpperCase();
-  if (s === 'R') {
+  if (s === 'R' || s === 'SUM' || s === 'TOTAL' || s === 'AVG' || s === 'AVERAGE' || s === 'MIN' || s === 'MAX' || s === 'COUNT') {
     return Array.from({ length: maxRows }, (_, i) => i);
   }
 
@@ -82,6 +82,41 @@ export function parseSelectionRows(selection: string, maxRows: number): number[]
   }
 
   return rows.length > 0 ? rows.sort((a, b) => a - b) : Array.from({ length: maxRows }, (_, i) => i);
+}
+
+/**
+ * Checks if a selection token represents a column-level aggregation (e.g. SUM, AVG, MIN, MAX)
+ */
+export function isAggregateSelection(sel: string): boolean {
+  if (!sel) return false;
+  const s = sel.trim().toUpperCase();
+  return s === 'SUM' || s === 'TOTAL' || s === 'AVG' || s === 'AVERAGE' || s === 'MIN' || s === 'MAX' || s === 'COUNT';
+}
+
+/**
+ * Calculates aggregate value across all valid numeric rows of a column
+ */
+export function computeAggregate(vals: (number | string | null)[], sel: string): number {
+  const nums = vals
+    .map(v => (typeof v === 'number' ? v : parseFloat(String(v ?? ''))))
+    .filter(n => !isNaN(n));
+  if (nums.length === 0) return 0;
+
+  const s = sel.trim().toUpperCase();
+  if (s === 'AVG' || s === 'AVERAGE') {
+    return nums.reduce((acc, x) => acc + x, 0) / nums.length;
+  }
+  if (s === 'MIN') {
+    return Math.min(...nums);
+  }
+  if (s === 'MAX') {
+    return Math.max(...nums);
+  }
+  if (s === 'COUNT') {
+    return nums.length;
+  }
+  // Default to SUM / TOTAL
+  return nums.reduce((acc, x) => acc + x, 0);
 }
 
 /**
@@ -165,11 +200,71 @@ export function evaluateCustomFormula(
   const rows1 = new Set(parseSelectionRows(p1.selection, totalRows));
   const rows2 = p2 ? new Set(parseSelectionRows(p2.selection, totalRows)) : rows1;
 
+  const forceColSum = formula.fn === 'colSumRatio' || formula.fn === 'colSumAdd' || formula.fn === 'colSumSubtract';
+  const isAgg1 = forceColSum || isAggregateSelection(p1.selection);
+  const isAgg2 = p2 ? (forceColSum || isAggregateSelection(p2.selection)) : false;
+
+  const agg1 = isAgg1 ? computeAggregate(vals1, forceColSum ? 'SUM' : p1.selection) : 0;
+  const agg2 = isAgg2 && p2 ? computeAggregate(vals2, forceColSum ? 'SUM' : p2.selection) : 0;
+
+  // Case 1: Both parameters are column aggregate sums (or single aggregate parameter)
+  if (isAgg1 && (isAgg2 || !p2)) {
+    let scalarRes: number | null = 0;
+    if (!p2) {
+      scalarRes = formula.fn === 'delete' ? null : agg1;
+    } else {
+      switch (formula.fn) {
+        case 'colSumAdd':
+        case 'add':
+        case 'sum':
+          scalarRes = agg1 + agg2;
+          break;
+        case 'colSumSubtract':
+        case 'subtract':
+          scalarRes = agg1 - agg2;
+          break;
+        case 'multiply':
+          scalarRes = agg1 * agg2;
+          break;
+        case 'colSumRatio':
+        case 'divide':
+        case 'ratio':
+          scalarRes = agg2 !== 0 ? agg1 / agg2 : 0;
+          break;
+        case 'pct':
+          scalarRes = agg2 !== 0 ? (agg1 / agg2) * 100 : 0;
+          break;
+        case 'diffPct':
+          scalarRes = agg2 !== 0 ? ((agg1 - agg2) / agg2) * 100 : 0;
+          break;
+        case 'avg':
+          scalarRes = (agg1 + agg2) / 2;
+          break;
+        case 'min':
+          scalarRes = Math.min(agg1, agg2);
+          break;
+        case 'max':
+          scalarRes = Math.max(agg1, agg2);
+          break;
+        case 'delete':
+          scalarRes = null;
+          break;
+        default:
+          scalarRes = agg2 !== 0 ? agg1 / agg2 : agg1 + agg2;
+          break;
+      }
+    }
+    const finalVal = scalarRes !== null && !isNaN(scalarRes) ? Math.round(scalarRes * 10000) / 10000 : null;
+    const results = Array.from({ length: totalRows }, () => finalVal);
+    return { success: true, values: results, rowCount: results.length };
+  }
+
+  // Case 2: Row-by-row or mixed (one aggregate column, one row-by-row)
   const results: (number | string | null)[] = [];
 
   for (let i = 0; i < totalRows; i++) {
-    const included1 = rows1.has(i);
-    const included2 = p2 ? rows2.has(i) : true;
+    const included1 = isAgg1 ? true : rows1.has(i);
+    const included2 = p2 ? (isAgg2 ? true : rows2.has(i)) : true;
 
     if (!included1 && !included2) {
       results.push(null);
@@ -177,7 +272,7 @@ export function evaluateCustomFormula(
     }
 
     const raw1 = vals1[i];
-    const n1 = typeof raw1 === 'number' ? raw1 : parseFloat(String(raw1 ?? '0')) || 0;
+    const n1 = isAgg1 ? agg1 : (typeof raw1 === 'number' ? raw1 : parseFloat(String(raw1 ?? '0')) || 0);
 
     if (!p2) {
       // Single parameter operations
@@ -190,20 +285,23 @@ export function evaluateCustomFormula(
     }
 
     const raw2 = vals2[i];
-    const n2 = typeof raw2 === 'number' ? raw2 : parseFloat(String(raw2 ?? '0')) || 0;
+    const n2 = isAgg2 ? agg2 : (typeof raw2 === 'number' ? raw2 : parseFloat(String(raw2 ?? '0')) || 0);
 
     let res: number | null = 0;
     switch (formula.fn) {
+      case 'colSumAdd':
       case 'add':
       case 'sum':
         res = n1 + n2;
         break;
+      case 'colSumSubtract':
       case 'subtract':
         res = n1 - n2;
         break;
       case 'multiply':
         res = n1 * n2;
         break;
+      case 'colSumRatio':
       case 'divide':
       case 'ratio':
         res = n2 !== 0 ? n1 / n2 : 0;
