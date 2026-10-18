@@ -237,6 +237,11 @@ export function readRowConditions(text: string, columns: ColumnInfo[], opts: Rea
     return best[0];
   };
 
+  // a heading typed as one word the way the file writes it ("employeenumber" for EmployeeNumber, "job_role")
+  const compact = new Map<string, string>();
+  for (const c of columns) { const k = c.name.toLowerCase().replace(/[^a-z0-9]+/g, ''); if (k.length >= 4 && !compact.has(k)) compact.set(k, c.name); }
+  // "older than 50", "younger than 30": the age, when the file has one age heading
+  const ageCol = (() => { const a = columns.filter(c => c.numeric && /^\s*age\b|\bage\s*(\(|$)/i.test(c.name)); return a.length === 1 ? a[0].name : null; })();
   const pieces: Piece[] = [];
   let stemIdx: Map<string, string[]> | undefined;
   let partIdx: Map<string, string[]> | undefined;
@@ -263,6 +268,13 @@ export function readRowConditions(text: string, columns: ColumnInfo[], opts: Rea
     const sign = /^(?:negative|loss[\s-]?making)$/.test(t) ? 'lt' : /^positive$/.test(t) ? 'gt' : null;
     if (sign && !valueIdx.has(t)) { pieces.push({ k: 'op', op: sign, num: true, soft: false, n: 1 }); pieces.push({ k: 'num', text: '0', n: 0 }); i++; continue; }
     if (t === 'the' || t === 'a' || t === 'an') { pieces.push({ k: 'fill', n: 1, text: t }); i++; continue; }
+    if (compact.has(t) && !valueIdx.has(t)) { pieces.push({ k: 'col', col: compact.get(t)!, n: 1 }); i++; continue; }
+    if (ageCol && (t === 'older' || t === 'younger') && toks[i + 1] === 'than' && /^\d/.test(toks[i + 2] ?? '') && !/^(?:days?|weeks?|months?)$/.test(toks[i + 3] ?? '') && pieces[pieces.length - 1]?.k !== 'col') {
+      pieces.push({ k: 'col', col: ageCol, n: 0 });
+    }
+    // "over 500", "above 10": a comparison word right before a number, never a heading that starts like it ("Over18")
+    const numOp = /^\d/.test(toks[i + 1] ?? '') ? OPS.find(o => o.num && o.w.length === 1 && o.w[0] === t) : undefined;
+    if (numOp) { pieces.push({ k: 'op', op: numOp.op, num: true, soft: false, n: 1 }); i++; continue; }
     // "10 years", "60 days": a unit right after a number says what the number counts, not a heading
     if (UNITS.test(t) && pieces[pieces.length - 1]?.k === 'num') {
       // "10 percent" is "10%"
@@ -351,9 +363,11 @@ function unitColumn(unit: string, columns: ColumnInfo[]): string | null {
 }
 
 /** one-word values by their stem */
+/** words that say how to ask ("average", "total"), never part of a value said loosely */
+const ASKING = new Set('average avg mean median total sum count number max maximum min minimum top bottom highest lowest most least overall typical'.split(' '));
 function stemIndex(valueIdx: Map<string, string[]>): Map<string, string[]> {
   const out = new Map<string, string[]>();
-  for (const k of valueIdx.keys()) { if (k.includes(' ')) continue; const st = stemWord(k); if (st.length < 4) continue; const l = out.get(st) ?? out.set(st, []).get(st)!; l.push(k); }
+  for (const k of valueIdx.keys()) { if (k.includes(' ') || ASKING.has(k)) continue; const st = stemWord(k); if (st.length < 4) continue; const l = out.get(st) ?? out.set(st, []).get(st)!; l.push(k); }
   return out;
 }
 
@@ -363,7 +377,7 @@ function partIndex(valueIdx: Map<string, string[]>): Map<string, string[]> {
   for (const k of valueIdx.keys()) {
     const ws = k.split(' ');
     if (ws.length < 2 || ws.length > 4) continue;
-    for (const w of ws) { if (w.length < 3 || FILLER.has(w)) continue; const l = out.get(w) ?? out.set(w, []).get(w)!; if (!l.includes(k)) l.push(k); }
+    for (const w of ws) { if (w.length < 3 || FILLER.has(w) || ASKING.has(w)) continue; const l = out.get(w) ?? out.set(w, []).get(w)!; if (!l.includes(k)) l.push(k); }
   }
   return out;
 }

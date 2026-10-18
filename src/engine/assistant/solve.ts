@@ -47,6 +47,7 @@ export function solvePlan(p: Plan, model: Model): Reply | null {
     const r = prof ? (p.records === 'rank' ? solveRecords(p, model, prof) : listRecords(p, model, prof)) : null;
     if (r) return r;
   }
+  if (p.rate) { const r = solveRate(p, model); if (r) return r; }
   const value = p.values[0];
   const label = labelOf(model, value);
   const f = (x: number) => fmt(model, value, x);
@@ -70,7 +71,8 @@ export function solvePlan(p: Plan, model: Model): Reply | null {
       }
       // a slice of the whole: its share, and where it ranks among its peers
       if (adds) {
-        for (const vf of p.filters.filter(fl => fl.values?.length === 1)) {
+        // the "who left" filter behind a count of leavers is no slice to rank
+        for (const vf of p.filters.filter(fl => fl.values?.length === 1 && !(value.label === 'leavers' && /attrition|status/i.test(fl.field.column ?? '')))) {
           const rest = p.filters.filter(fl => fl !== vf);
           const all = num(model.fieldValue(value, rest));
           const peers = runQuery(model, { category: [vf.field], values: [value], filters: rest, sort: { by: 'value', dir: 'desc' }, maxGroups: 3000 });
@@ -112,6 +114,7 @@ export function solvePlan(p: Plan, model: Model): Reply | null {
 
     case 'breakdown': case 'rank': {
       if (!p.dim) return null;
+      if (p.having && !p.dim.dateLevel) return solveHaving(p, model, reply);
       if (p.dim.dateLevel && p.op === 'breakdown' && p.dim.dateLevel !== 'weekday') return solvePlan({ ...p, op: 'trend' }, model);
       const res = runQuery(model, { category: [p.dim], values: p.values, filters: p.filters, sort: p.dim.dateLevel ? { by: 'category', dir: 'asc' } : { by: 'value', dir: 'desc' }, maxGroups: 5000 });
       if (res.error) return reply(res.error, []);
@@ -142,7 +145,7 @@ export function solvePlan(p: Plan, model: Model): Reply | null {
         text = p.op === 'rank' ? `${sorted[0].label} has the ${word} ${label}${where(p)}, at ${f(sorted[0].x)}${shareOf(sorted[0].x)}.` : d.lead.replace(/\.$/, `${where(p)}.`);
         points.push(...d.points);
         // "count of employees per customer": a short breakdown is wanted in full, not just its ends
-        if (!p.dim.dateLevel && sorted.length > 2 && sorted.length <= 15 && /\b(?:per|each|every|by|wise|according\s+to|as\s+per|based\s+on|group(?:ed)?|break\s*down|breakdown|split|and|with)\b/i.test(p.question ?? '')) {
+        if (!p.dim.dateLevel && sorted.length > 2 && sorted.length <= 15 && /\b(?:per|each|every|by|wise|according\s+to|as\s+per|based\s+on|group(?:ed)?|break\s*down|breakdown|split|and|with|where|whose|having)\b/i.test(p.question ?? '')) {
           points.unshift(`By ${model.fieldLabel(p.dim).replace(/\s*\(.*\)$/, '')}: ${list(sorted.map(x => `${x.label} ${f(x.x)}`))}${adds && total > 0 ? `, ${f(total)} in all` : ''}.`);
         }
         // Ask only reads the data; a sheet is made by the same sentence in Macros
@@ -278,6 +281,75 @@ export function solvePlan(p: Plan, model: Model): Reply | null {
     }
   }
   return null;
+}
+
+/** "attrition rate by department": the share of the rows with one value, overall or in each group. */
+function solveRate(p: Plan, model: Model): Reply | null {
+  const rt = p.rate!, count = p.values[0];
+  const yes: VisualFilter = { field: rt.field, values: [rt.key] };
+  const reply = (text: string, points: string[], visual?: Omit<Visual, 'id' | 'layout'>, lead?: Topic['lead']): Reply => ({ text, points, visual, followUps: [], confidence: Math.min(1, 0.5 + p.found * 0.15), topic: { values: p.values, dim: p.dim, filters: p.filters, plan: p, lead } });
+  const all = num(model.fieldValue(count, p.filters)), left = num(model.fieldValue(count, [...p.filters, yes]));
+  const scope = sayScope(p.scope);
+  if (!all) return reply(`There are no rows${scope} to work out the ${rt.label} from.`, []);
+  const overall = left / all;
+  if (!p.dim) {
+    const base = p.filters.length ? num(model.fieldValue(count, [yes])) / num(model.fieldValue(count, [])) : NaN;
+    return reply(`The ${rt.label}${scope} is ${pct(overall)}: ${fmt(model, count, left)} of ${fmt(model, count, all)} left.`,
+      isFinite(base) ? [`Across everyone it is ${pct(base)}, so this is ${overall >= base ? 'higher' : 'lower'}.`] : [], { type: 'card', category: [], values: [count], filters: [...p.filters, yes], format: {}, title: '' });
+  }
+  const dim = p.dim;
+  const tot = runQuery(model, { category: [dim], values: [count], filters: p.filters, maxGroups: 3000 });
+  const lft = runQuery(model, { category: [dim], values: [count], filters: [...p.filters, yes], maxGroups: 3000 });
+  if (tot.error) return reply(tot.error, []);
+  const leftBy = new Map(lft.rows.map(r => [r.keys.map(k => k.key).join('\u0001'), num(r.values[0])]));
+  const groups = tot.rows.map(r => { const k = r.keys.map(x => x.key).join('\u0001'); const n = num(r.values[0]); const l = leftBy.get(k) ?? 0; return { key: r.keys[0].key, label: r.keys.map(x => x.label).join(' / '), n, l, x: n ? l / n : NaN }; })
+    .filter(g => isFinite(g.x)).sort((a, b) => (p.dir === 'asc' ? a.x - b.x : b.x - a.x));
+  if (!groups.length) return null;
+  const dimWord = model.fieldLabel(dim).replace(/\s*\(.*\)$/, '').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
+  const top = groups[0];
+  const word = p.dir === 'asc' ? 'lowest' : 'highest';
+  const text = `${top.label} has the ${word} ${rt.label}${scope}, at ${pct(top.x)} (${fmt(model, count, top.l)} of ${fmt(model, count, top.n)}), against ${pct(overall)} overall.`;
+  const points = groups.length <= 15 ? [`By ${dimWord}: ${list(groups.map(g => `${g.label} ${pct(g.x)}`))}.`] : [`${groups.length} ${dimPlural(dimWord, groups.length)} in all; the ${p.dir === 'asc' ? 'highest' : 'lowest'} is ${groups[groups.length - 1].label} at ${pct(groups[groups.length - 1].x)}.`];
+  return reply(text, points, { type: 'column', category: [dim], values: [count], filters: [...p.filters, yes], format: { showLegend: true, showLabels: true }, title: '', sort: { by: 'value', dir: 'desc' } }, { field: dim, key: top.key, label: top.label });
+}
+
+/** "departments with more than 500 employees": the groups whose own number meets the condition. */
+function solveHaving(p: Plan, model: Model, reply: (text: string, points: string[], visual?: Omit<Visual, 'id' | 'layout'>, followUps?: string[], lead?: Topic['lead']) => Reply): Reply | null {
+  const h = p.having!, dim = p.dim!;
+  const hv = h.value;
+  const sameValue = JSON.stringify(hv) === JSON.stringify(p.values[0]);
+  const vals = sameValue ? [hv] : [hv, p.values[0]];
+  const res = runQuery(model, { category: [dim], values: vals, filters: p.filters, sort: { by: 'value', dir: p.dir ?? 'desc' }, maxGroups: 5000 });
+  if (res.error) return reply(res.error, []);
+  const groups = res.rows.map(r => ({ key: r.keys[0].key, label: r.keys.map(k => k.label).join(' / '), x: num(r.values[0]), y: sameValue ? NaN : num(r.values[1]) })).filter(g => isFinite(g.x));
+  const meets = (x: number) => (h.op === 'gt' ? x > h.n : h.op === 'gte' ? x >= h.n : h.op === 'lt' ? x < h.n : x <= h.n);
+  const ok = groups.filter(g => meets(g.x)).sort((a, b) => (h.op === 'lt' || h.op === 'lte' ? a.x - b.x : b.x - a.x));
+  const dimWord = model.fieldLabel(dim).replace(/\s*\(.*\)$/, '').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/_+/g, ' ').toLowerCase();
+  const hLabel = labelOf(model, hv);
+  const fh = (x: number) => fmt(model, hv, x);
+  const opWord = { gt: 'more than', gte: 'at least', lt: 'fewer than', lte: 'at most' }[h.op];
+  const isCount = hv.agg === 'count' || hv.agg === 'countDistinct' || (!!hv.label && /^(number of|leavers)/.test(hv.label));
+  const noun = isCount ? (hv.label ?? hLabel).replace(/^number of /, '') : '';
+  const cond = isCount ? `${opWord.replace('fewer', h.op === 'lt' && !isCount ? 'less' : 'fewer')} ${fmt(model, hv, h.n)} ${noun}` : `${hLabel} ${{ gt: 'above', gte: 'of at least', lt: 'below', lte: 'of at most' }[h.op]} ${fh(h.n)}`;
+  const has = (n: number) => (n === 1 ? 'has' : 'have');
+  const say = (g: typeof groups[number]) => `${g.label} (${fh(g.x)}${!sameValue && isFinite(g.y) ? `, ${labelOf(model, p.values[0])} ${fmt(model, p.values[0], g.y)}` : ''})`;
+  const scope = sayScope(p.scope.filter(s => !(/(leavers?|attrition)/i.test(hv.label ?? '') && /^who left/i.test(s))));
+  if (!ok.length) {
+    const top = [...groups].sort((a, b) => (h.op === 'lt' || h.op === 'lte' ? a.x - b.x : b.x - a.x))[0];
+    return reply(`No ${dimWord} ${has(1)} ${cond}${scope}.${top ? ` The ${h.op === 'lt' || h.op === 'lte' ? 'fewest' : 'most'} is ${top.label} with ${fh(top.x)}.` : ''}`,
+      groups.length && groups.length <= 15 ? [`By ${model.fieldLabel(dim)}: ${list(groups.map(g => `${g.label} ${fh(g.x)}`))}.`] : [], undefined, []);
+  }
+  const shown = ok.slice(0, 12);
+  const text = ok.length === groups.length
+    ? `All ${groups.length} ${dimPlural(dimWord, groups.length)} ${has(groups.length)} ${cond}${scope}: ${list(shown.map(say))}${ok.length > shown.length ? ` and ${ok.length - shown.length} more` : ''}.`
+    : `${ok.length === 1 ? 'Only one' : `${ok.length} of ${groups.length}`} ${dimPlural(dimWord, ok.length === 1 ? 1 : groups.length)} ${has(ok.length)} ${cond}${scope}: ${list(shown.map(say))}${ok.length > shown.length ? ` and ${ok.length - shown.length} more` : ''}.`;
+  const rest = groups.filter(g => !meets(g.x));
+  const points: string[] = [];
+  if (rest.length && rest.length <= 12) points.push(`The other${rest.length === 1 ? '' : 's'}: ${list(rest.map(g => `${g.label} ${fh(g.x)}`))}.`);
+  else if (rest.length) points.push(`${rest.length} other ${dimPlural(dimWord, rest.length)} do not.`);
+  const keys = ok.map(g => g.key);
+  const visual: Omit<Visual, 'id' | 'layout'> = { type: ok.length > 12 ? 'bar' : 'column', category: [dim], values: [sameValue ? hv : p.values[0]], filters: [...p.filters, { field: { table: dim.table, column: dim.column }, values: keys }], format: { showLegend: true, showLabels: true }, title: '', sort: { by: 'value', dir: 'desc' } };
+  return reply(text, points, visual, [`${hLabel} by ${dimWord}`, `why is ${ok[0].label} the highest?`], { field: dim, key: ok[0].key, label: ok[0].label });
 }
 
 /** Why something stands out, or why a period changed. */
