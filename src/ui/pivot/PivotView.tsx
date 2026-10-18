@@ -10,7 +10,7 @@ import { useBigPivot } from './bigPivot';
 import { formatValue } from '../../engine/format';
 import { FieldList, FieldWell } from '../fields';
 import { FilterWell } from '../filters';
-import { Btn, EditableText, EmptyState, Select, Checkbox, cx, Field, SidePane, ContextMenu, type MenuItem, SidePaneFoldButton } from '../common';
+import { Btn, EditableText, EmptyState, Select, Checkbox, cx, Field, SidePane, ContextMenu, type MenuItem, SidePaneFoldButton, useIsMobile } from '../common';
 import { newId } from '../../engine/address';
 import { addSheet, setCells, setStyles, patchStyle } from '../../engine/workbook';
 import { valueFormat } from '../../engine/pivotLayout';
@@ -205,6 +205,7 @@ export function PivotView() {
 }
 
 function PivotEditor({ pivot }: { pivot: PivotDef }) {
+  const mobile = useIsMobile();
   const model = useStore(s => s.model);
   const gen = useStore(s => s.gen);
   const tables = useStore(s => s.wb.tables);
@@ -276,7 +277,7 @@ function PivotEditor({ pivot }: { pivot: PivotDef }) {
     <div className="flex min-w-0 flex-1">
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 bg-white px-2 py-2 sm:px-4">
-          <button type="button" className="rounded p-1.5 text-slate-600 hover:bg-slate-100 md:hidden" aria-label="Pivot tables" onClick={() => useUi.getState().setPane('left')}><PanelLeft className="h-4 w-4" /></button>
+          <button type="button" className={cx('rounded p-1.5 text-slate-600 hover:bg-slate-100', !mobile && 'hidden')} aria-label="Pivot tables" onClick={() => useUi.getState().setPane('left')}><PanelLeft className="h-4 w-4" /></button>
           <EditableText value={pivot.name} onChange={v => upd({ name: v })} className="text-base font-semibold text-slate-900" inputClassName="text-base" />
           <span className="flex items-center gap-1 text-xs text-slate-500"><Table2 className="h-3.5 w-3.5" />
             <select value={pivot.tableId} onChange={e => upd({ tableId: e.target.value })} className="rounded border border-transparent bg-transparent py-0.5 text-xs hover:border-slate-300">
@@ -284,7 +285,7 @@ function PivotEditor({ pivot }: { pivot: PivotDef }) {
             </select>
           </span>
           <div className="flex-1" />
-          <Btn size="sm" variant="primary" className="md:hidden" onClick={() => useUi.getState().setPane('right')}><SlidersHorizontal className="h-3.5 w-3.5" />Fields</Btn>
+          <Btn size="sm" variant="primary" className={mobile ? undefined : 'hidden'} onClick={() => useUi.getState().setPane('right')}><SlidersHorizontal className="h-3.5 w-3.5" />Fields</Btn>
           <Btn size="sm" onClick={pivotChart} disabled={!pivot.values.length} title="Pivot chart: an interactive chart of this pivot in a report"><BarChart3 className="h-3.5 w-3.5" /><span className="hidden sm:inline">Pivot chart</span></Btn>
           <Btn size="sm" onClick={toSheet} disabled={!result.rows.length} title="Copy to new sheet"><FileSpreadsheet className="h-3.5 w-3.5" /><span className="hidden sm:inline">Copy to new sheet</span></Btn>
           <Btn size="sm" variant="ghost" onClick={async () => { if (await askConfirm(`Delete pivot "${pivot.name}"?`)) useStore.getState().deletePivot(pivot.id); }} title="Delete pivot"><Trash2 className="h-3.5 w-3.5" /></Btn>

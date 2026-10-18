@@ -45,6 +45,9 @@ interface UiState {
   setPageLayoutView(on: boolean): void;
   setPageBreakPreview(b: boolean): void;
   zoom: number;
+  /** Phones and tablets: a finger drag on the grid selects cells instead of scrolling (the touch toolbar's Select switch). Not saved. */
+  touchSelect: boolean;
+  setTouchSelect(b: boolean): void;
   /** which side panel is open as a drawer on phones */
   pane: 'left' | 'right' | null;
   setPane(p: 'left' | 'right' | null): void;
@@ -85,6 +88,8 @@ export const useUi = create<UiState>(set => ({
   pageLayoutView: false,
   setPageLayoutView: pageLayoutView => set(pageLayoutView ? { pageLayoutView, pageBreakPreview: false } : { pageLayoutView }),
   zoom: 1,
+  touchSelect: false,
+  setTouchSelect: touchSelect => set({ touchSelect }),
   pane: null,
   setPane: pane => set({ pane }),
   dialog: null,

@@ -182,12 +182,37 @@ export type MenuItem =
   | { header: string }
   | { label: string; icon?: ReactNode; shortcut?: string; onClick?: () => void; disabled?: boolean; checked?: boolean; danger?: boolean; submenu?: MenuItem[] };
 
-export function MenuList({ items, onClose }: { items: MenuItem[]; onClose: () => void }) {
+export function MenuList({ items, onClose, inline }: { items: MenuItem[]; onClose: () => void; inline?: boolean }) {
   const [sub, setSub] = useState<{ idx: number; rect: AnchorRect } | null>(null);
+  const [openIdx, setOpenIdx] = useState<number | null>(null);
   const timer = useRef<number>(0);
   const keep = () => clearTimeout(timer.current);
   const leave = () => { clearTimeout(timer.current); timer.current = window.setTimeout(() => setSub(null), 280); };
   useEffect(() => () => clearTimeout(timer.current), []);
+  // phones: big rows, and a submenu opens in place under its item instead of beside the menu
+  if (inline) {
+    return (
+      <div className="py-1 text-[15px]" role="menu">
+        {items.map((it, i) => {
+          if ('divider' in it) return <div key={i} className="my-1 border-t border-slate-100" />;
+          if ('header' in it) return <div key={i} className="px-4 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-wide text-slate-400">{it.header}</div>;
+          const open = !!it.submenu && openIdx === i;
+          return (
+            <div key={i}>
+              <button type="button" role="menuitem" disabled={it.disabled} aria-expanded={it.submenu ? open : undefined}
+                onClick={() => { if (it.submenu) { setOpenIdx(open ? null : i); return; } it.onClick?.(); onClose(); }}
+                className={cx('flex min-h-[44px] w-full items-center gap-3 px-4 py-2 text-left active:bg-slate-100 disabled:opacity-40', open && 'bg-slate-50', it.danger ? 'text-red-600' : 'text-slate-800')}>
+                <span className="flex w-5 shrink-0 justify-center text-slate-500">{it.checked ? <Check className="h-4 w-4 text-blue-600" /> : it.icon}</span>
+                <span className="flex-1">{it.label}</span>
+                {it.submenu && <ChevronDown className={cx('h-4 w-4 text-slate-400 transition-transform', open && 'rotate-180')} />}
+              </button>
+              {open && <div className="ml-8 border-l border-slate-200"><MenuList items={it.submenu!} onClose={onClose} inline /></div>}
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
   return (
     <div className="min-w-[200px] py-1 text-sm" role="menu" ref={focusFirstItem} onKeyDown={menuKeys} onMouseLeave={leave} onMouseEnter={keep}>
       {items.map((it, i) => {
@@ -247,10 +272,30 @@ export function MenuTrigger({ label, icon, open, className, compact }: { label?:
 
 /** Context menu at a screen position. */
 export function ContextMenu({ x, y, items, onClose }: { x: number; y: number; items: MenuItem[]; onClose: () => void }) {
+  const phone = useIsMobile();
+  if (phone) return <BottomSheet onClose={onClose}><MenuList items={items} onClose={onClose} inline /></BottomSheet>;
   return (
     <Popover anchor={{ left: x, right: x, top: y, bottom: y }} onClose={onClose}>
       <MenuList items={items} onClose={onClose} />
     </Popover>
+  );
+}
+
+/** Phones: a menu or panel that slides up from the bottom, over a dimmed screen; tap outside to close. */
+export function BottomSheet({ onClose, children }: { onClose: () => void; children: ReactNode }) {
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } };
+    document.addEventListener('keydown', k, true);
+    return () => document.removeEventListener('keydown', k, true);
+  }, [onClose]);
+  return createPortal(
+    <div data-layer="" {...portalShield} className="fixed inset-0 z-[1000] flex flex-col justify-end bg-slate-900/30" onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="anim-pop max-h-[75dvh] overflow-y-auto rounded-t-2xl bg-white pb-[env(safe-area-inset-bottom)] shadow-2xl">
+        <div className="sticky top-0 z-[1] flex justify-center bg-white pb-1 pt-2"><span className="h-1.5 w-10 rounded-full bg-slate-300" /></div>
+        {children}
+      </div>
+    </div>,
+    document.body,
   );
 }
 
@@ -447,12 +492,27 @@ export function EditableText({ value, onChange, className, inputClassName }: { v
 
 // ── Responsive helpers ─────────────────────────────────────────────────────
 
-const MOBILE_Q = '(max-width: 767px)';
+// phones, and tablets held upright: side panes become drawers and reports use the stacked touch layout
+const MOBILE_Q = '(max-width: 767px), (pointer: coarse) and (max-width: 1023px)';
 
 export function useIsMobile(): boolean {
   const [m, setM] = useState(() => typeof matchMedia !== 'undefined' && matchMedia(MOBILE_Q).matches);
   useEffect(() => {
     const mq = matchMedia(MOBILE_Q);
+    const h = () => setM(mq.matches);
+    mq.addEventListener('change', h);
+    return () => mq.removeEventListener('change', h);
+  }, []);
+  return m;
+}
+
+const TOUCH_Q = '(pointer: coarse), (max-width: 767px)';
+
+/** Phones and tablets (a touch screen, or a narrow window): the sheet shows its touch toolbar. */
+export function useTouchUi(): boolean {
+  const [m, setM] = useState(() => typeof matchMedia !== 'undefined' && matchMedia(TOUCH_Q).matches);
+  useEffect(() => {
+    const mq = matchMedia(TOUCH_Q);
     const h = () => setM(mq.matches);
     mq.addEventListener('change', h);
     return () => mq.removeEventListener('change', h);

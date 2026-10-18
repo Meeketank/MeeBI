@@ -73,6 +73,10 @@ code, kbd, .font-mono { font-family: 'JetBrains Mono', ui-monospace, monospace; 
 /* touch devices: bigger hit targets, no double-tap zoom delay */
 @media (pointer: coarse) {
   button, [role="button"], a, select { touch-action: manipulation; }
+  /* the app is a fixed screen: a pinch or a swipe never slides or zooms the whole page,
+     the sheet and the report zoom themselves instead */
+  html, body { overscroll-behavior: none; touch-action: pan-x pan-y; }
+  #root { height: 100dvh; }
 }
 
 /* sheet printing: the printable table replaces the app while printing */
