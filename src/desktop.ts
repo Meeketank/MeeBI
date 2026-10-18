@@ -33,7 +33,12 @@ declare global {
 let bridge: DesktopBridge | null = null;
 
 /** True inside the desktop app (from the very first moment, before it has finished connecting). */
-export const isDesktop = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+export const isDesktop = () => typeof window !== 'undefined' && Boolean(
+  ('__TAURI__' in window) ||
+  ('__TAURI_INTERNALS__' in window) ||
+  ('__TAURI_METADATA__' in window) ||
+  (typeof navigator !== 'undefined' && navigator.userAgent && navigator.userAgent.includes('Tauri'))
+);
 /** The desktop app's native features, or null on the website. */
 export const desktop = () => bridge;
 

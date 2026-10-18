@@ -105,6 +105,42 @@ const CURRENCY_SUGGESTIONS = [
   { label: '¥ Yen', code: 'Yen' },
 ];
 
+export const FORMULA_RECOMMENDATIONS: Record<string, string> = {
+  WEIGHTEDAVG: 'e.g. =WEIGHTEDAVG(G2:G100, I2:I100) (supply ranges/columns, not single cells)',
+  WAVG: 'e.g. =WAVG(G2:G100, I2:I100) (supply ranges/columns, not single cells)',
+  SUM: 'e.g. =SUM(A1:A10) or =SUM(Sales[Amount])',
+  AVERAGE: 'e.g. =AVERAGE(A1:A10)',
+  SUMPRODUCT: 'e.g. =SUMPRODUCT(A1:A10, B1:B10)',
+  SUMIF: 'e.g. =SUMIF(Category, "Sales", Amount)',
+  SUMIFS: 'e.g. =SUMIFS(Amount, Category, "Sales", Year, 2024)',
+  XLOOKUP: 'e.g. =XLOOKUP(A2, Products[ID], Products[Price])',
+  VLOOKUP: 'e.g. =VLOOKUP(A2, Table1, 2, FALSE)',
+  HLOOKUP: 'e.g. =HLOOKUP(A2, Table1, 2, FALSE)',
+  INDEX: 'e.g. =INDEX(C2:C100, MATCH(A2, B2:B100, 0))',
+  MATCH: 'e.g. =MATCH(lookup_val, lookup_range, 0)',
+  COUNTIF: 'e.g. =COUNTIF(A2:A100, ">100")',
+  COUNTIFS: 'e.g. =COUNTIFS(A2:A100, ">100", B2:B100, "Yes")',
+  IF: 'e.g. =IF(A1 > 0, "Positive", "Negative")',
+  IFS: 'e.g. =IFS(A1 > 90, "A", A1 > 80, "B", TRUE, "C")',
+  SWITCH: 'e.g. =SWITCH(A1, 1, "One", 2, "Two", "Other")',
+  IFERROR: 'e.g. =IFERROR(A1 / B1, 0)',
+  EXCHANGERATE: 'e.g. =EXCHANGERATE(Rupee, Dollar) or =EXCHANGERATE(C1, Dollar, Rupee)',
+  CURRENCYRATE: 'e.g. =CURRENCYRATE(from, to)',
+  FXRATE: 'e.g. =FXRATE(Rupee, Dollar)',
+  FXCONVERT: 'e.g. =FXCONVERT(amount, from, to)',
+  CAGR: 'e.g. =CAGR(start_val, end_val, years)',
+  PCTCHANGE: 'e.g. =PCTCHANGE(old_val, new_val)',
+  MARGIN: 'e.g. =MARGIN(revenue, cost)',
+  MARKUP: 'e.g. =MARKUP(revenue, cost)',
+  PMT: 'e.g. =PMT(rate/12, nper, -loan_amount)',
+  NPV: 'e.g. =NPV(rate, cashflow1, cashflow2, ...)',
+  IRR: 'e.g. =IRR(cashflow_range)',
+  DIVIDE: 'e.g. =DIVIDE(numerator, denominator, 0)',
+  SAFE_DIVIDE: 'e.g. =SAFE_DIVIDE(numerator, denominator, 0)',
+  TEXTJOIN: 'e.g. =TEXTJOIN(", ", TRUE, A1:A5)',
+  CONCAT: 'e.g. =CONCAT(A1, " ", B1)',
+};
+
 export function SignatureHint({
   text,
   caret,
@@ -120,47 +156,27 @@ export function SignatureHint({
   const m = /^([^(]+)\((.*)\)$/.exec(help.sig);
   const args = m ? m[2].split(/,\s*/) : [];
   const activeArgIdx = Math.min(at.argIndex, Math.max(0, args.length - 1));
-  const activeArgName = args[activeArgIdx] ?? '';
 
   const isCurrencyFn = ['EXCHANGERATE', 'CURRENCYRATE', 'FXRATE', 'FXCONVERT', 'CONVERTCURRENCY', 'CURRENCYCONVERT'].includes(at.name);
-
-  // Step-by-step guidance on what to fill next
-  let stepHelp = '';
-  let exampleText = '';
-  if (isCurrencyFn) {
-    if (activeArgIdx === 0) {
-      stepHelp = 'Step 1 of 2 (or 3): Enter amount to convert (e.g. C1 or 100), OR source currency for 1-unit rate (e.g. Rupee, Dollar, "USD").';
-      exampleText = '=EXCHANGERATE(Rupee, Dollar)  or  =EXCHANGERATE(C1, Dollar, Rupee)';
-    } else if (activeArgIdx === 1) {
-      stepHelp = 'Step 2: Enter source currency (if Step 1 was an amount) OR destination currency (e.g. Dollar, Rupee) to convert into.';
-      exampleText = '=EXCHANGERATE(Rupee, Dollar)  or  =EXCHANGERATE(C1, Dollar, Rupee)';
-    } else {
-      stepHelp = 'Step 3: Enter destination currency to convert into (e.g. Rupee, Dollar, "INR").';
-      exampleText = '=EXCHANGERATE(C1, Dollar, Rupee)';
-    }
-  } else {
-    stepHelp = activeArgIdx < args.length - 1
-      ? `Step ${activeArgIdx + 1} of ${args.length}: Type comma (,) to fill next parameter: ${args[activeArgIdx + 1]}`
-      : `Step ${activeArgIdx + 1} of ${args.length}: Type closing bracket ')' to complete the formula.`;
-  }
+  const rec = FORMULA_RECOMMENDATIONS[at.name];
 
   return (
-    <div className="max-w-[480px] select-none rounded-lg border border-slate-200/90 bg-white/95 p-3 text-xs text-slate-600 shadow-xl backdrop-blur-md transition-all">
-      {/* Signature line with active argument highlight */}
-      <div className="flex flex-wrap items-center gap-1 font-mono text-[12px]">
-        <span className="font-bold text-slate-800">{m?.[1] ?? at.name}</span>
+    <div className="w-max min-w-[260px] max-w-[420px] select-none rounded-lg border border-slate-200/90 bg-white/95 px-3 py-2 text-xs text-slate-700 shadow-lg backdrop-blur-md transition-all">
+      {/* Signature line: clean, compact, and inline as in Image 2 */}
+      <div className="font-mono text-[12px] leading-tight text-slate-900">
+        <span className="font-bold">{m?.[1] ?? at.name}</span>
         <span className="text-slate-400">(</span>
         {args.map((a, i) => {
           const isActive = i === activeArgIdx;
           return (
-            <span key={i} className="flex items-center">
-              {i > 0 && <span className="mr-1 text-slate-400">,</span>}
+            <span key={i}>
+              {i > 0 && <span className="text-slate-400">, </span>}
               <span
                 className={cx(
-                  'rounded px-1.5 py-0.5 transition-colors',
+                  'rounded px-1 py-0.5 transition-colors inline-block',
                   isActive
-                    ? 'bg-blue-100 font-bold text-blue-700 ring-1 ring-blue-300'
-                    : 'text-slate-500 font-normal'
+                    ? 'font-bold text-blue-600 bg-blue-50 ring-1 ring-blue-200'
+                    : 'text-slate-600 font-normal'
                 )}
               >
                 {a}
@@ -171,51 +187,40 @@ export function SignatureHint({
         <span className="text-slate-400">)</span>
       </div>
 
-      {/* Step guidance banner */}
-      <div className="mt-2 rounded-md bg-slate-50 border border-slate-100 px-2.5 py-1.5 text-[11px] text-slate-700 leading-relaxed">
-        <div className="font-medium text-blue-800 flex items-center gap-1">
-          <span>👉 Fill parameter:</span>
-          <span className="font-bold font-mono">{activeArgName}</span>
-        </div>
-        <div className="text-slate-600 mt-0.5">{stepHelp}</div>
-        {exampleText && (
-          <div className="mt-1 font-mono text-[10px] text-emerald-700 bg-emerald-50/70 border border-emerald-200/50 rounded px-1.5 py-0.5">
-            {exampleText}
-          </div>
-        )}
+      {/* Description */}
+      <div className="mt-1 text-[11px] text-slate-500 leading-snug">
+        {help.desc}
       </div>
 
-      {/* Currency quick suggestion chips */}
-      {isCurrencyFn && (
-        <div className="mt-2 pt-1.5 border-t border-slate-100">
-          <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">
-            Quick Currency Suggestions (Click to insert):
-          </div>
-          <div className="flex flex-wrap gap-1.5">
-            {CURRENCY_SUGGESTIONS.map(c => (
-              <button
-                key={c.code}
-                type="button"
-                onMouseDown={e => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  if (onInsert) {
-                    onInsert(c.code);
-                  }
-                }}
-                className="rounded-md border border-slate-200 bg-slate-50 hover:bg-blue-50 hover:border-blue-300 hover:text-blue-700 px-2 py-0.5 text-[11px] font-medium text-slate-700 shadow-sm transition-all active:scale-95 cursor-pointer"
-              >
-                {c.label}
-              </button>
-            ))}
-          </div>
+      {/* Recommended usage / example */}
+      {rec && (
+        <div className="mt-1.5 font-mono text-[10.5px] text-emerald-700 bg-emerald-50/80 border border-emerald-200/60 rounded px-1.5 py-0.5">
+          {rec}
         </div>
       )}
 
-      {/* Description */}
-      <div className="mt-2 text-[11px] text-slate-500 border-t border-slate-100 pt-1.5">
-        {help.desc}
-      </div>
+      {/* Currency quick suggestion chips */}
+      {isCurrencyFn && (
+        <div className="mt-1.5 pt-1.5 border-t border-slate-100 flex items-center gap-1 flex-wrap">
+          <span className="text-[10px] text-slate-400 font-medium">Quick insert:</span>
+          {CURRENCY_SUGGESTIONS.map(c => (
+            <button
+              key={c.code}
+              type="button"
+              onMouseDown={e => {
+                e.preventDefault();
+                e.stopPropagation();
+                if (onInsert) {
+                  onInsert(c.code);
+                }
+              }}
+              className="rounded border border-slate-200 bg-slate-50 hover:bg-blue-50 hover:border-blue-300 hover:text-blue-700 px-1.5 py-0.5 text-[10px] font-medium text-slate-700 shadow-2xs transition-all active:scale-95 cursor-pointer"
+            >
+              {c.label}
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

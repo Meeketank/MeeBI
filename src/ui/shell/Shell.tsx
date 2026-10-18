@@ -4,7 +4,7 @@ import { Sheet as SheetIcon, Database, LayoutGrid, BarChart3, FileSpreadsheet, F
 import { useStore, type View } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { cx, Btn, dateStamp } from '../common';
-import { listRecent, loadLocal, forgetLocal, lastOpenedId, getRecentsUrl, type RecentEntry } from '../../io/persist';
+import { listRecent, loadLocal, forgetLocal, lastOpenedId, getRecentsUrl, isDesktopApp, type RecentEntry } from '../../io/persist';
 import { openAnyFile, openFile, ALL_ACCEPT, importIntoWorkbook, pickFile } from './fileActions';
 import { autopilot } from '../insights/Automation';
 import { useEdit } from '../grid/edit';
@@ -83,18 +83,20 @@ export function NavRail() {
         </button>
       ))}
       <div className="hidden flex-1 md:block" />
-      <button
-        type="button"
-        title="Copy direct /recents link (opens your last workbook on any domain)"
-        onClick={() => {
-          const url = getRecentsUrl();
-          navigator.clipboard.writeText(url);
-          useStore.getState().toast(`Copied direct /recents link: ${url}`, 'success');
-        }}
-        className="hidden rounded-lg p-2 md:block text-slate-400 hover:bg-slate-200/70 hover:text-blue-600 transition-colors"
-      >
-        <History className="h-4 w-4" />
-      </button>
+      {!isDesktopApp() && (
+        <button
+          type="button"
+          title="Copy direct /recents link (opens your last workbook on any domain)"
+          onClick={() => {
+            const url = getRecentsUrl();
+            navigator.clipboard.writeText(url);
+            useStore.getState().toast(`Copied direct /recents link: ${url}`, 'success');
+          }}
+          className="hidden rounded-lg p-2 md:block text-slate-400 hover:bg-slate-200/70 hover:text-blue-600 transition-colors"
+        >
+          <History className="h-4 w-4" />
+        </button>
+      )}
       <button type="button" title="Keyboard shortcuts" onClick={() => useUi.getState().open('shortcuts')} className="hidden rounded-lg p-2 md:block text-slate-400 hover:bg-slate-200/70 hover:text-slate-700"><Keyboard className="h-4 w-4" /></button>
     </nav>
   );
@@ -206,19 +208,21 @@ export function StartScreen() {
               <div className="truncate text-sm font-semibold text-slate-800">{last.name}</div>
             </div>
             <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  const url = getRecentsUrl();
-                  navigator.clipboard.writeText(url);
-                  useStore.getState().toast(`Copied direct /recents link: ${url}`, 'success');
-                }}
-                className="inline-flex items-center gap-1.5 rounded-md border border-blue-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50 shadow-2xs transition-colors"
-                title="Copy direct /recents link: Bookmarking or visiting this URL automatically opens your last active workbook on any domain"
-              >
-                <Link className="h-3.5 w-3.5" />
-                <span>/recents link</span>
-              </button>
+              {!isDesktopApp() && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const url = getRecentsUrl();
+                    navigator.clipboard.writeText(url);
+                    useStore.getState().toast(`Copied direct /recents link: ${url}`, 'success');
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-blue-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50 shadow-2xs transition-colors"
+                  title="Copy direct /recents link: Bookmarking or visiting this URL automatically opens your last active workbook on any domain"
+                >
+                  <Link className="h-3.5 w-3.5" />
+                  <span>/recents link</span>
+                </button>
+              )}
               <button type="button" className="rounded-md bg-blue-600 px-3 py-1.5 text-sm font-medium text-white shadow-sm hover:bg-blue-700" onClick={() => open(last.id)}>Continue</button>
             </div>
           </div>
@@ -239,18 +243,20 @@ export function StartScreen() {
         <InstallHint />
         <div className="mb-3 mt-12 flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-500">Recent workbooks</h2>
-          <button
-            type="button"
-            onClick={() => {
-              if (last) open(last.id);
-              else useStore.getState().toast('No recent workbook saved in this browser yet.', 'info');
-            }}
-            className="inline-flex items-center gap-1.5 rounded-md bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700 border border-blue-200 hover:bg-blue-100 transition-colors shadow-2xs cursor-pointer"
-            title="Direct Cotab: Open your last active workbook (/recents)"
-          >
-            <Sparkles className="h-3 w-3 text-blue-600" />
-            <span>Direct Cotab: <code>/recents</code></span>
-          </button>
+          {!isDesktopApp() && (
+            <button
+              type="button"
+              onClick={() => {
+                if (last) open(last.id);
+                else useStore.getState().toast('No recent workbook saved in this browser yet.', 'info');
+              }}
+              className="inline-flex items-center gap-1.5 rounded-md bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700 border border-blue-200 hover:bg-blue-100 transition-colors shadow-2xs cursor-pointer"
+              title="Direct Cotab: Open your last active workbook (/recents)"
+            >
+              <Sparkles className="h-3 w-3 text-blue-600" />
+              <span>Direct Cotab: <code>/recents</code></span>
+            </button>
+          )}
         </div>
         {recent.length === 0 ? (
           <p className="rounded-lg border border-slate-200 bg-white px-4 py-6 text-center text-sm text-slate-500">Workbooks you open are saved automatically in this browser and will appear here.</p>

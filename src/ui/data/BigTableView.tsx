@@ -279,6 +279,8 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
   }, []);
   // typed: started by typing over the cell, so arrow keys finish it and move, as on a sheet
   const [editing, setEditingState] = useState<{ pos: number; col: number; text: string; caret: number; typed?: boolean } | null>(null);
+  const [dodged, setDodged] = useState(false);
+  useEffect(() => { setDodged(false); }, [editing?.pos, editing?.col]);
   const findBox = useRef<HTMLInputElement>(null);
   const [acIdx, setAcIdx] = useState(0);
   const [acOff, setAcOff] = useState(false);
@@ -1903,6 +1905,8 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
           <input ref={editBox} value={editing.text} aria-label={`Edit ${big.columns[c]?.name ?? 'a new column'}`} autoComplete="off" spellCheck={false}
             onChange={e => { if (!editingRef.current) return; pointSpan.current = null; setEditing({ ...editingRef.current, text: e.target.value, caret: e.target.selectionStart ?? e.target.value.length }); setAcIdx(0); setAcOff(false); }}
             onSelect={e => { const cur = editingRef.current, k = e.currentTarget.selectionStart ?? 0; if (cur && k !== cur.caret) setEditing({ ...cur, caret: k }); }}
+            onKeyUp={e => { const cur = editingRef.current, k = e.currentTarget.selectionStart ?? 0; if (cur && k !== cur.caret) setEditing({ ...cur, caret: k }); }}
+            onClick={e => { const cur = editingRef.current, k = e.currentTarget.selectionStart ?? 0; if (cur && k !== cur.caret) setEditing({ ...cur, caret: k }); }}
             onBlur={() => void commitEdit(0)}
             onKeyDown={e => {
               if (showAc) {
@@ -2038,7 +2042,16 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
             }}
             className="h-full w-full border-2 border-blue-500 px-1.5 text-xs leading-5 outline-none" />
           {editing.text.startsWith('=') && (
-            <div className={cx('absolute left-0 z-30 flex flex-col gap-1', !showAc && 'pointer-events-auto select-none', rowList.indexOf(i) > visible - 4 ? 'bottom-full mb-1' : 'top-full mt-1')}>
+            <div
+              onPointerEnter={() => {
+                if (!showAc) setDodged(d => !d);
+              }}
+              className={cx(
+                'absolute left-0 z-30 flex flex-col gap-1 transition-all duration-150',
+                !showAc && 'pointer-events-auto select-none cursor-default',
+                (rowList.indexOf(i) > visible - 4 ? !dodged : dodged) ? 'bottom-full mb-1' : 'top-full mt-1'
+              )}
+            >
               {showAc ? (
                 <SuggestionList items={ac.items} active={Math.min(acIdx, ac.items.length - 1)} onPick={accept} />
               ) : (

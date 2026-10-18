@@ -215,6 +215,8 @@ export function EditorInput({ variant, className, style, onPointMove, onFocusBar
         onFocus={() => { if (variant === 'bar') onFocusBar?.(); }}
         onChange={e => edit.setText(e.target.value, e.target.selectionStart)}
         onSelect={e => edit.setCaret((e.target as HTMLTextAreaElement).selectionStart)}
+        onKeyUp={e => edit.setCaret((e.target as HTMLTextAreaElement).selectionStart)}
+        onClick={e => edit.setCaret((e.target as HTMLTextAreaElement).selectionStart)}
         onKeyDown={onKeyDown}
         onScroll={e => { if (under.current) under.current.scrollTop = e.currentTarget.scrollTop; }}
         className={cx('relative resize-none outline-none', colour ? 'bg-transparent text-transparent caret-slate-800 selection:bg-blue-200/70' : 'bg-white', className)}

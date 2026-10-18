@@ -38,8 +38,8 @@ const H: [string, string, string, string][] = [
   ['SEQUENCE', 'SEQUENCE(rows, [columns], [start], [step])', 'Generates a list of sequential numbers (spills).', 'Math'],
   // Statistical
   ['AVERAGE', 'AVERAGE(number1, [number2], …)', 'Average of the arguments.', 'Statistical'],
-  ['WEIGHTEDAVG', 'WEIGHTEDAVG(values, weights)', 'Weighted average of values weighted by corresponding weights: Σ(val×wt) ÷ Σ(wt).', 'Statistical'],
-  ['WAVG', 'WAVG(values, weights)', 'Short alias for WEIGHTEDAVG(values, weights).', 'Statistical'],
+  ['WEIGHTEDAVG', 'WEIGHTEDAVG(values_range, weights_range)', 'Weighted average: Σ(value × weight) ÷ Σ(weight). Supply column ranges (e.g. G2:G100, I2:I100) or Table[Column], not single cells.', 'Statistical'],
+  ['WAVG', 'WAVG(values_range, weights_range)', 'Short alias for WEIGHTEDAVG: Σ(value × weight) ÷ Σ(weight). Supply ranges (e.g. G2:G100, I2:I100).', 'Statistical'],
   ['DIVIDE', 'DIVIDE(numerator, denominator, [alternate_result])', 'Safe division that returns 0 or alternate result on divide-by-zero.', 'Math'],
   ['SAFE_DIVIDE', 'SAFE_DIVIDE(numerator, denominator, [fallback])', 'Safe division avoiding #DIV/0! errors.', 'Math'],
   ['PCTCHANGE', 'PCTCHANGE(old_value, new_value)', 'Percentage change from old to new: (new - old) ÷ old.', 'Financial'],

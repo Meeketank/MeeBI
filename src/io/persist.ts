@@ -161,11 +161,25 @@ export async function forgetLocal(id: string): Promise<void> {
 }
 
 /**
+ * Detects if MeeBI is running inside the Tauri native desktop app.
+ */
+export function isDesktopApp(): boolean {
+  if (typeof window === 'undefined') return false;
+  return Boolean(
+    (window as any).__TAURI__ ||
+    (window as any).__TAURI_INTERNALS__ ||
+    (window as any).__TAURI_METADATA__ ||
+    (typeof navigator !== 'undefined' && navigator.userAgent && navigator.userAgent.includes('Tauri'))
+  );
+}
+
+/**
  * Detects if the current URL route targets /recents across any domain or host
- * (e.g. meebi.meeket.in/recents, meebi.in/recents, meebi.vercel.app/recents, or #/recents)
+ * (e.g. meebi.meeket.in/recents, meebi.in/recents, meebi.vercel.app/recents, or #/recents).
+ * Ignored in desktop app where recents are handled natively.
  */
 export function isRecentsRoute(): boolean {
-  if (typeof window === 'undefined') return false;
+  if (typeof window === 'undefined' || isDesktopApp()) return false;
   const p = (window.location.pathname || '').toLowerCase().replace(/\/+$/, '');
   const h = (window.location.hash || '').toLowerCase().replace(/\/+$/, '');
   return p === '/recents' || p.endsWith('/recents') || p === '/recent' || p.endsWith('/recent')
@@ -312,7 +326,7 @@ export function getStorageConfig(): StorageConfig {
     const raw = localStorage.getItem('meebi_storage_config');
     if (raw) return JSON.parse(raw);
   } catch { /* fallback */ }
-  const isDesktop = typeof window !== 'undefined' && ('__TAURI__' in window || '__TAURI_INTERNALS__' in window);
+  const isDesktop = isDesktopApp();
   return { mode: isDesktop ? 'portable-exe' : 'browser-indexeddb' };
 }
 
