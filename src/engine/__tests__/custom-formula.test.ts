@@ -6,6 +6,7 @@ import {
   evaluateCustomFormula,
   exportTankBlob,
   importTankBuffer,
+  findColumnMeta,
   TANK_MAGIC
 } from '../customFormula';
 import type { CustomFormula, Table } from '../types';
@@ -278,6 +279,75 @@ describe('Custom Cross-Sheet Formulas', () => {
       const res = importTankBuffer(corruptBuffer);
       expect(res.success).toBe(false);
       expect(res.error).toBeDefined();
+    });
+  });
+
+  describe('Column Letter & Range Detection (findColumnMeta)', () => {
+    it('accurately identifies column letter G for 7th column (Order ID) in table', () => {
+      let wb = createWorkbook('SalesDB');
+      // Sheet with Region (A), Country (B), Item Type (C), Sales Channel (D), Order Priority (E), Order Date (F), Order ID (G)
+      const headers = ['Region', 'Country', 'Item Type', 'Sales Channel', 'Order Priority', 'Order Date', 'Order ID'];
+      const dataRows = Array.from({ length: 16 }, (_, i) => [
+        'Europe', 'France', 'Office Supplies', 'Online', 'H', '2020-01-01', 100000 + i
+      ]);
+      const sh = createSheet('t_5m_sales_records', [headers, ...dataRows]);
+      wb = { ...wb, sheets: [sh] };
+
+      const table: Table = {
+        id: 't_sales',
+        name: 't_5m_sales_records',
+        sheetId: sh.id,
+        c1: 0,
+        headerRow: 0,
+        endRow: 16,
+        c2: 6,
+      };
+      wb = { ...wb, tables: [table] };
+
+      const engine = new CalcEngine(wb);
+      const model = new Model(wb, engine);
+
+      const meta = findColumnMeta(wb, model, 't_5m_sales_records', 'Order ID');
+      expect(meta.colLetter).toBe('G');
+      expect(meta.colIndex).toBe(6);
+      expect(meta.startRow).toBe(2);
+      expect(meta.endRow).toBe(17);
+      expect(meta.defaultRange).toBe('G2:G17');
+      expect(meta.defaultCells).toBe('G2, G5, G8');
+    });
+
+    it('accurately identifies column letters for big table schema', () => {
+      let wb = createWorkbook('BigDB');
+      const table: Table = {
+        id: 'big_t',
+        name: 'BigSales',
+        sheetId: 'sh1',
+        c1: 0,
+        headerRow: 0,
+        endRow: 100,
+        c2: 7,
+        big: {
+          kind: 'parquet',
+          fileName: 'sales.parquet',
+          view: 'v_big',
+          rows: 50000,
+          columns: [
+            { name: 'ColA', type: 'VARCHAR' }, // index 0 -> A
+            { name: 'ColB', type: 'VARCHAR' }, // index 1 -> B
+            { name: 'ColC', type: 'VARCHAR' }, // index 2 -> C
+            { name: 'ColD', type: 'VARCHAR' }, // index 3 -> D
+            { name: 'ColE', type: 'VARCHAR' }, // index 4 -> E
+            { name: 'ColF', type: 'VARCHAR' }, // index 5 -> F
+            { name: 'Order ID', type: 'BIGINT' }, // index 6 -> G
+          ],
+        },
+      };
+      wb = { ...wb, tables: [table] };
+
+      const meta = findColumnMeta(wb, null, 'BigSales', 'Order ID');
+      expect(meta.colLetter).toBe('G');
+      expect(meta.startRow).toBe(2);
+      expect(meta.defaultRange).toBe('G2:G17');
     });
   });
 });

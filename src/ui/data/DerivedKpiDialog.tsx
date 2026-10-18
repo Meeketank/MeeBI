@@ -8,6 +8,7 @@ import { newId, colToLetters, lettersToCol, parseRange } from '../../engine/addr
 import { daxFromEnglish } from '../../engine/daxFromEnglish';
 import { bigColumnTotals } from '../../engine/bigStats';
 import { loadBigTotals } from '../../io/bigStats';
+import { findColumnMeta } from '../../engine/customFormula';
 
 export interface DerivedKpiPayload {
   visualId?: string;
@@ -962,7 +963,119 @@ export function DerivedKpiDialog({ onClose, payload }: { onClose: () => void; pa
 
     // Check if closing brace already exists between open brace and cursor
     const lastCloseBrace = textBefore.lastIndexOf('}');
-    if (lastCloseBrace > lastOpenBrace) return [];
+    if (lastCloseBrace > lastOpenBrace) {
+      // User has closed {...} and is typing arguments (e.g. after comma, or colon in range)
+      // e.g. "Sum({t_5m_sales_records[Order ID]}, " or "Sum({Sheet[Col]}, G2:"
+      const commaArgMatch = textBefore.match(/\{([^\[]+)\[([^\]\(\)]+)[^\]]*\}\s*,\s*([^,)]*)$/i);
+      if (commaArgMatch) {
+        const sheetPart = commaArgMatch[1].trim();
+        const colPart = commaArgMatch[2].trim();
+        const typed = commaArgMatch[3];
+        const typedTrimmed = typed.trim();
+        const meta = findColumnMeta(wb, model, sheetPart, colPart);
+        const colL = meta.colLetter;
+        const startR = meta.startRow;
+        const endR = meta.endRow;
+        const replaceStart = pos - typed.length;
+
+        const results: Suggestion[] = [];
+
+        if (typedTrimmed.endsWith(':')) {
+          // Colon continuation: Suggest ending cell in column
+          results.push({
+            insert: `${colL}${endR})`,
+            title: `${typed}${colL}${endR}`,
+            detail: `End cell for column ${colL} (${colPart})`,
+            badge: `Col ${colL} End`,
+            type: 'sumrange',
+            replaceStart: pos,
+          });
+          results.push({
+            insert: `${colL}${meta.rowCount})`,
+            title: `${typed}${colL}${meta.rowCount}`,
+            detail: `Full column end row (${meta.rowCount} rows)`,
+            badge: `Col ${colL} Max`,
+            type: 'sumrange',
+            replaceStart: pos,
+          });
+        } else {
+          // Suggest range, cells, first cell, SUM, R
+          results.push({
+            insert: `${typed.endsWith(' ') ? '' : typed ? ' ' : ''}${meta.defaultRange})`,
+            title: meta.defaultRange,
+            detail: `Range for ${colPart} (${colL}${startR} to ${colL}${endR})`,
+            badge: `Col ${colL} Range`,
+            type: 'sumrange',
+            replaceStart,
+          });
+
+          results.push({
+            insert: `${typed.endsWith(' ') ? '' : typed ? ' ' : ''}${meta.defaultCells})`,
+            title: meta.defaultCells,
+            detail: `Sample cells in column ${colL} (${colPart})`,
+            badge: `Col ${colL} Cells`,
+            type: 'cell',
+            replaceStart,
+          });
+
+          results.push({
+            insert: `${typed.endsWith(' ') ? '' : typed ? ' ' : ''}${colL}${startR})`,
+            title: `${colL}${startR}`,
+            detail: `First data cell of ${colPart}`,
+            badge: `Cell ${colL}${startR}`,
+            type: 'cell',
+            replaceStart,
+          });
+
+          results.push({
+            insert: `${typed.endsWith(' ') ? '' : typed ? ' ' : ''}SUM)`,
+            title: `SUM`,
+            detail: `Sum of entire column ${colPart}`,
+            badge: `Col Total`,
+            type: 'sumall',
+            replaceStart,
+          });
+
+          results.push({
+            insert: `${typed.endsWith(' ') ? '' : typed ? ' ' : ''}R)`,
+            title: `R`,
+            detail: `Full data rows (row-by-row)`,
+            badge: `All Rows`,
+            type: 'column',
+            replaceStart,
+          });
+
+          // Also suggest other columns if it's a multi-column formula
+          const target = sheetsAndColumns.find(s => s.name.toLowerCase() === sheetPart.toLowerCase()) || sheetsAndColumns[0];
+          if (target) {
+            for (const otherCol of target.columns.slice(0, 5)) {
+              if (otherCol.name.toLowerCase() !== colPart.toLowerCase()) {
+                results.push({
+                  insert: `{${target.name}[${otherCol.name}]})`,
+                  title: `{${target.name}[${otherCol.name}]}`,
+                  detail: `Second column: ${otherCol.name}`,
+                  badge: 'Col Ref',
+                  type: 'column',
+                  replaceStart,
+                });
+              }
+            }
+          }
+        }
+
+        if (typedTrimmed) {
+          const filtered = results.filter(r =>
+            r.title.toLowerCase().includes(typedTrimmed.toLowerCase()) ||
+            r.insert.toLowerCase().includes(typedTrimmed.toLowerCase())
+          );
+          return filtered.length > 0 ? filtered : results;
+        }
+
+        return results;
+      }
+
+      return [];
+    }
 
     const inside = textBefore.slice(lastOpenBrace + 1);
     const bracketIndex = inside.indexOf('[');
@@ -1002,21 +1115,160 @@ export function DerivedKpiDialog({ onClose, payload }: { onClose: () => void; pa
         return true;
       }).slice(0, 40);
     }
-  }, [formula, cursorPos, sheetsAndColumns, showSuggestions]);
+  }, [formula, cursorPos, sheetsAndColumns, showSuggestions, wb, model]);
+
+  // Ghost inline autosuggestion calculation (in light color, filled via Right Arrow, Tab, or click)
+  const ghostSuggestion = useMemo((): {
+    ghostText: string;
+    insertionText: string;
+    displayHint: string;
+  } | null => {
+    if (!formula) return null;
+    const pos = cursorPos !== null ? cursorPos : formula.length;
+    const textBefore = formula.slice(0, pos);
+    const textAfter = formula.slice(pos);
+
+    // 1. Check if user is typing after `{SheetOrTable[Col]}` and comma `,`
+    const commaArgMatch = textBefore.match(/\{([^\[]+)\[([^\]\(\)]+)[^\]]*\}\s*,\s*([^,)]*)$/i);
+    if (commaArgMatch) {
+      const sheetPart = commaArgMatch[1].trim();
+      const colPart = commaArgMatch[2].trim();
+      const typed = commaArgMatch[3];
+      const typedTrimmed = typed.trim();
+      const meta = findColumnMeta(wb, model, sheetPart, colPart);
+      const colL = meta.colLetter;
+      const startR = meta.startRow;
+      const endR = meta.endRow;
+      const fullRange = `${colL}${startR}:${colL}${endR}`;
+      const hasClosingParen = textAfter.trim().startsWith(')');
+
+      // User typed comma, but no range yet (e.g. "," or ", ")
+      if (typedTrimmed === '') {
+        const spacePrefix = typed.endsWith(' ') ? '' : ' ';
+        const completion = `${spacePrefix}${fullRange}${hasClosingParen ? '' : ')'}`;
+        return {
+          ghostText: completion,
+          insertionText: completion,
+          displayHint: fullRange,
+        };
+      }
+
+      // User typed colon (e.g. "G2:" or "A1:")
+      if (typedTrimmed.endsWith(':')) {
+        const targetEnd = `${colL}${endR}${hasClosingParen ? '' : ')'}`;
+        return {
+          ghostText: targetEnd,
+          insertionText: targetEnd,
+          displayHint: `${colL}${endR}`,
+        };
+      }
+
+      // User typed after colon (e.g. "G2:G" or "G2:g")
+      const afterColonMatch = typedTrimmed.match(/:([A-Za-z]+)$/);
+      if (afterColonMatch) {
+        const typedEndCol = afterColonMatch[1].toUpperCase();
+        if (colL.startsWith(typedEndCol)) {
+          const remainingEnd = colL.slice(typedEndCol.length) + `${endR}${hasClosingParen ? '' : ')'}`;
+          return {
+            ghostText: remainingEnd,
+            insertionText: remainingEnd,
+            displayHint: `${colL}${endR}`,
+          };
+        }
+      }
+
+      // User typed just column letter (e.g. "G" or "g")
+      if (/^[A-Za-z]+$/i.test(typedTrimmed)) {
+        const up = typedTrimmed.toUpperCase();
+        if (colL.startsWith(up)) {
+          const remaining = colL.slice(up.length) + `${startR}:${colL}${endR}${hasClosingParen ? '' : ')'}`;
+          return {
+            ghostText: remaining,
+            insertionText: remaining,
+            displayHint: fullRange,
+          };
+        }
+      }
+
+      // User typed start cell (e.g. "G2")
+      if (typedTrimmed.toUpperCase() === `${colL}${startR}`) {
+        const remaining = `:${colL}${endR}${hasClosingParen ? '' : ')'}`;
+        return {
+          ghostText: remaining,
+          insertionText: remaining,
+          displayHint: `:${colL}${endR}`,
+        };
+      }
+
+      // User typed partial range (e.g. "G2:G1")
+      if (fullRange.toUpperCase().startsWith(typedTrimmed.toUpperCase())) {
+        const remaining = fullRange.slice(typedTrimmed.length) + `${hasClosingParen ? '' : ')'}`;
+        return {
+          ghostText: remaining,
+          insertionText: remaining,
+          displayHint: fullRange,
+        };
+      }
+    }
+
+    // 2. Bracket matching column name: e.g. "{Sheet[" or "{Sheet[Ord"
+    const bracketMatch = textBefore.match(/\{([^\[]+)\[([^\]\(\)]*)$/i);
+    if (bracketMatch) {
+      const sheetPart = bracketMatch[1].trim();
+      const colTyped = bracketMatch[2].toLowerCase();
+      const sc = sheetsAndColumns.find(s => s.name.toLowerCase() === sheetPart.toLowerCase()) || sheetsAndColumns[0];
+      if (sc && colTyped.length > 0) {
+        const matchedCol = sc.columns.find(c => c.name.toLowerCase().startsWith(colTyped));
+        if (matchedCol) {
+          const remaining = matchedCol.name.slice(colTyped.length) + ']}';
+          return {
+            ghostText: remaining,
+            insertionText: remaining,
+            displayHint: matchedCol.name,
+          };
+        }
+      }
+    }
+
+    return null;
+  }, [formula, cursorPos, sheetsAndColumns, wb, model]);
 
   // Keep selected index in bounds
   useEffect(() => {
     setSelectedIndex(0);
   }, [suggestions.length]);
 
+  const acceptGhost = () => {
+    if (!ghostSuggestion) return;
+    const pos = cursorPos !== null ? cursorPos : formula.length;
+    let after = formula.slice(pos);
+    if (ghostSuggestion.insertionText.endsWith(')') && after.startsWith(')')) {
+      after = after.slice(1);
+    }
+    const newFormula = formula.slice(0, pos) + ghostSuggestion.insertionText + after;
+    setFormula(newFormula);
+    const newCursor = pos + ghostSuggestion.insertionText.length;
+    setCursorPos(newCursor);
+    setTimeout(() => {
+      if (inputRef.current) {
+        inputRef.current.focus();
+        inputRef.current.setSelectionRange(newCursor, newCursor);
+      }
+    }, 10);
+  };
+
   const applySuggestion = (s: Suggestion) => {
     const pos = cursorPos ?? formula.length;
     const before = formula.slice(0, s.replaceStart);
-    const after = formula.slice(pos).replace(/^[^\s+\-*/,)]*\]?\}?/, '');
-    const newFormula = before + s.insert + after;
+    let insertText = s.insert;
+    let after = formula.slice(pos).replace(/^[^\s+\-*/,)]*\]?\}?/, '');
+    if (insertText.endsWith(')') && after.startsWith(')')) {
+      after = after.slice(1);
+    }
+    const newFormula = before + insertText + after;
     setFormula(newFormula);
 
-    const newCursor = before.length + s.insert.length;
+    const newCursor = before.length + insertText.length;
     setTimeout(() => {
       if (inputRef.current) {
         inputRef.current.focus();
@@ -1027,6 +1279,16 @@ export function DerivedKpiDialog({ onClose, payload }: { onClose: () => void; pa
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    // Right Arrow or Tab accepts ghost autosuggestion
+    if (ghostSuggestion && (e.key === 'ArrowRight' || e.key === 'Tab')) {
+      const pos = inputRef.current?.selectionStart ?? cursorPos ?? formula.length;
+      if (e.key === 'Tab' || pos >= formula.length) {
+        e.preventDefault();
+        acceptGhost();
+        return;
+      }
+    }
+
     if (!suggestions.length) return;
 
     if (e.key === 'ArrowDown') {
@@ -1035,7 +1297,7 @@ export function DerivedKpiDialog({ onClose, payload }: { onClose: () => void; pa
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
       setSelectedIndex(i => (i - 1 + suggestions.length) % suggestions.length);
-    } else if (e.key === 'Enter' || e.key === 'Tab') {
+    } else if (e.key === 'Enter') {
       if (suggestions[selectedIndex]) {
         e.preventDefault();
         applySuggestion(suggestions[selectedIndex]);
@@ -1607,7 +1869,7 @@ export function DerivedKpiDialog({ onClose, payload }: { onClose: () => void; pa
             <span>Smart Custom KPI Syntax:</span>
           </div>
           <p className="mt-1 leading-relaxed">
-            Series of cells: <code className="bg-blue-100 px-1 py-0.5 rounded font-mono">{`SUM({Sheet[Col]}, A1:A17)`}</code>, <code className="bg-blue-100 px-1 py-0.5 rounded font-mono">{`SUM({Sheet[Col]}, A1, A5, A7)`}</code>. Entire column (All rows): <code className="bg-blue-100 px-1 py-0.5 rounded font-mono">{`SumAllC({Sheet[Col]})`}</code>, <code className="bg-blue-100 px-1 py-0.5 rounded font-mono">{`MaxAllC({Sheet[Col]})`}</code>, or <code className="bg-blue-100 px-1 py-0.5 rounded font-mono">{`{Sheet[Col(SumAllC)]}`}</code>.
+            Series of cells: <code className="bg-blue-100 px-1 py-0.5 rounded font-mono">{`SUM({Sheet[Col]}, ColLetter2:ColLetter17)`}</code>, <code className="bg-blue-100 px-1 py-0.5 rounded font-mono">{`SUM({Sheet[Col]}, ColLetter2, ColLetter5, ColLetter10)`}</code>. Entire column (All rows): <code className="bg-blue-100 px-1 py-0.5 rounded font-mono">{`SumAllC({Sheet[Col]})`}</code>, <code className="bg-blue-100 px-1 py-0.5 rounded font-mono">{`MaxAllC({Sheet[Col]})`}</code>, or <code className="bg-blue-100 px-1 py-0.5 rounded font-mono">{`{Sheet[Col(SumAllC)]}`}</code>.
           </p>
         </div>
 
@@ -1680,6 +1942,23 @@ export function DerivedKpiDialog({ onClose, payload }: { onClose: () => void; pa
         <div className="relative">
           <Field label="Formula" hint="Start typing { or column name to see recommendations">
             <div className="relative">
+              {/* Ghost inline autosuggestion in light color */}
+              {ghostSuggestion && (
+                <div
+                  className="pointer-events-none absolute inset-0 flex items-center px-3 py-1.5 font-mono text-sm overflow-hidden select-none z-0"
+                  aria-hidden="true"
+                >
+                  <span className="invisible whitespace-pre">{formula.slice(0, cursorPos ?? formula.length)}</span>
+                  <span
+                    onClick={acceptGhost}
+                    className="pointer-events-auto cursor-pointer text-slate-400 dark:text-slate-500 hover:text-primary-600 font-mono font-medium transition-colors whitespace-pre"
+                    title="Click or press Right Arrow [→] or [Tab] to autofill"
+                  >
+                    {ghostSuggestion.ghostText}
+                  </span>
+                </div>
+              )}
+
               <input
                 ref={inputRef}
                 type="text"
@@ -1700,9 +1979,36 @@ export function DerivedKpiDialog({ onClose, payload }: { onClose: () => void; pa
                 }}
                 onKeyUp={e => setCursorPos((e.target as HTMLInputElement).selectionStart)}
                 placeholder={`e.g. WEIGHTEDAVG({${defaultTargetName}[Salary]}, {${defaultTargetName}[Performance]})`}
-                className="w-full rounded-md border border-slate-300 bg-white px-3 py-1.5 font-mono text-sm text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-primary-500"
+                className={cx(
+                  'w-full rounded-md border border-slate-300 px-3 py-1.5 font-mono text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-primary-500 relative z-10',
+                  ghostSuggestion ? 'bg-transparent' : 'bg-white'
+                )}
               />
             </div>
+
+            {/* Clickable Ghost Recommendation Pill */}
+            {ghostSuggestion && (
+              <div className="mt-1.5 flex items-center justify-between text-xs animate-in fade-in">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-slate-500 flex items-center gap-1 text-[11px] font-medium">
+                    <Sparkles className="h-3.5 w-3.5 text-amber-500" />
+                    Auto-suggestion:
+                  </span>
+                  <button
+                    type="button"
+                    onClick={acceptGhost}
+                    className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 font-mono text-xs font-semibold cursor-pointer transition-all shadow-2xs group"
+                    title="Click or press Right Arrow [→] or [Tab] to fill"
+                  >
+                    <span>{ghostSuggestion.ghostText.trim()}</span>
+                    <span className="text-[10px] text-blue-500 font-normal group-hover:underline">
+                      (Press [→] Right Arrow or [Tab] to fill)
+                    </span>
+                  </button>
+                </div>
+              </div>
+            )}
+
             {resolved.dax && resolved.dax !== formula.trim() && (
               <div className="mt-1.5 flex items-center gap-1.5 rounded bg-violet-50/80 px-2 py-1 text-xs text-violet-700 font-mono">
                 <Sparkles className="h-3.5 w-3.5 shrink-0 text-violet-600" />
@@ -1770,7 +2076,10 @@ export function DerivedKpiDialog({ onClose, payload }: { onClose: () => void; pa
               onClick={() => {
                 const sc = sheetsAndColumns[0];
                 const c = sc?.columns.find(x => x.type === 'number') || sc?.columns[0];
-                setFormula(`SUM({${sc?.name || defaultTargetName}[${c?.name || 'Salary'}]}, ${c?.range || 'A1:A17'})`);
+                const target = sc?.name || defaultTargetName;
+                const col = c?.name || 'Salary';
+                const meta = findColumnMeta(wb, model, target, col);
+                setFormula(`SUM({${target}[${col}]}, ${meta.defaultRange})`);
               }}
               className="rounded bg-violet-50 px-2 py-0.5 text-xs font-medium text-violet-700 hover:bg-violet-100 border border-violet-200/60"
             >
@@ -1781,7 +2090,10 @@ export function DerivedKpiDialog({ onClose, payload }: { onClose: () => void; pa
               onClick={() => {
                 const sc = sheetsAndColumns[0];
                 const c = sc?.columns.find(x => x.type === 'number') || sc?.columns[0];
-                setFormula(`SUM({${sc?.name || defaultTargetName}[${c?.name || 'Salary'}]}, A1, A5, A7)`);
+                const target = sc?.name || defaultTargetName;
+                const col = c?.name || 'Salary';
+                const meta = findColumnMeta(wb, model, target, col);
+                setFormula(`SUM({${target}[${col}]}, ${meta.defaultCells})`);
               }}
               className="rounded bg-violet-50 px-2 py-0.5 text-xs font-medium text-violet-700 hover:bg-violet-100 border border-violet-200/60"
             >

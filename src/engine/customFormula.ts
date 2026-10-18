@@ -4,6 +4,137 @@
 
 import type { CustomFormula, CustomFormulaParam, Workbook } from './types';
 import type { Model } from './model';
+import { colToLetters, lettersToCol } from './address';
+
+export interface ColumnMeta {
+  colIndex: number;
+  colLetter: string;
+  startRow: number;
+  endRow: number;
+  defaultRange: string;
+  defaultCells: string;
+  rowCount: number;
+}
+
+/**
+ * Finds the actual spreadsheet column letter, data start row, and sample range/cells
+ * for any given table/sheet and column name.
+ * e.g. for "t_5m_sales_records" and "Order ID", returns colLetter "G", defaultRange "G2:G17"
+ */
+export function findColumnMeta(
+  wb: Workbook,
+  model: any,
+  targetName: string,
+  colName: string
+): ColumnMeta {
+  const normTarget = (targetName || '').trim().toLowerCase();
+  const normCol = (colName || '').trim().toLowerCase();
+
+  // 1. Look in tables
+  const table = wb.tables.find(t => t.name.toLowerCase() === normTarget);
+  if (table) {
+    let colIdx = -1;
+    let totalRows = 16;
+    if (table.big?.columns && table.big.columns.length > 0) {
+      const idx = table.big.columns.findIndex(c => c.name.toLowerCase() === normCol);
+      if (idx >= 0) colIdx = table.c1 + idx;
+      totalRows = table.big.rows || 16;
+    }
+    if (colIdx === -1) {
+      const ds = model?.dataset ? model.dataset(table.id) : null;
+      if (ds && Array.isArray(ds.headers)) {
+        const idx = (ds.headers as string[]).findIndex((h: string) => String(h ?? '').toLowerCase() === normCol);
+        if (idx >= 0) colIdx = table.c1 + idx;
+        totalRows = ds.rows || 16;
+      }
+    }
+    if (colIdx === -1) {
+      const tSheet = wb.sheets.find(s => s.id === table.sheetId) || wb.sheets.find(s => s.name.toLowerCase() === table.name.toLowerCase());
+      if (tSheet) {
+        const headerRow = tSheet.rows[table.headerRow] ?? [];
+        const idx = headerRow.findIndex((h: unknown) => String(h ?? '').trim().toLowerCase() === normCol);
+        if (idx >= 0) colIdx = idx;
+        totalRows = Math.max(1, tSheet.rows.length - (table.headerRow + 1));
+      }
+    }
+
+    if (colIdx >= 0) {
+      const colLetter = colToLetters(colIdx);
+      const startRow = (table.headerRow ?? 0) + 2;
+      const endRow = Math.max(startRow, startRow + Math.min(totalRows - 1, 15));
+      return {
+        colIndex: colIdx,
+        colLetter,
+        startRow,
+        endRow,
+        defaultRange: `${colLetter}${startRow}:${colLetter}${endRow}`,
+        defaultCells: `${colLetter}${startRow}, ${colLetter}${startRow + 3}, ${colLetter}${startRow + 6}`,
+        rowCount: totalRows,
+      };
+    }
+  }
+
+  // 2. Look in sheets
+  const sheet = wb.sheets.find(s => s.name.toLowerCase() === normTarget);
+  if (sheet) {
+    const headerRow = sheet.rows[0] ?? [];
+    let colIdx = headerRow.findIndex((h: unknown) => String(h ?? '').trim().toLowerCase() === normCol);
+    if (colIdx === -1 && /^[A-Za-z]+$/.test(colName)) {
+      colIdx = lettersToCol(colName);
+    }
+    if (colIdx >= 0) {
+      const colLetter = colToLetters(colIdx);
+      const startRow = 2;
+      const totalRows = Math.max(1, sheet.rows.length - 1);
+      const endRow = Math.max(startRow, startRow + Math.min(totalRows - 1, 15));
+      return {
+        colIndex: colIdx,
+        colLetter,
+        startRow,
+        endRow,
+        defaultRange: `${colLetter}${startRow}:${colLetter}${endRow}`,
+        defaultCells: `${colLetter}${startRow}, ${colLetter}${startRow + 3}, ${colLetter}${startRow + 6}`,
+        rowCount: totalRows,
+      };
+    }
+  }
+
+  // 3. Fallback: Search across all tables and sheets
+  if (normCol) {
+    for (const t of wb.tables) {
+      const ds = model?.dataset ? model.dataset(t.id) : null;
+      if (ds && Array.isArray(ds.headers)) {
+        const idx = (ds.headers as string[]).findIndex((h: string) => String(h ?? '').toLowerCase() === normCol);
+        if (idx >= 0) {
+          const colIdx = t.c1 + idx;
+          const colLetter = colToLetters(colIdx);
+          const startRow = (t.headerRow ?? 0) + 2;
+          const totalRows = ds.rows || 16;
+          const endRow = Math.max(startRow, startRow + Math.min(totalRows - 1, 15));
+          return {
+            colIndex: colIdx,
+            colLetter,
+            startRow,
+            endRow,
+            defaultRange: `${colLetter}${startRow}:${colLetter}${endRow}`,
+            defaultCells: `${colLetter}${startRow}, ${colLetter}${startRow + 3}, ${colLetter}${startRow + 6}`,
+            rowCount: totalRows,
+          };
+        }
+      }
+    }
+  }
+
+  return {
+    colIndex: 0,
+    colLetter: 'A',
+    startRow: 2,
+    endRow: 17,
+    defaultRange: 'A2:A17',
+    defaultCells: 'A2, A5, A10',
+    rowCount: 16,
+  };
+}
 
 /** Binary Magic Header for proprietary .tank files: \x89TANK\x01\xFE\xFD */
 export const TANK_MAGIC = new Uint8Array([0x89, 0x54, 0x41, 0x4E, 0x4B, 0x01, 0xFE, 0xFD]);

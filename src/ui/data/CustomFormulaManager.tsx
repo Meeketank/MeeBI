@@ -9,7 +9,8 @@ import {
   buildCustomFormulaExpression,
   evaluateCustomFormula,
   exportTankBlob,
-  importTankBuffer
+  importTankBuffer,
+  findColumnMeta
 } from '../../engine/customFormula';
 import { downloadBlob } from '../../io/exporter';
 import { Btn, Select, TextInput, EmptyState, cx } from '../common';
@@ -33,7 +34,7 @@ const FUNCTION_OPTIONS: { value: CustomFormulaFn; label: string; desc: string }[
 ];
 
 const SELECTION_PRESET_OPTIONS = [
-  { value: 'R', label: 'R (Full Data Rows — row-by-row)' },
+  { value: 'R', label: 'R (Full Data Rows (row-by-row))' },
   { value: 'SUM', label: 'SUM (Sum of Entire Column)' },
   { value: 'AVG', label: 'AVG (Average of Entire Column)' },
   { value: 'MIN', label: 'MIN (Minimum of Entire Column)' },
@@ -164,6 +165,37 @@ function CustomFormulaManagerInner() {
   const col2Options = cols2.length > 0
     ? cols2.map(c => ({ value: c, label: c }))
     : [{ value: activeCol2, label: activeCol2 || 'No columns found' }];
+
+  // Column metadata (letter, start/end rows, default ranges)
+  const meta1 = useMemo(() => findColumnMeta(wb, model, activeSheet1, activeCol1), [wb, model, activeSheet1, activeCol1]);
+  const meta2 = useMemo(() => findColumnMeta(wb, model, activeSheet2, activeCol2), [wb, model, activeSheet2, activeCol2]);
+
+  // Ghost autocomplete recommendations for selection inputs
+  const ghost1 = useMemo(() => {
+    const s = selection1.trim();
+    if (!s) return meta1.defaultRange;
+    const colL = meta1.colLetter.toUpperCase();
+    if (s.toUpperCase() === colL) return `${meta1.startRow}:${colL}${meta1.endRow}`;
+    if (s.toUpperCase() === `${colL}${meta1.startRow}`) return `:${colL}${meta1.endRow}`;
+    if (s.endsWith(':')) return `${colL}${meta1.endRow}`;
+    if (meta1.defaultRange.toUpperCase().startsWith(s.toUpperCase()) && s.length < meta1.defaultRange.length) {
+      return meta1.defaultRange.slice(s.length);
+    }
+    return null;
+  }, [selection1, meta1]);
+
+  const ghost2 = useMemo(() => {
+    const s = selection2.trim();
+    if (!s) return meta2.defaultRange;
+    const colL = meta2.colLetter.toUpperCase();
+    if (s.toUpperCase() === colL) return `${meta2.startRow}:${colL}${meta2.endRow}`;
+    if (s.toUpperCase() === `${colL}${meta2.startRow}`) return `:${colL}${meta2.endRow}`;
+    if (s.endsWith(':')) return `${colL}${meta2.endRow}`;
+    if (meta2.defaultRange.toUpperCase().startsWith(s.toUpperCase()) && s.length < meta2.defaultRange.length) {
+      return meta2.defaultRange.slice(s.length);
+    }
+    return null;
+  }, [selection2, meta2]);
 
   // Dynamic formula string representation
   const activeParams: CustomFormulaParam[] = useMemo(() => [
@@ -413,8 +445,8 @@ function CustomFormulaManagerInner() {
                     else if (v === 'AVG') setSelection1('AVG');
                     else if (v === 'MIN') setSelection1('MIN');
                     else if (v === 'MAX') setSelection1('MAX');
-                    else if (v === 'range') setSelection1(selection1.includes(':') ? selection1 : 'A1:A25');
-                    else if (v === 'cells') setSelection1(selection1.includes(',') ? selection1 : 'A1, A7, A10');
+                    else if (v === 'range') setSelection1(selection1.includes(':') ? selection1 : meta1.defaultRange);
+                    else if (v === 'cells') setSelection1(selection1.includes(',') ? selection1 : meta1.defaultCells);
                   }}
                   options={SELECTION_PRESET_OPTIONS}
                   className="text-xs h-8 mt-1 font-medium"
@@ -426,19 +458,45 @@ function CustomFormulaManagerInner() {
             <div className="bg-white rounded-lg p-3 border border-slate-200 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-1">
                 <label className="text-xs font-semibold text-slate-700">
-                  User Input — Row Selection / Range / Series:
+                  User Input (Row Selection / Range / Series):
                 </label>
                 <span className="text-[11px] text-slate-400">
                   Type <code className="bg-slate-100 text-blue-700 px-1 py-0.5 rounded font-bold">R</code> for full rows, <code className="bg-emerald-50 text-emerald-700 px-1 py-0.5 rounded font-bold">SUM</code> for column total, or any range/cells
                 </span>
               </div>
 
-              <TextInput
-                value={selection1}
-                onChange={e => setSelection1(e.target.value)}
-                placeholder="Enter selection: R, SUM, A1:A25, B2:B50, or A1, A7, A10"
-                className="text-xs h-8 font-mono font-bold text-slate-900 border-slate-300 w-full"
-              />
+              <div className="relative">
+                {ghost1 && (
+                  <div
+                    className="pointer-events-none absolute inset-0 flex items-center px-3 font-mono text-xs font-bold select-none z-0 overflow-hidden"
+                    aria-hidden="true"
+                  >
+                    <span className="invisible whitespace-pre">{selection1}</span>
+                    <span
+                      onClick={() => setSelection1(selection1 + ghost1)}
+                      className="pointer-events-auto cursor-pointer text-slate-400 dark:text-slate-500 hover:text-primary-600 font-medium transition-colors whitespace-pre"
+                      title="Click or press Right Arrow [→] or [Tab] to fill"
+                    >
+                      {ghost1}
+                    </span>
+                  </div>
+                )}
+                <TextInput
+                  value={selection1}
+                  onChange={e => setSelection1(e.target.value)}
+                  onKeyDown={e => {
+                    if (ghost1 && (e.key === 'ArrowRight' || e.key === 'Tab')) {
+                      e.preventDefault();
+                      setSelection1(selection1 + ghost1);
+                    }
+                  }}
+                  placeholder={`Enter selection: R, SUM, ${meta1.defaultRange}, or ${meta1.defaultCells}`}
+                  className={cx(
+                    'text-xs h-8 font-mono font-bold text-slate-900 border-slate-300 w-full relative z-10',
+                    ghost1 ? 'bg-transparent' : 'bg-white'
+                  )}
+                />
+              </div>
 
               {/* Quick Preset Buttons */}
               <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
@@ -484,30 +542,53 @@ function CustomFormulaManagerInner() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setSelection1('A1:A25')}
+                  onClick={() => setSelection1(meta1.defaultRange)}
                   className={cx(
                     'px-2 py-0.5 rounded text-[11px] font-mono border transition-all cursor-pointer',
                     selection1.includes(':')
                       ? 'bg-amber-600 text-white border-amber-600 font-bold shadow-2xs'
                       : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                   )}
-                  title="Custom range format"
+                  title={`Custom range format for column ${meta1.colLetter}`}
                 >
-                  Range (A1:A25)
+                  Range ({meta1.defaultRange})
                 </button>
                 <button
                   type="button"
-                  onClick={() => setSelection1('A1, A7, A10')}
+                  onClick={() => setSelection1(meta1.defaultCells)}
                   className={cx(
                     'px-2 py-0.5 rounded text-[11px] font-mono border transition-all cursor-pointer',
                     selection1.includes(',')
                       ? 'bg-purple-600 text-white border-purple-600 font-bold shadow-2xs'
                       : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                   )}
-                  title="Specific individual cells"
+                  title={`Specific individual cells in column ${meta1.colLetter}`}
                 >
-                  Cells (A1, A7, A10)
+                  Cells ({meta1.defaultCells})
                 </button>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between text-[11px] text-slate-500 pt-1 border-t border-slate-100">
+                <div className="flex items-center gap-1.5">
+                  <span className="font-semibold text-slate-600">Column Location:</span>
+                  <span className="font-mono font-bold text-blue-700 bg-blue-50 px-1.5 py-0.5 rounded border border-blue-200">
+                    Column {meta1.colLetter}
+                  </span>
+                  <span className="text-slate-400">
+                    (Data rows: {meta1.startRow} to {meta1.endRow})
+                  </span>
+                </div>
+                {ghost1 && (
+                  <button
+                    type="button"
+                    onClick={() => setSelection1(selection1 + ghost1)}
+                    className="text-primary-600 hover:text-primary-800 font-mono text-[11px] font-semibold cursor-pointer flex items-center gap-1"
+                    title="Click or press Tab / → to fill"
+                  >
+                    <Sparkles className="h-3 w-3 text-amber-500" />
+                    Autofill: <u>{selection1 + ghost1}</u> <span className="text-[10px] text-slate-400">([→] or [Tab])</span>
+                  </button>
+                )}
               </div>
             </div>
           </div>
@@ -561,8 +642,8 @@ function CustomFormulaManagerInner() {
                       else if (v === 'AVG') setSelection2('AVG');
                       else if (v === 'MIN') setSelection2('MIN');
                       else if (v === 'MAX') setSelection2('MAX');
-                      else if (v === 'range') setSelection2(selection2.includes(':') ? selection2 : 'A1:A25');
-                      else if (v === 'cells') setSelection2(selection2.includes(',') ? selection2 : 'A1, A7, A10');
+                      else if (v === 'range') setSelection2(selection2.includes(':') ? selection2 : meta2.defaultRange);
+                      else if (v === 'cells') setSelection2(selection2.includes(',') ? selection2 : meta2.defaultCells);
                     }}
                     options={SELECTION_PRESET_OPTIONS}
                     className="text-xs h-8 mt-1 font-medium"
@@ -574,19 +655,45 @@ function CustomFormulaManagerInner() {
               <div className="bg-white rounded-lg p-3 border border-slate-200 space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-1">
                   <label className="text-xs font-semibold text-slate-700">
-                    User Input — Row Selection / Range / Series:
+                    User Input (Row Selection / Range / Series):
                   </label>
                   <span className="text-[11px] text-slate-400">
                     Type <code className="bg-slate-100 text-blue-700 px-1 py-0.5 rounded font-bold">R</code> for full rows, <code className="bg-emerald-50 text-emerald-700 px-1 py-0.5 rounded font-bold">SUM</code> for column total, or any range/cells
                   </span>
                 </div>
 
-                <TextInput
-                  value={selection2}
-                  onChange={e => setSelection2(e.target.value)}
-                  placeholder="Enter selection: R, SUM, AVG, A1:A25, B2:B50, or A1, A7, A10"
-                  className="text-xs h-8 font-mono font-bold text-slate-900 border-slate-300 w-full"
-                />
+                <div className="relative">
+                  {ghost2 && (
+                    <div
+                      className="pointer-events-none absolute inset-0 flex items-center px-3 font-mono text-xs font-bold select-none z-0 overflow-hidden"
+                      aria-hidden="true"
+                    >
+                      <span className="invisible whitespace-pre">{selection2}</span>
+                      <span
+                        onClick={() => setSelection2(selection2 + ghost2)}
+                        className="pointer-events-auto cursor-pointer text-slate-400 dark:text-slate-500 hover:text-primary-600 font-medium transition-colors whitespace-pre"
+                        title="Click or press Right Arrow [→] or [Tab] to fill"
+                      >
+                        {ghost2}
+                      </span>
+                    </div>
+                  )}
+                  <TextInput
+                    value={selection2}
+                    onChange={e => setSelection2(e.target.value)}
+                    onKeyDown={e => {
+                      if (ghost2 && (e.key === 'ArrowRight' || e.key === 'Tab')) {
+                        e.preventDefault();
+                        setSelection2(selection2 + ghost2);
+                      }
+                    }}
+                    placeholder={`Enter selection: R, SUM, ${meta2.defaultRange}, or ${meta2.defaultCells}`}
+                    className={cx(
+                      'text-xs h-8 font-mono font-bold text-slate-900 border-slate-300 w-full relative z-10',
+                      ghost2 ? 'bg-transparent' : 'bg-white'
+                    )}
+                  />
+                </div>
 
                 {/* Quick Preset Buttons */}
                 <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
@@ -632,30 +739,53 @@ function CustomFormulaManagerInner() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setSelection2('A1:A25')}
+                    onClick={() => setSelection2(meta2.defaultRange)}
                     className={cx(
                       'px-2 py-0.5 rounded text-[11px] font-mono border transition-all cursor-pointer',
                       selection2.includes(':')
                         ? 'bg-amber-600 text-white border-amber-600 font-bold shadow-2xs'
                         : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                     )}
-                    title="Custom range"
+                    title={`Custom range format for column ${meta2.colLetter}`}
                   >
-                    Range (A1:A25)
+                    Range ({meta2.defaultRange})
                   </button>
                   <button
                     type="button"
-                    onClick={() => setSelection2('A1, A7, A10')}
+                    onClick={() => setSelection2(meta2.defaultCells)}
                     className={cx(
                       'px-2 py-0.5 rounded text-[11px] font-mono border transition-all cursor-pointer',
                       selection2.includes(',')
                         ? 'bg-purple-600 text-white border-purple-600 font-bold shadow-2xs'
                         : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                     )}
-                    title="Discrete individual cells"
+                    title={`Discrete individual cells in column ${meta2.colLetter}`}
                   >
-                    Cells (A1, A7, A10)
+                    Cells ({meta2.defaultCells})
                   </button>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between text-[11px] text-slate-500 pt-1 border-t border-slate-100">
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-semibold text-slate-600">Column Location:</span>
+                    <span className="font-mono font-bold text-blue-700 bg-blue-50 px-1.5 py-0.5 rounded border border-blue-200">
+                      Column {meta2.colLetter}
+                    </span>
+                    <span className="text-slate-400">
+                      (Data rows: {meta2.startRow} to {meta2.endRow})
+                    </span>
+                  </div>
+                  {ghost2 && (
+                    <button
+                      type="button"
+                      onClick={() => setSelection2(selection2 + ghost2)}
+                      className="text-primary-600 hover:text-primary-800 font-mono text-[11px] font-semibold cursor-pointer flex items-center gap-1"
+                      title="Click or press Tab / → to fill"
+                    >
+                      <Sparkles className="h-3 w-3 text-amber-500" />
+                      Autofill: <u>{selection2 + ghost2}</u> <span className="text-[10px] text-slate-400">([→] or [Tab])</span>
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
