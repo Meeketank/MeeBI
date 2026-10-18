@@ -179,6 +179,48 @@ export function DerivedKpiDialog({ onClose, payload }: { onClose: () => void; pa
     return [];
   };
 
+  // A series such as "E2:E17" or "E2, E5, E8" for {Sheet[Col]}, written as sheet references the
+  // measure itself can read (Sales!E2:E17), so the saved KPI gives the same number as the preview.
+  // Row numbers are the sheet's own row numbers; the column comes from {Sheet[Col]} when it is found.
+  const sheetPrefix = (name: string) => (/^[A-Za-z_][A-Za-z0-9_.]*$/.test(name) ? name : `'${name.replace(/'/g, "''")}'`);
+  const seriesRefs = (targetName: string, colName: string, seriesStr: string): string | null => {
+    const table = targetName ? wb.tables.find(t => t.name.toLowerCase() === targetName.toLowerCase()) : undefined;
+    const sheet = (table ? wb.sheets.find(x => x.id === table.sheetId) : undefined)
+      || (targetName ? wb.sheets.find(x => x.name.toLowerCase() === targetName.toLowerCase()) : undefined)
+      || activeSheet || wb.sheets[0];
+    if (!sheet) return null;
+    let letter = '';
+    if (colName) {
+      const headerRow = sheet.rows[table?.headerRow ?? 0] ?? [];
+      const idx = headerRow.findIndex(h => String(h ?? '').trim().toLowerCase() === colName.toLowerCase());
+      if (idx >= 0) letter = colToLetters(idx);
+      else if (/^[A-Za-z]{1,3}$/.test(colName)) letter = colName.toUpperCase();
+    }
+    const pre = sheetPrefix(sheet.name);
+    const out: string[] = [];
+    for (const raw of seriesStr.split(',').map(x => x.trim()).filter(Boolean)) {
+      if (raw.includes('!')) { out.push(raw); continue; }
+      const rg = raw.match(/^(\$?[A-Za-z]{1,3})?\$?(\d+)\s*:\s*(\$?[A-Za-z]{1,3})?\$?(\d+)$/);
+      if (rg) {
+        const l1 = letter || (rg[1] ?? '').replace('$', '').toUpperCase();
+        const l2 = letter || (rg[3] ?? rg[1] ?? '').replace('$', '').toUpperCase();
+        if (!l1 || !l2) return null;
+        out.push(`${pre}!${l1}${rg[2]}:${l2}${rg[4]}`);
+        continue;
+      }
+      const cell = raw.match(/^(\$?[A-Za-z]{1,3})?\$?(\d+)$/);
+      if (cell) {
+        const l = letter || (cell[1] ?? '').replace('$', '').toUpperCase();
+        if (!l) return null;
+        out.push(`${pre}!${l}${cell[2]}`);
+        continue;
+      }
+      if (parseRange(raw)) { out.push(`${pre}!${raw.toUpperCase()}`); continue; }
+      return null;
+    }
+    return out.length ? out.join(', ') : null;
+  };
+
   // Helper to extract numbers for a series of cells (e.g. "a1:a17" or "a1, a5, a7") from a column or sheet
   const getSeriesNumbers = (targetName: string, colName: string, seriesStr: string): number[] => {
     const colNums = targetName && colName ? getColumnNumbers(targetName, colName) : [];
@@ -199,15 +241,11 @@ export function DerivedKpiDialog({ onClose, payload }: { onClose: () => void; pa
 
     const getValAtRow = (rowNum: number): number | undefined => {
       // 1. Try sheet row at rowNum (e.g. row 1, 2, ...):
+      // sheet row numbers start at 1: row 2 is rows[1]
       if (sheet && colIdx >= 0) {
-        const v1 = sheet.rows[rowNum]?.[colIdx];
-        const n1 = typeof v1 === 'number' ? v1 : parseFloat(String(v1 ?? ''));
-        if (!isNaN(n1) && isFinite(n1)) return n1;
-
-        // Try 0-indexed row (rowNum - 1)
         const v0 = sheet.rows[rowNum - 1]?.[colIdx];
         const n0 = typeof v0 === 'number' ? v0 : parseFloat(String(v0 ?? ''));
-        if (!isNaN(n0) && isFinite(n0)) return n0;
+        return !isNaN(n0) && isFinite(n0) ? n0 : undefined;
       }
       // 2. Try colNums array (1-based data index)
       if (colNums.length > 0) {
@@ -1344,7 +1382,7 @@ export function DerivedKpiDialog({ onClose, payload }: { onClose: () => void; pa
             if (col.type === 'number') {
               const nums = getColumnNumbers(sc.name, col.name);
               const sum = nums.reduce((a, b) => a + b, 0);
-              return { dax: `SUM(${colRef})`, tableId: table?.id, explain: `Sum of ${col.name}`, calculatedValue: sum };
+              return { dax: `SUM(${colRef})`, tableId: table?.id, explain: `Sum of ${col.name}`, calculatedValue: table?.big ? sum : undefined };
             } else {
               return { dax: `DISTINCTCOUNT(${colRef})`, tableId: table?.id, explain: `Distinct count of ${col.name}` };
             }
@@ -1392,7 +1430,7 @@ export function DerivedKpiDialog({ onClose, payload }: { onClose: () => void; pa
           dax: `DIVIDE(SUMX('${tName}', '${tName}'[${vCol}] * '${tName}'[${wCol}]), SUM('${tName}'[${wCol}]))`,
           tableId: table?.id,
           explain: `Weighted average of ${vCol} weighted by ${wCol}`,
-          calculatedValue: val,
+          calculatedValue: table?.big ? val : undefined,
         };
       }
 
@@ -1409,16 +1447,17 @@ export function DerivedKpiDialog({ onClose, payload }: { onClose: () => void; pa
           denomSum += wNums[i];
         }
         const val = denomSum !== 0 ? numSum / denomSum : 0;
+        const vRef = seriesRefs('', '', vRaw) ?? vRaw, wRef = seriesRefs('', '', wRaw) ?? wRaw;
         return {
-          dax: `DIVIDE(SUMPRODUCT(${vRaw}, ${wRaw}), SUM(${wRaw}))`,
+          dax: `WEIGHTEDAVG(${vRef}, ${wRef})`,
           explain: `Weighted average of range ${vRaw} by ${wRaw}`,
-          calculatedValue: val,
+          calculatedValue: Number.isFinite(val) ? undefined : val,
         };
       }
     }
 
     // 3a. SumAll / All-rows outer functions (SumAllC, SumAllR, SumAll, MaxAllC, MaxAllR, etc.)
-    const sumAllMatch = f.match(/^(SUMALL|SUMALLC|SUMALLR|AVGALL|AVGALLC|AVGALLR|MAXALL|MAXALLC|MAXALLR|MINALL|MINALLC|MINALLR|COUNTALL|COUNTALLC|COUNTALLR)\s*\(\s*(\{.+?\})\s*\)$/i);
+    const sumAllMatch = f.match(/^(SUMALL|SUMALLC|SUMALLR|AVGALL|AVGALLC|AVGALLR|MAXALL|MAXALLC|MAXALLR|MINALL|MINALLC|MINALLR|COUNTALL|COUNTALLC|COUNTALLR)\s*\(\s*(\{[^{}]+\})\s*\)$/i);
     if (sumAllMatch) {
       const rawFn = sumAllMatch[1].toUpperCase();
       const refPart = sumAllMatch[2];
@@ -1458,12 +1497,12 @@ export function DerivedKpiDialog({ onClose, payload }: { onClose: () => void; pa
         dax: `${fn}('${table ? table.name : tName}'[${cName}])`,
         tableId: table?.id,
         explain: `${rawFn} across entire column ${cName} (all ${totalRowCount.toLocaleString()} rows)`,
-        calculatedValue: val,
+        calculatedValue: bt ? val : undefined,
       };
     }
 
     // 3b. Series with range or cells: e.g. SUM({Employees[Salary]}, a1:a17) or SUM({Employees[Salary]}, a1, a5, a7)
-    const seriesMatch = f.match(/^(AVERAGE|AVG|SUM|COUNT|MAX|MIN|MEDIAN)\s*\(\s*(\{.+?\})\s*,\s*([^)]+)\s*\)$/i);
+    const seriesMatch = f.match(/^(AVERAGE|AVG|SUM|COUNT|MAX|MIN|MEDIAN)\s*\(\s*(\{[^{}]+\})\s*,\s*([^)]+)\s*\)$/i);
     if (seriesMatch) {
       const rawFn = seriesMatch[1].toUpperCase();
       let fn = rawFn;
@@ -1483,29 +1522,25 @@ export function DerivedKpiDialog({ onClose, payload }: { onClose: () => void; pa
 
       const combined = getSeriesNumbers(tName, cName, seriesPart);
 
-      let val: number = 0;
-      if (fn === 'SUM') val = combined.reduce((a, b) => a + b, 0);
-      else if (fn === 'AVERAGE') val = combined.length ? combined.reduce((a, b) => a + b, 0) / combined.length : 0;
-      else if (fn === 'COUNT') val = combined.length;
-      else if (fn === 'MAX') val = combined.length ? Math.max(...combined) : 0;
-      else if (fn === 'MIN') val = combined.length ? Math.min(...combined) : 0;
-      else if (fn === 'MEDIAN') {
-        const sorted = [...combined].sort((a, b) => a - b);
-        const mid = Math.floor(sorted.length / 2);
-        val = sorted.length % 2 !== 0 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
-      }
-
       const table = wb.tables.find(t => t.name.toLowerCase() === tName.toLowerCase());
+      const refs = seriesRefs(tName, cName, seriesPart);
+      if (refs) {
+        return {
+          dax: `${fn}(${refs})`,
+          tableId: table?.id,
+          explain: `${fn} of ${cName} for the cells ${seriesPart}`,
+        };
+      }
       return {
         dax: `${fn}('${table ? table.name : tName}'[${cName}], ${seriesPart})`,
         tableId: table?.id,
         explain: `${fn} of ${cName} for series (${seriesPart}): ${combined.length} cell${combined.length === 1 ? '' : 's'}`,
-        calculatedValue: val,
+        calculatedValue: new CellError('#REF!', `Couldn't read the cells "${seriesPart}". Use rows like E2:E17 or E2, E5, E8.`),
       };
     }
 
     // 3c. Single-argument SUM/AVERAGE/etc. without series: user must mention series of cells or use SumAllC
-    const singleArgFnMatch = f.match(/^(AVERAGE|AVG|SUM|COUNT|MAX|MIN|MEDIAN)\s*\(\s*(\{.+?\})\s*\)$/i);
+    const singleArgFnMatch = f.match(/^(AVERAGE|AVG|SUM|COUNT|MAX|MIN|MEDIAN)\s*\(\s*(\{[^{}]+\})\s*\)$/i);
     if (singleArgFnMatch) {
       const rawFn = singleArgFnMatch[1].toUpperCase();
       let fn = rawFn;
@@ -1525,11 +1560,7 @@ export function DerivedKpiDialog({ onClose, payload }: { onClose: () => void; pa
       return {
         dax: `${fn}('${table ? table.name : tName}'[${cName}])`,
         tableId: table?.id,
-        explain: `In ${fn}, please mention the series of cells like ${fn}({${tName}[${cName}]}, a1:a17) or ${fn}({${tName}[${cName}]}, a1, a5, a7). Use SumAllC to calculate across all rows.`,
-        calculatedValue: new CellError(
-          '#VALUE!',
-          `In ${fn}, mention the series of cells like ${fn}({${tName}[${cName}]}, a1:a17) or ${fn}({${tName}[${cName}]}, a1, a5, a7). Use SumAllC to sum all rows.`
-        ),
+        explain: `${fn} of ${cName} over all rows. To use only some rows, add the cells: ${fn}({${tName}[${cName}]}, E2:E17).`,
       };
     }
 
@@ -1546,6 +1577,8 @@ export function DerivedKpiDialog({ onClose, payload }: { onClose: () => void; pa
       else if (fn === 'MEDIAN') fn = 'MEDIAN';
 
       const seriesPart = directSheetSeries[2].trim();
+      const refs = seriesRefs('', '', seriesPart);
+      if (refs) return { dax: `${fn}(${refs})`, explain: `${fn} of the cells ${seriesPart} on ${activeSheet?.name ?? 'the sheet'}` };
       const combined = getSeriesNumbers('', '', seriesPart);
       let val: number = 0;
       if (fn === 'SUM') val = combined.reduce((a, b) => a + b, 0);
@@ -1591,6 +1624,8 @@ export function DerivedKpiDialog({ onClose, payload }: { onClose: () => void; pa
           if (mod.startsWith('medianallc') || mod === 'medianall') return `MEDIAN('${table.name}'[${col}])`;
           if (mod.startsWith('medianallr')) return `MEDIAN('${table.name}'[${col}])`;
           if (mod.startsWith('distinctallc') || mod.startsWith('distinctallr') || mod === 'distinctall' || mod.startsWith('distinct(')) return `DISTINCTCOUNT('${table.name}'[${col}])`;
+          // one cell of the column, such as {Sales[Units(E2)]} or {Sales[Units(2)]}
+          if (/^\$?[a-z]{0,3}\$?\d+$/.test(mod)) { const ref = seriesRefs(table.name, col, mod); if (ref) return ref; }
 
           // Default column reference for outer function
           return `'${table.name}'[${col}]`;
@@ -1662,7 +1697,7 @@ export function DerivedKpiDialog({ onClose, payload }: { onClose: () => void; pa
     }
 
     // 5. Natural language or plain English query check
-    const isPureDax = /^[A-Z_]+\s*\(|^VAR\s+|^\[[^\]]+\]|^\d+/.test(f.trim());
+    const isPureDax = /^[A-Z_]+\s*\(|^VAR\s+|^\[[^\]]+\]|^\d+/.test(f.trim()) || /!\$?[A-Za-z]{1,3}\$?\d/.test(f);
     if (!isPureDax) {
       try {
         const draft = daxFromEnglish(model, f);
@@ -2180,8 +2215,8 @@ export function DerivedKpiDialog({ onClose, payload }: { onClose: () => void; pa
               type="button"
               onClick={() => {
                 const sc = sheetsAndColumns[0];
-                const c = sc?.columns[0];
-                setFormula(`{${sc?.name || defaultTargetName}[${c?.name || 'A'}(${c?.cell || 'A2'})]}`);
+                const c = sc?.columns.find(x => x.type === 'number') ?? sc?.columns[0];
+                setFormula(`{${sc?.name || defaultTargetName}[${c?.name || 'A'}(2)]}`);
               }}
               className="rounded bg-violet-50 px-2 py-0.5 text-xs font-medium text-violet-700 hover:bg-violet-100 border border-violet-200/60"
             >
@@ -2189,14 +2224,26 @@ export function DerivedKpiDialog({ onClose, payload }: { onClose: () => void; pa
             </button>
             <button
               type="button"
-              onClick={() => setFormula(`SAFE_DIVIDE(${defaultSheet}!A1, ${defaultSheet}!B2, 0)`)}
+              onClick={() => {
+                const sc = sheetsAndColumns[0];
+                const nums = sc?.columns.filter(x => x.type === 'number') ?? [];
+                const t = sc?.name || defaultTargetName;
+                const a = nums[nums.length - 1]?.name ?? sc?.columns[0]?.name ?? 'A';
+                const b = nums[0]?.name ?? sc?.columns[1]?.name ?? 'B';
+                setFormula(`SAFE_DIVIDE({${t}[${a}(SumAllC)]}, {${t}[${b}(SumAllC)]}, 0)`);
+              }}
               className="rounded bg-sky-50 px-2 py-0.5 text-xs font-medium text-sky-700 hover:bg-sky-100 border border-sky-200/60"
             >
               SAFE_DIVIDE
             </button>
             <button
               type="button"
-              onClick={() => setFormula(`PCTCHANGE(${defaultSheet}!A1, ${defaultSheet}!B1)`)}
+              onClick={() => {
+                const sc = sheetsAndColumns[0];
+                const c = sc?.columns.find(x => x.type === 'number') ?? sc?.columns[0];
+                const t = sc?.name || defaultTargetName;
+                setFormula(`PCTCHANGE({${t}[${c?.name ?? 'A'}(2)]}, {${t}[${c?.name ?? 'A'}(3)]})`);
+              }}
               className="rounded bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-700 hover:bg-amber-100 border border-amber-200/60"
             >
               PCTCHANGE

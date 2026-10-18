@@ -2345,7 +2345,9 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
 
 /** Define the summary tables of a big table: group-by columns, with dates at a level. */
 function AggregationsPanel({ table, onClose }: { table: Table; onClose: () => void }) {
-  const aggs = useStore(s => (s.wb.aggregations ?? []).filter(a => a.tableId === table.id));
+  // pick the list, then filter it: a selector that builds a new array each time re-renders forever
+  const all = useStore(s => s.wb.aggregations);
+  const aggs = useMemo(() => (all ?? []).filter(a => a.tableId === table.id), [all, table.id]);
   const cols = table.big!.columns;
   const [pick, setPick] = useState<Record<string, DateLevel | '' | undefined>>({});
   const chosen = Object.entries(pick).filter(([, v]) => v !== undefined);
@@ -2362,7 +2364,7 @@ function AggregationsPanel({ table, onClose }: { table: Table; onClose: () => vo
   return (
     <div className="border-b border-slate-200 bg-white px-3 py-2 text-xs text-slate-700">
       <div className="mb-1.5 flex items-center gap-2">
-        <span className="font-semibold">Summary tables</span>
+        <span className="shrink-0 whitespace-nowrap font-semibold">Summary tables</span>
         <span className="text-slate-500">Small ready-made totals of this table, such as sales by Region and Month. A chart, card or Ask question that only needs those totals reads the summary instead of all {table.big!.rows.toLocaleString()} rows, so it answers at once. MeeBI adds a few by itself; add your own below.</span>
         <div className="flex-1" />
         <button type="button" title="Close" onClick={onClose} className="rounded p-0.5 hover:bg-slate-100"><X className="h-3.5 w-3.5" /></button>
