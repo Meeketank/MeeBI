@@ -22,6 +22,7 @@ import { PivotFieldsPane, CreatePivotHost, useActivePivotId } from './ui/pivot/S
 import { ReportView } from './ui/report/ReportView';
 import { ConsolidatedReportView } from './ui/report/ConsolidatedReportView';
 import { DashboardErrorBoundary } from './ui/report/ReportErrorBoundary';
+import { ViewErrorBoundary } from './ui/ViewErrorBoundary';
 import { AskHost } from './ui/ask';
 import { LoadingScreen, nextFrame } from './ui/shell/Loading';
 import { HelpDialogs, AppHelpers } from './ui/shell/HelpCentre';
@@ -96,15 +97,15 @@ function Workspace() {
       <div className="flex min-h-0 flex-1 flex-col-reverse md:flex-row">
         <NavRail />
         <main className="flex min-h-0 min-w-0 flex-1 flex-col">
-          {view === 'sheet' && <SheetView />}
-          {view === 'data' && <DataView />}
-          {view === 'pivot' && <PivotView />}
+          {view === 'sheet' && <ViewErrorBoundary name="sheet"><SheetView /></ViewErrorBoundary>}
+          {view === 'data' && <ViewErrorBoundary name="data"><DataView /></ViewErrorBoundary>}
+          {view === 'pivot' && <ViewErrorBoundary name="pivot"><PivotView /></ViewErrorBoundary>}
           {view === 'report' && (
             <DashboardErrorBoundary>
               <ReportView />
             </DashboardErrorBoundary>
           )}
-          {view === 'consolidated' && <ConsolidatedReportView />}
+          {view === 'consolidated' && <ViewErrorBoundary name="report"><ConsolidatedReportView /></ViewErrorBoundary>}
         </main>
       </div>
       <GridDialogs />

@@ -243,7 +243,7 @@ const fiscal = (t: string): Hit => {
 };
 
 const template = (t: string): Hit => {
-  if (!/^(?:please\s+)?(?:make|create|build|add|insert|generate|give\s+me|set\s+up|i\s+(?:want|need)|new|prepare|draft|model)\b/i.test(t) && !/^(?:a\s+|an\s+)?(?:loan|emi|dcf|3[\s-]*statement|three[\s-]*statement|depreciation|cap\s*table|mortgage)/i.test(t)) return null;
+  if (!/^(?:please\s+)?(?:make|create|build|add|insert|generate|give\s+me|set\s+up|i\s+(?:want|need)|new|prepare|draft|model)\b/i.test(t) && !/^(?:a\s+|an\s+)?(?:loan|emi|dcf|3[\s-]*statement|three[\s-]*statement|depreciation|cap\s*table|mortgage|ratio\s+analysis|financial\s+ratios|break[\s-]*even|cvp|budget\s+(?:vs\.?|versus|against|v)\s+actual|gst\s+(?:summary|register|invoice)|(?:receivables?|debtors?)\s+ag(?:e)?ing|ag(?:e)?ing\s+(?:report|schedule|analysis)|capital\s+budgeting|investment\s+appraisal)/i.test(t)) return null;
   const amt = (re: RegExp) => { const m = re.exec(t); return m ? parseAmount(m[1]) : null; };
   if (/\b(?:loan|emi|mortgage|amorti[sz]ation|repayment\s+schedule|home\s+loan|car\s+loan)\b/i.test(t)) {
     const amount = amt(new RegExp(String.raw`\b(?:for|of|amount|borrow(?:ing)?|principal)\s+(${NUM})(?!\s*(?:years?|yrs?|months?|%))`, 'i')) ?? amt(new RegExp(String.raw`(${NUM})\s+(?:loan|mortgage)`, 'i'));
@@ -263,6 +263,11 @@ const template = (t: string): Hit => {
     const tg = amt(/terminal\s+growth\s+(?:of\s+)?(\d+(?:\.\d+)?\s*%)/i); if (tg !== null) o.terminalGrowth = tg;
     return { say: 'Make a DCF valuation model on a new sheet', code: `wb.finance.template("dcf", ${J(o)});` };
   }
+  // the analysis tools; a cell reference or a column means a formula, not a new sheet
+  const sheetish = !new RegExp(String.raw`\b${CELL}\b`).test(t) && !/\bcolumns?\b|\bformula\b/i.test(t);
+  if (sheetish && /\bratio\s+analysis\b|\b(?:financial|key|accounting)\s+ratios\b|\bratios?\s+(?:sheet|template|calculator|report)\b/i.test(t)) {
+    return { say: 'Make a financial ratio analysis (liquidity, profitability, leverage and efficiency) on a new sheet', code: `wb.finance.template("ratioAnalysis", {});` };
+  }
   if (/\b(?:3|three)[\s-]*statement|integrated\s+(?:financial\s+)?model|financial\s+statements?\s+model|financial\s+model|p\s*&\s*l.*balance\s+sheet.*cash\s*flow/i.test(t)) {
     const o: Record<string, number> = {};
     const rev = amt(new RegExp(String.raw`\brevenue\s+(?:of\s+)?(${NUM})`, 'i')); if (rev !== null) o.revenue = rev;
@@ -280,6 +285,30 @@ const template = (t: string): Hit => {
     const o: Record<string, number> = {};
     const exit = amt(new RegExp(String.raw`\b(?:exit|sale|acquisition)\s+(?:value\s+)?(?:of\s+|at\s+)?(${NUM})`, 'i')); if (exit !== null) o.exit = exit;
     return { say: 'Make a cap table and exit waterfall on a new sheet', code: `wb.finance.template("capTable", ${J(o)});` };
+  }
+  if (!sheetish) return null;
+  if (/\bbreak[\s-]*even\b|\bcvp\b|cost[\s-]*volume[\s-]*profit|\bmargin\s+of\s+safety\b/i.test(t)) {
+    const o: Record<string, number> = {};
+    const price = amt(new RegExp(String.raw`\b(?:price|selling\s+price)\s+(?:per\s+unit\s+)?(?:of\s+)?(${NUM})`, 'i')); if (price !== null) o.price = price;
+    const vc = amt(new RegExp(String.raw`\bvariable\s+cost\s+(?:per\s+unit\s+)?(?:of\s+)?(${NUM})`, 'i')); if (vc !== null) o.variableCost = vc;
+    const fc = amt(new RegExp(String.raw`\bfixed\s+costs?\s+(?:of\s+)?(${NUM})`, 'i')); if (fc !== null) o.fixedCosts = fc;
+    const tp = amt(new RegExp(String.raw`\btarget\s+profit\s+(?:of\s+)?(${NUM})`, 'i')); if (tp !== null) o.targetProfit = tp;
+    return { say: 'Make a break-even and CVP analysis on a new sheet', code: `wb.finance.template("breakEven", ${J(o)});` };
+  }
+  if (/\bbudget\b.*\b(?:vs\.?|versus|against|v|and)\s+actuals?\b|\bactuals?\s+(?:vs\.?|versus|against)\s+budget\b|\bbudget\s+variance\b|\bvariance\s+(?:analysis|report|sheet|template)\b/i.test(t)) {
+    return { say: 'Make a budget vs actual variance sheet on a new sheet', code: `wb.finance.template("budgetVariance", {});` };
+  }
+  if (/\bgst\b|\bgstr[\s-]*(?:1|3b)\b/i.test(t) && /\b(?:summary|register|invoices?|sheet|template|return|gstr[\s-]*(?:1|3b)|working|workings|calculator)\b/i.test(t)) {
+    return { say: 'Make a GST invoice summary (CGST, SGST, IGST and a rate-wise summary) on a new sheet', code: `wb.finance.template("gstSummary", {});` };
+  }
+  if (/\bag(?:e)?ing\b|\boverdue\s+(?:invoices|receivables|report)\b/i.test(t)) {
+    return { say: 'Make a receivables ageing (Not due, 0-30, 31-60, 61-90, 90+ days) on a new sheet', code: `wb.finance.template("receivablesAgeing", {});` };
+  }
+  if (/\bcapital\s+budget(?:ing)?\b|\b(?:investment|project)\s+appraisal\b|\b(?:npv|irr)\b.*\b(?:sheet|template|model|analysis|calculator|project)\b|\bpayback\s+(?:period\s+)?(?:sheet|template|calculator|analysis)\b/i.test(t)) {
+    const o: Record<string, number> = {};
+    const inv = amt(new RegExp(String.raw`\b(?:investment|invest(?:ing)?|outlay|cost)\s+(?:of\s+)?(${NUM})`, 'i')); if (inv !== null) o.investment = inv;
+    const dr = amt(/(?:discount|discounting|hurdle)\s+rate\s+(?:of\s+)?(\d+(?:\.\d+)?\s*%)/i) ?? amt(/(?:\bat|@)\s+(\d+(?:\.\d+)?\s*%)/i); if (dr !== null) o.discountRate = dr;
+    return { say: 'Make a capital budgeting sheet (NPV, IRR, MIRR, profitability index and payback) on a new sheet', code: `wb.finance.template("capitalBudgeting", ${J(o)});` };
   }
   return null;
 };

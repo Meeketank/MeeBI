@@ -16,6 +16,22 @@ import { loadDictionary } from './engine/english';
 if (import.meta.env.DEV) Object.assign(window, { __meebi: { store: useStore, ui: useUi } });
 
 initPlatform();
+
+// background work that fails (a query, a file read, a lazy-loaded part) says so once instead of failing silently
+let lastErr = '', lastAt = 0;
+const report = (msg: string) => {
+  if (!msg || /abort|ResizeObserver loop/i.test(msg)) return;
+  // after a new version is published, an open tab asks for old file names: load the new version once
+  if (/dynamically imported module|Importing a module script failed|Loading chunk/i.test(msg)) {
+    try { if (!sessionStorage.getItem('meebi:reloaded')) { sessionStorage.setItem('meebi:reloaded', '1'); location.reload(); return; } } catch { /* storage blocked */ }
+  }
+  const now = Date.now();
+  if (msg === lastErr && now - lastAt < 10_000) return;
+  lastErr = msg; lastAt = now;
+  if (useStore.getState().started) useStore.getState().toast(`Something went wrong: ${msg.slice(0, 160)}`, 'error');
+};
+window.addEventListener('unhandledrejection', e => { const r = e.reason as { message?: string } | string | undefined; report(typeof r === 'string' ? r : r?.message ?? ''); });
+window.addEventListener('error', e => report(e.message ?? ''));
 // the full English dictionary loads in the background once the first screen is up
 setTimeout(() => void loadDictionary(), 1500);
 

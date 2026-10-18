@@ -182,8 +182,9 @@ export function isRecentsRoute(): boolean {
   if (typeof window === 'undefined' || isDesktopApp()) return false;
   const p = (window.location.pathname || '').toLowerCase().replace(/\/+$/, '');
   const h = (window.location.hash || '').toLowerCase().replace(/\/+$/, '');
-  return p === '/recents' || p.endsWith('/recents') || p === '/recent' || p.endsWith('/recent')
-    || h === '#/recents' || h.includes('/recents') || h === '#recents';
+  // /recents, /recent and anything after them (/recents/whatever, /recents?x) all mean "open the last workbook"
+  const seg = /(^|\/)recents?(\/|$)/;
+  return seg.test(p) || /^#\/?recents?(\/|$|\?)/.test(h);
 }
 
 /**
