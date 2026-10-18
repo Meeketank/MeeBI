@@ -27,7 +27,15 @@ const PAPER_MM: Record<'a4' | 'letter' | 'legal', { w: number; h: number }> = {
   legal: { w: 215.9, h: 355.6 },
 };
 export function paperSizeMm(paperFormat: 'a4' | 'letter' | 'legal' | 'auto' = 'auto') {
-  return PAPER_MM[paperFormat === 'auto' ? 'a4' : paperFormat];
+  return PAPER_MM[paperFormat === 'auto' ? localPaper() : paperFormat];
+}
+/** The paper most printers use where the reader is: Letter in the Americas' Letter countries, A4 elsewhere. */
+function localPaper(): 'a4' | 'letter' {
+  try {
+    const lang = (typeof navigator !== 'undefined' && (navigator.language || '')) || '';
+    const region = (lang.split(/[-_]/)[1] || '').toUpperCase();
+    return ['US', 'CA', 'MX', 'PH', 'CL', 'CO', 'VE', 'GT', 'PR', 'CR', 'PA', 'DO', 'SV', 'NI', 'HN', 'BZ'].includes(region) ? 'letter' : 'a4';
+  } catch { return 'a4'; }
 }
 const MM_PX = 96 / 25.4;
 
@@ -99,6 +107,8 @@ export function getConsolidatedReportCss(
       break-after: page !important; page-break-after: always !important;
     }
     .dossier-landscape { page: landscape-page; }
+    /* fill the sheet edge to edge whatever paper the printer uses */
+    .dossier-page, .dossier-landscape { width: 100% !important; }
     /* no empty sheet after the last page */
     .dossier-page:last-child, .dossier-landscape:last-child { break-after: auto !important; page-break-after: auto !important; }
   }
@@ -333,7 +343,7 @@ interface SchemaChunk {
 }
 
 // approximate heights in CSS pixels, used to decide what fits on a page
-const SCHEMA_ROW = 33.5, SCHEMA_TABLE = 115, REL_ROW = 38, PIVOT_ROW = 33.5, PIVOT_HEAD = 72;
+const SCHEMA_ROW = 33.5, SCHEMA_TABLE = 115, REL_ROW = 38, PIVOT_ROW = 33.5, PIVOT_HEAD = 98;
 const MAX_PIVOT_ROWS = 300;
 
 /** Fills pages with items of the given heights, never splitting an item. */
@@ -496,23 +506,34 @@ export function ConsolidatedReportDoc({
     return packByHeight(wb.measures.map((m, i) => ({ m, i })), x => h(x.m), b.first, b.rest);
   }, [showMeasures, wb.measures, paperFormat, sideways, includeFirstPageHeader, firstSection, pageWidthPx]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Section 4: each pivot on its own page(s); long pivots carry on with their headings repeated
+  // Section 4: pivots flow one after another; a short pivot shares the page with the next one,
+  // and a long one carries on over pages with its headings repeated
   const pivotPages = useMemo(() => {
     if (!showPivots) return [];
     const b = budget('pivots');
-    const out: { pivot: typeof pivotResults[number]['pivot']; res: typeof pivotResults[number]['res']; pidx: number; from: number; to: number; part: number; parts: number }[] = [];
-    let first = true;
+    type Chunk = { pivot: typeof pivotResults[number]['pivot']; res: typeof pivotResults[number]['res']; pidx: number; from: number; to: number; part: number; parts: number };
+    const pages: Chunk[][] = [];
+    let cur: Chunk[] = [], left = b.first;
+    const turn = () => { pages.push(cur); cur = []; left = b.rest; };
     pivotResults.forEach(({ pivot, res }, pidx) => {
-      const n = Math.min(res.rows.length, MAX_PIVOT_ROWS);
-      const firstFit = Math.max(1, Math.floor(((first ? b.first : b.rest) - PIVOT_HEAD) / PIVOT_ROW));
-      const restFit = Math.max(1, Math.floor((b.rest - PIVOT_HEAD) / PIVOT_ROW));
-      const ranges: [number, number][] = [];
-      if (n <= firstFit) ranges.push([0, n]);
-      else { ranges.push([0, firstFit]); for (let s = firstFit; s < n; s += restFit) ranges.push([s, Math.min(n, s + restFit)]); }
-      ranges.forEach(([from, to], k) => out.push({ pivot, res, pidx, from, to, part: k + 1, parts: ranges.length }));
-      first = false;
+      const n = res.error ? 1 : Math.min(res.rows.length, MAX_PIVOT_ROWS);
+      const chunks: Chunk[] = [];
+      let at = 0;
+      do {
+        let fit = Math.floor((left - PIVOT_HEAD) / PIVOT_ROW);
+        // a pivot starts on a fresh page unless at least a few of its rows (or all of it) fit here
+        if (cur.length && fit < Math.min(5, n - at)) { turn(); fit = Math.floor((left - PIVOT_HEAD) / PIVOT_ROW); }
+        const take = Math.max(1, Math.min(fit, n - at));
+        const c = { pivot, res, pidx, from: at, to: at + take, part: 0, parts: 0 };
+        chunks.push(c); cur.push(c);
+        left -= PIVOT_HEAD + take * PIVOT_ROW + 16;
+        at += take;
+        if (at < n) turn();
+      } while (at < n);
+      chunks.forEach((c, k) => { c.part = k + 1; c.parts = chunks.length; });
     });
-    return out;
+    if (cur.length) pages.push(cur);
+    return pages;
   }, [showPivots, pivotResults, paperFormat, sideways, includeFirstPageHeader, firstSection]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const totalPages = Math.max(1,
@@ -683,58 +704,64 @@ export function ConsolidatedReportDoc({
         </div>
       ))}
 
-      {/* SECTION 4: Pivot Tables - each on its own page(s) */}
-      {pivotPages.map(({ pivot, res, pidx, from, to, part, parts }) => {
-        const many = res.cols.length > 6;
-        const cell = many ? 'p-1.5 text-[10px]' : 'p-2 whitespace-nowrap';
-        return (
-          <div key={`${pivot.id || pidx}-${part}`} className="dossier-page">
-            {header()}
-            <div className="dossier-body px-8 py-5 justify-start">
-              {sectionTitle(<Layers className="h-5 w-5 text-indigo-600" />, `4. Pivot Tables: ${pivot.name}${cont(part, parts)}`,
-                <>Pivot {pidx + 1} of {pivotResults.length} &bull; Source: {model.table(pivot.tableId)?.name ?? 'Table'}</>)}
-              <div className="border border-slate-200 rounded-lg p-4 bg-white shadow-sm">
-                {res.error ? (
-                  <div className="p-3 text-xs text-red-600 bg-red-50 rounded border border-red-200">{res.error}</div>
-                ) : (
-                  <>
-                    <table className="w-full text-xs border-collapse" style={many ? { tableLayout: 'fixed' } : undefined}>
-                      <thead>
-                        <tr className="bg-slate-100 text-slate-700">
-                          <th className={cx(cell, 'border border-slate-200 text-left font-bold')}>Category</th>
-                          {res.cols.map((col, ci) => (
-                            <th key={ci} className={cx(cell, 'border border-slate-200 text-right font-bold break-words')}>{formatCatKeys(col.keys) || 'Total'}</th>
-                          ))}
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {res.rows.slice(from, to).map((r, k) => {
-                          const ri = from + k;
-                          return (
-                            <tr key={ri} className="even:bg-slate-50">
-                              <td className={cx(cell, 'border border-slate-200 font-medium text-slate-800 break-words')}>{formatCatKeys(r.keys) || 'All'}</td>
-                              {res.cols.map((_, ci) => {
-                                const v = res.cells[ri]?.[ci]?.[0];
-                                return <td key={ci} className={cx(cell, 'border border-slate-200 text-right font-mono text-slate-700')}>{v !== null && v !== undefined ? formatValue(v).text : '-'}</td>;
-                              })}
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                    {part === parts && res.rows.length > MAX_PIVOT_ROWS && (
-                      <div className="mt-2 text-right text-[11px] text-slate-400 italic">
-                        Showing the first {MAX_PIVOT_ROWS} of {res.rows.length.toLocaleString()} rows
-                      </div>
-                    )}
-                  </>
-                )}
-              </div>
-            </div>
-            {footer()}
+      {/* SECTION 4: Pivot Tables - flowing, several per page when they are short */}
+      {pivotPages.map((chunks, pg) => (
+        <div key={`pivots-${pg}`} className="dossier-page">
+          {header()}
+          <div className="dossier-body px-8 py-5 justify-start">
+            {sectionTitle(<Layers className="h-5 w-5 text-indigo-600" />, `4. Pivot Tables${cont(pg + 1, pivotPages.length)}`,
+              <>{pivotResults.length} Pivot{pivotResults.length === 1 ? '' : 's'}</>)}
+            {chunks.map(({ pivot, res, pidx, from, to, part, parts }) => {
+              const many = res.cols.length > 6;
+              const cell = many ? 'p-1.5 text-[10px]' : 'p-2 whitespace-nowrap';
+              return (
+                <div key={`${pivot.id || pidx}-${part}`} className="mb-4 border border-slate-200 rounded-lg p-4 bg-white shadow-sm" style={{ breakInside: 'avoid' }}>
+                  <div className="mb-2 flex items-baseline justify-between gap-3">
+                    <h4 className="text-sm font-bold text-[#203650]">{pivot.name}{cont(part, parts)}</h4>
+                    <span className="text-[11px] text-slate-500 shrink-0">Pivot {pidx + 1} of {pivotResults.length} &bull; Source: {model.table(pivot.tableId)?.name ?? 'Table'}</span>
+                  </div>
+                  {res.error ? (
+                    <div className="p-3 text-xs text-red-600 bg-red-50 rounded border border-red-200">{res.error}</div>
+                  ) : (
+                    <>
+                      <table className="w-full text-xs border-collapse" style={many ? { tableLayout: 'fixed' } : undefined}>
+                        <thead>
+                          <tr className="bg-slate-100 text-slate-700">
+                            <th className={cx(cell, 'border border-slate-200 text-left font-bold')}>Category</th>
+                            {res.cols.map((col, ci) => (
+                              <th key={ci} className={cx(cell, 'border border-slate-200 text-right font-bold break-words')}>{formatCatKeys(col.keys) || 'Total'}</th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {res.rows.slice(from, to).map((r, k) => {
+                            const ri = from + k;
+                            return (
+                              <tr key={ri} className="even:bg-slate-50">
+                                <td className={cx(cell, 'border border-slate-200 font-medium text-slate-800 break-words')}>{formatCatKeys(r.keys) || 'All'}</td>
+                                {res.cols.map((_, ci) => {
+                                  const v = res.cells[ri]?.[ci]?.[0];
+                                  return <td key={ci} className={cx(cell, 'border border-slate-200 text-right font-mono text-slate-700')}>{v !== null && v !== undefined ? formatValue(v).text : '-'}</td>;
+                                })}
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                      {part === parts && res.rows.length > MAX_PIVOT_ROWS && (
+                        <div className="mt-2 text-right text-[11px] text-slate-400 italic">
+                          Showing the first {MAX_PIVOT_ROWS} of {res.rows.length.toLocaleString()} rows
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+              );
+            })}
           </div>
-        );
-      })}
+          {footer()}
+        </div>
+      ))}
 
       {/* SECTION 5: Report Visualizations */}
       {showVisuals && visualPages.map((item, idx) => {

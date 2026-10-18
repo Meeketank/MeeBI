@@ -2,7 +2,7 @@
 // settings and ready-made models.
 
 import type { ReactNode } from 'react';
-import { Target, SlidersHorizontal, Table2, GitBranch, Scale, Parentheses, BadgeDollarSign, Minus, Equal, Underline, Crosshair, Eraser, Repeat, CalendarRange, Library, Landmark, LineChart, Banknote, Building2, PieChart } from 'lucide-react';
+import { Target, SlidersHorizontal, Table2, GitBranch, Scale, Parentheses, BadgeDollarSign, Minus, Equal, Underline, Crosshair, Eraser, Repeat, CalendarRange, Library, Landmark, LineChart, Banknote, Building2, PieChart, Percent, Calculator, Receipt, Hourglass, TrendingUp, BarChart3 } from 'lucide-react';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { Menu, MenuTrigger, type MenuItem } from '../common';
@@ -17,6 +17,8 @@ type BigC = (p: { icon: ReactNode; label: string; onClick: () => void; active?: 
 const TEMPLATE_ICON: Record<TemplateKind, ReactNode> = {
   threeStatement: <Landmark className="h-4 w-4" />, dcf: <LineChart className="h-4 w-4" />, loan: <Banknote className="h-4 w-4" />,
   depreciation: <Building2 className="h-4 w-4" />, capTable: <PieChart className="h-4 w-4" />,
+  ratioAnalysis: <Percent className="h-4 w-4" />, breakEven: <Calculator className="h-4 w-4" />, budgetVariance: <BarChart3 className="h-4 w-4" />,
+  gstSummary: <Receipt className="h-4 w-4" />, receivablesAgeing: <Hourglass className="h-4 w-4" />, capitalBudgeting: <TrendingUp className="h-4 w-4" />,
 };
 
 export function FinanceRibbon({ Group, Big }: { Group: GroupC; Big: BigC }) {
@@ -77,7 +79,10 @@ export function FinanceRibbon({ Group, Big }: { Group: GroupC; Big: BigC }) {
       </Group>
       <Group label="Models">
         <Big icon={<Library className="h-4 w-4" />} label="Templates" title="Ready-made financial models built from live formulas" onClick={() => ui.open('templates')} />
-        {TEMPLATES.map(t => <Big key={t.kind} icon={TEMPLATE_ICON[t.kind]} label={t.name.replace(' Valuation', '').replace(' Schedule', '')} title={`${t.title}: ${t.about}`} onClick={() => { insertTemplate(t.kind); }} />)}
+        {TEMPLATES.filter(t => t.group === 'model').map(t => <Big key={t.kind} icon={TEMPLATE_ICON[t.kind]} label={t.name.replace(' Valuation', '').replace(' Schedule', '')} title={`${t.title}: ${t.about}`} onClick={() => { insertTemplate(t.kind); }} />)}
+      </Group>
+      <Group label="Analysis tools">
+        {TEMPLATES.filter(t => t.group === 'analysis').map(t => <Big key={t.kind} icon={TEMPLATE_ICON[t.kind]} label={t.name} title={`${t.title}: ${t.about}`} onClick={() => { insertTemplate(t.kind); }} />)}
       </Group>
     </>
   );

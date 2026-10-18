@@ -545,7 +545,7 @@ export const useStore = create<Store>((set, get) => {
       }
       set({
         wb, gen: engine.generation, started: true, view: 'sheet',
-        activeSheetId: shownSheetId(wb), selections: {}, undoStack: [], redoStack: [],
+        activeSheetId: shownSheetId(wb, lastPlace(wb.id)?.sheetId), selections: {}, undoStack: [], redoStack: [],
         activeReportId: wb.reports[0]?.id, activePageId: wb.reports[0]?.pages[0]?.id, activePivotId: wb.pivots[0]?.id,
         selectedVisualId: undefined, crossFilter: undefined, drill: undefined, clipboard: null, pageHistory: [],
       });
@@ -2286,3 +2286,26 @@ whenPyCellsWanted(() => {
 });
 
 export const sheetById = (wb: Workbook, id: string) => wb.sheets.find(s => s.id === id);
+
+// the sheet a workbook was last on, so reopening it (from /recents or the start page) lands there again
+const PLACE_KEY = 'meebi:last-place';
+function lastPlace(wbId: string): { sheetId: string } | undefined {
+  try {
+    const all = JSON.parse(localStorage.getItem(PLACE_KEY) || '{}') as Record<string, { sheetId: string }>;
+    return all[wbId];
+  } catch { return undefined; }
+}
+let placeTimer: ReturnType<typeof setTimeout> | undefined;
+useStore.subscribe((st, prev) => {
+  if (!st.started || (st.activeSheetId === prev.activeSheetId && st.wb.id === prev.wb.id)) return;
+  clearTimeout(placeTimer);
+  placeTimer = setTimeout(() => {
+    try {
+      const all = JSON.parse(localStorage.getItem(PLACE_KEY) || '{}') as Record<string, { sheetId: string; at: number }>;
+      all[st.wb.id] = { sheetId: st.activeSheetId, at: Date.now() };
+      // keep the 50 most recent workbooks
+      const keep = Object.entries(all).sort((a, b) => (b[1].at ?? 0) - (a[1].at ?? 0)).slice(0, 50);
+      localStorage.setItem(PLACE_KEY, JSON.stringify(Object.fromEntries(keep)));
+    } catch { /* storage may be blocked */ }
+  }, 300);
+});

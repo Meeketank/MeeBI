@@ -80,6 +80,23 @@ describe('finance in plain English', () => {
     expect(code('depreciation schedule for 2 lakh over 7 years with salvage 20000')).toBe('wb.finance.template("depreciation", {"cost":200000,"salvage":20000,"life":7});');
     expect(code('create a cap table with an exit of 50 million')).toBe('wb.finance.template("capTable", {"exit":50000000});');
   });
+  it('analysis templates', () => {
+    expect(code('make a ratio analysis')).toBe('wb.finance.template("ratioAnalysis", {});');
+    expect(code('create a sheet of key financial ratios')).toBe('wb.finance.template("ratioAnalysis", {});');
+    expect(code('break even analysis for price 500 variable cost 300 fixed costs 2 lakh')).toBe('wb.finance.template("breakEven", {"price":500,"variableCost":300,"fixedCosts":200000});');
+    expect(code('make a CVP analysis')).toBe('wb.finance.template("breakEven", {});');
+    expect(code('create a budget vs actual variance report')).toBe('wb.finance.template("budgetVariance", {});');
+    expect(code('make a GST summary')).toBe('wb.finance.template("gstSummary", {});');
+    expect(code('prepare GSTR-1 workings')).toBe('wb.finance.template("gstSummary", {});');
+    expect(code('make a receivables ageing report')).toBe('wb.finance.template("receivablesAgeing", {});');
+    expect(code('debtors aging')).toBe('wb.finance.template("receivablesAgeing", {});');
+    expect(code('create a capital budgeting sheet for an investment of 10 lakh at 12%')).toBe('wb.finance.template("capitalBudgeting", {"investment":1000000,"discountRate":0.12});');
+    expect(code('make an NPV and IRR analysis for a project')).toBe('wb.finance.template("capitalBudgeting", {});');
+  });
+  it('leaves analysis-like formula requests alone', () => {
+    for (const s of ['add a GST column at 18%', 'make a variance formula for B2:B10', 'create npv of B2:B6 at 10%'])
+      expect(translateFinance(s)).toBeNull();
+  });
   it('leaves other commands alone', () => {
     for (const s of ['show me only Pune rows', 'filter Amount greater than 1000 then copy the rows to a new sheet called Big deals', 'delete rows where Qty is empty, then add a total row', 'format column Amount as currency in USD', 'make the header bold', 'sort by Amount descending'])
       expect(translateFinance(s)).toBeNull();

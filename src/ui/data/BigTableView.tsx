@@ -48,7 +48,7 @@ import { validationAt, checkValidation, errorStyleOf } from '../../engine/valida
 import { bigRules, bigRuleStats, bigCellFormat, bigFormulaText } from './bigCondFormat';
 import { currencyFormat, defaultCurrencyCode } from '../../engine/currency';
 import { insertChart } from '../grid/SheetCharts';
-import { appShortcut } from '../grid/appKeys';
+import { appShortcut, sheetPointer, wheelZoom } from '../grid/appKeys';
 import { measure } from '../grid/autofit';
 import type { BigEdit, CondFormat, CondOp } from '../../engine/types';
 import { cfTruthy } from '../grid/condFormat';
@@ -428,6 +428,18 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
   const fitCols = async (cols: number[]) => {
     cols = cols.filter(k => k >= 0 && k < big.columns.length);
     if (!cols.length) return;
+    const fontOf = (k: number) => { const st = styleOf(k); return `${st?.i ? 'italic ' : ''}${st?.b ? 'bold ' : ''}${st?.fs ? Math.round(st.fs * 1.1) : 12}px ${st?.ff ? `"${st.ff}", ` : ''}"Inter Variable", Inter, system-ui, sans-serif`; };
+    const apply = (w: Record<number, number>) => useStore.getState().commit(cols.length > 1 ? 'AutoFit columns' : 'AutoFit column', wb => ({ ...wb, sheets: wb.sheets.map(sh => (sh.id === table.sheetId ? { ...sh, colWidths: { ...sh.colWidths, ...w } } : sh)) }));
+    // at once: fit what is loaded (the rows on and near the screen), so the click answers straight away
+    const quick: Record<number, number> = {};
+    for (const k of cols) {
+      const font = fontOf(k);
+      let w = measure(big.columns[k].name, 'bold 12px "Inter Variable", Inter, system-ui, sans-serif') + 44;
+      for (const pg of pages.current.values()) for (const row of pg.rows) { const v = row?.[k]; if (v !== null && v !== undefined) w = Math.max(w, measure(show(v as Raw, k), font) + 20); }
+      quick[table.c1 + k] = Math.min(800, Math.max(48, Math.ceil(w)));
+    }
+    apply(quick);
+    // then every row: DuckDB finds the longest values (a long file can take a moment)
     const { queryFrame } = await import('../../io/duck');
     const widths: Record<number, number> = {};
     for (const k of cols) {
@@ -439,9 +451,9 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
         const f = await queryFrame(`SELECT v FROM (SELECT ${c} AS v FROM ${t} WHERE ${c} IS NOT NULL ORDER BY length(CAST(${c} AS VARCHAR)) DESC LIMIT 40) UNION ALL SELECT max(${c}) FROM ${t} UNION ALL SELECT min(${c}) FROM ${t}`);
         for (const row of f.rows) if (row[0] !== null && row[0] !== undefined) w = Math.max(w, measure(show(row[0] as Raw, k), font) + 20);
       } catch { /* keep the heading's width */ }
-      widths[table.c1 + k] = Math.min(800, Math.max(48, Math.ceil(w)));
+      widths[table.c1 + k] = Math.max(quick[table.c1 + k], Math.min(800, Math.max(48, Math.ceil(w))));
     }
-    useStore.getState().commit(cols.length > 1 ? 'AutoFit columns' : 'AutoFit column', wb => ({ ...wb, sheets: wb.sheets.map(sh => (sh.id === table.sheetId ? { ...sh, colWidths: { ...sh.colWidths, ...widths } } : sh)) }));
+    if (Object.keys(widths).some(c => widths[+c] !== quick[+c])) apply(widths);
   };
   const startResize = (e: React.MouseEvent, j: number) => {
     e.preventDefault(); e.stopPropagation();
@@ -543,6 +555,49 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
   const wholeCols = !!rect && rect.r1 === 0 && rect.r2 >= total - 1 && !narrowed;
 
   // ── moving around ──
+  // Ctrl+wheel, a pinch or Ctrl+= / Ctrl+- over the cells zoom toward the cell under the pointer
+  const pendingZoom = useRef<{ left: number; y: number } | null>(null);
+  const zoomAt = (z: number, cx: number, cy: number) => {
+    const el = box.current;
+    if (!el) return;
+    const ui = useUi.getState();
+    const z0 = ui.zoom;
+    ui.setZoom(z);
+    const z1 = useUi.getState().zoom;
+    if (z1 === z0) return;
+    const r = el.getBoundingClientRect();
+    const ox = Math.max(0, cx - r.left - numW), oy = Math.max(0, cy - r.top - HEAD_H - FH);
+    const k = z1 / z0;
+    pendingZoom.current = { left: (el.scrollLeft + ox) * k - ox, y: (yTop + oy) * k - oy };
+  };
+  useLayoutEffect(() => {
+    const p = pendingZoom.current, el = box.current;
+    if (!p || !el) return;
+    pendingZoom.current = null;
+    el.scrollLeft = Math.max(0, p.left);
+    const room = scrollH - availH;
+    el.scrollTop = room > 0 ? Math.max(0, Math.min(1, (p.y - FH) / room)) * range : 0;
+  }, [zoom]); // eslint-disable-line react-hooks/exhaustive-deps
+  const zoomAtRef = useRef(zoomAt);
+  zoomAtRef.current = zoomAt;
+  const edgeRef = useRef([numW, HEAD_H]);
+  edgeRef.current = [numW, HEAD_H];
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const inCells = (e: MouseEvent) => { const r = el.getBoundingClientRect(), [w, h] = edgeRef.current; return e.clientX > r.left + w && e.clientY > r.top + h && e.clientX < r.right && e.clientY < r.bottom; };
+    const here = (z: number, x: number, y: number) => zoomAtRef.current(z, x, y);
+    const move = (e: MouseEvent) => { sheetPointer.over = inCells(e); sheetPointer.x = e.clientX; sheetPointer.y = e.clientY; sheetPointer.zoomAt = here; };
+    const leave = () => { sheetPointer.over = false; };
+    const wheel = (e: WheelEvent) => { if ((e.ctrlKey || e.metaKey) && inCells(e)) { sheetPointer.zoomAt = here; wheelZoom(e); } };
+    el.addEventListener('mousemove', move);
+    el.addEventListener('mouseleave', leave);
+    el.addEventListener('wheel', wheel, { passive: false });
+    return () => {
+      el.removeEventListener('mousemove', move); el.removeEventListener('mouseleave', leave); el.removeEventListener('wheel', wheel);
+      if (sheetPointer.zoomAt === here) { sheetPointer.zoomAt = null; sheetPointer.over = false; }
+    };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const scrollTo = (pos: number) => {
     const el = box.current;
     if (!el || pos < frozenRecs) return;
@@ -1218,8 +1273,9 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
     if (mod && k === "'") { e.preventDefault(); copyAbove(); return; }
     if (mod && k === 'f') { e.preventDefault(); findBox.current?.focus(); findBox.current?.select(); return; }
     // Ctrl+- deletes the selected rows; Ctrl++ adds a row (or, with whole columns selected, a column)
-    if (mod && e.key === '-') { e.preventDefault(); if (rowSel) void deleteRows(rowSel.a, rowSel.b); else if (rect && !wholeCols) void deleteRows(rect.r1, Math.min(rect.r2, total - 1)); return; }
-    if (mod && (e.key === '+' || e.key === '=')) { e.preventDefault(); if (wholeCols) void addColumn('VARCHAR'); else void addRow(); return; }
+    // (plain Ctrl+= / Ctrl+- zoom; Ctrl+numpad- deletes rows, Ctrl++ adds one)
+    if (mod && e.key === '-' && e.code === 'NumpadSubtract') { e.preventDefault(); if (rowSel) void deleteRows(rowSel.a, rowSel.b); else if (rect && !wholeCols) void deleteRows(rect.r1, Math.min(rect.r2, total - 1)); return; }
+    if (mod && e.key === '+') { e.preventDefault(); if (wholeCols) void addColumn('VARCHAR'); else void addRow(); return; }
     if (e.altKey && e.key === '=') { e.preventDefault(); void autoSum(); return; }
     const step = Math.max(1, visible - 2);
     const moves: Record<string, [number, number]> = { ArrowDown: [1, 0], ArrowUp: [-1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1], PageDown: [step, 0], PageUp: [-step, 0] };

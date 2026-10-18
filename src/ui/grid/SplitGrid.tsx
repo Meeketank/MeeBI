@@ -11,6 +11,7 @@ import { HEADER_H, HEADER_W } from './geometry';
 import { DEFAULT_COL_WIDTH, DEFAULT_ROW_HEIGHT } from '../../engine/workbook';
 import type { Table } from '../../engine/types';
 import { BigTableView } from '../data/BigTableView';
+import { PageLayoutView } from './PageLayoutView';
 
 const MIN = 60;    // a pane smaller than this closes when the divider is let go
 
@@ -19,6 +20,9 @@ export function SplitGrid() {
   const split = useUi(s => s.splits[sid]);
   // a big table's rows stay in DuckDB: the grid pages through them a window at a time
   const big = useStore(s => s.wb.tables.find(t => t.big && t.sheetId === sid));
+  const pageLayout = useUi(s => s.pageLayoutView);
+  // Page Layout view lays a sheet out on paper; a big table's millions of rows keep Page Break Preview
+  if (pageLayout && !big) return <PageLayoutView />;
   if (big && !split) return <BigTableView key={big.id} table={big} />;
   if (!split) return <Grid />;
   return <SplitView key={sid} sid={sid} split={split} big={big} />;

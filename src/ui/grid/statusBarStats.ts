@@ -200,13 +200,15 @@ export function computeSelectionStats(
   numArr: number[],
   valArr: (string | number | boolean)[],
   totalBoundingCells: number,
-  nf?: string
+  nf?: string,
+  /** the widgets shown; the costly ones (median, distinct) are skipped when not shown */
+  need?: ReadonlySet<string>
 ): ComputedStatValues {
   const nums = numArr.length;
   const count = valArr.length;
   const countNumbers = nums;
   const countBlank = Math.max(0, totalBoundingCells - count);
-  const distinct = new Set(valArr).size;
+  const distinct = !need || need.has('distinct') ? new Set(valArr).size : 0;
 
   let sum = 0;
   let min = Infinity;
@@ -226,8 +228,8 @@ export function computeSelectionStats(
 
   // Median
   let median: number | null = null;
-  if (nums > 0) {
-    const sorted = [...numArr].sort((a, b) => a - b);
+  if (nums > 0 && (!need || need.has('median'))) {
+    const sorted = Float64Array.from(numArr).sort();
     const mid = Math.floor(sorted.length / 2);
     median = sorted.length % 2 !== 0 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
   }
