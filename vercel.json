@@ -5,9 +5,10 @@
   "cleanUrls": true,
   "trailingSlash": false,
   "rewrites": [
-    {
-      "source": "/((?!api/).*)",
-      "destination": "/index.html"
-    }
+    { "source": "/recents", "destination": "/" },
+    { "source": "/recents/:path*", "destination": "/" },
+    { "source": "/recent", "destination": "/" },
+    { "source": "/recent/:path*", "destination": "/" },
+    { "source": "/((?!api/|assets/).*)", "destination": "/" }
   ]
 }
