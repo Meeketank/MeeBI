@@ -95,6 +95,8 @@ body.printing-sheet .sheet-print {
 .sheet-print-table tr { break-inside: avoid; }
 @media print {
   body.printing-sheet #root { display: none !important; }
+  /* the tour, toasts and any open menu are not part of the printout */
+  body.printing-sheet > *:not(.sheet-print) { display: none !important; }
   body.printing-sheet .sheet-print {
     position: static !important;
     display: block !important;
