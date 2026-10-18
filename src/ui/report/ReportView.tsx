@@ -132,6 +132,16 @@ export function ReportView() {
   const selected = page?.visuals?.find(v => v.id === selectedId);
   const theme = report?.theme ?? DEFAULT_THEME;
   const s = useStore.getState;
+  const [pageLoading, setPageLoading] = useState(true);
+
+  useEffect(() => {
+    setPageLoading(true);
+    const t = setTimeout(() => {
+      setPageLoading(false);
+    }, 120);
+    return () => clearTimeout(t);
+  }, [activeReportId, activePageId]);
+
   const shownPages = report?.pages ? report.pages.filter(p => !presenting || (!p.hidden && !p.tooltip && !p.drillThrough) || p.id === page?.id) : [];
   const picked = report?.pages ? pickedPages.filter(id => report.pages.some(p => p.id === id)) : [];
   const pagesFor = (id: string) => (picked.length > 1 && picked.includes(id) ? picked : [id]);
@@ -430,7 +440,49 @@ export function ReportView() {
                   setCanvasMenu({ x: e.clientX, y: e.clientY });
                 }
               }}>
-              {page.visuals.length === 0 ? (
+              {pageLoading ? (
+                <div className="flex flex-col items-center justify-center min-h-[460px] p-6 space-y-4">
+                  <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-600 text-white shadow-xl shadow-blue-500/25 animate-pulse">
+                    <BarChart3 className="h-7 w-7" />
+                  </div>
+                  <div className="text-center space-y-1">
+                    <div className="text-base font-bold text-slate-800">
+                      Loading {page.name || 'Dashboard'}…
+                    </div>
+                    <div className="text-xs text-slate-500 flex items-center justify-center gap-1.5">
+                      <span className="inline-block h-2 w-2 rounded-full bg-blue-600 animate-ping" />
+                      <span>Evaluating visuals, queries and cross-filters…</span>
+                    </div>
+                  </div>
+                  <div className="w-full max-w-4xl grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-3">
+                    {[1, 2, 3, 4].map(k => (
+                      <div key={k} className="h-24 rounded-xl border border-slate-200 bg-white/70 p-3 shadow-2xs animate-pulse flex flex-col justify-between">
+                        <div className="h-3 w-2/3 rounded bg-slate-200" />
+                        <div className="h-6 w-1/2 rounded bg-blue-100" />
+                        <div className="h-2 w-1/3 rounded bg-slate-100" />
+                      </div>
+                    ))}
+                  </div>
+                  <div className="w-full max-w-4xl grid grid-cols-1 md:grid-cols-2 gap-3 pt-2">
+                    <div className="h-52 rounded-xl border border-slate-200 bg-white/70 p-4 shadow-2xs animate-pulse space-y-3">
+                      <div className="h-4 w-1/3 rounded bg-slate-200" />
+                      <div className="h-36 rounded-lg bg-slate-100 flex items-end justify-between p-3 gap-2">
+                        <div className="w-1/6 h-1/3 bg-blue-200 rounded-t" />
+                        <div className="w-1/6 h-2/3 bg-blue-300 rounded-t" />
+                        <div className="w-1/6 h-1/2 bg-blue-200 rounded-t" />
+                        <div className="w-1/6 h-3/4 bg-blue-400 rounded-t" />
+                        <div className="w-1/6 h-2/5 bg-blue-200 rounded-t" />
+                      </div>
+                    </div>
+                    <div className="h-52 rounded-xl border border-slate-200 bg-white/70 p-4 shadow-2xs animate-pulse space-y-3">
+                      <div className="h-4 w-1/3 rounded bg-slate-200" />
+                      <div className="h-36 rounded-lg bg-slate-100 flex items-center justify-center">
+                        <div className="h-20 w-20 rounded-full border-4 border-violet-200 border-t-violet-500 animate-spin" />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ) : page.visuals.length === 0 ? (
                 <EmptyState icon={<Plus className="h-6 w-6" />} title={page.tooltip ? 'This is a tooltip page' : 'This page is empty'}
                   action={<div className="flex flex-wrap justify-center gap-2">
                     {(['card', 'kpi', 'column', 'line', 'table', 'slicer'] as VisualType[]).map(t => <Btn key={t} onClick={() => add(t)}>{TYPES.find(x => x.type === t)?.icon}{VISUAL_LABEL[t]}</Btn>)}

@@ -160,6 +160,26 @@ export async function forgetLocal(id: string): Promise<void> {
   await tx('readwrite', s => s.put(list, 'recent'));
 }
 
+/**
+ * Detects if the current URL route targets /recents across any domain or host
+ * (e.g. meebi.meeket.in/recents, meebi.in/recents, meebi.vercel.app/recents, or #/recents)
+ */
+export function isRecentsRoute(): boolean {
+  if (typeof window === 'undefined') return false;
+  const p = (window.location.pathname || '').toLowerCase().replace(/\/+$/, '');
+  const h = (window.location.hash || '').toLowerCase().replace(/\/+$/, '');
+  return p === '/recents' || p.endsWith('/recents') || p === '/recent' || p.endsWith('/recent')
+    || h === '#/recents' || h.includes('/recents') || h === '#recents';
+}
+
+/**
+ * Returns the generalized /recents URL for the current host/domain.
+ */
+export function getRecentsUrl(): string {
+  if (typeof window === 'undefined') return '/recents';
+  return `${window.location.origin}/recents`;
+}
+
 // ── Files ────────────────────────────────────────────────────────────────
 
 export async function workbookToBlob(wb: Workbook): Promise<Blob> {

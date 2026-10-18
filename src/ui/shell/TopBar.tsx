@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { FileSpreadsheet, FolderOpen, Save, Download, Upload, Undo2, Redo2, Plus, Settings, Keyboard, Home, CheckCircle2, Sparkles, FileDown, Printer, History, Search, Wand2, ClipboardPaste, LifeBuoy, Compass, Zap, Network, Contrast, ChevronDown, FileText, HardDrive, Wrench, ShieldCheck } from 'lucide-react';
+import { FileSpreadsheet, FolderOpen, Save, Download, Upload, Undo2, Redo2, Plus, Settings, Keyboard, Home, CheckCircle2, Sparkles, FileDown, Printer, History, Search, Wand2, ClipboardPaste, LifeBuoy, Compass, Zap, Network, Contrast, ChevronDown, FileText, HardDrive, Wrench, ShieldCheck, Link } from 'lucide-react';
+import { getRecentsUrl } from '../../io/persist';
 import { defaultCurrencyCode, currencyByCode } from '../../engine/currency';
 import { CurrencySelect } from '../grid/CurrencyPicker';
 import { useStore } from '../../store/store';
@@ -42,6 +43,11 @@ export function TopBar() {
         { label: 'Open…', icon: <FolderOpen className="h-4 w-4" />, shortcut: 'Ctrl+O', onClick: () => openAnyFile() },
         { label: 'Open sample workbook', icon: <Sparkles className="h-4 w-4" />, onClick: () => openSample() },
         { label: 'Home (recent workbooks)', icon: <Home className="h-4 w-4" />, onClick: () => s().closeWorkbook() },
+        { label: 'Copy /recents Direct Link…', icon: <Link className="h-4 w-4 text-blue-600" />, onClick: () => {
+          const url = getRecentsUrl();
+          navigator.clipboard.writeText(url);
+          useStore.getState().toast(`Copied direct /recents link: ${url}`, 'success');
+        } },
         { divider: true },
         { label: 'Save as .meebi file…', icon: <Save className="h-4 w-4" />, shortcut: 'Ctrl+S', onClick: () => saveWorkbookFile() },
         { label: 'Import data into this workbook…', icon: <Upload className="h-4 w-4" />, onClick: () => importIntoWorkbook() },

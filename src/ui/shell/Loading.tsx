@@ -18,21 +18,24 @@ export function LoadingScreen() {
   const pct = Math.round(loading.done * 100);
   const secs = Math.max(0, Math.round((Date.now() - loading.startedAt) / 1000));
   return (
-    <div className="fixed inset-0 z-[200] flex items-center justify-center bg-slate-900/40 px-4 backdrop-blur-[2px]" role="alertdialog" aria-busy="true" aria-label={loading.title}>
-      <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
+    <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-900/40 px-4 backdrop-blur-[2px]" role="alertdialog" aria-busy="true" aria-label={loading.title}>
+      <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl border border-slate-100">
         <div className="flex items-center gap-3">
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white"><FileSpreadsheet className="h-5 w-5" /></span>
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white shadow-md shadow-blue-500/20"><FileSpreadsheet className="h-5 w-5" /></span>
           <div className="min-w-0 flex-1">
             <div className="truncate text-sm font-semibold text-slate-900">{loading.title}</div>
-            <div className="truncate text-xs text-slate-500">{loading.stage}</div>
+            <div className="truncate text-xs text-slate-500 mt-0.5">{loading.stage}</div>
           </div>
-          <div className="text-2xl font-bold tabular-nums text-blue-700" aria-live="polite">{pct}%</div>
+          <div className="flex items-center gap-2">
+            <div className="h-4 w-4 animate-spin rounded-full border-2 border-blue-600 border-t-transparent shrink-0" />
+            <div className="text-2xl font-bold tabular-nums text-blue-700" aria-live="polite">{pct}%</div>
+          </div>
         </div>
         <div className="mt-4 h-2.5 overflow-hidden rounded-full bg-slate-100" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
           <div className="h-full rounded-full bg-blue-600 transition-[width] duration-300 ease-out" style={{ width: `${Math.max(2, pct)}%` }} />
         </div>
         <p className="mt-3 text-xs leading-5 text-slate-500">
-          {secs >= 3 ? `${secs} seconds so far. ` : ''}{loading.note ?? 'The file is read in the background, so this page stays responsive. Once it is open it is kept in this browser, and reopening it later is much quicker.'}
+          {secs >= 3 ? `${secs} seconds so far. ` : ''}{loading.note ?? 'Processing in the background. Please wait while data and visual elements are safely prepared.'}
         </p>
       </div>
     </div>

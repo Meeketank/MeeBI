@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import {
   FileText, Printer, Download, Settings,
 } from 'lucide-react';
@@ -27,6 +27,15 @@ export function ConsolidatedReportView() {
   const [showSettings, setShowSettings] = useState(false);
 
   const [activeSection, setActiveSection] = useState<DossierSection>('all');
+  const [docLoading, setDocLoading] = useState(true);
+
+  useEffect(() => {
+    setDocLoading(true);
+    const t = setTimeout(() => {
+      setDocLoading(false);
+    }, 140);
+    return () => clearTimeout(t);
+  }, []);
 
   const stats = useMemo(() => {
     const totalTables = wb.tables.length;
@@ -248,19 +257,40 @@ export function ConsolidatedReportView() {
 
       {/* Main Document Preview Container (Fully scrollable with authentic page paper look) */}
       <div className="flex-1 min-h-0 w-full overflow-y-auto overflow-x-auto p-3 sm:p-6 md:p-8 flex flex-col items-center">
-        <div className="w-full max-w-[1080px] consolidated-preview-container flex flex-col items-center">
-          <ConsolidatedReportDoc
-            wb={wb}
-            model={model}
-            docTitle={docTitle}
-            includeFirstPageHeader={includeFirstPageHeader}
-            showPageNumbers={showPageNumbers}
-            pageNumberFormat={pageNumberFormat}
-            splitRomanLimit={splitRomanLimit}
-            startPageNumber={startPageNumber}
-            sectionFilter={activeSection}
-          />
-        </div>
+        {docLoading ? (
+          <div className="w-full max-w-3xl flex flex-col items-center justify-center min-h-[460px] p-8 space-y-4 bg-white rounded-xl border border-slate-200 shadow-sm animate-pulse">
+            <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-600 text-white shadow-xl shadow-blue-500/25">
+              <FileText className="h-7 w-7" />
+            </div>
+            <div className="text-center space-y-1">
+              <div className="text-base font-bold text-slate-800">Compiling Consolidated Report…</div>
+              <div className="text-xs text-slate-500 flex items-center justify-center gap-1.5">
+                <span className="inline-block h-2 w-2 rounded-full bg-blue-600 animate-ping" />
+                <span>Generating schema tables, relationships, DAX formulas, pivots and landscape visuals…</span>
+              </div>
+            </div>
+            <div className="w-full space-y-3 pt-4">
+              <div className="h-4 w-1/3 bg-slate-200 rounded" />
+              <div className="h-28 w-full bg-slate-100 rounded-lg" />
+              <div className="h-4 w-1/4 bg-slate-200 rounded" />
+              <div className="h-28 w-full bg-slate-100 rounded-lg" />
+            </div>
+          </div>
+        ) : (
+          <div className="w-full max-w-[1080px] consolidated-preview-container flex flex-col items-center">
+            <ConsolidatedReportDoc
+              wb={wb}
+              model={model}
+              docTitle={docTitle}
+              includeFirstPageHeader={includeFirstPageHeader}
+              showPageNumbers={showPageNumbers}
+              pageNumberFormat={pageNumberFormat}
+              splitRomanLimit={splitRomanLimit}
+              startPageNumber={startPageNumber}
+              sectionFilter={activeSection}
+            />
+          </div>
+        )}
       </div>
     </div>
   );

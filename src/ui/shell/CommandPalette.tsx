@@ -6,8 +6,9 @@ import { createPortal } from 'react-dom';
 import {
   Search, Sheet as SheetIcon, Database, LayoutGrid, BarChart3, Wand2, Lightbulb, Stethoscope, Bell, MessageSquare, History, Printer, Download, Save,
   FolderOpen, Upload, Plus, Sparkles, Keyboard, Code2, Play, Layers, Table2, FunctionSquare, RefreshCw, Filter, Snowflake, Eye, ArrowRight, Calculator,
-  Globe, ClipboardPaste, SigmaSquare, Combine, TrendingUp, Lock, FileText, BookOpenText, Network, Camera,
+  Globe, ClipboardPaste, SigmaSquare, Combine, TrendingUp, Lock, FileText, BookOpenText, Network, Camera, Link,
 } from 'lucide-react';
+import { getRecentsUrl } from '../../io/persist';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { cx } from '../common';
@@ -73,6 +74,7 @@ function buildCommands(): Command[] {
     { id: 'print:sheet', group: 'File', label: 'Print active sheet data (Excel cells)…', hint: 'Ctrl+P', icon: <Printer className={ic} />, keywords: 'print sheet cells excel table grid pdf', run: () => (s.view === 'sheet' ? ui.open('print') : window.print()) },
     { id: 'print:consolidated', group: 'File', label: 'Consolidated Report (Full Visuals & Analysis)…', icon: <FileText className={ic} />, keywords: 'consolidated report full dossier landscape visuals export pdf', run: () => s.setView('consolidated') },
     { id: 'versions', group: 'File', label: 'Version history', icon: <History className={ic} />, keywords: 'restore snapshot backup', run: () => ui.open('versions') },
+    { id: 'recents:copy', group: 'File', label: 'Copy /recents Direct Link…', hint: 'Direct URL to open last workbook', icon: <Link className={ic} />, keywords: 'recents last workbook shortcut url link bookmark open', run: () => { const u = getRecentsUrl(); navigator.clipboard.writeText(u); useStore.getState().toast(`Copied direct /recents link: ${u}`, 'success'); } },
     { id: 'compare', group: 'File', label: 'Compare with another workbook', hint: 'values, formulas, formats, added and removed sheets', icon: <Combine className={ic} />, keywords: 'spreadsheet compare diff differences changes review xlsx meebi file version', run: () => { s.setView('sheet'); ui.open('compare'); } },
     { id: 'comments', group: 'Sheet', label: 'Show comments', hint: 'assigned to you, @mentions, resolve and reopen', icon: <MessageSquare className={ic} />, keywords: 'threaded comments mention assign assigned task resolve reopen review', run: () => { s.setView('sheet'); ui.open('comments'); } },
     { id: 'new', group: 'File', label: 'New workbook', icon: <Plus className={ic} />, run: () => s.newWorkbook() },

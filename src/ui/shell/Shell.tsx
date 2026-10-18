@@ -1,10 +1,10 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { askConfirm } from '../ask';
-import { Sheet as SheetIcon, Database, LayoutGrid, BarChart3, FileSpreadsheet, FolderOpen, Plus, Trash2, X, Info, AlertCircle, CheckCircle2, Upload, Keyboard, Wand2, Globe, Download, ClipboardPaste, FileText } from 'lucide-react';
+import { Sheet as SheetIcon, Database, LayoutGrid, BarChart3, FileSpreadsheet, FolderOpen, Plus, Trash2, X, Info, AlertCircle, CheckCircle2, Upload, Keyboard, Wand2, Globe, Download, ClipboardPaste, FileText, History, Link, Sparkles } from 'lucide-react';
 import { useStore, type View } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { cx, Btn, dateStamp } from '../common';
-import { listRecent, loadLocal, forgetLocal, lastOpenedId, type RecentEntry } from '../../io/persist';
+import { listRecent, loadLocal, forgetLocal, lastOpenedId, getRecentsUrl, type RecentEntry } from '../../io/persist';
 import { openAnyFile, openFile, ALL_ACCEPT, importIntoWorkbook, pickFile } from './fileActions';
 import { autopilot } from '../insights/Automation';
 import { useEdit } from '../grid/edit';
@@ -25,18 +25,76 @@ export function NavRail() {
     { id: 'report', label: 'Reports', icon: <BarChart3 className="h-5 w-5" />, badge: counts.reports, hint: 'Interactive dashboards (like Power BI)' },
     { id: 'consolidated', label: 'Report', icon: <FileText className="h-5 w-5" />, hint: 'Consolidated Report: Schema, relationships, formulas, pivots, landscape visuals & conclusion' },
   ];
+  const handleSwitchView = async (targetView: View) => {
+    if (useEdit.getState().active) useEdit.getState().commit('none');
+    useUi.getState().setPane(null);
+    if (view === targetView) return;
+
+    if (targetView === 'report' || targetView === 'consolidated' || targetView === 'pivot' || targetView === 'data') {
+      const titles: Record<string, string> = {
+        report: 'Opening Interactive Reports',
+        consolidated: 'Loading Consolidated Report',
+        pivot: 'Preparing Pivot Tables',
+        data: 'Loading Data Model & Relationships',
+      };
+      const stages: Record<string, string> = {
+        report: 'Initializing visual canvas, themes & analytical queries...',
+        consolidated: 'Compiling schema, metrics, pivots & visual layouts...',
+        pivot: 'Calculating multi-dimensional row & column summaries...',
+        data: 'Loading table schema, measures & relationships...',
+      };
+
+      useUi.getState().setLoading({
+        title: titles[targetView] || 'Loading View',
+        stage: stages[targetView] || 'Preparing workspace...',
+        done: 0.35,
+        note: 'Please wait while MeeBI prepares data and visual elements in the background.'
+      });
+
+      // Yield frame so browser renders the loading screen immediately
+      await nextFrame();
+      await new Promise(r => setTimeout(r, 60));
+
+      useStore.getState().setView(targetView);
+
+      useUi.getState().setLoading({
+        title: titles[targetView] || 'Loading View',
+        stage: 'Rendering charts, filters & responsive layouts...',
+        done: 0.9,
+      });
+
+      await nextFrame();
+      await new Promise(r => setTimeout(r, 60));
+      useUi.getState().setLoading(null);
+    } else {
+      useStore.getState().setView(targetView);
+    }
+  };
+
   return (
     <nav className="no-print flex h-14 w-full shrink-0 flex-row items-center justify-around gap-1 border-t border-slate-200 bg-slate-50 px-1 pb-[env(safe-area-inset-bottom)] md:h-auto md:w-[68px] md:flex-col md:justify-start md:border-r md:border-t-0 md:px-0 md:py-2" aria-label="Views">
       {items.map(it => (
         <button type="button" key={it.id} title={it.hint}
-          onClick={() => { if (useEdit.getState().active) useEdit.getState().commit('none'); useUi.getState().setPane(null); useStore.getState().setView(it.id); }}
-          className={cx('relative flex w-16 flex-col items-center gap-0.5 rounded-lg py-1.5 text-[11px] md:w-14 md:py-2 font-medium', view === it.id ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-200/70')}>
+          onClick={() => handleSwitchView(it.id)}
+          className={cx('relative flex w-16 flex-col items-center gap-0.5 rounded-lg py-1.5 text-[11px] md:w-14 md:py-2 font-medium transition-colors', view === it.id ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-200/70')}>
           {it.icon}
           {it.label}
           {!!it.badge && <span className={cx('absolute right-1 top-1 min-w-4 rounded-full px-1 text-[10px] leading-4', view === it.id ? 'bg-white/25 text-white' : 'bg-slate-200 text-slate-600')}>{it.badge}</span>}
         </button>
       ))}
       <div className="hidden flex-1 md:block" />
+      <button
+        type="button"
+        title="Copy direct /recents link (opens your last workbook on any domain)"
+        onClick={() => {
+          const url = getRecentsUrl();
+          navigator.clipboard.writeText(url);
+          useStore.getState().toast(`Copied direct /recents link: ${url}`, 'success');
+        }}
+        className="hidden rounded-lg p-2 md:block text-slate-400 hover:bg-slate-200/70 hover:text-blue-600 transition-colors"
+      >
+        <History className="h-4 w-4" />
+      </button>
       <button type="button" title="Keyboard shortcuts" onClick={() => useUi.getState().open('shortcuts')} className="hidden rounded-lg p-2 md:block text-slate-400 hover:bg-slate-200/70 hover:text-slate-700"><Keyboard className="h-4 w-4" /></button>
     </nav>
   );
@@ -147,7 +205,22 @@ export function StartScreen() {
               <div className="text-xs font-medium uppercase tracking-wide text-blue-700">Pick up where you left off</div>
               <div className="truncate text-sm font-semibold text-slate-800">{last.name}</div>
             </div>
-            <button type="button" className="rounded-md bg-blue-600 px-3 py-1.5 text-sm font-medium text-white shadow-sm hover:bg-blue-700" onClick={() => open(last.id)}>Continue</button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const url = getRecentsUrl();
+                  navigator.clipboard.writeText(url);
+                  useStore.getState().toast(`Copied direct /recents link: ${url}`, 'success');
+                }}
+                className="inline-flex items-center gap-1.5 rounded-md border border-blue-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50 shadow-2xs transition-colors"
+                title="Copy direct /recents link: Bookmarking or visiting this URL automatically opens your last active workbook on any domain"
+              >
+                <Link className="h-3.5 w-3.5" />
+                <span>/recents link</span>
+              </button>
+              <button type="button" className="rounded-md bg-blue-600 px-3 py-1.5 text-sm font-medium text-white shadow-sm hover:bg-blue-700" onClick={() => open(last.id)}>Continue</button>
+            </div>
           </div>
         )}
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -164,7 +237,21 @@ export function StartScreen() {
         </div>
         {pasteOpen && <PasteDataDialog onClose={() => { setPasteOpen(false); setPastedText(''); }} initialText={pastedText} />}
         <InstallHint />
-        <h2 className="mb-3 mt-12 text-sm font-semibold uppercase tracking-wide text-slate-500">Recent workbooks</h2>
+        <div className="mb-3 mt-12 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-500">Recent workbooks</h2>
+          <button
+            type="button"
+            onClick={() => {
+              if (last) open(last.id);
+              else useStore.getState().toast('No recent workbook saved in this browser yet.', 'info');
+            }}
+            className="inline-flex items-center gap-1.5 rounded-md bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700 border border-blue-200 hover:bg-blue-100 transition-colors shadow-2xs cursor-pointer"
+            title="Direct Cotab: Open your last active workbook (/recents)"
+          >
+            <Sparkles className="h-3 w-3 text-blue-600" />
+            <span>Direct Cotab: <code>/recents</code></span>
+          </button>
+        </div>
         {recent.length === 0 ? (
           <p className="rounded-lg border border-slate-200 bg-white px-4 py-6 text-center text-sm text-slate-500">Workbooks you open are saved automatically in this browser and will appear here.</p>
         ) : (

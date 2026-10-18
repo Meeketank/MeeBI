@@ -23,8 +23,9 @@ import { ReportView } from './ui/report/ReportView';
 import { ConsolidatedReportView } from './ui/report/ConsolidatedReportView';
 import { DashboardErrorBoundary } from './ui/report/ReportErrorBoundary';
 import { AskHost } from './ui/ask';
-import { LoadingScreen } from './ui/shell/Loading';
+import { LoadingScreen, nextFrame } from './ui/shell/Loading';
 import { HelpDialogs, AppHelpers } from './ui/shell/HelpCentre';
+import { isRecentsRoute, lastOpenedId, listRecent, loadLocal } from './io/persist';
 
 function SheetView() {
   // a cell inside a PivotTable brings up its PivotTable Fields pane, as in Excel
@@ -128,6 +129,74 @@ export default function App() {
     const name = useStore.getState().wb.name;
     document.title = started ? `${name} | MeeBI` : HOME_TITLE;
   });
+
+  // Direct /recents shortcut detection across ANY domain (e.g. meebi.meeket.in/recents, meebi.in/recents, meebi.vercel.app/recents)
+  useEffect(() => {
+    if (!isRecentsRoute() || useStore.getState().started) return;
+    let cancelled = false;
+
+    async function handleRecentsRoute() {
+      const ui = useUi.getState();
+      ui.setLoading({
+        title: 'Opening Last Workbook (/recents)',
+        stage: 'Checking recent workbooks in local browser storage...',
+        done: 0.15,
+        note: 'Direct /recents shortcut detected. Restoring your last active workbook...'
+      });
+      await nextFrame();
+
+      try {
+        const lastId = await lastOpenedId();
+        const recents = await listRecent();
+        const target = recents.find(r => r.id === lastId) ?? recents[0];
+
+        if (!target) {
+          ui.setLoading(null);
+          useStore.getState().toast('No recent workbook found in this browser. Showing start screen.', 'info');
+          return;
+        }
+
+        ui.setLoading({
+          title: `Reopening ${target.name} (/recents)`,
+          stage: 'Restoring sheets, tables, data models & visual reports...',
+          done: 0.45,
+          note: 'Direct /recents shortcut: Reading saved records from browser storage...'
+        });
+        await nextFrame();
+
+        const wb = await loadLocal(target.id, done => {
+          if (!cancelled) {
+            ui.setLoading({
+              title: `Reopening ${target.name} (/recents)`,
+              stage: 'Reading saved records...',
+              done: 0.45 + done * 0.45
+            });
+          }
+        });
+
+        if (cancelled) return;
+
+        if (wb) {
+          ui.setLoading({ title: `Opening ${target.name}`, stage: 'Setting up views...', done: 0.95 });
+          await nextFrame();
+          useStore.getState().openWorkbook(wb);
+          ui.setLoading({ title: 'Ready', stage: 'Workspace restored', done: 1 });
+          await nextFrame();
+          useStore.getState().toast(`Restored recent workbook "${wb.name}" via /recents`, 'success');
+        } else {
+          useStore.getState().toast('The recent workbook could not be loaded or was cleared.', 'error');
+        }
+      } catch (err) {
+        console.error('Failed to auto-open /recents:', err);
+        useStore.getState().toast('Failed to restore recent workbook.', 'error');
+      } finally {
+        ui.setLoading(null);
+      }
+    }
+
+    void handleRecentsRoute();
+    return () => { cancelled = true; };
+  }, []);
   // Enable Speed Insights only for production website (not desktop app or local dev)
   const enableInsights = import.meta.env.PROD 
     && typeof window !== 'undefined' 
