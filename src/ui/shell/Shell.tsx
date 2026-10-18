@@ -22,7 +22,7 @@ export function NavRail() {
     { id: 'sheet', label: 'Sheets', icon: <SheetIcon className="h-5 w-5" />, hint: 'Spreadsheet: cells, formulas, formatting' },
     { id: 'data', label: 'Data', icon: <Database className="h-5 w-5" />, badge: counts.tables, hint: 'Data model: tables, column types, relationships, measures' },
     { id: 'pivot', label: 'Pivots', icon: <LayoutGrid className="h-5 w-5" />, badge: counts.pivots, hint: 'Pivot tables' },
-    { id: 'report', label: 'Reports', icon: <BarChart3 className="h-5 w-5" />, badge: counts.reports, hint: 'Interactive dashboards (like Power BI)' },
+    { id: 'report', label: 'Analytics', icon: <BarChart3 className="h-5 w-5" />, badge: counts.reports, hint: 'Interactive dashboards (like Power BI)' },
     { id: 'consolidated', label: 'Report', icon: <FileText className="h-5 w-5" />, hint: 'Consolidated Report: Schema, relationships, formulas, pivots, landscape visuals & conclusion' },
   ];
   const handleSwitchView = async (targetView: View) => {
@@ -32,7 +32,7 @@ export function NavRail() {
 
     if (targetView === 'report' || targetView === 'consolidated' || targetView === 'pivot' || targetView === 'data') {
       const titles: Record<string, string> = {
-        report: 'Opening Interactive Reports',
+        report: 'Opening Analytics',
         consolidated: 'Loading Consolidated Report',
         pivot: 'Preparing Pivot Tables',
         data: 'Loading Data Model & Relationships',

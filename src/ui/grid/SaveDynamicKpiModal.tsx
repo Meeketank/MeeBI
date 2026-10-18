@@ -73,7 +73,7 @@ export function SaveDynamicKpiModal({
       measures: [...w.measures, newMeasure],
     }));
 
-    useStore.getState().toast(`Dynamic KPI "${cleanName}" saved to derived data! Accessible in Reports section.`, 'success');
+    useStore.getState().toast(`Dynamic KPI "${cleanName}" saved to derived data! Find it in Analytics.`, 'success');
     onClose();
   };
 
@@ -91,7 +91,7 @@ export function SaveDynamicKpiModal({
         <div className="flex items-center justify-between w-full">
           <div className="text-[11px] text-slate-500 flex items-center gap-1">
             <Database className="h-3.5 w-3.5 text-slate-400" />
-            <span>Saves to backend derived data &bull; Available in Reports</span>
+            <span>Saves to backend derived data &bull; Available in Analytics</span>
           </div>
           <div className="flex items-center gap-2">
             <Btn onClick={onClose}>Cancel</Btn>

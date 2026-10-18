@@ -115,7 +115,7 @@ export function ModelExtrasDialog({ onClose }: { onClose: () => void }) {
 
       {wb.tables.length > 0 && tab === 'perspectives' && (
         <section role="tabpanel" aria-label="Perspectives">
-          <p className="mb-2 text-xs text-slate-500">The part of the model a group needs. Pick a perspective above the field list in Reports to see only its tables.</p>
+          <p className="mb-2 text-xs text-slate-500">The part of the model a group needs. Pick a perspective above the field list in Analytics to see only its tables.</p>
           <ul className="divide-y divide-slate-100 rounded-md border border-slate-200">
             {(wb.perspectives ?? []).map(p => <Row key={p.id} title={p.name} sub={p.tables.map(tname).join(', ')} onDelete={() => remove('Delete perspective', w => ({ ...w, perspectives: (w.perspectives ?? []).filter(x => x.id !== p.id) }))} />)}
             {!wb.perspectives?.length && <li className="px-3 py-3 text-sm text-slate-500">None yet.</li>}

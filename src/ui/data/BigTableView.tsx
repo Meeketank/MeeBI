@@ -5,7 +5,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, ArrowDownAZ, ArrowUpAZ, Check, ChevronDown, Download, Filter, FilterX, HardDrive, Layers, Link2, Pencil, Plus, RefreshCw, Search, Sigma, Sparkles, Trash2, X, Zap } from 'lucide-react';
-import { useStore, renameFieldRefs } from '../../store/store';
+import { useStore, renameFieldRefs, normalizeFormula, formulaError } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { Btn, ContextMenu, Popover, cx, type MenuItem } from '../common';
 import { askConfirm, askText } from '../ask';
@@ -106,8 +106,14 @@ async function workOutCell(formula: string, table: Table, row: Raw[] | null, row
   // so DuckDB queries run over all millions of rows:
   text = text.split('"').map((part, k) => {
     if (k % 2 === 1) return part;
-    return part.replace(/(^|[^A-Za-z0-9_!])([A-Za-z]{1,7})(\d*):([A-Za-z]{1,7})(\d*)/g, (m, pre, c1Str, _r1Str, c2Str, _r2Str) => {
+    return part.replace(/(^|[^A-Za-z0-9_!])([A-Za-z]{1,7})(\d*):([A-Za-z]{1,7})(\d*)/g, (m, pre, c1Str, r1Str, c2Str, r2Str) => {
       if (c1Str.toUpperCase() !== c2Str.toUpperCase()) return m;
+      // only a range over every row is the whole column; G2:G10 stays as it is and is worked out on those rows
+      if (r1Str || r2Str) {
+        const a = parseInt(r1Str || '1', 10), b = parseInt(r2Str || '1', 10);
+        const firstData = table.headerRow + 2, lastData = table.headerRow + 1 + table.big!.rows;
+        if (!(Math.min(a, b) <= firstData && Math.max(a, b) >= lastData)) return m;
+      }
       const cIdx = lettersToCol(c1Str) - table.c1;
       if (cIdx < 0 || cIdx >= cols.length) return m;
       const colName = cols[cIdx].name;
@@ -120,7 +126,7 @@ async function workOutCell(formula: string, table: Table, row: Raw[] | null, row
   if (rowAtPos) {
     text = text.split('"').map((part, k) => {
       if (k % 2 === 1) return part;
-      return part.replace(/(^|[^A-Za-z0-9_!])([A-Za-z]{1,7})(\d+)(?![:A-Za-z0-9_])/g, (m, pre, cStr, rStr) => {
+      return part.replace(/(^|[^A-Za-z0-9_!:$])([A-Za-z]{1,7})(\d+)(?![:A-Za-z0-9_])/g, (m, pre, cStr, rStr) => {
         const cIdx = lettersToCol(cStr) - table.c1;
         if (cIdx < 0 || cIdx >= cols.length) return m;
         const sheetR = parseInt(rStr, 10);
@@ -491,6 +497,35 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
     return { text: String(v) };
   };
   const show = (v: Raw, c: number, pos = -1) => showFull(v, c, pos).text;
+  // Formulas typed under the data (a total, a MAX...) stay formulas in those cells, as on a sheet:
+  // they are not added to the table as a row, and they are worked out again when the rows change.
+  const below = big.below ?? {};
+  const belowKey = (pos: number, col: number) => `${pos - total}:${col}`;
+  const [belowVals, setBelowVals] = useState<Record<string, Raw | CellError>>({});
+  const belowDeps = `${big.rows}|${bigVersion(big)}|${big.columns.map(c => c.name).join('\u0001')}|${JSON.stringify(big.below ?? {})}`;
+  useEffect(() => {
+    let dead = false;
+    const list = Object.entries(big.below ?? {});
+    if (!list.length) { setBelowVals({}); return; }
+    void (async () => {
+      const out: Record<string, Raw | CellError> = {};
+      for (const [k, f] of list) {
+        out[k] = await workOutCell(f, table, null, p => rowAt(p)?.r ?? null);
+        if (dead) return;
+        setBelowVals({ ...out });
+      }
+    })();
+    return () => { dead = true; };
+  }, [belowDeps]); // eslint-disable-line react-hooks/exhaustive-deps
+  const setBelow = (changes: Record<string, string | null>, what: string) => useStore.getState().commit(what, wb => ({
+    ...wb,
+    tables: wb.tables.map(t => {
+      if (t.id !== table.id || !t.big) return t;
+      const b = { ...(t.big.below ?? {}) };
+      for (const [k, f] of Object.entries(changes)) { if (f) b[k] = f; else delete b[k]; }
+      return { ...t, big: { ...t.big, below: Object.keys(b).length ? b : undefined } };
+    }),
+  }));
   const cssOf = (c: number, st: CellStyle | undefined = styleOf(c)): React.CSSProperties => {
     if (!st) return {};
     const line = (x?: string) => (x ? `1px solid ${x}` : undefined);
@@ -646,7 +681,7 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
     const blank = pos >= total || col >= big.columns.length;
     const r = pos < total ? rowAt(pos)?.r : null;
     if (!r && !blank) return;
-    const t = text ?? (r && col < big.columns.length ? show(r[col] ?? null, col, pos) : '');
+    const t = text ?? (r && col < big.columns.length ? show(r[col] ?? null, col, pos) : pos >= total ? below[belowKey(pos, col)] ?? '' : '');
     setEditing({ pos, col, text: t, caret: t.length, typed });
     setAcIdx(0);
   };
@@ -676,6 +711,7 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
     const cur = editingRef.current;
     if (!cur) return;
     editingRef.current = null;
+    pointSpan.current = null;
     const { pos, col, text } = cur;
     setEditing(null);
     box.current?.focus();
@@ -686,6 +722,8 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
   };
   /** Put text in a cell as typing it and pressing Enter would: a value, or a formula worked out for the row. */
   const applyText = async (pos: number, col: number, text: string) => {
+    // close what was left open, as Excel does: =SUM(A2:A9 is =SUM(A2:A9)
+    if (text.length > 1 && text[0] === '=') text = normalizeFormula(text);
     const newRow = pos >= total;
     const newCol = col >= big.columns.length;
     const at = newRow ? null : rowAt(pos);
@@ -693,6 +731,17 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
     if ((newRow || newCol) && text.trim() === '') return;
     const toast = useStore.getState().toast;
     const formula = text.startsWith('=') && text.trim().length > 1;
+    if (newRow) {
+      const key = belowKey(pos, col);
+      if (formula) {
+        const err = formulaError(text);
+        if (err) { toast(`${text}: ${err}`, 'error'); return; }
+        if (below[key] !== text) setBelow({ [key]: text }, 'Formula under the table');
+        return;
+      }
+      // a value typed over a formula under the data takes its place, as on a sheet
+      if (below[key] !== undefined) { setBelow({ [key]: null }, text.trim() === '' ? 'Clear cell' : 'Edit cell'); if (text.trim() === '') return; }
+    }
     if (formula && /\b(FXCONVERT|FXRATE|EXCHANGERATE|CURRENCYRATE|CONVERTCURRENCY|CURRENCYCONVERT)\(/i.test(text)) {
       const fx = useStore.getState().wb.fx;
       const isStale = !fx || (Date.now() - Date.parse(fx.at)) > 24 * 3600 * 1000;
@@ -888,6 +937,11 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
   };
   const clearBlock = async () => {
     if (!rect || !canEdit) return;
+    // formulas under the data in the block go too
+    const gone: Record<string, null> = {};
+    for (const k of Object.keys(below)) { const [d, j] = k.split(':').map(Number); if (total + d >= rect.r1 && total + d <= rect.r2 && j >= rect.c1 && j <= rect.c2) gone[k] = null; }
+    if (Object.keys(gone).length) setBelow(gone, 'Clear cells');
+    if (rect.r1 >= total) return;
     const c2 = Math.min(rect.c2, big.columns.length - 1);
     if (wholeCols && total > BLOCK_ROWS) {
       for (let j = rect.c1; j <= c2; j++) { const c = big.columns[j]; await changeBig(table.id, { op: 'fillColumn', col: c.name, type: c.type, value: null }, `Clear ${c.name}`); }
@@ -1101,7 +1155,9 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
   }, [isActive, table.sheetId]);
   // what the active cell holds, for the formula bar (the rows are in DuckDB, not in the sheet)
   const activeText = (() => {
-    if (!sel || sel.pos >= total || sel.col >= big.columns.length) return '';
+    if (sel && sel.pos >= total) return editing ? editing.text : below[belowKey(sel.pos, sel.col)] ?? '';
+    if (!sel || sel.col >= big.columns.length) return '';
+    if (editing && editing.pos === sel.pos && editing.col === sel.col) return editing.text;
     const r = rowAt(sel.pos)?.r;
     return r ? show(r[sel.col] ?? null, sel.col, sel.pos) : '';
   })();
@@ -1318,7 +1374,7 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
       cellMenu({ preventDefault() {}, clientX: r.left + 8, clientY: r.bottom } as unknown as React.MouseEvent, sel.pos, sel.col);
       return;
     }
-    if (e.key === 'Escape') { setRowSel(null); setCorner(null); setCard(null); useUi.getState().setFormatPainter(null); return; }
+    if (e.key === 'Escape') { pointSpan.current = null; setRowSel(null); setCorner(null); setCard(null); useUi.getState().setFormatPainter(null); return; }
     if (e.key.length === 1 && !mod && !e.altKey) { e.preventDefault(); startEdit(sel.pos, sel.col, e.key); }
   };
   /** The active cell moves through the block (Enter, Tab), wrapping as on a sheet. */
@@ -1961,19 +2017,27 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
       </div>
     );
   };
-  const cellAt = (i: number, c: number, r: Raw[] | null, h: number): React.ReactNode => {
-    const v = r ? r[c] ?? null : null;
-    const spare = i >= total || c >= big.columns.length;
-    const here = sel?.pos === i && sel.col === c;
-    if (editing && editing.pos === i && editing.col === c) {
-      return (
-        <div key={c} className="relative shrink-0" style={{ width: widths[c], height: h }}>
+  /** The cell's editor. While its row is scrolled out of view (pointing at a range far above), it floats at the foot of the grid so typing goes on. */
+  // a range pointed at in a formula shows only while that formula is being typed
+  if (!editing && pointSpan.current) pointSpan.current = null;
+  const floatEdit = !!editing && !rowList.includes(editing.pos) && !frozenList.includes(editing.pos);
+  // the editor moves between its cell and the floating box as its row scrolls: keep typing in it
+  useLayoutEffect(() => {
+    const cur = editingRef.current, el = editBox.current;
+    if (!cur || !el || document.activeElement === el) return;
+    el.focus();
+    el.setSelectionRange(cur.caret, cur.caret);
+  }, [floatEdit]); // eslint-disable-line react-hooks/exhaustive-deps
+  const editorCell = (i: number, c: number, h: number, floating: boolean): React.ReactNode => {
+    if (!editing) return null;
+    return (
+        <div key={c} className="relative shrink-0" style={{ width: floating ? Math.max(widths[c] ?? 0, 360) : widths[c], height: h }}>
           <input ref={editBox} value={editing.text} aria-label={`Edit ${big.columns[c]?.name ?? 'a new column'}`} autoComplete="off" spellCheck={false}
             onChange={e => { if (!editingRef.current) return; pointSpan.current = null; setEditing({ ...editingRef.current, text: e.target.value, caret: e.target.selectionStart ?? e.target.value.length }); setAcIdx(0); setAcOff(false); }}
             onSelect={e => { const cur = editingRef.current, k = e.currentTarget.selectionStart ?? 0; if (cur && k !== cur.caret) setEditing({ ...cur, caret: k }); }}
             onKeyUp={e => { const cur = editingRef.current, k = e.currentTarget.selectionStart ?? 0; if (cur && k !== cur.caret) setEditing({ ...cur, caret: k }); }}
             onClick={e => { const cur = editingRef.current, k = e.currentTarget.selectionStart ?? 0; if (cur && k !== cur.caret) setEditing({ ...cur, caret: k }); }}
-            onBlur={() => void commitEdit(0)}
+            onBlur={e => { if (!e.currentTarget.isConnected) return; void commitEdit(0); }}
             onKeyDown={e => {
               if (showAc) {
                 if (e.key === 'ArrowDown') { e.preventDefault(); setAcIdx(k => (k + 1) % ac.items.length); return; }
@@ -2115,7 +2179,7 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
               className={cx(
                 'absolute left-0 z-30 flex flex-col gap-1 transition-all duration-150',
                 !showAc && 'pointer-events-auto select-none cursor-default',
-                (rowList.indexOf(i) > visible - 4 ? !dodged : dodged) ? 'bottom-full mb-1' : 'top-full mt-1'
+                (floating || rowList.indexOf(i) > visible - 4 ? !dodged : dodged) ? 'bottom-full mb-1' : 'top-full mt-1'
               )}
             >
               {showAc ? (
@@ -2134,29 +2198,45 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
             </div>
           )}
         </div>
-      );
-    }
+    );
+  };
+  const cellAt = (i: number, c: number, r: Raw[] | null, h: number): React.ReactNode => {
+    const v = r ? r[c] ?? null : null;
+    const spare = i >= total || c >= big.columns.length;
+    const hasBelow = i >= total && below[belowKey(i, c)] !== undefined;
+    const bv = hasBelow ? belowVals[belowKey(i, c)] : undefined;
+    const here = sel?.pos === i && sel.col === c;
+    if (editing && editing.pos === i && editing.col === c && !floatEdit) return editorCell(i, c, h, false);
     const look = r && !spare ? cellLook(c, v, i, r) : { css: {} as React.CSSProperties, st: styleAt(i, c), icon: undefined as { glyph: string; color: string } | undefined };
     const st = look.st;
     const key = keyOf(i, c);
     const note = sheetOf?.notes?.[key], thread = sheetOf?.comments?.[key], link = sheetOf?.links?.[key];
     const checkbox = !!st?.cb && !spare && typeKind(big.columns[c].type) === 'bool' && (typeof v === 'boolean' || v === null);
     const img = r && !spare && typeof v === 'string' && v.charCodeAt(0) === 61 ? cellImage(v, f => theEngine.evaluateFormula(f, table.sheetId, 0, 0)) : null;
-    const shown = r && !spare ? showFull(v, c, i) : { text: '' as string, color: undefined as string | undefined };
+    const shown: { text: string; color?: string } = r && !spare ? showFull(v, c, i)
+      : hasBelow ? (bv === undefined ? { text: '…' } : bv instanceof CellError ? { text: bv.code, color: '#b91c1c' } : showFull(bv, c, i))
+      : { text: '' };
     const issue = r && !spare && hasIssue(i, c, v);
-    const ha = st?.ha ?? (typeof v === 'number' ? 'right' : checkbox || typeof v === 'boolean' ? 'center' : 'left');
+    const ha = st?.ha ?? (typeof v === 'number' || typeof bv === 'number' ? 'right' : checkbox || typeof v === 'boolean' ? 'center' : 'left');
     const tall = h > ROW_H + 2;
     const align = st?.va === 'top' ? 'flex-start' : st?.va === 'middle' ? 'center' : st?.va === 'bottom' || tall ? 'flex-end' : 'center';
     const boxPx = Math.round(13 * zoom);
     const bg = look.css.background as string | undefined ?? st?.bg;
     const pt = pointSpan.current;
-    const isPointed = !!pt && i >= Math.min(pt.anchor.pos, pt.focus.pos) && i <= Math.max(pt.anchor.pos, pt.focus.pos) && c >= Math.min(pt.anchor.col, pt.focus.col) && c <= Math.max(pt.anchor.col, pt.focus.col);
+    const pr = pt ? { r1: Math.min(pt.anchor.pos, pt.focus.pos), r2: Math.max(pt.anchor.pos, pt.focus.pos), c1: Math.min(pt.anchor.col, pt.focus.col), c2: Math.max(pt.anchor.col, pt.focus.col) } : null;
+    const isPointed = !!pr && i >= pr.r1 && i <= pr.r2 && c >= pr.c1 && c <= pr.c2;
+    // one dashed box around the whole range, not a box around every cell
+    const pointEdge: React.CSSProperties | undefined = isPointed && pr ? {
+      borderTop: i === pr.r1 ? '2px dashed #2563eb' : undefined, borderBottom: i === pr.r2 ? '2px dashed #2563eb' : undefined,
+      borderLeft: c === pr.c1 ? '2px dashed #2563eb' : undefined, borderRight: c === pr.c2 ? '2px dashed #2563eb' : undefined,
+    } : undefined;
     return (
       <div key={c} data-col={c} data-active={here ? '1' : undefined} onMouseDown={e => cellDown(e, i, c)} onMouseEnter={e => hoverCell(e, i, c, !!(note || thread))} onMouseLeave={() => clearTimeout(hoverTimer.current)}
         onDoubleClick={() => { if (!checkbox) startEdit(i, c); }} onContextMenu={e => cellMenu(e, i, c)}
         title={note || thread ? undefined : link ? `${link}\nCtrl+click to open` : undefined}
-        className={cx('relative shrink-0 cursor-cell select-none overflow-hidden border-r border-slate-100 px-2', multi && inRect(i, c) && !here && 'bg-blue-100/60', typeof v === 'number' && 'tabular-nums', !r && 'text-slate-300', here && 'outline outline-2 -outline-offset-2 outline-blue-500', isPointed && 'outline outline-2 outline-dashed outline-blue-600 bg-blue-100/40 z-10')}
-        style={{ ...stick(c), width: widths[c], ...zs, display: hiddenCol(c) ? 'none' : 'flex', alignItems: align, justifyContent: ha === 'center' ? 'center' : ha === 'right' ? 'flex-end' : 'flex-start', ...(noGrid ? { borderRightColor: 'transparent' } : {}), ...look.css, color: r && !spare ? readableOn(shown.color ?? st?.fc, bg) : undefined }}>
+        className={cx('relative shrink-0 cursor-cell select-none overflow-hidden border-r border-slate-100 px-2', multi && inRect(i, c) && !here && 'bg-blue-100/60', (typeof v === 'number' || typeof bv === 'number') && 'tabular-nums', !r && !hasBelow && 'text-slate-300', hasBelow && 'font-semibold', here && 'outline outline-2 -outline-offset-2 outline-blue-500', isPointed && 'bg-blue-100/40')}
+        style={{ ...stick(c), width: widths[c], ...zs, display: hiddenCol(c) ? 'none' : 'flex', alignItems: align, justifyContent: ha === 'center' ? 'center' : ha === 'right' ? 'flex-end' : 'flex-start', ...(noGrid ? { borderRightColor: 'transparent' } : {}), ...look.css, color: (r && !spare) || hasBelow ? readableOn(shown.color ?? st?.fc, bg) : undefined }}>
+        {pointEdge && <span className="pointer-events-none absolute inset-0 z-10" style={pointEdge} />}
         {issue && <span className="pointer-events-none absolute left-0 top-0 h-0 w-0 border-r-[6px] border-t-[6px] border-r-transparent border-t-green-700" />}
         {note && !thread && <span className="pointer-events-none absolute right-0 top-0 h-0 w-0 border-l-[6px] border-t-[6px] border-l-transparent border-t-red-500" />}
         {thread && <span className={`pointer-events-none absolute right-0 top-0 h-0 w-0 border-l-[8px] border-t-[8px] border-l-transparent ${thread.resolved ? 'border-t-slate-400' : 'border-t-violet-600'}`} />}
@@ -2171,7 +2251,7 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
           <img src={img.src} alt={img.alt} title={img.alt || undefined} referrerPolicy="no-referrer" loading="lazy" draggable={false} className="m-auto block" style={imageCss(img, widths[c], h)} />
         ) : (
           <span className={cx('min-w-0', st?.wrap ? 'whitespace-pre-wrap break-words' : 'truncate')} style={st?.wrap ? { lineHeight: 1.25 } : { lineHeight: `${Math.min(h, ROW_H)}px` }}>
-            {r && c < big.columns.length ? shown.text : spare || open === false ? '' : '...'}
+            {(r && c < big.columns.length) || hasBelow ? shown.text : spare || open === false ? '' : '...'}
           </span>
         )}
       </div>
@@ -2338,6 +2418,13 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
             {rowList.map(i => renderRow(i, i < total ? rowAt(i)?.r ?? null : null))}
             {pbEls}
           </div>
+          {floatEdit && editing && (
+            <div className="absolute z-30 flex items-stretch rounded shadow-lg ring-1 ring-blue-300" data-float-editor="1"
+              style={{ top: view.top + HEAD_H + FH + Math.max(0, availH - ROW_H - 8), left: view.left + numW + 8, height: ROW_H }}>
+              <span className="flex items-center bg-blue-600 px-2 text-[11px] font-semibold text-white" title="The cell you are typing in">{colToLetters(table.c1 + editing.col)}{sheetRow(editing.pos)}</span>
+              <div className="flex bg-white">{editorCell(editing.pos, editing.col, ROW_H, true)}</div>
+            </div>
+          )}
           {filtered === null && narrowed && (
             <div className="absolute inset-x-0 z-20 flex flex-col items-center justify-center gap-2 py-16 bg-white/80 backdrop-blur-sm" style={{ top: HEAD_H }}>
               <div className="flex items-center gap-2 text-sm font-semibold text-blue-600">

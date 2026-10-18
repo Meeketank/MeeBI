@@ -63,7 +63,7 @@ function buildCommands(): Command[] {
     { id: 'view:sheet', group: 'Go to', label: 'Sheets', icon: <SheetIcon className={ic} />, run: go('sheet') },
     { id: 'view:data', group: 'Go to', label: 'Data model', icon: <Database className={ic} />, keywords: 'tables relationships measures', run: go('data') },
     { id: 'view:pivot', group: 'Go to', label: 'Pivot tables', icon: <LayoutGrid className={ic} />, run: go('pivot') },
-    { id: 'view:report', group: 'Go to', label: 'Reports', icon: <BarChart3 className={ic} />, keywords: 'dashboard', run: go('report') },
+    { id: 'view:report', group: 'Go to', label: 'Analytics', icon: <BarChart3 className={ic} />, keywords: 'dashboard reports analytics', run: go('report') },
     { id: 'view:consolidated', group: 'Go to', label: 'Consolidated Report', hint: 'Schema, relationships, formulas, pivots, landscape visuals & conclusion', icon: <FileText className={ic} />, keywords: 'consolidated dossier full report landscape visuals', run: go('consolidated') },
     { id: 'open', group: 'File', label: 'Open a file…', hint: 'Ctrl+O', icon: <FolderOpen className={ic} />, run: () => openAnyFile() },
     { id: 'import', group: 'File', label: 'Import data into this workbook…', icon: <Upload className={ic} />, run: () => importIntoWorkbook() },

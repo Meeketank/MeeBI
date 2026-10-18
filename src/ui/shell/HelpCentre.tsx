@@ -137,7 +137,7 @@ const TOUR_KEY = 'meebi.tourDone';
 interface TourStep { target?: string; title: string; text: string }
 const TOUR: TourStep[] = [
   { title: 'Welcome to MeeBI', text: 'A quick look around: sheets, the data model, reports and automation. It takes a minute, and you can skip it.' },
-  { target: 'nav[aria-label="Views"]', title: 'Four views', text: 'Sheets for cells and formulas, Data for tables, relationships and measures, Pivots, and Reports for dashboards.' },
+  { target: 'nav[aria-label="Views"]', title: 'Four views', text: 'Sheets for cells and formulas, Data for tables, relationships and measures, Pivots, and Analytics for dashboards.' },
   { target: '[role="tablist"][aria-label="Ribbon"]', title: 'The ribbon', text: 'Every tool for the sheet. The Auto tab cleans data and builds dashboards in one click.' },
   { target: 'button[aria-label="Search or ask"]', title: 'Search or ask', text: 'Press Ctrl + Shift + P to find any command, or type a question about your data.' },
   { target: '[aria-label="Help"]', title: 'Help', text: 'The help centre, keyboard shortcuts (F1), undo history and automations are all here. Type what you want in plain English, like "when Status changes to Done, copy the row to Archive".' },
