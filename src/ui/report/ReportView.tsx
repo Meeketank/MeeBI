@@ -215,7 +215,7 @@ export function ReportView() {
           <Btn variant="primary" onClick={() => s().addReport()}><Plus className="h-4 w-4" />New blank report</Btn>
           {tables[0] && <Btn onClick={() => useUi.getState().open('recommend')}><Wand2 className="h-4 w-4" />Recommended dashboards</Btn>}
         </div>}>
-        Reports are dashboards of cards, charts, tables and slicers built on your tables and measures. Everything cross-filters: click a bar to filter the rest of the page.
+        Analytics pages are dashboards of cards, charts, tables and slicers built on your tables and measures. Everything cross-filters: click a bar to filter the rest of the page.
         {!tables.length && <><br /><br />First create a table from your data (Sheets, select data, then Ctrl+T).</>}
       </EmptyState>
     );
