@@ -11,6 +11,7 @@ import { recordedJs, recordedPython } from '../../macros/recorded';
 import { usePython, warmPython, stopPython } from '../../python/run';
 import { PY_API_DOC, PY_SAMPLES } from '../../python/docs';
 import { translateEnglish } from '../../macros/english';
+import { PrepReportView, isPrepOutput } from '../data/PrepReportView';
 import { askAssist } from '../../macros/assist';
 import { isBusinessQuestion } from '../../engine/analyst';
 import { blockHeaders, blockValues } from '../../macros/block';
@@ -440,7 +441,7 @@ function MacroDialog({ onClose, initial }: { onClose: () => void; initial?: Macr
             {result?.ok && <span className="ml-auto text-xs text-emerald-700">{`Finished in ${Math.round(result.ms).toLocaleString()} ms`}</span>}
           </div>
           {result && !result.ok && <div className="mt-2 rounded border border-red-200 bg-red-50 px-2 py-1.5 text-xs text-red-700">{result.error}</div>}
-          {result && result.output.length > 0 && <pre className="mt-2 max-h-48 overflow-auto rounded bg-slate-100 p-2 font-mono text-xs">{result.output.join('\n')}</pre>}
+          {result && result.output.length > 0 && (isPrepOutput(result.output) ? <PrepReportView lines={result.output} /> : <pre className="mt-2 max-h-48 overflow-auto rounded bg-slate-100 p-2 font-mono text-xs">{result.output.join('\n')}</pre>)}
         </div>
         {mode === 'english' ? (
           <div className="max-h-[480px] overflow-auto rounded-md bg-slate-50 p-3 text-[11.5px] leading-5 text-slate-700">
@@ -460,6 +461,7 @@ function MacroDialog({ onClose, initial }: { onClose: () => void; initial?: Macr
               <li>make the header bold · freeze the top row</li>
               <li>create / rename / hide / unhide / delete sheet <i>X</i></li>
               <li>put 100 in B2 · clear A2:C10 · add a line chart</li>
+              <li>paste a whole data preparation brief: load <i>Sheet1</i> and rename the query to <i>Orders</i> · <i>Quantity</i> = Whole Number · remove the <i>Postal Code</i> column · set <i>Row ID</i> to Don't summarize · trim <i>Product Name</i> · use the <i>Market</i> → <i>Region</i> hierarchy · then measures and tables in DAX (<i>Total Sales</i> = SUM ( Orders[Sales] )) with // mark as date table; relate ...; sort <i>Month</i> by <i>Month No</i>. Every step is done and reported.</li>
             </ul>
             <p className="mt-2">Separate steps with commas, "and", "then" or new lines. Put names with spaces in quotes. Switch to JavaScript to see or edit the code it runs.</p>
           </div>

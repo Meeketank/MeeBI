@@ -256,7 +256,7 @@ function guesses(e: Node, src: string, tables: string[]): QueryStep[][] {
   return out;
 }
 
-const defaultAggName = (agg: Agg, col: string) => `${{ sum: 'Sum', avg: 'Average', count: 'Count', countDistinct: 'Distinct count', min: 'Min', max: 'Max', median: 'Median', first: 'First', none: '' }[agg]} of ${col}`;
+const defaultAggName = (agg: Agg, col: string) => `${{ sum: 'Sum', avg: 'Average', count: 'Count', countDistinct: 'Distinct count', min: 'Min', max: 'Max', median: 'Median', stdev: 'Standard deviation', var: 'Variance', first: 'First', last: 'Last', none: '' }[agg]} of ${col}`;
 const ctxOf = (tables: string[]): MContext => ({ tableRef: n => (tables.length === 0 || tables.some(t => t.toLowerCase() === n.toLowerCase()) ? mName(n) : null) });
 
 /** The MeeBI steps one let step stands for, or null when it has to stay M. */

@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState, useCallback } from 'react';
-import { askConfirm } from '../ask';
+import { askConfirm, askText } from '../ask';
 import { Database, Table2, Link2, Calculator, Plus, Trash2, ExternalLink, LayoutGrid, Wand2, MoreHorizontal, AlertTriangle, CheckCircle2, ArrowRight, Sparkles, Stethoscope, CalendarDays, Layers, Folder, TerminalSquare, Code2 } from 'lucide-react';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { RecipePanel, RefreshButton } from '../insights/Automation';
+import { CurrencySelect } from '../grid/CurrencyPicker';
+import { defaultCurrencyCode } from '../../engine/currency';
 import type { Table, Measure, Relationship, Value } from '../../engine/types';
 import { isError } from '../../engine/types';
 import { keyOf, type ColType } from '../../engine/model';
@@ -334,6 +336,12 @@ function TableDetails({ table }: { table: Table }) {
       )}
       <RecipePanel tableId={table.id} />
 
+      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+        <span className="font-medium text-slate-700">Currency</span>
+        <CurrencySelect compact className="!w-[120px]" value={defaultCurrencyCode(s().wb.settings)} onChange={code => { s().setCurrency(code); s().toast(`Every currency format now shows ${code}.`, 'success'); }} />
+        <span>Changing it updates every currency column, measure and visual in the workbook.</span>
+      </div>
+
       {/* on a phone the columns are wider than the screen: the table slides sideways instead of being cut off */}
       <div className="overflow-x-auto overscroll-x-contain rounded-lg border border-slate-200 bg-white">
         <table className="w-full min-w-[640px] text-sm">
@@ -343,7 +351,10 @@ function TableDetails({ table }: { table: Table }) {
           <tbody>
             {stats.map(c => (
               <tr key={c.name} className="border-t border-slate-100 hover:bg-slate-50/60">
-                <td className="px-3 py-1.5 font-medium text-slate-800"><EditableText value={c.name} onChange={v => { if (big) void renameColumnBig(table.id, c.name, v); else s().renameTableColumn(table.id, c.name, v); }} /></td>
+                <td className="px-3 py-1.5 font-medium text-slate-800"><EditableText value={c.name} onChange={v => { if (big) void renameColumnBig(table.id, c.name, v); else s().renameTableColumn(table.id, c.name, v); }} />
+                  {table.summarizeBy?.[c.name] === 'none' && <span className="ml-1.5 rounded bg-slate-100 px-1 text-[10px] font-normal text-slate-500" title="Summarize by: Don't summarize">no sum</span>}
+                  {table.sortBy?.[c.name] && <span className="ml-1.5 rounded bg-slate-100 px-1 text-[10px] font-normal text-slate-500" title={`Sorted by ${table.sortBy[c.name]}`}>sort: {table.sortBy[c.name]}</span>}
+                </td>
                 <td className="px-3 py-1.5"><span className="inline-flex items-center gap-1.5 text-slate-600">{typeIcon(c.type)}{typeLabel(c.type)}</span>
                   {c.mixed && <span className="ml-2 inline-flex items-center gap-1 text-xs text-amber-700" title="This column mixes numbers and text"><AlertTriangle className="h-3 w-3" />mixed</span>}
                   {c.numericText && <button type="button" className="ml-2 text-xs text-blue-600 hover:underline" onClick={() => { if (big) { void transformBig(table.id, c.name, 'toNumber'); return; } const n = s().transformColumn(table.id, c.name, 'toNumber'); s().toast(`Converted ${n} value${n === 1 ? '' : 's'} to numbers.`, 'success'); }}>Convert to numbers</button>}
@@ -353,7 +364,7 @@ function TableDetails({ table }: { table: Table }) {
                   {c.type === 'text' ? <span className="text-xs text-slate-400" title="Number formats only apply to numbers and dates">Text</span> : (
                   <select className="max-w-[220px] rounded border border-slate-200 bg-white px-1 py-0.5 text-xs" title={c.fmt && c.fmt !== 'General' ? `Excel format code: ${c.fmt}` : undefined} value={COLUMN_FORMATS.find(f => (f.code === 'CUR' ? c.fmt?.includes(currency) && !/;/.test(c.fmt) : f.code === c.fmt))?.code ?? ''} onChange={e => s().setColumnFormat(table.id, c.name, e.target.value === 'CUR' ? `"${currency}"#,##0.00` : e.target.value)}>
                     <option value="">{describeFormat(c.fmt)}</option>
-                    {COLUMN_FORMATS.map(f => <option key={f.code} value={f.code}>{f.label}</option>)}
+                    {COLUMN_FORMATS.map(f => <option key={f.code} value={f.code}>{f.code === 'CUR' ? `${f.label} (${currency})` : f.label}</option>)}
                   </select>)}
                 </td>
                 <td className="px-3 py-1.5 text-right tabular-nums text-slate-600">{c.distinct === null ? <span className="animate-pulse text-slate-300">…</span> : c.distinct.toLocaleString()}</td>
@@ -375,6 +386,17 @@ function TableDetails({ table }: { table: Table }) {
                     { label: 'Convert text to numbers', onClick: () => transform(c.name, 'toNumber') },
                     { label: 'Convert text to dates', onClick: () => transform(c.name, 'toDate') },
                     { label: 'Convert to text', onClick: () => transform(c.name, 'toText') },
+                    ...(big ? [] : [
+                      { header: 'Column properties' },
+                      { label: "Don't summarize", checked: table.summarizeBy?.[c.name] === 'none', onClick: () => s().commit('Summarize by', wb => ({ ...wb, tables: wb.tables.map(t => { if (t.id !== table.id) return t; const { [c.name]: _old, ...rest } = t.summarizeBy ?? {}; void _old; return { ...t, summarizeBy: t.summarizeBy?.[c.name] === 'none' ? rest : { ...rest, [c.name]: 'none' as const } }; }) })) },
+                      { label: table.sortBy?.[c.name] ? `Sort by column: ${table.sortBy[c.name]}` : 'Sort by column...', onClick: async () => {
+                        const by = await askText(`Sort ${c.name} by which column? Leave empty to sort by its own values.`, table.sortBy?.[c.name] ?? '');
+                        if (by === null) return;
+                        const hit = stats.find(x => x.name.toLowerCase() === by.trim().toLowerCase());
+                        if (by.trim() && !hit) { s().toast(`No column called ${by.trim()} in ${table.name}.`, 'error'); return; }
+                        s().commit('Sort by column', wb => ({ ...wb, tables: wb.tables.map(t => { if (t.id !== table.id) return t; const { [c.name]: _old, ...rest } = t.sortBy ?? {}; void _old; return { ...t, sortBy: hit ? { ...rest, [c.name]: hit.name } : rest }; }) }));
+                      } },
+                    ]),
                   ]} />
                 </td>
               </tr>

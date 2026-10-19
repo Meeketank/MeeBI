@@ -18,6 +18,7 @@ import { modelApi, appApi } from './extras-api';
 import { useUi } from '../store/ui';
 import { nextFrame } from '../ui/shell/Loading';
 import { excelApi } from './excel-api';
+import { runPrepBrief } from '../store/prepBrief';
 
 /** What sheet.stat / sheet.statBy can work out: the usual five, plus median, mode, spread and more ("p90" is the 90th percentile). */
 export type StatFn = 'sum' | 'average' | 'count' | 'min' | 'max' | 'median' | 'mode' | 'stdev' | 'stdevp' | 'variance' | 'distinct' | 'range' | 'product' | 'geomean' | `p${number}`;
@@ -537,6 +538,15 @@ export function workbookApi() {
       return name;
     },
     recalculate() { const s = st(); s.engine.fullRecalc(s.wb); useStore.setState({ gen: s.engine.generation }); },
+    /**
+     * Do a data preparation brief (Power Query and Data view steps, then Name = DAX definitions) and
+     * return the report: one line per step, saying what was done, checked or could not be done.
+     */
+    prepare(brief: string): string[] {
+      const r = runPrepBrief(brief);
+      if (!r) throw new Error('That does not read as a data preparation brief. Write steps such as "Rename the query to Orders", "Quantity = Whole Number" and measures such as "Total Sales = SUM ( Orders[Sales] )".');
+      return r.lines;
+    },
     /** Goal Seek, Solver, data tables, scenarios, statement formats and templates (see MACRO_API_DOC). */
     finance: financeApi(),
     /** Automations: wb.automate.add({ trigger, actions }), list(), enable(name), run(name) */
@@ -620,6 +630,7 @@ export const MACRO_API_DOC = `// Objects available in a macro:
 // wb.table("Sales")  → array of row objects              wb.evaluate("SUM(Sales[Revenue])")
 // wb.measure("Total Revenue")  await ui.prompt("Your name?")   ui.alert("Done!")
 // wb.addMeasure("Total Revenue", "SUM(Sales[Revenue])")  wb.addMeasureFromWords("revenue year to date")
+// wb.prepare("Rename the query to Orders. Quantity = Whole Number. Total Sales = SUM ( Orders[Sales] )")  a whole data preparation brief, with a report
 //
 // wb.finance.goalSeek("B10", 5000000, "B2")   wb.finance.template("loan", { amount: 5000000, rate: 0.085, years: 20 })
 // wb.finance.solve({ objective: "B20", goal: "max", vars: "B2:B5", constraints: [{ lhs: "B9", op: "<=", rhs: "100" }] })

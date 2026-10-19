@@ -6,7 +6,7 @@ import { learn, runProgram } from '../engine/flashfill';
 import { bestSpelling } from '../engine/doctor';
 import { autoFormatSheet } from '../engine/autoformat';
 import { recommendPivots } from '../engine/autopivot';
-import { fetchFxRates } from '../engine/currency';
+import { fetchFxRates, swapCurrency } from '../engine/currency';
 import { formatValue } from '../engine/format';
 import { CalcEngine } from '../engine/calc';
 import { whenBigFormulasWanted, takeBigFormulaQuestions, putBigFormulaAnswer } from '../engine/bigFormulas';
@@ -52,8 +52,13 @@ export type ColumnTransform = 'trim' | 'upper' | 'lower' | 'proper' | 'toNumber'
 /** Pivots and report visuals that use a renamed column follow it to its new name. */
 export function renameFieldRefs(wb: Workbook, tableId: string, oldName: string, newName: string): Workbook {
   const fix = (f: import('../engine/types').FieldRef) => (f.table === tableId && f.column?.toLowerCase() === oldName.toLowerCase() ? { ...f, column: newName } : f);
+  const same = (k: string) => k.toLowerCase() === oldName.toLowerCase();
+  const rekey = <T,>(m: Record<string, T> | undefined, val?: (v: T) => T) => (m ? Object.fromEntries(Object.entries(m).map(([k, v]) => [same(k) ? newName : k, val ? val(v) : v])) : m);
   return {
     ...wb,
+    // column properties (Summarize by, Sort by column, data type) and hierarchy levels follow the new name
+    tables: wb.tables.map(t => (t.id !== tableId || !(t.summarizeBy || t.sortBy || t.columnTypes) ? t : { ...t, summarizeBy: rekey(t.summarizeBy), sortBy: rekey(t.sortBy, v => (same(v) ? newName : v)), columnTypes: rekey(t.columnTypes) })),
+    hierarchies: wb.hierarchies?.map(h => (h.tableId === tableId ? { ...h, levels: h.levels.map(l => (same(l) ? newName : l)) } : h)),
     pivots: wb.pivots.map(p => ({ ...p, rows: p.rows.map(fix), cols: p.cols.map(fix), values: p.values.map(fix), filters: p.filters.map(x => ({ ...x, field: fix(x.field) })) })),
     reports: wb.reports.map(rep => ({ ...rep, pages: rep.pages.map(pg => ({ ...pg, filters: pg.filters.map(x => ({ ...x, field: fix(x.field) })), visuals: pg.visuals.map(v => ({ ...v, category: v.category.map(fix), series: v.series && fix(v.series), values: v.values.map(fix), secondary: v.secondary?.map(fix), filters: v.filters.map(x => ({ ...x, field: fix(x.field) })) })) })) })),
   };
@@ -125,6 +130,8 @@ interface Actions {
   redo(): void;
   setWorkbookName(name: string): void;
   setSettings(p: Partial<WorkbookSettings>): void;
+  /** Default currency for the workbook; every currency format switches to it. */
+  setCurrency(code: string): void;
   /** Store exchange rates with the workbook (formulas recalculate). */
   setFxRates(fx: FxRates | undefined): void;
   /** Download current exchange rates. Only runs when the person asks; nothing refreshes by itself. */
@@ -329,6 +336,10 @@ interface Actions {
   /** Selection pane: show or hide a visual, and move it through the layers. */
   setVisualHidden(id: string, hidden: boolean): void;
   moveVisualLayer(id: string, to: 'forward' | 'backward' | 'front' | 'back'): void;
+  /** Move a visual of the open report to another page (a page id, or 'new' for a new page). Returns the page it went to. */
+  moveVisualToPage(id: string, to: string): string | undefined;
+  /** Copy a visual of the open report to another page (a page id, or 'new' for a new page). Returns the page it went to. */
+  copyVisualToPage(id: string, to: string): string | undefined;
   /** Bookmarks of the open report: capture the open page, re-capture, rename, delete and apply. */
   addBookmark(name?: string): Bookmark | null;
   updateBookmark(id: string): void;
@@ -516,6 +527,33 @@ export const useStore = create<Store>((set, get) => {
     return { upd: { r, c, v: p.value }, nf: !keepFmt && p.format ? p.format : undefined };
   };
 
+  /** Move or copy a visual of the open report to another page ('new' makes one), at the bottom of what is there. One undo step. */
+  const sendVisualToPage = (id: string, to: string, copy: boolean): string | undefined => {
+    const { wb, activeReportId } = get();
+    const rep = wb.reports.find(r => r.id === activeReportId);
+    const from = rep?.pages.find(p => p.visuals.some(v => v.id === id));
+    const v = from?.visuals.find(x => x.id === id);
+    if (!rep || !from || !v) return undefined;
+    if (to === from.id && !copy) return from.id;
+    const fresh: ReportPage | undefined = to === 'new' ? { id: newId('pg'), name: `Page ${rep.pages.length + 1}`, visuals: [], filters: [] } : undefined;
+    const target = fresh ?? rep.pages.find(p => p.id === to);
+    if (!target) return undefined;
+    const bottom = target.visuals.reduce((m, x) => Math.max(m, x.layout.y + x.layout.h), 0);
+    const placed: Visual = { ...v, id: copy ? newId('vz') : v.id, layout: { ...v.layout, x: target.id === from.id ? v.layout.x : Math.min(v.layout.x, 12 - v.layout.w), y: bottom } };
+    get().updateReport(rep.id, r => {
+      const pages = r.pages.map(p => {
+        let vs = p.visuals;
+        if (!copy && p.id === from.id) vs = vs.filter(x => x.id !== id);
+        if (p.id === target.id) vs = [...vs, placed];
+        return vs === p.visuals ? p : { ...p, visuals: vs };
+      });
+      return { ...r, pages: fresh ? [...pages, { ...fresh, visuals: [placed] }] : pages };
+    }, `${copy ? 'Copy' : 'Move'} visual to ${target.name}`);
+    if (!copy) set(s => ({ selectedVisualId: s.selectedVisualId === id ? undefined : s.selectedVisualId, crossFilter: s.crossFilter?.visualId === id ? undefined : s.crossFilter }));
+    get().toast(`${copy ? 'Copied' : 'Moved'} to ${target.name}.`, 'success');
+    return target.id;
+  };
+
   return {
     wb: initial,
     engine,
@@ -601,6 +639,7 @@ export const useStore = create<Store>((set, get) => {
       scheduleSave();
     },
     setWorkbookName(name) { get().commit('Rename workbook', wb => ({ ...wb, name: name.trim() || 'Untitled workbook' })); },
+    setCurrency(code) { get().commit('Change currency', wb => swapCurrency(wb, code)); },
     setSettings(p) { get().commit('Change settings', wb => ({ ...wb, settings: { ...wb.settings, ...p } })); },
     setFxRates(fx) { get().commit(fx ? 'Exchange rates' : 'Clear exchange rates', wb => ({ ...wb, fx })); },
     async refreshFxRates(base) {
@@ -2159,6 +2198,8 @@ export const useStore = create<Store>((set, get) => {
       if (hidden) set(s => ({ crossFilter: s.crossFilter?.visualId === id ? undefined : s.crossFilter }));
     },
     moveVisualLayer(id, to) { get().updatePage(p => moveVisual(p, id, to), to === 'forward' || to === 'front' ? 'Bring forward' : 'Send backward'); },
+    moveVisualToPage(id, to) { return sendVisualToPage(id, to, false); },
+    copyVisualToPage(id, to) { return sendVisualToPage(id, to, true); },
     addBookmark(name) {
       const { wb, activeReportId, activePageId, crossFilter } = get();
       const rep = wb.reports.find(r => r.id === activeReportId);

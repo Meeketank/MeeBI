@@ -178,7 +178,7 @@ export function runQuery(model: Model, input: QueryInput): QueryResult {
 function fastSpecs(model: Model, q: QueryInput, base: string): (FastValue | null)[] {
   const internal = q.filters.some(f => f.field.table?.startsWith('\u0000'));
   return q.values.map(v => {
-    if (!v.measure) return v.table && v.column ? { table: v.table, column: v.column, agg: v.agg ?? 'sum' } : null;
+    if (!v.measure) return v.table && v.column && v.agg !== 'last' ? { table: v.table, column: v.column, agg: v.agg ?? 'sum' } : null;
     const m = !v.calcItem && !internal ? model.measure(v.measure) : undefined;
     const fm = m ? fastMeasure(model, m) : null;
     return fm && fm.table === base ? { ...fm, measure: true } : null;

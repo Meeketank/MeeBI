@@ -25,6 +25,7 @@ import { readThreadedComments, readPersons } from './xlsxThreaded';
 import { readSheetPivots, pivotAreas, placeImportedPivots, type ImportedPivot } from './xlsxPivotImport';
 import { unwrapGoogleFormulas } from './xlsxFormulas';
 import { registry } from '../engine/formula/functions';
+import { swapFormatsDeep, currencyByCode, defaultCurrencyCode } from '../engine/currency';
 import { GOOGLE_ONLINE } from '../engine/formula/functions-google';
 
 export interface ImportedTable { sheetName: string; range: Range; name?: string; totals?: Record<string, TotalFn> }
@@ -624,7 +625,10 @@ export function mergeImport(base: Workbook, res: ImportResult, replace: boolean)
   const newSheets = res.sheets.map(s => {
     const name = uniqueName(s.name, wb.sheets.map(x => x.name));
     nameMap.set(s.name, name);
-    return name === s.name ? s : { ...s, name };
+    // imported currency formats show the workbook's own currency (rupees unless changed)
+    const sym = currencyByCode(defaultCurrencyCode(wb.settings))?.symbol ?? wb.settings.currency;
+    const t = { ...s, styles: swapFormatsDeep(s.styles, sym), colStyles: swapFormatsDeep(s.colStyles, sym) };
+    return name === s.name ? t : { ...t, name };
   });
   wb = { ...wb, sheets: [...wb.sheets, ...newSheets] };
   for (const t of res.tables) {

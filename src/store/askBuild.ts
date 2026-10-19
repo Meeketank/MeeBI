@@ -53,7 +53,11 @@ export function applyBuild(build: Build, opts: { pageName?: string; newPage?: bo
   const visuals = chosen.map(v => resolveVisual(v, ids));
   if (!s.wb.reports.length) s.addReport();
   let rep = useStore.getState().wb.reports.find(r => r.id === useStore.getState().activeReportId) ?? useStore.getState().wb.reports[0];
-  const pageName = opts.pageName ?? build.page;
+  // a second build of the same brief gets "Dashboard 2", not a second page of the same name
+  const asked = opts.pageName ?? build.page;
+  const taken = (n: string) => rep.pages.some(p => p.name.toLowerCase() === n.toLowerCase() && (rep.pages.length > 1 || p.visuals.length));
+  let pageName = asked;
+  for (let k = 2; pageName && taken(pageName); k++) pageName = `${asked} ${k}`;
   const added: Visual[] = [];
   let pageId: string | undefined;
   const fresh = (opts.newPage ?? !!pageName) || visuals.length > 2;
