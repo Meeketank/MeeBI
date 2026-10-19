@@ -241,6 +241,9 @@ describe('making any gallery visual from Ask', () => {
     expect(tb.format.cfColumns).toEqual({ 'Profit Margin %': 'scale' });
     expect(tb.values.map(f => f.measure)).toEqual(expect.arrayContaining(['@Total Sales', '@Profit Margin %', '@% Late Deliveries']));
     expect(made('make a goals scorecard of profit by market against a target of 40000')).toBe('goals|Market||1|1');
+    // with charts already on the page, "make" still makes a new one rather than describing those
+    const onPage = converse('make a 100% stacked bar chart of sales by market and category', useStore.getState().model, { page: { name: 'P', visuals: [{ v: { id: 'v1', type: 'filledMap', title: 'Total Profit by Country', category: [], values: [], filters: [], format: {}, layout: { x: 0, y: 0, w: 6, h: 6 } }, res: { rows: [], totals: [], seriesKeys: [] } as never, filters: [] }] } })!;
+    expect(onPage.build!.visuals[0].type).toBe('percentBar');
     const g = ask('make a goals scorecard of sales against a target of 5 million').build!;
     expect(g.visuals[0].type).toBe('goals');
     expect(g.measures.find(m => m.name === 'Total Sales Target')!.formula).toBe('5000000');

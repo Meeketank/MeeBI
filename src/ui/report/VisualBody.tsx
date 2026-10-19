@@ -23,6 +23,8 @@ import { narrative } from '../../engine/insights';
 import { listItems } from '../../engine/conditions';
 import { ExtraVisual, EXTRA_TYPES } from './MoreVisuals';
 import { ScriptVisual } from './ScriptVisual';
+import { relativeRange, describeRelative, todaySerial, type RelativeDate } from '../../engine/relativeDates';
+import { shapePath } from '../../engine/objects';
 import { applyAnalytics, addTrendAndForecast, clusterLabels } from './analytics';
 import { useBigVisualQuery, useBigTotals } from './bigVisual';
 import { bigColumnTotals, bigTotalsVersion } from '../../engine/bigStats';
@@ -97,6 +99,8 @@ export interface BodyProps {
 function VisualBodyInner(props: BodyProps) {
   const { visual: v } = props;
   if (v.type === 'text') return <TextVisual v={v} />;
+  if (v.type === 'image') return <ImageVisual v={v} />;
+  if (v.type === 'shape') return <ShapeVisual v={v} />;
   // buttons are drawn by the report canvas (ReportNav.tsx); elsewhere, such as a tooltip page, they are inert
   if (v.type === 'button') return <Placeholder v={v} text={v.format.text ?? ''} />;
   if (v.type === 'narrative') return <NarrativeVisual filters={props.filters} />;
@@ -832,6 +836,7 @@ function SlicerVisual({ visual: v, filters }: BodyProps) {
   const labelOf = (o: { key: string; label: string }) => (o.key === BLANK_KEY ? '(Blank)' : o.label);
   const style = v.format.slicerStyle ?? 'list';
   if (style === 'between') return <RangeSlicer v={v} field={field} />;
+  if (style === 'relative') return <RelativeSlicer v={v} field={field} />;
   const shown = options.filter(o => o.label.toLowerCase().includes(q.toLowerCase()));
   const search = (
     <div className="relative mb-1">
@@ -1040,6 +1045,87 @@ function RangeSlicer({ v, field }: { v: Visual; field: FieldRef }) {
         <input aria-label="Highest" type="range" min={bounds.lo} max={bounds.hi} step={step} value={cur.hi} onChange={e => set(cur.lo, Math.max(+e.target.value, cur.lo))} className="range-thumb absolute inset-0 w-full" />
       </div>
       <div className="flex justify-between text-[11px] text-slate-500"><span>{formatValue(bounds.lo, fmt).text}</span><span>{formatValue(bounds.hi, fmt).text}</span></div>
+    </div>
+  );
+}
+
+/** Relative date slicer: last, this or next N days, weeks, months or years. */
+function RelativeSlicer({ v, field }: { v: Visual; field: FieldRef }) {
+  const model = useStore(s => s.model);
+  const gen = useStore(s => s.gen);
+  const latest = useMemo(() => {
+    const ds = field.table ? model.dataset(field.table) : null;
+    const idx = ds ? ds.headers.findIndex(h => h.toLowerCase() === (field.column ?? '').toLowerCase()) : -1;
+    let hi = -Infinity;
+    if (ds && idx >= 0) for (const x of ds.cols[idx]) if (typeof x === 'number' && x > hi) hi = x;
+    return hi > -Infinity ? Math.floor(hi) : null;
+  }, [model, field, gen]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (model.columnType(field) !== 'date') return <Placeholder v={v} text="A relative date slicer needs a date column." />;
+  const rel: RelativeDate = v.format.relative ?? { when: 'last', n: 1, unit: 'year', anchor: 'today' };
+  const anchor = rel.anchor === 'data' && latest !== null ? latest : todaySerial();
+  const range = relativeRange(rel, anchor);
+  const set = (r: RelativeDate) => {
+    const { lo, hi } = relativeRange(r, r.anchor === 'data' && latest !== null ? latest : todaySerial());
+    const plain: FieldRef = { table: field.table, column: field.column };
+    const st = useStore.getState();
+    st.updateVisual(v.id, x => ({ ...x, format: { ...x.format, relative: r } }), 'Relative date');
+    st.setVisualFiltersSilently(v.id, [{ field: plain, op: 'between', value: String(lo), value2: String(hi + 0.99999) }]);
+  };
+  // the filter follows the slicer's setting: write it when it is missing or out of date (a new day, new data)
+  const f0 = v.filters[0];
+  const want = [String(range.lo), String(range.hi + 0.99999)];
+  useEffect(() => {
+    if (f0?.op !== 'between' || f0.value !== want[0] || f0.value2 !== want[1]) useStore.getState().setVisualFiltersSilently(v.id, [{ field: { table: field.table, column: field.column }, op: 'between', value: want[0], value2: want[1] }]);
+  }, [want[0], want[1]]); // eslint-disable-line react-hooks/exhaustive-deps
+  const sel = 'h-8 min-w-0 rounded-md border border-slate-300 bg-white px-1.5 text-xs focus:border-blue-500 focus:outline-none';
+  const fmt = model.fieldFormat(field) ?? 'dd-mmm-yyyy';
+  return (
+    <div className="flex h-full flex-col justify-center gap-2 px-3 pb-2">
+      <div className="flex items-center gap-1.5">
+        <select aria-label="Last, this or next" className={sel} value={rel.when} onChange={e => set({ ...rel, when: e.target.value as RelativeDate['when'] })}>
+          <option value="last">Last</option><option value="this">This</option><option value="next">Next</option>
+        </select>
+        {rel.when !== 'this' && <input aria-label="How many" type="number" min={1} className={cx(sel, 'w-14 tabular-nums')} value={rel.n} onChange={e => set({ ...rel, n: Math.max(1, +e.target.value || 1) })} />}
+        <select aria-label="Unit" className={sel} value={rel.unit} onChange={e => set({ ...rel, unit: e.target.value as RelativeDate['unit'] })}>
+          {(['day', 'week', 'month', 'year'] as const).map(u => <option key={u} value={u}>{rel.when === 'this' || rel.n === 1 ? u[0].toUpperCase() + u.slice(1) : u[0].toUpperCase() + u.slice(1) + 's'}</option>)}
+        </select>
+      </div>
+      <label className="flex items-center gap-1.5 text-[11px] text-slate-500">
+        <input type="checkbox" checked={rel.anchor === 'data'} onChange={e => set({ ...rel, anchor: e.target.checked ? 'data' : 'today' })} />
+        Count from the latest date in the data instead of today
+      </label>
+      <div className="text-[11px] text-slate-500" title={describeRelative(rel)}>{formatValue(range.lo, fmt).text} to {formatValue(range.hi, fmt).text}</div>
+    </div>
+  );
+}
+
+/** Image visual: a picture from a web address or an upload. */
+function ImageVisual({ v }: { v: Visual }) {
+  const url = v.format.imageUrl;
+  if (!url) return <Placeholder v={v} text="Select the image and add a picture in the Format pane." />;
+  const fit = v.format.imageFit ?? 'contain';
+  return <img src={url} alt={v.title ?? 'Image'} className="h-full w-full" style={{ objectFit: fit }} draggable={false} />;
+}
+
+/** Shape visual: a rectangle, oval, arrow or other shape, with fill and outline. */
+function ShapeVisual({ v }: { v: Visual }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ w: 200, h: 120 });
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setSize({ w: Math.max(4, el.clientWidth), h: Math.max(4, el.clientHeight) }));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const kind = v.format.shape ?? 'rect';
+  const line = kind === 'line';
+  const lw = v.format.lineWidth ?? (line ? 2 : 0);
+  return (
+    <div ref={ref} className="h-full w-full">
+      <svg width={size.w} height={size.h} viewBox={`${-lw / 2} ${-lw / 2} ${size.w + lw} ${size.h + lw}`} role="img" aria-label={`Shape: ${kind}`}>
+        <path d={shapePath(kind, size.w, size.h)} fill={line ? 'none' : v.format.fill ?? '#3b82f6'} stroke={lw ? v.format.lineColor ?? '#334155' : 'none'} strokeWidth={lw} />
+      </svg>
     </div>
   );
 }

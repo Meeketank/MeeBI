@@ -488,7 +488,7 @@ export type VisualType =
   | 'line' | 'area' | 'combo' | 'pie' | 'donut' | 'scatter' | 'waterfall' | 'funnel' | 'gauge'
   | 'table' | 'matrix' | 'slicer' | 'text' | 'treemap' | 'narrative' | 'kpi' | 'decomposition'
   | 'filledMap' | 'map' | 'sankey' | 'gantt' | 'boxPlot' | 'histogram' | 'heatmap' | 'bullet' | 'radar' | 'ribbon' | 'keyInfluencers' | 'qa' | 'button' | 'python' | 'rScript'
-  | 'percentBar' | 'stackedArea' | 'percentArea' | 'comboStacked' | 'goals';
+  | 'percentBar' | 'stackedArea' | 'percentArea' | 'comboStacked' | 'goals' | 'image' | 'shape';
 
 /** What a button does when it is clicked (Ctrl+click while editing the report). */
 export interface ButtonAction {
@@ -532,7 +532,14 @@ export interface Visual {
     numberFormat?: string;
     text?: string;          // text box content
     fontSize?: number;
-    slicerStyle?: 'list' | 'dropdown' | 'buttons' | 'horizontal' | 'between';
+    slicerStyle?: 'list' | 'dropdown' | 'buttons' | 'horizontal' | 'between' | 'relative';
+    relative?: { when: 'last' | 'this' | 'next'; n: number; unit: 'day' | 'week' | 'month' | 'year'; anchor?: 'today' | 'data' }; // relative date slicer
+    shape?: ShapeKind;      // shape visual
+    fill?: string;          // shape visual: fill colour
+    lineColor?: string;     // shape visual: outline colour
+    lineWidth?: number;     // shape visual: outline width
+    imageUrl?: string;      // image visual: a web address or an uploaded picture (data URL)
+    imageFit?: 'contain' | 'cover' | 'fill' | 'none'; // image visual: how it fills the box
     singleSelect?: boolean; // slicers: one item at a time
     allPages?: boolean;     // slicers: the selection filters every page of the report, not only this one
     target?: number;        // gauge max

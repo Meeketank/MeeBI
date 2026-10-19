@@ -22,7 +22,7 @@ export const VISUAL_LABEL: Record<Visual['type'], string> = {
   scatter: 'Scatter chart', waterfall: 'Waterfall', funnel: 'Funnel', gauge: 'Gauge', table: 'Table', matrix: 'Matrix', slicer: 'Slicer', text: 'Text box', treemap: 'Treemap', narrative: 'Smart narrative',
   kpi: 'KPI', decomposition: 'Decomposition tree',
   filledMap: 'Filled map', map: 'Bubble map', sankey: 'Sankey diagram', gantt: 'Gantt chart', boxPlot: 'Box plot', histogram: 'Histogram',
-  heatmap: 'Highlight table', bullet: 'Bullet chart', radar: 'Radar chart', ribbon: 'Ribbon chart', keyInfluencers: 'Key influencers', qa: 'Q&A', button: 'Button',
+  heatmap: 'Highlight table', bullet: 'Bullet chart', radar: 'Radar chart', ribbon: 'Ribbon chart', keyInfluencers: 'Key influencers', qa: 'Q&A', button: 'Button', image: 'Image', shape: 'Shape',
   python: 'Python visual', rScript: 'R script visual',
   percentBar: '100% stacked bar', stackedArea: 'Stacked area', percentArea: '100% stacked area', comboStacked: 'Line & stacked column', goals: 'Goals scorecard',
 };
@@ -75,7 +75,7 @@ export function effectiveFilters(page: ReportPage, v: Visual, cross?: { visualId
 
 /** What a visual asks of the model, or null when it needs no query. */
 export function visualQueryInput(model: Model, v: Visual, filters: VisualFilter[]): QueryInput | null {
-  if (v.type === 'slicer' || v.type === 'text' || v.type === 'matrix' || v.type === 'narrative' || v.type === 'decomposition' || ROW_VISUALS.includes(v.type)) return null;
+  if (v.type === 'slicer' || v.type === 'text' || v.type === 'image' || v.type === 'shape' || v.type === 'matrix' || v.type === 'narrative' || v.type === 'decomposition' || ROW_VISUALS.includes(v.type)) return null;
   const values = queryValues(v);
   if (v.type === 'gantt' || v.type === 'map') return extraQueryInput(model, v, values, filters);
   // a Python visual gets one row per distinct combination of its columns, as Power BI's `dataset`
@@ -173,7 +173,7 @@ export function wellsFor(t: Visual['type']): { category?: string; series?: strin
     case 'ribbon': return { category: 'X-axis (often a date)', series: 'Legend (ranked in each column)', values: 'Value', maxCategory: 1, maxValues: 1 };
     case 'keyInfluencers': return { values: 'Analyse (a column)', maxValues: 1, category: 'Explain by' };
     case 'python': case 'rScript': return { category: 'Values (columns, one dataset column each)', values: 'Values (summarised)' };
-    case 'text': case 'narrative': case 'qa': case 'button': return {};
+    case 'text': case 'narrative': case 'qa': case 'button': case 'image': case 'shape': return {};
   }
 }
 

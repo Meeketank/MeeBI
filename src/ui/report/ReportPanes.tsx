@@ -16,6 +16,9 @@ import { THEMES, DEFAULT_THEME, parseTheme, themeToJson } from '../../engine/rep
 import { addSlicerToAllPages, syncGroupFor } from '../../engine/reportOps';
 import { downloadBlob } from '../../io/exporter';
 import { AnalyticsPane, ExtraFormat, ANALYTICS_TYPES } from './ExtraPanes';
+import { SHAPES } from '../../engine/objects';
+import type { ShapeKind } from '../../engine/types';
+import { VisualGallery, ADD_VISUAL_EVENT, type AddVisualDetail } from './visualGallery';
 
 export const CONVERTIBLE: VisualType[] = ['card', 'kpi', 'gauge', 'goals', 'column', 'bar', 'stackedColumn', 'stackedBar', 'percentColumn', 'percentBar', 'line', 'area', 'stackedArea', 'percentArea', 'combo', 'comboStacked', 'pie', 'donut', 'treemap', 'funnel', 'waterfall', 'table', 'matrix', 'heatmap', 'radar', 'ribbon', 'filledMap', 'map'];
 const HOVERABLE: VisualType[] = ['column', 'bar', 'stackedColumn', 'stackedBar', 'percentColumn', 'percentBar', 'line', 'area', 'stackedArea', 'percentArea', 'combo', 'comboStacked', 'pie', 'donut', 'treemap', 'scatter', 'waterfall', 'funnel', 'table', 'matrix', 'filledMap', 'map', 'sankey', 'gantt', 'heatmap', 'bullet', 'ribbon', 'boxPlot'];
@@ -23,6 +26,7 @@ const HOVERABLE: VisualType[] = ['column', 'bar', 'stackedColumn', 'stackedBar',
 /** `buttonFormat` is the Format tab of a button (ReportNav.tsx), passed in to keep this file free of it. */
 export function VisualPane({ v, report, buttonFormat }: { v: Visual; report: Report; buttonFormat?: ReactNode }) {
   const [tab, setTab] = useState<'data' | 'format' | 'filters' | 'analytics'>(v.type === 'button' ? 'format' : 'data');
+  const [typesOpen, setTypesOpen] = useState(false);
   const s = useStore.getState;
   const upd = (fn: (x: Visual) => Visual, label?: string) => s().updateVisual(v.id, fn, label);
   const fmtUpd = (f: Partial<Visual['format']>, label?: string) => upd(x => ({ ...x, format: { ...x.format, ...f } }), label);
@@ -43,6 +47,10 @@ export function VisualPane({ v, report, buttonFormat }: { v: Visual; report: Rep
         <button type="button" className="rounded p-1 text-slate-400 hover:bg-slate-100" onClick={() => s().selectVisual(undefined)} title="Close"><X className="h-4 w-4" /></button>
         <SidePaneFoldButton />
       </div>
+      <details className="border-b border-slate-200 px-3 py-2" open={typesOpen} onToggle={e => setTypesOpen((e.target as HTMLDetailsElement).open)}>
+        <summary className="cursor-pointer select-none text-[11px] font-semibold uppercase tracking-wide text-slate-500">Visualizations: change type</summary>
+        <div className="mt-2"><VisualGallery current={v.type} onPick={t => { if (t !== v.type) upd(x => ({ ...x, type: t }), 'Change visual type'); }} /></div>
+      </details>
       <div className="flex border-b border-slate-200 px-3">
         {(['data', 'format', ...(ANALYTICS_TYPES.includes(v.type) ? ['analytics' as const] : []), 'filters'] as const).map(t => <button type="button" key={t} onClick={() => setTab(t)} className={cx('-mb-px border-b-2 px-3 py-2 text-xs font-medium capitalize', tab === t ? 'border-blue-600 text-blue-700' : 'border-transparent text-slate-500 hover:text-slate-800')}>{t}</button>)}
       </div>
@@ -51,6 +59,7 @@ export function VisualPane({ v, report, buttonFormat }: { v: Visual; report: Rep
           <div className="max-h-[55%] overflow-auto border-b border-slate-200 p-3">
             {v.type === 'text' && <p className="text-xs text-slate-500">Text boxes have no data. Edit the text in the Format tab.</p>}
             {v.type === 'button' && <p className="text-xs text-slate-500">Buttons have no data. Set what the button does in the Format tab.</p>}
+            {(v.type === 'image' || v.type === 'shape') && <p className="text-xs text-slate-500">{v.type === 'image' ? 'Images' : 'Shapes'} have no data. Set {v.type === 'image' ? 'the picture' : 'the shape and its colours'} in the Format tab.</p>}
             {(v.type === 'kpi' || v.type === 'card') && (
               <button
                 type="button"
@@ -160,6 +169,34 @@ export function VisualPane({ v, report, buttonFormat }: { v: Visual; report: Rep
         <div className="flex-1 space-y-3 overflow-auto p-3">
           <Field label={v.type === 'button' ? 'Name (in the Selection pane)' : 'Title'}><TextInput value={v.title ?? ''} placeholder="Automatic" onChange={e => upd(x => ({ ...x, title: e.target.value || undefined }), 'Title')} /></Field>
           {v.type === 'button' && buttonFormat}
+          {v.type === 'image' && (
+            <>
+              <Field label="Picture address" hint="A web address, or upload a picture from your computer.">
+                <TextInput value={fmt.imageUrl?.startsWith('data:') ? '' : fmt.imageUrl ?? ''} placeholder={fmt.imageUrl?.startsWith('data:') ? 'Uploaded picture' : 'https://...'} onChange={e => fmtUpd({ imageUrl: e.target.value || undefined }, 'Image')} />
+              </Field>
+              <label className="flex cursor-pointer items-center justify-center gap-1.5 rounded-md border border-slate-300 px-2 py-1.5 text-xs text-slate-700 hover:bg-slate-50">
+                <Upload className="h-3.5 w-3.5" /> Upload a picture
+                <input type="file" accept="image/*" className="hidden" onChange={e => {
+                  const file = e.target.files?.[0];
+                  if (!file) return;
+                  if (file.size > 3_000_000) { s().toast('Pick a picture under 3 MB.', 'error'); return; }
+                  const r = new FileReader();
+                  r.onload = () => fmtUpd({ imageUrl: String(r.result) }, 'Image');
+                  r.readAsDataURL(file);
+                  e.target.value = '';
+                }} />
+              </label>
+              <Field label="Fit"><Select value={fmt.imageFit ?? 'contain'} onChange={val => fmtUpd({ imageFit: val as 'contain' }, 'Image fit')} options={[{ value: 'contain', label: 'Fit (keep its shape)' }, { value: 'cover', label: 'Fill (crop to fill)' }, { value: 'fill', label: 'Stretch' }, { value: 'none', label: 'Normal size' }]} /></Field>
+            </>
+          )}
+          {v.type === 'shape' && (
+            <>
+              <Field label="Shape"><Select value={fmt.shape ?? 'rect'} onChange={val => fmtUpd({ shape: val as ShapeKind }, 'Shape')} options={SHAPES.map(x => ({ value: x.kind, label: x.label }))} /></Field>
+              {fmt.shape !== 'line' && <Field label="Fill colour"><input type="color" aria-label="Fill colour" value={fmt.fill ?? '#3b82f6'} onChange={e => fmtUpd({ fill: e.target.value }, 'Shape fill')} className="h-8 w-full cursor-pointer rounded border border-slate-300" /></Field>}
+              <Field label="Line colour"><input type="color" aria-label="Line colour" value={fmt.lineColor ?? '#334155'} onChange={e => fmtUpd({ lineColor: e.target.value }, 'Shape line')} className="h-8 w-full cursor-pointer rounded border border-slate-300" /></Field>
+              <Field label="Line width"><TextInput type="number" min={0} max={20} value={fmt.lineWidth ?? (fmt.shape === 'line' ? 2 : 0)} onChange={e => fmtUpd({ lineWidth: Math.max(0, +e.target.value || 0) }, 'Shape line')} /></Field>
+            </>
+          )}
           {v.type === 'text' && (
             <Field label="Text" hint="Use # for headings and **bold**.">
               <textarea value={fmt.text ?? ''} rows={6} onChange={e => fmtUpd({ text: e.target.value }, 'Text')} className="w-full rounded-md border border-slate-300 p-2 text-sm focus:border-blue-500 focus:outline-none" />
@@ -239,7 +276,7 @@ export function VisualPane({ v, report, buttonFormat }: { v: Visual; report: Rep
           )}
           {v.type === 'slicer' && (
             <>
-              <Field label="Style"><Select value={fmt.slicerStyle ?? 'list'} onChange={val => fmtUpd({ slicerStyle: val as 'list' })} options={[{ value: 'list', label: 'Vertical list' }, { value: 'dropdown', label: 'Dropdown' }, { value: 'buttons', label: 'Tiles' }, { value: 'horizontal', label: 'Horizontal tiles' }, { value: 'between', label: 'Between (range of numbers or dates)' }]} /></Field>
+              <Field label="Style"><Select value={fmt.slicerStyle ?? 'list'} onChange={val => fmtUpd({ slicerStyle: val as 'list' })} options={[{ value: 'list', label: 'Vertical list' }, { value: 'dropdown', label: 'Dropdown' }, { value: 'buttons', label: 'Tiles' }, { value: 'horizontal', label: 'Horizontal tiles' }, { value: 'between', label: 'Between (range of numbers or dates)' }, { value: 'relative', label: 'Relative date (last N days, months, years)' }]} /></Field>
               <Checkbox checked={!!fmt.singleSelect} onChange={b => fmtUpd({ singleSelect: b || undefined }, 'Slicer selection')} label="Single select" className="flex" />
               <Checkbox checked={!!fmt.allPages} onChange={b => fmtUpd({ allPages: b || undefined }, 'Slicer filters every page')} label="Filter every page of the report" className="flex" />
               <Checkbox checked={!!fmt.syncGroup} onChange={b => fmtUpd({ syncGroup: b ? syncGroupFor(v) : undefined }, 'Sync slicer')} label="Sync with slicers on other pages" className="flex" />
@@ -255,7 +292,7 @@ export function VisualPane({ v, report, buttonFormat }: { v: Visual; report: Rep
           )}
           <ExtraFormat v={v} fmtUpd={fmtUpd} />
           {v.type === 'gauge' && <Field label="Maximum (when no target field)"><TextInput type="number" value={fmt.target ?? ''} onChange={e => fmtUpd({ target: e.target.value ? +e.target.value : undefined })} /></Field>}
-          {!['text', 'slicer', 'qa', 'button', 'python', 'rScript'].includes(v.type) && (
+          {!['text', 'image', 'shape', 'slicer', 'qa', 'button', 'python', 'rScript'].includes(v.type) && (
             <Field label="Number format" hint="Excel format code, e.g. #,##0 or 0.0%. Leave empty to use the field's format.">
               <TextInput className="font-mono" value={fmt.numberFormat ?? ''} placeholder="Automatic" onChange={e => fmtUpd({ numberFormat: e.target.value || undefined })} />
             </Field>
@@ -290,7 +327,7 @@ export function VisualPane({ v, report, buttonFormat }: { v: Visual; report: Rep
             </>
           )}
           {v.multiples && MULTIPLES_TYPES.includes(v.type) && <Field label="Small multiples per row"><TextInput type="number" min={1} max={8} placeholder="Automatic" value={fmt.multiplesCols ?? ''} onChange={e => fmtUpd({ multiplesCols: Math.max(0, Math.min(8, +e.target.value)) || undefined })} /></Field>}
-          {!['text', 'slicer', 'card', 'multiCard', 'gauge', 'kpi', 'decomposition', 'narrative', 'qa', 'keyInfluencers', 'button', 'python', 'rScript'].includes(v.type) && (
+          {!['text', 'image', 'shape', 'slicer', 'card', 'multiCard', 'gauge', 'kpi', 'decomposition', 'narrative', 'qa', 'keyInfluencers', 'button', 'python', 'rScript'].includes(v.type) && (
             <>
               {v.type !== 'table' && v.type !== 'matrix' && <Checkbox checked={!!fmt.showLabels} onChange={b => fmtUpd({ showLabels: b })} label="Data labels" className="flex" />}
               {v.type !== 'table' && v.type !== 'matrix' && <Checkbox checked={fmt.showLegend !== false} onChange={b => fmtUpd({ showLegend: b })} label="Legend" className="flex" />}
@@ -312,7 +349,7 @@ export function VisualPane({ v, report, buttonFormat }: { v: Visual; report: Rep
               )}
             </>
           )}
-          {!['text', 'narrative', 'button'].includes(v.type) && (
+          {!['text', 'image', 'shape', 'narrative', 'button'].includes(v.type) && (
             <Field label="When another visual is clicked" hint={`Filter: this visual shows only what was clicked.${HIGHLIGHT_TYPES.includes(v.type) ? ' Highlight: every bar stays, faded, with the part that matches the click picked out (one value, no legend).' : ''} Ignore: it keeps showing everything.`}>
               <Select value={fmt.interactions ?? 'filter'} onChange={val => fmtUpd({ interactions: val === 'filter' ? undefined : val as 'none' | 'highlight' }, 'Interactions')}
                 options={[{ value: 'filter', label: 'Filter' }, ...(HIGHLIGHT_TYPES.includes(v.type) || fmt.interactions === 'highlight' ? [{ value: 'highlight', label: 'Highlight' }] : []), { value: 'none', label: 'Ignore' }]} />
@@ -338,7 +375,7 @@ export function VisualPane({ v, report, buttonFormat }: { v: Visual; report: Rep
 
 export function PagePane({ page, report }: { page: ReportPage; report: Report }) {
   const s = useStore.getState;
-  const [tab, setTab] = useState<'page' | 'theme'>('page');
+  const [tab, setTab] = useState<'page' | 'visuals' | 'theme'>('page');
   useEffect(() => {
     const show = () => setTab('theme');
     window.addEventListener('meebi:theme-tab', show);
@@ -348,11 +385,16 @@ export function PagePane({ page, report }: { page: ReportPage; report: Report })
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex items-center border-b border-slate-200 px-3">
-        {(['page', 'theme'] as const).map(t => <button type="button" key={t} onClick={() => setTab(t)} className={cx('-mb-px border-b-2 px-3 py-2 text-xs font-medium capitalize', tab === t ? 'border-blue-600 text-blue-700' : 'border-transparent text-slate-500 hover:text-slate-800')}>{t}</button>)}
+        {(['page', 'visuals', 'theme'] as const).map(t => <button type="button" key={t} onClick={() => setTab(t)} className={cx('-mb-px border-b-2 px-3 py-2 text-xs font-medium capitalize', tab === t ? 'border-blue-600 text-blue-700' : 'border-transparent text-slate-500 hover:text-slate-800')}>{t}</button>)}
         <div className="flex-1" />
         <SidePaneFoldButton />
       </div>
-      {tab === 'theme' ? <ThemeEditor report={report} /> : (
+      {tab === 'visuals' ? (
+        <div className="min-h-0 flex-1 overflow-y-auto p-3">
+          <p className="mb-2 text-[11px] text-slate-500">Click a visual to add it, or drag it onto the page. You can also drag a field straight onto the page or onto a visual.</p>
+          <VisualGallery onPick={t => window.dispatchEvent(new CustomEvent<AddVisualDetail>(ADD_VISUAL_EVENT, { detail: { type: t } }))} />
+        </div>
+      ) : tab === 'theme' ? <ThemeEditor report={report} /> : (
         <>
           <div className="space-y-2 border-b border-slate-200 p-3">
             <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Page</div>
