@@ -309,6 +309,22 @@ describe('filters on a visual', () => {
     expect(kept.rows.length).toBeLessThan(all.rows.length);
     expect(kept.rows.every(r => (r.values[0] as number) > cut)).toBe(true);
   });
+  it('keeps the top or bottom N items by a value (Top N on Sum of Sales)', () => {
+    const all = run([]).rows.map(r => [r.keys[0].label, r.values[0] as number] as const).sort((a, b) => a[1] - b[1]);
+    const sales = { table: T(), column: 'Sales', agg: 'sum' as const };
+    const low = run([{ field: sales, topN: { n: 3, by: sales, bottom: true } }]);
+    expect(low.rows.map(r => r.keys[0].label).sort()).toEqual(all.slice(0, 3).map(x => x[0]).sort());
+    const high = run([{ field: sales, topN: { n: 2, by: sales } }]);
+    expect(high.rows.map(r => r.keys[0].label).sort()).toEqual(all.slice(-2).map(x => x[0]).sort());
+  });
+  it('builds a bar chart with a real Top N filter from one spec line', () => {
+    const r = ask('Bar: Bottom 10 products by Total Profit (Top N filter)');
+    const v = r.build!.visuals[0];
+    expect(v.type).toBe('bar');
+    expect(v.category[0].column).toBe('Product Name');
+    expect(v.filters[0]).toMatchObject({ field: { column: 'Product Name' }, topN: { n: 10, bottom: true } });
+    expect(r.build!.page).toBeUndefined();
+  });
   it('joins two conditions with And or Or', () => {
     const regions = run([]).rows.map(r => r.keys[0].label);
     const a = regions[0], b = regions[1];

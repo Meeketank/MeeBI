@@ -6,7 +6,7 @@ import { learn, runProgram } from '../engine/flashfill';
 import { bestSpelling } from '../engine/doctor';
 import { autoFormatSheet } from '../engine/autoformat';
 import { recommendPivots } from '../engine/autopivot';
-import { fetchFxRates, swapCurrency } from '../engine/currency';
+import { fetchFxRates, swapCurrency, swapFormatCurrency, formatCurrencyCode, currencyFormat, currencyByCode, measureOfColumn } from '../engine/currency';
 import { formatValue } from '../engine/format';
 import { CalcEngine } from '../engine/calc';
 import { whenBigFormulasWanted, takeBigFormulaQuestions, putBigFormulaAnswer } from '../engine/bigFormulas';
@@ -256,6 +256,8 @@ interface Actions {
   renameTable(id: string, name: string): void;
   renameTableColumn(tableId: string, oldName: string, newName: string): void;
   setColumnFormat(tableId: string, column: string, nf: string): void;
+  /** One column's currency (and the measures that only add it up), leaving the rest of the workbook as it is. */
+  setColumnCurrency(tableId: string, column: string, code: string, fmt?: string): void;
   transformColumn(tableId: string, column: string, op: ColumnTransform, arg?: { find?: string; replace?: string }): number;
   addCalculatedColumn(tableId: string, name: string, formula: string): string | null;
   /** Apply one data-prep step to a table (recorded in the table's recipe unless replaying). Returns cells/rows changed. */
@@ -1526,6 +1528,25 @@ export const useStore = create<Store>((set, get) => {
       if (i < 0) return;
       const c = t.c1 + i;
       get().commit('Column format', w => mapSheet(w, t.sheetId, s => setStyles(s, { r1: t.headerRow + 1, c1: c, r2: Math.max(t.endRow, t.headerRow + 1), c2: c }, patchStyle({ nf }))));
+    },
+    setColumnCurrency(tableId, column, code, fmt) {
+      const { wb, engine } = get();
+      const t = wb.tables.find(x => x.id === tableId);
+      if (!t) return;
+      const info = engine.tableInfo(t);
+      const i = info?.headers.findIndex(h => h.toLowerCase() === column.toLowerCase()) ?? -1;
+      if (i < 0) return;
+      const c = t.c1 + i;
+      const symbol = currencyByCode(code)?.symbol ?? `${code.toUpperCase()} `;
+      const nf = fmt && formatCurrencyCode(fmt) ? swapFormatCurrency(fmt, symbol) : currencyFormat({ code });
+      get().commit('Column currency', w => {
+        const next = mapSheet(w, t.sheetId, s => setStyles(s, { r1: t.headerRow + 1, c1: c, r2: Math.max(t.endRow, t.headerRow + 1), c2: c }, patchStyle({ nf })));
+        // a measure that only adds up this column shows its currency too (a % stays a %)
+        const quoted = `"${symbol.replace(/"/g, '')}"`;
+        const measures = next.measures.map(m => (!measureOfColumn(m.formula, t.name, column) || /%/.test(m.format ?? '') ? m
+          : { ...m, format: m.format && formatCurrencyCode(m.format) ? swapFormatCurrency(m.format, symbol) : `${quoted}${m.format && /[#0]/.test(m.format) ? m.format : '#,##0'}` }));
+        return { ...next, measures };
+      });
     },
     transformColumn(tableId, column, op, arg) {
       const { wb, engine } = get();

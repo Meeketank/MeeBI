@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { Filter, X, Plus } from 'lucide-react';
 import { useStore } from '../store/store';
 import type { VisualFilter, CondOp, FieldRef } from '../engine/types';
-import { distinctValues, isActiveFilter } from '../engine/query';
+import { distinctValues, isActiveFilter, runQuery } from '../engine/query';
 import { COND_LABEL } from '../engine/model';
 import { describeRelative, type RelativeDate } from '../engine/relativeDates';
 import { Popover, closedJustNowBy, Btn, TextInput, Select, cx, type AnchorRect } from './common';
@@ -45,11 +45,22 @@ export function FilterEditor({ filter, onChange, onClose, anchor }: { filter: Vi
   const model = useStore(s => s.model);
   useStore(s => s.gen);
   const isMeasure = !!(filter.field.measure || filter.field.agg);
+  // a summarised column ("Sum of Sales") can also be filtered by its own values (Basic), like Power BI
+  const raw: FieldRef | null = filter.field.measure ? null : { table: filter.field.table, column: filter.field.column, ...(filter.field.dateLevel ? { dateLevel: filter.field.dateLevel } : {}) };
   const isDate = !isMeasure && model.columnType(filter.field) === 'date';
-  const values = useMemo(() => (isMeasure ? [] : distinctValues(model, filter.field, [], 5000)), [model, filter.field, isMeasure]);
+  const values = useMemo(() => (raw ? distinctValues(model, raw, [], 5000) : []), [model, raw?.table, raw?.column, raw?.dateLevel]);
+  // how many rows hold each value, shown beside it
+  const counts = useMemo(() => {
+    const m = new Map<string, number>();
+    if (!raw?.table || !raw.column) return m;
+    const res = runQuery(model, { category: [raw], values: [{ table: raw.table, column: raw.column, agg: 'count' }], filters: [], maxGroups: 5000 });
+    for (const r of res.rows) { const k = r.keys[0]?.key; if (k !== undefined && typeof r.values[0] === 'number') m.set(k, r.values[0]); }
+    return m;
+  }, [model, raw?.table, raw?.column, raw?.dateLevel]);
   const catalog = useFieldCatalog();
-  const modes: Mode[] = isMeasure ? ['advanced'] : ['basic', 'advanced', 'topN', ...(isDate ? ['relative' as const] : [])];
-  const [mode, setMode] = useState<Mode>(isMeasure ? 'advanced' : filter.rel ? 'relative' : filter.topN ? 'topN' : filter.op ? 'advanced' : 'basic');
+  // Power BI's order: a value gets Advanced, Basic and Top N; a measure has no list of values to tick
+  const modes: Mode[] = filter.field.measure ? ['advanced', 'topN'] : isMeasure ? ['advanced', 'basic', 'topN'] : ['basic', 'advanced', 'topN', ...(isDate ? ['relative' as const] : [])];
+  const [mode, setMode] = useState<Mode>(filter.topN ? 'topN' : isMeasure ? 'advanced' : filter.rel ? 'relative' : filter.op ? 'advanced' : 'basic');
   const [n, setN] = useState(String(filter.topN?.n ?? 5));
   const [bottom, setBottom] = useState(!!filter.topN?.bottom);
   const byOptions = catalog.flatMap(t => [
@@ -72,12 +83,12 @@ export function FilterEditor({ filter, onChange, onClose, anchor }: { filter: Vi
   const shown = values.filter(v => v.label.toLowerCase().includes(q.toLowerCase()));
   const apply = () => {
     if (mode === 'topN') {
-      const count = Math.round(Number(n)), f = byField(by);
+      const count = Math.round(Number(n)), f = isMeasure ? filter.field : byField(by);
       if (!(count > 0) || !f) { useStore.getState().toast('Pick how many items to show (1 or more) and the value to rank them by.', 'error'); return; }
       onChange({ field: filter.field, topN: { n: count, by: f, ...(bottom ? { bottom: true } : {}) } });
     } else if (mode === 'relative') onChange({ field: filter.field, rel });
     else if (mode === 'advanced') onChange({ field: filter.field, op, value: v1, value2: v2, ...(op2 ? { and: { op: op2, value: w1, value2: w2, ...(or ? { or: true } : {}) } } : {}) });
-    else onChange({ field: filter.field, values: checked.size === values.length ? undefined : [...checked] });
+    else onChange({ field: isMeasure && raw ? raw : filter.field, values: checked.size === values.length ? undefined : [...checked] });
     onClose();
   };
   const sel = 'h-8 min-w-0 rounded-md border border-slate-300 bg-white px-1.5 text-xs focus:border-blue-500 focus:outline-none';
@@ -105,9 +116,15 @@ export function FilterEditor({ filter, onChange, onClose, anchor }: { filter: Vi
             <Select value={bottom ? 'bottom' : 'top'} onChange={v => setBottom(v === 'bottom')} options={[{ value: 'top', label: 'Top' }, { value: 'bottom', label: 'Bottom' }]} />
             <TextInput type="number" min={1} value={n} onChange={e => setN(e.target.value)} aria-label="How many items" />
           </div>
-          <div className="text-slate-500">By value</div>
-          <Select value={by} onChange={setBy} options={byOptions.length ? byOptions : [{ value: '', label: 'No number fields or measures yet', disabled: true }]} />
-          <p className="text-[11px] text-slate-500">Keeps the {bottom ? 'lowest' : 'highest'} {Number(n) > 0 ? Math.round(Number(n)) : 'N'} {model.fieldLabel(filter.field)} values, ranked under the other filters.</p>
+          {isMeasure ? (
+            <p className="text-[11px] text-slate-500">Keeps the {Number(n) > 0 ? Math.round(Number(n)) : 'N'} items of the visual (for example products) with the {bottom ? 'lowest' : 'highest'} {model.fieldLabel(filter.field)}.</p>
+          ) : (
+            <>
+              <div className="text-slate-500">By value</div>
+              <Select value={by} onChange={setBy} options={byOptions.length ? byOptions : [{ value: '', label: 'No number fields or measures yet', disabled: true }]} />
+              <p className="text-[11px] text-slate-500">Keeps the {bottom ? 'lowest' : 'highest'} {Number(n) > 0 ? Math.round(Number(n)) : 'N'} {model.fieldLabel(filter.field)} values, ranked under the other filters.</p>
+            </>
+          )}
         </div>
       ) : mode === 'relative' ? (
         <div className="space-y-2 text-xs">
@@ -137,7 +154,8 @@ export function FilterEditor({ filter, onChange, onClose, anchor }: { filter: Vi
             {shown.slice(0, 1000).map(v => (
               <label key={v.key} className="flex items-center gap-2 px-1 py-0.5">
                 <input type="checkbox" checked={checked.has(v.key)} onChange={e => setChecked(prev => { const n = new Set(prev); if (e.target.checked) n.add(v.key); else n.delete(v.key); return n; })} />
-                <span className="truncate">{v.label}</span>
+                <span className="flex-1 truncate">{v.label}</span>
+                {counts.has(v.key) && <span className="tabular-nums text-slate-400">{counts.get(v.key)!.toLocaleString()}</span>}
               </label>
             ))}
           </div>

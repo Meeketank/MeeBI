@@ -49,7 +49,9 @@ export function specLines(text: string): { page?: string; lines: SpecLine[]; pag
   const called = CALLED.exec(text);
   if (called?.[1] && pages[0] && !pages[0].page) pages[0].page = called[1].trim();
   const all = pages.flatMap(p => p.lines);
-  if (!all.length || (all.length < 2 && !pages.some(p => p.page))) return null;
+  // one line is a spec only when written as "Bar: Bottom 10 products by Total Profit"
+  const oneChart = all.length === 1 && text.trim().split(/\r?\n/).length === 1 && /^\s*[-*•]?\s*[A-Za-z][A-Za-z0-9 &/%+-]{1,48}?\s*:/.test(text);
+  if (!all.length || (all.length < 2 && !oneChart && !pages.some(p => p.page))) return null;
   return { page: pages[0]?.page, lines: pages[0]?.lines ?? [], pages };
 }
 
@@ -196,7 +198,7 @@ function lineVisuals(c: Ctx, model: Model, ln: SpecLine, build: Build, words: st
   v.category = v.category.map(f => datePart(c, f));
   if (v.series) v.series = datePart(c, v.series);
   if (r.n && v.category[0] && ms[0]) { v.filters = [{ field: v.category[0], topN: { n: r.n, by: mref(ms[0]), bottom: r.dir === 'asc' } }]; v.sort = { by: 'value', dir: r.dir === 'asc' ? 'asc' : 'desc' }; }
-  words.push(`${(VISUAL_WORDS[v.type] ?? v.type)} of ${ms.map(m => m.label).join(', ')}${dims.length ? ` by ${dims.map(d => d.label).join(' and ')}` : ''}`);
+  words.push(`${(VISUAL_WORDS[v.type] ?? v.type)} of ${ms.map(m => m.label).join(', ')}${dims.length ? ` by ${dims.map(d => d.label).join(' and ')}` : ''}${r.n && v.filters[0]?.topN ? `, with a Top N filter keeping the ${r.dir === 'asc' ? 'bottom' : 'top'} ${r.n} by ${ms[0].label}` : ''}`);
   return [v];
 }
 
@@ -233,7 +235,8 @@ export function answerSpec(text: string, model: Model): Reply | null {
       }
       visuals.push(...lineVisuals(c, model, ln, build, words));
     }
-    if (n === 0) { build.visuals = visuals; build.page = pg.page ?? (visuals.length ? 'Dashboard' : undefined); }
+    // one chart goes on the page in view; a page of them gets a page of its own
+    if (n === 0) { build.visuals = visuals; build.page = pg.page ?? (visuals.length > 1 || spec.pages.length > 1 ? 'Dashboard' : undefined); }
     else if (visuals.length) build.pages!.push({ name: pg.page ?? `Page ${n + 1}`, visuals });
     build.pages!.push(...extra);
     if (words.length) said.push(`${pg.page ? `"${pg.page}": ` : ''}${words.join('; ')}`);

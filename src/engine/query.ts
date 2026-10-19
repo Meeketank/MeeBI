@@ -91,7 +91,7 @@ export const isActiveFilter = (f: VisualFilter) => !!(f.values || f.op || f.rel 
 /** Filters that must be turned into plain ones before a query: Top N and relative dates. */
 /** A filter on a measure or a summarised column ("Sum of Sales") filters the visual's items by their value. */
 export const isValueFilter = (f: VisualFilter) => !!(f.field.measure || f.field.agg);
-const needsResolving = (f: VisualFilter) => !f.values && (!!f.topN || (!!f.rel && !f.op && !isValueFilter(f)));
+const needsResolving = (f: VisualFilter) => !f.values && !isValueFilter(f) && (!!f.topN || (!!f.rel && !f.op));
 
 /** The latest date in a column (relative date filters can count from it instead of today). */
 function latestDate(model: Model, f: FieldRef): number | null {
@@ -133,7 +133,7 @@ function resolveRelative(model: Model, f: VisualFilter): VisualFilter {
  * With nothing to group by, the visual shows nothing when its total fails.
  */
 function resolveValueFilters(model: Model, input: QueryInput): QueryInput | null {
-  const vf = input.filters.filter(f => isValueFilter(f) && f.op);
+  const vf = input.filters.filter(f => isValueFilter(f) && (f.op || (f.topN && f.topN.n > 0)));
   const rest = input.filters.filter(f => !isValueFilter(f));
   const cat = input.category[0];
   const test = (f: VisualFilter) => {
@@ -143,6 +143,14 @@ function resolveValueFilters(model: Model, input: QueryInput): QueryInput | null
   };
   const out: VisualFilter[] = [...rest];
   for (const f of vf) {
+    // Top N on a value ("Bottom 10 by Sum of Profit"): the items of the visual's first field ranked by it
+    if (f.topN) {
+      if (!cat) continue;
+      const n = Math.round(f.topN.n), by = f.topN.by ?? f.field;
+      const res = runQuery(model, { category: [cat], values: [by], filters: rest, sort: { by: 'value', dir: f.topN.bottom ? 'asc' : 'desc' }, topN: f.topN.bottom ? -n : n, maxGroups: 100000 });
+      out.push({ field: cat, values: res.rows.map(r => r.keys[0]?.key).filter((k): k is string => k !== undefined) });
+      continue;
+    }
     const ok = test(f);
     if (!cat) {
       const tot = runQuery(model, { category: [], values: [f.field], filters: rest });

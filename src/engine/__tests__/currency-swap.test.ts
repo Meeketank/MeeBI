@@ -28,3 +28,17 @@ describe('switching the workbook currency', () => {
     expect(out.measures[0].format).toBe('"$"#,##0');
   });
 });
+
+describe('one column in another currency', () => {
+  it('reads the currency of a format', async () => {
+    const { formatCurrencyCode, measureOfColumn } = await import('../currency');
+    expect(formatCurrencyCode('"$"#,##0.00')).toBe('USD');
+    expect(formatCurrencyCode('₹#,##0')).toBe('INR');
+    expect(formatCurrencyCode('[$€-407] #,##0')).toBe('EUR');
+    expect(formatCurrencyCode('#,##0.00')).toBeNull();
+    expect(formatCurrencyCode('0.0%')).toBeNull();
+    expect(measureOfColumn('SUM ( Orders[Sales] )', 'Orders', 'Sales')).toBe(true);
+    expect(measureOfColumn('SUM(Orders[Sales]) - SUM(Orders[Profit])', 'Orders', 'Sales')).toBe(false);
+    expect(measureOfColumn("SUMX('Orders', 'Orders'[Sales])", 'Orders', 'Sales')).toBe(true);
+  });
+});

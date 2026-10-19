@@ -5,7 +5,7 @@ import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { RecipePanel, RefreshButton } from '../insights/Automation';
 import { CurrencySelect } from '../grid/CurrencyPicker';
-import { defaultCurrencyCode } from '../../engine/currency';
+import { defaultCurrencyCode, formatCurrencyCode, currencyByCode } from '../../engine/currency';
 import type { Table, Measure, Relationship, Value } from '../../engine/types';
 import { isError } from '../../engine/types';
 import { keyOf, type ColType } from '../../engine/model';
@@ -362,10 +362,14 @@ function TableDetails({ table }: { table: Table }) {
                 </td>
                 <td className="px-3 py-1.5">
                   {c.type === 'text' ? <span className="text-xs text-slate-400" title="Number formats only apply to numbers and dates">Text</span> : (
-                  <select className="max-w-[220px] rounded border border-slate-200 bg-white px-1 py-0.5 text-xs" title={c.fmt && c.fmt !== 'General' ? `Excel format code: ${c.fmt}` : undefined} value={COLUMN_FORMATS.find(f => (f.code === 'CUR' ? c.fmt?.includes(currency) && !/;/.test(c.fmt) : f.code === c.fmt))?.code ?? ''} onChange={e => s().setColumnFormat(table.id, c.name, e.target.value === 'CUR' ? `"${currency}"#,##0.00` : e.target.value)}>
+                  <select className="max-w-[220px] rounded border border-slate-200 bg-white px-1 py-0.5 text-xs" title={c.fmt && c.fmt !== 'General' ? `Excel format code: ${c.fmt}` : undefined} value={COLUMN_FORMATS.find(f => (f.code === 'CUR' ? !!formatCurrencyCode(c.fmt) && !/;/.test(c.fmt ?? '') : f.code === c.fmt))?.code ?? ''} onChange={e => s().setColumnFormat(table.id, c.name, e.target.value === 'CUR' ? `"${currency}"#,##0.00` : e.target.value)}>
                     <option value="">{describeFormat(c.fmt)}</option>
-                    {COLUMN_FORMATS.map(f => <option key={f.code} value={f.code}>{f.code === 'CUR' ? `${f.label} (${currency})` : f.label}</option>)}
+                    {COLUMN_FORMATS.map(f => <option key={f.code} value={f.code}>{f.code === 'CUR' ? `${f.label} (${currencyByCode(formatCurrencyCode(c.fmt) ?? '')?.symbol.trim() ?? currency})` : f.label}</option>)}
                   </select>)}
+                  {c.type === 'number' && (
+                    <CurrencySelect compact none="No currency" label={`Currency of ${c.name}`} className="ml-1 !h-6 !w-[116px] align-middle" value={formatCurrencyCode(c.fmt) ?? ''}
+                      onChange={code => (code ? s().setColumnCurrency(table.id, c.name, code, c.fmt) : s().setColumnFormat(table.id, c.name, '#,##0.00'))} />
+                  )}
                 </td>
                 <td className="px-3 py-1.5 text-right tabular-nums text-slate-600">{c.distinct === null ? <span className="animate-pulse text-slate-300">…</span> : c.distinct.toLocaleString()}</td>
                 <td className={cx('px-3 py-1.5 text-right tabular-nums', c.blanks ? 'text-amber-700' : 'text-slate-400')}>{c.blanks === null ? <span className="animate-pulse text-slate-300">…</span> : c.blanks.toLocaleString()}</td>

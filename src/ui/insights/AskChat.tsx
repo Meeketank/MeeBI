@@ -25,7 +25,7 @@ import { PrepReportView, isPrepOutput } from '../data/PrepReportView';
 interface Msg { id: number; question: string; reply: Reply | null; readAs?: string; made?: string }
 
 /** A sentence that asks for something to be made, not just answered. */
-const MAKE = /^\s*(?:please\s+|can\s+you\s+|could\s+you\s+)?(?:make|create|build|add|insert|draw|put|plot|design|set\s+up|generate)\b|^\s*page\s*\d|\b(?:kpi\s+cards?|slicers?)\s*:/i;
+const MAKE = /^\s*(?:please\s+|can\s+you\s+|could\s+you\s+)?(?:make|create|build|add|insert|draw|put|plot|design|set\s+up|generate)\b|^\s*page\s*\d|\b(?:kpi\s+cards?|slicers?)\s*:|^\s*[-*•]?\s*(?:(?:clustered|stacked|100%)\s+)*(?:bar|column|line|area|pie|donut|(?:filled\s+)?map|table|matrix|scatter(?:\s+plot)?|combo|treemap|funnel|gauge|waterfall|ribbon|line\s+(?:and|&)\s+(?:clustered|stacked)\s+column)(?:\s+chart)?\s*:/i;
 
 /** The conversation, kept while the workbook stays open (closing Ask does not lose it). */
 const useChat = create<{ wbId: string; msgs: Msg[] }>(() => ({ wbId: '', msgs: [] }));
@@ -167,7 +167,12 @@ function Exchange({ m, onClose, onAsk }: { m: Msg; onClose: () => void; onAsk: (
     if (!s.wb.reports.length) s.addReport(); else if (!s.activeReportId) s.setActiveReport(s.wb.reports[0].id);
     s.setView('report');
     const { id: _id, layout: _l, ...rest } = preview; void _id; void _l;
-    s.addVisual(rest);
+    // "top 10" or "bottom 10" becomes a Top N filter on the visual, as in Power BI's Filters pane
+    const { topN, ...plain } = rest;
+    const asFilter = topN && plain.category[0] && plain.values[0] && !plain.filters.some(f => f.topN)
+      ? { ...plain, filters: [...plain.filters, { field: plain.category[0], topN: { n: Math.abs(topN), by: plain.values[0], ...(topN < 0 ? { bottom: true } : {}) } }] }
+      : rest;
+    s.addVisual(asFilter);
     s.toast('Added to the report. Change it anytime in the pane on the right.', 'success');
     onClose();
   };

@@ -331,3 +331,27 @@ export function swapCurrency<W extends { settings: { currency: string; currencyC
   const swapped = swapFormatsDeep(rest, symbol);
   return { ...swapped, settings: { ...settings, currency: symbol.trim(), currencyCode: cur?.code ?? code.toUpperCase() } } as unknown as W;
 }
+
+/** The currency a number format shows ("USD" for "$"#,##0.00), or null when it shows none. */
+export function formatCurrencyCode(fmt?: string): string | null {
+  if (!fmt) return null;
+  const parsed = parseCurrencyFormat(fmt);
+  if (parsed) return parsed.code;
+  const bare = /\[\$([^\]-]+)|(?<!\\)([₹$€£¥₩₽₺₦₱₫₪৳₴₸₿])/.exec(fmt.split(';')[0].replace(/"[^"]*"/g, ''));
+  const sym = bare?.[1] ?? bare?.[2];
+  return sym ? currencyForSymbol(sym)?.code ?? null : null;
+}
+
+/** Column references in a DAX formula, as "table|column" (table is '' when not named). */
+function columnRefs(formula: string): string[] {
+  const out: string[] = [];
+  const re = /('(?:[^']|'')+'|[A-Za-z_][\w.]*)?\[([^\]]+)\]/g;
+  for (let m; (m = re.exec(formula)); ) out.push(`${(m[1] ?? '').replace(/^'|'$/g, '').replace(/''/g, "'").toLowerCase()}|${m[2].toLowerCase()}`);
+  return out;
+}
+
+/** Does a measure only add up one column (SUM(Orders[Sales]))? Then it shows that column's currency. */
+export function measureOfColumn(formula: string, table: string, column: string): boolean {
+  const refs = columnRefs(formula);
+  return refs.length > 0 && refs.every(r => r === `${table.toLowerCase()}|${column.toLowerCase()}`);
+}
