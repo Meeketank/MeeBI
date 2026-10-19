@@ -10,7 +10,7 @@ import { serialToParts, compareValues, toNumber, dateToSerial } from './values';
 import { evaluate, Matrix, scalar, type EvalContext, type Result } from './formula/evaluator';
 import { registry } from './formula/functions';
 import { parseCached } from './calc';
-import { FormulaSyntaxError, type Node } from './formula/parser';
+import { FormulaSyntaxError, isFormula, type Node } from './formula/parser';
 import { daxToFormula } from './dax';
 import { calendarRows, modelDateRange, wholeYears, fiscalStart } from './calendar';
 import { ITEM_SPLIT } from './conditions';
@@ -252,9 +252,13 @@ export class Model {
       else if (bools > texts) type = 'bool';
       cols.push(col); types.push(type); formats.push(fmt);
     }
+    // rows left over under the data (a blank line, formulas filled down past the last record, or a
+    // totals line) are not records: charts, cards and counts leave them out instead of showing a "(Blank)" group
+    const kept = t.big ? n : recordRows(info.sheet.rows, t, cols, types);
+    if (kept < n) for (let k = 0; k < cols.length; k++) cols[k] = cols[k].slice(0, kept);
     const colIndex = new Map<string, number>();
     info.headers.forEach((h, i) => { colIndex.set(h.toLowerCase(), i); if (!colIndex.has(h.trim().toLowerCase())) colIndex.set(h.trim().toLowerCase(), i); });
-    const ds: Dataset = { table: t, headers: info.headers, cols, types, formats, rowCount: n, colIndex };
+    const ds: Dataset = { table: t, headers: info.headers, cols, types, formats, rowCount: kept, colIndex };
     this.cache.set(tableId, { gen: this.engine.generation, wb: this.wb, ds });
     return ds;
   }
@@ -1475,3 +1479,44 @@ export const COND_LABEL: Record<CondOp, string> = {
   blank: 'is blank', notBlank: 'is not blank', top10: 'top 10', aboveAvg: 'above average', belowAvg: 'below average',
   duplicate: 'duplicate values', unique: 'unique values', bottom10: 'bottom 10', top10pct: 'top 10%', bottom10pct: 'bottom 10%',
 };
+
+const blankValue = (v: Value) => v === null || v === undefined || v === '' || (typeof v === 'string' && !v.trim());
+
+/**
+ * How many of a table's rows are records. Trailing rows are dropped when nothing is typed in them
+ * (cells are empty, or hold only formulas filled down that give nothing, zero or an error) or when the
+ * last one is a totals line: no text but a "Total" label, and its numbers are the sum or average of the
+ * column above.
+ */
+export function recordRows(rows: unknown[][], t: Table, cols: Value[][], types: string[]): number {
+  let n = cols[0]?.length ?? 0;
+  const raw = (i: number, k: number) => rows[t.headerRow + 1 + i]?.[t.c1 + k];
+  const emptyRow = (i: number) => {
+    for (let k = 0; k < cols.length; k++) {
+      const r = raw(i, k), v = cols[k][i];
+      if (isFormula(r)) { if (!(blankValue(v) || v === 0 || v === false || isError(v))) return false; }
+      else if (!blankValue(v)) return false;
+    }
+    return true;
+  };
+  while (n > 0 && emptyRow(n - 1)) n--;
+  if (n > 2) {
+    const i = n - 1;
+    let numbers = 0, sums = 0, label = false, blankText = 0, ok = true;
+    for (let k = 0; k < cols.length && ok; k++) {
+      const v = cols[k][i];
+      if (blankValue(v) || (isFormula(raw(i, k)) && (v === 0 || isError(v)))) { if (types[k] === 'text') blankText++; continue; }
+      if (typeof v === 'string') { ok = label = /^(grand\s+)?totals?:?$/i.test(v.trim()); continue; }
+      if (typeof v !== 'number' || types[k] !== 'number') { ok = false; continue; }
+      let sum = 0, count = 0;
+      for (let j = 0; j < i; j++) { const x = cols[k][j]; if (typeof x === 'number') { sum += x; count++; } }
+      const near = (a: number) => Math.abs(a - v) <= Math.max(1e-9, Math.abs(a) * 1e-6);
+      numbers++;
+      if (count > 1 && near(sum)) sums++;
+      else if (!(count > 1 && near(sum / count))) ok = false;
+    }
+    // a lone column of numbers can end in a value that happens to equal the ones above it added up
+    if (ok && numbers > 0 && sums > 0 && (label || blankText > 0 || sums > 1)) n--;
+  }
+  return n;
+}

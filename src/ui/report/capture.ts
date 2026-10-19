@@ -82,3 +82,33 @@ export async function exportPdf(count: number, show: (i: number) => Promise<HTML
   const bytes = buildPdf(images, name);
   downloadBlob(new Blob([bytes as BlobPart], { type: 'application/pdf' }), `${safe(name)}.pdf`);
 }
+
+/**
+ * Save finished document pages (each already drawn at its paper size) as one PDF: every page is
+ * pictured exactly as it shows on screen and fills a PDF page of the same size, so the file matches
+ * the preview whatever browser or phone makes it.
+ */
+export async function exportPagesPdf(pages: { node: HTMLElement; widthMm: number; heightMm: number }[], name: string, onProgress?: (i: number) => void) {
+  const images: PdfImage[] = [];
+  const pt = (mm: number) => (mm * 72) / 25.4;
+  await withoutAnimation(async () => {
+    await settle(150);
+    // Safari sometimes leaves the charts out of the first picture it takes; a throwaway first picture fixes it
+    if (pages.length && /AppleWebKit/.test(navigator.userAgent) && !/Chrome|Chromium|Android/.test(navigator.userAgent)) {
+      try { await toCanvas(pages[0].node, await options(pages[0].node, '#ffffff')); } catch { /* the real pass reports any error */ }
+    }
+    for (let i = 0; i < pages.length; i++) {
+      onProgress?.(i);
+      const { node, widthMm, heightMm } = pages[i];
+      const opts = await options(node, '#ffffff');
+      // the page's screen frame (shadow, border, rounded corners, gap below) is not part of the paper
+      const canvas = await toCanvas(node, { ...opts, pixelRatio: 2, style: { margin: '0', border: 'none', borderRadius: '0', boxShadow: 'none', transform: 'none' } });
+      images.push({ ...(await jpegOf(canvas)), page: { w: pt(widthMm), h: pt(heightMm) } });
+      // let the screen breathe between pages on a phone
+      await new Promise(r => setTimeout(r, 0));
+    }
+  });
+  if (!images.length) throw new Error('There was nothing to export.');
+  const bytes = buildPdf(images, name);
+  downloadBlob(new Blob([bytes as BlobPart], { type: 'application/pdf' }), `${safe(name)}.pdf`);
+}

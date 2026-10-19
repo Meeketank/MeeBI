@@ -32,6 +32,7 @@ import { usePlayAxis } from './PlayAxis';
 import { ButtonFrame, ButtonFormat, SelectionPane, BookmarksPane, bookmarkItems, buttonText, BUTTON_PRESETS } from './ReportNav';
 import { useReportUi, usePerfProbe } from './perf';
 import { FiltersPane, PerfPane, MobileCanvas, PhonePage } from './ViewPanes';
+import { useLongPress, NO_CALLOUT } from '../longPress';
 // picture and PDF making loads only when someone exports
 const capture = () => import('./capture');
 
@@ -118,6 +119,8 @@ export function ReportView() {
     return () => { window.removeEventListener('keydown', key); document.removeEventListener('fullscreenchange', fs); };
   }, [presenting]); // eslint-disable-line react-hooks/exhaustive-deps
   const [pageMenu, setPageMenu] = useState<{ x: number; y: number; id: string } | null>(null);
+  // phones have no right click: holding a finger on a page tab opens the same menu (rename, delete…)
+  const holdPage = useLongPress();
   // pages picked with Shift-click (a run) or Ctrl-click (one at a time), besides the open page
   const [pickedPages, setPickedPages] = useState<string[]>([]);
   const [showMe, setShowMe] = useState(false);
@@ -517,11 +520,13 @@ export function ReportView() {
             }}
             style={presenting ? { background: theme.card, borderColor: theme.border } : { background: '#f8fafc', borderColor: '#e2e8f0' }}>
             {shownPages.map(p => (
-              <button type="button" key={p.id} data-page-id={p.id} aria-selected={p.id === page.id || picked.includes(p.id)} onClick={e => pickPage(e, p.id)} onContextMenu={e => { if (presenting) return; e.preventDefault(); if (!picked.includes(p.id)) setPickedPages([]); setPageMenu({ x: e.clientX, y: e.clientY, id: p.id }); }}
+              <button type="button" key={p.id} data-page-id={p.id} aria-selected={p.id === page.id || picked.includes(p.id)}
+                {...(presenting ? {} : holdPage((x, y) => { if (!picked.includes(p.id)) setPickedPages([]); setPageMenu({ x, y, id: p.id }); }))}
+                onClick={e => pickPage(e, p.id)} onContextMenu={e => { if (presenting) return; e.preventDefault(); if (!picked.includes(p.id)) setPickedPages([]); setPageMenu({ x: e.clientX, y: e.clientY, id: p.id }); }}
                 onDoubleClick={async () => { if (presenting) return; const n = await askText('Page name', p.name); if (n?.trim()) s().updateReport(report.id, r => ({ ...r, pages: r.pages.map(x => (x.id === p.id ? { ...x, name: n.trim() } : x)) }), 'Rename page'); }}
                 title={p.tooltip ? 'Tooltip page' : p.drillThrough ? 'Drill-through page' : p.hidden ? 'Hidden when presenting' : presenting ? undefined : 'Shift-click or Ctrl-click to pick several pages; Delete removes the picked pages'}
                 className={cx('flex shrink-0 items-center gap-1.5 whitespace-nowrap border-r px-4 text-[13px]', p.id === page.id ? 'font-semibold' : 'opacity-80 hover:opacity-100')}
-                style={{ borderColor: presenting ? theme.border : '#e2e8f0', color: p.id === page.id ? (presenting ? theme.accent : '#1d4ed8') : (presenting ? theme.muted : '#475569'), background: p.id === page.id ? (presenting ? theme.background : '#ffffff') : !presenting && picked.length > 1 && picked.includes(p.id) ? '#dbeafe' : undefined, boxShadow: p.id === page.id ? `inset 0 -2px 0 ${presenting ? theme.accent : '#2563eb'}` : undefined }}>
+                style={{ ...(presenting ? {} : NO_CALLOUT), borderColor: presenting ? theme.border : '#e2e8f0', color: p.id === page.id ? (presenting ? theme.accent : '#1d4ed8') : (presenting ? theme.muted : '#475569'), background: p.id === page.id ? (presenting ? theme.background : '#ffffff') : !presenting && picked.length > 1 && picked.includes(p.id) ? '#dbeafe' : undefined, boxShadow: p.id === page.id ? `inset 0 -2px 0 ${presenting ? theme.accent : '#2563eb'}` : undefined }}>
                 {p.tooltip && <MessageCircle className="h-3.5 w-3.5" />}
                 {p.drillThrough && <ArrowDownToLine className="h-3.5 w-3.5" />}
                 {p.hidden && <EyeOff className="h-3.5 w-3.5" />}
