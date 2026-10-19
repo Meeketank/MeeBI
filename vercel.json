@@ -10,5 +10,8 @@
     { "source": "/recent", "destination": "/" },
     { "source": "/recent/:path*", "destination": "/" },
     { "source": "/((?!api/|assets/).*)", "destination": "/" }
-  ]
+  ],
+  "git": {
+    "deploymentEnabled": { "claude/*": false }
+  }
 }
