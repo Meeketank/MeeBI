@@ -565,7 +565,9 @@ function ChartVisual({ v, res, hl, lines, fmt, compact, cross, onCross, onPointM
     }
     if (!mini) applyAnalytics(opts, v, { y: stacked ? categories.map((_, i) => datasets.reduce((a, d) => a + (d.type === 'line' && combo ? 0 : d.data[i] ?? 0), 0)) : datasets.filter(d => !ownAxis || d.type !== 'line').flatMap(d => d.data.filter((x): x is number => x !== null)) }, horizontal ? 'x' : 'y', n => (pct ? `${Math.round(n)}%` : compact(n)));
     const d = { labels, datasets: styled } as unknown as ChartData<'bar'>;
-    chart = isLine ? <Line ref={chartRef as never} data={d as unknown as ChartData<'line'>} options={opts as ChartOptions<'line'>} /> : <Bar ref={chartRef as never} data={d} options={opts as ChartOptions<'bar'>} />;
+    // a dataset that turns from bars to a line (a field moved between wells) needs a fresh chart
+    const shape = styled.map(x => x.type).join() + (ownAxis ? '|y1' : '');
+    chart = isLine ? <Line key={shape} ref={chartRef as never} data={d as unknown as ChartData<'line'>} options={opts as ChartOptions<'line'>} /> : <Bar key={shape} ref={chartRef as never} data={d} options={opts as ChartOptions<'bar'>} />;
   }
   return (
     <div className="flex h-full flex-col">
