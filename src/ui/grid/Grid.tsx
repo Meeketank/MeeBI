@@ -1726,7 +1726,7 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
   const clipFor = (r: number, c: number): React.CSSProperties => ({ clipPath: `inset(${r < fr ? 0 : hh + FH}px 0 0 ${c < fc ? 0 : hw + FW}px)` });
 
   return (
-    <div className="relative min-h-0 flex-1 select-none bg-white" onContextMenu={e => {
+    <div data-own-long-press="" className="relative min-h-0 flex-1 select-none bg-white" onContextMenu={e => {
       e.preventDefault();
       if (rightFillRef.current || (e.target as HTMLElement).dataset.fill) return;   // a right-drag on the fill handle gets the fill menu instead
       if ((e.target as HTMLElement).closest('[data-noselect]')) return;

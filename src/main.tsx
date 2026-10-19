@@ -11,11 +11,14 @@ import { useStore } from './store/store';
 import { useUi } from './store/ui';
 import { initPlatform } from './desktop';
 import { loadDictionary } from './engine/english';
+import { installLongPress } from './ui/longPress';
 
 // test hook: lets automated browser checks inspect state (development builds only)
 if (import.meta.env.DEV) Object.assign(window, { __meebi: { store: useStore, ui: useUi } });
 
 initPlatform();
+// iPhone and iPad have no right click: a finger held on something opens its menu instead
+installLongPress();
 
 // background work that fails (a query, a file read, a lazy-loaded part) says so once instead of failing silently
 let lastErr = '', lastAt = 0;
