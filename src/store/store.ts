@@ -52,8 +52,13 @@ export type ColumnTransform = 'trim' | 'upper' | 'lower' | 'proper' | 'toNumber'
 /** Pivots and report visuals that use a renamed column follow it to its new name. */
 export function renameFieldRefs(wb: Workbook, tableId: string, oldName: string, newName: string): Workbook {
   const fix = (f: import('../engine/types').FieldRef) => (f.table === tableId && f.column?.toLowerCase() === oldName.toLowerCase() ? { ...f, column: newName } : f);
+  const same = (k: string) => k.toLowerCase() === oldName.toLowerCase();
+  const rekey = <T,>(m: Record<string, T> | undefined, val?: (v: T) => T) => (m ? Object.fromEntries(Object.entries(m).map(([k, v]) => [same(k) ? newName : k, val ? val(v) : v])) : m);
   return {
     ...wb,
+    // column properties (Summarize by, Sort by column, data type) and hierarchy levels follow the new name
+    tables: wb.tables.map(t => (t.id !== tableId || !(t.summarizeBy || t.sortBy || t.columnTypes) ? t : { ...t, summarizeBy: rekey(t.summarizeBy), sortBy: rekey(t.sortBy, v => (same(v) ? newName : v)), columnTypes: rekey(t.columnTypes) })),
+    hierarchies: wb.hierarchies?.map(h => (h.tableId === tableId ? { ...h, levels: h.levels.map(l => (same(l) ? newName : l)) } : h)),
     pivots: wb.pivots.map(p => ({ ...p, rows: p.rows.map(fix), cols: p.cols.map(fix), values: p.values.map(fix), filters: p.filters.map(x => ({ ...x, field: fix(x.field) })) })),
     reports: wb.reports.map(rep => ({ ...rep, pages: rep.pages.map(pg => ({ ...pg, filters: pg.filters.map(x => ({ ...x, field: fix(x.field) })), visuals: pg.visuals.map(v => ({ ...v, category: v.category.map(fix), series: v.series && fix(v.series), values: v.values.map(fix), secondary: v.secondary?.map(fix), filters: v.filters.map(x => ({ ...x, field: fix(x.field) })) })) })) })),
   };

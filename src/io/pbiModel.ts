@@ -205,6 +205,14 @@ export function buildModel(wb: Workbook, model: Model, projName: string): ModelB
     // the calendar's key is a date even when its cells carry no date format
     const key = t.dateTable ? cols.find(c => c.src.toLowerCase() === t.dateTable!.column.toLowerCase() && c.type === 'number') : undefined;
     if (key) Object.assign(key, { type: 'date', dataType: 'dateTime', int: false, format: 'dd-mm-yyyy', summarizeBy: 'none' });
+    // data types picked in the Data view (Decimal Number, Whole Number, Fixed decimal)
+    for (const [colName, dt] of Object.entries(t.columnTypes ?? {})) {
+      const c = cols.find(x => x.src.toLowerCase() === colName.toLowerCase());
+      if (!c || c.type !== 'number') continue;
+      if (dt === 'whole' && c.int) c.dataType = 'int64';
+      else if (dt === 'decimal' || dt === 'percent') Object.assign(c, { int: false, dataType: 'double' });
+      else if (dt === 'currency') Object.assign(c, { int: false, dataType: 'decimal' });
+    }
     formulaCols.set(t.id, fcols);
     const out: TableOut = { id: t.id, name, source: t.name, cols, calc: [], measures: [], hierarchies: [], rows: [], load: 'embedded', isDate: !!t.dateTable };
     tables.push(out);
@@ -296,6 +304,19 @@ export function buildModel(wb: Workbook, model: Model, projName: string): ModelB
     for (const c of t.cols) if (c.type === 'number') c.summarizeBy = 'none';
     const levels = ['Year', 'Quarter', 'MonthName', key.src].map(col).filter((c): c is ColOut => !!c);
     if (levels.length >= 2) t.hierarchies.push({ name: 'Calendar', levels: levels.map(c => ({ name: c.src === 'MonthName' ? 'Month' : c.name, column: c.name })) });
+  }
+
+  // ── column properties set in the Data view: Summarize by, Sort by column, and the model's hierarchies ──
+  const SUMMARIZE: Record<string, string> = { none: 'none', sum: 'sum', average: 'average', count: 'count', distinctCount: 'distinctCount', min: 'min', max: 'max' };
+  for (const t of tables) {
+    const wt = wb.tables.find(x => x.id === t.id)!;
+    const col = (n: string) => t.cols.find(c => c.src.toLowerCase() === n.toLowerCase());
+    for (const [n, how] of Object.entries(wt.summarizeBy ?? {})) { const c = col(n); if (c && SUMMARIZE[how]) c.summarizeBy = SUMMARIZE[how]; }
+    for (const [n, by] of Object.entries(wt.sortBy ?? {})) { const c = col(n), b = col(by); if (c && b && c !== b) c.sortBy = b.name; }
+    for (const h of (wb.hierarchies ?? []).filter(x => x.tableId === t.id)) {
+      const lv = h.levels.map(col).filter((c): c is ColOut => !!c);
+      if (lv.length >= 2 && !t.hierarchies.some(x => x.name.toLowerCase() === h.name.toLowerCase()) && !col(h.name) && !t.measures.some(m => m.name.toLowerCase() === h.name.toLowerCase())) t.hierarchies.push({ name: h.name, levels: lv.map(c => ({ name: c.name, column: c.name })) });
+    }
   }
 
   // ── measures, written as DAX ──

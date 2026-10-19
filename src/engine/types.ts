@@ -347,9 +347,18 @@ export interface Table {
   columnFolders?: Record<string, string>;
   /** made by a calculated table (DAX), refreshed from it when asked */
   calcTable?: string;
+  /** Summarize by, per column (Power BI's column property): 'none' is Don't summarize */
+  summarizeBy?: Record<string, ColumnSummarize>;
+  /** Sort by column: a column shown in the order of another one (Month by Month No) */
+  sortBy?: Record<string, string>;
+  /** Data type picked for a column (Decimal Number, Whole Number, Date...), used when exporting the model */
+  columnTypes?: Record<string, ColumnDataType>;
   /** A big table: its rows stay in DuckDB (the sheet holds only a preview) and visuals run there as SQL. */
   big?: BigTableRef;
 }
+
+export type ColumnSummarize = 'none' | 'sum' | 'average' | 'count' | 'distinctCount' | 'min' | 'max';
+export type ColumnDataType = 'decimal' | 'whole' | 'currency' | 'percent' | 'date' | 'datetime' | 'text' | 'bool';
 
 /** A pre-aggregated summary of a big table, grouped by some of its columns (dates at a level). */
 export interface AggregationDef {

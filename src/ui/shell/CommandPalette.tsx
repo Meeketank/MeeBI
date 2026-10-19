@@ -23,6 +23,7 @@ import { COMMON_CURRENCIES, currencyByCode, currencyFormat } from '../../engine/
 import { portalShield, dateStamp } from '../common';
 import { finishRecording } from './recording';
 import { translateMore } from '../../macros/more-english';
+import { isPrepBrief } from '../../store/prepBrief';
 import { SAMPLES } from '../../io/samples';
 import { insertSmartArt, openObjectDialog } from '../grid/SheetObjects';
 import { SMARTART_LAYOUTS } from '../../engine/smartart';
@@ -174,7 +175,10 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
     const scored = all.map(c => ({ c, s: Math.max(score(query, c.label), score(query, `${c.label} ${c.keywords ?? ''} ${c.group}`) - 2) })).filter(x => x.s >= 0).sort((a, b) => b.s - a.s).map(x => x.c).slice(0, 30);
     // automations, roles, hierarchies, help and samples said in plain English run straight away
     const more = query.length > 6 ? translateMore(query) : null;
-    if (more?.steps.length) scored.unshift({ id: 'do:more', group: 'Do it', label: more.steps.map(x => x.say).join('. '), hint: 'plain English', icon: <Play className="h-4 w-4" />, run: () => { void runMacro({ name: query, code: more.code }).then(r => { if (!r.ok) useStore.getState().toast(r.error ?? 'That did not work', 'error'); }); } });
+    // a data preparation brief: Ask does every step and shows the report
+    const brief = query.length > 20 ? isPrepBrief(query) : null;
+    if (brief) scored.unshift({ id: 'do:prep', group: 'Do it', label: `Prepare the data: ${brief.steps.filter(x => x.action.kind !== 'note').length} steps in Power Query and the Data view`, hint: 'with a report', icon: <Play className="h-4 w-4" />, run: () => useUi.getState().open('ask', { q: query }) });
+    else if (more?.steps.length) scored.unshift({ id: 'do:more', group: 'Do it', label: more.steps.map(x => x.say).join('. '), hint: 'plain English', icon: <Play className="h-4 w-4" />, run: () => { void runMacro({ name: query, code: more.code }).then(r => { if (!r.ok) useStore.getState().toast(r.error ?? 'That did not work', 'error'); }); } });
     // anything that reads like a question goes to "Ask your data"
     scored.push({ id: 'ask:q', group: 'Ask your data', label: `“${query}”`, hint: 'Answer it', icon: <MessageSquare className="h-4 w-4" />, run: () => useUi.getState().open('ask', { q: query }) });
     if (/^(show|what|which|how|top|total|average|sum|compare|trend|who|by\b)|\bby\b/i.test(query)) scored.unshift(scored.pop()!);
@@ -189,7 +193,10 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
       <div role="dialog" aria-label="Command palette" className="anim-rise w-full max-w-[640px] overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
         <div className="flex items-center gap-3 border-b border-slate-200 px-4">
           <Search className="h-4 w-4 text-slate-400" />
-          <input autoFocus value={q} onChange={e => setQ(e.target.value)} placeholder="Search anything, run a command, or ask a question…  (try “=xlookup”)"
+          <input autoFocus value={q} onChange={e => setQ(e.target.value)}
+            // a pasted brief keeps its lines (a one-line box would run them together): Ask does it
+            onPaste={e => { const text = e.clipboardData.getData('text'); if (/\n/.test(text) && isPrepBrief(text)) { e.preventDefault(); onClose(); setTimeout(() => useUi.getState().open('ask', { q: text }), 0); } }}
+            placeholder="Search anything, run a command, or ask a question…  (try “=xlookup”)"
             className="h-12 flex-1 bg-transparent text-[15px] text-slate-900 placeholder:text-slate-400 focus:outline-none"
             onKeyDown={e => {
               if (e.key === 'ArrowDown') { e.preventDefault(); setSel(i => Math.min(items.length - 1, i + 1)); }
