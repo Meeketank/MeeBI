@@ -39,8 +39,25 @@ function workbookStatistics() {
   s.toast(`Workbook statistics: ${parts.join(', ')}.`, 'info');
 }
 
+/**
+ * Where the pointer is over a sheet's cells. While it is, Ctrl+wheel, a touchpad pinch and Ctrl+= / Ctrl+-
+ * zoom the sheet toward the cell under the pointer; anywhere else they zoom the whole page, as the browser does.
+ */
+export const sheetPointer: { over: boolean; x: number; y: number; zoomAt: ((z: number, x: number, y: number) => void) | null } = { over: false, x: 0, y: 0, zoomAt: null };
+
+/** Ctrl+wheel or pinch over the cells: one notch of a mouse wheel is 10%, a pinch follows the fingers. */
+export function wheelZoom(e: WheelEvent): boolean {
+  if (!(e.ctrlKey || e.metaKey) || !sheetPointer.zoomAt) return false;
+  e.preventDefault();
+  const z = useUi.getState().zoom;
+  const notch = e.deltaMode !== 0 || Math.abs(e.deltaY) >= 50;
+  const next = notch ? z + (e.deltaY < 0 ? 0.1 : -0.1) : z * Math.exp(-e.deltaY * 0.01);
+  sheetPointer.zoomAt(next, e.clientX, e.clientY);
+  return true;
+}
+
 /** Handles the key when it is one of the app-wide shortcuts; true means it was used. */
-export function appShortcut(e: { key: string; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey: boolean; preventDefault(): void }): boolean {
+export function appShortcut(e: { key: string; code?: string; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey: boolean; preventDefault(): void }): boolean {
   const ctrl = e.ctrlKey || e.metaKey, k = e.key, lk = k.toLowerCase();
   const ui = useUi.getState(), st = useStore.getState();
   const done = (fn: () => void) => { e.preventDefault(); fn(); return true; };
@@ -66,9 +83,16 @@ export function appShortcut(e: { key: string; ctrlKey: boolean; metaKey: boolean
   if (ctrl && e.shiftKey && (lk === 'f' || lk === 'p')) return done(() => ui.open('formatCells'));
   if (ctrl && e.shiftKey && lk === 'g') return done(workbookStatistics);
   if (ctrl && !e.shiftKey && !e.altKey && lk === 'q') return done(() => ui.open('recommend'));
-  // zoom: zoom in/out sheet cells (preventing browser full-page zoom)
-  if (ctrl && (k === '=' || k === '+' || k === 'Add')) return done(() => ui.setZoom(Math.min(3, Math.round((ui.zoom + 0.1) * 10) / 10)));
-  if (ctrl && (k === '-' || k === '_' || k === 'Subtract')) return done(() => ui.setZoom(Math.max(0.4, Math.round((ui.zoom - 0.1) * 10) / 10)));
-  if (ctrl && (k === '0' || k === 'Numpad0')) return done(() => ui.setZoom(1));
+  // zoom the sheet toward the pointer: Ctrl+= and Ctrl+- while the pointer is over the cells (elsewhere the
+  // browser zooms the page), and Ctrl+Alt+= / Ctrl+Alt+- anywhere. Ctrl++ inserts cells, Ctrl+numpad- deletes them.
+  const zoomBy = (d: number) => done(() => {
+    const p = sheetPointer;
+    if (p.zoomAt && p.over) p.zoomAt(ui.zoom + d, p.x, p.y); else ui.setZoom(ui.zoom + d);
+  });
+  const numpad = !!e.code?.startsWith('Numpad');
+  if (ctrl && e.altKey && (k === '=' || k === '+' || k === 'Add')) return zoomBy(0.1);
+  if (ctrl && e.altKey && (k === '-' || k === '_' || k === 'Subtract')) return zoomBy(-0.1);
+  if (ctrl && !e.altKey && !e.shiftKey && !numpad && sheetPointer.over && sheetPointer.zoomAt && (k === '=' || k === '-')) return zoomBy(k === '=' ? 0.1 : -0.1);
+  if (ctrl && !e.shiftKey && (k === '0' || k === 'Numpad0')) return done(() => ui.setZoom(1));
   return false;
 }

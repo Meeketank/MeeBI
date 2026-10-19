@@ -293,6 +293,12 @@ const FIELDS: Record<TemplateKind, { key: keyof TemplateOptions; label: string; 
   depreciation: [{ key: 'cost', label: 'Asset cost', hint: '100000' }, { key: 'salvage', label: 'Salvage value', hint: '10000' }, { key: 'life', label: 'Useful life (years)', hint: '5' }, { key: 'macrsClass', label: 'MACRS class (3, 5, 7, 10, 15, 20)', hint: '5' }],
   threeStatement: [{ key: 'revenue', label: 'Revenue this year', hint: '1000' }, { key: 'growth', label: 'Revenue growth', hint: '10%', kind: 'pct' }],
   capTable: [{ key: 'exit', label: 'Exit value', hint: '30000000' }],
+  ratioAnalysis: [],
+  breakEven: [{ key: 'price', label: 'Selling price per unit', hint: '500' }, { key: 'variableCost', label: 'Variable cost per unit', hint: '300' }, { key: 'fixedCosts', label: 'Fixed costs', hint: '200000' }, { key: 'targetProfit', label: 'Target profit', hint: '100000' }, { key: 'units', label: 'Expected sales (units)', hint: '1500' }],
+  budgetVariance: [],
+  gstSummary: [],
+  receivablesAgeing: [{ key: 'asOf', label: 'Ageing as of', hint: '30-09-2026', kind: 'date' }],
+  capitalBudgeting: [{ key: 'investment', label: 'Initial investment', hint: '1000000' }, { key: 'discountRate', label: 'Discount rate', hint: '10%', kind: 'pct' }, { key: 'reinvestRate', label: 'Reinvestment rate (MIRR)', hint: '8%', kind: 'pct' }],
 };
 
 function TemplatesDialog({ onClose, initial }: { onClose: () => void; initial?: TemplateKind }) {
@@ -316,11 +322,11 @@ function TemplatesDialog({ onClose, initial }: { onClose: () => void; initial?: 
     onClose();
   };
   return (
-    <Modal title="Financial model templates" onClose={onClose} width={720} footer={<><Btn onClick={onClose}>Cancel</Btn><Btn variant="primary" onClick={create}>Create on a new sheet</Btn></>}>
+    <Modal title="Financial models and analysis templates" onClose={onClose} width={720} footer={<><Btn onClick={onClose}>Cancel</Btn><Btn variant="primary" onClick={create}>Create on a new sheet</Btn></>}>
       <div className="grid gap-4 sm:grid-cols-[230px_1fr]">
         <ul className="space-y-1">
-          {TEMPLATES.map(t => (
-            <li key={t.kind}><button type="button" onClick={() => { setKind(t.kind); setErr(null); }} className={cx('w-full rounded-md px-3 py-2 text-left text-sm', kind === t.kind ? 'bg-blue-50 font-medium text-blue-800 ring-1 ring-blue-200' : 'text-slate-700 hover:bg-slate-50')}>{t.title}</button></li>
+          {TEMPLATES.map((t, i) => (
+            <li key={t.kind}>{i > 0 && TEMPLATES[i - 1].group !== t.group && <div className="mb-1 mt-3 px-3 text-xs font-semibold uppercase tracking-wide text-slate-400">Analysis tools</div>}<button type="button" onClick={() => { setKind(t.kind); setErr(null); }} className={cx('w-full rounded-md px-3 py-2 text-left text-sm', kind === t.kind ? 'bg-blue-50 font-medium text-blue-800 ring-1 ring-blue-200' : 'text-slate-700 hover:bg-slate-50')}>{t.title}</button></li>
           ))}
         </ul>
         <div className="space-y-3">

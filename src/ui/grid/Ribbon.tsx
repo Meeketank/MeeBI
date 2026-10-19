@@ -147,6 +147,7 @@ export function Ribbon() {
     return () => window.removeEventListener('meebi:ribbon', h);
   }, []);
   const sheet = useStore(s => s.wb.sheets.find(x => x.id === s.activeSheetId) ?? s.wb.sheets[0]);
+  const sheetIsBig = useStore(s => s.wb.tables.some(t => t.big && t.sheetId === s.activeSheetId));
   const sel = useStore(s => s.selections[s.activeSheetId]);
   useStore(s => s.gen);
   const ui = useUi();
@@ -578,6 +579,7 @@ export function Ribbon() {
                 { label: 'Reset all page breaks', disabled: !sheet.pageSetup?.rowBreaks?.length && !sheet.pageSetup?.colBreaks?.length, onClick: () => s().resetPageBreaks() },
                 { divider: true },
                 { label: 'Page Break Preview', checked: ui.pageBreakPreview, onClick: () => ui.setPageBreakPreview(!ui.pageBreakPreview) },
+                { label: 'Page Layout view', checked: ui.pageLayoutView, disabled: sheetIsBig, onClick: () => ui.setPageLayoutView(!ui.pageLayoutView) },
               ]} />
               <Menu trigger={o => <MenuTrigger open={o} label="Print titles" icon={<Heading className="h-4 w-4" />} />} items={[0, 1, 2, 3].map(n => ({ label: n ? `Repeat the first ${n} row${n > 1 ? 's' : ''} on every page` : 'Don\'t repeat rows', checked: ps.repeatRows === n, onClick: () => setPage({ repeatRows: n }) }))} />
             </Group>
@@ -732,8 +734,9 @@ export function Ribbon() {
         {tab === 'View' && (
           <>
             <Group label="Workbook views">
-              <RibbonBig icon={<Grid3x3 className="h-4 w-4" />} label="Normal" active={!ui.pageBreakPreview} onClick={() => ui.setPageBreakPreview(false)} />
+              <RibbonBig icon={<Grid3x3 className="h-4 w-4" />} label="Normal" active={!ui.pageBreakPreview && !ui.pageLayoutView} onClick={() => { ui.setPageBreakPreview(false); ui.setPageLayoutView(false); }} />
               <RibbonBig icon={<SeparatorHorizontal className="h-4 w-4" />} label="Page Break Preview" title="See where the pages break; drag the blue lines to move them" active={ui.pageBreakPreview} onClick={() => ui.setPageBreakPreview(!ui.pageBreakPreview)} />
+              <RibbonBig icon={<FileText className="h-4 w-4" />} label="Page Layout" title="See the sheet on its printed pages, with margins, header and footer" active={ui.pageLayoutView} onClick={() => { if (sheetIsBig) { useStore.getState().toast('A big table prints from Page Break Preview: Page Layout lays out ordinary sheets.', 'info'); ui.setPageBreakPreview(true); return; } ui.setPageLayoutView(!ui.pageLayoutView); }} />
               <RibbonBig icon={<LayoutTemplate className="h-4 w-4" />} label={`Custom views${(sheet.views ?? []).length ? ` (${sheet.views!.length})` : ''}`} title="Save and show named views: hidden rows and columns, filter, zoom and selection" onClick={() => ui.open('customViews')} />
             </Group>
             <Group label="Window">

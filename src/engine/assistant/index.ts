@@ -186,7 +186,7 @@ function route(asked: string, q: string, model: Model, ctx: AskContext, last?: T
     /\b(how\s+many|number\s+of|count\s+(?:of)?|tally\s+(?:of)?|volume\s+(?:of)?|headcount\s*(?:of)?|quantify|total\s*(?:count|number|who|of)?)\b/i.test(q)
     || (plan?.values.some(v => v.agg === 'count' || v.agg === 'countDistinct') && !strongBusiness)
   );
-  const plannerFirst = planOk && (!strongBusiness || isDirectCount || !!plan!.records || (/\b(?:by|per|each|every|wise|according\s+to|as\s+per|based\s+on|grouped)\b/.test(q) && !plan!.assumedValue && !!plan!.dim && (plan!.op === 'breakdown' || plan!.op === 'rank')) || plan!.filters.some(f => f.op === 'between') || plan!.op === 'trend' || plan!.op === 'share' || plan!.op === 'correlate' || plan!.op === 'growth');
+  const plannerFirst = planOk && (!!plan!.having || !!(plan!.rate && (plan!.dim || plan!.filters.length)) || !strongBusiness || isDirectCount || !!plan!.records || (/\b(?:by|per|each|every|wise|according\s+to|as\s+per|based\s+on|grouped)\b/.test(q) && !plan!.assumedValue && !!plan!.dim && (plan!.op === 'breakdown' || plan!.op === 'rank')) || plan!.filters.some(f => f.op === 'between') || plan!.op === 'trend' || plan!.op === 'share' || plan!.op === 'correlate' || plan!.op === 'growth');
   if (plannerFirst) {
     const s = solvePlan(plan!, model);
     if (s) { if (strongBusiness) attachAnalyst(s, q, model); return s; }

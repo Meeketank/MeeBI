@@ -356,7 +356,8 @@ def(['WEIGHTEDAVG', 'WEIGHTED.AVERAGE', 'WAVG'], eager(a => {
   if (totalWeight === 0) return err('#DIV/0!');
   return cleanFloat(weightedSum / totalWeight);
 }));
-def(['DIVIDE', 'SAFE_DIVIDE', 'SAFEDIV'], eager(a => {
+def(['DIVIDE', 'SAFE_DIVIDE', 'SAFEDIV'], eager(args => lift(args, (...a) => {
+  const bad = a.find(x => isError(x)); if (bad !== undefined) return bad;
   if (a.length < 2) return err('#VALUE!');
   const num = typeof a[0] === 'number' ? a[0] : Number(a[0]);
   const den = typeof a[1] === 'number' ? a[1] : Number(a[1]);
@@ -364,16 +365,18 @@ def(['DIVIDE', 'SAFE_DIVIDE', 'SAFEDIV'], eager(a => {
   if (isNaN(num) || isNaN(den)) return err('#VALUE!');
   if (den === 0 || !isFinite(den)) return isNaN(alt) ? 0 : cleanFloat(alt);
   return cleanFloat(num / den);
-}));
-def(['PCTCHANGE', 'GROWTH_RATE'], eager(a => {
+})));
+def(['PCTCHANGE', 'GROWTH_RATE'], eager(args => lift(args, (...a) => {
+  const bad = a.find(x => isError(x)); if (bad !== undefined) return bad;
   if (a.length < 2) return err('#VALUE!');
   const oldVal = typeof a[0] === 'number' ? a[0] : Number(a[0]);
   const newVal = typeof a[1] === 'number' ? a[1] : Number(a[1]);
   if (isNaN(oldVal) || isNaN(newVal)) return err('#VALUE!');
   if (oldVal === 0) return err('#DIV/0!');
   return cleanFloat((newVal - oldVal) / oldVal);
-}));
-def('CAGR', eager(a => {
+})));
+def('CAGR', eager(args => lift(args, (...a) => {
+  const bad = a.find(x => isError(x)); if (bad !== undefined) return bad;
   if (a.length < 3) return err('#VALUE!');
   const startVal = typeof a[0] === 'number' ? a[0] : Number(a[0]);
   const endVal = typeof a[1] === 'number' ? a[1] : Number(a[1]);
@@ -381,23 +384,25 @@ def('CAGR', eager(a => {
   if (isNaN(startVal) || isNaN(endVal) || isNaN(periods)) return err('#VALUE!');
   if (startVal <= 0 || endVal < 0 || periods <= 0) return err('#NUM!');
   return cleanFloat(Math.pow(endVal / startVal, 1 / periods) - 1);
-}));
-def('MARGIN', eager(a => {
+})));
+def('MARGIN', eager(args => lift(args, (...a) => {
+  const bad = a.find(x => isError(x)); if (bad !== undefined) return bad;
   if (a.length < 2) return err('#VALUE!');
   const rev = typeof a[0] === 'number' ? a[0] : Number(a[0]);
   const cost = typeof a[1] === 'number' ? a[1] : Number(a[1]);
   if (isNaN(rev) || isNaN(cost)) return err('#VALUE!');
   if (rev === 0) return err('#DIV/0!');
   return cleanFloat((rev - cost) / rev);
-}));
-def('MARKUP', eager(a => {
+})));
+def('MARKUP', eager(args => lift(args, (...a) => {
+  const bad = a.find(x => isError(x)); if (bad !== undefined) return bad;
   if (a.length < 2) return err('#VALUE!');
   const rev = typeof a[0] === 'number' ? a[0] : Number(a[0]);
   const cost = typeof a[1] === 'number' ? a[1] : Number(a[1]);
   if (isNaN(rev) || isNaN(cost)) return err('#VALUE!');
   if (cost === 0) return err('#DIV/0!');
   return cleanFloat((rev - cost) / cost);
-}));
+})));
 def('SUMSQ', eager(a => sum(numbers(a).map(x => x * x))));
 def('SUMIF', eager(a => ifLegacy(a, v => sum(v))));
 def('SUMIFS', eager(a => ifsAggregate(a, true, v => sum(v))));

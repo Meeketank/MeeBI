@@ -5,7 +5,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, ArrowDownAZ, ArrowUpAZ, Check, ChevronDown, Download, Filter, FilterX, HardDrive, Layers, Link2, Pencil, Plus, RefreshCw, Search, Sigma, Sparkles, Trash2, X, Zap } from 'lucide-react';
-import { useStore, renameFieldRefs } from '../../store/store';
+import { useStore, renameFieldRefs, normalizeFormula, formulaError } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { Btn, ContextMenu, Popover, cx, type MenuItem } from '../common';
 import { askConfirm, askText } from '../ask';
@@ -43,14 +43,12 @@ import { objectPanes, gridViewport } from '../grid/objectPanes';
 import { fitRowHeights, withRowHeights } from '../grid/autofit';
 import { rememberCopied } from '../grid/clipboard';
 import { OutlineMark } from '../grid/ExcelTools';
-import { STATUS_BAR_WIDGETS, detectSelectionScope, type StatusBarWidgetDef, type SelectionScopeInfo } from '../grid/statusBarStats';
-import { SaveDynamicKpiModal } from '../grid/SaveDynamicKpiModal';
 import { readableOn } from '../../engine/color';
 import { validationAt, checkValidation, errorStyleOf } from '../../engine/validation';
 import { bigRules, bigRuleStats, bigCellFormat, bigFormulaText } from './bigCondFormat';
 import { currencyFormat, defaultCurrencyCode } from '../../engine/currency';
 import { insertChart } from '../grid/SheetCharts';
-import { appShortcut } from '../grid/appKeys';
+import { appShortcut, sheetPointer, wheelZoom } from '../grid/appKeys';
 import { measure } from '../grid/autofit';
 import type { BigEdit, CondFormat, CondOp } from '../../engine/types';
 import { cfTruthy } from '../grid/condFormat';
@@ -108,8 +106,14 @@ async function workOutCell(formula: string, table: Table, row: Raw[] | null, row
   // so DuckDB queries run over all millions of rows:
   text = text.split('"').map((part, k) => {
     if (k % 2 === 1) return part;
-    return part.replace(/(^|[^A-Za-z0-9_!])([A-Za-z]{1,7})(\d*):([A-Za-z]{1,7})(\d*)/g, (m, pre, c1Str, _r1Str, c2Str, _r2Str) => {
+    return part.replace(/(^|[^A-Za-z0-9_!])([A-Za-z]{1,7})(\d*):([A-Za-z]{1,7})(\d*)/g, (m, pre, c1Str, r1Str, c2Str, r2Str) => {
       if (c1Str.toUpperCase() !== c2Str.toUpperCase()) return m;
+      // only a range over every row is the whole column; G2:G10 stays as it is and is worked out on those rows
+      if (r1Str || r2Str) {
+        const a = parseInt(r1Str || '1', 10), b = parseInt(r2Str || '1', 10);
+        const firstData = table.headerRow + 2, lastData = table.headerRow + 1 + table.big!.rows;
+        if (!(Math.min(a, b) <= firstData && Math.max(a, b) >= lastData)) return m;
+      }
       const cIdx = lettersToCol(c1Str) - table.c1;
       if (cIdx < 0 || cIdx >= cols.length) return m;
       const colName = cols[cIdx].name;
@@ -122,7 +126,7 @@ async function workOutCell(formula: string, table: Table, row: Raw[] | null, row
   if (rowAtPos) {
     text = text.split('"').map((part, k) => {
       if (k % 2 === 1) return part;
-      return part.replace(/(^|[^A-Za-z0-9_!])([A-Za-z]{1,7})(\d+)(?![:A-Za-z0-9_])/g, (m, pre, cStr, rStr) => {
+      return part.replace(/(^|[^A-Za-z0-9_!:$])([A-Za-z]{1,7})(\d+)(?![:A-Za-z0-9_])/g, (m, pre, cStr, rStr) => {
         const cIdx = lettersToCol(cStr) - table.c1;
         if (cIdx < 0 || cIdx >= cols.length) return m;
         const sheetR = parseInt(rStr, 10);
@@ -430,6 +434,18 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
   const fitCols = async (cols: number[]) => {
     cols = cols.filter(k => k >= 0 && k < big.columns.length);
     if (!cols.length) return;
+    const fontOf = (k: number) => { const st = styleOf(k); return `${st?.i ? 'italic ' : ''}${st?.b ? 'bold ' : ''}${st?.fs ? Math.round(st.fs * 1.1) : 12}px ${st?.ff ? `"${st.ff}", ` : ''}"Inter Variable", Inter, system-ui, sans-serif`; };
+    const apply = (w: Record<number, number>) => useStore.getState().commit(cols.length > 1 ? 'AutoFit columns' : 'AutoFit column', wb => ({ ...wb, sheets: wb.sheets.map(sh => (sh.id === table.sheetId ? { ...sh, colWidths: { ...sh.colWidths, ...w } } : sh)) }));
+    // at once: fit what is loaded (the rows on and near the screen), so the click answers straight away
+    const quick: Record<number, number> = {};
+    for (const k of cols) {
+      const font = fontOf(k);
+      let w = measure(big.columns[k].name, 'bold 12px "Inter Variable", Inter, system-ui, sans-serif') + 44;
+      for (const pg of pages.current.values()) for (const row of pg.rows) { const v = row?.[k]; if (v !== null && v !== undefined) w = Math.max(w, measure(show(v as Raw, k), font) + 20); }
+      quick[table.c1 + k] = Math.min(800, Math.max(48, Math.ceil(w)));
+    }
+    apply(quick);
+    // then every row: DuckDB finds the longest values (a long file can take a moment)
     const { queryFrame } = await import('../../io/duck');
     const widths: Record<number, number> = {};
     for (const k of cols) {
@@ -441,9 +457,9 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
         const f = await queryFrame(`SELECT v FROM (SELECT ${c} AS v FROM ${t} WHERE ${c} IS NOT NULL ORDER BY length(CAST(${c} AS VARCHAR)) DESC LIMIT 40) UNION ALL SELECT max(${c}) FROM ${t} UNION ALL SELECT min(${c}) FROM ${t}`);
         for (const row of f.rows) if (row[0] !== null && row[0] !== undefined) w = Math.max(w, measure(show(row[0] as Raw, k), font) + 20);
       } catch { /* keep the heading's width */ }
-      widths[table.c1 + k] = Math.min(800, Math.max(48, Math.ceil(w)));
+      widths[table.c1 + k] = Math.max(quick[table.c1 + k], Math.min(800, Math.max(48, Math.ceil(w))));
     }
-    useStore.getState().commit(cols.length > 1 ? 'AutoFit columns' : 'AutoFit column', wb => ({ ...wb, sheets: wb.sheets.map(sh => (sh.id === table.sheetId ? { ...sh, colWidths: { ...sh.colWidths, ...widths } } : sh)) }));
+    if (Object.keys(widths).some(c => widths[+c] !== quick[+c])) apply(widths);
   };
   const startResize = (e: React.MouseEvent, j: number) => {
     e.preventDefault(); e.stopPropagation();
@@ -481,6 +497,35 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
     return { text: String(v) };
   };
   const show = (v: Raw, c: number, pos = -1) => showFull(v, c, pos).text;
+  // Formulas typed under the data (a total, a MAX...) stay formulas in those cells, as on a sheet:
+  // they are not added to the table as a row, and they are worked out again when the rows change.
+  const below = big.below ?? {};
+  const belowKey = (pos: number, col: number) => `${pos - total}:${col}`;
+  const [belowVals, setBelowVals] = useState<Record<string, Raw | CellError>>({});
+  const belowDeps = `${big.rows}|${bigVersion(big)}|${big.columns.map(c => c.name).join('\u0001')}|${JSON.stringify(big.below ?? {})}`;
+  useEffect(() => {
+    let dead = false;
+    const list = Object.entries(big.below ?? {});
+    if (!list.length) { setBelowVals({}); return; }
+    void (async () => {
+      const out: Record<string, Raw | CellError> = {};
+      for (const [k, f] of list) {
+        out[k] = await workOutCell(f, table, null, p => rowAt(p)?.r ?? null);
+        if (dead) return;
+        setBelowVals({ ...out });
+      }
+    })();
+    return () => { dead = true; };
+  }, [belowDeps]); // eslint-disable-line react-hooks/exhaustive-deps
+  const setBelow = (changes: Record<string, string | null>, what: string) => useStore.getState().commit(what, wb => ({
+    ...wb,
+    tables: wb.tables.map(t => {
+      if (t.id !== table.id || !t.big) return t;
+      const b = { ...(t.big.below ?? {}) };
+      for (const [k, f] of Object.entries(changes)) { if (f) b[k] = f; else delete b[k]; }
+      return { ...t, big: { ...t.big, below: Object.keys(b).length ? b : undefined } };
+    }),
+  }));
   const cssOf = (c: number, st: CellStyle | undefined = styleOf(c)): React.CSSProperties => {
     if (!st) return {};
     const line = (x?: string) => (x ? `1px solid ${x}` : undefined);
@@ -545,6 +590,49 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
   const wholeCols = !!rect && rect.r1 === 0 && rect.r2 >= total - 1 && !narrowed;
 
   // ── moving around ──
+  // Ctrl+wheel, a pinch or Ctrl+= / Ctrl+- over the cells zoom toward the cell under the pointer
+  const pendingZoom = useRef<{ left: number; y: number } | null>(null);
+  const zoomAt = (z: number, cx: number, cy: number) => {
+    const el = box.current;
+    if (!el) return;
+    const ui = useUi.getState();
+    const z0 = ui.zoom;
+    ui.setZoom(z);
+    const z1 = useUi.getState().zoom;
+    if (z1 === z0) return;
+    const r = el.getBoundingClientRect();
+    const ox = Math.max(0, cx - r.left - numW), oy = Math.max(0, cy - r.top - HEAD_H - FH);
+    const k = z1 / z0;
+    pendingZoom.current = { left: (el.scrollLeft + ox) * k - ox, y: (yTop + oy) * k - oy };
+  };
+  useLayoutEffect(() => {
+    const p = pendingZoom.current, el = box.current;
+    if (!p || !el) return;
+    pendingZoom.current = null;
+    el.scrollLeft = Math.max(0, p.left);
+    const room = scrollH - availH;
+    el.scrollTop = room > 0 ? Math.max(0, Math.min(1, (p.y - FH) / room)) * range : 0;
+  }, [zoom]); // eslint-disable-line react-hooks/exhaustive-deps
+  const zoomAtRef = useRef(zoomAt);
+  zoomAtRef.current = zoomAt;
+  const edgeRef = useRef([numW, HEAD_H]);
+  edgeRef.current = [numW, HEAD_H];
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const inCells = (e: MouseEvent) => { const r = el.getBoundingClientRect(), [w, h] = edgeRef.current; return e.clientX > r.left + w && e.clientY > r.top + h && e.clientX < r.right && e.clientY < r.bottom; };
+    const here = (z: number, x: number, y: number) => zoomAtRef.current(z, x, y);
+    const move = (e: MouseEvent) => { sheetPointer.over = inCells(e); sheetPointer.x = e.clientX; sheetPointer.y = e.clientY; sheetPointer.zoomAt = here; };
+    const leave = () => { sheetPointer.over = false; };
+    const wheel = (e: WheelEvent) => { if ((e.ctrlKey || e.metaKey) && inCells(e)) { sheetPointer.zoomAt = here; wheelZoom(e); } };
+    el.addEventListener('mousemove', move);
+    el.addEventListener('mouseleave', leave);
+    el.addEventListener('wheel', wheel, { passive: false });
+    return () => {
+      el.removeEventListener('mousemove', move); el.removeEventListener('mouseleave', leave); el.removeEventListener('wheel', wheel);
+      if (sheetPointer.zoomAt === here) { sheetPointer.zoomAt = null; sheetPointer.over = false; }
+    };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const scrollTo = (pos: number) => {
     const el = box.current;
     if (!el || pos < frozenRecs) return;
@@ -593,7 +681,7 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
     const blank = pos >= total || col >= big.columns.length;
     const r = pos < total ? rowAt(pos)?.r : null;
     if (!r && !blank) return;
-    const t = text ?? (r && col < big.columns.length ? show(r[col] ?? null, col, pos) : '');
+    const t = text ?? (r && col < big.columns.length ? show(r[col] ?? null, col, pos) : pos >= total ? below[belowKey(pos, col)] ?? '' : '');
     setEditing({ pos, col, text: t, caret: t.length, typed });
     setAcIdx(0);
   };
@@ -623,6 +711,7 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
     const cur = editingRef.current;
     if (!cur) return;
     editingRef.current = null;
+    pointSpan.current = null;
     const { pos, col, text } = cur;
     setEditing(null);
     box.current?.focus();
@@ -633,6 +722,8 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
   };
   /** Put text in a cell as typing it and pressing Enter would: a value, or a formula worked out for the row. */
   const applyText = async (pos: number, col: number, text: string) => {
+    // close what was left open, as Excel does: =SUM(A2:A9 is =SUM(A2:A9)
+    if (text.length > 1 && text[0] === '=') text = normalizeFormula(text);
     const newRow = pos >= total;
     const newCol = col >= big.columns.length;
     const at = newRow ? null : rowAt(pos);
@@ -640,6 +731,17 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
     if ((newRow || newCol) && text.trim() === '') return;
     const toast = useStore.getState().toast;
     const formula = text.startsWith('=') && text.trim().length > 1;
+    if (newRow) {
+      const key = belowKey(pos, col);
+      if (formula) {
+        const err = formulaError(text);
+        if (err) { toast(`${text}: ${err}`, 'error'); return; }
+        if (below[key] !== text) setBelow({ [key]: text }, 'Formula under the table');
+        return;
+      }
+      // a value typed over a formula under the data takes its place, as on a sheet
+      if (below[key] !== undefined) { setBelow({ [key]: null }, text.trim() === '' ? 'Clear cell' : 'Edit cell'); if (text.trim() === '') return; }
+    }
     if (formula && /\b(FXCONVERT|FXRATE|EXCHANGERATE|CURRENCYRATE|CONVERTCURRENCY|CURRENCYCONVERT)\(/i.test(text)) {
       const fx = useStore.getState().wb.fx;
       const isStale = !fx || (Date.now() - Date.parse(fx.at)) > 24 * 3600 * 1000;
@@ -835,6 +937,11 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
   };
   const clearBlock = async () => {
     if (!rect || !canEdit) return;
+    // formulas under the data in the block go too
+    const gone: Record<string, null> = {};
+    for (const k of Object.keys(below)) { const [d, j] = k.split(':').map(Number); if (total + d >= rect.r1 && total + d <= rect.r2 && j >= rect.c1 && j <= rect.c2) gone[k] = null; }
+    if (Object.keys(gone).length) setBelow(gone, 'Clear cells');
+    if (rect.r1 >= total) return;
     const c2 = Math.min(rect.c2, big.columns.length - 1);
     if (wholeCols && total > BLOCK_ROWS) {
       for (let j = rect.c1; j <= c2; j++) { const c = big.columns[j]; await changeBig(table.id, { op: 'fillColumn', col: c.name, type: c.type, value: null }, `Clear ${c.name}`); }
@@ -1048,7 +1155,9 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
   }, [isActive, table.sheetId]);
   // what the active cell holds, for the formula bar (the rows are in DuckDB, not in the sheet)
   const activeText = (() => {
-    if (!sel || sel.pos >= total || sel.col >= big.columns.length) return '';
+    if (sel && sel.pos >= total) return editing ? editing.text : below[belowKey(sel.pos, sel.col)] ?? '';
+    if (!sel || sel.col >= big.columns.length) return '';
+    if (editing && editing.pos === sel.pos && editing.col === sel.col) return editing.text;
     const r = rowAt(sel.pos)?.r;
     return r ? show(r[sel.col] ?? null, sel.col, sel.pos) : '';
   })();
@@ -1060,11 +1169,6 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
 
   // the sum, average, count, min and max of the block, as on a sheet's status bar (evaluated via DuckDB over all rows)
   const [blockStats, setBlockStats] = useState<{ count: number; nums: number; sum: number; min: number | null; max: number | null } | null>(null);
-  const [bigKpiModal, setBigKpiModal] = useState<{
-    widget: StatusBarWidgetDef;
-    scope: SelectionScopeInfo;
-    val: number | string | null;
-  } | null>(null);
 
   const rectKey = rect ? `${rect.r1},${rect.r2},${rect.c1},${rect.c2}|${version}` : '';
   useEffect(() => {
@@ -1123,6 +1227,15 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
     }, 150);
     return () => { live = false; clearTimeout(t); };
   }, [rectKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  // the numbers go to the status bar at the bottom, next to the zoom, as on any sheet
+  useEffect(() => {
+    if (!isActive) return;
+    useUi.getState().setBigSelStats(blockStats ? { sheetId: table.sheetId, ...blockStats } : null);
+  }, [isActive, blockStats, table.sheetId]);
+  useEffect(() => () => {
+    const cur = useUi.getState().bigSelStats;
+    if (cur?.sheetId === table.sheetId) useUi.getState().setBigSelStats(null);
+  }, [table.sheetId]);
 
   const onKey = (e: React.KeyboardEvent) => {
     if (editing) return;
@@ -1216,8 +1329,9 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
     if (mod && k === "'") { e.preventDefault(); copyAbove(); return; }
     if (mod && k === 'f') { e.preventDefault(); findBox.current?.focus(); findBox.current?.select(); return; }
     // Ctrl+- deletes the selected rows; Ctrl++ adds a row (or, with whole columns selected, a column)
-    if (mod && e.key === '-') { e.preventDefault(); if (rowSel) void deleteRows(rowSel.a, rowSel.b); else if (rect && !wholeCols) void deleteRows(rect.r1, Math.min(rect.r2, total - 1)); return; }
-    if (mod && (e.key === '+' || e.key === '=')) { e.preventDefault(); if (wholeCols) void addColumn('VARCHAR'); else void addRow(); return; }
+    // (plain Ctrl+= / Ctrl+- zoom; Ctrl+numpad- deletes rows, Ctrl++ adds one)
+    if (mod && e.key === '-' && e.code === 'NumpadSubtract') { e.preventDefault(); if (rowSel) void deleteRows(rowSel.a, rowSel.b); else if (rect && !wholeCols) void deleteRows(rect.r1, Math.min(rect.r2, total - 1)); return; }
+    if (mod && e.key === '+') { e.preventDefault(); if (wholeCols) void addColumn('VARCHAR'); else void addRow(); return; }
     if (e.altKey && e.key === '=') { e.preventDefault(); void autoSum(); return; }
     const step = Math.max(1, visible - 2);
     const moves: Record<string, [number, number]> = { ArrowDown: [1, 0], ArrowUp: [-1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1], PageDown: [step, 0], PageUp: [-step, 0] };
@@ -1260,7 +1374,7 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
       cellMenu({ preventDefault() {}, clientX: r.left + 8, clientY: r.bottom } as unknown as React.MouseEvent, sel.pos, sel.col);
       return;
     }
-    if (e.key === 'Escape') { setRowSel(null); setCorner(null); setCard(null); useUi.getState().setFormatPainter(null); return; }
+    if (e.key === 'Escape') { pointSpan.current = null; setRowSel(null); setCorner(null); setCard(null); useUi.getState().setFormatPainter(null); return; }
     if (e.key.length === 1 && !mod && !e.altKey) { e.preventDefault(); startEdit(sel.pos, sel.col, e.key); }
   };
   /** The active cell moves through the block (Enter, Tab), wrapping as on a sheet. */
@@ -1903,19 +2017,27 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
       </div>
     );
   };
-  const cellAt = (i: number, c: number, r: Raw[] | null, h: number): React.ReactNode => {
-    const v = r ? r[c] ?? null : null;
-    const spare = i >= total || c >= big.columns.length;
-    const here = sel?.pos === i && sel.col === c;
-    if (editing && editing.pos === i && editing.col === c) {
-      return (
-        <div key={c} className="relative shrink-0" style={{ width: widths[c], height: h }}>
+  /** The cell's editor. While its row is scrolled out of view (pointing at a range far above), it floats at the foot of the grid so typing goes on. */
+  // a range pointed at in a formula shows only while that formula is being typed
+  if (!editing && pointSpan.current) pointSpan.current = null;
+  const floatEdit = !!editing && !rowList.includes(editing.pos) && !frozenList.includes(editing.pos);
+  // the editor moves between its cell and the floating box as its row scrolls: keep typing in it
+  useLayoutEffect(() => {
+    const cur = editingRef.current, el = editBox.current;
+    if (!cur || !el || document.activeElement === el) return;
+    el.focus();
+    el.setSelectionRange(cur.caret, cur.caret);
+  }, [floatEdit]); // eslint-disable-line react-hooks/exhaustive-deps
+  const editorCell = (i: number, c: number, h: number, floating: boolean): React.ReactNode => {
+    if (!editing) return null;
+    return (
+        <div key={c} className="relative shrink-0" style={{ width: floating ? Math.max(widths[c] ?? 0, 360) : widths[c], height: h }}>
           <input ref={editBox} value={editing.text} aria-label={`Edit ${big.columns[c]?.name ?? 'a new column'}`} autoComplete="off" spellCheck={false}
             onChange={e => { if (!editingRef.current) return; pointSpan.current = null; setEditing({ ...editingRef.current, text: e.target.value, caret: e.target.selectionStart ?? e.target.value.length }); setAcIdx(0); setAcOff(false); }}
             onSelect={e => { const cur = editingRef.current, k = e.currentTarget.selectionStart ?? 0; if (cur && k !== cur.caret) setEditing({ ...cur, caret: k }); }}
             onKeyUp={e => { const cur = editingRef.current, k = e.currentTarget.selectionStart ?? 0; if (cur && k !== cur.caret) setEditing({ ...cur, caret: k }); }}
             onClick={e => { const cur = editingRef.current, k = e.currentTarget.selectionStart ?? 0; if (cur && k !== cur.caret) setEditing({ ...cur, caret: k }); }}
-            onBlur={() => void commitEdit(0)}
+            onBlur={e => { if (!e.currentTarget.isConnected) return; void commitEdit(0); }}
             onKeyDown={e => {
               if (showAc) {
                 if (e.key === 'ArrowDown') { e.preventDefault(); setAcIdx(k => (k + 1) % ac.items.length); return; }
@@ -2057,7 +2179,7 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
               className={cx(
                 'absolute left-0 z-30 flex flex-col gap-1 transition-all duration-150',
                 !showAc && 'pointer-events-auto select-none cursor-default',
-                (rowList.indexOf(i) > visible - 4 ? !dodged : dodged) ? 'bottom-full mb-1' : 'top-full mt-1'
+                (floating || rowList.indexOf(i) > visible - 4 ? !dodged : dodged) ? 'bottom-full mb-1' : 'top-full mt-1'
               )}
             >
               {showAc ? (
@@ -2076,29 +2198,45 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
             </div>
           )}
         </div>
-      );
-    }
+    );
+  };
+  const cellAt = (i: number, c: number, r: Raw[] | null, h: number): React.ReactNode => {
+    const v = r ? r[c] ?? null : null;
+    const spare = i >= total || c >= big.columns.length;
+    const hasBelow = i >= total && below[belowKey(i, c)] !== undefined;
+    const bv = hasBelow ? belowVals[belowKey(i, c)] : undefined;
+    const here = sel?.pos === i && sel.col === c;
+    if (editing && editing.pos === i && editing.col === c && !floatEdit) return editorCell(i, c, h, false);
     const look = r && !spare ? cellLook(c, v, i, r) : { css: {} as React.CSSProperties, st: styleAt(i, c), icon: undefined as { glyph: string; color: string } | undefined };
     const st = look.st;
     const key = keyOf(i, c);
     const note = sheetOf?.notes?.[key], thread = sheetOf?.comments?.[key], link = sheetOf?.links?.[key];
     const checkbox = !!st?.cb && !spare && typeKind(big.columns[c].type) === 'bool' && (typeof v === 'boolean' || v === null);
     const img = r && !spare && typeof v === 'string' && v.charCodeAt(0) === 61 ? cellImage(v, f => theEngine.evaluateFormula(f, table.sheetId, 0, 0)) : null;
-    const shown = r && !spare ? showFull(v, c, i) : { text: '' as string, color: undefined as string | undefined };
+    const shown: { text: string; color?: string } = r && !spare ? showFull(v, c, i)
+      : hasBelow ? (bv === undefined ? { text: '…' } : bv instanceof CellError ? { text: bv.code, color: '#b91c1c' } : showFull(bv, c, i))
+      : { text: '' };
     const issue = r && !spare && hasIssue(i, c, v);
-    const ha = st?.ha ?? (typeof v === 'number' ? 'right' : checkbox || typeof v === 'boolean' ? 'center' : 'left');
+    const ha = st?.ha ?? (typeof v === 'number' || typeof bv === 'number' ? 'right' : checkbox || typeof v === 'boolean' ? 'center' : 'left');
     const tall = h > ROW_H + 2;
     const align = st?.va === 'top' ? 'flex-start' : st?.va === 'middle' ? 'center' : st?.va === 'bottom' || tall ? 'flex-end' : 'center';
     const boxPx = Math.round(13 * zoom);
     const bg = look.css.background as string | undefined ?? st?.bg;
     const pt = pointSpan.current;
-    const isPointed = !!pt && i >= Math.min(pt.anchor.pos, pt.focus.pos) && i <= Math.max(pt.anchor.pos, pt.focus.pos) && c >= Math.min(pt.anchor.col, pt.focus.col) && c <= Math.max(pt.anchor.col, pt.focus.col);
+    const pr = pt ? { r1: Math.min(pt.anchor.pos, pt.focus.pos), r2: Math.max(pt.anchor.pos, pt.focus.pos), c1: Math.min(pt.anchor.col, pt.focus.col), c2: Math.max(pt.anchor.col, pt.focus.col) } : null;
+    const isPointed = !!pr && i >= pr.r1 && i <= pr.r2 && c >= pr.c1 && c <= pr.c2;
+    // one dashed box around the whole range, not a box around every cell
+    const pointEdge: React.CSSProperties | undefined = isPointed && pr ? {
+      borderTop: i === pr.r1 ? '2px dashed #2563eb' : undefined, borderBottom: i === pr.r2 ? '2px dashed #2563eb' : undefined,
+      borderLeft: c === pr.c1 ? '2px dashed #2563eb' : undefined, borderRight: c === pr.c2 ? '2px dashed #2563eb' : undefined,
+    } : undefined;
     return (
       <div key={c} data-col={c} data-active={here ? '1' : undefined} onMouseDown={e => cellDown(e, i, c)} onMouseEnter={e => hoverCell(e, i, c, !!(note || thread))} onMouseLeave={() => clearTimeout(hoverTimer.current)}
         onDoubleClick={() => { if (!checkbox) startEdit(i, c); }} onContextMenu={e => cellMenu(e, i, c)}
         title={note || thread ? undefined : link ? `${link}\nCtrl+click to open` : undefined}
-        className={cx('relative shrink-0 cursor-cell select-none overflow-hidden border-r border-slate-100 px-2', multi && inRect(i, c) && !here && 'bg-blue-100/60', typeof v === 'number' && 'tabular-nums', !r && 'text-slate-300', here && 'outline outline-2 -outline-offset-2 outline-blue-500', isPointed && 'outline outline-2 outline-dashed outline-blue-600 bg-blue-100/40 z-10')}
-        style={{ ...stick(c), width: widths[c], ...zs, display: hiddenCol(c) ? 'none' : 'flex', alignItems: align, justifyContent: ha === 'center' ? 'center' : ha === 'right' ? 'flex-end' : 'flex-start', ...(noGrid ? { borderRightColor: 'transparent' } : {}), ...look.css, color: r && !spare ? readableOn(shown.color ?? st?.fc, bg) : undefined }}>
+        className={cx('relative shrink-0 cursor-cell select-none overflow-hidden border-r border-slate-100 px-2', multi && inRect(i, c) && !here && 'bg-blue-100/60', (typeof v === 'number' || typeof bv === 'number') && 'tabular-nums', !r && !hasBelow && 'text-slate-300', hasBelow && 'font-semibold', here && 'outline outline-2 -outline-offset-2 outline-blue-500', isPointed && 'bg-blue-100/40')}
+        style={{ ...stick(c), width: widths[c], ...zs, display: hiddenCol(c) ? 'none' : 'flex', alignItems: align, justifyContent: ha === 'center' ? 'center' : ha === 'right' ? 'flex-end' : 'flex-start', ...(noGrid ? { borderRightColor: 'transparent' } : {}), ...look.css, color: (r && !spare) || hasBelow ? readableOn(shown.color ?? st?.fc, bg) : undefined }}>
+        {pointEdge && <span className="pointer-events-none absolute inset-0 z-10" style={pointEdge} />}
         {issue && <span className="pointer-events-none absolute left-0 top-0 h-0 w-0 border-r-[6px] border-t-[6px] border-r-transparent border-t-green-700" />}
         {note && !thread && <span className="pointer-events-none absolute right-0 top-0 h-0 w-0 border-l-[6px] border-t-[6px] border-l-transparent border-t-red-500" />}
         {thread && <span className={`pointer-events-none absolute right-0 top-0 h-0 w-0 border-l-[8px] border-t-[8px] border-l-transparent ${thread.resolved ? 'border-t-slate-400' : 'border-t-violet-600'}`} />}
@@ -2113,7 +2251,7 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
           <img src={img.src} alt={img.alt} title={img.alt || undefined} referrerPolicy="no-referrer" loading="lazy" draggable={false} className="m-auto block" style={imageCss(img, widths[c], h)} />
         ) : (
           <span className={cx('min-w-0', st?.wrap ? 'whitespace-pre-wrap break-words' : 'truncate')} style={st?.wrap ? { lineHeight: 1.25 } : { lineHeight: `${Math.min(h, ROW_H)}px` }}>
-            {r && c < big.columns.length ? shown.text : spare || open === false ? '' : '...'}
+            {(r && c < big.columns.length) || hasBelow ? shown.text : spare || open === false ? '' : '...'}
           </span>
         )}
       </div>
@@ -2218,9 +2356,9 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
         {canEdit && <Btn size="sm" onClick={() => void addRow()} title="Add an empty row at the end"><Plus className="h-3.5 w-3.5" />Row</Btn>}
         {canEdit && <Btn size="sm" onClick={() => void addColumn('VARCHAR')} title="Add a column at the end"><Plus className="h-3.5 w-3.5" />Column</Btn>}
         {canEdit && <Btn size="sm" onClick={() => void addFormulaColumn()} title="Add a column worked out by a formula for every row, such as =[Units]*[Price]"><Sigma className="h-3.5 w-3.5" />Formula</Btn>}
-        <Btn size="sm" onClick={() => useUi.getState().open('derivedKpi', { initialName: `${table.name}_KPI`, initialFormula: '' })} title="Create custom KPI or smart formula over this table"><Sparkles className="h-3.5 w-3.5 text-violet-600" />KPI / Formula</Btn>
+        <Btn size="sm" onClick={() => useUi.getState().open('derivedKpi', { initialName: `${table.name}_KPI`, initialFormula: '' })} title="Make a KPI (one number, such as total sales or average order value) or a formula worked out over every row of this table"><Sparkles className="h-3.5 w-3.5 text-violet-600" />KPI / Formula</Btn>
         <Btn size="sm" onClick={() => void download()} title={filter || sort ? 'Download the rows as shown (filtered and sorted) as a CSV file' : 'Download every row, with your changes, as a CSV file'}><Download className="h-3.5 w-3.5" />CSV</Btn>
-        <Btn size="sm" onClick={() => setAggOpen(o => !o)} title="Pre-aggregated copies of this table that visuals use automatically when their grain allows"><Layers className="h-3.5 w-3.5" />Summary tables{aggCount ? ` (${aggCount})` : ''}</Btn>
+        <Btn size="sm" onClick={() => setAggOpen(o => !o)} title="Ready-made totals of this table (for example by Region and Month) that charts read instead of every row, so they answer at once"><Layers className="h-3.5 w-3.5" />Summary tables{aggCount ? ` (${aggCount})` : ''}</Btn>
         {open === false && <Btn onClick={() => void reconnect()}><Link2 className="h-3.5 w-3.5" />Open {big.fileName} again to show the rows</Btn>}
       </div>
       {aggOpen && <AggregationsPanel table={table} onClose={() => setAggOpen(false)} />}
@@ -2280,6 +2418,13 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
             {rowList.map(i => renderRow(i, i < total ? rowAt(i)?.r ?? null : null))}
             {pbEls}
           </div>
+          {floatEdit && editing && (
+            <div className="absolute z-30 flex items-stretch rounded shadow-lg ring-1 ring-blue-300" data-float-editor="1"
+              style={{ top: view.top + HEAD_H + FH + Math.max(0, availH - ROW_H - 8), left: view.left + numW + 8, height: ROW_H }}>
+              <span className="flex items-center bg-blue-600 px-2 text-[11px] font-semibold text-white" title="The cell you are typing in">{colToLetters(table.c1 + editing.col)}{sheetRow(editing.pos)}</span>
+              <div className="flex bg-white">{editorCell(editing.pos, editing.col, ROW_H, true)}</div>
+            </div>
+          )}
           {filtered === null && narrowed && (
             <div className="absolute inset-x-0 z-20 flex flex-col items-center justify-center gap-2 py-16 bg-white/80 backdrop-blur-sm" style={{ top: HEAD_H }}>
               <div className="flex items-center gap-2 text-sm font-semibold text-blue-600">
@@ -2301,120 +2446,6 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
           )}
         </div>
       </div>
-      <div className="flex items-center gap-3 border-t border-slate-200 bg-slate-50 px-3 py-1 text-[11px] text-slate-500">
-        <span>{sel ? `Row ${sheetRow(sel.pos).toLocaleString()} (record ${(sel.pos + 1).toLocaleString()} of ${total.toLocaleString()}) · ${big.columns[sel.col]?.name ?? ''}` : `${total.toLocaleString()} rows`}</span>
-        {multi && rect && <span className="text-slate-600">{`${(Math.min(rect.r2, total - 1) - rect.r1 + 1).toLocaleString()} × ${Math.min(rect.c2, big.columns.length - 1) - rect.c1 + 1} selected`}</span>}
-        {blockStats && (
-          <div className="flex items-center gap-1.5 font-medium text-slate-700">
-            {blockStats.nums > 0 && (
-              <>
-                <button
-                  type="button"
-                  onContextMenu={e => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    const s = storeSel();
-                    if (!s) return;
-                    const scope = detectSelectionScope(s, sheetOf ?? { id: table.sheetId, name: table.name, rows: [], colCount: big.columns.length, hiddenRows: {} } as any, table);
-                    const w = STATUS_BAR_WIDGETS.find(x => x.id === 'sum')!;
-                    setBigKpiModal({ widget: w, scope, val: blockStats.sum });
-                  }}
-                  className="rounded px-1 hover:bg-slate-200/80 cursor-context-menu"
-                  title="Right-click to save Sum as Dynamic KPI"
-                >
-                  Sum {formatValue(blockStats.sum, '#,##0.##').text}
-                </button>
-                <span>·</span>
-                <button
-                  type="button"
-                  onContextMenu={e => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    const s = storeSel();
-                    if (!s) return;
-                    const scope = detectSelectionScope(s, sheetOf ?? { id: table.sheetId, name: table.name, rows: [], colCount: big.columns.length, hiddenRows: {} } as any, table);
-                    const w = STATUS_BAR_WIDGETS.find(x => x.id === 'average')!;
-                    setBigKpiModal({ widget: w, scope, val: blockStats.sum / blockStats.nums });
-                  }}
-                  className="rounded px-1 hover:bg-slate-200/80 cursor-context-menu"
-                  title="Right-click to save Average as Dynamic KPI"
-                >
-                  Average {formatValue(blockStats.sum / blockStats.nums, '#,##0.##').text}
-                </button>
-                <span>·</span>
-              </>
-            )}
-            <button
-              type="button"
-              onContextMenu={e => {
-                e.preventDefault();
-                e.stopPropagation();
-                const s = storeSel();
-                if (!s) return;
-                const scope = detectSelectionScope(s, sheetOf ?? { id: table.sheetId, name: table.name, rows: [], colCount: big.columns.length, hiddenRows: {} } as any, table);
-                const w = STATUS_BAR_WIDGETS.find(x => x.id === 'count')!;
-                setBigKpiModal({ widget: w, scope, val: blockStats.count });
-              }}
-              className="rounded px-1 hover:bg-slate-200/80 cursor-context-menu"
-              title="Right-click to save Count as Dynamic KPI"
-            >
-              Count {blockStats.count.toLocaleString()}
-            </button>
-            {blockStats.min !== null && (
-              <>
-                <span>·</span>
-                <button
-                  type="button"
-                  onContextMenu={e => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    const s = storeSel();
-                    if (!s) return;
-                    const scope = detectSelectionScope(s, sheetOf ?? { id: table.sheetId, name: table.name, rows: [], colCount: big.columns.length, hiddenRows: {} } as any, table);
-                    const w = STATUS_BAR_WIDGETS.find(x => x.id === 'min')!;
-                    setBigKpiModal({ widget: w, scope, val: blockStats.min });
-                  }}
-                  className="rounded px-1 hover:bg-slate-200/80 cursor-context-menu"
-                  title="Right-click to save Min as Dynamic KPI"
-                >
-                  Min {formatValue(blockStats.min, '#,##0.##').text}
-                </button>
-              </>
-            )}
-            {blockStats.max !== null && (
-              <>
-                <span>·</span>
-                <button
-                  type="button"
-                  onContextMenu={e => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    const s = storeSel();
-                    if (!s) return;
-                    const scope = detectSelectionScope(s, sheetOf ?? { id: table.sheetId, name: table.name, rows: [], colCount: big.columns.length, hiddenRows: {} } as any, table);
-                    const w = STATUS_BAR_WIDGETS.find(x => x.id === 'max')!;
-                    setBigKpiModal({ widget: w, scope, val: blockStats.max });
-                  }}
-                  className="rounded px-1 hover:bg-slate-200/80 cursor-context-menu"
-                  title="Right-click to save Max as Dynamic KPI"
-                >
-                  Max {formatValue(blockStats.max, '#,##0.##').text}
-                </button>
-              </>
-            )}
-          </div>
-        )}
-        <span className="hidden sm:inline">{canEdit ? 'Double-click or type to edit · drag or Shift to select · Ctrl+C, Ctrl+V, Del, Ctrl+D · right-click for more' : big.inMemory ? 'Opening the rows…' : 'Read from the file: click a heading to sort'}</span>
-      </div>
-
-      {bigKpiModal && (
-        <SaveDynamicKpiModal
-          widget={bigKpiModal.widget}
-          scope={bigKpiModal.scope}
-          currentValue={bigKpiModal.val}
-          onClose={() => setBigKpiModal(null)}
-        />
-      )}
       {activeDv && activeDv.rule.kind === 'list' && activeRect && !dvMenu && (
         <button type="button" aria-label="Show the list" title="Show the list (Alt+Down)" onMouseDown={e => { e.preventDefault(); e.stopPropagation(); openList(); }}
           className="fixed z-30 flex items-center justify-center border border-slate-400 bg-slate-100 text-slate-600 hover:bg-slate-200" style={{ left: activeRect.right - 18, top: activeRect.top + 1, width: 17, height: Math.max(14, activeRect.bottom - activeRect.top - 2) }}><ChevronDown className="h-3 w-3" /></button>
@@ -2457,13 +2488,18 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
 
 /** Define the summary tables of a big table: group-by columns, with dates at a level. */
 function AggregationsPanel({ table, onClose }: { table: Table; onClose: () => void }) {
-  const aggs = useStore(s => (s.wb.aggregations ?? []).filter(a => a.tableId === table.id));
+  // pick the list, then filter it: a selector that builds a new array each time re-renders forever
+  const all = useStore(s => s.wb.aggregations);
+  const aggs = useMemo(() => (all ?? []).filter(a => a.tableId === table.id), [all, table.id]);
   const cols = table.big!.columns;
   const [pick, setPick] = useState<Record<string, DateLevel | '' | undefined>>({});
   const chosen = Object.entries(pick).filter(([, v]) => v !== undefined);
   const save = (next: AggregationDef[]) => useStore.getState().commit('Summary tables', wb => ({ ...wb, aggregations: [...(wb.aggregations ?? []).filter(a => a.tableId !== table.id), ...next] }));
+  const keyOf = (g: AggregationDef['groupBy']) => g.map(x => `${x.column}|${x.dateLevel ?? ''}`).sort().join(',');
   const add = () => {
     if (!chosen.length) return;
+    const groupBy = chosen.map(([column, lv]) => ({ column, ...(lv ? { dateLevel: lv } : {}) }));
+    if (aggs.some(a => keyOf(a.groupBy) === keyOf(groupBy))) { useStore.getState().toast('That summary table is already there.', 'info'); setPick({}); return; }
     save([...aggs, { id: newId('agg'), tableId: table.id, groupBy: chosen.map(([column, lv]) => ({ column, ...(lv ? { dateLevel: lv } : {}) })) }]);
     setPick({});
   };
@@ -2471,11 +2507,12 @@ function AggregationsPanel({ table, onClose }: { table: Table; onClose: () => vo
   return (
     <div className="border-b border-slate-200 bg-white px-3 py-2 text-xs text-slate-700">
       <div className="mb-1.5 flex items-center gap-2">
-        <span className="font-semibold">Summary tables</span>
-        <span className="text-slate-500">A visual whose categories, filters and values all fit a summary reads it instead of every row. Built in DuckDB the first time a visual needs it.</span>
+        <span className="shrink-0 whitespace-nowrap font-semibold">Summary tables</span>
+        <span className="text-slate-500">Small ready-made totals of this table, such as sales by Region and Month. A chart, card or Ask question that only needs those totals reads the summary instead of all {table.big!.rows.toLocaleString()} rows, so it answers at once. MeeBI adds a few by itself; add your own below.</span>
         <div className="flex-1" />
         <button type="button" title="Close" onClick={onClose} className="rounded p-0.5 hover:bg-slate-100"><X className="h-3.5 w-3.5" /></button>
       </div>
+      {aggs.length === 0 && <div className="mb-1 rounded bg-slate-50 px-2 py-1 text-slate-500">No summary tables yet. Tick the columns you group by most, then Add summary.</div>}
       {aggs.map(a => (
         <div key={a.id} className="mb-1 flex items-center gap-2 rounded bg-slate-50 px-2 py-1">
           <Layers className="h-3 w-3 text-violet-600" /><span className="flex-1">Grouped by {describe(a)}</span>

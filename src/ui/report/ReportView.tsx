@@ -222,7 +222,7 @@ export function ReportView() {
           <Btn variant="primary" onClick={() => s().addReport()}><Plus className="h-4 w-4" />New blank report</Btn>
           {tables[0] && <Btn onClick={() => useUi.getState().open('recommend')}><Wand2 className="h-4 w-4" />Recommended dashboards</Btn>}
         </div>}>
-        Reports are dashboards of cards, charts, tables and slicers built on your tables and measures. Everything cross-filters: click a bar to filter the rest of the page.
+        Analytics pages are dashboards of cards, charts, tables and slicers built on your tables and measures. Everything cross-filters: click a bar to filter the rest of the page.
         {!tables.length && <><br /><br />First create a table from your data (Sheets, select data, then Ctrl+T).</>}
       </EmptyState>
     );
@@ -414,7 +414,7 @@ export function ReportView() {
               <Menu align="end" trigger={() => <Btn size="sm" title="Report theme: colours for every page"><Palette className="h-3.5 w-3.5" /><span className="hidden xl:inline">Theme</span></Btn>} items={themeItems} />
               <Menu align="end" trigger={() => <Btn size="sm" title="Present full screen, or run as a kiosk that moves through the pages"><Maximize2 className="h-3.5 w-3.5" /><span className="hidden sm:inline">Present</span></Btn>} items={presentItems} />
               <Menu align="end" className="hidden sm:inline-flex" trigger={() => <Btn size="sm" disabled={exporting} title="Save the report as a PDF or a picture"><FileDown className="h-3.5 w-3.5" />{exporting ? 'Saving…' : 'Export'}</Btn>} items={exportItems} />
-              <Btn size="sm" variant="primary" className="md:hidden" title={selected ? 'Edit visual' : 'Page filters'} onClick={() => useUi.getState().setPane('right')}><PanelRight className="h-3.5 w-3.5" />{selected ? 'Edit' : 'Filters'}</Btn>
+              <Btn size="sm" variant="primary" className={mobile ? undefined : 'hidden'} title={selected ? 'Edit visual' : 'Page filters'} onClick={() => useUi.getState().setPane('right')}><PanelRight className="h-3.5 w-3.5" />{selected ? 'Edit' : 'Filters'}</Btn>
             </div>
           )}
 
@@ -524,7 +524,8 @@ export function ReportView() {
             }}
             style={presenting ? { background: theme.card, borderColor: theme.border } : { background: '#f8fafc', borderColor: '#e2e8f0' }}>
             {shownPages.map(p => (
-              <button type="button" key={p.id} data-page-id={p.id} aria-selected={p.id === page.id || picked.includes(p.id)} onClick={e => pickPage(e, p.id)} onContextMenu={e => { if (presenting) return; e.preventDefault(); if (!picked.includes(p.id)) setPickedPages([]); setPageMenu({ x: e.clientX, y: e.clientY, id: p.id }); }}
+              <button type="button" key={p.id} data-page-id={p.id} aria-selected={p.id === page.id || picked.includes(p.id)}
+                onClick={e => pickPage(e, p.id)} onContextMenu={e => { if (presenting) return; e.preventDefault(); if (!picked.includes(p.id)) setPickedPages([]); setPageMenu({ x: e.clientX, y: e.clientY, id: p.id }); }}
                 onDoubleClick={async () => { if (presenting) return; const n = await askText('Page name', p.name); if (n?.trim()) s().updateReport(report.id, r => ({ ...r, pages: r.pages.map(x => (x.id === p.id ? { ...x, name: n.trim() } : x)) }), 'Rename page'); }}
                 title={p.tooltip ? 'Tooltip page' : p.drillThrough ? 'Drill-through page' : p.hidden ? 'Hidden when presenting' : presenting ? undefined : 'Shift-click or Ctrl-click to pick several pages; Delete removes the picked pages'}
                 className={cx('flex shrink-0 items-center gap-1.5 whitespace-nowrap border-r px-4 text-[13px]', p.id === page.id ? 'font-semibold' : 'opacity-80 hover:opacity-100')}

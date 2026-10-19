@@ -36,25 +36,43 @@ export function fitColumnWidths(
   const rows = Math.max(usedExtent(sheet).rows, sheet.rows.length, maxTableEnd + 1);
 
   const usedCols = Math.max(usedExtent(sheet).cols, ...tables.filter(t => t.sheetId === sheet.id).map(t => t.c2 + 1));
+  // the rows that carry a style of their own, per column: every other row takes the column's style,
+  // so a long column is not looked up cell by cell (that made AutoFit slow on big sheets)
+  const want = new Set(cols);
+  const own = new Map<number, Set<number>>();
+  for (const k in sheet.styles) {
+    const i = k.indexOf(':'); const c = +k.slice(i + 1);
+    if (!want.has(c)) continue;
+    let set = own.get(c); if (!set) own.set(c, (set = new Set()));
+    set.add(+k.slice(0, i));
+  }
+  const merged = sheet.merges.some(m => m.r1 !== m.r2 || m.c1 !== m.c2);
+  const heads = tables.filter(t => t.sheetId === sheet.id);
   for (const c of cols) {
     if (c >= usedCols) { out[c] = sheet.colWidths[c] ?? DEFAULT_COL_WIDTH; continue; }
     let maxW = 0;
     let hasContent = false;
+    const ownRows = own.get(c);
+    const colSt = getStyle(sheet, -1, c);
+    const colFont = fontFor(colSt);
+    const headRows = new Set(heads.filter(t => c >= t.c1 && c <= t.c2).map(t => t.headerRow));
+    const filterRow = sheet.filter && c >= sheet.filter.range.c1 && c <= sheet.filter.range.c2 ? sheet.filter.range.r1 : -1;
 
     for (let r = 0; r < rows; r++) {
       if (sheet.hiddenRows[r]) continue;
       const v = value(r, c);
       if (v === null || v === undefined || v === '') continue;
-      if (inMerge(sheet, r, c)) continue;
+      if (merged && inMerge(sheet, r, c)) continue;
 
       hasContent = true;
-      let st = getStyle(sheet, r, c);
-      const isTableHead = tables.some(t => t.sheetId === sheet.id && r === t.headerRow && c >= t.c1 && c <= t.c2);
+      const special = headRows.has(r) || ownRows?.has(r);
+      let st = special ? getStyle(sheet, r, c) : colSt;
+      const isTableHead = headRows.has(r);
       if (isTableHead) st = { ...(st || {}), b: true };
 
       const text = formatValue(v, st?.nf).text;
-      const font = fontFor(st);
-      const isHeaderCell = isTableHead || (sheet.filter && r === sheet.filter.range.r1 && c >= sheet.filter.range.c1 && c <= sheet.filter.range.c2);
+      const font = special ? fontFor(st) : colFont;
+      const isHeaderCell = isTableHead || r === filterRow;
       const filterRoom = isHeaderCell ? 24 : 0;
       const indentPx = (st?.indent ?? 0) * 10;
       const cellPad = 20; // 8px left/right cell padding + 4px margin + safety buffer for number formats
@@ -67,7 +85,7 @@ export function fitColumnWidths(
       } else {
         // no character is narrower than about 3px, so text too short to beat the widest so far is not measured
         if (text.length * 3 + cellPad + indentPx + filterRoom <= maxW) continue;
-        const widest = Math.max(...text.split('\n').map(line => measure(line, font)));
+        const widest = text.includes('\n') ? Math.max(...text.split('\n').map(line => measure(line, font))) : measure(text, font);
         maxW = Math.max(maxW, widest + cellPad + indentPx + filterRoom);
       }
     }

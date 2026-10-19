@@ -30,7 +30,7 @@ import { OutlineMark } from './ExcelTools';
 import { Popover, closedJustNowBy, type AnchorRect } from '../common';
 import { validationAt, listOptions } from '../../engine/validation';
 import { CellCard, fillMenuItems } from './GridTools';
-import { appShortcut } from './appKeys';
+import { appShortcut, sheetPointer, wheelZoom } from './appKeys';
 import { ContextMenu } from '../common';
 import type { FillMode } from '../../engine/fill';
 import { paginate } from '../../engine/pagination';
@@ -87,6 +87,7 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
   const sel = useStore(s => s.selections[sheet.id]) ?? DEFAULT_SEL;
   const clipboard = useStore(s => s.clipboard);
   const zoom = useUi(s => s.zoom);
+  const touchSelect = useUi(s => s.touchSelect);
   const showFormulas = useUi(s => s.showFormulas);
   const trace = useUi(s => s.traceCells);
   const arrows = useUi(s => s.arrows);
@@ -243,6 +244,85 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
     el.scrollTop = virtualToDomY(nextVy);
     setScroll({ x: nextVx, y: nextVy });
   };
+
+  // zoom toward the pointer: the cell under it stays where it is
+  const pendingZoom = useRef<{ x: number; y: number } | null>(null);
+  const zoomAt = (z: number, cx: number, cy: number) => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    const ui = useUi.getState();
+    const z0 = ui.zoom;
+    ui.setZoom(z);
+    const z1 = useUi.getState().zoom;
+    if (z1 === z0) return;
+    const rect = el.getBoundingClientRect();
+    const ox = Math.max(0, cx - rect.left - hw - FW), oy = Math.max(0, cy - rect.top - hh - FH);
+    const k = z1 / z0;
+    pendingZoom.current = { x: (scroll.x + ox) * k - ox, y: (scroll.y + oy) * k - oy };
+  };
+  useLayoutEffect(() => {
+    const p = pendingZoom.current, el = scrollerRef.current;
+    if (!p || !el) return;
+    pendingZoom.current = null;
+    const nx = Math.max(0, Math.min(maxVirtualX, p.x)), ny = Math.max(0, Math.min(maxVirtualY, p.y));
+    el.scrollLeft = virtualToDomX(nx); el.scrollTop = virtualToDomY(ny);
+    setScroll({ x: nx, y: ny });
+  }, [zoom]); // eslint-disable-line react-hooks/exhaustive-deps
+  const zoomAtRef = useRef(zoomAt);
+  zoomAtRef.current = zoomAt;
+  const edgeRef = useRef([hw, hh]);
+  edgeRef.current = [hw, hh];
+  useEffect(() => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    const inCells = (e: MouseEvent) => { const r = el.getBoundingClientRect(), [w, h] = edgeRef.current; return e.clientX > r.left + w && e.clientY > r.top + h && e.clientX < r.right && e.clientY < r.bottom; };
+    const here = { zoomAt: (z: number, x: number, y: number) => zoomAtRef.current(z, x, y) };
+    const move = (e: MouseEvent) => { sheetPointer.over = inCells(e); sheetPointer.x = e.clientX; sheetPointer.y = e.clientY; sheetPointer.zoomAt = here.zoomAt; };
+    const leave = () => { sheetPointer.over = false; };
+    const wheel = (e: WheelEvent) => { if ((e.ctrlKey || e.metaKey) && inCells(e)) { sheetPointer.zoomAt = here.zoomAt; wheelZoom(e); } };
+    el.addEventListener('mousemove', move);
+    el.addEventListener('mouseleave', leave);
+    el.addEventListener('wheel', wheel, { passive: false });
+    return () => {
+      el.removeEventListener('mousemove', move); el.removeEventListener('mouseleave', leave); el.removeEventListener('wheel', wheel);
+      if (sheetPointer.zoomAt === here.zoomAt) { sheetPointer.zoomAt = null; sheetPointer.over = false; }
+    };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // two-finger pinch zooms the sheet (not the whole page), keeping the cells under the fingers in place
+  useEffect(() => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    let pinch: { d0: number; z0: number } | null = null;
+    let frame = 0;
+    const dist = (a: Touch, b: Touch) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+    const start = (e: TouchEvent) => {
+      if (e.touches.length !== 2) return;
+      if (touchRef.current) clearTimeout(touchRef.current.timer);
+      touchRef.current = null;
+      dragRef.current = null;
+      pinch = { d0: Math.max(1, dist(e.touches[0], e.touches[1])), z0: useUi.getState().zoom };
+    };
+    const move = (e: TouchEvent) => {
+      if (!pinch || e.touches.length !== 2) return;
+      e.preventDefault();
+      const [a, b] = [e.touches[0], e.touches[1]];
+      const z = pinch.z0 * dist(a, b) / pinch.d0;
+      const mx = (a.clientX + b.clientX) / 2, my = (a.clientY + b.clientY) / 2;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => zoomAtRef.current(z, mx, my));
+    };
+    const end = (e: TouchEvent) => { if (e.touches.length < 2) pinch = null; };
+    el.addEventListener('touchstart', start, { passive: true });
+    el.addEventListener('touchmove', move, { passive: false });
+    el.addEventListener('touchend', end);
+    el.addEventListener('touchcancel', end);
+    return () => {
+      cancelAnimationFrame(frame);
+      el.removeEventListener('touchstart', start); el.removeEventListener('touchmove', move);
+      el.removeEventListener('touchend', end); el.removeEventListener('touchcancel', end);
+    };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // grow the sheet as the user scrolls toward the end
   useEffect(() => {
@@ -742,6 +822,12 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
       touchRef.current = { x: t.clientX, y: t.clientY, moved: true, long: false, timer: 0, mode: 'drag' };
       return;
     }
+    // Select mode (touch toolbar): a finger drag picks a block of cells, like a mouse drag
+    if (useUi.getState().touchSelect) {
+      onMouseDown(fakeMouse(t, target));
+      touchRef.current = { x: t.clientX, y: t.clientY, moved: true, long: false, timer: 0, mode: 'drag' };
+      return;
+    }
     const pt = { clientX: t.clientX, clientY: t.clientY };
     const timer = window.setTimeout(() => {
       const tr = touchRef.current;
@@ -822,33 +908,15 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
     const { r, c } = sel.anchor;
     const t = sheetTables.find(x => !x.big && r >= x.headerRow && r <= x.endRow && c >= x.c1 && c <= x.c2);
     const rg = t ? { r1: t.headerRow, c1: t.c1, r2: t.endRow, c2: t.c2 } : currentRegion(sheet, r, c);
-    const ext = usedExtent(sheet);
-    const usedR2 = Math.max(0, ext.rows - 1);
-    const usedC2 = Math.max(0, ext.cols - 1);
-    const hasData = ext.rows > 0 || ext.cols > 0;
-
     // Has region with multiple cells?
     const hasMultiRegion = (rg.r2 > rg.r1 || rg.c2 > rg.c1);
     const isRegionSelected = rg.r1 === selRange.r1 && rg.r2 === selRange.r2 && rg.c1 === selRange.c1 && rg.c2 === selRange.c2;
 
-    // Is the used data range (or beyond) currently selected?
-    const isUsedRangeSelected = selRange.r1 === 0 && selRange.c1 === 0 && selRange.r2 === usedR2 && selRange.c2 === usedC2;
-    const isAllSelected = selRange.r1 === 0 && selRange.c1 === 0 && selRange.r2 === sheet.rowCount - 1 && selRange.c2 === sheet.colCount - 1;
-
-    if (!hasData) {
-      // Empty sheet -> select whole grid
-      s.select(sid, { r: 0, c: 0 }, { r: sheet.rowCount - 1, c: sheet.colCount - 1 });
-      return;
-    }
-
     if (hasMultiRegion && !isRegionSelected) {
       // 1st step in table/cluster: select the cluster
       s.select(sid, { r: rg.r1, c: rg.c1 }, { r: rg.r2, c: rg.c2 });
-    } else if (!isUsedRangeSelected && !isAllSelected) {
-      // 2nd step (or 1st step if single cell or cluster already selected): select used data bounds (e.g. A1:J15)
-      s.select(sid, { r: 0, c: 0 }, { r: usedR2, c: usedC2 });
     } else {
-      // 3rd step (or second Ctrl+A on used range): expand to the entire virtual grid
+      // 2nd Ctrl+A (or the first one outside a block): the entire sheet, as in Excel
       s.select(sid, { r: 0, c: 0 }, { r: sheet.rowCount - 1, c: sheet.colCount - 1 });
     }
   };
@@ -1076,8 +1144,9 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
       if (k === ';') { e.preventDefault(); const n = new Date(); s.setCellInput(sid, sel.anchor.r, sel.anchor.c, `${n.getFullYear()}-${n.getMonth() + 1}-${n.getDate()}`); return; }
       if (k === '`') { e.preventDefault(); useUi.getState().setShowFormulas(!useUi.getState().showFormulas); return; }
       if (k === ' ') { e.preventDefault(); if (e.shiftKey) selectAllSmart(); else s.select(sid, { r: 0, c: selRange.c1 }, { r: sheet.rowCount - 1, c: selRange.c2 }); return; }
-      if (k === '-' ) { e.preventDefault(); if (fullRows) s.deleteRows(selRange.r1, selRange.r2 - selRange.r1 + 1); else if (fullCols) s.deleteCols(selRange.c1, selRange.c2 - selRange.c1 + 1); else useUi.getState().open('insertCells', { insert: false }); return; }
-      if (k === '+' || k === '=') { e.preventDefault(); if (fullRows) s.insertRows(selRange.r1, selRange.r2 - selRange.r1 + 1); else if (fullCols) s.insertCols(selRange.c1, selRange.c2 - selRange.c1 + 1); else useUi.getState().open('insertCells', { insert: true }); return; }
+      // plain Ctrl+= / Ctrl+- zoom (the browser's, or the sheet's toward the pointer); Ctrl+numpad- deletes cells
+      if (k === '-' && e.code === 'NumpadSubtract') { e.preventDefault(); if (fullRows) s.deleteRows(selRange.r1, selRange.r2 - selRange.r1 + 1); else if (fullCols) s.deleteCols(selRange.c1, selRange.c2 - selRange.c1 + 1); else useUi.getState().open('insertCells', { insert: false }); return; }
+      if (k === '+') { e.preventDefault(); if (fullRows) s.insertRows(selRange.r1, selRange.r2 - selRange.r1 + 1); else if (fullCols) s.insertCols(selRange.c1, selRange.c2 - selRange.c1 + 1); else useUi.getState().open('insertCells', { insert: true }); return; }
       if (lk === 's') { e.preventDefault(); window.dispatchEvent(new CustomEvent('meebi:save')); return; }
       if (lk === 'c' || lk === 'x') {
         // put the TSV in the focus textarea and select it so the browser's native copy fires
@@ -1657,7 +1726,7 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
   const clipFor = (r: number, c: number): React.CSSProperties => ({ clipPath: `inset(${r < fr ? 0 : hh + FH}px 0 0 ${c < fc ? 0 : hw + FW}px)` });
 
   return (
-    <div className="relative min-h-0 flex-1 select-none bg-white" onContextMenu={e => {
+    <div data-own-long-press="" className="relative min-h-0 flex-1 select-none bg-white" onContextMenu={e => {
       e.preventDefault();
       if (rightFillRef.current || (e.target as HTMLElement).dataset.fill) return;   // a right-drag on the fill handle gets the fill menu instead
       if ((e.target as HTMLElement).closest('[data-noselect]')) return;
@@ -1665,7 +1734,7 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
       setCtxMenu({ x: e.clientX, y: e.clientY, area: hit.area === 'col' ? 'col' : hit.area === 'row' ? 'row' : 'cell' });
     }}>
       <div ref={scrollerRef} className="absolute inset-0 overflow-auto" onScroll={onScroll} onWheel={onWheel} onMouseDown={onMouseDown} onMouseMove={onHover} onDoubleClick={onDoubleClick} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd}
-        style={{ cursor: painter ? 'copy' : resizing ? (resizing.kind === 'col' ? 'col-resize' : 'row-resize') : 'cell' }}>
+        style={{ cursor: painter ? 'copy' : resizing ? (resizing.kind === 'col' ? 'col-resize' : 'row-resize') : 'cell', touchAction: touchSelect ? 'none' : 'pan-x pan-y' }}>
         <div className="sticky left-0 top-0 z-[1] overflow-hidden" style={{ width: vp.w, height: vp.h }}>
           {panes.map(renderPane)}
           {renderSticky()}
@@ -1693,7 +1762,7 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
         </div>
         <div style={{ width: spacerW, height: spacerH, marginTop: -vp.h }} />
       </div>
-      <textarea ref={focusRef} aria-label="Spreadsheet grid" inputMode={COARSE ? 'none' : undefined} className="absolute left-0 top-0 h-px w-px resize-none opacity-0" defaultValue=""
+      <textarea ref={focusRef} data-grid-keys="" aria-label="Spreadsheet grid" inputMode={COARSE ? 'none' : undefined} className="absolute left-0 top-0 h-px w-px resize-none opacity-0" defaultValue=""
         onKeyDown={onKeyDown} onCopy={e => onCopy(e, false)} onCut={e => onCopy(e, true)} onPaste={onPaste}
         onChange={e => { e.currentTarget.value = ''; }} />
       {pivotFilter && (() => {

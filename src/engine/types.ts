@@ -371,6 +371,8 @@ export interface BigTableRef {
   fileRows?: number;
   /** changes made to the rows, replayed on DuckDB's copy (engine/bigEdits.ts) */
   edits?: BigEdit[];
+  /** formulas typed in the empty rows under the data, such as a total: "rowsBelow:column" → formula */
+  below?: Record<string, string>;
 }
 
 /** One change to a big table's rows or columns (engine/bigEdits.ts). */

@@ -72,7 +72,13 @@ code, kbd, .font-mono { font-family: 'JetBrains Mono', ui-monospace, monospace; 
 
 /* touch devices: bigger hit targets, no double-tap zoom delay */
 @media (pointer: coarse) {
+  /* a finger held on a tab, button or chart opens its menu, not the phone's text selection or callout */
+  button, [role="button"], [role="tab"], canvas, svg { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
   button, [role="button"], a, select { touch-action: manipulation; }
+  /* the app is a fixed screen: a pinch or a swipe never slides or zooms the whole page,
+     the sheet and the report zoom themselves instead */
+  html, body { overscroll-behavior: none; touch-action: pan-x pan-y; }
+  #root { height: 100dvh; }
 }
 
 /* sheet printing: the printable table replaces the app while printing */
@@ -95,6 +101,8 @@ body.printing-sheet .sheet-print {
 .sheet-print-table tr { break-inside: avoid; }
 @media print {
   body.printing-sheet #root { display: none !important; }
+  /* the tour, toasts and any open menu are not part of the printout */
+  body.printing-sheet > *:not(.sheet-print) { display: none !important; }
   body.printing-sheet .sheet-print {
     position: static !important;
     display: block !important;

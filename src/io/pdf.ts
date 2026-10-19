@@ -1,7 +1,11 @@
 // A small PDF writer: one JPEG picture per page, scaled to fit A4. Enough for dashboard
 // exports, with no library to keep up to date.
 
-export interface PdfImage { jpeg: Uint8Array; width: number; height: number }
+export interface PdfImage {
+  jpeg: Uint8Array; width: number; height: number;
+  /** A page of this exact size in points, filled edge to edge by the picture (a picture of a whole printed page). */
+  page?: { w: number; h: number };
+}
 
 const A4 = { long: 842, short: 595 };   // points
 const MARGIN = 18;
@@ -24,12 +28,13 @@ export function buildPdf(images: PdfImage[], title = 'MeeBI report'): Uint8Array
   images.forEach((img, i) => {
     const pageN = pageObjs[i], contentN = pageN + 1, imageN = pageN + 2;
     const landscape = img.width >= img.height * 0.9;
-    const pw = landscape ? A4.long : A4.short, ph = landscape ? A4.short : A4.long;
-    const scale = Math.min((pw - MARGIN * 2) / img.width, (ph - MARGIN * 2) / img.height);
+    const pw = img.page ? img.page.w : landscape ? A4.long : A4.short, ph = img.page ? img.page.h : landscape ? A4.short : A4.long;
+    const margin = img.page ? 0 : MARGIN;
+    const scale = Math.min((pw - margin * 2) / img.width, (ph - margin * 2) / img.height);
     const w = img.width * scale, h = img.height * scale;
-    const x = (pw - w) / 2, y = ph - MARGIN - h;   // top aligned, centred across
+    const x = (pw - w) / 2, y = ph - margin - h;   // top aligned, centred across
     const content = `q ${fix(w)} 0 0 ${fix(h)} ${fix(x)} ${fix(y)} cm /Im0 Do Q`;
-    obj(pageN, () => push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pw} ${ph}] /Resources << /XObject << /Im0 ${imageN} 0 R >> >> /Contents ${contentN} 0 R >>`));
+    obj(pageN, () => push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${fix(pw)} ${fix(ph)}] /Resources << /XObject << /Im0 ${imageN} 0 R >> >> /Contents ${contentN} 0 R >>`));
     obj(contentN, () => { push(`<< /Length ${content.length} >>\nstream\n`); push(content); push('\nendstream'); });
     obj(imageN, () => {
       push(`<< /Type /XObject /Subtype /Image /Width ${img.width} /Height ${img.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${img.jpeg.length} >>\nstream\n`);

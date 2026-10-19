@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Chart as ChartJS, CategoryScale, LinearScale, BarElement, LineElement, PointElement, ArcElement, Tooltip, Legend, Filler,
@@ -587,6 +587,42 @@ function cellDecor(v: Visual, x: Value, range: readonly [number, number] | undef
   return undefined;
 }
 
+
+/**
+ * Print fit for tables: shrinks a wide table to the box width (never cuts columns) and shows as
+ * many rows as fit the box height, instead of a fixed count that cuts or leaves blank space.
+ */
+const PRINT_ROW_CAP = 400;
+function usePrintFit(enabled: boolean, total: number, key: unknown) {
+  const box = useRef<HTMLDivElement>(null);
+  const table = useRef<HTMLTableElement>(null);
+  const [fit, setFit] = useState({ limit: Math.min(total, PRINT_ROW_CAP), scale: 1 });
+  const passes = useRef(0);
+  useEffect(() => { passes.current = 0; setFit({ limit: Math.min(total, PRINT_ROW_CAP), scale: 1 }); }, [total, key]);
+  useLayoutEffect(() => {
+    if (!enabled || !box.current || !table.current || passes.current > 4) return;
+    const b = box.current, t = table.current;
+    const cw = b.clientWidth, ch = b.clientHeight;
+    if (!cw || !ch) return;
+    const tw = t.scrollWidth, th = t.offsetHeight;
+    const scale = Math.max(0.4, Math.min(1, cw / Math.max(1, tw)));
+    const body = t.tBodies[0];
+    const shown = body?.rows.length ?? 0;
+    let limit = fit.limit;
+    if (shown > 0 && body) {
+      const rowH = body.offsetHeight / shown;
+      const fixed = th - body.offsetHeight;
+      const room = ch / scale - fixed;
+      let n = Math.floor(room / rowH);
+      if (n < total) n = Math.floor((room - 18) / rowH); // leave room for the "first N of M" note
+      limit = Math.max(1, Math.min(total, PRINT_ROW_CAP, n));
+    }
+    if (limit !== fit.limit || Math.abs(scale - fit.scale) > 0.005) { passes.current++; setFit({ limit, scale }); }
+  });
+  const style: CSSProperties | undefined = enabled && fit.scale < 1 ? { transform: `scale(${fit.scale})`, transformOrigin: 'top left', width: `${100 / fit.scale}%` } : undefined;
+  return { box, table, limit: enabled ? fit.limit : Infinity, style };
+}
+
 export function TableVisual({ v, res, fmt, labels, cross, onCross, onPointMenu, onHoverPoint, forPrint }: { v: Visual; res: QueryResult; fmt: (x: Value, i?: number) => string; labels: string[]; cross?: CrossFilter; onCross: (cf?: CrossFilter) => void; onPointMenu?: (p: PointEvent) => void; onHoverPoint?: (p: PointEvent | null) => void; forPrint?: boolean }) {
   const theme = useReportTheme();
   const [sort, setSort] = useState<{ col: number; dir: 1 | -1 } | null>(null);
@@ -612,14 +648,16 @@ export function TableVisual({ v, res, fmt, labels, cross, onCross, onPointMenu, 
   }) ?? [], [res]);
   const sortBy = (col: number) => setSort(s => (s?.col === col ? (s.dir === 1 ? { col, dir: -1 } : null) : { col, dir: col < nCat ? 1 : -1 }));
   const point = (r: QueryRow, e: React.MouseEvent): PointEvent => ({ filters: r.keys.slice(0, dims.length).map((k, i) => ({ field: dims[i], values: [k.key] })), label: r.keys.map(k => k.label).join(', '), x: e.clientX, y: e.clientY });
-  const rowLimit = forPrint ? 14 : 2000;
+  const pf = usePrintFit(!!forPrint, rows.length, res);
+  const rowLimit = forPrint ? pf.limit : 2000;
   return (
-    <div className={cx('h-full px-1', forPrint ? 'overflow-hidden' : 'overflow-auto')} onMouseLeave={() => onHoverPoint?.(null)}>
-      <table className={cx('w-full', forPrint ? 'text-[10px]' : 'text-xs')}>
+    <div ref={pf.box} className={cx('h-full px-1', forPrint ? 'overflow-hidden' : 'overflow-auto')} onMouseLeave={() => onHoverPoint?.(null)}>
+      <div style={pf.style}>
+      <table ref={pf.table} className={cx('w-full', forPrint ? 'text-[10px]' : 'text-xs')}>
         <thead className="sticky top-0" style={{ background: theme.card }}>
           <tr>{labels.map((l, i) => (
-            <th key={i} onClick={() => sortBy(i)} style={{ color: theme.muted, borderColor: theme.border }} className={cx('cursor-pointer select-none whitespace-nowrap border-b-2 font-semibold', forPrint ? 'px-1.5 py-1' : 'px-2 py-1.5', i >= nCat + (hasSeries ? 1 : 0) ? 'text-right' : 'text-left')}>
-              {l}{sort?.col === i ? (sort.dir === 1 ? ' ▲' : ' ▼') : <ArrowUpDown className="ml-1 inline h-3 w-3 opacity-30" />}
+            <th key={i} onClick={() => sortBy(i)} style={{ color: theme.muted, borderColor: theme.border }} className={cx('cursor-pointer select-none border-b-2 font-semibold', forPrint ? 'px-1.5 py-1 align-bottom' : 'whitespace-nowrap px-2 py-1.5', i >= nCat + (hasSeries ? 1 : 0) ? 'text-right' : 'text-left')}>
+              {l}{forPrint ? null : sort?.col === i ? (sort.dir === 1 ? ' ▲' : ' ▼') : <ArrowUpDown className="ml-1 inline h-3 w-3 opacity-30" />}
             </th>
           ))}</tr>
         </thead>
@@ -648,7 +686,8 @@ export function TableVisual({ v, res, fmt, labels, cross, onCross, onPointMenu, 
           </tfoot>
         )}
       </table>
-      {forPrint && rows.length > 14 && <div className="p-1 text-center text-[10px] italic text-slate-400">Showing top 14 of {rows.length.toLocaleString()} rows.</div>}
+      {forPrint && rows.length > rowLimit && <div className="p-1 text-center text-[10px] italic text-slate-400">Showing the first {rowLimit.toLocaleString()} of {rows.length.toLocaleString()} rows.</div>}
+      </div>
       {!forPrint && rows.length > 2000 && <div className="p-2 text-[11px]" style={{ color: theme.muted }}>Showing 2,000 of {rows.length.toLocaleString()} rows.</div>}
     </div>
   );
@@ -681,6 +720,7 @@ function MatrixVisual({ visual: v, filters, cross, onCross, onPointMenu, onHover
       return [lo, hi] as const;
     }));
   }, [res, v.values]);
+  const pf = usePrintFit(!!forPrint, res?.rows.length ?? 0, [res, collapsed]);
   if (def && !res) return <VisualSkeleton v={v} />;
   if (!res) return <Placeholder v={v} />;
   if (res.error) return <div className="flex h-full items-center justify-center px-4 text-center text-xs text-amber-700">{res.error}</div>;
@@ -716,8 +756,9 @@ function MatrixVisual({ visual: v, filters, cross, onCross, onPointMenu, onHover
           <button type="button" className="hover:underline" onClick={() => setAll(false)}>Collapse all</button>
         </div>
       )}
-      <div className={cx('min-h-0 flex-1 px-1', forPrint ? 'overflow-hidden' : 'overflow-auto')} onMouseLeave={() => onHoverPoint?.(null)}>
-        <table className="w-full border-collapse text-xs">
+      <div ref={pf.box} className={cx('min-h-0 flex-1 px-1', forPrint ? 'overflow-hidden' : 'overflow-auto')} onMouseLeave={() => onHoverPoint?.(null)}>
+        <div style={pf.style}>
+        <table ref={pf.table} className={cx('w-full border-collapse', forPrint ? 'text-[10px]' : 'text-xs')}>
           <thead className="sticky top-0" style={{ background: theme.card }}>
             <tr>
               {stepped
@@ -729,7 +770,7 @@ function MatrixVisual({ visual: v, filters, cross, onCross, onPointMenu, onHover
             </tr>
           </thead>
           <tbody>
-            {visible.map(({ r, i }) => {
+            {(forPrint ? visible.slice(0, pf.limit) : visible).map(({ r, i }) => {
               const parent = r.kind === 'subtotal';
               const open = !collapsed.has(pathKey(r.keys));
               const showValues = r.kind !== 'subtotal' || subtotals;
@@ -757,6 +798,8 @@ function MatrixVisual({ visual: v, filters, cross, onCross, onPointMenu, onHover
             })}
           </tbody>
         </table>
+        {forPrint && visible.length > pf.limit && <div className="p-1 text-center text-[10px] italic text-slate-400">Showing the first {pf.limit.toLocaleString()} of {visible.length.toLocaleString()} rows.</div>}
+        </div>
       </div>
     </div>
   );

@@ -23,6 +23,63 @@ import {
 import { SaveDynamicKpiModal } from './SaveDynamicKpiModal';
 import { bigColumnTotals } from '../../engine/bigStats';
 
+
+type Sheet_ = Parameters<typeof getStyle>[0];
+type Getter = (r: number, c: number) => ReturnType<ReturnType<typeof useStore.getState>['engine']['getValue']>;
+/** Selections up to this many cells are added up at once; bigger ones in the background. */
+const SYNC_CELLS = 150_000;
+
+function statsScanner(sheet: Sheet_, r1: number, r2: number, c1: number, c2: number, get: Getter) {
+  const numArr: number[] = [];
+  const valArr: (string | number | boolean)[] = [];
+  const lastR = Math.min(r2, sheet.rows.length - 1);
+  const hidden = filterHiddenRows(sheet, get);
+  let nf: string | undefined, nfLooked = 0, r = r1;
+  return {
+    get done() { return r > lastR; },
+    /** scans rows until the deadline (or to the end) */
+    run(deadline = Infinity) {
+      for (; r <= lastR; r++) {
+        if ((r & 255) === 0 && performance.now() > deadline) return;
+        if (hidden.has(r) || sheet.hiddenRows[r]) continue;
+        for (let c = c1; c <= c2; c++) {
+          const v = get(r, c);
+          if (v === null || v === '' || isError(v)) continue;
+          valArr.push(v as string | number | boolean);
+          if (typeof v === 'number') {
+            numArr.push(v);
+            // the number format comes from the first numbers; looking it up on every cell is slow
+            if (nf === undefined && nfLooked < 64) { nfLooked++; nf = getStyle(sheet, r, c)?.nf; }
+          }
+        }
+      }
+    },
+    result(need: ReadonlySet<string>): ComputedStatValues | null {
+      if (!valArr.length) return null;
+      return computeSelectionStats(numArr, valArr, (lastR - r1 + 1) * (c2 - c1 + 1), nf, need);
+    },
+  };
+}
+
+function collectStats(sheet: Sheet_, r1: number, r2: number, c1: number, c2: number, get: Getter, need: ReadonlySet<string>) {
+  const s = statsScanner(sheet, r1, r2, c1, c2, get);
+  s.run();
+  return s.result(need);
+}
+
+function collectStatsLater(sheet: Sheet_, r1: number, r2: number, c1: number, c2: number, get: Getter, need: ReadonlySet<string>, done: (s: ComputedStatValues | null) => void) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let s: ReturnType<typeof statsScanner> | null = null;
+  const step = () => {
+    s ??= statsScanner(sheet, r1, r2, c1, c2, get);
+    s.run(performance.now() + 12);
+    if (s.done) done(s.result(need));
+    else timer = setTimeout(step, 0);
+  };
+  timer = setTimeout(step, 30);
+  return { cancel: () => clearTimeout(timer) };
+}
+
 export function SheetTabs() {
   const sheets = useStore(s => s.wb.sheets);
   const active = useStore(s => s.activeSheetId);
@@ -224,6 +281,7 @@ function StatusBar() {
   const gen = useStore(s => s.gen);
   const engine = useStore(s => s.engine);
   const zoom = useUi(s => s.zoom);
+  const bigSel = useUi(s => s.bigSelStats);
 
   const [activeWidgetIds, setActiveWidgetIds] = useState<string[]>(() => getStoredWidgetIds());
   const [menu, setMenu] = useState<{
@@ -267,11 +325,25 @@ function StatusBar() {
     return detectSelectionScope(sel, sheet, table);
   }, [sel, sheet, table]);
 
-  const stats = useMemo((): ComputedStatValues | null => {
+  const needSet = useMemo(() => new Set(activeWidgetIds), [activeWidgetIds]);
+  const syncStats = useMemo((): ComputedStatValues | null | 'later' => {
     if (!sel) return null;
     const r1 = Math.min(sel.anchor.r, sel.focus.r), r2 = Math.max(sel.anchor.r, sel.focus.r);
     const c1 = Math.min(sel.anchor.c, sel.focus.c), c2 = Math.max(sel.anchor.c, sel.focus.c);
     if (r1 === r2 && c1 === c2) return null;
+
+    // A big table's rows are in DuckDB, not in the sheet: its view works the block out over every row it shows
+    if (table?.big) {
+      if (!bigSel || bigSel.sheetId !== sheet.id || bigSel.count === 0) return null;
+      const average = bigSel.nums > 0 ? bigSel.sum / bigSel.nums : null;
+      return {
+        count: bigSel.count, nums: bigSel.nums, sum: bigSel.sum, average,
+        min: bigSel.min, max: bigSel.max, median: null, distinct: 0,
+        countNumbers: bigSel.nums, countBlank: 0, stdev: null, variance: null,
+        range: bigSel.min != null && bigSel.max != null ? bigSel.max - bigSel.min : null,
+        first: null, last: null, nf: undefined,
+      };
+    }
 
     // Fast-path: If entire column in a DuckDB table, check pre-computed totals
     if (selectionScope?.isEntireColumn && table?.big && selectionScope.colName) {
@@ -287,7 +359,7 @@ function StatusBar() {
           average,
           min: bTotals.min ?? null,
           max: bTotals.max ?? null,
-          median: average,
+          median: null,
           distinct: bTotals.distinct,
           countNumbers: nums,
           countBlank: 0,
@@ -301,29 +373,22 @@ function StatusBar() {
       }
     }
 
-    const numArr: number[] = [];
-    const valArr: (string | number | boolean)[] = [];
     const lastR = Math.min(r2, sheet.rows.length - 1);
-    let nf: string | undefined;
-    const hidden = filterHiddenRows(sheet, (r, c) => engine.getValue(sheet.id, r, c));
-
-    for (let r = r1; r <= lastR; r++) {
-      if (hidden.has(r) || sheet.hiddenRows[r]) continue;
-      for (let c = c1; c <= c2; c++) {
-        const v = engine.getValue(sheet.id, r, c);
-        if (v === null || v === '' || isError(v)) continue;
-        valArr.push(v);
-        if (typeof v === 'number') {
-          numArr.push(v);
-          nf ??= getStyle(sheet, r, c)?.nf;
-        }
-      }
-    }
-
-    if (!valArr.length) return null;
-    const totalBounding = (lastR - r1 + 1) * (c2 - c1 + 1);
-    return computeSelectionStats(numArr, valArr, totalBounding, nf);
-  }, [sel, sheet, table, engine, gen, selectionScope]);
+    // a big selection (Ctrl+A on a long sheet) is added up in the background, so the keys stay quick
+    if ((lastR - r1 + 1) * (c2 - c1 + 1) > SYNC_CELLS) return 'later';
+    return collectStats(sheet, r1, r2, c1, c2, (r, c) => engine.getValue(sheet.id, r, c), needSet);
+  }, [sel, sheet, table, engine, gen, selectionScope, bigSel, needSet]);
+  const [lateStats, setLateStats] = useState<{ key: unknown; stats: ComputedStatValues | null } | null>(null);
+  useEffect(() => {
+    setLateStats(null);
+    if (syncStats !== 'later' || !sel) return;
+    const r1 = Math.min(sel.anchor.r, sel.focus.r), r2 = Math.max(sel.anchor.r, sel.focus.r);
+    const c1 = Math.min(sel.anchor.c, sel.focus.c), c2 = Math.max(sel.anchor.c, sel.focus.c);
+    const job = collectStatsLater(sheet, r1, r2, c1, c2, (r, c) => engine.getValue(sheet.id, r, c), needSet, st => setLateStats({ key: syncStats, stats: st }));
+    return job.cancel;
+  }, [syncStats, sel, sheet, engine, gen, needSet]); // eslint-disable-line react-hooks/exhaustive-deps
+  const stats: ComputedStatValues | null = syncStats === 'later' ? (lateStats?.stats ?? null) : syncStats;
+  const calculating = syncStats === 'later' && !lateStats?.stats;
 
   const f = (n: number | null | undefined) => {
     if (n === null || n === undefined) return '';
@@ -451,6 +516,7 @@ function StatusBar() {
         }}
         className="flex shrink-0 items-center gap-2 border-l border-slate-200 px-2 text-xs text-slate-600 sm:gap-3 sm:px-3"
       >
+        {calculating && <span className="text-slate-400 italic" title="Adding up a large selection">Calculating…</span>}
         {renderedPills}
 
         <span className="hidden items-center gap-1 sm:flex ml-1">

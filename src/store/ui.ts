@@ -40,8 +40,14 @@ interface UiState {
   showFormulas: boolean;
   /** View > Page Break Preview: pages drawn over the grid, with draggable breaks. Not saved. */
   pageBreakPreview: boolean;
+  /** View > Page Layout: the sheet laid out on its printed pages */
+  pageLayoutView: boolean;
+  setPageLayoutView(on: boolean): void;
   setPageBreakPreview(b: boolean): void;
   zoom: number;
+  /** Phones and tablets: a finger drag on the grid selects cells instead of scrolling (the touch toolbar's Select switch). Not saved. */
+  touchSelect: boolean;
+  setTouchSelect(b: boolean): void;
   /** which side panel is open as a drawer on phones */
   pane: 'left' | 'right' | null;
   setPane(p: 'left' | 'right' | null): void;
@@ -68,6 +74,9 @@ interface UiState {
   close(): void;
   setTrace(t: UiState['traceCells'], arrows?: TraceArrow[] | null): void;
   setFormatPainter(s: UiState['formatPainter']): void;
+  /** Sum, count, min and max of the block selected in a big (DuckDB) table, worked out by the table view and shown on the status bar */
+  bigSelStats: { sheetId: string; count: number; nums: number; sum: number; min: number | null; max: number | null } | null;
+  setBigSelStats(s: UiState['bigSelStats']): void;
 }
 
 export const useUi = create<UiState>(set => ({
@@ -75,8 +84,12 @@ export const useUi = create<UiState>(set => ({
   setLoading: l => set(st => ({ loading: l ? { title: l.title ?? st.loading?.title ?? '', done: Math.max(st.loading && !l.title ? st.loading.done : 0, Math.min(1, l.done)), stage: l.stage, note: l.note ?? (l.title ? undefined : st.loading?.note), startedAt: st.loading && !l.title ? st.loading.startedAt : Date.now() } : null })),
   showFormulas: false,
   pageBreakPreview: false,
-  setPageBreakPreview: pageBreakPreview => set({ pageBreakPreview }),
+  setPageBreakPreview: pageBreakPreview => set(pageBreakPreview ? { pageBreakPreview, pageLayoutView: false } : { pageBreakPreview }),
+  pageLayoutView: false,
+  setPageLayoutView: pageLayoutView => set(pageLayoutView ? { pageLayoutView, pageBreakPreview: false } : { pageLayoutView }),
   zoom: 1,
+  touchSelect: false,
+  setTouchSelect: touchSelect => set({ touchSelect }),
   pane: null,
   setPane: pane => set({ pane }),
   dialog: null,
@@ -96,9 +109,11 @@ export const useUi = create<UiState>(set => ({
   }),
   setActivePane: activePane => set({ activePane }),
   setShowFormulas: showFormulas => set({ showFormulas }),
-  setZoom: zoom => set({ zoom: Math.max(0.5, Math.min(2, Math.round(zoom * 10) / 10)) }),
+  setZoom: zoom => set({ zoom: Math.max(0.5, Math.min(2, Math.round(zoom * 100) / 100)) }),
   open: (kind, payload) => set({ dialog: { kind, payload } }),
   close: () => { set({ dialog: null }); requestAnimationFrame(() => window.dispatchEvent(new Event('meebi:focus-grid'))); },
   setTrace: (traceCells, arrows = null) => set({ traceCells, arrows: traceCells ? arrows : null }),
   setFormatPainter: formatPainter => set({ formatPainter }),
+  bigSelStats: null,
+  setBigSelStats: bigSelStats => set({ bigSelStats }),
 }));

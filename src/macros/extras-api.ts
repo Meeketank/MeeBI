@@ -112,7 +112,7 @@ export function modelApi() {
       }
       const rname = unique(s.wb, name || 'Role', wb => (wb.roles ?? []).map(r => r.name));
       s.commit(`Add role ${rname}`, wb => ({ ...wb, roles: [...(wb.roles ?? []), { id: newId('rl'), name: rname, filters: { [tid]: filter } }] }));
-      s.toast(`Role ${rname} sees rows where ${filter}. Use View as in Reports to check it.`, 'success');
+      s.toast(`Role ${rname} sees rows where ${filter}. Use View as in Analytics to check it.`, 'success');
       return rname;
     },
     /** See reports as a role sees them (and as a user, for roles that use USERPRINCIPALNAME). */
