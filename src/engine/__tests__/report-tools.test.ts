@@ -6,7 +6,7 @@ import { runQuery, resolveTopNFilters, isActiveFilter, distinctValues, runPivot 
 import type { FieldRef, Report, ReportPage, Visual, VisualFilter } from '../types';
 import { effectiveFilters } from '../../ui/report/visualData';
 import { visualDaxQuery, timeQuery, sortPerf, perfReport, totalMs, type PerfEntry } from '../perfAnalyzer';
-import { autoMobileLayout, mobileSlots, placeVisual, moveVisual, removeFromMobile, resizeMobile, resetMobile, unplacedVisuals, defaultMobileHeight, isPhoneWidth, MOBILE_MAX_H } from '../mobileLayout';
+import { autoMobileLayout, mobileSlots, placeVisual, moveVisual, removeFromMobile, resizeMobile, resetMobile, unplacedVisuals, defaultMobileHeight, isPhoneWidth, MOBILE_MAX_H, phoneRows } from '../mobileLayout';
 
 const wb = sampleWorkbook();
 const model = new Model(wb, new CalcEngine(wb));
@@ -153,6 +153,21 @@ describe('mobile layout', () => {
   it('drops visuals that were deleted from the page', () => {
     const q = { ...placeVisual(p, c.id), visuals: [a, b] };
     expect(mobileSlots(q).map(s => s.visual.id)).toEqual([b.id, a.id]);
+  });
+
+  it('shows a phone page compactly: tile slicers on top, cards two to a row, charts full width', () => {
+    const sl = vis({ type: 'slicer', format: { slicerStyle: 'buttons' }, layout: { x: 0, y: 0, w: 12, h: 2 } });
+    const k1 = vis({ type: 'card', layout: { x: 0, y: 2, w: 3, h: 3 } });
+    const k2 = vis({ type: 'kpi', layout: { x: 3, y: 2, w: 3, h: 3 } });
+    const k3 = vis({ type: 'card', layout: { x: 6, y: 2, w: 3, h: 3 } });
+    const ch = vis({ type: 'bar', layout: { x: 0, y: 5, w: 12, h: 6 } });
+    const rows = phoneRows(page([ch, k3, k2, k1, sl]));
+    expect(rows.map(r => r.items.map(i => i.visual.id))).toEqual([[sl.id], [k1.id, k2.id], [k3.id], [ch.id]]);
+    expect(rows[0].items[0].visual.format.slicerStyle).toBe('horizontal');
+    expect(rows[0].items[0].h).toBeLessThan(defaultMobileHeight(sl));
+    // a page someone arranged for phones keeps their order and heights, one per row
+    const own = placeVisual(page([k1, k2]), k2.id, 0);
+    expect(phoneRows(own).map(r => r.items.length)).toEqual([1, 1]);
   });
 
   it('uses the phone layout on narrow screens', () => {

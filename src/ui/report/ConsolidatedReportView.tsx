@@ -1,6 +1,6 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useLayoutEffect, useRef } from 'react';
 import {
-  FileText, Printer, Download, Settings,
+  FileText, Printer, Download, Settings, ZoomIn, ZoomOut,
 } from 'lucide-react';
 import JSZip from 'jszip';
 import { useStore } from '../../store/store';
@@ -28,6 +28,27 @@ export function ConsolidatedReportView() {
 
   const [activeSection, setActiveSection] = useState<DossierSection>('all');
   const [docLoading, setDocLoading] = useState(true);
+  // the pages are A4 wide; on a phone or tablet they shrink to fit the screen (like a PDF viewer), with zoom buttons
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const docRef = useRef<HTMLDivElement>(null);
+  const [zoom, setZoom] = useState<number | null>(null); // null = fit to width
+  const [box, setBox] = useState({ cw: 0, w: 0, h: 0 });
+  useLayoutEffect(() => {
+    const sc = scrollRef.current, doc = docRef.current;
+    if (!sc || !doc) return;
+    const measure = () => {
+      const cs = getComputedStyle(sc);
+      const cw = sc.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+      setBox(b => (b.cw === cw && b.w === doc.offsetWidth && b.h === doc.offsetHeight ? b : { cw, w: doc.offsetWidth, h: doc.offsetHeight }));
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(sc); ro.observe(doc);
+    return () => ro.disconnect();
+  }, [docLoading]);
+  const fitScale = box.w > 0 && box.cw > 0 ? Math.min(1, box.cw / box.w) : 1;
+  const scale = zoom ?? fitScale;
+  const narrow = fitScale < 0.999;
 
   useEffect(() => {
     setDocLoading(true);
@@ -173,7 +194,7 @@ export function ConsolidatedReportView() {
         </div>
 
         {/* Action Buttons */}
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Select
             value={pageNumberFormat}
             onChange={v => setPageNumberFormat(v as PageNumberFormat)}
@@ -183,8 +204,16 @@ export function ConsolidatedReportView() {
               { value: 'roman-lower', label: 'Roman i, ii, iii…' },
               { value: 'split-roman-decimal', label: 'Split Roman' },
             ]}
-            className="text-xs h-7 w-28 sm:w-32"
+            className="text-xs h-7 w-32 shrink-0"
           />
+
+          {narrow && (
+            <div className="flex shrink-0 items-center rounded-md border border-slate-200" role="group" aria-label="Page zoom">
+              <button type="button" className="p-1.5 text-slate-600 disabled:opacity-40" aria-label="Zoom out" disabled={scale <= 0.3} onClick={() => setZoom(Math.max(0.3, Math.round((scale - 0.1) * 10) / 10))}><ZoomOut className="h-3.5 w-3.5" /></button>
+              <button type="button" className="min-w-[3.25rem] px-1 text-[11px] font-semibold text-slate-700" title="Fit the page to the screen" onClick={() => setZoom(null)}>{zoom === null ? 'Fit' : `${Math.round(scale * 100)}%`}</button>
+              <button type="button" className="p-1.5 text-slate-600 disabled:opacity-40" aria-label="Zoom in" disabled={scale >= 1.5} onClick={() => setZoom(Math.min(1.5, Math.round((scale + 0.1) * 10) / 10))}><ZoomIn className="h-3.5 w-3.5" /></button>
+            </div>
+          )}
 
           <button
             type="button"
@@ -256,7 +285,7 @@ export function ConsolidatedReportView() {
       )}
 
       {/* Main Document Preview Container (Fully scrollable with authentic page paper look) */}
-      <div className="flex-1 min-h-0 w-full overflow-y-auto overflow-x-auto p-3 sm:p-6 md:p-8 flex flex-col items-center">
+      <div ref={scrollRef} className="flex-1 min-h-0 w-full overflow-y-auto overflow-x-auto p-3 sm:p-6 md:p-8 flex flex-col items-center">
         {docLoading ? (
           <div className="w-full max-w-3xl flex flex-col items-center justify-center min-h-[460px] p-8 space-y-4 bg-white rounded-xl border border-slate-200 shadow-sm animate-pulse">
             <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-600 text-white shadow-xl shadow-blue-500/25">
@@ -277,7 +306,9 @@ export function ConsolidatedReportView() {
             </div>
           </div>
         ) : (
-          <div className="w-max min-w-full consolidated-preview-container flex flex-col items-center">
+          // the scaled page keeps its scaled size in the layout, so the screen scrolls over all of it and nothing is cut off
+          <div className="shrink-0" style={narrow ? { width: box.w * scale, height: box.h * scale, alignSelf: scale * box.w > box.cw ? 'flex-start' : undefined } : undefined}>
+          <div ref={docRef} className="w-max consolidated-preview-container flex flex-col items-center" style={narrow ? { transform: `scale(${scale})`, transformOrigin: 'top left' } : undefined}>
             <ConsolidatedReportDoc
               wb={wb}
               model={model}
@@ -289,6 +320,7 @@ export function ConsolidatedReportView() {
               startPageNumber={startPageNumber}
               sectionFilter={activeSection}
             />
+          </div>
           </div>
         )}
       </div>

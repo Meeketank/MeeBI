@@ -9,7 +9,7 @@ import { Btn, cx } from '../common';
 import { FilterWell } from '../filters';
 import { useReportUi } from './perf';
 import { sortPerf, totalMs, perfReport, type PerfEntry } from '../../engine/perfAnalyzer';
-import { mobileSlots, unplacedVisuals, placeVisual, moveVisual, removeFromMobile, resizeMobile, resetMobile, MOBILE_WIDTH, MOBILE_MIN_H, MOBILE_MAX_H } from '../../engine/mobileLayout';
+import { mobileSlots, phoneRows, unplacedVisuals, placeVisual, moveVisual, removeFromMobile, resizeMobile, resetMobile, MOBILE_WIDTH, MOBILE_MIN_H, MOBILE_MAX_H } from '../../engine/mobileLayout';
 import { VISUAL_LABEL } from './visualData';
 import { downloadBlob } from '../../io/exporter';
 
@@ -216,10 +216,14 @@ function MobileSlot({ v, h, index, count, dropBefore, onDragOverSlot, onDrop, on
 
 /** The phone layout of a page, presented (used on narrow screens). */
 export function PhonePage({ page, renderVisual }: { page: ReportPage; renderVisual: (v: Visual) => ReactNode }) {
-  const slots = useMemo(() => mobileSlots(page), [page]);
+  const rows = useMemo(() => phoneRows(page), [page]);
   return (
-    <div className="mx-auto flex max-w-[480px] flex-col gap-3">
-      {slots.map(({ visual, h }) => <div key={visual.id} style={{ height: h }}>{renderVisual(visual)}</div>)}
+    <div className="mx-auto flex max-w-[560px] flex-col gap-2.5 md:max-w-[880px]">
+      {rows.map(row => (
+        <div key={row.items[0].visual.id} className={row.items.length > 1 ? 'grid grid-cols-2 gap-2.5' : undefined}>
+          {row.items.map(({ visual, h }) => <div key={visual.id} style={{ height: Math.max(...row.items.map(x => x.h)) || h }}>{renderVisual(visual)}</div>)}
+        </div>
+      ))}
     </div>
   );
 }

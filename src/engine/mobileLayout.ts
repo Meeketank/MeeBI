@@ -81,3 +81,47 @@ export function resetMobile(page: ReportPage): ReportPage {
 
 /** Whether the screen is narrow enough to present the phone layout. */
 export const isPhoneWidth = (width: number) => width < 768;
+
+/** One row of the automatic phone view: one visual across, or two small ones side by side. */
+export interface PhoneRow { items: { visual: Visual; h: number }[] }
+
+const SMALL: Visual['type'][] = ['card', 'kpi', 'gauge', 'button'];
+
+/** How a visual looks on a phone when nobody arranged the phone layout: slicers become one row of tap-able tiles. */
+export function phoneVisual(v: Visual): Visual {
+  if (v.type !== 'slicer') return v;
+  const style = v.format.slicerStyle ?? 'list';
+  return style === 'list' || style === 'buttons' ? { ...v, format: { ...v.format, slicerStyle: 'horizontal' } } : v;
+}
+
+/** A phone height for a visual in the automatic phone view: compact filters and figures, roomy charts. */
+export function phoneHeight(v: Visual): number {
+  if (v.type === 'slicer') return v.format.slicerStyle === 'between' ? 120 : 84;
+  if (SMALL.includes(v.type)) return v.type === 'gauge' ? 170 : 128;
+  if (v.type === 'text') return Math.max(80, Math.min(240, v.layout.h * 30));
+  if (v.type === 'table' || v.type === 'matrix') return 380;
+  if (v.type === 'multiCard') return 220;
+  return 300;
+}
+
+/**
+ * The phone view of a page. A page with its own phone layout keeps it exactly (one visual per row, its heights).
+ * Otherwise visuals go in reading order, compact: slicers as tile rows, and cards two to a row.
+ */
+export function phoneRows(page: ReportPage): PhoneRow[] {
+  if (page.mobile) return mobileSlots(page).map(s => ({ items: [s] }));
+  const rows: PhoneRow[] = [];
+  let pending: { visual: Visual; h: number } | null = null;
+  for (const { visual } of mobileSlots(page)) {
+    const v = phoneVisual(visual);
+    const item = { visual: v, h: phoneHeight(v) };
+    if (SMALL.includes(v.type)) {
+      if (pending) { rows.push({ items: [pending, item] }); pending = null; } else pending = item;
+      continue;
+    }
+    if (pending) { rows.push({ items: [pending] }); pending = null; }
+    rows.push({ items: [item] });
+  }
+  if (pending) rows.push({ items: [pending] });
+  return rows;
+}

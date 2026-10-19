@@ -407,7 +407,7 @@ export function ReportView() {
               <Menu align="end" trigger={() => <Btn size="sm" title="Report theme: colours for every page"><Palette className="h-3.5 w-3.5" /><span className="hidden xl:inline">Theme</span></Btn>} items={themeItems} />
               <Menu align="end" trigger={() => <Btn size="sm" title="Present full screen, or run as a kiosk that moves through the pages"><Maximize2 className="h-3.5 w-3.5" /><span className="hidden sm:inline">Present</span></Btn>} items={presentItems} />
               <Menu align="end" className="hidden sm:inline-flex" trigger={() => <Btn size="sm" disabled={exporting} title="Save the report as a PDF or a picture"><FileDown className="h-3.5 w-3.5" />{exporting ? 'Saving…' : 'Export'}</Btn>} items={exportItems} />
-              <Btn size="sm" variant="primary" className="md:hidden" title={selected ? 'Edit visual' : 'Page filters'} onClick={() => useUi.getState().setPane('right')}><PanelRight className="h-3.5 w-3.5" />{selected ? 'Edit' : 'Filters'}</Btn>
+              <Btn size="sm" variant="primary" className={mobile ? undefined : 'hidden'} title={selected ? 'Edit visual' : 'Page filters'} onClick={() => useUi.getState().setPane('right')}><PanelRight className="h-3.5 w-3.5" />{selected ? 'Edit' : 'Filters'}</Btn>
             </div>
           )}
 

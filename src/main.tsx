@@ -32,6 +32,10 @@ const report = (msg: string) => {
 };
 window.addEventListener('unhandledrejection', e => { const r = e.reason as { message?: string } | string | undefined; report(typeof r === 'string' ? r : r?.message ?? ''); });
 window.addEventListener('error', e => report(e.message ?? ''));
+// iPhone and iPad: a pinch never zooms the whole app (it slid the screen up and down); the sheet
+// zooms itself with two fingers and the report has its own fit and zoom buttons
+document.addEventListener('gesturestart', e => e.preventDefault());
+
 // the full English dictionary loads in the background once the first screen is up
 setTimeout(() => void loadDictionary(), 1500);
 

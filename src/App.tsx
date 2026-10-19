@@ -7,6 +7,8 @@ import { NavRail, Toasts, DropZone, StartScreen } from './ui/shell/Shell';
 import { Ribbon } from './ui/grid/Ribbon';
 import { FormulaBar } from './ui/grid/FormulaBar';
 import { SplitGrid } from './ui/grid/SplitGrid';
+import { TouchToolbar } from './ui/grid/TouchToolbar';
+import { useTouchUi } from './ui/common';
 import { ValidationAlertHost } from './ui/grid/GridTools';
 import { SheetTabs } from './ui/grid/SheetTabs';
 import { GridDialogs } from './ui/grid/Dialogs';
@@ -31,12 +33,13 @@ import { isRecentsRoute, lastOpenedId, listRecent, loadLocal } from './io/persis
 function SheetView() {
   // a cell inside a PivotTable brings up its PivotTable Fields pane, as in Excel
   const pivotId = useActivePivotId();
+  const touch = useTouchUi();
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <Ribbon />
       <FormulaBar />
       <div className="flex min-h-0 flex-1">
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col"><SplitGrid /></div>
+        <div className="relative flex min-h-0 min-w-0 flex-1 flex-col"><SplitGrid />{touch && <TouchToolbar />}</div>
         {pivotId && <PivotFieldsPane pivotId={pivotId} />}
       </div>
       <SheetTabs />
