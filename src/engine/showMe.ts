@@ -21,7 +21,7 @@ export function readFields(model: Model, fields: FieldRef[]): Read[] {
     const type = model.columnType(f);
     const distinct = p?.distinct ?? 0;
     if (p?.geo === 'lat' || p?.geo === 'lon') return { f, role: p.geo, label, distinct, profile: p, column: true };
-    if (p?.geo === 'country' || p?.geo === 'state') return { f, role: 'place', label, distinct, profile: p, column: true };
+    if (p?.geo === 'country' || p?.geo === 'state' || p?.geo === 'area' || p?.geo === 'city') return { f, role: 'place', label, distinct, profile: p, column: true };
     if (type === 'date') return { f, role: 'date', label, distinct, profile: p, column: true };
     if (type === 'number' && p?.role !== 'id' && p?.role !== 'category' && p?.role !== 'bucket') return { f, role: 'value', label, distinct, profile: p, column: true };
     return { f, role: 'dim', label, distinct, profile: p, column: true };
@@ -52,8 +52,9 @@ export function showMe(model: Model, fields: FieldRef[]): Suggestion[] {
   // places and coordinates
   if (places[0] && main) {
     const p = places[0];
-    add('filledMap', 96, `${mainLabel} by ${p.label}`, `${p.label} names ${p.profile?.geo === 'state' ? 'US states' : 'countries'}, so a shaded map shows where ${mainLabel.toLowerCase()} is high and low.`, { category: [asDim(p)], values: [main] });
-    add('map', 84, `${mainLabel} by ${p.label}, as bubbles`, 'Bubbles sized by the value sit on each place; easier to compare small places than shading.', { category: [asDim(p)], values: [main] });
+    const cityLevel = p.profile?.geo === 'city';
+    add('filledMap', cityLevel ? 80 : 96, `${mainLabel} by ${p.label}`, `${p.label} names ${p.profile?.geo === 'state' ? 'US states' : p.profile?.geo === 'area' ? 'states or provinces' : p.profile?.geo === 'city' ? 'cities' : 'countries'}, so a shaded map shows where ${mainLabel.toLowerCase()} is high and low.`, { category: [asDim(p)], values: [main] });
+    add('map', cityLevel ? 97 : 84, `${mainLabel} by ${p.label}, as bubbles`, 'Bubbles sized by the value sit on each place; easier to compare small places than shading.', { category: [asDim(p)], values: [main] });
     if (!cat && !dates.length) add('bar', 82, `Top ${p.label} by ${mainLabel}`, `Bars rank every ${p.label} by ${mainLabel.toLowerCase()}, with exact values.`, { category: [asDim(p)], values: [main], sort: { by: 'value', dir: 'desc' }, topN: 15, format: { showLegend: true, showLabels: true } });
   }
   if (lat && lon) {

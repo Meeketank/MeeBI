@@ -4,7 +4,7 @@ import type { Visual, VisualFilter, ReportPage, Report, FieldRef, ReportTheme } 
 import { runQuery, isActiveFilter, type QueryResult, type QueryInput } from '../../engine/query';
 import type { Model } from '../../engine/model';
 import { useScheduled, computeNow } from './schedule';
-import { DEFAULT_THEME } from '../../engine/reportTheme';
+import { DEFAULT_THEME, mix } from '../../engine/reportTheme';
 import { useBigVisualQuery } from './bigVisual';
 
 /** The colours of the report being shown. */
@@ -14,7 +14,13 @@ export const useReportTheme = () => useContext(ThemeContext);
 // Validated categorical palette (fixed order; see the dataviz reference palette).
 export const PALETTE = ['#2a78d6', '#eb6834', '#1baf7a', '#eda100', '#e87ba4', '#008300', '#4a3aa7', '#e34948'];
 export const OTHER_COLOR = '#9ca3af';
-export const colorAt = (i: number, override?: string[]) => (override?.[i] ?? (i < PALETTE.length ? PALETTE[i] : OTHER_COLOR));
+/** The i-th series colour; past the end of the palette it comes round again, lighter then darker, as Power BI does (never a grey that reads as "Other"). */
+export const colorAt = (i: number, override?: string[]) => {
+  const pal = override?.length ? override : PALETTE;
+  const base = pal[i % pal.length];
+  const round = Math.floor(i / pal.length);
+  return round === 0 ? base : mix(base, round % 2 ? '#ffffff' : '#000000', Math.min(0.6, 0.3 + 0.1 * Math.floor((round - 1) / 2)));
+};
 
 export const VISUAL_LABEL: Record<Visual['type'], string> = {
   card: 'Card', multiCard: 'Multi-row card', bar: 'Bar chart', column: 'Column chart', stackedBar: 'Stacked bar', stackedColumn: 'Stacked column',
@@ -77,7 +83,7 @@ export function effectiveFilters(page: ReportPage, v: Visual, cross?: { visualId
 export function visualQueryInput(model: Model, v: Visual, filters: VisualFilter[]): QueryInput | null {
   if (v.type === 'slicer' || v.type === 'text' || v.type === 'image' || v.type === 'shape' || v.type === 'matrix' || v.type === 'narrative' || v.type === 'decomposition' || ROW_VISUALS.includes(v.type)) return null;
   const values = queryValues(v);
-  if (v.type === 'gantt' || v.type === 'map') return extraQueryInput(model, v, values, filters);
+  if (v.type === 'gantt' || v.type === 'map' || v.type === 'filledMap') return extraQueryInput(model, v, values, filters);
   // a Python visual gets one row per distinct combination of its columns, as Power BI's `dataset`
   if (v.type === 'python') return v.category.length || v.values.length ? { category: v.category, values: v.values, filters, sort: { by: 'category', dir: 'asc' }, maxGroups: 150_000 } : null;
   if (v.type === 'rScript') return null;
@@ -102,14 +108,15 @@ function extraQueryInput(model: Model, v: Visual, values: FieldRef[], filters: V
     return { category: v.category.slice(0, 1), series: v.series, values: [asDate(values[0], 'min'), asDate(values[1], 'max')], filters, sort: v.sort ?? { by: 'value', dir: 'asc' }, topN: v.topN, maxGroups: 2000 };
   }
   const [lat, lon] = v.secondary ?? [];
-  const coords = !!(lat?.column && lon?.column);
+  const coords = v.type === 'map' && !!(lat?.column && lon?.column);
   const size = v.values.slice(0, 1);
   if (!v.category.length && !coords) return null;
-  if (!size.length && !coords) return null;
+  // a location on its own is enough: every place is drawn the same (filled map) or as a small dot
   const avg = (f: FieldRef): FieldRef => (f.measure ? f : { table: f.table, column: f.column, agg: 'avg' });
   return {
     category: v.category.length ? v.category.slice(0, 1) : [{ table: lat.table, column: lat.column }, { table: lon.table, column: lon.column }],
-    values: [...size, ...(coords ? [avg(lat), avg(lon)] : [])], filters, sort: { by: 'value', dir: 'desc' }, maxGroups: 5000,
+    // with no value, a row count keeps every place in the result (it is not drawn)
+    values: [...(size.length || coords ? size : [{ table: v.category[0].table, column: v.category[0].column, agg: 'count' as const }]), ...(coords ? [avg(lat), avg(lon)] : [])], filters, sort: size.length ? { by: 'value', dir: 'desc' } : { by: 'category', dir: 'asc' }, topN: size.length ? v.topN : undefined, maxGroups: 5000,
   };
 }
 
@@ -161,8 +168,8 @@ export function wellsFor(t: Visual['type']): { category?: string; series?: strin
     case 'slicer': return { category: 'Field', maxCategory: 1 };
     case 'kpi': return { values: 'Value', maxValues: 1, category: 'Trend axis (a date, e.g. month)', maxCategory: 1, secondary: 'Target (optional)', maxSecondary: 1 };
     case 'decomposition': return { values: 'Analyse', maxValues: 1, category: 'Explain by' };
-    case 'filledMap': return { category: 'Location (countries, ISO codes or US states)', values: 'Colour saturation', maxCategory: 1, maxValues: 1 };
-    case 'map': return { category: 'Location or details (one bubble each)', values: 'Bubble size', secondary: 'Latitude, then longitude (optional)', maxCategory: 1, maxValues: 1, maxSecondary: 2 };
+    case 'filledMap': return { category: 'Location (countries, states, provinces or cities)', values: 'Colour saturation (optional)', maxCategory: 1, maxValues: 1 };
+    case 'map': return { category: 'Location (countries, states, provinces, cities) or details', values: 'Bubble size (optional)', secondary: 'Latitude, then longitude (optional)', maxCategory: 1, maxValues: 1, maxSecondary: 2 };
     case 'sankey': return { category: 'Source, then destination (two or more fields)', values: 'Weight', maxCategory: 4, maxValues: 1 };
     case 'gantt': return { category: 'Task', series: 'Colour by (optional)', values: 'Start date', secondary: 'End date', maxCategory: 1, maxValues: 1, maxSecondary: 1 };
     case 'boxPlot': return { category: 'Group by (optional)', values: 'Value (a number column)', maxCategory: 1, maxValues: 1 };

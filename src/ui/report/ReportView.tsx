@@ -382,24 +382,6 @@ export function ReportView() {
             </div>
           )}
 
-          {/* every visual, on its own row so the toolbar buttons never cover it: click to add, or drag onto the page */}
-          {!presenting && !mobile && (
-            <div className="no-print flex flex-wrap items-center gap-x-0.5 gap-y-0.5 border-b border-slate-200 bg-white px-2 py-1 sm:px-3" aria-label="Visuals">
-              {GALLERY.map((g, gi) => (
-                <div key={g.name} className="flex items-center gap-0.5">
-                  {gi > 0 && <div className="mx-1 h-5 w-px bg-slate-200" />}
-                  {g.types.map(t => (t === 'button'
-                    ? <Menu key={t} trigger={() => <span title="Add a button: go to a page, apply a bookmark, clear slicers, go back or open a link" className="flex h-7 w-7 shrink-0 items-center justify-center rounded text-slate-600 hover:bg-blue-50 hover:text-blue-700">{VISUAL_ICON[t]}</span>}
-                      items={[{ header: 'Buttons' }, ...BUTTON_PRESETS.map(b => ({ label: b.label, onClick: () => addButton(b.format) }))]} />
-                    : <button type="button" key={t} draggable title={`${VISUAL_LABEL[t]} (${g.name}): click to add, or drag onto the page`} aria-label={`Add ${VISUAL_LABEL[t]}`}
-                        onDragStart={e => { e.dataTransfer.setData(VISUAL_DND, t); e.dataTransfer.effectAllowed = 'copy'; }}
-                        onClick={() => add(t)} className="flex h-7 w-7 shrink-0 items-center justify-center rounded text-slate-600 hover:bg-blue-50 hover:text-blue-700">{VISUAL_ICON[t]}</button>
-                  ))}
-                </div>
-              ))}
-            </div>
-          )}
-
           {drillHere && (
             <div className="no-print flex items-center gap-2 border-b px-3 py-1.5 text-xs" style={{ background: theme.card, borderColor: theme.border, color: theme.foreground }}>
               <button type="button" onClick={() => s().drillBack()} className="flex items-center gap-1 rounded px-2 py-1 font-medium hover:bg-black/5" style={{ color: theme.accent }}><ArrowLeft className="h-3.5 w-3.5" />Back</button>
@@ -848,6 +830,8 @@ function autoTitle(v: Visual, model: ReturnType<typeof useStore.getState>['model
   if (v.type === 'gantt') return v.category[0] ? `${model.fieldLabel(v.category[0])} timeline` : '';
   if (v.type === 'qa') return 'Q&A';
   if (v.type === 'python' || v.type === 'rScript') return VISUAL_LABEL[v.type];
+  if (v.type === 'scatter' && vals[0] && v.secondary?.[0]) return `${vals[0]} and ${model.fieldLabel(v.secondary[0])}${v.category[0] ? ` by ${model.fieldLabel(v.category[0])}` : ''}`;
+  if (v.type === 'combo' || v.type === 'comboStacked') vals.push(...(v.secondary ?? []).map(f => model.fieldLabel(f)));
   if (!vals.length) return v.category.map(c => model.fieldLabel(c)).join(', ');
   const by = v.category.map(c => model.fieldLabel(c)).concat(v.series ? [model.fieldLabel(v.series)] : []);
   return `${vals.join(', ')}${by.length ? ' by ' + by.join(' and ') : ''}${v.multiples ? `, for each ${model.fieldLabel(v.multiples)}` : ''}`;

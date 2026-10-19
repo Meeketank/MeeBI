@@ -53,7 +53,25 @@ export function AnalyticsPane({ v, fmtUpd }: { v: Visual; fmtUpd: (f: Partial<Fm
           {!!v.format.forecast && <Checkbox checked={v.format.band !== false} onChange={b => fmtUpd({ band: b ? undefined : false }, 'Forecast band')} label="Shade the 95% confidence band" className="flex" />}
         </section>
       )}
+      {['line', 'column', 'bar', 'combo', 'area'].includes(v.type) && (
+        <section className="space-y-2">
+          <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Error bars</div>
+          <Field label="Range above and below each value">
+            <Select value={v.format.errorBars?.kind ?? ''} onChange={k => fmtUpd({ errorBars: k ? { kind: k as 'percent', amount: k === 'percent' ? 10 : k === 'stddev' ? 1 : v.format.errorBars?.amount ?? 0 } : undefined }, 'Error bars')}
+              options={[{ value: '', label: 'Off' }, { value: 'percent', label: 'Percent of the value' }, { value: 'value', label: 'A fixed amount' }, { value: 'stddev', label: 'Standard deviations of the series' }]} />
+          </Field>
+          {v.format.errorBars && <Field label={v.format.errorBars.kind === 'percent' ? 'Percent' : v.format.errorBars.kind === 'stddev' ? 'How many standard deviations' : 'Amount'}><TextInput type="number" min={0} step="any" value={v.format.errorBars.amount ?? ''} onChange={e => fmtUpd({ errorBars: { ...v.format.errorBars!, amount: +e.target.value || 0 } }, 'Error bars')} /></Field>}
+        </section>
+      )}
       {(v.series || v.multiples) && ['line', 'area', 'column', 'bar', 'combo'].includes(v.type) && <p className="text-[11px] text-slate-500">Trend lines and forecasts need a single series: remove the legend or small multiples field to use them.</p>}
+      {v.type === 'scatter' && (
+        <section className="space-y-2">
+          <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Lines and shading</div>
+          <Checkbox checked={!!v.format.trend} onChange={b => fmtUpd({ trend: b || undefined }, 'Trend line')} label="Trend line (straight line of best fit)" className="flex" />
+          <Checkbox checked={!!v.format.ratioLine} onChange={b => fmtUpd({ ratioLine: b || undefined }, 'Ratio line')} label="Ratio line (through zero at the overall Y to X ratio)" className="flex" />
+          <Checkbox checked={!!v.format.symmetry} onChange={b => fmtUpd({ symmetry: b || undefined }, 'Symmetry shading')} label="Symmetry shading (where Y is above or below X)" className="flex" />
+        </section>
+      )}
       {v.type === 'scatter' && (
         <section className="space-y-2">
           <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Clusters</div>

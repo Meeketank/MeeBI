@@ -544,6 +544,11 @@ export interface Visual {
     allPages?: boolean;     // slicers: the selection filters every page of the report, not only this one
     target?: number;        // gauge max
     trend?: boolean;        // linear trend line
+    errorBars?: { kind: 'percent' | 'value' | 'stddev'; amount?: number }; // analytics: a range above and below each bar or point
+    ratioLine?: boolean;    // scatter: the line through zero at the overall y / x ratio
+    symmetry?: boolean;     // scatter: shade where y is above x and where it is below
+    logX?: boolean;         // scatter: logarithmic x axis
+    logY?: boolean;         // scatter: logarithmic y axis
     forecast?: number;      // periods to forecast along the trend
     colorScale?: boolean;   // table/matrix background scale
     diverging?: boolean;    // colours split at zero: red below, green above (filled map, matrix, table)
@@ -551,6 +556,7 @@ export interface Visual {
     categoryLabels?: boolean; // map: the place name beside each bubble
     cfColumns?: Record<string, 'scale' | 'diverging' | 'bars'>; // table/matrix: conditional formatting per value column (by its label)
     dataBars?: boolean;     // table/matrix bars behind the numbers
+    sparkline?: { value: FieldRef; date: FieldRef; level?: 'year' | 'quarter' | 'yearMonth'; kind?: 'line' | 'column' }; // table: a small trend chart in each row
     stepped?: boolean;      // matrix: stepped (indented) rows; false shows one column per row field
     subtotals?: boolean;    // matrix: subtotals on parent rows (default on)
     interactions?: 'filter' | 'highlight' | 'none';   // how this visual reacts when another visual is clicked

@@ -74,6 +74,10 @@ const T = () => (tables ??= build());
 
 /** The ISO 3 letter code for the numeric code the world-atlas shapes use. */
 export const iso3OfNumeric = (num: string | number | undefined) => (num === undefined ? undefined : T().numericToIso3.get(String(num).padStart(3, '0')));
+/** The ISO 2 letter code of a country from its ISO 3 letter code. */
+export function iso2OfIso3(a3: string): string | undefined { for (const [a2, x] of T().iso2ToIso3) if (x === a3) return a2; return undefined; }
+/** The ISO 3 letter code of a country from its ISO 2 letter code. */
+export const iso3OfIso2 = (a2: string) => T().iso2ToIso3.get(a2);
 /** The postal code of a US state from its FIPS code (the us-atlas shape id). */
 export const stateOfFips = (fips: string | number | undefined) => US_STATES.find(s => s[2] === String(fips ?? '').padStart(2, '0'))?.[0];
 

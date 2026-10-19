@@ -44,8 +44,8 @@ export function ExtraVisual(props: BodyProps) {
 }
 
 const HINT: Partial<Record<VisualType, string>> = {
-  filledMap: 'Add a location (countries, ISO codes or US states) and a value to shade by.',
-  map: 'Add a location or details, a value for the bubble size, or latitude and longitude.',
+  filledMap: 'Add a location: countries, states, provinces or cities. Add a value to shade by if you like.',
+  map: 'Add a location (countries, states, provinces or cities) or latitude and longitude, and a value for the bubble size if you like.',
   sankey: 'Add two or more fields to Source, then destination, and a value for the weight.',
   gantt: 'Add a task, a start date and an end date.',
   heatmap: 'Add rows, columns and a value to colour by.',

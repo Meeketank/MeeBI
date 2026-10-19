@@ -8,7 +8,7 @@ import { useUi } from '../../store/ui';
 import type { Visual, VisualType, ReportPage, Report, ReportTheme, FieldRef } from '../../engine/types';
 import { newId } from '../../engine/address';
 import { EditableText, Select, Checkbox, Field, TextInput, cx, Btn, SidePaneFoldButton } from '../common';
-import { FieldList, FieldWell } from '../fields';
+import { FieldList, FieldWell, useFieldCatalog } from '../fields';
 import { FilterWell } from '../filters';
 import { wellsFor, VISUAL_LABEL, MULTIPLES_TYPES, HIGHLIGHT_TYPES, TOOLTIP_TYPES } from './visualData';
 import { PLAY_TYPES } from '../../engine/reportOps';
@@ -297,6 +297,7 @@ export function VisualPane({ v, report, buttonFormat }: { v: Visual; report: Rep
               <TextInput className="font-mono" value={fmt.numberFormat ?? ''} placeholder="Automatic" onChange={e => fmtUpd({ numberFormat: e.target.value || undefined })} />
             </Field>
           )}
+          {v.type === 'table' && <SparklineFormat v={v} fmtUpd={fmtUpd} />}
           {(v.type === 'table' || v.type === 'matrix') && (
             <>
               <Checkbox checked={!!fmt.dataBars} onChange={b => fmtUpd({ dataBars: b, colorScale: b ? false : fmt.colorScale }, 'Data bars')} label="Data bars behind the numbers" className="flex" />
@@ -329,7 +330,9 @@ export function VisualPane({ v, report, buttonFormat }: { v: Visual; report: Rep
           {v.multiples && MULTIPLES_TYPES.includes(v.type) && <Field label="Small multiples per row"><TextInput type="number" min={1} max={8} placeholder="Automatic" value={fmt.multiplesCols ?? ''} onChange={e => fmtUpd({ multiplesCols: Math.max(0, Math.min(8, +e.target.value)) || undefined })} /></Field>}
           {!['text', 'image', 'shape', 'slicer', 'card', 'multiCard', 'gauge', 'kpi', 'decomposition', 'narrative', 'qa', 'keyInfluencers', 'button', 'python', 'rScript'].includes(v.type) && (
             <>
-              {v.type !== 'table' && v.type !== 'matrix' && <Checkbox checked={!!fmt.showLabels} onChange={b => fmtUpd({ showLabels: b })} label="Data labels" className="flex" />}
+              {v.type !== 'table' && v.type !== 'matrix' && <Checkbox checked={!!fmt.showLabels} onChange={b => fmtUpd({ showLabels: b })} label={v.type === 'scatter' ? 'Category labels (the name beside each dot)' : 'Data labels'} className="flex" />}
+              {v.type === 'scatter' && <Checkbox checked={!!fmt.logX} onChange={b => fmtUpd({ logX: b || undefined }, 'Log scale')} label="Logarithmic X axis" className="flex" />}
+              {v.type === 'scatter' && <Checkbox checked={!!fmt.logY} onChange={b => fmtUpd({ logY: b || undefined }, 'Log scale')} label="Logarithmic Y axis" className="flex" />}
               {v.type !== 'table' && v.type !== 'matrix' && <Checkbox checked={fmt.showLegend !== false} onChange={b => fmtUpd({ showLegend: b })} label="Legend" className="flex" />}
               {ANALYTICS_TYPES.includes(v.type) && <p className="text-[11px] text-slate-500">Trend lines, forecasts, reference lines and clusters are in the Analytics tab.</p>}
               {v.type !== 'matrix' && (
@@ -480,6 +483,31 @@ function ThemeEditor({ report }: { report: Report }) {
         ))}
         <Checkbox checked={!!theme.dark} onChange={b => edit({ dark: b })} label="Dark theme (light text on dark visuals)" className="flex" />
       </div>
+    </div>
+  );
+}
+
+/** Table sparklines: a small chart of a value over time in each row (Power BI's "Add a sparkline"). */
+function SparklineFormat({ v, fmtUpd }: { v: Visual; fmtUpd: (f: Partial<Visual['format']>, label?: string) => void }) {
+  const catalog = useFieldCatalog();
+  const model = useStore(s => s.model);
+  const sp = v.format.sparkline;
+  const tableId = v.category[0]?.table ?? v.values[0]?.table;
+  const dates = catalog.find(c => c.table.id === tableId)?.columns.filter(c => c.type === 'date') ?? [];
+  if (!v.values.length || !dates.length) return null;
+  const valueKey = (f: FieldRef) => JSON.stringify([f.table, f.column, f.measure, f.agg]);
+  const set = (patch: Partial<NonNullable<Visual['format']['sparkline']>>) => fmtUpd({ sparkline: { value: sp?.value ?? v.values[0], date: sp?.date ?? { table: tableId, column: dates[0].name }, ...patch } }, 'Sparkline');
+  return (
+    <div className="space-y-2 rounded-md border border-slate-200 p-2">
+      <Checkbox checked={!!sp} onChange={b => (b ? set({}) : fmtUpd({ sparkline: undefined }, 'Sparkline'))} label="Sparkline column (each row's trend over time)" className="flex" />
+      {sp && (
+        <>
+          <Field label="Value"><Select value={valueKey(sp.value)} onChange={k => { const f = v.values.find(x => valueKey(x) === k); if (f) set({ value: f }); }} options={v.values.map(f => ({ value: valueKey(f), label: model.fieldLabel(f) }))} /></Field>
+          <Field label="Over"><Select value={sp.date.column ?? ''} onChange={c => set({ date: { table: tableId, column: c } })} options={dates.map(d => ({ value: d.name, label: d.name }))} /></Field>
+          <Field label="By"><Select value={sp.level ?? 'yearMonth'} onChange={l => set({ level: l as 'yearMonth' })} options={[{ value: 'yearMonth', label: 'Month' }, { value: 'quarter', label: 'Quarter' }, { value: 'year', label: 'Year' }]} /></Field>
+          <Field label="Chart"><Select value={sp.kind ?? 'line'} onChange={k => set({ kind: k as 'line' })} options={[{ value: 'line', label: 'Line' }, { value: 'column', label: 'Column' }]} /></Field>
+        </>
+      )}
     </div>
   );
 }

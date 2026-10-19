@@ -243,3 +243,7 @@ MeeBI/
 *For inquiries, feature requests, or enterprise collaboration, connect on [LinkedIn](https://linkedin.com/in/meeketank) or open an issue.*
 
 </div>
+
+## Map data
+
+State and province outlines come from [Natural Earth](https://www.naturalearthdata.com/) (public domain). City locations come from [GeoNames](https://www.geonames.org/) (CC BY 4.0), by way of the `all-the-cities` package. Both are built into the app by `scripts/build-geo.mjs`, so maps work offline.

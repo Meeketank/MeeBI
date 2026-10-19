@@ -45,7 +45,7 @@ export interface ColumnProfile {
   /** what MeeBI concluded, in plain English */
   note: string;
   /** a place column (countries or US states) or a coordinate (latitude, longitude) */
-  geo?: 'country' | 'state' | 'lat' | 'lon';
+  geo?: 'country' | 'state' | 'lat' | 'lon' | 'area' | 'city';
 }
 
 export interface TableProfile {
@@ -71,6 +71,8 @@ export interface TableProfile {
   money?: ColumnProfile;
   /** columns naming countries or US states, best first */
   places: ColumnProfile[];
+  /** states or provinces of any country, and cities (the maps find them once their place data loads) */
+  subPlaces: ColumnProfile[];
   /** latitude and longitude columns, when the table has both */
   coords?: { lat: ColumnProfile; lon: ColumnProfile };
   /** one or two sentences describing the table */
@@ -324,12 +326,16 @@ export function profileTable(model: Model, t: Table, now?: number): TableProfile
     if (p.type === 'text' && !p.multi && p.role !== 'empty' && p.role !== 'constant') {
       const g = readPlaces(ds.cols[p.index], p.name);
       if (g) { p.geo = g.kind; p.note += `, ${g.kind === 'country' ? 'countries' : 'US states'} (shown on a map)`; }
+      // states, provinces and cities of other countries: known by the heading
+      else if (p.distinct >= 3 && /^(state|province|state\s*\/\s*province|prefecture|county)s?$|\b(state|province)\s*(name)?$/i.test(p.name.trim())) { p.geo = 'area'; p.note += ', states or provinces (shown on a map)'; }
+      else if (p.distinct >= 3 && /^(city|town|cities)\b|\bcity(\s*name)?$/i.test(p.name.trim())) { p.geo = 'city'; p.note += ', cities (shown on a map)'; }
     } else if (p.type === 'number') {
       const c = coordRole(p.name, ds.cols[p.index]);
       if (c) { p.geo = c; p.agg = 'avg'; p.note = c === 'lat' ? 'a latitude, used to place points on a map' : 'a longitude, used to place points on a map'; }
     }
   }
   const places = columns.filter(c => c.geo === 'country' || c.geo === 'state').sort((a, b) => b.fillRate - a.fillRate || a.distinct - b.distinct);
+  const subPlaces = columns.filter(c => c.geo === 'area' || c.geo === 'city');
   const lat = columns.find(c => c.geo === 'lat'), lon = columns.find(c => c.geo === 'lon');
   const sheetName = model.wb.sheets.find(s => s.id === t.sheetId)?.name;
   const subject = subjectOf(t, columns, sheetName);
@@ -359,7 +365,7 @@ export function profileTable(model: Model, t: Table, now?: number): TableProfile
   if (slicers.length) parts.push(`best split by ${slicers.join(', ')}`);
   const story = parts.join('; ') + '.' + (ignored.length ? ` ${ignored.length} column${ignored.length > 1 ? 's are' : ' is'} empty or always the same, so ${ignored.length > 1 ? 'they are' : 'it is'} left out.` : '');
 
-  return { table: t, rows, subject, columns, idCol, countCol, measures, sums, averages, dates, trendDate, dueDates, flags, buckets, categories, entities, multis, ignored, money, places, coords: lat && lon ? { lat, lon } : undefined, story };
+  return { table: t, rows, subject, columns, idCol, countCol, measures, sums, averages, dates, trendDate, dueDates, flags, buckets, categories, entities, multis, ignored, money, places, subPlaces, coords: lat && lon ? { lat, lon } : undefined, story };
 }
 
 function dateScore(d: ColumnProfile): number {
