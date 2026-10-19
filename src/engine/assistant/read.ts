@@ -50,6 +50,10 @@ export interface Plan {
   negativeOnly?: boolean;
   /** about the rows themselves: the one(s) with the highest value, or the ones that match */
   records?: 'rank' | 'list';
+  /** a condition on each group, not on the rows: "departments with more than 500 employees", "regions whose average sales is above 1000" */
+  having?: { value: FieldRef; op: 'gt' | 'gte' | 'lt' | 'lte'; n: number; said: string };
+  /** a rate of the rows that have one value: "attrition rate" is the share of people whose Attrition is Yes */
+  rate?: { field: FieldRef; key: string; label: string };
   /** a word that fits several headings ("experience"): which one is for the person to say */
   choose?: { said: string; options: FieldRef[]; asks: string[] };
 }
@@ -413,7 +417,8 @@ export function readPlan(asked: string, model: Model): Plan | null {
     values.splice(0, 1, { table, column: prof.countCol.name, agg: 'count', label: `number of ${prof.subject.many === 'rows' ? `${model.table(table)?.name} rows` : prof.subject.many}` });
   }
   const times = timesIn(question, model, date);
-  const level = timeLevelIn(question);
+  // "monthly income", "daily rate": a time word inside a heading asks for no split by time
+  const level = timeLevelIn(tokens.filter((_, i) => !hits.some(h => (h.p.kind === 'column' || h.p.kind === 'measure') && i >= h.start && i < h.end && (h.end - h.start > 1 || /ly$/.test(tokens[i])) && !(h.p.type === 'date'))).join(' '));
 
   // nothing named to measure: "how many" counts the rows, otherwise the table's key number
   let assumedValue = false;
@@ -449,7 +454,9 @@ export function readPlan(asked: string, model: Model): Plan | null {
     const f = { table: vs[0].f.table, column: vs[0].f.column };
     if (vs.length >= 2 && compareWords && !compare) { compare = { field: f, keys: vs.map(v => v.key), labels: vs.map(v => labelOfKey(model, f, v.key)) }; continue; }
     filters.push({ field: f, values: vs.map(v => v.key) });
-    scope.push(`${list2(vs.map(v => labelOfKey(model, f, v.key)))}`);
+    const said = list2(vs.map(v => labelOfKey(model, f, v.key)));
+    // "job level is 5": a bare number reads as which heading it is of
+    scope.push(/^[\d.,\s]+$/.test(said) ? `where ${f.column} is ${said}` : said);
   }
 
   // "compare male and female on age": when comparing values on a measure, that measure is the value to compare
@@ -564,6 +571,112 @@ export function readPlan(asked: string, model: Model): Plan | null {
     const c = colProfile(dim);
     if (c && c.type !== 'number' && c.filled > 0 && c.distinct >= c.filled * 0.98) dim = undefined;
   }
+  // "average age of employees in hr": the word for the rows found the ID heading, but nothing asks to split by it
+  if (dim && !dim.dateLevel && agg && byIdx < 0 && !RANK_HI.test(q) && !RANK_LO.test(q) && !/\b(which|each|every|list|who)\b/.test(q)) {
+    const c = colProfile(dim);
+    if (c && (c.type !== 'number' || c.role === 'id') && c.filled > 0 && c.distinct >= c.filled * 0.98 && values.some(v => v.column && colProfile(v)?.role === 'measure')) dim = dims.find(d => d.f !== dim && colProfile(d.f)?.type !== 'date' && !((x => !!x && x.distinct >= x.filled * 0.98)(colProfile(d.f))) && !filters.some(f => f.field.column === d.f.column))?.f;
+  }
+  // "how many employees work overtime": a yes/no heading named in a count keeps the yes rows
+  if (dim && !dim.dateLevel && counting && !(byIdx >= 0 && dims.some(d => d.f.column === dim!.column && d.at > byIdx)) && !/\b(each|every|per|which|wise)\b/.test(q)) {
+    const dv = distinctValues(model, dim, [], 5);
+    const yes = dv.find(v => /^(yes|y|true)$/i.test(v.label.trim()));
+    if (dv.length === 2 && yes && dv.some(v => /^(no|n|false)$/i.test(v.label.trim()))) {
+      filters.push({ field: { table: dim.table, column: dim.column }, values: [yes.key] });
+      scope.push(`where ${dim.column} is ${yes.label}`);
+      dim = undefined;
+    }
+  }
+  // "income in hr department": the column a named value belongs to is not also how the answer is split
+  if (dim && !dim.dateLevel && filters.some(f => f.values?.length === 1 && f.field.table === dim!.table && f.field.column === dim!.column)
+    && !dims.some(d => d.f.column === dim!.column && ((byIdx >= 0 && d.at > byIdx) || /^(which|what|each|every|per|all)$/.test(tokens[d.at - 1] ?? '')))) {
+    const other = dims.find(d => d.f.column !== dim!.column && !condAll.has(d.f.column ?? '') && colProfile(d.f)?.type !== 'date' && !filters.some(f => f.field.column === d.f.column));
+    dim = other?.f;
+  }
+
+  // a condition on each group rather than on each row: "departments with more than 500 employees",
+  // "job roles having fewer than 100 people", "regions whose average sales is above 1000"
+  let having: Plan['having'];
+  if (dim && !dim.dateLevel && prof) {
+    const OPW = String.raw`(more\s+than|greater\s+than|over|above|exceeding|at\s+least|no\s+less\s+than|not\s+less\s+than|fewer\s+than|less\s+than|under|below|at\s+most|no\s+more\s+than|not\s+more\s+than|>=|<=|>|<)`;
+    const NUM = String.raw`(-?\d[\d,]*(?:\.\d+)?)`;
+    const opOf = (w: string): 'gt' | 'gte' | 'lt' | 'lte' => /^(at\s+least|no\s+less|not\s+less|>=)/.test(w) ? 'gte' : /^(at\s+most|no\s+more|not\s+more|<=)/.test(w) ? 'lte' : /^(fewer|less|under|below|<)/.test(w) ? 'lt' : 'gt';
+    const rowWords = [prof.subject.many, prof.subject.one, ...(tableHint ? [model.table(tableHint)?.name ?? ''] : []), 'people', 'persons', 'staff', 'employees', 'employee', 'members', 'rows', 'records', 'entries', 'headcount', 'count', 'workers']
+      .map(w => norm(w)).filter(w => w && w !== 'row' || w === 'rows');
+    // "orders", "customers": the word for what an ID heading counts ("Order ID", "Customer Name")
+    const entityNouns = new Map<string, ColumnProfile>();
+    for (const c of prof.columns) {
+      if (c.role !== 'id' && c.role !== 'entity') continue;
+      const base = norm(c.name.replace(/([a-z])([A-Z])/g, '$1 $2')).split(' ').filter(w => !/^(id|ids|name|names|code|no|number|num|key)$/.test(w)).join(' ');
+      if (!base || base.length < 3) continue;
+      const many = /(s|x|ch|sh)$/.test(base) ? base + 'es' : /[^aeiou]y$/.test(base) ? base.slice(0, -1) + 'ies' : base + 's';
+      for (const w of [many, base]) if (!entityNouns.has(w)) entityNouns.set(w, c);
+    }
+    rowWords.push(...entityNouns.keys());
+    const leaverWords = leftWords ? ['leavers', 'people left', 'employees left', 'exits', 'attrition', 'resignations'] : [];
+    const NOUN = `(${[...new Set([...leaverWords, ...rowWords])].sort((a, b) => b.length - a.length).map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s+')).join('|')})`;
+    const s2 = q.replace(/,(?=\d{3}\b)/g, '');
+    const a = new RegExp(String.raw`\b${OPW}\s+${NUM}\s+(?:of\s+)?(?:the\s+)?${NOUN}\b`).exec(s2)
+      ?? new RegExp(String.raw`\b${NUM}\s+or\s+(more|fewer|less)\s+${NOUN}\b`).exec(s2)
+      ?? new RegExp(String.raw`\b(?:number\s+of\s+|count\s+of\s+)?${NOUN}(?:\s+count)?\s+(?:is\s+|are\s+|of\s+|count\s+)?${OPW}\s+${NUM}\b`).exec(s2);
+    const agg2 = new RegExp(String.raw`\b(average|avg|mean|median|total|sum(?:\s+of)?)\s+(?:of\s+)?(?:the\s+)?([a-z][a-z0-9&\s]{1,40}?)\s+(?:is\s+|are\s+|was\s+|of\s+)?${OPW}\s+${NUM}\b`).exec(s2);
+    let countSaid: { op: 'gt' | 'gte' | 'lt' | 'lte'; n: number; noun: string; after?: boolean } | undefined;
+    if (a) {
+      if (/^\d|^-/.test(a[1]) && /^(more|fewer|less)$/.test(a[2])) countSaid = { op: a[2] === 'more' ? 'gte' : 'lte', n: +a[1].replace(/,/g, ''), noun: a[3] };
+      else if (/^-?\d/.test(a[2] ?? '') && !/^-?\d/.test(a[1])) countSaid = { op: opOf(a[1]), n: +a[2].replace(/,/g, ''), noun: a[3] };
+      else countSaid = { op: opOf(a[2]), n: +a[3].replace(/,/g, ''), noun: a[1], after: true };
+    }
+    // the noun is what is counted only when it is not itself a heading being compared ("employee number more than 500")
+    if (countSaid?.after && rows.some(c => /^(gt|gte|lt|lte)$/.test(c.op) && Number(c.value) === countSaid!.n && !rowWords.some(w => norm(c.column ?? '').split(' ').join('') === w.replace(/ /g, '')) && colProfile({ table, column: c.column! })?.role === 'measure' && !/(^|[\s_])(id|no|number|code|count)$/i.test(c.column ?? '') && !/^(employee|emp)\s*(number|no|id|count)$/i.test(c.column ?? ''))) countSaid = undefined;
+    if (countSaid && isFinite(countSaid.n)) {
+      const leaverCount = leaverWords.some(w => countSaid!.noun.replace(/\s+/g, ' ') === w) || (leftWords && values[0]?.label === 'leavers');
+      const ent = entityNouns.get(countSaid.noun.replace(/\s+/g, ' '));
+      const rowsLabel = `number of ${prof.subject.many === 'rows' ? `${model.table(table)?.name} rows` : prof.subject.many}`;
+      const v: FieldRef = leaverCount ? (values[0]?.label === 'leavers' ? values[0] : { table, column: prof.countCol.name, agg: 'count', label: 'leavers' })
+        : ent && ent.distinct < ent.filled * 0.98 ? { table, column: ent.name, agg: 'countDistinct', label: `number of ${countSaid.noun.replace(/\s+/g, ' ').replace(/([^s])$/, '$1s')}` }
+        : { table, column: prof.countCol.name, agg: 'count', label: rowsLabel };
+      having = { value: v, op: countSaid.op, n: countSaid.n, said: countSaid.noun };
+    } else if (agg2) {
+      const words = norm(agg2[2]).split(' ').filter(Boolean);
+      const hit = matchPhrases(words, phrasesFor(model)).find(h => (h.p.kind === 'column' && colProfile(h.p.ref)?.type === 'number') || (h.p.kind === 'measure' && !isRowCount(model, h.p.ref.measure!)));
+      if (hit) {
+        const ag = /^(average|avg|mean)$/.test(agg2[1]) ? 'avg' as const : agg2[1] === 'median' ? 'median' as const : 'sum' as const;
+        const v: FieldRef = hit.p.kind === 'measure' ? hit.p.ref : { table: hit.p.ref.table, column: hit.p.ref.column, agg: ag };
+        having = { value: v, op: opOf(agg2[3]), n: +agg2[4].replace(/,/g, ''), said: `${agg2[1]} ${agg2[2]}`.trim() };
+      }
+    }
+    // "regions with sales more than 2,000,000": no single row comes near, so the number is each region's total
+    if (!having && !countSaid) {
+      const c = rows.find(r => (r.op === 'gt' || r.op === 'gte') && colProfile({ table, column: r.column! })?.role === 'measure' && colProfile({ table, column: r.column! })?.type === 'number');
+      const cp = c ? colProfile({ table, column: c.column! }) : undefined;
+      if (c && cp && cp.max !== undefined && Number(c.value) > cp.max && dim.column !== c.column) {
+        having = { value: { table, column: c.column!, agg: cp.agg === 'avg' ? 'avg' : 'sum' }, op: c.op as 'gt' | 'gte', n: Number(c.value), said: c.column! };
+      }
+    }
+    if (having) {
+      const h = having;
+      // "departments with more than 100 employees": the word for the rows found the ID column, but the groups are the departments
+      const perRowCol = (f: FieldRef) => { const c = colProfile(f); return !!c && (c.type !== 'number' || c.role === 'id') && c.filled > 0 && c.distinct >= c.filled * 0.9; };
+      const counted = h.value.column;
+      if (perRowCol(dim) || dim.column === counted) { const other = dims.find(d => d.f.column !== counted && !perRowCol(d.f) && colProfile(d.f)?.type !== 'date' && colProfile(d.f)?.role !== 'measure'); if (other) dim = other.f; }
+      // the number belongs to the groups, so it is no condition on the rows
+      for (let i = filters.length - 1; i >= 0; i--) {
+        const fl = filters[i];
+        if (fl.op && /^(gt|gte|lt|lte)$/.test(fl.op) && Number(fl.value) === h.n) {
+          filters.splice(i, 1);
+          const si = scope.findIndex(x => x.startsWith('where ') && x.endsWith(` ${h.n}`)); if (si >= 0) scope.splice(si, 1);
+        }
+      }
+      // with no other number named, what each group has of it is the number shown
+      if (h.value.label === 'leavers' || assumedValue || !values.length || values.every(v => v.column && colProfile(v)?.type === 'date') || values.every(v => (v.agg === 'count' || (v.measure && isRowCount(model, v.measure))) || (h.value.column && v.column === h.value.column))) {
+        values.splice(0, values.length, h.value); assumedValue = false;
+      }
+    }
+  }
+  // "department where employee number is more than 500": with no number named, each group's count of the rows that match
+  if (!having && assumedValue && dim && !dim.dateLevel && prof && !((c => !!c && c.type !== 'number' && c.distinct >= c.filled * 0.9)(colProfile(dim))) && rows.some(c => /^(gt|gte|lt|lte|between|contains|begins|ends|neq|noneOf|has)$/.test(c.op))) {
+    values.splice(0, values.length, { table, column: prof.countCol.name, agg: 'count', label: `number of ${prof.subject.many === 'rows' ? `${model.table(table)?.name} rows` : prof.subject.many}` });
+    assumedValue = false;
+  }
   const second = values[1];
 
   // what is asked
@@ -593,7 +706,7 @@ export function readPlan(asked: string, model: Model): Plan | null {
   const label = prof ? labelColumn(prof) : undefined;
   const numberNamed = (values[0]?.column && values[0].table === table && colProfile(values[0])?.type === 'number' && colProfile(values[0])?.role === 'measure') || (values[0]?.measure && !isRowCount(model, values[0].measure));
   const ranks = !!(topN || botN || RANK_HI.test(q) || RANK_LO.test(q));
-  if (prof && label && !counting && !compare && !periods && !level) {
+  if (prof && label && !counting && !compare && !periods && !level && !having) {
     // a column with a different value on every row names the rows themselves (a name, an employee ID)
     const perRow = (f?: FieldRef) => { const c = f && f.table === table && !f.dateLevel ? colProfile(f) : undefined; return !!c && c.type !== 'number' && c.distinct >= c.filled * 0.9 && c.filled > 0; };
     // "employee" found Employee Name: the rows themselves, even when two people share a name
@@ -622,6 +735,15 @@ export function readPlan(asked: string, model: Model): Plan | null {
   // "which products lose money": the items below zero, worst first
   let negativeOnly = false;
   if (dim && !dim.dateLevel && /\b(los(e|es|ing|t)\s+money|loss[\s-]*making|unprofitab\w*|in\s+the\s+red|below\s+zero|negative)\b/.test(q)) { op = 'rank'; dir = 'asc'; n = n && n > 1 ? n : 10; negativeOnly = true; }
+  // "sub categories where profit is below 0": the groups whose own total is below zero, not the rows
+  else if (dim && !dim.dateLevel && !records) {
+    const zi = filters.findIndex(f => (f.op === 'lt' || f.op === 'lte') && Number(f.value) === 0 && values.some(v => v.column === f.field.column && v.agg !== 'avg'));
+    if (zi >= 0) {
+      const fl = filters[zi]; filters.splice(zi, 1);
+      const si = scope.findIndex(x => x.startsWith(`where ${fl.field.column}`)); if (si >= 0) scope.splice(si, 1);
+      op = 'rank'; dir = 'asc'; n = n && n > 1 ? n : 10; negativeOnly = true;
+    }
+  }
   // a share needs something to be a share of: the named value inside the whole, or a split
   if (op === 'share' && !filters.some(f => f.values) && !dim) op = 'value';
 
@@ -647,7 +769,25 @@ export function readPlan(asked: string, model: Model): Plan | null {
   }
 
   const found = hits.length + times.length + (level ? 1 : 0) + rows.length;
-  return { op, values, dim, filters, n, dir, compare, periods, scope, table, found, assumedValue, question, negativeOnly, records, choose };
+  // "attrition rate by department": the share of each group who left, not a count or another column
+  let rate: Plan['rate'];
+  if (attCol && /\b(attrition|turnover|churn|leaver|exit|resignation|leaving)s?\s+(rate|%|percent(age)?|ratio)\b|\b(rate|percent(age)?|%|share|proportion)\s+of\s+(attrition|leavers|people\s+(who\s+)?left|employees\s+(who\s+)?left|turnover)\b/i.test(q)) {
+    const LEFT = /^(yes|y|true|1|left|leaver|exit(ed)?|resigned?|terminated|churn(ed)?|quit|inactive|separated|attrited|gone)/i;
+    const lv = distinctValues(model, { table, column: attCol.name }, [], 50).find(v => LEFT.test(v.label.trim()));
+    if (lv) {
+      rate = { field: { table, column: attCol.name }, key: lv.key, label: 'attrition rate' };
+      for (let i = filters.length - 1; i >= 0; i--) if (filters[i].field.column === attCol.name) filters.splice(i, 1);
+      for (let i = scope.length - 1; i >= 0; i--) if (/^who left/.test(scope[i])) scope.splice(i, 1);
+      values.splice(0, values.length, { table, column: prof!.countCol.name, agg: 'count', label: 'attrition rate' });
+      assumedValue = false; records = undefined; having = undefined;
+      if (dim && op !== 'rank') op = 'breakdown';
+      if (!dim) op = 'value';
+      if (dim && /^(PerformanceRating|.*rating)$/i.test(dim.column ?? '') && !/\brating\b/i.test(q)) dim = undefined;
+    }
+  }
+  if (having && dim && op !== 'rank') { op = 'breakdown'; records = undefined; }
+  if (having && !dim) having = undefined;
+  return { op, values, dim, filters, n, dir, compare, periods, scope, table, found, assumedValue, question, negativeOnly, records, choose, having, rate };
 }
 
 // ── conditions from the sentence ───────────────────────────────────────

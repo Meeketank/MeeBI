@@ -13,12 +13,28 @@ import { looseNames, sharedWords, stemWord, shortFor } from './conditions';
 import { lookupSynonyms } from './dictionary';
 
 /** alts: other headings the same words could mean ("experience" for Xoriant Experience or Total Experience) */
-export interface Phrase { words: string[]; kind: 'measure' | 'column' | 'table' | 'value'; ref: FieldRef; tableId?: string; value?: string; type?: string; alts?: FieldRef[] }
+export interface Phrase { words: string[]; kind: 'measure' | 'column' | 'table' | 'value'; ref: FieldRef; tableId?: string; value?: string; type?: string; alts?: FieldRef[]; initials?: boolean }
 
 export interface NlqResult { visual: Omit<Visual, 'id' | 'layout'>; interpretation: string; confidence: number }
 
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9À-ɏ]+/g, ' ').trim();
 const plural = (w: string) => w.replace(/(ies)$/, 'y').replace(/(ses|xes)$/, (m) => m.slice(0, -2)).replace(/s$/, '');
+
+/** first letters that are everyday words, so never read as a value ("it", "us", "am") */
+const INITIALS_NOT = new Set('a i am an as at be by do go he if in is it me my no of oh ok on or so to up us we vs pm id na nos per avg max min sum yes'.split(' '));
+
+/** words that say how to ask, never which value ("average" is no synonym for the value Medium here) */
+export const ASKING_WORDS = new Set(('average avg mean median total sum count number max maximum min minimum top bottom high higher highest low lower lowest more less most least ' +
+  'over under above below each every per all overall typical usual normal common middle mid share percent percentage rate ratio trend growth change compare versus').split(' '));
+
+/** usual business short forms and the values they stand for */
+const SHORT_FORMS: Record<string, string[]> = {
+  'hr': ['human resources', 'human resource'], 'r&d': ['research development', 'research and development'], 'rnd': ['research development', 'research and development'], 'rd': ['research development', 'research and development'],
+  'it': ['information technology'], 'qa': ['quality assurance'], 'ops': ['operations'], 'mktg': ['marketing'], 'fin': ['finance'], 'admin': ['administration', 'admin'],
+  'bd': ['business development'], 'cs': ['customer service', 'customer support', 'computer science'], 'pr': ['public relations'], 'ny': ['new york'], 'la': ['los angeles'],
+  'sf': ['san francisco'], 'uae': ['united arab emirates'], 'mgmt': ['management'], 'eng': ['engineering'], 'engg': ['engineering'], 'ceo': ['chief executive officer'], 'cto': ['chief technology officer'],
+  'cfo': ['chief financial officer'], 'mgr': ['manager'], 'exec': ['executive'], 'rep': ['representative'], 'tech': ['technical', 'technology'], 'med': ['medical'], 'edu': ['education'],
+};
 
 const AGG_WORDS: [RegExp, Agg][] = [
   [/\b(average|avg|mean)\b/, 'avg'], [/\b(distinct|unique)\b/, 'countDistinct'], [/\b(how many|number of|count of|count)\b/, 'count'],
@@ -65,6 +81,9 @@ export function buildPhrases(model: Model): Phrase[] {
       // "customer name" style: also match without an "id"/"name"/"value" suffix, or a "(MM-DD-YYYY)" note
       const role = profiles.find(p => p.table.id === t.id)?.columns[i]?.role;
       if (w.length > 1 && /^(name|id|code|value|values|type)$/.test(w[w.length - 1]) && role !== 'id') out.push({ words: w.slice(0, -1), kind: 'column', ref: { table: t.id, column: h }, tableId: t.id, type: types[i] });
+      // "monthly income" for MonthlyIncome, "years at company" for YearsAtCompany: a heading written in camel case, said as words
+      const split = norm(h.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')).split(' ').filter(Boolean);
+      if (split.length > w.length) out.push({ words: split, kind: 'column', ref: { table: t.id, column: h }, tableId: t.id, type: types[i] });
       const bare = norm(h.replace(/\s*\([^)]*\)\s*$/, '')).split(' ').filter(Boolean);
       if (bare.length && bare.length < w.length) out.push({ words: bare, kind: 'column', ref: { table: t.id, column: h }, tableId: t.id, type: types[i] });
       if (types[i] === 'text' && ds) {
@@ -99,10 +118,31 @@ export function buildPhrases(model: Model): Phrase[] {
   const valueWords = new Set(out.filter(p => p.kind === 'value').map(p => p.words.join(' ')));
   for (const p of out.filter(x => x.kind === 'value' && x.words.length <= 2)) {
     for (const alt of valueSynonyms(p.words.join(' '))) {
-      if (valueWords.has(alt) || taken.has(alt)) continue;
+      if (valueWords.has(alt) || taken.has(alt) || ASKING_WORDS.has(alt)) continue;
       valueWords.add(alt);
       out.push({ ...p, words: alt.split(' ') });
     }
+  }
+  // a value of several words by its first letters or its usual short form: "hr" for Human Resources,
+  // "r&d" for Research & Development. When first letters fit values with different names
+  // (Human Resources, Healthcare Representative), the usual business short form settles it, else none gets them.
+  const byAlt = new Map<string, Phrase[]>();
+  const addAlt = (alt: string, p: Phrase) => { if (INITIALS_NOT.has(alt) || valueWords.has(alt) || taken.has(alt)) return; const l = byAlt.get(alt) ?? byAlt.set(alt, []).get(alt)!; if (!l.includes(p)) l.push(p); };
+  for (const p of out.filter(x => x.kind === 'value' && x.words.length >= 2 && x.words.length <= 4)) {
+    const ws = p.words.filter(x => !/^(and|of|the|for|&)$/.test(x));
+    if (ws.length < 2 || ws.some(x => !/^[a-z]/.test(x))) continue;
+    addAlt(ws.map(x => x[0]).join(''), p);
+    if (ws.length === 2) addAlt(`${ws[0][0]}&${ws[1][0]}`, p);
+  }
+  for (const p of out.filter(x => x.kind === 'value')) {
+    const said = p.words.join(' ');
+    for (const [short, long] of Object.entries(SHORT_FORMS)) if (long.includes(said)) addAlt(short, p);
+  }
+  for (const [alt, ps] of byAlt) {
+    const labels = new Set(ps.map(p => p.words.join(' ')));
+    const known = SHORT_FORMS[alt];
+    const keep = labels.size === 1 ? ps : known ? ps.filter(p => known.includes(p.words.join(' '))) : [];
+    for (const p of keep) out.push({ ...p, words: [alt], initials: true });
   }
   // a heading said loosely: "experience" for Total Exp (Yrs), "bill rate" for Billing Rate (USD)
   for (const t of model.wb.tables) {
@@ -147,7 +187,12 @@ export function buildPhrases(model: Model): Phrase[] {
     });
     for (const [w, idx] of bySyn) {
       claimed.add(w);
-      const same = idx.filter(i => ds.types[i] === ds.types[idx[0]]);
+      let same = idx.filter(i => ds.types[i] === ds.types[idx[0]]);
+      // "salary", "pay": an income heading is what people mean, not a billing rate beside it (MonthlyIncome, not MonthlyRate)
+      if (/^(salary|salaries|pay|wage|wages|earnings|income|ctc|compensation|remuneration)$/.test(w)) {
+        const earn = same.filter(i => /income|salary|\bpay\b|wage|ctc|compensation|earning/i.test(ds.headers[i]));
+        if (earn.length && earn.length < same.length) same = earn;
+      }
       const nameColIdx = same.find(i => /(^|[\s_])(full\s*)?name$/i.test(ds.headers[i]));
       const sortedIdx = nameColIdx !== undefined ? [nameColIdx, ...same.filter(i => i !== nameColIdx)] : same;
       const refs = sortedIdx.map(i => ({ table: t.id, column: ds.headers[i] }));
