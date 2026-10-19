@@ -51,7 +51,13 @@ export function useFieldCatalog() {
 
 /** Default field ref for a column dropped into a well. */
 export function defaultFieldFor(tableId: string, column: string, type: ColType, role: 'category' | 'value'): FieldRef {
-  if (role === 'value') return { table: tableId, column, agg: type === 'number' ? 'sum' : 'count' };
+  if (role === 'value') {
+    // the column's Summarize by (set in the Data view) picks how it adds up; Don't summarize counts it
+    const t = useStore.getState().wb.tables.find(x => x.id === tableId);
+    const how = t?.summarizeBy ? Object.entries(t.summarizeBy).find(([k]) => k.toLowerCase() === column.toLowerCase())?.[1] : undefined;
+    const AGG: Record<string, Agg> = { sum: 'sum', average: 'avg', count: 'count', distinctCount: 'countDistinct', min: 'min', max: 'max', none: 'count' };
+    return { table: tableId, column, agg: how ? AGG[how] : type === 'number' ? 'sum' : 'count' };
+  }
   return { table: tableId, column, dateLevel: type === 'date' ? 'yearMonth' : undefined };
 }
 

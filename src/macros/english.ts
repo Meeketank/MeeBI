@@ -10,7 +10,7 @@ import type { CondOp } from '../engine/types';
 import type { StatFn } from './runtime';
 import { matchHeaders, distance, normHeader } from './block';
 import { translateFinance } from './finance-english';
-import { translateMore } from './more-english';
+import { translateMore, translateBrief } from './more-english';
 import { translateExcelTools } from './excel-english';
 import { readRowConditions, fixPercents, type ColumnInfo } from '../engine/conditions';
 import { isEnglishWord } from '../engine/english';
@@ -705,6 +705,9 @@ function tidyCond(body: string): string {
 export interface ColumnValues { [heading: string]: { values: string[]; numeric: boolean; items?: string[]; date?: boolean } }
 
 export function translateEnglish(input: string, sheetNames: string[] = [], headersOf: (sheet: string | null) => string[] = () => [], valuesOf: (sheet: string | null) => ColumnValues = () => ({})): EnglishProgram {
+  // a data preparation brief (Power Query and Data view steps, then DAX definitions)
+  const brief = translateBrief(input);
+  if (brief) return brief;
   // "create a measure for revenue year to date": the data model writes the DAX
   const ms = /^\s*(?:please\s+)?(?:create|add|make|build|write|new|give me)\s+(?:me\s+)?(?:a\s+|an\s+)?(?:new\s+)?(?:dax\s+)?measure\b\s*(?:for|of|that\s+shows|showing|to\s+show|which\s+shows|with|:)?\s*(.+?)\s*$/i.exec(input.replace(/\s+/g, ' '));
   if (ms && ms[1].length > 1) {

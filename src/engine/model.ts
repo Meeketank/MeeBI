@@ -431,6 +431,22 @@ export class Model {
       codes[i] = code;
       rowKeys[i] = keys[code];
     }
+    // Sort by column: Month shows in the order of Month No
+    const head = c.ds.headers[c.idx]?.toLowerCase();
+    const byName = !f.dateLevel && c.ds.table.sortBy ? Object.entries(c.ds.table.sortBy).find(([k]) => k.toLowerCase() === head)?.[1] : undefined;
+    const by = byName ? c.ds.colIndex.get(byName.toLowerCase()) : undefined;
+    if (by !== undefined && by !== c.idx) {
+      const other = c.ds.cols[by];
+      const sv: (number | string | undefined)[] = new Array(keys.length);
+      for (let i = 0; i < n; i++) {
+        const code = codes[i];
+        if (sv[code] !== undefined) continue;
+        const v = other[i];
+        if (typeof v === 'number') sv[code] = v; else if (typeof v === 'string' && v.trim()) sv[code] = v.trim().toLowerCase();
+      }
+      for (let k = 0; k < keys.length; k++) if (sv[k] !== undefined && keys[k].key !== BLANK_KEY) keys[k] = { ...keys[k], sort: sv[k]! };
+      for (let i = 0; i < n; i++) rowKeys[i] = keys[codes[i]];
+    }
     const out = { codes, keys, rowKeys };
     perDs.set(ck, out);
     return out;

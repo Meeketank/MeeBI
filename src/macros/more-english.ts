@@ -12,6 +12,7 @@
 import type { EnglishProgram, EnglishStep } from './english';
 import type { AutomationAction, AutomationTrigger, CondOp } from '../engine/types';
 import { describeAction, describeTrigger } from '../engine/automation';
+import { planBrief, describeAction as describePrep } from '../engine/prepBrief';
 
 const J = JSON.stringify;
 const Q = '\u0001';
@@ -238,10 +239,25 @@ const READERS: Reader[] = [
   },
 ];
 
+/**
+ * A data preparation brief (Power Query and Data view steps with DAX definitions after them) runs
+ * as one step that does every part and reports on each: wb.prepare(text).
+ */
+export function translateBrief(input: string): EnglishProgram | null {
+  const plan = planBrief(input);
+  if (!plan) return null;
+  const steps = plan.steps.filter(s => s.action.kind !== 'note').map(s => ({ say: describePrep(s.action), code: '' }));
+  const code = ['// A data preparation brief: every step is done and reported.', `for (const line of wb.prepare(${J(input.trim())})) console.log(line);`].join('\n');
+  // the steps are shown before running; the last one carries the code that does them all
+  return { steps: steps.map((st, i) => ({ ...st, code: i === steps.length - 1 ? code : '' })), code, problems: [] };
+}
+
 /** A program for these sentences, or null when they are not about automations, the model extras or the app. */
 export function translateMore(input: string): EnglishProgram | null {
   const text = input.trim();
   if (!text) return null;
+  const brief = translateBrief(text);
+  if (brief) return brief;
   // an automation takes the whole sentence (its steps have commas and "then")
   const auto = automation(text.split('\n')[0]);
   if (auto && text.split('\n').filter(l => l.trim()).length === 1) return program(input, [auto]);

@@ -19,6 +19,8 @@ import { Wand2 } from 'lucide-react';
 import type { Visual } from '../../engine/types';
 import { useUi } from '../../store/ui';
 import { docRequest } from '../../engine/workbookDoc';
+import { isPrepBrief, runPrepBrief } from '../../store/prepBrief';
+import { PrepReportView, isPrepOutput } from '../data/PrepReportView';
 
 interface Msg { id: number; question: string; reply: Reply | null; readAs?: string; made?: string }
 
@@ -71,6 +73,16 @@ export function AskDialog({ onClose, initial }: { onClose: () => void; initial?:
     const docAsk = docRequest(asked);
     if (docAsk) { setQ(''); useUi.getState().open('workbookDoc', docAsk); return; }
     setQ('');
+    // a data preparation brief (Power Query and Data view steps, then DAX definitions): done, and each step reported
+    if (isPrepBrief(asked)) {
+      const rep = runPrepBrief(asked);
+      if (rep) {
+        const reply: Reply = { text: rep.lines[0], points: rep.lines.slice(1), followUps: [], confidence: 1 };
+        const cur = useChat.getState(), wid = useStore.getState().wb.id;
+        useChat.setState({ wbId: wid, msgs: [...(cur.wbId === wid ? cur.msgs : []), { id: seq++, question: asked.length > 300 ? `${asked.slice(0, 300)}...` : asked, reply }].slice(-40) });
+        return;
+      }
+    }
     setBusy(true);
     // let the question and the typing dots show before a big table is worked through
     await new Promise<void>(r => requestAnimationFrame(() => setTimeout(r, 0)));
@@ -176,7 +188,7 @@ function Exchange({ m, onClose, onAsk }: { m: Msg; onClose: () => void; onAsk: (
       <div className="flex gap-2">
         <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-blue-600 to-violet-600 text-white"><Sparkles className="h-3.5 w-3.5" /></span>
         <div className="min-w-0 flex-1 rounded-2xl rounded-tl-md border border-slate-200 bg-white px-4 py-3 text-sm leading-6 text-slate-800">
-          {!r ? <NotUnderstood onAsk={onAsk} /> : (
+          {!r ? <NotUnderstood onAsk={onAsk} /> : isPrepOutput([r.text, ...r.points]) ? <PrepReportView lines={[r.text, ...r.points]} /> : (
             <>
               <p className="font-medium text-slate-900">{r.text}</p>
               {r.points.length > 0 && <ul className="mt-2 space-y-1.5">{r.points.map((p, i) => <li key={i} className="flex gap-2"><span className="mt-2.5 h-1.5 w-1.5 shrink-0 rounded-full bg-blue-500" /><span>{p}</span></li>)}</ul>}
