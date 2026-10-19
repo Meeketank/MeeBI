@@ -10,15 +10,15 @@ import { newId } from '../../engine/address';
 import { EditableText, Select, Checkbox, Field, TextInput, cx, Btn, SidePaneFoldButton } from '../common';
 import { FieldList, FieldWell } from '../fields';
 import { FilterWell } from '../filters';
-import { wellsFor, VISUAL_LABEL, MULTIPLES_TYPES, HIGHLIGHT_TYPES } from './visualData';
+import { wellsFor, VISUAL_LABEL, MULTIPLES_TYPES, HIGHLIGHT_TYPES, TOOLTIP_TYPES } from './visualData';
 import { PLAY_TYPES } from '../../engine/reportOps';
 import { THEMES, DEFAULT_THEME, parseTheme, themeToJson } from '../../engine/reportTheme';
 import { addSlicerToAllPages, syncGroupFor } from '../../engine/reportOps';
 import { downloadBlob } from '../../io/exporter';
 import { AnalyticsPane, ExtraFormat, ANALYTICS_TYPES } from './ExtraPanes';
 
-export const CONVERTIBLE: VisualType[] = ['card', 'kpi', 'gauge', 'column', 'bar', 'stackedColumn', 'stackedBar', 'percentColumn', 'line', 'area', 'combo', 'pie', 'donut', 'treemap', 'funnel', 'waterfall', 'table', 'matrix', 'heatmap', 'radar', 'ribbon', 'filledMap', 'map'];
-const HOVERABLE: VisualType[] = ['column', 'bar', 'stackedColumn', 'stackedBar', 'percentColumn', 'line', 'area', 'combo', 'pie', 'donut', 'treemap', 'scatter', 'waterfall', 'funnel', 'table', 'matrix', 'filledMap', 'map', 'sankey', 'gantt', 'heatmap', 'bullet', 'ribbon', 'boxPlot'];
+export const CONVERTIBLE: VisualType[] = ['card', 'kpi', 'gauge', 'goals', 'column', 'bar', 'stackedColumn', 'stackedBar', 'percentColumn', 'percentBar', 'line', 'area', 'stackedArea', 'percentArea', 'combo', 'comboStacked', 'pie', 'donut', 'treemap', 'funnel', 'waterfall', 'table', 'matrix', 'heatmap', 'radar', 'ribbon', 'filledMap', 'map'];
+const HOVERABLE: VisualType[] = ['column', 'bar', 'stackedColumn', 'stackedBar', 'percentColumn', 'percentBar', 'line', 'area', 'stackedArea', 'percentArea', 'combo', 'comboStacked', 'pie', 'donut', 'treemap', 'scatter', 'waterfall', 'funnel', 'table', 'matrix', 'filledMap', 'map', 'sankey', 'gantt', 'heatmap', 'bullet', 'ribbon', 'boxPlot'];
 
 /** `buttonFormat` is the Format tab of a button (ReportNav.tsx), passed in to keep this file free of it. */
 export function VisualPane({ v, report, buttonFormat }: { v: Visual; report: Report; buttonFormat?: ReactNode }) {
@@ -65,6 +65,8 @@ export function VisualPane({ v, report, buttonFormat }: { v: Visual; report: Rep
             {wells.series && <FieldWell label={wells.series} role="category" fields={v.series ? [v.series] : []} max={1} onChange={f => upd(x => ({ ...x, series: f[0] }))} />}
             {wells.values && <FieldWell label={wells.values} role="value" fields={v.values} max={wells.maxValues} onChange={values => upd(x => ({ ...x, values }))} />}
             {wells.secondary && <FieldWell label={wells.secondary} role="value" fields={v.secondary ?? []} max={wells.maxSecondary} onChange={secondary => upd(x => ({ ...x, secondary }))} />}
+            {v.type === 'scatter' && <FieldWell label="Size (bubbles)" role="value" fields={v.size ? [v.size] : []} max={1} onChange={f => upd(x => ({ ...x, size: f[0] }))} />}
+            {TOOLTIP_TYPES.includes(v.type) && <FieldWell label="Tooltips (shown on hover)" role="value" fields={v.tooltips ?? []} onChange={tooltips => upd(x => ({ ...x, tooltips: tooltips.length ? tooltips : undefined }))} />}
             {(v.type === 'kpi' || v.type === 'card') && (
               <div className="mt-3 border-t border-slate-200/80 pt-2.5">
                 <div className="mb-2 flex items-center justify-between">
@@ -262,8 +264,25 @@ export function VisualPane({ v, report, buttonFormat }: { v: Visual; report: Rep
             <>
               <Checkbox checked={!!fmt.dataBars} onChange={b => fmtUpd({ dataBars: b, colorScale: b ? false : fmt.colorScale }, 'Data bars')} label="Data bars behind the numbers" className="flex" />
               <Checkbox checked={!!fmt.colorScale} onChange={b => fmtUpd({ colorScale: b, dataBars: b ? false : fmt.dataBars }, 'Colour scale')} label="Colour scale on values" className="flex" />
+              <Checkbox checked={!!fmt.diverging} onChange={b => fmtUpd({ diverging: b || undefined }, 'Diverging colours')} label="Diverging colours (red below zero, green above)" className="flex" />
+              {v.values.length > 0 && (
+                <Field label="Conditional formatting per column" hint="Overrides the settings above for the columns you pick.">
+                  {v.values.map((f, i) => {
+                    const name = useStore.getState().model.fieldLabel(f);
+                    const cur = fmt.cfColumns?.[name] ?? '';
+                    return (
+                      <div key={i} className="mb-1 flex items-center gap-2 text-xs">
+                        <span className="min-w-0 flex-1 truncate" title={name}>{name}</span>
+                        <Select value={cur} onChange={val => { const next = { ...(fmt.cfColumns ?? {}) }; if (val) next[name] = val as 'scale'; else delete next[name]; fmtUpd({ cfColumns: Object.keys(next).length ? next : undefined }, 'Conditional formatting'); }}
+                          options={[{ value: '', label: 'None' }, { value: 'scale', label: 'Colour scale' }, { value: 'diverging', label: 'Diverging' }, { value: 'bars', label: 'Data bars' }]} />
+                      </div>
+                    );
+                  })}
+                </Field>
+              )}
             </>
           )}
+          {v.type === 'filledMap' && <Checkbox checked={!!fmt.diverging} onChange={b => fmtUpd({ diverging: b || undefined }, 'Diverging colours')} label="Diverging colours (red for losses, green for gains)" className="flex" />}
           {v.type === 'matrix' && (
             <>
               <Checkbox checked={fmt.stepped !== false} onChange={b => fmtUpd({ stepped: b }, 'Stepped layout')} label="Stepped layout (indent child rows)" className="flex" />

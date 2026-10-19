@@ -138,7 +138,7 @@ function Section({ icon, title, children }: { icon: React.ReactNode; title: stri
 }
 
 /** The table's chart, drawn right in the answer: the bars or line its numbers call for. */
-function AnswerChart({ t }: { t: ResultTable }) {
+export function AnswerChart({ t }: { t: ResultTable }) {
   const c = t.chart!;
   const line = c.type === 'line';
   const rows = t.rows.filter(r => typeof r[c.value] === 'number').slice(0, line ? 60 : 15);
@@ -170,7 +170,7 @@ function AnswerChart({ t }: { t: ResultTable }) {
   );
 }
 
-function ResultGrid({ t }: { t: ResultTable }) {
+export function ResultGrid({ t }: { t: ResultTable }) {
   const [all, setAll] = useState(false);
   const rows = all ? t.rows.slice(0, 500) : t.rows.slice(0, SHOW_ROWS);
   const bar = t.chart && t.chart.type !== 'line' ? t.chart.value : -1;

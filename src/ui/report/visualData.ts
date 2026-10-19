@@ -24,15 +24,24 @@ export const VISUAL_LABEL: Record<Visual['type'], string> = {
   filledMap: 'Filled map', map: 'Bubble map', sankey: 'Sankey diagram', gantt: 'Gantt chart', boxPlot: 'Box plot', histogram: 'Histogram',
   heatmap: 'Highlight table', bullet: 'Bullet chart', radar: 'Radar chart', ribbon: 'Ribbon chart', keyInfluencers: 'Key influencers', qa: 'Q&A', button: 'Button',
   python: 'Python visual', rScript: 'R script visual',
+  percentBar: '100% stacked bar', stackedArea: 'Stacked area', percentArea: '100% stacked area', comboStacked: 'Line & stacked column', goals: 'Goals scorecard',
 };
 
 /** Visual types whose second value well is part of the query (targets, Y values, end dates, coordinates). */
-export const usesSecondary = (t: Visual['type']) => ['combo', 'scatter', 'gauge', 'card', 'kpi', 'bullet', 'gantt', 'map'].includes(t);
+export const usesSecondary = (t: Visual['type']) => ['combo', 'comboStacked', 'scatter', 'gauge', 'card', 'kpi', 'bullet', 'gantt', 'map', 'goals'].includes(t);
+/** Charts that drill through several fields on their axis the way Power BI does (one level shown at a time). */
+export const LEVEL_DRILL: Visual['type'][] = ['bar', 'column', 'stackedBar', 'stackedColumn', 'percentColumn', 'percentBar', 'line', 'area', 'stackedArea', 'percentArea', 'combo', 'comboStacked', 'pie', 'donut', 'treemap', 'funnel', 'waterfall', 'ribbon'];
+/** Joins the keys of an expanded axis (Market and Region shown together) into one category key. */
+export const LEVEL_SEP = '\u0001';
+/** Visuals whose points show extra values on hover (the Tooltips well). */
+export const TOOLTIP_TYPES: Visual['type'][] = ['bar', 'column', 'stackedBar', 'stackedColumn', 'percentColumn', 'percentBar', 'line', 'area', 'stackedArea', 'percentArea', 'combo', 'comboStacked', 'scatter'];
+/** Every value a visual's query asks for, in order: values, then the second well, the bubble size, then tooltips. */
+export const queryValues = (v: Visual): FieldRef[] => [...v.values, ...(usesSecondary(v.type) ? v.secondary ?? [] : []), ...(v.type === 'scatter' && v.size ? [v.size] : []), ...(TOOLTIP_TYPES.includes(v.type) ? v.tooltips ?? [] : [])];
 /** Visual types that read every row instead of a total per group: they have no grouped query. */
 export const ROW_VISUALS: Visual['type'][] = ['boxPlot', 'histogram', 'keyInfluencers', 'qa'];
 
 /** Chart types that can be split into small multiples. */
-export const MULTIPLES_TYPES: Visual['type'][] = ['column', 'bar', 'stackedColumn', 'stackedBar', 'percentColumn', 'line', 'area', 'pie', 'donut'];
+export const MULTIPLES_TYPES: Visual['type'][] = ['column', 'bar', 'stackedColumn', 'stackedBar', 'percentColumn', 'percentBar', 'line', 'area', 'stackedArea', 'percentArea', 'pie', 'donut'];
 export const hasMultiples = (v: Visual) => !!v.multiples && MULTIPLES_TYPES.includes(v.type);
 
 /** Charts that can highlight a click in another visual: one bar per category, drawn full and dimmed. */
@@ -67,14 +76,14 @@ export function effectiveFilters(page: ReportPage, v: Visual, cross?: { visualId
 /** What a visual asks of the model, or null when it needs no query. */
 export function visualQueryInput(model: Model, v: Visual, filters: VisualFilter[]): QueryInput | null {
   if (v.type === 'slicer' || v.type === 'text' || v.type === 'matrix' || v.type === 'narrative' || v.type === 'decomposition' || ROW_VISUALS.includes(v.type)) return null;
-  const values = [...v.values, ...(usesSecondary(v.type) ? v.secondary ?? [] : [])];
+  const values = queryValues(v);
   if (v.type === 'gantt' || v.type === 'map') return extraQueryInput(model, v, values, filters);
   // a Python visual gets one row per distinct combination of its columns, as Power BI's `dataset`
   if (v.type === 'python') return v.category.length || v.values.length ? { category: v.category, values: v.values, filters, sort: { by: 'category', dir: 'asc' }, maxGroups: 150_000 } : null;
   if (v.type === 'rScript') return null;
   if (!values.length && v.type !== 'table') return null;
   if (v.type === 'table' && !v.category.length && !values.length) return null;
-  const needsSeries = ['bar', 'column', 'stackedBar', 'stackedColumn', 'percentColumn', 'line', 'area', 'heatmap', 'ribbon', 'radar'].includes(v.type);
+  const needsSeries = ['bar', 'column', 'stackedBar', 'stackedColumn', 'percentColumn', 'percentBar', 'line', 'area', 'stackedArea', 'percentArea', 'comboStacked', 'scatter', 'heatmap', 'ribbon', 'radar'].includes(v.type);
   if (v.type === 'kpi') return { category: v.category.slice(0, 1), values, filters, sort: { by: 'category', dir: 'asc' }, maxGroups: 5000 };
   const defaultSort = v.sort ?? defaultSortFor(v, model.columnType(v.category[0] ?? {}));
   const multiples = hasMultiples(v) ? [v.multiples!] : [];
@@ -104,7 +113,7 @@ function extraQueryInput(model: Model, v: Visual, values: FieldRef[], filters: V
   };
 }
 
-export const visualQueryKey = (v: Visual, filters: VisualFilter[]) => 'q' + JSON.stringify([v.type, v.category, v.series, v.values, v.secondary, v.multiples, v.sort, v.topN, filters]);
+export const visualQueryKey = (v: Visual, filters: VisualFilter[]) => 'q' + JSON.stringify([v.type, v.category, v.series, v.values, v.secondary, v.size, v.tooltips, v.multiples, v.sort, v.topN, filters]);
 
 /** A visual's result for the current data, worked out by the model (cached per data version). */
 export function visualResult(model: Model, gen: number, v: Visual, filters: VisualFilter[]): QueryResult | null {
@@ -140,9 +149,13 @@ export function wellsFor(t: Visual['type']): { category?: string; series?: strin
     case 'multiCard': return { values: 'Values' };
     case 'bar': case 'column': case 'stackedBar': case 'stackedColumn': case 'percentColumn': case 'line': case 'area':
       return { category: t === 'bar' || t === 'stackedBar' ? 'Y-axis (categories)' : 'X-axis (categories)', series: 'Legend (split by)', values: 'Values', maxCategory: 1 };
+    case 'percentBar': case 'stackedArea': case 'percentArea':
+      return { category: t === 'percentBar' ? 'Y-axis (categories)' : 'X-axis (categories)', series: 'Legend (split by)', values: 'Values', maxCategory: 1 };
     case 'combo': return { category: 'X-axis', values: 'Column values', secondary: 'Line values', maxCategory: 1 };
+    case 'comboStacked': return { category: 'X-axis', series: 'Column legend (stacks)', values: 'Column values', secondary: 'Line values', maxCategory: 1 };
+    case 'goals': return { category: 'Goal (one row each, optional)', values: 'Value', secondary: 'Target', maxCategory: 1, maxValues: 1, maxSecondary: 1 };
     case 'pie': case 'donut': case 'funnel': case 'waterfall': case 'treemap': return { category: 'Categories', values: 'Value', maxCategory: 1, maxValues: 1 };
-    case 'scatter': return { category: 'Details (one dot each)', values: 'X-axis value', secondary: 'Y-axis value', maxCategory: 1, maxValues: 1, maxSecondary: 1 };
+    case 'scatter': return { category: 'Details (one dot each)', series: 'Legend (colour by)', values: 'X-axis value', secondary: 'Y-axis value', maxCategory: 1, maxValues: 1, maxSecondary: 1 };
     case 'table': return { category: 'Columns (group by)', values: 'Values' };
     case 'matrix': return { category: 'Rows', series: 'Columns', values: 'Values' };
     case 'slicer': return { category: 'Field', maxCategory: 1 };

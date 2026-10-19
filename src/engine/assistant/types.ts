@@ -2,6 +2,7 @@ import type { FieldRef, Visual, VisualFilter } from '../types';
 import type { AnalystResult } from '../analyst';
 import type { QueryResult } from '../query';
 import type { Plan } from './read';
+import type { Build } from './measureAsk';
 
 /** What an answer was about, so "what about Furniture?" or "and in 2023?" can carry on from it. */
 export interface Topic {
@@ -35,6 +36,8 @@ export interface Reply {
   macro?: string;
   /** the generated SQL query for this question (powered by Text-to-SQL engine trained on BIRD) */
   sql?: string;
+  /** measures, columns and visuals to make in the report when the answer is added (Ask builds it) */
+  build?: Build;
   /** evidence or rationale from the training dataset */
   evidenceUsed?: string[];
 }

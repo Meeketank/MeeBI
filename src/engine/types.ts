@@ -487,7 +487,8 @@ export type VisualType =
   | 'card' | 'multiCard' | 'bar' | 'column' | 'stackedBar' | 'stackedColumn' | 'percentColumn'
   | 'line' | 'area' | 'combo' | 'pie' | 'donut' | 'scatter' | 'waterfall' | 'funnel' | 'gauge'
   | 'table' | 'matrix' | 'slicer' | 'text' | 'treemap' | 'narrative' | 'kpi' | 'decomposition'
-  | 'filledMap' | 'map' | 'sankey' | 'gantt' | 'boxPlot' | 'histogram' | 'heatmap' | 'bullet' | 'radar' | 'ribbon' | 'keyInfluencers' | 'qa' | 'button' | 'python' | 'rScript';
+  | 'filledMap' | 'map' | 'sankey' | 'gantt' | 'boxPlot' | 'histogram' | 'heatmap' | 'bullet' | 'radar' | 'ribbon' | 'keyInfluencers' | 'qa' | 'button' | 'python' | 'rScript'
+  | 'percentBar' | 'stackedArea' | 'percentArea' | 'comboStacked' | 'goals';
 
 /** What a button does when it is clicked (Ctrl+click while editing the report). */
 export interface ButtonAction {
@@ -515,6 +516,8 @@ export interface Visual {
   series?: FieldRef;        // legend / matrix columns
   values: FieldRef[];       // measures / aggregated columns
   secondary?: FieldRef[];   // combo line values, gauge target, scatter y, KPI target
+  size?: FieldRef;          // scatter and map: bubble size
+  tooltips?: FieldRef[];    // extra values shown when hovering a data point
   multiples?: FieldRef;     // small multiples: one small chart per value of this field
   play?: FieldRef;          // play axis: the chart steps through this field's values one at a time
   filters: VisualFilter[];
@@ -536,6 +539,10 @@ export interface Visual {
     trend?: boolean;        // linear trend line
     forecast?: number;      // periods to forecast along the trend
     colorScale?: boolean;   // table/matrix background scale
+    diverging?: boolean;    // colours split at zero: red below, green above (filled map, matrix, table)
+    bubbleScale?: number;   // map and scatter: bubble size, 25 to 300 percent
+    categoryLabels?: boolean; // map: the place name beside each bubble
+    cfColumns?: Record<string, 'scale' | 'diverging' | 'bars'>; // table/matrix: conditional formatting per value column (by its label)
     dataBars?: boolean;     // table/matrix bars behind the numbers
     stepped?: boolean;      // matrix: stepped (indented) rows; false shows one column per row field
     subtotals?: boolean;    // matrix: subtotals on parent rows (default on)

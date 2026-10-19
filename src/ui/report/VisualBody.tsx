@@ -13,7 +13,7 @@ import { runPivot, distinctValues, cmpSort, type QueryResult, type QueryRow } fr
 import { useBigPivot } from '../pivot/bigPivot';
 import { formatValue } from '../../engine/format';
 import { useScheduled } from './schedule';
-import { colorAt, useVisualQuery, VISUAL_LABEL, useReportTheme, hasMultiples, fieldKey } from './visualData';
+import { colorAt, LEVEL_DRILL, LEVEL_SEP, useVisualQuery, VISUAL_LABEL, useReportTheme, hasMultiples, fieldKey, queryValues, TOOLTIP_TYPES } from './visualData';
 import { mix } from '../../engine/reportTheme';
 import { niceMax } from '../../engine/chartMath';
 import { toggleSelection, splitMultiples, treeLevels, treeFilters, bestSplit } from '../../engine/reportOps';
@@ -180,15 +180,18 @@ function QueryVisual(props: BodyProps) {
   // cross-highlighting: the same query again with the click in the other visual added
   const hlOn = !forPrint && !!props.highlight?.length;
   const hl = useVisualQuery(v, hlOn ? [...filters, ...props.highlight!] : filters);
+  // a stacked column and line chart split by a legend: its lines are worked out over the whole column
+  const lineOn = v.type === 'comboStacked' && !!v.series && !!v.secondary?.length;
+  const lines = useVisualQuery(lineOn ? { ...v, type: 'column', series: undefined, values: v.secondary!, secondary: [], tooltips: [] } : { ...v, type: 'text' }, filters);
   if (res === undefined) return <VisualSkeleton v={v} />;
   if (!res) return <Placeholder v={v} />;
-  return <div className="relative h-full"><Refreshing on={pending || (hlOn && hl.pending)} /><QueryVisualBody {...props} res={res} hl={hlOn ? hl.res ?? undefined : undefined} model={model} locale={locale} /></div>;
+  return <div className="relative h-full"><Refreshing on={pending || (hlOn && hl.pending)} /><QueryVisualBody {...props} res={res} hl={hlOn ? hl.res ?? undefined : undefined} lines={lineOn ? lines.res ?? undefined : undefined} model={model} locale={locale} /></div>;
 }
 
-function QueryVisualBody(props: BodyProps & { res: QueryResult; hl?: QueryResult; model: ReturnType<typeof useStore.getState>['model']; locale: string }) {
-  const { visual: v, cross, onCross, showTable, onPointMenu, onHoverPoint, res, hl, model, locale } = props;
+function QueryVisualBody(props: BodyProps & { res: QueryResult; hl?: QueryResult; lines?: QueryResult; model: ReturnType<typeof useStore.getState>['model']; locale: string }) {
+  const { visual: v, cross, onCross, showTable, onPointMenu, onHoverPoint, res, hl, lines, model, locale } = props;
   if (res.error) return <div className="flex h-full items-center justify-center gap-2 px-4 text-center text-xs text-amber-700"><AlertTriangle className="h-4 w-4 shrink-0" />{res.error}</div>;
-  const allValues = [...v.values, ...(v.type === 'combo' || v.type === 'scatter' || v.type === 'gauge' || v.type === 'card' || v.type === 'kpi' ? v.secondary ?? [] : [])];
+  const allValues = queryValues(v);
   const fmts = allValues.map(f => model.fieldFormat(f) ?? '#,##0.##');
   const fmt = (x: Value, i = 0) => (x === null ? '' : formatValue(x, v.format.numberFormat || fmts[i]).text);
 
@@ -210,9 +213,11 @@ function QueryVisualBody(props: BodyProps & { res: QueryResult; hl?: QueryResult
   }
   if (v.type === 'gauge') return <GaugeVisual v={v} res={res} fmt={fmt} label={model.fieldLabel(v.values[0])} forPrint={props.forPrint} />;
   if (!res.rows.length) return <Placeholder v={v} text="No data for the current filters." />;
+  if (v.type === 'goals') return <GoalsVisual v={v} res={res} fmt={fmt} labels={allValues.map(f => model.fieldLabel(f))} />;
   if (v.type === 'treemap') return <TreemapVisual v={v} res={res} fmt={fmt} cross={cross} onCross={onCross} {...point} />;
   if (hasMultiples(v)) return <MultiplesVisual v={v} res={res} fmt={fmt} compact={n => compactFmt(n, locale)} cross={cross} onCross={onCross} forPrint={props.forPrint} {...point} />;
-  return <ChartVisual v={v} res={res} hl={hl} fmt={fmt} compact={n => compactFmt(n, locale)} cross={cross} onCross={onCross} forPrint={props.forPrint} {...point} />;
+  if (v.category.length > 1 && LEVEL_DRILL.includes(v.type)) return <ChartVisual v={v} res={joinLevels(res)} hl={hl && joinLevels(hl)} lines={lines && joinLevels(lines)} fmt={fmt} compact={n => compactFmt(n, locale)} cross={cross} onCross={onCross} forPrint={props.forPrint} {...point} />;
+  return <ChartVisual v={v} res={res} hl={hl} lines={lines} fmt={fmt} compact={n => compactFmt(n, locale)} cross={cross} onCross={onCross} forPrint={props.forPrint} {...point} />;
 }
 
 function CardVisual({ v, value, label, fmt, compare, compareLabel, forPrint }: { v: Visual; value: Value; label: string; fmt: (x: Value) => string; compare?: Value; compareLabel?: string; forPrint?: boolean }) {
@@ -267,6 +272,11 @@ function GaugeVisual({ v, res, fmt, label, forPrint }: { v: Visual; res: QueryRe
   );
 }
 
+/** Several fields on a chart's axis shown together ("expand all down one level"): one category per combination, labelled "Market Region". */
+function joinLevels(res: QueryResult): QueryResult {
+  return { ...res, rows: res.rows.map((r, i) => (r.keys.length > 1 ? { ...r, keys: [{ key: r.keys.map(k => k.key).join(LEVEL_SEP), label: r.keys.map(k => k.label).join(' '), sort: i }] } : r)) };
+}
+
 interface ChartProps {
   v: Visual; res: QueryResult; fmt: (x: Value, i?: number) => string; compact: (n: number) => string;
   cross?: CrossFilter; onCross: (cf?: CrossFilter) => void;
@@ -277,10 +287,12 @@ interface ChartProps {
   mini?: boolean;
   /** cross-highlighting: the part of each bar picked out by a click in another visual */
   hl?: QueryResult;
+  /** a stacked column and line chart split by a legend: its line values per column */
+  lines?: QueryResult;
   forPrint?: boolean;
 }
 
-function ChartVisual({ v, res, hl, fmt, compact, cross, onCross, onPointMenu, onHoverPoint, scope, axis, mini, forPrint }: ChartProps) {
+function ChartVisual({ v, res, hl, lines, fmt, compact, cross, onCross, onPointMenu, onHoverPoint, scope, axis, mini, forPrint }: ChartProps) {
   const model = useStore(s => s.model);
   const theme = useReportTheme();
   const { INK, MUTED, GRID } = chartColors(theme);
@@ -301,12 +313,21 @@ function ChartVisual({ v, res, hl, fmt, compact, cross, onCross, onPointMenu, on
   const dim = (color: string, i: number) => (crossKeys && !crossKeys.has(categories[i]?.key) ? color + '55' : color);
   const num = (x: Value) => (typeof x === 'number' ? x : null);
 
-  const horizontal = v.type === 'bar' || v.type === 'stackedBar' || v.type === 'funnel';
-  const stacked = v.type === 'stackedBar' || v.type === 'stackedColumn' || v.type === 'percentColumn';
+  const horizontal = v.type === 'bar' || v.type === 'stackedBar' || v.type === 'percentBar' || v.type === 'funnel';
+  const stacked = v.type === 'stackedBar' || v.type === 'stackedColumn' || v.type === 'percentColumn' || v.type === 'percentBar' || v.type === 'stackedArea' || v.type === 'percentArea' || v.type === 'comboStacked';
+  // 100% charts: each column (or bar, or point of an area) adds up to 100
+  const pct = v.type === 'percentColumn' || v.type === 'percentBar' || v.type === 'percentArea';
+  const isArea = v.type === 'area' || v.type === 'stackedArea' || v.type === 'percentArea';
+  const combo = v.type === 'combo' || v.type === 'comboStacked';
+  // extra values shown on hover (the Tooltips well), one row of the result each
+  const tipFields = TOOLTIP_TYPES.includes(v.type) ? v.tooltips ?? [] : [];
+  const tipStart = queryValues(v).length - tipFields.length;
   // index of a chart element to the category key it shows (pie folds small slices into Other)
   let keyAt = (i: number): string | undefined => categories[i]?.key;
 
-  const pointFilters = (key: string): VisualFilter[] => [...(scope ? [{ field: scope.field, values: [scope.key] }] : []), ...(catField ? [{ field: catField, values: [key] }] : [])];
+  // an expanded axis (Market and Region together) carries one key per level
+  const keyFilters = (key: string): VisualFilter[] => (key.includes(LEVEL_SEP) ? key.split(LEVEL_SEP).map((k, i) => ({ field: v.category[i], values: [k] })) : catField ? [{ field: catField, values: [key] }] : []);
+  const pointFilters = (key: string): VisualFilter[] => [...(scope ? [{ field: scope.field, values: [scope.key] }] : []), ...keyFilters(key)];
   const labelOf = (key: string) => [scope?.label, categories[catIndex.get(key) ?? -1]?.label].filter(Boolean).join(', ');
 
   const onClick = (idx: number | null, multi: boolean) => {
@@ -317,6 +338,7 @@ function ChartVisual({ v, res, hl, fmt, compact, cross, onCross, onPointMenu, on
       onCross(same ? undefined : { visualId: v.id, filters: pointFilters(key).map(f => ({ field: f.field, values: f.values! })) });
       return;
     }
+    if (key.includes(LEVEL_SEP)) { const same = crossKeys?.size === 1 && crossKeys.has(key.split(LEVEL_SEP)[0]) && cross?.filters.length === v.category.length && cross.filters.every((f, i) => f.values?.[0] === key.split(LEVEL_SEP)[i]); onCross(same ? undefined : { visualId: v.id, filters: keyFilters(key).map(f => ({ field: f.field, values: f.values! })) }); return; }
     onCross(toggleSelection(cross, v.id, catField, key, multi));
   };
   const hover = (idx: number | null, e?: MouseEvent) => {
@@ -340,22 +362,28 @@ function ChartVisual({ v, res, hl, fmt, compact, cross, onCross, onPointMenu, on
   let chart: JSX.Element;
   let footer: JSX.Element | null = null;
   const tooltipLabel = (label: string, value: number, i = 0) => `${label}: ${fmt(value, i)}`;
+  const tipLines = (i: number | undefined): string[] => {
+    if (!tipFields.length || i === undefined) return [];
+    const key = keyAt(i);
+    const row = res.rows.find(r => (r.keys[0]?.key ?? 'all') === key);
+    return row ? tipFields.map((f, j) => `${model.fieldLabel(f)}: ${fmt(row.values[tipStart + j] ?? null, tipStart + j)}`) : [];
+  };
   const baseOpts = (): ChartOptions<'bar' | 'line'> => ({
     responsive: true, maintainAspectRatio: false, animation: forPrint ? false : { duration: 250 },
     indexAxis: horizontal ? 'y' : 'x',
     // leave room for value labels outside the bars
     layout: { padding: v.format.showLabels ? (horizontal ? { right: 44 } : { top: 16 }) : 0 },
-    interaction: { mode: v.type === 'line' || v.type === 'area' ? 'index' : 'nearest', intersect: v.type !== 'line' && v.type !== 'area' },
+    interaction: { mode: v.type === 'line' || isArea ? 'index' : 'nearest', intersect: v.type !== 'line' && !isArea },
     onClick: (e, els) => { const ne = e.native as MouseEvent | null; onClick(els.length ? els[0].index : null, !!(ne && (ne.ctrlKey || ne.metaKey))); },
     onHover: (e, els) => { const t = e.native?.target as HTMLElement | undefined; if (t) t.style.cursor = els.length && v.category.length ? 'pointer' : 'default'; hover(els.length ? els[0].index : null, e.native as MouseEvent); },
     plugins: {
       legend: { display: false, position: 'bottom', labels: { boxWidth: 10, boxHeight: 10, usePointStyle: true, color: INK, font: { size: 11 } } },
-      tooltip: { enabled: tooltipOn, backgroundColor: '#0f172a', padding: 8, cornerRadius: 6, titleFont: { size: 12 }, bodyFont: { size: 12 }, callbacks: { label: c => tooltipLabel(c.dataset.label ?? '', (c.dataset as { _labelValues?: number[] })._labelValues?.[c.dataIndex] ?? (typeof c.raw === 'number' ? c.raw : Array.isArray(c.raw) ? (c.raw as number[])[1] - (c.raw as number[])[0] : 0), (c.dataset as { _fmtIndex?: number })._fmtIndex ?? 0) } },
-      meebiLabels: { enabled: !!v.format.showLabels, ink: INK, fmt: (n: number) => (v.type === 'percentColumn' ? `${Math.round(n)}%` : compact(n)) },
+      tooltip: { enabled: tooltipOn, backgroundColor: '#0f172a', padding: 8, cornerRadius: 6, titleFont: { size: 12 }, bodyFont: { size: 12 }, callbacks: { label: c => tooltipLabel(c.dataset.label ?? '', (c.dataset as { _labelValues?: number[] })._labelValues?.[c.dataIndex] ?? (typeof c.raw === 'number' ? c.raw : Array.isArray(c.raw) ? (c.raw as number[])[1] - (c.raw as number[])[0] : 0), (c.dataset as { _fmtIndex?: number })._fmtIndex ?? 0), afterBody: items => tipLines(items[0]?.dataIndex) } },
+      meebiLabels: { enabled: !!v.format.showLabels, ink: INK, fmt: (n: number) => (pct ? `${Math.round(n)}%` : compact(n)) },
     } as ChartOptions<'bar'>['plugins'],
     scales: {
-      x: { stacked, grid: { display: horizontal, color: GRID }, border: { display: false }, ticks: { color: MUTED, font: { size: mini ? 10 : 11 }, maxRotation: 45, autoSkip: true, ...(horizontal ? { callback: (val: string | number) => compact(Number(val)) } : {}) }, ...(horizontal && axis ? { min: axis.min, max: axis.max } : {}) },
-      y: { stacked, grid: { display: !horizontal, color: GRID }, border: { display: false }, ticks: { color: MUTED, font: { size: mini ? 10 : 11 }, maxTicksLimit: mini ? 4 : undefined, callback: horizontal ? function (this: { getLabelForValue(n: number): string }, val: string | number) { const s = this.getLabelForValue(Number(val)); return s.length > 22 ? s.slice(0, 21) + '…' : s; } : (val: string | number) => compact(Number(val)) }, beginAtZero: true, max: v.type === 'percentColumn' ? 100 : !horizontal && axis ? axis.max : undefined, ...(!horizontal && axis && axis.min < 0 ? { min: axis.min } : {}) },
+      x: { stacked, grid: { display: horizontal, color: GRID }, border: { display: false }, ticks: { color: MUTED, font: { size: mini ? 10 : 11 }, maxRotation: 45, autoSkip: true, ...(horizontal ? { callback: (val: string | number) => compact(Number(val)) } : {}) }, ...(horizontal && axis ? { min: axis.min, max: axis.max } : {}), ...(pct && horizontal ? { max: 100 } : {}) },
+      y: { stacked, grid: { display: !horizontal, color: GRID }, border: { display: false }, ticks: { color: MUTED, font: { size: mini ? 10 : 11 }, maxTicksLimit: mini ? 4 : undefined, callback: horizontal ? function (this: { getLabelForValue(n: number): string }, val: string | number) { const s = this.getLabelForValue(Number(val)); return s.length > 22 ? s.slice(0, 21) + '…' : s; } : (val: string | number) => compact(Number(val)) }, beginAtZero: true, max: pct && !horizontal ? 100 : !horizontal && axis ? axis.max : undefined, ...(!horizontal && axis && axis.min < 0 ? { min: axis.min } : {}) },
     },
   });
 
@@ -384,16 +412,28 @@ function ChartVisual({ v, res, hl, fmt, compact, cross, onCross, onPointMenu, on
     };
     chart = <Doughnut ref={chartRef as never} data={d} options={opts} />;
   } else if (v.type === 'scatter') {
-    const pts = res.rows.map(r => ({ x: num(r.values[0]) ?? 0, y: num(r.values[1]) ?? 0, label: r.keys.map(k => k.label).join(' / ') }));
-    keyAt = i => res.rows[i]?.keys[0]?.key;
-    const cl = mini ? null : clusterLabels(v, pts);
-    const d = { datasets: [{ label: model.fieldLabel(v.category[0] ?? {}), data: pts, backgroundColor: res.rows.map((r, i) => dim(colorAt(cl ? cl[i] : 0, palette), catIndex.get(r.keys[0]?.key) ?? i) + 'cc'), borderColor: theme.card, borderWidth: 1, pointRadius: 5, pointHoverRadius: 7 }] };
+    // Size well: the bubble's area follows the value; Legend well: one colour per value of that field
+    const sizeAt = v.size ? 2 : -1;
+    const sizes = sizeAt >= 0 ? res.rows.map(r => Math.abs(num(r.values[sizeAt]) ?? 0)) : [];
+    const maxSize = Math.max(1e-9, ...sizes);
+    const radius = (i: number) => (sizeAt >= 0 ? Math.max(3, 18 * Math.sqrt(sizes[i] / maxSize)) : 5);
+    const pts = res.rows.map((r, i) => ({ x: num(r.values[0]) ?? 0, y: num(r.values[1]) ?? 0, label: r.keys.map(k => k.label).join(' / '), r: radius(i), row: i }));
+    const groups = v.series && res.seriesKeys.length ? res.seriesKeys.slice(0, 12) : null;
+    const cl = mini || groups ? null : clusterLabels(v, pts);
+    const order: number[] = [];
+    const sets = groups
+      ? groups.map((g, gi) => { const mine = pts.filter(p => res.rows[p.row].series?.key === g.key); order.push(...mine.map(p => p.row)); return { label: g.label, data: mine, backgroundColor: mine.map(p => dim(colorAt(gi, palette), catIndex.get(res.rows[p.row].keys[0]?.key) ?? p.row) + 'bb'), borderColor: theme.card, borderWidth: 1, pointRadius: mine.map(p => p.r), pointHoverRadius: mine.map(p => p.r + 2) }; })
+      : [{ label: model.fieldLabel(v.category[0] ?? {}), data: pts, backgroundColor: res.rows.map((r, i) => dim(colorAt(cl ? cl[i] : 0, palette), catIndex.get(r.keys[0]?.key) ?? i) + (sizeAt >= 0 ? '99' : 'cc')), borderColor: theme.card, borderWidth: 1, pointRadius: pts.map(p => p.r), pointHoverRadius: pts.map(p => p.r + 2) }];
+    keyAt = groups ? (i => res.rows[order[i]]?.keys[0]?.key) : (i => res.rows[i]?.keys[0]?.key);
+    const d = { datasets: sets };
+    const offsets = sets.map((_, k) => sets.slice(0, k).reduce((a, x) => a + x.data.length, 0));
+    const flat = (el: { index: number; datasetIndex: number }) => offsets[el.datasetIndex] + el.index;
     const sOpts: ChartOptions<'scatter'> = {
       responsive: true, maintainAspectRatio: false, animation: forPrint ? false : { duration: 250 },
-      plugins: { legend: { display: false }, tooltip: { enabled: tooltipOn, backgroundColor: '#0f172a', callbacks: { label: c => { const p = c.raw as { x: number; y: number; label: string }; return `${p.label}: ${fmt(p.x, 0)}, ${fmt(p.y, 1)}${cl ? ` (cluster ${cl[c.dataIndex] + 1})` : ''}`; } } } },
+      plugins: { legend: { display: !!groups && v.format.showLegend !== false && !mini, position: 'bottom', labels: { boxWidth: 10, boxHeight: 10, usePointStyle: true, color: INK, font: { size: 11 } } }, tooltip: { enabled: tooltipOn, backgroundColor: '#0f172a', callbacks: { label: c => { const p = c.raw as { x: number; y: number; label: string; row: number }; const row = res.rows[p.row]; return [`${p.label}${groups && row?.series ? ` (${row.series.label})` : ''}: ${fmt(p.x, 0)}, ${fmt(p.y, 1)}${cl ? ` (cluster ${cl[c.dataIndex] + 1})` : ''}`, ...(sizeAt >= 0 && row ? [`${model.fieldLabel(v.size!)}: ${fmt(row.values[sizeAt] ?? null, sizeAt)}`] : []), ...(row ? tipFields.map((f, j) => `${model.fieldLabel(f)}: ${fmt(row.values[tipStart + j] ?? null, tipStart + j)}`) : [])]; } } } },
       scales: { x: { title: { display: true, text: model.fieldLabel(v.values[0] ?? {}), color: MUTED }, grid: { color: GRID }, ticks: { color: MUTED, callback: val => compact(Number(val)) } }, y: { title: { display: true, text: model.fieldLabel(v.secondary?.[0] ?? {}), color: MUTED }, grid: { color: GRID }, ticks: { color: MUTED, callback: val => compact(Number(val)) } } },
-      onClick: (e, els) => { const ne = e.native as MouseEvent | null; onClick(els.length ? els[0].index : null, !!(ne && (ne.ctrlKey || ne.metaKey))); },
-      onHover: (e, els) => hover(els.length ? els[0].index : null, e.native as MouseEvent),
+      onClick: (e, els) => { const ne = e.native as MouseEvent | null; onClick(els.length ? flat(els[0]) : null, !!(ne && (ne.ctrlKey || ne.metaKey))); },
+      onHover: (e, els) => hover(els.length ? flat(els[0]) : null, e.native as MouseEvent),
     };
     if (!mini) applyAnalytics(sOpts as never, v, { x: pts.map(p => p.x), y: pts.map(p => p.y) }, 'y', n => compact(n));
     chart = <Scatter ref={chartRef as never} data={d} options={sOpts} />;
@@ -433,23 +473,30 @@ function ChartVisual({ v, res, hl, fmt, compact, cross, onCross, onPointMenu, on
         datasets.push({ label: 'Other', _fmtIndex: 0, data: categories.map(c => res.rows.filter(r => r.series && rest.has(r.series.key) && r.keys[0]?.key === c.key).reduce((a, r) => a + (num(r.values[0]) ?? 0), 0)) });
       }
     } else {
-      const vals = v.type === 'combo' ? [...v.values, ...(v.secondary ?? [])] : v.values;
-      datasets = vals.map((f, vi) => ({ label: model.fieldLabel(f), _fmtIndex: vi, type: v.type === 'combo' ? (vi < v.values.length ? 'bar' : 'line') : undefined, data: categories.map(c => num(res.rows.find(r => (r.keys[0]?.key ?? 'all') === c.key)?.values[vi] ?? null)) }));
+      const vals = combo ? [...v.values, ...(v.secondary ?? [])] : v.values;
+      datasets = vals.map((f, vi) => ({ label: model.fieldLabel(f), _fmtIndex: vi, type: combo ? (vi < v.values.length ? 'bar' : 'line') : undefined, data: categories.map(c => num(res.rows.find(r => (r.keys[0]?.key ?? 'all') === c.key)?.values[vi] ?? null)) }));
     }
-    if (v.type === 'percentColumn') {
+    // a stacked column and line chart split by a legend: the stacks above, its lines over the whole column
+    if (v.type === 'comboStacked' && v.series && v.secondary?.length) {
+      const lr = lines;
+      datasets.push(...v.secondary.map((f, li) => ({ label: model.fieldLabel(f), _fmtIndex: v.values.length + li, type: 'line' as const, data: categories.map(c => num(lr?.rows.find(r => (r.keys[0]?.key ?? 'all') === c.key)?.values[li] ?? null)) })));
+    }
+    if (pct) {
       const totals = categories.map((_, i) => datasets.reduce((a, d) => a + Math.abs(d.data[i] ?? 0), 0));
       datasets = datasets.map(d => ({ ...d, _labelValues: d.data.map(x => x ?? 0), data: d.data.map((x, i) => (totals[i] ? ((x ?? 0) / totals[i]) * 100 : 0)) }));
     }
-    const isLine = v.type === 'line' || v.type === 'area';
+    const isLine = v.type === 'line' || isArea;
+    // lines of a combo chart get their own axis on the right (a % beside sales would lie flat)
+    const ownAxis = combo && datasets.some(d => d.type === 'line') && datasets.some(d => d.type !== 'line');
     const styled = datasets.map((d, i) => {
       const color = datasets.length === 1 && v.format.color ? v.format.color : d.label === 'Other' ? '#9ca3af' : colorAt(i, palette);
       const asLine = isLine || d.type === 'line';
       return asLine
-        ? { ...d, type: 'line' as const, borderColor: color, backgroundColor: v.type === 'area' ? color + '33' : color, fill: v.type === 'area' ? (stacked ? 'stack' : 'origin') : false, tension: 0.25, borderWidth: 2, pointRadius: categories.length > 40 || mini ? 0 : 3, pointHoverRadius: 5, pointBackgroundColor: crossKeys ? categories.map((_, ci) => dim(color, ci)) : color, _noLabels: datasets.length > 1 }
+        ? { ...d, type: 'line' as const, ...(ownAxis && d.type === 'line' ? { yAxisID: 'y1', order: 0 } : {}), borderColor: color, backgroundColor: isArea ? color + (stacked ? '99' : '33') : color, fill: isArea ? (stacked ? (i === 0 ? 'origin' : '-1') : 'origin') : false, tension: 0.25, borderWidth: 2, pointRadius: categories.length > 40 || mini ? 0 : 3, pointHoverRadius: 5, pointBackgroundColor: crossKeys ? categories.map((_, ci) => dim(color, ci)) : color, _noLabels: datasets.length > 1 }
         : { ...d, type: 'bar' as const, backgroundColor: categories.map((_, ci) => dim(color, ci)), borderRadius: 4, borderSkipped: 'start' as const, maxBarThickness: 48, categoryPercentage: 0.8, barPercentage: 0.9, borderColor: theme.card, borderWidth: stacked ? { top: 2 } : 0 };
     });
     // cross-highlighting: the whole bar faint behind the part that matches the click elsewhere
-    const highlighted = !!hl && styled.length === 1 && styled[0].type === 'bar';
+    const highlighted = !!hl && styled.length === 1 && styled[0].type === 'bar' && !pct;
     if (highlighted) {
       const full = styled[0] as Extract<typeof styled[number], { type: 'bar' }>;
       const color = datasets.length === 1 && v.format.color ? v.format.color : colorAt(0, palette);
@@ -458,13 +505,17 @@ function ChartVisual({ v, res, hl, fmt, compact, cross, onCross, onPointMenu, on
       styled.push({ ...full, label: `${full.label} (highlighted)`, data: part, backgroundColor: categories.map(() => color), grouped: false, order: 1, _noLabels: true } as typeof full);
     }
     // linear trend line, and a forecast with its confidence band (single series)
-    const trendable = !v.series && datasets.length >= 1 && !stacked && v.type !== 'percentColumn' && !mini;
+    const trendable = !v.series && datasets.length >= 1 && !stacked && !pct && !mini;
     if (trendable && (v.format.trend || v.format.forecast)) addTrendAndForecast(v, datasets[0].data, styled, labels, categories[categories.length - 1]?.key, n => futureLabel(categories[categories.length - 1], n), { line: v.format.color ?? colorAt(0, palette), muted: MUTED });
     const opts = baseOpts();
     (opts.plugins!.legend as { display: boolean }).display = v.format.showLegend !== false && styled.length > 1 && !mini && !highlighted;
     if (isLine) (opts.scales!.x as { grid: { display: boolean } }).grid.display = false;
-    if (v.type === 'percentColumn') (opts.scales!.y as { ticks: { callback: (x: string | number) => string } }).ticks.callback = x => `${x}%`;
-    if (!mini) applyAnalytics(opts, v, { y: stacked ? categories.map((_, i) => datasets.reduce((a, d) => a + (d.data[i] ?? 0), 0)) : datasets.flatMap(d => d.data.filter((x): x is number => x !== null)) }, horizontal ? 'x' : 'y', n => (v.type === 'percentColumn' ? `${Math.round(n)}%` : compact(n)));
+    if (pct) (opts.scales![horizontal ? 'x' : 'y'] as { ticks: { callback: (x: string | number) => string } }).ticks.callback = x => `${x}%`;
+    if (ownAxis) {
+      const li = datasets.findIndex(d => d.type === 'line');
+      (opts.scales as Record<string, unknown>).y1 = { position: 'right', stacked: false, grid: { display: false }, border: { display: false }, beginAtZero: true, ticks: { color: MUTED, font: { size: mini ? 10 : 11 }, maxTicksLimit: mini ? 4 : undefined, callback: (val: string | number) => fmt(Number(val), datasets[li]?._fmtIndex ?? 0) } };
+    }
+    if (!mini) applyAnalytics(opts, v, { y: stacked ? categories.map((_, i) => datasets.reduce((a, d) => a + (d.type === 'line' && combo ? 0 : d.data[i] ?? 0), 0)) : datasets.filter(d => !ownAxis || d.type !== 'line').flatMap(d => d.data.filter((x): x is number => x !== null)) }, horizontal ? 'x' : 'y', n => (pct ? `${Math.round(n)}%` : compact(n)));
     const d = { labels, datasets: styled } as unknown as ChartData<'bar'>;
     chart = isLine ? <Line ref={chartRef as never} data={d as unknown as ChartData<'line'>} options={opts as ChartOptions<'line'>} /> : <Bar ref={chartRef as never} data={d} options={opts as ChartOptions<'bar'>} />;
   }
@@ -504,11 +555,19 @@ function MultiplesVisual(props: Omit<ChartProps, 'scope' | 'axis' | 'mini'>) {
   );
 }
 
-/** Background colour scale and data bars for a number cell, from the column's range. */
-function cellDecor(v: Visual, x: Value, range: readonly [number, number] | undefined, color: string, bad: string): CSSProperties | undefined {
+/**
+ * Background colour scale, diverging colours (red below zero, green above) and data bars for a
+ * number cell, from its column's range. A rule set for one column by name (conditional formatting
+ * on "% Late Deliveries") wins over the visual's own.
+ */
+function cellDecor(v: Visual, x: Value, range: readonly [number, number] | undefined, color: string, bad: string, label?: string, good = '#16a34a'): CSSProperties | undefined {
   if (typeof x !== 'number' || !range) return undefined;
   const [lo, hi] = range;
-  if (v.format.dataBars) {
+  const rules = v.format.cfColumns;
+  const own = label && rules ? rules[label] ?? Object.entries(rules).find(([k]) => k.toLowerCase() === label.toLowerCase())?.[1] : undefined;
+  const mode = own ?? (rules && Object.keys(rules).length ? undefined : v.format.dataBars ? 'bars' : v.format.colorScale ? (v.format.diverging ? 'diverging' : 'scale') : v.format.diverging ? 'diverging' : undefined);
+  const alpha = (t: number) => Math.round(Math.max(0, Math.min(1, t)) * 255).toString(16).padStart(2, '0');
+  if (mode === 'bars') {
     const span = Math.max(Math.abs(lo), Math.abs(hi)) || 1;
     const neg = Math.min(0, lo) < 0;
     const w = (Math.abs(x) / span) * (neg ? 50 : 100);
@@ -517,9 +576,13 @@ function cellDecor(v: Visual, x: Value, range: readonly [number, number] | undef
     const start = neg ? (x < 0 ? 50 - w : 50) : 0;
     return { backgroundImage: `linear-gradient(to right, transparent ${start}%, ${c}40 ${start}%, ${c}40 ${start + w}%, transparent ${start + w}%)` };
   }
-  if (v.format.colorScale) {
+  if (mode === 'diverging') {
+    const t = x < 0 ? (lo < 0 ? x / lo : 0) : hi > 0 ? x / hi : 0;
+    return { background: `${x < 0 ? bad : good}${alpha(0.08 + t * 0.5)}` };
+  }
+  if (mode === 'scale') {
     const t = hi === lo ? 0.5 : (x - lo) / (hi - lo);
-    return { background: `${color}${Math.round((0.06 + t * 0.5) * 255).toString(16).padStart(2, '0')}` };
+    return { background: `${color}${alpha(0.06 + t * 0.5)}` };
   }
   return undefined;
 }
@@ -609,7 +672,7 @@ export function TableVisual({ v, res, fmt, labels, cross, onCross, onPointMenu, 
                 className={cx('cursor-pointer border-b hover:bg-blue-500/5', crossKeys && !crossKeys.has(key ?? '') && 'opacity-40')}>
                 {r.keys.map((k, j) => <td key={j} className={cx('whitespace-nowrap', forPrint ? 'px-1.5 py-0.5' : 'px-2 py-1')} style={{ color: theme.foreground }}>{k.label}</td>)}
                 {hasSeries && <td className={cx('whitespace-nowrap', forPrint ? 'px-1.5 py-0.5' : 'px-2 py-1')} style={{ color: theme.foreground }}>{r.series?.label}</td>}
-                {r.values.map((x, j) => <td key={j} style={{ color: isError(x) ? theme.bad : theme.foreground, ...cellDecor(v, x, ranges[j], theme.dataColors[0] ?? theme.accent, theme.bad) }} className={cx('whitespace-nowrap text-right tabular-nums', forPrint ? 'px-1.5 py-0.5' : 'px-2 py-1')}>{fmt(x, j)}</td>)}
+                {r.values.map((x, j) => <td key={j} style={{ color: isError(x) ? theme.bad : theme.foreground, ...cellDecor(v, x, ranges[j], theme.dataColors[0] ?? theme.accent, theme.bad, labels[nCat + (hasSeries ? 1 : 0) + j], theme.good) }} className={cx('whitespace-nowrap text-right tabular-nums', forPrint ? 'px-1.5 py-0.5' : 'px-2 py-1')}>{fmt(x, j)}</td>)}
               </tr>
             );
           })}
@@ -728,7 +791,7 @@ function MatrixVisual({ visual: v, filters, cross, onCross, onPointMenu, onHover
                   ))}
                   {res.cols.map((_, j) => res.cells[i][j].map((x, vi) => (
                     <td key={`${j}-${vi}`} className="whitespace-nowrap px-2 py-1 text-right tabular-nums"
-                      style={r.kind === 'item' ? cellDecor(v, x, ranges[j]?.[vi], color, theme.bad) : undefined}>{x === null || !showValues ? '' : formatValue(x, fmts[vi]).text}</td>
+                      style={r.kind === 'item' ? cellDecor(v, x, ranges[j]?.[vi], color, theme.bad, model.fieldLabel(v.values[vi]), theme.good) : undefined}>{x === null || !showValues ? '' : formatValue(x, fmts[vi]).text}</td>
                   )))}
                 </tr>
               );
@@ -1051,6 +1114,43 @@ function SubKpiItem({ sub, filters, theme, compact }: { sub: { id: string; title
  * KPI: the latest value of an indicator along a trend axis, how it compares with the target and
  * with the period before, a sparkline of the trend, and optional Sub-KPI subsections (e.g. Profit / Cash).
  */
+/**
+ * Goals (Power BI's Metrics visual): each goal's value against its target, with progress and a
+ * status. One row per value of the Goal field, or a single goal when there is none.
+ */
+function GoalsVisual({ v, res, fmt, labels }: { v: Visual; res: QueryResult; fmt: (x: Value, i?: number) => string; labels: string[] }) {
+  const theme = useReportTheme();
+  const lower = !!v.format.lowerIsBetter;
+  const rows = v.category.length ? res.rows.map(r => ({ name: r.keys.map(k => k.label).join(', '), value: r.values[0], target: r.values[1] })) : [{ name: labels[0] ?? 'Goal', value: res.totals[0], target: res.totals[1] }];
+  return (
+    <div className="h-full overflow-auto px-2 py-1 text-xs" style={{ color: theme.foreground }}>
+      <table className="w-full">
+        <thead><tr style={{ color: theme.muted }}><th className="py-1 text-left font-semibold">Goal</th><th className="text-left font-semibold">Status</th><th className="text-right font-semibold">{labels[0] ?? 'Value'}</th><th className="text-right font-semibold">{labels[1] ?? 'Target'}</th><th className="w-1/4 pl-3 text-left font-semibold">Progress</th></tr></thead>
+        <tbody>
+          {rows.map((r, i) => {
+            const val = typeof r.value === 'number' ? r.value : null, tgt = typeof r.target === 'number' ? r.target : null;
+            const ratio = val !== null && tgt ? val / tgt : null;
+            const done = ratio === null ? null : lower ? ratio <= 1 : ratio >= 1;
+            const near = ratio !== null && !done && (lower ? ratio <= 1.1 : ratio >= 0.9);
+            const status = ratio === null ? 'No target' : done ? 'On track' : near ? 'At risk' : 'Behind';
+            const color = ratio === null ? theme.muted : done ? theme.good : near ? '#d97706' : theme.bad;
+            const w = ratio === null ? 0 : Math.max(0, Math.min(100, (lower ? (val && tgt ? tgt / val : 0) : ratio) * 100));
+            return (
+              <tr key={i} className="border-t" style={{ borderColor: theme.grid }}>
+                <td className="py-1.5 pr-2 font-medium">{r.name}</td>
+                <td className="pr-2"><span className="rounded-full px-2 py-0.5 text-[10px] font-semibold" style={{ background: color + '22', color }}>{status}</span></td>
+                <td className="whitespace-nowrap pr-2 text-right tabular-nums">{fmt(r.value ?? null, 0)}</td>
+                <td className="whitespace-nowrap text-right tabular-nums" style={{ color: theme.muted }}>{fmt(r.target ?? null, 1)}</td>
+                <td className="pl-3"><div className="h-2 rounded-full" style={{ background: theme.grid }}><div className="h-2 rounded-full" style={{ width: `${w}%`, background: color }} /></div>{ratio !== null && <div className="mt-0.5 text-[10px]" style={{ color: theme.muted }}>{Math.round(ratio * 100)}% of target</div>}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 function KpiVisual({ v, res, fmt, label, targetLabel, filters = [] }: { v: Visual; res: QueryResult; fmt: (x: Value, i?: number) => string; label: string; targetLabel: string; filters?: VisualFilter[] }) {
   const theme = useReportTheme();
   const ref = useRef<HTMLDivElement>(null);

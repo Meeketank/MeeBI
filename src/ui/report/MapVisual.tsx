@@ -115,7 +115,8 @@ export function MapVisual({ v, res, fmt, cross, onCross, onPointMenu, onHoverPoi
   }
   if (shapes === 'failed') return <Note text="The map outlines could not be loaded." />;
 
-  const color = v.format.color ?? colorAt(0, v.format.palette ?? theme.dataColors);
+  // diverging colours: red below zero, green above (the usual profit and loss map)
+  const color = v.format.diverging ? theme.good : v.format.color ?? colorAt(0, v.format.palette ?? theme.dataColors);
   const empty = mix(theme.card, theme.foreground, 0.07);
   const fillOf = (x: number | null) => {
     if (x === null) return empty;
