@@ -2,7 +2,7 @@
 // as tiles to click or drag onto the canvas. Also what happens when a field is dropped on the
 // canvas (a new visual that suits it) or on a visual (the field goes into the right well).
 
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import {
   BarChart3, BarChartHorizontal, LineChart, AreaChart, PieChart, Donut, ScatterChart, Gauge, Table2, LayoutGrid, SlidersHorizontal, Type, Hash,
   Layers, Rows, LayoutDashboard, ScrollText, Lightbulb, Target, Network, Globe, MapPin, Workflow, GanttChart, CandlestickChart, BarChart, Grid3x3,
@@ -141,22 +141,46 @@ export function tapField(v: Visual, field: FieldRef, type: ColType | 'measure'):
 }
 
 /** The grid of visual tiles: click to add (or to change the selected visual), drag onto the canvas. */
+/** Extra words people search with, so "pie" finds the donut and "kpi" finds cards. */
+const VISUAL_WORDS: Partial<Record<VisualType, string>> = {
+  card: 'kpi number total big', kpi: 'target goal indicator', donut: 'pie ring', pie: 'donut', table: 'grid list rows',
+  matrix: 'pivot crosstab', slicer: 'filter dropdown list', map: 'geo location city country bubble', filledMap: 'geo choropleth country state region',
+  line: 'trend time', area: 'trend time', scatter: 'xy correlation bubble', gauge: 'dial meter target', funnel: 'pipeline stages',
+  treemap: 'hierarchy boxes', waterfall: 'bridge change', combo: 'line and column dual axis', ribbon: 'rank',
+};
+
+export function matchVisuals(q: string): VisualType[] {
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return [];
+  const all = GALLERY.flatMap(g => g.types.map(t => ({ t, text: `${VISUAL_LABEL[t]} ${t} ${g.name} ${VISUAL_WORDS[t] ?? ''}`.toLowerCase() })));
+  return all.filter(x => words.every(w => x.text.includes(w))).map(x => x.t).filter((t, i, a) => a.indexOf(t) === i);
+}
+
 export function VisualGallery({ current, onPick, title }: { current?: VisualType; onPick: (t: VisualType) => void; title?: string }) {
+  const [q, setQ] = useState('');
+  const found = q.trim() ? matchVisuals(q) : null;
+  const button = (t: VisualType, wide = false) => (
+    <button type="button" key={t} draggable title={`${VISUAL_LABEL[t]}${current ? '' : ': click to add, or drag onto the page'}`} aria-label={VISUAL_LABEL[t]} aria-pressed={current === t}
+      onDragStart={e => { e.dataTransfer.setData(VISUAL_DND, t); e.dataTransfer.effectAllowed = 'copy'; }}
+      onClick={() => onPick(t)}
+      className={cx('flex items-center rounded border text-slate-600 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700', wide ? 'w-full gap-2 px-2 py-1 text-left text-xs' : 'h-8 w-8 justify-center', current === t ? 'border-blue-500 bg-blue-50 text-blue-700' : 'border-slate-200 bg-white')}>
+      <span className="flex h-6 w-6 shrink-0 items-center justify-center">{VISUAL_ICON[t]}</span>{wide && <span className="truncate">{VISUAL_LABEL[t]}</span>}
+    </button>
+  );
   return (
     <div className="space-y-2">
       {title && <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">{title}</div>}
-      {GALLERY.map(g => (
+      <input type="search" value={q} onChange={e => setQ(e.target.value)} placeholder="Search visuals (pie, map, KPI...)" aria-label="Search visuals"
+        onKeyDown={e => { if (e.key === 'Enter' && found?.length) onPick(found[0]); if (e.key === 'Escape') setQ(''); }}
+        className="h-7 w-full rounded border border-slate-200 bg-white px-2 text-xs focus:border-blue-400 focus:outline-none" />
+      {found ? (
+        found.length ? <div className="space-y-1">{found.map(t => button(t, true))}</div>
+          : <div className="text-xs text-slate-500">No visual matches "{q.trim()}".</div>
+      ) : GALLERY.map(g => (
         <div key={g.name}>
           <div className="mb-1 text-[10px] font-medium uppercase tracking-wide text-slate-400">{g.name}</div>
           <div className="flex flex-wrap gap-1">
-            {g.types.map(t => (
-              <button type="button" key={t} draggable title={`${VISUAL_LABEL[t]}${current ? '' : ': click to add, or drag onto the page'}`} aria-label={VISUAL_LABEL[t]} aria-pressed={current === t}
-                onDragStart={e => { e.dataTransfer.setData(VISUAL_DND, t); e.dataTransfer.effectAllowed = 'copy'; }}
-                onClick={() => onPick(t)}
-                className={cx('flex h-8 w-8 items-center justify-center rounded border text-slate-600 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700', current === t ? 'border-blue-500 bg-blue-50 text-blue-700' : 'border-slate-200 bg-white')}>
-                {VISUAL_ICON[t]}
-              </button>
-            ))}
+            {g.types.map(t => button(t))}
           </div>
         </div>
       ))}

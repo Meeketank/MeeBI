@@ -75,14 +75,15 @@ export function keyOf(v: Value, type: ColType, level?: DateLevel): CatKey {
 
 export class Acc {
   sum = 0; count = 0; countAll = 0; min = Infinity; max = -Infinity;
-  distinct?: Set<string>; vals?: number[]; first: Value = null; hasFirst = false;
+  distinct?: Set<string>; vals?: number[]; first: Value = null; hasFirst = false; last: Value = null;
   constructor(public agg: Agg) {
     if (agg === 'countDistinct') this.distinct = new Set();
-    if (agg === 'median') this.vals = [];
+    if (agg === 'median' || agg === 'stdev' || agg === 'var') this.vals = [];
   }
   add(v: Value) {
     if (!this.hasFirst && v !== null && v !== '') { this.first = v; this.hasFirst = true; }
     if (v === null || v === '') return;
+    this.last = v;
     this.countAll++;
     if (this.distinct) this.distinct.add(typeof v === 'string' ? v.trim().toLowerCase() : String(v));
     if (typeof v === 'number') {
@@ -104,14 +105,24 @@ export class Acc {
         const s = this.vals!.sort((a, b) => a - b); if (!s.length) return null;
         const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
       }
+      case 'stdev': case 'var': return spread(this.vals!, this.agg);
+      case 'last': return typeof this.last === 'number' ? this.last : null;
       case 'first': case 'none': return typeof this.first === 'number' ? this.first : null;
     }
   }
 }
 const cleanSum = (n: number) => (Number.isInteger(n) ? n : parseFloat(n.toPrecision(15)));
 
+/** The sample standard deviation or variance (Power BI's Standard deviation and Variance). */
+export function spread(xs: number[], agg: 'stdev' | 'var'): number | null {
+  if (xs.length < 2) return null;
+  const mean = xs.reduce((a, b) => a + b, 0) / xs.length;
+  const v = xs.reduce((a, b) => a + (b - mean) ** 2, 0) / (xs.length - 1);
+  return agg === 'var' ? v : Math.sqrt(v);
+}
+
 export const AGG_LABEL: Record<Agg, string> = {
-  sum: 'Sum', avg: 'Average', count: 'Count', countDistinct: 'Distinct count', min: 'Min', max: 'Max', median: 'Median', first: 'First', none: '',
+  sum: 'Sum', avg: 'Average', count: 'Count', countDistinct: 'Distinct count', min: 'Min', max: 'Max', median: 'Median', stdev: 'Standard deviation', var: 'Variance', first: 'First', last: 'Last', none: '',
 };
 
 export const LEVEL_LABEL: Record<DateLevel, string> = { year: 'Year', quarter: 'Quarter', month: 'Month', yearMonth: 'Year-Month', day: 'Day', weekday: 'Weekday' };
@@ -297,7 +308,7 @@ export class Model {
     if (!c) return undefined;
     if (f.agg === 'count' || f.agg === 'countDistinct') return '#,##0';
     const fm = c.ds.formats[c.idx];
-    if (c.ds.types[c.idx] === 'date' && (f.agg === 'min' || f.agg === 'max' || f.agg === 'first')) return fm;
+    if (c.ds.types[c.idx] === 'date' && (f.agg === 'min' || f.agg === 'max' || f.agg === 'first' || f.agg === 'last')) return fm;
     if (fm && isDateFormat(fm)) return undefined;
     return fm;
   }

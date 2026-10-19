@@ -124,7 +124,7 @@ function convert(v: Raw, to: ColType, order: 'dmy' | 'mdy'): Raw {
 function properCase(s: string) { return s.toLowerCase().replace(/(^|[^a-zÀ-ɏ])([a-zÀ-ɏ])/g, (_m, a, b) => a + b.toUpperCase()); }
 
 function aggLabel(agg: Agg, column: string) {
-  const name = { sum: 'Sum', avg: 'Average', count: 'Count', countDistinct: 'Distinct count', min: 'Min', max: 'Max', median: 'Median', first: 'First', none: '' }[agg];
+  const name = { sum: 'Sum', avg: 'Average', count: 'Count', countDistinct: 'Distinct count', min: 'Min', max: 'Max', median: 'Median', stdev: 'Standard deviation', var: 'Variance', first: 'First', last: 'Last', none: '' }[agg];
   return `${name} of ${column}`;
 }
 

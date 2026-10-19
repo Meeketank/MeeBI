@@ -26,6 +26,7 @@ import type { SheetObject, Sheet } from '../../engine/types';
 import { isError } from '../../engine/types';
 
 import { isBiFile, importBiFile } from '../../io/biImport';
+import { swapCurrency, defaultCurrencyCode } from '../../engine/currency';
 
 export const BI_ACCEPT = '.pbix,.pbit,.pbip,.twb,.twbx';
 export const SPREADSHEET_ACCEPT = `.xlsx,.xlsm,.xls,.ods,.csv,.tsv,.txt,.parquet,${BI_ACCEPT}`;
@@ -71,7 +72,8 @@ export async function openFile(file: File) {
       const ui = useUi.getState();
       ui.setLoading({ title: `Opening ${file.name}`, done: 0.15, stage: 'Reading BI data model, tables and dashboards' });
       await nextFrame();
-      const wb = await importBiFile(file, (done, stage) => ui.setLoading({ title: `Opening ${file.name}`, done, stage }));
+      const raw = await importBiFile(file, (done, stage) => ui.setLoading({ title: `Opening ${file.name}`, done, stage }));
+      const wb = swapCurrency(raw, defaultCurrencyCode(raw.settings));
       s.openWorkbook(wb);
       ui.setLoading(null);
       s.toast(`Opened ${file.name}: ${wb.sheets.length} data table${wb.sheets.length === 1 ? '' : 's'}, ${wb.measures.length} measure${wb.measures.length === 1 ? '' : 's'}, ${wb.reports[0]?.pages.length ?? 0} dashboard page${(wb.reports[0]?.pages.length ?? 0) === 1 ? '' : 's'}.`, 'success');

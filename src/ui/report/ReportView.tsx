@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperti
 import { createPortal } from 'react-dom';
 import { askConfirm, askText } from '../ask';
 import GridLayout, { WidthProvider, type Layout } from 'react-grid-layout';
+import { CanvasLayers, PageFrame } from './pageDesign';
 import {
   BarChart3,
   Plus, Trash2, Copy, MoreHorizontal, Printer, Sparkles, Filter, FilterX, TableProperties, Maximize2, Download, ArrowUp, ArrowDownToLine, MessageSquare, PanelRight, LayoutDashboard, Wand2, Lightbulb,
@@ -401,7 +402,7 @@ export function ReportView() {
                 setCanvasMenu({ x: e.clientX, y: e.clientY });
               }
             }}>
-            <div ref={exportRef} className={cx('min-h-full p-2 sm:p-3', dropOver && 'outline-dashed outline-2 -outline-offset-4 outline-blue-400')} style={{ background: theme.background }} {...canvasDrop}
+            <div ref={exportRef} className={cx('relative flex min-h-full flex-col p-2 sm:p-3', dropOver && 'outline-dashed outline-2 -outline-offset-4 outline-blue-400')} style={{ background: theme.background }} {...canvasDrop}
               onMouseDown={e => { if (e.target === e.currentTarget) { s().selectVisual(undefined); } }}
               onContextMenu={e => {
                 if (presenting) return;
@@ -411,6 +412,7 @@ export function ReportView() {
                   setCanvasMenu({ x: e.clientX, y: e.clientY });
                 }
               }}>
+              <CanvasLayers canvas={page.canvas} />
               {pageLoading ? (
                 <div className="flex flex-col items-center justify-center min-h-[460px] p-6 space-y-4">
                   <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-600 text-white shadow-xl shadow-blue-500/25 animate-pulse">
@@ -464,6 +466,7 @@ export function ReportView() {
               ) : mobile ? (
                 <PhonePage page={presenting ? { ...page, visuals: (page?.visuals ?? []).filter(v => !v.hidden) } : page} renderVisual={renderFrame} />
               ) : (
+                <PageFrame canvas={page.canvas} theme={theme}>
                 <Grid className="layout" cols={12} rowHeight={36} margin={[12, 12]} containerPadding={[0, 0]} compactType="vertical"
                   layout={(page?.visuals ?? []).map(v => ({ i: v.id, ...v.layout, minW: v.type === 'button' ? 1 : 2, minH: v.type === 'button' ? 1 : 2 }))}
                   draggableHandle=".visual-drag" onDragStop={onLayout} onResizeStop={onLayout} isDraggable={!presenting} isResizable={!presenting}>
@@ -473,6 +476,7 @@ export function ReportView() {
                     </div>
                   ))}
                 </Grid>
+                </PageFrame>
               )}
             </div>
           </div>

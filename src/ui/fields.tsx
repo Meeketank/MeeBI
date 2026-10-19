@@ -2,11 +2,11 @@
 import { askText } from './ask';
 // shared by the pivot builder and the report editor.
 
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronRight, Hash, Type, Calendar, Calculator, ToggleLeft, Search, X, GripVertical, Plus, Table2, Folder, ListTree, SlidersHorizontal } from 'lucide-react';
 import { useStore } from '../store/store';
 import type { FieldRef, Agg, DateLevel, VisualType } from '../engine/types';
-import { AGG_LABEL, LEVEL_LABEL, type ColType } from '../engine/model';
+import { LEVEL_LABEL, type ColType, type Model } from '../engine/model';
 import { Popover, MenuList, cx, closedJustNowBy, type AnchorRect, type MenuItem } from './common';
 import { perspectiveScope, pickedField } from '../engine/modelExtras';
 
@@ -195,6 +195,27 @@ export interface WellProps {
   suggest?: boolean;
 }
 
+/** A field dragged out of a well: dropping it in another well moves it there. */
+let moving: { well: string; remove: () => void } | null = null;
+
+/** Power BI's names for the ways to summarise a column, by its type. */
+const SUMMARIZE: Record<'number' | 'date' | 'text', [Agg, string][]> = {
+  number: [['sum', 'Sum'], ['avg', 'Average'], ['min', 'Minimum'], ['max', 'Maximum'], ['countDistinct', 'Count (Distinct)'], ['count', 'Count'], ['stdev', 'Standard deviation'], ['var', 'Variance'], ['median', 'Median']],
+  date: [['min', 'Earliest'], ['max', 'Latest'], ['countDistinct', 'Count (Distinct)'], ['count', 'Count']],
+  text: [['first', 'First'], ['last', 'Last'], ['countDistinct', 'Count (Distinct)'], ['count', 'Count']],
+};
+const DAX_AGG: Record<string, Agg> = { SUM: 'sum', AVERAGE: 'avg', MIN: 'min', MAX: 'max', COUNT: 'count', COUNTA: 'count', DISTINCTCOUNT: 'countDistinct', MEDIAN: 'median' };
+
+/** The column a simple measure adds up (Total Sales = SUM(Orders[Sales])), so it can be summarised another way. */
+export function measureBase(model: Model, id: string): { table: string; column: string; agg: Agg } | null {
+  const m = model.measure(id);
+  const hit = m && /^\s*=?\s*(SUM|AVERAGE|MIN|MAX|COUNTA?|DISTINCTCOUNT|MEDIAN)\s*\(\s*(?:'([^']+)'|([A-Za-z_][\w ]*?))\s*\[([^\]]+)\]\s*\)\s*$/i.exec(m.formula);
+  if (!hit) return null;
+  const t = model.tableByName(hit[2] ?? hit[3]);
+  const c = t && model.column(t.id, hit[4]);
+  return t && c ? { table: t.id, column: c.ds.headers[c.idx], agg: DAX_AGG[hit[1].toUpperCase()] } : null;
+}
+
 /** A drop target listing fields, each with an options menu. */
 export function FieldWell({ label, role, fields, onChange, max, hint, allowMeasures = role === 'value', extraMenu, makeField, suggest }: WellProps) {
   const model = useStore(s => s.model);
@@ -203,6 +224,7 @@ export function FieldWell({ label, role, fields, onChange, max, hint, allowMeasu
   const [menu, setMenu] = useState<{ i: number; rect: AnchorRect } | null>(null);
   const [picker, setPicker] = useState<AnchorRect | null>(null);
   const [dragIdx, setDragIdx] = useState<number | null>(null);
+  const wellId = useId();
 
   const add = (f: FieldRef, type: ColType | 'measure') => {
     if (type === 'measure' && !allowMeasures) { useStore.getState().toast('Measures can only go in value wells.', 'error'); return; }
@@ -218,8 +240,16 @@ export function FieldWell({ label, role, fields, onChange, max, hint, allowMeasu
     const items: MenuItem[] = [];
     if (role === 'value' && !f.measure) {
       items.push({ header: 'Summarize by' });
-      const aggs: Agg[] = type === 'number' ? ['sum', 'avg', 'min', 'max', 'median', 'count', 'countDistinct'] : type === 'date' ? ['min', 'max', 'count', 'countDistinct'] : ['count', 'countDistinct'];
-      for (const a of aggs) items.push({ label: AGG_LABEL[a], checked: (f.agg ?? 'sum') === a, onClick: () => onChange(fields.map((x, j) => (j === i ? { ...x, agg: a } : x))) });
+      for (const [a, name] of SUMMARIZE[type === 'number' ? 'number' : type === 'date' ? 'date' : 'text']) items.push({ label: name, checked: (f.agg ?? 'sum') === a, onClick: () => onChange(fields.map((x, j) => (j === i ? { ...x, agg: a, label: undefined } : x))) });
+    }
+    // a simple measure (SUM of a column) can be shown another way: the column, summarised as picked
+    const base = role === 'value' && f.measure ? measureBase(model, f.measure) : null;
+    if (base) {
+      items.push({ header: `Summarize ${model.fieldLabel(f)} by` });
+      const colType = model.columnType({ table: base.table, column: base.column });
+      for (const [a, name] of SUMMARIZE[colType === 'number' ? 'number' : colType === 'date' ? 'date' : 'text']) {
+        items.push({ label: name, checked: a === base.agg, onClick: () => { if (a !== base.agg) onChange(fields.map((x, j) => (j === i ? { table: base.table, column: base.column, agg: a, label: `${name} of ${base.column}` } : x))); } });
+      }
     }
     const groups = model.wb.calcGroups?.filter(g => g.items.length) ?? [];
     if (role === 'value' && f.measure && groups.length) {
@@ -254,7 +284,21 @@ export function FieldWell({ label, role, fields, onChange, max, hint, allowMeasu
         onDrop={e => {
           setOver(false);
           const raw = e.dataTransfer.getData(DND);
-          if (raw) { e.preventDefault(); const { field, type } = JSON.parse(raw); add(field, type); }
+          if (!raw) return;
+          e.preventDefault();
+          const { field, type, moved } = JSON.parse(raw);
+          if (moved) {
+            // a field from another well moves here (keeping how it is summarised where that fits)
+            if (!moving || moving.well === wellId) return;
+            const from = moving;
+            if (type === 'measure' && !allowMeasures) { useStore.getState().toast('Measures can only go in value wells.', 'error'); return; }
+            const ref: FieldRef = makeField ? makeField(field, type) : role === 'value' ? (field.measure || field.agg ? field : defaultFieldFor(field.table, field.column, type, 'value')) : { ...defaultFieldFor(field.table, field.column, type, 'category'), ...(field.dateLevel ? { dateLevel: field.dateLevel } : {}) };
+            const next = max === 1 ? [ref] : [...fields, ref];
+            onChange(max ? next.slice(-max) : next);
+            from.remove();
+            return;
+          }
+          add(field, type);
         }}
         className={cx('min-h-[34px] rounded-md border border-dashed p-1 transition-colors', over ? 'border-blue-500 bg-blue-50' : suggest ? 'border-2 border-blue-500 bg-blue-50/70 ring-2 ring-blue-200' : 'border-slate-300 bg-slate-50/60')}>
         {fields.length === 0 && <div className="px-1.5 py-1 text-[11px] text-slate-400">{hint ?? 'Drag fields here'}</div>}
@@ -262,7 +306,16 @@ export function FieldWell({ label, role, fields, onChange, max, hint, allowMeasu
           const t = f.measure ? 'measure' : model.columnType(f);
           const broken = f.measure ? !model.measure(f.measure) : !model.column(f.table ?? '', f.column ?? '');
           return (
-            <div key={i} draggable onDragStart={() => setDragIdx(i)} onDragEnd={() => setDragIdx(null)}
+            <div key={i} draggable
+              onDragStart={e => {
+                setDragIdx(i);
+                // drag it to another well to move it there
+                e.dataTransfer.setData(DND, JSON.stringify({ field: f, type: t ?? 'text', moved: true }));
+                e.dataTransfer.effectAllowed = 'move';
+                moving = { well: wellId, remove: () => onChange(fields.filter((_, j) => j !== i)) };
+                window.dispatchEvent(new CustomEvent(DRAG_EVENT, { detail: { field: f, type: t ?? 'text' } }));
+              }}
+              onDragEnd={() => { setDragIdx(null); window.setTimeout(() => { moving = null; }, 0); window.dispatchEvent(new CustomEvent(DRAG_EVENT, { detail: null })); }}
               onDragOver={e => { if (dragIdx !== null && dragIdx !== i) e.preventDefault(); }}
               onDrop={e => { if (dragIdx === null) return; e.preventDefault(); e.stopPropagation(); const n = [...fields]; const [x] = n.splice(dragIdx, 1); n.splice(i, 0, x); onChange(n); setDragIdx(null); }}
               className={cx('mb-0.5 flex items-center gap-1 rounded border bg-white px-1 py-[3px] text-xs shadow-sm last:mb-0', broken ? 'border-red-300 text-red-700' : 'border-slate-200 text-slate-700')}>

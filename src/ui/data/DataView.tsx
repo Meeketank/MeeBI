@@ -4,6 +4,8 @@ import { Database, Table2, Link2, Calculator, Plus, Trash2, ExternalLink, Layout
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { RecipePanel, RefreshButton } from '../insights/Automation';
+import { CurrencySelect } from '../grid/CurrencyPicker';
+import { defaultCurrencyCode } from '../../engine/currency';
 import type { Table, Measure, Relationship, Value } from '../../engine/types';
 import { isError } from '../../engine/types';
 import { keyOf, type ColType } from '../../engine/model';
@@ -334,6 +336,12 @@ function TableDetails({ table }: { table: Table }) {
       )}
       <RecipePanel tableId={table.id} />
 
+      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+        <span className="font-medium text-slate-700">Currency</span>
+        <CurrencySelect compact className="!w-[120px]" value={defaultCurrencyCode(s().wb.settings)} onChange={code => { s().setCurrency(code); s().toast(`Every currency format now shows ${code}.`, 'success'); }} />
+        <span>Changing it updates every currency column, measure and visual in the workbook.</span>
+      </div>
+
       {/* on a phone the columns are wider than the screen: the table slides sideways instead of being cut off */}
       <div className="overflow-x-auto overscroll-x-contain rounded-lg border border-slate-200 bg-white">
         <table className="w-full min-w-[640px] text-sm">
@@ -353,7 +361,7 @@ function TableDetails({ table }: { table: Table }) {
                   {c.type === 'text' ? <span className="text-xs text-slate-400" title="Number formats only apply to numbers and dates">Text</span> : (
                   <select className="max-w-[220px] rounded border border-slate-200 bg-white px-1 py-0.5 text-xs" title={c.fmt && c.fmt !== 'General' ? `Excel format code: ${c.fmt}` : undefined} value={COLUMN_FORMATS.find(f => (f.code === 'CUR' ? c.fmt?.includes(currency) && !/;/.test(c.fmt) : f.code === c.fmt))?.code ?? ''} onChange={e => s().setColumnFormat(table.id, c.name, e.target.value === 'CUR' ? `"${currency}"#,##0.00` : e.target.value)}>
                     <option value="">{describeFormat(c.fmt)}</option>
-                    {COLUMN_FORMATS.map(f => <option key={f.code} value={f.code}>{f.label}</option>)}
+                    {COLUMN_FORMATS.map(f => <option key={f.code} value={f.code}>{f.code === 'CUR' ? `${f.label} (${currency})` : f.label}</option>)}
                   </select>)}
                 </td>
                 <td className="px-3 py-1.5 text-right tabular-nums text-slate-600">{c.distinct === null ? <span className="animate-pulse text-slate-300">…</span> : c.distinct.toLocaleString()}</td>

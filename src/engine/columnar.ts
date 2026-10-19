@@ -10,7 +10,7 @@
 // null, and the caller runs the classic path instead.
 
 import { type Value, type FieldRef, type Agg, type Measure } from './types';
-import { BLANK_KEY, type Model, type Dataset, type CatKey } from './model';
+import { BLANK_KEY, spread, type Model, type Dataset, type CatKey } from './model';
 
 // ── Column vectors ──────────────────────────────────────────────────────────
 
@@ -190,7 +190,7 @@ class FastAcc {
       this.vec = numVec(ds, idx);
       if (spec.agg === 'countDistinct' || spec.agg === 'dcount') { this.dist = distinctCodes(ds, idx, spec.agg === 'dcount' ? 'dax' : 'acc').codes; this.sets = []; }
     }
-    if (spec.agg === 'median') this.lists = [];
+    if (spec.agg === 'median' || spec.agg === 'stdev' || spec.agg === 'var') this.lists = [];
   }
   grow(cap: number) {
     const g = <T extends Float64Array | Int32Array>(a: T, fill: number): T => { const b = new (a.constructor as { new(n: number): T })(cap); b.fill(fill); b.set(a); return b; };
@@ -229,6 +229,8 @@ class FastAcc {
         const s = (this.lists![g] ?? []).sort((a, b) => a - b); if (!s.length) return null;
         const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
       }
+      case 'stdev': case 'var': return spread(this.lists![g] ?? [], this.spec.agg);
+      case 'last': return null;
       case 'first': case 'none': { const r = this.first[g]; const x = r < 0 ? null : this.vec!.values[r]; return typeof x === 'number' ? x : null; }
     }
   }

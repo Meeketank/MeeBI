@@ -6,7 +6,7 @@ import { learn, runProgram } from '../engine/flashfill';
 import { bestSpelling } from '../engine/doctor';
 import { autoFormatSheet } from '../engine/autoformat';
 import { recommendPivots } from '../engine/autopivot';
-import { fetchFxRates } from '../engine/currency';
+import { fetchFxRates, swapCurrency } from '../engine/currency';
 import { formatValue } from '../engine/format';
 import { CalcEngine } from '../engine/calc';
 import { whenBigFormulasWanted, takeBigFormulaQuestions, putBigFormulaAnswer } from '../engine/bigFormulas';
@@ -125,6 +125,8 @@ interface Actions {
   redo(): void;
   setWorkbookName(name: string): void;
   setSettings(p: Partial<WorkbookSettings>): void;
+  /** Default currency for the workbook; every currency format switches to it. */
+  setCurrency(code: string): void;
   /** Store exchange rates with the workbook (formulas recalculate). */
   setFxRates(fx: FxRates | undefined): void;
   /** Download current exchange rates. Only runs when the person asks; nothing refreshes by itself. */
@@ -601,6 +603,7 @@ export const useStore = create<Store>((set, get) => {
       scheduleSave();
     },
     setWorkbookName(name) { get().commit('Rename workbook', wb => ({ ...wb, name: name.trim() || 'Untitled workbook' })); },
+    setCurrency(code) { get().commit('Change currency', wb => swapCurrency(wb, code)); },
     setSettings(p) { get().commit('Change settings', wb => ({ ...wb, settings: { ...wb.settings, ...p } })); },
     setFxRates(fx) { get().commit(fx ? 'Exchange rates' : 'Clear exchange rates', wb => ({ ...wb, fx })); },
     async refreshFxRates(base) {

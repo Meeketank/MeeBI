@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { FileSpreadsheet, FolderOpen, Save, Download, Upload, Undo2, Redo2, Plus, Settings, Keyboard, Home, CheckCircle2, Sparkles, FileDown, Printer, History, Search, Wand2, ClipboardPaste, LifeBuoy, Compass, Zap, Network, Contrast, ChevronDown, FileText, HardDrive, Wrench, ShieldCheck, Link } from 'lucide-react';
 import { getRecentsUrl } from '../../io/persist';
-import { defaultCurrencyCode, currencyByCode } from '../../engine/currency';
+import { defaultCurrencyCode } from '../../engine/currency';
 import { CurrencySelect } from '../grid/CurrencyPicker';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
@@ -152,8 +152,8 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
   const [order, setOrder] = useState(settings.dateOrder);
   const [cur, setCur] = useState(defaultCurrencyCode(settings));
   const save = () => {
-    const c = currencyByCode(cur);
-    useStore.getState().setSettings({ dateOrder: order, currencyCode: cur, currency: c ? c.symbol.trim() : cur });
+    if (order !== settings.dateOrder) useStore.getState().setSettings({ dateOrder: order });
+    if (cur !== defaultCurrencyCode(settings)) useStore.getState().setCurrency(cur);
     onClose();
   };
   return (
@@ -162,7 +162,7 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
         <Field label="Date entry order" hint="How ambiguous dates like 03/04/2025 are read when you type or import them.">
           <Select value={order} onChange={v => setOrder(v as 'dmy')} options={[{ value: 'dmy', label: 'Day / Month / Year (03/04 = 3 April)' }, { value: 'mdy', label: 'Month / Day / Year (03/04 = March 4)' }, { value: 'ymd', label: 'Year-Month-Day' }]} />
         </Field>
-        <Field label="Default currency" hint="Used by the currency button, Ctrl+Shift+$ and auto-formatting. Any cell can use any other currency from Home > Number.">
+        <Field label="Default currency" hint="Every currency format in the workbook (columns, cells, measures and visuals) switches to this currency.">
           <CurrencySelect value={cur} onChange={setCur} />
         </Field>
       </div>

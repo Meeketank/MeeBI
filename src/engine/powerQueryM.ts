@@ -35,10 +35,11 @@ export interface MQuery { expression: string; steps: MStep[]; problems: string[]
 const AGG_M: Record<Exclude<Agg, 'none'>, (col: string) => string> = {
   sum: c => `List.Sum([${mField(c)}])`, avg: c => `List.Average([${mField(c)}])`, count: c => `List.NonNullCount([${mField(c)}])`,
   countDistinct: c => `List.Count(List.Distinct([${mField(c)}]))`, min: c => `List.Min([${mField(c)}])`, max: c => `List.Max([${mField(c)}])`,
-  median: c => `List.Median([${mField(c)}])`, first: c => `List.First([${mField(c)}])`,
+  median: c => `List.Median([${mField(c)}])`, first: c => `List.First([${mField(c)}])`, last: c => `List.Last([${mField(c)}])`,
+  stdev: c => `List.StandardDeviation([${mField(c)}])`, var: c => `Number.Power(List.StandardDeviation([${mField(c)}]), 2)`,
 };
-const AGG_LIST: Record<Exclude<Agg, 'none'>, string> = { sum: 'List.Sum', avg: 'List.Average', count: 'List.NonNullCount', countDistinct: 'each List.Count(List.Distinct(_))', min: 'List.Min', max: 'List.Max', median: 'List.Median', first: 'List.First' };
-const aggName = (agg: Agg, col: string) => `${{ sum: 'Sum', avg: 'Average', count: 'Count', countDistinct: 'Distinct count', min: 'Min', max: 'Max', median: 'Median', first: 'First', none: '' }[agg]} of ${col}`;
+const AGG_LIST: Record<Exclude<Agg, 'none'>, string> = { sum: 'List.Sum', avg: 'List.Average', count: 'List.NonNullCount', countDistinct: 'each List.Count(List.Distinct(_))', min: 'List.Min', max: 'List.Max', median: 'List.Median', first: 'List.First', last: 'List.Last', stdev: 'List.StandardDeviation', var: 'each Number.Power(List.StandardDeviation(_), 2)' };
+const aggName = (agg: Agg, col: string) => `${{ sum: 'Sum', avg: 'Average', count: 'Count', countDistinct: 'Distinct count', min: 'Min', max: 'Max', median: 'Median', stdev: 'Standard deviation', var: 'Variance', first: 'First', last: 'Last', none: '' }[agg]} of ${col}`;
 
 /** A value typed in a step: a number stays a number, anything else is text. */
 const mValue = (v: string | undefined) => (v !== undefined && /^-?\d+(\.\d+)?$/.test(v.trim()) ? v.trim() : mText(v ?? ''));

@@ -254,3 +254,80 @@ export async function fetchFxRates(base = 'USD', fetchFn: typeof fetch = fetch):
 export function defaultCurrencyCode(settings: { currency: string; currencyCode?: string }): string {
   return settings.currencyCode ?? currencyForSymbol(settings.currency)?.code ?? 'INR';
 }
+
+// ── switching the workbook's currency ────────────────────────────────────
+
+const BARE_SYMBOLS = /[₹$€£¥₩₽₺₦₱₫₪৳₴₸₿]/;
+const isCurrencyLabel = (label: string): boolean => {
+  const t = label.trim();
+  if (!t) return false;
+  if (/^[A-Z]{3}$/.test(t)) return !!currencyByCode(t);
+  return CURRENCIES.some(c => c.symbol.trim() === t) || BARE_SYMBOLS.test(t) && t.length <= 4;
+};
+
+/** A number format code with every currency label in it changed to `symbol`.
+ *  Codes with no currency come back unchanged. */
+export function swapFormatCurrency(fmt: string, symbol: string): string {
+  if (!fmt || !/[#0?]/.test(fmt)) return fmt;
+  const q = quote(symbol);
+  let out = '';
+  let i = 0;
+  while (i < fmt.length) {
+    const ch = fmt[i];
+    if (ch === '"') {
+      const end = fmt.indexOf('"', i + 1);
+      const seg = end < 0 ? fmt.slice(i) : fmt.slice(i, end + 1);
+      const inner = seg.replace(/^"|"$/g, '');
+      out += isCurrencyLabel(inner) ? q : seg;
+      i += seg.length;
+    } else if (ch === '[' && fmt[i + 1] === '$') {
+      const end = fmt.indexOf(']', i);
+      const seg = end < 0 ? fmt.slice(i) : fmt.slice(i, end + 1);
+      const label = seg.slice(2).replace(/[-\]].*$/, '');
+      out += label && isCurrencyLabel(label) ? q : seg;
+      i += seg.length;
+    } else if (ch === '\\') {
+      const next = fmt[i + 1] ?? '';
+      out += BARE_SYMBOLS.test(next) ? q : ch + next;
+      i += 2;
+    } else if (BARE_SYMBOLS.test(ch)) {
+      out += q; i++;
+    } else { out += ch; i++; }
+  }
+  return out;
+}
+
+const FORMAT_KEYS = new Set(['nf', 'format', 'numberFormat', 'fmt', 'formatString']);
+
+/** Deep copy of `obj` with every number format (keys nf, format, numberFormat...) switched
+ *  to `symbol`. Unchanged branches keep their identity. */
+export function swapFormatsDeep<T>(obj: T, symbol: string): T {
+  const walk = (v: unknown, depth: number): unknown => {
+    if (depth > 12 || v === null || typeof v !== 'object') return v;
+    if (Array.isArray(v)) {
+      if (v.length && typeof v[0] !== 'object') return v;
+      let changed = false;
+      const next = v.map(x => { const y = walk(x, depth + 1); if (y !== x) changed = true; return y; });
+      return changed ? next : v;
+    }
+    let copy: Record<string, unknown> | null = null;
+    for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
+      let y: unknown = x;
+      if (typeof x === 'string') { if (FORMAT_KEYS.has(k)) y = swapFormatCurrency(x, symbol); }
+      else if (x && typeof x === 'object') y = walk(x, depth + 1);
+      if (y !== x) { copy ??= { ...(v as Record<string, unknown>) }; copy[k] = y; }
+    }
+    return copy ?? v;
+  };
+  return walk(obj, 0) as T;
+}
+
+/** The workbook with its default currency set to `code` and every currency number format
+ *  (cells, columns, measures, calculation items, visuals) showing that currency. */
+export function swapCurrency<W extends { settings: { currency: string; currencyCode?: string } }>(wb: W, code: string): W {
+  const cur = currencyByCode(code);
+  const symbol = cur?.symbol ?? `${code.toUpperCase()} `;
+  const { settings, ...rest } = wb;
+  const swapped = swapFormatsDeep(rest, symbol);
+  return { ...swapped, settings: { ...settings, currency: symbol.trim(), currencyCode: cur?.code ?? code.toUpperCase() } } as unknown as W;
+}

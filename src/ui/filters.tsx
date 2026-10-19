@@ -38,8 +38,7 @@ export function filterSummary(f: VisualFilter, labelOf: (k: string) => string, f
 }
 
 type Mode = 'basic' | 'advanced' | 'topN' | 'relative';
-const MODE_LABEL: Record<Mode, string> = { basic: 'Basic', advanced: 'Advanced', topN: 'Top N', relative: 'Relative date' };
-const MODE_TITLE: Record<Mode, string> = { basic: 'Basic filtering: tick the items to keep', advanced: 'Advanced filtering: keep items that meet one or two conditions', topN: 'Top N: keep the highest or lowest items by a value', relative: 'Relative date: the last, this or next days, weeks, months or years' };
+const MODE_LABEL: Record<Mode, string> = { basic: 'Basic filtering', advanced: 'Advanced filtering', topN: 'Top N', relative: 'Relative date filtering' };
 const NUM_OPS: CondOp[] = ['gt', 'gte', 'lt', 'lte', 'eq', 'neq', 'between', 'blank', 'notBlank'];
 
 export function FilterEditor({ filter, onChange, onClose, anchor }: { filter: VisualFilter; onChange: (f: VisualFilter) => void; onClose: () => void; anchor: AnchorRect }) {
@@ -95,13 +94,13 @@ export function FilterEditor({ filter, onChange, onClose, anchor }: { filter: Vi
   return (
     <Popover anchor={anchor} onClose={onClose} className="w-72 p-3 text-sm">
       <div className="mb-2 font-medium text-slate-800">{model.fieldLabel(filter.field)}</div>
-      {modes.length > 1 && (
-        <div className="mb-2 flex flex-wrap rounded-md bg-slate-100 p-0.5 text-xs">
-          {modes.map(m => <button type="button" key={m} onClick={() => setMode(m)} className={cx('flex-1 whitespace-nowrap rounded px-1.5 py-1', mode === m ? 'bg-white font-medium shadow-sm' : 'text-slate-600')} title={MODE_TITLE[m]}>{MODE_LABEL[m]}</button>)}
-        </div>
-      )}
+      <label className="mb-1 block text-xs text-slate-600" title="Basic filtering: tick the items to keep. Advanced filtering: keep items that meet one or two conditions. Top N: keep the highest or lowest items by a value.">Filter type</label>
+      <select aria-label="Filter type" className="mb-2 h-8 w-full rounded-md border border-slate-300 bg-white px-1.5 text-xs focus:border-blue-500 focus:outline-none" value={mode} onChange={e => setMode(e.target.value as Mode)}>
+        {modes.map(m => <option key={m} value={m}>{MODE_LABEL[m]}</option>)}
+      </select>
       {mode === 'topN' ? (
         <div className="space-y-2 text-xs">
+          <div className="text-slate-500">Show items</div>
           <div className="flex gap-2">
             <Select value={bottom ? 'bottom' : 'top'} onChange={v => setBottom(v === 'bottom')} options={[{ value: 'top', label: 'Top' }, { value: 'bottom', label: 'Bottom' }]} />
             <TextInput type="number" min={1} value={n} onChange={e => setN(e.target.value)} aria-label="How many items" />

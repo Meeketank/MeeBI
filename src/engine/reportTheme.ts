@@ -40,6 +40,58 @@ export const THEMES: ReportTheme[] = [
     background: '#0b1220', card: '#141c2e', foreground: '#e5e7eb', muted: '#94a3b8', grid: '#243049', border: '#243049', accent: '#60a5fa', good: '#34d399', bad: '#f87171',
   },
   {
+    name: 'Innovate', dataColors: ['#0b6e4f', '#08a045', '#6bbf59', '#ddb771', '#e4572e', '#29335c', '#f3a712', '#a8c686'],
+    background: '#f4f7f4', card: '#ffffff', foreground: '#1f2937', muted: '#6b7280', grid: '#eceff3', border: '#e2e6ec', accent: '#0b6e4f', good: '#2e7d32', bad: '#c62828',
+  },
+  {
+    name: 'Bloom', dataColors: ['#c94277', '#f2a1b9', '#9b5de5', '#f15bb5', '#00bbf9', '#00f5d4', '#fee440', '#6d597a'],
+    background: '#fbf3f6', card: '#ffffff', foreground: '#1f2937', muted: '#6b7280', grid: '#eceff3', border: '#e2e6ec', accent: '#c94277', good: '#2e7d32', bad: '#c62828',
+  },
+  {
+    name: 'Tidal', dataColors: ['#094074', '#3c6997', '#5adbff', '#ffdd4a', '#fe9000', '#2ec4b6', '#7d5ba6', '#a0c4e2'],
+    background: '#eef4f9', card: '#ffffff', foreground: '#1f2937', muted: '#6b7280', grid: '#eceff3', border: '#e2e6ec', accent: '#094074', good: '#2e7d32', bad: '#c62828',
+  },
+  {
+    name: 'Temperature', dataColors: ['#d7191c', '#fdae61', '#ffffbf', '#abd9e9', '#2c7bb6', '#f46d43', '#74add1', '#4575b4'],
+    background: '#f7f7f7', card: '#ffffff', foreground: '#1f2937', muted: '#6b7280', grid: '#eceff3', border: '#e2e6ec', accent: '#d7191c', good: '#2e7d32', bad: '#c62828',
+  },
+  {
+    name: 'Solar', dataColors: ['#f9a825', '#ff7043', '#ffca28', '#8d6e63', '#ef6c00', '#5d4037', '#fdd835', '#a1887f'],
+    background: '#fffaf0', card: '#ffffff', foreground: '#1f2937', muted: '#6b7280', grid: '#eceff3', border: '#e2e6ec', accent: '#f9a825', good: '#2e7d32', bad: '#c62828',
+  },
+  {
+    name: 'Divergent', dataColors: ['#3a86ff', '#ff006e', '#8338ec', '#fb5607', '#ffbe0b', '#06d6a0', '#118ab2', '#ef476f'],
+    background: '#f6f6fb', card: '#ffffff', foreground: '#1f2937', muted: '#6b7280', grid: '#eceff3', border: '#e2e6ec', accent: '#3a86ff', good: '#2e7d32', bad: '#c62828',
+  },
+  {
+    name: 'Storm', dataColors: ['#3d5a80', '#98c1d9', '#ee6c4d', '#293241', '#e0fbfc', '#5c677d', '#7d8597', '#c9ada7'],
+    background: '#eef0f3', card: '#ffffff', foreground: '#1f2937', muted: '#6b7280', grid: '#eceff3', border: '#e2e6ec', accent: '#3d5a80', good: '#2e7d32', bad: '#c62828',
+  },
+  {
+    name: 'Classic', dataColors: ['#01b8aa', '#374649', '#fd625e', '#f2c80f', '#5f6b6d', '#8ad4eb', '#fe9666', '#a66999'],
+    background: '#ffffff', card: '#ffffff', foreground: '#1f2937', muted: '#6b7280', grid: '#eceff3', border: '#e2e6ec', accent: '#01b8aa', good: '#2e7d32', bad: '#c62828',
+  },
+  {
+    name: 'City park', dataColors: ['#4a7c59', '#8fc0a9', '#c8d5b9', '#faf3dd', '#68b0ab', '#335c67', '#e09f3e', '#9e2a2b'],
+    background: '#f3f6f0', card: '#ffffff', foreground: '#1f2937', muted: '#6b7280', grid: '#eceff3', border: '#e2e6ec', accent: '#4a7c59', good: '#2e7d32', bad: '#c62828',
+  },
+  {
+    name: 'Classroom', dataColors: ['#4062bb', '#59c3c3', '#ebebeb', '#f45b69', '#52489c', '#f7b267', '#2ec4b6', '#8a5a44'],
+    background: '#f5f6fa', card: '#ffffff', foreground: '#1f2937', muted: '#6b7280', grid: '#eceff3', border: '#e2e6ec', accent: '#4062bb', good: '#2e7d32', bad: '#c62828',
+  },
+  {
+    name: 'Electric', dataColors: ['#00b2ff', '#ff00a8', '#7cff00', '#ffd400', '#7b00ff', '#00ffd1', '#ff5c00', '#0047ff'],
+    background: '#f4f6ff', card: '#ffffff', foreground: '#1f2937', muted: '#6b7280', grid: '#eceff3', border: '#e2e6ec', accent: '#00b2ff', good: '#2e7d32', bad: '#c62828',
+  },
+  {
+    name: 'Accessible city', dataColors: ['#1f77b4', '#ff7f0e', '#2ca02c', '#d62728', '#9467bd', '#8c564b', '#e377c2', '#7f7f7f'],
+    background: '#f7f7f7', card: '#ffffff', foreground: '#1f2937', muted: '#6b7280', grid: '#eceff3', border: '#e2e6ec', accent: '#1f77b4', good: '#2e7d32', bad: '#c62828',
+  },
+  {
+    name: 'Twilight', dark: true, dataColors: ['#a78bfa', '#f472b6', '#38bdf8', '#fbbf24', '#34d399', '#fb7185', '#818cf8', '#2dd4bf'],
+    background: '#1a1033', card: '#251846', foreground: '#ede9fe', muted: '#b4a9d6', grid: '#3a2b63', border: '#3a2b63', accent: '#a78bfa', good: '#34d399', bad: '#fb7185',
+  },
+  {
     name: 'High contrast', dark: true, dataColors: ['#ffff00', '#00ffff', '#ff7f50', '#7cfc00', '#ff69b4', '#ffffff', '#1e90ff', '#ffa500'],
     background: '#000000', card: '#000000', foreground: '#ffffff', muted: '#e5e5e5', grid: '#3a3a3a', border: '#ffffff', accent: '#ffff00', good: '#7cfc00', bad: '#ff5555',
   },

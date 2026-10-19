@@ -238,6 +238,8 @@ export function foldVisualQuery(q: QueryInput, values: (SqlValue | null)[], base
       case 'min': return `MIN(${nx})${filter}`;
       case 'max': return `MAX(${nx})${filter}`;
       case 'median': return `quantile_cont(${nx}, 0.5)${filter}`;
+      case 'stdev': return `stddev_samp(${nx})${filter}`;
+      case 'var': return `var_samp(${nx})${filter}`;
       case 'count': return `COUNT(${c.type === 'text' ? `NULLIF(${asText(x)}, '')` : x})${filter}`;
       case 'countDistinct': case 'dcount': return `COUNT(DISTINCT ${c.type === 'text' ? `NULLIF(lower(trim(${asText(x)})), '')` : x})${filter}`;
     }

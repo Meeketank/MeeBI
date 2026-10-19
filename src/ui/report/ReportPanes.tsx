@@ -13,6 +13,7 @@ import { FilterWell } from '../filters';
 import { wellsFor, VISUAL_LABEL, MULTIPLES_TYPES, HIGHLIGHT_TYPES, TOOLTIP_TYPES } from './visualData';
 import { PLAY_TYPES } from '../../engine/reportOps';
 import { THEMES, DEFAULT_THEME, parseTheme, themeToJson } from '../../engine/reportTheme';
+import { PageDesign } from './pageDesign';
 import { addSlicerToAllPages, syncGroupFor } from '../../engine/reportOps';
 import { downloadBlob } from '../../io/exporter';
 import { AnalyticsPane, ExtraFormat, ANALYTICS_TYPES } from './ExtraPanes';
@@ -87,8 +88,8 @@ export function VisualPane({ v, report, buttonFormat }: { v: Visual; report: Rep
             {TOOLTIP_TYPES.includes(v.type) && <FieldWell label="Tooltips (shown on hover)" suggest={best === 'tooltips'} role="value" fields={v.tooltips ?? []} onChange={tooltips => upd(x => ({ ...x, tooltips: tooltips.length ? tooltips : undefined }))} />}
             {(v.type === 'kpi' || v.type === 'card') && (
               <div className="mt-3 border-t border-slate-200/80 pt-2.5">
-                <div className="mb-2 flex items-center justify-between">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600">Sub-KPI Values / Subsections</span>
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-1">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600">Sub-KPI values</span>
                   <button
                     type="button"
                     onClick={() => {
@@ -101,7 +102,7 @@ export function VisualPane({ v, report, buttonFormat }: { v: Visual; report: Rep
                         format: { ...x.format, subKpis: [...existing, { id, title: `Sub-metric ${existing.length + 1}` }] },
                       }), 'Add sub-KPI');
                     }}
-                    className="flex items-center gap-1 text-[11px] font-semibold text-blue-600 hover:text-blue-800"
+                    className="flex shrink-0 items-center gap-1 whitespace-nowrap text-[11px] font-semibold text-blue-600 hover:text-blue-800"
                   >
                     <Plus className="h-3 w-3" />Add subsection
                   </button>
@@ -219,9 +220,9 @@ export function VisualPane({ v, report, buttonFormat }: { v: Visual; report: Rep
           {(v.type === 'card' || v.type === 'kpi') && <Checkbox checked={!!fmt.lowerIsBetter} onChange={b => fmtUpd({ lowerIsBetter: b }, 'Lower is better')} label="Lower is better (costs, returns, days late)" className="flex" />}
           {(v.type === 'kpi' || v.type === 'card') && (
             <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-2.5">
-              <div className="mb-2 flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-700">Sub-KPI Subsections</span>
-                <div className="flex items-center gap-1">
+              <div className="mb-2 space-y-1.5">
+                <div className="text-xs font-semibold text-slate-700">Sub-KPI subsections</div>
+                <div className="flex flex-wrap items-center gap-1">
                   <Btn size="sm" onClick={() => useUi.getState().open('derivedKpi', { visualId: v.id, target: 'subKpi' })} className="border-violet-200 text-violet-700 bg-violet-50 hover:bg-violet-100">
                     <Calculator className="h-3 w-3 text-violet-600" />Derived KPI
                   </Btn>
@@ -403,7 +404,7 @@ export function PagePane({ page, report }: { page: ReportPage; report: Report })
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex items-center border-b border-slate-200 px-3">
-        {(['page', 'visuals', 'theme'] as const).map(t => <button type="button" key={t} onClick={() => setTab(t)} className={cx('-mb-px border-b-2 px-3 py-2 text-xs font-medium capitalize', tab === t ? 'border-blue-600 text-blue-700' : 'border-transparent text-slate-500 hover:text-slate-800')}>{t}</button>)}
+        {(['page', 'visuals', 'theme'] as const).map(t => <button type="button" key={t} onClick={() => setTab(t)} className={cx('-mb-px border-b-2 px-3 py-2 text-xs font-medium capitalize', tab === t ? 'border-blue-600 text-blue-700' : 'border-transparent text-slate-500 hover:text-slate-800')}>{t === 'theme' ? 'design' : t}</button>)}
         <div className="flex-1" />
         <SidePaneFoldButton />
       </div>
@@ -412,7 +413,7 @@ export function PagePane({ page, report }: { page: ReportPage; report: Report })
           <p className="mb-2 text-[11px] text-slate-500">Click a visual to add it, or drag it onto the page. You can also drag a field straight onto the page or onto a visual.</p>
           <VisualGallery onPick={t => window.dispatchEvent(new CustomEvent<AddVisualDetail>(ADD_VISUAL_EVENT, { detail: { type: t } }))} />
         </div>
-      ) : tab === 'theme' ? <ThemeEditor report={report} /> : (
+      ) : tab === 'theme' ? <ThemeEditor report={report} page={page} /> : (
         <>
           <div className="space-y-2 border-b border-slate-200 p-3">
             <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Page</div>
@@ -447,7 +448,7 @@ export function PagePane({ page, report }: { page: ReportPage; report: Report })
 
 const COLOR_KEYS: [keyof ReportTheme, string][] = [['background', 'Page background'], ['card', 'Visual background'], ['foreground', 'Text'], ['muted', 'Secondary text'], ['border', 'Borders'], ['grid', 'Gridlines'], ['accent', 'Accent'], ['good', 'Good (on target)'], ['bad', 'Bad (off target)']];
 
-function ThemeEditor({ report }: { report: Report }) {
+function ThemeEditor({ report, page }: { report: Report; page: ReportPage }) {
   const s = useStore.getState;
   const theme = report.theme ?? DEFAULT_THEME;
   const file = useRef<HTMLInputElement>(null);
@@ -455,6 +456,7 @@ function ThemeEditor({ report }: { report: Report }) {
   const edit = (patch: Partial<ReportTheme>) => set({ ...theme, ...patch, name: theme.name.endsWith(' (custom)') ? theme.name : `${theme.name} (custom)` }, 'Edit theme');
   return (
     <div className="min-h-0 flex-1 space-y-3 overflow-auto p-3">
+      <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Themes</div>
       <div className="grid grid-cols-2 gap-2">
         {THEMES.map(t => (
           <button type="button" key={t.name} onClick={() => set(t.name === DEFAULT_THEME.name ? undefined : t)}
@@ -466,9 +468,9 @@ function ThemeEditor({ report }: { report: Report }) {
           </button>
         ))}
       </div>
-      <div className="flex gap-2">
-        <Btn size="sm" onClick={() => file.current?.click()} title="Use the colours of a Power BI theme file (.json)"><Upload className="h-3.5 w-3.5" />Import theme</Btn>
-        <Btn size="sm" onClick={() => downloadBlob(new Blob([themeToJson(theme)], { type: 'application/json' }), `${theme.name.replace(/[^\w -]+/g, '')}.json`)} title="Save these colours as a theme file that Power BI can also use"><Download className="h-3.5 w-3.5" />Save theme</Btn>
+      <div className="flex flex-wrap gap-2">
+        <Btn size="sm" onClick={() => file.current?.click()} title="Browse for a Power BI theme file (.json)"><Upload className="h-3.5 w-3.5" />Browse for themes</Btn>
+        <Btn size="sm" onClick={() => downloadBlob(new Blob([themeToJson(theme)], { type: 'application/json' }), `${theme.name.replace(/[^\w -]+/g, '')}.json`)} title="Save these colours as a theme file that Power BI can also use"><Download className="h-3.5 w-3.5" />Save current theme</Btn>
         <input ref={file} type="file" accept=".json,application/json" className="hidden" onChange={async e => {
           const f = e.target.files?.[0]; e.target.value = '';
           if (!f) return;
@@ -498,6 +500,7 @@ function ThemeEditor({ report }: { report: Report }) {
         ))}
         <Checkbox checked={!!theme.dark} onChange={b => edit({ dark: b })} label="Dark theme (light text on dark visuals)" className="flex" />
       </div>
+      <div className="border-t border-slate-200 pt-3"><PageDesign page={page} theme={theme} /></div>
     </div>
   );
 }

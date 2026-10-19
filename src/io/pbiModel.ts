@@ -104,7 +104,10 @@ const AGG_DAX: Record<Exclude<Agg, 'none'>, { label: string; fn: (c: string) => 
   min: { label: 'Min', fn: c => `MIN(${c})` },
   max: { label: 'Max', fn: c => `MAX(${c})` },
   median: { label: 'Median', fn: c => `MEDIAN(${c})` },
+  stdev: { label: 'Standard deviation', fn: c => `STDEV.S(${c})` },
+  var: { label: 'Variance', fn: c => `VAR.S(${c})` },
   first: { label: 'First', fn: c => `FIRSTNONBLANK(${c}, 1)` },
+  last: { label: 'Last', fn: c => `LASTNONBLANK(${c}, 1)` },
 };
 
 /** Map visuals read place names from these columns. */

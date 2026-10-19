@@ -457,7 +457,7 @@ export interface CalcItem {
 
 // ── Reports ────────────────────────────────────────────────────────────────
 
-export type Agg = 'sum' | 'avg' | 'count' | 'countDistinct' | 'min' | 'max' | 'median' | 'first' | 'none';
+export type Agg = 'sum' | 'avg' | 'count' | 'countDistinct' | 'min' | 'max' | 'median' | 'stdev' | 'var' | 'first' | 'last' | 'none';
 export type DateLevel = 'year' | 'quarter' | 'month' | 'yearMonth' | 'day' | 'weekday';
 
 export interface FieldRef {
@@ -593,6 +593,25 @@ export interface ReportPage {
   hidden?: boolean;           // hidden while presenting
   /** phone layout: the visuals shown on a phone, top to bottom, each with its height in pixels */
   mobile?: MobileSlot[];
+  /** page size, page background and wallpaper (Power BI's canvas settings) */
+  canvas?: PageCanvas;
+}
+
+export type PageSize = 'dynamic' | '16:9' | '4:3' | 'letter' | 'custom';
+export interface PageCanvas {
+  size?: PageSize;
+  width?: number;           // custom size, pixels
+  height?: number;
+  align?: 'top' | 'middle';
+  /** page background: colour, image (data URL), how the image fits, transparency 0 to 100 */
+  color?: string;
+  image?: string;
+  fit?: 'normal' | 'fit' | 'fill';
+  transparency?: number;
+  /** wallpaper: the area around the page */
+  wallpaper?: string;
+  wallpaperImage?: string;
+  wallpaperTransparency?: number;
 }
 
 /** Colours of a report. Same shape as the useful part of a Power BI theme file. */
