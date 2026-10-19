@@ -3,10 +3,10 @@ import { createPortal } from 'react-dom';
 import { askConfirm, askText } from '../ask';
 import GridLayout, { WidthProvider, type Layout } from 'react-grid-layout';
 import {
-  BarChart3, BarChartHorizontal, LineChart, AreaChart, PieChart, Donut, ScatterChart, Gauge, Table2, LayoutGrid, SlidersHorizontal, Type, Hash,
-  Plus, Trash2, Copy, MoreHorizontal, Printer, Sparkles, Filter, FilterX, TableProperties, Maximize2, Layers, Rows, Download, ArrowUp, ArrowDownToLine, MessageSquare, PanelRight, LayoutDashboard, Wand2, ScrollText, Lightbulb,
-  Target, Network, Palette, MonitorPlay, ImageDown, FileDown, ArrowLeft, MessageCircle, EyeOff, Timer, Check,
-  Globe, MapPin, Workflow, GanttChart, CandlestickChart, BarChart, Grid3x3, Radar, Waves, HelpCircle, AlignStartVertical, MousePointerClick, Bookmark, Eye, Gauge as PerfIcon, Smartphone, Code2, Sigma, ChevronDown, Calculator, FileText,
+  BarChart3,
+  Plus, Trash2, Copy, MoreHorizontal, Printer, Sparkles, Filter, FilterX, TableProperties, Maximize2, Download, ArrowUp, ArrowDownToLine, MessageSquare, PanelRight, LayoutDashboard, Wand2, Lightbulb,
+  Palette, MonitorPlay, ImageDown, FileDown, ArrowLeft, MessageCircle, EyeOff, Timer, Check,
+  Bookmark, Eye, Gauge as PerfIcon, Smartphone, ChevronDown, Calculator, FileText,
 } from 'lucide-react';
 import { useStore, type CrossFilter } from '../../store/store';
 import { useUi } from '../../store/ui';
@@ -28,6 +28,7 @@ import { NO_DRILL, extraCsv } from './MoreVisuals';
 import { PY_VISUAL_SAMPLE, R_VISUAL_SAMPLE } from './ScriptVisual';
 import { ShowMeDialog } from './Recommend';
 import { ViewAsButton, useVisualExtras, DataPointTable } from './reportExtras';
+import { GALLERY, VISUAL_ICON, VISUAL_DND, FIELD_DND, ADD_VISUAL_EVENT, fieldVisual, addFieldTo, type AddVisualDetail } from './visualGallery';
 import { usePlayAxis } from './PlayAxis';
 import { ButtonFrame, ButtonFormat, SelectionPane, BookmarksPane, bookmarkItems, buttonText, BUTTON_PRESETS } from './ReportNav';
 import { useReportUi, usePerfProbe } from './perf';
@@ -38,52 +39,7 @@ const capture = () => import('./capture');
 const DRILL: DateLevel[] = ['year', 'quarter', 'yearMonth', 'day'];
 const Grid = WidthProvider(GridLayout);
 
-const TYPES: { type: VisualType; icon: ReactNode }[] = [
-  { type: 'card', icon: <Hash className="h-4 w-4" /> },
-  { type: 'kpi', icon: <Target className="h-4 w-4" /> },
-  { type: 'multiCard', icon: <Rows className="h-4 w-4" /> },
-  { type: 'column', icon: <BarChart3 className="h-4 w-4" /> },
-  { type: 'bar', icon: <BarChartHorizontal className="h-4 w-4" /> },
-  { type: 'stackedColumn', icon: <Layers className="h-4 w-4" /> },
-  { type: 'stackedBar', icon: <Layers className="h-4 w-4 -rotate-90" /> },
-  { type: 'percentColumn', icon: <Layers className="h-4 w-4 text-sky-600" /> },
-  { type: 'percentBar', icon: <Layers className="h-4 w-4 -rotate-90 text-sky-600" /> },
-  { type: 'line', icon: <LineChart className="h-4 w-4" /> },
-  { type: 'area', icon: <AreaChart className="h-4 w-4" /> },
-  { type: 'stackedArea', icon: <AreaChart className="h-4 w-4 text-emerald-600" /> },
-  { type: 'percentArea', icon: <AreaChart className="h-4 w-4 text-sky-600" /> },
-  { type: 'combo', icon: <BarChart3 className="h-4 w-4 text-orange-500" /> },
-  { type: 'comboStacked', icon: <Layers className="h-4 w-4 text-orange-500" /> },
-  { type: 'pie', icon: <PieChart className="h-4 w-4" /> },
-  { type: 'donut', icon: <Donut className="h-4 w-4" /> },
-  { type: 'treemap', icon: <LayoutDashboard className="h-4 w-4" /> },
-  { type: 'scatter', icon: <ScatterChart className="h-4 w-4" /> },
-  { type: 'waterfall', icon: <BarChart3 className="h-4 w-4 text-emerald-600" /> },
-  { type: 'funnel', icon: <BarChartHorizontal className="h-4 w-4 text-violet-600" /> },
-  { type: 'gauge', icon: <Gauge className="h-4 w-4" /> },
-  { type: 'goals', icon: <Target className="h-4 w-4 text-emerald-600" /> },
-  { type: 'decomposition', icon: <Network className="h-4 w-4 -rotate-90" /> },
-  { type: 'table', icon: <Table2 className="h-4 w-4" /> },
-  { type: 'matrix', icon: <LayoutGrid className="h-4 w-4" /> },
-  { type: 'slicer', icon: <SlidersHorizontal className="h-4 w-4" /> },
-  { type: 'text', icon: <Type className="h-4 w-4" /> },
-  { type: 'narrative', icon: <ScrollText className="h-4 w-4" /> },
-  { type: 'filledMap', icon: <Globe className="h-4 w-4" /> },
-  { type: 'map', icon: <MapPin className="h-4 w-4" /> },
-  { type: 'histogram', icon: <BarChart className="h-4 w-4" /> },
-  { type: 'boxPlot', icon: <CandlestickChart className="h-4 w-4" /> },
-  { type: 'heatmap', icon: <Grid3x3 className="h-4 w-4" /> },
-  { type: 'bullet', icon: <AlignStartVertical className="h-4 w-4" /> },
-  { type: 'radar', icon: <Radar className="h-4 w-4" /> },
-  { type: 'ribbon', icon: <Waves className="h-4 w-4" /> },
-  { type: 'sankey', icon: <Workflow className="h-4 w-4" /> },
-  { type: 'gantt', icon: <GanttChart className="h-4 w-4" /> },
-  { type: 'keyInfluencers', icon: <Lightbulb className="h-4 w-4 text-amber-500" /> },
-  { type: 'qa', icon: <HelpCircle className="h-4 w-4" /> },
-  { type: 'python', icon: <Code2 className="h-4 w-4 text-sky-600" /> },
-  { type: 'rScript', icon: <Sigma className="h-4 w-4 text-slate-500" /> },
-  { type: 'button', icon: <MousePointerClick className="h-4 w-4" /> },
-];
+const TYPES: { type: VisualType; icon: ReactNode }[] = GALLERY.flatMap(g => g.types).map(type => ({ type, icon: VISUAL_ICON[type] }));
 
 /** Starting sizes (grid columns and rows) for visuals that need more room than the default. */
 const START_SIZE: Partial<Record<VisualType, [number, number]>> = { filledMap: [6, 9], map: [6, 9], sankey: [8, 9], gantt: [12, 8], keyInfluencers: [8, 9], qa: [6, 9], heatmap: [6, 8], button: [2, 2], python: [6, 9], rScript: [6, 9] };
@@ -235,7 +191,7 @@ export function ReportView() {
     if (!changed) return;
     setPage(p => ({ ...p, visuals: p.visuals.map(v => { const l = layout.find(x => x.i === v.id); return l ? { ...v, layout: { x: l.x, y: l.y, w: l.w, h: l.h } } : v; }) }), 'Move visual');
   };
-  const add = (type: VisualType) => s().addVisual({
+  const add = (type: VisualType, at?: { x: number; y: number }, patch?: Partial<Visual>) => (type === 'button' ? addButton(BUTTON_PRESETS[0].format, at) : s().addVisual({
     type, title: type === 'narrative' ? 'Summary' : undefined,
     format: { showLegend: true, slicerStyle: type === 'slicer' ? 'list' : undefined },
     ...(type === 'kpi' ? { layout: { x: 0, y: page.visuals.reduce((m, x) => Math.max(m, x.layout.y + x.layout.h), 0), w: 3, h: 3 } } : {}),
@@ -243,11 +199,40 @@ export function ReportView() {
     ...(START_SIZE[type] ? { layout: { x: 0, y: page.visuals.reduce((m, x) => Math.max(m, x.layout.y + x.layout.h), 0), w: START_SIZE[type]![0], h: START_SIZE[type]![1] } } : {}),
     ...(type === 'qa' ? { title: 'Q&A' } : {}),
     ...(type === 'python' || type === 'rScript' ? { format: { showLegend: true, script: type === 'python' ? PY_VISUAL_SAMPLE : R_VISUAL_SAMPLE } } : {}),
-  });
-  const addButton = (format: Partial<Visual['format']>) => s().addVisual({
+    ...patch,
+    // dropped on the canvas: where it was dropped
+    ...(at ? { layout: { x: Math.min(at.x, 12 - (START_SIZE[type]?.[0] ?? 6)), y: at.y, w: START_SIZE[type]?.[0] ?? (type === 'card' || type === 'kpi' || type === 'slicer' ? 3 : 6), h: START_SIZE[type]?.[1] ?? (type === 'card' || type === 'kpi' ? 3 : 7) } } : {}),
+  }));
+  const addButton = (format: Partial<Visual['format']>, at?: { x: number; y: number }) => s().addVisual({
     type: 'button', format,
-    layout: { x: 0, y: page.visuals.reduce((m, x) => Math.max(m, x.layout.y + x.layout.h), 0), w: format.navigator ? 12 : 2, h: format.navigator ? 1 : 2 },
+    layout: { x: at ? Math.min(at.x, 10) : 0, y: at?.y ?? page.visuals.reduce((m, x) => Math.max(m, x.layout.y + x.layout.h), 0), w: format.navigator ? 12 : 2, h: format.navigator ? 1 : 2 },
   });
+  // the Visualizations pane asks for a visual (a click, or a tile dropped on the page)
+  const addRef = useRef(add);
+  addRef.current = add;
+  useEffect(() => {
+    const on = (e: Event) => { const d = (e as CustomEvent<AddVisualDetail>).detail; addRef.current(d.type, d.at, d.patch); };
+    window.addEventListener(ADD_VISUAL_EVENT, on);
+    return () => window.removeEventListener(ADD_VISUAL_EVENT, on);
+  }, []);
+  /** Grid cell under a point of the canvas (12 columns, 36px rows with 12px gaps). */
+  const cellAt = (el: HTMLElement, clientX: number, clientY: number) => {
+    const r = el.getBoundingClientRect();
+    return { x: Math.max(0, Math.min(11, Math.floor(((clientX - r.left) / Math.max(1, r.width)) * 12))), y: Math.max(0, Math.floor((clientY - r.top) / 48)) };
+  };
+  const [dropOver, setDropOver] = useState(false);
+  const canvasDrop = {
+    onDragOver: (e: React.DragEvent) => { if (presenting) return; if (e.dataTransfer.types.includes(VISUAL_DND) || e.dataTransfer.types.includes(FIELD_DND)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; setDropOver(true); } },
+    onDragLeave: (e: React.DragEvent) => { if (e.currentTarget === e.target) setDropOver(false); },
+    onDrop: (e: React.DragEvent) => {
+      setDropOver(false);
+      const at = cellAt(e.currentTarget as HTMLElement, e.clientX, e.clientY);
+      const t = e.dataTransfer.getData(VISUAL_DND);
+      if (t) { e.preventDefault(); add(t as VisualType, at); return; }
+      const raw = e.dataTransfer.getData(FIELD_DND);
+      if (raw) { e.preventDefault(); const { field, type } = JSON.parse(raw); const made = fieldVisual(field, type); add(made.type, at, made.patch); }
+    },
+  };
   const nameOf = (v: Visual) => v.title || (v.type === 'button' ? `${buttonText(v, report)} (button)` : autoTitle(v, s().model) || VISUAL_LABEL[v.type]);
   /** A visual on the canvas: hidden ones leave their space empty when presenting and show faded while editing. */
   const frame = (v: Visual) => {
@@ -328,26 +313,12 @@ export function ReportView() {
   const renderFrame = frame;
   const [canvasMenu, setCanvasMenu] = useState<{ x: number; y: number } | null>(null);
 
-  const visualAddItems: MenuItem[] = [
-    { header: 'KPIs & Cards' },
-    { label: 'KPI card (trend & sub-metrics)', icon: <Target className="h-4 w-4" />, onClick: () => add('kpi') },
-    { label: 'Card (single value)', icon: <Hash className="h-4 w-4" />, onClick: () => add('card') },
-    { label: 'Multi-row card', icon: <LayoutGrid className="h-4 w-4" />, onClick: () => add('multiCard') },
-    { label: 'Gauge', icon: <Gauge className="h-4 w-4" />, onClick: () => add('gauge') },
-    { header: 'Charts' },
-    { label: 'Column chart', icon: <BarChart3 className="h-4 w-4" />, onClick: () => add('column') },
-    { label: 'Bar chart', icon: <BarChartHorizontal className="h-4 w-4" />, onClick: () => add('bar') },
-    { label: 'Line chart', icon: <LineChart className="h-4 w-4" />, onClick: () => add('line') },
-    { label: 'Area chart', icon: <AreaChart className="h-4 w-4" />, onClick: () => add('area') },
-    { label: 'Pie chart', icon: <PieChart className="h-4 w-4" />, onClick: () => add('pie') },
-    { label: 'Donut chart', icon: <Donut className="h-4 w-4" />, onClick: () => add('donut') },
-    { header: 'Tables & Layout' },
-    { label: 'Table', icon: <Table2 className="h-4 w-4" />, onClick: () => add('table') },
-    { label: 'Matrix', icon: <Grid3x3 className="h-4 w-4" />, onClick: () => add('matrix') },
-    { label: 'Slicer (filter)', icon: <SlidersHorizontal className="h-4 w-4" />, onClick: () => add('slicer') },
-    { label: 'Treemap', icon: <LayoutDashboard className="h-4 w-4" />, onClick: () => add('treemap') },
-    { label: 'Smart narrative', icon: <ScrollText className="h-4 w-4" />, onClick: () => add('narrative') },
-  ];
+  // every visual the report can draw, grouped the way Power BI's gallery is
+  const iconOf = (t: VisualType) => TYPES.find(x => x.type === t)?.icon;
+  const group = (header: string, types: VisualType[]): MenuItem[] => [{ header }, ...types.map(t => (t === 'button'
+    ? { label: VISUAL_LABEL[t], icon: iconOf(t), submenu: BUTTON_PRESETS.map(b => ({ label: b.label, onClick: () => addButton(b.format) })) }
+    : { label: VISUAL_LABEL[t], icon: iconOf(t), onClick: () => add(t) }))];
+  const visualAddItems: MenuItem[] = GALLERY.flatMap(g => group(g.name, g.types));
 
   const canvasMenuItems: MenuItem[] = [
     { header: 'Report Canvas' },
@@ -393,14 +364,7 @@ export function ReportView() {
                 <Calculator className="h-3.5 w-3.5 text-violet-600" />
                 <span className="hidden sm:inline">Derived KPI</span>
               </button>
-              <div className="mx-1 hidden h-5 w-px bg-slate-200 sm:block" />
-              <div className="no-scrollbar flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto">
-                {TYPES.map(t => (t.type === 'button'
-                  ? <Menu key={t.type} trigger={() => <span title="Add a button: go to a page, apply a bookmark, clear slicers, go back or open a link" className="flex h-8 w-8 shrink-0 items-center justify-center rounded text-slate-600 hover:bg-blue-50 hover:text-blue-700">{t.icon}</span>}
-                    items={[{ header: 'Buttons' }, ...BUTTON_PRESETS.map(b => ({ label: b.label, onClick: () => addButton(b.format) }))]} />
-                  : <button type="button" key={t.type} title={`Add ${VISUAL_LABEL[t.type]}`} onClick={() => add(t.type)} className="flex h-8 w-8 shrink-0 items-center justify-center rounded text-slate-600 hover:bg-blue-50 hover:text-blue-700">{t.icon}</button>
-                ))}
-              </div>
+              <div className="flex-1" />
               {activeFilters > 0 && <Btn size="sm" variant="ghost" title="Clear selections" onClick={() => s().clearAllSlicers()}><FilterX className="h-3.5 w-3.5" /><span className="hidden lg:inline">Clear selections</span></Btn>}
               {tables.length > 0 && <Btn size="sm" onClick={() => useUi.getState().open('ask')} title="Ask a question"><MessageSquare className="h-3.5 w-3.5" /><span className="hidden sm:inline">Ask</span></Btn>}
               {tables.length > 0 && <Btn size="sm" onClick={() => setShowMe(true)} title="Show me: pick fields and get the visuals that suit them, best first"><Sparkles className="h-3.5 w-3.5 text-blue-600" /><span className="hidden lg:inline">Show me</span></Btn>}
@@ -415,6 +379,24 @@ export function ReportView() {
               <Menu align="end" trigger={() => <Btn size="sm" title="Present full screen, or run as a kiosk that moves through the pages"><Maximize2 className="h-3.5 w-3.5" /><span className="hidden sm:inline">Present</span></Btn>} items={presentItems} />
               <Menu align="end" className="hidden sm:inline-flex" trigger={() => <Btn size="sm" disabled={exporting} title="Save the report as a PDF or a picture"><FileDown className="h-3.5 w-3.5" />{exporting ? 'Saving…' : 'Export'}</Btn>} items={exportItems} />
               <Btn size="sm" variant="primary" className={mobile ? undefined : 'hidden'} title={selected ? 'Edit visual' : 'Page filters'} onClick={() => useUi.getState().setPane('right')}><PanelRight className="h-3.5 w-3.5" />{selected ? 'Edit' : 'Filters'}</Btn>
+            </div>
+          )}
+
+          {/* every visual, on its own row so the toolbar buttons never cover it: click to add, or drag onto the page */}
+          {!presenting && !mobile && (
+            <div className="no-print flex flex-wrap items-center gap-x-0.5 gap-y-0.5 border-b border-slate-200 bg-white px-2 py-1 sm:px-3" aria-label="Visuals">
+              {GALLERY.map((g, gi) => (
+                <div key={g.name} className="flex items-center gap-0.5">
+                  {gi > 0 && <div className="mx-1 h-5 w-px bg-slate-200" />}
+                  {g.types.map(t => (t === 'button'
+                    ? <Menu key={t} trigger={() => <span title="Add a button: go to a page, apply a bookmark, clear slicers, go back or open a link" className="flex h-7 w-7 shrink-0 items-center justify-center rounded text-slate-600 hover:bg-blue-50 hover:text-blue-700">{VISUAL_ICON[t]}</span>}
+                      items={[{ header: 'Buttons' }, ...BUTTON_PRESETS.map(b => ({ label: b.label, onClick: () => addButton(b.format) }))]} />
+                    : <button type="button" key={t} draggable title={`${VISUAL_LABEL[t]} (${g.name}): click to add, or drag onto the page`} aria-label={`Add ${VISUAL_LABEL[t]}`}
+                        onDragStart={e => { e.dataTransfer.setData(VISUAL_DND, t); e.dataTransfer.effectAllowed = 'copy'; }}
+                        onClick={() => add(t)} className="flex h-7 w-7 shrink-0 items-center justify-center rounded text-slate-600 hover:bg-blue-50 hover:text-blue-700">{VISUAL_ICON[t]}</button>
+                  ))}
+                </div>
+              ))}
             </div>
           )}
 
@@ -437,7 +419,7 @@ export function ReportView() {
                 setCanvasMenu({ x: e.clientX, y: e.clientY });
               }
             }}>
-            <div ref={exportRef} className="min-h-full p-2 sm:p-3" style={{ background: theme.background }}
+            <div ref={exportRef} className={cx('min-h-full p-2 sm:p-3', dropOver && 'outline-dashed outline-2 -outline-offset-4 outline-blue-400')} style={{ background: theme.background }} {...canvasDrop}
               onMouseDown={e => { if (e.target === e.currentTarget) { s().selectVisual(undefined); } }}
               onContextMenu={e => {
                 if (presenting) return;
@@ -641,7 +623,9 @@ function VisualFrame({ v, page, report, selected, cross, presenting, drillFilter
   };
   const s = useStore.getState;
   const model = useStore(st => st.model);
-  const title = v.title ?? (v.type === 'text' ? '' : autoTitle(v, model));
+  const title = v.title ?? (v.type === 'text' || v.type === 'image' || v.type === 'shape' ? '' : autoTitle(v, model));
+  // shapes and images sit on the page without a card behind them, as in Power BI
+  const bare = v.type === 'shape' || v.type === 'image';
   // performance analyzer: time the query and the drawing while it records
   const drawKey = usePerfProbe(v, shown, filters, title);
 
@@ -711,7 +695,7 @@ function VisualFrame({ v, page, report, selected, cross, presenting, drillFilter
       { label: 'Add subsection (Sub-KPI)...', icon: <Plus className="h-4 w-4" />, onClick: () => void addSubKpi() },
       { label: 'Create & Link Derived KPI...', icon: <Calculator className="h-4 w-4 text-violet-600" />, onClick: () => useUi.getState().open('derivedKpi', { visualId: v.id, target: 'value' }) },
     ] : []),
-    ...(v.type !== 'text' && v.type !== 'slicer' && v.type !== 'decomposition' && v.type !== 'qa' ? [{ label: 'Export data (CSV)', icon: <Download className="h-4 w-4" />, onClick: exportData }] : []),
+    ...(v.type !== 'text' && v.type !== 'image' && v.type !== 'shape' && v.type !== 'slicer' && v.type !== 'decomposition' && v.type !== 'qa' ? [{ label: 'Export data (CSV)', icon: <Download className="h-4 w-4" />, onClick: exportData }] : []),
     { label: 'Save as picture (PNG)', icon: <ImageDown className="h-4 w-4" />, onClick: () => picture('png') },
     { label: 'Save as picture (SVG)', icon: <ImageDown className="h-4 w-4" />, onClick: () => picture('svg') },
     { label: 'Duplicate', icon: <Copy className="h-4 w-4" />, onClick: () => s().addVisual({ ...v, id: undefined as unknown as string, layout: { ...v.layout, y: v.layout.y + v.layout.h } }) },
@@ -728,6 +712,17 @@ function VisualFrame({ v, page, report, selected, cross, presenting, drillFilter
 
   return (
     <div ref={frameRef} onMouseDown={() => { if (!presenting) s().selectVisual(v.id); }} onMouseLeave={() => { if (tip) { tipKey.current = ''; setTip(null); } }}
+      // a field dropped on a visual goes into the well it fits (values, axis, legend)
+      onDragOver={e => { if (!presenting && e.dataTransfer.types.includes(FIELD_DND)) { e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = 'copy'; } }}
+      onDrop={e => {
+        const raw = e.dataTransfer.getData(FIELD_DND);
+        if (!raw || presenting) return;
+        e.preventDefault(); e.stopPropagation();
+        const { field, type } = JSON.parse(raw);
+        const next = addFieldTo(v, field, type);
+        if (next) { s().updateVisual(v.id, () => next, 'Add field'); s().selectVisual(v.id); }
+        else s().toast(`${VISUAL_LABEL[v.type]} has no room for that field. Drop it on the page to make a new visual.`, 'error');
+      }}
       onContextMenu={e => {
         if (presenting) return;
         const target = e.target as HTMLElement;
@@ -737,7 +732,7 @@ function VisualFrame({ v, page, report, selected, cross, presenting, drillFilter
         setVisualMenu({ x: e.clientX, y: e.clientY });
       }}
       className={cx('group flex h-full flex-col overflow-hidden rounded-xl border shadow-sm', selected && 'ring-2 ring-blue-500/30')}
-      style={{ background: theme.card, borderColor: selected ? '#3b82f6' : theme.border }}>
+      style={{ background: bare ? 'transparent' : theme.card, borderColor: selected ? '#3b82f6' : bare ? 'transparent' : theme.border, boxShadow: bare && !selected ? 'none' : undefined }}>
       <div className={cx('visual-drag flex shrink-0 items-center gap-1 px-3 pt-2', !presenting && 'cursor-move')} style={{ minHeight: title || !presenting ? 28 : 8 }}>
         <span className={cx('flex-1 truncate text-[13px] font-semibold', (v.type === 'kpi' || v.type === 'card') && 'text-center pl-6')} style={{ color: theme.foreground }}>{title}</span>
         {hasFilters && <span title="This visual has its own filters"><Filter className="h-3 w-3" style={{ color: theme.accent }} /></span>}
@@ -753,7 +748,7 @@ function VisualFrame({ v, page, report, selected, cross, presenting, drillFilter
         {cross?.visualId === v.id && <button type="button" title="Clear the selection" onMouseDown={e => e.stopPropagation()} onClick={() => s().setCrossFilter(undefined)} className="no-print rounded px-1.5 text-[10px] font-medium hover:bg-black/5" style={{ color: theme.accent }}>Clear</button>}
         {!presenting && (
           <span className={cx('no-print flex transition-opacity md:opacity-0 md:group-hover:opacity-100', selected && 'md:opacity-100')} onMouseDown={e => e.stopPropagation()}>
-            {!['text', 'slicer', 'table', 'matrix', 'decomposition', 'kpi', 'card', 'multiCard', 'gauge', 'qa'].includes(v.type) && <button type="button" title={tableView ? 'Show chart' : 'Show as table'} onClick={() => setTableView(t => !t)} className="rounded p-1 hover:bg-black/5" style={{ color: theme.muted }}><TableProperties className="h-3.5 w-3.5" /></button>}
+            {!['text', 'image', 'shape', 'slicer', 'table', 'matrix', 'decomposition', 'kpi', 'card', 'multiCard', 'gauge', 'qa'].includes(v.type) && <button type="button" title={tableView ? 'Show chart' : 'Show as table'} onClick={() => setTableView(t => !t)} className="rounded p-1 hover:bg-black/5" style={{ color: theme.muted }}><TableProperties className="h-3.5 w-3.5" /></button>}
             <Menu align="end" trigger={() => <span className="flex rounded p-1 hover:bg-black/5" style={{ color: theme.muted }}><MoreHorizontal className="h-3.5 w-3.5" /></span>} items={visualMenuItems.slice(1)} />
           </span>
         )}
@@ -784,6 +779,7 @@ const TIP_W = 340, TIP_ROW = 24;
 const SLICER_VIEWS: { style: NonNullable<Visual['format']['slicerStyle']>; label: string }[] = [
   { style: 'list', label: 'Vertical list' }, { style: 'dropdown', label: 'Dropdown' }, { style: 'buttons', label: 'Tiles' },
   { style: 'horizontal', label: 'Horizontal tiles' }, { style: 'between', label: 'Between (number or date range)' },
+  { style: 'relative', label: 'Relative date (last N days, months, years)' },
 ];
 
 /** The slicer's own menu items: how it looks, one or several picks, and every page. */

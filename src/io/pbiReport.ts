@@ -28,7 +28,7 @@ export const PBI_VISUAL: Record<string, string> = {
   stackedArea: 'stackedAreaChart', percentArea: 'hundredPercentStackedAreaChart', combo: 'lineClusteredColumnComboChart', comboStacked: 'lineStackedColumnComboChart', goals: 'scorecard', pie: 'pieChart', donut: 'donutChart', scatter: 'scatterChart', bubble: 'scatterChart', waterfall: 'waterfallChart',
   funnel: 'funnel', gauge: 'gauge', table: 'tableEx', matrix: 'pivotTable', slicer: 'slicer', text: 'textbox', treemap: 'treemap', narrative: 'textbox',
   kpi: 'kpi', decomposition: 'decompositionTreeVisual', ribbon: 'ribbonChart', map: 'map', filledMap: 'filledMap', bubbleMap: 'map', choropleth: 'filledMap',
-  shapeMap: 'shapeMap', azureMap: 'azureMap', image: 'image', button: 'actionButton',
+  shapeMap: 'shapeMap', azureMap: 'azureMap', image: 'image', shape: 'basicShape', button: 'actionButton',
   // the nearest built-in Power BI visual where Power BI has none of its own (noted in the read-me)
   sankey: 'tableEx', gantt: 'tableEx', boxPlot: 'tableEx', histogram: 'clusteredColumnChart', heatmap: 'pivotTable', bullet: 'clusteredBarChart',
   radar: 'lineChart', keyInfluencers: 'decompositionTreeVisual', qa: 'textbox',
@@ -204,6 +204,16 @@ export function reportFiles(wb: Workbook, model: Model, report: Report, b: Model
     if (v.type === 'button') {
       skipped.push(`the ${v.format.navigator ? 'page navigator' : `button "${v.title ?? v.format.text ?? 'Button'}"`} (add it again in Power BI under Insert > Buttons)`);
       return null;
+    }
+    if (v.type === 'shape') {
+      const kind = v.format.shape ?? 'rect';
+      const pbiShape = ({ rect: 'rectangle', roundRect: 'rectangleRounded', ellipse: 'oval', triangle: 'triangle', line: 'line', arrowRight: 'arrow', arrowLeft: 'arrow', arrowUp: 'arrow', arrowDown: 'arrow', pentagon: 'pentagon', hexagon: 'hexagon', heart: 'heart', diamond: 'diamond' } as Record<string, string>)[kind] ?? 'rectangle';
+      return { ...base, visual: { visualType: 'basicShape', objects: { general: [{ properties: { shapeType: str(pbiShape) } }], fill: [{ properties: { fillColor: color(v.format.fill ?? '#3b82f6') } }], line: [{ properties: { lineColor: color(v.format.lineColor ?? '#334155'), weight: lit(`${v.format.lineWidth ?? 0}D`) } }] } } };
+    }
+    if (v.type === 'image') {
+      const url = v.format.imageUrl ?? '';
+      if (!/^https?:/i.test(url)) { skipped.push(`the image "${v.title ?? 'Image'}" (an uploaded picture; add it again in Power BI under Insert > Image)`); return null; }
+      return { ...base, visual: { visualType: 'image', objects: { general: [{ properties: { imageUrl: str(url) } }] } } };
     }
     if (v.type === 'text' || v.type === 'narrative' || v.type === 'qa') {
       const text = v.type === 'text' ? v.format.text ?? v.title ?? '' : v.type === 'qa' ? `${v.title ?? 'Q&A'}${v.format.question ? `\n${v.format.question}` : ''}` : v.title ?? 'Summary';

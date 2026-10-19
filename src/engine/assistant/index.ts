@@ -75,8 +75,8 @@ function route(asked: string, q: string, model: Model, ctx: AskContext, last?: T
   if (SMALL.test(asked)) return { text: /thank|thx/i.test(asked) ? 'You are welcome. Ask me anything else about this data.' : 'Hello. Ask me anything about this data: totals, trends, comparisons, why something changed, or what a chart on the page shows.', points: [], followUps: starters(model), confidence: 1 };
   if (HELP.test(asked) && asked.split(/\s+/).length <= 8) return { text: 'I read your data and answer in plain words with the real figures. I can total or average anything, rank and compare, follow a trend over months or years, say what share something makes up, explain why a number changed, read the charts on your report page, and carry on from my last answer when you ask a follow-up.', points: [], followUps: starters(model), confidence: 1 };
 
-  // the report page being looked at
-  if (ctx.page?.visuals.length) {
+  // the report page being looked at ("make a …" asks for something new, not about what is there)
+  if (ctx.page?.visuals.length && !MAKE_VERB.test(asked)) {
     const target = chartTarget(q, ctx.page);
     if (target) { const a = aboutChart(q, model, target, ctx.page); if (a) return a; }
     if (PAGE.test(q)) return aboutPage(model, ctx.page);
