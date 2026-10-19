@@ -466,7 +466,7 @@ export function visualFor(c: Ctx, dims: Dim[], ms: Metric[], cols: BuildColumn[]
   if (cats.length !== dims.length) return null;
   const vals = ms.map(mref);
   const base: BuildVisual = { type: 'column', title, category: [], values: [], filters: [], format: { showLegend: true, showLabels: false } };
-  const geo = dims.length === 1 && dims[0].col && /country|nation|state|province/i.test(dims[0].col.name);
+  const geo = dims.length === 1 && dims[0].col && /country|nation|state|province|county|district/i.test(dims[0].col.name);
   const pctAndAmount = ms.length >= 2 && ms.some(m => m.fmt === 'pct') && ms.some(m => m.fmt !== 'pct');
   let type: VisualType = asked ?? (
     !dims.length ? (ms.length > 1 ? 'multiCard' : 'card')

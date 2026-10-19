@@ -428,7 +428,10 @@ export class Model {
   private testFilter(flt: VisualFilter): ((v: Value, key: string) => boolean) | null {
     if (flt.values) { const set = new Set(flt.values); return (_v, k) => set.has(k); }
     if (!flt.op) return null;
-    return makeConditionTest(flt.op, flt.value ?? '', flt.value2);
+    const t1 = makeConditionTest(flt.op, flt.value ?? '', flt.value2);
+    if (!flt.and) return t1;
+    const t2 = makeConditionTest(flt.and.op, flt.and.value ?? '', flt.and.value2);
+    return flt.and.or ? (v, k) => t1(v, k) || t2(v, k) : (v, k) => t1(v, k) && t2(v, k);
   }
 
   /** Compute a row mask per table for a set of filters, with relationship propagation. */
@@ -444,7 +447,7 @@ export class Model {
     const constrained = new Set<string>();
     for (const flt of filters) {
       const f = flt.field;
-      if (f.measure) continue; // measure filters are applied on visual results
+      if (f.measure || f.agg) continue; // measure and summed-value filters are applied on visual results
       if (!f.table || !f.column || internal(f.table)) continue;
       if (f.column === ROWID) {
         // rows picked by FILTER(table, …) or by context transition
@@ -467,7 +470,7 @@ export class Model {
         for (let k = 0; k < fc.keys.length; k++) ok[k] = set.has(fc.keys[k].key) ? 1 : 0;
         const codes = fc.codes;
         for (let i = 0; i < m.length; i++) if (m[i] && !ok[codes[i]]) m[i] = 0;
-      } else if (flt.op === 'between' && !isNaN(Number(flt.value)) && !isNaN(Number(flt.value2))) {
+      } else if (flt.op === 'between' && !flt.and && !isNaN(Number(flt.value)) && !isNaN(Number(flt.value2))) {
         const a = Math.min(Number(flt.value), Number(flt.value2)), b = Math.max(Number(flt.value), Number(flt.value2));
         for (let i = 0; i < m.length; i++) if (m[i]) { const v = col[i]; if (typeof v === 'number' ? v < a || v > b : !test(v, fc.rowKeys[i].key)) m[i] = 0; }
       } else for (let i = 0; i < m.length; i++) if (m[i] && !test(col[i], fc.rowKeys[i].key)) m[i] = 0;

@@ -505,6 +505,10 @@ export interface VisualFilter {
   axis?: boolean;                     // hides items of a PivotTable row or column field (Excel's Row Labels filter), not a report filter
   /** Top N filter: keep the N (or the bottom N) values of the field ranked by another field or measure */
   topN?: { n: number; by: FieldRef; bottom?: boolean };
+  /** advanced filtering: a second condition, joined with And (or Or) */
+  and?: { op: CondOp; value?: string; value2?: string; or?: boolean };
+  /** relative date filtering: the last, this or next N days, weeks, months or years */
+  rel?: { when: 'last' | 'this' | 'next'; n: number; unit: 'day' | 'week' | 'month' | 'year'; anchor?: 'today' | 'data' };
 }
 
 export interface Visual {

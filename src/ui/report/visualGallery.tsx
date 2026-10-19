@@ -10,7 +10,8 @@ import {
 } from 'lucide-react';
 import type { FieldRef, Visual, VisualType } from '../../engine/types';
 import type { ColType } from '../../engine/model';
-import { VISUAL_LABEL, wellsFor } from './visualData';
+import { VISUAL_LABEL, wellsFor, TOOLTIP_TYPES } from './visualData';
+import { PLAY_TYPES } from '../../engine/reportOps';
 import { defaultFieldFor } from '../fields';
 import { cx } from '../common';
 
@@ -54,34 +55,89 @@ export const FIELD_DND = 'application/x-meebi-field';
 export const ADD_VISUAL_EVENT = 'meebi:add-visual';
 export interface AddVisualDetail { type: VisualType; at?: { x: number; y: number }; patch?: Partial<Visual> }
 
-const GEO = /country|nation|state|province|region|city|county|postal|zip|continent|territory|latitude|longitude/i;
+const GEO = /country|nation|state|province|city|town|county|district|suburb/i;
 
 /** A new visual for one field dropped on an empty part of the canvas, the way Power BI picks one (a place gets a map shaded by its row count). */
 export function fieldVisual(field: FieldRef, type: ColType | 'measure'): { type: VisualType; patch: Partial<Visual> } {
   if (type === 'measure' || type === 'number') return { type: 'card', patch: { values: [type === 'measure' ? field : defaultFieldFor(field.table!, field.column!, type, 'value')] } };
   const cat = defaultFieldFor(field.table!, field.column!, type, 'category');
   if (type === 'date') return { type: 'line', patch: { category: [{ ...cat, dateLevel: 'year' }] } };
-  if (GEO.test(field.column ?? '')) return { type: /country|nation|state|province/i.test(field.column ?? '') ? 'filledMap' : 'map', patch: { category: [cat], values: [defaultFieldFor(field.table!, field.column!, type, 'value')] } };
+  // a place: a map (no value yet; the next number tapped or dropped sizes or shades it)
+  if (GEO.test(field.column ?? '')) return { type: /country|nation|state|province|county|district/i.test(field.column ?? '') ? 'filledMap' : 'map', patch: { category: [cat], values: [] } };
   return { type: 'table', patch: { category: [cat] } };
+}
+
+/** The wells a field can go in. */
+export type WellKey = 'category' | 'series' | 'values' | 'secondary' | 'lat' | 'lon' | 'size' | 'tooltips' | 'play';
+
+const LAT = /^\s*(lat|latitude|y)\s*$|\blatitude\b/i, LON = /^\s*(lon|lng|long|longitude|x)\s*$|\blongitude\b/i;
+
+/** The well a field fits best in this visual (numbers to values, places to location …), or null when none takes it. */
+export function bestWell(v: Visual, field: FieldRef, type: ColType | 'measure'): WellKey | null {
+  const w = wellsFor(v.type);
+  const asValue = type === 'measure' || type === 'number';
+  const fits = (n: number, max?: number) => !max || n < max;
+  if (v.type === 'table') return asValue ? 'values' : 'category';
+  if (asValue) {
+    if (v.type === 'map' && !field.measure && LAT.test(field.column ?? '')) return 'lat';
+    if (v.type === 'map' && !field.measure && LON.test(field.column ?? '')) return 'lon';
+    if (w.values && fits(v.values.length, w.maxValues)) return 'values';
+    if (w.secondary && fits((v.secondary ?? []).length, w.maxSecondary)) return 'secondary';
+    if (v.type === 'scatter' && !v.size) return 'size';
+    if (TOOLTIP_TYPES.includes(v.type)) return 'tooltips';
+    if (w.values) return 'values';
+    return w.secondary ? 'secondary' : null;
+  }
+  if (w.category && fits(v.category.length, w.maxCategory)) return 'category';
+  if (w.series && !v.series) return 'series';
+  if (type === 'date' && PLAY_TYPES.includes(v.type) && !v.play) return 'play';
+  if (w.category) return 'category';
+  return w.series ? 'series' : null;
+}
+
+/** The visual with a field put in a well. */
+export function putInWell(v: Visual, key: WellKey, field: FieldRef, type: ColType | 'measure'): Visual {
+  const w = wellsFor(v.type);
+  const asValue = key === 'values' || key === 'secondary' || key === 'size' || key === 'tooltips' || key === 'lat' || key === 'lon';
+  const ref: FieldRef = type === 'measure' ? field
+    : key === 'lat' || key === 'lon' ? { table: field.table, column: field.column, agg: 'avg' }
+    : { ...defaultFieldFor(field.table!, field.column!, type, asValue ? 'value' : 'category'), ...(field.hier ? { hier: field.hier } : {}), ...(field.param ? { param: field.param } : {}) };
+  const add = (list: FieldRef[], max?: number) => (max === 1 ? [ref] : max && list.length >= max ? [...list.slice(0, max - 1), ref] : [...list, ref]);
+  switch (key) {
+    case 'category': return { ...v, category: add(v.category, w.maxCategory) };
+    case 'series': return { ...v, series: ref };
+    case 'values': return { ...v, values: add(v.values, w.maxValues) };
+    case 'secondary': return { ...v, secondary: add(v.secondary ?? [], w.maxSecondary) };
+    case 'lat': case 'lon': {
+      // latitude first, longitude second (an empty slot keeps the place of one not given yet)
+      const sec = [(v.secondary ?? [])[0] ?? {}, (v.secondary ?? [])[1] ?? {}];
+      sec[key === 'lat' ? 0 : 1] = ref;
+      return { ...v, secondary: sec };
+    }
+    case 'size': return { ...v, size: ref };
+    case 'tooltips': return { ...v, tooltips: [...(v.tooltips ?? []), ref] };
+    case 'play': return { ...v, play: ref };
+  }
 }
 
 /** A visual with a dropped field added to the well it fits: numbers and measures as values, the rest as categories. */
 export function addFieldTo(v: Visual, field: FieldRef, type: ColType | 'measure'): Visual | null {
-  const w = wellsFor(v.type);
+  const key = bestWell(v, field, type);
+  return key ? putInWell(v, key, field, type) : null;
+}
+
+/**
+ * A field tapped in the field list goes to the selected visual's best well; a card that is
+ * given a category becomes a chart that suits it (a map for places, a line for dates), as Power BI does.
+ */
+export function tapField(v: Visual, field: FieldRef, type: ColType | 'measure'): Visual | null {
   const asValue = type === 'measure' || type === 'number';
-  const put = (list: FieldRef[], f: FieldRef, max?: number) => (max === 1 ? [f] : max && list.length >= max ? null : [...list, f]);
-  if (v.type === 'table') return { ...v, ...(asValue ? { values: [...v.values, type === 'measure' ? field : defaultFieldFor(field.table!, field.column!, type, 'value')] } : { category: [...v.category, defaultFieldFor(field.table!, field.column!, type as ColType, 'category')] }) };
-  if (asValue && w.values) { const vals = put(v.values, type === 'measure' ? field : defaultFieldFor(field.table!, field.column!, type, 'value'), w.maxValues); if (vals) return { ...v, values: vals }; }
-  if (asValue && w.secondary) { const sec = put(v.secondary ?? [], type === 'measure' ? field : defaultFieldFor(field.table!, field.column!, type, 'value'), w.maxSecondary); if (sec) return { ...v, secondary: sec }; }
-  if (!asValue && w.category) {
-    const cat = defaultFieldFor(field.table!, field.column!, type as ColType, 'category');
-    const next = put(v.category, cat, w.maxCategory);
-    if (next && !(w.maxCategory && v.category.length >= w.maxCategory)) return { ...v, category: next };
-    if (w.series && !v.series) return { ...v, series: cat };
-    if (next) return { ...v, category: next };
+  if ((v.type === 'card' || v.type === 'multiCard') && !asValue && v.values.length) {
+    const made = fieldVisual(field, type);
+    const geo = made.type === 'filledMap' || made.type === 'map';
+    return { ...v, type: geo ? made.type : type === 'date' ? 'line' : 'column', category: made.patch.category ?? [defaultFieldFor(field.table!, field.column!, type, 'category')], values: v.values.slice(0, geo ? 1 : undefined), title: undefined };
   }
-  if (!asValue && w.series) return { ...v, series: defaultFieldFor(field.table!, field.column!, type as ColType, 'category') };
-  return null;
+  return addFieldTo(v, field, type);
 }
 
 /** The grid of visual tiles: click to add (or to change the selected visual), drag onto the canvas. */

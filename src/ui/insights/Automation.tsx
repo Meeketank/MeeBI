@@ -405,7 +405,9 @@ export async function autopilot() {
     await step(0.45, 'Choosing the dashboards that suit this data');
     // big tables are profiled from the totals of all their rows
     if (useStore.getState().wb.tables.some(t => t.big)) await (await import('../../io/bigStats')).loadAllBigTotals(useStore.getState().model);
-    const plans = recommendDashboards(useStore.getState().wb, useStore.getState().model).slice(0, 3);
+    // the three best, and the map view whenever the data has places (it is never left out)
+    const all = recommendDashboards(useStore.getState().wb, useStore.getState().model);
+    const plans = [...all.slice(0, 3), ...all.slice(3).filter(p => p.id === 'where')];
     for (let i = 0; i < plans.length; i++) {
       await step(0.55 + 0.32 * (i / Math.max(1, plans.length)), `Building "${plans[i].title}"`);
       applyPlan(plans[i], { navigate: i === 0 });

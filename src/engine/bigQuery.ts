@@ -269,14 +269,22 @@ export function foldFilters(filters: VisualFilter[], base: string, schema: SqlSc
   if (filters.some(f => f.field.table && f.field.table !== base) && rels.some(r => r.crossFilter === 'both' || r.cardinality === 'oneToOne')) return null;
   const byTable = new Map<string, string[]>();
   for (const f of filters) {
-    if (f.field.measure) continue;   // measure filters apply to visual results, as in memory
+    if (f.field.measure || f.field.agg) continue;   // measure filters apply to visual results, as in memory
     if (!f.field.table || !f.field.column) continue;
     if (f.field.table.startsWith('\u0000')) return null;
     const t = table(f.field.table);
     const c = t ? column(t, f.field.column) : undefined;
     if (!t || !c) return null;
+    const l0 = byTable.get(t.id) ?? [];
     const x = t.id === base ? `b.${qi(c.name)}` : qi(c.name);
     const p = f.values ? keysPredicate(x, c.type, c.type === 'date' ? f.field.dateLevel : undefined, f.values) : f.op ? opPredicate(x, c.type, f) : null;
+    if (p && f.op && f.and) {
+      const p2 = opPredicate(x, c.type, { field: f.field, op: f.and.op, value: f.and.value, value2: f.and.value2 });
+      if (!p2) return null;
+      l0.push(`((${p}) ${f.and.or ? 'OR' : 'AND'} (${p2}))`);
+      byTable.set(t.id, l0);
+      continue;
+    }
     if (f.values || f.op) { if (!p) return null; }
     else continue;
     const l = byTable.get(t.id) ?? [];

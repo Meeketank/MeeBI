@@ -2,7 +2,7 @@
 import { askText } from './ask';
 // shared by the pivot builder and the report editor.
 
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronRight, Hash, Type, Calendar, Calculator, ToggleLeft, Search, X, GripVertical, Plus, Table2, Folder, ListTree, SlidersHorizontal } from 'lucide-react';
 import { useStore } from '../store/store';
 import type { FieldRef, Agg, DateLevel, VisualType } from '../engine/types';
@@ -11,6 +11,18 @@ import { Popover, MenuList, cx, closedJustNowBy, type AnchorRect, type MenuItem 
 import { perspectiveScope, pickedField } from '../engine/modelExtras';
 
 const DND = 'application/x-meebi-field';
+const DRAG_EVENT = 'meebi:field-drag';
+
+/** The field being dragged from a field list, so the wells can show where it fits best. */
+export function useDraggedField(): { field: FieldRef; type: ColType | 'measure' } | null {
+  const [d, setD] = useState<{ field: FieldRef; type: ColType | 'measure' } | null>(null);
+  useEffect(() => {
+    const on = (e: Event) => setD((e as CustomEvent).detail ?? null);
+    window.addEventListener(DRAG_EVENT, on);
+    return () => window.removeEventListener(DRAG_EVENT, on);
+  }, []);
+  return d;
+}
 
 export function typeIcon(t: ColType | null | 'measure', cls = 'h-3.5 w-3.5') {
   if (t === 'measure') return <Calculator className={cx(cls, 'text-violet-600')} />;
@@ -155,7 +167,8 @@ function FolderGroup({ folder, children }: { folder: string; children: ReactNode
 function FieldItem({ label, icon, field, type, onPick }: { label: string; icon: ReactNode; field: FieldRef; type: ColType | 'measure'; onPick?: (f: FieldRef, type: ColType | 'measure') => void }) {
   return (
     <div draggable
-      onDragStart={e => { e.dataTransfer.setData(DND, JSON.stringify({ field, type })); e.dataTransfer.effectAllowed = 'copy'; }}
+      onDragStart={e => { e.dataTransfer.setData(DND, JSON.stringify({ field, type })); e.dataTransfer.effectAllowed = 'copy'; window.dispatchEvent(new CustomEvent(DRAG_EVENT, { detail: { field, type } })); }}
+      onDragEnd={() => window.dispatchEvent(new CustomEvent(DRAG_EVENT, { detail: null }))}
       onClick={() => onPick?.(field, type)}
       className="group flex cursor-grab items-center gap-1.5 rounded px-1.5 py-[3px] text-xs text-slate-700 hover:bg-blue-50 active:cursor-grabbing"
       title={onPick ? 'Click to add, or drag to a well' : 'Drag to a well'}>
@@ -178,10 +191,12 @@ export interface WellProps {
   extraMenu?: (i: number) => MenuItem[];
   /** what a field dropped or picked becomes (instead of the usual default) */
   makeField?: (f: FieldRef, type: ColType | 'measure') => FieldRef;
+  /** the field being dragged fits best here: the well lights up */
+  suggest?: boolean;
 }
 
 /** A drop target listing fields, each with an options menu. */
-export function FieldWell({ label, role, fields, onChange, max, hint, allowMeasures = role === 'value', extraMenu, makeField }: WellProps) {
+export function FieldWell({ label, role, fields, onChange, max, hint, allowMeasures = role === 'value', extraMenu, makeField, suggest }: WellProps) {
   const model = useStore(s => s.model);
   useStore(s => s.gen);
   const [over, setOver] = useState(false);
@@ -230,7 +245,7 @@ export function FieldWell({ label, role, fields, onChange, max, hint, allowMeasu
   return (
     <div className="mb-3">
       <div className="mb-1 flex items-center justify-between">
-        <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">{label}</span>
+        <span className={cx('text-[11px] font-semibold uppercase tracking-wide', suggest ? 'text-blue-700' : 'text-slate-500')}>{label}{suggest && <span className="ml-1.5 rounded bg-blue-600 px-1 py-px text-[9px] font-bold normal-case tracking-normal text-white">Drop here</span>}</span>
         <button type="button" className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-blue-600" title={`Add to ${label}`} onClick={e => { if (!closedJustNowBy(e.currentTarget)) setPicker(e.currentTarget.getBoundingClientRect()); }}><Plus className="h-3.5 w-3.5" /></button>
       </div>
       <div
@@ -241,7 +256,7 @@ export function FieldWell({ label, role, fields, onChange, max, hint, allowMeasu
           const raw = e.dataTransfer.getData(DND);
           if (raw) { e.preventDefault(); const { field, type } = JSON.parse(raw); add(field, type); }
         }}
-        className={cx('min-h-[34px] rounded-md border border-dashed p-1 transition-colors', over ? 'border-blue-500 bg-blue-50' : 'border-slate-300 bg-slate-50/60')}>
+        className={cx('min-h-[34px] rounded-md border border-dashed p-1 transition-colors', over ? 'border-blue-500 bg-blue-50' : suggest ? 'border-2 border-blue-500 bg-blue-50/70 ring-2 ring-blue-200' : 'border-slate-300 bg-slate-50/60')}>
         {fields.length === 0 && <div className="px-1.5 py-1 text-[11px] text-slate-400">{hint ?? 'Drag fields here'}</div>}
         {fields.map((f, i) => {
           const t = f.measure ? 'measure' : model.columnType(f);

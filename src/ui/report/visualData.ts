@@ -40,7 +40,7 @@ export const LEVEL_DRILL: Visual['type'][] = ['bar', 'column', 'stackedBar', 'st
 /** Joins the keys of an expanded axis (Market and Region shown together) into one category key. */
 export const LEVEL_SEP = '\u0001';
 /** Visuals whose points show extra values on hover (the Tooltips well). */
-export const TOOLTIP_TYPES: Visual['type'][] = ['bar', 'column', 'stackedBar', 'stackedColumn', 'percentColumn', 'percentBar', 'line', 'area', 'stackedArea', 'percentArea', 'combo', 'comboStacked', 'scatter'];
+export const TOOLTIP_TYPES: Visual['type'][] = ['filledMap', 'map', 'bar', 'column', 'stackedBar', 'stackedColumn', 'percentColumn', 'percentBar', 'line', 'area', 'stackedArea', 'percentArea', 'combo', 'comboStacked', 'scatter'];
 /** Every value a visual's query asks for, in order: values, then the second well, the bubble size, then tooltips. */
 export const queryValues = (v: Visual): FieldRef[] => [...v.values, ...(usesSecondary(v.type) ? v.secondary ?? [] : []), ...(v.type === 'scatter' && v.size ? [v.size] : []), ...(TOOLTIP_TYPES.includes(v.type) ? v.tooltips ?? [] : [])];
 /** Visual types that read every row instead of a total per group: they have no grouped query. */
@@ -113,10 +113,13 @@ function extraQueryInput(model: Model, v: Visual, values: FieldRef[], filters: V
   if (!v.category.length && !coords) return null;
   // a location on its own is enough: every place is drawn the same (filled map) or as a small dot
   const avg = (f: FieldRef): FieldRef => (f.measure ? f : { table: f.table, column: f.column, agg: 'avg' });
+  const anchor = v.category[0] ?? lat;
+  // values: the size (or a row count, which keeps every place in the result), then latitude and longitude, then the tooltips
   return {
     category: v.category.length ? v.category.slice(0, 1) : [{ table: lat.table, column: lat.column }, { table: lon.table, column: lon.column }],
-    // with no value, a row count keeps every place in the result (it is not drawn)
-    values: [...(size.length || coords ? size : [{ table: v.category[0].table, column: v.category[0].column, agg: 'count' as const }]), ...(coords ? [avg(lat), avg(lon)] : [])], filters, sort: size.length ? { by: 'value', dir: 'desc' } : { by: 'category', dir: 'asc' }, topN: size.length ? v.topN : undefined, maxGroups: 5000,
+    series: v.series,
+    values: [...(size.length ? size : [{ table: anchor.table, column: anchor.column, agg: 'count' as const }]), ...(coords ? [avg(lat), avg(lon)] : []), ...(v.tooltips ?? [])],
+    filters, sort: size.length ? { by: 'value', dir: 'desc' } : { by: 'category', dir: 'asc' }, topN: size.length ? v.topN : undefined, maxGroups: 5000,
   };
 }
 
@@ -168,8 +171,8 @@ export function wellsFor(t: Visual['type']): { category?: string; series?: strin
     case 'slicer': return { category: 'Field', maxCategory: 1 };
     case 'kpi': return { values: 'Value', maxValues: 1, category: 'Trend axis (a date, e.g. month)', maxCategory: 1, secondary: 'Target (optional)', maxSecondary: 1 };
     case 'decomposition': return { values: 'Analyse', maxValues: 1, category: 'Explain by' };
-    case 'filledMap': return { category: 'Location (countries, states, provinces or cities)', values: 'Colour saturation (optional)', maxCategory: 1, maxValues: 1 };
-    case 'map': return { category: 'Location (countries, states, provinces, cities) or details', values: 'Bubble size (optional)', secondary: 'Latitude, then longitude (optional)', maxCategory: 1, maxValues: 1, maxSecondary: 2 };
+    case 'filledMap': return { category: 'Location (countries, states, provinces or cities)', series: 'Legend (colour by, e.g. Segment)', values: 'Values: shade by (e.g. Sales)', maxCategory: 1, maxValues: 1 };
+    case 'map': return { category: 'Location (countries, states, provinces, cities) or details', series: 'Legend (colour by, e.g. Segment)', values: 'Bubble size (e.g. Sales)', maxCategory: 1, maxValues: 1 };
     case 'sankey': return { category: 'Source, then destination (two or more fields)', values: 'Weight', maxCategory: 4, maxValues: 1 };
     case 'gantt': return { category: 'Task', series: 'Colour by (optional)', values: 'Start date', secondary: 'End date', maxCategory: 1, maxValues: 1, maxSecondary: 1 };
     case 'boxPlot': return { category: 'Group by (optional)', values: 'Value (a number column)', maxCategory: 1, maxValues: 1 };
