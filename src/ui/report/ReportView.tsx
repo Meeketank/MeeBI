@@ -27,7 +27,7 @@ import { exportPowerBiFile } from '../shell/fileActions';
 import { NO_DRILL, extraCsv } from './MoreVisuals';
 import { PY_VISUAL_SAMPLE, R_VISUAL_SAMPLE } from './ScriptVisual';
 import { ShowMeDialog } from './Recommend';
-import { ViewAsButton, useVisualExtras } from './reportExtras';
+import { ViewAsButton, useVisualExtras, DataPointTable } from './reportExtras';
 import { usePlayAxis } from './PlayAxis';
 import { ButtonFrame, ButtonFormat, SelectionPane, BookmarksPane, bookmarkItems, buttonText, BUTTON_PRESETS } from './ReportNav';
 import { useReportUi, usePerfProbe } from './perf';
@@ -45,9 +45,15 @@ const TYPES: { type: VisualType; icon: ReactNode }[] = [
   { type: 'column', icon: <BarChart3 className="h-4 w-4" /> },
   { type: 'bar', icon: <BarChartHorizontal className="h-4 w-4" /> },
   { type: 'stackedColumn', icon: <Layers className="h-4 w-4" /> },
+  { type: 'stackedBar', icon: <Layers className="h-4 w-4 -rotate-90" /> },
+  { type: 'percentColumn', icon: <Layers className="h-4 w-4 text-sky-600" /> },
+  { type: 'percentBar', icon: <Layers className="h-4 w-4 -rotate-90 text-sky-600" /> },
   { type: 'line', icon: <LineChart className="h-4 w-4" /> },
   { type: 'area', icon: <AreaChart className="h-4 w-4" /> },
+  { type: 'stackedArea', icon: <AreaChart className="h-4 w-4 text-emerald-600" /> },
+  { type: 'percentArea', icon: <AreaChart className="h-4 w-4 text-sky-600" /> },
   { type: 'combo', icon: <BarChart3 className="h-4 w-4 text-orange-500" /> },
+  { type: 'comboStacked', icon: <Layers className="h-4 w-4 text-orange-500" /> },
   { type: 'pie', icon: <PieChart className="h-4 w-4" /> },
   { type: 'donut', icon: <Donut className="h-4 w-4" /> },
   { type: 'treemap', icon: <LayoutDashboard className="h-4 w-4" /> },
@@ -55,6 +61,7 @@ const TYPES: { type: VisualType; icon: ReactNode }[] = [
   { type: 'waterfall', icon: <BarChart3 className="h-4 w-4 text-emerald-600" /> },
   { type: 'funnel', icon: <BarChartHorizontal className="h-4 w-4 text-violet-600" /> },
   { type: 'gauge', icon: <Gauge className="h-4 w-4" /> },
+  { type: 'goals', icon: <Target className="h-4 w-4 text-emerald-600" /> },
   { type: 'decomposition', icon: <Network className="h-4 w-4 -rotate-90" /> },
   { type: 'table', icon: <Table2 className="h-4 w-4" /> },
   { type: 'matrix', icon: <LayoutGrid className="h-4 w-4" /> },
@@ -640,6 +647,7 @@ function VisualFrame({ v, page, report, selected, cross, presenting, drillFilter
   // drill-through: right-click a data point
   const [pointMenu, setPointMenu] = useState<PointEvent | null>(null);
   const onPointMenu = (p: PointEvent) => setPointMenu(p);
+  const [pointTable, setPointTable] = useState<PointEvent | null>(null);
   const targets = pointMenu ? [...new Map(pointMenu.filters.flatMap(f => drillTargets(model, report, page.id, f.field)).map(p => [p.id, p])).values()] : [];
 
   // tooltip pages: hover a data point
@@ -760,8 +768,10 @@ function VisualFrame({ v, page, report, selected, cross, presenting, drillFilter
           ? targets.map(t => ({ label: `Drill through to ${t.name}`, icon: <ArrowDownToLine className="h-4 w-4" />, onClick: () => s().drillThrough({ pageId: t.id, fromPageId: page.id, filters: [...filters, ...pointMenu.filters], label: pointMenu.label }) }))
           : [{ label: 'Drill through: no page set up for this field', disabled: true }]),
         { label: 'Select this item', icon: <Check className="h-4 w-4" />, onClick: () => onCross({ visualId: v.id, filters: pointMenu.filters.map(f => ({ field: f.field, values: f.values ?? [] })) }) },
+        { label: 'Show as a table (data point)', icon: <TableProperties className="h-4 w-4" />, onClick: () => setPointTable(pointMenu) },
         ...(cross?.visualId === v.id ? [{ label: 'Clear the selection', icon: <FilterX className="h-4 w-4" />, onClick: () => s().setCrossFilter(undefined) }] : []),
       ]} />}
+      {pointTable && <DataPointTable v={shown} filters={[...filters, ...pointTable.filters]} label={pointTable.label} onClose={() => setPointTable(null)} />}
       {tip && tipPage && <TooltipPage page={tipPage} report={report} filters={[...filters, ...tip.filters]} label={tip.label} x={tip.x} y={tip.y} />}
     </div>
   );

@@ -65,10 +65,17 @@ export function rewriteCustomKpiSyntax(src: string): string {
   });
 }
 
+const NOT_A_FUNCTION = new Set(['RETURN', 'VAR', 'IN', 'DEFINE', 'EVALUATE', 'MEASURE', 'ORDER', 'BY', 'ASC', 'DESC', 'START', 'AT', 'TABLE', 'COLUMN']);
+
+/** "DIVIDE ( [A], [B] )", the way Power BI formats DAX, as "DIVIDE( [A], [B] )": a space before the bracket of a call is allowed in DAX. */
+export function joinCallSpaces(src: string): string {
+  return src.replace(/("(?:[^"]|"")*")|('(?:[^']|'')*')|(\[(?:[^\]]|\]\])*\])|\b([A-Za-z_][A-Za-z0-9_.]*)\s+\(/g, (m, str, quoted, bracket, name) => (str || quoted || bracket ? m : NOT_A_FUNCTION.has(name.toUpperCase()) ? m : `${name}(`));
+}
+
 /** Rewrite a DAX measure body into the engine's formula syntax (no leading =). */
 export function daxToFormula(src: string): string {
   const transformed = rewriteCustomKpiSyntax(src);
-  const text = flattenRows(stripDaxComments(transformed).trim().replace(/^=/, '').trim());
+  const text = flattenRows(joinCallSpaces(stripDaxComments(transformed).trim().replace(/^=/, '').trim()));
   if (!/\bVAR\b/i.test(text)) return text;
   let toks: Token[];
   try { toks = tokenize(text).filter(t => t.t !== 'ws'); } catch { return text; }

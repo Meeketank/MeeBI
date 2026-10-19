@@ -13,12 +13,17 @@ import { askAssist } from '../../macros/assist';
 import { VisualBody } from '../report/VisualBody';
 import { effectiveFilters, visualQueryInput } from '../report/visualData';
 import { runQuery } from '../../engine/query';
-import { AnalysisAnswer, LackingNote } from './AnalysisView';
+import { AnalysisAnswer, LackingNote, AnswerChart, ResultGrid } from './AnalysisView';
+import { applyBuild } from '../../store/askBuild';
+import { Wand2 } from 'lucide-react';
 import type { Visual } from '../../engine/types';
 import { useUi } from '../../store/ui';
 import { docRequest } from '../../engine/workbookDoc';
 
-interface Msg { id: number; question: string; reply: Reply | null; readAs?: string }
+interface Msg { id: number; question: string; reply: Reply | null; readAs?: string; made?: string }
+
+/** A sentence that asks for something to be made, not just answered. */
+const MAKE = /^\s*(?:please\s+|can\s+you\s+|could\s+you\s+)?(?:make|create|build|add|insert|draw|put|plot|design|set\s+up|generate)\b|^\s*page\s*\d|\b(?:kpi\s+cards?|slicers?)\s*:/i;
 
 /** The conversation, kept while the workbook stays open (closing Ask does not lose it). */
 const useChat = create<{ wbId: string; msgs: Msg[] }>(() => ({ wbId: '', msgs: [] }));
@@ -86,7 +91,15 @@ export function AskDialog({ onClose, initial }: { onClose: () => void; initial?:
       }
     }
     const tidied = readQuestion(asked, s.model);
-    const msg: Msg = { id: seq++, question: asked, reply, readAs: tidied.fixes.length ? tidied.text : undefined };
+    // "make a filled map of profit by country", "build page 1 ...": Ask makes it in the report right away
+    let made: string | undefined;
+    if (reply?.build && (reply.build.visuals.length || reply.build.pages?.length) && MAKE.test(asked)) {
+      try {
+        const res = applyBuild(reply.build, { pageName: reply.build.page, newPage: reply.build.visuals.length > 2 || !!reply.build.page });
+        made = `Made ${res.visuals.length} visual${res.visuals.length === 1 ? '' : 's'}${res.measures ? `, ${res.measures} measure${res.measures === 1 ? '' : 's'}` : ''}${res.columns ? ` and ${res.columns} column${res.columns === 1 ? '' : 's'}` : ''} in the report.${res.problems.length ? ` ${res.problems.join(' ')}` : ''}`;
+      } catch (e) { made = `Could not build it: ${(e as Error).message}`; }
+    }
+    const msg: Msg = { id: seq++, question: asked, reply, readAs: tidied.fixes.length ? tidied.text : undefined, made };
     const cur = useChat.getState();
     useChat.setState({ wbId: s.wb.id, msgs: [...(cur.wbId === s.wb.id ? cur.msgs : []), msg].slice(-40) });
     setBusy(false);
@@ -147,6 +160,15 @@ function Exchange({ m, onClose, onAsk }: { m: Msg; onClose: () => void; onAsk: (
     onClose();
   };
   const analyses = r?.analyst?.analyses ?? [];
+  const build = r?.build;
+  const leadTable = !preview && build ? analyses.flatMap(a => a.tables).find(t => t.rows.length > 1 && t.chart) ?? analyses.flatMap(a => a.tables).find(t => t.rows.length) : undefined;
+  const [built, setBuilt] = useState<string | undefined>(m.made);
+  const make = (only?: number) => {
+    if (!build) return;
+    const res = applyBuild(build, only === undefined ? { pageName: build.page, newPage: build.visuals.length > 1 } : { only });
+    setBuilt(`Made ${res.visuals.length} visual${res.visuals.length === 1 ? '' : 's'}${res.measures ? `, ${res.measures} measure${res.measures === 1 ? '' : 's'}` : ''}${res.columns ? ` and ${res.columns} column${res.columns === 1 ? '' : 's'}` : ''} in the report.${res.problems.length ? ` ${res.problems.join(' ')}` : ''}`);
+    useStore.getState().toast('Added to the report with live measures: slicers and filters work on it.', 'success');
+  };
   return (
     <div className="space-y-2">
       <div className="flex justify-end"><div className="max-w-[80%] rounded-2xl rounded-br-md bg-blue-600 px-3.5 py-2 text-sm text-white">{m.question}</div></div>
@@ -211,6 +233,17 @@ function Exchange({ m, onClose, onAsk }: { m: Msg; onClose: () => void; onAsk: (
                       <div className="mt-2 flex gap-2"><Btn size="sm" variant="primary" onClick={add}><Plus className="h-3.5 w-3.5" />Add to report</Btn><Btn size="sm" variant="ghost" onClick={() => setChart(false)}>Hide chart</Btn></div>
                     </>
                   ) : <Btn size="sm" variant="ghost" onClick={() => setChart(true)}><BarChart3 className="h-3.5 w-3.5" />Show as a chart</Btn>}
+                </div>
+              )}
+              {build && (
+                <div className="mt-3 rounded-lg border border-slate-200">
+                  {leadTable && (leadTable.chart && leadTable.rows.length > 1 ? <AnswerChart t={leadTable} /> : <ResultGrid t={leadTable} />)}
+                  <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 px-3 py-2">
+                    {(build.visuals.length > 0 || !!build.pages?.length) && <Btn size="sm" variant="primary" onClick={() => make(build.visuals.length > 1 || build.pages?.length ? undefined : 0)}><Wand2 className="h-3.5 w-3.5" />{build.pages?.length ? `Build ${build.pages.length + (build.visuals.length ? 1 : 0)} pages` : build.visuals.length > 1 ? `Build ${build.visuals.length} visuals on a page` : 'Add to report'}</Btn>}
+                    {build.visuals.length > 1 && <Btn size="sm" variant="ghost" onClick={() => make(0)}><Plus className="h-3.5 w-3.5" />First chart only</Btn>}
+                    {build.measures.length > 0 && <span className="text-[11px] text-slate-500" title={build.measures.map(x => `${x.name} = ${x.formula}`).join('\n')}>Measures: {build.measures.map(x => x.name).join(', ')}</span>}
+                  </div>
+                  {built && <p className="border-t border-slate-100 px-3 py-1.5 text-xs text-emerald-700">{built}</p>}
                 </div>
               )}
               {analyses.length > 0 && (

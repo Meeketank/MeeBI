@@ -25,7 +25,7 @@ export const PBIR_SCHEMAS = {
 export const PBI_VISUAL: Record<string, string> = {
   card: 'card', multiCard: 'multiRowCard', bar: 'clusteredBarChart', column: 'clusteredColumnChart', stackedBar: 'barChart',
   stackedColumn: 'columnChart', percentColumn: 'hundredPercentStackedColumnChart', percentBar: 'hundredPercentStackedBarChart', line: 'lineChart', area: 'areaChart',
-  stackedArea: 'stackedAreaChart', combo: 'lineClusteredColumnComboChart', pie: 'pieChart', donut: 'donutChart', scatter: 'scatterChart', bubble: 'scatterChart', waterfall: 'waterfallChart',
+  stackedArea: 'stackedAreaChart', percentArea: 'hundredPercentStackedAreaChart', combo: 'lineClusteredColumnComboChart', comboStacked: 'lineStackedColumnComboChart', goals: 'scorecard', pie: 'pieChart', donut: 'donutChart', scatter: 'scatterChart', bubble: 'scatterChart', waterfall: 'waterfallChart',
   funnel: 'funnel', gauge: 'gauge', table: 'tableEx', matrix: 'pivotTable', slicer: 'slicer', text: 'textbox', treemap: 'treemap', narrative: 'textbox',
   kpi: 'kpi', decomposition: 'decompositionTreeVisual', ribbon: 'ribbonChart', map: 'map', filledMap: 'filledMap', bubbleMap: 'map', choropleth: 'filledMap',
   shapeMap: 'shapeMap', azureMap: 'azureMap', image: 'image', button: 'actionButton',

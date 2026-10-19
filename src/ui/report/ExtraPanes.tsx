@@ -8,7 +8,7 @@ import { REF_COLORS } from './analytics';
 import { ScriptEditor } from './ScriptVisual';
 
 /** Charts the analytics tab applies to. */
-export const ANALYTICS_TYPES: VisualType[] = ['column', 'bar', 'stackedColumn', 'stackedBar', 'percentColumn', 'line', 'area', 'combo', 'scatter'];
+export const ANALYTICS_TYPES: VisualType[] = ['column', 'bar', 'stackedColumn', 'stackedBar', 'percentColumn', 'percentBar', 'line', 'area', 'stackedArea', 'percentArea', 'combo', 'comboStacked', 'scatter'];
 type Fmt = Visual['format'];
 type RefL = NonNullable<Fmt['refLines']>[number];
 

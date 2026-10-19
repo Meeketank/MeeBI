@@ -19,6 +19,8 @@ import { translateEnglish } from '../../macros/english';
 import { shapeChart, spreadAnswer } from './shape';
 import { asksForList, asksForGraphOf, answerList, graphOfLast } from './lists';
 import { englishToSql } from '../textToSql';
+import { answerMeasures, MAKE_VERB } from './measureAsk';
+import { answerSpec } from './pageSpec';
 
 export type { Reply, PageSeen, Turn, SeenVisual, Topic } from './types';
 export { readVisual } from './charts';
@@ -36,7 +38,12 @@ const CHART = /\b(this|that|the|selected|current|first|second|third|last|top|bot
 export function converse(question: string, model: Model, ctx: AskContext = {}): Reply | null {
   const asked = question.trim();
   if (!asked) return null;
-  const tidy = readQuestion(asked, model).text || asked;
+  // "make a line chart of sales" is read as "show a line chart of sales" (the verb is not a value to look for)
+  const plain = asked.replace(MAKE_VERB, 'show');
+  const tidy = readQuestion(plain, model).text || plain;
+  // a page (or pages) described one visual a line: built as written, not charted again
+  const spec = answerSpec(asked, model);
+  if (spec) return spec;
   const last = [...(ctx.history ?? [])].reverse().find(t => t.reply.topic)?.reply.topic;
   const routed = route(asked, tidy, model, ctx, last);
   if (!routed) return null;
@@ -129,6 +136,10 @@ function route(asked: string, q: string, model: Model, ctx: AskContext, last?: T
       };
     }
   }
+
+  // business measures read from their parts: margins, ratios, YoY, late share, bands, ranks, and the
+  // reasoning exam questions ask for (where it turns negative, which split explains it, a plan)
+  if (!(last && isFollowUp(q, model))) { const m = answerMeasures(asked, model); if (m) return m; }
 
   // the last answer asked which one was meant, and this names one of them ("total")
   const asked0 = [...(ctx.history ?? [])].reverse()[0]?.reply.choices;

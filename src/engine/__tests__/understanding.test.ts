@@ -470,7 +470,10 @@ describe('more everyday English', () => {
     expect(ask('sales in q2')?.text).toMatch(/Q2 20\d\d/);
     expect(ask('sales ytd')?.text).toMatch(/20\d\d so far/);
     expect(ask('range of profit')?.text).toMatch(/^Profit runs from -?[\d,.]+ to [\d,.]+, a range of/);
-    expect(ask('sales per customer per region')?.visual?.series?.column).toBe('Region');
+    // sales per customer, worked out in each region (a measure Ask makes in the report)
+    const spc = ask('sales per customer per region');
+    expect(spc?.build?.visuals[0].category[0].column).toBe('Region');
+    expect(spc?.build?.measures.map(m => m.name)).toContain('Sales per Customer');
   });
 
   it('runs casual macros: losses, years, blanks, unnamed and multi-word sheets', async () => {
