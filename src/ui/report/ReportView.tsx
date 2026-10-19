@@ -404,7 +404,7 @@ export function ReportView() {
                 setCanvasMenu({ x: e.clientX, y: e.clientY });
               }
             }}>
-            <div ref={exportRef} className={cx('relative flex min-h-full flex-col p-2 sm:p-3', dropOver && 'outline-dashed outline-2 -outline-offset-4 outline-blue-400')} style={{ background: theme.background }} {...canvasDrop}
+            <div ref={exportRef} className={cx('relative isolate flex min-h-full flex-col p-2 sm:p-3', dropOver && 'outline-dashed outline-2 -outline-offset-4 outline-blue-400')} style={{ background: theme.background }} {...canvasDrop}
               onMouseDown={e => { if (e.target === e.currentTarget) { s().selectVisual(undefined); } }}
               onContextMenu={e => {
                 if (presenting) return;
@@ -458,13 +458,13 @@ export function ReportView() {
                   </div>
                 </div>
               ) : page.visuals.length === 0 ? (
-                <EmptyState icon={<Plus className="h-6 w-6" />} title={page.tooltip ? 'This is a tooltip page' : 'This page is empty'}
+                <PageFrame canvas={page.canvas} theme={theme}><EmptyState icon={<Plus className="h-6 w-6" />} title={page.tooltip ? 'This is a tooltip page' : 'This page is empty'}
                   action={<div className="flex flex-wrap justify-center gap-2">
                     {(['card', 'kpi', 'column', 'line', 'table', 'slicer'] as VisualType[]).map(t => <Btn key={t} onClick={() => add(t)}>{TYPES.find(x => x.type === t)?.icon}{VISUAL_LABEL[t]}</Btn>)}
                     {tables[0] && <Btn variant="primary" onClick={() => useUi.getState().open('recommend')}><Sparkles className="h-4 w-4" />Auto-generate</Btn>}
                   </div>}>
                   {page.tooltip ? 'Add a few small visuals. They appear when hovering a visual that uses this page as its tooltip.' : 'Add a visual from the toolbar, then drag fields onto it from the pane on the right.'}
-                </EmptyState>
+                </EmptyState></PageFrame>
               ) : mobile ? (
                 <PhonePage page={presenting ? { ...page, visuals: (page?.visuals ?? []).filter(v => !v.hidden) } : page} renderVisual={renderFrame} />
               ) : (
@@ -739,7 +739,7 @@ function VisualFrame({ v, page, report, selected, cross, presenting, drillFilter
       className={cx('group flex h-full flex-col overflow-hidden rounded-xl border shadow-sm', selected && 'ring-2 ring-blue-500/30')}
       style={{ background: bare ? 'transparent' : theme.card, borderColor: selected ? '#3b82f6' : bare ? 'transparent' : theme.border, boxShadow: bare && !selected ? 'none' : undefined }}>
       <div className={cx('visual-drag flex shrink-0 items-center gap-1 px-3 pt-2', !presenting && 'cursor-move')} style={{ minHeight: title || !presenting ? 28 : 8 }}>
-        <span className={cx('flex-1 truncate text-[13px] font-semibold', (v.type === 'kpi' || v.type === 'card') && 'text-center pl-6')} style={{ color: theme.foreground }}>{title}</span>
+        <span title={typeof title === 'string' ? title : undefined} className={cx('min-w-0 flex-1 text-[13px] font-semibold', (v.type === 'kpi' || v.type === 'card') ? 'line-clamp-2 break-words text-center leading-tight pl-6' : 'truncate')} style={{ color: theme.foreground }}>{title}</span>
         {hasFilters && <span title="This visual has its own filters"><Filter className="h-3 w-3" style={{ color: theme.accent }} /></span>}
         {v.type === 'slicer' && v.format.allPages && <span title="This slicer filters every page" className="no-print text-[10px]" style={{ color: theme.accent }}>All pages</span>}
         {v.format.interactions === 'none' && !presenting && <span title="Ignores clicks in other visuals" className="no-print text-[10px]" style={{ color: theme.muted }}>Ignores clicks</span>}

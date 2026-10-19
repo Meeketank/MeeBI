@@ -39,7 +39,7 @@ export function CanvasLayers({ canvas }: { canvas?: PageCanvas }) {
   const page = layer(canvas?.color, canvas?.image, canvas?.transparency, canvas?.fit);
   const wall = layer(canvas?.wallpaper, canvas?.wallpaperImage, canvas?.wallpaperTransparency, 'fill');
   const st = pageDims(canvas) ? wall : page ?? wall;
-  return st ? <div aria-hidden className="pointer-events-none absolute inset-0" style={st} /> : null;
+  return st ? <div aria-hidden className="pointer-events-none absolute inset-0 -z-10" style={st} /> : null;
 }
 
 /** The page itself: sized to the chosen page size (or the whole width), with its background. */

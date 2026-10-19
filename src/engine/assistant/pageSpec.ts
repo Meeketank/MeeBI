@@ -123,7 +123,7 @@ function lineVisuals(c: Ctx, model: Model, ln: SpecLine, build: Build, words: st
   if (kind === 'slicers') {
     const fs = fieldsIn(c, body);
     if (fs.length) words.push(`${fs.length} slicer${fs.length === 1 ? '' : 's'}: ${fs.map(fieldName).join(', ')}`);
-    return fs.map(f => ({ type: 'slicer', title: fieldName(f), category: [f], values: [], filters: [], format: { slicerStyle: f.dateLevel || /year|quarter/i.test(f.column ?? '') ? 'buttons' : 'dropdown' } } as BuildVisual));
+    return fs.map(f => ({ type: 'slicer', title: fieldName(f), category: [f], values: [], filters: [], format: { slicerStyle: 'dropdown' } } as BuildVisual));
   }
   if (kind === 'cards') {
     const ms = eachMetric(c, model, body);
