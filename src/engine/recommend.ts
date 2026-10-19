@@ -387,17 +387,22 @@ export function recommendDashboards(wb: Workbook, model: Model): DashboardPlan[]
       const d = infos.find(i => i.t.id === r.toTable);
       if (d) placeIn.push(...d.profile.places.map(c => ({ tid: d.t.id, c })));
     }
-    const place = placeIn[0];
+    const subs = (P.subPlaces ?? []).map(c => ({ tid: F.id, c }));
+    const place = placeIn[0] ?? subs.find(x => x.c.geo === 'area') ?? subs[0];
     const coords = P.coords;
     if (place || coords) {
       const vis: Visual[] = [];
       const placeRef: FieldRef | undefined = place ? { table: place.tid, column: place.c.name } : undefined;
       const where = place ? place.c.name.trim() : 'location';
-      const kind = place?.c.geo === 'state' ? 'state' : 'country';
+      const kind = place?.c.geo === 'state' || place?.c.geo === 'area' ? 'state' : place?.c.geo === 'city' ? 'city' : 'country';
       if (placeRef) {
         vis.push(mk({ type: 'filledMap', title: `${valLabel} by ${where}`, category: [placeRef], values: [mainRef], layout: { x: 0, y: 0, w: 8, h: 10 } }));
         vis.push(mk({ type: 'bar', title: `Top ${where} by ${valLabel}`, category: [placeRef], values: [mainRef], sort: { by: 'value', dir: 'desc' }, topN: 15, layout: { x: 0, y: 0, w: 4, h: 10 }, format: { showLabels: true } }));
         if (avg) vis.push(mk({ type: 'map', title: `${avg.label} by ${where}`, category: [placeRef], values: [avg.ref], layout: { x: 0, y: 0, w: 6, h: 9 } }));
+        // the finer places too: states or provinces shaded, cities as bubbles
+        const area = subs.find(x => x.c.geo === 'area' && x.c !== place.c), city = subs.find(x => x.c.geo === 'city' && x.c !== place.c);
+        if (area) vis.push(mk({ type: 'filledMap', title: `${valLabel} by ${area.c.name.trim()}`, category: [{ table: area.tid, column: area.c.name }], values: [mainRef], layout: { x: 0, y: 0, w: 6, h: 10 } }));
+        if (city) vis.push(mk({ type: 'map', title: `${valLabel} by ${city.c.name.trim()}`, category: [{ table: city.tid, column: city.c.name }], values: [mainRef], layout: { x: 0, y: 0, w: 6, h: 10 } }));
         if (small.find(d => d.ref.column !== place.c.name)) { const d = small.find(x => x.ref.column !== place.c.name)!; vis.push(mk({ type: 'heatmap', title: `${valLabel} by ${where} and ${d.label}`, category: [placeRef], series: d.ref, values: [mainRef], sort: { by: 'value', dir: 'desc' }, topN: 15, layout: { x: 0, y: 0, w: 6, h: 9 } })); }
       }
       if (coords) {

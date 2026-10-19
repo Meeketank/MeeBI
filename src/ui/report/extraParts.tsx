@@ -1,7 +1,7 @@
 // Small pieces shared by the maps and the other hand-drawn visuals: the box size, a message
 // in place of the visual, and a tooltip that follows the pointer.
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import type { Visual, Value } from '../../engine/types';
 import type { QueryResult } from '../../engine/query';
@@ -17,17 +17,18 @@ export interface ExtraProps {
 }
 
 /** The size of an element, kept up to date. */
-export function useBox(): [React.RefObject<HTMLDivElement>, { w: number; h: number }] {
-  const ref = useRef<HTMLDivElement>(null);
+export function useBox(): [(el: HTMLDivElement | null) => void, { w: number; h: number }] {
+  // a callback ref: the box may appear after the first render (a visual that shows a note while it loads)
+  const [el, setEl] = useState<HTMLDivElement | null>(null);
   const [size, setSize] = useState({ w: 300, h: 200 });
   useEffect(() => {
-    const el = ref.current; if (!el) return;
+    if (!el) return;
     const ro = new ResizeObserver(() => setSize(s => (s.w === el.clientWidth && s.h === el.clientHeight ? s : { w: el.clientWidth, h: el.clientHeight })));
     ro.observe(el);
     setSize({ w: el.clientWidth, h: el.clientHeight });
     return () => ro.disconnect();
-  }, []);
-  return [ref, size];
+  }, [el]);
+  return [setEl, size];
 }
 
 /** A message shown instead of the visual (what is missing, or why it can't be drawn). */

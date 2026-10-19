@@ -3,13 +3,14 @@
 
 import { feature } from 'topojson-client';
 import { iso3OfNumeric, stateOfFips, findPlace } from '../../engine/geo';
+import { areaId } from '../../engine/gazetteer';
 
-export type ShapeSet = 'world' | 'states' | 'statesLonLat';
+export type ShapeSet = 'world' | 'states' | 'statesLonLat' | 'admin1';
 /** One outline: its id (ISO 3 letter code or state postal code), name and rings of projected points. */
 export interface Shape { id: string; name: string; rings: [number, number][][]; box: [number, number, number, number]; center: [number, number] }
 
 type Geometry = { type: 'Polygon'; coordinates: number[][][] } | { type: 'MultiPolygon'; coordinates: number[][][][] } | null;
-type Collection = { features: { id?: string | number; properties: { name?: string }; geometry: Geometry }[] };
+type Collection = { features: { id?: string | number; properties: { name?: string; id?: string; c?: string; n?: string }; geometry: Geometry }[] };
 
 const RAD = Math.PI / 180;
 /** Natural Earth projection (Šavrič et al.), in units of the sphere, y pointing down. */
@@ -26,6 +27,15 @@ function ringCentroid(r: [number, number][]): [number, number] {
   return a ? [x / (3 * a), y / (3 * a)] : r[0];
 }
 
+/** A ring that crosses the 180th meridian (eastern Russia, Fiji) kept on one side, so it is not drawn as a band across the world. */
+function unwrap(ring: number[][]): number[][] {
+  let cross = false;
+  for (let i = 1; i < ring.length; i++) if (Math.abs(ring[i][0] - ring[i - 1][0]) > 180) { cross = true; break; }
+  if (!cross) return ring;
+  const east = ring.reduce((a, p) => a + (p[0] > 0 ? 1 : 0), 0) >= ring.length / 2;
+  return ring.map(([x, y]) => [east ? (x < 0 ? x + 360 : x) : (x > 0 ? x - 360 : x), y]);
+}
+
 function toShapes(fc: Collection, idOf: (f: Collection['features'][number]) => string, planar: boolean): Shape[] {
   const out: Shape[] = [];
   for (const f of fc.features) {
@@ -35,7 +45,7 @@ function toShapes(fc: Collection, idOf: (f: Collection['features'][number]) => s
     const rings: [number, number][][] = [];
     let biggest: [number, number][] | null = null, big = -1;
     for (const poly of polys) poly.forEach((ring, ri) => {
-      const pts = ring.map(([x, y]) => (planar ? [x, y] : project(x, y)) as [number, number]);
+      const pts = (planar ? ring : unwrap(ring)).map(([x, y]) => (planar ? [x, y] : project(x, y)) as [number, number]);
       rings.push(pts);
       if (ri === 0) { const a = Math.abs(ringArea(pts)); if (a > big) { big = a; biggest = pts; } }
     });
@@ -57,6 +67,16 @@ export function loadShapes(set: ShapeSet): Promise<Shape[]> {
         const topo = (await import('world-atlas/countries-110m.json')).default as unknown as { objects: { countries: unknown } };
         const fc = feature(topo as never, topo.objects.countries as never) as unknown as Collection;
         return toShapes(fc, f => iso3OfNumeric(f.id) ?? findPlace(f.properties?.name ?? '', 'country')?.id ?? f.properties?.name ?? '', false).filter(s => s.id !== 'ATA');
+      }
+      if (set === 'admin1') {
+        // states and provinces of every country, the regions made of them and the UK nations (scripts/build-geo.mjs)
+        const topo = (await import('../../assets/geo/admin1.json')).default as unknown as { objects: Record<string, unknown> };
+        const layer = (name: string, idOf: (f: Collection['features'][number]) => string) => toShapes(feature(topo as never, topo.objects[name] as never) as unknown as Collection, idOf, false);
+        return [
+          ...layer('admin1', f => f.properties?.id ?? ''),
+          ...layer('regions', f => areaId('region', f.properties?.c ?? '', f.properties?.n ?? '')),
+          ...layer('units', f => areaId('unit', f.properties?.c ?? '', f.properties?.n ?? '')),
+        ];
       }
       const topo = (set === 'states' ? (await import('us-atlas/states-albers-10m.json')).default : (await import('us-atlas/states-10m.json')).default) as unknown as { objects: { states: unknown } };
       const fc = feature(topo as never, topo.objects.states as never) as unknown as Collection;

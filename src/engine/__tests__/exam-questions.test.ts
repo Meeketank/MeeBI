@@ -271,3 +271,14 @@ describe('DAX written the way Power BI formats it', () => {
     expect(useStore.getState().model.fieldValue({ measure: o.id }, []) as number).toBeGreaterThan(1000);
   });
 });
+
+describe('auto-generate with places', () => {
+  it('maps the countries, the states and the cities', async () => {
+    const { recommendDashboards } = await import('../recommend');
+    const st = useStore.getState();
+    const where = recommendDashboards(st.wb, st.model).find(p => p.id === 'where');
+    expect(where).toBeTruthy();
+    const maps = where!.visuals.filter(v => v.type === 'filledMap' || v.type === 'map').map(v => `${v.type}:${v.category[0]?.column}`);
+    expect(maps).toEqual(expect.arrayContaining(['filledMap:Country', 'filledMap:State', 'map:City']));
+  });
+});

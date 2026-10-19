@@ -1,7 +1,7 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  Chart as ChartJS, CategoryScale, LinearScale, BarElement, LineElement, PointElement, ArcElement, Tooltip, Legend, Filler,
+  Chart as ChartJS, CategoryScale, LinearScale, LogarithmicScale, BarElement, LineElement, PointElement, ArcElement, Tooltip, Legend, Filler,
   type ChartOptions, type Plugin, type ChartData,
 } from 'chart.js';
 import { Bar, Line, Doughnut, Scatter } from 'react-chartjs-2';
@@ -9,7 +9,7 @@ import { ArrowUpDown, Search, AlertTriangle, TrendingUp, TrendingDown, Plus, Min
 import { useStore, type CrossFilter } from '../../store/store';
 import type { Visual, VisualFilter, Value, PivotDef, FieldRef, ReportTheme } from '../../engine/types';
 import { isError } from '../../engine/types';
-import { runPivot, distinctValues, cmpSort, type QueryResult, type QueryRow } from '../../engine/query';
+import { runPivot, runQuery, distinctValues, cmpSort, type QueryResult, type QueryRow } from '../../engine/query';
 import { useBigPivot } from '../pivot/bigPivot';
 import { formatValue } from '../../engine/format';
 import { useScheduled } from './schedule';
@@ -24,12 +24,12 @@ import { listItems } from '../../engine/conditions';
 import { ExtraVisual, EXTRA_TYPES } from './MoreVisuals';
 import { ScriptVisual } from './ScriptVisual';
 import { relativeRange, describeRelative, todaySerial, type RelativeDate } from '../../engine/relativeDates';
-import { shapePath } from '../../engine/objects';
+import { shapePath, sparkGeometry } from '../../engine/objects';
 import { applyAnalytics, addTrendAndForecast, clusterLabels } from './analytics';
 import { useBigVisualQuery, useBigTotals } from './bigVisual';
 import { bigColumnTotals, bigTotalsVersion } from '../../engine/bigStats';
 
-ChartJS.register(CategoryScale, LinearScale, BarElement, LineElement, PointElement, ArcElement, Tooltip, Legend, Filler);
+ChartJS.register(CategoryScale, LinearScale, LogarithmicScale, BarElement, LineElement, PointElement, ArcElement, Tooltip, Legend, Filler);
 
 /** Chart text and gridline colours for the report theme. */
 const chartColors = (t: ReportTheme) => ({ INK: mix(t.foreground, t.card, 0.18), MUTED: t.muted, GRID: t.grid });
@@ -74,6 +74,41 @@ const valueLabels: Plugin = {
   },
 };
 ChartJS.register(valueLabels);
+
+/** Error bars (Power BI's analytics pane): a range above and below each bar or point. */
+const errorBars: Plugin = {
+  id: 'meebiErrorBars',
+  afterDatasetsDraw(chart, _args, opts: { kind?: 'percent' | 'value' | 'stddev'; amount?: number; color?: string }) {
+    if (!opts?.kind) return;
+    const horizontal = (chart.options as { indexAxis?: string }).indexAxis === 'y';
+    const scale = chart.scales[horizontal ? 'x' : 'y'];
+    if (!scale) return;
+    const ctx = chart.ctx;
+    ctx.save(); ctx.strokeStyle = opts.color ?? '#334155'; ctx.lineWidth = 1.2;
+    chart.data.datasets.forEach((ds, di) => {
+      const meta = chart.getDatasetMeta(di);
+      if (meta.hidden || (ds as { _noLabels?: boolean })._noLabels || ((ds as { yAxisID?: string }).yAxisID ?? 'y') !== 'y') return;
+      const nums = (ds.data as unknown[]).filter((x): x is number => typeof x === 'number');
+      const mean = nums.reduce((a, b) => a + b, 0) / (nums.length || 1);
+      const sd = Math.sqrt(nums.reduce((a, b) => a + (b - mean) ** 2, 0) / Math.max(1, nums.length - 1));
+      meta.data.forEach((el, i) => {
+        const raw = ds.data[i];
+        if (typeof raw !== 'number') return;
+        const d = opts.kind === 'percent' ? Math.abs(raw) * (opts.amount ?? 10) / 100 : opts.kind === 'value' ? Math.abs(opts.amount ?? 0) : sd * (opts.amount ?? 1);
+        if (!d) return;
+        const p = el.tooltipPosition(true);
+        const a = scale.getPixelForValue(raw - d), b = scale.getPixelForValue(raw + d), c = horizontal ? p.y ?? 0 : p.x ?? 0;
+        ctx.beginPath();
+        if (horizontal) { ctx.moveTo(a, c); ctx.lineTo(b, c); ctx.moveTo(a, c - 4); ctx.lineTo(a, c + 4); ctx.moveTo(b, c - 4); ctx.lineTo(b, c + 4); }
+        else { ctx.moveTo(c, a); ctx.lineTo(c, b); ctx.moveTo(c - 4, a); ctx.lineTo(c + 4, a); ctx.moveTo(c - 4, b); ctx.lineTo(c + 4, b); }
+        ctx.stroke();
+      });
+    });
+    ctx.restore();
+  },
+};
+ChartJS.register(errorBars);
+
 
 /** A data point under the pointer: the filters that pick it out, and where the pointer is. */
 export interface PointEvent { filters: VisualFilter[]; label: string; x: number; y: number }
@@ -200,7 +235,7 @@ function QueryVisualBody(props: BodyProps & { res: QueryResult; hl?: QueryResult
   const fmt = (x: Value, i = 0) => (x === null ? '' : formatValue(x, v.format.numberFormat || fmts[i]).text);
 
   const point = { onPointMenu, onHoverPoint };
-  if (showTable || v.type === 'table') return <TableVisual v={v} res={res} fmt={fmt} labels={[...(hasMultiples(v) && v.type !== 'table' ? [model.fieldLabel(v.multiples!)] : []), ...v.category.map(c => model.fieldLabel(c)), ...(v.series && v.type !== 'table' ? [model.fieldLabel(v.series)] : []), ...allValues.map(f => model.fieldLabel(f))]} cross={cross} onCross={onCross} forPrint={props.forPrint} {...point} />;
+  if (showTable || v.type === 'table') return <TableVisual v={v} res={res} fmt={fmt} labels={[...(hasMultiples(v) && v.type !== 'table' ? [model.fieldLabel(v.multiples!)] : []), ...v.category.map(c => model.fieldLabel(c)), ...(v.series && v.type !== 'table' ? [model.fieldLabel(v.series)] : []), ...allValues.map(f => model.fieldLabel(f))]} cross={cross} onCross={onCross} forPrint={props.forPrint} filters={props.filters} {...point} />;
   if (v.type === 'kpi' || (v.type === 'card' && (v.format.subKpis?.length ?? 0) > 0)) return <KpiVisual v={v} res={res} fmt={fmt} label={v.values[0] ? model.fieldLabel(v.values[0]) : ''} targetLabel={v.secondary?.[0] ? model.fieldLabel(v.secondary[0]) : ''} filters={props.filters} />;
   if (v.type === 'card') return <CardVisual v={v} value={res.totals[0]} compare={v.secondary?.length ? res.totals[1] : undefined} compareLabel={v.secondary?.[0] ? model.fieldLabel(v.secondary[0]) : ''} label={v.values[0] ? model.fieldLabel(v.values[0]) : ''} fmt={fmt} forPrint={props.forPrint} />;
   if (v.type === 'multiCard') {
@@ -384,6 +419,7 @@ function ChartVisual({ v, res, hl, lines, fmt, compact, cross, onCross, onPointM
       legend: { display: false, position: 'bottom', labels: { boxWidth: 10, boxHeight: 10, usePointStyle: true, color: INK, font: { size: 11 } } },
       tooltip: { enabled: tooltipOn, backgroundColor: '#0f172a', padding: 8, cornerRadius: 6, titleFont: { size: 12 }, bodyFont: { size: 12 }, callbacks: { label: c => tooltipLabel(c.dataset.label ?? '', (c.dataset as { _labelValues?: number[] })._labelValues?.[c.dataIndex] ?? (typeof c.raw === 'number' ? c.raw : Array.isArray(c.raw) ? (c.raw as number[])[1] - (c.raw as number[])[0] : 0), (c.dataset as { _fmtIndex?: number })._fmtIndex ?? 0), afterBody: items => tipLines(items[0]?.dataIndex) } },
       meebiLabels: { enabled: !!v.format.showLabels, ink: INK, fmt: (n: number) => (pct ? `${Math.round(n)}%` : compact(n)) },
+      meebiErrorBars: stacked || mini ? {} : { ...(v.format.errorBars ?? {}), color: INK },
     } as ChartOptions<'bar'>['plugins'],
     scales: {
       x: { stacked, grid: { display: horizontal, color: GRID }, border: { display: false }, ticks: { color: MUTED, font: { size: mini ? 10 : 11 }, maxRotation: 45, autoSkip: true, ...(horizontal ? { callback: (val: string | number) => compact(Number(val)) } : {}) }, ...(horizontal && axis ? { min: axis.min, max: axis.max } : {}), ...(pct && horizontal ? { max: 100 } : {}) },
@@ -440,7 +476,15 @@ function ChartVisual({ v, res, hl, lines, fmt, compact, cross, onCross, onPointM
       onHover: (e, els) => hover(els.length ? flat(els[0]) : null, e.native as MouseEvent),
     };
     if (!mini) applyAnalytics(sOpts as never, v, { x: pts.map(p => p.x), y: pts.map(p => p.y) }, 'y', n => compact(n));
-    chart = <Scatter ref={chartRef as never} data={d} options={sOpts} />;
+    // Power BI's scatter analytics: trend line, ratio line, symmetry shading, log axes, category labels
+    const extras = mini ? null : scatterExtras(v, pts);
+    if (extras) for (const ln of extras.lines) (d.datasets as unknown[]).push({ type: 'line', label: ln.label, data: ln.pts, showLine: true, pointRadius: 0, borderColor: ln.color, borderWidth: 2, borderDash: ln.dash, fill: false, _noLegend: true, order: -1 });
+    if (extras) ((sOpts.plugins as Record<string, unknown>).tooltip as { filter?: unknown }).filter = (it: { dataset: { type?: string } }) => it.dataset.type !== 'line';
+    // log axes: labels at 1, 2 and 5 of each power of ten only, so they do not run together
+    const logTick = (val: string | number) => { const n = Number(val); if (!(n > 0)) return ''; const m = Math.round((n / 10 ** Math.floor(Math.log10(n))) * 100) / 100; return m === 1 || m === 2 || m === 5 ? compact(n) : ''; };
+    for (const ax of [v.format.logX ? 'x' : '', v.format.logY ? 'y' : ''].filter(Boolean)) { const sc = sOpts.scales![ax] as { type?: string; ticks?: Record<string, unknown> }; sc.type = 'logarithmic'; sc.ticks = { ...sc.ticks, callback: logTick, autoSkip: false }; }
+    (sOpts.plugins as Record<string, unknown>).meebiScatter = { symmetry: !!v.format.symmetry && !mini, labels: !!v.format.showLabels && !mini, ink: INK, above: theme.good, below: theme.bad, names: pts.map(p => p.label) };
+    chart = <Scatter ref={chartRef as never} data={d} options={sOpts} plugins={[SCATTER_PLUGIN as never]} />;
     if (cl) {
       const sizes = new Map<number, number>();
       cl.forEach(c => sizes.set(c, (sizes.get(c) ?? 0) + 1));
@@ -627,7 +671,7 @@ function usePrintFit(enabled: boolean, total: number, key: unknown) {
   return { box, table, limit: enabled ? fit.limit : Infinity, style };
 }
 
-export function TableVisual({ v, res, fmt, labels, cross, onCross, onPointMenu, onHoverPoint, forPrint }: { v: Visual; res: QueryResult; fmt: (x: Value, i?: number) => string; labels: string[]; cross?: CrossFilter; onCross: (cf?: CrossFilter) => void; onPointMenu?: (p: PointEvent) => void; onHoverPoint?: (p: PointEvent | null) => void; forPrint?: boolean }) {
+export function TableVisual({ v, res, fmt, labels, cross, onCross, onPointMenu, onHoverPoint, forPrint, filters }: { filters?: VisualFilter[]; v: Visual; res: QueryResult; fmt: (x: Value, i?: number) => string; labels: string[]; cross?: CrossFilter; onCross: (cf?: CrossFilter) => void; onPointMenu?: (p: PointEvent) => void; onHoverPoint?: (p: PointEvent | null) => void; forPrint?: boolean }) {
   const theme = useReportTheme();
   const [sort, setSort] = useState<{ col: number; dir: 1 | -1 } | null>(null);
   const multiples = hasMultiples(v) && v.type !== 'table';
@@ -654,6 +698,7 @@ export function TableVisual({ v, res, fmt, labels, cross, onCross, onPointMenu, 
   const point = (r: QueryRow, e: React.MouseEvent): PointEvent => ({ filters: r.keys.slice(0, dims.length).map((k, i) => ({ field: dims[i], values: [k.key] })), label: r.keys.map(k => k.label).join(', '), x: e.clientX, y: e.clientY });
   const pf = usePrintFit(!!forPrint, rows.length, res);
   const rowLimit = forPrint ? pf.limit : 2000;
+  const spark = useTableSparklines(v, filters);
   return (
     <div ref={pf.box} className={cx('h-full px-1', forPrint ? 'overflow-hidden' : 'overflow-auto')} onMouseLeave={() => onHoverPoint?.(null)}>
       <div style={pf.style}>
@@ -663,7 +708,7 @@ export function TableVisual({ v, res, fmt, labels, cross, onCross, onPointMenu, 
             <th key={i} onClick={() => sortBy(i)} style={{ color: theme.muted, borderColor: theme.border }} className={cx('cursor-pointer select-none border-b-2 font-semibold', forPrint ? 'px-1.5 py-1 align-bottom' : 'whitespace-nowrap px-2 py-1.5', i >= nCat + (hasSeries ? 1 : 0) ? 'text-right' : 'text-left')}>
               {l}{forPrint ? null : sort?.col === i ? (sort.dir === 1 ? ' ▲' : ' ▼') : <ArrowUpDown className="ml-1 inline h-3 w-3 opacity-30" />}
             </th>
-          ))}</tr>
+          ))}{spark && <th className={cx('border-b-2 font-semibold', forPrint ? 'px-1.5 py-1' : 'px-2 py-1.5')} style={{ color: theme.muted, borderColor: theme.border }}>{spark.label}</th>}</tr>
         </thead>
         <tbody>
           {rows.slice(0, rowLimit).map((r, i) => {
@@ -677,6 +722,7 @@ export function TableVisual({ v, res, fmt, labels, cross, onCross, onPointMenu, 
                 {r.keys.map((k, j) => <td key={j} className={cx('whitespace-nowrap', forPrint ? 'px-1.5 py-0.5' : 'px-2 py-1')} style={{ color: theme.foreground }}>{k.label}</td>)}
                 {hasSeries && <td className={cx('whitespace-nowrap', forPrint ? 'px-1.5 py-0.5' : 'px-2 py-1')} style={{ color: theme.foreground }}>{r.series?.label}</td>}
                 {r.values.map((x, j) => <td key={j} style={{ color: isError(x) ? theme.bad : theme.foreground, ...cellDecor(v, x, ranges[j], theme.dataColors[0] ?? theme.accent, theme.bad, labels[nCat + (hasSeries ? 1 : 0) + j], theme.good) }} className={cx('whitespace-nowrap text-right tabular-nums', forPrint ? 'px-1.5 py-0.5' : 'px-2 py-1')}>{fmt(x, j)}</td>)}
+                {spark && <td className="px-2 py-0.5"><Spark vals={spark.byRow.get(r.keys.map(k => k.key).join('\u0001')) ?? []} kind={spark.kind} color={theme.dataColors[0] ?? theme.accent} bad={theme.bad} /></td>}
               </tr>
             );
           })}
@@ -686,6 +732,7 @@ export function TableVisual({ v, res, fmt, labels, cross, onCross, onPointMenu, 
             <tr>
               <td className="px-2 py-1.5" colSpan={Math.max(1, nCat + (hasSeries ? 1 : 0))}>Total</td>
               {res.totals.map((x, j) => <td key={j} className="whitespace-nowrap px-2 py-1.5 text-right tabular-nums">{fmt(x, j)}</td>)}
+              {spark && <td />}
             </tr>
           </tfoot>
         )}
@@ -1048,6 +1095,93 @@ function RangeSlicer({ v, field }: { v: Visual; field: FieldRef }) {
     </div>
   );
 }
+
+/** Table sparklines (Power BI's "Add a sparkline"): the value over time for each row, from one extra query. */
+function useTableSparklines(v: Visual, filters: VisualFilter[] | undefined) {
+  const model = useStore(s => s.model);
+  const gen = useStore(s => s.gen);
+  const sp = v.type === 'table' ? v.format.sparkline : undefined;
+  return useMemo(() => {
+    if (!sp || !v.category.length || !sp.date?.column) return null;
+    const t = model.table(sp.date.table);
+    if (t?.big) return null;
+    const date: FieldRef = { table: sp.date.table, column: sp.date.column, dateLevel: sp.level ?? 'yearMonth' };
+    const res = runQuery(model, { category: [...v.category, date], values: [sp.value], filters: filters ?? [], sort: { by: 'category', dir: 'asc' }, maxGroups: 100_000 });
+    if (res.error) return null;
+    const n = v.category.length;
+    const periods = [...new Set(res.rows.map(r => r.keys[n]?.sort ?? r.keys[n]?.key))].sort((a, b) => cmpSort(a as never, b as never));
+    const at = new Map(periods.map((p, i) => [p, i]));
+    const byRow = new Map<string, (number | null)[]>();
+    for (const r of res.rows) {
+      const k = r.keys.slice(0, n).map(x => x.key).join('\u0001');
+      let list = byRow.get(k); if (!list) byRow.set(k, list = Array(periods.length).fill(null));
+      const x = r.values[0];
+      list[at.get(r.keys[n]?.sort ?? r.keys[n]?.key)!] = typeof x === 'number' ? x : null;
+    }
+    return { byRow, kind: sp.kind ?? 'line', label: `${model.fieldLabel(sp.value)} by ${model.fieldLabel(date)}` };
+  }, [sp, v.category, filters, model, gen]); // eslint-disable-line react-hooks/exhaustive-deps
+}
+
+function Spark({ vals, kind, color, bad }: { vals: (number | null)[]; kind: 'line' | 'column'; color: string; bad: string }) {
+  const w = 90, h = 20;
+  const g = sparkGeometry(kind, vals, w, h);
+  return (
+    <svg width={w} height={h} className="block" role="img" aria-label="Sparkline">
+      {g.path && <path d={g.path} fill="none" stroke={color} strokeWidth={1.5} />}
+      {kind === 'line' && g.marks.filter(m => m.kind === 'high' || m.kind === 'low').map((m, i) => <circle key={i} cx={m.x} cy={m.y} r={2} fill={m.kind === 'low' ? bad : color} />)}
+      {kind === 'column' && g.marks.map((m, i) => <rect key={i} x={m.x} y={m.y} width={Math.max(1, m.w)} height={m.h} fill={m.v < 0 ? bad : color} />)}
+    </svg>
+  );
+}
+
+/** Trend and ratio lines of a scatter chart, as two-point line datasets. */
+function scatterExtras(v: Visual, pts: { x: number; y: number }[]): { lines: { label: string; pts: { x: number; y: number }[]; color: string; dash?: number[] }[] } | null {
+  if (pts.length < 2 || (!v.format.trend && !v.format.ratioLine)) return null;
+  const xs = pts.map(p => p.x), lo = Math.min(...xs), hi = Math.max(...xs);
+  const lines: { label: string; pts: { x: number; y: number }[]; color: string; dash?: number[] }[] = [];
+  if (v.format.trend) {
+    const n = pts.length, mx = xs.reduce((a, b) => a + b, 0) / n, my = pts.reduce((a, p) => a + p.y, 0) / n;
+    let sxy = 0, sxx = 0;
+    for (const p of pts) { sxy += (p.x - mx) * (p.y - my); sxx += (p.x - mx) ** 2; }
+    const slope = sxx ? sxy / sxx : 0, icpt = my - slope * mx;
+    lines.push({ label: 'Trend line', pts: [{ x: lo, y: icpt + slope * lo }, { x: hi, y: icpt + slope * hi }], color: '#475569', dash: [6, 4] });
+  }
+  if (v.format.ratioLine) {
+    const sx = xs.reduce((a, b) => a + b, 0), sy = pts.reduce((a, p) => a + p.y, 0);
+    if (sx) { const r = sy / sx; lines.push({ label: 'Ratio line', pts: [{ x: Math.min(0, lo), y: Math.min(0, lo) * r }, { x: hi, y: hi * r }], color: '#7c3aed', dash: [2, 3] }); }
+  }
+  return { lines };
+}
+
+/** Symmetry shading (above and below y = x) and a name beside each dot. */
+const SCATTER_PLUGIN = {
+  id: 'meebiScatter',
+  beforeDatasetsDraw(chart: { ctx: CanvasRenderingContext2D; chartArea: { left: number; right: number; top: number; bottom: number }; scales: Record<string, { getPixelForValue(n: number): number; getValueForPixel(n: number): number | undefined }> }, _a: unknown, o: { symmetry?: boolean; above: string; below: string }) {
+    if (!o?.symmetry) return;
+    const { ctx, chartArea: c, scales } = chart;
+    const x = scales.x, y = scales.y;
+    if (!x || !y) return;
+    // the line y = x across the plot, then the two sides of it
+    const at = (px: number) => y.getPixelForValue(x.getValueForPixel(px) ?? 0);
+    ctx.save();
+    ctx.beginPath(); ctx.rect(c.left, c.top, c.right - c.left, c.bottom - c.top); ctx.clip();
+    for (const [side, color] of [[c.top, o.above], [c.bottom, o.below]] as const) {
+      ctx.beginPath(); ctx.moveTo(c.left, at(c.left)); ctx.lineTo(c.right, at(c.right)); ctx.lineTo(c.right, side); ctx.lineTo(c.left, side); ctx.closePath();
+      ctx.fillStyle = color + '14'; ctx.fill();
+    }
+    ctx.restore();
+  },
+  afterDatasetsDraw(chart: { ctx: CanvasRenderingContext2D; getDatasetMeta(i: number): { data: { x: number; y: number }[]; type?: string }; data: { datasets: { data: unknown[]; type?: string }[] } }, _a: unknown, o: { labels?: boolean; ink: string; names: string[] }) {
+    if (!o?.labels) return;
+    const { ctx } = chart;
+    ctx.save(); ctx.font = '10px system-ui, sans-serif'; ctx.fillStyle = o.ink; ctx.textBaseline = 'middle';
+    chart.data.datasets.forEach((ds, i) => {
+      if (ds.type === 'line') return;
+      chart.getDatasetMeta(i).data.forEach((el, j) => { const raw = ds.data[j] as { label?: string } | undefined; if (raw?.label) ctx.fillText(raw.label.length > 18 ? raw.label.slice(0, 17) + '\u2026' : raw.label, el.x + 7, el.y); });
+    });
+    ctx.restore();
+  },
+};
 
 /** Relative date slicer: last, this or next N days, weeks, months or years. */
 function RelativeSlicer({ v, field }: { v: Visual; field: FieldRef }) {
