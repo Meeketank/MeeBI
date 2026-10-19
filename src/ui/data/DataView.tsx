@@ -26,6 +26,7 @@ import { addFormulaColumnBig, removeRowsBig, renameColumnBig, transformBig } fro
 
 export function DataView() {
   const tables = useStore(s => s.wb.tables);
+  const model = useStore(s => s.model);
   const tab = useDataNav(s => s.tab);
   const calendar = useDataNav(s => s.calendar);
   const setTab = (t: typeof tab) => useDataNav.getState().set({ tab: t });
@@ -43,7 +44,8 @@ export function DataView() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="no-scrollbar flex items-center gap-1 overflow-x-auto border-b border-slate-200 bg-white px-2 sm:px-4">
+      {/* the tab strip stays put at the top and only slides sideways; the page under it scrolls on its own */}
+      <div className="no-scrollbar flex shrink-0 items-center gap-1 overflow-x-auto overflow-y-hidden overscroll-x-contain border-b border-slate-200 bg-white px-2 sm:px-4" style={{ touchAction: 'pan-x' }}>
         {([
           ['tables', 'Tables & columns', <Table2 key="t" className="h-4 w-4" />],
           ['relationships', 'Model & relationships', <Link2 key="r" className="h-4 w-4" />],
@@ -62,7 +64,7 @@ export function DataView() {
             {tables.map(t => (
               <button type="button" key={t.id} onClick={() => setSel(t.id)} className={cx('mb-1 flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm', t.id === table?.id ? 'bg-blue-600 text-white' : 'text-slate-700 hover:bg-slate-200/70')}>
                 <Table2 className="h-4 w-4 shrink-0" /><span className="flex-1 truncate">{t.name}</span>
-                <span className={cx('text-xs', t.id === table?.id ? 'text-blue-100' : 'text-slate-400')}>{t.big ? t.big.rows.toLocaleString() : Math.max(0, t.endRow - t.headerRow)}</span>
+                <span className={cx('text-xs', t.id === table?.id ? 'text-blue-100' : 'text-slate-400')}>{t.big ? t.big.rows.toLocaleString() : (model.dataset(t.id)?.rowCount ?? Math.max(0, t.endRow - t.headerRow)).toLocaleString()}</span>
               </button>
             ))}
             <p className="mt-3 px-2 text-[11px] text-slate-500">Add more tables from the Sheets view with Ctrl+T.</p>
@@ -332,8 +334,9 @@ function TableDetails({ table }: { table: Table }) {
       )}
       <RecipePanel tableId={table.id} />
 
-      <div className="overflow-hidden rounded-lg border border-slate-200 bg-white">
-        <table className="w-full text-sm">
+      {/* on a phone the columns are wider than the screen: the table slides sideways instead of being cut off */}
+      <div className="overflow-x-auto overscroll-x-contain rounded-lg border border-slate-200 bg-white">
+        <table className="w-full min-w-[640px] text-sm">
           <thead className="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
             <tr><th className="px-3 py-2">Column</th><th className="px-3 py-2">Type</th><th className="px-3 py-2">Format</th><th className="px-3 py-2 text-right">Distinct</th><th className="px-3 py-2 text-right">Blank</th><th className="px-3 py-2">Range / examples</th><th className="w-10" /></tr>
           </thead>
@@ -531,7 +534,7 @@ function Relationships() {
           ))}
         </div>
       )}
-      <div className="mb-4 overflow-hidden rounded-lg border border-slate-200 bg-white">
+      <div className="mb-4 overflow-x-auto overscroll-x-contain rounded-lg border border-slate-200 bg-white">
         <table className="w-full text-sm">
           <thead className="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-slate-500"><tr><th className="px-3 py-2">From (many)</th><th /><th className="px-3 py-2">To (one)</th><th className="hidden px-3 py-2 sm:table-cell">Cardinality</th><th className="hidden px-3 py-2 sm:table-cell">Filters</th><th className="px-3 py-2">Active</th><th /></tr></thead>
           <tbody>

@@ -9,8 +9,11 @@ import {
   ConsolidatedReportDoc,
   printConsolidatedReport,
   getPageLabel,
+  paperSizeMm,
   type DossierSection
 } from '../export/ConsolidatedReportDoc';
+import { exportPagesPdf } from './capture';
+import { useUi } from '../../store/ui';
 import type { PageNumberFormat } from '../../engine/types';
 import { downloadBlob } from '../../io/exporter';
 
@@ -79,6 +82,31 @@ export function ConsolidatedReportView() {
       startPageNumber,
       sectionFilter: activeSection,
     });
+  };
+
+  // the PDF is made from the pages on screen, so it matches the preview exactly; printing goes through the
+  // browser, and phone browsers (Safari above all) squeeze, split and add their own headers to the pages
+  const [pdfBusy, setPdfBusy] = useState(false);
+  const handleDownloadPdf = async () => {
+    const doc = docRef.current;
+    const nodes = doc ? Array.from(doc.querySelectorAll<HTMLElement>('.dossier-page, .dossier-landscape')) : [];
+    if (!nodes.length || pdfBusy) return;
+    const { w, h } = paperSizeMm('auto');
+    setPdfBusy(true);
+    try {
+      await exportPagesPdf(
+        nodes.map(node => (node.classList.contains('dossier-landscape') ? { node, widthMm: h, heightMm: w } : { node, widthMm: w, heightMm: h })),
+        docTitle || wb.name || 'MeeBI Report',
+        i => useUi.getState().setLoading({ title: i === 0 ? 'Making the PDF…' : undefined, done: i / nodes.length, stage: `Page ${i + 1} of ${nodes.length}` }),
+      );
+      useStore.getState().toast('Downloaded the report as a PDF', 'success');
+    } catch (err) {
+      console.error('PDF export failed:', err);
+      useStore.getState().toast('The PDF could not be made. Use Print instead.', 'error');
+    } finally {
+      useUi.getState().setLoading(null);
+      setPdfBusy(false);
+    }
   };
 
   const handleDownloadDocx = async () => {
@@ -234,9 +262,14 @@ export function ConsolidatedReportView() {
             HTML
           </Btn>
 
-          <Btn variant="primary" size="sm" onClick={handlePrint} className="gap-1.5 bg-[#265EE1] hover:bg-blue-700 text-xs font-semibold h-7 shadow-xs shrink-0">
+          <Btn size="sm" onClick={handlePrint} title="Print with the browser" className="gap-1.5 text-xs h-7 shrink-0">
             <Printer className="h-3.5 w-3.5" />
-            <span>Print / Save as PDF</span>
+            <span className="hidden sm:inline">Print</span>
+          </Btn>
+
+          <Btn variant="primary" size="sm" onClick={handleDownloadPdf} disabled={pdfBusy || docLoading} title="Save the report as a PDF, page for page as shown here" className="gap-1.5 bg-[#265EE1] hover:bg-blue-700 text-xs font-semibold h-7 shadow-xs shrink-0">
+            <Download className="h-3.5 w-3.5" />
+            <span>Download PDF</span>
           </Btn>
         </div>
       </div>
