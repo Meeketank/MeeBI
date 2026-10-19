@@ -72,6 +72,8 @@ code, kbd, .font-mono { font-family: 'JetBrains Mono', ui-monospace, monospace; 
 
 /* touch devices: bigger hit targets, no double-tap zoom delay */
 @media (pointer: coarse) {
+  /* a finger held on a tab, button or chart opens its menu, not the phone's text selection or callout */
+  button, [role="button"], [role="tab"], canvas, svg { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
   button, [role="button"], a, select { touch-action: manipulation; }
   /* the app is a fixed screen: a pinch or a swipe never slides or zooms the whole page,
      the sheet and the report zoom themselves instead */

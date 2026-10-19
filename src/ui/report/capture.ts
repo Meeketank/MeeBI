@@ -103,6 +103,7 @@ export async function exportPagesPdf(pages: { node: HTMLElement; widthMm: number
       const opts = await options(node, '#ffffff');
       // the page's screen frame (shadow, border, rounded corners, gap below) is not part of the paper
       const canvas = await toCanvas(node, { ...opts, pixelRatio: 2, style: { margin: '0', border: 'none', borderRadius: '0', boxShadow: 'none', transform: 'none' } });
+      paintCharts(canvas, node);
       images.push({ ...(await jpegOf(canvas)), page: { w: pt(widthMm), h: pt(heightMm) } });
       // let the screen breathe between pages on a phone
       await new Promise(r => setTimeout(r, 0));
@@ -111,4 +112,43 @@ export async function exportPagesPdf(pages: { node: HTMLElement; widthMm: number
   if (!images.length) throw new Error('There was nothing to export.');
   const bytes = buildPdf(images, name);
   downloadBlob(new Blob([bytes as BlobPart], { type: 'application/pdf' }), `${safe(name)}.pdf`);
+}
+
+/**
+ * Draw the page's charts (and pictures, like the logo) straight onto its picture. Safari (every browser
+ * on an iPhone) leaves them out when it pictures a page, so each is copied from the screen to its place.
+ */
+function paintCharts(out: HTMLCanvasElement, page: HTMLElement) {
+  const ctx = out.getContext('2d');
+  if (!ctx) return;
+  const box = page.getBoundingClientRect();
+  if (!box.width || !page.offsetWidth) return;
+  const screenScale = box.width / page.offsetWidth;   // the preview may be shrunk to fit a phone
+  const k = out.width / page.offsetWidth;            // picture pixels per page pixel
+  for (const c of Array.from(page.querySelectorAll<HTMLCanvasElement | HTMLImageElement>('canvas, img'))) {
+    const r = c.getBoundingClientRect();
+    const size = c instanceof HTMLImageElement ? c.complete && c.naturalWidth : c.width && c.height;
+    if (!size || r.width < 1 || r.height < 1 || getComputedStyle(c).visibility === 'hidden') continue;
+    // a chart scrolled partly out of its box is drawn only where it shows
+    let clip: DOMRect | null = null;
+    for (let el = c.parentElement; el && el !== page; el = el.parentElement) {
+      const ov = getComputedStyle(el).overflow;
+      if (ov !== 'visible') { const b = el.getBoundingClientRect(); clip = clip ? intersect(clip, b) : b; }
+    }
+    const x = (r.left - box.left) / screenScale, y = (r.top - box.top) / screenScale;
+    const w = r.width / screenScale, h = r.height / screenScale;
+    ctx.save();
+    if (clip) {
+      ctx.beginPath();
+      ctx.rect(((clip.left - box.left) / screenScale) * k, ((clip.top - box.top) / screenScale) * k, (clip.width / screenScale) * k, (clip.height / screenScale) * k);
+      ctx.clip();
+    }
+    try { ctx.drawImage(c, x * k, y * k, w * k, h * k); } catch { /* a chart from another site cannot be copied */ }
+    ctx.restore();
+  }
+}
+
+function intersect(a: DOMRect, b: DOMRect): DOMRect {
+  const l = Math.max(a.left, b.left), t = Math.max(a.top, b.top);
+  return new DOMRect(l, t, Math.max(0, Math.min(a.right, b.right) - l), Math.max(0, Math.min(a.bottom, b.bottom) - t));
 }
