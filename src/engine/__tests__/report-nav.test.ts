@@ -247,6 +247,62 @@ describe('store: bookmarks, buttons and the selection pane', () => {
   });
 });
 
+describe('store: moving and copying a visual to another page', () => {
+  const st = useStore.getState;
+  const rep = () => st().wb.reports.find(r => r.id === 'r')!;
+  const pg = (id: string) => rep().pages.find(p => p.id === id)!;
+  beforeEach(() => {
+    st().openWorkbook({ ...sampleWorkbook(), reports: [mk()] });
+    st().setActiveReport('r', 'p1');
+  });
+
+  it('moves a visual to another page, under what is there, in one undo step', () => {
+    st().selectVisual('ch');
+    expect(st().moveVisualToPage('ch', 'p2')).toBe('p2');
+    expect(pg('p1').visuals.map(v => v.id)).toEqual(['sl', 'cd']);
+    const moved = pg('p2').visuals.find(v => v.id === 'ch')!;
+    expect(moved.values).toEqual([revenue]);
+    expect(moved.layout.y).toBe(4);
+    expect(st().selectedVisualId).toBeUndefined();
+    expect(st().activePageId).toBe('p1');
+    expect(st().undoStack[st().undoStack.length - 1].label).toBe('Move visual to Detail');
+    st().undo();
+    expect(pg('p1').visuals.map(v => v.id)).toEqual(['sl', 'ch', 'cd']);
+    expect(pg('p2').visuals.some(v => v.id === 'ch')).toBe(false);
+  });
+
+  it('copies a visual to another page with a new id and leaves the original', () => {
+    expect(st().copyVisualToPage('cd', 'p2')).toBe('p2');
+    expect(pg('p1').visuals.map(v => v.id)).toEqual(['sl', 'ch', 'cd']);
+    const copy = pg('p2').visuals[pg('p2').visuals.length - 1];
+    expect(copy.id).not.toBe('cd');
+    expect(copy.type).toBe('card');
+    expect(copy.values).toEqual([revenue]);
+    expect(st().undoStack[st().undoStack.length - 1].label).toBe('Copy visual to Detail');
+  });
+
+  it('moves or copies to a new page', () => {
+    const n = rep().pages.length;
+    const to = st().moveVisualToPage('ch', 'new')!;
+    expect(rep().pages).toHaveLength(n + 1);
+    expect(pg(to).name).toBe(`Page ${n + 1}`);
+    expect(pg(to).visuals.map(v => v.id)).toEqual(['ch']);
+    expect(pg('p1').visuals.some(v => v.id === 'ch')).toBe(false);
+    const to2 = st().copyVisualToPage('cd', 'new')!;
+    expect(rep().pages).toHaveLength(n + 2);
+    expect(pg(to2).visuals).toHaveLength(1);
+    expect(pg('p1').visuals.some(v => v.id === 'cd')).toBe(true);
+    expect(st().undoStack[st().undoStack.length - 1].label).toBe(`Copy visual to Page ${n + 2}`);
+  });
+
+  it('does nothing for a visual or page that is not there', () => {
+    expect(st().moveVisualToPage('nope', 'p2')).toBeUndefined();
+    expect(st().moveVisualToPage('ch', 'nope')).toBeUndefined();
+    expect(st().moveVisualToPage('ch', 'p1')).toBe('p1');
+    expect(pg('p1').visuals.map(v => v.id)).toEqual(['sl', 'ch', 'cd']);
+  });
+});
+
 describe('Power BI export', () => {
   it('keeps hidden visuals hidden and leaves out buttons and bookmarks with a note', () => {
     const wb = sampleWorkbook();

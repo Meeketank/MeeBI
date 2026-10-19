@@ -329,6 +329,10 @@ interface Actions {
   /** Selection pane: show or hide a visual, and move it through the layers. */
   setVisualHidden(id: string, hidden: boolean): void;
   moveVisualLayer(id: string, to: 'forward' | 'backward' | 'front' | 'back'): void;
+  /** Move a visual of the open report to another page (a page id, or 'new' for a new page). Returns the page it went to. */
+  moveVisualToPage(id: string, to: string): string | undefined;
+  /** Copy a visual of the open report to another page (a page id, or 'new' for a new page). Returns the page it went to. */
+  copyVisualToPage(id: string, to: string): string | undefined;
   /** Bookmarks of the open report: capture the open page, re-capture, rename, delete and apply. */
   addBookmark(name?: string): Bookmark | null;
   updateBookmark(id: string): void;
@@ -514,6 +518,33 @@ export const useStore = create<Store>((set, get) => {
     const p = parseInput(text, get().wb.settings.dateOrder);
     const keepFmt = cur && cur !== 'General' && !(p.format && isDateFormat(p.format) && !isDateFormat(cur));
     return { upd: { r, c, v: p.value }, nf: !keepFmt && p.format ? p.format : undefined };
+  };
+
+  /** Move or copy a visual of the open report to another page ('new' makes one), at the bottom of what is there. One undo step. */
+  const sendVisualToPage = (id: string, to: string, copy: boolean): string | undefined => {
+    const { wb, activeReportId } = get();
+    const rep = wb.reports.find(r => r.id === activeReportId);
+    const from = rep?.pages.find(p => p.visuals.some(v => v.id === id));
+    const v = from?.visuals.find(x => x.id === id);
+    if (!rep || !from || !v) return undefined;
+    if (to === from.id && !copy) return from.id;
+    const fresh: ReportPage | undefined = to === 'new' ? { id: newId('pg'), name: `Page ${rep.pages.length + 1}`, visuals: [], filters: [] } : undefined;
+    const target = fresh ?? rep.pages.find(p => p.id === to);
+    if (!target) return undefined;
+    const bottom = target.visuals.reduce((m, x) => Math.max(m, x.layout.y + x.layout.h), 0);
+    const placed: Visual = { ...v, id: copy ? newId('vz') : v.id, layout: { ...v.layout, x: target.id === from.id ? v.layout.x : Math.min(v.layout.x, 12 - v.layout.w), y: bottom } };
+    get().updateReport(rep.id, r => {
+      const pages = r.pages.map(p => {
+        let vs = p.visuals;
+        if (!copy && p.id === from.id) vs = vs.filter(x => x.id !== id);
+        if (p.id === target.id) vs = [...vs, placed];
+        return vs === p.visuals ? p : { ...p, visuals: vs };
+      });
+      return { ...r, pages: fresh ? [...pages, { ...fresh, visuals: [placed] }] : pages };
+    }, `${copy ? 'Copy' : 'Move'} visual to ${target.name}`);
+    if (!copy) set(s => ({ selectedVisualId: s.selectedVisualId === id ? undefined : s.selectedVisualId, crossFilter: s.crossFilter?.visualId === id ? undefined : s.crossFilter }));
+    get().toast(`${copy ? 'Copied' : 'Moved'} to ${target.name}.`, 'success');
+    return target.id;
   };
 
   return {
@@ -2159,6 +2190,8 @@ export const useStore = create<Store>((set, get) => {
       if (hidden) set(s => ({ crossFilter: s.crossFilter?.visualId === id ? undefined : s.crossFilter }));
     },
     moveVisualLayer(id, to) { get().updatePage(p => moveVisual(p, id, to), to === 'forward' || to === 'front' ? 'Bring forward' : 'Send backward'); },
+    moveVisualToPage(id, to) { return sendVisualToPage(id, to, false); },
+    copyVisualToPage(id, to) { return sendVisualToPage(id, to, true); },
     addBookmark(name) {
       const { wb, activeReportId, activePageId, crossFilter } = get();
       const rep = wb.reports.find(r => r.id === activeReportId);

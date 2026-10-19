@@ -69,6 +69,8 @@ export interface Ctx {
   orderDate?: Col; shipDate?: Col; deliveryDate?: Col; shipMode?: Col; target?: Col;
   /** order ids repeat across customers: an order is an order id with its customer */
   orderPairs: boolean;
+  /** a marked date table related to the order date: time measures and years come from it */
+  calendar?: Calendar;
   /** the rows still in play after the question's filters */
   rows: number[];
   scope: string[];
@@ -187,6 +189,23 @@ export function ratio(c: Ctx, num: Metric, den: Metric, label: string, fmt: Fmt 
   }));
 }
 
+export interface Calendar { tableId: string; name: string; date: string; headers: string[] }
+
+/** The marked date table (Mark as date table) the order date of the context is related to, if there is one. */
+export function calendarOf(c: Ctx): Calendar | undefined {
+  const d = c.orderDate;
+  if (!d) return undefined;
+  const wb = c.model.wb;
+  for (const r of wb.relationships) {
+    const [fact, factCol, dim, dimCol] = r.fromTable === c.tableId ? [r.fromTable, r.fromColumn, r.toTable, r.toColumn] : [r.toTable, r.toColumn, r.fromTable, r.fromColumn];
+    if (fact !== c.tableId || factCol.toLowerCase() !== d.name.toLowerCase() || !r.active) continue;
+    const t = wb.tables.find(x => x.id === dim);
+    if (!t?.dateTable || t.dateTable.column.toLowerCase() !== dimCol.toLowerCase()) continue;
+    return { tableId: t.id, name: t.name, date: dimCol, headers: c.model.dataset(t.id)?.headers ?? [] };
+  }
+  return undefined;
+}
+
 export function margin(c: Ctx): Metric | null {
   if (!c.sales || !c.profit) return null;
   return ratio(c, total(c, c.profit), total(c, c.sales), `${nice(c.profit.name)} Margin %`, 'pct', `total ${c.profit.name} divided by total ${c.sales.name}, a ratio of totals so a big sale weighs more than a small one`);
@@ -198,12 +217,13 @@ export function orderCount(c: Ctx): Metric | null {
   if (!o) return null;
   return make(c, 'orders', () => {
     const ot = c.f.txt(o), ct = c.customer ? c.f.txt(c.customer) : null;
-    const pairs = c.orderPairs && !!ct;
+    // a separate customer code makes an order the order id with its customer, as reused ids need; where ids are never reused the count is the same
+    const pairs = !!ct && (c.orderPairs || (c.customer !== o && /\bid\b|code|key/i.test(c.customer!.name)));
     return {
       key: 'orders', label: 'Order Count', fmt: 'count', additive: false,
       calc: idx => { const s = new Set<string>(); for (const i of idx) if (ot[i]) s.add(pairs ? ot[i] + '\u0001' + ct![i] : ot[i]); return s.size; },
       dax: pairs ? `COUNTROWS ( SUMMARIZE ( ${c.T}, ${colOf(c, o)}, ${colOf(c, c.customer!)} ) )` : `DISTINCTCOUNT ( ${colOf(c, o)} )`, deps: [],
-      note: pairs ? `different ${o.name} and ${c.customer!.name} pairs: the same ${o.name} is used for different customers, so ${o.name} alone undercounts` : `different ${o.name}s`,
+      note: pairs && !c.orderPairs ? `different ${o.name} and ${c.customer!.name} pairs, so an ${o.name} reused for another customer still counts as its own order` : pairs ? `different ${o.name} and ${c.customer!.name} pairs: the same ${o.name} is used for different customers, so ${o.name} alone undercounts` : `different ${o.name}s`,
     };
   });
 }
@@ -383,7 +403,8 @@ export function topShare(c: Ctx, m: Metric, dim: Dim, n: number): Metric {
 export function timeOf(c: Ctx, m: Metric, time: NonNullable<Metric['time']>): Metric | null {
   const d = c.orderDate;
   if (!d) return null;
-  const D = colOf(c, d);
+  // the date table is quoted: Calendar is also the name of a DAX function
+  const D = c.calendar ? `'${c.calendar.name.replace(/'/g, "''")}'[${c.calendar.date}]` : colOf(c, d);
   const label = time === 'ly' ? `${m.label.replace(/ %$/, '')} LY${/ %$/.test(m.label) ? ' %' : ''}` : time === 'yoy' ? `${m.label.replace(/^Total /, '').replace(/ %$/, '')} YoY %` : time === 'yoyChange' ? `${m.label.replace(/^Total /, '')} YoY Change` : time === 'running' ? `${m.label.replace(/^Total /, '')} Running Total` : `${m.label.replace(/^Total /, '')} YTD`;
   return make(c, `${time}:${m.key}`, () => {
     const ly = time === 'yoy' || time === 'yoyChange' ? timeOf(c, m, 'ly')! : undefined;
