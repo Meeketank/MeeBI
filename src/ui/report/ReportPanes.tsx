@@ -8,7 +8,7 @@ import { useUi } from '../../store/ui';
 import type { Visual, VisualType, ReportPage, Report, ReportTheme, FieldRef } from '../../engine/types';
 import { newId } from '../../engine/address';
 import { EditableText, Select, Checkbox, Field, TextInput, cx, Btn, SidePaneFoldButton } from '../common';
-import { FieldList, FieldWell, useFieldCatalog } from '../fields';
+import { FieldList, FieldWell, useFieldCatalog, useDraggedField } from '../fields';
 import { FilterWell } from '../filters';
 import { wellsFor, VISUAL_LABEL, MULTIPLES_TYPES, HIGHLIGHT_TYPES, TOOLTIP_TYPES } from './visualData';
 import { PLAY_TYPES } from '../../engine/reportOps';
@@ -18,7 +18,7 @@ import { downloadBlob } from '../../io/exporter';
 import { AnalyticsPane, ExtraFormat, ANALYTICS_TYPES } from './ExtraPanes';
 import { SHAPES } from '../../engine/objects';
 import type { ShapeKind } from '../../engine/types';
-import { VisualGallery, ADD_VISUAL_EVENT, type AddVisualDetail } from './visualGallery';
+import { VisualGallery, ADD_VISUAL_EVENT, bestWell, tapField, fieldVisual, type AddVisualDetail } from './visualGallery';
 
 export const CONVERTIBLE: VisualType[] = ['card', 'kpi', 'gauge', 'goals', 'column', 'bar', 'stackedColumn', 'stackedBar', 'percentColumn', 'percentBar', 'line', 'area', 'stackedArea', 'percentArea', 'combo', 'comboStacked', 'pie', 'donut', 'treemap', 'funnel', 'waterfall', 'table', 'matrix', 'heatmap', 'radar', 'ribbon', 'filledMap', 'map'];
 const HOVERABLE: VisualType[] = ['column', 'bar', 'stackedColumn', 'stackedBar', 'percentColumn', 'percentBar', 'line', 'area', 'stackedArea', 'percentArea', 'combo', 'comboStacked', 'pie', 'donut', 'treemap', 'scatter', 'waterfall', 'funnel', 'table', 'matrix', 'filledMap', 'map', 'sankey', 'gantt', 'heatmap', 'bullet', 'ribbon', 'boxPlot'];
@@ -34,6 +34,9 @@ export function VisualPane({ v, report, buttonFormat }: { v: Visual; report: Rep
   const fmt = v.format;
   const tooltipPages = report?.pages ? report.pages.filter(p => p.tooltip) : [];
   const palette = report.theme?.dataColors ?? DEFAULT_THEME.dataColors;
+  const page = report?.pages?.find(p => p.visuals.some(x => x.id === v.id));
+  const dragged = useDraggedField();
+  const best = dragged ? bestWell(v, dragged.field, dragged.type) : null;
   return (
     <>
       <div className="flex items-center gap-2 border-b border-slate-200 px-3 py-2">
@@ -70,12 +73,18 @@ export function VisualPane({ v, report, buttonFormat }: { v: Visual; report: Rep
                 + Create Derived KPI (e.g. A1*B2, SUM(A1:A20))
               </button>
             )}
-            {wells.category && <FieldWell label={wells.category} role="category" fields={v.category} max={wells.maxCategory} onChange={category => upd(x => ({ ...x, category, format: x.type === 'decomposition' ? { ...x.format, treePath: undefined } : x.format }))} />}
-            {wells.series && <FieldWell label={wells.series} role="category" fields={v.series ? [v.series] : []} max={1} onChange={f => upd(x => ({ ...x, series: f[0] }))} />}
-            {wells.values && <FieldWell label={wells.values} role="value" fields={v.values} max={wells.maxValues} onChange={values => upd(x => ({ ...x, values }))} />}
-            {wells.secondary && <FieldWell label={wells.secondary} role="value" fields={v.secondary ?? []} max={wells.maxSecondary} onChange={secondary => upd(x => ({ ...x, secondary }))} />}
-            {v.type === 'scatter' && <FieldWell label="Size (bubbles)" role="value" fields={v.size ? [v.size] : []} max={1} onChange={f => upd(x => ({ ...x, size: f[0] }))} />}
-            {TOOLTIP_TYPES.includes(v.type) && <FieldWell label="Tooltips (shown on hover)" role="value" fields={v.tooltips ?? []} onChange={tooltips => upd(x => ({ ...x, tooltips: tooltips.length ? tooltips : undefined }))} />}
+            {wells.category && <FieldWell label={wells.category} suggest={best === 'category'} role="category" fields={v.category} max={wells.maxCategory} onChange={category => upd(x => ({ ...x, category, format: x.type === 'decomposition' ? { ...x.format, treePath: undefined } : x.format }))} />}
+            {wells.series && <FieldWell label={wells.series} suggest={best === 'series'} role="category" fields={v.series ? [v.series] : []} max={1} onChange={f => upd(x => ({ ...x, series: f[0] }))} />}
+            {v.type === 'map' && (
+              <>
+                <FieldWell label="Latitude (optional)" suggest={best === 'lat'} role="value" fields={v.secondary?.[0]?.column ? [v.secondary[0]] : []} max={1} hint="A latitude column places each bubble exactly" makeField={(f, t) => (t === 'measure' ? f : { table: f.table, column: f.column, agg: 'avg' })} onChange={f => upd(x => ({ ...x, secondary: f[0] || x.secondary?.[1]?.column ? [f[0] ?? {}, x.secondary?.[1] ?? {}] : undefined }), 'Latitude')} />
+                <FieldWell label="Longitude (optional)" suggest={best === 'lon'} role="value" fields={v.secondary?.[1]?.column ? [v.secondary[1]] : []} max={1} hint="And a longitude column" makeField={(f, t) => (t === 'measure' ? f : { table: f.table, column: f.column, agg: 'avg' })} onChange={f => upd(x => ({ ...x, secondary: f[0] || x.secondary?.[0]?.column ? [x.secondary?.[0] ?? {}, f[0] ?? {}] : undefined }), 'Longitude')} />
+              </>
+            )}
+            {wells.values && <FieldWell label={wells.values} suggest={best === 'values'} role="value" fields={v.values} max={wells.maxValues} onChange={values => upd(x => ({ ...x, values }))} />}
+            {wells.secondary && <FieldWell label={wells.secondary} suggest={best === 'secondary'} role="value" fields={v.secondary ?? []} max={wells.maxSecondary} onChange={secondary => upd(x => ({ ...x, secondary }))} />}
+            {v.type === 'scatter' && <FieldWell label="Size (bubbles)" suggest={best === 'size'} role="value" fields={v.size ? [v.size] : []} max={1} onChange={f => upd(x => ({ ...x, size: f[0] }))} />}
+            {TOOLTIP_TYPES.includes(v.type) && <FieldWell label="Tooltips (shown on hover)" suggest={best === 'tooltips'} role="value" fields={v.tooltips ?? []} onChange={tooltips => upd(x => ({ ...x, tooltips: tooltips.length ? tooltips : undefined }))} />}
             {(v.type === 'kpi' || v.type === 'card') && (
               <div className="mt-3 border-t border-slate-200/80 pt-2.5">
                 <div className="mb-2 flex items-center justify-between">
@@ -155,13 +164,17 @@ export function VisualPane({ v, report, buttonFormat }: { v: Visual; report: Rep
               </div>
             )}
             {MULTIPLES_TYPES.includes(v.type) && <FieldWell label="Small multiples (one chart per value)" role="category" fields={v.multiples ? [v.multiples] : []} max={1} onChange={f => upd(x => ({ ...x, multiples: f[0] }), 'Small multiples')} />}
-            {PLAY_TYPES.includes(v.type) && <FieldWell label="Play axis (animate through each value)" role="category" fields={v.play ? [v.play] : []} max={1} hint="Drop a year, month or other field here to step the chart through its values" onChange={f => upd(x => ({ ...x, play: f[0] }), 'Play axis')} />}
+            {PLAY_TYPES.includes(v.type) && <FieldWell label="Play axis (animate through each value)" suggest={best === 'play'} role="category" fields={v.play ? [v.play] : []} max={1} hint="Drop a year, month or other field here to step the chart through its values" onChange={f => upd(x => ({ ...x, play: f[0] }), 'Play axis')} />}
             {v.type === 'decomposition' && <p className="text-[11px] text-slate-500">Click the + beside a bar to split it by one of the Explain by fields, or let High value and Low value pick the field that explains the most.</p>}
             {v.type === 'kpi' && <p className="text-[11px] text-slate-500 mt-2">The KPI shows the latest period on the trend axis, compared with the target and with the period before.</p>}
           </div>
           <div className="min-h-0 flex-1 p-3">
-            <div className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-slate-500">Fields: drag into the wells</div>
-            <div className="h-[calc(100%-22px)]"><FieldList visualType={v.type} /></div>
+            <div className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-slate-500">Fields: tap to add, or drag into a well</div>
+            <div className="h-[calc(100%-22px)]"><FieldList visualType={v.type} onPick={(f, t) => {
+              const next = tapField(v, f, t);
+              if (next) upd(() => next, 'Add field');
+              else s().toast(`${VISUAL_LABEL[v.type]} has no place for that field.`, 'error');
+            }} /></div>
           </div>
         </div>
       )}
@@ -368,8 +381,10 @@ export function VisualPane({ v, report, buttonFormat }: { v: Visual; report: Rep
       {tab === 'analytics' && <AnalyticsPane v={v} fmtUpd={fmtUpd} />}
       {tab === 'filters' && (
         <div className="flex-1 overflow-auto p-3">
-          <p className="mb-3 text-xs text-slate-500">Filters here apply only to this visual. Page filters and slicers apply to every visual on the page.</p>
-          <FilterWell label="Visual filters" filters={v.type === 'slicer' ? [] : v.filters} onChange={filters => upd(x => ({ ...x, filters }), 'Visual filter')} />
+          <p className="mb-3 text-xs text-slate-500">Click a field to filter it: tick items (Basic), set conditions such as contains or greater than (Advanced), keep the Top N, or a relative date range. A measure such as Sales keeps the items whose value passes.</p>
+          {v.type !== 'slicer' && <FilterWell label="Filters on this visual" filters={v.filters} allowMeasures suggested={[...v.category, ...(v.series ? [v.series] : []), ...v.values, ...(v.secondary ?? [])].filter(f => f.measure || f.column)} onChange={filters => upd(x => ({ ...x, filters }), 'Visual filter')} />}
+          {page && <FilterWell label="Filters on this page" filters={page.filters} hint="Drag fields here to filter every visual on this page" onChange={filters => s().updatePage(p => ({ ...p, filters }), 'Page filter')} />}
+          <FilterWell label="Filters on all pages" filters={report.filters ?? []} hint="Drag fields here to filter the whole report" onChange={filters => s().updateReport(report.id, r => ({ ...r, filters: filters.length ? filters : undefined }), 'Report filter')} />
         </div>
       )}
     </>
@@ -421,8 +436,8 @@ export function PagePane({ page, report }: { page: ReportPage; report: Report })
             <p className="text-[11px] text-slate-500">Tip: click a bar, slice or table row to filter the page; Ctrl+click to pick several; click again to clear.</p>
           </div>
           <div className="min-h-0 flex-1 p-3">
-            <div className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-slate-500">Fields</div>
-            <div className="h-[calc(100%-22px)]"><FieldList /></div>
+            <div className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-slate-500">Fields: tap one to make a chart</div>
+            <div className="h-[calc(100%-22px)]"><FieldList onPick={(f, t) => { const made = fieldVisual(f, t); window.dispatchEvent(new CustomEvent<AddVisualDetail>(ADD_VISUAL_EVENT, { detail: { type: made.type, patch: made.patch } })); }} /></div>
           </div>
         </>
       )}

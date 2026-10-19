@@ -280,5 +280,47 @@ describe('auto-generate with places', () => {
     expect(where).toBeTruthy();
     const maps = where!.visuals.filter(v => v.type === 'filledMap' || v.type === 'map').map(v => `${v.type}:${v.category[0]?.column}`);
     expect(maps).toEqual(expect.arrayContaining(['filledMap:Country', 'filledMap:State', 'map:City']));
+    // the headline page has a map too
+    const overview = recommendDashboards(st.wb, st.model).find(p => p.id === 'overview');
+    expect(overview!.visuals.some(v => v.type === 'filledMap' || v.type === 'map')).toBe(true);
+  });
+});
+
+describe('Ask makes maps', () => {
+  const visOf = (r: Reply) => [r.visual, ...(r.build?.visuals ?? [])].filter(Boolean).map(v => `${v!.type}:${v!.category?.[0]?.column}`);
+  it.each([
+    ['show sales by city on a map', 'map:City'],
+    ['map of profit by state', 'filledMap:State'],
+    ['make a filled map of sales by country', 'filledMap:Country'],
+    ['bubble map of sales by city', 'map:City'],
+  ])('%s', (q, want) => {
+    expect(visOf(ask(q))).toContain(want);
+  });
+});
+
+describe('filters on a visual', () => {
+  const T = () => useStore.getState().wb.tables[0].id;
+  const run = (filters: import('../types').VisualFilter[]) => runQuery(useStore.getState().model, { category: [{ table: T(), column: 'Region' }], values: [{ table: T(), column: 'Sales', agg: 'sum' }], filters });
+  it('keeps the items whose value passes a condition (Sales greater than)', () => {
+    const all = run([]);
+    const cut = [...all.rows.map(r => r.values[0] as number)].sort((a, b) => a - b)[Math.floor(all.rows.length / 2)];
+    const kept = run([{ field: { table: T(), column: 'Sales', agg: 'sum' }, op: 'gt', value: String(cut) }]);
+    expect(kept.rows.length).toBeGreaterThan(0);
+    expect(kept.rows.length).toBeLessThan(all.rows.length);
+    expect(kept.rows.every(r => (r.values[0] as number) > cut)).toBe(true);
+  });
+  it('joins two conditions with And or Or', () => {
+    const regions = run([]).rows.map(r => r.keys[0].label);
+    const a = regions[0], b = regions[1];
+    const or = run([{ field: { table: T(), column: 'Region' }, op: 'eq', value: a, and: { op: 'eq', value: b, or: true } }]);
+    expect(or.rows.map(r => r.keys[0].label).sort()).toEqual([a, b].sort());
+    const and = run([{ field: { table: T(), column: 'Region' }, op: 'begins', value: a.slice(0, 2), and: { op: 'neq', value: a } }]);
+    expect(and.rows.map(r => r.keys[0].label)).not.toContain(a);
+  });
+  it('keeps a relative date range counted from the latest date in the data', () => {
+    const f = { field: { table: T(), column: 'Order Date' }, rel: { when: 'last' as const, n: 1, unit: 'year' as const, anchor: 'data' as const } };
+    const year = runQuery(useStore.getState().model, { category: [{ table: T(), column: 'Order Date', dateLevel: 'year' }], values: [{ table: T(), column: 'Sales', agg: 'sum' }], filters: [f] });
+    expect(year.rows.length).toBeGreaterThan(0);
+    expect(year.rows.length).toBeLessThanOrEqual(2);
   });
 });

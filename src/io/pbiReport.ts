@@ -7,6 +7,7 @@
 import type { Visual, FieldRef, VisualFilter, Report, ReportPage, Workbook } from '../engine/types';
 import type { Model } from '../engine/model';
 import { BLANK_KEY } from '../engine/model';
+import { relativeRange, todaySerial } from '../engine/relativeDates';
 import type { ModelBuild } from './pbiModel';
 import { hex20 } from './pbiModel';
 import type { ZipEntry } from './zip';
@@ -105,7 +106,8 @@ export function reportFiles(wb: Workbook, model: Model, report: Report, b: Model
   /** A MeeBI filter as a PBIR filter (Categorical for picked values, Advanced for conditions). */
   const filterOf = (vf: VisualFilter, howCreated?: string): Record<string, unknown> | null => {
     if (vf.group) return null;
-    const cat = b.categoryField(vf.field);
+    // a measure or a summed value (Sum of Sales) filters the visual's items by their value
+    const cat = vf.field.measure || vf.field.agg ? null : b.categoryField(vf.field);
     const val = cat ? null : b.valueField(vf.field);
     if (!cat && !val) return null;
     const entity = cat?.table ?? val!.table, prop = cat?.column ?? val!.measure;
@@ -115,6 +117,44 @@ export function reportFiles(wb: Workbook, model: Model, report: Report, b: Model
     const From = [{ Name: alias, Entity: entity, Type: 0 }];
     let condition: Record<string, unknown> | null = null;
     let type = 'Advanced';
+    if (vf.topN && !vf.values && cat) {
+      // a Top N filter: the field kept to the top (or bottom) items of a ranking value
+      const by = b.valueField(vf.topN.by);
+      if (!by) { skipped.push(`the Top N filter on ${prop}`); return null; }
+      const sub = {
+        Version: 2, From: [{ Name: 'c', Entity: entity, Type: 0 }, ...(by.table !== entity ? [{ Name: 'm', Entity: by.table, Type: 0 }] : [])],
+        Select: [{ Column: { Expression: { SourceRef: { Source: 'c' } }, Property: prop }, Name: 'field' }],
+        OrderBy: [{ Direction: vf.topN.bottom ? 1 : 2, Expression: { Measure: { Expression: { SourceRef: { Source: by.table !== entity ? 'm' : 'c' } }, Property: by.measure } } }],
+        Top: Math.round(vf.topN.n),
+      };
+      return {
+        name: hex20(), field, type: 'TopN',
+        filter: { Version: 2, From: [{ Name: 'subquery', Expression: { Subquery: { Query: sub } }, Type: 2 }, { Name: alias, Entity: entity, Type: 0 }], Where: [{ Condition: { In: { Expressions: [target], Table: { SourceRef: { Source: 'subquery' } } } } }] },
+        ...(howCreated ? { howCreated } : {}),
+      };
+    }
+    if (vf.rel && !vf.values && !vf.op && cat) {
+      const r = vf.rel;
+      if (r.anchor === 'data') {
+        // counted from the latest date in the data: written as the same fixed range
+        const ds = model.dataset(vf.field.table ?? '');
+        const idx = ds ? ds.headers.findIndex(h => h.toLowerCase() === (vf.field.column ?? '').toLowerCase()) : -1;
+        let hi = -Infinity;
+        if (ds && idx >= 0) for (const x of ds.cols[idx]) if (typeof x === 'number' && x > hi) hi = x;
+        const { lo, hi: top } = relativeRange(r, hi > -Infinity ? Math.floor(hi) : todaySerial());
+        return filterOf({ field: vf.field, op: 'between', value: String(lo), value2: String(top) }, howCreated);
+      }
+      // Power BI's relative date filter: Now shifted by whole days, weeks, months or years
+      const unit = { day: 0, week: 1, month: 2, year: 3 }[r.unit];
+      const now = { Now: {} };
+      const add = (e: unknown, n: number, u: number) => ({ DateAdd: { Expression: e, Amount: n, TimeUnit: u } });
+      const span = (e: unknown, u: number) => ({ DateSpan: { Expression: e, TimeUnit: u } });
+      const n = Math.max(1, Math.round(r.n || 1));
+      const [lower, upper] = r.when === 'this' ? [span(now, unit), span(now, unit)]
+        : r.when === 'last' ? [span(add(add(now, 1, 0), -n, unit), 0), span(now, 0)]
+        : [span(now, 0), span(add(add(now, -1, 0), n, unit), 0)];
+      return { name: hex20(), field, type: 'RelativeDate', filter: { Version: 2, From, Where: [{ Condition: { Between: { Expression: target, LowerBound: lower, UpperBound: upper } } }] }, ...(howCreated ? { howCreated } : {}) };
+    }
     if (vf.values?.length && cat) {
       const values = vf.values.map(k => literalFor(vf.field, k, entity, prop)).filter((x): x is string => x !== null);
       if (!values.length) return null;
@@ -137,6 +177,12 @@ export function reportFiles(wb: Workbook, model: Model, report: Report, b: Model
         case 'blank': condition = { Comparison: { ComparisonKind: 0, Left: target, Right: { Literal: { Value: 'null' } } } }; break;
         case 'notBlank': condition = { Not: { Expression: { Comparison: { ComparisonKind: 0, Left: target, Right: { Literal: { Value: 'null' } } } } } }; break;
         default: skipped.push(`a "${vf.op}" filter on ${prop} (set it again in Power BI)`); return null;
+      }
+      // a second condition, joined with And or Or
+      if (vf.and) {
+        const second = filterOf({ field: vf.field, op: vf.and.op, value: vf.and.value, value2: vf.and.value2 });
+        const c2 = (second?.filter as { Where?: { Condition: unknown }[] } | undefined)?.Where?.[0]?.Condition;
+        if (c2) condition = { [vf.and.or ? 'Or' : 'And']: { Left: condition, Right: c2 } };
       }
     }
     if (!condition) return null;
@@ -248,6 +294,7 @@ export function reportFiles(wb: Workbook, model: Model, report: Report, b: Model
       if (projections.length) queryState[role] = { projections: (queryState[role]?.projections ?? []).concat(projections) };
     };
     const vals = () => v.values.map(addVal);
+    const charty0 = !['card', 'multiCard', 'slicer', 'table', 'matrix', 'kpi', 'gauge', 'python', 'rScript', 'text', 'image', 'shape', 'button', 'narrative', 'qa', 'decomposition', 'keyInfluencers'].includes(v.type);
     const labels = (fs: FieldRef[]) => fs.map(f => f.label);
     switch (v.type) {
       case 'card': put('Values', [addVal(v.values[0])], labels(v.values)); break;
@@ -256,17 +303,21 @@ export function reportFiles(wb: Workbook, model: Model, report: Report, b: Model
       case 'treemap': put('Group', [addCat(v.category[0])]); put('Values', [addVal(v.values[0])], labels(v.values)); if (v.series) put('Details', [addCat(v.series)]); break;
       case 'waterfall': put('Category', [addCat(v.category[0])]); put('Y', [addVal(v.values[0])], labels(v.values)); if (v.series) put('Breakdown', [addCat(v.series)]); break;
       case 'gauge': put('Y', [addVal(v.values[0])], labels(v.values)); if (v.secondary?.[0]) put('TargetValue', [addVal(v.secondary[0])]); break;
-      case 'scatter': put('Category', [addCat(v.category[0])]); put('X', [addVal(v.values[0])]); put('Y', [addVal(v.secondary?.[0] ?? v.values[1])]); if (v.values[2]) put('Size', [addVal(v.values[2])]); if (v.series) put('Series', [addCat(v.series)]); break;
+      case 'scatter': put('Category', [addCat(v.category[0])]); put('X', [addVal(v.values[0])]); put('Y', [addVal(v.secondary?.[0] ?? v.values[1])]); if (v.size ?? v.values[2]) put('Size', [addVal((v.size ?? v.values[2])!)]); if (v.series) put('Series', [addCat(v.series)]); if (v.play) put('Play', [addCat(v.play)]); break;
       case 'combo': put('Category', v.category.map(addCat)); put('Y', vals(), labels(v.values)); put('Y2', (v.secondary ?? []).map(addVal)); break;
       case 'table': put('Values', [...v.category.map(addCat), ...(v.series ? [addCat(v.series)] : []), ...vals()]); break;
       case 'matrix': put('Rows', v.category.map(addCat)); if (v.series) put('Columns', [addCat(v.series)]); put('Values', vals(), labels(v.values)); break;
       case 'slicer': put('Values', [addCat(v.category[0])]); break;
       case 'kpi': put('Indicator', [addVal(v.values[0])]); put('TrendLine', [addCat(v.category[0])]); if (v.secondary?.[0]) put('Goal', [addVal(v.secondary[0])]); break;
       case 'decomposition': put('Analyze', [addVal(v.values[0])]); put('ExplainBy', v.category.map(addCat)); break;
-      case 'filledMap': put('Category', [addCat(v.category[0])]); put('Gradient', [addVal(v.values[0])], labels(v.values)); break;
+      case 'filledMap':
+        put('Category', [addCat(v.category[0])]); if (v.series) put('Series', [addCat(v.series)]);
+        if (v.values[0]) put('Gradient', [addVal(v.values[0])], labels(v.values));
+        break;
       case 'map':
-        put('Category', [addCat(v.category[0])]); if (v.series) put('Series', [addCat(v.series)]); put('Size', [addVal(v.values[0])], labels(v.values));
-        if (v.secondary?.length === 2) { put('Y', [addVal({ ...v.secondary[0], agg: 'avg' })]); put('X', [addVal({ ...v.secondary[1], agg: 'avg' })]); }
+        put('Category', [addCat(v.category[0])]); if (v.series) put('Series', [addCat(v.series)]);
+        if (v.values[0]) put('Size', [addVal(v.values[0])], labels(v.values));
+        if (v.secondary?.[0]?.column && v.secondary[1]?.column) { put('Y', [addVal({ ...v.secondary[0], agg: 'avg' })]); put('X', [addVal({ ...v.secondary[1], agg: 'avg' })]); }
         break;
       case 'sankey': case 'gantt': case 'boxPlot':
         put('Values', [...v.category.map(addCat), ...(v.series ? [addCat(v.series)] : []), ...vals(), ...(v.secondary ?? []).map(addVal)]);
@@ -307,6 +358,8 @@ export function reportFiles(wb: Workbook, model: Model, report: Report, b: Model
         put('Category', v.category.map(addCat)); put('Y', vals(), labels(v.values)); if (v.series) put('Series', [addCat(v.series)]);
         if (v.multiples) put('SmallMultiples', [addCat(v.multiples)]);
     }
+    // extra values shown when hovering
+    if (v.tooltips?.length && charty0) put('Tooltips', v.tooltips.map(addVal));
     if (!Object.keys(queryState).length) return null;
 
     // sort: by the axis or by the first value
@@ -374,7 +427,19 @@ export function reportFiles(wb: Workbook, model: Model, report: Report, b: Model
       if (slicerPick || horizontal) objects.general = [{ properties: { ...(horizontal ? { orientation: lit('1D') } : {}), ...(slicerPick ? { filter: { filter: slicerPick } } : {}) } }];
     }
     if ((v.type === 'table' || v.type === 'matrix') && v.format.subtotals === false) objects.subTotals = [{ properties: { rowSubtotals: bool(false), columnSubtotals: bool(false) } }];
-    if (v.format.trend || v.format.forecast) skipped.push(`the trend line in "${v.title ?? visualType}" (add it in the Analytics pane)`);
+    // the Analytics pane: trend line, ratio line, symmetry shading and log scales
+    const trendable = ['line', 'area', 'scatter', 'column', 'combo'].includes(v.type);
+    if (v.format.trend && trendable) objects.trend = [{ properties: { show: bool(true) } }];
+    else if (v.format.trend) skipped.push(`the trend line in "${v.title ?? visualType}" (add it in the Analytics pane)`);
+    if (v.format.forecast) skipped.push(`the forecast in "${v.title ?? visualType}" (add it in the Analytics pane of a line chart)`);
+    if (v.type === 'scatter') {
+      if (v.format.ratioLine) objects.ratioLine = [{ properties: { show: bool(true) } }];
+      if (v.format.symmetry) objects.symmetryShading = [{ properties: { show: bool(true) } }];
+      if (v.format.logX) objects.categoryAxis = [{ properties: { axisScale: str('log') } }];
+      if (v.format.logY) objects.valueAxis = [{ properties: { axisScale: str('log') } }];
+    }
+    if (v.format.errorBars) skipped.push(`the error bars in "${v.title ?? visualType}" (add them under Error bars in the Analytics pane)`);
+    if (v.format.sparkline) skipped.push(`the sparklines in "${v.title ?? visualType}" (in Power BI, open the value's menu in the table and choose Add a sparkline)`);
     let syncGroup: Record<string, unknown> | undefined;
     if (v.type === 'slicer' && (v.format.syncGroup || v.format.allPages)) {
       const key = String(v.format.syncGroup ?? queryState.Values?.projections[0]?.queryRef ?? name);

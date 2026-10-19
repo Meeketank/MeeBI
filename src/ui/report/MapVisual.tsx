@@ -13,12 +13,15 @@ import { readPlaces, findPlace, iso2OfIso3, type GeoPlace } from '../../engine/g
 import { loadGazetteer, readDeep, areaCandidates, type Area, type City, type Gazetteer } from '../../engine/gazetteer';
 import type { Model } from '../../engine/model';
 import { mix } from '../../engine/reportTheme';
+import { formatValue } from '../../engine/format';
 import { toggleSelection } from '../../engine/reportOps';
 import { useReportTheme, colorAt, fieldKey } from './visualData';
 import { loadShapes, project, shapePath, type Shape, type ShapeSet } from './mapShapes';
 import { useBox, Note, Tip, useTip, type ExtraProps } from './extraParts';
 
-interface Pt { key: string; keys: CatKey[]; label: string; value: number | null; raw: Value; place?: GeoPlace; shapeId?: string; name?: string; at?: [number, number] }
+interface Part { key: string; label: string; value: number }
+interface Pt { key: string; keys: CatKey[]; label: string; value: number | null; raw: Value; place?: GeoPlace; shapeId?: string; name?: string; at?: [number, number]; parts?: Part[]; tips?: Value[] }
+interface Row { keys: CatKey[]; values: Value[]; parts: Part[] }
 
 type Mode = 'coords' | 'country' | 'usState' | 'area' | 'city';
 type Ctx = Map<string, { country?: string; state?: string }>;
@@ -100,24 +103,44 @@ export function MapVisual({ v, res, fmt, cross, onCross, onPointMenu, onHoverPoi
   const coordMode = v.type === 'map' && !!v.secondary?.[0]?.column && !!v.secondary?.[1]?.column;
   const hasSize = v.values.length > 0;
 
+  const tipFields = v.tooltips ?? [];
+  const tipStart = coordMode ? 3 : 1;
+  // one row per place: a legend field splits each place into parts (added up, the largest part colours it)
+  const seriesOn = !!v.series && res.seriesKeys.length > 0;
+  const rows: Row[] = useMemo(() => {
+    if (!seriesOn) return res.rows.map(r => ({ keys: r.keys, values: r.values, parts: [] }));
+    const m = new Map<string, Row>();
+    for (const r of res.rows) {
+      const k = r.keys.map(x => x.key).join('|');
+      let g = m.get(k);
+      if (!g) { g = { keys: r.keys, values: [...r.values], parts: [] }; m.set(k, g); }
+      else g.values = g.values.map((x, i) => (i === 1 || i === 2) && coordMode ? x : typeof x === 'number' && typeof r.values[i] === 'number' ? x + (r.values[i] as number) : x ?? r.values[i]);
+      if (r.series && typeof r.values[0] === 'number') g.parts.push({ key: r.series.key, label: r.series.label, value: r.values[0] });
+    }
+    return [...m.values()];
+  }, [res, seriesOn, coordMode]);
+  const seriesIndex = useMemo(() => new Map(res.seriesKeys.map((k, i) => [k.key, i])), [res]);
+  const palette = v.format.palette ?? theme.dataColors;
+  const partColor = (key: string) => colorAt(seriesIndex.get(key) ?? 0, palette);
+
   // what each row is: a place, or a point
   const heading = catField ? model.fieldLabel(catField) : '';
-  const reading = useMemo(() => (coordMode ? null : readPlaces(res.rows.map(r => r.keys[0]?.label ?? ''), heading)), [res, coordMode, heading]);
+  const reading = useMemo(() => (coordMode ? null : readPlaces(rows.map(r => r.keys[0]?.label ?? ''), heading)), [rows, coordMode, heading]);
   // countries and US states are known straight away; states, provinces and cities elsewhere load their data first
   const simple = !!reading && (reading.kind === 'country' || (reading.rate >= 0.9 && !/city|town/i.test(heading)));
-  const labels = useMemo(() => (coordMode || simple || !catField ? null : res.rows.map(r => r.keys[0]?.label ?? '')), [res, coordMode, simple, catField]);
+  const labels = useMemo(() => (coordMode || simple || !catField ? null : rows.map(r => r.keys[0]?.label ?? '')), [rows, coordMode, simple, catField]);
   const ctx = useMemo(() => (labels ? geoContext(model, catField) : null), [labels, model, catField]);
   const deep = useDeepReading(labels, heading, ctx);
   const mode: Mode | null = coordMode ? 'coords' : simple ? (reading!.kind === 'state' ? 'usState' : 'country') : deep ? (deep.kind === 'area' ? 'area' : 'city') : null;
   const set: ShapeSet | null = mode === 'usState' ? 'states' : mode ? 'world' : null;
   const bubbles = v.type === 'map' || mode === 'city';
-  const pts: Pt[] = useMemo(() => res.rows.map(r => {
+  const pts: Pt[] = useMemo(() => rows.map(r => {
     const label = r.keys.map(k => k.label).join(', ');
     const raw = hasSize ? r.values[0] : null;
     const value = typeof raw === 'number' ? raw : null;
-    const pt: Pt = { key: r.keys.map(k => k.key).join('|'), keys: r.keys, label, value, raw };
+    const pt: Pt = { key: r.keys.map(k => k.key).join('|'), keys: r.keys, label, value, raw, ...(r.parts.length ? { parts: r.parts.sort((a, b) => b.value - a.value) } : {}), ...(tipFields.length ? { tips: r.values.slice(tipStart, tipStart + tipFields.length) } : {}) };
     if (coordMode) {
-      const lat = r.values[hasSize ? 1 : 0], lon = r.values[hasSize ? 2 : 1];
+      const lat = r.values[1], lon = r.values[2];
       if (typeof lat === 'number' && typeof lon === 'number' && Math.abs(lat) <= 90 && Math.abs(lon) <= 180) pt.at = project(lon, lat);
     } else if (mode === 'country' || mode === 'usState') {
       pt.place = reading!.places.get(r.keys[0]?.label ?? '') ?? findPlace(r.keys[0]?.label, reading!.kind) ?? undefined;
@@ -128,7 +151,7 @@ export function MapVisual({ v, res, fmt, cross, onCross, onPointMenu, onHoverPoi
       if (hit && deep.kind === 'city') { const c = hit as City; pt.at = project(c.lon, c.lat); pt.name = `${c.name}, ${c.country}`; }
     }
     return pt;
-  }), [res, coordMode, hasSize, reading, mode, deep]);
+  }), [rows, coordMode, hasSize, reading, mode, deep, tipFields.length, tipStart]);
   // points all inside the United States also get state outlines
   const usOnly = (mode === 'coords' || mode === 'city') && pts.some(p => p.at) && pts.every(p => !p.at || (p.at[0] > -150 && p.at[0] < -55 && p.at[1] > -75 && p.at[1] < -15));
   const shapes = useShapes(set);
@@ -188,7 +211,7 @@ export function MapVisual({ v, res, fmt, cross, onCross, onPointMenu, onHoverPoi
 
   if (!mode) {
     if (deep === undefined) return <Note text="Finding the places on the map…" />;
-    const sample = res.rows.slice(0, 3).map(r => r.keys[0]?.label).filter(Boolean).join(', ');
+    const sample = rows.slice(0, 3).map(r => r.keys[0]?.label).filter(Boolean).join(', ');
     return <Note text={`${heading || 'This field'} doesn't look like places${sample ? ` (${sample}…)` : ''}. Use countries, states or provinces, cities, or ISO codes, or put latitude and longitude in the bubble map.`} />;
   }
   if (shapes === 'failed' || areaShapes === 'failed') return <Note text="The map outlines could not be loaded." />;
@@ -196,7 +219,9 @@ export function MapVisual({ v, res, fmt, cross, onCross, onPointMenu, onHoverPoi
   // diverging colours: red below zero, green above (the usual profit and loss map)
   const color = v.format.diverging ? theme.good : v.format.color ?? colorAt(0, v.format.palette ?? theme.dataColors);
   const empty = mix(theme.card, theme.foreground, 0.07);
-  const fillOf = (x: number | null, placed = false) => {
+  const fillOf = (x: number | null, placed = false, p?: Pt) => {
+    // a legend: the largest part's colour
+    if (p?.parts?.length) return partColor(p.parts[0].key);
     // no value to shade by: every place on the map in one colour, as Power BI does
     if (!hasSize && placed) return mix(theme.card, color, 0.6);
     if (x === null) return empty;
@@ -217,7 +242,12 @@ export function MapVisual({ v, res, fmt, cross, onCross, onPointMenu, onHoverPoi
   const enter = (p: Pt, e: React.MouseEvent) => {
     if (onHoverPoint) { onHoverPoint({ filters: filtersOf(p), label: p.name ?? p.label, x: e.clientX, y: e.clientY }); return; }
     if (v.format.tooltipPage) return;
-    show(e, [p.name && p.name.toLowerCase() !== p.label.toLowerCase() ? `${p.label} (${p.name})` : p.label, ...(hasSize ? [`${sizeLabel}: ${p.raw === null ? '(blank)' : fmt(p.raw)}`] : [])]);
+    show(e, [
+      p.name && p.name.toLowerCase() !== p.label.toLowerCase() ? `${p.label} (${p.name})` : p.label,
+      ...(hasSize ? [`${sizeLabel}: ${p.raw === null ? '(blank)' : fmt(p.raw)}`] : []),
+      ...(p.parts ?? []).slice(0, 6).map(x => `${x.label}: ${hasSize ? fmt(x.value) : x.value.toLocaleString()}`),
+      ...tipFields.map((f, i) => `${model.fieldLabel(f)}: ${p.tips?.[i] == null ? '(blank)' : formatValue(p.tips[i], model.fieldFormat(f) ?? '#,##0.##').text}`),
+    ]);
   };
   const menu = (p: Pt, e: React.MouseEvent) => { if (!onPointMenu || !filtersOf(p).length) return; e.preventDefault(); onPointMenu({ filters: filtersOf(p), label: p.label, x: e.clientX, y: e.clientY }); };
   const maxR = Math.max(8, Math.min(28, Math.min(size.w, size.h) / 15)) * ((v.format.bubbleScale ?? 100) / 100);
@@ -246,7 +276,7 @@ export function MapVisual({ v, res, fmt, cross, onCross, onPointMenu, onHoverPoi
             {paths.map(({ s, d }) => {
               // states, provinces and cities sit on the countries, which are only the background then
               const p = mode === 'country' || mode === 'usState' ? byPlace.get(s.id) : undefined;
-              const fill = v.type === 'filledMap' && !bubbles ? fillOf(p ? p.value : null, !!p) : mix(theme.card, theme.foreground, 0.08);
+              const fill = v.type === 'filledMap' && !bubbles ? fillOf(p ? p.value : null, !!p, p) : mix(theme.card, theme.foreground, 0.08);
               return (
                 <path key={s.id + d.length} d={d} fill={fill} stroke={v.type === 'filledMap' ? theme.card : mix(theme.card, theme.foreground, 0.22)} strokeWidth={0.7} vectorEffect="non-scaling-stroke"
                   opacity={v.type === 'filledMap' && p && dimmed(p) ? 0.35 : 1} style={{ cursor: v.type === 'filledMap' && p ? 'pointer' : undefined }}
@@ -262,8 +292,8 @@ export function MapVisual({ v, res, fmt, cross, onCross, onPointMenu, onHoverPoi
               const tiny = fit && Math.max(s.box[2] - s.box[0], s.box[3] - s.box[1]) * fit.k * zoom.k < 5;
               return (
                 <g key={s.id} opacity={dimmed(p) ? 0.35 : 1} style={{ cursor: 'pointer' }}>
-                  <path d={d} fill={fillOf(p.value, true)} stroke={theme.card} strokeWidth={0.6} vectorEffect="non-scaling-stroke" {...handlers} />
-                  {tiny && fit && <circle cx={s.center[0] * fit.k + fit.dx} cy={s.center[1] * fit.k + fit.dy} r={3.5 / zoom.k} fill={fillOf(p.value, true)} stroke={theme.card} strokeWidth={1} vectorEffect="non-scaling-stroke" {...handlers} />}
+                  <path d={d} fill={fillOf(p.value, true, p)} stroke={theme.card} strokeWidth={0.6} vectorEffect="non-scaling-stroke" {...handlers} />
+                  {tiny && fit && <circle cx={s.center[0] * fit.k + fit.dx} cy={s.center[1] * fit.k + fit.dy} r={3.5 / zoom.k} fill={fillOf(p.value, true, p)} stroke={theme.card} strokeWidth={1} vectorEffect="non-scaling-stroke" {...handlers} />}
                 </g>
               );
             })}
@@ -273,8 +303,24 @@ export function MapVisual({ v, res, fmt, cross, onCross, onPointMenu, onHoverPoi
               const c = centerOf(p);
               if (!c) return null;
               const neg = (p.value ?? 0) < 0;
+              const r0 = radius(p) / zoom.k;
+              if (p.parts && p.parts.length > 1) {
+                const sum = p.parts.reduce((a, x) => a + Math.max(0, x.value), 0) || 1;
+                let a0 = -Math.PI / 2;
+                return (
+                  <g key={p.key} opacity={dimmed(p) ? 0.25 : 0.85} style={{ cursor: 'pointer' }} onClick={e => click(p, e.ctrlKey || e.metaKey)} onMouseMove={e => enter(p, e)} onContextMenu={e => menu(p, e)}>
+                    {p.parts.map(x => {
+                      const a1 = a0 + (Math.max(0, x.value) / sum) * Math.PI * 2;
+                      const large = a1 - a0 > Math.PI ? 1 : 0;
+                      const d = `M${c[0]},${c[1]} L${c[0] + r0 * Math.cos(a0)},${c[1] + r0 * Math.sin(a0)} A${r0},${r0} 0 ${large} 1 ${c[0] + r0 * Math.cos(a1)},${c[1] + r0 * Math.sin(a1)} Z`;
+                      a0 = a1;
+                      return <path key={x.key} d={d} fill={partColor(x.key)} stroke={theme.card} strokeWidth={0.5} vectorEffect="non-scaling-stroke" />;
+                    })}
+                  </g>
+                );
+              }
               return (
-                <circle key={p.key} cx={c[0]} cy={c[1]} r={radius(p) / zoom.k} fill={neg ? theme.bad : color} fillOpacity={dimmed(p) ? 0.15 : 0.6} stroke={theme.card} strokeWidth={1} vectorEffect="non-scaling-stroke"
+                <circle key={p.key} cx={c[0]} cy={c[1]} r={r0} fill={p.parts?.length ? partColor(p.parts[0].key) : neg ? theme.bad : color} fillOpacity={dimmed(p) ? 0.15 : 0.6} stroke={theme.card} strokeWidth={1} vectorEffect="non-scaling-stroke"
                   style={{ cursor: 'pointer' }} onClick={e => click(p, e.ctrlKey || e.metaKey)} onMouseMove={e => enter(p, e)} onContextMenu={e => menu(p, e)} />
               );
             })}
@@ -290,14 +336,21 @@ export function MapVisual({ v, res, fmt, cross, onCross, onPointMenu, onHoverPoi
       )}
       {fit && (
         <div className="pointer-events-none absolute bottom-1 left-2 right-2 flex items-center gap-2 text-[10px]" style={{ color: theme.muted }}>
-          {v.type === 'filledMap' && !bubbles && hasSize && vals.length > 0 && (
+          {seriesOn && (
+            <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+              <span className="font-medium">{model.fieldLabel(v.series!)}</span>
+              {res.seriesKeys.slice(0, 8).map(k => <span key={k.key} className="flex items-center gap-1"><span className="h-2 w-2 rounded-full" style={{ background: partColor(k.key) }} />{k.label}</span>)}
+              {res.seriesKeys.length > 8 && <span>+{res.seriesKeys.length - 8}</span>}
+            </span>
+          )}
+          {!seriesOn && v.type === 'filledMap' && !bubbles && hasSize && vals.length > 0 && (
             <>
               <span className="tabular-nums">{fmt(lo < 0 ? lo : Math.min(...vals))}</span>
               <span className="h-2 w-28 rounded-sm" style={{ background: lo < 0 ? `linear-gradient(to right, ${theme.bad}, ${mix(theme.card, color, 0.12)}, ${color})` : `linear-gradient(to right, ${mix(theme.card, color, 0.12)}, ${color})` }} />
               <span className="tabular-nums">{fmt(Math.max(...vals))}</span>
             </>
           )}
-          {bubbles && hasSize && vals.length > 0 && <span className="flex items-center gap-1"><svg width={18} height={18}><circle cx={9} cy={9} r={8} fill={color} fillOpacity={0.6} /></svg>{sizeLabel}, largest {fmt(hi > 0 ? hi : lo)}</span>}
+          {!seriesOn && bubbles && hasSize && vals.length > 0 && <span className="flex items-center gap-1"><svg width={18} height={18}><circle cx={9} cy={9} r={8} fill={color} fillOpacity={0.6} /></svg>{sizeLabel}, largest {fmt(hi > 0 ? hi : lo)}</span>}
           {v.type === 'filledMap' && mode === 'city' && <span>Cities have no outlines, so they are shown as dots.</span>}
           {missing.length > 0 && <span className="ml-auto truncate" title={missing.slice(0, 20).map(p => p.label).join(', ')}>{missing.length.toLocaleString()} not on the map ({missing.slice(0, 3).map(p => p.label).join(', ')}{missing.length > 3 ? ', …' : ''})</span>}
         </div>

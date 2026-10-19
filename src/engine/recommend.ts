@@ -180,6 +180,9 @@ export function recommendDashboards(wb: Workbook, model: Model): DashboardPlan[]
     if (avg && (cat2 ?? cat)) vis.push(mk({ type: 'bar', title: `${avg.label} by ${(cat2 ?? cat)!.label}`, category: [(cat2 ?? cat)!.ref], values: [avg.ref], sort: { by: 'value', dir: 'desc' }, layout: { x: 0, y: 0, w: 6, h: 7 }, format: { showLabels: true } }));
     const donut = small.find(d => d !== cat && d !== cat2 && d.distinct <= 6) ?? small.find(d => d !== cat && d.distinct <= 8);
     if (donut) vis.push(mk({ type: 'donut', title: `${valLabel} by ${donut.label}`, category: [donut.ref], values: [mainRef], layout: { x: 0, y: 0, w: 6, h: 7 }, format: { showLabels: true } }));
+    // where it happens: a map of the main place column (countries and states shaded, cities as bubbles)
+    const place0 = P.places[0] ?? (P.subPlaces ?? []).find(c => c.geo === 'area') ?? (P.subPlaces ?? [])[0];
+    if (place0) vis.push(mk({ type: place0.geo === 'city' ? 'map' : 'filledMap', title: `${valLabel} by ${place0.name.trim()}`, category: [{ table: F.id, column: place0.name }], values: [mainRef], layout: { x: 0, y: 0, w: 6, h: 8 } }));
     if (entities[0]) vis.push(mk({ type: 'table', title: `Top 10 ${entities[0].label} by ${valLabel}`, category: [entities[0].ref], values: [mainRef, ...values.filter(v => v !== main).slice(0, 3).map(v => v.ref)], sort: { by: 'value', dir: 'desc' }, topN: 10, layout: { x: 0, y: 0, w: 8, h: 8 }, format: { colorScale: true } }));
     vis.push(mk({ type: 'narrative', title: 'What the data says', category: [], values: [], layout: { x: 0, y: 0, w: 12, h: 8 } }));
     const usedRates = rates.filter(r => cards.includes(r));
@@ -413,8 +416,8 @@ export function recommendDashboards(wb: Workbook, model: Model): DashboardPlan[]
       plans.push({
         id: 'where', title: 'Where: map view', score: 88,
         summary: place ? `${valLabel} on a map of each ${kind}, with the leading places ranked.` : `Every point placed on a map by its latitude and longitude.`,
-        why: place ? `${where} holds ${kind === 'state' ? 'US states' : 'countries'}, so the numbers can be shown where they happen.` : `${F.name} has latitude and longitude (${coords!.lat.name}, ${coords!.lon.name}).`,
-        answers: place ? [`Which ${kind === 'state' ? 'states' : 'countries'} lead on ${valLabel}?`, `Where is ${valLabel} low?`, 'Click a place to filter everything else'] : ['Where are the points?', 'Which areas cluster together?'],
+        why: place ? `${where} holds ${kind === 'state' ? 'states or provinces' : kind === 'city' ? 'cities' : 'countries'}, so the numbers can be shown where they happen.` : `${F.name} has latitude and longitude (${coords!.lat.name}, ${coords!.lon.name}).`,
+        answers: place ? [`Which ${kind === 'state' ? 'states' : kind === 'city' ? 'cities' : 'countries'} lead on ${valLabel}?`, `Where is ${valLabel} low?`, 'Click a place to filter everything else'] : ['Where are the points?', 'Which areas cluster together?'],
         visuals: vis, measures: [],
       });
     }

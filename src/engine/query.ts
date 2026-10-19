@@ -1,7 +1,8 @@
 // Grouped queries for report visuals, and pivot tables.
 
 import { isError, type FieldRef, type VisualFilter, type Value, type PivotDef } from './types';
-import { Model, Acc, keyOf, BLANK_KEY, bigAnswers, type CatKey } from './model';
+import { Model, Acc, keyOf, BLANK_KEY, bigAnswers, makeConditionTest, type CatKey } from './model';
+import { relativeRange, todaySerial } from './relativeDates';
 import { naturalCompare } from './understand';
 import { bigColumnTotals } from './bigStats';
 import { fastGroups, fastTotal, fastMeasure, cachedResult, type FastValue } from './columnar';
@@ -84,19 +85,34 @@ export function enumerationBase(model: Model, dims: FieldRef[], values: FieldRef
 
 export { bigAnswers } from './model';
 
-/** A filter that narrows anything: picked values, a condition, or a Top N. */
-export const isActiveFilter = (f: VisualFilter) => !!(f.values || f.op || (f.topN && f.topN.n > 0 && f.topN.by));
+/** A filter that narrows anything: picked values, a condition, a relative date or a Top N. */
+export const isActiveFilter = (f: VisualFilter) => !!(f.values || f.op || f.rel || (f.topN && f.topN.n > 0 && f.topN.by));
+
+/** Filters that must be turned into plain ones before a query: Top N and relative dates. */
+/** A filter on a measure or a summarised column ("Sum of Sales") filters the visual's items by their value. */
+export const isValueFilter = (f: VisualFilter) => !!(f.field.measure || f.field.agg);
+const needsResolving = (f: VisualFilter) => !f.values && (!!f.topN || (!!f.rel && !f.op && !isValueFilter(f)));
+
+/** The latest date in a column (relative date filters can count from it instead of today). */
+function latestDate(model: Model, f: FieldRef): number | null {
+  const ds = f.table ? model.dataset(f.table) : null;
+  const idx = ds ? ds.headers.findIndex(h => h.toLowerCase() === (f.column ?? '').toLowerCase()) : -1;
+  let hi = -Infinity;
+  if (ds && idx >= 0) for (const x of ds.cols[idx]) if (typeof x === 'number' && x > hi) hi = x;
+  return hi > -Infinity ? Math.floor(hi) : null;
+}
 
 /**
  * Top N filters become plain value filters: the N values of the field with the highest (or
  * lowest) total of the ranking field, worked out under the other filters (not the visual's own
- * groups), the way Power BI does it.
+ * groups), the way Power BI does it. Relative date filters become a date range.
  */
 export function resolveTopNFilters(model: Model, filters: VisualFilter[]): VisualFilter[] {
-  if (!filters.some(f => f.topN && !f.values)) return filters;
-  const context = filters.filter(f => !f.topN && !f.group);
+  if (!filters.some(needsResolving)) return filters;
+  const context = filters.filter(f => !f.topN && !f.group).map(f => (f.rel && !f.op && !f.values ? resolveRelative(model, f) : f));
   return filters.map(f => {
-    if (!f.topN || f.values) return f;
+    if (!needsResolving(f)) return f;
+    if (!f.topN) return resolveRelative(model, f);
     const { n, by, bottom } = f.topN;
     if (!(n > 0) || !by || !f.field.table || !f.field.column) return { field: f.field };
     const res = runQuery(model, { category: [f.field], values: [by], filters: context, sort: { by: 'value', dir: bottom ? 'asc' : 'desc' }, topN: bottom ? -Math.round(n) : Math.round(n), maxGroups: 100000 });
@@ -104,10 +120,50 @@ export function resolveTopNFilters(model: Model, filters: VisualFilter[]): Visua
   });
 }
 
+function resolveRelative(model: Model, f: VisualFilter): VisualFilter {
+  const r = f.rel!;
+  const anchor = r.anchor === 'data' ? latestDate(model, f.field) ?? todaySerial() : todaySerial();
+  const { lo, hi } = relativeRange(r, anchor);
+  return { field: { table: f.field.table, column: f.field.column }, op: 'between', value: String(lo), value2: String(hi + 0.99999) };
+}
+
+/**
+ * A measure in a visual's filters ("Total Sales is greater than 1000") keeps the items of the
+ * visual's first field whose value passes, worked out under the other filters, as Power BI does.
+ * With nothing to group by, the visual shows nothing when its total fails.
+ */
+function resolveValueFilters(model: Model, input: QueryInput): QueryInput | null {
+  const vf = input.filters.filter(f => isValueFilter(f) && f.op);
+  const rest = input.filters.filter(f => !isValueFilter(f));
+  const cat = input.category[0];
+  const test = (f: VisualFilter) => {
+    const t1 = makeConditionTest(f.op!, f.value ?? '', f.value2);
+    const t2 = f.and ? makeConditionTest(f.and.op, f.and.value ?? '', f.and.value2) : null;
+    return (v: Value) => (t2 ? (f.and!.or ? t1(v) || t2(v) : t1(v) && t2(v)) : t1(v));
+  };
+  const out: VisualFilter[] = [...rest];
+  for (const f of vf) {
+    const ok = test(f);
+    if (!cat) {
+      const tot = runQuery(model, { category: [], values: [f.field], filters: rest });
+      if (!ok(tot.rows[0]?.values[0] ?? tot.totals[0] ?? null)) return null;
+      continue;
+    }
+    const res = runQuery(model, { category: [cat], values: [f.field], filters: rest, maxGroups: 100000 });
+    out.push({ field: cat, values: res.rows.filter(r => ok(r.values[0] ?? null)).map(r => r.keys[0]?.key).filter((k): k is string => k !== undefined) });
+  }
+  return { ...input, filters: out };
+}
+
 /** Run a visual query; results are kept per query until the data, measures or relationships change. */
 export function runQuery(model: Model, input: QueryInput): QueryResult {
   try {
-    if (input.filters.some(f => f.topN && !f.values)) input = { ...input, filters: resolveTopNFilters(model, input.filters) };
+    if (input.filters.some(needsResolving)) input = { ...input, filters: resolveTopNFilters(model, input.filters) };
+    if (input.filters.some(isValueFilter)) {
+      const next = resolveValueFilters(model, input);
+      if (!next) return { rows: [], totals: input.values.map(() => null), seriesKeys: [] };
+      input = next;
+    }
     const big = bigAnswers.lookup?.(model, input);
     if (big) return { ...big, rows: big.rows.slice(), totals: big.totals.slice(), seriesKeys: big.seriesKeys.slice() };
     if (!queryOptions.cache) return runQueryNow(model, input);
@@ -305,7 +361,7 @@ export interface PivotResult {
 }
 
 export function runPivot(model: Model, def: PivotDef): PivotResult {
-  if (def.filters.some(f => f.topN && !f.values)) def = { ...def, filters: resolveTopNFilters(model, def.filters) };
+  if (def.filters.some(needsResolving)) def = { ...def, filters: resolveTopNFilters(model, def.filters) };
   const empty: PivotResult = { rows: [], cols: [], cells: [] };
   const base = def.tableId;
   const ds = model.dataset(base);

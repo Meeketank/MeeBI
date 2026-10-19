@@ -172,6 +172,40 @@ describe('Power BI project (PBIP) validator', () => {
     expect(byMonth.filterConfig.filters[0].filter.Where[0].Condition.In.Values[0][0].Literal.Value).toBe('2024L');
   });
 
+  it('writes map wells, every filter kind and the analytics lines', () => {
+    const wb = richWorkbook();
+    const model = new Model(wb, new CalcEngine(wb));
+    const [S, C, P] = wb.tables;
+    const rev: FieldRef = { measure: wb.measures[0].id };
+    const f = (table: string, column: string, extra: Partial<FieldRef> = {}): FieldRef => ({ table, column, ...extra });
+    const base = { layout: { x: 0, y: 0, w: 6, h: 6 }, format: {} };
+    const visuals: Visual[] = [
+      { ...base, id: 'm1', type: 'map', title: 'Bubbles', category: [f(C.id, 'Region')], series: f(C.id, 'Segment'), values: [rev], tooltips: [f(S.id, 'Units', { agg: 'sum' })], filters: [
+        { field: f(C.id, 'Region'), op: 'begins', value: 'N', and: { op: 'contains', value: 'th', or: true } },
+        { field: f(P.id, 'Category'), topN: { n: 3, by: rev } },
+        { field: rev, op: 'gt', value: '100' },
+        { field: f(S.id, 'Date'), rel: { when: 'last', n: 6, unit: 'month' } },
+      ] },
+      { ...base, id: 'm2', type: 'filledMap', title: 'Shaded', category: [f(C.id, 'Region')], series: f(C.id, 'Segment'), values: [], filters: [] },
+      { ...base, id: 's1', type: 'scatter', title: 'Dots', category: [f(C.id, 'Customer')], values: [rev], secondary: [f(S.id, 'Units', { agg: 'sum' })], size: f(S.id, 'Units', { agg: 'avg' }), play: f(S.id, 'Date', { dateLevel: 'year' }), filters: [], format: { trend: true, ratioLine: true, symmetry: true, logX: true, logY: true } },
+    ];
+    const out = buildPowerBiProject(wb, model, { id: 'r', name: 'Maps', pages: [{ id: 'p', name: 'Maps', visuals, filters: [] }] }, ['#2a78d6']);
+    expect(validatePbip(out.entries).problems).toEqual([]);
+    const vs = out.entries.filter(e => e.path.endsWith('/visual.json')).map(e => JSON.parse(text(e)));
+    const map = vs.find(v => v.visual.visualType === 'map');
+    expect(Object.keys(map.visual.query.queryState).sort()).toEqual(['Category', 'Series', 'Size', 'Tooltips']);
+    const fs = map.filterConfig.filters;
+    expect(fs.map((x: { type: string }) => x.type)).toEqual(['Advanced', 'TopN', 'Advanced', 'RelativeDate']);
+    expect(fs[0].filter.Where[0].Condition.Or).toBeTruthy();
+    expect(fs[2].filter.Where[0].Condition.Comparison.Left.Measure.Property).toBe('Total Revenue');
+    expect(fs[3].filter.Where[0].Condition.Between.LowerBound.DateSpan).toBeTruthy();
+    const filled = vs.find(v => v.visual.visualType === 'filledMap');
+    expect(Object.keys(filled.visual.query.queryState).sort()).toEqual(['Category', 'Series']);
+    const sc = vs.find(v => v.visual.visualType === 'scatterChart');
+    expect(Object.keys(sc.visual.query.queryState)).toEqual(expect.arrayContaining(['Size', 'Play']));
+    expect(Object.keys(sc.visual.objects)).toEqual(expect.arrayContaining(['trend', 'ratioLine', 'symmetryShading', 'categoryAxis', 'valueAxis']));
+  });
+
   it('sorts a date axis in time order and keeps big tables inside the model', () => {
     const wb = sampleWorkbook();
     const S = wb.tables[0];
