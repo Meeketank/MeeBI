@@ -7,7 +7,7 @@ import {
   BarChart3,
   Plus, Trash2, Copy, MoreHorizontal, Printer, Sparkles, Filter, FilterX, TableProperties, Maximize2, Download, ArrowUp, ArrowDownToLine, MessageSquare, PanelRight, LayoutDashboard, Wand2, Lightbulb,
   Palette, MonitorPlay, ImageDown, FileDown, ArrowLeft, MessageCircle, EyeOff, Timer, Check,
-  Bookmark, Eye, Gauge as PerfIcon, Smartphone, ChevronDown, Calculator, FileText,
+  Bookmark, Eye, Gauge as PerfIcon, Smartphone, ChevronDown, Calculator, FileText, GripVertical, MoveRight,
 } from 'lucide-react';
 import { useStore, type CrossFilter } from '../../store/store';
 import { useUi } from '../../store/ui';
@@ -29,7 +29,7 @@ import { NO_DRILL, extraCsv } from './MoreVisuals';
 import { PY_VISUAL_SAMPLE, R_VISUAL_SAMPLE } from './ScriptVisual';
 import { ShowMeDialog } from './Recommend';
 import { ViewAsButton, useVisualExtras, DataPointTable } from './reportExtras';
-import { GALLERY, VISUAL_ICON, VISUAL_DND, FIELD_DND, ADD_VISUAL_EVENT, fieldVisual, addFieldTo, type AddVisualDetail } from './visualGallery';
+import { GALLERY, VISUAL_ICON, VISUAL_DND, FIELD_DND, VISUAL_MOVE_DND, ADD_VISUAL_EVENT, fieldVisual, addFieldTo, type AddVisualDetail } from './visualGallery';
 import { usePlayAxis } from './PlayAxis';
 import { ButtonFrame, ButtonFormat, SelectionPane, BookmarksPane, bookmarkItems, buttonText, BUTTON_PRESETS } from './ReportNav';
 import { useReportUi, usePerfProbe } from './perf';
@@ -82,6 +82,8 @@ export function ReportView() {
     return () => { window.removeEventListener('keydown', key); document.removeEventListener('fullscreenchange', fs); };
   }, [presenting]); // eslint-disable-line react-hooks/exhaustive-deps
   const [pageMenu, setPageMenu] = useState<{ x: number; y: number; id: string } | null>(null);
+  // the page tab a visual is being dragged over (to move it there), or 'new' for the New page button
+  const [dropTab, setDropTab] = useState<string | null>(null);
   // pages picked with Shift-click (a run) or Ctrl-click (one at a time), besides the open page
   const [pickedPages, setPickedPages] = useState<string[]>([]);
   const [showMe, setShowMe] = useState(false);
@@ -493,18 +495,25 @@ export function ReportView() {
             style={presenting ? { background: theme.card, borderColor: theme.border } : { background: '#f8fafc', borderColor: '#e2e8f0' }}>
             {shownPages.map(p => (
               <button type="button" key={p.id} data-page-id={p.id} aria-selected={p.id === page.id || picked.includes(p.id)}
+                onDragOver={e => { if (presenting || !e.dataTransfer.types.includes(VISUAL_MOVE_DND)) return; e.preventDefault(); e.dataTransfer.dropEffect = e.ctrlKey || e.altKey ? 'copy' : 'move'; if (dropTab !== p.id) setDropTab(p.id); }}
+                onDragLeave={() => setDropTab(t => (t === p.id ? null : t))}
+                onDrop={e => { const id = e.dataTransfer.getData(VISUAL_MOVE_DND); setDropTab(null); if (!id || presenting) return; e.preventDefault(); if (e.ctrlKey || e.altKey) s().copyVisualToPage(id, p.id); else if (p.id !== page.id) s().moveVisualToPage(id, p.id); }}
                 onClick={e => pickPage(e, p.id)} onContextMenu={e => { if (presenting) return; e.preventDefault(); if (!picked.includes(p.id)) setPickedPages([]); setPageMenu({ x: e.clientX, y: e.clientY, id: p.id }); }}
                 onDoubleClick={async () => { if (presenting) return; const n = await askText('Page name', p.name); if (n?.trim()) s().updateReport(report.id, r => ({ ...r, pages: r.pages.map(x => (x.id === p.id ? { ...x, name: n.trim() } : x)) }), 'Rename page'); }}
                 title={p.tooltip ? 'Tooltip page' : p.drillThrough ? 'Drill-through page' : p.hidden ? 'Hidden when presenting' : presenting ? undefined : 'Shift-click or Ctrl-click to pick several pages; Delete removes the picked pages'}
                 className={cx('flex shrink-0 items-center gap-1.5 whitespace-nowrap border-r px-4 text-[13px]', p.id === page.id ? 'font-semibold' : 'opacity-80 hover:opacity-100')}
-                style={{ borderColor: presenting ? theme.border : '#e2e8f0', color: p.id === page.id ? (presenting ? theme.accent : '#1d4ed8') : (presenting ? theme.muted : '#475569'), background: p.id === page.id ? (presenting ? theme.background : '#ffffff') : !presenting && picked.length > 1 && picked.includes(p.id) ? '#dbeafe' : undefined, boxShadow: p.id === page.id ? `inset 0 -2px 0 ${presenting ? theme.accent : '#2563eb'}` : undefined }}>
+                style={{ borderColor: presenting ? theme.border : '#e2e8f0', color: p.id === page.id ? (presenting ? theme.accent : '#1d4ed8') : (presenting ? theme.muted : '#475569'), outline: dropTab === p.id ? '2px dashed #2563eb' : undefined, outlineOffset: -3, background: dropTab === p.id ? '#dbeafe' : p.id === page.id ? (presenting ? theme.background : '#ffffff') : !presenting && picked.length > 1 && picked.includes(p.id) ? '#dbeafe' : undefined, boxShadow: p.id === page.id ? `inset 0 -2px 0 ${presenting ? theme.accent : '#2563eb'}` : undefined }}>
                 {p.tooltip && <MessageCircle className="h-3.5 w-3.5" />}
                 {p.drillThrough && <ArrowDownToLine className="h-3.5 w-3.5" />}
                 {p.hidden && <EyeOff className="h-3.5 w-3.5" />}
                 {p.name}
               </button>
             ))}
-            {!presenting && <button type="button" title="New page" onClick={() => s().addPage()} className="flex w-9 items-center justify-center text-slate-500 hover:bg-slate-200"><Plus className="h-4 w-4" /></button>}
+            {!presenting && <button type="button" title="New page (drop a visual here to move it to a new page)" onClick={() => s().addPage()}
+              onDragOver={e => { if (!e.dataTransfer.types.includes(VISUAL_MOVE_DND)) return; e.preventDefault(); e.dataTransfer.dropEffect = e.ctrlKey || e.altKey ? 'copy' : 'move'; if (dropTab !== 'new') setDropTab('new'); }}
+              onDragLeave={() => setDropTab(t => (t === 'new' ? null : t))}
+              onDrop={e => { const id = e.dataTransfer.getData(VISUAL_MOVE_DND); setDropTab(null); if (!id) return; e.preventDefault(); if (e.ctrlKey || e.altKey) s().copyVisualToPage(id, 'new'); else s().moveVisualToPage(id, 'new'); }}
+              className={cx('flex w-9 items-center justify-center text-slate-500 hover:bg-slate-200', dropTab === 'new' && 'bg-blue-100 text-blue-700')}><Plus className="h-4 w-4" /></button>}
             {presenting && <div className="flex-1" />}
             {presenting && !!report.bookmarks?.length && <Menu align="end" trigger={() => <span className="flex h-full items-center gap-1 px-3 text-xs" style={{ color: theme.muted }}><Bookmark className="h-3.5 w-3.5" />Bookmarks</span>} items={bookmarkItems(report)} />}
             {presenting && <button type="button" onClick={() => setMode('edit')} className="px-3 text-xs" style={{ color: theme.muted }}>{mode === 'kiosk' ? 'Kiosk mode' : 'Presenting'}: press Esc to exit</button>}
@@ -685,6 +694,16 @@ function VisualFrame({ v, page, report, selected, cross, presenting, drillFilter
     { label: 'Save as picture (PNG)', icon: <ImageDown className="h-4 w-4" />, onClick: () => picture('png') },
     { label: 'Save as picture (SVG)', icon: <ImageDown className="h-4 w-4" />, onClick: () => picture('svg') },
     { label: 'Duplicate', icon: <Copy className="h-4 w-4" />, onClick: () => s().addVisual({ ...v, id: undefined as unknown as string, layout: { ...v.layout, y: v.layout.y + v.layout.h } }) },
+    { label: 'Move to page', icon: <MoveRight className="h-4 w-4" />, submenu: [
+      ...report.pages.filter(p => p.id !== page.id).map(p => ({ label: p.name, onClick: () => { s().moveVisualToPage(v.id, p.id); } })),
+      ...(report.pages.length > 1 ? [{ divider: true as const }] : []),
+      { label: 'New page', icon: <Plus className="h-4 w-4" />, onClick: () => { s().moveVisualToPage(v.id, 'new'); } },
+    ] },
+    { label: 'Copy to page', icon: <Copy className="h-4 w-4" />, submenu: [
+      ...report.pages.filter(p => p.id !== page.id).map(p => ({ label: p.name, onClick: () => { s().copyVisualToPage(v.id, p.id); } })),
+      ...(report.pages.length > 1 ? [{ divider: true as const }] : []),
+      { label: 'New page', icon: <Plus className="h-4 w-4" />, onClick: () => { s().copyVisualToPage(v.id, 'new'); } },
+    ] },
     ...(v.type === 'slicer' ? slicerMenu(v, report) : [{ label: 'Put on all pages', icon: <Copy className="h-4 w-4" />, onClick: () => {
       const out = copyVisualToAllPages(report, v.id, () => newId('vz'));
       s().updateReport(report.id, () => out.report, 'Put visual on all pages');
@@ -734,6 +753,10 @@ function VisualFrame({ v, page, report, selected, cross, presenting, drillFilter
         {cross?.visualId === v.id && <button type="button" title="Clear the selection" onMouseDown={e => e.stopPropagation()} onClick={() => s().setCrossFilter(undefined)} className="no-print rounded px-1.5 text-[10px] font-medium hover:bg-black/5" style={{ color: theme.accent }}>Clear</button>}
         {!presenting && (
           <span className={cx('no-print flex transition-opacity md:opacity-0 md:group-hover:opacity-100', selected && 'md:opacity-100')} onMouseDown={e => e.stopPropagation()}>
+            {/* drag this to a page tab at the bottom to move the visual there (hold Ctrl to copy it) */}
+            <span draggable role="button" aria-label="Drag to a page tab to move this visual" title="Drag to a page tab to move this visual there (hold Ctrl to copy)"
+              onDragStart={e => { e.stopPropagation(); e.dataTransfer.setData(VISUAL_MOVE_DND, v.id); e.dataTransfer.setData('text/plain', title || VISUAL_LABEL[v.type]); e.dataTransfer.effectAllowed = 'copyMove'; }}
+              className="flex cursor-grab rounded p-1 hover:bg-black/5 active:cursor-grabbing" style={{ color: theme.muted }}><GripVertical className="h-3.5 w-3.5" /></span>
             {!['text', 'image', 'shape', 'slicer', 'table', 'matrix', 'decomposition', 'kpi', 'card', 'multiCard', 'gauge', 'qa'].includes(v.type) && <button type="button" title={tableView ? 'Show chart' : 'Show as table'} onClick={() => setTableView(t => !t)} className="rounded p-1 hover:bg-black/5" style={{ color: theme.muted }}><TableProperties className="h-3.5 w-3.5" /></button>}
             <Menu align="end" trigger={() => <span className="flex rounded p-1 hover:bg-black/5" style={{ color: theme.muted }}><MoreHorizontal className="h-3.5 w-3.5" /></span>} items={visualMenuItems.slice(1)} />
           </span>

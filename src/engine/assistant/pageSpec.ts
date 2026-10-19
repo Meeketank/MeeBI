@@ -15,9 +15,13 @@ import type { Model } from '../model';
 import type { Reply } from './types';
 import type { FieldRef, VisualType, Visual } from '../types';
 import { readMeasures, visualFor, chartNamed, type Build, type BuildVisual, type BuildMeasure, type BuildPage } from './measureAsk';
-import { contextOf, dateDim, dimOf, numberFormatOf, type Ctx, type Metric, type Dim } from './metrics';
+import { contextOf, calendarOf, dateDim, dimOf, numberFormatOf, type Ctx, type Metric, type Dim } from './metrics';
 
-const LINE = /^\s*(?:[-*•]|\d+[.)])?\s*([A-Za-z][A-Za-z0-9 &/%+-]{1,48}?)\s*:\s*(.+)$/;
+const LINE = /^\s*(?:[-*•]|\d+[.)])?\s*([A-Za-z][A-Za-z0-9 &/%+()-]{1,48}?)\s*(?::|\s[-\u2013\u2014=]\s|\s?[\u2013\u2014]\s?)\s*(.+)$/;
+/** "Page name: Sales Overview", "Title - Sales Overview" */
+const NAMED = /^\s*[-*•]?\s*(?:page\s*(?:name|title)?|title|dashboard\s*(?:name|title)?)\s*(?::|\s[-\u2013\u2014=]\s)\s*(.+?)\s*$/i;
+/** "on a new page called Sales Overview" */
+const CALLED = /\b(?:on|in|to)\s+(?:a\s+)?(?:new|fresh|separate|another)\s+(?:report\s+)?page\s+(?:called|named|titled)\s+["'\u201c]?([^"'\u201d\n.,;:]+?)["'\u201d]?\s*(?:[.,;:]|$)/im;
 const PAGE = /^\s*(?:page\s*\d+\s*(?:[-:\u2013\u2014]\s*)?)(.*)$/i;
 
 export interface SpecLine { kind: string; body: string }
@@ -29,6 +33,8 @@ export function specLines(text: string): { page?: string; lines: SpecLine[]; pag
   for (const raw of text.split(/\r?\n|(?<=\.)\s+(?=-\s)/)) {
     const ln = raw.trim();
     if (!ln) continue;
+    const nm = NAMED.exec(ln);
+    if (nm && !/^\s*page\s*\d/i.test(ln)) { if (!cur.page) cur.page = nm[1].replace(/^["'\u201c]|["'\u201d]$/g, ''); continue; }
     const pg = PAGE.exec(ln);
     if (pg && /^\s*page\s*\d/i.test(ln)) { if (cur.lines.length || cur.page) pages.push(cur); cur = { page: pg[1].trim() || undefined, lines: [] }; continue; }
     const m = LINE.exec(ln);
@@ -39,6 +45,9 @@ export function specLines(text: string): { page?: string; lines: SpecLine[]; pag
     else if (/^\s*[-*•]?\s*drill ?through page\b/i.test(ln) || /^\s*[-*•]?\s*(add\s+)?(a\s+)?tooltip (report )?page\b/i.test(ln)) cur.lines.push({ kind: /tooltip/i.test(ln) ? 'tooltip page' : 'drillthrough page', body: ln.replace(/^\s*[-*•]\s*/, '') });
   }
   if (cur.lines.length || cur.page) pages.push(cur);
+  // "put them on a new page called Overview"
+  const called = CALLED.exec(text);
+  if (called?.[1] && pages[0] && !pages[0].page) pages[0].page = called[1].trim();
   const all = pages.flatMap(p => p.lines);
   if (!all.length || (all.length < 2 && !pages.some(p => p.page))) return null;
   return { page: pages[0]?.page, lines: pages[0]?.lines ?? [], pages };
@@ -46,8 +55,8 @@ export function specLines(text: string): { page?: string; lines: SpecLine[]; pag
 
 function kindOf(label: string): VisualType | 'cards' | 'slicers' | 'drill' | 'tooltip' | null {
   const l = label.toLowerCase();
-  if (/\bkpi\s*cards?|\bcards\b/.test(l)) return 'cards';
-  if (/\bslicers?\b/.test(l)) return 'slicers';
+  if (/\bkpi\s*(cards?|tiles?)\b|\bkpis\b|\bcards?\b|\b(kpi|summary|headline)\s+(numbers|figures|tiles)\b/.test(l) && !/multi ?row/.test(l)) return 'cards';
+  if (/\bslicers?\b|^\s*filters?\s*$/.test(l)) return 'slicers';
   if (/drill ?through/.test(l)) return 'drill';
   if (/tooltip/.test(l)) return 'tooltip';
   if (/matrix|heat ?map/.test(l)) return 'matrix';
@@ -59,13 +68,20 @@ function fieldsIn(c: Ctx, body: string): FieldRef[] {
   const out: FieldRef[] = [];
   for (const part of body.split(/,|\band\b/i).map(x => x.trim()).filter(Boolean)) {
     const p = part.toLowerCase().replace(/[^a-z0-9 -]/g, '').trim();
-    if (/\byear\b/.test(p) && c.orderDate) { out.push({ table: c.tableId, column: c.orderDate.name, dateLevel: 'year' }); continue; }
-    if (/\bmonth\b/.test(p) && c.orderDate) { out.push({ table: c.tableId, column: c.orderDate.name, dateLevel: 'month' }); continue; }
-    if (/\bquarter\b/.test(p) && c.orderDate) { out.push({ table: c.tableId, column: c.orderDate.name, dateLevel: 'quarter' }); continue; }
+    const lvl = /\byear\b/.test(p) ? 'year' : /\bmonth\b/.test(p) ? 'month' : /\bquarter\b/.test(p) ? 'quarter' : undefined;
+    if (lvl && c.orderDate) { out.push(datePart(c, { table: c.tableId, column: c.orderDate.name, dateLevel: lvl })); continue; }
     const col = c.f.sheetCols.find(x => x.name.toLowerCase() === p) ?? c.f.sheetCols.find(x => x.name.toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ') === p.replace(/-/g, ' ')) ?? c.f.sheetCols.find(x => p.includes(x.name.toLowerCase()));
     if (col) out.push({ table: c.tableId, column: col.name });
   }
   return out;
+}
+
+/** A year or quarter of the order date, as the marked Calendar table's column when the order date is related to one. */
+function datePart(c: Ctx, f: FieldRef): FieldRef {
+  if (!c.calendar || !f.dateLevel || f.table !== c.tableId || f.column !== c.orderDate?.name) return f;
+  const want = f.dateLevel === 'year' ? /^(calendar\s*)?year$/i : f.dateLevel === 'quarter' ? /^(calendar\s*)?(quarter|qtr)$/i : null;
+  const col = want && c.calendar.headers.find(h => want.test(String(h).trim()));
+  return col ? { table: c.calendar.tableId, column: col } : f;
 }
 
 /** One measure per item of a list ("Total Sales, Profit Margin %, Sales YoY %"), each read on its own so one item's words never change another. */
@@ -93,6 +109,7 @@ function splitList(c: Ctx, body: string): { cols: FieldRef[]; rest: string } {
 }
 
 const mref = (m: Metric): FieldRef => ({ measure: `@${m.label}`, label: m.label });
+const fieldName = (f: FieldRef) => (f.dateLevel ? f.dateLevel.charAt(0).toUpperCase() + f.dateLevel.slice(1) : f.column ?? '');
 function addMeasures(into: BuildMeasure[], ms: Metric[]) {
   const visit = (m: Metric) => { if (into.some(x => x.name === m.label)) return; for (const d of m.deps) visit(d); into.push({ name: m.label, formula: m.dax, format: numberFormatOf(m.fmt), folder: m.time ? 'Time' : m.fmt === 'pct' ? 'Ratios' : 'KPIs' }); };
   for (const m of ms) visit(m);
@@ -103,7 +120,11 @@ function lineVisuals(c: Ctx, model: Model, ln: SpecLine, build: Build, words: st
   const kind = kindOf(ln.kind);
   const body = ln.body;
   const title = `${body.replace(/\s*\([^)]*\)\s*/g, ' ').replace(/\s+/g, ' ').trim()}`;
-  if (kind === 'slicers') return fieldsIn(c, body).map(f => ({ type: 'slicer', title: f.dateLevel ? 'Year' : f.column, category: [f], values: [], filters: [], format: { slicerStyle: f.dateLevel ? 'buttons' : 'dropdown' } } as BuildVisual));
+  if (kind === 'slicers') {
+    const fs = fieldsIn(c, body);
+    if (fs.length) words.push(`${fs.length} slicer${fs.length === 1 ? '' : 's'}: ${fs.map(fieldName).join(', ')}`);
+    return fs.map(f => ({ type: 'slicer', title: fieldName(f), category: [f], values: [], filters: [], format: { slicerStyle: f.dateLevel || /year|quarter/i.test(f.column ?? '') ? 'buttons' : 'dropdown' } } as BuildVisual));
+  }
   if (kind === 'cards') {
     const ms = eachMetric(c, model, body);
     addMeasures(build.measures, ms);
@@ -172,6 +193,8 @@ function lineVisuals(c: Ctx, model: Model, ln: SpecLine, build: Build, words: st
   if (/heat ?map/i.test(ln.kind) || /heat ?map|conditional/i.test(body)) v.format = { ...v.format, colorScale: true };
   const cf = /conditional formatting on ([^)]+)/i.exec(body);
   if (cf) { const target = readMeasures(cf[1], model, { ...c, scope: [], notes: [] })?.r.metrics[0]; if (target) v.format = { ...v.format, cfColumns: { [target.label]: 'scale' } }; }
+  v.category = v.category.map(f => datePart(c, f));
+  if (v.series) v.series = datePart(c, v.series);
   if (r.n && v.category[0] && ms[0]) { v.filters = [{ field: v.category[0], topN: { n: r.n, by: mref(ms[0]), bottom: r.dir === 'asc' } }]; v.sort = { by: 'value', dir: r.dir === 'asc' ? 'asc' : 'desc' }; }
   words.push(`${(VISUAL_WORDS[v.type] ?? v.type)} of ${ms.map(m => m.label).join(', ')}${dims.length ? ` by ${dims.map(d => d.label).join(' and ')}` : ''}`);
   return [v];
@@ -186,6 +209,8 @@ export function answerSpec(text: string, model: Model): Reply | null {
   if (!spec) return null;
   const c = contextOf(model, text);
   if (!c) return null;
+  // a marked date table on the order date: years and time measures come from it, as in a prepared model
+  c.calendar = calendarOf(c);
   const build: Build = { tableId: c.tableId, measures: [], columns: [], visuals: [], pages: [] };
   const said: string[] = [];
   spec.pages.forEach((pg, n) => {
@@ -208,7 +233,7 @@ export function answerSpec(text: string, model: Model): Reply | null {
       }
       visuals.push(...lineVisuals(c, model, ln, build, words));
     }
-    if (n === 0) { build.visuals = visuals; build.page = pg.page; }
+    if (n === 0) { build.visuals = visuals; build.page = pg.page ?? (visuals.length ? 'Dashboard' : undefined); }
     else if (visuals.length) build.pages!.push({ name: pg.page ?? `Page ${n + 1}`, visuals });
     build.pages!.push(...extra);
     if (words.length) said.push(`${pg.page ? `"${pg.page}": ` : ''}${words.join('; ')}`);
@@ -217,24 +242,43 @@ export function answerSpec(text: string, model: Model): Reply | null {
   for (const p of build.pages!) if (!p.visuals.some(v => v.layout)) layoutSpec(p.visuals);
   if (!build.visuals.length && !build.pages!.length) return null;
   const nV = build.visuals.length + build.pages!.reduce((t, p) => t + p.visuals.length, 0);
+  // measures the model already has are used as they are, not made again
+  const have = build.measures.filter(m => model.measureByName(m.name));
+  const fresh = build.measures.length - have.length;
+  const nPages = build.pages!.length + (build.visuals.length ? 1 : 0);
+  if (have.length) said.push(`Uses the measures already in the model: ${have.map(m => m.name).join(', ')}`);
+  if (fresh) said.push(`Makes ${fresh} new measure${fresh === 1 ? '' : 's'}: ${build.measures.filter(m => !have.includes(m)).map(m => `${m.name} = ${m.formula}`).join('; ')}`);
+  if (c.calendar) said.push(`Years and year on year measures use the ${c.calendar.name} table`);
   return {
-    text: `I read ${nV} visual${nV === 1 ? '' : 's'}${build.pages!.length ? ` on ${build.pages!.length + (build.visuals.length ? 1 : 0)} pages` : ''} with ${build.measures.length} measure${build.measures.length === 1 ? '' : 's'}. Press Build to make them in the report.`,
+    text: `I read ${nV} visual${nV === 1 ? '' : 's'}${nPages > 1 ? ` on ${nPages} pages` : build.page ? ` for a new page "${build.page}"` : ''} with ${fresh} new measure${fresh === 1 ? '' : 's'}${have.length ? ` and ${have.length} already in the model` : ''}. Press Build to make them in the report.`,
     points: said.map(s => s.charAt(0).toUpperCase() + s.slice(1) + '.'),
     followUps: [], confidence: 0.9, build,
   };
 }
 
-/** Cards along the top, slicers down the left, charts in a grid. */
-function layoutSpec(vs: BuildVisual[]) {
-  const cards = vs.filter(v => v.type === 'card' || v.type === 'multiCard' || v.type === 'kpi');
+/** Spread tiles over the 12 grid columns of a row (more rows when there are many): widths add up to the row. */
+function row(vs: BuildVisual[], y: number, h: number, most: number): number {
+  for (let at = 0; at < vs.length; at += most) {
+    const part = vs.slice(at, at + most);
+    const base = Math.floor(12 / part.length), extra = 12 - base * part.length;
+    let x = 0;
+    part.forEach((v, k) => { const w = base + (k < extra ? 1 : 0); v.layout = { x, y, w, h }; x += w; });
+    y += h;
+  }
+  return y;
+}
+
+/** Slicers in a filter bar along the top, cards in a row under it, then the charts two to a row. */
+export function layoutSpec(vs: BuildVisual[]) {
+  const cards = vs.filter(v => v.type === 'card' || v.type === 'multiCard' || v.type === 'kpi' || v.type === 'gauge');
   const slicers = vs.filter(v => v.type === 'slicer');
   const rest = vs.filter(v => !cards.includes(v) && !slicers.includes(v));
-  const left = slicers.length ? 2 : 0;
-  const cw = cards.length ? Math.max(2, Math.floor((12 - left) / cards.length)) : 0;
-  cards.forEach((v, k) => { v.layout = { x: left + k * cw, y: 0, w: cw, h: 3 }; });
-  slicers.forEach((v, k) => { v.layout = { x: 0, y: k * 4, w: 2, h: 4 }; });
-  const top = cards.length ? 3 : 0;
-  rest.forEach((v, k) => { const w = Math.floor((12 - left) / 2); v.layout = { x: left + (k % 2) * w, y: top + Math.floor(k / 2) * 8, w, h: 8 }; });
+  let y = row(slicers, 0, 2, 6);
+  y = row(cards, y, 3, 6);
+  rest.forEach((v, k) => {
+    const alone = k === rest.length - 1 && k % 2 === 0;
+    v.layout = { x: alone ? 0 : (k % 2) * 6, y: y + Math.floor(k / 2) * 8, w: alone ? 12 : 6, h: 8 };
+  });
 }
 
 export { dateDim, dimOf };

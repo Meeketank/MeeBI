@@ -49,6 +49,8 @@ export const GALLERY: { name: string; types: VisualType[] }[] = [
 
 /** Drag data of a gallery tile. */
 export const VISUAL_DND = 'application/x-meebi-visual';
+/** Drag data of a visual on the canvas taken to a page tab (its id): dropped on a tab it moves there. */
+export const VISUAL_MOVE_DND = 'application/x-meebi-visual-move';
 /** Drag data of a field from the field list (the same key the wells read). */
 export const FIELD_DND = 'application/x-meebi-field';
 /** Asks the report canvas to add a visual: `{ type, at?, fields? }`. */

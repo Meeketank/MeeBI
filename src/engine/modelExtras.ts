@@ -131,6 +131,12 @@ export function calcTableGrid(model: Model, dax: string): { grid: Raw[][]; forma
   });
   const formats: Record<string, string | undefined> = {};
   t.cols.forEach((c, j) => { if (c.table) { const col = model.column(c.table, c.source ?? c.column); if (col) formats[heads[j].toLowerCase()] = col.ds.formats[col.idx]; } });
+  // the days of CALENDAR / CALENDARAUTO are date serials: shown and typed as dates, so the table can be the date table
+  t.cols.forEach((c, j) => {
+    const k = heads[j].toLowerCase();
+    if (formats[k] || !/date/i.test(heads[j]) || !t.rows.length) return;
+    if (t.rows.every(r => typeof r[j] === 'number' && Number.isInteger(r[j]) && (r[j] as number) > 0 && (r[j] as number) < 2958466)) formats[k] = 'dd-mm-yyyy';
+  });
   const grid: Raw[][] = [heads, ...t.rows.map(r => r.map(v => (isError(v) ? v.code : v) as Raw))];
   return { grid, formats };
 }
