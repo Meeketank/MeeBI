@@ -1,0 +1,163 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: light;
+}
+
+html, body, #root { height: 100%; }
+body {
+  font-family: 'Inter Variable', 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  background: #ffffff;
+  color: #0f172a;
+  margin: 0;
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+input, textarea, select {
+  color-scheme: light;
+}
+code, kbd, .font-mono { font-family: 'JetBrains Mono', ui-monospace, monospace; }
+
+/* grid cells */
+.gc {
+  position: absolute;
+  box-sizing: border-box;
+  display: flex;
+  overflow: hidden;
+  padding: 0 4px 1px;
+  line-height: 1.25;
+  color: #111827;
+}
+.gh { box-sizing: border-box; user-select: none; }
+
+/* copy marquee */
+.marching {
+  background-image:
+    linear-gradient(90deg, #2563eb 50%, transparent 50%), linear-gradient(90deg, #2563eb 50%, transparent 50%),
+    linear-gradient(0deg, #2563eb 50%, transparent 50%), linear-gradient(0deg, #2563eb 50%, transparent 50%);
+  background-repeat: repeat-x, repeat-x, repeat-y, repeat-y;
+  background-size: 8px 2px, 8px 2px, 2px 8px, 2px 8px;
+  background-position: 0 0, 0 100%, 0 0, 100% 0;
+  animation: marching 0.6s linear infinite;
+}
+@keyframes marching { to { background-position: 8px 0, -8px 100%, 0 -8px, 100% 8px; } }
+
+::-webkit-scrollbar { width: 12px; height: 12px; }
+::-webkit-scrollbar-track { background: #f8fafc; }
+::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 6px; border: 3px solid #f8fafc; }
+::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+::-webkit-scrollbar-corner { background: #f8fafc; }
+
+/* react-grid-layout */
+.react-grid-item.react-grid-placeholder { background: #2563eb; opacity: 0.12; border-radius: 10px; }
+.react-grid-item > .react-resizable-handle { position: absolute; width: 16px; height: 16px; bottom: 2px; right: 2px; cursor: se-resize; }
+.react-grid-item > .react-resizable-handle::after {
+  content: ''; position: absolute; right: 4px; bottom: 4px; width: 6px; height: 6px;
+  border-right: 2px solid #94a3b8; border-bottom: 2px solid #94a3b8;
+}
+.react-grid-item { transition: none; }
+
+@media print {
+  @page { size: A4 landscape; margin: 10mm; }
+  body { overflow: visible; }
+  .no-print { display: none !important; }
+  .print-area { overflow: visible !important; height: auto !important; }
+  .react-grid-item > .react-resizable-handle { display: none; }
+}
+
+.no-scrollbar { scrollbar-width: none; }
+.no-scrollbar::-webkit-scrollbar { display: none; }
+
+/* touch devices: bigger hit targets, no double-tap zoom delay */
+@media (pointer: coarse) {
+  /* a finger held on a tab, button or chart opens its menu, not the phone's text selection or callout */
+  button, [role="button"], [role="tab"], canvas, svg { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+  button, [role="button"], a, select { touch-action: manipulation; }
+  /* the app is a fixed screen: a pinch or a swipe never slides or zooms the whole page,
+     the sheet and the report zoom themselves instead */
+  html, body { overscroll-behavior: none; touch-action: pan-x pan-y; }
+  #root { height: 100dvh; }
+}
+
+/* sheet printing: the printable table replaces the app while printing */
+.sheet-print { display: none; }
+body.printing-sheet .sheet-print {
+  display: block !important;
+  position: fixed !important;
+  top: 0 !important;
+  left: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  z-index: 50 !important;
+  background: #ffffff !important;
+  overflow: auto !important;
+}
+.sheet-print-table { border-collapse: collapse; table-layout: fixed; font: 13px 'Inter Variable', Inter, system-ui, sans-serif; color: #111827; }
+.sheet-print-table td { padding: 1px 4px; overflow: hidden; text-overflow: clip; line-height: 1.25; }
+.sheet-print-table th.ph { background: #f1f5f9; color: #475569; font-weight: 500; font-size: 11px; border: 1px solid #cbd5e1; text-align: center; }
+.sheet-print-table thead { display: table-header-group; }
+.sheet-print-table tr { break-inside: avoid; }
+@media print {
+  body.printing-sheet #root { display: none !important; }
+  /* the tour, toasts and any open menu are not part of the printout */
+  body.printing-sheet > *:not(.sheet-print) { display: none !important; }
+  body.printing-sheet .sheet-print {
+    position: static !important;
+    display: block !important;
+    width: 100% !important;
+    height: auto !important;
+    overflow: visible !important;
+    z-index: auto !important;
+  }
+  body.printing-sheet { overflow: visible !important; height: auto !important; }
+  html:has(body.printing-sheet), body.printing-sheet { height: auto !important; }
+}
+
+/* two overlaid range inputs make a dual-handle slider: only the thumbs take clicks */
+.range-thumb { -webkit-appearance: none; appearance: none; background: transparent; pointer-events: none; margin: 0; height: 20px; }
+.range-thumb::-webkit-slider-thumb { -webkit-appearance: none; pointer-events: auto; width: 16px; height: 16px; border-radius: 9999px; background: #fff; border: 2px solid #2563eb; cursor: grab; box-shadow: 0 1px 2px rgba(0,0,0,.2); }
+.range-thumb::-moz-range-thumb { pointer-events: auto; width: 14px; height: 14px; border-radius: 9999px; background: #fff; border: 2px solid #2563eb; cursor: grab; }
+.range-thumb::-webkit-slider-runnable-track { background: transparent; }
+.range-thumb::-moz-range-track { background: transparent; }
+
+/* ── motion ─────────────────────────────────────────────────────────────── */
+@keyframes anim-pop { from { opacity: 0; transform: scale(.96) translateY(-2px); } to { opacity: 1; transform: none; } }
+@keyframes anim-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes anim-rise { from { opacity: 0; transform: translateY(12px) scale(.985); } to { opacity: 1; transform: none; } }
+@keyframes anim-drawer-right { from { transform: translateX(100%); } to { transform: none; } }
+@keyframes anim-drawer-left { from { transform: translateX(-100%); } to { transform: none; } }
+@keyframes anim-toast { from { opacity: 0; transform: translateY(10px) scale(.98); } to { opacity: 1; transform: none; } }
+@keyframes anim-shimmer { from { background-position: -200% 0; } to { background-position: 200% 0; } }
+.anim-pop { animation: anim-pop .14s cubic-bezier(.2,.8,.2,1); }
+.anim-fade { animation: anim-fade .16s ease-out; }
+.anim-rise { animation: anim-rise .2s cubic-bezier(.2,.8,.2,1); }
+.anim-drawer-right { animation: anim-drawer-right .22s cubic-bezier(.2,.8,.2,1); }
+.anim-drawer-left { animation: anim-drawer-left .22s cubic-bezier(.2,.8,.2,1); }
+.anim-toast { animation: anim-toast .22s cubic-bezier(.2,.8,.2,1); }
+.anim-shimmer { background: linear-gradient(90deg, #f1f5f9 25%, #e2e8f0 50%, #f1f5f9 75%); background-size: 200% 100%; animation: anim-shimmer 1.2s linear infinite; }
+/* a visual being worked out: a soft shimmer shaped like the visual, in the report's own colours */
+.mb-skeleton { background: linear-gradient(90deg, color-mix(in srgb, currentColor 7%, transparent) 25%, color-mix(in srgb, currentColor 14%, transparent) 50%, color-mix(in srgb, currentColor 7%, transparent) 75%); background-size: 200% 100%; animation: anim-shimmer 1.3s linear infinite; color: #64748b; }
+@keyframes mb-progress { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
+.mb-progress { animation: mb-progress 1s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .anim-pop, .anim-fade, .anim-rise, .anim-drawer-right, .anim-drawer-left, .anim-toast, .anim-shimmer, .mb-skeleton, .mb-progress { animation: none !important; }
+}
+
+/* report themes: the canvas carries --rv-* colours; plain utility colours inside visuals follow them */
+.rv-themed .text-slate-900, .rv-themed .text-slate-800, .rv-themed .text-slate-700 { color: var(--rv-fg); }
+.rv-themed .text-slate-500, .rv-themed .text-slate-400 { color: var(--rv-muted); }
+.rv-themed .border-slate-200, .rv-themed .border-slate-300 { border-color: var(--rv-border); }
+.rv-themed .bg-blue-600 { background-color: var(--rv-accent); }
+.rv-themed .border-blue-600 { border-color: var(--rv-accent); }
+.rv-themed .accent-blue-600 { accent-color: var(--rv-accent); }
+.rv-themed .range-thumb::-webkit-slider-thumb { border-color: var(--rv-accent); }
+.rv-dark select, .rv-dark input:not([type=checkbox]):not([type=range]) { background-color: var(--rv-card); color: var(--rv-fg); }
+.rv-dark .hover\:bg-slate-50:hover, .rv-dark .hover\:bg-slate-100:hover { background-color: rgba(255,255,255,.07); }
+.rv-dark .bg-white { background-color: var(--rv-card); }
+.rv-themed .bg-blue-600.text-white { color: var(--rv-card); }
+
+/* kiosk mode: a thin bar fills until the next page */
+@keyframes kiosk-progress { from { width: 0; } to { width: 100%; } }
+.kiosk-progress { animation-name: kiosk-progress; animation-timing-function: linear; animation-fill-mode: forwards; }

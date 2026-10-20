@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <!-- /recents/ or /recents/anything would load the app's files from the wrong folder: any path from /recents on becomes /recents first -->
+    <script>(function(){var p=location.pathname,q=/(^|\/)recents?(\/|$)/i.test(p)?'/recents':p;if(q!==p)history.replaceState(null,'',q+location.search+location.hash);})();</script>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
+    <meta name="color-scheme" content="light" />
+    <title>MeeBI by Meeket Tank | Free AI analytics, spreadsheets and BI reports</title>
+    <meta name="description" content="MeeBI by Meeket Tank is a free AI analytics app: spreadsheets, pivots, data models, DAX, dashboards and reports in one place. Ask questions about your data in plain English. Works offline in the browser, on iPhone and on Windows." />
+    <meta name="keywords" content="MeeBI, Meeket Tank, Meeket, analytics AI, AI data analysis, business intelligence, BI tool, spreadsheet, Excel alternative, Power BI alternative, Tableau alternative, Google Sheets alternative, dashboards, pivot tables, DAX, data model, offline analytics" />
+    <meta name="author" content="Meeket Tank" />
+    <meta name="application-name" content="MeeBI" />
+    <meta name="robots" content="index, follow, max-image-preview:large" />
+    <link rel="canonical" href="https://meebi.meeket.in/" />
+
+    <!-- link previews on LinkedIn, WhatsApp, Facebook, X and others -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="MeeBI by Meeket Tank" />
+    <meta property="og:title" content="MeeBI by Meeket Tank | Free AI analytics, spreadsheets and BI reports" />
+    <meta property="og:description" content="Spreadsheets, pivots, data models, dashboards and reports in one free app. Ask your data questions in plain English." />
+    <meta property="og:url" content="https://meebi.meeket.in/" />
+    <meta property="og:image" content="https://meebi.meeket.in/icon-512.png" />
+    <meta property="og:image:width" content="512" />
+    <meta property="og:image:height" content="512" />
+    <meta property="og:image:alt" content="MeeBI logo" />
+    <meta property="og:locale" content="en_US" />
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content="MeeBI by Meeket Tank | Free AI analytics" />
+    <meta name="twitter:description" content="Spreadsheets, pivots, data models, dashboards and reports in one free app. Ask your data questions in plain English." />
+    <meta name="twitter:image" content="https://meebi.meeket.in/icon-512.png" />
+
+    <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="./icon-192.png" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <meta name="theme-color" content="#2563eb" />
+    <!-- iPhone and iPad: opens full screen from the home screen, like an app -->
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="MeeBI" />
+    <link rel="apple-touch-icon" sizes="512x512" href="./icon-512.png" />
+
+    <!-- tells search engines who makes MeeBI and what it is, for the brand result and app listing -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "Organization",
+            "@id": "https://meebi.meeket.in/#org",
+            "name": "Meeket Tank",
+            "alternateName": ["Meeket", "MeeketTank"],
+            "url": "https://meebi.meeket.in/",
+            "logo": "https://meebi.meeket.in/icon-512.png"
+          },
+          {
+            "@type": "WebSite",
+            "@id": "https://meebi.meeket.in/#site",
+            "name": "MeeBI",
+            "alternateName": "MeeBI by Meeket Tank",
+            "url": "https://meebi.meeket.in/",
+            "publisher": { "@id": "https://meebi.meeket.in/#org" }
+          },
+          {
+            "@type": "SoftwareApplication",
+            "name": "MeeBI",
+            "url": "https://meebi.meeket.in/",
+            "applicationCategory": "BusinessApplication",
+            "applicationSubCategory": "Business intelligence and data analytics",
+            "operatingSystem": "Web, Windows, iOS, Android",
+            "description": "Free AI analytics app with spreadsheets, pivots, data models, DAX measures, dashboards and reports. Ask questions about your data in plain English, offline.",
+            "image": "https://meebi.meeket.in/icon-512.png",
+            "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+            "publisher": { "@id": "https://meebi.meeket.in/#org" },
+            "featureList": [
+              "Spreadsheet with Excel formulas and .xlsx import and export",
+              "Ask questions about your data in plain English",
+              "Automatic insights, pivots and dashboards",
+              "Data model with relationships and DAX measures",
+              "Interactive report pages with slicers and drill down",
+              "Power Query style data steps and connectors",
+              "Finance tools: templates, Solver, scenarios and data tables",
+              "Offline Python with pandas",
+              "Works offline in the browser, on iPhone and as a Windows app"
+            ]
+          }
+        ]
+      }
+    </script>
+  </head>
+  <body>
+    <div id="root">
+      <!-- Shown while the app loads, preserving rich SEO semantics and providing an innovative designer loading experience -->
+      <style>
+        @keyframes meebi-pulse {
+          0%, 100% { transform: scale(1); opacity: 0.95; }
+          50% { transform: scale(1.04); opacity: 1; filter: drop-shadow(0 0 24px rgba(59, 130, 246, 0.6)); }
+        }
+        @keyframes meebi-bar {
+          0% { transform: translateX(-100%); }
+          50% { transform: translateX(20%); }
+          100% { transform: translateX(110%); }
+        }
+        @keyframes meebi-shimmer {
+          0% { background-position: -200% 0; }
+          100% { background-position: 200% 0; }
+        }
+        .meebi-loader-wrap {
+          min-height: 100vh;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          padding: 24px;
+          background: radial-gradient(circle at 50% 20%, #eff6ff 0%, #f8fafc 60%, #e2e8f0 100%);
+          font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+          box-sizing: border-box;
+        }
+        .meebi-card {
+          width: 100%;
+          max-width: 580px;
+          background: rgba(255, 255, 255, 0.88);
+          backdrop-filter: blur(24px);
+          -webkit-backdrop-filter: blur(24px);
+          border-radius: 28px;
+          padding: 44px 36px 36px;
+          box-shadow: 0 25px 60px -15px rgba(30, 58, 138, 0.15), 0 0 0 1px rgba(255, 255, 255, 0.9) inset, 0 1px 3px rgba(0, 0, 0, 0.05);
+          text-align: center;
+          position: relative;
+          overflow: hidden;
+        }
+        .meebi-card::before {
+          content: "";
+          position: absolute;
+          top: 0; left: 0; right: 0; height: 4px;
+          background: linear-gradient(90deg, #3b82f6, #8b5cf6, #06b6d4, #3b82f6);
+          background-size: 200% 100%;
+          animation: meebi-shimmer 3s linear infinite;
+        }
+        .meebi-badge {
+          display: inline-flex;
+          align-items: center;
+          gap: 7px;
+          background: #eff6ff;
+          border: 1px solid #bfdbfe;
+          border-radius: 9999px;
+          padding: 5px 14px;
+          font-size: 11.5px;
+          font-weight: 600;
+          color: #1d4ed8;
+          letter-spacing: 0.02em;
+          text-transform: uppercase;
+          margin-bottom: 20px;
+        }
+        .meebi-dot {
+          width: 7px;
+          height: 7px;
+          border-radius: 50%;
+          background: #10b981;
+          box-shadow: 0 0 8px #10b981;
+          display: inline-block;
+        }
+        .meebi-icon-box {
+          width: 72px;
+          height: 72px;
+          margin: 0 auto 20px;
+          border-radius: 20px;
+          background: linear-gradient(135deg, #2563eb 0%, #7c3aed 100%);
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          color: #ffffff;
+          box-shadow: 0 12px 28px -6px rgba(37, 99, 235, 0.45);
+          animation: meebi-pulse 3s ease-in-out infinite;
+        }
+        .meebi-title {
+          font-size: 32px;
+          font-weight: 800;
+          letter-spacing: -0.03em;
+          margin: 0 0 6px;
+          background: linear-gradient(135deg, #0f172a 30%, #2563eb 85%, #7c3aed 100%);
+          -webkit-background-clip: text;
+          -webkit-text-fill-color: transparent;
+        }
+        .meebi-subtitle {
+          font-size: 14.5px;
+          font-weight: 500;
+          color: #64748b;
+          margin: 0 0 14px;
+        }
+        .meebi-desc {
+          font-size: 13.5px;
+          color: #475569;
+          line-height: 1.55;
+          margin: 0 auto 24px;
+          max-width: 460px;
+        }
+        .meebi-chips {
+          display: flex;
+          flex-wrap: wrap;
+          justify-content: center;
+          gap: 7px;
+          margin-bottom: 28px;
+        }
+        .meebi-chip {
+          display: inline-flex;
+          align-items: center;
+          gap: 5px;
+          font-size: 11.5px;
+          font-weight: 500;
+          color: #334155;
+          background: #f1f5f9;
+          border: 1px solid #e2e8f0;
+          border-radius: 8px;
+          padding: 4px 10px;
+        }
+        .meebi-progress-container {
+          width: 100%;
+          height: 6px;
+          background: #e2e8f0;
+          border-radius: 9999px;
+          overflow: hidden;
+          position: relative;
+          margin-bottom: 16px;
+        }
+        .meebi-progress-bar {
+          position: absolute;
+          top: 0;
+          bottom: 0;
+          width: 50%;
+          background: linear-gradient(90deg, #2563eb, #8b5cf6, #06b6d4);
+          border-radius: 9999px;
+          animation: meebi-bar 1.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+        }
+        .meebi-foot {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          font-size: 12px;
+          color: #94a3b8;
+          padding-top: 4px;
+        }
+        .meebi-foot a {
+          color: #2563eb;
+          text-decoration: none;
+          font-weight: 600;
+          transition: color 0.15s ease;
+        }
+        .meebi-foot a:hover {
+          color: #1d4ed8;
+          text-decoration: underline;
+        }
+      </style>
+      <div class="meebi-loader-wrap">
+        <main class="meebi-card">
+          <div class="meebi-badge">
+            <span class="meebi-dot"></span>
+            Enterprise AI Analytics Engine
+          </div>
+
+          <div class="meebi-icon-box" aria-hidden="true">
+            <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3 3v18h18"/>
+              <path d="m19 9-5 5-4-4-3 3"/>
+              <circle cx="19" cy="9" r="2" fill="currentColor"/>
+            </svg>
+          </div>
+
+          <h1 class="meebi-title">MeeBI</h1>
+          <div class="meebi-subtitle">by Meeket Tank</div>
+
+          <p class="meebi-desc">
+            Free AI analytics: spreadsheets, pivots, data models, dashboards and reports in one unified app. Ask your data questions in plain English.
+          </p>
+
+          <div class="meebi-chips" aria-label="Key features">
+            <span class="meebi-chip">📊 Spreadsheets</span>
+            <span class="meebi-chip">⚡ Power Pivot &amp; DAX</span>
+            <span class="meebi-chip">📈 Interactive Dashboards</span>
+            <span class="meebi-chip">🔒 100% Offline &amp; Private</span>
+          </div>
+
+          <div class="meebi-progress-container" role="progressbar" aria-label="Loading MeeBI Engine">
+            <div class="meebi-progress-bar"></div>
+          </div>
+
+          <div class="meebi-foot">
+            <span>Preparing offline analytics workspace…</span>
+            <a href="./about">What is MeeBI? →</a>
+          </div>
+        </main>
+      </div>
+    </div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

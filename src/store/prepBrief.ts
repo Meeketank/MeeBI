@@ -1,0 +1,740 @@
+// Does a data preparation brief (engine/prepBrief.ts reads it) with the store's own actions, the
+// way Power Query and the Data view would: load and rename the query, set data types, remove and
+// trim columns, set Summarize by and Sort by column, build the calendar from its DAX, mark it as the
+// date table, relate it, make the hierarchies and the measures. Facts the brief states about the
+// data are checked against the data. Every step is reported, including what could not be done and why.
+// The whole brief is one undo step.
+
+import { useStore } from './store';
+import type { ColumnDataType, ColumnSummarize, Measure, Raw, Report, Table, Value } from '../engine/types';
+import { isError } from '../engine/types';
+import { newId } from '../engine/address';
+import { matchHeaders, dataBlock } from '../macros/block';
+import { calcTableGrid } from '../engine/modelExtras';
+import { formatValue } from '../engine/format';
+import { planBrief, describeAction, monthSerial, checkWords, type PrepAction, type PrepCheck, type PrepPlan } from '../engine/prepBrief';
+
+export type PrepStatus = 'done' | 'same' | 'checked' | 'noted' | 'failed';
+export interface PrepItem { status: PrepStatus; text: string }
+export interface PrepReport { items: PrepItem[]; lines: string[]; done: number; failed: number; addedTo?: string }
+
+export const PREP_TITLE = 'Data preparation';
+const LABEL: Record<PrepStatus, string> = { done: 'Done', same: 'Already so', checked: 'Checked', noted: 'Noted', failed: 'Not done' };
+
+const st = () => useStore.getState();
+const DATE_FMT = 'dd-mm-yyyy';
+const fmtN = (n: number) => n.toLocaleString('en-US');
+const day = (serial: number) => formatValue(serial, 'd mmm yyyy').text;
+const monthOf = (serial: number) => formatValue(serial, 'mmm yyyy').text;
+const plural = (n: number, one: string, many = `${one}s`) => `${fmtN(n)} ${n === 1 ? one : many}`;
+
+/** The plan for this text, when it reads as a data preparation brief. */
+export function isPrepBrief(text: string): PrepPlan | null {
+  try { return planBrief(text); } catch { return null; }
+}
+
+/** What the brief will do, step by step (for the preview before running). */
+export function previewBrief(text: string): string[] {
+  const plan = isPrepBrief(text);
+  return plan ? plan.steps.filter(s => s.action.kind !== 'note').map(s => describeAction(s.action)) : [];
+}
+
+interface Ctx { subject?: string; items: Map<number, PrepItem[]>; defs: { name: string; dax: string; table: boolean }[] }
+
+function tableByName(name: string | undefined): Table | undefined {
+  if (!name) return undefined;
+  const ts = st().wb.tables;
+  const n = name.trim().replace(/^'|'$/g, '').toLowerCase();
+  return ts.find(t => t.name.toLowerCase() === n)
+    ?? ts.find(t => st().wb.sheets.find(s => s.id === t.sheetId)?.name.toLowerCase() === n && ts.filter(x => x.sheetId === t.sheetId).length === 1)
+    ?? ts.find(t => t.name === matchHeaders(n, ts.map(x => x.name))[0]);
+}
+const headersOf = (t: Table) => st().model.dataset(t.id)?.headers ?? [];
+
+/** A column given loosely ("order dates", "Orders[Order Date]", "the Product Name column"). */
+function columnIn(t: Table | undefined, phrase: string): { table: Table; column: string } | null {
+  const ref = /^'?(.+?)'?\s*\[(.+)\]$/.exec(phrase.trim());
+  if (ref) { const tt = tableByName(ref[1]); if (!tt) return null; return columnIn(tt, ref[2]); }
+  const want = phrase.trim().replace(/^(?:the|a|an)\s+/i, '').replace(/\s+columns?$/i, '');
+  const tables = t ? [t] : st().wb.tables;
+  for (const tt of tables) {
+    const hs = headersOf(tt);
+    const exact = hs.find(h => h.toLowerCase() === want.toLowerCase()) ?? hs.find(h => h.trim().toLowerCase() === want.toLowerCase());
+    if (exact) return { table: tt, column: exact };
+  }
+  // "order dates" is the Order Date column
+  const singular = want.replace(/ies$/i, 'y').replace(/(?<!s)s$/i, '');
+  for (const w of [want, singular]) for (const tt of tables) {
+    const hs = headersOf(tt);
+    const exact = hs.find(h => h.toLowerCase() === w.toLowerCase());
+    if (exact) return { table: tt, column: exact };
+    const hit = matchHeaders(w, hs)[0];
+    if (hit) return { table: tt, column: hit };
+  }
+  return null;
+}
+
+const NUMBERS: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
+
+/** The columns a phrase names: a list, or "the three dates" / "all date columns". */
+function columnsFor(t: Table, phrase: string): { found: string[]; missing: string[]; note?: string } {
+  const p = phrase.trim().replace(/^(?:the|all\s+(?:the\s+)?)\s*/i, '');
+  const group = /^(?:(\w+)\s+)?(date|number|numeric|text)\s*(?:columns|fields|dates)?$|^(?:(\w+)\s+)?dates$/i.exec(p);
+  if (group) {
+    const ds = st().model.dataset(t.id);
+    const kind = (group[2] ?? 'date').toLowerCase();
+    const want = kind === 'number' || kind === 'numeric' ? 'number' : kind === 'text' ? 'text' : 'date';
+    const cols = (ds?.headers ?? []).filter((h, i) => ds!.types[i] === want || (want === 'date' && /\bdate\b/i.test(h) && ds!.types[i] !== 'text'));
+    const nWord = (group[1] ?? group[3] ?? '').toLowerCase();
+    const n = NUMBERS[nWord] ?? (Number(nWord) || 0);
+    return { found: cols, missing: [], note: n && n !== cols.length ? `the brief says ${n}, the data has ${cols.length}` : undefined };
+  }
+  const found: string[] = [], missing: string[] = [];
+  for (const name of p.split(/\s*,\s*(?:and\s+|&\s+)?|\s+(?:and|&)\s+/i).map(x => x.trim()).filter(Boolean)) {
+    const c = columnIn(t, name);
+    if (c) found.push(c.column); else missing.push(name);
+  }
+  return { found, missing };
+}
+
+function setTable(id: string, fn: (t: Table) => Table, label: string) {
+  st().commit(label, wb => ({ ...wb, tables: wb.tables.map(t => (t.id === id ? fn(t) : t)) }));
+}
+
+/** The table most steps are about: the one loaded or renamed, else the biggest that is not a calendar. */
+function subjectOf(ctx: Ctx): Table | undefined {
+  const t = tableByName(ctx.subject);
+  if (t) return t;
+  const ts = st().wb.tables.filter(x => !x.dateTable && !x.calcTable);
+  return ts.sort((a, b) => (b.endRow - b.headerRow) - (a.endRow - a.headerRow))[0];
+}
+
+const colValues = (t: Table, column: string): Value[] => {
+  const ds = st().model.dataset(t.id);
+  const i = ds?.headers.findIndex(h => h.toLowerCase() === column.toLowerCase()) ?? -1;
+  return i >= 0 ? ds!.cols[i] : [];
+};
+const keyOf = (v: Value) => (v === null || v === '' ? '' : isError(v) ? '' : typeof v === 'string' ? v.trim().toLowerCase() : String(v));
+
+/** How many values of `a` go with more than one value of `b`. */
+function manyTo(t: Table, a: string, b: string): { values: number; shared: number; example?: string } {
+  const av = colValues(t, a), bv = colValues(t, b);
+  const seen = new Map<string, Set<string>>();
+  const label = new Map<string, string>();
+  for (let i = 0; i < av.length; i++) {
+    const k = keyOf(av[i]); if (!k) continue;
+    if (!seen.has(k)) { seen.set(k, new Set()); label.set(k, String(av[i]).trim()); }
+    seen.get(k)!.add(keyOf(bv[i]));
+  }
+  const shared = [...seen.entries()].filter(([, s]) => s.size > 1);
+  return { values: seen.size, shared: shared.length, example: shared[0] ? label.get(shared[0][0]) : undefined };
+}
+
+// ── the steps ───────────────────────────────────────────────────────────
+
+function doLoad(a: Extract<PrepAction, { kind: 'load' }>, ctx: Ctx): PrepItem {
+  const s = st();
+  const t = tableByName(a.source);
+  if (t) {
+    ctx.subject = t.name;
+    const ds = s.model.dataset(t.id);
+    const q = (s.wb.queries ?? []).find(x => x.tableId === t.id);
+    return { status: 'same', text: `${a.source} is loaded${q ? ` by the query ${q.name}` : ''} as the table ${t.name}: ${plural(ds?.rowCount ?? 0, 'row')}, ${plural(ds?.headers.length ?? 0, 'column')}.` };
+  }
+  const sh = s.wb.sheets.find(x => x.name.toLowerCase() === a.source.toLowerCase());
+  if (!sh) return { status: 'failed', text: `Load ${a.source}: there is no sheet, table or query called ${a.source}. Open or import the file first.` };
+  const rg = dataBlock(sh, s.wb.tables);
+  if (!rg) return { status: 'failed', text: `Load ${a.source}: the sheet has no data.` };
+  const made = s.createTable(sh.id, rg, sh.name);
+  if (!made) return { status: 'failed', text: `Load ${a.source}: its data could not be made into a table.` };
+  ctx.subject = made.name;
+  return { status: 'done', text: `Loaded ${a.source} as the table ${made.name} (${plural(made.endRow - made.headerRow, 'row')}).` };
+}
+
+function doRename(a: Extract<PrepAction, { kind: 'rename' }>, ctx: Ctx): PrepItem {
+  const s = st();
+  const t = a.from ? tableByName(a.from) : subjectOf(ctx);
+  if (!t) return { status: 'failed', text: `Rename to ${a.to}: there is no ${a.from ? `table called ${a.from}` : 'table'} to rename.` };
+  const to = a.to.trim();
+  ctx.subject = to;
+  if (t.name === to) return { status: 'same', text: `The query is already called ${to}.` };
+  const clash = s.wb.tables.find(x => x.id !== t.id && x.name.toLowerCase() === to.toLowerCase());
+  if (clash) { ctx.subject = t.name; return { status: 'failed', text: `Rename ${t.name} to ${to}: another table is already called ${to}.` }; }
+  const old = t.name;
+  s.renameTable(t.id, to);
+  // a query that loads this table takes the name too, as in Power Query
+  const qs = (st().wb.queries ?? []).filter(q => q.tableId === t.id);
+  if (qs.length) st().commit('Rename query', wb => ({ ...wb, queries: (wb.queries ?? []).map(q => (q.tableId === t.id ? { ...q, name: to } : q)) }));
+  const now = st().wb.tables.find(x => x.id === t.id)!;
+  ctx.subject = now.name;
+  return { status: 'done', text: `Renamed the query ${old} to ${now.name}${qs.length ? '' : ' (the table formulas and measures now use this name)'}.` };
+}
+
+function doTypes(a: Extract<PrepAction, { kind: 'types' }>, ctx: Ctx): PrepItem[] {
+  const t = subjectOf(ctx);
+  if (!t) return [{ status: 'failed', text: `Set ${a.columns} to ${a.label}: there is no table yet.` }];
+  if (t.big) return [{ status: 'failed', text: `Set ${a.columns} to ${a.label}: ${t.name} is a big table held in DuckDB; change its types with the column tools in the Data view.` }];
+  const cols = columnsFor(t, a.columns);
+  const out: PrepItem[] = [];
+  if (cols.missing.length) out.push({ status: 'failed', text: `Set ${cols.missing.join(', ')} to ${a.label}: no such column in ${t.name}.` });
+  if (!cols.found.length) { if (!cols.missing.length) out.push({ status: 'failed', text: `Set ${a.columns} to ${a.label}: no matching columns in ${t.name}.` }); return out; }
+  const already: string[] = [], changed: string[] = [], problems: string[] = [];
+  for (const col of cols.found) {
+    const r = setType(t.id, col, a.type);
+    if (r.problem) problems.push(`${col}: ${r.problem}`);
+    else if (r.changed) changed.push(r.changed === true ? col : `${col} (${r.changed})`);
+    else already.push(col);
+  }
+  const note = cols.note ? ` (${cols.note})` : '';
+  if (changed.length) out.push({ status: 'done', text: `Set ${changed.join(', ')} to ${a.label}${already.length ? `; ${already.join(', ')} already ${already.length === 1 ? 'was' : 'were'}` : ''}${note}.` });
+  else if (already.length) out.push({ status: 'same', text: `${already.join(', ')} ${already.length === 1 ? 'is' : 'are'} ${a.label}${note}.` });
+  for (const p of problems) out.push({ status: 'failed', text: `Set to ${a.label}: ${p}` });
+  return out;
+}
+
+/** Set one column's data type. `changed` says what moved (true, or a note such as "12 values rounded"). */
+function setType(tableId: string, col: string, type: ColumnDataType): { changed?: boolean | string; problem?: string } {
+  const s = st();
+  const t = s.wb.tables.find(x => x.id === tableId)!;
+  const ds = s.model.dataset(t.id)!;
+  const i = ds.headers.findIndex(h => h.toLowerCase() === col.toLowerCase());
+  const cur = ds.types[i];
+  const fmt = ds.formats[i];
+  const vals = ds.cols[i];
+  let changed: boolean | string = false;
+  const remember = () => {
+    const tt = st().wb.tables.find(x => x.id === tableId)!;
+    if (tt.columnTypes?.[col] !== type) { setTable(tableId, x => ({ ...x, columnTypes: { ...(x.columnTypes ?? {}), [col]: type } }), `Data type ${col}`); if (!changed) changed = true; }
+  };
+  if (type === 'date' || type === 'datetime') {
+    if (cur === 'date') { if (t.columnTypes?.[col] && t.columnTypes[col] !== type) remember(); return { changed }; }
+    if (cur === 'text') { const n = s.transformColumn(tableId, col, 'toDate'); if (!n) return { problem: 'its values do not read as dates' }; changed = `${plural(n, 'value')} turned into dates`; }
+    else if (cur === 'number') {
+      const nums = vals.filter((v): v is number => typeof v === 'number');
+      if (nums.some(v => v < 1 || v > 2958465)) return { problem: 'its numbers are not dates' };
+      s.setColumnFormat(tableId, col, type === 'datetime' ? 'dd-mm-yyyy hh:mm' : DATE_FMT);
+      changed = true;
+    }
+    remember();
+    return { changed };
+  }
+  if (type === 'text') {
+    if (cur !== 'text') { s.transformColumn(tableId, col, 'toText'); changed = true; }
+    remember();
+    return { changed };
+  }
+  if (type === 'bool') return cur === 'bool' ? { changed } : { problem: 'only TRUE and FALSE values can be True/False' };
+  // numbers
+  if (cur === 'text' || cur === 'date') {
+    if (cur === 'date') return { problem: 'it holds dates' };
+    const n = s.transformColumn(tableId, col, 'toNumber');
+    if (!n) return { problem: 'its values do not read as numbers' };
+    changed = `${plural(n, 'value')} turned into numbers`;
+  }
+  if (type === 'whole') {
+    // Whole Number keeps whole values only, as Power BI does
+    const t2 = st().wb.tables.find(x => x.id === tableId)!;
+    const sheet = st().wb.sheets.find(x => x.id === t2.sheetId)!;
+    const c = t2.c1 + i;
+    let rounded = 0;
+    const colGrid: Raw[][] = [];
+    for (let r = t2.headerRow + 1; r <= t2.endRow; r++) {
+      const v = sheet.rows[r]?.[c] ?? null;
+      if (typeof v === 'number' && !Number.isInteger(v)) { rounded++; colGrid.push([Math.round(v)]); } else colGrid.push([v]);
+    }
+    if (rounded) { st().setRangeRaw(t2.sheetId, t2.headerRow + 1, c, colGrid, `Whole Number ${col}`); changed = `${plural(rounded, 'value')} rounded`; }
+    if (!fmt || fmt === 'General' || (/\.0/.test(fmt) && !/[%"$₹€£]/.test(fmt))) { if (fmt !== '#,##0' && fmt !== '0') { s.setColumnFormat(tableId, col, '#,##0'); if (!changed) changed = true; } }
+  } else if (type === 'decimal') {
+    if (!fmt || fmt === 'General' || fmt === '0' || fmt === '#,##0') { s.setColumnFormat(tableId, col, '#,##0.00'); if (!changed) changed = true; }
+  } else if (type === 'percent') {
+    if (!fmt || !fmt.includes('%')) { s.setColumnFormat(tableId, col, '0.0%'); changed = true; }
+  } else if (type === 'currency') {
+    if (!fmt || !/[$₹€£"]/.test(fmt)) { s.setColumnFormat(tableId, col, `"₹"#,##0.00`); changed = true; }
+  }
+  remember();
+  return { changed };
+}
+
+function doRemove(a: Extract<PrepAction, { kind: 'remove' }>, ctx: Ctx): PrepItem[] {
+  const t = subjectOf(ctx);
+  if (!t) return [{ status: 'failed', text: `Remove ${a.columns.join(', ')}: there is no table yet.` }];
+  const out: PrepItem[] = [];
+  for (const name of a.columns) {
+    const tt = st().wb.tables.find(x => x.id === t.id)!;
+    const c = columnIn(tt, name);
+    if (!c) {
+      // a column already gone is fine
+      out.push({ status: 'same', text: `${name} is not in ${tt.name} (already removed).` });
+      continue;
+    }
+    if (tt.big) { out.push({ status: 'failed', text: `Remove ${c.column}: ${tt.name} is a big table held in DuckDB; delete the column from the Data view.` }); continue; }
+    const ds = st().model.dataset(tt.id)!;
+    const i = ds.headers.indexOf(c.column);
+    const blanks = ds.cols[i].filter(v => v === null || v === '').length;
+    const before = st().activeSheetId;
+    useStore.setState({ activeSheetId: tt.sheetId });
+    st().deleteCols(tt.c1 + i, 1);
+    useStore.setState({ activeSheetId: st().wb.sheets.some(x => x.id === before) ? before : tt.sheetId });
+    const gone = !headersOf(st().wb.tables.find(x => x.id === tt.id)!).includes(c.column);
+    // a query that loads the table removes it too, so a refresh keeps it out
+    if (gone) st().commit('Remove column step', wb => ({ ...wb, queries: (wb.queries ?? []).map(q => (q.tableId === tt.id ? { ...q, steps: [...q.steps, { kind: 'removeColumns', columns: [c.column] }] } : q)) }));
+    out.push(gone
+      ? { status: 'done', text: `Removed the ${c.column} column from ${tt.name}${blanks ? ` (it was blank in ${Math.round((blanks / Math.max(1, ds.rowCount)) * 100)}% of rows)` : ''}.` }
+      : { status: 'failed', text: `Remove ${c.column}: the sheet is protected or the column could not be deleted.` });
+  }
+  return out;
+}
+
+function doRemoveRows(a: Extract<PrepAction, { kind: 'removeRows' }>, ctx: Ctx): PrepItem {
+  const t = subjectOf(ctx);
+  if (!t || t.big) return { status: 'failed', text: `Remove ${a.what} rows: ${t ? 'big tables do this from the Data view' : 'there is no table yet'}.` };
+  const n = st().cleanTableRows(t.id, a.what === 'duplicate' ? 'dedupe' : 'blank');
+  return n ? { status: 'done', text: `Removed ${plural(n, `${a.what} row`)} from ${t.name}.` } : { status: 'same', text: `${t.name} has no ${a.what} rows.` };
+}
+
+function doSummarize(a: Extract<PrepAction, { kind: 'summarize' }>, ctx: Ctx): PrepItem[] {
+  const t = subjectOf(ctx);
+  if (!t) return [{ status: 'failed', text: `Summarize by: there is no table yet.` }];
+  const out: PrepItem[] = [];
+  const how: ColumnSummarize = a.how;
+  const word = how === 'none' ? "Don't summarize" : how === 'distinctCount' ? 'Distinct count' : how[0].toUpperCase() + how.slice(1);
+  for (const name of a.columns) {
+    const c = columnIn(t, name);
+    if (!c) { out.push({ status: 'failed', text: `Set ${name} to ${word}: no such column in ${t.name}.` }); continue; }
+    if (c.table.summarizeBy?.[c.column] === how) { out.push({ status: 'same', text: `${c.column} is already set to ${word}.` }); continue; }
+    setTable(c.table.id, x => ({ ...x, summarizeBy: { ...(x.summarizeBy ?? {}), [c.column]: how } }), `Summarize ${c.column}`);
+    out.push({ status: 'done', text: `Set ${c.column} to ${word}${how === 'none' ? ': visuals count it instead of adding it up' : ''}.` });
+  }
+  return out;
+}
+
+function doText(a: Extract<PrepAction, { kind: 'text' }>, ctx: Ctx): PrepItem[] {
+  const t = subjectOf(ctx);
+  if (!t) return [{ status: 'failed', text: `${a.op}: there is no table yet.` }];
+  const verb = { trim: 'Trimmed', clean: 'Cleaned', upper: 'Upper cased', lower: 'Lower cased', proper: 'Capitalized' }[a.op];
+  return a.columns.map(name => {
+    const c = columnIn(t, name);
+    if (!c) return { status: 'failed', text: `${verb.replace(/d$/, '')} ${name}: no such column in ${t.name}.` } as PrepItem;
+    if (c.table.big) return { status: 'failed', text: `${c.column}: ${c.table.name} is a big table; use the wand on the column in the Data view.` } as PrepItem;
+    // values that differ only after trimming become one value (three product names lose a trailing space)
+    const before = new Set(colValues(c.table, c.column).filter(v => typeof v === 'string').map(v => v as string)).size;
+    const n = st().transformColumn(c.table.id, c.column, a.op);
+    st().commit('Query step', wb => ({ ...wb, queries: (wb.queries ?? []).map(q => (q.tableId === c.table.id ? { ...q, steps: [...q.steps, { kind: 'textOp', column: c.column, op: a.op }] } : q)) }));
+    const after = new Set(colValues(st().wb.tables.find(x => x.id === c.table.id)!, c.column).filter(v => typeof v === 'string').map(v => v as string)).size;
+    if (!n) return { status: 'same', text: `${c.column} needed no change: no value had extra spaces.` } as PrepItem;
+    return { status: 'done', text: `${verb} ${c.column}: ${plural(n, 'cell')} changed${before !== after ? `, ${plural(before - after, 'name')} now ${before - after === 1 ? 'matches' : 'match'} another` : ''}.` } as PrepItem;
+  });
+}
+
+function doHierarchy(a: Extract<PrepAction, { kind: 'hierarchy' }>, ctx: Ctx): PrepItem {
+  const t = subjectOf(ctx);
+  const cols: { table: Table; column: string }[] = [];
+  for (const l of a.levels) {
+    const c = columnIn(cols[0]?.table ?? t, l) ?? (cols.length ? null : columnIn(undefined, l));
+    if (!c) return { status: 'failed', text: `Make the ${a.levels.join(' > ')} hierarchy: no column called ${l}${cols[0] ? ` in ${cols[0].table.name}` : ''}.` };
+    cols.push(c);
+  }
+  const tid = cols[0].table.id;
+  const levels = cols.map(c => c.column);
+  const have = (st().wb.hierarchies ?? []).find(h => h.tableId === tid && h.levels.join('|').toLowerCase() === levels.join('|').toLowerCase());
+  if (have) return { status: 'same', text: `The hierarchy ${have.name} (${levels.join(' > ')}) is already in ${cols[0].table.name}.` };
+  const taken = new Set([...(st().wb.hierarchies ?? []).map(h => h.name.toLowerCase()), ...headersOf(cols[0].table).map(h => h.toLowerCase())]);
+  let name = a.name ?? `${levels[0]} Hierarchy`, k = 2;
+  while (taken.has(name.toLowerCase())) name = `${a.name ?? `${levels[0]} Hierarchy`} ${k++}`;
+  st().commit(`Add hierarchy ${name}`, wb => ({ ...wb, hierarchies: [...(wb.hierarchies ?? []), { id: newId('hi'), name, tableId: tid, levels }] }));
+  // how many lower level names appear under more than one upper level (Central in EU, LATAM and US)
+  let extra = '';
+  if (levels.length === 2) {
+    const r = manyTo(cols[0].table, levels[1], levels[0]);
+    if (r.shared) extra = `; ${plural(r.shared, `${levels[1]} name`)} ${r.shared === 1 ? 'appears' : 'appear'} under more than one ${levels[0]}${r.example ? ` (such as ${r.example})` : ''}, so drill from ${levels[0]} down`;
+  }
+  return { status: 'done', text: `Made the hierarchy ${name}: ${levels.join(' > ')} in ${cols[0].table.name}${extra}.` };
+}
+
+// ── DAX definitions ─────────────────────────────────────────────────────
+
+const DATE_FNS = /^(?:DATE|EOMONTH|EDATE|STARTOF\w+|ENDOF\w+|TODAY|NOW|DATEVALUE|MIN|MAX)\s*\(/i;
+
+/** The columns of an ADDCOLUMNS / SELECTCOLUMNS table that hold dates, from their expressions. */
+function dateColumnsOf(dax: string): string[] {
+  const out: string[] = [];
+  if (/\bCALENDAR(?:AUTO)?\s*\(/i.test(dax) || /\bDATESBETWEEN|DATESINPERIOD\b/i.test(dax)) out.push('date');
+  const re = /"([^"]+)"\s*,\s*([A-Z][\w.]*\s*\()/gi;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(dax))) if (DATE_FNS.test(m[2]) && !/^(?:MIN|MAX)/i.test(m[2])) out.push(m[1].toLowerCase());
+  return out;
+}
+
+function doTable(a: Extract<PrepAction, { kind: 'table' }>): PrepItem {
+  const s = st();
+  const out = calcTableGrid(s.model, a.dax);
+  if ('error' in out) return { status: 'failed', text: `Make the table ${a.name}: the DAX did not work (${out.error}).` };
+  if (out.grid.length < 2) return { status: 'failed', text: `Make the table ${a.name}: the DAX gave no rows.` };
+  const formats = { ...out.formats };
+  for (const c of dateColumnsOf(a.dax)) formats[c] = DATE_FMT;
+  const heads = out.grid[0].map(String);
+  const rows = out.grid.length - 1;
+  const old = s.wb.tables.find(t => t.name.toLowerCase() === a.name.toLowerCase());
+  const before = s.activeSheetId;
+  let t: Table | null;
+  let replaced = false;
+  if (old && (old.calcTable || old.dateTable) && old.headerRow === 0 && old.c1 === 0 && !s.wb.tables.some(x => x.id !== old.id && x.sheetId === old.sheetId)) {
+    // made before (by the calendar button or this brief): rebuilt in place, so relationships and visuals keep working
+    const colStyles: Record<number, { nf: string }> = {};
+    heads.forEach((h, c) => { const f = formats[h.toLowerCase()]; if (f) colStyles[c] = { nf: f }; });
+    s.commit(`Rebuild ${old.name}`, wb => ({
+      ...wb,
+      sheets: wb.sheets.map(sh => (sh.id === old.sheetId ? { ...sh, rows: out.grid, styles: {}, colStyles, rowCount: Math.max(sh.rowCount, out.grid.length + 50), colCount: Math.max(sh.colCount, heads.length + 5) } : sh)),
+      tables: wb.tables.map(x => (x.id === old.id ? { ...x, endRow: out.grid.length - 1, c2: heads.length - 1, sortBy: undefined, summarizeBy: undefined } : x)),
+    }));
+    t = st().wb.tables.find(x => x.id === old.id)!;
+    replaced = true;
+  } else {
+    let name = a.name.replace(/[^A-Za-z0-9_ ]/g, '').trim() || 'Table', k = 2;
+    while (st().wb.tables.some(x => x.name.toLowerCase() === name.toLowerCase())) name = `${a.name} ${k++}`;
+    t = s.createTableFromGrid(name, out.grid, formats);
+    useStore.setState({ activeSheetId: st().wb.sheets.some(x => x.id === before) ? before : st().activeSheetId });
+  }
+  if (!t) return { status: 'failed', text: `Make the table ${a.name}: it could not be written to a sheet.` };
+  const id = t.id;
+  st().commit(`Calculated table ${t.name}`, wb => {
+    const cts = (wb.calcTables ?? []).filter(c => c.id !== t!.calcTable);
+    const ctId = t!.calcTable ?? newId('ct');
+    return { ...wb, calcTables: [...cts, { id: ctId, name: t!.name, dax: a.dax }], tables: wb.tables.map(x => (x.id === id ? { ...x, calcTable: ctId } : x)) };
+  });
+  const ds = st().model.dataset(id);
+  const di = ds?.headers.findIndex((h, i) => ds.types[i] === 'date') ?? -1;
+  const span = di >= 0 ? (() => { const nums = ds!.cols[di].filter((v): v is number => typeof v === 'number'); return nums.length ? `, ${day(Math.min(...nums))} to ${day(Math.max(...nums))}` : ''; })() : '';
+  return { status: 'done', text: `${replaced ? 'Rebuilt' : 'Made'} the table ${t.name} from its DAX: ${plural(rows, 'row')}${span}, columns ${heads.join(', ')}${t.name !== a.name ? ` (named ${t.name}, as ${a.name} was taken)` : ''}.` };
+}
+
+function measureFormat(name: string, dax: string, home: Table): string {
+  if (/%|percent|margin|ratio|rate\b|share/i.test(name)) return '0.0%';
+  if (/^\s*(?:COUNT|COUNTA|COUNTROWS|DISTINCTCOUNT|COUNTBLANK|COUNTX)\s*\(/i.test(dax) || /\bcount\b|number\s+of/i.test(name)) return '#,##0';
+  const m = /^\s*SUM\s*\(\s*'?([^'[]+?)'?\s*\[([^\]]+)\]\s*\)\s*$/i.exec(dax);
+  if (m) { const t = tableByName(m[1]); const ds = t && st().model.dataset(t.id); const i = ds?.headers.findIndex(h => h.toLowerCase() === m[2].toLowerCase()) ?? -1; const f = i >= 0 ? ds!.formats[i] : undefined; if (f && f !== 'General') return f; }
+  void home;
+  return '#,##0.00';
+}
+
+function doMeasure(a: Extract<PrepAction, { kind: 'measure' }>, ctx: Ctx): PrepItem {
+  const s = st();
+  // the measure lives on the first table its formula names (Orders), else the main table
+  const refs = [...a.dax.matchAll(/(?:'([^']+)'|([A-Za-z_][\w]*))\s*\[/g)].map(m => m[1] ?? m[2]);
+  const home = refs.map(r => s.wb.tables.find(t => t.name.toLowerCase() === r.toLowerCase())).find((t): t is Table => !!t) ?? subjectOf(ctx) ?? s.wb.tables[0];
+  const missing = refs.filter(r => !s.wb.tables.some(t => t.name.toLowerCase() === r.toLowerCase()));
+  if (!home) return { status: 'failed', text: `Make the measure ${a.name}: there is no table to put it on.` };
+  if (missing.length) return { status: 'failed', text: `Make the measure ${a.name}: no table called ${[...new Set(missing)].join(', ')}. Tables are ${s.wb.tables.map(t => t.name).join(', ')}.` };
+  const format = measureFormat(a.name, a.dax, home);
+  const have = s.wb.measures.find(m => m.name.toLowerCase() === a.name.toLowerCase());
+  let m: Measure;
+  if (have) {
+    s.updateMeasure(have.id, { formula: a.dax, tableId: home.id, format: have.format ?? format });
+    m = st().wb.measures.find(x => x.id === have.id)!;
+  } else m = s.addMeasure({ name: a.name, tableId: home.id, formula: a.dax, format });
+  const v = st().model.evalMeasure(m, []);
+  if (isError(v)) return { status: 'failed', text: `Made the measure ${a.name} on ${home.name}, but it gives ${v.code}${v.detail ? `: ${v.detail}` : ''}. Check the formula ${a.dax}.` };
+  return { status: 'done', text: `${have ? 'Updated' : 'Made'} the measure ${a.name} on ${home.name}: ${a.dax}. It gives ${formatValue(v, m.format).text}.` };
+}
+
+// ── the calendar, relationships, date table, sort by ────────────────────
+
+function calendarTable(): Table | undefined {
+  const ts = st().wb.tables;
+  return ts.find(t => t.calcTable && /\bCALENDAR(?:AUTO)?\s*\(/i.test((st().wb.calcTables ?? []).find(c => c.id === t.calcTable)?.dax ?? ''))
+    ?? ts.find(t => t.dateTable) ?? ts.find(t => /^(?:calendar|date|dates)$/i.test(t.name));
+}
+
+function doCalendar(a: Extract<PrepAction, { kind: 'calendar' }>, ctx: Ctx): PrepItem {
+  const t = subjectOf(ctx);
+  const on = a.on && t ? columnIn(t, a.on) : null;
+  if (a.on && !on) return { status: 'failed', text: `Build the calendar on ${a.on}: no such date column${t ? ` in ${t.name}` : ''}.` };
+  const dates = on ? colValues(on.table, on.column).filter((v): v is number => typeof v === 'number') : [];
+  let cal = calendarTable();
+  let made = '';
+  if (!cal) {
+    // no calendar in the brief: one from the whole years of these dates, months in calendar order
+    if (!dates.length) return { status: 'failed', text: 'Build the calendar: no date column to build it on. Name one, such as "on the order dates".' };
+    const lo = new Date(Date.UTC(1899, 11, 30) + Math.min(...dates) * 86400000).getUTCFullYear();
+    const hi = new Date(Date.UTC(1899, 11, 30) + Math.max(...dates) * 86400000).getUTCFullYear();
+    const dax = `ADDCOLUMNS ( CALENDAR ( DATE ( ${lo}, 1, 1 ), DATE ( ${hi}, 12, 31 ) ), "Year", YEAR ( [Date] ), "Month No", MONTH ( [Date] ), "Month", FORMAT ( [Date], "MMM" ), "Quarter", "Q" & QUARTER ( [Date] ) )`;
+    const r = doTable({ kind: 'table', name: 'Calendar', dax });
+    if (r.status === 'failed') return r;
+    cal = calendarTable();
+    if (!cal) return { status: 'failed', text: 'Build the calendar: it could not be made.' };
+    setTable(cal.id, x => ({ ...x, dateTable: { column: 'Date', fiscalYearStart: st().wb.settings.fiscalYearStart ?? 1 }, sortBy: { Month: 'Month No' }, summarizeBy: { Year: 'none', 'Month No': 'none' } }), 'Mark as date table');
+    made = `Made the table ${cal.name} (${lo} to ${hi}), marked as the date table with Month sorted by Month No. `;
+  }
+  if (!on) return { status: made ? 'done' : 'same', text: `${made}The calendar is ${cal.name}.` };
+  // does it cover every date it is built on?
+  const ds = st().model.dataset(cal.id);
+  const di = ds?.headers.findIndex((h, i) => ds.types[i] === 'date' || h.toLowerCase() === 'date') ?? -1;
+  const cd = di >= 0 ? ds!.cols[di].filter((v): v is number => typeof v === 'number') : [];
+  if (!cd.length) return { status: made ? 'done' : 'same', text: `${made}The calendar is ${cal.name}.` };
+  const lo = Math.min(...cd), hi = Math.max(...cd);
+  const outside = dates.filter(d => Math.floor(d) < lo || Math.floor(d) > hi).length;
+  return {
+    status: made ? 'done' : outside ? 'failed' : 'checked',
+    text: `${made}${made ? '' : `The calendar ${cal.name} is built from the definition below. `}It runs ${day(lo)} to ${day(hi)}; ${on.column} runs ${day(Math.min(...dates))} to ${day(Math.max(...dates))}${outside ? `, so ${plural(outside, 'row')} fall outside it and will not match a date` : ', so every order date has its day'}.`,
+  };
+}
+
+function sideOf(text: string, ctx: Ctx, other?: { table: Table; column?: string }): { table: Table; column?: string } | null {
+  const ref = /^'?(.+?)'?\s*\[(.+)\]$/.exec(text.trim());
+  if (ref) { const t = tableByName(ref[1]); if (!t) return null; const c = columnIn(t, ref[2]); return c ? { table: t, column: c.column } : null; }
+  const t = st().wb.tables.find(x => x.name.toLowerCase() === text.trim().toLowerCase()) ?? (/calendar|date\s+table/i.test(text) ? calendarTable() : undefined);
+  if (t) return { table: t };
+  const sub = subjectOf(ctx);
+  const c = (sub && sub.id !== other?.table.id ? columnIn(sub, text) : null) ?? columnIn(undefined, text);
+  return c ? { table: c.table, column: c.column } : null;
+}
+
+function distinctShare(t: Table, column: string): { unique: boolean; type?: string } {
+  const ds = st().model.dataset(t.id);
+  const i = ds?.headers.findIndex(h => h.toLowerCase() === column.toLowerCase()) ?? -1;
+  if (i < 0) return { unique: false };
+  const vals = ds!.cols[i].filter(v => v !== null && v !== '');
+  return { unique: new Set(vals.map(keyOf)).size === vals.length, type: ds!.types[i] };
+}
+
+function doRelate(a: Extract<PrepAction, { kind: 'relate' }>, ctx: Ctx): PrepItem {
+  let x = sideOf(a.a, ctx);
+  let y = sideOf(a.b, ctx, x ?? undefined);
+  if (!x || !y) return { status: 'failed', text: `Relate ${a.a} to ${a.b}: ${!x ? a.a : a.b} is not a table or column in the model.` };
+  if (x.table.id === y.table.id) {
+    // "relate it to Order Date" from inside Orders: the other side is the calendar
+    const cal = calendarTable();
+    if (cal && cal.id !== x.table.id) x = { table: cal }; else return { status: 'failed', text: `Relate ${a.a} to ${a.b}: both are in ${x.table.name}.` };
+  }
+  // a side given as a table joins on its date (a date table) or on the column with the other side's name
+  const fill = (s: { table: Table; column?: string }, o: { table: Table; column?: string }) => {
+    if (s.column) return s.column;
+    if (s.table.dateTable) return s.table.dateTable.column;
+    const hs = headersOf(s.table);
+    if (o.column) { const same = hs.find(h => h.toLowerCase() === o.column!.toLowerCase()); if (same) return same; }
+    const ds = st().model.dataset(s.table.id);
+    const oType = o.column ? distinctShare(o.table, o.column).type : undefined;
+    return hs.find((h, i) => ds!.types[i] === (oType ?? 'date')) ?? hs.find(h => /^date$/i.test(h));
+  };
+  const xc = fill(x, y), yc = fill(y, x);
+  if (!xc || !yc) return { status: 'failed', text: `Relate ${a.a} to ${a.b}: I could not tell which column of ${!xc ? x.table.name : y.table.name} to join on. Write it as Table[Column].` };
+  // the one side is the column with unique values (the calendar's Date)
+  let one = { table: x.table, column: xc }, many = { table: y.table, column: yc };
+  const ux = distinctShare(x.table, xc), uy = distinctShare(y.table, yc);
+  if (!ux.unique && uy.unique) [one, many] = [many, one];
+  if (!ux.unique && !uy.unique) return { status: 'failed', text: `Relate ${x.table.name}[${xc}] to ${y.table.name}[${yc}]: neither column has one row per value, so one side cannot filter the other.` };
+  const rels = st().wb.relationships;
+  const same = rels.find(r => r.fromTable === many.table.id && r.toTable === one.table.id && r.fromColumn.toLowerCase() === many.column.toLowerCase() && r.toColumn.toLowerCase() === one.column.toLowerCase());
+  const label = `${one.table.name}[${one.column}] to ${many.table.name}[${many.column}]`;
+  if (same?.active) return { status: 'same', text: `${label} are already related (one to many).` };
+  st().commit('Relate tables', wb => ({
+    ...wb,
+    // only one active path between two tables: other date links stay as inactive ones for USERELATIONSHIP
+    relationships: [...wb.relationships.filter(r => r.id !== same?.id).map(r => ((r.fromTable === many.table.id && r.toTable === one.table.id) || (r.fromTable === one.table.id && r.toTable === many.table.id) ? { ...r, active: false } : r)),
+      { id: same?.id ?? newId('rel'), fromTable: many.table.id, fromColumn: many.column, toTable: one.table.id, toColumn: one.column, active: true, cardinality: 'manyToOne' as const }],
+  }));
+  return { status: 'done', text: `Related ${label}: one to many, single direction, active.` };
+}
+
+function doMarkDate(a: Extract<PrepAction, { kind: 'markDate' }>): PrepItem {
+  const t = tableByName(a.table) ?? (/calendar|date/i.test(a.table) ? calendarTable() : undefined);
+  if (!t) return { status: 'failed', text: `Mark ${a.table} as the date table: there is no table called ${a.table}.` };
+  const ds = st().model.dataset(t.id);
+  const col = a.column ? columnIn(t, a.column)?.column : ds?.headers.find((h, i) => ds.types[i] === 'date') ?? ds?.headers.find(h => /^date$/i.test(h));
+  if (!col) return { status: 'failed', text: `Mark ${t.name} as the date table: it has no date column.` };
+  const vals = colValues(t, col).filter((v): v is number => typeof v === 'number').map(Math.floor).sort((p, q) => p - q);
+  const gaps = vals.some((v, i) => i > 0 && v - vals[i - 1] !== 1);
+  if (gaps || new Set(vals).size !== vals.length) return { status: 'failed', text: `Mark ${t.name} as the date table: ${col} must hold each day once with no gaps.` };
+  if (t.dateTable?.column === col) return { status: 'same', text: `${t.name} is already the date table on ${col}.` };
+  setTable(t.id, x => ({ ...x, dateTable: { column: col, fiscalYearStart: st().wb.settings.fiscalYearStart ?? 1 } }), 'Mark as date table');
+  return { status: 'done', text: `Marked ${t.name} as the date table on ${col} (${plural(vals.length, 'day')}, no gaps).` };
+}
+
+function doSortBy(a: Extract<PrepAction, { kind: 'sortBy' }>, ctx: Ctx): PrepItem {
+  const t = tableByName(a.table) ?? (a.table && /calendar/i.test(a.table) ? calendarTable() : undefined);
+  const c = columnIn(t, a.column) ?? columnIn(undefined, a.column);
+  if (!c) return { status: 'failed', text: `Sort ${a.column} by ${a.by}: no column called ${a.column}.` };
+  const b = columnIn(c.table, a.by);
+  if (!b) return { status: 'failed', text: `Sort ${c.column} by ${a.by}: no column called ${a.by} in ${c.table.name}.` };
+  // Power BI needs one sort value per value: each Month has one Month No
+  const r = manyTo(c.table, c.column, b.column);
+  if (r.shared) return { status: 'failed', text: `Sort ${c.column} by ${b.column}: ${plural(r.shared, `${c.column} value`)} ${r.shared === 1 ? 'has' : 'have'} more than one ${b.column}${r.example ? ` (such as ${r.example})` : ''}, so there is no single order.` };
+  void ctx;
+  if (c.table.sortBy?.[c.column] === b.column) return { status: 'same', text: `${c.column} is already sorted by ${b.column}.` };
+  setTable(c.table.id, x => ({ ...x, sortBy: { ...(x.sortBy ?? {}), [c.column]: b.column }, summarizeBy: { ...(x.summarizeBy ?? {}), [b.column]: x.summarizeBy?.[b.column] ?? 'none' } }), `Sort ${c.column} by ${b.column}`);
+  return { status: 'done', text: `Sorted ${c.table.name}[${c.column}] by ${b.column}, so ${c.column} shows in ${b.column} order in visuals.` };
+}
+
+function doCountAs(a: Extract<PrepAction, { kind: 'countAs' }>, ctx: Ctx): PrepItem {
+  const t = subjectOf(ctx);
+  if (!t) return { status: 'failed', text: `Count ${a.noun}: there is no table yet.` };
+  const cols = a.columns.map(n => columnIn(t, n));
+  const bad = a.columns.filter((_, i) => !cols[i]);
+  if (bad.length) return { status: 'failed', text: `Count ${a.noun} as distinct ${a.columns.join(' + ')}: no column called ${bad.join(', ')} in ${t.name}.` };
+  const names = cols.map(c => c!.column);
+  const pairs = new Set<string>();
+  const vs = names.map(n => colValues(t, n));
+  for (let i = 0; i < (vs[0]?.length ?? 0); i++) { if (vs.every(v => keyOf(v[i]))) pairs.add(vs.map(v => keyOf(v[i])).join('\u0001')); }
+  const firstOnly = new Set(vs[0].map(keyOf).filter(Boolean)).size;
+  // a measure in the brief (or already in the model) that counts these pairs
+  const uses = (f: string) => names.every(n => f.toLowerCase().includes(`[${n.toLowerCase()}]`)) && /SUMMARIZE|DISTINCT|GROUPBY|COUNTROWS/i.test(f);
+  const given = ctx.defs.find(d => !d.table && uses(d.dax));
+  const existing = st().wb.measures.find(m => uses(m.formula));
+  const facts = `${fmtN(pairs.size)} distinct ${names.join(' + ')} pairs, against ${fmtN(firstOnly)} distinct ${names[0]} values`;
+  if (given || existing) return { status: 'checked', text: `${given?.name ?? existing!.name} counts ${a.noun} as distinct ${names.join(' + ')}: ${facts}.` };
+  const q = /^[A-Za-z_]\w*$/.test(t.name) ? t.name : `'${t.name}'`;
+  const name = `${a.noun[0].toUpperCase()}${a.noun.slice(1).replace(/s$/i, '')} Count`;
+  const r = doMeasure({ kind: 'measure', name, dax: `COUNTROWS ( SUMMARIZE ( ${q}, ${names.map(n => `${q}[${n}]`).join(', ')} ) )` }, ctx);
+  return r.status === 'failed' ? r : { status: 'done', text: `${r.text} That is ${facts}.` };
+}
+
+// ── facts in the brief, checked against the data ────────────────────────
+
+function doCheck(c: PrepCheck, ctx: Ctx): PrepItem {
+  const t = subjectOf(ctx);
+  if (!t) return { status: 'noted', text: `${checkWords(c)} (no table to check it on yet).` };
+  const col = (p: string) => columnIn(t, p)?.column;
+  switch (c.kind) {
+    case 'notUnique': {
+      const a = col(c.column);
+      if (!a) return { status: 'noted', text: `${checkWords(c)}: no column called ${c.column} to check.` };
+      const others = c.across ? [col(`${c.across} id`), col(c.across)].filter((x): x is string => !!x && x !== a) : [];
+      const b = others[0];
+      if (!b) { const n = colValues(t, a).filter(v => keyOf(v)).length, d = new Set(colValues(t, a).map(keyOf).filter(Boolean)).size; return { status: 'checked', text: `${a} repeats: ${fmtN(n)} rows hold ${fmtN(d)} distinct values.` }; }
+      const r = manyTo(t, a, b);
+      return { status: 'checked', text: r.shared ? `${plural(r.shared, `${a}`)} of ${fmtN(r.values)} ${r.shared === 1 ? 'is' : 'are'} used by more than one ${b}${r.example ? ` (such as ${r.example})` : ''}, so orders are counted as distinct ${a} + ${b} pairs, not DISTINCTCOUNT of ${a}.` : `Every ${a} belongs to one ${b} in this data, so the two ways of counting agree here.` };
+    }
+    case 'mapsToMany': {
+      const a = col(c.column), b = col(c.other);
+      if (!a || !b) return { status: 'noted', text: `${checkWords(c)}: no column called ${!a ? c.column : c.other} to check.` };
+      const r = manyTo(t, a, b);
+      return { status: 'checked', text: r.shared ? `${plural(r.shared, a)} of ${fmtN(r.values)} map to more than one ${b}${r.example ? ` (such as ${r.example})` : ''}, so product analysis uses ${b}.` : `Each ${a} has one ${b} in this data.` };
+    }
+    case 'repeatAcross': {
+      const a = col(c.column), b = col(c.across);
+      if (!a || !b) return { status: 'noted', text: `${checkWords(c)}: no column called ${!a ? c.column : c.across} to check.` };
+      const r = manyTo(t, a, b);
+      return { status: 'checked', text: r.shared ? `${plural(r.shared, `${a} name`)} appear in more than one ${b}${r.example ? ` (such as ${r.example})` : ''}; ${a} is used under ${b} (the ${b} > ${a} hierarchy).` : `Each ${a} sits in one ${b} in this data.` };
+    }
+    case 'dateRange': {
+      const from = monthSerial(c.from, false), to = monthSerial(c.to, true);
+      const dc = col(`${c.subject.replace(/s$/i, '')} date`) ?? col(c.subject) ?? (() => { const ds = st().model.dataset(t.id); return ds?.headers.find((_, i) => ds.types[i] === 'date'); })();
+      if (!dc || from === null || to === null) return { status: 'noted', text: `${checkWords(c)}.` };
+      const ds = colValues(t, dc).filter((v): v is number => typeof v === 'number');
+      if (!ds.length) return { status: 'noted', text: `${checkWords(c)}: ${dc} has no dates.` };
+      const lo = Math.min(...ds), hi = Math.max(...ds);
+      const ok = lo >= from && hi < to + 1;
+      return { status: 'checked', text: `${dc} runs ${day(lo)} to ${day(hi)}${ok ? `, inside ${c.from} to ${c.to} as the brief says` : `, which is not ${c.from} to ${c.to} as the brief says`}.` };
+    }
+    case 'datesFallIn': {
+      const month = monthSerial(c.month, false), monthEnd = monthSerial(c.month, true);
+      const parts = c.columns.map(p => col(`${p} date`) ?? col(p)).filter((x): x is string => !!x);
+      if (!parts.length || month === null || monthEnd === null) return { status: 'noted', text: `${checkWords(c)}.` };
+      const counts = parts.map(p => ({ p, n: colValues(t, p).filter(v => typeof v === 'number' && v >= month && v < monthEnd + 1).length, hi: Math.max(...colValues(t, p).filter((v): v is number => typeof v === 'number')) }));
+      return { status: 'checked', text: `${counts.map(x => `${plural(x.n, `${x.p} value`)} in ${c.month}`).join(', ')} (latest ${counts.map(x => `${x.p} ${monthOf(x.hi)}`).join(', ')}). The calendar follows the order dates, so these fall after it; analyse by Order Date.` };
+    }
+  }
+}
+
+function doNote(a: Extract<PrepAction, { kind: 'note' }>, plan: PrepPlan): PrepItem {
+  const s = a.text.replace(/[.]+$/, '');
+  switch (a.why) {
+    case 'report': return /^mention/i.test(s)
+      ? { status: 'noted', text: `${s[0].toUpperCase()}${s.slice(1)}: this list is the report of every step; it goes on the first report page as the text box "${PREP_TITLE}".` }
+      : { status: 'noted', text: `${s[0].toUpperCase()}${s.slice(1)}: done here in the model, before any visual.` };
+    case 'definitions': return plan.definitions ? { status: 'noted', text: `${s}: made from the ${plural(plan.definitions, 'definition')} in the brief (see below).` } : { status: 'failed', text: `${s}: no definitions (Name = DAX) followed in the text.` };
+    case 'never': return { status: 'noted', text: `${s[0].toUpperCase()}${s.slice(1)}: use the hierarchy instead.` };
+    case 'guidance': return { status: 'noted', text: `${s[0].toUpperCase()}${s.slice(1)}.` };
+    default: return { status: 'noted', text: `${s[0].toUpperCase()}${s.slice(1)}.` };
+  }
+}
+
+// ── running a brief ─────────────────────────────────────────────────────
+
+const PHASE: Record<PrepAction['kind'], number> = {
+  load: 0, rename: 1, types: 2, remove: 2, removeRows: 2, summarize: 2, text: 2,
+  table: 3, calendar: 4, measure: 5, relate: 6, markDate: 6, sortBy: 6, hierarchy: 6, countAs: 7, check: 8, note: 9, unknown: 9,
+};
+
+/** Do every step of a brief and report on each. Null when the text is not a brief. */
+export function runPrepBrief(text: string, opts: { addToReport?: boolean } = {}): PrepReport | null {
+  const plan = isPrepBrief(text);
+  if (!plan) return null;
+  const startWb = st().wb, startUndo = st().undoStack;
+  const ctx: Ctx = { items: new Map(), defs: plan.steps.flatMap(s => (s.action.kind === 'table' || s.action.kind === 'measure' ? [{ name: s.action.name, dax: s.action.dax, table: s.action.kind === 'table' }] : [])) };
+  const order = plan.steps.map((s, i) => ({ s, i })).sort((a, b) => PHASE[a.s.action.kind] - PHASE[b.s.action.kind] || a.i - b.i);
+  for (const { s, i } of order) {
+    let got: PrepItem | PrepItem[];
+    try {
+      const a = s.action;
+      switch (a.kind) {
+        case 'load': got = doLoad(a, ctx); break;
+        case 'rename': got = doRename(a, ctx); break;
+        case 'types': got = doTypes(a, ctx); break;
+        case 'remove': got = doRemove(a, ctx); break;
+        case 'removeRows': got = doRemoveRows(a, ctx); break;
+        case 'summarize': got = doSummarize(a, ctx); break;
+        case 'text': got = doText(a, ctx); break;
+        case 'hierarchy': got = doHierarchy(a, ctx); break;
+        case 'table': got = doTable(a); break;
+        case 'calendar': got = doCalendar(a, ctx); break;
+        case 'measure': got = doMeasure(a, ctx); break;
+        case 'relate': got = doRelate(a, ctx); break;
+        case 'markDate': got = doMarkDate(a); break;
+        case 'sortBy': got = doSortBy(a, ctx); break;
+        case 'countAs': got = doCountAs(a, ctx); break;
+        case 'check': got = doCheck(a.check, ctx); break;
+        case 'note': got = doNote(a, plan); break;
+        case 'unknown': got = { status: 'failed', text: `"${a.text}": I could not work out what to change for this step.` }; break;
+      }
+    } catch (e) {
+      got = { status: 'failed', text: `${describeAction(s.action)}: ${(e as Error)?.message ?? String(e)}` };
+    }
+    ctx.items.set(i, Array.isArray(got) ? got : [got]);
+  }
+  const items = [...ctx.items.entries()].sort((a, b) => a[0] - b[0]).flatMap(([, v]) => v);
+  const report: PrepReport = { items, lines: [], done: items.filter(x => x.status === 'done').length, failed: items.filter(x => x.status === 'failed').length };
+  // the whole brief is one undo step
+  if (st().wb !== startWb) useStore.setState({ undoStack: [...startUndo, { wb: startWb, label: 'Data preparation' }], redoStack: [] });
+  report.lines = reportLines(report);
+  if (opts.addToReport !== false && st().wb.reports.length) {
+    const where = addPrepToReport(report.lines, false);
+    if (where) { report.addedTo = where; report.lines.push(`The report is on the page ${where} as the text box "${PREP_TITLE}".`); addPrepToReport(report.lines, false); }
+  }
+  lastReport = report;
+  return report;
+}
+
+let lastReport: PrepReport | null = null;
+/** The report of the last brief that ran (for "Add to report"). */
+export const lastPrepReport = () => lastReport;
+
+export function reportLines(r: PrepReport): string[] {
+  return [`${PREP_TITLE}: ${plural(r.done, 'change')} made${r.failed ? `, ${plural(r.failed, 'step')} not done` : ''}.`, ...r.items.map((x, i) => `${i + 1}. ${LABEL[x.status]}: ${x.text}`)];
+}
+
+/**
+ * Put the report on the first page of the first report as a text box called "Data preparation"
+ * (made once, updated after that). Makes a report when there is none and `create` is true.
+ * Returns the page's name, or null.
+ */
+export function addPrepToReport(lines: string[], create = true): string | null {
+  let s = st();
+  if (!s.wb.reports.length) { if (!create) return null; s.addReport(); s = st(); }
+  const rep: Report = s.wb.reports.find(r => r.id === s.activeReportId) ?? s.wb.reports[0];
+  const page = rep.pages[0];
+  if (!page) return null;
+  const text = lines.join('\n');
+  const have = page.visuals.find(v => v.type === 'text' && v.title === PREP_TITLE);
+  const h = Math.min(14, Math.max(4, Math.ceil(lines.length / 2)));
+  s.updateReport(rep.id, r => ({
+    ...r,
+    pages: r.pages.map(p => (p.id !== page.id ? p : {
+      ...p,
+      visuals: have
+        ? p.visuals.map(v => (v.id === have.id ? { ...v, format: { ...v.format, text } } : v))
+        : [...p.visuals, { id: newId('vz'), type: 'text', title: PREP_TITLE, category: [], values: [], filters: [], format: { text, showLegend: false, showLabels: false }, layout: { x: 0, y: p.visuals.reduce((m, v) => Math.max(m, v.layout.y + v.layout.h), 0), w: 12, h } }],
+    })),
+  }), 'Data preparation report');
+  return page.name;
+}

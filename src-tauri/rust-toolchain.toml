@@ -1,0 +1,4 @@
+# The Rust compiler is pinned too, so every build of MeeBI uses the same toolchain.
+[toolchain]
+channel = "1.97.0"
+profile = "minimal"

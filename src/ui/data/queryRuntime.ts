@@ -1,0 +1,129 @@
+// Glue between saved queries and the workbook: run a query, load its result
+// into its table, and Refresh All (only ever when the user clicks).
+
+import { useStore } from '../../store/store';
+import { useUi } from '../../store/ui';
+import type { SavedQuery } from '../../engine/queries';
+import type { Frame } from '../../engine/pipeline';
+import { newId } from '../../engine/address';
+import { frameFromDataset, runSavedQuery, type RunContext, type RunOutput, type RowsAfter } from '../../io/sources';
+import { appendRows, incrementalBlocker, watermark } from '../../engine/incremental';
+import { colIndex } from '../../engine/pipeline';
+import { formatValue } from '../../engine/format';
+import { mText } from '../../engine/powerQueryM';
+
+export function runContext(): RunContext {
+  const s = useStore.getState();
+  return {
+    dateOrder: s.wb.settings.dateOrder === 'mdy' ? 'mdy' : 'dmy',
+    table: (name: string): Frame | null => {
+      const t = s.wb.tables.find(x => x.name.toLowerCase() === name.trim().toLowerCase());
+      const ds = t && s.model.dataset(t.id);
+      return ds ? frameFromDataset(ds) : null;
+    },
+    tableNames: () => s.wb.tables.map(t => t.name),
+  };
+}
+
+export const newQuery = (name: string, source: SavedQuery['source']): SavedQuery => ({ id: newId('q'), name: safeName(name), source, steps: [] });
+
+/** Table names are used in formulas (Sales[Amount]), so keep them simple. */
+export function safeName(n: string): string {
+  const x = n.replace(/[^A-Za-z0-9_ ]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
+  return x ? (/^\d/.test(x) ? `Query ${x}` : x) : 'Query';
+}
+
+export function openQueryEditor(q: SavedQuery, opts: { advanced?: boolean } = {}) { useUi.getState().open('queryEditor', { query: q, advanced: opts.advanced }); }
+
+/** A new query written in M, opened in the Advanced Editor (from a workbook table when one is given). */
+export function openBlankMQuery(table?: string) {
+  const code = table
+    ? `let\n    Source = Excel.CurrentWorkbook(){[Name = ${mText(table)}]}[Content]\nin\n    Source`
+    : 'let\n    Source = Excel.CurrentWorkbook()\nin\n    Source';
+  openQueryEditor(newQuery(table ? `${table} M` : 'Query', { kind: 'm', code }), { advanced: true });
+}
+
+/** For a query set to refresh incrementally: the rows already loaded and where the new ones start. */
+function incrementalPlan(q: SavedQuery): { old: Frame; after: RowsAfter } | null {
+  if (!q.incremental?.column || !q.tableId || incrementalBlocker(q.steps)) return null;
+  const s = useStore.getState();
+  const ds = s.wb.tables.some(t => t.id === q.tableId) ? s.model.dataset(q.tableId) : null;
+  if (!ds?.rowCount) return null;
+  const old = frameFromDataset(ds);
+  const i = colIndex(old, q.incremental.column);
+  if (i < 0) return null;
+  const value = watermark(old, q.incremental.column);
+  return value === null ? null : { old, after: { column: q.incremental.column, value, isDate: ds.types[i] === 'date' } };
+}
+
+/**
+ * Run a query and put the result in its table. Returns the run output, or throws. A query set to
+ * refresh incrementally only reads the rows past the highest value already loaded and adds them.
+ */
+export async function loadQuery(q: SavedQuery): Promise<RunOutput> {
+  const s = useStore.getState();
+  if (!s.wb.queries?.some(x => x.id === q.id)) s.saveQuery(q);
+  const plan = incrementalPlan(q);
+  const out = await runSavedQuery(q, runContext(), plan ? { after: plan.after } : {});
+  if (out.error) throw new Error(`Step ${out.error.step + 1} failed: ${out.error.message}`);
+  if (!out.frame.headers.length) throw new Error('The query returned no columns.');
+  const frame = plan ? appendRows(plan.old, out.frame) : out.frame;
+  useStore.getState().loadQueryResult(q.id, frame.headers, frame.rows, frame.formats);
+  if (q.incremental) {
+    const last = watermark(frame, q.incremental.column);
+    const cur = useStore.getState().wb.queries?.find(x => x.id === q.id) ?? q;
+    useStore.getState().saveQuery({ ...cur, incremental: { ...q.incremental, last } });
+  }
+  if (!plan) return out;
+  const was = typeof plan.after.value === 'number' && plan.after.isDate ? formatValue(plan.after.value, 'dd-mm-yyyy').text : String(plan.after.value);
+  return { ...out, frame, note: `Added ${out.frame.rows.length.toLocaleString()} new row${out.frame.rows.length === 1 ? '' : 's'} after ${plan.after.column} ${was}.` };
+}
+
+export async function refreshQuery(id: string, quiet = false): Promise<boolean> {
+  const s = useStore.getState();
+  const q = s.wb.queries?.find(x => x.id === id);
+  if (!q) return false;
+  try {
+    const out = await loadQuery(q);
+    if (!quiet) s.toast(`Refreshed ${q.name}: ${out.frame.rows.length.toLocaleString()} rows.${out.note ? ` ${out.note}` : ''}`, out.note ? 'info' : 'success');
+    // a refresh the person asked for can set off their "when it is refreshed" automations
+    if (!quiet) announceRefresh([q.id]);
+    return true;
+  } catch (e) {
+    s.toast(`Couldn't refresh ${q.name}: ${(e as Error).message}`, 'error');
+    return false;
+  }
+}
+
+/** Refresh every query and every web-linked table, one after another. */
+export async function refreshAll(): Promise<void> {
+  const s = useStore.getState();
+  const queries = s.wb.queries ?? [];
+  const web = s.wb.tables.filter(t => t.web);
+  const pivots = s.wb.pivots.filter(p => p.place).length;
+  if (!queries.length && !web.length) {
+    if (pivots) { await s.refreshPivots(); s.toast(`Refreshed ${pivots} PivotTable${pivots === 1 ? '' : 's'}.`, 'success'); return; }
+    s.toast('Nothing to refresh yet. Use Get data to connect a source; it refreshes only when you click Refresh.', 'info');
+    return;
+  }
+  const failed: string[] = [];
+  let ok = 0;
+  const done: string[] = [];
+  for (const q of queries) {
+    try { await loadQuery(useStore.getState().wb.queries?.find(x => x.id === q.id) ?? q); ok++; done.push(q.id); }
+    catch (e) { failed.push(`${q.name} (${(e as Error).message})`); }
+  }
+  if (web.length) {
+    const { refreshTableFromWeb } = await import('../insights/Automation');
+    for (const t of web) { if (await refreshTableFromWeb(t.id, true)) ok++; else failed.push(t.name); }
+  }
+  if (done.length) announceRefresh(done);
+  if (pivots) await useStore.getState().refreshPivots();
+  if (failed.length) s.toast(`Refreshed ${ok} of ${ok + failed.length}. Not refreshed: ${failed.join('; ')}`, 'error');
+  else s.toast(`Refreshed ${ok} ${ok === 1 ? 'source' : 'sources'}. Reports and pivots are up to date.`, 'success');
+}
+
+/** Tells automations (see src/macros/automationWatch.ts) which queries the person just refreshed. */
+function announceRefresh(queries: string[]) {
+  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('meebi:refreshed', { detail: { queries } }));
+}

@@ -1,0 +1,8 @@
+# Every checkout uses LF line endings, Windows included, so tests and builds see the same files
+# on every computer (multi-line text in the code would otherwise pick up \r characters).
+* text=auto eol=lf
+*.png binary
+*.ico binary
+*.icns binary
+*.wasm binary
+*.xlsx binary
