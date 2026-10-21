@@ -11,7 +11,7 @@ import { editDistance, isEnglishWord } from './english';
 import { SYNONYMS, conceptsOfName } from './analyst/frame';
 import { looseNames, sharedWords, stemWord, shortFor } from './conditions';
 import { lookupSynonyms } from './dictionary';
-import { learnShortForms, spellOutHeading, type ShortFormBook } from './shortForms';
+import { learnShortForms, spellOutHeading, shortenHeading, headingShortNames, type ShortFormBook } from './shortForms';
 
 /** alts: other headings the same words could mean ("experience" for Xoriant Experience or Total Experience) */
 export interface Phrase { words: string[]; kind: 'measure' | 'column' | 'table' | 'value'; ref: FieldRef; tableId?: string; value?: string; type?: string; alts?: FieldRef[]; initials?: boolean }
@@ -104,6 +104,10 @@ export function buildPhrases(model: Model): Phrase[] {
       out.push({ words: [...norm(t.name).split(' '), ...w], kind: 'column', ref: { table: t.id, column: h }, tableId: t.id, type: types[i] });
       // short forms spelled out: "outstanding" finds Base O/s, "interest payment" finds Int Pmt link
       for (const sw of spellOutHeading(h, book)) if (sw.join(' ') !== w.join(' ')) out.push({ words: sw, kind: 'column', ref: { table: t.id, column: h }, tableId: t.id, type: types[i] });
+      // a period said first: "ytd repayments" for Repayments YTD
+      if (w.length > 1 && /^(ytd|mtd|qtd|wtd|fytd|ttm|ltm)$/.test(w[w.length - 1])) out.push({ words: [w[w.length - 1], ...w.slice(0, -1)], kind: 'column', ref: { table: t.id, column: h }, tableId: t.id, type: types[i] });
+      // and the other way round: "gst" finds Goods and Services Tax, "ytd sales" finds Sales Year to Date
+      for (const sw of shortenHeading(h)) if (sw.join(' ') !== w.join(' ')) out.push({ words: sw, kind: 'column', ref: { table: t.id, column: h }, tableId: t.id, type: types[i] });
       // "customer name" style: also match without an "id"/"name"/"value" suffix, or a "(MM-DD-YYYY)" note
       const role = profiles.find(p => p.table.id === t.id)?.columns[i]?.role;
       if (w.length > 1 && /^(name|id|code|value|values|type)$/.test(w[w.length - 1]) && role !== 'id') out.push({ words: w.slice(0, -1), kind: 'column', ref: { table: t.id, column: h }, tableId: t.id, type: types[i] });
@@ -183,6 +187,18 @@ export function buildPhrases(model: Model): Phrase[] {
         out.push({ words: ws, kind: 'column', ref: { table: t.id, column: h }, tableId: t.id, type: ds.types[i] });
       }
     });
+  }
+  // a short form for a phrase in one heading, typed on its own: "gst" for Goods and Services Tax Amount
+  for (const t of tables) {
+    const ds = model.dataset(t.id);
+    if (!ds) continue;
+    const owners = new Map<string, number[]>();
+    ds.headers.forEach((h, i) => { for (const s of headingShortNames(h)) (owners.get(s) ?? owners.set(s, []).get(s)!).push(i); });
+    for (const [s, idx] of owners) {
+      if (idx.length !== 1 || taken.has(s) || claimed.has(t.id + '|' + s)) continue;
+      claimed.add(t.id + '|' + s);
+      out.push({ words: [s], kind: 'column', ref: { table: t.id, column: ds.headers[idx[0]] }, tableId: t.id, type: ds.types[idx[0]] });
+    }
   }
   // a word several headings share ("experience"): it means one of them, but which is for the person to say
   for (const t of tables) {
