@@ -8,6 +8,7 @@ import { FILE_VERSION } from './types';
 import { cellKey, parseKey, newId, colToLetters } from './address';
 import { mapRefs, isFormula, structToString, type RefInfo, type RefPart } from './formula/parser';
 import { compareValues } from './values';
+import { formatValue, isDateFormat } from './format';
 import type { Value, Scalar } from './types';
 import { isError } from './types';
 
@@ -526,6 +527,12 @@ export function currentRegion(sheet: Sheet, r: number, c: number): Range {
   return rg;
 }
 
+/** A number heading as it shows in its date format, or the plain number when that can't show (########). */
+export function shownHeading(v: number, nf: string): string {
+  const t = formatValue(v, nf).text.trim();
+  return t && !t.startsWith('#') ? t : String(v);
+}
+
 export function createTable(wb: Workbook, sid: string, range: Range, name?: string): { wb: Workbook; table: Table } {
   const sheet = wb.sheets.find(s => s.id === sid)!;
   const base = sanitizeTableName(name || sheet.name);
@@ -535,7 +542,9 @@ export function createTable(wb: Workbook, sid: string, range: Range, name?: stri
   const seen = new Set<string>();
   for (let c = range.c1; c <= range.c2; c++) {
     const v = getRaw(sheet, range.r1, c);
-    let h = blank(v) ? `Column${c - range.c1 + 1}` : String(v).trim();
+    // a heading typed as a month or year (Apr-24) keeps the text it shows, as Excel does
+    const nf = typeof v === 'number' ? getStyle(sheet, range.r1, c)?.nf : undefined;
+    let h = blank(v) ? `Column${c - range.c1 + 1}` : nf && isDateFormat(nf) ? shownHeading(v as number, nf) : String(v).trim();
     const orig = h;
     let i = 2;
     while (seen.has(h.toLowerCase())) h = `${orig}${i++}`;

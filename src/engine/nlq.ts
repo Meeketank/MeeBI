@@ -11,6 +11,7 @@ import { editDistance, isEnglishWord } from './english';
 import { SYNONYMS, conceptsOfName } from './analyst/frame';
 import { looseNames, sharedWords, stemWord, shortFor } from './conditions';
 import { lookupSynonyms } from './dictionary';
+import { learnShortForms, spellOutHeading, type ShortFormBook } from './shortForms';
 
 /** alts: other headings the same words could mean ("experience" for Xoriant Experience or Total Experience) */
 export interface Phrase { words: string[]; kind: 'measure' | 'column' | 'table' | 'value'; ref: FieldRef; tableId?: string; value?: string; type?: string; alts?: FieldRef[]; initials?: boolean }
@@ -59,11 +60,34 @@ export const ENTITY_WORDS = new Set([
   'row', 'rows', 'record', 'records'
 ]);
 
+/** What the open workbook's own words say its short forms mean (from headings and the names in text columns). */
+function shortFormBook(model: Model, tables: Model['wb']['tables']): ShortFormBook {
+  const texts: string[] = [];
+  for (const t of tables) {
+    texts.push(t.name);
+    const ds = model.dataset(t.id);
+    const headers = ds ? ds.headers : t.big ? t.big.columns.map(c => c.name) : [];
+    texts.push(...headers);
+    if (!ds) continue;
+    ds.cols.forEach((col, i) => {
+      if (ds.types[i] !== 'text') return;
+      const seen = new Set<string>();
+      for (const v of col) { if (typeof v === 'string' && !seen.has(v)) { seen.add(v); if (seen.size > 300) break; } }
+      texts.push(...seen);
+    });
+  }
+  return learnShortForms(texts);
+}
+
 export function buildPhrases(model: Model): Phrase[] {
   const out: Phrase[] = [];
   const profiles = profileWorkbook(model);
+  // tables on hidden sheets are the workbook's own lookups and workings, not data to ask about
+  const hiddenSheets = new Set(model.wb.sheets.filter(s => s.hidden).map(s => s.id));
+  const tables = model.wb.tables.filter(t => !hiddenSheets.has(t.sheetId));
+  const book = shortFormBook(model, tables);
   for (const m of model.wb.measures) out.push({ words: norm(m.name).split(' '), kind: 'measure', ref: { measure: m.id } });
-  for (const t of model.wb.tables) {
+  for (const t of tables) {
     const ds = model.dataset(t.id);
     const headers = ds ? ds.headers : t.big ? t.big.columns.map(c => c.name) : null;
     const types = ds ? ds.types : t.big ? t.big.columns.map(c => (c.type === 'DOUBLE' ? 'number' : c.type === 'DATE' ? 'date' : 'text')) : null;
@@ -78,6 +102,8 @@ export function buildPhrases(model: Model): Phrase[] {
       out.push({ words: w, kind: 'column', ref: { table: t.id, column: h }, tableId: t.id, type: types[i] });
       // "product category" → Products[Category]
       out.push({ words: [...norm(t.name).split(' '), ...w], kind: 'column', ref: { table: t.id, column: h }, tableId: t.id, type: types[i] });
+      // short forms spelled out: "outstanding" finds Base O/s, "interest payment" finds Int Pmt link
+      for (const sw of spellOutHeading(h, book)) if (sw.join(' ') !== w.join(' ')) out.push({ words: sw, kind: 'column', ref: { table: t.id, column: h }, tableId: t.id, type: types[i] });
       // "customer name" style: also match without an "id"/"name"/"value" suffix, or a "(MM-DD-YYYY)" note
       const role = profiles.find(p => p.table.id === t.id)?.columns[i]?.role;
       if (w.length > 1 && /^(name|id|code|value|values|type)$/.test(w[w.length - 1]) && role !== 'id') out.push({ words: w.slice(0, -1), kind: 'column', ref: { table: t.id, column: h }, tableId: t.id, type: types[i] });
@@ -145,7 +171,7 @@ export function buildPhrases(model: Model): Phrase[] {
     for (const p of keep) out.push({ ...p, words: [alt], initials: true });
   }
   // a heading said loosely: "experience" for Total Exp (Yrs), "bill rate" for Billing Rate (USD)
-  for (const t of model.wb.tables) {
+  for (const t of tables) {
     const ds = model.dataset(t.id);
     if (!ds) continue;
     const loose = looseNames(ds.headers);
@@ -159,7 +185,7 @@ export function buildPhrases(model: Model): Phrase[] {
     });
   }
   // a word several headings share ("experience"): it means one of them, but which is for the person to say
-  for (const t of model.wb.tables) {
+  for (const t of tables) {
     const ds = model.dataset(t.id);
     if (!ds) continue;
     for (const [w, hs] of sharedWords(ds.headers)) {
@@ -172,7 +198,24 @@ export function buildPhrases(model: Model): Phrase[] {
       out.push({ words: [w], kind: 'column', ref: refs[0], tableId: t.id, type: types[0], alts: refs });
     }
   }
-  for (const t of model.wb.tables) {
+  // the same for a word only the spelled-out short forms share ("outstanding" in Base O/s and Current O/s)
+  for (const t of tables) {
+    const ds = model.dataset(t.id);
+    if (!ds) continue;
+    const spelled = ds.headers.map(h => spellOutHeading(h, book)[0]?.join(' ') ?? h);
+    if (spelled.every((x, i) => x === ds.headers[i])) continue;
+    const back = new Map(spelled.map((x, i) => [x, ds.headers[i]]));
+    for (const [w, ss] of sharedWords(spelled)) {
+      if (taken.has(w) || claimed.has(t.id + '|' + w)) continue;
+      const hs = [...new Set(ss.map(x => back.get(x)!).filter(Boolean))];
+      const types = hs.map(h => ds.types[ds.headers.indexOf(h)]);
+      if (hs.length < 2 || new Set(types).size !== 1) continue;
+      claimed.add(t.id + '|' + w); claimed.add(w);
+      const refs = hs.map(h => ({ table: t.id, column: h }));
+      out.push({ words: [w], kind: 'column', ref: refs[0], tableId: t.id, type: types[0], alts: refs });
+    }
+  }
+  for (const t of tables) {
     const ds = model.dataset(t.id);
     if (!ds) continue;
     // an everyday word that fits several headings of one kind ("tenure" for two experience columns) is a choice too

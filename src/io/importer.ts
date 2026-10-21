@@ -454,6 +454,7 @@ export function importSpreadsheet(buf: Uint8Array, dateOrder: 'dmy' | 'mdy' = 'd
     if (!ws || !ws['!ref']) { sheets.push(sheet); return; }
     const range = XLSX.utils.decode_range(ws['!ref']);
     const rows: Raw[][] = [];
+    const shownRows: Raw[][] = [];
     const styles: Record<string, CellStyle> = {};
     for (const addr of Object.keys(ws)) {
       if (addr[0] === '!') continue;
@@ -468,6 +469,9 @@ export function importSpreadsheet(buf: Uint8Array, dateOrder: 'dmy' | 'mdy' = 'd
       if (cell.f !== undefined && cell.f !== '') {
         const fx = String(cell.f).replace(/_xlfn\.|_xlws\.|_xlpm\./gi, '');
         v = '=' + fx;
+        // the value Excel last showed, so headings and data made by formulas are read as what they say
+        const shown = cell.t === 'n' || cell.t === 's' || (cell.t as string) === 'str' || cell.t === 'b' ? cell.v : undefined;
+        if (shown !== undefined && shown !== '') (shownRows[a.r] ||= [])[a.c] = shown as Raw;
       } else if (cell.t === 'n') v = typeof cell.v === 'number' ? cell.v : Number(cell.v);
       else if (cell.t === 's' || (cell.t as string) === 'str') v = cell.v === undefined || cell.v === '' ? null : String(cell.v);
       else if (cell.t === 'b') v = !!cell.v;
@@ -488,6 +492,7 @@ export function importSpreadsheet(buf: Uint8Array, dateOrder: 'dmy' | 'mdy' = 'd
     }
     sheet.rows = rows;
     sheet.styles = styles;
+    if (shownRows.length) shownValues.set(sheet, shownRows);
     sheet.rowCount = Math.max(DEFAULT_ROWS, range.e.r + 50);
     sheet.colCount = Math.max(DEFAULT_COLS, range.e.c + 5);
     // merges
@@ -576,12 +581,31 @@ export function importSpreadsheet(buf: Uint8Array, dateOrder: 'dmy' | 'mdy' = 'd
   return { ...finishImport(sheets, tables, warnings, dateOrder, pivots), ...(pivots.length ? { pivots } : {}), names: workbookNames(wb), vbaProject: vbaOf(files, warnings), workbookProtection: parseWorkbookProtection(fileText(files, 'xl/workbook.xml')) };
 }
 
+/** Cached results of formula cells, per imported sheet (row → column → value). */
+const shownValues = new WeakMap<Sheet, Raw[][]>();
+
+/** The sheet as Excel last showed it: formulas replaced by the value they had, for finding tables. */
+function asShown(sheet: Sheet): Sheet {
+  const shown = shownValues.get(sheet);
+  if (!shown) return sheet;
+  const rows = sheet.rows.slice();
+  shown.forEach((vals, r) => {
+    if (!vals) return;
+    const row = (rows[r] ?? []).slice();
+    vals.forEach((v, c) => { if (v !== undefined && typeof row[c] === 'string' && (row[c] as string).startsWith('=')) row[c] = v; });
+    rows[r] = row;
+  });
+  return { ...sheet, rows };
+}
+
 /** Tables the file doesn't define are found, and numbers or dates stored as text become real ones. */
 function finishImport(sheets: Sheet[], tables: ImportedTable[], warnings: string[], dateOrder: 'dmy' | 'mdy', pivots: ImportedPivot[] = []): { sheets: Sheet[]; tables: ImportedTable[]; warnings: string[] } {
   // auto-detect tables where the file defines none (the cells a PivotTable fills are not a table)
   for (const s of sheets) {
+    // a hidden sheet is the workbook's own working: it stays for formulas but is not data to analyse
+    if (s.hidden) continue;
     const existing = [...tables.filter(t => t.sheetName === s.name).map(t => t.range), ...pivotAreas(pivots, s.name)];
-    for (const d of detectTables(s, existing)) {
+    for (const d of detectTables(asShown(s), existing)) {
       const cells = (d.range.r2 - d.range.r1 + 1) * (d.range.c2 - d.range.c1 + 1);
       if (cells < 4) continue;
       tables.push({ sheetName: s.name, range: d.range, name: d.title });

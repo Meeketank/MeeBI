@@ -213,6 +213,16 @@ function nearestDict(w: string): string | undefined {
   return nearest(w, candidates);
 }
 
+/** How common a word is in everyday English (1 is the commonest), or undefined when it is rare. */
+export function wordRank(w: string): number | undefined { return WORD_FREQ[w.toLowerCase()]; }
+
+/** The English word a misspelt one was meant to be ("intrest" → interest), or undefined for a real word or no close match. */
+export function dictionarySpelling(w: string): string | undefined {
+  const low = w.toLowerCase();
+  if (!/^[a-z]+$/.test(low) || low.length < 5 || isEnglishWord(low)) return undefined;
+  return nearestDict(low);
+}
+
 /** A three-letter word typed with two letters swapped ("teh", "adn", "hte"): too short for the edit rule, so only very common words are tried. */
 function swappedShort(w: string): string | undefined {
   if (w.length !== 3) return undefined;
