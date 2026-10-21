@@ -10,52 +10,38 @@
 // and from the words of the workbook being read.
 
 import { isEnglishWord, dictionarySpelling, wordRank } from './english';
+import { SHORT_FORM_LIST } from './shortFormList';
 
-/** Everyday business and finance short forms, with every common meaning. */
-const COMMON: Record<string, string[]> = {
-  // amounts and money
-  'o/s': ['outstanding'], os: ['outstanding'], outs: ['outstanding'], outstg: ['outstanding'], 'a/c': ['account'], acc: ['account'], acct: ['account'], accts: ['accounts'],
-  amt: ['amount'], amts: ['amounts'], bal: ['balance'], bals: ['balances'], rs: ['rupees'], inr: ['rupees'], usd: ['dollars'], cr: ['crore', 'credit'], crs: ['crores'], dr: ['debit'],
-  lac: ['lakh'], lacs: ['lakhs'], lkh: ['lakh'], mn: ['million'], mln: ['million'], bn: ['billion'], k: ['thousand'], int: ['interest'], intt: ['interest'],
-  pmt: ['payment'], pymt: ['payment'], paymt: ['payment'], pmts: ['payments'], repmt: ['repayment'], repymt: ['repayment'], disb: ['disbursed'], disbd: ['disbursed'],
-  sanc: ['sanctioned'], sanct: ['sanctioned'], prin: ['principal'], prncpl: ['principal'], mat: ['maturity'], roi: ['rate of interest', 'return on investment'],
-  fx: ['foreign exchange'], forex: ['foreign exchange'], exch: ['exchange'], ccy: ['currency'], cur: ['currency'], curr: ['currency', 'current'],
-  pl: ['profit and loss'], 'p&l': ['profit and loss'], pnl: ['profit and loss'], cf: ['cash flow'], bs: ['balance sheet'], capex: ['capital expenditure'], opex: ['operating expenditure'],
-  ebitda: ['earnings before interest tax depreciation amortisation'], pat: ['profit after tax'], pbt: ['profit before tax'], cogs: ['cost of goods sold'],
-  gm: ['gross margin'], ar: ['accounts receivable'], ap: ['accounts payable'], emi: ['equated monthly instalment'], tl: ['term loan'], wc: ['working capital'],
-  lc: ['letter of credit'], bg: ['bank guarantee'], ncd: ['non convertible debenture'], ecb: ['external commercial borrowing'], npa: ['non performing asset'],
-  irr: ['internal rate of return'], npv: ['net present value'], nav: ['net asset value'], aum: ['assets under management'], gst: ['goods and services tax'], tds: ['tax deducted at source'],
-  tax: ['tax'], exp: ['expense', 'experience'], exps: ['expenses'], rev: ['revenue'], inc: ['income'], prft: ['profit'], prof: ['profit'], mrgn: ['margin'], disc: ['discount'],
-  inv: ['invoice', 'inventory'], po: ['purchase order'], gl: ['general ledger', 'gain loss'], cost: ['cost'], prc: ['price'], px: ['price'], val: ['value'], vol: ['volume'],
-  // time
-  ytd: ['year to date'], mtd: ['month to date'], qtd: ['quarter to date'], fy: ['financial year'], cy: ['current year'], py: ['previous year'], ly: ['last year'],
-  mom: ['month on month'], yoy: ['year on year'], qoq: ['quarter on quarter'], qtr: ['quarter'], qtrs: ['quarters'], yr: ['year'], yrs: ['years'], mth: ['month'], mths: ['months'],
-  mo: ['month'], mon: ['month'], wk: ['week'], wks: ['weeks'], hr: ['hour'], hrs: ['hours'], dt: ['date'], dte: ['date'], dob: ['date of birth'], doj: ['date of joining'],
-  dol: ['date of leaving'], tenor: ['tenor'], dur: ['duration'], prev: ['previous'], cum: ['cumulative'], cumm: ['cumulative'], ann: ['annual'],
-  // plans and results
-  bud: ['budget'], bgt: ['budget'], fcst: ['forecast'], fc: ['forecast'], tgt: ['target'], act: ['actual'], actl: ['actual'], var: ['variance'], ach: ['achievement'],
-  est: ['estimated'], adj: ['adjusted', 'adjustment'], incl: ['including'], excl: ['excluding'], 'w/o': ['without'], avg: ['average'], tot: ['total'], ttl: ['total'],
-  pct: ['percent'], perc: ['percent'], cnt: ['count'], no: ['number'], nos: ['numbers'], num: ['number'], nbr: ['number'], qty: ['quantity'], qnty: ['quantity'], pcs: ['pieces'],
-  min: ['minimum'], max: ['maximum'], std: ['standard'], wt: ['weight'], ht: ['height'], uom: ['unit of measure'], sku: ['stock keeping unit'],
-  // people and places
-  emp: ['employee'], empl: ['employee'], emps: ['employees'], mgr: ['manager'], dept: ['department'], div: ['division'], desig: ['designation'], sal: ['salary'],
-  ctc: ['cost to company'], fte: ['full time equivalent'], yoe: ['years of experience'], cust: ['customer'], custs: ['customers'], prod: ['product'], prods: ['products'],
-  cat: ['category'], catg: ['category'], subcat: ['sub category'], desc: ['description'], descr: ['description'], addr: ['address'], loc: ['location'], locn: ['location'],
-  reg: ['region'], rgn: ['region'], terr: ['territory'], dist: ['district', 'distributor'], ctry: ['country'], cty: ['city'], st: ['state'], tel: ['phone'], ph: ['phone'],
-  mob: ['mobile'], nm: ['name'], cd: ['code'], ref: ['reference'], org: ['organisation'], co: ['company'], cos: ['companies'], corp: ['corporation'], pvt: ['private'],
-  ltd: ['limited'], intl: ['international'], natl: ['national'], dom: ['domestic'], ovs: ['overseas'], subs: ['subsidiaries'], govt: ['government'], mgmt: ['management'],
-  // kinds
-  ty: ['type'], typ: ['type'], sec: ['security', 'section'], stat: ['status'], sts: ['status'], cls: ['class'], grp: ['group'], src: ['source'], rmk: ['remark'], rmks: ['remarks'],
-};
+/** Everyday business, finance, tax and HR short forms, with every common meaning (see shortFormList.ts). */
+export const COMMON: Record<string, string[]> = (() => {
+  const out: Record<string, string[]> = {};
+  for (const line of SHORT_FORM_LIST.split('\n')) {
+    const m = /^([a-z0-9/&]+)=(.+)$/.exec(line.trim());
+    if (!m) continue;
+    const list = out[m[1]] ??= [];
+    for (const meaning of m[2].split('|').map(x => x.trim()).filter(Boolean)) if (!list.includes(meaning)) list.push(meaning);
+  }
+  return out;
+})();
 
 /** Short forms that are also everyday words: only spelled out when written with a full stop or a slash. */
 const WORD_LIKE = new Set(['no', 'cat', 'act', 'var', 'min', 'max', 'mat', 'tax', 'cost', 'mon', 'ann', 'dom', 'reg', 'disc', 'prof', 'mob', 'sec', 'est', 'cum', 'dist', 'st', 'ty', 'co', 'inc', 'int', 'cur', 'tenor', 'ref', 'val', 'vol', 'exp']);
+
+/** A short form that is also an everyday word ("cat", "act", "min") is only spelled out when written with a full stop, a slash or in capitals. */
+function looksLikeWord(w: string): boolean {
+  return WORD_LIKE.has(w) || (isEnglishWord(w) && wordRank(w) !== undefined && wordRank(w)! < 5000);
+}
 
 /** The words of a heading, keeping short forms written with a slash (O/s, A/c, P&L) whole. */
 export function headingTokens(h: string): { word: string; dotted: boolean; caps: boolean }[] {
   const s = h.replace(/([a-z])([A-Z][a-z])/g, '$1 $2').replace(/_/g, ' ');
   const out: { word: string; dotted: boolean; caps: boolean }[] = [];
-  for (const m of s.matchAll(/([A-Za-z]\/[A-Za-z]{1,2}|[A-Za-z]&[A-Za-z]|[A-Za-z]+|\d+)(\.)?/g)) out.push({ word: m[1].toLowerCase(), dotted: !!m[2] || m[1].includes('/'), caps: m[1].length > 1 && m[1] === m[1].toUpperCase() });
+  // "p.a." and "w.e.f." are one short form written with dots
+  for (const m of s.matchAll(/([A-Za-z](?:\.[A-Za-z])+|[A-Za-z]\/[A-Za-z]{1,2}|[A-Za-z]&[A-Za-z]|[A-Za-z]+|\d+)(\.)?/g)) {
+    const dots = m[1].includes('.');
+    const raw = m[1].replace(/\./g, '');
+    out.push({ word: raw.toLowerCase(), dotted: !!m[2] || dots || m[1].includes('/'), caps: raw.length > 1 && raw === raw.toUpperCase() });
+  }
   return out;
 }
 
@@ -129,9 +115,9 @@ const sameStem = (ws: string[]) => { const s = ws.map(w => w.slice(0, Math.min(.
 export function spellOutHeading(h: string, book?: ShortFormBook): string[][] {
   const toks = headingTokens(h);
   let any = false;
-  const options = toks.map(({ word, dotted }) => {
+  const options = toks.map(({ word, dotted, caps }) => {
     const common = COMMON[word];
-    if (common && (dotted || !WORD_LIKE.has(word) || word.length <= 2) && !(common.length === 1 && common[0] === word)) { any = true; return common; }
+    if (common && !(common.length === 1 && common[0] === word) && (dotted || caps || word.length <= 2 || !looksLikeWord(word))) { any = true; return common; }
     const learnt = book?.learned.get(word);
     if (learnt && learnt !== word) { any = true; return [learnt]; }
     return [word];
@@ -142,6 +128,60 @@ export function spellOutHeading(h: string, book?: ShortFormBook): string[][] {
   for (let k = 0; k < most; k++) {
     const words = options.flatMap(o => (o[k] ?? o[0]).split(' '));
     if (!out.some(x => x.join(' ') === words.join(' '))) out.push(words);
+  }
+  return out;
+}
+
+/** Spelled-out meaning (as words) → the short forms people type for it, for short forms that are no everyday word. */
+let reverse: Map<string, string[]> | null = null;
+function reverseIndex(): Map<string, string[]> {
+  if (reverse) return reverse;
+  reverse = new Map();
+  for (const [short, meanings] of Object.entries(COMMON)) {
+    if (!/^[a-z][a-z0-9]+$/.test(short) || looksLikeWord(short)) continue;
+    for (const m of meanings) {
+      if (m === short) continue;
+      const l = reverse.get(m) ?? reverse.set(m, []).get(m)!;
+      if (!l.includes(short)) l.push(short);
+    }
+  }
+  return reverse;
+}
+
+/**
+ * A spelled-out heading said with short forms, the way people type questions:
+ * "Goods and Services Tax Amount" → gst amount, "Sales Year to Date" → sales ytd.
+ * A few readings at most; none when the heading has nothing to shorten.
+ */
+export function shortenHeading(h: string, limit = 6): string[][] {
+  const words = h.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  if (!words.length) return [];
+  const idx = reverseIndex();
+  const out: string[][] = [];
+  // longest meanings first, so "year to date" becomes ytd rather than "yr to date"
+  for (let n = Math.min(8, words.length); n >= 1 && out.length < limit; n--) {
+    for (let i = 0; i + n <= words.length && out.length < limit; i++) {
+      const shorts = idx.get(words.slice(i, i + n).join(' '));
+      if (!shorts) continue;
+      for (const s of shorts.slice(0, 2)) {
+        const alt = [...words.slice(0, i), s, ...words.slice(i + n)];
+        if (!out.some(x => x.join(' ') === alt.join(' '))) out.push(alt);
+        if (out.length >= limit) break;
+      }
+    }
+  }
+  return out;
+}
+
+/** Short forms for a whole phrase inside a heading ("gst" for Goods and Services Tax Amount), said on their own. */
+export function headingShortNames(h: string): string[] {
+  const words = h.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  const idx = reverseIndex();
+  const out: string[] = [];
+  for (let n = Math.min(8, words.length); n >= 2; n--) {
+    for (let i = 0; i + n <= words.length; i++) {
+      for (const s of idx.get(words.slice(i, i + n).join(' ')) ?? []) if (!out.includes(s)) out.push(s);
+    }
   }
   return out;
 }

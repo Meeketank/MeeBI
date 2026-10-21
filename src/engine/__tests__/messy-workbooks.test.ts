@@ -7,7 +7,7 @@ import { CalcEngine } from '../calc';
 import { Model } from '../model';
 import { profileWorkbook } from '../understand';
 import { answer } from '../nlq';
-import { learnShortForms, spellOutHeading } from '../shortForms';
+import { learnShortForms, spellOutHeading, shortenHeading } from '../shortForms';
 import type { Raw } from '../types';
 
 // Workbooks the way people really keep them: titles and notes around the data,
@@ -142,11 +142,11 @@ describe('short forms in headings', () => {
   });
 
   it('learns short forms and misspellings from the workbook itself', () => {
-    const book = learnShortForms(['Int Pmt link', 'Interest terms', 'Exchage Gain/Loss', 'Currecy', 'Reset - excl. IFRIC', 'Corporate Guarantee', 'CG Flag']);
+    const book = learnShortForms(['Int Pmt link', 'Interest terms', 'Exchage Gain/Loss', 'Currecy', 'Reset - excl. IFRIC', 'Vendor Quality Score', 'VQS Band']);
     expect(book.learned.get('int')).toBe('interest');
     expect(book.learned.get('exchage')).toBe('exchange');
     expect(book.learned.get('currecy')).toBe('currency');
-    expect(book.learned.get('cg')).toBe('corporate guarantee');
+    expect(book.learned.get('vqs')).toBe('vendor quality score');   // a short form no list knows, learned from the file
     expect(book.learned.has('ifric')).toBe(false);   // an acronym in capitals is no misspelling
     expect(spellOutHeading('Int Pmt link', book)).toEqual([['interest', 'payment', 'link']]);
   });
@@ -163,4 +163,33 @@ describe('short forms in headings', () => {
     expect(answer('exchange gain loss by lender', model)?.interpretation).toMatch(/Exchage Gain\/Loss by Lender/);
     expect(profileWorkbook(model)).toHaveLength(1);
   });
+
+  it('knows finance, tax, banking, HR and sales short forms', () => {
+    const say = (h: string) => spellOutHeading(h)[0]?.join(' ');
+    expect(say('GST Amt')).toBe('goods and services tax amount');
+    expect(say('TDS Deducted')).toBe('tax deducted at source deducted');
+    expect(say('EMI Due Dt')).toBe('equated monthly instalment due date');
+    expect(say('NPA Bal (Rs. Lacs)')).toBe('non performing asset balance rupees lakhs');
+    expect(say('DSO')).toBe('days sales outstanding');
+    expect(say('HRA')).toBe('house rent allowance');
+    expect(say('CTC p.a.')).toBe('cost to company per annum');
+    expect(say('EBITDA Mrgn %')).toBe('earnings before interest tax depreciation and amortisation margin');
+    expect(say('Cust Ord Qty')).toBe('customer order quantity');
+    expect(say('Category')).toBeUndefined();
+    // an everyday word is left alone unless written as a short form
+    expect(say('Cat Name')).toBeUndefined();
+    expect(say('Cat. Name')).toBe('category name');
+  });
+
+  it('finds spelled-out headings from short forms typed in a question', () => {
+    expect(shortenHeading('Goods and Services Tax Amount').map(w => w.join(' '))).toContain('gst amount');
+    expect(shortenHeading('Sales Year to Date').map(w => w.join(' '))).toContain('sales ytd');
+    const rows: (string | number)[][] = [['Branch', 'Goods and Services Tax Amount', 'Days Past Due']];
+    for (let i = 0; i < 9; i++) rows.push([['Pune', 'Delhi', 'Agra'][i % 3], 100 + i, i * 3]);
+    const wb = mergeImport(createWorkbook(), importSpreadsheet(book([{ name: 'Ledger', cells: grid('A1', rows) }])), true);
+    const model = new Model(wb, new CalcEngine(wb));
+    expect(answer('total gst by branch', model)?.interpretation).toMatch(/Goods and Services Tax Amount by Branch/);
+    expect(answer('average dpd by branch', model)?.interpretation).toMatch(/Days Past Due by Branch/);
+  });
 });
+
