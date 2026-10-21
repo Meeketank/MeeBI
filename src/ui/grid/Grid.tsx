@@ -1425,7 +1425,7 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
       if (cc > c + 1) z = 1;
     }
     const left = cols.pos[rgn.c1] - p.x0, top = rows.pos[rgn.r1] - p.y0;
-    const grid = sheet.showGridlines === false ? 'transparent' : sheet.gridColor ?? '#e2e8f0';
+    const grid = sheet.showGridlines === false ? 'transparent' : sheet.gridColor ?? '#d5dbe3';
     let fontPx = Math.round((st.fs ?? 11) * 1.2 * zoom);
     // Shrink to fit: smaller type until the text fits the cell
     if (st.shrink && text && !st.wrap) { const need = measureText(text, `${st.b ? 'bold ' : ''}${fontPx}px "Inter Variable", Inter, system-ui, sans-serif`) + 8; if (need > width) fontPx = Math.max(5, Math.floor((fontPx * width) / need)); }

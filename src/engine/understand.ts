@@ -250,6 +250,10 @@ export function profileColumn(name: string, index: number, type: ColType, col: V
 
   const avgLen = filled ? totalLen / filled : 0;
   if ((avgLen > 60 && distinct > filled * 0.5) || avgLen > 45) return say('text', 'long free text (notes or descriptions)');
+  // remarks typed beside the figures ("check and change commission", "reason for lesser LC"): sentences, nearly all different,
+  // in a column that is mostly blank, has no heading or is called a remark, are notes to read, not groups to count
+  const sentences = top.filter(t => t.label.trim().split(/\s+/).length >= 3).length;
+  if (filled >= 3 && top.length && sentences >= top.length * 0.6 && distinct >= filled * 0.6 && (fillRate < 0.6 || /^column\d+$/i.test(name.trim()) || /remark|comment|note|reason|observation|action|explanation|query/i.test(n))) return say('text', 'remarks or notes written beside the data');
   if (unique && distinct > 30) {
     return ENTITY_NAME.test(n) ? say('entity', 'different on almost every row, so it names each row', { useful: 5 }) : say('id', 'different on every row, used as a label');
   }
@@ -259,7 +263,7 @@ export function profileColumn(name: string, index: number, type: ColType, col: V
   if (distinct <= 30) {
     const sweet = distinct >= 3 && distinct <= 12 ? 30 : distinct <= 20 ? 18 : 8;
     const balance = (1 - Math.max(0, topShare - 0.5) * 1.6) * 25;
-    return say('category', `${distinct} groups${topShare > 0.6 ? `, mostly "${top[0].label}" (${Math.round(topShare * 100)}%)` : ''}`, { useful: sweet + balance + nameBoost + fillRate * 15 - (avgLen > 30 ? 15 : 0) });
+    return say('category', `${distinct} groups${topShare > 0.6 ? `, mostly "${top[0].label}" (${Math.round(topShare * 100)}%)` : ''}`, { useful: sweet + balance + nameBoost + fillRate * 15 - (avgLen > 30 ? 15 : 0) - (/^column\d+$/i.test(name.trim()) ? 20 : 0) });
   }
   const entityScore = (ENTITY_NAME.test(n) ? 30 : 10) + (KEY_ENTITY.test(n) ? 20 : 0) + Math.min(10, distinct / 5) + fillRate * 20 - (avgLen > 35 ? 20 : 0) - (distinct > rows * 0.4 ? 15 : 0) - (distinct > rows * 0.8 ? 25 : 0);
   return say('entity', `${distinct} different names`, { useful: entityScore });

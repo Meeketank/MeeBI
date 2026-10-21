@@ -545,6 +545,8 @@ export function createTable(wb: Workbook, sid: string, range: Range, name?: stri
     // a heading typed as a month or year (Apr-24) keeps the text it shows, as Excel does
     const nf = typeof v === 'number' ? getStyle(sheet, range.r1, c)?.nf : undefined;
     let h = blank(v) ? `Column${c - range.c1 + 1}` : nf && isDateFormat(nf) ? shownHeading(v as number, nf) : String(v).trim();
+    // a name starting with @ would read as "this row" in Table[@Column]: "@" over a figure is its rate
+    if (h.startsWith('@')) h = h.replace(/^@\s*/, '') ? `At ${h.replace(/^@\s*/, '')}` : 'Rate';
     const orig = h;
     let i = 2;
     while (seen.has(h.toLowerCase())) h = `${orig}${i++}`;

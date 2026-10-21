@@ -5,6 +5,8 @@ import { checkDataQuietly, autopilot } from '../insights/Automation';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { createWorkbook } from '../../engine/workbook';
+import { relationshipsToAdd } from '../../engine/autoRelate';
+import { newId } from '../../engine/address';
 import { mergeImport } from '../../io/importer';
 import { importFileInBackground } from '../../io/importAsync';
 import { workbookFromFile, workbookToBlob } from '../../io/persist';
@@ -92,10 +94,14 @@ export async function openFile(file: File) {
     if (big) { ui.setLoading({ done: 0.97, stage: 'Tidying headings, formats and widths' }); await nextFrame(); }
     // self-formatting: tidy each imported sheet (empty rows on top, header, formats, widths)
     const tidied = wb.sheets.filter(sh => !wb.pivots.some(p => p.place?.sheetId === sh.id)).map(sh => useStore.getState().autoFormat(sh.id)).filter(c => c.length);
-    if (tidied.length) useStore.setState({ undoStack: [] });   // a fresh import starts with a clean history
+    // tables on different sheets that share a key (a bank list and the loans that name the bank) are linked
+    const links = relationshipsToAdd(useStore.getState().model);
+    if (links.length) useStore.getState().commit('Link tables', w => ({ ...w, relationships: [...w.relationships, ...links.map(r => ({ ...r, id: newId('rel') }))] }));
+    if (tidied.length || links.length) useStore.setState({ undoStack: [] });   // a fresh import starts with a clean history
     if (big) { ui.setLoading({ done: 1, stage: 'Ready' }); await nextFrame(); ui.setLoading(null); }
     const n = wb.tables.length;
-    s.toast(`Opened ${file.name}: ${wb.sheets.length} sheet${wb.sheets.length > 1 ? 's' : ''}${n ? `, ${n} table${n > 1 ? 's' : ''} detected` : ''}.`, 'success', n ? { label: 'Autopilot: build dashboards', run: () => autopilot() } : undefined);
+    const linkNote = links.length ? `, ${links.length} link${links.length > 1 ? 's' : ''} between them` : '';
+    s.toast(`Opened ${file.name}: ${wb.sheets.length} sheet${wb.sheets.length > 1 ? 's' : ''}${n ? `, ${n} table${n > 1 ? 's' : ''} detected${linkNote}` : ''}.`, 'success', n ? { label: 'Autopilot: build dashboards', run: () => autopilot() } : undefined);
     res.warnings.forEach(w => s.toast(w, 'info'));
     setTimeout(checkDataQuietly, 400);
   } catch (e) {

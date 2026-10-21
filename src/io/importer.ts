@@ -28,7 +28,7 @@ import { registry } from '../engine/formula/functions';
 import { swapFormatsDeep, currencyByCode, defaultCurrencyCode } from '../engine/currency';
 import { GOOGLE_ONLINE } from '../engine/formula/functions-google';
 
-export interface ImportedTable { sheetName: string; range: Range; name?: string; totals?: Record<string, TotalFn> }
+export interface ImportedTable { sheetName: string; range: Range; name?: string; totals?: Record<string, TotalFn>; /** column names to write into the heading row (two-row report headings) */ headers?: string[] }
 export interface ImportResult { sheets: Sheet[]; tables: ImportedTable[]; warnings: string[]; names?: NamedRange[]; /** VBA project of an .xlsm (base64), kept to write back */ vbaProject?: string; /** Protect Workbook (structure) */ workbookProtection?: WorkbookProtection; /** Excel PivotTables, placed when the workbook is put together */ pivots?: ImportedPivot[] }
 
 /** Sheet protection (with its password hash and options) and Allow Edit Ranges read from the file. */
@@ -329,7 +329,7 @@ function applyXmlStyles(sheet: Sheet, sheetXml: string, xfStyles: (CellStyle | n
   if (pane && /state="frozen(Split)?"/.test(pane)) {
     sheet.freeze = { rows: +(attr(pane, 'ySplit') ?? 0) || 0, cols: +(attr(pane, 'xSplit') ?? 0) || 0 };
   }
-  if (/showGridLines="0"/.test(sheetXml)) sheet.showGridlines = false;
+  // a sheet saved with gridlines hidden still shows its cell boxes here (View > Gridlines turns them off)
 }
 
 /** Move styles shared by (nearly) a whole column into column styles. */
@@ -581,6 +581,36 @@ export function importSpreadsheet(buf: Uint8Array, dateOrder: 'dmy' | 'mdy' = 'd
   return { ...finishImport(sheets, tables, warnings, dateOrder, pivots), ...(pivots.length ? { pivots } : {}), names: workbookNames(wb), vbaProject: vbaOf(files, warnings), workbookProtection: parseWorkbookProtection(fileText(files, 'xl/workbook.xml')) };
 }
 
+/**
+ * A found block is data worth a table, not a note: it has two records or more,
+ * some filled cells under its headings, and is more than a list of remarks
+ * ("A | check the LC opened", a one-column list of sentences).
+ */
+export function worthATable(sheet: Sheet, rg: Range): boolean {
+  const rows = rg.r2 - rg.r1;
+  if (rows < 2) return false;
+  const kinds: ('num' | 'text' | 'empty')[] = [];
+  let words = 0, texts = 0;
+  for (let c = rg.c1; c <= rg.c2; c++) {
+    let n = 0, t = 0;
+    for (let r = rg.r1 + 1; r <= rg.r2; r++) {
+      const v = sheet.rows[r]?.[c];
+      if (v === null || v === undefined || v === '') continue;
+      if (typeof v === 'number') n++;
+      else if (typeof v === 'string' && !v.startsWith('=')) { t++; texts++; if (v.trim().split(/\s+/).length >= 3) words++; }
+      else n++;
+    }
+    kinds.push(n + t === 0 ? 'empty' : n >= t ? 'num' : 'text');
+  }
+  const filledCols = kinds.filter(k => k !== 'empty').length;
+  if (!filledCols) return false;
+  // remarks: only text, mostly sentences, in one column (beside an empty outline column at most)
+  if (!kinds.includes('num') && filledCols === 1 && texts && words >= texts * 0.5) return false;
+  // a few rows of text with no numbers and most columns empty is a note block, not data
+  if (!kinds.includes('num') && rows < 3 && filledCols < kinds.length) return false;
+  return true;
+}
+
 /** Cached results of formula cells, per imported sheet (row → column → value). */
 const shownValues = new WeakMap<Sheet, Raw[][]>();
 
@@ -605,10 +635,11 @@ function finishImport(sheets: Sheet[], tables: ImportedTable[], warnings: string
     // a hidden sheet is the workbook's own working: it stays for formulas but is not data to analyse
     if (s.hidden) continue;
     const existing = [...tables.filter(t => t.sheetName === s.name).map(t => t.range), ...pivotAreas(pivots, s.name)];
-    for (const d of detectTables(asShown(s), existing)) {
+    const shown = asShown(s);
+    for (const d of detectTables(shown, existing)) {
       const cells = (d.range.r2 - d.range.r1 + 1) * (d.range.c2 - d.range.c1 + 1);
-      if (cells < 4) continue;
-      tables.push({ sheetName: s.name, range: d.range, name: d.title });
+      if (cells < 4 || !worthATable(shown, d.range)) continue;
+      tables.push({ sheetName: s.name, range: d.range, name: d.title, ...(d.headers ? { headers: d.headers } : {}) });
     }
   }
   // numbers and dates that were exported as text become real numbers and dates
@@ -658,6 +689,15 @@ export function mergeImport(base: Workbook, res: ImportResult, replace: boolean)
   for (const t of res.tables) {
     const sheet = wb.sheets.find(s => s.name === (nameMap.get(t.sheetName) ?? t.sheetName));
     if (!sheet) continue;
+    // two-row report headings become one name per column ("Apr-26 Utilisation")
+    if (t.headers?.length) {
+      const sh = sheet;
+      const rows = sh.rows.slice();
+      const row = (rows[t.range.r1] ?? []).slice();
+      t.headers.forEach((h, i) => { if (h) row[t.range.c1 + i] = h; });
+      rows[t.range.r1] = row;
+      wb = { ...wb, sheets: wb.sheets.map(x => (x.id === sh.id ? { ...sh, rows } : x)) };
+    }
     // Excel-defined names are kept exactly so structured refs keep working
     const made = createTable(wb, sheet.id, t.range, t.name || sheet.name);
     wb = t.totals ? { ...made.wb, tables: made.wb.tables.map(x => (x.id === made.table.id ? { ...x, totals: t.totals } : x)) } : made.wb;
