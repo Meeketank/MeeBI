@@ -78,7 +78,14 @@ code, kbd, .font-mono { font-family: 'JetBrains Mono', ui-monospace, monospace; 
   /* the app is a fixed screen: a pinch or a swipe never slides or zooms the whole page,
      the sheet and the report zoom themselves instead */
   html, body { overscroll-behavior: none; touch-action: pan-x pan-y; }
-  #root { height: 100dvh; }
+  /* fill exactly the visible screen, also when opened from the home screen, and keep clear of
+     the notch, the status bar and rounded corners (the bottom tabs keep clear of the home bar themselves) */
+  #root {
+    height: 100dvh;
+    padding-top: env(safe-area-inset-top);
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
+  }
 }
 
 /* sheet printing: the printable table replaces the app while printing */

@@ -218,10 +218,10 @@ function MobileSlot({ v, h, index, count, dropBefore, onDragOverSlot, onDrop, on
 export function PhonePage({ page, renderVisual }: { page: ReportPage; renderVisual: (v: Visual) => ReactNode }) {
   const rows = useMemo(() => phoneRows(page), [page]);
   return (
-    <div className="mx-auto flex max-w-[560px] flex-col gap-2.5 md:max-w-[880px]">
+    <div className="mx-auto flex w-full min-w-0 max-w-[560px] flex-col gap-2.5 md:max-w-[880px]">
       {rows.map(row => (
-        <div key={row.items[0].visual.id} className={row.items.length > 1 ? 'grid grid-cols-2 gap-2.5' : undefined}>
-          {row.items.map(({ visual, h }) => <div key={visual.id} style={{ height: Math.max(...row.items.map(x => x.h)) || h }}>{renderVisual(visual)}</div>)}
+        <div key={row.items[0].visual.id} className={row.items.length > 1 ? 'grid min-w-0 grid-cols-2 gap-2.5' : 'min-w-0'}>
+          {row.items.map(({ visual, h }) => <div key={visual.id} className="min-w-0" style={{ height: Math.max(...row.items.map(x => x.h)) || h }}>{renderVisual(visual)}</div>)}
         </div>
       ))}
     </div>

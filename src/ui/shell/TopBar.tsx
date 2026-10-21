@@ -97,10 +97,10 @@ export function TopBar() {
         className="flex shrink-0 items-center gap-2 rounded-full border border-slate-200 bg-slate-50 p-1.5 text-xs text-slate-500 transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 lg:min-w-[220px] lg:px-3 lg:py-1">
         <Search className="h-3.5 w-3.5 text-blue-600" /><span className="hidden flex-1 text-left lg:inline">Search or ask…</span><kbd className="hidden rounded border border-slate-200 bg-white px-1 font-sans text-[10px] text-slate-400 xl:inline">Ctrl+Shift+P</kbd>
       </button>
-      <button type="button" onClick={() => useUi.getState().open('recommend')} title="Recommended dashboards" className="hidden items-center gap-1.5 rounded-full bg-gradient-to-r from-blue-600 to-violet-600 px-3 py-1 text-xs font-medium text-white shadow-sm transition-transform hover:scale-[1.03] md:flex">
+      <button type="button" onClick={() => useUi.getState().open('recommend')} title="Recommended dashboards" className="hidden shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-gradient-to-r from-blue-600 to-violet-600 px-3 py-1 text-xs font-medium text-white shadow-sm transition-transform hover:scale-[1.03] md:flex">
         <Wand2 className="h-3.5 w-3.5" />Auto-build dashboards
       </button>
-      <span className="hidden items-center gap-1 text-xs text-slate-500 md:flex" title={isDesktop() ? 'Changes are saved automatically on this computer. Use File > Save to keep a copy as a file.' : 'Changes are saved automatically in this browser. Use File > Save to keep a copy as a file.'}>
+      <span className="hidden shrink-0 items-center gap-1 whitespace-nowrap text-xs text-slate-500 lg:flex" title={isDesktop() ? 'Changes are saved automatically on this computer. Use File > Save to keep a copy as a file.' : 'Changes are saved automatically in this browser. Use File > Save to keep a copy as a file.'}>
         {lastSavedAt ? <><CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />{isDesktop() ? 'Saved' : 'Saved in browser'}</> : 'Autosave on'}
       </span>
       <div className="flex items-center -space-x-px">

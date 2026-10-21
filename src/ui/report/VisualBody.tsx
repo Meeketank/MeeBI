@@ -292,7 +292,7 @@ function CardVisual({ v, value, label, fmt, compare, compareLabel, forPrint }: {
   const fullVal = typeof value === 'number' ? fmt(value) : text;
   const effectiveWidth = forPrint ? Math.min(width, 160) : width;
   const max = forPrint ? (compare !== undefined ? 18 : 22) : (v.format.fontSize ?? 32);
-  const size = Math.max(11, Math.min(max, (max * (effectiveWidth - 20)) / Math.max(1, measure(text, `600 ${max}px "Inter Variable", Inter, system-ui, sans-serif`))));
+  const size = Math.max(11, Math.min(max, (max * (effectiveWidth - 20) * 0.9) / Math.max(1, measure(text, `600 ${max}px "Inter Variable", Inter, system-ui, sans-serif`))));
   return (
     <div ref={ref} className="flex h-full flex-col items-center justify-center px-2 text-center min-w-0 overflow-hidden cursor-default select-none"
       title={typeof value === 'number' ? `Full Value: ${fullVal}` : undefined}>

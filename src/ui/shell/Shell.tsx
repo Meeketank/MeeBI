@@ -72,7 +72,7 @@ export function NavRail() {
   };
 
   return (
-    <nav className="no-print flex h-14 w-full shrink-0 flex-row items-center justify-around gap-1 border-t border-slate-200 bg-slate-50 px-1 pb-[env(safe-area-inset-bottom)] md:h-auto md:w-[68px] md:flex-col md:justify-start md:border-r md:border-t-0 md:px-0 md:py-2" aria-label="Views">
+    <nav className="no-print flex h-[calc(3.5rem+env(safe-area-inset-bottom))] w-full shrink-0 flex-row items-center justify-around gap-1 border-t border-slate-200 bg-slate-50 px-[max(0.25rem,env(safe-area-inset-left))] pb-[env(safe-area-inset-bottom)] md:h-auto md:w-[68px] md:flex-col md:justify-start md:border-r md:border-t-0 md:px-0 md:py-2" aria-label="Views">
       {items.map(it => (
         <button type="button" key={it.id} title={it.hint}
           onClick={() => handleSwitchView(it.id)}
@@ -90,7 +90,7 @@ export function NavRail() {
 export function Toasts() {
   const toasts = useStore(s => s.toasts);
   return (
-    <div className="no-print pointer-events-none fixed bottom-16 left-4 right-4 z-[2000] flex flex-col gap-2 sm:left-auto sm:w-[380px] md:bottom-12" role="status" aria-live="polite">
+    <div className="no-print pointer-events-none fixed bottom-[calc(4rem+env(safe-area-inset-bottom))] left-4 right-4 z-[2000] flex flex-col gap-2 sm:left-auto sm:w-[380px] md:bottom-12" role="status" aria-live="polite">
       {toasts.map(t => (
         <div key={t.id} className={cx('anim-toast pointer-events-auto flex items-start gap-2 rounded-lg border px-3 py-2.5 text-sm shadow-lg',
           t.kind === 'error' ? 'border-red-200 bg-red-50 text-red-800' : t.kind === 'success' ? 'border-emerald-200 bg-white text-slate-800' : 'border-slate-200 bg-white text-slate-800')}>
