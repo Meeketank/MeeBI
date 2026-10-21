@@ -250,6 +250,11 @@ export function formatCompactNumber(
   }
 
   if (scale === 1 && suffix === '') {
+    // a card with no number format of its own shows a short number (39.11, not 39.1054421768),
+    // so it fits on a phone-sized card; the full value stays in the tooltip
+    if (displayUnits === 'auto' && (!numberFormat || /^general$/i.test(numberFormat)) && !Number.isInteger(val)) {
+      return formatValue(abs >= 1 ? Math.round(val * 100) / 100 : Number(val.toPrecision(4)), numberFormat).text;
+    }
     return formatValue(val, numberFormat).text;
   }
 

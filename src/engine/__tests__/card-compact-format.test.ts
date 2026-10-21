@@ -4,6 +4,12 @@ import { createSheet } from '../workbook';
 import { fitColumnWidths } from '../../ui/grid/autofit';
 
 describe('formatCompactNumber', () => {
+  it('keeps small unformatted numbers short enough for a phone card', () => {
+    expect(formatCompactNumber(39.1054421768, 'auto')).toBe('39.11');
+    expect(formatCompactNumber(0.195238095, 'auto')).toBe('0.1952');
+    expect(formatCompactNumber(42, 'auto')).toBe('42');
+  });
+
   it('formats billions with currency and decimals', () => {
     expect(formatCompactNumber(133606673066.41, 'auto', '$#,##0.00')).toBe('$133.61 Bln');
     expect(formatCompactNumber(94197549336.80, 'auto', '$#,##0.00')).toBe('$94.2 Bln');

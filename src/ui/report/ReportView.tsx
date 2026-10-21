@@ -647,7 +647,7 @@ export function ReportView() {
                   {page.tooltip ? 'Add a few small visuals. They appear when hovering a visual that uses this page as its tooltip.' : 'Add a visual from the toolbar, then drag fields onto it from the pane on the right.'}
                 </EmptyState></PageFrame>
               ) : focusedVisualId && page.visuals.find(v => v.id === focusedVisualId) ? (
-                <div className="flex flex-col flex-1 h-[calc(100vh-140px)] w-full rounded-2xl overflow-hidden border border-slate-200 bg-white/95 shadow-xl">
+                <div className="flex flex-col flex-1 h-[calc(100dvh-140px)] w-full rounded-2xl overflow-hidden border border-slate-200 bg-white/95 shadow-xl">
                   <div className="no-print flex shrink-0 items-center justify-between px-4 py-2.5 border-b border-slate-200 bg-slate-50">
                     <div className="flex items-center gap-3">
                       <button
@@ -1081,7 +1081,7 @@ function VisualFrame({
           : bare && !selected ? 'none' : '0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1)',
       }}>
       <div className={cx('flex shrink-0 items-center gap-1 px-3 pt-2', !presenting && !v.locked && 'cursor-move visual-drag')} style={{ minHeight: title || !presenting ? 28 : 8 }}>
-        <span title={typeof title === 'string' ? title : undefined} className={cx('min-w-0 flex-1 text-[13px] font-semibold', (v.type === 'kpi' || v.type === 'card') ? 'line-clamp-2 break-words text-center leading-tight pl-6' : 'truncate')} style={{ color: theme.foreground }}>{title}</span>
+        <span title={typeof title === 'string' ? title : undefined} className={cx('min-w-0 flex-1 text-[13px] font-semibold', (v.type === 'kpi' || v.type === 'card') ? 'line-clamp-2 break-words text-center leading-tight md:pl-6' : 'truncate')} style={{ color: theme.foreground }}>{title}</span>
         {v.locked && <span title="Position locked on canvas"><Lock className="h-3 w-3 text-slate-400" /></span>}
         {hasFilters && <span title="This visual has its own filters"><Filter className="h-3 w-3" style={{ color: theme.accent }} /></span>}
         {v.type === 'slicer' && v.format.allPages && <span title="This slicer filters every page" className="no-print text-[10px]" style={{ color: theme.accent }}>All pages</span>}
@@ -1100,7 +1100,7 @@ function VisualFrame({
             {!v.locked && (
               <span draggable role="button" aria-label="Drag to a page tab to move this visual" title="Drag to a page tab to move this visual there (hold Ctrl to copy)"
                 onDragStart={e => { e.stopPropagation(); e.dataTransfer.setData(VISUAL_MOVE_DND, v.id); e.dataTransfer.setData('text/plain', title || VISUAL_LABEL[v.type]); e.dataTransfer.effectAllowed = 'copyMove'; }}
-                className="flex cursor-grab rounded p-1 hover:bg-black/5 active:cursor-grabbing" style={{ color: theme.muted }}><GripVertical className="h-3.5 w-3.5" /></span>
+                className="hidden cursor-grab rounded p-1 hover:bg-black/5 active:cursor-grabbing md:flex" style={{ color: theme.muted }}><GripVertical className="h-3.5 w-3.5" /></span>
             )}
             {!['text', 'image', 'shape', 'slicer', 'table', 'matrix', 'decomposition', 'kpi', 'card', 'multiCard', 'gauge', 'qa'].includes(v.type) && <button type="button" title={tableView ? 'Show chart' : 'Show as table'} onClick={() => setTableView(t => !t)} className="rounded p-1 hover:bg-black/5" style={{ color: theme.muted }}><TableProperties className="h-3.5 w-3.5" /></button>}
             {onToggleFocus && (
