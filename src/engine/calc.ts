@@ -11,6 +11,8 @@ import { evaluate, Matrix, scalar, isLambda, type EvalContext, type Result } fro
 import { registry } from './formula/functions';
 import { inRange } from './address';
 import { valueConfig } from './values';
+import { isDateFormat } from './format';
+import { shownHeading } from './workbook';
 import { bigFormulaCall } from './bigFormulas';
 import { getTrainedFormulas } from '../io/persist';
 
@@ -266,7 +268,9 @@ export class CalcEngine {
     const headers: string[] = [];
     for (let c = t.c1; c <= t.c2; c++) {
       const v = this.getValue(sheet.id, t.headerRow, c);
-      headers.push(v === null ? `Column${c - t.c1 + 1}` : String(isError(v) ? v.code : v));
+      // a month heading (Apr-24) is named the way it shows, as Excel does
+      const nf = typeof v === 'number' ? (sheet.styles[`${t.headerRow}:${c}`]?.nf ?? sheet.colStyles[c]?.nf) : undefined;
+      headers.push(v === null ? `Column${c - t.c1 + 1}` : nf && isDateFormat(nf) ? shownHeading(v as number, nf) : String(isError(v) ? v.code : v));
     }
     return { table: t, sheet, headers };
   }
