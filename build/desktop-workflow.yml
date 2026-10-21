@@ -20,6 +20,18 @@
 #   - the release repository must be PUBLIC (default Meeketank/MeeBI-desktop, or set the variable
 #     DESKTOP_RELEASE_REPO to owner/name), because installed apps read it without any token.
 # Without the secrets the installer is still built and attached to the workflow run as a download.
+#
+# Code signing (removes "Unknown publisher" from the Windows SmartScreen warning). Optional: with
+# no signing secrets the installer is built unsigned, exactly as before. Add ONE of these sets:
+#   Azure Artifact Signing (Microsoft's service, formerly Trusted Signing):
+#     secrets AZURE_TENANT_ID, AZURE_CLIENT_ID, AZURE_CLIENT_SECRET (an app registration that has
+#       the "Artifact Signing Certificate Profile Signer" role on the signing account)
+#     variables AZURE_SIGNING_ENDPOINT (e.g. https://eus.codesigning.azure.net/),
+#       AZURE_SIGNING_ACCOUNT, AZURE_SIGNING_PROFILE
+#   SSL.com eSigner (an OV or EV code signing certificate kept in SSL.com's cloud):
+#     secrets ES_USERNAME, ES_PASSWORD, ES_CREDENTIAL_ID, ES_TOTP_SECRET
+# Both the app and the installer are signed inside the build, before the update signature is
+# made, so auto-updates keep working. src-tauri/windows/sign.ps1 does the signing.
 name: Desktop app
 
 on:
@@ -44,6 +56,8 @@ jobs:
       HAS_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' && vars.TAURI_UPDATER_PUBKEY != '' }}
       UPDATER_PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY }}
       HAS_TOKEN: ${{ secrets.RELEASES_TOKEN != '' }}
+      HAS_AZURE_SIGNING: ${{ secrets.AZURE_CLIENT_SECRET != '' && vars.AZURE_SIGNING_ACCOUNT != '' }}
+      HAS_ESIGNER: ${{ secrets.ES_USERNAME != '' && secrets.ES_TOTP_SECRET != '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -77,19 +91,58 @@ jobs:
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           echo "Building MeeBI $VERSION"
 
+      - name: Set up code signing
+        shell: pwsh
+        run: |
+          if ($env:HAS_AZURE_SIGNING -eq 'true') {
+            Install-Module -Name ArtifactSigning -Scope CurrentUser -Force -AllowClobber
+            "CODESIGN=true" >> $env:GITHUB_ENV
+          } elseif ($env:HAS_ESIGNER -eq 'true') {
+            $zip = Join-Path $env:RUNNER_TEMP 'codesigntool.zip'
+            $dir = Join-Path $env:RUNNER_TEMP 'codesigntool'
+            Invoke-WebRequest 'https://github.com/SSLcom/CodeSignTool/releases/download/v1.3.0/CodeSignTool-v1.3.0-windows.zip' -OutFile $zip
+            Expand-Archive $zip -DestinationPath $dir -Force
+            $bat = Get-ChildItem $dir -Recurse -Filter CodeSignTool.bat | Select-Object -First 1
+            "CODESIGNTOOL_DIR=$($bat.DirectoryName)" >> $env:GITHUB_ENV
+            "CODESIGN=true" >> $env:GITHUB_ENV
+          } else {
+            Write-Host "::warning::No code signing secrets, so the installer is unsigned and Windows will show 'Unknown publisher'. See the top of this workflow file."
+            "CODESIGN=false" >> $env:GITHUB_ENV
+          }
+
       - name: Build the installer
         shell: bash
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZURE_SIGNING_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          AZURE_SIGNING_ACCOUNT: ${{ env.HAS_AZURE_SIGNING == 'true' && vars.AZURE_SIGNING_ACCOUNT || '' }}
+          AZURE_SIGNING_PROFILE: ${{ vars.AZURE_SIGNING_PROFILE }}
+          ES_USERNAME: ${{ secrets.ES_USERNAME }}
+          ES_PASSWORD: ${{ secrets.ES_PASSWORD }}
+          ES_CREDENTIAL_ID: ${{ secrets.ES_CREDENTIAL_ID }}
+          ES_TOTP_SECRET: ${{ secrets.ES_TOTP_SECRET }}
         run: |
-          if [[ "$HAS_KEY" == "true" ]]; then
-            # the update settings go into release builds only: where to look, and the public key
-            CONFIG=$(node -e "console.log(JSON.stringify({bundle: {createUpdaterArtifacts: true}, plugins: {updater: {pubkey: process.argv[1].trim(), endpoints: ['https://github.com/' + process.argv[2] + '/releases/latest/download/latest.json'], windows: {installMode: 'quiet'}}}}))" "$UPDATER_PUBKEY" "$RELEASE_REPO")
-          else
+          if [[ "$HAS_KEY" != "true" ]]; then
             echo "::warning::No update signing key (secret TAURI_SIGNING_PRIVATE_KEY and variable TAURI_UPDATER_PUBKEY), so this build is not published as an update."
-            CONFIG='{}'
           fi
+          # build-only settings: the update source and key (release builds only) and the code
+          # signing command, which Tauri runs on the app and on the installer
+          CONFIG=$(node -e "
+            const [hasKey, pubkey, repo, codesign, workspace] = process.argv.slice(1);
+            const config = {};
+            if (hasKey === 'true') {
+              config.bundle = {createUpdaterArtifacts: true};
+              config.plugins = {updater: {pubkey: pubkey.trim(), endpoints: ['https://github.com/' + repo + '/releases/latest/download/latest.json'], windows: {installMode: 'quiet'}}};
+            }
+            if (codesign === 'true') {
+              config.bundle = {...config.bundle, windows: {signCommand: {cmd: 'pwsh', args: ['-NoProfile', '-NonInteractive', '-File', require('path').join(workspace, 'src-tauri', 'windows', 'sign.ps1'), '%1']}}};
+            }
+            console.log(JSON.stringify(config));
+          " "$HAS_KEY" "$UPDATER_PUBKEY" "$RELEASE_REPO" "$CODESIGN" "$GITHUB_WORKSPACE")
           npx tauri build --ci --config "$CONFIG" -- --locked
           mkdir -p release
           cp "src-tauri/target/release/bundle/nsis/MeeBI_${VERSION}_x64-setup.exe" "release/MeeBI-Setup-${VERSION}.exe"
@@ -99,6 +152,16 @@ jobs:
             URL="https://github.com/$RELEASE_REPO/releases/download/v${VERSION}/MeeBI-Setup-${VERSION}.exe"
             node -e "require('fs').writeFileSync('release/latest.json', JSON.stringify({version: process.argv[1], notes: 'MeeBI ' + process.argv[1], pub_date: new Date().toISOString(), platforms: {'windows-x86_64': {signature: process.argv[2], url: process.argv[3]}}}, null, 2))" "$VERSION" "$SIG" "$URL"
           fi
+
+      - name: Check the signature
+        if: env.CODESIGN == 'true'
+        shell: pwsh
+        run: |
+          foreach ($f in @("release\MeeBI-Setup-$env:VERSION.exe", 'src-tauri\target\release\MeeBI.exe')) {
+            $sig = Get-AuthenticodeSignature -LiteralPath $f
+            if ($sig.Status -ne 'Valid') { throw "$f is not signed: $($sig.Status) $($sig.StatusMessage)" }
+            Write-Host "$f signed by $($sig.SignerCertificate.Subject)"
+          }
 
       - uses: actions/upload-artifact@v4
         with:

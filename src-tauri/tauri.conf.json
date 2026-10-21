@@ -39,9 +39,9 @@
     ],
     "createUpdaterArtifacts": false,
     "publisher": "Meeket Tank",
-    "copyright": "Copyright © Meeket Tank",
+    "copyright": "Copyright © 2026 Meeket Tank",
     "category": "Productivity",
-    "shortDescription": "MeeBI",
+    "shortDescription": "MeeBI spreadsheets and business intelligence",
     "longDescription": "Spreadsheets, data models, pivots and interactive reports in one offline app.",
     "homepage": "https://github.com/Meeketank/MeeBI",
     "icon": [

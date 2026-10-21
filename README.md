@@ -170,6 +170,8 @@ Generating board-ready executive reports from interactive BI dashboards has trad
 2. Run the installer (supports per-user installation without administrator privileges).
 3. Open any `.xlsx`, `.csv`, `.meebi`, or `.tank` file instantly.
 
+> **Code signing.** Release builds are signed automatically once a code signing certificate is added to the repository's secrets (see the top of `.github/workflows/desktop.yml`). Until then Windows SmartScreen shows "Unknown publisher" and users have to click **More info → Run anyway**.
+
 ### Option 2: Development & Source Build
 Requires [Node.js](https://nodejs.org/) 20+ and [Rust](https://rustup.rs):
 
