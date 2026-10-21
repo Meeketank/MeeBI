@@ -97,7 +97,7 @@ function isSequence(values: Set<string>): boolean {
  */
 export function suggestRelationships(model: Model, existing: Relationship[] = model.wb.relationships): RelSuggestion[] {
   const hidden = new Set(model.wb.sheets.filter(s => s.hidden).map(s => s.id));
-  const tables = model.wb.tables.filter(t => !hidden.has(t.sheetId) && !t.big && !t.calcTable);
+  const tables = model.wb.tables.filter(t => !hidden.has(t.sheetId) && !t.big && !t.calcTable && !t.readAs);
   if (tables.length < 2 || tables.length > 120) return [];
   const cols = new Map(tables.map(t => [t.id, columnsOf(model, t.id)]));
   const tableWords = new Map(tables.map(t => [t.id, meaningWords(t.name)]));

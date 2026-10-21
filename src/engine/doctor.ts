@@ -36,6 +36,8 @@ export function diagnose(wb: Workbook, model: Model): DoctorIssue[] {
     // a big table's sheet holds only a preview, so its counts and fixes would be wrong; its own
     // column tools in the Data tab run on every row instead
     if (t.big) continue;
+    // a report laid out for reading keeps its layout: its blank lines and totals are part of it
+    if (t.readAs) continue;
     const ds = model.dataset(t.id);
     if (!ds || !ds.rowCount) continue;
     const rows = ds.rowCount;

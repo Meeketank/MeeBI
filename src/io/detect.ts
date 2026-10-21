@@ -38,6 +38,19 @@ function isHeaderRow(sheet: Sheet, r: number, c1: number, c2: number): boolean {
   return filled >= Math.max(2, Math.ceil(width * 0.5)) && words > 0 && text >= filled * 0.8;
 }
 
+/** A row of headings only (text, at least two of them, no figures) over the columns c1..c2. */
+function subHeadings(sheet: Sheet, r: number, c1: number, c2: number): boolean {
+  const row = sheet.rows[r] ?? [];
+  let text = 0;
+  for (let c = c1; c <= c2; c++) {
+    const v = row[c];
+    if (blank(v)) continue;
+    if (typeof v !== 'string' || v.startsWith('=')) return false;
+    text++;
+  }
+  return text >= 2;
+}
+
 function rowFilledCount(sheet: Sheet, r: number, c1: number, c2: number) {
   const row = sheet.rows[r] ?? [];
   let n = 0;
@@ -105,6 +118,12 @@ function tablesIn(sheet: Sheet, region: Range): DetectedTable[] {
     if (isHeaderRow(sheet, k, region.c1, region.c2)) { header = k; break; }
   }
   if (header < 0) return found;
+  // a band of merged group names ("Consolidated" over three columns) with the real headings under it
+  if (header + 2 <= region.r2 && (sheet.merges ?? []).some(m => m.r1 === header && m.r2 === header && m.c2 > m.c1 && m.c1 > region.c1 && m.c1 <= region.c2) && subHeadings(sheet, header + 1, region.c1 + 1, region.c2)) {
+    let figures = false;
+    for (let r = header + 2; r <= Math.min(region.r2, header + 7) && !figures; r++) for (let c = region.c1 + 1; c <= region.c2; c++) if (typeof sheet.rows[r]?.[c] === 'number') { figures = true; break; }
+    if (figures) header++;
+  }
   // trim columns without a header and without data at the edges
   let c1 = region.c1, c2 = region.c2;
   while (c1 < c2 && blank(sheet.rows[header]?.[c1]) && colEmpty(sheet, c1, header + 1, region.r2)) c1++;

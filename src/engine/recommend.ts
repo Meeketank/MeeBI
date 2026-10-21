@@ -145,8 +145,8 @@ export function analyzeModel(wb: Workbook, model: Model, tableId?: string): Mode
   return { F, factRows: fact.rows, values, main, countRef, dateCol, monthRef, dims, small, entities, infos, fact, profile: P, count, averages, rates, buckets };
 }
 
-export function recommendDashboards(wb: Workbook, model: Model): DashboardPlan[] {
-  const a = analyzeModel(wb, model);
+export function recommendDashboards(wb: Workbook, model: Model, tableId?: string): DashboardPlan[] {
+  const a = analyzeModel(wb, model, tableId);
   if (!a) return [];
   const { F, fact, values, main, countRef, dateCol, small, entities, infos, profile: P, averages, rates, buckets, count } = a;
   const plans: DashboardPlan[] = [];

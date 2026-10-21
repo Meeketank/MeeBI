@@ -387,7 +387,8 @@ export function profileWorkbook(model: Model, now?: number): TableProfile[] {
   if (hit && hit.gen === model.engine.generation && hit.settings === model.wb.settings && hit.sheets === model.wb.sheets && hit.big === big && now === undefined) return hit.out;
   // tables on hidden sheets are the workbook's own lookups and workings, not data to analyse
   const hidden = new Set(model.wb.sheets.filter(s => s.hidden).map(s => s.id));
-  const out = model.wb.tables.filter(t => !hidden.has(t.sheetId)).map(t => profileTable(model, t, now)).filter((x): x is TableProfile => !!x && x.rows > 0);
+  // a report whose figures were laid out plainly (Auto sheet) is analysed through that plain table
+  const out = model.wb.tables.filter(t => !hidden.has(t.sheetId) && !(t.readAs && model.wb.tables.some(x => x.id === t.readAs))).map(t => profileTable(model, t, now)).filter((x): x is TableProfile => !!x && x.rows > 0);
   if (now === undefined) cache.set(model.wb.tables, { gen: model.engine.generation, settings: model.wb.settings, sheets: model.wb.sheets, big, out });
   return out;
 }
