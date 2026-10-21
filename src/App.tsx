@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { SpeedInsights } from '@vercel/speed-insights/react';
+import { Analytics } from '@vercel/analytics/react';
 import { useStore } from './store/store';
 import { useUi } from './store/ui';
 import { TopBar } from './ui/shell/TopBar';
@@ -213,7 +214,12 @@ export default function App() {
       <Toasts />
       <AskHost />
       <LoadingScreen />
-      {enableInsights && <SpeedInsights />}
+      {enableInsights && (
+        <>
+          <Analytics />
+          <SpeedInsights />
+        </>
+      )}
     </DropZone>
   );
 }
