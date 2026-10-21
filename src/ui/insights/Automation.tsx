@@ -394,7 +394,12 @@ export async function autopilot() {
   ui.setLoading({ title: 'Autopilot', done: 0.02, stage: `Checking ${rows.toLocaleString()} rows for problems`, note: 'Cleaning the data and building dashboards, one step at a time. Each chart then fills in on its own as its numbers are ready.' });
   try {
     await nextFrame();
-    const [{ recommendDashboards }, { applyPlan }] = await Promise.all([import('../../engine/recommend'), import('../report/Recommend')]);
+    const [{ recommendDashboards }, { applyPlan }, auto] = await Promise.all([import('../../engine/recommend'), import('../report/Recommend'), import('../../engine/autoSheet')]);
+    // report-style sheets (bands of months, plan and actual, sections, totals) are first laid out as plain tables
+    await step(0.06, 'Reading the report sheets');
+    const before = useStore.getState();
+    const tidied = auto.tidyWorkbook(before.wb, (sid, r, c) => before.engine.getValue(sid, r, c));
+    if (tidied.tableIds.length) useStore.getState().commit('Autopilot: lay out report figures', () => tidied.wb);
     const todo = fixOrder(diagnose(useStore.getState().wb, useStore.getState().model)).filter(i => i.severity !== 'low' || i.kind === 'blankRows' || i.kind === 'spaces');
     let fixes = 0;
     for (const i of todo) {
@@ -406,8 +411,11 @@ export async function autopilot() {
     // big tables are profiled from the totals of all their rows
     if (useStore.getState().wb.tables.some(t => t.big)) await (await import('../../io/bigStats')).loadAllBigTotals(useStore.getState().model);
     // the three best, and the map view whenever the data has places (it is never left out)
-    const all = recommendDashboards(useStore.getState().wb, useStore.getState().model);
-    const plans = [...all.slice(0, 3), ...all.slice(3).filter(p => p.id === 'where')];
+    // report figures get dashboards built for them (plan against actual, by month, by line); plain data the usual ones
+    const biggest = tidied.tableIds.map((id, i) => ({ id, t: tidied.tidy[i] })).sort((a, b) => b.t.rows.length - a.t.rows.length).slice(0, 3);
+    const figurePlans = biggest.map(x => auto.figuresPlan(x.id, x.t, x.t.name || 'Figures')).filter((p): p is NonNullable<typeof p> => !!p && p.visuals.length > 0);
+    const all = figurePlans.length ? [] : recommendDashboards(useStore.getState().wb, useStore.getState().model);
+    const plans = figurePlans.length ? figurePlans : [...all.slice(0, 3), ...all.slice(3).filter(p => p.id === 'where')];
     for (let i = 0; i < plans.length; i++) {
       await step(0.55 + 0.32 * (i / Math.max(1, plans.length)), `Building "${plans[i].title}"`);
       applyPlan(plans[i], { navigate: i === 0 });
@@ -418,7 +426,7 @@ export async function autopilot() {
       const { recommendPivots } = await import('../../engine/autopivot');
       const st = useStore.getState();
       const have = new Set(st.wb.pivots.map(p => p.name.toLowerCase()));
-      const pivotDefs = recommendPivots(st.wb, st.model).map(p => p.def).filter(d => !have.has(d.name.toLowerCase()));
+      const pivotDefs = (biggest.length ? biggest.flatMap(x => auto.figuresPivots(x.id, x.t, x.t.name || 'Figures')) : recommendPivots(st.wb, st.model).map(p => p.def)).filter(d => !have.has(d.name.toLowerCase()));
       if (pivotDefs.length > 0) {
         useStore.getState().commit('Auto pivots (Autopilot)', w => ({ ...w, pivots: [...w.pivots, ...pivotDefs] }));
         addedPivots = pivotDefs.length;
@@ -429,7 +437,8 @@ export async function autopilot() {
     await step(0.96, 'Drawing the first page');
     ui.setLoading(null);
     const pivotMsg = addedPivots ? ` and ${addedPivots} pivot table${addedPivots > 1 ? 's' : ''}` : '';
-    useStore.getState().toast(`Autopilot: ${fixes ? `fixed ${fixes} data problem${fixes > 1 ? 's' : ''}, ` : ''}built ${plans.length} dashboard${plans.length === 1 ? '' : 's'}${pivotMsg}. Here is what stands out.`, 'success');
+    const readNote = tidied.sheets ? `read ${tidied.sheets} report sheet${tidied.sheets > 1 ? 's' : ''} into plain tables (sheet "Model data"${tidied.questions.length ? `; ${tidied.questions.length} assumption${tidied.questions.length > 1 ? 's' : ''} to check with Auto sheet` : ''}), ` : '';
+    useStore.getState().toast(`Autopilot: ${readNote}${fixes ? `fixed ${fixes} data problem${fixes > 1 ? 's' : ''}, ` : ''}built ${plans.length} dashboard${plans.length === 1 ? '' : 's'}${pivotMsg}. Here is what stands out.`, 'success');
     // the insights open once the page's visuals are drawn, so the two do not compete
     const { whenIdle } = await import('../report/schedule');
     await whenIdle();

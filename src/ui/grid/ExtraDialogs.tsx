@@ -23,6 +23,7 @@ import { RecommendDialog } from '../report/Recommend';
 import { InsightsDialog } from '../insights/AutoInsights';
 import { AnomalyDialog } from '../insights/AnomalyScan';
 import { DoctorDialog, AlertsDialog, WebDataDialog, WebAutoRefresh } from '../insights/Automation';
+import { AutoSheetDialog } from '../insights/AutoSheet';
 import { CommandPalette } from '../shell/CommandPalette';
 import { ExchangeRatesDialog } from './CurrencyDialog';
 import { GetDataDialog, QueriesDialog } from '../data/GetData';
@@ -70,6 +71,7 @@ function DialogSwitch() {
     case 'recommend': return <RecommendDialog onClose={close} />;
     case 'insights': return <InsightsDialog onClose={close} />;
     case 'doctor': return <DoctorDialog onClose={close} />;
+    case 'autoSheet': return <AutoSheetDialog onClose={close} />;
     case 'palette': return <CommandPalette onClose={close} />;
     case 'alerts': return <AlertsDialog onClose={close} />;
     case 'web': return <WebDataDialog onClose={close} />;

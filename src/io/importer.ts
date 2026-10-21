@@ -455,6 +455,7 @@ export function importSpreadsheet(buf: Uint8Array, dateOrder: 'dmy' | 'mdy' = 'd
     const range = XLSX.utils.decode_range(ws['!ref']);
     const rows: Raw[][] = [];
     const shownRows: Raw[][] = [];
+    let externalLinks = 0;
     const styles: Record<string, CellStyle> = {};
     for (const addr of Object.keys(ws)) {
       if (addr[0] === '!') continue;
@@ -472,6 +473,9 @@ export function importSpreadsheet(buf: Uint8Array, dateOrder: 'dmy' | 'mdy' = 'd
         // the value Excel last showed, so headings and data made by formulas are read as what they say
         const shown = cell.t === 'n' || cell.t === 's' || (cell.t as string) === 'str' || cell.t === 'b' ? cell.v : undefined;
         if (shown !== undefined && shown !== '') (shownRows[a.r] ||= [])[a.c] = shown as Raw;
+        // a formula reading another workbook ([1]Sheet!A1) can't be worked out here: keep the value Excel last
+        // showed, as Excel does for a link it can't update, so the figures and everything built on them stay right
+        if (EXTERNAL_REF.test(fx)) { v = shown !== undefined && shown !== '' ? (shown as Raw) : cell.t === 'e' ? '=' + (cell.w ?? '#REF!') : null; externalLinks++; }
       } else if (cell.t === 'n') v = typeof cell.v === 'number' ? cell.v : Number(cell.v);
       else if (cell.t === 's' || (cell.t as string) === 'str') v = cell.v === undefined || cell.v === '' ? null : String(cell.v);
       else if (cell.t === 'b') v = !!cell.v;
@@ -490,6 +494,7 @@ export function importSpreadsheet(buf: Uint8Array, dateOrder: 'dmy' | 'mdy' = 'd
       const row = rows[r];
       for (let c = 0; c < row.length; c++) if (row[c] === undefined) row[c] = null;
     }
+    if (externalLinks) warnings.push(`${sheet.name}: ${externalLinks.toLocaleString()} cell${externalLinks > 1 ? 's' : ''} read figures from another workbook; ${externalLinks > 1 ? 'their' : 'its'} last values were kept.`);
     sheet.rows = rows;
     sheet.styles = styles;
     if (shownRows.length) shownValues.set(sheet, shownRows);
@@ -610,6 +615,9 @@ export function worthATable(sheet: Sheet, rg: Range): boolean {
   if (!kinds.includes('num') && rows < 3 && filledCols < kinds.length) return false;
   return true;
 }
+
+/** A reference to another workbook inside a formula: [1]Sheet!A1, '[Book.xlsx]Sheet'!A1, 'C:\\path\\[Book.xlsx]Sheet'!A1. */
+const EXTERNAL_REF = /'[^']*\[[^\]]+\][^']*'!|(?:^|[=(,+\-*/&<>:;\s])\[[^\]]+\][A-Za-z0-9_.]+!/;
 
 /** Cached results of formula cells, per imported sheet (row → column → value). */
 const shownValues = new WeakMap<Sheet, Raw[][]>();

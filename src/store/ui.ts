@@ -13,6 +13,7 @@ export type DialogKind =
   | 'evaluate'
   | 'workbookDoc'
   | 'insertCells'
+  | 'autoSheet'
   | 'daxEnglish'
   | 'manageRules'
   | 'subtotal' | 'consolidate' | 'forecastSheet'

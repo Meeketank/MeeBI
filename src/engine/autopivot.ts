@@ -10,8 +10,8 @@ import { newId } from './address';
 
 export interface PivotPlan { def: PivotDef; why: string }
 
-export function recommendPivots(wb: Workbook, model: Model): PivotPlan[] {
-  const a = analyzeModel(wb, model);
+export function recommendPivots(wb: Workbook, model: Model, tableId?: string): PivotPlan[] {
+  const a = analyzeModel(wb, model, tableId);
   if (!a) return [];
   const { F, count, averages, small, buckets, entities, monthRef, values, main } = a;
   const plans: PivotPlan[] = [];

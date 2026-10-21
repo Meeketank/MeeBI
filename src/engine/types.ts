@@ -114,6 +114,8 @@ export interface Sheet {
   gridColor?: string;                    // gridline colour (default light grey)
   tabColor?: string;
   hidden?: boolean;                      // hidden sheet: no tab, still usable in formulas (right-click a tab → Unhide)
+  /** Made by Auto sheet from another sheet (its id), or by Autopilot ('workbook'): built again, it is replaced. */
+  autoFrom?: string;
   validations?: DataValidation[];
   headerBlocks?: Range[];                // tables found by auto-format (heading row first); their heading stays in view while scrolling
   notes?: Record<string, string>;        // "r:c" -> cell note (the yellow hover kind)
@@ -355,6 +357,10 @@ export interface Table {
   columnTypes?: Record<string, ColumnDataType>;
   /** A big table: its rows stay in DuckDB (the sheet holds only a preview) and visuals run there as SQL. */
   big?: BigTableRef;
+  /** A report laid out for reading (bands, sections, totals): its figures were laid out plainly in this table, which analysis uses instead. */
+  readAs?: string;
+  /** Made from a report on another sheet (Auto sheet): that sheet's id. */
+  readFrom?: string;
 }
 
 export type ColumnSummarize = 'none' | 'sum' | 'average' | 'count' | 'distinctCount' | 'min' | 'max';
