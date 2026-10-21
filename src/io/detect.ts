@@ -3,12 +3,17 @@
 // on one sheet, trailing "Total" rows).
 
 import type { Sheet, Range, Raw } from '../engine/types';
-import { currentRegion } from '../engine/workbook';
+import { currentRegion, shownHeading } from '../engine/workbook';
 import { isDateFormat } from '../engine/format';
 
 const blank = (v: Raw | undefined) => v === null || v === undefined || v === '';
 
-export interface DetectedTable { range: Range; title?: string }
+export interface DetectedTable {
+  range: Range;
+  title?: string;
+  /** column names made from two heading rows ("Apr-26 Utilisation"), when the lower row alone repeats itself */
+  headers?: string[];
+}
 
 /** A number shown as a date (Jan-24) or a plain year (2024) reads as a heading, like a word does. */
 function labelNumber(sheet: Sheet, r: number, c: number, v: number): boolean {
@@ -114,11 +119,64 @@ function tablesIn(sheet: Sheet, region: Range): DetectedTable[] {
   // a second table stacked right under the first, with no blank row between
   // ("Name" list, then "Age" with numbers) starts at its own heading
   const starts = [header, ...stackedHeadings(sheet, header, region.r2, c1, c2)];
+  const band = bandHeadings(sheet, header, c1, c2, region.r1);
   starts.forEach((h0, i) => {
     const end = trimTail(sheet, h0, i + 1 < starts.length ? starts[i + 1] - 1 : region.r2, c1, c2);
-    found.push({ range: { r1: h0, c1, r2: end, c2 }, title: i === 0 ? title : undefined });
+    found.push({ range: { r1: h0, c1, r2: end, c2 }, title: i === 0 ? title : undefined, ...(i === 0 && band ? { headers: band } : {}) });
   });
   return found;
+}
+
+/** A heading cell as it reads: text, or a month or year number as it shows. */
+function headingText(sheet: Sheet, r: number, c: number): string {
+  const v = sheet.rows[r]?.[c];
+  if (blank(v)) return '';
+  if (typeof v === 'number') {
+    const nf = sheet.styles[`${r}:${c}`]?.nf ?? sheet.colStyles[c]?.nf;
+    return nf && isDateFormat(nf) ? shownHeading(v, nf) : String(v);
+  }
+  return typeof v === 'string' && v.startsWith('=') ? '' : String(v).replace(/\s+/g, ' ').trim();
+}
+
+/** "@" over a figure means its rate ("Utilisation @ Interest"), so a heading of just "@" is the rate. */
+const atRate = (h: string) => h.replace(/(^|\s)@(\s|$)/g, '$1Rate$2').trim();
+
+/**
+ * Report headings in two rows: a band row naming groups ("Apr-26", "Term loan"),
+ * each over the same few columns ("Utilisation", "@", "Interest"). When the
+ * lower row repeats itself or has gaps, each column is named by both
+ * ("Apr-26 Utilisation"), the band read across merged cells or carried right
+ * until the next group starts.
+ */
+function bandHeadings(sheet: Sheet, header: number, c1: number, c2: number, top: number): string[] | undefined {
+  const lower: string[] = [];
+  for (let c = c1; c <= c2; c++) lower.push(headingText(sheet, header, c));
+  const said = lower.filter(Boolean).map(x => x.toLowerCase());
+  const repeats = said.length !== new Set(said).size;
+  const gaps = lower.some(x => !x);
+  const ats = lower.some(x => /(^|\s)@(\s|$)/.test(x));
+  if (!repeats && !gaps && !ats) return undefined;
+  const b = header - 1;
+  const bandLabels: string[] = [];
+  if (b >= top) {
+    let cur = '', seen = 0;
+    for (let c = c1; c <= c2; c++) {
+      const m = (sheet.merges ?? []).find(g => g.r1 <= b && g.r2 >= b && g.c1 <= c && g.c2 >= c);
+      const own = headingText(sheet, b, m ? m.c1 : c);
+      if (own) { if (own !== cur || !m || c === m.c1) seen++; cur = own; }
+      else if (m) cur = '';
+      bandLabels.push(cur);
+    }
+    // a band names groups: a few labels over many columns, not a heading row of its own
+    if (!seen || seen > (c2 - c1 + 1) * 0.7) bandLabels.length = 0;
+  }
+  if (!bandLabels.length && !ats) return undefined;
+  const names = lower.map((h, i) => {
+    const g = bandLabels[i] ?? '';
+    const name = g && h && g.toLowerCase() !== h.toLowerCase() ? `${g} ${h}` : h || g;
+    return atRate(name);
+  });
+  return names.some((n, i) => n !== lower[i]) ? names : undefined;
 }
 
 /**

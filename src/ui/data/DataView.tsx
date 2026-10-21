@@ -25,6 +25,7 @@ import type { Frame } from '../../engine/pipeline';
 import { bigVersion, typeKind } from '../../engine/bigEdits';
 import { bigColumnStats, bigPage, type BigColumnStats } from '../../io/bigTables';
 import { addFormulaColumnBig, changeBig, removeRowsBig, renameColumnBig, transformBig } from './bigActions';
+import { suggestRelationships } from '../../engine/autoRelate';
 
 export function DataView() {
   const tables = useStore(s => s.wb.tables);
@@ -629,26 +630,8 @@ function Relationships() {
   const headers = (tid: string) => model.dataset(tid)?.headers ?? [];
   const tname = (id: string) => tables.find(t => t.id === id)?.name ?? '?';
 
-  const suggestions = useMemo(() => {
-    const out: { fromTable: string; fromColumn: string; toTable: string; toColumn: string; overlap: number }[] = [];
-    for (const a of tables) for (const b of tables) {
-      if (a.id === b.id) continue;
-      for (const ca of headers(a.id)) for (const cb of headers(b.id)) {
-        const same = ca.toLowerCase() === cb.toLowerCase() || ca.toLowerCase() === `${b.name}${cb}`.toLowerCase() || `${b.name}id`.toLowerCase() === ca.toLowerCase().replace(/[^a-z]/g, '') && /id$/i.test(cb);
-        if (!same) continue;
-        if (rels.some(r => r.fromTable === a.id && r.toTable === b.id && r.fromColumn === ca && r.toColumn === cb)) continue;
-        const ub = uniqueness(model, b.id, cb);
-        if (!ub.unique || !ub.count) continue;
-        const ua = uniqueness(model, a.id, ca);
-        if (ua.unique && ua.count <= ub.count && a.endRow - a.headerRow <= b.endRow - b.headerRow) continue; // prefer many→one direction
-        let hit = 0;
-        for (const k of ua.values) if (ub.values.has(k)) hit++;
-        const overlap = ua.values.size ? hit / ua.values.size : 0;
-        if (overlap >= 0.5) out.push({ fromTable: a.id, fromColumn: ca, toTable: b.id, toColumn: cb, overlap });
-      }
-    }
-    return out;
-  }, [tables, rels, model, gen]); // eslint-disable-line react-hooks/exhaustive-deps
+  // links the data supports: values found in another table's unique column, names that agree
+  const suggestions = useMemo(() => suggestRelationships(model, rels), [tables, rels, model, gen]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const validation = useMemo(() => {
     if (!fromT || !fromC || !toT || !toC) return null;
@@ -672,7 +655,7 @@ function Relationships() {
             <div key={i} className="flex items-center gap-2 py-1 text-sm">
               <span className="font-mono text-xs">{tname(sg.fromTable)}[{sg.fromColumn}]</span><ArrowRight className="h-3.5 w-3.5 text-slate-400" /><span className="font-mono text-xs">{tname(sg.toTable)}[{sg.toColumn}]</span>
               <span className="text-xs text-slate-500">{Math.round(sg.overlap * 100)}% of values match</span>
-              <Btn size="sm" className="ml-auto" onClick={() => s().addRelationship({ fromTable: sg.fromTable, fromColumn: sg.fromColumn, toTable: sg.toTable, toColumn: sg.toColumn, active: true })}>Add</Btn>
+              <Btn size="sm" className="ml-auto" onClick={() => s().addRelationship({ fromTable: sg.fromTable, fromColumn: sg.fromColumn, toTable: sg.toTable, toColumn: sg.toColumn, active: sg.active, ...(sg.oneToOne ? { cardinality: 'oneToOne' as const } : {}) })}>Add</Btn>
             </div>
           ))}
         </div>

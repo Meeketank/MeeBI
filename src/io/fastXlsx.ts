@@ -280,7 +280,7 @@ export async function readBigXlsx(buf: Uint8Array, looks: (stylesXml: string | n
     }
     const pane = /<pane\b[^>]*>/.exec(outside)?.[0];
     if (pane && /state="frozen(Split)?"/.test(pane)) sheet.freeze = { rows: +(attr(pane, 'ySplit') ?? 0) || 0, cols: +(attr(pane, 'xSplit') ?? 0) || 0 };
-    if (/showGridLines="0"/.test(outside)) sheet.showGridlines = false;
+    // a sheet saved with gridlines hidden still shows its cell boxes here (View > Gridlines turns them off)
     // tables the file defines
     const sheetRels = new Map<string, string>();
     for (const m of (await text(path.replace(/([^/]+)$/, '_rels/$1.rels')) ?? '').matchAll(/<Relationship\b[^>]*>/g)) { const id = attr(m[0], 'Id'), t2 = attr(m[0], 'Target'); if (id && t2) sheetRels.set(id, t2); }

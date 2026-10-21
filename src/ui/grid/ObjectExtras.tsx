@@ -101,7 +101,7 @@ export function CameraBody({ o, zoom }: { o: SheetObject; zoom: number }) {
     return <div className="flex h-full w-full items-center justify-center border border-dashed border-red-300 bg-white text-xs text-red-600">#REF! The pictured sheet was deleted.</div>;
   }
   const sx = (o.w * zoom) / pic.width, sy = (o.h * zoom) / pic.height;
-  const grid = src.showGridlines !== false ? `1px solid ${src.gridColor ?? '#e2e8f0'}` : undefined;
+  const grid = src.showGridlines !== false ? `1px solid ${src.gridColor ?? '#d5dbe3'}` : undefined;
   return (
     <div className="h-full w-full overflow-hidden bg-white" style={{ outline: o.stroke ? `2px solid ${o.stroke}` : '1px solid #cbd5e1' }} title={cameraRef(src.name, o.range)}>
       <div className="relative origin-top-left" style={{ width: pic.width, height: pic.height, transform: `scale(${sx},${sy})` }}>
