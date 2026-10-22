@@ -270,13 +270,14 @@ function drawToPng(src: string, w: number, h: number): Promise<string | null> {
 /** Download the active dashboard and its data model as a Power BI project (.zip with a .pbip inside). */
 export function exportPowerBiFile(reportId?: string) {
   const { wb, model, toast, activeReportId } = useStore.getState();
-  const report = wb.reports.find(r => r.id === (reportId ?? activeReportId)) ?? wb.reports[0];
+  // with no dashboard yet, the model, measures and saved code still go over, with one empty page
+  const report = wb.reports.find(r => r.id === (reportId ?? activeReportId)) ?? wb.reports[0] ?? { id: 'export', name: 'Report', pages: [{ id: 'page1', name: 'Page 1', visuals: [], filters: [] }] };
   if (!wb.tables.length) { toast('Make a table first (Insert > Table). Power BI needs at least one table of data.', 'error'); return; }
-  if (!report) { toast('Build a dashboard first, then export it to Power BI.', 'error'); return; }
   try {
     const out = buildPowerBiProject(wb, model, report, report.theme?.dataColors ?? PALETTE);
     downloadBlob(new Blob([makeZip(out.entries)], { type: 'application/zip' }), `${safeName(out.name)} (Power BI).zip`);
-    toast(`Downloaded the Power BI project: ${out.tables} table${out.tables === 1 ? '' : 's'}, ${out.measures} measure${out.measures === 1 ? '' : 's'}, ${out.pages} page${out.pages === 1 ? '' : 's'}, ${out.visuals} visual${out.visuals === 1 ? '' : 's'}. Unzip it and open the .pbip file in Power BI Desktop (README.txt has the steps).`, 'success');
+    const code = wb.codeScripts?.length ?? 0;
+    toast(`Downloaded the Power BI project: ${out.tables} table${out.tables === 1 ? '' : 's'}, ${out.measures} measure${out.measures === 1 ? '' : 's'}, ${out.pages} page${out.pages === 1 ? '' : 's'}, ${out.visuals} visual${out.visuals === 1 ? '' : 's'}${code ? `, ${code} saved script${code === 1 ? '' : 's'}` : ''}. Unzip it and open the .pbip file in Power BI Desktop (README.txt has the steps).`, 'success');
   } catch (e) {
     console.error(e);
     toast(`Power BI export failed: ${(e as Error).message}`, 'error');

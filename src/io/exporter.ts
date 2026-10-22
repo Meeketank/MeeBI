@@ -20,6 +20,7 @@ import { toFileFormula, markDynamicArrays, addDefinedNames } from './xlsxFormula
 import { planTables, addTableParts } from './xlsxTables';
 import { outlineXml } from './xlsxOutline';
 import { addThreadedComments } from './xlsxThreaded';
+import { CODE_SHEET, codeSheetRows } from './codeExport';
 
 export function structToA1(formula: string, wb: Workbook, engine: CalcEngine, host: Sheet, row: number, col: number): string {
   return mapRefs(formula, r => r, (st: StructInfo, text: string) => {
@@ -261,6 +262,18 @@ export async function exportXlsx(wb: Workbook, engine: CalcEngine, opts: ExportO
   if (charts.helperRows.length) {
     const ws = book.addWorksheet(helperName, { state: 'hidden' });
     charts.helperRows.forEach((row, r) => row.forEach((v, c) => { if (v !== null && v !== undefined && v !== '') ws.getCell(r + 1, c + 1).value = v as never; }));
+  }
+  // saved Code studio scripts: one row each on their own sheet, read back in when the file is opened in MeeBI
+  if (wb.codeScripts?.length && !wb.sheets.some(sh => sh.name === CODE_SHEET)) {
+    const ws = book.addWorksheet(CODE_SHEET, { views: [{ state: 'frozen', ySplit: 1 }] });
+    codeSheetRows(wb.codeScripts).forEach((row, r) => row.forEach((v, c) => {
+      const cell = ws.getCell(r + 1, c + 1);
+      cell.value = v as never;
+      if (r === 0) cell.font = { bold: true };
+      else cell.alignment = { vertical: 'top', wrapText: c === 2 || c === 3 };
+      if (r > 0 && c === 2) cell.font = { name: 'Consolas', size: 10 };
+    }));
+    [28, 18, 90, 40, 18].forEach((w, i) => { ws.getColumn(i + 1).width = w; });
   }
   let buf: BlobPart = await book.xlsx.writeBuffer() as ArrayBuffer;
   if (wb.sheets.some(sh => sh.sparklines?.length) || charts.plans.length || pivots.some(p => p.native) || [...dynamic.values()].some(x => x.size) || otherNames.length || tables.length || wb.sheets.some(sh => sh.rowLevels || sh.colLevels || needsProtectionXml(sh)) || wb.protection?.structure || wb.sheets.some(sh => Object.keys(sh.comments ?? {}).length)) {
