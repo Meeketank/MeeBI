@@ -27,6 +27,7 @@ import { unwrapGoogleFormulas } from './xlsxFormulas';
 import { registry } from '../engine/formula/functions';
 import { swapFormatsDeep, currencyByCode, defaultCurrencyCode } from '../engine/currency';
 import { GOOGLE_ONLINE } from '../engine/formula/functions-google';
+import { takeCodeSheet, mergeScripts } from './codeExport';
 
 export interface ImportedTable { sheetName: string; range: Range; name?: string; totals?: Record<string, TotalFn>; /** column names to write into the heading row (two-row report headings) */ headers?: string[] }
 export interface ImportResult { sheets: Sheet[]; tables: ImportedTable[]; warnings: string[]; names?: NamedRange[]; /** VBA project of an .xlsm (base64), kept to write back */ vbaProject?: string; /** Protect Workbook (structure) */ workbookProtection?: WorkbookProtection; /** Excel PivotTables, placed when the workbook is put together */ pivots?: ImportedPivot[] }
@@ -684,6 +685,12 @@ export function mergeImport(base: Workbook, res: ImportResult, replace: boolean)
   let wb: Workbook = replace ? { ...base, sheets: [], tables: [], relationships: [], measures: [], reports: [], pivots: [] } : base;
   if (res.vbaProject && (replace || !wb.vbaProject)) wb = { ...wb, vbaProject: res.vbaProject };
   if (replace) wb = { ...wb, protection: res.workbookProtection };
+  // a "MeeBI Code" sheet (from an Excel export) goes back into the Code studio
+  const code = takeCodeSheet(res.sheets);
+  if (code.scripts.length) {
+    res = { ...res, sheets: code.sheets, tables: res.tables.filter(t => code.sheets.some(s => s.name === t.sheetName)) };
+    wb = mergeScripts(replace ? { ...wb, codeScripts: [] } : wb, code.scripts);
+  }
   const nameMap = new Map<string, string>();
   const newSheets = res.sheets.map(s => {
     const name = uniqueName(s.name, wb.sheets.map(x => x.name));

@@ -10,6 +10,18 @@ export interface Release { id: string; date: string; title: string; items: strin
 /** Newest first. Add an entry for every change people will notice. */
 export const RELEASES: Release[] = [
   {
+    id: '2026-10-22', date: '22 October 2026', title: 'Code studio: DAX, Power Query, SQL and Python',
+    items: [
+      'A Code view (in the left bar) to write, run and save DAX, Power Query (M), SQL and Python against your loaded tables, with the result and a plain-English reading of it beside the code.',
+      'Write code from English in any words: questions about the data, everyday tasks (running totals, year-on-year growth, rank, top N in each group, duplicates, blanks, pivot and unpivot, joins, date tables, outliers, trend, charts and more), or a long set-up prompt in bullets or paragraphs.',
+      'Every answer explains what was understood, how the code works step by step, what to check and what to try next.',
+      'Code to English: any code you write or paste is read back line by line, and Convert to rewrites it in another language.',
+      'Improve suggests better code (DIVIDE instead of /, named columns instead of SELECT *, a types step in M, vectorised pandas and more) and applies it in one click.',
+      'Save measures and columns to the model, M as a query, and results to a sheet. Saved scripts go into the .meebi file, Excel exports (a MeeBI Code sheet that reads back in) and Power BI projects (DAX query view, Power Query and a Code folder).',
+      'The search box takes long prompts over several lines (Shift+Enter for a new line) and offers "Write DAX / Power Query / SQL / Python for this".',
+    ],
+  },
+  {
     id: '2026-10-12', date: '12 October 2026', title: 'Edit tables with millions of rows',
     items: [
       'Files of any size your disk can hold: big tables are kept on this device\'s disk instead of in browser memory, so a 1.3 GB file with 25 million rows opens and can be edited, and it opens again in seconds after a reload.',

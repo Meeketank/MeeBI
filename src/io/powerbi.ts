@@ -23,6 +23,7 @@ import type { ZipEntry } from './zip';
 import { buildModel, modelFiles, guid, csvName, fileSafe, FOLDER_PARAM } from './pbiModel';
 import { reportFiles } from './pbiReport';
 
+import { pbipCodeEntries } from './codeExport';
 export { EMBED_LIMIT, pbiFormat, displayFolder, daxTable, daxColumn } from './pbiModel';
 export { PBI_VISUAL, pbiVisualType, PBIR_SCHEMAS } from './pbiReport';
 
@@ -47,7 +48,8 @@ export function buildPowerBiProject(wb: Workbook, model: Model, report: Report, 
   const b = buildModel(wb, model, projName);
   // the report goes first: it adds measures for values such as "Sum of Revenue"
   const rep = reportFiles(wb, model, report, b, palette, rp);
-  const modelEntries = modelFiles(b, `${sm}/definition`);
+  const code = pbipCodeEntries(wb, sm, root);
+  const modelEntries = modelFiles(b, `${sm}/definition`, code.expressions);
   const csvTables = b.tables.filter(t => t.load === 'csv').map(t => t.name);
 
   const platform = (type: string) => json({ $schema: PLATFORM_SCHEMA, metadata: { type, displayName: projName }, config: { version: '2.0', logicalId: guid() } });
@@ -71,7 +73,8 @@ export function buildPowerBiProject(wb: Workbook, model: Model, report: Report, 
     ...b.tables.map(t => ({ path: `${root}/Data/${csvName(t.name)}`, data: '\ufeff' + toCsv([t.cols.map(c => c.name), ...t.rows.map(r => r.map(v => (v === null ? '' : String(v))))]) })),
     { path: `${root}/MeeBI theme.json`, data: json(theme) },
     { path: `${root}/Measures.dax`, data: daxList || '-- No measures\n' },
-    { path: `${root}/README.txt`, data: readme(projName, b.tables.length, csvTables, b.skipped, b.problems, b.tables.filter(t => t.load === 'query').map(t => t.name)) },
+    ...code.entries,
+    { path: `${root}/README.txt`, data: readme(projName, b.tables.length, csvTables, b.skipped, b.problems, b.tables.filter(t => t.load === 'query').map(t => t.name), code.notes) },
   ];
   return {
     name: projName, entries, tables: b.tables.length, measures: b.tables.reduce((n, t) => n + t.measures.length, 0),
@@ -79,7 +82,7 @@ export function buildPowerBiProject(wb: Workbook, model: Model, report: Report, 
   };
 }
 
-function readme(name: string, tables: number, csvTables: string[], skipped: string[], problems: string[], queried: string[]): string {
+function readme(name: string, tables: number, csvTables: string[], skipped: string[], problems: string[], queried: string[], codeNotes: string[] = []): string {
   const lines = [
     `${name}: Power BI export from MeeBI`,
     '',
@@ -90,6 +93,7 @@ function readme(name: string, tables: number, csvTables: string[], skipped: stri
     '  Data\\                  Every table as a CSV file.',
     '  MeeBI theme.json        The dashboard colours as a Power BI theme (already applied to the report).',
     '  Measures.dax            Every measure in DAX, to read or copy by hand.',
+    ...(codeNotes.length ? ['  Code\\                  Every script saved in the Code studio (DAX, Power Query, SQL, Python).'] : []),
     '',
     'OPEN IT IN POWER BI DESKTOP',
     '  1. Unzip this file to a folder on your computer.',
@@ -107,6 +111,7 @@ function readme(name: string, tables: number, csvTables: string[], skipped: stri
     '  Power BI may ask you to sign in to the source the first time.',
     '',
   );
+  for (const n of codeNotes) lines.push(...n.split('\r\n'), '');
   if (csvTables.length) lines.push(
     'LARGE TABLES',
     `  ${csvTables.join(', ')} ${csvTables.length === 1 ? 'is' : 'are'} too big to store inside the project and ${csvTables.length === 1 ? 'loads' : 'load'} from the Data folder.`,
