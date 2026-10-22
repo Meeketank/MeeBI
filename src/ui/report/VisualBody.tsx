@@ -37,7 +37,7 @@ const chartColors = (t: ReportTheme) => ({ INK: mix(t.foreground, t.card, 0.18),
 /** Draws selective value labels on bars/points/slices when enabled. */
 const valueLabels: Plugin = {
   id: 'meebiLabels',
-  afterDatasetsDraw(chart, _args, opts: { enabled?: boolean; fmt?: (v: number) => string; ink?: string }) {
+  afterDatasetsDraw(chart, _args, opts: { enabled?: boolean; fmt?: (v: number, fmtIndex?: number) => string; ink?: string }) {
     if (!opts?.enabled || !opts.fmt) return;
     const ctx = chart.ctx;
     const INK = opts.ink ?? '#334155';
@@ -52,7 +52,7 @@ const valueLabels: Plugin = {
         let raw = ds.data[i] as unknown;
         if (Array.isArray(raw)) raw = (ds as { _labelValues?: number[] })._labelValues?.[i] ?? raw[1] - raw[0];
         if (typeof raw !== 'number' || raw === 0) return;
-        const text = opts.fmt!(raw);
+        const text = opts.fmt!(raw, (ds as { _fmtIndex?: number })._fmtIndex ?? 0);
         const p = el.tooltipPosition(true);
         if (type === 'doughnut' || type === 'pie') {
           const total = (ds.data as number[]).reduce((a, b) => a + (typeof b === 'number' ? b : 0), 0);
@@ -203,6 +203,17 @@ function measure(text: string, font: string) {
   return ctx.measureText(text).width;
 }
 
+/** True for a number format that shows a percent (0.0%), ignoring quoted text and escaped characters. */
+export function isPercentFormat(fmt?: string): boolean {
+  return !!fmt && fmt.replace(/"[^"]*"|\\./g, '').includes('%');
+}
+
+/** A card's short number: a measure formatted as a percent keeps its percent text (14.0%, not 0.14). */
+function cardNumber(n: number, v: Visual, full: string): string {
+  if (!v.format.numberFormat && /%\s*$/.test(full)) return full;
+  return formatCompactNumber(n, v.format.displayUnits ?? 'auto', v.format.numberFormat);
+}
+
 function compactFmt(n: number, locale: string) {
   const opts = { notation: 'compact', maximumFractionDigits: 1 } as const;
   try { return new Intl.NumberFormat(locale, opts).format(n); } catch { /* an unusual locale tag such as en-US@posix */ }
@@ -233,6 +244,8 @@ function QueryVisualBody(props: BodyProps & { res: QueryResult; hl?: QueryResult
   const allValues = queryValues(v);
   const fmts = allValues.map(f => model.fieldFormat(f) ?? '#,##0.##');
   const fmt = (x: Value, i = 0) => (x === null ? '' : formatValue(x, v.format.numberFormat || fmts[i]).text);
+  // short axis and label text: a percent measure keeps its percent format (14.0%, not 0.1), others go compact (1.2K)
+  const compact = (n: number, i = 0) => { const f = v.format.numberFormat || fmts[i]; return isPercentFormat(f) ? formatValue(n, f).text : compactFmt(n, locale); };
 
   const point = { onPointMenu, onHoverPoint };
   if (showTable || v.type === 'table') return <TableVisual v={v} res={res} fmt={fmt} labels={[...(hasMultiples(v) && v.type !== 'table' ? [model.fieldLabel(v.multiples!)] : []), ...v.category.map(c => model.fieldLabel(c)), ...(v.series && v.type !== 'table' ? [model.fieldLabel(v.series)] : []), ...allValues.map(f => model.fieldLabel(f))]} cross={cross} onCross={onCross} forPrint={props.forPrint} filters={props.filters} {...point} />;
@@ -248,7 +261,7 @@ function QueryVisualBody(props: BodyProps & { res: QueryResult; hl?: QueryResult
             : raw === null
             ? '(blank)'
             : typeof raw === 'number'
-            ? formatCompactNumber(raw, v.format.displayUnits ?? 'auto', v.format.numberFormat)
+            ? cardNumber(raw, v, fmt(raw, i))
             : fmt(raw, i);
           const fullText = typeof raw === 'number' ? fmt(raw, i) : text;
           return (
@@ -267,9 +280,9 @@ function QueryVisualBody(props: BodyProps & { res: QueryResult; hl?: QueryResult
   if (!res.rows.length) return <Placeholder v={v} text="No data for the current filters." />;
   if (v.type === 'goals') return <GoalsVisual v={v} res={res} fmt={fmt} labels={allValues.map(f => model.fieldLabel(f))} />;
   if (v.type === 'treemap') return <TreemapVisual v={v} res={res} fmt={fmt} cross={cross} onCross={onCross} {...point} />;
-  if (hasMultiples(v)) return <MultiplesVisual v={v} res={res} fmt={fmt} compact={n => compactFmt(n, locale)} cross={cross} onCross={onCross} forPrint={props.forPrint} {...point} />;
-  if (v.category.length > 1 && LEVEL_DRILL.includes(v.type)) return <ChartVisual v={v} res={joinLevels(res)} hl={hl && joinLevels(hl)} lines={lines && joinLevels(lines)} fmt={fmt} compact={n => compactFmt(n, locale)} cross={cross} onCross={onCross} forPrint={props.forPrint} {...point} />;
-  return <ChartVisual v={v} res={res} hl={hl} lines={lines} fmt={fmt} compact={n => compactFmt(n, locale)} cross={cross} onCross={onCross} forPrint={props.forPrint} {...point} />;
+  if (hasMultiples(v)) return <MultiplesVisual v={v} res={res} fmt={fmt} compact={compact} cross={cross} onCross={onCross} forPrint={props.forPrint} {...point} />;
+  if (v.category.length > 1 && LEVEL_DRILL.includes(v.type)) return <ChartVisual v={v} res={joinLevels(res)} hl={hl && joinLevels(hl)} lines={lines && joinLevels(lines)} fmt={fmt} compact={compact} cross={cross} onCross={onCross} forPrint={props.forPrint} {...point} />;
+  return <ChartVisual v={v} res={res} hl={hl} lines={lines} fmt={fmt} compact={compact} cross={cross} onCross={onCross} forPrint={props.forPrint} {...point} />;
 }
 
 function CardVisual({ v, value, label, fmt, compare, compareLabel, forPrint }: { v: Visual; value: Value; label: string; fmt: (x: Value) => string; compare?: Value; compareLabel?: string; forPrint?: boolean }) {
@@ -287,7 +300,7 @@ function CardVisual({ v, value, label, fmt, compare, compareLabel, forPrint }: {
     : value === null
     ? '(blank)'
     : typeof value === 'number'
-    ? formatCompactNumber(value, v.format.displayUnits ?? 'auto', v.format.numberFormat)
+    ? cardNumber(value, v, fmt(value))
     : fmt(value);
   const fullVal = typeof value === 'number' ? fmt(value) : text;
   const effectiveWidth = forPrint ? Math.min(width, 160) : width;
@@ -338,7 +351,7 @@ function joinLevels(res: QueryResult): QueryResult {
 }
 
 interface ChartProps {
-  v: Visual; res: QueryResult; fmt: (x: Value, i?: number) => string; compact: (n: number) => string;
+  v: Visual; res: QueryResult; fmt: (x: Value, i?: number) => string; compact: (n: number, fmtIndex?: number) => string;
   cross?: CrossFilter; onCross: (cf?: CrossFilter) => void;
   onPointMenu?: (p: PointEvent) => void; onHoverPoint?: (p: PointEvent | null) => void;
   /** small multiples: the panel's own filter, a shared value axis, and a compact look */
@@ -439,7 +452,7 @@ function ChartVisual({ v, res, hl, lines, fmt, compact, cross, onCross, onPointM
     plugins: {
       legend: { display: false, position: 'bottom', labels: { boxWidth: 10, boxHeight: 10, usePointStyle: true, color: INK, font: { size: 11 } } },
       tooltip: { enabled: tooltipOn, backgroundColor: '#0f172a', padding: 8, cornerRadius: 6, titleFont: { size: 12 }, bodyFont: { size: 12 }, callbacks: { label: c => tooltipLabel(c.dataset.label ?? '', (c.dataset as { _labelValues?: number[] })._labelValues?.[c.dataIndex] ?? (typeof c.raw === 'number' ? c.raw : Array.isArray(c.raw) ? (c.raw as number[])[1] - (c.raw as number[])[0] : 0), (c.dataset as { _fmtIndex?: number })._fmtIndex ?? 0), afterBody: items => tipLines(items[0]?.dataIndex) } },
-      meebiLabels: { enabled: !!v.format.showLabels, ink: INK, fmt: (n: number) => (pct ? `${Math.round(n)}%` : compact(n)) },
+      meebiLabels: { enabled: !!v.format.showLabels, ink: INK, fmt: (n: number, i = 0) => (pct ? `${Math.round(n)}%` : compact(n, i)) },
       meebiErrorBars: stacked || mini ? {} : { ...(v.format.errorBars ?? {}), color: INK },
     } as ChartOptions<'bar'>['plugins'],
     scales: {
@@ -492,11 +505,11 @@ function ChartVisual({ v, res, hl, lines, fmt, compact, cross, onCross, onPointM
     const sOpts: ChartOptions<'scatter'> = {
       responsive: true, maintainAspectRatio: false, animation: forPrint ? false : { duration: 250 },
       plugins: { legend: { display: !!groups && v.format.showLegend !== false && !mini, position: 'bottom', labels: { boxWidth: 10, boxHeight: 10, usePointStyle: true, color: INK, font: { size: 11 } } }, tooltip: { enabled: tooltipOn, backgroundColor: '#0f172a', callbacks: { label: c => { const p = c.raw as { x: number; y: number; label: string; row: number }; const row = res.rows[p.row]; return [`${p.label}${groups && row?.series ? ` (${row.series.label})` : ''}: ${fmt(p.x, 0)}, ${fmt(p.y, 1)}${cl ? ` (cluster ${cl[c.dataIndex] + 1})` : ''}`, ...(sizeAt >= 0 && row ? [`${model.fieldLabel(v.size!)}: ${fmt(row.values[sizeAt] ?? null, sizeAt)}`] : []), ...(row ? tipFields.map((f, j) => `${model.fieldLabel(f)}: ${fmt(row.values[tipStart + j] ?? null, tipStart + j)}`) : [])]; } } } },
-      scales: { x: { title: { display: true, text: model.fieldLabel(v.values[0] ?? {}), color: MUTED }, grid: { color: GRID }, ticks: { color: MUTED, callback: val => compact(Number(val)) } }, y: { title: { display: true, text: model.fieldLabel(v.secondary?.[0] ?? {}), color: MUTED }, grid: { color: GRID }, ticks: { color: MUTED, callback: val => compact(Number(val)) } } },
+      scales: { x: { title: { display: true, text: model.fieldLabel(v.values[0] ?? {}), color: MUTED }, grid: { color: GRID }, ticks: { color: MUTED, callback: val => compact(Number(val), 0) } }, y: { title: { display: true, text: model.fieldLabel(v.secondary?.[0] ?? {}), color: MUTED }, grid: { color: GRID }, ticks: { color: MUTED, callback: val => compact(Number(val), 1) } } },
       onClick: (e, els) => { const ne = e.native as MouseEvent | null; onClick(els.length ? flat(els[0]) : null, !!(ne && (ne.ctrlKey || ne.metaKey))); },
       onHover: (e, els) => hover(els.length ? flat(els[0]) : null, e.native as MouseEvent),
     };
-    if (!mini) applyAnalytics(sOpts as never, v, { x: pts.map(p => p.x), y: pts.map(p => p.y) }, 'y', n => compact(n));
+    if (!mini) applyAnalytics(sOpts as never, v, { x: pts.map(p => p.x), y: pts.map(p => p.y) }, 'y', n => compact(n, 1));
     // Power BI's scatter analytics: trend line, ratio line, symmetry shading, log axes, category labels
     const extras = mini ? null : scatterExtras(v, pts);
     if (extras) for (const ln of extras.lines) (d.datasets as unknown[]).push({ type: 'line', label: ln.label, data: ln.pts, showLine: true, pointRadius: 0, borderColor: ln.color, borderWidth: 2, borderDash: ln.dash, fill: false, _noLegend: true, order: -1 });
@@ -1449,9 +1462,9 @@ function KpiVisual({ v, res, fmt, label, targetLabel, filters = [] }: { v: Visua
   const goodOf = (d: number) => (lower ? d <= 0 : d >= 0);
   const status = vsTarget !== null ? goodOf(vsTarget) : vsPrev !== null ? goodOf(vsPrev) : null;
   const statusColor = status === null ? theme.dataColors[0] : status ? theme.good : theme.bad;
-  const text = typeof value === 'number' ? formatCompactNumber(value, v.format.displayUnits ?? 'auto', v.format.numberFormat) : fmt(value);
+  const text = typeof value === 'number' ? cardNumber(value, v, fmt(value)) : fmt(value);
   const fullText = typeof value === 'number' ? fmt(value) : text;
-  const targetFormatted = target !== null ? (typeof target === 'number' ? formatCompactNumber(target, v.format.displayUnits ?? 'auto', v.format.numberFormat) : fmt(target, 1)) : '';
+  const targetFormatted = target !== null ? (typeof target === 'number' ? cardNumber(target, v, fmt(target, 1)) : fmt(target, 1)) : '';
   const max = v.format.fontSize ?? 32;
   const subKpis = v.format.subKpis ?? [];
   const compact = box.h < 190;

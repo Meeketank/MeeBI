@@ -684,25 +684,26 @@ export function ReportView() {
                 <PageFrame canvas={page.canvas} theme={theme}>
                 <Grid className="layout" cols={12} rowHeight={36} margin={[12, 12]} containerPadding={[0, 0]} compactType="vertical"
                   layout={(page?.visuals ?? []).map(v => ({ i: v.id, ...v.layout, minW: v.type === 'button' ? 1 : 2, minH: v.type === 'button' ? 1 : 2, static: !!v.locked }))}
-                  draggableHandle=".visual-drag" onDragStop={onLayout} onResizeStop={onLayout} isDraggable={!presenting} isResizable={!presenting}>
+                  draggableHandle=".visual-drag" transformScale={canvasZoom} onDragStop={onLayout} onResizeStop={onLayout} isDraggable={!presenting} isResizable={!presenting}>
                   {(page?.visuals ?? []).map(v => (
                     <div key={v.id} data-visual-id={v.id}>
                       {frame(v)}
                     </div>
                   ))}
                 </Grid>
-                {marquee && (
-                  <div
-                    className="pointer-events-none absolute z-40 rounded border border-blue-500 bg-blue-500/15"
-                    style={{
-                      left: Math.min(marquee.x1, marquee.x2),
-                      top: Math.min(marquee.y1, marquee.y2),
-                      width: Math.abs(marquee.x2 - marquee.x1),
-                      height: Math.abs(marquee.y2 - marquee.y1),
-                    }}
-                  />
-                )}
                 </PageFrame>
+              )}
+              {/* the selection box sits on the canvas itself, whose top-left its coordinates are measured from */}
+              {marquee && (
+                <div
+                  className="pointer-events-none absolute z-40 rounded border border-blue-500 bg-blue-500/15"
+                  style={{
+                    left: Math.min(marquee.x1, marquee.x2),
+                    top: Math.min(marquee.y1, marquee.y2),
+                    width: Math.abs(marquee.x2 - marquee.x1),
+                    height: Math.abs(marquee.y2 - marquee.y1),
+                  }}
+                />
               )}
             </div>
           </div>
