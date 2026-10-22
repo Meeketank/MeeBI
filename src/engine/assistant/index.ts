@@ -21,6 +21,7 @@ import { asksForList, asksForGraphOf, answerList, graphOfLast } from './lists';
 import { englishToSql } from '../textToSql';
 import { answerMeasures, MAKE_VERB } from './measureAsk';
 import { answerSpec } from './pageSpec';
+import { deepen } from './deepen';
 
 export type { Reply, PageSeen, Turn, SeenVisual, Topic } from './types';
 export { readVisual } from './charts';
@@ -49,11 +50,13 @@ export function converse(question: string, model: Model, ctx: AskContext = {}): 
   if (!routed) return null;
   // "show it as a pie chart" after a list: the chart is of the last answer's numbers
   const plan = (last?.plan && asksForGraphOf(tidy, model) ? last.plan : null) ?? readPlan(tidy, model);
-  const r = spreadAnswer(asked, shapeChart(asked, routed, plan, model), plan, model);
+  const r = deepen(spreadAnswer(asked, shapeChart(asked, routed, plan, model), plan, model), asked, tidy, plan, model);
   const missing = notInData(tidy, plan, model);
   if (missing && !r.choices && !/^There is no /.test(r.text)) r.points = [`I could not find "${missing}" in this data, so this covers all of it.`, ...r.points];
   r.text = clean(r.text);
   r.points = r.points.map(clean);
+  if (r.actions) r.actions = r.actions.map(clean);
+  if (r.caveats) r.caveats = r.caveats.map(clean);
   return r;
 }
 

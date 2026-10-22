@@ -27,6 +27,10 @@ export interface Reply {
   analyst?: AnalystResult;
   /** questions worth asking next */
   followUps: string[];
+  /** what to do about it, each a sentence with its numbers */
+  actions?: string[];
+  /** what the numbers rest on and what they cannot prove */
+  caveats?: string[];
   topic?: Topic;
   /** how sure the reading is, 0 to 1 */
   confidence: number;

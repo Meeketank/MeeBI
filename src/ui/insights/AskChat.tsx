@@ -15,7 +15,7 @@ import { effectiveFilters, visualQueryInput } from '../report/visualData';
 import { runQuery } from '../../engine/query';
 import { AnalysisAnswer, LackingNote, AnswerChart, ResultGrid } from './AnalysisView';
 import { applyBuild } from '../../store/askBuild';
-import { Wand2 } from 'lucide-react';
+import { Wand2, ListChecks, AlertTriangle } from 'lucide-react';
 import type { Visual } from '../../engine/types';
 import { useUi } from '../../store/ui';
 import { docRequest } from '../../engine/workbookDoc';
@@ -180,6 +180,8 @@ function Exchange({ m, onClose, onAsk }: { m: Msg; onClose: () => void; onAsk: (
   const build = r?.build;
   const leadTable = !preview && build ? analyses.flatMap(a => a.tables).find(t => t.rows.length > 1 && t.chart) ?? analyses.flatMap(a => a.tables).find(t => t.rows.length) : undefined;
   const [built, setBuilt] = useState<string | undefined>(m.made);
+  // with no chart of its own, the answer shows the analyst's first chart (margin by discount band, …)
+  const deepChart = !preview && !build ? analyses.flatMap(a => a.tables).find(t => t.chart && t.rows.length > 1) : undefined;
   const make = (only?: number) => {
     if (!build) return;
     const res = applyBuild(build, only === undefined ? { pageName: build.page, newPage: build.visuals.length > 1 } : { only });
@@ -197,6 +199,7 @@ function Exchange({ m, onClose, onAsk }: { m: Msg; onClose: () => void; onAsk: (
             <>
               <p className="font-medium text-slate-900">{r.text}</p>
               {r.points.length > 0 && <ul className="mt-2 space-y-1.5">{r.points.map((p, i) => <li key={i} className="flex gap-2"><span className="mt-2.5 h-1.5 w-1.5 shrink-0 rounded-full bg-blue-500" /><span>{p}</span></li>)}</ul>}
+              {deepChart && <div className="mt-3 rounded-lg border border-slate-200"><p className="border-b border-slate-100 px-3 py-1.5 text-xs font-medium text-slate-600">{deepChart.title}</p><AnswerChart t={deepChart} /></div>}
               {r.choices && r.choices.length > 0 && (
                 <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Pick one">
                   {r.choices.map(c => <button key={c.label} type="button" onClick={() => onAsk(c.ask)} title={c.ask}
@@ -261,6 +264,18 @@ function Exchange({ m, onClose, onAsk }: { m: Msg; onClose: () => void; onAsk: (
                     {build.measures.length > 0 && <span className="text-[11px] text-slate-500" title={build.measures.map(x => `${x.name} = ${x.formula}`).join('\n')}>Measures: {build.measures.map(x => x.name).join(', ')}</span>}
                   </div>
                   {built && <p className="border-t border-slate-100 px-3 py-1.5 text-xs text-emerald-700">{built}</p>}
+                </div>
+              )}
+              {r.actions && r.actions.length > 0 && (
+                <div className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50/60 px-3 py-2">
+                  <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-emerald-800"><ListChecks className="h-3.5 w-3.5" />What to do</p>
+                  <ol className="mt-1 list-decimal space-y-1 pl-5 text-[13px] text-slate-800">{r.actions.map((x, i) => <li key={i}>{x}</li>)}</ol>
+                </div>
+              )}
+              {r.caveats && r.caveats.length > 0 && (
+                <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50/60 px-3 py-2">
+                  <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-amber-800"><AlertTriangle className="h-3.5 w-3.5" />Caveats</p>
+                  <ul className="mt-1 space-y-1 text-[12.5px] text-slate-700">{r.caveats.map((x, i) => <li key={i}>{x}</li>)}</ul>
                 </div>
               )}
               {analyses.length > 0 && (

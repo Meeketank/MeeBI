@@ -4,6 +4,7 @@
 import { Frame, CONCEPTS, binaryOf, binsOf, correl, fmtNum, fmtPct, groupBy, list, mean, plural, type Col } from './frame';
 import { candidateColumns, conditions } from './drivers';
 import type { Analysis, Cell, Lacking } from './types';
+import { relateDeep } from './deep';
 
 const base = (f: Frame, intent: string, title: string, question: string): Analysis => ({
   intent, title, question, table: f.name, headline: '', findings: [], actions: [], tables: [], used: [], gaps: [], assumptions: [],
@@ -79,7 +80,7 @@ export function drivers(f: Frame, q: string): Analysis | Lacking {
       if (c.p.role === 'measure' && !c.p.binary) {
         const { r, n } = correl(f.num(c), yv);
         if (n < 10 || !isFinite(r)) continue;
-        const bins = binsOf(f, c, 3), cv = f.num(c);
+        const bins = binsOf(f, c, 3, isShare(f, c) ? (v: number) => fmtPct(v, 0) : fmtNum), cv = f.num(c);
         const avg = bins.map(b => mean(Array.from({ length: f.n }, (_, i) => (isFinite(cv[i]) && b.test(cv[i]) ? yv[i] : NaN))));
         const hiK = avg.indexOf(Math.max(...avg.filter(isFinite))), loK = avg.indexOf(Math.min(...avg.filter(isFinite)));
         rows.push({ col: c, strength: Math.abs(r), best: `${bins[hiK]?.label ?? ''}: ${fmtNum(avg[hiK])}`, worst: `${bins[loK]?.label ?? ''}: ${fmtNum(avg[loK])}`, dir: r });
@@ -107,7 +108,7 @@ export function drivers(f: Frame, q: string): Analysis | Lacking {
 }
 
 /** a 0 to 1 share such as a discount rate or a margin, shown as a percent */
-function isShare(f: Frame, c: Col): boolean {
+export function isShare(f: Frame, c: Col): boolean {
   return !!c.ratio || c.p.kind === 'percent' || ((f.conceptOf(c) === 'discount' || /rate|ratio|share|pct|percent/i.test(c.name)) && (c.p.max ?? 2) <= 1 && (c.p.min ?? -1) >= 0);
 }
 
@@ -117,6 +118,9 @@ export function relation(f: Frame, q: string): Analysis | Lacking {
   // the cause comes first: "is Y affected by X" and "does Y depend on X" name the cause second
   let [x, y] = cols;
   if (/\b(affected|driven|influenced|explained|impacted|caused|hurt|helped|shaped)\s+by\b|\bdepends?\s+on\b|\bdue\s+to\b|\bbecause\s+of\b/i.test(q)) [x, y] = [y, x];
+  // the analyst's full look: strength, shape, break-even, mix effects, outliers, what it is worth
+  const deep = relateDeep(f, x, y, q);
+  if (deep) return deep;
   f.note('first', x.name); f.note('second', y.name);
   const a = base(f, 'relation', `${x.name} and ${y.name}`, q);
   const yNum = y.p.role === 'measure', xNum = x.p.role === 'measure';
