@@ -88,7 +88,7 @@ const ID_INSIDE = /\b(id|code|uuid|guid|sku|phone|mobile|email)\b|[a-z](ID|Id|No
 export function isIdName(name: string): boolean { const n = name.trim(); return ID_NAME.test(n) || ID_INSIDE.test(n); }
 const MONEY = /revenue|sales|amount|amt|price|cost|profit|income|spend|payable|receivable|balance|salary|fee|fees|budget|gmv|margin|value|ctc|pay|wage|invoice|billing|bill\b|turnover|expense|tax|discount amount|net|gross|₹|\$|€|£|inr|usd|eur/i;
 const DURATION = /aging|ageing|\bage\b|days|day count|duration|tenure|experience|\byrs?\b|\byears\b|\bmonths\b|\bweeks\b|elapsed|remaining|lead\s*time|tat|turn\s*around|delay|overdue|hours|hrs|minutes|mins|time to|cycle time|wait/i;
-const RATE = /rate|price|per\b|unit cost|unit price|avg|average|mean|ratio|score|rating|grade point|gpa|points|goals|likes|views|followers|popularity|stars|runtime|percent|pct|%|index|temperature|temp\b|speed|weight|height|size|latitude|longitude|lat\b|lng\b|long\b/i;
+const RATE = /rate|price|\bper\b|[a-z]Per[A-Z]|_per_|unit cost|unit price|avg|average|mean|ratio|score|rating|grade point|gpa|points|goals|likes|views|followers|popularity|stars|runtime|percent|pct|%|index|temperature|temp\b|speed|weight|height|size|latitude|longitude|lat\b|lng\b|long\b/i;
 const QUANTITY = /qty|quantity|units|count|number of|no\. of|#|orders|items|pieces|pcs|headcount|positions|openings|open\b|offered|offers|joined|hired|sold|visits|clicks|tickets|calls|leads|stock|inventory|seats|episodes|matches|games|tracks|songs|papers|citations/i;
 const DUE = /\b(due|expected|target|deadline|committed|planned|eta|fulfil\w*|fulfill\w*|release|expiry|expires?|end|close by|promised|sla)\b/i;
 const START = /start|begin|from|open(ed)?\s*date|joining|onboard/i;
@@ -126,8 +126,28 @@ export function bucketRank(label: string): number | null {
   return n;
 }
 
+const MON3 = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+/**
+ * A month written as text, as a month number (year * 12 + month - 1): "10.2016", "10/2016", "2016-10",
+ * "2016/10", "Oct 2016", "October-2016", "Oct-16", "2016M10". Null for anything else (a full date, a plain number).
+ */
+export function periodKey(text: string): number | null {
+  const s = String(text).trim().toLowerCase();
+  if (s.length < 5 || s.length > 16) return null;
+  let m = /^(\d{1,2})[./-](\d{4})$/.exec(s);
+  if (m) { const mo = +m[1]; return mo >= 1 && mo <= 12 ? +m[2] * 12 + mo - 1 : null; }
+  m = /^(\d{4})[./-]?m?(\d{1,2})$/.exec(s);
+  if (m && (/[./m-]/.test(s.slice(4, 5)) || s.length === 6)) { const mo = +m[2]; return mo >= 1 && mo <= 12 && +m[1] >= 1900 ? +m[1] * 12 + mo - 1 : null; }
+  m = /^([a-z]{3})[a-z]*[\s.'-]*(\d{2}|\d{4})$/.exec(s);
+  if (m) { const mo = MON3.indexOf(m[1]); if (mo < 0) return null; const y = m[2].length === 2 ? 2000 + +m[2] : +m[2]; return y * 12 + mo; }
+  return null;
+}
+
 /** Natural order for text that carries numbers ("Item 2" before "Item 10", "0-7" before "8-15"). */
 export function naturalCompare(a: string, b: string): number {
+  // months written as text ("10.2016", "2016-10", "Oct 2016", "Oct-16") sort by date, not by their first digit
+  const pa0 = periodKey(a), pb0 = periodKey(b);
+  if (pa0 !== null && pb0 !== null && pa0 !== pb0) return pa0 - pb0;
   const ra = bucketRank(a), rb = bucketRank(b);
   if (ra !== null && rb !== null) {
     const pa = a.toLowerCase().replace(/[<>≤≥=+]|\b(under|below|over|above|more than|less than|upto|up to)\b/g, '').replace(/[\d.,\s\-–to]+.*$/, '').trim();
@@ -191,6 +211,8 @@ export function profileColumn(name: string, index: number, type: ColType, col: V
   // identifiers: by name, or unique text that isn't a name
   const unique = distinct >= filled * 0.95 && filled >= 5;
   const idName = ID_NAME.test(n) || ID_INSIDE.test(name);
+  // a heading that ends in ID, SK or KEY (Dept_ID, COMPETITOR_SK, PARENT_GEO_ID_L3) is a code even when it repeats a lot
+  if (type === 'number' && /(^|[\s_.-])(id|sk|key)(_?l?\d{0,2})$/i.test(name.trim())) return say('id', 'a code that names something, used to group or count but never added up');
   if (idName && (unique || distinct >= filled * 0.5 || type !== 'number' || !/amount|qty|count|total/i.test(n))) {
     if (!(type === 'number' && !unique && distinct < 50 && distinct < filled * 0.8)) return say('id', 'an identifier, used to count but never added up');
   }
@@ -208,11 +230,21 @@ export function profileColumn(name: string, index: number, type: ColType, col: V
     const extra: Partial<ColumnProfile> = { min, max, mean, sum };
     // years stored as numbers (2019, 2020…) are categories
     if (allInts && min >= 1900 && max <= 2100 && distinct <= 60 && /year|yr|fy|batch|session/i.test(n)) return say('category', 'a year, used to group', { ...extra, kind: 'year', useful: 40 });
+    // a running number for the period ("Time index", "Week no") orders time; it is not an amount
+    if (allInts && distinct <= 400 && /time\s*index|period\s*(no|num|number|index|id)?$|^(week|month|day)\s*(no|num|number|index)$/i.test(n)) return say('category', 'a running number for the period, used to order time', { ...extra, useful: 10 });
+    // a coded group stored as a number (Denomination 0.01 / 0.25 / 1, Grade 3 to 10, Tier 1 to 3) is a way to split, not an amount
+    if (distinct <= 20 && /denomination|\bgrade\b|\bclass\b|\btier\b|\btype\b|\bcategory\b|\bzone\b|\bband\b|\bshift\b|\bgroup\b|\bstandard\b/i.test(n) && !/amount|value|total|price|cost|rate|score|point/i.test(n)) return say('category', `${distinct} groups written as numbers`, { ...extra, useful: 45 });
     const binary = allInts && min >= 0 && max <= 1 && distinct === 2;
     if (binary) return say('measure', `a 0/1 marker: the total counts the ${n.toLowerCase()} rows and the average is a rate`, { ...extra, agg: 'sum', kind: 'quantity', binary: true });
     let kind: NumberKind = 'number';
     if (/%|percent|pct|share|ratio/i.test(n) || (max <= 1.0001 && min >= -1 && fewInts && /rate|margin|growth|yield|discount/i.test(n))) kind = 'percent';
+    // "Sales units" are a quantity, not money; staff hours (HoursOwn, Hours worked) add up
+    else if (/\bunits?\b|\bqty\b|quantity|volume/i.test(n) && !/price|cost|per\b/i.test(n)) kind = 'quantity';
+    else if (/(^|\s)hours?(\s|$)/i.test(n.replace(/([a-z])([A-Z])/g, '$1 $2')) && /own|lease|worked|paid|staff|labou?r|\bman\b|work|contract/i.test(n.replace(/([a-z])([A-Z])/g, '$1 $2'))) kind = 'quantity';
     else if (DURATION.test(n)) kind = 'duration';
+    else if (/score|marks|\blevel\b/i.test(n) && !MONEY.test(n)) kind = 'score';
+    // a cost or price that repeats on many rows (the current cost of each product) is a price, averaged
+    else if (/cost|price/i.test(n) && !/total|amount|spend|value|sales|revenue/i.test(n) && rows > 200 && distinct < rows * 0.02) kind = 'rate';
     else if (MONEY.test(n) && !RATE.test(n)) kind = 'money';
     else if (RATE.test(n)) kind = 'rate';
     else if (QUANTITY.test(n)) kind = 'quantity';
@@ -227,7 +259,7 @@ export function profileColumn(name: string, index: number, type: ColType, col: V
   const avgLen0 = filled ? totalLen / filled : 0;
   const twoWords = distinct === 2 && top.every(t => !POSITIVE.test(t.label) && !NEGATIVE.test(t.label) && !/^(yes|no|y|n|true|false)$/i.test(t.label));
   // two places or groups (Goa / Pune, Male / Female) are a split, not a yes/no
-  const plainSplit = twoWords && /city|state|region|country|branch|location|zone|area|department|dept|gender|sex|team|site|office|plant|division|unit|segment|channel/i.test(n);
+  const plainSplit = twoWords && /city|state|region|country|branch|location|zone|area|department|dept|gender|sex|team|site|office|plant|division|unit|segment|channel|casino|property|store|shop|outlet|school|hotel|venue|competitor|vendor|supplier|brand|company|warehouse|market|campus|hospital|club|restaurant|factory|section|floor/i.test(n);
   if ((type === 'bool' || distinct === 2) && !plainSplit && avgLen0 <= 45) {
     const [a, b] = top;
     const pos = POSITIVE.test(a.label) && !POSITIVE.test(b.label) ? a : POSITIVE.test(b.label) && !POSITIVE.test(a.label) ? b
@@ -241,6 +273,12 @@ export function profileColumn(name: string, index: number, type: ColType, col: V
   if (multiSep && multiSep[1] >= filled * 0.3 && distinct > 10) multiHits = multiSep[1];
   if (multiHits) return say('text', `a list of several values per row (separated by ${multiSep[0]}), counted value by value`, { multi: multiSep[0] });
 
+  // months written as text ("10.2016", "Oct 2016"): a time column kept in date order
+  const periods = top.filter(t => periodKey(t.label) !== null);
+  if (distinct >= 2 && periods.length >= top.length * 0.9 && periods.reduce((a, t) => a + t.count, 0) >= filled * 0.9 * (exact ? 0 : 1)) {
+    const order = top.map(t => t.label).sort(naturalCompare);
+    return say('bucket', `months written as text (${order[0]} to ${order[order.length - 1]}), kept in date order`, { bucketOrder: order, useful: 35, dateMeaning: 'event' });
+  }
   // ordered buckets like "0-7", "8-15", "> 75"
   const bucketish = top.filter(t => BUCKET_VALUE.test(t.label)).length;
   if (distinct >= 3 && distinct <= 20 && bucketish >= distinct * 0.7) {
