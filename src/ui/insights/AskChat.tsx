@@ -13,7 +13,7 @@ import { askAssist } from '../../macros/assist';
 import { VisualBody } from '../report/VisualBody';
 import { effectiveFilters, visualQueryInput } from '../report/visualData';
 import { runQuery } from '../../engine/query';
-import { AnalysisAnswer, LackingNote, AnswerChart, ResultGrid } from './AnalysisView';
+import { AnalysisAnswer, LackingNote, AnswerChart, ResultGrid, ProofBox } from './AnalysisView';
 import { applyBuild } from '../../store/askBuild';
 import { Wand2, ListChecks, AlertTriangle } from 'lucide-react';
 import type { Visual } from '../../engine/types';
@@ -200,6 +200,7 @@ function Exchange({ m, onClose, onAsk }: { m: Msg; onClose: () => void; onAsk: (
               <p className="font-medium text-slate-900">{r.text}</p>
               {r.points.length > 0 && <ul className="mt-2 space-y-1.5">{r.points.map((p, i) => <li key={i} className="flex gap-2"><span className="mt-2.5 h-1.5 w-1.5 shrink-0 rounded-full bg-blue-500" /><span>{p}</span></li>)}</ul>}
               {deepChart && <div className="mt-3 rounded-lg border border-slate-200"><p className="border-b border-slate-100 px-3 py-1.5 text-xs font-medium text-slate-600">{deepChart.title}</p><AnswerChart t={deepChart} /></div>}
+              {!preview && analyses[0]?.proof && <ProofBox proof={analyses[0].proof} compact />}
               {r.choices && r.choices.length > 0 && (
                 <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Pick one">
                   {r.choices.map(c => <button key={c.label} type="button" onClick={() => onAsk(c.ask)} title={c.ask}
