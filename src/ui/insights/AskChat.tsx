@@ -21,8 +21,10 @@ import { useUi } from '../../store/ui';
 import { docRequest } from '../../engine/workbookDoc';
 import { isPrepBrief, runPrepBrief } from '../../store/prepBrief';
 import { PrepReportView, isPrepOutput } from '../data/PrepReportView';
+import { isWholeBriefText, runBrief, type BriefRunReport, type BriefProgress } from '../../store/briefRun';
+import { BriefReportView, BriefProgressBar } from './BriefReportView';
 
-interface Msg { id: number; question: string; reply: Reply | null; readAs?: string; made?: string }
+interface Msg { id: number; question: string; reply: Reply | null; readAs?: string; made?: string; brief?: BriefRunReport }
 
 /** A sentence that asks for something to be made, not just answered. */
 const MAKE = /^\s*(?:please\s+|can\s+you\s+|could\s+you\s+)?(?:make|create|build|add|insert|draw|put|plot|design|set\s+up|generate)\b|^\s*page\s*\d|\b(?:kpi\s+cards?|slicers?)\s*:|^\s*[-*•]?\s*(?:(?:clustered|stacked|100%)\s+)*(?:bar|column|line|area|pie|donut|(?:filled\s+)?map|table|matrix|scatter(?:\s+plot)?|combo|treemap|funnel|gauge|waterfall|ribbon|line\s+(?:and|&)\s+(?:clustered|stacked)\s+column)(?:\s+chart)?\s*:/i;
@@ -53,6 +55,7 @@ export function AskDialog({ onClose, initial }: { onClose: () => void; initial?:
   const msgs = useChat(s => (s.wbId === wbId ? s.msgs : NONE));
   const [q, setQ] = useState('');
   const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState<BriefProgress | null>(null);
   const end = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const page = useMemo(() => pageSeen(), []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -73,6 +76,31 @@ export function AskDialog({ onClose, initial }: { onClose: () => void; initial?:
     const docAsk = docRequest(asked);
     if (docAsk) { setQ(''); useUi.getState().open('workbookDoc', docAsk); return; }
     setQ('');
+    // a whole brief (prep steps, DAX measures and columns, page by page visuals, derived fields,
+    // business questions): every part is done for real, with a progress bar, then one summary
+    const whole = isWholeBriefText(asked);
+    if (whole) {
+      setBusy(true);
+      setProgress({ done: 0, total: 1, label: 'Reading the brief' });
+      await new Promise<void>(r => requestAnimationFrame(() => setTimeout(r, 0)));
+      try {
+        const rep = await runBrief(asked, p => setProgress(p), whole);
+        if (rep) {
+          const reply: Reply = { text: rep.headline, points: [], followUps: ['summarise this data', 'what drives profit?', 'which products lose money?'], confidence: 1 };
+          const cur = useChat.getState(), wid = useStore.getState().wb.id;
+          useChat.setState({ wbId: wid, msgs: [...(cur.wbId === wid ? cur.msgs : []), { id: seq++, question: asked.length > 300 ? `${asked.slice(0, 300)}...` : asked, reply, brief: rep }].slice(-40) });
+          useStore.getState().toast(rep.allDone ? 'All changes done.' : `Done, except ${rep.failed} step${rep.failed === 1 ? '' : 's'}: see the summary in Ask.`, rep.allDone ? 'success' : 'info');
+          setProgress(null);
+          setBusy(false);
+          requestAnimationFrame(() => input.current?.focus());
+          return;
+        }
+      } catch (e) {
+        console.error('Error running the brief:', e);
+      }
+      setProgress(null);
+      setBusy(false);
+    }
     // a data preparation brief (Power Query and Data view steps, then DAX definitions): done, and each step reported
     if (isPrepBrief(asked)) {
       setBusy(true);
@@ -154,7 +182,8 @@ export function AskDialog({ onClose, initial }: { onClose: () => void; initial?:
               </div>
             )}
             {msgs.map(m => <Exchange key={m.id} m={m} onClose={onClose} onAsk={run} />)}
-            {busy && <div className="flex items-center gap-2 text-sm text-slate-500"><span className="flex gap-1">{[0, 1, 2].map(i => <span key={i} className="h-1.5 w-1.5 animate-bounce rounded-full bg-blue-500" style={{ animationDelay: `${i * 120}ms` }} />)}</span>Working it out from your data…</div>}
+            {busy && progress && <BriefProgressBar p={progress} />}
+            {busy && !progress && <div className="flex items-center gap-2 text-sm text-slate-500"><span className="flex gap-1">{[0, 1, 2].map(i => <span key={i} className="h-1.5 w-1.5 animate-bounce rounded-full bg-blue-500" style={{ animationDelay: `${i * 120}ms` }} />)}</span>Working it out from your data…</div>}
             <div ref={end} />
           </div>
           {lastFollow.length > 0 && !busy && <div className="mt-2 flex flex-wrap gap-1.5">{lastFollow.slice(0, 4).map(sg => <Chip key={sg} onClick={() => run(sg)}>{sg}</Chip>)}</div>}
@@ -216,7 +245,7 @@ function Exchange({ m, onClose, onAsk }: { m: Msg; onClose: () => void; onAsk: (
       <div className="flex gap-2">
         <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-blue-600 to-violet-600 text-white"><Sparkles className="h-3.5 w-3.5" /></span>
         <div className="min-w-0 flex-1 rounded-2xl rounded-tl-md border border-slate-200 bg-white px-4 py-3 text-sm leading-6 text-slate-800">
-          {!r ? <NotUnderstood onAsk={onAsk} /> : isPrepOutput([r.text, ...r.points]) ? <PrepReportView lines={[r.text, ...r.points]} /> : (
+          {m.brief ? <BriefReportView report={m.brief} /> : !r ? <NotUnderstood onAsk={onAsk} /> : isPrepOutput([r.text, ...r.points]) ? <PrepReportView lines={[r.text, ...r.points]} /> : (
             <>
               <p className="font-medium text-slate-900">{r.text}</p>
               {r.points.length > 0 && <ul className="mt-2 space-y-1.5">{r.points.map((p, i) => <li key={i} className="flex gap-2"><span className="mt-2.5 h-1.5 w-1.5 shrink-0 rounded-full bg-blue-500" /><span>{p}</span></li>)}</ul>}

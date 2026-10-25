@@ -55,7 +55,7 @@ export function specLines(text: string): { page?: string; lines: SpecLine[]; pag
   return { page: pages[0]?.page, lines: pages[0]?.lines ?? [], pages };
 }
 
-function kindOf(label: string): VisualType | 'cards' | 'slicers' | 'drill' | 'tooltip' | null {
+export function kindOf(label: string): VisualType | 'cards' | 'slicers' | 'drill' | 'tooltip' | null {
   const l = label.toLowerCase();
   if (/\bkpi\s*(cards?|tiles?)\b|\bkpis\b|\bcards?\b|\b(kpi|summary|headline)\s+(numbers|figures|tiles)\b/.test(l) && !/multi ?row/.test(l)) return 'cards';
   if (/\bslicers?\b|^\s*filters?\s*$/.test(l)) return 'slicers';
@@ -86,6 +86,26 @@ function datePart(c: Ctx, f: FieldRef): FieldRef {
   return col ? { table: c.calendar.tableId, column: col } : f;
 }
 
+/** A measure already in the model ("Pass Rate %", made from the brief), used as it is. */
+function modelMetric(m: { id: string; name: string; formula: string; format?: string }): Metric {
+  return { key: `measure:${m.id}`, label: m.name, fmt: /%/.test(`${m.format ?? ''} ${m.name}`) ? 'pct' : 'num', calc: () => NaN, dax: m.formula, deps: [] };
+}
+const norm = (x: string) => x.toLowerCase().replace(/\s+/g, ' ').trim();
+/** The model's measures named in the words, longest name first, without one inside another. */
+function modelMetricsIn(model: Model, body: string): Metric[] {
+  const text = ` ${norm(body)} `;
+  const hits: { at: number; end: number; m: Metric }[] = [];
+  for (const m of [...model.wb.measures].sort((a, b) => b.name.length - a.name.length)) {
+    const n = norm(m.name);
+    if (n.length < 3) continue;
+    const at = text.indexOf(n);
+    if (at < 0 || /[a-z0-9]/.test(text[at - 1]) || /[a-z0-9]/.test(text[at + n.length])) continue;
+    if (hits.some(h => at < h.end && at + n.length > h.at)) continue;
+    hits.push({ at, end: at + n.length, m: modelMetric(m) });
+  }
+  return hits.sort((a, b) => a.at - b.at).map(h => h.m);
+}
+
 /** One measure per item of a list ("Total Sales, Profit Margin %, Sales YoY %"), each read on its own so one item's words never change another. */
 function eachMetric(c: Ctx, model: Model, body: string): Metric[] {
   const out: Metric[] = [];
@@ -93,8 +113,11 @@ function eachMetric(c: Ctx, model: Model, body: string): Metric[] {
     const read = readMeasures(part, model, { ...c, scope: [], notes: [] });
     const ms = read?.r.metrics ?? [];
     const top = ms.filter(m => !ms.some(o => o.key !== m.key && o.deps.some(d => d.key === m.key)));
-    const pick = top[top.length - 1] ?? ms[ms.length - 1];
-    if (pick && !out.some(m => m.key === pick.key)) out.push(pick);
+    let pick = top[top.length - 1] ?? ms[ms.length - 1];
+    // the item is the name of a measure in the model that the reader took for something else
+    const own = model.wb.measures.find(m => norm(m.name) === norm(part));
+    if (own && (!pick || norm(pick.label) !== norm(own.name))) pick = modelMetric(own);
+    if (pick && !out.some(m => m.key === pick!.key)) out.push(pick);
   }
   return out;
 }
@@ -110,6 +133,7 @@ function splitList(c: Ctx, body: string): { cols: FieldRef[]; rest: string } {
   return { cols, rest: rest.join(', ') };
 }
 
+const vtypeNeedsMeasures = (k: string | null | undefined) => !!k && k !== 'slicers' && k !== 'scatter';
 const mref = (m: Metric): FieldRef => ({ measure: `@${m.label}`, label: m.label });
 const fieldName = (f: FieldRef) => (f.dateLevel ? f.dateLevel.charAt(0).toUpperCase() + f.dateLevel.slice(1) : f.column ?? '');
 function addMeasures(into: BuildMeasure[], ms: Metric[]) {
@@ -164,6 +188,9 @@ function lineVisuals(c: Ctx, model: Model, ln: SpecLine, build: Build, words: st
   const read = readMeasures(body.replace(/\((?:columns?|bars?|line|y|x)\)/gi, ' '), model, { ...c, rows: c.rows, scope: [], notes: [] });
   if (!read) return [];
   const { r } = read;
+  // measures of the model named on the line ("Pass Rate % by Result") that the reader did not take as they are
+  const named = vtypeNeedsMeasures(kind) ? modelMetricsIn(model, body.split(/\s+(?:by|per|across|over)\s+/i)[0]) : [];
+  if (named.length && !named.every(n => r.metrics.some(m => norm(m.label) === norm(n.label)))) r.metrics = named;
   addMeasures(build.measures, r.metrics);
   const dims: Dim[] = r.splits[0] ?? [];
   const vtype = (kind as VisualType) ?? undefined;

@@ -35,6 +35,7 @@ export type PrepAction =
   | { kind: 'check'; check: PrepCheck }
   | { kind: 'table'; name: string; dax: string }
   | { kind: 'measure'; name: string; dax: string }
+  | { kind: 'column'; name: string; dax: string }
   | { kind: 'note'; text: string; why?: 'report' | 'guidance' | 'definitions' | 'never' }
   | { kind: 'unknown'; text: string };
 
@@ -95,12 +96,30 @@ function exprEnd(text: string, i: number): number {
   return j;
 }
 
-interface Found { start: number; end: number; name: string; dax: string; comment?: string }
+interface Found { start: number; end: number; name: string; dax: string; comment?: string; as?: 'column' | 'measure' | 'table' }
+
+/** Functions that work over many rows or the filter context: a definition using one is a measure, not a row-by-row column. */
+const AGGREGATING = /\b(?:SUM|SUMX|AVERAGE|AVERAGEX|AVERAGEA|MIN|MINX|MAX|MAXX|COUNT|COUNTA|COUNTAX|COUNTX|COUNTROWS|COUNTBLANK|DISTINCTCOUNT|DISTINCTCOUNTNOBLANK|CALCULATE|CALCULATETABLE|RANKX|TOPN|MEDIAN|MEDIANX|PRODUCTX|STDEV\.[SP]|STDEVX\.[SP]|VAR\.[SP]|PERCENTILE\.(?:INC|EXC)|PERCENTILEX\.(?:INC|EXC)|CONCATENATEX|SELECTEDVALUE|HASONEVALUE|ISFILTERED|ISINSCOPE|VALUES|ALL|ALLEXCEPT|ALLSELECTED|REMOVEFILTERS|KEEPFILTERS|FILTER|SUMMARIZE|SAMEPERIODLASTYEAR|DATEADD|DATESYTD|DATESMTD|DATESQTD|TOTALYTD|TOTALMTD|TOTALQTD|PARALLELPERIOD|PREVIOUSYEAR|PREVIOUSMONTH|PREVIOUSQUARTER|DATESINPERIOD|DATESBETWEEN|FIRSTDATE|LASTDATE|USERELATIONSHIP|CROSSFILTER|TREATAS)\s*\(/i;
+
+/**
+ * Is this definition a calculated column (worked out on each row) rather than a measure? It is when
+ * it says so ("Discount Band (calculated column) = ..."), or when it reads only columns of its own
+ * row (Orders[Discount], Orders[Order Date]) and uses no function that works over many rows.
+ */
+export function isRowFormula(dax: string): boolean {
+  const body = dax.replace(/"(?:[^"]|"")*"/g, '""');
+  if (!/(?:'[^']+'|[A-Za-z_][\w]*)\s*\[[^\]]+\]/.test(body)) return false;
+  if (AGGREGATING.test(body)) return false;
+  // a bare [Name] is a measure reference
+  if (/(?:^|[^\w'\]])\[[^\]]+\]/.test(body.replace(/(?:'[^']+'|[A-Za-z_][\w]*)\s*\[[^\]]+\]/g, 'X'))) return false;
+  return true;
+}
 
 /** "Name = FUNCTION ( ... )" anywhere in the text, with any // comment that follows it. */
 function findDefinitions(text: string): Found[] {
   const out: Found[] = [];
-  const re = /(^|[\n.;:)\]"]|(?<=\S)\s{2,})[ \t]*([A-Za-z][\w %&#/'-]{0,60}?)[ \t]*=[ \t]*(?=(?:[A-Za-z_][\w.]*[ \t]*\(|'[^'\n]+'\[|\[))/g;
+  // "Discount Band (calculated column) = SWITCH (...)", "% Late Deliveries = DIVIDE (...)"
+  const re = /(^|[\n.;:)\]"]|(?<=\S)\s{2,})[ \t]*([A-Za-z%][\w %&#/'-]{0,60}?)[ \t]*(?:\(\s*(calculated\s+columns?|calc(?:ulated)?\s+col(?:umn)?|new\s+column|columns?|measures?|calculated\s+tables?|tables?)\s*\)[ \t]*)?=[ \t]*(?=(?:[A-Za-z_][\w.]*[ \t]*\(|'[^'\n]+'\[|\[|[A-Za-z_][\w]*\[))/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(text))) {
     const name = m[2].trim();
@@ -111,7 +130,9 @@ function findDefinitions(text: string): Found[] {
     if (end <= at) continue;
     const dax = text.slice(at, end).replace(/\s+/g, ' ').replace(/\(\s+/g, '( ').trim();
     if (!/[([]/.test(dax)) continue;
-    out.push({ start: m.index + m[1].length, end, name, dax });
+    const tag = m[3]?.toLowerCase();
+    const as = !tag ? undefined : /table/.test(tag) ? 'table' as const : /col/.test(tag) ? 'column' as const : 'measure' as const;
+    out.push({ start: m.index + m[1].length, end, name, dax, as });
     // the closing bracket is where the next definition may start
     re.lastIndex = /[)\]"]/.test(text[end - 1]) ? end - 1 : end;
   }
@@ -150,6 +171,7 @@ const READERS: Reader[] = [
     ? [{ kind: 'note', text: s, why: 'report' }] : null),
   s => (/^(?:create|build|make|add|write)\b.*\b(?:below|following|underneath|beneath)\b/i.test(s) ? [{ kind: 'note', text: s, why: 'definitions' }] : null),
   s => (/^(?:build|create|make|base|write)\s+(?:all\s+)?(?:the\s+)?(?:other|further|remaining|new)\s+measures\b/i.test(s) ? [{ kind: 'note', text: s, why: 'guidance' }] : null),
+  s => (/^(?:build|create|make|write|add)\s+(?:all\s+)?these\b/i.test(s) ? [{ kind: 'note', text: s, why: 'definitions' }] : null),
   // load
   s => {
     const m = /^(?:load|import|bring\s+in|connect\s+to)\s+(?:the\s+)?(?:data\s+(?:from|in)\s+(?:the\s+)?)?(?:(?:sheet|table|query|worksheet|tab)\s+)?(.+?)(?:\s+(?:sheet|table|query|worksheet|tab))?$/i.exec(s);
@@ -397,8 +419,9 @@ export function planBrief(input: string): PrepPlan | null {
     const dm = /^\u0000(\d+)$/.exec(p.text);
     if (dm) {
       const d = defs[+dm[1]];
-      const isTable = TABLE_FNS.test(d.dax);
-      steps.push({ action: isTable ? { kind: 'table', name: d.name, dax: d.dax } : { kind: 'measure', name: d.name, dax: d.dax }, said: `${d.name} = ${d.dax}` });
+      const isTable = d.as === 'table' || (!d.as && TABLE_FNS.test(d.dax));
+      const isColumn = !isTable && (d.as === 'column' || (!d.as && isRowFormula(d.dax)));
+      steps.push({ action: isTable ? { kind: 'table', name: d.name, dax: d.dax } : isColumn ? { kind: 'column', name: d.name, dax: d.dax } : { kind: 'measure', name: d.name, dax: d.dax }, said: `${d.name} = ${d.dax}` });
       if (isTable) it = d.name;
       continue;
     }
@@ -491,6 +514,7 @@ export function describeAction(a: PrepAction): string {
     case 'check': return `Check: ${checkWords(a.check)}`;
     case 'table': return `Make the table ${a.name}`;
     case 'measure': return `Make the measure ${a.name}`;
+    case 'column': return `Make the calculated column ${a.name}`;
     case 'note': return `Note: ${a.text}`;
     case 'unknown': return `Not understood: ${a.text}`;
   }

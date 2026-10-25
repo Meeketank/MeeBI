@@ -23,7 +23,7 @@ export const CONCEPTS: Concept[] = [
   ...BIRD_CONCEPTS.map(bc => C(bc.id, bc.label, bc.kind, new RegExp(bc.name, 'i'))),
   // people
   C('attrition', 'attrition', 'flag', /attrition|turn\s*over|\bleft\b|has\s*left|exit(ed|ing)?\b|\bleav(e|es|ing|er|ers)?\b|resign|terminat|separat|churn|quit|employment\s*status|emp(loyee)?\s*status|still\s*employed|\bactive\b|retained|is\s*active/i, /date|reason|count|rate|interview|month|year/i, ['cat']),
-  C('exitDate', 'exit date', 'date', /termination|terminated|exit|leaving|last\s*working|separation|resign|relieving|date\s*of\s*leaving|\bdol\b|(year|date|month)\s*(left|of\s*exit)|left\s*(on|date|year|in)/i),
+  C('exitDate', 'exit date', 'date', /termination|terminated|exit|leaving|last\s*working|separation|resign|relieving|date\s*of\s*l(?:ea|i)ving|dateofl(?:ea|i)ving|\bdol\b|(year|date|month)\s*(left|of\s*exit)|left\s*(on|date|year|in)/i),
   C('hireDate', 'hire date', 'date', /hire|joining|\bjoined\b|\bdoj\b|join\s*(date|year)|date\s*of\s*join|start\s*date|onboard/i),
   C('tenure', 'tenure', 'num', /tenure|years?\s*at\s*(the\s*)?company|yearsatcompany|years?\s*of\s*service|service\s*years|length\s*of\s*service|time\s*(in|at)\s*(the\s*)?company|years?\s*in\s*(the\s*)?company|years?\s*with\s*(the\s*)?(company|org|firm)|seniority|experience\s*in\s*company/i, /since|last|role|manager|curr|total|overall/i),
   C('experience', 'experience', 'num', /total\s*working\s*years|working\s*years|experience|\bexp\b|years\s*of\s*exp/i, /since|last|role|manager|curr/i),

@@ -260,6 +260,8 @@ interface Actions {
   setColumnCurrency(tableId: string, column: string, code: string, fmt?: string): void;
   transformColumn(tableId: string, column: string, op: ColumnTransform, arg?: { find?: string; replace?: string }): number;
   addCalculatedColumn(tableId: string, name: string, formula: string): string | null;
+  /** Several calculated columns at once, in one recalculation (much faster on a big table than one by one). */
+  addCalculatedColumns(tableId: string, cols: { name: string; formula: string }[]): string | null;
   /** Apply one data-prep step to a table (recorded in the table's recipe unless replaying). Returns cells/rows changed. */
   applyStep(tableId: string, step: RecipeStep, record?: boolean): number;
   unifyValues(tableId: string, column: string, map: Record<string, string>, auto?: boolean): number;
@@ -1609,6 +1611,28 @@ export const useStore = create<Store>((set, get) => {
         ...mapSheet(w, t.sheetId, sh => setCells(sh, upd)),
         tables: w.tables.map(x => (x.id === tableId ? { ...x, c2: c } : x)),
       }, tableId, { kind: 'calc', name: name.trim() || 'Column', formula: f }));
+      return null;
+    },
+    addCalculatedColumns(tableId, cols) {
+      const { wb } = get();
+      const t = wb.tables.find(x => x.id === tableId);
+      if (!t) return 'Table not found';
+      if (!cols.length) return null;
+      const fs = cols.map(c => normalizeFormula(c.formula.startsWith('=') ? c.formula : '=' + c.formula));
+      for (let k = 0; k < fs.length; k++) { const e = formulaError(fs[k]); if (e) return `${cols[k].name}: ${e}`; }
+      const sheet = wb.sheets.find(x => x.id === t.sheetId)!;
+      const c0 = t.c2 + 1;
+      for (let k = 0; k < cols.length; k++) for (let r = t.headerRow; r <= t.endRow; r++) if (getRaw(sheet, r, c0 + k) !== null) return `Column ${colToLetters(c0 + k)} next to the table isn't empty. Insert a column first.`;
+      const upd: CellUpdate[] = [];
+      cols.forEach((col, k) => {
+        upd.push({ r: t.headerRow, c: c0 + k, v: col.name.trim() || 'Column' });
+        for (let r = t.headerRow + 1; r <= t.endRow; r++) upd.push({ r, c: c0 + k, v: fs[k] });
+      });
+      get().commit(cols.length === 1 ? 'Add calculated column' : 'Add calculated columns', w => {
+        let next: Workbook = { ...mapSheet(w, t.sheetId, sh => setCells(sh, upd)), tables: w.tables.map(x => (x.id === tableId ? { ...x, c2: c0 + cols.length - 1 } : x)) };
+        cols.forEach((col, k) => { next = withRecipe(next, tableId, { kind: 'calc', name: col.name.trim() || 'Column', formula: fs[k] }); });
+        return next;
+      });
       return null;
     },
     applyStep(tableId, step, record = true) {
