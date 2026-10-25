@@ -27,10 +27,6 @@ import { isPrepBrief } from '../../store/prepBrief';
 import { SAMPLES } from '../../io/samples';
 import { insertSmartArt, openObjectDialog } from '../grid/SheetObjects';
 import { SMARTART_LAYOUTS } from '../../engine/smartart';
-import { LANGS, langAskedFor, type CodeLang } from '../../engine/code/common';
-import { looksLikeSpec } from '../../engine/code/spec';
-import { findRecipe } from '../../engine/code/recipes';
-import { openCodeStudio } from '../code/nav';
 
 
 interface Command { id: string; group: string; label: string; hint?: string; icon: ReactNode; keywords?: string; run: () => void }
@@ -70,7 +66,6 @@ function buildCommands(): Command[] {
     { id: 'view:data', group: 'Go to', label: 'Data model', icon: <Database className={ic} />, keywords: 'tables relationships measures', run: go('data') },
     { id: 'view:pivot', group: 'Go to', label: 'Pivot tables', icon: <LayoutGrid className={ic} />, run: go('pivot') },
     { id: 'view:report', group: 'Go to', label: 'Analytics', icon: <BarChart3 className={ic} />, keywords: 'dashboard reports analytics', run: go('report') },
-    ...LANGS.map(l => ({ id: `view:code:${l.id}`, group: 'Go to', label: `Code studio: ${l.label}`, hint: 'write, run and save code', icon: <Code2 className={ic} />, keywords: `code script query editor run save ${l.id === 'm' ? 'power query m mcode' : l.id === 'python' ? 'pandas python' : l.id} english translate improve`, run: () => openCodeStudio({ lang: l.id }) })),
     { id: 'view:consolidated', group: 'Go to', label: 'Consolidated Report', hint: 'Schema, relationships, formulas, pivots, landscape visuals & conclusion', icon: <FileText className={ic} />, keywords: 'consolidated dossier full report landscape visuals', run: go('consolidated') },
     { id: 'open', group: 'File', label: 'Open a file…', hint: 'Ctrl+O', icon: <FolderOpen className={ic} />, run: () => openAnyFile() },
     { id: 'import', group: 'File', label: 'Import data into this workbook…', icon: <Upload className={ic} />, run: () => importIntoWorkbook() },
@@ -161,9 +156,6 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
   const [q, setQ] = useState('');
   const [sel, setSel] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
-  const boxRef = useRef<HTMLTextAreaElement>(null);
-  // the box grows with what is typed or pasted, up to a third of the screen
-  useEffect(() => { const b = boxRef.current; if (!b) return; b.style.height = 'auto'; b.style.height = `${b.scrollHeight}px`; }, [q]);
   const all = useMemo(buildCommands, []);
   const items = useMemo(() => {
     const query = q.trim();
@@ -188,26 +180,9 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
     const brief = query.length > 20 ? isPrepBrief(query) : null;
     if (brief) scored.unshift({ id: 'do:prep', group: 'Do it', label: `Prepare the data: ${brief.steps.filter(x => x.action.kind !== 'note').length} steps in Power Query and the Data view`, hint: 'with a report', icon: <Play className="h-4 w-4" />, run: () => useUi.getState().open('ask', { q: query }) });
     else if (more?.steps.length) scored.unshift({ id: 'do:more', group: 'Do it', label: more.steps.map(x => x.say).join('. '), hint: 'plain English', icon: <Play className="h-4 w-4" />, run: () => { void runMacro({ name: query, code: more.code }).then(r => { if (!r.ok) useStore.getState().toast(r.error ?? 'That did not work', 'error'); }); } });
-    // a long or multi-line prompt, or one that names a language: write it as code
-    const named = langAskedFor(query);
-    const longPrompt = /\n/.test(query) || query.length > 90;
-    const task = query.length > 8 ? findRecipe(query, null) : null;
-    if (named || longPrompt || task || /\b(code|script|query|measure|formula)\b/i.test(query) && query.length > 30) {
-      const order: CodeLang[] = [...(named ? [named] : []), ...LANGS.map(l => l.id).filter(l => l !== named)];
-      const spec = longPrompt && looksLikeSpec(query);
-      const code: Command[] = order.map((l, i) => ({
-        id: `code:${l}`, group: 'Write code', label: `Write ${LANGS.find(x => x.id === l)!.label} for this`,
-        hint: i === 0 && named ? 'the language you asked for' : spec ? 'set-up, code and a worked example' : task ? task.name.toLowerCase() : 'opens in the Code studio',
-        icon: <Code2 className="h-4 w-4" />, run: () => openCodeStudio({ prompt: query, lang: l }),
-      }));
-      // a named language, or a long set-up prompt, puts code first; a prep brief keeps its place on top
-      if (named || (spec && !brief)) scored.unshift(...code);
-      else if (task && !longPrompt) scored.push(...code);
-      else scored.splice(brief || more?.steps.length ? 1 : 0, 0, ...code);
-    }
     // anything that reads like a question goes to "Ask your data"
     scored.push({ id: 'ask:q', group: 'Ask your data', label: `“${query}”`, hint: 'Answer it', icon: <MessageSquare className="h-4 w-4" />, run: () => useUi.getState().open('ask', { q: query }) });
-    if (!named && !longPrompt && /^(show|what|which|how|top|total|average|sum|compare|trend|who|by\b)|\bby\b/i.test(query)) scored.unshift(scored.pop()!);
+    if (/^(show|what|which|how|top|total|average|sum|compare|trend|who|by\b)|\bby\b/i.test(query)) scored.unshift(scored.pop()!);
     return scored;
   }, [q, all]);
   useEffect(() => setSel(0), [q]);
@@ -217,21 +192,20 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
   return createPortal(
     <div className="anim-fade fixed inset-0 z-[950] flex items-start justify-center bg-slate-900/30 px-3 pt-[12vh] backdrop-blur-[1px]" {...portalShield} onMouseDown={e => { e.stopPropagation(); if (e.target === e.currentTarget) onClose(); }}>
       <div role="dialog" aria-label="Command palette" className="anim-rise w-full max-w-[640px] overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
-        <div className="flex items-start gap-3 border-b border-slate-200 px-4">
-          <Search className="mt-4 h-4 w-4 shrink-0 text-slate-400" />
-          <textarea autoFocus value={q} onChange={e => setQ(e.target.value)} ref={boxRef} rows={1}
-            // a pasted brief keeps its lines and Ask does it; anything else multi-line stays in the box as typed
-            onPaste={e => { const text = e.clipboardData.getData('text'); if (/\n/.test(text) && !langAskedFor(text) && !looksLikeSpec(text) && isPrepBrief(text)) { e.preventDefault(); onClose(); setTimeout(() => useUi.getState().open('ask', { q: text }), 0); } }}
-            placeholder="Search, run a command, ask a question, or paste a long prompt to write DAX, Power Query, SQL or Python…"
-            aria-label="Search or ask"
-            className="max-h-[38vh] min-h-[48px] flex-1 resize-none bg-transparent py-3 text-[15px] leading-6 text-slate-900 placeholder:text-slate-400 focus:outline-none"
+        <div className="flex items-center gap-3 border-b border-slate-200 px-4">
+          <Search className="h-4 w-4 text-slate-400" />
+          <input autoFocus value={q} onChange={e => setQ(e.target.value)}
+            // a pasted brief keeps its lines (a one-line box would run them together): Ask does it
+            onPaste={e => { const text = e.clipboardData.getData('text'); if (/\n/.test(text) && isPrepBrief(text)) { e.preventDefault(); onClose(); setTimeout(() => useUi.getState().open('ask', { q: text }), 0); } }}
+            placeholder="Search anything, run a command, or ask a question…  (try “=xlookup”)"
+            className="h-12 flex-1 bg-transparent text-[15px] text-slate-900 placeholder:text-slate-400 focus:outline-none"
             onKeyDown={e => {
-              if (e.key === 'ArrowDown' && !q.includes('\n')) { e.preventDefault(); setSel(i => Math.min(items.length - 1, i + 1)); }
-              else if (e.key === 'ArrowUp' && !q.includes('\n')) { e.preventDefault(); setSel(i => Math.max(0, i - 1)); }
-              else if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); run(items[sel]); }
+              if (e.key === 'ArrowDown') { e.preventDefault(); setSel(i => Math.min(items.length - 1, i + 1)); }
+              else if (e.key === 'ArrowUp') { e.preventDefault(); setSel(i => Math.max(0, i - 1)); }
+              else if (e.key === 'Enter') { e.preventDefault(); run(items[sel]); }
               else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onClose(); }
             }} />
-          <kbd className="mt-3.5 hidden rounded border border-slate-200 bg-slate-50 px-1.5 text-[11px] text-slate-500 sm:block">Esc</kbd>
+          <kbd className="hidden rounded border border-slate-200 bg-slate-50 px-1.5 text-[11px] text-slate-500 sm:block">Esc</kbd>
         </div>
         <div ref={listRef} className="max-h-[56vh] overflow-auto py-1" role="listbox">
           {items.map((c, i) => {
@@ -251,7 +225,7 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
           })}
         </div>
         <div className="flex items-center gap-3 border-t border-slate-100 bg-slate-50 px-4 py-2 text-[11px] text-slate-500">
-          <span><kbd className="font-sans">↑↓</kbd> move</span><span><kbd className="font-sans">Enter</kbd> run</span><span><kbd className="font-sans">Shift+Enter</kbd> new line</span><span className="ml-auto">Ctrl+Shift+P from anywhere</span>
+          <span><kbd className="font-sans">↑↓</kbd> move</span><span><kbd className="font-sans">Enter</kbd> run</span><span className="ml-auto">Ctrl+Shift+P from anywhere</span>
         </div>
       </div>
     </div>,
