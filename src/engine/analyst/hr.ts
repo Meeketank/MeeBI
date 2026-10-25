@@ -627,9 +627,17 @@ export function whatIfAttrition(f: Frame, q: string): Analysis | Lacking {
       formats: [undefined, '#,##0', '0.0%', '#,##0', '0.0%', '#,##0'], chart: { label: 0, value: 3, type: 'column' },
     });
   }
-  // cost of replacing the extra leavers
+  // cost of replacing the extra leavers: the cost per leaver the question gives ("at 25,000 per leaver"), else half a year's pay
+  const given = /(?:\$|₹|£|€|rs\.?\s*|inr\s*|usd\s*)?(\d[\d,]*(?:\.\d+)?)\s*(k|thousand|lakh|m|million)?\s*(?:\$|₹|£|€|rs|inr|usd)?\s*(?:per|each|a|for\s+each|for\s+every)\s+(?:leaver|departure|exit|person|employee|head|hire|replacement|resignation)/i.exec(q)
+    ?? /(?:cost|costs|costing)\s+(?:per|of\s+(?:a|each|one))\s+(?:leaver|departure|exit|person|employee|replacement)\s*(?:is|of|=|at|:)?\s*(?:\$|₹|£|€|rs\.?\s*)?(\d[\d,]*(?:\.\d+)?)\s*(k|thousand|lakh|m|million)?/i.exec(q);
+  const perLeaver = given ? Number(given[1].replace(/,/g, '')) * ({ k: 1e3, thousand: 1e3, lakh: 1e5, m: 1e6, million: 1e6 }[(given[2] ?? '').toLowerCase()] ?? 1) : 0;
   const pay = f.use('salary');
-  if (pay) {
+  if (perLeaver > 0) {
+    const cost = Math.abs(extra) * perLeaver;
+    a.findings.push(`At ${fmtMoney(perLeaver)} per leaver, ${plural(Math.abs(extra), 'person', 'people')} ${extra >= 0 ? 'more' : 'fewer'} leaving would ${extra >= 0 ? 'cost' : 'save'} about ${fmtMoney(cost)}.`);
+    a.tables.push({ title: 'Cost estimate', headers: ['Item', 'Value'], rows: [['People in scope', n], ['Attrition now', pctCell(rate)], ['Attrition after', pctCell(newRate)], ['Extra leavers', extra], ['Cost per leaver (as given)', perLeaver], ['Total cost', Math.round(extra * perLeaver)]], formats: [undefined, '#,##0.##'] });
+    a.assumptions.push(`The cost per leaver is the ${fmtMoney(perLeaver)} given in the question.`);
+  } else if (pay) {
     const pv = f.num(pay);
     const avg = mean(Array.from({ length: f.n }, (_, i) => (inSeg(i) ? pv[i] : NaN)));
     const monthly = /month|mthly|per\s*month|pm\b/i.test(pay.name) || (avg > 0 && avg < 30000 && !/annual|year|ctc|lpa/i.test(pay.name) && median(pv) < 30000 && /income|salary|rate/i.test(pay.name));
