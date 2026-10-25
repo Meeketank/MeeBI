@@ -1,0 +1,25 @@
+# Files Vercel does not need to build or serve the website.
+# They stay in the repository; this only keeps them out of each deployment upload.
+
+# Training data and training scripts (used offline, the trained words are already in src/engine/words)
+/dictionary
+/scripts/*.py
+/scripts/train_*.js
+/scripts/*.bat
+/scripts/*.ps1
+
+# Desktop app (Tauri), Rust kernel source and its packaging
+/src-tauri
+/kernels
+/build
+
+# Docs, sample exports and repo tooling
+/docs
+/Exports
+/README.md
+/.github
+
+# Tests (run locally and in CI, not part of the website)
+**/__tests__
+**/*.test.ts
+**/*.test.tsx

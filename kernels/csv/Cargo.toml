@@ -1,0 +1,19 @@
+[package]
+name = "meebi-csv-kernel"
+version = "0.1.0"
+edition = "2021"
+description = "CSV reader for MeeBI, compiled to WebAssembly: splits the text and types plain numbers, everything else is handed back as distinct strings"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+path = "src/lib.rs"
+
+[dependencies]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
