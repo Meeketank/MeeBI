@@ -165,8 +165,7 @@ export class Frame {
       // goes below zero is what is kept from each sale
       const sv = this.num(sales);
       const S = sumOf(sv);
-      // forecast bounds, gaps to a forecast and targets also dip below zero, but they are not what is kept
-      const guess = this.cols.filter(c => c !== sales && !c.virtual && c.p.role === 'measure' && !c.p.binary && !/fcst|forecast|lower|upper|bound|diff|delta|target|budget|plan|var(iance)?\b|_var|error|residual|\bper\b|[a-z]Per[A-Z]/i.test(c.name)).map(c => {
+      const guess = this.cols.filter(c => c !== sales && !c.virtual && c.p.role === 'measure' && !c.p.binary).map(c => {
         const v = this.num(c);
         let neg = 0, n = 0, P = 0; for (let i = 0; i < this.n; i++) if (isFinite(v[i])) { n++; P += v[i]; if (v[i] < 0) neg++; }
         const r = correlOf(v, sv);
