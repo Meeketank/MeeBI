@@ -10,10 +10,30 @@ export interface ResultTable {
   rows: Cell[][];
   /** number format per column for the sheet ('0.0%', '#,##0', …) */
   formats?: (string | undefined)[];
-  /** column drawn as a bar next to the value, and the column that labels it, for charts; `also` adds more value columns side by side */
-  chart?: { label: number; value: number; type?: 'bar' | 'column' | 'line'; also?: number[] };
+  /**
+   * column drawn as a bar next to the value, and the column that labels it, for charts; `also` adds more value columns side by side.
+   * stacked: the value columns are shares of each row that add to 100%; heatmap: the value columns are a grid coloured by size;
+   * scatter: one dot per row, `value` across and `also[0]` up; diverging: bars left of zero for below and right for above.
+   */
+  chart?: { label: number; value: number; type?: ChartKind; also?: number[]; why?: string };
   note?: string;
 }
+
+export type ChartKind = 'bar' | 'column' | 'line' | 'stacked' | 'heatmap' | 'scatter' | 'diverging';
+
+/** One thing checked behind an answer: a number recomputed, a sum rechecked, or a test of chance. */
+export interface ProofCheck {
+  kind: 'claim' | 'recheck' | 'recompute' | 'test' | 'coverage';
+  /** what is being checked, in words */
+  claim: string;
+  /** how it was checked, with the numbers */
+  how: string;
+  /** true: it holds; false: it did not match; null: a test result to read, not a pass or fail */
+  ok: boolean | null;
+}
+
+/** The proof behind an answer: each number checked again from the raw rows, and whether the differences could be chance. */
+export interface Proof { verdict: string; checks: ProofCheck[]; passed: number; failed: number }
 
 export interface Analysis {
   intent: string;
@@ -31,6 +51,10 @@ export interface Analysis {
   gaps: string[];
   /** assumptions the numbers rest on */
   assumptions: string[];
+  /** every number checked again, and the tests of chance (added after the answer is worked out) */
+  proof?: Proof;
+  /** questions to offer next, each already known to have an answer */
+  asks?: string[];
 }
 
 export interface Lacking { intent: string; title: string; table?: string; need: string[]; have: string[] }

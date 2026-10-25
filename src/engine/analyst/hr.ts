@@ -154,6 +154,12 @@ export function attritionRisk(f: Frame, q: string): Analysis | Lacking {
     rows: factors.slice(0, 12).map(fc => [fc.col.name, fc.worst.label, fc.worst.n, pctCell(fc.worst.rate), r2(fc.worst.rate / Math.max(1e-9, p0))]),
     formats: [undefined, undefined, '#,##0', '0.0%', '0.0'], chart: { label: 0, value: 3, type: 'bar' },
   });
+  // the two strongest factors crossed: a heatmap of the rate in each combination
+  const pair = factors.map(fc => fc.col).filter(c => !c.virtual).slice(0, 2);
+  if (pair.length === 2) {
+    const grid = rateGrid(f, y, pair[0], pair[1], minN);
+    if (grid) a.tables.push({ ...grid, title: `Attrition heatmap: ${pair[0].name} by ${pair[1].name}` });
+  }
   // attrition year by year, when joining and leaving dates allow it
   const yv = yearView(f, y);
   if (yv) {
@@ -319,6 +325,24 @@ export function engagement(f: Frame, q: string): Analysis | Lacking {
   return a;
 }
 
+/** The rate of a yes/no outcome in every combination of two columns (measures are cut into thirds). */
+function rateGrid(f: Frame, y: ArrayLike<number>, rowCol: Col, colCol: Col, minN: number): { headers: string[]; rows: Cell[][]; formats: (string | undefined)[]; chart: { label: number; value: number; also: number[]; type: 'heatmap'; why: string }; note: string } | null {
+  const groupsOf = (c: Col) => c.p.role === 'measure' && !c.p.binary
+    ? binsOf(f, c, 3).map(b => { const v = f.num(c); const idx: number[] = []; for (let i = 0; i < f.n; i++) if (isFinite(v[i]) && b.test(v[i])) idx.push(i); return { label: b.label, idx }; })
+    : groupBy(f, c).slice(0, 8).sort((x, z) => levelOrder(x.label, z.label));
+  const rs = groupsOf(rowCol), cs = groupsOf(colCol);
+  if (rs.length < 2 || cs.length < 2 || rs.length > 8 || cs.length > 8) return null;
+  const inCol = cs.map(g => maskOf(f.n, g.idx));
+  const min = Math.max(5, Math.floor(minN / 2));
+  const rows: Cell[][] = rs.map(r => [r.label, ...inCol.map(m => { let k = 0, n = 0; for (const i of r.idx) if (m[i] && isFinite(y[i])) { n++; k += y[i]; } return n >= min ? pctCell(k / n) : null; })]);
+  if (rows.filter(r => r.slice(1).some(v => typeof v === 'number')).length < 2) return null;
+  return {
+    headers: [rowCol.name, ...cs.map(g => `${colCol.name}: ${g.label}`)], rows, formats: [undefined, ...cs.map(() => '0.0%')],
+    chart: { label: 0, value: 1, also: cs.slice(1).map((_, k) => k + 2), type: 'heatmap', why: `A heatmap, because risk sits in combinations: each cell is the rate for people in that ${rowCol.name} and that ${colCol.name}, so the darkest cells are the groups to act on first. Blank cells have fewer than ${min} people.` },
+    note: `Rate = people who left ÷ people in the cell.`,
+  };
+}
+
 function maskOf(n: number, idx: number[]): Uint8Array { const m = new Uint8Array(n); for (const i of idx) m[i] = 1; return m; }
 
 // ── diversity and pay equity ──────────────────────────────────────────────
@@ -356,7 +380,7 @@ export function payEquity(f: Frame, q: string): Analysis | Lacking {
       const ds = groupBy(f, d).sort((x, z) => levelOrder(x.label, z.label));
       a.tables.push({ title: `${t.name} by ${d.name}`, headers: [d.name, 'People', ...vals.map(v => `% ${v.label}`)], rows: ds.map(g => [g.label, g.idx.length, ...vals.map(v => pctCell(g.idx.filter(i => tt[i] === v.label).length / g.idx.length))]), formats: [undefined, '#,##0', ...vals.map(() => '0.0%')], chart: { label: 0, value: 2, type: 'column' } });
     }
-    if (!traits.length) for (const d of over.filter(d => d !== level)) {
+    if (!traits.length) for (const d of over.filter(d => d !== level && d !== grp)) {
       const gt = f.txt(grp), ds = groupBy(f, d);
       a.tables.push({ title: `${grp.name} by ${d.name}`, headers: [d.name, 'People', ...groups.map(g => `% ${g.label}`)], rows: ds.map(g => [g.label, g.idx.length, ...groups.map(x => pctCell(g.idx.filter(i => gt[i] === x.label).length / g.idx.length))]), formats: [undefined, '#,##0', ...groups.map(() => '0.0%')], chart: { label: 0, value: 2, type: 'column' } });
     }
@@ -425,6 +449,37 @@ export function payEquity(f: Frame, q: string): Analysis | Lacking {
     a.tables.push({ title: `Pay by ${grp.name} and ${level.name}`, headers: [level.name, ...groups.slice(0, 2).map(g => `Average ${pay.name} (${g.label})`), 'Gap'], rows, formats: [undefined, '#,##0', '#,##0', '0.0%'], chart: { label: 0, value: rows[0]?.length ? rows[0].length - 1 : 1, type: 'column' } });
     const worst = rows.filter(r => typeof r[r.length - 1] === 'number').sort((x, z) => Math.abs(z[z.length - 1] as number) - Math.abs(x[x.length - 1] as number))[0];
     if (worst && Math.abs(worst[worst.length - 1] as number) > 0.05) a.findings.push(`The widest gap is at ${level.name} ${worst[0]}: ${fmtPct(Math.abs(worst[worst.length - 1] as number), 0)}.`);
+  }
+  // the pay equity heatmap: the gap between the two groups for the same job and the same rating
+  const job = f.use('role') ?? level;
+  if (other && job && perf) {
+    const pn = f.num(perf), gt = f.txt(grp);
+    const pr = [...new Set(finite(pn))].sort((x, z) => x - z);
+    const jobs = groupBy(f, job).slice(0, 20);
+    if (pr.length >= 2 && pr.length <= 7 && jobs.length >= 2) {
+      const cell = (idx: number[]) => {
+        const a0 = idx.filter(i => gt[i] === g0.label), a1 = idx.filter(i => gt[i] === other.label);
+        if (a0.length < 3 || a1.length < 3) return null;
+        const m0 = avgOf(a0), m1 = avgOf(a1);
+        return isFinite(m0) && isFinite(m1) && m0 ? pctCell((m1 - m0) / m0) : null;
+      };
+      const rows: Cell[][] = jobs.map(j => [j.label, ...pr.map(r => cell(j.idx.filter(i => pn[i] === r))), cell(j.idx)]);
+      const filled = rows.filter(r => r.slice(1).some(v => typeof v === 'number'));
+      if (filled.length >= 2) {
+        a.tables.push({
+          title: `Pay equity heatmap: ${other.label} vs ${g0.label} by ${job.name} and ${perf.name}`,
+          headers: [job.name, ...pr.map(r => `${perf.name} ${fmtNum(r)}`), 'All ratings'], rows: filled,
+          formats: [undefined, ...pr.map(() => '0.0%'), '0.0%'],
+          chart: { label: 0, value: 1, also: pr.map((_, k) => k + 2), type: 'heatmap', why: `A heatmap, because pay equity has to be judged like for like: each cell compares ${other.label} with ${g0.label} in the same ${job.name} with the same ${perf.name}. Red means ${other.label} are paid less, blue more; blank cells have fewer than 3 people on a side.` },
+          note: `Each cell is (average ${pay.name} of ${other.label} minus that of ${g0.label}) divided by that of ${g0.label}.`,
+        });
+        // asked about pay rather than the mix: the heatmap leads
+        if (/pay|salar|compensat|equit|earn/i.test(q) && !/divers|represent|mix|composition/i.test(q)) a.tables.unshift(a.tables.pop()!);
+        const cells = filled.flatMap(r => pr.map((rt, k) => ({ job: r[0], rt, v: r[k + 1] }))).filter(x => typeof x.v === 'number') as { job: Cell; rt: number; v: number }[];
+        const worst = cells.sort((x, z) => x.v - z.v)[0];
+        if (worst && worst.v < -0.05) a.findings.push(`The heatmap's biggest like-for-like gap: ${other.label} ${job.name === level?.name ? `at ${job.name} ${worst.job}` : `working as ${worst.job}`} with ${perf.name} ${fmtNum(worst.rt)} are paid ${fmtPct(-worst.v, 1)} less than ${g0.label} in the same position.`);
+      }
+    }
   }
   if (perf) {
     const pn = f.num(perf);

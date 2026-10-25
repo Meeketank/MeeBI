@@ -128,6 +128,12 @@ function route(asked: string, q: string, model: Model, ctx: AskContext, last?: T
     if (target) { const a = aboutChart(q, model, target, ctx.page); if (a) return a; }
     if (PAGE.test(q)) return aboutPage(model, ctx.page);
   }
+  // "help me understand this data": every column's type, part and meaning, and the questions it can answer
+  if (intentsOf(asked)[0]?.id === 'guide' || intentsOf(q)[0]?.id === 'guide') {
+    const g = analyze(asked, model);
+    const a = g?.analyses.find(x => x.intent === 'guide');
+    if (a) return { text: a.headline, points: a.findings.slice(0, 6), actions: a.actions, analyst: { analyses: [a], lacking: [] }, followUps: (a.asks ?? []).slice(0, 6), confidence: 0.9 };
+  }
   if (OVERVIEW.test(q) && !/\bby\b/.test(q)) { const o = overview(model); if (o) return o; }
 
   const measureAnswer = aboutMeasure(q, model);
