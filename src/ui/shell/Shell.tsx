@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { askConfirm } from '../ask';
-import { Sheet as SheetIcon, Database, LayoutGrid, BarChart3, FileSpreadsheet, FolderOpen, Plus, Trash2, X, Info, AlertCircle, CheckCircle2, Upload, Keyboard, Wand2, Globe, Download, ClipboardPaste, FileText, Code2 } from 'lucide-react';
+import { Sheet as SheetIcon, Database, LayoutGrid, BarChart3, FileSpreadsheet, FolderOpen, Plus, Trash2, X, Info, AlertCircle, CheckCircle2, Upload, Keyboard, Wand2, Globe, Download, ClipboardPaste, FileText } from 'lucide-react';
 import { useStore, type View } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { cx, Btn, dateStamp } from '../common';
@@ -24,7 +24,6 @@ export function NavRail() {
     { id: 'pivot', label: 'Pivots', icon: <LayoutGrid className="h-5 w-5" />, badge: counts.pivots, hint: 'Pivot tables' },
     { id: 'report', label: 'Analytics', icon: <BarChart3 className="h-5 w-5" />, badge: counts.reports, hint: 'Interactive dashboards (like Power BI)' },
     { id: 'consolidated', label: 'Report', icon: <FileText className="h-5 w-5" />, hint: 'Consolidated Report: Schema, relationships, formulas, pivots, landscape visuals & conclusion' },
-    { id: 'code', label: 'Code', icon: <Code2 className="h-5 w-5" />, hint: 'Code studio: write, run and save DAX, Power Query (M), SQL and Python; English to code and back' },
   ];
   const handleSwitchView = async (targetView: View) => {
     if (useEdit.getState().active) useEdit.getState().commit('none');

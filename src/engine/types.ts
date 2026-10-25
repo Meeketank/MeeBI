@@ -731,17 +731,6 @@ export interface FxRates {
   source: string;                     // where they came from ("open.er-api.com", "manual")
 }
 
-/** A script saved in the Code studio. */
-export interface CodeScript {
-  id: string;
-  name: string;
-  lang: 'dax' | 'm' | 'sql' | 'python';
-  code: string;
-  /** the English it was written from, if any */
-  prompt?: string;
-  updated: number;
-}
-
 export interface Workbook {
   id: string;
   name: string;
@@ -757,8 +746,6 @@ export interface Workbook {
   settings: WorkbookSettings;
   names?: NamedRange[];
   macros?: Macro[];
-  /** Code studio: DAX, Power Query M, SQL and Python scripts saved by name (see engine/code) */
-  codeScripts?: CodeScript[];
   recipes?: Record<string, RecipeStep[]>;   // table id → recorded data-prep steps (replayed on refresh)
   queries?: SavedQuery[];                   // Get data: sources + applied steps, loaded into tables (refreshed only when asked)
   alerts?: DataAlert[];

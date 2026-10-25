@@ -24,7 +24,6 @@ import { PivotView } from './ui/pivot/PivotView';
 import { PivotFieldsPane, CreatePivotHost, useActivePivotId } from './ui/pivot/SheetPivot';
 import { ReportView } from './ui/report/ReportView';
 import { ConsolidatedReportView } from './ui/report/ConsolidatedReportView';
-import { CodeStudio } from './ui/code/CodeStudio';
 import { DashboardErrorBoundary } from './ui/report/ReportErrorBoundary';
 import { ViewErrorBoundary } from './ui/ViewErrorBoundary';
 import { AskHost } from './ui/ask';
@@ -111,7 +110,6 @@ function Workspace() {
             </DashboardErrorBoundary>
           )}
           {view === 'consolidated' && <ViewErrorBoundary name="report"><ConsolidatedReportView /></ViewErrorBoundary>}
-          {view === 'code' && <ViewErrorBoundary name="code"><CodeStudio /></ViewErrorBoundary>}
         </main>
       </div>
       <GridDialogs />

@@ -2,8 +2,7 @@
 // Query measures exist for the query only; "Copy to a new sheet" keeps a result.
 
 import { useEffect, useMemo, useState } from 'react';
-import { Play, Copy, TerminalSquare, Code2 } from 'lucide-react';
-import { openCodeStudio } from '../code/nav';
+import { Play, Copy, TerminalSquare } from 'lucide-react';
 import { useStore } from '../../store/store';
 import { addSheet } from '../../engine/workbook';
 import { runDaxQuery, type DaxQueryResult } from '../../engine/daxQuery';
@@ -74,9 +73,6 @@ export function DaxQueryView() {
       <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
         <TerminalSquare className="h-4 w-4 text-blue-600" />
         <span>Write a DAX query and press <b>Run</b> (Ctrl+Enter). Measures after DEFINE are for this query only; the model is not changed.</span>
-        <button type="button" onClick={() => openCodeStudio({ lang: 'dax', code: text })} className="ml-auto inline-flex items-center gap-1 rounded-md px-2 py-1 font-medium text-blue-700 hover:bg-blue-50" title="Write, run, save and explain DAX, Power Query, SQL and Python, from English and back">
-          <Code2 className="h-3.5 w-3.5" />Open in the Code studio
-        </button>
       </div>
       <textarea value={text} onChange={e => setText(e.target.value)} spellCheck={false} aria-label="DAX query"
         onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); run(); } }}
