@@ -389,7 +389,7 @@ export async function runBrief(text: string, onProgress?: (p: BriefProgress) => 
   }
   // the first page of the report keeps the record of every step, as the brief asks
   const all = groups.flatMap(g => g.items);
-  const failed = all.filter(x => x.status === 'failed').length;
+  const failed = all.filter(x => (x.status === 'failed' || x.status === 'blocked' || x.status === 'ask')).length;
     // new columns on the tables that were there before (a new table's own columns are not counted)
   const newCols = st().wb.tables.reduce((n, t) => { const had = before.columns.get(t.id); return had ? n + headersOf(t).filter(h => !had.includes(h)).length : n; }, 0);
   const made = { measures: Math.max(0, st().wb.measures.length - before.measures), tables: Math.max(0, st().wb.tables.length - before.tables), columns: newCols, pages: pages.length, visuals: pages.reduce((n, p) => n + p.visuals, 0) };
@@ -418,4 +418,4 @@ export async function runBrief(text: string, onProgress?: (p: BriefProgress) => 
   return { headline, allDone: !failed, groups: groups.filter(g => g.items.length), notes, pages, made, failed, ms: Date.now() - t0 };
 }
 
-const LABEL: Record<PrepItem['status'], string> = { done: 'Done', same: 'Already so', checked: 'Checked', noted: 'Noted', failed: 'Not done' };
+const LABEL: Record<PrepItem['status'], string> = { done: 'Done', same: 'Already so', checked: 'Checked', noted: 'Noted', failed: 'Not done', blocked: 'Blocked', ask: 'Needs your answer' };

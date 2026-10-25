@@ -328,8 +328,8 @@ export function Modal({ title, onClose, children, footer, width = 480 }: { title
     };
 
     const handleMouseMove = (moveEv: MouseEvent) => {
-      // If primary mouse button is released, stop dragging immediately
-      if ((moveEv.buttons & 1) === 0) {
+      // the left button is no longer the only one held (released, or another pressed): the drag is over
+      if (moveEv.buttons !== 1) {
         handleMouseUp();
         return;
       }
@@ -345,19 +345,33 @@ export function Modal({ title, onClose, children, footer, width = 480 }: { title
       setOffset({ x: clampedX, y: clampedY });
     };
 
+    // pressing or releasing any other button (the right one) ends the drag where it is, and no menu opens over it
+    const handleOtherButton = (ev: MouseEvent) => { if (ev.button !== 0) { ev.preventDefault(); handleMouseUp(); } };
+    const handleContextMenu = (ev: MouseEvent) => { ev.preventDefault(); handleMouseUp(); };
+
     const handleMouseUp = () => {
       setIsDragging(false);
       dragStart.current = null;
-      window.removeEventListener('mousemove', handleMouseMove);
-      window.removeEventListener('mouseup', handleMouseUp);
-      window.removeEventListener('pointerup', handleMouseUp);
+      window.removeEventListener('mousemove', handleMouseMove, true);
+      window.removeEventListener('mouseup', handleMouseUp, true);
+      window.removeEventListener('pointerup', handleMouseUp, true);
+      window.removeEventListener('pointercancel', handleMouseUp, true);
+      window.removeEventListener('mousedown', handleOtherButton, true);
+      window.removeEventListener('contextmenu', handleContextMenu, true);
       window.removeEventListener('blur', handleMouseUp);
+      document.removeEventListener('visibilitychange', handleMouseUp);
     };
 
-    window.addEventListener('mousemove', handleMouseMove);
-    window.addEventListener('mouseup', handleMouseUp);
-    window.addEventListener('pointerup', handleMouseUp);
+    // capture phase: the dialog stops its own mouse events from bubbling (portalShield), which used to hide the
+    // release from these listeners, so the dialog kept following the pointer after the button was let go
+    window.addEventListener('mousemove', handleMouseMove, true);
+    window.addEventListener('mouseup', handleMouseUp, true);
+    window.addEventListener('pointerup', handleMouseUp, true);
+    window.addEventListener('pointercancel', handleMouseUp, true);
+    window.addEventListener('mousedown', handleOtherButton, true);
+    window.addEventListener('contextmenu', handleContextMenu, true);
     window.addEventListener('blur', handleMouseUp);
+    document.addEventListener('visibilitychange', handleMouseUp);
   };
 
   const box = useRef<HTMLDivElement>(null);

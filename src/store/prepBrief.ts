@@ -6,6 +6,7 @@
 // The whole brief is one undo step.
 
 import { useStore } from './store';
+import { orderByDependencies } from '../engine/daxRefs';
 import type { ColumnDataType, ColumnSummarize, Measure, Raw, Report, Table, Value, Visual, VisualType } from '../engine/types';
 import { isError } from '../engine/types';
 import { newId } from '../engine/address';
@@ -15,12 +16,12 @@ import { formatValue } from '../engine/format';
 import { planBrief, describeAction, monthSerial, checkWords, type PrepAction, type PrepCheck, type PrepPlan } from '../engine/prepBrief';
 import { daxColumnToFormula } from '../engine/daxColumn';
 
-export type PrepStatus = 'done' | 'same' | 'checked' | 'noted' | 'failed';
+export type PrepStatus = 'done' | 'same' | 'checked' | 'noted' | 'failed' | 'blocked' | 'ask';
 export interface PrepItem { status: PrepStatus; text: string }
 export interface PrepReport { items: PrepItem[]; lines: string[]; done: number; failed: number; addedTo?: string }
 
 export const PREP_TITLE = 'Data preparation';
-const LABEL: Record<PrepStatus, string> = { done: 'Done', same: 'Already so', checked: 'Checked', noted: 'Noted', failed: 'Not done' };
+const LABEL: Record<PrepStatus, string> = { done: 'Done', same: 'Already so', checked: 'Checked', noted: 'Noted', failed: 'Not done', blocked: 'Blocked', ask: 'Needs your answer' };
 
 const st = () => useStore.getState();
 const DATE_FMT = 'dd-mm-yyyy';
@@ -44,6 +45,14 @@ interface Ctx {
   subject?: string; items: Map<number, PrepItem[]>; defs: { name: string; dax: string; table: boolean }[];
   /** measures and calculated columns already made together in one go (name, lower case → it was there before) */
   madeMeasures?: Map<string, boolean>; madeColumns?: Set<string>;
+  /** measures not made, by lower-case name, with why (a loop, a missing name, a prerequisite that failed) */
+  blocked?: Map<string, string>;
+  /** the measures of the brief each measure uses */
+  measureDeps?: Map<string, string[]>;
+  /** measures that were made but did not work out */
+  failedMeasures?: Set<string>;
+  /** formulas of measures the brief replaced, to put back if the new one fails */
+  before?: Map<string, string>;
 }
 
 function tableByName(name: string | undefined): Table | undefined {
@@ -158,6 +167,11 @@ function doLoad(a: Extract<PrepAction, { kind: 'load' }>, ctx: Ctx): PrepItem {
 
 function doRename(a: Extract<PrepAction, { kind: 'rename' }>, ctx: Ctx): PrepItem {
   const s = st();
+  // "rename the table to SaaS" with several tables and none loaded or named before it: which one is for the person to say
+  const dataTables = s.wb.tables.filter(x => !x.dateTable && !x.calcTable);
+  if (!a.from && !tableByName(ctx.subject) && dataTables.length > 1) {
+    return { status: 'ask', text: `Rename to ${a.to}: I found ${dataTables.map(x => x.name).join(', ')}. Which table should be renamed to ${a.to}? Write it as "Rename ${dataTables[0].name} to ${a.to}". Nothing was renamed.` };
+  }
   const t = a.from ? tableByName(a.from) : subjectOf(ctx);
   if (!t) return { status: 'failed', text: `Rename to ${a.to}: there is no ${a.from ? `table called ${a.from}` : 'table'} to rename.` };
   const to = a.to.trim();
@@ -170,8 +184,10 @@ function doRename(a: Extract<PrepAction, { kind: 'rename' }>, ctx: Ctx): PrepIte
   // a query that loads this table takes the name too, as in Power Query
   const qs = (st().wb.queries ?? []).filter(q => q.tableId === t.id);
   if (qs.length) st().commit('Rename query', wb => ({ ...wb, queries: (wb.queries ?? []).map(q => (q.tableId === t.id ? { ...q, name: to } : q)) }));
+  // read the model again: the rename counts only if it took
   const now = st().wb.tables.find(x => x.id === t.id)!;
   ctx.subject = now.name;
+  if (now.name === old) return { status: 'failed', text: `Rename ${old} to ${to}: the table kept its old name.` };
   return { status: 'done', text: `Renamed the query ${old} to ${now.name}${qs.length ? '' : ' (the table formulas and measures now use this name)'}.` };
 }
 
@@ -442,13 +458,27 @@ function makeMeasures(acts: Extract<PrepAction, { kind: 'measure' }>[], ctx: Ctx
   const made = new Map<string, boolean>();
   const adds: Measure[] = [];
   const updates = new Map<string, Partial<Measure>>();
-  for (const a of acts) {
+  // what each measure uses: loops and names the model does not have are not made (and neither is anything built on them)
+  const headers = st().wb.tables.flatMap(t => headersOf(t));
+  const deps = orderByDependencies(acts.map(a => ({ name: a.name, formula: a.dax })), st().wb.measures.map(m => m.name), headers);
+  ctx.measureDeps = deps.uses;
+  ctx.blocked = new Map();
+  for (const c of deps.cycles) for (const n of c) ctx.blocked.set(n.toLowerCase(), `its definition goes round in a loop (${[...c, c[0]].map(x => `[${x}]`).join(' uses ')})`);
+  for (const [n, gone] of deps.missing) if (!ctx.blocked.has(n.toLowerCase())) ctx.blocked.set(n.toLowerCase(), `it uses ${gone.map(g => `[${g}]`).join(', ')}, which ${gone.length === 1 ? 'is' : 'are'} not a measure or column in the model`);
+  for (const n of deps.order) {
+    if (ctx.blocked.has(n.toLowerCase())) continue;
+    const bad = (deps.uses.get(n) ?? []).find(u => ctx.blocked!.has(u.toLowerCase()));
+    if (bad) ctx.blocked.set(n.toLowerCase(), `it needs [${bad}], which could not be made`);
+  }
+  const byName = new Map(acts.map(a => [a.name, a]));
+  for (const a of deps.order.map(n => byName.get(n)!).filter(Boolean)) {
+    if (ctx.blocked.has(a.name.toLowerCase())) continue;
     const h = measureHome(a, ctx);
     if ('error' in h) continue;
     const key = a.name.toLowerCase();
     const have = st().wb.measures.find(m => m.name.toLowerCase() === key) ?? adds.find(m => m.name.toLowerCase() === key);
     if (have && adds.includes(have)) { Object.assign(have, { formula: a.dax, tableId: h.home.id }); continue; }
-    if (have) updates.set(have.id, { formula: a.dax, tableId: h.home.id, format: have.format ?? h.format });
+    if (have) { (ctx.before ??= new Map()).set(have.id, have.formula); updates.set(have.id, { formula: a.dax, tableId: h.home.id, format: have.format ?? h.format }); }
     else adds.push({ id: newId('ms'), name: a.name, tableId: h.home.id, formula: a.dax, format: h.format });
     made.set(key, !!have);
   }
@@ -458,8 +488,12 @@ function makeMeasures(acts: Extract<PrepAction, { kind: 'measure' }>[], ctx: Ctx
 
 function doMeasure(a: Extract<PrepAction, { kind: 'measure' }>, ctx: Ctx): PrepItem {
   const s = st();
+  const why = ctx.blocked?.get(a.name.toLowerCase());
+  if (why) return { status: 'blocked', text: `The measure ${a.name} was not made: ${why}.` };
+  // a prerequisite that was made but does not work out: this one is not counted as made either
+  const brokenPre = (ctx.measureDeps?.get(a.name) ?? []).find(u => ctx.failedMeasures?.has(u.toLowerCase()));
   const h = measureHome(a, ctx);
-  if ('error' in h) return { status: 'failed', text: h.error };
+  if ('error' in h) { (ctx.failedMeasures ??= new Set()).add(a.name.toLowerCase()); return { status: 'failed', text: h.error }; }
   const { home, format } = h;
   let m: Measure;
   let have: boolean;
@@ -476,7 +510,15 @@ function doMeasure(a: Extract<PrepAction, { kind: 'measure' }>, ctx: Ctx): PrepI
     } else m = s.addMeasure({ name: a.name, tableId: home.id, formula: a.dax, format });
   }
   const v = st().model.evalMeasure(m, []);
-  if (isError(v)) return { status: 'failed', text: `Made the measure ${a.name} on ${home.name}, but it gives ${v.code}${v.detail ? `: ${v.detail}` : ''}. Check the formula ${a.dax}.` };
+  if (isError(v) || brokenPre) {
+    (ctx.failedMeasures ??= new Set()).add(a.name.toLowerCase());
+    // not left behind broken: a new measure is taken out again, an existing one keeps the formula it had
+    if (!have) st().commit('Remove failed measure', wb => ({ ...wb, measures: wb.measures.filter(x => x.id !== m.id) }));
+    else if (ctx.before?.has(m.id)) { const old = ctx.before.get(m.id)!; st().commit('Restore measure', wb => ({ ...wb, measures: wb.measures.map(x => (x.id === m.id ? { ...x, formula: old } : x)) })); }
+    if (brokenPre && !isError(v)) return { status: 'blocked', text: `The measure ${a.name} was not made: it needs [${brokenPre}], which failed.` };
+    const err = v as { code: string; detail?: string };
+    return { status: 'failed', text: `The measure ${a.name} gives ${err.code}${err.detail ? `: ${err.detail}` : ''} when worked out, so it was ${have ? 'put back as it was' : 'not kept'}. Check the formula ${a.dax}.` };
+  }
   return { status: 'done', text: `${have ? 'Updated' : 'Made'} the measure ${a.name} on ${home.name}: ${a.dax}. It gives ${formatValue(v, m.format).text}.` };
 }
 
@@ -593,9 +635,13 @@ function doCalendar(a: Extract<PrepAction, { kind: 'calendar' }>, ctx: Ctx): Pre
   if (!cd.length) return { status: made ? 'done' : 'same', text: `${made}The calendar is ${cal.name}.` };
   const lo = Math.min(...cd), hi = Math.max(...cd);
   const outside = dates.filter(d => Math.floor(d) < lo || Math.floor(d) > hi).length;
+  // a date table needs one row per day: no repeats and no gaps
+  const days = new Set(cd.map(d => Math.floor(d)));
+  const dupes = cd.length - days.size, gaps = hi - lo + 1 - days.size;
+  const shape = dupes || gaps ? ` It is not a proper date table: ${[dupes ? plural(dupes, 'repeated day') : '', gaps ? plural(gaps, 'missing day') : ''].filter(Boolean).join(' and ')}.` : '';
   return {
-    status: made ? 'done' : outside ? 'failed' : 'checked',
-    text: `${made}${made ? '' : `The calendar ${cal.name} is built from the definition below. `}It runs ${day(lo)} to ${day(hi)}; ${on.column} runs ${day(Math.min(...dates))} to ${day(Math.max(...dates))}${outside ? `, so ${plural(outside, 'row')} fall outside it and will not match a date` : ', so every order date has its day'}.`,
+    status: outside || dupes || gaps ? 'failed' : made ? 'done' : 'checked',
+    text: `${made}${made ? '' : `The calendar ${cal.name} is built from the definition below. `}It runs ${day(lo)} to ${day(hi)}; ${on.column} runs ${day(Math.min(...dates))} to ${day(Math.max(...dates))}${outside ? `, so ${plural(outside, 'row')} fall outside it and will not match a date` : `, so every ${on.column} has its day`}.${shape} A relationship to it is checked separately.`,
   };
 }
 
@@ -646,6 +692,14 @@ function doRelate(a: Extract<PrepAction, { kind: 'relate' }>, ctx: Ctx): PrepIte
   const rels = st().wb.relationships;
   const same = rels.find(r => r.fromTable === many.table.id && r.toTable === one.table.id && r.fromColumn.toLowerCase() === many.column.toLowerCase() && r.toColumn.toLowerCase() === one.column.toLowerCase());
   const label = `${one.table.name}[${one.column}] to ${many.table.name}[${many.column}]`;
+  // the two sides must hold the same kind of value, and the many side's values should be found on the one side
+  const oneT = distinctShare(one.table, one.column).type, manyT = distinctShare(many.table, many.column).type;
+  if (oneT && manyT && oneT !== manyT) return { status: 'failed', text: `Relate ${label}: ${one.column} holds ${oneT} values but ${many.column} holds ${manyT} values, so they would never match. Set both to the same data type first.` };
+  const oneKeys = new Set(colValues(one.table, one.column).map(v => (typeof v === 'number' && oneT === 'date' ? String(Math.floor(v)) : keyOf(v))));
+  const manyVals = colValues(many.table, many.column);
+  const blanks = manyVals.filter(v => keyOf(v) === '').length;
+  const orphans = manyVals.filter(v => keyOf(v) !== '' && !oneKeys.has(typeof v === 'number' && manyT === 'date' ? String(Math.floor(v)) : keyOf(v))).length;
+  const health = orphans || blanks ? ` ${orphans ? `${plural(orphans, 'row')} of ${many.table.name} ${orphans === 1 ? 'has' : 'have'} a ${many.column} not found in ${one.table.name}` : ''}${orphans && blanks ? ' and ' : ''}${blanks ? `${plural(blanks, 'row')} ${blanks === 1 ? 'has' : 'have'} it blank` : ''}; those rows show as (Blank) when filtered by ${one.table.name}.` : ' Every row finds its match.';
   if (same?.active) return { status: 'same', text: `${label} are already related (one to many).` };
   st().commit('Relate tables', wb => ({
     ...wb,
@@ -653,7 +707,9 @@ function doRelate(a: Extract<PrepAction, { kind: 'relate' }>, ctx: Ctx): PrepIte
     relationships: [...wb.relationships.filter(r => r.id !== same?.id).map(r => ((r.fromTable === many.table.id && r.toTable === one.table.id) || (r.fromTable === one.table.id && r.toTable === many.table.id) ? { ...r, active: false } : r)),
       { id: same?.id ?? newId('rel'), fromTable: many.table.id, fromColumn: many.column, toTable: one.table.id, toColumn: one.column, active: true, cardinality: 'manyToOne' as const }],
   }));
-  return { status: 'done', text: `Related ${label}: one to many, single direction, active.` };
+  const kept = st().wb.relationships.some(r => r.fromTable === many.table.id && r.toTable === one.table.id && r.fromColumn.toLowerCase() === many.column.toLowerCase() && r.active);
+  if (!kept) return { status: 'failed', text: `Relate ${label}: the relationship was not kept by the model.` };
+  return { status: 'done', text: `Related ${label}: one to many, single direction, active.${health}` };
 }
 
 function doMarkDate(a: Extract<PrepAction, { kind: 'markDate' }>): PrepItem {
@@ -823,7 +879,7 @@ function* prepSteps(text: string, opts: PrepOptions): Generator<PrepProgress, Pr
     ctx.items.set(i, Array.isArray(got) ? got : [got]);
   }
   const items = [...ctx.items.entries()].sort((a, b) => a[0] - b[0]).flatMap(([, v]) => v);
-  const report: PrepReport = { items, lines: [], done: items.filter(x => x.status === 'done').length, failed: items.filter(x => x.status === 'failed').length };
+  const report: PrepReport = { items, lines: [], done: items.filter(x => x.status === 'done').length, failed: items.filter(x => x.status === 'failed' || x.status === 'blocked' || x.status === 'ask').length };
   report.lines = reportLines(report);
   if (opts.buildDashboard !== false) {
     yield { done: work, total: work, label: 'Building the dashboard pages' };
@@ -872,7 +928,8 @@ let lastReport: PrepReport | null = null;
 export const lastPrepReport = () => lastReport;
 
 export function reportLines(r: PrepReport): string[] {
-  return [`${PREP_TITLE}: ${plural(r.done, 'change')} made${r.failed ? `, ${plural(r.failed, 'step')} not done` : ''}.`, ...r.items.map((x, i) => `${i + 1}. ${LABEL[x.status]}: ${x.text}`)];
+  const asks = r.items.filter(x => x.status === 'ask').length;
+  return [`${PREP_TITLE}: ${plural(r.done, 'change')} made${r.failed ? `, ${plural(r.failed, 'step')} not done${asks ? ` (${asks} waiting for your answer)` : ''}` : ''}.`, ...r.items.map((x, i) => `${i + 1}. ${LABEL[x.status]}: ${x.text}`)];
 }
 
 /**

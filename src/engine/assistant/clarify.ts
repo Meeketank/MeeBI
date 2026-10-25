@@ -41,11 +41,12 @@ const MONEY_OUT = /cost|expense|spend|fee|tax|discount|refund|freight|shipping|p
 interface MetricPhrase { phrase: string; head: string; at: number }
 
 function metricPhrases(q: string): MetricPhrase[] {
-  const words = q.toLowerCase().replace(/[^a-z0-9%\s-]/g, ' ').split(/\s+/).filter(Boolean);
+  // a comma or "and" ends a phrase: "total sales, profit margin" is two numbers, not "sales profit"
+  const words = q.toLowerCase().replace(/[,;:()/|]+|\s(?:and|or|vs|versus|with|plus)\s/g, ' | ').replace(/[^a-z0-9%|\s-]/g, ' ').split(/\s+/).filter(Boolean);
   const out: MetricPhrase[] = [];
   words.forEach((w, i) => {
     if (!METRIC_HEAD.test(w)) return;
-    const prev = words[i - 1];
+    const prev = words[i - 1] && words[i - 1] !== '|' && !METRIC_HEAD.test(words[i - 1]) ? words[i - 1] : undefined;
     const phrase = prev && !NOT_MODIFIER.test(prev) && !/^\d/.test(prev) ? `${prev} ${w}` : w;
     out.push({ phrase, head: w, at: i });
   });

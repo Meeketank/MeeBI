@@ -14,6 +14,8 @@ const STATUS_ICONS: [RegExp, typeof CheckCircle2, string][] = [
   [/^\d+\.\s+Checked:/, CheckCircle2, 'text-blue-600 bg-blue-50'],
   [/^\d+\.\s+Noted:/, Info, 'text-slate-400 bg-slate-50'],
   [/^\d+\.\s+Not done:/, AlertCircle, 'text-red-600 bg-red-50'],
+  [/^\d+\.\s+Blocked:/, AlertCircle, 'text-amber-600 bg-amber-50'],
+  [/^\d+\.\s+Needs your answer:/, Info, 'text-violet-600 bg-violet-50'],
 ];
 
 /** True for the output of wb.prepare (the first line is the report's heading). */

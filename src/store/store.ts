@@ -1533,7 +1533,8 @@ export const useStore = create<Store>((set, get) => {
         return {
           ...next,
           tables: next.tables.map(t => (t.id === id ? { ...t, formerNames: [...new Set([...(t.formerNames ?? []), before.name])].filter(n => n.toLowerCase() !== after.name.toLowerCase()) } : t.calcTable ? { ...t, calcTable: fix(t.calcTable) } : t)),
-          measures: next.measures.map(m => { const f = fix(m.formula); return f === m.formula ? m : { ...m, formula: f }; }),
+          // read as DAX from the formulas as they were (the sheet-formula rename does not know DAX quoting: 'Sheet1'[MRR])
+          measures: wb.measures.map(m => { const f = fix(m.formula); return f === m.formula ? m : { ...m, formula: f }; }),
         };
       });
     },

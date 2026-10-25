@@ -310,7 +310,21 @@ function solveRate(p: Plan, model: Model): Reply | null {
   const word = p.dir === 'asc' ? 'lowest' : 'highest';
   const text = `${top.label} has the ${word} ${rt.label}${scope}, at ${pct(top.x)} (${fmt(model, count, top.l)} of ${fmt(model, count, top.n)}), against ${pct(overall)} overall.`;
   const points = groups.length <= 15 ? [`By ${dimWord}: ${list(groups.map(g => `${g.label} ${pct(g.x)}`))}.`] : [`${groups.length} ${dimPlural(dimWord, groups.length)} in all; the ${p.dir === 'asc' ? 'highest' : 'lowest'} is ${groups[groups.length - 1].label} at ${pct(groups[groups.length - 1].x)}.`];
-  return reply(text, points, { type: 'column', category: [dim], values: [count], filters: [...p.filters, yes], format: { showLegend: true, showLabels: true }, title: '', sort: { by: 'value', dir: 'desc' } }, { field: dim, key: top.key, label: top.label });
+  // the chart beside the answer counts the rows (a rate needs a measure); its title says so, and adding it to the
+  // report makes the rate itself as a measure, so the report shows the same numbers as the sentence
+  const r = reply(text, points, { type: 'column', category: [dim], values: [count], filters: [...p.filters, yes], format: { showLegend: true, showLabels: true }, title: `Number that ${rt.verb ?? 'left'} by ${model.fieldLabel(dim)} (the rate is in the measure added to the report)`, sort: { by: 'value', dir: 'desc' } }, { field: dim, key: top.key, label: top.label });
+  const t = model.table(rt.field.table ?? '');
+  const ds = t ? model.dataset(t.id) : undefined;
+  if (t && ds && rt.field.column) {
+    const qt = /^[A-Za-z_][A-Za-z0-9_]*$/.test(t.name) ? t.name : `'${t.name.replace(/'/g, "''")}'`;
+    const type = ds.types[ds.headers.indexOf(rt.field.column)];
+    const yesLabel = labelOfKey(model, rt.field, rt.key);
+    const lit = type === 'bool' ? (/^true$/i.test(yesLabel) ? 'TRUE ()' : 'FALSE ()') : type === 'number' && Number.isFinite(Number(yesLabel)) ? yesLabel : `"${yesLabel.replace(/"/g, '""')}"`;
+    const name = rt.label.replace(/(^|\s)([a-z])/g, (_, a, b) => a + b.toUpperCase());
+    const dax = `DIVIDE ( CALCULATE ( COUNTROWS ( ${qt} ), ${qt}[${rt.field.column}] = ${lit} ), COUNTROWS ( ${qt} ) )`;
+    r.build = { tableId: t.id, columns: [], measures: [{ name, formula: dax, format: '0.0%', folder: 'KPIs' }], visuals: [{ type: 'column', title: `${name} by ${model.fieldLabel(dim)}`, category: [dim], values: [{ measure: `@${name}`, label: name }], filters: p.filters, format: { showLabels: true }, sort: { by: 'value', dir: 'desc' } } as unknown as import('./measureAsk').BuildVisual] };
+  }
+  return r;
 }
 
 /** "departments with more than 500 employees": the groups whose own number meets the condition. */

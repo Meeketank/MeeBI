@@ -108,8 +108,10 @@ function columnFact(p: ColumnProfile | undefined, name: string, type: ColType, c
     identifier, leadingZeros: zeros > 0, errors, dateMeaning: p?.dateMeaning,
   };
   // a column of numbers with a few words in it (or words with a few numbers) is one type gone wrong
-  const minor = Math.min(numbers, texts - digitTexts);
-  if (filled >= 10 && minor > 0 && minor < filled * 0.5) fact.mixed = { numbers, texts: texts - digitTexts };
+  // numbers typed as text ("42") count as numbers here, unless the column is a code
+  const numberLike = numbers + (identifier ? 0 : digitTexts), words = texts - digitTexts;
+  const minor = Math.min(numberLike, words);
+  if (filled >= 10 && minor > 0 && minor < filled * 0.5) fact.mixed = { numbers: numberLike, texts: words };
   return fact;
 }
 
