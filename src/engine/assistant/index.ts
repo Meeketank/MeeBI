@@ -7,7 +7,6 @@
 import type { Model } from '../model';
 import type { FieldRef, VisualFilter } from '../types';
 import { analyze, intentsOf } from '../analyst';
-import { caseStudy, caseParts } from '../analyst/casebook';
 import { answer as chartAnswer, describeAnswer, matchPhrases, valueSynonyms } from '../nlq';
 import { readQuestion } from '../vocabulary';
 import { readPlan, norm, labelOfKey, phrasesFor, type Plan } from './read';
@@ -50,8 +49,6 @@ export function converse(question: string, model: Model, ctx: AskContext = {}): 
   const routed = route(asked, tidy, model, ctx, last);
   if (!routed) return null;
   // "show it as a pie chart" after a list: the chart is of the last answer's numbers
-  // a case-study answer is complete as it is: it is not re-charted or deepened
-  if (routed.analyst?.analyses[0]?.intent.startsWith('case-')) { routed.text = clean(routed.text); routed.points = routed.points.map(clean); routed.actions = routed.actions?.map(clean); routed.caveats = routed.caveats?.map(clean); return routed; }
   const plan = (last?.plan && asksForGraphOf(tidy, model) ? last.plan : null) ?? readPlan(tidy, model);
   const r = deepen(spreadAnswer(asked, shapeChart(asked, routed, plan, model), plan, model), asked, tidy, plan, model);
   const missing = notInData(tidy, plan, model);
@@ -87,10 +84,6 @@ function route(asked: string, q: string, model: Model, ctx: AskContext, last?: T
     if (target) { const a = aboutChart(q, model, target, ctx.page); if (a) return a; }
     if (PAGE.test(q)) return aboutPage(model, ctx.page);
   }
-  // exam-style case questions (per machine, same section, like for like, mix, monthly stability,
-  // where to put new capacity, or the whole case): answered on fair rates with the report to build
-  const cs = MAKE_VERB.test(asked) && !caseParts(asked).includes('all') ? null : caseReply(asked, model);
-  if (cs) return cs;
   if (OVERVIEW.test(q) && !/\bby\b/.test(q)) { const o = overview(model); if (o) return o; }
 
   const measureAnswer = aboutMeasure(q, model);
@@ -449,16 +442,3 @@ function periodRange(key: string): [number, number] | null {
 }
 
 
-
-/** A case-study answer: the first part leads, every part's statement follows, with what to do and the pages to build. */
-function caseReply(q: string, model: Model): Reply | null {
-  let res;
-  try { res = caseStudy(q, model); } catch { return null; }
-  if (!res) return null;
-  const [a, ...rest] = res.analyses;
-  const many = res.analyses.length > 1;
-  const points = many ? [...a.findings.slice(0, 2), ...rest.map(x => `${x.title}: ${x.headline}`)] : a.findings;
-  const actions = res.analyses.flatMap(x => x.actions).slice(0, 8);
-  const caveats = [...new Set(res.analyses.flatMap(x => x.assumptions))].slice(0, 6);
-  return { text: a.headline, points, actions, caveats, analyst: { analyses: res.analyses, lacking: [] }, build: res.build, followUps: [], confidence: 0.85 };
-}
