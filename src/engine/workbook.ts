@@ -39,6 +39,24 @@ export function createWorkbook(name = 'Untitled workbook'): Workbook {
   };
 }
 
+/**
+ * Whether there is anything to put in a report: data in a cell, a table, a visual,
+ * a pivot, a measure or a saved script. A brand-new empty workbook has nothing.
+ */
+export function hasReportContent(wb: Workbook): boolean {
+  if (wb.tables.length || wb.pivots.length || wb.measures.length || wb.codeScripts?.length) return true;
+  if (wb.reports.some(r => r.pages.some(p => p.visuals.length))) return true;
+  for (const sh of wb.sheets) {
+    for (const row of sh.rows) {
+      if (!row) continue;
+      for (const v of row) if (v !== null && v !== undefined && v !== '') return true;
+    }
+  }
+  return false;
+}
+
+export const NO_REPORT_DATA = 'There is nothing to report yet. Add some data, a visual or a pivot first, then open Report.';
+
 export function maxCols(rows: Raw[][]): number {
   let m = 0;
   for (const r of rows) if (r && r.length > m) m = r.length;

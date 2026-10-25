@@ -8,6 +8,7 @@ import {
 import { mentioned } from './generic';
 import { candidateColumns, conditions, describeSegment, rateLine, segments } from './drivers';
 import type { Analysis, Cell, Lacking } from './types';
+import { highLowSentence } from '../ranking';
 
 const base = (f: Frame, intent: string, title: string, question: string): Analysis => ({
   intent, title, question, table: f.name, headline: '', findings: [], actions: [], tables: [], used: [], gaps: [], assumptions: [],
@@ -274,7 +275,8 @@ export function engagement(f: Frame, q: string): Analysis | Lacking {
     if (rows.length < 2) continue;
     a.tables.push({ title: `Engagement index by ${c.name}`, headers: [c.name, 'People', 'Average engagement index', `Average ${perf.name}`], rows, formats: [undefined, '#,##0', '0.0', '0.00'], chart: { label: 0, value: 2, type: 'column' } });
     const sorted = rows.slice().sort((x, z) => (z[2] as number) - (x[2] as number));
-    a.findings.push(`By ${c.name}: engagement is highest for ${sorted[0][0]} (${fmtNum(sorted[0][2] as number, 1)}) and lowest for ${sorted[sorted.length - 1][0]} (${fmtNum(sorted[sorted.length - 1][2] as number, 1)}).`);
+    void sorted;
+    a.findings.push(`By ${c.name}: engagement ${highLowSentence(rows.filter(r => typeof r[2] === 'number').map(r => ({ label: String(r[0]), value: r[2] as number })), v => fmtNum(v, 1))}.`);
   }
   // quiet quitting: long tenure, low engagement, low performance, still here
   const ten = f.use('tenure') ?? f.use('experience');

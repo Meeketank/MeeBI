@@ -524,11 +524,13 @@ export async function autopilot() {
       plansToApply.push(consolidatedPlan);
     }
 
-    // Apply all plans
+    // Apply all plans: each gets a new page of its own, next to any analytics already made
+    const madePages: { id: string; title: string }[] = [];
     for (let i = 0; i < plansToApply.length; i++) {
       const p = plansToApply[i];
       await step(0.75 + 0.15 * (i / Math.max(1, plansToApply.length)), `Building "${p.title}"`);
-      applyPlan(p, { navigate: false });
+      const id = applyPlan(p, { navigate: false });
+      if (id) madePages.push({ id, title: p.title });
     }
 
     // 6. Creating analytical pivot tables
@@ -551,7 +553,10 @@ export async function autopilot() {
     await step(0.97, 'Opening dashboards');
     const currentWb = useStore.getState().wb;
     const rep = currentWb.reports.find(r => r.id === useStore.getState().activeReportId) ?? currentWb.reports[0];
-    const targetPage = rep?.pages.find(p => p.name.toLowerCase().includes('consolidated')) ?? rep?.pages[0];
+    // open what this run made (its consolidated page first), not a page an earlier run made
+    const made = new Set(madePages.map(m => m.id));
+    const fresh = rep?.pages.filter(p => made.has(p.id)) ?? [];
+    const targetPage = fresh.find(p => p.name.toLowerCase().includes('consolidated')) ?? fresh[0] ?? rep?.pages.find(p => p.name.toLowerCase().includes('consolidated')) ?? rep?.pages[0];
     useStore.setState({
       view: 'report',
       activeReportId: rep?.id,

@@ -20,6 +20,9 @@ export type { Analysis, Lacking, ResultTable, Cell } from './types';
 type Handler = (f: Frame, q: string) => Analysis | Lacking;
 interface Intent { id: string; cues: [RegExp, number][]; run: Handler; needs: string[] }
 
+/** Asking for the problem in other words: "area of concern", "biggest concern", "red flags", "what is wrong". */
+export const CONCERN = /\b(areas?|points?|sources?|causes?|biggest|main|key|major|top|primary|greatest|serious|important|critical|real)\s+(\w+\s+)?(of\s+)?concerns?\b|\bconcerns?\s+(in|about|with|for|regarding|around|over)\b|\b(any|what|which)\s+(are\s+|is\s+)?(the\s+)?concerns?\b|\bwhat\s+(should\s+)?concerns?\b|\bconcerning\b|\bred\s*flags?\b|\bweak\s*(spots?|points?|areas?)\b|\bproblem\s*areas?\b|\b(biggest|main|key|major|top|most\s+important|greatest|real)\s+(problems?|issues?|risks?|weakness(es)?|worr(y|ies))\b|\bpain\s*points?\b|\bwhat('?s|\s+is)\s+(going\s+)?wrong\b|\bunderperform\w*/;
+
 const INTENTS: Intent[] = [
   { id: 'engagement', run: engagement, needs: ['engagement', 'satisfaction', 'performance', 'productivity'], cues: [[/engag/, 3], [/quiet(ly)?[\s-]*quit/, 5], [/engagement\s*index|composite\s*(index|score|metric)/, 3], [/productiv|disengag|motivat|morale|checked[\s-]*out|coasting/, 2], [/long[\s-]*(tenure|serving|standing)|tenured|veteran/, 1]] },
   { id: 'diversity', run: payEquity, needs: ['gender', 'ethnicity', 'salary'], cues: [[/divers|inclusi|\bd\s*&\s*i\b|\bdei\b/, 3], [/pay\s*(equity|gap|parity)|equal\s*pay|equitabl|gender\s*(pay|gap)|fair(ly)?\s*paid/, 4], [/gender|female|women|\bmen\b|\bmale|ethnic|\brace\b|minorit|representation/, 2]] },
@@ -32,10 +35,12 @@ const INTENTS: Intent[] = [
     [/\bvalue\b|profitab|margin|bottom\s*line/, 1],
     [/big\s*picture|data\s*story|where\s*to\s*act|act\s*first|what\s*should\s*(management|we|the\s*(business|company|manager))\s*do|management\s*decision|\bso\s+what\b|one\s*thing\s*(i|we)\s*would|looking\s*only\s*at\s*(total\s*)?(sales|revenue)|easily\s*(be\s*)?missed|overlook|relying\s*only\s*on\s*sales|area\s*of\s*concern|find\s*the\s*problem|where\s*is\s*the\s*problem|problem\s*(is\s*)?specific|same\s*(issue|problem)/, 3],
     [/\beros|\berod|eating\s*(into|away)|drag\w*\s*down|weak\s*profit|lags?\s*on\s*profit/, 2],
-    [/specific\s*to\s*(a|one|the)\s*\w+|is\s*the\s*problem|same\s*(issue|problem)/, 2]] },
+    [/specific\s*to\s*(a|one|the)\s*\w+|is\s*the\s*problem|same\s*(issue|problem)/, 2],
+    // "concern" means the problem to find: "the most important area of concern", "biggest concern", "what is wrong"
+    [CONCERN, 4]] },
   { id: 'profitability', run: profitability, needs: ['profit', 'sales'], cues: [[/(least|most|less|more)\s*profitab|(lowest|highest|worst|best|weakest|strongest|thinnest)\s*(profit\s*)?margin|profitab\w*\s*(by|of|per|across)|margins?\s*(by|per|across)|which\s+\w+\s+(makes?|earns?|generates?|brings?)\s*(the\s*)?(most|least|more|less)\s*(profit|money)/, 4]] },
   { id: 'concentration', run: concentration, needs: [], cues: [[/concentrat|clustered|skewed|disproportionat|unevenly|evenly\s*spread|spread\s*(out\s*)?(across|over|evenly)|mostly\s*(in|from)|come\s*from\s*(a|one|which)|where\s*do\s*\w+\s*come\s*from|where\s+do\s+(most\s+(of\s+)?)?(our\s+|the\s+)?\w+\s+come\s+from|lion'?s\s*share/, 4], [/\b(return|refund|complaint|defect|cancel\w*)s?\s*(rate|ratio)|rate\s*of\s*(return|refund)/, 4]] },
-  { id: 'loss', run: lossDrivers, needs: ['profit'], cues: [[/los(e|es|ing|t)\s*money|\blos(s|ses)\b|losing|unprofitab|negative\s*profit|bleed|money\s*drain/, 3], [/discount|markdown|rebate/, 2], [/pricing|profitab|margin/, 2], [/polic/, 1]] },
+  { id: 'loss', run: lossDrivers, needs: ['profit'], cues: [[/(concern|problem|issue|worr|wrong)\w*[^.?]{0,40}discount|discount\w*[^.?]{0,40}(concern|problem|issue|worr|wrong)/, 3], [/los(e|es|ing|t)\s*money|\blos(s|ses)\b|losing|unprofitab|negative\s*profit|bleed|money\s*drain/, 3], [/discount|markdown|rebate/, 2], [/pricing|profitab|margin/, 2], [/polic/, 1]] },
   { id: 'forecast', run: forecast, needs: ['orderDate', 'sales'], cues: [[/forecast|predict|projection|outlook|demand\s*plan|look\s*like\s*in|next\s*(year|quarter|month|fy)|future|expected\s*(sales|revenue|demand)|will\s+\w+\s*(sales|revenue|demand)/, 3], [/\b(fy\s*)?20[2-9]\d\b/, 1], [/reliab|accura|confiden|trust/, 1]] },
   { id: 'shipping', run: shipping, needs: ['shipMode'], cues: [[/ship|dispatch|deliver|logistic|freight|courier|supply\s*chain|fulfil/, 3], [/priorit|mode|method/, 1], [/efficien|correct|right|wrong/, 1]] },
   { id: 'customers', run: customers, needs: ['customer', 'orderDate'], cues: [[/customers?|clients?|buyers?|shoppers?|accounts?\b/, 2], [/\bclv\b|\bltv\b|lifetime\s*value/, 4], [/churn|laps(e|es|ed|ing)|win[\s-]?back|dormant|inactive|stopped\s*buying|repeat\s*purchase/, 3], [/\brfm\b|segment(ation|s)?|loyal|\bvip\b|targeted\s*investment|deserve|best\s*customers/, 2]] },

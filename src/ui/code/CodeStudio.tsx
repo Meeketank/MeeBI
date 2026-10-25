@@ -11,7 +11,7 @@ import {
 import { useStore } from '../../store/store';
 import { Btn, cx, Menu, MenuTrigger } from '../common';
 import { LANGS, langLabel, langAskedFor, type CodeLang } from '../../engine/code/common';
-import { generateCode, type Generated, taskMenu } from '../../engine/code/generate';
+import { generateCode, taskMenu } from '../../engine/code/generate';
 import { explainCode, askFromCode } from '../../engine/code/explain';
 import { improveCode, type Suggestion } from '../../engine/code/improve';
 import { readResult } from '../../engine/code/readResult';
@@ -20,12 +20,12 @@ import { formatValue } from '../../engine/format';
 import { addSheet } from '../../engine/workbook';
 import { newId } from '../../engine/address';
 import type { CodeScript, Value } from '../../engine/types';
-import { runCode, resultGrid, type RunResult, type RunTable } from './runCode';
-import { useCodeNav } from './nav';
+import { runCode, resultGrid, type RunTable } from './runCode';
+import { useCodeNav, useDraft, type CodePanel } from './nav';
 import { downloadBlob } from '../../io/exporter';
 import { exportPowerBiFile, exportXlsxFile } from '../shell/fileActions';
 
-type Panel = 'answer' | 'result' | 'english' | 'improve';
+type Panel = CodePanel;
 const SHOWN = 300;
 
 const PLACEHOLDER: Record<CodeLang, string> = {
@@ -90,22 +90,32 @@ export function CodeStudio() {
   const saved = useStore(s => s.wb.codeScripts);
   const scripts = useMemo(() => saved ?? [], [saved]);
   const tables = useStore(s => s.wb.tables);
-  const [lang, setLang] = useState<CodeLang>('dax');
-  const [codes, setCodes] = useState<Record<CodeLang, string>>({ dax: '', m: '', sql: '', python: '' });
-  const [prompt, setPrompt] = useState('');
+  // the work in progress lives outside the page, so it is still here after visiting another page
+  const [lang, setLang] = useDraft('lang');
+  const [codes, setCodes] = useDraft('codes');
+  const [prompt, setPrompt] = useDraft('prompt');
   /** the prompt each language's code was last written from (switching tabs writes it again when the code is new) */
-  const [madeFrom, setMadeFrom] = useState<Partial<Record<CodeLang, string>>>({});
-  const [answers, setAnswers] = useState<Partial<Record<CodeLang, Generated>>>({});
-  const [results, setResults] = useState<Partial<Record<CodeLang, RunResult>>>({});
+  const [madeFrom, setMadeFrom] = useDraft('madeFrom');
+  const [answers, setAnswers] = useDraft('answers');
+  const [results, setResults] = useDraft('results');
   const [running, setRunning] = useState(false);
-  const [panel, setPanel] = useState<Panel>('answer');
-  const [scriptId, setScriptId] = useState<string | null>(null);
-  const [name, setName] = useState('New script');
+  const [panel, setPanel] = useDraft('panel');
+  const [scriptId, setScriptId] = useDraft('scriptId');
+  const [name, setName] = useDraft('name');
   const [side, setSide] = useState(() => typeof window === 'undefined' || window.innerWidth >= 1024);
   const [filter, setFilter] = useState('');
   const area = useRef<HTMLTextAreaElement>(null);
   const code = codes[lang];
   const setCode = (c: string, l = lang) => setCodes(x => ({ ...x, [l]: c }));
+  /** Typing in the editor: clearing the code also clears its answer and result, so nothing stale is left beside an empty editor. */
+  const editCode = (c: string) => {
+    setCode(c);
+    if (c.trim()) return;
+    setAnswers(x => ({ ...x, [lang]: undefined }));
+    setResults(x => ({ ...x, [lang]: undefined }));
+    setMadeFrom(x => ({ ...x, [lang]: undefined }));
+    setPanel('answer');
+  };
   const answer = answers[lang];
   const result = results[lang];
   const tableNames = useMemo(() => tables.map(t => t.name), [tables]);
@@ -366,7 +376,7 @@ export function CodeStudio() {
               </div>
               <div className="flex min-h-[300px] flex-1 overflow-auto bg-white font-mono text-[13px] leading-5">
                 <div aria-hidden className="select-none border-r border-slate-100 bg-slate-50 px-2 py-2 text-right text-slate-400">{Array.from({ length: lines }, (_, i) => <div key={i}>{i + 1}</div>)}</div>
-                <textarea ref={area} value={code} onChange={e => setCode(e.target.value)} onKeyDown={onKey} spellCheck={false} autoCapitalize="off" autoCorrect="off" wrap="off" aria-label={`${langLabel(lang)} code`}
+                <textarea ref={area} value={code} onChange={e => editCode(e.target.value)} onKeyDown={onKey} spellCheck={false} autoCapitalize="off" autoCorrect="off" wrap="off" aria-label={`${langLabel(lang)} code`}
                   placeholder={PLACEHOLDER[lang]} className="min-h-full flex-1 resize-none whitespace-pre bg-transparent px-3 py-2 text-slate-800 outline-none placeholder:font-sans placeholder:text-slate-400" style={{ height: `${lines * 20 + 16}px` }} />
               </div>
             </section>

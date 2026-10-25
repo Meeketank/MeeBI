@@ -16,6 +16,7 @@ import { pluralize as plural0 } from '../understand';
 export const pluralize = (w: string) => (/[^s]s$/i.test(w) ? w : plural0(w));
 import { serialToParts } from '../values';
 import type { Analysis, Cell, ResultTable } from './types';
+import { highLowSentence } from '../ranking';
 
 // ── reading the question ──────────────────────────────────────────────────
 
@@ -600,7 +601,7 @@ function solve(f: Frame, question: string, tokens: string[], ms: { cols: Mention
     if (split) {
       const rows = groupBy(f, split, mask).map(g => ({ label: g.label, v: aggregate(f, measure!, g.idx), n: g.idx.length })).filter(r => isFinite(r.v)).sort((x, y) => y.v - x.v);
       if (rows.length) {
-        a.headline += ` By ${spoken(split)}, ${rows[0].label} is highest at ${show(measure, rows[0].v)} and ${rows[rows.length - 1].label} lowest at ${show(measure, rows[rows.length - 1].v)}.`;
+        a.headline += ` By ${spoken(split)}, ${highLowSentence(rows.map(r => ({ label: r.label, value: r.v })), v => show(measure!, v))}.`;
         // a ratio over distinct things (orders per customer) can sit outside every group when the same thing appears in several groups
         if (measure.col.combine && (overall > rows[0].v || overall < rows[rows.length - 1].v)) a.findings.push(`The overall figure sits outside the range of the groups because some of what it counts appears under more than one ${spoken(split)}: each is counted once overall, but once in every ${spoken(split)} it appears in.`);
         a.tables.push({ title: `${word} ${measure.label} by ${spoken(split)}`.trim(), headers: [split.name, `${word} ${measure.label}`.trim(), `Number of ${rowsWord(f)}`], rows: rows.map(r => [r.label, r.v, r.n]), formats: [undefined, measure.how === 'rate' ? '0.0%' : '#,##0.##', '#,##0'], chart: { label: 0, value: 1, type: 'bar' } });

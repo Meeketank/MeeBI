@@ -31,7 +31,13 @@ export function addVisualsToReport(visuals: Visual[], newPageName?: string) {
   if (newPageName) {
     const page = { id: newId('pg'), name: newPageName, visuals: laid, filters: [] };
     s.updateReport(rep.id, r => ({ ...r, pages: [...r.pages, page] }), 'Add insights page');
-    useStore.setState({ view: 'report', activeReportId: rep.id, activePageId: page.id, selectedVisualId: undefined, crossFilter: undefined });
+    // the new page goes at the end; the analytics open on their first page, as built
+    const first = rep.pages.find(p => p.visuals.length && !p.hidden && !p.tooltip);
+    useStore.setState({ view: 'report', activeReportId: rep.id, activePageId: first?.id ?? page.id, selectedVisualId: undefined, crossFilter: undefined });
+    if (first) {
+      const repId = rep.id;
+      useStore.getState().toast(`Added the "${newPageName}" page at the end of the analytics.`, 'success', { label: 'Show it', run: () => useStore.setState({ view: 'report', activeReportId: repId, activePageId: page.id, selectedVisualId: undefined, crossFilter: undefined }) });
+    }
     return;
   }
   useStore.setState({ view: 'report', activeReportId: rep.id, activePageId: useStore.getState().activePageId ?? rep.pages[0].id });

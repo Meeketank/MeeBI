@@ -126,6 +126,9 @@ export function ReportView() {
   useEffect(() => {
     const onMove = (e: MouseEvent) => {
       if (!marqueeStart.current || !exportRef.current) return;
+      // text is being selected (to copy): no selection box
+      const sel = window.getSelection();
+      if (sel && !sel.isCollapsed && sel.toString().trim()) { marqueeStart.current = null; setMarquee(null); return; }
       const host = exportRef.current.getBoundingClientRect();
       const localX = (e.clientX - host.left) / canvasZoom;
       const localY = (e.clientY - host.top) / canvasZoom;
@@ -576,7 +579,10 @@ export function ReportView() {
                 if (target === e.currentTarget || target.classList.contains('react-grid-layout') || !target.closest('.visual-drag')) {
                   s().selectVisual(undefined);
                   setSpotlightVisualId(null);
-                  if (!presenting && e.button === 0) {
+                  // the selection box starts only on empty canvas: pressing on a visual or on words
+                  // is the start of selecting text to copy, which must work as usual
+                  const onText = [...target.childNodes].some(n => n.nodeType === Node.TEXT_NODE && n.textContent?.trim());
+                  if (!presenting && e.button === 0 && !target.closest('[data-visual-id]') && !onText) {
                     const host = exportRef.current?.getBoundingClientRect();
                     if (host) {
                       marqueeStart.current = { x: e.clientX, y: e.clientY };

@@ -18,7 +18,7 @@ import { calendarRows, modelDateRange, wholeYears, dateColumns } from '../engine
 import {
   createWorkbook, setCells, setStyles, patchStyle, addSheet as addSheetOp, renameSheet as renameSheetOp, deleteSheet as deleteSheetOp,
   duplicateSheet as duplicateSheetOp, moveSheet as moveSheetOp, insertOrDelete, sortRange as sortRangeOp, createTable as createTableOp,
-  growTables, renameTable as renameTableOp, renameTableColumn as renameTableColumnOp, getRaw, getStyle, usedExtent, currentRegion, type CellUpdate, type SortKey,
+  growTables, renameTable as renameTableOp, renameTableColumn as renameTableColumnOp, getRaw, getStyle, usedExtent, currentRegion, hasReportContent, NO_REPORT_DATA, type CellUpdate, type SortKey,
 } from '../engine/workbook';
 import { normRange, newId, inRange, rangesIntersect, colToLetters, addrToA1, rangeToA1, cellKey } from '../engine/address';
 import { parseInput } from '../engine/values';
@@ -601,7 +601,11 @@ export const useStore = create<Store>((set, get) => {
     },
     newWorkbook() { get().openWorkbook(createWorkbook()); },
     closeWorkbook() { set({ started: false }); },
-    setView(view) { set({ view, editing: false }); },
+    setView(view) {
+      // the consolidated report needs something to report on
+      if (view === 'consolidated' && !hasReportContent(get().wb)) { get().toast(NO_REPORT_DATA, 'info'); return; }
+      set({ view, editing: false });
+    },
     toast(msg, kind = 'info', action, durationMs) {
       const id = ++toastId;
       set(s => ({ toasts: [...s.toasts.slice(-3), { id, msg, kind, action }] }));

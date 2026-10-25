@@ -7,6 +7,7 @@
 import type { Model } from '../model';
 import type { FieldRef, VisualFilter } from '../types';
 import { analyze, intentsOf } from '../analyst';
+import { CONCERN } from '../analyst/index';
 import { answer as chartAnswer, describeAnswer, matchPhrases, valueSynonyms } from '../nlq';
 import { readQuestion } from '../vocabulary';
 import { readPlan, norm, labelOfKey, phrasesFor, type Plan } from './read';
@@ -49,7 +50,9 @@ export function converse(question: string, model: Model, ctx: AskContext = {}): 
   if (!routed) return null;
   // "show it as a pie chart" after a list: the chart is of the last answer's numbers
   const plan = (last?.plan && asksForGraphOf(tidy, model) ? last.plan : null) ?? readPlan(tidy, model);
-  const r = deepen(spreadAnswer(asked, shapeChart(asked, routed, plan, model), plan, model), asked, tidy, plan, model);
+  // a "concern" answer is the analyst's own story with its own charts: the words of the question are not a chart to draw
+  const concern = !!routed.analyst && (CONCERN.test(asked.toLowerCase()) || CONCERN.test(tidy));
+  const r = concern ? routed : deepen(spreadAnswer(asked, shapeChart(asked, routed, plan, model), plan, model), asked, tidy, plan, model);
   const missing = notInData(tidy, plan, model);
   if (missing && !r.choices && !/^There is no /.test(r.text)) r.points = [`I could not find "${missing}" in this data, so this covers all of it.`, ...r.points];
   r.text = clean(r.text);
@@ -59,7 +62,7 @@ export function converse(question: string, model: Model, ctx: AskContext = {}): 
   return r;
 }
 
-const NOT_A_VALUE = new Set('it this that them these those all everything data file sheet table time times year years month months week weeks day days quarter quarters today yesterday now total totals sum average each every one ones items things stuff business company us me you numbers values rows records last next previous current latest recent first second third top bottom best worst year-to-date ytd mtd qtd'.split(' '));
+const NOT_A_VALUE = new Set('it this that them these those all everything data file sheet table time times year years month months week weeks day days quarter quarters today yesterday now total totals sum average each every one ones items things stuff business company us me you numbers values rows records last next previous current latest recent first second third top bottom best worst year-to-date ytd mtd qtd concern concerns problem problems issue issues risk risks worry worries weakness weaknesses attention improvement focus importance trouble'.split(' '));
 
 /** A thing the question names that is not in the data ("the sales of mobile" when nothing is called Mobile). */
 function notInData(q: string, plan: Plan | null, model: Model): string | null {
@@ -139,6 +142,16 @@ function route(asked: string, q: string, model: Model, ctx: AskContext, last?: T
         confidence: prog.problems.length ? 0.7 : 0.95,
         macro: asked,
       };
+    }
+  }
+
+  // "the most important area of concern", "biggest concern", "what is going wrong": a request to find the
+  // problem, answered by the analyst, never by looking for a value called "concern"
+  if (CONCERN.test(q) || CONCERN.test(asked.toLowerCase())) {
+    const deep = analyze(CONCERN.test(asked.toLowerCase()) ? asked : q, model);
+    if (deep?.analyses.length) {
+      const a = deep.analyses[0];
+      return { text: a.headline, points: a.findings.slice(0, 4), analyst: deep, followUps: deep.analyses.slice(1, 3).map(x => x.title), confidence: 0.8 };
     }
   }
 

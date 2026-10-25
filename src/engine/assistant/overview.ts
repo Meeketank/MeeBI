@@ -12,6 +12,7 @@ import { pointsOf } from './charts';
 import { splitFor, marginPair } from './solve';
 import type { FieldRef } from '../types';
 import { realRows } from '../bigStats';
+import { highLowSentence } from '../ranking';
 
 export function overview(model: Model): Reply | null {
   const p = mainProfile(model);
@@ -37,7 +38,7 @@ export function overview(model: Model): Reply | null {
     if (dim) {
       const pts = pointsOf(runQuery(model, { category: [dim], values: [value], filters: [], sort: { by: 'value', dir: 'desc' } }));
       const t = pts.reduce((s, x) => s + x.x, 0);
-      if (pts.length >= 2 && t > 0) points.push(`By ${model.fieldLabel(dim)}, ${pts[0].label} leads with ${pct(pts[0].x / t)}, and ${pts[pts.length - 1].label} is smallest at ${pct(pts[pts.length - 1].x / t)}.`);
+      if (pts.length >= 2 && t > 0) points.push(`By ${model.fieldLabel(dim)}, ${highLowSentence(pts.map(p => ({ label: p.label, value: p.x })), v => pct(v / t), { high: 'largest', low: 'smallest' })}.`);
     }
     const margin = marginPair(model, table);
     if (margin) {
