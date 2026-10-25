@@ -65,9 +65,14 @@ export function applyPlan(plan: DashboardPlan, opts: { navigate?: boolean } = {}
   const st = useStore.getState();
   let rep = st.wb.reports.find(r => r.id === st.activeReportId) ?? st.wb.reports[0];
   if (!rep) rep = st.addReport();
-  const page = { id: newId('pg'), name: plan.title, visuals, filters: [] };
+  // analytics already made are kept as they are: the new dashboard always gets a page of its own,
+  // with a name of its own ("Executive overview 2"), and only a brand-new empty report's blank page is reused
+  const taken = new Set(rep.pages.map(p => p.name.trim().toLowerCase()));
+  let name = plan.title, k = 2;
+  while (taken.has(name.trim().toLowerCase())) name = `${plan.title} ${k++}`;
+  const page = { id: newId('pg'), name, visuals, filters: [] };
   const cur = rep.pages.find(p => p.id === useStore.getState().activePageId) ?? rep.pages[0];
-  const replaceEmpty = !!cur && !cur.visuals.length;
+  const replaceEmpty = !!cur && !cur.visuals.length && rep.pages.every(p => !p.visuals.length);
   const pageId = replaceEmpty ? cur.id : page.id;
   useStore.getState().updateReport(rep.id, r => ({ ...r, pages: replaceEmpty ? r.pages.map(p => (p.id === cur.id ? { ...page, id: p.id } : p)) : [...r.pages, page] }), `Add "${plan.title}" dashboard`);
   if (opts.navigate !== false) useStore.setState({ view: 'report', activeReportId: rep.id, activePageId: pageId, selectedVisualId: undefined, crossFilter: undefined });

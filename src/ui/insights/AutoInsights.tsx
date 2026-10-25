@@ -36,7 +36,7 @@ export function addVisualsToReport(visuals: Visual[], newPageName?: string) {
     useStore.setState({ view: 'report', activeReportId: rep.id, activePageId: first?.id ?? page.id, selectedVisualId: undefined, crossFilter: undefined });
     if (first) {
       const repId = rep.id;
-      useStore.getState().toast(`Added a "${newPageName}" page at the end of the analytics.`, 'success', { label: 'Show it', run: () => useStore.setState({ view: 'report', activeReportId: repId, activePageId: page.id, selectedVisualId: undefined, crossFilter: undefined }) });
+      useStore.getState().toast(`Added the "${newPageName}" page at the end of the analytics.`, 'success', { label: 'Show it', run: () => useStore.setState({ view: 'report', activeReportId: repId, activePageId: page.id, selectedVisualId: undefined, crossFilter: undefined }) });
     }
     return;
   }
