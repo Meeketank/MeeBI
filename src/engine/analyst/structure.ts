@@ -8,8 +8,9 @@
 
 import type { Model } from '../model';
 import { framesOf, fmtNum, fmtPct, list, quantile, yearOf, type Col, type Frame } from './frame';
-import { tokensOf, pickFrame, spoken, nounOf, rowsWord, base, cap, withUnit, isDim, isNumber, nameFor, keyFor, aggregate, show, pluralize, type Mention, type Measure } from './facts';
+import { tokensOf, pickFrame, spoken, nounOf, rowsWord, rowWord, base, cap, withUnit, isDim, isNumber, nameFor, keyFor, aggregate, show, pluralize, type Mention, type Measure } from './facts';
 import type { Analysis, Cell } from './types';
+import { blankMeanings, blankSays, type BlankMeaning } from './blanks';
 
 const YES_NO = /^\s*(is|are|was|were|does|do|did|can|could|has|have|had|will|would|should|any)\b|\b(is|are) there\b/;
 const ASK_LIST = /\b(which|what|list|show|name|tell)\b/;
@@ -41,6 +42,7 @@ export function answerStructure(question: string, model: Model): Analysis | null
       ?? dependency(f, q, question, ms.cols, tokens)
       ?? keys(f, q, question, ms.cols)
       ?? blanks(f, q, question, ms.cols)
+      ?? blankStatus(f, q, question)
       ?? dates(f, q, question, ms.cols, tokens)
       ?? ranges(f, q, question, ms.cols);
     if (r) r.intent = 'check';
@@ -269,7 +271,7 @@ function duplicateRows(f: Frame, question: string): Analysis {
   return a;
 }
 
-// ── blanks: "which columns have blanks", "is postal code missing" ─────────
+// ── blanks: "which columns have blanks", "why is the leaving date blank" ─
 
 function blanks(f: Frame, q: string, question: string, cols: Mention[]): Analysis | null {
   if (!/\b(blanks?|missing|empty|nulls?|nan|n\/a|not\s+filled|unfilled|completeness|incomplete|gaps?\s+in)\b|\bcomplete\b/.test(q) || /\b(leading|trailing)\s+blank/.test(q)) return null;
@@ -283,36 +285,66 @@ function blanks(f: Frame, q: string, question: string, cols: Mention[]): Analysi
     a.used = pool.slice(0, 5).map(c => ({ concept: 'checked', column: c.name }));
     return a;
   }
-  a.headline = named.length === 1
-    ? `Yes. ${named[0].name} is blank on ${n0(withBlanks[0].b)} of ${n0(f.n)} ${rowsWord(f)} (${pct(withBlanks[0].b, f.n)}).`
-    : `${withBlanks.length} of ${pool.length} columns ${withBlanks.length === 1 ? 'has' : 'have'} blanks: ${list(withBlanks.slice(0, 6).map(r => `${r.c.name} (${n0(r.b)}, ${pct(r.b, f.n)})`))}${withBlanks.length > 6 ? ` and ${withBlanks.length - 6} more` : ''}. The rest are filled on every row.`;
-  for (const r of withBlanks.slice(0, 6)) {
-    const why = whereBlank(f, r.c);
-    a.findings.push(why
-      ? `${r.c.name} is filled only where ${why.col.name} is ${list(why.filled.slice(0, 4))}${why.filled.length > 4 ? ` and ${why.filled.length - 4} more` : ''}, and blank for every other ${spoken(why.col)}. So these blanks mean "not applicable" there, not missing data; keep the column and leave them blank.`
-      : `${r.c.name}: the ${n0(r.b)} blanks are spread across the data, so they look like genuinely missing values. Decide whether to fill, flag or exclude them before using ${r.c.name}.`);
+  const all = blankMeanings(f);
+  const meanings = withBlanks.map(r => all.find(m => m.col === r.c)).filter((m): m is BlankMeaning => !!m);
+  const one = named.length && meanings.length === 1 ? meanings[0] : undefined;
+  if (one) {
+    a.headline = `${one.column} is blank on ${n0(one.blanks)} of ${n0(f.n)} ${rowsWord(f)} (${pct(one.blanks, f.n)}). A blank there means ${blankSays(one, rowWord(f))}.`;
+    const why = one.why.replace(/^.*? is blank on [^.]*\.\s*/, '');
+    a.findings.push(...(why ? [why] : []), ...one.evidence);
+    if (one.odd) a.findings.push(`Worth checking: ${one.odd.note}`);
+    a.assumptions.push(`How MeeBI treats these blanks: ${one.treat}. How sure: ${one.confidence}.`);
+  } else {
+    a.headline = `${withBlanks.length} of ${pool.length} columns ${withBlanks.length === 1 ? 'has' : 'have'} blanks: ${list(withBlanks.slice(0, 6).map(r => `${r.c.name} (${n0(r.b)}, ${pct(r.b, f.n)})`))}${withBlanks.length > 6 ? ` and ${withBlanks.length - 6} more` : ''}. ${withBlanks.length === pool.length ? 'Here is what each blank means.' : 'The rest are filled on every row. Here is what each blank means.'}`;
+    for (const m of meanings.slice(0, 8)) {
+      a.findings.push(`${m.column}: ${m.meaning}. ${m.why.replace(/^.*? is blank on [^.]*\.\s*/, '')} ${m.evidence[0] ?? ''}`.trim());
+      if (m.odd) a.findings.push(`Worth checking in ${m.column}: ${m.odd.note}`);
+    }
+    const unsure = meanings.filter(m => m.kind === 'missing');
+    if (unsure.length) a.actions.push(`${list(unsure.slice(0, 4).map(m => m.column))} ${unsure.length === 1 ? 'has' : 'have'} blanks that nothing in the data explains: decide whether to fill, flag or leave them out before relying on ${unsure.length === 1 ? 'it' : 'them'}.`);
   }
-  a.tables.push({ title: 'Blanks by column', headers: ['Column', 'Blank rows', 'Share blank', 'Filled rows'], rows: rows.sort((x, y) => y.b - x.b).map(r => [r.c.name, r.b, r.b / f.n, f.n - r.b]), formats: [undefined, '#,##0', '0.0%', '#,##0'], chart: withBlanks.length > 1 ? { label: 0, value: 1, type: 'bar' } : undefined });
+  a.tables.push({
+    title: 'What the blanks mean',
+    headers: ['Column', 'Blank rows', 'Share blank', 'A blank means', 'How sure', 'How MeeBI treats it'],
+    rows: meanings.map(m => [m.column, m.blanks, m.blanks / f.n, m.meaning, m.confidence, m.treat]),
+    formats: [undefined, '#,##0', '0.0%', undefined, undefined, undefined],
+    chart: meanings.length > 1 ? { label: 0, value: 1, type: 'bar' } : undefined,
+  });
   a.used = withBlanks.slice(0, 5).map(r => ({ concept: 'blanks in', column: r.c.name }));
   return a;
 }
 
-/** A category whose values decide whether a column is filled: Postal Code only for United States. */
-function whereBlank(f: Frame, c: Col): { col: Col; filled: string[] } | null {
-  const t = f.txt(c);
-  let best: { col: Col; filled: string[] } | null = null;
-  for (const g of f.sheetCols) {
-    if (g === c || g.p.distinct > 300 || g.p.distinct < 2 || !(g.p.role === 'category' || g.p.role === 'bucket' || g.p.role === 'flag')) continue;
-    const tg = f.txt(g);
-    const by = new Map<string, [number, number]>();
-    for (let i = 0; i < f.n; i++) { const k = tg[i]; let e = by.get(k); if (!e) by.set(k, e = [0, 0]); e[0]++; if (t[i]) e[1]++; }
-    let covered = 0;
-    const filled: string[] = [];
-    for (const [k, [n, fl]] of by) { if (fl >= n * 0.99) { filled.push(k || '(blank)'); covered += n; } else if (fl <= n * 0.01) covered += n; }
-    if (covered < f.n * 0.99 || !filled.length || filled.length === by.size) continue;
-    if (!best || filled.length < best.filled.length) best = { col: g, filled };
+// ── rows a blank describes: "how many employees are still working" ───────
+
+function blankStatus(f: Frame, q: string, question: string): Analysis | null {
+  const ms = blankMeanings(f).filter(m => m.kind !== 'missing' && m.kind !== 'sameAsAbove' && m.kind !== 'notGiven' && m.says.length);
+  const words = (s: string) => ' ' + s.toLowerCase().replace(/['’]/g, '').replace(/[^a-z0-9]+/g, ' ').trim() + ' ';
+  const qq = words(q);
+  let hit: { m: BlankMeaning; say: string } | null = null;
+  for (const m of ms) {
+    if (m.kind === 'goesWith') continue;
+    for (const say of m.says) if (say.split(' ').length >= 2 && qq.includes(words(say)) && (!hit || say.length > hit.say.length)) hit = { m, say };
   }
-  return best;
+  if (!hit) return null;
+  const m = hit.m, c = m.col;
+  const t = f.txt(c);
+  const idx: number[] = []; for (let i = 0; i < f.n; i++) if (!t[i]) idx.push(i);
+  const real = m.odd ? m.blanks - m.odd.count : m.blanks;
+  const a = base(f, cap(m.meaning), question);
+  a.headline = `${n0(real)} of ${n0(f.n)} ${rowsWord(f)} (${pct(real, f.n)}) are ${m.meaning}: their ${c.name} is blank.`;
+  a.findings.push(m.why, ...m.evidence);
+  if (m.odd) a.findings.push(`Left out of the count: ${m.odd.note}`);
+  // split them by the best group
+  const g = f.profile.categories.concat(f.profile.flags).map(p => f.col(p.name)).find(x => x && x !== c && x.p.distinct <= 15);
+  if (g) {
+    const tg = f.txt(g), by = new Map<string, [number, number]>();
+    for (let i = 0; i < f.n; i++) { const k = tg[i] || '(blank)'; let e = by.get(k); if (!e) by.set(k, e = [0, 0]); e[0]++; if (!t[i]) e[1]++; }
+    const rowsOut = [...by.entries()].sort((x, y) => y[1][1] - x[1][1]).map(([k, [n, b]]) => [k, b, n, n ? b / n : 0] as Cell[]);
+    a.tables.push({ title: `${cap(m.meaning)} by ${g.name}`, headers: [g.name, cap(rowsWord(f)), `All ${rowsWord(f)}`, 'Share'], rows: rowsOut, formats: [undefined, '#,##0', '#,##0', '0.0%'], chart: { label: 0, value: 1, type: 'bar' } });
+  }
+  a.assumptions.push(`Read from blank cells in ${c.name}; how sure: ${m.confidence}.`);
+  a.used = [{ concept: m.meaning, column: c.name }];
+  return a;
 }
 
 // ── dates in order: "is the ship date ever before the order date" ─────────
