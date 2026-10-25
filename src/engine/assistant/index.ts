@@ -4,6 +4,7 @@
 // 2023?" or "why?" carry on from it, reads the charts on the page being looked at, and answers
 // in plain sentences with the real figures, the context around them and a chart.
 
+import { compositeIndex, bareChartQuestion, derivedColumnAsk, measureAsk, rateChartAsk, honourChart } from './askCommands';
 import type { Model } from '../model';
 import type { FieldRef, VisualFilter } from '../types';
 import { analyze, intentsOf } from '../analyst';
@@ -45,6 +46,15 @@ export function converse(question: string, model: Model, ctx: AskContext = {}): 
   // a page (or pages) described one visual a line: built as written, not charted again
   const spec = answerSpec(asked, model);
   if (spec) return spec;
+  // "create a composite Engagement Index combining A, B and C": a calculated column, or which columns are missing
+  const index = compositeIndex(asked, model);
+  if (index) return index;
+  // "add a column Pass that is Pass when grade is at least 60 else Fail", "create a measure attrition rate"
+  const column = derivedColumnAsk(asked, model) ?? measureAsk(asked, model) ?? rateChartAsk(asked, model);
+  if (column) return column;
+  // "make a composite tree chart": the chart, with a measure and fields picked from the data
+  const bare = bareChartQuestion(asked, model);
+  if (bare) { const r = converse(bare.question, model, { ...ctx, history: [] }); if (r) { r.points = [bare.picked, ...r.points]; return r; } }
   const last = [...(ctx.history ?? [])].reverse().find(t => t.reply.topic)?.reply.topic;
   const routed = route(asked, tidy, model, ctx, last);
   if (!routed) return null;
@@ -55,6 +65,7 @@ export function converse(question: string, model: Model, ctx: AskContext = {}): 
   const r = concern ? routed : deepen(spreadAnswer(asked, shapeChart(asked, routed, plan, model), plan, model), asked, tidy, plan, model);
   const missing = notInData(tidy, plan, model);
   if (missing && !r.choices && !/^There is no /.test(r.text)) r.points = [`I could not find "${missing}" in this data, so this covers all of it.`, ...r.points];
+  honourChart(asked, r, model);
   r.text = clean(r.text);
   r.points = r.points.map(clean);
   if (r.actions) r.actions = r.actions.map(clean);

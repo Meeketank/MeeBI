@@ -159,6 +159,14 @@ export function AskDialog({ onClose, initial }: { onClose: () => void; initial?:
         const res = applyBuild(reply.build, { pageName: reply.build.page, newPage: reply.build.visuals.length > 2 || !!reply.build.page });
         made = `Made ${res.visuals.length} visual${res.visuals.length === 1 ? '' : 's'}${res.measures ? `, ${res.measures} measure${res.measures === 1 ? '' : 's'}` : ''}${res.columns ? ` and ${res.columns} column${res.columns === 1 ? '' : 's'}` : ''} in the report.${res.problems.length ? ` ${res.problems.join(' ')}` : ''}`;
       } catch (e) { made = `Could not build it: ${(e as Error).message}`; }
+    } else if (reply?.visual && !reply.build && MAKE.test(asked)) {
+      // "make a decomposition tree for location and category": the chart goes on the report too, not only in the answer
+      try {
+        const st = useStore.getState();
+        if (!st.wb.reports.length) st.addReport(); else if (!st.activeReportId) st.setActiveReport(st.wb.reports[0].id);
+        const v = useStore.getState().addVisual({ ...reply.visual, title: reply.visual.title || asked.replace(/\?$/, '') });
+        if (v) made = 'Made the visual in the report.';
+      } catch (e) { made = `Could not build it: ${(e as Error).message}`; }
     }
     const msg: Msg = { id: seq++, question: asked, reply, readAs: tidied.fixes.length ? tidied.text : undefined, made };
     const cur = useChat.getState();
@@ -303,6 +311,7 @@ function Exchange({ m, onClose, onAsk }: { m: Msg; onClose: () => void; onAsk: (
                       <div className="mt-2 flex gap-2"><Btn size="sm" variant="primary" onClick={add}><Plus className="h-3.5 w-3.5" />Add to report</Btn><Btn size="sm" variant="ghost" onClick={() => setChart(false)}>Hide chart</Btn></div>
                     </>
                   ) : <Btn size="sm" variant="ghost" onClick={() => setChart(true)}><BarChart3 className="h-3.5 w-3.5" />Show as a chart</Btn>}
+                  {m.made && !build && <p className="mt-1.5 text-xs text-emerald-700">{m.made}</p>}
                 </div>
               )}
               {build && (

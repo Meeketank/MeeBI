@@ -16,11 +16,11 @@
 import { useStore } from './store';
 import { applyBuild } from './askBuild';
 import { isPrepBrief, runPrepBriefAsync, buildBriefDashboard, addPrepToReport, nextFrame, PREP_TITLE, type PrepItem, type PrepReport } from './prepBrief';
+import { derivedFormula } from '../engine/derivedField';
 import { splitBrief, type BriefParts, type BriefSection, type DerivedField } from '../engine/briefParts';
 import { answerSpec } from '../engine/assistant/pageSpec';
 import { analyze, type Analysis, type ResultTable } from '../engine/analyst';
 import { whatIfParts, colRef, tableRef } from '../engine/quickMeasures';
-import { daxFromEnglish } from '../engine/daxFromEnglish';
 import { runQuery } from '../engine/query';
 import { formatValue } from '../engine/format';
 import { newId } from '../engine/address';
@@ -67,141 +67,12 @@ function mainTable(): Table | undefined {
 const datasetOf = (t: Table) => st().model.dataset(t.id);
 const headersOf = (t: Table) => datasetOf(t)?.headers ?? [];
 const fresh = (t: Table) => st().wb.tables.find(x => x.id === t.id) ?? t;
-const squash = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
-
-/** The columns a sentence names, in the order it names them. */
-function columnsNamed(t: Table, text: string): { name: string; type: string; at: number }[] {
-  const ds = datasetOf(t);
-  if (!ds) return [];
-  const flat = text.toLowerCase();
-  const out: { name: string; type: string; at: number }[] = [];
-  const taken: [number, number][] = [];
-  const hs = ds.headers.map((h, i) => ({ h, i })).sort((a, b) => b.h.length - a.h.length);
-  for (const { h, i } of hs) {
-    const forms = [h.toLowerCase(), h.toLowerCase().replace(/([a-z])([A-Z])/g, '$1 $2'), h.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase()];
-    for (const f of forms) {
-      if (f.length < 3) continue;
-      const re = new RegExp(`(?<![a-z0-9])${f.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![a-z0-9])`, 'i');
-      const m = re.exec(flat);
-      if (m && !taken.some(([a, b]) => m.index < b && a < m.index + f.length)) {
-        taken.push([m.index, m.index + f.length]);
-        out.push({ name: h, type: ds.types[i], at: m.index });
-        break;
-      }
-    }
-  }
-  return out.sort((a, b) => a.at - b.at);
-}
-
-function numbersOf(t: Table, col: string): number[] {
-  const ds = datasetOf(t);
-  const i = ds?.headers.indexOf(col) ?? -1;
-  return i < 0 ? [] : (ds!.cols[i].filter(v => typeof v === 'number' && isFinite(v)) as number[]);
-}
-const quantile = (xs: number[], q: number) => { const s = [...xs].sort((a, b) => a - b); return s.length ? s[Math.min(s.length - 1, Math.max(0, Math.floor(q * (s.length - 1))))] : 0; };
-/** A round number near x (5,000 rather than 4,873). */
-function nice(x: number): number {
-  if (!isFinite(x) || x === 0) return 0;
-  const p = Math.pow(10, Math.floor(Math.log10(Math.abs(x))) - (Math.abs(x) >= 100 ? 1 : 0));
-  return Math.round(x / p) * p;
-}
-
-// ── derived fields in words ─────────────────────────────────────────────
-
-interface Derived { formula: string; how: string; numeric: boolean; measure?: { name: string; dax: string; format: string } }
-
-/** A calculated column for a field the brief defines in words, or why it cannot be made. */
-export function derivedFormula(t: Table, f: DerivedField): Derived | { error: string } {
-  const text = f.text;
-  const lower = text.toLowerCase();
-  const named = columnsNamed(t, text).filter(c => squash(c.name) !== squash(f.name));
-  const nums = named.filter(c => c.type === 'number');
-  const dates = named.filter(c => c.type === 'date');
-  const ref = (c: string) => `[@[${c}]]`;
-  const T = tableRef(t.name);
-  const avgMeasure = (name: string) => ({ name: `Avg ${name}`, dax: `AVERAGE ( ${colRef(t.name, name)} )`, format: '0.00' });
-  void T;
-
-  // "Dateofliving - Dateofjoining (leavers) / CurrentDate - Dateofjoining (current staff)": time between two dates
-  if (dates.length >= 1 && (/[-−–]|minus|difference|between|until|since|to\s+(?:today|now)/i.test(text) || /tenure|age|duration|days|length/i.test(f.name))) {
-    const end = dates.length >= 2 ? dates[0].name : undefined;
-    const start = dates.length >= 2 ? dates[1].name : dates[0].name;
-    const now = /current\s*date|today|now|active|current/i.test(text) || !end;
-    const unit = /month/i.test(`${f.name} ${text}`) ? 'months' : /\bdays?\b/i.test(`${f.name} ${text}`) && !/year/i.test(`${f.name} ${text}`) ? 'days' : 'years';
-    const endExpr = end ? (now ? `IF(ISBLANK(${ref(end)}),TODAY(),${ref(end)})` : ref(end)) : 'TODAY()';
-    const span = `(${endExpr}-${ref(start)})`;
-    // BLANK() rather than "" keeps the column a number column (Power BI refuses a column of mixed types)
-    const formula = unit === 'days' ? `=IF(ISBLANK(${ref(start)}),BLANK(),${span})` : `=IF(ISBLANK(${ref(start)}),BLANK(),ROUND(${span}/${unit === 'months' ? '30.4375' : '365.25'},1))`;
-    return { formula, numeric: true, how: `${unit} from ${start} to ${end ?? 'today'}${end && now ? ` (today when ${end} is blank, for people still here)` : ''}`, measure: { name: `Avg ${f.name}`, dax: `AVERAGE ( ${colRef(t.name, f.name)} )`, format: '0.0' } };
-  }
-  // "average of A + B + C + D"
-  if (/\b(?:average|mean|avg)\b/.test(lower) && nums.length >= 2) {
-    const cols = nums.map(c => c.name);
-    // written as (A + B + C) / n: the same on every row in MeeBI and in Power BI's DAX
-    return { formula: `=ROUND((${cols.map(ref).join('+')})/${cols.length},2)`, numeric: true, how: `the average of ${cols.join(', ')} on each row`, measure: avgMeasure(f.name) };
-  }
-  if (/\b(?:sum|total|add(?:ed)?|plus|combined)\b/.test(lower) && nums.length >= 2) {
-    const cols = nums.map(c => c.name);
-    return { formula: `=${cols.map(ref).join('+')}`, numeric: true, how: `${cols.join(' + ')} on each row`, measure: avgMeasure(f.name) };
-  }
-  // "categorize MonthlyIncome into slabs": bands at round numbers near the quartiles
-  if (/\b(?:band|slab|bucket|bin|tier|categori[sz]e|group|bracket|range)s?\b/.test(`${lower} ${f.name.toLowerCase()}`) && nums.length >= 1) {
-    const c = nums[0].name;
-    const xs = numbersOf(t, c);
-    if (!xs.length) return { error: `${c} has no numbers to band` };
-    const cuts = [...new Set([0.25, 0.5, 0.75].map(q => nice(quantile(xs, q))))].filter(x => x > Math.min(...xs) && x < Math.max(...xs)).sort((a, b) => a - b);
-    if (!cuts.length) return { error: `${c} has too few different values to band` };
-    const label = (k: number) => (k === 0 ? `Up to ${fmtN(cuts[0])}` : k === cuts.length ? `Over ${fmtN(cuts[cuts.length - 1])}` : `${fmtN(cuts[k - 1] + (Number.isInteger(cuts[k - 1]) ? 1 : 0))} to ${fmtN(cuts[k])}`);
-    let out = `"${label(cuts.length)}"`;
-    for (let k = cuts.length - 1; k >= 0; k--) out = `IF(${ref(c)}<=${cuts[k]},"${label(k)}",${out})`;
-    return { formula: `=IF(ISBLANK(${ref(c)}),"(Blank)",${out})`, numeric: false, how: `${c} in ${cuts.length + 1} bands: ${Array.from({ length: cuts.length + 1 }, (_, k) => label(k)).join(', ')} (cut at round numbers near the quartiles)` };
-  }
-  // "a flag based on combinations (e.g., Tenure < 2 years, OverTime = Yes, low JobSatisfaction)"
-  if (/\b(?:flag|risk|combination|based\s+on|when|if)\b/.test(`${lower} ${f.name.toLowerCase()}`)) {
-    const inner = /\(([^()]*)\)/.exec(text)?.[1] ?? text;
-    const parts = inner.replace(/^\s*(?:e\.?\s*g\.?|for\s+example|such\s+as|i\.?\s*e\.?)[,:]?\s*/i, '').split(/\s*(?:,|;|\+|\band\b|\bor\b)\s*/i).map(x => x.trim()).filter(Boolean);
-    const conds: { expr: string; said: string }[] = [];
-    for (const p of parts) {
-      const cmp = /^(.+?)\s*(<=|>=|<>|!=|<|>|=)\s*(.+)$/.exec(p);
-      if (cmp) {
-        const col = columnsNamed(t, cmp[1])[0];
-        if (!col) continue;
-        const raw = cmp[3].trim().replace(/^["']|["']$/g, '');
-        const n = Number(raw.replace(/[,%]|\s*(?:years?|yrs?|months?|days?)\s*$/i, ''));
-        const op = cmp[2] === '!=' ? '<>' : cmp[2];
-        conds.push({ expr: `${ref(col.name)}${op}${isFinite(n) && col.type === 'number' ? n : `"${raw}"`}`, said: `${col.name} ${op} ${raw}` });
-        continue;
-      }
-      const lvl = /^(low|lower|poor|short|few|little|high|higher|long|many|frequent)\s+(.+)$/i.exec(p);
-      if (lvl) {
-        const col = columnsNamed(t, lvl[2])[0];
-        if (!col || col.type !== 'number') continue;
-        const xs = numbersOf(t, col.name);
-        if (!xs.length) continue;
-        const lo = Math.min(...xs), hi = Math.max(...xs), distinct = new Set(xs).size;
-        const low = /^(low|lower|poor|short|few|little)$/i.test(lvl[1]);
-        // a 1 to 4 score: low is the bottom third of the scale; a measure with many values: the bottom quarter
-        const cut = distinct <= 10 ? (low ? Math.floor(lo + (hi - lo) / 3) : Math.ceil(hi - (hi - lo) / 3)) : nice(quantile(xs, low ? 0.25 : 0.75));
-        conds.push({ expr: `${ref(col.name)}${low ? '<=' : '>='}${cut}`, said: `${col.name} ${low ? '<=' : '>='} ${cut}` });
-      }
-    }
-    if (!conds.length) return { error: `I could not read the conditions in "${inner}"; write them like "Tenure < 2, OverTime = Yes, JobSatisfaction <= 2"` };
-    const count = conds.map(c => `IF(${c.expr},1,0)`).join('+');
-    const high = conds.length >= 3 ? 2 : conds.length;
-    const formula = conds.length === 1 ? `=IF(${conds[0].expr},"High risk","Low risk")` : `=IF(${count}>=${high},"High risk",IF(${count}>=1,"Medium risk","Low risk"))`;
-    return { formula, numeric: false, how: conds.length === 1 ? `High risk when ${conds[0].said}` : `High risk when at least ${high} of ${conds.map(c => c.said).join(', ')} hold, Medium risk when one does, Low risk otherwise` };
-  }
-  // anything else: the plain-English DAX writer
-  const draft = daxFromEnglish(st().model, `new column ${f.name} = ${text}`);
-  if (draft?.kind === 'column' && draft.formula) return { formula: draft.formula.startsWith('=') ? draft.formula : `=${draft.formula}`, numeric: true, how: draft.explain };
-  return { error: `I could not work out a formula from "${text}" with the columns of ${t.name}` };
-}
 
 function makeDerived(f: DerivedField): PrepItem {
   const t = mainTable();
   if (!t) return { status: 'failed', text: `${f.name}: there is no table to add it to.` };
   if (t.big) return { status: 'failed', text: `${f.name}: ${t.name} is a big table held in DuckDB; add the column from the Data view.` };
-  const d = derivedFormula(t, f);
+  const d = derivedFormula(st().model, t, f);
   if ('error' in d) return { status: 'failed', text: `Make ${f.name}: ${d.error}.` };
   const have = headersOf(t).find(h => h.toLowerCase() === f.name.toLowerCase());
   if (have) return { status: 'same', text: `${t.name} already has ${have}; it is used as it is.` };
