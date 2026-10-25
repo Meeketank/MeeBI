@@ -458,8 +458,11 @@ export function buildModel(wb: Workbook, model: Model, projName: string): ModelB
 // ── TMDL files ────────────────────────────────────────────────────────────
 
 /** The definition folder of the semantic model, as TMDL. */
-export function modelFiles(b: ModelBuild, dir: string): ZipEntry[] {
+export function modelFiles(b: ModelBuild, dir: string, queries: { name: string; m: string }[] = []): ZipEntry[] {
   const out: ZipEntry[] = [];
+  // saved Power Query scripts become connection-only queries; a name a table already has gets "(query)"
+  const taken = new Set(b.tables.map(t => t.name.toLowerCase()));
+  const extra = queries.map(q => { let n = q.name.trim() || 'Query', k = 2; const base = taken.has(n.toLowerCase()) ? `${n} (query)` : n; n = base; while (taken.has(n.toLowerCase())) n = `${base} ${k++}`; taken.add(n.toLowerCase()); return { name: n, m: q.m }; });
   const usesFolder = b.tables.some(t => t.load === 'csv' || (t.m ?? '').includes(mName(FOLDER_PARAM)));
   const hasDate = b.tables.some(t => t.isDate);
 
@@ -472,7 +475,7 @@ export function modelFiles(b: ModelBuild, dir: string): ZipEntry[] {
     .prop(1, 'sourceQueryCulture', 'en-US')
     .object(1, 'dataAccessOptions').prop(2, 'legacyRedirects', true).prop(2, 'returnErrorValuesAsNull', true)
     .blank()
-    .annotation(0, 'PBI_QueryOrder', JSON.stringify([...(usesFolder ? [FOLDER_PARAM] : []), ...b.tables.map(t => t.name)]))
+    .annotation(0, 'PBI_QueryOrder', JSON.stringify([...(usesFolder ? [FOLDER_PARAM] : []), ...b.tables.map(t => t.name), ...extra.map(q => q.name)]))
     .blank()
     .annotation(0, '__PBI_TimeIntelligenceEnabled', hasDate ? '0' : '1')
     .blank();
@@ -481,10 +484,14 @@ export function modelFiles(b: ModelBuild, dir: string): ZipEntry[] {
   for (const r of b.roles) m.raw(`ref role ${tmdlName(r.name)}`);
   out.push({ path: `${dir}/model.tmdl`, data: m.toString() });
 
-  if (usesFolder) {
-    const e = new TmdlWriter()
-      .object(0, `expression ${tmdlName(FOLDER_PARAM)}`, `"C:\\MeeBI\\Data" meta [IsParameterQuery = true, Type = "Text", IsParameterQueryRequired = true]`)
+  if (usesFolder || extra.length) {
+    const e = new TmdlWriter();
+    if (usesFolder) e.object(0, `expression ${tmdlName(FOLDER_PARAM)}`, `"C:\\MeeBI\\Data" meta [IsParameterQuery = true, Type = "Text", IsParameterQueryRequired = true]`)
       .prop(1, 'lineageTag', guid()).blank().annotation(1, 'PBI_ResultType', 'Text');
+    for (const q of extra) {
+      if (usesFolder || q !== extra[0]) e.blank();
+      e.object(0, `expression ${tmdlName(q.name)}`, q.m).prop(1, 'lineageTag', guid()).blank().annotation(1, 'PBI_ResultType', 'Table');
+    }
     out.push({ path: `${dir}/expressions.tmdl`, data: e.toString() });
   }
 

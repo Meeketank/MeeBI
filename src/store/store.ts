@@ -46,7 +46,7 @@ import { syncPivots, pivotAt, pivotBlock, layoutPivot, erasePivot, drillRows, re
 
 export const PIVOT_READ_ONLY = 'You can\'t change this part of a PivotTable. Change its fields in the PivotTable Fields pane, or use Data > Refresh.';
 
-export type View = 'sheet' | 'data' | 'pivot' | 'report' | 'consolidated';
+export type View = 'sheet' | 'data' | 'pivot' | 'report' | 'consolidated' | 'code';
 export type ColumnTransform = 'trim' | 'upper' | 'lower' | 'proper' | 'toNumber' | 'toDate' | 'toText' | 'fillDown' | 'replace' | 'clean';
 
 /** Pivots and report visuals that use a renamed column follow it to its new name. */
