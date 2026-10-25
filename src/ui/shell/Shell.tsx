@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { askConfirm } from '../ask';
 import { Sheet as SheetIcon, Database, LayoutGrid, BarChart3, FileSpreadsheet, FolderOpen, Plus, Trash2, X, Info, AlertCircle, CheckCircle2, Upload, Keyboard, Wand2, Globe, Download, ClipboardPaste, FileText, Code2 } from 'lucide-react';
 import { useStore, type View } from '../../store/store';
+import { hasReportContent, NO_REPORT_DATA } from '../../engine/workbook';
 import { useUi } from '../../store/ui';
 import { cx, Btn, dateStamp } from '../common';
 import { listRecent, loadLocal, forgetLocal, lastOpenedId, type RecentEntry } from '../../io/persist';
@@ -13,6 +14,7 @@ import { PasteDataDialog } from '../data/PasteDataDialog';
 
 export function NavRail() {
   const view = useStore(s => s.view);
+  const canReport = useStore(s => hasReportContent(s.wb));
   const counts = {
     tables: useStore(s => s.wb.tables.length),
     pivots: useStore(s => s.wb.pivots.length),
@@ -30,6 +32,7 @@ export function NavRail() {
     if (useEdit.getState().active) useEdit.getState().commit('none');
     useUi.getState().setPane(null);
     if (view === targetView) return;
+    if (targetView === 'consolidated' && !hasReportContent(useStore.getState().wb)) { useStore.getState().toast(NO_REPORT_DATA, 'info'); return; }
 
     if (targetView === 'report' || targetView === 'consolidated' || targetView === 'pivot' || targetView === 'data') {
       const titles: Record<string, string> = {
@@ -75,9 +78,9 @@ export function NavRail() {
   return (
     <nav className="no-print flex h-[calc(3.5rem+env(safe-area-inset-bottom))] w-full shrink-0 flex-row items-center justify-around gap-1 border-t border-slate-200 bg-slate-50 px-[max(0.25rem,env(safe-area-inset-left))] pb-[env(safe-area-inset-bottom)] md:h-auto md:w-[68px] md:flex-col md:justify-start md:border-r md:border-t-0 md:px-0 md:py-2" aria-label="Views">
       {items.map(it => (
-        <button type="button" key={it.id} title={it.hint}
-          onClick={() => handleSwitchView(it.id)}
-          className={cx('relative flex w-16 flex-col items-center gap-0.5 rounded-lg py-1.5 text-[11px] md:w-14 md:py-2 font-medium transition-colors', view === it.id ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-200/70')}>
+        <button type="button" key={it.id} title={it.id === 'consolidated' && !canReport ? 'Report: add some data first' : it.hint}
+          onClick={() => handleSwitchView(it.id)} aria-disabled={it.id === 'consolidated' && !canReport}
+          className={cx('relative flex w-16 flex-col items-center gap-0.5 rounded-lg py-1.5 text-[11px] md:w-14 md:py-2 font-medium transition-colors', view === it.id ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-200/70', it.id === 'consolidated' && !canReport && view !== it.id && 'opacity-40')}>
           {it.icon}
           {it.label}
           {!!it.badge && <span className={cx('absolute right-1 top-1 min-w-4 rounded-full px-1 text-[10px] leading-4', view === it.id ? 'bg-white/25 text-white' : 'bg-slate-200 text-slate-600')}>{it.badge}</span>}

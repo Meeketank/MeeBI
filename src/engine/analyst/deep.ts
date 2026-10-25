@@ -11,6 +11,7 @@ import { isShare } from './generic';
 import { moneyOf, slicers, type Money } from './value';
 import { discountShare } from './commerce';
 import type { Analysis, Cell, ResultTable } from './types';
+import { summarizeRanking, highLowSentence } from '../ranking';
 
 const base = (f: Frame, intent: string, title: string, question: string): Analysis => ({
   intent, title, question, table: f.name, headline: '', findings: [], actions: [], tables: [], used: [], gaps: [], assumptions: [],
@@ -453,7 +454,12 @@ export function breakdownDeep(f: Frame, y: Col, dim: Col, q: string, also?: Col)
   const avgV = gs.reduce((s, g) => s + g.v, 0) / gs.length;
   const pctShow = (x: number) => fmtPct(x, x < 0.1 ? 1 : 0);
   // 1. who leads and by how much
-  a.headline = how === 'sum'
+  const ranked = summarizeRanking(gs.map(g => ({ label: g.label, value: g.v })));
+  a.headline = ranked.allTied
+    ? `Every ${dim.name} has the same ${y.name}, ${show(top.v)}${how === 'sum' ? ` (${pctShow(top.share)} of the total each)` : ''}, so none leads and none is lowest.`
+    : ranked.top.length > 1 || ranked.bottom!.length > 1
+      ? `By ${dim.name}, ${highLowSentence(ranked.groups.flat(), show)}${how === 'sum' ? `, against ${show(T)} in all` : `, against ${show(T)} overall`}.`
+    : how === 'sum'
     ? `${top.label} leads ${y.name} with ${show(top.v)} (${pctShow(top.share)} of the total), ${fmtPct(avgV ? top.v / avgV - 1 : NaN, 0)} above the average ${dim.name}; ${bot.label} is lowest at ${show(bot.v)} (${pctShow(bot.share)}).`
     : `${top.label} has the highest ${y.name} (${show(top.v)}) and ${bot.label} the lowest (${show(bot.v)}), against ${show(T)} overall.`;
   if (also && also !== y && also.p.role === 'measure' && gs.length >= 3) {

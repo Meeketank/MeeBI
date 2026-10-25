@@ -206,6 +206,9 @@ export function valueStory(f: Frame, q: string): Analysis | Lacking {
     const discR = dv ? correl(f.num(askedDrv.col), dv).r : NaN;
     const diff = askedDrv.inside - askedDrv.outside;
     a.headline = `${askedDrv.col.name} is ${fmtNum(askedDrv.inside, 2)} in ${prob.label} against ${fmtNum(askedDrv.outside, 2)} elsewhere${Math.abs(diff) < Math.abs(askedDrv.outside) * 0.02 ? ', about the same' : diff < 0 ? ', a little lower' : ', a little higher'}${isFinite(discR) ? `, and across all rows it is ${Math.abs(discR) < 0.2 ? 'barely linked to' : discR < 0 ? 'lower where there are deeper' : 'higher where there are deeper'} discounts (correlation ${fmtNum(discR, 2)})` : ''}. ${a.headline}`;
+  } else if (askedDrv && !/^\s*(is|are|does|do|did|was|were|has|have|can|could|should|would|will)\b/i.test(q)) {
+    // not a yes-or-no question ("investigate region, discounting, returns"): no "Yes," in front
+    if (askedDrv.explains) a.findings.unshift(`Of what you listed, ${askedDrv.col.name} goes with it: ${askedDrv.text}`);
   } else if (askedDrv) {
     const yes = askedDrv.explains;
     a.headline = `${yes ? `Yes, ${askedDrv.col.name} is part of it. ` : `No, ${askedDrv.col.name} is not what holds margin back. `}${a.headline}`;

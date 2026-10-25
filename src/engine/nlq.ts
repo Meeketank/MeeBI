@@ -5,6 +5,7 @@
 import type { FieldRef, Visual, VisualType, VisualFilter, Agg, DateLevel } from './types';
 import type { Model } from './model';
 import { distinctValues, runQuery } from './query';
+import { highLowSentence, summarizeRanking, countWord } from './ranking';
 import { readQuestion } from './vocabulary';
 import { profileWorkbook, sensibleAgg, pluralize as plural0 } from './understand';
 import { editDistance, isEnglishWord } from './english';
@@ -430,7 +431,12 @@ export function describeAnswer(r: NlqResult, model: Model): string | null {
   const total = rows.reduce((t, row) => t + row.x, 0);
   const share = adds && total > 0 && hi.x >= 0 ? `, ${((hi.x / total) * 100).toFixed(1)}% of the total` : '';
   if (rows.length === 1) return `${hi.name} has ${label}${where} of ${show(hi.x)}.`;
-  const ties = sorted.filter(row => row.x === hi.x);
-  const top = ties.length > 1 && ties.length <= 4 ? `${ties.map(t => t.name).join(' and ')} are tied highest` : `${hi.name} is highest`;
-  return `${label} by ${what}: ${top} at ${show(hi.x)}${share}, and ${lo.name} is lowest at ${show(lo.x)}${where}. ${rows.length} ${pluralize(what)}${adds ? `, ${show(total)} in all` : ''}${res.truncated || v.topN ? ' (shown part only)' : ''}.`;
+  const items = sorted.map(row => ({ label: row.name, value: row.x }));
+  const ranked = summarizeRanking(items);
+  const each = ranked.top.length > 1 ? ' each' : '';
+  const sayHL = ranked.allTied
+    ? `all ${countWord(ranked.top.length)} are tied at ${show(hi.x)}${share}${each}, so none is highest or lowest`
+    : highLowSentence(items, x => (x === hi.x ? `${show(x)}${share}${each}` : show(x)));
+  void lo;
+  return `${label} by ${what}: ${sayHL}${where}. ${rows.length} ${pluralize(what)}${adds ? `, ${show(total)} in all` : ''}${res.truncated || v.topN ? ' (shown part only)' : ''}.`;
 }
