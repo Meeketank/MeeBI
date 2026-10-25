@@ -5,6 +5,7 @@ import { Frame, CONCEPTS, binaryOf, binsOf, correl, fmtNum, fmtPct, groupBy, lis
 import { candidateColumns, conditions } from './drivers';
 import type { Analysis, Cell, Lacking } from './types';
 import { relateDeep } from './deep';
+import { summarizeRanking, listNames } from '../ranking';
 
 const base = (f: Frame, intent: string, title: string, question: string): Analysis => ({
   intent, title, question, table: f.name, headline: '', findings: [], actions: [], tables: [], used: [], gaps: [], assumptions: [],
@@ -155,7 +156,12 @@ export function relation(f: Frame, q: string): Analysis | Lacking {
     }
     if (!a.headline) {
       s.sort((p, q2) => (q2[2] as number) - (p[2] as number));
-      a.headline = s.length ? `${val.name} is highest where ${grp.name} is ${s[0][0]} (${show(s[0][2] as number)}) and lowest at ${s[s.length - 1][0]} (${show(s[s.length - 1][2] as number)}).` : '';
+      const ranked = summarizeRanking(s.map(r => ({ label: String(r[0]), value: r[2] as number })));
+      const at = (g: { label: string; value: number }[]) => `${listNames(g.map(x => x.label))} (${show(g[0].value)})`;
+      a.headline = !s.length ? ''
+        : ranked.allTied ? `${val.name} is the same, ${show(ranked.top[0].value)}, for every ${grp.name}, so none is highest or lowest.`
+        : ranked.groups.length === 1 ? `${val.name} is ${show(ranked.top[0].value)} where ${grp.name} is ${ranked.top[0].label}.`
+        : `${val.name} is highest where ${grp.name} is ${at(ranked.top)}${ranked.top.length > 1 ? ', tied' : ''} and lowest at ${at(ranked.bottom!)}${ranked.bottom!.length > 1 ? ', tied' : ''}.`;
     }
   } else {
     // two text columns: a cross table of shares

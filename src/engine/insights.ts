@@ -14,6 +14,7 @@ import { formatValue } from './format';
 import { BLANK_KEY } from './model';
 import { splitMulti, asOfSerial, type ColumnProfile } from './understand';
 import { askBig, bigColumnTotals } from './bigStats';
+import { summarizeRanking, listNames, countWord, rankingProblems, type RankItem } from './ranking';
 
 export type InsightKind = 'summary' | 'trend' | 'change' | 'spike' | 'dip' | 'top' | 'concentration' | 'rising' | 'falling' | 'correlation' | 'quality'
   | 'bucket' | 'average' | 'share' | 'overdue' | 'outlier' | 'list';
@@ -456,6 +457,50 @@ function timeInsights(a: ModelAnalysis, model: Model, filters: VisualFilter[], o
 
 // ── contributors and concentration ───────────────────────────────────────
 
+/**
+ * The words for "who has the most" by one category, tie-aware: a single leader, a shared top
+ * place, or every category equal. Exported for tests.
+ */
+export function topWords(items: RankItem[], total: number, f: (x: number) => string, share: (x: number) => string, name: string, by: string, isCount = false) {
+  const s = summarizeRanking(items);
+  const sh = (v: number) => share(v / total);
+  const times = (v: number) => (v === 1 ? 'once' : v === 2 ? 'twice' : `${f(v)} times`);
+  if (s.allTied) {
+    const v = s.top[0].value, n = s.top.length;
+    return {
+      title: isCount
+        ? `All ${countWord(n)} ${by} values occur ${times(v)}, ${sh(v)} of ${name} each`
+        : `All ${countWord(n)} ${by} values are tied at ${f(v)}, ${sh(v)} of ${name} each`,
+      detail: `Every ${by} has an equal share, so there is no highest or lowest ${by}.`,
+      score: 30,
+    };
+  }
+  const top = s.top, tv = top[0].value;
+  const title = top.length === 1
+    ? `${top[0].label} has ${sh(tv)} of ${name} by ${by}`
+    : `${listNames(top.map(t => t.label))} are tied for the most ${name} by ${by}, ${sh(tv)} each`;
+  const parts: string[] = [top.length === 1 ? `${f(tv)} of ${f(total)}` : `${f(tv)} each of ${f(total)}`];
+  const second = s.second!, bottom = s.bottom!;
+  const groupWords = (g: RankItem[]) => (g.length === 1 ? `${g[0].label} (${sh(g[0].value)})` : `${listNames(g.map(x => x.label))}, tied at ${sh(g[0].value)} each`);
+  if (second === bottom) {
+    parts.push(`the rest: ${groupWords(second)}`);
+  } else {
+    parts.push(`next ${second.length === 1 ? 'is' : 'are'} ${groupWords(second)}`);
+    parts.push(bottom.length === 1 ? `${bottom[0].label} is smallest` : `${listNames(bottom.map(x => x.label))} are tied smallest`);
+  }
+  return { title, detail: `${parts.join('; ')}.`, score: 40 + (tv / total) * 30 };
+}
+
+/** "A leads with 9, then B (7), C (5)." with ties named as ties. */
+export function leadWords(items: RankItem[], f: (x: number) => string): string {
+  const s = summarizeRanking(items);
+  if (!s.top.length) return '';
+  if (s.allTied) return `All ${countWord(s.top.length)} have the same value, ${f(s.top[0].value)}.`;
+  const lead = s.top.length === 1 ? `${s.top[0].label} leads with ${f(s.top[0].value)}` : `${listNames(s.top.map(t => t.label))} are tied for the lead at ${f(s.top[0].value)}`;
+  const rest = items.filter(i => !s.top.includes(i as never)).slice(0, Math.max(0, 3 - s.top.length));
+  return rest.length ? `${lead}, then ${rest.map(r => `${r.label} (${f(r.value)})`).join(', ')}.` : `${lead}.`;
+}
+
 function contributorInsights(a: ModelAnalysis, model: Model, filters: VisualFilter[], out: Insight[]) {
   const V = a.main!;
   const f = (x: number) => fmtNum(model, V.ref, x);
@@ -465,17 +510,20 @@ function contributorInsights(a: ModelAnalysis, model: Model, filters: VisualFilt
     if (rows.length < 2) continue;
     const total = rows.reduce((s, r) => s + num(r.values[0])!, 0);
     if (!total) continue;
-    const top = rows[0], s = num(top.values[0])! / total;
+    const items = rows.map(r => ({ label: r.keys[0].label, value: num(r.values[0])! }));
+    const said = topWords(items, total, f, share, name, d.label, V === a.count);
+    // a sentence that ranks against the numbers is never shown
+    if (rankingProblems(`${said.title}. ${said.detail}`, items).length) continue;
     out.push({
-      id: iid(), kind: 'top', tone: 'neutral',
-      title: `${top.keys[0].label} has ${share(s)} of ${name} by ${d.label}`,
-      detail: `${f(num(top.values[0])!)} of ${f(total)}${rows[1] ? `; next is ${rows[1].keys[0].label} (${share(num(rows[1].values[0])! / total)})` : ''}; ${rows[rows.length - 1].keys[0].label} is smallest.`,
-      score: 40 + s * 30, visual: mkVisual({ type: 'bar', title: `${V.label} by ${d.label}`, category: [d.ref], values: [V.ref], sort: { by: 'value', dir: 'desc' }, format: { showLabels: true } }),
+      id: iid(), kind: 'top', tone: 'neutral', title: said.title, detail: said.detail,
+      score: said.score, visual: mkVisual({ type: 'bar', title: `${V.label} by ${d.label}`, category: [d.ref], values: [V.ref], sort: { by: 'value', dir: 'desc' }, format: { showLabels: true } }),
     });
   }
   for (const e of a.entities.slice(0, 1)) {
     const rows = groupRows(model, e, V.ref, filters, allGroups(a)).sort((x, y) => num(y.values[0])! - num(x.values[0])!);
     if (rows.length < 8) continue;
+    // when every one has the same value there is no "top 5" to speak of
+    if (summarizeRanking(rows.map(r => ({ label: r.keys[0].label, value: num(r.values[0])! }))).allTied) continue;
     const total = rows.reduce((s, r) => s + Math.max(0, num(r.values[0])!), 0);
     if (!total) continue;
     const top5 = rows.slice(0, 5).reduce((s, r) => s + Math.max(0, num(r.values[0])!), 0);
@@ -485,7 +533,7 @@ function contributorInsights(a: ModelAnalysis, model: Model, filters: VisualFilt
     out.push({
       id: iid(), kind: 'concentration', tone: sh < 0.3 ? 'bad' : 'neutral',
       title: `The top 5 ${e.label} hold ${share(top5 / total)} of ${name}`,
-      detail: `${rows[0].keys[0].label} leads with ${f(num(rows[0].values[0])!)}, then ${rows.slice(1, 3).map(r => `${r.keys[0].label} (${f(num(r.values[0])!)})`).join(', ')}. ${k.toLocaleString('en-US')} of ${rows.length.toLocaleString('en-US')} (${share(sh)}) make up 80%${sh < 0.3 ? ', so a few matter a lot' : ''}.`,
+      detail: `${leadWords(rows.map(r => ({ label: r.keys[0].label, value: num(r.values[0])! })), f)} ${k.toLocaleString('en-US')} of ${rows.length.toLocaleString('en-US')} (${share(sh)}) make up 80%${sh < 0.3 ? ', so a few matter a lot' : ''}.`,
       score: 50 + (1 - sh) * 30, visual: mkVisual({ type: 'bar', title: `Top 10 ${e.label} by ${V.label}`, category: [e.ref], values: [V.ref], sort: { by: 'value', dir: 'desc' }, topN: 10, format: { showLabels: true } }),
     });
   }
