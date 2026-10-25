@@ -238,7 +238,8 @@ export class Model {
     const t = this.table(tableId);
     if (!t) return null;
     const hit = this.cache.get(tableId);
-    if (hit && hit.gen === this.engine.generation && hit.wb.tables === this.wb.tables && hit.wb.sheets === this.wb.sheets) return hit.ds;
+    // a change to measures, relationships or the report recalculates nothing in the cells: the columns are kept
+    if (hit && hit.gen === this.engine.dataGeneration && hit.wb.tables === this.wb.tables && hit.wb.sheets === this.wb.sheets && hit.wb.settings === this.wb.settings) return hit.ds;
     const info = this.engine.tableInfo(t);
     if (!info) return null;
     const sid = t.sheetId;
@@ -270,7 +271,7 @@ export class Model {
     const colIndex = new Map<string, number>();
     info.headers.forEach((h, i) => { colIndex.set(h.toLowerCase(), i); if (!colIndex.has(h.trim().toLowerCase())) colIndex.set(h.trim().toLowerCase(), i); });
     const ds: Dataset = { table: t, headers: info.headers, cols, types, formats, rowCount: kept, colIndex };
-    this.cache.set(tableId, { gen: this.engine.generation, wb: this.wb, ds });
+    this.cache.set(tableId, { gen: this.engine.dataGeneration, wb: this.wb, ds });
     return ds;
   }
 

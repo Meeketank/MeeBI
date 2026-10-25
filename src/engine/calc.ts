@@ -91,6 +91,8 @@ export class CalcEngine {
   lastIterations = 0;
   /** Incremented after every recalculation; UI can use it as a cache key. */
   generation = 0;
+  /** Bumped only when cell values may have changed (a recalculation that touched cells, or a full one); a change to measures alone leaves it. */
+  dataGeneration = 0;
 
   constructor(wb: Workbook) {
     this.wb = wb;
@@ -329,6 +331,7 @@ export class CalcEngine {
   }
 
   fullRecalc(wb: Workbook) {
+    this.dataGeneration++;
     valueConfig.dateOrder = wb.settings.dateOrder;
     this.setWorkbook(wb);
     this.values.clear(); this.spills.clear(); this.spillCover.clear(); this.blocked.clear();
@@ -465,6 +468,7 @@ export class CalcEngine {
       } finally { this.iterating = false; }
       this.lastIterations = n;
     } else if (!this.iterating && !this.inSpillPass) this.lastIterations = 0;
+    if (dirty.size) this.dataGeneration++;
     this.generation++;
   }
 

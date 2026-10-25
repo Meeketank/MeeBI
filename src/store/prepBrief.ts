@@ -13,6 +13,7 @@ import { matchHeaders, dataBlock } from '../macros/block';
 import { calcTableGrid } from '../engine/modelExtras';
 import { formatValue } from '../engine/format';
 import { planBrief, describeAction, monthSerial, checkWords, type PrepAction, type PrepCheck, type PrepPlan } from '../engine/prepBrief';
+import { daxColumnToFormula } from '../engine/daxColumn';
 
 export type PrepStatus = 'done' | 'same' | 'checked' | 'noted' | 'failed';
 export interface PrepItem { status: PrepStatus; text: string }
@@ -39,7 +40,11 @@ export function previewBrief(text: string): string[] {
   return plan ? plan.steps.filter(s => s.action.kind !== 'note').map(s => describeAction(s.action)) : [];
 }
 
-interface Ctx { subject?: string; items: Map<number, PrepItem[]>; defs: { name: string; dax: string; table: boolean }[] }
+interface Ctx {
+  subject?: string; items: Map<number, PrepItem[]>; defs: { name: string; dax: string; table: boolean }[];
+  /** measures and calculated columns already made together in one go (name, lower case → it was there before) */
+  madeMeasures?: Map<string, boolean>; madeColumns?: Set<string>;
+}
 
 function tableByName(name: string | undefined): Table | undefined {
   if (!name) return undefined;
@@ -417,24 +422,139 @@ function measureFormat(name: string, dax: string, home: Table): string {
   return '#,##0.00';
 }
 
-function doMeasure(a: Extract<PrepAction, { kind: 'measure' }>, ctx: Ctx): PrepItem {
+/** Where a measure goes and how it is shown, or why it cannot be made. */
+function measureHome(a: Extract<PrepAction, { kind: 'measure' }>, ctx: Ctx): { home: Table; format: string } | { error: string } {
   const s = st();
   // the measure lives on the first table its formula names (Orders), else the main table
   const refs = [...a.dax.matchAll(/(?:'([^']+)'|([A-Za-z_][\w]*))\s*\[/g)].map(m => m[1] ?? m[2]);
-  const home = refs.map(r => s.wb.tables.find(t => t.name.toLowerCase() === r.toLowerCase())).find((t): t is Table => !!t) ?? subjectOf(ctx) ?? s.wb.tables[0];
+  // a time measure (SAMEPERIODLASTYEAR ( 'Calendar'[Date] )) still lives with the facts it adds up, not on the calendar
+  const named = refs.map(r => s.wb.tables.find(t => t.name.toLowerCase() === r.toLowerCase())).filter((t): t is Table => !!t);
+  const fact = subjectOf(ctx);
+  const home = named.find(t => !t.dateTable && !t.calcTable) ?? (named.length && fact && !fact.dateTable ? fact : named[0]) ?? fact ?? s.wb.tables[0];
   const missing = refs.filter(r => !s.wb.tables.some(t => t.name.toLowerCase() === r.toLowerCase()));
-  if (!home) return { status: 'failed', text: `Make the measure ${a.name}: there is no table to put it on.` };
-  if (missing.length) return { status: 'failed', text: `Make the measure ${a.name}: no table called ${[...new Set(missing)].join(', ')}. Tables are ${s.wb.tables.map(t => t.name).join(', ')}.` };
-  const format = measureFormat(a.name, a.dax, home);
-  const have = s.wb.measures.find(m => m.name.toLowerCase() === a.name.toLowerCase());
+  if (!home) return { error: `Make the measure ${a.name}: there is no table to put it on.` };
+  if (missing.length) return { error: `Make the measure ${a.name}: no table called ${[...new Set(missing)].join(', ')}. Tables are ${s.wb.tables.map(t => t.name).join(', ')}.` };
+  return { home, format: measureFormat(a.name, a.dax, home) };
+}
+
+/** Every measure of the brief made in one change, so the model is read once, not once per measure. */
+function makeMeasures(acts: Extract<PrepAction, { kind: 'measure' }>[], ctx: Ctx) {
+  const made = new Map<string, boolean>();
+  const adds: Measure[] = [];
+  const updates = new Map<string, Partial<Measure>>();
+  for (const a of acts) {
+    const h = measureHome(a, ctx);
+    if ('error' in h) continue;
+    const key = a.name.toLowerCase();
+    const have = st().wb.measures.find(m => m.name.toLowerCase() === key) ?? adds.find(m => m.name.toLowerCase() === key);
+    if (have && adds.includes(have)) { Object.assign(have, { formula: a.dax, tableId: h.home.id }); continue; }
+    if (have) updates.set(have.id, { formula: a.dax, tableId: h.home.id, format: have.format ?? h.format });
+    else adds.push({ id: newId('ms'), name: a.name, tableId: h.home.id, formula: a.dax, format: h.format });
+    made.set(key, !!have);
+  }
+  if (adds.length || updates.size) st().commit('Measures', wb => ({ ...wb, measures: [...wb.measures.map(m => (updates.has(m.id) ? { ...m, ...updates.get(m.id) } : m)), ...adds] }));
+  ctx.madeMeasures = made;
+}
+
+function doMeasure(a: Extract<PrepAction, { kind: 'measure' }>, ctx: Ctx): PrepItem {
+  const s = st();
+  const h = measureHome(a, ctx);
+  if ('error' in h) return { status: 'failed', text: h.error };
+  const { home, format } = h;
   let m: Measure;
-  if (have) {
-    s.updateMeasure(have.id, { formula: a.dax, tableId: home.id, format: have.format ?? format });
-    m = st().wb.measures.find(x => x.id === have.id)!;
-  } else m = s.addMeasure({ name: a.name, tableId: home.id, formula: a.dax, format });
+  let have: boolean;
+  const pre = ctx.madeMeasures?.get(a.name.toLowerCase());
+  if (pre !== undefined) {
+    have = pre;
+    m = st().wb.measures.find(x => x.name.toLowerCase() === a.name.toLowerCase())!;
+  } else {
+    const old = s.wb.measures.find(x => x.name.toLowerCase() === a.name.toLowerCase());
+    have = !!old;
+    if (old) {
+      s.updateMeasure(old.id, { formula: a.dax, tableId: home.id, format: old.format ?? format });
+      m = st().wb.measures.find(x => x.id === old.id)!;
+    } else m = s.addMeasure({ name: a.name, tableId: home.id, formula: a.dax, format });
+  }
   const v = st().model.evalMeasure(m, []);
   if (isError(v)) return { status: 'failed', text: `Made the measure ${a.name} on ${home.name}, but it gives ${v.code}${v.detail ? `: ${v.detail}` : ''}. Check the formula ${a.dax}.` };
   return { status: 'done', text: `${have ? 'Updated' : 'Made'} the measure ${a.name} on ${home.name}: ${a.dax}. It gives ${formatValue(v, m.format).text}.` };
+}
+
+/** A DAX calculated column, worked out on every row of its table (as a table formula in the sheet). */
+/** The table a calculated column goes on: the one its formula reads row by row (Orders), else the main table. */
+function columnHome(a: Extract<PrepAction, { kind: 'column' }>, ctx: Ctx): Table | undefined {
+  const s = st();
+  const refs = [...a.dax.matchAll(/(?:'([^']+)'|([A-Za-z_][\w]*))\s*\[/g)].map(m => m[1] ?? m[2]);
+  return refs.map(r => s.wb.tables.find(t => t.name.toLowerCase() === r.toLowerCase() && !t.dateTable)).find((t): t is Table => !!t)
+    ?? refs.map(r => s.wb.tables.find(t => t.name.toLowerCase() === r.toLowerCase())).find((t): t is Table => !!t) ?? subjectOf(ctx);
+}
+
+function columnFormula(a: Extract<PrepAction, { kind: 'column' }>, home: Table, also: string[] = []) {
+  const s = st();
+  const lookup = (other: string) => {
+    const o = tableByName(other);
+    if (!o) return null;
+    const r = s.wb.relationships.find(x => x.fromTable === home.id && x.toTable === o.id && x.active !== false) ?? s.wb.relationships.find(x => x.fromTable === home.id && x.toTable === o.id);
+    return r ? { table: o.name, key: r.fromColumn, otherKey: r.toColumn } : null;
+  };
+  return daxColumnToFormula(a.dax, { table: home.name, headers: [...headersOf(home), ...also], lookup });
+}
+
+/** The brief's new calculated columns made together, in one recalculation of the sheet. */
+function makeColumns(acts: Extract<PrepAction, { kind: 'column' }>[], ctx: Ctx) {
+  const done = new Set<string>();
+  const byHome = new Map<string, { name: string; formula: string }[]>();
+  const names = acts.map(a => a.name);
+  for (const a of acts) {
+    const home = columnHome(a, ctx);
+    if (!home || home.big || headersOf(home).some(h => h.toLowerCase() === a.name.toLowerCase())) continue;
+    const tr = columnFormula(a, home, names);
+    if ('error' in tr) continue;
+    const list = byHome.get(home.id) ?? [];
+    list.push({ name: a.name, formula: tr.formula });
+    byHome.set(home.id, list);
+  }
+  for (const [id, cols] of byHome) if (!st().addCalculatedColumns(id, cols)) for (const c of cols) done.add(c.name.toLowerCase());
+  ctx.madeColumns = done;
+}
+
+function doColumn(a: Extract<PrepAction, { kind: 'column' }>, ctx: Ctx): PrepItem {
+  const home = columnHome(a, ctx);
+  if (!home) return { status: 'failed', text: `Make the calculated column ${a.name}: there is no table to put it on.` };
+  if (home.big) return { status: 'failed', text: `Make the calculated column ${a.name}: ${home.name} is a big table held in DuckDB; add the column with the column tools in the Data view.` };
+  const pre = ctx.madeColumns?.has(a.name.toLowerCase());
+  const headers = headersOf(home);
+  const tr = pre ? { formula: '' } : columnFormula(a, home);
+  if ('error' in tr) return { status: 'failed', text: `Make the calculated column ${a.name}: ${tr.error}.` };
+  const have = pre ? undefined : headers.find(h => h.toLowerCase() === a.name.toLowerCase());
+  let replaced = false;
+  if (have) {
+    // already there: the same formula means nothing to do; a column of the data itself is left alone
+    const recipe = (st().wb.recipes?.[home.id] ?? []).find(r => r.kind === 'calc' && r.name.toLowerCase() === a.name.toLowerCase());
+    const same = (f: string) => f.replace(/\s+/g, '').toLowerCase() === tr.formula.replace(/\s+/g, '').toLowerCase();
+    if (recipe && recipe.kind === 'calc' && same(recipe.formula)) return { status: 'same', text: `${home.name}[${have}] is already the calculated column ${a.dax}.` };
+    if (!recipe) return { status: 'same', text: `${home.name} already has a column called ${have} in its data; it is used as it is.` };
+    // a calculated column with another formula: made again from the brief's
+    const i = headers.indexOf(have);
+    const before = st().activeSheetId;
+    useStore.setState({ activeSheetId: home.sheetId });
+    st().deleteCols(home.c1 + i, 1);
+    useStore.setState({ activeSheetId: st().wb.sheets.some(x => x.id === before) ? before : home.sheetId });
+    replaced = true;
+  }
+  if (!pre) {
+    const err = st().addCalculatedColumn(home.id, a.name, tr.formula);
+    if (err) return { status: 'failed', text: `Make the calculated column ${a.name} on ${home.name}: ${err}` };
+  }
+  const vals = colValues(st().wb.tables.find(t => t.id === home.id)!, a.name);
+  const errs = vals.filter(v => isError(v));
+  if (vals.length && errs.length === vals.length) {
+    const e = errs[0] as { code: string; detail?: string };
+    return { status: 'failed', text: `Made the calculated column ${a.name} on ${home.name}, but every row gives ${e.code}${e.detail ? `: ${e.detail}` : ''}. Check the formula ${a.dax}.` };
+  }
+  const distinct = new Set(vals.filter(v => !isError(v) && v !== null && v !== '').map(v => String(v)));
+  const sample = [...distinct].slice(0, 4).join(', ');
+  return { status: 'done', text: `${replaced ? 'Remade' : 'Made'} the calculated column ${a.name} on ${home.name}: ${a.dax}. ${plural(distinct.size, 'distinct value')}${sample ? ` (such as ${sample})` : ''}${errs.length ? `; ${plural(errs.length, 'row')} give an error` : ''}.` };
 }
 
 // ── the calendar, relationships, date table, sort by ────────────────────
@@ -653,20 +773,29 @@ function doNote(a: Extract<PrepAction, { kind: 'note' }>, plan: PrepPlan): PrepI
 
 const PHASE: Record<PrepAction['kind'], number> = {
   load: 0, rename: 1, types: 2, remove: 2, removeRows: 2, summarize: 2, text: 2,
-  table: 3, calendar: 4, measure: 5, relate: 6, markDate: 6, sortBy: 6, hierarchy: 6, countAs: 7, check: 8, note: 9, unknown: 9,
+  table: 3, calendar: 4, relate: 4.5, markDate: 4.5, sortBy: 4.5, hierarchy: 4.5, column: 4.8, measure: 5, countAs: 7, check: 8, note: 9, unknown: 9,
 };
 
-/** Do every step of a brief and report on each. Null when the text is not a brief. */
-export function runPrepBrief(text: string, opts: { addToReport?: boolean; buildDashboard?: boolean } = {}): PrepReport | null {
+export interface PrepProgress { done: number; total: number; label: string }
+export interface PrepOptions { addToReport?: boolean; buildDashboard?: boolean }
+
+/** The steps of a brief, done one by one; each yield says which step comes next, so a caller can show progress. */
+function* prepSteps(text: string, opts: PrepOptions): Generator<PrepProgress, PrepReport | null> {
   const plan = isPrepBrief(text);
   if (!plan) return null;
   const startWb = st().wb, startUndo = st().undoStack;
-  const ctx: Ctx = { items: new Map(), defs: plan.steps.flatMap(s => (s.action.kind === 'table' || s.action.kind === 'measure' ? [{ name: s.action.name, dax: s.action.dax, table: s.action.kind === 'table' }] : [])) };
+  const ctx: Ctx = { items: new Map(), defs: plan.steps.flatMap(s => (s.action.kind === 'table' || s.action.kind === 'measure' || s.action.kind === 'column' ? [{ name: s.action.name, dax: s.action.dax, table: s.action.kind === 'table' }] : [])) };
   const order = plan.steps.map((s, i) => ({ s, i })).sort((a, b) => PHASE[a.s.action.kind] - PHASE[b.s.action.kind] || a.i - b.i);
+  const work = order.filter(x => x.s.action.kind !== 'note').length;
+  let n = 0;
   for (const { s, i } of order) {
     let got: PrepItem | PrepItem[];
+    if (s.action.kind !== 'note') yield { done: n++, total: work, label: describeAction(s.action) };
     try {
       const a = s.action;
+      // the brief's columns, then its measures, are each made in one go before they are reported one by one
+      if (a.kind === 'column' && !ctx.madeColumns) makeColumns(plan.steps.flatMap(x => (x.action.kind === 'column' ? [x.action] : [])), ctx);
+      if (a.kind === 'measure' && !ctx.madeMeasures) makeMeasures(plan.steps.flatMap(x => (x.action.kind === 'measure' ? [x.action] : [])), ctx);
       switch (a.kind) {
         case 'load': got = doLoad(a, ctx); break;
         case 'rename': got = doRename(a, ctx); break;
@@ -679,6 +808,7 @@ export function runPrepBrief(text: string, opts: { addToReport?: boolean; buildD
         case 'table': got = doTable(a); break;
         case 'calendar': got = doCalendar(a, ctx); break;
         case 'measure': got = doMeasure(a, ctx); break;
+        case 'column': got = doColumn(a, ctx); break;
         case 'relate': got = doRelate(a, ctx); break;
         case 'markDate': got = doMarkDate(a); break;
         case 'sortBy': got = doSortBy(a, ctx); break;
@@ -696,6 +826,7 @@ export function runPrepBrief(text: string, opts: { addToReport?: boolean; buildD
   const report: PrepReport = { items, lines: [], done: items.filter(x => x.status === 'done').length, failed: items.filter(x => x.status === 'failed').length };
   report.lines = reportLines(report);
   if (opts.buildDashboard !== false) {
+    yield { done: work, total: work, label: 'Building the dashboard pages' };
     const built = buildBriefDashboard();
     if (built) {
       report.lines.push(`Created user-specified analytics dashboard pages: ${built.pages.join(', ')}.`);
@@ -714,6 +845,27 @@ export function runPrepBrief(text: string, opts: { addToReport?: boolean; buildD
   lastReport = report;
   return report;
 }
+
+/** Do every step of a brief and report on each. Null when the text is not a brief. */
+export function runPrepBrief(text: string, opts: PrepOptions = {}): PrepReport | null {
+  const it = prepSteps(text, opts);
+  for (;;) { const r = it.next(); if (r.done) return r.value; }
+}
+
+/** The same, letting the screen redraw between steps so a progress bar can follow along. */
+export async function runPrepBriefAsync(text: string, opts: PrepOptions = {}, onProgress?: (p: PrepProgress) => void): Promise<PrepReport | null> {
+  const it = prepSteps(text, opts);
+  let last = 0;
+  for (;;) {
+    const r = it.next();
+    if (r.done) return r.value;
+    onProgress?.(r.value);
+    // give the screen a moment now and then, not after every step (that would slow a long brief down)
+    if (Date.now() - last > 60) { await nextFrame(); last = Date.now(); }
+  }
+}
+
+export const nextFrame = () => new Promise<void>(r => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(() => setTimeout(r, 0)) : setTimeout(r, 0)));
 
 let lastReport: PrepReport | null = null;
 /** The report of the last brief that ran (for "Add to report"). */
@@ -864,12 +1016,8 @@ export function buildBriefDashboard(): { pages: string[] } | null {
   const isHr = hs.some(h => /attrition|department|job\s*role|dateofjoining|dateofliving|tenure|employee/i.test(h));
   if (isHr) {
     const ensureM = (name: string, formula: string, format?: string): Measure => {
-      let m = s.wb.measures.find(x => x.name.toLowerCase() === name.toLowerCase());
-      if (!m) {
-        m = { id: newId('ms'), name, tableId: ordersT.id, formula, format };
-        s.addMeasure(m);
-      }
-      return m;
+      // addMeasure gives the measure its own id: the visuals must point at that one
+      return st().wb.measures.find(x => x.name.toLowerCase() === name.toLowerCase()) ?? st().addMeasure({ name, tableId: ordersT.id, formula, format });
     };
 
     const deptCol = col('Department');
@@ -944,12 +1092,20 @@ export function buildBriefDashboard(): { pages: string[] } | null {
       }] : []),
     ];
 
+    // the scenario on the card is worked out from the data: leavers in the biggest department, 10% more of them, at a stated cost each
+    const COST_EACH = 25000;
+    const bigDept = deptCol ? (() => { const c = new Map<string, number>(); const i = hs.indexOf(deptCol); for (const v of ds!.cols[i]) if (typeof v === 'string') c.set(v, (c.get(v) ?? 0) + 1); return [...c.entries()].sort((a, b) => b[1] - a[1])[0]?.[0]; })() : undefined;
+    const salesDept = deptCol ? (ds!.cols[hs.indexOf(deptCol)].find(v => typeof v === 'string' && /^sales$/i.test(v)) as string | undefined) ?? bigDept : undefined;
+    const leftThere = Number(st().model.evalMeasure(attritionCountM, salesDept && deptCol ? [{ field: { table: ordersT.id, column: deptCol }, values: [salesDept] }] : [])) || 0;
+    const extraLeavers = Math.round(leftThere * 0.1);
+    const scenarioText = `${salesDept ? `${salesDept}: ` : ''}${leftThere.toLocaleString('en-US')} leavers today; 10% more is about ${extraLeavers.toLocaleString('en-US')} more departures, about ${(extraLeavers * COST_EACH).toLocaleString('en-US')} at an assumed ${COST_EACH.toLocaleString('en-US')} per departure (illustrative; the data has no cost field).`;
+
     // Page 3: What-If Scenario & Executive Report
     const p3Visuals: Visual[] = [
       {
         id: newId('vz'), type: 'card' as VisualType, title: 'What-If Scenario: +10% Sales Attrition Cost Impact', layout: { x: 0, y: 0, w: 6, h: 3 },
         category: [], values: [{ measure: attritionCountM.id }], filters: [],
-        format: { text: 'Projected Departure Cost: $250,000 (Based on illustrative assumption of $25,000 cost per departure)' }
+        format: { text: scenarioText }
       },
       ...(deptCol ? [{
         id: newId('vz'), type: 'bar' as VisualType, title: 'Baseline vs Scenario Projected Headcount by Department', layout: { x: 6, y: 0, w: 6, h: 5 },
@@ -962,7 +1118,7 @@ export function buildBriefDashboard(): { pages: string[] } | null {
           text: `EXECUTIVE WORKFORCE & ATTRITION REPORT\n` +
             `• High-Risk Attrition Segments: Early-tenure employees (<2 years) coupled with OverTime and lower engagement show elevated departure probability.\n` +
             `• Compensation & Pay Equity: Monitored salary distribution across departments and gender roles to ensure equitable progression.\n` +
-            `• What-If Scenario Analysis: An illustrative 10% increase in departure rate carries an estimated impact of ~$25,000 per departure in recruiting and training overhead.\n` +
+            `• What-If Scenario Analysis: ${scenarioText}\n` +
             `• Actionable Recommendations: Implement early-tenure mentorship checkpoints, rebalance overtime workloads, and institutionalize data-backed career progression milestones.`
         }
       }
@@ -991,12 +1147,7 @@ export function buildBriefDashboard(): { pages: string[] } | null {
   if (!numCols.length && !catCols.length) return null;
 
   const ensureM = (name: string, formula: string, format?: string): Measure => {
-    let m = s.wb.measures.find(x => x.name.toLowerCase() === name.toLowerCase());
-    if (!m) {
-      m = { id: newId('ms'), name, tableId: ordersT.id, formula, format };
-      s.addMeasure(m);
-    }
-    return m;
+    return st().wb.measures.find(x => x.name.toLowerCase() === name.toLowerCase()) ?? st().addMeasure({ name, tableId: ordersT.id, formula, format });
   };
 
   const m1 = numCols[0] ? ensureM(`Total ${numCols[0]}`, `SUM(${ordersT.name}[${numCols[0]}])`, '#,##0') : ensureM('Record Count', `COUNTROWS(${ordersT.name})`, '#,##0');
