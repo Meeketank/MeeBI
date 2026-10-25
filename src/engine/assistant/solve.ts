@@ -294,7 +294,7 @@ function solveRate(p: Plan, model: Model): Reply | null {
   const overall = left / all;
   if (!p.dim) {
     const base = p.filters.length ? num(model.fieldValue(count, [yes])) / num(model.fieldValue(count, [])) : NaN;
-    return reply(`The ${rt.label}${scope} is ${pct(overall)}: ${fmt(model, count, left)} of ${fmt(model, count, all)} left.`,
+    return reply(`The ${rt.label}${scope} is ${pct(overall)}: ${fmt(model, count, left)} of ${fmt(model, count, all)} ${rt.verb ?? 'left'}.`,
       isFinite(base) ? [`Across everyone it is ${pct(base)}, so this is ${overall >= base ? 'higher' : 'lower'}.`] : [], { type: 'card', category: [], values: [count], filters: [...p.filters, yes], format: {}, title: '' });
   }
   const dim = p.dim;

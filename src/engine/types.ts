@@ -332,6 +332,8 @@ export interface Macro {
 export interface Table {
   id: string;
   name: string;            // used in structured refs: Sales[Revenue]
+  /** names the table had before it was renamed, so a request that still uses an old name finds it */
+  formerNames?: string[];
   sheetId: string;
   headerRow: number;
   c1: number;

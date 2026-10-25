@@ -25,6 +25,7 @@ import { answerMeasures, MAKE_VERB } from './measureAsk';
 import { answerSpec } from './pageSpec';
 import { deepen } from './deepen';
 import { aboutBlanks } from './blanks';
+import { unknownMetric, whichDate, renameAsk, describeSchemaAsk } from './clarify';
 
 export type { Reply, PageSeen, Turn, SeenVisual, Topic, AskContext } from './types';
 export { readVisual } from './charts';
@@ -46,6 +47,12 @@ export function converse(question: string, model: Model, ctx: AskContext = {}): 
   // a page (or pages) described one visual a line: built as written, not charted again
   const spec = answerSpec(asked, model);
   if (spec) return spec;
+  // "describe the schema", "what columns are there": the model as read, facts kept apart from assumptions
+  const schema = describeSchemaAsk(asked, model);
+  if (schema) return schema;
+  // "rename the table to SaaS": which table, checked against the model (asked back when there are several)
+  const rename = renameAsk(asked, model);
+  if (rename) return rename;
   // "create a composite Engagement Index combining A, B and C": a calculated column, or which columns are missing
   const index = compositeIndex(asked, model);
   if (index) return index;
@@ -56,6 +63,15 @@ export function converse(question: string, model: Model, ctx: AskContext = {}): 
   const bare = bareChartQuestion(asked, model);
   if (bare) { const r = converse(bare.question, model, { ...ctx, history: [] }); if (r) { r.points = [bare.picked, ...r.points]; return r; } }
   const last = [...(ctx.history ?? [])].reverse().find(t => t.reply.topic)?.reply.topic;
+  // before answering, the things a guess would get wrong: a number the data does not have under that
+  // name, and a time question on a table with several dates of different meaning (asked back, with the
+  // real column names as choices; a choice carries on with the same question)
+  const pendingChoice = [...(ctx.history ?? [])].reverse()[0]?.reply.choices?.length;
+  if (!pendingChoice && !(last && isFollowUp(tidy, model))) {
+    const plan0 = (() => { try { return readPlan(tidy, model); } catch { return null; } })();
+    const ask = unknownMetric(asked, plan0, model) ?? whichDate(asked, plan0, model);
+    if (ask) return ask;
+  }
   const routed = route(asked, tidy, model, ctx, last);
   if (!routed) return null;
   // "show it as a pie chart" after a list: the chart is of the last answer's numbers

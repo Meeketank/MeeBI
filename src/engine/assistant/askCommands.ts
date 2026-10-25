@@ -14,6 +14,7 @@ import type { VisualType } from '../types';
 import type { Reply } from './types';
 import type { Build, BuildVisual } from './measureAsk';
 import { chartNamed } from './measureAsk';
+import { profileWorkbook } from '../understand';
 import { colRef, tableRef } from '../quickMeasures';
 import { derivedFormula } from '../derivedField';
 import { daxFromEnglish } from '../daxFromEnglish';
@@ -174,21 +175,29 @@ const SAY: Partial<Record<VisualType, string>> = {
 };
 
 /** The number column people would most want shown ("Sales", "grade", "MonthlyIncome"), or none (then rows are counted). */
-function measureColumns(ds: Dataset): string[] {
+function measureColumns(ds: Dataset, model?: Model): string[] {
+  // the schema profile ranks the amounts (revenue before costs, money before counts) and leaves out identifiers
+  const prof = model ? profileWorkbook(model).find(p => p.table.id === ds.table.id) : undefined;
+  if (prof?.measures.length) return prof.measures.filter(m => !m.binary && m.kind !== 'year').map(m => m.name);
   const nums = ds.headers.filter((h, c) => ds.types[c] === 'number' && !/\b(?:id|code|zip|postal|row|number|no|year|month|day|date|lat|lon|latitude|longitude)\b|_id$|id$|number$|date$/i.test(h));
   const pref = [/sales|revenue|amount|turnover/i, /profit|margin/i, /grade|score|marks?|result/i, /income|salary|pay|cost|price|value/i, /quantity|units|count|hours/i];
   const rank = (h: string) => { const i = pref.findIndex(re => re.test(h)); return i < 0 ? pref.length : i; };
   return [...nums].sort((a, b) => rank(a) - rank(b));
 }
-const mainMeasure = (ds: Dataset) => measureColumns(ds)[0];
+const mainMeasure = (ds: Dataset, model?: Model) => measureColumns(ds, model)[0];
+/** A chart word with no kind ("make a chart", "plot something", "give me a visual"). */
+const ANY_CHART = /\b(?:chart|graph|plot|visual|visualisation|visualization|diagram)s?\b/i;
 
 /** "Make a composite tree chart": the same request with a measure and fields that suit the chart, or null when the request names its own. */
 export function bareChartQuestion(asked: string, model: Model): { question: string; picked: string } | null {
   if (!/\b(?:make|create|build|add|draw|plot|show|give|generate|insert|put|want|need)\b/i.test(asked)) return null;
   // "show it as a pie chart", "make that a treemap": the last answer, drawn again, not a new chart
   if (/\b(?:it|this|that|them|these|those|same|above|previous|last|again|instead)\b/i.test(asked)) return null;
-  const type: VisualType | undefined = TREE_WORDS.test(asked) ? 'decomposition' : chartNamed(asked);
-  if (!type || type === 'slicer' || type === 'keyInfluencers' || type === 'filledMap' || type === 'map') return null;
+  let type: VisualType | undefined = TREE_WORDS.test(asked) ? 'decomposition' : chartNamed(asked);
+  // a chart of no named kind is made only when asked to make one, never for a question about a chart ("what does the chart show")
+  const anyKind = !type && ANY_CHART.test(asked) && /\b(?:make|create|build|draw|plot|generate|insert|design|give\s+me|i\s+(?:want|need))\b/i.test(asked) && !/^\s*(?:what|which|why|how|explain|describe|tell|summari[sz]e)\b/i.test(asked);
+  if (!type && !anyKind) return null;
+  if (type === 'slicer' || type === 'keyInfluencers' || type === 'filledMap' || type === 'map') return null;
   const tables = dataTables(model);
   if (!tables.length) return null;
   // the request names a column or a measure: the readers take it from there
@@ -198,18 +207,24 @@ export function bareChartQuestion(asked: string, model: Model): { question: stri
   for (const m of model.wb.measures) if (key(m.name).length >= 3 && said.includes(key(m.name))) return null;
   if (/\b(?:sales|profit|revenue|count|number|total|average|avg|sum|share|percent|growth|trend|attrition|headcount)\b/i.test(asked)) return null;
   const ds = [...tables].sort((a, b) => b.rowCount - a.rowCount)[0];
-  const value = mainMeasure(ds);
+  const value = mainMeasure(ds, model);
   const what = value ? `total ${value}` : 'number of rows';
   const dims: string[] = [];
   for (let i = 0; i < 4; i++) { const g = groupColumn(ds, dims); if (!g) break; dims.push(g); }
   const date = ds.headers.find((_, c) => ds.types[c] === 'date');
+  // "make a chart": the kind that suits the data, a column chart over the best split, else a line over time
+  if (!type) type = dims[0] ? 'column' : date ? 'line' : 'card';
+  // a second number that can be added up (a total of ages or of days waited would mean nothing)
+  const sumsOf = profileWorkbook(model).find(p => p.table.id === ds.table.id)?.sums.filter(m => !m.binary).map(m => m.name);
+  const other = (sumsOf ?? measureColumns(ds, model)).find(h => h !== value);
   let question: string;
   if (type === 'line' || type === 'area') question = date ? `show ${what} by month of ${date} as a ${SAY[type]}` : dims[0] ? `show ${what} by ${dims[0]} as a ${SAY[type]}` : '';
   else if (type === 'card' || type === 'gauge' || type === 'kpi' || type === 'multiCard') question = `show ${what} as a ${SAY[type]}`;
   else if (type === 'decomposition') question = dims.length ? `show ${what} by ${dims.slice(0, 3).join(' and ')} as a decomposition tree` : '';
   else if (type === 'matrix' || type === 'heatmap' || type === 'stackedColumn' || type === 'stackedBar' || type === 'ribbon') question = dims.length >= 2 ? `show ${what} by ${dims[0]} and ${dims[1]} as a ${SAY[type]}` : dims[0] ? `show ${what} by ${dims[0]} as a ${SAY[type]}` : '';
+  // a combo (composite) chart: two numbers on one chart, the main one as columns and a second as a line
+  else if (type === 'combo' || type === 'comboStacked') question = (dims[0] || date) ? `show ${what} and ${other ? `total ${other}` : 'number of rows'} by ${date ? `month of ${date}` : dims[0]} as a combo chart` : '';
   else if (type === 'scatter') {
-    const other = measureColumns(ds).find(h => h !== value);
     // one dot per member of a column with enough members to show a pattern
     const many = ds.headers.filter((h, c) => ds.types[c] === 'text' && !/\b(?:id|code|email|phone)\b|_id$|id$/i.test(h)).map(h => ({ h, n: new Set(ds.cols[ds.colIndex.get(h) ?? ds.headers.indexOf(h)].filter(v => !blank(v)).map(String)).size })).filter(x => x.n >= 5 && x.n <= 60).sort((a, b) => b.n - a.n)[0]?.h ?? dims[0];
     if (many) dims.splice(0, dims.length, many);
@@ -217,6 +232,10 @@ export function bareChartQuestion(asked: string, model: Model): { question: stri
   } else question = dims[0] ? `show ${what} by ${dims[0]} as a ${SAY[type] ?? 'chart'}` : '';
   if (!question) return null;
   const two = ['matrix', 'heatmap', 'stackedColumn', 'stackedBar', 'ribbon'].includes(type);
+  if (type === 'combo' || type === 'comboStacked') {
+    const second = other ?? 'number of rows';
+    return { question, picked: `You did not say what to show, so the combo chart shows ${what} as columns and ${second.startsWith('number') ? second : `total ${second}`} as a line, by ${date ? `month of ${date}` : dims[0]}. Name the numbers or fields to change it, for example "make a combo chart of ${value ?? 'count'} and ${other ?? 'count'} by ${dims[0] ?? 'category'}".` };
+  }
   const fields = type === 'decomposition' ? dims.slice(0, 3) : type === 'line' || type === 'area' ? [date ?? dims[0]] : type === 'card' || type === 'gauge' || type === 'kpi' || type === 'multiCard' ? [] : dims.slice(0, two ? 2 : 1);
   return { question, picked: `You did not say what to show, so the ${SAY[type] ?? 'chart'} shows ${what}${fields.filter(Boolean).length ? ` by ${listOf(fields.filter(Boolean) as string[])}` : ''}. Name a measure or fields to change it, for example "make a ${SAY[type] ?? 'chart'} of ${value ?? 'count'} by ${dims[1] ?? dims[0] ?? 'category'}".` };
 }

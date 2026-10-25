@@ -19,6 +19,8 @@ import { asksForRecords, isRowCount, labelColumn } from './records';
 import { bigColumnTotals, bigTotalsVersion } from '../bigStats';
 import { conceptsOfName, SYNONYMS } from '../analyst/frame';
 import { lookupLemma, areSynonyms } from '../dictionary';
+import { wordsOf, sameWord } from '../resolveNames';
+import { snapshotOf } from '../schemaInspect';
 
 export type Op = 'value' | 'rank' | 'share' | 'trend' | 'compare' | 'growth' | 'correlate' | 'breakdown';
 
@@ -53,7 +55,7 @@ export interface Plan {
   /** a condition on each group, not on the rows: "departments with more than 500 employees", "regions whose average sales is above 1000" */
   having?: { value: FieldRef; op: 'gt' | 'gte' | 'lt' | 'lte'; n: number; said: string };
   /** a rate of the rows that have one value: "attrition rate" is the share of people whose Attrition is Yes */
-  rate?: { field: FieldRef; key: string; label: string };
+  rate?: { field: FieldRef; key: string; label: string; verb?: string };
   /** a word that fits several headings ("experience"): which one is for the person to say */
   choose?: { said: string; options: FieldRef[]; asks: string[] };
 }
@@ -125,7 +127,7 @@ export function mainDate(model: Model, tableId: string, tokensOrQuestion?: strin
         const isEntityWord = tableWords.has(cw) || tableWords.has(cwLemma);
         for (const qt of qTokens) {
           const qtLemma = lookupLemma(qt) ?? qt;
-          if (qt === cw || qtLemma === cwLemma) {
+          if (qt === cw || qtLemma === cwLemma || sameWord(qt, cw)) {
             score += isEntityWord ? 5 : 30;
           } else if (areSynonyms(qt, cw)) {
             score += isEntityWord ? 5 : 25;
@@ -759,7 +761,15 @@ export function readPlan(asked: string, model: Model): Plan | null {
       const cols = new Set(amb.p.alts!.map(a => a.column));
       const used = [...values, ...(dim ? [dim] : [])].some(v => v.column && cols.has(v.column) && v.table === amb.p.ref.table);
       const settled = filters.some(f => cols.has(f.field.column ?? ''));
-      if (used && !settled) {
+      // the word as typed is a whole word of one heading only ("units" in units_shipped, while unit_cost has "unit"): that one
+      const typed = tokens.slice(amb.start, amb.end).map(w => w.toLowerCase());
+      const whole = amb.p.alts!.filter(a => typed.every(w => wordsOf(a.column ?? '').includes(w)));
+      if (used && !settled && whole.length === 1 && amb.p.alts!.length > 1) {
+        const pickCol = whole[0].column;
+        const swap = (f: FieldRef): FieldRef => (f.column && cols.has(f.column) && f.table === amb.p.ref.table ? { ...f, column: pickCol } : f);
+        values.splice(0, values.length, ...values.map(swap));
+        if (dim) dim = swap(dim);
+      } else if (used && !settled) {
         const said = tokens.slice(amb.start, amb.end);
         const re = new RegExp(`\\b${said.map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\W+')}\\w*`, 'i');
         const asks = amb.p.alts!.map(a => (re.test(question) ? question.replace(re, a.column!) : `${question} (${a.column})`).replace(/\s+/g, ' ').trim());
@@ -783,6 +793,57 @@ export function readPlan(asked: string, model: Model): Plan | null {
       if (dim && op !== 'rank') op = 'breakdown';
       if (!dim) op = 'value';
       if (dim && /^(PerformanceRating|.*rating)$/i.test(dim.column ?? '') && !/\brating\b/i.test(q)) dim = undefined;
+    }
+  }
+  // "readmission rate by department", "share of churned": the share of rows whose yes/no column is yes,
+  // for any such column whose name the word is a form of (Readmitted, Churned, Is Fraud)
+  if (!rate && prof) {
+    const rm = /\b([a-z][a-z-]{3,})\s+(?:rate|rates|%|percent(?:age)?|ratio|share)\b|\b(?:rate|percent(?:age)?|share|proportion|%)\s+(?:of\s+)?(?:the\s+)?([a-z][a-z-]{3,})\b/i.exec(q);
+    const word = rm ? (rm[1] ?? rm[2]).toLowerCase() : '';
+    const flag = word && !/^(the|this|that|what|which|growth|interest|tax|conversion|click|error|exchange|bill|hourly|daily|unit)$/.test(word)
+      ? prof.columns.find(c => c.role === 'flag' && c.flagValue !== undefined && wordsOf(c.name).some(w => sameWord(w, word))) : undefined;
+    if (flag) {
+      const fv = distinctValues(model, { table, column: flag.name }, [], 10).find(v => v.label.trim().toLowerCase() === String(flag.flagValue).trim().toLowerCase());
+      if (fv) {
+        const said = /^(yes|true|y|1)$/i.test(fv.label) ? `are ${flag.name}` : `are ${fv.label}`;
+        rate = { field: { table, column: flag.name }, key: fv.key, label: `${word} rate`, verb: said };
+        for (let i = filters.length - 1; i >= 0; i--) if (filters[i].field.column === flag.name) filters.splice(i, 1);
+        values.splice(0, values.length, { table, column: prof.countCol.name, agg: 'count', label: `${word} rate` });
+        assumedValue = false; records = undefined; having = undefined;
+        if (dim && (dim.column === flag.name)) dim = undefined;
+        if (dim && op !== 'rank') op = 'breakdown';
+        if (!dim) op = 'value';
+      }
+    }
+  }
+  // "admissions per month", "orders by year", "signups each month": no number named, and the noun is the
+  // thing a date or an identifier records, so the answer counts them (distinct ids, else rows), never the main amount
+  if (assumedValue && prof && !rate) {
+    const nouns = q.split(/[^a-z0-9]+/).filter(w => w.length >= 5 && /s$/.test(w) && !/^(sales|totals?|values?|amounts?|trends?|months?|years?|weeks?|days?|quarters?|numbers?|items?|things?|details?|results?|figures?|charts?|graphs?|basis|analysis|status|is|this|across)$/.test(w));
+    const idHit = prof.columns.find(c => (c.role === 'id' || /\b(?:id|no|number|code|ref)\b/i.test(c.name)) && nouns.some(nn => wordsOf(c.name).filter(w => !/^(id|no|number|code|ref|key)$/.test(w)).some(w => sameWord(w, nn))));
+    const dateHit = !idHit ? prof.columns.find(c => c.type === 'date' && nouns.some(nn => wordsOf(c.name).filter(w => !/^(date|on|at|time|day)$/.test(w)).some(w => sameWord(w, nn)))) : undefined;
+    const noun = nouns.find(nn => (idHit && wordsOf(idHit.name).some(w => sameWord(w, nn))) || (dateHit && wordsOf(dateHit.name).some(w => sameWord(w, nn))));
+    if (noun && (idHit || dateHit) && (dim?.dateLevel || op === 'trend' || dim || /\b(per|each|every|by)\b/.test(q))) {
+      const repeats = idHit ? (colProfile({ table, column: idHit.name })?.distinct ?? 0) < prof.rows : false;
+      values.splice(0, values.length, idHit && repeats ? { table, column: idHit.name, agg: 'countDistinct', label: `number of ${noun}` } : { table, column: (idHit ?? prof.countCol).name, agg: 'count', label: `number of ${noun}` });
+      assumedValue = false;
+      // "admissions per month": the months of the date that names them
+      if (dateHit && dim?.dateLevel && dim.column !== dateHit.name) dim = { ...dim, column: dateHit.name };
+    }
+  }
+  // a balance on a snapshot table (an account's closing balance each month): added up across dates it
+  // counts the same money several times, so without a split by that date the total is the latest date's
+  if (prof) {
+    const snap = snapshotOf(model, table);
+    const semi = snap ? values.filter(v => v.column && v.agg !== 'avg' && v.agg !== 'count' && v.agg !== 'countDistinct' && snap.semi.includes(v.column)) : [];
+    const byDate = dim?.column === snap?.date || compare?.field.column === snap?.date || periods?.field.column === snap?.date;
+    if (snap && semi.length && !byDate && !filters.some(f => f.field.column === snap.date)) {
+      const span = dateSpan(model, { table, column: snap.date });
+      if (span) {
+        filters.push({ field: { table, column: snap.date }, op: 'between', value: String(span[1]), value2: String(span[1]) });
+        const p1 = serialToParts(span[1]);
+        scope.push(`the latest ${snap.date}, ${p1.d} ${MON3[p1.m - 1]} ${p1.y} (a balance is not added up across dates)`);
+      }
     }
   }
   if (having && dim && op !== 'rank') { op = 'breakdown'; records = undefined; }
