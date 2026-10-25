@@ -8,6 +8,8 @@ import { profileWorkbook, type ColumnProfile } from '../../engine/understand';
 import { MiniDashboard } from '../report/Recommend';
 import { packLayout } from '../../engine/recommend';
 import { bigTotalsVersion } from '../../engine/bigStats';
+import { framesOf } from '../../engine/analyst/frame';
+import { blankMeanings } from '../../engine/analyst/blanks';
 import { newId } from '../../engine/address';
 import type { Visual } from '../../engine/types';
 
@@ -104,6 +106,11 @@ function DataUnderstanding() {
   const profiles = useMemo(() => profileWorkbook(model), [model, gen, wb.tables, bigTotalsVersion()]); // eslint-disable-line react-hooks/exhaustive-deps
   const [open, setOpen] = useState(false);
   const p = profiles[0] && [...profiles].sort((a, b) => b.rows - a.rows)[0];
+  // what the blank cells of the main table mean (a blank leaving date is a current employee)
+  const blankReads = useMemo(() => {
+    if (!p) return [];
+    try { const f = framesOf(model).find(x => x.profile === p); return f ? blankMeanings(f) : []; } catch { return []; }
+  }, [p, model]);
   if (!p) return null;
   const names = (cs: ColumnProfile[]) => cs.map(c => c.name.trim()).join(', ');
   const groups: [string, ColumnProfile[]][] = [
@@ -122,6 +129,11 @@ function DataUnderstanding() {
               {groups.filter(([, cs]) => cs.length).map(([label, cs]) => (
                 <div key={label} className="contents"><dt className="font-medium text-slate-600">{label}</dt><dd className="text-slate-800" title={cs.map(c => `${c.name.trim()}: ${c.note}`).join('\n')}>{names(cs)}</dd></div>
               ))}
+              {blankReads.length > 0 && (
+                <div className="contents"><dt className="font-medium text-slate-600">Blank cells mean</dt><dd className="text-slate-800">
+                  <ul className="space-y-0.5">{blankReads.slice(0, 8).map(m => <li key={m.column} title={[m.why, ...m.evidence].join('\n')}><span className="font-medium">{m.column.trim()}</span>: {m.meaning} <span className="text-xs text-slate-500">({m.blanks.toLocaleString()} blank, {m.confidence === 'low' ? 'unsure' : `${m.confidence} confidence`})</span></li>)}</ul>
+                </dd></div>
+              )}
             </dl>
           )}
         </div>

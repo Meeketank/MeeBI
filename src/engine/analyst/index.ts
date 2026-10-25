@@ -12,6 +12,7 @@ import { answerFact } from './facts';
 import { answerStructure } from './structure';
 import { readQuestion } from '../vocabulary';
 import { sampleNote } from '../bigStats';
+import { blankMeanings, blankNote } from './blanks';
 import type { Analysis, Lacking } from './types';
 
 export type { Analysis, Lacking, ResultTable, Cell } from './types';
@@ -135,6 +136,17 @@ export function analyze(question: string, model: Model): AnalystResult | null {
   for (const a of out.analyses) {
     const note = sampleNote(frames.find(f => f.name === a.table)?.sample);
     if (note && !a.assumptions.includes(note)) a.assumptions.unshift(note);
+  }
+  // an answer built on a column with blanks says how those blanks were read (a blank leaving date is a current employee)
+  for (const a of out.analyses) {
+    if (a.intent === 'check') continue;
+    const f = frames.find(x => x.name === a.table);
+    if (!f) continue;
+    let ms: ReturnType<typeof blankMeanings>;
+    try { ms = blankMeanings(f); } catch { continue; }
+    const usedCols = new Set(a.used.map(u => u.column));
+    const notes = ms.filter(m => usedCols.has(m.column) && m.kind !== 'missing' && m.blanks >= Math.max(2, f.n * 0.01)).slice(0, 2).map(blankNote);
+    for (const n of notes) if (!a.assumptions.includes(n)) a.assumptions.push(n);
   }
   return out.analyses.length || out.lacking.length ? out : null;
 }
