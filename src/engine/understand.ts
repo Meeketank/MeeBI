@@ -86,7 +86,7 @@ const ID_INSIDE = /\b(id|code|uuid|guid|sku|phone|mobile|email)\b|[a-z](ID|Id|No
 
 /** A heading that names an identifier (Employee Id, Order No, Phone…): never something to add up. */
 export function isIdName(name: string): boolean { const n = name.trim(); return ID_NAME.test(n) || ID_INSIDE.test(n); }
-const MONEY = /revenue|sales|amount|amt|price|cost|profit|income|spend|payable|receivable|balance|salary|fee|fees|budget|gmv|margin|value|ctc|pay|wage|invoice|billing|bill\b|turnover|expense|tax|discount amount|net|gross|₹|\$|€|£|inr|usd|eur/i;
+const MONEY = /\b(?:mrr|arr|acv|tcv|aov|ltv|clv|arpu|arpa|cogs|opex|capex|ebitda)\b|revenue|sales|amount|amt|price|cost|profit|income|spend|payable|receivable|balance|salary|fee|fees|budget|gmv|margin|value|ctc|pay|wage|invoice|billing|bill\b|turnover|expense|tax|discount amount|net|gross|₹|\$|€|£|inr|usd|eur/i;
 const DURATION = /aging|ageing|\bage\b|days|day count|duration|tenure|experience|\byrs?\b|\byears\b|\bmonths\b|\bweeks\b|elapsed|remaining|lead\s*time|tat|turn\s*around|delay|overdue|hours|hrs|minutes|mins|time to|cycle time|wait/i;
 const RATE = /rate|price|per\b|unit cost|unit price|avg|average|mean|ratio|score|rating|grade point|gpa|points|goals|likes|views|followers|popularity|stars|runtime|percent|pct|%|index|temperature|temp\b|speed|weight|height|size|latitude|longitude|lat\b|lng\b|long\b/i;
 const QUANTITY = /qty|quantity|units|count|number of|no\. of|#|orders|items|pieces|pcs|headcount|positions|openings|open\b|offered|offers|joined|hired|sold|visits|clicks|tickets|calls|leads|stock|inventory|seats|episodes|matches|games|tracks|songs|papers|citations/i;
@@ -211,7 +211,9 @@ export function profileColumn(name: string, index: number, type: ColType, col: V
     const binary = allInts && min >= 0 && max <= 1 && distinct === 2;
     if (binary) return say('measure', `a 0/1 marker: the total counts the ${n.toLowerCase()} rows and the average is a rate`, { ...extra, agg: 'sum', kind: 'quantity', binary: true });
     let kind: NumberKind = 'number';
-    if (/%|percent|pct|share|ratio/i.test(n) || (max <= 1.0001 && min >= -1 && fewInts && /rate|margin|growth|yield|discount/i.test(n))) kind = 'percent';
+    if (/%|percent|pct|share|ratio|\b(?:ctr|cvr|roi|roas|apr|apy|nps)\b/i.test(n) || (max <= 1.0001 && min >= -1 && fewInts && /rate|margin|growth|yield|discount/i.test(n))) kind = 'percent';
+    // every value a fraction between 0 and 1 (0.034, 0.12): a ratio, whatever its heading, unless the heading says it is an amount
+    else if (max <= 1.0001 && min >= 0 && fewInts && distinct >= 5 && !MONEY.test(n) && !QUANTITY.test(n) && !DURATION.test(n) && !/weight|lat|lon|prob|score/i.test(n)) kind = 'percent';
     else if (DURATION.test(n)) kind = 'duration';
     else if (MONEY.test(n) && !RATE.test(n)) kind = 'money';
     else if (RATE.test(n)) kind = 'rate';
@@ -305,6 +307,15 @@ function subjectOf(t: Table, cols: ColumnProfile[], sheetName?: string): { one: 
   return { one: 'row', many: 'rows' };
 }
 
+/** Among amounts, what a business reads first: what comes in (revenue), then what is left (profit), then plain amounts, then what goes out (costs). */
+export function amountRank(name: string): number {
+  const n = words(name);
+  if (/revenue|sales|turnover|income|\b(?:mrr|arr|acv|tcv|gmv|bookings?|billings?)\b/i.test(n)) return 3;
+  if (/profit|margin|earnings|ebitda/i.test(n)) return 2;
+  if (/cost|expense|spend|tax|fee|discount|freight|shipping|cogs|opex|capex/i.test(n)) return 0;
+  return 1;
+}
+
 const KIND_RANK: Record<NumberKind, number> = { money: 6, quantity: 4, duration: 5, rate: 3, percent: 3, score: 2, number: 1, year: 0 };
 
 /** Profile one table of the data model. `now` is the date serial used for "overdue" (defaults to today). */
@@ -344,7 +355,7 @@ export function profileTable(model: Model, t: Table, now?: number): TableProfile
   const sheetName = model.wb.sheets.find(s => s.id === t.sheetId)?.name;
   const subject = subjectOf(t, columns, sheetName);
   const by = (role: ColumnRole) => columns.filter(c => c.role === role);
-  const measures = by('measure').filter(c => c.geo !== 'lat' && c.geo !== 'lon').sort((a, b) => (KIND_RANK[b.kind ?? 'number'] - KIND_RANK[a.kind ?? 'number']) || (b.fillRate - a.fillRate) || Math.abs(b.sum ?? 0) - Math.abs(a.sum ?? 0));
+  const measures = by('measure').filter(c => c.geo !== 'lat' && c.geo !== 'lon').sort((a, b) => (KIND_RANK[b.kind ?? 'number'] - KIND_RANK[a.kind ?? 'number']) || (amountRank(b.name) - amountRank(a.name)) || (b.fillRate - a.fillRate) || Math.abs(b.sum ?? 0) - Math.abs(a.sum ?? 0));
   const isExitOrEndDate = (d: ColumnProfile) => d.dateMeaning === 'end' || /(exit|leav|terminat|resign|depart|separat|churn|closed?|end)/i.test(d.name);
   const dates = by('date').filter(d => d.fillRate >= 0.3 || isExitOrEndDate(d)).sort((a, b) => dateScore(b) - dateScore(a));
   const flags = by('flag').filter(f => f.topShare < 0.97).sort((a, b) => b.useful - a.useful);

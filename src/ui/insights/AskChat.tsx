@@ -14,7 +14,15 @@ import { VisualBody } from '../report/VisualBody';
 import { effectiveFilters, visualQueryInput } from '../report/visualData';
 import { runQuery } from '../../engine/query';
 import { AnalysisAnswer, LackingNote, AnswerChart, ResultGrid } from './AnalysisView';
-import { applyBuild } from '../../store/askBuild';
+import { applyBuild, applyRename, summariseItems, type BuildResult } from '../../store/askBuild';
+
+/** What a build did, from its checked outcomes: never "made" for something that failed or was only attempted. */
+function buildSummary(res: BuildResult): string {
+  const ok = res.items.filter(i => i.status === 'verified' || i.status === 'updated' || i.status === 'existing').length;
+  const bad = res.items.filter(i => i.status === 'failed' || i.status === 'blocked').length;
+  const head = bad ? `Done in part: ${ok} item${ok === 1 ? '' : 's'} made or found and checked, ${bad} not made.` : `Added to the report: ${res.visuals.length} visual${res.visuals.length === 1 ? '' : 's'}${res.measures ? `, ${res.measures} new measure${res.measures === 1 ? '' : 's'}` : ''}${res.columns ? `, ${res.columns} new column${res.columns === 1 ? '' : 's'}` : ''}.`;
+  return [head, ...summariseItems(res.items)].join(' ');
+}
 import { Wand2, ListChecks, AlertTriangle } from 'lucide-react';
 import type { Visual } from '../../engine/types';
 import { useUi } from '../../store/ui';
@@ -157,7 +165,7 @@ export function AskDialog({ onClose, initial }: { onClose: () => void; initial?:
     if (reply?.build && (reply.build.visuals.length || reply.build.pages?.length) && MAKE.test(asked)) {
       try {
         const res = applyBuild(reply.build, { pageName: reply.build.page, newPage: reply.build.visuals.length > 2 || !!reply.build.page });
-        made = `Made ${res.visuals.length} visual${res.visuals.length === 1 ? '' : 's'}${res.measures ? `, ${res.measures} measure${res.measures === 1 ? '' : 's'}` : ''}${res.columns ? ` and ${res.columns} column${res.columns === 1 ? '' : 's'}` : ''} in the report.${res.problems.length ? ` ${res.problems.join(' ')}` : ''}`;
+        made = buildSummary(res);
       } catch (e) { made = `Could not build it: ${(e as Error).message}`; }
     } else if (reply?.visual && !reply.build && MAKE.test(asked)) {
       // "make a decomposition tree for location and category": the chart goes on the report too, not only in the answer
@@ -167,6 +175,10 @@ export function AskDialog({ onClose, initial }: { onClose: () => void; initial?:
         const v = useStore.getState().addVisual({ ...reply.visual, title: reply.visual.title || asked.replace(/\?$/, '') });
         if (v) made = 'Made the visual in the report.';
       } catch (e) { made = `Could not build it: ${(e as Error).message}`; }
+    }
+    // "rename the table to SaaS": done now, then the model is read again to check the new name took
+    if (reply?.rename) {
+      try { const it = applyRename(reply.rename); made = `${it.status === 'verified' ? 'Done' : it.status === 'updated' ? 'Done, with a change' : 'Not done'}: ${it.detail}.`; } catch (e) { made = `Could not rename: ${(e as Error).message}`; }
     }
     const msg: Msg = { id: seq++, question: asked, reply, readAs: tidied.fixes.length ? tidied.text : undefined, made };
     const cur = useChat.getState();
@@ -181,7 +193,9 @@ export function AskDialog({ onClose, initial }: { onClose: () => void; initial?:
       {!tables.length ? <p className="text-sm text-slate-600">Create or import a table first, then ask questions like "sales by region" or "why did profit fall last year?".</p> : (
         <div className="flex h-[min(72vh,760px)] flex-col">
           {page && <div className="mb-2 flex items-center gap-1.5 text-xs text-slate-500"><LayoutDashboard className="h-3.5 w-3.5" />Looking at the page "{page.name}" too, so you can ask about its charts.</div>}
-          <div className="min-h-0 flex-1 space-y-4 overflow-auto pr-1" aria-live="polite">
+          <div className="min-h-0 flex-1 space-y-4 overflow-auto pr-1" aria-live="polite"
+            // selected answer text can be copied but not dragged away: a text drag that another button interrupts never ends in some browsers
+            onDragStart={e => e.preventDefault()}>
             {!msgs.length && !busy && (
               <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700">
                 <p className="font-medium text-slate-900">Ask anything about this data, the way you would ask a colleague.</p>
@@ -243,8 +257,9 @@ function Exchange({ m, onClose, onAsk }: { m: Msg; onClose: () => void; onAsk: (
   const make = (only?: number) => {
     if (!build) return;
     const res = applyBuild(build, only === undefined ? { pageName: build.page, newPage: build.visuals.length > 1 } : { only });
-    setBuilt(`Made ${res.visuals.length} visual${res.visuals.length === 1 ? '' : 's'}${res.measures ? `, ${res.measures} measure${res.measures === 1 ? '' : 's'}` : ''}${res.columns ? ` and ${res.columns} column${res.columns === 1 ? '' : 's'}` : ''} in the report.${res.problems.length ? ` ${res.problems.join(' ')}` : ''}`);
-    useStore.getState().toast('Added to the report with live measures: slicers and filters work on it.', 'success');
+    setBuilt(buildSummary(res));
+    if (res.problems.length) useStore.getState().toast(`Added what could be checked; ${res.problems.length} item${res.problems.length === 1 ? '' : 's'} could not be made. See the answer for why.`, 'info');
+    else useStore.getState().toast('Added to the report with live measures: slicers and filters work on it.', 'success');
   };
   return (
     <div className="space-y-2">

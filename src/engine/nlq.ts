@@ -20,7 +20,8 @@ export interface Phrase { words: string[]; kind: 'measure' | 'column' | 'table' 
 export interface NlqResult { visual: Omit<Visual, 'id' | 'layout'>; interpretation: string; confidence: number }
 
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9À-ɏ]+/g, ' ').trim();
-const plural = (w: string) => w.replace(/(ies)$/, 'y').replace(/(ses|xes)$/, (m) => m.slice(0, -2)).replace(/s$/, '');
+// "classes", "boxes", "branches" drop "es"; "warehouses", "courses", "expenses" drop only the "s"
+const plural = (w: string) => w.replace(/(ies)$/, 'y').replace(/(sses|xes|shes|ches|zzes)$/, (m) => m.slice(0, -2)).replace(/s$/, '');
 
 /** first letters that are everyday words, so never read as a value ("it", "us", "am") */
 const INITIALS_NOT = new Set('a i am an as at be by do go he if in is it me my no of oh ok on or so to up us we vs pm id na nos per avg max min sum yes'.split(' '));

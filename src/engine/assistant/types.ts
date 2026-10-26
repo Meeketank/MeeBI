@@ -42,6 +42,8 @@ export interface Reply {
   sql?: string;
   /** measures, columns and visuals to make in the report when the answer is added (Ask builds it) */
   build?: Build;
+  /** a rename of a table, column or measure to make when the answer is shown (Ask does it, then reads the model again to check) */
+  rename?: { kind: 'table' | 'column' | 'measure'; tableId: string; from: string; to: string };
   /** evidence or rationale from the training dataset */
   evidenceUsed?: string[];
 }

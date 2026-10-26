@@ -18,6 +18,8 @@ const ICON: Record<PrepItem['status'], [typeof CheckCircle2, string, string]> = 
   checked: [CheckCircle2, 'text-blue-600 bg-blue-50', 'Checked'],
   noted: [Info, 'text-slate-400 bg-slate-50', 'Noted'],
   failed: [AlertCircle, 'text-red-600 bg-red-50', 'Not done'],
+  blocked: [AlertCircle, 'text-amber-600 bg-amber-50', 'Blocked'],
+  ask: [Info, 'text-violet-600 bg-violet-50', 'Needs your answer'],
 };
 
 export function BriefProgressBar({ p }: { p: BriefProgress }) {

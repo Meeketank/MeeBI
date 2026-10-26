@@ -102,7 +102,7 @@ const isNum = (col: Col) => col.p.type === 'number' && col.p.role !== 'date' && 
 
 const CHART_WORDS: [RegExp, VisualType][] = [
   [/\bline and stacked column\b|\bstacked columns? (and|with) (a )?line\b/, 'comboStacked' as VisualType],
-  [/\bline and (clustered )?column\b|\bcombo\b|columns? and (a )?line|line and columns?/, 'combo'],
+  [/\bline and (clustered )?column\b|\bcombo\b|columns? and (a )?line|line and columns?|\b(?:composite|combination|combined|dual ?axis|mixed) (?:chart|graph|visual|plot)\b/, 'combo'],
   [/\bgoals?\b|\bscorecard\b|\bmetrics visual\b/, 'goals' as VisualType],
   [/\bfilled map\b|\bchoropleth\b|\bshape map\b/, 'filledMap'], [/\b(bubble|azure|point|dot) map\b|\bmap\b.*\b(latitude|longitude|bubbles?)\b/, 'map'], [/\bmap\b/, 'filledMap'],
   [/\bscatter\b|\bbubble chart\b/, 'scatter'], [/\bheat ?map\b/, 'heatmap'], [/\bmatrix\b|\bpivot\b|\bcross ?tab\b/, 'matrix'],
@@ -727,7 +727,9 @@ function describe(c: Ctx, dims: Dim[], ms: Metric[], rows: Row[], k: number, r: 
     const yoyAt = ms.findIndex(x => x.time === 'yoy');
     if (yoyAt < 0 && rows.length > 2 && m.additive && dims[0].date) {
       const g = rows.slice(1).map((x, j) => ({ y: x.parts[0], v: rows[j].values[k] ? (x.values[k] - rows[j].values[k]) / Math.abs(rows[j].values[k]) : NaN }));
-      bits.push(`growth year on year: ${g.map(x => `${x.y} ${say('pct', x.v)}`).join(', ')}`);
+      // the step between the periods shown (a month after a month is month on month, not year on year); no earlier figure, no growth
+      const step = /^\d{4}$/.test(rows[0].parts[0]) ? 'year on year' : /^\d{4}-\d{2}$/.test(rows[0].parts[0]) ? 'month on month' : /q\d/i.test(rows[0].parts[0]) ? 'quarter on quarter' : 'period on period';
+      bits.push(`growth ${step}: ${g.map(x => `${x.y} ${Number.isFinite(x.v) ? say('pct', x.v) : 'n/a (no earlier figure to compare with)'}`).join(', ')}`);
     }
     return bits.join('. ') + '.';
   }

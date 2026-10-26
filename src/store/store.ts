@@ -13,6 +13,7 @@ import { whenBigFormulasWanted, takeBigFormulaQuestions, putBigFormulaAnswer } f
 import { whenPyCellsWanted, takePyCellJobs, putPyCellAnswer, type PyCellAnswer, type PyCellJob } from '../engine/pyCells';
 import { CellError, type Value } from '../engine/types';
 import { Model } from '../engine/model';
+import { renameTableInDax, renameColumnInDax } from '../engine/daxRefs';
 import { syncSlicers, captureBookmark, applyBookmark as applyBookmarkTo, clearSlicers as clearSlicersOn, resolveButton, backTarget, moveVisual, type ButtonOutcome } from '../engine/reportOps';
 import { calendarRows, modelDateRange, wholeYears, dateColumns } from '../engine/calendar';
 import {
@@ -1520,10 +1521,32 @@ export const useStore = create<Store>((set, get) => {
         pivots: wb.pivots.filter(p => p.tableId !== id),
       }));
     },
-    renameTable(id, name) { if (name.trim()) get().commit('Rename table', wb => renameTableOp(wb, id, name)); },
+    renameTable(id, name) {
+      if (!name.trim()) return;
+      get().commit('Rename table', wb => {
+        const before = wb.tables.find(t => t.id === id);
+        const next = renameTableOp(wb, id, name);
+        const after = next.tables.find(t => t.id === id);
+        if (!before || !after || before.name === after.name) return next;
+        // measures and calculated tables name tables in their DAX: they follow the new name, and the old one is kept as an alias
+        const fix = (f: string) => renameTableInDax(f, before.name, after.name);
+        return {
+          ...next,
+          tables: next.tables.map(t => (t.id === id ? { ...t, formerNames: [...new Set([...(t.formerNames ?? []), before.name])].filter(n => n.toLowerCase() !== after.name.toLowerCase()) } : t.calcTable ? { ...t, calcTable: fix(t.calcTable) } : t)),
+          // read as DAX from the formulas as they were (the sheet-formula rename does not know DAX quoting: 'Sheet1'[MRR])
+          measures: wb.measures.map(m => { const f = fix(m.formula); return f === m.formula ? m : { ...m, formula: f }; }),
+        };
+      });
+    },
     renameTableColumn(tableId, oldName, newName) {
       if (!newName.trim() || oldName === newName) return;
-      get().commit('Rename column', wb => renameFieldRefs(renameTableColumnOp(wb, tableId, oldName, newName.trim()), tableId, oldName, newName.trim()));
+      get().commit('Rename column', wb => {
+        const next = renameFieldRefs(renameTableColumnOp(wb, tableId, oldName, newName.trim()), tableId, oldName, newName.trim());
+        const tname = next.tables.find(t => t.id === tableId)?.name;
+        if (!tname) return next;
+        // Table[Old] in a measure's DAX becomes Table[New]
+        return { ...next, measures: next.measures.map(m => { const f = renameColumnInDax(m.formula, tname, oldName, newName.trim()); return f === m.formula ? m : { ...m, formula: f }; }) };
+      });
     },
     setColumnFormat(tableId, column, nf) {
       const { wb, engine } = get();
