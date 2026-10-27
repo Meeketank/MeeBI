@@ -1,6 +1,6 @@
 // Custom Cross-Sheet & Multi-Table Formula Engine for MeeBI
 // Supports custom formulas like =MyROI({sheet1[Cash], R}, {sheet2[Debt], R})
-// and confidential encrypted .tank binary container import/export.
+// and legacy .tank binary obfuscation import/export (not cryptographic encryption).
 
 import type { CustomFormula, CustomFormulaFn, CustomFormulaParam, Workbook } from './types';
 import type { Model } from './model';
@@ -139,7 +139,7 @@ export function findColumnMeta(
 /** Binary Magic Header for proprietary .tank files: \x89TANK\x01\xFE\xFD */
 export const TANK_MAGIC = new Uint8Array([0x89, 0x54, 0x41, 0x4E, 0x4B, 0x01, 0xFE, 0xFD]);
 
-const TANK_CIPHER_KEY = 'MEEBI_PROPRIETARY_TANK_SECURITY_DOMAIN_KEY_9981_CONFIDENTIAL_SYSTEM';
+const TANK_MASK_KEY = 'MEEBI_PROPRIETARY_TANK_SECURITY_DOMAIN_KEY_9981_CONFIDENTIAL_SYSTEM';
 
 /**
  * Parses expression such as =MyROI({sheet1[Cash], R}, {sheet2[Debt], R})
@@ -622,16 +622,16 @@ export function evaluateCustomFormula(
   return { success: true, values: results, rowCount: results.length, warning, formulaDesc };
 }
 
-// ── Confidential .tank Encrypted Binary Format ──────────────────────────────
+// ── Legacy .tank Binary Obfuscation (not encryption) ─────────────────────────
 
 /**
- * Scrambles and encrypts payload into non-printable / binary tokens.
+ * Applies reversible byte obfuscation for legacy compatibility. This is not encryption.
  * Guaranteed: Zero plain English, Zero JSON tags, completely garbled in Notepad/Word.
  */
-function encryptToBinaryTank(jsonStr: string): Uint8Array {
+function obfuscateTankPayload(jsonStr: string): Uint8Array {
   const encoder = new TextEncoder();
   const rawBytes = encoder.encode(jsonStr);
-  const keyBytes = encoder.encode(TANK_CIPHER_KEY);
+  const keyBytes = encoder.encode(TANK_MASK_KEY);
 
   // Buffer: Magic (8) + Length (4) + Payload
   const out = new Uint8Array(TANK_MAGIC.length + 4 + rawBytes.length);
@@ -644,11 +644,11 @@ function encryptToBinaryTank(jsonStr: string): Uint8Array {
   out[10] = (len >> 8) & 0xff;
   out[11] = len & 0xff;
 
-  // Encrypt each byte: rotating XOR + bit inversion to shift strictly out of ASCII print range
+  // Obfuscate each byte with a reversible rotation and XOR; this provides no confidentiality.
   for (let i = 0; i < rawBytes.length; i++) {
     const k = keyBytes[i % keyBytes.length];
     const b = rawBytes[i];
-    // Rotate left by 3 bits, then XOR with key, then invert MSB to guarantee binary non-printable range
+    // Rotate and XOR with a fixed client-side mask. Anyone with the format can reverse this.
     const rotated = ((b << 3) | (b >> 5)) & 0xff;
     const encrypted = (rotated ^ k ^ 0xaa) & 0xff;
     out[12 + i] = encrypted;
@@ -658,9 +658,9 @@ function encryptToBinaryTank(jsonStr: string): Uint8Array {
 }
 
 /**
- * Decrypts a binary .tank buffer back to JSON string
+ * Reverses the legacy .tank byte obfuscation. This does not authenticate or protect the payload.
  */
-function decryptBinaryTank(buffer: ArrayBuffer): string {
+function deobfuscateTankPayload(buffer: ArrayBuffer): string {
   const bytes = new Uint8Array(buffer);
   if (bytes.length < TANK_MAGIC.length + 4) {
     throw new Error('Invalid .tank file: File is too small or corrupted.');
@@ -669,17 +669,17 @@ function decryptBinaryTank(buffer: ArrayBuffer): string {
   // Verify magic bytes
   for (let i = 0; i < TANK_MAGIC.length; i++) {
     if (bytes[i] !== TANK_MAGIC[i]) {
-      throw new Error('Invalid .tank container: Header signature mismatch. File cannot be decrypted.');
+      throw new Error('Invalid .tank container: Header signature mismatch.');
     }
   }
 
   const len = (bytes[8] << 24) | (bytes[9] << 16) | (bytes[10] << 8) | bytes[11];
   if (bytes.length < 12 + len) {
-    throw new Error('Invalid .tank container: Truncated encrypted payload.');
+    throw new Error('Invalid .tank container: Truncated payload.');
   }
 
   const encoder = new TextEncoder();
-  const keyBytes = encoder.encode(TANK_CIPHER_KEY);
+  const keyBytes = encoder.encode(TANK_MASK_KEY);
   const rawBytes = new Uint8Array(len);
 
   for (let i = 0; i < len; i++) {
@@ -696,7 +696,7 @@ function decryptBinaryTank(buffer: ArrayBuffer): string {
 }
 
 /**
- * Exports all custom formulas to a confidential .tank binary Blob
+ * Exports custom formulas to a legacy .tank binary obfuscation bundle (not encrypted).
  */
 export function exportTankBlob(formulas: CustomFormula[]): Blob {
   const container = {
@@ -707,7 +707,7 @@ export function exportTankBlob(formulas: CustomFormula[]): Blob {
     formulas,
   };
   const jsonStr = JSON.stringify(container);
-  const binaryBytes = encryptToBinaryTank(jsonStr);
+  const binaryBytes = obfuscateTankPayload(jsonStr);
   const arrayBuffer = binaryBytes.buffer.slice(binaryBytes.byteOffset, binaryBytes.byteOffset + binaryBytes.byteLength) as ArrayBuffer;
   return new Blob([arrayBuffer], { type: 'application/octet-stream' });
 }
@@ -717,13 +717,13 @@ export function exportTankBlob(formulas: CustomFormula[]): Blob {
  */
 export function importTankBuffer(buffer: ArrayBuffer): { success: boolean; formulas?: CustomFormula[]; error?: string } {
   try {
-    const jsonStr = decryptBinaryTank(buffer);
+    const jsonStr = deobfuscateTankPayload(buffer);
     const container = JSON.parse(jsonStr);
     if (!container || !Array.isArray(container.formulas)) {
       return { success: false, error: 'Invalid .tank structure: Missing formula definitions.' };
     }
     return { success: true, formulas: container.formulas };
   } catch (err) {
-    return { success: false, error: (err as Error).message || 'Failed to decrypt .tank file.' };
+    return { success: false, error: (err as Error).message || 'Could not decode .tank file.' };
   }
 }
