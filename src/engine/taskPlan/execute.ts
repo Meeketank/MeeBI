@@ -133,12 +133,12 @@ async function executeTaskPlanInner(plan: TaskPlan, proposedContext: WorkbookCon
       expectedWorkbook = useStore.getState().wb;
     }
     const changed = useStore.getState().wb !== before;
-    if (changed) useStore.setState({ undoStack: [...undo, { wb: before, label: 'Task task plan' }], redoStack: [] });
+    if (changed) useStore.setState({ undoStack: [...undo, { wb: before, label: 'Run local task plan' }], redoStack: [] });
     return { outcomes, changed };
   } catch (err) {
     const state = useStore.getState();
     if (!concurrent && state.wb.id === before.id && state.wb !== before) {
-      state.commit('Roll back task task plan', () => before);
+      state.commit('Roll back local task plan', () => before);
       useStore.setState({ undoStack: undo, redoStack: redo });
     }
     const done = new Set(outcomes.map(o => o.id));

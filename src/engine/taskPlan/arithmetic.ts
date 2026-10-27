@@ -17,7 +17,7 @@ export function parseArithmetic(text: string, columns: string[]): Arithmetic {
   const atom = (): Arithmetic => {
     space();
     if (text[pos] === '(') { pos++; const value = expr(); space(); if (text[pos++] !== ')') throw new Error('Missing closing parenthesis.'); return value; }
-    if (text[pos] === '-') { pos++; return { op: 'subtract', left: { number: 0 }, right: atom() }; }
+    if (text[pos] === '-' || text[pos] === '−') { pos++; return { op: 'subtract', left: { number: 0 }, right: atom() }; }
     for (const name of names) {
       const literal = text.slice(pos, pos + name.length);
       const next = text[pos + name.length];
