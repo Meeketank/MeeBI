@@ -44,6 +44,10 @@ export function converse(question: string, model: Model, ctx: AskContext = {}): 
   // "make a line chart of sales" is read as "show a line chart of sales" (the verb is not a value to look for)
   const plain = asked.replace(MAKE_VERB, 'show');
   const tidy = readQuestion(plain, model).text || plain;
+  // Meaning/missingness is a separate intent. Do not reinterpret it as a metric,
+  // or decorate the diagnosis with an unrelated churn chart afterwards.
+  const blankAnswer = aboutBlanks(asked, tidy, model, ctx);
+  if (blankAnswer) return blankAnswer;
   // a page (or pages) described one visual a line: built as written, not charted again
   const spec = answerSpec(asked, model);
   if (spec) return spec;
@@ -107,8 +111,6 @@ function route(asked: string, q: string, model: Model, ctx: AskContext, last?: T
   if (SMALL.test(asked)) return { text: /thank|thx/i.test(asked) ? 'You are welcome. Ask me anything else about this data.' : 'Hello. Ask me anything about this data: totals, trends, comparisons, why something changed, or what a chart on the page shows.', points: [], followUps: starters(model), confidence: 1 };
   if (HELP.test(asked) && asked.split(/\s+/).length <= 8) return { text: 'I read your data and answer in plain words with the real figures. I can total or average anything, rank and compare, follow a trend over months or years, say what share something makes up, explain why a number changed, read the charts on your report page, and carry on from my last answer when you ask a follow-up.', points: [], followUps: starters(model), confidence: 1 };
 
-  const blankAnswer = aboutBlanks(asked, q, model, ctx);
-  if (blankAnswer) return blankAnswer;
 
   // the report page being looked at ("make a …" asks for something new, not about what is there)
   if (ctx.page?.visuals.length && !MAKE_VERB.test(asked)) {
@@ -482,5 +484,6 @@ function periodRange(key: string): [number, number] | null {
   if ((m = /^y(\d+)/.exec(key))) return [serial(+m[1], 1, 1), serial(+m[1], 12, 31)];
   return null;
 }
+
 
 
