@@ -232,6 +232,18 @@ function Exchange({ m, onClose, onAsk }: { m: Msg; onClose: () => void; onAsk: (
   const [chart, setChart] = useState(() => !!r?.visual && r.visual.type !== 'card' && r.visual.type !== 'multiCard');
   const [more, setMore] = useState(false);
   const [showSql, setShowSql] = useState(false);
+  const copyAnswer = async () => {
+    if (!r) return;
+    const lines = [`Question: ${m.question}`, `Answer: ${r.text}`, ...r.points.map(p => `• ${p}`)];
+    if (r.actions?.length) lines.push('', 'Next steps:', ...r.actions.map((action, i) => `${i + 1}. ${action}`));
+    if (r.caveats?.length) lines.push('', 'Caveats:', ...r.caveats.map(caveat => `• ${caveat}`));
+    try {
+      await navigator.clipboard.writeText(lines.join('\n'));
+      useStore.getState().toast('Answer copied to clipboard.', 'success');
+    } catch {
+      useStore.getState().toast('Could not copy the answer. Check clipboard access for this app.', 'error');
+    }
+  };
   const preview: Visual | null = r?.visual ? { ...r.visual, id: `ask-${m.id}`, title: r.visual.title || m.question.replace(/\?$/, ''), layout: { x: 0, y: 0, w: 6, h: 6 } } : null;
   const add = () => {
     if (!preview) return;
@@ -268,6 +280,11 @@ function Exchange({ m, onClose, onAsk }: { m: Msg; onClose: () => void; onAsk: (
       <div className="flex gap-2">
         <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-blue-600 to-violet-600 text-white"><Sparkles className="h-3.5 w-3.5" /></span>
         <div className="min-w-0 flex-1 rounded-2xl rounded-tl-md border border-slate-200 bg-white px-4 py-3 text-sm leading-6 text-slate-800">
+          {r && <div className="mb-2 flex justify-end"><button type="button" onClick={() => { void copyAnswer(); }}
+            className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+            title="Copy the question, answer, notes, next steps and caveats">
+            <Copy className="h-3.5 w-3.5" />Copy answer
+          </button></div>}
           {m.brief ? <BriefReportView report={m.brief} /> : !r ? <NotUnderstood onAsk={onAsk} /> : isPrepOutput([r.text, ...r.points]) ? <PrepReportView lines={[r.text, ...r.points]} /> : (
             <>
               <p className="font-medium text-slate-900">{r.text}</p>
