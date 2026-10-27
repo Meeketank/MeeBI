@@ -8,7 +8,7 @@ import {
   Plus, Minus, Trash2, Copy, MoreHorizontal, Printer, Sparkles, Filter, FilterX, TableProperties, Maximize2, Download, ArrowUp, ArrowDownToLine, MessageSquare, PanelRight, LayoutDashboard, Wand2, Lightbulb,
   Palette, MonitorPlay, ImageDown, FileDown, ArrowLeft, MessageCircle, EyeOff, Timer, Check, X,
   Bookmark, Eye, Gauge as PerfIcon, Smartphone, ChevronDown, Calculator, FileText, GripVertical, MoveRight, Lock, Unlock,
-  Hash, Binary,
+  Hash, Binary, ExternalLink,
 } from 'lucide-react';
 import { useStore, type CrossFilter } from '../../store/store';
 import { useUi } from '../../store/ui';
@@ -19,7 +19,8 @@ import { VisualBody, type PointEvent } from './VisualBody';
 import { effectiveFilters, VISUAL_LABEL, ThemeContext, highlights } from './visualData';
 import { VisualPane, PagePane, CONVERTIBLE } from './ReportPanes';
 import { packLayout } from '../../engine/recommend';
-import { runQuery, resolveTopNFilters } from '../../engine/query';
+import { runQuery, resolveTopNFilters, distinctValues } from '../../engine/query';
+import { keepOnly, excludeItem, excludeField, pointUrl } from '../../engine/pointActions';
 import { formatValue } from '../../engine/format';
 import { DEFAULT_THEME, THEMES } from '../../engine/reportTheme';
 import { drillTargets, addSlicerToAllPages, copyVisualToAllPages, syncGroupFor } from '../../engine/reportOps';
@@ -37,6 +38,9 @@ import { useReportUi, usePerfProbe } from './perf';
 import { FiltersPane, PerfPane, MobileCanvas, PhonePage } from './ViewPanes';
 // picture and PDF making loads only when someone exports
 const capture = () => import('./capture');
+
+/** Visuals whose data points offer Keep only, Exclude and a web link (the ones drawn from grouped rows). */
+const POINT_ACTION_TYPES: VisualType[] = ['bar', 'column', 'stackedBar', 'stackedColumn', 'percentColumn', 'percentBar', 'line', 'area', 'stackedArea', 'percentArea', 'combo', 'comboStacked', 'pie', 'donut', 'treemap', 'funnel', 'waterfall', 'table', 'heatmap', 'scatter', 'filledMap', 'map', 'ribbon', 'bullet'];
 
 const DRILL: DateLevel[] = ['year', 'quarter', 'yearMonth', 'day'];
 const Grid = WidthProvider(GridLayout);
@@ -932,6 +936,25 @@ function VisualFrame({
   const [pointTable, setPointTable] = useState<PointEvent | null>(null);
   const targets = pointMenu ? [...new Map(pointMenu.filters.flatMap(f => drillTargets(model, report, page.id, f.field)).map(p => [p.id, p])).values()] : [];
 
+  // Tableau-style point actions: keep only this item, exclude it, open a web address built from it
+  const pointActionItems = (p: PointEvent): MenuItem[] => {
+    if (!POINT_ACTION_TYPES.includes(v.type) || !p.filters.some(f => f.values?.length)) return [];
+    const labelOf = (f: VisualFilter) => { const k = f.values?.[0] ?? ''; return distinctValues(model, f.field).find(x => x.key === k)?.label ?? k; };
+    const named = Object.fromEntries(p.filters.filter(f => f.values?.length).map(f => [model.fieldLabel({ ...f.field, label: undefined }), labelOf(f)]));
+    const url = v.format.pointUrl ? pointUrl(v.format.pointUrl, p.label, named) : null;
+    const ex = excludeField(v, p.filters);
+    return [
+      { label: 'Keep only', icon: <Filter className="h-4 w-4" />, onClick: () => { s().updateVisual(v.id, x => keepOnly(x, p.filters), 'Keep only'); s().setCrossFilter(undefined); } },
+      ...(ex ? [{ label: `Exclude${ex.values?.[0] ? ` ${labelOf(ex)}` : ''}`, icon: <FilterX className="h-4 w-4" />, onClick: () => {
+        const all = distinctValues(model, ex.field, effectiveFilters(page, v, undefined, drillFilters, report)).map(k => k.key);
+        s().updateVisual(v.id, x => excludeItem(x, p.filters, all), 'Exclude');
+        s().setCrossFilter(undefined);
+      } }] : []),
+      ...(hasFilters ? [{ label: 'Remove this visual\'s filters', icon: <FilterX className="h-4 w-4" />, onClick: () => s().updateVisual(v.id, x => ({ ...x, filters: x.filters.filter(f => f.group || f.slicer || f.axis) }), 'Remove visual filters') }] : []),
+      ...(url ? [{ label: 'Open web address', icon: <ExternalLink className="h-4 w-4" />, onClick: () => { window.open(url, '_blank', 'noopener,noreferrer'); } }] : []),
+    ];
+  };
+
   // tooltip pages: hover a data point
   const tipPage = v.format.tooltipPage ? report.pages.find(p => p.id === v.format.tooltipPage && p.tooltip) : undefined;
   const [tip, setTip] = useState<{ filters: VisualFilter[]; label: string; x: number; y: number } | null>(null);
@@ -1036,6 +1059,14 @@ function VisualFrame({
     } }]),
     { label: v.hidden ? 'Show' : 'Hide', icon: v.hidden ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />, onClick: () => s().setVisualHidden(v.id, !v.hidden) },
     { label: v.locked ? 'Unlock position' : 'Lock position', icon: v.locked ? <Unlock className="h-4 w-4" /> : <Lock className="h-4 w-4" />, onClick: () => s().updateVisual(v.id, x => ({ ...x, locked: !x.locked }), v.locked ? 'Unlock visual' : 'Lock visual') },
+    ...(POINT_ACTION_TYPES.includes(v.type) ? [{ label: v.format.pointUrl ? 'Data point web link (on)…' : 'Data point web link…', icon: <ExternalLink className="h-4 w-4" />, onClick: async () => {
+      const t = await askText('Web address opened from a data point. {value} is the item clicked; {Field name} is that field\'s item. Leave empty to turn it off.', v.format.pointUrl ?? 'https://www.google.com/search?q={value}');
+      if (t === null) return;
+      const next = t.trim() || undefined;
+      if (next && !pointUrl(next, 'x', {})) { s().toast('The web address must start with http://, https:// or mailto:.', 'error'); return; }
+      s().updateVisual(v.id, x => ({ ...x, format: { ...x.format, pointUrl: next } }), 'Data point web link');
+      s().toast(next ? 'Right-click a data point and pick Open web address.' : 'Data point web link turned off.', 'success');
+    } }] : []),
     { label: 'Interactions', submenu: [
       { label: 'Filter (default)', checked: !v.format.interactions || v.format.interactions === 'filter', onClick: () => s().updateVisual(v.id, x => ({ ...x, format: { ...x.format, interactions: undefined } }), 'Set interaction') },
       { label: 'Highlight', checked: v.format.interactions === 'highlight', onClick: () => s().updateVisual(v.id, x => ({ ...x, format: { ...x.format, interactions: 'highlight' } }), 'Set interaction') },
@@ -1063,6 +1094,8 @@ function VisualFrame({
       }}
       onContextMenu={e => {
         if (presenting) return;
+        // a data point's own menu opened: no visual or canvas menu on top of it
+        if (e.defaultPrevented) { e.stopPropagation(); return; }
         const target = e.target as HTMLElement;
         if (target.closest('button') || target.closest('select') || target.closest('input')) return;
         e.preventDefault();
@@ -1136,6 +1169,7 @@ function VisualFrame({
           ? targets.map(t => ({ label: `Drill through to ${t.name}`, icon: <ArrowDownToLine className="h-4 w-4" />, onClick: () => s().drillThrough({ pageId: t.id, fromPageId: page.id, filters: [...filters, ...pointMenu.filters], label: pointMenu.label }) }))
           : [{ label: 'Drill through: no page set up for this field', disabled: true }]),
         { label: 'Select this item', icon: <Check className="h-4 w-4" />, onClick: () => onCross({ visualId: v.id, filters: pointMenu.filters.map(f => ({ field: f.field, values: f.values ?? [] })) }) },
+        ...pointActionItems(pointMenu),
         { label: 'Show as a table (data point)', icon: <TableProperties className="h-4 w-4" />, onClick: () => setPointTable(pointMenu) },
         ...(cross?.visualId === v.id ? [{ label: 'Clear the selection', icon: <FilterX className="h-4 w-4" />, onClick: () => s().setCrossFilter(undefined) }] : []),
       ]} />}

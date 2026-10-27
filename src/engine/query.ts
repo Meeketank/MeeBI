@@ -7,6 +7,7 @@ import { naturalCompare } from './understand';
 import { bigColumnTotals } from './bigStats';
 import { fastGroups, fastTotal, fastMeasure, cachedResult, type FastValue } from './columnar';
 import { applyShowAs, resolveShowAs } from './pivotCalc';
+import { applyTableCalcs, hasTableCalcs, withoutTableCalcs } from './tableCalc';
 
 /** The columnar fast path and the result cache can be turned off (tests compare both paths). */
 export const queryOptions = { fast: true, cache: true };
@@ -165,6 +166,8 @@ function resolveValueFilters(model: Model, input: QueryInput): QueryInput | null
 
 /** Run a visual query; results are kept per query until the data, measures or relationships change. */
 export function runQuery(model: Model, input: QueryInput): QueryResult {
+  // table calculations work on the rows the query gives back (the query itself runs without them)
+  if (hasTableCalcs(input.values)) return applyTableCalcs(runQuery(model, { ...input, values: withoutTableCalcs(input.values) }), input.values);
   try {
     if (input.filters.some(needsResolving)) input = { ...input, filters: resolveTopNFilters(model, input.filters) };
     if (input.filters.some(isValueFilter)) {

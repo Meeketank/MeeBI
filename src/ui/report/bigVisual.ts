@@ -8,6 +8,7 @@ import { runQuery, type QueryInput, type QueryResult } from '../../engine/query'
 import { cachedResult } from '../../engine/columnar';
 import { bigTableFor, runBigVisualQuery } from '../../io/bigTables';
 import { bigTotals } from '../../engine/bigStats';
+import { applyTableCalcs, withoutTableCalcs } from '../../engine/tableCalc';
 
 interface Entry { value: QueryResult | null | undefined; done: boolean; wait: Promise<void> }
 
@@ -22,9 +23,9 @@ export function useBigVisualQuery(q: QueryInput | null, key: string): { active: 
   const active = !!q && !!bigTableFor(model, q);
   const entry = active ? cachedResult<Entry>(model, 'big' + key, () => {
     const e: Entry = { value: undefined, done: false, wait: Promise.resolve() };
-    e.wait = runBigVisualQuery(model, q!)
+    e.wait = runBigVisualQuery(model, { ...q!, values: withoutTableCalcs(q!.values) })
       // a query SQL cannot express runs in memory on the preview rows
-      .then(r => { e.value = r ?? runQuery(model, q!); })
+      .then(r => { e.value = r ? applyTableCalcs(r, q!.values) : runQuery(model, q!); })
       .catch(err => { e.value = { rows: [], totals: [], seriesKeys: [], error: friendly(err) }; })
       .finally(() => { e.done = true; });
     return e;
