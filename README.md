@@ -17,7 +17,7 @@
 
 **MeeBI fuses the cell-grid calculation agility of Microsoft Excel, the relational modeling power of Microsoft Power BI, the visual elegance of Tableau, and the blazing SQL speed of DuckDB — inside a single, zero-cloud, 100% private, native application.**
 
-[Download Desktop](#-desktop-application) • [The 5-Way Comparison](#-the-ultimate-analytics-matrix-5-way-comparison) • [Core Pillars](#-core-architectural-pillars) • [Custom Formulas & .tank](#-custom-multi-sheet-formulas--confidential-tank-containers) • [Executive Dossier](#-consolidated-executive-dossier--print-engine) • [Quick Start](#-quick-start)
+[Download Desktop](#-desktop-application) • [The 5-Way Comparison](#-the-ultimate-analytics-matrix-5-way-comparison) • [Core Pillars](#-core-architectural-pillars) • [Custom Formulas & .tank](#-custom-multi-sheet-formulas--portable-tank-bundles) • [Executive Dossier](#-consolidated-executive-dossier--print-engine) • [Quick Start](#-quick-start)
 
 ---
 
@@ -103,35 +103,15 @@ Effortlessly define complex inter-sheet metrics without writing fragile `VLOOKUP
   * `min` / `max`: Boundary evaluations.
   * `delete / clear`: Automated masking of matching rows.
 
-### 2. Proprietary Confidential `.tank` Binary Container
-To protect proprietary corporate financial models, trading strategies, and analytical algorithms when sharing across systems, MeeBI introduces the **`.tank` encrypted container**:
+### 2. Legacy `.tank` Formula Bundle (Obfuscation Only)
 
-```
-[Raw Formulas JSON] ──▶ [Rotating Key XOR + MSB Shift] ──▶ [‰TANKþý Binary Container]
-                                                                     │
-                                      ┌──────────────────────────────┴──────────────────────────────┐
-                                      ▼                                                             ▼
-                         [Opened in Notepad / Word]                                    [Imported into MeeBI]
-                      "‰TANKþý§¶ÄöúøæÆ..." (Unreadable)                           "100% Decrypted & Auto-Calculated"
-```
+The current `.tank` formula bundle wraps formula JSON in a binary format using a reversible, fixed-key byte transformation. It has no password, secure key storage, or tamper authentication. The transformation is included in the MeeBI client, so anyone who can inspect the format or the app can recover the formulas.
 
-* **Zero Plain-Text Leakage**: If opened in Microsoft Word, WordPad, or Notepad, `.tank` files display exclusively high-byte unprintable binary symbols (`\x89TANK\x01\xFE\xFD...`). Zero English text, zero JSON keys, and zero formula definitions are visible.
-* **Instant Portability**: Click **Import (.tank)** on any PC running MeeBI to automatically fetch, decrypt, and recalculate all custom formulas across matching tables.
-* **10-Second Warning Toast**: On export, MeeBI issues a persistent 10-second security warning toast with an instant dismiss cross button, reminding analysts of container confidentiality.
+**Do not use `.tank` to protect confidential formulas, trade secrets, or other sensitive information.** It is a portability wrapper, not encryption. The export warning in the app states this explicitly.
 
----
-
-## ⚡ Autopilot: One-Click Complete Analytics ("Do Everything")
-
-Accessible from the Ribbon's **Do Everything** button (`Rocket` icon) or Command Palette (`Ctrl+P` ➔ *Autopilot*):
-
-1. **Automated Data Cleaning**: Scans tables using the Data Doctor, trimming whitespace, standardizing regional text variants, converting numbers masked as text, removing blank rows, and deduplicating records.
-2. **Optimal Dashboard Generation**: Recommends and constructs up to 3 interactive dashboard pages tailored to the categorical, numerical, and temporal dimensions of your data.
-3. **Automated Analytical Pivot Tables**:
-   * Evaluates key metrics across primary entities and buckets.
-   * Generates cross-tabs, shares of row totals (`% of row`), timeline breakdowns, and leaderboard summaries.
-   * Automatically commits them into the workbook's **Pivots tab**.
-4. **Smart Narrative & Outlier Detection**: Synthesizes natural-language business insights that highlight top performers, variances, and correlations.
+* **Portability**: Import a `.tank` bundle in MeeBI to restore its formulas.
+* **Compatibility**: Existing `.tank` files continue to use the legacy format.
+* **Security status**: Password-based authenticated encryption is not implemented.
 
 ---
 
@@ -233,7 +213,7 @@ MeeBI/
 
 * **100% Client-Side Compute**: All formula calculation, relational data modeling, DuckDB SQL queries, and visual rendering execute strictly in local computer memory.
 * **Zero External Telemetry**: MeeBI does not send your data, table names, financial numbers, or queries across the internet.
-* **Confidential Formula Security**: Custom formulas exported via `.tank` are obfuscated using multi-round binary encryption, ensuring proprietary business logic remains confidential.
+* **Formula export**: `.tank` currently uses reversible obfuscation, not encryption. Formula contents are recoverable; do not use this format to protect sensitive business logic.
 
 ---
 
