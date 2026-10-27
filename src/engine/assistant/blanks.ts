@@ -7,7 +7,7 @@ import type { Model } from '../model';
 import type { Reply, AskContext } from './types';
 
 const BLANK_WORDS = /\b(blank|empty|null|missing|unfilled|n\/a|unassigned|unrecorded|no\s+values?|values?\s+missing)\b/i;
-const WHY_WORDS = /\b(why|explain|reason|reasons|cause[ds]?|causes|how\s+come|what\s+happened|check|tell\s+me\s+about|what('?s|\s+is)\s+with|indicates?|means?|meaning|signif(?:y|ies)|stands?\s+for|represents?)\b/i;
+const WHY_WORDS = /\b(why|explain|reason|reasons|cause[ds]?|causes|how\s+come|what\s+happened|check|tell\s+me\s+about|what('?s|\s+is)\s+with|indicates?|means?|meaning|signif(?:y|ies)|stands?\s+for|represents?|denotes?|implies?|describes?)\b/i;
 
 interface BlankColStats {
   table: { id: string; name: string };
@@ -23,11 +23,15 @@ interface BlankColStats {
   compare?: { column: string; blankAvg: number; filledAvg: number };
   /** columns checked for a group the blanks gather in */
   checked: string[];
+  statusEvidence: string[];
 }
 
 /** Check if question is asking why cell(s) or column(s) are blank/missing. */
 export function isBlankQuestion(asked: string, q: string): boolean {
+  // Listing, counting, filtering and changing blanks are different operations.
+  if (/^\s*(?:please\s+)?(?:show|list|count|how many|fill|replace|remove|delete|filter)\b/i.test(asked)) return false;
   const s = `${asked} ${q}`.toLowerCase();
+  if (BLANK_WORDS.test(s) && /\bwhat\s+(?:does|do|can|would)\b.*\b(?:show|showcase|tell|suggest|imply)\b/i.test(s)) return true;
   if (WHY_WORDS.test(s) && BLANK_WORDS.test(s)) return true;
   if (/\bwhy\s+(?:is|are|do|did|does|was|were)\s+.*(blank|empty|missing|null)\b/i.test(s)) return true;
   if (/\bwhy\s+are\s+blank\s+values\b/i.test(s)) return true;
@@ -44,47 +48,77 @@ export function aboutBlanks(asked: string, q: string, model: Model, _ctx: AskCon
   if (!tables.length) return null;
 
   // 1. Identify which column or table the user is asking about
-  const matched = findTargetColumn(asked, q, model);
+  const candidates = findTargetColumns(asked, q, model);
+  if (candidates.length > 1) return chooseColumn(candidates);
+  const matched = candidates[0];
+  const unnamed = words(asked).split(' ').filter(w => !new Set(
+    'what why how does do is are was were can would the a an this that such in for of my our all some these those blank blanks empty missing null values value variable variables cells cell rows row columns column data sheet table workbook mean means meaning show shows showcase tell explain check about please there'.split(' ')
+  ).has(w));
+  if (!matched && unnamed.length) {
+    return chooseColumn(allColumns(model), 'I could not identify the field you named. Which column do you mean?');
+  }
   const stats = matched ? analyzeColumnBlanks(matched.table, matched.column, model) : findMostProminentBlanks(model);
-
   if (!stats) {
     return {
-      text: 'I checked your open tables and found no blank or missing cells. All columns are fully populated.',
-      points: [
-        'Checked all tables in this workbook for empty, null or blank entries.',
-        'If you are looking at an unpopulated row at the bottom of a sheet, you can start typing to add new data.',
-      ],
-      followUps: ['summarise this data', 'overview of data quality'],
-      confidence: 0.9,
+      text: matched ? `There are no readable rows in "${matched.table.name}" to check "${matched.column}".`
+        : 'I found no blank cells in the table rows I could inspect.',
+      points: ['A blank check does not validate the contents of filled cells.'],
+      followUps: ['overview of data quality'], confidence: 0.9,
     };
   }
-
-  return formatBlankDiagnosis(stats, model);
+  const reply = formatBlankDiagnosis(stats, model);
+  const source = model.wb.tables.find(t => t.id === stats.table.id);
+  if (source?.big && source.big.rows > stats.totalRows) {
+    reply.text = `Preview only: ${reply.text}`;
+    reply.caveats = [...(reply.caveats ?? []), `Inspected ${stats.totalRows.toLocaleString('en-US')} preview rows out of ${source.big.rows.toLocaleString('en-US')} rows. These counts and patterns do not describe the full table.`];
+  }
+  if (!matched) reply.points.unshift(`No specific column was identified; this checks "${stats.column}", the column with the most blanks.`);
+  return reply;
 }
 
-function findTargetColumn(asked: string, q: string, model: Model): { table: { id: string; name: string }; column: string } | null {
-  const text = `${asked} ${q}`.toLowerCase();
+type TargetColumn = { table: { id: string; name: string }; column: string };
+const words = (s: string) => s.toLowerCase().replace(/[_-]+/g, ' ').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
 
-  // Check all tables and columns
-  const candidates: { table: { id: string; name: string }; column: string; len: number }[] = [];
-  for (const t of model.wb.tables) {
-    const ds = model.dataset(t.id);
-    if (!ds) continue;
-    for (const h of ds.headers) {
-      const hLower = h.toLowerCase().trim();
-      if (hLower.length >= 2 && text.includes(hLower)) {
-        candidates.push({ table: { id: t.id, name: t.name }, column: h, len: hLower.length });
-      }
-    }
+function allColumns(model: Model): TargetColumn[] {
+  return model.wb.tables.flatMap(t => (model.dataset(t.id)?.headers ?? []).map(column => ({ table: { id: t.id, name: t.name }, column })));
+}
+
+// Only repair a single edit or adjacent transposition in a word of at least four letters.
+// In particular, an absent "Churn Rate" must not silently become "Churn Date".
+function nearWord(a: string, b: string): boolean {
+  if (a === b) return true;
+  if (Math.min(a.length, b.length) < 4 || Math.abs(a.length - b.length) > 1) return false;
+  if (a.length === b.length) {
+    const diffs = [...a].flatMap((c, i) => c === b[i] ? [] : [i]);
+    return diffs.length === 2 && diffs[1] === diffs[0] + 1 && a[diffs[0]] === b[diffs[1]] && a[diffs[1]] === b[diffs[0]];
   }
+  const [short, long] = a.length < b.length ? [a, b] : [b, a];
+  return [...long].some((_, i) => long.slice(0, i) + long.slice(i + 1) === short);
+}
 
-  if (candidates.length) {
-    // Pick the longest matching column name (e.g. "Shipping Cost" over "Cost")
-    candidates.sort((a, b) => b.len - a.len);
-    return candidates[0];
+function findTargetColumns(asked: string, _q: string, model: Model): TargetColumn[] {
+  const text = ` ${words(asked)} `;
+  let columns = allColumns(model);
+  const namedTables = model.wb.tables.filter(t => text.includes(` ${words(t.name)} `));
+  if (namedTables.length === 1) columns = columns.filter(c => c.table.id === namedTables[0].id);
+  const exact = columns.filter(c => text.includes(` ${words(c.column)} `));
+  if (exact.length) {
+    const longest = Math.max(...exact.map(c => words(c.column).length));
+    return exact.filter(c => words(c.column).length === longest);
   }
+  const tokens = words(asked).split(' ');
+  return columns.filter(c => {
+    const heading = words(c.column).split(' ');
+    return tokens.some((_, i) => heading.every((w, j) => nearWord(tokens[i + j] ?? '', w)));
+  });
+}
 
-  return null;
+function chooseColumn(columns: TargetColumn[], text = 'That field appears in more than one table. Which one should I check?'): Reply {
+  return {
+    text, points: ['I have not substituted another field or calculated a rate.'], confidence: 0.5,
+    choices: columns.slice(0, 8).map(c => ({ label: `${c.table.name}.${c.column}`, ask: `Explain blank values in ${c.column} in table ${c.table.name}` })),
+    followUps: [],
+  };
 }
 
 function analyzeColumnBlanks(table: { id: string; name: string }, column: string, model: Model): BlankColStats | null {
@@ -168,6 +202,19 @@ function analyzeColumnBlanks(table: { id: string; name: string }, column: string
     if (bn && fn) compare = { column: main.h, blankAvg: bs / bn, filledAvg: fs / fn };
   }
 
+  const statusEvidence: string[] = [];
+  if (blankCount > 0 && /churn.*date|date.*churn|cancel.*date|date.*cancel|termination.*date|date.*leaving/i.test(column)) {
+    for (let c = 0; c < ds.headers.length; c++) {
+      if (c === colIdx || !/\bstatus\b/i.test(ds.headers[c].replace(/_/g, ' '))) continue;
+      const counts = new Map<string, number>();
+      for (const r of blankRowIndices) {
+        const v = ds.cols[c]?.[r];
+        const label = v == null || String(v).trim() === '' ? '(Blank)' : String(v).trim();
+        counts.set(label, (counts.get(label) ?? 0) + 1);
+      }
+      if (counts.size <= 12) statusEvidence.push(`Among rows with no ${column}, ${ds.headers[c]} records: ${[...counts].map(([v, n]) => `${v}: ${n.toLocaleString('en-US')}`).join(', ')}.`);
+    }
+  }
   return {
     table,
     column: ds.headers[colIdx],
@@ -180,24 +227,27 @@ function analyzeColumnBlanks(table: { id: string; name: string }, column: string
     correlations: correlations.slice(0, 3),
     compare,
     checked,
+    statusEvidence,
   };
 }
 
 function findMostProminentBlanks(model: Model): BlankColStats | null {
-  const allStats: BlankColStats[] = [];
-  for (const t of model.wb.tables) {
-    const ds = model.dataset(t.id);
+  // Count once per column, then run the more expensive cross-column diagnosis only once.
+  let target: TargetColumn | undefined;
+  let most = 0;
+  for (const table of model.wb.tables) {
+    const ds = model.dataset(table.id);
     if (!ds) continue;
-    for (const h of ds.headers) {
-      const s = analyzeColumnBlanks({ id: t.id, name: t.name }, h, model);
-      if (s && s.blankCount > 0) allStats.push(s);
-    }
+    ds.headers.forEach((column, c) => {
+      let count = 0;
+      for (let r = 0; r < ds.rowCount; r++) {
+        const v = ds.cols[c]?.[r];
+        if (v == null || (typeof v === 'string' && v.trim() === '')) count++;
+      }
+      if (count > most) { most = count; target = { table, column }; }
+    });
   }
-
-  if (!allStats.length) return null;
-  // Pick the one with the highest blank percentage (or highest count)
-  allStats.sort((a, b) => b.blankCount - a.blankCount);
-  return allStats[0];
+  return target ? analyzeColumnBlanks(target.table, target.column, model) : null;
 }
 
 function formatBlankDiagnosis(stats: BlankColStats, _model: Model): Reply {
@@ -208,7 +258,7 @@ function formatBlankDiagnosis(stats: BlankColStats, _model: Model): Reply {
       text: `Column "${column}" in table "${table.name}" has no blank cells. All ${totalRows.toLocaleString()} rows are completely filled in.`,
       points: [
         `Checked every row in ${table.name}.${column}.`,
-        'Every cell contains a valid value.',
+        'Filled cells may still contain errors or invalid values; this check only tests for blanks.',
       ],
       followUps: [`overview of ${column}`, `distribution of ${column}`],
       confidence: 0.95,
@@ -216,7 +266,7 @@ function formatBlankDiagnosis(stats: BlankColStats, _model: Model): Reply {
   }
 
   const headline = `In "${table.name}", column "${column}" has ${blankCount.toLocaleString()} blank cell${blankCount === 1 ? '' : 's'} (${blankPct}% of ${totalRows.toLocaleString()} total rows).`;
-  const points: string[] = [];
+  const points: string[] = [...stats.statusEvidence];
 
   // 1. Entire empty rows detection
   if (isEntireRowEmptyCount > 0) {
@@ -240,14 +290,17 @@ function formatBlankDiagnosis(stats: BlankColStats, _model: Model): Reply {
   if (stats.compare) {
     const { column: mc, blankAvg, filledAvg } = stats.compare;
     const diff = filledAvg ? (blankAvg - filledAvg) / Math.abs(filledAvg) : 0;
-    points.push(`Rows with a blank ${column} average ${f2(blankAvg)} ${mc}, against ${f2(filledAvg)} where ${column} is filled${Math.abs(diff) >= 0.05 ? ` (${diff < 0 ? 'lower' : 'higher'} by ${Math.abs(diff * 100).toFixed(0)}%), so the blank rows are a different group, not random gaps` : ', so the blank rows look like the rest'}.`);
+    points.push(`Rows with a blank ${column} average ${f2(blankAvg)} ${mc}, against ${f2(filledAvg)} where ${column} is filled${Math.abs(diff) >= 0.05 ? ` (${diff < 0 ? 'lower' : 'higher'} by ${Math.abs(diff * 100).toFixed(0)}%), an observed difference that does not establish why values are missing` : ', a similar average that does not prove the blanks are random'}.`);
   }
   if (type === 'number') points.push(`A blank is not a zero: averages and totals of ${column} count only the ${stats.filledCount.toLocaleString('en-US')} filled rows, and a visual shows the blank rows under (Blank).`);
 
   // 3. Domain & field semantics
   const colLower = column.toLowerCase();
-  if (/discount|promo|coupon|voucher|rebate|markdown/i.test(colLower)) {
-    points.push('Domain context: Discount fields are commonly left blank when a transaction was sold at standard price with no promotional discount applied (equivalent to 0).');
+  if (/churn.*date|date.*churn|cancel.*date|date.*cancel|termination.*date|date.*leaving/i.test(colLower)) {
+    points.push('A blank means no event date is recorded. It may indicate an active subscription or an event whose date was not captured. The date alone cannot prove which interpretation is correct.');
+    points.push('Check a separate status field and the source data definition before classifying these records as active or churned. A missing date is not a 0% churn rate.');
+  } else if (/discount|promo|coupon|voucher|rebate|markdown/i.test(colLower)) {
+    points.push('Domain context: Discount fields are commonly left blank when a transaction was sold at standard price with no promotional discount applied (but this must be confirmed before treating them as 0).');
   } else if (/phone|fax|email|address2|suite|apt|notes|comments|middle|secondary|extension/i.test(colLower)) {
     points.push('Domain context: This is an optional contact or narrative field. Form submitters and data entry clerks typically leave optional details unfilled.');
   } else if (/postal|postcode|zip|zipcode/i.test(colLower)) {
@@ -266,9 +319,9 @@ function formatBlankDiagnosis(stats: BlankColStats, _model: Model): Reply {
 
   // 4. Actionable solutions
   const actions: string[] = [
-    `To fill these blanks: open Data Doctor from the Data view, or use transform to replace blanks in "${column}" with ${type === 'number' ? '0' : '"None" or "Standard"'}.`,
-    `In DAX or Excel formulas: use COALESCE([${column}], ${type === 'number' ? '0' : '"None"'}) or IF(ISBLANK([@${column}]), ${type === 'number' ? '0' : '"None"'}, [@${column}]) to handle blanks gracefully.`,
-    `In filters: apply a visual or page filter on "${column} is not blank" if your analysis only applies to filled records.`,
+    `Inspect rows where "${column}" is blank and compare them with the source data and any status field.`,
+    'Keep missing values separate from zero, false and not applicable. Only replace them when the data definition confirms the replacement.',
+    `Use a filter on "${column} is not blank" only when excluding missing records is appropriate for the question.`,
   ];
 
   return {
@@ -276,10 +329,12 @@ function formatBlankDiagnosis(stats: BlankColStats, _model: Model): Reply {
     points,
     actions,
     followUps: [
-      `fill blank values in ${column}`,
+      `why is ${column} missing`,
       `show rows where ${column} is blank`,
       `count of non-blank ${column}`,
     ],
-    confidence: 0.95,
+    caveats: ['Counts describe recorded cells. Possible explanations are hypotheses, not verified business rules.'],
+    confidence: 0.85,
   };
 }
+
