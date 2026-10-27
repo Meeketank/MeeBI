@@ -4,13 +4,13 @@
 
 # MeeBI 2.0
 ### **The Unified Offline Analytics Super-App**
-*Spreadsheets • Relational Models • DAX Measures • Interactive BI • DuckDB WASM • Encrypted Formulas*
+*Spreadsheets • Relational Models • DAX Measures • Interactive BI • DuckDB WASM • Portable Formula Bundles*
 
 [![Platform](https://img.shields.io/badge/Platform-Windows%20Desktop%20%7C%20Web-0078D4?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/Meeketank/MeeBI)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.2-3178C6?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![DuckDB](https://img.shields.io/badge/DuckDB-WASM%20Engine-FFF000?style=for-the-badge&logo=duckdb&logoColor=black)](https://duckdb.org/)
 [![Privacy](https://img.shields.io/badge/Privacy-100%25%20Offline%20Local-22c55e?style=for-the-badge&logo=shield&logoColor=white)](https://github.com/Meeketank/MeeBI)
-[![Formulas](https://img.shields.io/badge/.tank-Encrypted%20Formulas-7c3aed?style=for-the-badge&logo=lock&logoColor=white)](https://github.com/Meeketank/MeeBI)
+[![Formulas](https://img.shields.io/badge/.tank-Formula%20Bundles-7c3aed?style=for-the-badge&logo=lock&logoColor=white)](https://github.com/Meeketank/MeeBI)
 [![License](https://img.shields.io/badge/License-Proprietary-blue?style=for-the-badge)](https://github.com/Meeketank/MeeBI)
 
 <br/>
@@ -50,7 +50,7 @@ Change a number on a sheet cell, and every linked formula, relational model, DAX
 | **Local Natural Language AI (NLQ)** | **✅ Offline BIRD-SQL Engine** | ⚠️ Cloud Q&A / Copilot | ⚠️ Cloud Tableau Pulse | ❌ Cloud Copilot ($30/mo) | ⚠️ Cloud Gemini |
 | **Autopilot: One-Click Everything** | **✅ Clean + Charts + Pivots** | ❌ Manual Build | ❌ Manual Build | ⚠️ Excel Ideas (Cloud) | ⚠️ Explore (Basic) |
 | **Custom Cross-Sheet Formulas** | **✅ `=MyROI({S1[A],R},{S2[B],R})`** | ❌ Not Supported | ❌ Not Supported | ⚠️ Fragile Cell Chains | ⚠️ Fragile Cell Chains |
-| **Confidential Portable Formulas** | **✅ Encrypted `.tank` Format** | ❌ Plain Text / PBIX | ❌ XML / Plain Text | ❌ Plain Text VBA | ❌ Plain AppScript |
+| **Portable custom formulas** | **✅ `.tank` bundle (obfuscation only; not encryption)** | ❌ Plain Text / PBIX | ❌ XML / Plain Text | ❌ Plain Text VBA | ❌ Plain AppScript |
 | **Executive Print / PDF Dossier** | **✅ Full-Bleed Landscape Batch** | ⚠️ Rigid Export / Cutoff | ⚠️ Complex Dashboard Export | ⚠️ Manual Page Setup | ⚠️ Basic Print |
 | **Application Footprint & Boot** | **✅ ~5 MB Installer, ~1s Boot** | ❌ ~800 MB, Heavy Boot | ❌ ~1.2 GB, Heavy Boot | ❌ Heavy Office Suite | ⚠️ Browser-tied |
 | **Licensing & Cloud Subscription** | **✅ Free / Private / Local** | ❌ $10–$20 / user / mo | ❌ $75 / user / mo | ❌ Microsoft 365 Sub | ❌ Google Workspace |
@@ -73,13 +73,13 @@ Change a number on a sheet cell, and every linked formula, relational model, DAX
 │ • DuckDB WebAssembly: In-memory columnar SQL for millions of rows                      │
 │ • Pyodide Python 3.14: In-sandbox Pandas, NumPy, Scipy, Matplotlib                     │
 │ • Rust / Tauri Native Shell: WebView2 Windows executable with zero browser overhead    │
-│ • Encrypted `.tank` Containers: Confidential binary formula export & portability       │
+│ • Portable `.tank` bundles (legacy obfuscation, not encryption)                         │
 └────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
 ---
 
-## 🔮 Custom Multi-Sheet Formulas & Confidential `.tank` Containers
+## 🔮 Custom Multi-Sheet Formulas & Portable `.tank` Bundles
 
 MeeBI introduces a dedicated **Custom Cross-Sheet Formula Engine** accessible directly inside the **Data section**:
 
@@ -136,7 +136,7 @@ Generating board-ready executive reports from interactive BI dashboards has trad
 | Extension | Open / Import | Save / Export | Technical Details |
 | :--- | :---: | :---: | :--- |
 | **`.meebi`** | ✅ Full | ✅ Full | Native binary bundle preserving sheets, tables, relationships, DAX measures, custom formulas, pivots, and report canvases. |
-| **`.tank`** | ✅ Full | ✅ Full | Proprietary encrypted binary container for confidential custom cross-sheet formula export & portability. |
+| **`.tank`** | ✅ Full | ✅ Full | Legacy formula bundle using reversible obfuscation; not encrypted and not suitable for protecting secrets. |
 | **`.xlsx` / `.xlsm`** | ✅ Full | ✅ Full | Imports formulas, styles, merges, validations, named ranges, and frozen panes. Exports sheets with live formulas and charts. |
 | **`.csv` / `.tsv`** | ✅ Full | ✅ Full | Auto-detects delimiters, date formats (DMY vs MDY), and numeric conventions with Rust SIMD acceleration. |
 | **`.ods`** | ✅ Full | ⚠️ (via XLSX) | OpenDocument spreadsheet format parsing. |
@@ -192,7 +192,7 @@ MeeBI/
 │   ├── engine/             # Headless TypeScript calculation core (Zero DOM dependency)
 │   │   ├── formula/        # Lexer, AST parser, and 475+ Excel-compliant worksheet functions
 │   │   ├── calc.ts         # Dependency DAG, topological sort, circular detection, dynamic spills
-│   │   ├── customFormula.ts# Custom cross-sheet formula parser, evaluator & .tank binary cipher
+│   │   ├── customFormula.ts# Custom cross-sheet formula parser, evaluator & legacy .tank bundle
 │   │   ├── autopivot.ts    # Automated analytical pivot recommendation & cross-tab engine
 │   │   ├── model.ts        # Relational schema engine, relationships, DAX measures
 │   │   └── format.ts       # Excel-compatible number formatting & internationalization
