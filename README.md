@@ -113,6 +113,8 @@ The current `.tank` formula bundle wraps formula JSON in a binary format using a
 * **Compatibility**: Existing `.tank` files continue to use the legacy format.
 * **Security status**: Password-based authenticated encryption is not implemented.
 
+---
+
 ## ⚡ Autopilot: One-Click Complete Analytics ("Do Everything")
 
 Accessible from the Ribbon's **Do Everything** button (`Rocket` icon) or Command Palette (`Ctrl+P` ➔ *Autopilot*):
