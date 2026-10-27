@@ -74,7 +74,9 @@ describe('Ask blank semantics and field grounding', () => {
 
   it.each(['show rows where Churn Date is blank', 'count blank values in Churn Date',
     'how many Churn Date values are missing?', 'fill blank values in Revenue with 0',
-    'replace missing Revenue with 0', 'filter rows where Status is blank'])('does not steal another operation: %s', q => {
+    'replace missing Revenue with 0', 'filter rows where Status is blank',
+    'create a chart of blank values in Churn Date', 'make a chart of blank values in Churn Date',
+    'calculate count of blank values in Churn Date', 'plot blank values in Churn Date'])('does not steal another operation: %s', q => {
     expect(isBlankQuestion(q, q)).toBe(false);
   });
 

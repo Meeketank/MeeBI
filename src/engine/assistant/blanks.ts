@@ -29,7 +29,7 @@ interface BlankColStats {
 /** Check if question is asking why cell(s) or column(s) are blank/missing. */
 export function isBlankQuestion(asked: string, q: string): boolean {
   // Listing, counting, filtering and changing blanks are different operations.
-  if (/^\s*(?:please\s+)?(?:show|list|count|how many|fill|replace|remove|delete|filter)\b/i.test(asked)) return false;
+  if (/^\s*(?:please\s+)?(?:show|list|count|how many|fill|replace|remove|delete|filter|make|create|build|plot|calculate|sum|average)\b/i.test(asked)) return false;
   const s = `${asked} ${q}`.toLowerCase();
   if (BLANK_WORDS.test(s) && /\bwhat\s+(?:does|do|can|would)\b.*\b(?:show|showcase|tell|suggest|imply)\b/i.test(s)) return true;
   if (WHY_WORDS.test(s) && BLANK_WORDS.test(s)) return true;
