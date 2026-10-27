@@ -1,3 +1,4 @@
+import { normalizeLanguage } from '../languageInput';
 // The assistant behind Ask: a conversation about the open data, worked out entirely in the app.
 // It reads the question the way a person would (typos, short forms, "last year", "Q3 2024"),
 // remembers what the last answer was about so follow-ups like "what about Furniture?", "and in
@@ -39,7 +40,7 @@ const CHART = /\b(this|that|the|selected|current|first|second|third|last|top|bot
 
 /** Answer a question about the open data, in the context of the page and the conversation so far. */
 export function converse(question: string, model: Model, ctx: AskContext = {}): Reply | null {
-  const asked = question.trim();
+  const asked = normalizeLanguage(question).trim();
   if (!asked) return null;
   // "make a line chart of sales" is read as "show a line chart of sales" (the verb is not a value to look for)
   const plain = asked.replace(MAKE_VERB, 'show');
