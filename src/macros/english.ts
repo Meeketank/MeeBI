@@ -1,3 +1,4 @@
+import { normalizeLanguage } from '../engine/languageInput';
 // Macros written in plain English, fully offline.
 //
 //   go to sheet a, there is a column "name", add a filter of "raju"
@@ -705,6 +706,7 @@ function tidyCond(body: string): string {
 export interface ColumnValues { [heading: string]: { values: string[]; numeric: boolean; items?: string[]; date?: boolean } }
 
 export function translateEnglish(input: string, sheetNames: string[] = [], headersOf: (sheet: string | null) => string[] = () => [], valuesOf: (sheet: string | null) => ColumnValues = () => ({})): EnglishProgram {
+  input = normalizeLanguage(input);
   // a data preparation brief (Power Query and Data view steps, then DAX definitions)
   const brief = translateBrief(input);
   if (brief) return brief;
@@ -1838,3 +1840,4 @@ export const ENGLISH_EXAMPLES = [
   'make a loan schedule for 50 lakh at 8.5% for 20 years',
   'show in lakhs, then show negatives in brackets',
 ];
+
