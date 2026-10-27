@@ -271,7 +271,7 @@ function CustomFormulaManagerInner() {
     }
   };
 
-  // Confidential .tank Export
+  // Legacy .tank formula bundle export
   const handleExportTank = () => {
     if (customFormulas.length === 0) {
       useStore.getState().toast('No custom formulas to export. Create one first.', 'info');
@@ -284,14 +284,14 @@ function CustomFormulaManagerInner() {
 
     // 10-second warning toaster with cross button as requested
     useStore.getState().toast(
-      '⚠️ Confidential .tank Formula Container Exported (10s auto-close). This proprietary encrypted file can only be decrypted and opened within MeeBI. Not readable in Notepad or Word.',
+      'Warning: .tank formulas are only obfuscated, not encrypted. Anyone with the file can recover them. Do not use this format to protect sensitive business logic.',
       'error',
       undefined,
       10000
     );
   };
 
-  // Confidential .tank Import
+  // Legacy .tank formula bundle import
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -327,7 +327,7 @@ function CustomFormulaManagerInner() {
   return (
     <div className="flex-1 overflow-y-auto p-4 sm:p-6 bg-slate-50 min-h-0">
       <div className="max-w-5xl mx-auto space-y-6">
-        {/* Top Header & Confidential Portability Bar */}
+        {/* Top Header & Formula Portability Bar */}
         <div className="flex flex-wrap items-center justify-between gap-4 bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
           <div className="flex items-center gap-3">
             <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-violet-600 text-white shadow-xs">
@@ -335,7 +335,7 @@ function CustomFormulaManagerInner() {
             </span>
             <div>
               <div className="text-base font-bold text-slate-900 leading-tight">Custom Multi-Sheet Formulas</div>
-              <div className="text-xs text-slate-500">Cross-sheet evaluation with full row (R), range, and confidential .tank encryption</div>
+              <div className="text-xs text-slate-500">Cross-sheet evaluation with full-row (R) and range selections. .tank is obfuscated, not encrypted.</div>
             </div>
           </div>
 
@@ -363,7 +363,7 @@ function CustomFormulaManagerInner() {
               size="sm"
               onClick={handleExportTank}
               className="gap-1.5 text-xs font-semibold bg-violet-600 hover:bg-violet-700 h-8 shadow-xs"
-              title="Export all formulas into confidential encrypted .tank container"
+              title="Export formulas to a .tank bundle. This legacy format is not encrypted."
             >
               <Download className="h-3.5 w-3.5" />
               <span>Export Formulas (.tank)</span>
@@ -1071,7 +1071,7 @@ function CustomFormulaManagerInner() {
               <FileCode className="h-4 w-4 text-blue-600" />
               <span>Saved Custom Formulas ({customFormulas.length})</span>
             </h3>
-            <span className="text-xs text-slate-400">All exportable into encrypted .tank file</span>
+            <span className="text-xs text-slate-400">Exportable to a .tank bundle (obfuscation only; not encrypted)</span>
           </div>
 
           {customFormulas.length === 0 ? (
@@ -1079,7 +1079,7 @@ function CustomFormulaManagerInner() {
               icon={<Calculator className="h-8 w-8 text-slate-400" />}
               title="No Custom Formulas Yet"
             >
-              Create your first custom multi-sheet formula above (e.g. <code>=MyROI(&#123;sheet1[Cash], R&#125;, &#123;sheet2[Debt], R&#125;)</code>) or import a confidential <code>.tank</code> file from another computer.
+              Create your first custom multi-sheet formula above (e.g. <code>=MyROI(&#123;sheet1[Cash], R&#125;, &#123;sheet2[Debt], R&#125;)</code>) or import a legacy <code>.tank</code> formula bundle from another computer.
             </EmptyState>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
