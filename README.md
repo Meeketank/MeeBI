@@ -113,6 +113,18 @@ The current `.tank` formula bundle wraps formula JSON in a binary format using a
 * **Compatibility**: Existing `.tank` files continue to use the legacy format.
 * **Security status**: Password-based authenticated encryption is not implemented.
 
+## ⚡ Autopilot: One-Click Complete Analytics ("Do Everything")
+
+Accessible from the Ribbon's **Do Everything** button (`Rocket` icon) or Command Palette (`Ctrl+P` ➔ *Autopilot*):
+
+1. **Automated Data Cleaning**: Scans tables using the Data Doctor, trimming whitespace, standardizing regional text variants, converting numbers masked as text, removing blank rows, and deduplicating records.
+2. **Optimal Dashboard Generation**: Recommends and constructs up to 3 interactive dashboard pages tailored to the categorical, numerical, and temporal dimensions of your data.
+3. **Automated Analytical Pivot Tables**:
+   * Evaluates key metrics across primary entities and buckets.
+   * Generates cross-tabs, shares of row totals (`% of row`), timeline breakdowns, and leaderboard summaries.
+   * Automatically commits them into the workbook's **Pivots tab**.
+4. **Smart Narrative & Outlier Detection**: Synthesizes natural-language business insights that highlight top performers, variances, and correlations.
+
 ---
 
 ## 📑 Consolidated Executive Dossier & Print Engine
