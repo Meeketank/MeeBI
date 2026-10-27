@@ -257,7 +257,7 @@ function formatBlankDiagnosis(stats: BlankColStats, _model: Model): Reply {
     return {
       text: `Column "${column}" in table "${table.name}" has no blank cells. All ${totalRows.toLocaleString()} rows are completely filled in.`,
       points: [
-        `Checked every row in ${table.name}.${column}.`,
+        `Checked every inspected row in ${table.name}.${column}.`,
         'Filled cells may still contain errors or invalid values; this check only tests for blanks.',
       ],
       followUps: [`overview of ${column}`, `distribution of ${column}`],
@@ -284,7 +284,7 @@ function formatBlankDiagnosis(stats: BlankColStats, _model: Model): Reply {
   }
 
   else if (stats.checked.length) {
-    points.push(`The blanks are not tied to one group: across ${stats.checked.slice(0, 4).join(', ')}, each group holds about the same share of the blanks as of the rows.`);
+    points.push(`No concentration met the diagnostic threshold in ${stats.checked.slice(0, 4).join(', ')}. This does not establish that the blanks are random.`);
   }
   const f2 = (n: number) => (Math.abs(n) >= 100 ? Math.round(n).toLocaleString('en-US') : n.toFixed(1));
   if (stats.compare) {
@@ -302,13 +302,13 @@ function formatBlankDiagnosis(stats: BlankColStats, _model: Model): Reply {
   } else if (/discount|promo|coupon|voucher|rebate|markdown/i.test(colLower)) {
     points.push('Domain context: Discount fields are commonly left blank when a transaction was sold at standard price with no promotional discount applied (but this must be confirmed before treating them as 0).');
   } else if (/phone|fax|email|address2|suite|apt|notes|comments|middle|secondary|extension/i.test(colLower)) {
-    points.push('Domain context: This is an optional contact or narrative field. Form submitters and data entry clerks typically leave optional details unfilled.');
+    points.push('Possible explanation: contact or narrative details may be optional or may not have been captured. Check the source definition before treating this field as optional.');
   } else if (/postal|postcode|zip|zipcode/i.test(colLower)) {
-    points.push('Domain context: In international datasets (like Global Superstore), Postal Code is only recorded for specific regions (such as United States orders, ~80% blanks elsewhere), or left blank when local address standards do not require postal codes.');
+    points.push('Possible explanation: postal codes may be missing from the source or may not apply to some regions. Check the actual country and address records; the column name alone cannot establish why.');
   } else if (/ship|delivery|shipped|delivered|return|returned|cancel|refund|completion|end\s*date/i.test(colLower)) {
-    points.push('Domain context: Lifecycle and milestone fields are only populated when the event occurs. In-flight, pending, or non-applicable transactions naturally have blank cells here.');
+    points.push('Possible explanation: a lifecycle event may be pending, not applicable, or recorded without its details. Confirm with a separate status field and the source definition.');
   } else if (/level|grade|score|test|rating|result|assess/i.test(colLower)) {
-    points.push(`Most likely meaning: no ${column} was recorded for these rows, for example the test or assessment was not taken, so treat a blank as "not assessed", not as the lowest level.`);
+    points.push(`No ${column} was recorded for these rows. An assessment may not have occurred, or its result may not have been captured. Do not treat a blank as the lowest score or assume it means "not assessed" without confirmation.`);
   } else if (type === 'number') {
     points.push('If a blank stands for none (no discount, no units), replace it with 0; if it means not recorded, leave it blank so averages stay right.');
   } else if (type === 'date') {
