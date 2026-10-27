@@ -10,7 +10,8 @@ import { orderByDependencies } from '../engine/daxRefs';
 import type { ColumnDataType, ColumnSummarize, Measure, Raw, Report, Table, Value, Visual, VisualType } from '../engine/types';
 import { isError } from '../engine/types';
 import { newId } from '../engine/address';
-import { matchHeaders, dataBlock } from '../macros/block';
+import { dataBlock } from '../macros/block';
+import { resolveName } from '../engine/resolveNames';
 import { calcTableGrid } from '../engine/modelExtras';
 import { formatValue } from '../engine/format';
 import { planBrief, describeAction, monthSerial, checkWords, type PrepAction, type PrepCheck, type PrepPlan } from '../engine/prepBrief';
@@ -58,11 +59,15 @@ interface Ctx {
 function tableByName(name: string | undefined): Table | undefined {
   if (!name) return undefined;
   const ts = st().wb.tables;
-  const n = name.trim().replace(/^'|'$/g, '').toLowerCase();
-  return ts.find(t => t.name.toLowerCase() === n)
-    ?? ts.find(t => st().wb.sheets.find(s => s.id === t.sheetId)?.name.toLowerCase() === n && ts.filter(x => x.sheetId === t.sheetId).length === 1)
-    ?? ts.find(t => t.name === matchHeaders(n, ts.map(x => x.name))[0]);
+  const n = name.trim().replace(/^'|'$/g, '');
+  const objects = ts.map(t => ({
+    name: t.name, kind: 'table' as const,
+    aliases: st().wb.sheets.filter(sh => sh.id === t.sheetId && ts.filter(x => x.sheetId === sh.id).length === 1).map(sh => sh.name),
+  }));
+  const hit = resolveName(n, objects).match;
+  return hit ? ts.find(t => t.name === hit.name) : undefined;
 }
+
 const headersOf = (t: Table) => st().model.dataset(t.id)?.headers ?? [];
 
 /** A column given loosely ("order dates", "Orders[Order Date]", "the Product Name column"). */
@@ -71,19 +76,13 @@ function columnIn(t: Table | undefined, phrase: string): { table: Table; column:
   if (ref) { const tt = tableByName(ref[1]); if (!tt) return null; return columnIn(tt, ref[2]); }
   const want = phrase.trim().replace(/^(?:the|a|an)\s+/i, '').replace(/\s+columns?$/i, '');
   const tables = t ? [t] : st().wb.tables;
-  for (const tt of tables) {
-    const hs = headersOf(tt);
-    const exact = hs.find(h => h.toLowerCase() === want.toLowerCase()) ?? hs.find(h => h.trim().toLowerCase() === want.toLowerCase());
-    if (exact) return { table: tt, column: exact };
-  }
-  // "order dates" is the Order Date column
-  const singular = want.replace(/ies$/i, 'y').replace(/(?<!s)s$/i, '');
-  for (const w of [want, singular]) for (const tt of tables) {
-    const hs = headersOf(tt);
-    const exact = hs.find(h => h.toLowerCase() === w.toLowerCase());
-    if (exact) return { table: tt, column: exact };
-    const hit = matchHeaders(w, hs)[0];
-    if (hit) return { table: tt, column: hit };
+  const objects = tables.flatMap(tt => headersOf(tt).map(name => ({
+    name, kind: 'column' as const, table: tt.id,
+  })));
+  const hit = resolveName(want, objects).match;
+  if (hit) {
+    const table = tables.find(tt => tt.id === hit.table);
+    if (table) return { table, column: hit.name };
   }
   return null;
 }
