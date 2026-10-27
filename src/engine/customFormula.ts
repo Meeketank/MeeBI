@@ -626,7 +626,7 @@ export function evaluateCustomFormula(
 
 /**
  * Applies reversible byte obfuscation for legacy compatibility. This is not encryption.
- * Guaranteed: Zero plain English, Zero JSON tags, completely garbled in Notepad/Word.
+ * The output is binary-looking for portability; this does not provide confidentiality.
  */
 function obfuscateTankPayload(jsonStr: string): Uint8Array {
   const encoder = new TextEncoder();
@@ -650,8 +650,8 @@ function obfuscateTankPayload(jsonStr: string): Uint8Array {
     const b = rawBytes[i];
     // Rotate and XOR with a fixed client-side mask. Anyone with the format can reverse this.
     const rotated = ((b << 3) | (b >> 5)) & 0xff;
-    const encrypted = (rotated ^ k ^ 0xaa) & 0xff;
-    out[12 + i] = encrypted;
+    const masked = (rotated ^ k ^ 0xaa) & 0xff;
+    out[12 + i] = masked;
   }
 
   return out;
@@ -684,8 +684,8 @@ function deobfuscateTankPayload(buffer: ArrayBuffer): string {
 
   for (let i = 0; i < len; i++) {
     const k = keyBytes[i % keyBytes.length];
-    const encrypted = bytes[12 + i];
-    const unxor = (encrypted ^ k ^ 0xaa) & 0xff;
+    const masked = bytes[12 + i];
+    const unxor = (masked ^ k ^ 0xaa) & 0xff;
     // Rotate right by 3 bits (inverse of rotate left 3)
     const original = ((unxor >> 3) | (unxor << 5)) & 0xff;
     rawBytes[i] = original;
