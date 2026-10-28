@@ -248,13 +248,13 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
             const header = c.group !== lastGroup ? (lastGroup = c.group) : null;
             return (
               <div key={c.id + i}>
-                {header && <div role="presentation" className="px-4 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-wide text-slate-400">{header}</div>}
+                {header && <div role="presentation" className="px-4 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-wide text-slate-500">{header}</div>}
                 <button type="button" role="option" id={`palette-opt-${i}`} tabIndex={-1} aria-selected={i === sel} data-i={i}
                   aria-label={`${c.label}${keyHint(c) ? `, ${keyHint(c)}` : ''}, ${c.group}`} onMouseMove={() => setSel(i)} onClick={() => run(c)}
                   className={cx('flex w-full items-center gap-3 px-4 py-2 text-left text-sm transition-colors', i === sel ? 'bg-blue-50 text-blue-900' : 'text-slate-700')}>
                   <span aria-hidden className={cx('flex h-7 w-7 shrink-0 items-center justify-center rounded-lg', i === sel ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-500')}>{c.icon}</span>
                   <span className="min-w-0 flex-1 truncate">{c.label}</span>
-                  {c.hint && <span className="max-w-[45%] truncate text-xs text-slate-400">{c.hint}</span>}
+                  {c.hint && <span className="max-w-[45%] truncate text-xs text-slate-500">{c.hint}</span>}
                   {keyHint(c) && <kbd className="shrink-0 rounded border border-slate-200 bg-white px-1 font-sans text-[10px] text-slate-500">{keyHint(c)}</kbd>}
                   {i === sel && <ArrowRight className="h-3.5 w-3.5 text-blue-600" />}
                 </button>

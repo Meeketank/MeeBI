@@ -128,7 +128,7 @@ function Group({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="flex shrink-0 flex-col items-center border-r border-slate-200 px-2 last:border-r-0" role="group" aria-label={label}>
       <div className="flex h-[30px] items-center gap-0.5">{children}</div>
-      <div className="mt-1.5 text-[10px] leading-3 text-slate-400">{label}</div>
+      <div className="mt-1.5 text-[10px] leading-3 text-slate-500">{label}</div>
     </div>
   );
 }

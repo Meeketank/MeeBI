@@ -95,13 +95,15 @@ function CommandRow({ c, editing, onEdit, onDone }: { c: AppCommandDef; editing:
   );
 }
 
+const NO_MACROS: { name: string; shortcut?: string }[] = [];
+
 /** Listens for the new keys. Tab still moves on (so nobody is stuck here) and Esc cancels. */
 function Recorder({ c, onDone }: { c: AppCommandDef; onDone: () => void }) {
   const [combo, setCombo] = useState<Combo | null>(null);
   const [problem, setProblem] = useState<KeyProblem | null>(null);
   const [listening, setListening] = useState(true);
   const box = useRef<HTMLDivElement>(null);
-  const macros = useStore(s => s.wb.macros ?? []);
+  const macros = useStore(s => s.wb.macros) ?? NO_MACROS;
   useEffect(() => { box.current?.focus(); }, []);
   useEffect(() => {
     if (!listening) return;

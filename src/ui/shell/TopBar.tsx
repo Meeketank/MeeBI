@@ -98,7 +98,7 @@ export function TopBar() {
       ]} />
       <button type="button" onClick={() => useUi.getState().open('palette')} title={`Search anything, run any command, or ask about your data${palKeys ? ` (${palKeys})` : ''}`} aria-label="Search or ask" aria-keyshortcuts={ariaKeys('palette')}
         className="flex shrink-0 items-center gap-2 rounded-full border border-slate-200 bg-slate-50 p-1.5 text-xs text-slate-500 transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 lg:min-w-[220px] lg:px-3 lg:py-1">
-        <Search className="h-3.5 w-3.5 text-blue-600" /><span className="hidden flex-1 text-left lg:inline">Search or ask…</span>{palKeys && <kbd aria-hidden className="hidden rounded border border-slate-200 bg-white px-1 font-sans text-[10px] text-slate-400 xl:inline">{palKeys}</kbd>}
+        <Search className="h-3.5 w-3.5 text-blue-600" /><span className="hidden flex-1 text-left lg:inline">Search or ask…</span>{palKeys && <kbd aria-hidden className="hidden rounded border border-slate-200 bg-white px-1 font-sans text-[10px] text-slate-500 xl:inline">{palKeys}</kbd>}
       </button>
       <button type="button" onClick={() => useUi.getState().open('recommend')} title="Recommended dashboards" className="hidden shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-gradient-to-r from-blue-600 to-violet-600 px-3 py-1 text-xs font-medium text-white shadow-sm transition-transform hover:scale-[1.03] md:flex">
         <Wand2 className="h-3.5 w-3.5" />Auto-build dashboards
