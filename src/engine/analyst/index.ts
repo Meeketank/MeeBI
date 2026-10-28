@@ -13,9 +13,13 @@ import { answerStructure } from './structure';
 import { readQuestion } from '../vocabulary';
 import { sampleNote } from '../bigStats';
 import { blankMeanings, blankNote } from './blanks';
+import { dataGuide } from './guide';
+import { fitVisual } from './visuals';
+import { prove } from './proof';
 import type { Analysis, Lacking } from './types';
 
-export type { Analysis, Lacking, ResultTable, Cell } from './types';
+export type { Analysis, Lacking, ResultTable, Cell, ChartKind, Proof, ProofCheck } from './types';
+export { readColumns, partOf, chartName } from './guide';
 
 type Handler = (f: Frame, q: string) => Analysis | Lacking;
 interface Intent { id: string; cues: [RegExp, number][]; run: Handler; needs: string[] }
@@ -23,7 +27,13 @@ interface Intent { id: string; cues: [RegExp, number][]; run: Handler; needs: st
 /** Asking for the problem in other words: "area of concern", "biggest concern", "red flags", "what is wrong". */
 export const CONCERN = /\b(areas?|points?|sources?|causes?|biggest|main|key|major|top|primary|greatest|serious|important|critical|real)\s+(\w+\s+)?(of\s+)?concerns?\b|\bconcerns?\s+(in|about|with|for|regarding|around|over)\b|\b(any|what|which)\s+(are\s+|is\s+)?(the\s+)?concerns?\b|\bwhat\s+(should\s+)?concerns?\b|\bconcerning\b|\bred\s*flags?\b|\bweak\s*(spots?|points?|areas?)\b|\bproblem\s*areas?\b|\b(biggest|main|key|major|top|most\s+important|greatest|real)\s+(problems?|issues?|risks?|weakness(es)?|worr(y|ies))\b|\bpain\s*points?\b|\bwhat('?s|\s+is)\s+(going\s+)?wrong\b|\bunderperform\w*/;
 
+const GUIDE_CUES: [RegExp, number][] = [
+  [/\b(understand|explain|describe|interpret|walk\s*(me\s*)?through|profile|document|break\s*down)\s+(the\s+|this\s+|my\s+|our\s+|each\s+|every\s+|all\s+(the\s+)?)?(data\s*set|dataset|data|columns?|fields?|variables?|features?|attributes?)\b/, 6],
+  [/data\s*dictionary|codebook|meta\s*data|what\s+(does|do)\s+(each|every|the|these|this)\s+(column|field|variable|feature)s?\s+(mean|represent|hold|contain|stand\s+for)|(meaning|purpose|type|role)s?\s+of\s+(each|every|the|all)\s+(the\s+)?(column|field|variable|feature)s?|why\s+is\s+(each|every|this)\s+(column|field|variable)|what\s+(business\s+)?questions\s+can\s+(this|the|my)\s+data|questions?\s+(this|the)\s+data\s+can\s+answer|visuals?\s+(ready\s+)?for\s+(any|every|all)\s+(business\s+)?questions?/, 6],
+];
+
 const INTENTS: Intent[] = [
+  { id: 'guide', run: () => { throw new Error('the guide is run with the model'); }, needs: [], cues: GUIDE_CUES },
   { id: 'engagement', run: engagement, needs: ['engagement', 'satisfaction', 'performance', 'productivity'], cues: [[/engag/, 3], [/quiet(ly)?[\s-]*quit/, 5], [/engagement\s*index|composite\s*(index|score|metric)/, 3], [/productiv|disengag|motivat|morale|checked[\s-]*out|coasting/, 2], [/long[\s-]*(tenure|serving|standing)|tenured|veteran/, 1]] },
   { id: 'diversity', run: payEquity, needs: ['gender', 'ethnicity', 'salary'], cues: [[/divers|inclusi|\bd\s*&\s*i\b|\bdei\b/, 3], [/pay\s*(equity|gap|parity)|equal\s*pay|equitabl|gender\s*(pay|gap)|fair(ly)?\s*paid/, 4], [/gender|female|women|\bmen\b|\bmale|ethnic|\brace\b|minorit|representation/, 2]] },
   { id: 'payfit', run: payVsPerformance, needs: ['performance', 'salary'], cues: [[/(perform\w*|rating|appraisal)[\w\s,'-]{0,60}(pay|salar|reward|compensat|bonus|promot|financial|raise|hike)|(pay|salar|reward|compensat|bonus|promot|raise|hike)[\w\s,'-]{0,60}(perform\w*|rating)/, 4], [/mismatch|misalign|alignment|under[\s-]?paid|over[\s-]?paid/, 2], [/promotion\s*recency|since\s*(their\s*)?(last\s*)?promotion/, 2]] },
@@ -90,14 +100,25 @@ function runOne(question: string, frames: Frame[], model: Model): Analysis | Lac
       // a fresh frame so "columns used" belongs to this answer only
       const f = new Frame(f0.profile, model);
       let res: Analysis | Lacking;
-      try { res = it.run(f, question); } catch { continue; }
-      if ('headline' in res) return res;
+      try {
+        res = it.id === 'guide'
+          ? dataGuide(f, question, q => { const r = runOne(q, [f0], model); return r && 'headline' in r ? r : null; })
+          : it.run(f, question);
+      } catch { continue; }
+      if ('headline' in res) return finish(res, f);
       firstLack ??= res;
     }
     // a strong, clear intent that the data can't support is reported, rather than answered off-topic
     if (r.score >= ranked[0].score && firstLack && !GENERIC.has(r.id)) break;
   }
   return firstLack;
+}
+
+/** Every answer gets the chart that fits each of its tables, and its proof. */
+function finish(a: Analysis, f: Frame): Analysis {
+  for (const t of a.tables) { try { fitVisual(t); } catch { /* the table stays as it is */ } }
+  if (!a.proof && a.intent !== 'guide') { try { a.proof = prove(a, f); } catch { /* an answer that cannot be checked is still shown */ } }
+  return a;
 }
 
 /** Break a pasted list of questions into separate questions. */
@@ -130,13 +151,16 @@ export function analyze(question: string, model: Model): AnalystResult | null {
     // a plain question ("which company has the least sales") gets a direct answer in words
     const fact = check ? null : answerFact(tidy, model);
     const deep = top >= MIN_SCORE && (!check || top >= 5) ? runOne(p, frames, model) : null;
-    if (check) push(check, tidy);
     // a strong business question leads with the deeper answer; otherwise the direct answer comes first
     const deepFirst = deep && 'headline' in deep && top >= 4;
+    if (deepFirst && check && top >= 5) push(deep, p);
+    if (check) push(check, tidy);
     if (deepFirst) push(deep, p);
     if (fact) push(fact, tidy);
     if (deep && !deepFirst && !(fact && !('headline' in deep))) push(deep, p);
   }
+  // direct answers and checks get their charts and proof too
+  for (const a of out.analyses) { const f = frames.find(x => x.name === a.table); if (f && !a.proof) finish(a, f); }
   // a big table is read as a random sample of its rows: each answer on it says so
   for (const a of out.analyses) {
     const note = sampleNote(frames.find(f => f.name === a.table)?.sample);
