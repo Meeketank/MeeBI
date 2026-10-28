@@ -7,7 +7,7 @@ import type { TaskRun, TaskStep, WorkbookContext } from '../../engine/taskPlan/c
 import type { Workbook } from '../../engine/types';
 import { describeAction } from '../../engine/prepBrief';
 import { Btn } from '../common';
-import { requestAIPlan } from '../../engine/ai/client';
+import { proposeAgentTask } from '../../engine/ai/agent';
 
 function stepText(s: TaskStep): string {
   if (s.kind === 'prepare') return describeAction(s.action);
@@ -54,11 +54,12 @@ export function LocalTaskPanel({ initial }: { initial?: string }) {
     try {
       const state = useStore.getState(), context = workbookContext(state.model);
       const workbook = state.wb;
-      const plan = await requestAIPlan(text, context);
+      const agent = await proposeAgentTask(text, context, workbook);
+      const plan = agent.plan;
       if (useStore.getState().wb !== workbook) throw new Error('Workbook changed during planning. Try again.');
       setSource('online');
       setProposal({ read: {
-        readings: [{ said: text, intent: 'question', meaning: plan.summary }],
+        readings: [{ said: text, intent: 'question', meaning: plan.summary + (agent.warnings.length ? ' (' + agent.warnings.join(' ') + ')' : '') }],
         clarifications: plan.clarifications.map(question => ({ question, choices: [] })),
         plan,
       }, context, workbook });
