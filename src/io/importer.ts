@@ -10,7 +10,6 @@ const PATTERN_NAMES = new Set(['gray125', 'gray0625', 'lightGray', 'mediumGray',
 const LINE_NAMES = new Set(['hair', 'thin', 'dotted', 'dashed', 'dashDot', 'medium', 'mediumDashed', 'thick', 'double']);
 import { createSheet, createTable, sanitizeSheetName, uniqueName, DEFAULT_ROWS, DEFAULT_COLS } from '../engine/workbook';
 import { cellKey, parseRange, parseA1, newId } from '../engine/address';
-import { parseSparklines } from '../engine/objects';
 import { parseCsvText, typeGrid, decodeBytes, sepHint, detectDelimiter, detectColumnDateOrders, detectDecimalComma, fromDecimalComma, type TextEncodingName } from './csv';
 import { formatValue } from '../engine/format';
 import { detectTables } from './detect';
@@ -99,7 +98,7 @@ export async function importBigSpreadsheet(buf: Uint8Array, dateOrder: 'dmy' | '
       applyProtection(sheet, ex);
       const dvs = parseValidations(outside);
       if (dvs.length) sheet.validations = dvs;
-      const sparks = parseSparklines(outside, sheet.name, () => newId('sp'));
+      const sparks = readSparklines(outside, sheet.name).sparklines;
       if (sparks.length) sheet.sparklines = sparks;
     }
     applyPrintNames(sheet, fast.printNames, fast.sheets.indexOf(sheet));
@@ -615,8 +614,6 @@ export function importSpreadsheet(buf: Uint8Array, dateOrder: 'dmy' | 'mdy' = 'd
       if (ex.condFormats.length) sheet.condFormats = ex.condFormats;
       const dvs = parseValidations(sheetXml);
       if (dvs.length) sheet.validations = dvs;
-      const sparks = parseSparklines(sheetXml, sheet.name, () => newId('sp'));
-      if (sparks.length) sheet.sparklines = sparks;
       const sheetRels = relsMap(fileText(files, sheetPath.replace(/([^/]+)$/, '_rels/$1.rels')));
       // threaded comments (Excel 365) replace the plain notes Excel writes for them
       for (const t of Object.values(sheetRels).filter(t => /threadedComment\d*\.xml$/i.test(t))) {
