@@ -1,3 +1,4 @@
+import { reviewWritePolicy } from './policy';
 import { selectSchema, type SchemaSelection } from './retrieval';
 import { requestAIPlan } from './client';
 import { validateTaskPlan } from '../taskPlan/validate';
@@ -30,6 +31,8 @@ export async function proposeAgentTask(
   const plan=await requestAIPlan(request,schema.context,history,signal);
   const full=validateTaskPlan(plan,context);
   if(!full.plan) throw new Error('The proposed plan could not be verified against the current workbook: '+full.problems.map(p=>p.message).join(' '));
+  const policy=reviewWritePolicy(request,full.plan);
+  if(!policy.allowed)throw Error(policy.reason);
   const warnings:string[]=[];
   if(schema.omittedTables||schema.omittedColumns)
     warnings.push('Planning used a relevant subset of the workbook schema. Check that the chosen fields and tables are appropriate.');
