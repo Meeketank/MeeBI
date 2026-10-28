@@ -6,7 +6,7 @@
 
 import { parseM, tokenize, type Node, type Binding } from './mLang';
 import { mStep, mSourceSteps, mName, type MContext } from './powerQueryM';
-import { describeQueryStep, FILTER_OPS, type QueryStep, type FilterOp, type ColType, type TextOp } from './pipeline';
+import { describeQueryStep, FILTER_OPS, type QueryStep, type FilterOp, type ColType, type TextOp, type NumberOp, type DatePart, type ExtractMode } from './pipeline';
 import type { QuerySource } from './queries';
 import type { Agg } from './types';
 
@@ -112,7 +112,7 @@ function guesses(e: Node, src: string, tables: string[]): QueryStep[][] {
     return res;
   };
   switch (fn) {
-    case 'Table.SelectColumns': { const c = textList(a[1]); if (c && a.length === 2) out.push(one({ kind: 'keepColumns', columns: c })); break; }
+    case 'Table.SelectColumns': { const c = textList(a[1]); if (c && a.length === 2) out.push(one({ kind: 'keepColumns', columns: c })); if (a[1]?.t === 'call') out.push(one({ kind: 'removeEmptyColumns' })); break; }
     case 'Table.RemoveColumns': { const c = textList(a[1]) ?? (textLit(a[1]) !== null ? [textLit(a[1])!] : null); if (c && a.length === 2) out.push(one({ kind: 'removeColumns', columns: c })); break; }
     case 'Table.RenameColumns': {
       const items = listItems(a[1]);
@@ -164,6 +164,7 @@ function guesses(e: Node, src: string, tables: string[]): QueryStep[][] {
       const rep = a[2] && (textLit(a[2]) ?? (numLit(a[2]) !== null ? String(numLit(a[2])) : null));
       const col = textList(a[4]);
       if (find != null && rep != null && col?.length === 1) for (const wholeCell of [true, false]) out.push(one({ kind: 'replaceValues', column: col[0], find, replace: rep, wholeCell }));
+      if (rep != null && col?.length && a[0]?.t === 'call' && calleeName(a[0]) === 'Table.ReplaceValue') out.push(one({ kind: 'replaceBlanks', columns: col, value: rep }));
       break;
     }
     case 'Table.TransformColumns': {
@@ -171,6 +172,35 @@ function guesses(e: Node, src: string, tables: string[]): QueryStep[][] {
       const p = items?.length === 1 ? listItems(items[0]) : null;
       const col = textLit(p?.[0]);
       if (col !== null) for (const op of TEXT_OPS) out.push(one({ kind: 'textOp', column: col, op }));
+      const cols = (items ?? []).map(i => textLit(listItems(i)?.[0]));
+      if (cols.length && cols.every(c => c !== null)) out.push(one({ kind: 'cleanText', columns: cols as string[] }));
+      if (col !== null) {
+        const nums = literalsIn(a[1]).map(Number).filter(n => isFinite(n));
+        for (const op of NUMBER_OPS) for (const value of op === 'abs' ? [undefined] : nums) out.push(one({ kind: 'numberOp', column: col, op, ...(value !== undefined ? { value } : {}) }));
+        out.push(...extractGuesses(col, a[1], undefined));
+      }
+      break;
+    }
+    case 'Table.LastN': { const n = numLit(a[1]); if (n !== null) out.push(one({ kind: 'keepBottom', n })); break; }
+    case 'Table.RemoveLastN': { const n = numLit(a[1]); if (n !== null) out.push(one({ kind: 'removeBottom', n })); break; }
+    case 'Table.Range': { const st = numLit(a[1]), n = numLit(a[2]); if (st !== null && n !== null) out.push(one({ kind: 'keepRange', start: st + 1, n })); break; }
+    case 'Table.ReverseRows': out.push(one({ kind: 'reverseRows' })); break;
+    case 'Table.Transpose': out.push(one({ kind: 'transpose' })); break;
+    case 'Table.DuplicateColumn': { const c = textLit(a[1]), n = textLit(a[2]); if (c !== null && n !== null) out.push(one({ kind: 'duplicateColumn', column: c, name: n }), one({ kind: 'duplicateColumn', column: c })); break; }
+    case 'Table.RemoveRowsWithErrors': { const c = a.length > 1 ? textList(a[1]) : undefined; if (c !== null) out.push(one({ kind: 'removeErrors', ...(c?.length ? { columns: c } : {}) })); break; }
+    case 'Table.ReorderColumns': {
+      const inner = a[1]?.t === 'call' ? listItems(a[1].args[0]) : null;
+      const c = textList(inner?.[0]);
+      if (c) out.push(one({ kind: 'reorderColumns', columns: c }));
+      break;
+    }
+    case 'Table.ExpandListColumn': {
+      const col = textLit(a[1]);
+      if (col === null) break;
+      for (const d of literalsIn(a[0])) {
+        out.push(one({ kind: 'splitColumn', column: col, by: 'delimiter', delimiter: d, at: 'each', into: 'rows' }));
+        if (/^\d+$/.test(d)) out.push(one({ kind: 'splitColumn', column: col, by: 'length', length: +d, into: 'rows' }));
+      }
       break;
     }
     case 'Table.Unpivot': case 'Table.UnpivotOtherColumns': {
@@ -208,7 +238,13 @@ function guesses(e: Node, src: string, tables: string[]): QueryStep[][] {
     case 'Table.AddColumn': {
       const name = textLit(a[1]);
       const f = a[2];
+      if (name !== null && f?.t === 'fn' && f.each && a.length === 4) {
+        const col = fieldsIn(f.body)[0];
+        if (col !== undefined) for (const part of DATE_PARTS) out.push(one({ kind: 'datePart', column: col, part, name }), one({ kind: 'datePart', column: col, part }));
+        break;
+      }
       if (name === null || f?.t !== 'fn' || !f.each || a.length !== 3) break;
+      { const col = fieldsIn(f.body)[0]; if (col !== undefined) out.push(...extractGuesses(col, f.body, name)); }
       if (f.body.t === 'if') {
         const thenV = textLit(f.body.a) ?? (numLit(f.body.a) !== null ? String(numLit(f.body.a)) : null);
         const elseV = textLit(f.body.b) ?? (numLit(f.body.b) !== null ? String(numLit(f.body.b)) : null);
@@ -252,6 +288,26 @@ function guesses(e: Node, src: string, tables: string[]): QueryStep[][] {
     const join = ({ 'JoinKind.LeftOuter': 'left', 'JoinKind.Inner': 'inner', 'JoinKind.RightOuter': 'right', 'JoinKind.FullOuter': 'full', 'JoinKind.LeftAnti': 'anti' } as const)[kind as 'JoinKind.Inner'];
     const cols = fn === 'Table.ExpandTableColumn' ? textList(a[2]) : [];
     if (lk?.length === 1 && rk?.length === 1 && other && join && cols) out.push(one({ kind: 'merge', table: other, leftKey: lk[0], rightKey: rk[0], join, columns: cols }));
+  }
+  return out;
+}
+
+const NUMBER_OPS: NumberOp[] = ['round', 'roundUp', 'roundDown', 'abs', 'multiply', 'divide', 'add', 'subtract'];
+const DATE_PARTS: DatePart[] = ['year', 'quarter', 'month', 'monthName', 'day', 'dayOfWeek', 'dayName', 'weekOfYear', 'startOfMonth', 'endOfMonth', 'dateOnly'];
+const EXTRACT_MODES: ExtractMode[] = ['first', 'last', 'range', 'before', 'after', 'between', 'length', 'digits'];
+
+/** Extract-text steps that could have written this M (checked afterwards by writing them again). */
+function extractGuesses(column: string, body: Node, name: string | undefined): QueryStep[][] {
+  const lits = literalsIn(body);
+  const nums = lits.map(Number).filter(n => isFinite(n));
+  const out: QueryStep[][] = [];
+  const base = { kind: 'extractText' as const, column, ...(name ? { name } : {}) };
+  for (const mode of EXTRACT_MODES) {
+    if (mode === 'length' || mode === 'digits') out.push([{ ...base, mode }]);
+    else if (mode === 'first' || mode === 'last') for (const n of nums) out.push([{ ...base, mode, n }]);
+    else if (mode === 'range') for (const st of nums) for (const n of nums) out.push([{ ...base, mode, start: st + 1, n }]);
+    else if (mode === 'between') for (const d of lits) for (const e of lits) out.push([{ ...base, mode, delimiter: d, end: e }]);
+    else for (const d of lits) out.push([{ ...base, mode, delimiter: d }]);
   }
   return out;
 }

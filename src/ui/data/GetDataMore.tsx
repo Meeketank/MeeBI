@@ -1,5 +1,5 @@
-// Get data forms for the connectors that work without the desktop app: JSON, XML, Parquet and
-// SQLite files, files at a link (Excel online, Google Sheets, any CSV / JSON / XML / Parquet URL)
+// Get data forms for the connectors that work without the desktop app: Excel, CSV, JSON, XML,
+// Parquet and SQLite files (kept as refreshable queries), files at a link (Excel online, Google Sheets, any CSV / JSON / XML / Parquet URL)
 // and OData feeds. Each ends in the query editor like the other sources.
 
 import { useRef, useState } from 'react';
@@ -13,6 +13,9 @@ import { bytesToFrame, download, linkToFrame, probeOData, rememberFile, sqliteTa
 import { headersForSaving } from '../../io/rest';
 import { nameFromUrl } from '../../io/web';
 import { newQuery } from './queryRuntime';
+import { canKeepLocalFiles, pickLocalFile } from '../../io/localFiles';
+
+const FILE_EXTS = ['.csv', '.tsv', '.txt', '.xlsx', '.xlsm', '.xls', '.ods', '.json', '.jsonl', '.ndjson', '.xml', '.parquet', '.pq', '.sqlite', '.sqlite3', '.db', '.db3', '.s3db', '.sl3'];
 import { HeadersEditor } from './GetData';
 
 const dateOrder = () => (useStore.getState().wb.settings.dateOrder === 'mdy' ? 'mdy' : 'dmy');
@@ -76,6 +79,11 @@ export function FileForm({ onDone }: { onDone: (q: SavedQuery) => void }) {
     }
     void test(b, fmt, t);
   };
+  const choose = async () => {
+    const f = await pickLocalFile(FILE_EXTS);
+    if (f === undefined) input.current?.click();
+    else if (f) void pick(f);
+  };
   const go = () => {
     if (!file) return;
     rememberFile(file);
@@ -84,14 +92,14 @@ export function FileForm({ onDone }: { onDone: (q: SavedQuery) => void }) {
   };
   return (
     <div className="space-y-3">
-      <input ref={input} type="file" hidden accept=".json,.jsonl,.ndjson,.xml,.parquet,.pq,.sqlite,.sqlite3,.db,.db3,.s3db,.sl3" onChange={e => { const f = e.target.files?.[0]; if (f) void pick(f); e.target.value = ''; }} />
+      <input ref={input} type="file" hidden accept={FILE_EXTS.join(',')} onChange={e => { const f = e.target.files?.[0]; if (f) void pick(f); e.target.value = ''; }} />
       <div className="flex items-center gap-2">
-        <Btn variant="primary" onClick={() => input.current?.click()}><FileUp className="h-4 w-4" />{file ? 'Pick another file' : 'Pick a file'}</Btn>
+        <Btn variant="primary" onClick={() => void choose()}><FileUp className="h-4 w-4" />{file ? 'Pick another file' : 'Pick a file'}</Btn>
         {file && <span className="truncate text-sm text-slate-600">{file.name} ({FORMAT_LABEL[format]})</span>}
       </div>
       {file && <ShapeOptions format={format} path={path} setPath={setPath} expand={expand} setExpand={setExpand} tables={tables} table={table} setTable={t => { setTable(t); void test(bytes, format, t); }} />}
       <Preview {...state} />
-      <p className="text-xs text-slate-500">JSON, JSON Lines, XML, Parquet and SQLite files are read on this computer; nothing is uploaded. In a browser you pick the file again when you refresh.</p>
+      <p className="text-xs text-slate-500">Excel, CSV, JSON, XML, Parquet and SQLite files are read on this computer; nothing is uploaded. {canKeepLocalFiles() ? 'Refresh reads the file again as it is on disk, so save over it and refresh to bring in the changes (the browser may ask for permission once per visit).' : 'In this browser you pick the file again when you refresh.'}</p>
       <div className="flex justify-end gap-2">
         {file && format !== 'sqlite' && format !== 'parquet' && <Btn disabled={state.busy} onClick={() => void test()}>Test</Btn>}
         <Btn variant="primary" disabled={!file || state.busy || !!state.err} onClick={go}>Continue to query editor</Btn>

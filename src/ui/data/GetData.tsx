@@ -2,13 +2,14 @@
 // editor, where the user shapes the data before it lands in a sheet.
 
 import { useEffect, useRef, useState } from 'react';
-import { Database, FileSpreadsheet, FolderOpen, Globe, Braces, Webhook, HardDrive, Table2, Plus, X, Monitor, KeyRound, ChevronLeft, Search, RefreshCw, Pencil, Trash2, FileCode2, Link2, Share2, FileText } from 'lucide-react';
+import { Database, FileSpreadsheet, FolderOpen, Globe, Braces, Webhook, HardDrive, Table2, Plus, X, Monitor, KeyRound, ChevronLeft, Search, RefreshCw, Pencil, Trash2, FileCode2, Link2, Share2, FileText, Copy } from 'lucide-react';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { Modal, Btn, Select, TextInput, Field, Checkbox, cx } from '../common';
 import { importIntoWorkbook } from '../shell/fileActions';
 import type { DbKind, DbConnection, HttpHeader, Paging, QuerySource, SavedQuery } from '../../engine/queries';
 import { DB_LABEL, DB_PORT, describeSource, SOURCE_LABEL } from '../../engine/queries';
+import { canKeepLocalFolders, pickLocalFolder } from '../../io/localFiles';
 import { dbBridge, folderBridge, tableSql, dbResultToFrame, type DbTableInfo } from '../../io/databases';
 import { headersForSaving, fetchRestRecords, fetchGraphqlRecords } from '../../io/rest';
 import { filterFolderFiles, folderName, rememberFolder } from '../../io/sources';
@@ -23,7 +24,7 @@ type View = 'home' | 'rest' | 'graphql' | 'folder' | 'table' | 'file' | 'link' |
 export function GetDataDialog({ onClose, initial }: { onClose: () => void; initial?: View }) {
   const [view, setView] = useState<View>(initial ?? 'home');
   const back = view !== 'home' && <button type="button" onClick={() => setView('home')} className="mr-1 rounded p-0.5 text-slate-500 hover:bg-slate-100" aria-label="Back"><ChevronLeft className="h-4 w-4" /></button>;
-  const title = view === 'home' ? 'Get data' : view === 'rest' ? 'REST API' : view === 'graphql' ? 'GraphQL API' : view === 'folder' ? 'Combine files from a folder' : view === 'table' ? 'From a table in this workbook' : view === 'file' ? 'JSON, XML, Parquet or SQLite file' : view === 'link' ? 'File from a link' : view === 'odata' ? 'OData feed' : view === 'pdf' ? 'Tables from a PDF' : DB_LABEL[view];
+  const title = view === 'home' ? 'Get data' : view === 'rest' ? 'REST API' : view === 'graphql' ? 'GraphQL API' : view === 'folder' ? 'Combine files from a folder' : view === 'table' ? 'From a table in this workbook' : view === 'file' ? 'Data file (refreshable query)' : view === 'link' ? 'File from a link' : view === 'odata' ? 'OData feed' : view === 'pdf' ? 'Tables from a PDF' : DB_LABEL[view];
   const go = (q: SavedQuery) => { onClose(); setTimeout(() => openQueryEditor(q), 0); };
   return (
     <Modal width={view === 'home' ? 820 : 760} onClose={onClose} title={<span className="flex items-center">{back}{title}</span>}>
@@ -65,6 +66,7 @@ function Home({ onPick, onClose }: { onPick: (v: View) => void; onClose: () => v
     <div className="space-y-5">
       {section('Files', <>
         <Tile icon={<FileSpreadsheet className="h-5 w-5" />} tone="emerald" label="Excel or CSV file" note="Open a workbook, CSV or text file into this workbook" onClick={() => { onClose(); void importIntoWorkbook(); }} />
+        <Tile icon={<RefreshCw className="h-5 w-5" />} tone="emerald" label="Excel or CSV, cleaned and refreshable" note="Clean it with applied steps; Refresh reads the file again and repeats every step" onClick={() => onPick('file')} />
         <Tile icon={<FolderOpen className="h-5 w-5" />} tone="amber" label="Folder" note="Combine every CSV, Excel and JSON file in a folder into one table" onClick={() => onPick('folder')} />
         <Tile icon={<HardDrive className="h-5 w-5" />} tone="violet" label="Big file or Parquet" note="Query millions of rows with SQL (DuckDB), then load a summary" onClick={() => { onClose(); ui.open('bigData'); }} />
         <Tile icon={<FileText className="h-5 w-5" />} tone="amber" label="PDF" note="Find the tables in a PDF's text, pick one and load it or shape it first" onClick={() => onPick('pdf')} />
@@ -249,7 +251,10 @@ function FolderForm({ onDone }: { onDone: (q: SavedQuery) => void }) {
       setFiles(r.files.map(f => new File([new Uint8Array(f.data)], f.name)));
       return;
     }
-    input.current?.click();
+    const r = await pickLocalFolder();
+    if (r === undefined) { input.current?.click(); return; }
+    if (!r) return;
+    setFiles(r.files); setFolder(r.name); setPath(undefined);
   };
   const shown = filterFolderFiles(files, include);
   const go = () => {
@@ -269,7 +274,7 @@ function FolderForm({ onDone }: { onDone: (q: SavedQuery) => void }) {
           {shown.map(f => <div key={f.name} className="flex justify-between border-b border-slate-100 px-3 py-1.5 text-xs last:border-0"><span className="truncate text-slate-700">{f.name}</span><span className="text-slate-400">{(f.size / 1024).toLocaleString(undefined, { maximumFractionDigits: 0 })} KB</span></div>)}
         </div>
       )}
-      <p className="text-xs text-slate-500">Columns are matched by name across files, and a Source.Name column tells you which file each row came from. {folderBridge() ? 'The desktop app reads the folder again on every refresh.' : 'In a browser, you pick the folder again when you refresh.'}</p>
+      <p className="text-xs text-slate-500">Columns are matched by name across files, and a Source.Name column tells you which file each row came from. {folderBridge() ? 'The desktop app reads the folder again on every refresh.' : canKeepLocalFolders() ? 'Refresh reads the folder again, so new files dropped into it are combined too (the browser may ask for permission once per visit).' : 'In this browser, you pick the folder again when you refresh.'}</p>
       <div className="flex justify-end"><Btn variant="primary" disabled={!shown.length} onClick={go}>Continue to query editor</Btn></div>
     </div>
   );
@@ -396,6 +401,7 @@ export function QueriesDialog({ onClose }: { onClose: () => void }) {
                 </div>
                 <Btn size="sm" disabled={!!busy} onClick={() => void run(q.id)}><RefreshCw className={cx('h-3.5 w-3.5', busy === q.id && 'animate-spin')} />{q.loadedAt ? 'Refresh' : 'Load'}</Btn>
                 <Btn size="sm" variant="ghost" onClick={() => { onClose(); setTimeout(() => openQueryEditor(q), 0); }}><Pencil className="h-3.5 w-3.5" />Edit</Btn>
+                <Btn size="sm" variant="ghost" title="A copy with the same source and steps, loaded into its own table" onClick={() => { onClose(); setTimeout(() => openQueryEditor({ ...newQuery(`${q.name} copy`, q.source), steps: q.steps.map(s => ({ ...s })), incremental: q.incremental && { column: q.incremental.column } }), 0); }}><Copy className="h-3.5 w-3.5" />Duplicate</Btn>
                 <button type="button" title="Delete query (the table stays)" onClick={async () => { if (await askConfirm(`Delete query ${q.name}?`, 'The table it loaded stays in the workbook. It just will not refresh any more.')) useStore.getState().deleteQuery(q.id); }} className="rounded p-1 text-slate-400 hover:text-red-600"><Trash2 className="h-4 w-4" /></button>
               </li>
             );

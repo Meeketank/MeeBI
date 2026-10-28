@@ -6,7 +6,7 @@
 
 import type { Agg } from './types';
 import type { QueryStep, FilterOp, ColType } from './pipeline';
-import { describeQueryStep } from './pipeline';
+import { describeQueryStep, DATE_PART_LABEL } from './pipeline';
 import type { SavedQuery, QuerySource } from './queries';
 import { parseM } from './mLang';
 import { describeM } from './mSteps';
@@ -110,6 +110,10 @@ export function mStep(s: QueryStep, prev: string, ctx: MContext, problems: strin
     case 'replaceValues': return `Table.ReplaceValue(${P}, ${mValue(s.find)}, ${mValue(s.replace)}, ${s.wholeCell ? 'Replacer.ReplaceValue' : 'Replacer.ReplaceText'}, {${mText(s.column)}})`;
     case 'textOp': return `Table.TransformColumns(${P}, {{${mText(s.column)}, each ${{ trim: 'Text.Trim', clean: 'Text.Clean', upper: 'Text.Upper', lower: 'Text.Lower', proper: 'Text.Proper' }[s.op]}(Text.From(_)), type text}})`;
     case 'splitColumn': {
+      if (s.into === 'rows') {
+        const sp = s.by === 'length' ? `Splitter.SplitTextByRepeatedLengths(${Math.max(1, s.length ?? 1)})` : `Splitter.SplitTextByDelimiter(${mText(s.delimiter ?? ',')}, QuoteStyle.None)`;
+        return `Table.ExpandListColumn(Table.TransformColumns(${P}, {{${mText(s.column)}, each ${sp}(Text.From(_))}}), ${mText(s.column)})`;
+      }
       const splitter = s.by === 'length' ? `Splitter.SplitTextByRepeatedLengths(${Math.max(1, s.length ?? 1)})`
         : s.at === 'first' ? `Splitter.SplitTextByEachDelimiter({${mText(s.delimiter ?? ',')}}, QuoteStyle.None, false)`
         : s.at === 'last' ? `Splitter.SplitTextByEachDelimiter({${mText(s.delimiter ?? ',')}}, QuoteStyle.None, true)`
@@ -141,6 +145,49 @@ export function mStep(s: QueryStep, prev: string, ctx: MContext, problems: strin
     case 'addIndex': return `Table.AddIndexColumn(${P}, ${mText(s.name || 'Index')}, ${s.start}, 1, Int64.Type)`;
     case 'addConditional': return `Table.AddColumn(${P}, ${mText(s.name || 'Custom')}, each if ${mCondition(s.column, s.op, s.value)} then ${mValue(s.then)} else ${mValue(s.else)})`;
     case 'addCustom': return `Table.AddColumn(${P}, ${mText(s.name || 'Custom')}, each ${mExpression(s.expression)})`;
+    case 'changeTypes': return `Table.TransformColumnTypes(${P}, {${s.columns.map(c => `{${mText(c.column)}, ${M_TYPE[c.to]}}`).join(', ')}})`;
+    case 'cleanText': return `Table.TransformColumns(${P}, {${s.columns.map(c => `{${mText(c)}, each if _ is text then Text.Trim(Text.Clean(_)) else _}`).join(', ')}})`;
+    case 'replaceBlanks': { const v = mValue(s.value); return `Table.ReplaceValue(Table.ReplaceValue(${P}, null, ${v}, Replacer.ReplaceValue, ${mList(s.columns)}), "", ${v}, Replacer.ReplaceValue, ${mList(s.columns)})`; }
+    case 'removeEmptyColumns': return `Table.SelectColumns(${P}, List.Select(Table.ColumnNames(${P}), (c) => List.MatchesAny(Table.Column(${P}, c), each _ <> null and _ <> "")))`;
+    case 'removeErrors': return s.columns?.length ? `Table.RemoveRowsWithErrors(${P}, ${mList(s.columns)})` : `Table.RemoveRowsWithErrors(${P})`;
+    case 'keepDuplicates': {
+      const cols = s.columns?.length ? mList(s.columns) : `Table.ColumnNames(${P})`;
+      return `let cols = ${cols}, counted = Table.Group(${P}, cols, {{"__n", Table.RowCount, Int64.Type}}), dupes = Table.RemoveColumns(Table.SelectRows(counted, each [__n] > 1), {"__n"}) in Table.Join(${P}, cols, dupes, cols, JoinKind.Inner)`;
+    }
+    case 'extractText': {
+      const fn = (x: string) => {
+        const t = `Text.From(${x})`;
+        switch (s.mode) {
+          case 'first': return `Text.Start(${t}, ${s.n ?? 1})`;
+          case 'last': return `Text.End(${t}, ${s.n ?? 1})`;
+          case 'range': return `Text.Middle(${t}, ${Math.max(0, (s.start ?? 1) - 1)}, ${s.n ?? 1})`;
+          case 'before': return `Text.BeforeDelimiter(${t}, ${mText(s.delimiter ?? '')})`;
+          case 'after': return `Text.AfterDelimiter(${t}, ${mText(s.delimiter ?? '')})`;
+          case 'between': return `Text.BetweenDelimiters(${t}, ${mText(s.delimiter ?? '')}, ${mText(s.end ?? '')})`;
+          case 'length': return `Text.Length(${t})`;
+          case 'digits': return `Text.Select(${t}, {"0".."9"})`;
+        }
+      };
+      return s.name?.trim() ? `Table.AddColumn(${P}, ${mText(s.name.trim())}, each ${fn(`[${mField(s.column)}]`)})` : `Table.TransformColumns(${P}, {{${mText(s.column)}, each ${fn('_')}}})`;
+    }
+    case 'numberOp': {
+      const v = s.value ?? 0;
+      const body = { round: `Number.Round(_, ${v}, RoundingMode.AwayFromZero)`, roundUp: `Number.RoundUp(_, ${v})`, roundDown: `Number.RoundDown(_, ${v})`, abs: 'Number.Abs(_)', multiply: `_ * ${v}`, divide: `_ / ${v}`, add: `_ + ${v}`, subtract: `_ - ${v}` }[s.op];
+      return `Table.TransformColumns(${P}, {{${mText(s.column)}, each ${body}, type number}})`;
+    }
+    case 'datePart': {
+      const c = `[${mField(s.column)}]`;
+      const body = { year: `Date.Year(${c})`, quarter: `Date.QuarterOfYear(${c})`, month: `Date.Month(${c})`, monthName: `Date.MonthName(${c})`, day: `Date.Day(${c})`, dayOfWeek: `Date.DayOfWeek(${c}, Day.Monday) + 1`, dayName: `Date.DayOfWeekName(${c})`, weekOfYear: `Date.WeekOfYear(${c})`, startOfMonth: `Date.StartOfMonth(${c})`, endOfMonth: `Date.EndOfMonth(${c})`, dateOnly: `Date.From(${c})` }[s.part];
+      const type = s.part === 'monthName' || s.part === 'dayName' ? 'type text' : s.part === 'startOfMonth' || s.part === 'endOfMonth' || s.part === 'dateOnly' ? 'type date' : 'Int64.Type';
+      return `Table.AddColumn(${P}, ${mText(s.name?.trim() || DATE_PART_LABEL[s.part])}, each ${body}, ${type})`;
+    }
+    case 'duplicateColumn': return `Table.DuplicateColumn(${P}, ${mText(s.column)}, ${mText(s.name?.trim() || `${s.column} - Copy`)})`;
+    case 'reorderColumns': return `Table.ReorderColumns(${P}, List.Combine({${mList(s.columns)}, List.RemoveItems(Table.ColumnNames(${P}), ${mList(s.columns)})}))`;
+    case 'keepBottom': return `Table.LastN(${P}, ${s.n})`;
+    case 'removeBottom': return `Table.RemoveLastN(${P}, ${s.n})`;
+    case 'keepRange': return `Table.Range(${P}, ${Math.max(0, s.start - 1)}, ${s.n})`;
+    case 'reverseRows': return `Table.ReverseRows(${P})`;
+    case 'transpose': return `Table.Transpose(Table.DemoteHeaders(${P}))`;
   }
 }
 
@@ -152,6 +199,9 @@ export function mStepName(s: QueryStep): string {
     removeBlankRows: 'Removed Blank Rows', fillDown: 'Filled Down', fillUp: 'Filled Up', replaceValues: 'Replaced Value', textOp: 'Transformed Text',
     splitColumn: 'Split Column', mergeColumns: 'Merged Columns', unpivot: 'Unpivoted Columns', unpivotOthers: 'Unpivoted Other Columns', pivot: 'Pivoted Column',
     groupBy: 'Grouped Rows', merge: 'Merged Queries', append: 'Appended Query', addIndex: 'Added Index', addConditional: 'Added Conditional Column', addCustom: 'Added Custom',
+    changeTypes: 'Changed Type', cleanText: 'Cleaned Text', replaceBlanks: 'Replaced Blanks', removeEmptyColumns: 'Removed Empty Columns', removeErrors: 'Removed Errors',
+    keepDuplicates: 'Kept Duplicates', extractText: 'Extracted Text', numberOp: 'Transformed Number', datePart: 'Inserted Date Part', duplicateColumn: 'Duplicated Column',
+    reorderColumns: 'Reordered Columns', keepBottom: 'Kept Last Rows', removeBottom: 'Removed Bottom Rows', keepRange: 'Kept Range of Rows', reverseRows: 'Reversed Rows', transpose: 'Transposed Table',
   } as Record<QueryStep['kind'], string>)[s.kind];
 }
 
@@ -260,6 +310,7 @@ export function queryToM(q: SavedQuery, ctx: MContext): MQuery {
   const { steps, refreshable } = mSourceSteps(q.source, ctx, problems);
   const taken = new Set(steps.map(s => s.name.toLowerCase()));
   for (const s of q.steps) {
+    if (s.off) continue;
     let name = mStepName(s), i = 1;
     while (taken.has(name.toLowerCase())) name = `${mStepName(s)} ${++i}`;
     taken.add(name.toLowerCase());

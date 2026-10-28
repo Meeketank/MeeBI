@@ -144,8 +144,10 @@ export async function fetchODataRecords(src: Extract<QuerySource, { kind: 'odata
 export async function readConnectorSource(src: Extract<QuerySource, { kind: 'file' | 'link' | 'odata' }>, dateOrder: 'dmy' | 'mdy'): Promise<Frame> {
   switch (src.kind) {
     case 'file': {
-      const f = picked.get(src.fileName);
-      if (!f) throw new Error(`Pick ${src.fileName} again to refresh. A browser can only read a file you pick.`);
+      // the file as it is on disk now when a handle was kept, else the copy picked this session
+      const { reopenLocalFile } = await import('./localFiles');
+      const f = (await reopenLocalFile(src.fileName).catch(e => { if (picked.has(src.fileName)) return null; throw e; })) ?? picked.get(src.fileName);
+      if (!f) throw new Error(`Pick ${src.fileName} again to refresh: use Locate file in the query editor. A browser can only read a file you pick.`);
       return bytesToFrame(new Uint8Array(await f.arrayBuffer()), src.format, { recordsPath: src.recordsPath, table: src.table, expand: src.expand, name: src.fileName }, dateOrder);
     }
     case 'link': return linkToFrame(src, dateOrder);
