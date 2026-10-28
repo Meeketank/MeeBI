@@ -6,7 +6,7 @@
    "step": "Open CSV (8 columns)",
    "rows": 10000,
    "cells": 80000,
-   "ms": 124,
+   "ms": 120,
    "heapMB": 46,
    "note": "0 MB of text, 10,001 rows read"
   },
@@ -14,7 +14,7 @@
    "step": "Open CSV (8 columns)",
    "rows": 100000,
    "cells": 800000,
-   "ms": 414,
+   "ms": 363,
    "heapMB": 64,
    "note": "4 MB of text, 100,001 rows read"
   },
@@ -22,7 +22,7 @@
    "step": "Open CSV (8 columns)",
    "rows": 500000,
    "cells": 4000000,
-   "ms": 1049,
+   "ms": 1209,
    "heapMB": 144,
    "note": "19 MB of text, 500,001 rows read"
   },
@@ -30,7 +30,7 @@
    "step": "Open CSV (8 columns)",
    "rows": 1000000,
    "cells": 8000000,
-   "ms": 1986,
+   "ms": 2323,
    "heapMB": 249,
    "note": "38 MB of text, 1,000,001 rows read"
   },
@@ -38,7 +38,7 @@
    "step": "Calculate a formula column (first time)",
    "rows": 10000,
    "cells": 10000,
-   "ms": 338,
+   "ms": 242,
    "heapMB": 61
   },
   {
@@ -52,130 +52,130 @@
    "step": "Add SUM, SUMIFS and COUNTIFS over the column",
    "rows": 10000,
    "cells": 10000,
-   "ms": 22,
-   "heapMB": 61,
+   "ms": 29,
+   "heapMB": 62,
    "note": "SUM = 1,343,540"
   },
   {
    "step": "Recalculate after one edit (with totals)",
    "rows": 10000,
    "cells": 10000,
-   "ms": 19,
-   "heapMB": 61
+   "ms": 26,
+   "heapMB": 62
   },
   {
    "step": "Calculate a formula column (first time)",
    "rows": 100000,
    "cells": 100000,
-   "ms": 2405,
+   "ms": 2281,
    "heapMB": 181
   },
   {
    "step": "Recalculate after one edit",
    "rows": 100000,
    "cells": 100000,
-   "ms": 8,
+   "ms": 16,
    "heapMB": 181
   },
   {
    "step": "Add SUM, SUMIFS and COUNTIFS over the column",
    "rows": 100000,
    "cells": 100000,
-   "ms": 255,
-   "heapMB": 177,
+   "ms": 220,
+   "heapMB": 190,
    "note": "SUM = 13,431,665"
   },
   {
    "step": "Recalculate after one edit (with totals)",
    "rows": 100000,
    "cells": 100000,
-   "ms": 228,
-   "heapMB": 178
+   "ms": 182,
+   "heapMB": 191
   },
   {
    "step": "Calculate a formula column (first time)",
    "rows": 500000,
    "cells": 500000,
-   "ms": 13350,
+   "ms": 14259,
    "heapMB": 778
   },
   {
    "step": "Recalculate after one edit",
    "rows": 500000,
    "cells": 500000,
-   "ms": 95,
+   "ms": 101,
    "heapMB": 778
   },
   {
    "step": "Add SUM, SUMIFS and COUNTIFS over the column",
    "rows": 500000,
    "cells": 500000,
-   "ms": 1793,
-   "heapMB": 737,
+   "ms": 1458,
+   "heapMB": 802,
    "note": "SUM = 67,156,388"
   },
   {
    "step": "Recalculate after one edit (with totals)",
    "rows": 500000,
    "cells": 500000,
-   "ms": 2271,
-   "heapMB": 741
+   "ms": 1623,
+   "heapMB": 806
   },
   {
    "step": "Calculate a formula column (first time)",
    "rows": 1000000,
    "cells": 1000000,
-   "ms": 43883,
+   "ms": 34108,
    "heapMB": 1597
   },
   {
    "step": "Recalculate after one edit",
    "rows": 1000000,
    "cells": 1000000,
-   "ms": 69,
+   "ms": 85,
    "heapMB": 1597
   },
   {
    "step": "Add SUM, SUMIFS and COUNTIFS over the column",
    "rows": 1000000,
    "cells": 1000000,
-   "ms": 4806,
-   "heapMB": 1383,
+   "ms": 4404,
+   "heapMB": 1516,
    "note": "SUM = 134,312,915"
   },
   {
    "step": "Recalculate after one edit (with totals)",
    "rows": 1000000,
    "cells": 1000000,
-   "ms": 4532,
-   "heapMB": 1391
+   "ms": 3974,
+   "heapMB": 1524
   },
   {
    "step": "XLOOKUP per row into a 500-row table",
    "rows": 10000,
    "cells": 10000,
-   "ms": 2352,
+   "ms": 499,
    "heapMB": 82
   },
   {
    "step": "XLOOKUP per row into a 500-row table",
    "rows": 50000,
    "cells": 50000,
-   "ms": 11654,
+   "ms": 2190,
    "heapMB": 176
   },
   {
    "step": "XLOOKUP per row into a 500-row table",
    "rows": 100000,
    "cells": 100000,
-   "ms": 23524,
+   "ms": 4621,
    "heapMB": 246
   },
   {
    "step": "Save as .xlsx (with a formula column)",
    "rows": 10000,
    "cells": 80000,
-   "ms": 1248,
+   "ms": 1182,
    "heapMB": 84,
    "note": "0.5 MB file"
   },
@@ -183,21 +183,21 @@
    "step": "Open .xlsx (full reader)",
    "rows": 10000,
    "cells": 80000,
-   "ms": 693,
+   "ms": 852,
    "heapMB": 93
   },
   {
    "step": "Open .xlsx (big-file reader)",
    "rows": 10000,
    "cells": 80000,
-   "ms": 93,
+   "ms": 91,
    "heapMB": 90
   },
   {
    "step": "Save as .xlsx (with a formula column)",
    "rows": 100000,
    "cells": 800000,
-   "ms": 9492,
+   "ms": 11754,
    "heapMB": 235,
    "note": "5.3 MB file"
   },
@@ -205,7 +205,7 @@
    "step": "Open .xlsx (full reader)",
    "rows": 100000,
    "cells": 800000,
-   "ms": 7173,
+   "ms": 7449,
    "heapMB": 307
   },
   {
@@ -219,7 +219,7 @@
    "step": "Save as .xlsx (with a formula column)",
    "rows": 250000,
    "cells": 2000000,
-   "ms": 34795,
+   "ms": 36921,
    "heapMB": 436,
    "note": "13.2 MB file"
   },
@@ -227,14 +227,14 @@
    "step": "Open .xlsx (full reader)",
    "rows": 250000,
    "cells": 2000000,
-   "ms": 20241,
+   "ms": 19162,
    "heapMB": 602
   },
   {
    "step": "Open .xlsx (big-file reader)",
    "rows": 250000,
    "cells": 2000000,
-   "ms": 1060,
+   "ms": 982,
    "heapMB": 539
   }
  ]

@@ -63,6 +63,7 @@ export function AutomationsDialog({ onClose }: { onClose: () => void }) {
         {text.trim() ? (plan?.steps.length ? plan.steps.map(s => s.say).join('. ') : plan?.problems[0] ?? 'I did not follow that. Start with when, every, or add a button.') : <>Try: {EXAMPLES.slice(1).map((e, i) => <button key={i} type="button" className="mr-2 underline decoration-dotted hover:text-blue-700" onClick={() => setText(e)}>{e}</button>)}</>}
       </p>
 
+      <p className="mb-4 rounded-md bg-slate-50 px-3 py-2 text-xs text-slate-600">Automations run only while this workbook is open in MeeBI. Timers do not run, and missed runs are not made up, after the tab or app is closed.</p>
       <h3 className="mb-1 text-sm font-semibold text-slate-800">In this workbook</h3>
       {!list.length && <p className="mb-4 rounded-md border border-slate-200 px-3 py-4 text-center text-sm text-slate-500">No automations yet.</p>}
       <ul className="mb-4 divide-y divide-slate-100 rounded-md border border-slate-200">
