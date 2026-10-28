@@ -93,11 +93,12 @@ export function interpret(request: string, model?: Model, ctx?: WorkbookContext,
   const context = ctx ?? (model ? workbookContext(model) : undefined);
   const schema = model ? schemaOf(model) : context ? Schema.fromContext(context) : undefined;
   const out: Interpretation = { readings: [], clarifications: [], plan: { version: 1, summary: 'Interpreted request', clarifications: [], steps: [] } };
-  const text = normalizeLanguage(request ?? '').replace(/\r/g, '').trim();
+  let text = normalizeLanguage(request ?? '').replace(/\r/g, '').trim();
   if (!text) { out.clarifications.push({ question: 'What would you like me to do?', choices: [] }); return finish(out, context); }
   if (text.length > 24000) { out.clarifications.push({ question: 'That request is longer than 24,000 characters. Split it into smaller parts.', choices: [] }); return finish(out, context); }
   if (!schema || !schema.tables.length && !(context?.sheets.length)) { out.clarifications.push({ question: 'There is no data open yet. Load a file or a sheet first.', choices: [] }); return finish(out, context); }
   const domain = model ? domainWords(model) : new Set<string>();
+  text = exclusionIntoQuestion(text);
 
   // One sentence, or several lines/steps. A brief of preparation steps is read by the shared brief
   // grammar (it keeps DAX definitions whole); everything else is read sentence by sentence.
@@ -107,6 +108,22 @@ export function interpret(request: string, model?: Model, ctx?: WorkbookContext,
   if (multi && editLike) readBrief(text, schema, domain, out);
   else for (const line of lines.length > 1 ? lines : [text]) readSentence(line, schema, domain, out);
   return finish(out, context);
+}
+
+/**
+ * "Don't count cancelled accounts. How many accounts?" is one question with an exclusion, not a rule
+ * plus a question: it is read as "how many accounts excluding cancelled accounts". Briefs of several
+ * steps keep their rules as rules.
+ */
+const RULE_FIRST = /^(?:please\s+)?(?:do\s+not|don'?t|never)\s+(?:count|include|consider|use)\s+(.+?)\s*[.;,]\s+(.+)$/is;
+const RULE_LAST = /^(.+?)\s*[.;,]?\s+(?:but\s+|and\s+)?(?:do\s+not|don'?t)\s+(?:count|include|consider|use)\s+(.+?)[.!]?$/is;
+export function exclusionIntoQuestion(text: string): string {
+  if (text.includes('\n')) return text;
+  const first = RULE_FIRST.exec(text);
+  if (first && classify(first[2]) !== 'edit' && classify(first[2]) !== 'note') return `${first[2].replace(/[?.!]+$/, '')} excluding ${first[1]}`;
+  const last = RULE_LAST.exec(text);
+  if (last && classify(last[1]) !== 'edit' && classify(last[1]) !== 'note') return `${last[1].replace(/[?.!]+$/, '')} excluding ${last[2]}`;
+  return text;
 }
 
 function readSentence(sentence: string, schema: Schema, domain: ReadonlySet<string>, out: Interpretation) {
@@ -316,7 +333,7 @@ export function describeQuery(q: QuerySpec): string {
   const aggWord: Record<string, string> = { sum: 'total', avg: 'average', count: 'count', countDistinct: 'number of different', min: 'lowest', max: 'highest', median: 'median' };
   const m = q.metrics.map(x => x.rows ? 'number of rows' : x.measure ? x.measure : x.agg === 'countDistinct' ? `number of different ${x.field}` : `${aggWord[x.agg ?? 'sum'] ?? x.agg} ${x.field}`);
   const g = q.groupBy.map(x => (x.level ? `${x.column} (${x.level})` : x.column));
-  const f = q.filters.map(x => x.op === 'in' ? `${x.column} is ${list(x.values ?? [], 'or')}` : x.op === 'between' ? `${x.column} in the chosen period` : `${x.column} ${({ eq: 'is', neq: 'is not', gt: 'above', gte: 'at least', lt: 'below', lte: 'at most' } as Record<string, string>)[x.op] ?? x.op} ${x.value}`);
+  const f = q.filters.map(x => x.op === 'in' ? `${x.column} is ${list(x.values ?? [], 'or')}` : x.op === 'between' ? `${x.column} in the chosen period` : x.op === 'blank' ? `${x.column} is blank` : x.op === 'notBlank' ? `${x.column} is filled` : `${x.column} ${({ eq: 'is', neq: 'is not', gt: 'above', gte: 'at least', lt: 'below', lte: 'at most' } as Record<string, string>)[x.op] ?? x.op} ${x.value}`);
   const rank = q.topN ? `${q.sort === 'asc' ? 'bottom' : 'top'} ${q.topN}` : q.sort ? `sorted ${q.sort === 'asc' ? 'lowest' : 'highest'} first` : '';
   return [`${list(m, 'and')} from ${q.table}`, g.length ? `by ${list(g, 'and')}` : '', f.length ? `where ${list(f, 'and')}` : '', rank, q.chart ? `as a ${q.chart} chart` : ''].filter(Boolean).join(', ');
 }

@@ -13,7 +13,7 @@ import {
 } from './lexicon';
 
 export interface QueryMetric { field?: string; measure?: string; agg?: Agg; rows?: true }
-export interface QueryFilter { column: string; op: 'eq' | 'neq' | 'gt' | 'gte' | 'lt' | 'lte' | 'between' | 'in'; value?: string; value2?: string; values?: string[] }
+export interface QueryFilter { column: string; op: 'eq' | 'neq' | 'gt' | 'gte' | 'lt' | 'lte' | 'between' | 'in' | 'blank' | 'notBlank'; value?: string; value2?: string; values?: string[] }
 export interface QuerySpec {
   table: string;
   metrics: QueryMetric[];
@@ -37,6 +37,15 @@ const SERIAL = (y: number, m: number, d: number) => Math.round((Date.UTC(y, m - 
 const GROUP_PHRASE = /^(?:for\s+(?:each|every)|in\s+each|(?:broken|split|grouped|segmented|sliced)\s+(?:down\s+)?by|break\s*down\s+by|according\s+to|based\s+on|split\s+by)$/;
 const LEAD_INS = new Set(['which', 'what', 'whose', 'who']);
 const JOINERS = new Set(['and', 'the', '&', 'or', 'then', 'their', 'its', 'each', 'every', 'of']);
+/** Words that exclude what follows them. Longer cues first. */
+const NEG_CUES: string[][] = [
+  ['not', 'including'], ['not', 'counting'], ['leave', 'out'], ['leaving', 'out'], ['leave', 'aside'], ['other', 'than'], ['apart', 'from'], ['aside', 'from'],
+  ['except', 'for'], ['except'], ['excluding'], ['exclude'], ['excludes'], ['excluded'], ['excl'], ['without'], ['outside'], ['ignoring'], ['ignore'], ['unless'],
+  ['but', 'not'], ['but'], ['not'], ["isn't"], ["aren't"], ["wasn't"], ["weren't"], ["didn't"], ["don't"], ["doesn't"], ['non'], ['never'],
+];
+/** Words after which an exclusion no longer applies. */
+const SCOPE_END = new Set(['by', 'per', 'only', 'where', 'then', 'versus', 'vs', 'wise']);
+const BLANK_WORDS = new Set(['blank', 'blanks', 'empty', 'missing', 'null', 'nulls', 'unfilled']);
 
 /** Is this sentence asking for a chart, and which kind? */
 export function chartOf(lower: string): { chart?: string; asked: boolean } {
@@ -109,6 +118,27 @@ export function readQuery(text: string, schema: Schema): QueryReading {
     years.push({ y: +t.w, op: prev === 'since' || prev === 'from' ? 'gte' : prev === 'before' ? 'lt' : prev === 'after' ? 'gt' : 'between' });
     t.used = true;
   }
+
+  // ── exclusions: "except West", "other than Basic", "did not leave", "leave out R&D" ──
+  // A cue negates the values, flags and blank-words that follow it, up to a word that starts a new
+  // part of the request ("by", "per", "only") or six words on. The cue words themselves are used up,
+  // so "leave" in "leave out" is never read as the Attrition column.
+  const negations: { start: number; end: number }[] = [];
+  for (let k = 0; k < toks.length; k++) {
+    if (toks[k].used) continue;
+    const cue = NEG_CUES.find(c => c.every((w, j) => word(k + j) === w) && !(c.length === 1 && c[0] === 'but' && !/^(?:everything|all|anything|everyone)$/.test(word(k - 1))));
+    if (!cue) continue;
+    // "not more than 5", "not over 30": a comparison, read by the comparison rules
+    if (cue[0] === 'not' && cue.length === 1 && /^(?:more|less|over|under|above|below|greater|fewer|higher|lower)$/.test(word(k + 1))) continue;
+    const prevAll = /^(?:everything|all|anything|everyone)$/.test(word(k - 1)) && cue[0] === 'but';
+    negations.push({ start: prevAll ? k - 1 : k, end: k + cue.length });
+    use(prevAll ? k - 1 : k, k + cue.length);
+    k += cue.length - 1;
+  }
+  const negated = (start: number): boolean => negations.some(n => n.end <= start && start - n.end <= 6 && !toks.slice(n.end, start).some(t => SCOPE_END.has(t.w)));
+  // "blank", "missing", "empty": a condition on the column said next to it
+  const blankWords = toks.filter(t => !t.used && BLANK_WORDS.has(t.w));
+  blankWords.forEach(t => { t.used = true; });
 
   // "rows", "records", "entries": the rows themselves
   const rowWords = toks.filter(t => !t.used && ROW_WORDS.has(t.w) && !(t.w === 'line' && chart.asked));
@@ -253,8 +283,18 @@ export function readQuery(text: string, schema: Schema): QueryReading {
     const how = groupSaid(t.start, t.end);
     // a value said with its column ("enterprise plan") is a filter; the column word belongs to it
     if (valueTags.some(v => v.field === f && (v.end === t.start || v.start === t.end))) continue;
+    // "all segments other than Mid-Market": the column is named for its excluded value, not to split by
+    if (how !== 'marker' && how !== 'wise' && valueTags.some(v => v.field === f && negated(v.start))) continue;
+    // "exclude blank CSAT", "accounts with missing CSAT": a condition on the column, not a number to add up
+    const blankWord = blankWords.find(b => (b.i < t.start && t.start - b.i <= 2) || (b.i >= t.end && b.i - t.end <= 1));
+    if (blankWord) {
+      const off = negated(Math.min(blankWord.i, t.start)) || /^(?:non|not)$/.test(word(blankWord.i - 1));
+      spec.filters.push({ column: f.name, op: off ? 'notBlank' : 'blank' });
+      assumptions.push(off ? `Rows with no ${f.name} are left out.` : `Only rows with no ${f.name} are kept.`);
+      continue;
+    }
+    if (f.isFlag && !how) { spec.filters.push({ column: f.name, op: negated(t.start) ? 'neq' : 'eq', value: f.flagYes }); continue; }
     if (f.isDate) { if (how || grain) { dateField = f; continue; } dateField ??= f; continue; }
-    if (f.isFlag && !how) { spec.filters.push({ column: f.name, op: 'eq', value: f.flagYes }); continue; }
     if (f.isNumber && how !== 'wise') { metricFields.push(f); continue; }
     if (how) { groups.push(f); continue; }
     if (f.isId || (f.entity && f.entity.length && !f.isNumber && (countAsked || isPlural(t.said)))) { countFields.push(f); continue; }
@@ -264,6 +304,8 @@ export function readQuery(text: string, schema: Schema): QueryReading {
   // values: filters, several values of one column kept together
   for (const v of valueTags) {
     if (v.field.table !== table.name) continue;
+    // excluded values: one "is not" condition each, all of them applying together
+    if (negated(v.start)) { spec.filters.push({ column: v.field.name, op: 'neq', value: v.value.label }); continue; }
     const have = spec.filters.find(f => f.column === v.field.name && f.op === 'in');
     if (have) have.values!.push(v.value.label); else spec.filters.push({ column: v.field.name, op: 'in', values: [v.value.label] });
   }
