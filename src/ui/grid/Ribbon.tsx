@@ -275,7 +275,19 @@ export function Ribbon() {
           </button>
         ))}
       </div>
-      <div className={cx('min-h-[48px] items-stretch overflow-x-auto bg-white px-1 py-1', folded ? 'hidden' : 'flex')} role="toolbar" aria-label={`${tab} tools`}>
+      <div className={cx('min-h-[48px] items-stretch overflow-x-auto bg-white px-1 py-1', folded ? 'hidden' : 'flex')} role="toolbar" aria-label={`${tab} tools`}
+        onClick={e => {
+          // a tool clicked with the mouse hands the keys back to the sheet, as in Excel, so Ctrl+C, the arrows
+          // and typing go on working; a tool that opens a menu, a dialog or a pane keeps them
+          if (e.detail === 0) return;
+          const btn = (e.target as HTMLElement).closest('button');
+          if (!btn || btn.hasAttribute('aria-haspopup') || btn.getAttribute('aria-expanded') === 'true') return;
+          requestAnimationFrame(() => {
+            if (document.activeElement !== btn || useUi.getState().dialog) return;
+            if (document.querySelector('[data-layer], [role="dialog"], [role="menu"], [role="listbox"]')) return;
+            window.dispatchEvent(new Event('meebi:focus-grid'));
+          });
+        }}>
         {tab === 'Auto' && (
           <>
             <Group label="One click">
