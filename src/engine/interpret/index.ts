@@ -24,6 +24,7 @@ import { parseArithmetic } from '../taskPlan/arithmetic';
 import { Schema, type Field } from './schema';
 import { readQuery, chartOf, list, type QuerySpec, type Clarification } from './query';
 import { tokenize, STOP } from './lexicon';
+import { looksLikeFollowUp, readFollowUp } from './followup';
 
 export { Schema } from './schema';
 export type { QuerySpec, Clarification, Choice } from './query';
@@ -89,7 +90,6 @@ export function schemaOf(model: Model): Schema {
  */
 export interface InterpretOptions { /** the request before this one, so a follow-up keeps what still applies */ previous?: Interpretation }
 export function interpret(request: string, model?: Model, ctx?: WorkbookContext, opts: InterpretOptions = {}): Interpretation {
-  void opts;
   const context = ctx ?? (model ? workbookContext(model) : undefined);
   const schema = model ? schemaOf(model) : context ? Schema.fromContext(context) : undefined;
   const out: Interpretation = { readings: [], clarifications: [], plan: { version: 1, summary: 'Interpreted request', clarifications: [], steps: [] } };
@@ -99,10 +99,24 @@ export function interpret(request: string, model?: Model, ctx?: WorkbookContext,
   if (!schema || !schema.tables.length && !(context?.sheets.length)) { out.clarifications.push({ question: 'There is no data open yet. Load a file or a sheet first.', choices: [] }); return finish(out, context); }
   const domain = model ? domainWords(model) : new Set<string>();
   text = exclusionIntoQuestion(text);
+  text = sentencesOnLines(text);
 
   // One sentence, or several lines/steps. A brief of preparation steps is read by the shared brief
   // grammar (it keeps DAX definitions whole); everything else is read sentence by sentence.
   const lines = text.split('\n').map(l => l.trim()).filter(Boolean);
+  // a follow-up to the last request ("same chart for Enterprise only", "and in 2025?") carries it on
+  const prev = opts.previous?.readings.filter(r => r.query).at(-1)?.query;
+  if (prev && lines.length === 1 && schema.tables.length) {
+    const said = stripListPrefix(text);
+    const tidy = tidyQuestion(said, domain).text;
+    const cue = looksLikeFollowUp(tidy);
+    const own = cue ? null : readQuery(tidy, schema);
+    if (cue || (own && 'clarify' in own)) {
+      const f = readFollowUp(tidy, prev, schema);
+      if (f && 'spec' in f) { out.readings.push({ said, intent: f.spec.chart ? 'chart' : 'question', meaning: describeQuery(f.spec), query: f.spec }); return finish(out, context); }
+      if (f && cue) { out.clarifications.push(f.clarify); out.readings.push({ said, intent: 'question', meaning: f.clarify.question }); return finish(out, context); }
+    }
+  }
   const multi = lines.length > 1 || /;\s*\S|\.\s+[A-Z]/.test(text);
   const editLike = lines.some(l => classify(l) === 'edit');
   if (multi && editLike) readBrief(text, schema, domain, out);
@@ -124,6 +138,31 @@ export function exclusionIntoQuestion(text: string): string {
   const last = RULE_LAST.exec(text);
   if (last && classify(last[1]) !== 'edit' && classify(last[1]) !== 'note') return `${last[1].replace(/[?.!]+$/, '')} excluding ${last[2]}`;
   return text;
+}
+
+/**
+ * One line with several sentences ("set Invoice Date to date. load Billing"; "chart billed by month.
+ * before that set Billed to decimal") is read as one step per line. Words that only say the order
+ * ("before that", "first", "then") are dropped: steps run in the order their dependencies need
+ * (load, rename, types, calculations, checks, then questions and charts), whatever order they came in.
+ */
+const ABBREV = /\b(?:no|nos|vs|e\.g|i\.e|etc|mr|mrs|dr|st|approx|incl|excl|qty|amt)\.$/i;
+const ORDER_WORDS = /^(?:before\s+(?:that|this|doing\s+that)|but\s+first|first(?:ly)?|then|after\s+(?:that|this)|afterwards|finally|next|and\s+then|also)[,:]?\s+/i;
+export function sentencesOnLines(text: string): string {
+  if (text.includes('\n')) return text.split('\n').map(l => l.replace(ORDER_WORDS, '')).join('\n');
+  const parts: string[] = [];
+  let start = 0;
+  for (const m of text.matchAll(/(;\s+|\.\s+(?=[a-z]))/gi)) {
+    const end = m.index!;
+    const piece = text.slice(start, end + (m[0].startsWith('.') ? 1 : 0));
+    if (m[0].startsWith('.') && ABBREV.test(piece)) continue;
+    parts.push(piece.replace(/[;.]\s*$/, '').trim());
+    start = end + m[0].length;
+  }
+  parts.push(text.slice(start).trim());
+  const steps = parts.filter(Boolean).map(p => p.replace(ORDER_WORDS, ''));
+  // each step keeps its full stop, so a brief reader does not join it to the next line
+  return steps.length > 1 ? steps.map(p => (/[.!?:]$/.test(p) ? p : `${p}.`)).join('\n') : text;
 }
 
 function readSentence(sentence: string, schema: Schema, domain: ReadonlySet<string>, out: Interpretation) {
@@ -391,7 +430,12 @@ function finish(out: Interpretation, context: WorkbookContext | undefined): Inte
   const dep = () => (steps.length ? [steps[steps.length - 1].id] : []);
   // edits run in the same order a brief runs in (tables, types, calendar, relationships, measures, checks)
   const actions = out.readings.flatMap(r => r.actions ?? []).map((a, i) => ({ a, i })).sort((x, y) => PHASE[x.a.kind] - PHASE[y.a.kind] || x.i - y.i).map(x => x.a);
-  for (const a of actions) steps.push({ id: `step${steps.length + 1}`, dependsOn: dep(), kind: 'prepare', action: a, ...(a.kind === 'table' ? { outputColumns: tableColumns(a.dax) } : {}) });
+  for (const [i, a] of actions.entries()) {
+    // the same table loaded twice in a row (once by the brief, once for a step about it) is one load
+    const before = actions[i - 1];
+    if (a.kind === 'load' && before?.kind === 'load' && before.source.toLowerCase() === a.source.toLowerCase()) continue;
+    steps.push({ id: `step${steps.length + 1}`, dependsOn: dep(), kind: 'prepare', action: a, ...(a.kind === 'table' ? { outputColumns: tableColumns(a.dax) } : {}) });
+  }
   // metrics a reading works out by a formula of its own are made as measures first (once each)
   const made = new Set((context?.measures ?? []).map(m => m.name.toLowerCase()));
   for (const r of out.readings) for (const d of r.query?.define ?? []) {

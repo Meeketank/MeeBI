@@ -53,7 +53,7 @@ const NEG_CUES: string[][] = [
 /** Words after which an exclusion no longer applies. */
 const SCOPE_END = new Set(['by', 'per', 'only', 'where', 'then', 'versus', 'vs', 'wise']);
 /** Leftover words that never stand for a number. */
-const SLOT_SAFE = /^(?:all|our|my|the|this|that|these|those|so|far|ever|anything|everything|please|thanks|now|today|then|again|instead|also|across|any|each|every|whole|entire|company|business|us|team)$/;
+const SLOT_SAFE = /^(?:only|just|all|our|my|the|this|that|these|those|so|far|ever|anything|everything|please|thanks|now|today|then|again|instead|also|across|any|each|every|whole|entire|company|business|us|team)$/;
 const BLANK_WORDS = new Set(['blank', 'blanks', 'empty', 'missing', 'null', 'nulls', 'unfilled']);
 
 /** Is this sentence asking for a chart, and which kind? */
@@ -265,6 +265,14 @@ export function readQuery(text: string, schema: Schema): QueryReading {
     return null;
   };
 
+  // "Enterprise customers": a noun right after a value names the things filtered, so when it could be
+  // several columns it is not read as any of them
+  for (let k = tags.length - 1; k >= 0; k--) {
+    const t = tags[k];
+    if (t.kind !== 'field' || !tags.some(v => v.kind === 'value' && v.end === t.start)) continue;
+    const c = t.cands;
+    if (c.some(x => x !== c[0] && x.score >= c[0].score - 0.04 && x.field.table === c[0].field.table)) tags.splice(k, 1);
+  }
   // a verb that only hints at a measure ("sold", "earns") gives way to a measure named outright
   const named = (t: Tag | VTag) => t.kind === 'value' || !VERB_HINTS.has(t.said);
   const otherNumbers = tags.filter(t => t.kind === 'field' && named(t) && t.cands[0].field.isNumber).length;
@@ -312,6 +320,7 @@ export function readQuery(text: string, schema: Schema): QueryReading {
     const opts = [c[0], ...near].slice(0, 4);
     return { clarify: { question: `Which ${t.said} do you mean: ${list(opts.map(o => o.field.name))}?`, choices: opts.map(o => ({ label: o.field.name, ask: replaceSaid(text, t.said, o.field.name) })) } };
   }
+  for (let k = tags.length - 1; k >= 0; k--) { const t = tags[k]; if (t.kind === 'field' && !t.cands.length) tags.splice(k, 1); }
   for (const t of tags) {
     if (t.kind !== 'value' || !t.others.length) continue;
     const opts = [{ field: t.field, value: t.value }, ...t.others].slice(0, 4);
@@ -319,7 +328,7 @@ export function readQuery(text: string, schema: Schema): QueryReading {
   }
 
   // ── table: the one the tags agree on ──
-  const fieldTags = tags.filter((t): t is Tag => t.kind === 'field');
+  const fieldTags = tags.filter((t): t is Tag => t.kind === 'field' && t.cands.length > 0);
   const valueTags = tags.filter((t): t is VTag => t.kind === 'value');
   const tableVotes = new Map<string, number>();
   for (const t of fieldTags) tableVotes.set(t.cands[0].field.table, (tableVotes.get(t.cands[0].field.table) ?? 0) + (t.cands[0].field.isNumber ? 2 : 1));
