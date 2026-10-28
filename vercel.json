@@ -55,7 +55,8 @@
   ],
   "git": {
     "deploymentEnabled": {
-      "claude/*": false
+      "claude/*": false,
+      "feature/meebi-ai-engine-core": false
     }
   }
 }
