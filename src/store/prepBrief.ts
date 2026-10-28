@@ -1,3 +1,5 @@
+import { unresolvedReportRequirements } from '../engine/languageInput';
+import { parseArithmetic, evaluateArithmetic } from '../engine/taskPlan/arithmetic';
 // Does a data preparation brief (engine/prepBrief.ts reads it) with the store's own actions, the
 // way Power Query and the Data view would: load and rename the query, set data types, remove and
 // trim columns, set Summarize by and Sort by column, build the calendar from its DAX, mark it as the
@@ -229,7 +231,7 @@ function setType(tableId: string, col: string, type: ColumnDataType): { changed?
   };
   if (type === 'date' || type === 'datetime') {
     if (cur === 'date') { if (t.columnTypes?.[col] && t.columnTypes[col] !== type) remember(); return { changed }; }
-    if (cur === 'text') { const n = s.transformColumn(tableId, col, 'toDate'); if (!n) return { problem: 'its values do not read as dates' }; changed = `${plural(n, 'value')} turned into dates`; }
+    if (cur === 'text' && vals.some(v => v !== null && v !== undefined && v !== '')) { const n = s.transformColumn(tableId, col, 'toDate'); if (!n) return { problem: 'its values do not read as dates' }; changed = `${plural(n, 'value')} turned into dates`; }
     else if (cur === 'number') {
       const nums = vals.filter((v): v is number => typeof v === 'number');
       if (nums.some(v => v < 1 || v > 2958465)) return { problem: 'its numbers are not dates' };
@@ -825,10 +827,40 @@ function doNote(a: Extract<PrepAction, { kind: 'note' }>, plan: PrepPlan): PrepI
   }
 }
 
+/** Read-only diagnostics use complete in-memory data and never fill blanks. */
+function doAudit(a: Extract<PrepAction, { kind: 'audit' }>, ctx: Ctx): PrepItem[] {
+  const t = subjectOf(ctx), ds = t && st().model.dataset(t.id);
+  if (!t || !ds) return [{ status: 'ask', text: 'Choose the table to inspect.' }];
+  if (t.big) return [{ status: 'blocked', text: 'This check requires the complete table; a large-table preview cannot establish the result.' }];
+  if (a.mode === 'grain') {
+    const keys = new Set<string>();
+    for (let r = 0; r < ds.rowCount; r++) keys.add(JSON.stringify(ds.cols.map(c => c[r] ?? null)));
+    return [{ status: 'checked', text: `${t.name}: ${ds.rowCount} rows; ${ds.rowCount - keys.size} duplicate full rows. Business grain is not established by this check. Specify the entity and period key columns to verify subscription-month uniqueness. Row count and distinct entity count are different measures.` }];
+  }
+  if (a.mode === 'blanks') return (a.columns ?? []).map(name => {
+    const i = ds.headers.findIndex(h => h.toLowerCase() === name.toLowerCase());
+    if (i < 0) return { status: 'ask' as const, text: `No exact column ${name} in ${t.name}.` };
+    const count = ds.cols[i].filter(v => v === null || v === undefined || v === '').length;
+    return { status: 'checked' as const, text: `${name}: ${count} blanks among ${ds.rowCount} rows, left unchanged. Zero is an observed numeric value, not missing data: filling it can lower averages or create false dates. A missing event date alone does not establish status.` };
+  });
+  const parts = a.expression?.split('=');
+  if (!parts || parts.length !== 2) return [{ status: 'ask', text: 'Specify one arithmetic equality.' }];
+  const left = parseArithmetic(parts[0].trim(), ds.headers), right = parseArithmetic(parts[1].trim(), ds.headers);
+  const tolerance = a.tolerance ?? 0.01;
+  let checked = 0, skipped = 0, mismatches = 0;
+  for (let r = 0; r < ds.rowCount; r++) {
+    const read = (name: string) => ds.cols[ds.headers.indexOf(name)]?.[r];
+    const actual = evaluateArithmetic(left, read), expected = evaluateArithmetic(right, read);
+    if (actual === null || expected === null) { skipped++; continue; }
+    checked++; if (Math.abs(actual - expected) > tolerance + Number.EPSILON * Math.max(1, Math.abs(actual), Math.abs(expected)) * 8) mismatches++;
+  }
+  return [{ status: checked ? 'checked' : 'ask', text: `${a.expression}: ${mismatches} mismatches of ${checked} numeric rows; ${skipped} rows skipped. Absolute tolerance ${tolerance} (default rounding allowance). No values changed.` }];
+}
+
 // ── running a brief ─────────────────────────────────────────────────────
 
 const PHASE: Record<PrepAction['kind'], number> = {
-  load: 0, rename: 1, types: 2, remove: 2, removeRows: 2, summarize: 2, text: 2,
+  audit: 8, load: 0, rename: 1, types: 2, remove: 2, removeRows: 2, summarize: 2, text: 2,
   table: 3, calendar: 4, relate: 4.5, markDate: 4.5, sortBy: 4.5, hierarchy: 4.5, column: 4.8, measure: 5, countAs: 7, check: 8, note: 9, unknown: 9,
 };
 
@@ -836,8 +868,8 @@ export interface PrepProgress { done: number; total: number; label: string }
 export interface PrepOptions { addToReport?: boolean; buildDashboard?: boolean }
 
 /** The steps of a brief, done one by one; each yield says which step comes next, so a caller can show progress. */
-function* prepSteps(text: string, opts: PrepOptions): Generator<PrepProgress, PrepReport | null> {
-  const plan = isPrepBrief(text);
+function* prepSteps(text: string, opts: PrepOptions, prepared?: PrepPlan): Generator<PrepProgress, PrepReport | null> {
+  const plan = prepared ?? isPrepBrief(text);
   if (!plan) return null;
   const startWb = st().wb, startUndo = st().undoStack;
   const ctx: Ctx = { items: new Map(), defs: plan.steps.flatMap(s => (s.action.kind === 'table' || s.action.kind === 'measure' || s.action.kind === 'column' ? [{ name: s.action.name, dax: s.action.dax, table: s.action.kind === 'table' }] : [])) };
@@ -853,6 +885,7 @@ function* prepSteps(text: string, opts: PrepOptions): Generator<PrepProgress, Pr
       if (a.kind === 'column' && !ctx.madeColumns) makeColumns(plan.steps.flatMap(x => (x.action.kind === 'column' ? [x.action] : [])), ctx);
       if (a.kind === 'measure' && !ctx.madeMeasures) makeMeasures(plan.steps.flatMap(x => (x.action.kind === 'measure' ? [x.action] : [])), ctx);
       switch (a.kind) {
+        case 'audit': got = doAudit(a, ctx); break;
         case 'load': got = doLoad(a, ctx); break;
         case 'rename': got = doRename(a, ctx); break;
         case 'types': got = doTypes(a, ctx); break;
@@ -879,9 +912,11 @@ function* prepSteps(text: string, opts: PrepOptions): Generator<PrepProgress, Pr
     ctx.items.set(i, Array.isArray(got) ? got : [got]);
   }
   const items = [...ctx.items.entries()].sort((a, b) => a[0] - b[0]).flatMap(([, v]) => v);
+  const unresolved = unresolvedReportRequirements(text);
+  items.push(...unresolved.map(text => ({ status: 'blocked' as const, text })));
   const report: PrepReport = { items, lines: [], done: items.filter(x => x.status === 'done').length, failed: items.filter(x => x.status === 'failed' || x.status === 'blocked' || x.status === 'ask').length };
   report.lines = reportLines(report);
-  if (opts.buildDashboard !== false) {
+  if (opts.buildDashboard !== false && !unresolved.length) {
     yield { done: work, total: work, label: 'Building the dashboard pages' };
     const built = buildBriefDashboard();
     if (built) {
@@ -905,6 +940,12 @@ function* prepSteps(text: string, opts: PrepOptions): Generator<PrepProgress, Pr
 /** Do every step of a brief and report on each. Null when the text is not a brief. */
 export function runPrepBrief(text: string, opts: PrepOptions = {}): PrepReport | null {
   const it = prepSteps(text, opts);
+  for (;;) { const r = it.next(); if (r.done) return r.value; }
+}
+
+/** Execute an already validated typed plan without passing model output through the English parser. */
+export function runPreparedPlan(plan: PrepPlan, opts: PrepOptions = {}): PrepReport | null {
+  const it = prepSteps('', opts, plan);
   for (;;) { const r = it.next(); if (r.done) return r.value; }
 }
 
@@ -1244,3 +1285,4 @@ export function buildBriefDashboard(): { pages: string[] } | null {
 
   return { pages: ['Executive Overview'] };
 }
+

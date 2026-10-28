@@ -2,6 +2,7 @@
 // figures, a chart that can go on a report, and questions worth asking next. Follow-ups carry
 // on from the last answer, and on a report page Ask reads the charts being looked at.
 
+import { LocalTaskPanel } from './LocalTaskPanel';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { create } from 'zustand';
 import { Sparkles, Plus, Send, RotateCcw, BarChart3, ChevronDown, ChevronRight, LayoutDashboard, Play, Database, Copy } from 'lucide-react';
@@ -56,6 +57,7 @@ function pageSeen(): PageSeen | undefined {
 }
 
 export function AskDialog({ onClose, initial }: { onClose: () => void; initial?: string }) {
+  const [taskMode, setTaskMode] = useState(false);
   const wbId = useStore(s => s.wb.id);
   const tables = useStore(s => s.wb.tables);
   const model = useStore(s => s.model);
@@ -190,7 +192,8 @@ export function AskDialog({ onClose, initial }: { onClose: () => void; initial?:
   const lastFollow = [...msgs].reverse().find(m => m.reply)?.reply?.followUps ?? [];
   return (
     <Modal title={<span className="flex items-center gap-2"><Sparkles className="h-4 w-4 text-blue-600" />Ask about your data</span>} onClose={onClose} width={900}>
-      {!tables.length ? <p className="text-sm text-slate-600">Create or import a table first, then ask questions like "sales by region" or "why did profit fall last year?".</p> : (
+      <div className="mb-3 flex gap-2"><Btn variant={taskMode ? 'ghost' : 'primary'} onClick={() => setTaskMode(false)}>Built-in understanding</Btn><Btn variant={taskMode ? 'primary' : 'ghost'} onClick={() => setTaskMode(true)}>Local task planner</Btn></div>
+      {taskMode ? <LocalTaskPanel key={wbId} initial={initial} /> : !tables.length ? <p className="text-sm text-slate-600">Create or import a table first, then ask questions like "sales by region" or "why did profit fall last year?".</p> : (
         <div className="flex h-[min(72vh,760px)] flex-col">
           {page && <div className="mb-2 flex items-center gap-1.5 text-xs text-slate-500"><LayoutDashboard className="h-3.5 w-3.5" />Looking at the page "{page.name}" too, so you can ask about its charts.</div>}
           <div className="min-h-0 flex-1 space-y-4 overflow-auto pr-1" aria-live="polite"
@@ -393,3 +396,4 @@ function NotUnderstood({ onAsk }: { onAsk: (q: string) => void }) {
     </div>
   );
 }
+

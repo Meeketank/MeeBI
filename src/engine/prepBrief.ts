@@ -1,3 +1,4 @@
+import { normalizeLanguage } from './languageInput';
 // A data preparation brief, read the way an analyst would read it: plain sentences about Power Query
 // and the Data view ("Load Sheet1 and rename the query to Orders", "Quantity = Whole Number",
 // "Remove the Postal Code column", "Set Row ID to Don't summarize", "Trim the Product Name column",
@@ -19,6 +20,7 @@ export type PrepCheck =
   | { kind: 'datesFallIn'; columns: string[]; month: string };
 
 export type PrepAction =
+  | { kind: 'audit'; mode: 'grain' | 'blanks' | 'identity'; columns?: string[]; expression?: string; tolerance?: number }
   | { kind: 'load'; source: string }
   | { kind: 'rename'; from?: string; to: string }
   | { kind: 'types'; columns: string; type: ColumnDataType; label: string }
@@ -166,6 +168,16 @@ const TEXT_OPS: [RegExp, TextOp][] = [[/^trim/i, 'trim'], [/^clean/i, 'clean'], 
 type Reader = (s: string, ctx: { it?: string }) => PrepAction[] | null;
 
 const READERS: Reader[] = [
+  s => /^(?:verify|check|inspect)\s+(?:the\s+)?(?:grain\s+and\s+duplicates|duplicates\s+and\s+grain)$/i.test(s) ? [{ kind: 'audit', mode: 'grain' }] : null,
+  s => {
+    const m = /^(?:preserve|keep|leave)\s+(?:the\s+)?blanks\s+in\s+(.+)$/i.exec(s);
+    return m ? [{ kind: 'audit', mode: 'blanks', columns: listOf(m[1]) }] : null;
+  },
+  s => {
+    const m = /^(?:validate|verify|check)\s+(.+?\s*=\s*.+?)(?:,?\s+allowing\s+rounding\s+differences)?$/i.exec(s);
+    if (!m) return null;
+    return m[1].split(/\s+and\s+(?=[^=]+\s*=)/i).map(expression => ({ kind: 'audit' as const, mode: 'identity' as const, expression, tolerance: 0.01 }));
+  },
   // notes about the brief itself
   s => (/^(?:complete|do|follow)\s+(?:these|the\s+following|all\s+these)\s+steps\b/i.test(s) || /^mention\s+(?:them|these|this|it|each|every)/i.test(s)
     ? [{ kind: 'note', text: s, why: 'report' }] : null),
@@ -179,7 +191,7 @@ const READERS: Reader[] = [
   },
   // rename the query / table
   s => {
-    const m = /^(?:rename|call|name)\s+(?:the\s+|this\s+|that\s+)?(?:query|table|sheet|it)?\s*(?:(.+?)\s+)?(?:to|as|into)\s+(.+)$/i.exec(s) ?? /^(?:call|name)\s+(?:the\s+|this\s+)?(?:query|table|it)\s+()(.+)$/i.exec(s);
+    const m = /^(?:rename|call|name)\s+(?:the\s+|this\s+|that\s+)?(?:query|table|sheet|it)?\s*(?:(.+?)\s+)?(?:to|as|into)\s+(.+)$/i.exec(s) ?? /^(?:rename|call|name)\s+(?:the\s+|this\s+)?(?:query|table|it)\s+()(.+)$/i.exec(s);
     if (!m) return null;
     const from = m[1] ? clean(m[1]) : undefined;
     return [{ kind: 'rename', from: from && !/^(?:query|table|it|this)$/i.test(from) ? from : undefined, to: clean(m[2]) }];
@@ -373,7 +385,9 @@ function clauses(prose: string): string[] {
     const unbulleted = stripListPrefix(line);
     // Don't strip parentheses if they contain crucial instructions like "never sum" or "don't summarize"
     let flat = unbulleted.replace(/[’‘]/g, "'").replace(/[“”]/g, '"');
-    if (!/\b(?:never|don'?t|do\s+not)\s+sum\b/i.test(flat)) {
+    if (/^(?:validate|verify|check)\s+.*=/i.test(flat)) {
+      // Arithmetic parentheses express precedence, not optional prose.
+    } else if (!/\b(?:never|don'?t|do\s+not)\s+sum\b/i.test(flat)) {
       flat = flat.replace(/\s*\([^()]*\)/g, '');
     } else {
       flat = flat.replace(/\(([^()]*)\)/g, '; $1; ');
@@ -398,8 +412,8 @@ function clauses(prose: string): string[] {
 }
 
 /** The steps a brief asks for, or null when the text does not read as a data preparation brief. */
-export function planBrief(input: string): PrepPlan | null {
-  const text = input.replace(/\r/g, '').replace(/ /g, ' ');
+export function planBrief(input: string, options: { singleTask?: boolean } = {}): PrepPlan | null {
+  const text = normalizeLanguage(input).replace(/\r/g, '');
   if (text.trim().length < 12) return null;
   const defs = findDefinitions(text);
   // the prose: everything that is not a definition; a // comment belongs to the definition before it
@@ -433,7 +447,7 @@ export function planBrief(input: string): PrepPlan | null {
       for (const a of acts) {
         steps.push({ action: a, said: c });
         if (a.kind !== 'note' && a.kind !== 'unknown') recognised++;
-        if (['types', 'summarize', 'calendar', 'relate', 'markDate', 'sortBy', 'hierarchy', 'countAs', 'check'].includes(a.kind)) modelKinds++;
+        if (['audit', 'types', 'summarize', 'calendar', 'relate', 'markDate', 'sortBy', 'hierarchy', 'countAs', 'check'].includes(a.kind)) modelKinds++;
         if (a.kind === 'calendar') it = defs.find(d => /\bCALENDAR(?:AUTO)?\s*\(/i.test(d.dax))?.name ?? 'Calendar';
         if (a.kind === 'load') it = a.source;
         if (a.kind === 'rename') it = a.to;
@@ -444,7 +458,7 @@ export function planBrief(input: string): PrepPlan | null {
   const hasBusinessBrief = /(?:Step\s*\d+:|Deliverables\b|Data\s+Preparation\b|Interactive\s+Dashboard|Executive\s+Visual\s+Report|Employee\s+Attrition)/i.test(text)
     || (/(?:^|\n)\s*1[\.\)]\s+[A-Za-z]/m.test(text) && /(?:^|\n)\s*2[\.\)]\s+[A-Za-z]/m.test(text) && text.length > 200);
   const isBrief = defs.length >= 2 || (defs.length >= 1 && recognised >= 1) || (modelKinds >= 2 && recognised >= 3) || hasBusinessBrief;
-  return isBrief ? { steps, definitions: defs.length } : null;
+  return isBrief || options.singleTask ? { steps, definitions: defs.length } : null;
 }
 
 /** Prose with // comments split out; a comment runs to the end of the text before the next definition. */
@@ -498,6 +512,7 @@ export function monthSerial(text: string, end: boolean): number | null {
 /** What a step will do, in a few words (shown before running). */
 export function describeAction(a: PrepAction): string {
   switch (a.kind) {
+    case 'audit': return a.mode === 'grain' ? 'Inspect row grain and duplicate rows' : a.mode === 'blanks' ? `Preserve and explain blanks in ${a.columns?.join(', ')}` : `Validate ${a.expression} (absolute tolerance ${a.tolerance})`;
     case 'load': return `Load ${a.source}`;
     case 'rename': return `Rename ${a.from ?? 'the query'} to ${a.to}`;
     case 'types': return `Set ${a.columns} to ${a.label}`;
@@ -529,3 +544,4 @@ export function checkWords(c: PrepCheck): string {
     case 'datesFallIn': return `some ${c.columns.join(' and ')} dates fall in ${c.month}`;
   }
 }
+

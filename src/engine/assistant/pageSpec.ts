@@ -1,3 +1,4 @@
+import { normalizeLanguage, unresolvedReportRequirements } from '../languageInput';
 // A report page described in words, one visual a line, the way a brief or an assignment sets it:
 //
 //   Page 1 - Executive Performance Overview
@@ -17,7 +18,7 @@ import type { FieldRef, VisualType, Visual } from '../types';
 import { readMeasures, visualFor, chartNamed, type Build, type BuildVisual, type BuildMeasure, type BuildPage } from './measureAsk';
 import { contextOf, calendarOf, dateDim, dimOf, numberFormatOf, type Ctx, type Metric, type Dim } from './metrics';
 
-const LINE = /^\s*(?:[-*•]|\d+[.)])?\s*([A-Za-z][A-Za-z0-9 &/%+()-]{1,48}?)\s*(?::|\s[-\u2013\u2014=]\s|\s?[\u2013\u2014]\s?)\s*(.+)$/;
+const LINE = /^\s*(?:[-*•]|\d+[.)])?\s*([A-Za-z0-9][A-Za-z0-9 &/%+()-]{1,48}?)\s*(?::|\s[-\u2013\u2014=]\s|\s?[\u2013\u2014]\s?)\s*(.+)$/;
 /** "Page name: Sales Overview", "Title - Sales Overview" */
 const NAMED = /^\s*[-*•]?\s*(?:page\s*(?:name|title)?|title|dashboard\s*(?:name|title)?)\s*(?::|\s[-\u2013\u2014=]\s)\s*(.+?)\s*$/i;
 /** "on a new page called Sales Overview" */
@@ -28,6 +29,7 @@ export interface SpecLine { kind: string; body: string }
 
 /** Lines of a page spec ("Kind: what it shows"); null when the text is not one. */
 export function specLines(text: string): { page?: string; lines: SpecLine[]; pages: { page?: string; lines: SpecLine[] }[] } | null {
+  text = normalizeLanguage(text);
   const pages: { page?: string; lines: SpecLine[] }[] = [];
   let cur: { page?: string; lines: SpecLine[] } = { lines: [] };
   for (const raw of text.split(/\r?\n|(?<=\.)\s+(?=-\s)/)) {
@@ -236,6 +238,8 @@ export { eachMetric };
 export function answerSpec(text: string, model: Model): Reply | null {
   const spec = specLines(text);
   if (!spec) return null;
+  const unresolved = unresolvedReportRequirements(text);
+  if (unresolved.length) return { text: 'This report brief has unresolved analytical requirements. No dashboard has been built.', points: unresolved, followUps: [], confidence: 1 };
   const c = contextOf(model, text);
   if (!c) return null;
   // a marked date table on the order date: years and time measures come from it, as in a prepared model
@@ -313,3 +317,4 @@ export function layoutSpec(vs: BuildVisual[]) {
 
 export { dateDim, dimOf };
 export type { Visual };
+
