@@ -164,6 +164,33 @@ describe('running automations', () => {
     expect(sheet('Tasks')!.rows[0][3]).toBe('ran');
   });
 
+  it('a double click runs the automation once, and the log says the second was skipped', async () => {
+    await say('add a button called Stamp it that sets E1 to Stamped');
+    const tasks = sheet('Tasks')!;
+    const btn = tasks.objects!.find(o => o.kind === 'button')!;
+    const { pressed } = await import('../../macros/automationWatch');
+    useAutomationLog.getState().clear();
+    pressed(btn.automation!);
+    pressed(btn.automation!);
+    await checkChanges();
+    const entries = useAutomationLog.getState().entries;
+    expect(entries.filter(e => /skipped, the same automation was already waiting/.test(e.message)).length).toBe(1);
+    expect(entries.filter(e => e.ok && !/skipped/.test(e.message)).length).toBe(1);
+  });
+
+  it('a failed step says what already happened and what did not run', async () => {
+    const { runAutomation } = await import('../../macros/automate');
+    const a: Automation = { id: 'au_steps', name: 'Three steps', enabled: true, trigger: { kind: 'open' }, actions: [
+      { kind: 'setValue', cell: 'E1', sheet: 'Tasks', value: 'first' },
+      { kind: 'macro', macro: 'No such macro' },
+      { kind: 'notify', message: 'never sent' },
+    ] };
+    const r = await runAutomation(a, { reason: 'Run by hand' });
+    expect(r.ok).toBe(false);
+    expect(r.message).toMatch(/No macro called "No such macro"\. Step 2 of 3 \(run the macro No such macro\) failed\. Already done: .+\. Not run: send a notification: never sent\./);
+    expect(sheet('Tasks')!.rows[0][4]).toBe('first');
+  });
+
   it('checks names when the automation is made', async () => {
     const p = translateEnglish('every 5 minutes refresh the Nope query');
     const r = await runMacro({ name: 't', code: p.code });

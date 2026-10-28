@@ -13,7 +13,7 @@ import type { Automation, Value, Workbook } from '../engine/types';
 import { isError } from '../engine/types';
 import { firedRows, timerMs, watchedRange } from '../engine/automation';
 import { dataBlock, matchHeaders } from './block';
-import { automationBusy, runAutomation } from './automate';
+import { automationBusy, runAutomation, useAutomationLog } from './automate';
 import { isRestricted, trustWorkbook, onTrusted } from '../security/trust';
 import { useViewAs, setViewAs } from '../store/viewAs';
 
@@ -132,9 +132,19 @@ function snapAll() {
 }
 
 let queue: Promise<unknown> = Promise.resolve();
-/** Automations run one at a time, in the order they were set off. */
+/** Automations waiting their turn that a second trigger would only repeat (timer, button, open, refresh). */
+const waiting = new Set<string>();
+/** Automations run one at a time, in the order they were set off. The same automation set off again
+ *  while it is still waiting to start (a double click, a timer during a long run) runs once, and the
+ *  log says so. A change trigger is never merged: each names its own rows. */
 function fire(a: Automation, reason: string, extra: { sheet?: string; rows?: number[] } = {}) {
-  queue = queue.then(() => runAutomation(a, { reason, ...extra })).finally(() => snapAll());
+  const merge = a.trigger.kind !== 'change';
+  if (merge && waiting.has(a.id)) {
+    useAutomationLog.getState().add({ automation: a.id, name: a.name, at: Date.now(), ok: true, message: `${reason}: skipped, the same automation was already waiting to run.` });
+    return queue;
+  }
+  if (merge) waiting.add(a.id);
+  queue = queue.then(() => { waiting.delete(a.id); return runAutomation(a, { reason, ...extra }); }).finally(() => snapAll());
   return queue;
 }
 

@@ -7,14 +7,30 @@ import type { Progress } from './fastXlsx';
 
 type Msg = { kind: 'progress'; done: number; stage: string } | { kind: 'done'; res: ImportResult } | { kind: 'error'; error: string };
 
-export async function importFileInBackground(file: File, dateOrder: 'dmy' | 'mdy' | 'ymd', progress: Progress = () => undefined): Promise<ImportResult> {
-  if (typeof Worker === 'undefined' || file.size < 200_000) return importFile(file, dateOrder, progress);
+/** Thrown when the person cancels opening a file. Nothing has been changed by then. */
+export class ImportCancelled extends Error {
+  constructor() { super('Cancelled'); this.name = 'ImportCancelled'; }
+}
+
+/**
+ * `signal` cancels: a file read in the worker stops at once (the worker is ended); one read on the
+ * page (small files, or no worker) is dropped when it finishes.
+ */
+export async function importFileInBackground(file: File, dateOrder: 'dmy' | 'mdy' | 'ymd', progress: Progress = () => undefined, signal?: AbortSignal): Promise<ImportResult> {
+  if (signal?.aborted) throw new ImportCancelled();
+  const onPage = async () => {
+    const res = await importFile(file, dateOrder, progress);
+    if (signal?.aborted) throw new ImportCancelled();
+    return res;
+  };
+  if (typeof Worker === 'undefined' || file.size < 200_000) return onPage();
   let worker: Worker;
   try { worker = new Worker(new URL('./importWorker.ts', import.meta.url), { type: 'module' }); }
-  catch { return importFile(file, dateOrder, progress); }
+  catch { return onPage(); }
   let started = false;
   try {
-    const out = await new Promise<{ ok: true; res: ImportResult } | { ok: false; error: string } | null>(resolve => {
+    const out = await new Promise<{ ok: true; res: ImportResult } | { ok: false; error: string } | null | 'cancelled'>(resolve => {
+      signal?.addEventListener('abort', () => resolve('cancelled'), { once: true });
       worker.onmessage = (e: MessageEvent<Msg>) => {
         const m = e.data;
         if (m.kind === 'progress') { started = true; progress(m.done, m.stage); }
@@ -24,11 +40,12 @@ export async function importFileInBackground(file: File, dateOrder: 'dmy' | 'mdy
       worker.onerror = e => { e.preventDefault(); resolve(null); };
       worker.postMessage({ file, dateOrder });
     });
+    if (out === 'cancelled') throw new ImportCancelled();
     if (!out) {
       // the worker never started: read it here instead. A worker that died part way (usually out of
       // memory) would only freeze the page if tried again here, so that is reported instead.
       if (started) throw new Error('the browser ran out of memory while reading it. Close other tabs and try again, or open it in Big data (Data > Get data) to query it without loading every row');
-      return importFile(file, dateOrder, progress);
+      return onPage();
     }
     if (!out.ok) throw new Error(out.error);
     return out.res;
