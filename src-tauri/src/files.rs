@@ -117,8 +117,8 @@ pub async fn pick_folder(app: tauri::AppHandle) -> Option<String> {
     Some(path.to_string_lossy().to_string())
 }
 
-/// Exports an automation makes can only be these kinds of file.
-const EXPORTABLE: &[&str] = &["pdf", "xlsx", "csv"];
+/// Exports an automation makes, and automatic backups, can only be these kinds of file.
+const EXPORTABLE: &[&str] = &["pdf", "xlsx", "csv", "meebibackup"];
 
 /// A plain file name (no folders in it) of a kind an automation can export.
 fn export_name_ok(name: &str) -> bool {
@@ -179,6 +179,7 @@ mod tests {
     fn export_names() {
         assert!(export_name_ok("Sales 06-10-2026.pdf"));
         assert!(export_name_ok("Book.XLSX"));
+        assert!(export_name_ok("MeeBI backup (Monday).meebibackup"));
         assert!(!export_name_ok("../evil.csv"));
         assert!(!export_name_ok("C:evil.csv"));
         assert!(!export_name_ok("run.exe"));

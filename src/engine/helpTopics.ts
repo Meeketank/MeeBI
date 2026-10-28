@@ -67,6 +67,7 @@ export const HELP_TOPICS: HelpTopic[] = [
   // Files
   { id: 'open', title: 'Open and import files', area: 'Files', words: 'excel csv xlsx parquet json import', steps: ['Press Ctrl + O or drag a file onto the window.', 'Excel, CSV, Parquet and .meebi files open. Huge files open in Big data.'], keys: 'Ctrl + O' },
   { id: 'save', title: 'Save and export', area: 'Files', words: 'download xlsx csv meebi backup', steps: ['Press Ctrl + S to save a .meebi file. Use File, Export for Excel or CSV.'], keys: 'Ctrl + S' },
+  { id: 'backup', title: 'Back up, restore and recover work', area: 'Files', words: 'backup back up restore recover crash autosave lost work folder usb onedrive storage offline', steps: ['Every change is autosaved on this device. If MeeBI closes unexpectedly, the start screen offers to recover the workbook.', 'Use Backups on the start screen (or Settings) to save one file with every workbook, restore it on any computer, or back up to a folder every day.'] },
   { id: 'get-data', title: 'Get data from databases and the web', area: 'Files', words: 'connector sql api web link google sheets refresh query', steps: ['Use Get data to connect a source. It refreshes only when you click Refresh.'] },
   // Accessibility
   { id: 'contrast', title: 'High contrast', area: 'Accessibility', words: 'contrast colours colors vision low vision theme accessibility', steps: ['Turn on high contrast from Help, or say it. It stays on for this device.'], say: ['turn on high contrast', 'turn off high contrast'] },

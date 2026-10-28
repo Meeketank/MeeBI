@@ -30,7 +30,23 @@ async function tx<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBReq
   });
 }
 
-export interface RecentEntry { id: string; name: string; savedAt: number; sheets: number; tables: number; reports: number }
+export interface RecentEntry { id: string; name: string; savedAt: number; sheets: number; tables: number; reports: number; pinned?: boolean }
+
+/** How many workbooks the recent list keeps (pinned ones are always kept on top of this). */
+export const RECENT_LIMIT = 30;
+
+// small helpers for other local stores (backups, saved file handles) that share this database
+export const idbGet = <T>(key: string) => tx<T | undefined>('readonly', s => s.get(key) as IDBRequest<T | undefined>);
+export const idbPut = (key: string, value: unknown) => tx('readwrite', s => s.put(value, key));
+export const idbDelete = (key: string) => tx('readwrite', s => s.delete(key));
+
+/** The recent list after saving `entry`: newest first, pinned workbooks never pushed off the end. */
+export function nextRecent(list: RecentEntry[], entry: RecentEntry, limit = RECENT_LIMIT): RecentEntry[] {
+  const was = list.find(e => e.id === entry.id);
+  const all = [{ ...entry, pinned: entry.pinned ?? was?.pinned }, ...list.filter(e => e.id !== entry.id)];
+  let unpinned = 0;
+  return all.filter(e => e.pinned || ++unpinned <= limit);
+}
 
 // ── Autosave in pieces ───────────────────────────────────────────────────
 // Writing a whole big workbook to IndexedDB copies every cell on the main thread
@@ -105,29 +121,74 @@ async function putChunks(db: IDBDatabase, writes: { key: string; rows: Raw[][] }
 }
 
 let saving: Promise<void> = Promise.resolve();
-export function saveLocal(wb: Workbook): Promise<void> {
+/** `savedAt` keeps a restored workbook's own time; `keepLast` leaves "pick up where you left off" alone. */
+export interface SaveOptions { savedAt?: number; keepLast?: boolean }
+export function saveLocal(wb: Workbook, opts: SaveOptions = {}): Promise<void> {
   // saves run one after another so two never write the same keys at once
-  saving = saving.catch(() => undefined).then(() => writeLocal(wb));
+  saving = saving.catch(() => undefined).then(() => writeLocal(wb, opts));
   return saving;
 }
 
-async function writeLocal(wb: Workbook): Promise<void> {
-  const entry: RecentEntry = { id: wb.id, name: wb.name, savedAt: Date.now(), sheets: wb.sheets.length, tables: wb.tables.length, reports: wb.reports.length };
+async function writeLocal(wb: Workbook, opts: SaveOptions): Promise<void> {
+  const entry: RecentEntry = { id: wb.id, name: wb.name, savedAt: opts.savedAt ?? Date.now(), sheets: wb.sheets.length, tables: wb.tables.length, reports: wb.reports.length };
   const plan = planRowChunks(wb, savedChunks.get(wb.id), `rows:${wb.id}`);
   const db = await openDb();
   try {
     await putChunks(db, plan.writes);
-    const recent = ((await req<RecentEntry[] | undefined>(db.transaction(STORE).objectStore(STORE).get('recent'))) ?? []).filter(e => e.id !== wb.id);
-    recent.unshift(entry);
+    const before = (await req<RecentEntry[] | undefined>(db.transaction(STORE).objectStore(STORE).get('recent'))) ?? [];
+    let recent = nextRecent(before, entry);
+    // a restored workbook goes where its own time puts it, not to the top
+    if (opts.savedAt !== undefined) recent = [...recent].sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || b.savedAt - a.savedAt);
     const t = db.transaction(STORE, 'readwrite');
     const st = t.objectStore(STORE);
     st.put(plan.manifest, 'wb:' + wb.id);
-    st.put(recent.slice(0, 20), 'recent');
-    st.put(wb.id, 'last');
+    st.put(recent, 'recent');
+    if (!opts.keepLast) st.put(wb.id, 'last');
     for (const k of plan.stale) st.delete(k);
     await new Promise<void>((res, rej) => { t.oncomplete = () => res(); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error); });
     savedChunks.set(wb.id, plan.now);
   } finally { db.close(); }
+}
+
+/** Keep a workbook at the top of the recent list (and never drop it off the end). */
+export async function setPinned(id: string, pinned: boolean): Promise<RecentEntry[]> {
+  const list = (await listRecent()).map(e => e.id === id ? { ...e, pinned: pinned || undefined } : e);
+  await idbPut('recent', list);
+  return list;
+}
+
+/** Search and order the recent list: pinned first, then newest. */
+export function filterRecent(list: RecentEntry[], query: string): RecentEntry[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  return list
+    .filter(e => words.every(w => e.name.toLowerCase().includes(w)))
+    .sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || b.savedAt - a.savedAt);
+}
+
+export interface StorageInfo { used?: number; quota?: number; persisted?: boolean }
+
+/** How much this browser is holding for MeeBI, and whether it promised not to clear it. */
+export async function storageInfo(): Promise<StorageInfo> {
+  const st = typeof navigator !== 'undefined' ? navigator.storage : undefined;
+  if (!st) return {};
+  const [est, persisted] = await Promise.all([st.estimate?.().catch(() => undefined), st.persisted?.().catch(() => undefined)]);
+  return { used: est?.usage, quota: est?.quota, persisted };
+}
+
+let askedPersist = false;
+/** Ask the browser to keep MeeBI's saved work even when the disk runs low (asked once per visit). */
+export async function keepStorage(): Promise<boolean> {
+  if (askedPersist || typeof navigator === 'undefined' || !navigator.storage?.persist) return false;
+  askedPersist = true;
+  try { return (await navigator.storage.persisted?.()) || await navigator.storage.persist(); } catch { return false; }
+}
+
+/** Ids of every workbook stored in this browser, including ones that fell off the recent list. */
+export async function storedWorkbookIds(): Promise<string[]> {
+  try {
+    const keys = await tx<IDBValidKey[]>('readonly', s => s.getAllKeys());
+    return keys.map(String).filter(k => k.startsWith('wb:')).map(k => k.slice(3));
+  } catch { return []; }
 }
 
 export async function listRecent(): Promise<RecentEntry[]> {

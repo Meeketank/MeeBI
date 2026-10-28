@@ -10,6 +10,7 @@ const PATTERN_NAMES = new Set(['gray125', 'gray0625', 'lightGray', 'mediumGray',
 const LINE_NAMES = new Set(['hair', 'thin', 'dotted', 'dashed', 'dashDot', 'medium', 'mediumDashed', 'thick', 'double']);
 import { createSheet, createTable, sanitizeSheetName, uniqueName, DEFAULT_ROWS, DEFAULT_COLS } from '../engine/workbook';
 import { cellKey, parseRange, parseA1, newId } from '../engine/address';
+import { parseSparklines } from '../engine/objects';
 import { parseCsvText, typeGrid, decodeBytes, sepHint, detectDelimiter, detectColumnDateOrders, detectDecimalComma, fromDecimalComma, type TextEncodingName } from './csv';
 import { formatValue } from '../engine/format';
 import { detectTables } from './detect';
