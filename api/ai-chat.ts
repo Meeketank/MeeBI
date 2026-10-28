@@ -1,4 +1,4 @@
-import { authorizeAIRequest } from '../src/engine/ai/serverGateway';
+import { authorizeAIRequest, inferenceEndpoint } from '../src/engine/ai/serverGateway';
 import { CHAT_LIMITS, parseTurnAction, validateChatTurn } from '../src/engine/ai/conversation';
 
 export const config = {runtime:'edge'};
@@ -25,7 +25,7 @@ export default async function handler(req:Request):Promise<Response>{
  if(req.method!=='POST')return json({status:'error',reason:'POST only'},405);
  try{const o=req.headers.get('origin');if(o&&new URL(o).origin!==new URL(req.url).origin)return json({status:'error',reason:'Forbidden'},403);}catch{return json({status:'error',reason:'Invalid origin'},403);}
  const cfg=env();
- if(!cfg.MEEBI_AI_MODEL||!cfg.MEEBI_AI_ENDPOINT)return json({status:'unavailable',reason:'AI inference server is not configured.'});
+ if(!cfg.MEEBI_AI_MODEL||!cfg.MEEBI_AI_ENDPOINT||!cfg.MEEBI_AI_TOKEN)return json({status:'unavailable',reason:'AI inference server is not configured.'});
  let endpoint:URL;
  try{endpoint=new URL(cfg.MEEBI_AI_ENDPOINT);if(endpoint.protocol!=='https:'||endpoint.username||endpoint.password||endpoint.search||endpoint.hash||/^(localhost|127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|\[?::1\]?)/i.test(endpoint.hostname))throw Error();}catch{return json({status:'error',reason:'Invalid model endpoint.'},500);}
  if(Number(req.headers.get('content-length')||0)>100000)return json({status:'error',reason:'Oversized request'},413);
