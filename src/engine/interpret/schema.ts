@@ -11,7 +11,8 @@
 
 import type { Model } from '../model';
 import type { Agg } from '../types';
-import { profileWorkbook, type ColumnRole, type NumberKind } from '../understand';
+import { profileWorkbook, profileColumn, type ColumnRole, type NumberKind, type ColumnProfile } from '../understand';
+import type { Value } from '../types';
 import { distinctValues } from '../query';
 import { closeWords } from '../english';
 import { spellOutHeading, shortenHeading, headingShortNames, COMMON } from '../shortForms';
@@ -122,38 +123,33 @@ export class Schema {
     for (const p of profiles) {
       const t = p.table;
       const entry: TableEntry = { name: t.name, id: t.id, rows: p.rows, fields: [], subject: [...new Set([...stems(p.subject.one), ...stems(p.subject.many), ...stems(t.name)])] };
-      for (const c of p.columns) {
-        const concepts = conceptsOfName(c.name);
-        const numeric = c.type === 'number';
-        const isDate = looksLikeDate(c.name, c.type, c.min, c.max) || c.role === 'date';
-        const isId = c.role === 'id' || (!numeric && c.role === 'entity' && /\b(?:id|code|key|no)\b/i.test(c.name));
-        const flagYes = c.role === 'flag' ? c.flagValue ?? c.top.find(x => /^(yes|y|true|1)$/i.test(x.label))?.label : undefined;
-        const integers = numeric && !isDate && c.top.every(x => /^-?\d+$/.test(x.label));
-        const f: Field = {
-          kind: 'column', table: t.name, tableId: t.id, name: c.name, type: isDate ? 'date' : c.type, role: isDate ? 'date' : c.role, numberKind: c.kind,
-          defaultAgg: 'sum', isDate, isId, isNumber: numeric && !isDate && !isId, isFlag: c.role === 'flag' && !!flagYes && /^(?:yes|y|true|1)$/i.test(flagYes), flagYes, integers, concepts,
-          entity: entityOf(c.name) ?? (c.role === 'entity' ? stems(c.name) : undefined),
-          forms: formsFor(c.name, concepts, numeric, c.kind), values: [],
-        };
-        if (f.entity && (isId || !numeric)) addForm(f.forms, f.entity, 0.95);
-        f.defaultAgg = f.isNumber ? (c.agg === 'avg' || (c.kind && AVG_KINDS.has(c.kind)) || /salary|income|wage|\bctc\b|compensation|stipend/i.test(c.name) || /^(?:avg|average|mean)\b/i.test(c.name) || /%|percent|rate|ratio|score|rating|price|age\b/i.test(c.name) ? 'avg' : 'sum') : isId || !numeric ? 'countDistinct' : 'sum';
-        if (!numeric && !isDate && c.distinct <= 2000 && c.role !== 'empty') {
-          try {
-            for (const v of distinctValues(model, { table: t.id, column: c.name }, [], 600)) {
-              const label = v.label;
-              if (!label || label === '(Blank)') continue;
-              f.values.push({ label, key: v.key, words: words(label).map(stem), compact: label.toLowerCase().replace(/[^a-z0-9]/g, '') });
-            }
-          } catch { /* a column with no readable values is still a column */ }
-        }
-        entry.fields.push(f);
-      }
+      for (const c of p.columns) entry.fields.push(fieldFrom(t.name, t.id, c, () => distinctValues(model, { table: t.id, column: c.name }, [], 600)));
       // big tables profile from their preview: keep columns the profile did not see
       for (const bc of t.big?.columns ?? []) if (!entry.fields.some(f => f.name === bc.name)) entry.fields.push(plainField(t.name, t.id, bc.name, bc.type));
       entry.idField = entry.fields.find(f => f.isId && f.entity && f.entity.some(e => entry.subject.includes(e))) ?? (p.idCol ? entry.fields.find(f => f.name === p.idCol!.name) : undefined) ?? entry.fields.find(f => f.isId);
       entry.primaryDate = (p.trendDate && entry.fields.find(f => f.name === p.trendDate!.name)) || entry.fields.find(f => f.isDate);
       const amount = p.money ?? p.sums[0] ?? p.measures[0];
       entry.mainAmount = amount ? entry.fields.find(f => f.name === amount.name) : entry.fields.find(f => f.isNumber);
+      tables.push(entry);
+    }
+    // a sheet not yet loaded as a table: read from its header row and values, so a brief that
+    // starts "Load Sheet1" can be checked before anything runs
+    for (const sh of model.wb.sheets) {
+      if (model.wb.tables.some(t => t.sheetId === sh.id) || !sh.rows.length) continue;
+      const head = (sh.rows[0] ?? []).map(v => (typeof v === 'string' ? v.trim() : ''));
+      if (!head.some(Boolean)) continue;
+      const body = sh.rows.slice(1);
+      const entry: TableEntry = { name: sh.name, rows: body.length, fields: [], subject: [...new Set(stems(sh.name))] };
+      head.forEach((h, i) => {
+        if (!h) return;
+        const col = body.map(r => (r[i] ?? null) as Value);
+        const type = col.some(v => typeof v === 'string' && v.trim()) ? 'text' : col.some(v => typeof v === 'number') ? 'number' : col.some(v => typeof v === 'boolean') ? 'bool' : 'text';
+        const c = profileColumn(h, i, type as never, col, body.length, Math.floor((Date.now() - Date.UTC(1899, 11, 30)) / 86400000));
+        entry.fields.push(fieldFrom(sh.name, undefined, c, () => [...new Set(col.filter((v): v is string => typeof v === 'string' && !!v.trim()).map(v => v.trim()))].slice(0, 600).map(v => ({ key: v.toLowerCase(), label: v }))));
+      });
+      entry.idField = entry.fields.find(f => f.isId && f.entity?.some(e => entry.subject.includes(e))) ?? entry.fields.find(f => f.isId);
+      entry.primaryDate = entry.fields.find(f => f.isDate);
+      entry.mainAmount = entry.fields.find(f => f.isNumber && f.numberKind === 'money') ?? entry.fields.find(f => f.isNumber);
       tables.push(entry);
     }
     // tables the profile skipped (empty, calculated) still have names and columns
@@ -267,6 +263,34 @@ export class Schema {
     for (const [re, test] of tests) if (re.test(p)) return fields.filter(test);
     return null;
   }
+}
+
+/** A field from a column's data profile (what it holds, its role) and, for text, its values. */
+function fieldFrom(table: string, tableId: string | undefined, c: ColumnProfile, valuesOf: () => { key: string; label: string }[]): Field {
+  const concepts = conceptsOfName(c.name);
+  const numeric = c.type === 'number';
+  const isDate = looksLikeDate(c.name, c.type, c.min, c.max) || c.role === 'date';
+  const isId = c.role === 'id' || (!numeric && c.role === 'entity' && /\b(?:id|code|key|no)\b/i.test(c.name));
+  const flagYes = c.role === 'flag' ? c.flagValue ?? c.top.find(x => /^(yes|y|true|1)$/i.test(x.label))?.label : undefined;
+  const integers = numeric && !isDate && c.top.every(x => /^-?\d+$/.test(x.label));
+  const f: Field = {
+    kind: 'column', table, tableId, name: c.name, type: isDate ? 'date' : c.type, role: isDate ? 'date' : c.role, numberKind: c.kind,
+    defaultAgg: 'sum', isDate, isId, isNumber: numeric && !isDate && !isId, isFlag: c.role === 'flag' && !!flagYes && /^(?:yes|y|true|1)$/i.test(flagYes), flagYes, integers, concepts,
+    entity: entityOf(c.name) ?? (c.role === 'entity' ? stems(c.name) : undefined),
+    forms: formsFor(c.name, concepts, numeric, c.kind), values: [],
+  };
+  if (f.entity && (isId || !numeric)) addForm(f.forms, f.entity, 0.95);
+  f.defaultAgg = f.isNumber ? (c.agg === 'avg' || (c.kind && AVG_KINDS.has(c.kind)) || /salary|income|wage|\bctc\b|compensation|stipend/i.test(c.name) || /^(?:avg|average|mean)\b/i.test(c.name) || /%|percent|rate|ratio|score|rating|price|age\b/i.test(c.name) ? 'avg' : 'sum') : isId || !numeric ? 'countDistinct' : 'sum';
+  if (!numeric && !isDate && c.distinct <= 2000 && c.role !== 'empty') {
+    try {
+      for (const v of valuesOf()) {
+        const label = v.label;
+        if (!label || label === '(Blank)') continue;
+        f.values.push({ label, key: v.key, words: words(label).map(stem), compact: label.toLowerCase().replace(/[^a-z0-9]/g, '') });
+      }
+    } catch { /* a column with no readable values is still a column */ }
+  }
+  return f;
 }
 
 function plainField(table: string, tableId: string | undefined, name: string, type: string): Field {

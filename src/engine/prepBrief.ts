@@ -42,6 +42,12 @@ export type PrepAction =
   | { kind: 'unknown'; text: string };
 
 export interface PrepStep { action: PrepAction; said: string }
+
+/** The order steps run in, whatever order a brief says them: tables first, then types, the calendar, relationships and measures, checks last. */
+export const PHASE: Record<PrepAction['kind'], number> = {
+  audit: 8, load: 0, rename: 1, types: 2, remove: 2, removeRows: 2, summarize: 2, text: 2,
+  table: 3, calendar: 4, relate: 4.5, markDate: 4.5, sortBy: 4.5, hierarchy: 4.5, column: 4.8, measure: 5, countAs: 7, check: 8, note: 9, unknown: 9,
+};
 export interface PrepPlan { steps: PrepStep[]; definitions: number }
 
 /** DAX functions that give a table: a definition that starts with one is a calculated table. */
@@ -209,7 +215,7 @@ const READERS: Reader[] = [
   // "Do NOT sum Record ID or DISTINCTCOUNT Customer ID to count billed subscription-months"
   s => {
     const m = /^(?:do\s+not|don'?t|never|avoid)\s+(?:ever\s+)?(?:sum(?:ming)?|add(?:ing)?\s+up|total(?:ling)?|aggregat(?:e|ing))\s+(?:the\s+)?(.+?)(\s+(?:or|and|nor)\s+(?:distinct\s*count|distinctcount|count|average|use)\b.*|\s+(?:to|when|for|in)\s+.*)?$/i.exec(s);
-    if (!m) return null;
+    if (!m || /^(?:it|this|that|them|these|those)$/i.test(m[1].trim())) return null;
     const out: PrepAction[] = [{ kind: 'summarize', columns: listOf(m[1]), how: 'none' }];
     // the rest of the rule is kept, and checked against the measures
     if (m[2]) out.push({ kind: 'note', text: s, why: 'never' });
@@ -278,7 +284,7 @@ const READERS: Reader[] = [
     if (!m) return null;
     // "covering Jan 2023–Dec 2025", "from 2023 to 2025": a span of time, not a column
     const MON = String.raw`((?:[A-Za-z]{3,9}\s+)?\d{4})`;
-    const range = m[1] ? new RegExp(String.raw`^(?:from\s+)?${MON}\s*(?:-|–|—|to|until|through|till|thru)\s*${MON}$`, 'i').exec(m[1].trim()) : null;
+    const range = m[1] ? new RegExp(String.raw`^(?:from\s+)?${MON}\s*(?:-|\u2013|\u2014|to|until|through|till|thru)\s*${MON}$`, 'i').exec(m[1].trim()) : null;
     if (range) return [{ kind: 'calendar', from: range[1], to: range[2] }];
     return [{ kind: 'calendar', on: m[1] ? clean(m[1]) : undefined }];
   },

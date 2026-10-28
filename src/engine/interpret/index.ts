@@ -16,7 +16,7 @@ import type { DateLevel } from '../types';
 import { normalizeLanguage } from '../languageInput';
 import { tidyQuestion } from '../english';
 import { domainWords } from '../vocabulary';
-import { planBrief, describeAction, stripListPrefix, type PrepAction } from '../prepBrief';
+import { planBrief, describeAction, stripListPrefix, PHASE, type PrepAction } from '../prepBrief';
 import { workbookContext } from '../taskPlan/context';
 import { validateTaskPlan } from '../taskPlan/validate';
 import type { TaskPlan, TaskStep, TaskQuery, WorkbookContext } from '../taskPlan/contracts';
@@ -346,8 +346,15 @@ const DATA_ACTIONS = new Set(['audit']);
 function finish(out: Interpretation, context: WorkbookContext | undefined): Interpretation {
   const steps: TaskStep[] = [];
   const dep = () => (steps.length ? [steps[steps.length - 1].id] : []);
-  for (const r of out.readings) {
-    for (const a of r.actions ?? []) steps.push({ id: `step${steps.length + 1}`, dependsOn: dep(), kind: 'prepare', action: a, ...(a.kind === 'table' ? { outputColumns: tableColumns(a.dax) } : {}) });
+  // edits run in the same order a brief runs in (tables, types, calendar, relationships, measures, checks)
+  const actions = out.readings.flatMap(r => r.actions ?? []).map((a, i) => ({ a, i })).sort((x, y) => PHASE[x.a.kind] - PHASE[y.a.kind] || x.i - y.i).map(x => x.a);
+  for (const a of actions) steps.push({ id: `step${steps.length + 1}`, dependsOn: dep(), kind: 'prepare', action: a, ...(a.kind === 'table' ? { outputColumns: tableColumns(a.dax) } : {}) });
+  // questions run after the edits, so a table renamed by them is asked under its new name
+  const renamed = new Map<string, string>();
+  for (const a of actions) if (a.kind === 'rename' && a.from) renamed.set(a.from.toLowerCase(), a.to);
+  const named = (q: QuerySpec): QuerySpec => { let t = q.table; for (let k = 0; k < 8 && renamed.has(t.toLowerCase()); k++) t = renamed.get(t.toLowerCase())!; return t === q.table ? q : { ...q, table: t }; };
+  for (const r0 of out.readings) {
+    const r = r0.query ? { ...r0, query: named(r0.query) } : r0;
     if (r.query) steps.push({ id: `step${steps.length + 1}`, dependsOn: dep(), kind: r.query.chart ? 'chart' : 'query', query: taskQuery(r.query), ...(r.query.chart ? { chartType: chartType(r.query.chart), title: title(r.query) } : {}) });
   }
   out.plan.summary = out.readings.filter(r => r.intent !== 'note').map(r => r.meaning).join(' · ').slice(0, 2000) || 'Nothing to do';

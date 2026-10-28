@@ -14,10 +14,10 @@ const FIELDS: Record<string, string[]> = {
   summarize: ['columns', 'how'], table: ['name', 'dax'], measure: ['name', 'dax'], column: ['name', 'dax'],
   markDate: ['table', 'column'], relate: ['a', 'b'], sortBy: ['table', 'column', 'by'],
   hierarchy: ['levels', 'name'], text: ['columns', 'op'],
-  remove: ['columns'], removeRows: ['what'], calendar: ['on'], countAs: ['noun', 'columns'], audit: ['mode', 'columns', 'expression', 'tolerance', 'keys'], check: ['check'],
+  remove: ['columns'], removeRows: ['what'], calendar: ['on', 'from', 'to'], countAs: ['noun', 'columns'], audit: ['mode', 'columns', 'expression', 'tolerance', 'keys'], check: ['check'],
 };
 /** Arguments a tool may leave out. */
-const OPTIONAL: Record<string, string[]> = { rename: ['from'], hierarchy: ['name'], markDate: ['column'], sortBy: ['table'], calendar: ['on'], audit: ['columns', 'expression', 'tolerance', 'keys'] };
+const OPTIONAL: Record<string, string[]> = { rename: ['from'], hierarchy: ['name'], markDate: ['column'], sortBy: ['table'], calendar: ['on', 'from', 'to'], audit: ['columns', 'expression', 'tolerance', 'keys'] };
 
 /** Reject incomplete output, unknown tools and ungrounded references before any workbook mutation. */
 export function validateTaskPlan(value: unknown, context: WorkbookContext): { plan?: TaskPlan; problems: PlanProblem[] } {
@@ -88,7 +88,7 @@ export function validateTaskPlan(value: unknown, context: WorkbookContext): { pl
           tables.set(a.name, strings(raw.outputColumns) ? raw.outputColumns : []);
         }
       } else if (kind === 'markDate' || kind === 'sortBy') {
-        const t = table(a.table, id); column(a.column, t, id); if (kind === 'sortBy') column(a.by, t, id);
+        const t = table(a.table ?? subject, id); if (a.column !== undefined || kind === 'sortBy') column(a.column, t, id); if (kind === 'sortBy') column(a.by, t, id);
       } else if (kind === 'relate') {
         for (const side of ['a', 'b']) {
           const m = string(a[side]) ? /^'?(.+?)'?\[([^\]]+)\]$/.exec(a[side]) : null;

@@ -15,7 +15,7 @@ import { newId } from '../engine/address';
 import { matchHeaders, dataBlock } from '../macros/block';
 import { calcTableGrid } from '../engine/modelExtras';
 import { formatValue } from '../engine/format';
-import { planBrief, describeAction, monthSerial, checkWords, type PrepAction, type PrepCheck, type PrepPlan } from '../engine/prepBrief';
+import { planBrief, describeAction, monthSerial, checkWords, PHASE, type PrepAction, type PrepCheck, type PrepPlan } from '../engine/prepBrief';
 import { daxColumnToFormula } from '../engine/daxColumn';
 import { groupColumns, schemaOf } from '../engine/interpret';
 
@@ -897,7 +897,12 @@ function doAudit(a: Extract<PrepAction, { kind: 'audit' }>, ctx: Ctx): PrepItem[
     for (let r = 0; r < ds.rowCount; r++) keys.add(JSON.stringify(ds.cols.map(c => c[r] ?? null)));
     const items: PrepItem[] = [{ status: 'checked', text: `${t.name}: ${ds.rowCount} rows; ${ds.rowCount - keys.size} duplicate full rows.` }];
     const grain = grainCheck(t, a.keys ?? []);
-    items.push(grain ?? { status: 'ask', text: `Which columns make one row unique (for example an ID and a date)? Say "one row per <thing> per <period>" and I will check it.` });
+    if (grain) items.push(grain);
+    else {
+      // no grain said: the columns unique on every row are the candidate keys
+      const unique = ds.headers.filter((_, i) => { const seen = new Set(ds.cols[i].map(v => String(v ?? ''))); return seen.size === ds.rowCount && !ds.cols[i].some(v => v === null || v === ''); });
+      items.push({ status: 'checked', text: unique.length ? `${list2(unique)} ${unique.length === 1 ? 'is' : 'are'} unique on every row (candidate key${unique.length === 1 ? '' : 's'}). To check a business grain, say "one row per <thing> per <period>".` : `No single column is unique on every row. To check a business grain, say "one row per <thing> per <period>".` });
+    }
     return items;
   }
   if (a.mode === 'blanks') return (a.columns ?? []).map(name => {
@@ -919,6 +924,8 @@ function doAudit(a: Extract<PrepAction, { kind: 'audit' }>, ctx: Ctx): PrepItem[
   }
   return [{ status: checked ? 'checked' : 'ask', text: `${a.expression}: ${mismatches} mismatches of ${checked} numeric rows; ${skipped} rows skipped. Absolute tolerance ${tolerance} (default rounding allowance). No values changed.` }];
 }
+
+const list2 = (xs: string[]) => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
 
 /**
  * The grain the brief names ("subscription" + "month"): the identifier of that thing, and the date
@@ -959,10 +966,6 @@ function grainCheck(t: Table, keys: string[]): PrepItem | null {
 
 // ── running a brief ─────────────────────────────────────────────────────
 
-const PHASE: Record<PrepAction['kind'], number> = {
-  audit: 8, load: 0, rename: 1, types: 2, remove: 2, removeRows: 2, summarize: 2, text: 2,
-  table: 3, calendar: 4, relate: 4.5, markDate: 4.5, sortBy: 4.5, hierarchy: 4.5, column: 4.8, measure: 5, countAs: 7, check: 8, note: 9, unknown: 9,
-};
 
 export interface PrepProgress { done: number; total: number; label: string }
 export interface PrepOptions { addToReport?: boolean; buildDashboard?: boolean }

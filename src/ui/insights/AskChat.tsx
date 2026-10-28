@@ -240,6 +240,7 @@ function Exchange({ m, onClose, onAsk }: { m: Msg; onClose: () => void; onAsk: (
     const lines = [`Question: ${m.question}`, `Answer: ${r.text}`, ...r.points.map(p => `• ${p}`)];
     if (r.actions?.length) lines.push('', 'Next steps:', ...r.actions.map((action, i) => `${i + 1}. ${action}`));
     if (r.caveats?.length) lines.push('', 'Caveats:', ...r.caveats.map(caveat => `• ${caveat}`));
+    if (r.evidence?.length) lines.push('', 'How this was worked out:', ...r.evidence.map(e => `• ${e}`));
     try {
       await navigator.clipboard.writeText(lines.join('\n'));
       useStore.getState().toast('Answer copied to clipboard.', 'success');
@@ -371,6 +372,12 @@ function Exchange({ m, onClose, onAsk }: { m: Msg; onClose: () => void; onAsk: (
                   <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-amber-800"><AlertTriangle className="h-3.5 w-3.5" />Caveats</p>
                   <ul className="mt-1 space-y-1 text-[12.5px] text-slate-700">{r.caveats.map((x, i) => <li key={i}>{x}</li>)}</ul>
                 </div>
+              )}
+              {r.evidence && r.evidence.length > 0 && (
+                <details className="mt-2 rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2">
+                  <summary className="cursor-pointer text-xs font-semibold uppercase tracking-wide text-slate-600">How this was worked out</summary>
+                  <ul className="mt-1 space-y-1 text-[12.5px] text-slate-700">{r.evidence.map((x, i) => <li key={i} className={x.startsWith('Query: ') ? 'font-mono text-[11.5px] break-words' : undefined}>{x}</li>)}</ul>
+                </details>
               )}
               {analyses.length > 0 && (
                 <div className="mt-3 border-t border-slate-100 pt-2">
