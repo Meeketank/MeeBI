@@ -1,3 +1,4 @@
+import { authorizeAIRequest } from '../src/engine/ai/serverGateway';
 import { CHAT_LIMITS, parseTurnAction, validateChatTurn } from '../src/engine/ai/conversation';
 
 export const config = {runtime:'edge'};
@@ -20,6 +21,7 @@ const system=[
 ].join('\n');
 const env=()=>(globalThis as {process?:{env?:Record<string,string|undefined>}}).process?.env??{};
 export default async function handler(req:Request):Promise<Response>{
+ const denied=await authorizeAIRequest(req,100000);if(denied)return denied;
  if(req.method!=='POST')return json({status:'error',reason:'POST only'},405);
  try{const o=req.headers.get('origin');if(o&&new URL(o).origin!==new URL(req.url).origin)return json({status:'error',reason:'Forbidden'},403);}catch{return json({status:'error',reason:'Invalid origin'},403);}
  const cfg=env();
