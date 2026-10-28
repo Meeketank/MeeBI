@@ -797,6 +797,8 @@ export interface Workbook {
   paginatedReports?: import('./paginated').PaginatedSpec[];
   /** Custom multi-sheet cross-table formulas (exportable/importable via encrypted .tank) */
   customFormulas?: CustomFormula[];
+  /** What each imported file kept: one compatibility report per import (newest last) */
+  importReports?: import('../io/compat').CompatReport[];
   version: number;          // file format version
 }
 

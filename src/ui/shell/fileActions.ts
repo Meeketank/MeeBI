@@ -7,7 +7,8 @@ import { useUi } from '../../store/ui';
 import { createWorkbook } from '../../engine/workbook';
 import { relationshipsToAdd } from '../../engine/autoRelate';
 import { newId } from '../../engine/address';
-import { mergeImport } from '../../io/importer';
+import { mergeImport, type ImportResult } from '../../io/importer';
+import { checkFormulas, withFormulaCheck, headline, attention } from '../../io/compat';
 import { importFileInBackground } from '../../io/importAsync';
 import { workbookFromFile, workbookToBlob } from '../../io/persist';
 import { exportXlsx, exportCsv, downloadBlob, structToA1 } from '../../io/exporter';
@@ -102,13 +103,32 @@ export async function openFile(file: File) {
     const n = wb.tables.length;
     const linkNote = links.length ? `, ${links.length} link${links.length > 1 ? 's' : ''} between them` : '';
     s.toast(`Opened ${file.name}: ${wb.sheets.length} sheet${wb.sheets.length > 1 ? 's' : ''}${n ? `, ${n} table${n > 1 ? 's' : ''} detected${linkNote}` : ''}.`, 'success', n ? { label: 'Autopilot: build dashboards', run: () => autopilot() } : undefined);
-    res.warnings.forEach(w => s.toast(w, 'info'));
+    finishReport(res);
     setTimeout(checkDataQuietly, 400);
   } catch (e) {
     console.error(e);
     useUi.getState().setLoading(null);
     s.toast(`Couldn't open ${file.name}: ${(e as Error).message}`, 'error');
   }
+}
+
+/**
+ * Check the imported formulas against the values Excel saved, store the finished report on the
+ * workbook, and say in one message what the file kept (with a link to the full report).
+ */
+function finishReport(res: ImportResult) {
+  const s = useStore.getState();
+  let report = s.wb.importReports?.find(r => r.id === res.report?.id);
+  if (!report) { res.warnings.forEach(w => s.toast(w, 'info')); return; }
+  if (res.savedResults?.length) {
+    try {
+      report = withFormulaCheck(report, checkFormulas(s.wb, s.engine, res.savedResults, res.savedResultCount));
+      const done = report;
+      s.commitQuiet('Import report', w => ({ ...w, importReports: (w.importReports ?? []).map(r => (r.id === done.id ? done : r)) }));
+    } catch (e) { console.error(e); }
+  }
+  const open = { label: 'See what was kept', run: () => useUi.getState().open('importReport', { id: report!.id }) };
+  s.toast(headline(report), attention(report).some(i => i.status !== 'changed') ? 'info' : 'success', open);
 }
 
 export async function openAnyFile() {
@@ -134,6 +154,7 @@ export async function importIntoWorkbook(file?: File) {
     if (added[0]) s.setActiveSheet(added[0].id);
     ui.setLoading(null);
     s.toast(`Imported ${added.length} sheet${added.length > 1 ? 's' : ''} from ${f.name}.`, 'success');
+    finishReport(res);
   } catch (e) {
     ui.setLoading(null);
     s.toast(`Couldn't import ${f.name}: ${(e as Error).message}`, 'error');

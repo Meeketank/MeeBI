@@ -11,7 +11,7 @@ export type DialogKind =
   | 'help' | 'tour' | 'history' | 'automations' | 'modelExtras' | 'whatsNew'
   | 'pasteData'
   | 'evaluate'
-  | 'workbookDoc'
+  | 'workbookDoc' | 'importReport'
   | 'insertCells'
   | 'autoSheet'
   | 'daxEnglish'

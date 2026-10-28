@@ -31,6 +31,7 @@ import { QueryEditor } from '../data/QueryEditor';
 import { BigDataDialog } from '../data/BigData';
 import { PasteDataDialog } from '../data/PasteDataDialog';
 import { WorkbookDocDialog } from '../data/WorkbookDocDialog';
+import { ImportReportDialog } from '../data/ImportReportDialog';
 import { PaginatedReportDialog } from '../report/PaginatedReport';
 import type { SavedQuery } from '../../engine/queries';
 import { EvaluateDialog, WatchWindow } from './ExcelTools';
@@ -93,6 +94,7 @@ function DialogSwitch() {
     case 'compare': return <CompareDialog onClose={close} />;
     case 'pasteData': return <PasteDataDialog onClose={close} initialText={(dialog.payload as { text?: string } | undefined)?.text} />;
     case 'workbookDoc': return <WorkbookDocDialog onClose={close} format={(dialog.payload as { format?: 'xlsx' | 'pdf' | 'md' } | undefined)?.format} />;
+    case 'importReport': return <ImportReportDialog onClose={close} id={(dialog.payload as { id?: string } | undefined)?.id} />;
     case 'paginated': return <PaginatedReportDialog onClose={close} reportId={(dialog.payload as { id?: string } | undefined)?.id} />;
     case 'derivedKpi': return <DerivedKpiDialog onClose={close} payload={dialog.payload} />;
     case 'fullReportDossier': return <FullReportDossierDialog onClose={close} />;

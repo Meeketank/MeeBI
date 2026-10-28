@@ -28,9 +28,20 @@ import { registry } from '../engine/formula/functions';
 import { swapFormatsDeep, currencyByCode, defaultCurrencyCode } from '../engine/currency';
 import { GOOGLE_ONLINE } from '../engine/formula/functions-google';
 import { takeCodeSheet, mergeScripts } from './codeExport';
+import { ReportBuilder, cellName, addReport, type CompatReport, type SavedResult } from './compat';
+import { drawingContents, pictureUrl, parseChartExXml, CHARTEX_NAME, readSparklines, readDataModel, inventory, condFormatKinds, READ_CF, CF_NAME, type ModelRelationship } from './xlsxDrawings';
 
 export interface ImportedTable { sheetName: string; range: Range; name?: string; totals?: Record<string, TotalFn>; /** column names to write into the heading row (two-row report headings) */ headers?: string[] }
-export interface ImportResult { sheets: Sheet[]; tables: ImportedTable[]; warnings: string[]; names?: NamedRange[]; /** VBA project of an .xlsm (base64), kept to write back */ vbaProject?: string; /** Protect Workbook (structure) */ workbookProtection?: WorkbookProtection; /** Excel PivotTables, placed when the workbook is put together */ pivots?: ImportedPivot[] }
+export interface ImportResult {
+  sheets: Sheet[]; tables: ImportedTable[]; warnings: string[]; names?: NamedRange[];
+  /** VBA project of an .xlsm (base64), kept to write back */ vbaProject?: string;
+  /** Protect Workbook (structure) */ workbookProtection?: WorkbookProtection;
+  /** Excel PivotTables, placed when the workbook is put together */ pivots?: ImportedPivot[];
+  /** relationships of the file's data model (by table name), added when the workbook is put together */ modelRelationships?: ModelRelationship[];
+  /** what the file kept: finished when the workbook is put together, and once formulas are worked out */ report?: CompatReport;
+  /** formula cells with the value Excel saved for them, to check MeeBI's results against */ savedResults?: SavedResult[];
+  /** formula cells with a saved value (savedResults holds the first of them) */ savedResultCount?: number;
+}
 
 /** Sheet protection (with its password hash and options) and Allow Edit Ranges read from the file. */
 function applyProtection(sheet: Sheet, ex: SheetExtras) {
@@ -52,18 +63,23 @@ export async function importFile(file: File, dateOrder: 'dmy' | 'mdy' | 'ymd', p
     if (text.length > 100_000) await loadCsvKernel();
     const res = importCsv(text, name.replace(/\.[^.]+$/, ''), dateOrder, ext === 'tsv' ? '\t' : undefined, encoding);
     progress(0.95, 'Finishing');
-    return res;
+    return named(res, name);
   }
   if ((ext === 'xlsx' || ext === 'xlsm') && buf.length >= FAST_XLSX_BYTES) {
     try {
       const fast = await importBigSpreadsheet(buf, dateOrder === 'mdy' ? 'mdy' : 'dmy', progress);
-      if (fast) return fast;
+      if (fast) return named(fast, name);
     } catch { /* the general reader below handles anything unusual */ }
   }
   progress(0.1, 'Reading the workbook');
   const res = importSpreadsheet(buf, dateOrder === 'mdy' ? 'mdy' : 'dmy');
   progress(0.95, 'Finishing');
-  return res;
+  return named(res, name);
+}
+
+/** The report carries the file's name. */
+function named(res: ImportResult, file: string): ImportResult {
+  return res.report ? { ...res, report: { ...res.report, file } } : res;
 }
 
 /** The quick path for big data workbooks; null when the file needs the general reader. */
@@ -86,9 +102,24 @@ export async function importBigSpreadsheet(buf: Uint8Array, dateOrder: 'dmy' | '
     applyPrintNames(sheet, fast.printNames, fast.sheets.indexOf(sheet));
     if (!Object.keys(sheet.colWidths).length) autoWidths(sheet);
   }
-  const out = finishImport(fast.sheets, fast.tables, warnings, dateOrder);
+  const rb = new ReportBuilder();
+  const fileTables = fast.tables.length;
+  const out = finishImport(fast.sheets, fast.tables, warnings, dateOrder, [], rb);
   progress(0.97, 'Finishing');
-  return { ...out, names: fast.names, workbookProtection: parseWorkbookProtection(fast.workbookXml) };
+  // the quick reader only takes workbooks of plain data: anything more goes through the general reader
+  let cells = 0;
+  for (const sh of fast.sheets) for (const row of sh.rows) if (row) for (const v of row) if (v !== null && v !== undefined && v !== '') cells++;
+  rb.add('data', 'preserved', 'Filled cells', { count: cells, detail: 'A large data workbook with no formulas, charts or PivotTables, read with the quick reader.' });
+  rb.add('formatting', 'preserved', 'Number formats, fonts, fills and alignment', { count: fast.sheets.filter(sh => Object.keys(sh.colStyles).length || Object.keys(sh.styles).length).length, detail: 'Kept once per column, as most cells of each column have them.' });
+  rb.add('formatting', 'changed', 'Formatting of single cells in large sheets', { detail: 'Each column takes the look most of its cells have; a cell styled differently from its column shows the column\'s style.' });
+  rb.add('tables', 'preserved', 'Excel tables', { count: fileTables, where: fast.tables.slice(0, fileTables).map(t => `${t.name ?? 'Table'} on ${t.sheetName}`) });
+  rb.add('names', 'preserved', 'Named ranges', { count: fast.names.length });
+  rb.add('validation', 'preserved', 'Data validation rules', { count: fast.sheets.reduce((n, sh) => n + (sh.validations?.length ?? 0), 0) });
+  rb.add('layout', 'preserved', 'Sheets', { count: fast.sheets.length });
+  rb.add('protection', 'preserved', 'Protected sheets', { count: fast.sheets.filter(sh => sh.protected).length });
+  const workbookProtection = parseWorkbookProtection(fast.workbookXml);
+  if (workbookProtection?.structure) rb.add('protection', 'preserved', 'Workbook structure protection');
+  return { ...out, names: fast.names, workbookProtection, report: rb.build('', 'xlsx', fast.sheets.length) };
 }
 
 const DELIM_NAMES: Record<string, string> = { ',': 'comma', ';': 'semicolon', '\t': 'tab', '|': 'pipe', ':': 'colon' };
@@ -117,6 +148,12 @@ export function importCsv(text: string, baseName: string, fallbackOrder: 'dmy' |
   if (decimalComma) facts.push('commas as the decimal mark');
   const warnings = facts.length ? [`Read ${baseName || 'the file'} as ${facts.join(', ')}.`] : [];
   const sheet = createSheet(sanitizeSheetName(baseName || 'Data'), rows);
+  const rb = new ReportBuilder();
+  rb.add('data', 'preserved', 'Rows', { count: Math.max(0, rows.length - 1), detail: 'Every row of the file, under one heading row.' });
+  rb.add('data', 'preserved', 'Columns', { count: rows[0]?.length ?? 0 });
+  rb.add('data', 'changed', 'How the text was read', { detail: `As ${[facts.length ? facts.join(', ') : 'UTF-8, comma-separated'].join('')}. If a column looks wrong, open it again with Data > Get data > Text/CSV to choose.` });
+  rb.add('data', 'changed', 'Numbers, dates and percents typed from text', { count: Object.keys(colFormats).length, detail: 'Columns that held numbers or dates as text are real numbers and dates here.' });
+  const csvReport = () => rb.build(baseName, d === '\t' ? 'tsv' : 'csv', 1);
   // a CSV can hold more than one table (blank rows between, or a second heading row);
   // then each table gets its own formats instead of one per column for the whole sheet
   const found = rows.length < 200_000 ? detectTables(sheet) : [];
@@ -133,7 +170,8 @@ export function importCsv(text: string, baseName: string, fallbackOrder: 'dmy' |
       if ((rg.r2 - rg.r1 + 1) * (rg.c2 - rg.c1 + 1) >= 4) tables.push({ sheetName: sheet.name, range: rg });
     }
     autoWidths(sheet);
-    return { sheets: [sheet], tables, warnings };
+    rb.add('tables', 'changed', 'Tables found in the file', { count: tables.length, detail: 'Blank rows or a second heading row split the file into tables of their own.' });
+    return { sheets: [sheet], tables, warnings, report: csvReport() };
   }
   for (const [c, f] of Object.entries(colFormats)) sheet.colStyles[+c] = { nf: f };
   autoWidths(sheet);
@@ -141,7 +179,7 @@ export function importCsv(text: string, baseName: string, fallbackOrder: 'dmy' |
   const tables: ImportedTable[] = [];
   if (rows.length > 1 && header.length) tables.push({ sheetName: sheet.name, range: { r1: 0, c1: 0, r2: rows.length - 1, c2: Math.max(0, header.length - 1) } });
   styleHeaderRow(sheet, 0, 0, Math.max(0, header.length - 1));
-  return { sheets: [sheet], tables, warnings };
+  return { sheets: [sheet], tables, warnings, report: csvReport() };
 }
 
 function styleHeaderRow(sheet: Sheet, r: number, c1: number, c2: number) {
@@ -445,6 +483,14 @@ export function importSpreadsheet(buf: Uint8Array, dateOrder: 'dmy' | 'mdy' = 'd
   const pivotParts: { sheetPath: string; sheetXml: string; rels: Record<string, string>; name: string }[] = [];
   const personsTarget = Object.values(wbRels).find(t => /persons?\/person\d*\.xml$/i.test(t));
   const persons = readPersons(personsTarget ? fileText(files, resolvePath('xl/workbook.xml', personsTarget)) : null);
+  // what the import keeps, changes and leaves out, for the report
+  const rb = new ReportBuilder();
+  const saved: SavedResult[] = [];
+  let savedCount = 0;
+  const unknownFns = new Map<string, { cells: number; where: string[] }>();
+  const arrayCells = { n: 0 };
+  const facts = { formulas: 0, cells: 0, internalLinks: 0, styled: 0, numFormats: 0, notes: 0, links: 0 };
+  const known = (fn: string) => registry.has(fn) || SPECIAL_FORMS.has(fn) || wbNames.some(n => n.Name.toUpperCase() === fn);
 
   wb.SheetNames.forEach((sname, si) => {
     const ws = wb.Sheets[sname];
@@ -467,13 +513,19 @@ export function importSpreadsheet(buf: Uint8Array, dateOrder: 'dmy' | 'mdy' = 'd
       if (cm?.length) { const t = cm.map(x => x.t ?? '').join('\n').trim(); if (t) (sheet.notes ??= {})[cellKey(a.r, a.c)] = t; }
       const ln = (cell as { l?: { Target?: string } }).l;
       if (ln?.Target && !ln.Target.startsWith('#')) (sheet.links ??= {})[cellKey(a.r, a.c)] = ln.Target;
+      else if (ln?.Target) facts.internalLinks++;
       let v: Raw = null;
       if (cell.f !== undefined && cell.f !== '') {
         const fx = String(cell.f).replace(/_xlfn\.|_xlws\.|_xlpm\./gi, '');
         v = '=' + fx;
+        facts.formulas++;
+        if ((cell as { F?: string }).F) arrayCells.n++;
         // the value Excel last showed, so headings and data made by formulas are read as what they say
         const shown = cell.t === 'n' || cell.t === 's' || (cell.t as string) === 'str' || cell.t === 'b' ? cell.v : undefined;
         if (shown !== undefined && shown !== '') (shownRows[a.r] ||= [])[a.c] = shown as Raw;
+        // and to check MeeBI's result against
+        const excel: Raw | undefined = shown !== undefined ? (shown as Raw) : cell.t === 'e' && cell.w ? '=' + cell.w : undefined;
+        if (excel !== undefined && !EXTERNAL_REF.test(fx)) { savedCount++; if (saved.length < SAVED_LIMIT) saved.push({ sheet: name, r: a.r, c: a.c, excel }); }
         // a formula reading another workbook ([1]Sheet!A1) can't be worked out here: keep the value Excel last
         // showed, as Excel does for a link it can't update, so the figures and everything built on them stay right
         if (EXTERNAL_REF.test(fx)) { v = shown !== undefined && shown !== '' ? (shown as Raw) : cell.t === 'e' ? '=' + (cell.w ?? '#REF!') : null; externalLinks++; }
@@ -490,11 +542,28 @@ export function importSpreadsheet(buf: Uint8Array, dateOrder: 'dmy' | 'mdy' = 'd
       if (fill?.patternType === 'solid' && fill.fgColor?.rgb) styles[cellKey(a.r, a.c)] = { ...(styles[cellKey(a.r, a.c)] || {}), bg: '#' + fill.fgColor.rgb.slice(-6) };
     }
     unwrapGoogleFormulas(rows, fn => registry.has(fn) && !GOOGLE_ONLINE.includes(fn));
+    // functions MeeBI doesn't have (and VBA functions, which Excel marks _xludf.)
+    for (let r = 0; r < rows.length; r++) {
+      const row = rows[r];
+      if (!row) continue;
+      for (let c = 0; c < row.length; c++) {
+        const f = row[c];
+        if (typeof f !== 'string' || f[0] !== '=' || f[1] === '#') continue;
+        for (const fn of functionNames(f)) {
+          if (known(fn)) continue;
+          const u = unknownFns.get(fn) ?? { cells: 0, where: [] };
+          u.cells++;
+          if (u.where.length < 5) u.where.push(cellName(name, r, c));
+          unknownFns.set(fn, u);
+        }
+      }
+    }
     for (let r = 0; r < rows.length; r++) {
       if (!rows[r]) { rows[r] = []; continue; }
       const row = rows[r];
       for (let c = 0; c < row.length; c++) if (row[c] === undefined) row[c] = null;
     }
+    if (externalLinks) rb.add('sources', 'changed', 'Formulas reading other workbooks', { count: externalLinks, detail: 'They show the values Excel last saved; the link to the other file is not kept.', where: [name] });
     if (externalLinks) warnings.push(`${sheet.name}: ${externalLinks.toLocaleString()} cell${externalLinks > 1 ? 's' : ''} read figures from another workbook; ${externalLinks > 1 ? 'their' : 'its'} last values were kept.`);
     sheet.rows = rows;
     sheet.styles = styles;
@@ -528,6 +597,14 @@ export function importSpreadsheet(buf: Uint8Array, dateOrder: 'dmy' | 'mdy' = 'd
     const sheetXml = fileText(files, sheetPath);
     if (sheetXml) {
       applyXmlStyles(sheet, sheetXml, xfStyles, unlockedXfs);
+      if (sheetXml.length > 40_000_000) rb.add('formatting', 'skipped', 'Cell formatting on very large sheets', { detail: 'Fonts, fills, borders and alignment are not read from a sheet this size; number formats are.', where: [name] });
+      for (const st of Object.values(sheet.styles)) { if (Object.keys(st).some(k => k !== 'nf')) facts.styled++; if (st.nf) facts.numFormats++; }
+      if (/<sheetView\b[^>]*showGridLines="(0|false)"/.test(sheetXml)) sheet.showGridlines = false;
+      const sparks = readSparklines(sheetXml, sname);
+      if (sparks.sparklines.length) sheet.sparklines = sparks.sparklines;
+      rb.add('objects', 'preserved', 'Sparklines', { count: sparks.sparklines.length, where: [name] });
+      rb.add('objects', 'skipped', 'Sparklines drawn from another sheet', { count: sparks.elsewhere, detail: 'A sparkline here reads numbers on its own sheet.', where: [name] });
+      for (const k of condFormatKinds(sheetXml)) if (!READ_CF.has(k.kind)) rb.add('formatting', 'skipped', `Conditional formatting: ${CF_NAME[k.kind] ?? k.kind}`, { count: k.count, detail: 'MeeBI has no rule of this kind, so these rules were left out.', where: [name] });
       const ex = parseSheetExtras(sheetXml, dxfs);
       if (ex.tabColor) sheet.tabColor = ex.tabColor;
       if (ex.pageSetup) sheet.pageSetup = ex.pageSetup;
@@ -554,7 +631,7 @@ export function importSpreadsheet(buf: Uint8Array, dateOrder: 'dmy' | 'mdy' = 'd
         if (!head) continue;
         const ref = attr(head, 'ref');
         const rg = ref ? parseRange(ref) : null;
-        if (!rg || attr(head, 'headerRowCount') === '0') continue;
+        if (!rg || attr(head, 'headerRowCount') === '0') { rb.add('tables', 'skipped', 'Excel tables with no heading row', { count: 1, detail: 'Their cells are kept as a plain range.', where: [`${attr(head, 'displayName') ?? attr(head, 'name') ?? 'a table'} on ${name}`] }); continue; }
         const totals = +(attr(head, 'totalsRowCount') ?? 0);
         const tt = totals ? readTotals(txml!, i => sheet.rows[rg.r2]?.[rg.c1 + i]) : undefined;
         tables.push({ sheetName: name, range: { ...rg, r2: rg.r2 - totals }, name: attr(head, 'displayName') ?? attr(head, 'name'), ...(tt ? { totals: tt } : {}) });
@@ -566,25 +643,170 @@ export function importSpreadsheet(buf: Uint8Array, dateOrder: 'dmy' | 'mdy' = 'd
     sheets.push(sheet);
   });
 
-  // charts: each chart part in a sheet's drawing becomes a sheet chart over the same cells
+  // charts: each chart part in a sheet's drawing becomes a sheet chart over the same cells;
+  // pictures, shapes and text boxes become sheet objects at the same place
   for (const d of drawings) {
     const xml = fileText(files, d.path);
     if (!xml) continue;
     const rels = relsMap(fileText(files, d.path.replace(/([^/]+)$/, '_rels/$1.rels')));
+    const on = [d.sheet.name];
     for (const at of drawingCharts(xml, d.sheet)) {
       const target = rels[at.rid];
       const cx = target ? fileText(files, resolvePath(d.path, target)) : null;
-      const rc = cx ? parseChartXml(cx) : null;
+      if (!cx) continue;
+      if (/chartEx/i.test(target)) {
+        // Excel 2016 kinds: waterfall, treemap, sunburst, funnel, histogram, Pareto, box and whisker
+        const ex = parseChartExXml(cx);
+        const ch = ex.chart ? toSheetChart(ex.chart, at, d.sheet, n => byOrigName.get(n.toLowerCase())) : null;
+        if (ch) { (d.sheet.charts ??= []).push(ch); rb.add('charts', 'preserved', `${CHARTEX_NAME[ex.kind] ?? ex.kind} charts`, { count: 1, where: on }); }
+        else rb.add('charts', 'skipped', `${CHARTEX_NAME[ex.kind] ?? 'Excel 2016'} charts`, { count: 1, detail: ex.kind === 'regionMap' ? 'Filled maps need Bing data that is not in the file; make one with Insert > Map.' : 'Its data could not be read from the file.', where: on });
+        continue;
+      }
+      const rc = parseChartXml(cx);
       const ch = rc ? toSheetChart(rc, at, d.sheet, n => byOrigName.get(n.toLowerCase())) : null;
-      if (ch) (d.sheet.charts ??= []).push(ch);
-      else if (cx) warnings.push(`A chart on ${d.sheet.name} has no cell references, so it was left out.`);
+      if (ch) {
+        (d.sheet.charts ??= []).push(ch);
+        rb.add('charts', 'preserved', 'Charts', { count: 1, where: on });
+        const kinds = [...cx.matchAll(/<(?:c:)?(bar3DChart|line3DChart|area3DChart|pie3DChart|ofPieChart|stockChart|surface3?D?Chart)\b/g)].map(m => m[1]);
+        if (kinds.some(k => /3D/.test(k))) rb.add('charts', 'changed', '3D charts', { count: 1, detail: 'Drawn flat, with the same data and type.', where: on });
+        if (kinds.includes('ofPieChart')) rb.add('charts', 'changed', 'Pie of pie and bar of pie charts', { count: 1, detail: 'Drawn as one pie.', where: on });
+        if (kinds.includes('stockChart')) rb.add('charts', 'changed', 'Stock charts', { count: 1, detail: 'Drawn as a line chart with markers.', where: on });
+        if (/<(?:c:)?pivotSource\b/.test(cx)) rb.add('charts', 'changed', 'PivotCharts', { count: 1, detail: 'Drawn from the PivotTable\'s cells as an ordinary chart; its field buttons are not shown.', where: on });
+      } else if (/<(?:c:)?surface(?:3D)?Chart\b/.test(cx)) rb.add('charts', 'skipped', 'Surface charts', { count: 1, detail: 'MeeBI has no surface chart; try a heat map over the same cells.', where: on });
+      else { rb.add('charts', 'skipped', 'Charts with no cell references', { count: 1, detail: 'The chart holds typed-in numbers only, so there is nothing on the sheet to draw it from.', where: on }); warnings.push(`A chart on ${d.sheet.name} has no cell references, so it was left out.`); }
     }
+    const got = drawingContents(xml, d.sheet);
+    for (const p of got.pictures) {
+      const target = rels[p.rid];
+      const path = target ? resolvePath(d.path, target) : '';
+      const raw = path ? files?.[path]?.content : undefined;
+      const bytes = raw === undefined || typeof raw === 'string' ? null : raw instanceof Uint8Array ? raw : new Uint8Array(raw);
+      const src = bytes ? pictureUrl(path, bytes) : null;
+      if (!src) { rb.add('objects', 'skipped', 'Pictures in Windows formats (EMF, WMF, TIFF)', { count: 1, detail: 'A browser can\'t draw these; save the picture as PNG or JPEG and insert it again.', where: on }); continue; }
+      (d.sheet.objects ??= []).push({ id: newId('obj'), kind: 'picture', x: p.x, y: p.y, w: p.w, h: p.h, src, ...(p.alt ? { alt: p.alt } : {}) });
+      rb.add('objects', 'preserved', 'Pictures', { count: 1, where: on });
+    }
+    if (got.objects.length) d.sheet.objects = [...(d.sheet.objects ?? []), ...got.objects];
+    rb.add('objects', 'preserved', 'Shapes', { count: got.objects.filter(o => o.kind === 'shape').length, where: on });
+    rb.add('objects', 'preserved', 'Text boxes', { count: got.objects.filter(o => o.kind === 'textbox').length, where: on });
+    if (got.reshaped.length) rb.add('objects', 'changed', 'Shapes MeeBI doesn\'t have', { count: got.reshaped.length, detail: `Drawn as rectangles with their text (${[...new Set(got.reshaped)].join(', ')}).`, where: on });
+    rb.add('objects', 'skipped', 'Grouped shapes', { count: got.groups, detail: 'Ungroup them in Excel before saving to bring the pieces in.', where: on });
+    rb.add('objects', 'skipped', 'Other drawn objects (ink, embedded frames)', { count: got.other, where: on });
+    rb.add('objects', 'skipped', 'Shapes that run a macro', { count: got.controls, detail: 'Macros can\'t run here; add a button under Insert > Button that runs an automation instead.', where: on });
   }
 
   // PivotTables: read now, placed over their source when the workbook is put together
   const pivots = pivotParts.flatMap(p => readSheetPivots(path => fileText(files, path), p.sheetPath, p.sheetXml, p.rels, p.name, n => byOrigName.get(n.toLowerCase())?.name, resolvePath));
 
-  return { ...finishImport(sheets, tables, warnings, dateOrder, pivots), ...(pivots.length ? { pivots } : {}), names: workbookNames(wb), vbaProject: vbaOf(files, warnings), workbookProtection: parseWorkbookProtection(fileText(files, 'xl/workbook.xml')) };
+  const fileTables = tables.length;
+  const done = finishImport(sheets, tables, warnings, dateOrder, pivots, rb);
+  const names = workbookNames(wb);
+  const vbaProject = vbaOf(files, warnings);
+  const workbookXml = fileText(files, 'xl/workbook.xml');
+  const workbookProtection = parseWorkbookProtection(workbookXml);
+  const model = readDataModel(workbookXml);
+
+  // ── the report ──
+  const paths = files ? Object.keys(files).map(p => p.replace(/^\//, '')) : [];
+  const zipped = paths.some(p => /^xl\//.test(p));
+  const format = paths.includes('xl/vbaProject.bin') ? 'xlsm' : zipped ? 'xlsx' : paths.some(p => /^content\.xml$/.test(p)) || (wb as { bookType?: string }).bookType === 'ods' ? 'ods' : 'xls';
+  for (const sh of sheets) for (const row of sh.rows) if (row) for (const v of row) if (v !== null && v !== undefined && v !== '') facts.cells++;
+  rb.add('data', 'preserved', 'Filled cells', { count: facts.cells, detail: 'Values, text, dates and formulas.' });
+  // formulas
+  rb.add('formulas', 'preserved', 'Formula cells', { count: facts.formulas, detail: 'Kept as formulas that recalculate here.' });
+  rb.add('formulas', 'preserved', 'Array and spilled formulas', { count: arrayCells.n });
+  for (const [fn, u] of [...unknownFns].sort((x, y) => y[1].cells - x[1].cells)) {
+    const udf = /^_XLUDF\./i.test(fn);
+    rb.add('formulas', 'unsupported', udf ? `VBA function ${fn.replace(/^_xludf\./i, '')}` : `Function ${fn}`, { count: u.cells, detail: udf ? 'A function written in the file\'s VBA; it shows #NAME? here. Write it as a custom formula or a LAMBDA name instead.' : 'MeeBI doesn\'t have this function yet, so these cells show #NAME?.', where: u.where });
+  }
+  // formatting
+  rb.add('formatting', 'preserved', 'Number formats', { count: facts.numFormats, detail: 'Cells with a number, date, currency or percent format.' });
+  rb.add('formatting', 'preserved', 'Fonts, fills, borders and alignment', { count: facts.styled, detail: 'Cells with their own look.' });
+  if (!zipped && facts.cells) rb.add('formatting', 'skipped', `Fonts, borders and alignment of .${format} files`, { detail: `Only number formats and solid fills are read from this kind of file. Save it as .xlsx in Excel to bring the rest.` });
+  const cfs = sheets.reduce((n, sh) => n + sh.condFormats.length, 0);
+  rb.add('formatting', 'preserved', 'Conditional formatting rules', { count: cfs, where: sheets.filter(sh => sh.condFormats.length).map(sh => sh.name) });
+  const noGrid = sheets.filter(sh => sh.showGridlines === false);
+  rb.add('formatting', 'preserved', 'Sheets with gridlines hidden', { count: noGrid.length, where: noGrid.map(sh => sh.name) });
+  if (/<gradientFill\b/.test(fileText(files, 'xl/styles.xml') ?? '')) rb.add('formatting', 'changed', 'Gradient fills', { detail: 'Cells filled with a gradient show without it.' });
+  // tables and names
+  rb.add('tables', 'preserved', 'Excel tables', { count: fileTables, detail: 'With their names, so structured references keep working.', where: tables.slice(0, fileTables).map(t => `${t.name ?? 'Table'} on ${t.sheetName}`) });
+  const totalsTables = tables.slice(0, fileTables).filter(t => t.totals).length;
+  rb.add('tables', 'preserved', 'Total rows', { count: totalsTables });
+  rb.add('names', 'preserved', 'Named ranges and formulas', { count: names.length, where: names.slice(0, 10).map(n => n.name) });
+  const allNames = (wb.Workbook?.Names ?? []) as { Name: string; Ref: string; Sheet?: number; Hidden?: boolean }[];
+  const scoped = allNames.filter(n => n.Name && !n.Name.startsWith('_xlnm') && n.Sheet !== undefined);
+  rb.add('names', 'skipped', 'Names that belong to one sheet', { count: scoped.length, detail: 'MeeBI names belong to the whole workbook; add them again under Formulas > Name Manager if formulas need them.', where: scoped.slice(0, 10).map(n => `${n.Name} (${wb.SheetNames[n.Sheet!] ?? 'a sheet'})`) });
+  const broken = allNames.filter(n => n.Name && !n.Name.startsWith('_xlnm') && n.Sheet === undefined && !n.Hidden && /#REF!/.test(n.Ref));
+  rb.add('names', 'skipped', 'Names that point at deleted cells (#REF!)', { count: broken.length, where: broken.slice(0, 10).map(n => n.Name) });
+  rb.add('names', 'skipped', 'Hidden names', { count: allNames.filter(n => n.Name && !n.Name.startsWith('_xlnm') && n.Hidden && n.Sheet === undefined).length, detail: 'Names Excel or an add-in hid; they are usually internal.' });
+  const printAreas = sheets.filter(sh => sh.pageSetup?.area || sh.pageSetup?.repeatRows);
+  // validation, notes, links
+  const dvs = sheets.reduce((n, sh) => n + (sh.validations?.length ?? 0), 0);
+  rb.add('validation', 'preserved', 'Data validation rules', { count: dvs, where: sheets.filter(sh => sh.validations?.length).map(sh => sh.name) });
+  const notes = sheets.reduce((n, sh) => n + Object.keys(sh.notes ?? {}).length, 0);
+  const threads = sheets.reduce((n, sh) => n + Object.keys(sh.comments ?? {}).length, 0);
+  const links = sheets.reduce((n, sh) => n + Object.keys(sh.links ?? {}).length, 0);
+  rb.add('notes', 'preserved', 'Notes', { count: notes });
+  rb.add('notes', 'preserved', 'Threaded comments', { count: threads, detail: 'With their replies, authors and resolved state.' });
+  rb.add('notes', 'preserved', 'Hyperlinks to web pages and files', { count: links });
+  rb.add('notes', 'skipped', 'Links to a place in the workbook', { count: facts.internalLinks, detail: 'Links that jump to another sheet or cell are left out; their text stays.' });
+  // pictures, controls and the rest of the file
+  const inv = inventory(paths, path => fileText(files, path), path => { const c = files?.[path]?.content; return c === undefined || typeof c === 'string' ? null : c instanceof Uint8Array ? c : new Uint8Array(c); });
+  rb.add('objects', 'skipped', 'Slicers', { count: inv.slicers, detail: 'Add slicers again under Insert > Slicer; they filter tables and PivotTables here.' });
+  rb.add('objects', 'skipped', 'Timelines', { count: inv.timelines, detail: 'Add them again under Insert > Timeline.' });
+  rb.add('objects', 'skipped', 'Form controls (check boxes, buttons, lists)', { count: inv.formControls, detail: 'In-cell check boxes are kept; for buttons use Insert > Button with an automation.' });
+  rb.add('objects', 'skipped', 'ActiveX controls', { count: inv.activeX });
+  rb.add('objects', 'skipped', 'Embedded documents (OLE objects)', { count: inv.embeddings, detail: 'Files placed inside the workbook, such as Word or PDF documents.' });
+  rb.add('charts', 'skipped', 'Chart sheets', { count: inv.chartsheets, detail: 'A chart on a sheet of its own; move it onto a worksheet in Excel to bring it in.' });
+  // macros
+  if (vbaProject) {
+    rb.add('macros', 'preserved', 'VBA project', { detail: 'Kept in the workbook and written back when you export as .xlsm.' });
+    rb.add('macros', 'unsupported', 'Running VBA macros', { detail: 'VBA can\'t run here: write new macros in Python or JavaScript under Developer > Macros.' });
+  }
+  rb.add('macros', 'unsupported', 'Excel 4 macro sheets', { count: inv.macroSheets, detail: 'Their cells are read as a sheet; the macros don\'t run.' });
+  rb.add('macros', 'skipped', 'Dialog sheets', { count: inv.dialogSheets });
+  // sources: other files, queries and connections
+  rb.add('sources', 'changed', 'Links to other workbooks', { count: inv.externalLinks, detail: 'The values from the other files are kept as they were last saved.' });
+  if (inv.powerQuery) rb.add('sources', 'unsupported', 'Power Query queries', { detail: 'The query steps are not read; the tables they loaded onto sheets are. Rebuild a refreshable query under Data > Get data.' });
+  rb.add('sources', 'skipped', 'Data connections', { count: inv.connections, detail: 'Connections to databases, files or the web are not refreshed from here.' });
+  rb.add('sources', 'changed', 'Query tables', { count: inv.queryTables, detail: 'Their last loaded rows are kept as cells.' });
+  // relationships and the data model
+  if (inv.dataModel) rb.add('relationships', 'unsupported', 'Power Pivot data model', { detail: 'Its measures (DAX), calculated columns and tables that are only in the model can\'t be read from the file. Tables on sheets come in, and measures can be written again under Model > New measure.' });
+  if (model.tables.length) rb.add('relationships', 'preserved', 'Data model tables found on sheets', { count: model.tables.filter(t => tables.some(x => x.name?.toLowerCase() === t.toLowerCase())).length });
+  // layout
+  const hidden = sheets.filter(sh => sh.hidden);
+  rb.add('layout', 'preserved', 'Sheets', { count: sheets.length });
+  rb.add('layout', 'preserved', 'Hidden sheets', { count: hidden.length, where: hidden.map(sh => sh.name) });
+  rb.add('layout', 'preserved', 'Merged cells', { count: sheets.reduce((n, sh) => n + sh.merges.length, 0) });
+  rb.add('layout', 'preserved', 'Frozen panes', { count: sheets.filter(sh => sh.freeze.rows || sh.freeze.cols).length });
+  rb.add('layout', 'preserved', 'Grouped rows and columns', { count: sheets.filter(sh => sh.rowLevels || sh.colLevels).length });
+  rb.add('layout', 'preserved', 'Column widths and row heights', { count: sheets.filter(sh => Object.keys(sh.colWidths).length || Object.keys(sh.rowHeights).length).length });
+  rb.add('layout', 'preserved', 'Print setup (areas, repeated rows, page breaks)', { count: printAreas.length + sheets.filter(sh => !printAreas.includes(sh) && (sh.pageSetup?.rowBreaks?.length || sh.pageSetup?.colBreaks?.length)).length });
+  rb.add('layout', 'preserved', 'Tab colours', { count: sheets.filter(sh => sh.tabColor).length });
+  // protection
+  rb.add('protection', 'preserved', 'Protected sheets', { count: sheets.filter(sh => sh.protected).length, detail: 'With their password and what stays allowed.' });
+  rb.add('protection', 'preserved', 'Allow Edit Ranges', { count: sheets.reduce((n, sh) => n + (sh.allowRanges?.length ?? 0), 0) });
+  if (workbookProtection?.structure) rb.add('protection', 'preserved', 'Workbook structure protection');
+
+  return {
+    ...done, ...(pivots.length ? { pivots } : {}), names, vbaProject, workbookProtection,
+    ...(model.relationships.length ? { modelRelationships: model.relationships } : {}),
+    report: rb.build('', format, sheets.length), savedResults: saved, savedResultCount: savedCount,
+  };
+}
+
+/** How many saved formula results are kept to check against (the check itself stops at FORMULA_CHECK_LIMIT). */
+const SAVED_LIMIT = 50_000;
+
+/** Excel words that look like functions but are part of the formula language. */
+const SPECIAL_FORMS = new Set(['LET', 'LAMBDA', 'IF', 'IFS', 'IFERROR', 'IFNA', 'CHOOSE', 'SWITCH', 'AND', 'OR', 'NOT', 'TRUE', 'FALSE']);
+
+/** Function names a formula calls (uppercase), skipping text in quotes and sheet names. */
+export function functionNames(formula: string): string[] {
+  const body = formula.replace(/"(?:[^"]|"")*"/g, '""').replace(/'(?:[^']|'')*'!/g, 'S!');
+  const out = new Set<string>();
+  for (const m of body.matchAll(/(?<![A-Za-z0-9_.!\]$])([A-Za-z_][A-Za-z0-9_.]*)(?=\s*\()/g)) out.add(m[1].toUpperCase());
+  return [...out];
 }
 
 /**
@@ -638,7 +860,7 @@ function asShown(sheet: Sheet): Sheet {
 }
 
 /** Tables the file doesn't define are found, and numbers or dates stored as text become real ones. */
-function finishImport(sheets: Sheet[], tables: ImportedTable[], warnings: string[], dateOrder: 'dmy' | 'mdy', pivots: ImportedPivot[] = []): { sheets: Sheet[]; tables: ImportedTable[]; warnings: string[] } {
+function finishImport(sheets: Sheet[], tables: ImportedTable[], warnings: string[], dateOrder: 'dmy' | 'mdy', pivots: ImportedPivot[] = [], rb?: ReportBuilder): { sheets: Sheet[]; tables: ImportedTable[]; warnings: string[] } {
   // auto-detect tables where the file defines none (the cells a PivotTable fills are not a table)
   for (const s of sheets) {
     // a hidden sheet is the workbook's own working: it stays for formulas but is not data to analyse
@@ -649,6 +871,8 @@ function finishImport(sheets: Sheet[], tables: ImportedTable[], warnings: string
       const cells = (d.range.r2 - d.range.r1 + 1) * (d.range.c2 - d.range.c1 + 1);
       if (cells < 4 || !worthATable(shown, d.range)) continue;
       tables.push({ sheetName: s.name, range: d.range, name: d.title, ...(d.headers ? { headers: d.headers } : {}) });
+      rb?.add('tables', 'changed', 'Tables found in plain ranges', { count: 1, detail: 'Blocks of data with headings that the file doesn\'t mark as tables are made into tables, so they can be analysed and linked.', where: [`${d.title ?? 'Table'} on ${s.name}`] });
+      if (d.headers) rb?.add('tables', 'changed', 'Two-row headings joined into one', { count: 1, where: [`${d.title ?? 'Table'} on ${s.name}`] });
     }
   }
   // numbers and dates that were exported as text become real numbers and dates
@@ -656,6 +880,7 @@ function finishImport(sheets: Sheet[], tables: ImportedTable[], warnings: string
     const s = sheets.find(x => x.name === t.sheetName);
     if (!s) continue;
     const fixes = fixColumnTypes(s, t.range, dateOrder);
+    if (fixes.length) rb?.add('data', 'changed', 'Numbers and dates stored as text', { count: fixes.length, detail: 'Columns read as real numbers or dates so they add up and sort.', where: fixes.map(f => `${f.column} as ${f.to === 'date' ? 'dates' : 'numbers'} (${s.name})`) });
     if (fixes.length) warnings.push(`Read ${fixes.map(f => `${f.column} as ${f.to === 'date' ? 'dates' : 'numbers'}`).join(', ')} (they were stored as text).`);
   }
   if (!sheets.length) warnings.push('The file contains no sheets.');
@@ -721,9 +946,40 @@ export function mergeImport(base: Workbook, res: ImportResult, replace: boolean)
     const have = new Set((wb.names ?? []).map(n => n.name.toLowerCase()));
     wb = { ...wb, names: [...(wb.names ?? []), ...res.names.filter(n => !have.has(n.name.toLowerCase()))] };
   }
-  if (res.pivots?.length) { const placed = placeImportedPivots(wb, res.pivots, n => nameMap.get(n) ?? n); wb = placed.wb; res.warnings.push(...placed.warnings.filter(w => !res.warnings.includes(w))); }
+  const rb = new ReportBuilder();
+  if (res.pivots?.length) {
+    const placed = placeImportedPivots(wb, res.pivots, n => nameMap.get(n) ?? n);
+    wb = placed.wb;
+    res.warnings.push(...placed.warnings.filter(w => !res.warnings.includes(w)));
+    for (const o of placed.outcomes) {
+      if (!o.live) rb.add('pivots', 'changed', 'PivotTables kept as saved values', { count: 1, detail: 'They show the figures Excel saved but don\'t refresh here.', where: [`${o.name} on ${o.sheet}: ${o.why}`] });
+      else if (o.notes.length) rb.add('pivots', 'changed', 'Live PivotTables with differences', { count: 1, detail: 'Rebuilt over their source and refreshing, with these differences.', where: [`${o.name} on ${o.sheet}: ${o.notes.join('; ')}`] });
+      else rb.add('pivots', 'preserved', 'Live PivotTables', { count: 1, detail: 'Rebuilt over their source with the same rows, columns, values, filters and layout; they refresh here.', where: [`${o.name} on ${o.sheet}`] });
+    }
+  }
+  // the data model's relationships, between the tables that came in
+  for (const mr of res.modelRelationships ?? []) {
+    const find = (n: string) => wb.tables.find(t => t.name.toLowerCase() === n.toLowerCase());
+    const from = find(mr.fromTable), to = find(mr.toTable);
+    const label = `${mr.fromTable}[${mr.fromColumn}] → ${mr.toTable}[${mr.toColumn}]`;
+    const has = (t: typeof from, c: string) => !!t && wb.sheets.some(sh => sh.id === t.sheetId && Array.from({ length: t.c2 - t.c1 + 1 }, (_, i) => String(sh.rows[t.headerRow]?.[t.c1 + i] ?? '').trim().toLowerCase()).includes(c.trim().toLowerCase()));
+    if (!from || !to || !has(from, mr.fromColumn) || !has(to, mr.toColumn)) { rb.add('relationships', 'skipped', 'Relationships to tables only in the data model', { count: 1, detail: 'One side is not a table on a sheet, so there is nothing here to link.', where: [label] }); continue; }
+    const col = (t: NonNullable<typeof from>, c: string) => { const sh = wb.sheets.find(x => x.id === t.sheetId)!; for (let i = t.c1; i <= t.c2; i++) { const h = String(sh.rows[t.headerRow]?.[i] ?? '').trim(); if (h.toLowerCase() === c.trim().toLowerCase()) return h; } return c; };
+    const dup = wb.relationships.some(r => r.fromTable === from.id && r.toTable === to.id && r.fromColumn.toLowerCase() === mr.fromColumn.toLowerCase());
+    if (!dup) wb = { ...wb, relationships: [...wb.relationships, { id: newId('rel'), fromTable: from.id, fromColumn: col(from, mr.fromColumn), toTable: to.id, toColumn: col(to, mr.toColumn), active: true }] };
+    rb.add('relationships', 'preserved', 'Data model relationships', { count: 1, detail: 'Linked the same way here, many side to one side.', where: [label] });
+  }
   if (!wb.sheets.length) wb = { ...wb, sheets: [createSheet('Sheet1')] };
   // a workbook always keeps one visible sheet
   if (wb.sheets.every(s => s.hidden)) wb = { ...wb, sheets: wb.sheets.map((s, i) => (i === 0 ? { ...s, hidden: undefined } : s)) };
+  if (res.report) {
+    // renamed sheets (adding to a workbook that has the same names) are reported and checked by their new names
+    const renamed = [...nameMap].filter(([a, b]) => a !== b);
+    if (renamed.length) rb.add('layout', 'changed', 'Sheets renamed', { count: renamed.length, detail: 'This workbook already had sheets with these names.', where: renamed.map(([a, b]) => `${a} → ${b}`) });
+    if (res.savedResults && renamed.length) res.savedResults = res.savedResults.map(x => ({ ...x, sheet: nameMap.get(x.sheet) ?? x.sheet }));
+    if (code.scripts.length) rb.add('data', 'preserved', 'MeeBI Code studio scripts', { count: code.scripts.length });
+    res.report = { ...res.report, items: [...res.report.items, ...rb.items] };
+    wb = addReport(wb, res.report);
+  }
   return wb;
 }
