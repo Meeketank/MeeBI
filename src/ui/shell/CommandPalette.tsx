@@ -31,6 +31,11 @@ import { LANGS, langAskedFor, type CodeLang } from '../../engine/code/common';
 import { looksLikeSpec } from '../../engine/code/spec';
 import { findRecipe } from '../../engine/code/recipes';
 import { openCodeStudio } from '../code/nav';
+import { useFocusTrap } from './a11y';
+import { formatCombo, shortcutLabel } from './shortcuts';
+
+/** The keys that run a command, from the one shared list. */
+const keyHint = (c: { id: string }) => shortcutLabel(c.id);
 
 
 interface Command { id: string; group: string; label: string; hint?: string; icon: ReactNode; keywords?: string; run: () => void }
@@ -70,11 +75,12 @@ function buildCommands(): Command[] {
     { id: 'view:data', group: 'Go to', label: 'Data model', icon: <Database className={ic} />, keywords: 'tables relationships measures', run: go('data') },
     { id: 'view:pivot', group: 'Go to', label: 'Pivot tables', icon: <LayoutGrid className={ic} />, run: go('pivot') },
     { id: 'view:report', group: 'Go to', label: 'Analytics', icon: <BarChart3 className={ic} />, keywords: 'dashboard reports analytics', run: go('report') },
+    { id: 'view:code', group: 'Go to', label: 'Code studio', icon: <Code2 className={ic} />, keywords: 'code script query editor dax sql python power query m', run: () => s.setView('code') },
     ...LANGS.map(l => ({ id: `view:code:${l.id}`, group: 'Go to', label: `Code studio: ${l.label}`, hint: 'write, run and save code', icon: <Code2 className={ic} />, keywords: `code script query editor run save ${l.id === 'm' ? 'power query m mcode' : l.id === 'python' ? 'pandas python' : l.id} english translate improve`, run: () => openCodeStudio({ lang: l.id }) })),
     { id: 'view:consolidated', group: 'Go to', label: 'Consolidated Report', hint: 'Schema, relationships, formulas, pivots, landscape visuals & conclusion', icon: <FileText className={ic} />, keywords: 'consolidated dossier full report landscape visuals', run: go('consolidated') },
-    { id: 'open', group: 'File', label: 'Open a file…', hint: 'Ctrl+O', icon: <FolderOpen className={ic} />, run: () => openAnyFile() },
+    { id: 'open', group: 'File', label: 'Open a file…', hint: formatCombo('Ctrl+O'), icon: <FolderOpen className={ic} />, run: () => openAnyFile() },
     { id: 'import', group: 'File', label: 'Import data into this workbook…', icon: <Upload className={ic} />, run: () => importIntoWorkbook() },
-    { id: 'save', group: 'File', label: 'Save as .meebi', hint: 'Ctrl+S', icon: <Save className={ic} />, run: () => saveWorkbookFile() },
+    { id: 'save', group: 'File', label: 'Save as .meebi', hint: formatCombo('Ctrl+S'), icon: <Save className={ic} />, run: () => saveWorkbookFile() },
     { id: 'export', group: 'File', label: 'Export to Excel (.xlsx)', icon: <Download className={ic} />, run: () => exportXlsxFile() },
     { id: 'export:ods', group: 'File', label: 'Export to OpenDocument spreadsheet (.ods)', icon: <Download className={ic} />, keywords: 'libreoffice openoffice calc opendocument ods save', run: () => exportOdsFile() },
     { id: 'export:doc', group: 'File', label: 'Workbook documentation: download all formulas in plain English', icon: <Download className={ic} />, keywords: 'document this workbook download all formulas documentation explain formulas measures dax queries english list every formula', run: () => useUi.getState().open('workbookDoc') },
@@ -153,7 +159,7 @@ function buildCommands(): Command[] {
   for (const r of s.wb.reports) for (const p of r.pages) cmds.push({ id: `page:${p.id}`, group: 'Dashboards', label: p.name, hint: r.name, icon: <BarChart3 className={ic} />, run: () => { s.setActiveReport(r.id, p.id); s.setView('report'); } });
   for (const p of s.wb.pivots) cmds.push({ id: `pivot:${p.id}`, group: 'Pivots', label: p.name, icon: <LayoutGrid className={ic} />, run: () => { s.setActivePivot(p.id); s.setView('pivot'); } });
   for (const m of s.wb.measures) cmds.push({ id: `measure:${m.id}`, group: 'Measures', label: m.name, hint: m.formula, icon: <Calculator className={ic} />, run: () => s.setView('data') });
-  for (const m of s.wb.macros ?? []) cmds.push({ id: `macro:${m.id}`, group: 'Automate', label: `Run macro: ${m.name}`, hint: m.shortcut, icon: <Play className={ic} />, run: () => { runMacro(m).then(res => { if (!res.ok) s.toast(res.error ?? 'Macro failed', 'error'); }); } });
+  for (const m of s.wb.macros ?? []) cmds.push({ id: `macro:${m.id}`, group: 'Automate', label: `Run macro: ${m.name}`, hint: m.shortcut ? formatCombo(m.shortcut) : undefined, icon: <Play className={ic} />, run: () => { runMacro(m).then(res => { if (!res.ok) s.toast(res.error ?? 'Macro failed', 'error'); }); } });
   return cmds;
 }
 
@@ -162,6 +168,8 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
   const [sel, setSel] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
   const boxRef = useRef<HTMLTextAreaElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(dialogRef);
   // the box grows with what is typed or pasted, up to a third of the screen
   useEffect(() => { const b = boxRef.current; if (!b) return; b.style.height = 'auto'; b.style.height = `${b.scrollHeight}px`; }, [q]);
   const all = useMemo(buildCommands, []);
@@ -216,14 +224,15 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
   let lastGroup = '';
   return createPortal(
     <div className="anim-fade fixed inset-0 z-[950] flex items-start justify-center bg-slate-900/30 px-3 pt-[12vh] backdrop-blur-[1px]" {...portalShield} onMouseDown={e => { e.stopPropagation(); if (e.target === e.currentTarget) onClose(); }}>
-      <div role="dialog" aria-label="Command palette" className="anim-rise w-full max-w-[640px] overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+      <div ref={dialogRef} role="dialog" aria-modal="true" aria-label="Command palette" className="anim-rise w-full max-w-[640px] overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
         <div className="flex items-start gap-3 border-b border-slate-200 px-4">
           <Search className="mt-4 h-4 w-4 shrink-0 text-slate-400" />
           <textarea autoFocus value={q} onChange={e => setQ(e.target.value)} ref={boxRef} rows={1}
             // a pasted brief keeps its lines and Ask does it; anything else multi-line stays in the box as typed
             onPaste={e => { const text = e.clipboardData.getData('text'); if (/\n/.test(text) && !langAskedFor(text) && !looksLikeSpec(text) && isPrepBrief(text)) { e.preventDefault(); onClose(); setTimeout(() => useUi.getState().open('ask', { q: text }), 0); } }}
             placeholder="Search, run a command, ask a question, or paste a long prompt to write DAX, Power Query, SQL or Python…"
-            aria-label="Search or ask"
+            aria-label="Search or ask" role="combobox" aria-expanded={items.length > 0} aria-controls="palette-list" aria-autocomplete="list"
+            aria-activedescendant={items[sel] ? `palette-opt-${sel}` : undefined}
             className="max-h-[38vh] min-h-[48px] flex-1 resize-none bg-transparent py-3 text-[15px] leading-6 text-slate-900 placeholder:text-slate-400 focus:outline-none"
             onKeyDown={e => {
               if (e.key === 'ArrowDown' && !q.includes('\n')) { e.preventDefault(); setSel(i => Math.min(items.length - 1, i + 1)); }
@@ -233,17 +242,20 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
             }} />
           <kbd className="mt-3.5 hidden rounded border border-slate-200 bg-slate-50 px-1.5 text-[11px] text-slate-500 sm:block">Esc</kbd>
         </div>
-        <div ref={listRef} className="max-h-[56vh] overflow-auto py-1" role="listbox">
+        <p className="sr-only" role="status" aria-live="polite">{q.trim() ? `${items.length} result${items.length === 1 ? '' : 's'}` : ''}</p>
+        <div ref={listRef} id="palette-list" aria-label="Commands" className="max-h-[56vh] overflow-auto py-1" role="listbox">
           {items.map((c, i) => {
             const header = c.group !== lastGroup ? (lastGroup = c.group) : null;
             return (
               <div key={c.id + i}>
-                {header && <div className="px-4 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-wide text-slate-400">{header}</div>}
-                <button type="button" role="option" aria-selected={i === sel} data-i={i} onMouseMove={() => setSel(i)} onClick={() => run(c)}
+                {header && <div role="presentation" className="px-4 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-wide text-slate-400">{header}</div>}
+                <button type="button" role="option" id={`palette-opt-${i}`} tabIndex={-1} aria-selected={i === sel} data-i={i}
+                  aria-label={`${c.label}${keyHint(c) ? `, ${keyHint(c)}` : ''}, ${c.group}`} onMouseMove={() => setSel(i)} onClick={() => run(c)}
                   className={cx('flex w-full items-center gap-3 px-4 py-2 text-left text-sm transition-colors', i === sel ? 'bg-blue-50 text-blue-900' : 'text-slate-700')}>
-                  <span className={cx('flex h-7 w-7 shrink-0 items-center justify-center rounded-lg', i === sel ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-500')}>{c.icon}</span>
+                  <span aria-hidden className={cx('flex h-7 w-7 shrink-0 items-center justify-center rounded-lg', i === sel ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-500')}>{c.icon}</span>
                   <span className="min-w-0 flex-1 truncate">{c.label}</span>
                   {c.hint && <span className="max-w-[45%] truncate text-xs text-slate-400">{c.hint}</span>}
+                  {keyHint(c) && <kbd className="shrink-0 rounded border border-slate-200 bg-white px-1 font-sans text-[10px] text-slate-500">{keyHint(c)}</kbd>}
                   {i === sel && <ArrowRight className="h-3.5 w-3.5 text-blue-600" />}
                 </button>
               </div>
@@ -251,7 +263,7 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
           })}
         </div>
         <div className="flex items-center gap-3 border-t border-slate-100 bg-slate-50 px-4 py-2 text-[11px] text-slate-500">
-          <span><kbd className="font-sans">↑↓</kbd> move</span><span><kbd className="font-sans">Enter</kbd> run</span><span><kbd className="font-sans">Shift+Enter</kbd> new line</span><span className="ml-auto">Ctrl+Shift+P from anywhere</span>
+          <span><kbd className="font-sans">↑↓</kbd> move</span><span><kbd className="font-sans">Enter</kbd> run</span><span><kbd className="font-sans">Shift+Enter</kbd> new line</span>{shortcutLabel('palette') && <span className="ml-auto">{shortcutLabel('palette')} from anywhere</span>}
         </div>
       </div>
     </div>,

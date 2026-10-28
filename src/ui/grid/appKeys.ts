@@ -1,6 +1,7 @@
 // Excel's keys that act on the app rather than on the cells: the ribbon's Alt key tips, function keys
 // that open dialogs, zoom, full screen and workbook statistics. A sheet, an imported file and a big
-// table all call this first, so the same key does the same thing everywhere.
+// table all call this first, so the same key does the same thing everywhere. The app's own commands
+// (the palette, F1, F6, the views) are in ../shell/shortcuts.ts, where people can change their keys.
 
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
@@ -9,19 +10,6 @@ import { useUi } from '../../store/ui';
 const KEY_TIPS: Record<string, string> = { h: 'Home', n: 'Insert', p: 'Page Layout', m: 'Formulas', a: 'Data', r: 'Review', w: 'View', l: 'Developer', y: 'Auto' };
 
 const ribbon = (detail: { tab?: string; toggle?: boolean; focus?: boolean }) => window.dispatchEvent(new CustomEvent('meebi:ribbon', { detail }));
-
-/** Excel's F6: move between the sheet, the formula bar, the ribbon and the sheet tabs. */
-function cyclePanes(back: boolean) {
-  const spots = [
-    document.querySelector<HTMLElement>('[aria-label="Spreadsheet grid"]') ?? document.querySelector<HTMLElement>('[data-big-grid="1"]'),
-    document.querySelector<HTMLElement>('[aria-label="Formula bar"]'),
-    document.querySelector<HTMLElement>('[role="tablist"][aria-label="Ribbon"] [aria-selected="true"]'),
-    document.querySelector<HTMLElement>('[data-sheet-tab-active="1"]'),
-  ].filter((x): x is HTMLElement => !!x);
-  if (!spots.length) return;
-  const at = spots.findIndex(x => x === document.activeElement || x.contains(document.activeElement));
-  spots[(at + (back ? -1 : 1) + spots.length) % spots.length].focus();
-}
 
 function workbookStatistics() {
   const s = useStore.getState();
@@ -68,7 +56,6 @@ export function appShortcut(e: { key: string; code?: string; ctrlKey: boolean; m
   if (k === 'F1' && ctrl) return done(() => ribbon({ toggle: true }));
   if (k === 'F1' && e.altKey && e.shiftKey) return done(() => st.addSheet());
   if (k === 'F10' && !e.shiftKey && !ctrl) return done(() => ribbon({ focus: true }));
-  if (k === 'F6' && !ctrl) return done(() => cyclePanes(e.shiftKey));
   // function keys that open dialogs
   if (k === 'F3' && e.shiftKey && !ctrl) return done(() => ui.open('insertFunction'));
   if (k === 'F3') return done(() => ui.open('nameManager'));
