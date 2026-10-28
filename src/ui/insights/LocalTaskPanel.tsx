@@ -7,7 +7,7 @@ import type { TaskRun, TaskStep, WorkbookContext } from '../../engine/taskPlan/c
 import type { Workbook } from '../../engine/types';
 import { describeAction } from '../../engine/prepBrief';
 import { Btn } from '../common';
-import { proposeAgentTask } from '../../engine/ai/agent';
+import { proposeAgentTask, explainOutcome } from '../../engine/ai/agent';
 
 function stepText(s: TaskStep): string {
   if (s.kind === 'prepare') return describeAction(s.action);
@@ -39,9 +39,10 @@ export function LocalTaskPanel({ initial }: { initial?: string }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [source, setSource] = useState<'local' | 'online'>('local');
+  const [explanation, setExplanation] = useState('');
   const [undone, setUndone] = useState(false);
   const preview = (request = text) => {
-    setSource('local');
+    setSource('local'); setExplanation('');
     setError(''); setResult(null); setProposal(null); setUndone(false);
     try {
       const state = useStore.getState(), context = workbookContext(state.model);
@@ -50,7 +51,7 @@ export function LocalTaskPanel({ initial }: { initial?: string }) {
   };
 
   const previewOnline = async () => {
-    setError(''); setResult(null); setProposal(null); setUndone(false); setBusy(true);
+    setError(''); setResult(null); setProposal(null); setUndone(false); setExplanation(''); setBusy(true);
     try {
       const state = useStore.getState(), context = workbookContext(state.model);
       const workbook = state.wb;
@@ -74,7 +75,21 @@ export function LocalTaskPanel({ initial }: { initial?: string }) {
   const apply = async () => {
     if (!proposal) return;
     setBusy(true); setError('');
-    try { setResult(await executeTaskPlan(proposal.read.plan, proposal.context, { workbook: proposal.workbook })); setProposal(null); }
+    try {
+      const completed = await executeTaskPlan(proposal.read.plan, proposal.context, { workbook: proposal.workbook });
+      setResult(completed); setExplanation(explainOutcome(completed)); setProposal(null);
+      if (source === 'online' && completed.outcomes.length) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 12000);
+        try {
+          const res = await fetch('/api/ai-explain', { method: 'POST', headers: { 'content-type':'application/json' },
+            signal:controller.signal, body:JSON.stringify({ question:text.slice(0,6000), evidence:explainOutcome(completed).slice(0,30000) }) });
+          const data = await res.json() as {status?:string;answer?:string};
+          if(res.ok && data.status==='ok' && typeof data.answer==='string') setExplanation(data.answer);
+        } catch { /* deterministic evidence remains available when inference fails */ }
+        finally { clearTimeout(timer); }
+      }
+    }
     catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
   };
@@ -101,6 +116,7 @@ export function LocalTaskPanel({ initial }: { initial?: string }) {
       </>}
     </div>}
     {result && <div aria-live="polite" className="space-y-1">
+      {explanation && <p className="whitespace-pre-wrap rounded border bg-slate-50 p-3">{explanation}</p>}
       {result.outcomes.map(o => <div key={o.id}><p>{o.status}: {o.detail}</p>{o.evidence?.map((e, i) => <p key={i} className="pl-3 text-slate-600">{e}</p>)}</div>)}
       {result.changed && (undone ? <p className="text-emerald-700">Undone. The workbook is back as it was.</p> : <Btn size="sm" variant="ghost" onClick={undo}>Undo this run</Btn>)}
     </div>}
