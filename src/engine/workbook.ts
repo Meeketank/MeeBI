@@ -3,10 +3,10 @@
 // Every function returns new objects and shares untouched rows, which lets the
 // calc engine detect edits by reference and keeps undo snapshots cheap.
 
-import type { Workbook, Sheet, Raw, CellStyle, Range, Table, CondFormat, AutoFilter } from './types';
+import type { Workbook, Sheet, Raw, CellStyle, Range, Table, CondFormat, AutoFilter, DataValidation } from './types';
 import { FILE_VERSION } from './types';
-import { cellKey, parseKey, newId, colToLetters } from './address';
-import { mapRefs, isFormula, structToString, type RefInfo, type RefPart } from './formula/parser';
+import { cellKey, parseKey, newId, colToLetters, quoteSheetName } from './address';
+import { mapRefs, isFormula, shiftFormula, tokenize, structToString, type RefInfo, type RefPart } from './formula/parser';
 import { compareValues } from './values';
 import { formatValue, isDateFormat } from './format';
 import type { Value, Scalar } from './types';
@@ -208,7 +208,17 @@ function mapAllFormulas(wb: Workbook, fn: (formula: string, host: Sheet) => stri
       const nf = fn(f, s);
       if (nf !== f) { cfs ??= s.condFormats.slice(); cfs[i] = { ...cf, formula: nf }; }
     });
-    if (rowsCopy || cfs) { changed = true; return { ...s, rows: rowsCopy ?? s.rows, condFormats: cfs ?? s.condFormats }; }
+    // and so do the formulas of data validation rules (a list from a range, a custom rule, a bound such as =C2)
+    let dvs: DataValidation[] | null = null;
+    s.validations?.forEach((v, i) => {
+      const fx = (t: string | undefined) => (t !== undefined && isFormula(t.trim()) ? fn(t.trim(), s) : t);
+      const r = v.rule;
+      const rule = r.kind === 'list' ? { ...r, source: fx(r.source)! }
+        : r.kind === 'custom' ? { ...r, formula: fn(r.formula.trim().startsWith('=') ? r.formula.trim() : '=' + r.formula.trim(), s) }
+          : { ...r, v1: fx(r.v1)!, v2: fx(r.v2) };
+      if (JSON.stringify(rule) !== JSON.stringify(r)) { dvs ??= s.validations!.slice(); dvs[i] = { ...v, rule } as DataValidation; }
+    });
+    if (rowsCopy || cfs || dvs) { changed = true; return { ...s, rows: rowsCopy ?? s.rows, condFormats: cfs ?? s.condFormats, ...(dvs ? { validations: dvs } : {}) }; }
     return s;
   });
   const measures = wb.measures.map(m => {
@@ -413,6 +423,12 @@ export function insertOrDelete(wb: Workbook, sid: string, axis: Axis, at: number
       return range ? [range] : [];
     }),
     validations: sheet.validations?.map(v => { const range = shiftRange(v.range, axis, at, n); return range ? { ...v, range } : null; }).filter((v): v is NonNullable<typeof v> => !!v),
+    // sparklines move with their cell, and their data range follows the cells it reads
+    sparklines: sheet.sparklines?.flatMap(sp => {
+      const cell = shiftRange({ r1: sp.at.r, c1: sp.at.c, r2: sp.at.r, c2: sp.at.c }, axis, at, n);
+      const data = shiftRange(sp.data, axis, at, n);
+      return cell && data ? [{ ...sp, at: { r: cell.r1, c: cell.c1 }, data }] : [];
+    }),
     rowCount: axis === 'row' ? Math.max(DEFAULT_ROWS, sheet.rowCount + n) : sheet.rowCount,
     colCount: axis === 'col' ? Math.max(DEFAULT_COLS, sheet.colCount + n) : sheet.colCount,
   };
@@ -468,7 +484,34 @@ export function insertOrDelete(wb: Workbook, sid: string, axis: Axis, at: number
       }))
     };
   }
+  // rows inserted inside a table get its calculated columns' formulas, as in Excel
+  if (axis === 'row' && n > 0) next = fillInsertedTableRows(next, sid, at, n);
   return next;
+}
+
+/** Rows at..at+n-1 were inserted: in tables that now span them, calculated columns fill the new cells. */
+function fillInsertedTableRows(wb: Workbook, sid: string, at: number, n: number): Workbook {
+  let sheet = wb.sheets.find(s => s.id === sid);
+  if (!sheet) return wb;
+  const end = at + n - 1;
+  for (const t of wb.tables) {
+    if (t.sheetId !== sid || t.big || at <= t.headerRow || end > t.endRow) continue;
+    // a few rows on each side of the new ones show whether a column repeats one formula
+    const sample: number[] = [];
+    for (let r = at - 1; r > t.headerRow && sample.length < 10; r--) sample.push(r);
+    for (let r = end + 1; r <= t.endRow && sample.length < 20; r++) sample.push(r);
+    if (!sample.length) continue;
+    const updates: CellUpdate[] = [];
+    for (let c = t.c1; c <= t.c2; c++) {
+      const r0 = sample[0];
+      const f0 = getRaw(sheet, r0, c);
+      if (!isFormula(f0) || !sample.every(r => getRaw(sheet!, r, c) === shiftFormula(f0 as string, r - r0, 0))) continue;
+      for (let r = at; r <= end; r++) if (blank(getRaw(sheet, r, c))) updates.push({ r, c, v: shiftFormula(f0 as string, r - r0, 0) });
+    }
+    if (updates.length) sheet = setCells(sheet, updates);
+  }
+  const done = sheet;
+  return done === wb.sheets.find(s => s.id === sid) ? wb : { ...wb, sheets: wb.sheets.map(s => (s.id === sid ? done : s)) };
 }
 
 // ── Sorting ───────────────────────────────────────────────────────────────
@@ -599,8 +642,11 @@ export function growTables(wb: Workbook, sid: string): Workbook {
     }
     if (endRow === t.endRow && c2 === t.c2) return t;
     changed = true;
+    // new rows pick up the table's calculated columns, as in Excel
+    if (endRow > t.endRow) sheet = extendCalculatedColumns(sheet!, t, endRow);
     if (c2 > t.c2) {
       // give new columns a header name
+      const s = sheet!;
       const taken: string[] = [];
       for (let c = t.c1; c <= t.c2; c++) taken.push(String(getRaw(s, t.headerRow, c) ?? ''));
       const updates: CellUpdate[] = [];
@@ -616,6 +662,58 @@ export function growTables(wb: Workbook, sid: string): Workbook {
   if (!changed) return wb;
   const finalSheet = sheet;
   return { ...wb, tables, sheets: wb.sheets.map(s => (s.id === sid ? finalSheet : s)) };
+}
+
+/**
+ * The formula a table column repeats on every data row (Excel's calculated column), or null.
+ * Looks at the last rows only, so it stays quick on long tables.
+ */
+export function calculatedFormula(sheet: Sheet, t: Pick<Table, 'headerRow' | 'endRow'>, c: number): { formula: string; row: number } | null {
+  const first = t.headerRow + 1;
+  if (t.endRow < first) return null;
+  const from = Math.max(first, t.endRow - 19);
+  const f0 = getRaw(sheet, from, c);
+  if (!isFormula(f0)) return null;
+  for (let r = from + 1; r <= t.endRow; r++) if (getRaw(sheet, r, c) !== shiftFormula(f0 as string, r - from, 0)) return null;
+  return { formula: f0 as string, row: from };
+}
+
+/** Rows newEnd > t.endRow were added to table t: empty cells of its calculated columns get the column's formula. */
+function extendCalculatedColumns(sheet: Sheet, t: Table, newEnd: number): Sheet {
+  const updates: CellUpdate[] = [];
+  for (let c = t.c1; c <= t.c2; c++) {
+    const calc = calculatedFormula(sheet, t, c);
+    if (!calc) continue;
+    for (let r = t.endRow + 1; r <= newEnd; r++) if (blank(getRaw(sheet, r, c))) updates.push({ r, c, v: shiftFormula(calc.formula, r - calc.row, 0) });
+  }
+  return updates.length ? setCells(sheet, updates) : sheet;
+}
+
+/**
+ * A formula typed into a table column whose other data cells are empty fills the whole column
+ * (Excel's calculated column). Returns the workbook unchanged when (r, c) is not such a cell.
+ */
+export function fillCalculatedColumn(wb: Workbook, sid: string, r: number, c: number): Workbook {
+  const t = wb.tables.find(x => x.sheetId === sid && !x.big && r > x.headerRow && r <= x.endRow && c >= x.c1 && c <= x.c2);
+  const sheet = wb.sheets.find(s => s.id === sid);
+  if (!t || !sheet || t.endRow - t.headerRow > 200000) return wb;
+  const f = getRaw(sheet, r, c);
+  if (!isFormula(f)) return wb;
+  for (let rr = t.headerRow + 1; rr <= t.endRow; rr++) if (rr !== r && !blank(getRaw(sheet, rr, c))) return wb;
+  const updates: CellUpdate[] = [];
+  for (let rr = t.headerRow + 1; rr <= t.endRow; rr++) if (rr !== r) updates.push({ r: rr, c, v: shiftFormula(f as string, rr - r, 0) });
+  if (!updates.length) return wb;
+  const next = setCells(sheet, updates);
+  return { ...wb, sheets: wb.sheets.map(s => (s.id === sid ? next : s)) };
+}
+
+/** The table whose header cell is (r, c), with the column's current name. */
+export function tableHeaderAt(wb: Workbook, sid: string, r: number, c: number): { table: Table; name: string } | null {
+  const t = wb.tables.find(x => x.sheetId === sid && x.headerRow === r && c >= x.c1 && c <= x.c2);
+  const sheet = wb.sheets.find(s => s.id === sid);
+  if (!t || !sheet) return null;
+  const v = getRaw(sheet, r, c);
+  return blank(v) ? null : { table: t, name: String(v) };
 }
 
 export function renameTable(wb: Workbook, tid: string, newName: string): Workbook {
@@ -659,3 +757,49 @@ export function defaultTableName(sheetName: string, idx: number) {
 }
 
 export { colToLetters };
+
+/** Rename a defined name and every formula that uses it: cells, conditional formatting, other names and validation rules. */
+export function renameDefinedName(wb: Workbook, oldName: string, newName: string): Workbook {
+  const low = oldName.toLowerCase();
+  if (!newName || low === newName.toLowerCase() && oldName === newName) return wb;
+  const swap = (f: string): string => {
+    if (!isFormula(f)) return f;
+    let toks;
+    try { toks = tokenize(f.slice(1)); } catch { return f; }
+    if (!toks.some(t => t.t === 'name' && t.v.toLowerCase() === low)) return f;
+    return '=' + toks.map(t => (t.t === 'name' && t.v.toLowerCase() === low ? newName : t.s)).join('');
+  };
+  const body = (ref: string) => swap('=' + ref.replace(/^=/, '')).slice(1);
+  const next = mapAllFormulas(wb, f => swap(f));
+  return { ...next, names: next.names?.map(n => ({ ...n, name: n.name.toLowerCase() === low ? newName : n.name, ref: body(n.ref) })) };
+}
+
+/** Turn a heading into a valid defined name ("Unit price" → Unit_price), or '' when nothing is left. */
+export function nameFromLabel(label: string): string {
+  let n = label.trim().replace(/[^A-Za-z0-9_.\\]+/g, '_').replace(/^_+|_+$/g, '');
+  if (!n) return '';
+  if (/^[0-9.]/.test(n)) n = '_' + n;
+  // names that look like cell addresses (Q1, FY2026) or R1C1 references aren't allowed: Excel adds an underscore
+  if (/^[A-Za-z]{1,3}\d+$/.test(n) || /^[RrCc]$/.test(n) || /^[Rr]\d*[Cc]\d*$/.test(n)) n += '_';
+  return n;
+}
+
+/**
+ * Excel's Formulas > Create from Selection: one name per column (from the top row) and/or per row
+ * (from the left column), each referring to the cells next to its label.
+ */
+export function namesFromSelection(sheet: Sheet, range: Range, opts: { top: boolean; left: boolean; bottom?: boolean; right?: boolean }, valueOf: (r: number, c: number) => Value): { name: string; ref: string }[] {
+  const out: { name: string; ref: string }[] = [];
+  const q = quoteSheetName(sheet.name);
+  const abs = (r1: number, c1: number, r2: number, c2: number) => `${q}!$${colToLetters(c1)}$${r1 + 1}` + (r1 === r2 && c1 === c2 ? '' : `:$${colToLetters(c2)}$${r2 + 1}`);
+  const label = (r: number, c: number) => { const v = valueOf(r, c); return v === null || v === undefined || isError(v) ? '' : nameFromLabel(formatValue(v as Scalar).text); };
+  const r1 = range.r1 + (opts.top ? 1 : 0), r2 = range.r2 - (opts.bottom ? 1 : 0);
+  const c1 = range.c1 + (opts.left ? 1 : 0), c2 = range.c2 - (opts.right ? 1 : 0);
+  if (r1 > r2 || c1 > c2) return out;
+  const add = (name: string, ref: string) => { if (name && !out.some(o => o.name.toLowerCase() === name.toLowerCase())) out.push({ name, ref }); };
+  if (opts.top) for (let c = c1; c <= c2; c++) add(label(range.r1, c), abs(r1, c, r2, c));
+  if (opts.bottom) for (let c = c1; c <= c2; c++) add(label(range.r2, c), abs(r1, c, r2, c));
+  if (opts.left) for (let r = r1; r <= r2; r++) add(label(r, range.c1), abs(r, c1, r, c2));
+  if (opts.right) for (let r = r1; r <= r2; r++) add(label(r, range.c2), abs(r, c1, r, c2));
+  return out;
+}

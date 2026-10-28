@@ -57,6 +57,9 @@ interface UiState {
   /** tracer arrows (Trace precedents / dependents): from a cell or range to a cell */
   arrows: TraceArrow[] | null;
   formatPainter: import('../engine/types').CellStyle | null;
+  /** Data > Validation > Circle invalid data: the sheet whose invalid cells are circled in red (until cleared) */
+  circleInvalid: string | null;
+  setCircleInvalid(sheetId: string | null): void;
   /** Split panes per sheet: where the window is divided, in pixels from the grid's top-left (null = not split that way). Not saved. */
   splits: Record<string, { x: number | null; y: number | null }>;
   /** the pane of a split window that has the keyboard (edits, shortcuts and dialogs act there) */
@@ -97,6 +100,8 @@ export const useUi = create<UiState>(set => ({
   traceCells: null,
   arrows: null,
   formatPainter: null,
+  circleInvalid: null,
+  setCircleInvalid: circleInvalid => set({ circleInvalid }),
   splits: {},
   activePane: 'main',
   barExpanded: false,

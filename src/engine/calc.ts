@@ -525,7 +525,7 @@ export class CalcEngine {
   }
 
   private place(sheet: Sheet, r: number, c: number, key: FKey, res: Result): Value {
-    if (isLambda(res)) return new CellError('#CALC!', 'A LAMBDA needs to be called, e.g. =LAMBDA(x, x*2)(5)');
+    if (isLambda(res)) return res.eta ? new CellError('#NAME?', `Unknown name ${res.eta}`) : new CellError('#CALC!', 'A LAMBDA needs to be called, e.g. =LAMBDA(x, x*2)(5)');
     if (!(res instanceof Matrix)) return res;
     if (res.h === 0 || res.w === 0) return new CellError('#CALC!');
     if (res.h === 1 && res.w === 1) return res.rows[0][0];

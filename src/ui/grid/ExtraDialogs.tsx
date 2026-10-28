@@ -4,6 +4,8 @@ import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { Modal, Btn, TextInput, TextArea, Select, Field, Checkbox, cx, dateStamp } from '../common';
 import { rangeToA1, parseRange, quoteSheetName, newId } from '../../engine/address';
+import { namesFromSelection } from '../../engine/workbook';
+import { parse } from '../../engine/formula/parser';
 import { validationAt, listOptions, errorStyleOf } from '../../engine/validation';
 import type { DataValidation, ValidationRule, NamedRange, Macro } from '../../engine/types';
 import { runMacro, MACRO_API_DOC, type MacroResult } from '../../macros/runtime';
@@ -234,43 +236,86 @@ function ValidationDialog({ onClose }: { onClose: () => void }) {
   );
 }
 
+/** A name Excel accepts: starts with a letter, _ or \, no spaces, not a cell address. */
+const nameOk = (n: string) => /^[A-Za-z_\\][A-Za-z0-9_.\\]*$/.test(n) && !/^[A-Za-z]{1,3}\d+$/.test(n) && !/^[RrCc]$/.test(n);
+
+/** The parameter names of a LAMBDA definition, or null when it is not one. */
+function lambdaParams(ref: string): string[] | null {
+  try {
+    const node = parse(ref.replace(/^=/, '').trim());
+    if (node.k !== 'call' || node.name.toUpperCase() !== 'LAMBDA') return null;
+    return node.args.slice(0, -1).map(a => (a.k === 'name' ? a.v : '?'));
+  } catch { return null; }
+}
+
 function NameManager({ onClose }: { onClose: () => void }) {
   const names = useStore(s => s.wb.names) ?? EMPTY;
-  const sheets = useStore(s => s.wb.sheets);
   const engine = useStore(s => s.engine);
   const { sheet, range } = useActive();
-  const [list, setList] = useState<NamedRange[]>(names);
+  // each row remembers the name it had, so a rename is carried into the formulas that use it
+  const [list, setList] = useState<(NamedRange & { was?: string })[]>(() => names.map(n => ({ ...n, was: n.name })));
   const [name, setName] = useState('');
   const [ref, setRef] = useState(`${quoteSheetName(sheet.name)}!${rangeToA1(range).replace(/([A-Z]+)(\d+)/g, '$$$1$$$2')}`);
-  const valid = /^[A-Za-z_][A-Za-z0-9_.]*$/.test(name) && !/^[A-Za-z]{1,3}\d+$/.test(name) && !list.some(n => n.name.toLowerCase() === name.toLowerCase());
+  const [comment, setComment] = useState('');
+  const [fromTop, setFromTop] = useState(true);
+  const [fromLeft, setFromLeft] = useState(false);
+  const taken = (n: string, except = -1) => list.some((x, j) => j !== except && x.name.toLowerCase() === n.toLowerCase());
+  const valid = nameOk(name) && !taken(name);
+  const bad = list.some((n, i) => !nameOk(n.name) || taken(n.name, i));
   const preview = (r: string) => {
-    const v = engine.evaluateFormula('=' + r.replace(/^=/, ''), sheets[0].id);
+    const params = lambdaParams(r);
+    if (params) return `function (${params.join(', ')})`;
+    const v = engine.evaluateFormula('=' + r.replace(/^=/, ''), sheet.id);
     if (v && typeof v === 'object' && 'rows' in v) return `${(v as { h: number }).h}×${(v as { w: number }).w} range`;
     return String(v && typeof v === 'object' && 'code' in v ? (v as { code: string }).code : v);
   };
+  const createFromSelection = () => {
+    const made = namesFromSelection(sheet, range, { top: fromTop, left: fromLeft }, (r, c) => engine.getValue(sheet.id, r, c));
+    const fresh = made.filter(m => !taken(m.name));
+    if (!fresh.length) { useStore.getState().toast(made.length ? 'Those names are already defined.' : 'Select a block with labels in its top row or left column first.', 'info'); return; }
+    setList(l => [...l, ...fresh]);
+    useStore.getState().toast(`Added ${fresh.length} name${fresh.length > 1 ? 's' : ''}: ${fresh.slice(0, 4).map(f => f.name).join(', ')}${fresh.length > 4 ? '…' : ''}. Save to keep them.`, 'success');
+  };
+  const save = () => {
+    const renames = list.filter(n => n.was && n.was !== n.name).map(n => ({ from: n.was!, to: n.name }));
+    useStore.getState().setNames(list.map(({ was: _was, ...n }) => (n.comment ? n : { name: n.name, ref: n.ref })), renames);
+    onClose();
+  };
   return (
-    <Modal title="Name manager" onClose={onClose} width={620} footer={<><Btn onClick={onClose}>Cancel</Btn><Btn variant="primary" onClick={() => { useStore.getState().setNames(list); onClose(); }}>Save</Btn></>}>
-      <p className="mb-3 text-sm text-slate-600">Names make formulas readable: define <code>TaxRate</code> as <code>0.18</code> or <code>Prices</code> as <code>Sheet1!$B$2:$B$50</code>, then write <code>=SUM(Prices)*TaxRate</code>.</p>
-      <div className="mb-3 overflow-hidden rounded-lg border border-slate-200">
+    <Modal title="Name manager" onClose={onClose} width={720} footer={<><Btn onClick={onClose}>Cancel</Btn><Btn variant="primary" disabled={bad} onClick={save}>Save</Btn></>}>
+      <p className="mb-3 text-sm text-slate-600">Names make formulas readable: define <code>TaxRate</code> as <code>0.18</code>, <code>Prices</code> as <code>Sheet1!$B$2:$B$50</code>, or a function such as <code>AddTax</code> as <code>LAMBDA(x, x*(1+TaxRate))</code>, then write <code>=AddTax(SUM(Prices))</code>. Renaming a name here renames it in every formula.</p>
+      <div className="mb-3 max-h-72 overflow-auto rounded-lg border border-slate-200">
         <table className="w-full text-sm">
-          <thead className="bg-slate-50 text-left text-xs uppercase text-slate-500"><tr><th className="px-3 py-1.5">Name</th><th className="px-3 py-1.5">Refers to</th><th className="px-3 py-1.5">Value</th><th /></tr></thead>
+          <thead className="sticky top-0 bg-slate-50 text-left text-xs uppercase text-slate-500"><tr><th className="px-3 py-1.5">Name</th><th className="px-3 py-1.5">Refers to</th><th className="px-3 py-1.5">Value</th><th className="px-3 py-1.5">Comment</th><th /></tr></thead>
           <tbody>
-            {list.map((n, i) => (
-              <tr key={n.name} className="border-t border-slate-100">
-                <td className="px-3 py-1.5 font-medium">{n.name}</td>
-                <td className="px-3 py-1"><input className="w-full rounded border border-transparent px-1 font-mono text-xs hover:border-slate-300 focus:border-blue-500 focus:outline-none" value={n.ref} onChange={e => setList(l => l.map((x, j) => (j === i ? { ...x, ref: e.target.value } : x)))} /></td>
-                <td className="px-3 py-1.5 text-xs text-slate-500">{preview(n.ref)}</td>
-                <td className="px-2"><button type="button" className="rounded p-1 text-slate-400 hover:text-red-600" onClick={() => setList(l => l.filter((_, j) => j !== i))}><Trash2 className="h-4 w-4" /></button></td>
-              </tr>
-            ))}
-            {!list.length && <tr><td colSpan={4} className="px-3 py-3 text-center text-slate-500">No names defined.</td></tr>}
+            {list.map((n, i) => {
+              const nameBad = !nameOk(n.name) || taken(n.name, i);
+              return (
+                <tr key={i} className="border-t border-slate-100">
+                  <td className="px-2 py-1"><input aria-label={`Name ${i + 1}`} className={cx('w-full rounded border px-1 font-medium hover:border-slate-300 focus:border-blue-500 focus:outline-none', nameBad ? 'border-red-400' : 'border-transparent')} value={n.name} onChange={e => setList(l => l.map((x, j) => (j === i ? { ...x, name: e.target.value.trim() } : x)))} title={nameBad ? 'Use letters, numbers, _ and . only, start with a letter, and pick a name that is not taken or a cell address' : n.was && n.was !== n.name ? `Renamed from ${n.was}` : undefined} /></td>
+                  <td className="px-2 py-1"><input aria-label={`Refers to ${i + 1}`} className="w-full rounded border border-transparent px-1 font-mono text-xs hover:border-slate-300 focus:border-blue-500 focus:outline-none" value={n.ref} onChange={e => setList(l => l.map((x, j) => (j === i ? { ...x, ref: e.target.value.replace(/^=/, '') } : x)))} /></td>
+                  <td className="max-w-[9rem] truncate px-2 py-1.5 text-xs text-slate-500">{preview(n.ref)}</td>
+                  <td className="px-2 py-1"><input aria-label={`Comment ${i + 1}`} className="w-full rounded border border-transparent px-1 text-xs hover:border-slate-300 focus:border-blue-500 focus:outline-none" value={n.comment ?? ''} placeholder="Add a comment" onChange={e => setList(l => l.map((x, j) => (j === i ? { ...x, comment: e.target.value } : x)))} /></td>
+                  <td className="px-2"><button type="button" aria-label={`Delete ${n.name}`} className="rounded p-1 text-slate-400 hover:text-red-600" onClick={() => setList(l => l.filter((_, j) => j !== i))}><Trash2 className="h-4 w-4" /></button></td>
+                </tr>
+              );
+            })}
+            {!list.length && <tr><td colSpan={5} className="px-3 py-3 text-center text-slate-500">No names defined.</td></tr>}
           </tbody>
         </table>
       </div>
-      <div className="flex gap-2">
-        <TextInput className="w-40" value={name} onChange={e => setName(e.target.value)} placeholder="Name" />
-        <TextInput className="flex-1 font-mono" value={ref} onChange={e => setRef(e.target.value)} placeholder="Sheet1!$A$1:$A$10 or 0.18" />
-        <Btn disabled={!valid || !ref.trim()} onClick={() => { setList(l => [...l, { name, ref: ref.replace(/^=/, '') }]); setName(''); }}><Plus className="h-4 w-4" />Add</Btn>
+      <div className="grid grid-cols-[9rem_1fr_10rem_auto] gap-2">
+        <TextInput value={name} onChange={e => setName(e.target.value.trim())} placeholder="Name" aria-label="New name" />
+        <TextInput className="font-mono" value={ref} onChange={e => setRef(e.target.value)} placeholder="Sheet1!$A$1:$A$10, 0.18 or LAMBDA(x, x*2)" aria-label="Refers to" />
+        <TextInput value={comment} onChange={e => setComment(e.target.value)} placeholder="Comment (optional)" aria-label="Comment" />
+        <Btn disabled={!valid || !ref.trim()} onClick={() => { setList(l => [...l, { name, ref: ref.replace(/^=/, ''), ...(comment.trim() ? { comment: comment.trim() } : {}) }]); setName(''); setComment(''); }}><Plus className="h-4 w-4" />Add</Btn>
+      </div>
+      {name && !valid && <p className="mt-1 text-xs text-red-600">{taken(name) ? 'That name is already defined.' : 'Use letters, numbers, _ and . only, start with a letter or _, and avoid names that look like a cell (such as Q1).'}</p>}
+      <div className="mt-4 flex flex-wrap items-center gap-3 rounded-lg bg-slate-50 px-3 py-2 text-sm">
+        <span className="font-medium text-slate-700">Create from selection ({rangeToA1(range)}):</span>
+        <Checkbox checked={fromTop} onChange={setFromTop} label="Top row" />
+        <Checkbox checked={fromLeft} onChange={setFromLeft} label="Left column" />
+        <Btn disabled={!fromTop && !fromLeft} onClick={createFromSelection}>Create names</Btn>
       </div>
     </Modal>
   );

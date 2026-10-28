@@ -8,7 +8,7 @@ import { cx } from '../common';
 let NAMES: string[] | null = null;
 const names = () => (NAMES ??= allFunctionNames());
 
-export interface Suggestion { text: string; insert: string; kind: 'fn' | 'table' | 'column' | 'idea'; hint?: string; example?: string }
+export interface Suggestion { text: string; insert: string; kind: 'fn' | 'table' | 'column' | 'idea' | 'name'; hint?: string; example?: string }
 
 /** Function ideas for plain-English words ("biggest value" → MAX), skipping names already listed. */
 function ideasFor(words: string, skip: Set<string>, max = 4): Suggestion[] {
@@ -33,8 +33,11 @@ export function useSuggestions(text: string, caret: number): { start: number; it
       const info = t ? engine.tableInfo(t) : null;
       if (info) {
         const pref = sm[2].replace(/^@/, '').toLowerCase();
-        const items = info.headers.filter(h => h.toLowerCase().startsWith(pref)).slice(0, 12)
+        const items: Suggestion[] = info.headers.filter(h => h.toLowerCase().startsWith(pref)).slice(0, 12)
           .map(h => ({ text: h, insert: (sm[2].startsWith('@') ? '@' : '') + (/[^A-Za-z0-9_]/.test(h) ? `[${h}]` : h) + ']', kind: 'column' as const }));
+        // the special items of a structured reference: Sales[#Totals], Sales[#Headers]…
+        if (!sm[2].startsWith('@')) for (const [sp, hint] of [['#All', 'Headers, data and totals'], ['#Data', 'The data rows'], ['#Headers', 'The heading row'], ['#Totals', 'The total row']] as const)
+          if (sp.toLowerCase().startsWith(pref) && (pref.startsWith('#') || !pref)) items.push({ text: sp, insert: sp + ']', kind: 'column', hint });
         return { start: caret - sm[2].length, items };
       }
     }
@@ -59,13 +62,16 @@ export function useSuggestions(text: string, caret: number): { start: number; it
         example: n === 'EXCHANGERATE' ? '=EXCHANGERATE(Rupee, Dollar)' : undefined
       }));
     const tItems: Suggestion[] = wb.tables.filter(t => t.name.toUpperCase().startsWith(up)).slice(0, 5).map(t => ({ text: t.name, insert: t.name + '[', kind: 'table', hint: 'Table' }));
+    // defined names (Formulas > Name manager): a LAMBDA name is called like a function
+    const nItems: Suggestion[] = (wb.names ?? []).filter(n => n.name.toUpperCase().startsWith(up)).slice(0, 5)
+      .map(n => { const fn = /^=?\s*LAMBDA\s*\(/i.test(n.ref); return { text: n.name, insert: n.name + (fn ? '(' : ''), kind: 'name' as const, hint: n.comment || (fn ? 'Your function' : `= ${n.ref}`) }; });
     // plain English or a misspelling: =biggestvalue → MAX, =vlokup → VLOOKUP, =exhcange rate → EXCHANGERATE
     const exact = fnItems.some(f => f.text === up);
     const ideas = m[0].length >= 3 && !exact ? ideasFor(m[0], new Set(fnItems.map(f => f.text)), fnItems.length >= 6 ? 2 : 4) : [];
-    const items = [...tItems, ...fnItems.slice(0, 10 - ideas.length), ...ideas];
+    const items = [...nItems, ...tItems, ...fnItems.slice(0, 10 - ideas.length), ...ideas];
     if (items.length === 1 && items[0].text.toUpperCase() === up && items[0].kind === 'fn' && text[caret] === '(') return { start: caret, items: [] };
     return { start: m.index, items };
-  }, [text, caret, wb.tables, engine]);
+  }, [text, caret, wb.tables, wb.names, engine]);
 }
 
 /** Innermost function call around the caret, for the signature tooltip. */
@@ -235,7 +241,7 @@ export function SuggestionList({ items, active, onPick }: { items: Suggestion[];
         <button type="button" key={s.kind + s.text} onMouseDown={e => { e.preventDefault(); onPick(s); }}
           className={cx('flex w-full flex-col items-start px-2.5 py-1 text-left', i === active ? 'bg-blue-600 text-white' : 'hover:bg-slate-100')}>
           <span className="flex w-full items-center gap-1 font-medium">
-            {s.kind === 'fn' ? 'ƒ ' : s.kind === 'table' ? '▦ ' : s.kind === 'idea' ? '✦ ' : '[ ] '}{s.text}
+            {s.kind === 'fn' ? 'ƒ ' : s.kind === 'table' ? '▦ ' : s.kind === 'name' ? '≡ ' : s.kind === 'idea' ? '✦ ' : '[ ] '}{s.text}
             {s.kind === 'idea' && i !== active && <span className="ml-auto min-w-0 truncate pl-2 text-[10px] font-normal text-violet-600">{s.hint}</span>}
           </span>
           {s.hint && i === active && <span className="text-[11px] text-blue-100">{s.hint}</span>}

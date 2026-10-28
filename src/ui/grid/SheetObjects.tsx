@@ -12,7 +12,7 @@ import { distinctValues } from '../../engine/query';
 import { newId, rangeToA1, parseRange, colToLetters } from '../../engine/address';
 import { isDateFormat } from '../../engine/format';
 import { currentRegion, getStyle, usedExtent, DEFAULT_COL_WIDTH, DEFAULT_ROW_HEIGHT } from '../../engine/workbook';
-import { shapePath, slicerValues, timelinePeriods, slicerSource, sparkGeometry, sparkValues, planSparklines, type TimelineLevel } from '../../engine/objects';
+import { shapePath, slicerValues, timelinePeriods, slicerSource, sparkGeometry, sparkValues, planSparklines, type SparkMark, type TimelineLevel } from '../../engine/objects';
 import { displayText } from './geometry';
 import { panesFor, toolbarTop, toolbarRight, placeInView, type ObjPane } from './objectPanes';
 import { Modal, Btn, TextInput, Field, Select, Checkbox, cx } from '../common';
@@ -565,13 +565,24 @@ export function SparklineSvg({ sp, w, h, value }: { sp: Sparkline; w: number; h:
   const vals = sparkValues(sp, value);
   const geo = sparkGeometry(sp.type, vals, w, h, 3);
   const color = sp.color ?? '#2f5597';
-  const markColor = (k: string) => (k === 'high' && sp.high ? '#00b050' : k === 'low' && sp.low ? '#c00000' : k === 'negative' ? '#c00000' : color);
+  const firstI = vals.findIndex(v => v !== null);
+  let lastI = -1;
+  for (let i = vals.length - 1; i >= 0; i--) if (vals[i] !== null) { lastI = i; break; }
+  // the points Excel's Sparkline > Show options pick out, in its default colours
+  const special = (m: SparkMark): string | null =>
+    (sp.high && m.kind === 'high') ? '#00b050'
+      : (sp.low && m.kind === 'low') ? '#c00000'
+        : (sp.first && m.i === firstI) ? '#7030a0'
+          : (sp.last && m.i === lastI) ? '#ed7d31'
+            : (m.v < 0 && (sp.negative || sp.type !== 'line')) ? '#c00000'
+              : null;
   return (
     <svg className="pointer-events-none absolute inset-0" width={w} height={h} aria-hidden="true">
+      {sp.axis && geo.zeroY !== undefined && <line x1={2} x2={w - 2} y1={geo.zeroY} y2={geo.zeroY} stroke="#64748b" strokeWidth={0.75} />}
       {geo.path && <path d={geo.path} fill="none" stroke={color} strokeWidth={1.4} strokeLinejoin="round" />}
       {sp.type === 'line'
-        ? geo.marks.filter(m => sp.markers || (sp.high && m.kind === 'high') || (sp.low && m.kind === 'low')).map((m, i) => <circle key={i} cx={m.x} cy={m.y} r={2} fill={markColor(m.kind)} />)
-        : geo.marks.map((m, i) => <rect key={i} x={m.x} y={m.y} width={Math.max(1, m.w)} height={m.h} fill={markColor(m.kind)} />)}
+        ? geo.marks.filter(m => sp.markers || special(m)).map((m, i) => <circle key={i} cx={m.x} cy={m.y} r={2} fill={special(m) ?? color} />)
+        : geo.marks.map((m, i) => <rect key={i} x={m.x} y={m.y} width={Math.max(1, m.w)} height={m.h} fill={special(m) ?? color} />)}
     </svg>
   );
 }
