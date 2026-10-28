@@ -181,6 +181,10 @@ export function readSparklines(sheetXml: string, sheetName: string): { sparkline
       if (attrOf(head, 'high') === '1') s.high = true;
       if (attrOf(head, 'low') === '1') s.low = true;
       if (attrOf(head, 'markers') === '1') s.markers = true;
+      if (attrOf(head, 'first') === '1') s.first = true;
+      if (attrOf(head, 'last') === '1') s.last = true;
+      if (attrOf(head, 'negative') === '1' && type === 'line') s.negative = true;
+      if (attrOf(head, 'displayXAxis') === '1') s.axis = true;
       out.push(s);
     }
   }
