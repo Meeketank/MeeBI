@@ -2,6 +2,7 @@ import { useStore } from '../../store/store';
 import { workbookContext } from '../taskPlan/context';
 import { executeTaskPlan } from '../taskPlan/execute';
 import { selectSchema } from './retrieval';
+import { reviewGroundedAnswer } from './grounding';
 import { CHAT_LIMITS, observationFor, parseTurnAction, readOnlyPlan, type ChatTurnResponse, type Observation, type TurnAction } from './conversation';
 import type { AIHistoryTurn } from './protocol';
 import type { TaskPlan } from '../taskPlan/contracts';
@@ -34,8 +35,14 @@ export async function converseWithAI(
     const body=await response.json() as ChatTurnResponse;
     if(body.status!=='ok')throw Error(body.reason);
     const action:TurnAction=parseTurnAction(body.action,picked.context);
-    if(action.kind==='answer')
+    if(action.kind==='answer'){
+      const check=reviewGroundedAnswer(action.text,observations.map(o=>o.summary));
+      if(!check.accepted){
+        return {message:'I could not verify all the statements in the generated answer. Review the source evidence below or ask a more specific question. '+check.issues.slice(0,3).join(' '),
+          observations,incomplete:true};
+      }
       return {message:action.text,observations};
+    }
     if(action.kind==='clarify')
       return {message:action.question,observations,clarifying:true};
     if(action.kind==='proposal'){
