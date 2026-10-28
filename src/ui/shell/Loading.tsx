@@ -37,6 +37,11 @@ export function LoadingScreen() {
         <p className="mt-3 text-xs leading-5 text-slate-500">
           {secs >= 3 ? `${secs} seconds so far. ` : ''}{loading.note ?? 'Processing in the background. Please wait while data and visual elements are safely prepared.'}
         </p>
+        {loading.cancel && (
+          <div className="mt-4 flex justify-end">
+            <button type="button" className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50" onClick={loading.cancel}>Cancel</button>
+          </div>
+        )}
       </div>
     </div>
   );

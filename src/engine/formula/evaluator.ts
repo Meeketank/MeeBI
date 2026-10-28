@@ -10,8 +10,9 @@ export class Matrix {
   get h() { return this.rows.length; }
   get w() { return this.rows[0]?.length ?? 0; }
   get(r: number, c: number): Value { return this.rows[r]?.[c] ?? null; }
-  *values(): Generator<Value> { for (const row of this.rows) for (const v of row) yield v; }
-  flat(): Value[] { const o: Value[] = []; for (const row of this.rows) for (const v of row) o.push(v); return o; }
+  /** every value, row by row (an array: a generator here made SUM over a range several times slower) */
+  values(): Value[] { return this.flat(); }
+  flat(): Value[] { if (this.rows.length === 1) return this.rows[0].slice(); const o: Value[] = []; for (const row of this.rows) for (const v of row) o.push(v); return o; }
   static col(vals: Value[]) { return new Matrix(vals.map(v => [v])); }
   static row(vals: Value[]) { return new Matrix([vals]); }
 }
@@ -45,6 +46,8 @@ export interface EvalContext {
     raw(sheet: string | undefined, r: number, c: number): unknown;   // cell content as typed
     colWidth(sheet: string | undefined, c: number): number;          // in characters
     format(sheet: string | undefined, r: number, c: number): string | undefined;
+    /** Whether a row is hidden: by hand (Hide rows) or by the sheet's filter. SUBTOTAL and AGGREGATE skip them. */
+    rowHidden?(sheet: string | undefined, r: number): { manual: boolean; filtered: boolean };
   };
   /** Exchange rates stored with the workbook (FXRATE, FXCONVERT). */
   fx?(): import('../types').FxRates | undefined;

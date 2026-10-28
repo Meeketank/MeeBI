@@ -36,6 +36,8 @@ Current limitations: this is a deterministic diagnostic intent, not general lang
 | Keyboard and accessibility | `ui/grid/appKeys.ts`, `ui/shell/CommandPalette.tsx`, `engine/accessibility.ts` | Audit existing shortcuts before adding more. Test grid/editor/modal focus, selection, undo/redo, clipboard, Escape and Enter/Shift+Enter, IME and screen-reader paths. Expose a searchable shortcut reference from one registry. |
 | Collaboration and connectors | Existing connector and desktop bridge modules | Verify each connector's authentication, refresh, permissions and error recovery. Treat shared editing, identity, access control and conflict resolution as separate architectural work, not assumed consequences of workbook export. |
 
+Measured limits and the tested compatibility status of each area are kept in [compatibility-and-limits.md](compatibility-and-limits.md).
+
 ## Delivery order
 
 1. Merge verified diagnostic fixes and establish CI. Record failures with reproductions.

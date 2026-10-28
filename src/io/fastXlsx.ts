@@ -6,6 +6,7 @@
 // rather than once per cell. Files it can't read faithfully (formulas, macros)
 // return null and go through the general reader instead.
 
+import { charsToPx, ptToPx } from './xlsxUnits';
 import JSZip from 'jszip';
 import { checkArchive } from '../security/limits';
 import type { Raw, Sheet, CellStyle, NamedRange } from '../engine/types';
@@ -191,7 +192,7 @@ export async function readBigXlsx(buf: Uint8Array, looks: (stylesXml: string | n
         r = rr ? +rr - 1 : r + 1;
         nextC = 0;
         if (/ hidden="(1|true)"/.test(tag)) sheet.hiddenRows[r] = true;
-        if (/ customHeight="(1|true)"/.test(tag)) { const ht = attr(tag, 'ht'); if (ht) sheet.rowHeights[r] = Math.max(16, Math.round(+ht * 1.33 * 1.1)); }
+        if (/ customHeight="(1|true)"/.test(tag)) { const ht = attr(tag, 'ht'); if (ht) sheet.rowHeights[r] = ptToPx(+ht); }
         i = gt + 1;
         continue;
       }
@@ -276,7 +277,7 @@ export async function readBigXlsx(buf: Uint8Array, looks: (stylesXml: string | n
       const lo = +(attr(m[0], 'min') ?? 0) - 1, hi = Math.min(+(attr(m[0], 'max') ?? 0) - 1, lo + 200);
       const w = attr(m[0], 'width'), hidden = /hidden="(1|true)"/.test(m[0]), custom = /customWidth="(1|true)"/.test(m[0]);
       for (let c = lo; c <= hi && c >= 0; c++) {
-        if (w && custom) sheet.colWidths[c] = Math.max(20, Math.round((+w * 7 + 5) * 1.1));
+        if (w && custom) sheet.colWidths[c] = charsToPx(+w);
         if (hidden) sheet.hiddenCols[c] = true;
       }
     }

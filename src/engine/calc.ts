@@ -15,6 +15,7 @@ import { isDateFormat } from './format';
 import { shownHeading } from './workbook';
 import { bigFormulaCall } from './bigFormulas';
 import { getTrainedFormulas } from '../io/persist';
+import { filterHiddenRows } from '../ui/grid/geometry';
 
 const COLS = 20000;
 const K = (r: number, c: number) => r * COLS + c;
@@ -27,7 +28,37 @@ const splitFk = (f: FKey): [string, number] => { const i = f.lastIndexOf('|'); r
 
 interface Deps { cells: FKey[]; ranges: { sid: string; range: Range }[]; volatile: boolean }
 
+/** Formula results, kept per sheet under a number for the cell, so reading a big range of results
+ *  does not build and hash a text key per cell. */
+class Results {
+  private bySheet = new Map<string, Map<number, Value>>();
+  sheet(sid: string): Map<number, Value> | undefined { return this.bySheet.get(sid); }
+  at(sid: string, k: number): Value | undefined { return this.bySheet.get(sid)?.get(k); }
+  get(f: FKey): Value | undefined { const [sid, k] = splitFk(f); return this.at(sid, k); }
+  has(f: FKey): boolean { return this.get(f) !== undefined; }
+  set(f: FKey, v: Value) { const [sid, k] = splitFk(f); this.setAt(sid, k, v); }
+  setAt(sid: string, k: number, v: Value) {
+    let m = this.bySheet.get(sid);
+    if (!m) { m = new Map(); this.bySheet.set(sid, m); }
+    m.set(k, v);
+  }
+  delete(f: FKey) { const [sid, k] = splitFk(f); this.bySheet.get(sid)?.delete(k); }
+  clear() { this.bySheet.clear(); }
+}
+
 const VOLATILE = new Set(['NOW', 'TODAY', 'RAND', 'RANDBETWEEN', 'RANDARRAY', 'INDIRECT', 'OFFSET', 'CELL', 'INFO']);
+
+/** What a parsed formula calls that the engine treats specially, found once per formula text. */
+interface AstFlags { volatile: boolean; py: boolean; visibility: boolean; blank: boolean }
+const flagCache = new WeakMap<Node, AstFlags>();
+function astFlags(n: Node): AstFlags {
+  let f = flagCache.get(n);
+  if (!f) {
+    f = { volatile: hasVolatile(n), py: callsFn(n, 'PY'), visibility: callsFn(n, 'SUBTOTAL') || callsFn(n, 'AGGREGATE'), blank: callsFn(n, 'BLANK') };
+    flagCache.set(n, f);
+  }
+  return f;
+}
 
 const astCache = new Map<string, Node | FormulaSyntaxError>();
 export function parseCached(formula: string): Node | FormulaSyntaxError {
@@ -68,16 +99,25 @@ export class CalcEngine {
   private sheets = new Map<string, Sheet>();
   private sheetByName = new Map<string, Sheet>();
   private tableByName = new Map<string, Table>();
-  private values = new Map<FKey, Value>();            // formula results (anchor value)
+  private values = new Results();                      // formula results (anchor value)
   private spills = new Map<FKey, Matrix>();           // anchor → spilled matrix
   private spillCover = new Map<FKey, FKey>();         // covered cell → anchor
   private blocked = new Map<FKey, Range>();           // anchors showing #SPILL! → wanted region
   private deps = new Map<FKey, Deps>();
-  private cellDeps = new Map<FKey, Set<FKey>>();
+  /** formulas that read each cell: one formula held as itself, more as a Set (most cells are read by one, and a Set each costs memory) */
+  private cellDeps = new Map<FKey, FKey | Set<FKey>>();
   private rangeDeps = new Map<FKey, { sid: string; range: Range }[]>();
   private volatile = new Set<FKey>();
   /** formulas that run Python (=PY): worked out again when a Python answer comes in */
   private python = new Set<FKey>();
+  /** formulas that skip hidden or filtered rows (SUBTOTAL, AGGREGATE): worked out again when rows are hidden or shown */
+  private visibility = new Set<FKey>();
+  /** ranges of plain values (no formulas) already read since the workbook last changed: a lookup
+   *  column read by every row of a big sheet is built once. Cleared on every change and whenever a
+   *  spill appears or goes (a spill can fill blank cells in a range). */
+  private rangeCache = new Map<string, Matrix>();
+  /** rows each sheet's filter hides, found when a formula first asks (cleared on every change) */
+  private filterHidden = new Map<string, Set<number>>();
   private computing = new Set<FKey>();
   private depStack: Deps[] = [];
   private inSpillPass = false;
@@ -113,8 +153,7 @@ export class CalcEngine {
       if (isFormula(raw) && this.sandbox.affected.has(key)) return this.computeScratch(sheet, r, c, raw as string, key);
     }
     if (isFormula(raw)) {
-      const key = fk(sid, K(r, c));
-      const v = this.values.get(key);
+      const v = this.values.at(sid, K(r, c));
       if (v !== undefined) return v;
       return this.compute(sheet, r, c, raw as string);
     }
@@ -258,7 +297,7 @@ export class CalcEngine {
   }
 
   dependentsOf(sid: string, r: number, c: number): { sid: string; r: number; c: number }[] {
-    const out = new Set<FKey>(this.cellDeps.get(fk(sid, K(r, c))) ?? []);
+    const out = new Set<FKey>(this.readersOf(fk(sid, K(r, c))));
     for (const [f, list] of this.rangeDeps) if (list.some(x => x.sid === sid && inRange(x.range, r, c))) out.add(f);
     return [...out].map(f => { const [s, k] = splitFk(f); return { sid: s, r: KR(k), c: KC(k) }; });
   }
@@ -294,6 +333,9 @@ export class CalcEngine {
       prev.sheets.some((s, i) => s.id !== next.sheets[i].id || s.name !== next.sheets[i].name);
     if (structural) { this.fullRecalc(next); return; }
 
+    this.filterHidden.clear();
+    // hiding rows or changing the filter changes what SUBTOTAL and AGGREGATE add up
+    const shown = next.sheets.some((b, i) => { const a = prev.sheets[i]; return a !== b && (a.hiddenRows !== b.hiddenRows || a.filter !== b.filter); });
     const changed: FKey[] = [];
     for (let i = 0; i < next.sheets.length; i++) {
       const a = prev.sheets[i], b = next.sheets[i];
@@ -312,7 +354,7 @@ export class CalcEngine {
     }
     this.setWorkbook(next);
     if (changed.length > 200_000) { this.fullRecalc(next); return; }
-    this.recalc(changed);
+    this.recalc(changed, shown ? [...this.visibility] : []);
   }
 
   get volatileCount() { return this.volatile.size; }
@@ -336,6 +378,7 @@ export class CalcEngine {
     this.setWorkbook(wb);
     this.values.clear(); this.spills.clear(); this.spillCover.clear(); this.blocked.clear();
     this.deps.clear(); this.cellDeps.clear(); this.rangeDeps.clear(); this.volatile.clear(); this.python.clear();
+    this.visibility.clear(); this.filterHidden.clear();
     this.cycleCells.clear();
     const all: FKey[] = [];
     for (const s of wb.sheets) {
@@ -346,17 +389,32 @@ export class CalcEngine {
 
   // ── Internals ───────────────────────────────────────────────────────────
 
+  /** Rows the sheet's AutoFilter hides. */
+  private filteredRows(s: Sheet): Set<number> {
+    let set = this.filterHidden.get(s.id);
+    if (!set) {
+      set = s.filter && Object.keys(s.filter.criteria).length ? filterHiddenRows(s, (r, c) => this.getValue(s.id, r, c)) : new Set<number>();
+      this.filterHidden.set(s.id, set);
+    }
+    return set;
+  }
+
   private setWorkbook(wb: Workbook) {
     this.wb = wb;
+    this.rangeCache.clear();
     this.sheets.clear(); this.sheetByName.clear(); this.tableByName.clear();
     for (const s of wb.sheets) { this.sheets.set(s.id, s); this.sheetByName.set(s.name.toLowerCase(), s); }
     for (const t of wb.tables) this.tableByName.set(t.name.toLowerCase(), t);
   }
 
+  private readersOf(f: FKey): FKey[] {
+    const s = this.cellDeps.get(f);
+    return s === undefined ? [] : s instanceof Set ? [...s] : [s];
+  }
+
   private dependentsOfKey(f: FKey): FKey[] {
     const out: FKey[] = [];
-    const s = this.cellDeps.get(f);
-    if (s) out.push(...s);
+    out.push(...this.readersOf(f));
     const [sid, k] = splitFk(f);
     const r = KR(k), c = KC(k);
     for (const [dep, list] of this.rangeDeps) {
@@ -375,12 +433,17 @@ export class CalcEngine {
     this.blocked.delete(f);
     const d = this.deps.get(f);
     if (d) {
-      for (const c of d.cells) this.cellDeps.get(c)?.delete(f);
+      for (const c of d.cells) {
+        const s = this.cellDeps.get(c);
+        if (s === f) this.cellDeps.delete(c);
+        else if (s instanceof Set) s.delete(f);
+      }
       this.deps.delete(f);
     }
     this.rangeDeps.delete(f);
     this.volatile.delete(f);
     this.python.delete(f);
+    this.visibility.delete(f);
     const m = this.spills.get(f);
     const freed: FKey[] = [];
     if (m) {
@@ -391,6 +454,7 @@ export class CalcEngine {
         if (this.spillCover.get(ck) === f) { this.spillCover.delete(ck); freed.push(ck); }
       }
       this.spills.delete(f);
+      this.rangeCache.clear();
     }
     return freed;
   }
@@ -500,6 +564,8 @@ export class CalcEngine {
       try {
         const res = evaluate(ast, this.makeCtx(sheet, r, c), registry);
         result = this.place(sheet, r, c, key, res);
+        // like Excel, a formula that ends on an empty cell shows 0 (=A2 with A2 empty); BLANK() asks for a blank
+        if (result === null && !astFlags(ast).blank) result = 0;
       } catch (e) {
         if (e instanceof CellError) result = e;
         else if (e instanceof RangeError) result = new CellError('#CALC!', 'Formula chain too deep');
@@ -508,19 +574,22 @@ export class CalcEngine {
         this.depStack.pop();
         this.computing.delete(key);
       }
-      if (deps.volatile || hasVolatile(ast)) { deps.volatile = true; this.volatile.add(key); }
-      if (callsFn(ast, 'PY')) this.python.add(key);
+      const flags = astFlags(ast);
+      if (deps.volatile || flags.volatile) { deps.volatile = true; this.volatile.add(key); }
+      if (flags.py) this.python.add(key);
+      if (flags.visibility) this.visibility.add(key);
     }
     this.sandbox = sb;
     // register dependencies
     this.deps.set(key, deps);
     for (const cell of deps.cells) {
-      let s = this.cellDeps.get(cell);
-      if (!s) { s = new Set(); this.cellDeps.set(cell, s); }
-      s.add(key);
+      const s = this.cellDeps.get(cell);
+      if (s === undefined) this.cellDeps.set(cell, key);
+      else if (s instanceof Set) s.add(key);
+      else if (s !== key) this.cellDeps.set(cell, new Set([s, key]));
     }
     if (deps.ranges.length) this.rangeDeps.set(key, deps.ranges);
-    this.values.set(key, result);
+    this.values.setAt(sheet.id, K(r, c), result);
     return result;
   }
 
@@ -542,6 +611,7 @@ export class CalcEngine {
       }
     }
     this.spills.set(key, res);
+    this.rangeCache.clear();
     for (let rr = r; rr <= region.r2; rr++) for (let cc = c; cc <= region.c2; cc++) {
       if (rr === r && cc === c) continue;
       this.spillCover.set(fk(sheet.id, K(rr, cc)), key);
@@ -567,6 +637,7 @@ export class CalcEngine {
       try {
         const res = evaluate(ast, this.makeCtx(sheet, r, c), registry);
         result = isLambda(res) ? new CellError('#CALC!') : res instanceof Matrix ? (res.h && res.w ? res.rows[0][0] : new CellError('#CALC!')) : res;
+        if (result === null && !astFlags(ast).blank) result = 0;
       } catch (e) {
         result = e instanceof CellError ? e : e instanceof RangeError ? new CellError('#CALC!', 'Formula chain too deep') : new CellError('#VALUE!', String(e));
       } finally { sb.computing.delete(key); }
@@ -636,17 +707,34 @@ export class CalcEngine {
       if (clipped.r1 === clipped.r2 && clipped.c1 === clipped.c2) deps.cells.push(fk(sheet.id, K(clipped.r1, clipped.c1)));
       else deps.ranges.push({ sid: sheet.id, range: range });
     }
+    const cells = (clipped.r2 - clipped.r1 + 1) * (clipped.c2 - clipped.c1 + 1);
+    const cacheKey = cells >= 64 && !this.sandbox && !bigTable ? `${sheet.id}|${clipped.r1}|${clipped.c1}|${clipped.r2}|${clipped.c2}` : null;
+    if (cacheKey) {
+      const hit = this.rangeCache.get(cacheKey);
+      if (hit) return new Matrix(hit.rows, hit.origin);
+    }
+    let plain = true;
     const rows: Value[][] = [];
+    const results = this.values.sheet(sheet.id);
     for (let rr = clipped.r1; rr <= clipped.r2; rr++) {
       const row: Value[] = new Array(clipped.c2 - clipped.c1 + 1);
       const src = sheet.rows[rr];
       for (let cc = clipped.c1; cc <= clipped.c2; cc++) {
         const raw = src?.[cc] ?? null;
-        row[cc - clipped.c1] = raw === null || raw === '' || isFormula(raw) || this.sandbox ? this.getValue(sheet.id, rr, cc) : raw;
+        let v: Value | undefined;
+        // a formula already worked out: its result straight from the store (the common case in a big column)
+        if (!this.sandbox && typeof raw === 'string' && raw.charCodeAt(0) === 61 /* = */) { v = results?.get(K(rr, cc)); plain = false; }
+        row[cc - clipped.c1] = v !== undefined ? v : raw === null || raw === '' || isFormula(raw) || this.sandbox ? this.getValue(sheet.id, rr, cc) : raw;
       }
       rows.push(row);
     }
-    return new Matrix(rows, { sheet: sheet.name, range: clipped });
+    const m = new Matrix(rows, { sheet: sheet.name, range: clipped });
+    if (cacheKey && plain) {
+      if (this.rangeCache.size > 2000) this.rangeCache.clear();
+      this.rangeCache.set(cacheKey, m);
+      return new Matrix(rows, m.origin);
+    }
+    return m;
   }
 
   private tableAt(sheet: Sheet, r: number, c: number): Table | undefined {
@@ -752,6 +840,10 @@ export class CalcEngine {
         raw: (name, rr, cc) => this.resolveSheet(name, sheet).rows[rr]?.[cc] ?? null,
         colWidth: (name, cc) => Math.round(((this.resolveSheet(name, sheet).colWidths[cc] ?? 100) - 5) / 7),
         format: (name, rr, cc) => { const s = this.resolveSheet(name, sheet); return s.styles[`${rr}:${cc}`]?.nf ?? s.colStyles[cc]?.nf; },
+        rowHidden: (name, rr) => {
+          const s = this.resolveSheet(name, sheet);
+          return { manual: !!s.hiddenRows[rr], filtered: this.filteredRows(s).has(rr) };
+        },
       },
     };
   }

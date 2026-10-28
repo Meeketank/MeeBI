@@ -7,7 +7,7 @@ import { useStore } from '../store/store';
 import type { Automation, AutomationAction, AutomationTrigger, Raw, Value } from '../engine/types';
 import { isError } from '../engine/types';
 import { newId, colToLetters, lettersToCol } from '../engine/address';
-import { describeAutomation, type RunLogEntry } from '../engine/automation';
+import { describeAutomation, describeAction, type RunLogEntry } from '../engine/automation';
 import { dataBlock, matchHeaders } from './block';
 import { runMacro, workbookApi } from './runtime';
 import { isRestricted } from '../security/trust';
@@ -198,9 +198,16 @@ export async function runAutomation(a: Automation, ctx: RunContext): Promise<{ o
     markRun(a.id, true, done.join(', '));
     return { ok: true, message };
   } catch (e) {
-    const message = `${ctx.reason}: ${(e as Error).message}`;
+    // say which step stopped it, what had already happened (it is not undone) and what did not run
+    const failed = a.actions[done.length];
+    const left = a.actions.slice(done.length + 1).map(describeAction);
+    const steps = a.actions.length > 1
+      ? ` Step ${done.length + 1} of ${a.actions.length} (${failed ? describeAction(failed) : 'a step'}) failed.${done.length ? ` Already done: ${done.join(', ')}.` : ''}${left.length ? ` Not run: ${left.join(', ')}.` : ''}`
+      : '';
+    const why = (e as Error).message;
+    const message = `${ctx.reason}: ${why}${steps && !/[.!?]$/.test(why) ? '.' : ''}${steps}`;
     log.add({ automation: a.id, name: a.name, at: Date.now(), ok: false, message });
-    markRun(a.id, false, (e as Error).message);
+    markRun(a.id, false, message.slice(ctx.reason.length + 2));
     return { ok: false, message };
   } finally {
     running--;
