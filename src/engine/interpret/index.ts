@@ -87,7 +87,9 @@ export function schemaOf(model: Model): Schema {
  * Read any request against the open workbook. With no model (only the outline of a workbook) the
  * same reading runs on names and types, without values.
  */
-export function interpret(request: string, model?: Model, ctx?: WorkbookContext): Interpretation {
+export interface InterpretOptions { /** the request before this one, so a follow-up keeps what still applies */ previous?: Interpretation }
+export function interpret(request: string, model?: Model, ctx?: WorkbookContext, opts: InterpretOptions = {}): Interpretation {
+  void opts;
   const context = ctx ?? (model ? workbookContext(model) : undefined);
   const schema = model ? schemaOf(model) : context ? Schema.fromContext(context) : undefined;
   const out: Interpretation = { readings: [], clarifications: [], plan: { version: 1, summary: 'Interpreted request', clarifications: [], steps: [] } };

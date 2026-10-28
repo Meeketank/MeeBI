@@ -805,6 +805,8 @@ export interface Workbook {
   customFormulas?: CustomFormula[];
   /** What each imported file kept: one compatibility report per import (newest last) */
   importReports?: import('../io/compat').CompatReport[];
+  /** Business definitions: grain, keys, units, dates, blanks, aggregation rules, metrics and vocabulary (see engine/definitions) */
+  definitions?: import('./definitions/types').BusinessDefinitions;
   version: number;          // file format version
 }
 
