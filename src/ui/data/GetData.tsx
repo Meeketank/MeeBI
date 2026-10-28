@@ -2,7 +2,7 @@
 // editor, where the user shapes the data before it lands in a sheet.
 
 import { useEffect, useRef, useState } from 'react';
-import { Database, FileSpreadsheet, FolderOpen, Globe, Braces, Webhook, HardDrive, Table2, Plus, X, Monitor, KeyRound, ChevronLeft, Search, RefreshCw, Pencil, Trash2, FileCode2, Link2, Share2, FileText } from 'lucide-react';
+import { Database, FileSpreadsheet, FolderOpen, Globe, Braces, Webhook, HardDrive, Table2, Plus, X, Monitor, KeyRound, ChevronLeft, Search, RefreshCw, Pencil, Trash2, FileCode2, Link2, Share2, FileText, Copy } from 'lucide-react';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { Modal, Btn, Select, TextInput, Field, Checkbox, cx } from '../common';
@@ -401,6 +401,7 @@ export function QueriesDialog({ onClose }: { onClose: () => void }) {
                 </div>
                 <Btn size="sm" disabled={!!busy} onClick={() => void run(q.id)}><RefreshCw className={cx('h-3.5 w-3.5', busy === q.id && 'animate-spin')} />{q.loadedAt ? 'Refresh' : 'Load'}</Btn>
                 <Btn size="sm" variant="ghost" onClick={() => { onClose(); setTimeout(() => openQueryEditor(q), 0); }}><Pencil className="h-3.5 w-3.5" />Edit</Btn>
+                <Btn size="sm" variant="ghost" title="A copy with the same source and steps, loaded into its own table" onClick={() => { onClose(); setTimeout(() => openQueryEditor({ ...newQuery(`${q.name} copy`, q.source), steps: q.steps.map(s => ({ ...s })), incremental: q.incremental && { column: q.incremental.column } }), 0); }}><Copy className="h-3.5 w-3.5" />Duplicate</Btn>
                 <button type="button" title="Delete query (the table stays)" onClick={async () => { if (await askConfirm(`Delete query ${q.name}?`, 'The table it loaded stays in the workbook. It just will not refresh any more.')) useStore.getState().deleteQuery(q.id); }} className="rounded p-1 text-slate-400 hover:text-red-600"><Trash2 className="h-4 w-4" /></button>
               </li>
             );
