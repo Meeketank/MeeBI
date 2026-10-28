@@ -1,3 +1,4 @@
+import { reviewWritePolicy } from './policy';
 import { aiRequestHeaders } from './access';
 import { useStore } from '../../store/store';
 import { workbookContext } from '../taskPlan/context';
@@ -52,6 +53,8 @@ export async function converseWithAI(
       return {message:action.question,observations,clarifying:true};
     if(action.kind==='proposal'){
       // Never auto execute even if the model called it a read-only operation.
+      const decision=reviewWritePolicy(request,action.plan);
+      if(!decision.allowed)return {message:decision.reason||'Please clarify whether you want to edit the workbook.',observations,clarifying:true};
       return {message:action.plan.summary,observations,proposal:action.plan};
     }
     const fingerprint=JSON.stringify(action);
