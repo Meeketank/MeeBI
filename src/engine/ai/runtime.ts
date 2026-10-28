@@ -17,6 +17,7 @@ export interface ChatAnswer {
   incomplete?:boolean;
   lastQuery?:TaskQuery;
   lastProfile?:{table:string;columns:string[]};
+  citations?:string[];
 }
 export type AgentProgress = (message:string)=>void;
 
@@ -41,12 +42,18 @@ export async function converseWithAI(
     if(body.status!=='ok')throw Error(body.reason);
     const action:TurnAction=parseTurnAction(body.action,picked.context);
     if(action.kind==='answer'){
-      const check=reviewGroundedAnswer(action.text,observations.map(o=>o.summary));
-      if(!check.accepted){
-        return {message:'I could not verify all the statements in the generated answer. Review the source evidence below or ask a more specific question. '+check.issues.slice(0,3).join(' '),
-          observations,incomplete:true};
-      }
-      return {message:action.text,observations,
+      const references=action.citations??[];
+      const unknown=references.filter(id=>id!=='schema'&&!observations.some(o=>o.id===id));
+      if(unknown.length)
+        return {message:'The model cited evidence that was never produced by MeeBI. Please retry the question.',observations,incomplete:true};
+      if(observations.length && !references.some(id=>observations.some(o=>o.id===id)))
+        return {message:'The model answered without citing its calculations. I will not present that answer as verified. The actual tool evidence is available below.',observations,incomplete:true};
+      const cited=observations.filter(o=>references.includes(o.id));
+      const check=reviewGroundedAnswer(action.text,cited.map(o=>o.summary));
+      if(!check.accepted)
+        return {message:'I could not verify all statements in this generated answer: '+check.issues.slice(0,3).join(' ')+' Review the source calculations below.',
+          observations,incomplete:true,citations:references};
+      return {message:action.text,observations,citations:references,
         ...(lastRead?.kind==='query'?{lastQuery:lastRead.query}:lastRead?.kind==='profile'?{lastProfile:{table:lastRead.table,columns:lastRead.columns}}:{})};
     }
     if(action.kind==='clarify')
