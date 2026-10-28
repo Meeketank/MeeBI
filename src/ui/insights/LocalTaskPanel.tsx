@@ -7,6 +7,7 @@ import type { TaskRun, TaskStep, WorkbookContext } from '../../engine/taskPlan/c
 import type { Workbook } from '../../engine/types';
 import { describeAction } from '../../engine/prepBrief';
 import { Btn } from '../common';
+import { requestAIPlan } from '../../engine/ai/client';
 
 function stepText(s: TaskStep): string {
   if (s.kind === 'prepare') return describeAction(s.action);
@@ -37,13 +38,32 @@ export function LocalTaskPanel({ initial }: { initial?: string }) {
   const [result, setResult] = useState<TaskRun | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [source, setSource] = useState<'local' | 'online'>('local');
   const [undone, setUndone] = useState(false);
   const preview = (request = text) => {
+    setSource('local');
     setError(''); setResult(null); setProposal(null); setUndone(false);
     try {
       const state = useStore.getState(), context = workbookContext(state.model);
       setProposal({ read: interpret(request, state.model, context), context, workbook: state.wb });
     } catch (e) { setError((e as Error).message); }
+  };
+
+  const previewOnline = async () => {
+    setError(''); setResult(null); setProposal(null); setUndone(false); setBusy(true);
+    try {
+      const state = useStore.getState(), context = workbookContext(state.model);
+      const workbook = state.wb;
+      const plan = await requestAIPlan(text, context);
+      if (useStore.getState().wb !== workbook) throw new Error('Workbook changed during planning. Try again.');
+      setSource('online');
+      setProposal({ read: {
+        readings: [{ said: text, intent: 'question', meaning: plan.summary }],
+        clarifications: plan.clarifications.map(question => ({ question, choices: [] })),
+        plan,
+      }, context, workbook });
+    } catch (e) { setError((e as Error).message); }
+    finally { setBusy(false); }
   };
   const choose = (c: Choice) => {
     if (!proposal) return;
@@ -60,13 +80,13 @@ export function LocalTaskPanel({ initial }: { initial?: string }) {
   const undo = () => { useStore.getState().undo(); setUndone(true); };
   const plan = proposal?.read.plan;
   return <div className="space-y-3 text-sm">
-    <p>Requests are understood inside MeeBI. No AI service, model download or API key is used. MeeBI shows what it understood and asks when a word could mean more than one thing. Nothing changes until you run the plan, and the whole run is one undo step.</p>
+    <p>Preview with built-in understanding, or use MeeBI's optional online AI model for natural English and complex planning. The online option sends the request and workbook schema (not cell values) to the configured inference service. Every action is validated and requires your approval before execution.</p>
     <textarea aria-label="Instructions" className="min-h-32 w-full rounded border p-3" value={text} disabled={busy} onChange={e => { setText(e.target.value); setProposal(null); }} placeholder="Load Orders; rename table Sales. Set Revenue to Decimal. Total sales by region as a bar chart." />
-    <Btn onClick={() => preview()} disabled={busy || !text.trim()}>Preview</Btn>
+    <div className="flex flex-wrap gap-2"><Btn onClick={() => preview()} disabled={busy || !text.trim()}>Preview locally</Btn><Btn onClick={() => void previewOnline()} disabled={busy || !text.trim()}>Understand with online AI</Btn></div>
     {error && <p role="alert">{error}</p>}
     {proposal && plan && <div className="space-y-2">
       <div>
-        <p className="text-xs font-semibold uppercase tracking-wide text-slate-600">What MeeBI understood</p>
+        <p className="text-xs font-semibold uppercase tracking-wide text-slate-600">What MeeBI understood ({source === 'online' ? 'online AI proposal' : 'built-in interpreter'})</p>
         <ul className="mt-1 space-y-1">{proposal.read.readings.map((r, i) => <li key={i}><span className="text-slate-500">{r.said}</span>{' → '}{r.meaning}</li>)}</ul>
       </div>
       {proposal.read.clarifications.map((q, i) => <div key={i} className="rounded bg-amber-50 p-2">
