@@ -1,3 +1,4 @@
+import { aiRequestHeaders } from './access';
 import { useStore } from '../../store/store';
 import { workbookContext } from '../taskPlan/context';
 import { executeTaskPlan } from '../taskPlan/execute';
@@ -32,7 +33,7 @@ export async function converseWithAI(
     if(signal?.aborted)throw Error('AI conversation cancelled.');
     if(useStore.getState().wb!==identity)throw Error('Workbook changed while AI was working. Please retry.');
     progress?.(round?'Reviewing verified results…':'Understanding your question…');
-    const response=await fetch('/api/ai-chat',{method:'POST',headers:{'content-type':'application/json'},
+    const response=await fetch('/api/ai-chat',{method:'POST',headers:aiRequestHeaders(),
       signal,body:JSON.stringify({request,context:picked.context,
         history:history.slice(-CHAT_LIMITS.maxHistory),observations})});
     const body=await response.json() as ChatTurnResponse;
