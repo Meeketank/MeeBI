@@ -13,6 +13,7 @@ export function workbookContext(model: Model): WorkbookContext {
   });
   return {
     workbookId: model.wb.id, tables: out, relationships: model.wb.relationships.map(r => ({ fromTable: tables.find(t => t.id === r.fromTable)?.name ?? r.fromTable, fromColumn: r.fromColumn, toTable: tables.find(t => t.id === r.toTable)?.name ?? r.toTable, toColumn: r.toColumn, active: r.active })), sheets: model.wb.sheets.map(s => s.name),
+    sheetColumns: Object.fromEntries(model.wb.sheets.filter(s => !tables.some(t => t.sheetId === s.id)).map(s => [s.name, (s.rows[0] ?? []).filter((v): v is string => typeof v === 'string' && v.trim().length > 0).map(v => v.trim())]).filter(([, c]) => (c as string[]).length)),
     measures: model.wb.measures.map(m => ({ name: m.name, table: tables.find(t => t.id === m.tableId)?.name ?? '', formula: m.formula })),
   };
 }

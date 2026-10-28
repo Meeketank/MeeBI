@@ -99,7 +99,7 @@ export async function importBigSpreadsheet(buf: Uint8Array, dateOrder: 'dmy' | '
       applyProtection(sheet, ex);
       const dvs = parseValidations(outside);
       if (dvs.length) sheet.validations = dvs;
-      const sparks = parseSparklines(outside, sheet.name, () => newId('sp'));
+      const sparks = readSparklines(outside, sheet.name).sparklines;
       if (sparks.length) sheet.sparklines = sparks;
     }
     applyPrintNames(sheet, fast.printNames, fast.sheets.indexOf(sheet));
@@ -604,9 +604,9 @@ export function importSpreadsheet(buf: Uint8Array, dateOrder: 'dmy' | 'mdy' = 'd
       for (const st of Object.values(sheet.styles)) { if (Object.keys(st).some(k => k !== 'nf')) facts.styled++; if (st.nf) facts.numFormats++; }
       if (/<sheetView\b[^>]*showGridLines="(0|false)"/.test(sheetXml)) sheet.showGridlines = false;
       const sparks = readSparklines(sheetXml, sname);
-      // parseSparklines (below) also keeps each sparkline's options; this reader adds what the compatibility report counts
-      const full = parseSparklines(sheetXml, sheet.name, () => newId('sp'));
-      if (full.length || sparks.sparklines.length) sheet.sparklines = full.length ? full : sparks.sparklines;
+      // the richer reader keeps each group's options (colours, markers, axes); the other only counts for the report
+      const withOptions = parseSparklines(sheetXml, sheet.name, () => newId('sp'));
+      if (withOptions.length || sparks.sparklines.length) sheet.sparklines = withOptions.length ? withOptions : sparks.sparklines;
       rb.add('objects', 'preserved', 'Sparklines', { count: sparks.sparklines.length, where: [name] });
       rb.add('objects', 'skipped', 'Sparklines drawn from another sheet', { count: sparks.elsewhere, detail: 'A sparkline here reads numbers on its own sheet.', where: [name] });
       for (const k of condFormatKinds(sheetXml)) if (!READ_CF.has(k.kind)) rb.add('formatting', 'skipped', `Conditional formatting: ${CF_NAME[k.kind] ?? k.kind}`, { count: k.count, detail: 'MeeBI has no rule of this kind, so these rules were left out.', where: [name] });

@@ -20,7 +20,7 @@ export type PrepCheck =
   | { kind: 'datesFallIn'; columns: string[]; month: string };
 
 export type PrepAction =
-  | { kind: 'audit'; mode: 'grain' | 'blanks' | 'identity'; columns?: string[]; expression?: string; tolerance?: number }
+  | { kind: 'audit'; mode: 'grain' | 'blanks' | 'identity'; columns?: string[]; expression?: string; tolerance?: number; /** the grain said in the brief: an entity and a period ("subscription", "month") */ keys?: string[] }
   | { kind: 'load'; source: string }
   | { kind: 'rename'; from?: string; to: string }
   | { kind: 'types'; columns: string; type: ColumnDataType; label: string }
@@ -29,7 +29,7 @@ export type PrepAction =
   | { kind: 'summarize'; columns: string[]; how: ColumnSummarize }
   | { kind: 'text'; columns: string[]; op: TextOp }
   | { kind: 'hierarchy'; levels: string[]; name?: string }
-  | { kind: 'calendar'; on?: string }
+  | { kind: 'calendar'; on?: string; from?: string; to?: string }
   | { kind: 'relate'; a: string; b: string }
   | { kind: 'markDate'; table: string; column?: string }
   | { kind: 'sortBy'; table?: string; column: string; by: string }
@@ -42,6 +42,12 @@ export type PrepAction =
   | { kind: 'unknown'; text: string };
 
 export interface PrepStep { action: PrepAction; said: string }
+
+/** The order steps run in, whatever order a brief says them: tables first, then types, the calendar, relationships and measures, checks last. */
+export const PHASE: Record<PrepAction['kind'], number> = {
+  audit: 8, load: 0, rename: 1, types: 2, remove: 2, removeRows: 2, summarize: 2, text: 2,
+  table: 3, calendar: 4, relate: 4.5, markDate: 4.5, sortBy: 4.5, hierarchy: 4.5, column: 4.8, measure: 5, countAs: 7, check: 8, note: 9, unknown: 9,
+};
 export interface PrepPlan { steps: PrepStep[]; definitions: number }
 
 /** DAX functions that give a table: a definition that starts with one is a calculated table. */
@@ -124,7 +130,7 @@ function findDefinitions(text: string): Found[] {
   const re = /(^|[\n.;:)\]"]|(?<=\S)\s{2,})[ \t]*([A-Za-z%][\w %&#/'-]{0,60}?)[ \t]*(?:\(\s*(calculated\s+columns?|calc(?:ulated)?\s+col(?:umn)?|new\s+column|columns?|measures?|calculated\s+tables?|tables?)\s*\)[ \t]*)?=[ \t]*(?=(?:[A-Za-z_][\w.]*[ \t]*\(|'[^'\n]+'\[|\[|[A-Za-z_][\w]*\[))/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(text))) {
-    const name = m[2].trim();
+    const name = m[2].trim().replace(/^(?:(?:please\s+)?(?:create|add|make|write|define|build)\s+)?(?:a\s+|an\s+|the\s+)?(?:new\s+)?(?:calculated\s+)?(?:measure|column|table)\s+(?:called\s+|named\s+)?/i, '').trim();
     // "the three dates = Date;" is a sentence, not a definition: definitions name things in one to six words
     if (!name || name.split(/\s+/).length > 6 || /^(?:the|a|an|and|or|if|so|where|when|with)\s/i.test(name)) continue;
     const at = m.index + m[0].length;
@@ -155,6 +161,13 @@ const TYPE_WORDS: [RegExp, ColumnDataType, string][] = [
 ];
 const TYPE_ALT = String.raw`date\s*\/\s*time|datetime|dates?|fixed\s+decimal(?:\s+number)?|currency|decimal(?:\s+numbers?)?|whole(?:\s+numbers?)?|integers?|int(?:64)?|percent(?:age)?s?|text|string|true\s*\/\s*false|boolean|numbers?`;
 const typeOf = (w: string) => TYPE_WORDS.find(([re]) => re.test(w.trim()));
+/** The type for these columns. Several offered ("Decimal/Percentage"): a percentage for a % or rate column, else the first. */
+function typeFor(columns: string, said: string): [RegExp, ColumnDataType, string] | undefined {
+  const options = said.split(/\s*\/\s*(?=[a-z])/i).map(typeOf).filter((x): x is [RegExp, ColumnDataType, string] => !!x);
+  if (/^date\s*\/\s*time$/i.test(said.trim())) return typeOf(said);
+  if (options.length > 1) return options.find(o => o[1] === 'percent' && /%|percent|pct|rate|ratio|share/i.test(columns)) ?? options[0];
+  return options[0];
+}
 
 const SUMMARIZE: [RegExp, ColumnSummarize][] = [
   [/^(?:don'?t\s+summari[sz]e|do\s+not\s+summari[sz]e|no\s+summari[sz]ation|none|not\s+summari[sz]ed)$/i, 'none'],
@@ -184,6 +197,30 @@ const READERS: Reader[] = [
   s => (/^(?:create|build|make|add|write)\b.*\b(?:below|following|underneath|beneath)\b/i.test(s) ? [{ kind: 'note', text: s, why: 'definitions' }] : null),
   s => (/^(?:build|create|make|base|write)\s+(?:all\s+)?(?:the\s+)?(?:other|further|remaining|new)\s+measures\b/i.test(s) ? [{ kind: 'note', text: s, why: 'guidance' }] : null),
   s => (/^(?:build|create|make|write|add)\s+(?:all\s+)?these\b/i.test(s) ? [{ kind: 'note', text: s, why: 'definitions' }] : null),
+  // several types in one sentence: "Set dates to Date, amounts to Decimal, counts to Whole Number and Discount % to Decimal/Percentage"
+  s => {
+    const body = s.replace(/^(?:set|change|convert|make|cast|turn)\s+(?:the\s+)?(?:data\s+)?(?:types?\s+(?:of\s+)?)?/i, '');
+    const parts = body.split(/\s*[,;]\s*(?:and\s+)?|\s+and\s+(?=[^,]+?\s+(?:to|as|=|into)\s+)/i).map(x => x.trim()).filter(Boolean);
+    if (parts.length < 2) return null;
+    const out: PrepAction[] = [];
+    for (const part of parts) {
+      const m = new RegExp(String.raw`^(.+?)\s*(?:=|:|\bto\b|\bas\b|\binto\b)\s*(?:a\s+|an\s+)?((?:${TYPE_ALT})(?:\s*\/\s*(?:${TYPE_ALT}))*)(?:\s+type)?$`, 'i').exec(part);
+      if (!m) return null;
+      const t = typeFor(m[1], m[2]);
+      if (!t) return null;
+      out.push({ kind: 'types', columns: m[1].trim(), type: t[1], label: t[2] });
+    }
+    return out;
+  },
+  // "Do NOT sum Record ID or DISTINCTCOUNT Customer ID to count billed subscription-months"
+  s => {
+    const m = /^(?:do\s+not|don'?t|never|avoid)\s+(?:ever\s+)?(?:sum(?:ming)?|add(?:ing)?\s+up|total(?:ling)?|aggregat(?:e|ing))\s+(?:the\s+)?(.+?)(\s+(?:or|and|nor)\s+(?:distinct\s*count|distinctcount|count|average|use)\b.*|\s+(?:to|when|for|in)\s+.*)?$/i.exec(s);
+    if (!m || /^(?:it|this|that|them|these|those)$/i.test(m[1].trim())) return null;
+    const out: PrepAction[] = [{ kind: 'summarize', columns: listOf(m[1]), how: 'none' }];
+    // the rest of the rule is kept, and checked against the measures
+    if (m[2]) out.push({ kind: 'note', text: s, why: 'never' });
+    return out;
+  },
   // load
   s => {
     const m = /^(?:load|import|bring\s+in|connect\s+to)\s+(?:the\s+)?(?:data\s+(?:from|in)\s+(?:the\s+)?)?(?:(?:sheet|table|query|worksheet|tab)\s+)?(.+?)(?:\s+(?:sheet|table|query|worksheet|tab))?$/i.exec(s);
@@ -243,8 +280,13 @@ const READERS: Reader[] = [
   },
   // the calendar
   s => {
-    const m = /^(?:build|create|make|add|generate)\s+(?:a\s+|the\s+|your\s+)?(?:calendar|date)(?:\s+(?:table|dimension))?(?:\s+(?:on|from|based\s+on|using|for|over|covering)\s+(?:the\s+)?(.+?))?$/i.exec(s);
-    return m ? [{ kind: 'calendar', on: m[1] ? clean(m[1]) : undefined }] : null;
+    const m = /^(?:build|create|make|add|generate)\s+(?:a\s+|the\s+|your\s+)?(?:calendar|date)(?:\s+(?:table|dimension))?(?:\s+(?:on|from|based\s+on|using|for|over|covering|spanning|that\s+covers|running)\s+(?:the\s+)?(.+?))?$/i.exec(s);
+    if (!m) return null;
+    // "covering Jan 2023–Dec 2025", "from 2023 to 2025": a span of time, not a column
+    const MON = String.raw`((?:[A-Za-z]{3,9}\s+)?\d{4})`;
+    const range = m[1] ? new RegExp(String.raw`^(?:from\s+)?${MON}\s*(?:-|\u2013|\u2014|to|until|through|till|thru)\s*${MON}$`, 'i').exec(m[1].trim()) : null;
+    if (range) return [{ kind: 'calendar', from: range[1], to: range[2] }];
+    return [{ kind: 'calendar', on: m[1] ? clean(m[1]) : undefined }];
   },
   // relationships
   (s, ctx) => {
@@ -303,10 +345,11 @@ const READERS: Reader[] = [
   s => {
     const body = s.replace(/^(?:check|set|change|fix|confirm|verify|make\s+sure(?:\s+of)?|review)\s+(?:that\s+)?(?:the\s+|all\s+)?(?:data\s+)?types?(?:\s+of\s+(?:the\s+)?columns)?\s*(?::|,|-|so\s+that|as\s+follows:?)?\s*/i, '')
       .replace(/^(?:set|change|convert|make|turn)\s+(?:the\s+)?(?:data\s+)?(?:type\s+of\s+)?/i, '');
-    const m = new RegExp(String.raw`^(.+?)\s*(?:=|:|→|->|\bshould\s+be\b|\bmust\s+be\b|\bis\b|\bare\b|\bto\b|\bas\b|\binto\b|(?=\s+an?\s+))\s*(?:a\s+|an\s+|the\s+)?(?:type\s+)?(${TYPE_ALT})(?:\s+type)?$`, 'i').exec(body);
+    const m = new RegExp(String.raw`^(.+?)\s*(?:=|:|→|->|\bshould\s+be\b|\bmust\s+be\b|\bis\b|\bare\b|\bto\b|\bas\b|\binto\b|(?=\s+an?\s+))\s*(?:a\s+|an\s+|the\s+)?(?:type\s+)?((?:${TYPE_ALT})(?:\s*\/\s*(?:${TYPE_ALT}))*)(?:\s+(?:type|format))?$`, 'i').exec(body)
+      ?? (/^(?:set|change|convert|make|turn|cast)\s/i.test(s) ? new RegExp(String.raw`^(.+?)\s+(?:a\s+|an\s+)?((?:${TYPE_ALT})(?:\s*\/\s*(?:${TYPE_ALT}))*)(?:\s+(?:type|format))?$`, 'i').exec(body) : null);
     // "Check the data types:" heads the type steps that follow it
     if (!m) return /^(?:check|review|verify|set)\s+(?:the\s+|all\s+)?(?:data\s+)?types$/i.test(s) ? [] : null;
-    const t = typeOf(m[2]);
+    const t = typeFor(m[1], m[2]);
     return t ? [{ kind: 'types', columns: m[1].trim(), type: t[1], label: t[2] }] : null;
   },
   // guidance
@@ -454,6 +497,9 @@ export function planBrief(input: string, options: { singleTask?: boolean } = {})
       }
     }
   }
+  // "Verify grain": the grain the brief names elsewhere ("billed subscription-months", "one row per order per day")
+  const grain = /\bone\s+row\s+per\s+([a-z]+)(?:\s+(?:per|and|by)\s+([a-z]+))?/i.exec(text) ?? /\b([a-z]{3,})[-\s](month|day|week|year|quarter)s?\b/i.exec(text.replace(/\b(?:billed|active|paid|monthly|unique)\s+/gi, ''));
+  if (grain) for (const st of steps) if (st.action.kind === 'audit' && st.action.mode === 'grain' && !st.action.keys) st.action.keys = [grain[1].toLowerCase(), ...(grain[2] ? [grain[2].toLowerCase()] : [])];
   // a brief: several model steps, or definitions with instructions around them, or structured business analytics briefs
   const hasBusinessBrief = /(?:Step\s*\d+:|Deliverables\b|Data\s+Preparation\b|Interactive\s+Dashboard|Executive\s+Visual\s+Report|Employee\s+Attrition)/i.test(text)
     || (/(?:^|\n)\s*1[\.\)]\s+[A-Za-z]/m.test(text) && /(?:^|\n)\s*2[\.\)]\s+[A-Za-z]/m.test(text) && text.length > 200);
@@ -512,7 +558,7 @@ export function monthSerial(text: string, end: boolean): number | null {
 /** What a step will do, in a few words (shown before running). */
 export function describeAction(a: PrepAction): string {
   switch (a.kind) {
-    case 'audit': return a.mode === 'grain' ? 'Inspect row grain and duplicate rows' : a.mode === 'blanks' ? `Preserve and explain blanks in ${a.columns?.join(', ')}` : `Validate ${a.expression} (absolute tolerance ${a.tolerance})`;
+    case 'audit': return a.mode === 'grain' ? `Inspect row grain${a.keys?.length ? ` (one row per ${a.keys.join(' per ')})` : ''} and duplicate rows` : a.mode === 'blanks' ? `Preserve and explain blanks in ${a.columns?.join(', ')}` : `Validate ${a.expression} (absolute tolerance ${a.tolerance})`;
     case 'load': return `Load ${a.source}`;
     case 'rename': return `Rename ${a.from ?? 'the query'} to ${a.to}`;
     case 'types': return `Set ${a.columns} to ${a.label}`;
@@ -521,7 +567,7 @@ export function describeAction(a: PrepAction): string {
     case 'summarize': return `Set ${a.columns.join(', ')} to ${a.how === 'none' ? "Don't summarize" : a.how}`;
     case 'text': return `${a.op === 'trim' ? 'Trim' : a.op === 'clean' ? 'Clean' : a.op === 'upper' ? 'Upper case' : a.op === 'lower' ? 'Lower case' : 'Capitalize'} ${a.columns.join(', ')}`;
     case 'hierarchy': return `Make the ${a.levels.join(' > ')} hierarchy`;
-    case 'calendar': return `Build the calendar${a.on ? ` on ${a.on}` : ''}`;
+    case 'calendar': return `Build the calendar${a.on ? ` on ${a.on}` : ''}${a.from && a.to ? ` covering ${a.from} to ${a.to}` : ''}`;
     case 'relate': return `Relate ${a.a} to ${a.b}`;
     case 'markDate': return `Mark ${a.table} as the date table`;
     case 'sortBy': return `Sort ${a.column} by ${a.by}`;

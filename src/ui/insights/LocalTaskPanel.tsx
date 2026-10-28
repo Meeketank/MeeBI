@@ -1,41 +1,87 @@
 import { useState } from 'react';
 import { useStore } from '../../store/store';
-import { compileLocalTasks } from '../../engine/localTaskPlan';
+import { interpret, type Interpretation, type Choice } from '../../engine/interpret';
 import { workbookContext } from '../../engine/taskPlan/context';
 import { executeTaskPlan } from '../../engine/taskPlan/execute';
-import type { TaskPlan, TaskRun, WorkbookContext } from '../../engine/taskPlan/contracts';
+import type { TaskRun, TaskStep, WorkbookContext } from '../../engine/taskPlan/contracts';
 import type { Workbook } from '../../engine/types';
 import { describeAction } from '../../engine/prepBrief';
 import { Btn } from '../common';
 
+function stepText(s: TaskStep): string {
+  if (s.kind === 'prepare') return describeAction(s.action);
+  if ('query' in s) return `${s.kind === 'chart' ? `Chart (${s.chartType ?? 'bar'})` : 'Answer'}: ${s.title ?? s.query.table}`;
+  if (s.kind === 'verify') return `Check every row of ${s.actual} in ${s.table} against its formula`;
+  return `Profile ${'table' in s ? s.table : ''}: blanks and duplicate rows`;
+}
+
+const words = (s: string) => new Set(s.toLowerCase().match(/[a-z0-9]+/g) ?? []);
+
+/** The request with one sentence said the way the chosen answer says it. */
+function withChoice(text: string, reading: Interpretation['readings'], c: Choice): string {
+  if (reading.length <= 1) return c.ask;
+  const want = words(c.ask);
+  let best = reading[0], score = -1;
+  for (const r of reading) {
+    const have = words(r.said);
+    const s = [...have].filter(w => want.has(w)).length / Math.max(1, have.size);
+    if (s > score) { score = s; best = r; }
+  }
+  return text.includes(best.said) ? text.replace(best.said, c.ask) : `${text.trim()}\n${c.ask}`;
+}
+
+/** Understand → check → act: the reading is shown first, questions are asked back, then it runs as one undo step. */
 export function LocalTaskPanel({ initial }: { initial?: string }) {
   const [text, setText] = useState(initial ?? '');
-  const [proposal, setProposal] = useState<{ plan: TaskPlan; context: WorkbookContext; workbook: Workbook } | null>(null);
+  const [proposal, setProposal] = useState<{ read: Interpretation; context: WorkbookContext; workbook: Workbook } | null>(null);
   const [result, setResult] = useState<TaskRun | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const preview = () => {
-    setError(''); setResult(null); setProposal(null);
-    try { const state = useStore.getState(), context = workbookContext(state.model); setProposal({ plan: compileLocalTasks(text, context), context, workbook: state.wb }); }
-    catch (e) { setError((e as Error).message); }
+  const [undone, setUndone] = useState(false);
+  const preview = (request = text) => {
+    setError(''); setResult(null); setProposal(null); setUndone(false);
+    try {
+      const state = useStore.getState(), context = workbookContext(state.model);
+      setProposal({ read: interpret(request, state.model, context), context, workbook: state.wb });
+    } catch (e) { setError((e as Error).message); }
+  };
+  const choose = (c: Choice) => {
+    if (!proposal) return;
+    const next = withChoice(text, proposal.read.readings, c);
+    setText(next); preview(next);
   };
   const apply = async () => {
     if (!proposal) return;
     setBusy(true); setError('');
-    try { setResult(await executeTaskPlan(proposal.plan, proposal.context, { workbook: proposal.workbook })); setProposal(null); }
+    try { setResult(await executeTaskPlan(proposal.read.plan, proposal.context, { workbook: proposal.workbook })); setProposal(null); }
     catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
   };
+  const undo = () => { useStore.getState().undo(); setUndone(true); };
+  const plan = proposal?.read.plan;
   return <div className="space-y-3 text-sm">
-    <p>Preparation tasks are interpreted inside MeeBI. No AI service, model download or API key is used. Unsupported instructions pause the whole plan. Use Ask for questions and charts.</p>
-    <textarea aria-label="Preparation instructions" className="min-h-32 w-full rounded border p-3" value={text} disabled={busy} onChange={e => { setText(e.target.value); setProposal(null); }} placeholder="Load Orders; rename table Sales. Set Revenue to Decimal." />
-    <Btn onClick={preview} disabled={busy || !text.trim()}>Preview task plan</Btn>
+    <p>Requests are understood inside MeeBI. No AI service, model download or API key is used. MeeBI shows what it understood and asks when a word could mean more than one thing. Nothing changes until you run the plan, and the whole run is one undo step.</p>
+    <textarea aria-label="Instructions" className="min-h-32 w-full rounded border p-3" value={text} disabled={busy} onChange={e => { setText(e.target.value); setProposal(null); }} placeholder="Load Orders; rename table Sales. Set Revenue to Decimal. Total sales by region as a bar chart." />
+    <Btn onClick={() => preview()} disabled={busy || !text.trim()}>Preview</Btn>
     {error && <p role="alert">{error}</p>}
-    {proposal && <div className="space-y-2">
-      {proposal.plan.clarifications.map((q, i) => <p key={i} className="rounded bg-amber-50 p-2">{q}</p>)}
-      {proposal.plan.steps.map(s => <p key={s.id}>{s.id}: {s.kind === 'prepare' ? describeAction(s.action) : s.kind}</p>)}
-      {!proposal.plan.clarifications.length && <Btn disabled={busy} onClick={() => void apply()}>Run reviewed plan</Btn>}
+    {proposal && plan && <div className="space-y-2">
+      <div>
+        <p className="text-xs font-semibold uppercase tracking-wide text-slate-600">What MeeBI understood</p>
+        <ul className="mt-1 space-y-1">{proposal.read.readings.map((r, i) => <li key={i}><span className="text-slate-500">{r.said}</span>{' → '}{r.meaning}</li>)}</ul>
+      </div>
+      {proposal.read.clarifications.map((q, i) => <div key={i} className="rounded bg-amber-50 p-2">
+        <p>{q.question}</p>
+        {q.choices.length > 0 && <div className="mt-1 flex flex-wrap gap-1">{q.choices.map((c, j) => <Btn key={j} size="sm" variant="ghost" onClick={() => choose(c)}>{c.label}</Btn>)}</div>}
+      </div>)}
+      {!proposal.read.clarifications.length && <>
+        <p className="text-xs font-semibold uppercase tracking-wide text-slate-600">Plan</p>
+        <ol className="list-decimal space-y-0.5 pl-5">{plan.steps.map(s => <li key={s.id}>{stepText(s)}</li>)}</ol>
+        <Btn disabled={busy || !plan.steps.length} onClick={() => void apply()}>Apply</Btn>
+      </>}
     </div>}
-    {result && <div aria-live="polite">{result.outcomes.map(o => <div key={o.id}><p>{o.status}: {o.detail}</p>{o.evidence?.map((e, i) => <p key={i}>{e}</p>)}</div>)}</div>}
+    {result && <div aria-live="polite" className="space-y-1">
+      {result.outcomes.map(o => <div key={o.id}><p>{o.status}: {o.detail}</p>{o.evidence?.map((e, i) => <p key={i} className="pl-3 text-slate-600">{e}</p>)}</div>)}
+      {result.changed && (undone ? <p className="text-emerald-700">Undone. The workbook is back as it was.</p> : <Btn size="sm" variant="ghost" onClick={undo}>Undo this run</Btn>)}
+    </div>}
   </div>;
 }
