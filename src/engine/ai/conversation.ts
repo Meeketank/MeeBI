@@ -30,7 +30,7 @@ export type ChatTurnResponse =
  | {status:'unavailable'|'error'; reason:string};
 
 const object=(v:unknown):v is Record<string,unknown>=>v!==null&&typeof v==='object'&&!Array.isArray(v);
-const plain=(v:unknown,max=CHAT_LIMITS.answerChars):v is string=>
+const plain=(v:unknown,max:number=CHAT_LIMITS.answerChars):v is string=>
   typeof v==='string'&&v.trim().length>0&&v.length<=max;
 const keys=(v:Record<string,unknown>,names:string[])=>Object.keys(v).every(k=>names.includes(k));
 
