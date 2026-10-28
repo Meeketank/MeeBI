@@ -1,4 +1,4 @@
-import { authorizeAIRequest } from '../src/engine/ai/serverGateway';
+import { authorizeAIRequest, inferenceEndpoint } from '../src/engine/ai/serverGateway';
 import { AI_LIMITS, validateAIRequest } from '../src/engine/ai/protocol';
 import { validateTaskPlan } from '../src/engine/taskPlan/validate';
 import type { TaskPlan } from '../src/engine/taskPlan/contracts';
@@ -47,14 +47,10 @@ export default async function handler(req: Request): Promise<Response> {
   const cfg = env();
   // Only a configured, administrator-controlled inference endpoint can be contacted.
   const endpoint = cfg.MEEBI_AI_ENDPOINT, model = cfg.MEEBI_AI_MODEL;
-  if (!endpoint || !model) return reply({ status:'unavailable', reason:'Online AI inference is not configured.' });
+  if (!endpoint || !model || !cfg.MEEBI_AI_TOKEN) return reply({ status:'unavailable', reason:'Online AI inference is not configured.' });
   let url: URL;
   try {
-    url = new URL(endpoint);
-    if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash)
-      throw new Error('Inference endpoint must use HTTPS without credentials.');
-    if (/^(?:localhost|127\.|0\.|10\.|192\.168\.|169\.254\.|172\.(?:1[6-9]|2\d|3[01])\.|\[?::1\]?)/i.test(url.hostname))
-      throw new Error('Private inference endpoint not allowed.');
+    url = inferenceEndpoint(endpoint);
   } catch { return reply({ status:'error', reason:'Invalid inference endpoint configuration.' },500); }
   const limit = Number(req.headers.get('content-length') ?? 0);
   if (limit > 100000) return reply({ status:'error', reason:'Request too large.' },413);
