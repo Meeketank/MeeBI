@@ -192,9 +192,11 @@ function readBrief(text: string, schema: Schema, domain: ReadonlySet<string>, ou
       const intent = classify(step.said);
       if (intent === 'question' || intent === 'chart') {
         const before = out.clarifications.length;
-        readSentence(step.said, schema, domain, out);
+        // the brief reader drops a trailing "(higher is better)"; the question keeps it
+        const line = text.split('\n').map(l => stripListPrefix(l).trim().replace(/\.$/, '')).find(l => l.startsWith(step.said) && /^\s*\([^)]*\)\s*$/.test(l.slice(step.said.length)));
+        readSentence(line ?? step.said, schema, domain, out);
         // prose that is not a question after all is a note, not a blocker
-        if (a.kind === 'note' && out.clarifications.length > before) { out.clarifications.length = before; out.readings.pop(); out.readings.push({ said: step.said, intent: 'note', meaning: noteMeaning(step.said) }); }
+        if (a.kind === 'note' && out.clarifications.length > before && !/^(?:which|what|who|whose|how|where|when|is|are|does|do|did|can)\b|\?\s*$/i.test(step.said.trim())) { out.clarifications.length = before; out.readings.pop(); out.readings.push({ said: step.said, intent: 'note', meaning: noteMeaning(step.said) }); }
         continue;
       }
       if (a.kind === 'note' || intent === 'note') { out.readings.push({ said: step.said, intent: 'note', meaning: noteMeaning(step.said) }); continue; }

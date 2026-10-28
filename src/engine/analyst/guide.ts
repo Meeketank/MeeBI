@@ -303,14 +303,14 @@ export function dataGuide(f: Frame, question: string, run: (q: string) => Analys
   const line = (label: string, xs: string[], what: string) => { if (xs.length) a.findings.push(`${label} (${xs.length}): ${list(xs.slice(0, 8))}${xs.length > 8 ? ' and more' : ''}. ${what}`); };
   line('Outcomes', outcomes, 'These are the results the business wants to explain or improve; most questions end on one of them.');
   line('Levers', levers, 'Things the business can change. Each is tested against the outcomes before it is recommended.');
-  line('Scores', scores, 'Ratings on a fixed scale: averaged, never added up, and read as "higher is better".');
+  line('Scores', scores, 'Ratings on a fixed scale: averaged, never added up. Which way is better is not assumed; set it under Definitions, or MeeBI asks before calling a value best or worst.');
   line('Segments', segs, 'Ways to split the rows and compare groups. Fairness groups (gender, age, ethnicity) are compared as groups, never used to judge one person.');
   line('Dates', times, 'They place rows in time: trends, years, tenure and cohorts.');
   line('Keys', keys, 'They tell rows apart and link tables; they are counted, never added up.');
   if (ignore.length) a.findings.push(`Leave out ${list(ignore)}: ${ignore.length === 1 ? 'it is' : 'they are'} the same on every row, so ${ignore.length === 1 ? 'it' : 'they'} cannot explain any difference.`);
   // the grain: what one row is
   const id = f.profile.idCol;
-  if (id) a.findings.push(id.distinct === f.n ? `${id.name} is different on every row, so each row is exactly one ${subject.one}: counts of rows are counts of ${subject.many}.` : `${id.name} repeats (${fmtNum(id.distinct, 0)} different over ${fmtNum(f.n, 0)} rows), so one ${id.name} can have several rows: count distinct ${id.name} values, not rows.`);
+  if (id) a.findings.push(id.distinct === f.n ? `${id.name} is different on every row, so it can serve as the key. That alone does not prove each row is one ${subject.one} (a row could be one line of one); confirm what one row is under Definitions before counting rows as ${subject.many}.` : `${id.name} repeats (${fmtNum(id.distinct, 0)} different over ${fmtNum(f.n, 0)} rows), so one ${id.name} can have several rows: count distinct ${id.name} values, not rows.`);
   // what can be built from what is there
   const built: string[] = [];
   if (f.find('hireDate') && f.find('exitDate')) built.push(`headcount, joiners and leavers year by year (from ${f.find('hireDate')!.name} and ${f.find('exitDate')!.name})`);
