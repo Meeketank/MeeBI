@@ -604,7 +604,9 @@ export function importSpreadsheet(buf: Uint8Array, dateOrder: 'dmy' | 'mdy' = 'd
       for (const st of Object.values(sheet.styles)) { if (Object.keys(st).some(k => k !== 'nf')) facts.styled++; if (st.nf) facts.numFormats++; }
       if (/<sheetView\b[^>]*showGridLines="(0|false)"/.test(sheetXml)) sheet.showGridlines = false;
       const sparks = readSparklines(sheetXml, sname);
-      if (sparks.sparklines.length) sheet.sparklines = sparks.sparklines;
+      // the richer reader keeps each group's options (colours, markers, axes); the other only counts for the report
+      const withOptions = parseSparklines(sheetXml, sheet.name, () => newId('sp'));
+      if (withOptions.length || sparks.sparklines.length) sheet.sparklines = withOptions.length ? withOptions : sparks.sparklines;
       rb.add('objects', 'preserved', 'Sparklines', { count: sparks.sparklines.length, where: [name] });
       rb.add('objects', 'skipped', 'Sparklines drawn from another sheet', { count: sparks.elsewhere, detail: 'A sparkline here reads numbers on its own sheet.', where: [name] });
       for (const k of condFormatKinds(sheetXml)) if (!READ_CF.has(k.kind)) rb.add('formatting', 'skipped', `Conditional formatting: ${CF_NAME[k.kind] ?? k.kind}`, { count: k.count, detail: 'MeeBI has no rule of this kind, so these rules were left out.', where: [name] });
@@ -615,8 +617,6 @@ export function importSpreadsheet(buf: Uint8Array, dateOrder: 'dmy' | 'mdy' = 'd
       if (ex.condFormats.length) sheet.condFormats = ex.condFormats;
       const dvs = parseValidations(sheetXml);
       if (dvs.length) sheet.validations = dvs;
-      const sparks = parseSparklines(sheetXml, sheet.name, () => newId('sp'));
-      if (sparks.length) sheet.sparklines = sparks;
       const sheetRels = relsMap(fileText(files, sheetPath.replace(/([^/]+)$/, '_rels/$1.rels')));
       // threaded comments (Excel 365) replace the plain notes Excel writes for them
       for (const t of Object.values(sheetRels).filter(t => /threadedComment\d*\.xml$/i.test(t))) {

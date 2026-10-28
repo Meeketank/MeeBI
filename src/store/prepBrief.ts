@@ -15,8 +15,9 @@ import { newId } from '../engine/address';
 import { matchHeaders, dataBlock } from '../macros/block';
 import { calcTableGrid } from '../engine/modelExtras';
 import { formatValue } from '../engine/format';
-import { planBrief, describeAction, monthSerial, checkWords, type PrepAction, type PrepCheck, type PrepPlan } from '../engine/prepBrief';
+import { planBrief, describeAction, monthSerial, checkWords, PHASE, type PrepAction, type PrepCheck, type PrepPlan } from '../engine/prepBrief';
 import { daxColumnToFormula } from '../engine/daxColumn';
+import { groupColumns, schemaOf } from '../engine/interpret';
 
 export type PrepStatus = 'done' | 'same' | 'checked' | 'noted' | 'failed' | 'blocked' | 'ask';
 export interface PrepItem { status: PrepStatus; text: string }
@@ -87,6 +88,12 @@ function columnIn(t: Table | undefined, phrase: string): { table: Table; column:
     const hit = matchHeaders(w, hs)[0];
     if (hit) return { table: tt, column: hit };
   }
+  // short forms, typos and everyday words ("cust name", "qty", "salary"), only when one column clearly fits
+  const linked = schemaOf(st().model).link(want, { table: t?.name, min: 0.75 }).filter(c => c.field.kind === 'column');
+  if (linked.length && !(linked[1] && linked[1].score >= linked[0].score - 0.04 && linked[1].field !== linked[0].field)) {
+    const tt = st().wb.tables.find(x => x.name === linked[0].field.table);
+    if (tt) return { table: tt, column: linked[0].field.name };
+  }
   return null;
 }
 
@@ -95,6 +102,11 @@ const NUMBERS: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, fiv
 /** The columns a phrase names: a list, or "the three dates" / "all date columns". */
 function columnsFor(t: Table, phrase: string): { found: string[]; missing: string[]; note?: string } {
   const p = phrase.trim().replace(/^(?:the|all\s+(?:the\s+)?)\s*/i, '');
+  // "amounts", "counts", "percentages", "ids": columns by what they hold (the shared reader decides)
+  if (!/^(?:\w+\s+)?dates?$|date\s+columns?/i.test(p)) {
+    const shared = groupColumns(st().model, p, t.name);
+    if (shared) return { found: shared.map(f => f.name), missing: [] };
+  }
   const group = /^(?:(\w+)\s+)?(date|number|numeric|text)\s*(?:columns|fields|dates)?$|^(?:(\w+)\s+)?dates$/i.exec(p);
   if (group) {
     const ds = st().model.dataset(t.id);
@@ -610,6 +622,7 @@ function calendarTable(): Table | undefined {
 }
 
 function doCalendar(a: Extract<PrepAction, { kind: 'calendar' }>, ctx: Ctx): PrepItem {
+  if (a.from && a.to && !a.on) return calendarRange(a.from, a.to);
   const t = subjectOf(ctx);
   const on = a.on && t ? columnIn(t, a.on) : null;
   if (a.on && !on) return { status: 'failed', text: `Build the calendar on ${a.on}: no such date column${t ? ` in ${t.name}` : ''}.` };
@@ -645,6 +658,30 @@ function doCalendar(a: Extract<PrepAction, { kind: 'calendar' }>, ctx: Ctx): Pre
     status: outside || dupes || gaps ? 'failed' : made ? 'done' : 'checked',
     text: `${made}${made ? '' : `The calendar ${cal.name} is built from the definition below. `}It runs ${day(lo)} to ${day(hi)}; ${on.column} runs ${day(Math.min(...dates))} to ${day(Math.max(...dates))}${outside ? `, so ${plural(outside, 'row')} fall outside it and will not match a date` : `, so every ${on.column} has its day`}.${shape} A relationship to it is checked separately.`,
   };
+}
+
+/** "A calendar covering Jan 2023 to Dec 2025": made when there is none, checked when there is one. */
+function calendarRange(from: string, to: string): PrepItem {
+  const lo = monthSerial(from, false), hi = monthSerial(to, true);
+  if (lo === null || hi === null || hi < lo) return { status: 'failed', text: `Build the calendar covering ${from} to ${to}: those dates could not be read.` };
+  let cal = calendarTable();
+  if (!cal) {
+    const y = (n: number) => new Date(Date.UTC(1899, 11, 30) + n * 86400000);
+    const d = (n: number) => `DATE ( ${y(n).getUTCFullYear()}, ${y(n).getUTCMonth() + 1}, ${y(n).getUTCDate()} )`;
+    const r = doTable({ kind: 'table', name: 'Calendar', dax: `ADDCOLUMNS ( CALENDAR ( ${d(lo)}, ${d(hi)} ), "Year", YEAR ( [Date] ), "Month No", MONTH ( [Date] ), "Month", FORMAT ( [Date], "MMM" ), "Quarter", "Q" & QUARTER ( [Date] ) )` });
+    if (r.status === 'failed') return r;
+    cal = calendarTable();
+    if (!cal) return { status: 'failed', text: 'Build the calendar: it could not be made.' };
+    setTable(cal.id, x => ({ ...x, dateTable: { column: 'Date', fiscalYearStart: st().wb.settings.fiscalYearStart ?? 1 }, sortBy: { Month: 'Month No' }, summarizeBy: { Year: 'none', 'Month No': 'none' } }), 'Mark as date table');
+    return { status: 'done', text: `Made the table ${cal.name} from ${day(lo)} to ${day(hi)}, marked as the date table with Month sorted by Month No.` };
+  }
+  const ds = st().model.dataset(cal.id);
+  const di = ds?.headers.findIndex((h, i) => ds.types[i] === 'date' || h.toLowerCase() === 'date') ?? -1;
+  const cd = di >= 0 ? ds!.cols[di].filter((v): v is number => typeof v === 'number') : [];
+  if (!cd.length) return { status: 'failed', text: `The calendar ${cal.name} has no dates to check against ${from} to ${to}.` };
+  const have = [Math.min(...cd), Math.max(...cd)];
+  const ok = Math.floor(have[0]) === lo && Math.floor(have[1]) === hi;
+  return { status: ok ? 'checked' : 'failed', text: ok ? `The calendar ${cal.name} covers ${day(lo)} to ${day(hi)}, as asked.` : `The calendar ${cal.name} runs ${day(have[0])} to ${day(have[1])}, but the brief asks for ${day(lo)} to ${day(hi)}.` };
 }
 
 function sideOf(text: string, ctx: Ctx, other?: { table: Table; column?: string }): { table: Table; column?: string } | null {
@@ -821,10 +858,33 @@ function doNote(a: Extract<PrepAction, { kind: 'note' }>, plan: PrepPlan): PrepI
       ? { status: 'noted', text: `${s[0].toUpperCase()}${s.slice(1)}: this list is the report of every step; it goes on the first report page as the text box "${PREP_TITLE}".` }
       : { status: 'noted', text: `${s[0].toUpperCase()}${s.slice(1)}: done here in the model, before any visual.` };
     case 'definitions': return plan.definitions ? { status: 'noted', text: `${s}: made from the ${plural(plan.definitions, 'definition')} in the brief (see below).` } : { status: 'failed', text: `${s}: no definitions (Name = DAX) followed in the text.` };
-    case 'never': return { status: 'noted', text: `${s[0].toUpperCase()}${s.slice(1)}: use the hierarchy instead.` };
+    case 'never': return /on\s+its\s+own$/i.test(s) ? { status: 'noted', text: `${s[0].toUpperCase()}${s.slice(1)}: use the hierarchy instead.` } : ruleCheck(s);
     case 'guidance': return { status: 'noted', text: `${s[0].toUpperCase()}${s.slice(1)}.` };
     default: return { status: 'noted', text: `${s[0].toUpperCase()}${s.slice(1)}.` };
   }
+}
+
+/**
+ * A "never" rule ("Do NOT DISTINCTCOUNT Customer ID to count billed subscription-months"): kept, and
+ * every measure is checked against it, so a measure that breaks it is named.
+ */
+function ruleCheck(s: string): PrepItem {
+  const said = `${s[0].toUpperCase()}${s.slice(1)}`;
+  const breaks: string[] = [];
+  const fnOf = (w: string) => /distinct/i.test(w) ? 'DISTINCTCOUNT' : /average/i.test(w) ? 'AVERAGE' : /count/i.test(w) ? 'COUNT' : 'SUM';
+  const rules = [...s.replace(/\bto\s+count\b.*$/i, '').matchAll(/\b(sum|add\s+up|total|distinct\s*count|distinctcount|count|average)\s+(?:the\s+)?([A-Za-z][\w %#&/-]*?)(?=\s+(?:or|and|nor|to|when|for)\b|$)/gi)].map(m => ({ fn: fnOf(m[1]), column: m[2].trim() }));
+  const purpose = /\bto\s+(?:count|measure|get|work\s+out)\s+(?:the\s+)?(.+)$/i.exec(s)?.[1];
+  const purposeWords = (purpose ?? '').toLowerCase().split(/[^a-z]+/).filter(w => w.length > 3 && !/^(?:billed|number|total|count)$/.test(w)).map(w => w.replace(/s$/, ''));
+  for (const m of st().wb.measures) {
+    for (const r of rules) {
+      const uses = new RegExp(`\\b${r.fn}\\s*\\(\\s*(?:'[^']+'|\\w+)?\\s*\\[\\s*${r.column.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\]`, 'i').test(m.formula);
+      const forPurpose = !purposeWords.length || purposeWords.some(w => m.name.toLowerCase().includes(w));
+      if (uses && forPurpose) breaks.push(`${m.name} = ${m.formula}`);
+    }
+  }
+  return breaks.length
+    ? { status: 'failed', text: `${said}: broken by ${breaks.join('; ')}.` }
+    : { status: 'checked', text: `${said}: no measure breaks this rule${rules.length ? ` (checked ${rules.map(r => `${r.fn} of ${r.column}`).join(', ')} in ${plural(st().wb.measures.length, 'measure')})` : ''}.` };
 }
 
 /** Read-only diagnostics use complete in-memory data and never fill blanks. */
@@ -835,7 +895,15 @@ function doAudit(a: Extract<PrepAction, { kind: 'audit' }>, ctx: Ctx): PrepItem[
   if (a.mode === 'grain') {
     const keys = new Set<string>();
     for (let r = 0; r < ds.rowCount; r++) keys.add(JSON.stringify(ds.cols.map(c => c[r] ?? null)));
-    return [{ status: 'checked', text: `${t.name}: ${ds.rowCount} rows; ${ds.rowCount - keys.size} duplicate full rows. Business grain is not established by this check. Specify the entity and period key columns to verify subscription-month uniqueness. Row count and distinct entity count are different measures.` }];
+    const items: PrepItem[] = [{ status: 'checked', text: `${t.name}: ${ds.rowCount} rows; ${ds.rowCount - keys.size} duplicate full rows.` }];
+    const grain = grainCheck(t, a.keys ?? []);
+    if (grain) items.push(grain);
+    else {
+      // no grain said: the columns unique on every row are the candidate keys
+      const unique = ds.headers.filter((_, i) => { const seen = new Set(ds.cols[i].map(v => String(v ?? ''))); return seen.size === ds.rowCount && !ds.cols[i].some(v => v === null || v === ''); });
+      items.push({ status: 'checked', text: unique.length ? `${list2(unique)} ${unique.length === 1 ? 'is' : 'are'} unique on every row (candidate key${unique.length === 1 ? '' : 's'}). To check a business grain, say "one row per <thing> per <period>".` : `No single column is unique on every row. To check a business grain, say "one row per <thing> per <period>".` });
+    }
+    return items;
   }
   if (a.mode === 'blanks') return (a.columns ?? []).map(name => {
     const i = ds.headers.findIndex(h => h.toLowerCase() === name.toLowerCase());
@@ -857,12 +925,47 @@ function doAudit(a: Extract<PrepAction, { kind: 'audit' }>, ctx: Ctx): PrepItem[
   return [{ status: checked ? 'checked' : 'ask', text: `${a.expression}: ${mismatches} mismatches of ${checked} numeric rows; ${skipped} rows skipped. Absolute tolerance ${tolerance} (default rounding allowance). No values changed.` }];
 }
 
+const list2 = (xs: string[]) => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
+
+/**
+ * The grain the brief names ("subscription" + "month"): the identifier of that thing, and the date
+ * whose month (day, year) makes each row unique, checked on every row.
+ */
+function grainCheck(t: Table, keys: string[]): PrepItem | null {
+  if (!keys.length) return null;
+  const ds = st().model.dataset(t.id)!;
+  const schema = schemaOf(st().model);
+  const fields = schema.fields.filter(f => f.table === t.name && f.kind === 'column');
+  const [thing, period] = keys;
+  const LEVEL: Record<string, 'day' | 'week' | 'month' | 'quarter' | 'year'> = { day: 'day', days: 'day', week: 'week', month: 'month', months: 'month', quarter: 'quarter', year: 'year', years: 'year' };
+  const level = period ? LEVEL[period] : undefined;
+  const entity = schema.link(thing, { table: t.name, min: 0.75 }).find(c => c.field.isId || c.field.entity)?.field;
+  if (!entity) return { status: 'ask', text: `Grain: I could not find the column that identifies each ${thing} in ${t.name}. Which column is it?` };
+  const ei = ds.headers.indexOf(entity.name);
+  const bucket = (v: unknown) => {
+    if (typeof v !== 'number' || !level) return String(v ?? '');
+    const d = new Date(Date.UTC(1899, 11, 30) + Math.floor(v) * 86400000);
+    return level === 'day' ? String(Math.floor(v)) : level === 'week' ? String(Math.floor((Math.floor(v) - 2) / 7)) : level === 'month' ? `${d.getUTCFullYear()}-${d.getUTCMonth()}` : level === 'quarter' ? `${d.getUTCFullYear()}-${Math.floor(d.getUTCMonth() / 3)}` : String(d.getUTCFullYear());
+  };
+  const dupes = (cols: number[]) => { const seen = new Set<string>(); let n = 0; for (let r = 0; r < ds.rowCount; r++) { const k = cols.map(c => (c === ei ? String(ds.cols[c][r] ?? '') : bucket(ds.cols[c][r]))).join('\u0001'); if (seen.has(k)) n++; else seen.add(k); } return n; };
+  if (!level) {
+    const n = dupes([ei]);
+    return { status: n ? 'failed' : 'checked', text: `Grain: one row per ${entity.name}: ${n ? `${plural(n, 'repeated value')}, so it is not the grain` : 'every value is unique'} among ${fmtN(ds.rowCount)} rows.` };
+  }
+  // the date that makes it unique; a "period" or event date first when several do
+  const dates = fields.filter(f => f.isDate).map(f => ({ f, i: ds.headers.indexOf(f.name) })).filter(x => x.i >= 0 && ds.cols[x.i].some(v => typeof v === 'number'));
+  if (!dates.length) return { status: 'ask', text: `Grain: ${t.name} has no date column to read the ${period} from.` };
+  const ranked = dates.map(x => ({ ...x, n: dupes([ei, x.i]), blanks: ds.cols[x.i].filter(v => v === null || v === '').length })).sort((a, b) => a.blanks - b.blanks || a.n - b.n || Number(/period|month|date$/i.test(b.f.name)) - Number(/period|month|date$/i.test(a.f.name)));
+  const best = ranked[0];
+  const rowNumbers = fields.filter(f => f.isId && f !== entity).filter(f => { const i = ds.headers.indexOf(f.name); return new Set(ds.cols[i]).size === ds.rowCount; }).map(f => f.name);
+  return {
+    status: best.n ? 'failed' : 'checked',
+    text: `Grain: one row per ${entity.name} per ${level} of ${best.f.name}: ${best.n ? `${plural(best.n, 'repeated pair')}, so some ${thing}-${level}s are billed twice` : 'no repeats'} among ${fmtN(ds.rowCount)} rows. Count ${thing}-${level}s with COUNTROWS (one row each), not DISTINCTCOUNT of ${entity.name} (that counts ${thing}s) and never a SUM of an ID${rowNumbers.length ? ` such as ${rowNumbers.join(', ')} (a row number)` : ''}.`,
+  };
+}
+
 // ── running a brief ─────────────────────────────────────────────────────
 
-const PHASE: Record<PrepAction['kind'], number> = {
-  audit: 8, load: 0, rename: 1, types: 2, remove: 2, removeRows: 2, summarize: 2, text: 2,
-  table: 3, calendar: 4, relate: 4.5, markDate: 4.5, sortBy: 4.5, hierarchy: 4.5, column: 4.8, measure: 5, countAs: 7, check: 8, note: 9, unknown: 9,
-};
 
 export interface PrepProgress { done: number; total: number; label: string }
 export interface PrepOptions { addToReport?: boolean; buildDashboard?: boolean }

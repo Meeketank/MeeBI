@@ -2,7 +2,8 @@ import { useStore } from '../../store/store';
 import { runPreparedPlan } from '../../store/prepBrief';
 import { describeAction, type PrepAction } from '../prepBrief';
 import { runQuery, type QueryInput } from '../query';
-import { isError, type FieldRef, type Workbook } from '../types';
+import { queryInputFor } from './queryInput';
+import { isError, type Workbook } from '../types';
 import { evaluateArithmetic } from './arithmetic';
 import { workbookContext } from './context';
 import { validateTaskPlan } from './validate';
@@ -13,24 +14,7 @@ function requireTable(name: string) {
   if (ts.length !== 1) throw new Error(`Table ${name} is missing or ambiguous.`);
   return ts[0];
 }
-function queryInput(q: TaskQuery): QueryInput {
-  const s = useStore.getState(), t = requireTable(q.table);
-  const ds = s.model.dataset(t.id);
-  const col = (name: string) => {
-    const hits = (t.big?.columns.map(c => c.name) ?? ds?.headers ?? []).filter(h => h.toLowerCase() === name.toLowerCase());
-    if (hits.length !== 1) throw new Error(`Column ${name} is missing or ambiguous.`);
-    return { table: t.id, column: hits[0] };
-  };
-  const values: FieldRef[] = q.metrics.map(m => {
-    if (m.measure) {
-      const hits = s.wb.measures.filter(x => x.name.toLowerCase() === m.measure!.toLowerCase());
-      if (hits.length !== 1) throw new Error(`Measure ${m.measure} is missing or ambiguous.`);
-      return { measure: hits[0].id };
-    }
-    return { ...col(m.column!), agg: m.aggregation };
-  });
-  return { category: q.groupBy.map(col), values, filters: q.filters.map(f => ({ field: col(f.column), op: f.op, value: f.value, value2: f.value2 })), topN: q.topN, maxGroups: 500 };
-}
+export function queryInput(q: TaskQuery): QueryInput { return queryInputFor(useStore.getState().model, q); }
 function show(v: unknown) { return v === null || v === undefined ? '(Blank)' : typeof v === 'number' ? v.toLocaleString('en-US', { maximumFractionDigits: 6 }) : String(v); }
 
 /** Only validated tool calls reach the calculation/store APIs. Model prose is never an answer value. */
@@ -73,7 +57,7 @@ async function executeTaskPlanInner(plan: TaskPlan, proposedContext: WorkbookCon
           const state = useStore.getState(), m = state.wb.measures.find(m => m.name === a.name);
           if (!m || isError(state.model.evalMeasure(m, []))) throw new Error(`Measure ${a.name} failed evaluation.`);
         }
-        outcomes.push({ id: step.id, status: 'done', detail: describeAction(a), evidence: report.items.map(i => i.text) });
+        outcomes.push({ id: step.id, status: 'done', detail: describeAction(a), evidence: report.items.slice(actions.length > 1 ? 1 : 0).map(i => i.text) });
       } else if (step.kind === 'verify') {
         const state = useStore.getState(), table = requireTable(step.table), ds = state.model.dataset(table.id);
         if (!ds || table.big) throw new Error('Arithmetic verification currently requires a fully loaded in-memory table, not a large-table preview.');

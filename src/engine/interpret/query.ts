@@ -1,0 +1,387 @@
+// Questions and charts: a sentence → what to calculate (metrics, groups, filters, ranking, chart).
+//
+// The sentence is tagged left to right: the longest run of words that names a column, a measure or
+// a value becomes one tag; the words around tags say what each one is for ("by" before a group,
+// "top 3" for ranking, "over 30" for a filter, "how many" for counting). The schema linker decides
+// what each run of words means, so the same reading works on any workbook.
+
+import type { Agg, DateLevel } from '../types';
+import type { Schema, Field, Candidate, ValueEntry, TableEntry } from './schema';
+import {
+  tokenize, stem, STOP, STRUCTURE, AGG_WORDS, HIGH, LOW, SUPERLATIVE_MEANS, GROUP_BEFORE, GRAIN_WORDS, OVER_TIME,
+  CHART_TYPES, CHART_WORD, COMPARE, COMPARE_MEANS, CONCEPT_WORDS, ROW_WORDS, VERB_HINTS,
+} from './lexicon';
+
+export interface QueryMetric { field?: string; measure?: string; agg?: Agg; rows?: true }
+export interface QueryFilter { column: string; op: 'eq' | 'neq' | 'gt' | 'gte' | 'lt' | 'lte' | 'between' | 'in'; value?: string; value2?: string; values?: string[] }
+export interface QuerySpec {
+  table: string;
+  metrics: QueryMetric[];
+  groupBy: { column: string; level?: DateLevel }[];
+  filters: QueryFilter[];
+  topN?: number;
+  sort?: 'asc' | 'desc';
+  chart?: string;
+  /** what was assumed, said back with the answer */
+  assumptions: string[];
+}
+export interface Choice { label: string; /** the sentence again, with the choice named outright */ ask: string }
+export interface Clarification { question: string; choices: Choice[] }
+export type QueryReading = { spec: QuerySpec } | { clarify: Clarification };
+
+interface Tok { w: string; s: string; used: boolean; i: number }
+interface Tag { kind: 'field'; start: number; end: number; said: string; cands: Candidate[] }
+interface VTag { kind: 'value'; start: number; end: number; said: string; field: Field; value: ValueEntry; others: { field: Field; value: ValueEntry }[] }
+
+const SERIAL = (y: number, m: number, d: number) => Math.round((Date.UTC(y, m - 1, d) - Date.UTC(1899, 11, 30)) / 86400000);
+const GROUP_PHRASE = /^(?:for\s+(?:each|every)|in\s+each|(?:broken|split|grouped|segmented|sliced)\s+(?:down\s+)?by|break\s*down\s+by|according\s+to|based\s+on|split\s+by)$/;
+const LEAD_INS = new Set(['which', 'what', 'whose', 'who']);
+const JOINERS = new Set(['and', 'the', '&', 'or', 'then', 'their', 'its', 'each', 'every', 'of']);
+
+/** Is this sentence asking for a chart, and which kind? */
+export function chartOf(lower: string): { chart?: string; asked: boolean } {
+  for (const [re, type] of CHART_TYPES) if (re.test(lower)) return { chart: type, asked: true };
+  return { asked: CHART_WORD.test(lower) };
+}
+
+export function readQuery(text: string, schema: Schema): QueryReading {
+  const lower = text.toLowerCase();
+  const toks: Tok[] = tokenize(text).map((w, i) => ({ w, s: stem(w), used: false, i }));
+  const assumptions: string[] = [];
+  const use = (a: number, b: number) => { for (let k = a; k < b; k++) toks[k].used = true; };
+  const word = (k: number) => toks[k]?.w ?? '';
+
+  // ── the shape of the answer ──
+  const chart = chartOf(lower);
+  if (chart.asked) toks.forEach(t => { if (/^(?:chart|charts|graph|graphs|plot|plotted|visual|visualise|visualize|visualisation|visualization|draw|diagram|picture|pie|donut|doughnut|bar|bars|line|card|kpi|scorecard|tile|scatter|bubble|histogram|treemap|area|matrix)$/.test(t.w)) t.used = true; if (t.w === 'column' && /^(?:chart|graph|plot)$/.test(word(t.i + 1))) t.used = true; if (t.w === 'table' && chart.chart === 'table') t.used = true; });
+
+  let topN: number | undefined, sort: 'asc' | 'desc' | undefined, countAsked = false, superlative: string | undefined;
+  for (let k = 0; k < toks.length; k++) {
+    const t = toks[k];
+    if (/^\d+$/.test(t.w) && k > 0 && (HIGH.test(word(k - 1)) || LOW.test(word(k - 1))) && word(k + 1) !== 'than') {
+      topN = +t.w; sort = HIGH.test(word(k - 1)) ? 'desc' : 'asc'; superlative ??= word(k - 1); t.used = true; toks[k - 1].used = true;
+    } else if (/^\d+$/.test(t.w) && (HIGH.test(word(k + 1)) || LOW.test(word(k + 1))) && +t.w < 1000 && !/^(?:19|20)\d\d$/.test(t.w)) {
+      topN = +t.w; sort = HIGH.test(word(k + 1)) ? 'desc' : 'asc'; superlative ??= word(k + 1); t.used = true; toks[k + 1].used = true;
+    }
+  }
+  for (const t of toks) {
+    if (t.used || ['more', 'less', 'higher', 'lower', 'bigger', 'larger', 'smaller'].includes(t.w)) continue;
+    if ((HIGH.test(t.w) || LOW.test(t.w) || SUPERLATIVE_MEANS[t.w]) && word(t.i + 1) !== 'than' && !(word(t.i - 1) === 'at' && /^(?:least|most)$/.test(t.w))) {
+      sort ??= LOW.test(t.w) ? 'asc' : 'desc'; superlative ??= t.w; t.used = true;
+    }
+  }
+  // "how many", "number of", "count"
+  const countLead = /\b(?:how\s+many|number\s+of|no\.?\s+of|num\s+of|count\s+of|count|tally\s+of|headcount|head\s+count)\b/.exec(lower);
+  if (countLead) {
+    countAsked = true;
+    for (const t of toks) if (/^(?:how|many|count|tally|headcount)$/.test(t.w) || (/^(?:number|no|num)$/.test(t.w) && word(t.i + 1) === 'of')) { t.used = true; if (word(t.i + 1) === 'of') toks[t.i + 1].used = true; }
+  }
+  // explicit aggregation
+  let agg: Agg | undefined;
+  for (const t of toks) {
+    if (t.used) continue;
+    const hit = AGG_WORDS.find(([re]) => re.test(t.w));
+    if (hit) { agg ??= hit[1]; t.used = true; }
+  }
+  if (agg === 'countDistinct') { countAsked = true; agg = undefined; }
+
+  // comparisons on numbers: "over 30", "at least 5", "older than 50"
+  const comparisons: { op: QueryFilter['op']; num: string; cue: number; after: number; meaning?: string }[] = [];
+  for (let k = 0; k < toks.length; k++) {
+    const t = toks[k];
+    if (t.used || !/^-?\d+(?:\.\d+)?$/.test(t.w) || /^(?:19|20)\d\d$/.test(t.w) && /^(?:in|for|during|since|from|of|before|after)$/.test(word(k - 1))) continue;
+    // a decimal written "0.2" is three tokens: 0 . 2 → tokenize keeps it whole only without spaces
+    const before = toks.slice(Math.max(0, k - 4), k).map(x => x.w).join(' ') + ' ';
+    const hit = COMPARE.find(([re]) => re.test(before));
+    if (!hit) continue;
+    const cueWords = before.trim().split(' ');
+    let start = k;
+    for (let j = cueWords.length - 1; j >= 0 && start > 0; j--) { if (hit[0].test(cueWords.slice(j).join(' ') + ' ')) { start = k - (cueWords.length - j); break; } }
+    const meaning = toks.slice(start, k).map(x => x.w).find(w => COMPARE_MEANS[w]);
+    comparisons.push({ op: hit[1], num: t.w, cue: start, after: k + 1, meaning: meaning ? COMPARE_MEANS[meaning] : undefined });
+    use(start, k + 1);
+  }
+  // years: "in 2023", "for 2024", "since 2022"
+  const years: { y: number; op: 'between' | 'gte' | 'lt' | 'gt' }[] = [];
+  for (const t of toks) {
+    if (t.used || !/^(?:19|20)\d\d$/.test(t.w)) continue;
+    const prev = word(t.i - 1);
+    years.push({ y: +t.w, op: prev === 'since' || prev === 'from' ? 'gte' : prev === 'before' ? 'lt' : prev === 'after' ? 'gt' : 'between' });
+    t.used = true;
+  }
+
+  // "rows", "records", "entries": the rows themselves
+  const rowWords = toks.filter(t => !t.used && ROW_WORDS.has(t.w) && !(t.w === 'line' && chart.asked));
+  rowWords.forEach(t => { t.used = true; });
+
+  // ── tagging: the longest run of words naming a column, a measure or a value ──
+  const tags: (Tag | VTag)[] = [];
+  const skippable = (w: string) => STOP.has(w) || STRUCTURE.has(w) || /^\d+$/.test(w);
+  for (let k = 0; k < toks.length; k++) {
+    if (toks[k].used) continue;
+    for (let len = Math.min(5, toks.length - k); len >= 1; len--) {
+      const span = toks.slice(k, k + len);
+      if (span.some(t => t.used)) continue;
+      if (len > 1 && (skippable(span[0].w) && !isValueStart(span[0].w)) ) continue;
+      if (len > 1 && STOP.has(span[len - 1].w) && !/^(?:id|no|name)$/.test(span[len - 1].w)) continue;
+      const ws = span.map(t => t.w);
+      const said = ws.join(' ');
+      const values = schema.linkValue(ws);
+      const content = ws.filter(w => !skippable(w) || /^(?:id|no|name|code|count|number)$/.test(w));
+      if (!content.length && !values.length) continue;
+      // several words must all belong to one name ("sales by month" is not a column); one word must say something
+      const fields = content.length ? schema.link((len > 1 ? ws.filter(w => !STOP.has(w)) : content).map(stem), { min: len > 1 ? 0.78 : 0.7 }) : [];
+      // a run of several words must be named in full: each word has to count
+      const fieldOk = fields.length && (len === 1 || fields[0].score >= 0.85);
+      const valueOk = values.length && values[0].score >= (len > 1 ? 0.97 : 0.8);
+      if (!fieldOk && !valueOk) continue;
+      const grain = len === 1 && GRAIN_WORDS.some(([re]) => re.test(ws[0]));
+      // a word that is both a value and a time word ("Monthly" billing, "monthly sales") is the time word
+      // unless the value's own column is named next to it
+      if (valueOk && grain && !nextToColumn(toks, k, len, values[0].field)) continue;
+      if (valueOk && (!fieldOk || values[0].score > fields[0].score || (values[0].score >= 0.97 && fields[0].score < 0.97))) {
+        const v = values[0];
+        tags.push({ kind: 'value', start: k, end: k + len, said, field: v.field, value: v.value, others: values.slice(1).filter(x => x.score >= v.score - 0.01 && x.field !== v.field).map(x => ({ field: x.field, value: x.value })) });
+      } else if (fieldOk) {
+        if (grain && fields[0].score < 0.95) continue;
+        tags.push({ kind: 'field', start: k, end: k + len, said, cands: fields });
+      }
+      use(k, k + len);
+      break;
+    }
+  }
+
+  // time grain words left over ("monthly", "by year", "over time")
+  let grain: DateLevel | undefined;
+  for (const t of toks) {
+    if (t.used) continue;
+    const g = GRAIN_WORDS.find(([re]) => re.test(t.w));
+    if (g) { grain ??= g[1]; t.used = true; }
+  }
+  if (!grain && OVER_TIME.test(lower)) grain = 'month';
+
+  // ── what each tag is for ──
+  const isGroupMarker = (k: number): boolean => {
+    const w = word(k);
+    if (GROUP_BEFORE.test(w)) return true;
+    for (let n = 1; n <= 4; n++) if (GROUP_PHRASE.test(toks.slice(Math.max(0, k - n + 1), k + 1).map(t => t.w).join(' '))) return true;
+    return false;
+  };
+  /** Is the tag at [start, end) said as a group: after "by"/"per"/"for each", before "wise", or after "which"? */
+  const groupSaid = (start: number, end: number): 'marker' | 'wise' | 'which' | null => {
+    if (word(end) === 'wise') { toks[end].used = true; return 'wise'; }
+    let k = start - 1;
+    // "which region", "what the plan": the thing asked about
+    let w = k;
+    while (w >= 0 && word(w) === 'the') w--;
+    if (w >= 0 && LEAD_INS.has(word(w))) return 'which';
+    // "by region and category": back across other groups joined by "and" or a comma
+    while (k >= 0 && (JOINERS.has(word(k)) || tags.some(t => t.start <= k && t.end > k && t.kind === 'field' && !t.cands[0].field.isNumber))) {
+      if (isGroupMarker(k)) return 'marker';
+      k--;
+    }
+    if (k >= 0 && isGroupMarker(k)) return 'marker';
+    return null;
+  };
+
+  // a verb that only hints at a measure ("sold", "earns") gives way to a measure named outright
+  const named = (t: Tag | VTag) => t.kind === 'value' || !VERB_HINTS.has(t.said);
+  const otherNumbers = tags.filter(t => t.kind === 'field' && named(t) && t.cands[0].field.isNumber).length;
+  const counted = tags.some(t => t.kind === 'field' && named(t) && !t.cands[0].field.isNumber && (t.cands[0].field.isId || (t.cands[0].field.entity && isPlural(t.said))));
+  for (let k = tags.length - 1; k >= 0; k--) {
+    const t = tags[k];
+    if (t.kind === 'field' && !named(t) && (otherNumbers || (counted && countAsked))) { for (let j = t.start; j < t.end; j++) toks[j].used = true; tags.splice(k, 1); }
+  }
+  // a tie between two columns is asked, never guessed
+  for (const t of tags) {
+    if (t.kind !== 'field') continue;
+    const c = t.cands;
+    const near = c.filter(x => x.score >= c[0].score - 0.04 && x.field !== c[0].field);
+    if (!near.length) continue;
+    const tied = [c[0], ...near];
+    // the column whose value is also said ("annual billing": Billing Cycle = Annual)
+    const withValue = tied.filter(x => tags.some(v => v.kind === 'value' && v.field === x.field));
+    if (withValue.length === 1) { t.cands = [withValue[0], ...c.filter(x => x !== withValue[0])]; continue; }
+    // the same thing named twice (an ID and a name of employees): the identifier, as rows are counted by it
+    if (tied.every(x => !x.field.isNumber && !x.field.isDate && x.field.table === c[0].field.table) && tied.filter(x => x.field.isId).length === 1) { const id = tied.find(x => x.field.isId)!; t.cands = [id, ...c.filter(x => x !== id)]; continue; }
+    // under counting, an identifier beats a name of the same thing
+    const preferId = countAsked && [c[0], ...near].filter(x => x.field.isId);
+    if (preferId && preferId.length === 1) { t.cands = [preferId[0], ...c.filter(x => x !== preferId[0])]; continue; }
+    // a measure that is the column's own total is the same thing
+    if (c[0].field.kind === 'measure' && near.every(x => x.field.kind === 'column')) continue;
+    const opts = [c[0], ...near].slice(0, 4);
+    return { clarify: { question: `Which ${t.said} do you mean: ${list(opts.map(o => o.field.name))}?`, choices: opts.map(o => ({ label: o.field.name, ask: replaceSaid(text, t.said, o.field.name) })) } };
+  }
+  for (const t of tags) {
+    if (t.kind !== 'value' || !t.others.length) continue;
+    const opts = [{ field: t.field, value: t.value }, ...t.others].slice(0, 4);
+    return { clarify: { question: `"${t.value.label}" is in more than one column: ${list(opts.map(o => o.field.name))}. Which one do you mean?`, choices: opts.map(o => ({ label: `${o.field.name} = ${o.value.label}`, ask: replaceSaid(text, t.said, `${o.field.name} ${o.value.label}`) })) } };
+  }
+
+  // ── table: the one the tags agree on ──
+  const fieldTags = tags.filter((t): t is Tag => t.kind === 'field');
+  const valueTags = tags.filter((t): t is VTag => t.kind === 'value');
+  const tableVotes = new Map<string, number>();
+  for (const t of fieldTags) tableVotes.set(t.cands[0].field.table, (tableVotes.get(t.cands[0].field.table) ?? 0) + (t.cands[0].field.isNumber ? 2 : 1));
+  for (const t of valueTags) tableVotes.set(t.field.table, (tableVotes.get(t.field.table) ?? 0) + 1);
+  // the thing being counted can also be the table itself ("how many orders", "visits per city")
+  const subjectHits: { table: TableEntry; at: number }[] = [];
+  for (const t of toks) {
+    if (t.used) continue;
+    const tb = schema.tables.find(x => x.subject.includes(t.s));
+    if (tb) { subjectHits.push({ table: tb, at: t.i }); tableVotes.set(tb.name, (tableVotes.get(tb.name) ?? 0) + 1); t.used = true; }
+  }
+  const table = schema.tables.find(x => x.name === [...tableVotes.entries()].sort((a, b) => b[1] - a[1])[0]?.[0]) ?? (schema.tables.length === 1 ? schema.tables[0] : undefined);
+
+  const unknown = toks.filter(t => !t.used && !STOP.has(t.w) && !STRUCTURE.has(t.w) && !/^\d+(?:\.\d+)?$/.test(t.w) && !/^(?:than|wise|least|less|more|did|we|sold|sell|work|works|went|via|with|without|go|goes|have|got|bring|brings|earn|earns|are|is)$/.test(t.w));
+  if (!table) {
+    return { clarify: { question: schema.tables.length ? `I could not match "${unknown.map(t => t.w).join(' ') || text}" to a table or column. Which of these do you mean?` : 'There is no table to answer from yet. Load or make a table first.', choices: suggestions(schema, text) } };
+  }
+  if (!fieldTags.length && !valueTags.length && !countAsked && !subjectHits.length && !rowWords.length && !superlative) {
+    return { clarify: { question: `I could not match "${unknown.map(t => t.w).join(' ') || text}" to anything in ${table.name}. Which column do you mean?`, choices: suggestions(schema, text, table.name) } };
+  }
+
+  const spec: QuerySpec = { table: table.name, metrics: [], groupBy: [], filters: [], assumptions, chart: chart.chart };
+  const groups: Field[] = [];
+  const metricFields: Field[] = [];
+  const countFields: Field[] = [];
+  let dateField: Field | undefined;
+
+  for (const t of fieldTags) {
+    const f = t.cands[0].field;
+    if (f.table !== table.name) { assumptions.push(`${f.name} is in ${f.table}, not ${table.name}, so it was left out.`); continue; }
+    const how = groupSaid(t.start, t.end);
+    // a value said with its column ("enterprise plan") is a filter; the column word belongs to it
+    if (valueTags.some(v => v.field === f && (v.end === t.start || v.start === t.end))) continue;
+    if (f.isDate) { if (how || grain) { dateField = f; continue; } dateField ??= f; continue; }
+    if (f.isFlag && !how) { spec.filters.push({ column: f.name, op: 'eq', value: f.flagYes }); continue; }
+    if (f.isNumber && how !== 'wise') { metricFields.push(f); continue; }
+    if (how) { groups.push(f); continue; }
+    if (f.isId || (f.entity && f.entity.length && !f.isNumber && (countAsked || isPlural(t.said)))) { countFields.push(f); continue; }
+    if (!f.isNumber) { (sort && !groups.length ? groups : countAsked ? countFields : groups).push(f); continue; }
+    metricFields.push(f);
+  }
+  // values: filters, several values of one column kept together
+  for (const v of valueTags) {
+    if (v.field.table !== table.name) continue;
+    const have = spec.filters.find(f => f.column === v.field.name && f.op === 'in');
+    if (have) have.values!.push(v.value.label); else spec.filters.push({ column: v.field.name, op: 'in', values: [v.value.label] });
+  }
+  // number filters, on the column next to the comparison
+  for (const c of comparisons) {
+    const prev = fieldTags.filter(t => t.end <= c.cue && t.end >= c.cue - 2 && t.cands[0].field.isNumber).pop();
+    const next = fieldTags.find(t => t.start === c.after || t.start === c.after + 1);
+    let f = prev?.cands[0].field ?? (next && next.cands[0].field.isNumber ? next.cands[0].field : undefined);
+    if (!f && c.meaning) f = conceptField(table, c.meaning);
+    if (!f) {
+      // "over 30 minutes": the unit names the column
+      const unit = toks[c.after];
+      if (unit) f = schema.link([unit.s], { want: 'number', table: table.name, min: 0.6 })[0]?.field;
+      if (f && unit) unit.used = true;
+    }
+    if (!f) return { clarify: { question: `Which column should be ${c.op === 'gt' || c.op === 'gte' ? 'above' : 'below'} ${c.num}?`, choices: table.fields.filter(x => x.isNumber).slice(0, 4).map(x => ({ label: x.name, ask: `${text} (${x.name})` })) } };
+    if (prev || next) for (let i = metricFields.indexOf(f); i >= 0; i = metricFields.indexOf(f)) metricFields.splice(i, 1);
+    spec.filters.push({ column: f.name, op: c.op, value: c.num });
+  }
+  // years, on the date the question is about
+  const dateOf = () => dateField ?? table.primaryDate;
+  for (const y of years) {
+    const d = dateOf();
+    if (!d) return { clarify: { question: `${table.name} has no date column to read ${y.y} from.`, choices: [] } };
+    if (y.op === 'between') spec.filters.push({ column: d.name, op: 'between', value: String(SERIAL(y.y, 1, 1)), value2: String(SERIAL(y.y, 12, 31) + 0.99999) });
+    else spec.filters.push({ column: d.name, op: y.op === 'gte' ? 'gte' : y.op, value: String(y.op === 'gt' ? SERIAL(y.y, 12, 31) + 0.99999 : SERIAL(y.y, 1, 1)) });
+    if (!dateField && table.fields.filter(f => f.isDate).length > 1) assumptions.push(`Years are read from ${d.name}.`);
+  }
+
+  // "who earns the most": the people (or things) the table is about are ranked
+  if (toks.some(t => t.w === 'who') && !groups.length && (sort || topN)) {
+    const person = table.fields.find(f => !f.isNumber && !f.isDate && !f.isId && f.role === 'entity') ?? table.fields.find(f => !f.isNumber && !f.isDate && /\bname\b/i.test(f.name)) ?? table.idField;
+    if (person) groups.push(person);
+  }
+  // ── groups ──
+  // "top 3 products by sales", "best customer": the things ranked are the groups
+  if ((sort || topN) && !groups.length) { const own = (f: Field) => !!f.entity?.length && f.entity.every(e => table.subject.includes(e));
+    const ent = countFields.find(f => !f.isId && !own(f)) ?? (metricFields.length ? countFields.find(f => !own(f)) : undefined); if (ent && (metricFields.length || !countAsked)) { groups.push(ent); countFields.splice(countFields.indexOf(ent), 1); } }
+  for (const g of groups) if (!spec.groupBy.some(x => x.column === g.name)) spec.groupBy.push({ column: g.name });
+  if (grain || (dateField && groupSaid(fieldTags.find(t => t.cands[0].field === dateField)?.start ?? -1, fieldTags.find(t => t.cands[0].field === dateField)?.end ?? -1))) {
+    const d = dateOf();
+    if (!d) return { clarify: { question: `${table.name} has no date column to show over time.`, choices: [] } };
+    if (!dateField && table.fields.filter(f => f.isDate).length > 1) assumptions.push(`Time is read from ${d.name}.`);
+    spec.groupBy.push({ column: d.name, level: grain ?? 'month' });
+  }
+
+  // ── what is measured ──
+  const meaning = superlative ? SUPERLATIVE_MEANS[superlative] : undefined;
+  for (const f of metricFields) {
+    if (spec.metrics.some(m => (m.field ?? m.measure) === f.name)) continue;
+    let a: Agg | undefined = agg;
+    if (!a && superlative && !spec.groupBy.length && !topN && f.kind === 'column') a = sort === 'asc' ? 'min' : 'max';
+    if (!a && countAsked && f.kind === 'column' && (f.integers || f.numberKind === 'quantity')) a = 'sum';
+    spec.metrics.push(f.kind === 'measure' ? { measure: f.name } : { field: f.name, agg: a ?? f.defaultAgg });
+  }
+  if (!spec.metrics.length) {
+    const counted = countFields[0] ?? (!rowWords.length && (subjectHits.length || meaning?.count || countAsked) ? table.idField : undefined);
+    if (counted) spec.metrics.push({ field: counted.name, agg: counted.isNumber ? 'sum' : 'countDistinct' });
+    else if (countAsked || rowWords.length || meaning?.count) spec.metrics.push({ rows: true, agg: 'count' });
+    else if (meaning?.concept && conceptField(table, meaning.concept)) {
+      const f = conceptField(table, meaning.concept)!;
+      spec.metrics.push({ field: f.name, agg: spec.groupBy.length ? f.defaultAgg : sort === 'asc' ? 'min' : 'max' });
+    } else if (spec.groupBy.length || spec.filters.length) {
+      const main = table.mainAmount;
+      if (main && sort) { spec.metrics.push({ field: main.name, agg: main.defaultAgg }); assumptions.push(`Ranked by ${main.name}, the main amount in ${table.name}.`); }
+      else if (table.idField) spec.metrics.push({ field: table.idField.name, agg: 'countDistinct' });
+      else spec.metrics.push({ rows: true, agg: 'count' });
+    } else {
+      return { clarify: { question: `What should I calculate from ${table.name}? Name a number such as ${list(table.fields.filter(f => f.isNumber).slice(0, 3).map(f => f.name), 'or')}.`, choices: table.fields.filter(f => f.isNumber).slice(0, 4).map(f => ({ label: f.name, ask: `${text} ${f.name}` })) } };
+    }
+  } else if (countFields.length && !spec.groupBy.length && countAsked) {
+    // "how many orders with sales over 100": the orders are counted, the number filters
+    spec.metrics.unshift({ field: countFields[0].name, agg: 'countDistinct' });
+  }
+  // a superlative with a group ranks the groups; one with no group reads as the largest or smallest value
+  if (sort && spec.groupBy.length) { spec.sort = sort; spec.topN = topN ?? (isPlural(groupWord(fieldTags, groups[0])) ? undefined : 1); }
+  else if (topN) { spec.topN = topN; spec.sort = sort; }
+  if (spec.topN && !spec.groupBy.length) {
+    // "top 5 by revenue" with nothing to rank: rank the things the table is about
+    const ent = table.fields.find(f => !f.isNumber && !f.isDate && f.entity && !f.isId) ?? table.idField;
+    if (ent) spec.groupBy.push({ column: ent.name });
+  }
+  // a trend is shown as a line over time
+  if (!chart.asked && /\btrends?\b|\bover\s+time\b/.test(lower) && spec.groupBy.some(g => g.level)) spec.chart = 'line';
+  if (chart.asked && !spec.chart) spec.chart = spec.groupBy.some(g => g.level) ? 'line' : spec.topN || (spec.sort && spec.groupBy.length) ? 'bar' : spec.groupBy.length ? 'column' : 'card';
+  if (unknown.length && unknown.some(t => t.w.length > 3)) assumptions.push(`I did not use: ${unknown.map(t => t.w).join(', ')}.`);
+  return { spec };
+}
+
+function isValueStart(w: string): boolean { return !STOP.has(w) || /^(?:same|first|last|home|new|high|low)$/.test(w); }
+
+function nextToColumn(toks: Tok[], k: number, len: number, f: Field): boolean {
+  const near = [toks[k - 1]?.s, toks[k + len]?.s].filter(Boolean) as string[];
+  return f.forms.some(fm => fm.words.some(w => near.includes(w)));
+}
+
+function conceptField(t: TableEntry, concept: string): Field | undefined {
+  const cw = CONCEPT_WORDS[concept];
+  if (!cw) return t.fields.find(f => f.isNumber && f.concepts.includes(concept));
+  const hits = t.fields.filter(f => f.isNumber && cw.names.test(f.name));
+  return hits.length === 1 ? hits[0] : hits.find(f => f.concepts.includes(concept)) ?? hits[0];
+}
+
+const isPlural = (w: string | undefined) => !!w && /s$/i.test(w.trim()) && !/ss$/i.test(w.trim());
+function groupWord(tags: Tag[], f: Field | undefined): string | undefined { return f ? tags.find(t => t.cands[0].field === f)?.said : undefined; }
+
+export function list(xs: string[], last = 'or'): string { return xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} ${last} ${xs[xs.length - 1]}`; }
+
+function replaceSaid(text: string, said: string, by: string): string {
+  const re = new RegExp(said.split(' ').map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[\\s_-]+'), 'i');
+  return re.test(text) ? text.replace(re, by) : `${text} (${by})`;
+}
+
+/** The columns closest to what was said, as choices. */
+function suggestions(schema: Schema, text: string, table?: string): Choice[] {
+  const ws = tokenize(text).filter(w => !STOP.has(w) && !STRUCTURE.has(w));
+  const scored = new Map<string, number>();
+  for (const w of ws) for (const c of schema.link([stem(w)], { table, min: 0.4 })) scored.set(c.field.name, Math.max(scored.get(c.field.name) ?? 0, c.score));
+  const picks = [...scored.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([n]) => n);
+  return picks.map(n => ({ label: n, ask: `total ${n}` }));
+}

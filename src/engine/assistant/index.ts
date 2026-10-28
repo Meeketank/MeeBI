@@ -7,6 +7,7 @@ import { normalizeLanguage } from '../languageInput';
 
 import { compositeIndex, bareChartQuestion, derivedColumnAsk, measureAsk, rateChartAsk, honourChart } from './askCommands';
 import type { Model } from '../model';
+import { answerQuestion, worked, agrees, figuresIn } from '../interpret/answer';
 import type { FieldRef, VisualFilter } from '../types';
 import { analyze, intentsOf } from '../analyst';
 import { CONCERN } from '../analyst/index';
@@ -78,7 +79,8 @@ export function converse(question: string, model: Model, ctx: AskContext = {}): 
     if (ask) return ask;
   }
   const routed = route(asked, tidy, model, ctx, last);
-  if (!routed) return null;
+  // nothing else answered: the shared reading answers it with its working shown, or asks which was meant
+  if (!routed) return pendingChoice || (last && isFollowUp(tidy, model)) ? null : answerQuestion(asked, model);
   // "show it as a pie chart" after a list: the chart is of the last answer's numbers
   const plan = (last?.plan && asksForGraphOf(tidy, model) ? last.plan : null) ?? readPlan(tidy, model);
   // a "concern" answer is the analyst's own story with its own charts: the words of the question are not a chart to draw
@@ -87,6 +89,13 @@ export function converse(question: string, model: Model, ctx: AskContext = {}): 
   const missing = notInData(tidy, plan, model);
   if (missing && !r.choices && !/^There is no /.test(r.text)) r.points = [`I could not find "${missing}" in this data, so this covers all of it.`, ...r.points];
   honourChart(asked, r, model);
+  if (!r.evidence && !r.choices) {
+    const own = (() => { try { return worked(asked, model); } catch { return null; } })();
+    if (own?.reply.evidence) {
+      // the working is shown only when the shared reading calculates the same figure the answer states
+      if (agrees(figuresIn(r.text), own.figures)) r.evidence = own.reply.evidence;
+    }
+  }
   r.text = clean(r.text);
   r.points = r.points.map(clean);
   if (r.actions) r.actions = r.actions.map(clean);
