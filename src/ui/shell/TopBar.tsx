@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { FileSpreadsheet, FolderOpen, Save, Download, Upload, Undo2, Redo2, Plus, Settings, Keyboard, Home, CheckCircle2, Sparkles, FileDown, Printer, History, Search, Wand2, ClipboardPaste, LifeBuoy, Compass, Zap, Network, Contrast, ChevronDown, FileText, HardDrive, Wrench, ShieldCheck, Link } from 'lucide-react';
+import { FileSpreadsheet, FolderOpen, Save, Download, Upload, Undo2, Redo2, Plus, Settings, Keyboard, Home, CheckCircle2, Sparkles, FileDown, Printer, History, Search, Wand2, ClipboardPaste, LifeBuoy, Compass, Zap, Network, Contrast, ChevronDown, FileText, HardDrive, Wrench, ShieldCheck, Link, AlertTriangle } from 'lucide-react';
 import { getRecentsUrl } from '../../io/persist';
 import { defaultCurrencyCode } from '../../engine/currency';
 import { CurrencySelect } from '../grid/CurrencyPicker';
@@ -21,6 +21,7 @@ export function TopBar() {
   const undoLabel = useStore(s => s.undoStack[s.undoStack.length - 1]?.label);
   const redoLabel = useStore(s => s.redoStack[s.redoStack.length - 1]?.label);
   const lastSavedAt = useStore(s => s.lastSavedAt);
+  const saveError = useStore(s => s.saveError);
   const [settings, setSettings] = useState(false);
   const s = useStore.getState;
 
@@ -100,8 +101,9 @@ export function TopBar() {
       <button type="button" onClick={() => useUi.getState().open('recommend')} title="Recommended dashboards" className="hidden shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-gradient-to-r from-blue-600 to-violet-600 px-3 py-1 text-xs font-medium text-white shadow-sm transition-transform hover:scale-[1.03] md:flex">
         <Wand2 className="h-3.5 w-3.5" />Auto-build dashboards
       </button>
-      <span className="hidden shrink-0 items-center gap-1 whitespace-nowrap text-xs text-slate-500 lg:flex" title={isDesktop() ? 'Changes are saved automatically on this computer. Use File > Save to keep a copy as a file.' : 'Changes are saved automatically in this browser. Use File > Save to keep a copy as a file.'}>
-        {lastSavedAt ? <><CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />{isDesktop() ? 'Saved' : 'Saved in browser'}</> : 'Autosave on'}
+      <span className="hidden shrink-0 items-center gap-1 whitespace-nowrap text-xs text-slate-500 lg:flex" title={saveError ? `Autosave failed: ${saveError}. Use File > Save to keep a copy as a file.` : isDesktop() ? "Changes are saved automatically on this computer. Use File > Save to keep a copy as a file." : "Changes are saved automatically in this browser. Use File > Save to keep a copy as a file."}>
+        {saveError ? <span className="flex items-center gap-1 text-red-600"><AlertTriangle className="h-3.5 w-3.5" />Not saved</span>
+          : lastSavedAt ? <><CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />{isDesktop() ? 'Saved' : 'Saved in browser'}</> : 'Autosave on'}
       </span>
       <div className="flex items-center -space-x-px">
         <button

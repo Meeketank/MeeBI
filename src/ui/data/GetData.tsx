@@ -12,6 +12,7 @@ import { DB_LABEL, DB_PORT, describeSource, SOURCE_LABEL } from '../../engine/qu
 import { dbBridge, folderBridge, tableSql, dbResultToFrame, type DbTableInfo } from '../../io/databases';
 import { headersForSaving, fetchRestRecords, fetchGraphqlRecords } from '../../io/rest';
 import { filterFolderFiles, folderName, rememberFolder } from '../../io/sources';
+import { canKeepFolders, pickKeptFolder } from '../../io/localHandles';
 import { newQuery, openQueryEditor, openBlankMQuery, refreshQuery, refreshAll } from './queryRuntime';
 import { askConfirm } from '../ask';
 import { FileForm, LinkForm, ODataForm } from './GetDataMore';
@@ -238,6 +239,7 @@ function FolderForm({ onDone }: { onDone: (q: SavedQuery) => void }) {
   const [folder, setFolder] = useState('');
   const [path, setPath] = useState<string | undefined>();
   const [include, setInclude] = useState('');
+  const [kept, setKept] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => { input.current?.setAttribute('webkitdirectory', ''); }, []);
   const pick = async () => {
@@ -247,6 +249,12 @@ function FolderForm({ onDone }: { onDone: (q: SavedQuery) => void }) {
       if (!r) return;
       setPath(r.path); setFolder(r.path.split(/[\\/]/).filter(Boolean).pop() || r.path);
       setFiles(r.files.map(f => new File([new Uint8Array(f.data)], f.name)));
+      return;
+    }
+    if (canKeepFolders()) {
+      // Chrome and Edge keep the folder, so Refresh reads it again later (new files included)
+      const r = await pickKeptFolder().catch(() => null);
+      if (r) { setFiles(r.files); setFolder(r.folder); setPath(undefined); setKept(true); }
       return;
     }
     input.current?.click();
@@ -269,7 +277,7 @@ function FolderForm({ onDone }: { onDone: (q: SavedQuery) => void }) {
           {shown.map(f => <div key={f.name} className="flex justify-between border-b border-slate-100 px-3 py-1.5 text-xs last:border-0"><span className="truncate text-slate-700">{f.name}</span><span className="text-slate-400">{(f.size / 1024).toLocaleString(undefined, { maximumFractionDigits: 0 })} KB</span></div>)}
         </div>
       )}
-      <p className="text-xs text-slate-500">Columns are matched by name across files, and a Source.Name column tells you which file each row came from. {folderBridge() ? 'The desktop app reads the folder again on every refresh.' : 'In a browser, you pick the folder again when you refresh.'}</p>
+      <p className="text-xs text-slate-500">Columns are matched by name across files, and a Source.Name column tells you which file each row came from. {folderBridge() ? 'The desktop app reads the folder again on every refresh.' : kept || canKeepFolders() ? 'This browser remembers the folder: Refresh reads it again, new files included, after asking once per visit.' : 'In this browser, you pick the folder again when you refresh.'}</p>
       <div className="flex justify-end"><Btn variant="primary" disabled={!shown.length} onClick={go}>Continue to query editor</Btn></div>
     </div>
   );

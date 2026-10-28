@@ -1,11 +1,12 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { askConfirm } from '../ask';
-import { Sheet as SheetIcon, Database, LayoutGrid, BarChart3, FileSpreadsheet, FolderOpen, Plus, Trash2, X, Info, AlertCircle, CheckCircle2, Upload, Keyboard, Wand2, Globe, Download, ClipboardPaste, FileText, Code2 } from 'lucide-react';
+import { Sheet as SheetIcon, Database, LayoutGrid, BarChart3, FileSpreadsheet, FolderOpen, Plus, Trash2, X, Info, AlertCircle, CheckCircle2, Upload, Keyboard, Wand2, Globe, Download, ClipboardPaste, FileText, Code2, Search, Archive, Pin, PinOff } from 'lucide-react';
 import { useStore, type View } from '../../store/store';
 import { hasReportContent, NO_REPORT_DATA } from '../../engine/workbook';
 import { useUi } from '../../store/ui';
 import { cx, Btn, dateStamp } from '../common';
-import { listRecent, loadLocal, forgetLocal, lastOpenedId, type RecentEntry } from '../../io/persist';
+import { listRecent, loadLocal, forgetLocal, lastOpenedId, setPinned, filterRecent, type RecentEntry } from '../../io/persist';
+import { CrashNotice, BackupDialog, restoreFromFile } from './OfflineSafety';
 import { openAnyFile, openFile, ALL_ACCEPT, importIntoWorkbook, pickFile } from './fileActions';
 import { autopilot } from '../insights/Automation';
 import { useEdit } from '../grid/edit';
@@ -143,7 +144,16 @@ export function StartScreen() {
   const [pasteOpen, setPasteOpen] = useState(false);
   const [pastedText, setPastedText] = useState('');
 
-  useEffect(() => { listRecent().then(setRecent); lastOpenedId().then(setLastId); }, []);
+  const [query, setQuery] = useState('');
+  const [backups, setBackups] = useState(false);
+  useEffect(() => {
+    const load = () => { listRecent().then(setRecent); lastOpenedId().then(setLastId); };
+    load();
+    // a restored backup adds workbooks to the list
+    window.addEventListener('meebi:recent-changed', load);
+    return () => window.removeEventListener('meebi:recent-changed', load);
+  }, []);
+  const shown = filterRecent(recent, query);
 
   // Global paste handler: pressing Ctrl+V anywhere on the home screen opens Paste Data directly
   useEffect(() => {
@@ -189,6 +199,7 @@ export function StartScreen() {
             <p className="text-sm text-slate-500">Spreadsheets, data models, pivots and interactive reports in one private, offline app.</p>
           </div>
         </div>
+        <CrashNotice onRecover={id => { void open(id); }} />
         {last && (
           <div className="mb-6 flex flex-wrap items-center gap-3 rounded-xl border border-blue-200 bg-blue-50/60 px-4 py-3">
             <FileSpreadsheet className="h-5 w-5 shrink-0 text-blue-600" />
@@ -217,17 +228,35 @@ export function StartScreen() {
         <InstallHint />
         <div className="mb-3 mt-12 flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-500">Recent workbooks</h2>
+          <div className="flex flex-wrap items-center gap-2">
+            {recent.length > 5 && (
+              <label className="flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2 py-1 text-sm focus-within:border-blue-400">
+                <Search className="h-3.5 w-3.5 text-slate-400" />
+                <input aria-label="Search recent workbooks" className="w-40 bg-transparent outline-none" placeholder="Search workbooks" value={query} onChange={e => setQuery(e.target.value)} />
+              </label>
+            )}
+            <button type="button" className="flex items-center gap-1 rounded-md px-2 py-1 text-sm text-slate-600 hover:bg-slate-100" onClick={() => { void restoreFromFile(); }}><Upload className="h-3.5 w-3.5" />Restore a backup</button>
+            <button type="button" className="flex items-center gap-1 rounded-md px-2 py-1 text-sm text-slate-600 hover:bg-slate-100" onClick={() => setBackups(true)}><Archive className="h-3.5 w-3.5" />Backups</button>
+          </div>
         </div>
+        {backups && <BackupDialog onClose={() => setBackups(false)} />}
         {recent.length === 0 ? (
           <p className="rounded-lg border border-slate-200 bg-white px-4 py-6 text-center text-sm text-slate-500">Workbooks you open are saved automatically in this browser and will appear here.</p>
+        ) : shown.length === 0 ? (
+          <p className="rounded-lg border border-slate-200 bg-white px-4 py-6 text-center text-sm text-slate-500">No recent workbook matches &ldquo;{query}&rdquo;.</p>
         ) : (
           <div className="overflow-hidden rounded-lg border border-slate-200 bg-white">
-            {recent.map(r => (
+            {shown.map(r => (
               <div key={r.id} className="group flex items-center gap-3 border-b border-slate-100 px-4 py-3 last:border-0 hover:bg-slate-50">
                 <FileSpreadsheet className="h-5 w-5 text-emerald-600" />
                 <button type="button" className="flex-1 text-left" onClick={() => open(r.id)}>
-                  <div className="text-sm font-medium text-slate-800">{r.name}</div>
+                  <div className="flex items-center gap-1.5 text-sm font-medium text-slate-800">{r.pinned && <Pin className="h-3 w-3 text-blue-600" aria-label="Pinned" />}{r.name}</div>
                   <div className="text-xs text-slate-500">{r.sheets} sheet{r.sheets === 1 ? '' : 's'} · {r.tables} table{r.tables === 1 ? '' : 's'} · {r.reports} report{r.reports === 1 ? '' : 's'} · {dateStamp(r.savedAt)}</div>
+                </button>
+                <button type="button" title={r.pinned ? 'Unpin' : 'Pin to the top'} aria-label={r.pinned ? `Unpin ${r.name}` : `Pin ${r.name}`} aria-pressed={!!r.pinned}
+                  className={cx('rounded p-1.5 hover:bg-blue-50 hover:text-blue-600 group-hover:opacity-100 focus:opacity-100', r.pinned ? 'text-blue-600' : 'text-slate-400 md:opacity-0')}
+                  onClick={async () => setRecent(await setPinned(r.id, !r.pinned))}>
+                  {r.pinned ? <PinOff className="h-4 w-4" /> : <Pin className="h-4 w-4" />}
                 </button>
                 <button type="button" title="Remove from this browser" className="rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600 group-hover:opacity-100 md:opacity-0"
                   onClick={async () => { if (await askConfirm(`Remove "${r.name}" from this browser? Files you saved are not affected.`)) { await forgetLocal(r.id); setRecent(await listRecent()); } }}>

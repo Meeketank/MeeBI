@@ -25,7 +25,7 @@ import { normRange, newId, inRange, rangesIntersect, colToLetters, addrToA1, ran
 import { parseInput } from '../engine/values';
 import { shiftFormula, isFormula, tokenize, FormulaSyntaxError, parse } from '../engine/formula/parser';
 import { evaluateCustomFormula } from '../engine/customFormula';
-import { saveLocal, saveVersion } from '../io/persist';
+import { saveLocal, saveVersion, keepStorage } from '../io/persist';
 import { detectTopicSections, topicGrid } from '../io/pasteParser';
 import type { SavedQuery } from '../engine/queries';
 import { isDateFormat } from '../engine/format';
@@ -107,6 +107,8 @@ interface State {
   undoStack: { wb: Workbook; label: string }[];
   redoStack: { wb: Workbook; label: string }[];
   lastSavedAt?: number;
+  /** Why the last autosave failed, until one succeeds again. */
+  saveError?: string;
   toasts: Toast[];
   clipboard: ClipboardData | null;
   editing: boolean;
@@ -366,6 +368,7 @@ let saveTimer: ReturnType<typeof setTimeout> | undefined;
 let savePending = false;
 let saving: Promise<void> | null = null;   // an autosave being written right now
 let lastVersionAt = Date.now();
+let lastSaveWarning = 0;
 
 /** Normalise a typed formula: upper-case function names, balance parentheses. */
 export function normalizeFormula(text: string): string {
@@ -494,13 +497,28 @@ export const useStore = create<Store>((set, get) => {
       try {
         saving = saveLocal(get().wb);
         await saving;
-        set({ lastSavedAt: Date.now() });
+        set({ lastSavedAt: Date.now(), saveError: undefined });
+        // ask the browser once not to clear saved work when the disk runs low
+        void keepStorage();
         // automatic version snapshot every 10 minutes of editing
         if (Date.now() - lastVersionAt > 10 * 60_000) { lastVersionAt = Date.now(); await saveVersion(get().wb, 'Automatic snapshot'); }
       }
-      catch (e) { console.warn('Autosave failed', e); }
+      catch (e) { saveFailed(e); }
       finally { saving = null; }
     }, 700);
+  };
+
+  // autosave that fails (disk full, storage blocked) used to fail silently: say so, and offer a file
+  const saveFailed = (e: unknown) => {
+    console.warn('Autosave failed', e);
+    const msg = String((e as Error)?.name === 'QuotaExceededError' ? 'this device is out of space for saved work' : (e as Error)?.message ?? e);
+    set({ saveError: msg });
+    if (Date.now() - lastSaveWarning < 120_000) return;
+    lastSaveWarning = Date.now();
+    get().toast(`Autosave couldn't save your latest changes (${msg}). Save a copy as a file so nothing is lost.`, 'error', {
+      label: 'Save a copy',
+      run: () => { void import('../ui/shell/fileActions').then(m => m.saveWorkbookFile()); },
+    });
   };
 
   // a big table's pivot is answered by DuckDB over every row, then drawn again
@@ -620,8 +638,8 @@ export const useStore = create<Store>((set, get) => {
       if (!savePending) return;
       clearTimeout(saveTimer);
       savePending = false;
-      try { await saveLocal(get().wb); set({ lastSavedAt: Date.now() }); }
-      catch (e) { console.warn('Autosave failed', e); }
+      try { await saveLocal(get().wb); set({ lastSavedAt: Date.now(), saveError: undefined }); }
+      catch (e) { saveFailed(e); }
     },
     commit(label, fn) { apply(fn(get().wb), label); },
     commitQuiet(label, fn) { apply(fn(get().wb), label, false); },

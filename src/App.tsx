@@ -31,6 +31,7 @@ import { AskHost } from './ui/ask';
 import { LoadingScreen, nextFrame } from './ui/shell/Loading';
 import { HelpDialogs, AppHelpers } from './ui/shell/HelpCentre';
 import { isRecentsRoute, lastOpenedId, listRecent, loadLocal } from './io/persist';
+import { OfflineSafety } from './ui/shell/OfflineSafety';
 
 function SheetView() {
   // a cell inside a PivotTable brings up its PivotTable Fields pane, as in Excel
@@ -214,6 +215,7 @@ export default function App() {
     <DropZone>
       {started ? <Workspace /> : <StartScreen />}
       <Toasts />
+      <OfflineSafety />
       <AskHost />
       <LoadingScreen />
       {enableInsights && (

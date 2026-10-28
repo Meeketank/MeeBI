@@ -9,6 +9,7 @@ import { Btn, Select, TextInput, Field, Checkbox, cx } from '../common';
 import type { DataFormat, HttpHeader, QuerySource, SavedQuery } from '../../engine/queries';
 import type { Frame } from '../../engine/pipeline';
 import { FORMAT_LABEL, formatFromName, sniffFormat } from '../../io/connectors';
+import { canKeepFiles, pickKeptFile } from '../../io/localHandles';
 import { bytesToFrame, download, linkToFrame, probeOData, rememberFile, sqliteTables, type Download } from '../../io/connectorSources';
 import { headersForSaving } from '../../io/rest';
 import { nameFromUrl } from '../../io/web';
@@ -16,6 +17,7 @@ import { newQuery } from './queryRuntime';
 import { HeadersEditor } from './GetData';
 
 const dateOrder = () => (useStore.getState().wb.settings.dateOrder === 'mdy' ? 'mdy' : 'dmy');
+const DATA_FILE_EXTS = ['.json', '.jsonl', '.ndjson', '.xml', '.parquet', '.pq', '.sqlite', '.sqlite3', '.db', '.db3', '.s3db', '.sl3'];
 
 function Preview({ busy, err, frame }: { busy: boolean; err: string; frame: Frame | null }) {
   if (busy) return <div className="text-sm text-slate-500">Reading…</div>;
@@ -84,14 +86,18 @@ export function FileForm({ onDone }: { onDone: (q: SavedQuery) => void }) {
   };
   return (
     <div className="space-y-3">
-      <input ref={input} type="file" hidden accept=".json,.jsonl,.ndjson,.xml,.parquet,.pq,.sqlite,.sqlite3,.db,.db3,.s3db,.sl3" onChange={e => { const f = e.target.files?.[0]; if (f) void pick(f); e.target.value = ''; }} />
+      <input ref={input} type="file" hidden accept={DATA_FILE_EXTS.join(',')} onChange={e => { const f = e.target.files?.[0]; if (f) void pick(f); e.target.value = ''; }} />
       <div className="flex items-center gap-2">
-        <Btn variant="primary" onClick={() => input.current?.click()}><FileUp className="h-4 w-4" />{file ? 'Pick another file' : 'Pick a file'}</Btn>
+        <Btn variant="primary" onClick={async () => {
+          // Chrome and Edge keep the file, so Refresh reads its latest version later
+          if (canKeepFiles()) { const f = await pickKeptFile(DATA_FILE_EXTS, 'Data file').catch(() => null); if (f) void pick(f); return; }
+          input.current?.click();
+        }}><FileUp className="h-4 w-4" />{file ? 'Pick another file' : 'Pick a file'}</Btn>
         {file && <span className="truncate text-sm text-slate-600">{file.name} ({FORMAT_LABEL[format]})</span>}
       </div>
       {file && <ShapeOptions format={format} path={path} setPath={setPath} expand={expand} setExpand={setExpand} tables={tables} table={table} setTable={t => { setTable(t); void test(bytes, format, t); }} />}
       <Preview {...state} />
-      <p className="text-xs text-slate-500">JSON, JSON Lines, XML, Parquet and SQLite files are read on this computer; nothing is uploaded. In a browser you pick the file again when you refresh.</p>
+      <p className="text-xs text-slate-500">JSON, JSON Lines, XML, Parquet and SQLite files are read on this computer; nothing is uploaded. {canKeepFiles() ? 'This browser remembers the file, so Refresh reads its latest version.' : 'In this browser you pick the file again when you refresh.'}</p>
       <div className="flex justify-end gap-2">
         {file && format !== 'sqlite' && format !== 'parquet' && <Btn disabled={state.busy} onClick={() => void test()}>Test</Btn>}
         <Btn variant="primary" disabled={!file || state.busy || !!state.err} onClick={go}>Continue to query editor</Btn>

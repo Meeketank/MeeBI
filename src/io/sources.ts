@@ -160,8 +160,10 @@ export async function readSource(src: QuerySource, ctx: RunContext): Promise<Fra
       let files: { name: string; file: File }[];
       if (src.path && bridge) files = (await bridge.read(src.path)).map(f => ({ name: f.name, file: new File([new Uint8Array(f.data)], f.name) }));
       else {
-        const picked = folderFiles.get(src.folder);
-        if (!picked) throw new Error(`Pick the folder ${src.folder} again to refresh. A browser can only read a folder you pick.`);
+        // a folder this browser kept is read again as it is now, new files included
+        const { reopenFolder } = await import('./localHandles');
+        const picked = (await reopenFolder(src.folder)) ?? folderFiles.get(src.folder);
+        if (!picked) throw new Error(`Pick the folder ${src.folder} again to refresh. This browser can only read a folder you pick (Chrome and Edge remember it).`);
         files = picked.map(f => ({ name: f.name, file: f }));
       }
       const pat = src.include?.trim();

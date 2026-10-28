@@ -1,19 +1,13 @@
 import { useState } from 'react';
 import {
-  HardDrive, ShieldCheck, RefreshCw, Wrench, Download,
-  Laptop, Globe, CheckCircle2, AlertTriangle, ExternalLink, Copy, Check
+  HardDrive, ShieldCheck, RefreshCw, Wrench,
+  CheckCircle2, AlertTriangle, ExternalLink, Copy, Check
 } from 'lucide-react';
 import { Modal, Btn, cx } from '../common';
 import { useStore } from '../../store/store';
 import { isDesktop } from '../../desktop';
-import {
-  getStorageConfig,
-  setStorageConfig,
-  getTrainedFormulas,
-  listRecent,
-  type StorageLocationMode
-} from '../../io/persist';
-import { downloadBlob } from '../../io/exporter';
+import { getTrainedFormulas } from '../../io/persist';
+import { BackupPanel } from './OfflineSafety';
 
 export function MaintenanceDialog({
   onClose,
@@ -23,43 +17,12 @@ export function MaintenanceDialog({
   initialTab?: 'storage' | 'maintenance' | 'security';
 }) {
   const [tab, setTab] = useState<'storage' | 'maintenance' | 'security'>(initialTab);
-  const [storageCfg, setStorageCfgState] = useState(() => getStorageConfig());
   const [copied, setCopied] = useState(false);
   const [repairStatus, setRepairStatus] = useState<string | null>(null);
 
   const desktopApp = isDesktop();
   const wb = useStore(s => s.wb);
   const trainedFormulas = getTrainedFormulas();
-
-  const handleModeChange = (mode: StorageLocationMode) => {
-    const updated = { ...storageCfg, mode };
-    setStorageCfgState(updated);
-    setStorageConfig(updated);
-    useStore.getState().toast(`Storage mode set to ${mode === 'portable-exe' ? 'Portable Folder' : mode === 'appdata' ? 'Local AppData' : 'Browser Storage'}`, 'success');
-  };
-
-  const handleBackupAll = async () => {
-    try {
-      const recents = await listRecent();
-      const backupData = {
-        app: 'MeeBI',
-        version: '2.0.0',
-        exportedAt: new Date().toISOString(),
-        developer: 'Meeket Tank',
-        storageMode: storageCfg.mode,
-        currentWorkbook: wb,
-        trainedFormulas,
-        recentEntries: recents,
-      };
-      const json = JSON.stringify(backupData, null, 2);
-      const blob = new Blob([json], { type: 'application/json' });
-      downloadBlob(blob, `MeeBI_Complete_Backup_${new Date().toISOString().slice(0, 10)}.json`);
-      useStore.getState().toast('All local data, workbooks & trained formulas backed up successfully!', 'success');
-    } catch (err) {
-      console.error(err);
-      useStore.getState().toast('Backup failed.', 'error');
-    }
-  };
 
   const handleRepair = () => {
     setRepairStatus('Checking database integrity & repairing local cache...');
@@ -171,97 +134,9 @@ Write-Host "Meeket Tank developer certificate trusted successfully!"`;
               </p>
             </div>
 
-            {/* Storage Mode Options */}
-            <div className="border border-slate-200 rounded-xl p-3.5 space-y-3 bg-white">
-              <div className="font-bold text-slate-800 text-xs">Choose Storage Location Option:</div>
+            <BackupPanel />
 
-              {/* Option A: Browser IndexedDB */}
-              <label
-                className={cx(
-                  'flex items-start gap-3 p-3 rounded-lg border cursor-pointer transition-colors',
-                  storageCfg.mode === 'browser-indexeddb' ? 'border-blue-500 bg-blue-50/50' : 'border-slate-200 hover:bg-slate-50'
-                )}
-              >
-                <input
-                  type="radio"
-                  name="storageMode"
-                  checked={storageCfg.mode === 'browser-indexeddb'}
-                  onChange={() => handleModeChange('browser-indexeddb')}
-                  className="mt-0.5 text-blue-600 focus:ring-blue-500"
-                />
-                <div>
-                  <div className="font-bold text-slate-800 flex items-center gap-1.5">
-                    <Globe className="h-4 w-4 text-blue-600" />
-                    <span>Browser Local Storage & IndexedDB (Default for Website)</span>
-                  </div>
-                  <div className="text-[11px] text-slate-500 mt-0.5">
-                    Data and sheets are stored directly in your local browser sandbox (`meebi/workbooks`). Persists across tabs and reloads on this machine.
-                  </div>
-                </div>
-              </label>
-
-              {/* Option B: Portable Directory */}
-              <label
-                className={cx(
-                  'flex items-start gap-3 p-3 rounded-lg border cursor-pointer transition-colors',
-                  storageCfg.mode === 'portable-exe' ? 'border-blue-500 bg-blue-50/50' : 'border-slate-200 hover:bg-slate-50'
-                )}
-              >
-                <input
-                  type="radio"
-                  name="storageMode"
-                  checked={storageCfg.mode === 'portable-exe'}
-                  onChange={() => handleModeChange('portable-exe')}
-                  className="mt-0.5 text-blue-600 focus:ring-blue-500"
-                />
-                <div>
-                  <div className="font-bold text-slate-800 flex items-center gap-1.5">
-                    <Laptop className="h-4 w-4 text-indigo-600" />
-                    <span>Portable App Folder (Next to MeeBI.exe)</span>
-                  </div>
-                  <div className="text-[11px] text-slate-500 mt-0.5">
-                    Stores all files, models, and custom formulas in a <code>./data/</code> folder directly wherever the <code>MeeBI.exe</code> is installed or run (great for portable USB drives).
-                  </div>
-                </div>
-              </label>
-
-              {/* Option C: Windows AppData */}
-              <label
-                className={cx(
-                  'flex items-start gap-3 p-3 rounded-lg border cursor-pointer transition-colors',
-                  storageCfg.mode === 'appdata' ? 'border-blue-500 bg-blue-50/50' : 'border-slate-200 hover:bg-slate-50'
-                )}
-              >
-                <input
-                  type="radio"
-                  name="storageMode"
-                  checked={storageCfg.mode === 'appdata'}
-                  onChange={() => handleModeChange('appdata')}
-                  className="mt-0.5 text-blue-600 focus:ring-blue-500"
-                />
-                <div>
-                  <div className="font-bold text-slate-800 flex items-center gap-1.5">
-                    <HardDrive className="h-4 w-4 text-violet-600" />
-                    <span>Standard Windows AppData (%LOCALAPPDATA%\MeeBI)</span>
-                  </div>
-                  <div className="text-[11px] text-slate-500 mt-0.5">
-                    Stores application data in the standard Windows user profile directory. Recommended for standard installed software.
-                  </div>
-                </div>
-              </label>
-            </div>
-
-            {/* Storage Data Actions */}
-            <div className="grid grid-cols-2 gap-3 pt-2">
-              <button
-                type="button"
-                onClick={handleBackupAll}
-                className="flex items-center justify-center gap-2 p-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-semibold shadow-xs transition-colors"
-              >
-                <Download className="h-4 w-4 text-blue-600" />
-                <span>Backup All Data & Formulas</span>
-              </button>
-
+            <div className="pt-1">
               <button
                 type="button"
                 onClick={handleRepair}
