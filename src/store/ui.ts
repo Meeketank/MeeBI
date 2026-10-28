@@ -8,7 +8,7 @@ export type DialogKind =
   | 'pasteSpecial' | 'unhideSheets' | 'comments'
   | 'getData' | 'queryEditor' | 'bigData' | 'queries'
   | 'anomalies'
-  | 'help' | 'tour' | 'history' | 'automations' | 'modelExtras' | 'whatsNew'
+  | 'help' | 'tour' | 'history' | 'automations' | 'modelExtras' | 'whatsNew' | 'definitions'
   | 'pasteData'
   | 'evaluate'
   | 'workbookDoc' | 'importReport'

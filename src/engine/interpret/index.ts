@@ -24,9 +24,11 @@ import { parseArithmetic } from '../taskPlan/arithmetic';
 import { Schema, type Field } from './schema';
 import { readQuery, chartOf, list, type QuerySpec, type Clarification } from './query';
 import { tokenize, STOP } from './lexicon';
+import { looksLikeFollowUp, readFollowUp } from './followup';
 
 export { Schema } from './schema';
-export type { QuerySpec, Clarification, Choice } from './query';
+export type { QuerySpec, Clarification, Choice, Learn } from './query';
+export { resume, explain, type Explanation } from './explain';
 
 export type Intent = 'question' | 'chart' | 'edit' | 'note';
 export interface Reading {
@@ -87,24 +89,81 @@ export function schemaOf(model: Model): Schema {
  * Read any request against the open workbook. With no model (only the outline of a workbook) the
  * same reading runs on names and types, without values.
  */
-export function interpret(request: string, model?: Model, ctx?: WorkbookContext): Interpretation {
+export interface InterpretOptions { /** the request before this one, so a follow-up keeps what still applies */ previous?: Interpretation }
+export function interpret(request: string, model?: Model, ctx?: WorkbookContext, opts: InterpretOptions = {}): Interpretation {
   const context = ctx ?? (model ? workbookContext(model) : undefined);
   const schema = model ? schemaOf(model) : context ? Schema.fromContext(context) : undefined;
   const out: Interpretation = { readings: [], clarifications: [], plan: { version: 1, summary: 'Interpreted request', clarifications: [], steps: [] } };
-  const text = normalizeLanguage(request ?? '').replace(/\r/g, '').trim();
+  let text = normalizeLanguage(request ?? '').replace(/\r/g, '').trim();
   if (!text) { out.clarifications.push({ question: 'What would you like me to do?', choices: [] }); return finish(out, context); }
   if (text.length > 24000) { out.clarifications.push({ question: 'That request is longer than 24,000 characters. Split it into smaller parts.', choices: [] }); return finish(out, context); }
   if (!schema || !schema.tables.length && !(context?.sheets.length)) { out.clarifications.push({ question: 'There is no data open yet. Load a file or a sheet first.', choices: [] }); return finish(out, context); }
   const domain = model ? domainWords(model) : new Set<string>();
+  text = exclusionIntoQuestion(text);
+  text = sentencesOnLines(text);
 
   // One sentence, or several lines/steps. A brief of preparation steps is read by the shared brief
   // grammar (it keeps DAX definitions whole); everything else is read sentence by sentence.
   const lines = text.split('\n').map(l => l.trim()).filter(Boolean);
+  // a follow-up to the last request ("same chart for Enterprise only", "and in 2025?") carries it on
+  const prev = opts.previous?.readings.filter(r => r.query).at(-1)?.query;
+  if (prev && lines.length === 1 && schema.tables.length) {
+    const said = stripListPrefix(text);
+    const tidy = tidyQuestion(said, domain).text;
+    const cue = looksLikeFollowUp(tidy);
+    const own = cue ? null : readQuery(tidy, schema);
+    if (cue || (own && 'clarify' in own)) {
+      const f = readFollowUp(tidy, prev, schema);
+      if (f && 'spec' in f) { out.readings.push({ said, intent: f.spec.chart ? 'chart' : 'question', meaning: describeQuery(f.spec), query: f.spec }); return finish(out, context); }
+      if (f && cue) { out.clarifications.push(f.clarify); out.readings.push({ said, intent: 'question', meaning: f.clarify.question }); return finish(out, context); }
+    }
+  }
   const multi = lines.length > 1 || /;\s*\S|\.\s+[A-Z]/.test(text);
   const editLike = lines.some(l => classify(l) === 'edit');
   if (multi && editLike) readBrief(text, schema, domain, out);
   else for (const line of lines.length > 1 ? lines : [text]) readSentence(line, schema, domain, out);
   return finish(out, context);
+}
+
+/**
+ * "Don't count cancelled accounts. How many accounts?" is one question with an exclusion, not a rule
+ * plus a question: it is read as "how many accounts excluding cancelled accounts". Briefs of several
+ * steps keep their rules as rules.
+ */
+const RULE_FIRST = /^(?:please\s+)?(?:do\s+not|don'?t|never)\s+(?:count|include|consider|use)\s+(.+?)\s*[.;,]\s+(.+)$/is;
+const RULE_LAST = /^(.+?)\s*[.;,]?\s+(?:but\s+|and\s+)?(?:do\s+not|don'?t)\s+(?:count|include|consider|use)\s+(.+?)[.!]?$/is;
+export function exclusionIntoQuestion(text: string): string {
+  if (text.includes('\n')) return text;
+  const first = RULE_FIRST.exec(text);
+  if (first && classify(first[2]) !== 'edit' && classify(first[2]) !== 'note') return `${first[2].replace(/[?.!]+$/, '')} excluding ${first[1]}`;
+  const last = RULE_LAST.exec(text);
+  if (last && classify(last[1]) !== 'edit' && classify(last[1]) !== 'note') return `${last[1].replace(/[?.!]+$/, '')} excluding ${last[2]}`;
+  return text;
+}
+
+/**
+ * One line with several sentences ("set Invoice Date to date. load Billing"; "chart billed by month.
+ * before that set Billed to decimal") is read as one step per line. Words that only say the order
+ * ("before that", "first", "then") are dropped: steps run in the order their dependencies need
+ * (load, rename, types, calculations, checks, then questions and charts), whatever order they came in.
+ */
+const ABBREV = /\b(?:no|nos|vs|e\.g|i\.e|etc|mr|mrs|dr|st|approx|incl|excl|qty|amt)\.$/i;
+const ORDER_WORDS = /^(?:before\s+(?:that|this|doing\s+that)|but\s+first|first(?:ly)?|then|after\s+(?:that|this)|afterwards|finally|next|and\s+then|also)[,:]?\s+/i;
+export function sentencesOnLines(text: string): string {
+  if (text.includes('\n')) return text.split('\n').map(l => l.replace(ORDER_WORDS, '')).join('\n');
+  const parts: string[] = [];
+  let start = 0;
+  for (const m of text.matchAll(/(;\s+|\.\s+(?=[a-z]))/gi)) {
+    const end = m.index!;
+    const piece = text.slice(start, end + (m[0].startsWith('.') ? 1 : 0));
+    if (m[0].startsWith('.') && ABBREV.test(piece)) continue;
+    parts.push(piece.replace(/[;.]\s*$/, '').trim());
+    start = end + m[0].length;
+  }
+  parts.push(text.slice(start).trim());
+  const steps = parts.filter(Boolean).map(p => p.replace(ORDER_WORDS, ''));
+  // each step keeps its full stop, so a brief reader does not join it to the next line
+  return steps.length > 1 ? steps.map(p => (/[.!?:]$/.test(p) ? p : `${p}.`)).join('\n') : text;
 }
 
 function readSentence(sentence: string, schema: Schema, domain: ReadonlySet<string>, out: Interpretation) {
@@ -133,9 +192,11 @@ function readBrief(text: string, schema: Schema, domain: ReadonlySet<string>, ou
       const intent = classify(step.said);
       if (intent === 'question' || intent === 'chart') {
         const before = out.clarifications.length;
-        readSentence(step.said, schema, domain, out);
+        // the brief reader drops a trailing "(higher is better)"; the question keeps it
+        const line = text.split('\n').map(l => stripListPrefix(l).trim().replace(/\.$/, '')).find(l => l.startsWith(step.said) && /^\s*\([^)]*\)\s*$/.test(l.slice(step.said.length)));
+        readSentence(line ?? step.said, schema, domain, out);
         // prose that is not a question after all is a note, not a blocker
-        if (a.kind === 'note' && out.clarifications.length > before) { out.clarifications.length = before; out.readings.pop(); out.readings.push({ said: step.said, intent: 'note', meaning: noteMeaning(step.said) }); }
+        if (a.kind === 'note' && out.clarifications.length > before && !/^(?:which|what|who|whose|how|where|when|is|are|does|do|did|can)\b|\?\s*$/i.test(step.said.trim())) { out.clarifications.length = before; out.readings.pop(); out.readings.push({ said: step.said, intent: 'note', meaning: noteMeaning(step.said) }); }
         continue;
       }
       if (a.kind === 'note' || intent === 'note') { out.readings.push({ said: step.said, intent: 'note', meaning: noteMeaning(step.said) }); continue; }
@@ -149,6 +210,7 @@ function readBrief(text: string, schema: Schema, domain: ReadonlySet<string>, ou
     if (!subject && resolved.actions.some(needsTable)) {
       const home = tableFor(resolved.actions.find(needsTable)!, schema);
       if (home) { resolved.actions.unshift({ kind: 'load', source: home }); }
+      else if (schema.tables.length > 1) { const c = whichTable(step.said, schema); out.clarifications.push(c); out.readings.push({ said: step.said, intent: 'edit', meaning: c.question }); continue; }
     }
     for (const act of resolved.actions) {
       if (act.kind === 'load') subject = schema.table(act.source)?.name ?? act.source;
@@ -173,11 +235,15 @@ function readEdits(said: string, schema: Schema, out: Interpretation, single: bo
     }
     const r = resolveAction(s.action, schema, undefined);
     if ('clarify' in r) { out.clarifications.push(r.clarify); out.readings.push({ said: s.said, intent: 'edit', meaning: r.clarify.question }); continue; }
+    let asked = false;
     for (const a of r.actions) {
-      const home = !actions.some(x => x.kind === 'load') && needsTable(a) ? tableFor(a, schema) : undefined;
+      const loose = !actions.some(x => x.kind === 'load') && needsTable(a);
+      const home = loose ? tableFor(a, schema) : undefined;
+      if (loose && !home && schema.tables.length > 1) { const c = whichTable(s.said, schema); out.clarifications.push(c); out.readings.push({ said: s.said, intent: 'edit', meaning: c.question }); asked = true; break; }
       if (home) actions.push({ kind: 'load', source: home });
       actions.push(a);
     }
+    if (asked) continue;
   }
   if (actions.length) out.readings.push({ said, intent: 'edit', meaning: actions.map(describeAction).join('; '), actions });
 }
@@ -201,7 +267,26 @@ function tableFor(a: PrepAction, schema: Schema): string | undefined {
     const t = ref && schema.table(ref[1] ?? ref[2]);
     if (t) return t.name;
   }
-  return schema.tables.length === 1 ? schema.tables[0].name : schema.tables.filter(t => t.fields.some(f => f.kind === 'column')).sort((x, y) => y.rows - x.rows)[0]?.name;
+  if (schema.tables.length === 1) return schema.tables[0].name;
+  // several tables: the one holding every column the action names; never the largest by default
+  const named = actionColumns(a);
+  const fits = schema.tables.filter(t => t.fields.some(f => f.kind === 'column') && named.length > 0 && named.every(n => t.fields.some(f => f.name.toLowerCase() === n.toLowerCase())));
+  return fits.length === 1 ? fits[0].name : undefined;
+}
+function actionColumns(a: PrepAction): string[] {
+  const x = a as Record<string, unknown>;
+  const out: string[] = [];
+  for (const k of ['columns', 'levels', 'on']) {
+    const v = x[k];
+    if (typeof v === 'string') out.push(...v.split(/\s*,\s*/).filter(Boolean));
+    else if (Array.isArray(v)) out.push(...v.filter((s): s is string => typeof s === 'string'));
+  }
+  return out;
+}
+/** "Which table should I change?", with each table as a choice that names it. */
+function whichTable(said: string, schema: Schema): Clarification {
+  const ts = schema.tables.filter(t => t.fields.some(f => f.kind === 'column'));
+  return { question: `Which table should "${said}" change: ${list(ts.map(t => t.name))}?`, choices: ts.slice(0, 6).map(t => ({ label: t.name, ask: `load ${t.name}. ${said}` })) };
 }
 
 type Resolved = { actions: PrepAction[] } | { clarify: Clarification };
@@ -314,7 +399,7 @@ export function describeQuery(q: QuerySpec): string {
   const aggWord: Record<string, string> = { sum: 'total', avg: 'average', count: 'count', countDistinct: 'number of different', min: 'lowest', max: 'highest', median: 'median' };
   const m = q.metrics.map(x => x.rows ? 'number of rows' : x.measure ? x.measure : x.agg === 'countDistinct' ? `number of different ${x.field}` : `${aggWord[x.agg ?? 'sum'] ?? x.agg} ${x.field}`);
   const g = q.groupBy.map(x => (x.level ? `${x.column} (${x.level})` : x.column));
-  const f = q.filters.map(x => x.op === 'in' ? `${x.column} is ${list(x.values ?? [], 'or')}` : x.op === 'between' ? `${x.column} in the chosen period` : `${x.column} ${({ eq: 'is', neq: 'is not', gt: 'above', gte: 'at least', lt: 'below', lte: 'at most' } as Record<string, string>)[x.op] ?? x.op} ${x.value}`);
+  const f = q.filters.map(x => x.op === 'in' ? `${x.column} is ${list(x.values ?? [], 'or')}` : x.op === 'between' ? `${x.column} in the chosen period` : x.op === 'blank' ? `${x.column} is blank` : x.op === 'notBlank' ? `${x.column} is filled` : `${x.column} ${({ eq: 'is', neq: 'is not', gt: 'above', gte: 'at least', lt: 'below', lte: 'at most' } as Record<string, string>)[x.op] ?? x.op} ${x.value}`);
   const rank = q.topN ? `${q.sort === 'asc' ? 'bottom' : 'top'} ${q.topN}` : q.sort ? `sorted ${q.sort === 'asc' ? 'lowest' : 'highest'} first` : '';
   return [`${list(m, 'and')} from ${q.table}`, g.length ? `by ${list(g, 'and')}` : '', f.length ? `where ${list(f, 'and')}` : '', rank, q.chart ? `as a ${q.chart} chart` : ''].filter(Boolean).join(', ');
 }
@@ -344,11 +429,25 @@ export function taskQuery(q: QuerySpec): TaskQuery {
 const DATA_ACTIONS = new Set(['audit']);
 
 function finish(out: Interpretation, context: WorkbookContext | undefined): Interpretation {
+  // each question back knows the sentence it is about, so answering it changes only that sentence
+  for (const c of out.clarifications) c.said ??= out.readings.find(r => r.meaning === c.question)?.said;
   const steps: TaskStep[] = [];
   const dep = () => (steps.length ? [steps[steps.length - 1].id] : []);
   // edits run in the same order a brief runs in (tables, types, calendar, relationships, measures, checks)
   const actions = out.readings.flatMap(r => r.actions ?? []).map((a, i) => ({ a, i })).sort((x, y) => PHASE[x.a.kind] - PHASE[y.a.kind] || x.i - y.i).map(x => x.a);
-  for (const a of actions) steps.push({ id: `step${steps.length + 1}`, dependsOn: dep(), kind: 'prepare', action: a, ...(a.kind === 'table' ? { outputColumns: tableColumns(a.dax) } : {}) });
+  for (const [i, a] of actions.entries()) {
+    // the same table loaded twice in a row (once by the brief, once for a step about it) is one load
+    const before = actions[i - 1];
+    if (a.kind === 'load' && before?.kind === 'load' && before.source.toLowerCase() === a.source.toLowerCase()) continue;
+    steps.push({ id: `step${steps.length + 1}`, dependsOn: dep(), kind: 'prepare', action: a, ...(a.kind === 'table' ? { outputColumns: tableColumns(a.dax) } : {}) });
+  }
+  // metrics a reading works out by a formula of its own are made as measures first (once each)
+  const made = new Set((context?.measures ?? []).map(m => m.name.toLowerCase()));
+  for (const r of out.readings) for (const d of r.query?.define ?? []) {
+    if (made.has(d.name.toLowerCase())) continue;
+    made.add(d.name.toLowerCase());
+    steps.push({ id: `step${steps.length + 1}`, dependsOn: dep(), kind: 'prepare', action: { kind: 'measure', name: d.name, dax: d.dax } });
+  }
   // questions run after the edits, so a table renamed by them is asked under its new name
   const renamed = new Map<string, string>();
   for (const a of actions) if (a.kind === 'rename' && a.from) renamed.set(a.from.toLowerCase(), a.to);

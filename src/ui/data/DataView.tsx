@@ -59,6 +59,7 @@ export function DataView() {
         ] as const).map(([id, label, icon]) => (
           <button type="button" key={id} onClick={() => setTab(id)} className={cx('-mb-px flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2.5 text-sm', tab === id ? 'border-blue-600 font-medium text-blue-700' : 'border-transparent text-slate-600 hover:text-slate-900')}>{icon}{label}</button>
         ))}
+        <button type="button" onClick={() => useUi.getState().open('definitions')} title="What the data means: grain, keys, units, dates, blanks, metrics and your own words" className="-mb-px flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 border-transparent px-3 py-2.5 text-sm text-slate-600 hover:text-slate-900"><Folder className="h-4 w-4" />Definitions</button>
         <button type="button" onClick={() => useUi.getState().open('modelExtras')} title="Hierarchies, roles (row-level security), field parameters, perspectives and calculated tables" className="-mb-px flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 border-transparent px-3 py-2.5 text-sm text-slate-600 hover:text-slate-900"><Folder className="h-4 w-4" />Model extras</button>
       </div>
       {tab === 'tables' && (

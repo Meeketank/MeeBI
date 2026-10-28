@@ -19,6 +19,8 @@ import { spellOutHeading, shortenHeading, headingShortNames, COMMON } from '../s
 import { conceptsOfName, SYNONYMS } from '../analyst/frame';
 import type { WorkbookContext } from '../taskPlan/contracts';
 import { CONCEPT_WORDS, STOP, VALUE_SYNONYMS, stem, tokenize } from './lexicon';
+import { dateFacts } from './time';
+import type { BusinessDefinitions, ColumnDefinition, TableDefinition } from '../definitions/types';
 
 export interface Form { words: string[]; weight: number }
 export interface ValueEntry { label: string; key: string; words: string[]; compact: string }
@@ -43,6 +45,13 @@ export interface Field {
   forms: Form[];
   values: ValueEntry[];
   concepts: string[];
+  /** dates: the earliest and latest date, and whether every date is the 1st of a month */
+  earliest?: number;
+  latest?: number;
+  monthly?: boolean;
+  /** numbers: some rows are blank; some rows are 0 */
+  hasBlanks?: boolean;
+  hasZero?: boolean;
 }
 export interface TableEntry {
   name: string;
@@ -54,6 +63,8 @@ export interface TableEntry {
   idField?: Field;
   primaryDate?: Field;
   mainAmount?: Field;
+  /** one row per thing per date (an account each month): the identifier and the date */
+  snapshot?: { key: string; date: string };
 }
 export interface Candidate { field: Field; score: number; form: string }
 
@@ -111,9 +122,27 @@ export class Schema {
   readonly tables: TableEntry[];
   readonly fields: Field[];
 
+  /** month the fiscal year starts (1 = January) */
+  fiscalStart = 1;
+  /** the workbook's business definitions */
+  defs: BusinessDefinitions = {};
+
   private constructor(tables: TableEntry[]) {
     this.tables = tables;
     this.fields = tables.flatMap(t => t.fields);
+  }
+
+  /** The definition saved for a table, if any. */
+  tableDef(table: string): TableDefinition | undefined {
+    const t = this.table(table);
+    return t?.id ? this.defs.tables?.[t.id] : undefined;
+  }
+  /** The definition saved for a column, if any. */
+  columnDef(table: string, column: string): ColumnDefinition | undefined {
+    const cols = this.tableDef(table)?.columns;
+    if (!cols) return undefined;
+    const key = Object.keys(cols).find(k => k.toLowerCase() === column.toLowerCase());
+    return key ? cols[key] : undefined;
   }
 
   /** From the open workbook: names, data profiles (what each column holds) and the values of text columns. */
@@ -123,13 +152,23 @@ export class Schema {
     for (const p of profiles) {
       const t = p.table;
       const entry: TableEntry = { name: t.name, id: t.id, rows: p.rows, fields: [], subject: [...new Set([...stems(p.subject.one), ...stems(p.subject.many), ...stems(t.name)])] };
-      for (const c of p.columns) entry.fields.push(fieldFrom(t.name, t.id, c, () => distinctValues(model, { table: t.id, column: c.name }, [], 600)));
+      const ds = model.dataset(t.id);
+      for (const c of p.columns) {
+        const f = fieldFrom(t.name, t.id, c, () => distinctValues(model, { table: t.id, column: c.name }, [], 600));
+        if (f.isDate) {
+          const col = ds?.cols[ds.headers.indexOf(c.name)];
+          const facts = col ? dateFacts(c.name, col) : { name: c.name, latest: c.max, earliest: c.min };
+          f.latest = facts.latest ?? c.max; f.earliest = facts.earliest ?? c.min; f.monthly = facts.monthly;
+        }
+        entry.fields.push(f);
+      }
       // big tables profile from their preview: keep columns the profile did not see
       for (const bc of t.big?.columns ?? []) if (!entry.fields.some(f => f.name === bc.name)) entry.fields.push(plainField(t.name, t.id, bc.name, bc.type));
       entry.idField = entry.fields.find(f => f.isId && f.entity && f.entity.some(e => entry.subject.includes(e))) ?? (p.idCol ? entry.fields.find(f => f.name === p.idCol!.name) : undefined) ?? entry.fields.find(f => f.isId);
       entry.primaryDate = (p.trendDate && entry.fields.find(f => f.name === p.trendDate!.name)) || entry.fields.find(f => f.isDate);
       const amount = p.money ?? p.sums[0] ?? p.measures[0];
       entry.mainAmount = amount ? entry.fields.find(f => f.name === amount.name) : entry.fields.find(f => f.isNumber);
+      if (ds) entry.snapshot = snapshotOf(entry, ds);
       tables.push(entry);
     }
     // a sheet not yet loaded as a table: read from its header row and values, so a brief that
@@ -157,9 +196,16 @@ export class Schema {
     for (const m of model.wb.measures) {
       const home = tables.find(t => t.id === m.tableId) ?? tables[0];
       if (!home) continue;
-      home.fields.push({ kind: 'measure', table: home.name, tableId: home.id, name: m.name, type: 'number', role: 'measure', defaultAgg: 'sum', isDate: false, isId: false, isNumber: true, isFlag: false, concepts: conceptsOfName(m.name), forms: formsFor(m.name, conceptsOfName(m.name), true), values: [] });
+      const forms = formsFor(m.name, conceptsOfName(m.name), true);
+      // the other names a defined metric goes by ("logo churn" for Churn rate)
+      const def = model.wb.definitions?.metrics?.find(x => x.name.toLowerCase() === m.name.toLowerCase());
+      for (const alias of def?.aliases ?? []) addForm(forms, words(alias), 1);
+      home.fields.push({ kind: 'measure', table: home.name, tableId: home.id, name: m.name, type: 'number', role: 'measure', defaultAgg: 'sum', isDate: false, isId: false, isNumber: true, isFlag: false, concepts: conceptsOfName(m.name), forms, values: [] });
     }
-    return new Schema(tables);
+    const schema = new Schema(tables);
+    schema.fiscalStart = model.wb.settings.fiscalYearStart ?? 1;
+    schema.defs = model.wb.definitions ?? {};
+    return schema;
   }
 
   /** From names and types alone (no values): used when only the workbook's outline is at hand. */
@@ -265,6 +311,25 @@ export class Schema {
   }
 }
 
+/** An identifier that repeats, and a date that makes it unique: one row per thing per date. */
+function snapshotOf(t: TableEntry, ds: { headers: string[]; cols: Value[][]; rowCount: number }): TableEntry['snapshot'] {
+  const id = t.idField;
+  if (!id || ds.rowCount < 4 || ds.rowCount > 500000) return undefined;
+  const ic = ds.cols[ds.headers.indexOf(id.name)];
+  if (!ic || new Set(ic).size >= ds.rowCount * 0.95) return undefined;
+  for (const d of t.fields.filter(f => f.isDate && f.kind === 'column')) {
+    const dc = ds.cols[ds.headers.indexOf(d.name)];
+    if (!dc) continue;
+    const seen = new Set<string>();
+    let ok = true;
+    for (let i = 0; i < ds.rowCount && ok; i++) { const k = `${ic[i]}\u0001${dc[i]}`; if (seen.has(k) || dc[i] === null) ok = false; seen.add(k); }
+    // a periodic date (a month-end, a snapshot day) is shared by many rows; an order's own date is not
+    const dates = new Set(dc).size;
+    if (ok && dates > 1 && dates <= ds.rowCount / 2) return { key: id.name, date: d.name };
+  }
+  return undefined;
+}
+
 /** A field from a column's data profile (what it holds, its role) and, for text, its values. */
 function fieldFrom(table: string, tableId: string | undefined, c: ColumnProfile, valuesOf: () => { key: string; label: string }[]): Field {
   const concepts = conceptsOfName(c.name);
@@ -280,6 +345,7 @@ function fieldFrom(table: string, tableId: string | undefined, c: ColumnProfile,
     forms: formsFor(c.name, concepts, numeric, c.kind), values: [],
   };
   if (f.entity && (isId || !numeric)) addForm(f.forms, f.entity, 0.95);
+  if (f.isNumber) { f.hasBlanks = c.fillRate < 1; f.hasZero = c.min !== undefined && c.max !== undefined && c.min <= 0 && c.max >= 0; }
   f.defaultAgg = f.isNumber ? (c.agg === 'avg' || (c.kind && AVG_KINDS.has(c.kind)) || /salary|income|wage|\bctc\b|compensation|stipend/i.test(c.name) || /^(?:avg|average|mean)\b/i.test(c.name) || /%|percent|rate|ratio|score|rating|price|age\b/i.test(c.name) ? 'avg' : 'sum') : isId || !numeric ? 'countDistinct' : 'sum';
   if (!numeric && !isDate && c.distinct <= 2000 && c.role !== 'empty') {
     try {

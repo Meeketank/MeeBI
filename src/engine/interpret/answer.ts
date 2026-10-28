@@ -1,7 +1,8 @@
 // Answers with their working shown: what was read, how the number was calculated, how many rows
 // it rests on, which blanks were left out, which filters applied, and what was assumed.
 
-import type { Model } from '../model';
+import { Model } from '../model';
+import { newId } from '../address';
 import { runQuery, type QueryInput } from '../query';
 import { queryInputFor } from '../taskPlan/queryInput';
 import { isError, type Value, type VisualType } from '../types';
@@ -66,8 +67,8 @@ export function evidenceFor(spec: QuerySpec, model: Model): Evidence {
     else if (agg === 'countDistinct') calculation.push(`Number of different ${m.field} = each value counted once, blanks left out.`);
     else calculation.push(`${agg} of ${m.field} over ${filled.toLocaleString('en-US')} filled rows.`);
   });
-  const OP: Record<string, string> = { eq: 'is', neq: 'is not', gt: 'above', gte: 'at least', lt: 'below', lte: 'at most' };
-  const filters = spec.filters.map(f => f.op === 'in' ? `${f.column} is ${list(f.values ?? [], 'or')}` : f.op === 'between' ? `${f.column} between ${f.value} and ${f.value2}` : `${f.column} ${OP[f.op] ?? f.op} ${f.value}`);
+  const OP: Record<string, string> = { eq: 'is', neq: 'is not', blank: 'is blank', notBlank: 'is filled', gt: 'above', gte: 'at least', lt: 'below', lte: 'at most' };
+  const filters = spec.filters.map(f => f.op === 'in' ? `${f.column} is ${list(f.values ?? [], 'or')}` : f.op === 'between' ? `${f.column} between ${f.value} and ${f.value2}` : `${f.column} ${OP[f.op] ?? f.op}${f.value !== undefined ? ` ${f.value}` : ''}`);
   const groups = spec.groupBy.map(g => g.level ? `${g.column} by ${g.level}` : g.column);
   const values = spec.metrics.map(m => m.rows ? 'COUNTROWS' : m.measure ? `[${m.measure}]` : `${(m.agg ?? 'sum').toUpperCase()}(${spec.table}[${m.field}])`);
   const query = [`FROM ${spec.table}`, groups.length ? `GROUP BY ${groups.join(', ')}` : '', `VALUES ${values.join(', ')}`, filters.length ? `WHERE ${filters.join(' AND ')}` : '', spec.topN ? `${spec.sort === 'asc' ? 'BOTTOM' : 'TOP'} ${spec.topN}` : ''].filter(Boolean).join(' ');
@@ -87,7 +88,16 @@ export function evidenceLines(e: Evidence): string[] {
   ];
 }
 
-function choicesOf(c: Clarification): Reply['choices'] { return c.choices.map(x => ({ label: x.label, ask: x.ask })); }
+function choicesOf(c: Clarification): Reply['choices'] { return c.choices.map(x => ({ label: x.label, ask: x.ask, ...(x.learn ? { learn: x.learn } : {}) })); }
+
+/** The model with the reading's own formulas (weighted averages, margins, rates) added for this answer only. */
+function withDefined(model: Model, spec: QuerySpec): Model {
+  if (!spec.define?.length) return model;
+  const t = model.wb.tables.find(x => x.name.toLowerCase() === spec.table.toLowerCase());
+  const names = new Set(spec.define.map(d => d.name.toLowerCase()));
+  const added = spec.define.map(d => ({ id: newId('m'), name: d.name, tableId: t?.id ?? '', formula: d.dax, description: d.description }));
+  return new Model({ ...model.wb, measures: [...added, ...model.wb.measures.filter(m => !names.has(m.name.toLowerCase()))] }, model.engine);
+}
 
 /** A question answered from the shared reading, with its working shown; asks back when a word is ambiguous. */
 export function answerQuestion(question: string, model: Model): Reply | null { return worked(question, model)?.reply ?? null; }
@@ -100,6 +110,7 @@ export function worked(question: string, model: Model): { reply: Reply; figures:
   if ('clarify' in read) return { reply: { text: read.clarify.question, points: [], followUps: [], confidence: 0.4, choices: choicesOf(read.clarify) }, figures: [], sure: false };
   const spec = read.spec;
   if (!spec.metrics.length) return null;
+  model = withDefined(model, spec);
   let input: QueryInput, evidence: Evidence;
   try { input = queryInputFor(model, taskQuery(spec)); evidence = evidenceFor(spec, model); } catch { return null; }
   const result = runQuery(model, input);
