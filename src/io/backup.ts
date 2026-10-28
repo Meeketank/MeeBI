@@ -11,6 +11,9 @@ import {
   listRecent, loadLocal, saveLocal, storedWorkbookIds, setPinned,
   getTrainedFormulas, saveTrainedFormula, workbookFromFile, type RecentEntry, type TrainedFormula,
 } from './persist';
+import { checkArchive } from '../security/limits';
+import { markFromFile } from '../security/trust';
+import { seal, unseal, isSealed } from '../security/seal';
 
 export const BACKUP_EXT = '.meebibackup';
 const KIND = 'meebi-backup';
@@ -44,6 +47,7 @@ export function packBackup(books: { wb: Workbook; entry?: RecentEntry }[], train
 /** Read a backup's list of workbooks (throws when the file isn't a MeeBI backup). */
 export function readBackup(bytes: Uint8Array): { manifest: BackupManifest; files: Record<string, Uint8Array> } {
   let files: Record<string, Uint8Array>;
+  checkArchive(bytes);
   try { files = unzipSync(bytes); } catch { throw new Error('This file is not a MeeBI backup.'); }
   const raw = files['manifest.json'];
   const manifest = raw ? JSON.parse(strFromU8(raw)) as BackupManifest : null;
@@ -102,6 +106,8 @@ export async function restoreBackup(bytes: Uint8Array, openId?: string, progress
     try {
       let { wb } = await workbookFromFile(new Blob([data.slice()]));
       if (p.action === 'copy') wb = { ...wb, id: newId('wb'), name: `${wb.name} (restored)` };
+      // a backup file may come from anywhere: its code and connections wait until trusted
+      markFromFile(wb);
       // reading the older copy first lets the save free the rows it replaces
       if (p.action === 'replace') await loadLocal(wb.id);
       await saveLocal(wb, { savedAt: p.item.savedAt, keepLast: true });
@@ -113,6 +119,15 @@ export async function restoreBackup(bytes: Uint8Array, openId?: string, progress
   for (const f of manifest.trainedFormulas ?? []) if (!have.has(f.name.toUpperCase())) { saveTrainedFormula(f); res.formulas++; }
   return res;
 }
+
+/** Is this backup file password-encrypted? */
+export const isEncryptedBackup = (bytes: Uint8Array) => isSealed(bytes);
+
+/** Encrypt backup bytes with a password (AES-GCM, see security/seal.ts). */
+export const encryptBackup = (bytes: Uint8Array, password: string) => seal(bytes, password, 'backup');
+
+/** Decrypt an encrypted backup; throws SealError for a wrong password or a changed file. */
+export const decryptBackup = (bytes: Uint8Array, password: string) => unseal(bytes, password, 'backup');
 
 export function describeRestore(r: RestoreResult): string {
   const parts = [

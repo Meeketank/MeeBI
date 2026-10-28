@@ -4,6 +4,7 @@
 // file runs in DuckDB's own worker with progress, so the page keeps answering.
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { openExternal } from '../../security/links';
 import { AlertTriangle, ArrowDownAZ, ArrowUpAZ, Check, ChevronDown, Download, Filter, FilterX, HardDrive, Layers, Link2, Pencil, Plus, RefreshCw, Search, Sigma, Sparkles, Trash2, X, Zap } from 'lucide-react';
 import { useStore, renameFieldRefs, normalizeFormula, formulaError } from '../../store/store';
 import { useUi } from '../../store/ui';
@@ -1856,7 +1857,7 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
     // Ctrl+click on a cell with a link opens it
     if ((e.ctrlKey || e.metaKey) && !editingRef.current) {
       const url = sheetOf?.links?.[keyOf(pos, col)];
-      if (url) { e.preventDefault(); window.open(/^[a-z]+:/i.test(url) ? url : 'https://' + url, '_blank', 'noopener,noreferrer'); return; }
+      if (url) { e.preventDefault(); if (!openExternal(url)) useStore.getState().toast('That link was not opened: only web (http/https), email and phone links open from a sheet.', 'error'); return; }
     }
     if (editingRef.current) void commitEdit(0);
     setRowSel(null);

@@ -22,8 +22,10 @@ const SHOWN = 300;
 /** Read the other file into a workbook (a .meebi file as it is, a spreadsheet through the importer). */
 export async function loadWorkbookFile(file: File, dateOrder: 'dmy' | 'mdy' | 'ymd'): Promise<Workbook> {
   if (/\.(meebi|tank|json)$/i.test(file.name)) {
-    const { workbookFromFile } = await import('../../io/persist');
-    return (await workbookFromFile(file)).wb;
+    const { readWorkbookFile } = await import('../shell/fileActions');
+    const r = await readWorkbookFile(file);
+    if (!r) throw new Error('Cancelled: the workbook is encrypted.');
+    return r.wb;
   }
   const { importFile, mergeImport } = await import('../../io/importer');
   const res = await importFile(file, dateOrder);

@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { guardCsvRows, csvMode } from '../../security/csvSafety';
+import { openExternal } from '../../security/links';
 import { askConfirm, askText } from '../ask';
 import GridLayout, { WidthProvider, type Layout } from 'react-grid-layout';
 import { CanvasLayers, PageFrame } from './pageDesign';
@@ -951,7 +953,7 @@ function VisualFrame({
         s().setCrossFilter(undefined);
       } }] : []),
       ...(hasFilters ? [{ label: 'Remove this visual\'s filters', icon: <FilterX className="h-4 w-4" />, onClick: () => s().updateVisual(v.id, x => ({ ...x, filters: x.filters.filter(f => f.group || f.slicer || f.axis) }), 'Remove visual filters') }] : []),
-      ...(url ? [{ label: 'Open web address', icon: <ExternalLink className="h-4 w-4" />, onClick: () => { window.open(url, '_blank', 'noopener,noreferrer'); } }] : []),
+      ...(url ? [{ label: 'Open web address', icon: <ExternalLink className="h-4 w-4" />, onClick: () => { if (!openExternal(url)) s().toast('That address was not opened: only web (http/https), email and phone links open from a report.', 'error'); } }] : []),
     ];
   };
 
@@ -977,11 +979,11 @@ function VisualFrame({
 
   const exportData = () => {
     const extra = extraCsv(model, shown, filters);
-    if (extra) { downloadBlob(new Blob(['\ufeff' + toCsv(extra)], { type: 'text/csv' }), `${title || 'visual'}.csv`); return; }
+    if (extra) { downloadBlob(new Blob(['\ufeff' + toCsv(guardCsvRows(extra, csvMode()).rows)], { type: 'text/csv' }), `${title || 'visual'}.csv`); return; }
     const res = runQuery(model, { category: [...(v.multiples ? [v.multiples] : []), ...v.category], series: v.series, values: [...v.values, ...(v.secondary ?? [])], filters });
     const head = [...(v.multiples ? [model.fieldLabel(v.multiples)] : []), ...v.category.map(c => model.fieldLabel(c)), ...(v.series ? [model.fieldLabel(v.series)] : []), ...[...v.values, ...(v.secondary ?? [])].map(f => model.fieldLabel(f))];
     const rows = res.rows.map(r => [...r.keys.map(k => k.label), ...(v.series ? [r.series?.label ?? ''] : []), ...r.values.map(x => (x === null ? '' : typeof x === 'number' ? String(x) : formatValue(x).text))]);
-    downloadBlob(new Blob(['﻿' + toCsv([head, ...rows])], { type: 'text/csv' }), `${title || 'visual'}.csv`);
+    downloadBlob(new Blob(['﻿' + toCsv(guardCsvRows([head, ...rows], csvMode()).rows)], { type: 'text/csv' }), `${title || 'visual'}.csv`);
   };
   const picture = async (kind: 'png' | 'svg') => {
     if (!frameRef.current) return;

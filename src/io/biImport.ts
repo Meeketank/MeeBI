@@ -3,6 +3,7 @@
 // data rows, and builds interactive report dashboards matching the original visuals.
 
 import JSZip from 'jszip';
+import { checkArchive } from '../security/limits';
 import * as XLSX from 'xlsx';
 import { createWorkbook, addSheet, createTable, uniqueName } from '../engine/workbook';
 import { newId } from '../engine/address';
@@ -43,6 +44,7 @@ export async function importBiFile(file: File, onProgress?: (done: number, stage
   // ZIP archives: .pbix, .pbit, .pbip, .twbx
   const buf = await file.arrayBuffer();
   onProgress?.(0.3, 'Extracting archive contents');
+  checkArchive(buf);
   const zip = await JSZip.loadAsync(buf);
 
   if (ext === 'twbx') {
@@ -354,6 +356,8 @@ async function parseTableauPackage(zip: JSZip, baseName: string, onProgress?: (d
   for (const xf of xlsxFiles) {
     try {
       const buf = await xf.async('arraybuffer');
+      // an archive inside the package is checked like the package itself
+      checkArchive(buf);
       const xwb = XLSX.read(buf, { type: 'array' });
       for (const sname of xwb.SheetNames) {
         const rows = XLSX.utils.sheet_to_json(xwb.Sheets[sname], { header: 1 }) as any[][];

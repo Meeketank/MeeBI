@@ -32,7 +32,7 @@ export function AutomationsDialog({ onClose }: { onClose: () => void }) {
     if (!plan?.steps.length) return;
     setBusy(true);
     try {
-      const r = await runMacro({ name: 'New automation', code: plan.code });
+      const r = await runMacro({ name: 'New automation', code: plan.code }, { typed: true });
       if (!r.ok) useStore.getState().toast(r.error ?? 'That automation could not be made', 'error');
       else setText('');
     } finally { setBusy(false); }

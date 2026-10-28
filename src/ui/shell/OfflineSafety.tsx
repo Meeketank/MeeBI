@@ -2,12 +2,13 @@
 // automatic daily backups, and the Backups panel (back up everything, restore, pick a folder).
 
 import { useEffect, useState } from 'react';
-import { AlertTriangle, Archive, CheckCircle2, FolderOpen, LifeBuoy, RotateCcw, Upload, X } from 'lucide-react';
+import { AlertTriangle, Archive, CheckCircle2, FolderOpen, LifeBuoy, Lock, RotateCcw, Upload, X } from 'lucide-react';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { Btn, Checkbox, Modal, cx, dateStamp } from '../common';
 import { markOpen, markClosed, pendingCrashes, dismissCrash, type OpenSession } from '../../io/recovery';
-import { buildBackup, restoreBackup, describeRestore, backupFileName, BACKUP_EXT } from '../../io/backup';
+import { buildBackup, restoreBackup, describeRestore, backupFileName, BACKUP_EXT, encryptBackup, decryptBackup, isEncryptedBackup } from '../../io/backup';
+import { askPassword } from '../ask';
 import { loadAutoBackup, updateAutoBackup, autoBackupDue, runAutoBackup, pickBackupFolder, forgetBackupFolder, backupTarget, DAY_MS, type AutoBackupSettings } from '../../io/autoBackup';
 import { storageInfo, type StorageInfo } from '../../io/persist';
 import { downloadBlob } from '../../io/exporter';
@@ -73,15 +74,22 @@ function report(r: Awaited<ReturnType<typeof runAutoBackup>>) {
   else st.toast(`Backup failed: ${r.message}`, 'error');
 }
 
-/** Download a backup of every workbook on this device. */
-export async function downloadBackup(): Promise<void> {
+/** Download a backup of every workbook on this device. `encrypt`: ask for a password and encrypt it. */
+export async function downloadBackup(encrypt = false): Promise<void> {
   const st = useStore.getState();
   const ui = useUi.getState();
+  let password: string | null = null;
+  if (encrypt) {
+    password = await askPassword('Encrypt the backup', 'Choose a password for this backup. It is needed to restore it, and MeeBI cannot recover it if it is lost.', { confirm: true, okLabel: 'Back up' });
+    if (password === null) return;
+  }
   try {
     if (st.started) await st.flushSave();
     ui.setLoading({ title: 'Backing up', done: 0, stage: 'Reading saved workbooks' });
-    const { bytes, count, skipped } = await buildBackup((d, t) => ui.setLoading({ title: 'Backing up', done: d / Math.max(1, t), stage: `Workbook ${d} of ${t}` }));
-    downloadBlob(new Blob([bytes.slice()], { type: 'application/zip' }), backupFileName());
+    const { bytes: plain, count, skipped } = await buildBackup((d, t) => ui.setLoading({ title: 'Backing up', done: d / Math.max(1, t), stage: `Workbook ${d} of ${t}` }));
+    let bytes: Uint8Array = plain;
+    if (password) { ui.setLoading({ title: 'Backing up', done: 0.95, stage: 'Encrypting' }); bytes = await encryptBackup(plain, password); }
+    downloadBlob(new Blob([bytes.slice()], { type: password ? 'application/octet-stream' : 'application/zip' }), backupFileName());
     updateAutoBackup({ lastAt: Date.now() });
     st.toast(`Backed up ${count} workbook${count === 1 ? '' : 's'}.${skipped.length ? ` Couldn't read ${skipped.join(', ')}.` : ''}`, skipped.length ? 'info' : 'success');
   } catch (e) {
@@ -98,7 +106,18 @@ export async function restoreFromFile(): Promise<boolean> {
   try {
     if (st.started) await st.flushSave();
     ui.setLoading({ title: 'Restoring backup', done: 0, stage: 'Reading the backup' });
-    const res = await restoreBackup(new Uint8Array(await f.arrayBuffer()), st.started ? st.wb.id : undefined,
+    let bytes = new Uint8Array(await f.arrayBuffer());
+    if (isEncryptedBackup(bytes)) {
+      for (let attempt = 0; ; attempt++) {
+        ui.setLoading(null);
+        const pw = await askPassword(attempt ? 'Wrong password' : 'Encrypted backup', attempt ? 'That password did not open the backup (or the file was changed). Try again.' : 'This backup is encrypted. Enter its password to restore it.', { okLabel: 'Restore' });
+        if (pw === null) return false;
+        ui.setLoading({ title: 'Restoring backup', done: 0, stage: 'Decrypting' });
+        try { bytes = new Uint8Array(await decryptBackup(bytes, pw)); break; }
+        catch (e) { if ((e as { reason?: string }).reason !== 'password' || attempt >= 2) throw e; }
+      }
+    }
+    const res = await restoreBackup(bytes, st.started ? st.wb.id : undefined,
       (d, t) => ui.setLoading({ title: 'Restoring backup', done: d / Math.max(1, t), stage: `Workbook ${d} of ${t}` }));
     st.toast(describeRestore(res), res.failed.length ? 'info' : 'success', undefined, 9000);
     window.dispatchEvent(new CustomEvent('meebi:recent-changed'));
@@ -163,8 +182,10 @@ export function BackupPanel() {
         <p className="text-slate-500">One file with every workbook saved here, pinned workbooks and trained formulas. Each workbook inside is an ordinary .meebi file.</p>
         <div className="flex flex-wrap gap-2">
           <Btn variant="primary" onClick={() => { void downloadBackup().then(() => setS(loadAutoBackup())); }}><Archive className="h-4 w-4" />Back up everything</Btn>
+          <Btn onClick={() => { void downloadBackup(true).then(() => setS(loadAutoBackup())); }} title="AES-256 encryption with a password you choose"><Lock className="h-4 w-4" />Back up with a password</Btn>
           <Btn onClick={() => { void restoreFromFile(); }}><Upload className="h-4 w-4" />Restore a backup</Btn>
         </div>
+        <p className="text-[11px] text-slate-500">A backup with a password is encrypted (AES-256-GCM): without the password nobody can read it, MeeBI included, and a changed file is refused. Plain backups and daily folder backups are not encrypted.</p>
         <p className="text-[11px] text-slate-500">Restoring adds workbooks this device doesn&apos;t have and brings back older copies, but never overwrites work that is newer here.</p>
       </div>
 

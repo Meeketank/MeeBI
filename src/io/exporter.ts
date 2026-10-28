@@ -9,6 +9,7 @@ import { colToLetters, quoteSheetName, rangeToA1 } from '../engine/address';
 import { formatValue, isDateFormat } from '../engine/format';
 import { getStyle, usedExtent, DEFAULT_COL_WIDTH, DEFAULT_ROW_HEIGHT } from '../engine/workbook';
 import { toCsv } from './csv';
+import { csvMode, guardCsvText, type CsvMode } from '../security/csvSafety';
 import { sparklineExtXml, addExtToWorksheetXml } from '../engine/objects';
 
 /** Rewrite structured references (Sales[Units], [@Price]) to A1 ranges. */
@@ -336,21 +337,35 @@ function pixelToAnchor(sheet: Sheet, x: number, y: number): { col: number; row: 
   return { col, row };
 }
 
-/** CSV of the used range with displayed values (dates as ISO, numbers raw). */
-export function exportCsv(sheet: Sheet, engine: CalcEngine): string {
+/**
+ * CSV of the used range with displayed values (dates as ISO, numbers raw), and how many text
+ * cells were guarded against formula injection (see security/csvSafety.ts).
+ */
+export function exportCsvReport(sheet: Sheet, engine: CalcEngine, mode: CsvMode = csvMode()): { csv: string; guarded: number } {
   const ext = usedExtent(sheet);
   const rows: string[][] = [];
+  let guarded = 0;
   for (let r = 0; r < ext.rows; r++) {
     const row: string[] = [];
     for (let c = 0; c < ext.cols; c++) {
       const v = engine.getValue(sheet.id, r, c);
       const nf = getStyle(sheet, r, c)?.nf;
       if (typeof v === 'number') row.push(isDateFormat(nf) ? formatValue(v, /[hs]/i.test(nf!) ? 'yyyy-mm-dd hh:mm:ss' : 'yyyy-mm-dd').text : String(v));
-      else row.push(formatValue(v).text);
+      else {
+        const t = formatValue(v).text;
+        const g = guardCsvText(t, mode);
+        if (g !== t) guarded++;
+        row.push(g);
+      }
     }
     rows.push(row);
   }
-  return toCsv(rows);
+  return { csv: toCsv(rows), guarded };
+}
+
+/** CSV of the used range with displayed values (dates as ISO, numbers raw), guarded as set. */
+export function exportCsv(sheet: Sheet, engine: CalcEngine, mode: CsvMode = csvMode()): string {
+  return exportCsvReport(sheet, engine, mode).csv;
 }
 
 /** In the desktop app, files go through the native Save As dialog instead of a browser download. */

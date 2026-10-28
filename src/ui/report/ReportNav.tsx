@@ -3,6 +3,7 @@
 // lists a page's visuals in layer order to show, hide, rename and reorder them.
 
 import type { ReactNode } from 'react';
+import { openExternal } from '../../security/links';
 import {
   ArrowLeft, ArrowRight, Home, Bookmark as BookmarkIcon, BookmarkPlus, FilterX, ExternalLink, Info, Eye, EyeOff, ChevronUp, ChevronDown,
   MoreHorizontal, Trash2, Copy, RefreshCw, Pencil, X, BringToFront, SendToBack, Lock, Unlock,
@@ -48,7 +49,7 @@ export function buttonText(v: Visual, report: Report): string {
 /** Follow a button's action; web addresses open in a new tab. */
 function follow(action: ButtonAction | undefined) {
   const out = useStore.getState().runButtonAction(action);
-  if (out.kind === 'url') window.open(out.url, '_blank', 'noopener,noreferrer');
+  if (out.kind === 'url' && !openExternal(out.url)) useStore.getState().toast('That address was not opened: only web (http/https), email and phone links open from a button.', 'error');
 }
 
 /**

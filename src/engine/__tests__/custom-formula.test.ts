@@ -219,7 +219,7 @@ describe('Custom Cross-Sheet Formulas', () => {
     expect(shareRes.values).toEqual([0.1333, 0.3333, 0.6667]);
   });
 
-  describe('Confidential .tank Encryption and Binary Obfuscation', () => {
+  describe('Scrambled .tank files (format 1, no password)', () => {
     it('exports to a confidential binary format with magic header and zero plain English text', async () => {
       const formulas: CustomFormula[] = [
         {

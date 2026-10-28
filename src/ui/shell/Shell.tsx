@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { askConfirm } from '../ask';
+import { PrivacyLink } from './SecurityCentre';
 import { Sheet as SheetIcon, Database, LayoutGrid, BarChart3, FileSpreadsheet, FolderOpen, Plus, Trash2, X, Info, AlertCircle, CheckCircle2, Upload, Keyboard, Wand2, Globe, Download, ClipboardPaste, FileText, Code2, Search, Archive, Pin, PinOff } from 'lucide-react';
 import { useStore, type View } from '../../store/store';
 import { hasReportContent } from '../../engine/workbook';
@@ -240,7 +241,7 @@ export function StartScreen() {
           <Feature title="Interactive reports" text="Drag-and-resize dashboards with cards, charts, tables, matrices and slicers. Click a bar to cross-filter the page." />
         </div>
         <p className="mt-12 border-t border-slate-200 pt-4 text-xs text-slate-400">
-          Developed by <a className="font-medium text-slate-500 hover:underline" href="https://linkedin.com/in/meeketank" target="_blank" rel="noopener noreferrer">Meeket Tank</a> · Your data stays on this device.
+          Developed by <a className="font-medium text-slate-500 hover:underline" href="https://linkedin.com/in/meeketank" target="_blank" rel="noopener noreferrer">Meeket Tank</a> · Your data stays on this device. <PrivacyLink className="font-medium text-slate-500 hover:underline" />
         </p>
       </div>
     </div>
