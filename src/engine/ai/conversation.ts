@@ -16,7 +16,7 @@ export type TurnAction =
  | { kind:'query'; query:TaskQuery }
  | { kind:'profile'; table:string; columns:string[] }
  | { kind:'proposal'; plan:TaskPlan }
- | { kind:'answer'; text:string }
+ | { kind:'answer'; text:string; citations?:string[] }
  | { kind:'clarify'; question:string };
 
 export interface ChatTurnRequest {
@@ -57,8 +57,13 @@ export function validateChatTurn(value:unknown):{value?:ChatTurnRequest;error?:s
 export function parseTurnAction(value:unknown,context:WorkbookContext):TurnAction{
   if(!object(value)||typeof value.kind!=='string')throw Error('AI response must be a structured action.');
   if(value.kind==='answer'){
-    if(!keys(value,['kind','text'])||!plain(value.text))throw Error('Invalid AI answer.');
-    return {kind:'answer',text:value.text};
+    if(!keys(value,['kind','text','citations'])||!plain(value.text))throw Error('Invalid AI answer.');
+    if(value.citations!==undefined && (!Array.isArray(value.citations) ||
+        value.citations.length>CHAT_LIMITS.observations ||
+        !value.citations.every(x=>typeof x==='string'&&/^(?:read-[1-8]|schema)$/.test(x)) ||
+        new Set(value.citations).size!==value.citations.length))
+       throw Error('Invalid evidence citations.');
+    return {kind:'answer',text:value.text,citations:value.citations as string[]|undefined};
   }
   if(value.kind==='clarify'){
     if(!keys(value,['kind','question'])||!plain(value.question,1000))throw Error('Invalid clarification.');
