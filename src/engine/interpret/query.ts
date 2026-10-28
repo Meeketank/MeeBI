@@ -15,7 +15,7 @@ import { extractPeriods, placePeriod } from './time';
 import { applyTerms } from '../definitions';
 import { readBusinessMetric, type DefinedMetric } from './metrics';
 import { cannotReadSafely } from './refuse';
-import type { ColumnDefinition } from '../definitions/types';
+import type { ColumnDefinition, TermDefinition } from '../definitions/types';
 
 export interface QueryMetric { field?: string; measure?: string; agg?: Agg; rows?: true }
 export interface QueryFilter { column: string; op: 'eq' | 'neq' | 'gt' | 'gte' | 'lt' | 'lte' | 'between' | 'in' | 'blank' | 'notBlank'; value?: string; value2?: string; values?: string[] }
@@ -32,8 +32,17 @@ export interface QuerySpec {
   /** metrics worked out by a formula of their own (weighted averages, margins): named by the metrics above */
   define?: DefinedMetric[];
 }
-export interface Choice { label: string; /** the sentence again, with the choice named outright */ ask: string }
-export interface Clarification { question: string; choices: Choice[] }
+/** A correction worth remembering, saved only when the person says so (never on the click alone). */
+export interface Learn {
+  /** a word of the workbook's vocabulary ("bookings" means Billed) */
+  term?: TermDefinition;
+  /** a column's definition (which way is good, how it is summarised) */
+  column?: { table: string; column: string; patch: Partial<ColumnDefinition> };
+  /** what will be remembered, in plain words */
+  note: string;
+}
+export interface Choice { label: string; /** the sentence again, with the choice named outright */ ask: string; learn?: Learn }
+export interface Clarification { question: string; choices: Choice[]; /** the sentence of the request it is about */ said?: string }
 export type QueryReading = { spec: QuerySpec } | { clarify: Clarification };
 
 interface Tok { w: string; s: string; used: boolean; i: number; /** "no" in "with no X": X is blank */ blankCue?: boolean }
@@ -324,7 +333,7 @@ export function readQuery(asked: string, schema: Schema): QueryReading {
     // a measure that is the column's own total is the same thing
     if (c[0].field.kind === 'measure' && near.every(x => x.field.kind === 'column')) continue;
     const opts = [c[0], ...near].slice(0, 4);
-    return { clarify: { question: `Which ${t.said} do you mean: ${list(opts.map(o => o.field.name))}?`, choices: opts.map(o => ({ label: o.field.name, ask: replaceSaid(text, t.said, o.field.name) })) } };
+    return { clarify: { question: `Which ${t.said} do you mean: ${list(opts.map(o => o.field.name))}?`, choices: opts.map(o => ({ label: o.field.name, ask: replaceSaid(text, t.said, o.field.name), learn: { term: { phrase: t.said, means: o.field.name, source: 'correction' as const }, note: `"${t.said}" means ${o.field.name}` } })) } };
   }
   for (let k = tags.length - 1; k >= 0; k--) { const t = tags[k]; if (t.kind === 'field' && !t.cands.length) tags.splice(k, 1); }
   for (const t of tags) {
@@ -487,7 +496,8 @@ export function readQuery(asked: string, schema: Schema): QueryReading {
     const slot = unknown.filter(t => t.w.length > 2 && !SLOT_SAFE.test(t.w));
     if (slot.length) {
       const nums = table.fields.filter(f => f.isNumber).slice(0, 4);
-      return { clarify: { question: `I do not know what "${slot.map(t => t.w).join(' ')}" means in ${table.name}, so I have not guessed. Which number is it? You can save the word in Business definitions so I know it next time.`, choices: nums.map(f => ({ label: f.name, ask: replaceSaid(text, slot.map(t => t.w).join(' '), f.name) })) } };
+      const word = slot.map(t => t.w).join(' ');
+      return { clarify: { question: `I do not know what "${word}" means in ${table.name}, so I have not guessed. Which number is it?`, choices: nums.map(f => ({ label: f.name, ask: replaceSaid(text, word, f.name), learn: { term: { phrase: word, means: f.name, source: 'correction' as const }, note: `"${word}" means ${f.name}` } })) } };
     }
   }
   for (const f of metricFields) {
@@ -579,10 +589,10 @@ function goodDirection(f: Field, schema: Schema, inline: 'higher' | 'lower' | un
   if (MORE_IS_GOOD.test(f.name) || f.numberKind === 'money') return { way: 'higher', note: f.kind === 'measure' || MORE_IS_GOOD.test(f.name) ? undefined : `Higher ${f.name} is read as better.` };
   return {
     ask: text => ({
-      question: `Is a higher ${f.name} better or worse? I will not assume it. You can save the answer in Business definitions so I do not ask again.`,
+      question: `Is a higher ${f.name} better or worse? I will not assume it.`,
       choices: [
-        { label: `Higher ${f.name} is better`, ask: `${text} (higher is better)` },
-        { label: `Lower ${f.name} is better`, ask: `${text} (lower is better)` },
+        { label: `Higher ${f.name} is better`, ask: `${text} (higher is better)`, learn: { column: { table: f.table, column: f.name, patch: { direction: 'higher' } }, note: `higher ${f.name} is better` } },
+        { label: `Lower ${f.name} is better`, ask: `${text} (lower is better)`, learn: { column: { table: f.table, column: f.name, patch: { direction: 'lower' } }, note: `lower ${f.name} is better` } },
       ],
     }),
   };

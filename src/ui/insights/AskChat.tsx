@@ -7,6 +7,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { create } from 'zustand';
 import { Sparkles, Plus, Send, RotateCcw, BarChart3, ChevronDown, ChevronRight, LayoutDashboard, Play, Database, Copy } from 'lucide-react';
 import { useStore } from '../../store/store';
+import { applyLearning } from '../../engine/definitions';
 import { Modal, Btn, cx } from '../common';
 import { converse, starters, type Reply, type Turn, type PageSeen } from '../../engine/assistant';
 import { readQuestion } from '../../engine/vocabulary';
@@ -297,8 +298,13 @@ function Exchange({ m, onClose, onAsk }: { m: Msg; onClose: () => void; onAsk: (
               {!preview && analyses[0]?.proof && <ProofBox proof={analyses[0].proof} compact />}
               {r.choices && r.choices.length > 0 && (
                 <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Pick one">
-                  {r.choices.map(c => <button key={c.label} type="button" onClick={() => onAsk(c.ask)} title={c.ask}
-                    className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-sm font-medium text-blue-700 hover:border-blue-400 hover:bg-blue-100">{c.label}</button>)}
+                  {r.choices.map(c => <span key={c.label} className="inline-flex gap-1">
+                    <button type="button" onClick={() => onAsk(c.ask)} title={c.ask}
+                      className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-sm font-medium text-blue-700 hover:border-blue-400 hover:bg-blue-100">{c.label}</button>
+                    {c.learn && <button type="button" title={`Remember: ${c.learn.note} You can change it under Definitions.`}
+                      onClick={() => { useStore.getState().commit('Remember definition', wb => applyLearning(wb, c.learn!)); onAsk(c.ask); }}
+                      className="rounded-lg border border-slate-200 px-2 py-1.5 text-xs text-slate-600 hover:border-slate-400">and remember</button>}
+                  </span>)}
                 </div>
               )}
               {r.macro && (

@@ -27,7 +27,8 @@ import { tokenize, STOP } from './lexicon';
 import { looksLikeFollowUp, readFollowUp } from './followup';
 
 export { Schema } from './schema';
-export type { QuerySpec, Clarification, Choice } from './query';
+export type { QuerySpec, Clarification, Choice, Learn } from './query';
+export { resume, explain, type Explanation } from './explain';
 
 export type Intent = 'question' | 'chart' | 'edit' | 'note';
 export interface Reading {
@@ -426,6 +427,8 @@ export function taskQuery(q: QuerySpec): TaskQuery {
 const DATA_ACTIONS = new Set(['audit']);
 
 function finish(out: Interpretation, context: WorkbookContext | undefined): Interpretation {
+  // each question back knows the sentence it is about, so answering it changes only that sentence
+  for (const c of out.clarifications) c.said ??= out.readings.find(r => r.meaning === c.question)?.said;
   const steps: TaskStep[] = [];
   const dep = () => (steps.length ? [steps[steps.length - 1].id] : []);
   // edits run in the same order a brief runs in (tables, types, calendar, relationships, measures, checks)

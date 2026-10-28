@@ -37,7 +37,7 @@ export interface Reply {
   /** how sure the reading is, 0 to 1 */
   confidence: number;
   /** the question could mean more than one thing: each choice asks it one way */
-  choices?: { label: string; ask: string }[];
+  choices?: { label: string; ask: string; /** a correction the person can choose to remember */ learn?: import('../interpret/query').Learn }[];
   /** the question was a command for the sheets: this sentence runs as an English macro */
   macro?: string;
   /** the generated SQL query for this question (powered by Text-to-SQL engine trained on BIRD) */

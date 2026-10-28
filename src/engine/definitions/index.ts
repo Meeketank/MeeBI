@@ -170,3 +170,11 @@ export function saveDefinitions(wb: Workbook, defs: Omit<BusinessDefinitions, 't
   for (const m of defs.metrics ?? []) out = saveMetric(out, m);
   return out;
 }
+
+/** Save a correction the person chose to remember (a word's meaning, or a column's definition). */
+export function applyLearning(wb: Workbook, learn: { term?: TermDefinition; column?: { table: string; column: string; patch: Partial<ColumnDefinition> } }): Workbook {
+  let out = wb;
+  if (learn.term) out = setTerm(out, { ...learn.term, source: 'correction' });
+  if (learn.column) out = setColumnDefinition(out, learn.column.table, learn.column.column, learn.column.patch);
+  return out;
+}
