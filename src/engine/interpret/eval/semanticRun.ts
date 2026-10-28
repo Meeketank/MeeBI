@@ -22,7 +22,7 @@ function withDefinitions(wb: Workbook, c: SemanticCase): Workbook {
 
 export function openCase(c: SemanticCase) {
   const change = (wb: Workbook) => withDefinitions(wb, c);
-  if (c.data === 'billing' || c.data === 'pair') return openSemantic(c.data, change);
+  if (c.data === 'billing' || c.data === 'pair' || c.data === 'tickets') return openSemantic(c.data, change);
   const m = openDataset(c.data as DatasetName);
   if (c.fiscal || c.defs) useStore.getState().openWorkbook(change(useStore.getState().wb));
   return c.fiscal || c.defs ? useStore.getState().model : m;

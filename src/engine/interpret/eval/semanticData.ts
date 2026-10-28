@@ -45,13 +45,27 @@ function orders(prefix: string, extra: string, extras: string[], n: number, shif
   return rows;
 }
 
-export type SemanticDataset = 'billing' | 'pair';
+/** Support tickets: written for the second held-out set (semanticHeldOut.ts), after the first was tuned. */
+function tickets(): Raw[][] {
+  const rows: Raw[][] = [['Ticket ID', 'Opened Date', 'Closed Date', 'Agent', 'Team', 'Priority', 'Channel', 'Customer', 'Region', 'Resolution Hours', 'CSAT', 'Reopened', 'Cost']];
+  const start = serial(2024, 7, 1);
+  for (let i = 0; i < 60; i++) {
+    const opened = start + i * 7;
+    const open = i % 9 === 4;
+    rows.push([`T-${5000 + i}`, opened, open ? null : opened + 1 + (i % 5), ['Ravi', 'Mia', 'Omar', 'Lena'][i % 4], ['Billing Desk', 'Tech', 'Onboarding'][i % 3], ['Low', 'Medium', 'High', 'Urgent'][(i * 3) % 4], ['Email', 'Chat', 'Phone'][(i + 1) % 3],
+      ['Acme', 'Birla Tools', 'Cobalt', 'Delta Foods', 'Evergreen'][i % 5], ['APAC', 'EMEA', 'Americas'][(i * 2) % 3], open ? null : 2 + ((i * 7) % 30), i % 6 === 2 || open ? null : 1 + (i % 5), i % 7 === 3 ? 'Yes' : 'No', 15 + ((i * 13) % 80)]);
+  }
+  return rows;
+}
+
+export type SemanticDataset = 'billing' | 'pair' | 'tickets';
 
 /** Open one of the workbooks above as the only workbook. */
 export function openSemantic(name: SemanticDataset, change?: (wb: Workbook) => Workbook) {
   let wb = createWorkbook(`Eval ${name}`);
   const sheets: { name: string; rows: Raw[][] }[] = name === 'billing'
     ? [{ name: 'Billing', rows: billing().rows }]
+    : name === 'tickets' ? [{ name: 'Tickets', rows: tickets() }]
     : [{ name: 'Online Orders', rows: orders('W', 'Channel', ['App', 'Web'], 30, 0) }, { name: 'Store Orders', rows: orders('S', 'Store', ['Pune Central', 'Delhi Mall', 'Mumbai Port'], 24, 5) }];
   wb = { ...wb, sheets: sheets.map(s => createSheet(s.name, s.rows)), tables: [] };
   for (const [i, s] of sheets.entries()) wb = createTable(wb, wb.sheets[i].id, { r1: 0, c1: 0, r2: s.rows.length - 1, c2: s.rows[0].length - 1 }, s.name).wb;
