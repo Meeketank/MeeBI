@@ -82,7 +82,7 @@ export const SEMANTIC: SemanticCase[] = [
   q('time', 'retail', 'sales in h1 2024', { metrics: RETAIL_SALES, filters: [['Order Date', 'between', '2024-01-01', '2024-06-30']] }),
   q('time', 'retail', 'sales in fy24', { metrics: RETAIL_SALES, filters: [['Order Date', 'between', '2023-04-01', '2024-03-31']] }, { fiscal: 4 }),
   q('time', 'retail', 'sales between march and june 2024', { metrics: RETAIL_SALES, filters: [['Order Date', 'between', '2024-03-01', '2024-06-30']] }),
-  q('time', 'retail', 'sales in the last 90 days', { metrics: RETAIL_SALES, filters: [['Order Date', 'between', '2024-09-23', '2024-12-21']] }),
+  q('time', 'retail', 'sales in the last 90 days', { metrics: RETAIL_SALES, filters: [['Order Date', 'between', '2024-09-26', '2024-12-24']] }),
   q('time', 'logistics', 'freight cost last month', { metrics: [['Freight Cost', 'sum']], filters: [['Dispatch Date', 'between', '2024-11-01', '2024-11-30']], note: /latest date/i }),
   ask('time', 'billing', 'billed in business days only'),
   ask('time', 'billing', 'billed by hour in pacific time'),

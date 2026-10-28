@@ -11,6 +11,7 @@ import {
   tokenize, stem, STOP, STRUCTURE, AGG_WORDS, HIGH, LOW, SUPERLATIVE_MEANS, GROUP_BEFORE, GRAIN_WORDS, OVER_TIME,
   CHART_TYPES, CHART_WORD, COMPARE, COMPARE_MEANS, CONCEPT_WORDS, ROW_WORDS, VERB_HINTS,
 } from './lexicon';
+import { extractPeriods, placePeriod } from './time';
 
 export interface QueryMetric { field?: string; measure?: string; agg?: Agg; rows?: true }
 export interface QueryFilter { column: string; op: 'eq' | 'neq' | 'gt' | 'gte' | 'lt' | 'lte' | 'between' | 'in' | 'blank' | 'notBlank'; value?: string; value2?: string; values?: string[] }
@@ -54,8 +55,10 @@ export function chartOf(lower: string): { chart?: string; asked: boolean } {
 }
 
 export function readQuery(text: string, schema: Schema): QueryReading {
-  const lower = text.toLowerCase();
-  const toks: Tok[] = tokenize(text).map((w, i) => ({ w, s: stem(w), used: false, i }));
+  // periods in words ("last quarter", "Q1 2025", "FY24") are taken out first, so their words are not columns
+  const { rest: said, periods } = extractPeriods(text, schema.fiscalStart);
+  const lower = said.toLowerCase();
+  const toks: Tok[] = tokenize(said).map((w, i) => ({ w, s: stem(w), used: false, i }));
   const assumptions: string[] = [];
   const use = (a: number, b: number) => { for (let k = a; k < b; k++) toks[k].used = true; };
   const word = (k: number) => toks[k]?.w ?? '';
@@ -376,14 +379,26 @@ export function readQuery(text: string, schema: Schema): QueryReading {
     if (prev || next) for (let i = metricFields.indexOf(f); i >= 0; i = metricFields.indexOf(f)) metricFields.splice(i, 1);
     spec.filters.push({ column: f.name, op: c.op, value: c.num });
   }
-  // years, on the date the question is about
-  const dateOf = () => dateField ?? table.primaryDate;
+  // years and periods, on the date the question is about
+  const chosen = periodDate(table, schema, toks, dateField);
+  const dateOf = () => chosen.field;
+  let dateNoted = false;
+  const noteDate = () => { if (!dateNoted && chosen.note) assumptions.push(chosen.note); dateNoted = true; };
   for (const y of years) {
     const d = dateOf();
     if (!d) return { clarify: { question: `${table.name} has no date column to read ${y.y} from.`, choices: [] } };
     if (y.op === 'between') spec.filters.push({ column: d.name, op: 'between', value: String(SERIAL(y.y, 1, 1)), value2: String(SERIAL(y.y, 12, 31) + 0.99999) });
     else spec.filters.push({ column: d.name, op: y.op === 'gte' ? 'gte' : y.op, value: String(y.op === 'gt' ? SERIAL(y.y, 12, 31) + 0.99999 : SERIAL(y.y, 1, 1)) });
-    if (!dateField && table.fields.filter(f => f.isDate).length > 1) assumptions.push(`Years are read from ${d.name}.`);
+    noteDate();
+  }
+  for (const p of periods) {
+    const d = dateOf();
+    if (!d) return { clarify: { question: `${table.name} has no date column to read "${p.said.trim()}" from.`, choices: [] } };
+    const placed = placePeriod(p, { name: d.name, latest: d.latest, earliest: d.earliest, monthly: d.monthly }, schema.fiscalStart);
+    if ('problem' in placed) return { clarify: { question: placed.problem, choices: [] } };
+    spec.filters.push(placed.op === 'between' ? { column: d.name, op: 'between', value: String(placed.from), value2: String(placed.to) } : { column: d.name, op: placed.op, value: String(placed.from) });
+    if (placed.note) assumptions.push(placed.note);
+    noteDate();
   }
 
   // "who earns the most": the people (or things) the table is about are ranked
@@ -399,7 +414,7 @@ export function readQuery(text: string, schema: Schema): QueryReading {
   if (grain || (dateField && groupSaid(fieldTags.find(t => t.cands[0].field === dateField)?.start ?? -1, fieldTags.find(t => t.cands[0].field === dateField)?.end ?? -1))) {
     const d = dateOf();
     if (!d) return { clarify: { question: `${table.name} has no date column to show over time.`, choices: [] } };
-    if (!dateField && table.fields.filter(f => f.isDate).length > 1) assumptions.push(`Time is read from ${d.name}.`);
+    noteDate();
     spec.groupBy.push({ column: d.name, level: grain ?? 'month' });
   }
 
@@ -444,6 +459,44 @@ export function readQuery(text: string, schema: Schema): QueryReading {
   if (chart.asked && !spec.chart) spec.chart = spec.groupBy.some(g => g.level) ? 'line' : spec.topN || (spec.sort && spec.groupBy.length) ? 'bar' : spec.groupBy.length ? 'column' : 'card';
   if (unknown.length && unknown.some(t => t.w.length > 3)) assumptions.push(`I did not use: ${unknown.map(t => t.w).join(', ')}.`);
   return { spec };
+}
+
+/** Verbs that name the date of an event: "signed up in 2024" is on the signup date. */
+const DATE_VERBS: [RegExp, RegExp][] = [
+  [/^(?:sign|signed|signs|signing|signup|signups|joined|onboarded|registered|subscribed|started|activated)$/, /sign\s*-?up|signup|join|onboard|regist|subscri|start|activat/i],
+  [/^(?:cancel|cancelled|canceled|cancels|cancellation|cancellations|churn|churned|churns|exited|resigned|terminated|ended|closed)$/, /cancel|churn|exit|leav|resign|terminat|\bend\b|clos/i],
+  [/^(?:shipped|dispatched|delivered|sent)$/, /ship|dispatch|deliver|sent/i],
+  [/^(?:hired|recruited)$/, /hire|join/i],
+  [/^(?:ordered|purchased|bought|booked)$/, /order|purchas|book/i],
+  [/^(?:invoiced|billed)$/, /invoice|bill/i],
+  [/^(?:paid)$/, /pay|paid/i],
+  [/^(?:born)$/, /birth|dob/i],
+];
+/** Dates that describe a thing's life (when it started or ended), not when a row was recorded. */
+const LIFECYCLE = /sign\s*-?up|signup|\bstart|join|hire|onboard|birth|\bdob\b|cancel|churn|exit|leav|resign|terminat|\bend\b|\bclos|expir|\bdue\b|renewal|\btrial/i;
+
+/**
+ * The date periods are read from: the one named, the one an event verb names ("signed up in 2024"),
+ * the reporting date in the table's definition, the only date recorded on each row (signup and
+ * cancel dates describe an account's life, not when a row happened), or else the table's main date.
+ */
+function periodDate(table: TableEntry, schema: Schema, toks: Tok[], said: Field | undefined): { field?: Field; note?: string } {
+  if (said) return { field: said };
+  const dates = table.fields.filter(f => f.isDate && f.kind === 'column');
+  for (const t of toks) {
+    const verb = DATE_VERBS.find(([re]) => re.test(t.w));
+    if (!verb) continue;
+    const hits = dates.filter(f => verb[1].test(f.name));
+    if (hits.length === 1) { t.used = true; return { field: hits[0], note: dates.length > 1 ? `"${t.w}" is read on ${hits[0].name}.` : undefined }; }
+  }
+  const def = schema.tableDef(table.name)?.reportingDate;
+  const defined = def ? dates.find(f => f.name.toLowerCase() === def.toLowerCase()) : undefined;
+  if (defined) return { field: defined, note: dates.length > 1 ? `Periods are read from ${defined.name}, the reporting date in the business definitions.` : undefined };
+  if (dates.length <= 1) return { field: dates[0] ?? table.primaryDate };
+  const recorded = dates.filter(f => !LIFECYCLE.test(f.name));
+  if (recorded.length === 1) return { field: recorded[0], note: `Periods are read from ${recorded[0].name}; ${list(dates.filter(f => f !== recorded[0]).map(f => f.name), 'and')} ${dates.length > 2 ? 'describe' : 'describes'} when something started or ended, not when the row happened.` };
+  const main = table.primaryDate && !LIFECYCLE.test(table.primaryDate.name) ? table.primaryDate : recorded[0] ?? table.primaryDate;
+  return { field: main, note: main ? `Time is read from ${main.name}.` : undefined };
 }
 
 function isValueStart(w: string): boolean { return !STOP.has(w) || /^(?:same|first|last|home|new|high|low)$/.test(w); }
