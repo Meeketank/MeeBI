@@ -89,6 +89,8 @@ export function OnlineAIChat() {
        <p className="ml-auto max-w-[90%] rounded-lg bg-blue-50 p-3 text-slate-900">{t.request}</p>
        <div className="rounded-lg border p-3">
          <p className="whitespace-pre-wrap">{t.reply.message}</p>
+         {!!t.reply.citations?.length&&<p className="mt-2 text-xs text-slate-500">Evidence references: {t.reply.citations.join(', ')}</p>}
+         {t.reply.incomplete&&<p className="mt-2 text-xs text-amber-700">This answer is incomplete or not fully verified.</p>
          {t.reply.observations.length>0&&<details className="mt-2 text-xs text-slate-600">
            <summary className="cursor-pointer">Verified tool evidence ({t.reply.observations.length})</summary>
            {t.reply.observations.map((o,j)=><pre key={j} className="overflow-auto whitespace-pre-wrap border-b py-2">{o.summary}</pre>)}
