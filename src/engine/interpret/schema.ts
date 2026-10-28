@@ -49,6 +49,9 @@ export interface Field {
   earliest?: number;
   latest?: number;
   monthly?: boolean;
+  /** numbers: some rows are blank; some rows are 0 */
+  hasBlanks?: boolean;
+  hasZero?: boolean;
 }
 export interface TableEntry {
   name: string;
@@ -342,6 +345,7 @@ function fieldFrom(table: string, tableId: string | undefined, c: ColumnProfile,
     forms: formsFor(c.name, concepts, numeric, c.kind), values: [],
   };
   if (f.entity && (isId || !numeric)) addForm(f.forms, f.entity, 0.95);
+  if (f.isNumber) { f.hasBlanks = c.fillRate < 1; f.hasZero = c.min !== undefined && c.max !== undefined && c.min <= 0 && c.max >= 0; }
   f.defaultAgg = f.isNumber ? (c.agg === 'avg' || (c.kind && AVG_KINDS.has(c.kind)) || /salary|income|wage|\bctc\b|compensation|stipend/i.test(c.name) || /^(?:avg|average|mean)\b/i.test(c.name) || /%|percent|rate|ratio|score|rating|price|age\b/i.test(c.name) ? 'avg' : 'sum') : isId || !numeric ? 'countDistinct' : 'sum';
   if (!numeric && !isDate && c.distinct <= 2000 && c.role !== 'empty') {
     try {

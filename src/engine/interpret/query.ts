@@ -36,7 +36,7 @@ export interface Choice { label: string; /** the sentence again, with the choice
 export interface Clarification { question: string; choices: Choice[] }
 export type QueryReading = { spec: QuerySpec } | { clarify: Clarification };
 
-interface Tok { w: string; s: string; used: boolean; i: number }
+interface Tok { w: string; s: string; used: boolean; i: number; /** "no" in "with no X": X is blank */ blankCue?: boolean }
 interface Tag { kind: 'field'; start: number; end: number; said: string; cands: Candidate[] }
 interface VTag { kind: 'value'; start: number; end: number; said: string; field: Field; value: ValueEntry; others: { field: Field; value: ValueEntry }[] }
 
@@ -62,8 +62,12 @@ export function chartOf(lower: string): { chart?: string; asked: boolean } {
   return { asked: CHART_WORD.test(lower) };
 }
 
-export function readQuery(text: string, schema: Schema): QueryReading {
+export function readQuery(asked: string, schema: Schema): QueryReading {
+  let text = asked;
   const assumptions: string[] = [];
+  // "(share)": a choice from the rate question below, asking for the share of rows outright
+  const shareMode = /\s*\(share\)\s*$/i.test(text);
+  if (shareMode) text = text.replace(/\s*\(share\)\s*$/i, '');
   // the workbook's own words first ("bookings" means Billed), as saved in its business definitions
   const termed = applyTerms(text, schema.defs.terms);
   for (const t of termed.used) assumptions.push(`"${t.phrase}" means ${t.means}, as defined for this workbook.`);
@@ -186,7 +190,9 @@ export function readQuery(text: string, schema: Schema): QueryReading {
     }
   }
   // "blank", "missing", "empty": a condition on the column said next to it
-  const blankWords = toks.filter(t => !t.used && BLANK_WORDS.has(t.w));
+  // "with no CSAT", "has no close date": the column is blank
+  for (const t of toks) if (!t.used && t.w === 'no' && /^(?:with|has|have|having|had|where|that|got)$/.test(word(t.i - 1)) && word(t.i + 1) !== 'of') t.blankCue = true;
+  const blankWords = toks.filter(t => !t.used && (BLANK_WORDS.has(t.w) || t.blankCue));
   blankWords.forEach(t => { t.used = true; });
 
   // "rows", "records", "entries": the rows themselves
@@ -376,8 +382,11 @@ export function readQuery(text: string, schema: Schema): QueryReading {
     // "all segments other than Mid-Market": the column is named for its excluded value, not to split by
     if (how !== 'marker' && how !== 'wise' && valueTags.some(v => v.field === f && negated(v.start))) continue;
     // "exclude blank CSAT", "accounts with missing CSAT": a condition on the column, not a number to add up
-    const blankWord = blankWords.find(b => (b.i < t.start && t.start - b.i <= 2) || (b.i >= t.end && b.i - t.end <= 1));
+    const blankWord = blankWords.find(b => (b.i < t.start && t.start - b.i <= 2) || (!b.blankCue && b.i >= t.end && b.i - t.end <= 1));
     if (blankWord) {
+      // "no Discount" on a number with zeros and blanks could be either: asked
+      if (blankWord.blankCue && f.isNumber && f.hasZero && f.hasBlanks) return { clarify: { question: `Does "no ${t.said}" mean ${f.name} is blank, or ${f.name} is 0?`, choices: [{ label: `${f.name} is blank`, ask: replaceSaid(text, `no ${t.said}`, `blank ${t.said}`) }, { label: `${f.name} is 0`, ask: replaceSaid(text, `no ${t.said}`, `${t.said} = 0`) }] } };
+      if (blankWord.blankCue && f.isNumber && f.hasZero && !f.hasBlanks) { spec.filters.push({ column: f.name, op: 'eq', value: '0' }); assumptions.push(`"No ${f.name}" is read as ${f.name} = 0 (the column has no blanks).`); continue; }
       const off = negated(Math.min(blankWord.i, t.start)) || /^(?:non|not)$/.test(word(blankWord.i - 1));
       spec.filters.push({ column: f.name, op: off ? 'notBlank' : 'blank' });
       assumptions.push(off ? `Rows with no ${f.name} are left out.` : `Only rows with no ${f.name} are kept.`);
@@ -530,6 +539,26 @@ export function readQuery(text: string, schema: Schema): QueryReading {
   // a trend is shown as a line over time
   if (!chart.asked && /\btrends?\b|\bover\s+time\b/.test(lower) && spec.groupBy.some(g => g.level)) spec.chart = 'line';
   if (chart.asked && !spec.chart) spec.chart = spec.groupBy.some(g => g.level) ? 'line' : spec.topN || (spec.sort && spec.groupBy.length) ? 'bar' : spec.groupBy.length ? 'column' : 'card';
+  // "reopen rate", "attrition ratio": a rate is not a count. The share of rows with a yes/no flag is
+  // offered (and worked out once chosen); any other rate is asked, never replaced by a count
+  const rateWord = toks.find(t => !t.used && /^(?:rate|rates|ratio|ratios|percentage|proportion)$/.test(t.w));
+  if (rateWord && !spec.define && !spec.metrics.some(m => m.measure)) {
+    const flagFilter = spec.filters.find(f => f.op === 'eq' && table.fields.find(x => x.name === f.column)?.isFlag);
+    const counting = spec.metrics.length === 1 && (spec.metrics[0].rows || spec.metrics[0].agg === 'countDistinct');
+    if (flagFilter && counting) {
+      const m = spec.metrics[0];
+      const things = m.rows ? 'rows' : `different ${m.field}`;
+      if (!shareMode) return { clarify: { question: `By "${rateWord.w}" do you mean the share of ${things} where ${flagFilter.column} is ${flagFilter.value}? I have not assumed it.`, choices: [{ label: `Share of ${things} where ${flagFilter.column} is ${flagFilter.value}`, ask: `${text} (share)` }] } };
+      const t = `'${table.name.replace(/'/g, "''")}'`;
+      const count = m.rows ? `COUNTROWS(${t})` : `DISTINCTCOUNT(${t}[${m.field}])`;
+      const name = `${flagFilter.column} rate`;
+      const def: DefinedMetric = { name, dax: `DIVIDE(CALCULATE(${count}, ${t}[${flagFilter.column}] = "${flagFilter.value}"), ${count})`, description: `${things} where ${flagFilter.column} is ${flagFilter.value}, divided by all ${things}` };
+      spec.filters = spec.filters.filter(f => f !== flagFilter);
+      spec.metrics = [{ measure: name }];
+      spec.define = [def];
+      assumptions.push(`${name} = ${things} where ${flagFilter.column} is ${flagFilter.value} ÷ all ${things} in the rows used.`);
+    } else return { clarify: { question: `I am not sure which rate "${text.trim()}" means here: a rate needs a numerator and a denominator that I cannot read from these columns. Define it in Business definitions, or ask for the counts it is made of.`, choices: [] } };
+  }
   if (unknown.length && unknown.some(t => t.w.length > 3)) assumptions.push(`I did not use: ${unknown.map(t => t.w).join(', ')}.`);
   return { spec };
 }
