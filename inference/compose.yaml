@@ -1,0 +1,38 @@
+# GPU host deployment. Vercel hosts the MeeBI app; this stack runs on your own GPU server.
+# Public access MUST go through a TLS reverse proxy that restricts routes and enforces authentication.
+services:
+  meebi-model:
+    image: vllm/vllm-openai:latest
+    restart: unless-stopped
+    ipc: host
+    gpus: all
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      HF_HOME: /data/huggingface
+      VLLM_API_KEY: ${VLLM_API_KEY:?Set a strong inference API key in the server environment}
+    volumes:
+      - model-cache:/data/huggingface
+    command:
+      - --model
+      - ${MEEBI_MODEL:-Qwen/Qwen3-8B}
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+      - --api-key
+      - ${VLLM_API_KEY}
+      - --max-model-len
+      - ${MAX_MODEL_LEN:-8192}
+      - --gpu-memory-utilization
+      - "0.85"
+      - --default-chat-template-kwargs
+      - '{"enable_thinking": false}'
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:8000/health',timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 15
+      start_period: 180s
+volumes:
+  model-cache:
