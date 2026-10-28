@@ -17,11 +17,12 @@ export interface IncrementalRefresh {
 }
 
 /** Steps that look at more than one row at a time give a different answer on new rows alone. */
-const WHOLE_TABLE: QueryStep['kind'][] = ['groupBy', 'pivot', 'removeDuplicates', 'sort', 'keepTop', 'removeTop', 'promoteHeaders', 'fillDown', 'fillUp', 'addIndex', 'append'];
+const WHOLE_TABLE: QueryStep['kind'][] = ['groupBy', 'pivot', 'removeDuplicates', 'sort', 'keepTop', 'removeTop', 'promoteHeaders', 'fillDown', 'fillUp', 'addIndex', 'append',
+  'keepDuplicates', 'removeEmptyColumns', 'keepBottom', 'removeBottom', 'keepRange', 'reverseRows', 'transpose'];
 
 /** Why a query cannot refresh incrementally, in plain words, or null when it can. */
 export function incrementalBlocker(steps: QueryStep[]): string | null {
-  const s = steps.find(x => WHOLE_TABLE.includes(x.kind));
+  const s = steps.find(x => !x.off && WHOLE_TABLE.includes(x.kind));
   return s ? `The step "${describeQueryStep(s)}" works on the whole table, so new rows alone would give a different result.` : null;
 }
 
