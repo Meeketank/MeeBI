@@ -13,6 +13,8 @@ import {
 } from './lexicon';
 import { extractPeriods, placePeriod } from './time';
 import { applyTerms } from '../definitions';
+import { readBusinessMetric, type DefinedMetric } from './metrics';
+import { cannotReadSafely } from './refuse';
 import type { ColumnDefinition } from '../definitions/types';
 
 export interface QueryMetric { field?: string; measure?: string; agg?: Agg; rows?: true }
@@ -27,6 +29,8 @@ export interface QuerySpec {
   chart?: string;
   /** what was assumed, said back with the answer */
   assumptions: string[];
+  /** metrics worked out by a formula of their own (weighted averages, margins): named by the metrics above */
+  define?: DefinedMetric[];
 }
 export interface Choice { label: string; /** the sentence again, with the choice named outright */ ask: string }
 export interface Clarification { question: string; choices: Choice[] }
@@ -48,6 +52,8 @@ const NEG_CUES: string[][] = [
 ];
 /** Words after which an exclusion no longer applies. */
 const SCOPE_END = new Set(['by', 'per', 'only', 'where', 'then', 'versus', 'vs', 'wise']);
+/** Leftover words that never stand for a number. */
+const SLOT_SAFE = /^(?:all|our|my|the|this|that|these|those|so|far|ever|anything|everything|please|thanks|now|today|then|again|instead|also|across|any|each|every|whole|entire|company|business|us|team)$/;
 const BLANK_WORDS = new Set(['blank', 'blanks', 'empty', 'missing', 'null', 'nulls', 'unfilled']);
 
 /** Is this sentence asking for a chart, and which kind? */
@@ -68,8 +74,16 @@ export function readQuery(text: string, schema: Schema): QueryReading {
     inlineDirection = up === /better/i.test(good) ? 'higher' : 'lower';
     return ' ';
   }).trim();
+  // words that cannot be acted on safely (business days, time zones, inflation, outliers…): said, never forced
+  const unsafe = cannotReadSafely(plain, schema);
+  if (unsafe) return { clarify: unsafe };
+  // business metrics one word does not settle (churn rate, margin) or that have one standard formula
+  const bm = readBusinessMetric(plain, schema);
+  if (bm && 'clarify' in bm) return bm;
+  const defined = bm?.metric;
+  if (bm) assumptions.push(bm.note);
   // periods in words ("last quarter", "Q1 2025", "FY24") are taken out first, so their words are not columns
-  const { rest: said, periods } = extractPeriods(plain, schema.fiscalStart);
+  const { rest: said, periods } = extractPeriods(bm ? bm.rest : plain, schema.fiscalStart);
   const lower = said.toLowerCase();
   const toks: Tok[] = tokenize(said).map((w, i) => ({ w, s: stem(w), used: false, i }));
   const use = (a: number, b: number) => { for (let k = a; k < b; k++) toks[k].used = true; };
@@ -321,6 +335,7 @@ export function readQuery(text: string, schema: Schema): QueryReading {
     if (tb) { subjectHits.push({ table: tb, at: t.i }); tableVotes.set(tb.name, (tableVotes.get(tb.name) ?? 0) + 1); t.used = true; }
   }
   if (namedTable) tableVotes.set(namedTable.name, (tableVotes.get(namedTable.name) ?? 0) + 100);
+  if (bm) tableVotes.set(bm.table, (tableVotes.get(bm.table) ?? 0) + 50);
   const ranked = [...tableVotes.entries()].sort((a, b) => b[1] - a[1]);
   // two tables with the same claim on the request: asked, never the first or the largest picked
   if (ranked.length > 1 && ranked[0][1] === ranked[1][1]) {
@@ -333,7 +348,7 @@ export function readQuery(text: string, schema: Schema): QueryReading {
   if (!table) {
     return { clarify: { question: schema.tables.length ? `I could not match "${unknown.map(t => t.w).join(' ') || text}" to a table or column. Which of these do you mean?` : 'There is no table to answer from yet. Load or make a table first.', choices: suggestions(schema, text) } };
   }
-  if (!fieldTags.length && !valueTags.length && !countAsked && !subjectHits.length && !rowWords.length && !superlative) {
+  if (!fieldTags.length && !valueTags.length && !countAsked && !subjectHits.length && !rowWords.length && !superlative && !defined) {
     return { clarify: { question: `I could not match "${unknown.map(t => t.w).join(' ') || text}" to anything in ${table.name}. Which column do you mean?`, choices: suggestions(schema, text, table.name) } };
   }
 
@@ -360,7 +375,11 @@ export function readQuery(text: string, schema: Schema): QueryReading {
       continue;
     }
     if (f.isFlag && !how) { spec.filters.push({ column: f.name, op: negated(t.start) ? 'neq' : 'eq', value: f.flagYes }); continue; }
-    if (f.isDate) { if (how || grain) { dateField = f; continue; } dateField ??= f; continue; }
+    if (f.isDate) {
+      // two different dates to read time from ("by signup quarter vs invoice quarter"): asked, not the last one said
+      if (dateField && dateField !== f) return { clarify: { question: `This names two dates, ${dateField.name} and ${f.name}. Which one should time be read from? To compare them, ask for each in turn.`, choices: [dateField, f].map(d => ({ label: d.name, ask: replaceSaid(replaceSaid(text, t.said, d.name), fieldTags.find(x => x.cands[0].field === dateField)?.said ?? dateField!.name, d.name) })) } };
+      dateField = f; continue;
+    }
     if (f.isNumber && how !== 'wise') { metricFields.push(f); continue; }
     if (how) { groups.push(f); continue; }
     if (f.isId || (f.entity && f.entity.length && !f.isNumber && (countAsked || isPlural(t.said)))) { countFields.push(f); continue; }
@@ -443,6 +462,16 @@ export function readQuery(text: string, schema: Schema): QueryReading {
     return null;
   };
   if (judged && metricFields[0]) { const c = judge(metricFields[0]); if (c) return { clarify: c }; }
+  // a metric with a formula of its own is what is measured; numbers named inside it are not measured again
+  if (defined) { metricFields.length = 0; spec.metrics.push({ measure: defined.name }); spec.define = [defined]; }
+  // an unknown word where the number should be ("total bookings"): asked, never replaced by a count
+  if (!defined && !metricFields.length && !countFields.length && !countAsked && !rowWords.length && !meaning && (agg === 'sum' || agg === 'avg' || agg === 'median' || /\bhow\s+much\b/.test(lower))) {
+    const slot = unknown.filter(t => t.w.length > 2 && !SLOT_SAFE.test(t.w));
+    if (slot.length) {
+      const nums = table.fields.filter(f => f.isNumber).slice(0, 4);
+      return { clarify: { question: `I do not know what "${slot.map(t => t.w).join(' ')}" means in ${table.name}, so I have not guessed. Which number is it? You can save the word in Business definitions so I know it next time.`, choices: nums.map(f => ({ label: f.name, ask: replaceSaid(text, slot.map(t => t.w).join(' '), f.name) })) } };
+    }
+  }
   for (const f of metricFields) {
     if (spec.metrics.some(m => (m.field ?? m.measure) === f.name)) continue;
     let a: Agg | undefined = agg;

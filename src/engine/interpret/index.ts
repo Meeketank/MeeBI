@@ -392,6 +392,13 @@ function finish(out: Interpretation, context: WorkbookContext | undefined): Inte
   // edits run in the same order a brief runs in (tables, types, calendar, relationships, measures, checks)
   const actions = out.readings.flatMap(r => r.actions ?? []).map((a, i) => ({ a, i })).sort((x, y) => PHASE[x.a.kind] - PHASE[y.a.kind] || x.i - y.i).map(x => x.a);
   for (const a of actions) steps.push({ id: `step${steps.length + 1}`, dependsOn: dep(), kind: 'prepare', action: a, ...(a.kind === 'table' ? { outputColumns: tableColumns(a.dax) } : {}) });
+  // metrics a reading works out by a formula of its own are made as measures first (once each)
+  const made = new Set((context?.measures ?? []).map(m => m.name.toLowerCase()));
+  for (const r of out.readings) for (const d of r.query?.define ?? []) {
+    if (made.has(d.name.toLowerCase())) continue;
+    made.add(d.name.toLowerCase());
+    steps.push({ id: `step${steps.length + 1}`, dependsOn: dep(), kind: 'prepare', action: { kind: 'measure', name: d.name, dax: d.dax } });
+  }
   // questions run after the edits, so a table renamed by them is asked under its new name
   const renamed = new Map<string, string>();
   for (const a of actions) if (a.kind === 'rename' && a.from) renamed.set(a.from.toLowerCase(), a.to);

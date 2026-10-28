@@ -320,7 +320,9 @@ function snapshotOf(t: TableEntry, ds: { headers: string[]; cols: Value[][]; row
     const seen = new Set<string>();
     let ok = true;
     for (let i = 0; i < ds.rowCount && ok; i++) { const k = `${ic[i]}\u0001${dc[i]}`; if (seen.has(k) || dc[i] === null) ok = false; seen.add(k); }
-    if (ok && new Set(dc).size > 1) return { key: id.name, date: d.name };
+    // a periodic date (a month-end, a snapshot day) is shared by many rows; an order's own date is not
+    const dates = new Set(dc).size;
+    if (ok && dates > 1 && dates <= ds.rowCount / 2) return { key: id.name, date: d.name };
   }
   return undefined;
 }
