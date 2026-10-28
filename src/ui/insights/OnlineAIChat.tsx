@@ -5,7 +5,7 @@ import { executeTaskPlan } from '../../engine/taskPlan/execute';
 import { validateTaskPlan } from '../../engine/taskPlan/validate';
 import { converseWithAI, type ChatAnswer } from '../../engine/ai/runtime';
 import { explainOutcome } from '../../engine/ai/agent';
-import type { AIHistoryTurn } from '../../engine/ai/protocol';
+import { conversationHistory } from '../../engine/ai/memory';
 import type { TaskPlan } from '../../engine/taskPlan/contracts';
 import type { Workbook } from '../../engine/types';
 
@@ -21,24 +21,27 @@ export function OnlineAIChat() {
  const [turns,setTurns]=useState<Turn[]>(()=>sessions.get(workbookId)??[]);
  const [text,setText]=useState('');
  const [working,setWorking]=useState('');
+ const [consent,setConsent]=useState(false);
  const [error,setError]=useState('');
  const [pending,setPending]=useState<Awaiting|null>(null);
  const [outcome,setOutcome]=useState('');
  const controller=useRef<AbortController|null>(null);
  useEffect(()=>{
    controller.current?.abort();
-   setTurns(sessions.get(workbookId)??[]);setPending(null);setError('');setOutcome('');
+   setTurns(sessions.get(workbookId)??[]);setPending(null);setError('');setOutcome('');setConsent(false);
    return ()=>controller.current?.abort();
  },[workbookId]);
  const send=async(q=text)=>{
    const asked=q.trim();if(!asked||working)return;
+   if(!consent){setError('Approve sending workbook schema and calculation results to the configured inference server before using Online MeeBI AI.');return;}
    setText('');setError('');setOutcome('');setPending(null);
    const ctrl=new AbortController();controller.current=ctrl;
    setWorking('Thinking about your data…');
    try{
-     const history:AIHistoryTurn[]=turns.slice(-3).flatMap(t=>[
-       {role:'user' as const,text:t.request.slice(0,800)},
-       {role:'assistant' as const,text:t.reply.message.slice(0,800)}]);
+     const history=conversationHistory(workbookId,turns.map(t=>({
+       question:t.request,answer:t.reply.message,sourceWorkbookId:workbookId,
+       lastQuery:t.reply.lastQuery,lastProfile:t.reply.lastProfile,
+     })));
      const reply=await converseWithAI(asked,history,ctrl.signal,setWorking);
      if(ctrl.signal.aborted)return;
      const next=[...turns,{request:asked,reply}].slice(-30);
@@ -68,7 +71,11 @@ export function OnlineAIChat() {
    finally{setWorking('');}
  };
  return <div className="flex h-[min(72vh,760px)] flex-col gap-3 text-sm">
-   <p className="text-xs text-slate-600">Online MeeBI AI uses a separately hosted language model. It reads workbook metadata, runs validated calculations and answers from evidence. Requests and schema are sent to your configured inference server; no raw file rows are transmitted to the model. Editing requires your approval.</p>
+   <p className="text-xs text-slate-600">Online MeeBI AI uses a separately hosted language model. It reads workbook metadata, runs validated calculations and answers from evidence. Requests, schema, and calculated results (which may include sensitive group labels and values) are sent to the configured inference server. Editing requires your approval.</p>
+   <label className="flex items-start gap-2 rounded border border-amber-200 bg-amber-50 p-2 text-xs text-slate-700">
+     <input type="checkbox" className="mt-0.5" checked={consent} onChange={e=>setConsent(e.target.checked)}/>
+     <span>I agree to send my questions, sheet and column names, measures, and tool results (which can contain actual values and labels) to MeeBI's configured AI inference server. I have permission to share this workbook's information.</span>
+   </label>
    <div className="min-h-0 flex-1 overflow-auto space-y-4">
      {!turns.length&&<p className="rounded-lg bg-slate-50 p-4 text-slate-600">Ask freely: “Why did profit fall last year?”, “Which regions drive our revenue?”, or “Build a monthly sales chart.”</p>}
      {turns.map((t,i)=><div key={i} className="space-y-1">
@@ -103,7 +110,7 @@ export function OnlineAIChat() {
        onChange={e=>setText(e.target.value)} placeholder="Ask MeeBI AI about this workbook…"
        onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();void send();}}}/>
      {working?<button className="rounded border p-2" type="button" onClick={()=>controller.current?.abort()}>Cancel</button>
-       :<button type="submit" className="rounded bg-blue-700 p-2 text-white" disabled={!text.trim()}>Send</button>}
+       :<button type="submit" className="rounded bg-blue-700 p-2 text-white" disabled={!text.trim()||!consent}>Send</button>}
    </form>
  </div>;
 }
