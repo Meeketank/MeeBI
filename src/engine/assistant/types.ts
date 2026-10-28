@@ -16,6 +16,9 @@ export interface Topic {
   lead?: { field: FieldRef; key: string; label: string };
 }
 
+/** Every figure an answer states, sorted by what happened when it was checked. */
+export interface Verification { passed: string[]; failed: string[]; notChecked: string[] }
+
 export interface Reply {
   /** the answer, in a few plain sentences */
   text: string;
@@ -33,6 +36,8 @@ export interface Reply {
   caveats?: string[];
   /** how the answer was worked out: the reading, the calculation, rows used, blanks left out, filters, assumptions, the query */
   evidence?: string[];
+  /** which of the answer's figures passed a check, which failed, and which were not checked */
+  verification?: Verification;
   topic?: Topic;
   /** how sure the reading is, 0 to 1 */
   confidence: number;

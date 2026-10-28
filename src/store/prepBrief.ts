@@ -19,12 +19,13 @@ import { planBrief, describeAction, monthSerial, checkWords, PHASE, type PrepAct
 import { daxColumnToFormula } from '../engine/daxColumn';
 import { groupColumns, schemaOf } from '../engine/interpret';
 
-export type PrepStatus = 'done' | 'same' | 'checked' | 'noted' | 'failed' | 'blocked' | 'ask';
+/** unchecked: asked for, but no step did it or checked it, so it is listed rather than left out */
+export type PrepStatus = 'done' | 'same' | 'checked' | 'noted' | 'failed' | 'blocked' | 'ask' | 'unchecked';
 export interface PrepItem { status: PrepStatus; text: string }
 export interface PrepReport { items: PrepItem[]; lines: string[]; done: number; failed: number; addedTo?: string }
 
 export const PREP_TITLE = 'Data preparation';
-const LABEL: Record<PrepStatus, string> = { done: 'Done', same: 'Already so', checked: 'Checked', noted: 'Noted', failed: 'Not done', blocked: 'Blocked', ask: 'Needs your answer' };
+const LABEL: Record<PrepStatus, string> = { done: 'Done', same: 'Already so', checked: 'Checked', noted: 'Noted', failed: 'Not done', blocked: 'Blocked', ask: 'Needs your answer', unchecked: 'Not checked' };
 
 const st = () => useStore.getState();
 const DATE_FMT = 'dd-mm-yyyy';
@@ -1012,7 +1013,9 @@ function* prepSteps(text: string, opts: PrepOptions, prepared?: PrepPlan): Gener
     } catch (e) {
       got = { status: 'failed', text: `${describeAction(s.action)}: ${(e as Error)?.message ?? String(e)}` };
     }
-    ctx.items.set(i, Array.isArray(got) ? got : [got]);
+    // every step says what happened to it, even when its tool reported nothing
+    const list = Array.isArray(got) ? got : [got];
+    ctx.items.set(i, list.length ? list : [{ status: 'failed', text: `${describeAction(s.action)}: nothing was reported for this step, so it is counted as not done.` }]);
   }
   const items = [...ctx.items.entries()].sort((a, b) => a[0] - b[0]).flatMap(([, v]) => v);
   const unresolved = unresolvedReportRequirements(text);
@@ -1023,8 +1026,10 @@ function* prepSteps(text: string, opts: PrepOptions, prepared?: PrepPlan): Gener
     yield { done: work, total: work, label: 'Building the dashboard pages' };
     const built = buildBriefDashboard();
     if (built) {
-      report.lines.push(`Created user-specified analytics dashboard pages: ${built.pages.join(', ')}.`);
-    }
+      report.lines.push(report.failed
+        ? `Built the dashboard pages ${built.pages.join(', ')} from the steps that worked; ${plural(report.failed, 'step')} above ${report.failed === 1 ? 'was' : 'were'} not done, so parts of them may be missing.`
+        : `Created user-specified analytics dashboard pages: ${built.pages.join(', ')}.`);
+    } else report.lines.push('No dashboard pages were built: the data did not hold what they need.');
   }
   if (opts.addToReport !== false && st().wb.reports.length) {
     const where = addPrepToReport(report.lines, false);

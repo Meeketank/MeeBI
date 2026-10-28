@@ -1,0 +1,58 @@
+# GitHub does not let Claude change workflow files, so this updated Quality checks workflow lives
+# here until it is copied over .github/workflows/quality.yml (on GitHub: open that file, Edit,
+# paste this file, Commit). What it changes is described just below.
+#
+name: Quality checks
+# Every pull request is tested as it would be after merging, with the newest main merged in at the
+# moment the job runs (so "Re-run jobs" after main moves tests the real combination), and every
+# merge to main is tested on its own: a run on main is never cancelled by the next merge, so a
+# clash between two pull requests shows up on the merge that caused it. A nightly run re-tests main.
+on:
+  pull_request:
+  merge_group:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: quality-${{ github.ref }}
+  # superseded pushes to a pull request are cancelled; runs on main always finish
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Merge the newest main into the pull request
+        if: github.event_name == 'pull_request'
+        run: |
+          git config user.name "quality-check"
+          git config user.email "quality-check@users.noreply.github.com"
+          git fetch --no-tags origin "${{ github.base_ref }}"
+          git checkout --detach "${{ github.event.pull_request.head.sha }}"
+          if ! git merge --no-edit --no-ff "origin/${{ github.base_ref }}"; then
+            echo "::error::This pull request does not merge cleanly with the newest ${{ github.base_ref }}. Merge ${{ github.base_ref }} into it and resolve the conflicts."
+            exit 1
+          fi
+          {
+            echo "### Tested combination"
+            echo "- pull request head: \`${{ github.event.pull_request.head.sha }}\`"
+            echo "- ${{ github.base_ref }} at test time: \`$(git rev-parse origin/${{ github.base_ref }})\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Say which commit of main is tested
+        if: github.event_name != 'pull_request'
+        run: echo "### Tested commit \`$(git rev-parse HEAD)\` ($GITHUB_EVENT_NAME)" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test -- --maxWorkers=2 --minWorkers=1
+      - run: npm run build

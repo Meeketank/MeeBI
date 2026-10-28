@@ -180,6 +180,13 @@ describe('the HR case study brief', () => {
     expect(m('Projected Extra Leavers')).toBe(Math.round(m('Attrition Count') * 0.1));
     expect(m('Estimated Cost Impact')).toBe(m('Projected Extra Leavers') * 25000);
 
+    // every deliverable bullet has an outcome; one no step did or checked is listed, not counted as done
+    const del = r.groups.find(g => g.title === 'Deliverables')!;
+    expect(del.items).toHaveLength(parts!.deliverables.flatMap(d => d.bullets).length);
+    expect(del.items.every(x => ['checked', 'failed', 'unchecked'].includes(x.status))).toBe(true);
+    expect(del.items.find(x => /What-If Calculator/i.test(x.text))?.status).toBe('checked');
+    if (del.items.some(x => x.status === 'unchecked')) { expect(r.allDone).toBe(false); expect(r.headline).toMatch(/not checked/); }
+
     // exported with everything in it
     const out = buildPowerBiProject(st().wb, st().model, report(), ['#2A78D6']);
     expect(out.pages).toBeGreaterThanOrEqual(8);
@@ -211,5 +218,25 @@ Page 1 - Class Results
     const page = report().pages.find(p => p.name === 'Class Results')!;
     expect(page.visuals.map(v => v.type).sort()).toEqual(['bar', 'card', 'card', 'column', 'slicer']);
     expect(r.pages.find(p => p.name === 'Class Results')!.empty).toEqual([]);
+  }, 60000);
+
+  it('says "partly done" when a step fails, and still lists every step', async () => {
+    const rows: unknown[][] = [['Student', 'Class', 'Score']];
+    for (let i = 0; i < 30; i++) rows.push([`S${i}`, ['A', 'B'][i % 2], 40 + i]);
+    open(rows, 'Results');
+    const brief = `Rename the query to Results.
+Avg Score = AVERAGE ( Results[Score] )
+Avg Hours = AVERAGE ( Results[Hours] )
+Page 1 - Class Results
+- KPI Cards: Avg Score
+- Column: Avg Score by Class`;
+    const r = (await runBrief(brief))!;
+    expect(r.failed).toBeGreaterThan(0);
+    expect(r.allDone).toBe(false);
+    expect(r.headline).toMatch(/^Partly done: \d+ of \d+ steps done, \d+ not done/);
+    expect(r.headline).not.toMatch(/^Done|All changes done/);
+    const items = r.groups.flatMap(g => g.items);
+    expect(items.some(x => x.status === 'failed' && /Avg Hours/.test(x.text))).toBe(true);
+    expect(items.some(x => x.status === 'done' && /Avg Score/.test(x.text))).toBe(true);
   }, 60000);
 });
