@@ -1,3 +1,4 @@
+import { authorizeAIRequest } from '../src/engine/ai/serverGateway';
 import { AI_LIMITS, validateAIRequest } from '../src/engine/ai/protocol';
 import { validateTaskPlan } from '../src/engine/taskPlan/validate';
 import type { TaskPlan } from '../src/engine/taskPlan/contracts';
@@ -38,6 +39,7 @@ function extractJSON(text: string): unknown {
 }
 
 export default async function handler(req: Request): Promise<Response> {
+  const denied=await authorizeAIRequest(req,100000);if(denied)return denied;
   if (req.method !== 'POST') return reply({ status: 'error', reason: 'POST only' }, 405);
   const origin = req.headers.get('origin');
   try { if (origin && new URL(origin).origin !== new URL(req.url).origin) return reply({ status:'error', reason:'Invalid origin' },403); }
