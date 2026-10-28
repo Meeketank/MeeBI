@@ -33,7 +33,11 @@ export interface ProofCheck {
 }
 
 /** The proof behind an answer: each number checked again from the raw rows, and whether the differences could be chance. */
-export interface Proof { verdict: string; checks: ProofCheck[]; passed: number; failed: number }
+export interface Proof {
+  verdict: string; checks: ProofCheck[]; passed: number; failed: number;
+  /** sentences of the answer whose figures no check covered */
+  notChecked?: string[];
+}
 
 export interface Analysis {
   intent: string;

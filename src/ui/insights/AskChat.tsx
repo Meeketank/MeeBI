@@ -9,6 +9,8 @@ import { Sparkles, Plus, Send, RotateCcw, BarChart3, ChevronDown, ChevronRight, 
 import { useStore } from '../../store/store';
 import { Modal, Btn, cx } from '../common';
 import { converse, starters, type Reply, type Turn, type PageSeen } from '../../engine/assistant';
+import type { Verification } from '../../engine/assistant/types';
+import { verificationSummary } from '../../engine/interpret/verify';
 import { readQuestion } from '../../engine/vocabulary';
 import { askAssist } from '../../macros/assist';
 import { VisualBody } from '../report/VisualBody';
@@ -99,7 +101,7 @@ export function AskDialog({ onClose, initial }: { onClose: () => void; initial?:
           const reply: Reply = { text: rep.headline, points: [], followUps: ['summarise this data', 'what drives profit?', 'which products lose money?'], confidence: 1 };
           const cur = useChat.getState(), wid = useStore.getState().wb.id;
           useChat.setState({ wbId: wid, msgs: [...(cur.wbId === wid ? cur.msgs : []), { id: seq++, question: asked.length > 300 ? `${asked.slice(0, 300)}...` : asked, reply, brief: rep }].slice(-40) });
-          useStore.getState().toast(rep.allDone ? 'All changes done.' : `Done, except ${rep.failed} step${rep.failed === 1 ? '' : 's'}: see the summary in Ask.`, rep.allDone ? 'success' : 'info');
+          useStore.getState().toast(rep.allDone ? 'All changes done.' : rep.failed ? `Partly done: ${rep.failed} step${rep.failed === 1 ? '' : 's'} not done. See the summary in Ask.` : `Done, but ${rep.unchecked} request${rep.unchecked === 1 ? ' was' : 's were'} not checked. See the summary in Ask.`, rep.allDone ? 'success' : 'info');
           setProgress(null);
           setBusy(false);
           requestAnimationFrame(() => input.current?.focus());
@@ -230,6 +232,27 @@ function Chip({ children, onClick }: { children: string; onClick: () => void }) 
   return <button type="button" onClick={onClick} className="rounded-full bg-slate-100 px-3 py-1 text-xs text-slate-700 hover:bg-blue-50 hover:text-blue-700">{children}</button>;
 }
 
+/** Which of the answer's figures passed a check, which failed and which were not checked. */
+function VerificationBox({ v }: { v: Verification }) {
+  const total = v.passed.length + v.failed.length + v.notChecked.length;
+  if (!total) return null;
+  const bad = v.failed.length > 0, partial = !bad && v.notChecked.length > 0;
+  const group = (label: string, xs: string[], tone: string) => xs.length > 0 && (
+    <div className="mt-1.5">
+      <p className={cx('text-[11px] font-semibold uppercase tracking-wide', tone)}>{label} ({xs.length})</p>
+      <ul className="mt-0.5 space-y-0.5 text-[12px] text-slate-700">{xs.map((x, i) => <li key={i}>{x}</li>)}</ul>
+    </div>
+  );
+  return (
+    <details className={cx('mt-2 rounded-lg border px-3 py-2', bad ? 'border-red-200 bg-red-50/60' : partial ? 'border-amber-200 bg-amber-50/50' : 'border-emerald-200 bg-emerald-50/50')} open={bad}>
+      <summary className="cursor-pointer text-xs font-semibold uppercase tracking-wide text-slate-700">Checks: {verificationSummary(v)}</summary>
+      {group('Failed', v.failed, 'text-red-700')}
+      {group('Passed', v.passed, 'text-emerald-700')}
+      {group('Not checked', v.notChecked, 'text-slate-500')}
+    </details>
+  );
+}
+
 function Exchange({ m, onClose, onAsk }: { m: Msg; onClose: () => void; onAsk: (q: string) => void }) {
   const r = m.reply;
   const [chart, setChart] = useState(() => !!r?.visual && r.visual.type !== 'card' && r.visual.type !== 'multiCard');
@@ -241,6 +264,10 @@ function Exchange({ m, onClose, onAsk }: { m: Msg; onClose: () => void; onAsk: (
     if (r.actions?.length) lines.push('', 'Next steps:', ...r.actions.map((action, i) => `${i + 1}. ${action}`));
     if (r.caveats?.length) lines.push('', 'Caveats:', ...r.caveats.map(caveat => `• ${caveat}`));
     if (r.evidence?.length) lines.push('', 'How this was worked out:', ...r.evidence.map(e => `• ${e}`));
+    if (r.verification) {
+      const v = r.verification;
+      lines.push('', `Checks: ${verificationSummary(v)}`, ...v.failed.map(x => `• Failed: ${x}`), ...v.passed.map(x => `• Passed: ${x}`), ...v.notChecked.map(x => `• Not checked: ${x}`));
+    }
     try {
       await navigator.clipboard.writeText(lines.join('\n'));
       useStore.getState().toast('Answer copied to clipboard.', 'success');
@@ -380,6 +407,7 @@ function Exchange({ m, onClose, onAsk }: { m: Msg; onClose: () => void; onAsk: (
                   <ul className="mt-1 space-y-1 text-[12.5px] text-slate-700">{r.evidence.map((x, i) => <li key={i} className={x.startsWith('Query: ') ? 'font-mono text-[11.5px] break-words' : undefined}>{x}</li>)}</ul>
                 </details>
               )}
+              {r.verification && <VerificationBox v={r.verification} />}
               {analyses.length > 0 && (
                 <div className="mt-3 border-t border-slate-100 pt-2">
                   <button type="button" onClick={() => setMore(x => !x)} className="flex items-center gap-1 text-xs font-medium text-blue-700 hover:underline">{more ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}{more ? 'Hide the full analysis' : `Full analysis: ${analyses[0].title}`}</button>

@@ -5,7 +5,7 @@
 import { useState } from 'react';
 import { Chart as ChartJS, CategoryScale, LinearScale, BarElement, LineElement, PointElement, Tooltip, Legend, type ChartOptions } from 'chart.js';
 import { Bar, Line, Scatter } from 'react-chartjs-2';
-import { ChevronDown, ChevronRight, FileSpreadsheet, LayoutDashboard, Lightbulb, ListChecks, Info, AlertTriangle, ShieldCheck, ShieldAlert, Check, X, FlaskConical, Layers } from 'lucide-react';
+import { ChevronDown, ChevronRight, FileSpreadsheet, LayoutDashboard, Lightbulb, ListChecks, Info, AlertTriangle, ShieldCheck, ShieldAlert, Check, X, FlaskConical, Layers, CircleDashed } from 'lucide-react';
 import { colorAt } from '../report/visualData';
 import { useStore } from '../../store/store';
 import { Btn, cx } from '../common';
@@ -154,7 +154,7 @@ export function AnalysisAnswer({ a, onDone }: { a: Analysis; onDone?: () => void
 /** The proof under an answer: the verdict, and each check and test behind it. */
 export function ProofBox({ proof, compact }: { proof: Proof; compact?: boolean }) {
   const [open, setOpen] = useState(false);
-  if (!proof.checks.length) return null;
+  if (!proof.checks.length && !proof.notChecked?.length) return null;
   const bad = proof.failed > 0;
   return (
     <div className={cx('rounded-lg border px-3 py-2', bad ? 'border-amber-200 bg-amber-50/60' : 'border-emerald-200 bg-emerald-50/50', compact && 'mt-3')}>
@@ -169,6 +169,12 @@ export function ProofBox({ proof, compact }: { proof: Proof; compact?: boolean }
             <li key={i} className="flex gap-1.5">
               {c.ok === true ? <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" /> : c.ok === false ? <X className="mt-0.5 h-3.5 w-3.5 shrink-0 text-red-600" /> : <FlaskConical className="mt-0.5 h-3.5 w-3.5 shrink-0 text-violet-600" />}
               <span><span className="font-medium text-slate-800">{c.claim}.</span> {c.how}</span>
+            </li>
+          ))}
+          {proof.notChecked?.map((x, i) => (
+            <li key={`n${i}`} className="flex gap-1.5">
+              <CircleDashed className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
+              <span><span className="font-medium text-slate-800">Not checked.</span> {x}</span>
             </li>
           ))}
         </ul>
