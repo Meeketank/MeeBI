@@ -47,3 +47,17 @@ Ask / Local task planner
 This is the first deployable model-planner integration. A complete data assistant still needs a properly licensed and benchmarked instruct model, tool-result feedback loops, multi-turn agent orchestration, grounded natural-language explanations of actual results, pagination/retrieval for huge schema, auth/quotas, end-to-end tests on real workbooks, and reliable dedicated inference hosting. Do not measure quality by source-code length alone.
 
 Run `npm run typecheck` and `npm test -- --run src/engine/__tests__/ai-engine.test.ts` before merging. CI must be green; measure accuracy on held-out tasks rather than training phrases.
+
+
+## Conversational agent integration
+
+The **Ask → Online MeeBI AI** tab now provides a bounded conversational tool loop:
+
+- `api/ai-chat.ts` asks the configured model for structured actions.
+- `conversation.ts` validates model requests and blocks arbitrary tools.
+- `runtime.ts` executes only validated query/profile actions against the user's existing workbook, then feeds bounded observations back to the model.
+- `OnlineAIChat.tsx` stores bounded conversation turns per workbook in current application memory.
+- Editing and chart proposals are never automatically applied: users must explicitly approve a validated plan.
+- Tool evidence can be inspected separately from the generated prose.
+
+**Important:** This is not a deployed or trained model, and it is not production-ready without inference service setup and authentication. The model may still misunderstand commands or hallucinate conclusions in prose, so answers need independent benchmark verification. The public demo must not enable expensive inference without abuse protections. Persistent user data, full file semantic retrieval, comprehensive tool support and long-horizon agentic reliability are still outside this PR.
