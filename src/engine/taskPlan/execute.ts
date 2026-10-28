@@ -1,7 +1,7 @@
 import { useStore } from '../../store/store';
 import { runPreparedPlan } from '../../store/prepBrief';
 import { describeAction, type PrepAction } from '../prepBrief';
-import { runQuery, type QueryInput } from '../query';
+import { runQuery, distinctValues, type QueryInput } from '../query';
 import { isError, type FieldRef, type Workbook } from '../types';
 import { evaluateArithmetic } from './arithmetic';
 import { workbookContext } from './context';
@@ -13,7 +13,7 @@ function requireTable(name: string) {
   if (ts.length !== 1) throw new Error(`Table ${name} is missing or ambiguous.`);
   return ts[0];
 }
-function queryInput(q: TaskQuery): QueryInput {
+export function queryInput(q: TaskQuery): QueryInput {
   const s = useStore.getState(), t = requireTable(q.table);
   const ds = s.model.dataset(t.id);
   const col = (name: string) => {
@@ -22,6 +22,12 @@ function queryInput(q: TaskQuery): QueryInput {
     return { table: t.id, column: hits[0] };
   };
   const values: FieldRef[] = q.metrics.map(m => {
+    if (m.rows) {
+      // every row: counted on a column that is filled on every row
+      const headers = t.big?.columns.map(c => c.name) ?? ds?.headers ?? [];
+      const full = ds ? headers.find((_, i) => ds.cols[i]?.every(v => v !== null && v !== undefined && v !== '')) : undefined;
+      return { table: t.id, column: full ?? headers[0], agg: 'count' as const, label: 'Rows' };
+    }
     if (m.measure) {
       const hits = s.wb.measures.filter(x => x.name.toLowerCase() === m.measure!.toLowerCase());
       if (hits.length !== 1) throw new Error(`Measure ${m.measure} is missing or ambiguous.`);
@@ -29,7 +35,18 @@ function queryInput(q: TaskQuery): QueryInput {
     }
     return { ...col(m.column!), agg: m.aggregation };
   });
-  return { category: q.groupBy.map(col), values, filters: q.filters.map(f => ({ field: col(f.column), op: f.op, value: f.value, value2: f.value2 })), topN: q.topN, maxGroups: 500 };
+  const filters = q.filters.map(f => {
+    const field = col(f.column);
+    if (f.op !== 'in') return { field, op: f.op, value: f.value, value2: f.value2 };
+    // values as said ("west") → the column's own keys
+    const known = distinctValues(s.model, field, [], 5000);
+    const keys = (f.values ?? []).map(v => known.find(k => k.label.toLowerCase() === v.toLowerCase())?.key ?? v);
+    return { field, values: keys };
+  });
+  return {
+    category: q.groupBy.map(c => ({ ...col(c), ...(q.levels?.[c] ? { dateLevel: q.levels[c] } : {}) })), values, filters, topN: q.topN, maxGroups: 500,
+    ...(q.sort ? { sort: { by: 'value' as const, dir: q.sort } } : q.groupBy.some(c => q.levels?.[c]) ? { sort: { by: 'category' as const, dir: 'asc' as const } } : {}),
+  };
 }
 function show(v: unknown) { return v === null || v === undefined ? '(Blank)' : typeof v === 'number' ? v.toLocaleString('en-US', { maximumFractionDigits: 6 }) : String(v); }
 

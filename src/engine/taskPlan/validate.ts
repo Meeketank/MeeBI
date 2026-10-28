@@ -6,14 +6,18 @@ const strings = (v: unknown): v is string[] => Array.isArray(v) && v.every(strin
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 const TYPES = ['date', 'datetime', 'decimal', 'whole', 'percent', 'currency', 'text', 'bool'];
 const AGGS = ['sum', 'avg', 'count', 'countDistinct', 'min', 'max', 'median'];
-const CHARTS = ['bar', 'column', 'line', 'pie', 'donut', 'table', 'matrix', 'card'];
-const OPS = ['eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'contains', 'between', 'blank', 'notBlank'];
+const CHARTS = ['bar', 'column', 'line', 'pie', 'donut', 'table', 'matrix', 'card', 'scatter', 'area'];
+const LEVELS = ['year', 'quarter', 'month', 'yearMonth', 'day', 'weekday'];
+const OPS = ['eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'contains', 'between', 'blank', 'notBlank', 'in'];
 const FIELDS: Record<string, string[]> = {
   load: ['source'], rename: ['from', 'to'], types: ['columns', 'type', 'label'],
   summarize: ['columns', 'how'], table: ['name', 'dax'], measure: ['name', 'dax'], column: ['name', 'dax'],
   markDate: ['table', 'column'], relate: ['a', 'b'], sortBy: ['table', 'column', 'by'],
   hierarchy: ['levels', 'name'], text: ['columns', 'op'],
+  remove: ['columns'], removeRows: ['what'], calendar: ['on'], countAs: ['noun', 'columns'], audit: ['mode', 'columns', 'expression', 'tolerance', 'keys'], check: ['check'],
 };
+/** Arguments a tool may leave out. */
+const OPTIONAL: Record<string, string[]> = { rename: ['from'], hierarchy: ['name'], markDate: ['column'], sortBy: ['table'], calendar: ['on'], audit: ['columns', 'expression', 'tolerance', 'keys'] };
 
 /** Reject incomplete output, unknown tools and ungrounded references before any workbook mutation. */
 export function validateTaskPlan(value: unknown, context: WorkbookContext): { plan?: TaskPlan; problems: PlanProblem[] } {
@@ -54,14 +58,22 @@ export function validateTaskPlan(value: unknown, context: WorkbookContext): { pl
       const fields = FIELDS[a.kind];
       if (Object.keys(a).some(k => k !== 'kind' && !fields.includes(k))) add('Unknown preparation arguments.', id);
       for (const field of fields) {
+        if (a[field] === undefined && OPTIONAL[a.kind]?.includes(field)) continue;
+        if (a.kind === 'check' || (a.kind === 'audit' && field !== 'mode') || field === 'tolerance') continue;
         const array = (field === 'columns' && a.kind !== 'types') || field === 'levels';
+        if (a.kind === 'removeRows' && !['duplicate', 'blank'].includes(String(a.what))) { add('Invalid what argument.', id); continue; }
         if (array ? !strings(a[field]) || !(a[field] as string[]).length : !string(a[field])) add(`Invalid ${field} argument.`, id);
       }
       const kind = a.kind;
       if (kind === 'load' && string(a.source)) {
         const found = [...tables.keys()].find(t => same(t, a.source as string));
         if (found) subject = found;
-        else if (context.sheets.some(s => same(s, a.source as string))) { add('Load the sheet as a table using Data before task planning, so its schema is available.', id); }
+        else if (context.sheets.some(s => same(s, a.source as string))) {
+          const sheet = context.sheets.find(s => same(s, a.source as string))!;
+          const cols = context.sheetColumns?.[sheet];
+          if (!cols?.length) add('Load the sheet as a table using Data before task planning, so its schema is available.', id);
+          else { tables.set(sheet, cols); subject = sheet; }
+        }
         else add(`Unknown source "${a.source}".`, id);
       } else if (kind === 'rename') {
         const old = table(a.from, id);
@@ -83,15 +95,18 @@ export function validateTaskPlan(value: unknown, context: WorkbookContext): { pl
           if (!m) add('Relationships require Table[Column] references.', id); else column(m[2], table(m[1], id), id);
         }
       } else {
-        if (!subject) add('Load an explicit table before a contextual preparation action.', id);
+        if (!subject && !['calendar', 'check', 'countAs'].includes(kind)) add('Load an explicit table before a contextual preparation action.', id);
+        if (kind === 'calendar' && string(a.on)) column(a.on, subject, id);
+        if (kind === 'calendar' && !subject && string(a.on)) add('Load an explicit table before building a calendar on one of its dates.', id);
         if (kind === 'measure' && string(a.name)) measures.add(a.name);
         if (kind === 'column' && subject && string(a.name)) tables.get(subject)?.push(a.name);
         if (kind === 'types') {
           if (!TYPES.includes(String(a.type))) add('Unsupported data type.', id);
           if (string(a.columns)) a.columns.split(/\s*,\s*|\s+and\s+/i).forEach(c => column(c, subject, id));
         }
-        if (Array.isArray(a.columns)) a.columns.forEach(c => column(c, subject, id));
+        if (Array.isArray(a.columns) && kind !== 'countAs') a.columns.forEach(c => column(c, subject, id));
         if (Array.isArray(a.levels)) a.levels.forEach(c => column(c, subject, id));
+        if (kind === 'audit' && !['grain', 'blanks', 'identity'].includes(String(a.mode))) add('Unsupported check.', id);
         if (kind === 'summarize' && !['none', 'sum', 'average', 'count', 'distinctCount', 'min', 'max'].includes(String(a.how))) add('Unsupported summarization.', id);
         if (kind === 'text' && !['trim', 'clean', 'upper', 'lower', 'proper'].includes(String(a.op))) add('Unsupported text transform.', id);
       }
@@ -112,14 +127,17 @@ export function validateTaskPlan(value: unknown, context: WorkbookContext): { pl
     } else if (raw.kind === 'query' || raw.kind === 'chart') {
       const q = raw.query;
       if (!object(q) || !strings(q.groupBy) || !Array.isArray(q.metrics) || !q.metrics.length || !Array.isArray(q.filters)) { add('Invalid query structure.', id); continue; }
-      if (Object.keys(q).some(k => !['table', 'groupBy', 'metrics', 'filters', 'topN'].includes(k))) add('Unknown query arguments.', id);
+      if (Object.keys(q).some(k => !['table', 'groupBy', 'metrics', 'filters', 'topN', 'levels', 'sort'].includes(k))) add('Unknown query arguments.', id);
+      if (q.sort !== undefined && q.sort !== 'asc' && q.sort !== 'desc') add('Sort must be asc or desc.', id);
+      if (q.levels !== undefined && (!object(q.levels) || Object.entries(q.levels).some(([k, v]) => !(q.groupBy as string[]).includes(k) || !LEVELS.includes(String(v))))) add('Time grains must name grouped columns and a supported level.', id);
       if (q.metrics.length > 20 || q.groupBy.length > 8 || q.filters.length > 30) add('Query exceeds field/filter limits.', id);
       const t = table(q.table, id);
       q.groupBy.forEach(c => column(c, t, id));
       for (const m of q.metrics) {
         if (!object(m)) { add('Invalid metric.', id); continue; }
-        if (Object.keys(m).some(k => !['measure', 'column', 'aggregation'].includes(k)) || (m.measure !== undefined && (m.column !== undefined || m.aggregation !== undefined))) add('Ambiguous or unknown metric arguments.', id);
-        if (string(m.measure)) { if (![...measures].some(n => same(n, m.measure as string))) add(`Unknown measure ${m.measure}.`, id); }
+        if (Object.keys(m).some(k => !['measure', 'column', 'aggregation', 'rows'].includes(k)) || (m.measure !== undefined && (m.column !== undefined || m.aggregation !== undefined))) add('Ambiguous or unknown metric arguments.', id);
+        if (m.rows !== undefined) { if (m.rows !== true || m.column !== undefined || m.measure !== undefined || (m.aggregation !== undefined && m.aggregation !== 'count')) add('A row count takes no column.', id); }
+        else if (string(m.measure)) { if (![...measures].some(n => same(n, m.measure as string))) add(`Unknown measure ${m.measure}.`, id); }
         else {
           column(m.column, t, id);
           if (!AGGS.includes(String(m.aggregation))) add('A supported aggregation is required.', id);
@@ -128,9 +146,10 @@ export function validateTaskPlan(value: unknown, context: WorkbookContext): { pl
       }
       for (const f of q.filters) {
         if (!object(f) || !OPS.includes(String(f.op))) { add('Invalid filter.', id); continue; }
-        if (Object.keys(f).some(k => !['column', 'op', 'value', 'value2'].includes(k))) add('Unknown filter arguments.', id);
+        if (Object.keys(f).some(k => !['column', 'op', 'value', 'value2', 'values'].includes(k))) add('Unknown filter arguments.', id);
         column(f.column, t, id);
-        if (!['blank', 'notBlank'].includes(String(f.op)) && typeof f.value !== 'string') add('Filter value is required.', id);
+        if (f.op === 'in') { if (!strings(f.values) || !f.values.length) add('An in filter needs values.', id); }
+        else if (!['blank', 'notBlank'].includes(String(f.op)) && typeof f.value !== 'string') add('Filter value is required.', id);
         if (f.op === 'between' && typeof f.value2 !== 'string') add('Between requires two bounds.', id);
       }
       if (q.topN !== undefined && (!Number.isInteger(q.topN) || Number(q.topN) < 1 || Number(q.topN) > 1000)) add('Top N must be an integer between 1 and 1000.', id);
