@@ -14,7 +14,7 @@ import { whenPyCellsWanted, takePyCellJobs, putPyCellAnswer, type PyCellAnswer, 
 import { CellError, type Value } from '../engine/types';
 import { Model } from '../engine/model';
 import { renameTableInDax, renameColumnInDax } from '../engine/daxRefs';
-import { syncSlicers, captureBookmark, applyBookmark as applyBookmarkTo, clearSlicers as clearSlicersOn, resolveButton, backTarget, moveVisual, type ButtonOutcome } from '../engine/reportOps';
+import { syncSlicers, captureBookmark, bookmarkParams, applyBookmark as applyBookmarkTo, clearSlicers as clearSlicersOn, resolveButton, backTarget, moveVisual, type ButtonOutcome } from '../engine/reportOps';
 import { calendarRows, modelDateRange, wholeYears, dateColumns } from '../engine/calendar';
 import {
   createWorkbook, setCells, setStyles, patchStyle, addSheet as addSheetOp, renameSheet as renameSheetOp, deleteSheet as deleteSheetOp,
@@ -2276,7 +2276,7 @@ export const useStore = create<Store>((set, get) => {
       const { wb, activeReportId, activePageId, crossFilter } = get();
       const rep = wb.reports.find(r => r.id === activeReportId);
       if (!rep || !activePageId) return null;
-      const b = captureBookmark(rep, activePageId, name?.trim() || `Bookmark ${(rep.bookmarks?.length ?? 0) + 1}`, newId('bm'), crossFilter);
+      const b = captureBookmark(rep, activePageId, name?.trim() || `Bookmark ${(rep.bookmarks?.length ?? 0) + 1}`, newId('bm'), crossFilter, wb.fieldParams);
       if (!b) return null;
       get().updateReport(rep.id, r => ({ ...r, bookmarks: [...(r.bookmarks ?? []), b] }), 'Add bookmark');
       return b;
@@ -2286,7 +2286,7 @@ export const useStore = create<Store>((set, get) => {
       const rep = wb.reports.find(r => r.id === activeReportId);
       const old = rep?.bookmarks?.find(b => b.id === id);
       if (!rep || !old || !activePageId) return;
-      const b = captureBookmark(rep, activePageId, old.name, old.id, crossFilter);
+      const b = captureBookmark(rep, activePageId, old.name, old.id, crossFilter, wb.fieldParams);
       if (b) get().updateReport(rep.id, r => ({ ...r, bookmarks: (r.bookmarks ?? []).map(x => (x.id === id ? b : x)) }), 'Update bookmark');
     },
     renameBookmark(id, name) {
@@ -2305,7 +2305,7 @@ export const useStore = create<Store>((set, get) => {
       if (!rep.pages.some(p => p.id === b.pageId)) { get().toast(`The page of bookmark "${b.name}" is no longer in the report.`, 'error'); return; }
       // like a slicer click, applying a bookmark changes the view, not the report: no undo step
       const next = applyBookmarkTo(rep, b);
-      apply({ ...wb, reports: wb.reports.map(r => (r.id === rep.id ? next : r)) }, 'Bookmark', false);
+      apply({ ...wb, fieldParams: bookmarkParams(wb.fieldParams, b), reports: wb.reports.map(r => (r.id === rep.id ? next : r)) }, 'Bookmark', false);
       get().setActiveReport(rep.id, b.pageId);
       const sel = b.selection && next.pages.find(p => p.id === b.pageId)?.visuals.some(v => v.id === b.selection!.visualId && !v.hidden) ? b.selection : undefined;
       set({ crossFilter: sel });

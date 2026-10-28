@@ -12,6 +12,7 @@ import { registry } from './formula/functions';
 import { parseCached } from './calc';
 import { FormulaSyntaxError, isFormula, type Node } from './formula/parser';
 import { daxToFormula } from './dax';
+import { tableCalcLabel, isPercentCalc } from './tableCalc';
 import { calendarRows, modelDateRange, wholeYears, fiscalStart } from './calendar';
 import { ITEM_SPLIT } from './conditions';
 import { moreDax, type DaxApi } from './daxMore';
@@ -285,6 +286,7 @@ export class Model {
   fieldLabel(f?: FieldRef): string {
     if (!f) return '';
     if (f.label) return f.label;
+    if (f.calc) return tableCalcLabel(f.calc, this.fieldLabel({ ...f, calc: undefined }));
     if (f.measure) {
       const name = this.measure(f.measure)?.name ?? '(deleted measure)';
       const ci = f.calcItem ? this.calcItem(f.calcItem) : undefined;
@@ -303,6 +305,8 @@ export class Model {
   }
 
   fieldFormat(f: FieldRef): string | undefined {
+    if (isPercentCalc(f.calc)) return '0.0%';
+    if (f.calc?.kind === 'rank') return '0';
     if (f.measure) return (f.calcItem ? this.calcItem(f.calcItem)?.item.format : undefined) || this.measure(f.measure)?.format;
     if (!f.table || !f.column) return undefined;
     const c = this.column(f.table, f.column);

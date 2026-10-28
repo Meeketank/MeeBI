@@ -212,7 +212,7 @@ export function BookmarksPane({ report, onClose }: { report: Report; onClose: ()
         <Btn size="sm" onClick={() => { const b = s().addBookmark(); if (b) s().toast(`Added "${b.name}": this page with its slicers, filters and hidden visuals.`, 'success'); }}><BookmarkPlus className="h-3.5 w-3.5" />Add</Btn>
       </div>
       <div className="min-h-0 flex-1 overflow-auto py-1">
-        {!marks.length && <p className="px-3 py-2 text-xs text-slate-500">A bookmark saves the open page as it is now: the slicer selections, the filters on its visuals and the page, and which visuals are hidden. Click a bookmark to go back to that view, or put it on a button.</p>}
+        {!marks.length && <p className="px-3 py-2 text-xs text-slate-500">A bookmark saves the open page as it is now: the slicer selections, the filters on its visuals, the page and the whole report, the field each field parameter shows, and which visuals are hidden. Click a bookmark to go back to that view, or put it on a button.</p>}
         {marks.map(b => (
           <div key={b.id} className="group flex items-center gap-1 px-2 py-1 hover:bg-slate-50">
             <button type="button" onClick={() => s().applyBookmark(b.id)} className="flex min-w-0 flex-1 items-center gap-2 rounded px-1 py-0.5 text-left" title="Apply this bookmark">

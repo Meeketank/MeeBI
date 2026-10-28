@@ -488,7 +488,12 @@ export interface FieldRef {
   hier?: string;           // the hierarchy this category came from (drill down through its levels)
   param?: string;          // a field parameter: the field picked in it is used here
   showAs?: PivotShowAs;    // pivot values: Show Values As (% of total, difference, running total, rank)
+  calc?: TableCalc;        // report visual values: a table calculation worked out from the rows shown
 }
+
+/** A table calculation on a visual's value (Tableau's quick table calculations). See tableCalc.ts. */
+export type TableCalcKind = 'runningTotal' | 'pctTotal' | 'pctRunningTotal' | 'difference' | 'pctDifference' | 'rank' | 'movingAvg';
+export interface TableCalc { kind: TableCalcKind; /** moving average: how many rows, this one included (default 3) */ n?: number }
 
 /** Excel's Show Values As for a pivot value field. */
 export type ShowAsKind = 'pctGrand' | 'pctCol' | 'pctRow' | 'pctParentRow' | 'pctParentCol' | 'pctParent' | 'difference' | 'pctDifference' | 'runningTotal' | 'rank';
@@ -595,6 +600,7 @@ export interface Visual {
     question?: string;      // Q&A visual: the question asked
     positive?: string;      // key influencers: the value whose share is analysed, for a text column
     action?: ButtonAction;  // buttons: what a click does
+    pointUrl?: string;      // charts: a web address opened from a data point's menu, e.g. https://example.com/?q={value}
     icon?: 'none' | 'left' | 'right' | 'home' | 'bookmark' | 'clear' | 'link' | 'info';  // buttons: the icon beside the text
     navigator?: boolean;    // buttons: a page navigator, one button per page shown when presenting
     script?: string;        // Python (or R) visual: the script that draws it from `dataset`
@@ -680,6 +686,10 @@ export interface Bookmark {
   pageFilters: VisualFilter[];
   hidden: string[];                          // visual ids hidden on the page
   selection?: { visualId: string; filters: { field: FieldRef; values: string[] }[] };
+  /** report-level filters when the bookmark was made */
+  reportFilters?: VisualFilter[];
+  /** field parameters used on the page: the field each one showed, by parameter id */
+  params?: Record<string, number>;
 }
 
 export interface PivotDef {
