@@ -1,3 +1,5 @@
+import { aiRequestHeaders } from '../../engine/ai/access';
+import { AIAccessControl } from './AIAccessControl';
 import { useState } from 'react';
 import { useStore } from '../../store/store';
 import { interpret, type Interpretation, type Choice } from '../../engine/interpret';
@@ -82,7 +84,7 @@ export function LocalTaskPanel({ initial }: { initial?: string }) {
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), 12000);
         try {
-          const res = await fetch('/api/ai-explain', { method: 'POST', headers: { 'content-type':'application/json' },
+          const res = await fetch('/api/ai-explain', { method: 'POST', headers: aiRequestHeaders(),
             signal:controller.signal, body:JSON.stringify({ question:text.slice(0,6000), evidence:explainOutcome(completed).slice(0,30000) }) });
           const data = await res.json() as {status?:string;answer?:string};
           if(res.ok && data.status==='ok' && typeof data.answer==='string') setExplanation(data.answer);
@@ -98,6 +100,7 @@ export function LocalTaskPanel({ initial }: { initial?: string }) {
   return <div className="space-y-3 text-sm">
     <p>Preview with built-in understanding, or use MeeBI's optional online AI model for natural English and complex planning. The online option sends the request and workbook schema (not cell values) to the configured inference service. Every action is validated and requires your approval before execution.</p>
     <textarea aria-label="Instructions" className="min-h-32 w-full rounded border p-3" value={text} disabled={busy} onChange={e => { setText(e.target.value); setProposal(null); }} placeholder="Load Orders; rename table Sales. Set Revenue to Decimal. Total sales by region as a bar chart." />
+    <AIAccessControl />
     <div className="flex flex-wrap gap-2"><Btn onClick={() => preview()} disabled={busy || !text.trim()}>Preview locally</Btn><Btn onClick={() => void previewOnline()} disabled={busy || !text.trim()}>Understand with online AI</Btn></div>
     {error && <p role="alert">{error}</p>}
     {proposal && plan && <div className="space-y-2">
