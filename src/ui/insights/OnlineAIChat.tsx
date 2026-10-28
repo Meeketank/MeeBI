@@ -1,3 +1,5 @@
+import { AIAccessControl } from './AIAccessControl';
+import { hasAIAccessKey } from '../../engine/ai/access';
 import { useEffect, useRef, useState } from 'react';
 import { useStore } from '../../store/store';
 import { workbookContext } from '../../engine/taskPlan/context';
@@ -33,6 +35,7 @@ export function OnlineAIChat() {
  },[workbookId]);
  const send=async(q=text)=>{
    const asked=q.trim();if(!asked||working)return;
+   if(!hasAIAccessKey()){setError('Enter the private AI access code first.');return;}
    if(!consent){setError('Approve sending workbook schema and calculation results to the configured inference server before using Online MeeBI AI.');return;}
    setText('');setError('');setOutcome('');setPending(null);
    const ctrl=new AbortController();controller.current=ctrl;
@@ -72,6 +75,7 @@ export function OnlineAIChat() {
  };
  return <div className="flex h-[min(72vh,760px)] flex-col gap-3 text-sm">
    <p className="text-xs text-slate-600">Online MeeBI AI uses a separately hosted language model. It reads workbook metadata, runs validated calculations and answers from evidence. Requests, schema, and calculated results (which may include sensitive group labels and values) are sent to the configured inference server. Editing requires your approval.</p>
+   <AIAccessControl />
    <label className="flex items-start gap-2 rounded border border-amber-200 bg-amber-50 p-2 text-xs text-slate-700">
      <input type="checkbox" className="mt-0.5" checked={consent} onChange={e=>setConsent(e.target.checked)}/>
      <span>I agree to send my questions, sheet and column names, measures, and tool results (which can contain actual values and labels) to MeeBI's configured AI inference server. I have permission to share this workbook's information.</span>
