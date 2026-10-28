@@ -5,7 +5,7 @@ import { selectSchema } from './retrieval';
 import { reviewGroundedAnswer } from './grounding';
 import { CHAT_LIMITS, observationFor, parseTurnAction, readOnlyPlan, type ChatTurnResponse, type Observation, type TurnAction } from './conversation';
 import type { AIHistoryTurn } from './protocol';
-import type { TaskPlan } from '../taskPlan/contracts';
+import type { TaskPlan, TaskQuery } from '../taskPlan/contracts';
 
 export interface ChatAnswer {
   message:string;
@@ -13,6 +13,8 @@ export interface ChatAnswer {
   proposal?:TaskPlan;
   clarifying?:boolean;
   incomplete?:boolean;
+  lastQuery?:TaskQuery;
+  lastProfile?:{table:string;columns:string[]};
 }
 export type AgentProgress = (message:string)=>void;
 
@@ -25,6 +27,7 @@ export async function converseWithAI(
   const picked=selectSchema(request,fullContext,history.filter(x=>x.role==='user').map(x=>x.text));
   const observations:Observation[]=[];
   const fingerprints=new Set<string>();
+  let lastRead: Extract<TurnAction,{kind:'query'|'profile'}>|undefined;
   for(let round=0;round<CHAT_LIMITS.rounds;round++){
     if(signal?.aborted)throw Error('AI conversation cancelled.');
     if(useStore.getState().wb!==identity)throw Error('Workbook changed while AI was working. Please retry.');
@@ -41,7 +44,8 @@ export async function converseWithAI(
         return {message:'I could not verify all the statements in the generated answer. Review the source evidence below or ask a more specific question. '+check.issues.slice(0,3).join(' '),
           observations,incomplete:true};
       }
-      return {message:action.text,observations};
+      return {message:action.text,observations,
+        ...(lastRead?.kind==='query'?{lastQuery:lastRead.query}:lastRead?.kind==='profile'?{lastProfile:{table:lastRead.table,columns:lastRead.columns}}:{})};
     }
     if(action.kind==='clarify')
       return {message:action.question,observations,clarifying:true};
@@ -53,6 +57,7 @@ export async function converseWithAI(
     if(fingerprints.has(fingerprint))
       return {message:'I could not complete this safely: the model repeatedly requested the same calculation. Try specifying the field, table or grouping.',observations,incomplete:true};
     fingerprints.add(fingerprint);
+    lastRead=action;
     progress?.('Calculating from workbook data…');
     const plan=readOnlyPlan(action);
     const run=await executeTaskPlan(plan,fullContext,{workbook:identity,signal});
