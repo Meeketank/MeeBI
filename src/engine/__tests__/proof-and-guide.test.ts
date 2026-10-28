@@ -103,7 +103,11 @@ describe('people data: understood, answered with fitting charts, and proven', ()
     // the planted overtime effect is real; the test says so
     const ot = p.checks.find(c => c.kind === 'test' && /OverTime/.test(c.claim));
     expect(ot?.how).toMatch(/p < 0\.001/);
-    expect(p.verdict).toMatch(/^Verified/);
+    // sentences no check covered are listed, and the verdict does not call them verified
+    expect(p.verdict).toMatch(/^(Verified|Partly verified): \d+ checks passed/);
+    if (p.notChecked?.length) expect(p.verdict).toMatch(/not checked/);
+    // a number that names a group ("YearsAtCompany is 0 to 2") is a label, not an unchecked claim
+    expect((p.notChecked ?? []).join(' ')).not.toMatch(/not checked: 2[,)]/);
   });
 
   it('gives diversity a stacked bar and pay equity a proof', () => {

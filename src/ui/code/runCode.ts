@@ -144,6 +144,9 @@ async function runSql(code: string): Promise<RunResult> {
 
 async function runPy(code: string, name: string): Promise<RunResult> {
   const t0 = performance.now();
+  // a workbook from a file asks before its Python runs
+  const { confirmWorkbookCode } = await import('../../macros/runtime');
+  if (!(await confirmWorkbookCode('Python'))) return { tables: [], output: [], error: 'Python stays off until you trust this workbook.', ms: 0 };
   const { runPython } = await import('../../python/run');
   const r = await runPython({ name, code });
   const output = [...(r.output ?? [])];

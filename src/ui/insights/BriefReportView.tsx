@@ -5,7 +5,7 @@
 // progress bar says which step is being done.
 
 import { useState } from 'react';
-import { CheckCircle2, Check, AlertCircle, Info, LayoutDashboard, Download, ChevronDown, ChevronRight, Loader2 } from 'lucide-react';
+import { CheckCircle2, Check, AlertCircle, Info, LayoutDashboard, Download, ChevronDown, ChevronRight, Loader2, CircleDashed } from 'lucide-react';
 import { Btn, cx } from '../common';
 import { useStore } from '../../store/store';
 import { exportPowerBiFile } from '../shell/fileActions';
@@ -20,6 +20,7 @@ const ICON: Record<PrepItem['status'], [typeof CheckCircle2, string, string]> = 
   failed: [AlertCircle, 'text-red-600 bg-red-50', 'Not done'],
   blocked: [AlertCircle, 'text-amber-600 bg-amber-50', 'Blocked'],
   ask: [Info, 'text-violet-600 bg-violet-50', 'Needs your answer'],
+  unchecked: [CircleDashed, 'text-slate-500 bg-slate-100', 'Not checked'],
 };
 
 export function BriefProgressBar({ p }: { p: BriefProgress }) {
@@ -40,7 +41,7 @@ export function BriefProgressBar({ p }: { p: BriefProgress }) {
 }
 
 export function BriefReportView({ report }: { report: BriefRunReport }) {
-  const [open, setOpen] = useState<Record<number, boolean>>(() => Object.fromEntries(report.groups.map((g, i) => [i, g.items.some(x => x.status === 'failed') || report.groups.length <= 2])));
+  const [open, setOpen] = useState<Record<number, boolean>>(() => Object.fromEntries(report.groups.map((g, i) => [i, g.items.some(x => x.status === 'failed' || x.status === 'unchecked') || report.groups.length <= 2])));
   const [notes, setNotes] = useState(false);
   const viewReport = () => {
     const s = useStore.getState();

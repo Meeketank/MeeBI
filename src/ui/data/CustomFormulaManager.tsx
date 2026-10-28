@@ -9,13 +9,15 @@ import {
   buildCustomFormulaExpression,
   evaluateCustomFormula,
   exportTankBlob,
-  importTankBuffer,
+  exportEncryptedTank,
+  importTankFile,
   findColumnMeta,
   type CustomFormulaResult
 } from '../../engine/customFormula';
 import { loadBigTotals } from '../../io/bigStats';
 import { downloadBlob } from '../../io/exporter';
 import { Btn, Select, TextInput, EmptyState, cx } from '../common';
+import { askPassword } from '../ask';
 
 const EMPTY_CUSTOM_FORMULAS: CustomFormula[] = [];
 
@@ -271,37 +273,45 @@ function CustomFormulaManagerInner() {
     }
   };
 
-  // Confidential .tank Export
-  const handleExportTank = () => {
+  // .tank export: encrypted with a password (AES-256-GCM), or only scrambled without one
+  const handleExportTank = async (encrypt: boolean) => {
     if (customFormulas.length === 0) {
       useStore.getState().toast('No custom formulas to export. Create one first.', 'info');
       return;
     }
-
-    const blob = exportTankBlob(customFormulas);
     const safeName = (wb.name || 'MeeBI').replace(/[^a-zA-Z0-9_-]/g, '_');
-    downloadBlob(blob, `${safeName}_Custom_Formulas.tank`);
-
-    // 10-second warning toaster with cross button as requested
-    useStore.getState().toast(
-      '⚠️ Confidential .tank Formula Container Exported (10s auto-close). This proprietary encrypted file can only be decrypted and opened within MeeBI. Not readable in Notepad or Word.',
-      'error',
-      undefined,
-      10000
-    );
+    if (!encrypt) {
+      downloadBlob(exportTankBlob(customFormulas), `${safeName}_Custom_Formulas.tank`);
+      useStore.getState().toast('Exported the formulas without a password. The file is scrambled so it does not read as text, but it is not encrypted: anyone with MeeBI can open it.', 'info', undefined, 10000);
+      return;
+    }
+    const password = await askPassword('Encrypt the formulas', 'Choose a password for this .tank file. Anyone importing it needs the password, and MeeBI cannot recover the formulas if it is lost.', { confirm: true, okLabel: 'Export' });
+    if (password === null) return;
+    try {
+      const blob = await exportEncryptedTank(customFormulas, password);
+      downloadBlob(blob, `${safeName}_Custom_Formulas.tank`);
+      useStore.getState().toast('Exported the formulas encrypted with your password (AES-256-GCM). Without the password nobody can read them, and a changed file is refused.', 'success', undefined, 10000);
+    } catch (err) {
+      useStore.getState().toast(`Couldn't encrypt the formulas: ${(err as Error).message}`, 'error');
+    }
   };
 
-  // Confidential .tank Import
+  // .tank import: an encrypted file asks for its password
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
     try {
       const buffer = await file.arrayBuffer();
-      const res = importTankBuffer(buffer);
+      let res = await importTankFile(buffer);
+      for (let attempt = 0; res.needsPassword || (res.wrongPassword && attempt < 3); attempt++) {
+        const pw = await askPassword(res.wrongPassword ? 'Wrong password' : 'Encrypted formulas', res.wrongPassword ? 'That password did not open the file (or the file was changed after it was saved). Try again.' : `${file.name} is encrypted. Enter its password to import the formulas.`, { okLabel: 'Import' });
+        if (pw === null) return;
+        res = await importTankFile(buffer, pw);
+      }
       if (res.success && res.formulas) {
         const count = useStore.getState().importCustomFormulas(res.formulas);
-        useStore.getState().toast(`Successfully imported ${count} custom formulas from .tank container.`, 'success');
+        useStore.getState().toast(`Imported ${count} custom formula${count === 1 ? '' : 's'} from ${res.encrypted ? 'an encrypted' : 'a scrambled (not encrypted)'} .tank file.`, 'success');
 
         // Automatically evaluate any formulas that match existing tables
         let autoApplied = 0;
@@ -335,7 +345,7 @@ function CustomFormulaManagerInner() {
             </span>
             <div>
               <div className="text-base font-bold text-slate-900 leading-tight">Custom Multi-Sheet Formulas</div>
-              <div className="text-xs text-slate-500">Cross-sheet evaluation with full row (R), range, and confidential .tank encryption</div>
+              <div className="text-xs text-slate-500">Cross-sheet evaluation with full row (R), range, and password-encrypted .tank files</div>
             </div>
           </div>
 
@@ -352,7 +362,7 @@ function CustomFormulaManagerInner() {
               size="sm"
               onClick={() => fileInputRef.current?.click()}
               className="gap-1.5 text-xs text-slate-700 hover:bg-slate-100 border border-slate-200 h-8"
-              title="Import proprietary .tank formulas into this workbook"
+              title="Import formulas from a .tank file (encrypted ones ask for their password)"
             >
               <Upload className="h-3.5 w-3.5 text-blue-600" />
               <span>Import (.tank)</span>
@@ -361,12 +371,21 @@ function CustomFormulaManagerInner() {
             <Btn
               variant="primary"
               size="sm"
-              onClick={handleExportTank}
+              onClick={() => { void handleExportTank(true); }}
               className="gap-1.5 text-xs font-semibold bg-violet-600 hover:bg-violet-700 h-8 shadow-xs"
-              title="Export all formulas into confidential encrypted .tank container"
+              title="Export all formulas into a .tank file encrypted with a password you choose (AES-256-GCM)"
             >
               <Download className="h-3.5 w-3.5" />
-              <span>Export Formulas (.tank)</span>
+              <span>Export encrypted (.tank)</span>
+            </Btn>
+            <Btn
+              variant="ghost"
+              size="sm"
+              onClick={() => { void handleExportTank(false); }}
+              className="text-xs text-slate-600 hover:bg-slate-100 border border-slate-200 h-8"
+              title="No password: the file is only scrambled, not encrypted. Anyone with MeeBI can open it."
+            >
+              <span>Without password</span>
             </Btn>
           </div>
         </div>
@@ -1071,7 +1090,7 @@ function CustomFormulaManagerInner() {
               <FileCode className="h-4 w-4 text-blue-600" />
               <span>Saved Custom Formulas ({customFormulas.length})</span>
             </h3>
-            <span className="text-xs text-slate-400">All exportable into encrypted .tank file</span>
+            <span className="text-xs text-slate-400">Exportable into a password-encrypted .tank file</span>
           </div>
 
           {customFormulas.length === 0 ? (

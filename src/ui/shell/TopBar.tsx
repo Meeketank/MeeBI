@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { FileSpreadsheet, FolderOpen, Save, Download, Upload, Undo2, Redo2, Plus, Settings, Keyboard, Home, CheckCircle2, Sparkles, FileDown, Printer, History, Search, Wand2, ClipboardPaste, LifeBuoy, Compass, Zap, Network, Contrast, ChevronDown, FileText, HardDrive, Wrench, ShieldCheck, Link, AlertTriangle } from 'lucide-react';
+import { FileSpreadsheet, FolderOpen, Save, Download, Upload, Undo2, Redo2, Plus, Settings, Keyboard, Home, CheckCircle2, Sparkles, FileDown, Printer, History, Search, Wand2, ClipboardPaste, LifeBuoy, Compass, Zap, Network, Contrast, ChevronDown, FileText, HardDrive, Wrench, ShieldCheck, Link, AlertTriangle, Lock } from 'lucide-react';
 import { getRecentsUrl } from '../../io/persist';
 import { defaultCurrencyCode } from '../../engine/currency';
 import { CurrencySelect } from '../grid/CurrencyPicker';
@@ -87,7 +87,8 @@ export function TopBar() {
         { label: "What's new", icon: <Sparkles className="h-4 w-4" />, onClick: () => { setNews(false); useUi.getState().open('whatsNew'); } },
         { label: 'Help centre', icon: <LifeBuoy className="h-4 w-4" />, shortcut: shortcutLabel('help'), onClick: () => useUi.getState().open('help') },
         { label: 'Storage, Updates & Maintenance', icon: <Wrench className="h-4 w-4 text-blue-600" />, onClick: () => useUi.getState().open('maintenance') },
-        { label: 'Developer & SmartScreen Info', icon: <ShieldCheck className="h-4 w-4 text-emerald-600" />, onClick: () => useUi.getState().open('about') },
+        { label: 'Trust & security…', icon: <ShieldCheck className="h-4 w-4 text-emerald-600" />, onClick: () => useUi.getState().open('security') },
+        { label: 'Publisher & Windows install info', icon: <ShieldCheck className="h-4 w-4 text-slate-500" />, onClick: () => useUi.getState().open('about') },
         { label: 'Guided tour', icon: <Compass className="h-4 w-4" />, onClick: () => useUi.getState().open('tour') },
         { label: 'Keyboard shortcuts', icon: <Keyboard className="h-4 w-4" />, shortcut: shortcutLabel('shortcuts'), onClick: () => useUi.getState().open('shortcuts') },
         { label: 'Undo history', icon: <History className="h-4 w-4" />, shortcut: shortcutLabel('history'), onClick: () => useUi.getState().open('history') },
@@ -144,6 +145,7 @@ export function TopBar() {
             { label: 'Download Excel 97-2003 (.xls)', icon: <Download className="h-4 w-4" />, onClick: () => exportXlsFile() },
             { divider: true },
             { label: 'Save copy as .meebi', icon: <Save className="h-4 w-4 text-blue-600" />, onClick: () => saveWorkbookFile() },
+            { label: 'Save copy with a password…', icon: <Lock className="h-4 w-4 text-blue-600" />, onClick: () => { void saveWorkbookFile({ encrypt: true }); } },
           ]}
         />
       </div>

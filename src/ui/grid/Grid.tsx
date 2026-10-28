@@ -26,6 +26,8 @@ import { isFormula } from '../../engine/formula/parser';
 import { cellIssue, issueText, type CellIssue } from '../../engine/errorCheck';
 import { scalar } from '../../engine/formula/evaluator';
 import { cellImage, imageCss } from '../../engine/cellImage';
+import { isRestricted } from '../../security/trust';
+import { openExternal } from '../../security/links';
 import { OutlineMark } from './ExcelTools';
 import { Popover, closedJustNowBy, type AnchorRect } from '../common';
 import { validationAt, listOptions, invalidCells } from '../../engine/validation';
@@ -604,7 +606,7 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
     tabStart.clear();
     if ((e.ctrlKey || e.metaKey) && hit.area === 'cell' && !ed.active) {
       const url = sheet.links?.[cellKey(hit.r, hit.c)];
-      if (url) { e.preventDefault(); window.open(/^[a-z]+:/i.test(url) ? url : 'https://' + url, '_blank', 'noopener,noreferrer'); return; }
+      if (url) { e.preventDefault(); if (!openExternal(url)) useStore.getState().toast('That link was not opened: only web (http/https), email and phone links open from a sheet.', 'error'); return; }
     }
     // resize handles
     if (target.dataset.resize === 'col') {
@@ -1389,7 +1391,10 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
     const height = rows.pos[rgn.r2 + 1] - rows.pos[rgn.r1];
     if (width <= 0 || height <= 0) return null;
     const raw = sheet.rows[r]?.[c] ?? null;
-    const img = showFormulas ? null : cellImage(raw, f => engine.evaluateFormula(f, sid, r, c));
+    const img0 = showFormulas ? null : cellImage(raw, f => engine.evaluateFormula(f, sid, r, c));
+    // pictures from the web tell their server the file was opened: off until the workbook is trusted
+    const img = img0 && /^https?:/i.test(img0.src) && isRestricted() ? null : img0;
+    const imgHeld = !!img0 && !img;
     const v = getValue(r, c);
     const own = getStyle(sheet, r, c);
     const tstyle = tableStyleAt(r, c);
@@ -1479,7 +1484,7 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
             style={{ width: boxPx, height: boxPx, background: v === true ? '#2563eb' : '#ffffff', borderColor: v === true ? '#2563eb' : '#64748b' }}>
             {v === true && <Check className="text-white" style={{ width: boxPx - 3, height: boxPx - 3 }} strokeWidth={3} />}
           </span>
-        ) : img ? <img src={img.src} alt={img.alt} title={img.alt || undefined} referrerPolicy="no-referrer" loading="lazy" draggable={false} className="relative m-auto block" style={imageCss(img, width, height)} /> : <span className="relative truncate-none" style={textSpanCss(st)}>{text}</span>}
+        ) : img ? <img src={img.src} alt={img.alt} title={img.alt || undefined} referrerPolicy="no-referrer" loading="lazy" draggable={false} className="relative m-auto block" style={imageCss(img, width, height)} /> : <span className="relative truncate-none" style={textSpanCss(st)} title={imgHeld ? 'Picture from the web: it loads once you trust this workbook' : undefined}>{imgHeld ? '🖼 (off until trusted)' : text}</span>}
 {pm?.toggle && (
           <button type="button" data-noselect aria-label={pm.toggle.collapsed ? 'Expand' : 'Collapse'} title={pm.toggle.collapsed ? 'Expand' : 'Collapse'}
             className="absolute top-1/2 flex h-[11px] w-[11px] -translate-y-1/2 items-center justify-center border border-slate-500 bg-white text-[10px] font-bold leading-none text-slate-700 hover:bg-blue-50"

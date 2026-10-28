@@ -40,6 +40,8 @@ export interface BriefRunReport {
   pages: BriefPage[];
   made: { measures: number; columns: number; tables: number; pages: number; visuals: number };
   failed: number;
+  /** requests in the brief that no step did or checked */
+  unchecked: number;
   ms: number;
 }
 
@@ -127,7 +129,7 @@ function visualFor(t: ResultTable, table: Table, layout: Visual['layout']): Omit
 const textBox = (title: string, text: string, layout: Visual['layout']): Omit<Visual, 'id'> => ({ type: 'text', title, category: [], values: [], filters: [], format: { text, showLegend: false, showLabels: false }, layout });
 
 /** One page per business question section: the answers in words, then the charts behind them. */
-function questionPage(sec: BriefSection, k: number, rep: Report): { item: PrepItem; page?: string } {
+function questionPage(sec: BriefSection, k: number, rep: Report): { item: PrepItem; page?: string; missing?: PrepItem[] } {
   const model = st().model;
   const asks = sec.bullets.length ? sec.bullets : [sec.title];
   const res = analyze(asks.join('\n'), model);
@@ -155,7 +157,9 @@ function questionPage(sec: BriefSection, k: number, rep: Report): { item: PrepIt
   });
   const name = uniquePage(rep, `${k + 1}. ${sec.title}`.slice(0, 48));
   st().updateReport(rep.id, r => ({ ...r, pages: [...r.pages, { id: newId('pg'), name, visuals, filters: [] }] }), 'Brief: question page');
-  return { item: { status: 'done', text: `Answered "${sec.title}" on the page ${name}: ${found.map(a => a.headline).join(' ')} ${plural(visuals.length - 1, 'chart')}, ${plural(actions.length, 'recommendation')}.` }, page: name };
+  // parts of the section the data could not answer stay listed, so the page is not taken for the whole answer
+  const missing: PrepItem[] = (res?.lacking ?? []).map(l => ({ status: 'failed', text: `${sec.title}: "${l.title}" was not answered: the data does not hold ${l.need.length ? l.need.join(', ') : 'what it needs'}.` }));
+  return { item: { status: 'done', text: `Answered "${sec.title}" on the page ${name}${missing.length ? ` (in part: ${plural(missing.length, 'part')} not answered, listed below)` : ''}: ${found.map(a => a.headline).join(' ')} ${plural(visuals.length - 1, 'chart')}, ${plural(actions.length, 'recommendation')}.` }, page: name, missing };
 }
 
 function uniquePage(rep: Report, want: string): string {
@@ -360,11 +364,11 @@ export async function runBrief(text: string, onProgress?: (p: BriefProgress) => 
         const now = rep().pages.filter(p => !pagesBefore.has(p.name) || built.pages.includes(p.name)).map(p => p.name);
         pagesMade.push(...now.filter(n => !pagesMade.includes(n)));
         items.push({ status: 'done', text: `Built the live dashboard pages ${built.pages.join(', ')}: they use measures, so slicers and filters work on them.` });
-      }
+      } else items.push({ status: 'failed', text: 'The live dashboard was not built: the data did not hold what its pages need.' });
     } catch (e) { items.push({ status: 'failed', text: `The dashboard: ${(e as Error).message}` }); }
     for (const [k, sec] of parts.questions.entries()) {
       await tick(`Answering ${sec.title}`);
-      try { const r = questionPage(sec, k, rep()); items.push(r.item); if (r.page) pagesMade.push(r.page); } catch (e) { items.push({ status: 'failed', text: `${sec.title}: ${(e as Error).message}` }); }
+      try { const r = questionPage(sec, k, rep()); items.push(r.item, ...(r.missing ?? [])); if (r.page) pagesMade.push(r.page); } catch (e) { items.push({ status: 'failed', text: `${sec.title}: ${(e as Error).message}` }); }
     }
     if (whatIf) {
       await tick('Building the what-if calculator');
@@ -382,6 +386,8 @@ export async function runBrief(text: string, onProgress?: (p: BriefProgress) => 
   // 5. every visual on every page made shows numbers
   await tick('Checking every visual shows numbers');
   const pages = [...new Set(pagesMade)].map(n => checkPage(rep(), n)).filter((x): x is BriefPage => !!x);
+  // 6. every deliverable the brief lists gets an outcome: checked, not done, or not checked
+  if (parts.deliverables.length) groups.push({ title: 'Deliverables', items: deliverableOutcomes(parts.deliverables, pages, groups) });
   if (pages.length) {
     groups.push({ title: 'Check of the pages', items: pages.map(p => (p.empty.length
       ? { status: 'failed' as const, text: `${p.name}: ${p.withValues} of ${plural(p.visuals, 'visual')} show values; empty: ${p.empty.join(', ')}.` }
@@ -390,6 +396,8 @@ export async function runBrief(text: string, onProgress?: (p: BriefProgress) => 
   // the first page of the report keeps the record of every step, as the brief asks
   const all = groups.flatMap(g => g.items);
   const failed = all.filter(x => (x.status === 'failed' || x.status === 'blocked' || x.status === 'ask')).length;
+  const unchecked = all.filter(x => x.status === 'unchecked').length;
+  const steps = all.filter(x => x.status !== 'noted').length;
     // new columns on the tables that were there before (a new table's own columns are not counted)
   const newCols = st().wb.tables.reduce((n, t) => { const had = before.columns.get(t.id); return had ? n + headersOf(t).filter(h => !had.includes(h)).length : n; }, 0);
   const made = { measures: Math.max(0, st().wb.measures.length - before.measures), tables: Math.max(0, st().wb.tables.length - before.tables), columns: newCols, pages: pages.length, visuals: pages.reduce((n, p) => n + p.visuals, 0) };
@@ -400,9 +408,12 @@ export async function runBrief(text: string, onProgress?: (p: BriefProgress) => 
     made.pages && `${plural(made.pages, 'report page')} with ${plural(made.visuals, 'visual')}`,
   ].filter(Boolean).join(', ');
   const changes = all.filter(x => x.status === 'done').length;
+  const notChecked = unchecked ? ` ${plural(unchecked, 'request')} in the brief ${unchecked === 1 ? 'was' : 'were'} not checked; ${unchecked === 1 ? 'it is' : 'they are'} listed below.` : '';
   const headline = failed
-    ? `Done, except ${plural(failed, 'step')}: ${plural(changes, 'change')} made${what ? ` (${what})` : ''}. The steps not done say why below.`
-    : `All changes done: ${plural(changes, 'change')} made${what ? ` (${what})` : ''}, and every step checked.`;
+    ? `Partly done: ${fmtN(steps - failed - unchecked)} of ${plural(steps, 'step')} done, ${fmtN(failed)} not done${what ? `; made ${what}` : ''}. The steps not done say why below.${notChecked}`
+    : unchecked
+      ? `Changes done, not all checked: ${plural(changes, 'change')} made${what ? ` (${what})` : ''}.${notChecked}`
+      : `All changes done: ${plural(changes, 'change')} made${what ? ` (${what})` : ''}, and every step checked.`;
   const lines = [`Data preparation: ${headline}`, ...all.map((x, i) => `${i + 1}. ${LABEL[x.status]}: ${x.text}`)];
   // the record goes on a page of its own at the front when the first page is one the brief described
   const r0 = st().wb.reports.length ? rep() : undefined;
@@ -415,7 +426,48 @@ export async function runBrief(text: string, onProgress?: (p: BriefProgress) => 
   if (first) useStore.setState({ activeReportId: rep().id, activePageId: first.id });
   if (st().wb !== startWb) useStore.setState({ undoStack: [...startUndo, { wb: startWb, label: 'Brief' }], redoStack: [] });
   onProgress?.({ done: total, total, label: 'Done' });
-  return { headline, allDone: !failed, groups: groups.filter(g => g.items.length), notes, pages, made, failed, ms: Date.now() - t0 };
+  return { headline, allDone: !failed && !unchecked, groups: groups.filter(g => g.items.length), notes, pages, made, failed, unchecked, ms: Date.now() - t0 };
 }
 
-const LABEL: Record<PrepItem['status'], string> = { done: 'Done', same: 'Already so', checked: 'Checked', noted: 'Noted', failed: 'Not done', blocked: 'Blocked', ask: 'Needs your answer' };
+const LABEL: Record<PrepItem['status'], string> = { done: 'Done', same: 'Already so', checked: 'Checked', noted: 'Noted', failed: 'Not done', blocked: 'Blocked', ask: 'Needs your answer', unchecked: 'Not checked' };
+
+const NO_CONTENT: VisualType[] = ['text', 'slicer', 'button', 'image', 'shape'];
+
+/**
+ * What became of each deliverable the brief lists. A bullet is checked when something the run made
+ * covers it (the what-if page, a count of visual types it names, the question pages), and is
+ * otherwise listed as not checked: nothing is left out of the summary because no step did it.
+ */
+function deliverableOutcomes(sections: BriefSection[], pages: BriefPage[], groups: BriefGroup[]): PrepItem[] {
+  const rp = st().wb.reports.find(r => r.id === st().activeReportId) ?? st().wb.reports[0];
+  const made = new Set(pages.map(p => p.name));
+  const visuals = (rp?.pages ?? []).filter(p => made.has(p.name)).flatMap(p => p.visuals);
+  const types = [...new Set(visuals.map(v => v.type).filter(t => !NO_CONTENT.includes(t)))];
+  const doneText = (re: RegExp) => groups.flatMap(g => g.items).find(x => (x.status === 'done' || x.status === 'checked') && re.test(x.text));
+  const out: PrepItem[] = [];
+  for (const sec of sections) {
+    for (const b of sec.bullets) {
+      const said = `${sec.title}: "${b.length > 140 ? `${b.slice(0, 137)}...` : b}"`;
+      const n = /\bat\s+least\s+(\d+)\s+(?:different\s+)?(?:visuali[sz]ation|visual|chart)\s+types?\b/i.exec(b);
+      if (n) {
+        const want = Number(n[1]);
+        out.push(types.length >= want
+          ? { status: 'checked', text: `${said}: the pages made use ${types.length} visual types (${types.join(', ')}).` }
+          : { status: 'failed', text: `${said}: the pages made use only ${types.length} visual type${types.length === 1 ? '' : 's'} (${types.join(', ') || 'none'}), not ${want}.` });
+        continue;
+      }
+      if (/what[\s-]*if|scenario/i.test(b)) {
+        const w = doneText(/what-if calculator/i);
+        out.push(w ? { status: 'checked', text: `${said}: covered by the What-If Calculator page, which states its assumptions.` } : { status: 'failed', text: `${said}: no what-if page was made.` });
+        continue;
+      }
+      if (/recommendation|polic(?:y|ies)/i.test(b)) {
+        const q = groups.find(g => g.title === 'Business questions')?.items.filter(x => x.status === 'done' && /\d+ recommendations?\b/.test(x.text) && !/\b0 recommendations\b/.test(x.text)) ?? [];
+        out.push(q.length ? { status: 'checked', text: `${said}: ${plural(q.length, 'question page')} carry recommendations worked out from the data.` } : { status: 'unchecked', text: `${said}: no step wrote recommendations for this, so it was not checked.` });
+        continue;
+      }
+      out.push({ status: 'unchecked', text: `${said}: no step of the run does or checks this, so it is listed here rather than counted as done.` });
+    }
+  }
+  return out;
+}

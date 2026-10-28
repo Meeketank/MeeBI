@@ -46,6 +46,7 @@ import { DerivedKpiDialog } from '../data/DerivedKpiDialog';
 import { FullReportDossierDialog } from '../export/FullReportDossierDialog';
 import { TrainCustomFormulaDialog } from '../data/TrainCustomFormulaDialog';
 import { MaintenanceDialog } from '../shell/MaintenanceDialog';
+import { SecurityDialog } from '../shell/SecurityCentre';
 
 const EMPTY: never[] = [];
 
@@ -102,6 +103,7 @@ function DialogSwitch() {
     case 'fullReportDossier': return <FullReportDossierDialog onClose={close} />;
     case 'trainFormula': return <TrainCustomFormulaDialog onClose={close} />;
     case 'maintenance': return <MaintenanceDialog onClose={close} />;
+    case 'security': return <SecurityDialog onClose={close} />;
     case 'settings': return <MaintenanceDialog onClose={close} initialTab="storage" />;
     case 'about': return <MaintenanceDialog onClose={close} initialTab="security" />;
     default: return null;

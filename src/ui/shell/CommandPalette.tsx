@@ -82,6 +82,8 @@ function buildCommands(): Command[] {
     { id: 'open', group: 'File', label: 'Open a file…', hint: formatCombo('Ctrl+O'), icon: <FolderOpen className={ic} />, run: () => openAnyFile() },
     { id: 'import', group: 'File', label: 'Import data into this workbook…', icon: <Upload className={ic} />, run: () => importIntoWorkbook() },
     { id: 'save', group: 'File', label: 'Save as .meebi', hint: formatCombo('Ctrl+S'), icon: <Save className={ic} />, run: () => saveWorkbookFile() },
+    { id: 'security', group: 'File', label: 'Trust & security', hint: 'macros, connections, encryption, privacy', icon: <Lock className={ic} />, keywords: 'trust security privacy macros enable disable restricted protected view network csv injection encryption analytics', run: () => ui.open('security') },
+    { id: 'save-encrypted', group: 'File', label: 'Save copy with a password', hint: 'encrypted .meebi file', icon: <Lock className={ic} />, keywords: 'encrypt encrypted password protect secure confidential aes save', run: () => { void saveWorkbookFile({ encrypt: true }); } },
     { id: 'export', group: 'File', label: 'Export to Excel (.xlsx)', icon: <Download className={ic} />, run: () => exportXlsxFile() },
     { id: 'export:ods', group: 'File', label: 'Export to OpenDocument spreadsheet (.ods)', icon: <Download className={ic} />, keywords: 'libreoffice openoffice calc opendocument ods save', run: () => exportOdsFile() },
     { id: 'importReport', group: 'File', label: 'Import report: what the opened file kept, changed or left out', icon: <FileCheck2 className={ic} />, keywords: 'compatibility report import excel xlsx preserved changed unsupported skipped lost formulas formatting pivots charts relationships what was kept', run: () => ui.open('importReport') },
@@ -200,7 +202,7 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
     // a data preparation brief: Ask does every step and shows the report
     const brief = query.length > 20 ? isPrepBrief(query) : null;
     if (brief) scored.unshift({ id: 'do:prep', group: 'Do it', label: `Prepare the data: ${brief.steps.filter(x => x.action.kind !== 'note').length} steps in Power Query and the Data view`, hint: 'with a report', icon: <Play className="h-4 w-4" />, run: () => useUi.getState().open('ask', { q: query }) });
-    else if (more?.steps.length) scored.unshift({ id: 'do:more', group: 'Do it', label: more.steps.map(x => x.say).join('. '), hint: 'plain English', icon: <Play className="h-4 w-4" />, run: () => { void runMacro({ name: query, code: more.code }).then(r => { if (!r.ok) useStore.getState().toast(r.error ?? 'That did not work', 'error'); }); } });
+    else if (more?.steps.length) scored.unshift({ id: 'do:more', group: 'Do it', label: more.steps.map(x => x.say).join('. '), hint: 'plain English', icon: <Play className="h-4 w-4" />, run: () => { void runMacro({ name: query, code: more.code }, { typed: true }).then(r => { if (!r.ok) useStore.getState().toast(r.error ?? 'That did not work', 'error'); }); } });
     // a long or multi-line prompt, or one that names a language: write it as code
     const named = langAskedFor(query);
     const longPrompt = /\n/.test(query) || query.length > 90;

@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import { Modal, Btn, cx } from '../common';
 import { useStore } from '../../store/store';
+import { useUi } from '../../store/ui';
 import { isDesktop } from '../../desktop';
 import { getTrainedFormulas } from '../../io/persist';
 import { BackupPanel } from './OfflineSafety';
@@ -46,18 +47,16 @@ export function MaintenanceDialog({
     }, 600);
   };
 
-  const smartScreenCommand = `$cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=Meeket Tank" -CertStoreLocation Cert:\\CurrentUser\\My
-$rootStore = New-Object System.Security.Cryptography.X509Certificates.X509Store "Root", "CurrentUser"
-$rootStore.Open("ReadWrite")
-$rootStore.Add($cert)
-$rootStore.Close()
-Write-Host "Meeket Tank developer certificate trusted successfully!"`;
+  // Checking a download: compare its SHA-256 with the one on the release page. (MeeBI used to
+  // suggest creating and trusting a certificate here; adding a root certificate weakens the whole
+  // computer and does not verify MeeBI, so it was removed.)
+  const checksumCommand = 'Get-FileHash -Algorithm SHA256 "<path to the installer you downloaded>"';
 
-  const handleCopySmartScreen = () => {
-    navigator.clipboard.writeText(smartScreenCommand);
+  const handleCopyChecksum = () => {
+    void navigator.clipboard.writeText(checksumCommand);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
-    useStore.getState().toast('Copied PowerShell trust command to clipboard!', 'info');
+    useStore.getState().toast('Copied the checksum command.', 'info');
   };
 
   return (
@@ -234,17 +233,17 @@ Write-Host "Meeket Tank developer certificate trusted successfully!"`;
           </div>
         )}
 
-        {/* TAB 3: Developer Info & Windows SmartScreen */}
+        {/* TAB 3: Publisher info and checking a Windows download */}
         {tab === 'security' && (
           <div className="space-y-4 text-xs">
-            <div className="p-3.5 rounded-xl border border-emerald-200 bg-emerald-50/50">
-              <div className="text-xs font-bold text-emerald-900 mb-1 flex items-center gap-1.5">
-                <ShieldCheck className="h-4 w-4 text-emerald-600" />
-                <span>Verified Developer & Publisher Information</span>
+            <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/60">
+              <div className="text-xs font-bold text-slate-900 mb-1 flex items-center gap-1.5">
+                <ShieldCheck className="h-4 w-4 text-slate-600" />
+                <span>Publisher information</span>
               </div>
               <div className="grid grid-cols-2 gap-2 mt-2 text-[11px]">
                 <div>
-                  <span className="text-slate-500">Official Publisher:</span>{' '}
+                  <span className="text-slate-500">Publisher:</span>{' '}
                   <strong className="text-slate-800">Meeket Tank</strong>
                 </div>
                 <div>
@@ -270,32 +269,40 @@ Write-Host "Meeket Tank developer certificate trusted successfully!"`;
               </div>
             </div>
 
-            {/* SmartScreen Explanation */}
             <div className="border border-slate-200 rounded-xl p-3.5 bg-white space-y-2">
               <div className="font-bold text-slate-800 text-xs flex items-center gap-2">
                 <AlertTriangle className="h-4 w-4 text-amber-500" />
                 <span>Why did Windows SmartScreen show &quot;Unknown publisher&quot;?</span>
               </div>
               <p className="text-[11px] text-slate-600 leading-relaxed">
-                Microsoft Defender SmartScreen flags freshly downloaded setup files if they do not yet have an enterprise commercial Authenticode certificate (which costs hundreds of dollars annually).
-                MeeBI is 100% safe, open-source, and offline with zero spyware or telemetry.
+                The Windows installer is not signed with a commercial code-signing certificate, so Windows can&apos;t confirm who made it.
+                That warning is worth taking seriously: only install MeeBI from the official GitHub Releases page, and check that the file is the one published there.
               </p>
+              <ol className="list-decimal space-y-1 pl-4 text-[11px] text-slate-600">
+                <li>Download the installer from <a href="https://github.com/Meeketank/MeeBI/releases" target="_blank" rel="noreferrer" className="text-blue-600 hover:underline">github.com/Meeketank/MeeBI/releases</a>, not from another site.</li>
+                <li>Where the release lists a SHA-256 checksum, run the command below in PowerShell and check the two match.</li>
+                <li>Then choose <strong>More info &gt; Run anyway</strong>. Never install a certificate or change Windows security settings to install MeeBI.</li>
+              </ol>
 
-              <div className="mt-2 p-2.5 rounded-lg bg-slate-900 text-slate-100 font-mono text-[11px] space-y-1">
-                <div className="text-slate-400 text-[10px]"># 1-Click PowerShell Command to Trust Publisher Meeket Tank:</div>
-                <div className="text-emerald-400 select-all overflow-x-auto whitespace-pre-wrap">
-                  {smartScreenCommand}
-                </div>
+              <div className="mt-2 p-2.5 rounded-lg bg-slate-900 text-slate-100 font-mono text-[11px]">
+                <div className="text-emerald-400 select-all overflow-x-auto whitespace-pre-wrap">{checksumCommand}</div>
               </div>
 
-              <div className="flex justify-end pt-1">
+              <div className="flex flex-wrap justify-between gap-2 pt-1">
                 <button
                   type="button"
-                  onClick={handleCopySmartScreen}
+                  onClick={() => { onClose(); useUi.getState().open('security'); }}
+                  className="px-3 py-1.5 rounded-md border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-semibold text-xs"
+                >
+                  Trust &amp; security settings
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCopyChecksum}
                   className="flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-700 font-semibold text-xs"
                 >
                   {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
-                  <span>{copied ? 'Command Copied!' : 'Copy Trust Command'}</span>
+                  <span>{copied ? 'Copied' : 'Copy checksum command'}</span>
                 </button>
               </div>
             </div>

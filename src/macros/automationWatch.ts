@@ -5,7 +5,8 @@
 //
 // A workbook that came from a file holds automations someone else may have made, so they wait
 // until the person allows them (once per workbook, remembered on this device). Automations made
-// here are allowed straight away.
+// here are allowed straight away. A restricted workbook (security/trust.ts: from a file, its code
+// not trusted yet) runs none of the automations it came with, whatever was allowed before.
 
 import { useStore } from '../store/store';
 import type { Automation, Value, Workbook } from '../engine/types';
@@ -13,7 +14,7 @@ import { isError } from '../engine/types';
 import { firedRows, timerMs, watchedRange } from '../engine/automation';
 import { dataBlock, matchHeaders } from './block';
 import { automationBusy, runAutomation } from './automate';
-import { setMacrosEnabled } from './runtime';
+import { isRestricted, trustWorkbook, onTrusted } from '../security/trust';
 import { useViewAs, setViewAs } from '../store/viewAs';
 
 const TRUST_KEY = 'meebi.automationsAllowed';
@@ -36,7 +37,10 @@ let knownAtOpen = new Set<string>();
 
 /** True when this automation may run by itself. */
 export function automationAllowed(a: Automation, wb: Workbook = st().wb): boolean {
-  return madeHere.has(a.id) || !knownAtOpen.has(a.id) || allowedIds().has(wb.id);
+  if (madeHere.has(a.id)) return true;
+  // a workbook from a file whose code is not trusted yet: what it came with waits
+  if (isRestricted()) return false;
+  return !knownAtOpen.has(a.id) || allowedIds().has(wb.id);
 }
 
 /** Does this workbook have automations waiting for the person to allow them? */
@@ -48,9 +52,12 @@ export function automationsWaiting(wb: Workbook = st().wb): boolean {
 export function allowAutomations(wb: Workbook = st().wb) {
   remember(wb.id);
   // allowing them is trusting the file, so its macros may run too
-  setMacrosEnabled(true);
+  if (isRestricted()) trustWorkbook(wb);
   resync();
 }
+
+// trusting the workbook from the trust bar allows its automations too
+onTrusted(() => { if (st().started) { remember(st().wb.id); resync(); } });
 
 function remember(id: string) {
   const ids = allowedIds();

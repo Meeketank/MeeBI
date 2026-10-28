@@ -10,7 +10,8 @@ import { fetchFxRates, swapCurrency, swapFormatCurrency, formatCurrencyCode, cur
 import { formatValue } from '../engine/format';
 import { CalcEngine } from '../engine/calc';
 import { whenBigFormulasWanted, takeBigFormulaQuestions, putBigFormulaAnswer } from '../engine/bigFormulas';
-import { whenPyCellsWanted, takePyCellJobs, putPyCellAnswer, type PyCellAnswer, type PyCellJob } from '../engine/pyCells';
+import { whenPyCellsWanted, takePyCellJobs, putPyCellAnswer, clearPyCellAnswers, type PyCellAnswer, type PyCellJob } from '../engine/pyCells';
+import { syncTrust, isRestricted, onTrusted } from '../security/trust';
 import { CellError, type Value } from '../engine/types';
 import { Model } from '../engine/model';
 import { renameTableInDax, renameColumnInDax } from '../engine/daxRefs';
@@ -605,6 +606,8 @@ export const useStore = create<Store>((set, get) => {
 
     openWorkbook(wb, note) {
       const { engine, model } = get();
+      // before anything recalculates: is this workbook's code allowed to run? (security/trust.ts)
+      syncTrust(wb);
       resetPivotCache();
       engine.fullRecalc(wb);
       model.setWorkbook(wb);
@@ -2422,8 +2425,12 @@ whenPyCellsWanted(() => {
     const jobs = takePyCellJobs();
     if (!jobs.length) return;
     let run: (j: PyCellJob) => Promise<PyCellAnswer>;
-    try { run = (await import('../python/run')).runPyCell; }
-    catch (e) { run = async () => ({ ok: false, error: `Python could not start: ${(e as Error).message}` }); }
+    // a workbook from a file: its Python cells wait until it is trusted (then they run, below)
+    if (isRestricted()) run = async () => ({ ok: false, error: 'Python is off until you trust this workbook (the bar at the top).' });
+    else {
+      try { run = (await import('../python/run')).runPyCell; }
+      catch (e) { run = async () => ({ ok: false, error: `Python could not start: ${(e as Error).message}` }); }
+    }
     await Promise.all(jobs.map(async j => {
       let a: PyCellAnswer;
       try { a = await run(j); } catch (e) { a = { ok: false, error: (e as Error).message }; }
@@ -2433,6 +2440,13 @@ whenPyCellsWanted(() => {
       useStore.setState({ gen: engine.generation });
     }));
   })();
+});
+
+// trusting the workbook: its Python cells (shown as #PYTHON! while it was restricted) run now
+onTrusted(() => {
+  clearPyCellAnswers();
+  const st = useStore.getState();
+  if (st.started) st.recalc();
 });
 
 export const sheetById = (wb: Workbook, id: string) => wb.sheets.find(s => s.id === id);
