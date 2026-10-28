@@ -60,6 +60,8 @@ export interface TableEntry {
   idField?: Field;
   primaryDate?: Field;
   mainAmount?: Field;
+  /** one row per thing per date (an account each month): the identifier and the date */
+  snapshot?: { key: string; date: string };
 }
 export interface Candidate { field: Field; score: number; form: string }
 
@@ -163,6 +165,7 @@ export class Schema {
       entry.primaryDate = (p.trendDate && entry.fields.find(f => f.name === p.trendDate!.name)) || entry.fields.find(f => f.isDate);
       const amount = p.money ?? p.sums[0] ?? p.measures[0];
       entry.mainAmount = amount ? entry.fields.find(f => f.name === amount.name) : entry.fields.find(f => f.isNumber);
+      if (ds) entry.snapshot = snapshotOf(entry, ds);
       tables.push(entry);
     }
     // a sheet not yet loaded as a table: read from its header row and values, so a brief that
@@ -190,7 +193,11 @@ export class Schema {
     for (const m of model.wb.measures) {
       const home = tables.find(t => t.id === m.tableId) ?? tables[0];
       if (!home) continue;
-      home.fields.push({ kind: 'measure', table: home.name, tableId: home.id, name: m.name, type: 'number', role: 'measure', defaultAgg: 'sum', isDate: false, isId: false, isNumber: true, isFlag: false, concepts: conceptsOfName(m.name), forms: formsFor(m.name, conceptsOfName(m.name), true), values: [] });
+      const forms = formsFor(m.name, conceptsOfName(m.name), true);
+      // the other names a defined metric goes by ("logo churn" for Churn rate)
+      const def = model.wb.definitions?.metrics?.find(x => x.name.toLowerCase() === m.name.toLowerCase());
+      for (const alias of def?.aliases ?? []) addForm(forms, words(alias), 1);
+      home.fields.push({ kind: 'measure', table: home.name, tableId: home.id, name: m.name, type: 'number', role: 'measure', defaultAgg: 'sum', isDate: false, isId: false, isNumber: true, isFlag: false, concepts: conceptsOfName(m.name), forms, values: [] });
     }
     const schema = new Schema(tables);
     schema.fiscalStart = model.wb.settings.fiscalYearStart ?? 1;
@@ -299,6 +306,23 @@ export class Schema {
     for (const [re, test] of tests) if (re.test(p)) return fields.filter(test);
     return null;
   }
+}
+
+/** An identifier that repeats, and a date that makes it unique: one row per thing per date. */
+function snapshotOf(t: TableEntry, ds: { headers: string[]; cols: Value[][]; rowCount: number }): TableEntry['snapshot'] {
+  const id = t.idField;
+  if (!id || ds.rowCount < 4 || ds.rowCount > 500000) return undefined;
+  const ic = ds.cols[ds.headers.indexOf(id.name)];
+  if (!ic || new Set(ic).size >= ds.rowCount * 0.95) return undefined;
+  for (const d of t.fields.filter(f => f.isDate && f.kind === 'column')) {
+    const dc = ds.cols[ds.headers.indexOf(d.name)];
+    if (!dc) continue;
+    const seen = new Set<string>();
+    let ok = true;
+    for (let i = 0; i < ds.rowCount && ok; i++) { const k = `${ic[i]}\u0001${dc[i]}`; if (seen.has(k) || dc[i] === null) ok = false; seen.add(k); }
+    if (ok && new Set(dc).size > 1) return { key: id.name, date: d.name };
+  }
+  return undefined;
 }
 
 /** A field from a column's data profile (what it holds, its role) and, for text, its values. */

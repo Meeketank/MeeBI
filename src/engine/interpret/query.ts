@@ -12,6 +12,8 @@ import {
   CHART_TYPES, CHART_WORD, COMPARE, COMPARE_MEANS, CONCEPT_WORDS, ROW_WORDS, VERB_HINTS,
 } from './lexicon';
 import { extractPeriods, placePeriod } from './time';
+import { applyTerms } from '../definitions';
+import type { ColumnDefinition } from '../definitions/types';
 
 export interface QueryMetric { field?: string; measure?: string; agg?: Agg; rows?: true }
 export interface QueryFilter { column: string; op: 'eq' | 'neq' | 'gt' | 'gte' | 'lt' | 'lte' | 'between' | 'in' | 'blank' | 'notBlank'; value?: string; value2?: string; values?: string[] }
@@ -55,11 +57,21 @@ export function chartOf(lower: string): { chart?: string; asked: boolean } {
 }
 
 export function readQuery(text: string, schema: Schema): QueryReading {
+  const assumptions: string[] = [];
+  // the workbook's own words first ("bookings" means Billed), as saved in its business definitions
+  const termed = applyTerms(text, schema.defs.terms);
+  for (const t of termed.used) assumptions.push(`"${t.phrase}" means ${t.means}, as defined for this workbook.`);
+  // "where higher is better", "(lower is better)": which way is good, for this request only
+  let inlineDirection: 'higher' | 'lower' | undefined;
+  const plain = termed.text.replace(/[,(]?\s*(?:where|when|and)?\s*(higher|lower|more|less|bigger|smaller)\s+(?:[\w%-]+\s+){0,3}?is\s+(better|worse)\s*\)?/i, (_, which: string, good: string) => {
+    const up = /^(?:higher|more|bigger)$/i.test(which);
+    inlineDirection = up === /better/i.test(good) ? 'higher' : 'lower';
+    return ' ';
+  }).trim();
   // periods in words ("last quarter", "Q1 2025", "FY24") are taken out first, so their words are not columns
-  const { rest: said, periods } = extractPeriods(text, schema.fiscalStart);
+  const { rest: said, periods } = extractPeriods(plain, schema.fiscalStart);
   const lower = said.toLowerCase();
   const toks: Tok[] = tokenize(said).map((w, i) => ({ w, s: stem(w), used: false, i }));
-  const assumptions: string[] = [];
   const use = (a: number, b: number) => { for (let k = a; k < b; k++) toks[k].used = true; };
   const word = (k: number) => toks[k]?.w ?? '';
 
@@ -420,11 +432,31 @@ export function readQuery(text: string, schema: Schema): QueryReading {
 
   // ── what is measured ──
   const meaning = superlative ? SUPERLATIVE_MEANS[superlative] : undefined;
+  // "best" and "worst" need to know which way is good: from the definitions, the request, or asked
+  const judged = superlative && JUDGING.test(superlative);
+  const judge = (f: Field): Clarification | null => {
+    const d = goodDirection(f, schema, inlineDirection);
+    if (d.ask) return d.ask(text);
+    const best = HIGH.test(superlative!);
+    sort = best === (d.way === 'higher') ? 'desc' : 'asc';
+    if (d.note) assumptions.push(d.note);
+    return null;
+  };
+  if (judged && metricFields[0]) { const c = judge(metricFields[0]); if (c) return { clarify: c }; }
   for (const f of metricFields) {
     if (spec.metrics.some(m => (m.field ?? m.measure) === f.name)) continue;
     let a: Agg | undefined = agg;
     if (!a && superlative && !spec.groupBy.length && !topN && f.kind === 'column') a = sort === 'asc' ? 'min' : 'max';
     if (!a && countAsked && f.kind === 'column' && (f.integers || f.numberKind === 'quantity')) a = 'sum';
+    // the column's business definition: how it may be summarised, its unit and what its blanks mean
+    const cd = f.kind === 'column' ? schema.columnDef(table.name, f.name) : undefined;
+    if (cd?.aggregation === 'none') return { clarify: { question: `${f.name} is defined as a value that is never added up or averaged${cd.description ? ` (${cd.description})` : ''}. List it row by row, or change its definition in Business definitions.`, choices: [] } };
+    if (!a && (cd?.aggregation === 'avg' || cd?.aggregation === 'sum')) a = cd.aggregation;
+    if (f.kind === 'column' && (a ?? f.defaultAgg) === 'sum') {
+      const level = levelOf(f, table, schema);
+      if (level && !onePeriod(spec, level.date, level.monthly)) return { clarify: levelQuestion(f, level, text, table) };
+    }
+    for (const n of definitionNotes(f, cd)) assumptions.push(n);
     spec.metrics.push(f.kind === 'measure' ? { measure: f.name } : { field: f.name, agg: a ?? f.defaultAgg });
   }
   if (!spec.metrics.length) {
@@ -436,7 +468,10 @@ export function readQuery(text: string, schema: Schema): QueryReading {
       spec.metrics.push({ field: f.name, agg: spec.groupBy.length ? f.defaultAgg : sort === 'asc' ? 'min' : 'max' });
     } else if (spec.groupBy.length || spec.filters.length) {
       const main = table.mainAmount;
-      if (main && sort) { spec.metrics.push({ field: main.name, agg: main.defaultAgg }); assumptions.push(`Ranked by ${main.name}, the main amount in ${table.name}.`); }
+      if (main && sort) {
+        if (judged) { const c = judge(main); if (c) return { clarify: c }; }
+        spec.metrics.push({ field: main.name, agg: main.defaultAgg }); assumptions.push(`Ranked by ${main.name}, the main amount in ${table.name}.`);
+      }
       else if (table.idField) spec.metrics.push({ field: table.idField.name, agg: 'countDistinct' });
       else spec.metrics.push({ rows: true, agg: 'count' });
     } else {
@@ -459,6 +494,84 @@ export function readQuery(text: string, schema: Schema): QueryReading {
   if (chart.asked && !spec.chart) spec.chart = spec.groupBy.some(g => g.level) ? 'line' : spec.topN || (spec.sort && spec.groupBy.length) ? 'bar' : spec.groupBy.length ? 'column' : 'card';
   if (unknown.length && unknown.some(t => t.w.length > 3)) assumptions.push(`I did not use: ${unknown.map(t => t.w).join(', ')}.`);
   return { spec };
+}
+
+/** Superlatives that judge ("best", "worst") rather than measure ("highest", "most"). */
+const JUDGING = /^(?:best|worst|better|worse|strongest|weakest|poorest)$/;
+/** Amounts where more is plainly good, and ones where less is. Anything else is asked. */
+const MORE_IS_GOOD = /revenue|sales|profit|income|earning|margin|gmv|turnover|booking|billed|billing|\bwon\b|\bwins?\b|retention|retained|conversion|converted|\bnps\b/i;
+const LESS_IS_GOOD = /cost|expense|spend|\bloss|churn|attrition|defect|error|complaint|refund|return|delay|late|overdue|\bwait|downtime|incident|bug|fail|absence|absent|debt|arrears/i;
+
+/** Which way is good for a column: the definition, then the request, then names nobody would read otherwise. */
+function goodDirection(f: Field, schema: Schema, inline: 'higher' | 'lower' | undefined): { way?: 'higher' | 'lower'; note?: string; ask?: (text: string) => Clarification } {
+  const def = f.kind === 'column' ? schema.columnDef(f.table, f.name)?.direction : undefined;
+  if (def === 'neither') return { ask: () => ({ question: `${f.name} is defined as neither better high nor better low, so I will not call a value best or worst. Ask for the highest or lowest instead.`, choices: [] }) };
+  if (def) return { way: def };
+  if (inline) return { way: inline, note: `${inline === 'higher' ? 'Higher' : 'Lower'} ${f.name} is read as better, as the request says.` };
+  if (LESS_IS_GOOD.test(f.name)) return { way: 'lower', note: `Lower ${f.name} is read as better.` };
+  if (MORE_IS_GOOD.test(f.name) || f.numberKind === 'money') return { way: 'higher', note: f.kind === 'measure' || MORE_IS_GOOD.test(f.name) ? undefined : `Higher ${f.name} is read as better.` };
+  return {
+    ask: text => ({
+      question: `Is a higher ${f.name} better or worse? I will not assume it. You can save the answer in Business definitions so I do not ask again.`,
+      choices: [
+        { label: `Higher ${f.name} is better`, ask: `${text} (higher is better)` },
+        { label: `Lower ${f.name} is better`, ask: `${text} (lower is better)` },
+      ],
+    }),
+  };
+}
+
+/** A level (MRR, a balance, headcount): one value per thing per date, so adding it across dates double counts. */
+const LEVEL_NAME = /\b(?:mrr|arr|balance|balances|headcount|head\s+count|inventory|stock|on\s+hand|outstanding|backlog|subscribers|active\s+users|open\s+positions)\b/i;
+function levelOf(f: Field, table: TableEntry, schema: Schema): { date: string; key?: string; monthly: boolean; defined: boolean } | null {
+  const cd = schema.columnDef(table.name, f.name);
+  if (cd?.aggregation && cd.aggregation !== 'last') return null;
+  const snap = table.snapshot;
+  if (cd?.aggregation === 'last') {
+    const date = snap?.date ?? schema.tableDef(table.name)?.reportingDate ?? table.primaryDate?.name;
+    if (!date) return null;
+    return { date, key: snap?.key, monthly: !!table.fields.find(x => x.name === date)?.monthly, defined: true };
+  }
+  if (!snap || !LEVEL_NAME.test(f.name)) return null;
+  return { date: snap.date, key: snap.key, monthly: !!table.fields.find(x => x.name === snap.date)?.monthly, defined: false };
+}
+/** Does the reading stay within one date of a level (one month for monthly data), or split by it? */
+function onePeriod(spec: QuerySpec, date: string, monthly: boolean): boolean {
+  if (spec.groupBy.some(g => g.column === date && (g.level === 'day' || (monthly && (g.level === 'month' || g.level === 'yearMonth'))))) return true;
+  return spec.filters.some(x => {
+    if (x.column !== date) return false;
+    if (x.op === 'eq') return true;
+    if (x.op !== 'between') return false;
+    const a = Math.floor(Number(x.value)), b = Math.floor(Number(x.value2));
+    if (!monthly) return a === b;
+    const da = new Date(Date.UTC(1899, 11, 30) + a * 86400000), db = new Date(Date.UTC(1899, 11, 30) + b * 86400000);
+    return da.getUTCFullYear() === db.getUTCFullYear() && da.getUTCMonth() === db.getUTCMonth();
+  });
+}
+function levelQuestion(f: Field, level: { date: string; key?: string; monthly: boolean; defined: boolean }, text: string, table: TableEntry): Clarification {
+  const per = level.monthly ? 'month' : 'date';
+  const d = table.fields.find(x => x.name === level.date);
+  const lastMonth = d?.latest !== undefined ? new Date(Date.UTC(1899, 11, 30) + Math.floor(d.latest) * 86400000) : undefined;
+  const lastLabel = lastMonth ? `${lastMonth.toLocaleString('en-US', { month: 'long', timeZone: 'UTC' })} ${lastMonth.getUTCFullYear()}` : undefined;
+  return {
+    question: `${f.name} is a level${level.key ? ` (one value per ${level.key} per ${per})` : ''}${level.defined ? ', as its business definition says' : ''}: adding it across ${per}s counts it again for every ${per}. Show it by ${per}, or for one ${per}?`,
+    choices: [
+      { label: `${f.name} by ${per}`, ask: `${text} by ${level.monthly ? 'month' : 'day'}` },
+      ...(lastLabel && level.monthly ? [{ label: `${f.name} in ${lastLabel}`, ask: `${text.replace(/\b(?:in|for|during)\s+(?:19|20)\d\d\b/i, '')} in ${lastLabel}` }] : []),
+    ],
+  };
+}
+
+/** What a column's definition adds to an answer: its currency, and what its blanks mean. */
+function definitionNotes(f: Field, cd: ColumnDefinition | undefined): string[] {
+  if (!cd) return [];
+  const out: string[] = [];
+  if (cd.currency) out.push(`${f.name} is in ${cd.currency.code}${cd.currency.convertedFrom ? `, converted from ${cd.currency.convertedFrom}${cd.currency.rateDate ? ` at the ${cd.currency.rateDate} rate` : ''}${cd.currency.rateSource ? ` (${cd.currency.rateSource})` : ''}` : ''}.`);
+  else if (cd.unitLabel) out.push(`${f.name} is in ${cd.unitLabel}.`);
+  const blank: Record<string, string> = { unknown: 'not known', unavailable: 'not available', notApplicable: 'does not apply', notYetOccurred: 'has not happened yet', zero: 'zero' };
+  if (cd.blanks && cd.blanks !== 'zero') out.push(`A blank ${f.name} means it ${blank[cd.blanks]}; those rows are left out, not counted as zero.`);
+  if (cd.blanks === 'zero') out.push(`A blank ${f.name} is defined as zero: totals are unchanged, but averages here leave blank rows out.`);
+  return out;
 }
 
 /** Verbs that name the date of an event: "signed up in 2024" is on the signup date. */

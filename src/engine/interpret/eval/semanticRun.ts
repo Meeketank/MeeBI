@@ -2,7 +2,7 @@
 // request first when there is one, and scores the reading.
 
 import type { Workbook } from '../../types';
-import type { BusinessDefinitions } from '../../definitions/types';
+import { saveDefinitions } from '../../definitions';
 import { interpret, type Interpretation } from '../index';
 import { openDataset, type DatasetName } from './datasets';
 import { openSemantic } from './semanticData';
@@ -14,13 +14,8 @@ function withDefinitions(wb: Workbook, c: SemanticCase): Workbook {
   let out = wb;
   if (c.fiscal) out = { ...out, settings: { ...out.settings, fiscalYearStart: c.fiscal } };
   if (c.defs) {
-    const tables: NonNullable<BusinessDefinitions['tables']> = {};
-    for (const [name, def] of Object.entries(c.defs.tables ?? {})) {
-      const t = out.tables.find(x => x.name.toLowerCase() === name.toLowerCase());
-      if (!t) throw new Error(`No table ${name} for case "${c.say}"`);
-      tables[t.id] = def;
-    }
-    out = { ...out, definitions: { ...c.defs, tables } };
+    for (const name of Object.keys(c.defs.tables ?? {})) if (!out.tables.some(x => x.name.toLowerCase() === name.toLowerCase())) throw new Error(`No table ${name} for case "${c.say}"`);
+    out = saveDefinitions(out, c.defs);
   }
   return out;
 }
