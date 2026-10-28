@@ -24,14 +24,14 @@ function book(): Workbook {
   sh.objects = [{ id: 'p1', kind: 'picture', x: 40, y: 200, w: 60, h: 40, src: PNG, alt: 'Logo' }];
   sh.sparklines = [{ id: 's1', type: 'column', data: { r1: 1, c1: 1, r2: 3, c2: 1 }, at: { r: 5, c: 1 }, high: true }];
   sh.condFormats = [{ id: 'cf1', kind: 'rule', range: { r1: 1, c1: 1, r2: 3, c2: 1 }, op: 'gt', value: '5', style: { bg: '#FFC7CE' } }];
-  sh.validations = [{ id: 'v1', range: { r1: 1, c1: 1, r2: 3, c2: 1 }, rule: { kind: 'whole', op: 'gte', v1: '0' }, allowBlank: true }];
+  sh.validations = [{ id: 'v1', range: { r1: 1, c1: 1, r2: 3, c2: 1 }, rule: { kind: 'whole', op: 'gte', v1: '0' }, allowBlank: true, strict: true }];
   const made = createTable({ ...wb, sheets: [sh] }, sh.id, { r1: 0, c1: 0, r2: 3, c2: 3 }, 'SalesTable');
   return { ...made.wb, names: [{ name: 'TaxRate', ref: 'Sales!$C$2' }] };
 }
 
 async function toFile(wb: Workbook, edit?: (zip: JSZip) => Promise<void>): Promise<Uint8Array> {
   const blob = await exportXlsx(wb, new CalcEngine(wb));
-  let buf = new Uint8Array(await blob.arrayBuffer());
+  let buf: Uint8Array = new Uint8Array(await blob.arrayBuffer());
   if (edit) { const zip = await JSZip.loadAsync(buf); await edit(zip); buf = await zip.generateAsync({ type: 'uint8array' }); }
   return buf;
 }
