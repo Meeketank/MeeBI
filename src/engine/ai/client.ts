@@ -1,3 +1,4 @@
+import { aiRequestHeaders } from './access';
 import { validateTaskPlan } from '../taskPlan/validate';
 import { AI_LIMITS, validateAIRequest, type AIHistoryTurn, type AIPlanResponse } from './protocol';
 import type { WorkbookContext, TaskPlan } from '../taskPlan/contracts';
@@ -17,7 +18,7 @@ export async function requestAIPlan(
   const timer = setTimeout(stop, 25000);
   try {
     const res = await fetch('/api/ai-plan', {
-      method: 'POST', headers: {'content-type':'application/json'},
+      method: 'POST', headers: aiRequestHeaders(),
       body: JSON.stringify(checked.value), signal:ctrl.signal,
     });
     const body = await res.json() as AIPlanResponse;
