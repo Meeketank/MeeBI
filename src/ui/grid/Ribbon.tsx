@@ -16,7 +16,7 @@ import { autopilot } from '../insights/Automation';
 import { defaultPageSetup } from './SheetPrint';
 import { hasManualBreak } from '../../engine/pagination';
 import { filterViewsOf, activeFilterView as activeFilterViewOf } from '../../engine/filterViews';
-import { BookLock, LockKeyhole, SeparatorHorizontal, Bookmark } from 'lucide-react';
+import { FileCheck2, BookLock, LockKeyhole, SeparatorHorizontal, Bookmark } from 'lucide-react';
 import { rangeToA1 } from '../../engine/address';
 import type { PageSetup } from '../../engine/types';
 import { runMacro } from '../../macros/runtime';
@@ -687,6 +687,7 @@ export function Ribbon() {
               <RibbonBig icon={<Link2 className="h-4 w-4" />} label="Relationships" title="Model diagram: drag columns between tables to relate them" onClick={() => { useDataNav.getState().set({ tab: 'relationships' }); s().setView('data'); }} />
               <RibbonBig icon={<Database className="h-4 w-4" />} label="Measures" onClick={() => { useDataNav.getState().set({ tab: 'measures' }); s().setView('data'); }} />
               <RibbonBig icon={<FileCode2 className="h-4 w-4" />} label="Document workbook" title="Download every formula, measure, query step and visual with what it does in plain English" onClick={() => ui.open('workbookDoc')} />
+              <RibbonBig icon={<FileCheck2 className="h-4 w-4" />} label="Import report" title="What the opened Excel, OpenDocument or CSV file kept, changed, can't do here or left out: formulas, formatting, PivotTables, charts, relationships and more" onClick={() => ui.open('importReport')} />
               <RibbonBig icon={<CalendarDays className="h-4 w-4" />} label="Calendar table" title="Make a date table from every date in the model, with fiscal years" onClick={() => { useDataNav.getState().set({ tab: 'relationships', calendar: true }); s().setView('data'); }} />
             </Group>
           </>

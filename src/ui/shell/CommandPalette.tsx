@@ -7,6 +7,7 @@ import {
   Search, Sheet as SheetIcon, Database, LayoutGrid, BarChart3, Wand2, Lightbulb, Stethoscope, Bell, MessageSquare, History, Printer, Download, Save,
   FolderOpen, Upload, Plus, Sparkles, Keyboard, Code2, Play, Layers, Table2, FunctionSquare, RefreshCw, Filter, Snowflake, Eye, ArrowRight, Calculator,
   Globe, ClipboardPaste, SigmaSquare, Combine, TrendingUp, Lock, FileText, BookOpenText, Network, Camera, Link,
+  FileCheck2,
 } from 'lucide-react';
 import { getRecentsUrl } from '../../io/persist';
 import { isDesktop } from '../../desktop';
@@ -77,6 +78,7 @@ function buildCommands(): Command[] {
     { id: 'save', group: 'File', label: 'Save as .meebi', hint: 'Ctrl+S', icon: <Save className={ic} />, run: () => saveWorkbookFile() },
     { id: 'export', group: 'File', label: 'Export to Excel (.xlsx)', icon: <Download className={ic} />, run: () => exportXlsxFile() },
     { id: 'export:ods', group: 'File', label: 'Export to OpenDocument spreadsheet (.ods)', icon: <Download className={ic} />, keywords: 'libreoffice openoffice calc opendocument ods save', run: () => exportOdsFile() },
+    { id: 'importReport', group: 'File', label: 'Import report: what the opened file kept, changed or left out', icon: <FileCheck2 className={ic} />, keywords: 'compatibility report import excel xlsx preserved changed unsupported skipped lost formulas formatting pivots charts relationships what was kept', run: () => ui.open('importReport') },
     { id: 'export:doc', group: 'File', label: 'Workbook documentation: download all formulas in plain English', icon: <Download className={ic} />, keywords: 'document this workbook download all formulas documentation explain formulas measures dax queries english list every formula', run: () => useUi.getState().open('workbookDoc') },
     { id: 'export:pbi', group: 'File', label: 'Export dashboard to Power BI (.pbix)', icon: <Download className={ic} />, keywords: 'powerbi pbix pbip dashboard report', run: () => exportPowerBiFile() },
     { id: 'print:sheet', group: 'File', label: 'Print active sheet data (Excel cells)…', hint: 'Ctrl+P', icon: <Printer className={ic} />, keywords: 'print sheet cells excel table grid pdf', run: () => (s.view === 'sheet' ? ui.open('print') : window.print()) },
