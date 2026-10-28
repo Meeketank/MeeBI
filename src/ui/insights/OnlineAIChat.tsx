@@ -1,3 +1,4 @@
+import { reviewWritePolicy } from '../../engine/ai/policy';
 import { AIAccessControl } from './AIAccessControl';
 import { hasAIAccessKey } from '../../engine/ai/access';
 import { useEffect, useRef, useState } from 'react';
@@ -67,6 +68,8 @@ export function OnlineAIChat() {
      const context=workbookContext(state.model);
      const checked=validateTaskPlan(pending.plan,context);
      if(!checked.plan)throw Error('Plan is no longer valid.');
+     const permission=reviewWritePolicy(pending.text,checked.plan);
+     if(!permission.allowed)throw Error(permission.reason);
      const result=await executeTaskPlan(checked.plan,context,{workbook:pending.workbook});
      setOutcome(explainOutcome(result));
      setPending(null);
@@ -95,6 +98,7 @@ export function OnlineAIChat() {
      {pending&&<div className="rounded-lg border border-amber-300 bg-amber-50 p-3 space-y-2">
        <p className="font-semibold">Review and approve this plan</p>
        <p>{pending.plan.summary}</p>
+       {pending.plan.steps.some(s=>s.kind==='prepare'&&(s.action.kind==='remove'||s.action.kind==='removeRows'))&&<p className="font-semibold text-red-700">Warning: this plan includes destructive data removal. Review the exact operations before approving.</p>}
        <ol className="list-decimal pl-5 space-y-1">
          {pending.plan.steps.map(s=><li key={s.id}>{s.kind} {s.kind==='prepare'?s.action.kind:'table'in s?s.table:'query'in s?s.query.table:''}</li>)}
        </ol>
