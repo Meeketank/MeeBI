@@ -10,8 +10,9 @@ export class Matrix {
   get h() { return this.rows.length; }
   get w() { return this.rows[0]?.length ?? 0; }
   get(r: number, c: number): Value { return this.rows[r]?.[c] ?? null; }
-  *values(): Generator<Value> { for (const row of this.rows) for (const v of row) yield v; }
-  flat(): Value[] { const o: Value[] = []; for (const row of this.rows) for (const v of row) o.push(v); return o; }
+  /** every value, row by row (an array: a generator here made SUM over a range several times slower) */
+  values(): Value[] { return this.flat(); }
+  flat(): Value[] { if (this.rows.length === 1) return this.rows[0].slice(); const o: Value[] = []; for (const row of this.rows) for (const v of row) o.push(v); return o; }
   static col(vals: Value[]) { return new Matrix(vals.map(v => [v])); }
   static row(vals: Value[]) { return new Matrix([vals]); }
 }

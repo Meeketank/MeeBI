@@ -74,7 +74,7 @@ function numbers(args: Result[], opts: { countBoolsInRange?: boolean; textAsZero
   const out: number[] = [];
   for (const a of args) {
     if (a instanceof Matrix) {
-      for (const v of a.values()) {
+      for (const row of a.rows) for (const v of row) {
         if (isError(v)) throw v;
         if (typeof v === 'number') out.push(v);
         else if (opts.countBoolsInRange && typeof v === 'boolean') out.push(v ? 1 : 0);
@@ -92,7 +92,7 @@ function numbers(args: Result[], opts: { countBoolsInRange?: boolean; textAsZero
 function allValues(args: Result[]): Value[] {
   const out: Value[] = [];
   for (const a of args) {
-    if (a instanceof Matrix) for (const v of a.values()) out.push(v);
+    if (a instanceof Matrix) for (const row of a.rows) for (const v of row) out.push(v);
     else out.push(a);
   }
   return out;

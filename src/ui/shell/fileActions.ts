@@ -9,7 +9,7 @@ import { relationshipsToAdd } from '../../engine/autoRelate';
 import { newId } from '../../engine/address';
 import { mergeImport, type ImportResult } from '../../io/importer';
 import { checkFormulas, withFormulaCheck, headline, attention } from '../../io/compat';
-import { importFileInBackground } from '../../io/importAsync';
+import { importFileInBackground, ImportCancelled } from '../../io/importAsync';
 import { workbookFromFile, workbookToBlob } from '../../io/persist';
 import { exportXlsx, exportCsv, downloadBlob, structToA1 } from '../../io/exporter';
 import { exportXls } from '../../io/xlsxExtras';
@@ -86,8 +86,18 @@ export async function openFile(file: File) {
     // a file that takes more than a moment gets the loading screen, with how far along it is
     const ui = useUi.getState();
     const big = file.size > 300_000;
-    if (big) { ui.setLoading({ title: `Opening ${file.name}`, done: 0, stage: `Reading ${(file.size / 1e6).toFixed(1)} MB` }); await nextFrame(); }
-    const res = await importFileInBackground(file, s.wb.settings.dateOrder, (done, stage) => { if (big) ui.setLoading({ done: done * 0.9, stage }); });
+    // reading can be cancelled; once the sheets are being set up it finishes (that part is quick)
+    const stop = new AbortController();
+    if (big) { ui.setLoading({ title: `Opening ${file.name}`, done: 0, stage: `Reading ${(file.size / 1e6).toFixed(1)} MB`, cancel: () => stop.abort() }); await nextFrame(); }
+    let res: ImportResult;
+    try { res = await importFileInBackground(file, s.wb.settings.dateOrder, (done, stage) => { if (big) ui.setLoading({ done: done * 0.9, stage }); }, stop.signal); }
+    catch (e) {
+      if (!(e instanceof ImportCancelled)) throw e;
+      ui.setLoading(null);
+      s.toast(`Stopped opening ${file.name}. Nothing was changed.`, 'info');
+      return;
+    }
+    if (big) useUi.setState(st => (st.loading ? { loading: { ...st.loading, cancel: undefined } } : {}));
     if (big) { ui.setLoading({ done: 0.92, stage: `Setting up ${res.sheets.length > 1 ? `${res.sheets.length} sheets` : 'the sheet'}` }); await nextFrame(); }
     const base = createWorkbook(file.name.replace(/\.[^.]+$/, ''));
     const wb = mergeImport(base, res, true);

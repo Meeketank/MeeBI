@@ -13,7 +13,8 @@
     "app": "tauri dev",
     "dist:win": "tauri build",
     "build:kernels": "cargo build --release --manifest-path kernels/csv/Cargo.toml --target wasm32-unknown-unknown && cp kernels/csv/target/wasm32-unknown-unknown/release/meebi_csv_kernel.wasm src/io/wasm/csv-kernel.wasm",
-    "test:kernels": "cargo test --release --manifest-path kernels/csv/Cargo.toml"
+    "test:kernels": "cargo test --release --manifest-path kernels/csv/Cargo.toml",
+    "bench": "vitest run --config vitest.bench.config.ts"
   },
   "dependencies": {
     "@duckdb/duckdb-wasm": "1.32.0",

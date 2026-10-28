@@ -136,3 +136,40 @@ describe('SUBTOTAL and AGGREGATE over hidden and filtered rows', () => {
     expect(eng.getValue(sh.id, 6, 0)).toBe(70);
   });
 });
+
+describe('results stay right when a range is read by many formulas', () => {
+  // lookups into the same block are read once per change; an edit or a spill into the block must show
+  const build = () => {
+    const table: Raw[][] = [];
+    for (let i = 0; i < 100; i++) table.push([`K${i}`, i * 10]);
+    const rows: Raw[][] = [];
+    for (let i = 0; i < 50; i++) rows.push([`K${i}`, `=XLOOKUP(A${i + 1},T!$A$1:$A$120,T!$B$1:$B$120,"none")`]);
+    rows[60] = ['K110', '=XLOOKUP(A61,T!$A$1:$A$120,T!$B$1:$B$120,"none")'];
+    return { ...createWorkbook(), sheets: [createSheet('S', rows), createSheet('T', table)] } as Workbook;
+  };
+  it('follows an edit inside the looked-up block', () => {
+    let wb = build();
+    const eng = new CalcEngine(wb);
+    const sid = wb.sheets[0].id;
+    expect(eng.getValue(sid, 7, 1)).toBe(70);
+    const t = wb.sheets[1];
+    const rows = t.rows.map(r => [...r]);
+    rows[7][1] = 777;
+    wb = { ...wb, sheets: [wb.sheets[0], { ...t, rows }] };
+    eng.update(wb);
+    expect(eng.getValue(sid, 7, 1)).toBe(777);
+    expect(eng.getValue(sid, 8, 1)).toBe(80);
+  });
+  it('follows a spill that fills blank cells of the block', () => {
+    let wb = build();
+    const eng = new CalcEngine(wb);
+    const sid = wb.sheets[0].id;
+    expect(eng.getValue(sid, 60, 1)).toBe('none');
+    const t = wb.sheets[1];
+    const rows = t.rows.map(r => [...r]);
+    rows[110] = ['=VSTACK("K110")', 1234];
+    wb = { ...wb, sheets: [wb.sheets[0], { ...t, rows }] };
+    eng.update(wb);
+    expect(eng.getValue(sid, 60, 1)).toBe(1234);
+  });
+});
