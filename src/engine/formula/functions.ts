@@ -413,32 +413,68 @@ def('AVERAGEIFS', eager(a => ifsAggregate(a, true, v => (v.length ? cleanFloat(m
 def('MAXIFS', eager(a => ifsAggregate(a, true, v => (v.length ? Math.max(...v) : 0))));
 def('MINIFS', eager(a => ifsAggregate(a, true, v => (v.length ? Math.min(...v) : 0))));
 
-const SUBTOTAL_CELL = /^=.*\bSUBTOTAL\s*\(/i;
+const SUBTOTAL_CELL = /^=.*\b(SUBTOTAL|AGGREGATE)\s*\(/i;
+/** What SUBTOTAL and AGGREGATE leave out of a range they are given. */
+interface SkipRules { nested: boolean; hidden: boolean; filtered: boolean; errors: boolean }
+/** The value of each argument with the cells to skip blanked out (a blank is ignored by every function used). */
+function skipCells(nodes: Node[], ev: (n: Node) => Result, ctx: EvalContext | undefined, rules: SkipRules): Map<Node, Result> {
+  const raw = ctx?.info?.raw, hidden = ctx?.info?.rowHidden;
+  const out = new Map<Node, Result>();
+  for (const n of nodes) {
+    const v = ev(n);
+    if (!(v instanceof Matrix)) { out.set(n, rules.errors && isError(v) ? null : v); continue; }
+    const o = v.origin;
+    let hit = false;
+    const rows = v.rows.map((row, i) => {
+      const r = o ? o.range.r1 + i : -1;
+      const h = o && hidden && (rules.hidden || rules.filtered) ? hidden(o.sheet, r) : null;
+      const rowGone = !!h && ((rules.hidden && h.manual) || (rules.filtered && h.filtered));
+      return row.map((x, j) => {
+        if (rowGone) { hit = true; return null; }
+        if (rules.errors && isError(x)) { hit = true; return null; }
+        if (rules.nested && o && raw) {
+          const cell = raw(o.sheet, r, o.range.c1 + j);
+          if (typeof cell === 'string' && SUBTOTAL_CELL.test(cell)) { hit = true; return null; }
+        }
+        return x;
+      });
+    });
+    out.set(n, hit ? new Matrix(rows, o) : v);
+  }
+  return out;
+}
 def('SUBTOTAL', (nodes, ev, ctx) => {
-  const code = num(scalar(ev(nodes[0]))) % 100;
+  const raw = num(scalar(ev(nodes[0])));
+  const code = raw % 100;
   const map: Record<number, string> = { 1: 'AVERAGE', 2: 'COUNT', 3: 'COUNTA', 4: 'MAX', 5: 'MIN', 6: 'PRODUCT', 7: 'STDEV', 8: 'STDEVP', 9: 'SUM', 10: 'VAR', 11: 'VARP' };
   const f = fns.get(map[code]);
-  if (!f) return err('#VALUE!');
-  // like Excel, cells that hold a SUBTOTAL themselves are left out, so a grand total over
-  // a block of subtotals (Data > Subtotal) is not counted twice
-  const raw = ctx?.info?.raw;
+  if (!f || raw > 111 || (raw > 11 && raw < 101)) return err('#VALUE!');
+  // like Excel: cells that hold a SUBTOTAL themselves are left out (so a grand total over a block of
+  // subtotals is not counted twice), rows the filter hides always are, and rows hidden by hand
+  // only with the 101-111 codes
   const args = nodes.slice(1);
-  const seen = new Map<Node, Result>();
-  if (raw) for (const n of args) {
-    if (n.k !== 'ref') continue;
-    const v = ev(n);
-    if (v instanceof Matrix && v.origin) {
-      const { sheet, range } = v.origin;
-      let hit = false;
-      const rows = v.rows.map((row, i) => row.map((x, j) => {
-        const cell = raw(sheet, range.r1 + i, range.c1 + j);
-        if (typeof cell === 'string' && SUBTOTAL_CELL.test(cell)) { hit = true; return null; }
-        return x;
-      }));
-      seen.set(n, hit ? new Matrix(rows, v.origin) : v);
-    } else seen.set(n, v);
-  }
+  const seen = skipCells(args, ev, ctx, { nested: true, filtered: true, hidden: raw > 100, errors: false });
   return f(args, n => seen.get(n) ?? ev(n), ctx);
+});
+// AGGREGATE(function, options, ref1, ...) and AGGREGATE(function, options, array, k)
+const AGGREGATE_FNS: Record<number, string> = {
+  1: 'AVERAGE', 2: 'COUNT', 3: 'COUNTA', 4: 'MAX', 5: 'MIN', 6: 'PRODUCT', 7: 'STDEV.S', 8: 'STDEV.P', 9: 'SUM', 10: 'VAR.S', 11: 'VAR.P', 12: 'MEDIAN', 13: 'MODE.SNGL',
+  14: 'LARGE', 15: 'SMALL', 16: 'PERCENTILE.INC', 17: 'QUARTILE.INC', 18: 'PERCENTILE.EXC', 19: 'QUARTILE.EXC',
+};
+def('AGGREGATE', (nodes, ev, ctx) => {
+  if (nodes.length < 3) return err('#VALUE!', 'AGGREGATE(function, options, ref1, …)');
+  const code = Math.trunc(num(scalar(ev(nodes[0]))));
+  const opt = nodes[1].k === 'empty' ? 0 : Math.trunc(num(scalar(ev(nodes[1]))));
+  const name = AGGREGATE_FNS[code];
+  const f = name ? fns.get(name) : undefined;
+  if (!f || opt < 0 || opt > 7) return err('#VALUE!');
+  // options: 0-3 skip nested SUBTOTAL/AGGREGATE cells; 1, 3, 5, 7 skip hidden rows; 2, 3, 6, 7 skip errors
+  const rules: SkipRules = { nested: opt <= 3, hidden: opt % 2 === 1, filtered: opt % 2 === 1, errors: opt === 2 || opt === 3 || opt === 6 || opt === 7 };
+  const withK = code >= 14;
+  if (withK && nodes.length !== 4) return err('#VALUE!', 'AGGREGATE(function, options, array, k)');
+  const data = withK ? [nodes[2]] : nodes.slice(2);
+  const seen = skipCells(data, ev, ctx, rules);
+  return f(nodes.slice(2), n => seen.get(n) ?? ev(n), ctx);
 });
 
 def('ROUND', sfn(1, 2, (x, d) => round(num(x), isMissing(d) ? 0 : Math.trunc(num(d)), 'half')));
@@ -451,7 +487,7 @@ def('ABS', sfn(1, 1, x => Math.abs(num(x))));
 def('SIGN', sfn(1, 1, x => Math.sign(num(x))));
 def('MOD', sfn(2, 2, (x, y) => { const a = num(x), b = num(y); if (b === 0) return err('#DIV/0!'); return cleanFloat(a - b * Math.floor(a / b)); }));
 def('QUOTIENT', sfn(2, 2, (x, y) => { const b = num(y); if (b === 0) return err('#DIV/0!'); return Math.trunc(num(x) / b); }));
-def('POWER', sfn(2, 2, (x, y) => { const r = Math.pow(num(x), num(y)); return isFinite(r) ? cleanFloat(r) : err('#NUM!'); }));
+def('POWER', sfn(2, 2, (x, y) => { if (num(x) === 0 && num(y) <= 0) return err(num(y) === 0 ? '#NUM!' : '#DIV/0!'); const r = Math.pow(num(x), num(y)); return isFinite(r) ? cleanFloat(r) : err('#NUM!'); }));
 def('SQRT', sfn(1, 1, x => { const a = num(x); return a < 0 ? err('#NUM!') : Math.sqrt(a); }));
 def('EXP', sfn(1, 1, x => Math.exp(num(x))));
 def('LN', sfn(1, 1, x => { const a = num(x); return a <= 0 ? err('#NUM!') : Math.log(a); }));
@@ -464,7 +500,7 @@ def(['CEILING', 'CEILING.MATH'], sfn(1, 3, (x, s) => { const a = num(x), b = opt
 def(['FLOOR', 'FLOOR.MATH'], sfn(1, 3, (x, s) => { const a = num(x), b = optNum(s, 1); if (b === 0) return 0; return cleanFloat(Math.floor(a / Math.abs(b)) * Math.abs(b)); }));
 def('EVEN', sfn(1, 1, x => { const a = num(x); const c = Math.ceil(Math.abs(a) / 2) * 2; return a < 0 ? -c : c; }));
 def('ODD', sfn(1, 1, x => { const a = num(x); let c = Math.ceil(Math.abs(a)); if (c % 2 === 0) c++; return a < 0 ? -c : c; }));
-def('FACT', sfn(1, 1, x => { let n = Math.floor(num(x)); if (n < 0) return err('#NUM!'); let r = 1; while (n > 1) r *= n--; return r; }));
+def('FACT', sfn(1, 1, x => { let n = Math.floor(num(x)); if (n < 0) return err('#NUM!'); if (n > 170) return err('#NUM!'); let r = 1; while (n > 1) r *= n--; return r; }));
 
 // ── Logical ───────────────────────────────────────────────────────────────
 
@@ -574,9 +610,11 @@ def('TEXTJOIN', eager(a => {
   for (const v of allValues(a.slice(2))) { if (isError(v)) return v; const t = txt(v); if (skip && t === '') continue; parts.push(t); }
   return parts.join(delim);
 }));
-def('LEFT', sfn(1, 2, (s, n) => txt(s).slice(0, isMissing(n) ? 1 : Math.max(0, num(n)))));
-def('RIGHT', sfn(1, 2, (s, n) => { const t = txt(s); const k = isMissing(n) ? 1 : Math.max(0, num(n)); return k === 0 ? '' : t.slice(-k); }));
-def('MID', sfn(3, 3, (s, st, n) => { const a = num(st); if (a < 1) return err('#VALUE!'); return txt(s).substr(a - 1, Math.max(0, num(n))); }));
+// a negative count is an error in Excel, not an empty text
+const textCount = (n: Value) => { if (isMissing(n)) return 1; const k = Math.floor(num(n)); if (k < 0) throw err('#VALUE!'); return k; };
+def('LEFT', sfn(1, 2, (s, n) => txt(s).slice(0, textCount(n))));
+def('RIGHT', sfn(1, 2, (s, n) => { const t = txt(s); const k = textCount(n); return k === 0 ? '' : t.slice(-k); }));
+def('MID', sfn(3, 3, (s, st, n) => { const a = Math.floor(num(st)); const k = Math.floor(num(n)); if (a < 1 || k < 0) return err('#VALUE!'); return txt(s).substr(a - 1, k); }));
 def('LEN', sfn(1, 1, s => txt(s).length));
 def('LOWER', sfn(1, 1, s => txt(s).toLowerCase()));
 def('UPPER', sfn(1, 1, s => txt(s).toUpperCase()));

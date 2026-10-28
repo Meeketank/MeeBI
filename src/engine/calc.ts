@@ -15,6 +15,7 @@ import { isDateFormat } from './format';
 import { shownHeading } from './workbook';
 import { bigFormulaCall } from './bigFormulas';
 import { getTrainedFormulas } from '../io/persist';
+import { filterHiddenRows } from '../ui/grid/geometry';
 
 const COLS = 20000;
 const K = (r: number, c: number) => r * COLS + c;
@@ -78,6 +79,10 @@ export class CalcEngine {
   private volatile = new Set<FKey>();
   /** formulas that run Python (=PY): worked out again when a Python answer comes in */
   private python = new Set<FKey>();
+  /** formulas that skip hidden or filtered rows (SUBTOTAL, AGGREGATE): worked out again when rows are hidden or shown */
+  private visibility = new Set<FKey>();
+  /** rows each sheet's filter hides, found when a formula first asks (cleared on every change) */
+  private filterHidden = new Map<string, Set<number>>();
   private computing = new Set<FKey>();
   private depStack: Deps[] = [];
   private inSpillPass = false;
@@ -294,6 +299,9 @@ export class CalcEngine {
       prev.sheets.some((s, i) => s.id !== next.sheets[i].id || s.name !== next.sheets[i].name);
     if (structural) { this.fullRecalc(next); return; }
 
+    this.filterHidden.clear();
+    // hiding rows or changing the filter changes what SUBTOTAL and AGGREGATE add up
+    const shown = next.sheets.some((b, i) => { const a = prev.sheets[i]; return a !== b && (a.hiddenRows !== b.hiddenRows || a.filter !== b.filter); });
     const changed: FKey[] = [];
     for (let i = 0; i < next.sheets.length; i++) {
       const a = prev.sheets[i], b = next.sheets[i];
@@ -312,7 +320,7 @@ export class CalcEngine {
     }
     this.setWorkbook(next);
     if (changed.length > 200_000) { this.fullRecalc(next); return; }
-    this.recalc(changed);
+    this.recalc(changed, shown ? [...this.visibility] : []);
   }
 
   get volatileCount() { return this.volatile.size; }
@@ -336,6 +344,7 @@ export class CalcEngine {
     this.setWorkbook(wb);
     this.values.clear(); this.spills.clear(); this.spillCover.clear(); this.blocked.clear();
     this.deps.clear(); this.cellDeps.clear(); this.rangeDeps.clear(); this.volatile.clear(); this.python.clear();
+    this.visibility.clear(); this.filterHidden.clear();
     this.cycleCells.clear();
     const all: FKey[] = [];
     for (const s of wb.sheets) {
@@ -345,6 +354,16 @@ export class CalcEngine {
   }
 
   // ── Internals ───────────────────────────────────────────────────────────
+
+  /** Rows the sheet's AutoFilter hides. */
+  private filteredRows(s: Sheet): Set<number> {
+    let set = this.filterHidden.get(s.id);
+    if (!set) {
+      set = s.filter && Object.keys(s.filter.criteria).length ? filterHiddenRows(s, (r, c) => this.getValue(s.id, r, c)) : new Set<number>();
+      this.filterHidden.set(s.id, set);
+    }
+    return set;
+  }
 
   private setWorkbook(wb: Workbook) {
     this.wb = wb;
@@ -381,6 +400,7 @@ export class CalcEngine {
     this.rangeDeps.delete(f);
     this.volatile.delete(f);
     this.python.delete(f);
+    this.visibility.delete(f);
     const m = this.spills.get(f);
     const freed: FKey[] = [];
     if (m) {
@@ -500,6 +520,8 @@ export class CalcEngine {
       try {
         const res = evaluate(ast, this.makeCtx(sheet, r, c), registry);
         result = this.place(sheet, r, c, key, res);
+        // like Excel, a formula that ends on an empty cell shows 0 (=A2 with A2 empty); BLANK() asks for a blank
+        if (result === null && !callsFn(ast, 'BLANK')) result = 0;
       } catch (e) {
         if (e instanceof CellError) result = e;
         else if (e instanceof RangeError) result = new CellError('#CALC!', 'Formula chain too deep');
@@ -510,6 +532,7 @@ export class CalcEngine {
       }
       if (deps.volatile || hasVolatile(ast)) { deps.volatile = true; this.volatile.add(key); }
       if (callsFn(ast, 'PY')) this.python.add(key);
+      if (callsFn(ast, 'SUBTOTAL') || callsFn(ast, 'AGGREGATE')) this.visibility.add(key);
     }
     this.sandbox = sb;
     // register dependencies
@@ -567,6 +590,7 @@ export class CalcEngine {
       try {
         const res = evaluate(ast, this.makeCtx(sheet, r, c), registry);
         result = isLambda(res) ? new CellError('#CALC!') : res instanceof Matrix ? (res.h && res.w ? res.rows[0][0] : new CellError('#CALC!')) : res;
+        if (result === null && !callsFn(ast, 'BLANK')) result = 0;
       } catch (e) {
         result = e instanceof CellError ? e : e instanceof RangeError ? new CellError('#CALC!', 'Formula chain too deep') : new CellError('#VALUE!', String(e));
       } finally { sb.computing.delete(key); }
@@ -752,6 +776,10 @@ export class CalcEngine {
         raw: (name, rr, cc) => this.resolveSheet(name, sheet).rows[rr]?.[cc] ?? null,
         colWidth: (name, cc) => Math.round(((this.resolveSheet(name, sheet).colWidths[cc] ?? 100) - 5) / 7),
         format: (name, rr, cc) => { const s = this.resolveSheet(name, sheet); return s.styles[`${rr}:${cc}`]?.nf ?? s.colStyles[cc]?.nf; },
+        rowHidden: (name, rr) => {
+          const s = this.resolveSheet(name, sheet);
+          return { manual: !!s.hiddenRows[rr], filtered: this.filteredRows(s).has(rr) };
+        },
       },
     };
   }

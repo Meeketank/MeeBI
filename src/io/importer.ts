@@ -2,6 +2,7 @@
 // xlsx XML for fonts, borders, alignment, frozen panes and table
 // definitions), and .csv/.tsv/.txt via the CSV parser.
 
+import { charsToPx, ptToPx } from './xlsxUnits';
 import { readCsvFast, typeKernelGrid, kernelCell, loadCsvKernel } from './csvKernel';
 import * as XLSX from 'xlsx';
 import type { TotalFn, Raw, Sheet, CellStyle, Range, Workbook, BorderSpec, DataValidation, ValidationRule, NamedRange, FillPattern, LineStyle } from '../engine/types';
@@ -26,7 +27,7 @@ import { readThreadedComments, readPersons } from './xlsxThreaded';
 import { readSheetPivots, pivotAreas, placeImportedPivots, type ImportedPivot } from './xlsxPivotImport';
 import { unwrapGoogleFormulas } from './xlsxFormulas';
 import { registry } from '../engine/formula/functions';
-import { swapFormatsDeep, currencyByCode, defaultCurrencyCode } from '../engine/currency';
+import { formatCurrencyCode, defaultCurrencyCode } from '../engine/currency';
 import { GOOGLE_ONLINE } from '../engine/formula/functions-google';
 import { takeCodeSheet, mergeScripts } from './codeExport';
 import { ReportBuilder, cellName, addReport, type CompatReport, type SavedResult } from './compat';
@@ -533,8 +534,11 @@ export function importSpreadsheet(buf: Uint8Array, dateOrder: 'dmy' | 'mdy' = 'd
         // showed, as Excel does for a link it can't update, so the figures and everything built on them stay right
         if (EXTERNAL_REF.test(fx)) { v = shown !== undefined && shown !== '' ? (shown as Raw) : cell.t === 'e' ? '=' + (cell.w ?? '#REF!') : null; externalLinks++; }
       } else if (cell.t === 'n') v = typeof cell.v === 'number' ? cell.v : Number(cell.v);
-      else if (cell.t === 's' || (cell.t as string) === 'str') v = cell.v === undefined || cell.v === '' ? null : String(cell.v);
-      else if (cell.t === 'b') v = !!cell.v;
+      else if (cell.t === 's' || (cell.t as string) === 'str') {
+        v = cell.v === undefined || cell.v === '' ? null : String(cell.v);
+        // a link's text is always saved as text; a link on a plain number ("2", not "0012") was a number
+        if (ln?.Target && typeof v === 'string' && /^-?\d+(\.\d+)?$/.test(v) && String(Number(v)) === v) v = Number(v);
+      } else if (cell.t === 'b') v = !!cell.v;
       else if (cell.t === 'e') v = '=' + (cell.w ?? '#N/A');
       else if (cell.t === 'd') v = cell.v instanceof Date ? (cell.v.getTime() - Date.UTC(1899, 11, 30)) / 86400000 : null;
       if (v === null && !cell.z) continue;
@@ -578,13 +582,16 @@ export function importSpreadsheet(buf: Uint8Array, dateOrder: 'dmy' | 'mdy' = 'd
     // column widths / hidden
     (ws['!cols'] || []).forEach((col, c) => {
       if (!col) return;
-      const px = col.wpx ?? (col.wch !== undefined ? Math.round(col.wch * 7 + 5) : col.width !== undefined ? Math.round(col.width * 7 + 5) : undefined);
-      if (px !== undefined) sheet.colWidths[c] = Math.max(20, Math.round(px * 1.1));
+      // the width as the file wrote it (characters); SheetJS's wpx assumes a wider font than Excel's
+      const chars = col.width ?? col.wch ?? (col.wpx !== undefined ? (col.wpx - 5) / 7 : undefined);
+      if (chars !== undefined) sheet.colWidths[c] = charsToPx(chars);
       if (col.hidden) sheet.hiddenCols[c] = true;
     });
     (ws['!rows'] || []).forEach((row, r) => {
       if (!row) return;
-      if (row.hpx) sheet.rowHeights[r] = Math.max(16, Math.round(row.hpx * 1.1));
+      // hpt is the height in points as the file wrote it (SheetJS's hpx is the same number, not pixels)
+      const pt = row.hpt ?? row.hpx;
+      if (pt) sheet.rowHeights[r] = ptToPx(pt);
       if (row.hidden) sheet.hiddenRows[r] = true;
     });
     // Group/outline levels
@@ -922,13 +929,18 @@ export function mergeImport(base: Workbook, res: ImportResult, replace: boolean)
     wb = mergeScripts(replace ? { ...wb, codeScripts: [] } : wb, code.scripts);
   }
   const nameMap = new Map<string, string>();
+  const own = defaultCurrencyCode(wb.settings);
+  const otherCurrencies = new Map<string, number>();
   const newSheets = res.sheets.map(s => {
     const name = uniqueName(s.name, wb.sheets.map(x => x.name));
     nameMap.set(s.name, name);
-    // imported currency formats show the workbook's own currency (rupees unless changed)
-    const sym = currencyByCode(defaultCurrencyCode(wb.settings))?.symbol ?? wb.settings.currency;
-    const t = { ...s, styles: swapFormatsDeep(s.styles, sym), colStyles: swapFormatsDeep(s.colStyles, sym) };
-    return name === s.name ? t : { ...t, name };
+    // currency formats keep the file's own currency: putting another symbol on the same numbers
+    // would show euros as rupees. Workbook settings can switch them all (the numbers are not converted).
+    for (const st of [...Object.values(s.styles), ...Object.values(s.colStyles)]) {
+      const code = formatCurrencyCode(st?.nf);
+      if (code && code !== own) otherCurrencies.set(code, (otherCurrencies.get(code) ?? 0) + 1);
+    }
+    return name === s.name ? s : { ...s, name };
   });
   wb = { ...wb, sheets: [...wb.sheets, ...newSheets] };
   for (const t of res.tables) {
@@ -983,6 +995,7 @@ export function mergeImport(base: Workbook, res: ImportResult, replace: boolean)
     if (renamed.length) rb.add('layout', 'changed', 'Sheets renamed', { count: renamed.length, detail: 'This workbook already had sheets with these names.', where: renamed.map(([a, b]) => `${a} → ${b}`) });
     if (res.savedResults && renamed.length) res.savedResults = res.savedResults.map(x => ({ ...x, sheet: nameMap.get(x.sheet) ?? x.sheet }));
     if (code.scripts.length) rb.add('data', 'preserved', 'MeeBI Code studio scripts', { count: code.scripts.length });
+    if (otherCurrencies.size) rb.add('formatting', 'preserved', 'Currency formats in another currency', { count: [...otherCurrencies.values()].reduce((a, b) => a + b, 0), detail: `Amounts keep the file's currency (${[...otherCurrencies.keys()].join(', ')}), not this workbook's ${own}. Workbook settings can relabel them; the numbers are not converted.`, where: [...otherCurrencies.keys()] });
     res.report = { ...res.report, items: [...res.report.items, ...rb.items] };
     wb = addReport(wb, res.report);
   }

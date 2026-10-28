@@ -9,6 +9,7 @@ import { colToLetters, quoteSheetName, rangeToA1 } from '../engine/address';
 import { formatValue, isDateFormat } from '../engine/format';
 import { getStyle, usedExtent, DEFAULT_COL_WIDTH, DEFAULT_ROW_HEIGHT } from '../engine/workbook';
 import { toCsv } from './csv';
+import { pxToChars, pxToPt } from './xlsxUnits';
 import { sparklineExtXml, addExtToWorksheetXml } from '../engine/objects';
 
 /** Rewrite structured references (Sales[Units], [@Price]) to A1 ranges. */
@@ -129,24 +130,28 @@ export async function exportXlsx(wb: Workbook, engine: CalcEngine, opts: ExportO
         : [{ showGridLines: sheet.showGridlines !== false }],
     });
     const ext = usedExtent(sheet);
-    const maxCol = Math.max(ext.cols, ...Object.keys(sheet.colWidths).map(Number).map(c => c + 1), ...Object.keys(sheet.colLevels ?? {}).map(c => +c + 1), 0);
+    // columns and rows hidden past the last filled cell are written too, or they would come back shown
+    const keys = (o: Record<number, unknown> | undefined) => Object.keys(o ?? {}).map(k => +k + 1);
+    const maxCol = Math.max(ext.cols, ...keys(sheet.colWidths), ...keys(sheet.colLevels), ...keys(sheet.hiddenCols), 0);
     for (let c = 0; c < maxCol; c++) {
       const col = ws.getColumn(c + 1);
       const w = sheet.colWidths[c];
-      if (w !== undefined) col.width = Math.max(1, Math.round(((w - 5) / 7) * 10) / 10);
+      if (w !== undefined) col.width = pxToChars(w);
+      else if (sheet.hiddenCols[c]) col.width = pxToChars(DEFAULT_COL_WIDTH);
       if (sheet.hiddenCols[c]) col.hidden = true;
       if (sheet.colLevels?.[c]) col.outlineLevel = sheet.colLevels[c];
       const cs = excelStyle(sheet.colStyles[c]);
       if (cs) col.style = cs as never;
     }
-    const lastRow = Math.max(ext.rows, ...Object.keys(sheet.rowLevels ?? {}).map(r => +r + 1));
+    const lastRow = Math.max(ext.rows, ...keys(sheet.rowLevels), ...keys(sheet.hiddenRows), ...keys(sheet.rowHeights));
     for (let r = 0; r < lastRow; r++) {
       const src = sheet.rows[r];
       const hasHeight = sheet.rowHeights[r] !== undefined;
       const level = sheet.rowLevels?.[r];
-      if (!src && !hasHeight && !level) continue;
+      if (!src && !hasHeight && !level && !sheet.hiddenRows[r]) continue;
       const row = ws.getRow(r + 1);
-      if (hasHeight) row.height = sheet.rowHeights[r] * 0.75;
+      // the file writer leaves out rows with nothing in them, unless they have a height
+      if (hasHeight || (!src && sheet.hiddenRows[r])) row.height = pxToPt(sheet.rowHeights[r] ?? DEFAULT_ROW_HEIGHT);
       if (sheet.hiddenRows[r]) row.hidden = true;
       if (level) row.outlineLevel = level;
       src?.forEach((raw, c) => {

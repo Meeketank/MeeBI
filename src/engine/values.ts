@@ -29,6 +29,8 @@ export interface DateParts { y: number; m: number; d: number; H: number; M: numb
 
 export function serialToParts(serial: number): DateParts {
   if (Math.floor(serial) === 60) return { y: 1900, m: 2, d: 29, H: 0, M: 0, S: 0, dow: 3 };
+  // Excel's serial 0 is "0 January 1900" (a Saturday), which is how a time with no date is stored
+  if (serial >= 0 && serial < 1) { const t = serialToParts(serial + 1); return { ...t, d: 0, dow: 6 }; }
   let s = serial;
   if (s < 60) s += 1;
   const dayPart = Math.floor(s);

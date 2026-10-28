@@ -45,6 +45,8 @@ export interface EvalContext {
     raw(sheet: string | undefined, r: number, c: number): unknown;   // cell content as typed
     colWidth(sheet: string | undefined, c: number): number;          // in characters
     format(sheet: string | undefined, r: number, c: number): string | undefined;
+    /** Whether a row is hidden: by hand (Hide rows) or by the sheet's filter. SUBTOTAL and AGGREGATE skip them. */
+    rowHidden?(sheet: string | undefined, r: number): { manual: boolean; filtered: boolean };
   };
   /** Exchange rates stored with the workbook (FXRATE, FXCONVERT). */
   fx?(): import('../types').FxRates | undefined;
