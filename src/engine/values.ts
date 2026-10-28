@@ -76,7 +76,16 @@ export function toText(v: Value): string | CellError {
   if (v === null) return '';
   if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE';
   if (typeof v === 'number') return numberToText(v);
+  if (typeof v === 'object') return lambdaAsValue(v);
   return v;
+}
+
+/**
+ * A function value used where a number or text is needed: =Rate*10 with no name Rate reads RATE as a
+ * function (Excel says #NAME?); a LAMBDA left uncalled is #CALC!.
+ */
+function lambdaAsValue(v: object): CellError {
+  return 'eta' in v && (v as { eta?: string }).eta ? new CellError('#NAME?', `Unknown name ${(v as { eta: string }).eta}`) : new CellError('#CALC!', 'A LAMBDA needs to be called with its values');
 }
 
 export function toNumber(v: Value): number | CellError {
@@ -84,6 +93,7 @@ export function toNumber(v: Value): number | CellError {
   if (v === null) return 0;
   if (typeof v === 'number') return v;
   if (typeof v === 'boolean') return v ? 1 : 0;
+  if (typeof v === 'object') return lambdaAsValue(v);
   const t = v.trim();
   if (t === '') return new CellError('#VALUE!');
   const parsed = parseInput(t, valueConfig.dateOrder);
@@ -96,6 +106,7 @@ export function toBool(v: Value): boolean | CellError {
   if (v === null) return false;
   if (typeof v === 'boolean') return v;
   if (typeof v === 'number') return v !== 0;
+  if (typeof v === 'object') return lambdaAsValue(v);
   const u = v.trim().toUpperCase();
   if (u === 'TRUE') return true;
   if (u === 'FALSE') return false;

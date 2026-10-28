@@ -54,6 +54,7 @@ import { importIntoWorkbook } from '../shell/fileActions';
 import { insertShape, insertTextBox, insertWordArt, insertPicture, openObjectDialog, WORDART_STYLES, insertSmartArt } from './SheetObjects';
 import { SHAPES, shapePath } from '../../engine/objects';
 import type { ShapeKind, Sparkline } from '../../engine/types';
+import { invalidCells } from '../../engine/validation';
 import { finishRecording } from '../shell/recording';
 
 type Tab = 'Auto' | 'Home' | 'Insert' | 'Page Layout' | 'Formulas' | 'Data' | 'Finance' | 'Review' | 'View' | 'Developer';
@@ -529,7 +530,11 @@ export function Ribbon() {
                 { label: 'Colour', submenu: ['#2f5597', '#4472c4', '#00b050', '#c00000', '#ed7d31', '#7030a0', '#262626'].map(c => ({ label: c, icon: <span className="block h-3 w-4 rounded-sm" style={{ background: c }} />, onClick: () => sparkEdit({ color: c }) })) },
                 { label: 'Show high point', onClick: () => sparkEdit(p => ({ high: !p.high })) },
                 { label: 'Show low point', onClick: () => sparkEdit(p => ({ low: !p.low })) },
+                { label: 'Show first point', onClick: () => sparkEdit(p => ({ first: !p.first })) },
+                { label: 'Show last point', onClick: () => sparkEdit(p => ({ last: !p.last })) },
+                { label: 'Show negative points (line)', onClick: () => sparkEdit(p => ({ negative: !p.negative })) },
                 { label: 'Show markers (line)', onClick: () => sparkEdit(p => ({ markers: !p.markers })) },
+                { label: 'Show axis', onClick: () => sparkEdit(p => ({ axis: !p.axis })) },
                 { label: 'Change type', submenu: (['line', 'column', 'winloss'] as const).map(k => ({ label: k === 'winloss' ? 'Win/Loss' : k[0].toUpperCase() + k.slice(1), onClick: () => sparkEdit({ type: k }) })) },
               ]} />
             </Group>
@@ -666,12 +671,25 @@ export function Ribbon() {
             </Group>
             <Group label="Data tools">
               <RibbonBig icon={<Sparkles className="h-4 w-4" />} label="Flash fill" onClick={() => { const a = s().selectedRange(); const n = s().flashFill(sheet.id, a.r1, a.c1); if (n < 0) return; s().toast(n ? `Flash Fill filled ${n} cells.` : 'Type one or two examples next to your data, select the next empty cell and try again.', n ? 'success' : 'info'); }} />
-              <RibbonBig icon={<ListChecks className="h-4 w-4" />} label="Validation" onClick={() => ui.open('dataValidation')} />
+              <Menu trigger={o => <MenuTrigger open={o} label="Validation" icon={<ListChecks className="h-4 w-4" />} />} items={[
+                { label: 'Data validation…', onClick: () => ui.open('dataValidation') },
+                { label: 'Circle invalid data', disabled: !sheet.validations?.length, onClick: () => {
+                  ui.setCircleInvalid(sheet.id);
+                  const n = invalidCells(sheet, s().engine, sheet.id).length;
+                  s().toast(n ? (n > 1 ? `${n.toLocaleString()} cells break a validation rule. They are circled in red.` : '1 cell breaks a validation rule. It is circled in red.') : 'Every cell meets its validation rule.', n ? 'info' : 'success');
+                } },
+                { label: 'Clear validation circles', disabled: ui.circleInvalid !== sheet.id, onClick: () => ui.setCircleInvalid(null) },
+              ]} />
               <RibbonBig icon={<Layers className="h-4 w-4" />} label="Transform data" onClick={() => ui.open('powerQuery')} />
               <RibbonBig icon={<Split className="h-4 w-4" />} label="Text to columns" onClick={() => ui.open('textToColumns')} />
               <RibbonBig icon={<CopyPlus className="h-4 w-4" />} label="Remove duplicates" onClick={() => ui.open('removeDuplicates')} />
               <RibbonBig icon={<Combine className="h-4 w-4" />} label="Consolidate" title="Combine ranges from several sheets into one, matching by labels (Sum, Average, Count…)" onClick={() => ui.open('consolidate')} />
-              <RibbonBig icon={<Target className="h-4 w-4" />} label="Goal seek" onClick={() => ui.open('goalSeek')} />
+              <Menu trigger={o => <MenuTrigger open={o} label="What-If Analysis" icon={<Target className="h-4 w-4" />} />} items={[
+                { label: 'Scenario Manager…', onClick: () => ui.open('scenarios') },
+                { label: 'Goal Seek…', onClick: () => ui.open('goalSeek') },
+                { label: 'Data Table…', onClick: () => ui.open('dataTable') },
+                { label: 'Solver…', onClick: () => ui.open('solver') },
+              ]} />
             </Group>
             <Group label="Forecast">
               <RibbonBig icon={<TrendingUp className="h-4 w-4" />} label="Forecast sheet" title="Forecast a timeline of values on a new sheet, with confidence bounds and a chart" onClick={() => ui.open('forecastSheet')} />

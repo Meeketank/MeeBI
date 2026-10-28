@@ -230,6 +230,12 @@ export interface Sparkline {
   high?: boolean;
   low?: boolean;
   markers?: boolean;
+  /** mark the first and last points, and negative points (Excel's Sparkline > Show) */
+  first?: boolean;
+  last?: boolean;
+  negative?: boolean;
+  /** draw the horizontal axis at zero when the values cross it */
+  axis?: boolean;
 }
 
 export type SummarizeFn = 'count' | 'sum' | 'avg' | 'min' | 'max' | 'countDistinct';
