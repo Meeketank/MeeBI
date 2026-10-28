@@ -10,14 +10,14 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.2-3178C6?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![DuckDB](https://img.shields.io/badge/DuckDB-WASM%20Engine-FFF000?style=for-the-badge&logo=duckdb&logoColor=black)](https://duckdb.org/)
 [![Privacy](https://img.shields.io/badge/Privacy-100%25%20Offline%20Local-22c55e?style=for-the-badge&logo=shield&logoColor=white)](https://github.com/Meeketank/MeeBI)
-[![Formulas](https://img.shields.io/badge/.tank-Encrypted%20Formulas-7c3aed?style=for-the-badge&logo=lock&logoColor=white)](https://github.com/Meeketank/MeeBI)
+[![Formulas](https://img.shields.io/badge/.tank-Password%20Encrypted%20Formulas-7c3aed?style=for-the-badge&logo=lock&logoColor=white)](https://github.com/Meeketank/MeeBI)
 [![License](https://img.shields.io/badge/License-Proprietary-blue?style=for-the-badge)](https://github.com/Meeketank/MeeBI)
 
 <br/>
 
 **MeeBI fuses the cell-grid calculation agility of Microsoft Excel, the relational modeling power of Microsoft Power BI, the visual elegance of Tableau, and the blazing SQL speed of DuckDB — inside a single, zero-cloud, 100% private, native application.**
 
-[Download Desktop](#-desktop-application) • [The 5-Way Comparison](#-the-ultimate-analytics-matrix-5-way-comparison) • [Core Pillars](#-core-architectural-pillars) • [Custom Formulas & .tank](#-custom-multi-sheet-formulas--confidential-tank-containers) • [Executive Dossier](#-consolidated-executive-dossier--print-engine) • [Quick Start](#-quick-start)
+[Download Desktop](#-desktop-application) • [The 5-Way Comparison](#-the-ultimate-analytics-matrix-5-way-comparison) • [Core Pillars](#-core-architectural-pillars) • [Custom Formulas & .tank](#-custom-multi-sheet-formulas--tank-formula-files) • [Executive Dossier](#-consolidated-executive-dossier--print-engine) • [Quick Start](#-quick-start)
 
 ---
 
@@ -50,7 +50,7 @@ Change a number on a sheet cell, and every linked formula, relational model, DAX
 | **Local Natural Language AI (NLQ)** | **✅ Offline BIRD-SQL Engine** | ⚠️ Cloud Q&A / Copilot | ⚠️ Cloud Tableau Pulse | ❌ Cloud Copilot ($30/mo) | ⚠️ Cloud Gemini |
 | **Autopilot: One-Click Everything** | **✅ Clean + Charts + Pivots** | ❌ Manual Build | ❌ Manual Build | ⚠️ Excel Ideas (Cloud) | ⚠️ Explore (Basic) |
 | **Custom Cross-Sheet Formulas** | **✅ `=MyROI({S1[A],R},{S2[B],R})`** | ❌ Not Supported | ❌ Not Supported | ⚠️ Fragile Cell Chains | ⚠️ Fragile Cell Chains |
-| **Confidential Portable Formulas** | **✅ Encrypted `.tank` Format** | ❌ Plain Text / PBIX | ❌ XML / Plain Text | ❌ Plain Text VBA | ❌ Plain AppScript |
+| **Portable Formulas** | **✅ `.tank` files, AES-256 encrypted with a password** | ❌ Plain Text / PBIX | ❌ XML / Plain Text | ❌ Plain Text VBA | ❌ Plain AppScript |
 | **Executive Print / PDF Dossier** | **✅ Full-Bleed Landscape Batch** | ⚠️ Rigid Export / Cutoff | ⚠️ Complex Dashboard Export | ⚠️ Manual Page Setup | ⚠️ Basic Print |
 | **Application Footprint & Boot** | **✅ ~5 MB Installer, ~1s Boot** | ❌ ~800 MB, Heavy Boot | ❌ ~1.2 GB, Heavy Boot | ❌ Heavy Office Suite | ⚠️ Browser-tied |
 | **Licensing & Cloud Subscription** | **✅ Free / Private / Local** | ❌ $10–$20 / user / mo | ❌ $75 / user / mo | ❌ Microsoft 365 Sub | ❌ Google Workspace |
@@ -73,13 +73,13 @@ Change a number on a sheet cell, and every linked formula, relational model, DAX
 │ • DuckDB WebAssembly: In-memory columnar SQL for millions of rows                      │
 │ • Pyodide Python 3.14: In-sandbox Pandas, NumPy, Scipy, Matplotlib                     │
 │ • Rust / Tauri Native Shell: WebView2 Windows executable with zero browser overhead    │
-│ • Encrypted `.tank` Containers: Confidential binary formula export & portability       │
+│ • `.tank` formula files: AES-256-GCM encrypted with a password (scrambled without one) │
 └────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
 ---
 
-## 🔮 Custom Multi-Sheet Formulas & Confidential `.tank` Containers
+## 🔮 Custom Multi-Sheet Formulas & `.tank` Formula Files
 
 MeeBI introduces a dedicated **Custom Cross-Sheet Formula Engine** accessible directly inside the **Data section**:
 
@@ -103,21 +103,14 @@ Effortlessly define complex inter-sheet metrics without writing fragile `VLOOKUP
   * `min` / `max`: Boundary evaluations.
   * `delete / clear`: Automated masking of matching rows.
 
-### 2. Proprietary Confidential `.tank` Binary Container
-To protect proprietary corporate financial models, trading strategies, and analytical algorithms when sharing across systems, MeeBI introduces the **`.tank` encrypted container**:
+### 2. `.tank` formula files: encrypted with a password, or scrambled without one
+To share formulas between computers, export them as a `.tank` file:
 
-```
-[Raw Formulas JSON] ──▶ [Rotating Key XOR + MSB Shift] ──▶ [‰TANKþý Binary Container]
-                                                                     │
-                                      ┌──────────────────────────────┴──────────────────────────────┐
-                                      ▼                                                             ▼
-                         [Opened in Notepad / Word]                                    [Imported into MeeBI]
-                      "‰TANKþý§¶ÄöúøæÆ..." (Unreadable)                           "100% Decrypted & Auto-Calculated"
-```
+* **With a password (format 2): encrypted.** AES-256-GCM, with the key derived from your password by PBKDF2-SHA-256 (600,000 rounds), a random salt and nonce for every file, and the header bound to the content. Without the password nobody can read the formulas, MeeBI included, and a file that was changed is refused. A lost password cannot be recovered.
+* **Without a password (format 1): scrambled, not encrypted.** The bytes are mixed with a key built into MeeBI, so the file does not read as text in Notepad or Word. Anyone with MeeBI (or this source code) can open it, so do not rely on it for anything confidential.
+* **Import** reads both formats; an encrypted file asks for its password. Files exported by older MeeBI versions are format 1 and still open.
 
-* **Zero Plain-Text Leakage**: If opened in Microsoft Word, WordPad, or Notepad, `.tank` files display exclusively high-byte unprintable binary symbols (`\x89TANK\x01\xFE\xFD...`). Zero English text, zero JSON keys, and zero formula definitions are visible.
-* **Instant Portability**: Click **Import (.tank)** on any PC running MeeBI to automatically fetch, decrypt, and recalculate all custom formulas across matching tables.
-* **10-Second Warning Toast**: On export, MeeBI issues a persistent 10-second security warning toast with an instant dismiss cross button, reminding analysts of container confidentiality.
+Workbooks (**File > Save copy with a password**) and backups (**Backups > Back up with a password**) use the same encryption. See [docs/SECURITY.md](docs/SECURITY.md) for what MeeBI's security does and does not cover.
 
 ---
 

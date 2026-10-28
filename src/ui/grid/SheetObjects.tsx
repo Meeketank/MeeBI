@@ -4,6 +4,7 @@
 // filter, so the rows they leave out are hidden the same way a filter hides them.
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { imageSizeOk } from '../../security/limits';
 import { Trash2, FilterX, BringToFront, SendToBack, Bold, Italic, AlignLeft, AlignCenter, AlignRight, Crosshair, Maximize2 } from 'lucide-react';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
@@ -86,6 +87,8 @@ export function insertPicture() {
       const src = String(reader.result);
       const img = new Image();
       img.onload = () => {
+        // a tiny file can still declare a huge picture that would use gigabytes to draw
+        if (!imageSizeOk(img.width, img.height)) { useStore.getState().toast(`That picture is ${img.width.toLocaleString()} x ${img.height.toLocaleString()} pixels, bigger than a sheet can draw safely.`, 'error'); return; }
         const k = Math.min(1, 420 / img.width, 320 / img.height);
         addObject({ kind: 'picture', src, w: Math.round(img.width * k), h: Math.round(img.height * k), title: f.name }, 'Insert picture');
       };

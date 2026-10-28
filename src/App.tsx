@@ -1,5 +1,6 @@
 import { useEffect, type MouseEvent as ReactMouseEvent } from 'react';
 import { SpeedInsights } from '@vercel/speed-insights/react';
+import { TrustBar } from './ui/shell/SecurityCentre';
 import { Analytics } from '@vercel/analytics/react';
 import { useStore } from './store/store';
 import { useUi } from './store/ui';
@@ -118,6 +119,7 @@ function Workspace() {
     <div className="flex h-full flex-col">
       <SkipLinks />
       <TopBar />
+      <TrustBar />
       <div className="flex min-h-0 flex-1 flex-col-reverse md:flex-row">
         <NavRail />
         <main id="main" tabIndex={-1} aria-label={VIEW_LABEL[view]} className="flex min-h-0 min-w-0 flex-1 flex-col focus:outline-none">

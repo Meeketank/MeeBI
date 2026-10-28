@@ -5,6 +5,16 @@
 
 export interface AssistSheet { name: string; columns: string[] }
 
+// The person can turn the helper off (Trust & security): then nothing leaves the device.
+const OFF_KEY = 'meebi.assist.off';
+/** May sentences the built-in reader can't follow be sent to the helper? On unless turned off. */
+export function assistAllowed(): boolean {
+  try { return localStorage.getItem(OFF_KEY) !== '1'; } catch { return true; }
+}
+export function setAssistAllowed(on: boolean) {
+  try { if (on) localStorage.removeItem(OFF_KEY); else localStorage.setItem(OFF_KEY, '1'); } catch { /* this visit only */ }
+}
+
 export const ASSIST_LIMITS = { sentence: 600, sheets: 12, columns: 40, name: 40, lines: 20 };
 
 /** Phrasings the built-in reader understands, shown to the helper as the target language. */
@@ -98,6 +108,7 @@ const cache = new Map<string, string | null>();
 export async function askAssist(sentence: string, sheets: AssistSheet[], timeoutMs = 6000): Promise<string | null> {
   const key = sentence.trim().toLowerCase() + '\u0000' + sheets.map(s => s.name + ':' + s.columns.join('|')).join('/');
   if (cache.has(key)) return cache.get(key)!;
+  if (!assistAllowed()) return null;
   if (typeof fetch !== 'function' || typeof location === 'undefined' || !/^https?:$/.test(location.protocol)) return null;
   // the helper runs on the website's server; the desktop app always uses its own understanding
   if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) return null;

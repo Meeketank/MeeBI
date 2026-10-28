@@ -1,11 +1,13 @@
 // Local persistence: autosave to IndexedDB, and .meebi workbook files
-// (gzip-compressed JSON). Also imports legacy .tank workspaces.
+// (gzip-compressed JSON, optionally password-encrypted). Also imports legacy .tank workspaces.
 
 import type { Workbook, Raw } from '../engine/types';
 import { FILE_FORMAT, FILE_VERSION } from '../engine/types';
 import { createWorkbook, createSheet, createTable, sanitizeSheetName, uniqueName } from '../engine/workbook';
 import { parseInput } from '../engine/values';
 import { autoWidths } from './importer';
+import { seal, unseal, isSealed } from '../security/seal';
+import { gunzipLimited, FILE_LIMITS, FileLimitError } from '../security/limits';
 
 const DB = 'meebi';
 const STORE = 'workbooks';
@@ -258,32 +260,53 @@ export function getRecentsUrl(): string {
 
 // ── Files ────────────────────────────────────────────────────────────────
 
-export async function workbookToBlob(wb: Workbook): Promise<Blob> {
+export async function workbookToBlob(wb: Workbook, password?: string): Promise<Blob> {
   const json = JSON.stringify({ __format: FILE_FORMAT, ...wb });
   const CS = (globalThis as unknown as { CompressionStream?: typeof CompressionStream }).CompressionStream;
+  let blob: Blob;
   if (CS) {
     const stream = new Blob([json]).stream().pipeThrough(new CS('gzip'));
-    return new Response(stream).blob();
-  }
-  return new Blob([json], { type: 'application/json' });
+    blob = await new Response(stream).blob();
+  } else blob = new Blob([json], { type: 'application/json' });
+  if (!password) return blob;
+  // encrypted: the gzip bytes, sealed with AES-GCM (see security/seal.ts)
+  const sealed = await seal(new Uint8Array(await blob.arrayBuffer()), password, 'workbook');
+  return new Blob([sealed], { type: 'application/octet-stream' });
+}
+
+/** Opening an encrypted .meebi file without (or with the wrong) password. */
+export class PasswordNeeded extends Error {
+  constructor(readonly wrong = false) { super(wrong ? 'Wrong password, or the file was changed after it was saved.' : 'This workbook is encrypted. Enter its password to open it.'); this.name = 'PasswordNeeded'; }
 }
 
 async function readMaybeGzip(file: Blob): Promise<string> {
   const head = new Uint8Array(await file.slice(0, 2).arrayBuffer());
-  if (head[0] === 0x1f && head[1] === 0x8b) {
-    const DS = (globalThis as unknown as { DecompressionStream?: typeof DecompressionStream }).DecompressionStream;
-    if (!DS) throw new Error('This browser cannot open compressed .meebi files');
-    return new Response(file.stream().pipeThrough(new DS('gzip'))).text();
-  }
+  if (head[0] === 0x1f && head[1] === 0x8b) return gunzipLimited(file.stream());
+  if (file.size > FILE_LIMITS.gzipBytes) throw new FileLimitError('This workbook file is bigger than MeeBI opens safely.');
   return file.text();
 }
 
-export async function workbookFromFile(file: Blob): Promise<{ wb: Workbook; note?: string }> {
+/** Is this .meebi file password-encrypted? */
+export async function isEncryptedWorkbook(file: Blob): Promise<boolean> {
+  return isSealed(new Uint8Array(await file.slice(0, 8).arrayBuffer()));
+}
+
+/** Read a .meebi (or legacy .tank workspace) file. An encrypted one needs `password`, or throws PasswordNeeded. */
+export async function workbookFromFile(file: Blob, password?: string): Promise<{ wb: Workbook; note?: string; encrypted?: boolean }> {
+  let encrypted = false;
+  if (await isEncryptedWorkbook(file)) {
+    if (!password) throw new PasswordNeeded();
+    let plain: Uint8Array;
+    try { plain = await unseal(new Uint8Array(await file.arrayBuffer()), password, 'workbook'); }
+    catch (e) { if ((e as { reason?: string }).reason === 'password') throw new PasswordNeeded(true); throw e; }
+    file = new Blob([plain.slice().buffer as ArrayBuffer]);
+    encrypted = true;
+  }
   const text = await readMaybeGzip(file);
   const data = JSON.parse(text);
   if (data?.__format === FILE_FORMAT && Array.isArray(data.sheets)) {
     delete data.__format;
-    return { wb: migrate(data as Workbook) };
+    return { wb: migrate(data as Workbook), encrypted };
   }
   if (data?.__TANK_FORMAT__ || data?.allCleanedTables) return legacyTankToWorkbook(data);
   throw new Error('Not a MeeBI workbook file');

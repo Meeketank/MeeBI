@@ -4,6 +4,7 @@
 // this build does not include, so they say so.
 
 import { useEffect, useState } from 'react';
+import { useTrust } from '../../security/trust';
 import { Play } from 'lucide-react';
 import { useStore } from '../../store/store';
 import type { Visual, Value } from '../../engine/types';
@@ -58,10 +59,12 @@ function PythonVisual({ visual: v, filters, showTable, cross, onCross }: BodyPro
   const w = Math.max(160, Math.round(size.w / 40) * 40), h = Math.max(120, Math.round(size.h / 40) * 40);
   const key = data && script.trim() ? fingerprint(JSON.stringify([script, data, w, h])) : '';
   const [out, setOut] = useState<{ key: string; r: PyVisualResult } | null>(() => (key && drawn.has(key) ? { key, r: drawn.get(key)! } : null));
+  // a workbook from a file: its Python visuals wait until it is trusted
+  const held = useTrust(t => t.restricted);
   const [running, setRunning] = useState(false);
 
   useEffect(() => {
-    if (!key || !data || showTable) return;
+    if (!key || !data || showTable || held) return;
     const have = drawn.get(key);
     if (have) { setOut({ key, r: have }); return; }
     let live = true;
@@ -76,7 +79,7 @@ function PythonVisual({ visual: v, filters, showTable, cross, onCross }: BodyPro
     }, 250);
     return () => { live = false; clearTimeout(t); setRunning(false); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, showTable]);
+  }, [key, showTable, held]);
 
   const fmt = (x: Value) => (x === null ? '' : formatValue(x, '#,##0.##').text);
   const shown = out?.r;
@@ -94,6 +97,8 @@ function PythonVisual({ visual: v, filters, showTable, cross, onCross }: BodyPro
         <TableVisual v={{ ...v, type: 'table' }} res={res} fmt={fmt} labels={fields.map(f => f.name)} cross={cross} onCross={onCross} />
       ) : !script.trim() ? (
         <Note text="Write a Python script in the Format pane. It gets the fields as `dataset` and draws with matplotlib." />
+      ) : held ? (
+        <Note text="This Python visual runs once you trust the workbook (it came from a file). Use the bar at the top of the window." />
       ) : !shown ? (
         <Note text="Running Python…" />
       ) : shown.ok && shown.png ? (
