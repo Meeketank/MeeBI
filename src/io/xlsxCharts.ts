@@ -18,7 +18,7 @@ import { colToLetters, parseRange, quoteSheetName, newId } from '../engine/addre
 import { formatValue, isDateFormat } from '../engine/format';
 import { getStyle, DEFAULT_COL_WIDTH, DEFAULT_ROW_HEIGHT } from '../engine/workbook';
 
-const EMU = 9525;
+export const EMU = 9525;
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const unxml = (t: string) => t.replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#(\d+);/g, (_, d) => String.fromCharCode(+d)).replace(/&amp;/g, '&');
 
@@ -378,13 +378,13 @@ export async function addNativeCharts(zip: Zip, sheets: Sheet[], plans: ChartPla
 
 export interface ReadChart { chart: Omit<SheetChart, 'source' | 'x' | 'y' | 'w' | 'h' | 'id'>; refs: string[]; seriesInRows: boolean }
 
-const strip = (xml: string) => xml.replace(/<(\/?)[A-Za-z0-9]+:/g, '<$1');
+export const strip = (xml: string) => xml.replace(/<(\/?)[A-Za-z0-9]+:/g, '<$1');
 const val = (xml: string, tag: string) => new RegExp(`<${tag}\\b[^>]*\\bval="([^"]*)"`).exec(xml)?.[1];
-const texts = (xml: string) => [...xml.matchAll(/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g)].map(m => unxml(m[1])).join('');
-const colorIn = (xml: string | undefined) => { const v = xml ? /<srgbClr\b[^>]*val="([0-9A-Fa-f]{6})"/.exec(xml)?.[1] : undefined; return v ? '#' + v.toLowerCase() : undefined; };
+export const texts = (xml: string) => [...xml.matchAll(/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g)].map(m => unxml(m[1])).join('');
+export const colorIn = (xml: string | undefined) => { const v = xml ? /<srgbClr\b[^>]*val="([0-9A-Fa-f]{6})"/.exec(xml)?.[1] : undefined; return v ? '#' + v.toLowerCase() : undefined; };
 
 /** Text of a title element (rich text or the cached text of a cell reference). */
-function titleText(t: string | undefined): string | undefined {
+export function titleText(t: string | undefined): string | undefined {
   if (!t) return undefined;
   const fromRich = texts(t);
   if (fromRich) return fromRich;
@@ -393,7 +393,7 @@ function titleText(t: string | undefined): string | undefined {
 }
 
 /** Cut the first balanced tag block (open to matching close) out of xml after `from`. */
-function block(xml: string, tag: string, from = 0): { text: string; end: number } | null {
+export function block(xml: string, tag: string, from = 0): { text: string; end: number } | null {
   const open = new RegExp(`<${tag}(?=[\\s>/])`, 'g');
   open.lastIndex = from;
   const m = open.exec(xml);
@@ -411,7 +411,7 @@ function block(xml: string, tag: string, from = 0): { text: string; end: number 
   }
   return null;
 }
-const blocks = (xml: string, tag: string) => { const out: string[] = []; let at = 0; for (;;) { const b = block(xml, tag, at); if (!b) return out; out.push(b.text); at = b.end; } };
+export const blocks = (xml: string, tag: string) => { const out: string[] = []; let at = 0; for (;;) { const b = block(xml, tag, at); if (!b) return out; out.push(b.text); at = b.end; } };
 
 /** One c:chartSpace part as a sheet chart (null when it has no cell references to draw from). */
 export function parseChartXml(raw: string): ReadChart | null {

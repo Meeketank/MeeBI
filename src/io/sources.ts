@@ -160,10 +160,9 @@ export async function readSource(src: QuerySource, ctx: RunContext): Promise<Fra
       let files: { name: string; file: File }[];
       if (src.path && bridge) files = (await bridge.read(src.path)).map(f => ({ name: f.name, file: new File([new Uint8Array(f.data)], f.name) }));
       else {
-        // a folder this browser kept is read again as it is now, new files included
-        const { reopenFolder } = await import('./localHandles');
-        const picked = (await reopenFolder(src.folder)) ?? folderFiles.get(src.folder);
-        if (!picked) throw new Error(`Pick the folder ${src.folder} again to refresh. This browser can only read a folder you pick (Chrome and Edge remember it).`);
+        const { reopenLocalFolder } = await import('./localFiles');
+        const picked = (await reopenLocalFolder(src.folder).catch(e => { if (folderFiles.has(src.folder)) return null; throw e; })) ?? folderFiles.get(src.folder);
+        if (!picked) throw new Error(`Pick the folder ${src.folder} again to refresh: use Locate folder in the query editor. A browser can only read a folder you pick.`);
         files = picked.map(f => ({ name: f.name, file: f }));
       }
       const pat = src.include?.trim();
@@ -201,7 +200,7 @@ export async function readMSource(code: string, ctx: RunContext, step?: string):
  * steps that can run in SQL still see all rows), `upTo` stops after that many
  * steps (for clicking a step in the Applied Steps list).
  */
-export async function runSavedQuery(q: SavedQuery, ctx: RunContext, opts: { preview?: boolean; upTo?: number; cached?: Frame; after?: RowsAfter; /** set by the incremental run: the SQL part of the filter */ sqlAfter?: RowsAfter } = {}): Promise<RunOutput> {
+export async function runSavedQuery(q: SavedQuery, ctx: RunContext, opts: { preview?: boolean; upTo?: number; cached?: Frame; after?: RowsAfter; /** set by the incremental run: the SQL part of the filter */ sqlAfter?: RowsAfter; /** called after each step that runs here (not the ones pushed into SQL) */ onStep?: (i: number, before: Frame, after: Frame) => void } = {}): Promise<RunOutput> {
   const upTo = opts.upTo ?? q.steps.length;
   const tables: StepContext = { table: n => ctx.table(n) };
   if (opts.after) {
@@ -215,7 +214,7 @@ export async function runSavedQuery(q: SavedQuery, ctx: RunContext, opts: { prev
     const head = { ...q, steps: q.steps.slice(0, upTo) };
     const limit = opts.preview ? PREVIEW_ROWS : MAX_SHEET_ROWS;
     const r = await sqlSource(q.source, head, limit, ctx, opts.sqlAfter);
-    const rest = runSteps(r.frame, head.steps.slice(r.folded), tables, ctx.dateOrder);
+    const rest = runSteps(r.frame, head.steps.slice(r.folded), tables, ctx.dateOrder, undefined, opts.onStep && ((i, b, a) => opts.onStep!(i + r.folded, b, a)));
     return {
       frame: rest.frame, folded: r.folded, total: r.total, truncated: r.truncated,
       error: rest.error && { step: rest.error.step + r.folded, message: rest.error.message },
@@ -223,7 +222,7 @@ export async function runSavedQuery(q: SavedQuery, ctx: RunContext, opts: { prev
     };
   }
   const src = opts.cached ?? await readSource(q.source, ctx);
-  const res = runSteps(src, q.steps, tables, ctx.dateOrder, upTo);
+  const res = runSteps(src, q.steps, tables, ctx.dateOrder, upTo, opts.onStep);
   let frame = res.frame;
   let note: string | undefined;
   if (!opts.preview && frame.rows.length > MAX_SHEET_ROWS) { note = `The result has ${frame.rows.length.toLocaleString()} rows. The first ${MAX_SHEET_ROWS.toLocaleString()} were loaded.`; frame = { ...frame, rows: frame.rows.slice(0, MAX_SHEET_ROWS) }; }

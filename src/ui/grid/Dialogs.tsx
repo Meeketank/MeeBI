@@ -20,7 +20,7 @@ import type { CellStyle, CondFormat, CondOp, Range } from '../../engine/types';
 import { isError } from '../../engine/types';
 import { isFormula, parse } from '../../engine/formula/parser';
 import { goalSeekAndKeep } from '../finance/actions';
-import { ShortcutsSheet } from '../shell/HelpCentre';
+import { ShortcutsSheet } from '../shell/ShortcutsSheet';
 
 export function GridDialogs() {
   const dialog = useUi(s => s.dialog);

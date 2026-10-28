@@ -28,7 +28,7 @@ import { scalar } from '../../engine/formula/evaluator';
 import { cellImage, imageCss } from '../../engine/cellImage';
 import { OutlineMark } from './ExcelTools';
 import { Popover, closedJustNowBy, type AnchorRect } from '../common';
-import { validationAt, listOptions } from '../../engine/validation';
+import { validationAt, listOptions, invalidCells } from '../../engine/validation';
 import { CellCard, fillMenuItems } from './GridTools';
 import { appShortcut, sheetPointer, wheelZoom } from './appKeys';
 import { ContextMenu } from '../common';
@@ -93,6 +93,7 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
   const arrows = useUi(s => s.arrows);
   const painter = useUi(s => s.formatPainter);
   const errorChecking = useUi(s => s.errorChecking);
+  const circleInvalid = useUi(s => s.circleInvalid);
   const edit = useEdit();
   const store = useStore.getState;
   // in a split window only the pane being worked in edits, answers shortcuts and global requests
@@ -128,6 +129,8 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
   const hidden = useMemo(() => filterHiddenRows(sheet, getValue), [sheet.filter, sheet.rows, getValue]); // eslint-disable-line react-hooks/exhaustive-deps
   const cols = useMemo(() => colAxis(sheet, zoom), [sheet.colWidths, sheet.hiddenCols, sheet.colCount, zoom]); // eslint-disable-line react-hooks/exhaustive-deps
   const rows = useMemo(() => rowAxis(sheet, hidden, zoom), [sheet.rowHeights, sheet.hiddenRows, sheet.rowCount, hidden, zoom]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Circle invalid data: worked out again after every change, so a fixed cell loses its circle
+  const circles = useMemo(() => (circleInvalid === sid ? invalidCells(sheet, engine, sid) : []), [circleInvalid, sid, sheet.validations, sheet.rows, gen]); // eslint-disable-line react-hooks/exhaustive-deps
   const cf = useMemo(() => buildCondFormats(sheet, getValue, (f, r, c) => scalar(engine.evaluateFormula(f, sid, r, c))), [sheet.condFormats, getValue]); // eslint-disable-line react-hooks/exhaustive-deps
   const sparkAt = useMemo(() => new Map((sheet.sparklines ?? []).map(sp => [cellKey(sp.at.r, sp.at.c), sp])), [sheet.sparklines]);
   const sheetTables = useMemo(() => tables.filter(t => t.sheetId === sid), [tables, sid]);
@@ -1598,6 +1601,13 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
           {lines}
         </svg>,
       );
+    }
+    // Circle invalid data: a red ellipse around each cell that breaks its validation rule
+    for (const a of circles) {
+      const rg = { r1: a.r, c1: a.c, r2: a.r, c2: a.c };
+      if (!inPane(rg) || hidden.has(a.r) || sheet.hiddenRows[a.r] || sheet.hiddenCols[a.c]) continue;
+      const R = rectIn(rg);
+      overlays.push(<div key={`dv${a.r}:${a.c}`} data-invalid-circle className="pointer-events-none absolute rounded-[50%]" style={{ left: R.left - 4, top: R.top - 3, width: R.width + 8, height: R.height + 6, border: '2px solid #dc2626', zIndex: 6 }} />);
     }
     // spill range of the active cell
     const spill = engine.spillRangeAt(sid, sel.anchor.r, sel.anchor.c);

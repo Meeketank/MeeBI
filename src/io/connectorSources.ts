@@ -144,10 +144,10 @@ export async function fetchODataRecords(src: Extract<QuerySource, { kind: 'odata
 export async function readConnectorSource(src: Extract<QuerySource, { kind: 'file' | 'link' | 'odata' }>, dateOrder: 'dmy' | 'mdy'): Promise<Frame> {
   switch (src.kind) {
     case 'file': {
-      // a file this browser kept is read again from disk, so Refresh sees its latest version
-      const { reopenFile } = await import('./localHandles');
-      const f = (await reopenFile(src.fileName)) ?? picked.get(src.fileName);
-      if (!f) throw new Error(`Pick ${src.fileName} again to refresh. This browser can only read a file you pick (Chrome and Edge remember it).`);
+      // the file as it is on disk now when a handle was kept, else the copy picked this session
+      const { reopenLocalFile } = await import('./localFiles');
+      const f = (await reopenLocalFile(src.fileName).catch(e => { if (picked.has(src.fileName)) return null; throw e; })) ?? picked.get(src.fileName);
+      if (!f) throw new Error(`Pick ${src.fileName} again to refresh: use Locate file in the query editor. A browser can only read a file you pick.`);
       return bytesToFrame(new Uint8Array(await f.arrayBuffer()), src.format, { recordsPath: src.recordsPath, table: src.table, expand: src.expand, name: src.fileName }, dateOrder);
     }
     case 'link': return linkToFrame(src, dateOrder);

@@ -344,12 +344,15 @@ export function pivotAreas(pivots: ImportedPivot[], sheetName: string): Range[] 
  * `sheetName` maps an imported sheet name to the name it got in the workbook. Returns the workbook
  * and a line for each pivot that kept its saved values only, or lost something on the way.
  */
-export function placeImportedPivots(wb: Workbook, pivots: ImportedPivot[], sheetName: (n: string) => string = n => n): { wb: Workbook; warnings: string[] } {
+export interface PivotOutcome { name: string; sheet: string; live: boolean; why?: string; notes: string[] }
+
+export function placeImportedPivots(wb: Workbook, pivots: ImportedPivot[], sheetName: (n: string) => string = n => n): { wb: Workbook; warnings: string[]; outcomes: PivotOutcome[] } {
   const warnings: string[] = [];
+  const outcomes: PivotOutcome[] = [];
   for (const ip of pivots) {
     const host = wb.sheets.find(s => s.name === sheetName(ip.sheetName));
     if (!host) continue;
-    const keep = (why: string) => warnings.push(`PivotTable ${ip.name} on ${host.name} keeps its saved values only: ${why}.`);
+    const keep = (why: string) => { warnings.push(`PivotTable ${ip.name} on ${host.name} keeps its saved values only: ${why}.`); outcomes.push({ name: ip.name, sheet: host.name, live: false, why, notes: [] }); };
     if (ip.why || !ip.source) { keep(ip.why ?? 'its source could not be found'); continue; }
     // the source as a sheet and range
     let src: { sheetId: string; range: Range } | undefined;
@@ -402,6 +405,7 @@ export function placeImportedPivots(wb: Workbook, pivots: ImportedPivot[], sheet
     };
     wb = { ...wb, pivots: [...wb.pivots, def] };
     if (ip.notes.length) warnings.push(`PivotTable ${name}: ${[...new Set(ip.notes)].join('; ')}.`);
+    outcomes.push({ name, sheet: host.name, live: true, notes: [...new Set(ip.notes)] });
   }
-  return { wb, warnings };
+  return { wb, warnings, outcomes };
 }

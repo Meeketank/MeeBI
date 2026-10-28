@@ -1,16 +1,17 @@
 // The app's own helpers: the searchable help centre, the keyboard shortcuts sheet, the undo
-// history panel and the first-run guided tour. AppHelpers starts the automation watcher and puts
-// F1 and Ctrl + / on the shortcuts sheet.
+// history panel and the first-run guided tour. AppHelpers starts the automation watcher and the
+// key handler for the app's own commands (see shortcuts.ts).
 
-import { Fragment, useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Search, Play, Keyboard, History as HistoryIcon, Undo2, Redo2 } from 'lucide-react';
+import { Search, Play, History as HistoryIcon, Undo2, Redo2 } from 'lucide-react';
 import { useStore } from '../../store/store';
 import { useUi, type DialogKind } from '../../store/ui';
 import { Modal, Btn, cx, portalShield } from '../common';
 import { HELP_TOPICS, searchHelp, type HelpTopic } from '../../engine/helpTopics';
-import { SHORTCUTS } from '../grid/Dialogs';
 import { initA11y } from './a11y';
+import { handleAppKey } from './appCommands';
+import { shortcutLabel } from './shortcuts';
 import { startAutomationWatch } from '../../macros/automationWatch';
 import { runMacro } from '../../macros/runtime';
 import { translateEnglish } from '../../macros/english';
@@ -40,7 +41,7 @@ export function HelpDialog({ onClose, initial = '' }: { onClose: () => void; ini
       </label>
       <div className="grid gap-4 sm:grid-cols-[260px_1fr]">
         <ul className="max-h-[55vh] overflow-auto rounded-md border border-slate-200" aria-label="Help topics">
-          {hits.length === 0 && <li className="p-3 text-sm text-slate-500">Nothing matches. Try fewer words, or ask the data with Ctrl + Shift + P.</li>}
+          {hits.length === 0 && <li className="p-3 text-sm text-slate-500">Nothing matches. Try fewer words, or ask the data from Search or ask{shortcutLabel('palette') ? ` (${shortcutLabel('palette')})` : ''}.</li>}
           {hits.map(t => (
             <li key={t.id}>
               <button type="button" onClick={() => setPick(t.id)} aria-current={topic?.id === t.id}
@@ -80,33 +81,7 @@ function TopicView({ t, onClose }: { t: HelpTopic; onClose: () => void }) {
   );
 }
 
-/** Shortcuts the app adds on top of the grid's own. */
-const APP_SHORTCUTS: [string, string][] = [
-  ['F1 / Ctrl + /', 'This list of shortcuts'], ['Ctrl + Shift + P', 'Search, run a command or ask a question'],
-  ['Ctrl + R', 'Find and replace'], ['Ctrl + Shift + R', 'Recalculate and refresh workbook'],
-  ['Ctrl + Alt + H / D', 'Bulk apply styling to headers or data cells (add Shift for all sheets)'],
-  ['Tab / Shift + Tab', 'Move between controls (it stays inside an open dialog)'], ['Arrow keys in a menu', 'Move between menu items; Enter picks one'], ['Esc', 'Close a menu or a dialog'],
-];
-
-export function ShortcutsSheet({ onClose }: { onClose: () => void }) {
-  const [q, setQ] = useState('');
-  const all = [...APP_SHORTCUTS, ...SHORTCUTS];
-  const list = all.filter(([k, d]) => !q.trim() || q.toLowerCase().split(/\s+/).every(w => `${k} ${d}`.toLowerCase().includes(w)));
-  return (
-    <Modal title="Keyboard shortcuts" onClose={onClose} width={600}>
-      <label className="mb-3 flex items-center gap-2 rounded-md border border-slate-300 px-2">
-        <Keyboard className="h-4 w-4 text-slate-400" aria-hidden />
-        <input autoFocus value={q} onChange={e => setQ(e.target.value)} placeholder="Find a shortcut, e.g. filter" aria-label="Find a shortcut" className="h-8 flex-1 bg-transparent text-sm focus:outline-none" />
-      </label>
-      <div className="grid grid-cols-[200px_1fr] gap-x-4 gap-y-1.5 text-sm">
-        {list.map(([k, d]) => (
-          <Fragment key={k + d}><kbd className="rounded border border-slate-300 bg-slate-50 px-2 py-0.5 text-center font-mono text-xs text-slate-700">{k}</kbd><span className="text-slate-600">{d}</span></Fragment>
-        ))}
-        {!list.length && <p className="col-span-2 text-slate-500">No shortcut matches.</p>}
-      </div>
-    </Modal>
-  );
-}
+export { ShortcutsSheet } from './ShortcutsSheet';
 
 /** Every step that can be undone, newest first. Click one to go back to just before it. */
 export function HistoryPanel({ onClose }: { onClose: () => void }) {
@@ -135,12 +110,12 @@ export function HistoryPanel({ onClose }: { onClose: () => void }) {
 
 const TOUR_KEY = 'meebi.tourDone';
 interface TourStep { target?: string; title: string; text: string }
-const TOUR: TourStep[] = [
+const tourSteps = (): TourStep[] => [
   { title: 'Welcome to MeeBI', text: 'A quick look around: sheets, the data model, reports and automation. It takes a minute, and you can skip it.' },
-  { target: 'nav[aria-label="Views"]', title: 'Four views', text: 'Sheets for cells and formulas, Data for tables, relationships and measures, Pivots, and Analytics for dashboards.' },
+  { target: 'nav[aria-label="Views"]', title: 'Four views', text: 'Sheets for cells and formulas, Data for tables, relationships and measures, Pivots, and Analytics for dashboards. Each has its own shortcut, and F6 moves between the areas of the screen.' },
   { target: '[role="tablist"][aria-label="Ribbon"]', title: 'The ribbon', text: 'Every tool for the sheet. The Auto tab cleans data and builds dashboards in one click.' },
-  { target: 'button[aria-label="Search or ask"]', title: 'Search or ask', text: 'Press Ctrl + Shift + P to find any command, or type a question about your data.' },
-  { target: '[aria-label="Help"]', title: 'Help', text: 'The help centre, keyboard shortcuts (F1), undo history and automations are all here. Type what you want in plain English, like "when Status changes to Done, copy the row to Archive".' },
+  { target: 'button[aria-label="Search or ask"]', title: 'Search or ask', text: `${shortcutLabel('palette') ? `Press ${shortcutLabel('palette')}` : 'Click here'} to find any command, or type a question about your data.` },
+  { target: '[aria-label="Help"]', title: 'Help', text: `The help centre, keyboard shortcuts${shortcutLabel('shortcuts') ? ` (${shortcutLabel('shortcuts')})` : ''}, undo history and automations are all here. Type what you want in plain English, like "when Status changes to Done, copy the row to Archive".` },
 ];
 
 export const tourDone = () => { try { return localStorage.getItem(TOUR_KEY) === '1'; } catch { return true; } };
@@ -148,6 +123,7 @@ const markTourDone = () => { try { localStorage.setItem(TOUR_KEY, '1'); } catch 
 
 export function Tour({ onClose }: { onClose: () => void }) {
   const [i, setI] = useState(0);
+  const TOUR = useMemo(tourSteps, []);
   const [rect, setRect] = useState<DOMRect | null>(null);
   const step = TOUR[i];
   useLayoutEffect(() => {
@@ -199,17 +175,13 @@ export function HelpDialogs() {
   }
 }
 
-/** Starts automations and high contrast, puts F1 and Ctrl + / on the shortcuts, and offers the tour the first time. */
+/** Starts automations and high contrast, listens for the app's command keys, and offers the tour the first time. */
 export function AppHelpers() {
   useEffect(() => {
     initA11y();
     const stop = startAutomationWatch();
-    const k = (e: KeyboardEvent) => {
-      const slash = (e.ctrlKey || e.metaKey) && (e.key === '/' || e.code === 'Slash');
-      if (e.key !== 'F1' && !slash) return;
-      e.preventDefault(); e.stopPropagation();
-      useUi.getState().open('shortcuts');
-    };
+    // the app's own commands (the palette, F1, F6, the views…), on whatever keys the person gave them
+    const k = (e: KeyboardEvent) => { handleAppKey(e); };
     window.addEventListener('keydown', k, true);
     // the first time a workbook is open, the tour starts once the screen has drawn
     const t = tourDone() ? 0 : window.setTimeout(() => { if (!useUi.getState().dialog) useUi.getState().open('tour'); }, 900);

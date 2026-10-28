@@ -1,16 +1,17 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { askConfirm } from '../ask';
 import { Sheet as SheetIcon, Database, LayoutGrid, BarChart3, FileSpreadsheet, FolderOpen, Plus, Trash2, X, Info, AlertCircle, CheckCircle2, Upload, Keyboard, Wand2, Globe, Download, ClipboardPaste, FileText, Code2, Search, Archive, Pin, PinOff } from 'lucide-react';
 import { useStore, type View } from '../../store/store';
-import { hasReportContent, NO_REPORT_DATA } from '../../engine/workbook';
+import { hasReportContent } from '../../engine/workbook';
 import { useUi } from '../../store/ui';
 import { cx, Btn, dateStamp } from '../common';
 import { listRecent, loadLocal, forgetLocal, lastOpenedId, setPinned, filterRecent, type RecentEntry } from '../../io/persist';
 import { CrashNotice, BackupDialog, restoreFromFile } from './OfflineSafety';
 import { openAnyFile, openFile, ALL_ACCEPT, importIntoWorkbook, pickFile } from './fileActions';
 import { autopilot } from '../insights/Automation';
-import { useEdit } from '../grid/edit';
 import { nextFrame } from './Loading';
+import { switchView } from './appCommands';
+import { shortcutLabel, ariaKeys, useShortcutVersion } from './shortcuts';
 import { PasteDataDialog } from '../data/PasteDataDialog';
 
 export function NavRail() {
@@ -29,65 +30,32 @@ export function NavRail() {
     { id: 'consolidated', label: 'Report', icon: <FileText className="h-5 w-5" />, hint: 'Consolidated Report: Schema, relationships, formulas, pivots, landscape visuals & conclusion' },
     { id: 'code', label: 'Code', icon: <Code2 className="h-5 w-5" />, hint: 'Code studio: write, run and save DAX, Power Query (M), SQL and Python; English to code and back' },
   ];
-  const handleSwitchView = async (targetView: View) => {
-    if (useEdit.getState().active) useEdit.getState().commit('none');
-    useUi.getState().setPane(null);
-    if (view === targetView) return;
-    if (targetView === 'consolidated' && !hasReportContent(useStore.getState().wb)) { useStore.getState().toast(NO_REPORT_DATA, 'info'); return; }
-
-    if (targetView === 'report' || targetView === 'consolidated' || targetView === 'pivot' || targetView === 'data') {
-      const titles: Record<string, string> = {
-        report: 'Opening Analytics',
-        consolidated: 'Loading Consolidated Report',
-        pivot: 'Preparing Pivot Tables',
-        data: 'Loading Data Model & Relationships',
-      };
-      const stages: Record<string, string> = {
-        report: 'Initializing visual canvas, themes & analytical queries...',
-        consolidated: 'Compiling schema, metrics, pivots & visual layouts...',
-        pivot: 'Calculating multi-dimensional row & column summaries...',
-        data: 'Loading table schema, measures & relationships...',
-      };
-
-      useUi.getState().setLoading({
-        title: titles[targetView] || 'Loading View',
-        stage: stages[targetView] || 'Preparing workspace...',
-        done: 0.35,
-        note: 'Please wait while MeeBI prepares data and visual elements in the background.'
-      });
-
-      // Yield frame so browser renders the loading screen immediately
-      await nextFrame();
-      await new Promise(r => setTimeout(r, 60));
-
-      useStore.getState().setView(targetView);
-
-      useUi.getState().setLoading({
-        title: titles[targetView] || 'Loading View',
-        stage: 'Rendering charts, filters & responsive layouts...',
-        done: 0.9,
-      });
-
-      await nextFrame();
-      await new Promise(r => setTimeout(r, 60));
-      useUi.getState().setLoading(null);
-    } else {
-      useStore.getState().setView(targetView);
-    }
+  useShortcutVersion();
+  // Up and Down (Left and Right on a phone's bottom bar), Home and End move between the views
+  const navKeys = (e: ReactKeyboardEvent<HTMLElement>) => {
+    if (!['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
+    const btns = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('button[data-view]')];
+    const i = btns.indexOf(document.activeElement as HTMLButtonElement);
+    if (i < 0) return;
+    e.preventDefault();
+    const n = e.key === 'Home' ? 0 : e.key === 'End' ? btns.length - 1 : (i + (e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : -1) + btns.length) % btns.length;
+    btns[n].focus();
   };
-
   return (
-    <nav className="no-print flex h-[calc(3.5rem+env(safe-area-inset-bottom))] w-full shrink-0 flex-row items-center justify-around gap-1 border-t border-slate-200 bg-slate-50 px-[max(0.25rem,env(safe-area-inset-left))] pb-[env(safe-area-inset-bottom)] md:h-auto md:w-[68px] md:flex-col md:justify-start md:border-r md:border-t-0 md:px-0 md:py-2" aria-label="Views">
+    <nav id="views" onKeyDown={navKeys} className="no-print flex h-[calc(3.5rem+env(safe-area-inset-bottom))] w-full shrink-0 flex-row items-center justify-around gap-1 border-t border-slate-200 bg-slate-50 px-[max(0.25rem,env(safe-area-inset-left))] pb-[env(safe-area-inset-bottom)] md:h-auto md:w-[68px] md:flex-col md:justify-start md:border-r md:border-t-0 md:px-0 md:py-2" aria-label="Views">
       {items.map(it => (
-        <button type="button" key={it.id} title={it.id === 'consolidated' && !canReport ? 'Report: add some data first' : it.hint}
-          onClick={() => handleSwitchView(it.id)} aria-disabled={it.id === 'consolidated' && !canReport}
-          className={cx('relative flex w-16 flex-col items-center gap-0.5 rounded-lg py-1.5 text-[11px] md:w-14 md:py-2 font-medium transition-colors', view === it.id ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-200/70', it.id === 'consolidated' && !canReport && view !== it.id && 'opacity-40')}>
-          {it.icon}
+        <button type="button" key={it.id} data-view={it.id}
+          title={`${it.id === 'consolidated' && !canReport ? 'Report: add some data first' : it.hint}${shortcutLabel(`view:${it.id}`) ? ` (${shortcutLabel(`view:${it.id}`)})` : ''}`}
+          onClick={() => void switchView(it.id)} aria-disabled={it.id === 'consolidated' && !canReport}
+          aria-current={view === it.id ? 'page' : undefined} aria-keyshortcuts={ariaKeys(`view:${it.id}`)}
+          aria-label={`${it.label}${it.badge ? `, ${it.badge} ${({ data: 'table', pivot: 'pivot', report: 'dashboard' } as Record<string, string>)[it.id] ?? 'item'}${it.badge === 1 ? '' : 's'}` : ''}`}
+          className={cx('relative flex w-16 flex-col items-center gap-0.5 rounded-lg py-1.5 text-[11px] md:w-14 md:py-2 font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-1', view === it.id ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-200/70', it.id === 'consolidated' && !canReport && view !== it.id && 'opacity-40')}>
+          <span aria-hidden className="contents">{it.icon}</span>
           {it.label}
-          {!!it.badge && <span className={cx('absolute right-1 top-1 min-w-4 rounded-full px-1 text-[10px] leading-4', view === it.id ? 'bg-white/25 text-white' : 'bg-slate-200 text-slate-600')}>{it.badge}</span>}
+          {!!it.badge && <span aria-hidden className={cx('absolute right-1 top-1 min-w-4 rounded-full px-1 text-[10px] leading-4', view === it.id ? 'bg-white/25 text-white' : 'bg-slate-200 text-slate-600')}>{it.badge}</span>}
         </button>
       ))}
-      <button type="button" title="Keyboard shortcuts" onClick={() => useUi.getState().open('shortcuts')} className="hidden rounded-lg p-2 md:block text-slate-400 hover:bg-slate-200/70 hover:text-slate-700"><Keyboard className="h-4 w-4" /></button>
+      <button type="button" title={`Keyboard shortcuts${shortcutLabel('shortcuts') ? ` (${shortcutLabel('shortcuts')})` : ''}`} aria-label="Keyboard shortcuts" aria-keyshortcuts={ariaKeys('shortcuts')} onClick={() => useUi.getState().open('shortcuts')} className="hidden rounded-lg p-2 md:block text-slate-400 hover:bg-slate-200/70 hover:text-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"><Keyboard className="h-4 w-4" aria-hidden /></button>
     </nav>
   );
 }
@@ -97,11 +65,11 @@ export function Toasts() {
   return (
     <div className="no-print pointer-events-none fixed bottom-[calc(4rem+env(safe-area-inset-bottom))] left-4 right-4 z-[2000] flex flex-col gap-2 sm:left-auto sm:w-[380px] md:bottom-12" role="status" aria-live="polite">
       {toasts.map(t => (
-        <div key={t.id} className={cx('anim-toast pointer-events-auto flex items-start gap-2 rounded-lg border px-3 py-2.5 text-sm shadow-lg',
+        <div key={t.id} role={t.kind === 'error' ? 'alert' : undefined} className={cx('anim-toast pointer-events-auto flex items-start gap-2 rounded-lg border px-3 py-2.5 text-sm shadow-lg',
           t.kind === 'error' ? 'border-red-200 bg-red-50 text-red-800' : t.kind === 'success' ? 'border-emerald-200 bg-white text-slate-800' : 'border-slate-200 bg-white text-slate-800')}>
           {t.kind === 'error' ? <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" /> : t.kind === 'success' ? <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" /> : <Info className="mt-0.5 h-4 w-4 shrink-0 text-blue-600" />}
           <span className="flex-1">{t.msg}{t.action && <button type="button" onClick={() => { t.action!.run(); useStore.getState().dismissToast(t.id); }} className="ml-2 font-semibold text-blue-700 hover:underline">{t.action.label}</button>}</span>
-          <button type="button" onClick={() => useStore.getState().dismissToast(t.id)} className="text-slate-400 hover:text-slate-700" aria-label="Dismiss"><X className="h-3.5 w-3.5" /></button>
+          <button type="button" onClick={() => useStore.getState().dismissToast(t.id)} className="text-slate-400 hover:text-slate-700" aria-label="Dismiss message"><X className="h-3.5 w-3.5" /></button>
         </div>
       ))}
     </div>
@@ -258,7 +226,7 @@ export function StartScreen() {
                   onClick={async () => setRecent(await setPinned(r.id, !r.pinned))}>
                   {r.pinned ? <PinOff className="h-4 w-4" /> : <Pin className="h-4 w-4" />}
                 </button>
-                <button type="button" title="Remove from this browser" className="rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600 group-hover:opacity-100 md:opacity-0"
+                <button type="button" title="Remove from this browser" aria-label={`Remove ${r.name} from this browser`} className="rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600 group-hover:opacity-100 focus:opacity-100 focus-within:opacity-100 md:opacity-0"
                   onClick={async () => { if (await askConfirm(`Remove "${r.name}" from this browser? Files you saved are not affected.`)) { await forgetLocal(r.id); setRecent(await listRecent()); } }}>
                   <Trash2 className="h-4 w-4" />
                 </button>

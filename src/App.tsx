@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, type MouseEvent as ReactMouseEvent } from 'react';
 import { SpeedInsights } from '@vercel/speed-insights/react';
 import { Analytics } from '@vercel/analytics/react';
 import { useStore } from './store/store';
@@ -51,6 +51,24 @@ function SheetView() {
   );
 }
 
+const VIEW_LABEL: Record<string, string> = { sheet: 'Sheets', data: 'Data model', pivot: 'Pivot tables', report: 'Analytics', consolidated: 'Consolidated report', code: 'Code studio' };
+
+/** Links that only show when tabbed to, so a keyboard user can jump past the bars to the work. */
+function SkipLinks() {
+  const go = (e: ReactMouseEvent, sel: string) => {
+    e.preventDefault();
+    const el = document.querySelector<HTMLElement>(sel);
+    el?.focus();
+  };
+  const cls = 'sr-only focus:not-sr-only focus:fixed focus:left-2 focus:top-2 focus:z-[5000] focus:rounded-md focus:bg-blue-600 focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:text-white focus:shadow-lg';
+  return (
+    <>
+      <a href="#main" className={cls} onClick={e => go(e, '[aria-label="Spreadsheet grid"], [data-big-grid="1"], main#main')}>Skip to main content</a>
+      <a href="#views" className={cls} onClick={e => go(e, 'nav[aria-label="Views"] [aria-current="page"]')}>Skip to the views bar</a>
+    </>
+  );
+}
+
 function Workspace() {
   const view = useStore(s => s.view);
   useEffect(() => {
@@ -83,9 +101,8 @@ function Workspace() {
         }
       }
     };
-    // macro shortcuts and the command palette take priority (capture phase)
+    // macro shortcuts take priority over the sheet (capture phase); the app's own commands are in shell/appCommands
     const m = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'p') { e.preventDefault(); e.stopPropagation(); useUi.getState().open('palette'); return; }
       if (!(e.ctrlKey || e.metaKey || e.altKey) || ['Control', 'Shift', 'Alt', 'Meta'].includes(e.key)) return;
       const combo = [e.ctrlKey || e.metaKey ? 'Ctrl' : '', e.altKey ? 'Alt' : '', e.shiftKey ? 'Shift' : '', e.key.length === 1 ? e.key.toUpperCase() : e.key].filter(Boolean).join('+');
       const macro = useStore.getState().wb.macros?.find(x => x.shortcut === combo);
@@ -99,10 +116,11 @@ function Workspace() {
   }, []);
   return (
     <div className="flex h-full flex-col">
+      <SkipLinks />
       <TopBar />
       <div className="flex min-h-0 flex-1 flex-col-reverse md:flex-row">
         <NavRail />
-        <main className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <main id="main" tabIndex={-1} aria-label={VIEW_LABEL[view]} className="flex min-h-0 min-w-0 flex-1 flex-col focus:outline-none">
           {view === 'sheet' && <ViewErrorBoundary name="sheet"><SheetView /></ViewErrorBoundary>}
           {view === 'data' && <ViewErrorBoundary name="data"><DataView /></ViewErrorBoundary>}
           {view === 'pivot' && <ViewErrorBoundary name="pivot"><PivotView /></ViewErrorBoundary>}

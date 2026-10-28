@@ -3,7 +3,7 @@
 
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
-import type { SavedQuery } from '../../engine/queries';
+import type { SavedQuery, QuerySource } from '../../engine/queries';
 import type { Frame } from '../../engine/pipeline';
 import { newId } from '../../engine/address';
 import { frameFromDataset, runSavedQuery, type RunContext, type RunOutput, type RowsAfter } from '../../io/sources';
@@ -31,6 +31,32 @@ export const newQuery = (name: string, source: SavedQuery['source']): SavedQuery
 export function safeName(n: string): string {
   const x = n.replace(/[^A-Za-z0-9_ ]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
   return x ? (/^\d/.test(x) ? `Query ${x}` : x) : 'Query';
+}
+
+/**
+ * Point a file or folder query at the file again (after a reload, or when it moved). Keeps a
+ * handle where the browser allows, so later refreshes read it without asking. Null when cancelled.
+ */
+export async function locateSource(src: QuerySource): Promise<QuerySource | null> {
+  const { pickLocalFile, pickLocalFolder, pickWithInput } = await import('../../io/localFiles');
+  if (src.kind === 'file') {
+    const ext = src.fileName.match(/\.[a-z0-9]+$/i)?.[0];
+    let f = await pickLocalFile(ext ? [ext] : undefined);
+    if (f === undefined) f = (await pickWithInput({ accept: ext }))?.[0] ?? null;
+    if (!f) return null;
+    const { rememberFile } = await import('../../io/connectorSources');
+    rememberFile(f);
+    return { ...src, fileName: f.name };
+  }
+  if (src.kind === 'folder') {
+    const { rememberFolder, folderName } = await import('../../io/sources');
+    let r = await pickLocalFolder();
+    if (r === undefined) { const files = await pickWithInput({ folder: true }); r = files ? { name: folderName(files), files } : null; }
+    if (!r) return null;
+    rememberFolder(r.name, r.files);
+    return { ...src, folder: r.name, path: undefined };
+  }
+  return null;
 }
 
 export function openQueryEditor(q: SavedQuery, opts: { advanced?: boolean } = {}) { useUi.getState().open('queryEditor', { query: q, advanced: opts.advanced }); }

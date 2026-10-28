@@ -2,7 +2,7 @@
 // drill-through targets, small multiples, the play axis, the decomposition tree, bookmarks,
 // buttons and the selection pane.
 
-import type { Bookmark, ButtonAction, FieldRef, Report, ReportPage, Visual, VisualFilter, Value } from './types';
+import type { Bookmark, ButtonAction, FieldParameter, FieldRef, Report, ReportPage, Visual, VisualFilter, Value } from './types';
 import type { Model, CatKey } from './model';
 import { BLANK_KEY } from './model';
 import { runQuery, type QueryInput, type QueryResult, type QueryRow } from './query';
@@ -224,13 +224,21 @@ const reportWideSlicers = (report: Report, pageId: string) =>
   report.pages.filter(p => p.id !== pageId).flatMap(p => p.visuals.filter(v => v.type === 'slicer' && v.format.allPages));
 
 /** Capture a page as a bookmark: its slicers, visual filters, page filters, hidden visuals and selection. */
-export function captureBookmark(report: Report, pageId: string, name: string, id: string, selection?: Bookmark['selection']): Bookmark | null {
+export function captureBookmark(report: Report, pageId: string, name: string, id: string, selection?: Bookmark['selection'], fieldParams?: FieldParameter[]): Bookmark | null {
   const page = report.pages.find(p => p.id === pageId);
   if (!page) return null;
   const filters: Record<string, VisualFilter[]> = {};
   for (const v of [...page.visuals, ...reportWideSlicers(report, pageId)]) filters[v.id] = v.filters;
   const keep = selection && page.visuals.some(v => v.id === selection.visualId) ? selection : undefined;
-  return { id, name, pageId, filters, pageFilters: page.filters, hidden: page.visuals.filter(v => v.hidden).map(v => v.id), ...(keep ? { selection: keep } : {}) };
+  // field parameters the page uses: which field each one shows (Power BI keeps them as a slicer state)
+  const used = new Set(page.visuals.flatMap(v => [...v.category, ...v.values, ...(v.secondary ?? []), ...(v.series ? [v.series] : [])].map(f => f.param).filter(Boolean) as string[]));
+  const params = Object.fromEntries((fieldParams ?? []).filter(p => used.has(p.id)).map(p => [p.id, p.pick ?? 0]));
+  return {
+    id, name, pageId, filters, pageFilters: page.filters, hidden: page.visuals.filter(v => v.hidden).map(v => v.id),
+    ...(keep ? { selection: keep } : {}),
+    ...(report.filters?.length ? { reportFilters: report.filters } : {}),
+    ...(Object.keys(params).length ? { params } : {}),
+  };
 }
 
 /**
@@ -243,6 +251,7 @@ export function applyBookmark(report: Report, b: Bookmark): Report {
   const hidden = new Set(b.hidden);
   let out: Report = {
     ...report,
+    ...(b.reportFilters ? { filters: b.reportFilters } : {}),
     pages: report.pages.map(p => ({
       ...p,
       ...(p.id === b.pageId ? { filters: b.pageFilters } : {}),
@@ -255,6 +264,12 @@ export function applyBookmark(report: Report, b: Bookmark): Report {
   };
   for (const v of out.pages.find(p => p.id === b.pageId)!.visuals) if (v.type === 'slicer' && v.format.syncGroup) out = syncSlicers(out, v.id, v.filters);
   return out;
+}
+
+/** The field parameters with the picks a bookmark saved (the others are left as they are). */
+export function bookmarkParams(params: FieldParameter[] | undefined, b: Bookmark): FieldParameter[] | undefined {
+  if (!params || !b.params) return params;
+  return params.map(p => (b.params![p.id] !== undefined && b.params![p.id] < p.fields.length ? { ...p, pick: b.params![p.id] } : p));
 }
 
 /** Clear every slicer that filters a page: its own, synced ones elsewhere and report-wide ones. */

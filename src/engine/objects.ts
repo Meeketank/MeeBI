@@ -4,6 +4,7 @@
 import type { Range, ShapeKind, Sheet, SheetObject, Sparkline, Value } from './types';
 import { isError } from './types';
 import { serialToParts } from './values';
+import { parseRange } from './address';
 
 // ── shapes ──────────────────────────────────────────────────────────────
 
@@ -72,10 +73,10 @@ export function sparkValues(sp: Sparkline, value: (r: number, c: number) => Valu
   return out;
 }
 
-export interface SparkMark { x: number; y: number; w: number; h: number; v: number; kind: 'normal' | 'high' | 'low' | 'negative' }
+export interface SparkMark { x: number; y: number; w: number; h: number; v: number; kind: 'normal' | 'high' | 'low' | 'negative'; /** position in the values */ i: number }
 
 /** Geometry for a sparkline in a w × h box: a polyline path for Line, bars for Column and Win/Loss. */
-export function sparkGeometry(type: Sparkline['type'], vals: (number | null)[], w: number, h: number, pad = 2): { path?: string; marks: SparkMark[] } {
+export function sparkGeometry(type: Sparkline['type'], vals: (number | null)[], w: number, h: number, pad = 2): { path?: string; marks: SparkMark[]; /** y of the zero line, when the values cross zero */ zeroY?: number } {
   const nums = vals.filter((v): v is number => v !== null);
   if (!nums.length) return { marks: [] };
   const hi = Math.max(...nums), lo = Math.min(...nums);
@@ -93,15 +94,16 @@ export function sparkGeometry(type: Sparkline['type'], vals: (number | null)[], 
       if (v === null) { pen = false; return; }
       path += `${pen ? 'L' : 'M'}${xs(i).toFixed(1)},${ys(v).toFixed(1)} `;
       pen = true;
-      marks.push({ x: xs(i), y: ys(v), w: 0, h: 0, v, kind: kindOf(v) });
+      marks.push({ x: xs(i), y: ys(v), w: 0, h: 0, v, kind: kindOf(v), i });
     });
-    return { path: path.trim(), marks };
+    return { path: path.trim(), marks, zeroY: lo < 0 && hi > 0 ? ys(0) : undefined };
   }
   const bw = iw / n;
   const gap = Math.min(2, bw * 0.2);
   if (type === 'winloss') {
     return {
-      marks: vals.flatMap((v, i) => (v === null || v === 0 ? [] : [{ x: pad + i * bw + gap / 2, y: v > 0 ? pad : pad + ih / 2, w: bw - gap, h: ih / 2, v, kind: v < 0 ? 'negative' as const : kindOf(v) }])),
+      marks: vals.flatMap((v, i) => (v === null || v === 0 ? [] : [{ x: pad + i * bw + gap / 2, y: v > 0 ? pad : pad + ih / 2, w: bw - gap, h: ih / 2, v, kind: v < 0 ? 'negative' as const : kindOf(v), i }])),
+      zeroY: pad + ih / 2,
     };
   }
   const top = Math.max(hi, 0), bottom = Math.min(lo, 0);
@@ -111,8 +113,9 @@ export function sparkGeometry(type: Sparkline['type'], vals: (number | null)[], 
     marks: vals.flatMap((v, i) => {
       if (v === null) return [];
       const bh = Math.max(1, (Math.abs(v) / span) * ih);
-      return [{ x: pad + i * bw + gap / 2, y: v >= 0 ? zero - bh : zero, w: bw - gap, h: bh, v, kind: kindOf(v) }];
+      return [{ x: pad + i * bw + gap / 2, y: v >= 0 ? zero - bh : zero, w: bw - gap, h: bh, v, kind: kindOf(v), i }];
     }),
+    zeroY: lo < 0 && hi > 0 ? zero : undefined,
   };
 }
 
@@ -302,7 +305,8 @@ export function sparklineExtXml(sparks: Sparkline[], sheetRef: string, a1: (r: n
       sp.type === 'column' ? 'type="column"' : sp.type === 'winloss' ? 'type="stacked"' : '',
       'displayEmptyCellsAs="gap"',
       sp.high ? 'high="1"' : '', sp.low ? 'low="1"' : '', sp.markers ? 'markers="1"' : '',
-      sp.type !== 'line' || sp.high || sp.low ? 'negative="1"' : '',
+      sp.first ? 'first="1"' : '', sp.last ? 'last="1"' : '', sp.axis ? 'displayXAxis="1"' : '',
+      sp.type !== 'line' || sp.high || sp.low || sp.negative ? 'negative="1"' : '',
     ].filter(Boolean).join(' ');
     const ref = `${sheetRef}!${a1(sp.data.r1, sp.data.c1)}:${a1(sp.data.r2, sp.data.c2)}`;
     return `<x14:sparklineGroup ${attrs}>`
@@ -319,4 +323,38 @@ export function sparklineExtXml(sparks: Sparkline[], sheetRef: string, a1: (r: n
 export function addExtToWorksheetXml(xml: string, ext: string): string {
   if (/<extLst>/.test(xml)) return xml.replace(/<\/extLst>/, ext + '</extLst>');
   return xml.replace(/<\/worksheet>\s*$/, `<extLst>${ext}</extLst></worksheet>`);
+}
+
+/**
+ * Sparklines saved in an .xlsx worksheet (Excel's x14 sparkline extension) → MeeBI sparklines.
+ * Ones that read another sheet's cells are left out (a sparkline here draws cells of its own sheet).
+ */
+export function parseSparklines(sheetXml: string, sheetName: string, makeId: () => string): Sparkline[] {
+  const out: Sparkline[] = [];
+  if (!sheetXml.includes('sparklineGroup')) return out;
+  const unq = (t: string) => t.replace(/&apos;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+  for (const g of sheetXml.matchAll(/<(?:x14:)?sparklineGroup\b([^>]*)>([\s\S]*?)<\/(?:x14:)?sparklineGroup>/g)) {
+    const attrs = g[1], body = g[2];
+    const flag = (n: string) => new RegExp(`\\b${n}="(1|true)"`).test(attrs);
+    const kind = /\btype="([^"]+)"/.exec(attrs)?.[1];
+    const type: Sparkline['type'] = kind === 'column' ? 'column' : kind === 'stacked' ? 'winloss' : 'line';
+    const rgb = /<(?:x14:)?colorSeries\b[^>]*\brgb="([0-9A-Fa-f]{6,8})"/.exec(body)?.[1];
+    const color = rgb ? '#' + rgb.slice(-6).toLowerCase() : undefined;
+    for (const sp of body.matchAll(/<(?:x14:)?sparkline\b[^>]*>([\s\S]*?)<\/(?:x14:)?sparkline>/g)) {
+      const f = unq(/<xm:f>([\s\S]*?)<\/xm:f>/.exec(sp[1])?.[1] ?? '').trim();
+      const at = parseRange(unq(/<xm:sqref>([\s\S]*?)<\/xm:sqref>/.exec(sp[1])?.[1] ?? '').trim());
+      const bang = f.lastIndexOf('!');
+      const sheet = bang >= 0 ? f.slice(0, bang).replace(/^'|'$/g, '').replace(/''/g, "'") : sheetName;
+      const data = parseRange((bang >= 0 ? f.slice(bang + 1) : f).replace(/\$/g, ''));
+      if (!data || !at || sheet.toLowerCase() !== sheetName.toLowerCase()) continue;
+      out.push({
+        id: makeId(), type, data, at: { r: at.r1, c: at.c1 },
+        ...(color ? { color } : {}),
+        ...(flag('high') ? { high: true } : {}), ...(flag('low') ? { low: true } : {}), ...(flag('markers') ? { markers: true } : {}),
+        ...(flag('first') ? { first: true } : {}), ...(flag('last') ? { last: true } : {}),
+        ...(flag('negative') && type === 'line' ? { negative: true } : {}), ...(flag('displayXAxis') ? { axis: true } : {}),
+      });
+    }
+  }
+  return out;
 }

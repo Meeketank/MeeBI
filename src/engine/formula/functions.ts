@@ -13,7 +13,7 @@ import {
 } from '../values';
 import { formatValue } from '../format';
 import { Matrix, lift, scalar, err, cleanFloat, refToRange, evaluate, type FnImpl, type Result, type EvalContext } from './evaluator';
-import type { Node } from './parser';
+import { parse, type Node } from './parser';
 import { parseRange, colToLetters } from '../address';
 import { registerExtra } from './functions-extra';
 import { registerMore } from './functions-more';
@@ -842,8 +842,17 @@ def('INDIRECT', (nodes, ev, ctx) => {
   const bang = ref.lastIndexOf('!');
   const sheet = bang >= 0 ? ref.slice(0, bang).replace(/^'|'$/g, '').replace(/''/g, "'") : undefined;
   const rng = parseRange(bang >= 0 ? ref.slice(bang + 1) : ref);
-  if (!rng) return err('#REF!');
-  return ctx.range(sheet, rng);
+  if (rng) return ctx.range(sheet, rng);
+  // a table reference (INDIRECT("Sales[Units]")) or a defined name (INDIRECT(A2) where A2 holds "Fruits"),
+  // as dependent dropdowns use
+  if (bang < 0 && /^[A-Za-z_\\][\w.]*(\[.*\])?$/.test(ref.trim())) {
+    try {
+      const node = parse(ref.trim());
+      if (node.k === 'struct') return ctx.struct(node.st);
+      if (node.k === 'name') { const v = ctx.name(node.v); return v instanceof Matrix && v.origin ? v : err('#REF!'); }
+    } catch { /* not a reference */ }
+  }
+  return err('#REF!');
 });
 def('OFFSET', (nodes, ev, ctx) => {
   const base = nodes[0];
