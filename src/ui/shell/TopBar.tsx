@@ -12,6 +12,7 @@ import { finishRecording } from './recording';
 import { isDesktop } from '../../desktop';
 import { isHighContrast, setHighContrast } from './a11y';
 import { hasUnseenNews } from './whatsNew';
+import { formatCombo, shortcutLabel, ariaKeys, useShortcutVersion } from './shortcuts';
 
 export function TopBar() {
   const [news, setNews] = useState(hasUnseenNews);
@@ -23,6 +24,8 @@ export function TopBar() {
   const lastSavedAt = useStore(s => s.lastSavedAt);
   const [settings, setSettings] = useState(false);
   const s = useStore.getState;
+  useShortcutVersion();
+  const palKeys = shortcutLabel('palette');
 
   useEffect(() => {
     const save = () => saveWorkbookFile();
@@ -33,14 +36,14 @@ export function TopBar() {
   }, []);
 
   return (
-    <header className="flex h-12 shrink-0 items-center gap-1 border-b border-slate-200 bg-white px-2 sm:gap-2 sm:px-3">
-      <button type="button" onClick={() => s().closeWorkbook()} className="flex items-center gap-2 rounded-md px-1.5 py-1 hover:bg-slate-100" title="Home">
+    <header data-area="top" aria-label="Workbook bar" className="flex h-12 shrink-0 items-center gap-1 border-b border-slate-200 bg-white px-2 sm:gap-2 sm:px-3">
+      <button type="button" onClick={() => s().closeWorkbook()} className="flex items-center gap-2 rounded-md px-1.5 py-1 hover:bg-slate-100" title="Home" aria-label="Home: recent workbooks">
         <span className="flex h-7 w-7 items-center justify-center rounded-md bg-blue-600 text-white"><FileSpreadsheet className="h-4 w-4" /></span>
         <span className="hidden text-[15px] font-bold tracking-tight text-slate-900 sm:inline">MeeBI</span>
       </button>
       <Menu trigger={o => <MenuTrigger open={o} label="File" className="h-8 px-2 text-sm" />} items={[
         { label: 'New workbook', icon: <Plus className="h-4 w-4" />, onClick: () => s().newWorkbook() },
-        { label: 'Open…', icon: <FolderOpen className="h-4 w-4" />, shortcut: 'Ctrl+O', onClick: () => openAnyFile() },
+        { label: 'Open…', icon: <FolderOpen className="h-4 w-4" />, shortcut: formatCombo('Ctrl+O'), onClick: () => openAnyFile() },
         { label: 'Open sample workbook', icon: <Sparkles className="h-4 w-4" />, onClick: () => openSample() },
         { label: 'Home (recent workbooks)', icon: <Home className="h-4 w-4" />, onClick: () => s().closeWorkbook() },
         ...(!isDesktop() ? [{
@@ -53,7 +56,7 @@ export function TopBar() {
           }
         }] : []),
         { divider: true },
-        { label: 'Save as .meebi file…', icon: <Save className="h-4 w-4" />, shortcut: 'Ctrl+S', onClick: () => saveWorkbookFile() },
+        { label: 'Save as .meebi file…', icon: <Save className="h-4 w-4" />, shortcut: formatCombo('Ctrl+S'), onClick: () => saveWorkbookFile() },
         { label: 'Import data into this workbook…', icon: <Upload className="h-4 w-4" />, onClick: () => importIntoWorkbook() },
         { label: 'Paste data into sheet…', icon: <ClipboardPaste className="h-4 w-4" />, onClick: () => useUi.getState().open('pasteData') },
         { divider: true },
@@ -63,17 +66,17 @@ export function TopBar() {
         { label: 'Export sheet as CSV', icon: <FileDown className="h-4 w-4" />, onClick: () => exportCsvFile() },
         { label: 'Export dashboard to Power BI (.pbix)', icon: <Download className="h-4 w-4" />, onClick: () => exportPowerBiFile() },
         { label: 'Workbook documentation (all formulas in plain English)…', icon: <FileDown className="h-4 w-4" />, onClick: () => useUi.getState().open('workbookDoc') },
-        { label: 'Print active sheet data (Excel cells)…', icon: <Printer className="h-4 w-4" />, shortcut: 'Ctrl+P', onClick: () => useUi.getState().open('print') },
+        { label: 'Print active sheet data (Excel cells)…', icon: <Printer className="h-4 w-4" />, shortcut: formatCombo('Ctrl+P'), onClick: () => useUi.getState().open('print') },
         { label: 'Consolidated Report (Full Visuals & Analysis)…', icon: <FileText className="h-4 w-4 text-blue-600" />, onClick: () => s().setView('consolidated') },
         { divider: true },
         { label: 'Version history…', icon: <History className="h-4 w-4" />, onClick: () => useUi.getState().open('versions') },
         { label: 'Local Data Storage & Maintenance…', icon: <HardDrive className="h-4 w-4 text-violet-600" />, onClick: () => useUi.getState().open('maintenance') },
         { label: 'Workbook settings…', icon: <Settings className="h-4 w-4" />, onClick: () => setSettings(true) },
-        { label: 'Keyboard shortcuts', icon: <Keyboard className="h-4 w-4" />, onClick: () => useUi.getState().open('shortcuts') },
+        { label: 'Keyboard shortcuts', icon: <Keyboard className="h-4 w-4" />, shortcut: shortcutLabel('shortcuts'), onClick: () => useUi.getState().open('shortcuts') },
       ]} />
       <div className="mx-1 hidden h-5 w-px bg-slate-200 sm:block" />
-      <IconBtn label={canUndo ? `Undo ${undoLabel} (Ctrl+Z)` : 'Undo'} disabled={!canUndo} onClick={() => s().undo()}><Undo2 className="h-4 w-4" /></IconBtn>
-      <IconBtn label={canRedo ? `Redo ${redoLabel} (Ctrl+Y)` : 'Redo'} disabled={!canRedo} onClick={() => s().redo()}><Redo2 className="h-4 w-4" /></IconBtn>
+      <IconBtn label={canUndo ? `Undo ${undoLabel} (${formatCombo('Ctrl+Z')})` : 'Undo'} disabled={!canUndo} onClick={() => s().undo()}><Undo2 className="h-4 w-4" /></IconBtn>
+      <IconBtn label={canRedo ? `Redo ${redoLabel} (${formatCombo('Ctrl+Y')})` : 'Redo'} disabled={!canRedo} onClick={() => s().redo()}><Redo2 className="h-4 w-4" /></IconBtn>
       <div className="mx-1 hidden h-5 w-px bg-slate-200 sm:block" />
       <EditableText value={name} onChange={v => s().setWorkbookName(v)} className="min-w-0 max-w-[40vw] truncate text-sm font-medium text-slate-800" inputClassName="text-sm w-64" />
       <div className="flex-1" />
@@ -81,21 +84,21 @@ export function TopBar() {
       <AlertBell />
       <Menu align="end" trigger={o => <MenuTrigger open={o} label="Help" className="h-8 px-2 text-sm" icon={news ? <span className="h-1.5 w-1.5 rounded-full bg-blue-600" title="Something new: see What's new" /> : undefined} />} items={() => [
         { label: "What's new", icon: <Sparkles className="h-4 w-4" />, onClick: () => { setNews(false); useUi.getState().open('whatsNew'); } },
-        { label: 'Help centre', icon: <LifeBuoy className="h-4 w-4" />, onClick: () => useUi.getState().open('help') },
+        { label: 'Help centre', icon: <LifeBuoy className="h-4 w-4" />, shortcut: shortcutLabel('help'), onClick: () => useUi.getState().open('help') },
         { label: 'Storage, Updates & Maintenance', icon: <Wrench className="h-4 w-4 text-blue-600" />, onClick: () => useUi.getState().open('maintenance') },
         { label: 'Developer & SmartScreen Info', icon: <ShieldCheck className="h-4 w-4 text-emerald-600" />, onClick: () => useUi.getState().open('about') },
         { label: 'Guided tour', icon: <Compass className="h-4 w-4" />, onClick: () => useUi.getState().open('tour') },
-        { label: 'Keyboard shortcuts', icon: <Keyboard className="h-4 w-4" />, shortcut: 'F1', onClick: () => useUi.getState().open('shortcuts') },
-        { label: 'Undo history', icon: <History className="h-4 w-4" />, onClick: () => useUi.getState().open('history') },
+        { label: 'Keyboard shortcuts', icon: <Keyboard className="h-4 w-4" />, shortcut: shortcutLabel('shortcuts'), onClick: () => useUi.getState().open('shortcuts') },
+        { label: 'Undo history', icon: <History className="h-4 w-4" />, shortcut: shortcutLabel('history'), onClick: () => useUi.getState().open('history') },
         { divider: true },
         { label: 'Automations', icon: <Zap className="h-4 w-4" />, onClick: () => useUi.getState().open('automations') },
         { label: 'Model extras (hierarchies, roles, parameters)', icon: <Network className="h-4 w-4" />, onClick: () => useUi.getState().open('modelExtras') },
         { divider: true },
-        { label: 'High contrast', icon: <Contrast className="h-4 w-4" />, checked: isHighContrast(), onClick: () => setHighContrast(!isHighContrast()) },
+        { label: 'High contrast', icon: <Contrast className="h-4 w-4" />, shortcut: shortcutLabel('contrast'), checked: isHighContrast(), onClick: () => setHighContrast(!isHighContrast()) },
       ]} />
-      <button type="button" onClick={() => useUi.getState().open('palette')} title="Search anything, run any command, or ask about your data (Ctrl+Shift+P)" aria-label="Search or ask"
+      <button type="button" onClick={() => useUi.getState().open('palette')} title={`Search anything, run any command, or ask about your data${palKeys ? ` (${palKeys})` : ''}`} aria-label="Search or ask" aria-keyshortcuts={ariaKeys('palette')}
         className="flex shrink-0 items-center gap-2 rounded-full border border-slate-200 bg-slate-50 p-1.5 text-xs text-slate-500 transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 lg:min-w-[220px] lg:px-3 lg:py-1">
-        <Search className="h-3.5 w-3.5 text-blue-600" /><span className="hidden flex-1 text-left lg:inline">Search or ask…</span><kbd className="hidden rounded border border-slate-200 bg-white px-1 font-sans text-[10px] text-slate-400 xl:inline">Ctrl+Shift+P</kbd>
+        <Search className="h-3.5 w-3.5 text-blue-600" /><span className="hidden flex-1 text-left lg:inline">Search or ask…</span>{palKeys && <kbd aria-hidden className="hidden rounded border border-slate-200 bg-white px-1 font-sans text-[10px] text-slate-500 xl:inline">{palKeys}</kbd>}
       </button>
       <button type="button" onClick={() => useUi.getState().open('recommend')} title="Recommended dashboards" className="hidden shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-gradient-to-r from-blue-600 to-violet-600 px-3 py-1 text-xs font-medium text-white shadow-sm transition-transform hover:scale-[1.03] md:flex">
         <Wand2 className="h-3.5 w-3.5" />Auto-build dashboards
@@ -107,7 +110,7 @@ export function TopBar() {
         <button
           type="button"
           onClick={() => saveWorkbookFile()}
-          title="Export as .meebi: stores all dashboards, data, models and formulas (Ctrl+S)"
+          title={`Export as .meebi: stores all dashboards, data, models and formulas (${formatCombo('Ctrl+S')})`}
           aria-label="Export .meebi"
           className="inline-flex h-8 items-center gap-1.5 rounded-l-md bg-blue-600 px-2.5 text-xs font-semibold text-white shadow-sm hover:bg-blue-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 whitespace-nowrap"
         >

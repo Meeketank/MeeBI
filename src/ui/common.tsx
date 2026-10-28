@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import React, { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useFocusTrap, menuKeys, focusFirstItem } from './shell/a11y';
 import { createPortal } from 'react-dom';
 import { X, ChevronDown, ChevronRight, ChevronLeft, Check, AlertTriangle, GripHorizontal } from 'lucide-react';
@@ -182,8 +182,8 @@ export type MenuItem =
   | { header: string }
   | { label: string; icon?: ReactNode; shortcut?: string; onClick?: () => void; disabled?: boolean; checked?: boolean; danger?: boolean; submenu?: MenuItem[] };
 
-export function MenuList({ items, onClose, inline }: { items: MenuItem[]; onClose: () => void; inline?: boolean }) {
-  const [sub, setSub] = useState<{ idx: number; rect: AnchorRect } | null>(null);
+export function MenuList({ items, onClose, inline, onBack }: { items: MenuItem[]; onClose: () => void; inline?: boolean; onBack?: () => void }) {
+  const [sub, setSub] = useState<{ idx: number; rect: AnchorRect; el?: HTMLElement } | null>(null);
   const [openIdx, setOpenIdx] = useState<number | null>(null);
   const timer = useRef<number>(0);
   const keep = () => clearTimeout(timer.current);
@@ -214,7 +214,12 @@ export function MenuList({ items, onClose, inline }: { items: MenuItem[]; onClos
     );
   }
   return (
-    <div className="min-w-[200px] py-1 text-sm" role="menu" ref={focusFirstItem} onKeyDown={menuKeys} onMouseLeave={leave} onMouseEnter={keep}>
+    <div className="min-w-[200px] py-1 text-sm" role="menu" ref={focusFirstItem} onMouseLeave={leave} onMouseEnter={keep}
+      onKeyDown={e => {
+        // Left in a submenu goes back to the item that opened it
+        if (e.key === 'ArrowLeft' && onBack) { e.preventDefault(); e.stopPropagation(); onBack(); return; }
+        menuKeys(e);
+      }}>
       {items.map((it, i) => {
         if ('divider' in it) return <div key={i} className="my-1 border-t border-slate-100" />;
         if ('header' in it) return <div key={i} className="px-3 pt-2 pb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-400">{it.header}</div>;
@@ -223,7 +228,7 @@ export function MenuList({ items, onClose, inline }: { items: MenuItem[]; onClos
           <button key={i} type="button" role="menuitem" disabled={it.disabled} aria-haspopup={it.submenu ? 'menu' : undefined} aria-expanded={it.submenu ? open : undefined}
             onMouseEnter={e => { keep(); if (it.submenu) { const r = e.currentTarget.getBoundingClientRect(); setSub({ idx: i, rect: r }); } else setSub(null); }}
             onClick={e => { if (it.submenu) { const r = e.currentTarget.getBoundingClientRect(); setSub(open ? null : { idx: i, rect: r }); return; } it.onClick?.(); onClose(); }}
-            onKeyDown={e => { if (it.submenu && e.key === 'ArrowRight') { const r = e.currentTarget.getBoundingClientRect(); setSub({ idx: i, rect: r }); } }}
+            onKeyDown={e => { if (it.submenu && e.key === 'ArrowRight') { e.preventDefault(); const r = e.currentTarget.getBoundingClientRect(); setSub({ idx: i, rect: r, el: e.currentTarget }); } }}
             className={cx('flex w-full items-center gap-2.5 px-3 py-1.5 text-left transition-colors duration-100 hover:bg-slate-100 disabled:opacity-40 disabled:hover:bg-transparent', open && 'bg-slate-100', it.danger ? 'text-red-600' : 'text-slate-700')}>
             <span className="flex min-w-4 shrink-0 justify-center text-slate-500">{it.checked ? <Check className="h-3.5 w-3.5 text-blue-600" /> : it.icon}</span>
             <span className="flex-1">{it.label}</span>
@@ -231,7 +236,7 @@ export function MenuList({ items, onClose, inline }: { items: MenuItem[]; onClos
             {it.submenu && <ChevronRight className="h-3.5 w-3.5 text-slate-400" />}
             {open && (
               <Popover anchor={sub!.rect} placement="right" onClose={() => setSub(null)} onMouseEnter={keep} onMouseLeave={leave}>
-                <MenuList items={it.submenu!} onClose={onClose} />
+                <MenuList items={it.submenu!} onClose={onClose} onBack={() => { const el = sub?.el; setSub(null); el?.focus(); }} />
               </Popover>
             )}
           </button>
@@ -376,6 +381,7 @@ export function Modal({ title, onClose, children, footer, width = 480 }: { title
 
   const box = useRef<HTMLDivElement>(null);
   useFocusTrap(box);
+  const titleId = useId();
 
   return createPortal(
     <div
@@ -390,7 +396,7 @@ export function Modal({ title, onClose, children, footer, width = 480 }: { title
         ref={box}
         role="dialog"
         aria-modal="true"
-        aria-label={typeof title === 'string' ? title : undefined}
+        aria-labelledby={titleId}
         className={cx(
           'anim-rise flex max-h-[92dvh] w-full flex-col rounded-t-2xl bg-white shadow-2xl sm:max-h-[90vh] sm:rounded-xl border border-slate-200 transition-shadow',
           isDragging && 'shadow-[0_25px_50px_-12px_rgba(0,0,0,0.35)] select-none'
@@ -412,8 +418,8 @@ export function Modal({ title, onClose, children, footer, width = 480 }: { title
           )}
         >
           <div className="flex items-center gap-2 min-w-0 pr-2">
-            <GripHorizontal className="h-4 w-4 text-slate-400 shrink-0 hover:text-slate-600 transition-colors" />
-            <h2 className="text-base font-semibold text-slate-900 truncate">{title}</h2>
+            <GripHorizontal aria-hidden className="h-4 w-4 text-slate-400 shrink-0 hover:text-slate-600 transition-colors" />
+            <h2 id={titleId} className="text-base font-semibold text-slate-900 truncate">{title}</h2>
           </div>
           <div className="flex items-center gap-1 shrink-0" data-nodrag>
             {(offset.x !== 0 || offset.y !== 0) && (
@@ -431,6 +437,7 @@ export function Modal({ title, onClose, children, footer, width = 480 }: { title
               onClick={onClose}
               className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition-colors"
               aria-label="Close"
+              title="Close (Esc)"
             >
               <X className="h-4 w-4" />
             </button>
