@@ -1,3 +1,4 @@
+import { authorizeAIRequest } from '../src/engine/ai/serverGateway';
 import { AI_LIMITS } from '../src/engine/ai/protocol';
 
 export const config = { runtime: 'edge' };
@@ -9,6 +10,7 @@ const env=()=>(globalThis as {process?:{env?:Record<string,string|undefined>}}).
  * Caller must never treat the narrative as independent evidence.
  */
 export default async function handler(req:Request):Promise<Response>{
+  const denied=await authorizeAIRequest(req,50000);if(denied)return denied;
   if(req.method!=='POST')return json({error:'POST only'},405);
   try{
     const origin=req.headers.get('origin');
