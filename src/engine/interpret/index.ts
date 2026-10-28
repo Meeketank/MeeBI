@@ -168,6 +168,7 @@ function readBrief(text: string, schema: Schema, domain: ReadonlySet<string>, ou
     if (!subject && resolved.actions.some(needsTable)) {
       const home = tableFor(resolved.actions.find(needsTable)!, schema);
       if (home) { resolved.actions.unshift({ kind: 'load', source: home }); }
+      else if (schema.tables.length > 1) { const c = whichTable(step.said, schema); out.clarifications.push(c); out.readings.push({ said: step.said, intent: 'edit', meaning: c.question }); continue; }
     }
     for (const act of resolved.actions) {
       if (act.kind === 'load') subject = schema.table(act.source)?.name ?? act.source;
@@ -192,11 +193,15 @@ function readEdits(said: string, schema: Schema, out: Interpretation, single: bo
     }
     const r = resolveAction(s.action, schema, undefined);
     if ('clarify' in r) { out.clarifications.push(r.clarify); out.readings.push({ said: s.said, intent: 'edit', meaning: r.clarify.question }); continue; }
+    let asked = false;
     for (const a of r.actions) {
-      const home = !actions.some(x => x.kind === 'load') && needsTable(a) ? tableFor(a, schema) : undefined;
+      const loose = !actions.some(x => x.kind === 'load') && needsTable(a);
+      const home = loose ? tableFor(a, schema) : undefined;
+      if (loose && !home && schema.tables.length > 1) { const c = whichTable(s.said, schema); out.clarifications.push(c); out.readings.push({ said: s.said, intent: 'edit', meaning: c.question }); asked = true; break; }
       if (home) actions.push({ kind: 'load', source: home });
       actions.push(a);
     }
+    if (asked) continue;
   }
   if (actions.length) out.readings.push({ said, intent: 'edit', meaning: actions.map(describeAction).join('; '), actions });
 }
@@ -220,7 +225,26 @@ function tableFor(a: PrepAction, schema: Schema): string | undefined {
     const t = ref && schema.table(ref[1] ?? ref[2]);
     if (t) return t.name;
   }
-  return schema.tables.length === 1 ? schema.tables[0].name : schema.tables.filter(t => t.fields.some(f => f.kind === 'column')).sort((x, y) => y.rows - x.rows)[0]?.name;
+  if (schema.tables.length === 1) return schema.tables[0].name;
+  // several tables: the one holding every column the action names; never the largest by default
+  const named = actionColumns(a);
+  const fits = schema.tables.filter(t => t.fields.some(f => f.kind === 'column') && named.length > 0 && named.every(n => t.fields.some(f => f.name.toLowerCase() === n.toLowerCase())));
+  return fits.length === 1 ? fits[0].name : undefined;
+}
+function actionColumns(a: PrepAction): string[] {
+  const x = a as Record<string, unknown>;
+  const out: string[] = [];
+  for (const k of ['columns', 'levels', 'on']) {
+    const v = x[k];
+    if (typeof v === 'string') out.push(...v.split(/\s*,\s*/).filter(Boolean));
+    else if (Array.isArray(v)) out.push(...v.filter((s): s is string => typeof s === 'string'));
+  }
+  return out;
+}
+/** "Which table should I change?", with each table as a choice that names it. */
+function whichTable(said: string, schema: Schema): Clarification {
+  const ts = schema.tables.filter(t => t.fields.some(f => f.kind === 'column'));
+  return { question: `Which table should "${said}" change: ${list(ts.map(t => t.name))}?`, choices: ts.slice(0, 6).map(t => ({ label: t.name, ask: `load ${t.name}. ${said}` })) };
 }
 
 type Resolved = { actions: PrepAction[] } | { clarify: Clarification };

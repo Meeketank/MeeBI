@@ -136,6 +136,26 @@ export function readQuery(text: string, schema: Schema): QueryReading {
     k += cue.length - 1;
   }
   const negated = (start: number): boolean => negations.some(n => n.end <= start && start - n.end <= 6 && !toks.slice(n.end, start).some(t => SCOPE_END.has(t.w)));
+  // a table named outright: "online orders amount", "total amount in Store Orders", "from the billing table"
+  let namedTable: TableEntry | undefined;
+  if (schema.tables.length > 1) {
+    for (let k = 0; k < toks.length && !namedTable; k++) {
+      for (let len = Math.min(4, toks.length - k); len >= 1; len--) {
+        const span = toks.slice(k, k + len);
+        if (span.some(t => t.used)) continue;
+        const said = span.map(t => t.s).join(' ');
+        const t = schema.tables.find(x => tokenize(x.name).map(stem).join(' ') === said);
+        if (!t) continue;
+        // a one-word table name is also the thing counted ("how many orders"): only taken with "in", "from" or "table"
+        const marked = /^(?:in|from|of)$/.test(word(k - 1)) || /^(?:table|sheet|data)$/.test(word(k + len)) || len > 1;
+        if (!marked) continue;
+        namedTable = t;
+        use(k, k + len);
+        if (/^(?:table|sheet|data)$/.test(word(k + len))) toks[k + len].used = true;
+        break;
+      }
+    }
+  }
   // "blank", "missing", "empty": a condition on the column said next to it
   const blankWords = toks.filter(t => !t.used && BLANK_WORDS.has(t.w));
   blankWords.forEach(t => { t.used = true; });
@@ -158,9 +178,11 @@ export function readQuery(text: string, schema: Schema): QueryReading {
       const said = ws.join(' ');
       const values = schema.linkValue(ws);
       const content = ws.filter(w => !skippable(w) || /^(?:id|no|name|code|count|number)$/.test(w));
-      if (!content.length && !values.length) continue;
+      // a column called exactly what was said ("Amount", "Value") is that column, even when the word is a common one
+      const exact = schema.fields.filter(f => f.name.toLowerCase().replace(/[_\s]+/g, ' ') === said);
+      if (!content.length && !values.length && !exact.length) continue;
       // several words must all belong to one name ("sales by month" is not a column); one word must say something
-      const fields = content.length ? schema.link((len > 1 ? ws.filter(w => !STOP.has(w)) : content).map(stem), { min: len > 1 ? 0.78 : 0.7 }) : [];
+      const fields: Candidate[] = exact.length ? exact.map(f => ({ field: f, score: 1, form: said })) : content.length ? schema.link((len > 1 ? ws.filter(w => !STOP.has(w)) : content).map(stem), { min: len > 1 ? 0.78 : 0.7 }) : [];
       // a run of several words must be named in full: each word has to count
       const fieldOk = fields.length && (len === 1 || fields[0].score >= 0.85);
       const valueOk = values.length && values[0].score >= (len > 1 ? 0.97 : 0.8);
@@ -222,11 +244,30 @@ export function readQuery(text: string, schema: Schema): QueryReading {
     const t = tags[k];
     if (t.kind === 'field' && !named(t) && (otherNumbers || (counted && countAsked))) { for (let j = t.start; j < t.end; j++) toks[j].used = true; tags.splice(k, 1); }
   }
+  // the same column in several tables ("Amount" in Online Orders and Store Orders): the table named,
+  // else the one every other word points to, else asked
+  const soleTables = new Set(tags.flatMap(t => {
+    if (t.kind === 'value') return t.others.length ? [] : [t.field.table];
+    const top = t.cands.filter(x => x.score >= t.cands[0].score - 0.04);
+    return new Set(top.map(x => x.field.table)).size === 1 ? [top[0].field.table] : [];
+  }));
+  for (const t of tags) {
+    if (t.kind !== 'field') continue;
+    const top = t.cands.filter(x => x.score >= t.cands[0].score - 0.04);
+    const homes = [...new Set(top.map(x => x.field.table))];
+    if (homes.length < 2) continue;
+    const pick = namedTable && homes.includes(namedTable.name) ? namedTable.name : homes.filter(h => soleTables.has(h)).length === 1 ? homes.find(h => soleTables.has(h)) : undefined;
+    if (pick) { t.cands = [...t.cands.filter(x => x.field.table === pick), ...t.cands.filter(x => x.field.table !== pick)]; continue; }
+    if (top.every(x => x.field.name.toLowerCase() === top[0].field.name.toLowerCase()) || top.every(x => x.field.isId)) {
+      return { clarify: { question: `${top[0].field.name} is in ${list(homes, 'and')}. Which table should I use?`, choices: homes.slice(0, 4).map(h => ({ label: h, ask: `${text} in ${h}` })) } };
+    }
+  }
   // a tie between two columns is asked, never guessed
   for (const t of tags) {
     if (t.kind !== 'field') continue;
     const c = t.cands;
-    const near = c.filter(x => x.score >= c[0].score - 0.04 && x.field !== c[0].field);
+    // ties across tables were settled (or asked) above
+    const near = c.filter(x => x.score >= c[0].score - 0.04 && x.field !== c[0].field && x.field.table === c[0].field.table);
     if (!near.length) continue;
     const tied = [c[0], ...near];
     // the column whose value is also said ("annual billing": Billing Cycle = Annual)
@@ -258,10 +299,20 @@ export function readQuery(text: string, schema: Schema): QueryReading {
   const subjectHits: { table: TableEntry; at: number }[] = [];
   for (const t of toks) {
     if (t.used) continue;
-    const tb = schema.tables.find(x => x.subject.includes(t.s));
+    const all = schema.tables.filter(x => x.subject.includes(t.s));
+    // "how many orders" with Online Orders and Store Orders open: which orders is asked
+    if (all.length > 1 && !(namedTable && all.includes(namedTable)) && !all.some(x => soleTables.has(x.name))) return { clarify: { question: `"${t.w}" could be ${list(all.map(x => x.name), 'or')}. Which table should I use?`, choices: all.slice(0, 4).map(x => ({ label: x.name, ask: `${text} in ${x.name}` })) } };
+    const tb = all.length > 1 ? (namedTable && all.includes(namedTable) ? namedTable : all.find(x => soleTables.has(x.name))) : all[0];
     if (tb) { subjectHits.push({ table: tb, at: t.i }); tableVotes.set(tb.name, (tableVotes.get(tb.name) ?? 0) + 1); t.used = true; }
   }
-  const table = schema.tables.find(x => x.name === [...tableVotes.entries()].sort((a, b) => b[1] - a[1])[0]?.[0]) ?? (schema.tables.length === 1 ? schema.tables[0] : undefined);
+  if (namedTable) tableVotes.set(namedTable.name, (tableVotes.get(namedTable.name) ?? 0) + 100);
+  const ranked = [...tableVotes.entries()].sort((a, b) => b[1] - a[1]);
+  // two tables with the same claim on the request: asked, never the first or the largest picked
+  if (ranked.length > 1 && ranked[0][1] === ranked[1][1]) {
+    const tied = ranked.filter(r => r[1] === ranked[0][1]).map(r => r[0]);
+    return { clarify: { question: `This could be answered from ${list(tied, 'or')}. Which table should I use?`, choices: tied.slice(0, 4).map(n => ({ label: n, ask: `${text} in ${n}` })) } };
+  }
+  const table = schema.tables.find(x => x.name === ranked[0]?.[0]) ?? (namedTable ?? (schema.tables.length === 1 ? schema.tables[0] : undefined));
 
   const unknown = toks.filter(t => !t.used && !STOP.has(t.w) && !STRUCTURE.has(t.w) && !/^\d+(?:\.\d+)?$/.test(t.w) && !/^(?:than|wise|least|less|more|did|we|sold|sell|work|works|went|via|with|without|go|goes|have|got|bring|brings|earn|earns|are|is)$/.test(t.w));
   if (!table) {

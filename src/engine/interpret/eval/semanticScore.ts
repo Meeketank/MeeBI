@@ -21,7 +21,7 @@ function differs(e: SemanticExpect, r: Interpretation): string | null {
     return null;
   }
   if (e.intent === 'edit') {
-    const kinds = r.plan.steps.map(s => (s.kind === 'prepare' ? s.action.kind : s.kind));
+    const kinds: string[] = r.plan.steps.map(s => (s.kind === 'prepare' ? s.action.kind : s.kind));
     let at = -1;
     for (const k of e.order) { const i = kinds.indexOf(k, at + 1); if (i < 0) return `steps ${kinds.join(' → ')} lack ${k} after step ${at + 1}`; at = i; }
     if (e.table) { const chart = r.plan.steps.find(s => s.kind === 'chart' || s.kind === 'query'); if (!chart || !('query' in chart) || !same(chart.query.table, e.table)) return `query table is not ${e.table}`; }
