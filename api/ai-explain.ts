@@ -1,4 +1,4 @@
-import { authorizeAIRequest } from '../src/engine/ai/serverGateway';
+import { authorizeAIRequest, inferenceEndpoint } from '../src/engine/ai/serverGateway';
 import { AI_LIMITS } from '../src/engine/ai/protocol';
 
 export const config = { runtime: 'edge' };
@@ -17,7 +17,7 @@ export default async function handler(req:Request):Promise<Response>{
     if(origin&&new URL(origin).origin!==new URL(req.url).origin)return json({error:'Forbidden'},403);
   }catch{return json({error:'Invalid origin'},403);}
   const cfg=env();
-  if(!cfg.MEEBI_AI_ENDPOINT||!cfg.MEEBI_AI_MODEL)return json({status:'unavailable',reason:'Online AI not configured.'});
+  if(!cfg.MEEBI_AI_ENDPOINT||!cfg.MEEBI_AI_MODEL||!cfg.MEEBI_AI_TOKEN)return json({status:'unavailable',reason:'Online AI not configured.'});
   const cap=Number(req.headers.get('content-length')||0);
   if(cap>50000)return json({error:'Too large'},413);
   let input:unknown;
@@ -28,9 +28,7 @@ export default async function handler(req:Request):Promise<Response>{
     typeof p.evidence!=='string'||p.evidence.length>30000||
     !p.question.trim()||!p.evidence.trim())return json({error:'Invalid evidence or question'},400);
   let url:URL;
-  try{url=new URL(cfg.MEEBI_AI_ENDPOINT);if(url.protocol!=='https:'||url.username||url.password||url.search||url.hash)throw Error();
-    if(/^(localhost|127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|\[?::1\]?)/i.test(url.hostname))throw Error();
-  }catch{return json({error:'Invalid inference endpoint'},500);}
+  try{url=inferenceEndpoint(cfg.MEEBI_AI_ENDPOINT);}catch{return json({error:'Invalid inference endpoint'},500);}
   const ctl=new AbortController(), timer=setTimeout(()=>ctl.abort(),20000);
   try{
     const res=await fetch(url,{method:'POST',signal:ctl.signal,redirect:'error',
