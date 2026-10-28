@@ -5,6 +5,7 @@
 import { charsToPx, ptToPx } from './xlsxUnits';
 import { readCsvFast, typeKernelGrid, kernelCell, loadCsvKernel } from './csvKernel';
 import * as XLSX from 'xlsx';
+import { checkArchive } from '../security/limits';
 import type { TotalFn, Raw, Sheet, CellStyle, Range, Workbook, BorderSpec, DataValidation, ValidationRule, NamedRange, FillPattern, LineStyle } from '../engine/types';
 
 const PATTERN_NAMES = new Set(['gray125', 'gray0625', 'lightGray', 'mediumGray', 'darkGray', 'lightHorizontal', 'lightVertical', 'lightDown', 'lightUp', 'lightGrid', 'lightTrellis', 'darkHorizontal', 'darkVertical', 'darkDown', 'darkUp', 'darkGrid', 'darkTrellis']);
@@ -471,6 +472,8 @@ function collapseColumnStyles(sheet: Sheet) {
 }
 
 export function importSpreadsheet(buf: Uint8Array, dateOrder: 'dmy' | 'mdy' = 'dmy'): ImportResult {
+  // a crafted archive (a "zip bomb") is refused before anything is unpacked
+  checkArchive(buf);
   const warnings: string[] = [];
   const wb = XLSX.read(buf, { type: 'array', cellFormula: true, cellNF: true, cellStyles: true, cellDates: false, bookFiles: true, dense: false });
   const files = (wb as unknown as { files?: XlsxFiles }).files;

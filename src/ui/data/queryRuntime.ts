@@ -105,10 +105,18 @@ export async function loadQuery(q: SavedQuery): Promise<RunOutput> {
   return { ...out, frame, note: `Added ${out.frame.rows.length.toLocaleString()} new row${out.frame.rows.length === 1 ? '' : 's'} after ${plan.after.column} ${was}.` };
 }
 
+/** Connections saved in a workbook from a file run only once the person trusts it. */
+async function allowConnections(): Promise<boolean> {
+  const { confirmWorkbookCode } = await import('../../macros/runtime');
+  return confirmWorkbookCode('Refreshing its data connections');
+}
+
 export async function refreshQuery(id: string, quiet = false): Promise<boolean> {
   const s = useStore.getState();
   const q = s.wb.queries?.find(x => x.id === id);
   if (!q) return false;
+  // a workbook from a file: its connections were set up by someone else, so ask first
+  if (!quiet && !(await allowConnections())) return false;
   try {
     const out = await loadQuery(q);
     if (!quiet) s.toast(`Refreshed ${q.name}: ${out.frame.rows.length.toLocaleString()} rows.${out.note ? ` ${out.note}` : ''}`, out.note ? 'info' : 'success');
@@ -132,6 +140,7 @@ export async function refreshAll(): Promise<void> {
     s.toast('Nothing to refresh yet. Use Get data to connect a source; it refreshes only when you click Refresh.', 'info');
     return;
   }
+  if (!(await allowConnections())) return;
   const failed: string[] = [];
   let ok = 0;
   const done: string[] = [];

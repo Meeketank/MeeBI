@@ -8,6 +8,7 @@
 
 import { charsToPx, ptToPx } from './xlsxUnits';
 import JSZip from 'jszip';
+import { checkArchive } from '../security/limits';
 import type { Raw, Sheet, CellStyle, NamedRange } from '../engine/types';
 import { createSheet, sanitizeSheetName, uniqueName, DEFAULT_ROWS, DEFAULT_COLS } from '../engine/workbook';
 import { cellKey, parseRange } from '../engine/address';
@@ -110,6 +111,7 @@ const sameStyle = (a: CellStyle, b: CellStyle) => JSON.stringify(a) === JSON.str
  */
 export async function readBigXlsx(buf: Uint8Array, looks: (stylesXml: string | null) => (CellStyle | null)[], progress: Progress = () => undefined): Promise<FastResult | null> {
   progress(0.02, 'Opening the file');
+  checkArchive(buf);
   const zip = await JSZip.loadAsync(buf);
   if (zip.file('xl/vbaProject.bin')) return null;
   const text = async (path: string, span?: [number, number], label?: string): Promise<string | null> => {

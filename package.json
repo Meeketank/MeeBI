@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "test": "vitest run --testTimeout=20000",
     "typecheck": "tsc --noEmit",
+    "test:combined": "bash scripts/test-combined.sh",
     "train:language": "node scripts/train_language.js",
     "app": "tauri dev",
     "dist:win": "tauri build",

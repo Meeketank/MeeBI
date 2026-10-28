@@ -10,12 +10,13 @@ import { newId } from '../../engine/address';
 import { mergeImport, type ImportResult } from '../../io/importer';
 import { checkFormulas, withFormulaCheck, headline, attention } from '../../io/compat';
 import { importFileInBackground, ImportCancelled } from '../../io/importAsync';
-import { workbookFromFile, workbookToBlob } from '../../io/persist';
-import { exportXlsx, exportCsv, downloadBlob, structToA1 } from '../../io/exporter';
+import { workbookFromFile, workbookToBlob, PasswordNeeded } from '../../io/persist';
+import { exportXlsx, exportCsvReport, downloadBlob, structToA1 } from '../../io/exporter';
 import { exportXls } from '../../io/xlsxExtras';
 import { desktop } from '../../desktop';
 import { sampleWorkbook } from '../../io/sample';
-import { setMacrosEnabled } from '../../macros/runtime';
+import { markFromFile, activeContent, useTrust } from '../../security/trust';
+import { askPassword } from '../ask';
 import { buildPowerBiProject } from '../../io/powerbi';
 import { makeZip } from '../../io/zip';
 import { PALETTE } from '../report/visualData';
@@ -25,7 +26,7 @@ import { smartArtSvgParts } from '../../engine/smartart';
 import { cameraPicture, cameraSvgParts } from '../../engine/camera';
 import { displayText } from '../grid/geometry';
 import { nextFrame } from './Loading';
-import type { SheetObject, Sheet } from '../../engine/types';
+import type { SheetObject, Sheet, Workbook } from '../../engine/types';
 import { isError } from '../../engine/types';
 
 import { isBiFile, importBiFile } from '../../io/biImport';
@@ -59,16 +60,39 @@ function openInBigData(file: File, asNew: boolean): boolean {
   return true;
 }
 
+/**
+ * Read a .meebi file, asking for the password when it is encrypted (three tries).
+ * Null when the person cancels.
+ */
+export async function readWorkbookFile(file: Blob & { name?: string }): Promise<{ wb: Workbook; note?: string; encrypted?: boolean } | null> {
+  let password: string | undefined;
+  for (let attempt = 0; ; attempt++) {
+    try { return await workbookFromFile(file, password); }
+    catch (e) {
+      if (!(e instanceof PasswordNeeded) || attempt >= 3) throw e;
+      useUi.getState().setLoading(null);
+      const p = await askPassword(e.wrong ? 'Wrong password' : 'Encrypted workbook',
+        e.wrong ? 'That password did not open the file (or the file was changed after it was saved). Try again.' : `${file.name ?? 'This workbook'} is encrypted. Enter its password to open it.`,
+        { okLabel: 'Open' });
+      if (p === null) return null;
+      password = p;
+    }
+  }
+}
+
 export async function openFile(file: File) {
   const s = useStore.getState();
   try {
     if (isWorkbookFile(file.name)) {
       const big = file.size > 1_000_000;
       if (big) { useUi.getState().setLoading({ title: `Opening ${file.name}`, done: 0.1, stage: 'Unpacking the workbook' }); await nextFrame(); }
-      const { wb, note } = await workbookFromFile(file).finally(() => { if (big) useUi.getState().setLoading(null); });
-      setMacrosEnabled(!wb.macros?.length);
+      const opened = await readWorkbookFile(file).finally(() => { if (big) useUi.getState().setLoading(null); });
+      if (!opened) return;
+      const { wb, note } = opened;
+      // code and connections that came with the file stay off until the person trusts it
+      markFromFile(wb);
       s.openWorkbook(wb, note);
-      if (wb.macros?.length) s.toast('This workbook contains macros. They stay disabled until you choose to run one.', 'info');
+      if (activeContent(wb).length && useTrust.getState().restricted) s.toast('This workbook has macros, Python, automations or web connections. They stay off until you trust it (see the bar at the top).', 'info', undefined, 9000);
       return;
     }
     if (isBiFile(file.name)) {
@@ -173,9 +197,16 @@ export async function importIntoWorkbook(file?: File) {
 
 const safeName = (n: string) => n.replace(/[\\/:*?"<>|]+/g, '_').trim() || 'workbook';
 
-export async function saveWorkbookFile() {
+/** Save the workbook as a .meebi file. `encrypt`: ask for a password and encrypt the file with it. */
+export async function saveWorkbookFile(opts: { encrypt?: boolean } = {}) {
   const { wb, toast } = useStore.getState();
-  const blob = await workbookToBlob(wb);
+  let password: string | undefined;
+  if (opts.encrypt) {
+    const p = await askPassword('Save with a password', 'The file is encrypted with AES-256. Anyone opening it needs this password, and MeeBI cannot recover the file if the password is lost. The copy autosaved on this device is not encrypted.', { confirm: true, okLabel: 'Save' });
+    if (p === null) return;
+    password = p;
+  }
+  const blob = await workbookToBlob(wb, password);
   const name = `${safeName(wb.name)}.meebi`;
   const app = desktop();
   if (app) {
@@ -318,8 +349,9 @@ export function exportPowerBiFile(reportId?: string) {
 export function exportCsvFile() {
   const { wb, engine, activeSheetId } = useStore.getState();
   const sheet = wb.sheets.find(s => s.id === activeSheetId)!;
-  const csv = exportCsv(sheet, engine);
+  const { csv, guarded } = exportCsvReport(sheet, engine);
   downloadBlob(new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' }), `${safeName(wb.name)} - ${safeName(sheet.name)}.csv`);
+  if (guarded) useStore.getState().toast(`${guarded.toLocaleString()} cell${guarded === 1 ? '' : 's'} starting with = + - or @ got a leading ' so Excel and other apps show ${guarded === 1 ? 'it' : 'them'} as text instead of running ${guarded === 1 ? 'it' : 'them'} as a formula.`, 'info', { label: 'Change', run: () => useUi.getState().open('security') }, 9000);
 }
 
 export function openSample() {

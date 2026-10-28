@@ -801,7 +801,7 @@ export interface Workbook {
   protection?: WorkbookProtection;
   /** Paginated reports: printable multi-page tables and matrices (see engine/paginated.ts) */
   paginatedReports?: import('./paginated').PaginatedSpec[];
-  /** Custom multi-sheet cross-table formulas (exportable/importable via encrypted .tank) */
+  /** Custom multi-sheet cross-table formulas (exportable/importable as .tank files, encrypted when a password is given) */
   customFormulas?: CustomFormula[];
   /** What each imported file kept: one compatibility report per import (newest last) */
   importReports?: import('../io/compat').CompatReport[];

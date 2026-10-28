@@ -9,7 +9,8 @@ import { isError } from '../engine/types';
 import { newId, colToLetters, lettersToCol } from '../engine/address';
 import { describeAutomation, describeAction, type RunLogEntry } from '../engine/automation';
 import { dataBlock, matchHeaders } from './block';
-import { runMacro, workbookApi, areMacrosEnabled } from './runtime';
+import { runMacro, workbookApi } from './runtime';
+import { isRestricted } from '../security/trust';
 
 // Run log (kept while the app is open; the last run is saved with the automation)
 
@@ -158,7 +159,7 @@ async function runAction(a: AutomationAction, ctx: RunContext): Promise<string> 
       const { translateEnglish } = await import('./english');
       const p = translateEnglish(a.english, st().wb.sheets.map(x => x.name));
       if (!p.steps.length) throw new Error(`I could not follow "${a.english}"`);
-      const r = await runMacro({ name: 'Automation steps', code: p.code });
+      const r = await runMacro({ name: 'Automation steps', code: p.code }, { typed: true });
       if (!r.ok) throw new Error(r.error ?? 'The steps failed');
       return r.output.join(' ') || 'ran the steps';
     }
@@ -183,8 +184,8 @@ export function notify(message: string) {
 /** Run an automation's steps now. Every run is written to the log. */
 export async function runAutomation(a: Automation, ctx: RunContext): Promise<{ ok: boolean; message: string }> {
   const log = useAutomationLog.getState();
-  if (!areMacrosEnabled() && a.actions.some(x => x.kind === 'macro' || x.kind === 'refresh' || x.kind === 'steps')) {
-    const message = 'Paused: this workbook came from a file. Turn on its macros to let automations run.';
+  if (isRestricted() && a.actions.some(x => x.kind === 'macro' || x.kind === 'refresh' || x.kind === 'steps' || x.kind === 'export')) {
+    const message = 'Paused: this workbook came from a file. Trust it (the bar at the top, or Trust & security) to let its automations run.';
     log.add({ automation: a.id, name: a.name, at: Date.now(), ok: false, message });
     return { ok: false, message };
   }

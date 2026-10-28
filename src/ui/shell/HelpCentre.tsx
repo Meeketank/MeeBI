@@ -24,7 +24,7 @@ async function trySay(say: string) {
   const s = useStore.getState();
   const p = translateEnglish(say, s.wb.sheets.map(x => x.name));
   if (!p.steps.length) { useUi.getState().open('macros', { english: say }); return; }
-  const r = await runMacro({ name: say, code: p.code });
+  const r = await runMacro({ name: say, code: p.code }, { typed: true });
   if (!r.ok) s.toast(r.error ?? 'That did not work here', 'error');
 }
 

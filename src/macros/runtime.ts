@@ -19,6 +19,7 @@ import { useUi } from '../store/ui';
 import { nextFrame } from '../ui/shell/Loading';
 import { excelApi } from './excel-api';
 import { runPrepBrief } from '../store/prepBrief';
+import { isRestricted, useTrust, trustWorkbook, describeItems } from '../security/trust';
 
 /** What sheet.stat / sheet.statBy can work out: the usual five, plus median, mode, spread and more ("p90" is the 90th percentile). */
 export type StatFn = 'sum' | 'average' | 'count' | 'min' | 'max' | 'median' | 'mode' | 'stdev' | 'stdevp' | 'variance' | 'distinct' | 'range' | 'product' | 'geomean' | `p${number}`;
@@ -563,17 +564,34 @@ export function workbookApi() {
 // eslint-disable-next-line @typescript-eslint/no-empty-function
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor as new (...args: string[]) => (...a: unknown[]) => Promise<unknown>;
 
-let macrosEnabled = true;
-export const setMacrosEnabled = (b: boolean) => { macrosEnabled = b; };
-export const areMacrosEnabled = () => macrosEnabled;
+/**
+ * Before code saved in the workbook runs: a workbook from a file whose code is not trusted yet
+ * asks first, saying what the code can do. Trusting it is remembered for this exact code.
+ * Returns false when the person says no.
+ */
+export async function confirmWorkbookCode(what: string): Promise<boolean> {
+  if (!isRestricted()) return true;
+  const { items } = useTrust.getState();
+  const ok = await askConfirm('Trust this workbook?',
+    `This workbook came from a file and has code or connections someone else may have written (${items.length} item${items.length === 1 ? '' : 's'}). ${describeItems(items)} ${what} only runs if you trust where the file came from. Macros run with the same access as MeeBI itself.`,
+    { okLabel: 'Trust and run' });
+  if (!ok) return false;
+  trustWorkbook(useStore.getState().wb);
+  return true;
+}
 
-export async function runMacro(m: Pick<Macro, 'name' | 'code' | 'lang'>): Promise<MacroResult> {
+/** Kept for older callers: true when the open workbook's code may run. */
+export const areMacrosEnabled = () => !isRestricted();
+
+/**
+ * Run a macro. `typed`: the code was made just now from what the person typed or picked (an
+ * English command), not saved in the workbook, so it needs no trust prompt.
+ */
+export async function runMacro(m: Pick<Macro, 'name' | 'code' | 'lang'>, opts: { typed?: boolean } = {}): Promise<MacroResult> {
   const output: string[] = [];
   const t0 = performance.now();
-  if (!macrosEnabled) {
-    const ok = await askConfirm('Enable macros?', 'This workbook was opened from a file and contains macros. Macros run code in your browser, so only enable them if you trust where the file came from.', { okLabel: 'Enable macros' });
-    if (!ok) return { ok: false, output, error: 'Macros are disabled for this workbook.', ms: 0 };
-    macrosEnabled = true;
+  if (!opts.typed && !(await confirmWorkbookCode(m.lang === 'python' ? 'Its Python' : 'Its macros'))) {
+    return { ok: false, output, error: 'This workbook\'s code stays off until you trust it.', ms: 0 };
   }
   if (m.lang === 'python') return (await import('../python/run')).runPython(m);
   const store = useStore.getState();

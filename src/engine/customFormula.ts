@@ -1,10 +1,12 @@
 // Custom Cross-Sheet & Multi-Table Formula Engine for MeeBI
 // Supports custom formulas like =MyROI({sheet1[Cash], R}, {sheet2[Debt], R})
-// and confidential encrypted .tank binary container import/export.
+// and .tank formula files: password-encrypted (AES-GCM, format 2) or, without a password,
+// only scrambled so they aren't readable as text (format 1, not encryption).
 
 import type { CustomFormula, CustomFormulaFn, CustomFormulaParam, Workbook } from './types';
 import type { Model } from './model';
 import { colToLetters, lettersToCol } from './address';
+import { seal, unseal, isSealed, SealError } from '../security/seal';
 
 export interface ColumnMeta {
   colIndex: number;
@@ -136,9 +138,13 @@ export function findColumnMeta(
   };
 }
 
-/** Binary Magic Header for proprietary .tank files: \x89TANK\x01\xFE\xFD */
+/** Header of a scrambled (format 1) .tank file: \x89TANK\x01\xFE\xFD */
 export const TANK_MAGIC = new Uint8Array([0x89, 0x54, 0x41, 0x4E, 0x4B, 0x01, 0xFE, 0xFD]);
+/** Header of a password-encrypted (format 2) .tank file: \x89TANK\x02\xFE\xFD */
+export const TANK_MAGIC_V2 = new Uint8Array([0x89, 0x54, 0x41, 0x4E, 0x4B, 0x02, 0xFE, 0xFD]);
 
+// Format 1 only scrambles: this fixed key ships inside MeeBI, so anyone with MeeBI (or this
+// source code) can unscramble a format 1 file. It is kept so older files still open.
 const TANK_CIPHER_KEY = 'MEEBI_PROPRIETARY_TANK_SECURITY_DOMAIN_KEY_9981_CONFIDENTIAL_SYSTEM';
 
 /**
@@ -622,13 +628,14 @@ export function evaluateCustomFormula(
   return { success: true, values: results, rowCount: results.length, warning, formulaDesc };
 }
 
-// ── Confidential .tank Encrypted Binary Format ──────────────────────────────
+// ── .tank formula files ─────────────────────────────────────────────────
+// Format 2 (with a password): AES-256-GCM with a PBKDF2 key, see security/seal.ts. Without the
+// password nobody can read it, and any change to the file is detected.
+// Format 1 (no password): bytes are rotated and XOR-ed with a key built into MeeBI. That is
+// obfuscation, not encryption: it only stops the file reading as text in Notepad.
 
-/**
- * Scrambles and encrypts payload into non-printable / binary tokens.
- * Guaranteed: Zero plain English, Zero JSON tags, completely garbled in Notepad/Word.
- */
-function encryptToBinaryTank(jsonStr: string): Uint8Array {
+/** Scramble (format 1). Not encryption: the key is built into MeeBI. */
+function scrambleTank(jsonStr: string): Uint8Array {
   const encoder = new TextEncoder();
   const rawBytes = encoder.encode(jsonStr);
   const keyBytes = encoder.encode(TANK_CIPHER_KEY);
@@ -644,86 +651,105 @@ function encryptToBinaryTank(jsonStr: string): Uint8Array {
   out[10] = (len >> 8) & 0xff;
   out[11] = len & 0xff;
 
-  // Encrypt each byte: rotating XOR + bit inversion to shift strictly out of ASCII print range
+  // rotate left 3 bits, then XOR with the built-in key
   for (let i = 0; i < rawBytes.length; i++) {
     const k = keyBytes[i % keyBytes.length];
     const b = rawBytes[i];
-    // Rotate left by 3 bits, then XOR with key, then invert MSB to guarantee binary non-printable range
     const rotated = ((b << 3) | (b >> 5)) & 0xff;
-    const encrypted = (rotated ^ k ^ 0xaa) & 0xff;
-    out[12 + i] = encrypted;
+    out[12 + i] = (rotated ^ k ^ 0xaa) & 0xff;
   }
 
   return out;
 }
 
-/**
- * Decrypts a binary .tank buffer back to JSON string
- */
-function decryptBinaryTank(buffer: ArrayBuffer): string {
+/** Unscramble a format 1 .tank buffer back to its JSON text. */
+function unscrambleTank(buffer: ArrayBuffer): string {
   const bytes = new Uint8Array(buffer);
   if (bytes.length < TANK_MAGIC.length + 4) {
     throw new Error('Invalid .tank file: File is too small or corrupted.');
   }
 
-  // Verify magic bytes
   for (let i = 0; i < TANK_MAGIC.length; i++) {
     if (bytes[i] !== TANK_MAGIC[i]) {
-      throw new Error('Invalid .tank container: Header signature mismatch. File cannot be decrypted.');
+      throw new Error('Invalid .tank file: the header is not a MeeBI formula file.');
     }
   }
 
-  const len = (bytes[8] << 24) | (bytes[9] << 16) | (bytes[10] << 8) | bytes[11];
+  const len = ((bytes[8] << 24) | (bytes[9] << 16) | (bytes[10] << 8) | bytes[11]) >>> 0;
   if (bytes.length < 12 + len) {
-    throw new Error('Invalid .tank container: Truncated encrypted payload.');
+    throw new Error('Invalid .tank file: the file is cut short.');
   }
 
-  const encoder = new TextEncoder();
-  const keyBytes = encoder.encode(TANK_CIPHER_KEY);
+  const keyBytes = new TextEncoder().encode(TANK_CIPHER_KEY);
   const rawBytes = new Uint8Array(len);
-
   for (let i = 0; i < len; i++) {
     const k = keyBytes[i % keyBytes.length];
-    const encrypted = bytes[12 + i];
-    const unxor = (encrypted ^ k ^ 0xaa) & 0xff;
-    // Rotate right by 3 bits (inverse of rotate left 3)
-    const original = ((unxor >> 3) | (unxor << 5)) & 0xff;
-    rawBytes[i] = original;
+    const unxor = (bytes[12 + i] ^ k ^ 0xaa) & 0xff;
+    rawBytes[i] = ((unxor >> 3) | (unxor << 5)) & 0xff;
   }
 
-  const decoder = new TextDecoder();
-  return decoder.decode(rawBytes);
+  return new TextDecoder().decode(rawBytes);
 }
 
-/**
- * Exports all custom formulas to a confidential .tank binary Blob
- */
-export function exportTankBlob(formulas: CustomFormula[]): Blob {
-  const container = {
+function tankJson(formulas: CustomFormula[], encrypted: boolean): string {
+  return JSON.stringify({
     _domain: 'MeeBI-Proprietary-Tank-Domain',
-    version: 1,
+    version: encrypted ? 2 : 1,
     exportedAt: new Date().toISOString(),
     count: formulas.length,
     formulas,
-  };
-  const jsonStr = JSON.stringify(container);
-  const binaryBytes = encryptToBinaryTank(jsonStr);
-  const arrayBuffer = binaryBytes.buffer.slice(binaryBytes.byteOffset, binaryBytes.byteOffset + binaryBytes.byteLength) as ArrayBuffer;
-  return new Blob([arrayBuffer], { type: 'application/octet-stream' });
+  });
 }
 
+const toBlob = (b: Uint8Array) => new Blob([b.slice().buffer as ArrayBuffer], { type: 'application/octet-stream' });
+
 /**
- * Imports formulas from a .tank ArrayBuffer
+ * Formulas as a scrambled (format 1) .tank file, without a password. Not encryption: anyone with
+ * MeeBI can open it. Use exportEncryptedTank to keep formulas confidential.
  */
-export function importTankBuffer(buffer: ArrayBuffer): { success: boolean; formulas?: CustomFormula[]; error?: string } {
+export function exportTankBlob(formulas: CustomFormula[]): Blob {
+  return toBlob(scrambleTank(tankJson(formulas, false)));
+}
+
+/** Formulas as a password-encrypted (format 2) .tank file. */
+export async function exportEncryptedTank(formulas: CustomFormula[], password: string, rounds?: number): Promise<Blob> {
+  return toBlob(await seal(new TextEncoder().encode(tankJson(formulas, true)), password, 'formulas', { magic: TANK_MAGIC_V2, rounds }));
+}
+
+/** Does this .tank file need a password to open? */
+export function tankNeedsPassword(buffer: ArrayBuffer): boolean {
+  return isSealed(new Uint8Array(buffer), TANK_MAGIC_V2);
+}
+
+export interface TankImport { success: boolean; formulas?: CustomFormula[]; error?: string; encrypted?: boolean; needsPassword?: boolean; wrongPassword?: boolean }
+
+function formulasFrom(jsonStr: string, encrypted: boolean): TankImport {
+  const container = JSON.parse(jsonStr);
+  if (!container || !Array.isArray(container.formulas)) {
+    return { success: false, error: 'Invalid .tank structure: Missing formula definitions.' };
+  }
+  return { success: true, formulas: container.formulas, encrypted };
+}
+
+/** Read a scrambled (format 1) .tank file. An encrypted one answers needsPassword: use importTankFile. */
+export function importTankBuffer(buffer: ArrayBuffer): TankImport {
+  if (tankNeedsPassword(buffer)) return { success: false, needsPassword: true, encrypted: true, error: 'This .tank file is encrypted. Enter its password to open it.' };
   try {
-    const jsonStr = decryptBinaryTank(buffer);
-    const container = JSON.parse(jsonStr);
-    if (!container || !Array.isArray(container.formulas)) {
-      return { success: false, error: 'Invalid .tank structure: Missing formula definitions.' };
-    }
-    return { success: true, formulas: container.formulas };
+    return formulasFrom(unscrambleTank(buffer), false);
   } catch (err) {
-    return { success: false, error: (err as Error).message || 'Failed to decrypt .tank file.' };
+    return { success: false, error: (err as Error).message || 'Failed to read the .tank file.' };
+  }
+}
+
+/** Read any .tank file; an encrypted one needs its password. */
+export async function importTankFile(buffer: ArrayBuffer, password?: string): Promise<TankImport> {
+  if (!tankNeedsPassword(buffer)) return importTankBuffer(buffer);
+  if (!password) return { success: false, needsPassword: true, encrypted: true, error: 'This .tank file is encrypted. Enter its password to open it.' };
+  try {
+    const plain = await unseal(new Uint8Array(buffer), password, 'formulas', TANK_MAGIC_V2);
+    return formulasFrom(new TextDecoder().decode(plain), true);
+  } catch (err) {
+    const wrong = err instanceof SealError && err.reason === 'password';
+    return { success: false, encrypted: true, wrongPassword: wrong, error: (err as Error).message || 'Failed to open the .tank file.' };
   }
 }

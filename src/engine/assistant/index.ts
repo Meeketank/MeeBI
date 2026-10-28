@@ -7,7 +7,8 @@ import { normalizeLanguage } from '../languageInput';
 
 import { compositeIndex, bareChartQuestion, derivedColumnAsk, measureAsk, rateChartAsk, honourChart } from './askCommands';
 import type { Model } from '../model';
-import { answerQuestion, worked, agrees, figuresIn } from '../interpret/answer';
+import { answerQuestion, worked } from '../interpret/answer';
+import { checkAgainstReading, fromProofs, unchecked, workedOnce } from '../interpret/verify';
 import type { FieldRef, VisualFilter } from '../types';
 import { analyze, intentsOf } from '../analyst';
 import { CONCERN } from '../analyst/index';
@@ -80,7 +81,12 @@ export function converse(question: string, model: Model, ctx: AskContext = {}): 
   }
   const routed = route(asked, tidy, model, ctx, last);
   // nothing else answered: the shared reading answers it with its working shown, or asks which was meant
-  if (!routed) return pendingChoice || (last && isFollowUp(tidy, model)) ? null : answerQuestion(asked, model);
+  if (!routed) {
+    if (pendingChoice || (last && isFollowUp(tidy, model))) return null;
+    const own = answerQuestion(asked, model);
+    if (own && !own.choices) own.verification = workedOnce(own);
+    return own;
+  }
   // "show it as a pie chart" after a list: the chart is of the last answer's numbers
   const plan = (last?.plan && asksForGraphOf(tidy, model) ? last.plan : null) ?? readPlan(tidy, model);
   // a "concern" answer is the analyst's own story with its own charts: the words of the question are not a chart to draw
@@ -89,18 +95,28 @@ export function converse(question: string, model: Model, ctx: AskContext = {}): 
   const missing = notInData(tidy, plan, model);
   if (missing && !r.choices && !/^There is no /.test(r.text)) r.points = [`I could not find "${missing}" in this data, so this covers all of it.`, ...r.points];
   honourChart(asked, r, model);
-  if (!r.evidence && !r.choices) {
-    const own = (() => { try { return worked(asked, model); } catch { return null; } })();
-    if (own?.reply.evidence) {
-      // the working is shown only when the shared reading calculates the same figure the answer states
-      if (agrees(figuresIn(r.text), own.figures)) r.evidence = own.reply.evidence;
-    }
-  }
+  if (!r.choices) verify(r, asked, model);
   r.text = clean(r.text);
   r.points = r.points.map(clean);
   if (r.actions) r.actions = r.actions.map(clean);
   if (r.caveats) r.caveats = r.caveats.map(clean);
   return r;
+}
+
+/**
+ * Says which figures of the answer passed a check, which failed and which were not checked.
+ * The shared reading's working is shown only when it read the question the same way (table,
+ * metric, split, period and filters) and calculated the figure the answer states.
+ */
+function verify(r: Reply, asked: string, model: Model) {
+  const proofs = (r.analyst?.analyses ?? []).map(a => a.proof).filter((p): p is NonNullable<typeof p> => !!p);
+  if (proofs.length) { r.verification = fromProofs(proofs); return; }
+  if (r.evidence) { r.verification ??= workedOnce(r); return; }
+  const own = (() => { try { return worked(asked, model); } catch { return null; } })();
+  if (!own?.reply.evidence || own.reply.choices) { r.verification = unchecked(r); return; }
+  const c = checkAgainstReading(model, r, own);
+  if (c.match) r.evidence = own.reply.evidence;
+  r.verification = c.verification;
 }
 
 const NOT_A_VALUE = new Set('it this that them these those all everything data file sheet table time times year years month months week weeks day days quarter quarters today yesterday now total totals sum average each every one ones items things stuff business company us me you numbers values rows records last next previous current latest recent first second third top bottom best worst year-to-date ytd mtd qtd concern concerns problem problems issue issues risk risks worry worries weakness weaknesses attention improvement focus importance trouble'.split(' '));
@@ -176,11 +192,14 @@ function route(asked: string, q: string, model: Model, ctx: AskContext, last?: T
       const plan = readPlan(q, model);
       const s = plan && plan.found >= 1 && !(plan.op === 'value' && plan.assumedValue && !plan.filters.length) ? solvePlan(plan, model) : null;
       return {
-        text: `${s ? `${s.text} ` : ''}Here are the steps for that. Press "Run in Macros" to do them on your workbook${prog.problems.length ? ', after checking the notes below' : ''}.`,
+        // a part of the command that could not be read is said plainly: the steps do not cover it
+        text: `${s ? `${s.text} ` : ''}${prog.problems.length
+          ? `Here are ${prog.steps.length === 1 ? 'the step' : `the ${prog.steps.length} steps`} I could read. ${prog.problems.length === 1 ? 'One part of the request is' : `${prog.problems.length} parts of the request are`} not in them (see "Not done" below), so running them does only part of what you asked.`
+          : 'Here are the steps for that.'} Press "Run in Macros" to do them on your workbook.`,
         points: [
           ...(s ? s.points.filter(x => !/type the same sentence in Macros/.test(x)) : []),
           ...prog.steps.map((st, i) => `Step ${i + 1}: ${st.say}`),
-          ...prog.problems.map(p => `Note: ${p}`),
+          ...prog.problems.map(p => `Not done: ${p}`),
         ],
         ...(s?.visual ? { visual: s.visual } : {}),
         followUps: starters(model),
