@@ -400,7 +400,8 @@ export interface BigTableRef {
 
 /** One change to a big table's rows or columns (engine/bigEdits.ts). */
 export type BigEdit =
-  | { id: string; op: 'set'; rid: number; col: string; type: string; value: Raw; old: Raw }
+  /** one cell changed; `formula` is kept when a formula was typed (in the row's own [@Column] form when it reads only its row) */
+  | { id: string; op: 'set'; rid: number; col: string; type: string; value: Raw; old: Raw; formula?: string }
   | { id: string; op: 'delete'; rids: number[] }
   | { id: string; op: 'deleteWhere'; col: string; type: string; value: Raw; count: number }
   | { id: string; op: 'append'; rid: number; values: Raw[]; cols: string[]; types: string[] }
@@ -422,10 +423,11 @@ export type BigEdit =
   | { id: string; op: 'cells'; cells: BigCellChange[] }
   /** several rows added at the end at once (a paste past the last row) */
   | { id: string; op: 'appendRows'; rids: number[]; rows: Raw[][]; cols: string[]; types: string[] }
-  /** every value of a column set to one value (filling or clearing a whole column) */
-  | { id: string; op: 'fillColumn'; col: string; type: string; value: Raw };
+  /** every value of a column set to one value (filling or clearing a whole column), or worked out by a row formula for every row */
+  | { id: string; op: 'fillColumn'; col: string; type: string; value: Raw; formula?: string };
 
-export interface BigCellChange { rid: number; col: string; type: string; value: Raw; old: Raw }
+/** One cell of a block change; `formula` as on a 'set' step. */
+export interface BigCellChange { rid: number; col: string; type: string; value: Raw; old: Raw; formula?: string }
 
 export type BigTextFn = 'trim' | 'clean' | 'upper' | 'lower' | 'proper' | 'fillDown';
 

@@ -57,10 +57,13 @@ export function fitsType(v: Raw, type: string): boolean {
 export function editSql(view: string, e: BigEdit, cols?: string[]): string[] {
   const t = qi(view);
   switch (e.op) {
-    case 'set': return [`UPDATE ${t} SET ${qi(e.col)} = ${sqlLiteral(e.value, e.type)} WHERE ${RID} = ${e.rid}`];
-    case 'cells': return cellsSql(t, e.cells, 'value');
+    case 'set': return [`UPDATE ${t} SET ${qi(e.col)} = ${sqlLiteral(e.value, e.type)} WHERE ${RID} = ${e.rid}`, ...formulaCellSql(t, [e], cols)];
+    case 'cells': return [...cellsSql(t, e.cells, 'value'), ...formulaCellSql(t, e.cells, cols)];
     case 'appendRows': return e.rows.length ? [`INSERT INTO ${t} (${[...e.cols.map(qi), RID].join(', ')}) VALUES ${e.rows.map((r, k) => `(${[...e.types.map((ty, i) => sqlLiteral(r[i] ?? null, ty)), String(e.rids[k])].join(', ')})`).join(', ')}`] : [];
-    case 'fillColumn': return [`UPDATE ${t} SET ${qi(e.col)} = ${sqlLiteral(e.value, e.type)}`];
+    case 'fillColumn': {
+      const f = e.formula ? formulaToSql(e.formula, cols ?? []) : null;
+      return [f && 'sql' in f ? `UPDATE ${t} SET ${qi(e.col)} = TRY_CAST(${f.sql} AS ${e.type})` : `UPDATE ${t} SET ${qi(e.col)} = ${sqlLiteral(e.value, e.type)}`];
+    }
     case 'delete': return e.rids.length ? [`DELETE FROM ${t} WHERE ${RID} IN (${e.rids.join(',')})`] : [];
     case 'deleteWhere': return [`DELETE FROM ${t} WHERE ${whereEquals(e.col, e.type, e.value)}`];
     case 'append': return [`INSERT INTO ${t} (${[...e.cols.map(qi), RID].join(', ')}) VALUES (${[...e.values.map((v, i) => sqlLiteral(v, e.types[i])), String(e.rid)].join(', ')})`];
@@ -182,6 +185,39 @@ export function stepCountSql(view: string, e: BigEdit, cols: string[], rid = RID
     case 'dropBlankRows': return cols.length ? `SELECT COUNT(*) FROM ${t} WHERE ${blankRowSql(cols)}` : 'SELECT 0';
     default: return null;
   }
+}
+
+/**
+ * Cells given a formula that reads only its own row: DuckDB works the value out (the value kept
+ * in the step is what MeeBI showed when it was typed), so a fill down a million rows is one statement.
+ */
+function formulaCellSql(t: string, cells: readonly { rid: number; col: string; type: string; formula?: string }[], cols?: string[]): string[] {
+  if (!cols) return [];
+  const groups = new Map<string, { col: string; type: string; sql: string; rids: number[] }>();
+  for (const c of cells) {
+    if (!c.formula) continue;
+    const s = formulaToSql(c.formula, cols);
+    if (!('sql' in s) || s.refs.includes(c.col)) continue;
+    const k = `${c.col}\u0001${c.type}\u0001${s.sql}`;
+    const g = groups.get(k);
+    if (g) g.rids.push(c.rid); else groups.set(k, { col: c.col, type: c.type, sql: s.sql, rids: [c.rid] });
+  }
+  const out: string[] = [];
+  for (const g of groups.values()) for (let i = 0; i < g.rids.length; i += 5000) out.push(`UPDATE ${t} SET ${qi(g.col)} = TRY_CAST(${g.sql} AS ${g.type}) WHERE ${RID} IN (${g.rids.slice(i, i + 5000).join(',')})`);
+  return out;
+}
+
+/** The columns a big table had before its steps (the file's own columns), from the columns it has now. */
+export function baseColumns(ref: BigTableRef): string[] {
+  const cols = ref.columns.map(c => c.name);
+  const edits = ref.edits ?? [];
+  for (let i = edits.length - 1; i >= 0; i--) {
+    const e = edits[i];
+    if (e.op === 'addColumn') { const k = cols.lastIndexOf(e.name); if (k >= 0) cols.splice(k, 1); }
+    else if (e.op === 'renameColumn') { const k = cols.indexOf(e.to); if (k >= 0) cols[k] = e.from; }
+    else if (e.op === 'dropColumn') cols.push(e.name);
+  }
+  return cols;
 }
 
 /** Many cells set in one statement per column: the new values, or the old ones to take it back. */
@@ -458,6 +494,49 @@ export function formulaColumns(edits: readonly BigEdit[], base: string[]): Map<s
     } else if (e.op === 'transform' || e.op === 'replace' || e.op === 'retype') {
       // a formula column cleaned up or converted keeps its new values, as cells typed over do
       out.delete(e.col);
+    } else if (e.op === 'fillColumn') {
+      // a row formula filled down a whole column makes it a calculated column, as in an Excel table
+      const f = e.formula ? formulaToSql(e.formula, cols) : null;
+      if (f && 'sql' in f) out.set(e.col, { formula: e.formula!, refs: f.refs, type: e.type }); else out.delete(e.col);
+    }
+  }
+  return out;
+}
+
+/** A formula kept in one cell of a big table's data, as on a sheet. */
+export interface BigCellFormula { rid: number; col: string; type: string; formula: string }
+
+const cellKeyOf = (rid: number, col: string) => `${rid}\u0001${col}`;
+/** The key a cell formula is kept under in the map formulaCells gives. */
+export const bigCellKey = cellKeyOf;
+
+/**
+ * The formulas typed into cells of the data, after a list of steps: a value typed over one, a
+ * clean-up of its column or a whole-column fill takes it away; a renamed column keeps it.
+ */
+export function formulaCells(edits: readonly BigEdit[]): Map<string, BigCellFormula> {
+  const out = new Map<string, BigCellFormula>();
+  const put = (rid: number, col: string, type: string, formula: string | undefined) => {
+    const k = cellKeyOf(rid, col);
+    if (formula) out.set(k, { rid, col, type, formula }); else out.delete(k);
+  };
+  const dropCol = (col: string) => { for (const [k, v] of [...out]) if (v.col === col) out.delete(k); };
+  for (const e of edits) {
+    if (e.op === 'set') put(e.rid, e.col, e.type, e.formula);
+    else if (e.op === 'cells') for (const c of e.cells) put(c.rid, c.col, c.type, c.formula);
+    else if (e.op === 'fillColumn' || e.op === 'transform' || e.op === 'replace' || e.op === 'retype') dropCol(e.col);
+    else if (e.op === 'delete') { const gone = new Set(e.rids); for (const [k, v] of [...out]) if (gone.has(v.rid)) out.delete(k); }
+    else if (e.op === 'renameColumn') {
+      const rename = (f: string) => f.replace(/\[@?(?:\[([^\]]*)\]|([^\[\]]+))\]/g, (m, a?: string, b?: string) => ((a ?? b ?? '').trim().toLowerCase() === e.from.toLowerCase() ? `[@[${e.to}]]` : m));
+      for (const [k, v] of [...out]) {
+        const col = v.col === e.from ? e.to : v.col;
+        out.delete(k);
+        out.set(cellKeyOf(v.rid, col), { ...v, col, formula: rename(v.formula) });
+      }
+    } else if (e.op === 'dropColumn') {
+      dropCol(e.name);
+      // a formula that read the dropped column keeps the value it had
+      for (const [k, v] of [...out]) if (new RegExp(`\\[@?\\[?${e.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\]`, 'i').test(v.formula)) out.delete(k);
     }
   }
   return out;
@@ -472,6 +551,14 @@ export function recalcSql(view: string, edits: readonly BigEdit[], base: string[
     const s = formulaToSql(f.formula, cols);
     if ('sql' in s) out.push(`UPDATE ${qi(view)} SET ${qi(name)} = TRY_CAST(${s.sql} AS ${f.type})${rid === null ? '' : ` WHERE ${RID} = ${rid}`}`);
   }
+  // formulas typed into single cells that read their own row are worked out again too
+  const due = [...formulaCells(edits).values()].filter(f => {
+    if (rid !== null && f.rid !== rid) return false;
+    if (changed === null) return true;
+    const s = formulaToSql(f.formula, cols);
+    return 'sql' in s && s.refs.includes(changed);
+  });
+  out.push(...formulaCellSql(qi(view), due, cols));
   return out;
 }
 

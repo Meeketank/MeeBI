@@ -70,6 +70,48 @@ Above these sizes MeeBI keeps working but gets slow, and a browser tab can run o
 Opening a file in a background worker means an out-of-memory failure is reported instead of
 freezing the page (`src/io/importAsync.ts`).
 
+## Big tables (DuckDB): editing, keys and formulas
+
+A file over 80 MB (or a Parquet file) opens as a big table: the rows stay in DuckDB and only the
+rows on screen are read. The grid works as a sheet does: typing, F2, double-click, Enter/Tab,
+Ctrl+arrows, Ctrl+Home/End, Shift and Ctrl+Shift selection, Ctrl+A, Ctrl+C/X/V, Ctrl+Z/Y, Ctrl+D/R,
+Ctrl+Enter, the fill handle (drag, double-click), Delete, Ctrl+B/I/U and the number-format keys,
+Ctrl+F/H, Ctrl+G and the Name Box, Ctrl+Shift+L, F4 in a formula, Alt+= and column auto-fit.
+
+Measured 2026-10-28 in headless Chromium on the machine above, with a 14-column sales file
+(the same file repeated for 5,000,000 rows). Times are from the key press until the rows show.
+
+| Step | 1,000,000 rows (125 MB) | 5,000,000 rows (626 MB) |
+| --- | ---: | ---: |
+| Open the file | about 9 s | about 27 s |
+| Jump to the last row (Ctrl+Down, Name Box) and show it | under 0.4 s | 0.3 s |
+| Ctrl+D (or Ctrl+Enter) a row formula such as `=I2*J2` down the whole column | 0.9 s | 4.1 s |
+| Copy a whole column (Ctrl+C) | 9 s | 41 s (with progress) |
+| A total under the data, `=SUM(K2:K1000001)` | under 4 s | |
+| Reopen after a reload, with edits and formulas kept | 2.4 s | |
+
+How formulas behave on a big table:
+
+- A formula typed into a cell keeps the formula: the formula bar and F2 show it, and copy/paste,
+  Ctrl+D and the fill handle carry it. References to the cell's own row are written as the row's
+  columns (`=I2*J2` in row 2 becomes `=[@[Units Sold]]*[@[Unit Price]]`), as in an Excel table.
+  DuckDB works those out, and works them out again when the row changes.
+- Filled down a whole column, a row formula becomes a calculated column: one step over every row.
+- Formulas typed under the data (totals, `MAX`, `COUNTIFS` over whole columns) are worked out by
+  DuckDB over every row and again after each change.
+
+Known limits (each says so on screen when reached):
+
+- A formula in a data cell that reads other rows (`=I3-I2`, `=SUM(I2:I10)`) is worked out when it is
+  typed, filled or pasted, but not again when those other rows change. Excel would recalculate it.
+- Block changes that list each cell (paste, clear or fill of part of a column, fill with a series,
+  formulas that read other rows) go up to 200,000 rows at a time. Whole columns have no such limit.
+- Copy puts up to 5,000,000 cells on the clipboard (for example a million rows of five columns),
+  about 9 s per million rows. For more, CSV downloads every row.
+- How far it scales is set by the machine: DuckDB keeps the table compressed on this device's
+  storage, and a browser tab usually has 2 to 4 GB of memory. Tens of millions of rows have been
+  opened; trillions of rows are beyond any single computer and are not supported.
+
 ## Compatibility by area
 
 Status: **Tested** means there are tests that compare results with a reference (usually the value

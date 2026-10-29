@@ -18,7 +18,9 @@ import { formatValue } from '../../engine/format';
 import { addSheet, createTable, createWorkbook } from '../../engine/workbook';
 import { BIG_PREVIEW_ROWS, bigPage, bigCount, bigCsv, bigDistinct, formulaType, readyBig, type BigView } from '../../io/bigTables';
 import { downloadBlob } from '../../io/exporter';
-import { bigVersion, formulaToSql, stepCountSql, typeKind, type BigCriterion } from '../../engine/bigEdits';
+import { bigVersion, formulaToSql, stepCountSql, typeKind, formulaCells, formulaColumns, baseColumns, bigCellKey, type BigCriterion } from '../../engine/bigEdits';
+import { detectSeries } from '../../engine/fill';
+import { shiftFormula } from '../../engine/formula/parser';
 import { parseInput } from '../../engine/values';
 import { NOT_EDITABLE, changeBig, freeName, misfit, newRowId, transformBig } from './bigActions';
 import { SignatureHint, SuggestionList, useSuggestions, argNamesAt, type Suggestion } from '../grid/autocomplete';
@@ -66,6 +68,10 @@ const SPARE_COLS = 4;
 const MAX_FROZEN_ROWS = 30;
 /** The most rows a copy, paste, fill or clear of a block reads at once (whole columns have no limit). */
 const BLOCK_ROWS = 200_000;
+/** The most cells a copy puts on the clipboard (a million rows of five columns); beyond that, CSV download. */
+const COPY_CELLS = 5_000_000;
+/** Rows read from DuckDB at a time when a copy is longer than the screen. */
+const COPY_CHUNK = 100_000;
 
 const qid = (s: string) => '"' + s.replace(/"/g, '""') + '"';
 const tsvCell = (t: string) => (/[\t\n"]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t);
@@ -234,6 +240,12 @@ function pickFile(accept: string): Promise<File | null> {
 
 interface Page { rows: Raw[][]; rids: number[] }
 
+/** The formulas of the last block copied from a big table, so a paste in MeeBI keeps them (the clipboard holds values). */
+let copiedFormulas: { tableId: string; tsv: string; r1: number; c1: number; grid: (string | null)[][] } | null = null;
+
+/** A cell given a formula by a block change: its value, and the formula it keeps. */
+class WithFormula { constructor(readonly value: Raw, readonly formula: string) {} }
+
 export function BigTableView({ table, paneId = 'main' }: { table: Table; /** which part of a split window this is */ paneId?: string }) {
   const big = table.big!;
   // in a split window only the pane being worked in answers the ribbon, the formula bar and the keys
@@ -274,9 +286,14 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
   const rowDrag = useRef(false);
   // the format painter is armed by a click on the cells and lets go of its format when the mouse is released
   const painterArmed = useRef(false);
+  // the fill handle: the block it was dragged from, and the cell the pointer is over
+  const filling = useRef<{ r1: number; r2: number; c1: number; c2: number } | null>(null);
+  const [fillTo, setFillTo] = useState<{ pos: number; col: number } | null>(null);
+  const finishFill = useRef<(() => void) | null>(null);
   useEffect(() => {
     const up = () => {
       dragging.current = false; rowDrag.current = false; pointingDrag.current = false;
+      finishFill.current?.();
       if (painterArmed.current) { painterArmed.current = false; setTimeout(() => tools.current?.applyPainter(), 0); }
     };
     window.addEventListener('mouseup', up);
@@ -443,6 +460,7 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
       const font = fontOf(k);
       let w = measure(big.columns[k].name, 'bold 12px "Inter Variable", Inter, system-ui, sans-serif') + 44;
       for (const pg of pages.current.values()) for (const row of pg.rows) { const v = row?.[k]; if (v !== null && v !== undefined) w = Math.max(w, measure(show(v as Raw, k), font) + 20); }
+      w = Math.max(w, belowWidth(k, font));
       quick[table.c1 + k] = Math.min(800, Math.max(48, Math.ceil(w)));
     }
     apply(quick);
@@ -453,7 +471,7 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
       const col = big.columns[k], c = qid(col.name), t = qid(big.view);
       const st = styleOf(k);
       const font = `${st?.i ? 'italic ' : ''}${st?.b ? 'bold ' : ''}${st?.fs ? Math.round(st.fs * 1.1) : 12}px ${st?.ff ? `"${st.ff}", ` : ''}"Inter Variable", Inter, system-ui, sans-serif`;
-      let w = measure(col.name, 'bold 12px "Inter Variable", Inter, system-ui, sans-serif') + 44;
+      let w = Math.max(measure(col.name, 'bold 12px "Inter Variable", Inter, system-ui, sans-serif') + 44, belowWidth(k, font));
       try {
         const f = await queryFrame(`SELECT v FROM (SELECT ${c} AS v FROM ${t} WHERE ${c} IS NOT NULL ORDER BY length(CAST(${c} AS VARCHAR)) DESC LIMIT 40) UNION ALL SELECT max(${c}) FROM ${t} UNION ALL SELECT min(${c}) FROM ${t}`);
         for (const row of f.rows) if (row[0] !== null && row[0] !== undefined) w = Math.max(w, measure(show(row[0] as Raw, k), font) + 20);
@@ -461,6 +479,17 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
       widths[table.c1 + k] = Math.max(quick[table.c1 + k], Math.min(800, Math.max(48, Math.ceil(w))));
     }
     if (Object.keys(widths).some(c => widths[+c] !== quick[+c])) apply(widths);
+  };
+  /** The widest answer of the formulas typed under the data in a column (a total in bold, as shown). */
+  const belowWidth = (k: number, font: string): number => {
+    let w = 0;
+    for (const [key, v] of Object.entries(belowValsRef.current)) {
+      if (Number(key.split(':')[1]) !== k || v === null || v === undefined) continue;
+      const text = v instanceof CellError ? v.code : show(v as Raw, k);
+      // bold, with figures as wide as the cell shows them (tabular), and room to spare
+      w = Math.max(w, measure(text, /\bbold\b/.test(font) ? font : `bold ${font}`) + 28);
+    }
+    return w;
   };
   const startResize = (e: React.MouseEvent, j: number) => {
     e.preventDefault(); e.stopPropagation();
@@ -478,6 +507,43 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
   /** the sheet's row number of a record: the field names are the header row, records follow it */
   const sheetRow = (pos: number) => table.headerRow + 2 + pos;
   const rowAt = (pos: number) => { const pg = pages.current.get(Math.floor(pos / PAGE)); return pg ? { r: pg.rows[pos % PAGE] ?? null, rid: pg.rids[pos % PAGE] } : null; };
+  // formulas kept in cells of the data, and the columns worked out by a formula, as on a sheet
+  const cellFx = useMemo(() => formulaCells(big.edits ?? []), [big.edits]);
+  const colFx = useMemo(() => formulaColumns(big.edits ?? [], baseColumns(big)), [big.edits]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** The formula a cell of the data holds (its own, or its column's), or null for a plain value. */
+  const formulaAt = (pos: number, col: number): string | null => {
+    if (pos < 0 || pos >= total || col >= big.columns.length) return null;
+    const name = big.columns[col].name, at = rowAt(pos);
+    const own = at ? cellFx.get(bigCellKey(at.rid, name)) : undefined;
+    return own?.formula ?? colFx.get(name)?.formula ?? null;
+  };
+  /**
+   * A formula typed into a data cell, with references to its own row (I2 typed in row 2) written as
+   * the row's columns ([@[Units Sold]]), as an Excel table does. `live` when DuckDB can work it out
+   * for the row, so it follows the row's changes and fills down every row in one step.
+   */
+  const rowForm = (text: string, pos: number): { formula: string; live: boolean } => {
+    const own = sheetRow(pos);
+    const names = big.columns.map(c => c.name);
+    const f = text.split('"').map((part, k) => (k % 2 === 1 ? part : part.replace(/(^|[^A-Za-z0-9_!:$.\]])\$?([A-Za-z]{1,3})\$?(\d+)(?![:A-Za-z0-9_(\[])/g, (m, pre: string, cs: string, rs: string) => {
+      const j = lettersToCol(cs) - table.c1;
+      if (Number(rs) !== own || j < 0 || j >= names.length) return m;
+      return `${pre}[@[${names[j]}]]`;
+    }))).join('"');
+    return 'sql' in formulaToSql(f, names) ? { formula: f, live: true } : { formula: text, live: false };
+  };
+  /** Load the page a row is on (when it scrolled away) and give the row. */
+  const ensureRow = async (pos: number): Promise<{ r: Raw[] | null; rid: number } | null> => {
+    const have = rowAt(pos);
+    if (have?.r) return have;
+    if (pos < 0 || pos >= total) return null;
+    const p = Math.floor(pos / PAGE), g = gen.current;
+    const f = await bigPage(table, p * PAGE, PAGE, shown);
+    if (g !== gen.current) return rowAt(pos);
+    pages.current.set(p, { rows: f.rows, rids: f.rids });
+    bump(n => n + 1);
+    return rowAt(pos);
+  };
   const rows: { i: number; r: Raw[] | null }[] = [];
   for (let i = first; i < Math.min(span, first + visible); i++) rows.push({ i, r: i < total ? rowAt(i)?.r ?? null : null });
   // a column's look is kept on the table's sheet, so the Home tab's formats, fonts and colours apply here too
@@ -503,6 +569,8 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
   const below = big.below ?? {};
   const belowKey = (pos: number, col: number) => `${pos - total}:${col}`;
   const [belowVals, setBelowVals] = useState<Record<string, Raw | CellError>>({});
+  const belowValsRef = useRef(belowVals);
+  belowValsRef.current = belowVals;
   const belowDeps = `${big.rows}|${bigVersion(big)}|${big.columns.map(c => c.name).join('\u0001')}|${JSON.stringify(big.below ?? {})}`;
   useEffect(() => {
     let dead = false;
@@ -634,14 +702,23 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
       if (sheetPointer.zoomAt === here) { sheetPointer.zoomAt = null; sheetPointer.over = false; }
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  const scrollTo = (pos: number) => {
+  const scrollTo = (pos: number, col?: number) => {
     const el = box.current;
+    if (el && col !== undefined) scrollToCol(el, col);
     if (!el || pos < frozenRecs) return;
     const y0 = layout.offset(pos), y1 = y0 + layout.size(pos);
     let want: number;
     if (y0 < yTop) want = y0 - FH; else if (y1 > yTop + availH) want = y1 - availH - FH; else return;
     want = Math.max(0, Math.min(Math.max(0, scrollH - availH), want));
     el.scrollTop = scrollH > availH ? (want / (scrollH - availH)) * range : 0;
+  };
+  /** Bring a column into view sideways, past the frozen columns, as moving to a cell does on a sheet. */
+  const scrollToCol = (el: HTMLDivElement, col: number) => {
+    if (col < frozen || col >= nCols) return;
+    const sum = (n: number) => widths.slice(0, n).reduce((a, b) => a + b, 0);
+    const x0 = numW + sum(col), x1 = x0 + widths[col], fw = sum(frozen);
+    if (x0 < el.scrollLeft + numW + fw) el.scrollLeft = Math.max(0, x0 - numW - fw);
+    else if (x1 > el.scrollLeft + el.clientWidth) el.scrollLeft = x1 - el.clientWidth;
   };
   /** The next row up or down that is not hidden. */
   const stepRow = (pos: number, d: number) => {
@@ -653,13 +730,13 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
   };
   const go = (pos: number, col: number) => {
     const p = Math.max(0, Math.min(span - 1, pos)), c = Math.max(0, Math.min(nCols - 1, col));
-    setSel({ pos: p, col: c }); setCorner(null); setRowSel(null); scrollTo(p);
+    setSel({ pos: p, col: c }); setCorner(null); setRowSel(null); scrollTo(p, c);
   };
   // Shift+arrows and Shift+click grow the block from the active cell
   const extend = (pos: number, col: number) => {
     if (!sel) return go(pos, col);
     const p = Math.max(0, Math.min(span - 1, pos)), c = Math.max(0, Math.min(nCols - 1, col));
-    setCorner({ pos: p, col: c }); setRowSel(null); scrollTo(p);
+    setCorner({ pos: p, col: c }); setRowSel(null); scrollTo(p, c);
   };
   const selectColumns = (c1: number, c2: number) => {
     if (!total) return;
@@ -681,8 +758,9 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
     if (!canEdit) { if (locked) useStore.getState().toast('This sheet is protected. Unprotect it on the Review tab to change it.', 'info'); else if (open && !big.inMemory) useStore.getState().toast(NOT_EDITABLE(big.fileName), 'error'); return; }
     const blank = pos >= total || col >= big.columns.length;
     const r = pos < total ? rowAt(pos)?.r : null;
-    if (!r && !blank) return;
-    const t = text ?? (r && col < big.columns.length ? show(r[col] ?? null, col, pos) : pos >= total ? below[belowKey(pos, col)] ?? '' : '');
+    // the row's page is still being read (a jump to the far end): start once it is in, so no key is lost
+    if (!r && !blank) { void ensureRow(pos).then(at => { if (at?.r && !editingRef.current) startEdit(pos, col, text, typed); }); return; }
+    const t = text ?? (r && col < big.columns.length ? formulaAt(pos, col) ?? show(r[col] ?? null, col, pos) : pos >= total ? below[belowKey(pos, col)] ?? '' : '');
     setEditing({ pos, col, text: t, caret: t.length, typed });
     setAcIdx(0);
   };
@@ -717,8 +795,8 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
     setEditing(null);
     box.current?.focus();
     const newRow = pos >= total;
-    if (!newRow && !rowAt(pos)?.r) return;
     if (move) go(stepRow(pos, move), col);
+    if (!newRow && !(await ensureRow(pos))?.r) return;
     await applyText(pos, col, text);
   };
   /** Put text in a cell as typing it and pressing Enter would: a value, or a formula worked out for the row. */
@@ -727,7 +805,7 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
     if (text.length > 1 && text[0] === '=') text = normalizeFormula(text);
     const newRow = pos >= total;
     const newCol = col >= big.columns.length;
-    const at = newRow ? null : rowAt(pos);
+    const at = newRow ? null : await ensureRow(pos);
     if (!newRow && !at?.r) return;
     if ((newRow || newCol) && text.trim() === '') return;
     const toast = useStore.getState().toast;
@@ -782,8 +860,12 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
       return;
     }
     const old = newCol ? null : at!.r![col] ?? null;
-    if (!newCol && (value === old || show(value, col, pos) === show(old, col, pos) && typeKind(c.type) !== 'text')) return;
-    await changeBig(table.id, { op: 'set', rid: at!.rid, col: c.name, type: c.type, value, old }, `Edit ${c.name}`);
+    // the cell keeps the formula, as on a sheet: shown in the formula bar and worked out again when its row changes
+    const fx = formula ? rowForm(text, pos) : null;
+    const had = cellFx.get(bigCellKey(at!.rid, c.name))?.formula;
+    const same = value === old || show(value, col, pos) === show(old, col, pos) && typeKind(c.type) !== 'text';
+    if (!newCol && same && (fx?.formula ?? undefined) === had) return;
+    await changeBig(table.id, { op: 'set', rid: at!.rid, col: c.name, type: c.type, value, old, ...(fx ? { formula: fx.formula } : {}) }, `Edit ${c.name}`);
   };
   const addRow = async () => {
     const t = useStore.getState().wb.tables.find(x => x.id === table.id)!;
@@ -893,7 +975,7 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
   };
   /** Change the cells of a block in one step; `valueAt` gives a cell's new value (undefined: leave it). */
   const changeBlock = async (r1: number, r2: number, c1: number, c2: number, label: string,
-    valueAt: (k: number, j: number, old: Raw, all: Raw[][]) => Raw | CellError | undefined | Promise<Raw | CellError | undefined>) => {
+    valueAt: (k: number, j: number, old: Raw, all: Raw[][], rids: number[]) => Raw | CellError | WithFormula | undefined | Promise<Raw | CellError | WithFormula | undefined>) => {
     r2 = Math.min(r2, total - 1); c2 = Math.min(c2, big.columns.length - 1);
     if (r1 > r2 || c1 > c2 || tooMany(r2 - r1 + 1)) return;
     const toast = useStore.getState().toast;
@@ -906,14 +988,18 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
       for (let k = 0; k < all.length; k++) {
         for (let j = c1; j <= c2; j++) {
           const c = big.columns[j], old = all[k][j] ?? null;
-          let v = await valueAt(k, j, old, all);
-          if (v === undefined) continue;
-          if (v instanceof CellError) { toast(`Row ${(r1 + k + 1).toLocaleString()} gives ${v.code}${v.detail ? `: ${v.detail}` : ''}`, 'error'); return; }
+          const got = await valueAt(k, j, old, all, rids);
+          if (got === undefined) continue;
+          if (got instanceof CellError) { toast(`Row ${(r1 + k + 1).toLocaleString()} gives ${got.code}${got.detail ? `: ${got.detail}` : ''}`, 'error'); return; }
+          const formula = got instanceof WithFormula ? got.formula : undefined;
+          let v = got instanceof WithFormula ? got.value : got;
           if (typeKind(c.type) === 'text' && v !== null && typeof v !== 'string') v = String(v);
           const why = misfit(v, c);
           if (why) { toast(why, 'error'); return; }
           if (v !== old && invalid(v, j, r1 + k)) return;
-          if (v !== old) cells.push({ rid: rids[k], col: c.name, type: c.type, value: v, old });
+          // a formula kept in the cell before goes when a value replaces it
+          const had = cellFx.get(bigCellKey(rids[k], c.name))?.formula;
+          if (v !== old || formula !== had) cells.push({ rid: rids[k], col: c.name, type: c.type, value: v, old, ...(formula ? { formula } : {}) });
         }
       }
       if (cells.length) await changeBig(table.id, { op: 'cells', cells }, label);
@@ -925,16 +1011,97 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
     if (!rect || !canEdit) return;
     const formula = text.startsWith('=') && text.trim().length > 1;
     const c2 = Math.min(rect.c2, big.columns.length - 1);
-    if (wholeCols && !formula && total > BLOCK_ROWS) {
+    const at = sel ?? { pos: rect.r1, col: rect.c1 };
+    if (formula) {
+      if (text.length > 1) text = normalizeFormula(text);
+      const fx = rowForm(text, at.pos);
+      // a formula on the row's own columns over whole columns: one step that DuckDB works out for every row
+      if (fx.live && wholeCols) {
+        for (let j = rect.c1; j <= c2; j++) await fillColumnWith(j, null, fx.formula);
+        return;
+      }
+      if (fx.live) { await changeBlock(rect.r1, rect.r2, rect.c1, rect.c2, 'Fill cells', (_k, _j, old) => new WithFormula(old, fx.formula)); return; }
+      // other formulas move their references with each cell, as Ctrl+Enter does on a sheet
+      await changeBlock(rect.r1, rect.r2, rect.c1, rect.c2, 'Fill cells', async (k, j, _old, all) => {
+        const f = shiftFormula(text, rect.r1 + k - at.pos, j - at.col);
+        const v = await workOutCell(f, table, all[k], p => rowAt(p)?.r ?? null);
+        return v instanceof CellError ? v : new WithFormula(v, f);
+      });
+      return;
+    }
+    if (wholeCols && total > BLOCK_ROWS) {
       for (let j = rect.c1; j <= c2; j++) {
         const c = big.columns[j], v = asValue(text, c);
         const why = misfit(v, c);
         if (why) { useStore.getState().toast(why, 'error'); return; }
-        await changeBig(table.id, { op: 'fillColumn', col: c.name, type: c.type, value: v }, `Fill ${c.name}`);
+        await fillColumnWith(j, v);
       }
       return;
     }
-    await changeBlock(rect.r1, rect.r2, rect.c1, rect.c2, 'Fill cells', async (k, j, _old, all) => (formula ? workOutCell(text, table, all[k], p => rowAt(p)?.r ?? null) : asValue(text, big.columns[j])));
+    await changeBlock(rect.r1, rect.r2, rect.c1, rect.c2, 'Fill cells', (_k, j) => asValue(text, big.columns[j]));
+  };
+  /** Every row of a column set to one value, or worked out by a row formula (it becomes a calculated column). */
+  const fillColumnWith = async (j: number, value: Raw, formula?: string) => {
+    const c = big.columns[j];
+    const ui = useUi.getState();
+    if (formula) ui.setLoading({ title: `Filling ${c.name}`, done: 0.4, stage: `${total.toLocaleString()} rows in DuckDB` });
+    try { await changeBig(table.id, { op: 'fillColumn', col: c.name, type: c.type, value, ...(formula ? { formula } : {}) }, formula ? `Fill ${c.name} with ${formula}` : value === null ? `Clear ${c.name}` : `Fill ${c.name}`); }
+    finally { if (formula) ui.setLoading(null); }
+  };
+  /**
+   * Fill down from the source rows s1..s2 to row `to`, as the fill handle and Ctrl+D do on a sheet:
+   * formulas move with the row, one number or text is copied, and a run such as 1, 2 or Q1, Q2 goes on.
+   * From the first row to the last it is one step over every row, whatever the table's size.
+   */
+  const fillDown = async (s1: number, s2: number, c1: number, c2: number, to: number, series: boolean, label = 'Fill down') => {
+    if (!canEdit) return;
+    c2 = Math.min(c2, big.columns.length - 1); to = Math.min(to, total - 1);
+    if (to <= s2 || c1 > c2) return;
+    const src = await rowsIn(s1, s2);
+    const n = src.rows.length;
+    const forms = Array.from({ length: c2 - c1 + 1 }, (_, x) => src.rows.map((_r, k) => {
+      const f = formulaAt(s1 + k, c1 + x);
+      return f ? rowForm(f, s1 + k) : null;
+    }));
+    // the whole column from one source cell: one statement in DuckDB, so a million rows take a moment
+    if (s1 === 0 && n === 1 && to >= total - 1 && (to - s2 > BLOCK_ROWS || forms.every(fs => fs[0]?.live))) {
+      const ok = forms.every(fs => !fs[0] || fs[0].live);
+      if (!ok) { useStore.getState().toast(`A formula that reads other rows can be filled down up to ${BLOCK_ROWS.toLocaleString()} rows at a time. Use a formula on the row's own columns, such as =[@[Units Sold]]*[@[Unit Price]], to fill every row.`, 'error'); return; }
+      for (let j = c1; j <= c2; j++) await fillColumnWith(j, forms[j - c1][0] ? null : src.rows[0][j] ?? null, forms[j - c1][0]?.formula);
+      return;
+    }
+    const runs = Array.from({ length: c2 - c1 + 1 }, (_, x) => (series && forms[x].every(f => !f) ? detectSeries(src.rows.map(r => r[c1 + x] ?? null)) : null));
+    await changeBlock(s2 + 1, to, c1, c2, label, async (k, j, old, all) => {
+      const x = j - c1, from = k % n, f = forms[x][from];
+      if (f?.live) return new WithFormula(old, f.formula);
+      if (f) {
+        const moved = shiftFormula(f.formula, s2 + 1 + k - (s1 + from), 0);
+        const v = await workOutCell(moved, table, all[k], p => rowAt(p)?.r ?? null);
+        return v instanceof CellError ? v : new WithFormula(v, moved);
+      }
+      const run = runs[x];
+      return run ? run(k) : src.rows[from][j] ?? null;
+    });
+  };
+  /** Fill right from the source columns s1..s2 to column `to`, in rows r1..r2 (Ctrl+R and the fill handle). */
+  const fillRight = async (r1: number, r2: number, s1: number, s2: number, to: number, series: boolean, label = 'Fill right') => {
+    if (!canEdit) return;
+    to = Math.min(to, big.columns.length - 1);
+    if (to <= s2) return;
+    const w = s2 - s1 + 1;
+    await changeBlock(r1, r2, s2 + 1, to, label, async (k, j, _old, all) => {
+      const from = s1 + ((j - s2 - 1) % w);
+      const f = formulaAt(r1 + k, from);
+      if (f) {
+        const fx = rowForm(f, r1 + k);
+        if (fx.live) return new WithFormula(all[k][j] ?? null, fx.formula);
+        const moved = shiftFormula(f, 0, j - from);
+        const v = await workOutCell(moved, table, all[k], p => rowAt(p)?.r ?? null);
+        return v instanceof CellError ? v : new WithFormula(v, moved);
+      }
+      const run = series ? detectSeries(all[k].slice(s1, s2 + 1)) : null;
+      return run ? run(j - s2 - 1) : all[k][from] ?? null;
+    });
   };
   const clearBlock = async () => {
     if (!rect || !canEdit) return;
@@ -951,24 +1118,88 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
     await changeBlock(rect.r1, rect.r2, rect.c1, rect.c2, multi ? 'Clear cells' : `Clear ${big.columns[rect.c1]?.name ?? ''}`, () => null);
   };
   /** Ctrl+D copies the block's top row down it; Ctrl+R copies its left column across. */
+  /** Where a fill handle drag reaches: further down, or else further right, from the block. */
+  const fillReach = (b: { r1: number; r2: number; c1: number; c2: number }, to: { pos: number; col: number } | null) => {
+    if (!to) return null;
+    const dr = to.pos - b.r2, dc = to.col - b.c2;
+    if (dr > 0 && dr >= dc) return { r1: b.r1, r2: Math.min(to.pos, total - 1), c1: b.c1, c2: b.c2, down: true };
+    if (dc > 0) return { r1: b.r1, r2: b.r2, c1: b.c1, c2: Math.min(to.col, big.columns.length - 1), down: false };
+    return null;
+  };
+  finishFill.current = () => {
+    const b = filling.current;
+    if (!b) return;
+    filling.current = null;
+    const reach = fillReach(b, fillTo);
+    setFillTo(null);
+    if (!reach) return;
+    setCorner({ pos: reach.r2, col: reach.c2 });
+    if (reach.down) void fillDown(b.r1, b.r2, b.c1, b.c2, reach.r2, true, 'Auto Fill');
+    else void fillRight(b.r1, b.r2, b.c1, b.c2, reach.c2, true, 'Auto Fill');
+  };
+  const startFill = (e: React.MouseEvent) => {
+    if (e.button !== 0 || !rect) return;
+    e.preventDefault(); e.stopPropagation();
+    filling.current = { r1: rect.r1, r2: Math.min(rect.r2, total - 1), c1: rect.c1, c2: Math.min(rect.c2, big.columns.length - 1) };
+    setFillTo({ pos: rect.r2, col: rect.c2 });
+  };
+  /** Double-clicking the fill handle fills the block down to the last row, as on a sheet. */
+  const fillToEnd = (e: React.MouseEvent) => {
+    e.preventDefault(); e.stopPropagation();
+    filling.current = null; setFillTo(null);
+    if (!rect) return;
+    const r2 = Math.min(rect.r2, total - 1);
+    setCorner({ pos: total - 1, col: rect.c2 });
+    void fillDown(rect.r1, r2, rect.c1, rect.c2, total - 1, true, 'Auto Fill');
+  };
   const fillFrom = (down: boolean) => {
     if (!rect || !canEdit) return;
-    if (down) void changeBlock(rect.r1, rect.r2, rect.c1, rect.c2, 'Fill down', (k, j, _o, all) => (k === 0 ? undefined : all[0][j] ?? null));
-    else void changeBlock(rect.r1, rect.r2, rect.c1, rect.c2, 'Fill right', (k, j, _o, all) => (j === rect.c1 ? undefined : all[k][rect.c1] ?? null));
+    if (down) void fillDown(rect.r1, rect.r1, rect.c1, rect.c2, rect.r2, false);
+    else void fillRight(rect.r1, Math.min(rect.r2, total - 1), rect.c1, rect.c1, rect.c2, false);
+  };
+  /** The rows lo..hi as tab-separated text, read from DuckDB a chunk at a time (with progress) when long. */
+  const rowsTsv = async (lo: number, hi: number, c1: number, c2: number, head?: string): Promise<string | null> => {
+    const n = hi - lo + 1, w = c2 - c1 + 1;
+    if (n * w > COPY_CELLS) {
+      useStore.getState().toast(`That is ${(n * w).toLocaleString()} cells. Copy up to ${COPY_CELLS.toLocaleString()} cells at a time (a million rows of five columns), or use CSV to download every row.`, 'error');
+      return null;
+    }
+    const ui = useUi.getState();
+    const long = n > COPY_CHUNK;
+    const out: string[] = head ? [head] : [];
+    // formulas in the block go with it for a paste in MeeBI (column formulas and formulas typed in cells)
+    const names = big.columns.slice(c1, c2 + 1).map(c => c.name);
+    const anyFx = !head && n <= BLOCK_ROWS && (cellFx.size > 0 || names.some(nm => colFx.has(nm)));
+    const grid: (string | null)[][] = [];
+    let hasFx = false;
+    try {
+      for (let a = lo; a <= hi; a += COPY_CHUNK) {
+        const b = Math.min(hi, a + COPY_CHUNK - 1);
+        if (long) ui.setLoading({ title: 'Copying', done: (a - lo) / n, stage: `${(a - lo).toLocaleString()} of ${n.toLocaleString()} rows` });
+        const { rows: part, rids } = await rowsIn(a, b);
+        for (let i = 0; i < part.length; i++) {
+          out.push(part[i].slice(c1, c2 + 1).map((v, k) => tsvCell(show(v, c1 + k, a + i))).join('\t'));
+          if (anyFx) {
+            const fs = names.map(nm => cellFx.get(bigCellKey(rids[i], nm))?.formula ?? colFx.get(nm)?.formula ?? null);
+            if (fs.some(Boolean)) hasFx = true;
+            grid.push(fs);
+          }
+        }
+      }
+    } finally { if (long) ui.setLoading(null); }
+    const tsv = out.join('\n');
+    copiedFormulas = hasFx ? { tableId: table.id, tsv, r1: lo, c1, grid } : null;
+    return tsv;
   };
   const blockTsv = async (): Promise<string | null> => {
     if (rowSel) {
       const lo = Math.min(rowSel.a, rowSel.b), hi = Math.min(Math.max(rowSel.a, rowSel.b), total - 1);
-      if (tooMany(hi - lo + 1)) return null;
-      const { rows: all } = await rowsIn(lo, hi);
-      return [big.columns.map(c => c.name).join('\t'), ...all.map((r, i) => r.map((v, c) => tsvCell(show(v, c, lo + i))).join('\t'))].join('\n');
+      return rowsTsv(lo, hi, 0, big.columns.length - 1, big.columns.map(c => c.name).join('\t'));
     }
     if (!rect) return null;
     const r2 = Math.min(rect.r2, total - 1), c2 = Math.min(rect.c2, big.columns.length - 1);
     if (r2 < rect.r1 || c2 < rect.c1) return '';
-    if (tooMany(r2 - rect.r1 + 1)) return null;
-    const { rows: all } = await rowsIn(rect.r1, r2);
-    return all.map((r, i) => r.slice(rect.c1, c2 + 1).map((v, k) => tsvCell(show(v, rect.c1 + k, rect.r1 + i))).join('\t')).join('\n');
+    return rowsTsv(rect.r1, r2, rect.c1, c2);
   };
   /** Copy (and cut): straight onto the clipboard when the rows are on screen, else once they are read. */
   const onCopy = (e: React.ClipboardEvent, cut: boolean) => {
@@ -1000,8 +1231,12 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
     if (!grid.length) return;
     if (o?.transpose) grid = specialGrid(grid, { transpose: true });
     const op = (o?.op ?? 'none') as 'none' | 'add' | 'subtract' | 'multiply' | 'divide';
+    const fxGrid = copiedFormulas && copiedFormulas.tableId === table.id && copiedFormulas.tsv === text.replace(/\r\n?/g, '\n').replace(/\n$/, '') && !o?.transpose ? copiedFormulas.grid : null;
     // one value pasted into a block fills the block, as on a sheet
-    if (grid.length === 1 && grid[0].length === 1 && multi && op === 'none' && !o?.skipBlanks) return fillBlock(grid[0][0]);
+    if (grid.length === 1 && grid[0].length === 1 && multi && op === 'none' && !o?.skipBlanks) {
+      const f = fxGrid?.[0]?.[0], at = sel ?? { pos: rect.r1, col: rect.c1 };
+      return fillBlock(f ? ('sql' in formulaToSql(f, big.columns.map(c => c.name)) ? f : shiftFormula(f, at.pos - copiedFormulas!.r1, at.col - copiedFormulas!.c1)) : grid[0][0]);
+    }
     const h = grid.length, w = Math.max(...grid.map(r => r.length));
     const r0 = rect.r1, c0 = rect.c1;
     if (tooMany(h)) return;
@@ -1033,6 +1268,18 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
           for (let x = 0; x < (grid[k]?.length ?? 0); x++) {
             const j = c0 + x, old = all[k][j] ?? null;
             if (o?.skipBlanks && grid[k][x] === '') continue;
+            // a block copied here with formulas pastes the formulas, their references moved, as on a sheet
+            const f = fxGrid?.[k]?.[x];
+            if (f && op === 'none') {
+              if ('sql' in formulaToSql(f, cols.map(c => c.name))) { cells.push({ rid: rids[k], col: cols[j].name, type: cols[j].type, value: old, old, formula: f }); continue; }
+              const moved = shiftFormula(f, r0 - copiedFormulas!.r1, c0 - copiedFormulas!.c1);
+              const fv = await workOutCell(moved, table, all[k], p => rowAt(p)?.r ?? null);
+              if (fv instanceof CellError) { toast(`${moved} gives ${fv.code}`, 'error'); return; }
+              const val = typeKind(cols[j].type) === 'text' && fv !== null && typeof fv !== 'string' ? String(fv) : fv;
+              if (bad(val, j, r0 + k)) return;
+              cells.push({ rid: rids[k], col: cols[j].name, type: cols[j].type, value: val, old, formula: moved });
+              continue;
+            }
             let v = valueOf(grid[k][x], j);
             if (op !== 'none') {
               // Add, Subtract, Multiply, Divide combine the pasted number with the cell's own
@@ -1157,10 +1404,10 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
   // what the active cell holds, for the formula bar (the rows are in DuckDB, not in the sheet)
   const activeText = (() => {
     if (sel && sel.pos >= total) return editing ? editing.text : below[belowKey(sel.pos, sel.col)] ?? '';
+    if (sel && editing && editing.pos === sel.pos && editing.col === sel.col) return editing.text;
     if (!sel || sel.col >= big.columns.length) return '';
-    if (editing && editing.pos === sel.pos && editing.col === sel.col) return editing.text;
     const r = rowAt(sel.pos)?.r;
-    return r ? show(r[sel.col] ?? null, sel.col, sel.pos) : '';
+    return r ? formulaAt(sel.pos, sel.col) ?? show(r[sel.col] ?? null, sel.col, sel.pos) : '';
   })();
   useEffect(() => {
     if (!isActive) return;
@@ -1289,7 +1536,7 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
       const i = corners.findIndex(p => p.pos === sel.pos && p.col === sel.col);
       setFixed(rect);
       setSel(corners[(i + 1) % 4]);
-      scrollTo(corners[(i + 1) % 4].pos);
+      scrollTo(corners[(i + 1) % 4].pos, corners[(i + 1) % 4].col);
       return;
     }
     if (mod && (e.key === 'PageDown' || e.key === 'PageUp')) {
@@ -1392,7 +1639,7 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
     }
     setFixed(rect);
     setSel({ pos, col });
-    scrollTo(pos);
+    scrollTo(pos, col);
   };
   /** Ctrl+' : the value from the cell above, ready to change. */
   const copyAbove = () => {
@@ -1521,7 +1768,7 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
     setRowSel(null);
     setSel(at);
     setCorner(at.pos === to.pos && at.col === to.col ? null : to);
-    scrollTo(at.pos);
+    scrollTo(at.pos, at.col);
     box.current?.focus();
   };
   // ── rows: heights, hiding and fitting, kept on the sheet under the row each record is shown on ──
@@ -1867,6 +2114,7 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
     dragging.current = true;
   };
   const cellEnter = (pos: number, col: number) => {
+    if (filling.current) { setFillTo(t => (t?.pos === pos && t.col === col ? t : { pos, col })); return; }
     if (pointingDrag.current && pointSpan.current && editingRef.current) {
       const cur = editingRef.current;
       const ps = pointSpan.current;
@@ -2235,11 +2483,14 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
     const bg = look.css.background as string | undefined ?? st?.bg;
     const pt = pointSpan.current;
     const pr = pt ? { r1: Math.min(pt.anchor.pos, pt.focus.pos), r2: Math.max(pt.anchor.pos, pt.focus.pos), c1: Math.min(pt.anchor.col, pt.focus.col), c2: Math.max(pt.anchor.col, pt.focus.col) } : null;
-    const isPointed = !!pr && i >= pr.r1 && i <= pr.r2 && c >= pr.c1 && c <= pr.c2;
+    const fr = filling.current ? fillReach(filling.current, fillTo) : null;
+    const isPointed = (!!pr && i >= pr.r1 && i <= pr.r2 && c >= pr.c1 && c <= pr.c2) || (!!fr && i >= fr.r1 && i <= fr.r2 && c >= fr.c1 && c <= fr.c2);
+    const edge = pr ?? fr;
+    const handle = canEdit && !editing && !!rect && !wholeCols && !rowSel && i === Math.min(rect.r2, total - 1) && c === Math.min(rect.c2, big.columns.length - 1) && i < total && c < big.columns.length;
     // one dashed box around the whole range, not a box around every cell
-    const pointEdge: React.CSSProperties | undefined = isPointed && pr ? {
-      borderTop: i === pr.r1 ? '2px dashed #2563eb' : undefined, borderBottom: i === pr.r2 ? '2px dashed #2563eb' : undefined,
-      borderLeft: c === pr.c1 ? '2px dashed #2563eb' : undefined, borderRight: c === pr.c2 ? '2px dashed #2563eb' : undefined,
+    const pointEdge: React.CSSProperties | undefined = isPointed && edge ? {
+      borderTop: i === edge.r1 ? '2px dashed #2563eb' : undefined, borderBottom: i === edge.r2 ? '2px dashed #2563eb' : undefined,
+      borderLeft: c === edge.c1 ? '2px dashed #2563eb' : undefined, borderRight: c === edge.c2 ? '2px dashed #2563eb' : undefined,
     } : undefined;
     return (
       <div key={c} data-col={c} data-active={here ? '1' : undefined} onMouseDown={e => cellDown(e, i, c)} onMouseEnter={e => hoverCell(e, i, c, !!(note || thread))} onMouseLeave={() => clearTimeout(hoverTimer.current)}
@@ -2248,6 +2499,8 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
         className={cx('relative shrink-0 cursor-cell select-none overflow-hidden border-r border-slate-100 px-2', multi && inRect(i, c) && !here && 'bg-blue-100/60', (typeof v === 'number' || typeof bv === 'number') && 'tabular-nums', !r && !hasBelow && 'text-slate-300', hasBelow && 'font-semibold', here && 'outline outline-2 -outline-offset-2 outline-blue-500', isPointed && 'bg-blue-100/40')}
         style={{ ...stick(c), width: widths[c], ...zs, display: hiddenCol(c) ? 'none' : 'flex', alignItems: align, justifyContent: ha === 'center' ? 'center' : ha === 'right' ? 'flex-end' : 'flex-start', ...(noGrid ? { borderRightColor: 'transparent' } : {}), ...look.css, color: (r && !spare) || hasBelow ? readableOn(shown.color ?? st?.fc, bg) : undefined }}>
         {pointEdge && <span className="pointer-events-none absolute inset-0 z-10" style={pointEdge} />}
+        {handle && <span data-fill="1" role="button" aria-label="Fill handle: drag to fill, double-click to fill down to the last row" title="Drag to fill; double-click to fill down to the last row"
+          onMouseDown={startFill} onDoubleClick={fillToEnd} className="absolute bottom-0 right-0 z-20 h-[7px] w-[7px] cursor-crosshair border border-white bg-blue-600" />}
         {issue && <span className="pointer-events-none absolute left-0 top-0 h-0 w-0 border-r-[6px] border-t-[6px] border-r-transparent border-t-green-700" />}
         {note && !thread && <span className="pointer-events-none absolute right-0 top-0 h-0 w-0 border-l-[6px] border-t-[6px] border-l-transparent border-t-red-500" />}
         {thread && <span className={`pointer-events-none absolute right-0 top-0 h-0 w-0 border-l-[8px] border-t-[8px] border-l-transparent ${thread.resolved ? 'border-t-slate-400' : 'border-t-violet-600'}`} />}
