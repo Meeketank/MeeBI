@@ -854,7 +854,8 @@ export const useStore = create<Store>((set, get) => {
       }, unlocked ? 'Unlock cells' : 'Lock cells');
     },
     flashFill(sheetId, r, c) {
-      if (bigBridge(sheetId)) { get().toast('On a big table, add a formula column (such as =LEFT([Name], 3)) to fill a column from the others for every row.', 'info'); return -1; }
+      // a big table learns from the examples in its active column and fills every row itself (with its own message)
+      { const bb = bigBridge(sheetId); if (bb) { if (bb.flashFill) bb.flashFill(); else get().toast('On a big table, add a formula column (such as =LEFT([Name], 3)) to fill a column from the others for every row.', 'info'); return -1; } }
       // examples: filled cells in column c next to a source block on the left/right
       const s = sheet(sheetId);
       const { engine } = get();

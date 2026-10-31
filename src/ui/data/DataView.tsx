@@ -497,7 +497,7 @@ function TableDetails({ table }: { table: Table }) {
         <div className="mt-5 rounded-lg border border-slate-200 bg-white p-4">
           <h3 className="mb-1 flex items-center gap-2 text-sm font-semibold text-slate-800"><Plus className="h-4 w-4 text-blue-600" />Add a calculated column</h3>
           {big
-            ? <p className="mb-3 text-xs text-slate-500">Worked out by DuckDB for all {big.rows.toLocaleString()} rows, like Excel table formulas. Refer to columns of the same row with <code>[@Column]</code>, with + - * / &amp; and functions such as IF, ROUND, YEAR, MONTH, LEFT, UPPER and PROPER. Looking up other tables (XLOOKUP) isn't available on a big table; join them in a pivot or report through a relationship instead.</p>
+            ? <p className="mb-3 text-xs text-slate-500">Worked out by DuckDB for all {big.rows.toLocaleString()} rows, like Excel table formulas. Refer to columns of the same row with <code>[@Column]</code>, with + - * / &amp; and more than 100 sheet functions, such as IF, IFS, SWITCH, ROUND, TEXT, FIND, SUBSTITUTE, DATE, EOMONTH, DATEDIF and WEEKDAY. Looking up other tables (XLOOKUP) isn't available on a big table; join them in a pivot or report through a relationship instead.</p>
             : <p className="mb-3 text-xs text-slate-500">Computed for every row, like Excel table formulas. Type <code>[</code> to pick a column. Refer to same-row columns with <code>[@Column]</code>, and look up other tables with XLOOKUP.</p>}
           <div className="flex flex-wrap gap-2">
             <TextInput className="w-44" placeholder="Column name" value={calcName} onChange={e => setCalcName(e.target.value)} />

@@ -10,6 +10,16 @@ export interface Release { id: string; date: string; title: string; items: strin
 /** Newest first. Add an entry for every change people will notice. */
 export const RELEASES: Release[] = [
   {
+    id: '2026-10-31', date: '31 October 2026', title: 'Big tables work more like sheets',
+    items: [
+      'Formulas on a big table now understand more than 100 sheet functions on every row in one step, such as IFS, SWITCH, TEXT with a date format, FIND, SUBSTITUTE, TEXTJOIN, DATEDIF, EOMONTH and WEEKDAY. They follow Excel\'s rules, so "north" matches North and a blank joins text as nothing.',
+      'Flash Fill (Ctrl+E) on a big table: type one or two examples and every blank row of that column is filled.',
+      'Show Formulas (Ctrl+`), Ctrl+[ and Ctrl+], Go To Special and the border keys (Ctrl+Shift+& and Ctrl+Shift+_) work on big tables too.',
+      'Big tables draw dashed and double borders, pattern and gradient fills, angled text and Shrink to fit, show ### when a number is too wide, and write TRUE and FALSE in capitals.',
+      'ISOWEEKNUM now gives the ISO week (31 December 2024 is week 1), as Excel does.',
+    ],
+  },
+  {
     id: '2026-10-22', date: '22 October 2026', title: 'Code studio: DAX, Power Query, SQL and Python',
     items: [
       'A Code view (in the left bar) to write, run and save DAX, Power Query (M), SQL and Python against your loaded tables, with the result and a plain-English reading of it beside the code.',

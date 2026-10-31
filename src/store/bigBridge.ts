@@ -2,6 +2,8 @@
 // preview, so the ribbon, the dialogs and the store's actions hand their work to the big table on
 // screen through this bridge instead of changing the preview. Columns are the sheet's columns.
 
+export type GoToSpecialKind = 'formulas' | 'constants' | 'blanks' | 'notes' | 'condFormats' | 'validation' | 'errors';
+
 export interface FindOptions { matchCase?: boolean; whole?: boolean; regex?: boolean }
 
 export interface BigBridge {
@@ -45,6 +47,10 @@ export interface BigBridge {
   applyPainter(): void;
   /** search DuckDB for text/id across all columns and jump to the matching cell */
   findAndGo?(text: string): Promise<boolean>;
+  /** Go To Special: mark the cells of that kind in the selected columns (every row), with a count */
+  goToSpecial?(kind: GoToSpecialKind): void;
+  /** Flash Fill (Ctrl+E): learn from the examples typed in the active column and fill its blanks on every row */
+  flashFill?(): void;
 }
 
 /** The active cell of the big table on screen, for the formula bar to show (its rows are not in the sheet). */

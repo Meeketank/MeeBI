@@ -99,6 +99,21 @@ How formulas behave on a big table:
 - Filled down a whole column, a row formula becomes a calculated column: one step over every row.
 - Formulas typed under the data (totals, `MAX`, `COUNTIFS` over whole columns) are worked out by
   DuckDB over every row and again after each change.
+- Row formulas are read with the sheet's own formula parser and written as one DuckDB expression.
+  More than 100 sheet functions work this way (IF, IFS, SWITCH, CHOOSE, AND/OR/XOR, IFERROR,
+  ROUND/ROUNDUP/ROUNDDOWN, MOD, CEILING, FLOOR, SUM/AVERAGE/MIN/MAX of the row, LEFT/RIGHT/MID, FIND,
+  SEARCH, SUBSTITUTE, REPLACE, TEXTJOIN, TEXTBEFORE/AFTER, TEXT with number and date formats, REGEX*,
+  DATE, EDATE, EOMONTH, DATEDIF, WEEKDAY, WEEKNUM, and more). They follow Excel's rules: text compares
+  without case, a blank joins text as "", WEEKDAY starts on Sunday = 1, MOD takes the divisor's sign.
+  `src/engine/__tests__/big-formula-parity.test.ts` runs 130 formulas through both the sheet engine
+  and DuckDB and expects the same answer on every row. A function DuckDB can't do (XLOOKUP, a whole
+  column such as `SUM(Sales[Units])`) is worked out by the sheet engine one row at a time instead.
+
+Also on a big table, as on a sheet: Flash Fill (Ctrl+E, filling the blanks of a text column on every
+row), Show Formulas (Ctrl+\`), Ctrl+[ and Ctrl+] (go to what a formula reads, or what reads the
+cell), Go To Special (counted over every row, marked as rows scroll into view), Ctrl+Shift+& and
+Ctrl+Shift+_ (box borders), ### for numbers too wide for their column, TRUE/FALSE in capitals, and the
+richer cell formats (border line styles, diagonals, pattern and gradient fills, text angle, Shrink to fit).
 
 Known limits (each says so on screen when reached):
 

@@ -417,7 +417,7 @@ async function syncNow(view: string, edits: readonly BigEdit[]): Promise<void> {
     : e.op === 'appendRows' ? recalcSql(view, list, base, null, null)
     : e.op === 'cells' ? [...new Set(e.cells.map(c => c.col))].flatMap(c => recalcSql(view, list, base, null, c))
     : e.op === 'fillColumn' ? recalcSql(view, list, base, null, e.col)
-    : e.op === 'transform' || e.op === 'replace' || e.op === 'retype' ? recalcSql(view, list, base, null, e.col)
+    : e.op === 'transform' || e.op === 'replace' || e.op === 'retype' || e.op === 'flashFill' ? recalcSql(view, list, base, null, e.col)
     : []);
   let k = sharedSteps(have, edits);
   if (k < have.length) {

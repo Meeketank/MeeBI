@@ -424,7 +424,14 @@ export type BigEdit =
   /** several rows added at the end at once (a paste past the last row) */
   | { id: string; op: 'appendRows'; rids: number[]; rows: Raw[][]; cols: string[]; types: string[] }
   /** every value of a column set to one value (filling or clearing a whole column), or worked out by a row formula for every row */
-  | { id: string; op: 'fillColumn'; col: string; type: string; value: Raw; formula?: string };
+  | { id: string; op: 'fillColumn'; col: string; type: string; value: Raw; formula?: string }
+  /** Flash Fill: the blanks of a text column filled by a pattern learnt from the examples typed in it */
+  | { id: string; op: 'flashFill'; col: string; type: string; pieces: BigFlashPiece[] };
+
+/** One part of a Flash Fill pattern: fixed text, or a word of another column (from the start or the end). */
+export type BigFlashPiece =
+  | { kind: 'lit'; text: string }
+  | { kind: 'word'; col: string; idx: number; fromEnd: boolean; mode: 'same' | 'upper' | 'lower' | 'proper'; initial: boolean; rest?: boolean };
 
 /** One cell of a block change; `formula` as on a 'set' step. */
 export interface BigCellChange { rid: number; col: string; type: string; value: Raw; old: Raw; formula?: string }
