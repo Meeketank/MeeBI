@@ -27,7 +27,7 @@ import { parseInput } from '../engine/values';
 import { shiftFormula, isFormula, tokenize, FormulaSyntaxError, parse } from '../engine/formula/parser';
 import { evaluateCustomFormula } from '../engine/customFormula';
 import { saveLocal, saveVersion, keepStorage } from '../io/persist';
-import { detectTopicSections, topicGrid } from '../io/pasteParser';
+import { detectTopicSections, topicGrid, repairedPasteGrid } from '../io/pasteParser';
 import type { SavedQuery } from '../engine/queries';
 import { isDateFormat } from '../engine/format';
 import { seriesFor, FILL_MODE_LABELS, setCustomLists, type FillMode } from '../engine/fill';
@@ -1226,7 +1226,9 @@ export const useStore = create<Store>((set, get) => {
       // plain notes with several topics ("Fruits" / "Vegetables:" / "## Team A") go one topic per column;
       // a copy from a spreadsheet (tabs) or a single list pastes line by line as before
       const topics = text.includes('\t') ? null : detectTopicSections(text, { stripEmail: false });
-      const grid = topics ? topicGrid(topics) : lines.map(l => l.split('\t'));
+      const rebuilt = topics ? null : repairedPasteGrid(text);
+      const grid = topics ? topicGrid(topics) : rebuilt ?? lines.map(l => l.split('\t'));
+      if (rebuilt) get().toast(`Rebuilt a table that was copied one cell per line: ${rebuilt.length} rows. Ctrl+Z undoes it.`, 'info');
       const updates: CellUpdate[] = [];
       const fmts: { r: number; c: number; nf: string }[] = [];
       grid.forEach((row, i) => row.forEach((cell, j) => {

@@ -31,6 +31,9 @@ release/
 # Python (Pyodide) bundled at build time
 public/pyodide/
 
+# Text recognition engine bundled at build time
+public/ocr/
+
 # Rust (desktop shell)
 src-tauri/target/
 src-tauri/gen/schemas/

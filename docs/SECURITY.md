@@ -79,7 +79,7 @@ what the person typed (English commands) runs without a prompt.
 * `'unsafe-eval'` and `'wasm-unsafe-eval'` are allowed because macros, DuckDB and Python need them
 * `frame-ancestors 'none'` and `X-Frame-Options: DENY` (no framing), `object-src 'none'`, `base-uri 'self'`, `form-action 'self'`
 * `connect-src` allows `https:` (and `localhost` for a local AI model) because data connections go wherever the person points them; that is also why trust mode, not the CSP, is what keeps a workbook's code from sending data out
-* `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, a `Permissions-Policy` that turns off camera, microphone, location, payment and USB
+* `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, a `Permissions-Policy` that allows the camera only for MeeBI itself (for Image to Excel) and turns off microphone, location, payment and USB
 
 The desktop app does not use these headers yet (its webview CSP is still unset).
 

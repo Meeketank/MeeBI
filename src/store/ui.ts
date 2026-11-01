@@ -25,7 +25,8 @@ export type DialogKind =
   | 'fullReportDossier'
   | 'trainFormula'
   | 'maintenance'
-  | 'security';
+  | 'security'
+  | 'excelTools';
 
 export interface TraceArrow {
   from: { sid: string; r1: number; c1: number; r2: number; c2: number };

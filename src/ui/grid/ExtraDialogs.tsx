@@ -31,6 +31,7 @@ import { ExchangeRatesDialog } from './CurrencyDialog';
 import { GetDataDialog, QueriesDialog } from '../data/GetData';
 import { QueryEditor } from '../data/QueryEditor';
 import { BigDataDialog } from '../data/BigData';
+import { ToolsHub, type ToolId } from '../tools/ToolsHub';
 import { PasteDataDialog } from '../data/PasteDataDialog';
 import { WorkbookDocDialog } from '../data/WorkbookDocDialog';
 import { ImportReportDialog } from '../data/ImportReportDialog';
@@ -49,6 +50,10 @@ import { MaintenanceDialog } from '../shell/MaintenanceDialog';
 import { SecurityDialog } from '../shell/SecurityCentre';
 
 const EMPTY: never[] = [];
+
+function ExcelToolsHost({ payload, onClose }: { payload?: { tool?: ToolId }; onClose: () => void }) {
+  return <ToolsHub initial={payload?.tool} onClose={onClose} onOpenPaste={() => useUi.getState().open('pasteData')} />;
+}
 
 export function ExtraDialogs() {
   const dialog = useUi(s => s.dialog);
@@ -95,6 +100,7 @@ function DialogSwitch() {
     case 'customViews': return <CustomViewsDialog onClose={close} />;
     case 'accessibility': return <AccessibilityPane onClose={close} />;
     case 'compare': return <CompareDialog onClose={close} />;
+    case 'excelTools': return <ExcelToolsHost payload={dialog.payload as { tool?: ToolId } | undefined} onClose={close} />;
     case 'pasteData': return <PasteDataDialog onClose={close} initialText={(dialog.payload as { text?: string } | undefined)?.text} />;
     case 'workbookDoc': return <WorkbookDocDialog onClose={close} format={(dialog.payload as { format?: 'xlsx' | 'pdf' | 'md' } | undefined)?.format} />;
     case 'importReport': return <ImportReportDialog onClose={close} id={(dialog.payload as { id?: string } | undefined)?.id} />;

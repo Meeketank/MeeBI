@@ -5,6 +5,10 @@
 import type { Raw, Workbook } from '../engine/types';
 import { createWorkbook, createTable, addSheet, sanitizeSheetName, sanitizeTableName, DEFAULT_ROWS, DEFAULT_COLS } from '../engine/workbook';
 import { autoFormatSheet } from '../engine/autoformat';
+import { cellKey } from '../engine/address';
+import { stackedLayouts, headerish, shapeOf, type StackedLayout } from './stackedTable';
+import { htmlTableGrid } from './htmlTable';
+import { pickHeader } from './tableHeader';
 
 export interface ParsedTableData {
   title: string;
@@ -16,12 +20,26 @@ export interface ParsedTableData {
   rowCount: number;
   colCount: number;
   samplePreview: Raw[][];
+  /** Lines that sat above the table (a title, a date); written above it on the sheet. */
+  preamble?: string[];
+  /** Set when the text could be read more than one way: what to ask the person. */
+  question?: string;
+  /** The readings to choose from, best guess first. */
+  choices?: PasteChoice[];
 }
+
+/** One way to read pasted text, offered when it isn't clear (which row holds the column names, say). */
+export interface PasteChoice { label: string; detail: string; result: ParsedTableData }
 
 /**
  * Main parser entry point: transforms raw pasted text into structured table data.
  */
-export function parsePastedData(rawInput: string): ParsedTableData {
+export function parsePastedData(rawInput: string, html?: string): ParsedTableData {
+  // 0. The clipboard's HTML, when it holds a table, keeps every cell in place (merged cells and line breaks too)
+  if (html && /<table\b/i.test(html)) {
+    const fromHtml = gridResult(html);
+    if (fromHtml && fromHtml.rowCount > 0) return fromHtml;
+  }
   const cleanInput = normalizePastedText(rawInput);
   if (!cleanInput) {
     return emptyResult();
@@ -29,6 +47,8 @@ export function parsePastedData(rawInput: string): ParsedTableData {
 
   // 1. Check for HTML Table markup (e.g. copied rich text containing <table>)
   if (/<table\b[^>]*>/i.test(cleanInput) && /<\/table>/i.test(cleanInput)) {
+    const fromHtml = gridResult(cleanInput);
+    if (fromHtml && fromHtml.rowCount > 0) return fromHtml;
     const htmlRes = parseHtmlTable(cleanInput);
     if (htmlRes && htmlRes.rows.length > 0) return buildResult(htmlRes);
   }
@@ -44,7 +64,7 @@ export function parsePastedData(rawInput: string): ParsedTableData {
   const pipeLines = allLines.filter(l => l.startsWith('|') && l.endsWith('|'));
   if (pipeLines.length >= 2) {
     const mdRes = parseMarkdownTable(pipeLines);
-    if (mdRes && mdRes.rows.length > 0) return buildResult(mdRes);
+    if (mdRes && mdRes.rows.length > 0) return withHeaderQuestion(mdRes);
   }
 
   // 3. Tab, comma, semicolon or pipe separated text (a copy from Excel, Google Sheets, a CSV file or a web table)
@@ -53,7 +73,7 @@ export function parsePastedData(rawInput: string): ParsedTableData {
   const nonBlankLines = allLines.filter(l => l.length > 0);
   const { lines, detectedTitle } = extractEmailContent(nonBlankLines);
   const sniffed = lines.length < nonBlankLines.length ? sniffDelimited(lines.join('\n'), detectedTitle) : sniffDelimited(cleanInput);
-  if (sniffed) return buildResult(sniffed);
+  if (sniffed) return withHeaderQuestion(sniffed);
 
   // Clean email intros/greetings and trailing sign-offs on non-empty lines
   if (lines.length === 0) {
@@ -61,10 +81,8 @@ export function parsePastedData(rawInput: string): ParsedTableData {
   }
 
   // 3b. A table copied from a web page or PDF that arrived one cell per line: headings first, then each row's cells
-  const stacked = parseStackedCells(lines, detectedTitle);
-  if (stacked) {
-    return buildResult(stacked);
-  }
+  const stacked = stackedResult(lines, detectedTitle);
+  if (stacked) return stacked;
 
   // 4. Check for Interleaved Email Data with repeated headers (User's Example 1)
   const emailInterleaved = parseEmailInterleaved(lines, detectedTitle);
@@ -93,12 +111,21 @@ export function parsePastedData(rawInput: string): ParsedTableData {
   // 9. Check for Fixed-width / multi-space aligned columns
   const spaceAligned = parseSpaceAligned(lines, detectedTitle);
   if (spaceAligned) {
-    return buildResult(spaceAligned);
+    return withHeaderQuestion(spaceAligned);
   }
 
   // 10. Fallback: Single-column list of items/names
-  const singleCol = parseSingleColumn(lines, detectedTitle);
-  return buildResult(singleCol);
+  const singleCol = buildResult(parseSingleColumn(lines, detectedTitle));
+  // a few heading-like lines on top of an even run of lines may be a table of words; ask rather than guess
+  const maybe = wordTableGuesses(lines);
+  if (maybe.length) {
+    return {
+      ...singleCol,
+      question: 'Is this a list, or a table with one cell per line?',
+      choices: [{ label: 'One list', detail: `${singleCol.rowCount} items in one column`, result: singleCol }, ...maybe],
+    };
+  }
+  return singleCol;
 }
 
 // ---------------------------------------------------------------------------
@@ -118,6 +145,7 @@ function normalizePastedText(raw: string): string {
 
 interface RawParseOutcome {
   title: string;
+  preamble?: string[];
   sheetName?: string;
   tableName?: string;
   headers: string[];
@@ -165,6 +193,7 @@ function buildResult(outcome: RawParseOutcome): ParsedTableData {
   const cleanTableName = sanitizeTableName(outcome.tableName || baseName.replace(/[^a-zA-Z0-9_]/g, '') || 'Shortlist');
 
   return {
+    ...(outcome.preamble?.length ? { preamble: outcome.preamble } : {}),
     title: outcome.title || 'Shortlist Data',
     sheetName: cleanSheetName,
     tableName: cleanTableName,
@@ -744,45 +773,130 @@ function cellShape(v: string): 'int' | 'num' | 'date' | 'text' {
   return 'text';
 }
 
+/** Rows of text as a sheet's values: numbers as numbers, blanks as empty. */
+function toRaw(rows: string[][]): Raw[][] {
+  return rows.map(r => r.map(v => v));
+}
+
+function stackedOutcome(l: StackedLayout, detectedTitle?: string): RawParseOutcome {
+  const pre = l.preamble.filter(Boolean);
+  const title = detectedTitle || pre.find(x => shapeOf(x) === 'text') || 'Pasted Table';
+  return {
+    title, preamble: pre, sheetName: title.slice(0, 31), tableName: 'Table', headers: l.headers, rows: toRaw(l.rows),
+    detectedFormat: l.repaired ? `Table pasted one cell per line (${l.repaired} row${l.repaired > 1 ? 's' : ''} with empty or wrapped cells put back)` : 'Table pasted one cell per line',
+  };
+}
+
+function describeLayout(l: StackedLayout): string {
+  return `${l.headers.length} columns: ${l.headers.slice(0, 5).join(', ')}${l.headers.length > 5 ? ', …' : ''}${l.preamble.length ? ` (above it: ${l.preamble.join(' · ').slice(0, 50)})` : ''}`;
+}
+
 /**
- * Cells pasted one per line ("Sr. No.", "Program", "Current Sem", "1", "MBA (Tech)", "Sem IX", "2", ...).
- * Tries each column count: the first lines are headings (words, not numbers), the rest fill rows of that
- * many cells, and every column keeps one shape all the way down. A column of numbers under a word heading,
- * or a running 1, 2, 3, is what shows the count is right; a plain list of names never has one.
+ * Cells pasted one per line ("Sr. No.", "Program", "1", "MBA Tech", "2", ...), maybe under a title and a
+ * date. Tries every count of lines above the table and every column count, and keeps the layout that
+ * fits best (see stackedTable.ts). When two layouts fit about as well, both are offered to the person.
  */
-function parseStackedCells(lines: string[], detectedTitle?: string): RawParseOutcome | null {
-  const n = lines.length;
-  let best: { k: number; score: number } | null = null;
-  for (let k = 2; k <= Math.min(20, Math.floor(n / 2)); k++) {
-    const body = n - k;
-    if (body < k || body % k !== 0) continue;
+function stackedResult(lines: string[], detectedTitle?: string): ParsedTableData | null {
+  const all = stackedLayouts(lines);
+  if (!all.length) return null;
+  const best = all[0];
+  const result = buildResult(stackedOutcome(best, detectedTitle));
+  // other layouts that fit nearly as well and read differently (another column count or header line)
+  const rivals = all.slice(1).filter(l => best.score - l.score < 0.12 && (l.headers.length !== best.headers.length || l.preamble.length !== best.preamble.length)).slice(0, 2);
+  if (!rivals.length) return result;
+  return {
+    ...result,
+    question: 'Which line starts the column names?',
+    choices: [best, ...rivals].map(l => ({ label: `Start at "${l.headers[0]}"`, detail: describeLayout(l), result: buildResult(stackedOutcome(l, detectedTitle)) })),
+  };
+}
+
+/** Text-only tables one cell per line that the shape of the cells can't settle: one guess per column count. */
+function wordTableGuesses(lines: string[]): PasteChoice[] {
+  const out: PasteChoice[] = [];
+  for (let k = 2; k <= 8 && out.length < 3; k++) {
+    if (lines.length < k * 3 || lines.length % k !== 0) continue;
     const head = lines.slice(0, k);
-    if (head.some(h => cellShape(h) !== 'text' || h.length > 60)) continue;
+    if (head.filter(headerish).length < Math.max(2, k - 1)) continue;
     if (new Set(head.map(h => h.toLowerCase())).size < k) continue;
-    const rows = body / k;
-    let consistent = 0, telling = 0;
-    for (let j = 0; j < k; j++) {
-      const col = Array.from({ length: rows }, (_, r) => lines[k + r * k + j]);
-      const shapes = col.map(cellShape);
-      const top = (['int', 'num', 'date', 'text'] as const).map(sh => shapes.filter(x => x === sh).length).sort((a, b) => b - a)[0];
-      if (top / rows >= 0.8) consistent++;
-      const numeric = shapes.every(x => x !== 'text');
-      const running = shapes.every(x => x === 'int') && col.every((v, i) => i === 0 || +v.replace(/\D/g, '') === +col[i - 1].replace(/\D/g, '') + 1);
-      // a heading-like word sitting in a data cell means this count lines the rows up wrongly
-      if (running) telling += 2; else if (numeric) telling += 1;
-    }
-    if (consistent < k || !telling) continue;
-    // a column count that is a multiple of the real one puts two records on one row; its headings would hold data
-    const score = telling / k + (lines.slice(k).some(v => head.includes(v)) ? -1 : 0);
-    if (!best || score > best.score + 1e-9) best = { k, score };
+    const rows: Raw[][] = [];
+    for (let i = k; i < lines.length; i += k) rows.push(lines.slice(i, i + k));
+    const result = buildResult({ title: 'Pasted Table', sheetName: 'Table', tableName: 'Table', headers: head, rows, detectedFormat: 'Table pasted one cell per line' });
+    out.push({ label: `A table with ${k} columns`, detail: head.join(', '), result });
   }
-  if (!best) return null;
-  const k = best.k;
-  const headers = cleanHeaders(lines.slice(0, k));
-  const rows: Raw[][] = [];
-  for (let i = k; i + k <= n; i += k) rows.push(lines.slice(i, i + k).map(v => { const t = v.replace(/,/g, ''); return /^[-+]?\d+(?:\.\d+)?$/.test(t) ? Number(t) : v; }));
-  const title = detectedTitle || 'Pasted Table';
-  return { title, sheetName: title.slice(0, 31), tableName: 'Table', headers, rows, detectedFormat: 'Table pasted one cell per line' };
+  return out;
+}
+
+/** A table read from a grid of cells (an HTML table): title rows set apart, the header row found, merged headings joined. */
+function gridResult(html: string): ParsedTableData | null {
+  const g = htmlTableGrid(html);
+  if (!g || !g.cells.length) return null;
+  const cells = g.cells;
+  let pick = pickHeader(cells);
+  // <th> cells (or a <thead>) say which row holds the names
+  const th = g.headRows.find(h => h >= pick.preamble.length);
+  if (th !== undefined && g.headRows[0] === th) pick = { ...pick, header: th, sure: true };
+  const make = (header: number): ParsedTableData => {
+    const preamble = cells.slice(0, Math.max(0, header < 0 ? pick.preamble.length : header)).map(r => r.filter(Boolean).join(' · ')).filter(Boolean);
+    let headers: string[];
+    let bodyStart: number;
+    if (header < 0) { headers = cells[0].map((_, i) => `Column ${i + 1}`); bodyStart = pick.preamble.length; }
+    else {
+      headers = cells[header].slice();
+      bodyStart = header + 1;
+      // a heading spread over several columns, with the names under it on the next row: "Marks - Maths"
+      const spans = g.spans[header];
+      const next = cells[header + 1];
+      if (spans.size && next && (g.headRows.includes(header + 1) || next.every(c => !c || shapeOf(c) === 'text'))) {
+        let parent = '', left = 0;
+        headers = headers.map((h, c) => {
+          if (spans.has(c)) { parent = h; left = spans.get(c)!; }
+          const under = next[c];
+          const inSpan = left > 0;
+          if (left > 0) left--;
+          if (inSpan && parent && under && under !== parent) return `${parent} - ${under}`;
+          return h || under || '';
+        });
+        bodyStart = header + 2;
+      }
+    }
+    const title = preamble[0] || 'Pasted Table';
+    return buildResult({ title, preamble, sheetName: title.slice(0, 31), tableName: 'Table', headers, rows: cells.slice(bodyStart).filter(r => r.some(Boolean)), detectedFormat: 'Table copied from a web page or document' });
+  };
+  const best = make(pick.header);
+  if (pick.sure) return best;
+  return { ...best, question: 'Which row holds the column names?', choices: headerChoices(pick.header, pick.options, cells, make) };
+}
+
+function headerChoices(guess: number, options: number[], cells: unknown[][], make: (h: number) => ParsedTableData): PasteChoice[] {
+  const order = [guess, ...options.filter(o => o !== guess), -1].filter((v, i, a) => a.indexOf(v) === i);
+  return order.map(h => ({
+    label: h < 0 ? 'No header row' : `Row ${h + 1} is the header`,
+    detail: h < 0 ? 'Every row is data; columns are named Column 1, Column 2, …' : (cells[h] as unknown[]).map(c => String(c ?? '')).filter(Boolean).slice(0, 6).join(', '),
+    result: make(h),
+  }));
+}
+
+/** A table read from text (CSV, tabs, Markdown, aligned columns): asks about the header row when the rows don't make it clear. */
+function withHeaderQuestion(o: RawParseOutcome): ParsedTableData {
+  const best = buildResult(o);
+  // cells that were empty came out as "Column N"; they are not names
+  const blank = (c: unknown) => (/^Column \d+$/.test(String(c ?? '')) ? '' : c);
+  const grid: unknown[][] = [o.headers.map(blank), ...o.rows];
+  const pick = pickHeader(grid);
+  if (pick.sure && pick.header === 0 && !pick.preamble.length) return best;
+  const make = (h: number): ParsedTableData => {
+    if (h === 0) return best;
+    const width = Math.max(...grid.map(r => r.length));
+    const preamble = grid.slice(0, Math.max(0, h < 0 ? pick.preamble.length : h)).map(r => r.map(c => String(c ?? '').trim()).filter(Boolean).join(' · ')).filter(Boolean);
+    const start = h < 0 ? pick.preamble.length : h + 1;
+    const headers = h < 0 ? Array.from({ length: width }, (_, i) => `Column ${i + 1}`) : (grid[h] as unknown[]).map(c => String(c ?? ''));
+    return buildResult({ ...o, preamble, title: preamble[0] || o.title, headers, rows: grid.slice(start) as Raw[][] });
+  };
+  if (pick.sure) return make(pick.header);
+  const guess = pick.header;
+  const res = make(guess);
+  return { ...res, question: 'Which row holds the column names?', choices: headerChoices(guess, [0, ...pick.options], grid, make) };
 }
 
 function parseSingleColumn(lines: string[], detectedTitle?: string): RawParseOutcome {
@@ -945,6 +1059,18 @@ export function pastedNumber(v: string): number | null {
   return Number.isFinite(n) ? (neg ? -n : n) : null;
 }
 
+/**
+ * For pasting straight into a sheet: when text arrived one cell per line, the rebuilt table as rows of text
+ * (title lines, a blank row, the headings, the data); null for anything else, so ordinary pastes are untouched.
+ */
+export function repairedPasteGrid(text: string): string[][] | null {
+  if (text.includes('\t') || text.split('\n').filter(l => l.trim()).length < 8) return null;
+  const p = parsePastedData(text);
+  if (!p.detectedFormat.startsWith('Table pasted one cell per line') || p.question || p.rowCount < 2) return null;
+  const pre = (p.preamble ?? []).map(x => [x]);
+  return [...pre, ...(pre.length ? [[]] : []), p.headers, ...p.rows.map(r => r.map(c => (c === null || c === undefined ? '' : String(c))))] as string[][];
+}
+
 // ---------------------------------------------------------------------------
 // Workbook & Sheet creation helpers
 // ---------------------------------------------------------------------------
@@ -957,35 +1083,52 @@ export function createWorkbookFromPastedData(parsed: ParsedTableData, opts: { ta
   const sheet = wb.sheets[0];
   sheet.name = sanitizeSheetName(parsed.sheetName || 'Data');
 
-  const gridRows: Raw[][] = [
-    parsed.headers,
-    ...parsed.rows
-  ];
+  const { gridRows, top } = sheetRows(parsed);
   sheet.rows = gridRows;
   sheet.rowCount = Math.max(DEFAULT_ROWS, gridRows.length + 50);
   sheet.colCount = Math.max(DEFAULT_COLS, parsed.headers.length + 5);
 
-  const range = { r1: 0, c1: 0, r2: gridRows.length - 1, c2: parsed.headers.length - 1 };
+  const range = { r1: top, c1: 0, r2: gridRows.length - 1, c2: parsed.headers.length - 1 };
   // a plain range when the person unticks "Create formatted table"
   const wbWithTable = opts.table === false ? wb : createTable(wb, sheet.id, range, parsed.tableName || parsed.sheetName).wb;
   const { wb: formattedWb } = autoFormatSheet(wbWithTable, sheet.id, (_sid, r, c) => sheet.rows[r]?.[c] ?? null);
 
-  return formattedWb;
+  return boldPreamble(formattedWb, sheet.id, top);
+}
+
+/** The sheet's rows: any title lines, a blank row, then the column names and the data. `top` is the header row. */
+function sheetRows(parsed: ParsedTableData): { gridRows: Raw[][]; top: number } {
+  const pre = (parsed.preamble ?? []).filter(Boolean);
+  const head: Raw[][] = pre.length ? [...pre.map(p => [p] as Raw[]), []] : [];
+  return { gridRows: [...head, parsed.headers, ...parsed.rows], top: head.length };
+}
+
+/** The title lines above a pasted table, in bold. */
+function boldPreamble(wb: Workbook, sheetId: string, top: number): Workbook {
+  if (!top) return wb;
+  return {
+    ...wb,
+    sheets: wb.sheets.map(sh => {
+      if (sh.id !== sheetId) return sh;
+      const styles = { ...sh.styles };
+      for (let r = 0; r < top - 1; r++) styles[cellKey(r, 0)] = { ...(styles[cellKey(r, 0)] ?? {}), b: true, wrap: false, ha: 'left', ...(r === 0 ? { fs: 15 } : {}) };
+      const rowHeights = { ...sh.rowHeights };
+      for (let r = 0; r < top - 1; r++) delete rowHeights[r];
+      return { ...sh, styles, rowHeights };
+    }),
+  };
 }
 
 /**
  * Adds a new sheet into an existing Workbook populated with the parsed table.
  */
 export function addSheetFromPastedData(wb: Workbook, parsed: ParsedTableData, opts: { table?: boolean } = {}): { wb: Workbook; sheetId: string } {
-  const gridRows: Raw[][] = [
-    parsed.headers,
-    ...parsed.rows
-  ];
+  const { gridRows, top } = sheetRows(parsed);
 
   const { wb: wb2, sheet } = addSheet(wb, parsed.sheetName || 'Data', gridRows);
-  const range = { r1: 0, c1: 0, r2: gridRows.length - 1, c2: parsed.headers.length - 1 };
+  const range = { r1: top, c1: 0, r2: gridRows.length - 1, c2: parsed.headers.length - 1 };
   const wbWithTable = opts.table === false ? wb2 : createTable(wb2, sheet.id, range, parsed.tableName || parsed.sheetName).wb;
   const { wb: formattedWb } = autoFormatSheet(wbWithTable, sheet.id, (_sid, r, c) => sheet.rows[r]?.[c] ?? null);
 
-  return { wb: formattedWb, sheetId: sheet.id };
+  return { wb: boldPreamble(formattedWb, sheet.id, top), sheetId: sheet.id };
 }

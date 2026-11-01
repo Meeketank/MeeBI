@@ -3,9 +3,12 @@
 // on from the last answer, and on a report page Ask reads the charts being looked at.
 
 import { LocalTaskPanel } from './LocalTaskPanel';
+import { AskTablePicker } from './AskTablePicker';
+import { toolRequest } from './askTools';
+import { setPendingImage } from '../tools/ImageTool';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { create } from 'zustand';
-import { Sparkles, Plus, Send, RotateCcw, BarChart3, ChevronDown, ChevronRight, LayoutDashboard, Play, Database, Copy } from 'lucide-react';
+import { Sparkles, Plus, Send, RotateCcw, BarChart3, ChevronDown, ChevronRight, LayoutDashboard, Play, Database, Copy, Table2, ScanText } from 'lucide-react';
 import { useStore } from '../../store/store';
 import { applyLearning } from '../../engine/definitions';
 import { Modal, Btn, cx } from '../common';
@@ -69,13 +72,14 @@ export function AskDialog({ onClose, initial }: { onClose: () => void; initial?:
   const [q, setQ] = useState('');
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<BriefProgress | null>(null);
+  const [picking, setPicking] = useState(false);
   const end = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const page = useMemo(() => pageSeen(), []); // eslint-disable-line react-hooks/exhaustive-deps
   const firstQs = useMemo(() => {
     const base = starters(model);
     if (page?.visuals.some(v => v.v.category.length)) base.unshift('summarise this page', 'what does the first chart show?');
-    return base.slice(0, 6);
+    return [...base.slice(0, 5), 'clean this data', 'check my formulas', 'summarise this sheet'];
   }, [model, page]);
 
   useEffect(() => { end.current?.scrollIntoView({ block: 'end', behavior: 'smooth' }); }, [msgs.length, busy]);
@@ -89,6 +93,14 @@ export function AskDialog({ onClose, initial }: { onClose: () => void; initial?:
     const docAsk = docRequest(asked);
     if (docAsk) { setQ(''); useUi.getState().open('workbookDoc', docAsk); return; }
     setQ('');
+    // "clean this data", "summarise this sheet", "convert to JSON": the matching Excel tool opens
+    const tool = toolRequest(asked);
+    if (tool) {
+      const cur = useChat.getState(), wid = useStore.getState().wb.id;
+      useChat.setState({ wbId: wid, msgs: [...(cur.wbId === wid ? cur.msgs : []), { id: seq++, question: asked, reply: { text: tool.reply, points: [], followUps: [], confidence: 1 } as Reply }].slice(-40) });
+      useUi.getState().open('excelTools', { tool: tool.tool });
+      return;
+    }
     // a whole brief (prep steps, DAX measures and columns, page by page visuals, derived fields,
     // business questions): every part is done for real, with a progress bar, then one summary
     const whole = isWholeBriefText(asked);
@@ -192,11 +204,22 @@ export function AskDialog({ onClose, initial }: { onClose: () => void; initial?:
     requestAnimationFrame(() => input.current?.focus());
   };
 
+  const insertTable = (name: string) => {
+    setPicking(false);
+    setQ(v => `${v}${v && !/\s$/.test(v) ? ' ' : ''}${name} `);
+    requestAnimationFrame(() => input.current?.focus());
+  };
   const lastFollow = [...msgs].reverse().find(m => m.reply)?.reply?.followUps ?? [];
   return (
     <Modal title={<span className="flex items-center gap-2"><Sparkles className="h-4 w-4 text-blue-600" />Ask about your data</span>} onClose={onClose} width={900}>
       <div className="mb-3 flex gap-2"><Btn variant={taskMode ? 'ghost' : 'primary'} onClick={() => setTaskMode(false)}>Built-in understanding</Btn><Btn variant={taskMode ? 'primary' : 'ghost'} onClick={() => setTaskMode(true)}>Local task planner</Btn></div>
-      {taskMode ? <LocalTaskPanel key={wbId} initial={initial} /> : !tables.length ? <p className="text-sm text-slate-600">Create or import a table first, then ask questions like "sales by region" or "why did profit fall last year?".</p> : (
+      {taskMode ? <LocalTaskPanel key={wbId} initial={initial} /> : !tables.length ? (
+        <div>
+          <p className="mb-3 text-sm text-slate-600">Pick the data to ask about. Cells on a sheet become a table Ask can read, so questions like "sales by region" or "why did profit fall last year?" work.</p>
+          <AskTablePicker onPick={() => undefined} onClose={() => useUi.getState().close()} />
+          <div className="flex flex-wrap gap-2"><Btn onClick={() => useUi.getState().open('excelTools', { tool: 'image' })}><ScanText className="h-4 w-4" />Read a table from a picture</Btn><Btn onClick={() => useUi.getState().open('pasteData')}>Paste data</Btn></div>
+        </div>
+      ) : (
         <div className="flex h-[min(72vh,760px)] flex-col">
           {page && <div className="mb-2 flex items-center gap-1.5 text-xs text-slate-500"><LayoutDashboard className="h-3.5 w-3.5" />Looking at the page "{page.name}" too, so you can ask about its charts.</div>}
           <div className="min-h-0 flex-1 space-y-4 overflow-auto pr-1" aria-live="polite"
@@ -215,11 +238,14 @@ export function AskDialog({ onClose, initial }: { onClose: () => void; initial?:
             <div ref={end} />
           </div>
           {lastFollow.length > 0 && !busy && <div className="mt-2 flex flex-wrap gap-1.5">{lastFollow.slice(0, 4).map(sg => <Chip key={sg} onClick={() => run(sg)}>{sg}</Chip>)}</div>}
+          {picking && <div className="mt-3"><AskTablePicker onPick={insertTable} onClose={() => setPicking(false)} /></div>}
           <form className="mt-3 flex items-end gap-2" onSubmit={e => { e.preventDefault(); void run(); }}>
             <textarea ref={input} autoFocus rows={1} value={q} onChange={e => setQ(e.target.value)}
+              onPaste={e => { const f = Array.from(e.clipboardData.items).find(i => i.type.startsWith('image/'))?.getAsFile(); if (f) { e.preventDefault(); setPendingImage(f); useUi.getState().open('excelTools', { tool: 'image' }); } }}
               onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void run(); } }}
               placeholder={msgs.length ? 'Ask a follow-up, e.g. "what about 2024?" or "why?"' : 'e.g. "which month had the highest sales?" or "why is Turkey losing money?"'}
               className="max-h-32 min-h-[40px] flex-1 resize-none rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20" aria-label="Your question" />
+            <Btn type="button" title="Insert a table: pick one, a sheet, the selected cells or a range" aria-label="Insert a table" onClick={() => setPicking(p => !p)}><Table2 className="h-4 w-4" />Table</Btn>
             {msgs.length > 0 && <Btn type="button" title="Start a new conversation" onClick={() => useChat.setState({ msgs: [] })}><RotateCcw className="h-4 w-4" /></Btn>}
             <Btn variant="primary" type="submit" disabled={!q.trim() || busy}><Send className="h-4 w-4" />Ask</Btn>
           </form>

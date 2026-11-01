@@ -8,7 +8,7 @@ import {
   Search, Table2, LayoutGrid, BarChart3, FunctionSquare, Snowflake, Grid3x3, Eraser, Rows, Columns, Trash2, Crosshair, Target, Split, CopyPlus,
   Database, Link2, Calculator, ZoomIn, ZoomOut, Square, Replace, Upload, Settings2, TableProperties, Eye, ListFilter,
   StickyNote, Tag, Sparkles, Layers, ListChecks, Lock, Unlock, History, Code2, FileCode2, Radar, Circle, Play, Printer, RectangleHorizontal, RectangleVertical, Crop, Expand, Heading,
-  Globe, ArrowRightLeft, RefreshCw, DatabaseZap, HardDrive, ListTree, MessageSquare, Rocket, Stethoscope, Lightbulb, Wand2, Indent as IndentIncrease, Outdent as IndentDecrease,
+  ScanText, GitCompareArrows, Bug, Wrench, Globe, ArrowRightLeft, RefreshCw, DatabaseZap, HardDrive, ListTree, MessageSquare, Rocket, Stethoscope, Lightbulb, Wand2, Indent as IndentIncrease, Outdent as IndentDecrease,
   Image as ImageIcon, MessageSquarePlus, MessagesSquare, SplitSquareHorizontal, Shapes, LineChart, BarChart2 as WinLossIcon, SlidersHorizontal, CalendarRange, Type as TypeIcon, PanelTop, Combine, TrendingUp,
   Accessibility, LayoutTemplate, Plus,
 } from 'lucide-react';
@@ -307,6 +307,13 @@ export function Ribbon() {
               <AutoTile icon={<Wand2 className="h-4 w-4" />} tone="blue" label="Dashboards" title="Ready-made dashboards built from what the data means" onClick={() => ui.open('recommend')} />
               <AutoTile icon={<LayoutGrid className="h-4 w-4" />} tone="blue" label="Pivot tables" title="Build the pivot tables this data calls for" onClick={() => { const n = s().autoPivots(); s().toast(n ? `Built ${n} pivot table${n > 1 ? 's' : ''}. Pick one on the left.` : 'The suggested pivot tables are already here.', n ? 'success' : 'info'); }} />
               <AutoTile icon={<BarChart3 className="h-4 w-4" />} tone="blue" label="Chart" title="Chart the selected cells (or the table around the cursor)" onClick={() => quickChartFromSelection()} />
+            </Group>
+            <Group label="Excel tools">
+              <AutoTile icon={<ScanText className="h-4 w-4" />} tone="emerald" label="Image to Excel" title="Photo, screenshot or camera picture of a table to an editable sheet (offline text reading)" onClick={() => ui.open('excelTools', { tool: 'image' })} />
+              <AutoTile icon={<GitCompareArrows className="h-4 w-4" />} tone="emerald" label="Reconcile" title="Compare columns, rows or sheets across files: missing, duplicate and mismatched items, with or without order" onClick={() => ui.open('excelTools', { tool: 'reconcile' })} />
+              <AutoTile icon={<Bug className="h-4 w-4" />} tone="emerald" label="Debug formulas" title="Find formula errors on this sheet and apply corrections" onClick={() => ui.open('excelTools', { tool: 'debug' })} />
+              <AutoTile icon={<Sigma className="h-4 w-4" />} tone="emerald" label="English to formula" title="Say what you want in words and get the formula" onClick={() => ui.open('excelTools', { tool: 'english' })} />
+              <AutoTile icon={<Wrench className="h-4 w-4" />} tone="emerald" label="All Excel tools" title="Data fixer, analyzer, version comparison, format translator and more" onClick={() => ui.open('excelTools', { tool: 'fixer' })} />
             </Group>
             <Group label="Language Commands">
               <AutoTile icon={<MessageSquare className="h-4 w-4" />} tone="slate" label="Ask a question" title="e.g. which employees are likely to leave and why, where are we losing money, average aging by practice" onClick={() => ui.open('ask')} />
