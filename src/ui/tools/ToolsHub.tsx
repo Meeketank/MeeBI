@@ -37,7 +37,7 @@ export function ToolsHub({ initial = 'reconcile', onClose, onOpenPaste }: { init
         </nav>
         <div className="min-w-0 flex-1 md:max-h-[72vh] md:overflow-y-auto md:pr-1">
           {tool === 'reconcile' && <ReconcileTool />}
-          {tool === 'image' && <ImageTool onOpenPaste={onOpenPaste} />}
+          {tool === 'image' && <ImageTool onOpenPaste={onOpenPaste} onDone={onClose} />}
           {tool === 'fixer' && <FixerTool />}
           {tool === 'debug' && <FormulaDebugTool onClose={onClose} />}
           {tool === 'format' && <FormatTool onClose={onClose} />}

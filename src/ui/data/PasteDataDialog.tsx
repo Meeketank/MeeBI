@@ -170,15 +170,15 @@ export function PasteDataDialog({ onClose, initialText, initialHtml, onImage }: 
       onClose={onClose}
       width={780}
       footer={
-        <div className="flex w-full items-center justify-between gap-3">
-          <div className="text-xs text-slate-500">
+        <div className="flex w-full flex-wrap items-center justify-between gap-x-3 gap-y-2">
+          <div className="min-w-0 text-xs text-slate-500">
             {parsed.rowCount > 0 ? (
               <span className="font-medium text-emerald-700">✓ Ready to load {parsed.rowCount} rows across {parsed.colCount} columns</span>
             ) : (
               <span>Paste or type data above to preview</span>
             )}
           </div>
-          <div className="flex items-center gap-2">
+          <div className="ml-auto flex items-center gap-2">
             <Btn onClick={onClose}>Cancel</Btn>
             <Btn
               variant="primary"
