@@ -18,6 +18,7 @@ import { ITEM_SPLIT } from './conditions';
 import { moreDax, type DaxApi } from './daxMore';
 import { lettersToCol } from './address';
 import { bigColumnTotals } from './bigStats';
+import { inferColumn, type InferredColumn } from './infer';
 import { bigFormulaCall } from './bigFormulas';
 
 /**
@@ -36,6 +37,8 @@ export interface Dataset {
   formats: (string | undefined)[];
   rowCount: number;
   colIndex: Map<string, number>;
+  /** columns whose values were read as another type than the sheet stored them in (see infer.ts), with why */
+  inferred?: (InferredColumn | undefined)[];
 }
 
 /** Category keys per dataset (a dataset is rebuilt whenever its data changes, which drops these). */
@@ -246,6 +249,7 @@ export class Model {
     const sid = t.sheetId;
     const n = Math.max(0, t.endRow - t.headerRow);
     const cols: Value[][] = [], types: ColType[] = [], formats: (string | undefined)[] = [];
+    let inferred: (InferredColumn | undefined)[] | undefined;
     for (let c = t.c1; c <= t.c2; c++) {
       const col: Value[] = this.engine.columnValues(sid, t.headerRow + 1, t.headerRow + n, c);
       let nums = 0, texts = 0, bools = 0;
@@ -263,15 +267,26 @@ export class Model {
       let type: ColType = 'text';
       if (nums > 0 && nums >= texts) type = isDateFormat(fmt) ? 'date' : 'number';
       else if (bools > texts) type = 'bool';
+      // the values decide, not the way they were stored: text numbers ("₹44.20", "1.234,56 €"),
+      // text periods ("2006-01", "Q1 2006") and runs of years or 200601-style months
+      const inf = !t.big && n >= 3 ? inferColumn(col, type) : null;
+      if (inf) { (inferred ??= [])[c - t.c1] = { ...inf, raw: col }; cols.push(inf.values); types.push(inf.type); formats.push(inf.type === 'number' && fmt && !isDateFormat(fmt) ? fmt : inf.format); continue; }
       cols.push(col); types.push(type); formats.push(fmt);
     }
+    // a table that has a date of its own keeps its period labels as they are ("2026-04" beside a
+    // Date column is a label for grouping, and filters already made on it keep matching)
+    if (inferred) inferred.forEach((inf, k) => {
+      if (!inf || inf.type !== 'date' || !inf.raw) return;
+      if (types.some((ty, j) => ty === 'date' && j !== k && !inferred![j])) { cols[k] = inf.raw; types[k] = 'text'; formats[k] = undefined; inferred![k] = undefined; }
+    });
+    if (inferred && !inferred.some(Boolean)) inferred = undefined;
     // rows left over under the data (a blank line, formulas filled down past the last record, or a
     // totals line) are not records: charts, cards and counts leave them out instead of showing a "(Blank)" group
     const kept = t.big ? n : recordRows(info.sheet.rows, t, cols, types);
-    if (kept < n) for (let k = 0; k < cols.length; k++) cols[k] = cols[k].slice(0, kept);
+    if (kept < n) for (let k = 0; k < cols.length; k++) { cols[k] = cols[k].slice(0, kept); const inf = inferred?.[k]; if (inf?.raw) inferred![k] = { ...inf, raw: inf.raw.slice(0, kept) }; }
     const colIndex = new Map<string, number>();
     info.headers.forEach((h, i) => { colIndex.set(h.toLowerCase(), i); if (!colIndex.has(h.trim().toLowerCase())) colIndex.set(h.trim().toLowerCase(), i); });
-    const ds: Dataset = { table: t, headers: info.headers, cols, types, formats, rowCount: kept, colIndex };
+    const ds: Dataset = { table: t, headers: info.headers, cols, types, formats, rowCount: kept, colIndex, ...(inferred ? { inferred } : {}) };
     this.cache.set(tableId, { gen: this.engine.dataGeneration, wb: this.wb, ds });
     return ds;
   }

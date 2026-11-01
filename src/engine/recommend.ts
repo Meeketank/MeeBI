@@ -6,7 +6,7 @@
 
 import type { Workbook, Visual, FieldRef, Measure, Table, Sheet, VisualFilter } from './types';
 import type { Model } from './model';
-import { profileWorkbook, asOfSerial, type ColumnProfile, type TableProfile } from './understand';
+import { profileWorkbook, asOfSerial, periodLabel, type ColumnProfile, type TableProfile } from './understand';
 
 export interface PlannedMeasure { key: string; name: string; formula: string; format?: string }
 export interface DashboardPlan {
@@ -98,9 +98,12 @@ export function analyzeModel(wb: Workbook, model: Model, tableId?: string): Mode
   // values: existing measures first, then money, the row count, averages and other totals
   const values: ValueField[] = [
     ...factMeasures.map(m => ({ ref: { measure: m.id }, label: m.name, measure: m })),
-    ...money, count, ...averages, ...otherSums,
+    // one row per period: the row count is just the number of periods, not a figure worth showing
+    ...money, ...(P.timeSeries ? [] : [count]), ...averages, ...otherSums,
   ];
-  const main = factMeasures.length ? values[0] : money[0] ?? count;
+  // one row per period: counting rows counts periods, so the headline is the first series on the sheet
+  const firstSeries = P.timeSeries?.series.map(c => [...money, ...averages, ...otherSums].find(v => v.col === c.name)).find(Boolean);
+  const main = factMeasures.length ? values[0] : (P.timeSeries ? firstSeries : undefined) ?? money[0] ?? count;
 
   // yes/no shares as measures: "% Critical", "Offered rate"
   const T = qt(F.name);
@@ -164,7 +167,7 @@ export function recommendDashboards(wb: Workbook, model: Model, tableId?: string
     const kpis: ValueField[] = [];
     const push = (v?: ValueField) => { if (v && !kpis.some(k => k.label === v.label)) kpis.push(v); };
     push(main);
-    if (main !== count) push(count);
+    if (main !== count && !P.timeSeries) push(count);
     push(avg);
     rates.slice(0, 2).forEach(push);
     values.filter(v => v !== main && v !== count && v !== avg).forEach(push);
@@ -366,7 +369,7 @@ export function recommendDashboards(wb: Workbook, model: Model, tableId?: string
     const detailCols = [...(dateCol ? [{ table: F.id, column: dateCol.name, dateLevel: 'day' as const }] : []), ...(entities[0] ? [entities[0].ref] : []), ...small.slice(0, 2).map(d => d.ref)].slice(0, 4);
     const vis: Visual[] = [...filters,
       mk({ type: 'card', title: valLabel, category: [], values: [mainRef], layout: { x: 0, y: 0, w: 6, h: 3 } }),
-      ...(mainRef !== count.ref && mainRef !== countRef ? [mk({ type: 'card', title: count.label, category: [], values: [count.ref], layout: { x: 0, y: 0, w: 6, h: 3 } })] : []),
+      ...(mainRef !== count.ref && mainRef !== countRef && !P.timeSeries ? [mk({ type: 'card', title: count.label, category: [], values: [count.ref], layout: { x: 0, y: 0, w: 6, h: 3 } })] : []),
       mk({ type: 'table', title: `${F.name} details`, category: detailCols.length ? detailCols : [countRef], values: values.slice(0, 4).map(v => v.ref), sort: { by: 'value', dir: 'desc' }, layout: { x: 0, y: 0, w: 12, h: 12 } }),
     ];
     plans.push({ id: 'explorer', title: 'Detail explorer', score: 55,
@@ -542,10 +545,104 @@ export function recommendDashboards(wb: Workbook, model: Model, tableId?: string
     }
   }
 
+  // ── Only numbers: nothing to split them by, so how each spreads and which move together ──
+  if (!P.timeSeries && !dateCol && !small.length && !entities.length && !buckets.length) {
+    const nums = P.measures.filter(c => !c.binary && c.geo !== 'lat' && c.geo !== 'lon').slice(0, 8);
+    const ds = model.dataset(F.id);
+    if (nums.length && ds) {
+      const vis: Visual[] = [];
+      for (const c of nums.slice(0, 4)) vis.push(mk({ type: 'card', title: `Average ${c.name.trim()}`, category: [], values: [{ table: F.id, column: c.name, agg: 'avg', label: `Average ${c.name.trim()}` }], layout: { x: 0, y: 0, w: 3, h: 3 } }));
+      // the two that move together most closely
+      const col = (c: ColumnProfile) => ds.cols[c.index].map(v => (typeof v === 'number' && isFinite(v) ? v : null));
+      let best: { a: ColumnProfile; b: ColumnProfile; r: number } | null = null;
+      for (let i = 0; i < nums.length; i++) for (let j = i + 1; j < nums.length; j++) {
+        const A = col(nums[i]), B = col(nums[j]), xa: number[] = [], xb: number[] = [];
+        A.forEach((x, k) => { const y = B[k]; if (x !== null && y !== null) { xa.push(x); xb.push(y); } });
+        const r = pearsonR(xa, xb);
+        if (!best || Math.abs(r) > Math.abs(best.r)) best = { a: nums[i], b: nums[j], r };
+      }
+      if (best && Math.abs(best.r) >= 0.3) vis.push(mk({ type: 'scatter', title: `${best.b.name.trim()} against ${best.a.name.trim()} (r = ${best.r.toFixed(2)})`, category: [{ table: F.id, column: best.a.name }], values: [{ table: F.id, column: best.a.name, agg: 'avg', label: best.a.name.trim() }], secondary: [{ table: F.id, column: best.b.name, agg: 'avg', label: best.b.name.trim() }], layout: { x: 0, y: 0, w: 12, h: 8 } }));
+      for (const c of nums.slice(0, 6)) vis.push(mk({ type: 'histogram', title: `How ${c.name.trim()} spreads`, category: [], values: [{ table: F.id, column: c.name }], layout: { x: 0, y: 0, w: 6, h: 7 } }));
+      vis.push(mk({ type: 'narrative', title: 'What the data says', category: [], values: [], layout: { x: 0, y: 0, w: 12, h: 8 } }));
+      plans.push({
+        id: 'numbers', title: 'Numbers at a glance', score: 135,
+        summary: `How each of the ${nums.length} numbers spreads${best && Math.abs(best.r) >= 0.3 ? `, and the two that move together most` : ''}.`,
+        why: 'The table has numbers but no date or grouping column, so they are compared with each other: their averages, their spread and how they relate.',
+        answers: ['What is typical for each number?', 'Are there unusual values?', 'Which numbers move together?'], visuals: vis, measures: [],
+      });
+    }
+  }
+
+  // ── Series over time: one row per period, many numbers (prices, rates, indices, readings) ──
+  const ts = timeSeriesPlan(F.id, P);
+  if (ts) plans.push(ts);
+
   // distinct values per slicer field, to size the filter bar
   const distinctOf = (v: Visual) => { const f = v.category[0]; const i = infos.find(x => x.t.id === f?.table); return i?.cols.find(c => c.name === f?.column)?.distinct ?? 99; };
   for (const p of plans) p.visuals = packLayout(p.visuals, distinctOf);
   return plans.sort((a, b) => b.score - a.score);
+}
+
+/** Pearson correlation of two equally long lists. */
+function pearsonR(a: number[], b: number[]): number {
+  const n = a.length; if (n < 5) return 0;
+  const ma = a.reduce((x, y) => x + y, 0) / n, mb = b.reduce((x, y) => x + y, 0) / n;
+  let s = 0, sa = 0, sb = 0;
+  for (let i = 0; i < n; i++) { s += (a[i] - ma) * (b[i] - mb); sa += (a[i] - ma) ** 2; sb += (b[i] - mb) ** 2; }
+  return sa && sb ? s / Math.sqrt(sa * sb) : 0;
+}
+
+// ── series over time ─────────────────────────────────────────────────────
+
+/** The date level a chart of the series uses: years for yearly rows, days for a short run of days, else months. */
+export function seriesLevel(P: TableProfile): FieldRef['dateLevel'] {
+  const t = P.timeSeries!;
+  const span = (t.dates[t.dates.length - 1] ?? 0) - (t.dates[0] ?? 0);
+  return t.grain === 'year' ? 'year' : (t.grain === 'hour' || t.grain === 'day' || t.grain === 'week') && span <= 120 ? 'day' : 'yearMonth';
+}
+
+/**
+ * A page for a table of series over time (one row per period, many numbers), worked out from the
+ * values alone: the latest reading of each, each series on its own line (their scales differ), the
+ * series that share a scale drawn together, and their yearly averages side by side.
+ */
+export function timeSeriesPlan(tid: string, P: TableProfile): DashboardPlan | null {
+  const t = P.timeSeries;
+  if (!t || !t.series.length) return null;
+  const mk = (v: Omit<Visual, 'id' | 'filters' | 'format'> & { filters?: VisualFilter[]; format?: Visual['format'] }): Visual => ({ id: vid(), filters: [], ...v, format: { showLegend: true, ...(v.format ?? {}) } });
+  const when: FieldRef = { table: tid, column: t.date.name, dateLevel: seriesLevel(P) };
+  const per = t.grain;
+  const ref = (c: ColumnProfile, agg: FieldRef['agg'] = c.agg ?? 'sum', label?: string): FieldRef => ({ table: tid, column: c.name, agg, label: label ?? `${agg === 'avg' ? 'Average' : agg === 'last' ? 'Latest' : 'Total'} ${c.name.trim()}` });
+  const vis: Visual[] = [];
+  const shown = t.series.slice(0, 12);
+  // the latest reading of the first four (an amount per period shows its total instead)
+  // (the latest date the series has a value for, whatever order the rows are in)
+  const dateLabel = (d: number) => periodLabel(d, t.grain);
+  for (const c of shown.slice(0, 4)) {
+    const ys = t.values.get(c.name) ?? [];
+    let k = ys.length - 1;
+    while (k >= 0 && ys[k] === null) k--;
+    if (c.level && k >= 0) vis.push(mk({ type: 'card', title: `${c.name.trim()}, ${dateLabel(t.dates[k])}`, category: [], values: [ref(c, 'avg', c.name.trim())], filters: [{ field: { table: tid, column: t.date.name }, values: ['n' + t.dates[k]] }], layout: { x: 0, y: 0, w: 3, h: 3 } }));
+    else vis.push(mk({ type: 'card', title: ref(c).label!, category: [], values: [ref(c)], layout: { x: 0, y: 0, w: 3, h: 3 } }));
+  }
+  // series whose values are of the same size can share a chart; others would be flattened by the biggest
+  const size = (c: ColumnProfile) => Math.floor(Math.log10(Math.max(1e-9, Math.abs(c.mean ?? 0))));
+  const groups = new Map<number, ColumnProfile[]>();
+  for (const c of shown) { const k = size(c); groups.set(k, [...(groups.get(k) ?? []), c]); }
+  for (const g of [...groups.values()].filter(g => g.length >= 2 && g.length <= 6).slice(0, 2)) vis.push(mk({ type: 'line', title: `${g.map(c => c.name.trim()).join(', ')} by ${per}`, category: [when], values: g.map(c => ref(c)), layout: { x: 0, y: 0, w: 12, h: 7 } }));
+  // each series on its own, with its trend
+  for (const c of shown) vis.push(mk({ type: c.agg === 'sum' ? 'column' : 'line', title: `${c.agg === 'sum' ? 'Total ' : ''}${c.name.trim()} by ${per}`, category: [when], values: [ref(c)], layout: { x: 0, y: 0, w: 6, h: 7 }, format: { trend: true } }));
+  // year by year, side by side
+  if (t.grain !== 'year' && (t.dates[t.dates.length - 1] - t.dates[0]) >= 730) vis.push(mk({ type: 'table', title: `Each series by year`, category: [{ table: tid, column: t.date.name, dateLevel: 'year' }], values: shown.slice(0, 8).map(c => ref(c)), layout: { x: 0, y: 0, w: 12, h: 9 }, format: { colorScale: true } }));
+  vis.push(mk({ type: 'narrative', title: 'What the data says', category: [], values: [], layout: { x: 0, y: 0, w: 12, h: 8 } }));
+  const names = t.series.map(c => c.name.trim());
+  return {
+    id: 'series', title: 'Series over time', score: 140,
+    summary: `${names.length} series by ${per}: the latest reading of each, how each one moved, and their yearly averages.`,
+    why: `Each row of ${P.table.name} is one ${per} (${t.date.name}), so every number is a series over time.${t.series.some(c => c.level) ? ' Series that move smoothly from one period to the next are readings (an index, a rate, a price), so they are averaged and shown at their latest value, never added up.' : ''}`,
+    answers: [`Where does each series stand now?`, `Which series rose or fell the most?`, `Which series move together?`, `Which ones swing the most?`],
+    visuals: vis, measures: [],
+  };
 }
 
 // ── gap-free layout ────────────────────────────────────────────────────────

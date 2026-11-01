@@ -44,6 +44,11 @@ export interface ColumnProfile {
   useful: number;
   /** what MeeBI concluded, in plain English */
   note: string;
+  /**
+   * a reading taken each period (a price, an exchange rate, an index, a balance): it moves
+   * smoothly from one period to the next, so it is averaged or read at its latest value, never added up
+   */
+  level?: boolean;
   /** a place column (countries or US states) or a coordinate (latitude, longitude) */
   geo?: 'country' | 'state' | 'lat' | 'lon' | 'area' | 'city';
 }
@@ -75,8 +80,87 @@ export interface TableProfile {
   subPlaces: ColumnProfile[];
   /** latitude and longitude columns, when the table has both */
   coords?: { lat: ColumnProfile; lon: ColumnProfile };
+  /** one row per period (a month, a day, a year…): the numbers are series over time */
+  timeSeries?: TimeSeriesShape;
+  /** what MeeBI could not settle from the values, as questions for the user */
+  doubts: string[];
   /** one or two sentences describing the table */
   story: string;
+}
+
+export interface TimeSeriesShape {
+  date: ColumnProfile;
+  grain: 'hour' | 'day' | 'week' | 'month' | 'quarter' | 'year';
+  /** the numeric columns, in the order of the sheet */
+  series: ColumnProfile[];
+  /** each series' values in date order (blanks left as null), and the dates */
+  dates: number[];
+  values: Map<string, (number | null)[]>;
+}
+
+/**
+ * How smoothly a series moves: the typical step from one value to the next against the spread of
+ * all values. Readings taken over time (prices, rates, balances) step a little each period and
+ * wander far (well under 0.35); amounts that start afresh each period (sales, counts) jump about
+ * as much as they spread (around 1).
+ */
+export function smoothness(ys: number[]): number {
+  if (ys.length < 3) return 1;
+  const mean = ys.reduce((a, b) => a + b, 0) / ys.length;
+  const sd = Math.sqrt(ys.reduce((a, b) => a + (b - mean) ** 2, 0) / ys.length);
+  if (!sd) return 1;
+  let step = 0;
+  for (let i = 1; i < ys.length; i++) step += Math.abs(ys[i] - ys[i - 1]);
+  return step / (ys.length - 1) / sd;
+}
+
+/** A date shown the way its series counts time: "2019", "Mar 2019", "4 Mar 2019", "4 Mar 2019 13:00". */
+export function periodLabel(serial: number, grain: TimeSeriesShape['grain']): string {
+  const p = serialToParts(serial);
+  const M = MONTHS[p.m - 1];
+  if (grain === 'year') return String(p.y);
+  if (grain === 'month' || grain === 'quarter') return `${M} ${p.y}`;
+  return `${p.d} ${M} ${p.y}${grain === 'hour' ? ` ${String(p.H).padStart(2, '0')}:${String(p.M).padStart(2, '0')}` : ''}`;
+}
+
+/** Dates that step through time at a steady pace (most gaps near the usual one), not scattered events. */
+export function steadyDates(col: Value[]): boolean {
+  const ds = col.filter((v): v is number => typeof v === 'number').sort((a, b) => a - b);
+  const gaps = ds.slice(1).map((d, i) => d - ds[i]).filter(g => g > 0).sort((a, b) => a - b);
+  if (gaps.length < 5) return false;
+  const med = gaps[Math.floor(gaps.length / 2)];
+  // month lengths (28 to 31 days) and weekends (a 3-day gap in trading days) still count as steady
+  return gaps.filter(g => g >= med * 0.5 && g <= med * 3.2).length >= gaps.length * 0.8;
+}
+
+/** Correlation of a series with itself `lag` steps later. */
+export function lagCorrelation(ys: number[], lag: number): number {
+  const n = ys.length - lag;
+  if (n < 3) return 0;
+  const mean = ys.reduce((a, b) => a + b, 0) / ys.length;
+  let num = 0, den = 0;
+  for (let i = 0; i < ys.length; i++) den += (ys[i] - mean) ** 2;
+  for (let i = 0; i < n; i++) num += (ys[i] - mean) * (ys[i + lag] - mean);
+  return den ? num / den : 0;
+}
+
+/**
+ * A reading taken over time rather than an amount for the period: it steps little from one period
+ * to the next, or it carries on from where it was (each value close to the one before) without
+ * repeating a seasonal pattern (monthly sales that rise every December are amounts, not readings).
+ */
+export function isReading(ys: number[], season: number): boolean {
+  const sm = smoothness(ys);
+  if (sm < 0.35) return true;
+  const ac1 = lagCorrelation(ys, 1);
+  return sm < 0.6 && ac1 >= 0.8 && (season <= 1 || ys.length < season * 2 || lagCorrelation(ys, season) < ac1 - 0.05);
+}
+
+/** The step between periods: day, week, month, quarter or year (from the typical gap between dates). */
+export function grainOf(sorted: number[]): TimeSeriesShape['grain'] {
+  const gaps = sorted.slice(1).map((d, i) => d - sorted[i]).filter(g => g > 0).sort((a, b) => a - b);
+  const g = gaps.length ? gaps[Math.floor(gaps.length / 2)] : 1;
+  return g < 0.5 ? 'hour' : g <= 1.5 ? 'day' : g <= 8 ? 'week' : g <= 32 ? 'month' : g <= 95 ? 'quarter' : 'year';
 }
 
 // ── name hints ─────────────────────────────────────────────────────────────
@@ -209,6 +293,8 @@ export function profileColumn(name: string, index: number, type: ColType, col: V
     // years stored as numbers (2019, 2020…) are categories
     if (allInts && min >= 1900 && max <= 2100 && distinct <= 60 && /year|yr|fy|batch|session/i.test(n)) return say('category', 'a year, used to group', { ...extra, kind: 'year', useful: 40 });
     const binary = allInts && min >= 0 && max <= 1 && distinct === 2;
+    // 1, 2, 3 … one per row: a running number that labels the rows, whatever it is called
+    if (allInts && unique && nums === filled && filled >= 10 && min >= 0 && min <= 1 && max - min + 1 <= filled * 1.05) return say('id', 'a running number (each row has its own), used to count, never added up', extra);
     if (binary) return say('measure', `a 0/1 marker: the total counts the ${n.toLowerCase()} rows and the average is a rate`, { ...extra, agg: 'sum', kind: 'quantity', binary: true });
     let kind: NumberKind = 'number';
     if (/%|percent|pct|share|ratio|\b(?:ctr|cvr|roi|roas|apr|apy|nps)\b/i.test(n) || (max <= 1.0001 && min >= -1 && fewInts && /rate|margin|growth|yield|discount/i.test(n))) kind = 'percent';
@@ -220,7 +306,7 @@ export function profileColumn(name: string, index: number, type: ColType, col: V
     else if (QUANTITY.test(n)) kind = 'quantity';
     else if (/score|rating|marks|points|nps|csat/i.test(n)) kind = 'score';
     // numbers with very few distinct small integer values are often codes or ratings
-    if (kind === 'number' && allInts && distinct <= 6 && max <= 10 && min >= 0) kind = 'score';
+    if (kind === 'number' && allInts && distinct <= 11 && max <= 10 && min >= 0) kind = 'score';
     const agg: 'sum' | 'avg' = /\b(?:age|aging|exp|experience|tenure|seniority|rating|score|gpa|cgpa|speed|temp|temperature)\b/i.test(n) ? 'avg' : kind === 'money' || kind === 'quantity' || kind === 'number' ? 'sum' : 'avg';
     const what = { money: 'an amount', quantity: 'a quantity', duration: 'a length of time', rate: 'a rate or price', percent: 'a percentage', score: 'a score', year: 'a year', number: 'a number' }[kind];
     return say('measure', `${what}, ${agg === 'sum' ? 'added up' : 'averaged (adding it up would mean nothing)'}`, { ...extra, agg, kind });
@@ -334,6 +420,9 @@ export function profileTable(model: Model, t: Table, now?: number): TableProfile
       if (/%/.test(f)) { p.kind = 'percent'; p.agg = 'avg'; p.note = 'a percentage, averaged'; }
       else if (/[₹$€£¥]|\[\$/.test(f) && p.kind !== 'rate') { p.kind = 'money'; p.agg = 'sum'; p.note = 'an amount, added up'; }
     }
+    // read from text (or from a run of years): say so, so the reading can be checked
+    const inf = ds.inferred?.[i];
+    if (inf && p.role !== 'empty' && p.role !== 'constant') p.note += ` (${inf.note})`;
     return p;
   });
   // places and coordinates, read from the values (any language of heading)
@@ -368,19 +457,69 @@ export function profileTable(model: Model, t: Table, now?: number): TableProfile
   const countCol = idCol && idCol.fillRate === 1 ? idCol : columns.find(c => c.fillRate === 1) ?? columns.slice().sort((a, b) => b.fillRate - a.fillRate)[0];
   const trendDate = dates.find(d => d.dateMeaning !== 'due' && d.dateMeaning !== 'birth' && (d.max ?? 0) - (d.min ?? 0) >= 28);
   const dueDates = dates.filter(d => d.dateMeaning === 'due');
+
+  // one row per period: the numbers are series over time. Each one is read from its values, not its
+  // heading: one that moves smoothly is a reading (an index, a rate, a price) and is averaged; one
+  // that jumps from period to period is an amount for that period and still adds up
+  let timeSeries: TimeSeriesShape | undefined;
+  // a table of series over time: a date that is filled on every row, different on each, steps
+  // through time at a steady pace, and no other column names the rows (an employee list dated by
+  // joining day is not a series, however different each day is)
+  const doubts: string[] = [];
+  const namesRows = columns.some(c => (c.role === 'id' || c.role === 'entity') && c.distinct >= c.filled * 0.9 && c.fillRate >= 0.9);
+  const tsDate = namesRows || !measures.length ? undefined : dates.find(d => d.fillRate >= 0.9 && d.distinct >= d.filled * 0.9 && d.distinct >= 6 && steadyDates(ds.cols[d.index]));
+  if (tsDate) {
+    const dcol = ds.cols[tsDate.index];
+    const order = dcol.map((v, i) => [v, i] as const).filter((x): x is readonly [number, number] => typeof x[0] === 'number').sort((a, b) => a[0] - b[0]).map(x => x[1]);
+    const sortedDates = order.map(i => dcol[i] as number);
+    const grain = grainOf(sortedDates);
+    const season = { hour: 24, day: 7, week: 52, month: 12, quarter: 4, year: 0 }[grain];
+    const series = measures.filter(m => !m.binary && m.kind !== 'year').sort((a, b) => a.index - b.index);
+    const values = new Map<string, (number | null)[]>();
+    for (const m of series) {
+      const ys = order.map(i => { const v = ds.cols[m.index][i]; return typeof v === 'number' && isFinite(v) ? v : null; });
+      values.set(m.name, ys);
+      const filled = ys.filter((y): y is number => y !== null);
+      if (filled.length >= 8 && isReading(filled, season)) {
+        m.level = true;
+        m.agg = 'avg';
+        m.note = 'a reading taken each period (it moves smoothly from one period to the next), so it is averaged or read at its latest value, never added up';
+      } else if (m.agg === 'sum' && m.kind !== 'money' && m.kind !== 'quantity' && !filled.every(y => Number.isInteger(y) && y >= 0)) {
+        // one row per period: averaging a period's amount costs nothing (each period is one row),
+        // while adding up readings (temperatures, rates) gives nonsense, so when the values do not
+        // look like counts or amounts the safer reading is the average
+        m.agg = 'avg';
+        m.note = 'a value per period, averaged (each row is one period; it is not a count or an amount)';
+        doubts.push(`${m.name.trim()} is averaged over time. If it is an amount for each ${grain} (sales, units, spend), it should be added up instead.`);
+      }
+    }
+    timeSeries = { date: tsDate, grain, series, dates: sortedDates, values };
+    // each row is a period, whatever the sheet or file is called
+    subject.one = grain; subject.many = pluralize(grain);
+  }
+  if (!timeSeries && !dates.length && !buckets.length && !categories.length && !flags.length && !entities.length && measures.length) {
+    doubts.push(`No column says when each row happened or what group it belongs to, so the numbers can only be compared with each other. If one column is a date or a group (written as codes or numbers), say which, and the charts will be split by it.`);
+  }
   const sums = measures.filter(m => m.agg === 'sum');
   const averages = measures.filter(m => m.agg === 'avg');
   const money = measures.find(m => m.kind === 'money');
 
-  const parts: string[] = [`Each row is ${/^[aeiou]/i.test(subject.one) ? 'an' : 'a'} ${subject.one} (${(t.big?.rows ?? rows).toLocaleString()} in total)`];
-  if (money) parts.push(`the key amount is ${money.name}`);
-  else if (averages[0]) parts.push(`${averages[0].name} is averaged`);
-  if (trendDate) parts.push(`dated by ${trendDate.name}`);
+  const parts: string[] = [`Each row is ${/^([aeiou]|hour)/i.test(subject.one) ? 'an' : 'a'} ${subject.one} (${(t.big?.rows ?? rows).toLocaleString()} in total)`];
+  if (timeSeries) {
+    const names = timeSeries.series.map(m => m.name.trim());
+    const levels = timeSeries.series.filter(m => m.level).length;
+    parts.push(`${names.length} series tracked over time (${names.slice(0, 6).join(', ')}${names.length > 6 ? ', …' : ''})${levels ? `; ${levels === names.length ? 'all are' : `${levels} are`} readings taken each period, so they are averaged rather than added up` : ''}`);
+    parts.push(`dated by ${timeSeries.date.name}, one row per ${timeSeries.grain}`);
+  } else {
+    if (money) parts.push(`the key amount is ${money.name}`);
+    else if (averages[0]) parts.push(`${averages[0].name} is averaged`);
+    if (trendDate) parts.push(`dated by ${trendDate.name}`);
+  }
   const slicers = [...buckets, ...categories].slice(0, 3).map(c => c.name);
   if (slicers.length) parts.push(`best split by ${slicers.join(', ')}`);
   const story = parts.join('; ') + '.' + (ignored.length ? ` ${ignored.length} column${ignored.length > 1 ? 's are' : ' is'} empty or always the same, so ${ignored.length > 1 ? 'they are' : 'it is'} left out.` : '');
 
-  return { table: t, rows, subject, columns, idCol, countCol, measures, sums, averages, dates, trendDate, dueDates, flags, buckets, categories, entities, multis, ignored, money, places, subPlaces, coords: lat && lon ? { lat, lon } : undefined, story };
+  return { table: t, rows, subject, columns, idCol, countCol, measures, sums, averages, dates, trendDate, dueDates, flags, buckets, categories, entities, multis, ignored, money, places, subPlaces, coords: lat && lon ? { lat, lon } : undefined, timeSeries, doubts, story };
 }
 
 function dateScore(d: ColumnProfile): number {

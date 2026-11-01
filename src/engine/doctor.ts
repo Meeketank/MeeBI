@@ -42,7 +42,9 @@ export function diagnose(wb: Workbook, model: Model): DoctorIssue[] {
     if (!ds || !ds.rowCount) continue;
     const rows = ds.rowCount;
     ds.headers.forEach((h, i) => {
-      const col = ds.cols[i];
+      // what the sheet holds: a column analysis reads as numbers or dates may still be text worth converting
+      const raw = ds.inferred?.[i]?.raw;
+      const col = raw ?? ds.cols[i];
       // each distinct text is checked once and counted by how often it appears (fast on big tables)
       const counts = new Map<string, number>();
       let textCount = 0;
@@ -58,7 +60,7 @@ export function diagnose(wb: Workbook, model: Model): DoctorIssue[] {
       if (numText && numText >= textCount * 0.8 && numText >= 2) out.push({ id: id(), tableId: t.id, table: t.name, column: h, kind: 'numberText', count: numText, severity: 'high',
         title: `${h} holds numbers stored as text`, detail: `${numText.toLocaleString()} values like "${distinct.find(v => NUMERIC_TEXT.test(v))}" can't be summed or charted until converted.`, fix: { kind: 'transform', column: h, op: 'toNumber' }, fixLabel: 'Convert to numbers' });
       // dates stored as text (a sample of distinct values first, so a column of names is ruled out quickly)
-      else if (textCount >= 2 && ds.types[i] !== 'date') {
+      else if (textCount >= 2 && (raw || ds.types[i] !== 'date')) {
         const looksDate = (v: string) => /\d/.test(v) && /[-/.\s]/.test(v) && typeof parseInput(v, wb.settings.dateOrder).value === 'number' && !NUMERIC_TEXT.test(v);
         const sample = distinct.slice(0, 50);
         if (sample.filter(looksDate).length >= sample.length * 0.5) {
@@ -68,7 +70,7 @@ export function diagnose(wb: Workbook, model: Model): DoctorIssue[] {
         }
       }
       // the same value spelled differently (case / spacing)
-      if (ds.types[i] === 'text') {
+      if (ds.types[i] === 'text' || raw) {
         const groups = new Map<string, Map<string, number>>();
         for (const [v, c] of counts) { const k = v.replace(/\s+/g, ' ').trim().toLowerCase(); const g = groups.get(k) ?? new Map(); g.set(v, (g.get(v) ?? 0) + c); groups.set(k, g); }
         if (groups.size <= 500) {
