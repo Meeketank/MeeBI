@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { askConfirm } from '../ask';
-import { Plus, ZoomIn, ZoomOut, List, Eye, EyeOff, Calculator, Check, RotateCcw, LayoutGrid, FileText } from 'lucide-react';
+import { Plus, ZoomIn, ZoomOut, List, Eye, EyeOff, Calculator, Check, RotateCcw, LayoutGrid, FileText, Copy, Palette, ChevronLeft, ChevronRight, Trash2, Square, CheckSquare, ListChecks } from 'lucide-react';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
-import { ContextMenu, cx, ColorGrid, Popover, type AnchorRect, type MenuItem } from '../common';
+import { ContextMenu, cx, ColorGrid, Popover, useIsMobile, type AnchorRect, type MenuItem } from '../common';
 import { isError } from '../../engine/types';
 import { formatValue } from '../../engine/format';
 import { getStyle } from '../../engine/workbook';
@@ -91,10 +91,13 @@ export function SheetTabs() {
   const active = useStore(s => s.activeSheetId);
   const [menu, setMenu] = useState<{ x: number; y: number; id?: string } | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
-  const [colorFor, setColorFor] = useState<{ id: string; rect: AnchorRect } | null>(null);
+  const [colorFor, setColorFor] = useState<{ ids: string[]; rect: AnchorRect } | null>(null);
   const [listAt, setListAt] = useState<AnchorRect | null>(null);
   // tabs picked with Ctrl+click or Shift+click (the active sheet is always one of them)
   const [picked, setPicked] = useState<string[]>([]);
+  // "Select multiple" mode: a tap ticks a tab instead of opening it (the way to pick several sheets on a phone)
+  const [selecting, setSelecting] = useState(false);
+  const phone = useIsMobile();
   // a tab being dragged: it follows the pointer and the others slide aside to show where it will land
   const [drag, setDrag] = useState<{ id: string; x0: number; dx: number; from: number; lefts: number[]; widths: number[]; moved: boolean } | null>(null);
   const tabRefs = useRef(new Map<string, HTMLDivElement>());
@@ -103,13 +106,56 @@ export function SheetTabs() {
   const visible = sheets.filter(x => !x.hidden);
   const hidden = sheets.filter(x => x.hidden);
   const indexOf = (id: string) => sheets.findIndex(x => x.id === id);
-  /** absolute position of the visible neighbour, so moves skip hidden sheets */
-  const neighbour = (id: string, dir: -1 | 1) => { const v = visible.findIndex(x => x.id === id) + dir; return v >= 0 && v < visible.length ? indexOf(visible[v].id) : -1; };
   const unhideItems: MenuItem[] = hidden.map(h => ({ label: h.name, icon: <Eye className="h-3.5 w-3.5" />, onClick: () => s().hideSheet(h.id, false) }));
   const unhideAll: MenuItem[] = hidden.length > 1 ? [{ divider: true }, { label: 'Unhide all sheets', onClick: () => hidden.forEach(h => s().hideSheet(h.id, false)) }] : [];
   const unhideItem: MenuItem = { label: hidden.length ? `Unhide (${hidden.length} hidden)` : 'Unhide', icon: <Eye className="h-3.5 w-3.5" />, disabled: !hidden.length, submenu: hidden.length ? [...unhideItems, ...unhideAll, { divider: true }, { label: 'Unhide sheets…', onClick: () => useUi.getState().open('unhideSheets') }] : undefined };
-  const group = (id: string) => (picked.includes(id) && picked.length > 1 ? picked.filter(p => sheets.some(x => x.id === p && !x.hidden)) : [id]);
-  useEffect(() => { setPicked(p => (p.length > 1 && p.includes(active) ? p : [])); }, [active]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** picked sheets that still exist and are shown, in tab order */
+  const pickedVisible = visible.filter(v => picked.includes(v.id)).map(v => v.id);
+  const group = (id: string) => (selecting && pickedVisible.length ? pickedVisible : picked.includes(id) && picked.length > 1 ? pickedVisible : [id]);
+  useEffect(() => { if (!selecting) setPicked(p => (p.length > 1 && p.includes(active) ? p : [])); }, [active]); // eslint-disable-line react-hooks/exhaustive-deps
+  const startSelecting = (id: string) => { setSelecting(true); setPicked(picked.length > 1 && picked.includes(id) ? pickedVisible : [id]); };
+  const stopSelecting = () => { setSelecting(false); setPicked([]); };
+  useEffect(() => {
+    if (!selecting) return;
+    const k = (e: KeyboardEvent) => { if (e.key === 'Escape' && !menu && !colorFor) { e.stopPropagation(); stopSelecting(); } };
+    document.addEventListener('keydown', k);
+    return () => document.removeEventListener('keydown', k);
+  }, [selecting, menu, colorFor]); // eslint-disable-line react-hooks/exhaustive-deps
+  const nameList = (ids: string[]) => {
+    const names = ids.map(id => sheets.find(x => x.id === id)?.name).filter(Boolean) as string[];
+    return names.length > 6 ? `${names.slice(0, 5).join(', ')} and ${names.length - 5} more` : names.join(', ');
+  };
+  // actions on one or more sheets; several sheets are one undo step
+  const deleteSheets = async (ids: string[]) => {
+    if (!ids.length) return;
+    if (ids.length >= sheets.length) { s().toast('A workbook keeps at least one sheet. Leave one sheet unticked.', 'info'); return; }
+    if (visible.every(v => ids.includes(v.id))) { s().toast('A workbook must keep at least one visible sheet. Leave one sheet unticked, or unhide another sheet first.', 'info'); return; }
+    const ok = await askConfirm(ids.length > 1 ? `Delete ${ids.length} sheets?` : `Delete sheet "${nameList(ids)}"?`,
+      `${ids.length > 1 ? `${nameList(ids)} will be deleted. ` : ''}You can undo this with Ctrl+Z or the Undo button.`, { danger: true, okLabel: 'Delete' });
+    if (!ok) return;
+    const before = s().wb;
+    s().undoGroup(ids.length > 1 ? 'Delete sheets' : 'Delete sheet', () => ids.forEach(id => s().deleteSheet(id)));
+    setPicked([]); setSelecting(false);
+    if (ids.length > 1 && s().wb !== before) s().toast(`Deleted ${ids.length} sheets.`, 'success', { label: 'Undo', run: () => s().undo() });
+  };
+  const hideSheets = (ids: string[]) => {
+    if (visible.every(v => ids.includes(v.id))) { s().toast('A workbook must keep at least one visible sheet. Leave one sheet unticked.', 'info'); return; }
+    s().undoGroup(ids.length > 1 ? 'Hide sheets' : 'Hide sheet', () => ids.forEach(id => s().hideSheet(id, true)));
+    setPicked([]); setSelecting(false);
+  };
+  const duplicateSheets = (ids: string[]) => s().undoGroup(ids.length > 1 ? 'Duplicate sheets' : 'Duplicate sheet', () => ids.forEach(id => s().duplicateSheet(id)));
+  const colourSheets = (ids: string[], c: string | undefined) => s().undoGroup('Tab colour', () => ids.forEach(id => s().setTabColor(id, c)));
+  /** moves the picked sheets one place left or right together; a run of picked tabs moves as a block */
+  const canMove = (ids: string[], dir: -1 | 1) => visible.some((v, i) => ids.includes(v.id) && visible[i + dir] && !ids.includes(visible[i + dir].id));
+  const moveSheets = (ids: string[], dir: -1 | 1) => s().undoGroup(dir < 0 ? 'Move sheets left' : 'Move sheets right', () => {
+    const order = dir < 0 ? ids : [...ids].reverse();
+    for (const id of order) {
+      const all = s().wb.sheets, vis = all.filter(x => !x.hidden);
+      const j = vis.findIndex(x => x.id === id) + dir;
+      if (j < 0 || j >= vis.length || ids.includes(vis[j].id)) continue;
+      s().moveSheet(id, all.findIndex(x => x.id === vis[j].id));
+    }
+  });
 
   const dragRef = useRef(drag);
   dragRef.current = drag;
@@ -155,6 +201,15 @@ export function SheetTabs() {
     return 0;
   };
   const pick = (e: React.MouseEvent, id: string) => {
+    if (selecting && !e.shiftKey) {
+      setPicked(p => (p.includes(id) ? p.filter(x => x !== id) : [...p, id]));
+      return true;
+    }
+    if (selecting) {
+      const a = visible.findIndex(v => v.id === (pickedVisible[0] ?? active)), b = visible.findIndex(v => v.id === id);
+      setPicked(visible.slice(Math.min(a, b), Math.max(a, b) + 1).map(v => v.id));
+      return true;
+    }
     if (e.ctrlKey || e.metaKey) {
       const cur = picked.length ? picked : [active];
       setPicked(cur.includes(id) ? cur.filter(x => x !== id || x === active) : [...cur, id]);
@@ -170,7 +225,16 @@ export function SheetTabs() {
   };
 
   return (
-    <div className="flex h-9 shrink-0 items-stretch border-t border-slate-200 bg-slate-50">
+    <div className="relative flex h-9 shrink-0 items-stretch border-t border-slate-200 bg-slate-50">
+      {selecting && <SelectBar count={pickedVisible.length} total={visible.length}
+        onAll={() => setPicked(pickedVisible.length === visible.length ? [] : visible.map(v => v.id))}
+        canLeft={canMove(pickedVisible, -1)} canRight={canMove(pickedVisible, 1)}
+        onDuplicate={() => duplicateSheets(pickedVisible)}
+        onColour={r => setColorFor({ ids: pickedVisible, rect: r })}
+        onMove={d => moveSheets(pickedVisible, d)}
+        onHide={() => hideSheets(pickedVisible)}
+        onDelete={() => void deleteSheets(pickedVisible)}
+        onDone={stopSelecting} />}
       <button type="button" title="New sheet" onClick={() => s().addSheet()} className="flex w-9 items-center justify-center text-slate-500 hover:bg-slate-200 hover:text-slate-800"><Plus className="h-4 w-4" /></button>
       <button ref={listBtn} type="button" title={hidden.length ? `All sheets (${hidden.length} hidden)` : 'All sheets'} aria-label="All sheets"
         onClick={e => { const r = e.currentTarget.getBoundingClientRect(); setListAt(listAt ? null : { left: r.left, right: r.right, top: r.top, bottom: r.bottom }); }}
@@ -181,15 +245,15 @@ export function SheetTabs() {
       <div className="flex min-w-0 flex-1 items-stretch overflow-x-auto"
         onContextMenu={e => { if (e.target === e.currentTarget) { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY }); } }}>
         {visible.map((sh, i) => {
-          const isPicked = picked.length > 1 && picked.includes(sh.id);
+          const isPicked = selecting ? picked.includes(sh.id) : picked.length > 1 && picked.includes(sh.id);
           const dragging = drag?.moved && drag.id === sh.id;
           return (
           <div key={sh.id} ref={el => { if (el) tabRefs.current.set(sh.id, el); else tabRefs.current.delete(sh.id); }}
-            onMouseDown={e => { if (useEdit.getState().active) e.preventDefault(); startDrag(e, sh.id); }}
+            onMouseDown={e => { if (useEdit.getState().active) e.preventDefault(); if (!selecting) startDrag(e, sh.id); }}
             onClick={e => {
               if (drag?.moved) return;
               const ed = useEdit.getState();
-              if (ed.active && ed.text.startsWith('=')) {
+              if (!selecting && ed.active && ed.text.startsWith('=')) {
                 // pointing at another sheet: keep editing in the formula bar
                 useEdit.setState({ origin: sh.id === ed.sheetId ? 'cell' : 'bar' });
                 s().setActiveSheet(sh.id);
@@ -199,19 +263,18 @@ export function SheetTabs() {
               if (ed.active) ed.commit('none');
               s().setActiveSheet(sh.id);
             }}
-            onDoubleClick={() => setRenaming(sh.id)}
+            onDoubleClick={() => { if (!selecting) setRenaming(sh.id); }}
+            role={selecting ? 'checkbox' : undefined}
+            aria-checked={selecting ? picked.includes(sh.id) : undefined}
             tabIndex={-1}
             data-sheet-tab-active={sh.id === active ? '1' : undefined}
             onKeyDown={async e => {
-              if (e.key !== 'Delete' || renaming || picked.length < 2) return;
+              if (e.key !== 'Delete' || renaming || (selecting ? !pickedVisible.length : picked.length < 2)) return;
               e.preventDefault(); e.stopPropagation();
-              const ids = group(picked[0]);
-              if (sheets.length <= ids.length) { s().toast('A workbook keeps at least one sheet.', 'info'); return; }
-              const names = ids.map(id => sheets.find(x => x.id === id)?.name).filter(Boolean);
-              if (await askConfirm(`Delete ${ids.length} sheets (${names.join(', ')})? You can undo this with Ctrl+Z.`)) { ids.forEach(id => s().deleteSheet(id)); setPicked([]); }
+              await deleteSheets(selecting ? pickedVisible : group(picked[0]));
             }}
             onContextMenu={e => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, id: sh.id }); }}
-            className={cx('relative flex min-w-[64px] max-w-[160px] sm:min-w-[80px] sm:max-w-[200px] cursor-pointer select-none items-center outline-none border-r border-slate-200 px-3 text-[13px]',
+            className={cx('relative flex max-w-[160px] sm:max-w-[200px]', selecting ? 'min-w-[96px] px-2.5' : 'min-w-[64px] sm:min-w-[80px] px-3', 'cursor-pointer select-none items-center outline-none border-r border-slate-200 text-[13px]',
               sh.id === active ? 'bg-white font-semibold text-blue-700' : isPicked ? 'bg-blue-50 text-blue-800' : 'text-slate-600 hover:bg-slate-100',
               dragging && 'z-10 cursor-grabbing rounded-t bg-white shadow-lg ring-1 ring-blue-300')}
             style={{
@@ -225,7 +288,10 @@ export function SheetTabs() {
                 onMouseDown={e => e.stopPropagation()}
                 onBlur={e => { s().renameSheet(sh.id, e.target.value); setRenaming(null); }}
                 onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') setRenaming(null); }} />
-            ) : <span className="truncate">{sh.name}</span>}
+            ) : <>
+              {selecting && (isPicked ? <CheckSquare aria-hidden className="mr-1.5 h-4 w-4 shrink-0 text-blue-600" /> : <Square aria-hidden className="mr-1.5 h-4 w-4 shrink-0 text-slate-400" />)}
+              <span className="truncate">{sh.name}</span>
+            </>}
           </div>
           );
         })}
@@ -233,28 +299,26 @@ export function SheetTabs() {
       <StatusBar />
       {menu && (
         <ContextMenu x={menu.x} y={menu.y} onClose={() => setMenu(null)} items={menu.id ? [
-          { label: 'Rename', onClick: () => setRenaming(menu.id!) },
-          ...(group(menu.id).length > 1 ? [{ header: `${group(menu.id).length} sheets selected` } as MenuItem] : []),
-          { label: group(menu.id).length > 1 ? 'Duplicate sheets' : 'Duplicate', onClick: () => group(menu.id!).forEach(id => s().duplicateSheet(id)) },
-          { label: 'Tab colour…', onClick: () => setColorFor({ id: menu.id!, rect: { left: menu.x, right: menu.x, top: menu.y - 220, bottom: menu.y - 220 } }) },
-          { label: 'Select all sheets', onClick: () => setPicked(visible.map(v => v.id)) },
-          { label: 'Move left', disabled: neighbour(menu.id, -1) < 0, onClick: () => s().moveSheet(menu.id!, neighbour(menu.id!, -1)) },
-          { label: 'Move right', disabled: neighbour(menu.id, 1) < 0, onClick: () => s().moveSheet(menu.id!, neighbour(menu.id!, 1)) },
+          ...(group(menu.id).length > 1 ? [{ header: `${group(menu.id).length} sheets selected` } as MenuItem] : [{ label: 'Rename', onClick: () => { stopSelecting(); setRenaming(menu.id!); } } as MenuItem]),
+          { label: group(menu.id).length > 1 ? 'Duplicate sheets' : 'Duplicate', onClick: () => duplicateSheets(group(menu.id!)) },
+          { label: 'Tab colour…', onClick: () => setColorFor({ ids: group(menu.id!), rect: { left: menu.x, right: menu.x, top: menu.y - 220, bottom: menu.y - 220 } }) },
+          selecting
+            ? { label: 'Done selecting', icon: <Check className="h-3.5 w-3.5" />, onClick: stopSelecting }
+            : { label: 'Select multiple…', icon: <ListChecks className="h-3.5 w-3.5" />, onClick: () => startSelecting(menu.id!) },
+          { label: 'Select all sheets', onClick: () => { if (phone) setSelecting(true); setPicked(visible.map(v => v.id)); } },
+          { label: 'Move left', disabled: !canMove(group(menu.id), -1), onClick: () => moveSheets(group(menu.id!), -1) },
+          { label: 'Move right', disabled: !canMove(group(menu.id), 1), onClick: () => moveSheets(group(menu.id!), 1) },
           { divider: true },
-          { label: group(menu.id).length > 1 ? 'Hide sheets' : 'Hide', icon: <EyeOff className="h-3.5 w-3.5" />, disabled: visible.length <= group(menu.id).length, onClick: () => { group(menu.id!).forEach(id => s().hideSheet(id, true)); setPicked([]); } },
+          { label: group(menu.id).length > 1 ? 'Hide sheets' : 'Hide', icon: <EyeOff className="h-3.5 w-3.5" />, disabled: visible.length <= group(menu.id).length, onClick: () => hideSheets(group(menu.id!)) },
           unhideItem,
           { divider: true },
-          { label: group(menu.id).length > 1 ? 'Delete sheets' : 'Delete', danger: true, disabled: sheets.length <= group(menu.id).length, onClick: async () => {
-            const ids = group(menu.id!);
-            const names = ids.map(id => sheets.find(x => x.id === id)?.name).filter(Boolean);
-            if (await askConfirm(ids.length > 1 ? `Delete ${ids.length} sheets (${names.join(', ')})? You can undo this with Ctrl+Z.` : `Delete sheet "${names[0]}"? You can undo this with Ctrl+Z.`)) { ids.forEach(id => s().deleteSheet(id)); setPicked([]); }
-          } },
+          { label: group(menu.id).length > 1 ? `Delete ${group(menu.id).length} sheets` : 'Delete', danger: true, disabled: sheets.length <= group(menu.id).length || visible.length <= group(menu.id).length, onClick: () => deleteSheets(group(menu.id!)) },
         ] : [
           { label: 'New sheet', icon: <Plus className="h-3.5 w-3.5" />, onClick: () => s().addSheet() },
           unhideItem,
         ]} />
       )}
-      {colorFor && <Popover anchor={colorFor.rect} onClose={() => setColorFor(null)}><ColorGrid noneLabel="No colour" onPick={c => { group(colorFor.id).forEach(id => s().setTabColor(id, c)); setColorFor(null); }} /></Popover>}
+      {colorFor && <Popover anchor={colorFor.rect} onClose={() => setColorFor(null)}><ColorGrid noneLabel="No colour" onPick={c => { colourSheets(colorFor.ids, c); setColorFor(null); }} /></Popover>}
       {listAt && (
         <Popover anchor={listAt} ignore={listBtn} onClose={() => setListAt(null)} className="w-64 py-1">
           <div className="px-3 pb-1 pt-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500">Sheets</div>
@@ -276,6 +340,31 @@ export function SheetTabs() {
           </div>
         </Popover>
       )}
+    </div>
+  );
+}
+
+/** The bar above the sheet tabs while several sheets are being picked. */
+function SelectBar({ count, total, canLeft, canRight, onAll, onDuplicate, onColour, onMove, onHide, onDelete, onDone }: {
+  count: number; total: number; canLeft: boolean; canRight: boolean;
+  onAll: () => void; onDuplicate: () => void; onColour: (r: AnchorRect) => void; onMove: (dir: -1 | 1) => void;
+  onHide: () => void; onDelete: () => void; onDone: () => void;
+}) {
+  const none = count === 0;
+  const btn = 'flex shrink-0 items-center gap-1 rounded-md px-2 py-1.5 text-[13px] text-slate-700 hover:bg-slate-100 disabled:opacity-35 disabled:hover:bg-transparent';
+  return (
+    <div role="toolbar" aria-label="Selected sheets" data-sheet-select-bar=""
+      className="absolute bottom-full left-0 right-0 z-30 flex items-center gap-0.5 overflow-x-auto border-t border-blue-200 bg-white px-1.5 py-1 shadow-[0_-4px_12px_rgba(15,23,42,0.08)]">
+      <span className="shrink-0 px-1.5 text-[13px] font-semibold text-blue-700" aria-live="polite">{count} selected</span>
+      <button type="button" onClick={onAll} className={cx(btn, 'text-blue-700')}>{count === total ? 'None' : 'All'}</button>
+      <span className="mx-1 h-5 w-px shrink-0 bg-slate-200" />
+      <button type="button" title="Duplicate" disabled={none} onClick={onDuplicate} className={btn}><Copy className="h-4 w-4" /><span className="hidden sm:inline">Duplicate</span></button>
+      <button type="button" title="Tab colour" disabled={none} onClick={e => { const r = e.currentTarget.getBoundingClientRect(); onColour({ left: r.left, right: r.right, top: r.top, bottom: r.bottom }); }} className={btn}><Palette className="h-4 w-4" /><span className="hidden sm:inline">Colour</span></button>
+      <button type="button" title="Move left" aria-label="Move left" disabled={!canLeft} onClick={() => onMove(-1)} className={btn}><ChevronLeft className="h-4 w-4" /></button>
+      <button type="button" title="Move right" aria-label="Move right" disabled={!canRight} onClick={() => onMove(1)} className={btn}><ChevronRight className="h-4 w-4" /></button>
+      <button type="button" title="Hide" disabled={none || count >= total} onClick={onHide} className={btn}><EyeOff className="h-4 w-4" /><span className="hidden sm:inline">Hide</span></button>
+      <button type="button" title="Delete" disabled={none || count >= total} onClick={onDelete} className={cx(btn, 'text-red-600 hover:bg-red-50')}><Trash2 className="h-4 w-4" /><span className="hidden sm:inline">Delete</span></button>
+      <button type="button" aria-label="Done selecting" onClick={onDone} className="ml-auto shrink-0 rounded-md bg-blue-600 px-3 py-1.5 text-[13px] font-semibold text-white hover:bg-blue-700">Done</button>
     </div>
   );
 }

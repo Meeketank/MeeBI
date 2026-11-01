@@ -137,6 +137,8 @@ interface Actions {
   /** Write any autosave that is still waiting (used before the desktop app closes). */
   flushSave(): Promise<void>;
   commit(label: string, fn: (wb: Workbook) => Workbook): void;
+  /** runs several store actions so that one Ctrl+Z undoes them all */
+  undoGroup(label: string, fn: () => void): void;
   /** A change that is not an undo step of its own (a big table's preview catching up with its rows). */
   commitQuiet(label: string, fn: (wb: Workbook) => Workbook): void;
   undo(): void;
@@ -655,6 +657,14 @@ export const useStore = create<Store>((set, get) => {
       catch (e) { saveFailed(e); }
     },
     commit(label, fn) { apply(fn(get().wb), label); },
+    undoGroup(label, fn) {
+      const before = get().undoStack, top = before[before.length - 1];
+      try { fn(); } finally {
+        const stack = get().undoStack;
+        const at = top ? stack.lastIndexOf(top) + 1 : 0;
+        if (stack.length - at > 1) set({ undoStack: [...stack.slice(0, at), { wb: stack[at].wb, label }] });
+      }
+    },
     commitQuiet(label, fn) { apply(fn(get().wb), label, false); },
     undo() {
       const { undoStack, wb, engine, model } = get();
