@@ -2,7 +2,7 @@
 // editor, where the user shapes the data before it lands in a sheet.
 
 import { useEffect, useRef, useState } from 'react';
-import { Database, FileSpreadsheet, FolderOpen, Globe, Braces, Webhook, HardDrive, Table2, Plus, X, Monitor, KeyRound, ChevronLeft, Search, RefreshCw, Pencil, Trash2, FileCode2, Link2, Share2, FileText, Copy } from 'lucide-react';
+import { ScanText, Database, FileSpreadsheet, FolderOpen, Globe, Braces, Webhook, HardDrive, Table2, Plus, X, Monitor, KeyRound, ChevronLeft, Search, RefreshCw, Pencil, Trash2, FileCode2, Link2, Share2, FileText, Copy } from 'lucide-react';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { Modal, Btn, Select, TextInput, Field, Checkbox, cx } from '../common';
@@ -69,6 +69,7 @@ function Home({ onPick, onClose }: { onPick: (v: View) => void; onClose: () => v
         <Tile icon={<RefreshCw className="h-5 w-5" />} tone="emerald" label="Excel or CSV, cleaned and refreshable" note="Clean it with applied steps; Refresh reads the file again and repeats every step" onClick={() => onPick('file')} />
         <Tile icon={<FolderOpen className="h-5 w-5" />} tone="amber" label="Folder" note="Combine every CSV, Excel and JSON file in a folder into one table" onClick={() => onPick('folder')} />
         <Tile icon={<HardDrive className="h-5 w-5" />} tone="violet" label="Big file or Parquet" note="Query millions of rows with SQL (DuckDB), then load a summary" onClick={() => { onClose(); ui.open('bigData'); }} />
+        <Tile icon={<ScanText className="h-5 w-5" />} tone="emerald" label="Image, screenshot or camera" note="Read a table from a picture with offline text recognition, review it, then load it" onClick={() => { onClose(); ui.open('excelTools', { tool: 'image' }); }} />
         <Tile icon={<FileText className="h-5 w-5" />} tone="amber" label="PDF" note="Find the tables in a PDF's text, pick one and load it or shape it first" onClick={() => onPick('pdf')} />
         <Tile icon={<FileCode2 className="h-5 w-5" />} tone="violet" label="JSON, XML, Parquet or SQLite" note="Nested JSON and XML become columns and rows; pick a table from a SQLite file" onClick={() => onPick('file')} />
       </>)}
