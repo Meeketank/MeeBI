@@ -180,7 +180,7 @@ export function Popover({ anchor, onClose, children, className, align = 'start',
 export type MenuItem =
   | { divider: true }
   | { header: string }
-  | { label: string; icon?: ReactNode; shortcut?: string; onClick?: () => void; disabled?: boolean; checked?: boolean; danger?: boolean; submenu?: MenuItem[] };
+  | { label: string; icon?: ReactNode; shortcut?: string; onClick?: () => void; disabled?: boolean; checked?: boolean; danger?: boolean; submenu?: MenuItem[]; title?: string };
 
 export function MenuList({ items, onClose, inline, onBack }: { items: MenuItem[]; onClose: () => void; inline?: boolean; onBack?: () => void }) {
   const [sub, setSub] = useState<{ idx: number; rect: AnchorRect; el?: HTMLElement } | null>(null);
@@ -199,7 +199,7 @@ export function MenuList({ items, onClose, inline, onBack }: { items: MenuItem[]
           const open = !!it.submenu && openIdx === i;
           return (
             <div key={i}>
-              <button type="button" role="menuitem" disabled={it.disabled} aria-expanded={it.submenu ? open : undefined}
+              <button type="button" role="menuitem" disabled={it.disabled} title={it.title} aria-expanded={it.submenu ? open : undefined}
                 onClick={() => { if (it.submenu) { setOpenIdx(open ? null : i); return; } it.onClick?.(); onClose(); }}
                 className={cx('flex min-h-[44px] w-full items-center gap-3 px-4 py-2 text-left active:bg-slate-100 disabled:opacity-40', open && 'bg-slate-50', it.danger ? 'text-red-600' : 'text-slate-800')}>
                 <span className="flex w-5 shrink-0 justify-center text-slate-500">{it.checked ? <Check className="h-4 w-4 text-blue-600" /> : it.icon}</span>
@@ -225,7 +225,7 @@ export function MenuList({ items, onClose, inline, onBack }: { items: MenuItem[]
         if ('header' in it) return <div key={i} className="px-3 pt-2 pb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-400">{it.header}</div>;
         const open = !!it.submenu && sub?.idx === i;
         return (
-          <button key={i} type="button" role="menuitem" disabled={it.disabled} aria-haspopup={it.submenu ? 'menu' : undefined} aria-expanded={it.submenu ? open : undefined}
+          <button key={i} type="button" role="menuitem" disabled={it.disabled} title={it.title} aria-haspopup={it.submenu ? 'menu' : undefined} aria-expanded={it.submenu ? open : undefined}
             onMouseEnter={e => { keep(); if (it.submenu) { const r = e.currentTarget.getBoundingClientRect(); setSub({ idx: i, rect: r }); } else setSub(null); }}
             onClick={e => { if (it.submenu) { const r = e.currentTarget.getBoundingClientRect(); setSub(open ? null : { idx: i, rect: r }); return; } it.onClick?.(); onClose(); }}
             onKeyDown={e => { if (it.submenu && e.key === 'ArrowRight') { e.preventDefault(); const r = e.currentTarget.getBoundingClientRect(); setSub({ idx: i, rect: r, el: e.currentTarget }); } }}

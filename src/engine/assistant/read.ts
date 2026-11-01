@@ -172,6 +172,19 @@ export function timesIn(q: string, model: Model, date: FieldRef | undefined): Ti
   const take = (m: RegExpExecArray) => { used.push([m.index, m.index + m[0].length]); };
   const free = (m: RegExpExecArray) => !used.some(([a, b]) => m.index < b && m.index + m[0].length > a);
   let m: RegExpExecArray | null;
+  // a day: "2024-12-21", "21 dec 2024", "dec 21 2024", "21/12/2024"
+  const dre = /\b(?:((?:19|20)\d{2})-(\d{1,2})-(\d{1,2})|(\d{1,2})(?:st|nd|rd|th)?\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+((?:19|20)\d{2})|(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?\s+((?:19|20)\d{2})|(\d{1,2})\/(\d{1,2})\/((?:19|20)\d{2}))\b/g;
+  while ((m = dre.exec(s))) {
+    let y: number, mo: number, d: number;
+    if (m[1]) { y = +m[1]; mo = +m[2]; d = +m[3]; }
+    else if (m[4]) { y = +m[6]; mo = monthOf(m[5]) + 1; d = +m[4]; }
+    else if (m[7]) { y = +m[9]; mo = monthOf(m[7]) + 1; d = +m[8]; }
+    else { y = +m[12]; d = +m[10]; mo = +m[11]; if (mo > 12) [d, mo] = [mo, d]; }
+    if (mo < 1 || mo > 12 || d < 1 || d > 31) continue;
+    const at = serial(y, mo, d);
+    out.push({ label: `${d} ${MON3[mo - 1]} ${y}`, range: [at, at], level: 'day', key: `d${y}-${mo}-${d}` });
+    take(m);
+  }
   // "q3 2024", "2024 q3", "quarter 3 of 2024"
   const qre = /\b(?:q([1-4])\s*(?:of\s*|fy\s*)?((?:19|20)\d{2})|((?:19|20)\d{2})\s*q([1-4])|quarter\s*([1-4])\s*(?:of\s*)?((?:19|20)\d{2}))\b/g;
   while ((m = qre.exec(s))) {
@@ -531,7 +544,10 @@ export function readPlan(asked: string, model: Model): Plan | null {
   }
 
   // time: two periods with growth words compare them; otherwise the periods narrow the rows
-  const growthWords = /\b(grow|grew|growth|change[ds]?|increase[ds]?|decrease[ds]?|decline[ds]?|rise|rose|fell|fall|drop(ped)?|from\b.*\bto\b|between\b.*\band\b|vs|versus|compared?)\b/.test(q);
+  // "from Jan to Mar" and "between Jan and Mar" are a span of rows to total ("sales from Jan to Mar"), unless
+  // the sentence asks how it moved ("how did sales change from Jan to Mar", "growth from 2023 to 2024")
+  const spanWords = /\b(from\b.*\b(to|till|until|through|thru)\b|between\b.*\band\b)/.test(q);
+  const growthWords = /\b(grow|grew|growth|change[ds]?|increase[ds]?|decrease[ds]?|decline[ds]?|rise|rose|fell|fall|drop(ped)?|vs|versus|compared?|went|go(ne)?\s+(up|down)|move[ds]?|differ\w*)\b/.test(q);
   let periods: Plan['periods'];
   if (date && times.length >= 2 && growthWords) { const [a, b] = [times[0], times[1]].sort((x, y) => x.range[0] - y.range[0]); periods = { field: date, from: a, to: b }; }
   else if (date && times.length === 1) { filters.push(timeFilter(date, times[0])); scope.push(`in ${times[0].label}`); }
@@ -539,7 +555,8 @@ export function readPlan(asked: string, model: Model): Plan | null {
     // "in 2023 and 2024": both, as one range
     const lo = Math.min(...times.map(t => t.range[0])), hi = Math.max(...times.map(t => t.range[1]));
     filters.push(timeFilter(date, { label: '', range: [lo, hi], level: 'year', key: '' }));
-    scope.push(`in ${list2(times.map(t => t.label))}`);
+    const byStart = [...times].sort((a, b) => a.range[0] - b.range[0]);
+    scope.push(spanWords && times.length === 2 ? `in ${byStart[0].label} to ${byStart[1].label}` : `in ${list2(times.map(t => t.label))}`);
   }
 
   // the split: a time level, a named column after "by"/"which", or any named category

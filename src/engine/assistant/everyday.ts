@@ -1,0 +1,209 @@
+// Everyday English for Ask. People type the way they talk: "region wise sales", "which product is in
+// loss", "sales last 3 months", "how much did customer 5 spend", "customers who never bought
+// Technology", "top product in each region". This file reads those forms in two ways:
+//  - rephrase(): rewrites the sentence into the form the rest of Ask already answers well, using the
+//    data (its latest date, its main amount, its real values) so nothing is guessed blind;
+//  - everydayAnswer(): answers the few shapes nothing else covers (who never did something).
+
+import type { Model } from '../model';
+import type { Reply } from './types';
+import { mainProfile, dateSpan } from './read';
+import { serialToParts } from '../values';
+import { keyOf } from '../model';
+import { list } from './say';
+
+const fmt = (n: number) => n.toLocaleString('en-US');
+
+const MON3 = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const WORD_NUM: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, fifteen: 15, twenty: 20, thirty: 30 };
+const num = (w: string) => (/^\d+$/.test(w) ? +w : WORD_NUM[w.toLowerCase()] ?? NaN);
+const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const iso = (serial: number) => { const p = serialToParts(serial); return `${p.y}-${String(p.m).padStart(2, '0')}-${String(p.d).padStart(2, '0')}`; };
+
+interface Facts { latest?: { y: number; m: number; d: number; serial: number }; amount?: string; rows?: string; names: string[]; values: { col: string; value: string }[] }
+
+function factsOf(model: Model): Facts {
+  const p = mainProfile(model);
+  const out: Facts = { names: [], values: [] };
+  if (!p) return out;
+  const d = p.trendDate ?? p.dates[0];
+  const span = d ? dateSpan(model, { table: p.table.id, column: d.name }) : null;
+  if (span) { const x = serialToParts(span[1]); out.latest = { y: x.y, m: x.m, d: x.d, serial: span[1] }; }
+  out.amount = (p.money ?? p.sums[0] ?? p.measures[0])?.name;
+  out.rows = p.subject.many;
+  for (const t of model.wb.tables) {
+    const ds = model.dataset(t.id);
+    if (!ds) continue;
+    out.names.push(t.name, ...ds.headers);
+    ds.headers.forEach((h, i) => {
+      if (ds.types[i] !== 'text') return;
+      const seen = new Set<string>();
+      for (const v of ds.cols[i]) {
+        if (typeof v !== 'string' || seen.has(v)) continue;
+        seen.add(v);
+        if (seen.size > 3000) break;
+        // the values a sentence can't find by its words alone: "Customer 5", "New York", "O-1024"
+        if (/\s|\d/.test(v.trim()) && v.length <= 60) out.values.push({ col: h, value: v.trim() });
+      }
+    });
+  }
+  out.values.sort((a, b) => b.value.length - a.value.length);
+  return out;
+}
+
+const hasName = (f: Facts, re: RegExp) => f.names.some(n => re.test(n));
+
+/** The sentence rewritten into a form Ask reads well. Quoted text and [references] are left alone. */
+export function rephrase(asked: string, model: Model): string {
+  // a brief or a list on several lines is read as written, line by line, elsewhere
+  if (/\n/.test(asked.trim()) || asked.length > 300) return asked;
+  const f = factsOf(model);
+  let q = ` ${asked.trim()} `;
+  const parts: string[] = [];
+  q = q.replace(/"[^"]*"|\[[^\]]*\]/g, m => { parts.push(m); return `\u0000${parts.length - 1}\u0000`; });
+
+  // "region wise", "month-wise", "yearwise": by region, by month, by year
+  q = q.replace(/\b(day|date|week|month|quarter|year)[- ]?wise\b/gi, 'by $1');
+  // "sale" on its own is "sales", "qty" is quantity
+  q = q.replace(/\bqty\b/gi, 'quantity').replace(/\bamt\b/gi, 'amount');
+  // money lost: "in loss", "making loss", "loss making", "at a loss", "negative profit"
+  q = q.replace(/\b(?:is|are|was|were)?\s*(?:in|into|making|made|running\s+(?:at|in)|at)\s+(?:a\s+)?loss(?:es)?\b|\bloss[- ]making\b|\b(?:with|having|has|have)\s+negative\s+(?:profit|margin)\b|\bnegative\s+(?:profit|margin)\b/gi, ' losing money ');
+  // "profit in percent", "profit %", "profit percentage": the margin
+  q = q.replace(/\bprofit\s*(?:in\s+)?(?:percent(?:age)?|pct|%)/gi, 'profit margin');
+  // spend, revenue, turnover: the main amount, when no heading is called that
+  if (f.amount) {
+    for (const [re, test] of [[/\b(?:spend|spent|spending|spends)\b/gi, /spend/i], [/\bearn(?:ed|ings?)\b/gi, /earn/i]] as const) {
+      if (!hasName(f, test)) q = q.replace(re, m => (/^earn/i.test(m) && hasName(f, /profit/i) ? 'profit' : f.amount!));
+    }
+    // "how much did customer 5 buy": the amount bought
+    q = q.replace(/\bhow\s+much\s+(did|does|has|have)\s+(.+?)\s+(?:buy|bought|purchase[ds]?|order(?:ed)?|pay|paid|spend)\b/i, `what is the total ${f.amount} for $2`);
+  }
+  // "tell me about the data", "describe this file", "what is this data about"
+  q = q.replace(/^\s*tell\s+me\s+(?:something\s+)?about\s+(?:the|this|my|our)\s+(?:data(?:set)?|file|sheet|table|workbook|excel)\s*[?.!]*\s*$/i, ' summary of the data ')
+    .replace(/^\s*what\s+(?:is|does)\s+(?:this|the|my)\s+(?:data(?:set)?|file|sheet)\s+(?:about|show|say|contain)\b.*$/i, ' summary of the data ');
+  // "bought more than 10 times": more than 10 orders
+  if (f.rows) q = q.replace(/\b(?:bought|ordered|purchased|shopped|visited|came|ordered\s+from\s+us)\s+(more|less|fewer)\s+than\s+(\d+)\s+times\b/i, (_, m, n) => `with ${m === 'more' ? 'more' : 'fewer'} than ${n} ${f.rows}`);
+  // "orders above 500": how many orders have the amount over 500
+  if (f.rows && f.amount) {
+    const noun = esc(f.rows).replace(/s$/, 's?');
+    const re = new RegExp(`^\\s*(show|list|give\\s+me|count|how\\s+many)?\\s*(?:all\\s+|the\\s+)?(${noun}|rows|records|transactions|sales)\\s+(?:above|over|greater\\s+than|more\\s+than|bigger\\s+than|worth\\s+more\\s+than|>)\\s*(\\d[\\d,.]*k?)\\s*$`, 'i');
+    q = q.replace(re, (_, verb, _n, v) => (/show|list|give/i.test(verb ?? '') ? ` list ${f.rows} where ${f.amount} is over ${v} ` : ` how many ${f.rows} have ${f.amount} over ${v} `));
+  }
+  // "top product in each region", "best customer for every category": ranked within each group
+  q = q.replace(/\b(?:the\s+)?(?:top|best|highest|biggest|leading|best[- ]selling|number\s+one)\s+(?:selling\s+)?([a-z]+?)s?\s+(?:by\s+([a-z ]+?)\s+)?(?:in|for|of|within|per|across|by)\s+(?:each|every|all)\s+([a-z]+?)s?\b/i,
+    (_, item, by, group) => `rank ${item}s ${by ? `by ${by} ` : f.amount ? `by ${f.amount} ` : ''}within each ${group}`);
+  // "this year vs last year", "this month vs last month": the latest year (month) of the data and the one before
+  if (f.latest) {
+    const { y, m } = f.latest;
+    const pm = m === 1 ? 12 : m - 1, py = m === 1 ? y - 1 : y;
+    q = q.replace(/\bthis\s+year\s+(?:vs\.?|versus|compared\s+(?:to|with)|against|and)\s+(?:the\s+)?(?:last|previous|prior)\s+year\b/gi, `compare ${y} vs ${y - 1}`)
+      .replace(/\bthis\s+month\s+(?:vs\.?|versus|compared\s+(?:to|with)|against|and)\s+(?:the\s+)?(?:last|previous|prior)\s+month\b/gi, `compare ${MON3[m - 1]} ${y} vs ${MON3[pm - 1]} ${py}`);
+    // "last year" said on its own (no comparison): the year before the latest the data reaches
+    if (!/\b(vs|versus|compar|growth|grow|change|yoy|than|against|same\s+period)\b/i.test(q)) q = q.replace(/\b(?:in\s+|during\s+|for\s+)?(?:the\s+)?(?:last|previous|prior)\s+year\b/gi, ` in ${y - 1}`);
+    // "last 3 months", "past 6 weeks", "previous 30 days": counted back from the latest date in the data
+    q = q.replace(/\b(?:in\s+|during\s+|for\s+|over\s+)?(?:the\s+)?(?:last|past|previous|recent|latest|trailing)\s+(\d+|[a-z]+)\s+(day|week|month|quarter|year)s?\b/gi, (all, n0: string, unit: string) => {
+      const n = num(n0);
+      if (!Number.isFinite(n) || n < 1) return all;
+      const u = unit.toLowerCase();
+      if (u === 'day' || u === 'week') { const end = f.latest!.serial; return ` from ${iso(end - (u === 'day' ? n : n * 7) + 1)} to ${iso(end)} `; }
+      const months = u === 'month' ? n : u === 'quarter' ? n * 3 : n * 12;
+      let sy = y, sm = m - months + 1;
+      while (sm < 1) { sm += 12; sy--; }
+      return ` from ${MON3[sm - 1]} ${sy} to ${MON3[m - 1]} ${y} `;
+    });
+    // "why is profit down", "why did sales fall": the latest year against the one before
+    if (/\bwhy\b/i.test(q) && /\b(down|fall|fell|drop(ped)?|declin\w*|decreas\w*|low(er)?|less|up|rise|rose|increas\w*|grow|grew|higher|more|bad|poor|good|better|worse)\b/i.test(q)
+      && !/\b(19|20)\d{2}\b|\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b|\bq[1-4]\b|\b(month|quarter|week|this|last)\b/i.test(q)) q = q.replace(/[?.!\s]*$/, ` in ${y} `);
+  }
+  // "customer 5", "new york": a value typed in other capitals is the value
+  const lower = q.toLowerCase();
+  for (const v of f.values) {
+    const at = lower.indexOf(v.value.toLowerCase());
+    if (at < 0) continue;
+    const re = new RegExp(`(^|[^\\w"])(${esc(v.value)})(?=$|[^\\w"])`, 'i');
+    if (re.test(q)) { q = q.replace(re, (_, pre) => `${pre}\u0000${parts.length}\u0000`); parts.push(`"${v.value}"`); }
+  }
+  // "between jan and march 2024", "from jan to mar 2024": the year said once belongs to both months
+  q = q.replace(/\b(between|from)\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(and|to|till|until|through|thru|-)\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+((?:19|20)\d{2})\b/gi,
+    (_, _w, a, _j, b, y) => { const ia = MON3.findIndex(x => x.toLowerCase() === a.toLowerCase()), ib = MON3.findIndex(x => x.toLowerCase() === b.toLowerCase()); return `from ${MON3[ia]} ${ia > ib ? +y - 1 : y} to ${MON3[ib]} ${y}`; });
+  q = q.replace(/\bbetween\s+((?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(?:19|20)\d{2}|(?:19|20)\d{2}|q[1-4]\s+(?:19|20)\d{2})\s+and\s+/gi, 'from $1 to ');
+  // "how did sales change from Jan 2024 to Mar 2024", "sales growth from 2023 to 2024": the two periods side by side
+  const P = '((?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\\.?\\s+(?:19|20)\\d{2}|(?:19|20)\\d{2}|q[1-4]\\s+(?:19|20)\\d{2})';
+  q = q.replace(new RegExp(`^\\s*(?:how\\s+(?:did|has|have|does|do|much\\s+did)\\s+)?(?:the\\s+)?(.+?)\\s+(?:change[ds]?|grow|grew|growth|move[ds]?|go|went|increase[ds]?|decrease[ds]?|rise|rose|fall|fell|drop(?:ped)?)\\s+from\\s+${P}\\s+(?:to|till|until|through)\\s+${P}\\s*[?.!]*\\s*$`, 'i'), (_, what, a, b) => ` compare ${what} ${a} vs ${b} `);
+  // "performing bad", "doing poorly", "weakest": the lowest; "doing well", "performing best": the highest
+  q = q.replace(/\b(?:is|are)?\s*(?:performing|doing|going|selling|working)\s+(?:very\s+|really\s+|so\s+)?(?:bad(?:ly)?|poor(?:ly)?|worst|weak(?:ly)?|low|slow(?:ly)?|not\s+(?:good|well))\b|\b(?:under[- ]?perform(?:ing|s|ed)?|lagging)\b/gi, ' worst performing ')
+    .replace(/\b(?:is|are)?\s*(?:performing|doing|going|selling|working)\s+(?:very\s+|really\s+|so\s+)?(?:good|well|best|great|strong(?:ly)?|high)\b|\b(?:out[- ]?perform(?:ing|s|ed)?)\b/gi, ' best performing ');
+  // "sold maximum quantity", "max profit", "least sales": highest / lowest
+  const nums = (mainProfile(model)?.measures ?? []).map(c => esc(c.name.toLowerCase()));
+  if (nums.length) q = q.replace(new RegExp(`\\b(?:sold|made|gave|has|have|had|with|got)?\\s*(?:the\\s+)?(maximum|max|minimum|min)\\s+(?=(?:${nums.join('|')})\\b)`, 'gi'), (_, w: string) => (/^(min|least|low)/i.test(w) ? ' has the lowest ' : ' has the highest '));
+  // "is sales going up or down", "are we growing": the trend
+  q = q.replace(/^\s*(?:is|are|has|have)\s+(?:the\s+|our\s+)?(.+?)\s+(?:going\s+up\s+or\s+down|up\s+or\s+down|increasing\s+or\s+decreasing|growing\s+or\s+(?:falling|shrinking|declining)|growing|increasing|improving|declining|falling|decreasing)\s*[?.!]*\s*$/i, ' $1 trend ');
+  // "profit per order" (the row): the average for one
+  if (f.rows) q = q.replace(new RegExp(`\\b(?:how\\s+much\\s+|what\\s+is\\s+(?:the\\s+)?)?([a-z]+)\\s+(?:per|each|for\\s+each|for\\s+one|an?)\\s+(?:${esc(f.rows.replace(/s$/, ''))}|row|record|transaction)s?\\b`, 'i'), (all, m: string) => (f.names.some(n => n.toLowerCase() === m.toLowerCase()) ? ` average ${m} ` : all));
+  // "show sales for technology", "give me profit of east": the total, not a list of rows
+  const measures = (mainProfile(model)?.measures ?? []).map(c => esc(c.name.toLowerCase()));
+  if (measures.length) q = q.replace(new RegExp(`^\\s*(?:show|give|tell|display|get)\\s+(?:me\\s+|us\\s+)?(?:the\\s+)?(?:total\\s+)?(${measures.join('|')})\\s+(for|of|in)\\s+`, 'i'), (_, m, p) => ` what is the total ${m} ${p} `);
+  // "show sales for technology only": the trailing "only" asks for no list
+  q = q.replace(/\s+only\s*([?.!]?)\s*$/i, ' $1');
+  return q.replace(/\u0000(\d+)\u0000/g, (_, i) => parts[+i]).replace(/\s+/g, ' ').trim();
+}
+
+// ── who never did something ─────────────────────────────────────────────
+
+const NEVER = /^\s*(?:which|what|list|show(?:\s+me)?|give\s+me|find|who\s+are\s+(?:the\s+)?)?\s*(?:all\s+|the\s+)?([a-z][a-z ]*?)s?\s+(?:who|that|which)?\s*(?:have\s+|has\s+|had\s+)?(?:never|not|did\s*n[o']?t|do\s*n[o']?t|does\s*n[o']?t|have\s*n[o']?t|has\s*n[o']?t|haven'?t|hasn'?t|didn'?t|don'?t)\s+(?:ever\s+|yet\s+)?(?:bought|buy|ordered|order|purchased|purchase|used|use|got|get|sold|sell|taken|take|had|have|placed\s+an?\s+order\s+(?:for|of|in))\s+(?:any(?:thing)?\s+(?:from\s+|in\s+|of\s+)?|an?\s+|the\s+)?(.+?)\s*[?.!]*\s*$/i;
+const WITHOUT = /^\s*(?:which|what|list|show(?:\s+me)?|give\s+me|find)?\s*(?:all\s+|the\s+)?([a-z][a-z ]*?)s?\s+(?:with\s+no|with\s+zero|without(?:\s+any)?)\s+(.+?)\s+(?:sales|orders|purchases|rows|records|business)\s*[?.!]*\s*$/i;
+
+const singular = (w: string) => w.replace(/ies$/, 'y').replace(/(ses|xes|ches|shes)$/, m => m.slice(0, -2)).replace(/s$/, '');
+
+/** "customers who never bought Technology": the ones with rows, but none with that value. */
+export function everydayAnswer(asked: string, model: Model): Reply | null {
+  const m = NEVER.exec(asked) ?? WITHOUT.exec(asked);
+  if (!m) return null;
+  const who = singular(m[1].trim().toLowerCase().split(/\s+/).pop()!), what = m[2].replace(/^"|"$/g, '').trim().toLowerCase();
+  for (const t of model.wb.tables) {
+    const ds = model.dataset(t.id);
+    if (!ds) continue;
+    const ent = ds.headers.findIndex(h => { const w = h.toLowerCase(); return w === who || singular(w) === who || w.startsWith(who) || w.split(/[\s_]+/).some(p => singular(p) === who); });
+    if (ent < 0) continue;
+    // the value named: "technology", "laptops", "the east region"
+    let hit: { col: number; value: string } | null = null;
+    for (let c = 0; c < ds.headers.length && !hit; c++) {
+      if (c === ent || ds.types[c] !== 'text') continue;
+      const seen = new Set<string>();
+      for (const v of ds.cols[c]) {
+        if (typeof v !== 'string' || seen.has(v)) continue;
+        seen.add(v);
+        const lv = v.toLowerCase();
+        if (lv === what || singular(lv) === singular(what) || what.split(/\s+/).some(w => w.length > 2 && singular(w) === singular(lv))) { hit = { col: c, value: v }; break; }
+      }
+    }
+    if (!hit) continue;
+    const all = new Map<string, { label: string; rows: number; matched: number }>();
+    const ec = ds.cols[ent], vc = ds.cols[hit.col];
+    for (let i = 0; i < ec.length; i++) {
+      const e = ec[i];
+      if (e === null || e === '') continue;
+      const k = keyOf(e, 'text').key;
+      const g = all.get(k) ?? { label: String(e), rows: 0, matched: 0 };
+      g.rows++;
+      if (typeof vc[i] === 'string' && (vc[i] as string).toLowerCase() === hit.value.toLowerCase()) g.matched++;
+      all.set(k, g);
+    }
+    const ents = ds.headers[ent], val = ds.headers[hit.col];
+    const never = [...all.values()].filter(g => !g.matched).sort((a, b) => b.rows - a.rows);
+    const evidence = [`Read as: each ${ents} with rows in ${t.name}, none of them with ${val} = ${hit.value}.`, `${all.size} ${ents} values checked over ${ec.length.toLocaleString()} rows.`];
+    if (!never.length) {
+      const fewest = [...all.values()].sort((a, b) => a.matched - b.matched).slice(0, 3);
+      return { text: `Every ${ents} (all ${all.size}) has at least one row with ${val} ${hit.value}.`, points: [`The fewest: ${list(fewest.map(g => `${g.label} (${fmt(g.matched)})`))}.`], followUps: [`top ${ents} by ${val} ${hit.value}`], confidence: 0.85, evidence };
+    }
+    const shown = never.slice(0, 15).map(g => `${g.label} (${fmt(g.rows)} other row${g.rows === 1 ? '' : 's'})`);
+    return {
+      text: `${never.length} of ${all.size} ${ents} values never have ${val} ${hit.value}: ${list(shown)}${never.length > 15 ? ` and ${never.length - 15} more` : ''}.`,
+      points: [`They do appear in ${t.name} with other ${val} values, so they are active, just not on ${hit.value}.`],
+      followUps: [`total for ${hit.value} by ${ents}`],
+      confidence: 0.85,
+      evidence,
+    };
+  }
+  return null;
+}

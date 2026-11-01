@@ -163,6 +163,6 @@ describe('big table clean-ups as SQL', () => {
   });
   it('keeps formulas inside formulas readable however deep they go', () => {
     const f = formulaToSql('=IF(ROUND(ABS([Price]),0)>3, "big", "small")', COLS);
-    expect('sql' in f && f.sql).toBe(`CASE WHEN round(abs("Price"), 0) > 3 THEN 'big' ELSE 'small' END`);
+    expect('sql' in f && f.sql).toBe(`CASE WHEN (round(CAST(abs("Price") AS DOUBLE), CAST(0 AS INTEGER)) > 3) THEN 'big' ELSE 'small' END`);
   });
 });

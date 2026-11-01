@@ -218,6 +218,9 @@ export function Ribbon() {
 
   /** Go To Special: mark every matching cell in the selection (or the used sheet when one cell is selected). */
   const goToSpecial = (k: 'formulas' | 'constants' | 'blanks' | 'notes' | 'condFormats' | 'validation' | 'errors') => {
+    // a big table counts them over every row and marks them as they scroll into view
+    const bb = bigBridge(sheet.id);
+    if (bb?.goToSpecial) { bb.goToSpecial(k); return; }
     const sel0 = range();
     const ext = usedExtent(sheet);
     const rg = sel0.r1 === sel0.r2 && sel0.c1 === sel0.c2 ? { r1: 0, c1: 0, r2: Math.max(0, ext.rows - 1), c2: Math.max(0, ext.cols - 1) } : sel0;

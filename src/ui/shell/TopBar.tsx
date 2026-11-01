@@ -158,8 +158,11 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
   const settings = useStore(s => s.wb.settings);
   const [order, setOrder] = useState(settings.dateOrder);
   const [cur, setCur] = useState(defaultCurrencyCode(settings));
+  const [lists, setLists] = useState((settings.customLists ?? []).map(l => l.join(', ')).join('\n'));
   const save = () => {
     if (order !== settings.dateOrder) useStore.getState().setSettings({ dateOrder: order });
+    const parsed = lists.split('\n').map(l => l.split(',').map(x => x.trim()).filter(Boolean)).filter(l => l.length > 1);
+    if (JSON.stringify(parsed) !== JSON.stringify(settings.customLists ?? [])) useStore.getState().setSettings({ customLists: parsed.length ? parsed : undefined });
     if (cur !== defaultCurrencyCode(settings)) useStore.getState().setCurrency(cur);
     onClose();
   };
@@ -171,6 +174,9 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
         </Field>
         <Field label="Default currency" hint="Every currency format in the workbook (columns, cells, measures and visuals) switches to this currency.">
           <CurrencySelect value={cur} onChange={setCur} />
+        </Field>
+        <Field label="Custom lists" hint="One list a line, items split by commas. Type one item and drag the fill handle to continue the list, as Excel's Custom Lists. Days, months, Q1 to Q4 and 1st, 2nd, 3rd are built in.">
+          <textarea value={lists} onChange={e => setLists(e.target.value)} rows={3} placeholder={'North, South, East, West\nSmall, Medium, Large'} className="w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/30" />
         </Field>
       </div>
     </Modal>

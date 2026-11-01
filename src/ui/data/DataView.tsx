@@ -14,7 +14,8 @@ import { rangeToA1 } from '../../engine/address';
 import { Btn, EditableText, EmptyState, Select, TextInput, Field, Menu, cx, Checkbox, Modal, ContextMenu, type MenuItem } from '../common';
 import { typeIcon } from '../fields';
 import { DescribeMeasure, QuickMeasureDialog, WhatIfDialog, DaxSuggest, formatFor } from './MeasureTools';
-import { ModelDiagram, RelationshipEditor, uniqueness, CARD_LABEL } from './ModelDiagram';
+import { newId } from '../../engine/address';
+import { ModelDiagram, RelationshipEditor, uniqueness, CARD_LABEL, relationshipMenu } from './ModelDiagram';
 import { CalendarDialog, CalcGroupsPanel, useDataNav } from './ModelTools';
 import { DaxEditor, type DaxEditorHandle } from './DaxEditor';
 import { daxEnglish } from '../../engine/explainEnglish';
@@ -497,7 +498,7 @@ function TableDetails({ table }: { table: Table }) {
         <div className="mt-5 rounded-lg border border-slate-200 bg-white p-4">
           <h3 className="mb-1 flex items-center gap-2 text-sm font-semibold text-slate-800"><Plus className="h-4 w-4 text-blue-600" />Add a calculated column</h3>
           {big
-            ? <p className="mb-3 text-xs text-slate-500">Worked out by DuckDB for all {big.rows.toLocaleString()} rows, like Excel table formulas. Refer to columns of the same row with <code>[@Column]</code>, with + - * / &amp; and functions such as IF, ROUND, YEAR, MONTH, LEFT, UPPER and PROPER. Looking up other tables (XLOOKUP) isn't available on a big table; join them in a pivot or report through a relationship instead.</p>
+            ? <p className="mb-3 text-xs text-slate-500">Worked out by DuckDB for all {big.rows.toLocaleString()} rows, like Excel table formulas. Refer to columns of the same row with <code>[@Column]</code>, with + - * / &amp; and more than 100 sheet functions, such as IF, IFS, SWITCH, ROUND, TEXT, FIND, SUBSTITUTE, DATE, EOMONTH, DATEDIF and WEEKDAY. Looking up other tables (XLOOKUP) isn't available on a big table; join them in a pivot or report through a relationship instead.</p>
             : <p className="mb-3 text-xs text-slate-500">Computed for every row, like Excel table formulas. Type <code>[</code> to pick a column. Refer to same-row columns with <code>[@Column]</code>, and look up other tables with XLOOKUP.</p>}
           <div className="flex flex-wrap gap-2">
             <TextInput className="w-44" placeholder="Column name" value={calcName} onChange={e => setCalcName(e.target.value)} />
@@ -651,7 +652,21 @@ function Relationships() {
       {editing && <RelationshipEditor key={editing.id} rel={editing} onClose={() => setSelRel(undefined)} />}
       {suggestions.length > 0 && (
         <div className="mb-4 rounded-lg border border-blue-200 bg-blue-50/60 p-3">
-          <div className="mb-2 flex items-center gap-2 text-sm font-semibold text-blue-900"><Sparkles className="h-4 w-4" />Suggested relationships</div>
+          <div className="mb-2 flex items-center gap-2 text-sm font-semibold text-blue-900"><Sparkles className="h-4 w-4" />Suggested relationships (Autodetect)
+            {suggestions.length > 1 && <Btn size="sm" className="ml-auto" onClick={() => {
+              // one undo step for all of them; only one active relationship between two tables
+              s().commit('Autodetect relationships', wb => {
+                const out = [...wb.relationships];
+                for (const sg of suggestions) {
+                  const pair = [sg.fromTable, sg.toTable].sort().join();
+                  const active = sg.active && !out.some(r => r.active && [r.fromTable, r.toTable].sort().join() === pair);
+                  out.push({ id: newId('rel'), fromTable: sg.fromTable, fromColumn: sg.fromColumn, toTable: sg.toTable, toColumn: sg.toColumn, active, ...(sg.oneToOne ? { cardinality: 'oneToOne' as const } : {}) });
+                }
+                return { ...wb, relationships: out };
+              });
+              s().toast(`Added ${suggestions.length} relationships. Ctrl+Z takes them all back.`, 'success');
+            }}>Add all {suggestions.length}</Btn>}
+          </div>
           {suggestions.map((sg, i) => (
             <div key={i} className="flex items-center gap-2 py-1 text-sm">
               <span className="font-mono text-xs">{tname(sg.fromTable)}[{sg.fromColumn}]</span><ArrowRight className="h-3.5 w-3.5 text-slate-400" /><span className="font-mono text-xs">{tname(sg.toTable)}[{sg.toColumn}]</span>
@@ -694,8 +709,11 @@ function Relationships() {
 function RelRow({ r, tname, selected, onEdit }: { r: Relationship; tname: (id: string) => string; selected: boolean; onEdit: () => void }) {
   const s = useStore.getState;
   const both = r.crossFilter === 'both' || r.cardinality === 'oneToOne';
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   return (
-    <tr className={cx('border-t border-slate-100', selected && 'bg-blue-50/60')}>
+    <tr className={cx('cursor-default border-t border-slate-100', selected && 'bg-blue-50/60')} title="Double-click to edit, right-click for options"
+      onDoubleClick={() => { if (!selected) onEdit(); }} onContextMenu={e => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY }); }}>
+      {menu && <td className="hidden"><ContextMenu x={menu.x} y={menu.y} items={relationshipMenu(r, () => { if (!selected) onEdit(); }, tname)} onClose={() => setMenu(null)} /></td>}
       <td className="px-3 py-2 font-mono text-xs">{tname(r.fromTable)}[{r.fromColumn}]</td>
       <td className="text-slate-400"><ArrowRight className="h-3.5 w-3.5" /></td>
       <td className="px-3 py-2 font-mono text-xs">{tname(r.toTable)}[{r.toColumn}]</td>

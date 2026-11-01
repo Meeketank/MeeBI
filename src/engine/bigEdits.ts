@@ -6,7 +6,8 @@
 // Rows are named by a stable id (__rid): the row's position in the file, or a new number for a
 // row added later, so a step still finds its row after other rows are deleted.
 
-import type { BigCellChange, BigEdit, BigTableRef, BigTextFn, Raw } from './types';
+import type { BigCellChange, BigEdit, BigFlashPiece, BigTableRef, BigTextFn, Raw } from './types';
+import { properSql, rowFormulaToSql } from './bigFormulaSql';
 
 export type { BigEdit, BigTextFn };
 
@@ -105,16 +106,54 @@ export function editSql(view: string, e: BigEdit, cols?: string[]): string[] {
       return [`DELETE FROM ${t} WHERE ${RID} IN (SELECT r FROM (SELECT ${RID} AS r, row_number() OVER (PARTITION BY ${keys.map(qi).join(', ')} ORDER BY ${RID}) AS n FROM ${t}) WHERE n > 1)`];
     }
     case 'dropBlankRows': return cols?.length ? [`DELETE FROM ${t} WHERE ${blankRowSql(cols)}`] : [];
+    case 'flashFill': {
+      const x = flashFillSql(e.pieces);
+      return x ? [`UPDATE ${t} SET ${qi(e.col)} = ${x} WHERE (${qi(e.col)} IS NULL OR ${qi(e.col)} = '') AND ${x} IS NOT NULL`] : [];
+    }
   }
+}
+
+/** A value as the text Flash Fill reads its words from: the same text sourceTextSql gives in DuckDB. */
+export function flashSourceText(v: Raw, type: string): string {
+  if (v === null || v === undefined) return '';
+  if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE';
+  if (typeof v === 'number') {
+    if (typeKind(type) === 'date') return serialToIso(v, /^TIMESTAMP/i.test(type));
+    return String(Number(v.toPrecision(15)));
+  }
+  return String(v);
+}
+
+// ── Flash Fill on every row: the pattern learnt in engine/flashfill.ts, written in SQL ──
+const WORD = 'A-Za-z0-9À-ɏ';
+/** A column's value as the text Flash Fill read its words from (flashSourceText gives the same in JS). */
+function sourceTextSql(c: string): string {
+  return `coalesce(CASE WHEN typeof(${c}) IN ('DOUBLE', 'FLOAT') OR typeof(${c}) LIKE 'DECIMAL%' THEN format('{:.15g}', CAST(${c} AS DOUBLE)) WHEN typeof(${c}) = 'BOOLEAN' THEN upper(CAST(${c} AS VARCHAR)) ELSE CAST(${c} AS VARCHAR) END, '')`;
+}
+/** A Flash Fill pattern as one SQL expression, or null when a part of it can't be written in SQL. */
+export function flashFillSql(pieces: readonly BigFlashPiece[]): string | null {
+  const parts: string[] = [];
+  for (const p of pieces) {
+    if (p.kind === 'lit') { parts.push(qs(p.text)); continue; }
+    const src = sourceTextSql(qi(p.col));
+    const words = `regexp_extract_all(${src}, '[${WORD}]+')`;
+    const cased = (w: string) => (p.mode === 'upper' ? `upper(${w})` : p.mode === 'lower' ? `lower(${w})` : p.mode === 'proper' ? `(upper(left(${w}, 1)) || lower(substr(${w}, 2)))` : w);
+    if (p.rest) {
+      // the rest of the text from that word on; counted from the end it would need the word's place
+      if (p.fromEnd) return null;
+      const rest = `regexp_extract(${src}, '^(?:[^${WORD}]*[${WORD}]+){${p.idx}}[^${WORD}]*(.*)$', 1)`;
+      parts.push(`CASE WHEN len(${words}) > ${p.idx} THEN ${cased(rest)} END`);
+      continue;
+    }
+    const w = `${words}[${p.fromEnd ? -(p.idx + 1) : p.idx + 1}]`;
+    parts.push(p.initial ? `left(${cased(w)}, 1)` : cased(w));
+  }
+  return parts.length ? `(${parts.join(' || ')})` : null;
 }
 
 // ── whole-column clean-ups, written in SQL so they run on every row in DuckDB ──
 
-/** Excel's PROPER: the first letter of each run of letters in capitals, the rest in lower case. */
-export function properSql(x: string): string {
-  // (an empty text has no runs, and joining no runs gives NULL, so it is kept as it is)
-  return `if(${x} = '', '', array_to_string(list_transform(regexp_extract_all(lower(${x}), '\\p{L}+|\\P{L}+'), s -> upper(left(s, 1)) || substr(s, 2)), ''))`;
-}
+export { properSql };
 
 /** A text clean-up of one value, as the in-memory tables do it. */
 export function textFnSql(fn: Exclude<BigTextFn, 'fillDown'>, x: string): string {
@@ -183,6 +222,7 @@ export function stepCountSql(view: string, e: BigEdit, cols: string[], rid = RID
     }
     case 'dedupe': { const keys = e.keys?.length ? e.keys : cols; return keys.length ? `SELECT COUNT(*) FROM (SELECT row_number() OVER (PARTITION BY ${keys.map(qi).join(', ')}) AS n FROM ${t}) WHERE n > 1` : 'SELECT 0'; }
     case 'dropBlankRows': return cols.length ? `SELECT COUNT(*) FROM ${t} WHERE ${blankRowSql(cols)}` : 'SELECT 0';
+    case 'flashFill': { const x = flashFillSql(e.pieces); return x ? `SELECT COUNT(*) FROM ${t} WHERE (${qi(e.col)} IS NULL OR ${qi(e.col)} = '') AND ${x} IS NOT NULL` : 'SELECT 0'; }
     default: return null;
   }
 }
@@ -356,122 +396,12 @@ export function bigVersion(ref: BigTableRef): string {
 
 // ── formula columns: an Excel-style formula over the row's own columns, worked out by DuckDB ──
 
-const FUNCS: Record<string, string> = {
-  ROUND: 'round', ABS: 'abs', SQRT: 'sqrt', LN: 'ln', EXP: 'exp', POWER: 'pow', INT: 'floor', MOD: 'fmod', CEILING: 'ceil', FLOOR: 'floor',
-  IF: 'if', AND: '__and', OR: '__or', NOT: '__not', MIN: 'least', MAX: 'greatest', COALESCE: 'coalesce', IFERROR: 'coalesce',
-  UPPER: 'upper', LOWER: 'lower', PROPER: '__proper', LEN: 'length', LEFT: 'left', RIGHT: 'right', MID: 'substr', TRIM: 'trim', CONCAT: 'concat', SUBSTITUTE: 'replace',
-  YEAR: 'year', MONTH: 'month', DAY: 'day', WEEKDAY: 'dayofweek', TODAY: 'current_date', ISBLANK: '__isblank', TEXT: '__text', VALUE: '__value',
-};
-
 /**
  * An Excel-style formula over a row's columns ("=[Units]*[Price]", "=IF([Region]=\"North\",1,0)",
- * "=YEAR([Date])") as a DuckDB expression, with the columns it reads.
+ * "=YEAR([Date])") as a DuckDB expression, with the columns it reads (see bigFormulaSql.ts).
  */
 export function formulaToSql(formula: string, columns: string[]): { sql: string; refs: string[] } | { error: string } {
-  // [@[Unit Price]] is how Excel writes a column of the same row whose name has spaces
-  const src = formula.trim().replace(/^=/, '').replace(/\[@\[([^\]]*)\]\]/g, '[$1]');
-  if (!src) return { error: 'Type a formula, such as =[Units]*[Price].' };
-  const refs = new Set<string>();
-  const out: string[] = [];
-  const stack: string[] = [];      // the function each open bracket belongs to
-  let i = 0;
-  while (i < src.length) {
-    const ch = src[i];
-    if (/\s/.test(ch)) { i++; continue; }
-    if (ch === '[') {
-      const end = src.indexOf(']', i);
-      if (end < 0) return { error: 'A [ has no closing ].' };
-      const name = src.slice(i + 1, end).replace(/^@/, '').trim();
-      const col = columns.find(c => c.toLowerCase() === name.toLowerCase());
-      if (!col) return { error: `There is no column called ${name}.` };
-      refs.add(col); out.push(qi(col)); i = end + 1; continue;
-    }
-    if (ch === '"') {
-      let j = i + 1, text = '';
-      for (; j < src.length; j++) { if (src[j] === '"') { if (src[j + 1] === '"') { text += '"'; j++; continue; } break; } text += src[j]; }
-      if (j >= src.length) return { error: 'A piece of text has no closing quote.' };
-      out.push(qs(text)); i = j + 1; continue;
-    }
-    const num = /^\d+(\.\d+)?([eE][+-]?\d+)?%?/.exec(src.slice(i));
-    if (num) { const n = num[0]; out.push(n.endsWith('%') ? String(parseFloat(n) / 100) : n); i += n.length; continue; }
-    const word = /^[A-Za-z_][A-Za-z0-9_.]*/.exec(src.slice(i));
-    if (word) {
-      const w = word[0].toUpperCase();
-      i += word[0].length;
-      if (w === 'TRUE' || w === 'FALSE') { out.push(w); continue; }
-      const fn = FUNCS[w];
-      const next = src.slice(i).trimStart()[0];
-      if (!fn || next !== '(') return { error: fn ? `${w} needs brackets, as in ${w}(…).` : `${word[0]} isn't a function this can work out. Put column names in square brackets, as in [Units].` };
-      out.push(`\u0000${w}`); continue;
-    }
-    if (ch === '(') {
-      const prev = out[out.length - 1];
-      const fn = prev?.startsWith('\u0000') ? prev.slice(1) : '';
-      if (fn) out.pop();
-      stack.push(fn);
-      out.push(fn ? `\u0001${fn}(` : '(');
-      i++; continue;
-    }
-    if (ch === ')') {
-      if (!stack.length) return { error: 'There is a ) with no ( before it.' };
-      stack.pop(); out.push(')'); i++; continue;
-    }
-    const two = src.slice(i, i + 2);
-    if (two === '<>' || two === '<=' || two === '>=') { out.push(` ${two} `); i += 2; continue; }
-    if ('+-*/^=<>,'.includes(ch)) { out.push(ch === ',' ? ', ' : ` ${ch} `); i++; continue; }
-    if (ch === '&') { out.push(' || '); i++; continue; }
-    return { error: `"${ch}" can't be used in a formula here.` };
-  }
-  if (stack.length) return { error: 'A ( is not closed.' };
-  return { sql: rewriteCalls(out.join('')), refs: [...refs] };
-}
-
-/** Excel functions whose SQL form is not a plain function call. */
-function rewriteCalls(s: string): string {
-  // innermost first, so arguments are already plain SQL; each call worked out is set aside as a
-  // token, so the call around it sees no brackets inside it however deep its SQL goes
-  const done: string[] = [];
-  for (;;) {
-    const m = /\u0001([A-Z]+)\(([^\u0001()]*(?:\([^\u0001()]*\)[^\u0001()]*)*)\)/.exec(s);
-    if (!m) {
-      s = s.replace(/\u0001/g, '');
-      while (/\u0002\d+\u0002/.test(s)) s = s.replace(/\u0002(\d+)\u0002/g, (_, k: string) => done[Number(k)]);
-      return s;
-    }
-    const [all, fn, args] = m;
-    const parts = splitArgs(args);
-    let sql: string;
-    switch (fn) {
-      case 'AND': sql = `(${parts.join(' AND ')})`; break;
-      case 'OR': sql = `(${parts.join(' OR ')})`; break;
-      case 'NOT': sql = `(NOT ${parts[0]})`; break;
-      case 'ISBLANK': sql = `(${parts[0]} IS NULL)`; break;
-      case 'TODAY': sql = 'current_date'; break;
-      case 'TEXT': sql = `CAST(${parts[0]} AS VARCHAR)`; break;
-      case 'VALUE': sql = `TRY_CAST(${parts[0]} AS DOUBLE)`; break;
-      case 'IFERROR': sql = `coalesce(${parts.join(', ')})`; break;
-      case 'IF': sql = `CASE WHEN ${parts[0]} THEN ${parts[1] ?? 'TRUE'} ELSE ${parts[2] ?? 'FALSE'} END`; break;
-      case 'ROUND': sql = `round(${parts[0]}, ${parts[1] ?? '0'})`; break;
-      case 'PROPER': sql = properSql(parts[0]); break;
-      default: sql = `${FUNCS[fn]}(${parts.join(', ')})`;
-    }
-    done.push(sql);
-    s = s.replace(all, () => `\u0002${done.length - 1}\u0002`);
-  }
-}
-
-function splitArgs(args: string): string[] {
-  const out: string[] = [];
-  let depth = 0, cur = '', quote = false;
-  for (const ch of args) {
-    if (ch === "'") quote = !quote;
-    if (!quote && ch === '(') depth++;
-    if (!quote && ch === ')') depth--;
-    if (!quote && depth === 0 && ch === ',') { out.push(cur.trim()); cur = ''; continue; }
-    cur += ch;
-  }
-  if (cur.trim() || out.length) out.push(cur.trim());
-  return out;
+  return rowFormulaToSql(formula, columns);
 }
 
 /** The formula columns a table has after its steps so far, with the columns each reads. */

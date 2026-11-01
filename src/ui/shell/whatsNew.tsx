@@ -10,6 +10,28 @@ export interface Release { id: string; date: string; title: string; items: strin
 /** Newest first. Add an entry for every change people will notice. */
 export const RELEASES: Release[] = [
   {
+    id: '2026-11-01', date: '1 November 2026', title: 'Relationships in one click, and Ask reads everyday English',
+    items: [
+      'Right-click a relationship line to make it many to one, one to many, one to one or many to many, filter one way or both, make it active or inactive, swap the sides or delete it. Double-click edits it, Delete removes it, and hovering lights up the two columns it joins.',
+      'Right-click a table in the model diagram to mark it as the date table, start a relationship from any column, see its relationships or remove them. Right-click a column to relate it to a column of another table.',
+      'Edit relationship now changes the tables and columns on both sides, and says how many rows find a match (with examples of the ones that do not).',
+      'Autodetect: add every suggested relationship at once, with one undo.',
+      'Ask understands more everyday English: "month wise sales", "which product is in loss", "sales last 3 months", "sales between Jan and March 2024", "how much did customer 5 spend", "customers who never bought Technology", "top product in each region", "which region is performing bad" and "is sales going up or down".',
+      'Power Query: Add column from examples. Type what the new column should say for a row or two and the pattern fills the rest, with the M written for you.',
+      'Fill handle: Q1 continues to Q4 and back to Q1, 1st to 2nd and 3rd, and your own Custom Lists (Workbook settings) continue from any item.',
+    ],
+  },
+  {
+    id: '2026-10-31', date: '31 October 2026', title: 'Big tables work more like sheets',
+    items: [
+      'Formulas on a big table now understand more than 100 sheet functions on every row in one step, such as IFS, SWITCH, TEXT with a date format, FIND, SUBSTITUTE, TEXTJOIN, DATEDIF, EOMONTH and WEEKDAY. They follow Excel\'s rules, so "north" matches North and a blank joins text as nothing.',
+      'Flash Fill (Ctrl+E) on a big table: type one or two examples and every blank row of that column is filled.',
+      'Show Formulas (Ctrl+`), Ctrl+[ and Ctrl+], Go To Special and the border keys (Ctrl+Shift+& and Ctrl+Shift+_) work on big tables too.',
+      'Big tables draw dashed and double borders, pattern and gradient fills, angled text and Shrink to fit, show ### when a number is too wide, and write TRUE and FALSE in capitals.',
+      'ISOWEEKNUM now gives the ISO week (31 December 2024 is week 1), as Excel does.',
+    ],
+  },
+  {
     id: '2026-10-22', date: '22 October 2026', title: 'Code studio: DAX, Power Query, SQL and Python',
     items: [
       'A Code view (in the left bar) to write, run and save DAX, Power Query (M), SQL and Python against your loaded tables, with the result and a plain-English reading of it beside the code.',

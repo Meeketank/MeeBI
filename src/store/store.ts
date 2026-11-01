@@ -30,7 +30,7 @@ import { saveLocal, saveVersion, keepStorage } from '../io/persist';
 import { detectTopicSections, topicGrid } from '../io/pasteParser';
 import type { SavedQuery } from '../engine/queries';
 import { isDateFormat } from '../engine/format';
-import { seriesFor, FILL_MODE_LABELS, type FillMode } from '../engine/fill';
+import { seriesFor, FILL_MODE_LABELS, setCustomLists, type FillMode } from '../engine/fill';
 import { pasteSpecial as pasteSpecialOp, copiedValidations, type CopiedBlock, type PasteOptions } from '../engine/paste';
 import { replaceAll, commentAuthor, type FindScope, type FindLookIn } from '../engine/findReplace';
 import { commentPeople, findMentions } from '../engine/comments';
@@ -854,7 +854,8 @@ export const useStore = create<Store>((set, get) => {
       }, unlocked ? 'Unlock cells' : 'Lock cells');
     },
     flashFill(sheetId, r, c) {
-      if (bigBridge(sheetId)) { get().toast('On a big table, add a formula column (such as =LEFT([Name], 3)) to fill a column from the others for every row.', 'info'); return -1; }
+      // a big table learns from the examples in its active column and fills every row itself (with its own message)
+      { const bb = bigBridge(sheetId); if (bb) { if (bb.flashFill) bb.flashFill(); else get().toast('On a big table, add a formula column (such as =LEFT([Name], 3)) to fill a column from the others for every row.', 'info'); return -1; } }
       // examples: filled cells in column c next to a source block on the left/right
       const s = sheet(sheetId);
       const { engine } = get();
@@ -2473,3 +2474,7 @@ useStore.subscribe((st, prev) => {
     } catch { /* storage may be blocked */ }
   }, 300);
 });
+
+// the fill handle reads the open workbook's custom lists
+let seenLists: string[][] | undefined | null = null;
+useStore.subscribe(s => { const l = s.wb.settings.customLists; if (l !== seenLists) { seenLists = l; setCustomLists(l); } });

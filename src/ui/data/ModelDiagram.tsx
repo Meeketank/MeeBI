@@ -3,13 +3,13 @@
 // to relate them. Lines show cardinality (1 and *), solid for active and
 // dashed for inactive, with arrows for the direction filters flow.
 
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { CalendarDays, ChevronDown, ChevronUp, Key, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { ArrowLeftRight, CalendarDays, ChevronDown, ChevronUp, Key, Link2, Pencil, Trash2, Unlink } from 'lucide-react';
 import { useStore } from '../../store/store';
 import type { Relationship, RelCardinality, Table } from '../../engine/types';
 import { keyOf, type Model } from '../../engine/model';
 import { typeIcon } from '../fields';
-import { Btn, Checkbox, Field, Select, cx } from '../common';
+import { Btn, Checkbox, ContextMenu, Field, Select, cx, type MenuItem } from '../common';
 
 const W = 220, HEAD = 32, ROW = 22, SHOW = 10, GAP_X = 120, GAP_Y = 28;
 
@@ -30,6 +30,53 @@ export function uniqueness(model: Model, tid: string, col: string) {
 
 export const CARD_LABEL: Record<RelCardinality, string> = { manyToOne: 'Many to one (* : 1)', oneToOne: 'One to one (1 : 1)', manyToMany: 'Many to many (* : *)' };
 const ends = (c: RelCardinality | undefined) => (c === 'oneToOne' ? ['1', '1'] : c === 'manyToMany' ? ['*', '*'] : ['*', '1']);
+
+/** How well the many side's keys find a row on the one side: the check Power BI does when a relationship is made. */
+export function keyMatch(model: Model, rel: Pick<Relationship, 'fromTable' | 'fromColumn' | 'toTable' | 'toColumn'>) {
+  const from = model.column(rel.fromTable, rel.fromColumn), to = uniqueness(model, rel.toTable, rel.toColumn);
+  let rows = 0, blank = 0, missing = 0;
+  const examples: string[] = [];
+  if (from) for (const v of from.ds.cols[from.idx]) {
+    rows++;
+    if (v === null || v === '') { blank++; continue; }
+    const k = keyOf(v, 'text').key;
+    if (!to.values.has(k)) { missing++; if (examples.length < 3 && !examples.includes(String(v))) examples.push(String(v)); }
+  }
+  const filled = rows - blank;
+  return { rows, blank, missing, examples, matched: filled ? (filled - missing) / filled : 1 };
+}
+
+/** The same relationship looked at from the other side (One to many is Many to one with the tables swapped). */
+export const swapped = (r: Relationship): Partial<Relationship> => ({ fromTable: r.toTable, fromColumn: r.toColumn, toTable: r.fromTable, toColumn: r.fromColumn });
+
+/** The right-click menu of a relationship, in the diagram and in the list: every setting is one click away. */
+export function relationshipMenu(r: Relationship, onEdit: () => void, tname: (id: string) => string): MenuItem[] {
+  const s = useStore.getState();
+  const card = r.cardinality ?? 'manyToOne';
+  const both = r.crossFilter === 'both' || card === 'oneToOne';
+  const set = (patch: Partial<Relationship>, what: string) => { s.updateRelationship(r.id, patch); s.toast(`${tname(r.fromTable)}[${r.fromColumn}] to ${tname(r.toTable)}[${r.toColumn}]: ${what}.`, 'success'); };
+  const otherActive = s.wb.relationships.find(x => x.id !== r.id && x.active && [x.fromTable, x.toTable].sort().join() === [r.fromTable, r.toTable].sort().join());
+  return [
+    { header: `${tname(r.fromTable)}[${r.fromColumn}] → ${tname(r.toTable)}[${r.toColumn}]` },
+    { label: 'Edit relationship…', icon: <Pencil className="h-4 w-4" />, shortcut: 'Double-click', onClick: onEdit },
+    { divider: true },
+    { label: 'Many to one (* : 1)', checked: card === 'manyToOne', onClick: () => set({ cardinality: undefined }, 'many to one') },
+    { label: 'One to many (1 : *)', title: 'The same as many to one with the tables the other way round', onClick: () => set({ ...swapped(r), cardinality: undefined }, 'one to many (the sides were swapped)') },
+    { label: 'One to one (1 : 1)', checked: card === 'oneToOne', onClick: () => set({ cardinality: 'oneToOne' }, 'one to one') },
+    { label: 'Many to many (* : *)', checked: card === 'manyToMany', onClick: () => set({ cardinality: 'manyToMany' }, 'many to many') },
+    { divider: true },
+    { label: `Filter one way (${tname(r.toTable)} filters ${tname(r.fromTable)})`, checked: !both, disabled: card === 'oneToOne', onClick: () => set({ crossFilter: undefined }, 'filters one way') },
+    { label: 'Filter both ways', checked: both, disabled: card === 'oneToOne', onClick: () => set({ crossFilter: 'both' }, 'filters both ways') },
+    { label: r.active ? 'Make inactive' : 'Make active', title: !r.active && otherActive ? 'The other active relationship between these tables becomes inactive' : undefined, onClick: () => {
+      // one undo step: only one relationship between two tables can be active
+      s.commit('Edit relationship', wb => ({ ...wb, relationships: wb.relationships.map(x => (x.id === r.id ? { ...x, active: !r.active } : !r.active && x.id === otherActive?.id ? { ...x, active: false } : x)) }));
+      s.toast(`${tname(r.fromTable)}[${r.fromColumn}] to ${tname(r.toTable)}[${r.toColumn}]: ${r.active ? 'inactive (used only by USERELATIONSHIP)' : otherActive ? 'active, and the other one between these tables is now inactive' : 'active'}.`, 'success');
+    } },
+    { label: 'Swap the sides', icon: <ArrowLeftRight className="h-4 w-4" />, onClick: () => set(swapped(r), 'sides swapped') },
+    { divider: true },
+    { label: 'Delete relationship', icon: <Trash2 className="h-4 w-4" />, shortcut: 'Delete', danger: true, onClick: () => { s.deleteRelationship(r.id); s.toast('Relationship deleted. Ctrl+Z brings it back.', 'info'); } },
+  ];
+}
 
 /** A relationship for two columns, the direction and cardinality read from which side has unique values. */
 export function relationshipFor(model: Model, a: { table: string; column: string }, b: { table: string; column: string }): Omit<Relationship, 'id'> {
@@ -66,6 +113,8 @@ export function ModelDiagram({ selected, onSelect, onCalendar }: { selected?: st
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [drag, setDrag] = useState<{ tid: string; dx: number; dy: number; x: number; y: number } | null>(null);
   const [link, setLink] = useState<{ tid: string; col: string; x: number; y: number; over?: { tid: string; col: string } } | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
+  const [hot, setHot] = useState<string | undefined>();
   const box = useRef<HTMLDivElement>(null);
 
   const cols = useMemo(() => {
@@ -101,6 +150,74 @@ export function ModelDiagram({ selected, onSelect, onCalendar }: { selected?: st
     return el ? { tid: el.dataset.tid!, col: el.dataset.col! } : undefined;
   };
 
+  const name = (id: string) => tables.find(t => t.id === id)?.name ?? '?';
+  /** Relate two columns, reading which side is the one side from the data. */
+  const relate = (x: { table: string; column: string }, y: { table: string; column: string }) => {
+    const r = relationshipFor(model, x, y);
+    const same = rels.find(q => q.fromTable === r.fromTable && q.toTable === r.toTable && q.fromColumn.toLowerCase() === r.fromColumn.toLowerCase() && q.toColumn.toLowerCase() === r.toColumn.toLowerCase());
+    if (same) { onSelect(same.id); s().toast('These columns are already related.', 'info'); return; }
+    const dup = rels.find(q => [q.fromTable, q.toTable].sort().join() === [r.fromTable, r.toTable].sort().join() && q.active);
+    s().addRelationship({ ...r, active: !dup });
+    const m = keyMatch(model, r);
+    const gaps = m.missing ? ` ${m.missing} ${name(r.fromTable)} row${m.missing === 1 ? ' has a' : 's have'} ${r.fromColumn} not found in ${name(r.toTable)}${m.examples.length ? ` (e.g. ${m.examples.join(', ')})` : ''}.` : '';
+    s().toast(`Related ${name(r.fromTable)}[${r.fromColumn}] to ${name(r.toTable)}[${r.toColumn}], ${CARD_LABEL[r.cardinality ?? 'manyToOne'].toLowerCase()}${dup ? ', inactive because these tables are already related' : ''}.${gaps}`, m.missing ? 'info' : 'success');
+  };
+  const setTable = (tid: string, fn: (t: Table) => Table, label: string) => s().commit(label, wb => ({ ...wb, tables: wb.tables.map(t => (t.id === tid ? fn(t) : t)) }));
+  const markDate = (tid: string, col: string | undefined) => {
+    setTable(tid, t => ({ ...t, dateTable: col ? { column: col, fiscalYearStart: t.dateTable?.fiscalYearStart ?? s().wb.settings.fiscalYearStart ?? 1 } : undefined }), col ? 'Mark as date table' : 'Unmark date table');
+    s().toast(col ? `${name(tid)} is now the date table, on ${col}. Time intelligence (TOTALYTD, SAMEPERIODLASTYEAR) uses it.` : `${name(tid)} is no longer a date table.`, 'success');
+  };
+  const relsOf = (tid: string) => rels.filter(r => r.fromTable === tid || r.toTable === tid);
+  const relLabel = (r: Relationship) => `${name(r.fromTable)}[${r.fromColumn}] → ${name(r.toTable)}[${r.toColumn}]${r.active ? '' : ' (inactive)'}`;
+  /** Columns of the other tables to relate one column to, the same name first. */
+  const relateTargets = (tid: string, col: string): MenuItem[] => tables.filter(t => t.id !== tid).map(t => {
+    const list = (cols.get(t.id) ?? []).map(c => c.name);
+    const firstSame = [...list.filter(h => h.toLowerCase() === col.toLowerCase()), ...list.filter(h => h.toLowerCase() !== col.toLowerCase())];
+    return { label: t.name, submenu: firstSame.map(h => ({ label: h, checked: rels.some(r => (r.fromTable === tid && r.fromColumn === col && r.toTable === t.id && r.toColumn === h) || (r.toTable === tid && r.toColumn === col && r.fromTable === t.id && r.fromColumn === h)), onClick: () => relate({ table: tid, column: col }, { table: t.id, column: h }) })) };
+  });
+  const open1 = (e: { preventDefault(): void; stopPropagation(): void; clientX: number; clientY: number }, items: MenuItem[]) => { e.preventDefault(); e.stopPropagation(); setMenu({ x: e.clientX, y: e.clientY, items }); };
+  const tableMenu = (t: Table): MenuItem[] => {
+    const list = cols.get(t.id) ?? [];
+    const dates = list.filter(c => c.type === 'date');
+    const mine = relsOf(t.id);
+    return [
+      { header: t.name },
+      ...(list.length > SHOW ? [{ label: open[t.id] ? 'Show fewer columns' : `Show all ${list.length} columns`, icon: open[t.id] ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />, onClick: () => setOpen(o => ({ ...o, [t.id]: !o[t.id] })) }] : []),
+      { label: 'Mark as date table', icon: <CalendarDays className="h-4 w-4" />, disabled: !dates.length, title: dates.length ? undefined : 'This table has no date column', submenu: [
+        ...dates.map(c => ({ label: c.name, checked: t.dateTable?.column.toLowerCase() === c.name.toLowerCase(), onClick: () => markDate(t.id, c.name) })),
+        ...(t.dateTable ? [{ divider: true } as const, { label: 'Not a date table', onClick: () => markDate(t.id, undefined) }] : []),
+      ] },
+      { divider: true },
+      { label: 'New relationship from', icon: <Link2 className="h-4 w-4" />, submenu: list.map(c => ({ label: c.name, submenu: relateTargets(t.id, c.name) })) },
+      { label: `Relationships (${mine.length})`, disabled: !mine.length, submenu: mine.map(r => ({ label: relLabel(r), submenu: relationshipMenu(r, () => onSelect(r.id), name) })) },
+      { divider: true },
+      ...(saved?.[t.id] ? [{ label: 'Put back in the tidy layout', onClick: () => s().commit('Move table', wb => { const m = { ...(wb.modelLayout ?? {}) }; delete m[t.id]; return { ...wb, modelLayout: Object.keys(m).length ? m : undefined }; }) }] : []),
+      { label: `Remove ${mine.length === 1 ? 'its relationship' : `its ${mine.length || ''} relationships`.replace('  ', ' ')}`, icon: <Unlink className="h-4 w-4" />, danger: true, disabled: !mine.length, onClick: () => {
+        const ids = new Set(mine.map(r => r.id));
+        s().commit('Delete relationships', wb => ({ ...wb, relationships: wb.relationships.filter(r => !ids.has(r.id)) }));
+        if (selected && ids.has(selected)) onSelect(undefined);
+        s().toast(`Removed ${mine.length} relationship${mine.length === 1 ? '' : 's'} of ${t.name}. Ctrl+Z brings them back.`, 'info');
+      } },
+    ];
+  };
+  const columnMenu = (t: Table, col: { name: string; type: string | null }): MenuItem[] => {
+    const on = rels.filter(r => (r.fromTable === t.id && r.fromColumn.toLowerCase() === col.name.toLowerCase()) || (r.toTable === t.id && r.toColumn.toLowerCase() === col.name.toLowerCase()));
+    const u = uniqueness(model, t.id, col.name);
+    return [
+      { header: `${t.name}[${col.name}] · ${u.count} values${u.unique ? ', all different' : ', some repeat'}` },
+      { label: 'Relate to', icon: <Link2 className="h-4 w-4" />, disabled: tables.length < 2, submenu: relateTargets(t.id, col.name) },
+      ...on.map(r => ({ label: relLabel(r), submenu: relationshipMenu(r, () => onSelect(r.id), name) })),
+      ...(col.type === 'date' ? [{ divider: true } as const, { label: t.dateTable?.column.toLowerCase() === col.name.toLowerCase() ? 'Not a date table' : 'Mark as date table on this column', icon: <CalendarDays className="h-4 w-4" />, onClick: () => markDate(t.id, t.dateTable?.column.toLowerCase() === col.name.toLowerCase() ? undefined : col.name) }] : []),
+    ];
+  };
+  const keys = (e: ReactKeyboardEvent) => {
+    const r = rels.find(x => x.id === selected);
+    if (!r || (e.target as HTMLElement).closest('input,select,textarea')) return;
+    if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); s().deleteRelationship(r.id); onSelect(undefined); s().toast('Relationship deleted. Ctrl+Z brings it back.', 'info'); }
+    else if (e.key === 'Escape') onSelect(undefined);
+  };
+  const lit = (tid: string, col: string) => [hot, selected].some(id => { const r = id && rels.find(x => x.id === id); return !!r && ((r.fromTable === tid && r.fromColumn.toLowerCase() === col.toLowerCase()) || (r.toTable === tid && r.toColumn.toLowerCase() === col.toLowerCase())); });
+
   useEffect(() => {
     if (!drag && !link) return;
     const move = (e: PointerEvent) => {
@@ -113,13 +230,7 @@ export function ModelDiagram({ selected, onSelect, onCalendar }: { selected?: st
       if (link) {
         const over = columnAt(e);
         setLink(null);
-        if (over && over.tid !== link.tid) {
-          const r = relationshipFor(model, { table: link.tid, column: link.col }, { table: over.tid, column: over.col });
-          const dup = rels.find(x => [x.fromTable, x.toTable].sort().join() === [r.fromTable, r.toTable].sort().join() && x.active);
-          s().addRelationship({ ...r, active: !dup });
-          const name = (id: string) => tables.find(t => t.id === id)?.name ?? '?';
-          s().toast(`Related ${name(r.fromTable)}[${r.fromColumn}] to ${name(r.toTable)}[${r.toColumn}], ${CARD_LABEL[r.cardinality ?? 'manyToOne'].toLowerCase()}${dup ? ', inactive because these tables are already related' : ''}.`, 'success');
-        }
+        if (over && over.tid !== link.tid) relate({ table: link.tid, column: link.col }, { table: over.tid, column: over.col });
       }
     };
     window.addEventListener('pointermove', move);
@@ -130,21 +241,20 @@ export function ModelDiagram({ selected, onSelect, onCalendar }: { selected?: st
   const all = tables.map(t => ({ t, p: posOf(t.id), h: height(t) }));
   const width = Math.max(720, ...all.map(a => a.p.x + W + 40));
   const totalH = Math.max(320, ...all.map(a => a.p.y + a.h + 30));
-  const name = (id: string) => tables.find(t => t.id === id)?.name ?? '?';
 
   return (
     <div className="mb-4 rounded-lg border border-slate-200 bg-white">
       <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 px-3 py-2 text-xs text-slate-600">
         <span className="font-semibold text-slate-800">Model diagram</span>
-        <span>Drag a column onto a column of another table to relate them. Drag a title to move a table. Click a line to edit it.</span>
+        <span>Drag a column onto a column of another table to relate them. Click a line to edit it, right-click it to change many to one, direction or active, Delete removes it. Right-click a table or column for more.</span>
         <span className="ml-auto flex items-center gap-2">
           <Btn size="sm" onClick={onCalendar}><CalendarDays className="h-3.5 w-3.5" />Calendar table</Btn>
           {saved && <Btn size="sm" variant="ghost" onClick={() => s().commit('Reset diagram layout', wb => ({ ...wb, modelLayout: undefined }))}>Tidy layout</Btn>}
         </span>
       </div>
-      <div ref={box} className="relative overflow-auto bg-[radial-gradient(circle,#e2e8f0_1px,transparent_1px)] [background-size:16px_16px]" style={{ height: Math.min(totalH, 560) }}>
-        <div className="relative" style={{ width, height: totalH }}>
-          <svg width={width} height={totalH} className="absolute left-0 top-0">
+      <div ref={box} tabIndex={0} onKeyDown={keys} onClick={e => { if (e.target === e.currentTarget || (e.target as HTMLElement).dataset.bg) onSelect(undefined); }} className="relative overflow-auto outline-none bg-[radial-gradient(circle,#e2e8f0_1px,transparent_1px)] [background-size:16px_16px]" style={{ height: Math.min(totalH, 560) }}>
+        <div className="relative" data-bg="1" style={{ width, height: totalH }}>
+          <svg width={width} height={totalH} className="absolute left-0 top-0" data-bg="1">
             <defs>
               <marker id="mdl-arrow" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M0 1 L9 5 L0 9 z" fill="#2563eb" /></marker>
             </defs>
@@ -156,21 +266,23 @@ export function ModelDiagram({ selected, onSelect, onCalendar }: { selected?: st
               const c1 = a.x + (a.right ? bend : -bend), c2 = b.x + (b.right ? bend : -bend);
               const d = `M${a.x} ${a.y} C${c1} ${a.y} ${c2} ${b.y} ${b.x} ${b.y}`;
               const mx = (a.x + 3 * c1 + 3 * c2 + b.x) / 8, my = (a.y + b.y) / 2;
-              const sel = r.id === selected;
+              const sel = r.id === selected, isHot = r.id === hot;
               const both = r.crossFilter === 'both' || r.cardinality === 'oneToOne';
               const [ea, eb] = ends(r.cardinality);
               const dir = b.x < a.x ? -1 : 1;
               return (
-                <g key={r.id} className="cursor-pointer" onClick={() => onSelect(sel ? undefined : r.id)}>
+                <g key={r.id} className="cursor-pointer" data-rel={r.id} onClick={e => { e.stopPropagation(); box.current?.focus({ preventScroll: true }); onSelect(r.id); }}
+                  onDoubleClick={e => { e.stopPropagation(); onSelect(r.id); }} onMouseEnter={() => setHot(r.id)} onMouseLeave={() => setHot(h => (h === r.id ? undefined : h))}
+                  onContextMenu={e => { box.current?.focus({ preventScroll: true }); onSelect(r.id); open1(e, relationshipMenu(r, () => onSelect(r.id), name)); }}>
                   <path d={d} fill="none" stroke="transparent" strokeWidth={14} />
-                  <path d={d} fill="none" stroke={sel ? '#1d4ed8' : r.active ? '#3b82f6' : '#94a3b8'} strokeWidth={sel ? 2.5 : 1.6} strokeDasharray={r.active ? undefined : '6 4'} />
+                  <path d={d} fill="none" stroke={sel ? '#1d4ed8' : isHot ? '#2563eb' : r.active ? '#3b82f6' : '#94a3b8'} strokeWidth={sel ? 2.5 : isHot ? 2.2 : 1.6} strokeDasharray={r.active ? undefined : '6 4'} />
                   {/* filters flow from the one side to the many side; Both adds the other way */}
                   <line x1={mx + 14 * dir} y1={my} x2={mx - 14 * dir} y2={my} stroke="transparent" markerEnd="url(#mdl-arrow)" markerStart={both ? 'url(#mdl-arrow)' : undefined} />
                   <rect x={a.x + (a.right ? 4 : -16)} y={a.y - 17} width={12} height={13} rx={3} fill="white" />
                   <text x={a.x + (a.right ? 10 : -10)} y={a.y - 6} fontSize="12" fontWeight="700" textAnchor="middle" fill="#1e40af">{ea}</text>
                   <rect x={b.x + (b.right ? 4 : -16)} y={b.y - 17} width={12} height={13} rx={3} fill="white" />
                   <text x={b.x + (b.right ? 10 : -10)} y={b.y - 6} fontSize="12" fontWeight="700" textAnchor="middle" fill="#1e40af">{eb}</text>
-                  <title>{`${name(r.fromTable)}[${r.fromColumn}] to ${name(r.toTable)}[${r.toColumn}]: ${CARD_LABEL[r.cardinality ?? 'manyToOne']}, ${both ? 'filters both ways' : 'single direction'}${r.active ? '' : ', inactive'}`}</title>
+                  <title>{`${name(r.fromTable)}[${r.fromColumn}] to ${name(r.toTable)}[${r.toColumn}]: ${CARD_LABEL[r.cardinality ?? 'manyToOne']}, ${both ? 'filters both ways' : 'single direction'}${r.active ? '' : ', inactive'}. Right-click to change it.`}</title>
                 </g>
               );
             })}
@@ -182,13 +294,15 @@ export function ModelDiagram({ selected, onSelect, onCalendar }: { selected?: st
             return (
               <div key={t.id} className={cx('absolute select-none overflow-hidden rounded-lg border bg-white shadow-sm', drag?.tid === t.id ? 'border-blue-400 shadow-lg' : 'border-slate-300')} style={{ left: p.x, top: p.y, width: W }}>
                 <div className={cx('flex cursor-grab touch-none items-center gap-1.5 px-2.5 text-sm font-semibold text-white', t.dateTable ? 'bg-emerald-600' : 'bg-blue-600')} style={{ height: HEAD }}
-                  onPointerDown={e => { e.preventDefault(); const q = local(e); setDrag({ tid: t.id, dx: q.x - p.x, dy: q.y - p.y, x: p.x, y: p.y }); }}>
+                  onPointerDown={e => { if (e.button !== 0) return; e.preventDefault(); const q = local(e); setDrag({ tid: t.id, dx: q.x - p.x, dy: q.y - p.y, x: p.x, y: p.y }); }}
+                  onContextMenu={e => open1(e, tableMenu(t))} onDoubleClick={() => list.length > SHOW && setOpen(o => ({ ...o, [t.id]: !o[t.id] }))}>
                   {t.dateTable && <CalendarDays className="h-3.5 w-3.5" />}<span className="flex-1 truncate">{t.name}</span><span className="text-[11px] font-normal opacity-80">{Math.max(0, t.endRow - t.headerRow)} rows</span>
                 </div>
                 {shown(t.id).map(c => (
-                  <div key={c.name} data-tid={t.id} data-col={c.name} title="Drag onto a column of another table to relate them"
-                    onPointerDown={e => { e.preventDefault(); const q = local(e); setLink({ tid: t.id, col: c.name, x: q.x, y: q.y }); }}
-                    className={cx('flex cursor-crosshair touch-none items-center gap-1.5 border-t border-slate-100 px-2.5 text-xs text-slate-700 hover:bg-blue-50', link?.over?.tid === t.id && link.over.col === c.name && 'bg-blue-100 ring-1 ring-inset ring-blue-400')} style={{ height: ROW }}>
+                  <div key={c.name} data-tid={t.id} data-col={c.name} title="Drag onto a column of another table to relate them, or right-click"
+                    onPointerDown={e => { if (e.button !== 0) return; e.preventDefault(); const q = local(e); setLink({ tid: t.id, col: c.name, x: q.x, y: q.y }); }}
+                    onContextMenu={e => open1(e, columnMenu(t, c))}
+                    className={cx('flex cursor-crosshair touch-none items-center gap-1.5 border-t border-slate-100 px-2.5 text-xs text-slate-700 hover:bg-blue-50', lit(t.id, c.name) && 'bg-amber-50 font-semibold text-slate-900', link?.over?.tid === t.id && link.over.col === c.name && 'bg-blue-100 ring-1 ring-inset ring-blue-400')} style={{ height: ROW }}>
                     <span className="text-slate-400">{typeIcon(c.type, 'h-3 w-3')}</span>
                     <span className="flex-1 truncate">{c.name}</span>
                     {c.key && <Key className="h-3 w-3 text-amber-500" />}
@@ -204,38 +318,71 @@ export function ModelDiagram({ selected, onSelect, onCalendar }: { selected?: st
           })}
         </div>
       </div>
+      {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
     </div>
   );
 }
 
-/** Edit one relationship: direction of filtering, cardinality, active or not. */
+/** Edit one relationship, as Power BI's Edit relationship dialog: both tables and columns, cardinality (including one to many),
+ *  filter direction, active, and how many keys find a match. */
 export function RelationshipEditor({ rel, onClose }: { rel: Relationship; onClose: () => void }) {
   const tables = useStore(s => s.wb.tables);
+  const rels = useStore(s => s.wb.relationships);
   const model = useStore(s => s.model);
+  const gen = useStore(s => s.gen);
   const s = useStore.getState;
   const name = (id: string) => tables.find(t => t.id === id)?.name ?? '?';
+  const headers = (tid: string) => model.dataset(tid)?.headers ?? [];
   const card = rel.cardinality ?? 'manyToOne';
   const toUnique = uniqueness(model, rel.toTable, rel.toColumn).unique, fromUnique = uniqueness(model, rel.fromTable, rel.fromColumn).unique;
-  const warn = card === 'manyToOne' && !toUnique ? `${name(rel.toTable)}[${rel.toColumn}] has repeated values, so this works best as many to many.`
+  const match = useMemo(() => keyMatch(model, rel), [model, gen, rel.fromTable, rel.fromColumn, rel.toTable, rel.toColumn]); // eslint-disable-line react-hooks/exhaustive-deps
+  const warn = card === 'manyToOne' && !toUnique ? (fromUnique ? `${name(rel.toTable)}[${rel.toColumn}] repeats but ${name(rel.fromTable)}[${rel.fromColumn}] does not, so the sides look the wrong way round.` : `${name(rel.toTable)}[${rel.toColumn}] has repeated values, so this works best as many to many.`)
     : card === 'oneToOne' && !(toUnique && fromUnique) ? 'Both columns need unique values for one to one.' : null;
+  const other = rels.find(x => x.id !== rel.id && x.active && [x.fromTable, x.toTable].sort().join() === [rel.fromTable, rel.toTable].sort().join());
+  const set = (p: Partial<Relationship>) => s().updateRelationship(rel.id, p);
+  const sideTable = (side: 'from' | 'to', tid: string) => {
+    const old = side === 'from' ? rel.fromColumn : rel.toColumn;
+    const h = headers(tid);
+    const col = h.find(x => x.toLowerCase() === old.toLowerCase()) ?? h.find(x => x.toLowerCase() === (side === 'from' ? rel.toColumn : rel.fromColumn).toLowerCase()) ?? h[0] ?? '';
+    set(side === 'from' ? { fromTable: tid, fromColumn: col } : { toTable: tid, toColumn: col });
+  };
+  const setActive = (b: boolean) => {
+    s().commit('Edit relationship', wb => ({ ...wb, relationships: wb.relationships.map(x => (x.id === rel.id ? { ...x, active: b } : b && x.id === other?.id ? { ...x, active: false } : x)) }));
+    if (b && other) s().toast(`The other relationship between ${name(rel.fromTable)} and ${name(rel.toTable)} is now inactive; only one can be active.`, 'info');
+  };
+  const pct = Math.round(match.matched * 1000) / 10;
   return (
     <div className="mb-4 rounded-lg border border-blue-200 bg-blue-50/50 p-3">
       <div className="mb-2 flex items-center gap-2 text-sm">
-        <span className="font-mono text-xs">{name(rel.fromTable)}[{rel.fromColumn}]</span><span className="text-slate-400">to</span><span className="font-mono text-xs">{name(rel.toTable)}[{rel.toColumn}]</span>
-        <button type="button" className="ml-auto text-xs text-slate-500 hover:text-slate-800" onClick={onClose}>Close</button>
+        <span className="font-semibold text-slate-800">Edit relationship</span>
+        <span className="font-mono text-xs text-slate-600">{name(rel.fromTable)}[{rel.fromColumn}] → {name(rel.toTable)}[{rel.toColumn}]</span>
+        <button type="button" className="ml-auto text-xs text-slate-500 hover:text-slate-800" onClick={onClose}>Close (Esc)</button>
       </div>
-      <div className="grid items-end gap-3 sm:grid-cols-[1fr_1fr_auto_auto]">
+      <div className="grid items-end gap-2 sm:grid-cols-[1fr_1fr_auto_1fr_1fr]">
+        <Field label={card === 'manyToMany' ? 'Table' : 'Many side table'}><Select value={rel.fromTable} onChange={v => sideTable('from', v)} options={tables.filter(t => t.id !== rel.toTable).map(t => ({ value: t.id, label: t.name }))} /></Field>
+        <Field label="Column"><Select value={rel.fromColumn} onChange={v => set({ fromColumn: v })} options={headers(rel.fromTable).map(h => ({ value: h, label: h }))} /></Field>
+        <button type="button" title="Swap the sides" aria-label="Swap the sides" className="mb-1 rounded p-1.5 text-slate-500 hover:bg-white hover:text-blue-700" onClick={() => set(swapped(rel))}><ArrowLeftRight className="h-4 w-4" /></button>
+        <Field label={card === 'manyToMany' ? 'Table' : 'One side table'}><Select value={rel.toTable} onChange={v => sideTable('to', v)} options={tables.filter(t => t.id !== rel.fromTable).map(t => ({ value: t.id, label: t.name }))} /></Field>
+        <Field label="Column"><Select value={rel.toColumn} onChange={v => set({ toColumn: v })} options={headers(rel.toTable).map(h => ({ value: h, label: h }))} /></Field>
+      </div>
+      <div className="mt-2 grid items-end gap-3 sm:grid-cols-[1fr_1fr_auto_auto]">
         <Field label="Cardinality">
-          <Select value={card} onChange={v => s().updateRelationship(rel.id, { cardinality: v === 'manyToOne' ? undefined : v as RelCardinality })} options={(Object.keys(CARD_LABEL) as RelCardinality[]).map(k => ({ value: k, label: CARD_LABEL[k] }))} />
+          <Select value={card} onChange={v => (v === 'oneToMany' ? set({ ...swapped(rel), cardinality: undefined }) : set({ cardinality: v === 'manyToOne' ? undefined : v as RelCardinality }))}
+            options={[{ value: 'manyToOne', label: CARD_LABEL.manyToOne }, { value: 'oneToMany', label: 'One to many (1 : *), swaps the sides' }, { value: 'oneToOne', label: CARD_LABEL.oneToOne }, { value: 'manyToMany', label: CARD_LABEL.manyToMany }]} />
         </Field>
         <Field label="Cross-filter direction">
-          <Select value={rel.crossFilter === 'both' || card === 'oneToOne' ? 'both' : 'single'} disabled={card === 'oneToOne'} onChange={v => s().updateRelationship(rel.id, { crossFilter: v === 'both' ? 'both' : undefined })}
+          <Select value={rel.crossFilter === 'both' || card === 'oneToOne' ? 'both' : 'single'} disabled={card === 'oneToOne'} onChange={v => set({ crossFilter: v === 'both' ? 'both' : undefined })}
             options={[{ value: 'single', label: `Single (${name(rel.toTable)} filters ${name(rel.fromTable)})` }, { value: 'both', label: 'Both directions' }]} />
         </Field>
-        <Checkbox checked={rel.active} onChange={b => s().updateRelationship(rel.id, { active: b })} label="Active" className="mb-2" />
-        <Btn variant="ghost" className="mb-0.5 text-red-600" onClick={() => { s().deleteRelationship(rel.id); onClose(); }}><Trash2 className="h-4 w-4" />Delete</Btn>
+        <Checkbox checked={rel.active} onChange={setActive} label="Make this relationship active" className="mb-2" />
+        <Btn variant="ghost" className="mb-0.5 text-red-600" onClick={() => { s().deleteRelationship(rel.id); onClose(); s().toast('Relationship deleted. Ctrl+Z brings it back.', 'info'); }}><Trash2 className="h-4 w-4" />Delete</Btn>
       </div>
-      {warn && <p className="mt-2 text-xs text-amber-700">{warn}</p>}
+      <p className={cx('mt-2 text-xs', match.missing ? 'text-amber-700' : 'text-emerald-700')}>
+        {match.rows - match.blank === 0 ? `${name(rel.fromTable)}[${rel.fromColumn}] is empty.` : `${pct}% of ${name(rel.fromTable)} rows find a ${name(rel.toTable)} row`}
+        {match.missing > 0 && `; ${match.missing.toLocaleString()} do not (e.g. ${match.examples.join(', ')}). They show as (Blank) in pivots.`}
+        {match.blank > 0 && ` ${match.blank.toLocaleString()} row${match.blank === 1 ? ' has' : 's have'} no ${rel.fromColumn}.`}
+      </p>
+      {warn && <p className="mt-1 flex items-center gap-2 text-xs text-amber-700">{warn}{card === 'manyToOne' && !toUnique && fromUnique && <button type="button" className="text-blue-700 underline" onClick={() => set(swapped(rel))}>Swap the sides</button>}{card === 'manyToOne' && !toUnique && !fromUnique && <button type="button" className="text-blue-700 underline" onClick={() => set({ cardinality: 'manyToMany' })}>Make it many to many</button>}</p>}
       {!rel.active && <p className="mt-2 text-xs text-slate-600">Inactive relationships are used only where a measure asks for them, e.g. <code>CALCULATE([Sales], USERELATIONSHIP({name(rel.fromTable)}[{rel.fromColumn}], {name(rel.toTable)}[{rel.toColumn}]))</code>.</p>}
     </div>
   );

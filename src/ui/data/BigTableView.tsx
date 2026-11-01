@@ -18,7 +18,8 @@ import { formatValue } from '../../engine/format';
 import { addSheet, createTable, createWorkbook } from '../../engine/workbook';
 import { BIG_PREVIEW_ROWS, bigPage, bigCount, bigCsv, bigDistinct, formulaType, readyBig, type BigView } from '../../io/bigTables';
 import { downloadBlob } from '../../io/exporter';
-import { bigVersion, formulaToSql, stepCountSql, typeKind, formulaCells, formulaColumns, baseColumns, bigCellKey, type BigCriterion } from '../../engine/bigEdits';
+import { bigVersion, formulaToSql, stepCountSql, typeKind, formulaCells, formulaColumns, baseColumns, bigCellKey, flashFillSql, flashSourceText, type BigCriterion } from '../../engine/bigEdits';
+import { learn } from '../../engine/flashfill';
 import { detectSeries } from '../../engine/fill';
 import { shiftFormula } from '../../engine/formula/parser';
 import { parseInput } from '../../engine/values';
@@ -30,7 +31,7 @@ import { splitDelimited } from '../../io/pasteParser';
 import { Matrix } from '../../engine/formula/evaluator';
 import { isDateFormat } from '../../engine/format';
 import type { BigSource } from '../../io/duck';
-import { setBigBridge, setBigActive, type BigBridge, type FindOptions } from '../../store/bigBridge';
+import { setBigBridge, setBigActive, type BigBridge, type FindOptions, type GoToSpecialKind } from '../../store/bigBridge';
 import { makeRowLayout, bigRowSizes, rowsInView, dropSheetRows, hasRowFormats, MAX_ROWS_PER_STEP, specialGrid, combine, pageBreakPositions, pageNumberAt } from '../../engine/bigRows';
 import { outlineGroups, type OutlineGroup } from '../../engine/outline';
 import { setStyles, DEFAULT_ROW_HEIGHT } from '../../engine/workbook';
@@ -55,6 +56,8 @@ import { appShortcut, sheetPointer, wheelZoom } from '../grid/appKeys';
 import { measure } from '../grid/autofit';
 import type { BigEdit, CondFormat, CondOp } from '../../engine/types';
 import { cfTruthy } from '../grid/condFormat';
+import { outlineBorder } from '../grid/actions';
+import { borderCss, fillCss, textAlignCss, textSpanCss } from '../grid/cellCss';
 
 const BASE_ROW_H = DEFAULT_ROW_HEIGHT;
 const PAGE = 256;
@@ -367,6 +370,11 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
   // View → Zoom and the gridlines setting apply here as on a sheet
   const zoom = useUi(s => s.zoom);
   const errorChecking = useUi(s => s.errorChecking);
+  const showFormulas = useUi(s => s.showFormulas);
+  // Go To Special: the kind of cell marked in the selected columns (on every row), until Esc or Clear marks
+  const [special, setSpecial] = useState<{ kind: GoToSpecialKind; c1: number; c2: number } | null>(null);
+  const traceOn = useUi(s => s.traceCells !== null);
+  useEffect(() => { if (!traceOn) setSpecial(null); }, [traceOn]);
   const painter = useUi(s => s.formatPainter);
   const pageBreakPreview = useUi(s => s.pageBreakPreview);
   const ROW_H = Math.round(BASE_ROW_H * zoom);
@@ -561,6 +569,8 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
     if (v === null) return { text: '' };
     const nf = styleAt(pos, c)?.nf ?? formats.current[c];
     if (typeof v === 'number') { if (!nf) return { text: String(Math.round(v * 1e6) / 1e6) }; const f = formatValue(v, nf); return { text: f.text, color: f.color }; }
+    // TRUE and FALSE in capitals, as on a sheet
+    if (typeof v === 'boolean') return { text: v ? 'TRUE' : 'FALSE' };
     return { text: String(v) };
   };
   const show = (v: Raw, c: number, pos = -1) => showFull(v, c, pos).text;
@@ -597,14 +607,15 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
   }));
   const cssOf = (c: number, st: CellStyle | undefined = styleOf(c)): React.CSSProperties => {
     if (!st) return {};
-    const line = (x?: string) => (x ? `1px solid ${x}` : undefined);
+    const line = (x?: string, style?: Parameters<typeof borderCss>[1]) => (x ? borderCss(x, style) : undefined);
     return {
       fontWeight: st.b ? 600 : undefined, fontStyle: st.i ? 'italic' : undefined,
       textDecoration: [(st.u || st.u2) && 'underline', st.s && 'line-through'].filter(Boolean).join(' ') || undefined, textDecorationStyle: st.u2 ? 'double' : undefined,
-      color: st.fc, background: st.bg, textAlign: st.ha === 'center' ? 'center' : st.ha === 'right' ? 'right' : st.ha === 'left' ? 'left' : undefined,
+      color: st.fc, background: st.bg, ...fillCss(st), textAlign: textAlignCss(st.ha),
       fontFamily: st.ff, fontSize: st.fs ? Math.min(st.fs, 16) : st.sup || st.sub ? 9 : undefined, verticalAlign: st.sup ? 'super' : st.sub ? 'sub' : undefined,
       paddingLeft: st.indent ? 8 + st.indent * 9 : undefined, whiteSpace: st.wrap ? 'normal' : undefined, lineHeight: st.wrap ? '1.25' : undefined,
-      borderTop: line(st.bd?.t), borderBottom: line(st.bd?.b), borderLeft: line(st.bd?.l), borderRight: line(st.bd?.r),
+      // line styles (dashed, double, thick...) and diagonals, pattern and gradient fills, as on a sheet
+      borderTop: line(st.bd?.t, st.bds?.t), borderBottom: line(st.bd?.b, st.bds?.b), borderLeft: line(st.bd?.l, st.bds?.l), borderRight: line(st.bd?.r, st.bds?.r),
     };
   };
   // conditional formatting on the sheet applies to every row, worked out with DuckDB's numbers
@@ -896,7 +907,7 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
     if (!name) return;
     if (big.columns.some(c => c.name.toLowerCase() === name.toLowerCase())) { useStore.getState().toast(`There is already a column called ${name}.`, 'error'); return; }
     const example = big.columns.filter(c => typeKind(c.type) === 'number').slice(0, 2).map(c => `[${c.name}]`).join('*') || `[${big.columns[0].name}]`;
-    const formula = (await askText(`Formula for ${name}`, `=${example}`, 'Use column names in square brackets, with + - * / & and functions such as IF, ROUND, YEAR, MONTH, LEFT, UPPER. It is worked out for every row, and again for a row when you change a cell it reads.'))?.trim();
+    const formula = (await askText(`Formula for ${name}`, `=${example}`, 'Use column names in square brackets, with + - * / & and more than 100 sheet functions, such as IF, IFS, SWITCH, ROUND, TEXT, LEFT, FIND, SUBSTITUTE, DATE, EOMONTH, DATEDIF and WEEKDAY. It is worked out for every row, and again for a row when you change a cell it reads.'))?.trim();
     if (!formula) return;
     await makeFormulaColumn(name, formula);
   };
@@ -1066,7 +1077,13 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
     // the whole column from one source cell: one statement in DuckDB, so a million rows take a moment
     if (s1 === 0 && n === 1 && to >= total - 1 && (to - s2 > BLOCK_ROWS || forms.every(fs => fs[0]?.live))) {
       const ok = forms.every(fs => !fs[0] || fs[0].live);
-      if (!ok) { useStore.getState().toast(`A formula that reads other rows can be filled down up to ${BLOCK_ROWS.toLocaleString()} rows at a time. Use a formula on the row's own columns, such as =[@[Units Sold]]*[@[Unit Price]], to fill every row.`, 'error'); return; }
+      if (!ok) {
+        // say what stops DuckDB working it out: another row's cell, or a function it can't write yet
+        const bad = forms.map(fs => fs[0]).find(f => f && !f.live)!;
+        const why = formulaToSql(bad.formula, big.columns.map(c => c.name));
+        useStore.getState().toast(`${'error' in why ? why.error + ' ' : ''}A formula like this can be filled down up to ${BLOCK_ROWS.toLocaleString()} rows at a time. A formula on the row's own columns, such as =[@[Units Sold]]*[@[Unit Price]], fills every row.`, 'error');
+        return;
+      }
       for (let j = c1; j <= c2; j++) await fillColumnWith(j, forms[j - c1][0] ? null : src.rows[0][j] ?? null, forms[j - c1][0]?.formula);
       return;
     }
@@ -1505,7 +1522,7 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
     if (mod && e.shiftKey && k === 'l') { e.preventDefault(); toggleFilter(); return; }
     if (mod && !e.shiftKey && k === 'g') { e.preventDefault(); useUi.getState().open('goTo'); return; }
     if (mod && !e.shiftKey && k === 'h') { e.preventDefault(); tools.current!.openFind(true); return; }
-    if (mod && !e.shiftKey && k === 'e') { e.preventDefault(); st.flashFill(table.sheetId, 0, 0); return; }
+    if (mod && !e.shiftKey && k === 'e') { e.preventDefault(); void flashFillBig(); return; }
     if (mod && !e.shiftKey && k === 'k') { e.preventDefault(); useUi.getState().open('link'); return; }
     if (mod && (k === '9' || k === '0') && !e.shiftKey) { e.preventDefault(); if (k === '9') hideSelectedRows(true); else if (rect) st.hideCols(Array.from({ length: Math.min(rect.c2, big.columns.length - 1) - rect.c1 + 1 }, (_, i) => table.c1 + rect.c1 + i), true); return; }
     // Ctrl+Shift+( and ) show the rows and columns hidden in or next to the selection
@@ -1556,8 +1573,21 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
     if (mod && k === 'a') { e.preventDefault(); selectData(); return; }
     if (!sel) { if (e.key.startsWith('Arrow') || e.key === 'Enter') { e.preventDefault(); go(0, 0); } return; }
     if (e.key === ' ' && !mod && !e.shiftKey && !e.altKey && toggleBoxes()) { e.preventDefault(); return; }
-    if (mod && k === 'd') { e.preventDefault(); fillFrom(true); return; }
-    if (mod && k === 'r') { e.preventDefault(); fillFrom(false); return; }
+    // (Ctrl+Shift+R is Recalculate and Ctrl+Alt+D a cell style, as on a sheet: the app handles those)
+    if (mod && k === 'd' && !e.shiftKey && !e.altKey) { e.preventDefault(); fillFrom(true); return; }
+    if (mod && k === 'r' && !e.shiftKey && !e.altKey) { e.preventDefault(); fillFrom(false); return; }
+    if (mod && e.shiftKey && k === 'r') return;
+    // Ctrl+` shows formulas in place of their values; Ctrl+[ and Ctrl+] go to what a formula reads and what reads the cell
+    if (mod && (e.key === '`' || e.code === 'Backquote') && !e.altKey) { e.preventDefault(); useUi.getState().setShowFormulas(!useUi.getState().showFormulas); return; }
+    if (mod && (e.key === '[' || e.key === ']') && !e.altKey) { e.preventDefault(); traceBig(e.key === '[' ? 'pre' : 'dep'); return; }
+    // Ctrl+Shift+& puts a box round the selection; Ctrl+Shift+_ takes its borders off
+    if (mod && e.shiftKey && (e.key === '&' || e.key === '7') && !e.altKey) {
+      e.preventDefault();
+      if (rect && Math.min(rect.r2, total - 1) - rect.r1 > 5000) { st.toast('Put a box round up to 5,000 rows at a time, or give whole columns borders from Home > Borders.', 'info'); return; }
+      outlineBorder();
+      return;
+    }
+    if (mod && e.shiftKey && (e.key === '_' || e.key === '-') && e.code !== 'NumpadSubtract' && !e.altKey) { e.preventDefault(); st.styleSelection({ bd: undefined, bds: undefined }); return; }
     // formats, fonts and colours apply to the selected columns (every row), as the Home tab does
     const head = styleOf(sel.col);
     if (mod && !e.shiftKey && (k === 'b' || k === 'i' || k === 'u' || k === '5')) {
@@ -1622,7 +1652,7 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
       cellMenu({ preventDefault() {}, clientX: r.left + 8, clientY: r.bottom } as unknown as React.MouseEvent, sel.pos, sel.col);
       return;
     }
-    if (e.key === 'Escape') { pointSpan.current = null; setRowSel(null); setCorner(null); setCard(null); useUi.getState().setFormatPainter(null); return; }
+    if (e.key === 'Escape') { pointSpan.current = null; setRowSel(null); setCorner(null); setCard(null); useUi.getState().setFormatPainter(null); if (special) { setSpecial(null); useUi.getState().setTrace(null); } return; }
     if (e.key.length === 1 && !mod && !e.altKey) { e.preventDefault(); startEdit(sel.pos, sel.col, e.key); }
   };
   /** The active cell moves through the block (Enter, Tab), wrapping as on a sheet. */
@@ -1640,6 +1670,118 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
     setFixed(rect);
     setSel({ pos, col });
     scrollTo(pos, col);
+  };
+  /** The columns a formula reads: its own row's columns (both DuckDB formulas and ones the engine works out). */
+  const formulaReads = (f: string): number[] => {
+    const names = big.columns.map(c => c.name.toLowerCase());
+    const out = new Set<number>();
+    for (const m of f.split('"').filter((_, k) => k % 2 === 0).join(' ').matchAll(/\[@?(?:\[([^\]]+)\]|([^\[\]]+))\]/g)) {
+      const j = names.indexOf((m[1] ?? m[2] ?? '').trim().toLowerCase());
+      if (j >= 0) out.add(j);
+    }
+    return [...out].sort((a, b) => a - b);
+  };
+  /** Ctrl+[ goes to the cells the active cell's formula reads; Ctrl+] to the cells on its row whose formulas read it. */
+  const traceBig = (kind: 'pre' | 'dep') => {
+    const st = useStore.getState();
+    if (!sel || sel.pos >= total || sel.col >= big.columns.length) return;
+    let cols: number[];
+    if (kind === 'pre') {
+      const f = formulaAt(sel.pos, sel.col);
+      if (!f) { st.toast('The active cell has no formula, so it has no precedents.', 'info'); return; }
+      cols = formulaReads(f);
+      if (!cols.length) { st.toast(`${f} doesn't read any cell of this row.`, 'info'); return; }
+    } else {
+      cols = big.columns.map((_, j) => j).filter(j => j !== sel.col && formulaReads(formulaAt(sel.pos, j) ?? '').includes(sel.col));
+      if (!cols.length) { st.toast('No formulas on this row read the active cell.', 'info'); return; }
+    }
+    // the cells are on the same row: the block from the first to the last, the active cell on the first
+    setSel({ pos: sel.pos, col: cols[0] }); setCorner({ pos: sel.pos, col: cols[cols.length - 1] }); setRowSel(null); setFixed(null);
+    scrollTo(sel.pos, cols[0]);
+    st.toast(`${kind === 'pre' ? 'Reads' : 'Read by'} ${cols.map(j => big.columns[j].name).join(', ')}.`, 'info');
+  };
+  /** Go To Special on a big table: count the cells of that kind over every row and mark the ones in view. */
+  const goToSpecial = async (kind: GoToSpecialKind) => {
+    const st = useStore.getState();
+    const c1 = rect && !(rect.c1 === rect.c2 && rect.r1 === rect.r2) ? Math.min(rect.c1, big.columns.length - 1) : 0;
+    const c2 = rect && !(rect.c1 === rect.c2 && rect.r1 === rect.r2) ? Math.min(rect.c2, big.columns.length - 1) : big.columns.length - 1;
+    const names = big.columns.slice(c1, c2 + 1).map(c => c.name);
+    const where = names.length === big.columns.length ? 'in the table' : `in ${names.join(', ')}`;
+    let count = 0;
+    try {
+      if (kind === 'blanks' || kind === 'constants') {
+        const { queryFrame } = await import('../../io/duck');
+        const blank = (c: string) => `COUNT(*) FILTER (WHERE ${qid(c)} IS NULL OR CAST(${qid(c)} AS VARCHAR) = '')`;
+        const f = await queryFrame(`SELECT ${names.map(blank).join(', ')} FROM ${qid(big.view)}`);
+        const blanks = (f.rows[0] ?? []).reduce((a: number, v) => a + Number(v ?? 0), 0);
+        if (kind === 'blanks') count = blanks;
+        else {
+          const fx = names.filter(nm => colFx.has(nm)).length * total + [...cellFx.values()].filter(x => names.includes(x.col) && !colFx.has(x.col)).length;
+          count = Math.max(0, names.length * total - blanks - fx);
+        }
+      } else if (kind === 'formulas') {
+        count = names.filter(nm => colFx.has(nm)).length * total + [...cellFx.values()].filter(x => names.includes(x.col) && !colFx.has(x.col)).length;
+      } else if (kind === 'notes') {
+        count = [...Object.keys(sheetOf?.notes ?? {}), ...Object.keys(sheetOf?.comments ?? {})].filter(k => { const [r, c] = k.split(':').map(Number); return r >= firstRow && c >= table.c1 + c1 && c <= table.c1 + c2; }).length;
+      } else if (kind === 'condFormats' || kind === 'validation') {
+        const list = kind === 'condFormats' ? sheetOf?.condFormats ?? [] : sheetOf?.validations ?? [];
+        const hit = names.filter((_, k) => list.some(x => table.c1 + c1 + k >= x.range.c1 && table.c1 + c1 + k <= x.range.c2 && x.range.r2 >= firstRow));
+        count = hit.length * total;
+      }
+    } catch (e) { st.toast(`Couldn't count them: ${(e as Error).message}`, 'error'); return; }
+    if (!count) { setSpecial(null); st.toast(kind === 'errors' ? 'No cells hold errors: a big table keeps a mistake as a blank.' : `No cells match ${where}.`, 'info'); return; }
+    setSpecial({ kind, c1, c2 });
+    useUi.getState().setTrace([]);
+    st.toast(`${count.toLocaleString()} cell${count === 1 ? '' : 's'} ${where} match. They are marked as you scroll. Press Esc to clear the marks.`, 'success');
+  };
+  const specialHit = (pos: number, col: number, v: Raw): boolean => {
+    if (!special || col < special.c1 || col > special.c2 || pos >= total) return false;
+    const key = keyOf(pos, col);
+    switch (special.kind) {
+      case 'blanks': return v === null || v === '';
+      case 'constants': return v !== null && v !== '' && !formulaAt(pos, col);
+      case 'formulas': return !!formulaAt(pos, col);
+      case 'notes': return !!(sheetOf?.notes?.[key] || sheetOf?.comments?.[key]);
+      case 'condFormats': return !!sheetOf?.condFormats.some(x => table.c1 + col >= x.range.c1 && table.c1 + col <= x.range.c2 && firstRow + pos >= x.range.r1 && firstRow + pos <= x.range.r2);
+      case 'validation': return !!(sheetOf && validationAt(sheetOf, firstRow + pos, table.c1 + col));
+      default: return false;
+    }
+  };
+  /**
+   * Flash Fill (Ctrl+E): learn the pattern from the values typed in the active text column (the
+   * examples in the rows read so far) and fill its blank cells on every row, as one DuckDB step.
+   */
+  const flashFillBig = async () => {
+    const st = useStore.getState();
+    const hint = 'Type one or two examples in a text column next to your data (such as first names from a Name column), then press Ctrl+E in that column.';
+    if (!sel || sel.col >= big.columns.length) { st.toast(hint, 'info'); return; }
+    if (!canEdit) { st.toast(locked ? 'This sheet is protected.' : NOT_EDITABLE(big.fileName), 'error'); return; }
+    const target = big.columns[sel.col];
+    if (typeKind(target.type) !== 'text') { st.toast(`Flash Fill fills a text column. ${target.name} holds ${typeKind(target.type) === 'number' ? 'numbers' : typeKind(target.type) === 'date' ? 'dates' : 'TRUE/FALSE'}.`, 'info'); return; }
+    const others = big.columns.map((c, j) => ({ c, j })).filter(x => x.j !== sel.col);
+    const examples: { sources: string[]; output: string }[] = [];
+    for (const p of [...pages.current.keys()].sort((a, b) => a - b)) {
+      for (const row of pages.current.get(p)!.rows) {
+        const out = row?.[sel.col];
+        if (out === null || out === undefined || out === '') continue;
+        examples.push({ sources: others.map(x => flashSourceText(row[x.j] ?? null, x.c.type)), output: String(out) });
+        if (examples.length >= 6) break;
+      }
+      if (examples.length >= 6) break;
+    }
+    if (!examples.length) { st.toast(hint, 'info'); return; }
+    const prog = learn(examples.slice(0, 4)) ?? (examples.length > 1 ? learn(examples.slice(1, 5)) : null);
+    if (!prog) { st.toast(`Flash Fill couldn't see a pattern in the examples in ${target.name}. Type another example or two and press Ctrl+E again.`, 'info'); return; }
+    const pieces = prog.map(pc => (pc.kind === 'lit' ? pc : { ...pc, col: others[pc.col].c.name }));
+    if (!flashFillSql(pieces)) { st.toast('That pattern takes the end of a text counted from its last word, which Flash Fill can only do on a sheet. Try an example that starts from the first word.', 'info'); return; }
+    const step = { op: 'flashFill' as const, col: target.name, type: target.type, pieces };
+    const n = await countOf(step).catch(() => 0);
+    if (!n) { st.toast(`No blank cells in ${target.name} fit the pattern.`, 'info'); return; }
+    const ui = useUi.getState();
+    if (n > 50_000) ui.setLoading({ title: 'Flash Fill', done: 0.4, stage: `${n.toLocaleString()} cells` });
+    try {
+      if (await changeBig(table.id, step, 'Flash fill')) st.toast(`Flash Fill filled ${n.toLocaleString()} cell${n === 1 ? '' : 's'} in ${target.name}.`, 'success');
+    } finally { if (n > 50_000) ui.setLoading(null); }
   };
   /** Ctrl+' : the value from the cell above, ready to change. */
   const copyAbove = () => {
@@ -2010,6 +2152,8 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
     editActive: () => { if (sel) startEdit(sel.pos, sel.col, undefined, false); },
     setActiveText: async text => { if (sel) await applyText(sel.pos, sel.col, text); },
     applyPainter,
+    goToSpecial: (k: GoToSpecialKind) => { void goToSpecial(k); },
+    flashFill: () => { void flashFillBig(); },
     findAndGo: async (text: string): Promise<boolean> => {
       const q = text.trim();
       if (!q || !open) return false;
@@ -2059,6 +2203,7 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
       filterByValue: () => tools.current!.filterByValue(), editActive: () => tools.current!.editActive(),
       setActiveText: t => tools.current!.setActiveText(t), applyPainter: () => tools.current!.applyPainter(),
       findAndGo: t => tools.current!.findAndGo!(t),
+      goToSpecial: k => tools.current!.goToSpecial!(k), flashFill: () => tools.current!.flashFill!(),
     };
     if (!isActive) return;
     setBigBridge(b);
@@ -2472,11 +2617,26 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
     const note = sheetOf?.notes?.[key], thread = sheetOf?.comments?.[key], link = sheetOf?.links?.[key];
     const checkbox = !!st?.cb && !spare && typeKind(big.columns[c].type) === 'bool' && (typeof v === 'boolean' || v === null);
     const img = r && !spare && typeof v === 'string' && v.charCodeAt(0) === 61 ? cellImage(v, f => theEngine.evaluateFormula(f, table.sheetId, 0, 0)) : null;
-    const shown: { text: string; color?: string } = r && !spare ? showFull(v, c, i)
+    const shown: { text: string; color?: string } = r && !spare ? { ...showFull(v, c, i) }
       : hasBelow ? (bv === undefined ? { text: '…' } : bv instanceof CellError ? { text: bv.code, color: '#b91c1c' } : showFull(bv, c, i))
       : { text: '' };
+    // Formulas > Show Formulas (Ctrl+`): a cell's formula in place of its value, as on a sheet
+    const fxText = showFormulas ? (r && !spare ? formulaAt(i, c) : hasBelow ? below[belowKey(i, c)] : null) : null;
+    if (fxText) shown.text = fxText;
+    const isNum = !fxText && (typeof v === 'number' || typeof bv === 'number') && !!shown.text;
     const issue = r && !spare && hasIssue(i, c, v);
-    const ha = st?.ha ?? (typeof v === 'number' || typeof bv === 'number' ? 'right' : checkbox || typeof v === 'boolean' ? 'center' : 'left');
+    const ha = fxText ? 'left' : st?.ha ?? (typeof v === 'number' || typeof bv === 'number' ? 'right' : checkbox || typeof v === 'boolean' ? 'center' : 'left');
+    // a number too wide for its column shows ###, never a cut-off number; Fill repeats the text; Shrink to fit makes it smaller
+    let fontPx: number | undefined;
+    if (shown.text && !st?.wrap && (isNum || st?.ha === 'fill' || st?.shrink)) {
+      const px = st?.fs ? Math.min(st.fs, 16) * zoom : 12 * zoom;
+      const font = `${st?.i ? 'italic ' : ''}${st?.b ? '600 ' : ''}${px}px "Inter Variable", Inter, system-ui, sans-serif`;
+      const room = widths[c] - 16 - (look.icon ? 14 : 0);
+      const need = measure(shown.text, font);
+      if (st?.shrink && need > room) fontPx = Math.max(5, Math.floor((px * room) / need));
+      else if (isNum && need > room) shown.text = '#'.repeat(Math.max(1, Math.floor(room / Math.max(1, measure('#', font)))));
+      else if (st?.ha === 'fill' && need > 0) shown.text = shown.text.repeat(Math.max(1, Math.floor(room / need)));
+    }
     const tall = h > ROW_H + 2;
     const align = st?.va === 'top' ? 'flex-start' : st?.va === 'middle' ? 'center' : st?.va === 'bottom' || tall ? 'flex-end' : 'center';
     const boxPx = Math.round(13 * zoom);
@@ -2495,10 +2655,11 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
     return (
       <div key={c} data-col={c} data-active={here ? '1' : undefined} onMouseDown={e => cellDown(e, i, c)} onMouseEnter={e => hoverCell(e, i, c, !!(note || thread))} onMouseLeave={() => clearTimeout(hoverTimer.current)}
         onDoubleClick={() => { if (!checkbox) startEdit(i, c); }} onContextMenu={e => cellMenu(e, i, c)}
-        title={note || thread ? undefined : link ? `${link}\nCtrl+click to open` : undefined}
+        title={note || thread ? undefined : link ? `${link}\nCtrl+click to open` : isNum && /^#+$/.test(shown.text) ? showFull(v ?? (bv as Raw), c, i).text : undefined}
         className={cx('relative shrink-0 cursor-cell select-none overflow-hidden border-r border-slate-100 px-2', multi && inRect(i, c) && !here && 'bg-blue-100/60', (typeof v === 'number' || typeof bv === 'number') && 'tabular-nums', !r && !hasBelow && 'text-slate-300', hasBelow && 'font-semibold', here && 'outline outline-2 -outline-offset-2 outline-blue-500', isPointed && 'bg-blue-100/40')}
-        style={{ ...stick(c), width: widths[c], ...zs, display: hiddenCol(c) ? 'none' : 'flex', alignItems: align, justifyContent: ha === 'center' ? 'center' : ha === 'right' ? 'flex-end' : 'flex-start', ...(noGrid ? { borderRightColor: 'transparent' } : {}), ...look.css, color: (r && !spare) || hasBelow ? readableOn(shown.color ?? st?.fc, bg) : undefined }}>
+        style={{ ...stick(c), width: widths[c], ...zs, display: hiddenCol(c) ? 'none' : 'flex', alignItems: st?.rot || st?.vert ? 'center' : align, justifyContent: ha === 'center' || ha === 'centerAcross' || st?.rot || st?.vert ? 'center' : ha === 'right' ? 'flex-end' : 'flex-start', ...(noGrid ? { borderRightColor: 'transparent' } : {}), ...look.css, color: (r && !spare) || hasBelow ? readableOn(shown.color ?? st?.fc, bg) : undefined }}>
         {pointEdge && <span className="pointer-events-none absolute inset-0 z-10" style={pointEdge} />}
+        {special && r && specialHit(i, c, v) && <span className="pointer-events-none absolute inset-0 z-[9] border-2 border-amber-500/80 bg-amber-200/30" />}
         {handle && <span data-fill="1" role="button" aria-label="Fill handle: drag to fill, double-click to fill down to the last row" title="Drag to fill; double-click to fill down to the last row"
           onMouseDown={startFill} onDoubleClick={fillToEnd} className="absolute bottom-0 right-0 z-20 h-[7px] w-[7px] cursor-crosshair border border-white bg-blue-600" />}
         {issue && <span className="pointer-events-none absolute left-0 top-0 h-0 w-0 border-r-[6px] border-t-[6px] border-r-transparent border-t-green-700" />}
@@ -2514,7 +2675,7 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
         ) : img ? (
           <img src={img.src} alt={img.alt} title={img.alt || undefined} referrerPolicy="no-referrer" loading="lazy" draggable={false} className="m-auto block" style={imageCss(img, widths[c], h)} />
         ) : (
-          <span className={cx('min-w-0', st?.wrap ? 'whitespace-pre-wrap break-words' : 'truncate')} style={st?.wrap ? { lineHeight: 1.25 } : { lineHeight: `${Math.min(h, ROW_H)}px` }}>
+          <span className={cx('min-w-0', st?.wrap ? 'whitespace-pre-wrap break-words' : st?.rot || st?.vert ? '' : 'truncate', fxText && 'font-mono text-slate-700')} style={{ ...(st?.wrap ? { lineHeight: 1.25 } : { lineHeight: `${Math.min(h, ROW_H)}px` }), ...(st ? textSpanCss(st) : {}), ...(fontPx ? { fontSize: fontPx } : {}) }}>
             {(r && c < big.columns.length) || hasBelow ? shown.text : spare || open === false ? '' : '...'}
           </span>
         )}

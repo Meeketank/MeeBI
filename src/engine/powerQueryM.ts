@@ -144,6 +144,18 @@ export function mStep(s: QueryStep, prev: string, ctx: MContext, problems: strin
     }
     case 'addIndex': return `Table.AddIndexColumn(${P}, ${mText(s.name || 'Index')}, ${s.start}, 1, Int64.Type)`;
     case 'addConditional': return `Table.AddColumn(${P}, ${mText(s.name || 'Custom')}, each if ${mCondition(s.column, s.op, s.value)} then ${mValue(s.then)} else ${mValue(s.else)})`;
+    case 'fromExamples': {
+      // words as Flash Fill reads them: runs of letters and digits
+      const W = (c: string) => `List.Select(Text.SplitAny(Text.From(Record.Field(_, ${mText(c)}) ?? ""), " ,.;:-_/\\()[]{}@#&+*'!?|<>=~^%$""#(tab)"), each _ <> "")`;
+      const parts = s.pieces.map(p => {
+        if (p.kind === 'lit') return mText(p.text);
+        const ws = W(s.columns[p.col]);
+        const cased = (x: string) => (p.mode === 'upper' ? `Text.Upper(${x})` : p.mode === 'lower' ? `Text.Lower(${x})` : p.mode === 'proper' ? `Text.Proper(${x})` : x);
+        const word = p.rest ? `Text.Combine(List.Skip(${ws}, ${p.idx}), " ")` : p.fromEnd ? `List.Reverse(${ws}){${p.idx}}?` : `${ws}{${p.idx}}?`;
+        return p.initial ? `Text.Start(${cased(word)}, 1)` : cased(word);
+      });
+      return `Table.AddColumn(${P}, ${mText(s.name || 'Custom')}, each try ${parts.join(' & ') || '""'} otherwise null, type text)`;
+    }
     case 'addCustom': return `Table.AddColumn(${P}, ${mText(s.name || 'Custom')}, each ${mExpression(s.expression)})`;
     case 'changeTypes': return `Table.TransformColumnTypes(${P}, {${s.columns.map(c => `{${mText(c.column)}, ${M_TYPE[c.to]}}`).join(', ')}})`;
     case 'cleanText': return `Table.TransformColumns(${P}, {${s.columns.map(c => `{${mText(c)}, each if _ is text then Text.Trim(Text.Clean(_)) else _}`).join(', ')}})`;
@@ -198,7 +210,7 @@ export function mStepName(s: QueryStep): string {
     sort: 'Sorted Rows', keepTop: 'Kept First Rows', removeTop: 'Removed Top Rows', promoteHeaders: 'Promoted Headers', removeDuplicates: 'Removed Duplicates',
     removeBlankRows: 'Removed Blank Rows', fillDown: 'Filled Down', fillUp: 'Filled Up', replaceValues: 'Replaced Value', textOp: 'Transformed Text',
     splitColumn: 'Split Column', mergeColumns: 'Merged Columns', unpivot: 'Unpivoted Columns', unpivotOthers: 'Unpivoted Other Columns', pivot: 'Pivoted Column',
-    groupBy: 'Grouped Rows', merge: 'Merged Queries', append: 'Appended Query', addIndex: 'Added Index', addConditional: 'Added Conditional Column', addCustom: 'Added Custom',
+    groupBy: 'Grouped Rows', merge: 'Merged Queries', append: 'Appended Query', addIndex: 'Added Index', addConditional: 'Added Conditional Column', addCustom: 'Added Custom', fromExamples: 'Inserted Text Combination',
     changeTypes: 'Changed Type', cleanText: 'Cleaned Text', replaceBlanks: 'Replaced Blanks', removeEmptyColumns: 'Removed Empty Columns', removeErrors: 'Removed Errors',
     keepDuplicates: 'Kept Duplicates', extractText: 'Extracted Text', numberOp: 'Transformed Number', datePart: 'Inserted Date Part', duplicateColumn: 'Duplicated Column',
     reorderColumns: 'Reordered Columns', keepBottom: 'Kept Last Rows', removeBottom: 'Removed Bottom Rows', keepRange: 'Kept Range of Rows', reverseRows: 'Reversed Rows', transpose: 'Transposed Table',

@@ -687,8 +687,9 @@ def('WEEKDAY', sfn(1, 2, (v, t) => {
   if (type >= 12 && type <= 16) return ((dow - (type - 10) + 7) % 7) + 1;
   return err('#NUM!');
 }));
-def(['WEEKNUM', 'ISOWEEKNUM'], sfn(1, 2, (v, t) => {
-  const p = dp(v); const type = optNum(t, 1);
+// ISOWEEKNUM is always the ISO week (WEEKNUM type 21); it used to count weeks from Sunday like WEEKNUM
+const weekNum = (v: Value, t: Value | undefined, iso: boolean) => {
+  const p = dp(v); const type = iso ? 21 : optNum(t, 1);
   if (type === 21) {
     const d = new Date(Date.UTC(p.y, p.m - 1, p.d)); const day = (d.getUTCDay() + 6) % 7;
     d.setUTCDate(d.getUTCDate() - day + 3); const fy = d.getUTCFullYear();
@@ -698,7 +699,9 @@ def(['WEEKNUM', 'ISOWEEKNUM'], sfn(1, 2, (v, t) => {
   const offset = (jan1.getUTCDay() - start + 7) % 7;
   const doy = Math.floor((Date.UTC(p.y, p.m - 1, p.d) - jan1.getTime()) / 86400000);
   return Math.floor((doy + offset) / 7) + 1;
-}));
+};
+def('WEEKNUM', sfn(1, 2, (v, t) => weekNum(v, t, false)));
+def('ISOWEEKNUM', sfn(1, 1, v => weekNum(v, undefined, true)));
 def('EDATE', sfn(2, 2, (v, m) => { const p = dp(v); const tm = p.m + Math.trunc(num(m)); const last = serialToParts(dateToSerial(p.y, tm + 1, 0)).d; return dateToSerial(p.y, tm, Math.min(p.d, last)); }));
 def('EOMONTH', sfn(2, 2, (v, m) => { const p = dp(v); return dateToSerial(p.y, p.m + Math.trunc(num(m)) + 1, 0); }));
 def('DAYS', sfn(2, 2, (e, s) => Math.floor(num(e)) - Math.floor(num(s))));
