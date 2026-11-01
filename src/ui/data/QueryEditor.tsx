@@ -20,6 +20,7 @@ import { formatValue } from '../../engine/format';
 import { readSource, readMSource, runSavedQuery, sourceColumns, type RunOutput } from '../../io/sources';
 import { describeM, type MStepInfo } from '../../engine/mSteps';
 import { AdvancedEditor } from './AdvancedEditor';
+import { learn, runProgram } from '../../engine/flashfill';
 import { runContext, loadQuery, safeName, locateSource } from './queryRuntime';
 
 type FormKind = QueryStep['kind'];
@@ -43,7 +44,7 @@ function parseSteps(text: string): QueryStep[] | null {
 
 /** Steps whose settings can be changed after they are added (the rest have none). */
 const EDITABLE = new Set<FormKind>(['keepColumns', 'removeColumns', 'renameColumn', 'changeType', 'filterRows', 'sort', 'keepTop', 'removeTop', 'removeDuplicates', 'fillDown', 'fillUp', 'replaceValues', 'textOp',
-  'splitColumn', 'mergeColumns', 'unpivot', 'unpivotOthers', 'pivot', 'groupBy', 'merge', 'append', 'addIndex', 'addConditional', 'addCustom',
+  'splitColumn', 'mergeColumns', 'unpivot', 'unpivotOthers', 'pivot', 'groupBy', 'merge', 'append', 'addIndex', 'addConditional', 'addCustom', 'fromExamples',
   'changeTypes', 'cleanText', 'replaceBlanks', 'removeErrors', 'keepDuplicates', 'extractText', 'numberOp', 'datePart', 'duplicateColumn', 'reorderColumns', 'keepBottom', 'removeBottom', 'keepRange']);
 
 const isLocalSource = (k: string) => k === 'file' || k === 'folder';
@@ -260,6 +261,7 @@ export function QueryEditor({ onClose, initial, startAdvanced }: { onClose: () =
       { label: 'Add index column', onClick: () => quick({ kind: 'addIndex', name: 'Index', start: 1 }) },
       { label: 'Add conditional column', onClick: () => openForm('addConditional') },
       { label: 'Add custom column', onClick: () => openForm('addCustom') },
+      { label: 'Add column from examples', onClick: () => openForm('fromExamples') },
       { label: 'Add date part (year, month, weekday…)', onClick: () => openForm('datePart') },
     ] },
     { label: 'Rows', icon: <Rows className="h-4 w-4" />, items: [
@@ -351,7 +353,7 @@ export function QueryEditor({ onClose, initial, startAdvanced }: { onClose: () =
         {!advanced && <button type="button" onClick={() => { setForm(null); setAdvanced(true); }} title="See, edit or paste the query as Power Query M" className="flex h-8 items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 text-sm shadow-sm hover:bg-slate-50"><Code2 className="h-4 w-4" />Advanced Editor</button>}
       </div>
       {advanced && <AdvancedEditor query={q} tables={tableNames} onCancel={() => setAdvanced(false)} onDone={(next, note) => { setSteps(next.steps, next.steps.length); setQ(next); setAdvanced(false); toast(note); }} />}
-      {!advanced && form && <StepForm key={`${form.kind}-${form.edit ?? 'new'}`} kind={form.kind} initial={editing} headers={headers} selected={cols} tables={tableNames} onDraft={setDraft} onAdd={addStep} onCancel={() => { setForm(null); setDraft(null); }} />}
+      {!advanced && form && <StepForm key={`${form.kind}-${form.edit ?? 'new'}`} kind={form.kind} initial={editing} headers={headers} sample={frame?.rows.slice(0, 10)} selected={cols} tables={tableNames} onDraft={setDraft} onAdd={addStep} onCancel={() => { setForm(null); setDraft(null); }} />}
       {!advanced && <div className="grid min-h-[420px] gap-3 lg:grid-cols-[1fr_300px]">
         <div className="min-w-0">
           {mAt === null && srcErr ? <Problem text={srcErr} action={isLocalSource(q.source.kind) ? { label: q.source.kind === 'file' ? 'Locate file' : 'Locate folder', onClick: () => void locate() } : undefined} />
@@ -522,7 +524,7 @@ const TITLES: Partial<Record<FormKind, string>> = {
   keepColumns: 'Choose columns to keep', removeColumns: 'Remove columns', renameColumn: 'Rename column', changeType: 'Change type', filterRows: 'Filter rows', sort: 'Sort',
   keepTop: 'Keep top rows', removeTop: 'Remove top rows', fillDown: 'Fill down', fillUp: 'Fill up', replaceValues: 'Replace values', textOp: 'Trim, clean or change case',
   splitColumn: 'Split column', mergeColumns: 'Merge columns', unpivot: 'Unpivot columns', unpivotOthers: 'Unpivot other columns', pivot: 'Pivot column', groupBy: 'Group by',
-  merge: 'Merge with a table', append: 'Append tables', addConditional: 'Add conditional column', addCustom: 'Add custom column', addIndex: 'Index column',
+  merge: 'Merge with a table', append: 'Append tables', addConditional: 'Add conditional column', addCustom: 'Add custom column', fromExamples: 'Add column from examples', addIndex: 'Index column',
   removeDuplicates: 'Remove duplicates', keepDuplicates: 'Keep only duplicates', removeErrors: 'Remove rows with errors', changeTypes: 'Data types', cleanText: 'Trim and clean text',
   replaceBlanks: 'Replace blanks', extractText: 'Extract text', numberOp: 'Round or calculate numbers', datePart: 'Add date part', duplicateColumn: 'Duplicate column',
   reorderColumns: 'Move columns to the front', keepBottom: 'Keep bottom rows', removeBottom: 'Remove bottom rows', keepRange: 'Keep a range of rows',
@@ -570,6 +572,7 @@ function startFields(kind: FormKind, s: QueryStep | undefined, headers: string[]
     case 'addIndex': f.text1 = s.name; f.num = String(s.start); break;
     case 'addConditional': f.text1 = s.name; f.col = s.column; f.op = s.op; f.text2 = s.value ?? ''; f.text3 = s.then; f.text4 = s.else; break;
     case 'addCustom': f.text1 = s.name; f.text2 = s.expression; break;
+    case 'fromExamples': f.text1 = s.name; f.many = s.columns; break;
     case 'extractText': f.col = s.column; f.mode = s.mode; f.num = String(s.n ?? 3); f.num2 = String(s.start ?? 1); f.text1 = s.delimiter ?? ''; f.text2 = s.end ?? ''; f.newCol = !!s.name; f.text3 = s.name ?? ''; break;
     case 'numberOp': f.col = s.column; f.nOp = s.op; f.num = String(s.value ?? 0); break;
     case 'datePart': f.col = s.column; f.part = s.part; f.text1 = s.name ?? ''; break;
@@ -578,8 +581,11 @@ function startFields(kind: FormKind, s: QueryStep | undefined, headers: string[]
   return f;
 }
 
-function StepForm({ kind, initial, headers, selected, tables, onAdd, onCancel, onDraft }: { kind: FormKind; initial?: QueryStep; headers: string[]; selected: string[]; tables: string[]; onAdd: (s: QueryStep) => void; onCancel: () => void; onDraft: (s: QueryStep | null) => void }) {
+function StepForm({ kind, initial, headers, selected, tables, onAdd, onCancel, onDraft, sample }: { kind: FormKind; initial?: QueryStep; headers: string[]; selected: string[]; tables: string[]; onAdd: (s: QueryStep) => void; onCancel: () => void; onDraft: (s: QueryStep | null) => void; sample?: Raw[][] }) {
   const [v, setV] = useState<Fields>(() => startFields(kind, initial, headers, selected, tables));
+  // Column from examples: the rows as they were when the form opened, and what was typed for each
+  const [rowsIn] = useState(() => sample ?? []);
+  const [typed, setTyped] = useState<string[]>(() => (initial?.kind === 'fromExamples' ? initial.examples.map(e => e.output) : []));
   const set = <K extends keyof Fields>(k: K) => (x: Fields[K]) => setV(o => ({ ...o, [k]: x }));
   const rightHeaders = useMemo(() => (kind === 'merge' && v.table ? runContext().table(v.table)?.headers ?? [] : []), [kind, v.table]);
   useEffect(() => {
@@ -750,6 +756,37 @@ function StepForm({ kind, initial, headers, selected, tables, onAdd, onCancel, o
         <div className="sm:col-span-2"><Field label="Formula" hint={<>Use column names in square brackets, for example [Price] * [Quantity] or [First] &amp; &quot; &quot; &amp; [Last]. Columns: {headers.slice(0, 8).map(h => `[${h}]`).join(' ')}</>}><TextInput value={v.text2} onChange={e => set('text2')(e.target.value)} placeholder="[Price] * [Quantity]" /></Field></div></>;
       if (v.text1.trim() && v.text2.trim()) step = { kind, name: v.text1.trim(), expression: v.text2.trim() };
       break;
+    case 'fromExamples': {
+      const srcCols = v.many.length ? v.many : headers;
+      const idx = srcCols.map(c => headers.indexOf(c)).filter(i => i >= 0);
+      const srcOf = (r: Raw[]) => idx.map(i => (r[i] === null || r[i] === undefined ? '' : String(r[i])));
+      const examples = rowsIn.map((r, i) => ({ sources: srcOf(r), output: typed[i] ?? '' })).filter(e => e.output.trim() !== '');
+      const pieces = examples.length ? learn(examples) : null;
+      body = <>
+        {txt('New column name', 'text1', 'Custom', true)}
+        <div className="sm:col-span-2 lg:col-span-3"><Field group label="Learn from these columns (none picked: all)">{chips(headers, 'many')}</Field></div>
+        <div className="sm:col-span-2 lg:col-span-4">
+          <div className="mb-1 text-xs text-slate-600">Type what the new column should say for a row or two. The rest fills in from the pattern, as Power Query's Column from Examples.</div>
+          <div className="max-h-64 overflow-auto rounded border border-slate-200 bg-white">
+            <table className="w-full text-xs"><tbody>
+              {rowsIn.map((r, i) => {
+                const guess = pieces && !(typed[i] ?? '').trim() ? runProgram(pieces, srcOf(r)) : null;
+                return <tr key={i} className="border-t border-slate-100 first:border-t-0">
+                  <td className="max-w-[260px] truncate px-2 py-1 text-slate-600" title={srcOf(r).join(' · ')}>{srcOf(r).join(' · ')}</td>
+                  <td className="w-1/2 px-1 py-0.5"><input aria-label={`Example for row ${i + 1}`} value={typed[i] ?? ''} placeholder={guess ?? (i === 0 ? 'Type an example' : '')} onChange={e => setTyped(t => { const n = [...t]; n[i] = e.target.value; return n; })}
+                    className={cx('w-full rounded border px-1.5 py-0.5 focus:border-blue-500 focus:outline-none', (typed[i] ?? '').trim() ? 'border-blue-300 bg-blue-50/50' : 'border-slate-200 placeholder:text-emerald-700/70')} /></td>
+                </tr>;
+              })}
+            </tbody></table>
+          </div>
+          <div className={cx('mt-1 text-xs', !examples.length ? 'text-slate-500' : pieces ? 'text-emerald-700' : 'text-amber-700')}>
+            {!examples.length ? 'No examples yet.' : pieces ? `Pattern found from ${examples.length} example${examples.length === 1 ? '' : 's'}: the green text shows what the other rows get.` : 'No single pattern gives all of these. Check the examples, or pick fewer source columns.'}
+          </div>
+        </div>
+      </>;
+      if (pieces) step = { kind, name: v.text1.trim() || 'Custom', columns: idx.map(i => headers[i]), pieces, examples };
+      break;
+    }
     default: return null;
   }
   const key = step ? JSON.stringify(step) : '';

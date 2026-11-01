@@ -41,9 +41,44 @@ export function fillModesFor(values: Raw[], isDate: boolean): FillMode[] {
  * A generator for the i-th value after the source (i = 0 is the first new cell), or null when
  * the source should simply be repeated. `values` is in fill order (reversed when filling up or left).
  */
+let customLists: string[][] = [];
+/** The workbook's custom lists, read by the fill handle (Excel: File > Options > Advanced > Edit Custom Lists). */
+export function setCustomLists(lists: string[][] | undefined) { customLists = (lists ?? []).filter(l => l.length > 1); }
+
+const ORD = (k: number) => { const t = k % 100; return `${k}${t >= 11 && t <= 13 ? 'th' : k % 10 === 1 ? 'st' : k % 10 === 2 ? 'nd' : k % 10 === 3 ? 'rd' : 'th'}`; };
+
 export function detectSeries(values: Raw[]): ((i: number) => Raw) | null {
   const n = values.length;
   if (!n) return null;
+  // the workbook's own lists first, as Excel: one item continues the list round and round
+  for (const list of customLists) {
+    const low = list.map(x => x.toLowerCase());
+    const idx = (v: Raw) => (typeof v === 'string' ? low.indexOf(v.trim().toLowerCase()) : -1);
+    if (values.every(v => idx(v) >= 0)) {
+      const step = n > 1 ? idx(values[n - 1]) - idx(values[n - 2]) || 1 : 1;
+      const last = idx(values[n - 1]);
+      return i => list[(((last + step * (i + 1)) % list.length) + list.length) % list.length];
+    }
+  }
+  // quarters go round: Q1, Q2, Q3, Q4, Q1 ("Qtr 3", "Quarter 2", "Q3 2024" moves to Q4 2024, then Q1 2025)
+  if (values.every(v => typeof v === 'string' && /^\s*(q|qtr\.?\s*|quarter\s*)([1-4])(\s+(?:fy\s*)?(\d{2,4}))?\s*$/i.test(v))) {
+    const ps = (values as string[]).map(v => { const m = /^\s*(q|qtr\.?\s*|quarter\s*)([1-4])(\s+(?:fy\s*)?(\d{2,4}))?\s*$/i.exec(v)!; return { pre: m[1], q: +m[2], yTxt: m[3], y: m[4] ? +m[4] : undefined }; });
+    const l = ps[n - 1];
+    const step = n > 1 ? (((l.q - ps[n - 2].q) + ((l.y ?? 0) - (ps[n - 2].y ?? 0)) * 4) || 1) : 1;
+    return i => {
+      const k = (l.q - 1) + step * (i + 1);
+      const q = ((k % 4) + 4) % 4 + 1;
+      if (l.y === undefined) return `${l.pre}${q}`;
+      const y = l.y + Math.floor(k / 4);
+      return `${l.pre}${q}${l.yTxt!.replace(/\d{2,4}\s*$/, String(y).padStart(l.yTxt!.trim().replace(/\D/g, '').length, '0').slice(-l.yTxt!.trim().replace(/\D/g, '').length))}`;
+    };
+  }
+  // ordinals: 1st, 2nd, 3rd, 4th
+  if (values.every(v => typeof v === 'string' && /^\s*\d+(st|nd|rd|th)\s*$/i.test(v))) {
+    const ks = (values as string[]).map(v => parseInt(v, 10));
+    const step = n > 1 ? ks[n - 1] - ks[n - 2] : 1;
+    return i => ORD(ks[n - 1] + step * (i + 1));
+  }
   if (values.every(v => typeof v === 'number')) {
     const nums = values as number[];
     if (n === 1) return null; // single number copies (Excel default)

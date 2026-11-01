@@ -29,6 +29,7 @@ import { answerSpec } from './pageSpec';
 import { deepen } from './deepen';
 import { aboutBlanks } from './blanks';
 import { unknownMetric, whichDate, renameAsk, describeSchemaAsk } from './clarify';
+import { rephrase, everydayAnswer } from './everyday';
 
 export type { Reply, PageSeen, Turn, SeenVisual, Topic, AskContext } from './types';
 export { readVisual } from './charts';
@@ -42,8 +43,13 @@ const CHART = /\b(this|that|the|selected|current|first|second|third|last|top|bot
 
 /** Answer a question about the open data, in the context of the page and the conversation so far. */
 export function converse(question: string, model: Model, ctx: AskContext = {}): Reply | null {
-  const asked = normalizeLanguage(question).trim();
-  if (!asked) return null;
+  const said = normalizeLanguage(question).trim();
+  if (!said) return null;
+  // everyday forms ("region wise", "in loss", "last 3 months", "customer 5") in the words Ask reads best
+  const asked = (() => { try { return rephrase(said, model) || said; } catch { return said; } })();
+  // "customers who never bought Technology"
+  const never = everydayAnswer(asked, model);
+  if (never) return never;
   // "make a line chart of sales" is read as "show a line chart of sales" (the verb is not a value to look for)
   const plain = asked.replace(MAKE_VERB, 'show');
   const tidy = readQuestion(plain, model).text || plain;

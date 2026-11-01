@@ -703,7 +703,7 @@ function latestYears(c: Ctx, rows: number[]): { first: number; last: number } | 
 
 /** One table in a sentence or two: the leader and the tail, growth along years, the items below zero. */
 function describe(c: Ctx, dims: Dim[], ms: Metric[], rows: Row[], k: number, r: Reading): string {
-  if (!rows.length) return r.negativeOnly ? `Nothing ${dims.map(d => d.label).join(' and ')} is below zero on ${ms[k].label}.` : 'There is nothing to show.';
+  if (!rows.length) return r.negativeOnly ? `No ${dims.map(d => d.label).join(' and ')} is below zero on ${ms[k].label} overall: every one makes money.` : 'There is nothing to show.';
   const m = ms[k];
   const name = (x: Row) => x.parts.join(' / ');
   const val = (x: Row, j = k) => say(ms[j].fmt, x.values[j]);

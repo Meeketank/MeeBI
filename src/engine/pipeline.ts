@@ -7,6 +7,7 @@ import type { Raw, Agg } from './types';
 import { Acc } from './model';
 import { parseInput, compareValues, serialToParts, dateToSerial } from './values';
 import { naturalCompare } from './understand';
+import { runProgram, type Piece } from './flashfill';
 
 export interface Frame {
   headers: string[];
@@ -53,6 +54,8 @@ export type QueryStep = StepMeta & (
   | { kind: 'addIndex'; name: string; start: number }
   | { kind: 'addConditional'; name: string; column: string; op: FilterOp; value?: string; then: string; else: string }
   | { kind: 'addCustom'; name: string; expression: string }
+  /** Power Query's Column from Examples: a text pattern learned from outputs typed for a few rows */
+  | { kind: 'fromExamples'; name: string; columns: string[]; pieces: Piece[]; examples: { sources: string[]; output: string }[] }
   // data cleaning
   | { kind: 'changeTypes'; columns: { column: string; to: ColType }[] }
   | { kind: 'cleanText'; columns: string[] }
@@ -371,6 +374,12 @@ export function applyStep(f: Frame, s: QueryStep, ctx: StepContext = { table: ()
       const out = (x: string): Raw => { const p = parseInput(x, order); return typeof p.value === 'number' ? p.value : x === '' ? null : x; };
       return withFormats({ headers: [...f.headers, name], rows: f.rows.map(r => [...r, matches(r[i] ?? null, s.op, s.value) ? out(s.then) : out(s.else)]) }, fm && [...fm, undefined]);
     }
+    case 'fromExamples': {
+      const name = uniqueName(f.headers, s.name.trim() || 'Custom');
+      const at = s.columns.map(c => f.headers.indexOf(c));
+      if (at.some(i => i < 0)) throw new Error(`Column ${s.columns[at.findIndex(i => i < 0)]} not found`);
+      return withFormats({ headers: [...f.headers, name], rows: f.rows.map(r => [...r, runProgram(s.pieces, at.map(i => (r[i] === null || r[i] === undefined ? '' : String(r[i]))))]) }, fm && [...fm, undefined]);
+    }
     case 'addCustom': {
       const name = uniqueName(f.headers, s.name.trim() || 'Custom');
       const ev = compileExpression(s.expression, f.headers);
@@ -611,6 +620,7 @@ export function describeQueryStep(s: QueryStep): string {
     case 'addIndex': return `Add index column ${s.name}`;
     case 'addConditional': return `Add column ${s.name}: if ${s.column} ${OP_WORDS[s.op]} ${s.value ?? ''} then ${s.then} else ${s.else}`;
     case 'addCustom': return `Add column ${s.name} = ${s.expression}`;
+    case 'fromExamples': return `Add column ${s.name} from examples (${s.examples.slice(0, 2).map(e => `"${e.output}"`).join(', ')})`;
     case 'changeTypes': return s.columns.length === 1 ? `Change ${s.columns[0].column} to ${s.columns[0].to}` : `Set types: ${list(s.columns.map(c => `${c.column} (${c.to})`))}`;
     case 'cleanText': return `Trim and clean text in ${list(s.columns)}`;
     case 'replaceBlanks': return `Replace blanks in ${list(s.columns)} with "${s.value}"`;

@@ -738,6 +738,8 @@ export interface WorkbookSettings {
   fiscalYearStart?: number;
   /** iterative calculation for circular models (e.g. interest on average debt) */
   calc?: { iterate: boolean; maxIterations: number; maxChange: number };
+  /** Excel's Custom Lists: dragging the fill handle from one item continues the list (North, South, East, West…) */
+  customLists?: string[][];
 }
 
 /** A named set of input values (Scenario Manager): Base, Bull, Bear… */
