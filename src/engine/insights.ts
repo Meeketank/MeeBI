@@ -14,6 +14,7 @@ import { formatValue } from './format';
 import { BLANK_KEY } from './model';
 import { splitMulti, asOfSerial, type ColumnProfile } from './understand';
 import { askBig, bigColumnTotals } from './bigStats';
+import { seriesFindings } from './seriesInsights';
 import { summarizeRanking, listNames, countWord, rankingProblems, type RankItem } from './ranking';
 
 export type InsightKind = 'summary' | 'trend' | 'change' | 'spike' | 'dip' | 'top' | 'concentration' | 'rising' | 'falling' | 'correlation' | 'quality'
@@ -86,12 +87,18 @@ export function findInsights(wb: Workbook, model: Model, filters: VisualFilter[]
   safe(() => shareInsights(a, model, filters, out));
   safe(() => outlierInsights(a, model, filters, out));
   safe(() => listInsights(a, model, filters, out));
-  if (a.main) {
+  if (a.main && !(a.profile.timeSeries && !filters.length)) {
     safe(() => timeInsights(a, model, filters, out));
     safe(() => contributorInsights(a, model, filters, out));
     safe(() => moverInsights(a, model, filters, out));
     safe(() => correlationInsights(a, model, filters, out));
   }
+  // series over time: read from the values of every series, whatever they are called
+  if (a.profile.timeSeries && !filters.length) safe(() => { for (const f of seriesFindings(a.profile)) out.push({ id: iid(), kind: f.kind, title: f.title, detail: f.detail, score: f.score, tone: f.tone, ...(f.visual ? { visual: { id: iid(), ...f.visual } } : {}) }); });
+  // only numbers, nothing to split by: which ones move together
+  if (!a.profile.timeSeries && !a.dateCol && !a.dims.length && !a.entities.length) safe(() => numberInsights(a, model, out));
+  // what could not be settled from the values: asked, not guessed silently
+  for (const d of a.profile.doubts) out.push({ id: iid(), kind: 'quality', tone: 'neutral', score: 30, title: 'Check this', detail: d });
   safe(() => qualityInsights(a, model, out));
   // keep the strongest few of each kind so one kind can't crowd out the rest
   const sorted = out.sort((x, y) => y.score - x.score);
@@ -139,6 +146,14 @@ function summaryInsight(a: ModelAnalysis, model: Model, filters: VisualFilter[],
   if (e) {
     const k = groupRows(model, e, a.count.ref, filters, allGroups(a)).length;
     if (k > 1) bits.push(`across ${k.toLocaleString('en-US')} ${entityNoun(e.label)}`);
+  }
+  // series over time: what is tracked and over how long, not a total of readings
+  const ts = a.profile.timeSeries;
+  if (ts && !filters.length) {
+    const first = ts.dates[0], last = ts.dates[ts.dates.length - 1];
+    const yrs = (last - first) / 365.25;
+    out.push({ id: iid(), kind: 'summary', tone: 'neutral', score: 96, title: `${ts.series.length} series over ${noun(a, total)}${yrs >= 1 ? ` (${yrs.toFixed(yrs >= 10 ? 0 : 1)} years)` : ''}`, detail: a.profile.story });
+    return;
   }
   const money = a.values.find(v => v.profile?.kind === 'money');
   if (money) { const t = num(model.fieldValue(money.ref, filters)); if (t !== null) bits.push(`${money.label} ${fmtNum(model, money.ref, t)}`); }
@@ -596,6 +611,27 @@ function correlationInsights(a: ModelAnalysis, model: Model, filters: VisualFilt
 }
 
 // ── data quality ─────────────────────────────────────────────────────────
+
+function numberInsights(a: ModelAnalysis, model: Model, out: Insight[]) {
+  const ds = model.dataset(a.F.id);
+  if (!ds) return;
+  const nums = a.profile.measures.filter(c => !c.binary).slice(0, 10);
+  const vals = (c: ColumnProfile) => ds.cols[c.index].map(v => (typeof v === 'number' && isFinite(v) ? v : null));
+  const pairs: { a: ColumnProfile; b: ColumnProfile; r: number }[] = [];
+  for (let i = 0; i < nums.length; i++) for (let j = i + 1; j < nums.length; j++) {
+    const A = vals(nums[i]), B = vals(nums[j]), xa: number[] = [], xb: number[] = [];
+    A.forEach((x, k) => { const y = B[k]; if (x !== null && y !== null) { xa.push(x); xb.push(y); } });
+    if (xa.length >= 8) pairs.push({ a: nums[i], b: nums[j], r: pearson(xa, xb) });
+  }
+  for (const p of pairs.filter(p => Math.abs(p.r) >= 0.5).sort((x, y) => Math.abs(y.r) - Math.abs(x.r)).slice(0, 2)) {
+    out.push({ id: iid(), kind: 'correlation', tone: 'neutral', score: 70 + Math.abs(p.r) * 10, title: `${p.a.name.trim()} and ${p.b.name.trim()} ${p.r > 0 ? 'rise and fall together' : 'move in opposite directions'} (r = ${p.r.toFixed(2)})`, detail: `Rows with a higher ${p.a.name.trim()} tend to have a ${p.r > 0 ? 'higher' : 'lower'} ${p.b.name.trim()}.`,
+      visual: mkVisual({ type: 'scatter', title: `${p.b.name.trim()} against ${p.a.name.trim()}`, category: [{ table: a.F.id, column: p.a.name }], values: [{ table: a.F.id, column: p.a.name, agg: 'avg', label: p.a.name.trim() }], secondary: [{ table: a.F.id, column: p.b.name, agg: 'avg', label: p.b.name.trim() }] }) });
+  }
+  // the widest spread, relative to its typical value
+  const spread = nums.map(c => { const xs = vals(c).filter((x): x is number => x !== null); const m = xs.reduce((s, x) => s + x, 0) / Math.max(1, xs.length); const sd = Math.sqrt(xs.reduce((s, x) => s + (x - m) ** 2, 0) / Math.max(1, xs.length - 1)); return { c, m, sd, cv: m ? sd / Math.abs(m) : 0 }; }).filter(x => x.m);
+  const wide = [...spread].sort((x, y) => y.cv - x.cv)[0];
+  if (wide) out.push({ id: iid(), kind: 'change', tone: 'neutral', score: 60, title: `${wide.c.name.trim()} varies the most: typically ${wide.m.toFixed(Math.abs(wide.m) < 10 ? 2 : 0)} ± ${wide.sd.toFixed(Math.abs(wide.sd) < 10 ? 2 : 0)}`, detail: `Its spread is ${(wide.cv * 100).toFixed(0)}% of its average${spread.length > 1 ? `; the steadiest is ${[...spread].sort((x, y) => x.cv - y.cv)[0].c.name.trim()}` : ''}.`, visual: mkVisual({ type: 'histogram', title: `How ${wide.c.name.trim()} spreads`, category: [], values: [{ table: a.F.id, column: wide.c.name }] }) });
+}
 
 function qualityInsights(a: ModelAnalysis, model: Model, out: Insight[]) {
   const P = a.profile;
