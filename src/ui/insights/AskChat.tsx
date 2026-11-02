@@ -244,10 +244,10 @@ export function AskDialog({ onClose, initial }: { onClose: () => void; initial?:
               onPaste={e => { const f = Array.from(e.clipboardData.items).find(i => i.type.startsWith('image/'))?.getAsFile(); if (f) { e.preventDefault(); setPendingImage(f); useUi.getState().open('excelTools', { tool: 'image' }); } }}
               onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void run(); } }}
               placeholder={msgs.length ? 'Ask a follow-up, e.g. "what about 2024?" or "why?"' : 'e.g. "which month had the highest sales?" or "why is Turkey losing money?"'}
-              className="max-h-32 min-h-[40px] flex-1 resize-none rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20" aria-label="Your question" />
-            <Btn type="button" title="Insert a table: pick one, a sheet, the selected cells or a range" aria-label="Insert a table" onClick={() => setPicking(p => !p)}><Table2 className="h-4 w-4" />Table</Btn>
+              className="max-h-32 min-h-[40px] min-w-0 flex-1 resize-none rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20" aria-label="Your question" />
+            <Btn type="button" title="Insert a table: pick one, a sheet, the selected cells or a range" aria-label="Insert a table" onClick={() => setPicking(p => !p)}><Table2 className="h-4 w-4" /><span className="hidden sm:inline">Table</span></Btn>
             {msgs.length > 0 && <Btn type="button" title="Start a new conversation" onClick={() => useChat.setState({ msgs: [] })}><RotateCcw className="h-4 w-4" /></Btn>}
-            <Btn variant="primary" type="submit" disabled={!q.trim() || busy}><Send className="h-4 w-4" />Ask</Btn>
+            <Btn variant="primary" type="submit" aria-label="Ask" disabled={!q.trim() || busy}><Send className="h-4 w-4" /><span className="hidden sm:inline">Ask</span></Btn>
           </form>
         </div>
       )}

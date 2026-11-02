@@ -16,7 +16,11 @@ export function useSources(opts: { includeWorkbook?: boolean } = {}) {
     for (const f of Array.from(files)) {
       try { added.push(await readFileSource(f)); } catch (e) { setError(`${f.name}: ${(e as Error).message}`); }
     }
-    if (added.length) setSources(s => [...s, ...added]);
+    if (added.length) {
+      setSources(s => [...s, ...added]);
+      // on a phone the file picker hides the page, so say clearly that the file is in
+      useStore.getState().toast(added.length === 1 ? `Loaded ${added[0].name} (${added[0].sheets.length} sheet${added[0].sheets.length === 1 ? '' : 's'}).` : `Loaded ${added.length} files.`, 'success');
+    }
     setBusy(false);
     return added;
   }, []);

@@ -435,7 +435,7 @@ export function Modal({ title, onClose, children, footer, width = 480 }: { title
             <button
               type="button"
               onClick={onClose}
-              className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition-colors"
+              className="rounded p-2 text-slate-400 sm:p-1 hover:bg-slate-100 hover:text-slate-700 transition-colors"
               aria-label="Close"
               title="Close (Esc)"
             >

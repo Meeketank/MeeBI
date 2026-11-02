@@ -70,7 +70,7 @@ export function Toasts() {
           t.kind === 'error' ? 'border-red-200 bg-red-50 text-red-800' : t.kind === 'success' ? 'border-emerald-200 bg-white text-slate-800' : 'border-slate-200 bg-white text-slate-800')}>
           {t.kind === 'error' ? <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" /> : t.kind === 'success' ? <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" /> : <Info className="mt-0.5 h-4 w-4 shrink-0 text-blue-600" />}
           <span className="flex-1">{t.msg}{t.action && <button type="button" onClick={() => { t.action!.run(); useStore.getState().dismissToast(t.id); }} className="ml-2 font-semibold text-blue-700 hover:underline">{t.action.label}</button>}</span>
-          <button type="button" onClick={() => useStore.getState().dismissToast(t.id)} className="text-slate-400 hover:text-slate-700" aria-label="Dismiss message"><X className="h-3.5 w-3.5" /></button>
+          <button type="button" onClick={() => useStore.getState().dismissToast(t.id)} className="-m-1.5 rounded p-1.5 text-slate-400 hover:text-slate-700" aria-label="Dismiss message"><X className="h-3.5 w-3.5" /></button>
         </div>
       ))}
     </div>

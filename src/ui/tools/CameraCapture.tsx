@@ -41,25 +41,27 @@ export function CameraCapture({ onCapture, onClose }: { onCapture: (b: Blob) => 
 
   useEffect(() => { void start(facing); return stop; }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const snapping = useRef(false);
   const snap = () => {
     const v = video.current;
-    if (!v || !v.videoWidth) return;
+    if (!v || !v.videoWidth || snapping.current) return;
+    snapping.current = true;
     const c = document.createElement('canvas');
     c.width = v.videoWidth; c.height = v.videoHeight;
     c.getContext('2d')!.drawImage(v, 0, 0);
-    c.toBlob(b => { if (b) { stop(); onCapture(b); } }, 'image/jpeg', 0.95);
+    c.toBlob(b => { if (b) { stop(); onCapture(b); } else snapping.current = false; }, 'image/jpeg', 0.95);
   };
 
   return (
     <div className="rounded-xl border border-slate-300 bg-slate-900 p-3 text-white">
-      <div className="mb-2 flex items-center justify-between text-sm font-semibold"><span className="flex items-center gap-2"><Camera className="h-4 w-4" />Take a photo of the table</span><button type="button" aria-label="Close camera" onClick={() => { stop(); onClose(); }} className="rounded p-1 hover:bg-white/10"><X className="h-4 w-4" /></button></div>
+      <div className="mb-2 flex items-center justify-between text-sm font-semibold"><span className="flex items-center gap-2"><Camera className="h-4 w-4" />Take a photo of the table</span><button type="button" aria-label="Close camera" onClick={() => { stop(); onClose(); }} className="rounded p-2 hover:bg-white/10 sm:p-1"><X className="h-4 w-4" /></button></div>
       <div className="relative overflow-hidden rounded-lg bg-black">
         <video ref={video} muted playsInline className={state === 'live' ? 'mx-auto max-h-[55vh] w-full object-contain' : 'hidden'} />
         {state === 'asking' && <div className="p-10 text-center text-sm text-slate-300">Starting the camera… allow access if your browser asks.</div>}
         {state !== 'live' && state !== 'asking' && <div role="alert" className="p-6 text-center text-sm text-amber-200">{message}</div>}
       </div>
       <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
-        {state === 'live' && <Btn variant="primary" onClick={snap}><Camera className="h-4 w-4" />Take photo</Btn>}
+        {state === 'live' && <Btn variant="primary" className="h-11 px-5 text-base sm:h-8 sm:px-3 sm:text-sm" onClick={snap}><Camera className="h-4 w-4" />Take photo</Btn>}
         {state === 'live' && devices > 1 && <Btn onClick={() => { const m = facing === 'environment' ? 'user' : 'environment'; setFacing(m); void start(m); }}><SwitchCamera className="h-4 w-4" />Switch camera</Btn>}
         {(state === 'denied' || state === 'error') && <Btn onClick={() => void start(facing)}><RefreshCw className="h-4 w-4" />Try again</Btn>}
         {/* on a phone this opens the camera app itself, which works even where the live view cannot */}

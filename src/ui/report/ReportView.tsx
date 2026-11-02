@@ -264,7 +264,7 @@ export function ReportView() {
   if (!report || !page) {
     return (
       <EmptyState icon={<BarChart3 className="h-6 w-6" />} title="Build an interactive report"
-        action={<div className="flex gap-2">
+        action={<div className="flex flex-wrap justify-center gap-2">
           <Btn variant="primary" onClick={() => s().addReport()}><Plus className="h-4 w-4" />New blank report</Btn>
           {tables[0] && <Btn onClick={() => useUi.getState().open('recommend')}><Wand2 className="h-4 w-4" />Recommended dashboards</Btn>}
         </div>}>

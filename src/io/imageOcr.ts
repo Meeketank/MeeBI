@@ -138,11 +138,16 @@ export async function refineCells(canvas: HTMLCanvasElement, table: OcrTable, on
 export async function imageToTable(src: ImageSource, onProgress?: (p: OcrProgress) => void): Promise<ImageTable> {
   onProgress?.({ stage: 'Cleaning up the picture', done: 0 });
   const { canvas, lines, scale } = await prepareImage(src);
-  const r = await readWords(canvas, '6', p => onProgress?.({ stage: p.stage === 'recognizing text' ? 'Reading the text' : p.stage === 'loading language traineddata' ? 'Loading the English model' : p.stage, done: p.done }));
-  onProgress?.({ stage: 'Finding rows and columns', done: 1 });
+  // one bar for the whole job: each step of the reader fills its own share of it
+  const r = await readWords(canvas, '6', p => {
+    if (p.stage === 'recognizing text') onProgress?.({ stage: 'Reading the text', done: 0.2 + 0.65 * p.done });
+    else if (/traineddata/.test(p.stage)) onProgress?.({ stage: 'Loading the English model', done: 0.05 + 0.1 * p.done });
+    else onProgress?.({ stage: 'Starting the text reader', done: 0.05 + 0.1 * p.done });
+  });
+  onProgress?.({ stage: 'Finding rows and columns', done: 0.88 });
   const table = wordsToTable(r.words, lines);
   // trimming moves cells, so read the unclear ones before the empty rows and columns are dropped
-  if (table.boxes) await refineCells(canvas, table, onProgress);
+  if (table.boxes) await refineCells(canvas, table, p => onProgress?.({ stage: p.stage, done: 0.9 + 0.1 * p.done }));
   const final = trimTable(table);
   return { table: final, words: r.words, text: r.text, cleaned: canvas.toDataURL('image/png'), cleanedW: canvas.width, cleanedH: canvas.height, confidence: r.confidence, scale, hadLines: lines.hs.length >= 3 };
 }

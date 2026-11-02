@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Camera, ClipboardPaste, Columns, Copy, Eye, FileOutput, ImagePlus, Loader2, Plus, Rows, ScanText, Trash2, Wand2 } from 'lucide-react';
+import { Camera, CheckCircle2, ClipboardPaste, Columns, Copy, Eye, FileOutput, ImagePlus, Loader2, Plus, Rows, ScanText, Trash2, Wand2 } from 'lucide-react';
 import { Btn, cx } from '../common';
 import { useStore } from '../../store/store';
 import { imageToTable, readWords, prepareImage, type ImageTable } from '../../io/imageOcr';
@@ -42,7 +42,13 @@ function fixNumberColumns(cells: string[][], header: number): { cells: string[][
   return { cells: out, fixed };
 }
 
-export function ImageTool({ onOpenPaste }: { onOpenPaste?: () => void }) {
+/** A short buzz on phones that support it, so a finished job is felt as well as seen. */
+const buzz = () => { try { navigator.vibrate?.(30); } catch { /* not supported */ } };
+
+/** OCR sometimes reads a stray mark before a word as "=", "+" or "@", which a sheet would take as a formula. */
+const notFormula = (t: string) => (/^[=+@]/.test(t) && !/^[=+]\s*[A-Za-z_]+\(/.test(t) ? t.replace(/^[=+@]+\s*/, '') : t);
+
+export function ImageTool({ onOpenPaste, onDone }: { onOpenPaste?: () => void; /** called after the table went into a sheet, to close the tools */ onDone?: () => void }) {
   const started = useStore(s => s.started);
   const [file, setFile] = useState<Blob | null>(null);
   const [url, setUrl] = useState('');
@@ -55,21 +61,41 @@ export function ImageTool({ onOpenPaste }: { onOpenPaste?: () => void }) {
   const [keepMerges, setKeepMerges] = useState(true);
   const [sel, setSel] = useState<{ r: number; c: number } | null>(null);
   const [notice, setNotice] = useState('');
+  const [imported, setImported] = useState(false);
   const lastLines = useRef<Awaited<ReturnType<typeof prepareImage>>['lines'] | null>(null);
   const input = useRef<HTMLInputElement>(null);
+  // a second tap while a picture is being read is ignored, not queued as another read
+  const working = useRef(false);
+  const statusBox = useRef<HTMLDivElement>(null);
+  const resultBox = useRef<HTMLDivElement>(null);
+  const show = (el: HTMLElement | null) => { try { el?.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch { /* old browsers */ } };
 
   const load = useCallback(async (b: Blob) => {
-    setFile(b); setError(''); setRes(null); setEdit(null); setNotice(''); setCamera(false);
+    if (working.current) { useStore.getState().toast('Still reading the last picture. It will be ready in a moment.', 'info'); return; }
+    working.current = true;
+    setFile(b); setError(''); setRes(null); setEdit(null); setNotice(''); setCamera(false); setImported(false);
     setUrl(old => { if (old) URL.revokeObjectURL(old); return URL.createObjectURL(b); });
     setBusy({ stage: 'Starting', done: 0 });
+    requestAnimationFrame(() => show(statusBox.current));
     try {
-      const r = await imageToTable(b, p => setBusy(p));
+      const r = await imageToTable(b, p => setBusy(o => ({ stage: p.stage, done: Math.max(o?.done ?? 0, p.done) })));
+      const t = fromTable(r.table);
       setRes(r);
-      setEdit(fromTable(r.table));
-      if (!r.words.length) setError('No text was found in this picture. Try a sharper or larger photo, or one with better light.');
+      setEdit(t);
+      if (!r.words.length) {
+        setError('No text was found in this picture. Try a sharper or larger photo, or one with better light.');
+        useStore.getState().toast('No text was found in this picture.', 'error');
+      } else {
+        const rows = Math.max(0, t.cells.length - t.header - 1);
+        const cols = Math.max(1, ...t.cells.map(x => x.length));
+        useStore.getState().toast(`Done reading: ${rows} row${rows === 1 ? '' : 's'} × ${cols} column${cols === 1 ? '' : 's'}. Check the table, then add it to a sheet.`, 'success');
+        buzz();
+        requestAnimationFrame(() => show(resultBox.current));
+      }
     } catch (e) {
       setError(`Reading the picture failed: ${(e as Error).message || e}. If this keeps happening, reload the page and try again.`);
-    } finally { setBusy(null); }
+      useStore.getState().toast('Reading the picture failed.', 'error');
+    } finally { setBusy(null); working.current = false; }
   }, []);
 
   useEffect(() => { if (pendingImage) { const b = pendingImage; pendingImage = null; void load(b); } }, [load]);
@@ -87,7 +113,8 @@ export function ImageTool({ onOpenPaste }: { onOpenPaste?: () => void }) {
   useEffect(() => () => { if (url) URL.revokeObjectURL(url); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const rerun = async (how: 'gaps' | 'lines' | 'grid') => {
-    if (!res) return;
+    if (!res || working.current) return;
+    working.current = true;
     setBusy({ stage: 'Rebuilding the table', done: 0.5 });
     try {
       const prep = file ? await prepareImage(file) : null;
@@ -96,19 +123,24 @@ export function ImageTool({ onOpenPaste }: { onOpenPaste?: () => void }) {
       const t = how === 'lines' ? lineTable(words) : how === 'grid' && prep ? ruledTable(words, prep.lines) ?? gapTable(words) ?? lineTable(words) : gapTable(words) ?? lineTable(words);
       setEdit(fromTable(trimTable(t)));
       setNotice(how === 'lines' ? 'Each line of text is now one row.' : how === 'grid' ? 'Using the lines of the table to place the cells.' : 'Columns found from the gaps between the words.');
-    } finally { setBusy(null); }
+      setImported(false);
+      useStore.getState().toast('Table rebuilt.', 'success');
+    } finally { setBusy(null); working.current = false; }
   };
   const rereadSparse = async () => {
-    if (!file) return;
+    if (!file || working.current) return;
+    working.current = true;
     setBusy({ stage: 'Reading again', done: 0 });
     try {
       const prep = await prepareImage(file);
-      const r = await readWords(prep.canvas, '11', p => setBusy(p));
+      const r = await readWords(prep.canvas, '11', p => setBusy({ stage: p.stage === 'recognizing text' ? 'Reading again' : 'Starting the text reader', done: p.stage === 'recognizing text' ? 0.1 + 0.9 * p.done : 0.1 * p.done }));
       const t = trimTable(gapTable(r.words) ?? lineTable(r.words));
       setRes({ ...res!, words: r.words, text: r.text, confidence: r.confidence });
       setEdit(fromTable(t));
       setNotice('Read again as scattered text. Good for photos where the table is small or has no clear lines.');
-    } catch (e) { setError(`${(e as Error).message}`); } finally { setBusy(null); }
+      setImported(false);
+      useStore.getState().toast('Done reading the picture again.', 'success');
+    } catch (e) { setError(`${(e as Error).message}`); } finally { setBusy(null); working.current = false; }
   };
 
   const width = edit ? Math.max(1, ...edit.cells.map(r => r.length)) : 0;
@@ -131,16 +163,20 @@ export function ImageTool({ onOpenPaste }: { onOpenPaste?: () => void }) {
     if (!edit) return null;
     const rows = edit.cells.slice(edit.header);
     const headers = (rows[0] ?? []).map((h, i) => h.trim() || `Column ${i + 1}`);
-    const body = rows.slice(1).filter(r => r.some(c => c.trim())).map(r => headers.map((_, i) => { const t = (r[i] ?? '').trim(); if (!t) return null; const n = /^[-+]?\d{1,3}(?:,\d{3})*(?:\.\d+)?$|^[-+]?\d+(?:\.\d+)?$/.test(t) && !/^[-+]?0\d/.test(t) ? Number(t.replace(/,/g, '')) : t; return n as Cell; }));
+    const body = rows.slice(1).filter(r => r.some(c => c.trim())).map(r => headers.map((_, i) => { const t = notFormula((r[i] ?? '').trim()); if (!t) return null; const n = /^[-+]?\d{1,3}(?:,\d{3})*(?:\.\d+)?$|^[-+]?\d+(?:\.\d+)?$/.test(t) && !/^[-+]?0\d/.test(t) ? Number(t.replace(/,/g, '')) : t; return n as Cell; }));
     return { headers, body };
   };
   const preamble = edit ? [...edit.title, ...edit.cells.slice(0, edit.header).map(r => r.filter(Boolean).join(' · ')).filter(Boolean)] : [];
   const importIt = () => {
     const d = dataSet();
-    if (!d || !edit) return;
+    if (!d || !edit || imported || busy) return;
+    setImported(true);
     const merges = keepMerges ? edit.merges.filter(m => m.r1 >= edit.header && m.r2 >= m.r1).map(m => ({ ...m, r1: m.r1 - edit.header, r2: m.r2 - edit.header })) : [];
     const msg = sendSheets([{ ds: { name: 'From image', headers: d.headers, rows: d.body }, preamble, table: !merges.length, merges }], 'Image to Excel');
-    useStore.getState().toast(msg, 'success');
+    const ok = !/^Nothing/.test(msg);
+    const n = d.body.length;
+    useStore.getState().toast(ok ? `Done, ${n} row${n === 1 ? '' : 's'} imported ${started ? 'as a new sheet' : 'into a new workbook'}.` : msg, ok ? 'success' : 'error');
+    if (ok) { buzz(); onDone?.(); } else setImported(false);
   };
   const copyTsv = async () => { if (!edit) return; const t = edit.cells.map(r => r.join('\t')).join('\n'); try { await navigator.clipboard.writeText(t); useStore.getState().toast('Copied. Paste it into any sheet.', 'success'); } catch { useStore.getState().toast('The browser blocked copying.', 'error'); } };
   const mergeAt = useMemo(() => { const m = new Map<string, { rs: number; cs: number }>(); const hidden = new Set<string>(); edit?.merges.forEach(g => { m.set(`${g.r1},${g.c1}`, { rs: g.r2 - g.r1 + 1, cs: g.c2 - g.c1 + 1 }); for (let r = g.r1; r <= g.r2; r++) for (let c = g.c1; c <= g.c2; c++) if (r !== g.r1 || c !== g.c1) hidden.add(`${r},${c}`); }); return { m, hidden }; }, [edit?.merges]);
@@ -151,17 +187,17 @@ export function ImageTool({ onOpenPaste }: { onOpenPaste?: () => void }) {
     <div>
       <ToolHead title="Image to Excel" text="Take a photo or screenshot of a table and get an editable spreadsheet. The text is read on this device with a bundled engine, so nothing is uploaded." />
       <div className="mb-3 flex flex-wrap items-center gap-2">
-        <Btn variant="primary" onClick={() => input.current?.click()}><ImagePlus className="h-4 w-4" />Choose a picture</Btn>
-        <Btn onClick={() => setCamera(c => !c)}><Camera className="h-4 w-4" />Use the camera</Btn>
-        <Btn onClick={async () => {
+        <Btn variant="primary" disabled={!!busy} onClick={() => input.current?.click()}><ImagePlus className="h-4 w-4" />Choose a picture</Btn>
+        <Btn disabled={!!busy} onClick={() => setCamera(c => !c)}><Camera className="h-4 w-4" />Use the camera</Btn>
+        <Btn disabled={!!busy} onClick={async () => {
           try {
             for (const item of await navigator.clipboard.read()) { const t = item.types.find(x => x.startsWith('image/')); if (t) { void load(await item.getType(t)); return; } }
             setError('There is no picture on the clipboard. Copy a screenshot first (or press Ctrl+V here).');
           } catch { setError('The browser will not let this page read the clipboard. Press Ctrl+V here instead.'); }
         }}><ClipboardPaste className="h-4 w-4" />Paste a screenshot</Btn>
         <input ref={input} type="file" accept="image/*" className="hidden" onChange={e => { const f = e.target.files?.[0]; if (f) void load(f); e.target.value = ''; }} />
-        <span className="text-xs text-slate-500">or drop a picture here, or press Ctrl+V</span>
-        {onOpenPaste && <button type="button" onClick={onOpenPaste} className="text-xs text-blue-600 hover:underline">Paste text instead</button>}
+        <span className="hidden text-xs text-slate-500 sm:inline">or drop a picture here, or press Ctrl+V</span>
+        {onOpenPaste && <button type="button" onClick={onOpenPaste} className="py-2 text-xs text-blue-600 hover:underline sm:py-0">Paste text instead</button>}
       </div>
       {camera && <div className="mb-3"><CameraCapture onCapture={b => void load(b)} onClose={() => setCamera(false)} /></div>}
 
@@ -176,17 +212,18 @@ export function ImageTool({ onOpenPaste }: { onOpenPaste?: () => void }) {
       )}
 
       {busy && (
-        <div role="status" className="mb-3 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-900">
-          <div className="flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" />{busy.stage}…</div>
+        <div ref={statusBox} role="status" aria-live="polite" className="mb-3 scroll-mt-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-900">
+          <div className="flex items-center gap-2"><Loader2 className="h-4 w-4 shrink-0 animate-spin" /><span className="flex-1">{busy.stage}…</span><span className="tabular-nums text-xs font-medium">{Math.round(busy.done * 100)}%</span></div>
           <div className="mt-1 h-1.5 overflow-hidden rounded bg-blue-100"><div className="h-full bg-blue-600 transition-all" style={{ width: `${Math.round(busy.done * 100)}%` }} /></div>
-          <div className="mt-1 text-[11px] text-blue-700">The first picture takes a few seconds longer while the reader loads.</div>
+          <div className="mt-1 text-[11px] text-blue-700">The first picture takes a few seconds longer while the reader loads. You will get a message when it is done.</div>
         </div>
       )}
       {error && <div role="alert" className="mb-3 rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}
 
       {file && res && edit && (
         <div className="grid gap-3 xl:grid-cols-[minmax(0,20rem)_minmax(0,1fr)]">
-          <div className="space-y-2">
+          {/* on a phone the editable table comes first and the picture follows it */}
+          <div className="order-last space-y-2 xl:order-none">
             <div className="relative overflow-hidden rounded-lg border border-slate-200 bg-slate-100">
               <img src={showBoxes ? res.cleaned : url} alt="The picture you chose" className="block w-full" />
               {showBoxes && (
@@ -202,14 +239,15 @@ export function ImageTool({ onOpenPaste }: { onOpenPaste?: () => void }) {
             </div>
             <div className="text-xs font-medium text-slate-600">If the columns are wrong, try:</div>
             <div className="flex flex-wrap gap-1.5">
-              <Btn size="sm" onClick={() => void rerun('gaps')}>Columns from gaps</Btn>
-              <Btn size="sm" onClick={() => void rerun('grid')}>Use the table's lines</Btn>
-              <Btn size="sm" onClick={() => void rerun('lines')}>One row per line</Btn>
-              <Btn size="sm" onClick={() => void rereadSparse()}>Read as scattered text</Btn>
+              <Btn size="sm" disabled={!!busy} onClick={() => void rerun('gaps')}>Columns from gaps</Btn>
+              <Btn size="sm" disabled={!!busy} onClick={() => void rerun('grid')}>Use the table's lines</Btn>
+              <Btn size="sm" disabled={!!busy} onClick={() => void rerun('lines')}>One row per line</Btn>
+              <Btn size="sm" disabled={!!busy} onClick={() => void rereadSparse()}>Read as scattered text</Btn>
             </div>
           </div>
 
-          <div className="min-w-0">
+          <div ref={resultBox} className="min-w-0 scroll-mt-2">
+            <div className="mb-2 flex items-center gap-1.5 text-sm font-medium text-emerald-700 xl:hidden"><CheckCircle2 className="h-4 w-4" />Picture read. Check the table below, then add it.</div>
             {notice && <div className="mb-2 rounded-md bg-emerald-50 px-3 py-1.5 text-xs text-emerald-800">{notice}</div>}
             {headerUnsure && (
               <div role="group" aria-label="Which row is the header" className="mb-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
@@ -251,10 +289,11 @@ export function ImageTool({ onOpenPaste }: { onOpenPaste?: () => void }) {
               </table>
             </div>
             <div className="mt-1 text-[11px] text-slate-500">Yellow cells were hard to read: check them against the picture. Rows above the header are written as titles above the table.</div>
-            <div className="mt-3 flex flex-wrap items-center gap-2">
-              <Btn variant="primary" onClick={importIt}><FileOutput className="h-4 w-4" />{started ? 'Add to this workbook as a new sheet' : 'Open as a new workbook'}</Btn>
-              <Btn onClick={() => void copyTsv()}><Copy className="h-4 w-4" />Copy for pasting</Btn>
-              {edit.merges.length > 0 && <label className="flex items-center gap-1.5 text-xs text-slate-600"><input type="checkbox" checked={keepMerges} onChange={e => setKeepMerges(e.target.checked)} />Keep merged headings merged</label>}
+            {/* stays in view at the bottom of the dialog on a phone, so the next step is always one tap away */}
+            {edit.merges.length > 0 && <label className="mt-2 flex items-center gap-1.5 text-xs text-slate-600"><input type="checkbox" checked={keepMerges} onChange={e => setKeepMerges(e.target.checked)} />Keep merged headings merged</label>}
+            <div className="sticky bottom-0 z-20 -mx-4 -mb-4 mt-3 flex items-center gap-2 border-t border-slate-200 bg-white/95 px-4 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] backdrop-blur sm:static sm:m-0 sm:mt-3 sm:border-0 sm:bg-transparent sm:p-0">
+              <Btn variant="primary" className="h-10 min-w-0 flex-1 sm:h-8 sm:flex-none" disabled={!!busy || imported} onClick={importIt}>{imported ? <CheckCircle2 className="h-4 w-4 shrink-0" /> : <FileOutput className="h-4 w-4 shrink-0" />}<span className="truncate">{imported ? 'Imported' : started ? 'Add to this workbook as a new sheet' : 'Open as a new workbook'}</span></Btn>
+              <Btn className="h-10 sm:h-8" aria-label="Copy for pasting" onClick={() => void copyTsv()}><Copy className="h-4 w-4" /><span className="hidden sm:inline">Copy for pasting</span></Btn>
             </div>
           </div>
         </div>
