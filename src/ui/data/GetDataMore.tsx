@@ -86,8 +86,8 @@ export function FileForm({ onDone }: { onDone: (q: SavedQuery) => void }) {
   };
   const go = () => {
     if (!file) return;
-    rememberFile(file);
-    const src: QuerySource = { kind: 'file', fileName: file.name, format, recordsPath: path.trim() || undefined, table: table || undefined, expand: format === 'json' || format === 'xml' ? expand : undefined };
+    const key = rememberFile(file);
+    const src: QuerySource = { kind: 'file', fileName: file.name, ...(key !== file.name ? { fileKey: key } : {}), format, recordsPath: path.trim() || undefined, table: table || undefined, expand: format === 'json' || format === 'xml' ? expand : undefined };
     onDone(newQuery(format === 'sqlite' && table ? table : file.name.replace(/\.[a-z0-9]+$/i, ''), src));
   };
   return (

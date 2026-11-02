@@ -24,9 +24,11 @@ describe('incremental refresh', () => {
   it('adds new rows to the old ones, matching columns by name', () => {
     const fresh: Frame = { headers: ['amount', 'Id', 'Extra'], rows: [[40, 4, 'x']] };
     const all = appendRows(loaded, fresh);
-    expect(all.headers).toEqual(loaded.headers);
-    expect(all.rows.at(-1)).toEqual([4, null, 40]);
-    expect(all.formats).toEqual(loaded.formats);
+    // a column only the new rows have is added, not dropped (second audit B20)
+    expect(all.headers).toEqual([...loaded.headers, 'Extra']);
+    expect(all.rows.at(-1)).toEqual([4, null, 40, 'x']);
+    expect(all.rows[0]).toEqual([1, d(2024, 1, 1), 10, null]);
+    expect(all.formats).toEqual([...loaded.formats!, undefined]);
   });
 
   it('refuses steps that need the whole table', () => {

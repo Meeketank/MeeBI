@@ -28,9 +28,9 @@ export function PdfForm({ onDone, onClose }: { onDone: (q: SavedQuery) => void; 
   };
   const table = found?.tables[pick];
   const query = () => {
-    rememberFile(file!);
+    const key = rememberFile(file!);
     const base = file!.name.replace(/\.pdf$/i, '');
-    return newQuery(found!.tables.length > 1 ? `${base} ${table!.name}` : base, { kind: 'file', fileName: file!.name, format: 'pdf', table: table!.name });
+    return newQuery(found!.tables.length > 1 ? `${base} ${table!.name}` : base, { kind: 'file', fileName: file!.name, ...(key !== file!.name ? { fileKey: key } : {}), format: 'pdf', table: table!.name });
   };
   const loadNow = async () => {
     if (!table) return;

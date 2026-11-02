@@ -45,12 +45,20 @@ function pickList(recs: Rec[]): string | null {
   return best;
 }
 
+/** A column name not yet used in this row: a field literally called "a.b" and a nested a → b both keep their value. */
+function freeKey(out: Rec, key: string): string {
+  if (!(key in out)) return key;
+  let i = 2;
+  while (`${key} (${i})` in out) i++;
+  return `${key} (${i})`;
+}
+
 function flatOne(r: Rec, skip: string | null, prefix = '', out: Rec = {}, depth = 0): Rec {
   for (const [k, v] of Object.entries(r)) {
     const key = prefix ? `${prefix}.${k}` : k;
     if (key === skip) continue;
     if (isObj(v) && depth < MAX_DEPTH && Object.keys(v).length) flatOne(v, skip, key, out, depth + 1);
-    else out[key] = scalarText(v);
+    else out[freeKey(out, key)] = scalarText(v);
   }
   return out;
 }
@@ -61,7 +69,19 @@ function flatOne(r: Rec, skip: string | null, prefix = '', out: Rec = {}, depth 
  * item with the parent's columns repeated, the way Power Query's Expand works. Lists of plain
  * values are joined with commas; other lists stay as JSON text.
  */
-export function flattenRecords(input: unknown[], opts: { expand?: boolean } = {}): Rec[] {
+export function flattenRecords(input: unknown[], opts: { expand?: boolean } = {}): Rec[] & { partial?: string } {
+  const out: Rec[] & { partial?: string } = flattenInto(input, opts);
+  // the rows stop at the cap: say so, with the records that were left out
+  const upstream = (input as { partial?: string }).partial;
+  if (out.length >= MAX_ROWS) out.partial = `Expanding the nested lists made more than ${MAX_ROWS.toLocaleString()} rows, so only the first ${MAX_ROWS.toLocaleString()} were kept. Turn off Expand nested lists, or pick a smaller records path.`;
+  if (upstream) out.partial = out.partial ? `${upstream} ${out.partial}` : upstream;
+  return out;
+}
+
+/** Rows over this many are not made by expanding nested lists. */
+export const MAX_EXPANDED_ROWS = MAX_ROWS;
+
+function flattenInto(input: unknown[], opts: { expand?: boolean }): Rec[] {
   const recs = input.map(r => (isObj(r) ? r : { value: r }));
   const list = opts.expand === false ? null : pickList(recs);
   const out: Rec[] = [];
@@ -71,9 +91,9 @@ export function flattenRecords(input: unknown[], opts: { expand?: boolean } = {}
     if (!list || !Array.isArray(items) || !items.length) { out.push(base); }
     else {
       // items can hold lists of their own: expand those one level down the same way
-      for (const child of flattenRecords(items, opts)) {
+      for (const child of flattenInto(items, opts)) {
         const row: Rec = { ...base };
-        for (const [k, v] of Object.entries(child)) row[`${list}.${k}`] = v;
+        for (const [k, v] of Object.entries(child)) row[freeKey(row, `${list}.${k}`)] = v;
         out.push(row);
         if (out.length >= MAX_ROWS) return out;
       }

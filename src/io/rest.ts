@@ -9,9 +9,29 @@ import { flatten, findRows } from './web';
 import { typeGrid, detectDateOrder } from './csv';
 import { httpBridge } from './databases';
 
-/** API keys typed this session. Keyed by host + header name; never saved in the file. */
+/** API keys typed this session. Keyed by the connection's address (host and path) + header name, so two
+ *  connections to the same host with different keys keep both; never saved in the file. */
 const secrets = new Map<string, string>();
-const secretKey = (url: string, header: string) => { try { return `${new URL(url).host}|${header.toLowerCase()}`; } catch { return `${url}|${header.toLowerCase()}`; } };
+const secretKey = (url: string, header: string) => { try { const u = new URL(url); return `${u.host}${u.pathname.replace(/\/+$/, '')}|${header.toLowerCase()}`; } catch { return `${url}|${header.toLowerCase()}`; } };
+
+/** Records from an API, with a note when they are not all there (a page limit, a failed field). */
+export type Records = unknown[] & { partial?: string };
+const withPartial = <T extends unknown[]>(recs: T, partial: string | undefined): T & { partial?: string } => { if (partial) (recs as T & { partial?: string }).partial = partial; return recs; };
+
+/** Append without spreading: one page of 200,000 records would overflow the call stack as push(...recs). */
+export function appendAll<T>(out: T[], more: readonly T[]): void { for (let i = 0; i < more.length; i++) out.push(more[i]); }
+
+/** Headers that are safe to send to any site; every other header (keys, tokens, cookies) goes only to the connection's own site. */
+const SAFE_HEADERS = new Set(['accept', 'content-type', 'accept-language']);
+
+/** The headers for a request to `url` on a connection made for `home`: a next-page link on another site
+ *  gets no API keys or tokens, as a browser drops them on a redirect to another site. */
+export function headersForPage(home: string, url: string, headers: Record<string, string>): Record<string, string> {
+  let same = false;
+  try { same = new URL(home).origin === new URL(url).origin; } catch { same = false; }
+  if (same) return headers;
+  return Object.fromEntries(Object.entries(headers).filter(([k]) => SAFE_HEADERS.has(k.toLowerCase())));
+}
 
 export function rememberSecret(url: string, h: HttpHeader) { if (h.secret && h.value) secrets.set(secretKey(url, h.name), h.value); }
 export const hasSecret = (url: string, name: string) => secrets.has(secretKey(url, name));
@@ -83,55 +103,97 @@ function nextFromLinkHeader(h: string | undefined): string | null {
   return m ? m[1] : null;
 }
 
-/** Fetch every page and return the records. */
-export async function fetchRestRecords(src: Extract<QuerySource, { kind: 'rest' }>, maxRecords = 2_000_000): Promise<unknown[]> {
+/** Fetch every page and return the records; `partial` says when they stop short of the whole list. */
+export async function fetchRestRecords(src: Extract<QuerySource, { kind: 'rest' }>, maxRecords = 2_000_000): Promise<Records> {
   const headers: Record<string, string> = { Accept: 'application/json', ...resolveHeaders(src.url, src.headers) };
   if (src.method === 'POST' && src.body && !Object.keys(headers).some(k => k.toLowerCase() === 'content-type')) headers['Content-Type'] = 'application/json';
   const paging: Paging = src.paging ?? { kind: 'none' };
   const out: unknown[] = [];
-  const get = async (url: string) => { const r = await http(url, src.method, headers, src.body); return { r, j: parseJson(r) }; };
+  const get = async (url: string) => { const r = await http(url, src.method, headersForPage(src.url, url, headers), src.body); return { r, j: parseJson(r) }; };
   if (paging.kind === 'none') { const { j } = await get(src.url); return records(j, src.recordsPath); }
   const max = Math.max(1, Math.min(10_000, paging.maxPages || 50));
   let url: string | null = src.url;
   let cursor: string | null = null;
-  for (let page = 0; page < max && url && out.length < maxRecords; page++) {
+  let ended = false, why: string | undefined;
+  const asked = new Set<string>();
+  let page = 0;
+  for (; page < max && url && out.length < maxRecords; page++) {
     let reqUrl: string = url;
     if (paging.kind === 'page') reqUrl = withParams(src.url, { [paging.param]: paging.start + page, ...(paging.sizeParam && paging.size ? { [paging.sizeParam]: paging.size } : {}) });
     else if (paging.kind === 'offset') reqUrl = withParams(src.url, { [paging.param]: page * paging.size, [paging.sizeParam]: paging.size });
     else if (paging.kind === 'cursor' && cursor) reqUrl = withParams(src.url, { [paging.param]: cursor });
+    // the same page asked for twice means the API's cursor or link went round: stop rather than repeat records
+    if (asked.has(reqUrl)) { why = `The API sent the same next page twice (${paging.kind === 'cursor' ? `cursor ${cursor}` : reqUrl}), so paging stopped there to avoid repeating records. The list may not be complete.`; break; }
+    asked.add(reqUrl);
     const { r, j } = await get(reqUrl);
     const recs = records(j, src.recordsPath);
-    out.push(...recs);
-    if (!recs.length) break;
-    if (paging.kind === 'page' && paging.size && recs.length < paging.size) break;
-    if (paging.kind === 'offset' && recs.length < paging.size) break;
-    if (paging.kind === 'cursor') { const c = getPath(j, paging.cursorPath); if (c === null || c === undefined || c === '' || c === false) break; cursor = String(c); }
+    appendAll(out, recs);
+    if (!recs.length) { ended = true; break; }
+    if (paging.kind === 'page' && paging.size && recs.length < paging.size) { ended = true; break; }
+    if (paging.kind === 'offset' && recs.length < paging.size) { ended = true; break; }
+    if (paging.kind === 'cursor') { const c = getPath(j, paging.cursorPath); if (c === null || c === undefined || c === '' || c === false) { ended = true; break; } cursor = String(c); }
     if (paging.kind === 'link') {
       const next = paging.nextPath ? getPath(j, paging.nextPath) : nextFromLinkHeader(r.headers.link);
       url = typeof next === 'string' && next ? new URL(next, reqUrl).toString() : null;
+      if (!url) ended = true;
     }
   }
-  return out;
+  if (!ended && !why) {
+    if (out.length >= maxRecords) why = `Stopped at ${out.length.toLocaleString()} records (the most one load brings in); the API may have more.`;
+    else if (page >= max) why = `Stopped after ${max.toLocaleString()} page${max === 1 ? '' : 's'} (the Max pages setting) with ${out.length.toLocaleString()} records; the API has more. Raise Max pages to bring in the rest.`;
+  }
+  return withPartial(out, why);
 }
 
-export async function fetchGraphqlRecords(src: Extract<QuerySource, { kind: 'graphql' }>): Promise<unknown[]> {
+export async function fetchGraphqlRecords(src: Extract<QuerySource, { kind: 'graphql' }>): Promise<Records> {
   const headers = { Accept: 'application/json', 'Content-Type': 'application/json', ...resolveHeaders(src.url, src.headers) };
   let variables: unknown = undefined;
   if (src.variables?.trim()) { try { variables = JSON.parse(src.variables); } catch { throw new Error('The variables are not valid JSON.'); } }
   const j = parseJson(await http(src.url, 'POST', headers, JSON.stringify({ query: src.query, variables })));
-  const errs = (j as { errors?: { message?: string }[] })?.errors;
-  if (errs?.length && !(j as { data?: unknown }).data) throw new Error(`The API said: ${errs.map(e => e.message).filter(Boolean).join('; ')}`);
-  return records((j as { data?: unknown }).data ?? j, src.recordsPath);
+  const errs = (j as { errors?: { message?: string; path?: unknown[] }[] })?.errors;
+  const data = (j as { data?: unknown }).data;
+  if (errs?.length && (data === null || data === undefined)) throw new Error(`The API said: ${errs.map(e => e.message).filter(Boolean).join('; ')}`);
+  const recs = records(data ?? j, src.recordsPath);
+  // data and errors together: some fields failed and came back empty, which must not look like real blanks
+  if (errs?.length) {
+    const where = errs.map(e => `${e.message ?? 'error'}${Array.isArray(e.path) && e.path.length ? ` (at ${e.path.join('.')})` : ''}`).slice(0, 3).join('; ');
+    return withPartial(recs.slice(), `The API answered with ${errs.length} error${errs.length === 1 ? '' : 's'} alongside the data, so some fields may be missing or empty: ${where}${errs.length > 3 ? '; …' : ''}`);
+  }
+  return recs;
 }
 
 const cell = (v: unknown) => (v === null || v === undefined ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v));
 
-/** Records → typed Frame (nested objects become "parent.child" columns). */
+/**
+ * Is the first of a list of arrays its headings? JSON keeps types, so a first row with a number,
+ * true/false or null in it is a record ([[1,100],[2,200]]); one of text only, over rows with other
+ * kinds of values, is headings ([["id","amount"],[1,100]]).
+ */
+export function firstRowIsHeadings(rows: unknown[][]): boolean {
+  const first = rows[0];
+  if (!first?.length || !first.every(v => typeof v === 'string' && v.trim() !== '')) return false;
+  if (rows.length < 2) return true;
+  // text all the way down: the first row counts as headings only when its words don't repeat below
+  const below = new Set(rows.slice(1, 200).flatMap(r => r.map(v => (typeof v === 'string' ? v.trim().toLowerCase() : null))));
+  return !first.some(v => below.has(String(v).trim().toLowerCase())) || rows.slice(1).some(r => r.some(v => typeof v !== 'string'));
+}
+
+/** Records → typed Frame (nested objects become "parent.child" columns). A `partial` note on the records goes onto the frame. */
 export function recordsToFrame(recs: unknown[], dateOrder: 'dmy' | 'mdy' = 'dmy'): Frame {
+  const partial = (recs as Records).partial;
+  const f = recordsToFrameOnly(recs, dateOrder);
+  return partial ? { ...f, partial } : f;
+}
+
+function recordsToFrameOnly(recs: unknown[], dateOrder: 'dmy' | 'mdy'): Frame {
   if (!recs.length) return { headers: [], rows: [] };
   let grid: string[][];
-  if (Array.isArray(recs[0])) grid = (recs as unknown[][]).map(r => r.map(cell));
-  else {
+  if (Array.isArray(recs[0])) {
+    const arrays = recs.map(r => (Array.isArray(r) ? r : [r]));
+    const width = Math.max(...arrays.slice(0, 5000).map(r => r.length));
+    // a list of plain arrays may have no heading row: then every array is a record
+    grid = firstRowIsHeadings(arrays) ? arrays.map(r => r.map(cell)) : [Array.from({ length: width }, (_, i) => `Column${i + 1}`), ...arrays.map(r => r.map(cell))];
+  } else {
     const flat = recs.map(r => (r && typeof r === 'object' ? flatten(r as Record<string, unknown>) : { value: r }));
     const headers: string[] = [];
     const seen = new Set<string>();

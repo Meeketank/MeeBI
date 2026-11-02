@@ -7,7 +7,7 @@ import type { SavedQuery, QuerySource } from '../../engine/queries';
 import type { Frame } from '../../engine/pipeline';
 import { newId } from '../../engine/address';
 import { frameFromDataset, runSavedQuery, type RunContext, type RunOutput, type RowsAfter } from '../../io/sources';
-import { appendRows, incrementalBlocker, watermark } from '../../engine/incremental';
+import { appendRows, incrementalBlocker, watermark, INCREMENTAL_LIMITS } from '../../engine/incremental';
 import { colIndex } from '../../engine/pipeline';
 import { formatValue } from '../../engine/format';
 import { mText } from '../../engine/powerQueryM';
@@ -45,8 +45,11 @@ export async function locateSource(src: QuerySource): Promise<QuerySource | null
     if (f === undefined) f = (await pickWithInput({ accept: ext }))?.[0] ?? null;
     if (!f) return null;
     const { rememberFile } = await import('../../io/connectorSources');
-    rememberFile(f);
-    return { ...src, fileName: f.name };
+    // the query keeps its own key, so locating it again never takes over another query's file of the same name
+    const key = rememberFile(f, f.name === src.fileName ? src.fileKey : undefined);
+    const { fileKey: _old, ...rest } = src;
+    void _old;
+    return { ...rest, fileName: f.name, ...(key !== f.name ? { fileKey: key } : {}) };
   }
   if (src.kind === 'folder') {
     const { rememberFolder, folderName } = await import('../../io/sources');
@@ -79,7 +82,7 @@ function incrementalPlan(q: SavedQuery): { old: Frame; after: RowsAfter } | null
   const i = colIndex(old, q.incremental.column);
   if (i < 0) return null;
   const value = watermark(old, q.incremental.column);
-  return value === null ? null : { old, after: { column: q.incremental.column, value, isDate: ds.types[i] === 'date' } };
+  return value === null ? null : { old, after: { column: q.incremental.column, value, isDate: ds.types[i] === 'date', inclusive: true } };
 }
 
 /**
@@ -93,7 +96,7 @@ export async function loadQuery(q: SavedQuery): Promise<RunOutput> {
   const out = await runSavedQuery(q, runContext(), plan ? { after: plan.after } : {});
   if (out.error) throw new Error(`Step ${out.error.step + 1} failed: ${out.error.message}`);
   if (!out.frame.headers.length) throw new Error('The query returned no columns.');
-  const frame = plan ? appendRows(plan.old, out.frame) : out.frame;
+  const frame = plan ? appendRows(plan.old, out.frame, { column: plan.after.column, value: plan.after.value }) : out.frame;
   useStore.getState().loadQueryResult(q.id, frame.headers, frame.rows, frame.formats);
   if (q.incremental) {
     const last = watermark(frame, q.incremental.column);
@@ -102,7 +105,9 @@ export async function loadQuery(q: SavedQuery): Promise<RunOutput> {
   }
   if (!plan) return out;
   const was = typeof plan.after.value === 'number' && plan.after.isDate ? formatValue(plan.after.value, 'dd-mm-yyyy').text : String(plan.after.value);
-  return { ...out, frame, note: `Added ${out.frame.rows.length.toLocaleString()} new row${out.frame.rows.length === 1 ? '' : 's'} after ${plan.after.column} ${was}.` };
+  const added = frame.rows.length - plan.old.rows.length;
+  const newCols = frame.headers.length - plan.old.headers.length;
+  return { ...out, frame, note: `Added ${Math.max(0, added).toLocaleString()} new row${added === 1 ? '' : 's'} from ${plan.after.column} ${was} on${newCols > 0 ? `, and ${newCols} new column${newCols === 1 ? '' : 's'} (${frame.headers.slice(plan.old.headers.length).join(', ')}), blank on the earlier rows` : ''}. ${INCREMENTAL_LIMITS}${out.note ? ` ${out.note}` : ''}` };
 }
 
 /** Connections saved in a workbook from a file run only once the person trusts it. */
