@@ -25,12 +25,14 @@ import { VisualSkeleton, TableVisual, VisualBody, type BodyProps, type PointEven
 import { MapVisual } from './MapVisual';
 import { useBox, Note, Tip, useTip, type ExtraProps } from './extraParts';
 import { cx } from '../common';
+import { MEE_VISUAL_TYPES } from './meeVisualInfo';
+import { MeeVisualBody, MEE_HINT, MEE_TOTAL_ONLY } from './MeeVisuals';
 
 ChartJS.register(RadialLinearScale);
 
-export const EXTRA_TYPES: VisualType[] = ['filledMap', 'map', 'sankey', 'gantt', 'boxPlot', 'histogram', 'heatmap', 'bullet', 'radar', 'ribbon', 'keyInfluencers', 'qa'];
+export const EXTRA_TYPES: VisualType[] = ['filledMap', 'map', 'sankey', 'gantt', 'boxPlot', 'histogram', 'heatmap', 'bullet', 'radar', 'ribbon', 'keyInfluencers', 'qa', ...MEE_VISUAL_TYPES];
 /** New visuals that have no date drill-down (their axis is not a single category). */
-export const NO_DRILL: VisualType[] = ['filledMap', 'map', 'sankey', 'gantt', 'boxPlot', 'histogram', 'bullet', 'keyInfluencers', 'qa', 'python', 'rScript'];
+export const NO_DRILL: VisualType[] = ['filledMap', 'map', 'sankey', 'gantt', 'boxPlot', 'histogram', 'bullet', 'keyInfluencers', 'qa', 'python', 'rScript', ...MEE_VISUAL_TYPES];
 
 const plain = (f: FieldRef): FieldRef => ({ table: f.table, column: f.column, dateLevel: f.dateLevel });
 const num = (x: Value | undefined) => (typeof x === 'number' && Number.isFinite(x) ? x : null);
@@ -52,6 +54,7 @@ const HINT: Partial<Record<VisualType, string>> = {
   bullet: 'Add an actual value and a target.',
   radar: 'Add categories for the axis and one or more values.',
   ribbon: 'Add an X-axis (often a date), a legend to rank and a value.',
+  ...MEE_HINT,
 };
 
 function ExtraQueryVisual(props: BodyProps) {
@@ -65,7 +68,8 @@ function ExtraQueryVisual(props: BodyProps) {
   const fmts = q.values.map(f => model.fieldFormat(f) ?? (model.columnType(f) === 'date' ? 'dd-mmm-yyyy' : '#,##0.##'));
   const fmt = (x: Value, i = 0) => (x === null ? '' : formatValue(x, (v.type === 'gantt' ? undefined : v.format.numberFormat) || fmts[i]).text);
   if (showTable) return <TableVisual v={{ ...v, type: 'table' }} res={res} fmt={fmt} labels={[...q.category.map(c => model.fieldLabel(c)), ...(q.series ? [model.fieldLabel(q.series)] : []), ...q.values.map(f => model.fieldLabel(f))]} cross={cross} onCross={onCross} onPointMenu={onPointMenu} onHoverPoint={onHoverPoint} />;
-  if (!res.rows.length || (v.type !== 'bullet' && !res.rows.some(r => r.keys.length))) return <Note text={v.type === 'bullet' ? HINT.bullet! : 'No data for the current filters.'} />;
+  const totalOnly = v.type === 'bullet' || MEE_TOTAL_ONLY.includes(v.type);
+  if (!res.rows.length || (!totalOnly && !res.rows.some(r => r.keys.length))) return <Note text={totalOnly ? HINT[v.type] ?? 'Add a value.' : 'No data for the current filters.'} />;
   const p: ExtraProps = { v, res, fmt, cross, onCross, onPointMenu, onHoverPoint };
   let body: JSX.Element;
   switch (v.type) {
@@ -76,7 +80,7 @@ function ExtraQueryVisual(props: BodyProps) {
     case 'bullet': body = <BulletVisual {...p} />; break;
     case 'radar': body = <RadarVisual {...p} />; break;
     case 'ribbon': body = <RibbonVisual {...p} />; break;
-    default: body = <Note text="This visual can't be drawn." />;
+    default: body = MEE_VISUAL_TYPES.includes(v.type) ? <MeeVisualBody {...p} /> : <Note text="This visual can't be drawn." />;
   }
   return (
     <div className="relative h-full">

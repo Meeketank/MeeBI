@@ -26,7 +26,8 @@ export type DialogKind =
   | 'trainFormula'
   | 'maintenance'
   | 'security'
-  | 'excelTools';
+  | 'excelTools'
+  | 'meeLabs';
 
 export interface TraceArrow {
   from: { sid: string; r1: number; c1: number; r2: number; c2: number };

@@ -525,7 +525,10 @@ export type VisualType =
   | 'line' | 'area' | 'combo' | 'pie' | 'donut' | 'scatter' | 'waterfall' | 'funnel' | 'gauge'
   | 'table' | 'matrix' | 'slicer' | 'text' | 'treemap' | 'narrative' | 'kpi' | 'decomposition'
   | 'filledMap' | 'map' | 'sankey' | 'gantt' | 'boxPlot' | 'histogram' | 'heatmap' | 'bullet' | 'radar' | 'ribbon' | 'keyInfluencers' | 'qa' | 'button' | 'python' | 'rScript'
-  | 'percentBar' | 'stackedArea' | 'percentArea' | 'comboStacked' | 'goals' | 'image' | 'shape';
+  | 'percentBar' | 'stackedArea' | 'percentArea' | 'comboStacked' | 'goals' | 'image' | 'shape'
+  // MeeVisuals
+  | 'dial' | 'wordCloud' | 'tornado' | 'sunburst' | 'chord' | 'candlestick' | 'calendar' | 'pareto' | 'controlChart'
+  | 'dumbbell' | 'lollipop' | 'radialBar' | 'waffle' | 'liquid' | 'marimekko' | 'slope' | 'bubbles';
 
 /** What a button does when it is clicked (Ctrl+click while editing the report). */
 export interface ButtonAction {

@@ -5,8 +5,8 @@ import { assignment, cChart, centreOfGravity, decisionTable, eoq, factorRating, 
 import { grid, isBlank, liveRows, matrix, maybe, mk, need, rowNames, str, toNumber } from './grid';
 import type { LabCell, LabModule, LabResult, LabValues } from './types';
 
-export const fmt = (x: number, dp = 4) => (Number.isFinite(x) ? Number(x.toFixed(dp)).toLocaleString('en-US', { maximumFractionDigits: dp }) : '—');
-const pct = (x: number, dp = 1) => (Number.isFinite(x) ? `${Number((x * 100).toFixed(dp))}%` : '—');
+export const fmt = (x: number, dp = 4) => (Number.isFinite(x) ? Number(x.toFixed(dp)).toLocaleString('en-US', { maximumFractionDigits: dp }) : 'n/a');
+const pct = (x: number, dp = 1) => (Number.isFinite(x) ? `${Number((x * 100).toFixed(dp))}%` : 'n/a');
 const r4 = (x: number): LabCell => (Number.isFinite(x) ? Number(x.toFixed(4)) : null);
 const listOf = (s: string) => s.split(/[,;\s]+/).map(x => x.trim()).filter(Boolean);
 const is = (k: string, ...vals: string[]) => (v: LabValues) => vals.includes(str(v, k));

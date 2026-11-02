@@ -7,6 +7,7 @@ import {
   BarChart3, BarChartHorizontal, LineChart, AreaChart, PieChart, Donut, ScatterChart, Gauge, Table2, LayoutGrid, SlidersHorizontal, Type, Hash,
   Layers, Rows, LayoutDashboard, ScrollText, Lightbulb, Target, Network, Globe, MapPin, Workflow, GanttChart, CandlestickChart, BarChart, Grid3x3,
   Radar, Waves, HelpCircle, AlignStartVertical, MousePointerClick, Code2, Sigma, Image as ImageIcon, Shapes,
+  Cloud, ArrowLeftRight, Sun, Disc, CalendarDays, Activity, GripHorizontal, Pin, Orbit, Droplet, LayoutPanelLeft, Spline, Atom,
 } from 'lucide-react';
 import type { FieldRef, Visual, VisualType } from '../../engine/types';
 import type { ColType } from '../../engine/model';
@@ -14,6 +15,7 @@ import { VISUAL_LABEL, wellsFor, TOOLTIP_TYPES } from './visualData';
 import { PLAY_TYPES } from '../../engine/reportOps';
 import { defaultFieldFor } from '../fields';
 import { cx } from '../common';
+import { MEE_VISUALS, MEE_VISUAL_TYPES } from './meeVisualInfo';
 
 export const VISUAL_ICON: Record<VisualType, ReactNode> = {
   card: <Hash className="h-4 w-4" />, kpi: <Target className="h-4 w-4" />, multiCard: <Rows className="h-4 w-4" />, gauge: <Gauge className="h-4 w-4" />,
@@ -33,6 +35,12 @@ export const VISUAL_ICON: Record<VisualType, ReactNode> = {
   narrative: <ScrollText className="h-4 w-4" />, python: <Code2 className="h-4 w-4 text-sky-600" />, rScript: <Sigma className="h-4 w-4 text-slate-500" />,
   text: <Type className="h-4 w-4" />, button: <MousePointerClick className="h-4 w-4" />,
   image: <ImageIcon className="h-4 w-4" />, shape: <Shapes className="h-4 w-4" />,
+  dial: <Gauge className="h-4 w-4 text-violet-600" />, wordCloud: <Cloud className="h-4 w-4 text-violet-600" />, tornado: <ArrowLeftRight className="h-4 w-4 text-violet-600" />,
+  sunburst: <Sun className="h-4 w-4 text-violet-600" />, chord: <Disc className="h-4 w-4 text-violet-600" />, candlestick: <CandlestickChart className="h-4 w-4 text-violet-600" />,
+  calendar: <CalendarDays className="h-4 w-4 text-violet-600" />, pareto: <BarChart3 className="h-4 w-4 text-violet-600" />, controlChart: <Activity className="h-4 w-4 text-violet-600" />,
+  dumbbell: <GripHorizontal className="h-4 w-4 text-violet-600" />, lollipop: <Pin className="h-4 w-4 text-violet-600" />, radialBar: <Orbit className="h-4 w-4 text-violet-600" />,
+  waffle: <Grid3x3 className="h-4 w-4 text-violet-600" />, liquid: <Droplet className="h-4 w-4 text-violet-600" />, marimekko: <LayoutPanelLeft className="h-4 w-4 text-violet-600" />,
+  slope: <Spline className="h-4 w-4 text-violet-600" />, bubbles: <Atom className="h-4 w-4 text-violet-600" />,
 };
 
 export const GALLERY: { name: string; types: VisualType[] }[] = [
@@ -45,6 +53,7 @@ export const GALLERY: { name: string; types: VisualType[] }[] = [
   { name: 'Distribution & flow', types: ['scatter', 'boxPlot', 'bullet', 'radar', 'sankey', 'gantt'] },
   { name: 'AI visuals', types: ['keyInfluencers', 'decomposition', 'qa', 'narrative'] },
   { name: 'Scripts & elements', types: ['text', 'button', 'image', 'shape', 'python', 'rScript'] },
+  { name: 'MeeVisuals (free custom visuals)', types: MEE_VISUAL_TYPES },
 ];
 
 /** Drag data of a gallery tile. */
@@ -149,6 +158,7 @@ const VISUAL_WORDS: Partial<Record<VisualType, string>> = {
   matrix: 'pivot crosstab', slicer: 'filter dropdown list', map: 'geo location city country bubble', filledMap: 'geo choropleth country state region',
   line: 'trend time', area: 'trend time', scatter: 'xy correlation bubble', gauge: 'dial meter target', funnel: 'pipeline stages',
   treemap: 'hierarchy boxes', waterfall: 'bridge change', combo: 'line and column dual axis', ribbon: 'rank',
+  ...Object.fromEntries(MEE_VISUALS.map(m => [m.type, `${m.name} ${m.classic} ${m.words} custom visual`])),
 };
 
 export function matchVisuals(q: string): VisualType[] {

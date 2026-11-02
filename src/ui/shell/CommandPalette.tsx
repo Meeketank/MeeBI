@@ -7,8 +7,11 @@ import {
   Search, Sheet as SheetIcon, Database, LayoutGrid, BarChart3, Wand2, Lightbulb, Stethoscope, Bell, MessageSquare, History, Printer, Download, Save,
   FolderOpen, Upload, Plus, Sparkles, Keyboard, Code2, Play, Layers, Table2, FunctionSquare, RefreshCw, Filter, Snowflake, Eye, ArrowRight, Calculator,
   Globe, ClipboardPaste, SigmaSquare, Combine, TrendingUp, Lock, FileText, BookOpenText, Network, Camera, Link,
-  FileCheck2,
+  FileCheck2, FlaskConical, Gauge,
 } from 'lucide-react';
+import { LAB_MODULES, LAB_GROUPS } from '../../engine/labs';
+import { MEE_VISUALS } from '../report/meeVisualInfo';
+import { ADD_VISUAL_EVENT, type AddVisualDetail } from '../report/visualGallery';
 import { getRecentsUrl } from '../../io/persist';
 import { isDesktop } from '../../desktop';
 import { useStore } from '../../store/store';
@@ -100,6 +103,9 @@ function buildCommands(): Command[] {
     { id: 'comments', group: 'Sheet', label: 'Show comments', hint: 'assigned to you, @mentions, resolve and reopen', icon: <MessageSquare className={ic} />, keywords: 'threaded comments mention assign assigned task resolve reopen review', run: () => { s.setView('sheet'); ui.open('comments'); } },
     { id: 'new', group: 'File', label: 'New workbook', icon: <Plus className={ic} />, run: () => s.newWorkbook() },
     { id: 'sample', group: 'File', label: 'Open the sample workbook', icon: <Sparkles className={ic} />, run: () => openSample() },
+    { id: 'meeLabs', group: 'MeeLabs', label: 'MeeLabs: free add-ins', hint: 'QM models, statistics tests, QR codes, mail merge, custom visuals', icon: <FlaskConical className={ic} />, keywords: 'add-ins addins plugins plug-ins extensions qm quantitative methods operations research toolpak analysis custom visuals free', run: () => ui.open('meeLabs') },
+    ...LAB_MODULES.map(m => ({ id: `lab:${m.id}`, group: 'MeeLabs', label: `${m.name}: ${m.classic}`, hint: `${LAB_GROUPS.find(g => g.id === m.group)!.name} · ${m.blurb}`, icon: <FlaskConical className={ic} />, keywords: `${m.words} add-in plugin`, run: () => ui.open('meeLabs', { lab: m.id }) })),
+    ...MEE_VISUALS.map(v => ({ id: `meeVisual:${v.type}`, group: 'MeeLabs', label: `Add ${v.name}: ${v.classic}`, hint: v.text, icon: <Gauge className={ic} />, keywords: `${v.words} visual chart custom visual report dashboard`, run: () => { s.setView('report'); setTimeout(() => window.dispatchEvent(new CustomEvent<AddVisualDetail>(ADD_VISUAL_EVENT, { detail: { type: v.type } })), 120); } })),
     { id: 'daxEnglish', group: 'Data', label: 'Write DAX from English', hint: 'measures, new columns and pivots from your own words, typos and all', keywords: 'dax measure formula english plain words calculated column pivot query generate write auto', icon: <Sparkles className={ic} />, run: () => ui.open('daxEnglish') },
     { id: 'pdfData', group: 'Data', label: 'Get data from PDF', hint: 'find the tables in a PDF and load one', icon: <FileText className={ic} />, keywords: 'pdf import extract table statement invoice text layer', run: () => ui.open('getData', { view: 'pdf' }) },
     { id: 'paginated', group: 'File', label: 'Paginated report: print a table or matrix as pages', hint: 'groups, subtotals, page numbers', icon: <BookOpenText className={ic} />, keywords: 'report builder print pdf pages subtotal group header footer matrix', run: () => ui.open('paginated') },
