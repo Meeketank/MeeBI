@@ -264,11 +264,34 @@ export async function saveWorkbookFile(opts: { encrypt?: boolean } = {}) {
   toast(`Downloaded ${name}. Open it later with File > Open.`, 'success');
 }
 
+/** What a big table (held in the query engine) keeps out of a file made from the sheets. */
+export function bigTableGaps(wb: { tables: { name: string; big?: { rows: number } }[]; sheets: unknown[] }, rowsOnSheet: (name: string) => number): string[] {
+  return wb.tables.filter(t => t.big && t.big.rows > rowsOnSheet(t.name)).map(t => `${t.name} has ${t.big!.rows.toLocaleString('en-US')} rows; the file gets the ${rowsOnSheet(t.name).toLocaleString('en-US')} on its sheet${t.big!.rows > 1_048_575 ? ' (Excel holds at most 1,048,576 rows a sheet)' : ''}. Export the table itself as CSV or Parquet for every row.`);
+}
+
+/** Before saving to a format that keeps less (.xls, .ods): say what will be lost and ask. */
+async function confirmLosses(format: string): Promise<boolean> {
+  const { wb } = useStore.getState();
+  const charts = wb.sheets.reduce((n, sh) => n + (sh.charts?.length ?? 0), 0);
+  const conds = wb.sheets.reduce((n, sh) => n + (sh.condFormats?.length ?? 0), 0);
+  const lost = [
+    charts && `${charts} chart${charts === 1 ? '' : 's'}`,
+    wb.pivots.length && `${wb.pivots.length} pivot table${wb.pivots.length === 1 ? '' : 's'} (kept as values)`,
+    conds && `${conds} conditional format${conds === 1 ? '' : 's'}`,
+    wb.reports.length && `${wb.reports.length} report page${wb.reports.length === 1 ? '' : 's'}`,
+  ].filter(Boolean) as string[];
+  if (!lost.length) return true;
+  const { askConfirm } = await import('../ask');
+  return askConfirm(`Save as ${format}?`, `${format} cannot hold ${lost.join(', ')}. The file gets values and simple formulas only. Save as .xlsx to keep everything.`, { okLabel: `Save as ${format}` });
+}
+
 export async function exportXlsxFile() {
   const { wb, engine, toast } = useStore.getState();
   try {
     toast('Preparing Excel file…', 'info');
+    const report = { cutCells: 0 };
     const blob = await exportXlsx(wb, engine, {
+      report,
       chartImage: ch => {
         try { return chartToPng(ch, dataForChart(readerFor(wb, engine, ch.source.sheetId), ch), ch.w, ch.h); } catch { return null; }
       },
@@ -276,6 +299,12 @@ export async function exportXlsxFile() {
       objectImage: (o, sheet) => objectToPng(o, sheet),
     });
     downloadBlob(blob, `${safeName(wb.name)}.${wb.vbaProject ? 'xlsm' : 'xlsx'}`);
+    const sheetRows = (name: string) => { const t = wb.tables.find(x => x.name === name); return t ? Math.max(0, t.endRow - t.headerRow) : 0; };
+    const notes = [
+      report.cutCells ? `${report.cutCells} cell${report.cutCells === 1 ? ' was' : 's were'} longer than Excel's 32,767 characters and ${report.cutCells === 1 ? 'was' : 'were'} cut to fit.` : '',
+      ...bigTableGaps(wb, sheetRows),
+    ].filter(Boolean);
+    if (notes.length) toast(notes.join(' '), 'info', undefined, 12_000);
   } catch (e) {
     console.error(e);
     toast(`Excel export failed: ${(e as Error).message}`, 'error');
@@ -284,6 +313,7 @@ export async function exportXlsxFile() {
 
 /** Excel 97-2003 (.xls): values, formulas, number formats, merges and widths. */
 export async function exportXlsFile() {
+  if (!(await confirmLosses('.xls'))) return;
   const { wb, engine, toast } = useStore.getState();
   try {
     const bytes = await exportXls(wb, (sh, r, c) => { const v = engine.getValue(sh.id, r, c); return isError(v) ? v.code : v; }, (sh, r, c, raw) => structToA1(raw, wb, engine, sh, r, c));
@@ -296,6 +326,7 @@ export async function exportXlsFile() {
 
 /** OpenDocument spreadsheet (.ods) for LibreOffice and others: values, simple formulas, basic styles, every sheet. */
 export async function exportOdsFile() {
+  if (!(await confirmLosses('.ods'))) return;
   const { wb, engine, toast } = useStore.getState();
   try {
     const { exportOds } = await import('../../io/ods');
@@ -380,7 +411,8 @@ export function exportPowerBiFile(reportId?: string) {
 export function exportCsvFile() {
   const { wb, engine, activeSheetId } = useStore.getState();
   const sheet = wb.sheets.find(s => s.id === activeSheetId)!;
-  const { csv, guarded } = exportCsvReport(sheet, engine);
+  const { csv, guarded, skipped } = exportCsvReport(sheet, engine);
+  if (skipped) useStore.getState().toast(`${skipped.toLocaleString()} hidden or filtered-out row${skipped === 1 ? ' was' : 's were'} left out of the CSV, as on screen. Show all rows first to export everything.`, 'info', undefined, 9000);
   downloadBlob(new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' }), `${safeName(wb.name)} - ${safeName(sheet.name)}.csv`);
   if (guarded) useStore.getState().toast(`${guarded.toLocaleString()} cell${guarded === 1 ? '' : 's'} starting with = + - or @ got a leading ' so Excel and other apps show ${guarded === 1 ? 'it' : 'them'} as text instead of running ${guarded === 1 ? 'it' : 'them'} as a formula.`, 'info', { label: 'Change', run: () => useUi.getState().open('security') }, 9000);
 }

@@ -735,7 +735,14 @@ export function ReportView() {
                 onDragOver={e => { if (presenting || !e.dataTransfer.types.includes(VISUAL_MOVE_DND)) return; e.preventDefault(); e.dataTransfer.dropEffect = e.ctrlKey || e.altKey ? 'copy' : 'move'; if (dropTab !== p.id) setDropTab(p.id); }}
                 onDragLeave={() => setDropTab(t => (t === p.id ? null : t))}
                 onDrop={e => { const id = e.dataTransfer.getData(VISUAL_MOVE_DND); setDropTab(null); if (!id || presenting) return; e.preventDefault(); if (e.ctrlKey || e.altKey) s().copyVisualToPage(id, p.id); else if (p.id !== page.id) s().moveVisualToPage(id, p.id); }}
-                onClick={e => pickPage(e, p.id)} onContextMenu={e => { if (presenting) return; e.preventDefault(); if (!e.shiftKey && !e.ctrlKey && (!picked.includes(p.id) || picked.length >= report.pages.length)) setPickedPages([]); setPageMenu({ x: e.clientX, y: e.clientY, id: p.id }); }}
+                onClick={e => {
+                  // on a touch screen there is no double-click (it zooms) and iPhones send no long-press menu:
+                  // tapping the page already open shows its menu (Rename, Duplicate, Delete …)
+                  if (!presenting && p.id === page.id && !e.shiftKey && !e.ctrlKey && window.matchMedia?.('(pointer: coarse)').matches) {
+                    const r = e.currentTarget.getBoundingClientRect(); setPageMenu({ x: r.left, y: r.bottom, id: p.id }); return;
+                  }
+                  pickPage(e, p.id);
+                }} onContextMenu={e => { if (presenting) return; e.preventDefault(); if (!e.shiftKey && !e.ctrlKey && (!picked.includes(p.id) || picked.length >= report.pages.length)) setPickedPages([]); setPageMenu({ x: e.clientX, y: e.clientY, id: p.id }); }}
                 onDoubleClick={async () => { if (presenting) return; const n = await askText('Page name', p.name); if (n?.trim()) s().updateReport(report.id, r => ({ ...r, pages: r.pages.map(x => (x.id === p.id ? { ...x, name: n.trim() } : x)) }), 'Rename page'); }}
                 title={p.tooltip ? 'Tooltip page' : p.drillThrough ? 'Drill-through page' : p.hidden ? 'Hidden when presenting' : presenting ? undefined : 'Shift-click or Ctrl-click to pick several pages; Delete removes the picked pages'}
                 className={cx('flex shrink-0 items-center gap-1.5 whitespace-nowrap border-r px-4 text-[13px]', p.id === page.id ? 'font-semibold' : 'opacity-80 hover:opacity-100')}

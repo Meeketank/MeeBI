@@ -29,6 +29,8 @@ import { applyAnalytics, addTrendAndForecast, clusterLabels } from './analytics'
 import { useBigVisualQuery, useBigTotals } from './bigVisual';
 import { bigColumnTotals, bigTotalsVersion } from '../../engine/bigStats';
 
+const coarsePointer = () => { try { return !!window.matchMedia?.('(pointer: coarse)').matches; } catch { return false; } };
+
 /** A slicer reads up to this many values, and lists this many at a time (the rest are found by searching). */
 const SLICER_MAX = 100_000, SLICER_LIST = 500;
 
@@ -451,7 +453,8 @@ function ChartVisual({ v, res, hl, lines, fmt, compact, cross, onCross, onPointM
     indexAxis: horizontal ? 'y' : 'x',
     // leave room for value labels outside the bars
     layout: { padding: v.format.showLabels ? (horizontal ? { right: 44 } : { top: 16 }) : 0 },
-    interaction: { mode: v.type === 'line' || isArea ? 'index' : 'nearest', intersect: v.type !== 'line' && !isArea },
+    // a finger cannot hover or hit a small point exactly: on touch screens the nearest point answers a tap
+    interaction: { mode: v.type === 'line' || isArea ? 'index' : 'nearest', intersect: v.type !== 'line' && !isArea && !coarsePointer() },
     onClick: (e, els) => { const ne = e.native as MouseEvent | null; onClick(els.length ? els[0].index : null, !!(ne && (ne.ctrlKey || ne.metaKey))); },
     onHover: (e, els) => { const t = e.native?.target as HTMLElement | undefined; if (t) t.style.cursor = els.length && v.category.length ? 'pointer' : 'default'; hover(els.length ? els[0].index : null, e.native as MouseEvent); },
     plugins: {

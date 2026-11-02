@@ -82,7 +82,7 @@ function ExtraQueryVisual(props: BodyProps) {
     <div className="relative h-full">
       {pending && <div className="pointer-events-none absolute inset-x-0 top-0 z-10 h-0.5 overflow-hidden"><div className="mb-progress h-full w-1/3 bg-blue-500/70" /></div>}
       {body}
-      {res.truncated && <div className="absolute bottom-0 left-3 text-[10px] text-amber-700">Showing the first groups only. Add a filter or Top N.</div>}
+      {res.truncated && <div role="note" className="absolute bottom-0 left-3 text-[10px] text-amber-700">Showing the first groups only. Add a filter or Top N.</div>}
     </div>
   );
 }
@@ -465,7 +465,7 @@ function GanttVisual({ v, res, fmt, cross, onCross, onPointMenu, onHoverPoint }:
           );
         })}
       </svg>
-      {tasks.length > shown.length && <div className="px-2 text-[10px]" style={{ color: theme.muted }}>Showing the first {shown.length} of {tasks.length.toLocaleString()} tasks.</div>}
+      {tasks.length > shown.length && <div role="note" className="px-2 text-[10px]" style={{ color: theme.muted }}>Showing the first {shown.length} of {tasks.length.toLocaleString()} tasks.</div>}
       <Tip tip={tip} />
     </div>
   );
