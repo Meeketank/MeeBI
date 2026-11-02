@@ -135,7 +135,7 @@ export function typeKernelGrid(g: KernelGrid, orders: ('dmy' | 'mdy')[], headerR
     for (let i = 0; i < col.codes.length; i++) { const x = col.codes[i]; if (x < NUMBER) counts[x]++; }
     const votes = new Map<string, number>();
     const out = col.strings.map((raw, i) => {
-      const p = parseInput(raw, orders[c] ?? orders[0] ?? 'dmy');
+      const p = parseInput(raw, orders[c] ?? orders[0] ?? 'dmy', '', { codes: true });
       if (p.format && counts[i]) votes.set(p.format, (votes.get(p.format) ?? 0) + counts[i]);
       // keep leading-zero codes (e.g. 00123, phone numbers) as text
       if (typeof p.value === 'number' && /^0\d/.test(raw.trim()) && !/[.,/-]/.test(raw)) return raw.trim();

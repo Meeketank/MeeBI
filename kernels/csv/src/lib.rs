@@ -121,6 +121,9 @@ pub fn plain_number(cell: &[u8]) -> Option<f64> {
         if i == frac { return None; }
     }
     if i != s.len() { return None; }
+    // more than 15 digits before the point is an ID (card, order, tracking number): a number would lose
+    // its last digits, so it stays text, every digit kept (the app's LONG_DIGITS)
+    if s[int_start..].iter().take_while(|c| c.is_ascii_digit()).count() > 15 { return None; }
     // "0123" stays text in the app (a code or phone number); "0.5" and "-05" are numbers
     if s.len() >= 2 && s[0] == b'0' && s[1].is_ascii_digit() && !dot && !cell.iter().any(|&c| c == b',' || c == b'/' || c == b'-') {
         return None;
@@ -278,6 +281,8 @@ mod tests {
         assert_eq!(plain_number(b"00123"), None);
         assert_eq!(plain_number(b"1,234"), None);
         assert_eq!(plain_number(b"1e5"), None);
+        assert_eq!(plain_number(b"1234567890123456789"), None);
+        assert_eq!(plain_number(b"123456789012345"), Some(123456789012345.0));
         assert_eq!(plain_number(b"."), None);
         assert_eq!(plain_number(b"5."), None);
         assert_eq!(plain_number(b""), None);

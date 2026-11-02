@@ -35,7 +35,8 @@ async function tx<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBReq
 export interface RecentEntry { id: string; name: string; savedAt: number; sheets: number; tables: number; reports: number; pinned?: boolean }
 
 /** How many workbooks the recent list keeps (pinned ones are always kept on top of this). */
-export const RECENT_LIMIT = 30;
+// generous: a workbook pushed off the list can no longer be found from it (its data stays stored)
+export const RECENT_LIMIT = 500;
 
 // small helpers for other local stores (backups, saved file handles) that share this database
 export const idbGet = <T>(key: string) => tx<T | undefined>('readonly', s => s.get(key) as IDBRequest<T | undefined>);

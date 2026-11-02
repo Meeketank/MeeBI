@@ -10,13 +10,13 @@ import { newId } from '../../engine/address';
 import { mergeImport, type ImportResult } from '../../io/importer';
 import { checkFormulas, withFormulaCheck, headline, attention } from '../../io/compat';
 import { importFileInBackground, ImportCancelled } from '../../io/importAsync';
-import { workbookFromFile, workbookToBlob, PasswordNeeded } from '../../io/persist';
+import { workbookFromFile, workbookToBlob, PasswordNeeded, loadLocal } from '../../io/persist';
 import { exportXlsx, exportCsvReport, downloadBlob, structToA1 } from '../../io/exporter';
 import { exportXls } from '../../io/xlsxExtras';
 import { desktop } from '../../desktop';
 import { sampleWorkbook } from '../../io/sample';
 import { markFromFile, activeContent, useTrust } from '../../security/trust';
-import { askPassword } from '../ask';
+import { askPassword, askConfirm } from '../ask';
 import { buildPowerBiProject } from '../../io/powerbi';
 import { makeZip } from '../../io/zip';
 import { PALETTE } from '../report/visualData';
@@ -80,6 +80,27 @@ export async function readWorkbookFile(file: Blob & { name?: string }): Promise<
   }
 }
 
+/**
+ * A spreadsheet file is unpacked whole into memory (an .xlsx is about ten times bigger unpacked).
+ * When that is more than this device can comfortably give a tab, say so before trying: a CSV of the
+ * same data opens as a big table, which never loads every row.
+ */
+export async function roomForWorkbook(file: File): Promise<boolean> {
+  if (!/\.(xlsx|xlsm|xls|ods)$/i.test(file.name)) return true;
+  const gb = (navigator as unknown as { deviceMemory?: number }).deviceMemory ?? (/Mobi|Android|iPhone|iPad/i.test(navigator.userAgent) ? 2 : 8);
+  const unpacked = file.size * (/\.xls$/i.test(file.name) ? 3 : 10);
+  if (unpacked < gb * 1e9 * 0.25) return true;
+  return askConfirm('This file may be too big for this device', `${file.name} is ${(file.size / 1e6).toFixed(0)} MB, about ${(unpacked / 1e9).toFixed(1)} GB once unpacked. The browser may run out of memory and close the tab. For data this size, save the sheet as CSV in Excel and open the CSV: MeeBI then keeps it as a big table and queries it without loading every row.`, { okLabel: 'Try anyway' });
+}
+
+/** After another workbook replaced the open one: say where the previous one is, with a way back. */
+function offerWayBack(previous: { id: string; name: string }) {
+  useStore.getState().toast(`"${previous.name}" was saved on this device and is in Recents.`, 'info', {
+    label: 'Go back to it',
+    run: () => { void loadLocal(previous.id).then(w => { if (w) useStore.getState().openWorkbook(w); }); },
+  }, 9000);
+}
+
 export async function openFile(file: File) {
   const s = useStore.getState();
   try {
@@ -91,7 +112,10 @@ export async function openFile(file: File) {
       const { wb, note } = opened;
       // code and connections that came with the file stay off until the person trusts it
       markFromFile(wb);
+      const previous = s.started && s.wb.id !== wb.id ? { id: s.wb.id, name: s.wb.name } : null;
+      if (previous) await s.flushSave();
       s.openWorkbook(wb, note);
+      if (previous) offerWayBack(previous);
       if (activeContent(wb).length && useTrust.getState().restricted) s.toast('This workbook has macros, Python, automations or web connections. They stay off until you trust it (see the bar at the top).', 'info', undefined, 9000);
       return;
     }
@@ -107,6 +131,7 @@ export async function openFile(file: File) {
       return;
     }
     if (openInBigData(file, true)) return;
+    if (!(await roomForWorkbook(file))) return;
     // a file that takes more than a moment gets the loading screen, with how far along it is
     const ui = useUi.getState();
     const big = file.size > 300_000;
@@ -125,7 +150,11 @@ export async function openFile(file: File) {
     if (big) { ui.setLoading({ done: 0.92, stage: `Setting up ${res.sheets.length > 1 ? `${res.sheets.length} sheets` : 'the sheet'}` }); await nextFrame(); }
     const base = createWorkbook(file.name.replace(/\.[^.]+$/, ''));
     const wb = mergeImport(base, res, true);
+    const previous = s.started ? { id: s.wb.id, name: s.wb.name } : null;
+    // the open workbook is written to this device first, so opening a file never loses it
+    if (previous) await s.flushSave();
     s.openWorkbook(wb);
+    if (previous) offerWayBack(previous);
     if (big) { ui.setLoading({ done: 0.97, stage: 'Tidying headings, formats and widths' }); await nextFrame(); }
     // self-formatting: tidy each imported sheet (empty rows on top, header, formats, widths)
     const tidied = wb.sheets.filter(sh => !wb.pivots.some(p => p.place?.sheetId === sh.id)).map(sh => useStore.getState().autoFormat(sh.id)).filter(c => c.length);
@@ -175,6 +204,7 @@ export async function importIntoWorkbook(file?: File) {
   const f = file ?? (await pickFile(SPREADSHEET_ACCEPT));
   if (!f) return;
   if (openInBigData(f, false)) return;
+  if (!(await roomForWorkbook(f))) return;
   const s = useStore.getState();
   const ui = useUi.getState();
   const big = f.size > 300_000;

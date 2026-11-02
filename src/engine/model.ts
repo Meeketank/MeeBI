@@ -39,7 +39,14 @@ export interface Dataset {
   colIndex: Map<string, number>;
   /** columns whose values were read as another type than the sheet stored them in (see infer.ts), with why */
   inferred?: (InferredColumn | undefined)[];
+  /** when rows inside the table were left out (subtotal lines): the table row (0 = first data row) of each record */
+  rowMap?: number[];
+  /** table rows left out of the records, with why (0 = first data row) */
+  skipped?: { row: number; why: string }[];
 }
+
+/** The sheet row of record i of a dataset. */
+export const sheetRowOf = (ds: Dataset, i: number) => ds.table.headerRow + 1 + (ds.rowMap ? ds.rowMap[i] ?? i : i);
 
 /** Category keys per dataset (a dataset is rebuilt whenever its data changes, which drops these). */
 const keyCache = new WeakMap<Dataset, Map<string, { codes: Int32Array; keys: CatKey[]; rowKeys: CatKey[] }>>();
@@ -284,9 +291,21 @@ export class Model {
     // totals line) are not records: charts, cards and counts leave them out instead of showing a "(Blank)" group
     const kept = t.big ? n : recordRows(info.sheet.rows, t, cols, types);
     if (kept < n) for (let k = 0; k < cols.length; k++) { cols[k] = cols[k].slice(0, kept); const inf = inferred?.[k]; if (inf?.raw) inferred![k] = { ...inf, raw: inf.raw.slice(0, kept) }; }
+    // subtotal lines inside the data (East Total, then the West rows …): their figures are the rows
+    // above added up, so counting them as records would add every amount twice
+    const subs = t.big ? [] : subtotalRows(cols, types, kept);
+    let rowMap: number[] | undefined, rowCount = kept;
+    if (subs.length) {
+      const drop = new Set(subs);
+      rowMap = [];
+      for (let i = 0; i < kept; i++) if (!drop.has(i)) rowMap.push(i);
+      const pick = (xs: Value[]) => rowMap!.map(i => xs[i]);
+      for (let k = 0; k < cols.length; k++) { cols[k] = pick(cols[k]); const inf = inferred?.[k]; if (inf?.raw) inferred![k] = { ...inf, raw: pick(inf.raw) }; }
+      rowCount = rowMap.length;
+    }
     const colIndex = new Map<string, number>();
     info.headers.forEach((h, i) => { colIndex.set(h.toLowerCase(), i); if (!colIndex.has(h.trim().toLowerCase())) colIndex.set(h.trim().toLowerCase(), i); });
-    const ds: Dataset = { table: t, headers: info.headers, cols, types, formats, rowCount: kept, colIndex, ...(inferred ? { inferred } : {}) };
+    const ds: Dataset = { table: t, headers: info.headers, cols, types, formats, rowCount, colIndex, ...(inferred ? { inferred } : {}), ...(rowMap ? { rowMap, skipped: subs.map(row => ({ row, why: 'subtotal line: its figures add up the rows above it' })) } : {}) };
     this.cache.set(tableId, { gen: this.engine.dataGeneration, wb: this.wb, ds });
     return ds;
   }
@@ -1538,6 +1557,52 @@ const blankValue = (v: Value) => v === null || v === undefined || v === '' || (t
  * last one is a totals line: no text but a "Total" label, and its numbers are the sum or average of the
  * column above.
  */
+/**
+ * Lines inside the records that add up the rows above them: a subtotal after each group, or a grand
+ * total line. A line counts when each of its figures equals its column added up over the rows since
+ * the last such line (or over every record so far, for a grand total), with at least two rows in the
+ * run, and something else says it is a total: two or more figures agree, a text cell says "total",
+ * or a text column is left blank on it while the records fill it.
+ */
+export function subtotalRows(cols: Value[][], types: string[], n: number): number[] {
+  const numCols = types.map((t, k) => (t === 'number' ? k : -1)).filter(k => k >= 0);
+  const textCols = types.map((t, k) => (t === 'text' ? k : -1)).filter(k => k >= 0);
+  if (!numCols.length || n < 4) return [];
+  const out: number[] = [];
+  const near = (a: number, b: number) => Math.abs(a - b) <= Math.max(1e-9, Math.abs(a) * 1e-9);
+  const blankAt = (k: number, j: number) => cols[k][j] === null || cols[k][j] === '';
+  // running sums since the last subtotal (run) and over every record so far (all), kept as rows go by: one pass
+  const run = new Float64Array(numCols.length), all = new Float64Array(numCols.length);
+  const runFilled = textCols.map(() => true), allFilled = textCols.map(() => true);
+  let runRows = 0, allRows = 0;
+  for (let i = 0; i < n; i++) {
+    const figs = numCols.map((k, x) => (typeof cols[k][i] === 'number' ? x : -1)).filter(x => x >= 0);
+    let hit = false;
+    if (i >= 2 && figs.length) {
+      const ranges: [Float64Array, number, boolean[]][] = [[run, runRows, runFilled]];
+      if (out.length) ranges.push([all, allRows, allFilled]);
+      for (const [sums, rows, filled] of ranges) {
+        if (rows < 2) continue;
+        if (!figs.every(x => near(sums[x], cols[numCols[x]][i] as number))) continue;
+        const word = textCols.some(k => typeof cols[k][i] === 'string' && /\b(sub)?totals?\b/i.test(cols[k][i] as string));
+        const gap = textCols.some((k, t) => blankAt(k, i) && filled[t]);
+        // a record with every label filled in and no "total" word is a record, even when its figures add up
+        const blankLabel = !textCols.length || textCols.some(k => blankAt(k, i));
+        if ((figs.length >= 2 && blankLabel) || word || gap) { hit = true; break; }
+      }
+    }
+    if (hit) {
+      out.push(i);
+      run.fill(0); runRows = 0; runFilled.fill(true);
+      continue;
+    }
+    numCols.forEach((k, x) => { const v = cols[k][i]; if (typeof v === 'number') { run[x] += v; all[x] += v; } });
+    textCols.forEach((k, t) => { if (blankAt(k, i)) { runFilled[t] = false; allFilled[t] = false; } });
+    runRows++; allRows++;
+  }
+  return out;
+}
+
 export function recordRows(rows: unknown[][], t: Table, cols: Value[][], types: string[]): number {
   let n = cols[0]?.length ?? 0;
   const raw = (i: number, k: number) => rows[t.headerRow + 1 + i]?.[t.c1 + k];

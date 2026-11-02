@@ -277,6 +277,8 @@ export function profileColumn(name: string, index: number, type: ColType, col: V
   const idName = ID_NAME.test(n) || ID_INSIDE.test(name);
   if (idName && (unique || distinct >= filled * 0.5 || type !== 'number' || !/amount|qty|count|total/i.test(n))) {
     if (!(type === 'number' && !unique && distinct < 50 && distinct < filled * 0.8)) return say('id', 'an identifier, used to count but never added up');
+    // a code that repeats (Customer ID on each order, Store No): something to group by and count, never to add up
+    if (type === 'number' && allInts && !/amount|qty|count|total/i.test(n)) return say(distinct <= 30 ? 'category' : 'entity', `a code with ${distinct} different values, used to group and count, never added up`, { useful: distinct <= 30 ? 20 : 10 });
   }
 
   if (type === 'date') {

@@ -22,7 +22,9 @@ describe('Reading CSV files', () => {
     const grid = [['Item', 'Price', 'Qty'], ['Pens', '1.234,50', '3'], ['Ink', '12,5', '4'], ['Pads', '€ 7,25', '1']];
     expect(detectDecimalComma(grid, ';')).toBe(true);
     expect(detectDecimalComma([['A'], ['1,234.50'], ['12.5']], ';')).toBe(false);
-    expect(detectDecimalComma(grid, ',')).toBe(false);
+    // in a comma file these values had to be quoted ("1.234,50"), so they still mark a decimal comma
+    expect(detectDecimalComma(grid, ',')).toBe(true);
+    expect(detectDecimalComma([['A', 'B'], ['1,2,3', '4'], ['5', '6']], ',')).toBe(false);
     expect(fromDecimalComma('1.234,50')).toBe('1234.50');
     expect(fromDecimalComma('03.04.2025')).toBe('03.04.2025');
     expect(fromDecimalComma('Pune')).toBe('Pune');
