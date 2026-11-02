@@ -324,7 +324,11 @@ export async function bigCsv(t: Table, view: BigView = {}): Promise<Uint8Array> 
   const rid = ridExpr(t.big!.view);
   const where = whereOf(t, view);
   const order = orderOf(view, rid);
-  return exportCsv(`SELECT ${t.big!.columns.map(c => qi(c.name)).join(', ')} FROM ${qi(t.big!.view)}${where}${order}`);
+  // text that a spreadsheet would run as a formula is protected here as in every other CSV export
+  const { guardCsvSql, csvMode } = await import('../security/csvSafety');
+  const mode = csvMode();
+  const col = (c: { name: string; type: string }) => (/CHAR|TEXT|STRING/i.test(c.type) ? `${guardCsvSql(qi(c.name), mode)} AS ${qi(c.name)}` : qi(c.name));
+  return exportCsv(`SELECT ${t.big!.columns.map(col).join(', ')} FROM ${qi(t.big!.view)}${where}${order}`);
 }
 
 /** The DuckDB type a formula over the table's columns works out to, or why it can't be worked out. */

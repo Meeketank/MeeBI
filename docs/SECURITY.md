@@ -48,6 +48,11 @@ what the person typed (English commands) runs without a prompt.
 
 ### How isolated scripts are
 
+* **Macro time limit.** Every `while`, `do…while` and `for(;;)` loop, and every item a `for…of` walks,
+  checks a 30-second limit, so an endless loop stops instead of freezing the tab. Strings, comments,
+  regular expressions and template text are left exactly as written; code inside a template's `${…}` is
+  checked too. Code a macro builds at run time (`new Function`, `eval`) is not checked: trusted macros
+  run with the page's own privileges.
 * **JavaScript macros run in the page** with the same access as MeeBI. The capability list comes from
   reading the code; code written to hide what it does can still do anything MeeBI can. Trust is the
   protection here, not a sandbox.
@@ -98,6 +103,11 @@ Shown in Trust & security:
 * MeeBI's own files load from the website (or from inside the desktop app). Workbooks are never uploaded.
 * The website uses Vercel Analytics and Speed Insights (page views, loading speed, browser, device, country).
 * The English helper (website only) sends a sentence the built-in reader can't follow, plus sheet and column names (no cell values), to MeeBI's server, which asks Google's Gemini model to rephrase it. It can be turned off.
+  The server checks Origin/Referer, which only turns away other websites' pages (a script can send any
+  header). What protects the shared model quota is rate limiting: 12 requests a minute and 300 a day per
+  address, and a total daily cap (`ASSIST_DAILY_CAP`, default 5,000). Without a shared store these counts
+  are kept per server instance; set `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` (or Vercel KV's
+  `KV_REST_API_URL`/`KV_REST_API_TOKEN`) and they hold across every instance.
 * Data connections, currency rates, `=IMAGE` pictures and a local AI model contact their addresses only when used.
 
 ## Limits to keep in mind

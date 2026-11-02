@@ -51,3 +51,15 @@ export function guardCsvRows(rows: string[][], mode: CsvMode = 'protect'): { row
   const out = rows.map(r => r.map(t => { const g = guardCsvText(t, mode); if (g !== t) guarded++; return g; }));
   return { rows: out, guarded };
 }
+
+/**
+ * The same protection as guardCsvText, as a DuckDB expression over a text column, for big tables
+ * whose CSV DuckDB writes itself (their rows never pass through the page).
+ */
+export function guardCsvSql(col: string, mode: CsvMode = 'protect'): string {
+  if (mode === 'raw') return col;
+  const risky = `regexp_matches(${col}, '^[=+\\-@\\t\\r]')`;
+  const number = `regexp_matches(trim(${col}), '^[+-]?(\\d[\\d,]*(\\.\\d+)?|\\.\\d+)([eE][+-]?\\d+)?%?$')`;
+  const plain = `regexp_matches(${col}, '^[+-][\\d\\s()./-]*$')`;
+  return `CASE WHEN ${risky} AND NOT ${number} AND NOT ${plain} THEN '''' || ${col} ELSE ${col} END`;
+}

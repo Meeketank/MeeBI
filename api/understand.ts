@@ -30,6 +30,43 @@ export function allow(ip: string, now = Date.now()): boolean {
   return true;
 }
 
+/** Most helper requests a day across every address, so the shared key's quota can't be spent by one client. */
+export const GLOBAL_PER_DAY = 5_000;
+
+type Env = Record<string, string | undefined>;
+
+/**
+ * Counts kept in a shared store when one is set up (Upstash Redis REST: UPSTASH_REDIS_REST_URL and
+ * UPSTASH_REDIS_REST_TOKEN, as Vercel's KV integration sets), so the limits hold across every server
+ * instance. Null when there is no store, or it can't be reached (the per-instance limits then apply).
+ */
+export async function sharedAllow(ip: string, env: Env, now = Date.now(), fetcher: typeof fetch = fetch): Promise<boolean | null> {
+  const url = env.UPSTASH_REDIS_REST_URL ?? env.KV_REST_API_URL, token = env.UPSTASH_REDIS_REST_TOKEN ?? env.KV_REST_API_TOKEN;
+  if (!url || !token) return null;
+  const minute = Math.floor(now / 60_000), day = Math.floor(now / 86_400_000);
+  const keys = [`assist:m:${ip}:${minute}`, `assist:d:${ip}:${day}`, `assist:all:${day}`];
+  try {
+    const res = await fetcher(`${url.replace(/\/$/, '')}/pipeline`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify([['INCR', keys[0]], ['EXPIRE', keys[0], 120], ['INCR', keys[1]], ['EXPIRE', keys[1], 90_000], ['INCR', keys[2]], ['EXPIRE', keys[2], 90_000]]),
+    });
+    if (!res.ok) return null;
+    const out = await res.json() as { result?: number }[];
+    const [m, , d, , all] = out.map(x => Number(x.result));
+    const cap = Number(env.ASSIST_DAILY_CAP) || GLOBAL_PER_DAY;
+    return m <= RATE.perMinute && d <= RATE.perDay && all <= cap;
+  } catch { return null; }
+}
+
+/** The same total cap kept per instance when there is no shared store. */
+let instanceDay = 0, instanceCount = 0;
+export function allowGlobal(now = Date.now(), cap = GLOBAL_PER_DAY): boolean {
+  const day = Math.floor(now / 86_400_000);
+  if (day !== instanceDay) { instanceDay = day; instanceCount = 0; }
+  return ++instanceCount <= cap;
+}
+
 export default async function handler(req: Request): Promise<Response> {
   if (req.method !== 'POST') return json({ error: 'POST only' }, 405);
   const key = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.GEMINI_API_KEY;
@@ -43,7 +80,12 @@ export default async function handler(req: Request): Promise<Response> {
   if (!sameSite || (site && site !== 'same-origin')) return json({ error: 'forbidden' }, 403);
   // a few requests a minute from one address is plenty for a person; more uses up the shared quota
   const ip = (req.headers.get('x-forwarded-for') ?? '').split(',')[0].trim() || req.headers.get('x-real-ip') || 'unknown';
-  if (!allow(ip)) return json({ text: null, error: 'slow down' }, 429);
+  // Origin and Referer can be made up by a script, so they only turn away other websites' pages;
+  // the limits below are what protect the quota: shared across instances when a store is set up
+  const envNow = (globalThis as { process?: { env?: Env } }).process?.env ?? {};
+  const shared = await sharedAllow(ip, envNow);
+  const ok = shared ?? (allow(ip) && allowGlobal(Date.now(), Number(envNow.ASSIST_DAILY_CAP) || GLOBAL_PER_DAY));
+  if (!ok) return json({ text: null, error: 'slow down' }, 429);
   let body: { sentence?: unknown; sheets?: unknown };
   try { body = await req.json(); } catch { return json({ error: 'bad request' }, 400); }
   const sentence = typeof body.sentence === 'string' ? body.sentence.slice(0, ASSIST_LIMITS.sentence) : '';

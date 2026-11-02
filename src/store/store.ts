@@ -88,6 +88,23 @@ function withRecipe(w: Workbook, tableId: string, step: RecipeStep): Workbook {
 /** `extra`: further blocks picked with Ctrl+click (the anchor/focus block is the one being worked in). */
 export interface SheetSelection { anchor: CellAddr; focus: CellAddr; extra?: Range[] }
 
+/** Most cells one Lock/Unlock can change (each is kept by itself). */
+export const UNLOCK_CELL_LIMIT = 2_000_000;
+
+/**
+ * The cells a Lock/Unlock changes: all of the selection, or, for whole columns, the rows in use and
+ * 10,000 below them (said in a note). A selection too big for that is refused, never half done.
+ */
+export function unlockPlan(range: Range, usedRows: number): { range: Range; note?: string } | { error: string } {
+  const cols = range.c2 - range.c1 + 1;
+  let r2 = range.r2, note: string | undefined;
+  const whole = range.r1 === 0 && range.r2 >= Math.max(usedRows + 10_000, 100_000);
+  if (whole) { r2 = Math.max(0, usedRows - 1) + 10_000; note = `Whole columns: rows 1 to ${(r2 + 1).toLocaleString()} (the data and 10,000 rows below it) were changed.`; }
+  const cells = (r2 - range.r1 + 1) * cols;
+  if (cells > UNLOCK_CELL_LIMIT) return { error: `That selection has ${cells.toLocaleString()} cells; Lock and Unlock change at most ${UNLOCK_CELL_LIMIT.toLocaleString()} at once, so nothing was changed. Select fewer rows or columns, or use Review > Allow Edit Ranges for a large area.` };
+  return { range: { ...range, r2 }, note };
+}
+
 export interface ToastAction { label: string; run: () => void }
 interface Toast { id: number; msg: string; kind: 'info' | 'error' | 'success'; action?: ToastAction }
 
@@ -865,11 +882,15 @@ export const useStore = create<Store>((set, get) => {
       get().updateSheet(get().activeSheetId, s => ({ ...s, pageSetup: moveBreak(s.pageSetup, axis, from, to, printRange(s)) }), 'Move page break');
     },
     setUnlocked(sheetId, range, unlocked) {
+      const plan = unlockPlan(range, sheet(sheetId).rows.length);
+      if ('error' in plan) { get().toast(plan.error, 'error'); return; }
+      const rg = plan.range;
       get().updateSheet(sheetId, s => {
         const u = { ...(s.unlocked ?? {}) };
-        for (let r = range.r1; r <= Math.min(range.r2, range.r1 + 10000); r++) for (let c = range.c1; c <= range.c2; c++) { if (unlocked) u[cellKey(r, c)] = true; else delete u[cellKey(r, c)]; }
+        for (let r = rg.r1; r <= rg.r2; r++) for (let c = rg.c1; c <= rg.c2; c++) { if (unlocked) u[cellKey(r, c)] = true; else delete u[cellKey(r, c)]; }
         return { ...s, unlocked: u };
       }, unlocked ? 'Unlock cells' : 'Lock cells');
+      if (plan.note) get().toast(plan.note, 'info');
     },
     flashFill(sheetId, r, c) {
       // a big table learns from the examples in its active column and fills every row itself (with its own message)

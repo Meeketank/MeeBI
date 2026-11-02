@@ -177,6 +177,12 @@ export function syncTrust(wb: Workbook): TrustState {
  * A workbook arrived from outside this device (a file, a backup): it opens restricted unless
  * the person already trusted exactly this code. Call before the workbook opens.
  */
+/** Did adding content to a workbook (Import into workbook, a paste of sheets) bring active content with it? */
+export function importedActiveContent(fingerprintBefore: string, after: Workbook): boolean {
+  return activeContent(after).length > 0 && contentFingerprint(after) !== fingerprintBefore;
+}
+
+/** Mark a workbook as from a file: its active content waits for trust (unless this exact content was trusted). */
 export function markFromFile(wb: Workbook) {
   ensure();
   if (!activeContent(wb).length) return;
