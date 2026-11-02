@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Run Python, SQL and DAX on your spreadsheet, offline | MeeBI</title>
+  <meta name="description" content="Write Python with pandas, SQL or DAX against your sheets, or describe what you want in English and MeeBI writes the code. Runs offline in the browser." />
+  <meta name="robots" content="index, follow, max-image-preview:large" />
+  <meta name="author" content="Meeket Tank" />
+  <link rel="canonical" href="https://meebi.meeket.in/features/python-and-sql" />
+  <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="/icon-192.png" />
+  <meta name="theme-color" content="#2563eb" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="MeeBI by Meeket Tank" />
+  <meta property="og:title" content="Run Python, SQL and DAX on your spreadsheet, offline | MeeBI" />
+  <meta property="og:description" content="Write Python with pandas, SQL or DAX against your sheets, or describe what you want in English and MeeBI writes the code. Runs offline in the browser." />
+  <meta property="og:url" content="https://meebi.meeket.in/features/python-and-sql" />
+  <meta property="og:image" content="https://meebi.meeket.in/og-image.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="MeeBI: free AI analytics, spreadsheets and BI reports" />
+  <meta property="og:locale" content="en_US" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Run Python, SQL and DAX on your spreadsheet, offline | MeeBI" />
+  <meta name="twitter:description" content="Write Python with pandas, SQL or DAX against your sheets, or describe what you want in English and MeeBI writes the code. Runs offline in the browser." />
+  <meta name="twitter:image" content="https://meebi.meeket.in/og-image.png" />
+  <script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "Organization",
+      "@id": "https://meebi.meeket.in/#org",
+      "name": "Meeket Tank",
+      "url": "https://meebi.meeket.in/",
+      "logo": "https://meebi.meeket.in/icon-512.png"
+    },
+    {
+      "@type": "WebPage",
+      "@id": "https://meebi.meeket.in/features/python-and-sql#page",
+      "url": "https://meebi.meeket.in/features/python-and-sql",
+      "name": "Run Python, SQL and DAX on your spreadsheet, offline | MeeBI",
+      "description": "Write Python with pandas, SQL or DAX against your sheets, or describe what you want in English and MeeBI writes the code. Runs offline in the browser.",
+      "inLanguage": "en",
+      "isPartOf": {
+        "@id": "https://meebi.meeket.in/#site"
+      },
+      "about": {
+        "@id": "https://meebi.meeket.in/#app"
+      },
+      "dateModified": "2026-11-02"
+    },
+    {
+      "@type": "BreadcrumbList",
+      "itemListElement": [
+        {
+          "@type": "ListItem",
+          "position": 1,
+          "name": "MeeBI",
+          "item": "https://meebi.meeket.in/"
+        },
+        {
+          "@type": "ListItem",
+          "position": 2,
+          "name": "Features",
+          "item": "https://meebi.meeket.in/features"
+        },
+        {
+          "@type": "ListItem",
+          "position": 3,
+          "name": "Python, SQL and DAX studio",
+          "item": "https://meebi.meeket.in/features/python-and-sql"
+        }
+      ]
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "Do I need to install Python?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "No. Python runs inside MeeBI in the browser and on Windows."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Can MeeBI write SQL for me?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Yes. Describe the result in English and MeeBI writes the SQL query."
+          }
+        }
+      ]
+    }
+  ]
+}
+  </script>
+  <style>
+    :root { --bg: #ffffff; --text: #334155; --head: #0f172a; --muted: #64748b; --accent: #2563eb; --card: #f8fafc; --line: #e2e8f0; }
+    @media (prefers-color-scheme: dark) { :root { --bg: #0b1120; --text: #cbd5e1; --head: #f1f5f9; --muted: #94a3b8; --accent: #60a5fa; --card: #111827; --line: #1f2937; } }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; }
+    .wrap { max-width: 860px; margin: 0 auto; padding: 0 16px; }
+    header.site { border-bottom: 1px solid var(--line); }
+    header.site .wrap { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 14px; padding-bottom: 14px; flex-wrap: wrap; }
+    .brand { display: flex; align-items: center; gap: 10px; color: var(--head); text-decoration: none; font-weight: 700; font-size: 18px; }
+    .brand span { font-weight: 400; color: var(--muted); }
+    header.site nav { display: flex; gap: 16px; font-size: 15px; }
+    main { padding-top: 32px; padding-bottom: 48px; }
+    .crumbs { font-size: 14px; color: var(--muted); margin: 0 0 16px; padding: 0; list-style: none; display: flex; gap: 6px; flex-wrap: wrap; }
+    .crumbs li + li::before { content: "/"; margin-right: 6px; }
+    h1 { color: var(--head); font-size: 34px; line-height: 1.2; margin: 0 0 12px; }
+    h2 { color: var(--head); font-size: 22px; margin: 36px 0 10px; }
+    h3 { color: var(--head); font-size: 17px; margin: 0 0 4px; }
+    p { margin: 0 0 12px; }
+    ul { margin: 0 0 12px; padding-left: 22px; }
+    .lead { font-size: 18px; }
+    .cta { display: inline-block; margin: 12px 0 0; padding: 12px 22px; background: var(--accent); color: #fff; border-radius: 8px; text-decoration: none; font-weight: 600; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; padding: 0; list-style: none; }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+    .card a { text-decoration: none; }
+    .card p { color: var(--muted); font-size: 15px; margin: 0; }
+    a { color: var(--accent); }
+    details { border-bottom: 1px solid var(--line); padding: 10px 0; }
+    summary { cursor: pointer; color: var(--head); font-weight: 600; }
+    footer.site { border-top: 1px solid var(--line); color: var(--muted); font-size: 14px; padding: 24px 0 40px; }
+    footer.site ul { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 8px 16px; }
+  </style>
+</head>
+<body>
+  <header class="site">
+    <div class="wrap">
+      <a class="brand" href="/"><img src="/icon.svg" alt="" width="32" height="32" />MeeBI <span>by Meeket Tank</span></a>
+      <nav aria-label="Main">
+        <a href="/features">Features</a>
+        <a href="/about">About</a>
+        <a href="/">Open the app</a>
+      </nav>
+    </div>
+  </header>
+  <main class="wrap">
+    <nav aria-label="Breadcrumb"><ol class="crumbs"><li><a href="/">MeeBI</a></li><li><a href="/features">Features</a></li><li aria-current="page">Python, SQL and DAX studio</li></ol></nav>
+    <article>
+      <h1>Python, SQL and DAX in one place</h1>
+      <p class="lead">When a formula is not enough, open the code studio. Write Python with pandas and NumPy, SQL, or DAX against the tables in your workbook, and send the result back to a sheet.</p>
+      <a class="cta" href="/">Try MeeBI free</a>
+      <section>
+        <h2>Python, offline</h2>
+        <p>Python runs inside the app through Pyodide, with pandas, NumPy and more. Nothing to install and no server to connect to.</p>
+      </section>
+      <section>
+        <h2>SQL on your sheets</h2>
+        <p>Every sheet can be queried as a table with SQL, powered by DuckDB, so joins and group bys over big files are quick.</p>
+      </section>
+      <section>
+        <h2>Describe it in English</h2>
+        <p>Type what you want, such as &quot;running total of sales by month&quot;, and MeeBI writes the Python, SQL or DAX for you to run or change.</p>
+      </section>
+      <section>
+        <h2>Common questions</h2>
+        <details>
+          <summary>Do I need to install Python?</summary>
+          <p>No. Python runs inside MeeBI in the browser and on Windows.</p>
+        </details>
+        <details>
+          <summary>Can MeeBI write SQL for me?</summary>
+          <p>Yes. Describe the result in English and MeeBI writes the SQL query.</p>
+        </details>
+      </section>
+    </article>
+    <section>
+      <h2>More of what MeeBI does</h2>
+      <ul class="grid">
+        <li class="card"><a href="/features/ask-your-data"><h3>Ask your data in English</h3></a><p>Type a question about any spreadsheet or CSV in plain English and MeeBI answers in words, with the chart, pivot or table behind it. Free, private and offline.</p></li>
+        <li class="card"><a href="/features/free-spreadsheet"><h3>Free spreadsheet app</h3></a><p>A free spreadsheet with hundreds of Excel functions, XLOOKUP, dynamic arrays, pivots and .xlsx import and export. Runs offline in the browser and on Windows.</p></li>
+        <li class="card"><a href="/features/business-intelligence"><h3>Data model, DAX and reports</h3></a><p>Relate tables, write DAX measures or describe them in words, and build report pages with slicers and drill down. Free BI that runs offline on your device.</p></li>
+        <li class="card"><a href="/features/dashboards"><h3>Automatic dashboards</h3></a><p>Turn a spreadsheet into an interactive dashboard in one click. MeeBI picks the charts, KPI cards and slicers, finds trends and outliers. Edit any of it.</p></li>
+      </ul>
+    </section>
+    <a class="cta" href="/">Open MeeBI, it is free</a>
+  </main>
+  <footer class="site">
+    <div class="wrap">
+      <nav aria-label="All features">
+        <ul>
+          <li><a href="/features/ask-your-data">Ask your data in English</a></li>
+          <li><a href="/features/free-spreadsheet">Free spreadsheet app</a></li>
+          <li><a href="/features/business-intelligence">Data model, DAX and reports</a></li>
+          <li><a href="/features/dashboards">Automatic dashboards</a></li>
+          <li><a href="/features/big-data">Millions of rows</a></li>
+          <li><a href="/features/offline-private">Offline and private</a></li>
+          <li><a href="/features/finance-and-modelling">Finance and modelling</a></li>
+          <li><a href="/features/python-and-sql">Python, SQL and DAX studio</a></li>
+        </ul>
+      </nav>
+      <p>MeeBI by Meeket Tank. Free AI analytics, spreadsheets and business intelligence in one app.</p>
+    </div>
+  </footer>
+</body>
+</html>
