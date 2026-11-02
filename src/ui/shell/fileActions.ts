@@ -5,7 +5,7 @@ import { checkDataQuietly, autopilot } from '../insights/Automation';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { createWorkbook } from '../../engine/workbook';
-import { relationshipsToAdd } from '../../engine/autoRelate';
+import { relationshipsToAdd, autoRelateSkipped } from '../../engine/autoRelate';
 import { newId } from '../../engine/address';
 import { mergeImport, type ImportResult } from '../../io/importer';
 import { checkFormulas, withFormulaCheck, headline, attention } from '../../io/compat';
@@ -168,7 +168,8 @@ export async function openFile(file: File) {
     if (links.length) useStore.getState().commit('Link tables', w => ({ ...w, relationships: [...w.relationships, ...links.map(r => ({ ...r, id: newId('rel') }))] }));
     if (big) { ui.setLoading({ done: 1, stage: 'Ready' }); await nextFrame(); ui.setLoading(null); }
     const n = wb.tables.length;
-    const linkNote = links.length ? `, ${links.length} link${links.length > 1 ? 's' : ''} between them guessed from matching values (Undo removes them; see Data > Relationships)` : '';
+    const skippedLinks = autoRelateSkipped(useStore.getState().model);
+    const linkNote = links.length ? `, ${links.length} link${links.length > 1 ? 's' : ''} between them guessed from matching values (Undo removes them; see Data > Relationships)` : skippedLinks ? `. ${skippedLinks}` : '';
     s.toast(`Opened ${file.name}: ${wb.sheets.length} sheet${wb.sheets.length > 1 ? 's' : ''}${n ? `, ${n} table${n > 1 ? 's' : ''} detected${linkNote}` : ''}.`, 'success', n ? { label: 'Autopilot: build dashboards', run: () => autopilot() } : undefined);
     finishReport(res);
     setTimeout(checkDataQuietly, 400);
@@ -311,6 +312,13 @@ async function confirmLosses(format: string): Promise<boolean> {
 
 export async function exportXlsxFile() {
   const { wb, engine, toast } = useStore.getState();
+  // a big table puts only its preview rows in the file: ask before, not after
+  const preRows = (name: string) => { const t = wb.tables.find(x => x.name === name); return t ? Math.max(0, t.endRow - t.headerRow) : 0; };
+  const gaps = bigTableGaps(wb, preRows);
+  if (gaps.length) {
+    const { askConfirm } = await import('../ask');
+    if (!(await askConfirm('Export only part of the big tables?', `${gaps.join(' ')} The rest of the workbook is exported in full.`, { okLabel: 'Export anyway' }))) return;
+  }
   try {
     toast('Preparing Excel file…', 'info');
     const report = { cutCells: 0 };
@@ -323,10 +331,8 @@ export async function exportXlsxFile() {
       objectImage: (o, sheet) => objectToPng(o, sheet),
     });
     downloadBlob(blob, `${safeName(wb.name)}.${wb.vbaProject ? 'xlsm' : 'xlsx'}`);
-    const sheetRows = (name: string) => { const t = wb.tables.find(x => x.name === name); return t ? Math.max(0, t.endRow - t.headerRow) : 0; };
     const notes = [
       report.cutCells ? `${report.cutCells} cell${report.cutCells === 1 ? ' was' : 's were'} longer than Excel's 32,767 characters and ${report.cutCells === 1 ? 'was' : 'were'} cut to fit.` : '',
-      ...bigTableGaps(wb, sheetRows),
     ].filter(Boolean);
     if (notes.length) toast(notes.join(' '), 'info', undefined, 12_000);
   } catch (e) {

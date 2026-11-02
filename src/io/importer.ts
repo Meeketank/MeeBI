@@ -842,8 +842,13 @@ export function importSpreadsheet(buf: Uint8Array, dateOrder: 'dmy' | 'mdy' = 'd
   rb.add('tables', 'preserved', 'Total rows', { count: totalsTables });
   rb.add('names', 'preserved', 'Named ranges and formulas', { count: names.length, where: names.slice(0, 10).map(n => n.name) });
   const allNames = (wb.Workbook?.Names ?? []) as { Name: string; Ref: string; Sheet?: number; Hidden?: boolean }[];
+  const spelled = new Map<string, number>();
+  for (const n of allNames) if (n.Name && !n.Name.startsWith('_xlnm')) spelled.set(n.Name.toLowerCase(), (spelled.get(n.Name.toLowerCase()) ?? 0) + 1);
   const scoped = allNames.filter(n => n.Name && !n.Name.startsWith('_xlnm') && n.Sheet !== undefined);
-  rb.add('names', 'skipped', 'Names that belong to one sheet', { count: scoped.length, detail: 'MeeBI names belong to the whole workbook; add them again under Formulas > Name Manager if formulas need them.', where: scoped.slice(0, 10).map(n => `${n.Name} (${wb.SheetNames[n.Sheet!] ?? 'a sheet'})`) });
+  const keptScoped = scoped.filter(n => spelled.get(n.Name.toLowerCase()) === 1 && !n.Hidden && !/#REF!/.test(n.Ref));
+  const lostScoped = scoped.filter(n => !keptScoped.includes(n));
+  rb.add('names', 'changed', 'Names that belong to one sheet, kept for the whole workbook', { count: keptScoped.length, detail: 'No other name has the same spelling, so formulas that use them work as before.', where: keptScoped.slice(0, 10).map(n => `${n.Name} (${wb.SheetNames[n.Sheet!] ?? 'a sheet'})`) });
+  rb.add('names', 'skipped', 'Names that belong to one sheet', { count: lostScoped.length, detail: 'The same name means different cells on different sheets, which MeeBI names (one per workbook) cannot hold; formulas that use them show #NAME?. Add them under Formulas > Name Manager with distinct names.', where: lostScoped.slice(0, 10).map(n => `${n.Name} (${wb.SheetNames[n.Sheet!] ?? 'a sheet'})`) });
   const broken = allNames.filter(n => n.Name && !n.Name.startsWith('_xlnm') && n.Sheet === undefined && !n.Hidden && /#REF!/.test(n.Ref));
   rb.add('names', 'skipped', 'Names that point at deleted cells (#REF!)', { count: broken.length, where: broken.slice(0, 10).map(n => n.Name) });
   rb.add('names', 'skipped', 'Hidden names', { count: allNames.filter(n => n.Name && !n.Name.startsWith('_xlnm') && n.Hidden && n.Sheet === undefined).length, detail: 'Names Excel or an add-in hid; they are usually internal.' });
@@ -1040,12 +1045,23 @@ export function fillMergedLabels(sheets: Sheet[], tables: ImportedTable[]): numb
   return n;
 }
 
+const quoteSheet = (n: string) => (/^[A-Za-z_][A-Za-z0-9_.]*$/.test(n) ? n : `'${n.replace(/'/g, "''")}'`);
+
 function workbookNames(wb: XLSX.WorkBook): NamedRange[] {
   // workbook-level defined names (skip Excel's internal _xlnm.* names and sheet-scoped ones)
   const names: NamedRange[] = [];
-  for (const n of (wb.Workbook?.Names ?? []) as { Name: string; Ref: string; Sheet?: number; Hidden?: boolean }[]) {
-    if (!n.Name || n.Name.startsWith('_xlnm') || n.Sheet !== undefined || n.Hidden || /#REF!/.test(n.Ref)) continue;
-    names.push({ name: n.Name, ref: n.Ref.replace(/^=/, '').replace(/_xlfn\.|_xlws\.|_xlpm\./gi, '') });
+  const all = (wb.Workbook?.Names ?? []) as { Name: string; Ref: string; Sheet?: number; Hidden?: boolean }[];
+  // a name that belongs to one sheet, and is the only name with that spelling, means the same
+  // wherever it is used, so it is kept as a workbook name and formulas that use it keep working
+  const count = new Map<string, number>();
+  for (const n of all) if (n.Name && !n.Name.startsWith('_xlnm')) count.set(n.Name.toLowerCase(), (count.get(n.Name.toLowerCase()) ?? 0) + 1);
+  for (const n of all) {
+    if (!n.Name || n.Name.startsWith('_xlnm') || n.Hidden || /#REF!/.test(n.Ref)) continue;
+    if (n.Sheet !== undefined && count.get(n.Name.toLowerCase()) !== 1) continue;
+    let ref = n.Ref.replace(/^=/, '').replace(/_xlfn\.|_xlws\.|_xlpm\./gi, '');
+    // a sheet name's own refs (=$A$1 with no sheet) point at its sheet
+    if (n.Sheet !== undefined && /^\$?[A-Z]{1,3}\$?\d+(:\$?[A-Z]{1,3}\$?\d+)?$/i.test(ref)) ref = `${quoteSheet(wb.SheetNames[n.Sheet] ?? '')}!${ref}`;
+    names.push({ name: n.Name, ref });
   }
   return names;
 }

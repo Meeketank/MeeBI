@@ -122,10 +122,20 @@ function isSequence(values: Set<string>): boolean {
  * Links that would give a second filter path between two tables are left
  * inactive, as Power BI does.
  */
+/** Above this many tables links are not guessed (every pair would be compared). */
+export const AUTO_RELATE_TABLE_LIMIT = 120;
+
+/** Why links were not guessed for this workbook, or null when they were looked for. */
+export function autoRelateSkipped(model: Model): string | null {
+  const hidden = new Set(model.wb.sheets.filter(s => s.hidden).map(s => s.id));
+  const n = model.wb.tables.filter(t => !hidden.has(t.sheetId) && !t.big && !t.calcTable && !t.readAs).length;
+  return n > AUTO_RELATE_TABLE_LIMIT ? `Links between tables were not guessed: there are ${n} tables, more than the ${AUTO_RELATE_TABLE_LIMIT} compared automatically. Add them in Data > Relationships.` : null;
+}
+
 export function suggestRelationships(model: Model, existing: Relationship[] = model.wb.relationships): RelSuggestion[] {
   const hidden = new Set(model.wb.sheets.filter(s => s.hidden).map(s => s.id));
   const tables = model.wb.tables.filter(t => !hidden.has(t.sheetId) && !t.big && !t.calcTable && !t.readAs);
-  if (tables.length < 2 || tables.length > 120) return [];
+  if (tables.length < 2 || tables.length > AUTO_RELATE_TABLE_LIMIT) return [];
   const cols = new Map(tables.map(t => [t.id, columnsOf(model, t.id)]));
   const tableWords = new Map(tables.map(t => [t.id, meaningWords(t.name)]));
   const cands: RelSuggestion[] = [];

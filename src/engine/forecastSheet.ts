@@ -36,7 +36,12 @@ export interface ForecastPlan {
   step: ForecastStep;
   /** the timeline (as numbers) of the last history point and the first forecast */
   last: number;
+  /** set when the forecast stops at FORECAST_POINT_LIMIT, short of the end asked for: the last point it reaches */
+  stoppedAt?: number;
 }
+
+/** Most future points one forecast sheet makes. */
+export const FORECAST_POINT_LIMIT = 10_000;
 
 const num = (v: Value): number | null => (typeof v === 'number' && isFinite(v) ? v : typeof v === 'string' && v.trim() !== '' && !isNaN(+v) ? +v : null);
 const whole = (x: number) => Math.abs(x - Math.round(x)) <= 1e-9;
@@ -87,7 +92,13 @@ export function planForecast(inp: ForecastInput): ForecastPlan {
   const last = times[times.length - 1];
   if (!(inp.end > last)) throw new Error('The forecast end must be after the last point of the timeline.');
   const future: number[] = [];
-  for (let k = 1; future.length < 10000; k++) { const t = stepAfter(last, step, k); if (t > inp.end + 1e-9) break; future.push(t); }
+  let short = false;
+  for (let k = 1; ; k++) {
+    const t = stepAfter(last, step, k);
+    if (t > inp.end + 1e-9) break;
+    if (future.length >= FORECAST_POINT_LIMIT) { short = true; break; }
+    future.push(t);
+  }
   if (!future.length) throw new Error('The forecast end is less than one step after the last point.');
 
   const method: ForecastPlan['method'] = inp.hasEts && regular ? 'ets' : 'linear';
@@ -109,5 +120,5 @@ export function planForecast(inp: ForecastInput): ForecastPlan {
       rows.push([t, null, `=FORECAST.LINEAR(A${R},${ys},${xs})`, `=C${R}-${half}`, `=C${R}+${half}`]);
     }
   });
-  return { rows, method, history: n, future: future.length, step, last };
+  return { rows, method, history: n, future: future.length, step, last, ...(short ? { stoppedAt: future[future.length - 1] } : {}) };
 }

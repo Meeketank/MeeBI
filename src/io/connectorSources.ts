@@ -60,10 +60,13 @@ export async function bytesToFrame(bytes: Uint8Array, format: DataFormat, o: Par
       return r.truncated ? { ...r.frame, partial: `Only the first ${r.frame.rows.length.toLocaleString()} of ${r.total.toLocaleString()} rows were read (the most a sheet holds). Open the file as Big Data to work with every row.` } : r.frame;
     }
     case 'pdf': {
-      const { tables } = pdfTables(bytes);
+      const { tables, notes } = pdfTables(bytes);
       const t = pickPdfTable(tables, o.table);
       if (!t) throw new Error(tables.length ? `This PDF has no ${o.table}. It has ${tables.map(x => x.name).join(', ')}.` : 'No tables were found in this PDF\'s text. A scanned PDF holds pictures of pages, which have no text to read.');
-      return gridToFrame(t.rows, dateOrder);
+      // pages past the page limit were not read: the table may go on there
+      const cut = notes.find(n => /^Only the first/.test(n));
+      const f = gridToFrame(t.rows, dateOrder);
+      return cut ? { ...f, partial: `${cut} The table may continue on the pages that were not read.` } : f;
     }
     case 'excel': {
       const { fileToFrame } = await import('./sources');
