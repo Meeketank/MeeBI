@@ -14,6 +14,16 @@ export type { BigEdit, BigTextFn };
 /** The hidden column that names each row. */
 export const RID = '__rid';
 
+/** A file's own column with the hidden row id's name (DuckDB names ignore case) and the free name it moves to. */
+export function ridClash(columns: string[]): { from: string; to: string } | null {
+  const from = columns.find(c => c.toLowerCase() === RID);
+  if (!from) return null;
+  const low = new Set(columns.map(c => c.toLowerCase()));
+  let to = `${from} (file)`;
+  for (let i = 2; low.has(to.toLowerCase()); i++) to = `${from} (file ${i})`;
+  return { from, to };
+}
+
 const qi = (s: string) => '"' + s.replace(/"/g, '""') + '"';
 const qs = (s: string) => "'" + s.replace(/'/g, "''") + "'";
 
@@ -472,24 +482,68 @@ export function formulaCells(edits: readonly BigEdit[]): Map<string, BigCellForm
   return out;
 }
 
-/** After a row (or, with no row id, every row) changes, its formula columns are worked out again. */
+/**
+ * After a row (or, with no row id, every row) changes, its formula columns are worked out again,
+ * and so is every formula that reads one of those (B=A*2, C=B+1: a change to A updates B, then C),
+ * in an order where each formula runs after the ones it reads.
+ */
 export function recalcSql(view: string, edits: readonly BigEdit[], base: string[], rid: number | null, changed: string | null): string[] {
   const cols = columnsAfter(edits, base);
-  const out: string[] = [];
+  const low = (x: string) => x.toLowerCase();
+  interface Item { writes: string; reads: string[]; cell: boolean; sql: () => string[] }
+  const items: Item[] = [];
   for (const [name, f] of formulaColumns(edits, base)) {
-    if (changed !== null && !f.refs.includes(changed)) continue;
     const s = formulaToSql(f.formula, cols);
-    if ('sql' in s) out.push(`UPDATE ${qi(view)} SET ${qi(name)} = TRY_CAST(${s.sql} AS ${f.type})${rid === null ? '' : ` WHERE ${RID} = ${rid}`}`);
+    if ('sql' in s) items.push({ writes: name, reads: s.refs, cell: false, sql: () => [`UPDATE ${qi(view)} SET ${qi(name)} = TRY_CAST(${s.sql} AS ${f.type})${rid === null ? '' : ` WHERE ${RID} = ${rid}`}`] });
   }
-  // formulas typed into single cells that read their own row are worked out again too
-  const due = [...formulaCells(edits).values()].filter(f => {
-    if (rid !== null && f.rid !== rid) return false;
-    if (changed === null) return true;
+  // formulas typed into single cells that read their own row are worked out again too, one group per column
+  const cellsByCol = new Map<string, BigCellFormula[]>();
+  for (const f of formulaCells(edits).values()) {
+    if (rid !== null && f.rid !== rid) continue;
     const s = formulaToSql(f.formula, cols);
-    return 'sql' in s && s.refs.includes(changed);
-  });
-  out.push(...formulaCellSql(qi(view), due, cols));
-  return out;
+    if (!('sql' in s) || s.refs.includes(f.col)) continue;
+    const list = cellsByCol.get(f.col) ?? [];
+    list.push(f); cellsByCol.set(f.col, list);
+  }
+  for (const [col, list] of cellsByCol) {
+    const reads = [...new Set(list.flatMap(f => { const s = formulaToSql(f.formula, cols); return 'sql' in s ? s.refs : []; }))];
+    items.push({ writes: col, reads, cell: true, sql: () => formulaCellSql(qi(view), list, cols) });
+  }
+  // which formulas are due: those reading the changed column, then those reading what they write, and so on
+  let due: Item[];
+  if (changed === null) due = items;
+  else {
+    const dirty = new Set([low(changed)]);
+    const picked = new Set<Item>();
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const it of items) if (!picked.has(it) && it.reads.some(r => dirty.has(low(r)))) { picked.add(it); dirty.add(low(it.writes)); grew = true; }
+    }
+    due = items.filter(it => picked.has(it));
+  }
+  // each one after the formulas it reads (a column's own formula before single cells typed over it);
+  // a loop between formulas keeps the order they were made in
+  const ordered: Item[] = [];
+  const placed = new Set<Item>();
+  const visiting = new Set<Item>();
+  const visit = (it: Item) => {
+    if (placed.has(it) || visiting.has(it)) return;
+    visiting.add(it);
+    for (const dep of due) if (dep !== it && (it.reads.some(r => low(r) === low(dep.writes)) || (it.cell && !dep.cell && low(dep.writes) === low(it.writes)))) visit(dep);
+    visiting.delete(it);
+    placed.add(it); ordered.push(it);
+  };
+  due.forEach(visit);
+  return ordered.flatMap(it => it.sql());
+}
+
+/**
+ * Formulas typed into single cells that read other rows (=I3-I2, =SUM(I2:I10)). They are worked
+ * out when typed but DuckDB can't work them out again, so after a change they may be out of date.
+ */
+export function crossRowFormulaCells(edits: readonly BigEdit[], base: string[]): BigCellFormula[] {
+  const cols = columnsAfter(edits, base);
+  return [...formulaCells(edits).values()].filter(f => { const s = formulaToSql(f.formula, cols); return !('sql' in s) || s.refs.includes(f.col); });
 }
 
 /** Column names after a list of steps. */

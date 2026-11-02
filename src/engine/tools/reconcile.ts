@@ -65,6 +65,8 @@ export interface ListResult {
   /** blank cells skipped in each list */
   blanksA: number;
   blanksB: number;
+  /** set when order was asked for but could not be checked, saying why */
+  orderNotChecked?: string;
 }
 
 export function toItems(values: unknown[], atOf?: (i: number) => string): { items: Item[]; blanks: number } {
@@ -90,6 +92,40 @@ function dupes(items: Item[], o: MatchOptions) {
  * With sequence, a longest-common-subsequence match finds the items that stay in order; the rest
  * that exist in both lists are "out of order", and the rest that do not exist are missing.
  */
+/** Most key pairings the order check lines up (each item of A against each equal item of B). */
+export const LCS_PAIR_LIMIT = 25_000_000;
+
+/**
+ * The longest common subsequence of two key lists as index pairs (Hunt–Szymanski): it costs the
+ * number of equal pairs rather than n × m, so two lists of a million different IDs are fine.
+ * Null when the lists repeat the same keys so much that the pairs pass LCS_PAIR_LIMIT.
+ */
+export function lcsPairs(ka: readonly string[], kb: readonly string[]): [number, number][] | null {
+  const where = new Map<string, number[]>();
+  kb.forEach((k, j) => { const l = where.get(k); if (l) l.push(j); else where.set(k, [j]); });
+  let pairs = 0;
+  for (const k of ka) { pairs += where.get(k)?.length ?? 0; if (pairs > LCS_PAIR_LIMIT) return null; }
+  // tails[len] = smallest B index ending an in-order run of length len+1; node ids link back for the run itself
+  const tails: number[] = [], tailNode: number[] = [];
+  const nodeI = new Int32Array(pairs), nodeJ = new Int32Array(pairs), nodePrev = new Int32Array(pairs);
+  let nodes = 0;
+  for (let i = 0; i < ka.length; i++) {
+    const js = where.get(ka[i]);
+    if (!js) continue;
+    // B positions from last to first, so one item of A never pairs twice in the same run
+    for (let x = js.length - 1; x >= 0; x--) {
+      const j = js[x];
+      let lo = 0, hi = tails.length;
+      while (lo < hi) { const mid = (lo + hi) >> 1; if (tails[mid] < j) lo = mid + 1; else hi = mid; }
+      nodeI[nodes] = i; nodeJ[nodes] = j; nodePrev[nodes] = lo > 0 ? tailNode[lo - 1] : -1;
+      tails[lo] = j; tailNode[lo] = nodes; nodes++;
+    }
+  }
+  const out: [number, number][] = [];
+  for (let k = tails.length ? tailNode[tails.length - 1] : -1; k >= 0; k = nodePrev[k]) out.push([nodeI[k], nodeJ[k]]);
+  return out.reverse();
+}
+
 export function reconcileLists(a: Item[], b: Item[], o: MatchOptions & { sequence?: boolean; countDuplicates?: boolean } = {}): ListResult {
   const ka = a.map(x => keyOf(x.value, o)), kb = b.map(x => keyOf(x.value, o));
   const res: ListResult = { missingInB: [], missingInA: [], duplicatesA: dupes(a, o), duplicatesB: dupes(b, o), outOfOrder: [], matched: 0, totalA: a.length, totalB: b.length, blanksA: 0, blanksB: 0 };
@@ -110,16 +146,13 @@ export function reconcileLists(a: Item[], b: Item[], o: MatchOptions & { sequenc
     });
     return res;
   }
-  // with sequence: LCS over keys
-  const n = a.length, m = b.length;
-  if (n * m > 25_000_000) return reconcileLists(a, b, { ...o, sequence: false });
-  const dp: Uint32Array[] = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
-  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) dp[i][j] = ka[i] === kb[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
-  const inOrderA = new Set<number>(), inOrderB = new Set<number>();
-  for (let i = 0, j = 0; i < n && j < m;) {
-    if (ka[i] === kb[j]) { inOrderA.add(i); inOrderB.add(j); i++; j++; }
-    else if (dp[i + 1][j] >= dp[i][j + 1]) i++; else j++;
+  // with sequence: the longest run of items in the same order on both sides (LCS over keys)
+  const lcs = lcsPairs(ka, kb);
+  if (!lcs) {
+    // too many repeated keys to line up exactly: the order can't be checked, and the result says so
+    return { ...reconcileLists(a, b, { ...o, sequence: false }), orderNotChecked: `The lists repeat the same values too often to check their order (more than ${LCS_PAIR_LIMIT.toLocaleString()} possible pairings), so only which items are missing was checked.` };
   }
+  const inOrderA = new Set<number>(lcs.map(p => p[0])), inOrderB = new Set<number>(lcs.map(p => p[1]));
   res.matched = inOrderA.size;
   // leftovers that exist on the other side are out of order; the rest are missing
   const freeB = new Map<string, number[]>();

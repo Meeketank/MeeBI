@@ -234,6 +234,17 @@ function mapAllFormulas(wb: Workbook, fn: (formula: string, host: Sheet) => stri
   return changed ? { ...wb, sheets, measures, names } : wb;
 }
 
+/** Point sheet-qualified references at new sheet names in one pass (old names compared case-insensitively),
+ *  so A→B and B→C never chain. Rewrites the given workbook's cells, rules, measures and names. */
+export function remapSheetRefs(wb: Workbook, renames: Map<string, string>): Workbook {
+  const low = new Map([...renames].filter(([a, b]) => a !== b).map(([a, b]) => [a.toLowerCase(), b]));
+  if (!low.size) return wb;
+  return mapAllFormulas(wb, f => mapRefs(f, ref => {
+    const to = ref.sheet ? low.get(ref.sheet.toLowerCase()) : undefined;
+    return to ? { ...ref, sheet: to } : ref;
+  }));
+}
+
 export function renameSheet(wb: Workbook, sid: string, newName: string): Workbook {
   const sheet = wb.sheets.find(s => s.id === sid);
   if (!sheet) return wb;

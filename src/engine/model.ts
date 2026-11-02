@@ -19,6 +19,9 @@ import { moreDax, type DaxApi } from './daxMore';
 import { lettersToCol } from './address';
 import { bigColumnTotals } from './bigStats';
 import { inferColumn, type InferredColumn } from './infer';
+
+/** Most rows GENERATESERIES makes. */
+export const SERIES_LIMIT = 1_000_000;
 import { bigFormulaCall } from './bigFormulas';
 
 /**
@@ -425,18 +428,26 @@ export class Model {
       if (!from || !to) return null;
       const index = new Map<string, number>();
       const toCol = to.ds.cols[to.idx];
+      const allCols = to.ds.cols;
+      // a repeat that is an exact copy of the first entry changes nothing; one with other details
+      // (another name, price or region) means rows only ever get the first entry's details
+      const conflicting = new Set<string>();
       let repeated = 0, example: Value = null;
       for (let i = 0; i < toCol.length; i++) {
         const k = keyOf(toCol[i], 'text').key;
-        if (!index.has(k)) index.set(k, i);
-        else if (toCol[i] !== null && toCol[i] !== '') { repeated++; example ??= toCol[i]; }
+        const first = index.get(k);
+        if (first === undefined) { index.set(k, i); continue; }
+        if (toCol[i] === null || toCol[i] === '') continue;
+        if (allCols.some(c => keyOf(c[i], 'text').key !== keyOf(c[first], 'text').key)) { repeated++; conflicting.add(k); example ??= toCol[i]; }
       }
+      const fromCol = from.ds.cols[from.idx];
       // the lookup side should list each key once; when it does not, every row goes to the first match
       if (repeated) {
         const name = this.table(rel.toTable)?.name ?? rel.toTable;
-        notes.push(`${name}[${rel.toColumn}] lists ${repeated === 1 ? 'a key' : `${repeated} keys`} more than once (like ${String(example)}), so each such row is matched to its first entry only. Remove the repeats or make the relationship many to many.`);
+        let affected = 0;
+        for (let r = 0; r < fromCol.length; r++) if (conflicting.has(keyOf(fromCol[r], 'text').key)) affected++;
+        notes.push(`${name}[${rel.toColumn}] lists ${conflicting.size === 1 ? 'a key' : `${conflicting.size.toLocaleString()} keys`} more than once with different details (like ${String(example)}), so ${affected.toLocaleString()} row${affected === 1 ? '' : 's'} of ${this.table(rel.fromTable)?.name ?? rel.fromTable} ${affected === 1 ? 'takes' : 'take'} the first entry's details and the other ${repeated.toLocaleString()} entr${repeated === 1 ? 'y is' : 'ies are'} not used. Remove the repeats or make the relationship many to many.`);
       }
-      const fromCol = from.ds.cols[from.idx];
       return (r: number) => (r < 0 ? -1 : index.get(keyOf(fromCol[r], 'text').key) ?? -1);
     });
     if (maps.some(m => !m)) return null;
@@ -1168,8 +1179,11 @@ export class Model {
         if (args.length < 2) return undefined;
         const a = Number(evIn(args[0], caller)), b = Number(evIn(args[1], caller)), step = args[2] ? Number(evIn(args[2], caller)) : 1;
         if (!(step > 0) || !isFinite(a) || !isFinite(b)) return new CellError('#VALUE!', 'GENERATESERIES needs a start, an end and a positive step');
+        // a series longer than the cap is an error, not a shorter series that looks complete
+        const count = b < a ? 0 : Math.floor((b - a) / step + 1e-9) + 1;
+        if (count > SERIES_LIMIT) return new CellError('#NUM!', `GENERATESERIES(${cleanNum(a)}, ${cleanNum(b)}${args[2] ? `, ${cleanNum(step)}` : ''}) would make ${count.toLocaleString()} rows; at most ${SERIES_LIMIT.toLocaleString()} can be made here. Use a bigger step or a shorter range.`);
         const rows: Value[][] = [];
-        for (let x = a, n = 0; x <= b + 1e-9 && n < 100000; n++, x = a + n * step) rows.push([cleanNum(x)]);
+        for (let x = a, n = 0; x <= b + 1e-9 && n < count; n++, x = a + n * step) rows.push([cleanNum(x)]);
         return new DaxTable(rows, [{ column: 'Value' }]);
       }
       case 'CONCATENATEX': {

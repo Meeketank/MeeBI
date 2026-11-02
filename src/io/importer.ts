@@ -10,7 +10,7 @@ import type { TotalFn, Raw, Sheet, CellStyle, Range, Workbook, BorderSpec, DataV
 
 const PATTERN_NAMES = new Set(['gray125', 'gray0625', 'lightGray', 'mediumGray', 'darkGray', 'lightHorizontal', 'lightVertical', 'lightDown', 'lightUp', 'lightGrid', 'lightTrellis', 'darkHorizontal', 'darkVertical', 'darkDown', 'darkUp', 'darkGrid', 'darkTrellis']);
 const LINE_NAMES = new Set(['hair', 'thin', 'dotted', 'dashed', 'dashDot', 'medium', 'mediumDashed', 'thick', 'double']);
-import { createSheet, createTable, sanitizeSheetName, uniqueName, DEFAULT_ROWS, DEFAULT_COLS } from '../engine/workbook';
+import { createSheet, createTable, sanitizeSheetName, uniqueName, remapSheetRefs, DEFAULT_ROWS, DEFAULT_COLS } from '../engine/workbook';
 import { cellKey, parseRange, parseA1, newId } from '../engine/address';
 import { parseSparklines } from '../engine/objects';
 import { parseCsvText, parseCsvTextReport, typeGrid, decodeBytes, sepHint, detectDelimiter, detectColumnDateOrders, detectDecimalComma, fromDecimalComma, fixTwoDigitCenturies, tidyHeadings, type TextEncodingName } from './csv';
@@ -1024,6 +1024,12 @@ export function fillMergedLabels(sheets: Sheet[], tables: ImportedTable[]): numb
       if (m.r1 <= rg.r1 || m.r2 > rg.r2 || m.c1 < rg.c1 || m.c2 > rg.c2 || m.r2 === m.r1) continue;
       const v = sh.rows[m.r1]?.[m.c1];
       if (v === null || v === undefined || v === '' || (typeof v === 'string' && v.startsWith('='))) continue;
+      // an amount merged over several rows is one amount, not one per row: copying it would multiply totals.
+      // Only labels (text, dates, yes/no) are filled down; a number shown as a date is a label too.
+      if (typeof v === 'number') {
+        const nf = sh.styles[cellKey(m.r1, m.c1)]?.nf ?? sh.colStyles[m.c1]?.nf;
+        if (!nf || !isDateFormat(nf)) continue;
+      }
       for (let r = m.r1; r <= m.r2; r++) for (let c = m.c1; c <= m.c2; c++) {
         if (r === m.r1 && c === m.c1) continue;
         const row = (sh.rows[r] ??= []);
@@ -1066,8 +1072,16 @@ export function mergeImport(base: Workbook, res: ImportResult, replace: boolean)
   const nameMap = new Map<string, string>();
   const own = defaultCurrencyCode(wb.settings);
   const otherCurrencies = new Map<string, number>();
-  const newSheets = res.sheets.map(s => {
-    const name = uniqueName(s.name, wb.sheets.map(x => x.name));
+  // names already taken: the workbook's own, plus every incoming name that will keep its name,
+  // so a renamed "Sales" can't become "Sales3" when another incoming sheet is "Sales3"
+  const existingLow = new Set(wb.sheets.map(x => x.name.toLowerCase()));
+  const taken = [...wb.sheets.map(x => x.name), ...res.sheets.filter(s => !existingLow.has(s.name.toLowerCase())).map(s => s.name)];
+  const kept = new Set<string>();
+  let newSheets = res.sheets.map(s => {
+    const low = s.name.toLowerCase();
+    const keeps = !existingLow.has(low) && !kept.has(low);
+    const name = keeps ? s.name : uniqueName(s.name, taken);
+    if (keeps) kept.add(low); else taken.push(name);
     nameMap.set(s.name, name);
     // currency formats keep the file's own currency: putting another symbol on the same numbers
     // would show euros as rupees. Workbook settings can switch them all (the numbers are not converted).
@@ -1077,6 +1091,14 @@ export function mergeImport(base: Workbook, res: ImportResult, replace: boolean)
     }
     return name === s.name ? s : { ...s, name };
   });
+  // formulas inside the incoming sheets that name a renamed sheet (=Sales!A1) follow it to its new name,
+  // otherwise they would read the workbook's own sheet of the old name
+  const renames = new Map([...nameMap].filter(([a, b]) => a !== b));
+  if (renames.size) {
+    const moved = remapSheetRefs({ ...wb, sheets: newSheets, measures: [], names: res.names ?? [] }, renames);
+    newSheets = moved.sheets;
+    if (res.names) res = { ...res, names: moved.names };
+  }
   wb = { ...wb, sheets: [...wb.sheets, ...newSheets] };
   for (const t of res.tables) {
     const sheet = wb.sheets.find(s => s.name === (nameMap.get(t.sheetName) ?? t.sheetName));

@@ -79,7 +79,7 @@ describe('audit: relationships', () => {
   it('says when the lookup side lists a key twice (M1)', () => {
     const { m, S, C } = twoTables();
     const q = runQuery(m, { category: [{ table: C.id, column: 'Region' }], values: [{ table: S.id, column: 'Amount', agg: 'sum' }], filters: [] });
-    expect(q.notes?.join(' ')).toMatch(/Customers\[Customer ID\] lists a key more than once \(like 101\)/);
+    expect(q.notes?.join(' ')).toMatch(/Customers\[Customer ID\] lists a key more than once with different details \(like 101\)/);
   });
   it('names the inactive link that is not used (M4)', () => {
     const { m, S, C } = twoTables([{ id: 'r1', fromTable: '', fromColumn: 'Ship ID', toTable: '', toColumn: 'Customer ID', active: false }]);

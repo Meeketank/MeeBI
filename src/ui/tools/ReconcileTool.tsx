@@ -123,7 +123,7 @@ export function ReconcileTool() {
     const sfx = sideBs.length > 1 ? ` ${i + 1}` : '';
     if (r.lists) {
       const l = r.lists;
-      sets.push({ ds: { name: `Summary${sfx}`, headers: ['Check', 'Count'], rows: [['Compared', r.label], ['Matched', l.matched], [`Missing in ${r.b}`, l.missingInB.length], [`Missing in ${r.a}`, l.missingInA.length], ['Duplicates in first list', l.duplicatesA.length], ['Duplicates in second list', l.duplicatesB.length], ...(r.sequence ? [['Out of order', l.outOfOrder.length] as Cell[]] : []), ['Order checked', r.sequence ? 'Yes (with sequence)' : 'No (without sequence)']] } });
+      sets.push({ ds: { name: `Summary${sfx}`, headers: ['Check', 'Count'], rows: [['Compared', r.label], ['Matched', l.matched], [`Missing in ${r.b}`, l.missingInB.length], [`Missing in ${r.a}`, l.missingInA.length], ['Duplicates in first list', l.duplicatesA.length], ['Duplicates in second list', l.duplicatesB.length], ...(r.sequence ? [['Out of order', l.outOfOrder.length] as Cell[]] : []), ['Order checked', l.orderNotChecked ? `No: ${l.orderNotChecked}` : r.sequence ? 'Yes (with sequence)' : 'No (without sequence)']] } });
       sets.push({ ds: { name: `Missing in B${sfx}`, headers: ['Position', 'Value', 'Found at'], rows: l.missingInB.map(x => [x.pos, x.value, x.at ?? '']) } });
       sets.push({ ds: { name: `Missing in A${sfx}`, headers: ['Position', 'Value', 'Found at'], rows: l.missingInA.map(x => [x.pos, x.value, x.at ?? '']) } });
       if (l.duplicatesA.length || l.duplicatesB.length) sets.push({ ds: { name: `Duplicates${sfx}`, headers: ['List', 'Value', 'Times', 'Positions'], rows: [...l.duplicatesA.map(d => ['A', d.value, d.count, d.positions.join(', ')] as Cell[]), ...l.duplicatesB.map(d => ['B', d.value, d.count, d.positions.join(', ')] as Cell[])] } });
@@ -194,7 +194,8 @@ export function ReconcileTool() {
           return (
             <div key={i} className="rounded-xl border border-slate-200 p-3">
               <div className="mb-2 flex items-start gap-2 text-sm font-semibold text-slate-800"><GitCompareArrows className="mt-0.5 h-4 w-4 shrink-0 text-blue-600" /><span className="break-words">{r.label}</span></div>
-              {clean && <div className="mb-2 rounded-md bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-800">Everything matches{r.sequence ? ', in the same order' : ''}.</div>}
+              {l?.orderNotChecked && <div className="mb-2 rounded-md bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800" role="note">{l.orderNotChecked}</div>}
+              {clean && <div className="mb-2 rounded-md bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-800">Everything matches{r.sequence && !l?.orderNotChecked ? ', in the same order' : ''}.</div>}
               {l && (
                 <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
                   <Stat label={`In A / in B`} value={`${l.totalA} / ${l.totalB}`} />

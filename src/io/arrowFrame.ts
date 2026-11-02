@@ -18,11 +18,21 @@ const UNIX_EPOCH_SERIAL = 25569;   // 1970-01-01 as an Excel serial
 /** Milliseconds since 1970 → Excel serial (UTC, so dates never shift by a day). */
 export const msToSerial = (ms: number) => ms / DAY_MS + UNIX_EPOCH_SERIAL;
 
+/** A whole number too big for a double (above 2^53) keeps every digit as text: an ID such as
+ *  9007199254740993 would otherwise become 9007199254740992 and match a different record. */
+function bigToRaw(v: bigint, scale = 0): Raw {
+  const n = Number(v);
+  if (Number.isSafeInteger(n)) return scale ? n / Math.pow(10, scale) : n;
+  if (!scale) return v.toString();
+  const neg = v < 0n, digits = (neg ? -v : v).toString().padStart(scale + 1, '0');
+  return `${neg ? '-' : ''}${digits.slice(0, -scale)}.${digits.slice(-scale)}`;
+}
+
 function toRaw(v: unknown, t: ArrowType): Raw {
   if (v === null || v === undefined) return null;
   switch (t.typeId) {
-    case T_INT: case T_FLOAT: return typeof v === 'bigint' ? Number(v) : (v as number);
-    case T_DECIMAL: return Number(v) / Math.pow(10, t.scale ?? 0);
+    case T_INT: case T_FLOAT: return typeof v === 'bigint' ? bigToRaw(v) : (v as number);
+    case T_DECIMAL: return typeof v === 'bigint' ? bigToRaw(v, t.scale ?? 0) : Number(v) / Math.pow(10, t.scale ?? 0);
     case T_DATE: case T_TIMESTAMP: {
       const ms = v instanceof Date ? v.getTime() : Number(v);
       return isFinite(ms) ? msToSerial(ms) : null;
@@ -33,7 +43,7 @@ function toRaw(v: unknown, t: ArrowType): Raw {
       return Number(v) / per / 86_400;
     }
   }
-  if (typeof v === 'bigint') return Number(v);
+  if (typeof v === 'bigint') return bigToRaw(v);
   if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') return v;
   if (v instanceof Date) return msToSerial(v.getTime());
   if (typeof (v as { toJSON?: () => unknown }).toJSON === 'function') return JSON.stringify((v as { toJSON: () => unknown }).toJSON());

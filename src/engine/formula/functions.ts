@@ -1090,7 +1090,7 @@ def('HYPERLINK', sfn(1, 2, (url, label) => (isMissing(label) ? txt(url) : label)
 def('CALCULATE', (nodes, ev, ctx) => (ctx.calculate ? ctx.calculate(nodes, ctx) : ev(nodes[0])));
 def(['ALL', 'REMOVEFILTERS', 'VALUES'], (nodes, ev) => (nodes[0] ? ev(nodes[0]) : err('#VALUE!')));
 def('RELATED', (nodes, ev) => ev(nodes[0]));
-def('COUNTROWS', eager(a => { const m = asMatrix(a[0]); return m.h; }));
+def('COUNTROWS', eager(a => { if (isError(a[0])) return a[0]; const m = asMatrix(a[0]); return m.h; }));
 def('DISTINCTCOUNT', eager(a => { const s = new Set<string>(); for (const v of allValues(a)) { if (v === null || v === '') continue; s.add(typeof v === 'string' ? 's' + v.trim().toLowerCase() : typeof v + String(v)); } return s.size; }));
 def('DIVIDE', sfn(2, 3, (a, b, alt) => { const x = num(a), y = num(b); if (y === 0) return isMissing(alt) ? null : alt; return cleanFloat(x / y); }));
 const xAgg = (reduce: (xs: number[], all: Value[]) => Value): FnImpl => (nodes, ev, ctx) => {

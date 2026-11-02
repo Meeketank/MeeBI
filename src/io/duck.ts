@@ -18,7 +18,7 @@ import type { Frame } from '../engine/pipeline';
 import type { Raw } from '../engine/types';
 import { arrowToFrame, type ArrowTable } from './arrowFrame';
 import { csvField } from '../engine/bigQuery';
-import { editSql, undoSql, sharedSteps, recalcSql, columnsAfter, RID, type BigEdit } from '../engine/bigEdits';
+import { editSql, undoSql, sharedSteps, recalcSql, columnsAfter, ridClash, RID, type BigEdit } from '../engine/bigEdits';
 
 type Duck = typeof import('@duckdb/duckdb-wasm');
 type AsyncDuckDB = import('@duckdb/duckdb-wasm').AsyncDuckDB;
@@ -192,8 +192,17 @@ export async function openBigFile(file: File, name?: string, onProgress?: (done:
       await conn.query(`DROP TABLE IF EXISTS ${qi(view)}`).catch(() => undefined);
       await conn.query(`CREATE VIEW ${qi(view)} AS SELECT * FROM ${readerFor(kind, registered)}`);
     }
-    const desc = await conn.query(`DESCRIBE ${qi(view)}`) as unknown as ArrowTable;
+    let desc = await conn.query(`DESCRIBE ${qi(view)}`) as unknown as ArrowTable;
     columns = arrowToFrame(desc).rows.map(r => ({ name: String(r[0]), type: String(r[1]) }));
+    // a column of the file named like MeeBI's hidden row id would be taken for it, and edits and
+    // deletes would land on the wrong rows: it keeps its values under another name
+    const clash = ridClash(columns.map(c => c.name));
+    if (clash) {
+      if (inMemory) await conn.query(`ALTER TABLE ${qi(view)} RENAME COLUMN ${qi(clash.from)} TO ${qi(clash.to)}`);
+      else await conn.query(`CREATE OR REPLACE VIEW ${qi(view)} AS SELECT * RENAME (${qi(clash.from)} AS ${qi(clash.to)}) FROM ${readerFor(kind, registered)}`);
+      desc = await conn.query(`DESCRIBE ${qi(view)}`) as unknown as ArrowTable;
+      columns = arrowToFrame(desc).rows.map(r => ({ name: String(r[0]), type: String(r[1]) }));
+    }
     count = arrowToFrame(await conn.query(`SELECT COUNT(*) FROM ${qi(view)}`) as unknown as ArrowTable);
   } finally { stop(); }
   onProgress?.(0.98, 'Ready');

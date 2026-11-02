@@ -70,7 +70,13 @@ export async function schemaFor(model: Model, base: Table): Promise<SqlSchema> {
   const reach = model.reachable(base.id);
   const tables: SqlTable[] = [];
   for (const t of model.wb.tables) {
-    if (t.big) { tables.push(bigSqlTable(t)); continue; }
+    if (t.big) {
+      // every big table a join can reach is opened again first (after a reload only the visual's own
+      // table was), so a join straight after reopening finds its rows rather than a missing view
+      if (t.id !== base.id && reach.has(t.id) && !(await readyBig(t))) throw new Error(`Open ${t.big.fileName} again from the ${t.name} sheet to show this. A browser can only read a file you pick.`);
+      tables.push(bigSqlTable(t));
+      continue;
+    }
     if (!reach.has(t.id)) continue;
     const ds = model.dataset(t.id);
     if (ds) tables.push(await copyIntoDuck(t.id, ds));
@@ -79,8 +85,21 @@ export async function schemaFor(model: Model, base: Table): Promise<SqlSchema> {
 }
 
 /**
+ * What a visual shows when its query cannot be written as SQL. The in-memory engine only has the
+ * preview rows, so its answer is used only when the preview holds every row; otherwise the visual
+ * says so instead of showing totals of the first rows as if they were the whole table.
+ */
+export function previewFallback(model: Model, q: QueryInput, run: () => QueryResult): QueryResult {
+  const base = bigTableFor(model, q);
+  if (!base?.big) return run();
+  const shown = Math.max(0, base.endRow - base.headerRow);
+  if (base.big.rows <= shown) return run();
+  return { rows: [], totals: [], seriesKeys: [], truncated: true, error: `This visual can't be worked out over all ${base.big.rows.toLocaleString()} rows of ${base.name}: something in it (a measure, filter or calculation) can't run on the big-table engine, and the ${shown.toLocaleString()} preview rows would give wrong totals. Use plain columns with Sum, Count, Average, Min or Max, or a simpler measure.` };
+}
+
+/**
  * A visual's result from DuckDB, or null when the query cannot be written as SQL, in which case
- * the caller shows the in-memory result of the preview.
+ * the caller uses previewFallback.
  */
 export async function runBigVisualQuery(model: Model, q: QueryInput): Promise<QueryResult | null> {
   const base = bigTableFor(model, q);

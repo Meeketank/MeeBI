@@ -41,6 +41,30 @@ const keyOfValue = (v: Value): string | null => {
   return null;
 };
 
+/** Rows read to judge a column (its kind, overlap with other columns). */
+export const SAMPLE_ROWS = 200_000;
+
+/** 53-bit hash of a key (two 32-bit FNV-1a halves). A clash only ever reads as a repeat, which is the safe side. */
+function hashKey(k: string): number {
+  let h1 = 0x811c9dc5, h2 = 0x01000193 ^ k.length;
+  for (let i = 0; i < k.length; i++) { const c = k.charCodeAt(i); h1 = Math.imul(h1 ^ c, 0x01000193); h2 = Math.imul(h2 ^ c, 0x5bd1e995); }
+  return (h1 >>> 0) * 0x200000 + ((h2 >>> 0) & 0x1fffff);
+}
+
+/** True when a value from row `from` on repeats one before it (or one after it). */
+export function repeatsAfter(col: readonly Value[], from: number, seen: Set<string>): boolean {
+  const hashes = new Set<number>();
+  for (const k of seen) hashes.add(hashKey(k));
+  for (let r = from; r < col.length; r++) {
+    const k = keyOfValue(col[r]);
+    if (k === null) continue;
+    const h = hashKey(k);
+    if (hashes.has(h)) return true;
+    hashes.add(h);
+  }
+  return false;
+}
+
 function columnsOf(model: Model, tableId: string): ColInfo[] {
   const ds = model.dataset(tableId);
   if (!ds || !ds.rowCount) return [];
@@ -51,7 +75,7 @@ function columnsOf(model: Model, tableId: string): ColInfo[] {
     const values = new Set<string>();
     let filled = 0, dup = false, longText = 0, nonInt = 0;
     const col = ds.cols[i];
-    const n = Math.min(col.length, 200_000);
+    const n = Math.min(col.length, SAMPLE_ROWS);
     for (let r = 0; r < n; r++) {
       const v = col[r];
       if (v === null || v === '') continue;
@@ -62,6 +86,9 @@ function columnsOf(model: Model, tableId: string): ColInfo[] {
       if (typeof v === 'string' && v.length > 60) longText++;
       if (values.has(k)) dup = true; else values.add(k);
     }
+    // the sample is enough to judge what a column is, but not that each value is there once:
+    // a repeat after the sample would make the "one" side wrong, so the rest is checked too
+    if (!dup && col.length > n) dup = repeatsAfter(col, n, values);
     // amounts, rates and free-text notes never join tables
     if (!filled || nonInt > filled * 0.05 || longText > filled * 0.3) return;
     // whole numbers join only as identifiers (Customer ID, SAP account, Emp No), never as amounts
