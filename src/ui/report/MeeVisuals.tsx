@@ -4,7 +4,7 @@
 // SVG drawn from the visual's query, with the same tooltips and cross-filtering as the others.
 
 import React, { useMemo } from 'react';
-import type { CrossFilter } from '../../store/store';
+import { useStore, type CrossFilter } from '../../store/store';
 import type { FieldRef, Value, Visual } from '../../engine/types';
 import type { CatKey } from '../../engine/model';
 import type { QueryResult } from '../../engine/query';
@@ -12,7 +12,7 @@ import { mix } from '../../engine/reportTheme';
 import { toggleSelection } from '../../engine/reportOps';
 import { niceStep } from '../../engine/vizStats';
 import { serialToParts, dateToSerial } from '../../engine/values';
-import { colorAt, fieldKey, useReportTheme } from './visualData';
+import { colorAt, fieldKey, useReportTheme, meeDayField } from './visualData';
 import { Note, Tip, useBox, useTip, type ExtraProps } from './extraParts';
 import type { PointEvent } from './VisualBody';
 
@@ -33,11 +33,20 @@ function pick(cross: CrossFilter | undefined, v: Visual, filters: Filters, onCro
 }
 const pointEvent = (filters: Filters, label: string, e: React.MouseEvent): PointEvent => ({ filters, label, x: e.clientX, y: e.clientY });
 
+/** The visual's category fields as its query groups them (plain dates by day), for click filters. */
+function useCats(v: Visual): FieldRef[] {
+  const model = useStore(s => s.model);
+  return v.category.map(f => meeDayField(model, f));
+}
+
 /** Shared click, right-click and hover handling for one category mark. */
 function useMarks(p: ExtraProps) {
   const { v, cross, onCross, onPointMenu, onHoverPoint } = p;
   const { tip, show, hide } = useTip();
-  const cat = v.category[0];
+  const cat = useCats(v)[0];
+  const model = useStore(st => st.model);
+  /** A value field's name as the field list shows it. */
+  const name = (f: FieldRef | undefined, fallback: string) => (f ? f.label || model.fieldLabel(f) : fallback);
   const sel = selectedKeys(cross, v, cat);
   const on = (key?: string) => !sel || !sel.size || (key !== undefined && sel.has(key));
   const handlers = (key: string | undefined, label: string, lines: string[], filters?: Filters) => {
@@ -49,7 +58,7 @@ function useMarks(p: ExtraProps) {
       onMouseMove: (e: React.MouseEvent) => { if (onHoverPoint && f.length) onHoverPoint(pointEvent(f, label, e)); else if (!v.format.tooltipPage) show(e, lines); },
     };
   };
-  return { tip, hide, on, handlers };
+  return { tip, hide, on, handlers, name };
 }
 
 function Frame({ children, label, onLeave, tip, svg = true, size, setRef }: { children: React.ReactNode; label: string; onLeave: () => void; tip: ReturnType<typeof useTip>['tip']; svg?: boolean; size: { w: number; h: number }; setRef: (el: HTMLDivElement | null) => void }) {
@@ -214,8 +223,8 @@ function TornadoVisual(p: ExtraProps) {
   const sx = (x: number) => (Math.abs(x) / max) * (half - 40);
   return (
     <Frame setRef={ref} size={size} label="Tornado chart" onLeave={m.hide} tip={m.tip}>
-      <text x={mid - 6} y={12} textAnchor="end" fontSize={11} fontWeight={600} fill={cl}>{v.values[0]?.label ?? 'Left'} ◀</text>
-      <text x={mid + 6} y={12} fontSize={11} fontWeight={600} fill={cr}>▶ {v.secondary[0]?.label ?? 'Right'}</text>
+      <text x={mid - 6} y={12} textAnchor="end" fontSize={11} fontWeight={600} fill={cl}>{m.name(v.values[0], 'Left')} ◀</text>
+      <text x={mid + 6} y={12} fontSize={11} fontWeight={600} fill={cr}>▶ {m.name(v.secondary[0], 'Right')}</text>
       {rows.map((r, i) => {
         const y = top + i * rowH, h = rowH * 0.72, t = y + (rowH - h) / 2;
         return (
@@ -237,6 +246,7 @@ function TornadoVisual(p: ExtraProps) {
 interface Node { name: string; key: string; value: number; children: Map<string, Node>; path: string[] }
 
 function SunburstVisual(p: ExtraProps) {
+  const cats = useCats(p.v);
   const { v, res, fmt, cross, onCross, onPointMenu } = p;
   const theme = useReportTheme();
   const [ref, size] = useBox();
@@ -270,7 +280,7 @@ function SunburstVisual(p: ExtraProps) {
       const ci = depth === 0 ? i : colorIdx;
       const base = colorAt(ci, pal);
       const fill = depth === 0 ? base : mix(base, theme.card, Math.min(0.6, depth * 0.22));
-      const filters: Filters = c.path.map((k, d) => ({ field: v.category[d], values: [k] }));
+      const filters: Filters = c.path.map((k, d) => ({ field: cats[d], values: [k] }));
       const on = !sel || filters.every((f, d) => sel[d] && sel[d].values[0] === f.values[0]) || sel.length > filters.length && filters.every((f, d) => sel[d]?.values[0] === f.values[0]);
       const rIn = r0 + depth * ring, rOut = rIn + ring - 1;
       const mid = a + span / 2;
@@ -302,6 +312,7 @@ function SunburstVisual(p: ExtraProps) {
 // ── MeeLinks (chord diagram) ────────────────────────────────────────────
 
 function ChordVisual(p: ExtraProps) {
+  const cats = useCats(p.v);
   const { v, res, fmt, cross, onCross } = p;
   const theme = useReportTheme();
   const [ref, size] = useBox();
@@ -338,7 +349,7 @@ function ChordVisual(p: ExtraProps) {
     const ta0 = cursorIn[l.b], ta1 = ta0 + (l.w / total) * avail; cursorIn[l.b] = ta1;
     const [x0, y0] = polar(cx, cy, rib, sa0), [x1, y1] = polar(cx, cy, rib, sa1), [x2, y2] = polar(cx, cy, rib, ta0), [x3, y3] = polar(cx, cy, rib, ta1);
     const d = `M${x0},${y0}A${rib},${rib} 0 0 1 ${x1},${y1}Q${cx},${cy} ${x2},${y2}A${rib},${rib} 0 0 1 ${x3},${y3}Q${cx},${cy} ${x0},${y0}Z`;
-    const filters: Filters = [{ field: v.category[0], values: [l.fk] }, { field: v.category[1], values: [l.tk] }];
+    const filters: Filters = [{ field: cats[0], values: [l.fk] }, { field: cats[1], values: [l.tk] }];
     const on = !selFrom || selFrom === l.fk;
     return <path key={k} d={d} fill={colorAt(l.a, pal)} opacity={on ? 0.6 : 0.12} stroke={theme.card} strokeWidth={0.5} style={{ cursor: 'pointer' }}
       onClick={() => pick(cross, v, filters, onCross)} onMouseMove={e => show(e, [`${data.names[l.a]} → ${data.names[l.b]}`, `Value: ${fmt(l.w)}`])} />;
@@ -371,8 +382,11 @@ function YAxis({ lo, hi, y, x0, x1, fmt, theme }: { lo: number; hi: number; y: (
 }
 
 function XLabels({ labels, x, y, theme }: { labels: string[]; x: (i: number) => number; y: number; theme: ReturnType<typeof useReportTheme> }) {
-  const every = Math.max(1, Math.ceil((labels.length * 48) / Math.max(1, x(labels.length - 1) - x(0) + 48)));
-  return <>{labels.map((l, i) => (i % every === 0 ? <text key={i} x={x(i)} y={y + 14} textAnchor="middle" fontSize={10} fill={theme.muted}>{clip(l, 10)}</text> : null))}</>;
+  const longest = Math.min(12, Math.max(1, ...labels.map(l => l.length)));
+  const step = longest * 5.6 + 10;
+  const span = labels.length > 1 ? (x(labels.length - 1) - x(0)) / (labels.length - 1) : step;
+  const every = Math.max(1, Math.ceil(step / Math.max(1, span)));
+  return <>{labels.map((l, i) => (i % every === 0 ? <text key={i} x={x(i)} y={y + 14} textAnchor="middle" fontSize={10} fill={theme.muted}>{clip(l, 12)}</text> : null))}</>;
 }
 
 function CandlestickVisual(p: ExtraProps) {
@@ -516,8 +530,8 @@ function DumbbellVisual(p: ExtraProps) {
   const pal = v.format.palette ?? theme.dataColors, ca = mix(colorAt(0, pal), theme.card, 0.35), cb = colorAt(0, pal);
   return (
     <Frame setRef={ref} size={size} label="Dumbbell chart" onLeave={m.hide} tip={m.tip}>
-      <circle cx={labelW + 6} cy={8} r={4} fill={ca} /><text x={labelW + 14} y={8} dy="0.35em" fontSize={10} fill={theme.muted}>{v.values[0]?.label ?? 'Start'}</text>
-      <circle cx={labelW + 120} cy={8} r={4} fill={cb} /><text x={labelW + 128} y={8} dy="0.35em" fontSize={10} fill={theme.muted}>{v.values[1]?.label ?? 'End'}</text>
+      <circle cx={labelW + 6} cy={8} r={4} fill={ca} /><text x={labelW + 14} y={8} dy="0.35em" fontSize={10} fill={theme.muted}>{m.name(v.values[0], 'Start')}</text>
+      <circle cx={labelW + 30 + m.name(v.values[0], 'Start').length * 5.8} cy={8} r={4} fill={cb} /><text x={labelW + 38 + m.name(v.values[0], 'Start').length * 5.8} y={8} dy="0.35em" fontSize={10} fill={theme.muted}>{m.name(v.values[1], 'End')}</text>
       {rows.map((r, i) => {
         const cy = top + i * rowH + rowH / 2;
         return (
@@ -545,12 +559,12 @@ function SlopeVisual(p: ExtraProps) {
   const Y = (n: number) => bot - ((n - lo) / (hi - lo || 1)) * (bot - top);
   const lx = Math.min(size.w * 0.32, 170), rx = size.w - lx;
   // spread labels so they do not sit on top of each other
-  const spread = (ys: number[]) => { const o = ys.map((y, i) => ({ y, i })).sort((a, b) => a.y - b.y); for (let k = 1; k < o.length; k++) if (o[k].y - o[k - 1].y < 12) o[k].y = o[k - 1].y + 12; const out = new Array(ys.length); o.forEach(x => { out[x.i] = x.y; }); return out as number[]; };
+  const spread = (ys: number[]) => { const o = ys.map((y, i) => ({ y, i })).sort((a, b) => a.y - b.y); for (let k = 1; k < o.length; k++) if (o[k].y - o[k - 1].y < 12) o[k].y = o[k - 1].y + 12; const limit = size.h - 6; if (o.length && o[o.length - 1].y > limit) { o[o.length - 1].y = limit; for (let k = o.length - 2; k >= 0; k--) if (o[k + 1].y - o[k].y < 12) o[k].y = o[k + 1].y - 12; } const out = new Array(ys.length); o.forEach(x => { out[x.i] = x.y; }); return out as number[]; };
   const la = spread(rows.map(r => Y(r.a))), lb = spread(rows.map(r => Y(r.b)));
   return (
     <Frame setRef={ref} size={size} label="Slope chart" onLeave={m.hide} tip={m.tip}>
-      <text x={lx} y={12} textAnchor="middle" fontSize={11} fontWeight={600} fill={theme.foreground}>{v.values[0]?.label ?? 'Before'}</text>
-      <text x={rx} y={12} textAnchor="middle" fontSize={11} fontWeight={600} fill={theme.foreground}>{v.values[1]?.label ?? 'After'}</text>
+      <text x={lx} y={12} textAnchor="middle" fontSize={11} fontWeight={600} fill={theme.foreground}>{m.name(v.values[0], 'Before')}</text>
+      <text x={rx} y={12} textAnchor="middle" fontSize={11} fontWeight={600} fill={theme.foreground}>{m.name(v.values[1], 'After')}</text>
       <line x1={lx} x2={lx} y1={top - 4} y2={bot} stroke={theme.grid} /><line x1={rx} x2={rx} y1={top - 4} y2={bot} stroke={theme.grid} />
       {rows.map((r, i) => {
         const c = r.b >= r.a ? theme.good : theme.bad;
@@ -683,6 +697,7 @@ function WaffleVisual(p: ExtraProps) {
 // ── MeeMosaic (Marimekko) ───────────────────────────────────────────────
 
 function MarimekkoVisual(p: ExtraProps) {
+  const cats = useCats(p.v);
   const { v, res, fmt, cross, onCross } = p;
   const theme = useReportTheme();
   const [ref, size] = useBox();
@@ -718,7 +733,7 @@ function MarimekkoVisual(p: ExtraProps) {
               if (!n) return null;
               const h = ((b.y1 - b.y0) * n) / c.total;
               y -= h;
-              const filters: Filters = [{ field: v.category[0], values: [c.key] }, { field: v.series!, values: [s.key] }];
+              const filters: Filters = [{ field: cats[0], values: [c.key] }, { field: v.series!, values: [s.key] }];
               const on = !sel || (sel[0]?.values[0] === c.key && (!sel[1] || sel[1].values[0] === s.key));
               return (
                 <g key={s.key} opacity={on ? 1 : 0.3} style={{ cursor: 'pointer' }} onClick={() => pick(cross, v, filters, onCross)}

@@ -107,8 +107,14 @@ export function visualQueryInput(model: Model, v: Visual, filters: VisualFilter[
 }
 
 /** The query behind a MeeVisual; undefined for other visuals (they use the general query). */
-function meeQueryInput(model: Model, v: Visual, values: FieldRef[], filters: VisualFilter[]): QueryInput | null | undefined {
+/** A plain date on a MeeVisual's axis groups by day, so it reads as 15-Jan-2024 and not as a serial number. Filters from clicks use the same field. */
+export function meeDayField(model: Model, f: FieldRef): FieldRef {
+  return f.column && !f.dateLevel && model.columnType(f) === 'date' ? { ...f, dateLevel: 'day' } : f;
+}
+
+function meeQueryInput(model: Model, v0: Visual, values: FieldRef[], filters: VisualFilter[]): QueryInput | null | undefined {
   const base = { values, filters, maxGroups: 5000 };
+  const v = { ...v0, category: v0.category.map(f => meeDayField(model, f)) };
   switch (v.type) {
     case 'dial': case 'liquid': return { ...base, category: [] };
     case 'sunburst': case 'chord': return v.category.length >= (v.type === 'chord' ? 2 : 1) ? { ...base, category: v.category.slice(0, v.type === 'chord' ? 2 : 4), sort: { by: 'value', dir: 'desc' }, maxGroups: 3000 } : null;
