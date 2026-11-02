@@ -91,7 +91,12 @@ export async function runInPyodide(py: PyodideInterface, code: string, snapshot:
   if (missing.length) {
     return { ok: false, output, ops: [], ms: Date.now() - t0, error: missingMessage(missing) };
   }
-  if (need.length) await py.loadPackage(need, { messageCallback: () => undefined, errorCallback: s => output.push(s) });
+  // a package file the build could not bundle fails here, not at import: say which one in plain words
+  try {
+    if (need.length) await py.loadPackage(need, { messageCallback: () => undefined, errorCallback: s => output.push(s) });
+  } catch {
+    return { ok: false, output, ops: [], ms: Date.now() - t0, error: missingMessage(need) };
+  }
   const meebi = py.pyimport('meebi');
   const ns = py.globals.get('dict')();
   try {
@@ -106,7 +111,7 @@ export async function runInPyodide(py: PyodideInterface, code: string, snapshot:
     const ops = JSON.parse(meebi._take_ops()) as PyOp[];
     return { ok: true, output, ops, result: text ?? undefined, ms: Date.now() - t0 };
   } catch (e) {
-    return { ok: false, output, ops: [], error: shortError((e as Error).message ?? String(e)), ms: Date.now() - t0 };
+    return { ok: false, output, ops: [], error: moduleMessage(shortError((e as Error).message ?? String(e))), ms: Date.now() - t0 };
   } finally {
     ns.destroy();
     meebi.destroy();
@@ -117,15 +122,21 @@ export async function runInPyodide(py: PyodideInterface, code: string, snapshot:
 async function loadNeeded(py: PyodideInterface, need: string[], available: string[] | undefined, output: string[]): Promise<string | null> {
   const missing = available ? need.filter(p => !available.includes(p)) : [];
   if (missing.length) return missingMessage(missing);
-  if (need.length) await py.loadPackage(need, { messageCallback: () => undefined, errorCallback: s => output.push(s) });
+  try {
+    if (need.length) await py.loadPackage(need, { messageCallback: () => undefined, errorCallback: s => output.push(s) });
+  } catch {
+    return missingMessage(need);
+  }
   return null;
 }
 
 /** "No module named 'matplotlib'" as the message a build without that package gives. */
-function moduleMessage(err: string): string {
+export function moduleMessage(err: string): string {
   const m = /No module named '([\w.]+)'/.exec(err);
   const pkg = m && PY_PACKAGES[m[1].split('.')[0]];
-  return pkg ? missingMessage([pkg]) : err;
+  if (pkg) return missingMessage([pkg]);
+  // a package Python in the browser does not have at all (sklearn, requests …)
+  return m ? `${err}. Python here runs inside the browser and can import ${Object.keys(PY_PACKAGES).join(', ')} and Python's own modules, not packages installed on your computer.` : err;
 }
 
 /**

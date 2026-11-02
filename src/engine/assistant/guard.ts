@@ -439,6 +439,8 @@ export function afterAnswer(r: Reply, asked: string, plan: Plan | null, model: M
       }
     }
   }
+  // the grouping follows a relationship: say when the lookup repeats keys or another link is inactive
+  if (plan?.dim?.table && f?.table && plan.dim.table !== f.table) notes.push(...model.pathNotes(f.table, plan.dim.table));
   if (notes.length) r.points = [...r.points, ...notes.filter(n => !r.points.includes(n))];
   // words of the question nothing used: the reading is less sure
   const { meaningful, unknown } = unknownWords(asked, model);

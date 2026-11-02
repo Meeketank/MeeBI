@@ -20,7 +20,7 @@ import { formatValue } from '../../engine/format';
 import { addSheet } from '../../engine/workbook';
 import { newId } from '../../engine/address';
 import type { CodeScript, Value } from '../../engine/types';
-import { runCode, resultGrid, type RunTable } from './runCode';
+import { runCode, resultGrid, fullResult, type RunTable } from './runCode';
 import { useCodeNav, useDraft, type CodePanel } from './nav';
 import { downloadBlob } from '../../io/exporter';
 import { exportPowerBiFile, exportXlsxFile } from '../shell/fileActions';
@@ -220,7 +220,10 @@ export function CodeStudio() {
 
   const newScript = () => { setScriptId(null); setName('New script'); setCode(''); setPrompt(''); setAnswers(x => ({ ...x, [lang]: undefined })); setResults(x => ({ ...x, [lang]: undefined })); setMadeFrom(x => ({ ...x, [lang]: undefined })); area.current?.focus(); };
 
-  const toSheet = (t: RunTable) => {
+  const toSheet = async (shown: RunTable) => {
+    // a SQL result cut to 1,000 rows on screen goes to the sheet in full
+    const t = shown.fullSql ? await fullResult(shown).catch(() => shown) : shown;
+    if (t.total && t.total > t.rows.length) useStore.getState().toast(`The sheet gets the first ${t.rows.length.toLocaleString()} of ${t.total.toLocaleString()} rows (a sheet holds up to 1,048,575).`, 'info');
     let id = '';
     useStore.getState().commit('Code result to a sheet', w => { const made = addSheet(w, (name || 'Result').slice(0, 28), resultGrid(t)); id = made.sheet.id; return made.wb; });
     const st = useStore.getState().wb.sheets.find(x => x.id === id);

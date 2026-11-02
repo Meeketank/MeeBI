@@ -23,7 +23,7 @@ export interface QueryInput {
 }
 
 export interface QueryRow { keys: CatKey[]; series?: CatKey; values: Value[] }
-export interface QueryResult { rows: QueryRow[]; totals: Value[]; seriesKeys: CatKey[]; error?: string; truncated?: boolean }
+export interface QueryResult { rows: QueryRow[]; totals: Value[]; seriesKeys: CatKey[]; error?: string; truncated?: boolean; /** things the reader should know, like a relationship with repeated keys */ notes?: string[] }
 
 const SEP = '\u0001';
 
@@ -242,10 +242,12 @@ function runQueryNow(model: Model, input: QueryInput): QueryResult {
   const measureIdx = q.values.map((v, i) => (v.measure ? i : -1)).filter(i => i >= 0);
   // the columnar store does it in one tight pass when all the column values share one table
   let fast = false;
+  const bases = new Set<string>();
   if (queryOptions.fast && byBase.size <= 1) {
     const base = byBase.size ? [...byBase.keys()][0] : measureIdx.length ? enumerationBase(model, dims, q.values) : null;
     const fg = base ? fastGroups(model, base, dims, fastSpecs(model, q, base), masks.get(base), maxGroups) : null;
     if (fg) {
+      bases.add(base!);
       fast = true; truncated = fg.truncated;
       fg.keys.forEach((keys, i) => groups.set(keys.map(k => k.key).join(SEP), { keys, accs: [], fixed: fg.values[i] }));
     }
@@ -255,6 +257,7 @@ function runQueryNow(model: Model, input: QueryInput): QueryResult {
     if (!ds) return { rows: [], totals, seriesKeys: [], error: 'Table not found.' };
     const res = resolveDims(model, base, dims);
     if (typeof res === 'string') return { rows: [], totals, seriesKeys: [], error: res };
+    bases.add(base);
     const mask = masks.get(base);
     const cols = idxs.map(i => { const c = model.column(base, q.values[i].column!); return c ? c.ds.cols[c.idx] : null; });
     if (cols.some(c => !c)) return { rows: [], totals, seriesKeys: [], error: 'A value column no longer exists.' };
@@ -268,6 +271,7 @@ function runQueryNow(model: Model, input: QueryInput): QueryResult {
       if (!base) return { rows: [], totals, seriesKeys: [], error: 'These fields are not related. Add a relationship in Data > Relationships.' };
       const res = resolveDims(model, base, dims);
       if (typeof res === 'string') return { rows: [], totals, seriesKeys: [], error: res };
+      bases.add(base);
       const ds = model.dataset(base)!;
       const mask = masks.get(base);
       scan(res, ds.rowCount, mask);
@@ -286,7 +290,10 @@ function runQueryNow(model: Model, input: QueryInput): QueryResult {
     values: q.values.map((v, i) => (g.fixed?.[i] !== undefined ? g.fixed[i]! : v.measure ? (g as { mvals?: Map<number, Value> }).mvals?.get(i) ?? null : g.accs[i]!.result())),
   }));
 
-  return finishQuery(rows, q, totals, truncated);
+  const done = finishQuery(rows, q, totals, truncated);
+  const notes = new Set<string>();
+  for (const b of bases) for (const d of dims) if (d.table) for (const n of model.pathNotes(b, d.table)) notes.add(n);
+  return notes.size ? { ...done, notes: [...notes] } : done;
 }
 
 /** Series keys, sorting and top N: the last part of every query, wherever the groups came from. */

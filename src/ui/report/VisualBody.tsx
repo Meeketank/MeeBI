@@ -437,7 +437,7 @@ function ChartVisual({ v, res, hl, lines, fmt, compact, cross, onCross, onPointM
 
   let chart: JSX.Element;
   // what the chart leaves out, said under it (never silently)
-  const notes: string[] = [];
+  const notes: string[] = [...(res.notes ?? [])];
   let footer: JSX.Element | null = null;
   const tooltipLabel = (label: string, value: number, i = 0) => `${label}: ${fmt(value, i)}`;
   const tipLines = (i: number | undefined): string[] => {

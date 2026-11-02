@@ -78,6 +78,7 @@ export function describeCond(c: Cond): string {
   if (c.op === 'oneOf' || c.op === 'noneOf') { const vs = c.value.split('|').map(v => `"${v}"`); return `${col}${c.op === 'noneOf' ? 'is not' : 'is'} ${vs.length > 1 ? `${vs.slice(0, -1).join(', ')} or ${vs[vs.length - 1]}` : vs[0]}`; }
   if (c.op === 'blank' || c.op === 'notBlank') return `${col}${OP_SAY[c.op]}`;
   if (c.op === 'between') return `${col}is between ${c.value} and ${c.value2}`;
+  if (/^(?:the\s+)?(?:average|avg|mean|median)$/i.test(c.value) && c.op !== 'eq') return `${col}${OP_SAY[c.op]} its ${c.value.replace(/^the\s+/i, '').replace(/^avg$/i, 'average')}`;
   return `${col}${OP_SAY[c.op]} ${/^-?\d+(\.\d+)?$/.test(c.value) ? c.value : `"${c.value}"`}`;
 }
 
@@ -683,7 +684,7 @@ function clauses(text: string): string[] {
  * excluding QE++" stays one instruction, so its conditions are read together.
  */
 function instructions(text: string): string[] {
-  const ACT = '(?:go|goto|switch|navigate|sort|arrange|highlight|colou?r|copy|save|paste|export|freeze|bold|format|rename|hide|unhide|count|filter|create|make|put|move|send|then|add|apply|insert|clear|set|show|keep|calculate|find|what|how|take|write|consider)';
+  const ACT = '(?:go|goto|switch|navigate|sort|arrange|highlight|colou?r|copy|save|paste|export|freeze|bold|format|rename|hide|unhide|count|filter|create|make|put|move|send|then|add|apply|insert|clear|set|show|keep|calculate|find|what|how|take|write|consider|delete|remove)';
   let t = text.replace(/(\b(?:sum|total)\s+(?:of\s+)?(?:values?\s+of\s+)?)([^.\n]+)/gi, (all) => all.replace(/,/g, ' \u0004 '));
   t = t.replace(/\band\s+(?:in\s+)?next\s+column\b/gi, '\u0002 next column');
   t = t.replace(/\bbetween\s+(\S+)\s+and\s+(\S+)/gi, 'between $1 \u0002 $2');
@@ -1299,6 +1300,11 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
         yield ins;
         continue;
       }
+      // "delete rows where profit < 0 and region is east": every condition belongs to the one command
+      if (/^(?:(?:please|now|also|just)\s+)*(?:delete|remove|drop|get\s+rid\s+of|highlight|colou?r|mark|shade|flag)\b[^,;]*\b(?:where|whose|with|if|when)\b/i.test(ins) && !/\b(?:then|after\s+that)\b/i.test(ins)) {
+        yield ins;
+        continue;
+      }
       yield* clauses(ins);
     }
   }
@@ -1359,6 +1365,48 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
     }
     const lc = c.toLowerCase();
     let m: RegExpExecArray | null;
+
+    // ── everyday single commands on the sheet in use ──
+    /** the heading some words name, when they name exactly one (and not a sheet) */
+    const headingNamed = (said: string): string | null => {
+      const w = val(said).replace(/\s+column$/i, '').trim();
+      if (!w || isSheet(w)) return null;
+      const hs = knownHeaders();
+      const hit = hs.length ? matchHeaders(w, hs) : [];
+      return hit.length === 1 ? hit[0] : null;
+    };
+    // "rename sales to revenue" when Sales is a column; "rename column sales to revenue"
+    if ((m = new RegExp(`^rename\\s+(?:the\\s+)?(column|field|heading|header)?\\s*${VV}\\s+(?:column\\s+|field\\s+)?(?:to|as)\\s+${VV}$`, 'i').exec(c))) {
+      const head = headingNamed(m[2]);
+      if (head || (m[1] && !isSheet(val(m[2])))) {
+        const from = head ?? val(m[2]), to = val(m[3]);
+        steps.push({ say: `Rename column "${from}" to "${to}"`, code: `sheet.renameColumn(${J(from)}, ${J(to)});` });
+        continue;
+      }
+    }
+    // "fill blanks with 0", "fill empty cells in region with Unknown"
+    if ((m = new RegExp(`^(?:fill|replace)\\s+(?:all\\s+|the\\s+|any\\s+)*(?:blanks?|blank\\s+cells?|empty(?:\\s+cells?)?|gaps|missing(?:\\s+values)?|nulls?)(?:\\s+(?:in|of|on)\\s+(?:the\\s+)?${VV}(?:\\s+column)?)?\\s+(?:with|by|as|to)\\s+${VV}$`, 'i').exec(c))) {
+      const col = m[1] ? headingNamed(m[1]) ?? val(m[1]) : null;
+      const raw = val(m[2]);
+      const value = /^-?\d+(?:\.\d+)?$/.test(raw) ? Number(raw) : raw;
+      steps.push({ say: `Fill empty cells${col ? ` in ${col}` : ''} with ${J(value)}`, code: `console.log(\`Filled \${sheet.fillBlanks(${J(value)}${col ? `, ${J(col)}` : ''})} empty cells\`);` });
+      continue;
+    }
+    // "delete row 5" (a sheet row number)
+    if ((m = /^(?:delete|remove|drop)\s+(?:the\s+)?row\s+(?:number\s+|no\.?\s+)?(\d+)$/i.exec(c))) {
+      steps.push({ say: `Delete row ${m[1]}`, code: `sheet.deleteRow(${+m[1]});` });
+      continue;
+    }
+    // "delete sheet" / "delete this sheet": the sheet in use
+    if (/^(?:delete|remove|drop)\s+(?:the\s+|this\s+|current\s+|the\s+current\s+)?(?:sheet|tab|worksheet)$/i.test(c)) {
+      steps.push({ say: `Delete sheet ${sheetName ? `"${sheetName}"` : '(this one)'}`, code: sheetName ? `wb.deleteSheet(${J(sheetName)});` : 'wb.deleteSheet(sheet.name);' });
+      continue;
+    }
+    // "make sales bold", "bold the sales column"
+    if ((m = new RegExp(`^(?:make\\s+)?(?:the\\s+)?${VV}\\s+(?:column\\s+)?bold$`, 'i').exec(c)) || (m = new RegExp(`^bold\\s+(?:the\\s+)?${VV}(?:\\s+column)?$`, 'i').exec(c))) {
+      const head = headingNamed(m[1]);
+      if (head) { steps.push({ say: `Make column ${head} bold`, code: `sheet.boldColumn(${J(head)});` }); continue; }
+    }
 
     // "copy it / the data / the result to a new sheet called X" right after a number per group
     if (lastGroup && lastGroup.at === steps.length - 1 && (m = new RegExp(`^(?:copy|put|paste|move|save|send|write|place|store|export|output|show|keep|add)\\s+(?:(?:the|this|that|these|those|it|them|all|data|results?|output|table|summary|counts?|numbers?|above|same|details?)\\s+)*(?:to|in|into|on|onto|as)\\s+(?:a\\s+|an\\s+|the\\s+)?(?:(?:new|another|separate|different|fresh|blank)\\s+)*(?:sheet|tab|worksheet)\\s*(?:called|named|titled|name[d]?\\s+as|:)?\\s*${VV}\\s*$`, 'i').exec(c))) {

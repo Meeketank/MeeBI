@@ -14,7 +14,7 @@ import type { Frame } from '../../engine/pipeline';
 import type { Raw, Value } from '../../engine/types';
 import { runContext } from '../data/queryRuntime';
 
-export interface RunTable { title: string; headers: string[]; rows: Value[][]; total?: number; dateCols?: Set<number> }
+export interface RunTable { title: string; headers: string[]; rows: Value[][]; total?: number; dateCols?: Set<number>; /** SQL that gives every row, for a result cut to the first 1,000 on screen */ fullSql?: string }
 export interface RunResult { tables: RunTable[]; output: string[]; error?: string; ms: number }
 
 const TABLE_FNS = /^(SUMMARIZECOLUMNS|SUMMARIZE|FILTER|TOPN|VALUES|DISTINCT|ADDCOLUMNS|SELECTCOLUMNS|CALCULATETABLE|DATATABLE|ROW|CROSSJOIN|UNION|GENERATE|GROUPBY|TREATAS|ALL|ALLEXCEPT|ALLSELECTED|SAMPLE|EXCEPT|INTERSECT|NATURALINNERJOIN|NATURALLEFTOUTERJOIN|TOPNSKIP|DATESBETWEEN|CALENDAR|CALENDARAUTO|GENERATESERIES)\s*\(/i;
@@ -43,23 +43,23 @@ function runDax(code: string): RunResult {
   const errs = results.filter(r => r.error);
   // a column that is a date column of a table shows as a date
   const dateCols = (headers: string[]) => {
-    const out = new Set<number>();
+    const real = new Set<number>(), guessed = new Set<number>();
     headers.forEach((h, i) => {
       const m = /^(?:(.+))?\[([^\]]+)\]$/.exec(h);
       const t = m?.[1] ? s.wb.tables.find(x => x.name === m[1]) : undefined;
       const ds = t ? s.model.dataset(t.id) : null;
-      if (ds && ds.types[ds.headers.indexOf(m![2])] === 'date') out.add(i);
-      else if (/date|day\b/i.test(h) && results.length) {
-        // a renamed date column: every value a whole number in the date range
-        out.add(i);
-      }
+      if (ds && ds.types[ds.headers.indexOf(m![2])] === 'date') real.add(i);
+      // a renamed date column ("Order Date"): the heading ends in date or day and says no count or total
+      else if (/\b(?:date|day)\]?$/i.test(h.trim()) && !/count|total|sum|number|qty|quantity|amount|avg|average|days|holiday/i.test(h)) guessed.add(i);
     });
-    return out;
+    return { real, guessed };
   };
   const tables = results.filter(r => !r.error).map((r, i) => {
     const headers = r.headers.map(h => h.replace(/^\[|\]$/g, ''));
-    const dc = dateCols(r.headers);
-    for (const j of [...dc]) if (!r.rows.every(row => row[j] === null || (typeof row[j] === 'number' && Number.isInteger(row[j]) && (row[j] as number) > 1000 && (row[j] as number) < 120000))) dc.delete(j);
+    const { real, guessed } = dateCols(r.headers);
+    // a guessed column shows as dates only when every value is a whole number between 1950 and 2100
+    for (const j of [...guessed]) if (!r.rows.every(row => row[j] === null || (typeof row[j] === 'number' && Number.isInteger(row[j]) && (row[j] as number) >= 18264 && (row[j] as number) <= 73051))) guessed.delete(j);
+    const dc = new Set([...real, ...guessed]);
     return { title: results.length > 1 ? `Result ${i + 1}` : 'Result', headers: headers.map(h => h.replace(/^.*\[([^\]]+)\]$/, '$1')), rows: r.rows, dateCols: dc };
   });
   return { tables, output: [], error: errs.length ? errs.map(e => e.error).join('\n') : undefined, ms: performance.now() - t0 };
@@ -108,10 +108,20 @@ export function withToday(sql: string, now = new Date()): { sql: string; changed
   const day = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
   const ts = `${day} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
   let changed = false;
-  const out = sql
+  // only outside quoted text: 'due CURRENT_DATE' in a string stays as written
+  const out = sql.split(/('(?:[^']|'')*'|"(?:[^"]|"")*")/).map((part, i) => (i % 2 ? part : part
     .replace(/\b(CURRENT_DATE|today\(\))(?!\w)/gi, () => { changed = true; return `DATE '${day}'`; })
-    .replace(/\b(CURRENT_TIMESTAMP|now\(\)|get_current_timestamp\(\)|localtimestamp)(?!\w)/gi, () => { changed = true; return `TIMESTAMP '${ts}'`; });
+    .replace(/\b(CURRENT_TIMESTAMP|now\(\)|get_current_timestamp\(\)|localtimestamp)(?!\w)/gi, () => { changed = true; return `TIMESTAMP '${ts}'`; }))).join('');
   return { sql: out, changed };
+}
+
+/** Statements that change or remove data, rather than read it. */
+export const CHANGES_DATA = /^\s*(?:DELETE|UPDATE|DROP|TRUNCATE|ALTER|INSERT|MERGE|CREATE\s+OR\s+REPLACE|REPLACE)\b/i;
+
+/** The big tables (held in the query engine itself, not copied) a statement names. */
+export function bigTablesNamed(sql: string, names: string[]): string[] {
+  const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return names.filter(n => new RegExp(`(^|[^A-Za-z0-9_])"?${esc(n)}"?([^A-Za-z0-9_]|$)`, 'i').test(sql));
 }
 
 async function runSql(code: string): Promise<RunResult> {
@@ -122,6 +132,15 @@ async function runSql(code: string): Promise<RunResult> {
   try {
     await syncTables(stripSqlComments(code));
     const stmts = splitSqlStatements(code);
+    // a big table lives in the query engine itself: a statement that changes it changes the real data, with no undo
+    const bigNames = d.bigSources().map(b => b.name);
+    const risky = stmts.map(st => stripSqlComments(st).trim()).filter(st => CHANGES_DATA.test(st) && bigTablesNamed(st, bigNames).length);
+    if (risky.length) {
+      const { askConfirm } = await import('../ask');
+      const names = [...new Set(risky.flatMap(st => bigTablesNamed(st, bigNames)))];
+      const ok = await askConfirm('Change the big table?', `This SQL changes ${names.join(', ')} itself (${risky.map(st => st.split(/\s+/)[0].toUpperCase()).join(', ')}). It cannot be undone. Run it?`, { danger: true, okLabel: 'Run it' });
+      if (!ok) return { tables: [], output: ['Nothing was run.'], ms: performance.now() - t0 };
+    }
     for (let i = 0; i < stmts.length; i++) {
       const st = stmts[i];
       const dated = withToday(stripSqlComments(st).trim());
@@ -131,8 +150,13 @@ async function runSql(code: string): Promise<RunResult> {
       const reads = /^(SELECT|WITH|FROM|VALUES|TABLE|DESCRIBE|SHOW|SUMMARIZE|PIVOT|UNPIVOT)\b/i.test(body);
       if (reads) {
         const title = /^--\s*(.+)$/m.exec(st)?.[1]?.trim() ?? (stmts.length > 1 ? `Statement ${i + 1}` : 'Result');
-        out.tables.push({ title, headers: r.frame.headers, rows: r.frame.rows as Value[][], total: r.truncated ? r.total : undefined, dateCols: dateColsOf(r.frame) });
-      } else out.output.push(`${body.split(/\s+/).slice(0, 3).join(' ')}… done${r.frame.rows[0]?.[0] !== undefined && /^(INSERT|UPDATE|DELETE)/i.test(body) ? ` (${r.frame.rows[0][0]} rows)` : ''}.`);
+        out.tables.push({ title, headers: r.frame.headers, rows: r.frame.rows as Value[][], total: r.truncated ? r.total : undefined, dateCols: dateColsOf(r.frame), ...(r.truncated ? { fullSql: body } : {}) });
+      } else {
+        const touched = bigTablesNamed(body, bigNames);
+        // a workbook table is copied into the engine for each run: a change to the copy leaves the sheet as it is
+        const copyOnly = CHANGES_DATA.test(body) && !touched.length;
+        out.output.push(`${body.split(/\s+/).slice(0, 3).join(' ')}… done${r.frame.rows[0]?.[0] !== undefined && /^(INSERT|UPDATE|DELETE)/i.test(body) ? ` (${r.frame.rows[0][0]} rows)` : ''}.${copyOnly ? ' This changed a copy of the table for this run only: the workbook is unchanged. To change it, add the result of a SELECT to a sheet.' : ''}`);
+      }
     }
   } catch (e) {
     out.error = (e as Error).message.replace(/^.*?Error:\s*/, '');
@@ -162,6 +186,14 @@ export async function runCode(lang: CodeLang, code: string, name = 'Code studio'
     case 'sql': return runSql(code);
     case 'python': return runPy(code, name);
   }
+}
+
+/** Every row of a SQL result that was cut to 1,000 on screen (up to a sheet's 1,048,575 rows). */
+export async function fullResult(t: RunTable): Promise<RunTable> {
+  if (!t.fullSql) return t;
+  const d = await import('../../io/duck');
+  const r = await d.runBigSql(t.fullSql, 1_048_575);
+  return { ...t, rows: r.frame.rows as Value[][], total: r.truncated ? r.total : undefined };
 }
 
 /** A result as a grid for a new sheet (dates as dates). */

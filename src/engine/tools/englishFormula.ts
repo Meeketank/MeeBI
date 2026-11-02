@@ -165,6 +165,12 @@ export function englishToFormula(text: string, ctx: FormulaContext): FormulaAnsw
     const cs = (mentioned.length >= 2 ? mentioned.map(x => x.index) : nums).filter(c => nums.includes(c));
     if (cs.length >= 2) return done(`=(${cellOf(cs[1])}-${cellOf(cs[0])})/${cellOf(cs[0])}`, `Percentage change from ${colName(cs[0])} to ${colName(cs[1])}. Format as %. Fill down.`, 'row', cs.slice(0, 2));
   }
+  // "days between date and today", "days since order date"
+  if (has(/\b(?:days?|number of days)\b.*\b(?:between|from|since|until|till|to)\b|\bhow many days\b|\bdays (?:since|ago|old)\b/) && mentioned.length === 1 && has(/\b(?:today|now|since|ago|old)\b/)) {
+    const c = mentioned[0].index;
+    const untilNow = !has(/\b(?:until|till|to go|left|remaining)\b/);
+    return done(untilNow ? `=TODAY()-${cellOf(c)}` : `=${cellOf(c)}-TODAY()`, `Days ${untilNow ? `from ${colName(c)} to today` : `from today to ${colName(c)}`}. Format as a number. Fill down.`, 'row', [c]);
+  }
   if (has(/\b(?:days?|number of days)\b.*\b(?:between|from)\b|\bdifference in days\b|\bhow many days\b/) && mentioned.length >= 2) {
     const [a, b] = mentioned.map(x => x.index);
     return done(`=${cellOf(b)}-${cellOf(a)}`, `Days from ${colName(a)} to ${colName(b)}. Format as a number. Fill down.`, 'row', [a, b]);
@@ -186,6 +192,46 @@ export function englishToFormula(text: string, ctx: FormulaContext): FormulaAnsw
     const c = cellOf(mentioned[0].index); const k = m[1];
     const f = /upper/.test(k) ? `=UPPER(${c})` : /lower/.test(k) ? `=LOWER(${c})` : /proper|title|capital/.test(k) ? `=PROPER(${c})` : /length/.test(k) ? `=LEN(${c})` : `=TRIM(${c})`;
     return done(f, `${/trim|clean|spaces/.test(k) ? 'Removes extra spaces from' : /length/.test(k) ? 'Counts the characters in' : 'Changes the capitals of'} ${colName(mentioned[0].index)}. Fill down.`, 'row', [mentioned[0].index]);
+  }
+  // a value per row from two columns: "sales minus profit", "profit / sales", "profit as a percentage of sales"
+  const numMentioned = mentioned.map(x => x.index).filter(c => nums.includes(c));
+  const ARITH: { re: RegExp; op: string; say: string }[] = [
+    { re: /\b(?:minus|less|subtract(?:ed)?|take away)\b|\s-\s/, op: '-', say: 'minus' },
+    { re: /\b(?:plus|added to)\b|\s\+\s/, op: '+', say: 'plus' },
+    { re: /\b(?:times|multiplied by|multiply)\b|\s[*x×]\s/, op: '*', say: 'times' },
+    { re: /\b(?:divided by|over|per|ratio of|ratio)\b|\s\/\s/, op: '/', say: 'divided by' },
+  ];
+  const pct = /\b(?:percent(?:age)?|%|share)\b.*\b(?:of|to)\b/.test(low) && !/\b(?:total|all|sum|change|growth)\b/.test(low);
+  const arith = ARITH.find(a => a.re.test(low));
+  if ((arith || pct) && numMentioned.length >= 2 && !split) {
+    const [a, b] = numMentioned;
+    if (pct) {
+      // "percentage of profit to sales": the first named is the part
+      return done(`=IFERROR(${cellOf(a)}/${cellOf(b)}, "")`, `${colName(a)} as a share of ${colName(b)}. Format as %. Fill down.`, 'row', [a, b]);
+    }
+    const f = arith!.op === '/' ? `=IFERROR(${cellOf(a)}/${cellOf(b)}, "")` : `=${cellOf(a)}${arith!.op}${cellOf(b)}`;
+    return done(f, `${colName(a)} ${arith!.say} ${colName(b)}. Fill down.`, 'row', [a, b]);
+  }
+  // "profit margin": a gain column over the column it is earned on (the other money column)
+  if (has(/\bmargin\b/) && nums.length >= 2) {
+    const a = numMentioned[0] ?? nums.find(c => /profit|margin|gain|earning|income/i.test(colName(c)));
+    const b = numMentioned[1] ?? nums.find(c => c !== a && /sales|revenue|turnover|amount|price|value/i.test(colName(c)));
+    if (a !== undefined && b !== undefined && a !== b) return done(`=IFERROR(${cellOf(a)}/${cellOf(b)}, "")`, `${colName(a)} as a share of ${colName(b)} (margin). Format as %. Fill down.`, 'row', [a, b]);
+  }
+  // "sales if profit is greater than 10 else 0": the value when the test holds, otherwise the other
+  if ((m = /^(.+?)\s+if\s+(.+?)\s*,?\s+(?:else|otherwise)\s+(.+)$/i.exec(t)) && !/\bthen\b/i.test(t)) {
+    const cs = conditionsIn(m[2], data);
+    if (cs.length) {
+      const side = (s: string) => {
+        const col = columnsMentioned(s, data.headers)[0];
+        if (col && norm(s).replace(/^(?:the )/, '') === norm(data.headers[col.index])) return cellOf(col.index);
+        const v = s.trim().replace(/^["“'‘]|["”'’]$/g, '');
+        return numberOf(v) !== null ? String(numberOf(v)) : /^(?:blank|nothing|empty)$/i.test(v) ? '""' : q(v);
+      };
+      const test = cs.map(c => `${cellOf(c.col)}${c.op === '=' ? '=' : c.op}${c.numeric ? c.value : q(c.value)}`).filter(() => true);
+      const ok = cs.every(c => ['=', '<>', '>', '<', '>=', '<='].includes(c.op));
+      if (ok) return done(`=IF(${test.length > 1 ? `AND(${test.join(', ')})` : test[0]}, ${side(m[1])}, ${side(m[3])})`, `${m[1].trim()} when ${condText(cs)}, otherwise ${m[3].trim()}. Fill down.`, 'row', cs.map(c => c.col));
+    }
   }
   if ((m = /\bif\b\s+(.+?)\s*,?\s*\bthen\b\s+(.+?)\s*(?:,?\s*\b(?:else|otherwise)\b\s+(.+))?$/i.exec(t))) {
     const cs = conditionsIn(m[1], data);

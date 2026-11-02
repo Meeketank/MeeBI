@@ -160,11 +160,12 @@ export async function openFile(file: File) {
     const tidied = wb.sheets.filter(sh => !wb.pivots.some(p => p.place?.sheetId === sh.id)).map(sh => useStore.getState().autoFormat(sh.id)).filter(c => c.length);
     // tables on different sheets that share a key (a bank list and the loans that name the bank) are linked
     const links = relationshipsToAdd(useStore.getState().model);
+    if (tidied.length) useStore.setState({ undoStack: [] });   // a fresh import starts with a clean history
+    // the links are a guess from the data, so they stay one Undo away
     if (links.length) useStore.getState().commit('Link tables', w => ({ ...w, relationships: [...w.relationships, ...links.map(r => ({ ...r, id: newId('rel') }))] }));
-    if (tidied.length || links.length) useStore.setState({ undoStack: [] });   // a fresh import starts with a clean history
     if (big) { ui.setLoading({ done: 1, stage: 'Ready' }); await nextFrame(); ui.setLoading(null); }
     const n = wb.tables.length;
-    const linkNote = links.length ? `, ${links.length} link${links.length > 1 ? 's' : ''} between them` : '';
+    const linkNote = links.length ? `, ${links.length} link${links.length > 1 ? 's' : ''} between them guessed from matching values (Undo removes them; see Data > Relationships)` : '';
     s.toast(`Opened ${file.name}: ${wb.sheets.length} sheet${wb.sheets.length > 1 ? 's' : ''}${n ? `, ${n} table${n > 1 ? 's' : ''} detected${linkNote}` : ''}.`, 'success', n ? { label: 'Autopilot: build dashboards', run: () => autopilot() } : undefined);
     finishReport(res);
     setTimeout(checkDataQuietly, 400);

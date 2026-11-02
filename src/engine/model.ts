@@ -6,7 +6,7 @@ import { CellError, isError, type Workbook, type Table, type Value, type FieldRe
 import type { CalcEngine } from './calc';
 import { getStyle } from './workbook';
 import { isDateFormat } from './format';
-import { serialToParts, compareValues, toNumber, dateToSerial } from './values';
+import { serialToParts, compareValues, toNumber, dateToSerial, parseInput } from './values';
 import { evaluate, Matrix, scalar, type EvalContext, type Result } from './formula/evaluator';
 import { registry } from './formula/functions';
 import { parseCached } from './calc';
@@ -278,7 +278,9 @@ export class Model {
       // text periods ("2006-01", "Q1 2006") and runs of years or 200601-style months
       const inf = !t.big && n >= 3 ? inferColumn(col, type) : null;
       if (inf) { (inferred ??= [])[c - t.c1] = { ...inf, raw: col }; cols.push(inf.values); types.push(inf.type); formats.push(inf.type === 'number' && fmt && !isDateFormat(fmt) ? fmt : inf.format); continue; }
-      cols.push(col); types.push(type); formats.push(fmt);
+      // a number typed as text ("50") in a column of numbers counts as the number, as Power BI types the whole column
+      const typed = type === 'number' && texts > 0 ? col.map(v => (typeof v === 'string' ? textNumber(v) ?? v : v)) : col;
+      cols.push(typed); types.push(type); formats.push(fmt);
     }
     // a table that has a date of its own keeps its period labels as they are ("2026-04" beside a
     // Date column is a label for grouping, and filters already made on it keep matching)
@@ -380,6 +382,15 @@ export class Model {
    * Path from `base` to `target` following many→one relationships.
    * Returns a function mapping a base row index to a target row index.
    */
+  private notesByPath = new Map<string, string[]>();
+  /** What the reader should know about the path from `base` to `target` (a lookup key listed twice). */
+  pathNotes(base: string, target: string): string[] {
+    if (base === target) return [];
+    const k = base + '>' + target;
+    if (!this.notesByPath.has(k)) this.rowMapper(base, target);
+    return this.notesByPath.get(k) ?? [];
+  }
+
   rowMapper(base: string, target: string): ((row: number) => number) | null {
     if (base === target) return r => r;
     // BFS over many→one edges (one to one relationships work both ways)
@@ -400,17 +411,36 @@ export class Model {
     if (!seen.has(target)) return null;
     const hops: Hop[] = [];
     for (let t = target; t !== base;) { const rel = prev.get(t)!; hops.unshift(rel); t = rel.fromTable; }
+    const notes: string[] = [];
+    // a second, inactive link between the same tables is not used here, as in Power BI: say which link is
+    for (const hop of hops) {
+      const other = this.wb.relationships.filter(r => !r.active && [r.fromTable, r.toTable].sort().join() === [hop.fromTable, hop.toTable].sort().join());
+      if (!other.length) continue;
+      const nm = (id: string) => this.table(id)?.name ?? id;
+      notes.push(`${nm(hop.toTable)} is matched through ${nm(hop.fromTable)}[${hop.fromColumn}]; the inactive link${other.length > 1 ? 's' : ''} through ${other.map(r => `${nm(r.fromTable)}[${r.fromColumn}]`).join(', ')} ${other.length > 1 ? 'are' : 'is'} not used. To use ${other.length > 1 ? 'one' : 'it'}, make it active in Data > Relationships or use USERELATIONSHIP in a measure.`);
+    }
     const maps = hops.map(rel => {
       const from = this.column(rel.fromTable, rel.fromColumn);
       const to = this.column(rel.toTable, rel.toColumn);
       if (!from || !to) return null;
       const index = new Map<string, number>();
       const toCol = to.ds.cols[to.idx];
-      for (let i = 0; i < toCol.length; i++) { const k = keyOf(toCol[i], 'text').key; if (!index.has(k)) index.set(k, i); }
+      let repeated = 0, example: Value = null;
+      for (let i = 0; i < toCol.length; i++) {
+        const k = keyOf(toCol[i], 'text').key;
+        if (!index.has(k)) index.set(k, i);
+        else if (toCol[i] !== null && toCol[i] !== '') { repeated++; example ??= toCol[i]; }
+      }
+      // the lookup side should list each key once; when it does not, every row goes to the first match
+      if (repeated) {
+        const name = this.table(rel.toTable)?.name ?? rel.toTable;
+        notes.push(`${name}[${rel.toColumn}] lists ${repeated === 1 ? 'a key' : `${repeated} keys`} more than once (like ${String(example)}), so each such row is matched to its first entry only. Remove the repeats or make the relationship many to many.`);
+      }
       const fromCol = from.ds.cols[from.idx];
       return (r: number) => (r < 0 ? -1 : index.get(keyOf(fromCol[r], 'text').key) ?? -1);
     });
     if (maps.some(m => !m)) return null;
+    this.notesByPath.set(base + '>' + target, notes);
     return (r: number) => { let x = r; for (const m of maps) x = m!(x); return x; };
   }
 
@@ -638,7 +668,11 @@ export class Model {
     const ast = parseCached('=' + daxToFormula(formula));
     if (ast instanceof FormulaSyntaxError) return new CellError('#NAME?', ast.message);
     try {
-      return scalar(evaluate(ast, this.measureCtx(filters, depth), registry));
+      const r = evaluate(ast, this.measureCtx(filters, depth), registry);
+      // like Power BI: a measure gives one value; a table of several is an error, not its first cell
+      if (r instanceof DaxTable && r.h * r.w > 1) return new CellError('#VALUE!', 'A table of multiple values was supplied where a single value was expected.');
+      if (r instanceof DaxTable && r.h === 0) return null;
+      return scalar(r);
     } catch (e) {
       if (e instanceof CellError) return e;
       return new CellError('#VALUE!', String(e));
@@ -1564,6 +1598,14 @@ const blankValue = (v: Value) => v === null || v === undefined || v === '' || (t
  * run, and something else says it is a total: two or more figures agree, a text cell says "total",
  * or a text column is left blank on it while the records fill it.
  */
+/** A plain number held as text ("50", "-1,200.5"); codes with leading zeros and dates stay text. */
+function textNumber(v: string): number | null {
+  const t = v.trim();
+  if (!t || /^[-+]?0\d/.test(t)) return null;
+  const p = parseInput(t, 'dmy', '', { codes: true });
+  return typeof p.value === 'number' && !(p.format && /[dmyhs]/i.test(p.format.replace(/"[^"]*"/g, ''))) ? p.value : null;
+}
+
 export function subtotalRows(cols: Value[][], types: string[], n: number): number[] {
   const numCols = types.map((t, k) => (t === 'number' ? k : -1)).filter(k => k >= 0);
   const textCols = types.map((t, k) => (t === 'text' ? k : -1)).filter(k => k >= 0);
