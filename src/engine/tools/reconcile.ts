@@ -3,6 +3,7 @@
 // and "with sequence" (the same items in the same order; an item out of place is reported).
 
 import { cellText, columnIndex, type Cell, type DataSet } from './tableData';
+import { parseInput } from '../values';
 
 export interface MatchOptions {
   caseSensitive?: boolean;
@@ -20,8 +21,30 @@ export function keyOf(v: unknown, o: MatchOptions = {}): string {
   if (o.trim !== false) t = t.replace(/\s+/g, ' ').trim();
   if (!o.caseSensitive) t = t.toLowerCase();
   if (o.ignorePunctuation) t = t.replace(/[.,;:'"`\-_/\\()]/g, '').replace(/\s+/g, ' ').trim();
-  if (o.numeric !== false && /^[-+]?[\d,]*\.?\d+$/.test(t) && /\d/.test(t)) { const n = Number(t.replace(/,/g, '')); if (Number.isFinite(n)) t = String(n); }
+  if (o.numeric !== false && isPlainNumber(t)) t = String(Number(t.replace(/,/g, '')));
   return t;
+}
+
+/**
+ * Text that is safely the same as its number: "1,000" and "1000.0" are 1000, but a code with a
+ * leading zero ("007"), a comma that is not a thousands mark ("1,5") or a number longer than
+ * 15 digits (a card or account number, which a number cannot hold exactly) stays text.
+ */
+function isPlainNumber(t: string): boolean {
+  const m = /^[-+]?((?:\d{1,3}(?:,\d{3})+|\d+)?)(?:\.(\d+))?$/.exec(t);
+  if (!m || !/\d/.test(t)) return false;
+  const whole = m[1].replace(/,/g, ''), frac = (m[2] ?? '').replace(/0+$/, '');
+  if (whole.length > 1 && whole.startsWith('0')) return false;
+  return (whole.replace(/^0+/, '') + frac).length <= 15;
+}
+
+/** An amount however it is written: "₹1,200", "(500)", "500-", "12%", a date as text. */
+function amountOf(v: unknown): number | null {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : null;
+  const t = cellText(v).trim();
+  if (!t || !/\d/.test(t)) return null;
+  const p = parseInput(t).value;
+  return typeof p === 'number' && Number.isFinite(p) ? p : null;
 }
 
 export interface Item { value: string; /** 1-based position in its list */ pos: number; /** where it came from: "Sheet1!B5" */ at?: string }
@@ -192,19 +215,26 @@ export function reconcileRecords(a: DataSet, b: DataSet, keyA: string, keyB: str
   const pa = pairs.map(p => [columnIndex(a, p.a), columnIndex(b, p.b), p] as const).filter(([x, y]) => x >= 0 && y >= 0);
   const tol = o.tolerance ?? 0;
   for (const [k, rows] of ma) {
-    const other = mb.get(k);
-    if (!other) { res.missingInB.push({ key: cellText(a.rows[rows[0]][ia]), row: rows[0] + 2 }); continue; }
-    res.matched++;
-    const ra = a.rows[rows[0]], rb = b.rows[other[0]];
-    const changes: RecordDiff['changes'] = [];
-    for (const [x, y, p] of pa) {
-      const va = cellText(ra[x]), vb = cellText(rb[y]);
-      const na = Number(va.replace(/,/g, '')), nb = Number(vb.replace(/,/g, ''));
-      const same = va && vb && Number.isFinite(na) && Number.isFinite(nb) && /\d/.test(va + vb) ? Math.abs(na - nb) <= tol : keyOf(va, o) === keyOf(vb, o);
-      if (!same) changes.push({ column: p.a === p.b ? p.a : `${p.a} / ${p.b}`, a: va, b: vb });
+    const other = mb.get(k) ?? [];
+    if (!other.length) { for (const r of rows) res.missingInB.push({ key: cellText(a.rows[r][ia]), row: r + 2 }); continue; }
+    // a key on several rows (two payments on one invoice): pair them in order and check every pair;
+    // the rows left over on one side are missing on the other
+    for (let i = 0; i < Math.max(rows.length, other.length); i++) {
+      if (i >= other.length) { res.missingInB.push({ key: cellText(a.rows[rows[i]][ia]), row: rows[i] + 2 }); continue; }
+      if (i >= rows.length) { res.missingInA.push({ key: cellText(b.rows[other[i]][ib]), row: other[i] + 2 }); continue; }
+      res.matched++;
+      const ra = a.rows[rows[i]], rb = b.rows[other[i]];
+      const changes: RecordDiff['changes'] = [];
+      for (const [x, y, p] of pa) {
+        const va = cellText(ra[x]), vb = cellText(rb[y]);
+        const na = amountOf(ra[x]), nb = amountOf(rb[y]);
+        // numbers compare as numbers, with room for the rounding noise of sums (0.1 + 0.2)
+        const same = na !== null && nb !== null ? Math.abs(na - nb) <= tol + 1e-9 * Math.max(1, Math.abs(na), Math.abs(nb)) : keyOf(va, o) === keyOf(vb, o);
+        if (!same) changes.push({ column: p.a === p.b ? p.a : `${p.a} / ${p.b}`, a: va, b: vb });
+      }
+      if (changes.length) res.mismatched.push({ key: cellText(ra[ia]), rowA: rows[i] + 2, rowB: other[i] + 2, changes });
     }
-    if (changes.length) res.mismatched.push({ key: cellText(ra[ia]), rowA: rows[0] + 2, rowB: other[0] + 2, changes });
   }
-  for (const [k, rows] of mb) if (!ma.has(k)) res.missingInA.push({ key: cellText(b.rows[rows[0]][ib]), row: rows[0] + 2 });
+  for (const [k, rows] of mb) if (!ma.has(k)) for (const r of rows) res.missingInA.push({ key: cellText(b.rows[r][ib]), row: r + 2 });
   return res;
 }
