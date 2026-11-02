@@ -14,6 +14,7 @@
 import { CellError, isError, type Value } from '../types';
 import { compareValues, dateToSerial, serialToParts, toText } from '../values';
 import { colToLetters } from '../address';
+import { slowPatternReason } from '../../security/regexSafety';
 import { Matrix, err, scalar, cleanFloat, type FnImpl, type Result, type EvalContext, type FunctionRegistry } from './evaluator';
 
 interface Helpers {
@@ -291,6 +292,8 @@ function evalQ(n: QNode, g: Value[][]): Value {
 }
 
 function regex(p: string): RegExp {
+  const slow = slowPatternReason(p);
+  if (slow) throw new CellError('#VALUE!', slow);
   try { return new RegExp(p, 'u'); } catch { throw new CellError('#VALUE!', 'That pattern is not a valid regular expression'); }
 }
 

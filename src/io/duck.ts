@@ -102,6 +102,10 @@ async function engine() {
         console.info('Big tables are held in memory in this tab:', String(e));
         db = await start();
         onDisk = false;
+        // said once, with the reason: this tab can hold less and keeps nothing after a reload
+        memoryReason = /access handle|NoModificationAllowed|locked/i.test(String(e))
+          ? 'MeeBI is open in another tab, which is using the big-data store on this device. In this tab big tables are held in memory: they hold less and are not kept after a reload. Close the other tab and reload this one to use the store.'
+          : 'This browser has no storage for the big-data store, so big tables are held in memory: they hold less and are not kept after a reload.';
       }
       const conn = await db.connect();
       if (onDisk) await tidy(conn).catch(e => console.warn('tidying the big-table database', String(e)));
@@ -113,6 +117,14 @@ async function engine() {
 }
 
 export const bigEngineLoaded = () => !!ready;
+
+let memoryReason: string | null = null, memoryToldAt = 0;
+/** Why big tables are in memory in this tab instead of on disk, the first time it is asked after the engine started (null otherwise). */
+export function bigMemoryNotice(): string | null {
+  if (!memoryReason || memoryToldAt) return null;
+  memoryToldAt = Date.now();
+  return memoryReason;
+}
 
 /**
  * On a database file from before: keep the big tables it lists, and drop everything else (summary

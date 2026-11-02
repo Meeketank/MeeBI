@@ -89,11 +89,30 @@ function incrementalPlan(q: SavedQuery): { old: Frame; after: RowsAfter } | null
  * Run a query and put the result in its table. Returns the run output, or throws. A query set to
  * refresh incrementally only reads the rows past the highest value already loaded and adds them.
  */
+/** The latest run of each query: an older run that finishes later must not put its rows back. */
+const latestRun = new Map<string, number>();
+let runs = 0;
+
+/** The rows of a query's table right now, to see whether someone edited them while it ran. */
+function tableRows(tableId: string | undefined): unknown {
+  if (!tableId) return null;
+  const s = useStore.getState();
+  const t = s.wb.tables.find(x => x.id === tableId);
+  return t ? s.wb.sheets.find(sh => sh.id === t.sheetId)?.rows ?? null : null;
+}
+
 export async function loadQuery(q: SavedQuery): Promise<RunOutput> {
   const s = useStore.getState();
   if (!s.wb.queries?.some(x => x.id === q.id)) s.saveQuery(q);
   const plan = incrementalPlan(q);
+  const run = ++runs;
+  latestRun.set(q.id, run);
+  const wbId = s.wb.id, rowsBefore = tableRows(q.tableId);
   const out = await runSavedQuery(q, runContext(), plan ? { after: plan.after } : {});
+  // while it ran: another refresh of the same query started, the workbook changed, or the table was edited
+  if (latestRun.get(q.id) !== run) throw new Error('A newer refresh of this query started, so this one\'s rows were not used.');
+  if (useStore.getState().wb.id !== wbId) throw new Error('Another workbook was opened while the query ran, so its rows were not loaded.');
+  if (q.tableId && tableRows(q.tableId) !== rowsBefore) throw new Error('The table was edited while the query ran, so its rows were not loaded over those edits. Refresh again to replace the table with the source.');
   if (out.error) throw new Error(`Step ${out.error.step + 1} failed: ${out.error.message}`);
   if (!out.frame.headers.length) throw new Error('The query returned no columns.');
   const frame = plan ? appendRows(plan.old, out.frame, { column: plan.after.column, value: plan.after.value }) : out.frame;

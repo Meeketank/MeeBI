@@ -27,6 +27,9 @@ import { parseInput } from '../engine/values';
 import { shiftFormula, isFormula, tokenize, FormulaSyntaxError, parse } from '../engine/formula/parser';
 import { evaluateCustomFormula } from '../engine/customFormula';
 import { saveLocal, saveVersion, keepStorage } from '../io/persist';
+import { announceSave, savedElsewhere } from './tabs';
+
+const OTHER_TAB = 'this workbook was saved from another tab, so this tab is not saving over it until you choose which copy to keep';
 import { detectTopicSections, topicGrid, repairedPasteGrid } from '../io/pasteParser';
 import type { SavedQuery } from '../engine/queries';
 import { isDateFormat } from '../engine/format';
@@ -526,10 +529,13 @@ export const useStore = create<Store>((set, get) => {
     clearTimeout(saveTimer);
     savePending = true;
     saveTimer = setTimeout(async () => {
+      // another tab saved this workbook since: writing now would overwrite its newer edits
+      if (savedElsewhere(get().wb.id)) { set({ saveError: OTHER_TAB }); return; }
       savePending = false;
       try {
         saving = saveLocal(get().wb);
         await saving;
+        announceSave(get().wb.id);
         set({ lastSavedAt: Date.now(), saveError: undefined });
         // ask the browser once not to clear saved work when the disk runs low
         void keepStorage();
@@ -673,8 +679,10 @@ export const useStore = create<Store>((set, get) => {
       // a save that failed earlier is still owed: try it again rather than report success
       if (!savePending && !get().saveError) return;
       clearTimeout(saveTimer);
+      if (savedElsewhere(get().wb.id)) { set({ saveError: OTHER_TAB }); throw new Error(`${OTHER_TAB}.`); }
       savePending = false;
       flushing = saveLocal(get().wb);
+      void flushing.then(() => announceSave(get().wb.id), () => undefined);
       // a failed save is shown and also passed on, so a caller about to replace the workbook or
       // build a backup stops instead of going ahead without the latest changes
       try { await flushing; set({ lastSavedAt: Date.now(), saveError: undefined }); }

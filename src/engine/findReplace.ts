@@ -7,6 +7,7 @@ import { inRange } from './address';
 import { setCells, getStyle, type CellUpdate } from './workbook';
 import { isFormula } from './formula/parser';
 import { formatValue } from './format';
+import { slowPatternReason } from '../security/regexSafety';
 import { parseInput } from './values';
 
 export type FindScope = 'selection' | 'sheet' | 'workbook';
@@ -28,6 +29,8 @@ export interface FindHit { sheetId: string; sheetName: string; r: number; c: num
 /** The pattern as a global RegExp, or an error message for a broken regular expression. */
 export function findPattern(find: string, o: Pick<FindOptions, 'matchCase' | 'whole' | 'regex'>): RegExp | string {
   const body = o.regex ? find : find.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const slow = o.regex ? slowPatternReason(find) : null;
+  if (slow) return slow;
   try {
     return new RegExp(o.whole ? `^(?:${body})$` : body, o.matchCase ? 'g' : 'gi');
   } catch (e) {

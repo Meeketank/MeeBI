@@ -64,19 +64,36 @@ export function getPath(obj: unknown, path: string): unknown {
 
 export interface HttpResult { status: number; statusText: string; headers: Record<string, string>; text: string }
 
-export async function http(url: string, method: string, headers: Record<string, string>, body?: string): Promise<HttpResult> {
+/** How long one request may take before it is given up (a hung connection would otherwise wait for ever). */
+export const HTTP_TIMEOUT_MS = 120_000;
+
+export async function http(url: string, method: string, headers: Record<string, string>, body?: string, timeoutMs = HTTP_TIMEOUT_MS): Promise<HttpResult> {
   const bridge = httpBridge();
-  if (bridge) return bridge.fetch(url, { method, headers, body });
-  let res: Response;
-  try { res = await fetch(url, { method, headers, body: method === 'GET' ? undefined : body, cache: 'no-store', redirect: 'follow' }); }
-  catch { throw new Error("The API didn't allow MeeBI to read it from the browser (it may not allow other websites). It will work in the MeeBI desktop app, or use a public link."); }
-  const h: Record<string, string> = {};
-  res.headers.forEach((v, k) => { h[k.toLowerCase()] = v; });
-  return { status: res.status, statusText: res.statusText, headers: h, text: await res.text() };
+  const timedOut = () => new Error(`The API didn't answer within ${Math.round(timeoutMs / 1000)} seconds, so the load stopped (nothing was loaded from it). Try again, or ask for fewer records per page.`);
+  if (bridge) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try { return await Promise.race([bridge.fetch(url, { method, headers, body }), new Promise<never>((_, rej) => { timer = setTimeout(() => rej(timedOut()), timeoutMs); })]); }
+    finally { clearTimeout(timer); }
+  }
+  const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = ctl ? setTimeout(() => ctl.abort(), timeoutMs) : undefined;
+  try {
+    let res: Response;
+    try { res = await fetch(url, { method, headers, body: method === 'GET' ? undefined : body, cache: 'no-store', redirect: 'follow', ...(ctl ? { signal: ctl.signal } : {}) }); }
+    catch (e) {
+      if ((e as Error)?.name === 'AbortError') throw timedOut();
+      throw new Error("The API didn't allow MeeBI to read it from the browser (it may not allow other websites). It will work in the MeeBI desktop app, or use a public link.");
+    }
+    const h: Record<string, string> = {};
+    res.headers.forEach((v, k) => { h[k.toLowerCase()] = v; });
+    let text: string;
+    try { text = await res.text(); } catch (e) { if ((e as Error)?.name === 'AbortError') throw timedOut(); throw new Error('The connection was cut while the answer was coming in, so nothing was loaded from it. Try again.'); }
+    return { status: res.status, statusText: res.statusText, headers: h, text };
+  } finally { clearTimeout(timer); }
 }
 
 function parseJson(r: HttpResult): unknown {
-  if (r.status >= 400) throw new Error(`The API answered ${r.status}${r.statusText ? ` ${r.statusText}` : ''}${r.status === 401 || r.status === 403 ? '. Check the API key or token in the headers.' : '.'}`);
+  if (r.status >= 400) throw new Error(`The API answered ${r.status}${r.statusText ? ` ${r.statusText}` : ''}${r.status === 401 || r.status === 403 ? '. Check the API key or token in the headers (it may have expired).' : r.status === 429 ? `: too many requests${r.headers['retry-after'] ? `; it asks to wait ${r.headers['retry-after']} seconds` : ''}. Nothing was loaded; try again later or with fewer pages.` : '.'}`);
   try { return JSON.parse(r.text.replace(/^﻿/, '')); }
   catch { throw new Error('The API did not return JSON.'); }
 }

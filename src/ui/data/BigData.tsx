@@ -52,6 +52,7 @@ export function BigDataDialog({ onClose, files: initialFiles }: { onClose: () =>
       const d = await import('../../io/duck');
       let last: BigSource | null = null;
       for (const f of files) last = await d.openBigFile(f);
+      { const why = d.bigMemoryNotice(); if (why) useStore.getState().toast(why, 'info', undefined, 15_000); }
       setSources(d.bigSources());
       if (last) { setOpen(last.name); const text = `SELECT *\nFROM ${qi(last.name)}`; setSql(text); await run(text); }
     } catch (e) { setErr(friendly(e)); }
