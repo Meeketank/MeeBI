@@ -92,7 +92,7 @@ export function planRowChunks(wb: Workbook, prev: Map<string, SavedChunks> | und
 /** Rows of a saved workbook are missing from this browser's storage (a piece was evicted or cleared). */
 export class DamagedWorkbookError extends Error {
   constructor(public workbook: string, public sheet: string, public rows: [number, number][]) {
-    super(`Part of "${workbook}" is missing from this browser's storage: rows ${rows.slice(0, 3).map(([a, b]) => `${a.toLocaleString()}–${b.toLocaleString()}`).join(', ')}${rows.length > 3 ? ' and more' : ''} of the sheet ${sheet}. It was not opened, so autosave can't overwrite what is left. Open an earlier version (File > Versions) or restore a backup.`);
+    super(`Part of "${workbook}" is missing from this browser's storage: rows ${rows.slice(0, 3).map(([a, b]) => `${a.toLocaleString()} to ${b.toLocaleString()}`).join(', ')}${rows.length > 3 ? ' and more' : ''} of the sheet ${sheet}. It was not opened, so autosave can't overwrite what is left. Open an earlier version (File > Versions) or restore a backup.`);
     this.name = 'DamagedWorkbookError';
   }
 }

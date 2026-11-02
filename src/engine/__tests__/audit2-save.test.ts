@@ -28,7 +28,7 @@ describe('C26: a missing piece of saved rows', () => {
     const db = fakeDb(new Map<string, unknown>([['k0', [[1]]], ['k2', [[3]]]]));
     const err = await assemble(db, stored).catch(e => e);
     expect(err).toBeInstanceOf(DamagedWorkbookError);
-    expect(err.message).toMatch(new RegExp(`rows ${(ROW_CHUNK + 1).toLocaleString()}–${(2 * ROW_CHUNK).toLocaleString()} of the sheet Data`));
+    expect(err.message).toMatch(new RegExp(`rows ${(ROW_CHUNK + 1).toLocaleString()} to ${(2 * ROW_CHUNK).toLocaleString()} of the sheet Data`));
   });
   it('every piece there opens as before', async () => {
     const db = fakeDb(new Map<string, unknown>([['k0', [[1]]], ['k1', [[2]]], ['k2', [[3]]]]));
