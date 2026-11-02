@@ -1,3 +1,4 @@
+import { readPlaces } from './geo';
 // Dashboard recommendations: reads the whole data model first (what each row
 // is, which numbers add up and which are averaged, yes/no flags, ordered
 // buckets, dates, the best ways to slice) and then proposes complete,
@@ -144,7 +145,8 @@ export function analyzeModel(wb: Workbook, model: Model, tableId?: string): Mode
   entities.sort((a, b) => (b.profile?.useful ?? 0) - (a.profile?.useful ?? 0));
   // a dimension table's own name column ("Customer") beats a long tail of the fact table
   const dateCol = P.trendDate ? { name: P.trendDate.name } : undefined;
-  const monthRef: FieldRef | undefined = dateCol ? { table: F.id, column: dateCol.name, dateLevel: 'yearMonth' } : undefined;
+  // a column of years (every date 1 January) is grouped by year: months would invent a January peak
+  const monthRef: FieldRef | undefined = dateCol ? { table: F.id, column: dateCol.name, dateLevel: P.trendDate?.yearly ? 'year' : 'yearMonth' } : undefined;
   return { F, factRows: fact.rows, values, main, countRef, dateCol, monthRef, dims, small, entities, infos, fact, profile: P, count, averages, rates, buckets };
 }
 
@@ -156,7 +158,7 @@ export function recommendDashboards(wb: Workbook, model: Model, tableId?: string
   const mk = (v: Omit<Visual, 'id' | 'filters' | 'format'> & { format?: Visual['format'] }): Visual => ({ id: vid(), filters: [], ...v, format: { showLegend: true, ...(v.format ?? {}) } });
   const valLabel = main?.label ?? `${F.name} rows`;
   const mainRef = main?.ref ?? countRef;
-  const monthRef = dateCol ? { table: F.id, column: dateCol.name, dateLevel: 'yearMonth' as const } : undefined;
+  const monthRef = dateCol ? { table: F.id, column: dateCol.name, dateLevel: P.trendDate?.yearly ? 'year' as const : 'yearMonth' as const } : undefined;
   const avg = averages[0];
   const many = P.subject.many;
   const kpiMeasures = (vs: ValueField[]) => vs.map(v => v.planned).filter((m): m is PlannedMeasure => !!m);
@@ -460,7 +462,9 @@ export function recommendDashboards(wb: Workbook, model: Model, tableId?: string
 
       // Map Visual (built-in filled map or bubble map)
       const mapCol = countryCol ?? placeIn[0] ?? stateCol ?? subs[0] ?? primaryGeo;
-      vis.push(mk({ type: 'filledMap', title: `${valLabel} by ${mapCol.c.name.trim()}`, category: [{ table: mapCol.tid, column: mapCol.c.name }], values: [mainRef], layout: { x: 0, y: 0, w: 8, h: 10 } }));
+      // only when the values are places a map can draw (not E / W, or East / West)
+      const mapAt = model.column(mapCol.tid, mapCol.c.name);
+      if (mapAt && readPlaces(mapAt.ds.cols[mapAt.idx], mapCol.c.name)) vis.push(mk({ type: 'filledMap', title: `${valLabel} by ${mapCol.c.name.trim()}`, category: [{ table: mapCol.tid, column: mapCol.c.name }], values: [mainRef], layout: { x: 0, y: 0, w: 8, h: 10 } }));
 
       // Regional Funnel Chart
       vis.push(mk({ type: 'funnel', title: `${geoName}s Ranked by ${valLabel}`, category: [geoRef], values: [mainRef], sort: { by: 'value', dir: 'desc' }, layout: { x: 8, y: 0, w: 4, h: 10 } }));
@@ -580,7 +584,7 @@ export function recommendDashboards(wb: Workbook, model: Model, tableId?: string
   // distinct values per slicer field, to size the filter bar
   const distinctOf = (v: Visual) => { const f = v.category[0]; const i = infos.find(x => x.t.id === f?.table); return i?.cols.find(c => c.name === f?.column)?.distinct ?? 99; };
   for (const p of plans) p.visuals = packLayout(p.visuals, distinctOf);
-  return plans.sort((a, b) => b.score - a.score);
+  return tidyPlans(plans, P, P.measures.length > 0, fact.rows).sort((a, b) => b.score - a.score);
 }
 
 /** Pearson correlation of two equally long lists. */
@@ -900,4 +904,28 @@ export function buildConsolidatedReportPlan(wb: Workbook, model: Model, dataShee
     visuals: packLayout(visuals),
     measures: allMeasures,
   };
+}
+
+/**
+ * Last checks on the suggested dashboards, from the data: nothing for a table of one or two rows; no
+ * funnel or waterfall of plain row counts; and for a column of years, charts by year only (no months,
+ * quarters, week days, year-to-date or "same period last year" of a single date a year).
+ */
+function tidyPlans(plans: DashboardPlan[], P: TableProfile, hasNumbers: boolean, rows: number): DashboardPlan[] {
+  if (rows < 3) return [];
+  const yearly = !!P.trendDate?.yearly;
+  for (const p of plans) {
+    p.visuals = p.visuals.filter(v => {
+      if (!yearly) return true;
+      if (v.category.some(c => c.dateLevel && c.dateLevel !== 'year') || (v.series && v.series.dateLevel && v.series.dateLevel !== 'year')) return false;
+      if (/year to date|same period last year/i.test(v.title ?? '')) return false;
+      return true;
+    }).map(v => {
+      let out = v;
+      if (!hasNumbers && (v.type === 'funnel' || v.type === 'waterfall')) out = { ...out, type: 'bar' };
+      if (yearly && out.title) out = { ...out, title: out.title.replace(/\bby month\b/g, 'by year').replace(/3-month forecast/g, 'forecast') };
+      return out;
+    });
+  }
+  return plans.filter(p => p.visuals.some(v => v.type !== 'narrative' && v.type !== 'slicer'));
 }

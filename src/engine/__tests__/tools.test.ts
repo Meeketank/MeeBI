@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { itemsFrom, reconcileLists, reconcileRecords, toItems } from '../tools/reconcile';
 import { dataSetFromGrid } from '../tools/tableData';
-import { fixData } from '../tools/dataFixer';
+import { DEFAULT_FIX, fixData } from '../tools/dataFixer';
 import { englishToFormula } from '../tools/englishFormula';
 import { parseData, writeData, sniffFormat } from '../tools/formatTranslate';
 
@@ -62,7 +62,7 @@ describe('data fixer', () => {
       ['Dev Patel', 'Mumbai', '400', '06-03-2026', 'dev@x.com'],
       ['Dev Patel', 'Mumbai', '400', '06-03-2026', 'dev@x.com'],
     ]);
-    const r = fixData(ds);
+    const r = fixData(ds, { ...DEFAULT_FIX, duplicates: true });
     expect(r.data.headers[0]).toBe('Name');
     expect(r.data.rows).toHaveLength(4);
     expect(r.data.rows[0]).toEqual(['Asha Rao', 'Mumbai', 1200, '2026-04-03', 'asha@x.com']);

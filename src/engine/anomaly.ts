@@ -99,6 +99,13 @@ export function levelShift(ys: number[]): { at: number; before: number; after: n
   const b = sxx ? sxy / sxx : 0;
   const lineCost = ys.reduce((a, y, i) => a + Math.abs(y - (my + b * (i - mx))), 0);
   if (t < 6 || rel < 0.2 || best.cost > lineCost * 0.7) return null;
+  // the old level keeps coming back (one-off extreme values, not a new level): no shift
+  const half = Math.abs(after - before) / 2;
+  const backRight = right.filter(x => Math.abs(x - before) < half).length, backLeft = left.filter(x => Math.abs(x - after) < half).length;
+  if (backRight >= Math.max(2, right.length * 0.1) || backLeft > left.length * 0.34) return null;
+  // each level holds most of its own points (a few extreme rows at the start are not a level)
+  const steady = (xs: number[], lv: number) => xs.filter(x => Math.abs(x - lv) < half).length >= xs.length * 0.75;
+  if (!steady(left, before) || !steady(right, after)) return null;
   return { at: best.at, before, after };
 }
 
@@ -272,7 +279,8 @@ export function monthSeries(acc: Map<number, { s: number; n: number }>, agg: 'su
 
 function timePatterns(model: Model, tp: TableProfile, out: Anomaly[]) {
   const date = tp.trendDate;
-  if (!date) return;
+  // a column of years has no months to find peaks or dips in
+  if (!date || date.yearly) return;
   const ds = model.dataset(tp.table.id)!;
   const dcol = ds.cols[date.index];
   const subjects: { name: string; p?: ColumnProfile; agg: 'sum' | 'avg' | 'count' }[] = [

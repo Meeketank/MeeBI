@@ -169,7 +169,8 @@ describe('Power BI export', () => {
     expect(regPlan).toBeTruthy();
     expect(regPlan!.title).toBe('Regional Analytics');
     const vTypes = regPlan!.visuals.map(v => v.type);
-    expect(vTypes).toContain('filledMap');
+    // the sample's regions (North, South…) are not places a map can draw, so no filled map
+    expect(vTypes).not.toContain('filledMap');
     expect(vTypes).toContain('decomposition');
     expect(vTypes).toContain('waterfall');
     expect(vTypes).toContain('funnel');
