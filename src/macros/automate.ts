@@ -94,11 +94,33 @@ function appendRows(target: string, heads: string[], data: Raw[][]) {
   }
   const have: string[] = [];
   for (let c = b.c1; c <= b.c2; c++) have.push(String(plain(st().engine.getValue(sh.id, b.r1, c)) ?? ''));
-  // each source column goes under the heading that matches it, or in the same position
-  const pos = heads.map((h, j) => { const m = matchHeaders(h, have)[0]; return m ? have.indexOf(m) : j < have.length ? j : -1; });
+  const pos = placeColumns(heads, have);
+  // a source column with no matching heading gets a new heading of its own, never another column's place
+  const added = pos.map((p, j) => (p >= have.length ? j : -1)).filter(j => j >= 0);
+  if (added.length) {
+    const names = added.map(j => heads[j]?.trim() || `Column${j + 1}`);
+    out.setValues(`${colToLetters(b.c1 + have.length)}${b.r1 + 1}`, [names]);
+    out.format(`${colToLetters(b.c1 + have.length)}${b.r1 + 1}:${colToLetters(b.c1 + have.length + names.length - 1)}${b.r1 + 1}`, { bold: true });
+  }
   const width = Math.max(have.length, ...pos.map(p => p + 1));
-  const grid = data.map(r => { const x: Raw[] = Array(width).fill(null); r.forEach((v, j) => { if (pos[j] >= 0) x[pos[j]] = v; }); return x; });
+  const grid = data.map(r => { const x: Raw[] = Array(width).fill(null); r.forEach((v, j) => { x[pos[j]] = v; }); return x; });
   out.setValues(`${colToLetters(b.c1)}${b.r2 + 2}`, grid);
+}
+
+/**
+ * Where each source column goes in the destination (0-based from its first column): under the
+ * heading that matches it, or, when none does, in a new column after the last one. Every source
+ * column gets a place, so a move never drops values.
+ */
+export function placeColumns(heads: string[], have: string[]): number[] {
+  const taken = new Set<number>();
+  let next = have.length;
+  return heads.map(h => {
+    const m = h.trim() ? matchHeaders(h, have.filter((_, i) => !taken.has(i)))[0] : undefined;
+    const at = m !== undefined ? have.findIndex((x, i) => x === m && !taken.has(i)) : -1;
+    if (at >= 0) { taken.add(at); return at; }
+    return next++;
+  });
 }
 
 async function runAction(a: AutomationAction, ctx: RunContext): Promise<string> {
@@ -117,9 +139,11 @@ async function runAction(a: AutomationAction, ctx: RunContext): Promise<string> 
       const pick = a.queries.length ? queries.filter(q => a.queries.some(n => n === q.id || n.toLowerCase() === q.name.toLowerCase())) : queries;
       if (!pick.length) throw new Error(a.queries.length ? `No query called ${a.queries.join(', ')}` : 'There are no queries to refresh');
       const { refreshQuery } = await import('../ui/data/queryRuntime');
-      let ok = 0;
-      for (const q of pick) if (await refreshQuery(q.id, true)) ok++;
-      return `refreshed ${ok} of ${pick.length} quer${pick.length === 1 ? 'y' : 'ies'}`;
+      const failed: string[] = [];
+      for (const q of pick) if (!(await refreshQuery(q.id, true))) failed.push(q.name);
+      // the steps after a refresh (export, copy, notify) would run on old data: stop here instead
+      if (failed.length) throw new Error(`${failed.length} of ${pick.length} quer${pick.length === 1 ? 'y' : 'ies'} didn't refresh (${failed.join(', ')}), so the steps after this one were not run on old data`);
+      return `refreshed ${pick.length} quer${pick.length === 1 ? 'y' : 'ies'}`;
     }
     case 'copyRow': {
       if (!ctx.sheet || !ctx.rows?.length) throw new Error('Copy the row works with a "when a cell changes" trigger');

@@ -216,7 +216,7 @@ export default function App() {
         }
       } catch (err) {
         console.error('Failed to auto-open /recents:', err);
-        useStore.getState().toast('Failed to restore recent workbook.', 'error');
+        useStore.getState().toast(err instanceof Error && err.name === 'DamagedWorkbookError' ? err.message : 'Failed to restore recent workbook.', 'error');
       } finally {
         ui.setLoading(null);
       }

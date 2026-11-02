@@ -653,12 +653,15 @@ export const useStore = create<Store>((set, get) => {
     dismissToast(id) { set(s => ({ toasts: s.toasts.filter(t => t.id !== id) })); },
     async flushSave() {
       if (saving) await saving.catch(() => undefined);
-      if (!savePending) return;
+      // a save that failed earlier is still owed: try it again rather than report success
+      if (!savePending && !get().saveError) return;
       clearTimeout(saveTimer);
       savePending = false;
       flushing = saveLocal(get().wb);
+      // a failed save is shown and also passed on, so a caller about to replace the workbook or
+      // build a backup stops instead of going ahead without the latest changes
       try { await flushing; set({ lastSavedAt: Date.now(), saveError: undefined }); }
-      catch (e) { saveFailed(e); }
+      catch (e) { saveFailed(e); savePending = true; throw new Error(`The latest changes couldn't be saved on this device (${(e as Error)?.message ?? e}).`); }
       finally { flushing = null; }
     },
     commit(label, fn) { apply(fn(get().wb), label); },
@@ -2251,8 +2254,8 @@ export const useStore = create<Store>((set, get) => {
         });
         await nextFrame();
 
-        // 3. Flush save
-        await get().flushSave();
+        // 3. Flush save (a failure is already shown by the save itself; the report is deleted either way)
+        await get().flushSave().catch(() => undefined);
 
         ui.setLoading({
           title: `Deleted "${target.name}"`,

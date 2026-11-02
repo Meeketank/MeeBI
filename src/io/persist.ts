@@ -89,14 +89,26 @@ export function planRowChunks(wb: Workbook, prev: Map<string, SavedChunks> | und
   return { manifest: { ...wb, sheets: sheets as Workbook['sheets'] }, writes, stale, now };
 }
 
+/** Rows of a saved workbook are missing from this browser's storage (a piece was evicted or cleared). */
+export class DamagedWorkbookError extends Error {
+  constructor(public workbook: string, public sheet: string, public rows: [number, number][]) {
+    super(`Part of "${workbook}" is missing from this browser's storage: rows ${rows.slice(0, 3).map(([a, b]) => `${a.toLocaleString()}–${b.toLocaleString()}`).join(', ')}${rows.length > 3 ? ' and more' : ''} of the sheet ${sheet}. It was not opened, so autosave can't overwrite what is left. Open an earlier version (File > Versions) or restore a backup.`);
+    this.name = 'DamagedWorkbookError';
+  }
+}
+
 /** Put the rows back together from a stored record (older records hold the rows inline). */
-async function assemble(db: IDBDatabase, stored: Workbook, progress?: (done: number) => void): Promise<{ wb: Workbook; chunks: Map<string, SavedChunks> }> {
+export async function assemble(db: IDBDatabase, stored: Workbook, progress?: (done: number) => void): Promise<{ wb: Workbook; chunks: Map<string, SavedChunks> }> {
   const chunks = new Map<string, SavedChunks>();
   const total = stored.sheets.reduce((n, sh: StoredSheet) => n + (sh.rowChunks?.length ?? 0), 0) || 1;
   let got = 0;
   const sheets = await Promise.all(stored.sheets.map(async (sh: StoredSheet) => {
     if (!sh.rowChunks) return sh;
     const parts = await Promise.all(sh.rowChunks.map(k => req<Raw[][] | undefined>(db.transaction(STORE).objectStore(STORE).get(k)).then(p => { got++; progress?.(got / total); return p; })));
+    // a piece that is gone means rows are missing: opening the rest as if complete would let the
+    // next autosave make the loss permanent, so the workbook is not opened
+    const lost = parts.map((p, i) => (p === undefined ? i : -1)).filter(i => i >= 0);
+    if (lost.length) throw new DamagedWorkbookError(stored.name, sh.name, lost.map(i => [i * ROW_CHUNK + 1, (i + 1) * ROW_CHUNK] as [number, number]));
     const fixed = parts.map(p => p ?? []);
     const rows: Raw[][] = [];
     // empty rows come back as [] (not holes) so the next edit leaves them, and their chunk, alone
@@ -208,7 +220,11 @@ export async function loadLocal(id: string, progress?: (done: number) => void): 
       if (chunks.size) savedChunks.set(id, chunks);
       return wb;
     } finally { db.close(); }
-  } catch { return null; }
+  } catch (e) {
+    // missing rows are said, not reported as "not stored"
+    if (e instanceof DamagedWorkbookError) throw e;
+    return null;
+  }
 }
 
 export async function lastOpenedId(): Promise<string | null> {

@@ -122,12 +122,13 @@ async function connectDesktop() {
   await listen<{ version: string }>('meebi:update-ready', e => {
     useStore.getState().toast(`MeeBI ${e.payload.version} is ready. It installs by itself when you close MeeBI.`, 'info', {
       label: 'Restart now',
-      run: () => { void useStore.getState().flushSave().finally(() => invoke('install_update_now')); },
+      run: () => { void useStore.getState().flushSave().then(() => invoke('install_update_now'), (e: Error) => useStore.getState().toast(`${e.message} Restarting now would lose them, so MeeBI stays open. Save a copy first.`, 'error')); },
     });
   });
   // closing: finish writing the autosave first, then let the window go
   await listen('meebi:closing', () => {
-    void useStore.getState().flushSave().finally(() => invoke('close_now'));
+    // a failed save keeps the window open (with a way to close anyway), so unsaved work is not lost silently
+    void useStore.getState().flushSave().then(() => invoke('close_now'), (e: Error) => useStore.getState().toast(`${e.message} Closing now would lose them.`, 'error', { label: 'Close anyway', run: () => { void invoke('close_now'); } }, 30_000));
   });
 
   const pending = await invoke<{ files: string[]; actions: string[] }>('page_ready');

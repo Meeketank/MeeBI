@@ -11,6 +11,7 @@ import { mergeImport, type ImportResult } from '../../io/importer';
 import { checkFormulas, withFormulaCheck, headline, attention } from '../../io/compat';
 import { importFileInBackground, ImportCancelled } from '../../io/importAsync';
 import { workbookFromFile, workbookToBlob, PasswordNeeded, loadLocal } from '../../io/persist';
+import { externalData } from '../../io/backup';
 import { exportXlsx, exportCsvReport, downloadBlob, structToA1 } from '../../io/exporter';
 import { exportXls } from '../../io/xlsxExtras';
 import { desktop } from '../../desktop';
@@ -97,7 +98,7 @@ export async function roomForWorkbook(file: File): Promise<boolean> {
 function offerWayBack(previous: { id: string; name: string }) {
   useStore.getState().toast(`"${previous.name}" was saved on this device and is in Recents.`, 'info', {
     label: 'Go back to it',
-    run: () => { void loadLocal(previous.id).then(w => { if (w) useStore.getState().openWorkbook(w); }); },
+    run: () => { void loadLocal(previous.id).then(w => { if (w) useStore.getState().openWorkbook(w); }, (e: Error) => useStore.getState().toast(e.message, 'error')); },
   }, 9000);
 }
 
@@ -113,7 +114,7 @@ export async function openFile(file: File) {
       // code and connections that came with the file stay off until the person trusts it
       markFromFile(wb);
       const previous = s.started && s.wb.id !== wb.id ? { id: s.wb.id, name: s.wb.name } : null;
-      if (previous) await s.flushSave();
+      if (previous && !(await savedFirst(previous.name, wb.name))) return;
       s.openWorkbook(wb, note);
       if (previous) offerWayBack(previous);
       if (activeContent(wb).length && useTrust.getState().restricted) s.toast('This workbook has macros, Python, automations or web connections. They stay off until you trust it (see the bar at the top).', 'info', undefined, 9000);
@@ -154,7 +155,7 @@ export async function openFile(file: File) {
     markFromFile(wb);
     const previous = s.started ? { id: s.wb.id, name: s.wb.name } : null;
     // the open workbook is written to this device first, so opening a file never loses it
-    if (previous) await s.flushSave();
+    if (previous && !(await savedFirst(previous.name, wb.name))) return;
     s.openWorkbook(wb);
     if (previous) offerWayBack(previous);
     if (big) { ui.setLoading({ done: 0.97, stage: 'Tidying headings, formats and widths' }); await nextFrame(); }
@@ -234,6 +235,15 @@ export async function importIntoWorkbook(file?: File) {
   }
 }
 
+/** Save the open workbook before another replaces it; false (with the reason shown) when that save failed. */
+async function savedFirst(open: string, next: string): Promise<boolean> {
+  try { await useStore.getState().flushSave(); return true; }
+  catch (e) {
+    useStore.getState().toast(`${next} was not opened: ${(e as Error).message} Opening it now would replace ${open} and lose them. Export ${open} (File > Save a copy) or free some storage, then try again.`, 'error');
+    return false;
+  }
+}
+
 const safeName = (n: string) => n.replace(/[\\/:*?"<>|]+/g, '_').trim() || 'workbook';
 
 /** Save the workbook as a .meebi file. `encrypt`: ask for a password and encrypt the file with it. */
@@ -247,6 +257,9 @@ export async function saveWorkbookFile(opts: { encrypt?: boolean } = {}) {
   }
   const blob = await workbookToBlob(wb, password);
   const name = `${safeName(wb.name)}.meebi`;
+  // the file holds a big table's preview and edits, not its full rows: say so before it is moved elsewhere
+  const outside = externalData(wb);
+  if (outside.length) toast(`This .meebi file keeps the preview and edits of ${outside.length} big table${outside.length === 1 ? '' : 's'}, not their full rows (${outside.slice(0, 2).join('; ')}${outside.length > 2 ? '; …' : ''}). On another device, open those files again from their sheets.`, 'info', undefined, 15_000);
   const app = desktop();
   if (app) {
     try {

@@ -80,8 +80,19 @@ export async function runPython(m: { name: string; code: string }): Promise<Macr
   const output = [...(res.output ?? [])];
   if (res.result) output.push(res.result);
   if (!res.ok) return { ok: false, output, error: res.error ?? 'The script failed.', ms: performance.now() - t0, result: res.result };
+  // the script's changes were worked out on the workbook as it was when it started: applied to
+  // another workbook, or over edits made while it ran, they would land in the wrong place
+  const stale = scriptOutdated(st.wb, useStore.getState().wb);
+  if (stale && res.ops?.length) return { ok: false, output, error: stale, ms: performance.now() - t0, result: res.result };
   const err = applyPythonOps(res.ops ?? [], m.name);
   return err ? { ok: false, output, error: err, ms: performance.now() - t0 } : { ok: true, output, ms: performance.now() - t0, result: res.result };
+}
+
+/** Why a script's changes can't be applied to the workbook as it is now, or null when they can. */
+export function scriptOutdated<T extends { id: string }>(started: T, now: T): string | null {
+  if (now.id !== started.id) return 'Another workbook was opened while the script ran, so its changes were not applied. Run it again in the workbook it is for.';
+  if (now !== started) return 'The workbook changed while the script ran, so its changes were not applied (they would overwrite the newer edits). Run it again.';
+  return null;
 }
 
 /** Apply what a script changed, as one undo step. Returns an error message when a change fails. */

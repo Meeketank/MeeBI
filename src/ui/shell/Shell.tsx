@@ -152,7 +152,9 @@ export function StartScreen() {
     ui.setLoading({ title: `Reopening ${name}`, done: 0, stage: 'Reading the saved rows from this browser' });
     await nextFrame();
     try {
-      const wb = await loadLocal(id, done => ui.setLoading({ done: done * 0.85, stage: 'Reading the saved rows from this browser' }));
+      let wb;
+      try { wb = await loadLocal(id, done => ui.setLoading({ done: done * 0.85, stage: 'Reading the saved rows from this browser' })); }
+      catch (e) { useStore.getState().toast((e as Error).message, 'error', undefined, 15_000); return; }
       if (!wb) { useStore.getState().toast('That workbook is no longer stored in this browser.', 'error'); return; }
       ui.setLoading({ done: 0.9, stage: 'Setting up the sheets' });
       await nextFrame();

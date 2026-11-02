@@ -26,13 +26,13 @@ export function OfflineSafety() {
 
   useEffect(() => {
     // closing, reloading or switching away from the tab: write the last edit now, not in 700 ms
-    const hide = () => { if (document.visibilityState === 'hidden') void useStore.getState().flushSave(); };
-    const leave = () => { void useStore.getState().flushSave(); markClosed(); };
+    const hide = () => { if (document.visibilityState === 'hidden') void useStore.getState().flushSave().catch(() => undefined); };
+    const leave = () => { void useStore.getState().flushSave().catch(() => undefined); markClosed(); };
     // a big workbook can take longer to write than the browser waits after the tab closes:
     // while a save is still going, the browser asks "Leave site?" so the last edits are not lost
     const unload = (e: BeforeUnloadEvent) => {
       if (!hasUnsavedWork()) return;
-      void useStore.getState().flushSave();
+      void useStore.getState().flushSave().catch(() => undefined);
       e.preventDefault();
       e.returnValue = '';
     };
@@ -73,7 +73,8 @@ export function OfflineSafety() {
         st.toast(`It has been ${s.lastAt ? 'a day' : 'a while'} since your last MeeBI backup.`, 'info', { label: 'Download backup', run: () => { void downloadBackup(); } }, 12_000);
         return;
       }
-      await st.flushSave();
+      // a backup made while the latest changes are unsaved would miss them: wait for the next check
+      try { await st.flushSave(); } catch { return; }
       const r = await runAutoBackup(false);
       if (r.ok) return;
       if (r.reason === 'needs-permission' && !asked) {
@@ -113,12 +114,12 @@ export async function downloadBackup(encrypt = false): Promise<void> {
   try {
     if (st.started) await st.flushSave();
     ui.setLoading({ title: 'Backing up', done: 0, stage: 'Reading saved workbooks' });
-    const { bytes: plain, count, skipped } = await buildBackup((d, t) => ui.setLoading({ title: 'Backing up', done: d / Math.max(1, t), stage: `Workbook ${d} of ${t}` }));
+    const { bytes: plain, count, skipped, outside } = await buildBackup((d, t) => ui.setLoading({ title: 'Backing up', done: d / Math.max(1, t), stage: `Workbook ${d} of ${t}` }));
     let bytes: Uint8Array = plain;
     if (password) { ui.setLoading({ title: 'Backing up', done: 0.95, stage: 'Encrypting' }); bytes = await encryptBackup(plain, password); }
     downloadBlob(new Blob([bytes.slice()], { type: password ? 'application/octet-stream' : 'application/zip' }), backupFileName());
     updateAutoBackup({ lastAt: Date.now() });
-    st.toast(`Backed up ${count} workbook${count === 1 ? '' : 's'}.${skipped.length ? ` Couldn't read ${skipped.join(', ')}.` : ''}`, skipped.length ? 'info' : 'success');
+    st.toast(`Backed up ${count} workbook${count === 1 ? '' : 's'}.${skipped.length ? ` Couldn't read ${skipped.join(', ')}.` : ''}${outside.length ? ` Not in the backup: the full rows of ${outside.length} big table${outside.length === 1 ? '' : 's'} (${outside.slice(0, 2).join('; ')}${outside.length > 2 ? '; …' : ''}). Keep those files; the backup has their preview and edits.` : ''}`, skipped.length || outside.length ? 'info' : 'success', undefined, outside.length ? 15_000 : undefined);
   } catch (e) {
     st.toast(`Backup failed: ${(e as Error).message ?? e}`, 'error');
   } finally { ui.setLoading(null); }
