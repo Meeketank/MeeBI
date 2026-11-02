@@ -72,6 +72,7 @@ fn deliver_args(app: &tauri::AppHandle, args: &[String], cwd: Option<&str>) {
         if !files::is_openable(&path) || !path.is_file() {
             continue;
         }
+        files::hand_out(&path);
         #[cfg(windows)]
         windows_shell::add_recent(&path);
         if inbox.ready {
