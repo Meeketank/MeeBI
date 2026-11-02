@@ -293,14 +293,24 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
   const filling = useRef<{ r1: number; r2: number; c1: number; c2: number } | null>(null);
   const [fillTo, setFillTo] = useState<{ pos: number; col: number } | null>(null);
   const finishFill = useRef<(() => void) | null>(null);
+  const touchEnter = useRef<((pos: number, col: number) => void) | null>(null);
   useEffect(() => {
     const up = () => {
       dragging.current = false; rowDrag.current = false; pointingDrag.current = false;
       finishFill.current?.();
       if (painterArmed.current) { painterArmed.current = false; setTimeout(() => tools.current?.applyPainter(), 0); }
     };
+    // a finger dragging the fill handle or a selection: find the cell under it (no mouseenter on touch)
+    const move = (e: PointerEvent) => {
+      if (e.pointerType === 'mouse' || !(filling.current || dragging.current || pointingDrag.current)) return;
+      const el = document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null;
+      const cell = el?.closest('[data-col]') as HTMLElement | null, row = el?.closest('[data-pos]') as HTMLElement | null;
+      if (cell && row) touchEnter.current?.(Number(row.dataset.pos), Number(cell.dataset.col));
+    };
     window.addEventListener('mouseup', up);
-    return () => window.removeEventListener('mouseup', up);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointermove', move);
+    return () => { window.removeEventListener('mouseup', up); window.removeEventListener('pointerup', up); window.removeEventListener('pointermove', move); };
   }, []);
   // typed: started by typing over the cell, so arrow keys finish it and move, as on a sheet
   const [editing, setEditingState] = useState<{ pos: number; col: number; text: string; caret: number; typed?: boolean } | null>(null);
@@ -505,11 +515,11 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
     let w = w0;
     const move = (ev: MouseEvent) => { w = Math.max(40, Math.round(w0 + ev.clientX - x0)); setDragW({ col: j, w }); };
     const up = () => {
-      window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up);
+      window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up);
       setDragW(null);
       if (w !== w0) useStore.getState().commit('Column width', wb => ({ ...wb, sheets: wb.sheets.map(sh => (sh.id === table.sheetId ? { ...sh, colWidths: { ...sh.colWidths, [table.c1 + j]: Math.round(w / zoom) } } : sh)) }));
     };
-    window.addEventListener('mousemove', move); window.addEventListener('mouseup', up);
+    window.addEventListener('pointermove', move); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up);
   };
   const numW = Math.max(56, String(span + table.headerRow + 2).length * 8 + 16);
   /** the sheet's row number of a record: the field names are the header row, records follow it */
@@ -1950,11 +1960,11 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
     let h = h0;
     const move = (ev: MouseEvent) => { h = Math.max(8, Math.round(h0 + ev.clientY - y0)); setDragRow({ pos, h }); };
     const up = () => {
-      window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up);
+      window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up);
       setDragRow(null);
       if (h !== h0) commitHeight(pos, Math.round(h / zoom));
     };
-    window.addEventListener('mousemove', move); window.addEventListener('mouseup', up);
+    window.addEventListener('pointermove', move); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up);
   };
   const fitRowAt = (pos: number) => {
     const sp = rowSel ? rowsOfSel() : null;
@@ -2258,6 +2268,7 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
     setSel({ pos, col }); setCorner(null);
     dragging.current = true;
   };
+  touchEnter.current = (pos: number, col: number) => cellEnter(pos, col);
   const cellEnter = (pos: number, col: number) => {
     if (filling.current) { setFillTo(t => (t?.pos === pos && t.col === col ? t : { pos, col })); return; }
     if (pointingDrag.current && pointSpan.current && editingRef.current) {
@@ -2414,7 +2425,7 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
           className={cx('sticky left-0 z-[2] shrink-0 cursor-pointer border-r border-slate-200 pr-2 text-right tabular-nums hover:bg-slate-200', inRowSel(i) || sel?.pos === i ? 'bg-blue-100 text-blue-800' : 'bg-slate-50 text-slate-400')} style={{ width: numW, lineHeight: `${Math.min(h, ROW_H)}px`, ...(zoom === 1 ? {} : { fontSize: zs.fontSize }) }}>
           {sheetRow(i).toLocaleString()}
           {rowMark(sr)}
-          <span role="separator" aria-label={`Resize row ${sheetRow(i)}`} title="Drag to resize, double-click to fit the tallest cell" data-resize-row={i} onMouseDown={e => startRowResize(e, i)} onClick={e => e.stopPropagation()} onDoubleClick={e => { e.stopPropagation(); fitRowAt(i); }}
+          <span role="separator" aria-label={`Resize row ${sheetRow(i)}`} title="Drag to resize, double-click to fit the tallest cell" data-resize-row={i} onMouseDown={e => startRowResize(e, i)} onPointerDown={e => { if (e.pointerType !== 'mouse') startRowResize(e, i); }} onClick={e => e.stopPropagation()} onDoubleClick={e => { e.stopPropagation(); fitRowAt(i); }}
             className="absolute -bottom-[3px] left-0 z-10 h-[6px] w-full cursor-row-resize hover:bg-blue-400/60" />
         </div>
         {widths.slice(0, nCols).map((_, c) => cellAt(i, c, r, h))}
@@ -2653,7 +2664,7 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
       borderLeft: c === edge.c1 ? '2px dashed #2563eb' : undefined, borderRight: c === edge.c2 ? '2px dashed #2563eb' : undefined,
     } : undefined;
     return (
-      <div key={c} data-col={c} data-active={here ? '1' : undefined} onMouseDown={e => cellDown(e, i, c)} onMouseEnter={e => hoverCell(e, i, c, !!(note || thread))} onMouseLeave={() => clearTimeout(hoverTimer.current)}
+      <div key={c} data-col={c} data-active={here ? '1' : undefined} onMouseDown={e => cellDown(e, i, c)} onPointerDown={e => { if (e.pointerType !== 'mouse') cellDown(e, i, c); }} onMouseEnter={e => hoverCell(e, i, c, !!(note || thread))} onMouseLeave={() => clearTimeout(hoverTimer.current)}
         onDoubleClick={() => { if (!checkbox) startEdit(i, c); }} onContextMenu={e => cellMenu(e, i, c)}
         title={note || thread ? undefined : link ? `${link}\nCtrl+click to open` : isNum && /^#+$/.test(shown.text) ? showFull(v ?? (bv as Raw), c, i).text : undefined}
         className={cx('relative shrink-0 cursor-cell select-none overflow-hidden border-r border-slate-100 px-2', multi && inRect(i, c) && !here && 'bg-blue-100/60', (typeof v === 'number' || typeof bv === 'number') && 'tabular-nums', !r && !hasBelow && 'text-slate-300', hasBelow && 'font-semibold', here && 'outline outline-2 -outline-offset-2 outline-blue-500', isPointed && 'bg-blue-100/40')}
@@ -2661,7 +2672,7 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
         {pointEdge && <span className="pointer-events-none absolute inset-0 z-10" style={pointEdge} />}
         {special && r && specialHit(i, c, v) && <span className="pointer-events-none absolute inset-0 z-[9] border-2 border-amber-500/80 bg-amber-200/30" />}
         {handle && <span data-fill="1" role="button" aria-label="Fill handle: drag to fill, double-click to fill down to the last row" title="Drag to fill; double-click to fill down to the last row"
-          onMouseDown={startFill} onDoubleClick={fillToEnd} className="absolute bottom-0 right-0 z-20 h-[7px] w-[7px] cursor-crosshair border border-white bg-blue-600" />}
+          onMouseDown={startFill} onPointerDown={e => { if (e.pointerType !== 'mouse') startFill(e); }} onDoubleClick={fillToEnd} className="absolute bottom-0 right-0 z-20 h-[7px] w-[7px] cursor-crosshair border border-white bg-blue-600" />}
         {issue && <span className="pointer-events-none absolute left-0 top-0 h-0 w-0 border-r-[6px] border-t-[6px] border-r-transparent border-t-green-700" />}
         {note && !thread && <span className="pointer-events-none absolute right-0 top-0 h-0 w-0 border-l-[6px] border-t-[6px] border-l-transparent border-t-red-500" />}
         {thread && <span className={`pointer-events-none absolute right-0 top-0 h-0 w-0 border-l-[8px] border-t-[8px] border-l-transparent ${thread.resolved ? 'border-t-slate-400' : 'border-t-violet-600'}`} />}
@@ -2694,11 +2705,11 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
     const toPos = (ev: MouseEvent) => layout.at(ev.clientY - (rowsBox.current?.getBoundingClientRect().top ?? 0) + top0);
     const move = (ev: MouseEvent) => { to = toPos(ev); setBreakDrag({ from, to }); };
     const up = () => {
-      window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up);
+      window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up);
       setBreakDrag(null);
       if (to !== from) useStore.getState().updateSheet(table.sheetId, sh => ({ ...sh, pageSetup: moveBreak(sh.pageSetup, 'row', firstRow + from, firstRow + to, { r1: firstRow, c1: table.c1, r2: firstRow + Math.max(0, total - 1), c2: table.c1 }) }), 'Move page break');
     };
-    window.addEventListener('mousemove', move); window.addEventListener('mouseup', up);
+    window.addEventListener('pointermove', move); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up);
   };
   if (pageBreakPreview && open && sheetOf && total > 0) {
     const ps = pageSetupOf(sheetOf);
@@ -2713,7 +2724,7 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
         <div className="absolute left-0 right-0 top-0" style={{ borderTop: `3px ${isManual || preview ? 'solid' : 'dashed'} ${preview ? '#1d4ed8' : '#2563eb'}`, opacity: preview ? 0.8 : 1 }} />
         {!preview && (
           <div data-noselect="1" role="separator" aria-orientation="horizontal" aria-label={`${isManual ? 'Manual' : 'Automatic'} page break before row ${sheetRow(pos)}: drag to move`} title="Drag to move this page break"
-            className="absolute left-0 right-0" style={{ top: -5, height: 10, cursor: 'row-resize', pointerEvents: 'auto' }} onMouseDown={e => startBreakDrag(e, pos)} />
+            className="absolute left-0 right-0" style={{ top: -5, height: 10, cursor: 'row-resize', pointerEvents: 'auto' }} onMouseDown={e => startBreakDrag(e, pos)} onPointerDown={e => { if (e.pointerType !== 'mouse') startBreakDrag(e, pos); }} />
         )}
       </div>
     );
@@ -2802,7 +2813,7 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
                 className={cx('relative flex shrink-0 cursor-pointer select-none items-center justify-center border-r border-slate-300 hover:bg-slate-200', rect && j >= rect.c1 && j <= rect.c2 && (wholeCols ? 'bg-blue-200 text-blue-900' : 'bg-blue-100/70'))} style={{ ...stick(j, true), width: widths[j], ...zs, display: hiddenCol(j) ? 'none' : undefined }}>
                 {colToLetters(table.c1 + j)}
                 {sheetOf && <OutlineMark sheet={sheetOf} axis="cols" at={table.c1 + j} />}
-                <span role="separator" aria-label={`Resize column ${colToLetters(table.c1 + j)}`} title="Drag to resize, double-click to fit the longest value" onMouseDown={e => startResize(e, j)} onClick={e => e.stopPropagation()} onDoubleClick={e => { e.stopPropagation(); void autofit(j); }}
+                <span role="separator" aria-label={`Resize column ${colToLetters(table.c1 + j)}`} title="Drag to resize, double-click to fit the longest value" onMouseDown={e => startResize(e, j)} onPointerDown={e => { if (e.pointerType !== 'mouse') startResize(e, j); }} onClick={e => e.stopPropagation()} onDoubleClick={e => { e.stopPropagation(); void autofit(j); }}
                   className="absolute right-0 top-0 h-full w-1.5 cursor-col-resize hover:bg-blue-400" />
               </div>
             ))}
@@ -2812,7 +2823,7 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
           </div>
           <div className="relative flex border-b border-slate-300 bg-slate-100" style={{ height: HEAD_ROW, ...zs }}>
             <div className="sticky left-0 z-[13] shrink-0 border-r border-slate-300 bg-slate-100 pr-2 text-right font-normal tabular-nums text-slate-400" style={{ width: numW, lineHeight: `${Math.min(HEAD_ROW, ROW_H)}px`, ...(zoom === 1 ? {} : { fontSize: zs.fontSize }) }}>{(table.headerRow + 1).toLocaleString()}
-              <span role="separator" aria-label="Resize the field names row" title="Drag to resize, double-click to fit" data-resize-row="-1" onMouseDown={e => startRowResize(e, -1)} onClick={e => e.stopPropagation()} onDoubleClick={e => { e.stopPropagation(); fitRowAt(-1); }}
+              <span role="separator" aria-label="Resize the field names row" title="Drag to resize, double-click to fit" data-resize-row="-1" onMouseDown={e => startRowResize(e, -1)} onPointerDown={e => { if (e.pointerType !== 'mouse') startRowResize(e, -1); }} onClick={e => e.stopPropagation()} onDoubleClick={e => { e.stopPropagation(); fitRowAt(-1); }}
                 className="absolute -bottom-[3px] left-0 z-10 h-[6px] w-full cursor-row-resize hover:bg-blue-400/60" />
             </div>
             {big.columns.map((c, j) => (
@@ -2829,7 +2840,7 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
                 )}
                 <button type="button" title={`Sort, filter or change ${c.name}`} aria-label={`${c.name} menu`} onMouseDown={e => e.stopPropagation()} onClick={e => headMenu(e, j)}
                   className="shrink-0 rounded px-0.5 text-slate-400 opacity-0 hover:bg-slate-300 hover:text-slate-700 group-hover:opacity-100"><ChevronDown className="h-3 w-3" /></button>
-                <span role="separator" aria-label={`Resize ${c.name}`} title="Drag to resize" onMouseDown={e => startResize(e, j)} onClick={e => e.stopPropagation()} onDoubleClick={e => { e.stopPropagation(); void autofit(j); }}
+                <span role="separator" aria-label={`Resize ${c.name}`} title="Drag to resize" onMouseDown={e => startResize(e, j)} onPointerDown={e => { if (e.pointerType !== 'mouse') startResize(e, j); }} onClick={e => e.stopPropagation()} onDoubleClick={e => { e.stopPropagation(); void autofit(j); }}
                   className="absolute right-0 top-0 h-full w-1.5 cursor-col-resize hover:bg-blue-400" />
               </div>
             ))}

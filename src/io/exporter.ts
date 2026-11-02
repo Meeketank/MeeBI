@@ -101,7 +101,16 @@ export interface ExportOptions {
   chartColors?: (chart: SheetChart) => string[];
   /** PNG data URL for a shape, text box, WordArt, slicer or timeline (they are exported as pictures) */
   objectImage?: (obj: SheetObject, sheet: Sheet) => string | null | Promise<string | null>;
+  /** filled in: how many cells were longer than Excel allows and were cut */
+  report?: { cutCells: number };
 }
+
+/** Excel refuses a cell with more than 32,767 characters, so longer text is cut to fit. */
+export const EXCEL_CELL_MAX = 32_767;
+const fitCell = <T,>(v: T, report?: { cutCells: number }): T => {
+  if (typeof v === 'string' && v.length > EXCEL_CELL_MAX) { if (report) report.cutCells++; return v.slice(0, EXCEL_CELL_MAX) as T; }
+  return v;
+};
 
 /** A picture's data URL in a form Excel stores as is (PNG, JPEG or GIF), with its file extension. */
 function excelPicture(src?: string): { base64: string; extension: 'png' | 'jpeg' | 'gif' } | null {
@@ -160,7 +169,7 @@ export async function exportXlsx(wb: Workbook, engine: CalcEngine, opts: ExportO
         if (isFormula(raw)) {
           const v = engine.getValue(sheet.id, r, c);
           const formula = toFileFormula(structToA1(raw as string, wb, engine, sheet, r, c).slice(1));
-          const result = isError(v) ? { error: v.code } : v === null ? undefined : v;
+          const result = isError(v) ? { error: v.code } : v === null ? undefined : fitCell(v, opts.report);
           const spill = engine.spillRangeAt(sheet.id, r, c);
           if (spill && spill.r1 === r && spill.c1 === c && (spill.r2 > r || spill.c2 > c)) {
             // a dynamic array: the formula with the range it spills into, and the spilled values
@@ -173,7 +182,7 @@ export async function exportXlsx(wb: Workbook, engine: CalcEngine, opts: ExportO
             }
           } else cell.value = { formula, result } as never;
         } else if (raw !== null && raw !== undefined) {
-          cell.value = raw as never;
+          cell.value = fitCell(raw, opts.report) as never;
         }
       });
     }
@@ -346,11 +355,14 @@ function pixelToAnchor(sheet: Sheet, x: number, y: number): { col: number; row: 
  * CSV of the used range with displayed values (dates as ISO, numbers raw), and how many text
  * cells were guarded against formula injection (see security/csvSafety.ts).
  */
-export function exportCsvReport(sheet: Sheet, engine: CalcEngine, mode: CsvMode = csvMode()): { csv: string; guarded: number } {
+export function exportCsvReport(sheet: Sheet, engine: CalcEngine, mode: CsvMode = csvMode(), opts: { includeHidden?: boolean } = {}): { csv: string; guarded: number; skipped: number } {
   const ext = usedExtent(sheet);
   const rows: string[][] = [];
-  let guarded = 0;
+  let guarded = 0, skipped = 0;
+  // what the sheet shows: rows hidden by hand or by a filter stay out, as Excel's "visible cells only"
+  const filtered = opts.includeHidden ? new Set<number>() : engine.filteredRows(sheet);
   for (let r = 0; r < ext.rows; r++) {
+    if (!opts.includeHidden && (sheet.hiddenRows?.[r] || filtered.has(r))) { skipped++; continue; }
     const row: string[] = [];
     for (let c = 0; c < ext.cols; c++) {
       const v = engine.getValue(sheet.id, r, c);
@@ -365,7 +377,7 @@ export function exportCsvReport(sheet: Sheet, engine: CalcEngine, mode: CsvMode 
     }
     rows.push(row);
   }
-  return { csv: toCsv(rows), guarded };
+  return { csv: toCsv(rows), guarded, skipped };
 }
 
 /** CSV of the used range with displayed values (dates as ISO, numbers raw), guarded as set. */

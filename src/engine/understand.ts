@@ -6,6 +6,7 @@
 // ways to slice the data. Dashboards, insights, pivots and auto-format all
 // decide from this, so they agree with each other.
 
+import { lookupInflections, lookupLemma } from './dictionary';
 import type { Agg, Table, Value } from './types';
 import type { ColType, Model } from './model';
 import { serialToParts } from './values';
@@ -33,6 +34,8 @@ export interface ColumnProfile {
   /** several values in one cell (e.g. Java^SQL^Azure), with the separator */
   multi?: string;
   dateMeaning?: DateMeaning;
+  /** dates: every one is 1 January (a column of years), so it is grouped by year, never by month */
+  yearly?: boolean;
   distinct: number;
   filled: number;
   fillRate: number;
@@ -277,14 +280,19 @@ export function profileColumn(name: string, index: number, type: ColType, col: V
   const idName = ID_NAME.test(n) || ID_INSIDE.test(name);
   if (idName && (unique || distinct >= filled * 0.5 || type !== 'number' || !/amount|qty|count|total/i.test(n))) {
     if (!(type === 'number' && !unique && distinct < 50 && distinct < filled * 0.8)) return say('id', 'an identifier, used to count but never added up');
+    // a code that repeats (Customer ID on each order, Store No): something to group by and count, never to add up
+    if (type === 'number' && allInts && !/amount|qty|count|total/i.test(n)) return say(distinct <= 30 ? 'category' : 'entity', `a code with ${distinct} different values, used to group and count, never added up`, { useful: distinct <= 30 ? 20 : 10 });
   }
 
   if (type === 'date') {
     const lo = isFinite(min) ? min : 0, hi = isFinite(max) ? max : 0;
     const meaning: DateMeaning = BIRTH.test(n) ? 'birth' : DUE.test(n) ? 'due' : START.test(n) ? 'start' : /\b(end|closed|completed|resolved|exit|left)\b/i.test(n) ? 'end' : EVENT.test(n) ? 'event' : 'other';
     const future = hi > now + 1;
+    let jan1 = 0, dn = 0;
+    if (!exact) for (const v of col) if (typeof v === 'number') { dn++; const d = new Date(Date.UTC(1899, 11, 30) + Math.floor(v) * 86400000); if (d.getUTCMonth() === 0 && d.getUTCDate() === 1) jan1++; }
+    const yearly = dn >= 2 && jan1 === dn && distinct >= 2;
     const range = lo && hi ? `${fmtDate(lo)} to ${fmtDate(hi)}` : '';
-    return say('date', `a date${range ? ` (${range})` : ''}${meaning === 'due' ? ', a target date' : ''}${future && meaning !== 'due' ? ', includes future dates' : ''}`, { dateMeaning: meaning, min: lo, max: hi });
+    return say('date', `a date${range ? ` (${range})` : ''}${meaning === 'due' ? ', a target date' : ''}${future && meaning !== 'due' ? ', includes future dates' : ''}`, { dateMeaning: meaning, min: lo, max: hi, yearly });
   }
 
   if (type === 'number') {
@@ -362,6 +370,19 @@ function fmtDate(serial: number) { const p = serialToParts(Math.floor(serial)); 
 
 const SUBJECT_ABBR: Record<string, string> = { emp: 'employee', empl: 'employee', cust: 'customer', inv: 'invoice', txn: 'transaction', trans: 'transaction', prod: 'product', req: 'requisition', ord: 'order', acct: 'account', acc: 'account', stu: 'student', pt: 'patient', tkt: 'ticket', po: 'purchase order', so: 'sales order', sup: 'supplier', vend: 'vendor' };
 
+/**
+ * A file or table name that can name the rows ("orders", "employee list"): every word a known word
+ * and the last one a noun with a plural. Names like "tiny", "text only" or "year as number" are not.
+ */
+function nounPhrase(w: string): boolean {
+  const ws = w.split(' ');
+  if (ws.length > 3) return false;
+  const known = (x: string) => lookupInflections(x).length > 1 || !!lookupLemma(x) || x in SUBJECT_ABBR;
+  const last = ws[ws.length - 1];
+  const plural = (x: string) => lookupInflections(lookupLemma(x) ?? x).some(f => f !== x && /s$/.test(f)) || (!!lookupLemma(x) && /s$/.test(x));
+  return ws.every(known) && (plural(last) || last in SUBJECT_ABBR) && !ws.some(x => /^(as|of|the|a|an|and|or|only|with|by|for|to|in|on|last|first|next)$/.test(x));
+}
+
 function subjectOf(t: Table, cols: ColumnProfile[], sheetName?: string): { one: string; many: string } {
   // "Requisition ID" → requisition; "Order No" → order; "Employee Code" → employee
   // contact details (Email, Phone) and postcodes identify a row but do not say what it is
@@ -376,7 +397,7 @@ function subjectOf(t: Table, cols: ColumnProfile[], sheetName?: string): { one: 
   for (const name of [t.name, sheetName]) {
     if (!name || GENERIC_TABLE.test(name.trim())) continue;
     const w = words(name).replace(/\b(report|data|table|sheet|list|export|v\d+|\d+|master|details?|register|log)\b/gi, '').replace(/\s+/g, ' ').trim().toLowerCase();
-    if (w && w.length <= 24 && /^[a-z ]+$/.test(w)) {
+    if (w && w.length <= 24 && /^[a-z ]+$/.test(w) && nounPhrase(w)) {
       if (/s$/.test(w) && !/ss$/.test(w)) return { one: w.replace(/ies$/, 'y').replace(/s$/, ''), many: w };
       return { one: w, many: pluralize(w) };
     }
@@ -504,7 +525,8 @@ export function profileTable(model: Model, t: Table, now?: number): TableProfile
   const averages = measures.filter(m => m.agg === 'avg');
   const money = measures.find(m => m.kind === 'money');
 
-  const parts: string[] = [`Each row is ${/^([aeiou]|hour)/i.test(subject.one) ? 'an' : 'a'} ${subject.one} (${(t.big?.rows ?? rows).toLocaleString()} in total)`];
+  const total = (t.big?.rows ?? rows).toLocaleString();
+  const parts: string[] = [subject.one === 'row' ? `${total} row${total === '1' ? '' : 's'}` : `Each row is ${/^([aeiou]|hour)/i.test(subject.one) ? 'an' : 'a'} ${subject.one} (${total} in total)`];
   if (timeSeries) {
     const names = timeSeries.series.map(m => m.name.trim());
     const levels = timeSeries.series.filter(m => m.level).length;

@@ -11,7 +11,7 @@ import type { Visual, VisualFilter, Value, PivotDef, FieldRef, ReportTheme } fro
 import { isError } from '../../engine/types';
 import { runPivot, runQuery, distinctValues, cmpSort, type QueryResult, type QueryRow } from '../../engine/query';
 import { useBigPivot } from '../pivot/bigPivot';
-import { formatValue, formatCompactNumber, type DisplayUnit } from '../../engine/format';
+import { formatValue, formatCompactNumber, type DisplayUnit, shortLabel } from '../../engine/format';
 import { useScheduled } from './schedule';
 import { colorAt, LEVEL_DRILL, LEVEL_SEP, useVisualQuery, VISUAL_LABEL, useReportTheme, hasMultiples, fieldKey, queryValues, TOOLTIP_TYPES } from './visualData';
 import { mix } from '../../engine/reportTheme';
@@ -28,6 +28,11 @@ import { shapePath, sparkGeometry } from '../../engine/objects';
 import { applyAnalytics, addTrendAndForecast, clusterLabels } from './analytics';
 import { useBigVisualQuery, useBigTotals } from './bigVisual';
 import { bigColumnTotals, bigTotalsVersion } from '../../engine/bigStats';
+
+const coarsePointer = () => { try { return !!window.matchMedia?.('(pointer: coarse)').matches; } catch { return false; } };
+
+/** A slicer reads up to this many values, and lists this many at a time (the rest are found by searching). */
+const SLICER_MAX = 100_000, SLICER_LIST = 500;
 
 ChartJS.register(CategoryScale, LinearScale, LogarithmicScale, BarElement, LineElement, PointElement, ArcElement, Tooltip, Legend, Filler);
 
@@ -433,6 +438,8 @@ function ChartVisual({ v, res, hl, lines, fmt, compact, cross, onCross, onPointM
   const tooltipOn = !v.format.tooltipPage;
 
   let chart: JSX.Element;
+  // what the chart leaves out, said under it (never silently)
+  const notes: string[] = [...(res.notes ?? [])];
   let footer: JSX.Element | null = null;
   const tooltipLabel = (label: string, value: number, i = 0) => `${label}: ${fmt(value, i)}`;
   const tipLines = (i: number | undefined): string[] => {
@@ -446,7 +453,8 @@ function ChartVisual({ v, res, hl, lines, fmt, compact, cross, onCross, onPointM
     indexAxis: horizontal ? 'y' : 'x',
     // leave room for value labels outside the bars
     layout: { padding: v.format.showLabels ? (horizontal ? { right: 44 } : { top: 16 }) : 0 },
-    interaction: { mode: v.type === 'line' || isArea ? 'index' : 'nearest', intersect: v.type !== 'line' && !isArea },
+    // a finger cannot hover or hit a small point exactly: on touch screens the nearest point answers a tap
+    interaction: { mode: v.type === 'line' || isArea ? 'index' : 'nearest', intersect: v.type !== 'line' && !isArea && !coarsePointer() },
     onClick: (e, els) => { const ne = e.native as MouseEvent | null; onClick(els.length ? els[0].index : null, !!(ne && (ne.ctrlKey || ne.metaKey))); },
     onHover: (e, els) => { const t = e.native?.target as HTMLElement | undefined; if (t) t.style.cursor = els.length && v.category.length ? 'pointer' : 'default'; hover(els.length ? els[0].index : null, e.native as MouseEvent); },
     plugins: {
@@ -457,12 +465,16 @@ function ChartVisual({ v, res, hl, lines, fmt, compact, cross, onCross, onPointM
     } as ChartOptions<'bar'>['plugins'],
     scales: {
       x: { stacked, grid: { display: horizontal, color: GRID }, border: { display: false }, ticks: { color: MUTED, font: { size: mini ? 10 : 11 }, maxRotation: 45, autoSkip: true, ...(horizontal ? { callback: (val: string | number) => compact(Number(val)) } : {}) }, ...(horizontal && axis ? { min: axis.min, max: axis.max } : {}), ...(pct && horizontal ? { max: 100 } : {}) },
-      y: { stacked, grid: { display: !horizontal, color: GRID }, border: { display: false }, ticks: { color: MUTED, font: { size: mini ? 10 : 11 }, maxTicksLimit: mini ? 4 : undefined, callback: horizontal ? function (this: { getLabelForValue(n: number): string }, val: string | number) { const s = this.getLabelForValue(Number(val)); return s.length > 22 ? s.slice(0, 21) + '…' : s; } : (val: string | number) => compact(Number(val)) }, beginAtZero: true, max: pct && !horizontal ? 100 : !horizontal && axis ? axis.max : undefined, ...(!horizontal && axis && axis.min < 0 ? { min: axis.min } : {}) },
+      y: { stacked, grid: { display: !horizontal, color: GRID }, border: { display: false }, ticks: { color: MUTED, font: { size: mini ? 10 : 11 }, maxTicksLimit: mini ? 4 : undefined, callback: horizontal ? function (this: { getLabelForValue(n: number): string }, val: string | number) { const s = this.getLabelForValue(Number(val)); return shortLabel(s); } : (val: string | number) => compact(Number(val)) }, beginAtZero: true, max: pct && !horizontal ? 100 : !horizontal && axis ? axis.max : undefined, ...(!horizontal && axis && axis.min < 0 ? { min: axis.min } : {}) },
     },
   });
 
   if (v.type === 'pie' || v.type === 'donut') {
-    const vals = categories.map(c => num(res.rows.find(r => r.keys[0]?.key === c.key)?.values[0] ?? null) ?? 0);
+    const raw = categories.map(c => num(res.rows.find(r => r.keys[0]?.key === c.key)?.values[0] ?? null) ?? 0);
+    // a pie shows parts of a positive whole: a loss has no slice (Chart.js would draw it as a gain)
+    const below = raw.map((x, i) => (x < 0 ? i : -1)).filter(i => i >= 0);
+    if (below.length) notes.push(`${below.length} item${below.length > 1 ? 's are' : ' is'} below zero and not shown (${below.slice(0, 3).map(i => labels[i]).join(', ')}${below.length > 3 ? '…' : ''}): a pie can only show parts of a positive total. Use a bar chart to see them.`);
+    const vals = raw.map(x => Math.max(0, x));
     // fold beyond 8 slices into Other so colours never cycle
     let lbls = labels, data = vals;
     const order = vals.map((_x, i) => i).sort((a, b) => vals[b] - vals[a]);
@@ -491,8 +503,19 @@ function ChartVisual({ v, res, hl, lines, fmt, compact, cross, onCross, onPointM
     const sizes = sizeAt >= 0 ? res.rows.map(r => Math.abs(num(r.values[sizeAt]) ?? 0)) : [];
     const maxSize = Math.max(1e-9, ...sizes);
     const radius = (i: number) => (sizeAt >= 0 ? Math.max(3, 18 * Math.sqrt(sizes[i] / maxSize)) : 5);
-    const pts = res.rows.map((r, i) => ({ x: num(r.values[0]) ?? 0, y: num(r.values[1]) ?? 0, label: r.keys.map(k => k.label).join(' / '), r: radius(i), row: i }));
+    // a point needs both numbers: a blank is not 0, so rows missing one are left off (and counted)
+    const pts = res.rows.map((r, i) => ({ x: num(r.values[0]), y: num(r.values[1]), label: r.keys.map(k => k.label).join(' / '), r: radius(i), row: i }))
+      .filter((p): p is { x: number; y: number; label: string; r: number; row: number } => p.x !== null && p.y !== null)
+      .filter(p => !(v.format.logX && p.x <= 0) && !(v.format.logY && p.y <= 0));
+    const blanks = res.rows.filter(r => num(r.values[0]) === null || num(r.values[1]) === null).length;
+    if (blanks) notes.push(`${blanks} point${blanks > 1 ? 's are' : ' is'} missing an x or y value and ${blanks > 1 ? 'are' : 'is'} not drawn (a blank is not 0).`);
+    const nonPos = res.rows.filter(r => { const x = num(r.values[0]), y = num(r.values[1]); return x !== null && y !== null && ((v.format.logX && x <= 0) || (v.format.logY && y <= 0)); }).length;
+    if (nonPos) notes.push(`${nonPos} point${nonPos > 1 ? 's are' : ' is'} zero or below and cannot sit on a log scale, so ${nonPos > 1 ? 'they are' : 'it is'} not drawn.`);
     const groups = v.series && res.seriesKeys.length ? res.seriesKeys.slice(0, 12) : null;
+    if (groups && res.seriesKeys.length > 12) {
+      const hidden = res.rows.filter(r => r.series && !groups.some(g => g.key === r.series!.key)).length;
+      notes.push(`Only the first 12 ${model.fieldLabel(v.series!)} groups are drawn: ${hidden} point${hidden === 1 ? '' : 's'} in ${res.seriesKeys.length - 12} more group${res.seriesKeys.length - 12 === 1 ? '' : 's'} are left off. Filter the groups to see them.`);
+    }
     const cl = mini || groups ? null : clusterLabels(v, pts);
     const order: number[] = [];
     const sets = groups
@@ -622,7 +645,8 @@ function ChartVisual({ v, res, hl, lines, fmt, compact, cross, onCross, onPointM
     <div className="flex h-full flex-col">
       <div className="relative min-h-0 flex-1 px-2 pb-1" onContextMenu={onContextMenu} onMouseLeave={() => { hoverKey.current = null; onHoverPoint?.(null); }}>{chart}</div>
       {footer}
-      {res.truncated && <div className="px-3 pb-1 text-[10px] text-amber-700">Showing the first 5,000 categories. Add a filter or Top N.</div>}
+      {res.truncated && <div className="px-3 pb-1 text-xs font-medium text-amber-700" role="note">Only the first 5,000 groups are drawn, so the chart does not add up to the totals. Add a filter or Top N to see the rest.</div>}
+      {notes.map(n => <div key={n} className="px-3 pb-1 text-xs text-amber-700" role="note">{n}</div>)}
     </div>
   );
 }
@@ -913,8 +937,8 @@ function SlicerVisual({ visual: v, filters }: BodyProps) {
   const [open, setOpen] = useState<DOMRect | null>(null);
   const field: FieldRef | undefined = v.category[0];
   // on a big table the slicer's values come from DuckDB
-  const big = useBigVisualQuery(field ? { category: [field], values: [], filters, maxGroups: 3000, sort: { by: 'category', dir: 'asc' } } : null, 's' + JSON.stringify([field, filters]));
-  const job = useScheduled('s' + JSON.stringify([field, filters]), () => (field ? distinctValues(model, field, filters, 3000) : []), !!field && !big.active);
+  const big = useBigVisualQuery(field ? { category: [field], values: [], filters, maxGroups: SLICER_MAX, sort: { by: 'category', dir: 'asc' } } : null, 's' + JSON.stringify([field, filters]));
+  const job = useScheduled('s' + JSON.stringify([field, filters]), () => (field ? distinctValues(model, field, filters, SLICER_MAX) : []), !!field && !big.active);
   const bigKeys = useMemo(() => big.res?.rows.map(r => r.keys[0]), [big.res]);
   const loaded = big.active ? bigKeys : job.value;
   const raw = loaded ?? [];
@@ -935,7 +959,10 @@ function SlicerVisual({ visual: v, filters }: BodyProps) {
   const style = v.format.slicerStyle ?? 'list';
   if (style === 'between') return <RangeSlicer v={v} field={field} />;
   if (style === 'relative') return <RelativeSlicer v={v} field={field} />;
-  const shown = options.filter(o => o.label.toLowerCase().includes(q.toLowerCase()));
+  // every value can be found by searching; only the first SLICER_LIST are listed at once, so a long list stays fast
+  const matching = options.filter(o => o.label.toLowerCase().includes(q.toLowerCase()));
+  const shown = matching.slice(0, SLICER_LIST);
+  const more = matching.length - shown.length;
   const search = (
     <div className="relative mb-1">
       <Search className="pointer-events-none absolute left-2 top-1.5 h-3.5 w-3.5 text-slate-400" />
@@ -957,6 +984,8 @@ function SlicerVisual({ visual: v, filters }: BodyProps) {
           <span className="truncate">{labelOf(o)}</span>
         </label>
       ))}
+      {more > 0 && <div className="py-1 text-xs text-amber-700" role="note">{more.toLocaleString()} more value{more === 1 ? '' : 's'}: type in Search to find {more === 1 ? 'it' : 'them'}.</div>}
+      {options.length >= SLICER_MAX && <div className="py-1 text-xs text-amber-700" role="note">This column has more than {SLICER_MAX.toLocaleString()} different values; the slicer offers the first {SLICER_MAX.toLocaleString()}. Use a filter with a condition (contains, begins with) for the rest.</div>}
     </>
   );
   if (style === 'dropdown') {

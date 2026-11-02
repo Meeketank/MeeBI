@@ -44,7 +44,12 @@ const hostOf = (url: string) => { try { return new URL(url).host; } catch { retu
 /** Read a script's code and say what it reaches for. */
 export function scriptCapabilities(code: string, lang: 'js' | 'python' = 'js'): Capability[] {
   const can = new Set<Capability>(['read']);
-  const c = code.replace(/\/\/[^\n]*|#[^\n]*/g, m => (/https?:/.test(m) ? m : ''));
+  // the whole code is read, comments included: stripping them by pattern let a '#' or '//' inside a
+  // string hide the rest of a line. Saying a little too much is the safe side.
+  const c = code;
+  // names built from pieces or decoded at run time ("fe" + "tch", atob, fromCharCode) can reach anything
+  if (lang === 'js' && (/\[[^\]\n]*(?:['"`][^\]\n]*\+|\+[^\]\n]*['"`])[^\]\n]*\]/.test(c) || /\b(?:atob|fromCharCode|fromCodePoint|unescape|decodeURI(?:Component)?)\b|\\u\{?[0-9a-f]{2,}|\\x[0-9a-f]{2}/i.test(c))) can.add('page');
+  if (lang === 'python' && /\b(?:getattr|__import__|importlib|globals|locals|compile|base64|codecs|chr)\s*\(/.test(c)) can.add('page');
   if (lang === 'python') {
     if (/\b(set_value|set_values|set_table|set_cell|write|add_sheet|delete|clear|sort|format)\s*\(/.test(c) || /meebi\.\w+\s*\(/.test(c)) can.add('change');
     if (/\b(pyfetch|open_url|urllib|requests|http\.client|socket|js\.fetch|XMLHttpRequest)\b/.test(c)) can.add('network');
@@ -75,7 +80,7 @@ export function activeContent(wb: Workbook): ActiveItem[] {
       for (const v of row) {
         if (typeof v !== 'string' || v.charCodeAt(0) !== 61) continue;   // '='
         if (PY_CELL.test(v)) pyCells++;
-        else if (/\bIMAGE\s*\(\s*"https?:/i.test(v)) remoteImages++;
+        else if (/\bIMAGE\s*\(/i.test(v) && !/\bIMAGE\s*\(\s*"data:/i.test(v)) remoteImages++;
       }
     }
   }

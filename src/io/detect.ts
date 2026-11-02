@@ -214,10 +214,14 @@ function trimTail(sheet: Sheet, h0: number, end: number, c1: number, c2: number)
     const f = rowFilledCount(sheet, end, c1, c2);
     if (!f) { end--; continue; }
     const label = row.slice(c1, Math.min(c2, c1 + 2) + 1).find(v => typeof v === 'string' && !v.startsWith('='));
-    if (typeof label === 'string' && TOTAL.test(label)) { end--; continue; }
+    // a line labelled as a total is one only when its figures add up the rows above (or it has none):
+    // a store called "Total Wine" with its own sales is a record
+    const sums = sumRow(sheet, end, h0, c1, c2);
+    if (typeof label === 'string' && TOTAL.test(label) && sums !== false) { end--; continue; }
     const only = f === 1 ? row.slice(c1, c2 + 1).find(v => !blank(v)) : undefined;
     if (width >= 3 && typeof only === 'string' && !only.startsWith('=') && (NOTE.test(only) || only.trim().split(/\s+/).length >= 4)) { end--; continue; }
-    if (width >= 4 && typical >= 4 && f <= Math.max(1, Math.floor(typical * 0.2))) { end--; continue; }
+    // a lone figure under a wide table is its total only when it is the column added up
+    if (width >= 4 && typical >= 4 && f <= Math.max(1, Math.floor(typical * 0.2)) && (sums === true || (sums === null && !row.slice(c1, c2 + 1).some(v => typeof v === 'number')))) { end--; continue; }
     break;
   }
   return end;
@@ -254,6 +258,27 @@ function sideBySideLists(sheet: Sheet, header: number, end: number, c1: number, 
 }
 
 const TOTAL = /^\s*(grand\s+)?(sub)?totals?\b/i;
+
+/**
+ * Does row r add up the rows above it (h0+1 … r-1)? true when every figure in it equals its column's
+ * sum (a formula counts as its result), false when one does not, null when the row has no figures.
+ */
+export function sumRow(sheet: Sheet, r: number, h0: number, c1: number, c2: number): boolean | null {
+  const row = sheet.rows[r] ?? [];
+  let figures = 0;
+  for (let c = c1; c <= c2; c++) {
+    const v = row[c];
+    if (typeof v === 'string' && v.startsWith('=')) { if (/^=\s*(SUM|SUBTOTAL|AGGREGATE)\s*\(/i.test(v)) { figures++; continue; } return false; }
+    if (typeof v !== 'number') continue;
+    figures++;
+    let sum = 0, count = 0;
+    for (let k = h0 + 1; k < r; k++) { const x = sheet.rows[k]?.[c]; if (typeof x === 'number') { sum += x; count++; } }
+    const near = (a: number) => Math.abs(a - v) <= Math.max(1e-6, Math.abs(a) * 1e-6);
+    // a totals line can also show an average (a margin %) under some columns
+    if (count < 2 || !(near(sum) || near(sum / count))) return false;
+  }
+  return figures ? true : null;
+}
 const NOTE = /^\s*(\*|#|note|notes|source|nb|n\.b\.|remarks?|disclaimer|prepared by|as on|as at|all (figures|amounts)|figures in|amounts? in)\b/i;
 const NOT_A_HEADING = /^(n\/?a|na|-+|\u2014|nil|none|null|tbd|pending|unknown|#.*)$/i;
 

@@ -380,6 +380,9 @@ let toastId = 0;
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
 let savePending = false;
 let saving: Promise<void> | null = null;   // an autosave being written right now
+let flushing: Promise<void> | null = null;   // a save started because the page is closing
+/** Edits not yet written to this device: an autosave waiting, or one being written. */
+export const hasUnsavedWork = () => savePending || !!saving || !!flushing;
 let lastVersionAt = Date.now();
 let lastSaveWarning = 0;
 
@@ -653,8 +656,10 @@ export const useStore = create<Store>((set, get) => {
       if (!savePending) return;
       clearTimeout(saveTimer);
       savePending = false;
-      try { await saveLocal(get().wb); set({ lastSavedAt: Date.now(), saveError: undefined }); }
+      flushing = saveLocal(get().wb);
+      try { await flushing; set({ lastSavedAt: Date.now(), saveError: undefined }); }
       catch (e) { saveFailed(e); }
+      finally { flushing = null; }
     },
     commit(label, fn) { apply(fn(get().wb), label); },
     undoGroup(label, fn) {

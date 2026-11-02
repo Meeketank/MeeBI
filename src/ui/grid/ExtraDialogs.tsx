@@ -401,6 +401,10 @@ function MacroDialog({ onClose, initial }: { onClose: () => void; initial?: Macr
         setAssist({ for: english, text });
         const helped = text ? reader.translate(text) : null;
         if (helped?.steps.length && !helped.problems.length) {
+          // the helper's reading came from outside (and column names from a file can steer it): show it before anything runs
+          const { askConfirm } = await import('../ask');
+          const ok = await askConfirm('Run these steps?', `The online helper read your sentence as:\n${helped.steps.map((st, i) => `${i + 1}. ${st.say}`).join('\n')}\n\nCheck they are what you meant. Undo puts back anything they change.`, { okLabel: 'Run them' });
+          if (!ok) { setResult({ ok: false, output: [], error: 'Nothing was run. Rephrase the sentence, or edit the steps in Code.', ms: 0 }); return; }
           const m: Macro = { id: sel?.id ?? newId('mc'), name: name.trim() || 'Macro', code: helped.code, shortcut: shortcut || undefined, english };
           useStore.getState().saveMacro(m);
           setSelId(m.id);

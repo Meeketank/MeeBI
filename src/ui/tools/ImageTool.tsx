@@ -9,6 +9,7 @@ import { ToolHead } from './shared';
 import { sendSheets } from './output';
 import { CameraCapture } from './CameraCapture';
 import type { Cell } from '../../engine/tools/tableData';
+import { decimalSlips, ocrCellValue } from '../../engine/tools/ocrNumbers';
 
 let pendingImage: Blob | null = null;
 /** Hand a picture to Image to Excel before it opens (pasted into Ask, say). */
@@ -18,7 +19,9 @@ interface Edit { cells: string[][]; merges: OcrTable['merges']; title: string[];
 
 const fromTable = (t: OcrTable): Edit => {
   const pick = pickHeader(t.cells.map(r => r.map(c => (c === '' ? null : c))));
-  return { cells: t.cells.map(r => r.slice()), merges: t.merges, title: t.title, doubtful: new Set(t.doubtful), header: Math.max(0, pick.header) };
+  const header = Math.max(0, pick.header);
+  // numbers that look like they lost their decimal point are checked by hand, like unclear words
+  return { cells: t.cells.map(r => r.slice()), merges: t.merges, title: t.title, doubtful: new Set([...t.doubtful, ...decimalSlips(t.cells, header)]), header };
 };
 
 /** Characters the reader mixes up inside a column of numbers: O for 0, l or I for 1, S for 5 and so on. */
@@ -88,6 +91,14 @@ export function ImageTool({ onOpenPaste, onDone }: { onOpenPaste?: () => void; /
       } else {
         const rows = Math.max(0, t.cells.length - t.header - 1);
         const cols = Math.max(1, ...t.cells.map(x => x.length));
+        const notes: string[] = [];
+        if (r.angle) notes.push(`The photo was turned ${Math.abs(r.angle).toFixed(1)}° to make it straight.`);
+        const slips = t.doubtful.size - r.table.doubtful.length;
+        if (slips > 0) notes.push(`${slips} number${slips > 1 ? 's look' : ' looks'} like ${slips > 1 ? 'they' : 'it'} lost a decimal point (the total does not add up, or ${slips > 1 ? 'they are' : 'it is'} far bigger than the rest). ${slips > 1 ? 'They are' : 'It is'} highlighted: check against the picture.`);
+        // only the English reader is bundled: other scripts come back as low-scored guesses
+        const odd = r.words.filter(w => (w.conf ?? 100) < 40).length;
+        if (r.confidence < 55 && odd > r.words.length * 0.4) notes.push('Much of this text could not be read with confidence. Image to Excel reads English letters and digits; handwriting and other scripts (Hindi, Arabic, Chinese and so on) are not read reliably, so check every cell.');
+        if (notes.length) setNotice(notes.join(' '));
         useStore.getState().toast(`Done reading: ${rows} row${rows === 1 ? '' : 's'} × ${cols} column${cols === 1 ? '' : 's'}. Check the table, then add it to a sheet.`, 'success');
         buzz();
         requestAnimationFrame(() => show(resultBox.current));
@@ -163,7 +174,7 @@ export function ImageTool({ onOpenPaste, onDone }: { onOpenPaste?: () => void; /
     if (!edit) return null;
     const rows = edit.cells.slice(edit.header);
     const headers = (rows[0] ?? []).map((h, i) => h.trim() || `Column ${i + 1}`);
-    const body = rows.slice(1).filter(r => r.some(c => c.trim())).map(r => headers.map((_, i) => { const t = notFormula((r[i] ?? '').trim()); if (!t) return null; const n = /^[-+]?\d{1,3}(?:,\d{3})*(?:\.\d+)?$|^[-+]?\d+(?:\.\d+)?$/.test(t) && !/^[-+]?0\d/.test(t) ? Number(t.replace(/,/g, '')) : t; return n as Cell; }));
+    const body = rows.slice(1).filter(r => r.some(c => c.trim())).map(r => headers.map((_, i) => { const t = notFormula((r[i] ?? '').trim()); if (!t) return null; const v = ocrCellValue(t); return (typeof v === 'number' ? v : t) as Cell; }));
     return { headers, body };
   };
   const preamble = edit ? [...edit.title, ...edit.cells.slice(0, edit.header).map(r => r.filter(Boolean).join(' · ')).filter(Boolean)] : [];
@@ -195,7 +206,7 @@ export function ImageTool({ onOpenPaste, onDone }: { onOpenPaste?: () => void; /
             setError('There is no picture on the clipboard. Copy a screenshot first (or press Ctrl+V here).');
           } catch { setError('The browser will not let this page read the clipboard. Press Ctrl+V here instead.'); }
         }}><ClipboardPaste className="h-4 w-4" />Paste a screenshot</Btn>
-        <input ref={input} type="file" accept="image/*" className="hidden" onChange={e => { const f = e.target.files?.[0]; if (f) void load(f); e.target.value = ''; }} />
+        <input ref={input} type="file" accept="image/*,.heic,.heif" className="hidden" onChange={e => { const f = e.target.files?.[0]; if (f) void load(f); e.target.value = ''; }} />
         <span className="hidden text-xs text-slate-500 sm:inline">or drop a picture here, or press Ctrl+V</span>
         {onOpenPaste && <button type="button" onClick={onOpenPaste} className="py-2 text-xs text-blue-600 hover:underline sm:py-0">Paste text instead</button>}
       </div>

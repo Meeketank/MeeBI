@@ -223,8 +223,18 @@ function sheetApi(initialName: string) {
           const subs = this.compileConds(item.any);
           return { test: (r: number) => subs.some(k => k.test(r)) };
         }
-        const [col, o, v, v2] = item;
-        const c = lettersToCol(this.findColumn(col, hintOf(o ?? 'eq', v)));
+        const [col, o, v0, v2] = item;
+        const c = lettersToCol(this.findColumn(col, hintOf(o ?? 'eq', v0)));
+        // "above average": compare with the column's own average or median, not with the word
+        let v = v0;
+        const stat = typeof v0 === 'string' && toOp(o ?? 'eq') !== 'eq' ? /^\s*(?:the\s+)?(average|avg|mean|median)\s*$/i.exec(v0) : null;
+        const b = stat ? dataBlock(sh) : null;
+        if (stat && b) {
+          const xs: number[] = [];
+          for (let r = b.r1 + 1; r <= b.r2; r++) { const x = get(r, c); if (typeof x === 'number') xs.push(x); }
+          xs.sort((p, q) => p - q);
+          v = !xs.length ? 0 : /median/i.test(stat[1]) ? (xs.length % 2 ? xs[(xs.length - 1) / 2] : (xs[xs.length / 2 - 1] + xs[xs.length / 2]) / 2) : xs.reduce((p, q) => p + q, 0) / xs.length;
+        }
         const t = condTest(o ?? 'eq', v, v2);
         const lw = toOp(o ?? 'eq') === 'eq' && typeof v === 'string' && isNaN(Number(v)) && v.trim().length >= 2 ? makeConditionTest('contains', v.trim(), undefined) : undefined;
         return { test: (r: number) => t(get(r, c)), loose: lw ? (r: number) => lw(get(r, c)) : undefined };
@@ -318,6 +328,46 @@ function sheetApi(initialName: string) {
       for (let i = 0; i <= b.r2 - b.r1 - 1; i++) grid.push(i < kept.length ? kept[i] : Array(b.c2 - b.c1 + 1).fill(null));
       st().setRangeRaw(sh.id, b.r1 + 1, b.c1, grid, 'Delete rows');
       return removed;
+    },
+    /** Rename a column heading. */
+    renameColumn(column: string, name: string) {
+      tick();
+      const sh = s(), b = dataBlock(sh);
+      if (!b) throw new Error(`Sheet "${sh.name}" is empty`);
+      const c = lettersToCol(this.findColumn(column));
+      st().setRangeRaw(sh.id, b.r1, c, [[name]], 'Rename column');
+    },
+    /** Put `value` in every empty cell of the data (or of one column). Returns how many cells. */
+    fillBlanks(value: unknown, column?: string): number {
+      tick();
+      const sh = s(), b = dataBlock(sh);
+      if (!b) return 0;
+      const cols: number[] = [];
+      if (column) cols.push(lettersToCol(this.findColumn(column)));
+      else for (let c = b.c1; c <= b.c2; c++) cols.push(c);
+      let n = 0;
+      for (const c of cols) {
+        const grid: Raw[][] = [];
+        let any = false;
+        for (let r = b.r1 + 1; r <= b.r2; r++) {
+          const raw = getRaw(sh, r, c);
+          const empty = raw === null || raw === '';
+          if (empty) { any = true; n++; }
+          grid.push([empty ? (value as Raw) : raw]);
+        }
+        if (any) st().setRangeRaw(sh.id, b.r1 + 1, c, grid, 'Fill blanks');
+      }
+      return n;
+    },
+    /** Delete one sheet row by its number (1 is the first row of the sheet). */
+    deleteRow(row: number) { tick(); this.activate(); st().deleteRows(row - 1, 1); },
+    /** Bold a whole column's cells (heading included). */
+    boldColumn(column: string) {
+      tick();
+      const sh = s(), b = dataBlock(sh);
+      if (!b) return;
+      const c = lettersToCol(this.findColumn(column));
+      st().styleRange(sh.id, { r1: b.r1, c1: c, r2: b.r2, c2: c }, { b: true });
     },
     /** Remove duplicate data rows (all columns compared). Returns how many were removed. */
     removeDuplicates(): number {
@@ -617,8 +667,12 @@ export async function runMacro(m: Pick<Macro, 'name' | 'code' | 'lang'>, opts: {
     await nextFrame();
   }
   try {
-    const fn = new AsyncFunction('wb', 'sheet', 'ui', 'console', `"use strict";\n${m.code}`);
-    await fn(workbookApi(), active, ui, con);
+    const { guardLoops, loopGuard, GUARD } = await import('./loopGuard');
+    // the browser's stores of saved workbooks are hidden from macros by name (a macro has no reason to
+    // read other workbooks); this is a speed bump, not a sandbox, as the trust panel says
+    const HIDDEN = ['localStorage', 'sessionStorage', 'indexedDB', 'caches'];
+    const fn = new AsyncFunction('wb', 'sheet', 'ui', 'console', GUARD, ...HIDDEN, `"use strict";\n${guardLoops(m.code)}`);
+    await fn(workbookApi(), active, ui, con, loopGuard(), ...HIDDEN.map(() => undefined));
     // collapse everything the macro did into one undo step
     const now = useStore.getState();
     if (now.wb !== startWb) useStore.setState({ undoStack: [...startUndo, { wb: startWb, label: `Macro ${m.name}` }], redoStack: [] });
@@ -663,6 +717,8 @@ export const MACRO_API_DOC = `// Objects available in a macro:
 // sheet.rowsWhere("Amount", ">", 100)     sheet.copyRowsTo("Big", "Amount", ">", 100)
 // sheet.copyRowsTo("B", [["Name","eq","Raju"], ["Qty","between",5,10]])
 // sheet.deleteRowsWhere("Status", "eq", "Cancelled")   sheet.removeDuplicates()
+// sheet.renameColumn("Sales", "Revenue")             sheet.fillBlanks(0, "Sales")   (column optional)
+// sheet.deleteRow(5)   sheet.boldColumn("Sales")       highlightWhere("Sales", "gt", "average")
 // sheet.highlightWhere("Amount", ">", 5000, "#fecaca")  sheet.sortBy("Amount", false)
 // sheet.formatColumn("Amount", "currency", "USD")      sheet.addTotalRow()
 // sheet.stat("Amount", "average")        wb.sheetOrNew("B")   wb.hideSheet("B")

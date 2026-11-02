@@ -30,8 +30,14 @@ const NUMBER = /^[+-]?(\d[\d,]*(\.\d+)?|\.\d+)(e[+-]?\d+)?%?$/i;
 
 /** Would a spreadsheet app run this text as a formula? */
 export function isRiskyCsvText(text: string): boolean {
-  return RISKY.test(text) && !NUMBER.test(text.trim());
+  return RISKY.test(text) && !NUMBER.test(text.trim()) && !PLAIN.test(text);
 }
+/**
+ * + or - followed only by digits, spaces, brackets, dots, slashes and dashes: a phone number
+ * ("+91 98765 43210") or a dash for "none". Nothing in it can call a function or read a cell,
+ * and an apostrophe would become part of the data in other tools.
+ */
+const PLAIN = /^[+-][\d\s().\/-]*$/;
 
 /** The text to write for one cell in this mode. */
 export function guardCsvText(text: string, mode: CsvMode = 'protect'): string {

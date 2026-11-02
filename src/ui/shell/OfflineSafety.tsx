@@ -3,14 +3,14 @@
 
 import { useEffect, useState } from 'react';
 import { AlertTriangle, Archive, CheckCircle2, FolderOpen, LifeBuoy, Lock, RotateCcw, Upload, X } from 'lucide-react';
-import { useStore } from '../../store/store';
+import { useStore, hasUnsavedWork } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { Btn, Checkbox, Modal, cx, dateStamp } from '../common';
 import { markOpen, markClosed, pendingCrashes, dismissCrash, type OpenSession } from '../../io/recovery';
 import { buildBackup, restoreBackup, describeRestore, backupFileName, BACKUP_EXT, encryptBackup, decryptBackup, isEncryptedBackup } from '../../io/backup';
 import { askPassword } from '../ask';
 import { loadAutoBackup, updateAutoBackup, autoBackupDue, runAutoBackup, pickBackupFolder, forgetBackupFolder, backupTarget, DAY_MS, type AutoBackupSettings } from '../../io/autoBackup';
-import { storageInfo, type StorageInfo } from '../../io/persist';
+import { storageInfo, keepStorage, type StorageInfo } from '../../io/persist';
 import { downloadBlob } from '../../io/exporter';
 import { pickFile } from './fileActions';
 
@@ -28,10 +28,37 @@ export function OfflineSafety() {
     // closing, reloading or switching away from the tab: write the last edit now, not in 700 ms
     const hide = () => { if (document.visibilityState === 'hidden') void useStore.getState().flushSave(); };
     const leave = () => { void useStore.getState().flushSave(); markClosed(); };
+    // a big workbook can take longer to write than the browser waits after the tab closes:
+    // while a save is still going, the browser asks "Leave site?" so the last edits are not lost
+    const unload = (e: BeforeUnloadEvent) => {
+      if (!hasUnsavedWork()) return;
+      void useStore.getState().flushSave();
+      e.preventDefault();
+      e.returnValue = '';
+    };
     document.addEventListener('visibilitychange', hide);
     window.addEventListener('pagehide', leave);
-    return () => { document.removeEventListener('visibilitychange', hide); window.removeEventListener('pagehide', leave); };
+    window.addEventListener('beforeunload', unload);
+    return () => { document.removeEventListener('visibilitychange', hide); window.removeEventListener('pagehide', leave); window.removeEventListener('beforeunload', unload); };
   }, []);
+
+  // Safari clears a site's saved data after 7 days without a visit, and a private window keeps nothing:
+  // when the browser will not promise to keep MeeBI's storage, say so once, with a way to keep a copy
+  useEffect(() => {
+    if (!started) return;
+    let gone = false;
+    const t = setTimeout(async () => {
+      const kept = await keepStorage().catch(() => false);
+      const info = await storageInfo().catch(() => ({} as StorageInfo));
+      if (gone || kept || info.persisted) return;
+      try { if (sessionStorage.getItem('meebi.storageWarned')) return; sessionStorage.setItem('meebi.storageWarned', '1'); } catch { /* warn anyway */ }
+      const privateLike = info.quota !== undefined && info.quota < 150_000_000;
+      useStore.getState().toast(privateLike
+        ? 'This looks like a private window: workbooks saved here are deleted when the window closes. Download a backup or save files to keep your work.'
+        : 'This browser has not promised to keep MeeBI\'s saved work (Safari deletes it after 7 days without a visit, and clearing site data removes it). Keep a backup file, or add MeeBI to your home screen.', 'info', { label: 'Download backup', run: () => { void downloadBackup(); } }, 15_000);
+    }, 5000);
+    return () => { gone = true; clearTimeout(t); };
+  }, [started]);
 
   useEffect(() => {
     let asked = false;

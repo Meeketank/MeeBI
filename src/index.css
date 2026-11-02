@@ -75,6 +75,10 @@ code, kbd, .font-mono { font-family: 'JetBrains Mono', ui-monospace, monospace; 
   /* a finger held on a tab, button or chart opens its menu, not the phone's text selection or callout */
   button, [role="button"], [role="tab"], canvas, svg { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
   button, [role="button"], a, select { touch-action: manipulation; }
+  /* resize bars and the fill handle follow the finger instead of scrolling the page */
+  [role="separator"], .cursor-crosshair, .cursor-row-resize, .cursor-col-resize { touch-action: none; }
+  /* small notes stay readable on a phone (a partial chart must not look complete) */
+  [role="note"][role="note"] { font-size: 0.8125rem; line-height: 1.35; }
   /* tick boxes and option circles big enough for a finger */
   input[type="checkbox"], input[type="radio"] { width: 1.125rem; height: 1.125rem; flex-shrink: 0; }
   /* the app is a fixed screen: a pinch or a swipe never slides or zooms the whole page,

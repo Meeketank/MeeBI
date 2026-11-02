@@ -621,7 +621,9 @@ def('UPPER', sfn(1, 1, s => txt(s).toUpperCase()));
 def('PROPER', sfn(1, 1, s => txt(s).toLowerCase().replace(/(^|[^a-z])([a-z])/g, (_, p, c) => p + c.toUpperCase())));
 def('TRIM', sfn(1, 1, s => txt(s).replace(/ +/g, ' ').trim()));
 def('CLEAN', sfn(1, 1, s => txt(s).replace(/[\x00-\x1f]/g, '')));
-def('REPT', sfn(2, 2, (s, n) => txt(s).repeat(Math.max(0, Math.floor(num(n))))));
+// Excel's cell text limit: a longer result is #VALUE! there, and a giant string freezes the grid here
+export const CELL_TEXT_MAX = 32_767;
+def('REPT', sfn(2, 2, (s, n) => { const t = txt(s), k = Math.max(0, Math.floor(num(n))); return t.length * k > CELL_TEXT_MAX ? err('#VALUE!') : t.repeat(k); }));
 def('EXACT', sfn(2, 2, (a, b) => txt(a) === txt(b)));
 def('CHAR', sfn(1, 1, n => String.fromCharCode(num(n))));
 def('UNICHAR', sfn(1, 1, n => String.fromCodePoint(num(n))));
@@ -875,8 +877,9 @@ def('COLUMN', (nodes, ev, ctx) => {
   if (r instanceof Matrix && r.origin) { const o = r.origin.range; return r.w === 1 ? o.c1 + 1 : Matrix.row(Array.from({ length: r.w }, (_, i) => o.c1 + i + 1)); }
   return err('#VALUE!');
 });
-def('ROWS', eager(a => asMatrix(a[0]).h));
-def('COLUMNS', eager(a => asMatrix(a[0]).w));
+// an error passed in (a list too big to build, say) is the answer, not a 1-by-1 list
+def('ROWS', eager(a => (isError(a[0]) ? a[0] : asMatrix(a[0]).h)));
+def('COLUMNS', eager(a => (isError(a[0]) ? a[0] : asMatrix(a[0]).w)));
 def('TRANSPOSE', eager(a => { const m = asMatrix(a[0]); return new Matrix(Array.from({ length: m.w }, (_, c) => m.rows.map(r => r[c]))); }));
 def('INDIRECT', (nodes, ev, ctx) => {
   const ref = txt(scalar(ev(nodes[0])));

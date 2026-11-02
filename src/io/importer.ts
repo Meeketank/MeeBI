@@ -13,8 +13,8 @@ const LINE_NAMES = new Set(['hair', 'thin', 'dotted', 'dashed', 'dashDot', 'medi
 import { createSheet, createTable, sanitizeSheetName, uniqueName, DEFAULT_ROWS, DEFAULT_COLS } from '../engine/workbook';
 import { cellKey, parseRange, parseA1, newId } from '../engine/address';
 import { parseSparklines } from '../engine/objects';
-import { parseCsvText, typeGrid, decodeBytes, sepHint, detectDelimiter, detectColumnDateOrders, detectDecimalComma, fromDecimalComma, type TextEncodingName } from './csv';
-import { formatValue } from '../engine/format';
+import { parseCsvText, parseCsvTextReport, typeGrid, decodeBytes, sepHint, detectDelimiter, detectColumnDateOrders, detectDecimalComma, fromDecimalComma, fixTwoDigitCenturies, tidyHeadings, type TextEncodingName } from './csv';
+import { formatValue, isDateFormat } from '../engine/format';
 import { detectTables } from './detect';
 import { fixColumnTypes } from './typefix';
 import { parseDxfs, parseSheetExtras, applyPrintNames, bytesToBase64, parseWorkbookProtection, type SheetExtras } from './xlsxExtras';
@@ -109,6 +109,10 @@ export async function importBigSpreadsheet(buf: Uint8Array, dateOrder: 'dmy' | '
   }
   const rb = new ReportBuilder();
   const fileTables = fast.tables.length;
+  if (/<workbookPr\b[^>]*\bdate1904="(1|true)"/.test(fast.workbookXml ?? '')) {
+    const n = shiftDates1904(fast.sheets);
+    if (n) warnings.push(`This workbook uses the 1904 date system (from Excel for Mac): ${n.toLocaleString()} date${n === 1 ? ' was' : 's were'} moved to the usual 1900 system, so they show the same days as in Excel.`);
+  }
   const out = finishImport(fast.sheets, fast.tables, warnings, dateOrder, [], rb);
   progress(0.97, 'Finishing');
   // the quick reader only takes workbooks of plain data: anything more goes through the general reader
@@ -133,15 +137,25 @@ const ENC_NAMES: Record<string, string> = { 'utf-8': 'UTF-8', 'utf-16le': 'UTF-1
 export function importCsv(text: string, baseName: string, fallbackOrder: 'dmy' | 'mdy' | 'ymd', delimiter?: string, encoding: TextEncodingName = 'utf-8'): ImportResult {
   if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
   const d = delimiter ?? sepHint(text) ?? detectDelimiter(text);
+  const body = sepHint(text) ? text.slice(text.indexOf('\n') + 1) : text;
   // the Rust reader (when loaded) for anything sizeable; the same rows either way
-  const fast = text.length > 100_000 ? readCsvFast(sepHint(text) ? text.slice(text.indexOf('\n') + 1) : text, d) : null;
-  let grid: string[][] | null = fast ? null : parseCsvText(text, d);
+  let fast = text.length > 100_000 ? readCsvFast(body, d) : null;
+  let strayQuotes: number[] = [];
+  // far fewer rows than lines: a stray quote may have swallowed lines, which the TypeScript reader recovers
+  if (fast && fast.rows < countLines(body) * 0.9 - 5) {
+    const rep = parseCsvTextReport(text, d);
+    if (rep.strayQuotes.length) fast = null;
+  }
+  let grid: string[][] | null = null;
+  if (!fast) { const rep = parseCsvTextReport(text, d); grid = rep.rows; strayQuotes = rep.strayQuotes; }
   const head = fast ? fast.head : grid!;
   const orders = detectColumnDateOrders(head, fallbackOrder === 'mdy' ? 'mdy' : 'dmy');
   const decimalComma = detectDecimalComma(head, d);
   // decimal commas rewrite every cell first, which the TypeScript reader does
-  if (fast && decimalComma) grid = parseCsvText(text, d);
-  const { rows, colFormats } = fast && !decimalComma ? typeKernelGrid(fast, orders) : typeGrid(grid!, orders, 1, { decimalComma });
+  if (fast && decimalComma) { grid = parseCsvText(text, d); fast = null; }
+  const typed = fast && !decimalComma ? typeKernelGrid(fast, orders) : typeGrid(grid!, orders, 1, { decimalComma });
+  let rows = typed.rows;
+  const colFormats = typed.colFormats;
   const cellAt = (r: number, c: number) => (grid ? grid[r]?.[c] ?? '' : kernelCell(fast!, r, c));
   // say how the file was read when it wasn't the plain default, so a wrong guess is easy to spot
   const facts: string[] = [];
@@ -152,16 +166,43 @@ export function importCsv(text: string, baseName: string, fallbackOrder: 'dmy' |
   if (dateCols.size) facts.push(`${[...dateCols].some(c => orders[c] === 'mdy') ? 'month-first' : 'day-first'} dates (shown as dd-mm-yyyy)`);
   if (decimalComma) facts.push('commas as the decimal mark');
   const warnings = facts.length ? [`Read ${baseName || 'the file'} as ${facts.join(', ')}.`] : [];
+  // two-digit years that straddle 2030 in one column stay one run of dates
+  const moved = fixTwoDigitCenturies(rows, cellAt);
+  if (moved) warnings.push(`${moved.toLocaleString()} date${moved === 1 ? '' : 's'} with a two-digit year were put in the same century as the rest of ${moved === 1 ? 'its' : 'their'} column.`);
+  if (strayQuotes.length) warnings.push(`A quote mark that was never closed was read as plain text (line${strayQuotes.length === 1 ? '' : 's'} ${listRows(strayQuotes)}), so it could not swallow the lines after it. Check ${strayQuotes.length === 1 ? 'that line' : 'those lines'}.`);
+  // headings: a blank or repeated one would make a column impossible to name in Ask, DAX and formulas
+  if (rows[0]?.length) {
+    const fixed = tidyHeadings(rows[0]);
+    if (fixed) warnings.push(`${fixed} heading${fixed === 1 ? ' was' : 's were'} blank or repeated, so ${fixed === 1 ? 'it was' : 'they were'} named (for example "Column 3" or "Sales (2)").`);
+  }
+  // rows with more values than headings: usually a comma inside a value that was not quoted
+  const width = rows[0]?.length ?? 0;
+  const ragged: number[] = [];
+  for (let r = 1; r < rows.length; r++) if ((rows[r]?.length ?? 0) > width && width > 0) ragged.push(r + 1);
+  if (ragged.length) warnings.push(`${ragged.length.toLocaleString()} row${ragged.length === 1 ? ' has' : 's have'} more values than there are headings (row${ragged.length === 1 ? '' : 's'} ${listRows(ragged)}). A comma inside a value that was not quoted shifts the rest of that row to the right: check ${ragged.length === 1 ? 'it' : 'them'} before trusting totals.`);
+  // blank lines inside one list are not a second table: the blocks are joined when they read alike
+  let blankLines = 0;
+  if (rows.length < 200_000 && sameTableAcrossBlankLines(rows)) {
+    const headKey = (r: Raw[] | undefined) => (r ?? []).map(v => String(v ?? '').trim().toLowerCase()).join('\u0001');
+    const first = headKey(rows[0]);
+    const keep = rows.map((r, i) => i === 0 || ((r?.some(v => v !== null && v !== '') ?? false) && headKey(r) !== first));
+    const kept = rows.filter((_, i) => keep[i]);
+    blankLines = rows.length - kept.length;
+    if (blankLines && grid) grid = grid.filter((_, i) => keep[i]);
+    if (blankLines) { rows = kept; warnings.push(`${blankLines} blank line${blankLines === 1 ? ' was' : 's were'} left out between rows of the same table.`); }
+  }
   const sheet = createSheet(sanitizeSheetName(baseName || 'Data'), rows);
   const rb = new ReportBuilder();
   rb.add('data', 'preserved', 'Rows', { count: Math.max(0, rows.length - 1), detail: 'Every row of the file, under one heading row.' });
   rb.add('data', 'preserved', 'Columns', { count: rows[0]?.length ?? 0 });
   rb.add('data', 'changed', 'How the text was read', { detail: `As ${[facts.length ? facts.join(', ') : 'UTF-8, comma-separated'].join('')}. If a column looks wrong, open it again with Data > Get data > Text/CSV to choose.` });
   rb.add('data', 'changed', 'Numbers, dates and percents typed from text', { count: Object.keys(colFormats).length, detail: 'Columns that held numbers or dates as text are real numbers and dates here.' });
+  if (ragged.length) rb.add('data', 'changed', 'Rows with more values than headings', { count: ragged.length, where: ragged.slice(0, 20).map(r => `Row ${r}`), detail: 'Probably a comma inside a value that was not quoted. The values from that point on sit one column to the right.' });
+  if (strayQuotes.length) rb.add('data', 'changed', 'Quote marks read as text', { count: strayQuotes.length, where: strayQuotes.slice(0, 20).map(r => `Line ${r}`) });
   const csvReport = () => rb.build(baseName, d === '\t' ? 'tsv' : 'csv', 1);
   // a CSV can hold more than one table (blank rows between, or a second heading row);
   // then each table gets its own formats instead of one per column for the whole sheet
-  const found = rows.length < 200_000 ? detectTables(sheet) : [];
+  const found = rows.length < 200_000 && !blankLines ? detectTables(sheet) : [];
   if (found.length > 1) {
     const tables: ImportedTable[] = [];
     for (const { range: rg } of found) {
@@ -185,6 +226,53 @@ export function importCsv(text: string, baseName: string, fallbackOrder: 'dmy' |
   if (rows.length > 1 && header.length) tables.push({ sheetName: sheet.name, range: { r1: 0, c1: 0, r2: rows.length - 1, c2: Math.max(0, header.length - 1) } });
   styleHeaderRow(sheet, 0, 0, Math.max(0, header.length - 1));
   return { sheets: [sheet], tables, warnings, report: csvReport() };
+}
+
+/** "3, 7, 12 and 40 more" */
+function listRows(rows: number[]): string {
+  const shown = rows.slice(0, 8).join(', ');
+  return rows.length > 8 ? `${shown} and ${rows.length - 8} more` : shown;
+}
+
+function countLines(text: string): number {
+  let n = 0;
+  for (let i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', i + 1)) n++;
+  return n;
+}
+
+const filledCell = (v: Raw | undefined) => v !== null && v !== undefined && v !== '';
+
+/**
+ * Is a CSV whose rows are broken by blank lines still one table? Yes when every block is as wide as
+ * the heading row and each later block's first line reads like the data above it, not like a
+ * heading: a cell is text where the first block's column is mostly numbers only in a heading row.
+ * A block that starts by repeating the heading row is the same table too.
+ */
+export function sameTableAcrossBlankLines(rows: Raw[][]): boolean {
+  const blank = (r: Raw[] | undefined) => !r || !r.some(filledCell);
+  if (!rows.some((r, i) => i > 0 && blank(r))) return false;
+  const width = rows[0]?.length ?? 0;
+  if (!width) return false;
+  // the first block's kind of value per column
+  const numeric: boolean[] = [];
+  let firstEnd = 1;
+  while (firstEnd < rows.length && !blank(rows[firstEnd])) firstEnd++;
+  for (let c = 0; c < width; c++) {
+    let n = 0, all = 0;
+    for (let r = 1; r < firstEnd; r++) { const v = rows[r]?.[c]; if (!filledCell(v)) continue; all++; if (typeof v === 'number') n++; }
+    numeric[c] = all > 0 && n >= all * 0.8;
+  }
+  const head = rows[0].map(v => String(v ?? '').trim().toLowerCase()).join('\u0001');
+  for (let r = firstEnd; r < rows.length; r++) {
+    if (blank(rows[r]) || !blank(rows[r - 1])) continue;
+    const row = rows[r];
+    // a block of a different width is a different table
+    let end = r;
+    while (end < rows.length && !blank(rows[end])) { if ((rows[end]?.length ?? 0) > width) return false; end++; }
+    if (row.map(v => String(v ?? '').trim().toLowerCase()).join('\u0001') === head) continue;
+    for (let c = 0; c < width; c++) if (numeric[c] && typeof row[c] === 'string' && row[c] !== '') return false;
+  }
+  return true;
 }
 
 function styleHeaderRow(sheet: Sheet, r: number, c1: number, c2: number) {
@@ -714,6 +802,11 @@ export function importSpreadsheet(buf: Uint8Array, dateOrder: 'dmy' | 'mdy' = 'd
   const pivots = pivotParts.flatMap(p => readSheetPivots(path => fileText(files, path), p.sheetPath, p.sheetXml, p.rels, p.name, n => byOrigName.get(n.toLowerCase())?.name, resolvePath));
 
   const fileTables = tables.length;
+  // a workbook saved with the 1904 date system (old Mac Excel) counts days from 1904
+  if ((wb.Workbook?.WBProps as { date1904?: boolean } | undefined)?.date1904) {
+    const n = shiftDates1904(sheets);
+    if (n) { warnings.push(`This workbook uses the 1904 date system (from Excel for Mac): ${n.toLocaleString()} date${n === 1 ? ' was' : 's were'} moved to the usual 1900 system, so they show the same days as in Excel.`); rb.add('data', 'changed', 'Dates from the 1904 date system', { count: n }); }
+  }
   const done = finishImport(sheets, tables, warnings, dateOrder, pivots, rb);
   const names = workbookNames(wb);
   const vbaProject = vbaOf(files, warnings);
@@ -898,8 +991,47 @@ function finishImport(sheets: Sheet[], tables: ImportedTable[], warnings: string
     if (fixes.length) rb?.add('data', 'changed', 'Numbers and dates stored as text', { count: fixes.length, detail: 'Columns read as real numbers or dates so they add up and sort.', where: fixes.map(f => `${f.column} as ${f.to === 'date' ? 'dates' : 'numbers'} (${s.name})`) });
     if (fixes.length) warnings.push(`Read ${fixes.map(f => `${f.column} as ${f.to === 'date' ? 'dates' : 'numbers'}`).join(', ')} (they were stored as text).`);
   }
+  // a label merged down several rows of a table belongs to each of them, not just the first
+  const filled = fillMergedLabels(sheets, tables);
+  if (filled) { warnings.push(`${filled.toLocaleString()} cell${filled === 1 ? '' : 's'} under merged labels took the label, so totals by that column count every row.`); rb?.add('data', 'changed', 'Merged labels filled down', { count: filled, detail: 'A label merged over several rows of a table now sits in each row (the cells still show merged).' }); }
   if (!sheets.length) warnings.push('The file contains no sheets.');
   return { sheets, tables, warnings };
+}
+
+/** Days between Excel's 1900 and 1904 date systems. */
+export const DAYS_1904 = 1462;
+
+/** Move every date typed into a cell (a number shown with a date format) from the 1904 system to the 1900 one. */
+export function shiftDates1904(sheets: Sheet[]): number {
+  let n = 0;
+  for (const sh of sheets) sh.rows.forEach((row, r) => row?.forEach((v, c) => {
+    if (typeof v !== 'number') return;
+    const nf = sh.styles[cellKey(r, c)]?.nf ?? sh.colStyles[c]?.nf;
+    if (nf && isDateFormat(nf) && v >= 1) { row[c] = v + DAYS_1904; n++; }
+  }));
+  return n;
+}
+
+/** Fill the data cells under a merge inside a table with the merge's value. Returns how many were filled. */
+export function fillMergedLabels(sheets: Sheet[], tables: ImportedTable[]): number {
+  let n = 0;
+  for (const t of tables) {
+    const sh = sheets.find(x => x.name === t.sheetName);
+    if (!sh?.merges?.length) continue;
+    const rg = t.range;
+    for (const m of sh.merges) {
+      // only merges inside the data rows; a heading band above the data stays as it is
+      if (m.r1 <= rg.r1 || m.r2 > rg.r2 || m.c1 < rg.c1 || m.c2 > rg.c2 || m.r2 === m.r1) continue;
+      const v = sh.rows[m.r1]?.[m.c1];
+      if (v === null || v === undefined || v === '' || (typeof v === 'string' && v.startsWith('='))) continue;
+      for (let r = m.r1; r <= m.r2; r++) for (let c = m.c1; c <= m.c2; c++) {
+        if (r === m.r1 && c === m.c1) continue;
+        const row = (sh.rows[r] ??= []);
+        if (row[c] === null || row[c] === undefined || row[c] === '') { row[c] = v; n++; }
+      }
+    }
+  }
+  return n;
 }
 
 function workbookNames(wb: XLSX.WorkBook): NamedRange[] {

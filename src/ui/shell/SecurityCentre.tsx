@@ -120,7 +120,7 @@ export function SecurityDialog({ onClose }: { onClose: () => void }) {
             {web && (
               <li>
                 <strong>English helper:</strong> when the built-in English reader can&apos;t follow a sentence, the sentence and your sheet and column names (never cell values) go to MeeBI&apos;s server, which asks Google&apos;s Gemini model to rephrase it.
-                <Checkbox className="mt-1" checked={assist} onChange={b => { setAssistAllowed(b); setAssist(b); }} label="Let MeeBI send sentences it can't follow to the English helper" />
+                <Checkbox className="mt-1" checked={assist} onChange={b => { setAssistAllowed(b); setAssist(b); }} label="Let MeeBI send sentences it can't follow to the English helper (off unless you turn it on)" />
               </li>
             )}
             <li><strong>Data connections you set up</strong> (web files, REST, OData, databases) contact their address only when you refresh them. In a workbook from a file they wait until you trust it.</li>

@@ -414,14 +414,8 @@ function timeInsights(a: ModelAnalysis, model: Model, filters: VisualFilter[], o
   const monthRows = res.rows.filter(r => r.keys[0] && r.keys[0].key !== BLANK_KEY && /^ym\d/.test(r.keys[0].key) && num(r.values[0]) !== null).sort((x, y) => (x.keys[0].sort as number) - (y.keys[0].sort as number));
   // a month still in progress (data stops before the 25th) would look like a collapse — compare complete months only
   let partial: QueryRow | undefined;
-  if (monthRows.length >= 3 && a.dateCol) {
-    const ds = model.dataset(a.F.id);
-    const idx = ds ? ds.headers.indexOf(a.dateCol.name) : -1;
-    let max = bigColumnTotals(a.F, a.dateCol.name)?.max ?? -Infinity;
-    if (ds && idx >= 0 && !a.F.big) for (const v of ds.cols[idx]) if (typeof v === 'number' && v > max) max = v;
-    const day = isFinite(max) ? new Date(Date.UTC(1899, 11, 30) + Math.floor(max) * 86400000).getUTCDate() : 31;
-    if (day < 25) partial = monthRows.pop();
-  }
+  const stop = monthRows.length >= 3 ? lastDateIfPartial(a, model) : null;
+  if (stop) partial = monthRows.pop();
   const trendVisual = () => mkVisual({ type: V === a.count ? 'column' : 'line', title: `${V.label} by month`, category: [a.monthRef!], values: [V.ref], format: { trend: true } });
   const when = plainName(a.dateCol?.name ?? 'date');
   if (monthRows.length >= 4) {
@@ -455,7 +449,8 @@ function timeInsights(a: ModelAnalysis, model: Model, filters: VisualFilter[], o
     const mad = [...ys.map(y => Math.abs(y - med))].sort((x, y) => x - y)[Math.floor(ys.length / 2)] || 1;
     monthRows.forEach(r => {
       const y = num(r.values[0])!, z = (0.6745 * (y - med)) / mad;
-      if (Math.abs(z) < 2.8) return;
+      // within 10% of a typical month is not worth a look, however steady the other months are
+      if (Math.abs(z) < 2.8 || Math.abs(y - med) < Math.abs(med) * 0.1) return;
       out.push({
         id: iid(), kind: z > 0 ? 'spike' : 'dip', tone: z > 0 ? 'good' : 'bad',
         title: `${z > 0 ? 'Spike' : 'Dip'} in ${r.keys[0].label}: ${f(y)} ${name.toLowerCase()}`,
@@ -466,7 +461,7 @@ function timeInsights(a: ModelAnalysis, model: Model, filters: VisualFilter[], o
   }
   if (partial && (V !== a.count || (num(partial.values[0]) ?? 0) >= 8)) {
     const pv = num(partial.values[0])!;
-    out.push({ id: iid(), kind: 'change', tone: 'neutral', title: `${partial.keys[0].label} so far: ${f(pv)}`, detail: 'This month is still in progress, so comparisons use the complete months before it.', score: 30 });
+    out.push({ id: iid(), kind: 'change', tone: 'neutral', title: `${partial.keys[0].label} so far: ${f(pv)}`, detail: `The data stops on ${stop ?? 'an early day of the month'}, so this month is not complete; comparisons use the complete months before it.`, score: 30 });
   }
 }
 
@@ -476,7 +471,17 @@ function timeInsights(a: ModelAnalysis, model: Model, filters: VisualFilter[], o
  * The words for "who has the most" by one category, tie-aware: a single leader, a shared top
  * place, or every category equal. Exported for tests.
  */
-export function topWords(items: RankItem[], total: number, f: (x: number) => string, share: (x: number) => string, name: string, by: string, isCount = false) {
+/** Cell text that means "no value": N/A, NA, #N/A, -, ?, null, none, unknown, not available, missing, TBD. */
+export const MISSING_LABEL = /^(?:n\/?a|#n\/a|null|nil|none|-+|\?+|unknown|not\s+available|missing|tbd|\(blank\))$/i;
+
+export function topWords(items: RankItem[], total: number, f: (x: number) => string, share: (x: number) => string, name: string, by: string, isCount = false): { title: string; detail: string; score: number } {
+  // "N/A", "-", "unknown" typed in the cells are missing values, not a group to rank first
+  const missing = items.filter(i => MISSING_LABEL.test(String(i.label).trim()));
+  if (missing.length && missing.length < items.length) {
+    const r = topWords(items.filter(i => !missing.includes(i)), total, f, share, name, by, isCount);
+    const held = missing.reduce((a, i) => a + i.value, 0);
+    return { ...r, detail: `${r.detail} ${listNames(missing.map(m => `"${m.label}"`))} ${missing.length === 1 ? 'is' : 'are'} a missing value, not a ${by}, and ${missing.length === 1 ? 'holds' : 'hold'} ${share(held / total)}: fill ${missing.length === 1 ? 'it' : 'them'} in to see the true split.` };
+  }
   const s = summarizeRanking(items);
   const sh = (v: number) => share(v / total);
   const times = (v: number) => (v === 1 ? 'once' : v === 2 ? 'twice' : `${f(v)} times`);
@@ -556,6 +561,21 @@ function contributorInsights(a: ModelAnalysis, model: Model, filters: VisualFilt
 
 // ── movers: last 3 months vs the 3 before, per segment ─────────────────────
 
+/**
+ * The data's last date, when it stops before the 25th of its month (that month is incomplete,
+ * whatever today's date is), as "9 Jun 2023"; otherwise null.
+ */
+function lastDateIfPartial(a: ModelAnalysis, model: Model): string | null {
+  if (!a.dateCol) return null;
+  const ds = model.dataset(a.F.id);
+  const idx = ds ? ds.headers.indexOf(a.dateCol.name) : -1;
+  let max = bigColumnTotals(a.F, a.dateCol.name)?.max ?? -Infinity;
+  if (ds && idx >= 0 && !a.F.big) for (const v of ds.cols[idx]) if (typeof v === 'number' && v > max) max = v;
+  if (!isFinite(max)) return null;
+  const d = new Date(Date.UTC(1899, 11, 30) + Math.floor(max) * 86400000);
+  return d.getUTCDate() < 25 ? d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : null;
+}
+
 function moverInsights(a: ModelAnalysis, model: Model, filters: VisualFilter[], out: Insight[]) {
   if (!a.monthRef || !a.main) return;
   // by a joining or start date, count the rows (people joining) rather than add up their amounts
@@ -564,6 +584,8 @@ function moverInsights(a: ModelAnalysis, model: Model, filters: VisualFilter[], 
   const name = V.label.replace(/^Total /, '').toLowerCase();
   const months = runQuery(model, { category: [a.monthRef], values: [V.ref], filters }).rows
     .filter(r => /^ym\d/.test(r.keys[0]?.key ?? '')).sort((x, y) => (x.keys[0].sort as number) - (y.keys[0].sort as number));
+  // a last month the data stops part-way through would look like a fall: compare complete months only
+  if (months.length && lastDateIfPartial(a, model)) months.pop();
   if (months.length < 6) return;
   const recent = new Set(months.slice(-3).map(r => r.keys[0].key)), before = new Set(months.slice(-6, -3).map(r => r.keys[0].key));
   const isCount = V === a.count;
@@ -627,8 +649,8 @@ function numberInsights(a: ModelAnalysis, model: Model, out: Insight[]) {
     out.push({ id: iid(), kind: 'correlation', tone: 'neutral', score: 70 + Math.abs(p.r) * 10, title: `${p.a.name.trim()} and ${p.b.name.trim()} ${p.r > 0 ? 'rise and fall together' : 'move in opposite directions'} (r = ${p.r.toFixed(2)})`, detail: `Rows with a higher ${p.a.name.trim()} tend to have a ${p.r > 0 ? 'higher' : 'lower'} ${p.b.name.trim()}.`,
       visual: mkVisual({ type: 'scatter', title: `${p.b.name.trim()} against ${p.a.name.trim()}`, category: [{ table: a.F.id, column: p.a.name }], values: [{ table: a.F.id, column: p.a.name, agg: 'avg', label: p.a.name.trim() }], secondary: [{ table: a.F.id, column: p.b.name, agg: 'avg', label: p.b.name.trim() }] }) });
   }
-  // the widest spread, relative to its typical value
-  const spread = nums.map(c => { const xs = vals(c).filter((x): x is number => x !== null); const m = xs.reduce((s, x) => s + x, 0) / Math.max(1, xs.length); const sd = Math.sqrt(xs.reduce((s, x) => s + (x - m) ** 2, 0) / Math.max(1, xs.length - 1)); return { c, m, sd, cv: m ? sd / Math.abs(m) : 0 }; }).filter(x => x.m);
+  // the widest spread, relative to its typical value (a spread needs at least three values that differ)
+  const spread = nums.map(c => { const xs = vals(c).filter((x): x is number => x !== null); const m = xs.reduce((s, x) => s + x, 0) / Math.max(1, xs.length); const sd = Math.sqrt(xs.reduce((s, x) => s + (x - m) ** 2, 0) / Math.max(1, xs.length - 1)); return { c, m, sd, cv: m ? sd / Math.abs(m) : 0, n: xs.length }; }).filter(x => x.m && x.n >= 3 && x.sd > 0);
   const wide = [...spread].sort((x, y) => y.cv - x.cv)[0];
   if (wide) out.push({ id: iid(), kind: 'change', tone: 'neutral', score: 60, title: `${wide.c.name.trim()} varies the most: typically ${wide.m.toFixed(Math.abs(wide.m) < 10 ? 2 : 0)} ± ${wide.sd.toFixed(Math.abs(wide.sd) < 10 ? 2 : 0)}`, detail: `Its spread is ${(wide.cv * 100).toFixed(0)}% of its average${spread.length > 1 ? `; the steadiest is ${[...spread].sort((x, y) => x.cv - y.cv)[0].c.name.trim()}` : ''}.`, visual: mkVisual({ type: 'histogram', title: `How ${wide.c.name.trim()} spreads`, category: [], values: [{ table: a.F.id, column: wide.c.name }] }) });
 }
@@ -639,6 +661,9 @@ function qualityInsights(a: ModelAnalysis, model: Model, out: Insight[]) {
   const sparse = P.columns.filter(c => c.filled > 0 && c.fillRate < 0.5 && c.role !== 'empty');
   if (empty.length) out.push({ id: iid(), kind: 'quality', tone: 'neutral', score: 28, title: `${empty.length} column${empty.length > 1 ? 's are' : ' is'} completely empty`, detail: `${empty.slice(0, 4).join(', ')}${empty.length > 4 ? '…' : ''}. They were left out of dashboards and insights.` });
   const worst = [...sparse].sort((x, y) => x.fillRate - y.fillRate)[0];
+  // a number that never changes (a flat target, one price) is left out of the charts: say what it is, so it does not just vanish
+  const flat = P.columns.filter(c => c.role === 'constant' && c.type === 'number' && c.filled >= 2);
+  if (flat.length) out.push({ id: iid(), kind: 'quality', tone: 'neutral', score: 32, title: flat.length === 1 ? `${flat[0].name.trim()} is ${flat[0].top[0]?.label ?? ''} on every ${P.subject.one}` : `${flat.length} number columns never change`, detail: `${flat.map(c => `${c.name.trim()} is always ${c.top[0]?.label ?? ''}`).join('; ')}. A value that never changes has nothing to compare, so it is not charted.` });
   if (worst) out.push({ id: iid(), kind: 'quality', tone: 'bad', score: 26, title: `${worst.name.trim()} is filled in for only ${share(worst.fillRate)} of ${P.subject.many}`, detail: `${sparse.length > 1 ? `${sparse.length - 1} other column${sparse.length > 2 ? 's are' : ' is'} also mostly empty. ` : ''}Open Data Doctor to review.` });
   void model;
 }

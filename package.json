@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc --noEmit && node --max-old-space-size=6144 node_modules/vite/bin/vite.js build",
     "preview": "vite preview",
     "test": "vitest run --testTimeout=20000",
     "typecheck": "tsc --noEmit",
@@ -42,7 +42,7 @@
     "topojson-client": "3.1.0",
     "us-atlas": "3.0.1",
     "world-atlas": "2.0.2",
-    "xlsx": "0.18.5",
+    "xlsx": "npm:@e965/xlsx@0.20.3",
     "zustand": "5.0.15"
   },
   "devDependencies": {

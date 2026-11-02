@@ -22,6 +22,8 @@ export const FILE_LIMITS = {
   gzipBytes: 3_000_000_000,
   /** a picture's width or height in pixels */
   imageSide: 16_384,
+  /** a picture file read by Image to Excel, in bytes */
+  picture: 60_000_000,
 } as const;
 
 export class FileLimitError extends Error {

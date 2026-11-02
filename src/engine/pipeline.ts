@@ -348,7 +348,9 @@ export function applyStep(f: Frame, s: QueryStep, ctx: StepContext = { table: ()
       const used = new Set<number>();
       const blankLeft = () => f.headers.map(() => null as Raw);
       for (const r of f.rows) {
-        const hits = index.get(key(r[li] ?? null));
+        // a blank key matches nothing: blank rows on both sides would otherwise pair up and multiply
+        const lk = key(r[li] ?? null);
+        const hits = lk === '\u0000' || lk === '' ? undefined : index.get(lk);
         if (s.join === 'anti') { if (!hits) rows.push(r); continue; }
         if (!hits) { if (s.join === 'left' || s.join === 'full') rows.push([...r, ...rc.map(() => null)]); continue; }
         for (const h of hits) { used.add(h); rows.push([...r, ...rc.map(c => other.rows[h][c] ?? null)]); }

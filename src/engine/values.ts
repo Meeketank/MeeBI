@@ -163,10 +163,18 @@ function parseTime(s: string): number | null {
 export function parseDateString(s: string, order: 'dmy' | 'mdy' | 'ymd' = 'dmy'): { serial: number; hasTime: boolean } | null {
   let t = s.trim();
   let timePart = 0, hasTime = false;
-  const tm = /[ T](\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?\s*(?:am|pm)?)(?:Z|[+-]\d{2}:?\d{2})?$/i.exec(t);
+  const tm = /[ T](\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?\s*(?:am|pm)?)(Z|[+-]\d{2}:?\d{2})?$/i.exec(t);
   if (tm) {
     const tp = parseTime(tm[1]);
-    if (tp !== null) { timePart = tp; hasTime = true; t = t.slice(0, tm.index).trim(); }
+    if (tp !== null) {
+      timePart = tp; hasTime = true; t = t.slice(0, tm.index).trim();
+      // a time zone (Z or +05:30) is turned into UTC, so two readings of the same moment agree
+      const z = tm[2];
+      if (z && z.toUpperCase() !== 'Z') {
+        const zm = /^([+-])(\d{2}):?(\d{2})$/.exec(z)!;
+        timePart -= (zm[1] === '-' ? -1 : 1) * (+zm[2] * 60 + +zm[3]) / 1440;
+      }
+    }
   }
   let y = 0, m = 0, d = 0;
   let mm: RegExpExecArray | null;
@@ -185,16 +193,32 @@ export function parseDateString(s: string, order: 'dmy' | 'mdy' | 'ymd' = 'dmy')
     return null;
   } else return null;
   if (!validDate(y, m, d)) return null;
+  // a time zone can move the moment across midnight: the serial carries the whole day and time
   return { serial: dateToSerial(y, m, d) + timePart, hasTime };
 }
 
-const NUM_CLEAN_RE = /^[+-]?(\d{1,3}(,\d{2,3})+|\d+)?(\.\d+)?([eE][+-]?\d+)?$/;
+// digits grouped the Western way (1,234,567) or the Indian way (12,34,567); "1,23" is neither
+const NUM_CLEAN_RE = /^[+-]?(\d{1,3}(,\d{3})+|\d{1,2}(,\d{2})+,\d{3}|\d+)?(\.\d+)?([eE][+-]?\d+)?$/;
+// thousands written with spaces (1 234 567), including the no-break and thin spaces many locales use
+const SPACE_GROUPS_RE = /^[+-]?\d{1,3}([ \u00a0\u202f\u2009]\d{3})+(\.\d+)?$/;
+/** The ISO currency codes the browser knows (USD, CHF, JPY …), so "CHF 50" reads as money but "SKU 50" does not. */
+let isoCodes: Set<string> | null = null;
+function isCurrencyCode(code: string): boolean {
+  if (!isoCodes) {
+    try { isoCodes = new Set((Intl as unknown as { supportedValuesOf?(k: string): string[] }).supportedValuesOf?.('currency') ?? []); } catch { isoCodes = new Set(); }
+    if (!isoCodes.size) isoCodes = new Set(['USD', 'EUR', 'GBP', 'INR', 'JPY', 'CNY', 'CHF', 'AUD', 'CAD', 'SGD', 'AED', 'HKD', 'ZAR', 'BRL', 'SEK', 'NOK', 'DKK']);
+  }
+  return isoCodes.has(code);
+}
+/** More digits than a number keeps exactly (15): an ID, card or tracking number, kept as text. */
+export const LONG_DIGITS = 15;
 
 /**
  * Interpret text typed into a cell (or read from CSV) the way Excel does:
  * numbers, percentages, currency, dates, booleans. Anything else stays text.
  */
-export function parseInput(raw: string, order: 'dmy' | 'mdy' | 'ymd' = 'dmy', currency = ''): ParsedInput {
+/** `codes`: reading a file, where "12E4" is far more often a code than 120,000. */
+export function parseInput(raw: string, order: 'dmy' | 'mdy' | 'ymd' = 'dmy', currency = '', opts: { codes?: boolean } = {}): ParsedInput {
   const s = raw.trim();
   if (s === '') return { value: null };
   const up = s.toUpperCase();
@@ -203,18 +227,31 @@ export function parseInput(raw: string, order: 'dmy' | 'mdy' | 'ymd' = 'dmy', cu
   let t = s;
   let neg = false;
   if (/^\(.*\)$/.test(t)) { neg = true; t = t.slice(1, -1).trim(); }
+  // a trailing minus, as SAP and some ledgers write a negative ("100-")
+  if (/^\d[\d,. ]*-$/.test(t)) { neg = !neg; t = t.slice(0, -1).trim(); }
   let fmt: string | undefined;
   let cur = '';
-  const curMatch = /^([+-]?)\s*([$€£¥₹]|Rs\.?|INR|USD)\s*/i.exec(t);
+  // any currency sign (₹ $ € R$ HK$ …), Rs, or a three-letter currency code (USD, CHF), before or after the figure
+  const code = /^([+-]?)\s*([A-Z]{3})(?=[\s\d])\s*/.exec(t);
+  const curMatch = /^([+-]?)\s*([A-Z]{0,2}\p{Sc}|Rs\.?)\s*/u.exec(t) ?? (code && isCurrencyCode(code[2]) ? code : null) ?? /^([+-]?)\s*(Rs\.?|INR|USD)\s*/i.exec(t);
   if (curMatch) { cur = curMatch[2]; t = curMatch[1] + t.slice(curMatch[0].length); }
+  else {
+    const after = /\s*(\p{Sc}|[A-Z]{3})$/u.exec(t);
+    if (after && /\d/.test(t.slice(0, after.index)) && (/\p{Sc}/u.test(after[1]) || isCurrencyCode(after[1]))) { cur = after[1]; t = t.slice(0, after.index).trim(); }
+  }
   let pct = false;
   if (t.endsWith('%')) { pct = true; t = t.slice(0, -1).trim(); }
+  if (SPACE_GROUPS_RE.test(t)) t = t.replace(/[ \u00a0\u202f\u2009]/g, ',');
+  // an ID longer than a number can hold (card, order or tracking numbers) stays text, every digit kept
+  if (/^[+-]?\d[\d,]*$/.test(t) && t.replace(/\D/g, '').length > LONG_DIGITS) return { value: s };
+  // "12E4" with no decimal point and no sign on the power is a code, not 120,000 (software writes 1.2E+05)
+  if (opts.codes && /^\d+[eE]\d+$/.test(t)) return { value: s };
   if (t !== '' && NUM_CLEAN_RE.test(t) && /\d/.test(t)) {
     let n = parseFloat(t.replace(/,/g, ''));
     if (neg) n = -n;
     if (pct) { n = n / 100; fmt = /\.\d/.test(t) ? '0.00%' : '0%'; }
     else if (cur) {
-      const sym = /^rs|inr/i.test(cur) ? '₹' : /usd/i.test(cur) ? '$' : cur;
+      const sym = /^rs|^inr$/i.test(cur) ? '₹' : /^usd$/i.test(cur) ? '$' : cur;
       fmt = `"${sym}"#,##0${/\.\d/.test(t) ? '.00' : ''}`;
     } else if (/,/.test(t)) fmt = /\.\d/.test(t) ? '#,##0.00' : '#,##0';
     else if (/[eE]/.test(t)) fmt = '0.00E+00';

@@ -57,7 +57,7 @@ export function FixerTool() {
   const src = useOneSource();
   const [opts, setOpts] = useState<FixOptions>(DEFAULT_FIX);
   const [res, setRes] = useState<ReturnType<typeof fixData> | null>(null);
-  const [tab, setTab] = useState<'changes' | 'removed'>('changes');
+  const [tab, setTab] = useState<'changes' | 'removed' | 'check'>('changes');
   const run = () => src.ds && setRes(fixData(src.ds, opts));
   return (
     <div>
@@ -78,8 +78,8 @@ export function FixerTool() {
             <div className="rounded-lg border border-emerald-200 bg-emerald-50/60 p-3 text-sm text-emerald-900"><div className="mb-1 font-semibold">What was fixed</div><ul className="list-disc pl-5 text-xs leading-5">{describeFix(res).map(l => <li key={l}>{l}</li>)}</ul></div>
           )}
           <div className="grid grid-cols-3 gap-2"><Stat label="Rows before → after" value={`${src.ds.rows.length} → ${res.data.rows.length}`} tone="blue" /><Stat label="Cells changed" value={res.changes.length} tone="green" /><Stat label="Rows removed" value={res.removedRows.length} tone={res.removedRows.length ? 'amber' : 'slate'} /></div>
-          <div className="flex gap-1" role="tablist">{(['changes', 'removed'] as const).map(t => <button key={t} role="tab" aria-selected={tab === t} type="button" onClick={() => setTab(t)} className={cx('rounded-md px-2.5 py-1 text-xs font-medium', tab === t ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-700')}>{t === 'changes' ? `Changes (${res.changes.length})` : `Removed rows (${res.removedRows.length})`}</button>)}</div>
-          {tab === 'changes' ? <MiniTable headers={['Row', 'Column', 'Before', 'After', 'Why']} rows={res.changes.map(c => [c.row, c.column, c.before, c.after, c.why])} max={60} /> : <MiniTable headers={['Row', 'Why', 'Row contents']} rows={res.removedRows.map(r => [r.row, r.why, r.cells.join(' | ')])} max={60} />}
+          <div className="flex gap-1" role="tablist">{(['changes', 'removed', 'check'] as const).map(t => <button key={t} role="tab" aria-selected={tab === t} type="button" onClick={() => setTab(t)} className={cx('rounded-md px-2.5 py-1 text-xs font-medium', tab === t ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-700')}>{t === 'changes' ? `Changes (${res.changes.length}${res.unlisted ? ` + ${res.unlisted} not listed` : ''})` : t === 'removed' ? `Removed rows (${res.removedRows.length})` : `To check (${res.suggestions.length})`}</button>)}</div>
+          {tab === 'check' ? <MiniTable headers={['Row', 'Column', 'Value', 'Maybe', 'Why it was left']} rows={res.suggestions.map(c => [c.row, c.column, c.before, c.after, c.why])} max={60} /> : tab === 'changes' ? <MiniTable headers={['Row', 'Column', 'Before', 'After', 'Why']} rows={res.changes.map(c => [c.row, c.column, c.before, c.after, c.why])} max={60} /> : <MiniTable headers={['Row', 'Why', 'Row contents']} rows={res.removedRows.map(r => [r.row, r.why, r.cells.join(' | ')])} max={60} />}
           <div className="text-xs font-semibold text-slate-600">Cleaned table</div>
           <MiniTable headers={res.data.headers} rows={res.data.rows} max={10} />
           <div className="flex flex-wrap gap-2">

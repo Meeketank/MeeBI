@@ -53,6 +53,10 @@ export function parsePastedData(rawInput: string, html?: string): ParsedTableDat
     if (htmlRes && htmlRes.rows.length > 0) return buildResult(htmlRes);
   }
 
+  // 1b. JSON copied from an API or a developer tool: a list of records becomes a table
+  const fromJson = jsonTable(cleanInput);
+  if (fromJson) return buildResult(fromJson);
+
   // 2. Notes with several topics ("Fruits" / "Vegetables:" / "## Team A" / "PENDING TASKS"), each heading over
   // its own items: one column per topic (or a table per topic, side by side). Runs before the delimiter sniff,
   // so a topic whose items are a small tab or comma table is not read as one ragged table.
@@ -113,6 +117,10 @@ export function parsePastedData(rawInput: string, html?: string): ParsedTableDat
   if (spaceAligned) {
     return withHeaderQuestion(spaceAligned);
   }
+
+  // 9b. Single spaces only ("Alice Smith 100 New York"): the numbers split each row into its columns
+  const byNumbers = parseSpacedByNumbers(lines, detectedTitle);
+  if (byNumbers) return withHeaderQuestion(byNumbers);
 
   // 10. Fallback: Single-column list of items/names
   const singleCol = buildResult(parseSingleColumn(lines, detectedTitle));
@@ -723,7 +731,10 @@ function parseInlineDelimited(lines: string[], detectedTitle?: string): RawParse
         return parts;
       });
       const colCount = Math.max(...rows.map(r => r.length));
-      const headers = ['Candidate Name', 'Role / Details', 'Column 3', 'Column 4'].slice(0, colCount);
+      // headings from what the columns hold: a list of people is a shortlist; anything else gets plain names
+      const people = rows.filter(r => looksLikePersonName(r[0] ?? '')).length >= rows.length * 0.8;
+      const numberAt = (c: number) => rows.every(r => r[c] === undefined || r[c] === '' || pastedNumber(r[c]) !== null);
+      const headers = Array.from({ length: colCount }, (_, c) => (people ? ['Candidate Name', 'Role / Details'][c] : undefined) ?? (c === 0 ? 'Item' : numberAt(c) ? (c === 1 ? 'Value' : `Value ${c}`) : `Column ${c + 1}`));
       return {
         title: detectedTitle || 'Pasted List',
         sheetName: 'Shortlist',
@@ -974,6 +985,62 @@ function parseMarkdownTable(lines: string[]): RawParseOutcome | null {
 }
 
 /** Two or three capitalised words, as a person's name is written ("Aashish Desai", "Krish R. Pajwani"). */
+/** A JSON list of records (or one record holding such a list) as a table; null for anything else. */
+function jsonTable(text: string): RawParseOutcome | null {
+  const t = text.trim();
+  if (!/^[[{]/.test(t) || !/[\]}]$/.test(t)) return null;
+  let data: unknown;
+  try { data = JSON.parse(t); } catch { return null; }
+  if (data && !Array.isArray(data) && typeof data === 'object') {
+    const list = Object.values(data as Record<string, unknown>).find(v => Array.isArray(v) && v.length && v.every(x => x && typeof x === 'object'));
+    data = list ?? [data];
+  }
+  if (!Array.isArray(data) || !data.length) return null;
+  const records = data.every(x => x && typeof x === 'object' && !Array.isArray(x));
+  const cell = (v: unknown): string => (v === null || v === undefined ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v));
+  if (!records) {
+    // a list of lists: the first is the heading row when it is all text
+    if (!data.every(Array.isArray)) return { title: 'Pasted JSON', sheetName: 'Data', tableName: 'Data', headers: ['Value'], rows: data.map(v => [cell(v)]), detectedFormat: 'JSON list' };
+    const grid = (data as unknown[][]).map(r => r.map(cell));
+    const head = (data as unknown[][])[0].every(v => typeof v === 'string');
+    const w = Math.max(...grid.map(r => r.length));
+    return { title: 'Pasted JSON', sheetName: 'Data', tableName: 'Data', headers: head ? grid[0] : Array.from({ length: w }, (_, i) => `Column ${i + 1}`), rows: head ? grid.slice(1) : grid, detectedFormat: 'JSON table' };
+  }
+  const keys: string[] = [];
+  for (const r of data as Record<string, unknown>[]) for (const k of Object.keys(r)) if (!keys.includes(k)) keys.push(k);
+  return { title: 'Pasted JSON', sheetName: 'Data', tableName: 'Data', headers: keys, rows: (data as Record<string, unknown>[]).map(r => keys.map(k => cell(r[k]))), detectedFormat: 'JSON records' };
+}
+
+/**
+ * Rows separated by single spaces, where each row has numbers in the same places: the numbers split
+ * the words around them into cells ("Alice Smith 100 New York" → Alice Smith | 100 | New York).
+ * The first line is the heading row when it has one word per cell and no numbers.
+ */
+function parseSpacedByNumbers(lines: string[], detectedTitle?: string): RawParseOutcome | null {
+  if (lines.length < 3 || lines.some(l => /\t|\s{2,}/.test(l))) return null;
+  const isNum = (w: string) => pastedNumber(w) !== null && /\d/.test(w);
+  const cells = (l: string) => {
+    const out: string[] = [];
+    let words: string[] = [];
+    for (const w of l.split(' ')) {
+      if (isNum(w)) { if (words.length) out.push(words.join(' ')); out.push(w); words = []; } else words.push(w);
+    }
+    if (words.length) out.push(words.join(' '));
+    return out;
+  };
+  const shape = (l: string) => cells(l).map(c => (isNum(c) ? 'n' : 't')).join('');
+  const head = lines[0].split(' ');
+  const body = lines.slice(1);
+  if (head.some(isNum) || !body.every(l => l.split(' ').some(isNum))) return null;
+  const s0 = shape(body[0]);
+  if (!body.every(l => shape(l) === s0)) return null;
+  const rows = body.map(cells);
+  const w = rows[0].length;
+  if (w < 2) return null;
+  const headers = head.length === w ? head : Array.from({ length: w }, (_, i) => `Column ${i + 1}`);
+  return { title: detectedTitle || 'Table Data', sheetName: 'Data', tableName: 'Data', headers, rows: head.length === w ? rows : [[lines[0]], ...rows], detectedFormat: 'Columns split by their numbers' };
+}
+
 function looksLikePersonName(s: string): boolean {
   return /^[A-Z][a-z'’-]+(?:\s+(?:[A-Z]\.|[A-Z][a-z'’-]+)){1,3}$/.test(s.trim());
 }

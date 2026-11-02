@@ -390,7 +390,7 @@ export class CalcEngine {
   // ── Internals ───────────────────────────────────────────────────────────
 
   /** Rows the sheet's AutoFilter hides. */
-  private filteredRows(s: Sheet): Set<number> {
+  filteredRows(s: Sheet): Set<number> {
     let set = this.filterHidden.get(s.id);
     if (!set) {
       set = s.filter && Object.keys(s.filter.criteria).length ? filterHiddenRows(s, (r, c) => this.getValue(s.id, r, c)) : new Set<number>();

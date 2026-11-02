@@ -52,7 +52,9 @@ export function merge(left: Dataset, right: Dataset, leftKey: string, rightKey: 
   const matched = new Set<number>();
   for (let r = 0; r < left.rowCount; r++) {
     const lrow = left.cols.map(c => raw(c[r]));
-    const hits = index.get(keyOf(left.cols[li][r], 'text').key);
+    // a blank key matches nothing: blank rows on both sides would otherwise pair up and multiply
+    const lv = left.cols[li][r];
+    const hits = lv === null || lv === undefined || (typeof lv === 'string' && !lv.trim()) ? undefined : index.get(keyOf(lv, 'text').key);
     if (kind === 'anti') { if (!hits) out.push(lrow); continue; }
     if (!hits) { if (kind !== 'inner') out.push([...lrow, ...rc.map(() => null)]); continue; }
     for (const h of hits) { matched.add(h); out.push([...lrow, ...rc.map(i => raw(right.cols[i][h]))]); }

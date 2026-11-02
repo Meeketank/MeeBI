@@ -1,7 +1,7 @@
 // CSV / TSV reading and writing.
 
 import type { Raw } from '../engine/types';
-import { parseInput } from '../engine/values';
+import { parseInput, serialToParts, dateToSerial } from '../engine/values';
 
 export function detectDelimiter(text: string): string {
   const sample = text.slice(0, 20_000).split(/\r?\n/).slice(0, 20);
@@ -42,24 +42,55 @@ export function sepHint(text: string): string | null {
 
 /** Parse CSV text into rows of strings (RFC 4180, handles quoted newlines). */
 export function parseCsvText(text: string, delimiter?: string): string[][] {
+  return parseCsvTextReport(text, delimiter).rows;
+}
+
+/**
+ * Parse CSV text, and say how many stray quotes were read as plain text. A quote that opens a
+ * value and is never closed (or is closed with more text right after it) would otherwise swallow
+ * every line after it into one cell; such a quote is taken as an ordinary character instead.
+ */
+export function parseCsvTextReport(text: string, delimiter?: string): { rows: string[][]; strayQuotes: number[] } {
   if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
   const hint = sepHint(text);
   if (hint) text = text.slice(text.indexOf('\n') + 1);
   const d = delimiter ?? hint ?? detectDelimiter(text);
+  const literal = new Set<number>();
+  for (let attempt = 0; ; attempt++) {
+    const r = splitCsv(text, d, literal);
+    if (r.bad < 0 || attempt >= 200) return { rows: r.rows, strayQuotes: [...literal].map(i => lineAt(text, i)) };
+    literal.add(r.bad);
+  }
+}
+
+/** 1-based line number of a character. */
+function lineAt(text: string, i: number): number {
+  let n = 1;
+  for (let k = 0; k < i; k++) if (text.charCodeAt(k) === 10) n++;
+  return n;
+}
+
+/** One pass. `bad` is where a quoted value opened that turned out not to be one (-1 when all is well). */
+function splitCsv(text: string, d: string, literal: Set<number>): { rows: string[][]; bad: number } {
   const rows: string[][] = [];
   let row: string[] = [];
   let cur = '';
-  let q = false;
+  let q = false, opened = -1;
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
     if (q) {
       if (ch === '"') {
         if (text[i + 1] === '"') { cur += '"'; i++; }
-        else q = false;
+        else {
+          q = false;
+          // a closing quote must end the value
+          const nx = text[i + 1];
+          if (nx !== undefined && nx !== d && nx !== '\n' && nx !== '\r' && !/[ \t]/.test(nx)) return { rows, bad: opened };
+        }
       } else cur += ch;
       continue;
     }
-    if (ch === '"' && cur === '') { q = true; continue; }
+    if (ch === '"' && cur === '' && !literal.has(i)) { q = true; opened = i; continue; }
     if (ch === d) { row.push(cur); cur = ''; continue; }
     if (ch === '\n' || ch === '\r') {
       if (ch === '\r' && text[i + 1] === '\n') i++;
@@ -68,8 +99,9 @@ export function parseCsvText(text: string, delimiter?: string): string[][] {
     }
     cur += ch;
   }
+  if (q) return { rows, bad: opened };
   if (cur !== '' || row.length) { row.push(cur); rows.push(row); }
-  return rows;
+  return { rows, bad: -1 };
 }
 
 /** Guess whether ambiguous dates like 03/04/2025 are day-first or month-first. */
@@ -96,7 +128,7 @@ export function typeGrid(grid: string[][], order: Order | Order[], headerRows = 
   const rows: Raw[][] = grid.map((r, ri) => r.map((raw, ci) => {
     if (ri < headerRows) return raw.trim() === '' ? null : raw.trim();
     const cell = opts.decimalComma ? fromDecimalComma(raw) : raw;
-    const p = parseInput(cell, Array.isArray(order) ? order[ci] ?? order[0] ?? 'dmy' : order);
+    const p = parseInput(cell, Array.isArray(order) ? order[ci] ?? order[0] ?? 'dmy' : order, '', { codes: true });
     if (p.format) { (fmtVotes[ci] ||= {})[p.format] = ((fmtVotes[ci] ||= {})[p.format] || 0) + 1; }
     // keep leading-zero codes (e.g. 00123, phone numbers) as text
     if (typeof p.value === 'number' && /^0\d/.test(raw.trim()) && !/[.,/-]/.test(raw)) return raw.trim();
@@ -144,17 +176,20 @@ const DATE_LIKE = /^\d{1,4}[./-]\d{1,2}[./-]\d{1,4}/;
 
 /** Whether the file writes decimals with a comma (1.234,56 or 12,5) rather than a point. */
 export function detectDecimalComma(grid: string[][], delimiter: string, headerRows = 1): boolean {
-  if (delimiter === ',') return false;
-  let comma = 0, dot = 0;
+  // in a comma-separated file a value holding a comma was quoted, so it still votes ("12,50")
+  let comma = 0, dot = 0, ambiguousDots = 0;
   for (let r = headerRows; r < Math.min(grid.length, 2000); r++) for (const raw of grid[r]) {
     const c = raw.trim();
     if (!c || DATE_LIKE.test(c)) continue;
     // 1.234 and 1,234 alone could be either; they don't vote
-    if (/^\d{1,3}[.,]\d{3}$/.test(c)) continue;
+    if (/^[-+]?\d{1,3}[.,]\d{3}$/.test(c)) { if (c.includes('.')) ambiguousDots++; continue; }
     if (NUM_COMMA.test(c)) comma++;
     else if (NUM_DOT.test(c)) dot++;
   }
-  return comma > dot && comma >= 2;
+  if (comma > dot && comma >= 2) return true;
+  // a semicolon file is what spreadsheets write where the comma is the decimal mark, so 1.500, 2.300
+  // with nothing else to go on are thousands
+  return delimiter === ';' && comma === 0 && dot === 0 && ambiguousDots >= 2;
 }
 
 /** "1.234,56" → "1234.56"; anything that isn't a number is left alone. */
@@ -201,4 +236,65 @@ export function detectColumnDateOrders(grid: string[][], fallback: Order, header
 export function toCsv(rows: string[][], delimiter = ','): string {
   const esc = (s: string) => (/["\n\r]/.test(s) || s.includes(delimiter) ? `"${s.replace(/"/g, '""')}"` : s);
   return rows.map(r => r.map(esc).join(delimiter)).join('\r\n');
+}
+
+// ── Two-digit years, column by column ─────────────────────────────────────
+
+const TWO_DIGIT_YEAR = /^\d{1,2}[-/.](?:\d{1,2}|[A-Za-z]{3,9})[-/.](\d{2})(?!\d)|^[A-Za-z]{3,9}[-\s/.]+\d{1,2}(?:st|nd|rd|th)?,?[-\s/]+(\d{2})$/;
+
+/**
+ * Two-digit years are read as 1930-2029 (as Excel does). When one column then lands on both sides
+ * of that line (…28, 29 and 31, 32…), its dates are one run that crosses 2030, so they are all
+ * read in the same century: the reading that keeps the column's dates closest together wins.
+ * Returns how many cells moved.
+ */
+export function fixTwoDigitCenturies(rows: Raw[][], textAt: (r: number, c: number) => string, headerRows = 1): number {
+  const width = Math.max(0, ...rows.slice(0, 50).map(r => r?.length ?? 0));
+  let moved = 0;
+  for (let c = 0; c < width; c++) {
+    const hits: number[] = [];
+    let low = 0, high = 0;
+    for (let r = headerRows; r < rows.length; r++) {
+      const v = rows[r]?.[c];
+      if (typeof v !== 'number') continue;
+      const m = TWO_DIGIT_YEAR.exec(textAt(r, c).trim());
+      if (!m) continue;
+      const yy = +(m[1] ?? m[2]);
+      hits.push(r);
+      if (yy < 30) low++; else high++;
+    }
+    if (!low || !high) continue;
+    const ys = hits.map(r => serialToParts(rows[r][c] as number).y);
+    const span = (xs: number[]) => Math.max(...xs) - Math.min(...xs);
+    const later = ys.map(y => (y >= 1930 && y < 2000 ? y + 100 : y));
+    const earlier = ys.map(y => (y >= 2000 && y < 2030 ? y - 100 : y));
+    const now = span(ys), a = span(later), b = span(earlier);
+    const best = Math.min(now, a, b);
+    if (best === now) continue;
+    const shift = best === a ? 100 : -100;
+    hits.forEach((r, i) => {
+      const y = ys[i];
+      if (shift > 0 ? y >= 1930 && y < 2000 : y >= 2000 && y < 2030) {
+        const v = rows[r][c] as number, p = serialToParts(v);
+        rows[r][c] = dateToSerial(p.y + shift, p.m, p.d) + (v - Math.floor(v));
+        moved++;
+      }
+    });
+  }
+  return moved;
+}
+
+/** Headings made usable: a blank one gets "Column N", a repeated one gets " (2)". Returns how many changed. */
+export function tidyHeadings(row: Raw[]): number {
+  const used = new Set<string>();
+  let changed = 0;
+  for (let c = 0; c < row.length; c++) {
+    const was = row[c] === null || row[c] === undefined ? '' : String(row[c]).trim();
+    let h = was || `Column ${c + 1}`;
+    if (used.has(h.toLowerCase())) { let n = 2; while (used.has(`${h} (${n})`.toLowerCase())) n++; h = `${h} (${n})`; }
+    used.add(h.toLowerCase());
+    if (h !== was) changed++;
+    if (h !== row[c]) row[c] = h;
+  }
+  return changed;
 }

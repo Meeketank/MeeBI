@@ -192,6 +192,13 @@ export function timesIn(q: string, model: Model, date: FieldRef | undefined): Ti
     out.push({ label: `Q${qn} ${y}`, range: [serial(y, qn * 3 - 2, 1), endOfMonth(y, qn * 3)], level: 'quarter', key: `q${y}-${qn}` });
     take(m);
   }
+  // "first half of 2024", "H2 2024", "second half 2023"
+  const hre = /\b(?:h([12])\s*(?:of\s*)?((?:19|20)\d{2})|((?:19|20)\d{2})\s*h([12])|(first|second|1st|2nd)\s+half\s*(?:of\s*)?((?:19|20)\d{2}))\b/g;
+  while ((m = hre.exec(s))) {
+    const hn = m[1] ? +m[1] : m[4] ? +m[4] : /^(first|1st)$/.test(m[5]) ? 1 : 2, y = +(m[2] ?? m[3] ?? m[6]);
+    out.push({ label: `H${hn} ${y}`, range: [serial(y, hn === 1 ? 1 : 7, 1), endOfMonth(y, hn === 1 ? 6 : 12)], level: 'quarter', key: `h${y}-${hn}` });
+    take(m);
+  }
   // "march 2024", "mar 24", "2024 march"
   const mre = /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s*[-/ ]?\s*((?:19|20)\d{2}|'?\d{2})\b/g;
   while ((m = mre.exec(s))) {

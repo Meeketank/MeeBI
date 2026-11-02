@@ -23,7 +23,7 @@ export interface QueryInput {
 }
 
 export interface QueryRow { keys: CatKey[]; series?: CatKey; values: Value[] }
-export interface QueryResult { rows: QueryRow[]; totals: Value[]; seriesKeys: CatKey[]; error?: string; truncated?: boolean }
+export interface QueryResult { rows: QueryRow[]; totals: Value[]; seriesKeys: CatKey[]; error?: string; truncated?: boolean; /** things the reader should know, like a relationship with repeated keys */ notes?: string[] }
 
 const SEP = '\u0001';
 
@@ -242,10 +242,12 @@ function runQueryNow(model: Model, input: QueryInput): QueryResult {
   const measureIdx = q.values.map((v, i) => (v.measure ? i : -1)).filter(i => i >= 0);
   // the columnar store does it in one tight pass when all the column values share one table
   let fast = false;
+  const bases = new Set<string>();
   if (queryOptions.fast && byBase.size <= 1) {
     const base = byBase.size ? [...byBase.keys()][0] : measureIdx.length ? enumerationBase(model, dims, q.values) : null;
     const fg = base ? fastGroups(model, base, dims, fastSpecs(model, q, base), masks.get(base), maxGroups) : null;
     if (fg) {
+      bases.add(base!);
       fast = true; truncated = fg.truncated;
       fg.keys.forEach((keys, i) => groups.set(keys.map(k => k.key).join(SEP), { keys, accs: [], fixed: fg.values[i] }));
     }
@@ -255,6 +257,7 @@ function runQueryNow(model: Model, input: QueryInput): QueryResult {
     if (!ds) return { rows: [], totals, seriesKeys: [], error: 'Table not found.' };
     const res = resolveDims(model, base, dims);
     if (typeof res === 'string') return { rows: [], totals, seriesKeys: [], error: res };
+    bases.add(base);
     const mask = masks.get(base);
     const cols = idxs.map(i => { const c = model.column(base, q.values[i].column!); return c ? c.ds.cols[c.idx] : null; });
     if (cols.some(c => !c)) return { rows: [], totals, seriesKeys: [], error: 'A value column no longer exists.' };
@@ -268,6 +271,7 @@ function runQueryNow(model: Model, input: QueryInput): QueryResult {
       if (!base) return { rows: [], totals, seriesKeys: [], error: 'These fields are not related. Add a relationship in Data > Relationships.' };
       const res = resolveDims(model, base, dims);
       if (typeof res === 'string') return { rows: [], totals, seriesKeys: [], error: res };
+      bases.add(base);
       const ds = model.dataset(base)!;
       const mask = masks.get(base);
       scan(res, ds.rowCount, mask);
@@ -286,7 +290,10 @@ function runQueryNow(model: Model, input: QueryInput): QueryResult {
     values: q.values.map((v, i) => (g.fixed?.[i] !== undefined ? g.fixed[i]! : v.measure ? (g as { mvals?: Map<number, Value> }).mvals?.get(i) ?? null : g.accs[i]!.result())),
   }));
 
-  return finishQuery(rows, q, totals, truncated);
+  const done = finishQuery(rows, q, totals, truncated);
+  const notes = new Set<string>();
+  for (const b of bases) for (const d of dims) if (d.table) for (const n of model.pathNotes(b, d.table)) notes.add(n);
+  return notes.size ? { ...done, notes: [...notes] } : done;
 }
 
 /** Series keys, sorting and top N: the last part of every query, wherever the groups came from. */
@@ -506,3 +513,42 @@ function bigPivot(model: Model, def: PivotDef, values: FieldRef[]) {
 }
 
 export { keyOf, isError };
+
+/**
+ * Periods with no rows put back into a result by month, quarter or year, with no value, so a line
+ * does not join February to June as if they were next to each other (and a month-on-month change
+ * is never worked out across a gap). Only for one date category, sorted by date; at most 600 periods.
+ */
+export function fillDatePeriods(res: QueryResult, level: string | undefined): QueryResult {
+  if (!res.rows.length || (level !== 'yearMonth' && level !== 'quarter' && level !== 'year')) return res;
+  const ordinal = (k: CatKey): number | null => {
+    let m: RegExpExecArray | null;
+    if ((m = /^ym(\d+)-(\d+)$/.exec(k.key))) return +m[1] * 12 + (+m[2] - 1);
+    if ((m = /^q(\d+)-(\d)$/.exec(k.key))) return +m[1] * 4 + (+m[2] - 1);
+    if ((m = /^y(\d+)$/.exec(k.key))) return +m[1];
+    return null;
+  };
+  const at = res.rows.map(r => (r.keys.length === 1 ? ordinal(r.keys[0]) : null));
+  if (at.some(x => x === null)) return res;
+  for (let i = 1; i < at.length; i++) if ((at[i] as number) < (at[i - 1] as number)) return res;   // not in date order
+  const lo = at[0] as number, hi = at[at.length - 1] as number;
+  if (hi - lo > 600) return res;
+  const have = new Set(at);
+  if (have.size === hi - lo + 1) return res;
+  const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const keyFor = (o: number): CatKey => level === 'yearMonth'
+    ? { key: `ym${Math.floor(o / 12)}-${(o % 12) + 1}`, label: `${MON[o % 12]} ${Math.floor(o / 12)}`, sort: Math.floor(o / 12) * 100 + (o % 12) + 1 }
+    : level === 'quarter'
+      ? { key: `q${Math.floor(o / 4)}-${(o % 4) + 1}`, label: `${Math.floor(o / 4)} Q${(o % 4) + 1}`, sort: Math.floor(o / 4) * 10 + (o % 4) + 1 }
+      : { key: 'y' + o, label: String(o), sort: o };
+  const width = res.rows[0].values.length;
+  const series = res.seriesKeys.length ? res.seriesKeys : [undefined];
+  const rows: QueryRow[] = [];
+  let j = 0;
+  for (let o = lo; o <= hi; o++) {
+    if (have.has(o)) { while (j < res.rows.length && at[j] === o) rows.push(res.rows[j++]); continue; }
+    const k = keyFor(o);
+    for (const s of series) rows.push({ keys: [k], ...(s ? { series: s } : {}), values: new Array(width).fill(null) });
+  }
+  return { ...res, rows };
+}

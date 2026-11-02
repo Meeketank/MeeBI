@@ -3,6 +3,8 @@
 
 import { wordsToTable, trimTable, type OcrTable, type OcrWord, type RuledLines } from '../engine/tools/ocrTable';
 import { eraseLines, findRuledLines, invert, mean, stretch, toGray } from '../engine/tools/pixels';
+import { skewAngle } from '../engine/tools/ocrNumbers';
+import { FILE_LIMITS, imageSizeOk } from '../security/limits';
 
 export interface OcrProgress { stage: string; done: number }
 export interface ImageTable {
@@ -19,20 +21,57 @@ export interface ImageTable {
   /** the scale the picture was enlarged by */
   scale: number;
   hadLines: boolean;
+  /** degrees the photo was turned to make it straight (0 when it already was) */
+  angle: number;
 }
 
 export type ImageSource = Blob | File | HTMLCanvasElement | HTMLImageElement | ImageBitmap;
+
+const isHeic = (b: Blob) => /hei[cf]/i.test(b.type) || /\.hei[cf]$/i.test((b as File).name ?? '');
+
+/** The picture's size, read without decoding the whole of it (the browser reads just the header). */
+function imageElement(b: Blob): Promise<HTMLImageElement> {
+  return new Promise((ok, fail) => {
+    const url = URL.createObjectURL(b);
+    const img = new Image();
+    img.onload = () => { URL.revokeObjectURL(url); ok(img); };
+    img.onerror = () => { URL.revokeObjectURL(url); fail(new Error('decode')); };
+    img.src = url;
+  });
+}
+
+/** The longest side Image to Excel works at; bigger pictures are shrunk while they are decoded. */
+export const OCR_MAX_SIDE = 4200;
 
 async function toBitmap(src: ImageSource): Promise<{ draw: CanvasImageSource; w: number; h: number }> {
   if (src instanceof HTMLCanvasElement) return { draw: src, w: src.width, h: src.height };
   if (src instanceof HTMLImageElement) return { draw: src, w: src.naturalWidth, h: src.naturalHeight };
   if (typeof ImageBitmap !== 'undefined' && src instanceof ImageBitmap) return { draw: src, w: src.width, h: src.height };
-  const bmp = await createImageBitmap(src as Blob);
-  return { draw: bmp, w: bmp.width, h: bmp.height };
+  const blob = src as Blob;
+  if (blob.size > FILE_LIMITS.picture) throw new Error(`this picture is ${(blob.size / 1048576).toFixed(0)} MB, more than the ${(FILE_LIMITS.picture / 1048576).toFixed(0)} MB that can be read safely. Save a smaller copy or crop it to the table`);
+  // the size first, so a huge scan or panorama is shrunk while it is decoded, not after
+  const el = await imageElement(blob).catch(() => null);
+  if (!el) {
+    if (isHeic(blob)) throw new Error('this browser cannot open HEIC photos (the iPhone camera format). On the iPhone, share the photo as JPEG, or set Settings > Camera > Formats to Most Compatible, then try again');
+    throw new Error('this file could not be opened as a picture. Use a PNG, JPEG or WebP image');
+  }
+  const w = el.naturalWidth, h = el.naturalHeight;
+  if (!w || !h) throw new Error('this picture has no size');
+  const longest = Math.max(w, h);
+  if (longest <= OCR_MAX_SIDE && imageSizeOk(w, h)) {
+    const bmp = await createImageBitmap(blob).catch(() => null);
+    return bmp ? { draw: bmp, w: bmp.width, h: bmp.height } : { draw: el, w, h };
+  }
+  const k = OCR_MAX_SIDE / longest;
+  const rw = Math.max(1, Math.round(w * k)), rh = Math.max(1, Math.round(h * k));
+  const bmp = await createImageBitmap(blob, { resizeWidth: rw, resizeHeight: rh, resizeQuality: 'high' }).catch(() => null);
+  if (bmp) return { draw: bmp, w: bmp.width, h: bmp.height };
+  if (!imageSizeOk(w, h)) throw new Error(`this picture is ${w.toLocaleString()} x ${h.toLocaleString()} pixels, too big to read safely. Crop it to the table and try again`);
+  return { draw: el, w, h };
 }
 
 /** Enlarge small pictures (text should be about 25 pixels tall for the best reading), grey, light, stretched. */
-export async function prepareImage(src: ImageSource): Promise<{ canvas: HTMLCanvasElement; lines: RuledLines; scale: number; gray: Uint8Array }> {
+export async function prepareImage(src: ImageSource): Promise<{ canvas: HTMLCanvasElement; lines: RuledLines; scale: number; gray: Uint8Array; angle: number }> {
   const { draw, w, h } = await toBitmap(src);
   const longest = Math.max(w, h);
   const scale = longest < 900 ? 3 : longest < 1800 ? 2 : longest > 4200 ? 4200 / longest : 1;
@@ -43,16 +82,26 @@ export async function prepareImage(src: ImageSource): Promise<{ canvas: HTMLCanv
   ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H);
   ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(draw, 0, 0, W, H);
-  const img = ctx.getImageData(0, 0, W, H);
+  let img = ctx.getImageData(0, 0, W, H);
   let g = toGray({ data: img.data, width: W, height: H });
-  if (mean(g) < 110) g = invert(g);          // light text on a dark background (a dark-mode screenshot)
+  let dark = mean(g) < 110;
+  // a photo taken at a slight angle: turn it straight, or the rows and columns would not line up
+  const angle = skewAngle(dark ? invert(g) : g, W, H);
+  if (angle) {
+    ctx.fillStyle = dark ? '#000' : '#fff'; ctx.fillRect(0, 0, W, H);
+    ctx.save(); ctx.translate(W / 2, H / 2); ctx.rotate((-angle * Math.PI) / 180); ctx.drawImage(draw, -W / 2, -H / 2, W, H); ctx.restore();
+    img = ctx.getImageData(0, 0, W, H);
+    g = toGray({ data: img.data, width: W, height: H });
+    dark = mean(g) < 110;
+  }
+  if (dark) g = invert(g);          // light text on a dark background (a dark-mode screenshot)
   g = stretch(g);
   const lines = findRuledLines(g, W, H);
   const hasGrid = lines.hs.length >= 3 && lines.vs.length >= 3;
   const clean = hasGrid ? eraseLines(g, W, H, lines) : g;
   for (let i = 0, j = 0; i < clean.length; i++, j += 4) { img.data[j] = img.data[j + 1] = img.data[j + 2] = clean[i]; img.data[j + 3] = 255; }
   ctx.putImageData(img, 0, 0);
-  return { canvas: c, lines: hasGrid ? lines : { hs: [], vs: [] }, scale, gray: g };
+  return { canvas: c, lines: hasGrid ? lines : { hs: [], vs: [] }, scale, gray: g, angle };
 }
 
 interface TessWorker { recognize(img: unknown, opts?: object, out?: object): Promise<{ data: { blocks?: { paragraphs: { lines: { words: { text: string; confidence: number; bbox: { x0: number; y0: number; x1: number; y1: number } }[] }[] }[] }[] | null; text: string; confidence: number } }>; setParameters(p: Record<string, string>): Promise<unknown>; terminate(): Promise<unknown> }
@@ -137,7 +186,7 @@ export async function refineCells(canvas: HTMLCanvasElement, table: OcrTable, on
 /** Read a table from a picture. */
 export async function imageToTable(src: ImageSource, onProgress?: (p: OcrProgress) => void): Promise<ImageTable> {
   onProgress?.({ stage: 'Cleaning up the picture', done: 0 });
-  const { canvas, lines, scale } = await prepareImage(src);
+  const { canvas, lines, scale, angle } = await prepareImage(src);
   // one bar for the whole job: each step of the reader fills its own share of it
   const r = await readWords(canvas, '6', p => {
     if (p.stage === 'recognizing text') onProgress?.({ stage: 'Reading the text', done: 0.2 + 0.65 * p.done });
@@ -149,5 +198,5 @@ export async function imageToTable(src: ImageSource, onProgress?: (p: OcrProgres
   // trimming moves cells, so read the unclear ones before the empty rows and columns are dropped
   if (table.boxes) await refineCells(canvas, table, p => onProgress?.({ stage: p.stage, done: 0.9 + 0.1 * p.done }));
   const final = trimTable(table);
-  return { table: final, words: r.words, text: r.text, cleaned: canvas.toDataURL('image/png'), cleanedW: canvas.width, cleanedH: canvas.height, confidence: r.confidence, scale, hadLines: lines.hs.length >= 3 };
+  return { table: final, words: r.words, text: r.text, cleaned: canvas.toDataURL('image/png'), cleanedW: canvas.width, cleanedH: canvas.height, confidence: r.confidence, scale, hadLines: lines.hs.length >= 3, angle };
 }

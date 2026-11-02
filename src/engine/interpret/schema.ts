@@ -335,7 +335,7 @@ function fieldFrom(table: string, tableId: string | undefined, c: ColumnProfile,
   const concepts = conceptsOfName(c.name);
   const numeric = c.type === 'number';
   const isDate = looksLikeDate(c.name, c.type, c.min, c.max) || c.role === 'date';
-  const isId = c.role === 'id' || (!numeric && c.role === 'entity' && /\b(?:id|code|key|no)\b/i.test(c.name));
+  const isId = c.role === 'id' || ((!numeric || c.note.startsWith('a code')) && (c.role === 'entity' || c.role === 'category') && /\b(?:id|code|key|no)\b/i.test(c.name));
   const flagYes = c.role === 'flag' ? c.flagValue ?? c.top.find(x => /^(yes|y|true|1)$/i.test(x.label))?.label : undefined;
   const integers = numeric && !isDate && c.top.every(x => /^-?\d+$/.test(x.label));
   const f: Field = {

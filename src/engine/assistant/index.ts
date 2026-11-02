@@ -30,6 +30,7 @@ import { deepen } from './deepen';
 import { aboutBlanks } from './blanks';
 import { unknownMetric, whichDate, renameAsk, describeSchemaAsk } from './clarify';
 import { rephrase, everydayAnswer } from './everyday';
+import { beforeAnswer, afterAnswer } from './guard';
 
 export type { Reply, PageSeen, Turn, SeenVisual, Topic, AskContext } from './types';
 export { readVisual } from './charts';
@@ -50,6 +51,9 @@ export function converse(question: string, model: Model, ctx: AskContext = {}): 
   // "customers who never bought Technology"
   const never = everydayAnswer(asked, model);
   if (never) return never;
+  // questions the usual reading gets wrong, worked out from the data (and questions that are not about it)
+  const early = (() => { try { return beforeAnswer(said, model) ?? (asked !== said ? beforeAnswer(asked, model) : null); } catch { return null; } })();
+  if (early) return early;
   // "make a line chart of sales" is read as "show a line chart of sales" (the verb is not a value to look for)
   const plain = asked.replace(MAKE_VERB, 'show');
   const tidy = readQuestion(plain, model).text || plain;
@@ -91,6 +95,7 @@ export function converse(question: string, model: Model, ctx: AskContext = {}): 
     if (pendingChoice || (last && isFollowUp(tidy, model))) return null;
     const own = answerQuestion(asked, model);
     if (own && !own.choices) own.verification = workedOnce(own);
+    if (own) { try { afterAnswer(own, asked, readPlan(tidy, model), model); } catch { /* the answer stands */ } }
     return own;
   }
   // "show it as a pie chart" after a list: the chart is of the last answer's numbers
@@ -102,6 +107,7 @@ export function converse(question: string, model: Model, ctx: AskContext = {}): 
   if (missing && !r.choices && !/^There is no /.test(r.text)) r.points = [`I could not find "${missing}" in this data, so this covers all of it.`, ...r.points];
   honourChart(asked, r, model);
   if (!r.choices) verify(r, asked, model);
+  try { afterAnswer(r, asked, plan, model); } catch { /* the answer stands */ }
   r.text = clean(r.text);
   r.points = r.points.map(clean);
   if (r.actions) r.actions = r.actions.map(clean);

@@ -297,3 +297,10 @@ export function formatCompactNumber(
   return `${sign}${prefix}${numStr}${endSuffix}`;
 }
 
+
+/** A long label cut in the middle ("Northern Region – E…ast Zone"), so names that start the same still differ. */
+export function shortLabel(s: string, max = 22): string {
+  if (s.length <= max) return s;
+  const tail = Math.max(4, Math.floor((max - 1) / 3));
+  return s.slice(0, max - 1 - tail).trimEnd() + '…' + s.slice(s.length - tail).trimStart();
+}

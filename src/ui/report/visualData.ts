@@ -1,7 +1,7 @@
 import { createContext, useContext } from 'react';
 import { useStore } from '../../store/store';
 import type { Visual, VisualFilter, ReportPage, Report, FieldRef, ReportTheme } from '../../engine/types';
-import { runQuery, isActiveFilter, type QueryResult, type QueryInput } from '../../engine/query';
+import { runQuery, isActiveFilter, fillDatePeriods, type QueryResult, type QueryInput } from '../../engine/query';
 import type { Model } from '../../engine/model';
 import { useScheduled, computeNow } from './schedule';
 import { DEFAULT_THEME, mix } from '../../engine/reportTheme';
@@ -128,7 +128,14 @@ export const visualQueryKey = (v: Visual, filters: VisualFilter[]) => 'q' + JSON
 /** A visual's result for the current data, worked out by the model (cached per data version). */
 export function visualResult(model: Model, gen: number, v: Visual, filters: VisualFilter[]): QueryResult | null {
   const q = visualQueryInput(model, v, filters);
-  return q ? computeNow(model, gen, visualQueryKey(v, filters), () => runQuery(model, q)) : null;
+  return q ? computeNow(model, gen, visualQueryKey(v, filters), () => withGaps(v, runQuery(model, q))) : null;
+}
+
+/** Line and area charts by month, quarter or year show the periods with no rows as gaps. */
+export function withGaps(v: Visual, res: QueryResult): QueryResult {
+  if (!['line', 'area', 'stackedArea', 'percentArea', 'combo', 'comboStacked'].includes(v.type) || v.category.length !== 1 || hasMultiples(v)) return res;
+  if (v.sort && v.sort.by !== 'category') return res;
+  return fillDatePeriods(res, v.category[0].dateLevel);
 }
 
 /**
@@ -140,9 +147,9 @@ export function useVisualQuery(v: Visual, filters: VisualFilter[]): { res: Query
   const q = visualQueryInput(model, v, filters);
   // a visual on a big table runs in DuckDB
   const big = useBigVisualQuery(q, visualQueryKey(v, filters));
-  const { value, pending } = useScheduled(visualQueryKey(v, filters), () => (q ? runQuery(model, q) : null), !!q && !big.active);
+  const { value, pending } = useScheduled(visualQueryKey(v, filters), () => (q ? withGaps(v, runQuery(model, q)) : null), !!q && !big.active);
   if (!q) return { res: null, pending: false };
-  if (big.active) return { res: big.res, pending: big.pending };
+  if (big.active) return { res: big.res ? withGaps(v, big.res) : big.res, pending: big.pending };
   return { res: value, pending };
 }
 

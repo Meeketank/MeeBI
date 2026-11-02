@@ -8,7 +8,7 @@ import { CurrencySelect } from '../grid/CurrencyPicker';
 import { formatCurrencyCode, currencyByCode } from '../../engine/currency';
 import type { Table, Measure, Relationship, Value } from '../../engine/types';
 import { isError } from '../../engine/types';
-import { keyOf, type ColType } from '../../engine/model';
+import { keyOf, sheetRowOf, type ColType } from '../../engine/model';
 import { formatValue, describeFormat } from '../../engine/format';
 import { rangeToA1 } from '../../engine/address';
 import { Btn, EditableText, EmptyState, Select, TextInput, Field, Menu, cx, Checkbox, Modal, ContextMenu, type MenuItem } from '../common';
@@ -340,7 +340,7 @@ function TableDetails({ table }: { table: Table }) {
     if (big) {
       s().toast('Big tables are stored in DuckDB. Filter or clean rows with Transform or Recipe.', 'info');
     } else {
-      s().deleteRows(table.headerRow + 1 + rowIdx, 1);
+      s().deleteRows(ds ? sheetRowOf(ds, rowIdx) : table.headerRow + 1 + rowIdx, 1);
       s().toast(`Deleted row line ${rowIdx + 1}.`, 'success');
     }
   };
@@ -361,7 +361,7 @@ function TableDetails({ table }: { table: Table }) {
         { header: `Row line ${rIdx + 1}` },
         { label: `Delete row line ${rIdx + 1}`, icon: <Trash2 className="h-4 w-4" />, danger: true, onClick: () => void handleDeleteRow(rIdx) },
         ...(!big ? [
-          { label: `Insert row line above`, icon: <Plus className="h-4 w-4" />, onClick: () => { s().insertRows(table.headerRow + 1 + rIdx, 1); s().toast(`Inserted row above line ${rIdx + 1}.`, 'success'); } }
+          { label: `Insert row line above`, icon: <Plus className="h-4 w-4" />, onClick: () => { s().insertRows(ds ? sheetRowOf(ds, rIdx) : table.headerRow + 1 + rIdx, 1); s().toast(`Inserted row above line ${rIdx + 1}.`, 'success'); } }
         ] : []),
       ];
     }

@@ -10,7 +10,7 @@ import { useStore, type CrossFilter } from '../../store/store';
 import type { Visual, VisualType, Value, FieldRef, VisualFilter } from '../../engine/types';
 import { runQuery, cmpSort, type QueryResult } from '../../engine/query';
 import type { Model, CatKey } from '../../engine/model';
-import { formatValue } from '../../engine/format';
+import { formatValue, shortLabel } from '../../engine/format';
 import { mix, luminance } from '../../engine/reportTheme';
 import { toggleSelection } from '../../engine/reportOps';
 import { histogram, boxStats, niceStep, quantile, type BoxStats, type Bin } from '../../engine/vizStats';
@@ -82,7 +82,7 @@ function ExtraQueryVisual(props: BodyProps) {
     <div className="relative h-full">
       {pending && <div className="pointer-events-none absolute inset-x-0 top-0 z-10 h-0.5 overflow-hidden"><div className="mb-progress h-full w-1/3 bg-blue-500/70" /></div>}
       {body}
-      {res.truncated && <div className="absolute bottom-0 left-3 text-[10px] text-amber-700">Showing the first groups only. Add a filter or Top N.</div>}
+      {res.truncated && <div role="note" className="absolute bottom-0 left-3 text-[10px] text-amber-700">Showing the first groups only. Add a filter or Top N.</div>}
     </div>
   );
 }
@@ -357,7 +357,7 @@ function SankeyVisual({ v, res, fmt, cross, onCross, onPointMenu, onHoverPoint }
             onMouseMove={e => { if (onHoverPoint && n.key !== OTHER) onHoverPoint(pointEvent(nodeFilters(n), n.label, e)); else if (!v.format.tooltipPage) show(e, [`${model.fieldLabel(v.category[l])}: ${n.label}`, fmt(n.value)]); }}>
             <rect x={xs(l)} y={n.y} width={nodeW} height={n.h} rx={2} fill={n.color} opacity={nodeOn(n) ? 1 : 0.3} />
             {n.h >= 9 && <text x={l === cols.length - 1 ? xs(l) - 4 : xs(l) + nodeW + 4} y={n.y + n.h / 2} dy="0.35em" fontSize={11} textAnchor={l === cols.length - 1 ? 'end' : 'start'} fill={theme.foreground} style={{ pointerEvents: 'none' }}>
-              {n.label.length > 22 ? n.label.slice(0, 21) + '…' : n.label}{v.format.showLabels ? ` ${fmt(n.value)}` : ''}
+              {shortLabel(n.label)}{v.format.showLabels ? ` ${fmt(n.value)}` : ''}
             </text>}
           </g>
         )))}
@@ -465,7 +465,7 @@ function GanttVisual({ v, res, fmt, cross, onCross, onPointMenu, onHoverPoint }:
           );
         })}
       </svg>
-      {tasks.length > shown.length && <div className="px-2 text-[10px]" style={{ color: theme.muted }}>Showing the first {shown.length} of {tasks.length.toLocaleString()} tasks.</div>}
+      {tasks.length > shown.length && <div role="note" className="px-2 text-[10px]" style={{ color: theme.muted }}>Showing the first {shown.length} of {tasks.length.toLocaleString()} tasks.</div>}
       <Tip tip={tip} />
     </div>
   );

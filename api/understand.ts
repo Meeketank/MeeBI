@@ -12,13 +12,38 @@ const MODELS = ['gemini-flash-lite-latest', 'gemini-2.5-flash-lite', 'gemini-fla
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
 
+/**
+ * Requests per address per minute. Kept in this server instance's memory: it stops a loop from one
+ * address, but a spread-out attack across many instances needs a shared store (a KV database).
+ */
+export const RATE = { perMinute: 12, perDay: 300 };
+const seen = new Map<string, { minute: number; m: number; day: number; d: number }>();
+export function allow(ip: string, now = Date.now()): boolean {
+  const minute = Math.floor(now / 60_000), day = Math.floor(now / 86_400_000);
+  const e = seen.get(ip) ?? { minute, m: 0, day, d: 0 };
+  if (e.minute !== minute) { e.minute = minute; e.m = 0; }
+  if (e.day !== day) { e.day = day; e.d = 0; }
+  if (e.m >= RATE.perMinute || e.d >= RATE.perDay) { seen.set(ip, e); return false; }
+  e.m++; e.d++;
+  seen.set(ip, e);
+  if (seen.size > 50_000) for (const k of [...seen.keys()].slice(0, 10_000)) seen.delete(k);
+  return true;
+}
+
 export default async function handler(req: Request): Promise<Response> {
   if (req.method !== 'POST') return json({ error: 'POST only' }, 405);
   const key = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.GEMINI_API_KEY;
   if (!key) return json({ text: null });
-  // only answer the app's own pages
-  const origin = req.headers.get('origin');
-  if (origin && new URL(origin).host !== new URL(req.url).host) return json({ error: 'forbidden' }, 403);
+  // only answer the app's own pages: a browser always sends Origin with this POST, so a request
+  // without one (a script, curl) is turned away as well as one from another site
+  const origin = req.headers.get('origin') ?? req.headers.get('referer');
+  let sameSite = false;
+  try { sameSite = !!origin && new URL(origin).host === new URL(req.url).host; } catch { sameSite = false; }
+  const site = req.headers.get('sec-fetch-site');
+  if (!sameSite || (site && site !== 'same-origin')) return json({ error: 'forbidden' }, 403);
+  // a few requests a minute from one address is plenty for a person; more uses up the shared quota
+  const ip = (req.headers.get('x-forwarded-for') ?? '').split(',')[0].trim() || req.headers.get('x-real-ip') || 'unknown';
+  if (!allow(ip)) return json({ text: null, error: 'slow down' }, 429);
   let body: { sentence?: unknown; sheets?: unknown };
   try { body = await req.json(); } catch { return json({ error: 'bad request' }, 400); }
   const sentence = typeof body.sentence === 'string' ? body.sentence.slice(0, ASSIST_LIMITS.sentence) : '';

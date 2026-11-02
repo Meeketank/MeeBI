@@ -6,7 +6,8 @@ import handler from '../../../api/understand';
 
 const sheets = [{ name: 'supply', columns: ['Employee Id', 'Employee Name', 'Grade', 'Skills'] }];
 const env = (globalThis as unknown as { process: { env: Record<string, string | undefined> } }).process.env;
-const call = (body: unknown, headers: Record<string, string> = {}) => handler(new Request('https://meebi.test/api/understand', { method: 'POST', headers, body: JSON.stringify(body) }));
+// a browser on the app's own page sends its origin with the request
+const call = (body: unknown, headers: Record<string, string> = {}) => handler(new Request('https://meebi.test/api/understand', { method: 'POST', headers: { origin: 'https://meebi.test', ...headers }, body: JSON.stringify(body) }));
 
 describe('English helper', () => {
   afterEach(() => { vi.unstubAllGlobals(); delete env.GEMINI_API_KEY; });
