@@ -506,3 +506,42 @@ function bigPivot(model: Model, def: PivotDef, values: FieldRef[]) {
 }
 
 export { keyOf, isError };
+
+/**
+ * Periods with no rows put back into a result by month, quarter or year, with no value, so a line
+ * does not join February to June as if they were next to each other (and a month-on-month change
+ * is never worked out across a gap). Only for one date category, sorted by date; at most 600 periods.
+ */
+export function fillDatePeriods(res: QueryResult, level: string | undefined): QueryResult {
+  if (!res.rows.length || (level !== 'yearMonth' && level !== 'quarter' && level !== 'year')) return res;
+  const ordinal = (k: CatKey): number | null => {
+    let m: RegExpExecArray | null;
+    if ((m = /^ym(\d+)-(\d+)$/.exec(k.key))) return +m[1] * 12 + (+m[2] - 1);
+    if ((m = /^q(\d+)-(\d)$/.exec(k.key))) return +m[1] * 4 + (+m[2] - 1);
+    if ((m = /^y(\d+)$/.exec(k.key))) return +m[1];
+    return null;
+  };
+  const at = res.rows.map(r => (r.keys.length === 1 ? ordinal(r.keys[0]) : null));
+  if (at.some(x => x === null)) return res;
+  for (let i = 1; i < at.length; i++) if ((at[i] as number) < (at[i - 1] as number)) return res;   // not in date order
+  const lo = at[0] as number, hi = at[at.length - 1] as number;
+  if (hi - lo > 600) return res;
+  const have = new Set(at);
+  if (have.size === hi - lo + 1) return res;
+  const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const keyFor = (o: number): CatKey => level === 'yearMonth'
+    ? { key: `ym${Math.floor(o / 12)}-${(o % 12) + 1}`, label: `${MON[o % 12]} ${Math.floor(o / 12)}`, sort: Math.floor(o / 12) * 100 + (o % 12) + 1 }
+    : level === 'quarter'
+      ? { key: `q${Math.floor(o / 4)}-${(o % 4) + 1}`, label: `${Math.floor(o / 4)} Q${(o % 4) + 1}`, sort: Math.floor(o / 4) * 10 + (o % 4) + 1 }
+      : { key: 'y' + o, label: String(o), sort: o };
+  const width = res.rows[0].values.length;
+  const series = res.seriesKeys.length ? res.seriesKeys : [undefined];
+  const rows: QueryRow[] = [];
+  let j = 0;
+  for (let o = lo; o <= hi; o++) {
+    if (have.has(o)) { while (j < res.rows.length && at[j] === o) rows.push(res.rows[j++]); continue; }
+    const k = keyFor(o);
+    for (const s of series) rows.push({ keys: [k], ...(s ? { series: s } : {}), values: new Array(width).fill(null) });
+  }
+  return { ...res, rows };
+}

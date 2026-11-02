@@ -48,7 +48,8 @@ export function FilterEditor({ filter, onChange, onClose, anchor }: { filter: Vi
   // a summarised column ("Sum of Sales") can also be filtered by its own values (Basic), like Power BI
   const raw: FieldRef | null = filter.field.measure ? null : { table: filter.field.table, column: filter.field.column, ...(filter.field.dateLevel ? { dateLevel: filter.field.dateLevel } : {}) };
   const isDate = !isMeasure && model.columnType(filter.field) === 'date';
-  const values = useMemo(() => (raw ? distinctValues(model, raw, [], 5000) : []), [model, raw?.table, raw?.column, raw?.dateLevel]);
+  // every value (up to 100,000), so ticking boxes never drops values that were not listed
+  const values = useMemo(() => (raw ? distinctValues(model, raw, [], 100_000) : []), [model, raw?.table, raw?.column, raw?.dateLevel]);
   // how many rows hold each value, shown beside it
   const counts = useMemo(() => {
     const m = new Map<string, number>();
@@ -158,6 +159,7 @@ export function FilterEditor({ filter, onChange, onClose, anchor }: { filter: Vi
               <input type="checkbox" checked={shown.every(v => checked.has(v.key))} onChange={e => setChecked(prev => { const n = new Set(prev); shown.forEach(v => (e.target.checked ? n.add(v.key) : n.delete(v.key))); return n; })} />
               (Select all)
             </label>
+            {shown.length > 1000 && <div className="px-1 py-0.5 text-amber-700" role="note">{(shown.length - 1000).toLocaleString()} more values are not listed: type in Search to find them.</div>}
             {shown.slice(0, 1000).map(v => (
               <label key={v.key} className="flex items-center gap-2 px-1 py-0.5">
                 <input type="checkbox" checked={checked.has(v.key)} onChange={e => setChecked(prev => { const n = new Set(prev); if (e.target.checked) n.add(v.key); else n.delete(v.key); return n; })} />

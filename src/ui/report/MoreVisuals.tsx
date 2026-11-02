@@ -10,7 +10,7 @@ import { useStore, type CrossFilter } from '../../store/store';
 import type { Visual, VisualType, Value, FieldRef, VisualFilter } from '../../engine/types';
 import { runQuery, cmpSort, type QueryResult } from '../../engine/query';
 import type { Model, CatKey } from '../../engine/model';
-import { formatValue } from '../../engine/format';
+import { formatValue, shortLabel } from '../../engine/format';
 import { mix, luminance } from '../../engine/reportTheme';
 import { toggleSelection } from '../../engine/reportOps';
 import { histogram, boxStats, niceStep, quantile, type BoxStats, type Bin } from '../../engine/vizStats';
@@ -357,7 +357,7 @@ function SankeyVisual({ v, res, fmt, cross, onCross, onPointMenu, onHoverPoint }
             onMouseMove={e => { if (onHoverPoint && n.key !== OTHER) onHoverPoint(pointEvent(nodeFilters(n), n.label, e)); else if (!v.format.tooltipPage) show(e, [`${model.fieldLabel(v.category[l])}: ${n.label}`, fmt(n.value)]); }}>
             <rect x={xs(l)} y={n.y} width={nodeW} height={n.h} rx={2} fill={n.color} opacity={nodeOn(n) ? 1 : 0.3} />
             {n.h >= 9 && <text x={l === cols.length - 1 ? xs(l) - 4 : xs(l) + nodeW + 4} y={n.y + n.h / 2} dy="0.35em" fontSize={11} textAnchor={l === cols.length - 1 ? 'end' : 'start'} fill={theme.foreground} style={{ pointerEvents: 'none' }}>
-              {n.label.length > 22 ? n.label.slice(0, 21) + '…' : n.label}{v.format.showLabels ? ` ${fmt(n.value)}` : ''}
+              {shortLabel(n.label)}{v.format.showLabels ? ` ${fmt(n.value)}` : ''}
             </text>}
           </g>
         )))}
