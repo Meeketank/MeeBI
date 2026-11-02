@@ -668,8 +668,11 @@ export async function runMacro(m: Pick<Macro, 'name' | 'code' | 'lang'>, opts: {
   }
   try {
     const { guardLoops, loopGuard, GUARD } = await import('./loopGuard');
-    const fn = new AsyncFunction('wb', 'sheet', 'ui', 'console', GUARD, `"use strict";\n${guardLoops(m.code)}`);
-    await fn(workbookApi(), active, ui, con, loopGuard());
+    // the browser's stores of saved workbooks are hidden from macros by name (a macro has no reason to
+    // read other workbooks); this is a speed bump, not a sandbox, as the trust panel says
+    const HIDDEN = ['localStorage', 'sessionStorage', 'indexedDB', 'caches'];
+    const fn = new AsyncFunction('wb', 'sheet', 'ui', 'console', GUARD, ...HIDDEN, `"use strict";\n${guardLoops(m.code)}`);
+    await fn(workbookApi(), active, ui, con, loopGuard(), ...HIDDEN.map(() => undefined));
     // collapse everything the macro did into one undo step
     const now = useStore.getState();
     if (now.wb !== startWb) useStore.setState({ undoStack: [...startUndo, { wb: startWb, label: `Macro ${m.name}` }], redoStack: [] });

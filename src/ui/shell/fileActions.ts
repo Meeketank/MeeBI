@@ -15,7 +15,7 @@ import { exportXlsx, exportCsvReport, downloadBlob, structToA1 } from '../../io/
 import { exportXls } from '../../io/xlsxExtras';
 import { desktop } from '../../desktop';
 import { sampleWorkbook } from '../../io/sample';
-import { markFromFile, activeContent, useTrust } from '../../security/trust';
+import { markFromFile, activeContent, useTrust, syncTrust } from '../../security/trust';
 import { askPassword, askConfirm } from '../ask';
 import { buildPowerBiProject } from '../../io/powerbi';
 import { makeZip } from '../../io/zip';
@@ -150,6 +150,8 @@ export async function openFile(file: File) {
     if (big) { ui.setLoading({ done: 0.92, stage: `Setting up ${res.sheets.length > 1 ? `${res.sheets.length} sheets` : 'the sheet'}` }); await nextFrame(); }
     const base = createWorkbook(file.name.replace(/\.[^.]+$/, ''));
     const wb = mergeImport(base, res, true);
+    // an Excel or CSV file can carry web pictures (=IMAGE) and links too: they wait until it is trusted
+    markFromFile(wb);
     const previous = s.started ? { id: s.wb.id, name: s.wb.name } : null;
     // the open workbook is written to this device first, so opening a file never loses it
     if (previous) await s.flushSave();
@@ -216,6 +218,12 @@ export async function importIntoWorkbook(file?: File) {
     const before = s.wb.sheets.length;
     s.commit(`Import ${f.name}`, wb => mergeImport(wb, res, false));
     const added = useStore.getState().wb.sheets.slice(before);
+    // sheets from a file with web pictures (=IMAGE): the workbook waits for trust before loading them
+    if (added.some(sh => sh.rows.some(r => r?.some(v => typeof v === 'string' && /^=.*\bIMAGE\s*\(/i.test(v) && !/\bIMAGE\s*\(\s*"data:/i.test(v))))) {
+      const now = useStore.getState().wb;
+      markFromFile(now);
+      syncTrust(now);
+    }
     if (added[0]) s.setActiveSheet(added[0].id);
     ui.setLoading(null);
     s.toast(`Imported ${added.length} sheet${added.length > 1 ? 's' : ''} from ${f.name}.`, 'success');

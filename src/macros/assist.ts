@@ -5,14 +5,15 @@
 
 export interface AssistSheet { name: string; columns: string[] }
 
-// The person can turn the helper off (Trust & security): then nothing leaves the device.
-const OFF_KEY = 'meebi.assist.off';
-/** May sentences the built-in reader can't follow be sent to the helper? On unless turned off. */
+// The helper is off until the person turns it on (Trust & security): until then nothing leaves
+// the device, as the rest of MeeBI promises. Sheet and column names can be sensitive themselves.
+const ON_KEY = 'meebi.assist.on';
+/** May sentences the built-in reader can't follow be sent to the helper? Only after the person said yes. */
 export function assistAllowed(): boolean {
-  try { return localStorage.getItem(OFF_KEY) !== '1'; } catch { return true; }
+  try { return localStorage.getItem(ON_KEY) === '1'; } catch { return false; }
 }
 export function setAssistAllowed(on: boolean) {
-  try { if (on) localStorage.removeItem(OFF_KEY); else localStorage.setItem(OFF_KEY, '1'); } catch { /* this visit only */ }
+  try { if (on) localStorage.setItem(ON_KEY, '1'); else localStorage.removeItem(ON_KEY); localStorage.removeItem('meebi.assist.off'); } catch { /* this visit only */ }
 }
 
 export const ASSIST_LIMITS = { sentence: 600, sheets: 12, columns: 40, name: 40, lines: 20 };
