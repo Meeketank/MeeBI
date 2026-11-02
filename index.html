@@ -7,7 +7,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
     <meta name="color-scheme" content="light" />
     <title>MeeBI by Meeket Tank | Free AI analytics, spreadsheets and BI reports</title>
-    <meta name="description" content="MeeBI by Meeket Tank is a free AI analytics app: spreadsheets, pivots, data models, DAX, dashboards and reports in one place. Ask questions about your data in plain English. Works offline in the browser, on iPhone and on Windows." />
+    <meta name="description" content="Free AI analytics app by Meeket Tank: spreadsheets, pivots, DAX, dashboards and reports in one place. Ask your data questions in plain English, even offline." />
     <meta name="keywords" content="MeeBI, Meeket Tank, Meeket, analytics AI, AI data analysis, business intelligence, BI tool, spreadsheet, Excel alternative, Power BI alternative, Tableau alternative, Google Sheets alternative, dashboards, pivot tables, DAX, data model, offline analytics" />
     <meta name="author" content="Meeket Tank" />
     <meta name="application-name" content="MeeBI" />
@@ -20,15 +20,17 @@
     <meta property="og:title" content="MeeBI by Meeket Tank | Free AI analytics, spreadsheets and BI reports" />
     <meta property="og:description" content="Spreadsheets, pivots, data models, dashboards and reports in one free app. Ask your data questions in plain English." />
     <meta property="og:url" content="https://meebi.meeket.in/" />
-    <meta property="og:image" content="https://meebi.meeket.in/icon-512.png" />
-    <meta property="og:image:width" content="512" />
-    <meta property="og:image:height" content="512" />
-    <meta property="og:image:alt" content="MeeBI logo" />
+    <meta property="og:image" content="https://meebi.meeket.in/og-image.png" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="MeeBI: free AI analytics, spreadsheets and BI reports" />
     <meta property="og:locale" content="en_US" />
-    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="MeeBI by Meeket Tank | Free AI analytics" />
     <meta name="twitter:description" content="Spreadsheets, pivots, data models, dashboards and reports in one free app. Ask your data questions in plain English." />
-    <meta name="twitter:image" content="https://meebi.meeket.in/icon-512.png" />
+    <meta name="twitter:image" content="https://meebi.meeket.in/og-image.png" />
+    <meta name="twitter:image:alt" content="MeeBI: free AI analytics, spreadsheets and BI reports" />
 
     <link rel="icon" href="./icon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="./icon-192.png" />
@@ -52,7 +54,8 @@
             "name": "Meeket Tank",
             "alternateName": ["Meeket", "MeeketTank"],
             "url": "https://meebi.meeket.in/",
-            "logo": "https://meebi.meeket.in/icon-512.png"
+            "logo": "https://meebi.meeket.in/icon-512.png",
+            "sameAs": ["https://github.com/Meeketank/MeeBI"]
           },
           {
             "@type": "WebSite",
@@ -60,18 +63,36 @@
             "name": "MeeBI",
             "alternateName": "MeeBI by Meeket Tank",
             "url": "https://meebi.meeket.in/",
+            "inLanguage": "en",
             "publisher": { "@id": "https://meebi.meeket.in/#org" }
           },
           {
+            "@type": "WebPage",
+            "@id": "https://meebi.meeket.in/#page",
+            "url": "https://meebi.meeket.in/",
+            "name": "MeeBI by Meeket Tank | Free AI analytics, spreadsheets and BI reports",
+            "inLanguage": "en",
+            "isPartOf": { "@id": "https://meebi.meeket.in/#site" },
+            "about": { "@id": "https://meebi.meeket.in/#app" },
+            "primaryImageOfPage": "https://meebi.meeket.in/og-image.png"
+          },
+          {
             "@type": "SoftwareApplication",
+            "@id": "https://meebi.meeket.in/#app",
             "name": "MeeBI",
+            "alternateName": "MeeBI by Meeket Tank",
             "url": "https://meebi.meeket.in/",
             "applicationCategory": "BusinessApplication",
             "applicationSubCategory": "Business intelligence and data analytics",
             "operatingSystem": "Web, Windows, iOS, Android",
             "description": "Free AI analytics app with spreadsheets, pivots, data models, DAX measures, dashboards and reports. Ask questions about your data in plain English, offline.",
-            "image": "https://meebi.meeket.in/icon-512.png",
-            "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+            "image": "https://meebi.meeket.in/og-image.png",
+            "screenshot": "https://meebi.meeket.in/og-image.png",
+            "softwareVersion": "2.0.0",
+            "isAccessibleForFree": true,
+            "downloadUrl": "https://github.com/Meeketank/MeeBI-desktop/releases/latest",
+            "installUrl": "https://meebi.meeket.in/",
+            "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD", "availability": "https://schema.org/InStock" },
             "publisher": { "@id": "https://meebi.meeket.in/#org" },
             "featureList": [
               "Spreadsheet with Excel formulas and .xlsx import and export",
@@ -246,6 +267,18 @@
           font-weight: 600;
           transition: color 0.15s ease;
         }
+        .meebi-links {
+          display: flex;
+          flex-wrap: wrap;
+          justify-content: center;
+          gap: 6px 14px;
+          margin-top: 18px;
+          padding-top: 14px;
+          border-top: 1px solid #e2e8f0;
+          font-size: 12px;
+        }
+        .meebi-links a { color: #64748b; text-decoration: none; }
+        .meebi-links a:hover { color: #1d4ed8; text-decoration: underline; }
         .meebi-foot a:hover {
           color: #1d4ed8;
           text-decoration: underline;
@@ -286,8 +319,21 @@
 
           <div class="meebi-foot">
             <span>Preparing offline analytics workspace…</span>
-            <a href="./about">What is MeeBI? →</a>
+            <a href="/about">What is MeeBI? →</a>
           </div>
+
+          <!-- plain links so search engines can reach every feature page without running the app -->
+          <nav class="meebi-links" aria-label="MeeBI features">
+            <a href="/features">All features</a>
+            <a href="/features/ask-your-data">Ask your data in English</a>
+            <a href="/features/free-spreadsheet">Free spreadsheet</a>
+            <a href="/features/business-intelligence">Data model and DAX</a>
+            <a href="/features/dashboards">Automatic dashboards</a>
+            <a href="/features/big-data">Millions of rows</a>
+            <a href="/features/offline-private">Offline and private</a>
+            <a href="/features/finance-and-modelling">Finance tools</a>
+            <a href="/features/python-and-sql">Python and SQL</a>
+          </nav>
         </main>
       </div>
     </div>

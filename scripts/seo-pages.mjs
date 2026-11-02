@@ -1,0 +1,388 @@
+// Builds the plain HTML pages that search engines read: a features hub at /features and one
+// page per topic at /features/<slug>, plus sitemap.xml. They are static files with real text,
+// headings, links and structured data, so a crawler does not need to run the app's JavaScript.
+//
+// Run `npm run seo` after changing the pages below. A test checks the files in public/ match.
+
+import { writeFileSync, mkdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export const SITE = 'https://meebi.meeket.in';
+export const LASTMOD = '2026-11-02';
+const OG_IMAGE = `${SITE}/og-image.png`;
+
+/** Each topic page. Text describes what the app does today; keep it accurate. */
+export const PAGES = [
+  {
+    slug: 'ask-your-data',
+    nav: 'Ask your data in English',
+    title: 'Ask your data in plain English | AI data analysis | MeeBI',
+    description: 'Type a question about any spreadsheet or CSV in plain English and MeeBI answers in words, with the chart, pivot or table behind it. Free, private and offline.',
+    h1: 'Ask your data questions in plain English',
+    lead: 'Open a spreadsheet or CSV, type a question the way you would ask a colleague, and MeeBI works out which columns you mean, does the maths and explains the answer. No formulas, no query language, and your data stays on your device.',
+    sections: [
+      ['Questions you can ask', [
+        'Which region lost the most money last year?',
+        'Who are the top 10 customers by sales, and what share of revenue do they bring?',
+        'How many orders were returned in each category?',
+        'Show sales by month as a line chart.',
+        'Is discount related to profit?',
+      ], 'list'],
+      ['Answers you can check', 'Every answer shows the numbers it used: the columns it picked, the filter it applied and the table or chart that backs it up. When a question could mean two things, MeeBI asks which column or date you meant instead of guessing.'],
+      ['Works on any dataset', 'Sales, HR, finance, healthcare or survey data: MeeBI reads the column names and values to understand what each column holds, so you do not have to set up a model first.'],
+      ['Private by design', 'The language engine runs inside the app. Questions and data are not sent to a cloud AI service, and it keeps working with no internet connection.'],
+    ],
+    faq: [
+      ['Do I need to know formulas or SQL to ask questions?', 'No. Type the question in everyday English. MeeBI turns it into the calculation for you and shows the result.'],
+      ['Is my data sent to an AI service?', 'No. MeeBI answers questions on your own device and does not upload your sheet data.'],
+    ],
+  },
+  {
+    slug: 'free-spreadsheet',
+    nav: 'Free spreadsheet app',
+    title: 'Free spreadsheet app with Excel formulas | MeeBI',
+    description: 'A free spreadsheet with hundreds of Excel functions, XLOOKUP, dynamic arrays, pivots and .xlsx import and export. Runs offline in the browser and on Windows.',
+    h1: 'A free spreadsheet that speaks Excel',
+    lead: 'MeeBI is a full spreadsheet: write formulas, format cells, build pivots and charts, and open or save Excel files. It is free, runs in your browser or as a Windows app, and keeps working offline.',
+    sections: [
+      ['Formulas you already know', 'Hundreds of Excel functions including XLOOKUP, FILTER, SORT, UNIQUE, GROUPBY, PIVOTBY, LET and LAMBDA, with dynamic arrays that spill into neighbouring cells. Not sure which function you need? Describe it in words and MeeBI writes the formula.'],
+      ['Everyday spreadsheet tools', [
+        'Conditional formatting, data validation and cell styles',
+        'Find and replace, freeze panes, comments and named ranges',
+        'Flash Fill, sparklines, Goal Seek and data tables',
+        'Sort and filter millions of rows without freezing',
+      ], 'list'],
+      ['Open and save Excel files', 'Import .xlsx, .xlsm, .xls, .ods, .csv and .tsv files. Formulas, formats, merges, validation and hidden sheets come across, and you can save back to .xlsx.'],
+      ['More than a grid', 'The same workbook holds a data model, DAX measures, interactive report pages and automatic dashboards, so you do not have to copy data into a second tool.'],
+    ],
+    faq: [
+      ['Can MeeBI open my Excel files?', 'Yes. MeeBI opens .xlsx, .xlsm, .xls, .ods, .csv and .tsv files and saves back to .xlsx with live formulas.'],
+      ['Is the spreadsheet really free?', 'Yes. MeeBI is free to use in the browser, on iPhone and iPad, and on Windows.'],
+    ],
+  },
+  {
+    slug: 'business-intelligence',
+    nav: 'Data model, DAX and reports',
+    title: 'Free BI: data model, DAX and report pages | MeeBI',
+    description: 'Relate tables, write DAX measures or describe them in words, and build report pages with slicers and drill down. Free BI that runs offline on your device.',
+    h1: 'Business intelligence without the subscription',
+    lead: 'MeeBI gives you the tools of a BI suite in the same workbook as your spreadsheet: a data model with relationships, DAX measures, and interactive report pages. It is free and runs on your own device.',
+    sections: [
+      ['Data model', 'Drag between columns to relate tables, see the model as a diagram, and add a calendar table in one step. MeeBI can suggest relationships by reading your column names and values.'],
+      ['DAX measures', 'Write measures with CALCULATE, FILTER, time intelligence such as TOTALYTD and SAMEPERIODLASTYEAR, VAR and RETURN, and calculation groups. Or describe the measure in English and MeeBI writes the DAX for you. Quick measures and what-if parameters are built in.'],
+      ['Interactive report pages', [
+        'Bar, line, area, scatter, pie, map, waterfall, gauge, matrix and more',
+        'Slicers, cross-filtering, drill down and tooltips',
+        'Table calculations such as running total and percent of total',
+        'Export to PDF, Word or a Power BI project',
+      ], 'list'],
+    ],
+    faq: [
+      ['Does MeeBI support DAX?', 'Yes. MeeBI has its own DAX engine with measures, time intelligence and calculation groups, and can write DAX from a plain English description.'],
+      ['Can I move my work to Power BI?', 'Yes. MeeBI can export a Power BI project with your tables, relationships and measures.'],
+    ],
+  },
+  {
+    slug: 'dashboards',
+    nav: 'Automatic dashboards',
+    title: 'Automatic dashboards and charts from any spreadsheet | MeeBI',
+    description: 'Turn a spreadsheet into an interactive dashboard in one click. MeeBI picks the charts, KPI cards and slicers, finds trends and outliers. Edit any of it.',
+    h1: 'Dashboards that build themselves',
+    lead: 'Load your data and press one button. MeeBI cleans it, picks the charts that fit your columns, adds KPI cards and slicers, and writes a short summary of what stands out. Then you can change anything.',
+    sections: [
+      ['One click, a full first draft', 'The Do Everything button cleans the table, builds up to three dashboard pages, adds pivot tables and writes insights about top performers, changes and outliers.'],
+      ['Charts for every question', 'Bar, column, line, area, combo, scatter, bubble, pie, donut, treemap, funnel, waterfall, gauge, heatmap, map, box plot, histogram and Gantt charts, with percent labels, themes and small multiples.'],
+      ['Explore by clicking', 'Click a bar to filter every other visual, keep or exclude points, drill from year to month, and add running totals or percent of total without writing a formula.'],
+      ['Share it', 'Print a clean report, or export it as PDF or Word. Charts can also be copied as images.'],
+    ],
+    faq: [
+      ['Do I have to choose the charts myself?', 'No. MeeBI recommends charts from the types of your columns, and you can change or add any of them.'],
+      ['Can I export a dashboard?', 'Yes. Dashboards export to PDF and Word, and print with page headers and footers.'],
+    ],
+  },
+  {
+    slug: 'big-data',
+    nav: 'Millions of rows',
+    title: 'Analyse CSV and Excel files with millions of rows | MeeBI',
+    description: 'Open CSV files with millions of rows, then sort, filter, pivot and ask questions without freezing. A fast SQL engine runs in the app, on your device.',
+    h1: 'Big files, no waiting',
+    lead: 'Spreadsheets usually stop at about a million rows. MeeBI opens far bigger CSV and Excel files, and you can still sort, filter, pivot, chart and ask questions about them, all on your own computer.',
+    sections: [
+      ['A database inside the app', 'Large tables are handled by DuckDB, a fast analytical SQL engine that runs inside the browser through WebAssembly. Grouping and filtering millions of rows takes seconds.'],
+      ['Get and shape data', 'Load files, whole folders, web pages, databases and REST APIs, then clean them with recorded query steps you can edit, turn off or reorder. Refresh All runs every step again on new data.'],
+      ['SQL, DAX or Python when you want it', 'Write SQL against your sheets, run Python with pandas and NumPy offline, or let MeeBI write the query from a sentence.'],
+    ],
+    faq: [
+      ['How many rows can MeeBI handle?', 'MeeBI has been tested with files of tens of millions of rows. The limit depends on your device memory, not a fixed row cap.'],
+      ['Are my big files uploaded?', 'No. Files are read and processed on your own device.'],
+    ],
+  },
+  {
+    slug: 'offline-private',
+    nav: 'Offline and private',
+    title: 'Private, offline data analysis on your device | MeeBI',
+    description: 'MeeBI analyses spreadsheets on your own computer or phone and works with no internet. Your data is not uploaded, and workbooks can be password encrypted.',
+    h1: 'Your data stays on your device',
+    lead: 'Most AI analytics tools upload your files to a server. MeeBI does the work on your own computer, phone or tablet, so sensitive numbers stay with you, and it keeps working on a plane or with no signal.',
+    sections: [
+      ['Works offline', 'Install MeeBI from the browser, add it to an iPhone or iPad home screen, or install the Windows desktop app. After the first visit it opens and works with no connection.'],
+      ['Nothing uploaded', 'Spreadsheets, CSV files and questions are processed locally. MeeBI does not send your sheet data to a cloud AI service.'],
+      ['Password encryption', 'Save a workbook, backup or formula file with a password and it is encrypted with AES-256-GCM. Without the password nobody can read it, MeeBI included.'],
+    ],
+    faq: [
+      ['Does MeeBI work without the internet?', 'Yes. Once loaded or installed, MeeBI opens and works offline.'],
+      ['Can I protect a workbook with a password?', 'Yes. Use File, Save copy with a password, and the workbook is encrypted with AES-256-GCM.'],
+    ],
+  },
+  {
+    slug: 'finance-and-modelling',
+    nav: 'Finance and modelling',
+    title: 'Financial modelling: DCF, Solver and scenarios | MeeBI',
+    description: 'Build DCF, three statement and loan models from templates, then use Goal Seek, Solver, scenarios, data tables, forecasts and formula tracing. Free and offline.',
+    h1: 'Financial modelling, built in',
+    lead: 'MeeBI includes the tools analysts reach for every day: model templates, what-if analysis, optimisation and forecasting, all in the same workbook as your data and reports.',
+    sections: [
+      ['Templates to start from', 'Blank DCF, three statement, loan and budget templates with the structure already laid out, ready for your numbers.'],
+      ['What-if analysis', [
+        'Goal Seek to find the input that hits a target',
+        'Solver for optimisation with constraints, including linear programming',
+        'Scenarios and one or two variable data tables',
+        'Forecast sheets for time series',
+      ], 'list'],
+      ['Check your model', 'Trace precedents and dependents, evaluate a formula step by step, and circle invalid data so mistakes are easy to find.'],
+    ],
+    faq: [
+      ['Does MeeBI have a Solver?', 'Yes. MeeBI includes Goal Seek and a Solver for optimisation problems with constraints.'],
+      ['Can I build a DCF model in MeeBI?', 'Yes. Start from the DCF template or build your own with Excel style formulas.'],
+    ],
+  },
+  {
+    slug: 'python-and-sql',
+    nav: 'Python, SQL and DAX studio',
+    title: 'Run Python, SQL and DAX on your spreadsheet, offline | MeeBI',
+    description: 'Write Python with pandas, SQL or DAX against your sheets, or describe what you want in English and MeeBI writes the code. Runs offline in the browser.',
+    h1: 'Python, SQL and DAX in one place',
+    lead: 'When a formula is not enough, open the code studio. Write Python with pandas and NumPy, SQL, or DAX against the tables in your workbook, and send the result back to a sheet.',
+    sections: [
+      ['Python, offline', 'Python runs inside the app through Pyodide, with pandas, NumPy and more. Nothing to install and no server to connect to.'],
+      ['SQL on your sheets', 'Every sheet can be queried as a table with SQL, powered by DuckDB, so joins and group bys over big files are quick.'],
+      ['Describe it in English', 'Type what you want, such as "running total of sales by month", and MeeBI writes the Python, SQL or DAX for you to run or change.'],
+    ],
+    faq: [
+      ['Do I need to install Python?', 'No. Python runs inside MeeBI in the browser and on Windows.'],
+      ['Can MeeBI write SQL for me?', 'Yes. Describe the result in English and MeeBI writes the SQL query.'],
+    ],
+  },
+];
+
+const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+// JSON inside a <script> tag must not be able to close the tag
+const ld = obj => JSON.stringify(obj, null, 2).replace(/</g, '\\u003c');
+
+const ORG = { '@type': 'Organization', '@id': `${SITE}/#org`, name: 'Meeket Tank', url: `${SITE}/`, logo: `${SITE}/icon-512.png` };
+
+const STYLE = `
+    :root { --bg: #ffffff; --text: #334155; --head: #0f172a; --muted: #64748b; --accent: #2563eb; --card: #f8fafc; --line: #e2e8f0; }
+    @media (prefers-color-scheme: dark) { :root { --bg: #0b1120; --text: #cbd5e1; --head: #f1f5f9; --muted: #94a3b8; --accent: #60a5fa; --card: #111827; --line: #1f2937; } }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; }
+    .wrap { max-width: 860px; margin: 0 auto; padding: 0 16px; }
+    header.site { border-bottom: 1px solid var(--line); }
+    header.site .wrap { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 14px; padding-bottom: 14px; flex-wrap: wrap; }
+    .brand { display: flex; align-items: center; gap: 10px; color: var(--head); text-decoration: none; font-weight: 700; font-size: 18px; }
+    .brand span { font-weight: 400; color: var(--muted); }
+    header.site nav { display: flex; gap: 16px; font-size: 15px; }
+    main { padding-top: 32px; padding-bottom: 48px; }
+    .crumbs { font-size: 14px; color: var(--muted); margin: 0 0 16px; padding: 0; list-style: none; display: flex; gap: 6px; flex-wrap: wrap; }
+    .crumbs li + li::before { content: "/"; margin-right: 6px; }
+    h1 { color: var(--head); font-size: 34px; line-height: 1.2; margin: 0 0 12px; }
+    h2 { color: var(--head); font-size: 22px; margin: 36px 0 10px; }
+    h3 { color: var(--head); font-size: 17px; margin: 0 0 4px; }
+    p { margin: 0 0 12px; }
+    ul { margin: 0 0 12px; padding-left: 22px; }
+    .lead { font-size: 18px; }
+    .cta { display: inline-block; margin: 12px 0 0; padding: 12px 22px; background: var(--accent); color: #fff; border-radius: 8px; text-decoration: none; font-weight: 600; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; padding: 0; list-style: none; }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+    .card a { text-decoration: none; }
+    .card p { color: var(--muted); font-size: 15px; margin: 0; }
+    a { color: var(--accent); }
+    details { border-bottom: 1px solid var(--line); padding: 10px 0; }
+    summary { cursor: pointer; color: var(--head); font-weight: 600; }
+    footer.site { border-top: 1px solid var(--line); color: var(--muted); font-size: 14px; padding: 24px 0 40px; }
+    footer.site ul { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 8px 16px; }`;
+
+function layout({ path, title, description, body, jsonLd }) {
+  const url = `${SITE}${path}`;
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${esc(title)}</title>
+  <meta name="description" content="${esc(description)}" />
+  <meta name="robots" content="index, follow, max-image-preview:large" />
+  <meta name="author" content="Meeket Tank" />
+  <link rel="canonical" href="${url}" />
+  <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="/icon-192.png" />
+  <meta name="theme-color" content="#2563eb" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="MeeBI by Meeket Tank" />
+  <meta property="og:title" content="${esc(title)}" />
+  <meta property="og:description" content="${esc(description)}" />
+  <meta property="og:url" content="${url}" />
+  <meta property="og:image" content="${OG_IMAGE}" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="MeeBI: free AI analytics, spreadsheets and BI reports" />
+  <meta property="og:locale" content="en_US" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="${esc(title)}" />
+  <meta name="twitter:description" content="${esc(description)}" />
+  <meta name="twitter:image" content="${OG_IMAGE}" />
+  <script type="application/ld+json">
+${ld({ '@context': 'https://schema.org', '@graph': jsonLd })}
+  </script>
+  <style>${STYLE}
+  </style>
+</head>
+<body>
+  <header class="site">
+    <div class="wrap">
+      <a class="brand" href="/"><img src="/icon.svg" alt="" width="32" height="32" />MeeBI <span>by Meeket Tank</span></a>
+      <nav aria-label="Main">
+        <a href="/features">Features</a>
+        <a href="/about">About</a>
+        <a href="/">Open the app</a>
+      </nav>
+    </div>
+  </header>
+${body}
+  <footer class="site">
+    <div class="wrap">
+      <nav aria-label="All features">
+        <ul>
+${PAGES.map(p => `          <li><a href="/features/${p.slug}">${esc(p.nav)}</a></li>`).join('\n')}
+        </ul>
+      </nav>
+      <p>MeeBI by Meeket Tank. Free AI analytics, spreadsheets and business intelligence in one app.</p>
+    </div>
+  </footer>
+</body>
+</html>
+`;
+}
+
+const crumbsLd = items => ({
+  '@type': 'BreadcrumbList',
+  itemListElement: items.map(([name, path], i) => ({ '@type': 'ListItem', position: i + 1, name, item: `${SITE}${path}` })),
+});
+
+function topicPage(p) {
+  const path = `/features/${p.slug}`;
+  const sections = p.sections.map(([h, content, kind]) => {
+    const inner = kind === 'list'
+      ? `<ul>\n${content.map(li => `          <li>${esc(li)}</li>`).join('\n')}\n        </ul>`
+      : `<p>${esc(content)}</p>`;
+    return `      <section>\n        <h2>${esc(h)}</h2>\n        ${inner}\n      </section>`;
+  }).join('\n');
+  const faq = p.faq.map(([q, a]) => `        <details>\n          <summary>${esc(q)}</summary>\n          <p>${esc(a)}</p>\n        </details>`).join('\n');
+  const related = PAGES.filter(o => o.slug !== p.slug).slice(0, 4);
+  const body = `  <main class="wrap">
+    <nav aria-label="Breadcrumb"><ol class="crumbs"><li><a href="/">MeeBI</a></li><li><a href="/features">Features</a></li><li aria-current="page">${esc(p.nav)}</li></ol></nav>
+    <article>
+      <h1>${esc(p.h1)}</h1>
+      <p class="lead">${esc(p.lead)}</p>
+      <a class="cta" href="/">Try MeeBI free</a>
+${sections}
+      <section>
+        <h2>Common questions</h2>
+${faq}
+      </section>
+    </article>
+    <section>
+      <h2>More of what MeeBI does</h2>
+      <ul class="grid">
+${related.map(o => `        <li class="card"><a href="/features/${o.slug}"><h3>${esc(o.nav)}</h3></a><p>${esc(o.description)}</p></li>`).join('\n')}
+      </ul>
+    </section>
+    <a class="cta" href="/">Open MeeBI, it is free</a>
+  </main>`;
+  return layout({
+    path,
+    title: p.title,
+    description: p.description,
+    body,
+    jsonLd: [
+      ORG,
+      { '@type': 'WebPage', '@id': `${SITE}${path}#page`, url: `${SITE}${path}`, name: p.title, description: p.description, inLanguage: 'en', isPartOf: { '@id': `${SITE}/#site` }, about: { '@id': `${SITE}/#app` }, dateModified: LASTMOD },
+      crumbsLd([['MeeBI', '/'], ['Features', '/features'], [p.nav, path]]),
+      { '@type': 'FAQPage', mainEntity: p.faq.map(([q, a]) => ({ '@type': 'Question', name: q, acceptedAnswer: { '@type': 'Answer', text: a } })) },
+    ],
+  });
+}
+
+function hubPage() {
+  const path = '/features';
+  const title = 'MeeBI features: AI analytics, spreadsheets, BI and dashboards';
+  const description = 'Everything MeeBI does in one free app: ask questions in English, spreadsheets, DAX, automatic dashboards, big files, Python, SQL and finance tools. Offline.';
+  const body = `  <main class="wrap">
+    <nav aria-label="Breadcrumb"><ol class="crumbs"><li><a href="/">MeeBI</a></li><li aria-current="page">Features</li></ol></nav>
+    <h1>Everything MeeBI does, free</h1>
+    <p class="lead">MeeBI joins a spreadsheet, a BI suite and an AI analyst in one app that runs on your own device. Pick a topic to see what it can do.</p>
+    <ul class="grid">
+${PAGES.map(p => `      <li class="card"><a href="/features/${p.slug}"><h2 style="font-size:18px;margin:0 0 6px">${esc(p.nav)}</h2></a><p>${esc(p.description)}</p></li>`).join('\n')}
+    </ul>
+    <a class="cta" href="/">Open MeeBI</a>
+  </main>`;
+  return layout({
+    path,
+    title,
+    description,
+    body,
+    jsonLd: [
+      ORG,
+      { '@type': 'CollectionPage', '@id': `${SITE}${path}#page`, url: `${SITE}${path}`, name: title, description, inLanguage: 'en', isPartOf: { '@id': `${SITE}/#site` }, dateModified: LASTMOD },
+      crumbsLd([['MeeBI', '/'], ['Features', path]]),
+      { '@type': 'ItemList', itemListElement: PAGES.map((p, i) => ({ '@type': 'ListItem', position: i + 1, name: p.nav, url: `${SITE}/features/${p.slug}` })) },
+    ],
+  });
+}
+
+function sitemap() {
+  const urls = [
+    ['/', 'weekly', '1.0'],
+    ['/about', 'monthly', '0.8'],
+    ['/features', 'monthly', '0.9'],
+    ...PAGES.map(p => [`/features/${p.slug}`, 'monthly', '0.7']),
+  ];
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+${urls.map(([path, freq, pri]) => `  <url>
+    <loc>${SITE}${path}</loc>
+    <lastmod>${LASTMOD}</lastmod>
+    <changefreq>${freq}</changefreq>
+    <priority>${pri}</priority>
+  </url>`).join('\n')}
+</urlset>
+`;
+}
+
+/** Every generated file, keyed by its path inside public/. */
+export function buildSeoFiles() {
+  const files = { 'features.html': hubPage(), 'sitemap.xml': sitemap() };
+  for (const p of PAGES) files[`features/${p.slug}.html`] = topicPage(p);
+  return files;
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  const pub = join(dirname(fileURLToPath(import.meta.url)), '..', 'public');
+  for (const [rel, text] of Object.entries(buildSeoFiles())) {
+    const out = join(pub, rel);
+    mkdirSync(dirname(out), { recursive: true });
+    writeFileSync(out, text);
+  }
+  console.log('SEO pages written');
+}
