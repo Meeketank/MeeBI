@@ -12,6 +12,7 @@
     "seo": "node scripts/seo-pages.mjs",
     "test:combined": "bash scripts/test-combined.sh",
     "train:language": "node scripts/train_language.js",
+    "train:ask": "vite-node scripts/train-ask.ts",
     "app": "tauri dev",
     "dist:win": "tauri build",
     "build:kernels": "cargo build --release --manifest-path kernels/csv/Cargo.toml --target wasm32-unknown-unknown && cp kernels/csv/target/wasm32-unknown-unknown/release/meebi_csv_kernel.wasm src/io/wasm/csv-kernel.wasm",

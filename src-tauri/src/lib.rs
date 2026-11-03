@@ -12,6 +12,7 @@
 // - data connectors: databases, plain HTTP and folders for Get data (see `data/`)
 // - a place for other native features: see `native.rs`
 
+mod ai;
 mod data;
 mod files;
 mod native;
@@ -142,6 +143,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState { inbox: Mutex::new(Inbox::default()), closing: Mutex::new(false) })
         .manage(updates::UpdateState::default())
+        .manage(ai::AiState::default())
         .invoke_handler(tauri::generate_handler![
             page_ready,
             close_now,
@@ -162,6 +164,9 @@ pub fn run() {
             data::http_fetch,
             data::folder_pick,
             data::folder_read,
+            ai::ai_status,
+            ai::ai_install,
+            ai::ai_plan,
         ])
         .setup(|app| {
             let handle = app.handle().clone();
@@ -175,6 +180,9 @@ pub fn run() {
                 }
                 windows_shell::build_jump_list(APP_ID);
             }
+
+            // offline Q&A: see what is set up, and start the quiet download when that was the choice
+            ai::on_start(&handle);
 
             // never keep the window hidden for long, even if the page fails to report in
             let h = handle.clone();

@@ -44,3 +44,6 @@ language_trainer/
 
 # Rust kernels build output
 kernels/*/target/
+
+# Fine-tuning data written by npm run train:ask -- --jsonl
+training/

@@ -10,7 +10,7 @@
    ],
    "plan": {
     "version": 1,
-    "understood": "A stacked column chart counting rows in each {c2}, split by owner education.",
+    "understood": "A stacked column chart counting rows in each {c2}, split by {c1}.",
     "steps": [
      {
       "kind": "chart",
@@ -24,7 +24,7 @@
          "agg": "count"
         }
        ],
-       "title": "Owner education by {c2}",
+       "title": "{c1} by {c2}",
        "series": "{c1}"
       }
      }
@@ -73,8 +73,8 @@
    "learnedAt": "2026-11-03T00:00:00.000Z"
   },
   {
-   "id": "o5w3gq",
-   "pattern": "make dashboard showing how much sales in which {c1} of country and {c2} done",
+   "id": "dnfkbu",
+   "pattern": "make dashboard showing how much sales in which {c1} of country and {c2}",
    "slots": [
     "text",
     "text"
@@ -155,8 +155,290 @@
    "learnedAt": "2026-11-03T00:00:00.000Z"
   },
   {
-   "id": "9l37sn",
-   "pattern": "make heatmap showing {c1} and {c2} by {c3} and {c4}",
+   "id": "1b08b77",
+   "pattern": "make bar chart of {c1} by {c2}",
+   "slots": [
+    "number",
+    "text"
+   ],
+   "plan": {
+    "version": 1,
+    "understood": "A bar chart of total {c1} in each {c2}, largest first.",
+    "steps": [
+     {
+      "kind": "chart",
+      "chart": {
+       "type": "bar",
+       "x": [
+        "{c2}"
+       ],
+       "values": [
+        {
+         "column": "{c1}",
+         "agg": "sum"
+        }
+       ],
+       "title": "{c1} by {c2}",
+       "sort": "desc"
+      }
+     }
+    ]
+   },
+   "schema": "kzt1y",
+   "source": "seed",
+   "learnedAt": "2026-11-03T00:00:00.000Z"
+  },
+  {
+   "id": "1bj0u1o",
+   "pattern": "make column chart of {c1} by {c2}",
+   "slots": [
+    "number",
+    "text"
+   ],
+   "plan": {
+    "version": 1,
+    "understood": "A column chart of total {c1} in each {c2}.",
+    "steps": [
+     {
+      "kind": "chart",
+      "chart": {
+       "type": "column",
+       "x": [
+        "{c2}"
+       ],
+       "values": [
+        {
+         "column": "{c1}",
+         "agg": "sum"
+        }
+       ],
+       "title": "{c1} by {c2}",
+       "sort": "desc"
+      }
+     }
+    ]
+   },
+   "schema": "kzt1y",
+   "source": "seed",
+   "learnedAt": "2026-11-03T00:00:00.000Z"
+  },
+  {
+   "id": "1p2f036",
+   "pattern": "make pie chart of {c1} by {c2}",
+   "slots": [
+    "number",
+    "text"
+   ],
+   "plan": {
+    "version": 1,
+    "understood": "A pie chart of each {c2}'s share of total {c1}.",
+    "steps": [
+     {
+      "kind": "chart",
+      "chart": {
+       "type": "pie",
+       "x": [
+        "{c2}"
+       ],
+       "values": [
+        {
+         "column": "{c1}",
+         "agg": "sum"
+        }
+       ],
+       "title": "{c1} by {c2}"
+      }
+     }
+    ]
+   },
+   "schema": "kzt1y",
+   "source": "seed",
+   "learnedAt": "2026-11-03T00:00:00.000Z"
+  },
+  {
+   "id": "1n83bxw",
+   "pattern": "make donut chart of {c1} by {c2}",
+   "slots": [
+    "number",
+    "text"
+   ],
+   "plan": {
+    "version": 1,
+    "understood": "A donut chart of each {c2}'s share of total {c1}.",
+    "steps": [
+     {
+      "kind": "chart",
+      "chart": {
+       "type": "donut",
+       "x": [
+        "{c2}"
+       ],
+       "values": [
+        {
+         "column": "{c1}",
+         "agg": "sum"
+        }
+       ],
+       "title": "{c1} by {c2}"
+      }
+     }
+    ]
+   },
+   "schema": "kzt1y",
+   "source": "seed",
+   "learnedAt": "2026-11-03T00:00:00.000Z"
+  },
+  {
+   "id": "14o6o9w",
+   "pattern": "make line chart of {c1} by month",
+   "slots": [
+    "number"
+   ],
+   "plan": {
+    "version": 1,
+    "understood": "A line chart of total {c1} for each month of Order Date.",
+    "steps": [
+     {
+      "kind": "chart",
+      "chart": {
+       "type": "line",
+       "x": [
+        "Order Date"
+       ],
+       "values": [
+        {
+         "column": "{c1}",
+         "agg": "sum"
+        }
+       ],
+       "title": "{c1} by month",
+       "dateLevel": "yearMonth"
+      }
+     }
+    ]
+   },
+   "fixed": [
+    {
+     "name": "Order Date",
+     "type": "date"
+    }
+   ],
+   "schema": "kzt1y",
+   "source": "seed",
+   "learnedAt": "2026-11-03T00:00:00.000Z"
+  },
+  {
+   "id": "irvzy6",
+   "pattern": "show {c1} trend by year",
+   "slots": [
+    "number"
+   ],
+   "plan": {
+    "version": 1,
+    "understood": "A line chart of total {c1} for each year of Order Date.",
+    "steps": [
+     {
+      "kind": "chart",
+      "chart": {
+       "type": "line",
+       "x": [
+        "Order Date"
+       ],
+       "values": [
+        {
+         "column": "{c1}",
+         "agg": "sum"
+        }
+       ],
+       "title": "{c1} by year",
+       "dateLevel": "year"
+      }
+     }
+    ]
+   },
+   "fixed": [
+    {
+     "name": "Order Date",
+     "type": "date"
+    }
+   ],
+   "schema": "kzt1y",
+   "source": "seed",
+   "learnedAt": "2026-11-03T00:00:00.000Z"
+  },
+  {
+   "id": "68nwnx",
+   "pattern": "make stacked column chart of {c1} by {c2} and {c3}",
+   "slots": [
+    "number",
+    "text",
+    "text"
+   ],
+   "plan": {
+    "version": 1,
+    "understood": "A stacked column chart of total {c1} in each {c2}, split by {c3}.",
+    "steps": [
+     {
+      "kind": "chart",
+      "chart": {
+       "type": "stackedColumn",
+       "x": [
+        "{c2}"
+       ],
+       "values": [
+        {
+         "column": "{c1}",
+         "agg": "sum"
+        }
+       ],
+       "title": "{c1} by {c2} and {c3}",
+       "series": "{c3}"
+      }
+     }
+    ]
+   },
+   "schema": "kzt1y",
+   "source": "seed",
+   "learnedAt": "2026-11-03T00:00:00.000Z"
+  },
+  {
+   "id": "1eche24",
+   "pattern": "make heatmap of {c1} by {c2} and {c3}",
+   "slots": [
+    "number",
+    "text",
+    "text"
+   ],
+   "plan": {
+    "version": 1,
+    "understood": "A heat map of total {c1} with {c2} down the side and {c3} across.",
+    "steps": [
+     {
+      "kind": "chart",
+      "chart": {
+       "type": "heatmap",
+       "x": [
+        "{c2}"
+       ],
+       "values": [
+        {
+         "column": "{c1}",
+         "agg": "sum"
+        }
+       ],
+       "title": "{c1} by {c2} and {c3}",
+       "series": "{c3}"
+      }
+     }
+    ]
+   },
+   "schema": "kzt1y",
+   "source": "seed",
+   "learnedAt": "2026-11-03T00:00:00.000Z"
+  },
+  {
+   "id": "hyugbv",
+   "pattern": "make heatmap of {c1} and {c2} by {c3} and {c4}",
    "slots": [
     "number",
     "number",
@@ -165,7 +447,7 @@
    ],
    "plan": {
     "version": 1,
-    "understood": "Heatmaps of total {c1} and total {c2} with {c3} down the side and {c4} across.",
+    "understood": "Heat maps of total {c1} and total {c2} with {c3} down the side and {c4} across.",
     "steps": [
      {
       "kind": "chart",
@@ -203,7 +485,685 @@
      }
     ]
    },
-   "schema": "1w2jlfn",
+   "schema": "kzt1y",
+   "source": "seed",
+   "learnedAt": "2026-11-03T00:00:00.000Z"
+  },
+  {
+   "id": "z3x248",
+   "pattern": "make scatter chart of {c1} and {c2} by {c3}",
+   "slots": [
+    "number",
+    "number",
+    "text"
+   ],
+   "plan": {
+    "version": 1,
+    "understood": "A scatter chart with one point per {c3}: total {c1} across, total {c2} up.",
+    "steps": [
+     {
+      "kind": "chart",
+      "chart": {
+       "type": "scatter",
+       "x": [
+        "{c3}"
+       ],
+       "values": [
+        {
+         "column": "{c1}",
+         "agg": "sum"
+        },
+        {
+         "column": "{c2}",
+         "agg": "sum"
+        }
+       ],
+       "title": "{c1} and {c2} by {c3}"
+      }
+     }
+    ]
+   },
+   "schema": "kzt1y",
+   "source": "seed",
+   "learnedAt": "2026-11-03T00:00:00.000Z"
+  },
+  {
+   "id": "jpi996",
+   "pattern": "make treemap of {c1} by {c2}",
+   "slots": [
+    "number",
+    "text"
+   ],
+   "plan": {
+    "version": 1,
+    "understood": "A treemap of total {c1} in each {c2}.",
+    "steps": [
+     {
+      "kind": "chart",
+      "chart": {
+       "type": "treemap",
+       "x": [
+        "{c2}"
+       ],
+       "values": [
+        {
+         "column": "{c1}",
+         "agg": "sum"
+        }
+       ],
+       "title": "{c1} by {c2}"
+      }
+     }
+    ]
+   },
+   "schema": "kzt1y",
+   "source": "seed",
+   "learnedAt": "2026-11-03T00:00:00.000Z"
+  },
+  {
+   "id": "17dh23u",
+   "pattern": "compare {c1} and {c2} by {c3}",
+   "slots": [
+    "number",
+    "number",
+    "text"
+   ],
+   "plan": {
+    "version": 1,
+    "understood": "A column chart of total {c1} and total {c2} side by side for each {c3}.",
+    "steps": [
+     {
+      "kind": "chart",
+      "chart": {
+       "type": "column",
+       "x": [
+        "{c3}"
+       ],
+       "values": [
+        {
+         "column": "{c1}",
+         "agg": "sum"
+        },
+        {
+         "column": "{c2}",
+         "agg": "sum"
+        }
+       ],
+       "title": "{c1} and {c2} by {c3}",
+       "sort": "desc"
+      }
+     }
+    ]
+   },
+   "schema": "kzt1y",
+   "source": "seed",
+   "learnedAt": "2026-11-03T00:00:00.000Z"
+  },
+  {
+   "id": "1doha3z",
+   "pattern": "top 5 {c1} by {c2}",
+   "slots": [
+    "text",
+    "number"
+   ],
+   "plan": {
+    "version": 1,
+    "understood": "A bar chart of the 5 {c1} with the highest total {c2}.",
+    "steps": [
+     {
+      "kind": "chart",
+      "chart": {
+       "type": "bar",
+       "x": [
+        "{c1}"
+       ],
+       "values": [
+        {
+         "column": "{c2}",
+         "agg": "sum"
+        }
+       ],
+       "title": "Top 5 {c1} by {c2}",
+       "sort": "desc",
+       "top": 5
+      }
+     }
+    ]
+   },
+   "schema": "kzt1y",
+   "source": "seed",
+   "learnedAt": "2026-11-03T00:00:00.000Z"
+  },
+  {
+   "id": "1ladqjj",
+   "pattern": "make kpi card of total {c1}",
+   "slots": [
+    "number"
+   ],
+   "plan": {
+    "version": 1,
+    "understood": "A card showing total {c1}.",
+    "steps": [
+     {
+      "kind": "chart",
+      "chart": {
+       "type": "card",
+       "x": [],
+       "values": [
+        {
+         "column": "{c1}",
+         "agg": "sum"
+        }
+       ],
+       "title": "Total {c1}"
+      }
+     }
+    ]
+   },
+   "schema": "kzt1y",
+   "source": "seed",
+   "learnedAt": "2026-11-03T00:00:00.000Z"
+  },
+  {
+   "id": "1ll91fm",
+   "pattern": "make {c1} chart by {c2} where {c3} is {v1}",
+   "slots": [
+    "number",
+    "text",
+    "text"
+   ],
+   "plan": {
+    "version": 1,
+    "understood": "A column chart of total {c1} in each {c2}, for {c3} {v1} only.",
+    "steps": [
+     {
+      "kind": "chart",
+      "chart": {
+       "type": "column",
+       "x": [
+        "{c2}"
+       ],
+       "values": [
+        {
+         "column": "{c1}",
+         "agg": "sum"
+        }
+       ],
+       "title": "{c1} by {c2} ({v1})",
+       "filters": [
+        {
+         "column": "{c3}",
+         "op": "eq",
+         "value": "{v1}"
+        }
+       ],
+       "sort": "desc"
+      }
+     }
+    ]
+   },
+   "schema": "kzt1y",
+   "source": "seed",
+   "learnedAt": "2026-11-03T00:00:00.000Z"
+  },
+  {
+   "id": "11354yj",
+   "pattern": "which {c1} has highest {c2}",
+   "slots": [
+    "text",
+    "number"
+   ],
+   "plan": {
+    "version": 1,
+    "understood": "The {c1} with the highest total {c2}.",
+    "steps": [
+     {
+      "kind": "answer",
+      "text": "{f1.top} has the highest {c2}, at {f1.topValue} ({f1.topShare} of the total). {f1.second} is next at {f1.secondValue}, and {f1.bottom} is lowest at {f1.bottomValue}.",
+      "figures": [
+       {
+        "id": "f1",
+        "value": {
+         "column": "{c2}",
+         "agg": "sum"
+        },
+        "by": [
+         "{c1}"
+        ]
+       }
+      ],
+      "chart": {
+       "type": "bar",
+       "x": [
+        "{c1}"
+       ],
+       "values": [
+        {
+         "column": "{c2}",
+         "agg": "sum"
+        }
+       ],
+       "title": "{c2} by {c1}",
+       "sort": "desc"
+      }
+     }
+    ]
+   },
+   "schema": "kzt1y",
+   "source": "seed",
+   "learnedAt": "2026-11-03T00:00:00.000Z"
+  },
+  {
+   "id": "ihsz4o",
+   "pattern": "which {c1} has highest average {c2}",
+   "slots": [
+    "text",
+    "number"
+   ],
+   "plan": {
+    "version": 1,
+    "understood": "The {c1} with the highest average {c2}.",
+    "steps": [
+     {
+      "kind": "answer",
+      "text": "{f1.top} has the highest average {c2}, at {f1.topValue}, ahead of {f1.second} by {f1.gap}. All of them: {f1.list}.",
+      "figures": [
+       {
+        "id": "f1",
+        "value": {
+         "column": "{c2}",
+         "agg": "avg"
+        },
+        "by": [
+         "{c1}"
+        ]
+       }
+      ],
+      "chart": {
+       "type": "bar",
+       "x": [
+        "{c1}"
+       ],
+       "values": [
+        {
+         "column": "{c2}",
+         "agg": "avg"
+        }
+       ],
+       "title": "Average {c2} by {c1}",
+       "sort": "desc"
+      }
+     }
+    ]
+   },
+   "schema": "kzt1y",
+   "source": "seed",
+   "learnedAt": "2026-11-03T00:00:00.000Z"
+  },
+  {
+   "id": "hwpcup",
+   "pattern": "which {c1} has lowest {c2}",
+   "slots": [
+    "text",
+    "number"
+   ],
+   "plan": {
+    "version": 1,
+    "understood": "The {c1} with the lowest total {c2}.",
+    "steps": [
+     {
+      "kind": "answer",
+      "text": "{f1.bottom} has the lowest {c2}, at {f1.bottomValue} ({f1.bottomShare} of the total). {f1.top} is highest at {f1.topValue}.",
+      "figures": [
+       {
+        "id": "f1",
+        "value": {
+         "column": "{c2}",
+         "agg": "sum"
+        },
+        "by": [
+         "{c1}"
+        ]
+       }
+      ],
+      "chart": {
+       "type": "bar",
+       "x": [
+        "{c1}"
+       ],
+       "values": [
+        {
+         "column": "{c2}",
+         "agg": "sum"
+        }
+       ],
+       "title": "{c2} by {c1}",
+       "sort": "asc"
+      }
+     }
+    ]
+   },
+   "schema": "kzt1y",
+   "source": "seed",
+   "learnedAt": "2026-11-03T00:00:00.000Z"
+  },
+  {
+   "id": "4xgnse",
+   "pattern": "what is total {c1}",
+   "slots": [
+    "number"
+   ],
+   "plan": {
+    "version": 1,
+    "understood": "Total {c1} over all rows.",
+    "steps": [
+     {
+      "kind": "answer",
+      "text": "Total {c1} come to {f1.total}.",
+      "figures": [
+       {
+        "id": "f1",
+        "value": {
+         "column": "{c1}",
+         "agg": "sum"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "schema": "kzt1y",
+   "source": "seed",
+   "learnedAt": "2026-11-03T00:00:00.000Z"
+  },
+  {
+   "id": "16d9zib",
+   "pattern": "what is average {c1} in each {c2}",
+   "slots": [
+    "number",
+    "text"
+   ],
+   "plan": {
+    "version": 1,
+    "understood": "Average {c1} for each {c2}.",
+    "steps": [
+     {
+      "kind": "answer",
+      "text": "Average {c1} by {c2}: {f1.list}. {f1.top} is highest.",
+      "figures": [
+       {
+        "id": "f1",
+        "value": {
+         "column": "{c1}",
+         "agg": "avg"
+        },
+        "by": [
+         "{c2}"
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "schema": "kzt1y",
+   "source": "seed",
+   "learnedAt": "2026-11-03T00:00:00.000Z"
+  },
+  {
+   "id": "18peah6",
+   "pattern": "how many orders are there in each {c1}",
+   "slots": [
+    "text"
+   ],
+   "plan": {
+    "version": 1,
+    "understood": "The number of rows for each {c1}.",
+    "steps": [
+     {
+      "kind": "answer",
+      "text": "Orders by {c1}: {f1.list}. {f1.top} has the most, with {f1.topValue}.",
+      "figures": [
+       {
+        "id": "f1",
+        "value": {
+         "agg": "count"
+        },
+        "by": [
+         "{c1}"
+        ]
+       }
+      ],
+      "chart": {
+       "type": "column",
+       "x": [
+        "{c1}"
+       ],
+       "values": [
+        {
+         "agg": "count"
+        }
+       ],
+       "title": "Orders by {c1}",
+       "sort": "desc"
+      }
+     }
+    ]
+   },
+   "schema": "kzt1y",
+   "source": "seed",
+   "learnedAt": "2026-11-03T00:00:00.000Z"
+  },
+  {
+   "id": "1m0wswt",
+   "pattern": "how many {c1} are there",
+   "slots": [
+    "text"
+   ],
+   "plan": {
+    "version": 1,
+    "understood": "The number of different {c1} values.",
+    "steps": [
+     {
+      "kind": "answer",
+      "text": "There are {f1.value} different {c1} values.",
+      "figures": [
+       {
+        "id": "f1",
+        "value": {
+         "column": "{c1}",
+         "agg": "countDistinct"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "schema": "kzt1y",
+   "source": "seed",
+   "learnedAt": "2026-11-03T00:00:00.000Z"
+  },
+  {
+   "id": "pm7gm2",
+   "pattern": "what is total {c1} where {c2} is {v1}",
+   "slots": [
+    "number",
+    "text"
+   ],
+   "plan": {
+    "version": 1,
+    "understood": "Total {c1} for {c2} {v1}.",
+    "steps": [
+     {
+      "kind": "answer",
+      "text": "{c1} where {c2} is {v1} come to {f1.total}.",
+      "figures": [
+       {
+        "id": "f1",
+        "value": {
+         "column": "{c1}",
+         "agg": "sum"
+        },
+        "filters": [
+         {
+          "column": "{c2}",
+          "op": "eq",
+          "value": "{v1}"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "schema": "kzt1y",
+   "source": "seed",
+   "learnedAt": "2026-11-03T00:00:00.000Z"
+  },
+  {
+   "id": "15h0srw",
+   "pattern": "remove duplicates then sort by {c1} descending",
+   "slots": [
+    "number"
+   ],
+   "plan": {
+    "version": 1,
+    "understood": "Two edits to the sheet: remove duplicate rows, then sort by {c1}, largest first.",
+    "steps": [
+     {
+      "kind": "sheet",
+      "command": "remove duplicates"
+     },
+     {
+      "kind": "sheet",
+      "command": "sort by {c1} descending"
+     }
+    ]
+   },
+   "schema": "kzt1y",
+   "source": "seed",
+   "learnedAt": "2026-11-03T00:00:00.000Z"
+  },
+  {
+   "id": "1ucgyxm",
+   "pattern": "delete rows where {c1} is empty",
+   "slots": [
+    "number"
+   ],
+   "plan": {
+    "version": 1,
+    "understood": "Delete the rows with no {c1}.",
+    "steps": [
+     {
+      "kind": "sheet",
+      "command": "delete rows where {c1} is empty"
+     }
+    ]
+   },
+   "schema": "kzt1y",
+   "source": "seed",
+   "learnedAt": "2026-11-03T00:00:00.000Z"
+  },
+  {
+   "id": "gqyv5m",
+   "pattern": "highlight rows where {c1} is {v1} in yellow",
+   "slots": [
+    "text"
+   ],
+   "plan": {
+    "version": 1,
+    "understood": "Highlight the rows where {c1} is {v1} in yellow.",
+    "steps": [
+     {
+      "kind": "sheet",
+      "command": "highlight rows where {c1} is \"{v1}\" in yellow"
+     }
+    ]
+   },
+   "schema": "kzt1y",
+   "source": "seed",
+   "learnedAt": "2026-11-03T00:00:00.000Z"
+  },
+  {
+   "id": "g4znyu",
+   "pattern": "make header bold and freeze top row",
+   "slots": [],
+   "plan": {
+    "version": 1,
+    "understood": "Two edits to the sheet: a bold header row, then freeze the top row.",
+    "steps": [
+     {
+      "kind": "sheet",
+      "command": "make the header bold"
+     },
+     {
+      "kind": "sheet",
+      "command": "freeze the top row"
+     }
+    ]
+   },
+   "schema": "kzt1y",
+   "source": "seed",
+   "learnedAt": "2026-11-03T00:00:00.000Z"
+  },
+  {
+   "id": "1unamsb",
+   "pattern": "rename table to {v1}",
+   "slots": [],
+   "plan": {
+    "version": 1,
+    "understood": "Rename the table to {v1}.",
+    "steps": [
+     {
+      "kind": "renameTable",
+      "to": "{v1}"
+     }
+    ]
+   },
+   "schema": "kzt1y",
+   "source": "seed",
+   "learnedAt": "2026-11-03T00:00:00.000Z"
+  },
+  {
+   "id": "1ofvfk6",
+   "pattern": "rename {c1} to {v1}",
+   "slots": [
+    "number"
+   ],
+   "plan": {
+    "version": 1,
+    "understood": "Rename the column {c1} to {v1}.",
+    "steps": [
+     {
+      "kind": "renameColumn",
+      "table": "Sheet1",
+      "from": "{c1}",
+      "to": "{v1}"
+     }
+    ]
+   },
+   "schema": "kzt1y",
+   "source": "seed",
+   "learnedAt": "2026-11-03T00:00:00.000Z"
+  },
+  {
+   "id": "j9qg70",
+   "pattern": "rename {c1} to {v1}",
+   "slots": [
+    "text"
+   ],
+   "plan": {
+    "version": 1,
+    "understood": "Rename the column {c1} to {v1}.",
+    "steps": [
+     {
+      "kind": "renameColumn",
+      "table": "Sheet1",
+      "from": "{c1}",
+      "to": "{v1}"
+     }
+    ]
+   },
+   "schema": "kzt1y",
    "source": "seed",
    "learnedAt": "2026-11-03T00:00:00.000Z"
   },
@@ -218,7 +1178,7 @@
    ],
    "plan": {
     "version": 1,
-    "understood": "A stacked column chart of owner education by {c2}, a bar chart of annual sales by {c4}, then the table renamed to {v1}.",
+    "understood": "A stacked column chart of {c1} by {c2}, a bar chart of {c3} by {c4}, then the table renamed to {v1}.",
     "steps": [
      {
       "kind": "chart",
@@ -259,188 +1219,7 @@
      }
     ]
    },
-   "schema": "1w2jlfn",
-   "source": "seed",
-   "learnedAt": "2026-11-03T00:00:00.000Z"
-  },
-  {
-   "id": "1eche24",
-   "pattern": "make heatmap of {c1} by {c2} and {c3}",
-   "slots": [
-    "number",
-    "text",
-    "text"
-   ],
-   "plan": {
-    "version": 1,
-    "understood": "A heatmap of total {c1} with {c2} down the side and {c3} across.",
-    "steps": [
-     {
-      "kind": "chart",
-      "chart": {
-       "type": "heatmap",
-       "x": [
-        "{c2}"
-       ],
-       "values": [
-        {
-         "column": "{c1}",
-         "agg": "sum"
-        }
-       ],
-       "title": "{c1} by {c2} and {c3}",
-       "series": "{c3}"
-      }
-     }
-    ]
-   },
-   "schema": "17cnccx",
-   "source": "seed",
-   "learnedAt": "2026-11-03T00:00:00.000Z"
-  },
-  {
-   "id": "1b08b77",
-   "pattern": "make bar chart of {c1} by {c2}",
-   "slots": [
-    "number",
-    "text"
-   ],
-   "plan": {
-    "version": 1,
-    "understood": "A bar chart of total {c1} by {c2}.",
-    "steps": [
-     {
-      "kind": "chart",
-      "chart": {
-       "type": "bar",
-       "x": [
-        "{c2}"
-       ],
-       "values": [
-        {
-         "column": "{c1}",
-         "agg": "sum"
-        }
-       ],
-       "title": "{c1} by {c2}",
-       "sort": "desc"
-      }
-     }
-    ]
-   },
-   "schema": "17cnccx",
-   "source": "seed",
-   "learnedAt": "2026-11-03T00:00:00.000Z"
-  },
-  {
-   "id": "1p2f036",
-   "pattern": "make pie chart of {c1} by {c2}",
-   "slots": [
-    "number",
-    "text"
-   ],
-   "plan": {
-    "version": 1,
-    "understood": "A pie chart of total {c1} by {c2}.",
-    "steps": [
-     {
-      "kind": "chart",
-      "chart": {
-       "type": "pie",
-       "x": [
-        "{c2}"
-       ],
-       "values": [
-        {
-         "column": "{c1}",
-         "agg": "sum"
-        }
-       ],
-       "title": "{c1} by {c2}"
-      }
-     }
-    ]
-   },
-   "schema": "17cnccx",
-   "source": "seed",
-   "learnedAt": "2026-11-03T00:00:00.000Z"
-  },
-  {
-   "id": "14o6o9w",
-   "pattern": "make line chart of {c1} by month",
-   "slots": [
-    "number"
-   ],
-   "plan": {
-    "version": 1,
-    "understood": "A line chart of total {c1} by month.",
-    "steps": [
-     {
-      "kind": "chart",
-      "chart": {
-       "type": "line",
-       "x": [
-        "Order Date"
-       ],
-       "values": [
-        {
-         "column": "{c1}",
-         "agg": "sum"
-        }
-       ],
-       "title": "{c1} by month",
-       "dateLevel": "yearMonth"
-      }
-     }
-    ]
-   },
-   "fixed": [
-    {
-     "name": "Order Date",
-     "type": "date"
-    }
-   ],
-   "schema": "17cnccx",
-   "source": "seed",
-   "learnedAt": "2026-11-03T00:00:00.000Z"
-  },
-  {
-   "id": "1unamsb",
-   "pattern": "rename table to {v1}",
-   "slots": [],
-   "plan": {
-    "version": 1,
-    "understood": "Rename the table to {v1}.",
-    "steps": [
-     {
-      "kind": "renameTable",
-      "to": "{v1}"
-     }
-    ]
-   },
-   "schema": "17cnccx",
-   "source": "seed",
-   "learnedAt": "2026-11-03T00:00:00.000Z"
-  },
-  {
-   "id": "1ofvfk6",
-   "pattern": "rename {c1} to {v1}",
-   "slots": [
-    "number"
-   ],
-   "plan": {
-    "version": 1,
-    "understood": "Rename the column {c1} to {v1}.",
-    "steps": [
-     {
-      "kind": "renameColumn",
-      "table": "Orders",
-      "from": "{c1}",
-      "to": "{v1}"
-     }
-    ]
-   },
-   "schema": "17cnccx",
+   "schema": "kzt1y",
    "source": "seed",
    "learnedAt": "2026-11-03T00:00:00.000Z"
   },
@@ -498,7 +1277,8 @@
           "agg": "sum"
          }
         ],
-        "title": "{c1} and {c2} by {c3}"
+        "title": "{c1} and {c2} by {c3}",
+        "sort": "desc"
        },
        {
         "type": "bar",
@@ -515,13 +1295,28 @@
           "agg": "sum"
          }
         ],
-        "title": "{c1} and {c2} by {c4}"
+        "title": "{c1} and {c2} by {c4}",
+        "sort": "desc"
+       },
+       {
+        "type": "heatmap",
+        "x": [
+         "{c3}"
+        ],
+        "values": [
+         {
+          "column": "{c1}",
+          "agg": "sum"
+         }
+        ],
+        "title": "{c1} by {c3} and {c4}",
+        "series": "{c4}"
        }
       ]
      }
     ]
    },
-   "schema": "17cnccx",
+   "schema": "kzt1y",
    "source": "seed",
    "learnedAt": "2026-11-03T00:00:00.000Z"
   }

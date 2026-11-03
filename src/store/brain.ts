@@ -11,9 +11,12 @@ import type { FieldRef, Value, VisualFilter } from '../engine/types';
 import { isError } from '../engine/types';
 import { dateToSerial } from '../engine/values';
 import { normalizePlan, describeStep, trimSchema, columnFinder, type BrainPlan, type BrainSchema, type PlanChart, type SchemaColumn } from '../engine/brain/plan';
-import { lookup, mergeEntries, toEntry, validEntry, type Corpus, type LearnedEntry } from '../engine/brain/learn';
+import { lookup, mergeEntries, similarEntries, toEntry, validEntry, type Corpus, type LearnedEntry } from '../engine/brain/learn';
 import { fillAnswer, type FigureResult } from '../engine/brain/fill';
 import type { PlanFigure } from '../engine/brain/plan';
+import { offlineReady, offlinePlan } from './offlineAi';
+import { buildPlanPrompt, parsePlanReply, trimExtra, type PromptExtra } from '../engine/brain/prompt';
+import { verifyPlan, checkScore, feedbackFor, type PlanCheck } from '../engine/brain/verify';
 import seed from '../learning/ask-corpus.json';
 
 const st = () => useStore.getState();
@@ -103,14 +106,22 @@ const online = () => typeof fetch === 'function' && typeof location !== 'undefin
 
 // ── understanding a request ──────────────────────────────────────────────────
 
-export type BrainStage = 'memory' | 'gemini' | 'building' | 'checking';
-export interface Understood { plan: BrainPlan; source: 'learned' | 'gemini'; entry?: LearnedEntry; problems: string[] }
+export type BrainStage = 'memory' | 'local' | 'gemini' | 'verifying' | 'retry' | 'building' | 'checking';
+export interface Understood {
+  plan: BrainPlan;
+  source: 'learned' | 'gemini' | 'offline';
+  entry?: LearnedEntry;
+  /** what had to be dropped to fit the data */
+  problems: string[];
+  /** MeeBI's check of the plan against the request (empty when it passed) */
+  check: PlanCheck;
+}
 
 /** Ask Gemini (through /api/plan, which holds the key) for a plan. Null on any failure. */
-export async function askPlanner(request: string, schema: BrainSchema, timeoutMs = 20_000): Promise<{ plan: unknown } | { error: string } | null> {
+export async function askPlanner(request: string, schema: BrainSchema, timeoutMs = 20_000, extra: PromptExtra = {}): Promise<{ plan: unknown } | { error: string } | null> {
   if (!online()) return null;
   try {
-    const res = await fetch('/api/plan', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ request: request.slice(0, 2000), schema }), signal: AbortSignal.timeout(timeoutMs) });
+    const res = await fetch('/api/plan', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ request: request.slice(0, 2000), schema, ...trimExtra(extra) }), signal: AbortSignal.timeout(timeoutMs) });
     if (!(res.headers.get('content-type') ?? '').includes('json')) return null;
     const j = await res.json() as { plan?: unknown; error?: string };
     if (j.plan) return { plan: j.plan };
@@ -118,26 +129,72 @@ export async function askPlanner(request: string, schema: BrainSchema, timeoutMs
   } catch { return null; }
 }
 
-/** What the request means: from memory first, then Gemini through the server (headings only). */
+/** Tries a planner gets for one request: the first, and one more with MeeBI's reasons when the check fails. */
+export const PLAN_TRIES = 2;
+
+type Planner = (extra: PromptExtra) => Promise<unknown | { error: string } | null>;
+
+/**
+ * Ask a planner, check its plan against the request, and when the check fails ask again with the
+ * reasons. The best plan is returned with its check; the caller decides what a failed check means.
+ */
+async function planChecked(request: string, schema: BrainSchema, ask: Planner, examples: [string, string][], onStage: (s: BrainStage) => void, source: Understood['source']): Promise<Understood | { error: string } | null> {
+  let best: Understood | null = null;
+  let feedback: string[] = [];
+  for (let i = 0; i < PLAN_TRIES; i++) {
+    if (i) onStage('retry');
+    const raw = await ask({ examples, ...(feedback.length ? { feedback } : {}) });
+    if (raw && typeof raw === 'object' && 'error' in raw && typeof (raw as { error: unknown }).error === 'string') { if (!best) return raw as { error: string }; break; }
+    const { plan, problems } = normalizePlan(raw, schema);
+    if (!plan) { feedback = ['the reply was not a plan MeeBI could read: answer with one JSON object in the shape shown, using only columns from the outline']; continue; }
+    onStage('verifying');
+    const check = verifyPlan(request, plan, schema);
+    const got: Understood = { plan, source, problems, check };
+    const worse = (a: Understood) => checkScore(a.check) * 2 + a.problems.length;
+    if (!best || worse(got) < worse(best)) best = got;
+    if (!check.block.length && !check.warn.length && !problems.length) break;
+    feedback = [...feedbackFor(check), ...problems.map(p => `MeeBI had to drop part of it: ${p}`)].slice(0, 8);
+  }
+  // only a plan that fits the data and passed every check is learned
+  if (best && best.plan.steps.length && !best.problems.length && !best.check.block.length && !best.check.warn.length) {
+    best.entry = remember(request, best.plan, schema, 'gemini') ?? undefined;
+  }
+  return best;
+}
+
+/** What the request means: from memory first, then the planner (on this computer, or Gemini through the server, headings only), checked by MeeBI. */
 export async function understand(request: string, onStage: (s: BrainStage) => void = () => undefined, opts: { useGemini?: boolean } = {}): Promise<Understood | { error: string } | null> {
   const schema = schemaFromWorkbook();
   if (!schema.tables.some(t => t.columns.length)) return null;
   onStage('memory');
   await fetchShared();
   const bad = new Set(readJson<string[]>(`${LOCAL}.bad`, []));
-  const hit = lookup(learnedEntries().filter(e => !bad.has(e.id)), request, schema);
-  if (hit) return { plan: hit.plan, source: 'learned', entry: hit.entry, problems: [] };
+  const known = learnedEntries().filter(e => !bad.has(e.id));
+  const hit = lookup(known, request, schema);
+  if (hit) {
+    // a remembered plan is checked too: one that fails the check is not reused for this request
+    const check = verifyPlan(request, hit.plan, schema);
+    if (!check.block.length) return { plan: hit.plan, source: 'learned', entry: hit.entry, problems: [], check };
+  }
   if (opts.useGemini === false) return null;
+  const examples = similarEntries(known, request, schema, 3);
+  // the desktop app reads it on this computer with its built-in model, from the same prompt
+  if (await offlineReady()) {
+    onStage('local');
+    return planChecked(request, schema, async extra => {
+      const text = await offlinePlan(buildPlanPrompt(request, schema, extra));
+      return text ? parsePlanReply(text) : null;
+    }, examples, onStage, 'offline');
+  }
   onStage('gemini');
-  const got = await askPlanner(request, schema);
-  if (!got) return null;
-  if ('error' in got) return got;
-  const { plan, problems } = normalizePlan(got.plan, schema);
-  if (!plan) return null;
-  // only a plan that fits the data cleanly is learned; one that needed fixing is used but not taught
-  const entry = plan.steps.length && !problems.length ? remember(request, plan, schema) ?? undefined : undefined;
-  return { plan, source: 'gemini', entry, problems };
+  return planChecked(request, schema, async extra => {
+    const got = await askPlanner(request, schema, 20_000, extra);
+    return got ? ('error' in got ? got : got.plan) : null;
+  }, examples, onStage, 'gemini');
 }
+
+/** Does the plan change the data (not only add visuals or answer)? Such a plan runs only once it passed the check. */
+export const changesData = (p: BrainPlan) => p.steps.some(s => s.kind === 'sheet' || s.kind === 'renameTable' || s.kind === 'renameColumn' || s.kind === 'measure');
 
 // ── carrying a plan out ──────────────────────────────────────────────────────
 
@@ -312,7 +369,7 @@ export interface PlanRun { reply: Reply; made: string; items: ExecItem[] }
 export type RunProgress = { done: number; total: number; label: string };
 
 /** Carry out every step of a plan in order, checking each one. */
-export async function runPlan(plan: BrainPlan, request: string, onProgress: (p: RunProgress) => void = () => undefined): Promise<PlanRun> {
+export async function runPlan(plan: BrainPlan, request: string, onProgress: (p: RunProgress) => void = () => undefined, check: PlanCheck = { block: [], warn: [] }): Promise<PlanRun> {
   const schema0 = schemaFromWorkbook();
   const items: ExecItem[] = [];
   const passed: string[] = [], failed: string[] = [], notChecked: string[] = [];
@@ -404,7 +461,12 @@ export async function runPlan(plan: BrainPlan, request: string, onProgress: (p: 
   const steps = plan.steps.map(describeStep);
   // a plain question is answered in its own words; a build says what was understood first
   const onlyAnswers = plan.steps.every(x => x.kind === 'answer' || x.kind === 'ask');
-  const text = (onlyAnswers && answers.length ? answers : [plan.understood || steps.join(' '), ...answers]).filter(Boolean).join('\n\n');
+  // a plan that did not pass MeeBI's check is never shown as a final answer: it says so first
+  const doubt = check.block.length ? `Please check this one: I'm not sure I read your request right (${check.block[0]}).` : '';
+  const text = [doubt, ...(onlyAnswers && answers.length ? answers : [plan.understood || steps.join(' '), ...answers])].filter(Boolean).join('\n\n');
+  failed.push(...check.block.map(x => `Plan check: ${x}`));
+  notChecked.push(...check.warn.map(x => `Plan check: ${x}`));
+  if (!check.block.length) passed.unshift('Plan check: the plan covers every part of the request, with the columns it names');
   const made = items.length ? [bad ? `Done in part: ${ok} item${ok === 1 ? '' : 's'} made and checked, ${bad} not made.` : `Done: ${ok} item${ok === 1 ? '' : 's'} made and checked.`, ...summariseItems(items)].join(' ') : '';
   const reply: Reply = {
     text,
@@ -412,7 +474,7 @@ export async function runPlan(plan: BrainPlan, request: string, onProgress: (p: 
     ...(shown ? { visual: shown } : {}),
     followUps: lastAnswer?.followUps ?? ['summarise this data', 'what drives the biggest number here?'],
     verification: { passed, failed, notChecked },
-    confidence: bad ? 0.6 : 0.95,
+    confidence: check.block.length ? 0.4 : bad || check.warn.length ? 0.6 : 0.95,
     evidence: [...(plan.understood ? [`Read as: ${plan.understood}`] : []), `Plan: ${steps.join(' ')}`, `Request: ${request}`, 'Every number and name in this answer was worked out from your data on this device; only column names were used to plan it.'],
   };
   return { reply, made, items };

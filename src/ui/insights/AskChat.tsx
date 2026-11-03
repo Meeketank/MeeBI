@@ -22,7 +22,10 @@ import { effectiveFilters, visualQueryInput } from '../report/visualData';
 import { runQuery } from '../../engine/query';
 import { AnalysisAnswer, LackingNote, AnswerChart, ResultGrid, ProofBox } from './AnalysisView';
 import { applyBuild, applyRename, summariseItems, type BuildResult } from '../../store/askBuild';
-import { understand, runPlan, readerMissed, forget, MULTI_STEP, MAKE_ASK, type BrainStage } from '../../store/brain';
+import { offlineStatus, startOfflineSetup, watchOfflineSetup, percent, useOfflineAi } from '../../store/offlineAi';
+import { isDesktop } from '../../desktop';
+import { understand, runPlan, readerMissed, forget, changesData, MULTI_STEP, MAKE_ASK, type BrainStage } from '../../store/brain';
+import { describeStep } from '../../engine/brain/plan';
 
 /** What a build did, from its checked outcomes: never "made" for something that failed or was only attempted. */
 function buildSummary(res: BuildResult): string {
@@ -40,7 +43,7 @@ import { PrepReportView, isPrepOutput } from '../data/PrepReportView';
 import { isWholeBriefText, runBrief, type BriefRunReport, type BriefProgress } from '../../store/briefRun';
 import { BriefReportView, BriefProgressBar } from './BriefReportView';
 
-interface Msg { id: number; question: string; reply: Reply | null; readAs?: string; made?: string; brief?: BriefRunReport; /** how the request was understood when the brain read it */ via?: 'learned' | 'gemini'; learnedId?: string }
+interface Msg { id: number; question: string; reply: Reply | null; readAs?: string; made?: string; brief?: BriefRunReport; /** how the request was understood when the brain read it */ via?: 'learned' | 'gemini' | 'offline'; learnedId?: string }
 
 /** A sentence that asks for something to be made, not just answered. */
 const MAKE = /^\s*(?:please\s+|can\s+you\s+|could\s+you\s+)?(?:make|create|build|add|insert|draw|put|plot|design|set\s+up|generate)\b|^\s*page\s*\d|\b(?:kpi\s+cards?|slicers?)\s*:|^\s*[-*•]?\s*(?:(?:clustered|stacked|100%)\s+)*(?:bar|column|line|area|pie|donut|(?:filled\s+)?map|table|matrix|scatter(?:\s+plot)?|combo|treemap|funnel|gauge|waterfall|ribbon|line\s+(?:and|&)\s+(?:clustered|stacked)\s+column)(?:\s+chart)?\s*:/i;
@@ -94,9 +97,21 @@ export function AskDialog({ onClose, initial }: { onClose: () => void; initial?:
     const asked = text.trim();
     if (!asked || busy) return;
     // offline: everything still works on this device; once a visit, say how to get better answers
-    if (!offlineNoted && typeof navigator !== 'undefined' && navigator.onLine === false) {
-      offlineNoted = true;
-      useStore.getState().toast('You are offline, so Ask uses MeeBI\'s built-in understanding. For better answers, connect to the internet. Your data is never shared either way.', 'info', undefined, 8000);
+    if (!offlineNoted) {
+      if (isDesktop()) {
+        // the desktop app reads requests with its own offline Q&A once it is set up
+        const st = await offlineStatus();
+        if (st && st.state !== 'ready') {
+          offlineNoted = true;
+          useStore.getState().toast(st.state === 'downloading' || st.state === 'verifying'
+            ? `Offline Q&A is being set up (${percent(st)}%). Until it is ready, Ask uses MeeBI's built-in understanding. Your data is never shared.`
+            : 'Ask is using MeeBI\'s built-in understanding. Offline Q&A will be set up in the background for better answers. Your data is never shared.', 'info', undefined, 8000);
+          if (st.state === 'absent' || st.state === 'failed') void startOfflineSetup().then(() => watchOfflineSetup());
+        }
+      } else if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        offlineNoted = true;
+        useStore.getState().toast('You are offline, so Ask uses MeeBI\'s built-in understanding. For better answers, connect to the internet. Your data is never shared either way.', 'info', undefined, 8000);
+      }
     }
     // "document this workbook", "download all formulas": the documentation download
     const docAsk = docRequest(asked);
@@ -198,9 +213,17 @@ export function AskDialog({ onClose, initial }: { onClose: () => void; initial?:
         if (u && 'plan' in u) {
           if (u.plan.clarify && !u.plan.steps.length) {
             reply = { text: u.plan.clarify, points: [], followUps: [], confidence: 0.4 };
+          } else if (u.check.block.length && changesData(u.plan)) {
+            // a plan that would change the data runs only once it passed MeeBI's check
+            reply = {
+              text: `I didn't change anything, because I couldn't confirm I read this right: ${u.check.block[0]}. Could you say it again, naming the columns? I read it as: ${u.plan.understood || u.plan.steps.map(describeStep).join(' ')}`,
+              points: u.plan.steps.map((x, i) => `Step ${i + 1}: ${describeStep(x)}`),
+              followUps: [], confidence: 0.3,
+              verification: { passed: [], failed: u.check.block.map(x => `Plan check: ${x}`), notChecked: [] },
+            };
           } else {
             setStage('building');
-            const done = await runPlan(u.plan, asked, p => setProgress(p));
+            const done = await runPlan(u.plan, asked, p => setProgress(p), u.check);
             reply = done.reply; brainMade = done.made;
             if (u.problems.length) reply.caveats = [...(reply.caveats ?? []), ...u.problems.map(x => `Left out: ${x}.`)];
           }
@@ -254,6 +277,7 @@ export function AskDialog({ onClose, initial }: { onClose: () => void; initial?:
         </div>
       ) : (
         <div className="flex h-[min(72vh,760px)] flex-col">
+          <OfflineSetupLine />
           {page && <div className="mb-2 flex items-center gap-1.5 text-xs text-slate-500"><LayoutDashboard className="h-3.5 w-3.5" />Looking at the page "{page.name}" too, so you can ask about its charts.</div>}
           <div className="min-h-0 flex-1 space-y-4 overflow-auto pr-1" aria-live="polite"
             // selected answer text can be copied but not dragged away: a text drag that another button interrupts never ends in some browsers
@@ -289,16 +313,31 @@ export function AskDialog({ onClose, initial }: { onClose: () => void; initial?:
   );
 }
 
+/** Desktop only: how far the offline Q&A setup has got, while it runs. */
+function OfflineSetupLine() {
+  const st = useOfflineAi(x => x.status);
+  if (!st || (st.state !== 'downloading' && st.state !== 'verifying')) return null;
+  return (
+    <div className="mb-2 flex items-center gap-2 text-xs text-slate-500" role="status">
+      <span className="h-1.5 w-24 overflow-hidden rounded-full bg-slate-200"><span className="block h-full bg-blue-500" style={{ width: `${percent(st)}%` }} /></span>
+      Offline Q&A is being set up ({percent(st)}%). Ask works meanwhile.
+    </div>
+  );
+}
+
 const STAGE_TEXT: Record<BrainStage, string> = {
   memory: 'Checking what MeeBI has learned before…',
+  local: 'Understanding your request on this computer…',
   gemini: 'Understanding your request (only the column names are read, never your data)…',
+  verifying: 'MeeBI is checking the plan matches what you asked…',
+  retry: 'The first plan missed part of your request. Reading it again…',
   building: 'Building it…',
   checking: 'Checking the results against your data…',
 };
 
 function BrainStageNote({ stage }: { stage: BrainStage }) {
-  const steps: BrainStage[] = ['memory', 'gemini', 'building'];
-  const at = steps.indexOf(stage);
+  const steps: BrainStage[] = ['memory', 'gemini', 'verifying', 'building'];
+  const at = steps.indexOf(stage === 'local' || stage === 'retry' ? 'gemini' : stage === 'checking' ? 'building' : stage);
   return (
     <div className="rounded-xl border border-blue-100 bg-blue-50/60 px-3 py-2 text-sm text-slate-700" role="status">
       <div className="flex items-center gap-2"><span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-blue-500 border-t-transparent" />{STAGE_TEXT[stage]}</div>
@@ -387,7 +426,7 @@ function Exchange({ m, onClose, onAsk }: { m: Msg; onClose: () => void; onAsk: (
     <div className="space-y-2">
       <div className="flex justify-end"><div className="max-w-[80%] rounded-2xl rounded-br-md bg-blue-600 px-3.5 py-2 text-sm text-white">{m.question}</div></div>
       {m.readAs && <p className="text-right text-[11px] text-slate-400">Read as: "{m.readAs}"</p>}
-      {m.via && <p className="text-right text-[11px] text-slate-400">{m.via === 'learned' ? 'Understood from what MeeBI learned before' : 'Understood by MeeBI\'s planner (only column names were read)'}{m.learnedId && <button type="button" className="ml-2 underline hover:text-slate-600" title="This was the wrong reading: don't reuse it" onClick={() => { forget(m.learnedId!); useStore.getState().toast('Forgotten. Ask it again and it will be worked out fresh.', 'info'); }}>wrong? forget it</button>}</p>}
+      {m.via && <p className="text-right text-[11px] text-slate-400">{m.via === 'learned' ? 'Understood from what MeeBI learned before' : m.via === 'offline' ? 'Understood on this computer (offline Q&A)' : 'Understood by MeeBI\'s planner (only column names were read)'}{m.learnedId && <button type="button" className="ml-2 underline hover:text-slate-600" title="This was the wrong reading: don't reuse it" onClick={() => { forget(m.learnedId!); useStore.getState().toast('Forgotten. Ask it again and it will be worked out fresh.', 'info'); }}>wrong? forget it</button>}</p>}
       <div className="flex gap-2">
         <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-blue-600 to-violet-600 text-white"><Sparkles className="h-3.5 w-3.5" /></span>
         <div className="min-w-0 flex-1 rounded-2xl rounded-tl-md border border-slate-200 bg-white px-4 py-3 text-sm leading-6 text-slate-800">

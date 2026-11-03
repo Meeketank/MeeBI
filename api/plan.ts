@@ -1,10 +1,10 @@
 // Ask's planner on the server (a Vercel function). Gemini reads the request and an outline of the
-// data (headings, types, row counts, a few short example values) and writes a JSON plan; MeeBI's
+// data (headings and types only) and writes a JSON plan; MeeBI's
 // engine in the browser carries the plan out and works out every number itself. The key lives only
 // here, in the GEMINI_API_KEY environment variable; the browser never sees it.
 
 import { allow, allowGlobal, sharedAllow, GLOBAL_PER_DAY } from './understand';
-import { buildPlanPrompt, parsePlanReply } from '../src/engine/brain/prompt';
+import { buildPlanPrompt, parsePlanReply, trimExtra } from '../src/engine/brain/prompt';
 import { normalizePlan, trimSchema, SCHEMA_LIMITS, type BrainSchema } from '../src/engine/brain/plan';
 
 export const config = { runtime: 'edge' };
@@ -37,12 +37,13 @@ export default async function handler(req: Request): Promise<Response> {
   const shared = await sharedAllow(ip, env);
   const ok = shared ?? (allow(ip) && allowGlobal(Date.now(), Number(env.ASSIST_DAILY_CAP) || GLOBAL_PER_DAY));
   if (!ok) return json({ plan: null, error: 'Too many requests for now. Try again in a minute.' }, 429);
-  let body: { request?: unknown; schema?: unknown };
+  let body: { request?: unknown; schema?: unknown; examples?: unknown; feedback?: unknown };
   try { body = await req.json(); } catch { return json({ error: 'bad request' }, 400); }
   const request = typeof body.request === 'string' ? body.request.slice(0, SCHEMA_LIMITS.request) : '';
   if (!request.trim()) return json({ plan: null });
   const schema = trimSchema((body.schema && typeof body.schema === 'object' ? body.schema : { tables: [] }) as BrainSchema);
-  const prompt = buildPlanPrompt(request, schema);
+  // learned examples (headings and request words only) and MeeBI's reasons for turning down the last plan
+  const prompt = buildPlanPrompt(request, schema, trimExtra({ examples: body.examples, feedback: body.feedback }));
   const models = env.GEMINI_MODEL ? [env.GEMINI_MODEL, ...PLAN_MODELS.filter(m => m !== env.GEMINI_MODEL)] : PLAN_MODELS;
   for (const model of models) {
     try {
