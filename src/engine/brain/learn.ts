@@ -1,0 +1,224 @@
+// What MeeBI has learned: each request it understood, with the plan that carried it out, kept so the
+// next request of the same kind is answered without asking Gemini again. Column names in the
+// request become slots ({c1}, {c2}) and words the user chose (a new name, a filter value) become
+// value slots ({v1}), so "make region chart with respect to industry" also serves "make city chart
+// with respect to segment" on other data. Entries come from three places, checked in this order:
+// what this device learned, what everyone learned (the shared file, and the open learning pull
+// request on GitHub), and the seed examples. Entries never hold data values from the sheet.
+
+import { normalizePlan, columnFinder, planColumns, schemaKey, type BrainPlan, type BrainSchema, type PlanChart, type PlanStep, type SchemaColumn } from './plan';
+
+export interface LearnedEntry {
+  /** a stable id for the pattern and its slot types */
+  id: string;
+  /** the request with column names and chosen words as slots, e.g. "make {c1} chart by {c2}" */
+  pattern: string;
+  /** the type of the column each {cN} slot stood for */
+  slots: SchemaColumn['type'][];
+  /** the plan, with "{cN}" and "{vN}" in place of the slot names and words */
+  plan: BrainPlan;
+  /** columns the plan uses that the request did not name (the planner worked them out); they must exist to reuse it */
+  fixed?: { name: string; type: SchemaColumn['type'] }[];
+  /** the data it was learned on (a key of its headings) */
+  schema: string;
+  source: 'gemini' | 'seed' | 'person';
+  learnedAt: string;
+}
+
+export interface Corpus { version: 1; entries: LearnedEntry[] }
+
+// ── reading a request into a pattern ─────────────────────────────────────────
+
+/** Words that change nothing about what is asked, and everyday variants said one way. */
+const DROP = new Set(['a', 'an', 'the', 'please', 'kindly', 'can', 'could', 'would', 'you', 'me', 'i', 'want', 'need', 'some', 'just', 'quickly', 'also', 'for', 'us']);
+const SAME: [RegExp, string][] = [
+  [/\bwith respect to\b|\bw\.?\s?r\.?\s?t\b\.?|\bin terms of\b|\bacross\b|\bper\b|\bby each\b|\bfor each\b|\bwise\b/g, ' by '],
+  [/\bheat\s*-?\s*maps?\b/g, ' heatmap '],
+  [/\b(?:graph|plot|visual|visualization|visualisation|diagram)s?\b/g, ' chart '],
+  [/\bcharts\b/g, ' chart '],
+  [/\b(?:create|build|draw|generate|give|prepare|design|produce|show me|put together|set up)\b/g, ' make '],
+  [/\b(?:showcasing|showing|displaying|depicting|that shows|which shows|to show|illustrating)\b/g, ' showing '],
+  [/\b(?:report page|dashboards)\b/g, ' dashboard '],
+  [/\band then\b|\bafter that\b|\bthen\b|;/g, ' then '],
+];
+
+const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+function canon(text: string): string {
+  let t = ` ${text.replace(/[‘’]/g, "'").replace(/[“”]/g, '"')} `;
+  for (const [re, to] of SAME) t = t.replace(new RegExp(re.source, 'gi'), to);
+  t = t.replace(/[,.!?:()"']+/g, ' ');
+  return t.split(/\s+/).filter(w => w && !DROP.has(w.toLowerCase())).join(' ').trim();
+}
+
+/** The ways a heading may be written in a sentence: "owner_education" as "owner education" or "owner_education". */
+function forms(name: string): string[] {
+  const spaced = name.replace(/[_\-.]+/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/\s+/g, ' ').trim();
+  return [...new Set([name, spaced, spaced.replace(/ /g, '')].filter(f => f.length >= 2))];
+}
+
+interface Read { text: string; cols: SchemaColumn[] }
+
+/** The request in its plain form with each column it names replaced by {c1}, {c2}... in the order said. */
+export function readRequest(request: string, schema: BrainSchema): Read {
+  let t = canon(request);
+  const all = schema.tables.flatMap(tb => tb.columns);
+  // longest names first, so "Order Date" is found before "Date"
+  const cands = all.flatMap(c => forms(c.name).map(f => ({ f, c }))).sort((a, b) => b.f.length - a.f.length);
+  const marks: SchemaColumn[] = [];
+  for (const { f, c } of cands) {
+    const re = new RegExp(`(^|[^\\w{])${esc(f)}(?:s|es)?(?=$|[^\\w}])`, 'gi');
+    t = t.replace(re, (_m, pre) => { marks.push(c); return `${pre}\u0001${marks.length - 1}\u0002`; });
+  }
+  // number the slots in the order they are said
+  const cols: SchemaColumn[] = [];
+  t = t.replace(/\u0001(\d+)\u0002/g, (_m, i) => {
+    const c = marks[Number(i)];
+    let k = cols.indexOf(c);
+    if (k < 0) { cols.push(c); k = cols.length - 1; }
+    return `{c${k + 1}}`;
+  });
+  return { text: t, cols };
+}
+
+// ── turning a plan into an entry and back ────────────────────────────────────
+
+/** Apply f to every name and word in a plan that came from the request. */
+function mapPlan(p: BrainPlan, col: (s: string) => string, word: (s: string) => string): BrainPlan {
+  const chart = (c: PlanChart): PlanChart => ({
+    ...c, ...(c.title ? { title: word(c.title) } : {}), ...(c.table ? { table: c.table } : {}),
+    x: c.x.map(col), ...(c.series ? { series: col(c.series) } : {}),
+    values: c.values.map(v => ({ ...v, ...(v.column ? { column: col(v.column) } : {}) })),
+    ...(c.filters ? { filters: c.filters.map(f => ({ ...f, column: col(f.column), ...(typeof f.value === 'string' ? { value: word(f.value) } : {}), ...(f.values ? { values: f.values.map(word) } : {}) })) } : {}),
+  });
+  const step = (s: PlanStep): PlanStep => {
+    switch (s.kind) {
+      case 'chart': return { kind: 'chart', chart: chart(s.chart) };
+      case 'dashboard': return { kind: 'dashboard', title: word(s.title), charts: s.charts.map(chart) };
+      case 'renameTable': return { kind: 'renameTable', to: word(s.to), ...(s.from ? { from: word(s.from) } : {}) };
+      case 'renameColumn': return { kind: 'renameColumn', ...(s.table ? { table: s.table } : {}), from: col(s.from), to: word(s.to) };
+      case 'measure': return { ...s, name: word(s.name) };
+      case 'ask': return { kind: 'ask', question: word(s.question) };
+    }
+  };
+  return { ...p, understood: word(p.understood), steps: p.steps.map(step) };
+}
+
+function hash(s: string): string {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return (h >>> 0).toString(36);
+}
+
+/** Make a learned entry from a request and the plan that carried it out. */
+export function toEntry(request: string, plan: BrainPlan, schema: BrainSchema, source: LearnedEntry['source'] = 'gemini', now = new Date()): LearnedEntry {
+  const read = readRequest(request, schema);
+  const slotOf = new Map(read.cols.map((c, i) => [c.name.toLowerCase(), `{c${i + 1}}`]));
+  let pattern = read.text;
+  // words the person chose that the plan uses as they are (a new name, a filter value) become {vN}
+  const words: string[] = [];
+  const literal = (s: string): string[] => {
+    const out: string[] = [];
+    const ofChart = (c: PlanChart) => c.filters?.forEach(f => { if (typeof f.value === 'string') out.push(f.value); f.values?.forEach(v => out.push(v)); });
+    for (const st of plan.steps) {
+      if (st.kind === 'renameTable') { out.push(st.to); if (st.from) out.push(st.from); }
+      if (st.kind === 'renameColumn') out.push(st.to);
+      if (st.kind === 'chart') ofChart(st.chart);
+      if (st.kind === 'dashboard') st.charts.forEach(ofChart);
+    }
+    return out.filter(w => w.trim().length >= 1 && !/^\{[cv]\d+\}$/.test(w));
+  };
+  for (const w of [...new Set(literal(request))].sort((a, b) => b.length - a.length)) {
+    const re = new RegExp(`(^|[^\\w{])${esc(w)}(?=$|[^\\w}])`, 'i');
+    if (!re.test(pattern)) continue;
+    words.push(w);
+    pattern = pattern.replace(new RegExp(re.source, 'gi'), (_m, pre) => `${pre}{v${words.length}}`);
+  }
+  // number value slots in the order they are said
+  const order = [...pattern.matchAll(/\{v(\d+)\}/g)].map(m => Number(m[1]));
+  const renum = new Map<number, number>();
+  for (const n of order) if (!renum.has(n)) renum.set(n, renum.size + 1);
+  pattern = pattern.replace(/\{v(\d+)\}/g, (_m, n) => `{v${renum.get(Number(n))}}`).toLowerCase();
+  const wordSlot = new Map(words.map((w, i) => [w.toLowerCase(), `{v${renum.get(i + 1) ?? i + 1}}`]));
+  const swapWords = (s: string) => {
+    const whole = wordSlot.get(s.toLowerCase());
+    if (whole) return whole;
+    let out = s;
+    // column names said inside a sentence (a title, a question) are swapped too
+    for (const [name, slot] of [...slotOf].sort((a, b) => b[0].length - a[0].length)) out = out.replace(new RegExp(`(^|[^\\w{])${esc(name)}(?=$|[^\\w}])`, 'gi'), (_m, pre) => `${pre}${slot}`);
+    for (const [w, slot] of [...wordSlot].sort((a, b) => b[0].length - a[0].length)) out = out.replace(new RegExp(`(^|[^\\w{])${esc(w)}(?=$|[^\\w}])`, 'gi'), (_m, pre) => `${pre}${slot}`);
+    return out;
+  };
+  const templ = mapPlan(plan, c => slotOf.get(c.toLowerCase()) ?? c, swapWords);
+  const find = columnFinder(schema);
+  const fixed = planColumns(templ).filter(c => !/^\{c\d+\}$/.test(c)).map(c => ({ name: c, type: find(c)?.col.type ?? 'text' }));
+  const slots = read.cols.map(c => c.type);
+  return {
+    id: hash(`${pattern}|${slots.join(',')}|${fixed.map(f => f.name.toLowerCase()).sort().join(',')}`),
+    pattern, slots, plan: templ, ...(fixed.length ? { fixed } : {}), schema: schemaKey(schema), source, learnedAt: now.toISOString(),
+  };
+}
+
+/** A learned plan for this request on this data, with the slots filled in (null when nothing fits). */
+export function fillEntry(e: LearnedEntry, request: string, schema: BrainSchema): BrainPlan | null {
+  const read = readRequest(request, schema);
+  if (read.cols.length !== e.slots.length) return null;
+  // slots must stand for columns of the same kind (a count by a text column is not a sum of a number)
+  for (let i = 0; i < e.slots.length; i++) if (e.slots[i] !== read.cols[i].type && !(e.slots[i] !== 'number' && read.cols[i].type !== 'number')) return null;
+  const find = columnFinder(schema);
+  for (const f of e.fixed ?? []) { const c = find(f.name); if (!c || (c.col.type === 'number') !== (f.type === 'number')) return null; }
+  // the pattern as a regular expression: {cN} must be the same column slot, {vN} any words
+  const parts = e.pattern.split(/(\{[cv]\d+\})/);
+  const vOrder: number[] = [];
+  const src = parts.map(p => {
+    const m = /^\{([cv])(\d+)\}$/.exec(p);
+    if (!m) return esc(p);
+    if (m[1] === 'c') return esc(p);
+    vOrder.push(Number(m[2]));
+    return '(.+?)';
+  }).join('');
+  const hit = new RegExp(`^${src}$`, 'i').exec(read.text);
+  if (!hit) return null;
+  const words = new Map<string, string>();
+  vOrder.forEach((n, i) => { if (!words.has(`{v${n}}`)) words.set(`{v${n}}`, hit[i + 1]); });
+  // a value slot that captured a column slot is a different request
+  if ([...words.values()].some(w => /\{c\d+\}/.test(w))) return null;
+  const cols = new Map(read.cols.map((c, i) => [`{c${i + 1}}`, c.name]));
+  const fill = (s: string) => s.replace(/\{([cv])(\d+)\}/g, (m) => cols.get(m) ?? words.get(m) ?? m);
+  const plan = mapPlan(e.plan, fill, fill);
+  const checked = normalizePlan(plan, schema);
+  return checked.plan && !checked.problems.length ? checked.plan : null;
+}
+
+/** The first entry that fits the request on this data. Entries learned on this same data win. */
+export function lookup(entries: LearnedEntry[], request: string, schema: BrainSchema): { plan: BrainPlan; entry: LearnedEntry } | null {
+  const key = schemaKey(schema);
+  const ordered = [...entries.filter(e => e.schema === key), ...entries.filter(e => e.schema !== key)];
+  for (const e of ordered) {
+    try { const plan = fillEntry(e, request, schema); if (plan) return { plan, entry: e }; } catch { /* a damaged entry is skipped */ }
+  }
+  return null;
+}
+
+/** Add entries to a corpus, keeping one per id (the newest), at most max of them. */
+export function mergeEntries(base: LearnedEntry[], add: LearnedEntry[], max = 5000): LearnedEntry[] {
+  const byId = new Map<string, LearnedEntry>();
+  for (const e of [...base, ...add]) if (e && typeof e.id === 'string' && typeof e.pattern === 'string' && e.plan) byId.set(e.id, e);
+  return [...byId.values()].slice(-max);
+}
+
+/** Is this a usable entry (from a file or a request)? Checked against its own slots so junk can't get in. */
+export function validEntry(x: unknown): x is LearnedEntry {
+  if (!x || typeof x !== 'object') return false;
+  const e = x as LearnedEntry;
+  if (typeof e.id !== 'string' || typeof e.pattern !== 'string' || e.pattern.length > 600 || !Array.isArray(e.slots) || e.slots.length > 12) return false;
+  if (!e.plan || typeof e.plan !== 'object' || !Array.isArray(e.plan.steps) || e.plan.steps.length > 12) return false;
+  if (JSON.stringify(e).length > 12_000) return false;
+  // the plan must read cleanly against a made-up outline of its own slot columns
+  const cols: SchemaColumn[] = [
+    ...e.slots.map((t, i) => ({ name: `{c${i + 1}}`, type: (['number', 'text', 'date', 'bool'] as const).includes(t) ? t : 'text' as const })),
+    ...(Array.isArray(e.fixed) ? e.fixed.filter(f => f && typeof f.name === 'string').map(f => ({ name: f.name, type: f.type })) : []),
+  ];
+  const { plan } = normalizePlan(e.plan, { tables: [{ name: 'T', columns: cols }] });
+  return !!plan;
+}

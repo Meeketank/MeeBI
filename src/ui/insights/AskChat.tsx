@@ -22,6 +22,7 @@ import { effectiveFilters, visualQueryInput } from '../report/visualData';
 import { runQuery } from '../../engine/query';
 import { AnalysisAnswer, LackingNote, AnswerChart, ResultGrid, ProofBox } from './AnalysisView';
 import { applyBuild, applyRename, summariseItems, type BuildResult } from '../../store/askBuild';
+import { understand, runPlan, readerMissed, forget, MULTI_STEP, MAKE_ASK, type BrainStage } from '../../store/brain';
 
 /** What a build did, from its checked outcomes: never "made" for something that failed or was only attempted. */
 function buildSummary(res: BuildResult): string {
@@ -39,7 +40,7 @@ import { PrepReportView, isPrepOutput } from '../data/PrepReportView';
 import { isWholeBriefText, runBrief, type BriefRunReport, type BriefProgress } from '../../store/briefRun';
 import { BriefReportView, BriefProgressBar } from './BriefReportView';
 
-interface Msg { id: number; question: string; reply: Reply | null; readAs?: string; made?: string; brief?: BriefRunReport }
+interface Msg { id: number; question: string; reply: Reply | null; readAs?: string; made?: string; brief?: BriefRunReport; /** how the request was understood when the brain read it */ via?: 'learned' | 'gemini'; learnedId?: string }
 
 /** A sentence that asks for something to be made, not just answered. */
 const MAKE = /^\s*(?:please\s+|can\s+you\s+|could\s+you\s+)?(?:make|create|build|add|insert|draw|put|plot|design|set\s+up|generate)\b|^\s*page\s*\d|\b(?:kpi\s+cards?|slicers?)\s*:|^\s*[-*•]?\s*(?:(?:clustered|stacked|100%)\s+)*(?:bar|column|line|area|pie|donut|(?:filled\s+)?map|table|matrix|scatter(?:\s+plot)?|combo|treemap|funnel|gauge|waterfall|ribbon|line\s+(?:and|&)\s+(?:clustered|stacked)\s+column)(?:\s+chart)?\s*:/i;
@@ -72,6 +73,7 @@ export function AskDialog({ onClose, initial }: { onClose: () => void; initial?:
   const [q, setQ] = useState('');
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<BriefProgress | null>(null);
+  const [stage, setStage] = useState<BrainStage | null>(null);
   const [picking, setPicking] = useState(false);
   const end = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -176,10 +178,32 @@ export function AskDialog({ onClose, initial }: { onClose: () => void; initial?:
         if (reply) break;
       }
     }
+    // the built-in reader missed it (no answer, a request with several steps, or an answer that left
+    // out a column the request named): the brain reads it, from memory first, else Gemini on the
+    // server, which sees only the request and the column headings
+    let via: Msg['via'], learnedId: string | undefined, brainMade: string | undefined;
+    const several = MULTI_STEP.test(asked) && MAKE_ASK.test(asked);
+    if (several || (MAKE_ASK.test(asked) && readerMissed(asked, reply)) || (!reply && asked.split(/\s+/).length >= 3)) {
+      try {
+        const u = await understand(asked, st => setStage(st));
+        if (u && 'plan' in u) {
+          if (u.plan.clarify && !u.plan.steps.length) {
+            reply = { text: u.plan.clarify, points: [], followUps: [], confidence: 0.4 };
+          } else {
+            setStage('building');
+            const done = await runPlan(u.plan, asked, p => setProgress(p));
+            reply = done.reply; brainMade = done.made;
+            if (u.problems.length) reply.caveats = [...(reply.caveats ?? []), ...u.problems.map(x => `Left out: ${x}.`)];
+          }
+          via = u.source; learnedId = u.entry?.id;
+        }
+      } catch (e) { console.error('Ask brain:', e); }
+      setStage(null); setProgress(null);
+    }
     const tidied = readQuestion(asked, s.model);
     // "make a filled map of profit by country", "build page 1 ...": Ask makes it in the report right away
-    let made: string | undefined;
-    if (reply?.build && (reply.build.visuals.length || reply.build.pages?.length) && MAKE.test(asked)) {
+    let made: string | undefined = brainMade;
+    if (via) { /* the plan was carried out and checked above */ } else if (reply?.build && (reply.build.visuals.length || reply.build.pages?.length) && MAKE.test(asked)) {
       try {
         const res = applyBuild(reply.build, { pageName: reply.build.page, newPage: reply.build.visuals.length > 2 || !!reply.build.page });
         made = buildSummary(res);
@@ -194,10 +218,10 @@ export function AskDialog({ onClose, initial }: { onClose: () => void; initial?:
       } catch (e) { made = `Could not build it: ${(e as Error).message}`; }
     }
     // "rename the table to SaaS": done now, then the model is read again to check the new name took
-    if (reply?.rename) {
+    if (!via && reply?.rename) {
       try { const it = applyRename(reply.rename); made = `${it.status === 'verified' ? 'Done' : it.status === 'updated' ? 'Done, with a change' : 'Not done'}: ${it.detail}.`; } catch (e) { made = `Could not rename: ${(e as Error).message}`; }
     }
-    const msg: Msg = { id: seq++, question: asked, reply, readAs: tidied.fixes.length ? tidied.text : undefined, made };
+    const msg: Msg = { id: seq++, question: asked, reply, readAs: tidied.fixes.length ? tidied.text : undefined, made, ...(via ? { via, learnedId } : {}) };
     const cur = useChat.getState();
     useChat.setState({ wbId: s.wb.id, msgs: [...(cur.wbId === s.wb.id ? cur.msgs : []), msg].slice(-40) });
     setBusy(false);
@@ -233,8 +257,9 @@ export function AskDialog({ onClose, initial }: { onClose: () => void; initial?:
               </div>
             )}
             {msgs.map(m => <Exchange key={m.id} m={m} onClose={onClose} onAsk={run} />)}
+            {busy && stage && !progress && <BrainStageNote stage={stage} />}
             {busy && progress && <BriefProgressBar p={progress} />}
-            {busy && !progress && <div className="flex items-center gap-2 text-sm text-slate-500"><span className="flex gap-1">{[0, 1, 2].map(i => <span key={i} className="h-1.5 w-1.5 animate-bounce rounded-full bg-blue-500" style={{ animationDelay: `${i * 120}ms` }} />)}</span>Working it out from your data…</div>}
+            {busy && !progress && !stage && <div className="flex items-center gap-2 text-sm text-slate-500"><span className="flex gap-1">{[0, 1, 2].map(i => <span key={i} className="h-1.5 w-1.5 animate-bounce rounded-full bg-blue-500" style={{ animationDelay: `${i * 120}ms` }} />)}</span>Working it out from your data…</div>}
             <div ref={end} />
           </div>
           {lastFollow.length > 0 && !busy && <div className="mt-2 flex flex-wrap gap-1.5">{lastFollow.slice(0, 4).map(sg => <Chip key={sg} onClick={() => run(sg)}>{sg}</Chip>)}</div>}
@@ -252,6 +277,24 @@ export function AskDialog({ onClose, initial }: { onClose: () => void; initial?:
         </div>
       )}
     </Modal>
+  );
+}
+
+const STAGE_TEXT: Record<BrainStage, string> = {
+  memory: 'Checking what MeeBI has learned before…',
+  gemini: 'Understanding your request (only the column names are read, never your data)…',
+  building: 'Building it…',
+  checking: 'Checking the results against your data…',
+};
+
+function BrainStageNote({ stage }: { stage: BrainStage }) {
+  const steps: BrainStage[] = ['memory', 'gemini', 'building'];
+  const at = steps.indexOf(stage);
+  return (
+    <div className="rounded-xl border border-blue-100 bg-blue-50/60 px-3 py-2 text-sm text-slate-700" role="status">
+      <div className="flex items-center gap-2"><span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-blue-500 border-t-transparent" />{STAGE_TEXT[stage]}</div>
+      <div className="mt-2 flex gap-1">{steps.map((x, i) => <span key={x} className={cx('h-1 flex-1 rounded-full', i < at ? 'bg-blue-500' : i === at ? 'animate-pulse bg-blue-400' : 'bg-slate-200')} />)}</div>
+    </div>
   );
 }
 
@@ -335,6 +378,7 @@ function Exchange({ m, onClose, onAsk }: { m: Msg; onClose: () => void; onAsk: (
     <div className="space-y-2">
       <div className="flex justify-end"><div className="max-w-[80%] rounded-2xl rounded-br-md bg-blue-600 px-3.5 py-2 text-sm text-white">{m.question}</div></div>
       {m.readAs && <p className="text-right text-[11px] text-slate-400">Read as: "{m.readAs}"</p>}
+      {m.via && <p className="text-right text-[11px] text-slate-400">{m.via === 'learned' ? 'Understood from what MeeBI learned before' : 'Understood by MeeBI\'s planner (only column names were read)'}{m.learnedId && <button type="button" className="ml-2 underline hover:text-slate-600" title="This was the wrong reading: don't reuse it" onClick={() => { forget(m.learnedId!); useStore.getState().toast('Forgotten. Ask it again and it will be worked out fresh.', 'info'); }}>wrong? forget it</button>}</p>}
       <div className="flex gap-2">
         <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-blue-600 to-violet-600 text-white"><Sparkles className="h-3.5 w-3.5" /></span>
         <div className="min-w-0 flex-1 rounded-2xl rounded-tl-md border border-slate-200 bg-white px-4 py-3 text-sm leading-6 text-slate-800">
