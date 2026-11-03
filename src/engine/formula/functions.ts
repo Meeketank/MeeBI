@@ -1213,6 +1213,36 @@ registerFinance(def, { eager, num, isMissing });
 register365(def, { eager, txt, registry: () => registry });
 registerGoogle(def, { eager, txt, bool, num, asMatrix, isMissing, registry: () => registry });
 
+/** Built-in names a plug-in may not replace. */
+const builtIn = new Set<string>();
+
+/**
+ * A worksheet function from a plug-in. It gets plain values: a number, text, true/false or null for
+ * a single cell, and an array of rows for a range. It returns a value or an array of rows (spills).
+ */
+export function registerPluginFunction(name: string, run: (...args: unknown[]) => unknown): void {
+  const n = name.toUpperCase();
+  if (!builtIn.size) for (const k of fns.keys()) builtIn.add(k);
+  if (builtIn.has(n) || lookupFormulaJs(n)) throw new Error(`${n} is a built-in function; a plug-in cannot replace it.`);
+  fns.set(n, eager(args => {
+    const plain = args.map(a => (a instanceof Matrix ? (a.h === 1 && a.w === 1 ? a.get(0, 0) : a.rows.map(r => r.slice())) : a));
+    let out: unknown;
+    try { out = run(...plain); } catch (e) { return err('#VALUE!', `${n}: ${(e as Error)?.message ?? String(e)}`); }
+    const cell = (v: unknown): Value => (v === undefined || v === null ? null : typeof v === 'number' ? (Number.isFinite(v) ? cleanFloat(v) : new CellError('#NUM!')) : typeof v === 'string' || typeof v === 'boolean' ? v : v instanceof Date ? jsDateToSerial(v) : String(v));
+    if (Array.isArray(out)) {
+      if (!out.length) return err('#CALC!', `${n} returned an empty list`);
+      const rows = Array.isArray(out[0]) ? (out as unknown[][]) : (out as unknown[]).map(v => [v]);
+      const w = Math.max(...rows.map(r => r.length));
+      return new Matrix(rows.map(r => Array.from({ length: w }, (_, j) => cell(r[j]))));
+    }
+    return cell(out);
+  }));
+}
+export function removePluginFunction(name: string): void {
+  const n = name.toUpperCase();
+  if (!builtIn.has(n)) fns.delete(n);
+}
+
 export const registry = {
   get(name: string): FnImpl | undefined {
     return fns.get(name) ?? jsImpl(name);

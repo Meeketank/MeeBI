@@ -2,7 +2,7 @@
 // it gives back. The hub draws the inputs and results from these, so each add-in is plain data
 // plus one function.
 
-export type LabGroup = 'quant' | 'stats' | 'kit';
+export type LabGroup = 'quant' | 'stats' | 'kit' | 'plugin';
 
 /** A table typed into an add-in. Cells are kept as typed text until the add-in reads them. */
 export interface GridValue {

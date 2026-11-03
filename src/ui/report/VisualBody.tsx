@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { PluginVisualBody } from './PluginVisual';
 import { createPortal } from 'react-dom';
 import {
   Chart as ChartJS, CategoryScale, LinearScale, LogarithmicScale, BarElement, LineElement, PointElement, ArcElement, Tooltip, Legend, Filler,
@@ -149,6 +150,7 @@ function VisualBodyInner(props: BodyProps) {
   if (v.type === 'decomposition') return <DecompositionVisual {...props} />;
   if (EXTRA_TYPES.includes(v.type)) return <ExtraVisual {...props} />;
   if (v.type === 'python' || v.type === 'rScript') return <ScriptVisual {...props} />;
+  if (v.type === 'plugin') return <PluginVisualBody {...props} />;
   return <QueryVisual {...props} />;
 }
 

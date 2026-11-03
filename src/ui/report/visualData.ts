@@ -34,6 +34,7 @@ export const VISUAL_LABEL: Record<Visual['type'], string> = {
   dial: 'MeeDial speedometer', wordCloud: 'MeeWords word cloud', tornado: 'MeeTornado', sunburst: 'MeeHalo sunburst', chord: 'MeeLinks chord diagram', candlestick: 'MeeCandle candlestick',
   calendar: 'MeeCalendar heatmap', pareto: 'MeePareto', controlChart: 'MeeSPC control chart', dumbbell: 'MeeDumbbell', lollipop: 'MeeLollipop', radialBar: 'MeeOrbit radial bar',
   waffle: 'MeeWaffle', liquid: 'MeeFill gauge', marimekko: 'MeeMosaic', slope: 'MeeSlope', bubbles: 'MeeBubbles',
+  plugin: 'Plug-in visual',
 };
 
 /** Visual types whose second value well is part of the query (targets, Y values, end dates, coordinates). */
@@ -220,7 +221,7 @@ export function wellsFor(t: Visual['type']): { category?: string; series?: strin
     case 'radar': return { category: 'Axis (categories)', series: 'Legend (split by)', values: 'Values', maxCategory: 1 };
     case 'ribbon': return { category: 'X-axis (often a date)', series: 'Legend (ranked in each column)', values: 'Value', maxCategory: 1, maxValues: 1 };
     case 'keyInfluencers': return { values: 'Analyse (a column)', maxValues: 1, category: 'Explain by' };
-    case 'python': case 'rScript': return { category: 'Values (columns, one dataset column each)', values: 'Values (summarised)' };
+    case 'python': case 'rScript': case 'plugin': return { category: 'Values (columns, one dataset column each)', values: 'Values (summarised)' };
     case 'dial': case 'liquid': return { values: 'Value', maxValues: 1, secondary: 'Target or maximum (optional)', maxSecondary: 1 };
     case 'wordCloud': return { category: 'Words', values: 'Size (optional: rows are counted)', maxCategory: 1, maxValues: 1 };
     case 'tornado': return { category: 'Categories', values: 'Left value', secondary: 'Right value', maxCategory: 1, maxValues: 1, maxSecondary: 1 };

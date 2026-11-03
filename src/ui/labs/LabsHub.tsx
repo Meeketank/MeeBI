@@ -3,7 +3,7 @@
 // the answer out as you type, explains it in words, and can send every table to a sheet.
 
 import { useMemo, useState, type ReactNode } from 'react';
-import { BarChart3, Boxes, Calculator, Download, FlaskConical, Gauge, RotateCcw, Search, Sheet as SheetIcon, Sigma, Wrench, Eraser } from 'lucide-react';
+import { BarChart3, Boxes, Calculator, Download, FlaskConical, Gauge, RotateCcw, Search, Sheet as SheetIcon, Sigma, Wrench, Eraser, Puzzle } from 'lucide-react';
 import { Chart as ChartJS, CategoryScale, LinearScale, PointElement, LineElement, BarElement, Tooltip, Legend } from 'chart.js';
 import { Line, Bar } from 'react-chartjs-2';
 import { Btn, Modal, Select, TextArea, TextInput, cx } from '../common';
@@ -19,7 +19,7 @@ import { ADD_VISUAL_EVENT, VISUAL_ICON, type AddVisualDetail } from '../report/v
 ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, BarElement, Tooltip, Legend);
 
 const LAST_KEY = 'meebi.labs.last';
-const GROUP_ICON: Record<string, ReactNode> = { quant: <Calculator className="h-4 w-4" />, stats: <Sigma className="h-4 w-4" />, kit: <Wrench className="h-4 w-4" /> };
+const GROUP_ICON: Record<string, ReactNode> = { quant: <Calculator className="h-4 w-4" />, stats: <Sigma className="h-4 w-4" />, kit: <Wrench className="h-4 w-4" />, plugin: <Puzzle className="h-4 w-4" /> };
 const COLORS = ['#2563eb', '#f59e0b', '#10b981', '#8b5cf6', '#ef4444', '#0ea5e9', '#64748b'];
 
 function readLast(): string | null { try { return localStorage.getItem(LAST_KEY); } catch { return null; } }

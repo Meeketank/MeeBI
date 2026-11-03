@@ -7,7 +7,7 @@ import {
   BarChart3, BarChartHorizontal, LineChart, AreaChart, PieChart, Donut, ScatterChart, Gauge, Table2, LayoutGrid, SlidersHorizontal, Type, Hash,
   Layers, Rows, LayoutDashboard, ScrollText, Lightbulb, Target, Network, Globe, MapPin, Workflow, GanttChart, CandlestickChart, BarChart, Grid3x3,
   Radar, Waves, HelpCircle, AlignStartVertical, MousePointerClick, Code2, Sigma, Image as ImageIcon, Shapes,
-  Cloud, ArrowLeftRight, Sun, Disc, CalendarDays, Activity, GripHorizontal, Pin, Orbit, Droplet, LayoutPanelLeft, Spline, Atom,
+  Cloud, ArrowLeftRight, Sun, Disc, CalendarDays, Activity, GripHorizontal, Pin, Orbit, Droplet, LayoutPanelLeft, Spline, Atom, Puzzle,
 } from 'lucide-react';
 import type { FieldRef, Visual, VisualType } from '../../engine/types';
 import type { ColType } from '../../engine/model';
@@ -16,6 +16,8 @@ import { PLAY_TYPES } from '../../engine/reportOps';
 import { defaultFieldFor } from '../fields';
 import { cx } from '../common';
 import { MEE_VISUALS, MEE_VISUAL_TYPES } from './meeVisualInfo';
+import { PLUGIN_VISUALS } from '../../engine/plugins';
+import { usePlugins } from '../../store/plugins';
 
 export const VISUAL_ICON: Record<VisualType, ReactNode> = {
   card: <Hash className="h-4 w-4" />, kpi: <Target className="h-4 w-4" />, multiCard: <Rows className="h-4 w-4" />, gauge: <Gauge className="h-4 w-4" />,
@@ -41,6 +43,7 @@ export const VISUAL_ICON: Record<VisualType, ReactNode> = {
   dumbbell: <GripHorizontal className="h-4 w-4 text-violet-600" />, lollipop: <Pin className="h-4 w-4 text-violet-600" />, radialBar: <Orbit className="h-4 w-4 text-violet-600" />,
   waffle: <Grid3x3 className="h-4 w-4 text-violet-600" />, liquid: <Droplet className="h-4 w-4 text-violet-600" />, marimekko: <LayoutPanelLeft className="h-4 w-4 text-violet-600" />,
   slope: <Spline className="h-4 w-4 text-violet-600" />, bubbles: <Atom className="h-4 w-4 text-violet-600" />,
+  plugin: <Puzzle className="h-4 w-4 text-emerald-600" />,
 };
 
 export const GALLERY: { name: string; types: VisualType[] }[] = [
@@ -171,6 +174,21 @@ export function matchVisuals(q: string): VisualType[] {
 export function VisualGallery({ current, onPick, title }: { current?: VisualType; onPick: (t: VisualType) => void; title?: string }) {
   const [q, setQ] = useState('');
   const found = q.trim() ? matchVisuals(q) : null;
+  // visuals from installed plug-ins: added straight to the page with the plug-in named in the format
+  usePlugins(s => s.list);
+  const plugins = [...PLUGIN_VISUALS.entries()].filter(([, p]) => !q.trim() || `${p.visual.name} ${p.plugin} ${p.visual.description ?? ''}`.toLowerCase().includes(q.trim().toLowerCase()));
+  const addPlugin = (id: string, name: string) => window.dispatchEvent(new CustomEvent<AddVisualDetail>(ADD_VISUAL_EVENT, { detail: { type: 'plugin', patch: { title: name, format: { showLegend: true, plugin: id } } } }));
+  const pluginTiles = plugins.length ? (
+    <div>
+      <div className="mb-1 text-[10px] font-medium uppercase tracking-wide text-slate-400">Plug-ins</div>
+      <div className="space-y-1">{plugins.map(([id, p]) => (
+        <button type="button" key={id} title={`${p.visual.name} (from ${p.plugin})${p.visual.description ? `: ${p.visual.description}` : ''}`} onClick={() => addPlugin(id, p.visual.name)}
+          className="flex w-full items-center gap-2 rounded border border-slate-200 bg-white px-2 py-1 text-left text-xs text-slate-600 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700">
+          <span className="flex h-6 w-6 shrink-0 items-center justify-center">{VISUAL_ICON.plugin}</span><span className="truncate">{p.visual.name}</span>
+        </button>
+      ))}</div>
+    </div>
+  ) : null;
   const button = (t: VisualType, wide = false) => (
     <button type="button" key={t} draggable title={`${VISUAL_LABEL[t]}${current ? '' : ': click to add, or drag onto the page'}`} aria-label={VISUAL_LABEL[t]} aria-pressed={current === t}
       onDragStart={e => { e.dataTransfer.setData(VISUAL_DND, t); e.dataTransfer.effectAllowed = 'copy'; }}
@@ -187,7 +205,7 @@ export function VisualGallery({ current, onPick, title }: { current?: VisualType
         className="h-7 w-full rounded border border-slate-200 bg-white px-2 text-xs focus:border-blue-400 focus:outline-none" />
       {found ? (
         found.length ? <div className="space-y-1">{found.map(t => button(t, true))}</div>
-          : <div className="text-xs text-slate-500">No visual matches "{q.trim()}".</div>
+          : !plugins.length && <div className="text-xs text-slate-500">No visual matches "{q.trim()}".</div>
       ) : GALLERY.map(g => (
         <div key={g.name}>
           <div className="mb-1 text-[10px] font-medium uppercase tracking-wide text-slate-400">{g.name}</div>
@@ -196,6 +214,7 @@ export function VisualGallery({ current, onPick, title }: { current?: VisualType
           </div>
         </div>
       ))}
+      {pluginTiles}
     </div>
   );
 }

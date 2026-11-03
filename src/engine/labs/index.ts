@@ -4,16 +4,22 @@
 import { QUANT_MODULES } from './quantModules';
 import { KIT_MODULES, STATS_MODULES } from './statsModules';
 import { QUANT_MODULES_2, STATS_MODULES_2 } from './quantModules2';
+import { STATS_MODULES_3 } from './statsModules3';
 import type { LabGroup, LabModule, LabResult, LabValues } from './types';
 import { LabError } from './quant';
 
-export const LAB_MODULES: LabModule[] = [...QUANT_MODULES, ...QUANT_MODULES_2, ...STATS_MODULES, ...STATS_MODULES_2, ...KIT_MODULES];
+export const LAB_MODULES: LabModule[] = [...QUANT_MODULES, ...QUANT_MODULES_2, ...STATS_MODULES, ...STATS_MODULES_2, ...STATS_MODULES_3, ...KIT_MODULES];
 
 export const LAB_GROUPS: { id: LabGroup; name: string; text: string }[] = [
   { id: 'quant', name: 'MeeQuant Lab', text: 'Operations research and management science models' },
   { id: 'stats', name: 'MeeStats Pack', text: 'Statistical tests and analysis tools' },
   { id: 'kit', name: 'MeeKit', text: 'Everyday data helpers' },
+  { id: 'plugin', name: 'Plug-ins', text: 'Models added by plug-ins you installed' },
 ];
+
+/** Add or remove a plug-in's add-in (the hub, ribbon and command palette read this list). */
+export function addLab(m: LabModule) { const i = LAB_MODULES.findIndex(x => x.id === m.id); if (i >= 0) LAB_MODULES.splice(i, 1, m); else LAB_MODULES.push(m); }
+export function removeLab(id: string) { const i = LAB_MODULES.findIndex(x => x.id === id); if (i >= 0 && LAB_MODULES[i].group === 'plugin') LAB_MODULES.splice(i, 1); }
 
 export const findLab = (id: string) => LAB_MODULES.find(m => m.id === id);
 
