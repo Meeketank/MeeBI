@@ -528,7 +528,7 @@ export type VisualType =
   | 'percentBar' | 'stackedArea' | 'percentArea' | 'comboStacked' | 'goals' | 'image' | 'shape'
   // MeeVisuals
   | 'dial' | 'wordCloud' | 'tornado' | 'sunburst' | 'chord' | 'candlestick' | 'calendar' | 'pareto' | 'controlChart'
-  | 'dumbbell' | 'lollipop' | 'radialBar' | 'waffle' | 'liquid' | 'marimekko' | 'slope' | 'bubbles'
+  | 'dumbbell' | 'lollipop' | 'radialBar' | 'waffle' | 'liquid' | 'marimekko' | 'slope' | 'bubbles' | 'bump'
   // drawn by an installed plug-in (format.plugin names which one)
   | 'plugin';
 
@@ -597,6 +597,7 @@ export interface Visual {
     logX?: boolean;         // scatter: logarithmic x axis
     logY?: boolean;         // scatter: logarithmic y axis
     forecast?: number;      // periods to forecast along the trend
+    anomalies?: { sensitivity?: number }; // analytics: mark points outside the expected range (line and area charts)
     colorScale?: boolean;   // table/matrix background scale
     diverging?: boolean;    // colours split at zero: red below, green above (filled map, matrix, table)
     bubbleScale?: number;   // map and scatter: bubble size, 25 to 300 percent

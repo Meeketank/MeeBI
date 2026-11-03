@@ -7,7 +7,7 @@ import {
   BarChart3, BarChartHorizontal, LineChart, AreaChart, PieChart, Donut, ScatterChart, Gauge, Table2, LayoutGrid, SlidersHorizontal, Type, Hash,
   Layers, Rows, LayoutDashboard, ScrollText, Lightbulb, Target, Network, Globe, MapPin, Workflow, GanttChart, CandlestickChart, BarChart, Grid3x3,
   Radar, Waves, HelpCircle, AlignStartVertical, MousePointerClick, Code2, Sigma, Image as ImageIcon, Shapes,
-  Cloud, ArrowLeftRight, Sun, Disc, CalendarDays, Activity, GripHorizontal, Pin, Orbit, Droplet, LayoutPanelLeft, Spline, Atom, Puzzle,
+  Cloud, ArrowLeftRight, Sun, Disc, CalendarDays, Activity, GripHorizontal, Pin, Orbit, Droplet, LayoutPanelLeft, Spline, Atom, Puzzle, TrendingUp,
 } from 'lucide-react';
 import type { FieldRef, Visual, VisualType } from '../../engine/types';
 import type { ColType } from '../../engine/model';
@@ -42,7 +42,7 @@ export const VISUAL_ICON: Record<VisualType, ReactNode> = {
   calendar: <CalendarDays className="h-4 w-4 text-violet-600" />, pareto: <BarChart3 className="h-4 w-4 text-violet-600" />, controlChart: <Activity className="h-4 w-4 text-violet-600" />,
   dumbbell: <GripHorizontal className="h-4 w-4 text-violet-600" />, lollipop: <Pin className="h-4 w-4 text-violet-600" />, radialBar: <Orbit className="h-4 w-4 text-violet-600" />,
   waffle: <Grid3x3 className="h-4 w-4 text-violet-600" />, liquid: <Droplet className="h-4 w-4 text-violet-600" />, marimekko: <LayoutPanelLeft className="h-4 w-4 text-violet-600" />,
-  slope: <Spline className="h-4 w-4 text-violet-600" />, bubbles: <Atom className="h-4 w-4 text-violet-600" />,
+  slope: <Spline className="h-4 w-4 text-violet-600" />, bubbles: <Atom className="h-4 w-4 text-violet-600" />, bump: <TrendingUp className="h-4 w-4 text-violet-600" />,
   plugin: <Puzzle className="h-4 w-4 text-emerald-600" />,
 };
 

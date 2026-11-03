@@ -51,6 +51,10 @@ export function AnalyticsPane({ v, fmtUpd }: { v: Visual; fmtUpd: (f: Partial<Fm
             <TextInput type="number" min={0} max={36} placeholder="0" value={v.format.forecast ?? ''} onChange={e => fmtUpd({ forecast: Math.max(0, Math.min(36, +e.target.value)) || undefined }, 'Forecast')} />
           </Field>
           {!!v.format.forecast && <Checkbox checked={v.format.band !== false} onChange={b => fmtUpd({ band: b ? undefined : false }, 'Forecast band')} label="Shade the 95% confidence band" className="flex" />}
+          {['line', 'area'].includes(v.type) && <Checkbox checked={!!v.format.anomalies} onChange={b => fmtUpd({ anomalies: b ? { sensitivity: 70 } : undefined }, 'Find anomalies')} label="Find anomalies (points outside the expected range)" className="flex" />}
+          {v.format.anomalies && <Field label={`Sensitivity: ${v.format.anomalies.sensitivity ?? 70}`} hint="Higher marks more points. The expected range comes from the points around each one, and the seasonal pattern with months or quarters.">
+            <input type="range" min={0} max={100} step={5} value={v.format.anomalies.sensitivity ?? 70} onChange={e => fmtUpd({ anomalies: { sensitivity: +e.target.value } }, 'Anomaly sensitivity')} className="w-full" aria-label="Anomaly sensitivity" />
+          </Field>}
         </section>
       )}
       {['line', 'column', 'bar', 'combo', 'area'].includes(v.type) && (

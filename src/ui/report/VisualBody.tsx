@@ -26,7 +26,7 @@ import { ExtraVisual, EXTRA_TYPES } from './MoreVisuals';
 import { ScriptVisual } from './ScriptVisual';
 import { relativeRange, describeRelative, todaySerial, type RelativeDate } from '../../engine/relativeDates';
 import { shapePath, sparkGeometry } from '../../engine/objects';
-import { applyAnalytics, addTrendAndForecast, clusterLabels } from './analytics';
+import { addAnomalies, applyAnalytics, addTrendAndForecast, clusterLabels } from './analytics';
 import { useBigVisualQuery, useBigTotals } from './bigVisual';
 import { bigColumnTotals, bigTotalsVersion } from '../../engine/bigStats';
 
@@ -629,6 +629,10 @@ function ChartVisual({ v, res, hl, lines, fmt, compact, cross, onCross, onPointM
     // linear trend line, and a forecast with its confidence band (single series)
     const trendable = !v.series && datasets.length >= 1 && !stacked && !pct && !mini;
     if (trendable && (v.format.trend || v.format.forecast)) addTrendAndForecast(v, datasets[0].data, styled, labels, categories[categories.length - 1]?.key, n => futureLabel(categories[categories.length - 1], n), { line: v.format.color ?? colorAt(0, palette), muted: MUTED });
+    if (trendable && isLine && v.format.anomalies) {
+      const found = addAnomalies(v, datasets[0].data, styled, labels, categories[categories.length - 1]?.key, n => compact(n), v.format.color ?? colorAt(0, palette));
+      notes.push(found.length ? `Anomalies: ${found.join('; ')}.` : 'No anomalies: every point is inside its expected range.');
+    }
     const opts = baseOpts();
     (opts.plugins!.legend as { display: boolean }).display = v.format.showLegend !== false && styled.length > 1 && !mini && !highlighted;
     if (isLine) (opts.scales!.x as { grid: { display: boolean } }).grid.display = false;

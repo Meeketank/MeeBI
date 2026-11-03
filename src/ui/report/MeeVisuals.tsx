@@ -581,6 +581,60 @@ function SlopeVisual(p: ExtraProps) {
   );
 }
 
+// ── MeeBump (rank over time) ───────────────────────────────────────────
+
+/** Ranks of each series in each period, 1 for the largest; the ten largest series overall. */
+export function bumpRanks(rows: { cat: string; series: string; n: number }[], limit = 10) {
+  const cats = [...new Set(rows.map(r => r.cat))];
+  const totals = new Map<string, number>();
+  for (const r of rows) totals.set(r.series, (totals.get(r.series) ?? 0) + r.n);
+  const series = [...totals.entries()].sort((a, b) => b[1] - a[1]).slice(0, limit).map(([k]) => k);
+  const rank = new Map<string, (number | null)[]>(series.map(k => [k, cats.map(() => null)]));
+  cats.forEach((c, ci) => {
+    const here = rows.filter(r => r.cat === c && rank.has(r.series)).sort((a, b) => b.n - a.n);
+    here.forEach((r, i) => { rank.get(r.series)![ci] = i + 1; });
+  });
+  return { cats, series, rank };
+}
+
+function BumpVisual(p: ExtraProps) {
+  const { v, res, fmt } = p;
+  const theme = useReportTheme();
+  const [ref, size] = useBox();
+  const m = useMarks(p);
+  if (!v.series) return <Note text="Add a period on the X-axis, the things to rank in Legend, and a value." />;
+  const raw = res.rows.filter(r => r.keys.length && r.series).map(r => ({ cat: r.keys[0].label, series: r.series!.label, key: r.series!.key, n: num(r.values[0]) ?? 0 }));
+  const { cats, series, rank } = bumpRanks(raw);
+  const keyOf = new Map(raw.map(r => [r.series, r.key]));
+  const valueOf = (s: string, c: string) => raw.find(r => r.series === s && r.cat === c)?.n;
+  const labelW = Math.min(150, Math.max(70, size.w * 0.22));
+  const { x0, x1, y0, y1 } = useAxisBox(size, 28, 22);
+  const X = (i: number) => x0 + (cats.length > 1 ? (i / (cats.length - 1)) * (x1 - labelW - x0) : 0);
+  const Y = (r: number) => y0 + 8 + ((r - 1) / Math.max(1, series.length - 1)) * (y1 - y0 - 16);
+  const pal = v.format.palette ?? theme.dataColors;
+  const sf = v.series;
+  return (
+    <Frame setRef={ref} size={size} label="Bump chart" onLeave={m.hide} tip={m.tip}>
+      {series.map((_, i) => <text key={i} x={x0 - 8} y={Y(i + 1)} dy="0.35em" textAnchor="end" fontSize={10} fill={theme.muted}>{i + 1}</text>)}
+      <XLabels labels={cats} x={X} y={y1} theme={theme} />
+      {series.map((s, si) => {
+        const rs = rank.get(s)!, c = colorAt(si, pal), key = keyOf.get(s);
+        const pts = rs.map((r, i) => (r === null ? null : [X(i), Y(r)] as const));
+        const d = pts.reduce((acc, pt, i) => (pt ? `${acc}${acc && pts[i - 1] ? 'L' : 'M'}${pt[0]},${pt[1]}` : acc), '');
+        const last = [...rs].reverse().find(r => r !== null);
+        const filters = sf && key ? [{ field: sf, values: [key] }] : undefined;
+        return (
+          <g key={s} opacity={m.on(key) ? 1 : 0.25} {...m.handlers(key, s, [s, ...cats.flatMap((c2, i) => (rs[i] === null ? [] : [`${c2}: #${rs[i]} (${fmt(valueOf(s, c2) ?? 0)})`])).slice(-8)], filters)}>
+            <path d={d} fill="none" stroke={c} strokeWidth={3} strokeLinejoin="round" />
+            {pts.map((pt, i) => (pt ? <circle key={i} cx={pt[0]} cy={pt[1]} r={4.5} fill={c} stroke={theme.card} strokeWidth={1.5} /> : null))}
+            {last !== undefined && <text x={x1 - labelW + 10} y={Y(last)} dy="0.35em" fontSize={11} fill={theme.foreground}>{clip(s, Math.floor(labelW / 6.4))}</text>}
+          </g>
+        );
+      })}
+    </Frame>
+  );
+}
+
 // ── MeeCalendar ─────────────────────────────────────────────────────────
 
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -807,6 +861,7 @@ export const MEE_HINT: Partial<Record<Visual['type'], string>> = {
   candlestick: 'Add a period and four values: open, high, low and close.', calendar: 'Add a date field and a value.', pareto: 'Add categories and a value.', controlChart: 'Add an X-axis (often a date) and a value.',
   dumbbell: 'Add categories and two values: start and end.', lollipop: 'Add categories and a value.', radialBar: 'Add categories and a value.', waffle: 'Add categories and a value.',
   marimekko: 'Add columns, a field to split by and a value.', slope: 'Add categories and two values: before and after.', bubbles: 'Add categories and a value.',
+  bump: 'Add a period on the X-axis, the things to rank in Legend, and a value.',
 };
 
 /** Visuals that show a single total rather than one mark per category. */
@@ -831,6 +886,7 @@ export function MeeVisualBody(p: ExtraProps): JSX.Element {
     case 'marimekko': return <MarimekkoVisual {...p} />;
     case 'slope': return <SlopeVisual {...p} />;
     case 'bubbles': return <BubblesVisual {...p} />;
+    case 'bump': return <BumpVisual {...p} />;
     default: return <Note text="This visual can't be drawn." />;
   }
 }

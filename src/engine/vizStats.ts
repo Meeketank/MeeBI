@@ -255,3 +255,39 @@ export function autoClusters(points: number[][], maxK = 6, seed = 7): Clusters {
   return kmeans(z, bestK, { seed });
 }
 
+
+export interface Anomalies { expected: (number | null)[]; lo: (number | null)[]; hi: (number | null)[]; at: number[] }
+
+/**
+ * Points far from what their neighbours lead you to expect (Power BI's "Find anomalies").
+ * The expected value is the median of the points around each one, plus the seasonal pattern when
+ * a season length is given and there are three full seasons (with two, one odd year would set the pattern). A point is an anomaly when it lies
+ * outside the expected range, whose width is a robust spread of the gaps (1.4826 times their
+ * median absolute size). Sensitivity 0 to 100: higher flags more points.
+ */
+export function findAnomalies(ys: (number | null)[], opts: { sensitivity?: number; season?: number } = {}): Anomalies {
+  const n = ys.length;
+  const s = Math.max(0, Math.min(100, opts.sensitivity ?? 70));
+  const k = 2 + ((100 - s) / 100) * 3;
+  const med = (xs: number[]) => { if (!xs.length) return NaN; const a = [...xs].sort((p, q) => p - q), m = a.length >> 1; return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2; };
+  const known = ys.map(y => (typeof y === 'number' && Number.isFinite(y) ? y : null));
+  // seasonal pattern: each position's median gap from the overall level, when there are two seasons
+  const p = opts.season && opts.season > 1 && known.filter(y => y !== null).length >= 3 * opts.season ? opts.season : 0;
+  const level = med(known.filter((y): y is number => y !== null));
+  const seasonal = Array.from({ length: p }, (_, j) => med(known.filter((y, i): y is number => y !== null && i % p === j).map(y => y - level)) || 0);
+  const adj = known.map((y, i) => (y === null ? null : y - (p ? seasonal[i % p] : 0)));
+  const w = 3;
+  const expected = adj.map((_, i) => {
+    const near: number[] = [];
+    for (let j = Math.max(0, i - w); j <= Math.min(n - 1, i + w); j++) if (j !== i && adj[j] !== null) near.push(adj[j]!);
+    return near.length >= 2 ? med(near) + (p ? seasonal[i % p] : 0) : null;
+  });
+  const gaps = known.map((y, i) => (y === null || expected[i] === null ? null : y - expected[i]!));
+  const g = gaps.filter((x): x is number => x !== null);
+  const spread = 1.4826 * med(g.map(Math.abs));
+  const floor = Math.abs(level) * 1e-6 || 1e-9;
+  const width = k * Math.max(spread, floor);
+  const lo = expected.map(e => (e === null ? null : e - width)), hi = expected.map(e => (e === null ? null : e + width));
+  const at = g.length >= 4 ? gaps.flatMap((x, i) => (x !== null && Math.abs(x) > width ? [i] : [])) : [];
+  return { expected, lo, hi, at };
+}

@@ -23,6 +23,7 @@ export const MEE_VISUALS: MeeVisualInfo[] = [
   { type: 'marimekko', name: 'MeeMosaic', classic: 'Marimekko (mosaic) chart', text: 'Column widths show each category\'s size; the stacks show the split inside it.', words: 'marimekko mosaic mekko variable width stacked market map' },
   { type: 'slope', name: 'MeeSlope', classic: 'Slope chart', text: 'Each category\'s change between two points in time as a sloped line.', words: 'slope chart change two periods before after ranking' },
   { type: 'bubbles', name: 'MeeBubbles', classic: 'Packed bubble chart', text: 'Circles sized by a value, packed together.', words: 'packed bubbles circle packing bubble cloud' },
+  { type: 'bump', name: 'MeeBump', classic: 'Bump chart', text: 'How each item\'s rank changes from one period to the next.', words: 'bump chart rank ranking over time position league table' },
 ];
 
 export const MEE_VISUAL_TYPES: VisualType[] = MEE_VISUALS.map(v => v.type);
