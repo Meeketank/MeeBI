@@ -1,6 +1,7 @@
 import { useEffect, type MouseEvent as ReactMouseEvent } from 'react';
 import { SpeedInsights } from '@vercel/speed-insights/react';
 import { TrustBar } from './ui/shell/SecurityCentre';
+import { OfflineAiSetup } from './ui/shell/OfflineAiSetup';
 import { Analytics } from '@vercel/analytics/react';
 import { useStore } from './store/store';
 import { useUi } from './store/ui';
@@ -235,6 +236,7 @@ export default function App() {
     <DropZone>
       {started ? <Workspace /> : <StartScreen />}
       <Toasts />
+      <OfflineAiSetup />
       <OfflineSafety />
       <AskHost />
       <LoadingScreen />

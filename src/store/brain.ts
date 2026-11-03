@@ -14,6 +14,8 @@ import { normalizePlan, describeStep, trimSchema, columnFinder, type BrainPlan, 
 import { lookup, mergeEntries, toEntry, validEntry, type Corpus, type LearnedEntry } from '../engine/brain/learn';
 import { fillAnswer, type FigureResult } from '../engine/brain/fill';
 import type { PlanFigure } from '../engine/brain/plan';
+import { offlineReady, offlinePlan } from './offlineAi';
+import { buildPlanPrompt, parsePlanReply } from '../engine/brain/prompt';
 import seed from '../learning/ask-corpus.json';
 
 const st = () => useStore.getState();
@@ -103,8 +105,8 @@ const online = () => typeof fetch === 'function' && typeof location !== 'undefin
 
 // ── understanding a request ──────────────────────────────────────────────────
 
-export type BrainStage = 'memory' | 'gemini' | 'building' | 'checking';
-export interface Understood { plan: BrainPlan; source: 'learned' | 'gemini'; entry?: LearnedEntry; problems: string[] }
+export type BrainStage = 'memory' | 'local' | 'gemini' | 'building' | 'checking';
+export interface Understood { plan: BrainPlan; source: 'learned' | 'gemini' | 'offline'; entry?: LearnedEntry; problems: string[] }
 
 /** Ask Gemini (through /api/plan, which holds the key) for a plan. Null on any failure. */
 export async function askPlanner(request: string, schema: BrainSchema, timeoutMs = 20_000): Promise<{ plan: unknown } | { error: string } | null> {
@@ -128,6 +130,15 @@ export async function understand(request: string, onStage: (s: BrainStage) => vo
   const hit = lookup(learnedEntries().filter(e => !bad.has(e.id)), request, schema);
   if (hit) return { plan: hit.plan, source: 'learned', entry: hit.entry, problems: [] };
   if (opts.useGemini === false) return null;
+  // the desktop app reads it on this computer with its built-in model, from the same prompt
+  if (await offlineReady()) {
+    onStage('local');
+    const text = await offlinePlan(buildPlanPrompt(request, schema));
+    const { plan, problems } = normalizePlan(text ? parsePlanReply(text) : null, schema);
+    if (!plan) return null;
+    const entry = plan.steps.length && !problems.length ? remember(request, plan, schema, 'gemini') ?? undefined : undefined;
+    return { plan, source: 'offline', entry, problems };
+  }
   onStage('gemini');
   const got = await askPlanner(request, schema);
   if (!got) return null;

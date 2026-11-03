@@ -57,9 +57,23 @@
   !insertmacro MEEBI_OPENWITH ".tsv"
   ; tell Explorer the file types changed
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
+  ; offline Q&A: asked once (an update keeps the earlier answer). A silent install picks "later".
+  ${IfNot} ${FileExists} "$INSTDIR\ai-setup"
+    ; no labels here: this macro is also used by the repair path above
+    StrCpy $1 "later"
+    ${If} ${Cmd} `MessageBox MB_YESNO|MB_ICONQUESTION "MeeBI can answer questions about your data on this computer, even without the internet.$\r$\n$\r$\nIt needs a one-time download of about 2.5 GB.$\r$\n$\r$\n* Click [YES] to set it up now (it starts the first time MeeBI opens, with a progress bar).$\r$\n* Click [NO] to set it up later, quietly in the background while you work." /SD IDNO IDYES`
+      StrCpy $1 "now"
+    ${EndIf}
+    FileOpen $0 "$INSTDIR\ai-setup" w
+    FileWrite $0 $1
+    FileClose $0
+  ${EndIf}
 !macroend
 
 !macro NSIS_HOOK_POSTUNINSTALL
+  Delete "$INSTDIR\ai-setup"
+  ; the downloaded model lives in MeeBI's own data folder and goes with it
+  RMDir /r "$LOCALAPPDATA\com.meeket.meebi\ai"
   !insertmacro MEEBI_OPENWITH_REMOVE ".xlsx"
   !insertmacro MEEBI_OPENWITH_REMOVE ".xlsm"
   !insertmacro MEEBI_OPENWITH_REMOVE ".xls"

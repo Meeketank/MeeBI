@@ -9,7 +9,16 @@ Ask first tries MeeBI's built-in reader. When that reader can't follow a request
 5. **Build and check.** MeeBI's own engine carries the plan out step by step and checks every visual a second way (the groups must add up to the total worked out without the split). Renames are read back from the model to confirm they took. The answer shows what passed, what failed and what was not checked.
 6. **Learn.** A plan that fitted the data cleanly is stored as a pattern. Column names become slots (`make {c1} chart by {c2}`) and words the person chose become value slots (`rename table to {v1}`), so the entry also serves the same kind of request on other data. The entry is queued and posted to `/api/learn` in the background.
 
-**Offline**, Ask uses its built-in understanding only, and says so once a visit in a short note.
+**Offline**, on the website Ask uses its built-in understanding only, and says so once a visit in a short note.
+
+## Offline Q&A in the desktop app
+
+The Windows app has its own planner built in: llama.cpp is compiled into `MeeBI.exe` (Rust crate `llama-cpp-2`, see `src-tauri/src/ai.rs`), so there is no second program or background service. It reads the same headings-only prompt as Gemini and can only write JSON (a grammar forces it), so the rest of the brain works unchanged. In the app, Ask tries: memory, then the offline model, then the built-in reader.
+
+- **Model:** Qwen3 4B, 4-bit (`Qwen3-4B-Q4_K_M.gguf`, about 2.5 GB, Apache 2.0). It is downloaded once into `%LOCALAPPDATA%\com.meeket.meebi\ai`, resumed if interrupted, checked against its SHA-256, and removed on uninstall. Licences are in `src-tauri/THIRD-PARTY-NOTICES.txt`, which ships with the app.
+- **Installer choice:** after installing, the installer asks once: set it up **now** (MeeBI shows a progress window the first time it opens, which can be sent to the background) or **later** (MeeBI downloads it quietly a minute after it starts). A silent install picks later. The answer is kept in `ai-setup` next to `MeeBI.exe`, so updates don't ask again.
+- **Hardware:** runs on the CPU with 8 GB of memory; the first request loads the model (a few seconds), later ones reuse it.
+- Until it is ready, Ask uses the built-in reader and says so once.
 
 When nothing sensible can be built, the planner returns one short question, and Ask shows it as the answer so the person can reply. The person never talks to Gemini directly, and there is no switch to turn it on or off.
 

@@ -44,6 +44,7 @@
     "shortDescription": "MeeBI",
     "longDescription": "Spreadsheets, data models, pivots and interactive reports in one offline app.",
     "homepage": "https://github.com/Meeketank/MeeBI",
+    "resources": ["THIRD-PARTY-NOTICES.txt"],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

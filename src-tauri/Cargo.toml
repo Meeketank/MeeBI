@@ -34,6 +34,9 @@ sqlx = { version = "=0.9.0", default-features = false, features = ["runtime-toki
 rustls = { version = "=0.23.45", default-features = false, features = ["ring", "std"] }
 reqwest = { version = "=0.13.5", default-features = false, features = ["rustls-no-provider", "charset", "gzip", "system-proxy"] }
 keyring = { version = "=3.6.3", features = ["windows-native"] }
+# offline Q&A: llama.cpp built into MeeBI (no separate program or service)
+llama-cpp-2 = { version = "=0.1.161", default-features = false, features = ["openmp", "common"] }
+sha2 = "=0.10.9"
 
 [target.'cfg(windows)'.dependencies]
 webview2-com = "=0.39.1"
