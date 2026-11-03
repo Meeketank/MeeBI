@@ -234,3 +234,31 @@ export function validEntry(x: unknown): x is LearnedEntry {
   const { plan } = normalizePlan(e.plan, { tables: [{ name: 'T', columns: cols }] });
   return !!plan;
 }
+
+/**
+ * The learned plans closest to this request, as worked examples for the planner (local model or
+ * Gemini). Closeness is the share of the request's words the pattern shares, slots counting as
+ * words; only plans that read cleanly are used. Entries hold headings and the request's words, never
+ * data values.
+ */
+export function similarEntries(entries: LearnedEntry[], request: string, schema: BrainSchema, n = 3): [string, string][] {
+  const read = readRequest(request, schema);
+  const words = (t: string) => new Set(t.toLowerCase().replace(/\{c\d+\}/g, ' {c} ').replace(/\{v\d+\}/g, ' {v} ').split(/[^a-z0-9{}]+/).filter(w => w.length > 1));
+  const want = words(read.text);
+  if (!want.size) return [];
+  const scored = entries.map(e => {
+    const have = words(e.pattern);
+    let both = 0;
+    for (const w of want) if (have.has(w)) both++;
+    return { e, score: both / (want.size + have.size - both) };
+  }).filter(x => x.score >= 0.25).sort((a, b) => b.score - a.score);
+  const out: [string, string][] = [];
+  const seen = new Set<string>();
+  for (const { e } of scored) {
+    if (out.length >= n || seen.has(e.pattern)) continue;
+    seen.add(e.pattern);
+    const { understood, steps } = e.plan;
+    out.push([e.pattern, JSON.stringify({ understood, steps })]);
+  }
+  return out;
+}

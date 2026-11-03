@@ -24,7 +24,8 @@ import { AnalysisAnswer, LackingNote, AnswerChart, ResultGrid, ProofBox } from '
 import { applyBuild, applyRename, summariseItems, type BuildResult } from '../../store/askBuild';
 import { offlineStatus, startOfflineSetup, watchOfflineSetup, percent, useOfflineAi } from '../../store/offlineAi';
 import { isDesktop } from '../../desktop';
-import { understand, runPlan, readerMissed, forget, MULTI_STEP, MAKE_ASK, type BrainStage } from '../../store/brain';
+import { understand, runPlan, readerMissed, forget, changesData, MULTI_STEP, MAKE_ASK, type BrainStage } from '../../store/brain';
+import { describeStep } from '../../engine/brain/plan';
 
 /** What a build did, from its checked outcomes: never "made" for something that failed or was only attempted. */
 function buildSummary(res: BuildResult): string {
@@ -212,9 +213,17 @@ export function AskDialog({ onClose, initial }: { onClose: () => void; initial?:
         if (u && 'plan' in u) {
           if (u.plan.clarify && !u.plan.steps.length) {
             reply = { text: u.plan.clarify, points: [], followUps: [], confidence: 0.4 };
+          } else if (u.check.block.length && changesData(u.plan)) {
+            // a plan that would change the data runs only once it passed MeeBI's check
+            reply = {
+              text: `I didn't change anything, because I couldn't confirm I read this right: ${u.check.block[0]}. Could you say it again, naming the columns? I read it as: ${u.plan.understood || u.plan.steps.map(describeStep).join(' ')}`,
+              points: u.plan.steps.map((x, i) => `Step ${i + 1}: ${describeStep(x)}`),
+              followUps: [], confidence: 0.3,
+              verification: { passed: [], failed: u.check.block.map(x => `Plan check: ${x}`), notChecked: [] },
+            };
           } else {
             setStage('building');
-            const done = await runPlan(u.plan, asked, p => setProgress(p));
+            const done = await runPlan(u.plan, asked, p => setProgress(p), u.check);
             reply = done.reply; brainMade = done.made;
             if (u.problems.length) reply.caveats = [...(reply.caveats ?? []), ...u.problems.map(x => `Left out: ${x}.`)];
           }
@@ -320,13 +329,15 @@ const STAGE_TEXT: Record<BrainStage, string> = {
   memory: 'Checking what MeeBI has learned before…',
   local: 'Understanding your request on this computer…',
   gemini: 'Understanding your request (only the column names are read, never your data)…',
+  verifying: 'MeeBI is checking the plan matches what you asked…',
+  retry: 'The first plan missed part of your request. Reading it again…',
   building: 'Building it…',
   checking: 'Checking the results against your data…',
 };
 
 function BrainStageNote({ stage }: { stage: BrainStage }) {
-  const steps: BrainStage[] = ['memory', 'gemini', 'building'];
-  const at = steps.indexOf(stage === 'local' ? 'gemini' : stage);
+  const steps: BrainStage[] = ['memory', 'gemini', 'verifying', 'building'];
+  const at = steps.indexOf(stage === 'local' || stage === 'retry' ? 'gemini' : stage === 'checking' ? 'building' : stage);
   return (
     <div className="rounded-xl border border-blue-100 bg-blue-50/60 px-3 py-2 text-sm text-slate-700" role="status">
       <div className="flex items-center gap-2"><span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-blue-500 border-t-transparent" />{STAGE_TEXT[stage]}</div>

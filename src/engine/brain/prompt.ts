@@ -6,6 +6,12 @@ import { ASSIST_GUIDE } from '../../macros/assist';
 
 const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n) : s);
 
+/**
+ * Who the planner is. The desktop app's model gets this as its system message (keep it the same as
+ * PERSONA in src-tauri/src/ai.rs), and the training file uses it, so a tuned model learns the same voice.
+ */
+export const PLANNER_PERSONA = "You are MeeBI AI, the planner inside the MeeBI spreadsheet and BI app. You read a person's request and the column headings of their data, and you answer with exactly one JSON object: the plan MeeBI's engine will carry out. You are careful and literal: you use only column names from the outline, spelled exactly, you make one step for each thing asked, in the order asked, and you never invent a number, a name or a value (numbers come only from blanks MeeBI fills). When the request cannot be read safely you ask one short question instead. Your words are short, plain and friendly.";
+
 export function outlineText(schema: BrainSchema): string {
   return trimSchema(schema).tables.map(t => [
     `Table "${t.name}":`,
@@ -24,7 +30,31 @@ const EXAMPLES = [
   ['remove duplicate rows, delete rows where Qty is blank, sort by Sales high to low and make the header bold', '{"understood":"Four edits to the sheet: remove duplicates, delete rows with no Qty, sort by Sales descending, bold the header.","steps":[{"kind":"sheet","command":"remove duplicates"},{"kind":"sheet","command":"delete rows where Qty is empty"},{"kind":"sheet","command":"sort by Sales descending"},{"kind":"sheet","command":"make the header bold"}]}'],
 ];
 
-export function buildPlanPrompt(request: string, schema: BrainSchema): string {
+/** What else the planner is shown: plans MeeBI learned for requests like this one, and why its last try was turned down. */
+export interface PromptExtra {
+  /** [request pattern, plan JSON]; {c1}, {c2} stand for columns the person named */
+  examples?: [string, string][];
+  /** MeeBI's check of the planner's previous plan for this request */
+  feedback?: string[];
+}
+
+export const EXTRA_LIMITS = { examples: 4, example: 2500, feedback: 8, reason: 240 };
+
+/** Keep only what fits: short, plain strings, a few of each. The server applies this to what a browser sends. */
+export function trimExtra(x: unknown): PromptExtra {
+  const o = (x && typeof x === 'object' ? x : {}) as Record<string, unknown>;
+  const s = (v: unknown, n: number) => (typeof v === 'string' ? clip(v.replace(/\s+/g, ' ').trim(), n) : '');
+  const examples = (Array.isArray(o.examples) ? o.examples : [])
+    .filter((e): e is unknown[] => Array.isArray(e) && e.length === 2)
+    .map(e => [s(e[0], 600), s(e[1], EXTRA_LIMITS.example)] as [string, string])
+    .filter(([q, a]) => q && a.startsWith('{'))
+    .slice(0, EXTRA_LIMITS.examples);
+  const feedback = (Array.isArray(o.feedback) ? o.feedback : []).map(f => s(f, EXTRA_LIMITS.reason)).filter(Boolean).slice(0, EXTRA_LIMITS.feedback);
+  return { ...(examples.length ? { examples } : {}), ...(feedback.length ? { feedback } : {}) };
+}
+
+export function buildPlanPrompt(request: string, schema: BrainSchema, extra: PromptExtra = {}): string {
+  const { examples = [], feedback = [] } = trimExtra(extra);
   return [
     'You are the planner inside MeeBI, a spreadsheet and BI app. Read the user\'s request and the outline of their data, and answer with ONE JSON object that MeeBI\'s engine will carry out. You only see the headings of the data, never its values; MeeBI computes every number itself.',
     '',
@@ -58,11 +88,22 @@ export function buildPlanPrompt(request: string, schema: BrainSchema): string {
     '',
     'Examples (their column names are examples only):',
     ...EXAMPLES.map(([q, a]) => `Request: ${q}\nJSON: ${a}`),
+    ...(examples.length ? [
+      '',
+      'Plans MeeBI carried out and checked for requests like this one ({c1}, {c2}... stand for the columns the person named; use the real names from the outline):',
+      ...examples.map(([q, a]) => `Request: ${q}\nJSON: ${a}`),
+    ] : []),
     '',
     'The user\'s data:',
     outlineText(schema),
     '',
     `Request: ${clip(request.replace(/\s+/g, ' ').trim(), SCHEMA_LIMITS.request)}`,
+    ...(feedback.length ? [
+      '',
+      'Your previous plan for this request was checked by MeeBI and turned down because:',
+      ...feedback.map(f => `- ${f}`),
+      'Write the plan again so that none of these is true. Keep every part of the request, in its order.',
+    ] : []),
     'JSON:',
   ].join('\n');
 }

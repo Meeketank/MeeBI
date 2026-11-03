@@ -237,11 +237,19 @@ ws     ::= | " " | "\n" [ \t]{0,20}
 struct Engine {
     backend: llama_cpp_2::llama_backend::LlamaBackend,
     model: llama_cpp_2::model::LlamaModel,
+    /// MeeBI's own tuning, when a trained adapter has been placed next to the model
+    tuned: Option<llama_cpp_2::model::LlamaLoraAdapter>,
 }
+
+/// A LoRA adapter trained on MeeBI's learned plans (see scripts/export-training-data.mjs). Optional.
+pub const ADAPTER_FILE: &str = "meebi-planner-lora.gguf";
+
+/// Who the model is and how it answers. The rest of the rules are in the prompt the app sends.
+const PERSONA: &str = "You are MeeBI AI, the planner inside the MeeBI spreadsheet and BI app. You read a person's request and the column headings of their data, and you answer with exactly one JSON object: the plan MeeBI's engine will carry out. You are careful and literal: you use only column names from the outline, spelled exactly, you make one step for each thing asked, in the order asked, and you never invent a number, a name or a value (numbers come only from blanks MeeBI fills). When the request cannot be read safely you ask one short question instead. Your words are short, plain and friendly.";
 
 static ENGINE: OnceLock<Mutex<Option<Engine>>> = OnceLock::new();
 
-fn generate(engine: &Engine, prompt: &str, max_tokens: usize) -> Result<String, String> {
+fn generate(engine: &mut Engine, prompt: &str, max_tokens: usize) -> Result<String, String> {
     use llama_cpp_2::context::params::LlamaContextParams;
     use llama_cpp_2::llama_batch::LlamaBatch;
     use llama_cpp_2::model::LlamaChatMessage;
@@ -249,12 +257,12 @@ fn generate(engine: &Engine, prompt: &str, max_tokens: usize) -> Result<String, 
 
     let model = &engine.model;
     let chat = [
-        LlamaChatMessage::new("system".into(), "You are MeeBI's planner. Answer with one JSON object only.".into()).map_err(|e| e.to_string())?,
+        LlamaChatMessage::new("system".into(), PERSONA.into()).map_err(|e| e.to_string())?,
         LlamaChatMessage::new("user".into(), format!("{prompt}\n/no_think")).map_err(|e| e.to_string())?,
     ];
     let text = match model.chat_template(None) {
         Ok(t) => model.apply_chat_template(&t, &chat, true).map_err(|e| e.to_string())?,
-        Err(_) => format!("<|im_start|>system\n{}<|im_end|>\n<|im_start|>user\n{prompt}\n/no_think<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n", "Answer with one JSON object only."),
+        Err(_) => format!("<|im_start|>system\n{}<|im_end|>\n<|im_start|>user\n{prompt}\n/no_think<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n", PERSONA),
     };
     let vocab = model.vocab();
     let tokens = vocab.tokenize(text.as_bytes(), false, true);
@@ -266,6 +274,10 @@ fn generate(engine: &Engine, prompt: &str, max_tokens: usize) -> Result<String, 
         .with_n_threads(threads)
         .with_n_threads_batch(threads);
     let mut ctx = model.new_context(&engine.backend, params).map_err(|e| e.to_string())?;
+    if let Some(tuned) = engine.tuned.as_mut() {
+        // a damaged adapter is skipped: the base model still plans
+        let _ = ctx.lora_adapter_set(tuned, 1.0);
+    }
     // the prompt, in batches
     let mut batch = LlamaBatch::new(512, 1);
     let last = tokens.len() as i32 - 1;
@@ -329,10 +341,12 @@ pub async fn ai_plan(app: AppHandle, prompt: String) -> Result<String, String> {
             let mut backend = llama_cpp_2::llama_backend::LlamaBackend::init().map_err(|e| e.to_string())?;
             backend.void_logs();
             let params = llama_cpp_2::model::params::LlamaModelParams::default();
-            let model = llama_cpp_2::model::LlamaModel::load_from_file(&backend, &path, &params).map_err(|e| e.to_string())?;
-            *guard = Some(Engine { backend, model });
+            let mut model = llama_cpp_2::model::LlamaModel::load_from_file(&backend, &path, &params).map_err(|e| e.to_string())?;
+            let adapter = path.with_file_name(ADAPTER_FILE);
+            let tuned = if adapter.is_file() { model.lora_adapter_init(&adapter).ok() } else { None };
+            *guard = Some(Engine { backend, model, tuned });
         }
-        generate(guard.as_ref().unwrap(), &prompt, 1200)
+        generate(guard.as_mut().unwrap(), &prompt, 1200)
     })
     .await
     .map_err(|e| e.to_string())?

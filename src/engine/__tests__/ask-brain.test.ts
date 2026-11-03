@@ -134,7 +134,7 @@ describe('heat maps and dashboards', () => {
     expect(page.name).toBe('Sales by region and industry');
     expect(page.visuals.map(v => v.type)).toEqual(['card', 'column', 'bar', 'heatmap']);
     expect(run.reply.verification!.failed).toEqual([]);
-    expect(run.reply.verification!.passed.length).toBe(3);
+    expect(run.reply.verification!.passed.length).toBe(4);
   });
 });
 
@@ -217,7 +217,7 @@ describe('learning', () => {
       // a request no seed entry covers
       const a = await understand('show how owner education differs among the region', s => stages.push(s));
       expect(a && 'plan' in a && a.source).toBe('gemini');
-      expect(stages).toEqual(['memory', 'gemini']);
+      expect(stages).toEqual(['memory', 'gemini', 'verifying']);
       await new Promise(r => setTimeout(r, 0));
       // what was learned went to the shared learning file in the background
       expect(calls).toContain('POST /api/learn');
@@ -385,3 +385,18 @@ describe('edits to the sheet, done by MeeBI', () => {
 });
 
 void (null as unknown as BrainPlan);
+
+describe('the plans Gemini wrote pass MeeBI\'s check for the requests they answer', () => {
+  beforeEach(() => open(msmeRows()));
+  it('so a right plan is never sent back', async () => {
+    const { verifyPlan } = await import('../brain/verify');
+    const cases: [string, unknown][] = [
+      ['Make owner education chart with respect to region', EDUCATION_BY_REGION],
+      ['make a chart of owner education by region, then a bar chart of sales by industry, then rename the table to MSME and rename owner_gender to Gender', SEVERAL],
+      ['make a heat map of annual sales and employees with respect to region and industry', HEAT],
+      ['make a dashboard showing how much sales in which region and industry', DASH],
+      ['remove duplicates, delete rows where employees is empty and sort by annual_sales high to low', { understood: 'u', steps: [{ kind: 'sheet', command: 'remove duplicates' }, { kind: 'sheet', command: 'delete rows where employees is empty' }, { kind: 'sheet', command: 'sort by annual_sales descending' }] }],
+    ];
+    for (const [q, raw] of cases) expect(verifyPlan(q, plan(raw), schemaFromWorkbook()), q).toEqual({ block: [], warn: [] });
+  });
+});
