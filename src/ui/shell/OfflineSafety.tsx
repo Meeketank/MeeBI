@@ -10,7 +10,8 @@ import { markOpen, markClosed, pendingCrashes, dismissCrash, type OpenSession } 
 import { buildBackup, restoreBackup, describeRestore, backupFileName, BACKUP_EXT, encryptBackup, decryptBackup, isEncryptedBackup } from '../../io/backup';
 import { askPassword } from '../ask';
 import { loadAutoBackup, updateAutoBackup, autoBackupDue, runAutoBackup, pickBackupFolder, forgetBackupFolder, backupTarget, DAY_MS, type AutoBackupSettings } from '../../io/autoBackup';
-import { storageInfo, keepStorage, type StorageInfo } from '../../io/persist';
+import { storageInfo, keepStorage, loadLocal, type StorageInfo } from '../../io/persist';
+import { startTabSync, resolveConflict } from '../../store/tabs';
 import { downloadBlob } from '../../io/exporter';
 import { pickFile } from './fileActions';
 
@@ -25,14 +26,32 @@ export function OfflineSafety() {
   }, [started, id, name]);
 
   useEffect(() => {
+    // the same workbook open in another tab: neither tab quietly overwrites the other's saves
+    return startTabSync(() => (useStore.getState().started ? useStore.getState().wb.id : null), id => {
+      const st = useStore.getState();
+      st.toast(`"${st.wb.name}" was just saved from another tab. This tab has stopped saving it so neither overwrites the other.`, 'error', {
+        label: 'Load the newer copy',
+        run: () => {
+          resolveConflict(id);
+          void loadLocal(id).then(w => { if (w) useStore.getState().openWorkbook(w); }, (e: Error) => useStore.getState().toast(e.message, 'error'));
+        },
+      }, 60_000);
+      st.toast('Or keep this tab\'s copy: it is saved over the other tab\'s (close the other tab first).', 'info', {
+        label: 'Keep this tab\'s copy',
+        run: () => { resolveConflict(id); void useStore.getState().flushSave().catch(() => undefined); },
+      }, 60_000);
+    });
+  }, []);
+
+  useEffect(() => {
     // closing, reloading or switching away from the tab: write the last edit now, not in 700 ms
-    const hide = () => { if (document.visibilityState === 'hidden') void useStore.getState().flushSave(); };
-    const leave = () => { void useStore.getState().flushSave(); markClosed(); };
+    const hide = () => { if (document.visibilityState === 'hidden') void useStore.getState().flushSave().catch(() => undefined); };
+    const leave = () => { void useStore.getState().flushSave().catch(() => undefined); markClosed(); };
     // a big workbook can take longer to write than the browser waits after the tab closes:
     // while a save is still going, the browser asks "Leave site?" so the last edits are not lost
     const unload = (e: BeforeUnloadEvent) => {
       if (!hasUnsavedWork()) return;
-      void useStore.getState().flushSave();
+      void useStore.getState().flushSave().catch(() => undefined);
       e.preventDefault();
       e.returnValue = '';
     };
@@ -73,7 +92,8 @@ export function OfflineSafety() {
         st.toast(`It has been ${s.lastAt ? 'a day' : 'a while'} since your last MeeBI backup.`, 'info', { label: 'Download backup', run: () => { void downloadBackup(); } }, 12_000);
         return;
       }
-      await st.flushSave();
+      // a backup made while the latest changes are unsaved would miss them: wait for the next check
+      try { await st.flushSave(); } catch { return; }
       const r = await runAutoBackup(false);
       if (r.ok) return;
       if (r.reason === 'needs-permission' && !asked) {
@@ -113,12 +133,12 @@ export async function downloadBackup(encrypt = false): Promise<void> {
   try {
     if (st.started) await st.flushSave();
     ui.setLoading({ title: 'Backing up', done: 0, stage: 'Reading saved workbooks' });
-    const { bytes: plain, count, skipped } = await buildBackup((d, t) => ui.setLoading({ title: 'Backing up', done: d / Math.max(1, t), stage: `Workbook ${d} of ${t}` }));
+    const { bytes: plain, count, skipped, outside } = await buildBackup((d, t) => ui.setLoading({ title: 'Backing up', done: d / Math.max(1, t), stage: `Workbook ${d} of ${t}` }));
     let bytes: Uint8Array = plain;
     if (password) { ui.setLoading({ title: 'Backing up', done: 0.95, stage: 'Encrypting' }); bytes = await encryptBackup(plain, password); }
     downloadBlob(new Blob([bytes.slice()], { type: password ? 'application/octet-stream' : 'application/zip' }), backupFileName());
     updateAutoBackup({ lastAt: Date.now() });
-    st.toast(`Backed up ${count} workbook${count === 1 ? '' : 's'}.${skipped.length ? ` Couldn't read ${skipped.join(', ')}.` : ''}`, skipped.length ? 'info' : 'success');
+    st.toast(`Backed up ${count} workbook${count === 1 ? '' : 's'}.${skipped.length ? ` Couldn't read ${skipped.join(', ')}.` : ''}${outside.length ? ` Not in the backup: the full rows of ${outside.length} big table${outside.length === 1 ? '' : 's'} (${outside.slice(0, 2).join('; ')}${outside.length > 2 ? '; …' : ''}). Keep those files; the backup has their preview and edits.` : ''}`, skipped.length || outside.length ? 'info' : 'success', undefined, outside.length ? 15_000 : undefined);
   } catch (e) {
     st.toast(`Backup failed: ${(e as Error).message ?? e}`, 'error');
   } finally { ui.setLoading(null); }

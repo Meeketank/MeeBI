@@ -42,21 +42,42 @@ export function watermark(f: Frame, column: string): Raw {
   return best;
 }
 
-/** Rows whose column is past the watermark. */
-export function rowsAfter(f: Frame, column: string, last: Raw): Frame {
+const same = (a: Raw, b: Raw) => !greater(a, b) && !greater(b, a) && a !== null && a !== '';
+
+/** Rows whose column is past the watermark (or at it, with `inclusive`). */
+export function rowsAfter(f: Frame, column: string, last: Raw, inclusive = false): Frame {
   const i = colIndex(f, column);
   if (i < 0) throw new Error(`Column "${column}" is not in the query's result, so it can't be used for incremental refresh.`);
   if (last === null || last === '') return f;
-  return { ...f, rows: f.rows.filter(r => greater(r[i] ?? null, last)) };
+  return { ...f, rows: f.rows.filter(r => greater(r[i] ?? null, last) || (inclusive && same(r[i] ?? null, last))) };
 }
 
-/** Old rows followed by new ones; new columns are matched by name, missing ones left blank. */
-export function appendRows(old: Frame, fresh: Frame): Frame {
-  const map = fresh.headers.map(h => colIndex(old, h));
-  const rows = old.rows.slice();
-  for (const r of fresh.rows) { const out: Raw[] = new Array(old.headers.length).fill(null); map.forEach((j, i) => { if (j >= 0) out[j] = r[i] ?? null; }); rows.push(out); }
-  return { ...old, rows };
+/**
+ * Old rows followed by new ones. Columns are matched by name; a column only the new rows have is
+ * added (blank on the old rows) rather than dropped. With `at`, the new rows were read from the
+ * watermark itself (inclusive), so the old rows at that value are replaced by the fresh ones:
+ * a row that arrived late with the same timestamp comes in, and none is doubled.
+ */
+export function appendRows(old: Frame, fresh: Frame, at?: { column: string; value: Raw }): Frame {
+  const headers = old.headers.slice();
+  const formats = old.formats ? old.formats.slice() : undefined;
+  const map = fresh.headers.map((h, i) => {
+    const j = colIndex({ ...old, headers }, h);
+    if (j >= 0) return j;
+    headers.push(h);
+    if (formats) formats.push(fresh.formats?.[i]);
+    return headers.length - 1;
+  });
+  const wc = at ? colIndex(old, at.column) : -1;
+  const keep = wc >= 0 && at && at.value !== null && at.value !== '' ? old.rows.filter(r => !same(r[wc] ?? null, at.value)) : old.rows;
+  const width = headers.length;
+  const rows = keep.map(r => (r.length < width ? [...r, ...new Array(width - r.length).fill(null)] : r));
+  for (const r of fresh.rows) { const out: Raw[] = new Array(width).fill(null); map.forEach((j, i) => { out[j] = r[i] ?? null; }); rows.push(out); }
+  return { ...old, headers, rows, ...(formats ? { formats } : {}) };
 }
+
+/** What incremental refresh cannot see, said with each refresh so the table is never taken as a full reload. */
+export const INCREMENTAL_LIMITS = 'Rows changed, deleted or back-dated before that point are not read again; a full refresh (turn incremental off and refresh) brings the table fully in line with the source.';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 /** An Excel date serial as an ISO timestamp literal ('2024-05-01 13:30:00'). */
@@ -67,12 +88,12 @@ export function serialToIso(serial: number): string {
 }
 
 /** Wrap a query so the database only returns rows past the watermark. */
-export function incrementalSql(sql: string, column: string, last: Raw, isDate: boolean, d: SqlDialect): string {
+export function incrementalSql(sql: string, column: string, last: Raw, isDate: boolean, d: SqlDialect, inclusive = false): string {
   const body = sql.trim().replace(/;\s*$/, '');
   if (last === null || last === '') return body;
   // a whole day goes in as a date, so it compares with DATE and TIMESTAMP columns alike
   const lit = typeof last === 'number'
     ? (isDate ? `'${Number.isInteger(last) ? serialToIso(last).slice(0, 10) : serialToIso(last)}'` : String(last))
     : typeof last === 'boolean' ? (last ? '1' : '0') : `'${String(last).replace(/'/g, "''")}'`;
-  return `SELECT * FROM (${body}) AS inc WHERE ${quoteIdent(column, d)} > ${lit}`;
+  return `SELECT * FROM (${body}) AS inc WHERE ${quoteIdent(column, d)} ${inclusive ? '>=' : '>'} ${lit}`;
 }

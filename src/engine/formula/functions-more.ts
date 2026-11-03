@@ -15,6 +15,7 @@
 import { CellError, isError, type Value } from '../types';
 import { Matrix, Lambda, isLambda, invokeLambda, scalar, err, cleanFloat, lift, type FnImpl, type Result, type EvalContext, type FunctionRegistry } from './evaluator';
 import { compareValues, serialToParts } from '../values';
+import { slowPatternReason } from '../../security/regexSafety';
 import { addMonths, lastOfMonth, dayCount, yearFrac, couponDates } from './functions-extra';
 
 interface Helpers {
@@ -664,6 +665,8 @@ export function registerMore(def: (names: string | string[], impl: FnImpl) => vo
   }
   const rx = (pattern: string, caseFlag: Value | undefined, global = false) => {
     const ci = !isMissing(caseFlag) && num(caseFlag as Value) === 1;
+    const slow = slowPatternReason(pattern);
+    if (slow) throw new CellError('#VALUE!', slow);
     try { return new RegExp(pattern, (global ? 'g' : '') + (ci ? 'i' : '') + 'u'); } catch { throw new CellError('#VALUE!', 'That pattern is not a valid regular expression'); }
   };
   def('REGEXTEST', sfn(2, 3, (t, p, c) => rx(txt(p), c).test(txt(t))));

@@ -24,9 +24,18 @@ export interface BackupManifest { kind: typeof KIND; version: 1; createdAt: numb
 const fileSafe = (n: string) => n.replace(/[\\/:*?"<>|]+/g, '_').replace(/\s+/g, ' ').trim().slice(0, 80) || 'workbook';
 
 /** Pack workbooks into backup bytes (pure: no storage access, so it can be tested). */
+/**
+ * What a workbook needs that its file does not carry: the rows of big tables stay in DuckDB and the
+ * file they came from (only a preview and the edits are saved), so another device needs those files.
+ */
+export function externalData(wb: Workbook): string[] {
+  return wb.tables.filter(t => t.big).map(t => `${t.name}: ${t.big!.fileName} (${t.big!.rows.toLocaleString()} rows)`);
+}
+
 export function packBackup(books: { wb: Workbook; entry?: RecentEntry }[], trainedFormulas: TrainedFormula[], createdAt = Date.now()): Uint8Array {
   const files: Record<string, Uint8Array> = {};
   const items: BackupItem[] = [];
+  const outside = books.flatMap(({ wb }) => externalData(wb).map(x => `${wb.name} > ${x}`));
   for (const { wb, entry } of books) {
     const file = `workbooks/${fileSafe(wb.name)} (${wb.id}).meebi`;
     files[file] = strToU8(JSON.stringify({ __format: FILE_FORMAT, ...wb }));
@@ -40,6 +49,7 @@ export function packBackup(books: { wb: Workbook; entry?: RecentEntry }[], train
     '',
     'To restore everything: open MeeBI, then Backups > Restore a backup, and pick this file.',
     'To open one workbook: unzip this file and open any .meebi file in the workbooks folder with File > Open.',
+    ...(outside.length ? ['', 'NOT INCLUDED: the full rows of these big tables. The backup keeps their preview and your edits; on another device, open each file again from its sheet to bring the rows back:', ...outside.map(x => `- ${x}`)] : []),
   ].join('\r\n'));
   return zipSync(files, { level: 6 });
 }
@@ -56,19 +66,20 @@ export function readBackup(bytes: Uint8Array): { manifest: BackupManifest; files
 }
 
 /** Every workbook saved on this device, packed into one backup. The newest work first. */
-export async function buildBackup(progress?: (done: number, total: number) => void): Promise<{ bytes: Uint8Array; count: number; skipped: string[] }> {
+export async function buildBackup(progress?: (done: number, total: number) => void): Promise<{ bytes: Uint8Array; count: number; skipped: string[]; outside: string[] }> {
   const recent = await listRecent();
   // workbooks that fell off the recent list are still stored, so they are backed up too
   const ids = [...new Set([...recent.map(r => r.id), ...await storedWorkbookIds()])];
   const books: { wb: Workbook; entry?: RecentEntry }[] = [];
   const skipped: string[] = [];
   for (let i = 0; i < ids.length; i++) {
-    const wb = await loadLocal(ids[i]);
+    const name = recent.find(r => r.id === ids[i])?.name ?? ids[i];
+    const wb = await loadLocal(ids[i]).catch(e => { skipped.push(`${name} (${(e as Error).message})`); return undefined; });
     if (wb) books.push({ wb, entry: recent.find(r => r.id === ids[i]) });
-    else skipped.push(recent.find(r => r.id === ids[i])?.name ?? ids[i]);
+    else if (wb === null) skipped.push(name);
     progress?.(i + 1, ids.length);
   }
-  return { bytes: packBackup(books, getTrainedFormulas()), count: books.length, skipped };
+  return { bytes: packBackup(books, getTrainedFormulas()), count: books.length, skipped, outside: books.flatMap(({ wb }) => externalData(wb).map(x => `${wb.name} > ${x}`)) };
 }
 
 export const backupFileName = (at = new Date()) => `MeeBI backup ${at.toISOString().slice(0, 10)}${BACKUP_EXT}`;

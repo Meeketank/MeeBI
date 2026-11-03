@@ -4,7 +4,7 @@
 import type { Frame } from '../engine/pipeline';
 import type { DataFormat, QuerySource } from '../engine/queries';
 import { dataLinkUrl, flattenRecords, jsonRecords, odataEntitySets, odataPage, parseJsonText, parseXml, recordsToGrid, sniffFormat, xmlRecords } from './connectors';
-import { gridToFrame, http, resolveHeaders } from './rest';
+import { gridToFrame, http, resolveHeaders, headersForPage, appendAll } from './rest';
 import { parseWebPayload } from './web';
 import { dbResultToFrame, httpBridge } from './databases';
 import { SqliteFile } from './sqliteFile';
@@ -13,10 +13,30 @@ import { findPdfTables, pickPdfTable, type PdfTable } from '../engine/pdfTables'
 
 const MAX_ROWS = 1_048_575;
 
-/** Files picked this session, by name (a browser can only read a file the user picked). */
+/** Files picked this session, by the key their query names them by (a browser can only read a file the user picked). */
 const picked = new Map<string, File>();
-export const rememberFile = (f: File) => picked.set(f.name, f);
-export const fileAvailable = (name: string) => picked.has(name);
+const sameFile = (a: File, b: File) => a.name === b.name && a.size === b.size && a.lastModified === b.lastModified;
+
+/**
+ * Remember a picked file and return the key a query should keep for it: its name, or, when another
+ * file of the same name (from another folder) is already in use, the name with a number, so a
+ * refresh never reads the wrong sales.csv.
+ */
+export function rememberFile(f: File, prefer?: string): string {
+  let key = prefer ?? f.name;
+  const have = picked.get(key);
+  if (have && !sameFile(have, f) && !prefer) {
+    let i = 2;
+    while (picked.has(`${f.name}#${i}`) && !sameFile(picked.get(`${f.name}#${i}`)!, f)) i++;
+    key = `${f.name}#${i}`;
+  }
+  picked.set(key, f);
+  void import('./localFiles').then(m => m.keepFileHandle(f, key)).catch(() => undefined);
+  return key;
+}
+export const fileAvailable = (key: string) => picked.has(key);
+/** The key a file source is kept under. */
+export const fileKeyOf = (src: { fileName: string; fileKey?: string }) => src.fileKey ?? src.fileName;
 
 export interface ParseOptions { recordsPath?: string; table?: string; expand?: boolean; name?: string; contentType?: string }
 
@@ -35,13 +55,18 @@ export async function bytesToFrame(bytes: Uint8Array, format: DataFormat, o: Par
     }
     case 'parquet': {
       const { parquetBytesToFrame } = await import('./duck');
-      return (await parquetBytesToFrame(bytes, MAX_ROWS)).frame;
+      const r = await parquetBytesToFrame(bytes, MAX_ROWS);
+      // the row cap is said, not hidden: the file has more rows than a sheet holds
+      return r.truncated ? { ...r.frame, partial: `Only the first ${r.frame.rows.length.toLocaleString()} of ${r.total.toLocaleString()} rows were read (the most a sheet holds). Open the file as Big Data to work with every row.` } : r.frame;
     }
     case 'pdf': {
-      const { tables } = pdfTables(bytes);
+      const { tables, notes } = pdfTables(bytes);
       const t = pickPdfTable(tables, o.table);
       if (!t) throw new Error(tables.length ? `This PDF has no ${o.table}. It has ${tables.map(x => x.name).join(', ')}.` : 'No tables were found in this PDF\'s text. A scanned PDF holds pictures of pages, which have no text to read.');
-      return gridToFrame(t.rows, dateOrder);
+      // pages past the page limit were not read: the table may go on there
+      const cut = notes.find(n => /^Only the first/.test(n));
+      const f = gridToFrame(t.rows, dateOrder);
+      return cut ? { ...f, partial: `${cut} The table may continue on the pages that were not read.` } : f;
     }
     case 'excel': {
       const { fileToFrame } = await import('./sources');
@@ -51,9 +76,10 @@ export async function bytesToFrame(bytes: Uint8Array, format: DataFormat, o: Par
   }
 }
 
-function recsToFrame(rows: Record<string, unknown>[], dateOrder: 'dmy' | 'mdy'): Frame {
-  if (!rows.length) return { headers: [], rows: [] };
-  return gridToFrame(recordsToGrid(rows), dateOrder);
+function recsToFrame(rows: Record<string, unknown>[] & { partial?: string }, dateOrder: 'dmy' | 'mdy'): Frame {
+  if (!rows.length) return rows.partial ? { headers: [], rows: [], partial: rows.partial } : { headers: [], rows: [] };
+  const f = gridToFrame(recordsToGrid(rows), dateOrder);
+  return rows.partial ? { ...f, partial: rows.partial } : f;
 }
 
 /** Tables found in a PDF's text layer, with notes on anything that couldn't be read. */
@@ -124,18 +150,26 @@ export async function probeOData(src: Extract<QuerySource, { kind: 'odata' }>): 
   return { count: p.records.length, more: !!p.next, sample: p.records[0] ? JSON.stringify(p.records[0]).slice(0, 200) : '' };
 }
 
-export async function fetchODataRecords(src: Extract<QuerySource, { kind: 'odata' }>): Promise<Record<string, unknown>[]> {
+export async function fetchODataRecords(src: Extract<QuerySource, { kind: 'odata' }>): Promise<Record<string, unknown>[] & { partial?: string }> {
   const headers = resolveHeaders(src.url, src.headers);
-  const out: Record<string, unknown>[] = [];
+  const out: Record<string, unknown>[] & { partial?: string } = [];
   let url: string | null = src.url;
   const max = Math.max(1, Math.min(100_000, src.maxPages || 1000));
-  for (let page = 0; url && page < max && out.length < MAX_ROWS; page++) {
-    const j = await odataGet(url, headers);
+  const asked = new Set<string>();
+  let page = 0;
+  for (; url && page < max && out.length < MAX_ROWS; page++) {
+    if (asked.has(url)) { out.partial = 'The feed sent the same next page twice, so paging stopped there to avoid repeating records. The list may not be complete.'; return out; }
+    asked.add(url);
+    // keys and tokens go only to the feed's own site, not to a next link on another one
+    const j = await odataGet(url, headersForPage(src.url, url, headers));
     if (page === 0 && odataEntitySets(j)) throw new Error('This link is the feed itself. Pick one of its tables.');
     const p = odataPage(j);
-    out.push(...p.records);
+    appendAll(out, p.records);
     url = p.next ? new URL(p.next, url).toString() : null;
   }
+  if (url) out.partial = out.length >= MAX_ROWS
+    ? `Stopped at ${out.length.toLocaleString()} records (the most one load brings in); the feed has more. Add a $filter or $select to the link to bring in less.`
+    : `Stopped after ${max.toLocaleString()} pages (the Max pages setting) with ${out.length.toLocaleString()} records; the feed has more. Raise Max pages to bring in the rest.`;
   return out;
 }
 
@@ -146,7 +180,8 @@ export async function readConnectorSource(src: Extract<QuerySource, { kind: 'fil
     case 'file': {
       // the file as it is on disk now when a handle was kept, else the copy picked this session
       const { reopenLocalFile } = await import('./localFiles');
-      const f = (await reopenLocalFile(src.fileName).catch(e => { if (picked.has(src.fileName)) return null; throw e; })) ?? picked.get(src.fileName);
+      const key = fileKeyOf(src);
+      const f = (await reopenLocalFile(key).catch(e => { if (picked.has(key)) return null; throw e; })) ?? picked.get(key);
       if (!f) throw new Error(`Pick ${src.fileName} again to refresh: use Locate file in the query editor. A browser can only read a file you pick.`);
       return bytesToFrame(new Uint8Array(await f.arrayBuffer()), src.format, { recordsPath: src.recordsPath, table: src.table, expand: src.expand, name: src.fileName }, dateOrder);
     }

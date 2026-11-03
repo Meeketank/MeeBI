@@ -35,7 +35,7 @@ export type QuerySource =
   | { kind: 'bigfile'; view: string; fileName: string; sql?: string; columns: string[] }
   | { kind: 'database'; conn: DbConnection; sql: string; table?: string; columns: string[] }
   /** a JSON, XML, Parquet, SQLite or Excel file picked on this computer (picked again to refresh in a browser) */
-  | { kind: 'file'; fileName: string; format: DataFormat; recordsPath?: string; table?: string; expand?: boolean }
+  | { kind: 'file'; fileName: string; /** the name the picked file is kept under when another file has the same name (sales.csv#2) */ fileKey?: string; format: DataFormat; recordsPath?: string; table?: string; expand?: boolean }
   /** a file at a web address: CSV, JSON, XML, Parquet, SQLite, Excel online or Google Sheets */
   | { kind: 'link'; url: string; format: DataFormat | 'auto'; recordsPath?: string; table?: string; expand?: boolean }
   | { kind: 'odata'; url: string; headers: HttpHeader[]; maxPages: number; expand?: boolean }

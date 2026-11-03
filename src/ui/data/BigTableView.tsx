@@ -174,6 +174,7 @@ export async function openBigTable(file: File, asNew = false): Promise<Table | n
   try {
     const d = await import('../../io/duck');
     const src = await d.openBigFile(file, undefined, (done, stage) => ui.setLoading({ done: done * 0.9, stage }));
+    { const why = d.bigMemoryNotice(); if (why) useStore.getState().toast(why, 'info', undefined, 15_000); }
     ui.setLoading({ done: 0.92, stage: 'Reading a preview of the rows' });
     const preview = await d.queryFrame(`SELECT * FROM "${src.name.replace(/"/g, '""')}" LIMIT ${BIG_PREVIEW_ROWS}`);
     const table = addBigTable(src, preview.headers, preview.rows, preview.formats, asNew);

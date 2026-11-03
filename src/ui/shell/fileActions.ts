@@ -5,17 +5,18 @@ import { checkDataQuietly, autopilot } from '../insights/Automation';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { createWorkbook } from '../../engine/workbook';
-import { relationshipsToAdd } from '../../engine/autoRelate';
+import { relationshipsToAdd, autoRelateSkipped } from '../../engine/autoRelate';
 import { newId } from '../../engine/address';
 import { mergeImport, type ImportResult } from '../../io/importer';
 import { checkFormulas, withFormulaCheck, headline, attention } from '../../io/compat';
 import { importFileInBackground, ImportCancelled } from '../../io/importAsync';
 import { workbookFromFile, workbookToBlob, PasswordNeeded, loadLocal } from '../../io/persist';
+import { externalData } from '../../io/backup';
 import { exportXlsx, exportCsvReport, downloadBlob, structToA1 } from '../../io/exporter';
 import { exportXls } from '../../io/xlsxExtras';
 import { desktop } from '../../desktop';
 import { sampleWorkbook } from '../../io/sample';
-import { markFromFile, activeContent, useTrust, syncTrust } from '../../security/trust';
+import { markFromFile, activeContent, useTrust, syncTrust, contentFingerprint, importedActiveContent } from '../../security/trust';
 import { askPassword, askConfirm } from '../ask';
 import { buildPowerBiProject } from '../../io/powerbi';
 import { makeZip } from '../../io/zip';
@@ -97,7 +98,7 @@ export async function roomForWorkbook(file: File): Promise<boolean> {
 function offerWayBack(previous: { id: string; name: string }) {
   useStore.getState().toast(`"${previous.name}" was saved on this device and is in Recents.`, 'info', {
     label: 'Go back to it',
-    run: () => { void loadLocal(previous.id).then(w => { if (w) useStore.getState().openWorkbook(w); }); },
+    run: () => { void loadLocal(previous.id).then(w => { if (w) useStore.getState().openWorkbook(w); }, (e: Error) => useStore.getState().toast(e.message, 'error')); },
   }, 9000);
 }
 
@@ -113,7 +114,7 @@ export async function openFile(file: File) {
       // code and connections that came with the file stay off until the person trusts it
       markFromFile(wb);
       const previous = s.started && s.wb.id !== wb.id ? { id: s.wb.id, name: s.wb.name } : null;
-      if (previous) await s.flushSave();
+      if (previous && !(await savedFirst(previous.name, wb.name))) return;
       s.openWorkbook(wb, note);
       if (previous) offerWayBack(previous);
       if (activeContent(wb).length && useTrust.getState().restricted) s.toast('This workbook has macros, Python, automations or web connections. They stay off until you trust it (see the bar at the top).', 'info', undefined, 9000);
@@ -154,7 +155,7 @@ export async function openFile(file: File) {
     markFromFile(wb);
     const previous = s.started ? { id: s.wb.id, name: s.wb.name } : null;
     // the open workbook is written to this device first, so opening a file never loses it
-    if (previous) await s.flushSave();
+    if (previous && !(await savedFirst(previous.name, wb.name))) return;
     s.openWorkbook(wb);
     if (previous) offerWayBack(previous);
     if (big) { ui.setLoading({ done: 0.97, stage: 'Tidying headings, formats and widths' }); await nextFrame(); }
@@ -167,7 +168,8 @@ export async function openFile(file: File) {
     if (links.length) useStore.getState().commit('Link tables', w => ({ ...w, relationships: [...w.relationships, ...links.map(r => ({ ...r, id: newId('rel') }))] }));
     if (big) { ui.setLoading({ done: 1, stage: 'Ready' }); await nextFrame(); ui.setLoading(null); }
     const n = wb.tables.length;
-    const linkNote = links.length ? `, ${links.length} link${links.length > 1 ? 's' : ''} between them guessed from matching values (Undo removes them; see Data > Relationships)` : '';
+    const skippedLinks = autoRelateSkipped(useStore.getState().model);
+    const linkNote = links.length ? `, ${links.length} link${links.length > 1 ? 's' : ''} between them guessed from matching values (Undo removes them; see Data > Relationships)` : skippedLinks ? `. ${skippedLinks}` : '';
     s.toast(`Opened ${file.name}: ${wb.sheets.length} sheet${wb.sheets.length > 1 ? 's' : ''}${n ? `, ${n} table${n > 1 ? 's' : ''} detected${linkNote}` : ''}.`, 'success', n ? { label: 'Autopilot: build dashboards', run: () => autopilot() } : undefined);
     finishReport(res);
     setTimeout(checkDataQuietly, 400);
@@ -216,13 +218,16 @@ export async function importIntoWorkbook(file?: File) {
     const res = await importFileInBackground(f, s.wb.settings.dateOrder, (done, stage) => { if (big) ui.setLoading({ done: done * 0.95, stage }); });
     if (big) { ui.setLoading({ done: 0.97, stage: 'Adding the sheets' }); await nextFrame(); }
     const before = s.wb.sheets.length;
+    const fpBefore = contentFingerprint(s.wb);
     s.commit(`Import ${f.name}`, wb => mergeImport(wb, res, false));
     const added = useStore.getState().wb.sheets.slice(before);
-    // sheets from a file with web pictures (=IMAGE): the workbook waits for trust before loading them
-    if (added.some(sh => sh.rows.some(r => r?.some(v => typeof v === 'string' && /^=.*\bIMAGE\s*\(/i.test(v) && !/\bIMAGE\s*\(\s*"data:/i.test(v))))) {
+    // anything active the file brought (Python cells, code studio scripts, web pictures) waits for
+    // trust, as it would when the file is opened by itself: the workbook's earlier trust doesn't cover it
+    if (importedActiveContent(fpBefore, useStore.getState().wb)) {
       const now = useStore.getState().wb;
       markFromFile(now);
       syncTrust(now);
+      s.toast(`${f.name} brought code or web content into this workbook. It stays off until you trust the workbook again (see the bar at the top).`, 'info', undefined, 9000);
     }
     if (added[0]) s.setActiveSheet(added[0].id);
     ui.setLoading(null);
@@ -231,6 +236,15 @@ export async function importIntoWorkbook(file?: File) {
   } catch (e) {
     ui.setLoading(null);
     s.toast(`Couldn't import ${f.name}: ${(e as Error).message}`, 'error');
+  }
+}
+
+/** Save the open workbook before another replaces it; false (with the reason shown) when that save failed. */
+async function savedFirst(open: string, next: string): Promise<boolean> {
+  try { await useStore.getState().flushSave(); return true; }
+  catch (e) {
+    useStore.getState().toast(`${next} was not opened: ${(e as Error).message} Opening it now would replace ${open} and lose them. Export ${open} (File > Save a copy) or free some storage, then try again.`, 'error');
+    return false;
   }
 }
 
@@ -247,6 +261,9 @@ export async function saveWorkbookFile(opts: { encrypt?: boolean } = {}) {
   }
   const blob = await workbookToBlob(wb, password);
   const name = `${safeName(wb.name)}.meebi`;
+  // the file holds a big table's preview and edits, not its full rows: say so before it is moved elsewhere
+  const outside = externalData(wb);
+  if (outside.length) toast(`This .meebi file keeps the preview and edits of ${outside.length} big table${outside.length === 1 ? '' : 's'}, not their full rows (${outside.slice(0, 2).join('; ')}${outside.length > 2 ? '; …' : ''}). On another device, open those files again from their sheets.`, 'info', undefined, 15_000);
   const app = desktop();
   if (app) {
     try {
@@ -295,6 +312,13 @@ async function confirmLosses(format: string): Promise<boolean> {
 
 export async function exportXlsxFile() {
   const { wb, engine, toast } = useStore.getState();
+  // a big table puts only its preview rows in the file: ask before, not after
+  const preRows = (name: string) => { const t = wb.tables.find(x => x.name === name); return t ? Math.max(0, t.endRow - t.headerRow) : 0; };
+  const gaps = bigTableGaps(wb, preRows);
+  if (gaps.length) {
+    const { askConfirm } = await import('../ask');
+    if (!(await askConfirm('Export only part of the big tables?', `${gaps.join(' ')} The rest of the workbook is exported in full.`, { okLabel: 'Export anyway' }))) return;
+  }
   try {
     toast('Preparing Excel file…', 'info');
     const report = { cutCells: 0 };
@@ -307,10 +331,8 @@ export async function exportXlsxFile() {
       objectImage: (o, sheet) => objectToPng(o, sheet),
     });
     downloadBlob(blob, `${safeName(wb.name)}.${wb.vbaProject ? 'xlsm' : 'xlsx'}`);
-    const sheetRows = (name: string) => { const t = wb.tables.find(x => x.name === name); return t ? Math.max(0, t.endRow - t.headerRow) : 0; };
     const notes = [
       report.cutCells ? `${report.cutCells} cell${report.cutCells === 1 ? ' was' : 's were'} longer than Excel's 32,767 characters and ${report.cutCells === 1 ? 'was' : 'were'} cut to fit.` : '',
-      ...bigTableGaps(wb, sheetRows),
     ].filter(Boolean);
     if (notes.length) toast(notes.join(' '), 'info', undefined, 12_000);
   } catch (e) {

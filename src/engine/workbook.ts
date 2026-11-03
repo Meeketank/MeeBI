@@ -234,6 +234,17 @@ function mapAllFormulas(wb: Workbook, fn: (formula: string, host: Sheet) => stri
   return changed ? { ...wb, sheets, measures, names } : wb;
 }
 
+/** Point sheet-qualified references at new sheet names in one pass (old names compared case-insensitively),
+ *  so A→B and B→C never chain. Rewrites the given workbook's cells, rules, measures and names. */
+export function remapSheetRefs(wb: Workbook, renames: Map<string, string>): Workbook {
+  const low = new Map([...renames].filter(([a, b]) => a !== b).map(([a, b]) => [a.toLowerCase(), b]));
+  if (!low.size) return wb;
+  return mapAllFormulas(wb, f => mapRefs(f, ref => {
+    const to = ref.sheet ? low.get(ref.sheet.toLowerCase()) : undefined;
+    return to ? { ...ref, sheet: to } : ref;
+  }));
+}
+
 export function renameSheet(wb: Workbook, sid: string, newName: string): Workbook {
   const sheet = wb.sheets.find(s => s.id === sid);
   if (!sheet) return wb;
@@ -241,7 +252,25 @@ export function renameSheet(wb: Workbook, sid: string, newName: string): Workboo
   const old = sheet.name.toLowerCase();
   let next: Workbook = { ...wb, sheets: wb.sheets.map(s => (s.id === sid ? { ...s, name } : s)) };
   next = mapAllFormulas(next, f => mapRefs(f, ref => (ref.sheet?.toLowerCase() === old ? { ...ref, sheet: name } : ref)));
+  // automations name their sheets: they follow the rename rather than stop finding the sheet
+  if (next.automations?.length) next = { ...next, automations: renameInAutomations(next.automations, old, name) };
   return next;
+}
+
+/** Automations with a sheet's name changed wherever they mention it (old name compared case-insensitively). */
+export function renameInAutomations(list: NonNullable<Workbook['automations']>, oldLow: string, name: string): NonNullable<Workbook['automations']> {
+  const fix = (n: string | undefined) => (n !== undefined && n.toLowerCase() === oldLow ? name : n);
+  return list.map(a => {
+    const t = a.trigger;
+    const trigger = (t.kind === 'change' || t.kind === 'button') && t.sheet.toLowerCase() === oldLow ? { ...t, sheet: name } : t;
+    const actions = a.actions.map(x => {
+      if (x.kind === 'copyRow') return { ...x, to: fix(x.to)! };
+      if (x.kind === 'copyRows') return { ...x, to: fix(x.to)!, ...(x.from !== undefined ? { from: fix(x.from) } : {}) };
+      if (x.kind === 'setValue' && x.sheet !== undefined) return { ...x, sheet: fix(x.sheet) };
+      return x;
+    });
+    return trigger === t && actions.every((x, i) => x === a.actions[i]) && !actions.some((x, i) => JSON.stringify(x) !== JSON.stringify(a.actions[i])) ? a : { ...a, trigger, actions };
+  });
 }
 
 export function deleteSheet(wb: Workbook, sid: string): Workbook {

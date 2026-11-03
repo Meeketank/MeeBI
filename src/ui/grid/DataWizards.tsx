@@ -242,7 +242,8 @@ export function ForecastSheetDialog({ onClose }: { onClose: () => void }) {
       return { ...r.wb, sheets: r.wb.sheets.map(x => (x.id === created ? sh : x)) };
     });
     s.setActiveSheet(created);
-    s.toast(`Forecast of ${plan.future} point${plan.future === 1 ? '' : 's'} using ${plan.method === 'ets' ? 'exponential smoothing (FORECAST.ETS)' : 'a straight-line trend (FORECAST.LINEAR)'}.`, 'success');
+    const stop = plan.stoppedAt !== undefined ? ` It stops at ${plan.future.toLocaleString()} points (the most one forecast makes), at ${isDate && nf ? formatValue(plan.stoppedAt, nf).text : plan.stoppedAt}, before the end you asked for: pick a later start or a coarser timeline to reach it.` : '';
+    s.toast(`Forecast of ${plan.future} point${plan.future === 1 ? '' : 's'} using ${plan.method === 'ets' ? 'exponential smoothing (FORECAST.ETS)' : 'a straight-line trend (FORECAST.LINEAR)'}.${stop}`, stop ? 'info' : 'success', undefined, stop ? 12_000 : undefined);
     onClose();
   };
   return (

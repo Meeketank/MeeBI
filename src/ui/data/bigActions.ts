@@ -7,7 +7,7 @@ import { useUi } from '../../store/ui';
 import { askConfirm } from '../ask';
 import type { BigEdit, Raw, Table, Workbook } from '../../engine/types';
 import { newId } from '../../engine/address';
-import { withBigEdit, nextRid, fitsType, typeKind, stepCountSql, formulaToSql } from '../../engine/bigEdits';
+import { withBigEdit, nextRid, fitsType, typeKind, stepCountSql, formulaToSql, crossRowFormulaCells, baseColumns } from '../../engine/bigEdits';
 import { BIG_PREVIEW_ROWS, formulaType, readyBig } from '../../io/bigTables';
 
 type Step = { [K in BigEdit['op']]: Omit<Extract<BigEdit, { op: K }>, 'id'> }[BigEdit['op']];
@@ -67,6 +67,10 @@ export async function changeBig(tableId: string, step: Step, label: string, also
     const now = tableOf(tableId)!;
     await readyBig(now);
     void refreshPreview(tableId);
+    // formulas in single cells that read other rows are not worked out again by DuckDB: say so
+    // rather than leave answers that may be out of date looking current
+    const stale = crossRowFormulaCells(now.big!.edits ?? [], baseColumns(now.big!)).filter(f => !(e.op === 'set' && f.rid === e.rid && f.col === e.col));
+    if (stale.length && e.op !== 'addColumn' && e.op !== 'renameColumn') useStore.getState().toast(`${stale.length.toLocaleString()} formula${stale.length === 1 ? '' : 's'} in single cells read${stale.length === 1 ? 's' : ''} other rows (such as ${stale[0].formula}) and kept ${stale.length === 1 ? 'its' : 'their'} earlier answer${stale.length === 1 ? '' : 's'}. Type ${stale.length === 1 ? 'it' : 'them'} again to update, or use a whole-column formula that reads only its own row.`, 'info');
     return true;
   } catch (err) {
     const last = useStore.getState().wb.tables.find(x => x.id === tableId)?.big?.edits?.at(-1);

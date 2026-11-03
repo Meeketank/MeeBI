@@ -15,7 +15,8 @@ import { detectDateOrder } from './csv';
 import { incrementalSql, rowsAfter } from '../engine/incremental';
 
 /** Only rows past this value of a column (incremental refresh). */
-export interface RowsAfter { column: string; value: Raw; isDate: boolean }
+/** Rows past a watermark; `inclusive` takes rows equal to it too (late arrivals with the same timestamp). */
+export interface RowsAfter { column: string; value: Raw; isDate: boolean; inclusive?: boolean }
 
 /** The most rows a query brings into a sheet (Excel's own limit). */
 export const MAX_SHEET_ROWS = 1_048_575;
@@ -125,7 +126,7 @@ async function sqlSource(src: Extract<QuerySource, { kind: 'bigfile' | 'database
   const fold = foldSteps(base, src.columns, q.steps, dialect);
   // incremental refresh: when every step ran in SQL, the database only sends the newer rows
   const col = after && fold.folded === q.steps.length ? fold.columns.find(c => c.toLowerCase() === after.column.toLowerCase()) : undefined;
-  if (after && col) fold.sql = incrementalSql(fold.sql, col, after.value, after.isDate, dialect);
+  if (after && col) fold.sql = incrementalSql(fold.sql, col, after.value, after.isDate, dialect, after.inclusive);
   if (src.kind === 'bigfile') {
     const { runBigSql, bigSources } = await import('./duck');
     if (!bigSources().some(s => s.name === src.view)) throw new Error(`Open ${src.fileName} again to refresh this query. A browser can only read a file you pick.`);
@@ -207,7 +208,7 @@ export async function runSavedQuery(q: SavedQuery, ctx: RunContext, opts: { prev
     // the newer rows only (filtered in SQL when the source allows, and here either way)
     const out = await runSavedQuery(q, ctx, { ...opts, after: undefined, sqlAfter: opts.after });
     if (out.error) return out;
-    const frame = rowsAfter(out.frame, opts.after.column, opts.after.value);
+    const frame = rowsAfter(out.frame, opts.after.column, opts.after.value, opts.after.inclusive);
     return { ...out, frame, total: frame.rows.length };
   }
   if (q.source.kind === 'bigfile' || q.source.kind === 'database') {
@@ -226,6 +227,8 @@ export async function runSavedQuery(q: SavedQuery, ctx: RunContext, opts: { prev
   let frame = res.frame;
   let note: string | undefined;
   if (!opts.preview && frame.rows.length > MAX_SHEET_ROWS) { note = `The result has ${frame.rows.length.toLocaleString()} rows. The first ${MAX_SHEET_ROWS.toLocaleString()} were loaded.`; frame = { ...frame, rows: frame.rows.slice(0, MAX_SHEET_ROWS) }; }
+  // a source that gave only part of its rows says so, so the result never looks complete when it is not
+  if (src.partial) note = note ? `${src.partial} ${note}` : src.partial;
   return { frame, error: res.error, folded: 0, total: res.frame.rows.length, truncated: !!note, note };
 }
 

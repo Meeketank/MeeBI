@@ -76,7 +76,8 @@ export function dbResultToFrame(res: DbQueryResult): Frame {
   const rows: Raw[][] = res.rows.map(r => r.map((v, i): Raw => {
     if (v === null || v === undefined) return null;
     if (kinds[i] === 'date') return dateCell(v);
-    if (typeof v === 'bigint') return Number(v);
+    // an ID above 2^53 keeps every digit as text rather than turning into a neighbouring number
+    if (typeof v === 'bigint') return Number.isSafeInteger(Number(v)) ? Number(v) : v.toString();
     if (kinds[i] === 'num' && typeof v === 'string' && v.trim() !== '' && !isNaN(Number(v))) return Number(v);
     if (typeof v === 'number' || typeof v === 'string' || typeof v === 'boolean') return v;
     if (v instanceof Date) return dateCell(v);
@@ -86,5 +87,6 @@ export function dbResultToFrame(res: DbQueryResult): Frame {
     headers: res.columns.map(c => c.name),
     rows,
     formats: res.columns.map((c, i) => (kinds[i] === 'date' ? (/time|offset/i.test(c.type) && !/^date$/i.test(c.type) ? 'dd-mm-yyyy hh:mm' : 'dd-mm-yyyy') : undefined)),
+    ...(res.truncated ? { partial: `Only the first ${rows.length.toLocaleString()} rows were read (the most a sheet holds); the table has more. Open it as Big Data, or add a filter in SQL, to work with every row.` } : {}),
   };
 }

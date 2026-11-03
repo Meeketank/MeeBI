@@ -119,6 +119,11 @@ Known limits (each says so on screen when reached):
 
 - A formula in a data cell that reads other rows (`=I3-I2`, `=SUM(I2:I10)`) is worked out when it is
   typed, filled or pasted, but not again when those other rows change. Excel would recalculate it.
+  After each change to the table MeeBI says how many such formulas kept their earlier answer.
+- Formula columns that read other formula columns (B = A×2, C = B+1) are worked out again in order
+  after a change, so C never lags behind B.
+- A visual on a big table that the big-table engine can't run says so instead of showing totals of
+  the preview rows.
 - Block changes that list each cell (paste, clear or fill of part of a column, fill with a series,
   formulas that read other rows) go up to 200,000 rows at a time. Whole columns have no such limit.
 - Copy puts up to 5,000,000 cells on the clipboard (for example a million rows of five columns),
@@ -260,6 +265,32 @@ are what keeps editing responsive.
   default) without converting the numbers. They now keep the file's currency.
 - A link on a number cell came back from .xlsx as text.
 - Totals over big columns and per-row lookups were slow; see the measured times above.
+
+## Limits that say so (second audit)
+
+Every limit below is reported where it is hit; none cuts results short silently.
+
+| Where | Limit | What you see |
+|---|---|---|
+| REST paging | Max pages (default 50), 2,000,000 records | The load/refresh message says it stopped and the API has more |
+| OData paging | Max pages (default 1,000), 1,048,575 records | Same |
+| GraphQL | data that comes with errors | Loaded, with a note naming the failed fields |
+| Nested JSON/XML expansion | 2,000,000 rows | A note to turn off Expand or narrow the records path |
+| SQLite and Parquet files as a query | 1,048,575 rows | A note to open the file as Big Data for every row |
+| PDF tables | 500 pages | A note that the table may continue on pages not read |
+| Merge step | 5,000,000 output rows | The step stops before building them, with how many it would make |
+| GENERATESERIES | 1,000,000 rows | #NUM! naming the limit |
+| Forecast sheet | 10,000 future points | The message says where it stopped short of the end asked for |
+| Lock / Unlock | 2,000,000 cells | Refused, nothing half done; whole columns cover the data + 10,000 rows |
+| Automatic links between tables | 120 tables | The open message says links were not guessed |
+| Reconcile with sequence | 25,000,000 key pairings | Says order could not be checked (distinct IDs of any length are fine) |
+| .xlsx export of big tables | preview rows only | Asked before the export, not after |
+| .meebi files and backups | big tables keep preview and edits | Said when saving; listed in the backup README |
+| Incremental refresh | new rows from the watermark on | Each refresh says that changed, deleted or back-dated rows are not re-read |
+| English helper | 12 sheets, 40 columns, 600 characters | The rest of the workbook is not sent; the built-in reader still sees everything |
+
+Excel names that belong to one sheet are kept as workbook names when no other name has the same
+spelling; only clashing ones are skipped (listed in the import report).
 
 ## Re-running
 

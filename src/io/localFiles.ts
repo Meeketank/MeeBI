@@ -63,6 +63,15 @@ async function readable(h: AnyHandle): Promise<boolean> {
 
 const isAbort = (e: unknown) => (e as { name?: string })?.name === 'AbortError';
 
+/** Handles of files picked with the picker, until the query that uses them names them. */
+const pickedHandles = new WeakMap<File, FileSystemFileHandle>();
+
+/** Keep the handle of a picked file under the key its query refers to it by. */
+export async function keepFileHandle(f: File, key: string): Promise<void> {
+  const h = pickedHandles.get(f);
+  if (h) await putHandle(`file:${key.toLowerCase()}`, h).catch(() => undefined);
+}
+
 /**
  * Let the person pick a file, keeping a handle so it can be read again on Refresh.
  * Returns undefined when this browser has no such picker (use an <input type=file>), null when cancelled.
@@ -75,7 +84,9 @@ export async function pickLocalFile(accept?: string[]): Promise<File | null | un
     const [h] = await w.showOpenFilePicker({ multiple: false, types });
     if (!h) return null;
     const f = await h.getFile();
-    await putHandle(`file:${f.name.toLowerCase()}`, h);
+    // kept under the name the query will use for it (see keepFileHandle): two different files
+    // called sales.csv must not share one handle
+    pickedHandles.set(f, h);
     return f;
   } catch (e) { if (isAbort(e)) return null; return undefined; }
 }

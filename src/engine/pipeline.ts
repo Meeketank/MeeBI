@@ -9,11 +9,16 @@ import { parseInput, compareValues, serialToParts, dateToSerial } from './values
 import { naturalCompare } from './understand';
 import { runProgram, type Piece } from './flashfill';
 
+/** Most rows a merge step makes (a sheet holds 1,048,576; this leaves room for the steps after it). */
+export const MERGE_ROW_LIMIT = 5_000_000;
+
 export interface Frame {
   headers: string[];
   rows: Raw[][];
   /** number format per column (dates, percentages), when known */
   formats?: (string | undefined)[];
+  /** set when the source gave only part of its rows (a page limit, a row cap, an API error): what is missing and why */
+  partial?: string;
 }
 
 export type FilterOp = 'eq' | 'ne' | 'gt' | 'ge' | 'lt' | 'le' | 'contains' | 'notContains' | 'startsWith' | 'endsWith' | 'blank' | 'notBlank';
@@ -344,6 +349,13 @@ export function applyStep(f: Frame, s: QueryStep, ctx: StepContext = { table: ()
       const names: string[] = [];
       for (const c of rc) names.push(uniqueName([...f.headers, ...names], other.headers[c]));
       const headers = s.join === 'anti' ? f.headers : [...f.headers, ...names];
+      // count the rows the merge makes before making them: a key repeated 10,000 times on both
+      // sides makes 100 million rows, which would run the page out of memory
+      if (s.join !== 'anti') {
+        let out = 0;
+        for (const r of f.rows) { const lk = key(r[li] ?? null); const n = lk === '\u0000' || lk === '' ? 0 : index.get(lk)?.length ?? 0; out += n || (s.join === 'left' || s.join === 'full' ? 1 : 0); }
+        if (out > MERGE_ROW_LIMIT) throw new Error(`Merging with ${s.table} on ${s.leftKey} would make ${out.toLocaleString()} rows (keys repeat on both sides), more than the ${MERGE_ROW_LIMIT.toLocaleString()} a merge can make here. Remove the repeats on one side (Remove duplicates or Group by) so each key appears once.`);
+      }
       const rows: Raw[][] = [];
       const used = new Set<number>();
       const blankLeft = () => f.headers.map(() => null as Raw);

@@ -1,6 +1,8 @@
 // Reading files opened from Explorer and writing files the user saves.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use tauri::ipc::{InvokeBody, Request, Response};
 use tauri_plugin_dialog::DialogExt;
@@ -14,12 +16,29 @@ pub fn is_openable(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
-/// The bytes of a file the user opened (only the kinds of file MeeBI can open).
+/// Files the user chose this run: opened from Explorer, the command line or the Open dialog. The page
+/// can read only these, so a script that got into the page can't read other files on the computer.
+static HANDED_OUT: Mutex<Option<HashSet<PathBuf>>> = Mutex::new(None);
+
+/// Note a file the user chose, so the page may read it.
+pub fn hand_out(path: &Path) {
+    HANDED_OUT.lock().unwrap().get_or_insert_with(HashSet::new).insert(path.to_path_buf());
+}
+
+fn was_handed_out(path: &Path) -> bool {
+    HANDED_OUT.lock().unwrap().as_ref().map(|s| s.contains(path)).unwrap_or(false)
+}
+
+/// The bytes of a file the user opened (only the kinds of file MeeBI can open, and only files the
+/// user chose).
 #[tauri::command]
 pub async fn read_file(path: String) -> Result<Response, String> {
     let p = PathBuf::from(&path);
     if !is_openable(&p) {
         return Err(format!("MeeBI can't open {path}"));
+    }
+    if !was_handed_out(&p) {
+        return Err(format!("MeeBI opens only files you chose: open {path} from File > Open or Explorer"));
     }
     std::fs::read(&p).map(Response::new).map_err(|e| format!("Couldn't open {path}: {e}"))
 }
@@ -37,6 +56,7 @@ pub async fn pick_file(app: tauri::AppHandle) -> Option<String> {
         dialog = dialog.set_directory(dir);
     }
     let path = dialog.blocking_pick_file()?.into_path().ok()?;
+    hand_out(&path);
     #[cfg(windows)]
     crate::windows_shell::add_recent(&path);
     Some(path.to_string_lossy().to_string())
@@ -159,6 +179,19 @@ fn dirs_documents() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_only_files_handed_out() {
+        let p = std::env::temp_dir().join("meebi-handed-out-test.csv");
+        std::fs::write(&p, "a,b").unwrap();
+        let other = std::env::temp_dir().join("meebi-not-handed-out.csv");
+        std::fs::write(&other, "secret").unwrap();
+        hand_out(&p);
+        let rt = tauri::async_runtime::block_on(async {
+            (read_file(p.to_string_lossy().to_string()).await.is_ok(), read_file(other.to_string_lossy().to_string()).await.is_err())
+        });
+        assert_eq!(rt, (true, true));
+    }
 
     #[test]
     fn openable_extensions() {

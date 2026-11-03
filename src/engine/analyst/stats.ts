@@ -118,7 +118,11 @@ export function anova(groups: number[][]): { F: number; df1: number; df2: number
     for (const x of g) ssw += (x - m) ** 2;
   }
   const df1 = gs.length - 1, df2 = N - gs.length;
-  if (!ssw) return { F: Infinity, df1, df2, p: 0, eta2: 1 };
+  // rounding noise in the sums is not a difference: compare against the size of the values themselves
+  const scale = gs.reduce((s, g) => s + g.reduce((a, x) => a + x * x, 0), 0) || 1;
+  const tiny = scale * 1e-12;
+  if (ssb <= tiny) return { F: 0, df1, df2, p: 1, eta2: 0 };   // every group has the same average: no difference
+  if (ssw <= tiny) return { F: Infinity, df1, df2, p: 0, eta2: 1 }; // each group is one constant value, and they differ
   const F = (ssb / df1) / (ssw / df2);
   return { F, df1, df2, p: fP(F, df1, df2), eta2: ssb / (ssb + ssw) };
 }
