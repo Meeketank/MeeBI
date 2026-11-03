@@ -1,0 +1,36 @@
+# Ask's brain: Gemini planner and learning file
+
+Ask first tries MeeBI's built-in reader. When that reader can't follow a request, or its answer leaves out a column the request named, or the request has several steps ("do this, then that, then rename it"), Ask hands the request to the brain:
+
+1. **Memory.** The request is matched against what MeeBI has learned: this device's entries, the shared learning file (`src/learning/ask-corpus.json`), and the entries on the open learning pull request (fetched from `GET /api/learn`). A hit costs no Gemini call.
+2. **Gemini.** On a miss, the app posts the request and the **table and column headings with their types** to `/api/plan`. No cell values, samples or counts are sent. The server strips anything else a client sends before it builds the prompt. Gemini answers with a JSON plan (charts, a dashboard page, heat maps, renames, measures, plain questions).
+3. **Build and check.** MeeBI's own engine carries the plan out step by step and checks every visual a second way (the groups must add up to the total worked out without the split). Renames are read back from the model to confirm they took. The answer shows what passed, what failed and what was not checked.
+4. **Learn.** A plan that fitted the data cleanly is stored as a pattern. Column names become slots (`make {c1} chart by {c2}`) and words the person chose become value slots (`rename table to {v1}`), so the entry also serves the same kind of request on other data. The entry is queued and posted to `/api/learn` in the background.
+
+When nothing sensible can be built, the planner returns one short question, and Ask shows it as the answer so the person can reply. The person never talks to Gemini directly, and there is no switch to turn it on or off.
+
+## The learning pull request
+
+`/api/learn` adds new entries to `src/learning/ask-corpus.json` on one branch (`learning/ask-corpus`) and keeps one pull request open from it to `main`. Every user on every device adds to the same PR. Entries hold the request pattern, the plan and the column headings it needs, never data values. Review the PR before merging. Once it's merged, the entries ship in every build.
+
+Over time this file becomes the training set for a model of your own: every entry is a request (`pattern`) paired with the structured plan that carried it out (`plan`).
+
+## Server settings (Vercel → Project → Settings → Environment Variables)
+
+| Variable | Needed for | Notes |
+| --- | --- | --- |
+| `GEMINI_API_KEY` | `/api/plan`, `/api/understand` | Server only. Never put it in client code or commit it. |
+| `GEMINI_MODEL` | optional | Tried first, before `gemini-flash-latest`, `gemini-flash-lite-latest`, `gemini-2.5-flash`, `gemini-2.5-flash-lite`. A busy, retired or used-up model moves on to the next. |
+| `LEARN_GITHUB_TOKEN` | `/api/learn` | Fine-grained token for the repository with **Contents: read and write** and **Pull requests: read and write**. Without it, nothing is shared, and Ask still learns on each device. |
+| `LEARN_GITHUB_REPO` | optional | Default `Meeketank/MeeBI`. |
+| `LEARN_BRANCH` / `LEARN_BASE` | optional | Defaults `learning/ask-corpus` and `main`. |
+| `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` | optional | Shared rate limits across server instances (same as `/api/understand`). |
+
+## Files
+
+- `src/engine/brain/plan.ts`: the plan format, the headings-only outline, plan validation.
+- `src/engine/brain/prompt.ts`: the prompt Gemini gets and how its reply is read.
+- `src/engine/brain/learn.ts`: patterns, slots, lookup and entry validation.
+- `src/store/brain.ts`: in the app: when to use the brain, memory, calling `/api/plan`, carrying out and checking a plan.
+- `api/plan.ts`, `api/learn.ts`: the server side.
+- `src/learning/ask-corpus.json`: the learning file (seeded with examples).

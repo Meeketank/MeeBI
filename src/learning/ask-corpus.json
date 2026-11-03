@@ -1,0 +1,529 @@
+{
+ "version": 1,
+ "entries": [
+  {
+   "id": "1bytgup",
+   "pattern": "make {c1} chart by {c2}",
+   "slots": [
+    "text",
+    "text"
+   ],
+   "plan": {
+    "version": 1,
+    "understood": "A stacked column chart counting rows in each {c2}, split by owner education.",
+    "steps": [
+     {
+      "kind": "chart",
+      "chart": {
+       "type": "stackedColumn",
+       "x": [
+        "{c2}"
+       ],
+       "values": [
+        {
+         "agg": "count"
+        }
+       ],
+       "title": "Owner education by {c2}",
+       "series": "{c1}"
+      }
+     }
+    ]
+   },
+   "schema": "1w2jlfn",
+   "source": "seed",
+   "learnedAt": "2026-11-03T00:00:00.000Z"
+  },
+  {
+   "id": "13lhlyw",
+   "pattern": "make owner graduation chart by {c1}",
+   "slots": [
+    "text"
+   ],
+   "plan": {
+    "version": 1,
+    "understood": "A stacked column chart counting rows in each {c1}, split by owner education.",
+    "steps": [
+     {
+      "kind": "chart",
+      "chart": {
+       "type": "stackedColumn",
+       "x": [
+        "{c1}"
+       ],
+       "values": [
+        {
+         "agg": "count"
+        }
+       ],
+       "title": "Owner education by {c1}",
+       "series": "owner_education"
+      }
+     }
+    ]
+   },
+   "fixed": [
+    {
+     "name": "owner_education",
+     "type": "text"
+    }
+   ],
+   "schema": "1w2jlfn",
+   "source": "seed",
+   "learnedAt": "2026-11-03T00:00:00.000Z"
+  },
+  {
+   "id": "o5w3gq",
+   "pattern": "make dashboard showing how much sales in which {c1} of country and {c2} done",
+   "slots": [
+    "text",
+    "text"
+   ],
+   "plan": {
+    "version": 1,
+    "understood": "A dashboard page of total sales by {c1}, by {c2}, and by both.",
+    "steps": [
+     {
+      "kind": "dashboard",
+      "title": "Sales by {c1} and {c2}",
+      "charts": [
+       {
+        "type": "card",
+        "x": [],
+        "values": [
+         {
+          "column": "annual_sales",
+          "agg": "sum"
+         }
+        ],
+        "title": "Total sales"
+       },
+       {
+        "type": "column",
+        "x": [
+         "{c1}"
+        ],
+        "values": [
+         {
+          "column": "annual_sales",
+          "agg": "sum"
+         }
+        ],
+        "title": "Sales by {c1}",
+        "sort": "desc"
+       },
+       {
+        "type": "bar",
+        "x": [
+         "{c2}"
+        ],
+        "values": [
+         {
+          "column": "annual_sales",
+          "agg": "sum"
+         }
+        ],
+        "title": "Sales by {c2}",
+        "sort": "desc"
+       },
+       {
+        "type": "heatmap",
+        "x": [
+         "{c1}"
+        ],
+        "values": [
+         {
+          "column": "annual_sales",
+          "agg": "sum"
+         }
+        ],
+        "title": "Sales by {c1} and {c2}",
+        "series": "{c2}"
+       }
+      ]
+     }
+    ]
+   },
+   "fixed": [
+    {
+     "name": "annual_sales",
+     "type": "number"
+    }
+   ],
+   "schema": "1w2jlfn",
+   "source": "seed",
+   "learnedAt": "2026-11-03T00:00:00.000Z"
+  },
+  {
+   "id": "9l37sn",
+   "pattern": "make heatmap showing {c1} and {c2} by {c3} and {c4}",
+   "slots": [
+    "number",
+    "number",
+    "text",
+    "text"
+   ],
+   "plan": {
+    "version": 1,
+    "understood": "Heatmaps of total {c1} and total {c2} with {c3} down the side and {c4} across.",
+    "steps": [
+     {
+      "kind": "chart",
+      "chart": {
+       "type": "heatmap",
+       "x": [
+        "{c3}"
+       ],
+       "values": [
+        {
+         "column": "{c1}",
+         "agg": "sum"
+        }
+       ],
+       "title": "{c1} by {c3} and {c4}",
+       "series": "{c4}"
+      }
+     },
+     {
+      "kind": "chart",
+      "chart": {
+       "type": "heatmap",
+       "x": [
+        "{c3}"
+       ],
+       "values": [
+        {
+         "column": "{c2}",
+         "agg": "sum"
+        }
+       ],
+       "title": "{c2} by {c3} and {c4}",
+       "series": "{c4}"
+      }
+     }
+    ]
+   },
+   "schema": "1w2jlfn",
+   "source": "seed",
+   "learnedAt": "2026-11-03T00:00:00.000Z"
+  },
+  {
+   "id": "7lln5s",
+   "pattern": "make chart of {c1} by {c2} then bar chart of {c3} by {c4} then rename table to {v1}",
+   "slots": [
+    "text",
+    "text",
+    "number",
+    "text"
+   ],
+   "plan": {
+    "version": 1,
+    "understood": "A stacked column chart of owner education by {c2}, a bar chart of annual sales by {c4}, then the table renamed to {v1}.",
+    "steps": [
+     {
+      "kind": "chart",
+      "chart": {
+       "type": "stackedColumn",
+       "x": [
+        "{c2}"
+       ],
+       "values": [
+        {
+         "agg": "count"
+        }
+       ],
+       "title": "{c1} by {c2}",
+       "series": "{c1}"
+      }
+     },
+     {
+      "kind": "chart",
+      "chart": {
+       "type": "bar",
+       "x": [
+        "{c4}"
+       ],
+       "values": [
+        {
+         "column": "{c3}",
+         "agg": "sum"
+        }
+       ],
+       "title": "{c3} by {c4}",
+       "sort": "desc"
+      }
+     },
+     {
+      "kind": "renameTable",
+      "to": "{v1}"
+     }
+    ]
+   },
+   "schema": "1w2jlfn",
+   "source": "seed",
+   "learnedAt": "2026-11-03T00:00:00.000Z"
+  },
+  {
+   "id": "1eche24",
+   "pattern": "make heatmap of {c1} by {c2} and {c3}",
+   "slots": [
+    "number",
+    "text",
+    "text"
+   ],
+   "plan": {
+    "version": 1,
+    "understood": "A heatmap of total {c1} with {c2} down the side and {c3} across.",
+    "steps": [
+     {
+      "kind": "chart",
+      "chart": {
+       "type": "heatmap",
+       "x": [
+        "{c2}"
+       ],
+       "values": [
+        {
+         "column": "{c1}",
+         "agg": "sum"
+        }
+       ],
+       "title": "{c1} by {c2} and {c3}",
+       "series": "{c3}"
+      }
+     }
+    ]
+   },
+   "schema": "17cnccx",
+   "source": "seed",
+   "learnedAt": "2026-11-03T00:00:00.000Z"
+  },
+  {
+   "id": "1b08b77",
+   "pattern": "make bar chart of {c1} by {c2}",
+   "slots": [
+    "number",
+    "text"
+   ],
+   "plan": {
+    "version": 1,
+    "understood": "A bar chart of total {c1} by {c2}.",
+    "steps": [
+     {
+      "kind": "chart",
+      "chart": {
+       "type": "bar",
+       "x": [
+        "{c2}"
+       ],
+       "values": [
+        {
+         "column": "{c1}",
+         "agg": "sum"
+        }
+       ],
+       "title": "{c1} by {c2}",
+       "sort": "desc"
+      }
+     }
+    ]
+   },
+   "schema": "17cnccx",
+   "source": "seed",
+   "learnedAt": "2026-11-03T00:00:00.000Z"
+  },
+  {
+   "id": "1p2f036",
+   "pattern": "make pie chart of {c1} by {c2}",
+   "slots": [
+    "number",
+    "text"
+   ],
+   "plan": {
+    "version": 1,
+    "understood": "A pie chart of total {c1} by {c2}.",
+    "steps": [
+     {
+      "kind": "chart",
+      "chart": {
+       "type": "pie",
+       "x": [
+        "{c2}"
+       ],
+       "values": [
+        {
+         "column": "{c1}",
+         "agg": "sum"
+        }
+       ],
+       "title": "{c1} by {c2}"
+      }
+     }
+    ]
+   },
+   "schema": "17cnccx",
+   "source": "seed",
+   "learnedAt": "2026-11-03T00:00:00.000Z"
+  },
+  {
+   "id": "14o6o9w",
+   "pattern": "make line chart of {c1} by month",
+   "slots": [
+    "number"
+   ],
+   "plan": {
+    "version": 1,
+    "understood": "A line chart of total {c1} by month.",
+    "steps": [
+     {
+      "kind": "chart",
+      "chart": {
+       "type": "line",
+       "x": [
+        "Order Date"
+       ],
+       "values": [
+        {
+         "column": "{c1}",
+         "agg": "sum"
+        }
+       ],
+       "title": "{c1} by month",
+       "dateLevel": "yearMonth"
+      }
+     }
+    ]
+   },
+   "fixed": [
+    {
+     "name": "Order Date",
+     "type": "date"
+    }
+   ],
+   "schema": "17cnccx",
+   "source": "seed",
+   "learnedAt": "2026-11-03T00:00:00.000Z"
+  },
+  {
+   "id": "1unamsb",
+   "pattern": "rename table to {v1}",
+   "slots": [],
+   "plan": {
+    "version": 1,
+    "understood": "Rename the table to {v1}.",
+    "steps": [
+     {
+      "kind": "renameTable",
+      "to": "{v1}"
+     }
+    ]
+   },
+   "schema": "17cnccx",
+   "source": "seed",
+   "learnedAt": "2026-11-03T00:00:00.000Z"
+  },
+  {
+   "id": "1ofvfk6",
+   "pattern": "rename {c1} to {v1}",
+   "slots": [
+    "number"
+   ],
+   "plan": {
+    "version": 1,
+    "understood": "Rename the column {c1} to {v1}.",
+    "steps": [
+     {
+      "kind": "renameColumn",
+      "table": "Orders",
+      "from": "{c1}",
+      "to": "{v1}"
+     }
+    ]
+   },
+   "schema": "17cnccx",
+   "source": "seed",
+   "learnedAt": "2026-11-03T00:00:00.000Z"
+  },
+  {
+   "id": "wx4dgj",
+   "pattern": "make dashboard of {c1} and {c2} by {c3} and {c4}",
+   "slots": [
+    "number",
+    "number",
+    "text",
+    "text"
+   ],
+   "plan": {
+    "version": 1,
+    "understood": "A dashboard page of {c1} and {c2} by {c3} and by {c4}.",
+    "steps": [
+     {
+      "kind": "dashboard",
+      "title": "{c1} and {c2}",
+      "charts": [
+       {
+        "type": "card",
+        "x": [],
+        "values": [
+         {
+          "column": "{c1}",
+          "agg": "sum"
+         }
+        ],
+        "title": "Total {c1}"
+       },
+       {
+        "type": "card",
+        "x": [],
+        "values": [
+         {
+          "column": "{c2}",
+          "agg": "sum"
+         }
+        ],
+        "title": "Total {c2}"
+       },
+       {
+        "type": "column",
+        "x": [
+         "{c3}"
+        ],
+        "values": [
+         {
+          "column": "{c1}",
+          "agg": "sum"
+         },
+         {
+          "column": "{c2}",
+          "agg": "sum"
+         }
+        ],
+        "title": "{c1} and {c2} by {c3}"
+       },
+       {
+        "type": "bar",
+        "x": [
+         "{c4}"
+        ],
+        "values": [
+         {
+          "column": "{c1}",
+          "agg": "sum"
+         },
+         {
+          "column": "{c2}",
+          "agg": "sum"
+         }
+        ],
+        "title": "{c1} and {c2} by {c4}"
+       }
+      ]
+     }
+    ]
+   },
+   "schema": "17cnccx",
+   "source": "seed",
+   "learnedAt": "2026-11-03T00:00:00.000Z"
+  }
+ ]
+}
