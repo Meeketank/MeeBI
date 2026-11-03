@@ -286,7 +286,8 @@ def('COUNTA', (nodes, ev) => {
   for (const node of nodes) {
     if (node.k === 'empty') { n++; continue; }
     const r = ev(node);
-    if (r instanceof Matrix) { for (const v of r.values()) if (v !== null && v !== '') n++; }
+    // text that is empty (a formula's "") counts, as in Excel; only truly empty cells do not
+    if (r instanceof Matrix) { for (const v of r.values()) if (v !== null) n++; }
     else if (r !== null) n++;
   }
   return n;
@@ -298,10 +299,12 @@ def('MINA', eager(a => { const xs = numbers(a, { countBoolsInRange: true, textAs
 def('MAXA', eager(a => { const xs = numbers(a, { countBoolsInRange: true, textAsZero: true }); return xs.length ? Math.max(...xs) : 0; }));
 def('MEDIAN', eager(a => median(numbers(a))));
 def(['MODE', 'MODE.SNGL'], eager(a => {
+  // Excel gives the most frequent value that comes first in the data
   const xs = numbers(a); const cnt = new Map<number, number>();
-  let best: number | null = null, bc = 1;
-  for (const x of xs) { const c = (cnt.get(x) || 0) + 1; cnt.set(x, c); if (c > bc) { bc = c; best = x; } }
-  return best === null ? err('#N/A') : best;
+  for (const x of xs) cnt.set(x, (cnt.get(x) || 0) + 1);
+  const top = Math.max(1, ...cnt.values());
+  const best = top > 1 ? xs.find(x => cnt.get(x) === top) : undefined;
+  return best === undefined ? err('#N/A') : best;
 }));
 def(['STDEV', 'STDEV.S'], eager(a => Math.sqrt(variance(numbers(a), true))));
 def(['STDEVP', 'STDEV.P'], eager(a => Math.sqrt(variance(numbers(a), false))));
@@ -312,13 +315,17 @@ def('SMALL', eager(a => { const xs = numbers([a[0]]).sort((x, y) => x - y); cons
 def(['PERCENTILE', 'PERCENTILE.INC'], eager(a => percentile(numbers([a[0]]), num(scalar(a[1])))));
 def('PERCENTILE.EXC', eager(a => percentile(numbers([a[0]]), num(scalar(a[1])), true)));
 def(['QUARTILE', 'QUARTILE.INC'], eager(a => percentile(numbers([a[0]]), Math.floor(num(scalar(a[1]))) / 4)));
-def(['RANK', 'RANK.EQ', 'RANK.AVG'], (nodes, ev) => {
+const rankOf = (avg: boolean): FnImpl => (nodes, ev) => {
   const x = num(scalar(ev(nodes[0])));
   const xs = numbers([ev(nodes[1])]);
   const asc = nodes[2] && nodes[2].k !== 'empty' ? bool(scalar(ev(nodes[2]))) : false;
   if (!xs.includes(x)) return err('#N/A');
-  return 1 + xs.filter(v => (asc ? v < x : v > x)).length;
-});
+  const first = 1 + xs.filter(v => (asc ? v < x : v > x)).length;
+  // RANK.AVG: ties share the average of the places they take
+  return avg ? first + (xs.filter(v => v === x).length - 1) / 2 : first;
+};
+def(['RANK', 'RANK.EQ'], rankOf(false));
+def('RANK.AVG', rankOf(true));
 def('SUMPRODUCT', eager(a => {
   const ms = a.map(asMatrix);
   const h = ms[0].h, w = ms[0].w;
@@ -496,8 +503,33 @@ def('LOG', sfn(1, 2, (x, b) => { const a = num(x), base = optNum(b, 10); return 
 def('PI', () => Math.PI);
 def('RAND', () => Math.random());
 def('RANDBETWEEN', sfn(2, 2, (a, b) => { const lo = Math.ceil(num(a)), hi = Math.floor(num(b)); return lo + Math.floor(Math.random() * (hi - lo + 1)); }));
-def(['CEILING', 'CEILING.MATH'], sfn(1, 3, (x, s) => { const a = num(x), b = optNum(s, 1); if (b === 0) return 0; return cleanFloat(Math.ceil(a / Math.abs(b)) * Math.abs(b)); }));
-def(['FLOOR', 'FLOOR.MATH'], sfn(1, 3, (x, s) => { const a = num(x), b = optNum(s, 1); if (b === 0) return 0; return cleanFloat(Math.floor(a / Math.abs(b)) * Math.abs(b)); }));
+// Excel's rules for negative numbers: CEILING and FLOOR follow the sign of the significance,
+// the .MATH forms take a mode, and the .PRECISE forms always go up or down
+const toward = (a: number, b: number, up: boolean) => cleanFloat((up ? Math.ceil(a / b) : Math.floor(a / b)) * b) || 0;
+def('CEILING', sfn(1, 2, (x, s) => {
+  const a = num(x), b = optNum(s, 1);
+  if (b === 0) return 0;
+  if (a > 0 && b < 0) return err('#NUM!');
+  return a < 0 && b < 0 ? -toward(-a, -b, true) : toward(a, Math.abs(b), true);
+}));
+def('FLOOR', sfn(1, 2, (x, s) => {
+  const a = num(x), b = optNum(s, 1);
+  if (b === 0) return a === 0 ? 0 : err('#DIV/0!');
+  if (a > 0 && b < 0) return err('#NUM!');
+  return a < 0 && b < 0 ? -toward(-a, -b, false) : toward(a, Math.abs(b), false);
+}));
+def('CEILING.MATH', sfn(1, 3, (x, s, m) => {
+  const a = num(x), b = Math.abs(optNum(s, 1)), mode = optNum(m, 0);
+  if (b === 0) return 0;
+  return a < 0 && mode !== 0 ? -toward(-a, b, true) : toward(a, b, true);
+}));
+def('FLOOR.MATH', sfn(1, 3, (x, s, m) => {
+  const a = num(x), b = Math.abs(optNum(s, 1)), mode = optNum(m, 0);
+  if (b === 0) return 0;
+  return a < 0 && mode !== 0 ? -toward(-a, b, false) : toward(a, b, false);
+}));
+def(['CEILING.PRECISE', 'ISO.CEILING'], sfn(1, 2, (x, s) => { const b = Math.abs(optNum(s, 1)); return b === 0 ? 0 : toward(num(x), b, true); }));
+def('FLOOR.PRECISE', sfn(1, 2, (x, s) => { const b = Math.abs(optNum(s, 1)); return b === 0 ? 0 : toward(num(x), b, false); }));
 def('EVEN', sfn(1, 1, x => { const a = num(x); const c = Math.ceil(Math.abs(a) / 2) * 2; return a < 0 ? -c : c; }));
 def('ODD', sfn(1, 1, x => { const a = num(x); let c = Math.ceil(Math.abs(a)); if (c % 2 === 0) c++; return a < 0 ? -c : c; }));
 def('FACT', sfn(1, 1, x => { let n = Math.floor(num(x)); if (n < 0) return err('#NUM!'); if (n > 170) return err('#NUM!'); let r = 1; while (n > 1) r *= n--; return r; }));
@@ -646,7 +678,7 @@ def('SEARCH', sfn(2, 3, (f, s, st) => {
   const m = new RegExp(src, 'i').exec(hay.slice(start));
   return m ? m.index + start + 1 : err('#VALUE!');
 }));
-def('TEXT', sfn(2, 2, (v, f) => formatValue(typeof v === 'string' && typeof toNumber(v) === 'number' ? (toNumber(v) as number) : v, txt(f)).text));
+def('TEXT', sfn(2, 2, (v, f) => formatValue(typeof v === 'string' && typeof toNumber(v) === 'number' ? (toNumber(v) as number) : v, txt(f), true).text));
 def('FORMAT', sfn(2, 2, (v, f) => formatValue(typeof v === 'string' && typeof toNumber(v) === 'number' ? (toNumber(v) as number) : v, txt(f)).text));
 def('VALUE', sfn(1, 1, v => { if (typeof v === 'number') return v; const p = parseInput(txt(v), valueConfig.dateOrder).value; return typeof p === 'number' ? p : err('#VALUE!'); }));
 def('NUMBERVALUE', sfn(1, 3, (v, d, g) => {
@@ -656,9 +688,33 @@ def('NUMBERVALUE', sfn(1, 3, (v, d, g) => {
   const n = Number(s); return isNaN(n) ? err('#VALUE!') : n / Math.pow(100, pct);
 }));
 def('FIXED', sfn(1, 3, (v, d, nc) => { const dd = optNum(d, 2); const x = round(num(v), dd, 'half'); return new Intl.NumberFormat('en-US', { minimumFractionDigits: Math.max(0, dd), maximumFractionDigits: Math.max(0, dd), useGrouping: isMissing(nc) ? true : !bool(nc) }).format(x); }));
-def('DOLLAR', sfn(1, 2, (v, d) => { const dd = optNum(d, 2); return formatValue(num(v), `"$"#,##0${dd > 0 ? '.' + '0'.repeat(dd) : ''}`).text; }));
-def('TEXTBEFORE', sfn(2, 3, (s, d, n) => { const t = txt(s), dl = txt(d); const k = optNum(n, 1); const parts = t.split(dl); if (parts.length <= Math.abs(k)) return err('#N/A'); return k > 0 ? parts.slice(0, k).join(dl) : parts.slice(0, parts.length + k).join(dl); }));
-def('TEXTAFTER', sfn(2, 3, (s, d, n) => { const t = txt(s), dl = txt(d); const k = optNum(n, 1); const parts = t.split(dl); if (parts.length <= Math.abs(k)) return err('#N/A'); return k > 0 ? parts.slice(k).join(dl) : parts.slice(parts.length + k).join(dl); }));
+// DOLLAR rounds like ROUND (decimals can be negative) and shows a negative amount in brackets
+def('DOLLAR', sfn(1, 2, (v, d) => { const dd = Math.trunc(optNum(d, 2)); const x = round(num(v), dd, 'half'); const t = formatValue(Math.abs(x), `"$"#,##0${dd > 0 ? '.' + '0'.repeat(dd) : ''}`).text; return x < 0 ? `(${t})` : t; }));
+// TEXTBEFORE / TEXTAFTER (text, delimiter, [instance], [match_mode], [match_end], [if_not_found]);
+// the delimiter can be a list, and a negative instance counts from the end
+const textCut = (after: boolean): FnImpl => eager(a => {
+  if (a.length < 2 || a.length > 6) return err('#VALUE!', 'Wrong number of arguments');
+  const opt = (i: number) => (a[i] === undefined ? null : scalar(a[i]));
+  const t = txt(scalar(a[0]));
+  const dels = asMatrix(a[1]).flat().map(v => txt(v as Value));
+  const k = isMissing(opt(2)) ? 1 : Math.trunc(num(opt(2) as Value));
+  const nocase = !isMissing(opt(3)) && num(opt(3) as Value) === 1;
+  const matchEnd = !isMissing(opt(4)) && num(opt(4) as Value) !== 0;
+  const notFound = a[5] === undefined ? undefined : scalar(a[5]);
+  if (k === 0 || Math.abs(k) > t.length + 1 || dels.some(x => x === '')) return dels.some(x => x === '') && k !== 0 ? (k > 0 ? (after ? t : '') : (after ? '' : t)) : err('#VALUE!');
+  const hay = nocase ? t.toLowerCase() : t;
+  const hits: { at: number; len: number }[] = [];
+  for (let i = 0; i < hay.length;) {
+    const d = dels.find(x => hay.startsWith(nocase ? x.toLowerCase() : x, i));
+    if (d) { hits.push({ at: i, len: d.length }); i += d.length; } else i++;
+  }
+  if (matchEnd) { if (k > 0) hits.push({ at: t.length, len: 0 }); else hits.unshift({ at: 0, len: 0 }); }
+  const h = k > 0 ? hits[k - 1] : hits[hits.length + k];
+  if (!h) return notFound === undefined ? err('#N/A') : notFound;
+  return after ? t.slice(h.at + h.len) : t.slice(0, h.at);
+});
+def('TEXTBEFORE', textCut(false));
+def('TEXTAFTER', textCut(true));
 def('TEXTSPLIT', eager(a => {
   const t = txt(scalar(a[0])); const cd = isMissing(scalar(a[1] ?? null)) ? null : txt(scalar(a[1]));
   const rd = a[2] === undefined || isMissing(scalar(a[2])) ? null : txt(scalar(a[2]));
@@ -911,7 +967,9 @@ def('OFFSET', (nodes, ev, ctx) => {
 });
 def('ADDRESS', sfn(2, 5, (r, c, abs, _a1, sh) => {
   const t = optNum(abs, 1); const col = colToLetters(num(c) - 1); const row = String(num(r));
-  const s = t === 1 ? `$${col}$${row}` : t === 2 ? `${col}$${row}` : t === 3 ? `$${col}${row}` : `${col}${row}`;
+  const a1 = isMissing(_a1) || bool(_a1);
+  const R = `R${t === 3 || t === 4 ? `[${row}]` : row}`, C = `C${t === 2 || t === 4 ? `[${num(c)}]` : num(c)}`;
+  const s = !a1 ? R + C : t === 1 ? `$${col}$${row}` : t === 2 ? `${col}$${row}` : t === 3 ? `$${col}${row}` : `${col}${row}`;
   return isMissing(sh) ? s : `${txt(sh)}!${s}`;
 }));
 
@@ -946,6 +1004,17 @@ def('SORTBY', eager(a => {
   const m = asMatrix(a[0]);
   const keys: { k: Value[]; dir: number }[] = [];
   for (let i = 1; i < a.length; i += 2) keys.push({ k: asMatrix(a[i]).flat(), dir: a[i + 1] === undefined || isMissing(scalar(a[i + 1])) ? 1 : num(scalar(a[i + 1])) });
+  // a by-array that is one row sorts the columns
+  const first = asMatrix(a[1]);
+  const byCols = first.h === 1 && first.w > 1 && first.w === m.w;
+  if (!byCols && keys.some(k => k.k.length !== m.h)) return err('#VALUE!');
+  if (byCols) {
+    const cols = Array.from({ length: m.w }, (_, i) => i).sort((x, y) => {
+      for (const { k, dir } of keys) { const c = compareValues(k[x] as Scalar, k[y] as Scalar); if (c) return c * (dir < 0 ? -1 : 1); }
+      return x - y;
+    });
+    return new Matrix(m.rows.map(r => cols.map(i => r[i])));
+  }
   const order = m.rows.map((_, i) => i).sort((x, y) => {
     for (const { k, dir } of keys) { const c = compareValues(k[x] as Scalar, k[y] as Scalar); if (c) return c * (dir < 0 ? -1 : 1); }
     return x - y;
@@ -958,8 +1027,7 @@ def('FILTER', eager(a => {
   if (inc.length === m.h) m.rows.forEach((r, i) => { const b = toBool(inc[i]); if (!isError(b) && b) rows.push(r); });
   else if (inc.length === m.w) {
     const keep = inc.map(v => { const b = toBool(v); return !isError(b) && b; });
-    m.rows.forEach(r => rows.push(r.filter((_, i) => keep[i])));
-    if (rows[0]?.length) return new Matrix(rows);
+    if (keep.some(Boolean)) return new Matrix(m.rows.map(r => r.filter((_, i) => keep[i])));
   } else return err('#VALUE!');
   if (!rows.length) return a[2] !== undefined && a[2] !== MISSING ? a[2] : err('#CALC!');
   return new Matrix(rows);
