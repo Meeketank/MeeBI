@@ -68,8 +68,27 @@ export interface PlanChart {
   top?: number;
 }
 
+/**
+ * A number the answer needs, named by columns only. MeeBI works it out from the data; the planner
+ * never sees it. With "by" it is a ranked list of groups.
+ */
+export interface PlanFigure {
+  id: string;
+  value: PlanValue;
+  by?: string[];
+  filters?: PlanFilter[];
+  dateLevel?: typeof DATE_LEVELS[number];
+  /** ascending ranks the smallest first (default: largest first) */
+  sort?: 'asc' | 'desc';
+}
+
+/** Where a figure goes in the planner's sentence: {f1.top}, {f1.topValue}, {f1.total}... */
+export const FIGURE_PARTS = ['top', 'topValue', 'topShare', 'second', 'secondValue', 'gap', 'bottom', 'bottomValue', 'bottomShare', 'total', 'count', 'list', 'value'] as const;
+
 export type PlanStep =
   | { kind: 'chart'; chart: PlanChart }
+  | { kind: 'answer'; text: string; figures: PlanFigure[]; chart?: PlanChart }
+  | { kind: 'sheet'; command: string; table?: string }
   | { kind: 'dashboard'; title: string; charts: PlanChart[] }
   | { kind: 'renameTable'; from?: string; to: string }
   | { kind: 'renameColumn'; table?: string; from: string; to: string }
@@ -85,7 +104,7 @@ export interface BrainPlan {
   clarify?: string;
 }
 
-export const PLAN_LIMITS = { steps: 12, charts: 12, values: 6, filters: 6, text: 300 };
+export const PLAN_LIMITS = { steps: 12, charts: 12, values: 6, filters: 6, text: 300, figures: 8 };
 
 const isObj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x);
 const str = (x: unknown, n = PLAN_LIMITS.text): string | undefined => (typeof x === 'string' && x.trim() ? clip(x.trim(), n) : undefined);
@@ -176,6 +195,23 @@ export function normalizePlan(raw: unknown, schema: BrainSchema): { plan: BrainP
       const cs = (Array.isArray(s.charts) ? s.charts : []).slice(0, PLAN_LIMITS.charts).map((c, j) => chart(c, `${where} chart ${j + 1}`)).filter((c): c is PlanChart => !!c);
       if (cs.length) steps.push({ kind: 'dashboard', title: str(s.title, 80) ?? 'Dashboard', charts: cs });
       else problems.push(`${where}: the dashboard had no charts that fit this data`);
+    } else if (kind === 'answer') {
+      const text = str(s.text, 1200);
+      const figures: PlanFigure[] = [];
+      for (const [j, f] of (Array.isArray(s.figures) ? s.figures : []).slice(0, PLAN_LIMITS.figures).entries()) {
+        if (!isObj(f)) continue;
+        const id = typeof f.id === 'string' && /^f\d{1,2}$/.test(f.id) ? f.id : `f${j + 1}`;
+        // a figure reads like a chart of one value: the same checks on its columns and filters
+        const as = chart({ type: Array.isArray(f.by) && f.by.length ? 'table' : 'card', x: f.by ?? [], values: [f.value ?? { agg: 'count' }], filters: f.filters, dateLevel: f.dateLevel, table: f.table }, `${where} figure ${id}`);
+        if (!as) continue;
+        figures.push({ id, value: as.values[0], ...(as.x.length ? { by: as.x } : {}), ...(as.filters ? { filters: as.filters } : {}), ...(as.dateLevel ? { dateLevel: as.dateLevel } : {}), ...(f.sort === 'asc' ? { sort: 'asc' as const } : {}) });
+      }
+      const c = s.chart ? chart(s.chart, `${where} chart`) : null;
+      if (text && figures.length) steps.push({ kind: 'answer', text, figures, ...(c ? { chart: c } : {}) });
+      else problems.push(`${where}: an answer needs a sentence and the figures in it`);
+    } else if (kind === 'sheet' || kind === 'command' || kind === 'edit') {
+      const command = str(s.command, 400);
+      if (command) steps.push({ kind: 'sheet', command: command.replace(/[\r\n]+/g, ' '), ...(str(s.table) ? { table: str(s.table) } : {}) });
     } else if (kind === 'renametable') {
       const to = str(s.to, SCHEMA_LIMITS.name);
       if (to) steps.push({ kind: 'renameTable', to, ...(str(s.from, SCHEMA_LIMITS.name) ? { from: str(s.from, SCHEMA_LIMITS.name) } : {}) });
@@ -203,6 +239,7 @@ export function planColumns(p: BrainPlan): string[] {
   const ofChart = (c: PlanChart) => { c.x.forEach(x => out.add(x)); if (c.series) out.add(c.series); c.values.forEach(v => v.column && out.add(v.column)); c.filters?.forEach(f => out.add(f.column)); };
   for (const s of p.steps) {
     if (s.kind === 'chart') ofChart(s.chart);
+    else if (s.kind === 'answer') { s.figures.forEach(f => { f.by?.forEach(x => out.add(x)); if (f.value.column) out.add(f.value.column); f.filters?.forEach(x => out.add(x.column)); }); if (s.chart) ofChart(s.chart); }
     else if (s.kind === 'dashboard') s.charts.forEach(ofChart);
     else if (s.kind === 'renameColumn') out.add(s.from);
   }
@@ -225,5 +262,7 @@ export function describeStep(s: PlanStep): string {
     case 'renameColumn': return `Rename the column ${s.from} to ${s.to}.`;
     case 'measure': return `Make the measure ${s.name}.`;
     case 'ask': return `Answer: ${s.question}`;
+    case 'answer': return `Work out ${s.figures.map(f => `${f.value.column ? `${f.value.agg === 'avg' ? 'average' : f.value.agg} ${f.value.column}` : 'number of rows'}${f.by?.length ? ` by ${f.by.join(' and ')}` : ''}`).join(', ')} from the data.`;
+    case 'sheet': return `On the sheet: ${s.command}.`;
   }
 }

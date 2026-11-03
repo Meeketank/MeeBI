@@ -12,6 +12,8 @@ import { isError } from '../engine/types';
 import { dateToSerial } from '../engine/values';
 import { normalizePlan, describeStep, trimSchema, columnFinder, type BrainPlan, type BrainSchema, type PlanChart, type SchemaColumn } from '../engine/brain/plan';
 import { lookup, mergeEntries, toEntry, validEntry, type Corpus, type LearnedEntry } from '../engine/brain/learn';
+import { fillAnswer, type FigureResult } from '../engine/brain/fill';
+import type { PlanFigure } from '../engine/brain/plan';
 import seed from '../learning/ask-corpus.json';
 
 const st = () => useStore.getState();
@@ -139,6 +141,30 @@ export async function understand(request: string, onStage: (s: BrainStage) => vo
 
 // ── carrying a plan out ──────────────────────────────────────────────────────
 
+/** Everyday words for values that are spelled another way in data. */
+const SAME_VALUE: string[][] = [
+  ['female', 'women', 'woman', 'f', 'ladies', 'girls'], ['male', 'men', 'man', 'm', 'gents', 'boys'],
+  ['yes', 'y', 'true', 'registered', '1'], ['no', 'n', 'false', 'unregistered', 'not registered', '0'],
+];
+const vkey = (x: string) => x.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+
+/** The value in a column that a word most likely means, matched on this device (the word itself if none fits). */
+export function closestValue(col: Value[], wanted: string): string {
+  const seen = new Map<string, string>();
+  for (const x of col) { if (x === null || x === '' || isError(x)) continue; const k = vkey(String(x)); if (!seen.has(k)) seen.set(k, String(x)); if (seen.size > 5000) break; }
+  const w = vkey(wanted);
+  if (seen.has(w)) return seen.get(w)!;
+  const sing = (k: string) => k.replace(/ies$/, 'y').replace(/(?<=[^s])s$/, '');
+  for (const [k, v] of seen) if (sing(k) === sing(w)) return v;
+  const group = SAME_VALUE.find(g => g.includes(w));
+  if (group) for (const k of group) if (seen.has(k)) return seen.get(k)!;
+  const starts = [...seen].filter(([k]) => k.startsWith(w) || w.startsWith(k));
+  if (starts.length === 1) return starts[0][1];
+  const inside = [...seen].filter(([k]) => k.includes(w) || w.includes(k));
+  if (inside.length === 1) return inside[0][1];
+  return wanted;
+}
+
 /** A plan chart as a report visual of the open data. */
 export function toVisual(c: PlanChart, schema: BrainSchema): BuildVisual | null {
   const s = st();
@@ -170,14 +196,14 @@ export function toVisual(c: PlanChart, schema: BrainSchema): BuildVisual | null 
       const m = date && typeof x === 'string' ? /^(\d{4})-(\d{1,2})(?:-(\d{1,2}))?/.exec(x) : null;
       return m ? String(dateToSerial(+m[1], +m[2], +(m[3] ?? 1))) : String(x);
     };
-    if (f.op === 'in') {
-      // keep the values as the data spells them
-      const ds = s.model.dataset(r.table!);
-      const col = ds?.cols[ds.headers.indexOf(r.column!)] ?? [];
-      const spelled = new Map<string, string>();
-      for (const x of col) if (x !== null && !isError(x)) spelled.set(String(x).toLowerCase(), String(x));
-      filters.push({ field: r, values: (f.values ?? []).map(x => spelled.get(x.toLowerCase()) ?? x) });
-    } else filters.push({ field: r, op: f.op, value: val(f.value) });
+    const ds = s.model.dataset(r.table!);
+    const textCol = typeOfCol(f.column) === 'text' || typeOfCol(f.column) === 'bool';
+    // the planner never sees the values, so a word it wrote ("women") is matched here, on this
+    // device, to the value the data really holds ("Female")
+    const spell = (x: string) => (textCol && ds ? closestValue(ds.cols[ds.headers.indexOf(r.column!)] ?? [], x) : x);
+    if (f.op === 'in') filters.push({ field: r, values: (f.values ?? []).map(spell) });
+    else if ((f.op === 'eq' || f.op === 'neq') && typeof f.value === 'string') filters.push({ field: r, op: f.op, value: spell(f.value) });
+    else filters.push({ field: r, op: f.op, value: val(f.value) });
   }
   const heat = c.type === 'heatmap' || c.type === 'matrix';
   const two = heat && values.length > 1;
@@ -212,6 +238,74 @@ export function crossCheck(v: BuildVisual): { passed?: string; failed?: string; 
   const say = (x: number) => x.toLocaleString('en-US', { maximumFractionDigits: 2 });
   // a split by a column with blanks leaves rows out of the parts, which is a real difference
   return ok ? { passed: `${name}: the ${res.rows.length} groups add up to the total of ${say(total)}` } : { failed: `${name}: the groups add up to ${say(parts)}, but the total is ${say(total)} (rows with a blank in a split column are left out of the groups)` };
+}
+
+/** Work a figure out from the data on this device (never sent anywhere). */
+export function workOut(f: PlanFigure, schema: BrainSchema): FigureResult | { id: string; error: string } {
+  const v = toVisual({ type: f.by?.length ? 'table' : 'card', x: f.by ?? [], values: [f.value], ...(f.filters ? { filters: f.filters } : {}), ...(f.dateLevel ? { dateLevel: f.dateLevel } : {}) }, schema);
+  if (!v) return { id: f.id, error: 'a column it needs is not in the data' };
+  const m = st().model;
+  const whole = runQuery(m, { category: [], values: v.values, filters: v.filters, maxGroups: 1 });
+  if (whole.error) return { id: f.id, error: whole.error };
+  const t = whole.totals[0] ?? whole.rows[0]?.values[0] ?? null;
+  const total = typeof t === 'number' ? t : null;
+  if (!v.category.length) return { id: f.id, total, groups: [] };
+  const res = runQuery(m, { category: v.category, values: v.values, filters: v.filters, maxGroups: 10_000 });
+  if (res.error) return { id: f.id, error: res.error };
+  const groups = res.rows
+    .map(r => ({ label: r.keys.map(k => k.label).join(' / '), value: r.values[0] }))
+    .filter((g): g is { label: string; value: number } => typeof g.value === 'number' && Number.isFinite(g.value));
+  groups.sort((a, b) => (f.sort === 'asc' ? a.value - b.value : b.value - a.value));
+  return { id: f.id, total, groups };
+}
+
+/** The sheet a command should run on: the named table's, else the first table's when the active sheet has none. */
+function sheetFor(table?: string): string | null {
+  const s = st();
+  const t = (table ? s.wb.tables.find(x => x.name.toLowerCase() === table.toLowerCase()) : undefined)
+    ?? (s.wb.tables.some(x => x.sheetId === s.activeSheetId) ? undefined : s.wb.tables.find(x => !x.dateTable));
+  return t ? s.wb.sheets.find(x => x.id === t.sheetId)?.name ?? null : null;
+}
+
+/** Do one edit to the sheet with MeeBI's own English commands (the same reader as Macros). */
+export async function runSheetCommand(command: string, table?: string): Promise<ExecItem> {
+  const s = st();
+  const model = s.model;
+  const sheet = sheetFor(table);
+  const text = sheet ? `go to sheet "${sheet}" then ${command}` : command;
+  const tablesOn = (name: string | null) => {
+    const sh = name ? s.wb.sheets.find(x => x.name.toLowerCase() === name.toLowerCase()) : undefined;
+    const on = sh ? s.wb.tables.filter(t => t.sheetId === sh.id) : [];
+    return on.length ? on : s.wb.tables;
+  };
+  const headersOf = (name: string | null) => [...new Set(tablesOn(name).flatMap(t => model.dataset(t.id)?.headers ?? []))];
+  const valuesOf = (name: string | null) => {
+    const res: Record<string, { numeric: boolean; values: string[] }> = {};
+    for (const t of tablesOn(name)) {
+      const ds = model.dataset(t.id);
+      ds?.headers.forEach((h, c) => {
+        if (res[h]) return;
+        const seen = new Set<string>();
+        for (const v of ds.cols[c] ?? []) { if (v === null || v === '') continue; seen.add(String(v).trim()); if (seen.size >= 400) break; }
+        res[h] = { numeric: ds.types[c] === 'number', values: [...seen] };
+      });
+    }
+    return res;
+  };
+  const { translateEnglish } = await import('../macros/english');
+  const prog = translateEnglish(text, s.wb.sheets.map(x => x.name), headersOf, valuesOf);
+  if (!prog.steps.length) return { kind: 'edit', name: command, status: 'failed', detail: `not done: ${prog.problems[0] ?? 'MeeBI could not read this edit'}` };
+  const { runMacro } = await import('../macros/runtime');
+  const before = st().wb;
+  const r = await runMacro({ name: 'Ask', code: prog.code }, { typed: true });
+  if (!r.ok) return { kind: 'edit', name: command, status: 'failed', detail: `not done: ${r.error ?? 'the edit failed'}` };
+  const changed = st().wb !== before;
+  const said = prog.steps.map(x => x.say).join('; ');
+  return {
+    kind: 'edit', name: command,
+    status: prog.problems.length ? 'updated' : 'verified',
+    detail: `${changed ? 'done' : 'ran, nothing needed changing'}: ${said}${r.output.length ? ` (${r.output.join(' ').slice(0, 200)})` : ''}${prog.problems.length ? `; not done: ${prog.problems.join('; ')}` : ''}`,
+  };
 }
 
 export interface PlanRun { reply: Reply; made: string; items: ExecItem[] }
@@ -269,6 +363,26 @@ export async function runPlan(plan: BrainPlan, request: string, onProgress: (p: 
         const res = applyBuild({ tableId: t.id, measures: [{ name: step.name, formula: step.formula }], columns: [], visuals: [] });
         items.push(...res.items);
         for (const it of res.items) (it.status === 'verified' || it.status === 'updated' ? passed : it.status === 'existing' ? notChecked : failed).push(`measure ${it.name}: ${it.detail}`);
+      } else if (step.kind === 'answer') {
+        const { withBigAnswers } = await import('../io/bigTables');
+        const results = await withBigAnswers(st().model, () => step.figures.map(f => workOut(f, schema)));
+        const good = results.filter((r): r is FigureResult => !('error' in r));
+        for (const r of results) if ('error' in r) failed.push(`${r.id}: ${r.error}`);
+        const filled = fillAnswer(step.text, good);
+        answers.push(filled.text);
+        if (filled.missing.length) notChecked.push(`${filled.missing.length} part${filled.missing.length === 1 ? '' : 's'} of the answer could not be filled from the data`);
+        // each grouped figure is checked a second way: its groups add up to the figure over all rows
+        for (const f of step.figures) {
+          const v = toVisual({ type: f.by?.length ? 'table' : 'card', x: f.by ?? [], values: [f.value], ...(f.filters ? { filters: f.filters } : {}), ...(f.dateLevel ? { dateLevel: f.dateLevel } : {}) }, schema);
+          if (!v) continue;
+          const c = crossCheck({ ...v, title: describeStep({ kind: 'answer', text: '', figures: [f] }).replace(/^Work out | from the data\.$/g, '') });
+          if (c.passed) passed.push(c.passed); else if (c.failed) failed.push(c.failed); else if (c.skipped) notChecked.push(c.skipped);
+        }
+        if (step.chart && !shown) { const v = toVisual(step.chart, schema); if (v) shown = v; }
+      } else if (step.kind === 'sheet') {
+        const it = await runSheetCommand(step.command, step.table);
+        items.push(it);
+        (it.status === 'verified' ? passed : failed).push(`${it.name}: ${it.detail}`);
       } else if (step.kind === 'ask') {
         const { withBigAnswers } = await import('../io/bigTables');
         const r = await withBigAnswers(st().model, () => converse(step.question, st().model, {}));
@@ -288,7 +402,9 @@ export async function runPlan(plan: BrainPlan, request: string, onProgress: (p: 
   const ok = items.filter(i => i.status === 'verified' || i.status === 'updated' || i.status === 'existing').length;
   const bad = items.filter(i => i.status === 'failed' || i.status === 'blocked').length;
   const steps = plan.steps.map(describeStep);
-  const text = [plan.understood || steps.join(' '), ...answers].filter(Boolean).join('\n\n');
+  // a plain question is answered in its own words; a build says what was understood first
+  const onlyAnswers = plan.steps.every(x => x.kind === 'answer' || x.kind === 'ask');
+  const text = (onlyAnswers && answers.length ? answers : [plan.understood || steps.join(' '), ...answers]).filter(Boolean).join('\n\n');
   const made = items.length ? [bad ? `Done in part: ${ok} item${ok === 1 ? '' : 's'} made and checked, ${bad} not made.` : `Done: ${ok} item${ok === 1 ? '' : 's'} made and checked.`, ...summariseItems(items)].join(' ') : '';
   const reply: Reply = {
     text,
@@ -297,7 +413,7 @@ export async function runPlan(plan: BrainPlan, request: string, onProgress: (p: 
     followUps: lastAnswer?.followUps ?? ['summarise this data', 'what drives the biggest number here?'],
     verification: { passed, failed, notChecked },
     confidence: bad ? 0.6 : 0.95,
-    evidence: [`Plan: ${steps.join(' ')}`, `Request: ${request}`],
+    evidence: [...(plan.understood ? [`Read as: ${plan.understood}`] : []), `Plan: ${steps.join(' ')}`, `Request: ${request}`, 'Every number and name in this answer was worked out from your data on this device; only column names were used to plan it.'],
   };
   return { reply, made, items };
 }

@@ -25,7 +25,7 @@ import { orderByDependencies, daxRefs, daxShapeProblems } from '../engine/daxRef
 import type { Build, BuildVisual, BuildMeasure } from '../engine/assistant/measureAsk';
 
 export type ExecStatus = 'verified' | 'existing' | 'updated' | 'failed' | 'blocked' | 'skipped';
-export interface ExecItem { kind: 'measure' | 'column' | 'visual' | 'page' | 'rename'; name: string; status: ExecStatus; detail: string }
+export interface ExecItem { kind: 'measure' | 'column' | 'visual' | 'page' | 'rename' | 'edit'; name: string; status: ExecStatus; detail: string }
 export interface BuildResult { measures: number; columns: number; visuals: Visual[]; pageId?: string; problems: string[]; items: ExecItem[] }
 
 const st = () => useStore.getState();

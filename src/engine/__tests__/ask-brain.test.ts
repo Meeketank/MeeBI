@@ -10,7 +10,8 @@ import { useStore } from '../../store/store';
 import { createWorkbook } from '../workbook';
 import { importSpreadsheet, mergeImport } from '../../io/importer';
 import { converse } from '../assistant';
-import { schemaFromWorkbook, runPlan, readerMissed, understand, toVisual, MULTI_STEP, MAKE_ASK } from '../../store/brain';
+import { schemaFromWorkbook, runPlan, readerMissed, understand, toVisual, closestValue, MULTI_STEP, MAKE_ASK } from '../../store/brain';
+import { fillAnswer } from '../brain/fill';
 import { normalizePlan, trimSchema, type BrainPlan, type BrainSchema } from '../brain/plan';
 import { buildPlanPrompt, parsePlanReply } from '../brain/prompt';
 import { toEntry, lookup, fillEntry, validEntry, readRequest } from '../brain/learn';
@@ -47,13 +48,13 @@ describe('what leaves the device', () => {
     const schema = schemaFromWorkbook();
     expect(schema.tables[0].columns.map(c => c.name)).toEqual(['enterprise_id', 'region', 'industry', 'owner_education', 'owner_gender', 'registered_msme', 'annual_sales', 'employees']);
     const text = JSON.stringify(schema) + buildPlanPrompt('Make owner graduation chart with respect to region', schema);
-    for (const value of ['North', 'Graduate', 'Textiles', 'Female', 'E12', '1370']) expect(text).not.toContain(value);
+    for (const value of ['Higher Secondary', 'Below 10th', 'Textiles', 'Female', 'E12', '1370']) expect(text).not.toContain(value);
   });
 
   it('drops values and counts a client tries to send, before the prompt is made', () => {
-    const sneaky = { tables: [{ name: 'T', rows: 9, columns: [{ name: 'City', type: 'text', samples: ['Pune', 'Delhi'], distinct: 2, values: ['Pune'] }] }] } as unknown as BrainSchema;
+    const sneaky = { tables: [{ name: 'T', rows: 9, columns: [{ name: 'City', type: 'text', samples: ['Zanzibar', 'Timbuktu'], distinct: 2, values: ['Zanzibar'] }] }] } as unknown as BrainSchema;
     expect(trimSchema(sneaky)).toEqual({ tables: [{ name: 'T', columns: [{ name: 'City', type: 'text' }] }] });
-    expect(buildPlanPrompt('chart of city', sneaky)).not.toMatch(/Pune|Delhi/);
+    expect(buildPlanPrompt('chart of city', sneaky)).not.toMatch(/Zanzibar|Timbuktu/);
   });
 });
 
@@ -205,7 +206,7 @@ describe('learning', () => {
       calls.push(`${init?.method ?? 'GET'} ${url}`);
       if (url === '/api/plan') {
         const body = JSON.parse(String(init!.body));
-        expect(JSON.stringify(body)).not.toMatch(/North|Graduate|Textiles/);
+        expect(JSON.stringify(body)).not.toMatch(/Higher Secondary|Below 10th|Textiles/);
         return new Response(JSON.stringify({ plan: EDUCATION_BY_REGION }), { headers: { 'content-type': 'application/json' } });
       }
       if (url === '/api/learn' && init?.method === 'POST') return new Response(JSON.stringify({ accepted: JSON.parse(String(init.body)).entries.map((e: { id: string }) => e.id) }), { headers: { 'content-type': 'application/json' } });
@@ -238,7 +239,7 @@ describe('learning', () => {
 describe('the planner on the server', () => {
   const env = (globalThis as unknown as { process: { env: Record<string, string | undefined> } }).process.env;
   const call = (body: unknown) => planHandler(new Request('https://meebi.test/api/plan', { method: 'POST', headers: { origin: 'https://meebi.test', 'x-forwarded-for': `10.0.0.${Math.floor(Math.random() * 250)}` }, body: JSON.stringify(body) }));
-  const schema = { tables: [{ name: 'Sheet1', columns: [{ name: 'region', type: 'text', samples: ['North'] }, { name: 'owner_education', type: 'text' }] }] };
+  const schema = { tables: [{ name: 'Sheet1', columns: [{ name: 'region', type: 'text', samples: ['Zanzibar'] }, { name: 'owner_education', type: 'text' }] }] };
   afterEach(() => { vi.unstubAllGlobals(); delete env.GEMINI_API_KEY; });
 
   it('says it is not set up without a key, and calls nothing', async () => {
@@ -262,7 +263,7 @@ describe('the planner on the server', () => {
     expect(j.plan.steps[0].chart.series).toBe('owner_education');
     expect(seen).toHaveLength(2);
     expect(seen[1].key).toBe('secret');
-    expect(seen[1].body).not.toContain('North');
+    expect(seen[1].body).not.toContain('Zanzibar');
   });
 
   it('turns away other websites', async () => {
@@ -308,6 +309,78 @@ describe('sharing what was learned as a pull request', () => {
     expect(second.added).toBe(0);
     expect(log.filter(l => l === 'PUT /contents/src/learning/ask-corpus.json')).toHaveLength(1);
     expect(log.filter(l => l === 'POST /pulls')).toHaveLength(1);
+  });
+});
+
+describe('answers in words: the planner writes blanks, MeeBI fills them from the data', () => {
+  beforeEach(() => open(msmeRows()));
+  const ds = () => { const t = st().wb.tables.find(x => !x.dateTable)!; return st().model.dataset(t.id)!; };
+  const col = (n: string) => ds().cols[ds().headers.indexOf(n)];
+
+  it('fills the blanks with names and numbers worked out here', async () => {
+    const run = await runPlan(plan({ understood: 'The industry with the most employees on average, and its lead.', steps: [{ kind: 'answer', text: '{f1.top} has the most employees on average, at {f1.topValue}, ahead of {f1.second} by {f1.gap}. Total sales: {f2.total}.', figures: [{ id: 'f1', value: { column: 'employees', agg: 'avg' }, by: ['industry'] }, { id: 'f2', value: { column: 'annual_sales', agg: 'sum' }, by: ['region'] }] }] }), 'q');
+    // worked out independently
+    const by = new Map<string, number[]>();
+    col('industry').forEach((k, i) => { const a = by.get(String(k)) ?? []; a.push(col('employees')[i] as number); by.set(String(k), a); });
+    const avgs = [...by].map(([k, xs]) => [k, xs.reduce((a, b) => a + b, 0) / xs.length] as const).sort((a, b) => b[1] - a[1]);
+    const total = (col('annual_sales') as number[]).reduce((a, b) => a + b, 0);
+    expect(run.reply.text).toContain(`${avgs[0][0]} has the most employees on average, at ${avgs[0][1].toLocaleString('en-US', { maximumFractionDigits: 1 })}`);
+    expect(run.reply.text).toContain(`ahead of ${avgs[1][0]}`);
+    expect(run.reply.text).toContain(`Total sales: ${total.toLocaleString('en-US')}`);
+    expect(run.reply.text).not.toMatch(/\{f\d/);
+    expect(run.reply.verification!.failed).toEqual([]);
+    expect(run.reply.verification!.passed.join(' ')).toMatch(/add up to the total/);
+  });
+
+  it('reads a word the planner wrote as the value the data holds ("women" is Female)', async () => {
+    const run = await runPlan(plan({ understood: 'u', steps: [{ kind: 'answer', text: '{f1.value} businesses are women owned.', figures: [{ id: 'f1', value: { agg: 'count' }, filters: [{ column: 'owner_gender', op: 'eq', value: 'women' }] }] }] }), 'q');
+    const females = col('owner_gender').filter(x => x === 'Female').length;
+    expect(run.reply.text).toBe(`${females} businesses are women owned.`);
+    expect(closestValue(['Yes', 'No'], 'registered')).toBe('Yes');
+    expect(closestValue(['North', 'South'], 'north')).toBe('North');
+    expect(closestValue(['Graduate', 'Post Graduate'], 'graduates')).toBe('Graduate');
+    expect(closestValue(['Pune'], 'Delhi')).toBe('Delhi');
+  });
+
+  it('says plainly when a blank cannot be filled', () => {
+    const r = fillAnswer('{f1.top} leads; {f2.value} in all; {f1.nonsense}', [{ id: 'f1', total: 10, groups: [] }]);
+    expect(r.text).toBe('(not available) leads; (not available) in all; (not available)');
+    expect(r.missing).toHaveLength(3);
+  });
+
+  it('learns an answer as a pattern that works on other data', () => {
+    const p = plan({ understood: 'u', steps: [{ kind: 'answer', text: '{f1.top} has the highest average annual_sales, at {f1.topValue}.', figures: [{ id: 'f1', value: { column: 'annual_sales', agg: 'avg' }, by: ['region'] }] }] });
+    const e = toEntry('which region has the highest average annual sales', p, schemaFromWorkbook());
+    expect(e.pattern).toBe('which {c1} has highest average {c2}');
+    const other: BrainSchema = { tables: [{ name: 'Orders', columns: [{ name: 'Segment', type: 'text' }, { name: 'Profit', type: 'number' }] }] };
+    const filled = fillEntry(e, 'Which segment has the highest average profit?', other)!;
+    expect(filled.steps[0]).toMatchObject({ kind: 'answer', text: '{f1.top} has the highest average Profit, at {f1.topValue}.', figures: [{ value: { column: 'Profit', agg: 'avg' }, by: ['Segment'] }] });
+  });
+});
+
+describe('edits to the sheet, done by MeeBI', () => {
+  it('removes duplicates, deletes blank rows and sorts, in order, and reports each', async () => {
+    const rows = msmeRows().slice(0, 21);
+    rows.push([...rows[3]], [...rows[5]]);
+    rows.push(['E99', 'North', 'IT', 'Graduate', 'Male', 'Yes', 5000, null]);
+    open(rows);
+    const run = await runPlan(plan({ understood: 'u', steps: [{ kind: 'sheet', command: 'remove duplicates' }, { kind: 'sheet', command: 'delete rows where employees is empty' }, { kind: 'sheet', command: 'sort by annual_sales descending' }] }), 'clean it');
+    const t = st().wb.tables.find(x => !x.dateTable)!;
+    const d = st().model.dataset(t.id)!;
+    const sales = d.cols[d.headers.indexOf('annual_sales')] as number[];
+    expect(d.rowCount).toBe(20);
+    expect([...sales].sort((a, b) => b - a)).toEqual(sales);
+    expect(d.cols[d.headers.indexOf('employees')].every(x => x !== null && x !== '')).toBe(true);
+    expect(run.items.filter(i => i.kind === 'edit').map(i => i.status)).toEqual(['verified', 'verified', 'verified']);
+    expect(run.reply.verification!.failed).toEqual([]);
+  });
+
+  it('tells the planner how to write edits, and still never sends values', () => {
+    open(msmeRows());
+    const p = buildPlanPrompt('clean this and sort by sales', schemaFromWorkbook());
+    expect(p).toContain('sort by Amount descending, then by Name ascending');
+    expect(p).toContain('{f1.top}');
+    for (const v of ['Higher Secondary', 'Below 10th', 'Textiles']) expect(p).not.toContain(v);
   });
 });
 

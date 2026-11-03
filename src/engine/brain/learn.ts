@@ -99,6 +99,16 @@ function mapPlan(p: BrainPlan, col: (s: string) => string, word: (s: string) => 
       case 'renameColumn': return { kind: 'renameColumn', ...(s.table ? { table: s.table } : {}), from: col(s.from), to: word(s.to) };
       case 'measure': return { ...s, name: word(s.name) };
       case 'ask': return { kind: 'ask', question: word(s.question) };
+      case 'answer': return {
+        kind: 'answer', text: word(s.text),
+        figures: s.figures.map(f => ({
+          ...f, value: { ...f.value, ...(f.value.column ? { column: col(f.value.column) } : {}) },
+          ...(f.by ? { by: f.by.map(col) } : {}),
+          ...(f.filters ? { filters: f.filters.map(x => ({ ...x, column: col(x.column), ...(typeof x.value === 'string' ? { value: word(x.value) } : {}), ...(x.values ? { values: x.values.map(word) } : {}) })) } : {}),
+        })),
+        ...(s.chart ? { chart: chart(s.chart) } : {}),
+      };
+      case 'sheet': return { kind: 'sheet', command: word(s.command), ...(s.table ? { table: s.table } : {}) };
     }
   };
   return { ...p, understood: word(p.understood), steps: p.steps.map(step) };
@@ -125,6 +135,8 @@ export function toEntry(request: string, plan: BrainPlan, schema: BrainSchema, s
       if (st.kind === 'renameColumn') out.push(st.to);
       if (st.kind === 'chart') ofChart(st.chart);
       if (st.kind === 'dashboard') st.charts.forEach(ofChart);
+      if (st.kind === 'sheet') for (const m of st.command.matchAll(/"([^"]+)"/g)) out.push(m[1]);
+      if (st.kind === 'answer') st.figures.forEach(f => f.filters?.forEach(x => { if (typeof x.value === 'string') out.push(x.value); x.values?.forEach(v => out.push(v)); }));
     }
     return out.filter(w => w.trim().length >= 1 && !/^\{[cv]\d+\}$/.test(w));
   };
