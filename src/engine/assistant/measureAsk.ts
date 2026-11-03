@@ -178,8 +178,11 @@ export function readMeasures(question: string, model: Model, c0?: Ctx): { c: Ctx
   const P = c.profit, S = c.sales;
   if (take(/\b(average order value|avg order value|aov|average basket( size| value)?|basket (size|value)|(sales|revenue) per order|value per order|average sales? per order)\b/) && S && c.order) push(ratio(c, total(c, S), orderCount(c)!, 'Avg Order Value', 'money'));
   for (const m of t.matchAll(/\b(units?|quantity|items?|sales|revenue|profit|orders?|lines?|shipping cost|discount) per (order|customer|product|unit|line|item)\b/g)) {
-    used.push([m.index!, m.index! + m[0].length]);
     const what = m[1], per = m[2];
+    // "orders per customer city" splits orders by the City column: not orders divided by customers
+    const next = /^\s+([a-z]+)/.exec(t.slice((m.index ?? 0) + m[0].length))?.[1];
+    if (next && c.model.wb.tables.some(tb => (c.model.dataset(tb.id)?.headers ?? []).some(h => { const w = h.toLowerCase(); return w === next || w === `${per} ${next}` || w === `${per}${next}`; }))) continue;
+    used.push([m.index!, m.index! + m[0].length]);
     const num = /unit|quantity|item/.test(what) && per !== 'unit' ? (c.qty ? total(c, c.qty) : null) : /sales|revenue/.test(what) ? (S ? total(c, S) : null) : /profit/.test(what) ? (P ? total(c, P) : null) : /order/.test(what) ? orderCount(c) : /line/.test(what) ? rowCount(c) : /shipping/.test(what) ? (c.shipCost ? total(c, c.shipCost) : null) : /discount/.test(what) && c.discount ? average(c, c.discount) : null;
     const den = per === 'order' ? orderCount(c) : per === 'customer' && c.customer ? distinctOf(c, c.customer, 'Customer Count') : per === 'product' && c.product ? distinctOf(c, c.product, 'Product Count') : (per === 'unit' || per === 'item') && c.qty ? total(c, c.qty) : per === 'line' ? rowCount(c) : null;
     if (num && den && num !== den) push(ratio(c, num, den, `${cap(what === 'units' || what === 'items' || what === 'quantity' || what === 'unit' ? 'Units' : what.replace(/s$/, '') === 'order' ? 'Orders' : num.label.replace(/^Total |^Avg /, ''))} per ${cap(per)}`, num.fmt === 'money' ? 'money' : 'num'));

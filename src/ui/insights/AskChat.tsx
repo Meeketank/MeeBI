@@ -184,6 +184,8 @@ export function AskDialog({ onClose, initial }: { onClose: () => void; initial?:
     setBusy(true);
     // let the question and the typing dots show before a big table is worked through
     await new Promise<void>(r => requestAnimationFrame(() => setTimeout(r, 0)));
+    // tables that share a key but were never linked are linked first, so a question across them works
+    const linked = (await import('../../store/askLinks')).linkTablesForAsk();
     const s = useStore.getState();
     const history: Turn[] = (useChat.getState().wbId === s.wb.id ? useChat.getState().msgs : []).filter(m => m.reply).map(m => ({ question: m.question, reply: m.reply! }));
     let reply: Reply | null = null;
@@ -191,6 +193,7 @@ export function AskDialog({ onClose, initial }: { onClose: () => void; initial?:
     const { withBigAnswers } = await import('../../io/bigTables');
     // the page's charts are read inside the pass too, so their numbers come from DuckDB as well
     try { reply = await withBigAnswers(s.model, () => converse(asked, s.model, { page: pageSeen(), history })); } catch (e) { console.error(e); }
+    if (reply && linked) reply = { ...reply, points: [linked, ...reply.points] };
     if (!reply && asked.split(/\s+/).length >= 4) {
       // a finished sentence the app could not read: the helper rewords it, seeing only the sentence and the sheet and column names
       const outline = s.wb.tables.map(t => ({ name: t.name, columns: t.big ? t.big.columns.map(c => c.name) : (s.model.dataset(t.id)?.headers ?? []) }));

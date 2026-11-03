@@ -29,8 +29,9 @@ import { answerSpec } from './pageSpec';
 import { deepen } from './deepen';
 import { aboutBlanks } from './blanks';
 import { unknownMetric, whichDate, renameAsk, describeSchemaAsk } from './clarify';
-import { rephrase, everydayAnswer } from './everyday';
+import { rephrase, everydayAnswer, noActivityAnswer } from './everyday';
 import { beforeAnswer, afterAnswer } from './guard';
+import { crossTableSplit } from './crossSplit';
 
 export type { Reply, PageSeen, Turn, SeenVisual, Topic, AskContext } from './types';
 export { readVisual } from './charts';
@@ -44,11 +45,44 @@ const CHART = /\b(this|that|the|selected|current|first|second|third|last|top|bot
 
 /** Answer a question about the open data, in the context of the page and the conversation so far. */
 export function converse(question: string, model: Model, ctx: AskContext = {}): Reply | null {
+  const r = converseRaw(question, model, ctx);
+  if (r) unlinkedFilters(r, model);
+  return r;
+}
+
+/**
+ * A filter on a table with no link to the numbers' table does not filter them (as in Power BI), so
+ * an answer "for Corporate" would really be the total of everything. Say so instead of a wrong figure.
+ */
+function unlinkedFilters(r: Reply, model: Model): void {
+  const v = r.visual;
+  if (!v?.filters?.length) return;
+  const bases = [...new Set(v.values.map(f => f.table).filter((t): t is string => !!t))];
+  if (!bases.length) return;
+  const name = (id: string) => model.table(id)?.name ?? id;
+  for (const f of v.filters) {
+    const t = f.field.table;
+    if (!t) continue;
+    const base = bases.find(b => b !== t && !model.rowMapper(b, t));
+    if (!base) continue;
+    const val = v.values.find(x => x.table === base)?.column ?? 'the numbers';
+    r.text = `${f.field.column} is in ${name(t)} and ${val} is in ${name(base)}, but the two tables are not linked, so ${f.field.column} cannot filter ${val}. Link them in Data > Relationships (usually on an ID column both share), then ask again.`;
+    r.points = [];
+    r.visual = undefined;
+    r.confidence = Math.min(r.confidence, 0.5);
+    return;
+  }
+}
+
+function converseRaw(question: string, model: Model, ctx: AskContext = {}): Reply | null {
   const said = normalizeLanguage(question).trim();
   if (!said) return null;
   // everyday forms ("region wise", "in loss", "last 3 months", "customer 5") in the words Ask reads best
   const asked = (() => { try { return rephrase(said, model) || said; } catch { return said; } })();
   // "customers who never bought Technology"
+  // "customers who never ordered": list rows with no rows in the table that points to them
+  const idle = noActivityAnswer(said, model) ?? (asked !== said ? noActivityAnswer(asked, model) : null);
+  if (idle) return idle;
   const never = everydayAnswer(asked, model);
   if (never) return never;
   // questions the usual reading gets wrong, worked out from the data (and questions that are not about it)
@@ -102,7 +136,7 @@ export function converse(question: string, model: Model, ctx: AskContext = {}): 
   const plan = (last?.plan && asksForGraphOf(tidy, model) ? last.plan : null) ?? readPlan(tidy, model);
   // a "concern" answer is the analyst's own story with its own charts: the words of the question are not a chart to draw
   const concern = !!routed.analyst && (CONCERN.test(asked.toLowerCase()) || CONCERN.test(tidy));
-  const r = concern ? routed : deepen(spreadAnswer(asked, shapeChart(asked, routed, plan, model), plan, model), asked, tidy, plan, model);
+  const r = concern ? routed : crossTableSplit(asked, deepen(spreadAnswer(asked, shapeChart(asked, routed, plan, model), plan, model), asked, tidy, plan, model), model);
   const missing = notInData(tidy, plan, model);
   if (missing && !r.choices && !/^There is no /.test(r.text)) r.points = [`I could not find "${missing}" in this data, so this covers all of it.`, ...r.points];
   honourChart(asked, r, model);
