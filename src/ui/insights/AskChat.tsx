@@ -49,6 +49,8 @@ const MAKE = /^\s*(?:please\s+|can\s+you\s+|could\s+you\s+)?(?:make|create|build
 const useChat = create<{ wbId: string; msgs: Msg[] }>(() => ({ wbId: '', msgs: [] }));
 const NONE: Msg[] = [];
 let seq = 1;
+/** The offline note is shown once a visit. */
+let offlineNoted = false;
 
 /** What the person is looking at: the report page, with each chart's numbers for its current filters. */
 function pageSeen(): PageSeen | undefined {
@@ -91,6 +93,11 @@ export function AskDialog({ onClose, initial }: { onClose: () => void; initial?:
   const run = async (text = q) => {
     const asked = text.trim();
     if (!asked || busy) return;
+    // offline: everything still works on this device; once a visit, say how to get better answers
+    if (!offlineNoted && typeof navigator !== 'undefined' && navigator.onLine === false) {
+      offlineNoted = true;
+      useStore.getState().toast('You are offline, so Ask uses MeeBI\'s built-in understanding. For better answers, connect to the internet. Your data is never shared either way.', 'info', undefined, 8000);
+    }
     // "document this workbook", "download all formulas": the documentation download
     const docAsk = docRequest(asked);
     if (docAsk) { setQ(''); useUi.getState().open('workbookDoc', docAsk); return; }
@@ -182,10 +189,12 @@ export function AskDialog({ onClose, initial }: { onClose: () => void; initial?:
     // out a column the request named): the brain reads it, from memory first, else Gemini on the
     // server, which sees only the request and the column headings
     let via: Msg['via'], learnedId: string | undefined, brainMade: string | undefined;
-    const several = MULTI_STEP.test(asked) && MAKE_ASK.test(asked);
-    if (several || (MAKE_ASK.test(asked) && readerMissed(asked, reply)) || (!reply && asked.split(/\s+/).length >= 3)) {
+    const several = MULTI_STEP.test(asked) && (MAKE_ASK.test(asked) || !!reply?.macro);
+    const unsure = !!reply && (reply.confidence < 0.6 || (!!reply.macro && reply.confidence < 0.9) || (!!reply.choices?.length && !reply.visual));
+    if (several || unsure || ((MAKE_ASK.test(asked) || reply?.visual) && readerMissed(asked, reply)) || (!reply && asked.split(/\s+/).length >= 3)) {
       try {
         const u = await understand(asked, st => setStage(st));
+        if (u && 'error' in u) console.warn('Ask planner:', u.error);
         if (u && 'plan' in u) {
           if (u.plan.clarify && !u.plan.steps.length) {
             reply = { text: u.plan.clarify, points: [], followUps: [], confidence: 0.4 };

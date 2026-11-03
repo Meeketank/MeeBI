@@ -1,11 +1,15 @@
 # Ask's brain: Gemini planner and learning file
 
-Ask first tries MeeBI's built-in reader. When that reader can't follow a request, or its answer leaves out a column the request named, or the request has several steps ("do this, then that, then rename it"), Ask hands the request to the brain:
+Ask first tries MeeBI's built-in reader. When that reader can't follow a request, is unsure of its answer, gives an answer that leaves out a column the request named, or the request has several steps ("do this, then that, then rename it"), Ask hands the request to the brain:
 
 1. **Memory.** The request is matched against what MeeBI has learned: this device's entries, the shared learning file (`src/learning/ask-corpus.json`), and the entries on the open learning pull request (fetched from `GET /api/learn`). A hit costs no Gemini call.
 2. **Gemini.** On a miss, the app posts the request and the **table and column headings with their types** to `/api/plan`. No cell values, samples or counts are sent. The server strips anything else a client sends before it builds the prompt. Gemini answers with a JSON plan (charts, a dashboard page, heat maps, renames, measures, plain questions).
-3. **Build and check.** MeeBI's own engine carries the plan out step by step and checks every visual a second way (the groups must add up to the total worked out without the split). Renames are read back from the model to confirm they took. The answer shows what passed, what failed and what was not checked.
-4. **Learn.** A plan that fitted the data cleanly is stored as a pattern. Column names become slots (`make {c1} chart by {c2}`) and words the person chose become value slots (`rename table to {v1}`), so the entry also serves the same kind of request on other data. The entry is queued and posted to `/api/learn` in the background.
+3. **Questions: blanks filled on the device.** For a question, Gemini never gets a number. It writes the sentence with blanks (`{f1.top} has the highest average profit, at {f1.topValue}`) and lists the figures it needs by column name (`average of Profit by Region`). MeeBI works each figure out from the data on this device and fills the blanks. Words Gemini used for values ("women") are matched on the device to what the data holds ("Female").
+4. **Sheet edits by MeeBI.** Cleaning, sorting, filtering, deleting rows, removing duplicates, formatting and new columns come back as plain commands ("delete rows where Qty is empty") that MeeBI's own Macros engine runs, one undo step each.
+5. **Build and check.** MeeBI's own engine carries the plan out step by step and checks every visual a second way (the groups must add up to the total worked out without the split). Renames are read back from the model to confirm they took. The answer shows what passed, what failed and what was not checked.
+6. **Learn.** A plan that fitted the data cleanly is stored as a pattern. Column names become slots (`make {c1} chart by {c2}`) and words the person chose become value slots (`rename table to {v1}`), so the entry also serves the same kind of request on other data. The entry is queued and posted to `/api/learn` in the background.
+
+**Offline**, Ask uses its built-in understanding only, and says so once a visit in a short note.
 
 When nothing sensible can be built, the planner returns one short question, and Ask shows it as the answer so the person can reply. The person never talks to Gemini directly, and there is no switch to turn it on or off.
 
