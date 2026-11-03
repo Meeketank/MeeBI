@@ -48,6 +48,7 @@ import { openCreatePivot } from '../pivot/SheetPivot';
 import { trace as traceArrows } from './actions';
 import { OutlineRibbon, AuditingExtras } from './ExcelTools';
 import { FinanceRibbon } from '../finance/FinanceRibbon';
+import { LabsRibbon } from '../labs/LabsRibbon';
 import { CHART_TYPES, CHART_FAMILIES } from './chartConfig';
 import { ChartThumb } from './ChartThumb';
 import { importIntoWorkbook } from '../shell/fileActions';
@@ -57,7 +58,7 @@ import type { ShapeKind, Sparkline } from '../../engine/types';
 import { invalidCells } from '../../engine/validation';
 import { finishRecording } from '../shell/recording';
 
-type Tab = 'Auto' | 'Home' | 'Insert' | 'Page Layout' | 'Formulas' | 'Data' | 'Finance' | 'Review' | 'View' | 'Developer';
+type Tab = 'Auto' | 'Home' | 'Insert' | 'Page Layout' | 'Formulas' | 'Data' | 'Finance' | 'MeeLabs' | 'Review' | 'View' | 'Developer';
 
 type StyleItem = { label: string; style: CellStyle; sample?: string };
 
@@ -252,7 +253,7 @@ export function Ribbon() {
     s().updateSheet(sheet.id, x => ({ ...x, sparklines: (x.sparklines ?? []).map(p => (inSel(p) ? { ...p, ...(typeof patch === 'function' ? patch(p) : patch) } : p)) }), 'Sparklines');
   };
 
-  const tabs: Tab[] = ['Auto', 'Home', 'Insert', 'Page Layout', 'Formulas', 'Data', 'Finance', 'Review', 'View', 'Developer'];
+  const tabs: Tab[] = ['Auto', 'Home', 'Insert', 'Page Layout', 'Formulas', 'Data', 'Finance', 'MeeLabs', 'Review', 'View', 'Developer'];
   const ps = { ...defaultPageSetup(), ...sheet.pageSetup };
   const views = filterViewsOf(sheet);
   const activeView = activeFilterViewOf(sheet);
@@ -314,6 +315,7 @@ export function Ribbon() {
               <AutoTile icon={<Bug className="h-4 w-4" />} tone="emerald" label="Debug formulas" title="Find formula errors on this sheet and apply corrections" onClick={() => ui.open('excelTools', { tool: 'debug' })} />
               <AutoTile icon={<Sigma className="h-4 w-4" />} tone="emerald" label="English to formula" title="Say what you want in words and get the formula" onClick={() => ui.open('excelTools', { tool: 'english' })} />
               <AutoTile icon={<Wrench className="h-4 w-4" />} tone="emerald" label="All Excel tools" title="Data fixer, analyzer, version comparison, format translator and more" onClick={() => ui.open('excelTools', { tool: 'fixer' })} />
+              <AutoTile icon={<Sparkles className="h-4 w-4" />} tone="violet" label="MeeLabs add-ins" title="Free add-ins: QM models (queues, transport, CPM, inventory…), statistics tests, QR codes, mail merge and custom report visuals" onClick={() => ui.open('meeLabs')} />
             </Group>
             <Group label="Language Commands">
               <AutoTile icon={<MessageSquare className="h-4 w-4" />} tone="slate" label="Ask a question" title="e.g. which employees are likely to leave and why, where are we losing money, average aging by practice" onClick={() => ui.open('ask')} />
@@ -733,6 +735,7 @@ export function Ribbon() {
           </>
         )}
         {tab === 'Finance' && <FinanceRibbon Group={Group} Big={RibbonBig} />}
+        {tab === 'MeeLabs' && <LabsRibbon Group={Group} Big={RibbonBig} />}
         {tab === 'Review' && (
           <>
             <Group label="Comments">

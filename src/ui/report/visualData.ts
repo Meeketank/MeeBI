@@ -31,10 +31,13 @@ export const VISUAL_LABEL: Record<Visual['type'], string> = {
   heatmap: 'Highlight table', bullet: 'Bullet chart', radar: 'Radar chart', ribbon: 'Ribbon chart', keyInfluencers: 'Key influencers', qa: 'Q&A', button: 'Button', image: 'Image', shape: 'Shape',
   python: 'Python visual', rScript: 'R script visual',
   percentBar: '100% stacked bar', stackedArea: 'Stacked area', percentArea: '100% stacked area', comboStacked: 'Line & stacked column', goals: 'Goals scorecard',
+  dial: 'MeeDial speedometer', wordCloud: 'MeeWords word cloud', tornado: 'MeeTornado', sunburst: 'MeeHalo sunburst', chord: 'MeeLinks chord diagram', candlestick: 'MeeCandle candlestick',
+  calendar: 'MeeCalendar heatmap', pareto: 'MeePareto', controlChart: 'MeeSPC control chart', dumbbell: 'MeeDumbbell', lollipop: 'MeeLollipop', radialBar: 'MeeOrbit radial bar',
+  waffle: 'MeeWaffle', liquid: 'MeeFill gauge', marimekko: 'MeeMosaic', slope: 'MeeSlope', bubbles: 'MeeBubbles',
 };
 
 /** Visual types whose second value well is part of the query (targets, Y values, end dates, coordinates). */
-export const usesSecondary = (t: Visual['type']) => ['combo', 'comboStacked', 'scatter', 'gauge', 'card', 'kpi', 'bullet', 'gantt', 'map', 'goals'].includes(t);
+export const usesSecondary = (t: Visual['type']) => ['combo', 'comboStacked', 'scatter', 'gauge', 'card', 'kpi', 'bullet', 'gantt', 'map', 'goals', 'dial', 'liquid', 'tornado'].includes(t);
 /** Charts that drill through several fields on their axis the way Power BI does (one level shown at a time). */
 export const LEVEL_DRILL: Visual['type'][] = ['bar', 'column', 'stackedBar', 'stackedColumn', 'percentColumn', 'percentBar', 'line', 'area', 'stackedArea', 'percentArea', 'combo', 'comboStacked', 'pie', 'donut', 'treemap', 'funnel', 'waterfall', 'ribbon'];
 /** Joins the keys of an expanded axis (Market and Region shown together) into one category key. */
@@ -87,9 +90,12 @@ export function visualQueryInput(model: Model, v: Visual, filters: VisualFilter[
   // a Python visual gets one row per distinct combination of its columns, as Power BI's `dataset`
   if (v.type === 'python') return v.category.length || v.values.length ? { category: v.category, values: v.values, filters, sort: { by: 'category', dir: 'asc' }, maxGroups: 150_000 } : null;
   if (v.type === 'rScript') return null;
+  if (v.type === 'wordCloud' && !values.length && v.category[0]?.table && v.category[0]?.column) values.push({ table: v.category[0].table, column: v.category[0].column, agg: 'count', label: 'Count' });
   if (!values.length && v.type !== 'table') return null;
+  const mee = meeQueryInput(model, v, values, filters);
+  if (mee !== undefined) return mee;
   if (v.type === 'table' && !v.category.length && !values.length) return null;
-  const needsSeries = ['bar', 'column', 'stackedBar', 'stackedColumn', 'percentColumn', 'percentBar', 'line', 'area', 'stackedArea', 'percentArea', 'comboStacked', 'scatter', 'heatmap', 'ribbon', 'radar'].includes(v.type);
+  const needsSeries = ['bar', 'column', 'stackedBar', 'stackedColumn', 'percentColumn', 'percentBar', 'line', 'area', 'stackedArea', 'percentArea', 'comboStacked', 'scatter', 'heatmap', 'ribbon', 'radar', 'marimekko'].includes(v.type);
   if (v.type === 'kpi') return { category: v.category.slice(0, 1), values, filters, sort: { by: 'category', dir: 'asc' }, maxGroups: 5000 };
   const defaultSort = v.sort ?? defaultSortFor(v, model.columnType(v.category[0] ?? {}));
   const multiples = hasMultiples(v) ? [v.multiples!] : [];
@@ -98,6 +104,31 @@ export function visualQueryInput(model: Model, v: Visual, filters: VisualFilter[
     series: needsSeries ? v.series : undefined,
     values, filters, sort: defaultSort, topN: v.topN, maxGroups: 5000,
   };
+}
+
+/** The query behind a MeeVisual; undefined for other visuals (they use the general query). */
+/** A plain date on a MeeVisual's axis groups by day, so it reads as 15-Jan-2024 and not as a serial number. Filters from clicks use the same field. */
+export function meeDayField(model: Model, f: FieldRef): FieldRef {
+  return f.column && !f.dateLevel && model.columnType(f) === 'date' ? { ...f, dateLevel: 'day' } : f;
+}
+
+function meeQueryInput(model: Model, v0: Visual, values: FieldRef[], filters: VisualFilter[]): QueryInput | null | undefined {
+  const base = { values, filters, maxGroups: 5000 };
+  const v = { ...v0, category: v0.category.map(f => meeDayField(model, f)) };
+  switch (v.type) {
+    case 'dial': case 'liquid': return { ...base, category: [] };
+    case 'sunburst': case 'chord': return v.category.length >= (v.type === 'chord' ? 2 : 1) ? { ...base, category: v.category.slice(0, v.type === 'chord' ? 2 : 4), sort: { by: 'value', dir: 'desc' }, maxGroups: 3000 } : null;
+    case 'calendar': {
+      const cat = v.category[0];
+      if (!cat || model.columnType(cat) !== 'date') return null;
+      return { ...base, category: [{ ...cat, dateLevel: 'day' }], sort: { by: 'category', dir: 'asc' }, maxGroups: 3700 };
+    }
+    case 'candlestick': case 'controlChart': return v.category.length ? { ...base, category: v.category.slice(0, 1), sort: v.sort ?? { by: 'category', dir: 'asc' }, topN: v.topN } : null;
+    case 'pareto': return v.category.length ? { ...base, category: v.category.slice(0, 1), sort: { by: 'value', dir: 'desc' }, topN: v.topN } : null;
+    case 'wordCloud': case 'bubbles': case 'waffle': case 'radialBar': return v.category.length ? { ...base, category: v.category.slice(0, 1), sort: { by: 'value', dir: 'desc' }, topN: v.topN, maxGroups: 2000 } : null;
+    case 'tornado': case 'dumbbell': case 'slope': case 'lollipop': return v.category.length ? { ...base, category: v.category.slice(0, 1), sort: v.sort ?? { by: 'value', dir: 'desc' }, topN: v.topN } : null;
+    default: return undefined;
+  }
 }
 
 /** Gantt bars start at the earliest start date and end at the latest end; bubble maps without a location group by their coordinates. */
@@ -190,6 +221,17 @@ export function wellsFor(t: Visual['type']): { category?: string; series?: strin
     case 'ribbon': return { category: 'X-axis (often a date)', series: 'Legend (ranked in each column)', values: 'Value', maxCategory: 1, maxValues: 1 };
     case 'keyInfluencers': return { values: 'Analyse (a column)', maxValues: 1, category: 'Explain by' };
     case 'python': case 'rScript': return { category: 'Values (columns, one dataset column each)', values: 'Values (summarised)' };
+    case 'dial': case 'liquid': return { values: 'Value', maxValues: 1, secondary: 'Target or maximum (optional)', maxSecondary: 1 };
+    case 'wordCloud': return { category: 'Words', values: 'Size (optional: rows are counted)', maxCategory: 1, maxValues: 1 };
+    case 'tornado': return { category: 'Categories', values: 'Left value', secondary: 'Right value', maxCategory: 1, maxValues: 1, maxSecondary: 1 };
+    case 'sunburst': return { category: 'Levels, outside last (up to four)', values: 'Size', maxCategory: 4, maxValues: 1 };
+    case 'chord': return { category: 'From, then to (two fields)', values: 'Weight', maxCategory: 2, maxValues: 1 };
+    case 'candlestick': return { category: 'Period (often a date)', values: 'Open, high, low, close (four values)', maxCategory: 1, maxValues: 4 };
+    case 'calendar': return { category: 'Date', values: 'Value', maxCategory: 1, maxValues: 1 };
+    case 'pareto': case 'lollipop': case 'radialBar': case 'waffle': case 'bubbles': return { category: 'Categories', values: 'Value', maxCategory: 1, maxValues: 1 };
+    case 'controlChart': return { category: 'X-axis (often a date)', values: 'Value', maxCategory: 1, maxValues: 1 };
+    case 'dumbbell': case 'slope': return { category: 'Categories', values: t === 'slope' ? 'Before and after (two values)' : 'Start and end (two values)', maxCategory: 1, maxValues: 2 };
+    case 'marimekko': return { category: 'Columns (width)', series: 'Split by (stacks)', values: 'Value', maxCategory: 1, maxValues: 1 };
     case 'text': case 'narrative': case 'qa': case 'button': case 'image': case 'shape': return {};
   }
 }

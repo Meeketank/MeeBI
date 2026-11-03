@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { askConfirm } from '../ask';
 import { PrivacyLink } from './SecurityCentre';
+import { FlaskConical } from 'lucide-react';
 import { Sheet as SheetIcon, Database, LayoutGrid, BarChart3, FileSpreadsheet, FolderOpen, Plus, Trash2, X, Info, AlertCircle, CheckCircle2, Upload, Keyboard, GitCompareArrows, ScanText, Wrench, Globe, Download, ClipboardPaste, FileText, Code2, Search, Archive, Pin, PinOff } from 'lucide-react';
 import { useStore, type View } from '../../store/store';
 import { hasReportContent } from '../../engine/workbook';
@@ -14,6 +15,7 @@ import { switchView } from './appCommands';
 import { shortcutLabel, ariaKeys, useShortcutVersion } from './shortcuts';
 import { PasteDataDialog } from '../data/PasteDataDialog';
 import { ToolsHub, type ToolId } from '../tools/ToolsHub';
+import { LabsHub } from '../labs/LabsHub';
 
 export function NavRail() {
   const view = useStore(s => s.view);
@@ -114,6 +116,7 @@ export function StartScreen() {
   const [pastedText, setPastedText] = useState('');
   const [pastedHtml, setPastedHtml] = useState('');
   const [tool, setTool] = useState<ToolId | null>(null);
+  const [labs, setLabs] = useState(false);
 
   const [query, setQuery] = useState('');
   const [backups, setBackups] = useState(false);
@@ -193,6 +196,7 @@ export function StartScreen() {
           <StartCard icon={<GitCompareArrows className="h-5 w-5" />} title="Reconciliation" desc="Upload files and find missing, duplicate and mismatched items across columns, rows or whole sheets, with or without order." onClick={() => setTool('reconcile')} accent />
           <StartCard icon={<ScanText className="h-5 w-5" />} title="Image to Excel" desc="Photo or screenshot of a table to an editable sheet. Offline text reading, camera supported." onClick={() => setTool('image')} />
           <StartCard icon={<Wrench className="h-5 w-5" />} title="Excel tools" desc="Data fixer, formula debugger, English to formula, analyzer, version compare, format translator." onClick={() => setTool('fixer')} />
+          <StartCard icon={<FlaskConical className="h-5 w-5" />} title="MeeLabs add-ins" desc="Free QM models (queues, transport, CPM/PERT, inventory), statistics tests, QR codes and mail merge." onClick={() => setLabs(true)} />
           <StartCard icon={<Globe className="h-5 w-5" />} title="Get data" desc="Databases, APIs, web links, whole folders and big files with millions of rows." onClick={() => { useStore.getState().newWorkbook(); useUi.getState().open('getData'); }} />
           <label className="flex cursor-pointer flex-col justify-center rounded-xl border-2 border-dashed border-slate-300 bg-white p-4 text-center text-sm text-slate-500 hover:border-blue-400 hover:bg-blue-50/40">
             <Upload className="mx-auto mb-1 h-5 w-5 text-slate-400" />
@@ -200,6 +204,7 @@ export function StartScreen() {
             <input type="file" accept={ALL_ACCEPT} className="hidden" onChange={e => { const f = e.target.files?.[0]; if (f) openFile(f); e.target.value = ''; }} />
           </label>
         </div>
+        {labs && <LabsHub onClose={() => setLabs(false)} />}
         {tool && <ToolsHub initial={tool} onClose={() => setTool(null)} onOpenPaste={() => { setTool(null); setPasteOpen(true); }} />}
         {pasteOpen && <PasteDataDialog onClose={() => { setPasteOpen(false); setPastedText(''); }} initialText={pastedText} initialHtml={pastedHtml} onImage={() => { setPasteOpen(false); setTool('image'); }} />}
         <InstallHint />

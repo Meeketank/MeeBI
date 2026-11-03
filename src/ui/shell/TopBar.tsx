@@ -63,6 +63,7 @@ export function TopBar() {
         { label: 'Image or screenshot to Excel…', icon: <ClipboardPaste className="h-4 w-4" />, onClick: () => useUi.getState().open('excelTools', { tool: 'image' }) },
         { label: 'Reconcile files…', icon: <ClipboardPaste className="h-4 w-4" />, onClick: () => useUi.getState().open('excelTools', { tool: 'reconcile' }) },
         { label: 'Excel tools…', icon: <ClipboardPaste className="h-4 w-4" />, onClick: () => useUi.getState().open('excelTools', { tool: 'fixer' }) },
+        { label: 'MeeLabs free add-ins…', icon: <Sparkles className="h-4 w-4" />, onClick: () => useUi.getState().open('meeLabs') },
         { divider: true },
         { label: useStore.getState().wb.vbaProject ? 'Export to Excel with macros (.xlsm)' : 'Export to Excel (.xlsx)', icon: <Download className="h-4 w-4" />, onClick: () => exportXlsxFile() },
         { label: 'Export to Excel 97-2003 (.xls)', icon: <Download className="h-4 w-4" />, onClick: () => exportXlsFile() },
