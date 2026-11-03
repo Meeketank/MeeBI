@@ -3,10 +3,11 @@
 
 import { QUANT_MODULES } from './quantModules';
 import { KIT_MODULES, STATS_MODULES } from './statsModules';
+import { QUANT_MODULES_2, STATS_MODULES_2 } from './quantModules2';
 import type { LabGroup, LabModule, LabResult, LabValues } from './types';
 import { LabError } from './quant';
 
-export const LAB_MODULES: LabModule[] = [...QUANT_MODULES, ...STATS_MODULES, ...KIT_MODULES];
+export const LAB_MODULES: LabModule[] = [...QUANT_MODULES, ...QUANT_MODULES_2, ...STATS_MODULES, ...STATS_MODULES_2, ...KIT_MODULES];
 
 export const LAB_GROUPS: { id: LabGroup; name: string; text: string }[] = [
   { id: 'quant', name: 'MeeQuant Lab', text: 'Operations research and management science models' },
