@@ -260,6 +260,55 @@ describe('Ask: sheet-edit commands', () => {
     expect(st().wb.sheets[0].filter).toBeTruthy();
   });
 
+  it('"hide/unhide column X" and "hide/unhide row N" give the right macro steps', () => {
+    load();
+    const r1 = converse('hide column Segment', st().model, {})!;
+    expect(r1.macro).toBeTruthy();
+    expect(r1.points).toEqual(['Step 1: Hide column Segment']);
+    const r2 = converse('unhide the Segment column', st().model, {})!;
+    expect(r2.macro).toBeTruthy();
+    expect(r2.points).toEqual(['Step 1: Unhide column Segment']);
+    const r3 = converse('hide row 2', st().model, {})!;
+    expect(r3.macro).toBeTruthy();
+    expect(r3.points).toEqual(['Step 1: Hide row 2']);
+    const r4 = converse('unhide row 2', st().model, {})!;
+    expect(r4.macro).toBeTruthy();
+    expect(r4.points).toEqual(['Step 1: Unhide row 2']);
+  });
+
+  it('"replace X with Y" gives only the macro step', () => {
+    load();
+    const r = converse('replace Consumer with Retail', st().model, {})!;
+    expect(r.macro).toBeTruthy();
+    expect(r.points).toEqual(['Step 1: Replace "Consumer" with "Retail"']);
+  });
+
+  it('running the hide-column/row and replace macros actually apply them', async () => {
+    load();
+    const sheetNames = st().wb.sheets.map(s => s.name);
+    const headersOf = () => ['OrderID', 'Segment', 'Sales'];
+
+    let prog = translateEnglish('hide column Segment', sheetNames, headersOf, () => ({}));
+    let res = await runMacro({ name: 'h1', code: prog.code }, { typed: true });
+    expect(res.ok).toBe(true);
+    expect(st().wb.sheets[0].hiddenCols[1]).toBe(true);
+
+    prog = translateEnglish('unhide column Segment', sheetNames, headersOf, () => ({}));
+    res = await runMacro({ name: 'h2', code: prog.code }, { typed: true });
+    expect(res.ok).toBe(true);
+    expect(st().wb.sheets[0].hiddenCols[1]).toBeUndefined();
+
+    prog = translateEnglish('hide row 2', sheetNames, headersOf, () => ({}));
+    res = await runMacro({ name: 'h3', code: prog.code }, { typed: true });
+    expect(res.ok).toBe(true);
+    expect(st().wb.sheets[0].hiddenRows[1]).toBe(true);
+
+    prog = translateEnglish('replace Consumer with Retail', sheetNames, headersOf, () => ({}));
+    res = await runMacro({ name: 'h4', code: prog.code }, { typed: true });
+    expect(res.ok).toBe(true);
+    expect(st().engine.getValue(st().wb.sheets[0].id, 1, 1)).toBe('Retail');
+  });
+
   it('"lock the header row in place" also reaches the macro translator', () => {
     load();
     const r = converse('lock the header row in place', st().model, {})!;
