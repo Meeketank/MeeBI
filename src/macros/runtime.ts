@@ -437,6 +437,14 @@ function sheetApi(initialName: string) {
         ?? (/^(currency|money)$/i.test(format) ? currencyFormat({ code: currency ?? defaultCurrencyCode(st().wb.settings) }) : format);
       st().styleRange(sh.id, { r1: b.r1 + 1, c1: c, r2: b.r2, c2: c }, { nf: code });
     },
+    /** Turns text wrapping on (or off) for a whole data column, by heading or letter. */
+    wrapColumn(column: string, on = true) {
+      tick();
+      const sh = s(), b = dataBlock(sh);
+      if (!b) return;
+      const c = lettersToCol(this.findColumn(column));
+      st().styleRange(sh.id, { r1: b.r1, c1: c, r2: b.r2, c2: c }, { wrap: on });
+    },
     /** Bold the heading row. */
     boldHeader() { const b = dataBlock(s()); if (b) st().styleRange(s().id, { ...b, r2: b.r1 }, { b: true }); },
     italicHeader() { const b = dataBlock(s()); if (b) st().styleRange(s().id, { ...b, r2: b.r1 }, { i: true }); },
@@ -585,6 +593,8 @@ export function workbookApi() {
     deleteSheet(name: string) { const sh = st().wb.sheets.find(x => x.name.toLowerCase() === name.toLowerCase()); if (!sh) throw new Error(`No sheet named "${name}"`); st().deleteSheet(sh.id); },
     protectSheet(name: string, password?: string) { const sh = st().wb.sheets.find(x => x.name.toLowerCase() === name.toLowerCase()); if (!sh) throw new Error(`No sheet named "${name}"`); st().protectSheet(sh.id, true, password ? { password: hashPassword(password) } : undefined); },
     unprotectSheet(name: string, password?: string) { const sh = st().wb.sheets.find(x => x.name.toLowerCase() === name.toLowerCase()); if (!sh) throw new Error(`No sheet named "${name}"`); st().unprotectSheet(sh.id, password); },
+    protectWorkbook(password?: string) { st().protectWorkbook(true, password); },
+    unprotectWorkbook(password?: string) { st().protectWorkbook(false, password); },
     /** Move a sheet to the start, the end, or (0-based) a numeric position among the other sheets. */
     moveSheet(name: string, to: 'start' | 'end' | number) {
       const sh = st().wb.sheets.find(x => x.name.toLowerCase() === name.toLowerCase());

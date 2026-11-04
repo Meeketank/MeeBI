@@ -1739,6 +1739,19 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
       steps.push({ say: `${protect ? 'Protect' : 'Unprotect'} sheet ${name ? `"${name}"` : '(this one)'}`, code: `wb.${protect ? 'protectSheet' : 'unprotectSheet'}(${name ? J(name) : 'sheet.name'}${pw ? `, ${J(pw)}` : ''});` });
       continue;
     }
+    // protect / unprotect the whole workbook (structure, not a sheet's cells)
+    if ((m = new RegExp(`^(protect|unprotect)\\s+(?:the\\s+)?workbook(?:\\s+with\\s+(?:the\\s+)?password\\s+${V})?$`, 'i').exec(c))) {
+      const protect = m[1].toLowerCase() === 'protect';
+      const pw = m[2] ? val(m[2]) : null;
+      steps.push({ say: `${protect ? 'Protect' : 'Unprotect'} the workbook`, code: `wb.${protect ? 'protectWorkbook' : 'unprotectWorkbook'}(${pw ? J(pw) : ''});` });
+      continue;
+    }
+    // wrap / unwrap text in a column
+    if ((m = new RegExp(`^(?:wrap|unwrap)\\s+text\\s+(?:in|for|on)\\s+(?:the\\s+)?${VV}(?:\\s+column)?$`, 'i').exec(c))) {
+      const wrap = /^wrap/i.test(c), col = val(m[1]);
+      steps.push({ say: `${wrap ? 'Wrap' : 'Unwrap'} text in ${col}`, code: `sheet.wrapColumn(${J(col)}, ${wrap});` });
+      continue;
+    }
     if ((m = new RegExp(`^rename\\s+(?:the\\s+)?(?:sheet|tab)?\\s*(?:${V}\\s+)?(?:to|as)\\s+${V}$`, 'i').exec(c)) || (m = new RegExp(`^rename\\s+(?:it|this(?:\\s+sheet)?)()\\s+(?:to|as)\\s+${V}$`, 'i').exec(c))) {
       const from = m[1] ? sheetExpr(val(m[1])) : null, to = val(m[2]);
       steps.push({ say: `Rename sheet ${from ? `"${from}"` : '(this one)'} to "${to}"`, code: from ? `wb.sheet(${J(from)}).rename(${J(to)});` : `sheet.rename(${J(to)});` });

@@ -202,6 +202,43 @@ describe('Ask: sheet-edit commands', () => {
     expect(r.text).toMatch(/Pass made as a calculated column/);
   });
 
+  it('"wrap/unwrap text in the X column" and "protect/unprotect the workbook" give the right macro steps', () => {
+    load();
+    const r1 = converse('wrap text in the Segment column', st().model, {})!;
+    expect(r1.macro).toBeTruthy();
+    expect(r1.points).toEqual(['Step 1: Wrap text in Segment']);
+    const r2 = converse('unwrap text in the Segment column', st().model, {})!;
+    expect(r2.macro).toBeTruthy();
+    expect(r2.points).toEqual(['Step 1: Unwrap text in Segment']);
+    const r3 = converse('protect the workbook', st().model, {})!;
+    expect(r3.macro).toBeTruthy();
+    expect(r3.points).toEqual(['Step 1: Protect the workbook']);
+    const r4 = converse('unprotect the workbook', st().model, {})!;
+    expect(r4.macro).toBeTruthy();
+    expect(r4.points).toEqual(['Step 1: Unprotect the workbook']);
+  });
+
+  it('running the wrap-text and protect/unprotect-workbook macros actually apply them', async () => {
+    load();
+    const sheetNames = st().wb.sheets.map(s => s.name);
+    const headersOf = () => ['OrderID', 'Segment', 'Sales'];
+
+    let prog = translateEnglish('wrap text in the Segment column', sheetNames, headersOf, () => ({}));
+    let res = await runMacro({ name: 'w1', code: prog.code }, { typed: true });
+    expect(res.ok).toBe(true);
+    expect(getStyle(st().wb.sheets[0], 0, 1)?.wrap).toBe(true);
+
+    prog = translateEnglish('protect the workbook', sheetNames, headersOf, () => ({}));
+    res = await runMacro({ name: 'w2', code: prog.code }, { typed: true });
+    expect(res.ok).toBe(true);
+    expect(st().wb.protection?.structure).toBe(true);
+
+    prog = translateEnglish('unprotect the workbook', sheetNames, headersOf, () => ({}));
+    res = await runMacro({ name: 'w3', code: prog.code }, { typed: true });
+    expect(res.ok).toBe(true);
+    expect(st().wb.protection).toBeUndefined();
+  });
+
   it('running the insert-row/column, row-height and autofilter macros actually apply them', async () => {
     load();
     const sheetNames = st().wb.sheets.map(s => s.name);
