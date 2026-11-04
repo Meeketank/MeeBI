@@ -309,6 +309,43 @@ describe('Ask: sheet-edit commands', () => {
     expect(st().engine.getValue(st().wb.sheets[0].id, 1, 1)).toBe('Retail');
   });
 
+  it('"left/center/right-align the X column" gives the right macro step', () => {
+    load();
+    const r1 = converse('center-align the Sales column', st().model, {})!;
+    expect(r1.macro).toBeTruthy();
+    expect(r1.points).toEqual(['Step 1: Center-align Sales']);
+    const r2 = converse('align the Segment column right', st().model, {})!;
+    expect(r2.macro).toBeTruthy();
+    expect(r2.points).toEqual(['Step 1: Right-align Segment']);
+  });
+
+  it('"add a border around A1:C10" gives the right macro step', () => {
+    load();
+    const r = converse('add a border around A1:C3', st().model, {})!;
+    expect(r.macro).toBeTruthy();
+    expect(r.points).toEqual(['Step 1: Add a border around A1:C3']);
+  });
+
+  it('running the align-column and border macros actually apply them', async () => {
+    load();
+    const sheetNames = st().wb.sheets.map(s => s.name);
+    const headersOf = () => ['OrderID', 'Segment', 'Sales'];
+
+    let prog = translateEnglish('center-align the Sales column', sheetNames, headersOf, () => ({}));
+    let res = await runMacro({ name: 'a1', code: prog.code }, { typed: true });
+    expect(res.ok).toBe(true);
+    expect(getStyle(st().wb.sheets[0], 0, 2)?.ha).toBe('center');
+
+    prog = translateEnglish('add a border around A1:C3', sheetNames, headersOf, () => ({}));
+    res = await runMacro({ name: 'a2', code: prog.code }, { typed: true });
+    expect(res.ok).toBe(true);
+    expect(getStyle(st().wb.sheets[0], 0, 0)?.bd).toEqual({ t: '#000000', l: '#000000' });
+    expect(getStyle(st().wb.sheets[0], 0, 2)?.bd).toEqual({ t: '#000000', r: '#000000' });
+    expect(getStyle(st().wb.sheets[0], 2, 0)?.bd).toEqual({ b: '#000000', l: '#000000' });
+    expect(getStyle(st().wb.sheets[0], 2, 2)?.bd).toEqual({ b: '#000000', r: '#000000' });
+    expect(getStyle(st().wb.sheets[0], 1, 1)?.bd).toBeUndefined();
+  });
+
   it('"lock the header row in place" also reaches the macro translator', () => {
     load();
     const r = converse('lock the header row in place', st().model, {})!;
