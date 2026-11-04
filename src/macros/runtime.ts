@@ -147,6 +147,16 @@ function sheetApi(initialName: string) {
     selection(): string { return rangeToA1(st().selectedRange(s().id)); },
     activate() { if (st().activeSheetId !== s().id) st().setActiveSheet(s().id); },
     rename(name: string) { st().renameSheet(s().id, name); sheetName = name; },
+    /** Copies the sheet (same data, formulas and formatting) right after it, optionally under a new name. Returns the copy's name. */
+    duplicate(name?: string): string {
+      tick();
+      const before = new Set(st().wb.sheets.map(x => x.id));
+      st().duplicateSheet(s().id);
+      const copy = st().wb.sheets.find(x => !before.has(x.id));
+      if (!copy) throw new Error(`Could not duplicate sheet "${s().name}"`);
+      if (name && name.trim() && name.trim() !== copy.name) st().renameSheet(copy.id, name.trim());
+      return st().wb.sheets.find(x => x.id === copy.id)!.name;
+    },
     freeze(rows: number, cols = 0) { this.activate(); st().setFreeze(rows, cols); },
     autoFilter() { this.activate(); st().toggleFilter(); },
     /** Add a chart over the cells, e.g. sheet.addChart("A1:C13", "line", "Sales by month"). Returns its id. */
