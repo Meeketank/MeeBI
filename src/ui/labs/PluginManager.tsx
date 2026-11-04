@@ -2,13 +2,13 @@
 // visuals; switch each one on or off, or remove it.
 
 import { useRef, useState } from 'react';
-import { Download, FileCode, Puzzle, Trash2, Upload } from 'lucide-react';
+import { Download, FileCode, Puzzle, Store, Trash2, Upload } from 'lucide-react';
 import { Btn, Modal, TextArea } from '../common';
 import { askConfirm } from '../ask';
 import { usePlugins } from '../../store/plugins';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
-import { SAMPLE_PLUGIN, labIdOf } from '../../engine/plugins';
+import { SAMPLE_PLUGIN, GALLERY_PLUGINS, labIdOf } from '../../engine/plugins';
 import { download } from '../tools/output';
 
 const TRUST = 'A plug-in runs on this page with the same access as MeeBI itself, like a macro: it can read and change your open workbook. Install only plug-ins from someone you trust.';
@@ -65,6 +65,27 @@ export function PluginManager({ onClose }: { onClose: () => void }) {
               })}
             </ul>
           )}
+        </section>
+
+        <section>
+          <h3 className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500"><Store className="h-3.5 w-3.5" />Gallery</h3>
+          <p className="mb-2 text-xs text-slate-500">Ready-made plug-ins from MeeBI, installed with one click. Written the same way as one you'd write yourself: open "Show the sample" below to see the code.</p>
+          <ul className="divide-y divide-slate-200 rounded-md border border-slate-200 dark:divide-slate-700 dark:border-slate-700">
+            {GALLERY_PLUGINS.map(g => {
+              const already = list.some(p => p.id === g.id);
+              return (
+                <li key={g.id} className="flex items-center gap-3 p-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="font-medium">{g.name}</div>
+                    <div className="text-xs text-slate-500">{g.description}</div>
+                  </div>
+                  {already
+                    ? <span className="text-xs font-medium text-emerald-700 dark:text-emerald-400">Installed</span>
+                    : <Btn size="sm" onClick={() => void doInstall(g.code)}>Install</Btn>}
+                </li>
+              );
+            })}
+          </ul>
         </section>
 
         <section>

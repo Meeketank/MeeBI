@@ -204,3 +204,90 @@ meebi.plugin({
   }],
 });
 `;
+
+/** Real, ready-to-use plug-ins shown in a gallery so people don't have to write one to try the API. */
+export interface GalleryPlugin { id: string; name: string; description: string; code: string }
+
+const FINANCE_TOOLKIT = `meebi.plugin({
+  name: 'Finance Toolkit',
+  version: '1.0',
+  author: 'MeeBI',
+  description: 'CAGR and the Altman Z-Score, as worksheet functions.',
+  functions: [
+    {
+      name: 'FIN.CAGR', args: ['begin', 'end', 'years'],
+      description: 'Compound annual growth rate from a start value, an end value and the number of years.',
+      run: (begin, end, years) => {
+        if (!(begin > 0) || !(years > 0)) throw new Error('begin and years must be positive numbers.');
+        return Math.pow(end / begin, 1 / years) - 1;
+      },
+    },
+    {
+      name: 'FIN.ALTMANZ', args: ['workingCapital', 'totalAssets', 'retainedEarnings', 'ebit', 'marketValueEquity', 'totalLiabilities', 'sales'],
+      description: "Altman Z-Score: below 1.81 is distress, above 2.99 is safe, between is a grey zone.",
+      run: (wc, ta, re, ebit, mve, tl, sales) => {
+        if (!(ta > 0)) throw new Error('totalAssets must be a positive number.');
+        return 1.2 * (wc / ta) + 1.4 * (re / ta) + 3.3 * (ebit / ta) + 0.6 * (mve / (tl || 1)) + 1.0 * (sales / ta);
+      },
+    },
+  ],
+});
+`;
+
+const QUALITY_LAB = `meebi.plugin({
+  name: 'Quality Lab',
+  version: '1.0',
+  author: 'MeeBI',
+  description: 'Process capability (Cp, Cpk, Cpu, Cpl) from a column of measurements and spec limits.',
+  labs: [{
+    id: 'capability', name: 'Process Capability', classic: 'Cp / Cpk study',
+    inputs: [
+      { kind: 'grid', key: 'data', label: 'Measurements', rowNoun: 'measurement', fixedCols: ['Measurement'] },
+      { kind: 'number', key: 'lsl', label: 'Lower spec limit (LSL, optional)' },
+      { kind: 'number', key: 'usl', label: 'Upper spec limit (USL, optional)' },
+    ],
+    example: () => ({
+      data: meebi.mk(['Measurement'], [['9.98'], ['10.02'], ['9.97'], ['10.01'], ['10.03'], ['9.99'], ['10.00'], ['10.04'], ['9.96'], ['10.02']]),
+      lsl: '9.90', usl: '10.10',
+    }),
+    run: v => {
+      const g = meebi.grid(v, 'data');
+      const nums = meebi.liveRows(g).map(r => meebi.need(r.cells[0], 'a measurement'));
+      if (nums.length < 2) return meebi.fail('Enter at least two measurements.');
+      const lsl = meebi.maybe(meebi.str(v, 'lsl'), 'LSL');
+      const usl = meebi.maybe(meebi.str(v, 'usl'), 'USL');
+      if (lsl === undefined && usl === undefined) return meebi.fail('Enter a lower spec limit, an upper spec limit, or both.');
+      const n = nums.length;
+      const mean = nums.reduce((a, b) => a + b, 0) / n;
+      const variance = nums.reduce((a, b) => a + (b - mean) * (b - mean), 0) / (n - 1);
+      const sigma = Math.sqrt(variance);
+      if (!(sigma > 0)) return meebi.fail('Every measurement is the same, so there is no spread to rate.');
+      const cpu = usl !== undefined ? (usl - mean) / (3 * sigma) : null;
+      const cpl = lsl !== undefined ? (mean - lsl) / (3 * sigma) : null;
+      const sided = [cpu, cpl].filter(x => x !== null);
+      const cpk = Math.min(...sided);
+      const cp = lsl !== undefined && usl !== undefined ? (usl - lsl) / (6 * sigma) : null;
+      const rows = [];
+      if (cp !== null) rows.push(['Cp', cp.toFixed(3)]);
+      rows.push(['Cpk', cpk.toFixed(3)]);
+      if (cpu !== null) rows.push(['Cpu (upper side)', cpu.toFixed(3)]);
+      if (cpl !== null) rows.push(['Cpl (lower side)', cpl.toFixed(3)]);
+      const level = cpk >= 1.33 ? 'capable' : cpk >= 1.0 ? 'marginally capable' : 'not capable';
+      return {
+        headline: 'Cpk ' + cpk.toFixed(3) + ': the process is ' + level + '.',
+        notes: [
+          'Mean ' + mean.toFixed(4) + ', standard deviation ' + sigma.toFixed(4) + ', n = ' + n + '.',
+          'Cpk of 1.33 or more is usually called capable; under 1.00, some output falls outside the spec limits even when centred.',
+          cp !== null ? 'Cp assumes the process is centred between the limits; Cpk does not.' : 'Add both limits to also see Cp, which assumes the process is centred.',
+        ],
+        tables: [{ title: 'Capability indices', headers: ['Index', 'Value'], rows }],
+      };
+    },
+  }],
+});
+`;
+
+export const GALLERY_PLUGINS: GalleryPlugin[] = [
+  { id: pluginIdFrom('Finance Toolkit'), name: 'Finance Toolkit', description: 'Two worksheet functions: FIN.CAGR and FIN.ALTMANZ (bankruptcy risk score).', code: FINANCE_TOOLKIT },
+  { id: pluginIdFrom('Quality Lab'), name: 'Quality Lab', description: 'A MeeLabs model: process capability (Cp, Cpk, Cpu, Cpl) from measurements and spec limits.', code: QUALITY_LAB },
+];
