@@ -1864,6 +1864,27 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
       continue;
     }
 
+    // hide / unhide / show a column: "hide column C", "hide the Sales column", "unhide column C"
+    if ((m = new RegExp(`^(hide|unhide|show)\\s+column\\s+${V}$`, 'i').exec(c))
+      || (m = new RegExp(`^(hide|unhide|show)\\s+(?:the\\s+)?${VV}\\s+column$`, 'i').exec(c))) {
+      const hide = m[1].toLowerCase() === 'hide', col = val(m[2]);
+      steps.push({ say: `${hide ? 'Hide' : 'Unhide'} column ${col}`, code: `sheet.hideColumn(${J(col)}, ${hide});` });
+      continue;
+    }
+    // hide / unhide / show a row: "hide row 5", "unhide row 5"
+    if ((m = /^(hide|unhide|show)\s+(?:the\s+)?row\s+(\d+)$/i.exec(c))) {
+      const hide = m[1].toLowerCase() === 'hide', row = +m[2];
+      steps.push({ say: `${hide ? 'Hide' : 'Unhide'} row ${row}`, code: `sheet.hideRow(${row}, ${hide});` });
+      continue;
+    }
+
+    // find and replace: "replace Pune with Mumbai", "find and replace all Jan with January"
+    if ((m = new RegExp(`^(?:find\\s+and\\s+)?replace\\s+(?:all\\s+)?${VV}\\s+with\\s+${VV}$`, 'i').exec(c))) {
+      const find = val(m[1]), replace = val(m[2]);
+      steps.push({ say: `Replace "${find}" with "${replace}"`, code: `console.log(\`Replaced \${sheet.replaceAll(${J(find)}, ${J(replace)})} occurrence(s)\`);` });
+      continue;
+    }
+
     // merge / unmerge cells: "merge cells A1 to C1", "merge cells A1:C1", "unmerge cells A1:C1"
     if ((m = new RegExp(`^merge\\s+(?:the\\s+)?cells?\\s+(?:from\\s+)?${V}\\s*(?:to|through|:)\\s*${V}$`, 'i').exec(c))) {
       const range = `${val(m[1])}:${val(m[2])}`;

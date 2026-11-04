@@ -148,6 +148,15 @@ function sheetApi(initialName: string) {
     setRowHeight(row: number, height: number) { tick(); st().setRowHeight(s().id, [row - 1], height); },
     /** Turns the sheet's autofilter on or off; does nothing if it is already in that state. */
     setAutoFilter(on: boolean) { this.activate(); if (!!s().filter !== on) st().toggleFilter(); },
+    /** Hides (or unhides) a column, by heading or letter. */
+    hideColumn(column: string, hide = true) { tick(); this.activate(); st().hideCols([lettersToCol(this.findColumn(column))], hide); },
+    /** Hides (or unhides) a sheet row by its number (1-based). */
+    hideRow(row: number, hide = true) { tick(); this.activate(); st().hideRows([row - 1], hide); },
+    /** Replaces every match of `find` with `replace` on this sheet's formulas and values. Returns how many replacements were made. */
+    replaceAll(find: string, replace: string, opts: { matchCase?: boolean; whole?: boolean; regex?: boolean } = {}): number {
+      tick();
+      return st().findReplace(find, replace, { matchCase: !!opts.matchCase, whole: !!opts.whole, allSheets: false, regex: opts.regex, sheetId: s().id });
+    },
     /** Used range, e.g. "A1:G601". */
     usedRange(): string { const e = usedExtent(s()); return e.rows ? rangeToA1({ r1: 0, c1: 0, r2: e.rows - 1, c2: Math.max(0, e.cols - 1) }) : 'A1'; },
     /** Last non-empty row number (1-based) in a column. */
