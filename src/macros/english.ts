@@ -1755,7 +1755,7 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
     }
 
     // freeze
-    if ((m = /^freeze\s+(?:the\s+)?(top\s+row|header|headers|heading|first\s+row|first\s+column|panes?)$/i.exec(c))) {
+    if ((m = /^freeze\s+(?:the\s+)?(top\s+row|header(?:s|\s+row)?|heading(?:s|\s+row)?|first\s+row|first\s+column|panes?)$/i.exec(c))) {
       const col = /column/i.test(m[1]);
       steps.push({ say: col ? 'Freeze the first column' : 'Freeze the top row', code: col ? 'sheet.freeze(0, 1);' : 'sheet.freeze(1);' });
       continue;

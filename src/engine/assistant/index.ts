@@ -41,6 +41,9 @@ const SMALL = /^\s*(hi|hello|hey|hiya|good\s+(morning|afternoon|evening)|thanks|
 const HELP = /\b(what\s+can\s+you\s+do|help(\s+me)?$|how\s+do\s+i\s+use|what\s+(should|can)\s+i\s+ask|examples?)\b/i;
 const OVERVIEW = /\b(summar(y|ise|ize)\s*(of\s*)?(the\s+|this\s+|my\s+)?(data|file|sheet|table|workbook|business)?|overview|tell\s+me\s+about\s+(the|this|my)\s+(data|file|sheet|table|business)|what('?s|\s+is)\s+(in\s+)?(this|the|my)\s+(data|file|sheet)|how\s+(are|is)\s+(we|the\s+business|business|it|things|sales)\s+(doing|going)|key\s+(insights?|takeaways?|points|findings)|highlights?|anything\s+interesting|what\s+stands\s+out|give\s+me\s+(the\s+)?(insights|summary))\b/i;
 const PAGE = /\b(this|the|current|whole|my)\s+(page|dashboard|report|screen)\b|\b(summar(y|ise|ize)|explain|describe|walk\s+me\s+through)\s+(the\s+|this\s+)?(page|dashboard|report|charts|visuals)\b|\b(these|all\s+the|the)\s+(charts|visuals|graphs)\b/i;
+// a command for the sheets ("make a new sheet with all the data", "rename the sheet Orders to Sales2024"):
+// checked early too, so a metric-lookup guess never intercepts a rename or copy command first
+const SHEET_COMMAND = /\b(?:make|create|add)\s+(?:a\s+|an\s+)?(?:new\s+)?(?:sheet|tab)\b|\b(?:in|into|to|on)\s+(?:a\s+)?new\s+(?:sheet|tab)\b|\b(?:copy|save|add)\s+all\s+(?:the\s+)?data\b|\bwrite\s+in\s+format\b|^\s*(?:please\s+)?(?:go\s+to|open|switch\s+to)\s+(?:the\s+)?(?:sheet|tab)\b|\brename\s+(?:the\s+)?(?:sheet|tab)\b|\b(?:freeze|lock|pin|fix|stick)\s+(?:the\s+)?(?:top\s+row|header(?:\s+row)?|heading(?:\s+row)?|headings|first\s+row|first\s+column|panes?)\b/i;
 const CHART = /\b(this|that|the|selected|current|first|second|third|last|top|bottom)\s+(chart|graph|visual|plot|line\s+chart|bar\s+chart|column\s+chart|pie|donut|card|kpi|table|matrix|treemap)\b|\b(in|on|from)\s+(the|this)\s+(chart|graph|visual|plot)\b|\bchart\b/i;
 
 /** Answer a question about the open data, in the context of the page and the conversation so far. */
@@ -101,8 +104,9 @@ function converseRaw(question: string, model: Model, ctx: AskContext = {}): Repl
   // "describe the schema", "what columns are there": the model as read, facts kept apart from assumptions
   const schema = describeSchemaAsk(asked, model);
   if (schema) return schema;
-  // "rename the table to SaaS": which table, checked against the model (asked back when there are several)
-  const rename = renameAsk(asked, model);
+  // "rename the table to SaaS": which table, checked against the model (asked back when there are several).
+  // "rename the sheet/tab ..." is a workbook command, not a table/column/measure rename: left to route()
+  const rename = SHEET_COMMAND.test(asked) ? null : renameAsk(asked, model);
   if (rename) return rename;
   // "create a composite Engagement Index combining A, B and C": a calculated column, or which columns are missing
   const index = compositeIndex(asked, model);
@@ -118,7 +122,7 @@ function converseRaw(question: string, model: Model, ctx: AskContext = {}): Repl
   // name, and a time question on a table with several dates of different meaning (asked back, with the
   // real column names as choices; a choice carries on with the same question)
   const pendingChoice = [...(ctx.history ?? [])].reverse()[0]?.reply.choices?.length;
-  if (!pendingChoice && !(last && isFollowUp(tidy, model))) {
+  if (!pendingChoice && !(last && isFollowUp(tidy, model)) && !SHEET_COMMAND.test(asked)) {
     const plan0 = (() => { try { return readPlan(tidy, model); } catch { return null; } })();
     const ask = unknownMetric(asked, plan0, model) ?? whichDate(asked, plan0, model);
     if (ask) return ask;
@@ -203,7 +207,7 @@ function route(asked: string, q: string, model: Model, ctx: AskContext, last?: T
 
   // a command for the sheets ("make a new sheet with all the data", "go to sheet A and filter Raju
   // into a new sheet B"): the Macros reader writes the steps, and the answer offers to run them there
-  const isSheetCommand = /\b(?:make|create|add)\s+(?:a\s+|an\s+)?(?:new\s+)?(?:sheet|tab)\b|\b(?:in|into|to|on)\s+(?:a\s+)?new\s+(?:sheet|tab)\b|\b(?:copy|save|add)\s+all\s+(?:the\s+)?data\b|\bwrite\s+in\s+format\b|^\s*(?:please\s+)?(?:go\s+to|open|switch\s+to)\s+(?:the\s+)?(?:sheet|tab)\b|\brename\s+(?:the\s+)?(?:sheet|tab)\b/i.test(asked);
+  const isSheetCommand = SHEET_COMMAND.test(asked);
   if (isSheetCommand) {
     const sheetNames = model.wb.sheets.map(s => s.name);
     // the tables on the named sheet; with no sheet named, every table (the first heading of a name wins)
@@ -234,8 +238,11 @@ function route(asked: string, q: string, model: Model, ctx: AskContext, last?: T
     };
     const prog = translateEnglish(asked, sheetNames, headersOf, valuesOf);
     if (prog.steps.length > 0) {
+      // a plain rename or navigate carries no data question; reading one from it (a stray column name
+      // fuzzy-matching the new name, say) would show an unrelated number above the real steps
+      const pureNav = /\brename\s+(?:the\s+)?(?:sheet|tab)\b|^\s*(?:please\s+)?(?:go\s+to|open|switch\s+to)\s+(?:the\s+)?(?:sheet|tab)\b|\b(?:freeze|lock|pin|fix|stick)\s+(?:the\s+)?(?:top\s+row|header(?:\s+row)?|heading(?:\s+row)?|headings|first\s+row|first\s+column|panes?)\b/i.test(asked);
       // the numbers the command works with, when the sentence also reads as a question ("count of employees per customer")
-      const plan = readPlan(q, model);
+      const plan = pureNav ? null : readPlan(q, model);
       const s = plan && plan.found >= 1 && !(plan.op === 'value' && plan.assumedValue && !plan.filters.length) ? solvePlan(plan, model) : null;
       return {
         // a part of the command that could not be read is said plainly: the steps do not cover it
