@@ -4,6 +4,8 @@ import { useStore } from '../../store/store';
 import { createWorkbook } from '../workbook';
 import { importSpreadsheet, mergeImport } from '../../io/importer';
 import { converse } from '../assistant';
+import { translateEnglish } from '../../macros/english';
+import { runMacro } from '../../macros/runtime';
 
 const st = () => useStore.getState();
 
@@ -59,5 +61,38 @@ describe('Ask: sheet-edit commands', () => {
     const r = converse('highlight cells in Sales above 300', st().model, {})!;
     expect(r.macro).toBeTruthy();
     expect(r.points).toEqual(['Step 1: Highlight rows where Sales is more than 300']);
+  });
+
+  it('"duplicate this sheet as Backup" gives only the macro step', () => {
+    load();
+    const r = converse('duplicate this sheet as Backup', st().model, {})!;
+    expect(r.macro).toBeTruthy();
+    expect(r.points).toEqual(['Step 1: Duplicate sheet (this one) as "Backup"']);
+  });
+
+  it('"duplicate the sheet Orders as Backup" names the source sheet too', () => {
+    load();
+    const r = converse('duplicate the sheet Orders as Backup', st().model, {})!;
+    expect(r.macro).toBeTruthy();
+    expect(r.points).toEqual(['Step 1: Duplicate sheet "Orders" as "Backup"']);
+  });
+
+  it('running the duplicate-sheet macro actually copies the sheet, data included, under the new name', async () => {
+    load();
+    const sheetNames = st().wb.sheets.map(s => s.name);
+    const prog = translateEnglish('duplicate this sheet as Backup', sheetNames, () => ['OrderID', 'Segment', 'Sales'], () => ({}));
+    const res = await runMacro({ name: 'test', code: prog.code }, { typed: true });
+    expect(res.ok).toBe(true);
+    const names = st().wb.sheets.map(s => s.name);
+    expect(names).toContain('Backup');
+    const copy = st().wb.sheets.find(s => s.name === 'Backup')!;
+    expect(st().engine.getValue(copy.id, 1, 0)).toBe('O1');
+  });
+
+  it('"duplicate this sheet" with no new name copies it under an auto-generated name', () => {
+    load();
+    const r = converse('duplicate this sheet', st().model, {})!;
+    expect(r.macro).toBeTruthy();
+    expect(r.points).toEqual(['Step 1: Duplicate sheet (this one)']);
   });
 });

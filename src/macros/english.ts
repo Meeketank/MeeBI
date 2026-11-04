@@ -1726,6 +1726,20 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
       continue;
     }
 
+    // duplicate sheet: "duplicate this sheet as Backup", "make a copy of the sheet Orders called Backup",
+    // "copy the sheet Sales to Sales2024", or with no new name at all ("duplicate this sheet")
+    if ((m = new RegExp(`^(?:duplicate|clone)\\s+(?:the\\s+)?(?:sheet|tab)?\\s*(?:${V}\\s+)?(?:as|called|named|to)\\s+${V}$`, 'i').exec(c))
+      || (m = new RegExp(`^(?:duplicate|clone)\\s+(?:it|this(?:\\s+sheet)?)()\\s+(?:as|called|named|to)\\s+${V}$`, 'i').exec(c))
+      || (m = new RegExp(`^(?:make\\s+(?:a\\s+)?copy\\s+of|copy)\\s+(?:the\\s+)?(?:sheet|tab)?\\s*(?:${V}\\s+)?(?:as|called|named|to)\\s+${V}$`, 'i').exec(c))
+      || (m = new RegExp(`^(?:make\\s+(?:a\\s+)?copy\\s+of|copy)\\s+(?:it|this(?:\\s+sheet)?)()\\s+(?:as|called|named|to)\\s+${V}$`, 'i').exec(c))
+      || (m = new RegExp(`^(?:duplicate|clone)\\s+(?:the\\s+)?(?:sheet|tab)?\\s*${V}?$`, 'i').exec(c))
+      || (m = /^(?:duplicate|clone)\s+(?:it|this(?:\s+sheet)?)$/i.exec(c))) {
+      const from = m[1] ? sheetExpr(val(m[1])) : null;
+      const to = m[2] ? val(m[2]) : null;
+      steps.push({ say: `Duplicate sheet ${from ? `"${from}"` : '(this one)'}${to ? ` as "${to}"` : ''}`, code: `${from ? `wb.sheet(${J(from)})` : 'sheet'}.duplicate(${to ? J(to) : ''});` });
+      continue;
+    }
+
     // sort
     if ((m = /^(?:sort|order|arrange|rank)\s+(?:the\s+)?(?:data|rows|table|sheet|list|it)?\s*(?:by|on|using|according\s+to)?\s*(?:the\s+)?(?:column\s+)?(.*?)\s*(?:in\s+)?(ascending|asc|a\s*(?:to|-)\s*z|smallest\s+first|lowest\s+first|low\s+to\s+high|oldest\s+first|increasing|descending|desc|z\s*(?:to|-)\s*a|largest\s+first|biggest\s+first|highest\s+first|high\s+to\s+low|newest\s+first|latest\s+first|decreasing)?(?:\s+order)?$/i.exec(c))) {
       const col = m[1] ? val(m[1]) : column;

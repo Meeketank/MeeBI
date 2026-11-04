@@ -17,7 +17,7 @@
 
 **MeeBI fuses the cell-grid calculation agility of Microsoft Excel, the relational modeling power of Microsoft Power BI, the visual elegance of Tableau, and the blazing SQL speed of DuckDB — inside a single, zero-cloud, 100% private, native application.**
 
-[Download Desktop](#-desktop-application) • [The 5-Way Comparison](#-the-ultimate-analytics-matrix-5-way-comparison) • [Core Pillars](#-core-architectural-pillars) • [Custom Formulas & .tank](#-custom-multi-sheet-formulas--tank-formula-files) • [Executive Dossier](#-consolidated-executive-dossier--print-engine) • [Quick Start](#-quick-start)
+[Download Desktop](#-desktop-application) • [The 5-Way Comparison](#-the-ultimate-analytics-matrix-5-way-comparison) • [Core Pillars](#-core-architectural-pillars) • [MeeLabs & Plug-ins](#-meelabs-50-free-add-in-models--a-plug-in-api) • [Custom Formulas & .tank](#-custom-multi-sheet-formulas--tank-formula-files) • [Executive Dossier](#-consolidated-executive-dossier--print-engine) • [Getting Started](#-quick-start)
 
 ---
 
@@ -41,19 +41,26 @@ Change a number on a sheet cell, and every linked formula, relational model, DAX
 
 | Dimension / Capability | MeeBI 2.0 | Microsoft Power BI | Tableau Desktop | Microsoft Excel 365 | Google Sheets |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **Native Cell-Grid Formulas** | **✅ 475+ Functions & Spills** | ❌ Read-only Data View | ❌ Read-only Data View | ✅ Full Worksheet Grid | ✅ Full Worksheet Grid |
+| **Native Cell-Grid Formulas** | **✅ Hundreds of Excel-compatible Functions & Spills** | ❌ Read-only Data View | ❌ Read-only Data View | ✅ Full Worksheet Grid | ✅ Full Worksheet Grid |
 | **Relational Data Modeling** | **✅ Visual Star/Snowflake ERD** | ✅ Dedicated Model Tab | ⚠️ Relationships Only | ⚠️ Power Pivot (Separate) | ❌ None |
+| **Multi-Table Natural-Language Ask** | **✅ Links tables, splits by fields from different tables, flags missing data** | ⚠️ Cloud Q&A | ⚠️ Cloud Tableau Pulse | ❌ Cloud Copilot ($30/mo) | ⚠️ Cloud Gemini |
 | **DAX Measures & Context Transitions** | **✅ Native In-Memory Engine** | ✅ Native DAX Engine | ❌ LOD Expressions (Non-DAX) | ⚠️ Limited in Power Pivot | ❌ None |
-| **Interactive Canvas Cross-Filtering** | **✅ 16+ Visual Types** | ✅ Rich Canvas | ✅ Rich Canvas | ❌ Static Charts | ❌ Static Charts |
+| **Interactive Canvas Cross-Filtering** | **✅ 50+ Visual Types, drag-to-shelf exploration** | ✅ Rich Canvas | ✅ Rich Canvas | ❌ Static Charts | ❌ Static Charts |
+| **Chart Analytics (anomaly detection, forecast)** | **✅ Find Anomalies, trend/forecast, bump charts** | ⚠️ Premium add-on | ⚠️ Extension required | ❌ None | ❌ None |
+| **Operations Research & Statistics Add-ins** | **✅ MeeQuant Lab + MeeStats Pack: 50+ free models (simplex, MRP, ANOVA, regression, and more)** | ❌ Not built in | ❌ Not built in | ❌ Not built in | ❌ Not built in |
+| **Extensibility: Plug-in API & Gallery** | **✅ Your own worksheet functions, MeeLabs models and sandboxed report visuals, plus a ready-made gallery** | ⚠️ Paid AppSource only | ⚠️ Paid Extension Gallery | ⚠️ VBA/Office Scripts, no sandbox | ⚠️ Apps Script, cloud-only |
 | **Offline Privacy & Zero Cloud Leak** | **✅ 100% Client Memory** | ⚠️ Requires Cloud Service | ⚠️ Cloud / Server Tied | ⚠️ Cloud Sync Pushed | ❌ 100% Cloud / No Offline |
 | **Local Big Data SQL Engine** | **✅ DuckDB WASM in-memory** | ❌ VertiPaq (Proprietary) | ❌ Hyper (Proprietary) | ❌ None (1M row limit) | ❌ None (Cloud query) |
-| **Local Natural Language AI (NLQ)** | **✅ Offline BIRD-SQL Engine** | ⚠️ Cloud Q&A / Copilot | ⚠️ Cloud Tableau Pulse | ❌ Cloud Copilot ($30/mo) | ⚠️ Cloud Gemini |
 | **Autopilot: One-Click Everything** | **✅ Clean + Charts + Pivots** | ❌ Manual Build | ❌ Manual Build | ⚠️ Excel Ideas (Cloud) | ⚠️ Explore (Basic) |
 | **Custom Cross-Sheet Formulas** | **✅ `=MyROI({S1[A],R},{S2[B],R})`** | ❌ Not Supported | ❌ Not Supported | ⚠️ Fragile Cell Chains | ⚠️ Fragile Cell Chains |
 | **Portable Formulas** | **✅ `.tank` files, AES-256 encrypted with a password** | ❌ Plain Text / PBIX | ❌ XML / Plain Text | ❌ Plain Text VBA | ❌ Plain AppScript |
 | **Executive Print / PDF Dossier** | **✅ Full-Bleed Landscape Batch** | ⚠️ Rigid Export / Cutoff | ⚠️ Complex Dashboard Export | ⚠️ Manual Page Setup | ⚠️ Basic Print |
 | **Application Footprint & Boot** | **✅ ~5 MB Installer, ~1s Boot** | ❌ ~800 MB, Heavy Boot | ❌ ~1.2 GB, Heavy Boot | ❌ Heavy Office Suite | ⚠️ Browser-tied |
 | **Licensing & Cloud Subscription** | **✅ Free / Private / Local** | ❌ $10–$20 / user / mo | ❌ $75 / user / mo | ❌ Microsoft 365 Sub | ❌ Google Workspace |
+
+This table is our own comparison, judged against each tool's own documentation and public
+pricing, not an independent benchmark — see [Honest Limits](#-honest-limits) below for what
+is still missing or unverified.
 
 ---
 
@@ -76,6 +83,34 @@ Change a number on a sheet cell, and every linked formula, relational model, DAX
 │ • `.tank` formula files: AES-256-GCM encrypted with a password (scrambled without one) │
 └────────────────────────────────────────────────────────────────────────────────────────┘
 ```
+
+---
+
+## 🧪 MeeLabs: 50+ Free Add-In Models, & a Plug-in API
+
+**MeeLabs** (`Ctrl+Shift+P` → the model's name, or the flask icon on the Ribbon) bundles two
+libraries of models that other tools either lack entirely or sell as separate add-ons:
+
+* **MeeQuant Lab** (operations research): the simplex method shown step by step with every
+  tableau, aggregate production planning, MRP with lot sizing (including Wagner-Whitin),
+  goal programming, process layout, time study and work sampling, break-even, ABC analysis,
+  NPV/IRR/payback, and more.
+* **MeeStats Pack** (statistics): t-tests and z-tests, one-way and two-way ANOVA, regression,
+  chi-square, correlation, Mann-Whitney, Wilcoxon, Kruskal-Wallis, logistic regression,
+  Tukey's HSD, Levene's test, power and sample size, principal component analysis, and more —
+  checked in the test suite against SciPy and statsmodels.
+
+Each model takes plain inputs and explains its result in words, not just a number.
+
+### Plug-in API & Gallery
+
+When a function, model or chart isn't built in, a **plug-in** — one JavaScript file calling
+`meebi.plugin({ functions, labs, visuals })` — can add it. Install one from
+**MeeLabs → Plug-ins**: MeeBI asks for confirmation first, keeps plug-ins per browser/install,
+and draws a plug-in's report visuals in a sandboxed frame that cannot run scripts or reach the
+network. A built-in **Gallery** inside that dialog offers a couple of ready-made plug-ins
+(a finance toolkit with CAGR and Altman Z-Score, and a process-capability model) installed
+with one click — see [docs/plugins.md](docs/plugins.md) for the format.
 
 ---
 
@@ -158,6 +193,11 @@ Generating board-ready executive reports from interactive BI dashboards has trad
 
 ## 🚀 Quick Start
 
+**First time opening MeeBI?** [docs/getting-started.md](docs/getting-started.md) walks through
+opening or creating a workbook, the grid, asking questions in plain English, data modeling,
+DAX measures, drag-and-drop reports, MeeLabs, plug-ins, macros and privacy — written for
+someone who has never used MeeBI (or a BI tool) before.
+
 ### Option 1: Native Windows Desktop App (Recommended)
 1. Download **`MeeBI-Setup.exe`** from the [latest release](https://github.com/Meeketank/MeeBI-desktop/releases/latest).
 2. Run the installer (supports per-user installation without administrator privileges).
@@ -203,12 +243,16 @@ MeeBI/
 │   └── tauri.conf.json     # App manifest, bundle configurations, and security policies
 ├── src/
 │   ├── engine/             # Headless TypeScript calculation core (Zero DOM dependency)
-│   │   ├── formula/        # Lexer, AST parser, and 475+ Excel-compliant worksheet functions
+│   │   ├── formula/        # Lexer, AST parser, and Excel-compliant worksheet functions
+│   │   ├── labs/           # MeeLabs: MeeQuant Lab (OR) and MeeStats Pack (statistics) models
+│   │   ├── plugins.ts      # Plug-in API, sandboxed execution, and the built-in Gallery
+│   │   ├── assistant/       # Ask: plain-English Q&A and sheet-edit commands
 │   │   ├── calc.ts         # Dependency DAG, topological sort, circular detection, dynamic spills
 │   │   ├── customFormula.ts# Custom cross-sheet formula parser, evaluator & .tank binary cipher
 │   │   ├── autopivot.ts    # Automated analytical pivot recommendation & cross-tab engine
 │   │   ├── model.ts        # Relational schema engine, relationships, DAX measures
 │   │   └── format.ts       # Excel-compatible number formatting & internationalization
+│   ├── macros/             # Plain-English → macro step translator, and the macro runtime
 │   ├── io/                 # XLSX, CSV, ODS, .tank, and .meebi binary serialisation
 │   ├── store/              # Zustand state stores with immutable undo/redo history
 │   └── ui/                 # High-performance interface components
@@ -216,9 +260,33 @@ MeeBI/
 │       ├── data/           # Data modeling, table schemas, and CustomFormulaManager
 │       ├── export/         # ConsolidatedReportDoc: full-bleed headers/footers & visual batching
 │       ├── pivot/          # Interactive pivot table builder & aggregation matrix
+│       ├── labs/           # MeeLabs hub and the Plug-in Manager (install, Gallery, switch on/off)
 │       └── report/         # Drag-and-drop dashboard canvas & bi-directional cross-filtering
+├── docs/                   # getting-started.md, plugins.md, SECURITY.md, and more
 └── build/                  # Icon assets and continuous deployment workflows
 ```
+
+---
+
+## ⚖️ Honest Limits
+
+MeeBI is under active development, and we would rather say plainly what is still ahead than
+overstate it:
+
+* **No live collaboration or cloud sharing yet.** Everything runs locally; sharing a workbook
+  today means sending the file itself.
+* **Ask's AI integration can need a server-side key** for its richest natural-language
+  features; the fully offline path is less exercised than the rest of the app.
+* **Export fidelity against real Excel and Power BI Desktop** is checked against Excel's own
+  documented function behaviour (298 cases in the test suite) but has not yet been verified by
+  opening exported files in those actual applications.
+* **The plug-in Gallery has two plug-ins today**, not an open marketplace with outside authors.
+* Some plain-English sheet-edit phrasings (for example, asking Ask to add conditional
+  formatting beyond a simple highlight) are not yet understood; they are logged as known gaps
+  as we find them, not claimed as working.
+
+We track this candidly in dated rating notes as the app develops, rather than only in marketing
+copy — ask in an issue if you want specifics on any capability before relying on it.
 
 ---
 
