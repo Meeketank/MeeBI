@@ -1497,6 +1497,15 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
       sheetName = prevSheet;
     }
 
+    // move sheet to the start/end: "move the sheet Orders to the end", "move this sheet to the start"
+    if ((m = new RegExp(`^move\\s+(?:the\\s+)?(?:sheet|tab|worksheet)(?![a-z])\\s*(?:called|named)?\\s*${V}?\\s+to\\s+(?:the\\s+)?(start|beginning|front|end|back|last|first)$`, 'i').exec(c)) || (m = new RegExp(`^move\\s+(?:it|this(?:\\s+sheet)?)()\\s+to\\s+(?:the\\s+)?(start|beginning|front|end|back|last|first)$`, 'i').exec(c))
+      || ((m = new RegExp(`^move\\s+(?:the\\s+)?${VV}\\s+(?:sheet|tab|worksheet)\\s+to\\s+(?:the\\s+)?(start|beginning|front|end|back|last|first)$`, 'i').exec(c)) && isSheet(val(m[1])))) {
+      const name = m[1] ? sheetExpr(val(m[1])) : null;
+      const toEnd = /^(?:end|back|last)$/i.test(m[2]);
+      steps.push({ say: `Move sheet ${name ? `"${name}"` : '(this one)'} to the ${toEnd ? 'end' : 'start'}`, code: `wb.moveSheet(${name ? J(name) : 'sheet.name'}, ${J(toEnd ? 'end' : 'start')});` });
+      continue;
+    }
+
     // go to a sheet
     if ((m = new RegExp(`^(?:go|goto|switch|jump|navigate|move|open|select|activate)\\s*(?:to|into|in|on)?\\s*(?:the\\s+)?(?:sheet|tab|worksheet|page)(?![a-z])\\s*(?:called|named|name[d]?\\s+as|:)?\\s*${VV}(?:\\s+(?:sheet|tab))?$`, 'i').exec(c))
       || (m = new RegExp(`^(?:go|goto|switch|jump|navigate)\\s+(?:to|into)\\s+${V}\\s+(?:sheet|tab|worksheet)$`, 'i').exec(c))) {

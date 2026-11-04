@@ -138,6 +138,39 @@ describe('Ask: sheet-edit commands', () => {
     expect(prog.steps).toEqual([{ say: 'Protect sheet "Orders"', code: 'wb.protectSheet("Orders", "hunter2");' }]);
   });
 
+  it('"move the sheet Orders to the end" gives only the macro step (previously swallowed by "go to sheet" as a bogus sheet name)', () => {
+    load();
+    const r = converse('move the sheet Orders to the end', st().model, {})!;
+    expect(r.macro).toBeTruthy();
+    expect(r.points).toEqual(['Step 1: Move sheet "Orders" to the end']);
+  });
+
+  it('"move this sheet to the start" names no source sheet', () => {
+    load();
+    const r = converse('move this sheet to the start', st().model, {})!;
+    expect(r.macro).toBeTruthy();
+    expect(r.points).toEqual(['Step 1: Move sheet (this one) to the start']);
+  });
+
+  it('"go to sheet Orders" (no move-to-position suffix) still works as a plain navigate', () => {
+    load();
+    const r = converse('go to sheet Orders', st().model, {})!;
+    expect(r.macro).toBeTruthy();
+    expect(r.points).toEqual(['Step 1: Go to sheet "Orders"']);
+  });
+
+  it('running the move-sheet macro actually reorders the sheets', async () => {
+    load();
+    st().addSheet();
+    const sheetNames = st().wb.sheets.map(s => s.name);
+    expect(sheetNames[0]).toBe('Orders');
+    const prog = translateEnglish('move the sheet Orders to the end', sheetNames, () => ['OrderID', 'Segment', 'Sales'], () => ({}));
+    const res = await runMacro({ name: 'test', code: prog.code }, { typed: true });
+    expect(res.ok).toBe(true);
+    const names = st().wb.sheets.map(s => s.name);
+    expect(names[names.length - 1]).toBe('Orders');
+  });
+
   it('running the protect/unprotect macros actually locks and unlocks the sheet', async () => {
     load();
     const sheetNames = st().wb.sheets.map(s => s.name);

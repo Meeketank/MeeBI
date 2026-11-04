@@ -556,6 +556,13 @@ export function workbookApi() {
     deleteSheet(name: string) { const sh = st().wb.sheets.find(x => x.name.toLowerCase() === name.toLowerCase()); if (!sh) throw new Error(`No sheet named "${name}"`); st().deleteSheet(sh.id); },
     protectSheet(name: string, password?: string) { const sh = st().wb.sheets.find(x => x.name.toLowerCase() === name.toLowerCase()); if (!sh) throw new Error(`No sheet named "${name}"`); st().protectSheet(sh.id, true, password ? { password: hashPassword(password) } : undefined); },
     unprotectSheet(name: string, password?: string) { const sh = st().wb.sheets.find(x => x.name.toLowerCase() === name.toLowerCase()); if (!sh) throw new Error(`No sheet named "${name}"`); st().unprotectSheet(sh.id, password); },
+    /** Move a sheet to the start, the end, or (0-based) a numeric position among the other sheets. */
+    moveSheet(name: string, to: 'start' | 'end' | number) {
+      const sh = st().wb.sheets.find(x => x.name.toLowerCase() === name.toLowerCase());
+      if (!sh) throw new Error(`No sheet named "${name}"`);
+      const toIndex = to === 'start' ? 0 : to === 'end' ? st().wb.sheets.length - 1 : to;
+      st().moveSheet(sh.id, toIndex);
+    },
     addSheet(name?: string) {
       st().addSheet();
       const sh = st().wb.sheets[st().wb.sheets.length - 1];
