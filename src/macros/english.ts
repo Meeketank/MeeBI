@@ -1810,6 +1810,47 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
       continue;
     }
 
+    // insert row(s): "insert a row at the top", "insert 2 rows at row 3", "insert a row above/below row 5"
+    if ((m = /^insert\s+(?:(?:a|an)\s+|(\d+)\s+)?rows?\s+at\s+the\s+top$/i.exec(c))) {
+      const n = m[1] ? +m[1] : 1;
+      steps.push({ say: `Insert ${n === 1 ? 'a row' : `${n} rows`} at the top`, code: `sheet.insertRows(1, ${n});` });
+      continue;
+    }
+    if ((m = /^insert\s+(?:(?:a|an)\s+|(\d+)\s+)?rows?\s+(?:at|above)\s+row\s+(\d+)$/i.exec(c))) {
+      const n = m[1] ? +m[1] : 1, row = +m[2];
+      steps.push({ say: `Insert ${n === 1 ? 'a row' : `${n} rows`} at row ${row}`, code: `sheet.insertRows(${row}, ${n});` });
+      continue;
+    }
+    if ((m = /^insert\s+(?:(?:a|an)\s+|(\d+)\s+)?rows?\s+below\s+row\s+(\d+)$/i.exec(c))) {
+      const n = m[1] ? +m[1] : 1, row = +m[2] + 1;
+      steps.push({ say: `Insert ${n === 1 ? 'a row' : `${n} rows`} at row ${row}`, code: `sheet.insertRows(${row}, ${n});` });
+      continue;
+    }
+
+    // insert column: "insert a column before Sales", "insert a column after Segment"
+    if ((m = new RegExp(`^insert\\s+(?:a\\s+)?column\\s+(before|after)\\s+(?:the\\s+)?${VV}(?:\\s+column)?$`, 'i').exec(c))) {
+      const col = val(m[2]), after = m[1].toLowerCase() === 'after';
+      steps.push({ say: `Insert a column ${after ? 'after' : 'before'} ${col}`, code: `sheet.insertColumn${after ? 'After' : 'Before'}(${J(col)});` });
+      continue;
+    }
+
+    // row height: "set the row height of row 1 to 30"
+    if ((m = /^(?:set|change)\s+(?:the\s+)?row\s+height\s+of\s+row\s+(\d+)\s+to\s+(\d+(?:\.\d+)?)$/i.exec(c))) {
+      const row = +m[1], h = +m[2];
+      steps.push({ say: `Set the height of row ${row} to ${h}`, code: `sheet.setRowHeight(${row}, ${h});` });
+      continue;
+    }
+
+    // autofilter: "turn on/add autofilter", "turn off/remove autofilter"
+    if (/^(?:turn\s+on|enable|add|apply)\s+(?:the\s+)?auto-?filter(?:\s+(?:to|on|for)\s+this\s+sheet)?$/i.test(c)) {
+      steps.push({ say: 'Turn on autofilter', code: 'sheet.setAutoFilter(true);' });
+      continue;
+    }
+    if (/^(?:turn\s+off|disable|remove|clear)\s+(?:the\s+)?auto-?filter(?:\s+(?:from|on|for)\s+this\s+sheet)?$/i.test(c)) {
+      steps.push({ say: 'Turn off autofilter', code: 'sheet.setAutoFilter(false);' });
+      continue;
+    }
+
     // merge / unmerge cells: "merge cells A1 to C1", "merge cells A1:C1", "unmerge cells A1:C1"
     if ((m = new RegExp(`^merge\\s+(?:the\\s+)?cells?\\s+(?:from\\s+)?${V}\\s*(?:to|through|:)\\s*${V}$`, 'i').exec(c))) {
       const range = `${val(m[1])}:${val(m[2])}`;

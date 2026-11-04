@@ -158,6 +158,71 @@ describe('Ask: sheet-edit commands', () => {
     expect(getStyle(st().wb.sheets[0], 0, 0)?.u).toBe(true);
   });
 
+  it('"insert a/N row(s) at the top/row N/above/below row N" all give the right macro step', () => {
+    load();
+    const cases: [string, string][] = [
+      ['insert a row at the top', 'Step 1: Insert a row at the top'],
+      ['insert 2 rows at row 3', 'Step 1: Insert 2 rows at row 3'],
+      ['insert a row above row 5', 'Step 1: Insert a row at row 5'],
+      ['insert a row below row 5', 'Step 1: Insert a row at row 6'],
+    ];
+    for (const [phrase, step] of cases) {
+      const r = converse(phrase, st().model, {})!;
+      expect(r.macro, phrase).toBeTruthy();
+      expect(r.points, phrase).toEqual([step]);
+    }
+  });
+
+  it('"insert a column before/after X" gives the right macro step', () => {
+    load();
+    const r1 = converse('insert a column before Sales', st().model, {})!;
+    expect(r1.macro).toBeTruthy();
+    expect(r1.points).toEqual(['Step 1: Insert a column before Sales']);
+    const r2 = converse('insert a column after Sales', st().model, {})!;
+    expect(r2.macro).toBeTruthy();
+    expect(r2.points).toEqual(['Step 1: Insert a column after Sales']);
+  });
+
+  it('"set the row height of row 1 to 30" and "turn on/off autofilter" give the right macro steps', () => {
+    load();
+    const r1 = converse('set the row height of row 1 to 30', st().model, {})!;
+    expect(r1.macro).toBeTruthy();
+    expect(r1.points).toEqual(['Step 1: Set the height of row 1 to 30']);
+    const r2 = converse('turn on autofilter', st().model, {})!;
+    expect(r2.macro).toBeTruthy();
+    expect(r2.points).toEqual(['Step 1: Turn on autofilter']);
+    const r3 = converse('turn off autofilter', st().model, {})!;
+    expect(r3.macro).toBeTruthy();
+    expect(r3.points).toEqual(['Step 1: Turn off autofilter']);
+  });
+
+  it('"add a column X that is..." (a derived column, not a workbook command) still works, unaffected by the SHEET_COMMAND gate added for "insert a column"', () => {
+    load();
+    const r = converse('add a column Pass that is High when Sales is above 150 else Low', st().model, {})!;
+    expect(r.text).toMatch(/Pass made as a calculated column/);
+  });
+
+  it('running the insert-row/column, row-height and autofilter macros actually apply them', async () => {
+    load();
+    const sheetNames = st().wb.sheets.map(s => s.name);
+    const headersOf = () => ['OrderID', 'Segment', 'Sales'];
+
+    let prog = translateEnglish('insert a row at the top', sheetNames, headersOf, () => ({}));
+    let res = await runMacro({ name: 'r1', code: prog.code }, { typed: true });
+    expect(res.ok).toBe(true);
+    expect(st().engine.getValue(st().wb.sheets[0].id, 1, 0)).toBe('OrderID');
+
+    prog = translateEnglish('set the row height of row 1 to 30', sheetNames, headersOf, () => ({}));
+    res = await runMacro({ name: 'r2', code: prog.code }, { typed: true });
+    expect(res.ok).toBe(true);
+    expect(st().wb.sheets[0].rowHeights[0]).toBe(30);
+
+    prog = translateEnglish('turn on autofilter', sheetNames, headersOf, () => ({}));
+    res = await runMacro({ name: 'r3', code: prog.code }, { typed: true });
+    expect(res.ok).toBe(true);
+    expect(st().wb.sheets[0].filter).toBeTruthy();
+  });
+
   it('"lock the header row in place" also reaches the macro translator', () => {
     load();
     const r = converse('lock the header row in place', st().model, {})!;

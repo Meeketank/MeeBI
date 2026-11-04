@@ -140,6 +140,14 @@ function sheetApi(initialName: string) {
     deleteRows(row: number, count = 1) { tick(); this.activate(); st().deleteRows(row - 1, count); },
     insertColumns(col: string, count = 1) { tick(); this.activate(); st().insertCols(lettersToCol(col), count); },
     deleteColumns(col: string, count = 1) { tick(); this.activate(); st().deleteCols(lettersToCol(col), count); },
+    /** Inserts blank column(s) just before a heading (by name or letter), e.g. sheet.insertColumnBefore("Sales"). */
+    insertColumnBefore(column: string, count = 1) { this.insertColumns(this.findColumn(column), count); },
+    /** Inserts blank column(s) just after a heading (by name or letter). */
+    insertColumnAfter(column: string, count = 1) { this.insertColumns(colToLetters(lettersToCol(this.findColumn(column)) + 1), count); },
+    /** Sets the pixel height of one row (1-based), e.g. sheet.setRowHeight(1, 30). */
+    setRowHeight(row: number, height: number) { tick(); st().setRowHeight(s().id, [row - 1], height); },
+    /** Turns the sheet's autofilter on or off; does nothing if it is already in that state. */
+    setAutoFilter(on: boolean) { this.activate(); if (!!s().filter !== on) st().toggleFilter(); },
     /** Used range, e.g. "A1:G601". */
     usedRange(): string { const e = usedExtent(s()); return e.rows ? rangeToA1({ r1: 0, c1: 0, r2: e.rows - 1, c2: Math.max(0, e.cols - 1) }) : 'A1'; },
     /** Last non-empty row number (1-based) in a column. */
