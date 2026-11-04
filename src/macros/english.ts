@@ -1722,6 +1722,14 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
       steps.push({ say: `${hide ? 'Hide' : 'Unhide'} sheet ${name ? `"${name}"` : '(this one)'}`, code: `wb.${hide ? 'hideSheet' : 'unhideSheet'}(${name ? J(name) : 'sheet.name'});` });
       continue;
     }
+    if ((m = new RegExp(`^(protect|unprotect)\\s+(?:the\\s+)?(?:sheet|tab|worksheet)(?![a-z])\\s*(?:called|named)?\\s*${V}?(?:\\s+with\\s+(?:the\\s+)?password\\s+${V})?$`, 'i').exec(c)) || (m = /^(protect|unprotect)\s+(?:it|this(?:\s+sheet)?)()$/i.exec(c))
+      || ((m = new RegExp(`^(protect|unprotect)\\s+(?:the\\s+)?${VV}\\s+(?:sheet|tab|worksheet)$`, 'i').exec(c)) && isSheet(val(m[2])))) {
+      const protect = m[1].toLowerCase() === 'protect';
+      const name = m[2] ? sheetExpr(val(m[2])) : null;
+      const pw = m[3] ? val(m[3]) : null;
+      steps.push({ say: `${protect ? 'Protect' : 'Unprotect'} sheet ${name ? `"${name}"` : '(this one)'}`, code: `wb.${protect ? 'protectSheet' : 'unprotectSheet'}(${name ? J(name) : 'sheet.name'}${pw ? `, ${J(pw)}` : ''});` });
+      continue;
+    }
     if ((m = new RegExp(`^rename\\s+(?:the\\s+)?(?:sheet|tab)?\\s*(?:${V}\\s+)?(?:to|as)\\s+${V}$`, 'i').exec(c)) || (m = new RegExp(`^rename\\s+(?:it|this(?:\\s+sheet)?)()\\s+(?:to|as)\\s+${V}$`, 'i').exec(c))) {
       const from = m[1] ? sheetExpr(val(m[1])) : null, to = val(m[2]);
       steps.push({ say: `Rename sheet ${from ? `"${from}"` : '(this one)'} to "${to}"`, code: from ? `wb.sheet(${J(from)}).rename(${J(to)});` : `sheet.rename(${J(to)});` });

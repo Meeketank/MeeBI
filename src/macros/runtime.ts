@@ -20,6 +20,7 @@ import { nextFrame } from '../ui/shell/Loading';
 import { excelApi } from './excel-api';
 import { runPrepBrief } from '../store/prepBrief';
 import { isRestricted, useTrust, trustWorkbook, describeItems } from '../security/trust';
+import { hashPassword } from '../engine/protection';
 
 /** What sheet.stat / sheet.statBy can work out: the usual five, plus median, mode, spread and more ("p90" is the 90th percentile). */
 export type StatFn = 'sum' | 'average' | 'count' | 'min' | 'max' | 'median' | 'mode' | 'stdev' | 'stdevp' | 'variance' | 'distinct' | 'range' | 'product' | 'geomean' | `p${number}`;
@@ -553,6 +554,8 @@ export function workbookApi() {
     hideSheet(name: string) { const sh = st().wb.sheets.find(x => x.name.toLowerCase() === name.toLowerCase()); if (!sh) throw new Error(`No sheet named "${name}"`); st().hideSheet(sh.id, true); },
     unhideSheet(name: string) { const sh = st().wb.sheets.find(x => x.name.toLowerCase() === name.toLowerCase()); if (!sh) throw new Error(`No sheet named "${name}"`); st().hideSheet(sh.id, false); },
     deleteSheet(name: string) { const sh = st().wb.sheets.find(x => x.name.toLowerCase() === name.toLowerCase()); if (!sh) throw new Error(`No sheet named "${name}"`); st().deleteSheet(sh.id); },
+    protectSheet(name: string, password?: string) { const sh = st().wb.sheets.find(x => x.name.toLowerCase() === name.toLowerCase()); if (!sh) throw new Error(`No sheet named "${name}"`); st().protectSheet(sh.id, true, password ? { password: hashPassword(password) } : undefined); },
+    unprotectSheet(name: string, password?: string) { const sh = st().wb.sheets.find(x => x.name.toLowerCase() === name.toLowerCase()); if (!sh) throw new Error(`No sheet named "${name}"`); st().unprotectSheet(sh.id, password); },
     addSheet(name?: string) {
       st().addSheet();
       const sh = st().wb.sheets[st().wb.sheets.length - 1];

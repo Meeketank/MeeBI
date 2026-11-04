@@ -102,4 +102,52 @@ describe('Ask: sheet-edit commands', () => {
     expect(r.macro).toBeTruthy();
     expect(r.points).toEqual(['Step 1: Duplicate sheet (this one)']);
   });
+
+  it('"hide the sheet Orders" gives only the macro step (previously read as a data question)', () => {
+    load();
+    const r = converse('hide the sheet Orders', st().model, {})!;
+    expect(r.macro).toBeTruthy();
+    expect(r.points).toEqual(['Step 1: Hide sheet "Orders"']);
+  });
+
+  it('"unhide the sheet Orders" gives only the macro step', () => {
+    load();
+    const r = converse('unhide the sheet Orders', st().model, {})!;
+    expect(r.macro).toBeTruthy();
+    expect(r.points).toEqual(['Step 1: Unhide sheet "Orders"']);
+  });
+
+  it('"protect the sheet Orders" gives only the macro step (previously read as a data question)', () => {
+    load();
+    const r = converse('protect the sheet Orders', st().model, {})!;
+    expect(r.macro).toBeTruthy();
+    expect(r.points).toEqual(['Step 1: Protect sheet "Orders"']);
+  });
+
+  it('"unprotect the sheet Orders" gives only the macro step', () => {
+    load();
+    const r = converse('unprotect the sheet Orders', st().model, {})!;
+    expect(r.macro).toBeTruthy();
+    expect(r.points).toEqual(['Step 1: Unprotect sheet "Orders"']);
+  });
+
+  it('"protect the sheet Orders with the password hunter2" carries the password into the generated code', () => {
+    load();
+    const sheetNames = st().wb.sheets.map(s => s.name);
+    const prog = translateEnglish('protect the sheet Orders with the password hunter2', sheetNames, () => ['OrderID', 'Segment', 'Sales'], () => ({}));
+    expect(prog.steps).toEqual([{ say: 'Protect sheet "Orders"', code: 'wb.protectSheet("Orders", "hunter2");' }]);
+  });
+
+  it('running the protect/unprotect macros actually locks and unlocks the sheet', async () => {
+    load();
+    const sheetNames = st().wb.sheets.map(s => s.name);
+    const prog = translateEnglish('protect the sheet Orders', sheetNames, () => ['OrderID', 'Segment', 'Sales'], () => ({}));
+    const res = await runMacro({ name: 'test', code: prog.code }, { typed: true });
+    expect(res.ok).toBe(true);
+    expect(st().wb.sheets.find(s => s.name === 'Orders')!.protected).toBe(true);
+    const prog2 = translateEnglish('unprotect the sheet Orders', sheetNames, () => ['OrderID', 'Segment', 'Sales'], () => ({}));
+    const res2 = await runMacro({ name: 'test2', code: prog2.code }, { typed: true });
+    expect(res2.ok).toBe(true);
+    expect(st().wb.sheets.find(s => s.name === 'Orders')!.protected).toBeUndefined();
+  });
 });
