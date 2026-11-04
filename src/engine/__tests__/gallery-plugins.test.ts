@@ -13,8 +13,8 @@ const calc = (formulas: (string | number)[][]) => {
 };
 
 describe('Gallery plug-ins', () => {
-  it('lists two ready-made plug-ins, each reading without error', () => {
-    expect(GALLERY_PLUGINS).toHaveLength(2);
+  it('lists three ready-made plug-ins, each reading without error', () => {
+    expect(GALLERY_PLUGINS).toHaveLength(3);
     for (const g of GALLERY_PLUGINS) expect(() => readPlugin(g.code)).not.toThrow();
   });
 
@@ -40,6 +40,16 @@ describe('Gallery plug-ins', () => {
     expect(r.result!.headline).toMatch(/Cpk/);
     expect(runLab(m, { data: mk([1, 1, 1]), lsl: '0', usl: '2' }).error).toMatch(/no spread/);
     expect(runLab(m, { data: mk([1, 2]), lsl: '', usl: '' }).error).toMatch(/spec limit/);
+    deactivatePlugin(g.id);
+  });
+
+  it('Project Toolkit: CPI, SPI and EAC', () => {
+    const g = GALLERY_PLUGINS.find(x => x.name === 'Project Toolkit')!;
+    activatePlugin(g.id, readPlugin(g.code));
+    const at = calc([['=PROJ.CPI(80,100)', '=PROJ.SPI(80,100)', '=PROJ.EAC(500,80,100)']]);
+    expect(at(0, 0)).toBeCloseTo(0.8, 9); // CPI = EV/AC = 80/100
+    expect(at(0, 1)).toBeCloseTo(0.8, 9); // SPI = EV/PV = 80/100
+    expect(at(0, 2)).toBeCloseTo(625, 9); // EAC = BAC/CPI = 500/0.8
     deactivatePlugin(g.id);
   });
 });

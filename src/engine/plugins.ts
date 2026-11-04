@@ -287,7 +287,44 @@ const QUALITY_LAB = `meebi.plugin({
 });
 `;
 
+const PROJECT_TOOLKIT = `meebi.plugin({
+  name: 'Project Toolkit',
+  version: '1.0',
+  author: 'MeeBI',
+  description: 'Earned value management: cost and schedule performance, and estimate at completion, as worksheet functions.',
+  functions: [
+    {
+      name: 'PROJ.CPI', args: ['earnedValue', 'actualCost'],
+      description: 'Cost performance index: earned value divided by actual cost. Above 1 is under budget, below 1 is over.',
+      run: (ev, ac) => {
+        if (!(ac > 0)) throw new Error('actualCost must be a positive number.');
+        return ev / ac;
+      },
+    },
+    {
+      name: 'PROJ.SPI', args: ['earnedValue', 'plannedValue'],
+      description: 'Schedule performance index: earned value divided by planned value. Above 1 is ahead of schedule, below 1 is behind.',
+      run: (ev, pv) => {
+        if (!(pv > 0)) throw new Error('plannedValue must be a positive number.');
+        return ev / pv;
+      },
+    },
+    {
+      name: 'PROJ.EAC', args: ['budgetAtCompletion', 'earnedValue', 'actualCost'],
+      description: 'Estimate at completion: the budget divided by the cost performance index so far (budgetAtCompletion / (earnedValue / actualCost)).',
+      run: (bac, ev, ac) => {
+        if (!(ac > 0)) throw new Error('actualCost must be a positive number.');
+        const cpi = ev / ac;
+        if (!(cpi > 0)) throw new Error('earnedValue and actualCost must give a positive cost performance index.');
+        return bac / cpi;
+      },
+    },
+  ],
+});
+`;
+
 export const GALLERY_PLUGINS: GalleryPlugin[] = [
   { id: pluginIdFrom('Finance Toolkit'), name: 'Finance Toolkit', description: 'Two worksheet functions: FIN.CAGR and FIN.ALTMANZ (bankruptcy risk score).', code: FINANCE_TOOLKIT },
   { id: pluginIdFrom('Quality Lab'), name: 'Quality Lab', description: 'A MeeLabs model: process capability (Cp, Cpk, Cpu, Cpl) from measurements and spec limits.', code: QUALITY_LAB },
+  { id: pluginIdFrom('Project Toolkit'), name: 'Project Toolkit', description: 'Three worksheet functions for earned value management: PROJ.CPI, PROJ.SPI and PROJ.EAC.', code: PROJECT_TOOLKIT },
 ];

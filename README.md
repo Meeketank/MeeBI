@@ -108,9 +108,10 @@ When a function, model or chart isn't built in, a **plug-in** — one JavaScript
 `meebi.plugin({ functions, labs, visuals })` — can add it. Install one from
 **MeeLabs → Plug-ins**: MeeBI asks for confirmation first, keeps plug-ins per browser/install,
 and draws a plug-in's report visuals in a sandboxed frame that cannot run scripts or reach the
-network. A built-in **Gallery** inside that dialog offers a couple of ready-made plug-ins
-(a finance toolkit with CAGR and Altman Z-Score, and a process-capability model) installed
-with one click — see [docs/plugins.md](docs/plugins.md) for the format.
+network. A built-in **Gallery** inside that dialog offers a few ready-made plug-ins — a
+finance toolkit (CAGR, Altman Z-Score), a process-capability model, and a project-management
+toolkit (cost and schedule performance, estimate at completion) — installed with one click.
+See [docs/plugins.md](docs/plugins.md) for the format.
 
 ---
 
@@ -282,7 +283,7 @@ overstate it:
   files are verified to open and recompute correctly in LibreOffice Calc, a separate,
   standards-based OOXML implementation — but they still have not been opened in Microsoft
   Excel or Power BI Desktop themselves.
-* **The plug-in Gallery has two plug-ins today**, not an open marketplace with outside authors.
+* **The plug-in Gallery has a handful of plug-ins today**, not an open marketplace with outside authors.
 * Some plain-English sheet-edit phrasings (for example, asking Ask to add conditional
   formatting beyond a simple highlight) are not yet understood; they are logged as known gaps
   as we find them, not claimed as working.
