@@ -431,6 +431,8 @@ function sheetApi(initialName: string) {
     },
     /** Bold the heading row. */
     boldHeader() { const b = dataBlock(s()); if (b) st().styleRange(s().id, { ...b, r2: b.r1 }, { b: true }); },
+    italicHeader() { const b = dataBlock(s()); if (b) st().styleRange(s().id, { ...b, r2: b.r1 }, { i: true }); },
+    underlineHeader() { const b = dataBlock(s()); if (b) st().styleRange(s().id, { ...b, r2: b.r1 }, { u: true }); },
     /** Add a "Total" row under the data with SUM for each number column (or only the named ones). */
     addTotalRow(columns?: string[]): string {
       tick();

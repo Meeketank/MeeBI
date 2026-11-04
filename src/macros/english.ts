@@ -1782,9 +1782,17 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
       continue;
     }
 
-    // bold header
+    // bold / italic / underline header
     if (/\bbold\b/.test(lc) && /\b(?:header|headers|heading|headings|first\s+row|titles?|top\s+row)\b/.test(lc)) {
       steps.push({ say: 'Make the heading row bold', code: 'sheet.boldHeader();' });
+      continue;
+    }
+    if (/\bitalic(?:ize|ise)?\b/.test(lc) && /\b(?:header|headers|heading|headings|first\s+row|titles?|top\s+row)\b/.test(lc)) {
+      steps.push({ say: 'Italicize the heading row', code: 'sheet.italicHeader();' });
+      continue;
+    }
+    if (/\bunderlin(?:e|ed|ing)\b/.test(lc) && /\b(?:header|headers|heading|headings|first\s+row|titles?|top\s+row)\b/.test(lc)) {
+      steps.push({ say: 'Underline the heading row', code: 'sheet.underlineHeader();' });
       continue;
     }
 

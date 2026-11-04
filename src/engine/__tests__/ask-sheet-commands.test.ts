@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import * as XLSX from 'xlsx';
 import { useStore } from '../../store/store';
-import { createWorkbook } from '../workbook';
+import { createWorkbook, getStyle } from '../workbook';
 import { importSpreadsheet, mergeImport } from '../../io/importer';
 import { converse } from '../assistant';
 import { translateEnglish } from '../../macros/english';
@@ -132,6 +132,30 @@ describe('Ask: sheet-edit commands', () => {
     const r = converse('bold the header row', st().model, {})!;
     expect(r.macro).toBeTruthy();
     expect(r.points).toEqual(['Step 1: Make the heading row bold']);
+  });
+
+  it('"italicize the header row" and "underline the header row" also work', () => {
+    load();
+    const r1 = converse('italicize the header row', st().model, {})!;
+    expect(r1.macro).toBeTruthy();
+    expect(r1.points).toEqual(['Step 1: Italicize the heading row']);
+    const r2 = converse('underline the header row', st().model, {})!;
+    expect(r2.macro).toBeTruthy();
+    expect(r2.points).toEqual(['Step 1: Underline the heading row']);
+  });
+
+  it('running the italic/underline-header macros actually styles the header row', async () => {
+    load();
+    const sheetNames = st().wb.sheets.map(s => s.name);
+    const headersOf = () => ['OrderID', 'Segment', 'Sales'];
+    let prog = translateEnglish('italicize the header row', sheetNames, headersOf, () => ({}));
+    let res = await runMacro({ name: 't1', code: prog.code }, { typed: true });
+    expect(res.ok).toBe(true);
+    expect(getStyle(st().wb.sheets[0], 0, 0)?.i).toBe(true);
+    prog = translateEnglish('underline the header row', sheetNames, headersOf, () => ({}));
+    res = await runMacro({ name: 't2', code: prog.code }, { typed: true });
+    expect(res.ok).toBe(true);
+    expect(getStyle(st().wb.sheets[0], 0, 0)?.u).toBe(true);
   });
 
   it('"lock the header row in place" also reaches the macro translator', () => {
