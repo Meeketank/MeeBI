@@ -277,9 +277,11 @@ overstate it:
   today means sending the file itself.
 * **Ask's AI integration can need a server-side key** for its richest natural-language
   features; the fully offline path is less exercised than the rest of the app.
-* **Export fidelity against real Excel and Power BI Desktop** is checked against Excel's own
-  documented function behaviour (298 cases in the test suite) but has not yet been verified by
-  opening exported files in those actual applications.
+* **Export fidelity against real Excel and Power BI Desktop**: function behaviour is checked
+  against Excel's own documented results (298 cases in the test suite), and exported `.xlsx`
+  files are verified to open and recompute correctly in LibreOffice Calc, a separate,
+  standards-based OOXML implementation — but they still have not been opened in Microsoft
+  Excel or Power BI Desktop themselves.
 * **The plug-in Gallery has two plug-ins today**, not an open marketplace with outside authors.
 * Some plain-English sheet-edit phrasings (for example, asking Ask to add conditional
   formatting beyond a simple highlight) are not yet understood; they are logged as known gaps
