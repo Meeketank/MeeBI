@@ -43,7 +43,7 @@ const OVERVIEW = /\b(summar(y|ise|ize)\s*(of\s*)?(the\s+|this\s+|my\s+)?(data|fi
 const PAGE = /\b(this|the|current|whole|my)\s+(page|dashboard|report|screen)\b|\b(summar(y|ise|ize)|explain|describe|walk\s+me\s+through)\s+(the\s+|this\s+)?(page|dashboard|report|charts|visuals)\b|\b(these|all\s+the|the)\s+(charts|visuals|graphs)\b/i;
 // a command for the sheets ("make a new sheet with all the data", "rename the sheet Orders to Sales2024"):
 // checked early too, so a metric-lookup guess never intercepts a rename or copy command first
-const SHEET_COMMAND = /\b(?:make|create|add)\s+(?:a\s+|an\s+)?(?:new\s+)?(?:sheet|tab)\b|\b(?:in|into|to|on)\s+(?:a\s+)?new\s+(?:sheet|tab)\b|\b(?:copy|save|add)\s+all\s+(?:the\s+)?data\b|\bwrite\s+in\s+format\b|^\s*(?:please\s+)?(?:go\s+to|open|switch\s+to)\s+(?:the\s+)?(?:sheet|tab)\b|\brename\s+(?:the\s+)?(?:sheet|tab)\b|\b(?:freeze|lock|pin|fix|stick)\s+(?:the\s+)?(?:top\s+row|header(?:\s+row)?|heading(?:\s+row)?|headings|first\s+row|first\s+column|panes?)\b/i;
+const SHEET_COMMAND = /\b(?:make|create|add)\s+(?:a\s+|an\s+)?(?:new\s+)?(?:sheet|tab)\b|\b(?:in|into|to|on)\s+(?:a\s+)?new\s+(?:sheet|tab)\b|\b(?:copy|save|add)\s+all\s+(?:the\s+)?data\b|\bwrite\s+in\s+format\b|^\s*(?:please\s+)?(?:go\s+to|open|switch\s+to)\s+(?:the\s+)?(?:sheet|tab)\b|\brename\s+(?:the\s+)?(?:sheet|tab)\b|\b(?:freeze|lock|pin|fix|stick)\s+(?:the\s+)?(?:top\s+row|header(?:\s+row)?|heading(?:\s+row)?|headings|first\s+row|first\s+column|panes?)\b|\badd\s+(?:a\s+)?totals?\s+row\b|\bhighlight\s+(?:cells?|rows?)\b|\bhighlight\b.*\b(?:above|below|over|under|greater\s+than|less\s+than|more\s+than)\b/i;
 const CHART = /\b(this|that|the|selected|current|first|second|third|last|top|bottom)\s+(chart|graph|visual|plot|line\s+chart|bar\s+chart|column\s+chart|pie|donut|card|kpi|table|matrix|treemap)\b|\b(in|on|from)\s+(the|this)\s+(chart|graph|visual|plot)\b|\bchart\b/i;
 
 /** Answer a question about the open data, in the context of the page and the conversation so far. */
@@ -184,6 +184,10 @@ function notInData(q: string, plan: Plan | null, model: Model): string | null {
 }
 
 function route(asked: string, q: string, model: Model, ctx: AskContext, last?: Topic): Reply | null {
+  // a command for the sheets, checked ahead of every reading below: "highlight cells in Sales
+  // above 300" or "highlight rows where ..." would otherwise match OVERVIEW's "highlights?" word
+  // and "add a total row" would read as a question about the Sales measure
+  const isSheetCommand = SHEET_COMMAND.test(asked);
   if (SMALL.test(asked)) return { text: /thank|thx/i.test(asked) ? 'You are welcome. Ask me anything else about this data.' : 'Hello. Ask me anything about this data: totals, trends, comparisons, why something changed, or what a chart on the page shows.', points: [], followUps: starters(model), confidence: 1 };
   if (HELP.test(asked) && asked.split(/\s+/).length <= 8) return { text: 'I read your data and answer in plain words with the real figures. I can total or average anything, rank and compare, follow a trend over months or years, say what share something makes up, explain why a number changed, read the charts on your report page, and carry on from my last answer when you ask a follow-up.', points: [], followUps: starters(model), confidence: 1 };
 
@@ -200,14 +204,11 @@ function route(asked: string, q: string, model: Model, ctx: AskContext, last?: T
     const a = g?.analyses.find(x => x.intent === 'guide');
     if (a) return { text: a.headline, points: a.findings.slice(0, 6), actions: a.actions, analyst: { analyses: [a], lacking: [] }, followUps: (a.asks ?? []).slice(0, 6), confidence: 0.9 };
   }
-  if (OVERVIEW.test(q) && !/\bby\b/.test(q)) { const o = overview(model); if (o) return o; }
+  if (!isSheetCommand && OVERVIEW.test(q) && !/\bby\b/.test(q)) { const o = overview(model); if (o) return o; }
 
-  const measureAnswer = aboutMeasure(q, model);
+  const measureAnswer = isSheetCommand ? null : aboutMeasure(q, model);
   if (measureAnswer) return measureAnswer;
 
-  // a command for the sheets ("make a new sheet with all the data", "go to sheet A and filter Raju
-  // into a new sheet B"): the Macros reader writes the steps, and the answer offers to run them there
-  const isSheetCommand = SHEET_COMMAND.test(asked);
   if (isSheetCommand) {
     const sheetNames = model.wb.sheets.map(s => s.name);
     // the tables on the named sheet; with no sheet named, every table (the first heading of a name wins)
@@ -240,7 +241,7 @@ function route(asked: string, q: string, model: Model, ctx: AskContext, last?: T
     if (prog.steps.length > 0) {
       // a plain rename or navigate carries no data question; reading one from it (a stray column name
       // fuzzy-matching the new name, say) would show an unrelated number above the real steps
-      const pureNav = /\brename\s+(?:the\s+)?(?:sheet|tab)\b|^\s*(?:please\s+)?(?:go\s+to|open|switch\s+to)\s+(?:the\s+)?(?:sheet|tab)\b|\b(?:freeze|lock|pin|fix|stick)\s+(?:the\s+)?(?:top\s+row|header(?:\s+row)?|heading(?:\s+row)?|headings|first\s+row|first\s+column|panes?)\b/i.test(asked);
+      const pureNav = /\brename\s+(?:the\s+)?(?:sheet|tab)\b|^\s*(?:please\s+)?(?:go\s+to|open|switch\s+to)\s+(?:the\s+)?(?:sheet|tab)\b|\b(?:freeze|lock|pin|fix|stick)\s+(?:the\s+)?(?:top\s+row|header(?:\s+row)?|heading(?:\s+row)?|headings|first\s+row|first\s+column|panes?)\b|\badd\s+(?:a\s+)?totals?\s+row\b|\bhighlight\s+(?:cells?|rows?)\b|\bhighlight\b.*\b(?:above|below|over|under|greater\s+than|less\s+than|more\s+than)\b/i.test(asked);
       // the numbers the command works with, when the sentence also reads as a question ("count of employees per customer")
       const plan = pureNav ? null : readPlan(q, model);
       const s = plan && plan.found >= 1 && !(plan.op === 'value' && plan.assumedValue && !plan.filters.length) ? solvePlan(plan, model) : null;

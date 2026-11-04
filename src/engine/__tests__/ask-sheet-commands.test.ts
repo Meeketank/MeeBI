@@ -46,4 +46,18 @@ describe('Ask: sheet-edit commands', () => {
     expect(r.text).toMatch(/Consumer/);
     expect(r.text).toMatch(/steps/i);
   });
+
+  it('"add a total row" gives only the macro step (previously read as an overview request)', () => {
+    load();
+    const r = converse('add a total row at the bottom', st().model, {});
+    expect(r.macro).toBeTruthy();
+    expect(r.points).toEqual(['Step 1: Add a Total row under the data']);
+  });
+
+  it('"highlight cells in Sales above 300" gives only the macro step, not the data overview', () => {
+    load();
+    const r = converse('highlight cells in Sales above 300', st().model, {});
+    expect(r.macro).toBeTruthy();
+    expect(r.points).toEqual(['Step 1: Highlight rows where Sales is more than 300']);
+  });
 });
