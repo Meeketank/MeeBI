@@ -462,6 +462,12 @@ function sheetApi(initialName: string) {
       const c = lettersToCol(this.findColumn(column));
       st().styleRange(sh.id, { r1: b.r1, c1: c, r2: b.r2, c2: c }, { ha: align });
     },
+    /** Sets (or, with no text, removes) a cell note. */
+    setNote(a1: string, text: string | null) { tick(); const a = cell(a1); st().setNote(s().id, a.r, a.c, text); },
+    /** Sets (or, with no url, removes) a cell's hyperlink. */
+    setLink(a1: string, url: string | null, label?: string) { tick(); const a = cell(a1); st().setLink(s().id, a.r, a.c, url, label); },
+    /** Turns the cells of a range into checkboxes, e.g. sheet.insertCheckboxes("A2:A10"). */
+    insertCheckboxes(a1: string) { tick(); this.select(a1); st().insertCheckboxes(s().id); },
     /** Draws a border around the outside of a range, e.g. sheet.borderRange("A1:C10"). */
     borderRange(a1: string, color = '#000000') {
       tick();
