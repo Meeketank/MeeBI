@@ -454,6 +454,32 @@ function sheetApi(initialName: string) {
       const c = lettersToCol(this.findColumn(column));
       st().styleRange(sh.id, { r1: b.r1, c1: c, r2: b.r2, c2: c }, { wrap: on });
     },
+    /** Horizontal text alignment for a whole data column (heading included), by heading or letter. */
+    alignColumn(column: string, align: 'left' | 'center' | 'right') {
+      tick();
+      const sh = s(), b = dataBlock(sh);
+      if (!b) return;
+      const c = lettersToCol(this.findColumn(column));
+      st().styleRange(sh.id, { r1: b.r1, c1: c, r2: b.r2, c2: c }, { ha: align });
+    },
+    /** Draws a border around the outside of a range, e.g. sheet.borderRange("A1:C10"). */
+    borderRange(a1: string, color = '#000000') {
+      tick();
+      const r = rg(a1), sh = s();
+      // only the edge cells need a new border side; a corner needs two, merged with whatever border it already has
+      for (let i = r.r1; i <= r.r2; i++) {
+        for (let j = r.c1; j <= r.c2; j++) {
+          const edge = i === r.r1 || i === r.r2 || j === r.c1 || j === r.c2;
+          if (!edge) continue;
+          const bd: Record<string, string> = { ...(getStyle(sh, i, j)?.bd ?? {}) };
+          if (i === r.r1) bd.t = color;
+          if (i === r.r2) bd.b = color;
+          if (j === r.c1) bd.l = color;
+          if (j === r.c2) bd.r = color;
+          st().styleRange(sh.id, { r1: i, c1: j, r2: i, c2: j }, { bd });
+        }
+      }
+    },
     /** Bold the heading row. */
     boldHeader() { const b = dataBlock(s()); if (b) st().styleRange(s().id, { ...b, r2: b.r1 }, { b: true }); },
     italicHeader() { const b = dataBlock(s()); if (b) st().styleRange(s().id, { ...b, r2: b.r1 }, { i: true }); },

@@ -1864,6 +1864,26 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
       continue;
     }
 
+    // align a column: "center-align the Sales column", "left align the Name column"
+    if ((m = new RegExp(`^(left|center|centre|right)[\\s-]?align\\s+(?:the\\s+)?${VV}(?:\\s+column)?$`, 'i').exec(c))) {
+      const align = m[1].toLowerCase() === 'centre' ? 'center' : m[1].toLowerCase(), col = val(m[2]);
+      steps.push({ say: `${align[0].toUpperCase()}${align.slice(1)}-align ${col}`, code: `sheet.alignColumn(${J(col)}, ${J(align)});` });
+      continue;
+    }
+    // "align the Sales column right/left/center"
+    if ((m = new RegExp(`^align\\s+(?:the\\s+)?${VV}\\s+column\\s+(left|center|centre|right)$`, 'i').exec(c))) {
+      const col = val(m[1]), align = m[2].toLowerCase() === 'centre' ? 'center' : m[2].toLowerCase();
+      steps.push({ say: `${align[0].toUpperCase()}${align.slice(1)}-align ${col}`, code: `sheet.alignColumn(${J(col)}, ${J(align)});` });
+      continue;
+    }
+
+    // border around a range: "add a border around A1:C10", "put a border around A1:C10"
+    if ((m = new RegExp(`^(?:add|put|draw)\\s+(?:a\\s+)?border\\s+around\\s+${V}\\s*(?:to|through|:)\\s*${V}$`, 'i').exec(c))) {
+      const range = `${val(m[1])}:${val(m[2])}`;
+      steps.push({ say: `Add a border around ${range}`, code: `sheet.borderRange(${J(range)});` });
+      continue;
+    }
+
     // hide / unhide / show a column: "hide column C", "hide the Sales column", "unhide column C"
     if ((m = new RegExp(`^(hide|unhide|show)\\s+column\\s+${V}$`, 'i').exec(c))
       || (m = new RegExp(`^(hide|unhide|show)\\s+(?:the\\s+)?${VV}\\s+column$`, 'i').exec(c))) {
