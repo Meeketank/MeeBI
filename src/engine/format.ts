@@ -39,6 +39,29 @@ function sectionColor(fmt: string, v: number): string | undefined {
 }
 
 const INDIAN_RE = /#,##,##0(\.0+)?/;
+// "?" places a digit like 0 but shows a space for a zero that does not count ("?.??" turns 3.1 into "3.1 ")
+const QMARK_RE = /^[#0?,]*(\.[#0?]*)?%?$/;
+function questionMarks(fmt: string, v: number): string {
+  const pct = fmt.endsWith('%');
+  const body = pct ? fmt.slice(0, -1) : fmt;
+  const [ip, dp = ''] = body.split('.');
+  const x = Math.abs(pct ? v * 100 : v);
+  const fixed = x.toFixed(dp.length);
+  let [iTxt, dTxt = ''] = fixed.split('.');
+  const intDigits = ip.replace(/,/g, '');
+  if (iTxt === '0' && !intDigits.includes('0')) iTxt = '';
+  if (ip.includes(',')) iTxt = iTxt.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  const need = (intDigits.match(/[0?]/g) ?? []).length;
+  if (iTxt.replace(/,/g, '').length < need) {
+    const pad = intDigits.slice(0, need - iTxt.replace(/,/g, '').length);
+    iTxt = pad.replace(/\?/g, ' ').replace(/#/g, '') + iTxt;
+  }
+  // decimals: from the right, a zero under ? is a space and a zero under # is dropped
+  const d = dTxt.split('');
+  for (let i = dp.length - 1; i >= 0 && d[i] === '0'; i--) { if (dp[i] === '0') break; d[i] = dp[i] === '?' ? ' ' : ''; }
+  const dec = d.join('');
+  return (v < 0 && x !== 0 ? '-' : '') + iTxt + (dp.length || body.includes('.') ? '.' + dec : '') + (pct ? '%' : '');
+}
 const OPTIONAL_DEC_RE = /^((?:"[^"]*")?)(#,##)?0\.(#+)((?:"[^"]*")?)$/;
 
 function formatIndian(fmt: string, v: number): string {
@@ -89,7 +112,11 @@ export function padDateFormat(fmt: string): string {
   return out;
 }
 
-export function formatValue(v: Value, fmt?: string): Formatted {
+/**
+ * `exact` keeps the format as written (the TEXT function); otherwise one-letter days and months
+ * show with two digits, as the grid shows dates.
+ */
+export function formatValue(v: Value, fmt?: string, exact = false): Formatted {
   if (v === null) return { text: '' };
   if (isError(v)) return { text: v.code, color: '#dc2626' };
   if (typeof v === 'boolean') return { text: v ? 'TRUE' : 'FALSE' };
@@ -104,7 +131,7 @@ export function formatValue(v: Value, fmt?: string): Formatted {
   if (fmt === '@') return { text: numberToText(v) };
   // shown in lakhs or crores: the number is divided for display only
   const tag = fmt.charCodeAt(0) === 91 ? scaleTag(fmt) : null;
-  if (tag) return formatValue(v / tag.divide, tag.rest);
+  if (tag) return formatValue(v / tag.divide, tag.rest, exact);
   try {
     if (INDIAN_RE.test(fmt) && !isDateFormat(fmt)) return { text: formatIndian(splitSections(fmt)[0], v) };
     if (isDateFormat(fmt) && (v < 0 || v > 2958465)) return { text: '#'.repeat(8) };
@@ -115,7 +142,8 @@ export function formatValue(v: Value, fmt?: string): Formatted {
       const pre = opt[1].replace(/"/g, ''), post = opt[4].replace(/"/g, '');
       return { text: (v < 0 ? '-' : '') + pre + body + post };
     }
-    if (isDateFormat(fmt)) return { text: SSF.format(padDateFormat(fmt), v), color: sectionColor(fmt, v) };
+    if (isDateFormat(fmt)) return { text: SSF.format(exact ? fmt : padDateFormat(fmt), v), color: sectionColor(fmt, v) };
+    if (fmt.includes('?') && QMARK_RE.test(fmt)) return { text: questionMarks(fmt, v) };
     return { text: SSF.format(fmt, v), color: sectionColor(fmt, v) };
   } catch {
     return { text: generalNumber(v) };

@@ -4,7 +4,7 @@
 
 import { Chart as ChartJS, type Plugin, type ChartOptions } from 'chart.js';
 import type { Visual } from '../../engine/types';
-import { refValue, refLabel, forecast, linearFit, seasonOfKey, autoClusters, kmeans, standardize, type RefLine } from '../../engine/vizStats';
+import { refValue, refLabel, forecast, linearFit, seasonOfKey, autoClusters, kmeans, standardize, findAnomalies, type RefLine } from '../../engine/vizStats';
 
 interface DrawLine { value: number; text: string; color: string; axis: 'x' | 'y' }
 
@@ -112,4 +112,19 @@ export function clusterLabels(v: Visual, pts: { x: number; y: number }[]): numbe
   if (!c || pts.length < 3) return null;
   const xy = pts.map(p => [p.x, p.y]);
   return (c === 'auto' ? autoClusters(xy) : kmeans(standardize(xy), Math.max(2, Math.min(10, c)))).labels;
+}
+
+/**
+ * "Find anomalies": the expected range shaded, and the points outside it marked in red. Returns a
+ * line for each anomaly, for the note under the chart.
+ */
+export function addAnomalies(v: Visual, ys: (number | null)[], styled: DS[], labels: string[], lastKey: string | undefined, fmt: (n: number) => string, color: string): string[] {
+  if (!v.format.anomalies) return [];
+  const a = findAnomalies(ys, { sensitivity: v.format.anomalies.sensitivity, season: seasonOfKey(lastKey) });
+  const pad = (xs: (number | null)[]) => [...xs, ...Array(Math.max(0, labels.length - xs.length)).fill(null)];
+  const base = { type: 'line' as const, _fmtIndex: 0, pointRadius: 0, tension: 0.25, _noLabels: true, borderWidth: 0, _noLegend: true };
+  styled.push({ ...base, label: 'Expected high', data: pad(a.hi), borderColor: 'transparent', backgroundColor: color + '1f', fill: '+1' });
+  styled.push({ ...base, label: 'Expected low', data: pad(a.lo), borderColor: 'transparent', backgroundColor: 'transparent', fill: false });
+  styled.push({ type: 'line', label: 'Anomalies', data: pad(ys.map((y, i) => (a.at.includes(i) ? y : null))), showLine: false, pointRadius: 6, pointHoverRadius: 8, pointStyle: 'circle', borderColor: '#dc2626', backgroundColor: '#dc2626', _noLabels: true, _fmtIndex: 0 });
+  return a.at.slice(0, 5).map(i => `${labels[i]}: ${fmt(ys[i] as number)}, expected ${fmt(a.lo[i]!)} to ${fmt(a.hi[i]!)}`);
 }

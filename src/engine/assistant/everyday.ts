@@ -207,3 +207,62 @@ export function everydayAnswer(asked: string, model: Model): Reply | null {
   }
   return null;
 }
+
+// ── who has no rows at all in another table ─────────────────────────────
+
+const NO_ROWS = /^\s*(how\s+many|count(?:\s+of)?|number\s+of|which|what|list|show(?:\s+me)?|give\s+me|find|are\s+there(?:\s+any)?)?\s*(?:all\s+|the\s+|any\s+)?([a-z][a-z ]*?)\s+(?:who|that|which|with|are|have|has|had|did|do|does|\s)*?\s*(?:never\s+(?:ever\s+)?|not\s+|no\s+|zero\s+|without\s+(?:any\s+)?|n[o']t\s+)(?:any\s+|ever\s+|yet\s+|placed\s+(?:an?\s+|any\s+)?)?(orders?|ordered|bought|bought\s+anything|purchases?|purchased(?:\s+anything)?|sales|sold|transactions?|bookings?|booked|visits?|visited|rows?|records?|activity|invoices?|invoiced|shipments?|shipped)\s*(?:at\s+all|yet|so\s+far)?\s*[?.!]*\s*$/i;
+
+/**
+ * "customers who never ordered", "how many products have no sales": rows of a list table (Customers,
+ * Products) whose key never appears in the table of events that points to it (Orders). Needs two
+ * tables; one table on its own is answered by everydayAnswer above.
+ */
+export function noActivityAnswer(asked: string, model: Model, links: { fromTable: string; fromColumn: string; toTable: string; toColumn: string }[] = []): Reply | null {
+  const m = NO_ROWS.exec(asked.replace(/\b(have|has|had|did|do|does)\s*n['o]?t\b/gi, 'not').replace(/\bhaven'?t|hasn'?t|didn'?t|don'?t|doesn'?t\b/gi, 'not'));
+  if (!m) return null;
+  const counting = !!m[1] && /how many|count|number|are there/i.test(m[1]);
+  const who = singular(m[2].trim().toLowerCase().split(/\s+/).pop()!);
+  if (!who || who.length < 3) return null;
+  const tables = model.wb.tables.filter(t => !t.dateTable);
+  if (tables.length < 2) return null;
+  const nameOf = (id: string) => model.table(id)?.name ?? id;
+  const dim = tables.find(t => { const n = t.name.toLowerCase().replace(/[^a-z ]/g, ' ').trim(); return singular(n) === who || n.split(/\s+/).some(p => singular(p) === who); });
+  if (!dim) return null;
+  const rels = [...model.wb.relationships.filter(r => r.toTable === dim.id), ...links.filter(r => r.toTable === dim.id)];
+  if (!rels.length) {
+    return { text: `${dim.name} is not linked to another table, so I can't tell which ${dim.name.toLowerCase()} have no rows elsewhere. Link them in Data > Relationships.`, points: [], followUps: [], confidence: 0.6 };
+  }
+  // the events table: the one named in the question ("orders"), else the first that points here
+  const act = m[3].toLowerCase();
+  const rel = rels.find(r => nameOf(r.fromTable).toLowerCase().startsWith(act.slice(0, 4))) ?? rels[0];
+  const dds = model.dataset(dim.id), fds = model.dataset(rel.fromTable);
+  if (!dds || !fds) return null;
+  const kd = dds.headers.indexOf(rel.toColumn), kf = fds.headers.indexOf(rel.fromColumn);
+  if (kd < 0 || kf < 0) return null;
+  const used = new Set<string>();
+  for (const v of fds.cols[kf]) if (v !== null && v !== '') used.add(keyOf(v, 'text').key);
+  // show a name column when there is one
+  const nameCol = dds.headers.findIndex((h, j) => j !== kd && dds.types[j] === 'text' && /name|title|description/i.test(h));
+  const keys = dds.cols[kd];
+  const none: string[] = [];
+  let total = 0;
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    if (k === null || k === '') continue;
+    total++;
+    if (!used.has(keyOf(k, 'text').key)) none.push(nameCol >= 0 && dds.cols[nameCol][i] != null ? `${dds.cols[nameCol][i]} (${k})` : String(k));
+  }
+  const ent = dim.name.toLowerCase(), facts = nameOf(rel.fromTable);
+  const evidence = [`Read as: each ${rel.toColumn} in ${dim.name} that never appears in ${facts}[${rel.fromColumn}].`, `${fmt(total)} ${ent} checked against ${fmt(fds.cols[kf].length)} rows of ${facts}.`];
+  if (!none.length) return { text: `Every one of the ${fmt(total)} ${ent} has at least one row in ${facts}.`, points: [], followUps: [`${facts.toLowerCase()} by ${dim.name.toLowerCase()}`], confidence: 0.9, evidence };
+  const shown = none.slice(0, 20);
+  return {
+    text: counting
+      ? `${fmt(none.length)} of ${fmt(total)} ${ent} (${((none.length / total) * 100).toFixed(1)}%) have no rows in ${facts}.`
+      : `${fmt(none.length)} of ${fmt(total)} ${ent} have no rows in ${facts}: ${list(shown)}${none.length > shown.length ? ` and ${fmt(none.length - shown.length)} more` : ''}.`,
+    points: counting ? [`They are: ${list(shown)}${none.length > shown.length ? ` and ${fmt(none.length - shown.length)} more` : ''}.`] : [],
+    followUps: [`${facts.toLowerCase()} by ${dim.name.toLowerCase()}`],
+    confidence: 0.9,
+    evidence,
+  };
+}

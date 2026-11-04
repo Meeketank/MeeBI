@@ -439,6 +439,92 @@ export function registerMore(def: (names: string | string[], impl: FnImpl) => vo
     return bool(c) ? tCdf(t, df) : tPdf(t, df);
   }));
 
+  // The old compatibility names are right-tailed in Excel (TINV is two-tailed); formula.js gets
+  // several of them wrong, so they call the modern function Excel says they equal.
+  const same = (name: string, target: string, extra: Result[] = []) => def(name, eager((args, ctx) => {
+    const f = h.registry().get(target);
+    if (!f) return err('#NAME?');
+    const vals = [...args, ...extra];
+    return f(vals.map(v => ({ k: 'lit', v }) as never), n => (n as unknown as { v: Result }).v, ctx);
+  }));
+  same('TINV', 'T.INV.2T');
+  same('CHIINV', 'CHISQ.INV.RT');
+  same('CHIDIST', 'CHISQ.DIST.RT');
+  same('FDIST', 'F.DIST.RT');
+  same('FINV', 'F.INV.RT');
+  same('LOGNORMDIST', 'LOGNORM.DIST', [true]);
+  def('ARABIC', sfn(1, 1, x => {
+    const t = txt(x).trim().toUpperCase();
+    if (t.length > 255) return err('#VALUE!');
+    const neg = t.startsWith('-'), r = neg ? t.slice(1) : t;
+    if (!/^[MDCLXVI]*$/.test(r)) return err('#VALUE!');
+    const val: Record<string, number> = { M: 1000, D: 500, C: 100, L: 50, X: 10, V: 5, I: 1 };
+    let n = 0;
+    for (let i = 0; i < r.length; i++) { const v = val[r[i]], next = val[r[i + 1]] ?? 0; n += v < next ? -v : v; }
+    return neg ? -n : n;
+  }));
+  // INTERCEPT: where the least-squares line of known_ys on known_xs crosses x = 0
+  def('INTERCEPT', eager(args => {
+    const ys = asMatrix(args[0]).flat(), xs = asMatrix(args[1]).flat();
+    if (ys.length !== xs.length) return err('#N/A');
+    const px: number[] = [], py: number[] = [];
+    ys.forEach((y, i) => { const x = xs[i]; if (isError(y)) throw y; if (isError(x)) throw x; if (typeof y === 'number' && typeof x === 'number') { px.push(x); py.push(y); } });
+    const n = px.length;
+    if (n < 2) return err('#DIV/0!');
+    const mx = px.reduce((s, v) => s + v, 0) / n, my = py.reduce((s, v) => s + v, 0) / n;
+    let sxy = 0, sxx = 0;
+    for (let i = 0; i < n; i++) { sxy += (px[i] - mx) * (py[i] - my); sxx += (px[i] - mx) ** 2; }
+    if (sxx === 0) return err('#DIV/0!');
+    return cleanFloat(my - (sxy / sxx) * mx);
+  }));
+  // T.TEST: tails 1 or 2; type 1 paired, 2 equal variances, 3 unequal variances (Welch)
+  def(['T.TEST', 'TTEST'], eager(args => {
+    const a = asMatrix(args[0]).flat(), b = asMatrix(args[1]).flat();
+    const tails = Math.trunc(num(scalar(args[2]))), type = Math.trunc(num(scalar(args[3])));
+    if ((tails !== 1 && tails !== 2) || type < 1 || type > 3) return err('#NUM!');
+    const isN = (v: Value): v is number => typeof v === 'number';
+    for (const v of [...a, ...b]) if (isError(v)) return v;
+    let t: number, df: number;
+    if (type === 1) {
+      if (a.length !== b.length) return err('#N/A');
+      const d: number[] = [];
+      a.forEach((x, i) => { const y = b[i]; if (isN(x) && isN(y)) d.push(x - y); });
+      const n = d.length;
+      if (n < 2) return err('#DIV/0!');
+      const m = d.reduce((s, x) => s + x, 0) / n, sd = Math.sqrt(d.reduce((s, x) => s + (x - m) ** 2, 0) / (n - 1));
+      if (sd === 0) return err('#DIV/0!');
+      t = m / (sd / Math.sqrt(n)); df = n - 1;
+    } else {
+      const x = a.filter(isN), y = b.filter(isN), n1 = x.length, n2 = y.length;
+      if (n1 < 2 || n2 < 2) return err('#DIV/0!');
+      const m1 = x.reduce((s, v) => s + v, 0) / n1, m2 = y.reduce((s, v) => s + v, 0) / n2;
+      const v1 = x.reduce((s, v) => s + (v - m1) ** 2, 0) / (n1 - 1), v2 = y.reduce((s, v) => s + (v - m2) ** 2, 0) / (n2 - 1);
+      if (type === 2) {
+        const sp = ((n1 - 1) * v1 + (n2 - 1) * v2) / (n1 + n2 - 2);
+        if (sp === 0) return err('#DIV/0!');
+        t = (m1 - m2) / Math.sqrt(sp * (1 / n1 + 1 / n2)); df = n1 + n2 - 2;
+      } else {
+        const se2 = v1 / n1 + v2 / n2;
+        if (se2 === 0) return err('#DIV/0!');
+        t = (m1 - m2) / Math.sqrt(se2); df = se2 ** 2 / ((v1 / n1) ** 2 / (n1 - 1) + (v2 / n2) ** 2 / (n2 - 1));
+      }
+    }
+    const one = 1 - tCdf(Math.abs(t), df);
+    return cleanFloat(tails === 1 ? one : 2 * one);
+  }));
+  // F.TEST: two-tailed p that the two variances are equal
+  def(['F.TEST', 'FTEST'], eager(args => {
+    const pick = (r: Result) => { const out: number[] = []; for (const v of asMatrix(r).values()) { if (isError(v)) throw v; if (typeof v === 'number') out.push(v); } return out; };
+    const x = pick(args[0]), y = pick(args[1]);
+    if (x.length < 2 || y.length < 2) return err('#DIV/0!');
+    const vr = (z: number[]) => { const m = z.reduce((s, v) => s + v, 0) / z.length; return z.reduce((s, v) => s + (v - m) ** 2, 0) / (z.length - 1); };
+    const v1 = vr(x), v2 = vr(y);
+    if (v1 === 0 || v2 === 0) return err('#DIV/0!');
+    const d1 = x.length - 1, d2 = y.length - 1, f = v1 / v2;
+    const cdf = ibeta(d1 * f / (d1 * f + d2), d1 / 2, d2 / 2);
+    return cleanFloat(Math.min(1, 2 * Math.min(cdf, 1 - cdf)));
+  }));
+
   // ── LOOKUP: vector and array forms, approximate match on sorted data ──
   def('LOOKUP', eager(args => {
     const key = scalar(args[0]);

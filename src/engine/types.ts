@@ -528,7 +528,9 @@ export type VisualType =
   | 'percentBar' | 'stackedArea' | 'percentArea' | 'comboStacked' | 'goals' | 'image' | 'shape'
   // MeeVisuals
   | 'dial' | 'wordCloud' | 'tornado' | 'sunburst' | 'chord' | 'candlestick' | 'calendar' | 'pareto' | 'controlChart'
-  | 'dumbbell' | 'lollipop' | 'radialBar' | 'waffle' | 'liquid' | 'marimekko' | 'slope' | 'bubbles';
+  | 'dumbbell' | 'lollipop' | 'radialBar' | 'waffle' | 'liquid' | 'marimekko' | 'slope' | 'bubbles' | 'bump'
+  // drawn by an installed plug-in (format.plugin names which one)
+  | 'plugin';
 
 /** What a button does when it is clicked (Ctrl+click while editing the report). */
 export interface ButtonAction {
@@ -595,6 +597,7 @@ export interface Visual {
     logX?: boolean;         // scatter: logarithmic x axis
     logY?: boolean;         // scatter: logarithmic y axis
     forecast?: number;      // periods to forecast along the trend
+    anomalies?: { sensitivity?: number }; // analytics: mark points outside the expected range (line and area charts)
     colorScale?: boolean;   // table/matrix background scale
     diverging?: boolean;    // colours split at zero: red below, green above (filled map, matrix, table)
     bubbleScale?: number;   // map and scatter: bubble size, 25 to 300 percent
@@ -622,6 +625,7 @@ export interface Visual {
     icon?: 'none' | 'left' | 'right' | 'home' | 'bookmark' | 'clear' | 'link' | 'info';  // buttons: the icon beside the text
     navigator?: boolean;    // buttons: a page navigator, one button per page shown when presenting
     script?: string;        // Python (or R) visual: the script that draws it from `dataset`
+    plugin?: string;        // plug-in visual: "plugin-id/visual-id"
     varyColors?: boolean;   // charts: multi-color mode (vary colors across data points/categories like Excel & PowerBI)
     customColors?: Record<string, string>; // charts: per-category custom color overrides (label -> hex color)
     shadow?: 'none' | 'soft' | 'medium' | 'strong'; // visual container: drop shadow

@@ -59,7 +59,16 @@ function themeStyle(t: ReportTheme): CSSProperties {
   return { background: t.background, '--rv-fg': t.foreground, '--rv-muted': t.muted, '--rv-card': t.card, '--rv-border': t.border, '--rv-accent': t.accent, '--rv-grid': t.grid } as CSSProperties;
 }
 
+/**
+ * The report view starts again when the first page appears or the last one goes: the empty state
+ * returns before the canvas's hooks run, and React needs the same hooks on every render.
+ */
 export function ReportView() {
+  const hasPage = useStore(s => { const r = s.wb.reports.find(x => x.id === s.activeReportId) ?? s.wb.reports[0]; return !!r?.pages?.length; });
+  return <ReportViewBody key={hasPage ? 'page' : 'empty'} />;
+}
+
+function ReportViewBody() {
   const reports = useStore(s => s.wb.reports);
   const tables = useStore(s => s.wb.tables);
   const activeReportId = useStore(s => s.activeReportId);

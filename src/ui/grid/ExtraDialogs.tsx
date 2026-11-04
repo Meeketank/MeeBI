@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { PluginManager } from '../labs/PluginManager';
 import { Plus, Trash2, Play, Circle, Square, Keyboard } from 'lucide-react';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
@@ -102,6 +103,7 @@ function DialogSwitch() {
     case 'accessibility': return <AccessibilityPane onClose={close} />;
     case 'compare': return <CompareDialog onClose={close} />;
     case 'excelTools': return <ExcelToolsHost payload={dialog.payload as { tool?: ToolId } | undefined} onClose={close} />;
+    case 'plugins': return <PluginManager onClose={close} />;
     case 'meeLabs': return <LabsHub initial={(dialog.payload as { lab?: string } | undefined)?.lab} onClose={close} />;
     case 'pasteData': return <PasteDataDialog onClose={close} initialText={(dialog.payload as { text?: string } | undefined)?.text} />;
     case 'workbookDoc': return <WorkbookDocDialog onClose={close} format={(dialog.payload as { format?: 'xlsx' | 'pdf' | 'md' } | undefined)?.format} />;

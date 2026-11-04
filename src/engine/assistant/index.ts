@@ -29,8 +29,9 @@ import { answerSpec } from './pageSpec';
 import { deepen } from './deepen';
 import { aboutBlanks } from './blanks';
 import { unknownMetric, whichDate, renameAsk, describeSchemaAsk } from './clarify';
-import { rephrase, everydayAnswer } from './everyday';
+import { rephrase, everydayAnswer, noActivityAnswer } from './everyday';
 import { beforeAnswer, afterAnswer } from './guard';
+import { crossTableSplit } from './crossSplit';
 
 export type { Reply, PageSeen, Turn, SeenVisual, Topic, AskContext } from './types';
 export { readVisual } from './charts';
@@ -40,15 +41,51 @@ const SMALL = /^\s*(hi|hello|hey|hiya|good\s+(morning|afternoon|evening)|thanks|
 const HELP = /\b(what\s+can\s+you\s+do|help(\s+me)?$|how\s+do\s+i\s+use|what\s+(should|can)\s+i\s+ask|examples?)\b/i;
 const OVERVIEW = /\b(summar(y|ise|ize)\s*(of\s*)?(the\s+|this\s+|my\s+)?(data|file|sheet|table|workbook|business)?|overview|tell\s+me\s+about\s+(the|this|my)\s+(data|file|sheet|table|business)|what('?s|\s+is)\s+(in\s+)?(this|the|my)\s+(data|file|sheet)|how\s+(are|is)\s+(we|the\s+business|business|it|things|sales)\s+(doing|going)|key\s+(insights?|takeaways?|points|findings)|highlights?|anything\s+interesting|what\s+stands\s+out|give\s+me\s+(the\s+)?(insights|summary))\b/i;
 const PAGE = /\b(this|the|current|whole|my)\s+(page|dashboard|report|screen)\b|\b(summar(y|ise|ize)|explain|describe|walk\s+me\s+through)\s+(the\s+|this\s+)?(page|dashboard|report|charts|visuals)\b|\b(these|all\s+the|the)\s+(charts|visuals|graphs)\b/i;
+// a command for the sheets ("make a new sheet with all the data", "rename the sheet Orders to Sales2024"):
+// checked early too, so a metric-lookup guess never intercepts a rename or copy command first
+const SHEET_COMMAND = /\b(?:make|create|add)\s+(?:a\s+|an\s+)?(?:new\s+)?(?:sheet|tab)\b|\b(?:in|into|to|on)\s+(?:a\s+)?new\s+(?:sheet|tab)\b|\b(?:copy|save|add)\s+all\s+(?:the\s+)?data\b|\bwrite\s+in\s+format\b|^\s*(?:please\s+)?(?:go\s+to|open|switch\s+to)\s+(?:the\s+)?(?:sheet|tab)\b|\brename\s+(?:the\s+)?(?:sheet|tab)\b|\b(?:freeze|lock|pin|fix|stick)\s+(?:the\s+)?(?:top\s+row|header(?:\s+row)?|heading(?:\s+row)?|headings|first\s+row|first\s+column|panes?)\b|\badd\s+(?:a\s+)?totals?\s+row\b|\bhighlight\s+(?:cells?|rows?)\b|\bhighlight\b.*\b(?:above|below|over|under|greater\s+than|less\s+than|more\s+than)\b/i;
 const CHART = /\b(this|that|the|selected|current|first|second|third|last|top|bottom)\s+(chart|graph|visual|plot|line\s+chart|bar\s+chart|column\s+chart|pie|donut|card|kpi|table|matrix|treemap)\b|\b(in|on|from)\s+(the|this)\s+(chart|graph|visual|plot)\b|\bchart\b/i;
 
 /** Answer a question about the open data, in the context of the page and the conversation so far. */
 export function converse(question: string, model: Model, ctx: AskContext = {}): Reply | null {
+  const r = converseRaw(question, model, ctx);
+  if (r) unlinkedFilters(r, model);
+  return r;
+}
+
+/**
+ * A filter on a table with no link to the numbers' table does not filter them (as in Power BI), so
+ * an answer "for Corporate" would really be the total of everything. Say so instead of a wrong figure.
+ */
+function unlinkedFilters(r: Reply, model: Model): void {
+  const v = r.visual;
+  if (!v?.filters?.length) return;
+  const bases = [...new Set(v.values.map(f => f.table).filter((t): t is string => !!t))];
+  if (!bases.length) return;
+  const name = (id: string) => model.table(id)?.name ?? id;
+  for (const f of v.filters) {
+    const t = f.field.table;
+    if (!t) continue;
+    const base = bases.find(b => b !== t && !model.rowMapper(b, t));
+    if (!base) continue;
+    const val = v.values.find(x => x.table === base)?.column ?? 'the numbers';
+    r.text = `${f.field.column} is in ${name(t)} and ${val} is in ${name(base)}, but the two tables are not linked, so ${f.field.column} cannot filter ${val}. Link them in Data > Relationships (usually on an ID column both share), then ask again.`;
+    r.points = [];
+    r.visual = undefined;
+    r.confidence = Math.min(r.confidence, 0.5);
+    return;
+  }
+}
+
+function converseRaw(question: string, model: Model, ctx: AskContext = {}): Reply | null {
   const said = normalizeLanguage(question).trim();
   if (!said) return null;
   // everyday forms ("region wise", "in loss", "last 3 months", "customer 5") in the words Ask reads best
   const asked = (() => { try { return rephrase(said, model) || said; } catch { return said; } })();
   // "customers who never bought Technology"
+  // "customers who never ordered": list rows with no rows in the table that points to them
+  const idle = noActivityAnswer(said, model) ?? (asked !== said ? noActivityAnswer(asked, model) : null);
+  if (idle) return idle;
   const never = everydayAnswer(asked, model);
   if (never) return never;
   // questions the usual reading gets wrong, worked out from the data (and questions that are not about it)
@@ -67,8 +104,9 @@ export function converse(question: string, model: Model, ctx: AskContext = {}): 
   // "describe the schema", "what columns are there": the model as read, facts kept apart from assumptions
   const schema = describeSchemaAsk(asked, model);
   if (schema) return schema;
-  // "rename the table to SaaS": which table, checked against the model (asked back when there are several)
-  const rename = renameAsk(asked, model);
+  // "rename the table to SaaS": which table, checked against the model (asked back when there are several).
+  // "rename the sheet/tab ..." is a workbook command, not a table/column/measure rename: left to route()
+  const rename = SHEET_COMMAND.test(asked) ? null : renameAsk(asked, model);
   if (rename) return rename;
   // "create a composite Engagement Index combining A, B and C": a calculated column, or which columns are missing
   const index = compositeIndex(asked, model);
@@ -84,7 +122,7 @@ export function converse(question: string, model: Model, ctx: AskContext = {}): 
   // name, and a time question on a table with several dates of different meaning (asked back, with the
   // real column names as choices; a choice carries on with the same question)
   const pendingChoice = [...(ctx.history ?? [])].reverse()[0]?.reply.choices?.length;
-  if (!pendingChoice && !(last && isFollowUp(tidy, model))) {
+  if (!pendingChoice && !(last && isFollowUp(tidy, model)) && !SHEET_COMMAND.test(asked)) {
     const plan0 = (() => { try { return readPlan(tidy, model); } catch { return null; } })();
     const ask = unknownMetric(asked, plan0, model) ?? whichDate(asked, plan0, model);
     if (ask) return ask;
@@ -102,7 +140,7 @@ export function converse(question: string, model: Model, ctx: AskContext = {}): 
   const plan = (last?.plan && asksForGraphOf(tidy, model) ? last.plan : null) ?? readPlan(tidy, model);
   // a "concern" answer is the analyst's own story with its own charts: the words of the question are not a chart to draw
   const concern = !!routed.analyst && (CONCERN.test(asked.toLowerCase()) || CONCERN.test(tidy));
-  const r = concern ? routed : deepen(spreadAnswer(asked, shapeChart(asked, routed, plan, model), plan, model), asked, tidy, plan, model);
+  const r = concern ? routed : crossTableSplit(asked, deepen(spreadAnswer(asked, shapeChart(asked, routed, plan, model), plan, model), asked, tidy, plan, model), model);
   const missing = notInData(tidy, plan, model);
   if (missing && !r.choices && !/^There is no /.test(r.text)) r.points = [`I could not find "${missing}" in this data, so this covers all of it.`, ...r.points];
   honourChart(asked, r, model);
@@ -146,6 +184,10 @@ function notInData(q: string, plan: Plan | null, model: Model): string | null {
 }
 
 function route(asked: string, q: string, model: Model, ctx: AskContext, last?: Topic): Reply | null {
+  // a command for the sheets, checked ahead of every reading below: "highlight cells in Sales
+  // above 300" or "highlight rows where ..." would otherwise match OVERVIEW's "highlights?" word
+  // and "add a total row" would read as a question about the Sales measure
+  const isSheetCommand = SHEET_COMMAND.test(asked);
   if (SMALL.test(asked)) return { text: /thank|thx/i.test(asked) ? 'You are welcome. Ask me anything else about this data.' : 'Hello. Ask me anything about this data: totals, trends, comparisons, why something changed, or what a chart on the page shows.', points: [], followUps: starters(model), confidence: 1 };
   if (HELP.test(asked) && asked.split(/\s+/).length <= 8) return { text: 'I read your data and answer in plain words with the real figures. I can total or average anything, rank and compare, follow a trend over months or years, say what share something makes up, explain why a number changed, read the charts on your report page, and carry on from my last answer when you ask a follow-up.', points: [], followUps: starters(model), confidence: 1 };
 
@@ -162,14 +204,11 @@ function route(asked: string, q: string, model: Model, ctx: AskContext, last?: T
     const a = g?.analyses.find(x => x.intent === 'guide');
     if (a) return { text: a.headline, points: a.findings.slice(0, 6), actions: a.actions, analyst: { analyses: [a], lacking: [] }, followUps: (a.asks ?? []).slice(0, 6), confidence: 0.9 };
   }
-  if (OVERVIEW.test(q) && !/\bby\b/.test(q)) { const o = overview(model); if (o) return o; }
+  if (!isSheetCommand && OVERVIEW.test(q) && !/\bby\b/.test(q)) { const o = overview(model); if (o) return o; }
 
-  const measureAnswer = aboutMeasure(q, model);
+  const measureAnswer = isSheetCommand ? null : aboutMeasure(q, model);
   if (measureAnswer) return measureAnswer;
 
-  // a command for the sheets ("make a new sheet with all the data", "go to sheet A and filter Raju
-  // into a new sheet B"): the Macros reader writes the steps, and the answer offers to run them there
-  const isSheetCommand = /\b(?:make|create|add)\s+(?:a\s+|an\s+)?(?:new\s+)?(?:sheet|tab)\b|\b(?:in|into|to|on)\s+(?:a\s+)?new\s+(?:sheet|tab)\b|\b(?:copy|save|add)\s+all\s+(?:the\s+)?data\b|\bwrite\s+in\s+format\b|^\s*(?:please\s+)?(?:go\s+to|open|switch\s+to)\s+(?:the\s+)?(?:sheet|tab)\b|\brename\s+(?:the\s+)?(?:sheet|tab)\b/i.test(asked);
   if (isSheetCommand) {
     const sheetNames = model.wb.sheets.map(s => s.name);
     // the tables on the named sheet; with no sheet named, every table (the first heading of a name wins)
@@ -200,8 +239,11 @@ function route(asked: string, q: string, model: Model, ctx: AskContext, last?: T
     };
     const prog = translateEnglish(asked, sheetNames, headersOf, valuesOf);
     if (prog.steps.length > 0) {
+      // a plain rename or navigate carries no data question; reading one from it (a stray column name
+      // fuzzy-matching the new name, say) would show an unrelated number above the real steps
+      const pureNav = /\brename\s+(?:the\s+)?(?:sheet|tab)\b|^\s*(?:please\s+)?(?:go\s+to|open|switch\s+to)\s+(?:the\s+)?(?:sheet|tab)\b|\b(?:freeze|lock|pin|fix|stick)\s+(?:the\s+)?(?:top\s+row|header(?:\s+row)?|heading(?:\s+row)?|headings|first\s+row|first\s+column|panes?)\b|\badd\s+(?:a\s+)?totals?\s+row\b|\bhighlight\s+(?:cells?|rows?)\b|\bhighlight\b.*\b(?:above|below|over|under|greater\s+than|less\s+than|more\s+than)\b/i.test(asked);
       // the numbers the command works with, when the sentence also reads as a question ("count of employees per customer")
-      const plan = readPlan(q, model);
+      const plan = pureNav ? null : readPlan(q, model);
       const s = plan && plan.found >= 1 && !(plan.op === 'value' && plan.assumedValue && !plan.filters.length) ? solvePlan(plan, model) : null;
       return {
         // a part of the command that could not be read is said plainly: the steps do not cover it

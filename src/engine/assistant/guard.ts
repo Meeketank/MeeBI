@@ -442,8 +442,10 @@ export function afterAnswer(r: Reply, asked: string, plan: Plan | null, model: M
   // the grouping follows a relationship: say when the lookup repeats keys or another link is inactive
   if (plan?.dim?.table && f?.table && plan.dim.table !== f.table) notes.push(...model.pathNotes(f.table, plan.dim.table));
   if (notes.length) r.points = [...r.points, ...notes.filter(n => !r.points.includes(n))];
-  // words of the question nothing used: the reading is less sure
-  const { meaningful, unknown } = unknownWords(asked, model);
+  // words of the question nothing used: the reading is less sure. Not for a macro's steps (rename a
+  // sheet, filter into a new one): those carry out a command, made of workbook and sheet words that
+  // are never data terms, so checking them against the data model would read wrong.
+  const { meaningful, unknown } = r.macro ? { meaningful: [], unknown: [] } : unknownWords(asked, model);
   if (unknown.length && meaningful.length) {
     const cut = 0.85 - 0.5 * (unknown.length / meaningful.length);
     if (r.confidence > cut) r.confidence = Math.max(0.1, Math.round(cut * 100) / 100);

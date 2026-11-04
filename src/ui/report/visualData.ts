@@ -33,7 +33,8 @@ export const VISUAL_LABEL: Record<Visual['type'], string> = {
   percentBar: '100% stacked bar', stackedArea: 'Stacked area', percentArea: '100% stacked area', comboStacked: 'Line & stacked column', goals: 'Goals scorecard',
   dial: 'MeeDial speedometer', wordCloud: 'MeeWords word cloud', tornado: 'MeeTornado', sunburst: 'MeeHalo sunburst', chord: 'MeeLinks chord diagram', candlestick: 'MeeCandle candlestick',
   calendar: 'MeeCalendar heatmap', pareto: 'MeePareto', controlChart: 'MeeSPC control chart', dumbbell: 'MeeDumbbell', lollipop: 'MeeLollipop', radialBar: 'MeeOrbit radial bar',
-  waffle: 'MeeWaffle', liquid: 'MeeFill gauge', marimekko: 'MeeMosaic', slope: 'MeeSlope', bubbles: 'MeeBubbles',
+  waffle: 'MeeWaffle', liquid: 'MeeFill gauge', marimekko: 'MeeMosaic', slope: 'MeeSlope', bubbles: 'MeeBubbles', bump: 'MeeBump',
+  plugin: 'Plug-in visual',
 };
 
 /** Visual types whose second value well is part of the query (targets, Y values, end dates, coordinates). */
@@ -127,6 +128,8 @@ function meeQueryInput(model: Model, v0: Visual, values: FieldRef[], filters: Vi
     case 'pareto': return v.category.length ? { ...base, category: v.category.slice(0, 1), sort: { by: 'value', dir: 'desc' }, topN: v.topN } : null;
     case 'wordCloud': case 'bubbles': case 'waffle': case 'radialBar': return v.category.length ? { ...base, category: v.category.slice(0, 1), sort: { by: 'value', dir: 'desc' }, topN: v.topN, maxGroups: 2000 } : null;
     case 'tornado': case 'dumbbell': case 'slope': case 'lollipop': return v.category.length ? { ...base, category: v.category.slice(0, 1), sort: v.sort ?? { by: 'value', dir: 'desc' }, topN: v.topN } : null;
+    // a plain date groups by month here: ranks by day are noise
+    case 'bump': return v.category.length && v.series ? { ...base, category: [v0.category[0].column && !v0.category[0].dateLevel && model.columnType(v0.category[0]) === 'date' ? { ...v0.category[0], dateLevel: 'yearMonth' } : v.category[0]], series: v.series, sort: { by: 'category', dir: 'asc' }, maxGroups: 5000 } : null;
     default: return undefined;
   }
 }
@@ -220,7 +223,7 @@ export function wellsFor(t: Visual['type']): { category?: string; series?: strin
     case 'radar': return { category: 'Axis (categories)', series: 'Legend (split by)', values: 'Values', maxCategory: 1 };
     case 'ribbon': return { category: 'X-axis (often a date)', series: 'Legend (ranked in each column)', values: 'Value', maxCategory: 1, maxValues: 1 };
     case 'keyInfluencers': return { values: 'Analyse (a column)', maxValues: 1, category: 'Explain by' };
-    case 'python': case 'rScript': return { category: 'Values (columns, one dataset column each)', values: 'Values (summarised)' };
+    case 'python': case 'rScript': case 'plugin': return { category: 'Values (columns, one dataset column each)', values: 'Values (summarised)' };
     case 'dial': case 'liquid': return { values: 'Value', maxValues: 1, secondary: 'Target or maximum (optional)', maxSecondary: 1 };
     case 'wordCloud': return { category: 'Words', values: 'Size (optional: rows are counted)', maxCategory: 1, maxValues: 1 };
     case 'tornado': return { category: 'Categories', values: 'Left value', secondary: 'Right value', maxCategory: 1, maxValues: 1, maxSecondary: 1 };
@@ -230,6 +233,7 @@ export function wellsFor(t: Visual['type']): { category?: string; series?: strin
     case 'calendar': return { category: 'Date', values: 'Value', maxCategory: 1, maxValues: 1 };
     case 'pareto': case 'lollipop': case 'radialBar': case 'waffle': case 'bubbles': return { category: 'Categories', values: 'Value', maxCategory: 1, maxValues: 1 };
     case 'controlChart': return { category: 'X-axis (often a date)', values: 'Value', maxCategory: 1, maxValues: 1 };
+    case 'bump': return { category: 'X-axis (periods)', series: 'Legend (the things to rank)', values: 'Value to rank by', maxCategory: 1, maxValues: 1 };
     case 'dumbbell': case 'slope': return { category: 'Categories', values: t === 'slope' ? 'Before and after (two values)' : 'Start and end (two values)', maxCategory: 1, maxValues: 2 };
     case 'marimekko': return { category: 'Columns (width)', series: 'Split by (stacks)', values: 'Value', maxCategory: 1, maxValues: 1 };
     case 'text': case 'narrative': case 'qa': case 'button': case 'image': case 'shape': return {};
