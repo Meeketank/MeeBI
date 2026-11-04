@@ -1794,8 +1794,10 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
       steps.push({ say: col ? 'Freeze the first column' : 'Freeze the top row', code: col ? 'sheet.freeze(0, 1);' : 'sheet.freeze(1);' });
       continue;
     }
-    // unfreeze
-    if (/^(?:unfreeze|un-freeze)(?:\s+(?:the\s+)?(?:top\s+row|header(?:s|\s+row)?|heading(?:s|\s+row)?|first\s+row|first\s+column|panes?|sheet|tab|worksheet))?$/i.test(c)) {
+    // unfreeze ("unlock"/"unpin"/"unfix"/"unstick" only count here with a row/column/panes word next to
+    // them, since "unlock the sheet" on its own means unprotect, not unfreeze)
+    if (/^(?:unfreeze|un-freeze|remove\s+the\s+freeze)(?:\s+(?:the\s+)?(?:top\s+row|header(?:s|\s+row)?|heading(?:s|\s+row)?|first\s+row|first\s+column|panes?|sheet|tab|worksheet))?$/i.test(c)
+      || /^(?:unlock|unpin|unfix|unstick)\s+(?:the\s+)?(?:top\s+row|header(?:s|\s+row)?|heading(?:s|\s+row)?|first\s+row|first\s+column|panes?)$/i.test(c)) {
       steps.push({ say: 'Unfreeze panes', code: 'sheet.freeze(0, 0);' });
       continue;
     }

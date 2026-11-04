@@ -48,6 +48,15 @@ describe('Ask: sheet-edit commands', () => {
     expect(r.points).toEqual(['Step 1: Unfreeze panes']);
   });
 
+  it('"unlock/unpin the header row" and "remove the freeze" are also read as unfreeze', () => {
+    load();
+    for (const phrase of ['unlock the header row', 'unpin the top row', 'remove the freeze']) {
+      const r = converse(phrase, st().model, {})!;
+      expect(r.macro, phrase).toBeTruthy();
+      expect(r.points, phrase).toEqual(['Step 1: Unfreeze panes']);
+    }
+  });
+
   it('"bold the header row" gives only the macro step (previously read as a data question)', () => {
     load();
     const r = converse('bold the header row', st().model, {})!;
