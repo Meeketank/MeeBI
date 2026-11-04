@@ -150,9 +150,9 @@ Workbooks (**File > Save copy with a password**) and backups (**Backups > Back u
 
 ---
 
-## ⚡ Autopilot: One-Click Complete Analytics ("Do Everything")
+## ⚡ Autopilot: One-Click Complete Analytics ("Clean & build dashboards")
 
-Accessible from the Ribbon's **Do Everything** button (`Rocket` icon) or Command Palette (`Ctrl+P` ➔ *Autopilot*):
+Accessible from the Ribbon's **Clean & build dashboards** button (`Rocket` icon) or Command Palette (`Ctrl+P` ➔ *Autopilot*):
 
 1. **Automated Data Cleaning**: Scans tables using the Data Doctor, trimming whitespace, standardizing regional text variants, converting numbers masked as text, removing blank rows, and deduplicating records.
 2. **Optimal Dashboard Generation**: Recommends and constructs up to 3 interactive dashboard pages tailored to the categorical, numerical, and temporal dimensions of your data.

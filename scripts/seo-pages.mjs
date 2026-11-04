@@ -9,7 +9,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const SITE = 'https://meebi.meeket.in';
-export const LASTMOD = '2026-11-02';
+export const LASTMOD = '2026-11-04';
 const OG_IMAGE = `${SITE}/og-image.png`;
 
 /** Each topic page. Text describes what the app does today; keep it accurate. */
@@ -91,7 +91,7 @@ export const PAGES = [
     h1: 'Dashboards that build themselves',
     lead: 'Load your data and press one button. MeeBI cleans it, picks the charts that fit your columns, adds KPI cards and slicers, and writes a short summary of what stands out. Then you can change anything.',
     sections: [
-      ['One click, a full first draft', 'The Do Everything button cleans the table, builds up to three dashboard pages, adds pivot tables and writes insights about top performers, changes and outliers.'],
+      ['One click, a full first draft', 'The Clean & build dashboards button cleans the table, builds up to three dashboard pages, adds pivot tables and writes insights about top performers, changes and outliers.'],
       ['Charts for every question', 'Bar, column, line, area, combo, scatter, bubble, pie, donut, treemap, funnel, waterfall, gauge, heatmap, map, box plot, histogram and Gantt charts, with percent labels, themes and small multiples.'],
       ['Explore by clicking', 'Click a bar to filter every other visual, keep or exclude points, drill from year to month, and add running totals or percent of total without writing a formula.'],
       ['Share it', 'Print a clean report, or export it as PDF or Word. Charts can also be copied as images.'],
@@ -268,6 +268,7 @@ ${PAGES.map(p => `          <li><a href="/features/${p.slug}">${esc(p.nav)}</a><
         </ul>
       </nav>
       <p>MeeBI by Meeket Tank. Free AI analytics, spreadsheets and business intelligence in one app.</p>
+      <p><a href="/about">About MeeBI</a> · <a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms and Conditions</a></p>
     </div>
   </footer>
 </body>
@@ -351,11 +352,130 @@ ${PAGES.map(p => `      <li class="card"><a href="/features/${p.slug}"><h2 style
   });
 }
 
+
+export const LEGAL_UPDATED = '4 November 2026';
+const CONTACT = 'https://linkedin.com/in/meeketank';
+
+/**
+ * The privacy policy and terms. Each section is [heading, paragraphs or a list]. Keep them true to
+ * what the app does: where data goes, what the AI helper sees, and how Google Drive sharing works.
+ */
+export const LEGAL = {
+  privacy: {
+    path: '/privacy',
+    nav: 'Privacy Policy',
+    title: 'Privacy Policy | MeeBI by Meeket Tank',
+    description: 'How MeeBI handles your data: workbooks stay on your device, what the optional AI helper sees, and how Google Drive sign-in and sharing work.',
+    h1: 'Privacy Policy',
+    lead: 'MeeBI is built so your data stays with you. This page explains, in plain words, what stays on your device, what leaves it and when, and the choices you have.',
+    sections: [
+      ['Who we are', ['MeeBI is made by Meeket Tank ("we", "us"). It runs at meebi.meeket.in, as an installable web app and as a Windows desktop app. For any privacy question, contact us through ' + CONTACT + '.']],
+      ['Your workbooks stay on your device', [
+        'Spreadsheets, data models, reports and files you open in MeeBI are processed in your browser or in the desktop app. They are saved in your browser\'s own storage (or on your computer in the desktop app). We do not run a server that stores your workbooks, and we cannot see them.',
+        'Clearing your browser\'s site data removes the copies MeeBI saved there. Save a .meebi file or a backup if you want to keep them.',
+      ]],
+      ['AI features and what they see', [
+        'Most of MeeBI\'s AI runs on your device: Ask, insights, formula help, the offline language model and the built-in English engine work without sending your data anywhere.',
+        'For some requests Ask can use an online helper. Then the sentence you typed and an outline of your data (sheet, table and column names and column types) are sent to MeeBI\'s server, which passes them to Google\'s Gemini API to plan the answer. Cell values and rows are not sent. MeeBI computes every number on your device.',
+        'When the online helper plans a request, an anonymised pattern of it (the request with column names replaced by placeholders, plus the plan) may be added to a shared learning file that improves Ask for everyone. It is stored in MeeBI\'s public GitHub repository and is reviewed before it is used. Do not type personal or confidential information into a request if you do not want it in that pattern.',
+        'If you connect your own local model (for example Ollama on your computer), requests go only to the address you set.',
+        'AI answers can be wrong. Check important results against your data before you rely on them.',
+      ]],
+      ['Google Drive and Collab and work (website only)', [
+        'Connecting Google Drive is optional and happens only when you click Connect. MeeBI asks Google for your basic profile (name, email and picture) and for access to only the Drive files you open or create with MeeBI (the drive.file permission). It cannot see the rest of your Drive.',
+        'Your Google access token is kept in the page\'s memory only. It is never written to browser storage, cookies or workbook files, and it is gone when you close or reload the tab. Disconnect revokes MeeBI\'s access with Google straight away.',
+        'Workbooks you save to Drive are stored in your own Google account as .meebi files, under Google\'s terms and privacy policy. MeeBI remembers in your browser which Drive file a workbook was linked to (its file id and name), so it can offer to reconnect after a reload.',
+        'When you share a workbook in Collab and work, Google Drive gives the people you invite the access you chose (View only or View and edit), and Google emails them. While a shared workbook is open, MeeBI writes a small note on the Drive file with your name and the time, so others can see who is working on it. It is removed when you disconnect.',
+        'You can remove MeeBI\'s access at any time from your Google Account (Security, Third-party connections). Collab and work is not available in the desktop app.',
+      ]],
+      ['Other services MeeBI uses', [
+        'Vercel hosts the website. Vercel Web Analytics and Speed Insights count page views and measure loading speed without cookies and without your workbook data.',
+        'Connectors you set up yourself (databases, web addresses, APIs) are reached directly from your device with the details you enter.',
+        'Fonts, the app and its offline parts are served from meebi.meeket.in. Google scripts load only after you click Connect Google Drive.',
+      ]],
+      ['Children', ['MeeBI is not directed at children under 13, and we do not knowingly collect personal information from them.']],
+      ['Your choices and rights', [
+        'You can use MeeBI without an account, without Google Drive and without the online AI helper. Depending on where you live, you may have rights to access, correct or delete personal information. Because we do not keep your workbooks or Google data on our servers, most of it is under your control in your browser and your Google account. Contact us for anything else.',
+      ]],
+      ['Changes to this policy', ['We will update this page when MeeBI changes how it handles data, and change the date below. Last updated: ' + LEGAL_UPDATED + '.']],
+    ],
+  },
+  terms: {
+    path: '/terms',
+    nav: 'Terms and Conditions',
+    title: 'Terms and Conditions | MeeBI by Meeket Tank',
+    description: 'The terms for using MeeBI: free use, your data and files, AI answers, Google Drive sharing and collaboration, and limits of liability.',
+    h1: 'Terms and Conditions',
+    lead: 'These terms apply when you use MeeBI on the web, as an installed web app or as the Windows desktop app. By using MeeBI you agree to them.',
+    sections: [
+      ['Using MeeBI', [
+        'MeeBI is provided free of charge by Meeket Tank. You may use it for personal and business work. Do not use it to break the law, to harm others, to attack or overload the service, or to try to get around its security.',
+      ]],
+      ['Your data and files', [
+        'You keep all rights to the data, workbooks and files you create or open in MeeBI. We do not claim ownership of them. You are responsible for having the right to use the data you load, and for keeping your own copies: browser storage can be cleared by the browser, and a lost password for an encrypted workbook cannot be recovered.',
+      ]],
+      ['AI features', [
+        'MeeBI\'s AI features (Ask, insights, formula and code help, automatic dashboards and the online helper) produce suggestions and results automatically. They can be incomplete or wrong. Check results before you rely on them for financial, legal, medical, employment or other important decisions.',
+        'When you use the online helper, your request and the outline of your data are processed as described in the Privacy Policy, including by Google\'s Gemini API. Do not include information you are not allowed to share.',
+      ]],
+      ['Google Drive and Collab and work', [
+        'Google Drive features are optional and available on the website only. They use your own Google account and are also subject to Google\'s Terms of Service. You are responsible for who you share a workbook with and the access you give them (View only or View and edit). You can change or remove access in Collab and work or in Google Drive.',
+        'Collaboration works by saving whole workbooks to Drive and loading others\' saves every few seconds. When two people change a workbook at the same time, MeeBI asks before overwriting, but it cannot merge edits cell by cell. Keep important work saved, and use Drive\'s version history to recover earlier versions.',
+      ]],
+      ['Macros, code and connections', [
+        'Workbooks can contain macros, Python, automations and web connections. MeeBI keeps them off in files from others until you choose to trust the file. Only trust files from sources you trust.',
+      ]],
+      ['Open source and third parties', [
+        'MeeBI uses open-source libraries under their own licences, and links to or connects with third-party services (such as Google, Vercel and databases you set up). We are not responsible for third-party services, which have their own terms.',
+      ]],
+      ['No warranty', [
+        'MeeBI is provided "as is" and "as available", without warranties of any kind, including fitness for a particular purpose, accuracy and uninterrupted availability.',
+      ]],
+      ['Limitation of liability', [
+        'To the extent the law allows, Meeket Tank is not liable for any indirect or consequential loss, or for loss of data, profits or business, arising from your use of MeeBI. Nothing in these terms limits liability that cannot be limited by law.',
+      ]],
+      ['Changes and contact', [
+        'We may update MeeBI and these terms. The date below shows the latest version; continuing to use MeeBI means you accept the updated terms. Questions: ' + CONTACT + '. Last updated: ' + LEGAL_UPDATED + '.',
+      ]],
+    ],
+  },
+};
+
+function legalPage(key) {
+  const p = LEGAL[key];
+  const other = key === 'privacy' ? LEGAL.terms : LEGAL.privacy;
+  const sections = p.sections.map(([h, paras]) => `      <section>\n        <h2>${esc(h)}</h2>\n${paras.map(t => `        <p>${esc(t)}</p>`).join('\n')}\n      </section>`).join('\n');
+  const body = `  <main class="wrap">
+    <nav aria-label="Breadcrumb"><ol class="crumbs"><li><a href="/">MeeBI</a></li><li aria-current="page">${esc(p.nav)}</li></ol></nav>
+    <article>
+      <h1>${esc(p.h1)}</h1>
+      <p class="lead">${esc(p.lead)}</p>
+      <p><small>Last updated: ${esc(LEGAL_UPDATED)}</small></p>
+${sections}
+    </article>
+    <p>See also: <a href="/about">About MeeBI</a> · <a href="${other.path}">${esc(other.nav)}</a></p>
+    <a class="cta" href="/">Open MeeBI</a>
+  </main>`;
+  return layout({
+    path: p.path,
+    title: p.title,
+    description: p.description,
+    body,
+    jsonLd: [
+      ORG,
+      { '@type': 'WebPage', '@id': `${SITE}${p.path}#page`, url: `${SITE}${p.path}`, name: p.title, description: p.description, inLanguage: 'en', isPartOf: { '@id': `${SITE}/#site` }, dateModified: LASTMOD },
+      crumbsLd([['MeeBI', '/'], [p.nav, p.path]]),
+    ],
+  });
+}
+
 function sitemap() {
   const urls = [
     ['/', 'weekly', '1.0'],
     ['/about', 'monthly', '0.8'],
     ['/features', 'monthly', '0.9'],
+    ['/privacy', 'yearly', '0.3'],
+    ['/terms', 'yearly', '0.3'],
     ...PAGES.map(p => [`/features/${p.slug}`, 'monthly', '0.7']),
   ];
   return `<?xml version="1.0" encoding="UTF-8"?>
@@ -372,7 +492,7 @@ ${urls.map(([path, freq, pri]) => `  <url>
 
 /** Every generated file, keyed by its path inside public/. */
 export function buildSeoFiles() {
-  const files = { 'features.html': hubPage(), 'sitemap.xml': sitemap() };
+  const files = { 'features.html': hubPage(), 'privacy.html': legalPage('privacy'), 'terms.html': legalPage('terms'), 'sitemap.xml': sitemap() };
   for (const p of PAGES) files[`features/${p.slug}.html`] = topicPage(p);
   return files;
 }

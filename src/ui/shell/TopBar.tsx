@@ -10,6 +10,7 @@ import { AlertBell } from '../insights/Automation';
 import { openAnyFile, saveWorkbookFile, exportXlsxFile, exportXlsFile, exportOdsFile, exportCsvFile, exportPowerBiFile, importIntoWorkbook, openSample } from './fileActions';
 import { finishRecording } from './recording';
 import { isDesktop } from '../../desktop';
+import { DriveStatusChip, driveMenuItems } from '../drive/DrivePanel';
 import { isHighContrast, setHighContrast } from './a11y';
 import { hasUnseenNews } from './whatsNew';
 import { formatCombo, shortcutLabel, ariaKeys, useShortcutVersion } from './shortcuts';
@@ -58,6 +59,7 @@ export function TopBar() {
         }] : []),
         { divider: true },
         { label: 'Save as .meebi file…', icon: <Save className="h-4 w-4" />, shortcut: formatCombo('Ctrl+S'), onClick: () => saveWorkbookFile() },
+        ...driveMenuItems(),
         { label: 'Import data into this workbook…', icon: <Upload className="h-4 w-4" />, onClick: () => importIntoWorkbook() },
         { label: 'Paste data into sheet…', icon: <ClipboardPaste className="h-4 w-4" />, onClick: () => useUi.getState().open('pasteData') },
         { label: 'Image or screenshot to Excel…', icon: <ClipboardPaste className="h-4 w-4" />, onClick: () => useUi.getState().open('excelTools', { tool: 'image' }) },
@@ -85,6 +87,7 @@ export function TopBar() {
       <div className="mx-1 hidden h-5 w-px bg-slate-200 sm:block" />
       <EditableText value={name} onChange={v => s().setWorkbookName(v)} className="min-w-0 max-w-[40vw] truncate text-sm font-medium text-slate-800" inputClassName="text-sm w-64" />
       <div className="flex-1" />
+      <DriveStatusChip />
       <RecordingBadge />
       <AlertBell />
       <Menu align="end" trigger={o => <MenuTrigger open={o} label="Help" className="h-8 px-2 text-sm" icon={news ? <span className="h-1.5 w-1.5 rounded-full bg-blue-600" title="Something new: see What's new" /> : undefined} />} items={() => [

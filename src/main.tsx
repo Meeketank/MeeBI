@@ -17,6 +17,8 @@ import { installLongPress } from './ui/longPress';
 if (import.meta.env.DEV) Object.assign(window, { __meebi: { store: useStore, ui: useUi } });
 
 initPlatform();
+// a Google Drive invite link (?drive=<file id>) waits on the start screen until the person signs in
+void import('./store/drive').then(m => m.readInviteFromUrl()).catch(() => { /* never blocks start-up */ });
 // plug-ins installed in this browser: their functions, models and visuals
 void import('./store/plugins').then(m => m.usePlugins.getState().boot()).catch(() => { /* a broken plug-in list never stops the app */ });
 // iPhone and iPad have no right click: a finger held on something opens its menu instead

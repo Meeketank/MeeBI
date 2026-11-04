@@ -12,7 +12,7 @@ more to say than belongs here.
   frozen panes from Excel files.
 - **Start from scratch**: **File → New** gives you a blank grid, ready for typing or pasting data.
 - **Not sure where to start?** Paste or import any table with headers in the first row, then
-  open **Do Everything** (the rocket icon on the Ribbon, or `Ctrl+Shift+P` → "Autopilot"). It cleans
+  open **Clean & build dashboards** (the rocket icon on the Ribbon, or `Ctrl+Shift+P` → "Autopilot"). It cleans
   the data, builds a few dashboard pages, and writes a plain-English summary of what it found.
   This is the fastest way to see what MeeBI can do with your own data.
 
@@ -23,7 +23,7 @@ including dynamic arrays and spills (`=SORT(A2:A10)` fills down on its own). If 
 nothing here needs relearning. If you don't:
 
 - Type `=SUM(` and MeeBI shows the arguments it expects.
-- `Ctrl+Z` / `Ctrl+Y` undo and redo every change, including a whole "Do Everything" run.
+- `Ctrl+Z` / `Ctrl+Y` undo and redo every change, including a whole "Clean & build dashboards" run.
 - The Ribbon's **Formulas** tab lists functions by category if you're not sure what exists.
 
 ## 3. Ask: type a question instead of building a formula
