@@ -1739,6 +1739,19 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
       steps.push({ say: `${protect ? 'Protect' : 'Unprotect'} sheet ${name ? `"${name}"` : '(this one)'}`, code: `wb.${protect ? 'protectSheet' : 'unprotectSheet'}(${name ? J(name) : 'sheet.name'}${pw ? `, ${J(pw)}` : ''});` });
       continue;
     }
+    // protect / unprotect the whole workbook (structure, not a sheet's cells)
+    if ((m = new RegExp(`^(protect|unprotect)\\s+(?:the\\s+)?workbook(?:\\s+with\\s+(?:the\\s+)?password\\s+${V})?$`, 'i').exec(c))) {
+      const protect = m[1].toLowerCase() === 'protect';
+      const pw = m[2] ? val(m[2]) : null;
+      steps.push({ say: `${protect ? 'Protect' : 'Unprotect'} the workbook`, code: `wb.${protect ? 'protectWorkbook' : 'unprotectWorkbook'}(${pw ? J(pw) : ''});` });
+      continue;
+    }
+    // wrap / unwrap text in a column
+    if ((m = new RegExp(`^(?:wrap|unwrap)\\s+text\\s+(?:in|for|on)\\s+(?:the\\s+)?${VV}(?:\\s+column)?$`, 'i').exec(c))) {
+      const wrap = /^wrap/i.test(c), col = val(m[1]);
+      steps.push({ say: `${wrap ? 'Wrap' : 'Unwrap'} text in ${col}`, code: `sheet.wrapColumn(${J(col)}, ${wrap});` });
+      continue;
+    }
     if ((m = new RegExp(`^rename\\s+(?:the\\s+)?(?:sheet|tab)?\\s*(?:${V}\\s+)?(?:to|as)\\s+${V}$`, 'i').exec(c)) || (m = new RegExp(`^rename\\s+(?:it|this(?:\\s+sheet)?)()\\s+(?:to|as)\\s+${V}$`, 'i').exec(c))) {
       const from = m[1] ? sheetExpr(val(m[1])) : null, to = val(m[2]);
       steps.push({ say: `Rename sheet ${from ? `"${from}"` : '(this one)'} to "${to}"`, code: from ? `wb.sheet(${J(from)}).rename(${J(to)});` : `sheet.rename(${J(to)});` });
@@ -1782,9 +1795,17 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
       continue;
     }
 
-    // bold header
+    // bold / italic / underline header
     if (/\bbold\b/.test(lc) && /\b(?:header|headers|heading|headings|first\s+row|titles?|top\s+row)\b/.test(lc)) {
       steps.push({ say: 'Make the heading row bold', code: 'sheet.boldHeader();' });
+      continue;
+    }
+    if (/\bitalic(?:ize|ise)?\b/.test(lc) && /\b(?:header|headers|heading|headings|first\s+row|titles?|top\s+row)\b/.test(lc)) {
+      steps.push({ say: 'Italicize the heading row', code: 'sheet.italicHeader();' });
+      continue;
+    }
+    if (/\bunderlin(?:e|ed|ing)\b/.test(lc) && /\b(?:header|headers|heading|headings|first\s+row|titles?|top\s+row)\b/.test(lc)) {
+      steps.push({ say: 'Underline the heading row', code: 'sheet.underlineHeader();' });
       continue;
     }
 
@@ -1799,6 +1820,47 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
     if (/^(?:unfreeze|un-freeze|remove\s+the\s+freeze)(?:\s+(?:the\s+)?(?:top\s+row|header(?:s|\s+row)?|heading(?:s|\s+row)?|first\s+row|first\s+column|panes?|sheet|tab|worksheet))?$/i.test(c)
       || /^(?:unlock|unpin|unfix|unstick)\s+(?:the\s+)?(?:top\s+row|header(?:s|\s+row)?|heading(?:s|\s+row)?|first\s+row|first\s+column|panes?)$/i.test(c)) {
       steps.push({ say: 'Unfreeze panes', code: 'sheet.freeze(0, 0);' });
+      continue;
+    }
+
+    // insert row(s): "insert a row at the top", "insert 2 rows at row 3", "insert a row above/below row 5"
+    if ((m = /^insert\s+(?:(?:a|an)\s+|(\d+)\s+)?rows?\s+at\s+the\s+top$/i.exec(c))) {
+      const n = m[1] ? +m[1] : 1;
+      steps.push({ say: `Insert ${n === 1 ? 'a row' : `${n} rows`} at the top`, code: `sheet.insertRows(1, ${n});` });
+      continue;
+    }
+    if ((m = /^insert\s+(?:(?:a|an)\s+|(\d+)\s+)?rows?\s+(?:at|above)\s+row\s+(\d+)$/i.exec(c))) {
+      const n = m[1] ? +m[1] : 1, row = +m[2];
+      steps.push({ say: `Insert ${n === 1 ? 'a row' : `${n} rows`} at row ${row}`, code: `sheet.insertRows(${row}, ${n});` });
+      continue;
+    }
+    if ((m = /^insert\s+(?:(?:a|an)\s+|(\d+)\s+)?rows?\s+below\s+row\s+(\d+)$/i.exec(c))) {
+      const n = m[1] ? +m[1] : 1, row = +m[2] + 1;
+      steps.push({ say: `Insert ${n === 1 ? 'a row' : `${n} rows`} at row ${row}`, code: `sheet.insertRows(${row}, ${n});` });
+      continue;
+    }
+
+    // insert column: "insert a column before Sales", "insert a column after Segment"
+    if ((m = new RegExp(`^insert\\s+(?:a\\s+)?column\\s+(before|after)\\s+(?:the\\s+)?${VV}(?:\\s+column)?$`, 'i').exec(c))) {
+      const col = val(m[2]), after = m[1].toLowerCase() === 'after';
+      steps.push({ say: `Insert a column ${after ? 'after' : 'before'} ${col}`, code: `sheet.insertColumn${after ? 'After' : 'Before'}(${J(col)});` });
+      continue;
+    }
+
+    // row height: "set the row height of row 1 to 30"
+    if ((m = /^(?:set|change)\s+(?:the\s+)?row\s+height\s+of\s+row\s+(\d+)\s+to\s+(\d+(?:\.\d+)?)$/i.exec(c))) {
+      const row = +m[1], h = +m[2];
+      steps.push({ say: `Set the height of row ${row} to ${h}`, code: `sheet.setRowHeight(${row}, ${h});` });
+      continue;
+    }
+
+    // autofilter: "turn on/add autofilter", "turn off/remove autofilter"
+    if (/^(?:turn\s+on|enable|add|apply)\s+(?:the\s+)?auto-?filter(?:\s+(?:to|on|for)\s+this\s+sheet)?$/i.test(c)) {
+      steps.push({ say: 'Turn on autofilter', code: 'sheet.setAutoFilter(true);' });
+      continue;
+    }
+    if (/^(?:turn\s+off|disable|remove|clear)\s+(?:the\s+)?auto-?filter(?:\s+(?:from|on|for)\s+this\s+sheet)?$/i.test(c)) {
+      steps.push({ say: 'Turn off autofilter', code: 'sheet.setAutoFilter(false);' });
       continue;
     }
 
