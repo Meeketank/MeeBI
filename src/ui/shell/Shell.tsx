@@ -17,6 +17,7 @@ import { PasteDataDialog } from '../data/PasteDataDialog';
 import { ToolsHub, type ToolId } from '../tools/ToolsHub';
 import { LabsHub } from '../labs/LabsHub';
 import { DriveHomeCard } from '../drive/DrivePanel';
+import { FeedbackButton } from './Feedback';
 import { isDesktop } from '../../desktop';
 
 export function NavRail() {
@@ -171,12 +172,13 @@ export function StartScreen() {
   return (
     <div className="h-full overflow-auto bg-gradient-to-b from-slate-50 to-white">
       <div className="mx-auto max-w-5xl px-4 py-8 sm:px-6 sm:py-12">
-        <div className="mb-10 flex items-center gap-3">
-          <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-blue-600 text-white shadow-lg shadow-blue-600/20"><FileSpreadsheet className="h-6 w-6" /></span>
-          <div>
+        <div className="mb-10 flex flex-wrap items-center gap-3">
+          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white shadow-lg shadow-blue-600/20"><FileSpreadsheet className="h-6 w-6" /></span>
+          <div className="min-w-0 flex-1 basis-[calc(100%-3.5rem)] sm:basis-0">
             <h1 className="text-2xl font-bold tracking-tight text-slate-900">MeeBI</h1>
             <p className="text-sm text-slate-500">Spreadsheets, data models, pivots and interactive reports in one private, offline app.</p>
           </div>
+          <FeedbackButton className="w-full justify-center sm:ml-auto sm:w-auto" />
         </div>
         <CrashNotice onRecover={id => { void open(id); }} />
         {last && (
