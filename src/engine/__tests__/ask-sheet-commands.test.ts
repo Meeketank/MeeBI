@@ -57,6 +57,76 @@ describe('Ask: sheet-edit commands', () => {
     }
   });
 
+  it('"merge cells A1 to C1" and "merge cells A1:C1" give the same macro step', () => {
+    load();
+    for (const phrase of ['merge cells A1 to C1', 'merge cells A1:C1']) {
+      const r = converse(phrase, st().model, {})!;
+      expect(r.macro, phrase).toBeTruthy();
+      expect(r.points, phrase).toEqual(['Step 1: Merge cells A1:C1']);
+    }
+  });
+
+  it('"unmerge cells A1:C1" gives the unmerge step', () => {
+    load();
+    const r = converse('unmerge cells A1:C1', st().model, {})!;
+    expect(r.macro).toBeTruthy();
+    expect(r.points).toEqual(['Step 1: Unmerge cells A1:C1']);
+  });
+
+  it('"set the column width of Sales to 20" and "set the width of the Sales column to 20" both work', () => {
+    load();
+    for (const phrase of ['set the column width of Sales to 20', 'set the width of the Sales column to 20']) {
+      const r = converse(phrase, st().model, {})!;
+      expect(r.macro, phrase).toBeTruthy();
+      expect(r.points, phrase).toEqual(['Step 1: Set the width of Sales to 20']);
+    }
+  });
+
+  it('"change the tab color of Orders to red" gives a navigate step plus the tab-colour step', () => {
+    load();
+    const r = converse('change the tab color of Orders to red', st().model, {})!;
+    expect(r.macro).toBeTruthy();
+    expect(r.points).toEqual(['Step 1: Go to sheet "Orders"', 'Step 2: Set the tab colour of (this one) to red']);
+  });
+
+  it('"clear the tab color" gives only the clear step', () => {
+    load();
+    const r = converse('clear the tab color', st().model, {})!;
+    expect(r.macro).toBeTruthy();
+    expect(r.points).toEqual(['Step 1: Clear the tab colour']);
+  });
+
+  it('running the merge/column-width/tab-colour macros actually applies them', async () => {
+    load();
+    const sheetNames = st().wb.sheets.map(s => s.name);
+    const headersOf = () => ['OrderID', 'Segment', 'Sales'];
+
+    let prog = translateEnglish('merge cells A1 to C1', sheetNames, headersOf, () => ({}));
+    let res = await runMacro({ name: 't1', code: prog.code }, { typed: true });
+    expect(res.ok).toBe(true);
+    expect(st().wb.sheets[0].merges).toEqual([{ r1: 0, c1: 0, r2: 0, c2: 2 }]);
+
+    prog = translateEnglish('unmerge cells A1:C1', sheetNames, headersOf, () => ({}));
+    res = await runMacro({ name: 't2', code: prog.code }, { typed: true });
+    expect(res.ok).toBe(true);
+    expect(st().wb.sheets[0].merges).toEqual([]);
+
+    prog = translateEnglish('set the column width of Sales to 20', sheetNames, headersOf, () => ({}));
+    res = await runMacro({ name: 't3', code: prog.code }, { typed: true });
+    expect(res.ok).toBe(true);
+    expect(st().wb.sheets[0].colWidths[2]).toBe(20);
+
+    prog = translateEnglish('change the tab color of Orders to red', sheetNames, headersOf, () => ({}));
+    res = await runMacro({ name: 't4', code: prog.code }, { typed: true });
+    expect(res.ok).toBe(true);
+    expect(st().wb.sheets[0].tabColor).toBeTruthy();
+
+    prog = translateEnglish('clear the tab color', sheetNames, headersOf, () => ({}));
+    res = await runMacro({ name: 't5', code: prog.code }, { typed: true });
+    expect(res.ok).toBe(true);
+    expect(st().wb.sheets[0].tabColor).toBeUndefined();
+  });
+
   it('"bold the header row" gives only the macro step (previously read as a data question)', () => {
     load();
     const r = converse('bold the header row', st().model, {})!;
