@@ -87,9 +87,10 @@ words, and shows the working, not just the answer.
 
 If a function, model or chart you need isn't built in, you (or anyone you trust) can write a
 plug-in: one JavaScript file that adds worksheet functions, MeeLabs models or report visuals.
-Install one from **MeeLabs → Plug-ins**, where a **Gallery** section also offers a couple of
-ready-made ones (a finance toolkit with CAGR and Altman Z-Score, and a process-capability
-model) you can install with one click. See [docs/plugins.md](plugins.md) for the format if you
+Install one from **MeeLabs → Plug-ins**, where a **Gallery** section also offers a few
+ready-made ones (a finance toolkit with CAGR and Altman Z-Score, a process-capability model,
+and a project-management toolkit with cost/schedule performance and estimate at completion)
+you can install with one click. See [docs/plugins.md](plugins.md) for the format if you
 want to write your own — MeeBI asks for confirmation before installing any plug-in, and a
 plug-in's report visuals run in a sandboxed frame that can't run scripts.
 

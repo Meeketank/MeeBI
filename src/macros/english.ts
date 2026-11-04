@@ -1497,6 +1497,15 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
       sheetName = prevSheet;
     }
 
+    // move sheet to the start/end: "move the sheet Orders to the end", "move this sheet to the start"
+    if ((m = new RegExp(`^move\\s+(?:the\\s+)?(?:sheet|tab|worksheet)(?![a-z])\\s*(?:called|named)?\\s*${V}?\\s+to\\s+(?:the\\s+)?(start|beginning|front|end|back|last|first)$`, 'i').exec(c)) || (m = new RegExp(`^move\\s+(?:it|this(?:\\s+sheet)?)()\\s+to\\s+(?:the\\s+)?(start|beginning|front|end|back|last|first)$`, 'i').exec(c))
+      || ((m = new RegExp(`^move\\s+(?:the\\s+)?${VV}\\s+(?:sheet|tab|worksheet)\\s+to\\s+(?:the\\s+)?(start|beginning|front|end|back|last|first)$`, 'i').exec(c)) && isSheet(val(m[1])))) {
+      const name = m[1] ? sheetExpr(val(m[1])) : null;
+      const toEnd = /^(?:end|back|last)$/i.test(m[2]);
+      steps.push({ say: `Move sheet ${name ? `"${name}"` : '(this one)'} to the ${toEnd ? 'end' : 'start'}`, code: `wb.moveSheet(${name ? J(name) : 'sheet.name'}, ${J(toEnd ? 'end' : 'start')});` });
+      continue;
+    }
+
     // go to a sheet
     if ((m = new RegExp(`^(?:go|goto|switch|jump|navigate|move|open|select|activate)\\s*(?:to|into|in|on)?\\s*(?:the\\s+)?(?:sheet|tab|worksheet|page)(?![a-z])\\s*(?:called|named|name[d]?\\s+as|:)?\\s*${VV}(?:\\s+(?:sheet|tab))?$`, 'i').exec(c))
       || (m = new RegExp(`^(?:go|goto|switch|jump|navigate)\\s+(?:to|into)\\s+${V}\\s+(?:sheet|tab|worksheet)$`, 'i').exec(c))) {
@@ -1722,6 +1731,14 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
       steps.push({ say: `${hide ? 'Hide' : 'Unhide'} sheet ${name ? `"${name}"` : '(this one)'}`, code: `wb.${hide ? 'hideSheet' : 'unhideSheet'}(${name ? J(name) : 'sheet.name'});` });
       continue;
     }
+    if ((m = new RegExp(`^(protect|unprotect)\\s+(?:the\\s+)?(?:sheet|tab|worksheet)(?![a-z])\\s*(?:called|named)?\\s*${V}?(?:\\s+with\\s+(?:the\\s+)?password\\s+${V})?$`, 'i').exec(c)) || (m = /^(protect|unprotect)\s+(?:it|this(?:\s+sheet)?)()$/i.exec(c))
+      || ((m = new RegExp(`^(protect|unprotect)\\s+(?:the\\s+)?${VV}\\s+(?:sheet|tab|worksheet)$`, 'i').exec(c)) && isSheet(val(m[2])))) {
+      const protect = m[1].toLowerCase() === 'protect';
+      const name = m[2] ? sheetExpr(val(m[2])) : null;
+      const pw = m[3] ? val(m[3]) : null;
+      steps.push({ say: `${protect ? 'Protect' : 'Unprotect'} sheet ${name ? `"${name}"` : '(this one)'}`, code: `wb.${protect ? 'protectSheet' : 'unprotectSheet'}(${name ? J(name) : 'sheet.name'}${pw ? `, ${J(pw)}` : ''});` });
+      continue;
+    }
     if ((m = new RegExp(`^rename\\s+(?:the\\s+)?(?:sheet|tab)?\\s*(?:${V}\\s+)?(?:to|as)\\s+${V}$`, 'i').exec(c)) || (m = new RegExp(`^rename\\s+(?:it|this(?:\\s+sheet)?)()\\s+(?:to|as)\\s+${V}$`, 'i').exec(c))) {
       const from = m[1] ? sheetExpr(val(m[1])) : null, to = val(m[2]);
       steps.push({ say: `Rename sheet ${from ? `"${from}"` : '(this one)'} to "${to}"`, code: from ? `wb.sheet(${J(from)}).rename(${J(to)});` : `sheet.rename(${J(to)});` });
@@ -1775,6 +1792,13 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
     if ((m = /^freeze\s+(?:the\s+)?(top\s+row|header(?:s|\s+row)?|heading(?:s|\s+row)?|first\s+row|first\s+column|panes?)$/i.exec(c))) {
       const col = /column/i.test(m[1]);
       steps.push({ say: col ? 'Freeze the first column' : 'Freeze the top row', code: col ? 'sheet.freeze(0, 1);' : 'sheet.freeze(1);' });
+      continue;
+    }
+    // unfreeze ("unlock"/"unpin"/"unfix"/"unstick" only count here with a row/column/panes word next to
+    // them, since "unlock the sheet" on its own means unprotect, not unfreeze)
+    if (/^(?:unfreeze|un-freeze|remove\s+the\s+freeze)(?:\s+(?:the\s+)?(?:top\s+row|header(?:s|\s+row)?|heading(?:s|\s+row)?|first\s+row|first\s+column|panes?|sheet|tab|worksheet))?$/i.test(c)
+      || /^(?:unlock|unpin|unfix|unstick)\s+(?:the\s+)?(?:top\s+row|header(?:s|\s+row)?|heading(?:s|\s+row)?|first\s+row|first\s+column|panes?)$/i.test(c)) {
+      steps.push({ say: 'Unfreeze panes', code: 'sheet.freeze(0, 0);' });
       continue;
     }
 

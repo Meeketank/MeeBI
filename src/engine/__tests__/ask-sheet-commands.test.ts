@@ -34,6 +34,36 @@ describe('Ask: sheet-edit commands', () => {
     expect(r.text).not.toMatch(/I did not use the word/);
   });
 
+  it('"unfreeze the sheet" gives only the unfreeze step (previously read as a data question)', () => {
+    load();
+    const r = converse('unfreeze the sheet', st().model, {})!;
+    expect(r.macro).toBeTruthy();
+    expect(r.points).toEqual(['Step 1: Unfreeze panes']);
+  });
+
+  it('"unfreeze" on its own also works', () => {
+    load();
+    const r = converse('unfreeze', st().model, {})!;
+    expect(r.macro).toBeTruthy();
+    expect(r.points).toEqual(['Step 1: Unfreeze panes']);
+  });
+
+  it('"unlock/unpin the header row" and "remove the freeze" are also read as unfreeze', () => {
+    load();
+    for (const phrase of ['unlock the header row', 'unpin the top row', 'remove the freeze']) {
+      const r = converse(phrase, st().model, {})!;
+      expect(r.macro, phrase).toBeTruthy();
+      expect(r.points, phrase).toEqual(['Step 1: Unfreeze panes']);
+    }
+  });
+
+  it('"bold the header row" gives only the macro step (previously read as a data question)', () => {
+    load();
+    const r = converse('bold the header row', st().model, {})!;
+    expect(r.macro).toBeTruthy();
+    expect(r.points).toEqual(['Step 1: Make the heading row bold']);
+  });
+
   it('"lock the header row in place" also reaches the macro translator', () => {
     load();
     const r = converse('lock the header row in place', st().model, {})!;
@@ -101,5 +131,99 @@ describe('Ask: sheet-edit commands', () => {
     const r = converse('duplicate this sheet', st().model, {})!;
     expect(r.macro).toBeTruthy();
     expect(r.points).toEqual(['Step 1: Duplicate sheet (this one)']);
+  });
+
+  it('"hide the sheet Orders" gives only the macro step (previously read as a data question)', () => {
+    load();
+    const r = converse('hide the sheet Orders', st().model, {})!;
+    expect(r.macro).toBeTruthy();
+    expect(r.points).toEqual(['Step 1: Hide sheet "Orders"']);
+  });
+
+  it('"unhide the sheet Orders" gives only the macro step', () => {
+    load();
+    const r = converse('unhide the sheet Orders', st().model, {})!;
+    expect(r.macro).toBeTruthy();
+    expect(r.points).toEqual(['Step 1: Unhide sheet "Orders"']);
+  });
+
+  it('"protect the sheet Orders" gives only the macro step (previously read as a data question)', () => {
+    load();
+    const r = converse('protect the sheet Orders', st().model, {})!;
+    expect(r.macro).toBeTruthy();
+    expect(r.points).toEqual(['Step 1: Protect sheet "Orders"']);
+  });
+
+  it('"unprotect the sheet Orders" gives only the macro step', () => {
+    load();
+    const r = converse('unprotect the sheet Orders', st().model, {})!;
+    expect(r.macro).toBeTruthy();
+    expect(r.points).toEqual(['Step 1: Unprotect sheet "Orders"']);
+  });
+
+  it('"protect the sheet Orders with the password hunter2" carries the password into the generated code', () => {
+    load();
+    const sheetNames = st().wb.sheets.map(s => s.name);
+    const prog = translateEnglish('protect the sheet Orders with the password hunter2', sheetNames, () => ['OrderID', 'Segment', 'Sales'], () => ({}));
+    expect(prog.steps).toEqual([{ say: 'Protect sheet "Orders"', code: 'wb.protectSheet("Orders", "hunter2");' }]);
+  });
+
+  it('"move the sheet Orders to the end" gives only the macro step (previously swallowed by "go to sheet" as a bogus sheet name)', () => {
+    load();
+    const r = converse('move the sheet Orders to the end', st().model, {})!;
+    expect(r.macro).toBeTruthy();
+    expect(r.points).toEqual(['Step 1: Move sheet "Orders" to the end']);
+  });
+
+  it('"move this sheet to the start" names no source sheet', () => {
+    load();
+    const r = converse('move this sheet to the start', st().model, {})!;
+    expect(r.macro).toBeTruthy();
+    expect(r.points).toEqual(['Step 1: Move sheet (this one) to the start']);
+  });
+
+  it('"go to sheet Orders" (no move-to-position suffix) still works as a plain navigate', () => {
+    load();
+    const r = converse('go to sheet Orders', st().model, {})!;
+    expect(r.macro).toBeTruthy();
+    expect(r.points).toEqual(['Step 1: Go to sheet "Orders"']);
+  });
+
+  it('running the move-sheet macro actually reorders the sheets', async () => {
+    load();
+    st().addSheet();
+    const sheetNames = st().wb.sheets.map(s => s.name);
+    expect(sheetNames[0]).toBe('Orders');
+    const prog = translateEnglish('move the sheet Orders to the end', sheetNames, () => ['OrderID', 'Segment', 'Sales'], () => ({}));
+    const res = await runMacro({ name: 'test', code: prog.code }, { typed: true });
+    expect(res.ok).toBe(true);
+    const names = st().wb.sheets.map(s => s.name);
+    expect(names[names.length - 1]).toBe('Orders');
+  });
+
+  it('running the freeze/unfreeze macros actually sets and clears the freeze pane', async () => {
+    load();
+    const sheetNames = st().wb.sheets.map(s => s.name);
+    const prog = translateEnglish('freeze the top row', sheetNames, () => ['OrderID', 'Segment', 'Sales'], () => ({}));
+    const res = await runMacro({ name: 'test', code: prog.code }, { typed: true });
+    expect(res.ok).toBe(true);
+    expect(st().wb.sheets[0].freeze).toEqual({ rows: 1, cols: 0 });
+    const prog2 = translateEnglish('unfreeze', sheetNames, () => ['OrderID', 'Segment', 'Sales'], () => ({}));
+    const res2 = await runMacro({ name: 'test2', code: prog2.code }, { typed: true });
+    expect(res2.ok).toBe(true);
+    expect(st().wb.sheets[0].freeze).toEqual({ rows: 0, cols: 0 });
+  });
+
+  it('running the protect/unprotect macros actually locks and unlocks the sheet', async () => {
+    load();
+    const sheetNames = st().wb.sheets.map(s => s.name);
+    const prog = translateEnglish('protect the sheet Orders', sheetNames, () => ['OrderID', 'Segment', 'Sales'], () => ({}));
+    const res = await runMacro({ name: 'test', code: prog.code }, { typed: true });
+    expect(res.ok).toBe(true);
+    expect(st().wb.sheets.find(s => s.name === 'Orders')!.protected).toBe(true);
+    const prog2 = translateEnglish('unprotect the sheet Orders', sheetNames, () => ['OrderID', 'Segment', 'Sales'], () => ({}));
+    const res2 = await runMacro({ name: 'test2', code: prog2.code }, { typed: true });
+    expect(res2.ok).toBe(true);
+    expect(st().wb.sheets.find(s => s.name === 'Orders')!.protected).toBeUndefined();
   });
 });
