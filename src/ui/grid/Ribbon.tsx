@@ -295,7 +295,7 @@ export function Ribbon() {
         {tab === 'Auto' && (
           <>
             <Group label="One click">
-              <AutoTile icon={<Rocket className="h-4 w-4" />} tone="violet" label="Do everything" title="Autopilot: clean the data, build dashboards and show what stands out" onClick={() => { void autopilot(); }} />
+              <AutoTile icon={<Rocket className="h-4 w-4" />} tone="violet" label="Clean & build dashboards" title="Autopilot: clean the data, build dashboards and show what stands out" onClick={() => { void autopilot(); }} />
             </Group>
             <Group label="This sheet">
               <AutoTile icon={<FileSpreadsheet className="h-4 w-4" />} tone="violet" label="Auto sheet" title="This sheet, done for you: reads every heading, line and figure (plan, actual, months, totals), asks where unsure, then formats it and builds a report beside it, pivot tables and a dashboard" onClick={() => ui.open('autoSheet')} />

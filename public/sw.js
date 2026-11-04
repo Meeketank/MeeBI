@@ -49,7 +49,7 @@ self.addEventListener('fetch', e => {
   if ((!sameOrigin && !font) || url.pathname.startsWith('/api/') || url.pathname.startsWith('/_vercel/') || url.pathname.endsWith('/precache.json')) return;
   // the about and feature pages, sitemap and robots file are plain pages for people and search
   // engines, not the app; caching one as the app's index.html would open it instead of the app
-  if (/^\/(about|features)(\/|\.html|$)/.test(url.pathname) || /^\/(sitemap\.xml|robots\.txt)$/.test(url.pathname)) return;
+  if (/^\/(about|privacy|terms|features)(\/|\.html|$)/.test(url.pathname) || /^\/(sitemap\.xml|robots\.txt)$/.test(url.pathname)) return;
   if (req.mode === 'navigate') {
     e.respondWith(fetch(req).then(res => { const copy = res.clone(); caches.open(current).then(c => c.put('./index.html', copy)); return res; }).catch(() => caches.match('./index.html', { ignoreSearch: true })));
     return;

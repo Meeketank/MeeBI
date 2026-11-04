@@ -74,9 +74,9 @@ describe('search engine pages', () => {
 
   it('the offline worker leaves the plain pages alone, so it never caches one as the app', () => {
     const sw = read('sw.js');
-    const re = /^\/(about|features)(\/|\.html|$)/;
+    const re = /^\/(about|privacy|terms|features)(\/|\.html|$)/;
     expect(sw).toContain('/' + re.source + '/');
-    for (const p of ['/about', '/features', '/features/dashboards', '/features.html']) expect(re.test(p), p).toBe(true);
+    for (const p of ['/about', '/features', '/features/dashboards', '/features.html', '/privacy', '/terms']) expect(re.test(p), p).toBe(true);
     expect(re.test('/')).toBe(false);
   });
 });

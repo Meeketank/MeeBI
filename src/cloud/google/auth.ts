@@ -1,0 +1,136 @@
+// Google sign-in with the Google Identity Services token flow. The access token lives only in this
+// module's memory: it is never written to localStorage, IndexedDB, a cookie or a workbook file, so
+// a reload or a closed tab always means connecting again.
+
+import { GIS_SRC, GOOGLE_SCOPES, readGoogleConfig } from './config';
+import { loadScript } from './loader';
+
+export const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
+
+export type AuthErrorKind = 'not_configured' | 'load_failed' | 'popup_blocked' | 'popup_closed' | 'access_denied' | 'scope_denied' | 'expired' | 'unknown';
+
+const MESSAGES: Record<AuthErrorKind, string> = {
+  not_configured: 'Google Drive is not set up on this site yet (no Google client ID).',
+  load_failed: "Couldn't load Google sign-in. Check your connection, or allow accounts.google.com in your blocker.",
+  popup_blocked: 'Your browser blocked the Google sign-in window. Allow pop-ups for this site and try again.',
+  popup_closed: 'The Google sign-in window was closed before you finished. If Google showed an error page, this site may not be listed in the OAuth client\'s authorised JavaScript origins.',
+  access_denied: 'You chose not to give MeeBI access to Google Drive. Nothing was connected.',
+  scope_denied: 'MeeBI needs permission to see and save the Drive files you choose with it. Connect again and tick the Google Drive box.',
+  expired: 'Your Google session has expired. Connect again to keep working with Drive.',
+  unknown: 'Google sign-in failed. Try again in a moment.',
+};
+
+export class GoogleAuthError extends Error {
+  constructor(public kind: AuthErrorKind, detail?: string) {
+    super(detail ? `${MESSAGES[kind]} (${detail})` : MESSAGES[kind]);
+    this.name = 'GoogleAuthError';
+  }
+}
+
+/** Turns what Google's callbacks report into one of the error kinds above. */
+export function authErrorFrom(raw: { type?: string; error?: string; error_description?: string } | undefined): GoogleAuthError {
+  const t = raw?.type ?? raw?.error ?? '';
+  if (t === 'popup_failed_to_open') return new GoogleAuthError('popup_blocked');
+  if (t === 'popup_closed') return new GoogleAuthError('popup_closed');
+  if (t === 'access_denied') return new GoogleAuthError('access_denied');
+  if (t === 'invalid_client' || t === 'unauthorized_client' || t === 'invalid_request') return new GoogleAuthError('unknown', `${t}: check the OAuth client ID and authorised origins`);
+  return new GoogleAuthError('unknown', raw?.error_description || t || undefined);
+}
+
+// ── the small part of Google Identity Services MeeBI uses ──────────────────────
+
+export interface TokenResponse { access_token?: string; expires_in?: number | string; scope?: string; error?: string; error_description?: string }
+interface TokenClient { requestAccessToken(o?: { prompt?: string; login_hint?: string }): void }
+export interface Gis {
+  accounts: {
+    oauth2: {
+      initTokenClient(cfg: { client_id: string; scope: string; include_granted_scopes?: boolean; callback: (r: TokenResponse) => void; error_callback?: (e: { type?: string; message?: string }) => void }): TokenClient;
+      hasGrantedAllScopes(r: TokenResponse, ...scopes: string[]): boolean;
+      revoke(token: string, done?: () => void): void;
+    };
+  };
+}
+
+export interface AccessToken { value: string; expiresAt: number; scope: string }
+
+export interface AuthDeps { clientId: () => string | undefined; loadGis: () => Promise<Gis>; now: () => number }
+
+const defaultDeps: AuthDeps = {
+  clientId: () => readGoogleConfig()?.clientId,
+  loadGis: async () => {
+    await loadScript(GIS_SRC);
+    const g = (window as unknown as { google?: Gis }).google;
+    if (!g?.accounts?.oauth2) throw new GoogleAuthError('load_failed');
+    return g;
+  },
+  now: () => Date.now(),
+};
+
+/** A token this close to expiry is treated as expired, so a save never starts with one about to lapse. */
+const EARLY_MS = 60_000;
+
+export function createGoogleAuth(deps: AuthDeps = defaultDeps) {
+  let gis: Gis | null = null;
+  let client: TokenClient | null = null;
+  let token: AccessToken | null = null;
+  let waiting: { resolve: (t: AccessToken) => void; reject: (e: Error) => void } | null = null;
+
+  const settle = (fn: (w: NonNullable<typeof waiting>) => void) => { const w = waiting; waiting = null; if (w) fn(w); };
+
+  async function ensureClient(): Promise<TokenClient> {
+    if (client) return client;
+    const clientId = deps.clientId();
+    if (!clientId) throw new GoogleAuthError('not_configured');
+    try { gis = await deps.loadGis(); }
+    catch (e) { throw e instanceof GoogleAuthError ? e : new GoogleAuthError('load_failed'); }
+    client = gis.accounts.oauth2.initTokenClient({
+      client_id: clientId,
+      scope: GOOGLE_SCOPES.join(' '),
+      // only the scopes above, never ones granted to other apps of the same project
+      include_granted_scopes: false,
+      callback: r => {
+        if (r.error || !r.access_token) { settle(w => w.reject(authErrorFrom(r))); return; }
+        if (!gis!.accounts.oauth2.hasGrantedAllScopes(r, DRIVE_SCOPE)) { settle(w => w.reject(new GoogleAuthError('scope_denied'))); return; }
+        token = { value: r.access_token, expiresAt: deps.now() + Number(r.expires_in ?? 3599) * 1000, scope: r.scope ?? '' };
+        const t = token;
+        settle(w => w.resolve(t));
+      },
+      error_callback: e => settle(w => w.reject(authErrorFrom(e))),
+    });
+    return client;
+  }
+
+  return {
+    /** Opens Google's consent window. Call it from a click so the browser allows the pop-up. */
+    async connect(opts: { prompt?: '' | 'consent' | 'select_account'; loginHint?: string } = {}): Promise<AccessToken> {
+      const c = await ensureClient();
+      if (waiting) waiting.reject(new GoogleAuthError('popup_closed'));
+      return new Promise<AccessToken>((resolve, reject) => {
+        waiting = { resolve, reject };
+        try { c.requestAccessToken({ prompt: opts.prompt ?? '', ...(opts.loginHint ? { login_hint: opts.loginHint } : {}) }); }
+        catch (e) { settle(w => w.reject(authErrorFrom({ error: (e as Error).message }))); }
+      });
+    },
+    /** The current token, or an "expired" error when there is none or it is about to lapse. */
+    token(): string {
+      if (!token) throw new GoogleAuthError('expired');
+      if (token.expiresAt - EARLY_MS <= deps.now()) { token = null; throw new GoogleAuthError('expired'); }
+      return token.value;
+    },
+    hasToken(): boolean { return !!token && token.expiresAt - EARLY_MS > deps.now(); },
+    /** Forget the token (Drive answered 401, for example). */
+    drop() { token = null; },
+    /** Disconnect: tells Google to revoke MeeBI's access, then forgets the token. */
+    async revoke(): Promise<void> {
+      const t = token?.value;
+      token = null;
+      if (!t || !gis) return;
+      await new Promise<void>(res => { try { gis!.accounts.oauth2.revoke(t, () => res()); } catch { res(); } setTimeout(res, 5000); });
+    },
+  };
+}
+
+export type GoogleAuth = ReturnType<typeof createGoogleAuth>;
+
+/** The app's one sign-in. */
+export const googleAuth = createGoogleAuth();

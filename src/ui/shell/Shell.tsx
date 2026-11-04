@@ -16,6 +16,9 @@ import { shortcutLabel, ariaKeys, useShortcutVersion } from './shortcuts';
 import { PasteDataDialog } from '../data/PasteDataDialog';
 import { ToolsHub, type ToolId } from '../tools/ToolsHub';
 import { LabsHub } from '../labs/LabsHub';
+import { DriveHomeCard } from '../drive/DrivePanel';
+import { FeedbackButton } from './Feedback';
+import { isDesktop } from '../../desktop';
 
 export function NavRail() {
   const view = useStore(s => s.view);
@@ -169,12 +172,13 @@ export function StartScreen() {
   return (
     <div className="h-full overflow-auto bg-gradient-to-b from-slate-50 to-white">
       <div className="mx-auto max-w-5xl px-4 py-8 sm:px-6 sm:py-12">
-        <div className="mb-10 flex items-center gap-3">
-          <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-blue-600 text-white shadow-lg shadow-blue-600/20"><FileSpreadsheet className="h-6 w-6" /></span>
-          <div>
+        <div className="mb-10 flex flex-wrap items-center gap-3">
+          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white shadow-lg shadow-blue-600/20"><FileSpreadsheet className="h-6 w-6" /></span>
+          <div className="min-w-0 flex-1 basis-[calc(100%-3.5rem)] sm:basis-0">
             <h1 className="text-2xl font-bold tracking-tight text-slate-900">MeeBI</h1>
             <p className="text-sm text-slate-500">Spreadsheets, data models, pivots and interactive reports in one private, offline app.</p>
           </div>
+          <FeedbackButton className="w-full justify-center sm:ml-auto sm:w-auto" />
         </div>
         <CrashNotice onRecover={id => { void open(id); }} />
         {last && (
@@ -204,6 +208,7 @@ export function StartScreen() {
             <input type="file" accept={ALL_ACCEPT} className="hidden" onChange={e => { const f = e.target.files?.[0]; if (f) openFile(f); e.target.value = ''; }} />
           </label>
         </div>
+        <DriveHomeCard />
         {labs && <LabsHub onClose={() => setLabs(false)} />}
         {tool && <ToolsHub initial={tool} onClose={() => setTool(null)} onOpenPaste={() => { setTool(null); setPasteOpen(true); }} />}
         {pasteOpen && <PasteDataDialog onClose={() => { setPasteOpen(false); setPastedText(''); }} initialText={pastedText} initialHtml={pastedHtml} onImage={() => { setPasteOpen(false); setTool('image'); }} />}
@@ -253,11 +258,28 @@ export function StartScreen() {
           <Feature title="A real data model" text="Turn ranges into tables, relate them, and write measures like SUM(Sales[Revenue]) / [Orders] that respond to filters." />
           <Feature title="Interactive reports" text="Drag-and-resize dashboards with cards, charts, tables, matrices and slicers. Click a bar to cross-filter the page." />
         </div>
-        <p className="mt-12 border-t border-slate-200 pt-4 text-xs text-slate-400">
-          Developed by <a className="font-medium text-slate-500 hover:underline" href="https://linkedin.com/in/meeketank" target="_blank" rel="noopener noreferrer">Meeket Tank</a> · Your data stays on this device. <PrivacyLink className="font-medium text-slate-500 hover:underline" />
-        </p>
+        <footer className="mt-12 flex flex-col gap-2 border-t border-slate-200 pt-4 text-xs text-slate-400 sm:flex-row sm:items-center sm:justify-between">
+          <p>
+            Developed by <a className="font-medium text-slate-500 hover:underline" href="https://linkedin.com/in/meeketank" target="_blank" rel="noopener noreferrer">Meeket Tank</a> · Your data stays on this device. <PrivacyLink className="font-medium text-slate-500 hover:underline" />
+          </p>
+          <LegalLinks />
+        </footer>
       </div>
     </div>
+  );
+}
+
+/** About, privacy and terms pages. In the desktop app they open on the website in the browser. */
+function LegalLinks() {
+  const desktop = isDesktop();
+  const href = (path: string) => (desktop ? `https://meebi.meeket.in${path}` : path);
+  const ext = desktop ? { target: '_blank', rel: 'noopener noreferrer' } : {};
+  return (
+    <nav aria-label="About and legal" className="flex flex-wrap gap-x-4 gap-y-1">
+      <a className="font-medium text-slate-500 hover:text-slate-700 hover:underline" href={href('/about')} {...ext}>About MeeBI</a>
+      <a className="font-medium text-slate-500 hover:text-slate-700 hover:underline" href={href('/privacy')} {...ext}>Privacy Policy</a>
+      <a className="font-medium text-slate-500 hover:text-slate-700 hover:underline" href={href('/terms')} {...ext}>Terms and Conditions</a>
+    </nav>
   );
 }
 

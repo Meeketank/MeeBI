@@ -102,24 +102,31 @@ function offerWayBack(previous: { id: string; name: string }) {
   }, 9000);
 }
 
+/**
+ * Opens a .meebi workbook (from this device or Google Drive). Resolves with what was opened, or
+ * null when the person cancelled (a password prompt) or the open workbook could not be kept first.
+ */
+export async function openWorkbookFile(file: File): Promise<{ wb: Workbook; encrypted?: boolean } | null> {
+  const s = useStore.getState();
+  const big = file.size > 1_000_000;
+  if (big) { useUi.getState().setLoading({ title: `Opening ${file.name}`, done: 0.1, stage: 'Unpacking the workbook' }); await nextFrame(); }
+  const opened = await readWorkbookFile(file).finally(() => { if (big) useUi.getState().setLoading(null); });
+  if (!opened) return null;
+  const { wb, note } = opened;
+  // code and connections that came with the file stay off until the person trusts it
+  markFromFile(wb);
+  const previous = s.started && s.wb.id !== wb.id ? { id: s.wb.id, name: s.wb.name } : null;
+  if (previous && !(await savedFirst(previous.name, wb.name))) return null;
+  s.openWorkbook(wb, note);
+  if (previous) offerWayBack(previous);
+  if (activeContent(wb).length && useTrust.getState().restricted) s.toast('This workbook has macros, Python, automations or web connections. They stay off until you trust it (see the bar at the top).', 'info', undefined, 9000);
+  return { wb: useStore.getState().wb, encrypted: opened.encrypted };
+}
+
 export async function openFile(file: File) {
   const s = useStore.getState();
   try {
-    if (isWorkbookFile(file.name)) {
-      const big = file.size > 1_000_000;
-      if (big) { useUi.getState().setLoading({ title: `Opening ${file.name}`, done: 0.1, stage: 'Unpacking the workbook' }); await nextFrame(); }
-      const opened = await readWorkbookFile(file).finally(() => { if (big) useUi.getState().setLoading(null); });
-      if (!opened) return;
-      const { wb, note } = opened;
-      // code and connections that came with the file stay off until the person trusts it
-      markFromFile(wb);
-      const previous = s.started && s.wb.id !== wb.id ? { id: s.wb.id, name: s.wb.name } : null;
-      if (previous && !(await savedFirst(previous.name, wb.name))) return;
-      s.openWorkbook(wb, note);
-      if (previous) offerWayBack(previous);
-      if (activeContent(wb).length && useTrust.getState().restricted) s.toast('This workbook has macros, Python, automations or web connections. They stay off until you trust it (see the bar at the top).', 'info', undefined, 9000);
-      return;
-    }
+    if (isWorkbookFile(file.name)) { await openWorkbookFile(file); return; }
     if (isBiFile(file.name)) {
       const ui = useUi.getState();
       ui.setLoading({ title: `Opening ${file.name}`, done: 0.15, stage: 'Reading BI data model, tables and dashboards' });
