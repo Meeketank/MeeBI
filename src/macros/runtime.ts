@@ -160,6 +160,25 @@ function sheetApi(initialName: string) {
     },
     freeze(rows: number, cols = 0) { this.activate(); st().setFreeze(rows, cols); },
     autoFilter() { this.activate(); st().toggleFilter(); },
+    /** Merges a range of cells into one, e.g. sheet.mergeCells("A1:C1"). */
+    mergeCells(a1: string, mode: 'merge' | 'center' | 'across' = 'merge') {
+      tick();
+      const act = st().activeSheetId;
+      st().setActiveSheet(s().id);
+      st().merge(rg(a1), mode);
+      st().setActiveSheet(act);
+    },
+    unmergeCells(a1: string) {
+      tick();
+      const act = st().activeSheetId;
+      st().setActiveSheet(s().id);
+      st().unmerge(rg(a1));
+      st().setActiveSheet(act);
+    },
+    /** Sets the pixel width of one column, by heading or letter, e.g. sheet.setColumnWidth("Sales", 120). */
+    setColumnWidth(column: string, width: number) { tick(); st().setColWidth(s().id, [lettersToCol(this.findColumn(column))], width); },
+    /** Sets the sheet's tab colour (a hex string, or undefined/"" to clear it). */
+    setTabColor(color?: string) { st().setTabColor(s().id, color || undefined); },
     /** Add a chart over the cells, e.g. sheet.addChart("A1:C13", "line", "Sales by month"). Returns its id. */
     addChart(a1: string, type: SheetChartType = 'column', title?: string, at?: { x?: number; y?: number; width?: number; height?: number }): string {
       tick();

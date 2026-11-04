@@ -1802,6 +1802,40 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
       continue;
     }
 
+    // merge / unmerge cells: "merge cells A1 to C1", "merge cells A1:C1", "unmerge cells A1:C1"
+    if ((m = new RegExp(`^merge\\s+(?:the\\s+)?cells?\\s+(?:from\\s+)?${V}\\s*(?:to|through|:)\\s*${V}$`, 'i').exec(c))) {
+      const range = `${val(m[1])}:${val(m[2])}`;
+      steps.push({ say: `Merge cells ${range}`, code: `sheet.mergeCells(${J(range)});` });
+      continue;
+    }
+    if ((m = new RegExp(`^(?:unmerge|split)\\s+(?:the\\s+)?(?:merged\\s+)?cells?\\s+(?:from\\s+)?${V}\\s*(?:to|through|:)\\s*${V}$`, 'i').exec(c))) {
+      const range = `${val(m[1])}:${val(m[2])}`;
+      steps.push({ say: `Unmerge cells ${range}`, code: `sheet.unmergeCells(${J(range)});` });
+      continue;
+    }
+
+    // column width: "set the column width of Sales to 20", "set the width of the Sales column to 20"
+    if ((m = new RegExp(`^(?:set|change)\\s+(?:the\\s+)?column\\s+width\\s+of\\s+(?:the\\s+)?${VV}\\s+to\\s+(\\d+(?:\\.\\d+)?)$`, 'i').exec(c))
+      || (m = new RegExp(`^(?:set|change)\\s+(?:the\\s+)?width\\s+of\\s+(?:the\\s+)?${VV}\\s+column\\s+to\\s+(\\d+(?:\\.\\d+)?)$`, 'i').exec(c))) {
+      const col = val(m[1]), w = +m[2];
+      steps.push({ say: `Set the width of ${col} to ${w}`, code: `sheet.setColumnWidth(${J(col)}, ${w});` });
+      continue;
+    }
+
+    // tab colour: "change the tab color of Orders to red", "remove the tab color"
+    if ((m = new RegExp(`^(?:change|set)\\s+(?:the\\s+)?tab\\s+colou?r(?:\\s+of\\s+(?:the\\s+)?${VV})?\\s+to\\s+${VV}$`, 'i').exec(c))) {
+      const name = m[1] ? sheetExpr(val(m[1])) : null;
+      const colorWord = val(m[2]).toLowerCase().trim();
+      const hex = COLORS[colorWord] ?? (/^#[0-9a-f]{3,8}$/i.test(colorWord) ? colorWord : null);
+      if (!hex) { problems.push(`I don't know the color "${colorWord}". Try a name like red, blue or green, or a hex code like #ff0000.`); continue; }
+      steps.push({ say: `Set the tab colour of ${name ? `"${name}"` : '(this one)'} to ${colorWord}`, code: `${name ? `wb.sheet(${J(name)})` : 'sheet'}.setTabColor(${J(hex)});` });
+      continue;
+    }
+    if (/^(?:clear|remove)\s+(?:the\s+)?tab\s+colou?r$/i.test(c)) {
+      steps.push({ say: 'Clear the tab colour', code: 'sheet.setTabColor();' });
+      continue;
+    }
+
     // format a column: "make created date column date format", "format aging as number with no decimals"
     if ((m = new RegExp(`^(?:make|set|change|convert|turn|format|put)\\s+(?:the\\s+)?(?:column\\s+)?${VV}(?:\\s+column)?\\s+(?:to\\s+|in\\s+|into\\s+|as\\s+)?(?:a\\s+|an\\s+)?(date|number|whole\\s+number|currency|money|percent(?:age)?|text)\\s+(?:format|style|type)$`, 'i').exec(c))) {
       const col = val(m[1]);
