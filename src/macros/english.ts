@@ -1334,8 +1334,11 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
     const shown = raw.replace(/\s+/g, ' ').trim().replace(new RegExp(`${Q}(\\d+)${Q}`, 'g'), (_x, i) => `"${vals[+i]}"`);
     clauseSheet = sheetName;
     let c = raw.replace(/\s+/g, ' ').trim();
-    // a sheet named in passing ("from stock list", "in the stock list sheet", "the stock list rows"): go there first
-    if (!/^(?:go|goto|switch|jump|navigate|open|select|activate)\b/i.test(c) && !/^(?:create|make|add|insert|new)\s+(?:a\s+|an\s+|the\s+|another\s+)?(?:new\s+|blank\s+|empty\s+)?(?:sheet|tab|worksheet)\b/i.test(c)) {
+    // a sheet named in passing ("from stock list", "in the stock list sheet", "the stock list rows"): go there first.
+    // Not for "make a copy of the sheet Orders called Backup": the sheet named there is what gets duplicated,
+    // not somewhere to navigate to first, and pulling it out would leave "called Backup" an orphaned fragment.
+    if (!/^(?:go|goto|switch|jump|navigate|open|select|activate)\b/i.test(c) && !/^(?:create|make|add|insert|new)\s+(?:a\s+|an\s+|the\s+|another\s+)?(?:new\s+|blank\s+|empty\s+)?(?:sheet|tab|worksheet)\b/i.test(c)
+      && !/^(?:duplicate|clone)\b|^(?:make\s+(?:a\s+)?copy\s+of|copy)\b.*\b(?:sheet|tab)\b/i.test(c)) {
       const before = c, beforeSheet = sheetName, beforeSteps = steps.length;
       c = c.replace(new RegExp(`${Q}(\\d+)${Q}`, 'g'), (x, i) => (isSheet(vals[+i]) ? vals[+i] : x));
       for (const n of [...sheetNames].sort((a, b) => b.length - a.length)) {
