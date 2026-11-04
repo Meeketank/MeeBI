@@ -77,6 +77,13 @@ describe('Ask: sheet-edit commands', () => {
     expect(r.points).toEqual(['Step 1: Duplicate sheet "Orders" as "Backup"']);
   });
 
+  it('"make a copy of the sheet Orders called Backup" also names the source sheet (previously misread as a navigate + stray fragment)', () => {
+    load();
+    const r = converse('make a copy of the sheet Orders called Backup', st().model, {})!;
+    expect(r.macro).toBeTruthy();
+    expect(r.points).toEqual(['Step 1: Duplicate sheet "Orders" as "Backup"']);
+  });
+
   it('running the duplicate-sheet macro actually copies the sheet, data included, under the new name', async () => {
     load();
     const sheetNames = st().wb.sheets.map(s => s.name);
