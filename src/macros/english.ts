@@ -1794,6 +1794,11 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
       steps.push({ say: col ? 'Freeze the first column' : 'Freeze the top row', code: col ? 'sheet.freeze(0, 1);' : 'sheet.freeze(1);' });
       continue;
     }
+    // unfreeze
+    if (/^(?:unfreeze|un-freeze)(?:\s+(?:the\s+)?(?:top\s+row|header(?:s|\s+row)?|heading(?:s|\s+row)?|first\s+row|first\s+column|panes?|sheet|tab|worksheet))?$/i.test(c)) {
+      steps.push({ say: 'Unfreeze panes', code: 'sheet.freeze(0, 0);' });
+      continue;
+    }
 
     // format a column: "make created date column date format", "format aging as number with no decimals"
     if ((m = new RegExp(`^(?:make|set|change|convert|turn|format|put)\\s+(?:the\\s+)?(?:column\\s+)?${VV}(?:\\s+column)?\\s+(?:to\\s+|in\\s+|into\\s+|as\\s+)?(?:a\\s+|an\\s+)?(date|number|whole\\s+number|currency|money|percent(?:age)?|text)\\s+(?:format|style|type)$`, 'i').exec(c))) {

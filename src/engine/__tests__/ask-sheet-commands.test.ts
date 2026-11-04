@@ -34,6 +34,27 @@ describe('Ask: sheet-edit commands', () => {
     expect(r.text).not.toMatch(/I did not use the word/);
   });
 
+  it('"unfreeze the sheet" gives only the unfreeze step (previously read as a data question)', () => {
+    load();
+    const r = converse('unfreeze the sheet', st().model, {})!;
+    expect(r.macro).toBeTruthy();
+    expect(r.points).toEqual(['Step 1: Unfreeze panes']);
+  });
+
+  it('"unfreeze" on its own also works', () => {
+    load();
+    const r = converse('unfreeze', st().model, {})!;
+    expect(r.macro).toBeTruthy();
+    expect(r.points).toEqual(['Step 1: Unfreeze panes']);
+  });
+
+  it('"bold the header row" gives only the macro step (previously read as a data question)', () => {
+    load();
+    const r = converse('bold the header row', st().model, {})!;
+    expect(r.macro).toBeTruthy();
+    expect(r.points).toEqual(['Step 1: Make the heading row bold']);
+  });
+
   it('"lock the header row in place" also reaches the macro translator', () => {
     load();
     const r = converse('lock the header row in place', st().model, {})!;
@@ -169,6 +190,19 @@ describe('Ask: sheet-edit commands', () => {
     expect(res.ok).toBe(true);
     const names = st().wb.sheets.map(s => s.name);
     expect(names[names.length - 1]).toBe('Orders');
+  });
+
+  it('running the freeze/unfreeze macros actually sets and clears the freeze pane', async () => {
+    load();
+    const sheetNames = st().wb.sheets.map(s => s.name);
+    const prog = translateEnglish('freeze the top row', sheetNames, () => ['OrderID', 'Segment', 'Sales'], () => ({}));
+    const res = await runMacro({ name: 'test', code: prog.code }, { typed: true });
+    expect(res.ok).toBe(true);
+    expect(st().wb.sheets[0].freeze).toEqual({ rows: 1, cols: 0 });
+    const prog2 = translateEnglish('unfreeze', sheetNames, () => ['OrderID', 'Segment', 'Sales'], () => ({}));
+    const res2 = await runMacro({ name: 'test2', code: prog2.code }, { typed: true });
+    expect(res2.ok).toBe(true);
+    expect(st().wb.sheets[0].freeze).toEqual({ rows: 0, cols: 0 });
   });
 
   it('running the protect/unprotect macros actually locks and unlocks the sheet', async () => {
