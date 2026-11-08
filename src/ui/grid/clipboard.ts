@@ -1,6 +1,6 @@
 import { useStore } from '../../store/store';
 import { formatValue } from '../../engine/format';
-import { getStyle, usedExtent } from '../../engine/workbook';
+import { getStyle, copyArea } from '../../engine/workbook';
 import { bigBridge } from '../../store/bigBridge';
 
 let last = '';
@@ -11,8 +11,8 @@ export function selectionTsv(): string {
   const s = useStore.getState();
   const sheet = s.wb.sheets.find(x => x.id === s.activeSheetId)!;
   const rg = s.selectedRange();
-  const ext = usedExtent(sheet);
-  const r2 = Math.min(rg.r2, Math.max(rg.r1, ext.rows - 1)), c2 = Math.min(rg.c2, Math.max(rg.c1, ext.cols - 1));
+  const { r2, c2, ok } = copyArea(sheet, rg);
+  if (!ok) return '';
   const lines: string[] = [];
   for (let r = rg.r1; r <= r2; r++) {
     const cells: string[] = [];

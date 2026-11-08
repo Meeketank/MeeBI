@@ -7,7 +7,7 @@ import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { Grid } from './Grid';
 import { gridViewport } from './objectPanes';
-import { HEADER_H, HEADER_W } from './geometry';
+import { HEADER_H, rowHeaderWidth } from './geometry';
 import { DEFAULT_COL_WIDTH, DEFAULT_ROW_HEIGHT } from '../../engine/workbook';
 import type { Table } from '../../engine/types';
 import { BigTableView } from '../data/BigTableView';
@@ -109,7 +109,7 @@ export function toggleSplit() {
   const a = s.selections[sid]?.anchor ?? { r: 0, c: 0 };
   const sheet = s.wb.sheets.find(x => x.id === sid)!;
   const z = ui.zoom;
-  let px = HEADER_W * Math.max(1, z * 0.9), py = HEADER_H;
+  let px = rowHeaderWidth(sheet.rowCount, z), py = HEADER_H;
   for (let c = 0; c < a.c; c++) px += (sheet.hiddenCols[c] ? 0 : sheet.colWidths[c] ?? DEFAULT_COL_WIDTH) * z;
   for (let r = 0; r < a.r; r++) py += (sheet.hiddenRows[r] ? 0 : sheet.rowHeights[r] ?? DEFAULT_ROW_HEIGHT) * z;
   px -= gridViewport.x * z; py -= gridViewport.y * z;

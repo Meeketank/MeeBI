@@ -1,6 +1,7 @@
-// Google sign-in with the Google Identity Services token flow. The access token lives only in this
-// module's memory: it is never written to localStorage, IndexedDB, a cookie or a workbook file, so
-// a reload or a closed tab always means connecting again.
+// Google sign-in with the Google Identity Services token flow. The short-lived access token (about an
+// hour, and only for the Drive files MeeBI opens or creates) is kept in this browser's storage until
+// it runs out, so reloading the page or opening MeeBI again does not ask you to sign in again. It is
+// never written into a workbook file. Disconnecting revokes it and removes it.
 
 import { GIS_SRC, GOOGLE_SCOPES, readGoogleConfig } from './config';
 import { loadScript } from './loader';
@@ -53,7 +54,19 @@ export interface Gis {
 
 export interface AccessToken { value: string; expiresAt: number; scope: string }
 
-export interface AuthDeps { clientId: () => string | undefined; loadGis: () => Promise<Gis>; now: () => number }
+export interface AuthDeps { clientId: () => string | undefined; loadGis: () => Promise<Gis>; now: () => number; store?: SessionStore }
+
+/** Where the session is kept between visits (localStorage on the website). */
+export interface SessionStore { read(): string | null; write(v: string | null): void }
+
+const SESSION_KEY = 'meebi.googleSession';
+const localSession: SessionStore = {
+  read: () => { try { return localStorage.getItem(SESSION_KEY); } catch { return null; } },
+  write: v => { try { if (v === null) localStorage.removeItem(SESSION_KEY); else localStorage.setItem(SESSION_KEY, v); } catch { /* storage blocked: sign-in lasts this visit */ } },
+};
+
+/** What is kept of a sign-in: the token and when it runs out, and whose account it is. */
+export interface SavedSession { token?: AccessToken; email?: string; name?: string; picture?: string }
 
 const defaultDeps: AuthDeps = {
   clientId: () => readGoogleConfig()?.clientId,
@@ -64,6 +77,7 @@ const defaultDeps: AuthDeps = {
     return g;
   },
   now: () => Date.now(),
+  store: localSession,
 };
 
 /** A token this close to expiry is treated as expired, so a save never starts with one about to lapse. */
@@ -72,7 +86,11 @@ const EARLY_MS = 60_000;
 export function createGoogleAuth(deps: AuthDeps = defaultDeps) {
   let gis: Gis | null = null;
   let client: TokenClient | null = null;
-  let token: AccessToken | null = null;
+  const store = deps.store;
+  const readSaved = (): SavedSession => { try { return JSON.parse(store?.read() ?? '{}') as SavedSession; } catch { return {}; } };
+  const writeSaved = (p: SavedSession | null) => store?.write(p ? JSON.stringify(p) : null);
+  // a sign-in from an earlier visit that has not run out yet
+  let token: AccessToken | null = (() => { const t = readSaved().token; return t && t.value && t.expiresAt - EARLY_MS > deps.now() ? t : null; })();
   let waiting: { resolve: (t: AccessToken) => void; reject: (e: Error) => void } | null = null;
 
   const settle = (fn: (w: NonNullable<typeof waiting>) => void) => { const w = waiting; waiting = null; if (w) fn(w); };
@@ -92,6 +110,7 @@ export function createGoogleAuth(deps: AuthDeps = defaultDeps) {
         if (r.error || !r.access_token) { settle(w => w.reject(authErrorFrom(r))); return; }
         if (!gis!.accounts.oauth2.hasGrantedAllScopes(r, DRIVE_SCOPE)) { settle(w => w.reject(new GoogleAuthError('scope_denied'))); return; }
         token = { value: r.access_token, expiresAt: deps.now() + Number(r.expires_in ?? 3599) * 1000, scope: r.scope ?? '' };
+        writeSaved({ ...readSaved(), token });
         const t = token;
         settle(w => w.resolve(t));
       },
@@ -118,13 +137,20 @@ export function createGoogleAuth(deps: AuthDeps = defaultDeps) {
       return token.value;
     },
     hasToken(): boolean { return !!token && token.expiresAt - EARLY_MS > deps.now(); },
-    /** Forget the token (Drive answered 401, for example). */
-    drop() { token = null; },
+    /** Forget the token (Drive answered 401, for example). Who was signed in is still remembered, to sign in again quietly. */
+    drop() { token = null; const p = readSaved(); delete p.token; writeSaved(p); },
+    /** The account signed in on an earlier visit (kept so it can sign in again without asking which account). */
+    savedAccount(): Omit<SavedSession, 'token'> | null { const { token: _t, ...rest } = readSaved(); void _t; return rest.email ? rest : null; },
+    rememberAccount(a: { email?: string; name?: string; picture?: string }) { writeSaved({ ...readSaved(), email: a.email, name: a.name, picture: a.picture }); },
+    /** When the current token runs out (0 when there is none). */
+    expiresAt(): number { return token?.expiresAt ?? 0; },
     /** Disconnect: tells Google to revoke MeeBI's access, then forgets the token. */
     async revoke(): Promise<void> {
       const t = token?.value;
       token = null;
-      if (!t || !gis) return;
+      writeSaved(null);
+      if (!t) return;
+      if (!gis) { try { gis = await deps.loadGis(); } catch { return; } }
       await new Promise<void>(res => { try { gis!.accounts.oauth2.revoke(t, () => res()); } catch { res(); } setTimeout(res, 5000); });
     },
   };

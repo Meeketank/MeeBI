@@ -20,3 +20,34 @@ pub fn native_info() -> serde_json::Value {
         "features": ["db", "http", "folder"],
     })
 }
+
+/// Opens a web, email or phone link with the program Windows has for it (the mail app for
+/// `mailto:`), the way a browser would. The page can't do this itself: a `mailto:` link inside the
+/// app's window goes nowhere. Anything other than http, https, mailto and tel is refused.
+#[tauri::command]
+pub fn open_external(url: String) -> Result<(), String> {
+    let lower = url.trim_start().to_ascii_lowercase();
+    let allowed = ["http://", "https://", "mailto:", "tel:"].iter().any(|p| lower.starts_with(p));
+    if !allowed || url.chars().any(|c| c.is_control()) {
+        return Err("Only web, email and phone links can be opened.".into());
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        std::process::Command::new("rundll32")
+            .args(["url.dll,FileProtocolHandler", &url])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| format!("Could not open the link: {e}"))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open").arg(&url).spawn().map(|_| ()).map_err(|e| format!("Could not open the link: {e}"))
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open").arg(&url).spawn().map(|_| ()).map_err(|e| format!("Could not open the link: {e}"))
+    }
+}

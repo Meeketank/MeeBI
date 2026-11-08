@@ -5,7 +5,7 @@
 
 import type { Workbook, Sheet, Raw, CellStyle, Range, Table, CondFormat, AutoFilter, DataValidation } from './types';
 import { FILE_VERSION } from './types';
-import { cellKey, parseKey, newId, colToLetters, quoteSheetName } from './address';
+import { cellKey, parseKey, newId, colToLetters, quoteSheetName, SHEET_ROWS, SHEET_COLS, pastSheetEnd } from './address';
 import { mapRefs, isFormula, shiftFormula, tokenize, structToString, type RefInfo, type RefPart } from './formula/parser';
 import { compareValues } from './values';
 import { formatValue, isDateFormat } from './format';
@@ -64,10 +64,82 @@ export function maxCols(rows: Raw[][]): number {
 }
 
 /** Used extent (last non-empty row/col + 1). */
+/** Indexes of an array's filled slots, in order. A sheet row or row list can be sparse
+ * (a value typed at row 1,000,000,000 or column ABCD): those are walked by their keys,
+ * so the empty gap before them costs nothing. */
+/** Copy holds at most this many cells (a selection running to row 1,000,000,000 would not fit in memory). */
+export const COPY_MAX_CELLS = 5_000_000;
+export const COPY_TOO_BIG = `That selection is too big to copy (over ${COPY_MAX_CELLS.toLocaleString('en-US')} cells). Select a smaller range, or use File > Export.`;
+/** The part of a range that has cells in it, and whether it is small enough to copy. */
+export function copyArea(sheet: Sheet, range: Range): { r2: number; c2: number; ok: boolean } {
+  const ext = usedExtent(sheet);
+  const r2 = Math.min(range.r2, Math.max(range.r1, ext.rows - 1)), c2 = Math.min(range.c2, Math.max(range.c1, ext.cols - 1));
+  return { r2, c2, ok: (r2 - range.r1 + 1) * (c2 - range.c1 + 1) <= COPY_MAX_CELLS };
+}
+
+/** The nearest cell with something typed in it from (r, c) on, one step at a time along (dr, dc),
+ * found by its stored cells so a gap of a billion empty rows costs no more than a short one. */
+export function nextFilled(sheet: Sheet, r: number, c: number, dr: number, dc: number): { r: number; c: number } | null {
+  const filled = (v: unknown) => v !== undefined && v !== null && v !== '';
+  let best = -1;
+  if (dc === 0) {
+    eachIndex(sheet.rows, (row, i) => {
+      if (dr > 0 ? i < r : i > r) return dr > 0 ? undefined : false;
+      if (!filled(row[c])) return;
+      best = i;
+      if (dr > 0) return false;
+    });
+    return best < 0 ? null : { r: best, c };
+  }
+  eachIndex(sheet.rows[r], (v, i) => {
+    if (dc > 0 ? i < c : i > c) return dc > 0 ? undefined : false;
+    if (!filled(v)) return;
+    best = i;
+    if (dc > 0) return false;
+  });
+  return best < 0 ? null : { r, c: best };
+}
+
+export function eachIndex<T>(arr: readonly (T | undefined)[] | undefined, fn: (v: T, i: number) => void | boolean): void {
+  if (!arr) return;
+  const n = arr.length;
+  if (n > SPARSE_WALK && looksSparse(arr)) {
+    for (const k in arr) {
+      const i = +k;
+      if (!(i >= 0 && i < n)) continue;
+      const v = arr[i];
+      if (v !== undefined && fn(v as T, i) === false) return;
+    }
+    return;
+  }
+  for (let i = 0; i < n; i++) {
+    const v = arr[i];
+    if (v !== undefined && fn(v as T, i) === false) return;
+  }
+}
+/** Mostly empty slots? Checked at 64 evenly spaced places, so it costs nothing on a full list. */
+function looksSparse(arr: readonly unknown[]): boolean {
+  const n = arr.length, step = Math.floor(n / 64);
+  let filled = 0;
+  for (let i = 0; i < 64; i++) if (arr[i * step] !== undefined) filled++;
+  return filled < 16;
+}
+/** Arrays longer than this are walked by key (see eachIndex). */
+export const SPARSE_WALK = 100_000;
+
+/** A shallow copy of a sheet's row list (or one row) that stays fast when it is sparse:
+ * Array.slice walks every empty slot, which froze the app after a value at row 1,000,000,000. */
+export function copyRows<T>(arr: T[]): T[] {
+  if (arr.length <= SPARSE_WALK || !looksSparse(arr)) return arr.slice();
+  const out: T[] = [];
+  eachIndex(arr, (v, i) => { out[i] = v as T; });
+  out.length = arr.length;
+  return out;
+}
+
 export function usedExtent(sheet: Sheet): { rows: number; cols: number } {
   let rows = 0, cols = 0;
-  sheet.rows.forEach((row, r) => {
-    if (!row) return;
+  eachIndex(sheet.rows, (row, r) => {
     for (let c = row.length - 1; c >= 0; c--) {
       const v = row[c];
       if (v !== null && v !== undefined && v !== '') { rows = r + 1; if (c + 1 > cols) cols = c + 1; break; }
@@ -88,26 +160,33 @@ export function getStyle(s: Sheet, r: number, c: number): CellStyle | undefined 
 
 export interface CellUpdate { r: number; c: number; v: Raw }
 
+/** Rows longer than this stay sparse (holes are not filled with nulls). */
+export const DENSE_ROW_LIMIT = 20_000;
+
 export function setCells(sheet: Sheet, updates: CellUpdate[]): Sheet {
+  // nothing is written past the end of the grid (row 10,000,000, column XFD)
+  if (updates.some(u => pastSheetEnd(u.r, u.c))) updates = updates.filter(u => !pastSheetEnd(u.r, u.c));
   if (!updates.length) return sheet;
-  const rows = sheet.rows.slice();
+  const rows = copyRows(sheet.rows);
   const touched = new Set<number>();
   let maxR = sheet.rowCount, maxC = sheet.colCount;
   for (const { r, c, v } of updates) {
     if (!touched.has(r)) {
-      rows[r] = rows[r] ? rows[r].slice() : [];
+      rows[r] = rows[r] ? copyRows(rows[r]) : [];
       touched.add(r);
     }
     const val = v === '' || v === undefined ? null : v;
     rows[r][c] = val;
-    if (r + 20 > maxR) maxR = r + 50;
-    if (c + 3 > maxC) maxC = c + 5;
+    if (r + 20 > maxR) maxR = Math.max(maxR, Math.min(r + 50, SHEET_ROWS));
+    if (c + 3 > maxC) maxC = Math.max(maxC, Math.min(c + 5, SHEET_COLS));
   }
   // fill holes in touched rows so sparse arrays behave predictably, and trim trailing nulls
   for (const r of touched) {
     const row = rows[r];
     if (!row) continue;
-    for (let i = 0; i < row.length; i++) if (row[i] === undefined) row[i] = null;
+    // a value typed far to the right (column ABCD) leaves a huge gap: keep that row sparse,
+    // filling millions of holes froze the app and ran out of memory
+    if (row.length <= DENSE_ROW_LIMIT) for (let i = 0; i < row.length; i++) if (row[i] === undefined) row[i] = null;
     let end = row.length;
     while (end > 0 && (row[end - 1] === null || row[end - 1] === undefined)) end--;
     row.length = end;
@@ -241,7 +320,8 @@ export function remapSheetRefs(wb: Workbook, renames: Map<string, string>): Work
   if (!low.size) return wb;
   return mapAllFormulas(wb, f => mapRefs(f, ref => {
     const to = ref.sheet ? low.get(ref.sheet.toLowerCase()) : undefined;
-    return to ? { ...ref, sheet: to } : ref;
+    const last = ref.sheetTo ? low.get(ref.sheetTo.toLowerCase()) : undefined;
+    return to || last ? { ...ref, ...(to ? { sheet: to } : {}), ...(last ? { sheetTo: last } : {}) } : ref;
   }));
 }
 
@@ -251,7 +331,10 @@ export function renameSheet(wb: Workbook, sid: string, newName: string): Workboo
   const name = uniqueName(sanitizeSheetName(newName), wb.sheets.filter(s => s.id !== sid).map(s => s.name));
   const old = sheet.name.toLowerCase();
   let next: Workbook = { ...wb, sheets: wb.sheets.map(s => (s.id === sid ? { ...s, name } : s)) };
-  next = mapAllFormulas(next, f => mapRefs(f, ref => (ref.sheet?.toLowerCase() === old ? { ...ref, sheet: name } : ref)));
+  next = mapAllFormulas(next, f => mapRefs(f, ref => {
+    const a = ref.sheet?.toLowerCase() === old, b = ref.sheetTo?.toLowerCase() === old;
+    return a || b ? { ...ref, ...(a ? { sheet: name } : {}), ...(b ? { sheetTo: name } : {}) } : ref;
+  }));
   // automations name their sheets: they follow the rename rather than stop finding the sheet
   if (next.automations?.length) next = { ...next, automations: renameInAutomations(next.automations, old, name) };
   return next;
@@ -286,7 +369,7 @@ export function deleteSheet(wb: Workbook, sid: string): Workbook {
     relationships: wb.relationships.filter(r => !removedTables.has(r.fromTable) && !removedTables.has(r.toTable)),
     pivots: wb.pivots.filter(p => !removedTables.has(p.tableId)),
   };
-  next = mapAllFormulas(next, f => mapRefs(f, ref => (ref.sheet?.toLowerCase() === old ? null : ref)));
+  next = mapAllFormulas(next, f => mapRefs(f, ref => (ref.sheet?.toLowerCase() === old || ref.sheetTo?.toLowerCase() === old ? null : ref)));
   return next;
 }
 

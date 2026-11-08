@@ -20,7 +20,7 @@ import { Modal, Btn, Field, Select, TextInput } from '../common';
 
 export function SmartArtBody({ o, w, h, zoom, editing, onDone }: { o: SheetObject; w: number; h: number; zoom: number; editing: boolean; onDone: (text: string) => void }) {
   const ref = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => { if (editing) ref.current?.focus(); }, [editing]);
+  useEffect(() => { if (editing) ref.current?.focus({ preventScroll: true }); }, [editing]);
   const items = useMemo(() => parseSmartArtText(o.text ?? ''), [o.text]);
   const { nodes, links } = useMemo(() => layoutSmartArt(o.layout ?? 'list', items, w / zoom, h / zoom), [o.layout, items, w, h, zoom]);
   const base = o.fill ?? '#4472c4';

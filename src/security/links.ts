@@ -23,10 +23,38 @@ export function safeExternalUrl(raw: string | null | undefined): string | null {
   return url.href;
 }
 
+const inDesktopApp = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+
+/**
+ * Hand a checked link to the system: the browser opens web links in a new tab and mailto: in the
+ * mail app. Inside the desktop app the window can't do either (a mailto: link there goes nowhere),
+ * so the app's native open_external command passes it to Windows instead.
+ */
+export function launchUrl(url: string): void {
+  if (inDesktopApp()) {
+    void import('@tauri-apps/api/core')
+      .then(({ invoke }) => invoke('open_external', { url }))
+      .catch(() => { window.open(url, '_blank', 'noopener,noreferrer'); });
+    return;
+  }
+  if (/^(mailto|tel):/i.test(url)) {
+    // a hidden link click hands the address to the mail (or phone) app without leaving MeeBI
+    const a = document.createElement('a');
+    a.href = url;
+    a.rel = 'noopener noreferrer';
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    return;
+  }
+  window.open(url, '_blank', 'noopener,noreferrer');
+}
+
 /** Open a workbook link in a new tab, without giving the page access back to MeeBI. False when refused. */
 export function openExternal(raw: string | null | undefined): boolean {
   const url = safeExternalUrl(raw);
   if (!url) return false;
-  window.open(url, '_blank', 'noopener,noreferrer');
+  launchUrl(url);
   return true;
 }

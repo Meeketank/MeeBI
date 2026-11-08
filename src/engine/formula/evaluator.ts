@@ -1,8 +1,18 @@
 import { CellError, isError, type Range, type Value, type Scalar, type ErrorCode } from '../types';
 import { compareValues, toNumber, toText } from '../values';
 import type { Node, StructInfo, RefInfo } from './parser';
-import { MAX_COLS, MAX_ROWS } from '../address';
+import { MAX_COLS, MAX_ROWS, parseA1 } from '../address';
 import { isCurrencyName } from '../currency';
+
+const SKIPS_EMPTY = new Set(['SUM', 'COUNT', 'COUNTA', 'AVERAGE', 'AVERAGEA', 'MAX', 'MIN', 'MAXA', 'MINA', 'PRODUCT', 'SUMSQ', 'STDEV', 'STDEV.S', 'STDEV.P', 'STDEVA', 'VAR', 'VAR.S', 'VAR.P', 'VARA', 'MEDIAN']);
+
+/** The cell a name like AHAJAK272891 stands for, when it is inside the grid. */
+function farCellName(name: string): Range | null {
+  if (!/^[A-Za-z]{4,7}[1-9]\d*$/.test(name)) return null;
+  const a = parseA1(name);
+  if (!a || a.r >= MAX_ROWS || a.c >= MAX_COLS) return null;
+  return { r1: a.r, c1: a.c, r2: a.r, c2: a.c };
+}
 
 /** A 2-D block of values (a range or an array result). */
 export class Matrix {
@@ -25,8 +35,12 @@ export interface EvalContext {
   col: number;
   /** Values of a range; sheet is the name as written (undefined = current). */
   range(sheet: string | undefined, range: Range): Matrix;
+  /** Only the filled cells of a big range, as one column (null: read the range whole). */
+  filled?(sheet: string | undefined, range: Range): Matrix | null;
   struct(st: StructInfo): Result;
   name(name: string): Result;
+  /** The sheets of a 3-D reference, first to last in tab order (null when either is missing). */
+  sheetsBetween?(from: string, to: string): string[] | null;
   /** Used by INDIRECT / OFFSET: returns the used extent to clip whole-column refs. */
   usedExtent?(sheet: string | undefined): { rows: number; cols: number };
   /** The range a dynamic array in (r, c) spills into (for A1#); null when nothing spills there. */
@@ -189,6 +203,15 @@ export function evaluate(node: Node, ctx: EvalContext, fns: FunctionRegistry): R
         return ctx.range(node.ref.sheet, at);
       }
       const range = refToRange(node.ref, ctx);
+      if (node.ref.sheetTo !== undefined) {
+        // 3-D: the same cells on each sheet from the first to the last, one under the other, so
+        // SUM, COUNT, AVERAGE, MAX and MIN take them all in
+        const names = ctx.sheetsBetween?.(node.ref.sheet!, node.ref.sheetTo);
+        if (!names) return err('#REF!', `No sheets from ${node.ref.sheet} to ${node.ref.sheetTo}`);
+        const rows: Value[][] = [];
+        for (const nm of names) for (const row of ctx.range(nm, range).rows) rows.push(row);
+        return new Matrix(rows);
+      }
       return ctx.range(node.ref.sheet, range);
     }
     case 'struct': return ctx.struct(node.st);
@@ -199,6 +222,9 @@ export function evaluate(node: Node, ctx: EvalContext, fns: FunctionRegistry): R
         if (fns.get(node.v.toUpperCase())) return new Lambda([], { k: 'empty' }, ctx, node.v.toUpperCase()) as unknown as Result;
         // Recognize unquoted currency names in formulas: e.g. EXCHANGERATE(Rupee, Dollar) or EXCHANGERATE(c1, dollar, ruppee)
         if (isCurrencyName(node.v)) return node.v;
+        // a far cell such as AHAJAK272891 (four or more letters) reads as a name when no name has it
+        const far = farCellName(node.v);
+        if (far) return ctx.range(undefined, far);
       }
       return r;
     }
@@ -254,6 +280,14 @@ export function evaluate(node: Node, ctx: EvalContext, fns: FunctionRegistry): R
         return err('#NAME?', `Unknown function ${node.name}`);
       }
       try {
+        if (ctx.filled && SKIPS_EMPTY.has(node.name)) {
+          // these skip empty cells, so a huge sparse range reads just its filled cells
+          const evFilled = (n: Node): Result => {
+            if (n.k !== 'ref' || n.ref.spill || n.ref.sheetTo !== undefined) return ev(n);
+            return ctx.filled!(n.ref.sheet, refToRange(n.ref, ctx)) ?? ev(n);
+          };
+          return f(node.args, evFilled, ctx);
+        }
         return f(node.args, ev, ctx);
       } catch (e) {
         if (e instanceof CellError) return e;

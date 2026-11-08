@@ -7,6 +7,7 @@ import { useStore } from './store/store';
 import { useUi } from './store/ui';
 import { TopBar } from './ui/shell/TopBar';
 import { NavRail, Toasts, DropZone, StartScreen } from './ui/shell/Shell';
+import { DriveRevokedNotice } from './ui/drive/DrivePanel';
 import { Ribbon } from './ui/grid/Ribbon';
 import { FormulaBar } from './ui/grid/FormulaBar';
 import { SplitGrid } from './ui/grid/SplitGrid';
@@ -236,6 +237,7 @@ export default function App() {
     <DropZone>
       {started ? <Workspace /> : <StartScreen />}
       <Toasts />
+      <DriveRevokedNotice />
       <OfflineAiSetup />
       <OfflineSafety />
       <AskHost />

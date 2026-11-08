@@ -3,14 +3,16 @@
 // renders in the desktop app, where Google sign-in is not available.
 
 import { useEffect, useState, type ReactNode } from 'react';
-import { Cloud, CloudOff, UploadCloud, Users, UserPlus, LogOut, RefreshCw, Copy, ExternalLink, Loader2, Eye, Pencil, Trash2, AlertCircle, FolderOpen } from 'lucide-react';
+import { Cloud, CloudOff, UploadCloud, Users, UserPlus, LogOut, RefreshCw, Copy, ExternalLink, Loader2, Eye, Pencil, Trash2, AlertCircle, FolderOpen, Lock } from 'lucide-react';
 import { Btn, Modal, cx } from '../common';
 import { useStore } from '../../store/store';
 import {
   useDrive, connectDrive, disconnectDrive, openFromDrive, saveToDrive, saveAsNewOnDrive, resolveConflict, setLiveSync,
-  openCollab, shareWith, changeRole, removeAccess, inviteLink, dismissInvite, hasUnsyncedEdits, relinkAvailable, type DriveState,
+  openCollab, shareWith, changeRole, removeAccess, inviteLink, dismissInvite, hasUnsyncedEdits, relinkAvailable, dismissRevoked, accessRevokedMessage, type DriveState,
 } from '../../store/drive';
 import { driveAvailable } from '../../cloud/google/config';
+import { registerCloudService } from '../../cloud/services';
+import { isDesktop } from '../../desktop';
 import { looksLikeEmail, type DrivePermission } from '../../cloud/google/driveApi';
 
 const GoogleMark = () => (
@@ -46,7 +48,7 @@ export function DriveHomeCard() {
           <h2 id="drive-home-title" className="flex items-center gap-2 text-sm font-semibold text-slate-800"><GoogleMark />Google Drive</h2>
           {connected && <Account d={d} />}
         </div>
-        <p className="mt-1 text-xs text-slate-500">Open and save .meebi workbooks in your Drive. MeeBI only sees files you pick or create with it, and your Google sign-in is kept in memory only.</p>
+        <p className="mt-1 text-xs text-slate-500">Open and save .meebi workbooks in your Drive. MeeBI only sees files you pick or create with it. You stay signed in on this browser until you disconnect.</p>
         <div className="mt-3 flex flex-wrap gap-2" aria-busy={working}>
           {!connected && (
             <Btn variant="primary" size="sm" onClick={() => { void connectDrive(); }} disabled={d.status === 'connecting'}>
@@ -78,7 +80,7 @@ export function DriveHomeCard() {
           </>
         ) : (
           <>
-            <p className="mt-1 text-xs text-slate-600">Share a Drive workbook with someone by email, choose <b>View only</b> or <b>View and edit</b>, and work on it at the same time. Each person signs in with their own Google account; edits sync every few seconds.</p>
+            <p className="mt-1 text-xs text-slate-600">Share a Drive workbook with someone by email, choose <b>View only</b> or <b>View and edit</b>, and work on it at the same time. Each person signs in with their own Google account; edits show up for the others within a couple of seconds.</p>
             <div className="mt-3 flex flex-wrap gap-2">
               <Btn size="sm" onClick={() => { void openFromDrive(); }} disabled={working}><Users aria-hidden className="h-3.5 w-3.5" />Open a shared workbook</Btn>
             </div>
@@ -90,19 +92,28 @@ export function DriveHomeCard() {
   );
 }
 
-/** File menu entries for Drive (web only). */
-export function driveMenuItems(): { label: string; icon: ReactNode; onClick: () => void }[] {
-  if (!driveAvailable()) return [];
-  const d = useDrive.getState();
-  const wbId = useStore.getState().wb.id;
-  const linked = d.link?.wbId === wbId;
-  return [
-    { label: 'Open from Google Drive…', icon: <GoogleMark />, onClick: () => { void openFromDrive(); } },
-    ...(linked ? [{ label: 'Save to Google Drive', icon: <UploadCloud className="h-4 w-4 text-blue-600" />, onClick: () => { void saveToDrive(); } }] : []),
-    { label: linked ? 'Save to Google Drive as a new file…' : 'Save to Google Drive…', icon: <UploadCloud className="h-4 w-4" />, onClick: () => { void saveAsNewOnDrive(); } },
-    { label: 'Collab and work (share)…', icon: <Users className="h-4 w-4 text-violet-600" />, onClick: () => openCollab() },
-  ];
-}
+/** The File menu's "Google services" section: Open and Save submenus, then sharing. */
+registerCloudService({
+  id: 'google',
+  title: 'Google services',
+  icon: <GoogleMark />,
+  available: driveAvailable,
+  unavailableReason: isDesktop()
+    ? 'Google services work in MeeBI on the web. Google sign-in does not accept the desktop app yet.'
+    : 'Google services are not set up on this site (no Google client ID).',
+  open: () => [
+    { label: 'Open from Google Drive…', icon: <FolderOpen className="h-4 w-4" />, onClick: () => { void openFromDrive(); } },
+    { label: 'Open a workbook shared with me…', icon: <Users className="h-4 w-4 text-violet-600" />, onClick: () => { void openFromDrive(); } },
+  ],
+  save: () => {
+    const linked = useDrive.getState().link?.wbId === useStore.getState().wb.id;
+    return [
+      ...(linked ? [{ label: 'Save to Google Drive', icon: <UploadCloud className="h-4 w-4 text-blue-600" />, onClick: () => { void saveToDrive(); } }] : []),
+      { label: linked ? 'Save to Google Drive as a new file…' : 'Save to Google Drive…', icon: <UploadCloud className="h-4 w-4" />, onClick: () => { void saveAsNewOnDrive(); } },
+    ];
+  },
+  more: () => [{ label: 'Collab and work (share)…', icon: <Users className="h-4 w-4 text-violet-600" />, onClick: () => openCollab() }],
+});
 
 /** Workbook bar: where the Drive copy stands, who else is here, and the dialogs. */
 export function DriveStatusChip() {
@@ -117,13 +128,15 @@ export function DriveStatusChip() {
   const remembered = !linked && relinkAvailable(wbId);
   let label: string, icon: ReactNode, tone = 'text-slate-600';
   if (!linked && !remembered) return <>{d.collabOpen && <CollabDialog />}</>;
-  if (d.status === 'expired' || (remembered && d.status !== 'connected')) { label = 'Reconnect Drive'; icon = <CloudOff aria-hidden className="h-3.5 w-3.5" />; tone = 'text-amber-700'; }
+  // a dropped connection or a run-out sign-in is picked up again by itself (see store/drive.ts)
+  if (d.reconnecting || (d.status === 'expired' && d.account) || d.status === 'connecting') { label = 'Reconnecting…'; icon = <Loader2 aria-hidden className="h-3.5 w-3.5 animate-spin" />; tone = 'text-slate-500'; }
+  else if (d.status === 'expired' || (remembered && d.status !== 'connected')) { label = 'Reconnect Drive'; icon = <CloudOff aria-hidden className="h-3.5 w-3.5" />; tone = 'text-amber-700'; }
   else if (d.busy === 'saving') { label = 'Saving to Drive…'; icon = <Loader2 aria-hidden className="h-3.5 w-3.5 animate-spin" />; }
   else if (d.conflict) { label = 'Changed on Drive'; icon = <AlertCircle aria-hidden className="h-3.5 w-3.5" />; tone = 'text-amber-700'; }
   else if (linked && !linked.canEdit) { label = 'Drive: view only'; icon = <Eye aria-hidden className="h-3.5 w-3.5" />; }
   else if (hasUnsyncedEdits()) { label = d.liveSync ? 'Syncing soon' : 'Not saved to Drive'; icon = <UploadCloud aria-hidden className="h-3.5 w-3.5" />; }
   else { label = 'Saved to Drive'; icon = <Cloud aria-hidden className="h-3.5 w-3.5 text-emerald-600" />; }
-  const onClick = () => { if (label === 'Reconnect Drive') void connectDrive(); else openCollab(); };
+  const onClick = () => { if (label === 'Reconnect Drive' || (label === 'Reconnecting…' && d.status !== 'connected')) void connectDrive(); else openCollab(); };
   return (
     <>
       <button type="button" onClick={onClick} className={cx('hidden shrink-0 items-center gap-1.5 rounded-full border border-slate-200 px-2 py-1 text-xs hover:bg-slate-50 md:flex', tone)}
@@ -131,7 +144,7 @@ export function DriveStatusChip() {
         {icon}<span>{label}</span>
         {d.others.length > 0 && (
           <span className="ml-1 flex -space-x-1" aria-label={`Also here: ${d.others.map(o => o.name).join(', ')}`}>
-            {d.others.slice(0, 3).map(o => <span key={o.name} aria-hidden title={o.name} className="flex h-4 w-4 items-center justify-center rounded-full bg-violet-600 text-[9px] font-semibold text-white ring-1 ring-white">{o.name.slice(0, 1).toUpperCase()}</span>)}
+            {d.others.slice(0, 4).map(o => <span key={o.key} aria-hidden title={o.name} style={{ background: o.color }} className="flex h-4 w-4 items-center justify-center rounded-full text-[9px] font-semibold text-white ring-1 ring-white">{o.name.slice(0, 1).toUpperCase()}</span>)}
           </span>
         )}
       </button>
@@ -215,10 +228,15 @@ function CollabDialog() {
                 <Btn size="sm" variant="ghost" onClick={() => { void saveToDrive(); }} disabled={!linked.canEdit || !!d.busy}><RefreshCw aria-hidden className={cx('h-3.5 w-3.5', d.busy === 'saving' && 'animate-spin')} />Save now</Btn>
               </div>
             </div>
-            {d.others.length > 0 && <p className="text-xs text-violet-700" role="status">Working here now: {d.others.map(o => o.name).join(', ')}</p>}
+            {d.others.length > 0 && (
+              <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-700" role="status">
+                <span>Working here now:</span>
+                {d.others.map(o => <span key={o.key} className="inline-flex items-center gap-1"><span aria-hidden className="h-2.5 w-2.5 rounded-full" style={{ background: o.color }} />{o.name}</span>)}
+              </p>
+            )}
             <label className="flex items-start gap-2 text-sm">
               <input type="checkbox" className="mt-1" checked={d.liveSync} onChange={e => setLiveSync(e.target.checked)} />
-              <span><b>Live sync</b><span className="block text-xs text-slate-500">Saves your edits to Drive a few seconds after you stop typing and loads others' saves. If two people change it at once, MeeBI asks before anything is overwritten.</span></span>
+              <span><b>Live sync</b><span className="block text-xs text-slate-500">Saves your edits to Drive a moment after you stop typing and brings in others' changes every couple of seconds, quietly in the background. Edits to different cells are put together; nothing is overwritten.</span></span>
             </label>
             {linked.canShare ? (
               <form className="space-y-2" onSubmit={e => { e.preventDefault(); void share(); }}>
@@ -271,11 +289,23 @@ function CollabDialog() {
                 </ul>
               )}
             </div>
-            <p className="flex items-center gap-1.5 text-[11px] text-slate-500"><Pencil aria-hidden className="h-3 w-3" />Changes sync as whole-workbook saves. Two people editing the same moment get a choice, never a silent overwrite.</p>
+            <p className="flex items-center gap-1.5 text-[11px] text-slate-500"><Pencil aria-hidden className="h-3 w-3" />Each person has their own colour, and the cells they have selected show in that colour on your sheet.</p>
             <ErrorLine text={d.error} />
           </>
         )}
       </div>
+    </Modal>
+  );
+}
+
+/** The owner of a shared workbook took this person's access away: say so plainly. */
+export function DriveRevokedNotice() {
+  const name = useDrive(d => d.revoked);
+  if (!name) return null;
+  return (
+    <Modal title={<span className="flex items-center gap-2"><Lock aria-hidden className="h-4 w-4 text-amber-600" />Access updated</span>} onClose={dismissRevoked} width={460}
+      footer={<Btn variant="primary" onClick={dismissRevoked}>OK</Btn>}>
+      <p role="alert" className="text-sm text-slate-700">{accessRevokedMessage(name)}</p>
     </Modal>
   );
 }

@@ -10,7 +10,8 @@ import { AlertBell } from '../insights/Automation';
 import { openAnyFile, saveWorkbookFile, exportXlsxFile, exportXlsFile, exportOdsFile, exportCsvFile, exportPowerBiFile, importIntoWorkbook, openSample } from './fileActions';
 import { finishRecording } from './recording';
 import { isDesktop } from '../../desktop';
-import { DriveStatusChip, driveMenuItems } from '../drive/DrivePanel';
+import { DriveStatusChip } from '../drive/DrivePanel';
+import { cloudMenuItems } from '../../cloud/services';
 import { FeedbackDialog } from './Feedback';
 import { isHighContrast, setHighContrast } from './a11y';
 import { hasUnseenNews } from './whatsNew';
@@ -45,7 +46,7 @@ export function TopBar() {
         <span className="flex h-7 w-7 items-center justify-center rounded-md bg-blue-600 text-white"><FileSpreadsheet className="h-4 w-4" /></span>
         <span className="hidden text-[15px] font-bold tracking-tight text-slate-900 sm:inline">MeeBI</span>
       </button>
-      <Menu trigger={o => <MenuTrigger open={o} label="File" className="h-8 px-2 text-sm" />} items={[
+      <Menu trigger={o => <MenuTrigger open={o} label="File" className="h-8 px-2 text-sm" />} items={() => [
         { label: 'New workbook', icon: <Plus className="h-4 w-4" />, onClick: () => s().newWorkbook() },
         { label: 'Open…', icon: <FolderOpen className="h-4 w-4" />, shortcut: formatCombo('Ctrl+O'), onClick: () => openAnyFile() },
         { label: 'Open sample workbook', icon: <Sparkles className="h-4 w-4" />, onClick: () => openSample() },
@@ -61,7 +62,9 @@ export function TopBar() {
         }] : []),
         { divider: true },
         { label: 'Save as .meebi file…', icon: <Save className="h-4 w-4" />, shortcut: formatCombo('Ctrl+S'), onClick: () => saveWorkbookFile() },
-        ...driveMenuItems(),
+        { divider: true },
+        ...cloudMenuItems(),
+        { divider: true },
         { label: 'Import data into this workbook…', icon: <Upload className="h-4 w-4" />, onClick: () => importIntoWorkbook() },
         { label: 'Paste data into sheet…', icon: <ClipboardPaste className="h-4 w-4" />, onClick: () => useUi.getState().open('pasteData') },
         { label: 'Image or screenshot to Excel…', icon: <ClipboardPaste className="h-4 w-4" />, onClick: () => useUi.getState().open('excelTools', { tool: 'image' }) },

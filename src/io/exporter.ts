@@ -7,7 +7,13 @@ import type { CalcEngine } from '../engine/calc';
 import { mapRefs, isFormula, type StructInfo } from '../engine/formula/parser';
 import { colToLetters, quoteSheetName, rangeToA1 } from '../engine/address';
 import { formatValue, isDateFormat } from '../engine/format';
-import { getStyle, usedExtent, DEFAULT_COL_WIDTH, DEFAULT_ROW_HEIGHT } from '../engine/workbook';
+import { getStyle, usedExtent, eachIndex, DEFAULT_COL_WIDTH, DEFAULT_ROW_HEIGHT } from '../engine/workbook';
+
+/** The most an Excel sheet holds: cells past these are left out of an .xlsx file (and counted). */
+export const XL_ROWS = 1_048_576, XL_COLS = 16_384;
+const inExcel = (r: number, c: number) => r < XL_ROWS && c < XL_COLS;
+/** A CSV file is a full grid, so a sheet spread over more cells than this would not fit in memory. */
+export const CSV_MAX_CELLS = 50_000_000;
 import { toCsv } from './csv';
 import { pxToChars, pxToPt } from './xlsxUnits';
 import { csvMode, guardCsvText, type CsvMode } from '../security/csvSafety';
@@ -102,7 +108,7 @@ export interface ExportOptions {
   /** PNG data URL for a shape, text box, WordArt, slicer or timeline (they are exported as pictures) */
   objectImage?: (obj: SheetObject, sheet: Sheet) => string | null | Promise<string | null>;
   /** filled in: how many cells were longer than Excel allows and were cut */
-  report?: { cutCells: number };
+  report?: { cutCells: number; pastExcel?: number };
 }
 
 /** Excel refuses a cell with more than 32,767 characters, so longer text is cut to fit. */
@@ -142,7 +148,12 @@ export async function exportXlsx(wb: Workbook, engine: CalcEngine, opts: ExportO
     const ext = usedExtent(sheet);
     // columns and rows hidden past the last filled cell are written too, or they would come back shown
     const keys = (o: Record<number, unknown> | undefined) => Object.keys(o ?? {}).map(k => +k + 1);
-    const maxCol = Math.max(ext.cols, ...keys(sheet.colWidths), ...keys(sheet.colLevels), ...keys(sheet.hiddenCols), 0);
+    const maxCol = Math.min(XL_COLS, Math.max(ext.cols, ...keys(sheet.colWidths), ...keys(sheet.colLevels), ...keys(sheet.hiddenCols), 0));
+    if (ext.rows > XL_ROWS || ext.cols > XL_COLS) {
+      let n = 0;
+      eachIndex(sheet.rows, (row, r) => eachIndex(row, (v, c) => { if (!inExcel(r, c) && v !== null && v !== '') n++; }));
+      if (opts.report) opts.report.pastExcel = (opts.report.pastExcel ?? 0) + n;
+    }
     for (let c = 0; c < maxCol; c++) {
       const col = ws.getColumn(c + 1);
       const w = sheet.colWidths[c];
@@ -153,7 +164,7 @@ export async function exportXlsx(wb: Workbook, engine: CalcEngine, opts: ExportO
       const cs = excelStyle(sheet.colStyles[c]);
       if (cs) col.style = cs as never;
     }
-    const lastRow = Math.max(ext.rows, ...keys(sheet.rowLevels), ...keys(sheet.hiddenRows), ...keys(sheet.rowHeights));
+    const lastRow = Math.min(XL_ROWS, Math.max(ext.rows, ...keys(sheet.rowLevels), ...keys(sheet.hiddenRows), ...keys(sheet.rowHeights)));
     for (let r = 0; r < lastRow; r++) {
       const src = sheet.rows[r];
       const hasHeight = sheet.rowHeights[r] !== undefined;
@@ -164,7 +175,8 @@ export async function exportXlsx(wb: Workbook, engine: CalcEngine, opts: ExportO
       if (hasHeight || (!src && sheet.hiddenRows[r])) row.height = pxToPt(sheet.rowHeights[r] ?? DEFAULT_ROW_HEIGHT);
       if (sheet.hiddenRows[r]) row.hidden = true;
       if (level) row.outlineLevel = level;
-      src?.forEach((raw, c) => {
+      eachIndex(src, (raw, c) => {
+        if (c >= XL_COLS) return false;
         const cell = row.getCell(c + 1);
         if (isFormula(raw)) {
           const v = engine.getValue(sheet.id, r, c);
@@ -189,22 +201,26 @@ export async function exportXlsx(wb: Workbook, engine: CalcEngine, opts: ExportO
     for (const [k, st] of Object.entries(sheet.styles)) {
       const i = k.indexOf(':');
       const r = +k.slice(0, i), c = +k.slice(i + 1);
+      if (!inExcel(r, c)) continue;
       const es = excelStyle(getStyle(sheet, r, c) ?? st);
       if (es) ws.getCell(r + 1, c + 1).style = es as never;
     }
     for (const m of sheet.merges) {
+      if (!inExcel(m.r2, m.c2)) continue;
       try { ws.mergeCells(m.r1 + 1, m.c1 + 1, m.r2 + 1, m.c2 + 1); } catch { /* overlapping merges are skipped */ }
     }
     // notes and hyperlinks
-    for (const [k, text] of Object.entries(sheet.notes ?? {})) { const [r, c] = k.split(':').map(Number); ws.getCell(r + 1, c + 1).note = text; }
+    for (const [k, text] of Object.entries(sheet.notes ?? {})) { const [r, c] = k.split(':').map(Number); if (!inExcel(r, c)) continue; ws.getCell(r + 1, c + 1).note = text; }
     // threaded comments travel as notes (author: message, one line each) where the cell has no note of its own
     for (const [k, th] of Object.entries(sheet.comments ?? {})) {
       if (sheet.notes?.[k] !== undefined || !th.replies.length) continue;
       const [r, c] = k.split(':').map(Number);
+      if (!inExcel(r, c)) continue;
       ws.getCell(r + 1, c + 1).note = (th.resolved ? '[Resolved]\n' : '') + th.replies.map(x => `${x.author}: ${x.text}`).join('\n');
     }
     for (const [k, url] of Object.entries(sheet.links ?? {})) {
       const [r, c] = k.split(':').map(Number);
+      if (!inExcel(r, c)) continue;
       const cell = ws.getCell(r + 1, c + 1);
       if (isFormula(sheet.rows[r]?.[c])) continue;
       const text = cell.value === null || cell.value === undefined ? url : String(cell.value);
@@ -357,6 +373,9 @@ function pixelToAnchor(sheet: Sheet, x: number, y: number): { col: number; row: 
  */
 export function exportCsvReport(sheet: Sheet, engine: CalcEngine, mode: CsvMode = csvMode(), opts: { includeHidden?: boolean } = {}): { csv: string; guarded: number; skipped: number } {
   const ext = usedExtent(sheet);
+  if (ext.rows * ext.cols > CSV_MAX_CELLS) {
+    throw new Error(`${sheet.name} spreads over ${ext.rows.toLocaleString('en-US')} rows by ${ext.cols.toLocaleString('en-US')} columns, too many for one CSV grid. Move the far cells closer, or save as .meebi to keep them all.`);
+  }
   const rows: string[][] = [];
   let guarded = 0, skipped = 0;
   // what the sheet shows: rows hidden by hand or by a filter stay out, as Excel's "visible cells only"

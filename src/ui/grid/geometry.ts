@@ -10,6 +10,13 @@ import { makeConditionTest } from '../../engine/model';
 export const HEADER_W = 48;
 export const HEADER_H = 24;
 
+/** Width of the row-number column: wide enough for the longest row number the sheet can show
+ * (row 10,000,000 needs eight digits), so numbers are never cut off. */
+export function rowHeaderWidth(rowCount: number, zoom: number): number {
+  const digits = String(Math.max(1, Math.floor(rowCount))).length;
+  return Math.max(HEADER_W * Math.max(1, zoom * 0.9), Math.ceil(digits * 7.4 * Math.max(zoom, 0.5) + 18));
+}
+
 export interface Axis {
   count: number;
   pos: Float64Array;          // pos[i] = start of i; pos[count] = total

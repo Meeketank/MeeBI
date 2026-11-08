@@ -13,6 +13,7 @@
     "allow-pick-file",
     "allow-install-update-now",
     "allow-native-info",
+    "allow-open-external",
     "allow-db-kinds",
     "allow-db-test",
     "allow-db-list-tables",

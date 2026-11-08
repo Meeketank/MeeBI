@@ -6,7 +6,7 @@ import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { useEdit, editTextFor, formulaRefs, valueTitle, canInsertRef, tabStart, typedRangeStart, typedCellOrRangeRef } from './edit';
 import { EditorInput } from './EditorInput';
-import { HEADER_H, HEADER_W, colAxis, rowAxis, filterHiddenRows, type Axis } from './geometry';
+import { HEADER_H, rowHeaderWidth, colAxis, rowAxis, filterHiddenRows, type Axis } from './geometry';
 import { buildCondFormats } from './condFormat';
 import { borderCss, fillCss, textDecoCss, textAlignCss, textSpanCss } from './cellCss';
 import { FilterMenu } from './FilterMenu';
@@ -16,7 +16,7 @@ import { outlineBorder, trace as traceCells } from './actions';
 import type { Range, CellStyle, Sheet, Value, Raw } from '../../engine/types';
 import { isError } from '../../engine/types';
 import { colToLetters, normRange, inRange, cellKey } from '../../engine/address';
-import { getStyle, usedExtent, currentRegion, DEFAULT_COL_WIDTH, DEFAULT_ROW_HEIGHT, setCells } from '../../engine/workbook';
+import { getStyle, usedExtent, currentRegion, nextFilled, copyArea, DEFAULT_COL_WIDTH, DEFAULT_ROW_HEIGHT, setCells } from '../../engine/workbook';
 import { SheetChartLayer, insertChart } from './SheetCharts';
 import { objectPanes, gridViewport } from './objectPanes';
 import { SheetObjectLayer, SparklineSvg } from './SheetObjects';
@@ -28,6 +28,7 @@ import { scalar } from '../../engine/formula/evaluator';
 import { cellImage, imageCss } from '../../engine/cellImage';
 import { isRestricted } from '../../security/trust';
 import { openExternal } from '../../security/links';
+import { useDrive } from '../../store/drive';
 import { OutlineMark } from './ExcelTools';
 import { Popover, closedJustNowBy, type AnchorRect } from '../common';
 import { validationAt, listOptions, invalidCells } from '../../engine/validation';
@@ -108,6 +109,8 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
   const focusRef = useRef<HTMLTextAreaElement>(null);
   const [vp, setVp] = useState({ w: 800, h: 500 });
   const [scroll, setScroll] = useState({ x: 0, y: 0 });
+  const collaborators = useDrive(d => d.others);
+  const fitDoneRef = useRef(false);
   const [resizing, setResizing] = useState<{ kind: 'col' | 'row'; idx: number; start: number; orig: number; size: number } | null>(null);
   const [fillDrag, setFillDrag] = useState<Range | null>(null);
   const [moveDrag, setMoveDrag] = useState<{ src: Range; dest: Range; isCopy: boolean } | null>(null);
@@ -164,7 +167,7 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
 
   const fr = noFreeze ? 0 : Math.min(sheet.freeze.rows, sheet.rowCount), fc = noFreeze ? 0 : Math.min(sheet.freeze.cols, sheet.colCount);
   const FW = cols.pos[fc], FH = rows.pos[fr];
-  const hw = HEADER_W * Math.max(1, zoom * 0.9), hh = HEADER_H;
+  const hw = rowHeaderWidth(sheet.rowCount, zoom), hh = HEADER_H;
 
   // ── viewport size & scroll coordinate scaling ──
   // Browser layout engines (Chromium Blink, Firefox Gecko) have a hard layout limit (~33.5M px).
@@ -190,6 +193,12 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
   const virtualToDomY = useCallback((vy: number) => (scaleY !== 1 ? vy / scaleY : vy), [scaleY]);
   const domToVirtualX = useCallback((dx: number) => (scaleX !== 1 ? dx * scaleX : dx), [scaleX]);
   const domToVirtualY = useCallback((dy: number) => (scaleY !== 1 ? dy * scaleY : dy), [scaleY]);
+  /** Scroll the sheet to a virtual place, remembering it so onScroll keeps it exactly. */
+  function setDomScroll(el: HTMLElement, vx: number, vy: number) {
+    el.scrollLeft = virtualToDomX(vx);
+    el.scrollTop = virtualToDomY(vy);
+    progScroll.current = { dx: el.scrollLeft, dy: el.scrollTop, vx, vy };
+  }
 
   useLayoutEffect(() => {
     const el = scrollerRef.current;
@@ -206,20 +215,25 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
     const at = firstScroll.current ?? { x: 0, y: 0 };
     firstScroll.current = undefined;
     if (el) {
-      el.scrollTop = virtualToDomY(at.y);
-      el.scrollLeft = virtualToDomX(at.x);
+      setDomScroll(el, at.x, at.y);
     }
     scrollPosRef.current = { x: at.x, y: at.y };
     setScroll({ x: at.x, y: at.y });
   }, [sid, virtualToDomX, virtualToDomY]);
   const rafRef = useRef(0);
+  const progScroll = useRef<{ dx: number; dy: number; vx: number; vy: number } | null>(null);
   const onScroll = () => {
     cancelAnimationFrame(rafRef.current);
     rafRef.current = requestAnimationFrame(() => {
       const el = scrollerRef.current;
       if (el) {
-        const vx = domToVirtualX(el.scrollLeft);
-        const vy = domToVirtualY(el.scrollTop);
+        // the scroll MeeBI itself just made (going to a cell): keep its exact place. On a long sheet
+        // one pixel of the scrollbar is many rows, and reading it back made the view jump
+        const p = progScroll.current;
+        const ours = p && Math.abs(el.scrollLeft - p.dx) < 2 && Math.abs(el.scrollTop - p.dy) < 2;
+        const vx = ours ? p.vx : domToVirtualX(el.scrollLeft);
+        const vy = ours ? p.vy : domToVirtualY(el.scrollTop);
+        if (!ours) progScroll.current = null;
         scrollPosRef.current = { x: vx, y: vy };
         setScroll({ x: vx, y: vy });
       }
@@ -255,8 +269,7 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
     const dx = rawDx !== 0 ? (e.deltaMode === 1 ? rawDx * colW : Math.sign(rawDx) * Math.max(colStep, Math.abs(rawDx))) : 0;
     const nextVx = Math.max(0, Math.min(maxVirtualX, scroll.x + dx));
     const nextVy = Math.max(0, Math.min(maxVirtualY, scroll.y + dy));
-    el.scrollLeft = virtualToDomX(nextVx);
-    el.scrollTop = virtualToDomY(nextVy);
+    setDomScroll(el, nextVx, nextVy);
     setScroll({ x: nextVx, y: nextVy });
   };
 
@@ -280,7 +293,7 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
     if (!p || !el) return;
     pendingZoom.current = null;
     const nx = Math.max(0, Math.min(maxVirtualX, p.x)), ny = Math.max(0, Math.min(maxVirtualY, p.y));
-    el.scrollLeft = virtualToDomX(nx); el.scrollTop = virtualToDomY(ny);
+    setDomScroll(el, nx, ny);
     setScroll({ x: nx, y: ny });
   }, [zoom]); // eslint-disable-line react-hooks/exhaustive-deps
   const zoomAtRef = useRef(zoomAt);
@@ -514,8 +527,7 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
     if (changed) {
       nextVx = Math.max(0, Math.min(maxVirtualX, nextVx));
       nextVy = Math.max(0, Math.min(maxVirtualY, nextVy));
-      el.scrollLeft = virtualToDomX(nextVx);
-      el.scrollTop = virtualToDomY(nextVy);
+      setDomScroll(el, nextVx, nextVy);
       setScroll({ x: nextVx, y: nextVy });
     }
   }, [cols, rows, fc, fr, FW, FH, vp.w, vp.h, hw, hh, scroll.x, scroll.y, maxVirtualX, maxVirtualY, virtualToDomX, virtualToDomY, zoom]);
@@ -530,8 +542,7 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
     let nextVy = Math.max(0, rows.pos[r] - FH - Math.max(30, (viewH - cellH) / 3));
     nextVx = Math.max(0, Math.min(maxVirtualX, nextVx));
     nextVy = Math.max(0, Math.min(maxVirtualY, nextVy));
-    el.scrollLeft = virtualToDomX(nextVx);
-    el.scrollTop = virtualToDomY(nextVy);
+    setDomScroll(el, nextVx, nextVy);
     setScroll({ x: nextVx, y: nextVy });
   }, [cols, rows, FW, FH, vp.w, vp.h, hw, hh, maxVirtualX, maxVirtualY, virtualToDomX, virtualToDomY, zoom]);
 
@@ -609,6 +620,15 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
       if (url) { e.preventDefault(); if (!openExternal(url)) useStore.getState().toast('That link was not opened: only web (http/https), email and phone links open from a sheet.', 'error'); return; }
     }
     // resize handles
+    // a double-click on a header edge fits the column (or row) to its text. Caught here, on the
+    // second press, because the dblclick event can land on the resize guide instead of the edge
+    if (target.dataset.resize && e.detail >= 2 && e.button === 0) {
+      e.preventDefault();
+      setResizing(null);
+      if (target.dataset.resize === 'col') autoFitCols(+target.dataset.idx!); else autoFitRows(+target.dataset.idx!);
+      fitDoneRef.current = true;
+      return;
+    }
     if (target.dataset.resize === 'col') {
       const c = +target.dataset.idx!;
       setResizing({ kind: 'col', idx: c, start: e.clientX, orig: cols.size(c), size: cols.size(c) });
@@ -857,6 +877,8 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
 
   const onDoubleClick = (e: React.MouseEvent) => {
     const target = e.target as HTMLElement;
+    // already fitted on the second press (see onMouseDown)
+    if (fitDoneRef.current) { fitDoneRef.current = false; return; }
     if (target.dataset.resize === 'col') { autoFitCols(+target.dataset.idx!); return; }
     if (target.dataset.resize === 'row') { autoFitRows(+target.dataset.idx!); return; }
     if (target.dataset.fill) {
@@ -1009,7 +1031,17 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
       return { r, c };
     }
     r = nr; c = nc;
-    while (inb(r, c) && isEmpty(r, c)) { if (!inb(r + dr, c + dc)) break; r += dr; c += dc; }
+    let steps = 0;
+    while (inb(r, c) && isEmpty(r, c)) {
+      if (!inb(r + dr, c + dc)) break;
+      r += dr; c += dc;
+      // a long empty stretch (data far away at row 1,000,000,000): look the next cell up instead of walking
+      if (++steps === 4096) {
+        const f = nextFilled(sheet, r, c, dr, dc);
+        if (f && inb(f.r, f.c)) return f;
+        return dr > 0 ? { r: Math.max(maxR, pos.r), c } : dc > 0 ? { r, c: Math.max(maxC, pos.c) } : { r: dr < 0 ? 0 : r, c: dc < 0 ? 0 : c };
+      }
+    }
     return { r, c };
   };
 
@@ -1328,8 +1360,8 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
 
   // clipboard
   const selectionTsv = () => {
-    const ext = usedExtent(sheet);
-    const r2 = Math.min(selRange.r2, Math.max(selRange.r1, ext.rows - 1)), c2 = Math.min(selRange.c2, Math.max(selRange.c1, ext.cols - 1));
+    const { r2, c2, ok } = copyArea(sheet, selRange);
+    if (!ok) return '';
     const lines: string[] = [];
     for (let r = selRange.r1; r <= r2; r++) {
       if (hidden.has(r)) continue;
@@ -1642,6 +1674,18 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
           </button>,
         );
       }
+    }
+    // the people working on this workbook with you (Drive live sync): their selections, in their colours
+    for (const o of collaborators) {
+      if (!o.sel || sheetsAll[o.sel.sheet]?.id !== sid) continue;
+      const rg = { r1: o.sel.r1, c1: o.sel.c1, r2: o.sel.r2, c2: o.sel.c2 };
+      if (!inPane(rg)) continue;
+      const many = rg.r1 !== rg.r2 || rg.c1 !== rg.c2;
+      overlays.push(
+        <div key={`who${o.key}`} className="pointer-events-none absolute" data-collaborator={o.name} style={{ ...rectIn(rg), border: `2px solid ${o.color}`, background: many ? `${o.color}14` : undefined, zIndex: 6 }}>
+          <span className="absolute -top-[15px] right-[-2px] whitespace-nowrap rounded-t px-1 text-[9px] font-semibold leading-[14px] text-white" style={{ background: o.color }}>{o.name}</span>
+        </div>,
+      );
     }
     // copy marquee
     if (clipboard && clipboard.sheetId === sid && inPane(clipboard.range)) overlays.push(<div key="clip" className="marching pointer-events-none absolute" style={{ ...rectIn(clipboard.range), zIndex: 6 }} />);

@@ -255,7 +255,7 @@ function ObjectBox({ o, sheet, zoom, pane, primary, selected, editing, onSelect,
     if ((interactive || o.kind === 'button') && mode === 'move' && (e.target as HTMLElement).closest('[data-slicer-item]')) return;
     e.stopPropagation();
     if (!selected) onSelect();
-    boxRef.current?.focus();
+    boxRef.current?.focus({ preventScroll: true });
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     drag.current = { mode, sx: e.clientX, sy: e.clientY, orig: { x: o.x, y: o.y, w: o.w, h: o.h } };
   };
@@ -395,7 +395,7 @@ function Swatch({ title, value, onPick, ring, letter }: { title: string; value?:
 
 function TextObject({ o, w, h, zoom, editing, onDone }: { o: SheetObject; w: number; h: number; zoom: number; editing: boolean; onDone: (text: string) => void }) {
   const ref = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => { if (editing) { ref.current?.focus(); ref.current?.select(); } }, [editing]);
+  useEffect(() => { if (editing) { ref.current?.focus({ preventScroll: true }); ref.current?.select(); } }, [editing]);
   const fs = (o.fontSize ?? (o.kind === 'wordart' ? 40 : 12)) * zoom * (o.kind === 'wordart' ? 1 : 1.2);
   const font: React.CSSProperties = {
     fontSize: fs, color: o.color ?? '#0f172a', fontWeight: o.bold ? 700 : undefined, fontStyle: o.italic ? 'italic' : undefined, textAlign: o.align ?? 'center',

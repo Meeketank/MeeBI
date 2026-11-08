@@ -77,6 +77,14 @@ export function quoteSheetName(name: string): string {
 export const MAX_ROWS = 1_000_000_000;
 export const MAX_COLS = 100_000_000;
 
+/** How far a sheet's grid goes: 1,000,000,000 rows and 100,000,000 columns (A to HJUNYV).
+ * Cells are stored sparsely, so a far cell such as AHAJAK272891 costs no more than A1. */
+export const SHEET_ROWS = MAX_ROWS;
+export const SHEET_COLS = MAX_COLS;
+export const SHEET_LIMIT_MESSAGE = `A sheet goes up to row ${SHEET_ROWS.toLocaleString('en-US')} and column ${colToLetters(SHEET_COLS - 1)} (${SHEET_COLS.toLocaleString('en-US')} columns).`;
+/** Is this cell past the end of a sheet's grid? */
+export const pastSheetEnd = (r: number, c: number) => r >= SHEET_ROWS || c >= SHEET_COLS || r < 0 || c < 0 || !Number.isFinite(r) || !Number.isFinite(c);
+
 let idCounter = 0;
 export function newId(prefix = 'id'): string {
   idCounter = (idCounter + 1) % 1_000_000;

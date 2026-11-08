@@ -4,12 +4,14 @@
 import { useState } from 'react';
 import { MessageSquare, Send } from 'lucide-react';
 import { Btn, Modal, cx } from '../common';
+import { launchUrl } from '../../security/links';
 
 export const FEEDBACK_EMAIL = 'meeketketantank@gmail.com';
 
-/** The mailto: link for a draft: the subject as typed, and the message after "Dear Developer,". */
+/** The mailto: link for a draft: the subject and the message exactly as typed. */
 export function feedbackMailto(subject: string, message: string): string {
-  const body = `Dear Developer,\n\n${message.trim()}\n`;
+  // mail apps want CRLF line breaks in a mailto: body
+  const body = message.trim().replace(/\r?\n/g, '\r\n');
   return `mailto:${FEEDBACK_EMAIL}?subject=${encodeURIComponent(subject.trim() || 'MeeBI feedback')}&body=${encodeURIComponent(body)}`;
 }
 
@@ -19,7 +21,7 @@ export function FeedbackDialog({ onClose }: { onClose: () => void }) {
   const ready = subject.trim().length > 0 && message.trim().length > 0;
   const send = () => {
     if (!ready) return;
-    window.location.href = feedbackMailto(subject, message);
+    launchUrl(feedbackMailto(subject, message));
     onClose();
   };
   return (
@@ -37,7 +39,6 @@ export function FeedbackDialog({ onClose }: { onClose: () => void }) {
           <textarea value={message} onChange={e => setMessage(e.target.value)} rows={6} maxLength={4000} placeholder="What happened, what you expected, or your idea…"
             className="w-full rounded-md border border-slate-300 px-2.5 py-2 text-sm focus:border-blue-500 focus:outline-none" />
         </label>
-        <p className="text-[11px] text-slate-500">The email starts with "Dear Developer," followed by your message. Don't include passwords or private data.</p>
       </form>
     </Modal>
   );

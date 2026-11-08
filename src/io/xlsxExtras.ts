@@ -4,6 +4,7 @@
 // .xlsm files (kept so it can be written back), read from and written to the
 // workbook XML. Also a plain .xls (Excel 97-2003) writer.
 
+import { eachIndex } from '../engine/workbook';
 import type { CellStyle, CondFormat, CondOp, IconSet, PageSetup, Range, Sheet, Workbook } from '../engine/types';
 import { parseRange, rangeToA1, newId, cellKey } from '../engine/address';
 import { shiftFormula } from '../engine/formula/parser';
@@ -454,7 +455,9 @@ export async function exportXls(wb: Workbook, valueOf: (sheet: Sheet, r: number,
   for (const sheet of wb.sheets) {
     const ws: Record<string, unknown> = {};
     let maxR = 0, maxC = 0;
-    sheet.rows.forEach((row, r) => row?.forEach((raw, c) => {
+    // an .xls sheet stops at row 65,536 and column IV
+    eachIndex(sheet.rows, (row, r) => r >= 65_536 ? false : eachIndex(row, (raw, c) => {
+      if (c >= 256) return false;
       if (raw === null || raw === undefined) return;
       maxR = Math.max(maxR, r); maxC = Math.max(maxC, c);
       const addr = XLSX.utils.encode_cell({ r, c });
@@ -465,7 +468,7 @@ export async function exportXls(wb: Workbook, valueOf: (sheet: Sheet, r: number,
       } else ws[addr] = { t: typeof raw === 'number' ? 'n' : typeof raw === 'boolean' ? 'b' : 's', v: raw, ...(nf ? { z: nf } : {}) };
     }));
     ws['!ref'] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: maxR, c: maxC } });
-    ws['!merges'] = sheet.merges.map(m => ({ s: { r: m.r1, c: m.c1 }, e: { r: m.r2, c: m.c2 } }));
+    ws['!merges'] = sheet.merges.filter(m => m.r2 < 65_536 && m.c2 < 256).map(m => ({ s: { r: m.r1, c: m.c1 }, e: { r: m.r2, c: m.c2 } }));
     ws['!cols'] = Array.from({ length: maxC + 1 }, (_, c) => ({ wpx: sheet.colWidths[c] ?? 80, hidden: !!sheet.hiddenCols[c] }));
     XLSX.utils.book_append_sheet(book, ws as never, sheet.name.slice(0, 31));
   }
