@@ -83,7 +83,8 @@ export function conflictCopyName(name: string, now = new Date()): string {
 // ── who else has the workbook open (MeeBI's own notes on the Drive file) ─────
 
 export const PRESENCE_PREFIX = 'meebi_here_';
-export const PRESENCE_FRESH_MS = 90_000;
+/** Someone counts as "here" while their note is this fresh (each open copy refreshes it every few seconds). */
+export const PRESENCE_FRESH_MS = 45_000;
 
 /** A short, stable key for a person (not their address in clear). */
 export function presenceKey(email: string): string {
@@ -92,18 +93,48 @@ export function presenceKey(email: string): string {
   return PRESENCE_PREFIX + (h >>> 0).toString(36);
 }
 
-/** Drive limits each note to 124 bytes for the key and value together. */
-export function presenceValue(name: string, now = Date.now()): string {
-  return `${now}|${name.replace(/\|/g, ' ')}`.slice(0, 90);
+/** Where someone's cursor is: the sheet (by its place in the tab list) and the selected cells. */
+export interface PresenceSelection { sheet: number; r1: number; c1: number; r2: number; c2: number }
+
+/**
+ * Drive limits each note to 124 bytes for the key and value together, so the note is
+ * "time|@sheet:r1.c1.r2.c2|name" (or "time|name" with no selection), cut to fit.
+ */
+export function presenceValue(name: string, now = Date.now(), sel?: PresenceSelection): string {
+  const where = sel ? `@${sel.sheet}:${[sel.r1, sel.c1, sel.r2, sel.c2].map(n => Math.max(0, Math.floor(n)).toString(36)).join('.')}|` : '';
+  return `${now}|${where}${name.replace(/\|/g, ' ')}`.slice(0, 90);
 }
 
-export function activePeople(props: Record<string, string> | undefined, myKey: string | undefined, now = Date.now()): { name: string; at: number }[] {
-  const out: { name: string; at: number }[] = [];
+/** Colours for the other people in a workbook, as in Google Sheets: each person gets their own. */
+export const PRESENCE_COLORS = ['#dc2626', '#2563eb', '#16a34a', '#d97706', '#9333ea', '#db2777', '#0891b2', '#65a30d', '#4f46e5', '#ea580c'];
+
+export interface Collaborator { key: string; name: string; at: number; color: string; sel?: PresenceSelection }
+
+function hashOf(s: string): number { let h = 0; for (const ch of s) h = (Math.imul(h, 31) + ch.charCodeAt(0)) | 0; return h >>> 0; }
+
+export function activePeople(props: Record<string, string> | undefined, myKey: string | undefined, now = Date.now()): Collaborator[] {
+  const out: Omit<Collaborator, 'color'>[] = [];
   for (const [k, v] of Object.entries(props ?? {})) {
     if (!k.startsWith(PRESENCE_PREFIX) || k === myKey) continue;
     const [at, ...rest] = v.split('|');
     const t = Number(at);
-    if (Number.isFinite(t) && now - t < PRESENCE_FRESH_MS) out.push({ name: rest.join('|') || 'Someone', at: t });
+    if (!Number.isFinite(t) || now - t >= PRESENCE_FRESH_MS) continue;
+    let sel: PresenceSelection | undefined;
+    const m = rest.length > 1 ? /^@(\d+):([0-9a-z]+)\.([0-9a-z]+)\.([0-9a-z]+)\.([0-9a-z]+)$/.exec(rest[0]) : null;
+    if (m) {
+      rest.shift();
+      const [r1, c1, r2, c2] = m.slice(2).map(x => parseInt(x, 36));
+      sel = { sheet: +m[1], r1: Math.min(r1, r2), c1: Math.min(c1, c2), r2: Math.max(r1, r2), c2: Math.max(c1, c2) };
+    }
+    out.push({ key: k, name: rest.join('|') || 'Someone', at: t, ...(sel ? { sel } : {}) });
   }
-  return out.sort((a, b) => b.at - a.at);
+  // each person keeps the same colour from one check to the next, and no two people share one
+  const used = new Set<string>();
+  const colored = [...out].sort((a, b) => a.key.localeCompare(b.key)).map(p => {
+    let i = hashOf(p.key) % PRESENCE_COLORS.length;
+    for (let n = 0; n < PRESENCE_COLORS.length && used.has(PRESENCE_COLORS[i]); n++) i = (i + 1) % PRESENCE_COLORS.length;
+    used.add(PRESENCE_COLORS[i]);
+    return { ...p, color: PRESENCE_COLORS[i] };
+  });
+  return colored.sort((a, b) => b.at - a.at);
 }

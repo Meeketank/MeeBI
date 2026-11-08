@@ -5,7 +5,7 @@ import { useStore, isLocked } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { useEdit, editTextFor } from './edit';
 import { EditorInput } from './EditorInput';
-import { parseRange, rangeToA1, colToLetters, normRange } from '../../engine/address';
+import { parseRange, rangeToA1, colToLetters, normRange, pastSheetEnd, SHEET_LIMIT_MESSAGE, SHEET_ROWS, SHEET_COLS } from '../../engine/address';
 import { fixFormula, type FormulaFix } from '../../engine/formula/intent';
 import { getRaw, getStyle } from '../../engine/workbook';
 import { isFormula } from '../../engine/formula/parser';
@@ -72,36 +72,14 @@ export function FormulaBar() {
     }
     const rg = parseRange(bang > 0 ? v.slice(bang + 1) : v);
     if (rg) {
-      const maxR = Math.max(rg.r1, rg.r2);
-      const maxC = Math.max(rg.c1, rg.c2);
-      const isHeavy = maxR > 2000 || maxC > 100;
-      if (isHeavy) {
-        useUi.getState().setLoading({
-          title: `Navigating to ${v.toUpperCase()}`,
-          done: 0.3,
-          stage: `Expanding grid capacity to row ${maxR + 1}, column ${colToLetters(maxC)}…`,
-          note: 'Allocating cells dynamically and centering viewport without row caps.',
-        });
-        await nextFrame();
-      }
-      s.growSheet(sid, maxR + 100, maxC + 40);
-      s.select(sid, { r: rg.r1, c: rg.c1 }, { r: rg.r2, c: rg.c2 });
-      if (isHeavy) {
-        useUi.getState().setLoading({
-          title: `Navigating to ${v.toUpperCase()}`,
-          done: 0.85,
-          stage: 'Centering viewport on destination cell…',
-        });
-        await nextFrame();
-      }
+      // growing the grid only changes two numbers, so going anywhere is instant: no loading screen
+      if (pastSheetEnd(rg.r1, rg.c1)) { s.toast(SHEET_LIMIT_MESSAGE, 'info'); setNameBox(label); focusGridSoon(); return; }
+      const r2 = Math.min(rg.r2, SHEET_ROWS - 1), c2 = Math.min(rg.c2, SHEET_COLS - 1);
+      s.growSheet(sid, r2 + 100, c2 + 40);
+      s.select(sid, { r: rg.r1, c: rg.c1 }, { r: r2, c: c2 });
       focusGridSoon();
       window.dispatchEvent(new Event('meebi:reveal'));
-      if (isHeavy) {
-        setTimeout(() => {
-          useUi.getState().setLoading(null);
-          window.dispatchEvent(new Event('meebi:reveal'));
-        }, 100);
-      }
+      requestAnimationFrame(() => window.dispatchEvent(new Event('meebi:reveal')));
       return;
     }
 
@@ -188,7 +166,9 @@ export function FormulaBar() {
     <div className="flex items-start gap-1 border-b border-slate-200 bg-white px-2 py-1">
       <input
         aria-label="Name box"
-        className="h-7 w-20 shrink-0 rounded border border-slate-300 px-2 text-xs font-medium sm:w-28 text-slate-700 focus:border-blue-500 focus:outline-none"
+        className="h-7 min-w-[5rem] max-w-[45vw] shrink-0 rounded border border-slate-300 px-2 font-mono text-xs font-medium text-slate-700 focus:border-blue-500 focus:outline-none sm:min-w-[7rem]"
+        // grows with what it shows (a long address such as XFD10000000:XFD9999999 or a table name)
+        style={{ width: `calc(${Math.max(8, nameBox.length + 1)}ch + 1rem)` }}
         value={nameBox}
         onChange={e => setNameBox(e.target.value)}
         onFocus={e => e.target.select()}

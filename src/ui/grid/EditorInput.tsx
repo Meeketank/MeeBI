@@ -67,7 +67,9 @@ export function EditorInput({ variant, className, style, onPointMove, onFocusBar
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el || !mine) return;
-    if (document.activeElement !== el) el.focus();
+    // preventScroll: the editor sits in the grid's scrolling area, and a plain focus() made the
+    // browser scroll the sheet, so the cell jumped away right after a double-click
+    if (document.activeElement !== el) el.focus({ preventScroll: true });
     // a selection the user made (Shift or Ctrl+Shift with the arrows, a drag) ends at the caret: keep it
     const userSel = el.value === edit.text && el.selectionStart !== el.selectionEnd && (el.selectionStart === edit.caret || el.selectionEnd === edit.caret);
     if (!userSel && (el.selectionStart !== edit.caret || el.selectionEnd !== edit.caret)) el.setSelectionRange(edit.caret, edit.caret);

@@ -182,8 +182,8 @@ function ChartBox({ ch, sheetId, zoom, pane, primary, selected, onSelect, onEdit
   const onPointerDown = (e: React.PointerEvent, mode: 'move' | 'size') => {
     if (e.button !== 0) return;
     e.stopPropagation();
-    if (!selected) { onSelect(); boxRef.current?.focus(); if (e.pointerType === 'touch' && mode === 'move') return; }
-    boxRef.current?.focus();
+    if (!selected) { onSelect(); boxRef.current?.focus({ preventScroll: true }); if (e.pointerType === 'touch' && mode === 'move') return; }
+    boxRef.current?.focus({ preventScroll: true });
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     drag.current = { mode, sx: e.clientX, sy: e.clientY, orig: { x: ch.x, y: ch.y, w: ch.w, h: ch.h } };
   };

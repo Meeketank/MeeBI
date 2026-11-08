@@ -166,19 +166,13 @@ export const useEdit = create<EditState>((set, get) => ({
     const st = get();
     if (!st.active) return true;
     const store = useStore.getState();
-    const sh = store.wb.sheets.find(x => x.id === st.sheetId);
-    const rowCount = sh?.rows?.length ?? 0;
-    const isBig = rowCount > 15000;
-    if (isBig) {
-      useUi.getState().setLoading({
-        title: 'Applying edit...',
-        stage: `Updating ${rowCount.toLocaleString()} rows and recalculating...`,
-        done: 0.5,
-      });
-    }
-    const err = store.setCellInput(st.sheetId, st.r, st.c, st.text);
-    if (isBig) {
-      setTimeout(() => useUi.getState().setLoading(null), 100);
+    // an edit is applied straight away: a loading screen here only showed up after the work was
+    // done, and stayed stuck on screen when the edit failed
+    let err: string | null;
+    try {
+      err = store.setCellInput(st.sheetId, st.r, st.c, st.text);
+    } catch (e) {
+      err = `That edit could not be applied: ${(e as Error)?.message ?? e}`;
     }
     if (err) { set({ error: err }); store.toast(st.text.startsWith('=') ? `There's a problem with this formula: ${err}` : err, 'error'); return false; }
     set({ active: false, refSpan: undefined });

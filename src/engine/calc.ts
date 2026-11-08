@@ -12,7 +12,7 @@ import { registry } from './formula/functions';
 import { inRange } from './address';
 import { valueConfig } from './values';
 import { isDateFormat } from './format';
-import { shownHeading } from './workbook';
+import { shownHeading, eachIndex, SPARSE_WALK } from './workbook';
 import { bigFormulaCall } from './bigFormulas';
 import { getTrainedFormulas } from '../io/persist';
 import { filterHiddenRows } from '../ui/grid/geometry';
@@ -93,6 +93,9 @@ function callsFn(n: Node, name: string): boolean {
 }
 
 export interface TableColumnInfo { table: Table; sheet: Sheet; headers: string[] }
+
+/** The most cells one range in a formula may read (10 million rows of 5 columns). */
+export const MAX_RANGE_CELLS = 50_000_000;
 
 export class CalcEngine {
   wb: Workbook;
@@ -340,16 +343,35 @@ export class CalcEngine {
     for (let i = 0; i < next.sheets.length; i++) {
       const a = prev.sheets[i], b = next.sheets[i];
       if (a === b || a.rows === b.rows) continue;
-      const n = Math.max(a.rows.length, b.rows.length);
-      for (let r = 0; r < n; r++) {
+      const diffRow = (r: number) => {
         const ra = a.rows[r], rb = b.rows[r];
-        if (ra === rb) continue;
+        if (ra === rb) return;
         const m = Math.max(ra?.length ?? 0, rb?.length ?? 0);
-        for (let c = 0; c < m; c++) {
+        if (m <= SPARSE_WALK) {
+          for (let c = 0; c < m; c++) {
+            const va: Raw = ra?.[c] ?? null, vb: Raw = rb?.[c] ?? null;
+            if (va !== vb) changed.push(fk(b.id, K(r, c)));
+          }
+          return;
+        }
+        // a value typed far to the right (column ABCD) leaves a sparse row: walk only its cells
+        const cols = new Set<number>();
+        eachIndex(ra, (_v, c) => { cols.add(c); });
+        eachIndex(rb, (_v, c) => { cols.add(c); });
+        for (const c of cols) {
           const va: Raw = ra?.[c] ?? null, vb: Raw = rb?.[c] ?? null;
           if (va !== vb) changed.push(fk(b.id, K(r, c)));
         }
-        if (changed.length > 200_000) break;
+      };
+      const n = Math.max(a.rows.length, b.rows.length);
+      if (n <= SPARSE_WALK) {
+        for (let r = 0; r < n; r++) { diffRow(r); if (changed.length > 200_000) break; }
+      } else {
+        // a value typed at row 1,000,000,000 leaves a sparse row list: walk only the rows that are there
+        const rs = new Set<number>();
+        eachIndex(a.rows, (_v, r) => { rs.add(r); });
+        eachIndex(b.rows, (_v, r) => { rs.add(r); });
+        for (const r of rs) { diffRow(r); if (changed.length > 200_000) break; }
       }
     }
     this.setWorkbook(next);
@@ -382,7 +404,7 @@ export class CalcEngine {
     this.cycleCells.clear();
     const all: FKey[] = [];
     for (const s of wb.sheets) {
-      s.rows.forEach((row, r) => row?.forEach((v, c) => { if (isFormula(v)) all.push(fk(s.id, K(r, c))); }));
+      eachIndex(s.rows, (row, r) => eachIndex(row, (v, c) => { if (isFormula(v)) all.push(fk(s.id, K(r, c))); }));
     }
     this.recalc([], all);
   }
@@ -699,10 +721,15 @@ export class CalcEngine {
     if (r2 - range.r1 > 5000 && r2 >= usedRows) r2 = Math.max(range.r1, usedRows - 1);
     if (c2 - range.c1 > 500) {
       let maxC = bigTable ? bigTable.big!.columns.length : 0;
-      for (const row of sheet.rows) if (row && row.length > maxC) maxC = row.length;
+      eachIndex(sheet.rows, row => { if (row.length > maxC) maxC = row.length; });
       if (c2 >= maxC) c2 = Math.max(range.c1, maxC - 1);
     }
     const clipped = { r1: range.r1, c1: range.c1, r2, c2 };
+    // a whole column with one value at row 1,000,000,000 would need a billion cells in memory
+    // (that ran out of memory and froze the app): say so in the cell instead
+    if ((clipped.r2 - clipped.r1 + 1) * (clipped.c2 - clipped.c1 + 1) > MAX_RANGE_CELLS) {
+      throw new CellError('#CALC!', `The range has more than ${MAX_RANGE_CELLS.toLocaleString('en-US')} cells. Use a smaller range, such as B1:B10000000`);
+    }
     if (deps) {
       if (clipped.r1 === clipped.r2 && clipped.c1 === clipped.c2) deps.cells.push(fk(sheet.id, K(clipped.r1, clipped.c1)));
       else deps.ranges.push({ sid: sheet.id, range: range });
@@ -822,11 +849,18 @@ export class CalcEngine {
         } catch { /* ignore */ }
         return new CellError('#NAME?', `Unknown name ${name}`);
       },
+      sheetsBetween: (from, to) => {
+        const names = this.wb.sheets.map(x => x.name.toLowerCase());
+        let i = names.indexOf(from.toLowerCase()), j = names.indexOf(to.toLowerCase());
+        if (i < 0 || j < 0) return null;
+        if (i > j) [i, j] = [j, i];
+        return this.wb.sheets.slice(i, j + 1).map(x => x.name);
+      },
       usedExtent: sheetName => {
         const s = this.resolveSheet(sheetName, sheet);
         const bigTable = this.wb.tables.find(t => t.sheetId === s.id && t.big);
         let cols = bigTable ? bigTable.big!.columns.length : 0;
-        for (const row of s.rows) if (row && row.length > cols) cols = row.length;
+        eachIndex(s.rows, row => { if (row.length > cols) cols = row.length; });
         const totalRows = Math.max(1, s.rows.length, bigTable ? bigTable.headerRow + 1 + bigTable.big!.rows : 0);
         return { rows: totalRows, cols: Math.max(1, cols) };
       },

@@ -43,8 +43,16 @@ export function toOpenFormula(formula: string): string | null {
       if (!SIMPLE_FUNCTIONS.has(fn.toUpperCase())) return null;
       out += fn.toUpperCase() + '(';
     } else if (ref1 !== undefined) {
-      const s = sheet ? `$${quoteSheet(unquote(sheet.slice(0, -1)))}` : '';
-      out += `[${s}.${ref1.toUpperCase()}${ref2 ? `:.${ref2.toUpperCase()}` : ''}]`;
+      const name = sheet ? unquote(sheet.slice(0, -1)) : '';
+      const span = name.indexOf(':');
+      if (span > 0) {
+        // a 3-D reference ('Jan:Mar'!A1) is written [$Jan.A1:$Mar.A1] in OpenDocument
+        const [from, to] = [name.slice(0, span), name.slice(span + 1)];
+        out += `[$${quoteSheet(from)}.${ref1.toUpperCase()}:$${quoteSheet(to)}.${(ref2 ?? ref1).toUpperCase()}]`;
+      } else {
+        const s = sheet ? `$${quoteSheet(name)}` : '';
+        out += `[${s}.${ref1.toUpperCase()}${ref2 ? `:.${ref2.toUpperCase()}` : ''}]`;
+      }
     } else if (ident !== undefined) {
       const u = ident.toUpperCase();
       if (u === 'TRUE' || u === 'FALSE') out += `${u}()`;

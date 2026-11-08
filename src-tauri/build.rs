@@ -9,6 +9,7 @@ const COMMANDS: &[&str] = &[
     "pick_file",
     "install_update_now",
     "native_info",
+    "open_external",
     "db_kinds",
     "db_test",
     "db_list_tables",

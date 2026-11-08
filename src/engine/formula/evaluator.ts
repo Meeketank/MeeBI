@@ -27,6 +27,8 @@ export interface EvalContext {
   range(sheet: string | undefined, range: Range): Matrix;
   struct(st: StructInfo): Result;
   name(name: string): Result;
+  /** The sheets of a 3-D reference, first to last in tab order (null when either is missing). */
+  sheetsBetween?(from: string, to: string): string[] | null;
   /** Used by INDIRECT / OFFSET: returns the used extent to clip whole-column refs. */
   usedExtent?(sheet: string | undefined): { rows: number; cols: number };
   /** The range a dynamic array in (r, c) spills into (for A1#); null when nothing spills there. */
@@ -189,6 +191,15 @@ export function evaluate(node: Node, ctx: EvalContext, fns: FunctionRegistry): R
         return ctx.range(node.ref.sheet, at);
       }
       const range = refToRange(node.ref, ctx);
+      if (node.ref.sheetTo !== undefined) {
+        // 3-D: the same cells on each sheet from the first to the last, one under the other, so
+        // SUM, COUNT, AVERAGE, MAX and MIN take them all in
+        const names = ctx.sheetsBetween?.(node.ref.sheet!, node.ref.sheetTo);
+        if (!names) return err('#REF!', `No sheets from ${node.ref.sheet} to ${node.ref.sheetTo}`);
+        const rows: Value[][] = [];
+        for (const nm of names) for (const row of ctx.range(nm, range).rows) rows.push(row);
+        return new Matrix(rows);
+      }
       return ctx.range(node.ref.sheet, range);
     }
     case 'struct': return ctx.struct(node.st);

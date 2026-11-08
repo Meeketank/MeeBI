@@ -22,7 +22,7 @@ import {
   duplicateSheet as duplicateSheetOp, moveSheet as moveSheetOp, insertOrDelete, sortRange as sortRangeOp, createTable as createTableOp,
   growTables, fillCalculatedColumn, tableHeaderAt, uniqueName, renameDefinedName, renameTable as renameTableOp, renameTableColumn as renameTableColumnOp, getRaw, getStyle, usedExtent, currentRegion, hasReportContent, NO_REPORT_DATA, type CellUpdate, type SortKey,
 } from '../engine/workbook';
-import { normRange, newId, inRange, rangesIntersect, colToLetters, addrToA1, rangeToA1, cellKey } from '../engine/address';
+import { normRange, newId, inRange, rangesIntersect, colToLetters, addrToA1, rangeToA1, cellKey, SHEET_ROWS, SHEET_COLS, SHEET_LIMIT_MESSAGE, pastSheetEnd } from '../engine/address';
 import { parseInput } from '../engine/values';
 import { shiftFormula, isFormula, tokenize, FormulaSyntaxError, parse } from '../engine/formula/parser';
 import { evaluateCustomFormula } from '../engine/customFormula';
@@ -149,6 +149,9 @@ interface State {
 interface Actions {
   // lifecycle
   openWorkbook(wb: Workbook, note?: string): void;
+  /** Put in changes that arrived from a shared copy (Drive live sync) without disturbing this person:
+   * the sheet, selection, view and undo history stay as they are, and nothing animates or opens. */
+  applyRemote(wb: Workbook): void;
   newWorkbook(): void;
   closeWorkbook(): void;
   setView(v: View): void;
@@ -654,6 +657,15 @@ export const useStore = create<Store>((set, get) => {
       scheduleSave();
       if (note) get().toast(note, 'info');
     },
+    applyRemote(next) {
+      const cur = get().wb;
+      if (next === cur) return;
+      next = { ...next, id: cur.id };
+      // a sheet that went away elsewhere: show the nearest one that is left
+      const active = next.sheets.some(s => s.id === get().activeSheetId) ? get().activeSheetId : shownSheetId(next, undefined);
+      const selections = Object.fromEntries(Object.entries(get().selections).filter(([id]) => next.sheets.some(s => s.id === id)));
+      apply(next, 'Changes from others', false, undefined, undefined, { activeSheetId: active, selections });
+    },
     recalc() {
       const { engine, wb, model } = get();
       resetPivotCache();
@@ -966,6 +978,8 @@ export const useStore = create<Store>((set, get) => {
     },
     growSheet(id, rowCount, colCount) {
       const s = sheet(id);
+      rowCount = Math.min(rowCount, Math.max(s.rowCount, SHEET_ROWS));
+      colCount = Math.min(colCount, Math.max(s.colCount, SHEET_COLS));
       if (rowCount <= s.rowCount && colCount <= s.colCount) return;
       apply(mapSheet(get().wb, id, x => ({ ...x, rowCount: Math.max(x.rowCount, rowCount), colCount: Math.max(x.colCount, colCount) })), 'Grow', false);
     },
@@ -1001,6 +1015,7 @@ export const useStore = create<Store>((set, get) => {
         if (e) return e;
       }
       const s = sheet(sheetId);
+      if (pastSheetEnd(r, c)) return SHEET_LIMIT_MESSAGE;
       if (isLocked(s, r, c)) return PROTECTED_MESSAGE;
       if (pivotAt(get().wb, sheetId, r, c)) return PIVOT_READ_ONLY;
       const { upd, nf } = inputToUpdates(s, r, c, text);
@@ -1052,9 +1067,11 @@ export const useStore = create<Store>((set, get) => {
       if (isHeavy) {
         useUi.getState().setLoading({ title: 'Pasting data...', stage: `Updating ${updates.length.toLocaleString()} cells...`, done: 0.5 });
       }
-      get().commit(label, wb => growTables(mapSheet(wb, sheetId, s => setCells(s, updates)), sheetId));
-      if (isHeavy) {
-        setTimeout(() => useUi.getState().setLoading(null), 100);
+      try {
+        get().commit(label, wb => growTables(mapSheet(wb, sheetId, s => setCells(s, updates)), sheetId));
+      } finally {
+        // cleared even when the paste fails, so the loading screen never stays stuck
+        if (isHeavy) setTimeout(() => useUi.getState().setLoading(null), 100);
       }
     },
     clearRange(sheetId, range, what) {

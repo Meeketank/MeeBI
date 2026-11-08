@@ -1,18 +1,28 @@
-// Google Drive and "Collab and work" state. Everything Google lives in memory: the access token is
-// held by cloud/google/auth.ts and never stored. The only thing kept in this browser is which
-// Drive file each workbook was linked to (a file id and name, no token), so a reload can offer to
-// reconnect.
+// Google Drive and "Collab and work" state. The Google sign-in is kept by cloud/google/auth.ts until
+// its short-lived token runs out, and renewed quietly after that, so people are not asked to sign
+// in again and again. This browser also keeps which Drive file each workbook was linked to (a file
+// id and name), so a reload links the workbook again by itself.
+//
+// Live sync: every couple of seconds the Drive file is checked. Others' saves are merged into the
+// open workbook cell by cell, in the background (no loading screen, no jump, no animation), and
+// edits here are saved a moment after typing stops. Who else is here, and which cells they have
+// selected, travels in small notes on the Drive file; each person gets their own colour.
 
 import { create } from 'zustand';
 import { useStore } from './store';
 import { googleAuth, GoogleAuthError } from '../cloud/google/auth';
 import { createDriveApi, DriveApiError, type DriveFileMeta, type DrivePermission } from '../cloud/google/driveApi';
 import { pickWorkbook, PickerError } from '../cloud/google/picker';
-import { saveBack, linkFromMeta, remoteChanged, DriveConflictError, driveFileName, conflictCopyName, presenceKey, presenceValue, activePeople, PRESENCE_FRESH_MS, VIEW_ONLY, type DriveLink } from '../cloud/google/sync';
+import { saveBack, linkFromMeta, remoteChanged, DriveConflictError, driveFileName, conflictCopyName, presenceKey, presenceValue, activePeople, VIEW_ONLY, type DriveLink, type Collaborator, type PresenceSelection } from '../cloud/google/sync';
+import { mergeWorkbooks } from '../cloud/google/merge';
+import { normRange } from '../engine/address';
 import { driveAvailable } from '../cloud/google/config';
 import type { Workbook } from '../engine/types';
 
 export type DriveStatus = 'off' | 'connecting' | 'connected' | 'expired' | 'error';
+
+/** Shown when the owner takes away this person's access to the open shared workbook. */
+export const accessRevokedMessage = (name: string) => `Access for ${name} has been updated. Ask the admin to re-grant access.`;
 export type DriveBusy = 'opening' | 'saving' | 'sharing' | 'checking' | null;
 
 export interface DriveState {
@@ -27,7 +37,11 @@ export interface DriveState {
   /** save edits to Drive by themselves and pick up others' edits */
   liveSync: boolean;
   lastSyncAt?: number;
-  others: { name: string; at: number }[];
+  others: Collaborator[];
+  /** the connection to Drive dropped (offline, or Google did not answer): MeeBI keeps trying by itself */
+  reconnecting?: boolean;
+  /** the open shared workbook's owner took this person's access away (the file name) */
+  revoked?: string;
   permissions?: DrivePermission[];
   /** a file id from an invite link (?drive=...) waiting to be opened */
   invite?: string;
@@ -49,12 +63,25 @@ export const hasUnsyncedEdits = () => { const l = get().link; return !!l && app(
 // ── remembered links (file id and name only) ─────────────────────────────────
 
 const LINKS_KEY = 'meebi.driveLinks';
-type SavedLink = Pick<DriveLink, 'fileId' | 'name' | 'headRevisionId' | 'md5Checksum' | 'version'>;
+type SavedLink = Pick<DriveLink, 'fileId' | 'name' | 'headRevisionId' | 'md5Checksum' | 'version' | 'ownedByMe'> & {
+  /** edits were made here that are not on Drive yet */
+  dirty?: boolean;
+};
 function readLinks(): Record<string, SavedLink> { try { return JSON.parse(localStorage.getItem(LINKS_KEY) ?? '{}') as Record<string, SavedLink>; } catch { return {}; } }
+let dirtyMarked = false;
+/** Others' changes are being put in: not an edit made here, so nothing to save back. */
+let applyingRemote = false;
+/** Note on this device that the linked workbook has edits not on Drive yet (so a reload knows). */
+function markDirty(l: DriveLink) {
+  if (dirtyMarked) return;
+  dirtyMarked = true;
+  try { const all = readLinks(); if (all[l.wbId]) { all[l.wbId].dirty = true; localStorage.setItem(LINKS_KEY, JSON.stringify(all)); } } catch { /* storage blocked */ }
+}
 function rememberLink(l: DriveLink | undefined, wbId?: string) {
+  dirtyMarked = false;
   try {
     const all = readLinks();
-    if (l) all[l.wbId] = { fileId: l.fileId, name: l.name, headRevisionId: l.headRevisionId, md5Checksum: l.md5Checksum, version: l.version };
+    if (l) all[l.wbId] = { fileId: l.fileId, name: l.name, headRevisionId: l.headRevisionId, md5Checksum: l.md5Checksum, version: l.version, ownedByMe: l.ownedByMe, dirty: l.wbId === app().wb.id && app().wb !== syncedWb };
     else if (wbId) delete all[wbId];
     localStorage.setItem(LINKS_KEY, JSON.stringify(all));
   } catch { /* storage blocked: the link just isn't remembered */ }
@@ -79,10 +106,13 @@ export async function connectDrive(): Promise<boolean> {
   const reconnect = get().status === 'expired';
   set({ status: 'connecting', error: undefined });
   try {
-    await googleAuth.connect({ prompt: reconnect ? '' : 'select_account', loginHint: get().account?.email });
+    const known = get().account?.email ?? googleAuth.savedAccount()?.email;
+    await googleAuth.connect({ prompt: reconnect || known ? '' : 'select_account', loginHint: known });
     const account = await api.userInfo().catch(() => undefined);
-    set({ status: 'connected', account: account ?? get().account, error: undefined });
+    if (account) googleAuth.rememberAccount(account);
+    set({ status: 'connected', account: account ?? get().account, error: undefined, reconnecting: false });
     startWatching();
+    renewBeforeExpiry();
     // a workbook linked before the page was reloaded picks its link back up
     void relinkOpenWorkbook();
     return true;
@@ -118,8 +148,35 @@ async function readInto(meta: DriveFileMeta): Promise<boolean> {
   if (!opened) return false;
   const link = linkFromMeta(meta, opened.wb.id, opened.encrypted);
   syncedWb = opened.wb;
-  set({ link, conflict: undefined, lastSyncAt: Date.now(), permissions: undefined });
+  set({ link, conflict: undefined, lastSyncAt: Date.now(), permissions: undefined, revoked: undefined });
   rememberLink(link);
+  return true;
+}
+
+/**
+ * Bring others' saves into the open workbook in the background: no loading screen, no change of
+ * sheet or selection. Edits made here and not yet on Drive are kept (merged cell by cell) and
+ * saved straight after. False when it could not be done quietly (a password-protected file).
+ */
+async function pullQuietly(meta: DriveFileMeta): Promise<boolean> {
+  const l = get().link;
+  if (!l || l.encrypted) return false;
+  const blob = await api.download(meta.id);
+  const { workbookFromFile } = await import('../io/persist');
+  const { wb: theirs } = await workbookFromFile(blob);
+  // the person may have opened another workbook while it downloaded
+  if (get().link?.fileId !== l.fileId || app().wb.id !== l.wbId) return true;
+  const mine = app().wb;
+  const pending = hasUnsyncedEdits() && syncedWb;
+  const next = pending ? mergeWorkbooks(syncedWb!, mine, theirs) : theirs;
+  applyingRemote = true;
+  try { app().applyRemote(next); } finally { applyingRemote = false; }
+  // what is on Drive now (theirs) is the new base; the merged copy still holds edits to save
+  syncedWb = pending ? { ...theirs, id: mine.id } : app().wb;
+  const link = { ...linkFromMeta(meta, l.wbId, l.encrypted) };
+  set({ link, conflict: undefined, lastSyncAt: Date.now() });
+  rememberLink(link);
+  if (pending) scheduleSave(0);
   return true;
 }
 
@@ -192,8 +249,14 @@ export async function saveToDrive(opts: { force?: boolean; quiet?: boolean } = {
     if (!opts.quiet) app().toast(`Saved to Google Drive as "${meta.name}".`, 'success');
     return true;
   } catch (e) {
-    if (e instanceof DriveConflictError) { set({ conflict: { latest: e.latest }, error: e.message }); return false; }
+    if (e instanceof DriveConflictError) {
+      // live sync: someone saved first, so their changes are merged in and this copy saves again
+      if (opts.quiet && !l.encrypted) { set({ busy: null }); if (await pullQuietly(e.latest).catch(() => false)) return true; }
+      set({ conflict: { latest: e.latest }, error: e.message });
+      return false;
+    }
     if (e instanceof DriveApiError && e.reason === 'viewOnly') { set({ link: { ...l, canEdit: false } }); }
+    if (opts.quiet && e instanceof DriveApiError && (e.kind === 'offline' || e.kind === 'server' || e.kind === 'rate_limited')) { set({ reconnecting: true }); scheduleSave(RETRY_MS); return false; }
     fail(e, "Couldn't save to Google Drive");
     return false;
   } finally { set({ busy: null }); }
@@ -236,31 +299,131 @@ export function setLiveSync(on: boolean) { set({ liveSync: on }); }
 
 // ── watching the Drive copy (live sync and presence) ─────────────────────────
 
-const POLL_MS = 15_000;
-const IDLE_SAVE_MS = 8_000;
-let pollTimer: ReturnType<typeof setInterval> | undefined;
+/** How often the Drive file is checked for others' changes (and who else is here). */
+export const POLL_MS = 2_000;
+/** Edits are saved this long after typing stops... */
+const IDLE_SAVE_MS = 1_200;
+/** ...and at least this often while someone keeps typing. */
+const MAX_SAVE_WAIT_MS = 4_000;
+/** After a dropped connection, the next try. */
+const RETRY_MS = 3_000;
+/** Presence notes are refreshed at least this often, and at most once a second when the selection moves. */
+const PRESENCE_BEAT_MS = 15_000;
+let pollTimer: ReturnType<typeof setTimeout> | undefined;
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
+let firstUnsavedAt = 0;
 let unsubscribe: (() => void) | undefined;
 let lastPresenceAt = 0;
+let lastPresenceSent = '';
+let presenceTimer: ReturnType<typeof setTimeout> | undefined;
+let accessMisses = 0;
+
+function scheduleSave(delay = IDLE_SAVE_MS) {
+  clearTimeout(saveTimer);
+  const now = Date.now();
+  if (!firstUnsavedAt) firstUnsavedAt = now;
+  const wait = Math.max(0, Math.min(delay, firstUnsavedAt + MAX_SAVE_WAIT_MS - now));
+  saveTimer = setTimeout(() => {
+    if (!hasUnsyncedEdits() || get().conflict || get().status !== 'connected' || !get().liveSync) { firstUnsavedAt = 0; return; }
+    if (get().busy) { scheduleSave(500); return; }
+    firstUnsavedAt = 0;
+    void saveToDrive({ quiet: true });
+  }, wait);
+}
+
+function poll() {
+  clearTimeout(pollTimer);
+  pollTimer = setTimeout(async () => {
+    try { await checkRemote(); } finally { if (pollTimer) poll(); }
+  }, get().reconnecting ? RETRY_MS : POLL_MS);
+}
+
+/** The selection here, for the presence note (the sheet by its place in the tab list). */
+function mySelection(): PresenceSelection | undefined {
+  const s = app();
+  const sheet = s.wb.sheets.findIndex(x => x.id === s.activeSheetId);
+  const sel = s.selections[s.activeSheetId];
+  if (sheet < 0) return undefined;
+  const r = normRange({ r1: sel?.anchor.r ?? 0, c1: sel?.anchor.c ?? 0, r2: sel?.focus.r ?? 0, c2: sel?.focus.c ?? 0 });
+  return { sheet, ...r };
+}
+
+/** Tell the others where this person is (throttled to once a second, and refreshed every few seconds). */
+function sendPresence(force = false) {
+  const l = get().link, email = get().account?.email;
+  if (!l || !email || get().status !== 'connected' || !l.canEdit || app().wb.id !== l.wbId) return;
+  const sel = mySelection();
+  const where = JSON.stringify(sel ?? null);
+  const now = Date.now();
+  if (!force && where === lastPresenceSent && now - lastPresenceAt < PRESENCE_BEAT_MS) return;
+  if (now - lastPresenceAt < 1000) { clearTimeout(presenceTimer); presenceTimer = setTimeout(() => sendPresence(force), 1000 - (now - lastPresenceAt)); return; }
+  lastPresenceAt = now; lastPresenceSent = where;
+  void api.setAppProperties(l.fileId, { [presenceKey(email)]: presenceValue(get().account?.name || email, now, sel) }).catch(() => undefined);
+}
 
 function startWatching() {
   if (pollTimer) return;
-  pollTimer = setInterval(() => { void checkRemote(); }, POLL_MS);
-  // edits are saved to Drive after a short pause in typing, while live sync is on
+  poll();
+  if (typeof window !== 'undefined') {
+    window.addEventListener('online', onOnline);
+    document.addEventListener('visibilitychange', onOnline);
+  }
+  // edits are saved to Drive a moment after typing stops, while live sync is on; a moved selection
+  // tells the others where this person is
   unsubscribe = useStore.subscribe((s, prev) => {
     const l = get().link;
     if (l && s.wb.id !== l.wbId && prev.wb.id === l.wbId) { void leavePresence(l.fileId).catch(() => undefined); set({ link: undefined, conflict: undefined, others: [], permissions: undefined }); syncedWb = null; }
-    if (s.wb === prev.wb || !get().liveSync || !l || s.wb.id !== l.wbId || !l.canEdit) return;
-    clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => { if (hasUnsyncedEdits() && !get().conflict && get().status === 'connected' && get().liveSync) void saveToDrive({ quiet: true }); }, IDLE_SAVE_MS);
+    if (!l || s.wb.id !== l.wbId) return;
+    if (s.selections !== prev.selections || s.activeSheetId !== prev.activeSheetId) sendPresence();
+    if (s.wb === prev.wb || s.wb === syncedWb || applyingRemote) return;
+    markDirty(l);
+    if (!get().liveSync || !l.canEdit) return;
+    scheduleSave();
   });
 }
 
+function onOnline() {
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+  if (get().link) void checkRemote();
+}
+
 function stopWatching() {
-  clearInterval(pollTimer); pollTimer = undefined;
-  clearTimeout(saveTimer);
+  clearTimeout(pollTimer); pollTimer = undefined;
+  clearTimeout(saveTimer); clearTimeout(presenceTimer);
+  if (typeof window !== 'undefined') { window.removeEventListener('online', onOnline); document.removeEventListener('visibilitychange', onOnline); }
   unsubscribe?.(); unsubscribe = undefined;
 }
+
+const sameOthers = (a: Collaborator[], b: Collaborator[]) => a.length === b.length && a.every((x, i) => x.key === b[i].key && x.color === b[i].color && x.name === b[i].name && JSON.stringify(x.sel) === JSON.stringify(b[i].sel));
+
+/**
+ * The owner removed this person's access (Drive now answers "not found" or "forbidden" for the
+ * file). Asked twice in a row, so one hiccup never closes anyone's work. The workbook is closed,
+ * this device's copy of the shared file is removed, and the message says what happened.
+ */
+async function lostAccess(e: unknown): Promise<boolean> {
+  const l = get().link;
+  const gone = e instanceof DriveApiError && (e.kind === 'not_found' || (e.kind === 'forbidden' && e.reason !== 'accessNotConfigured' && e.reason !== 'viewOnly'));
+  if (!l || !gone) { accessMisses = 0; return false; }
+  if (++accessMisses < 2) return false;
+  accessMisses = 0;
+  const name = l.name.replace(/\.meebi$/i, '');
+  rememberLink(undefined, l.wbId);
+  syncedWb = null;
+  set({ link: undefined, conflict: undefined, others: [], permissions: undefined, revoked: name, busy: null });
+  const s = app();
+  if (s.wb.id === l.wbId) {
+    if (!l.ownedByMe) {
+      // a shared file this person no longer may see: its copy on this device goes too
+      const { forgetLocal } = await import('../io/persist');
+      s.closeWorkbook();
+      await forgetLocal(l.wbId).catch(() => undefined);
+    } else s.closeWorkbook();
+  }
+  return true;
+}
+
+export function dismissRevoked() { set({ revoked: undefined }); }
 
 /** Look at the Drive copy: pick up others' saves, spot clashes, and refresh who else is here. */
 export async function checkRemote(): Promise<void> {
@@ -270,22 +433,29 @@ export async function checkRemote(): Promise<void> {
   if (app().wb.id !== l.wbId) return;
   try {
     const meta = await api.meta(l.fileId);
+    accessMisses = 0;
+    if (get().reconnecting) set({ reconnecting: false });
     const me = get().account?.email ? presenceKey(get().account!.email!) : undefined;
-    set({ others: activePeople(meta.appProperties, me), link: { ...get().link!, canEdit: meta.canEdit, canShare: meta.canShare } });
-    if (meta.canEdit && me && Date.now() - lastPresenceAt > PRESENCE_FRESH_MS / 3) {
-      lastPresenceAt = Date.now();
-      void api.setAppProperties(l.fileId, { [me]: presenceValue(get().account?.name || get().account?.email || 'Someone') }).catch(() => undefined);
-    }
+    const others = activePeople(meta.appProperties, me);
+    const cur = get().link!;
+    if (!sameOthers(others, get().others)) set({ others });
+    if (cur.canEdit !== meta.canEdit || cur.canShare !== meta.canShare) set({ link: { ...cur, canEdit: meta.canEdit, canShare: meta.canShare } });
+    sendPresence();
     if (!remoteChanged(l, meta)) return;
     if (!get().liveSync) { set({ conflict: hasUnsyncedEdits() ? { latest: meta } : undefined }); if (!hasUnsyncedEdits()) app().toast(`"${meta.name}" was changed on Google Drive. Reload it to see the changes.`, 'info', { label: 'Reload', run: () => void reloadFromDrive() }, 12_000); return; }
-    if (hasUnsyncedEdits()) { set({ conflict: { latest: meta } }); return; }
-    const who = meta.lastModifiedBy?.name || meta.lastModifiedBy?.email;
     set({ busy: 'checking' });
-    try { await readInto(meta); } finally { set({ busy: null }); }
-    app().toast(`Updated with the latest changes${who && !meta.lastModifiedBy?.me ? ` from ${who}` : ''}.`, 'info');
+    let quiet = false;
+    try { quiet = await pullQuietly(meta); } finally { set({ busy: null }); }
+    if (!quiet) {
+      // a password-protected file can't be merged in the background: ask, as before
+      if (hasUnsyncedEdits()) set({ conflict: { latest: meta } });
+      else { set({ busy: 'checking' }); try { await readInto(meta); } finally { set({ busy: null }); } }
+    }
   } catch (e) {
-    if ((e instanceof GoogleAuthError && e.kind === 'expired') || (e instanceof DriveApiError && e.kind === 'auth')) fail(e, 'Google Drive');
-    // a dropped connection is tried again at the next check
+    if ((e instanceof GoogleAuthError && e.kind === 'expired') || (e instanceof DriveApiError && e.kind === 'auth')) { onExpired(); return; }
+    if (await lostAccess(e)) return;
+    // a dropped connection: keep trying by itself, every few seconds, until Drive answers again
+    set({ reconnecting: true });
   }
 }
 
@@ -295,18 +465,97 @@ async function leavePresence(fileId: string) {
   await api.setAppProperties(fileId, { [presenceKey(email)]: null });
 }
 
+// ── staying signed in ────────────────────────────────────────────────────────
+
+let renewArmed = false;
+/**
+ * The hour-long Google token ran out. Google only renews it from a click or key press (its window
+ * may flash and close by itself), so the very next click anywhere in MeeBI renews it quietly, for
+ * the account that was signed in. Nothing to press, no "Reconnect" button.
+ */
+function onExpired() {
+  googleAuth.drop();
+  set({ status: 'expired', reconnecting: true, error: undefined });
+  armRenew();
+}
+
+function armRenew() {
+  if (renewArmed || typeof window === 'undefined') return;
+  renewArmed = true;
+  const go = () => {
+    window.removeEventListener('pointerdown', go, true);
+    window.removeEventListener('keydown', go, true);
+    renewArmed = false;
+    if (get().status === 'connected' && googleAuth.hasToken()) return;
+    void connectDrive();
+  };
+  window.addEventListener('pointerdown', go, true);
+  window.addEventListener('keydown', go, true);
+}
+
+let renewTimer: ReturnType<typeof setTimeout> | undefined;
+/** A few minutes before the token runs out, the next click renews it, so live sync never stops. */
+function renewBeforeExpiry() {
+  clearTimeout(renewTimer);
+  const left = googleAuth.expiresAt() - Date.now() - 5 * 60_000;
+  renewTimer = setTimeout(armRenew, Math.max(0, left));
+}
+
+/**
+ * On start-up: a sign-in from an earlier visit picks up where it was (connected, the workbook linked
+ * again) without asking. When its token has run out, the first click renews it.
+ */
+export function resumeDriveSession(): void {
+  if (!driveAvailable()) return;
+  const saved = googleAuth.savedAccount();
+  if (googleAuth.hasToken()) {
+    set({ status: 'connected', account: saved ?? undefined, error: undefined });
+    startWatching();
+    renewBeforeExpiry();
+    void api.userInfo().then(a => { if (a) { googleAuth.rememberAccount(a); set({ account: a }); } }).catch(e => { if (e instanceof DriveApiError && e.kind === 'auth') onExpired(); });
+    // the workbook may open a moment later (it is read from this device first)
+    void relinkOpenWorkbook();
+    const un = useStore.subscribe((s, prev) => { if (s.started && (!prev.started || s.wb.id !== prev.wb.id)) void relinkOpenWorkbook(); });
+    setTimeout(un, 60_000);
+  } else if (saved) {
+    set({ status: 'expired', account: saved, reconnecting: true });
+    armRenew();
+  }
+}
+
 /** After a reload: the open workbook was linked to a Drive file, so link it again and compare. */
-async function relinkOpenWorkbook() {
+async function relinkOpenWorkbook(): Promise<void> {
   const s = app();
   if (!s.started || get().link?.wbId === s.wb.id) return;
   const saved = rememberedLink(s.wb.id);
   if (!saved) return;
   try {
     const meta = await api.meta(saved.fileId);
-    syncedWb = null; // edits since the last Drive save are unknown: treat them as unsaved
-    set({ link: { ...linkFromMeta(meta, s.wb.id), headRevisionId: saved.headRevisionId, md5Checksum: saved.md5Checksum, version: saved.version } });
-    if (remoteChanged(saved, meta)) set({ conflict: { latest: meta } });
-  } catch { rememberLink(undefined, s.wb.id); }
+    if (app().wb.id !== s.wb.id) return;
+    // with no edits since the last sync, this copy is what was last on Drive
+    syncedWb = saved.dirty ? null : app().wb;
+    set({ link: { ...linkFromMeta(meta, s.wb.id), headRevisionId: saved.headRevisionId, md5Checksum: saved.md5Checksum, version: saved.version }, reconnecting: false, revoked: undefined });
+    if (remoteChanged(saved, meta)) {
+      if (saved.dirty) set({ conflict: { latest: meta } });
+      else { set({ busy: 'checking' }); try { if (!(await pullQuietly(meta))) set({ conflict: { latest: meta } }); } finally { set({ busy: null }); } }
+    } else if (saved.dirty) scheduleSave();
+  } catch (e) {
+    const gone = e instanceof DriveApiError && (e.kind === 'not_found' || (e.kind === 'forbidden' && e.reason !== 'accessNotConfigured'));
+    if (gone) {
+      // access was taken away while this person was away
+      rememberLink(undefined, s.wb.id);
+      set({ revoked: saved.name.replace(/\.meebi$/i, '') });
+      if (app().wb.id === s.wb.id) {
+        app().closeWorkbook();
+        if (!saved.ownedByMe) { const { forgetLocal } = await import('../io/persist'); await forgetLocal(s.wb.id).catch(() => undefined); }
+      }
+      return;
+    }
+    if ((e instanceof GoogleAuthError && e.kind === 'expired') || (e instanceof DriveApiError && e.kind === 'auth')) { onExpired(); return; }
+    // offline or Drive did not answer: try again in a moment
+    set({ reconnecting: true });
+    setTimeout(() => { void relinkOpenWorkbook(); }, RETRY_MS);
+  }
 }
 
 /** Reconnect a workbook that was linked before the page reloaded. */

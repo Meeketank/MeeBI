@@ -7,7 +7,8 @@ import { lettersToCol, colToLetters, quoteSheetName } from '../address';
 
 export interface RefPart { row?: number; col?: number; rowAbs: boolean; colAbs: boolean }
 /** `spill`: A1# — the whole dynamic array that spills from A1. */
-export interface RefInfo { sheet?: string; a: RefPart; b?: RefPart; spill?: boolean }
+/** `sheetTo`: the last sheet of a 3-D reference (Sheet1:Sheet3!A1 covers every sheet from Sheet1 to Sheet3). */
+export interface RefInfo { sheet?: string; sheetTo?: string; a: RefPart; b?: RefPart; spill?: boolean }
 
 export interface StructInfo {
   table?: string;                 // undefined → table containing the formula cell
@@ -47,6 +48,8 @@ function parseCellPart(m: RegExpExecArray): RefPart {
 }
 
 /** Try to read a reference (optionally sheet-qualified) at src[i]. */
+const SHEET_SPAN_RE = /^([A-Za-z_][A-Za-z0-9_.]*):([A-Za-z_][A-Za-z0-9_.]*)!/;
+
 function readRef(src: string, i: number, sheet?: string): { ref: RefInfo; len: number } | null {
   const rest = src.slice(i);
   let m = CELL_STD_RE.exec(rest);
@@ -198,6 +201,9 @@ export function tokenize(src: string): Token[] {
       }
       const r = readRef(src, j + 2, name);
       if (!r) throw new FormulaSyntaxError('Bad reference after sheet name');
+      // a sheet name can't hold a colon, so 'Jan 2026:Mar 2026'!A1 is a 3-D reference
+      const span = name.indexOf(':');
+      if (span > 0 && span < name.length - 1) { r.ref.sheet = name.slice(0, span); r.ref.sheetTo = name.slice(span + 1); }
       out.push({ t: 'ref', ref: r.ref, s: src.slice(i, j + 2 + r.len) }); i = j + 2 + r.len; continue;
     }
     if (ch === '[') {
@@ -216,6 +222,12 @@ export function tokenize(src: string): Token[] {
       if (m) { out.push({ t: 'num', v: parseFloat(m[0]), s: m[0] }); i += m[0].length; continue; }
     }
     if (ch === '$' || /[A-Za-z_\\]/.test(ch)) {
+      // a 3-D reference: Sheet1:Sheet3!A1 (the same cells on every sheet from Sheet1 to Sheet3)
+      const d3 = SHEET_SPAN_RE.exec(src.slice(i));
+      if (d3) {
+        const rf = readRef(src, i + d3[0].length, d3[1]);
+        if (rf) { rf.ref.sheetTo = d3[2]; out.push({ t: 'ref', ref: rf.ref, s: src.slice(i, i + d3[0].length + rf.len) }); i += d3[0].length + rf.len; continue; }
+      }
       const r = readRef(src, i);
       if (r) { out.push({ t: 'ref', ref: r.ref, s: src.slice(i, i + r.len) }); i += r.len; continue; }
       const m = NAME_RE.exec(src.slice(i));
@@ -397,6 +409,10 @@ export function refToString(ref: RefInfo): string {
   let s = partToString(ref.a, kind);
   if (ref.b) s += ':' + partToString(ref.b, kind);
   else if (ref.spill) s += '#';
+  if (ref.sheet !== undefined && ref.sheetTo !== undefined) {
+    const span = `${ref.sheet}:${ref.sheetTo}`;
+    return `${quoteSheetName(ref.sheet) === ref.sheet && quoteSheetName(ref.sheetTo) === ref.sheetTo ? span : `'${span.replace(/'/g, "''")}'`}!${s}`;
+  }
   return ref.sheet !== undefined ? `${quoteSheetName(ref.sheet)}!${s}` : s;
 }
 

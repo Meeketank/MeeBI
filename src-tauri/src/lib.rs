@@ -155,6 +155,7 @@ pub fn run() {
             files::save_to_folder,
             updates::install_update_now,
             native::native_info,
+            native::open_external,
             data::db_kinds,
             data::db_test,
             data::db_list_tables,

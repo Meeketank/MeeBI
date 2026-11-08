@@ -13,6 +13,21 @@ export function measure(text: string, font: string): number {
   return ctx.measureText(text).width;
 }
 
+const widthCache = new Map<string, number>();
+/** measure(), remembered: a column repeats the same few texts (regions, categories, dates). */
+function measureCached(text: string, font: string): number {
+  const key = font + '\u0000' + text;
+  let w = widthCache.get(key);
+  if (w === undefined) {
+    if (widthCache.size > 50_000) widthCache.clear();
+    w = measure(text, font);
+    widthCache.set(key, w);
+  }
+  return w;
+}
+/** The font's pixel size, read from a fontFor() string. */
+const fontPx = (font: string) => +(/(\d+)px/.exec(font)?.[1] ?? 14);
+
 export const fontFor = (st: ReturnType<typeof getStyle>) => `${st?.i ? 'italic ' : ''}${st?.b ? 'bold ' : ''}${Math.round((st?.fs ?? 11) * 1.2)}px ${st?.ff ? `"${st.ff}", ` : ''}"Inter Variable", Inter, system-ui, sans-serif`;
 const lineHeight = (st: ReturnType<typeof getStyle>) => Math.round((st?.fs ?? 11) * 1.2 * 1.3);
 
@@ -84,9 +99,13 @@ export function fitColumnWidths(
 
       // Measure the full line width of text (if multi-line with \n, take the widest line)
       // Excel column AutoFit sizes to the full content width so nothing is truncated
+      const extra = cellPad + indentPx + filterRoom;
+      // no glyph is wider than the font size, so a text that can't beat the widest so far is not
+      // measured: on a column of a million rows this skips nearly every cell
+      if (text.length * fontPx(font) * 1.2 + extra <= maxW) continue;
       const lines = text.split('\n');
-      const widest = lines.length > 1 ? Math.max(...lines.map(line => measure(line, font))) : measure(text, font);
-      maxW = Math.max(maxW, widest + cellPad + indentPx + filterRoom);
+      const widest = lines.length > 1 ? Math.max(...lines.map(line => measureCached(line, font))) : measureCached(text, font);
+      maxW = Math.max(maxW, widest + extra);
     }
 
     if (hasContent) {
