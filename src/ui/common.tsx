@@ -13,7 +13,7 @@ export function Btn({ variant = 'secondary', size = 'md', className, children, .
   const base = 'inline-flex items-center justify-center gap-1.5 rounded-md font-medium transition-colors disabled:opacity-40 disabled:pointer-events-none focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/50 whitespace-nowrap';
   const sizes = { sm: 'h-7 px-2 text-xs', md: 'h-8 px-3 text-sm' };
   const variants: Record<BtnVariant, string> = {
-    primary: 'bg-blue-600 text-white hover:bg-blue-700 shadow-sm',
+    primary: 'bg-blue-600 text-white hover:bg-blue-700 shadow-[inset_0_1px_0_rgba(255,255,255,.18),0_1px_2px_rgba(37,99,235,.35)]',
     secondary: 'bg-white text-slate-700 border border-slate-300 hover:bg-slate-50 shadow-sm',
     ghost: 'text-slate-700 hover:bg-slate-100',
     subtle: 'bg-slate-100 text-slate-700 hover:bg-slate-200',
@@ -170,7 +170,7 @@ export function Popover({ anchor, onClose, children, className, align = 'start',
   return createPortal(
     <div ref={ref} data-layer="" {...portalShield} onMouseEnter={onMouseEnter} onMouseLeave={onMouseLeave}
       style={{ left: pos?.left ?? anchor.left, top: pos?.top ?? anchor.bottom, visibility: pos ? 'visible' : 'hidden', maxHeight: 'calc(100dvh - 16px)', maxWidth: 'calc(100vw - 16px)', overflowY: 'auto', transformOrigin: placement === 'right' ? 'left top' : pos?.up ? 'left bottom' : 'left top' }}
-      className={cx('fixed z-[1000] rounded-lg border border-slate-200 bg-white shadow-xl shadow-slate-900/10', pos && 'anim-pop', className)}>
+      className={cx('fixed z-[1000] rounded-xl border border-slate-200/80 bg-white/95 shadow-xl shadow-slate-900/10 ring-1 ring-black/[.02] backdrop-blur-md', pos && 'anim-pop', className)}>
       {children}
     </div>,
     document.body,
@@ -385,7 +385,7 @@ export function Modal({ title, onClose, children, footer, width = 480 }: { title
 
   return createPortal(
     <div
-      className="anim-fade fixed inset-0 z-[900] flex items-end justify-center bg-slate-900/35 backdrop-blur-[0.5px] sm:items-center sm:p-4"
+      className="anim-fade fixed inset-0 z-[900] flex items-end justify-center bg-slate-950/40 backdrop-blur-[2px] sm:items-center sm:p-4"
       {...portalShield}
       onMouseDown={e => {
         e.stopPropagation();
@@ -398,7 +398,7 @@ export function Modal({ title, onClose, children, footer, width = 480 }: { title
         aria-modal="true"
         aria-labelledby={titleId}
         className={cx(
-          'anim-rise flex max-h-[92dvh] w-full flex-col rounded-t-2xl bg-white shadow-2xl sm:max-h-[90vh] sm:rounded-xl border border-slate-200 transition-shadow',
+          'mb-dialog anim-rise flex max-h-[92dvh] w-full flex-col rounded-t-2xl bg-white shadow-2xl shadow-slate-900/25 sm:max-h-[90vh] sm:rounded-2xl border border-slate-200/80 transition-shadow',
           isDragging && 'shadow-[0_25px_50px_-12px_rgba(0,0,0,0.35)] select-none'
         )}
         style={{
@@ -413,7 +413,7 @@ export function Modal({ title, onClose, children, footer, width = 480 }: { title
           onDoubleClick={() => setOffset({ x: 0, y: 0 })}
           title="Drag header to move dialog (double-click to reset)"
           className={cx(
-            'flex items-center justify-between border-b border-slate-200 px-5 py-3 cursor-grab select-none active:cursor-grabbing bg-slate-50/70 sm:rounded-t-xl',
+            'relative flex items-center justify-between border-b border-slate-200 px-5 py-3 cursor-grab select-none active:cursor-grabbing bg-gradient-to-b from-slate-50 to-white sm:rounded-t-2xl',
             isDragging && 'cursor-grabbing bg-blue-50/50'
           )}
         >
@@ -445,7 +445,7 @@ export function Modal({ title, onClose, children, footer, width = 480 }: { title
         </div>
         <div className="overflow-auto px-4 py-4 sm:px-5 bg-white text-slate-900">{children}</div>
         {footer && (
-          <div className="flex flex-wrap justify-end gap-2 border-t border-slate-200 bg-slate-50/50 px-5 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:rounded-b-xl">
+          <div className="flex flex-wrap justify-end gap-2 border-t border-slate-200 bg-slate-50/60 px-5 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:rounded-b-2xl">
             {footer}
           </div>
         )}

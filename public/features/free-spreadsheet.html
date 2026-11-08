@@ -10,7 +10,7 @@
   <link rel="canonical" href="https://meebi.meeket.in/features/free-spreadsheet" />
   <link rel="icon" href="/icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="/icon-192.png" />
-  <meta name="theme-color" content="#2563eb" />
+  <meta name="theme-color" content="#0b1220" />
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="MeeBI by Meeket Tank" />
   <meta property="og:title" content="Free spreadsheet app with Excel formulas | MeeBI" />
@@ -99,35 +99,70 @@
 }
   </script>
   <style>
-    :root { --bg: #ffffff; --text: #334155; --head: #0f172a; --muted: #64748b; --accent: #2563eb; --card: #f8fafc; --line: #e2e8f0; }
-    @media (prefers-color-scheme: dark) { :root { --bg: #0b1120; --text: #cbd5e1; --head: #f1f5f9; --muted: #94a3b8; --accent: #60a5fa; --card: #111827; --line: #1f2937; } }
+    /* MeeBI design tokens: the same palette as the app's splash and start screen */
+    :root { --bg: #ffffff; --text: #334155; --head: #0f172a; --muted: #64748b; --accent: #2563eb; --accent-2: #7c3aed; --card: #ffffff; --card-2: #f8fafc; --line: #e2e8f0; --navy: #0b1220; --hero-text: #cbd5e1; --ring: rgba(37, 99, 235, .35); }
+    @media (prefers-color-scheme: dark) { :root { --bg: #0b1220; --text: #cbd5e1; --head: #f1f5f9; --muted: #94a3b8; --accent: #60a5fa; --accent-2: #a78bfa; --card: #111a2e; --card-2: #0f172a; --line: #1e293b; --navy: #070c17; --ring: rgba(96, 165, 250, .4); } }
     * { box-sizing: border-box; }
-    body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; }
-    .wrap { max-width: 860px; margin: 0 auto; padding: 0 16px; }
-    header.site { border-bottom: 1px solid var(--line); }
-    header.site .wrap { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 14px; padding-bottom: 14px; flex-wrap: wrap; }
-    .brand { display: flex; align-items: center; gap: 10px; color: var(--head); text-decoration: none; font-weight: 700; font-size: 18px; }
-    .brand span { font-weight: 400; color: var(--muted); }
-    header.site nav { display: flex; gap: 16px; font-size: 15px; }
-    main { padding-top: 32px; padding-bottom: 48px; }
-    .crumbs { font-size: 14px; color: var(--muted); margin: 0 0 16px; padding: 0; list-style: none; display: flex; gap: 6px; flex-wrap: wrap; }
-    .crumbs li + li::before { content: "/"; margin-right: 6px; }
-    h1 { color: var(--head); font-size: 34px; line-height: 1.2; margin: 0 0 12px; }
-    h2 { color: var(--head); font-size: 22px; margin: 36px 0 10px; }
+    html { scroll-behavior: smooth; }
+    body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.65 "Inter Variable", Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; }
+    .wrap { max-width: 1040px; margin: 0 auto; padding: 0 16px; }
+    a { color: var(--accent); text-underline-offset: 3px; }
+    a:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 6px; }
+    header.site { position: sticky; top: 0; z-index: 10; background: rgba(11, 18, 32, .97); -webkit-backdrop-filter: saturate(160%) blur(12px); backdrop-filter: saturate(160%) blur(12px); border-bottom: 1px solid rgba(148, 163, 184, .14); }
+    header.site .wrap { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 12px; padding-bottom: 12px; flex-wrap: wrap; }
+    .brand { display: flex; align-items: center; gap: 10px; color: #f8fafc; text-decoration: none; font-weight: 700; font-size: 17px; letter-spacing: -0.01em; }
+    .brand img { border-radius: 8px; }
+    .brand span { font-weight: 400; color: #94a3b8; }
+    header.site nav { display: flex; align-items: center; gap: 4px; font-size: 14.5px; flex-wrap: wrap; }
+    header.site nav a { color: #cbd5e1; text-decoration: none; padding: 6px 10px; border-radius: 8px; }
+    header.site nav a:hover { color: #fff; background: rgba(148, 163, 184, .12); }
+    header.site nav a:last-child { color: #fff; background: linear-gradient(135deg, #2563eb, #7c3aed); font-weight: 600; margin-left: 4px; }
+    .hero { position: relative; overflow: hidden; color: var(--hero-text); padding: 40px 0 56px; background: radial-gradient(55% 80% at 15% 0%, rgba(59, 130, 246, .28), transparent 70%), radial-gradient(45% 70% at 100% 100%, rgba(139, 92, 246, .2), transparent 70%), var(--navy); }
+    .hero::before { content: ""; position: absolute; inset: 0; pointer-events: none; background-image: linear-gradient(rgba(148, 163, 184, .1) 1px, transparent 1px), linear-gradient(90deg, rgba(148, 163, 184, .1) 1px, transparent 1px); background-size: 44px 44px; -webkit-mask-image: linear-gradient(180deg, #000, transparent 90%); mask-image: linear-gradient(180deg, #000, transparent 90%); }
+    .hero .wrap { position: relative; z-index: 1; }
+    .hero h1 { color: #fff; font-size: clamp(30px, 5vw, 46px); line-height: 1.12; letter-spacing: -0.03em; margin: 0 0 16px; max-width: 820px; }
+    .hero .lead { font-size: clamp(16px, 2.2vw, 19px); color: var(--hero-text); max-width: 760px; }
+    .hero a { color: #93c5fd; }
+    .hero small { color: #94a3b8; }
+    .crumbs { font-size: 13.5px; color: #94a3b8; margin: 0 0 20px; padding: 0; list-style: none; display: flex; gap: 6px; flex-wrap: wrap; }
+    .crumbs a { color: #94a3b8; text-decoration: none; }
+    .crumbs a:hover { color: #fff; }
+    .crumbs li + li::before { content: "/"; margin-right: 6px; opacity: .6; }
+    main { padding-top: 16px; padding-bottom: 64px; }
+    h2 { color: var(--head); font-size: 24px; line-height: 1.25; letter-spacing: -0.02em; margin: 44px 0 12px; }
     h3 { color: var(--head); font-size: 17px; margin: 0 0 4px; }
     p { margin: 0 0 12px; }
     ul { margin: 0 0 12px; padding-left: 22px; }
+    li::marker { color: var(--accent); }
+    article section { max-width: 760px; }
     .lead { font-size: 18px; }
-    .cta { display: inline-block; margin: 12px 0 0; padding: 12px 22px; background: var(--accent); color: #fff; border-radius: 8px; text-decoration: none; font-weight: 600; }
-    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; padding: 0; list-style: none; }
-    .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
-    .card a { text-decoration: none; }
+    .cta { display: inline-flex; align-items: center; gap: 8px; margin: 16px 0 0; padding: 12px 22px; background: linear-gradient(135deg, #2563eb, #7c3aed); color: #fff; border-radius: 10px; text-decoration: none; font-weight: 600; box-shadow: 0 10px 24px -10px rgba(37, 99, 235, .7); transition: transform .15s ease, box-shadow .15s ease; }
+    .cta::after { content: "→"; }
+    .cta:hover { transform: translateY(-1px); box-shadow: 0 14px 30px -10px rgba(37, 99, 235, .8); }
+    .hero .cta { color: #fff; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; padding: 0; list-style: none; }
+    .card { position: relative; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 20px; transition: border-color .15s ease, box-shadow .15s ease, transform .15s ease; }
+    .card:hover { border-color: var(--ring); box-shadow: 0 12px 28px -14px rgba(15, 23, 42, .25); transform: translateY(-2px); }
+    .card::before { content: ""; display: block; width: 32px; height: 3px; border-radius: 3px; margin-bottom: 14px; background: linear-gradient(90deg, #22d3ee, #2563eb, #7c3aed); }
+    .card a { text-decoration: none; color: var(--head); }
+    .card a::after { content: ""; position: absolute; inset: 0; border-radius: 14px; }
     .card p { color: var(--muted); font-size: 15px; margin: 0; }
-    a { color: var(--accent); }
-    details { border-bottom: 1px solid var(--line); padding: 10px 0; }
+    details { border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px; margin: 0 0 10px; background: var(--card-2); max-width: 760px; }
+    details[open] { background: var(--card); }
+    details p { margin: 8px 0 0; }
     summary { cursor: pointer; color: var(--head); font-weight: 600; }
-    footer.site { border-top: 1px solid var(--line); color: var(--muted); font-size: 14px; padding: 24px 0 40px; }
-    footer.site ul { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 8px 16px; }
+    footer.site { border-top: 1px solid var(--line); background: var(--card-2); color: var(--muted); font-size: 14px; padding: 32px 0 44px; }
+    footer.site a { color: var(--muted); text-decoration: none; }
+    footer.site a:hover { color: var(--accent); text-decoration: underline; }
+    footer.site ul { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 0 0 16px; }
+    @keyframes rise { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+    @keyframes drift { 0%, 100% { transform: translate3d(0, 0, 0) scale(1); } 50% { transform: translate3d(3%, 2%, 0) scale(1.06); } }
+    .hero::after { content: ""; position: absolute; inset: -20%; pointer-events: none; background: radial-gradient(30% 40% at 30% 30%, rgba(34, 211, 238, .12), transparent 70%); animation: drift 18s ease-in-out infinite; }
+    .hero .wrap > * { animation: rise .55s cubic-bezier(.2, .8, .2, 1) both; }
+    .hero .wrap > :nth-child(2) { animation-delay: 60ms; } .hero .wrap > :nth-child(3) { animation-delay: 120ms; } .hero .wrap > :nth-child(n+4) { animation-delay: 180ms; }
+    .grid > .card { animation: rise .5s cubic-bezier(.2, .8, .2, 1) both; }
+    .grid > .card:nth-child(2) { animation-delay: 50ms; } .grid > .card:nth-child(3) { animation-delay: 100ms; } .grid > .card:nth-child(4) { animation-delay: 150ms; } .grid > .card:nth-child(n+5) { animation-delay: 200ms; }
+    @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } .card, .cta { transition: none; } .card:hover, .cta:hover { transform: none; } .hero::after, .hero .wrap > *, .grid > .card { animation: none; } }
   </style>
 </head>
 <body>
@@ -141,12 +176,16 @@
       </nav>
     </div>
   </header>
-  <main class="wrap">
-    <nav aria-label="Breadcrumb"><ol class="crumbs"><li><a href="/">MeeBI</a></li><li><a href="/features">Features</a></li><li aria-current="page">Free spreadsheet app</li></ol></nav>
-    <article>
+  <section class="hero">
+    <div class="wrap">
+      <nav aria-label="Breadcrumb"><ol class="crumbs"><li><a href="/">MeeBI</a></li><li><a href="/features">Features</a></li><li aria-current="page">Free spreadsheet app</li></ol></nav>
       <h1>A free spreadsheet that speaks Excel</h1>
       <p class="lead">MeeBI is a full spreadsheet: write formulas, format cells, build pivots and charts, and open or save Excel files. It is free, runs in your browser or as a Windows app, and keeps working offline.</p>
       <a class="cta" href="/">Try MeeBI free</a>
+    </div>
+  </section>
+  <main class="wrap">
+    <article>
       <section>
         <h2>Formulas you already know</h2>
         <p>Hundreds of Excel functions including XLOOKUP, FILTER, SORT, UNIQUE, GROUPBY, PIVOTBY, LET and LAMBDA, with dynamic arrays that spill into neighbouring cells. Not sure which function you need? Describe it in words and MeeBI writes the formula.</p>

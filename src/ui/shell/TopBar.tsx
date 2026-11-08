@@ -41,9 +41,9 @@ export function TopBar() {
   }, []);
 
   return (
-    <header data-area="top" aria-label="Workbook bar" className="flex h-12 shrink-0 items-center gap-1 border-b border-slate-200 bg-white px-2 sm:gap-2 sm:px-3">
-      <button type="button" onClick={() => s().closeWorkbook()} className="flex items-center gap-2 rounded-md px-1.5 py-1 hover:bg-slate-100" title="Home" aria-label="Home: recent workbooks">
-        <span className="flex h-7 w-7 items-center justify-center rounded-md bg-blue-600 text-white"><FileSpreadsheet className="h-4 w-4" /></span>
+    <header data-area="top" aria-label="Workbook bar" className="mb-titlebar flex h-12 shrink-0 items-center gap-1 px-2 sm:gap-2 sm:px-3">
+      <button type="button" onClick={() => s().closeWorkbook()} className="flex items-center gap-2 rounded-lg px-1.5 py-1 hover:bg-slate-100" title="Home" aria-label="Home: recent workbooks">
+        <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-gradient-to-br from-blue-500 to-violet-600 text-white shadow-sm shadow-blue-600/30"><FileSpreadsheet className="h-4 w-4" /></span>
         <span className="hidden text-[15px] font-bold tracking-tight text-slate-900 sm:inline">MeeBI</span>
       </button>
       <Menu trigger={o => <MenuTrigger open={o} label="File" className="h-8 px-2 text-sm" />} items={() => [

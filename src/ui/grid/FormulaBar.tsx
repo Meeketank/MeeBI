@@ -162,7 +162,7 @@ export function FormulaBar() {
     <div className="flex items-start gap-1 border-b border-slate-200 bg-white px-2 py-1">
       <input
         aria-label="Name box"
-        className="h-7 min-w-[5rem] max-w-[45vw] shrink-0 rounded border border-slate-300 px-2 font-mono text-xs font-medium text-slate-700 focus:border-blue-500 focus:outline-none sm:min-w-[7rem]"
+        className="h-7 min-w-[5rem] max-w-[45vw] shrink-0 rounded-md border border-slate-200 bg-slate-50 px-2 font-mono text-xs font-medium text-slate-700 transition-colors hover:border-slate-300 focus:border-blue-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 sm:min-w-[7rem]"
         // grows with what it shows (a long address such as XFD10000000:XFD9999999 or a table name)
         style={{ width: `calc(${Math.max(8, nameBox.length + 1)}ch + 1rem)` }}
         value={nameBox}

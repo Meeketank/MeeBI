@@ -130,7 +130,7 @@ function Group({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="flex shrink-0 flex-col items-center border-r border-slate-200 px-2 last:border-r-0" role="group" aria-label={label}>
       <div className="flex h-[30px] items-center gap-0.5">{children}</div>
-      <div className="mt-1.5 text-[10px] leading-3 text-slate-500">{label}</div>
+      <div className="mt-1.5 text-[9.5px] font-medium uppercase leading-3 tracking-[.08em] text-slate-400">{label}</div>
     </div>
   );
 }
@@ -263,7 +263,7 @@ export function Ribbon() {
   const gridBox = () => { const r = document.querySelector('[aria-label="Spreadsheet grid"]')?.parentElement?.getBoundingClientRect(); return { w: r?.width ?? 800, h: r?.height ?? 500 }; };
 
   return (
-    <div className="shrink-0 border-b border-slate-200 bg-slate-50">
+    <div className="mb-ribbon shrink-0 border-b border-slate-200 bg-slate-50">
       <div className="no-scrollbar flex items-center gap-1 overflow-x-auto px-2 pt-1" role="tablist" aria-label="Ribbon"
         onKeyDown={e => {
           // after Alt or F10: arrows move between tabs, Down goes into the tools, Esc goes back to the sheet
@@ -274,7 +274,7 @@ export function Ribbon() {
         }}>
         {tabs.map(t => (
           <button type="button" key={t} onClick={() => { setTab(t); setFolded(false); }} onDoubleClick={() => setFolded(f => !f)} role="tab" aria-selected={tab === t}
-            className={cx('shrink-0 whitespace-nowrap rounded-t-md px-3 py-1 text-[13px]', tab === t ? 'bg-white font-semibold text-blue-700 shadow-[0_-1px_0_#e2e8f0,1px_0_0_#e2e8f0,-1px_0_0_#e2e8f0]' : 'text-slate-600 hover:bg-slate-200/60')}>
+            className={cx('shrink-0 whitespace-nowrap rounded-t-md px-3 py-1 text-[13px]', tab === t ? 'mb-tab-on bg-white font-semibold text-blue-700 shadow-[0_-1px_0_#e2e8f0,1px_0_0_#e2e8f0,-1px_0_0_#e2e8f0]' : 'text-slate-600 hover:bg-slate-200/60 hover:text-slate-900')}>
             {t === 'Auto' ? <span className="flex items-center gap-1"><Sparkles className="h-3.5 w-3.5 text-violet-600" />Auto</span> : t}
           </button>
         ))}
