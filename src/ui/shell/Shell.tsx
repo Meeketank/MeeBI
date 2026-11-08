@@ -175,30 +175,40 @@ export function StartScreen() {
       <section className="relative overflow-hidden bg-[#0b1220] text-slate-300">
         <div aria-hidden className="mb-drift pointer-events-none absolute -inset-[10%] bg-[radial-gradient(55%_90%_at_10%_0%,rgba(59,130,246,.30),transparent_70%),radial-gradient(40%_80%_at_100%_100%,rgba(139,92,246,.22),transparent_70%)]" />
         <div aria-hidden className="pointer-events-none absolute inset-0 bg-[linear-gradient(rgba(148,163,184,.09)_1px,transparent_1px),linear-gradient(90deg,rgba(148,163,184,.09)_1px,transparent_1px)] bg-[size:44px_44px] [mask-image:linear-gradient(180deg,#000,transparent_95%)]" />
-        <div className="mb-enter relative mx-auto max-w-5xl px-4 pb-20 pt-8 sm:px-6 sm:pb-24 sm:pt-12">
-          <div className="flex flex-wrap items-center gap-3">
-            <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-blue-500 to-violet-600 text-white shadow-[0_0_0_1px_rgba(255,255,255,.12)_inset,0_14px_30px_-10px_rgba(59,130,246,.75)]"><FileSpreadsheet className="h-6 w-6" /></span>
-            <div className="min-w-0 flex-1 basis-[calc(100%-3.75rem)] sm:basis-0">
-              <h1 className="text-[26px] font-bold leading-tight tracking-tight text-white">MeeBI</h1>
-              <p className="text-sm text-slate-400">Spreadsheets, data models, pivots and interactive reports in one private, offline app.</p>
-            </div>
-            <FeedbackButton className="w-full justify-center sm:ml-auto sm:w-auto" />
-          </div>
-          <ul aria-label="What MeeBI keeps true" className="mt-6 flex flex-wrap gap-2 text-xs font-medium text-slate-300">
-            {['Runs on this device', 'Works offline', 'Opens Excel, CSV and Power BI files', 'Ask in plain English'].map(t => (
-              <li key={t} className="flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-2.5 py-1"><span aria-hidden className="h-1.5 w-1.5 rounded-full bg-cyan-400 shadow-[0_0_8px_rgba(34,211,238,.9)]" />{t}</li>
-            ))}
-          </ul>
-          {last && (
-            <div className="mt-6 flex flex-wrap items-center gap-3 rounded-2xl border border-white/10 bg-white/[.06] px-4 py-3 backdrop-blur">
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-400/15 text-emerald-300"><FileSpreadsheet className="h-5 w-5" /></span>
-              <div className="min-w-0 flex-1">
-                <div className="text-[11px] font-semibold uppercase tracking-[.12em] text-cyan-300">Pick up where you left off</div>
-                <div className="truncate text-sm font-semibold text-white">{last.name}</div>
+        <div className="mb-enter relative mx-auto grid max-w-5xl items-center gap-8 px-4 pb-20 pt-8 sm:px-6 sm:pb-24 sm:pt-12 lg:grid-cols-[1fr_340px]">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-blue-500 to-violet-600 text-white shadow-[0_0_0_1px_rgba(255,255,255,.12)_inset,0_14px_30px_-10px_rgba(59,130,246,.75)]"><FileSpreadsheet className="h-6 w-6" /></span>
+              <div className="min-w-0 flex-1 basis-[calc(100%-3.75rem)] sm:basis-0">
+                <h1 className="text-[26px] font-bold leading-tight tracking-tight text-white">MeeBI</h1>
+                <p className="text-[11px] font-medium uppercase tracking-[.16em] text-slate-400">by Meeket Tank</p>
               </div>
-              <button type="button" className="rounded-lg bg-white px-4 py-1.5 text-sm font-semibold text-slate-900 shadow-sm transition hover:bg-blue-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300" onClick={() => open(last.id)}>Continue</button>
+              <FeedbackButton className="w-full justify-center sm:ml-auto sm:w-auto lg:hidden" />
             </div>
-          )}
+            <p className="mt-6 max-w-xl text-[28px] font-semibold leading-[1.15] tracking-tight text-white sm:text-[34px]">
+              Your data, <span className="bg-gradient-to-r from-cyan-300 via-blue-400 to-violet-400 bg-clip-text text-transparent">answered</span>.
+            </p>
+            <p className="mt-3 max-w-xl text-sm leading-relaxed text-slate-400">Spreadsheets, data models, pivots and interactive reports in one private, offline app.</p>
+            <ul aria-label="What MeeBI keeps true" className="mt-5 flex flex-wrap gap-2 text-xs font-medium text-slate-300">
+              {['Runs on this device', 'Works offline', 'Opens Excel, CSV and Power BI files', 'Ask in plain English'].map(t => (
+                <li key={t} className="flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-2.5 py-1"><span aria-hidden className="h-1.5 w-1.5 rounded-full bg-cyan-400 shadow-[0_0_8px_rgba(34,211,238,.9)]" />{t}</li>
+              ))}
+            </ul>
+            {last && (
+              <div className="mt-6 flex max-w-xl flex-wrap items-center gap-3 rounded-2xl border border-white/10 bg-white/[.06] px-4 py-3 backdrop-blur">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-400/15 text-emerald-300"><FileSpreadsheet className="h-5 w-5" /></span>
+                <div className="min-w-0 flex-1">
+                  <div className="text-[11px] font-semibold uppercase tracking-[.12em] text-cyan-300">Pick up where you left off</div>
+                  <div className="truncate text-sm font-semibold text-white">{last.name}</div>
+                </div>
+                <button type="button" className="rounded-lg bg-white px-4 py-1.5 text-sm font-semibold text-slate-900 shadow-sm transition hover:bg-blue-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300" onClick={() => open(last.id)}>Continue</button>
+              </div>
+            )}
+          </div>
+          <div className="hidden lg:block">
+            <div className="mb-2 flex justify-end"><FeedbackButton /></div>
+            <HeroPreview />
+          </div>
         </div>
       </section>
       <div className="relative mx-auto -mt-12 max-w-5xl px-4 pb-8 sm:px-6 sm:pb-12">
@@ -302,6 +312,41 @@ function StartCard({ icon, title, desc, onClick, primary, accent }: { icon: Reac
       <span className={cx('font-semibold', dark ? 'text-white' : 'text-slate-900')}>{title}</span>
       <span className={cx('mt-0.5 text-xs leading-relaxed', dark ? 'text-blue-100' : 'text-slate-500')}>{desc}</span>
     </button>
+  );
+}
+
+/** A small, decorative dashboard drawn in SVG: what MeeBI makes, shown without loading a chart library. */
+function HeroPreview() {
+  const bars = [38, 54, 46, 70, 62, 84, 76];
+  return (
+    <div aria-hidden className="mb-float rounded-2xl border border-white/10 bg-white/[.04] p-4 shadow-[0_30px_60px_-30px_rgba(0,0,0,.8)] backdrop-blur">
+      <div className="mb-3 flex items-center gap-1.5">
+        <span className="h-2 w-2 rounded-full bg-rose-400/70" /><span className="h-2 w-2 rounded-full bg-amber-400/70" /><span className="h-2 w-2 rounded-full bg-emerald-400/70" />
+        <span className="ml-2 h-2 w-24 rounded-full bg-white/10" />
+      </div>
+      <div className="mb-3 grid grid-cols-3 gap-2">
+        {[['Revenue', '₹4.2M', '+12%'], ['Orders', '18.9K', '+8%'], ['Margin', '23.4%', '+1.6']].map(([k, v, d]) => (
+          <div key={k} className="rounded-lg border border-white/10 bg-white/[.05] px-2 py-1.5">
+            <div className="text-[9px] uppercase tracking-wider text-slate-400">{k}</div>
+            <div className="text-sm font-semibold tabular-nums text-white">{v}</div>
+            <div className="text-[9px] font-medium text-emerald-300">{d}</div>
+          </div>
+        ))}
+      </div>
+      <svg viewBox="0 0 300 120" className="h-auto w-full">
+        <defs>
+          <linearGradient id="mb-bar-g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#60a5fa" /><stop offset="1" stopColor="#6366f1" stopOpacity=".5" /></linearGradient>
+          <linearGradient id="mb-line-g" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stopColor="#22d3ee" /><stop offset="1" stopColor="#a78bfa" /></linearGradient>
+        </defs>
+        {[30, 60, 90].map(y => <line key={y} x1="0" x2="300" y1={y} y2={y} stroke="rgba(148,163,184,.12)" />)}
+        {bars.map((h, i) => <rect key={i} className="mb-bar" style={{ animationDelay: `${i * 70}ms` }} x={12 + i * 41} y={115 - h} width="24" height={h} rx="4" fill="url(#mb-bar-g)" />)}
+        <path className="mb-line" d="M10 92 C 50 80, 70 88, 100 70 S 160 52, 190 50 S 250 26, 292 18" fill="none" stroke="url(#mb-line-g)" strokeWidth="2.5" strokeLinecap="round" />
+        <circle cx="292" cy="18" r="4" fill="#22d3ee" />
+      </svg>
+      <div className="mt-2 flex items-center gap-2 rounded-lg border border-white/10 bg-[#0b1220]/60 px-2.5 py-1.5 text-[11px] text-slate-300">
+        <span className="h-1.5 w-1.5 rounded-full bg-cyan-400" />Which region grew fastest this year?
+      </div>
+    </div>
   );
 }
 
