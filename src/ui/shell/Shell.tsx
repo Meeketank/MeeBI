@@ -170,30 +170,40 @@ export function StartScreen() {
     } finally { ui.setLoading(null); }
   };
   return (
-    <div className="h-full overflow-auto bg-gradient-to-b from-slate-50 to-white">
-      <div className="mx-auto max-w-5xl px-4 py-8 sm:px-6 sm:py-12">
-        <div className="mb-10 flex flex-wrap items-center gap-3">
-          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white shadow-lg shadow-blue-600/20"><FileSpreadsheet className="h-6 w-6" /></span>
-          <div className="min-w-0 flex-1 basis-[calc(100%-3.5rem)] sm:basis-0">
-            <h1 className="text-2xl font-bold tracking-tight text-slate-900">MeeBI</h1>
-            <p className="text-sm text-slate-500">Spreadsheets, data models, pivots and interactive reports in one private, offline app.</p>
+    <div className="h-full overflow-auto bg-slate-50">
+      {/* hero: the same navy, grid and glow as the loading splash, so the app opens without a jump */}
+      <section className="relative overflow-hidden bg-[#0b1220] text-slate-300">
+        <div aria-hidden className="pointer-events-none absolute inset-0 bg-[radial-gradient(55%_90%_at_10%_0%,rgba(59,130,246,.30),transparent_70%),radial-gradient(40%_80%_at_100%_100%,rgba(139,92,246,.22),transparent_70%)]" />
+        <div aria-hidden className="pointer-events-none absolute inset-0 bg-[linear-gradient(rgba(148,163,184,.09)_1px,transparent_1px),linear-gradient(90deg,rgba(148,163,184,.09)_1px,transparent_1px)] bg-[size:44px_44px] [mask-image:linear-gradient(180deg,#000,transparent_95%)]" />
+        <div className="relative mx-auto max-w-5xl px-4 pb-20 pt-8 sm:px-6 sm:pb-24 sm:pt-12">
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-blue-500 to-violet-600 text-white shadow-[0_0_0_1px_rgba(255,255,255,.12)_inset,0_14px_30px_-10px_rgba(59,130,246,.75)]"><FileSpreadsheet className="h-6 w-6" /></span>
+            <div className="min-w-0 flex-1 basis-[calc(100%-3.75rem)] sm:basis-0">
+              <h1 className="text-[26px] font-bold leading-tight tracking-tight text-white">MeeBI</h1>
+              <p className="text-sm text-slate-400">Spreadsheets, data models, pivots and interactive reports in one private, offline app.</p>
+            </div>
+            <FeedbackButton className="w-full justify-center sm:ml-auto sm:w-auto" />
           </div>
-          <FeedbackButton className="w-full justify-center sm:ml-auto sm:w-auto" />
+          <ul aria-label="What MeeBI keeps true" className="mt-6 flex flex-wrap gap-2 text-xs font-medium text-slate-300">
+            {['Runs on this device', 'Works offline', 'Opens Excel, CSV and Power BI files', 'Ask in plain English'].map(t => (
+              <li key={t} className="flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-2.5 py-1"><span aria-hidden className="h-1.5 w-1.5 rounded-full bg-cyan-400 shadow-[0_0_8px_rgba(34,211,238,.9)]" />{t}</li>
+            ))}
+          </ul>
+          {last && (
+            <div className="mt-6 flex flex-wrap items-center gap-3 rounded-2xl border border-white/10 bg-white/[.06] px-4 py-3 backdrop-blur">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-400/15 text-emerald-300"><FileSpreadsheet className="h-5 w-5" /></span>
+              <div className="min-w-0 flex-1">
+                <div className="text-[11px] font-semibold uppercase tracking-[.12em] text-cyan-300">Pick up where you left off</div>
+                <div className="truncate text-sm font-semibold text-white">{last.name}</div>
+              </div>
+              <button type="button" className="rounded-lg bg-white px-4 py-1.5 text-sm font-semibold text-slate-900 shadow-sm transition hover:bg-blue-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300" onClick={() => open(last.id)}>Continue</button>
+            </div>
+          )}
         </div>
+      </section>
+      <div className="relative mx-auto -mt-12 max-w-5xl px-4 pb-8 sm:px-6 sm:pb-12">
         <CrashNotice onRecover={id => { void open(id); }} />
-        {last && (
-          <div className="mb-6 flex flex-wrap items-center gap-3 rounded-xl border border-blue-200 bg-blue-50/60 px-4 py-3">
-            <FileSpreadsheet className="h-5 w-5 shrink-0 text-blue-600" />
-            <div className="min-w-0 flex-1">
-              <div className="text-xs font-medium uppercase tracking-wide text-blue-700">Pick up where you left off</div>
-              <div className="truncate text-sm font-semibold text-slate-800">{last.name}</div>
-            </div>
-            <div className="flex items-center gap-2">
-              <button type="button" className="rounded-md bg-blue-600 px-3 py-1.5 text-sm font-medium text-white shadow-sm hover:bg-blue-700" onClick={() => open(last.id)}>Continue</button>
-            </div>
-          </div>
-        )}
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3">
           <StartCard icon={<Plus className="h-5 w-5" />} title="Blank workbook" desc="Start typing, add formulas, build from scratch." onClick={() => useStore.getState().newWorkbook()} />
           <StartCard icon={<FolderOpen className="h-5 w-5" />} title="Open a file" desc="Excel, Power BI, Tableau, CSV, or a saved .meebi workbook." onClick={() => openAnyFile()} primary />
           <StartCard icon={<ClipboardPaste className="h-5 w-5" />} title="Paste data" desc="Paste CSV, a table from a web page or email, or a plain list into a clean sheet." onClick={() => setPasteOpen(true)} />
@@ -202,10 +212,10 @@ export function StartScreen() {
           <StartCard icon={<Wrench className="h-5 w-5" />} title="Excel tools" desc="Data fixer, formula debugger, English to formula, analyzer, version compare, format translator." onClick={() => setTool('fixer')} />
           <StartCard icon={<FlaskConical className="h-5 w-5" />} title="MeeLabs add-ins" desc="Free QM models (queues, transport, CPM/PERT, inventory), statistics tests, QR codes and mail merge." onClick={() => setLabs(true)} />
           <StartCard icon={<Globe className="h-5 w-5" />} title="Get data" desc="Databases, APIs, web links, whole folders and big files with millions of rows." onClick={() => { useStore.getState().newWorkbook(); useUi.getState().open('getData'); }} />
-          <label className="flex cursor-pointer flex-col justify-center rounded-xl border-2 border-dashed border-slate-300 bg-white p-4 text-center text-sm text-slate-500 hover:border-blue-400 hover:bg-blue-50/40">
+          <label className="flex cursor-pointer flex-col justify-center rounded-2xl border-2 border-dashed border-slate-300 bg-white/70 p-4 text-center text-sm text-slate-500 transition hover:border-blue-400 hover:bg-blue-50/50 focus-within:border-blue-500">
             <Upload className="mx-auto mb-1 h-5 w-5 text-slate-400" />
             Drag & drop a file anywhere
-            <input type="file" accept={ALL_ACCEPT} className="hidden" onChange={e => { const f = e.target.files?.[0]; if (f) openFile(f); e.target.value = ''; }} />
+            <input type="file" accept={ALL_ACCEPT} className="sr-only" onChange={e => { const f = e.target.files?.[0]; if (f) openFile(f); e.target.value = ''; }} />
           </label>
         </div>
         <DriveHomeCard />
@@ -214,7 +224,7 @@ export function StartScreen() {
         {pasteOpen && <PasteDataDialog onClose={() => { setPasteOpen(false); setPastedText(''); }} initialText={pastedText} initialHtml={pastedHtml} onImage={() => { setPasteOpen(false); setTool('image'); }} />}
         <InstallHint />
         <div className="mb-3 mt-12 flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-500">Recent workbooks</h2>
+          <h2 className="text-xs font-semibold uppercase tracking-[.12em] text-slate-500">Recent workbooks</h2>
           <div className="flex flex-wrap items-center gap-2">
             {recent.length > 5 && (
               <label className="flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2 py-1 text-sm focus-within:border-blue-400">
@@ -228,11 +238,11 @@ export function StartScreen() {
         </div>
         {backups && <BackupDialog onClose={() => setBackups(false)} />}
         {recent.length === 0 ? (
-          <p className="rounded-lg border border-slate-200 bg-white px-4 py-6 text-center text-sm text-slate-500">Workbooks you open are saved automatically in this browser and will appear here.</p>
+          <p className="rounded-2xl border border-slate-200 bg-white px-4 py-6 text-center text-sm text-slate-500">Workbooks you open are saved automatically in this browser and will appear here.</p>
         ) : shown.length === 0 ? (
-          <p className="rounded-lg border border-slate-200 bg-white px-4 py-6 text-center text-sm text-slate-500">No recent workbook matches &ldquo;{query}&rdquo;.</p>
+          <p className="rounded-2xl border border-slate-200 bg-white px-4 py-6 text-center text-sm text-slate-500">No recent workbook matches &ldquo;{query}&rdquo;.</p>
         ) : (
-          <div className="overflow-hidden rounded-lg border border-slate-200 bg-white">
+          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-soft">
             {shown.map(r => (
               <div key={r.id} className="group flex items-center gap-3 border-b border-slate-100 px-4 py-3 last:border-0 hover:bg-slate-50">
                 <FileSpreadsheet className="h-5 w-5 text-emerald-600" />
@@ -253,7 +263,7 @@ export function StartScreen() {
             ))}
           </div>
         )}
-        <div className="mt-12 grid gap-6 text-sm text-slate-600 sm:grid-cols-3">
+        <div className="mt-12 grid gap-4 text-sm text-slate-600 sm:grid-cols-3">
           <Feature title="Excel-compatible sheets" text="Every Excel function (500+), GROUPBY and PIVOTBY, dynamic arrays, structured references, conditional formatting, filters, sorting, freeze panes, .xlsx import & export." />
           <Feature title="A real data model" text="Turn ranges into tables, relate them, and write measures like SUM(Sales[Revenue]) / [Orders] that respond to filters." />
           <Feature title="Interactive reports" text="Drag-and-resize dashboards with cards, charts, tables, matrices and slicers. Click a bar to cross-filter the page." />
@@ -286,16 +296,22 @@ function LegalLinks() {
 function StartCard({ icon, title, desc, onClick, primary, accent }: { icon: ReactNode; title: string; desc: string; onClick: () => void; primary?: boolean; accent?: boolean }) {
   const dark = primary || accent;
   return (
-    <button type="button" onClick={onClick} className={cx('flex flex-col items-start rounded-xl border p-4 text-left transition-all hover:-translate-y-0.5 hover:shadow-md', primary ? 'border-blue-600 bg-blue-600 text-white' : accent ? 'border-transparent bg-gradient-to-br from-blue-600 to-violet-600 text-white' : 'border-slate-200 bg-white')}>
-      <span className={cx('mb-3 flex h-9 w-9 items-center justify-center rounded-lg', dark ? 'bg-white/20' : 'bg-blue-50 text-blue-600')}>{icon}</span>
-      <span className="font-semibold">{title}</span>
-      <span className={cx('mt-0.5 text-xs', dark ? 'text-blue-100' : 'text-slate-500')}>{desc}</span>
+    <button type="button" onClick={onClick} className={cx('group flex flex-col items-start rounded-2xl border p-4 text-left shadow-soft transition duration-150 hover:-translate-y-0.5 hover:shadow-card-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 motion-reduce:transition-none motion-reduce:hover:translate-y-0',
+      primary ? 'border-blue-500 bg-gradient-to-br from-blue-600 to-blue-700 text-white' : accent ? 'border-violet-500/60 bg-gradient-to-br from-blue-600 via-indigo-600 to-violet-600 text-white' : 'border-slate-200 bg-white hover:border-blue-300')}>
+      <span className={cx('mb-3 flex h-10 w-10 items-center justify-center rounded-xl ring-1', dark ? 'bg-white/15 ring-white/20' : 'bg-gradient-to-br from-blue-50 to-violet-50 text-blue-600 ring-blue-100 group-hover:from-blue-100 group-hover:to-violet-100')}>{icon}</span>
+      <span className={cx('font-semibold', dark ? 'text-white' : 'text-slate-900')}>{title}</span>
+      <span className={cx('mt-0.5 text-xs leading-relaxed', dark ? 'text-blue-100' : 'text-slate-500')}>{desc}</span>
     </button>
   );
 }
 
 function Feature({ title, text }: { title: string; text: string }) {
-  return <div><h3 className="mb-1 font-semibold text-slate-800">{title}</h3><p>{text}</p></div>;
+  return (
+    <div className="rounded-2xl border border-slate-200 bg-white p-4">
+      <span aria-hidden className="mb-3 block h-[3px] w-8 rounded-full bg-gradient-to-r from-cyan-400 via-blue-600 to-violet-600" />
+      <h3 className="mb-1 font-semibold text-slate-800">{title}</h3><p className="leading-relaxed">{text}</p>
+    </div>
+  );
 }
 
 export { Btn };

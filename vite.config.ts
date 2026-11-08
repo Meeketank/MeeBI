@@ -22,5 +22,7 @@ export default defineConfig({
       },
     },
   },
-  test: { environment: 'node' },
+  // each test file runs in its own process; the big-sheet tests need more than Node's default heap,
+  // and a worker that runs out dies with "Worker exited unexpectedly" and fails the run
+  test: { environment: 'node', pool: 'forks', poolOptions: { forks: { execArgv: ['--max-old-space-size=4096'] } } },
 } as never);
