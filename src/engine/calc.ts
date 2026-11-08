@@ -96,6 +96,8 @@ export interface TableColumnInfo { table: Table; sheet: Sheet; headers: string[]
 
 /** The most cells one range in a formula may read (10 million rows of 5 columns). */
 export const MAX_RANGE_CELLS = 50_000_000;
+/** Above this many cells, SUM, COUNT, AVERAGE, MAX and MIN read only the filled cells. */
+const FILLED_MIN_CELLS = 1_000_000;
 
 export class CalcEngine {
   wb: Workbook;
@@ -728,7 +730,7 @@ export class CalcEngine {
     // a whole column with one value at row 1,000,000,000 would need a billion cells in memory
     // (that ran out of memory and froze the app): say so in the cell instead
     if ((clipped.r2 - clipped.r1 + 1) * (clipped.c2 - clipped.c1 + 1) > MAX_RANGE_CELLS) {
-      throw new CellError('#CALC!', `The range has more than ${MAX_RANGE_CELLS.toLocaleString('en-US')} cells. Use a smaller range, such as B1:B10000000`);
+      throw new CellError('#CALC!', `The range has more than ${MAX_RANGE_CELLS.toLocaleString('en-US')} cells. SUM, COUNT, AVERAGE, MAX and MIN work on any size; for others use a smaller range, such as B1:B10000000`);
     }
     if (deps) {
       if (clipped.r1 === clipped.r2 && clipped.c1 === clipped.c2) deps.cells.push(fk(sheet.id, K(clipped.r1, clipped.c1)));
@@ -762,6 +764,34 @@ export class CalcEngine {
       return new Matrix(rows, m.origin);
     }
     return m;
+  }
+
+  /** Only the filled cells of a big range (SUM(F:F) with a value at row 1,000,000,000), for
+   * functions that skip empty cells anyway. Null for a range small enough to read whole. */
+  private readFilled(sheet: Sheet, range: Range): Matrix | null {
+    const { r1, c1 } = range;
+    const r2 = Math.min(range.r2, sheet.rows.length - 1);
+    if ((range.r2 - r1 + 1) * (range.c2 - c1 + 1) <= FILLED_MIN_CELLS) return null;
+    if (this.sandbox || this.wb.tables.some(t => t.sheetId === sheet.id && t.big)) return null;
+    const deps = this.depStack[this.depStack.length - 1];
+    if (deps) deps.ranges.push({ sid: sheet.id, range });
+    const out: Value[][] = [];
+    const results = this.values.sheet(sheet.id);
+    const take = (row: readonly (string | number | boolean | null | undefined)[] | undefined, rr: number) => {
+      if (!row) return;
+      const visit = (raw: unknown, cc: number) => {
+        if (cc < c1 || cc > range.c2 || raw === null || raw === '') return;
+        if (typeof raw === 'string' && raw.charCodeAt(0) === 61) {
+          const v = results?.get(K(rr, cc)) ?? this.getValue(sheet.id, rr, cc);
+          if (v !== null) out.push([v]);
+        } else out.push([raw as Value]);
+      };
+      if (range.c2 - c1 < 1000) { const end = Math.min(range.c2, row.length - 1); for (let cc = c1; cc <= end; cc++) visit(row[cc], cc); }
+      else eachIndex(row, visit);
+    };
+    if (r2 - r1 < 100_000) for (let rr = r1; rr <= r2; rr++) take(sheet.rows[rr], rr);
+    else eachIndex(sheet.rows, (row, rr) => { if (rr >= r1 && rr <= r2) take(row, rr); });
+    return new Matrix(out.length ? out : [[null]]);
   }
 
   private tableAt(sheet: Sheet, r: number, c: number): Table | undefined {
@@ -800,6 +830,7 @@ export class CalcEngine {
     return {
       row: r, col: c,
       range: (sheetName, range) => this.readRange(this.resolveSheet(sheetName, sheet), range),
+      filled: (sheetName, range) => this.readFilled(this.resolveSheet(sheetName, sheet), range),
       struct: st => this.resolveStruct(st, sheet, r, c),
       big: this.wb.tables.some(t => t.big) ? (name, args, ev) => {
         const v = bigFormulaCall(

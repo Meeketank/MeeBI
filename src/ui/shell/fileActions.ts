@@ -328,7 +328,7 @@ export async function exportXlsxFile() {
   }
   try {
     toast('Preparing Excel file…', 'info');
-    const report = { cutCells: 0 };
+    const report: { cutCells: number; pastExcel?: number } = { cutCells: 0 };
     const blob = await exportXlsx(wb, engine, {
       report,
       chartImage: ch => {
@@ -339,6 +339,7 @@ export async function exportXlsxFile() {
     });
     downloadBlob(blob, `${safeName(wb.name)}.${wb.vbaProject ? 'xlsm' : 'xlsx'}`);
     const notes = [
+      report.pastExcel ? `${report.pastExcel.toLocaleString('en-US')} cell${report.pastExcel === 1 ? ' is' : 's are'} past Excel's last row (1,048,576) or column (XFD) and ${report.pastExcel === 1 ? 'was' : 'were'} left out. Save as .meebi to keep them.` : '',
       report.cutCells ? `${report.cutCells} cell${report.cutCells === 1 ? ' was' : 's were'} longer than Excel's 32,767 characters and ${report.cutCells === 1 ? 'was' : 'were'} cut to fit.` : '',
     ].filter(Boolean);
     if (notes.length) toast(notes.join(' '), 'info', undefined, 12_000);
@@ -367,7 +368,7 @@ export async function exportOdsFile() {
   const { wb, engine, toast } = useStore.getState();
   try {
     const { exportOds } = await import('../../io/ods');
-    const stats = { sheets: 0, cells: 0, formulas: 0, valuesOnly: 0 };
+    const stats: import('../../io/ods').OdsStats = { sheets: 0, cells: 0, formulas: 0, valuesOnly: 0 };
     const bytes = exportOds(wb, {
       valueOf: (sh, r, c) => { const v = engine.getValue(sh.id, r, c); return isError(v) ? v.code : v; },
       formulaOf: (sh, r, c, raw) => structToA1(raw, wb, engine, sh, r, c),
@@ -376,6 +377,7 @@ export async function exportOdsFile() {
     toast(stats.valuesOnly
       ? `Saved as .ods. ${stats.valuesOnly} formula${stats.valuesOnly === 1 ? '' : 's'} that only MeeBI or Excel understand went in as their values; charts and pivots need .xlsx.`
       : 'Saved as .ods (OpenDocument). Charts, pivots and conditional formats need .xlsx.', 'success');
+    if (stats.pastEnd) toast(`${stats.pastEnd.toLocaleString('en-US')} cell${stats.pastEnd === 1 ? ' is' : 's are'} past row 1,048,576 or column XFD, which .ods files can't hold, and ${stats.pastEnd === 1 ? 'was' : 'were'} left out. Save as .meebi to keep them.`, 'info', undefined, 12_000);
   } catch (e) {
     toast(`.ods export failed: ${(e as Error).message}`, 'error');
   }
@@ -448,7 +450,9 @@ export function exportPowerBiFile(reportId?: string) {
 export function exportCsvFile() {
   const { wb, engine, activeSheetId } = useStore.getState();
   const sheet = wb.sheets.find(s => s.id === activeSheetId)!;
-  const { csv, guarded, skipped } = exportCsvReport(sheet, engine);
+  let out: ReturnType<typeof exportCsvReport>;
+  try { out = exportCsvReport(sheet, engine); } catch (e) { useStore.getState().toast(`CSV export failed: ${(e as Error).message}`, 'error', undefined, 12_000); return; }
+  const { csv, guarded, skipped } = out;
   if (skipped) useStore.getState().toast(`${skipped.toLocaleString()} hidden or filtered-out row${skipped === 1 ? ' was' : 's were'} left out of the CSV, as on screen. Show all rows first to export everything.`, 'info', undefined, 9000);
   downloadBlob(new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' }), `${safeName(wb.name)} - ${safeName(sheet.name)}.csv`);
   if (guarded) useStore.getState().toast(`${guarded.toLocaleString()} cell${guarded === 1 ? '' : 's'} starting with = + - or @ got a leading ' so Excel and other apps show ${guarded === 1 ? 'it' : 'them'} as text instead of running ${guarded === 1 ? 'it' : 'them'} as a formula.`, 'info', { label: 'Change', run: () => useUi.getState().open('security') }, 9000);

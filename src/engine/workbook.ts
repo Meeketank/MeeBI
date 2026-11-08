@@ -67,6 +67,39 @@ export function maxCols(rows: Raw[][]): number {
 /** Indexes of an array's filled slots, in order. A sheet row or row list can be sparse
  * (a value typed at row 1,000,000,000 or column ABCD): those are walked by their keys,
  * so the empty gap before them costs nothing. */
+/** Copy holds at most this many cells (a selection running to row 1,000,000,000 would not fit in memory). */
+export const COPY_MAX_CELLS = 5_000_000;
+export const COPY_TOO_BIG = `That selection is too big to copy (over ${COPY_MAX_CELLS.toLocaleString('en-US')} cells). Select a smaller range, or use File > Export.`;
+/** The part of a range that has cells in it, and whether it is small enough to copy. */
+export function copyArea(sheet: Sheet, range: Range): { r2: number; c2: number; ok: boolean } {
+  const ext = usedExtent(sheet);
+  const r2 = Math.min(range.r2, Math.max(range.r1, ext.rows - 1)), c2 = Math.min(range.c2, Math.max(range.c1, ext.cols - 1));
+  return { r2, c2, ok: (r2 - range.r1 + 1) * (c2 - range.c1 + 1) <= COPY_MAX_CELLS };
+}
+
+/** The nearest cell with something typed in it from (r, c) on, one step at a time along (dr, dc),
+ * found by its stored cells so a gap of a billion empty rows costs no more than a short one. */
+export function nextFilled(sheet: Sheet, r: number, c: number, dr: number, dc: number): { r: number; c: number } | null {
+  const filled = (v: unknown) => v !== undefined && v !== null && v !== '';
+  let best = -1;
+  if (dc === 0) {
+    eachIndex(sheet.rows, (row, i) => {
+      if (dr > 0 ? i < r : i > r) return dr > 0 ? undefined : false;
+      if (!filled(row[c])) return;
+      best = i;
+      if (dr > 0) return false;
+    });
+    return best < 0 ? null : { r: best, c };
+  }
+  eachIndex(sheet.rows[r], (v, i) => {
+    if (dc > 0 ? i < c : i > c) return dc > 0 ? undefined : false;
+    if (!filled(v)) return;
+    best = i;
+    if (dc > 0) return false;
+  });
+  return best < 0 ? null : { r, c: best };
+}
+
 export function eachIndex<T>(arr: readonly (T | undefined)[] | undefined, fn: (v: T, i: number) => void | boolean): void {
   if (!arr) return;
   const n = arr.length;

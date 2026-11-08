@@ -9,6 +9,7 @@ import type { Workbook, Sheet, CellStyle, Raw } from '../engine/types';
 import { isDateFormat } from '../engine/format';
 import { serialToParts } from '../engine/values';
 import { makeZip } from './zip';
+import { eachIndex } from '../engine/workbook';
 
 export const ODS_MIME = 'application/vnd.oasis.opendocument.spreadsheet';
 
@@ -141,7 +142,9 @@ export interface OdsOptions {
   textOf?: (sheet: Sheet, r: number, c: number, value: unknown) => string | undefined;
 }
 
-export interface OdsStats { sheets: number; cells: number; formulas: number; valuesOnly: number }
+export interface OdsStats { sheets: number; cells: number; formulas: number; valuesOnly: number; /** cells past row 1,048,576 or column XFD, left out */ pastEnd?: number }
+
+const ODS_ROWS = 1_048_576, ODS_COLS = 16_384;
 
 /** Build the .ods file. `stats` (when given) counts what went in, and formulas written as values. */
 export function exportOds(wb: Workbook, opts: OdsOptions, stats?: OdsStats): Uint8Array<ArrayBuffer> {
@@ -166,14 +169,22 @@ export function exportOds(wb: Workbook, opts: OdsOptions, stats?: OdsStats): Uin
   const tables: string[] = [];
   for (const sheet of wb.sheets) {
     st.sheets++;
+    // a spreadsheet file stops at row 1,048,576 and column XFD: cells past that are counted and left out
     let maxR = -1, maxC = -1;
-    sheet.rows.forEach((row, r) => row?.forEach((v, c) => { if (v !== null && v !== undefined && v !== '') { maxR = Math.max(maxR, r); maxC = Math.max(maxC, c); } }));
-    for (const k of Object.keys(sheet.styles)) { const [r, c] = k.split(':').map(Number); maxR = Math.max(maxR, r); maxC = Math.max(maxC, c); }
-    for (const m of sheet.merges) { maxR = Math.max(maxR, m.r2); maxC = Math.max(maxC, m.c2); }
+    const rowEnd: number[] = [];
+    const reach = (r: number, c: number) => {
+      if (r >= ODS_ROWS || c >= ODS_COLS) return false;
+      maxR = Math.max(maxR, r); maxC = Math.max(maxC, c); rowEnd[r] = Math.max(rowEnd[r] ?? -1, c);
+      return true;
+    };
+    eachIndex(sheet.rows, (row, r) => eachIndex(row, (v, c) => { if (v !== null && v !== '' && !reach(r, c)) st.pastEnd = (st.pastEnd ?? 0) + 1; }));
+    for (const k of Object.keys(sheet.styles)) { const [r, c] = k.split(':').map(Number); reach(r, c); }
+    const merges = sheet.merges.filter(m => m.r2 < ODS_ROWS && m.c2 < ODS_COLS);
+    for (const m of merges) for (let r = m.r1; r <= m.r2; r++) reach(r, m.c2);
     // merged areas: the top-left cell spans, the others are covered
     const spanAt = new Map<string, { rows: number; cols: number }>();
     const covered = new Set<string>();
-    for (const m of sheet.merges) {
+    for (const m of merges) {
       spanAt.set(`${m.r1}:${m.c1}`, { rows: m.r2 - m.r1 + 1, cols: m.c2 - m.c1 + 1 });
       for (let r = m.r1; r <= m.r2; r++) for (let c = m.c1; c <= m.c2; c++) if (r !== m.r1 || c !== m.c1) covered.add(`${r}:${c}`);
     }
@@ -206,7 +217,8 @@ export function exportOds(wb: Workbook, opts: OdsOptions, stats?: OdsStats): Uin
       if (sheet.hiddenRows[r]) rowAttrs.push('table:visibility="collapse"');
       const cells: string[] = [];
       let lastFilled = -1;
-      for (let c = 0; c <= maxC; c++) {
+      const end = rowEnd[r] ?? -1;
+      for (let c = 0; c <= end; c++) {
         const key = `${r}:${c}`;
         if (covered.has(key)) { cells.push('<table:covered-table-cell/>'); lastFilled = c; continue; }
         const raw: Raw = row[c] ?? null;

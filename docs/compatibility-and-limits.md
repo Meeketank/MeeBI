@@ -272,8 +272,8 @@ Every limit below is reported where it is hit; none cuts results short silently.
 
 | Where | Limit | What you see |
 |---|---|---|
-| Sheet grid | 10,000,000 rows, 16,384 columns (A to XFD) | Typing or going past the end says so; more rows go in a big table |
-| One range in a formula | 50,000,000 cells | #CALC! naming the limit |
+| Sheet grid | 1,000,000,000 rows, 100,000,000 columns (A to HJUNYV), stored sparsely so a far cell such as AHAJAK272891 is as quick as A1 | Typing or going past the end says so |
+| One range in a formula | 50,000,000 cells, except SUM, COUNT, COUNTA, AVERAGE, MAX, MIN, PRODUCT, MEDIAN, STDEV and VAR, which read only the filled cells of any size of range | #CALC! naming the limit |
 | REST paging | Max pages (default 50), 2,000,000 records | The load/refresh message says it stopped and the API has more |
 | OData paging | Max pages (default 1,000), 1,048,575 records | Same |
 | GraphQL | data that comes with errors | Loaded, with a note naming the failed fields |

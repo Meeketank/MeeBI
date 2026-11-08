@@ -77,11 +77,11 @@ export function quoteSheetName(name: string): string {
 export const MAX_ROWS = 1_000_000_000;
 export const MAX_COLS = 100_000_000;
 
-/** How far a sheet's grid goes: 10,000,000 rows and 16,384 columns (A to XFD, as in Excel).
- * More rows than that belong in a big table, which keeps them on disk rather than in memory. */
-export const SHEET_ROWS = 10_000_000;
-export const SHEET_COLS = 16_384;
-export const SHEET_LIMIT_MESSAGE = `A sheet goes up to row ${SHEET_ROWS.toLocaleString('en-US')} and column XFD (${SHEET_COLS.toLocaleString('en-US')} columns). For more rows, load the data as a big table (Data > Get data).`;
+/** How far a sheet's grid goes: 1,000,000,000 rows and 100,000,000 columns (A to HJUNYV).
+ * Cells are stored sparsely, so a far cell such as AHAJAK272891 costs no more than A1. */
+export const SHEET_ROWS = MAX_ROWS;
+export const SHEET_COLS = MAX_COLS;
+export const SHEET_LIMIT_MESSAGE = `A sheet goes up to row ${SHEET_ROWS.toLocaleString('en-US')} and column ${colToLetters(SHEET_COLS - 1)} (${SHEET_COLS.toLocaleString('en-US')} columns).`;
 /** Is this cell past the end of a sheet's grid? */
 export const pastSheetEnd = (r: number, c: number) => r >= SHEET_ROWS || c >= SHEET_COLS || r < 0 || c < 0 || !Number.isFinite(r) || !Number.isFinite(c);
 

@@ -300,7 +300,7 @@ export function setLiveSync(on: boolean) { set({ liveSync: on }); }
 // ── watching the Drive copy (live sync and presence) ─────────────────────────
 
 /** How often the Drive file is checked for others' changes (and who else is here). */
-export const POLL_MS = 2_000;
+export const POLL_MS = 1_000;
 /** Edits are saved this long after typing stops... */
 const IDLE_SAVE_MS = 1_200;
 /** ...and at least this often while someone keeps typing. */

@@ -4,6 +4,9 @@ import { setCells, usedExtent, eachIndex, copyRows, createWorkbook } from '../wo
 import { SHEET_ROWS, SHEET_COLS, pastSheetEnd, parseA1 } from '../address';
 import { rowHeaderWidth, HEADER_W } from '../../ui/grid/geometry';
 import { feedbackMailto } from '../../ui/shell/Feedback';
+import { exportXlsx, exportCsvReport } from '../../io/exporter';
+import { exportOds } from '../../io/ods';
+import { exportXls } from '../../io/xlsxExtras';
 
 const st = () => useStore.getState();
 
@@ -22,15 +25,33 @@ describe('typing in a far-away cell', () => {
     st().setCellInput(sid, 0, 0, '=F10000000&"!"');
     expect(st().engine.getValue(sid, 0, 0)).toBe('far down!');
   });
+  it('goes anywhere, such as AHAJAK272891 and F1000000000, and adds them up quickly', () => {
+    st().newWorkbook();
+    const sid = st().activeSheetId;
+    const a = parseA1('ahajak272891')!;
+    expect(pastSheetEnd(a.r, a.c)).toBe(false);
+    const t = Date.now();
+    expect(st().setCellInput(sid, a.r, a.c, '42')).toBeNull();
+    expect(st().setCellInput(sid, 999_999_999, 5, '7')).toBeNull();
+    const v = (f: string) => { st().setCellInput(sid, 0, 0, f); return st().engine.getValue(sid, 0, 0); };
+    expect(v('=AHAJAK272891+F1000000000')).toBe(49);
+    expect(v('=ahajak272891*2')).toBe(84);
+    expect(v('=SUM(F:F)')).toBe(7);
+    expect(v('=COUNT(272891:272891)')).toBe(1);
+    expect(v('=MAX(A1000:HJUNYV1000000000)')).toBe(42);
+    st().setCellInput(sid, a.r, a.c, '100');
+    expect(v('=SUM(272891:272891)')).toBe(100);
+    expect(Date.now() - t).toBeLessThan(8000);
+  });
   it('stops at the end of the grid with a clear message instead of crashing', () => {
     st().newWorkbook();
     const sid = st().activeSheetId;
-    const a = parseA1('DADQDBK12212')!;
+    const a = parseA1('ZZZZZZZ12212')!;
     expect(pastSheetEnd(a.r, a.c)).toBe(true);
-    expect(st().setCellInput(sid, a.r, a.c, 'sjdanjd12312')).toMatch(/goes up to row 10,000,000 and column XFD/);
+    expect(st().setCellInput(sid, a.r, a.c, 'x')).toMatch(/goes up to row 1,000,000,000 and column HJUNYV/);
     expect(st().setCellInput(sid, SHEET_ROWS, 0, 'x')).toMatch(/goes up to/);
     expect(pastSheetEnd(SHEET_ROWS - 1, SHEET_COLS - 1)).toBe(false);
-    st().growSheet(sid, 5e9, 5e9);
+    st().growSheet(sid, 5e10, 5e10);
     const sh = st().wb.sheets.find(s => s.id === sid)!;
     expect(sh.rowCount).toBeLessThanOrEqual(SHEET_ROWS);
     expect(sh.colCount).toBeLessThanOrEqual(SHEET_COLS);
@@ -43,8 +64,22 @@ describe('typing in a far-away cell', () => {
     const copy = copyRows(sparse);
     expect(copy.length).toBe(sparse.length);
     expect(copy[8_000_000]).toBe(2);
-    const sh = setCells(createWorkbook('x').sheets[0], [{ r: 2, c: 5_000_000, v: 'x' }]);
-    expect(sh.rows[2]?.[5_000_000]).toBeUndefined();
+    const sh = setCells(createWorkbook('x').sheets[0], [{ r: 2, c: 5_000_000, v: 'x' }, { r: 0, c: 2e8, v: 'past the end' }]);
+    expect(sh.rows[2]?.[5_000_000]).toBe('x');
+    expect(sh.rows[0]?.[2e8]).toBeUndefined();
+  });
+  it('exports to .xlsx, .ods and .xls with far cells, says what was left out, and refuses a giant CSV or copy', async () => {
+    st().newWorkbook(); const sid = st().activeSheetId;
+    st().setCellInput(sid, 0, 0, 'near'); st().setCellInput(sid, 272_890, 15_561_556, 'far'); st().setCellInput(sid, 999_999_999, 5, 'down');
+    const t = Date.now();
+    const report: { cutCells: number; pastExcel?: number } = { cutCells: 0 };
+    const b = await exportXlsx(st().wb, st().engine, { report });
+    expect(b.size).toBeGreaterThan(0); expect(report.pastExcel).toBe(2);
+    const stats = { sheets: 0, cells: 0, formulas: 0, valuesOnly: 0 } as never as { pastEnd?: number };
+    exportOds(st().wb, { valueOf: () => null }, stats as never); expect(stats.pastEnd).toBe(2);
+    await exportXls(st().wb, () => null, (_s, _r, _c, raw) => raw); expect(Date.now() - t).toBeLessThan(8000);
+    expect(() => exportCsvReport(st().wb.sheets[0], st().engine)).toThrow(/too many/);
+    st().select(sid, { r: 0, c: 0 }, { r: 999_999_999, c: 99_999_999 }); expect(st().copy(false)).toBeNull();
   });
 });
 

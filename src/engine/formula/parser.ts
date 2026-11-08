@@ -55,7 +55,7 @@ function readRef(src: string, i: number, sheet?: string): { ref: RefInfo; len: n
   let m = CELL_STD_RE.exec(rest);
   if (!m) {
     const mLong = CELL_LONG_RE.exec(rest);
-    if (mLong && (mLong[1] === '$' || mLong[3] === '$' || rest[mLong[0].length] === ':')) {
+    if (mLong && (sheet !== undefined || mLong[1] === '$' || mLong[3] === '$' || rest[mLong[0].length] === ':')) {
       m = mLong;
     }
   }

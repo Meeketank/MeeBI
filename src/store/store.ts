@@ -21,6 +21,7 @@ import {
   createWorkbook, setCells, setStyles, patchStyle, addSheet as addSheetOp, renameSheet as renameSheetOp, deleteSheet as deleteSheetOp,
   duplicateSheet as duplicateSheetOp, moveSheet as moveSheetOp, insertOrDelete, sortRange as sortRangeOp, createTable as createTableOp,
   growTables, fillCalculatedColumn, tableHeaderAt, uniqueName, renameDefinedName, renameTable as renameTableOp, renameTableColumn as renameTableColumnOp, getRaw, getStyle, usedExtent, currentRegion, hasReportContent, NO_REPORT_DATA, type CellUpdate, type SortKey,
+  copyArea, COPY_TOO_BIG,
 } from '../engine/workbook';
 import { normRange, newId, inRange, rangesIntersect, colToLetters, addrToA1, rangeToA1, cellKey, SHEET_ROWS, SHEET_COLS, SHEET_LIMIT_MESSAGE, pastSheetEnd } from '../engine/address';
 import { parseInput } from '../engine/values';
@@ -1216,8 +1217,8 @@ export const useStore = create<Store>((set, get) => {
       const { engine } = get();
       const rows: Raw[][] = [], values: Raw[][] = [], styles: (CellStyle | undefined)[][] = [];
       const notes: (string | undefined)[][] = [], comments: ClipboardData['comments'] = [];
-      const ext = usedExtent(s);
-      const r2 = Math.min(range.r2, Math.max(range.r1, ext.rows - 1)), c2 = Math.min(range.c2, Math.max(range.c1, ext.cols - 1));
+      const { r2, c2, ok } = copyArea(s, range);
+      if (!ok) { get().toast(COPY_TOO_BIG, 'info'); return null; }
       for (let r = range.r1; r <= r2; r++) {
         const row: Raw[] = [], vals: Raw[] = [], st: (CellStyle | undefined)[] = [], nt: (string | undefined)[] = [], cm: ClipboardData['comments'][number] = [];
         for (let c = range.c1; c <= c2; c++) {

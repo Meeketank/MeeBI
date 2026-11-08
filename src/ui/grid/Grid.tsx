@@ -16,7 +16,7 @@ import { outlineBorder, trace as traceCells } from './actions';
 import type { Range, CellStyle, Sheet, Value, Raw } from '../../engine/types';
 import { isError } from '../../engine/types';
 import { colToLetters, normRange, inRange, cellKey } from '../../engine/address';
-import { getStyle, usedExtent, currentRegion, DEFAULT_COL_WIDTH, DEFAULT_ROW_HEIGHT, setCells } from '../../engine/workbook';
+import { getStyle, usedExtent, currentRegion, nextFilled, copyArea, DEFAULT_COL_WIDTH, DEFAULT_ROW_HEIGHT, setCells } from '../../engine/workbook';
 import { SheetChartLayer, insertChart } from './SheetCharts';
 import { objectPanes, gridViewport } from './objectPanes';
 import { SheetObjectLayer, SparklineSvg } from './SheetObjects';
@@ -1031,7 +1031,17 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
       return { r, c };
     }
     r = nr; c = nc;
-    while (inb(r, c) && isEmpty(r, c)) { if (!inb(r + dr, c + dc)) break; r += dr; c += dc; }
+    let steps = 0;
+    while (inb(r, c) && isEmpty(r, c)) {
+      if (!inb(r + dr, c + dc)) break;
+      r += dr; c += dc;
+      // a long empty stretch (data far away at row 1,000,000,000): look the next cell up instead of walking
+      if (++steps === 4096) {
+        const f = nextFilled(sheet, r, c, dr, dc);
+        if (f && inb(f.r, f.c)) return f;
+        return dr > 0 ? { r: Math.max(maxR, pos.r), c } : dc > 0 ? { r, c: Math.max(maxC, pos.c) } : { r: dr < 0 ? 0 : r, c: dc < 0 ? 0 : c };
+      }
+    }
     return { r, c };
   };
 
@@ -1350,8 +1360,8 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
 
   // clipboard
   const selectionTsv = () => {
-    const ext = usedExtent(sheet);
-    const r2 = Math.min(selRange.r2, Math.max(selRange.r1, ext.rows - 1)), c2 = Math.min(selRange.c2, Math.max(selRange.c1, ext.cols - 1));
+    const { r2, c2, ok } = copyArea(sheet, selRange);
+    if (!ok) return '';
     const lines: string[] = [];
     for (let r = selRange.r1; r <= r2; r++) {
       if (hidden.has(r)) continue;

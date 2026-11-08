@@ -13,7 +13,6 @@ import type { Sheet } from '../../engine/types';
 import { formulaEnglish } from '../../engine/explainEnglish';
 import { bigBridge, bigActiveNow, subscribeBigActive } from '../../store/bigBridge';
 import { findAll } from '../../engine/findReplace';
-import { nextFrame } from '../shell/Loading';
 
 const MEANING_KEY = 'meebi.formulaMeaning';
 const readMeaning = () => { try { return localStorage.getItem(MEANING_KEY) === '1'; } catch { return false; } };
@@ -83,16 +82,12 @@ export function FormulaBar() {
       return;
     }
 
-    const isHeavySearch = v.length >= 6;
-    if (isHeavySearch) {
-      useUi.getState().setLoading({
-        title: `Searching for "${v}"`,
-        done: 0.3,
-        stage: 'Scanning large datasets and workbook records…',
-        note: 'Searching across full sheet cells, big tables, and DuckDB columnar memory.',
-      });
-      await nextFrame();
-    }
+    // a quick lookup shows nothing; only a search that is still going after half a second shows progress
+    let shown = false;
+    const slow = window.setTimeout(() => {
+      shown = true;
+      useUi.getState().setLoading({ title: `Searching for "${v}"`, done: 0.3, stage: 'Looking through the cells and big tables…' });
+    }, 500);
     try {
       // Smart search & Go-To for values/IDs (e.g. searching Order ID, customer code, or text)
       const bb = bigBridge(sid);
@@ -134,7 +129,8 @@ export function FormulaBar() {
       s.toast(`No match found for "${v}" across cells, tables, or records.`, 'info');
       setNameBox(label);
     } finally {
-      if (isHeavySearch) useUi.getState().setLoading(null);
+      window.clearTimeout(slow);
+      if (shown) useUi.getState().setLoading(null);
     }
   };
 
