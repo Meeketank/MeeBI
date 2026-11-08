@@ -234,7 +234,9 @@ function corr(pts: [number, number][]): number | null {
 const SPREAD = /\b(?:range|spread(?:\s+out)?|vary|varies|variation|min(?:imum)?\s+(?:and|&|to)\s+max(?:imum)?|lowest\s+(?:and|&|to)\s+highest|smallest\s+(?:and|&|to)\s+(?:largest|biggest)|from\s+lowest\s+to\s+highest)\b/i;
 
 export function spreadAnswer(q: string, r: Reply, p: Plan | null, model: Model): Reply {
-  if (!p || (p.dim && !p.records) || !SPREAD.test(q)) return r;
+  // a macro's own steps are not a data question: "name the range A1:A3 MyNames" should not be
+  // read as asking for the spread of a "Sales" column just because it contains the word "range"
+  if (r.macro || !p || (p.dim && !p.records) || !SPREAD.test(q)) return r;
   const v = p.values[0];
   if (!v?.column || model.columnType(v) !== 'number') return r;
   const col = { table: v.table, column: v.column };

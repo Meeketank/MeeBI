@@ -127,6 +127,30 @@ function looksSparse(arr: readonly unknown[]): boolean {
 /** Arrays longer than this are walked by key (see eachIndex). */
 export const SPARSE_WALK = 100_000;
 
+/** Rows that are long and mostly empty (a value at row 1,000,000,000 or column AHAJAK), in the sheet
+ * or in one row. Written as JSON they would be a "null" for every empty slot: gigabytes, and the tab dies. */
+export function isSparseSheet(sh: { rows: readonly (readonly unknown[] | undefined)[] }): boolean {
+  if (sh.rows.length > SPARSE_WALK && looksSparse(sh.rows)) return true;
+  let sparse = false;
+  eachIndex(sh.rows, row => { if (row.length > SPARSE_WALK && looksSparse(row)) { sparse = true; return false; } });
+  return sparse;
+}
+/** The cells of sparse rows as [row, column, value] (see isSparseSheet). */
+export function packCells(rows: readonly (readonly Raw[] | undefined)[]): [number, number, Raw][] {
+  const out: [number, number, Raw][] = [];
+  eachIndex(rows, (row, r) => eachIndex(row, (v, c) => { out.push([r, c, v]); }));
+  return out;
+}
+/** Rows back from packCells. */
+export function unpackCells(cells: readonly [number, number, Raw][]): Raw[][] {
+  const rows: Raw[][] = [];
+  for (const [r, c, v] of cells) {
+    if (!Number.isInteger(r) || !Number.isInteger(c) || pastSheetEnd(r, c)) continue;
+    (rows[r] ??= [])[c] = v;
+  }
+  return rows;
+}
+
 /** A shallow copy of a sheet's row list (or one row) that stays fast when it is sparse:
  * Array.slice walks every empty slot, which froze the app after a value at row 1,000,000,000. */
 export function copyRows<T>(arr: T[]): T[] {

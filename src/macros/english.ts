@@ -1305,6 +1305,11 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
         yield ins;
         continue;
       }
+      // "add a dropdown to B2:B10 with values Yes, No and Maybe": the comma-separated list is one command, not several
+      if (/^add\s+(?:a\s+)?drop-?down\b.*\bwith\s+values?\b/i.test(ins)) {
+        yield ins;
+        continue;
+      }
       yield* clauses(ins);
     }
   }
@@ -1881,6 +1886,69 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
     if ((m = new RegExp(`^(?:add|put|draw)\\s+(?:a\\s+)?border\\s+around\\s+${V}\\s*(?:to|through|:)\\s*${V}$`, 'i').exec(c))) {
       const range = `${val(m[1])}:${val(m[2])}`;
       steps.push({ say: `Add a border around ${range}`, code: `sheet.borderRange(${J(range)});` });
+      continue;
+    }
+
+    // named ranges: "name the range A1:A10 Prices", "name A1:A10 as Prices", "remove the name Prices"
+    if ((m = new RegExp(`^name\\s+(?:the\\s+range\\s+)?${V}\\s*(?:to|through|:)\\s*${V}\\s+(?:as\\s+)?${V}$`, 'i').exec(c))) {
+      const range = `${val(m[1])}:${val(m[2])}`, name = val(m[3]);
+      steps.push({ say: `Name ${range} as ${name}`, code: `sheet.nameRange(${J(range)}, ${J(name)});` });
+      continue;
+    }
+    if ((m = new RegExp(`^(?:remove|delete)\\s+(?:the\\s+)?name(?:d\\s+range)?\\s+${V}$`, 'i').exec(c))) {
+      const name = val(m[1]);
+      steps.push({ say: `Remove the name ${name}`, code: `sheet.deleteName(${J(name)});` });
+      continue;
+    }
+
+    // dropdown lists (data validation): "add a dropdown to B2:B10 with values Yes, No", "remove the dropdown from B2:B10"
+    if ((m = new RegExp(`^add\\s+(?:a\\s+)?drop-?down(?:\\s+list)?\\s+(?:to|in|on)\\s+${V}\\s*(?:to|through|:)\\s*${V}\\s+with\\s+values?\\s+(.+)$`, 'i').exec(c))) {
+      const range = `${val(m[1])}:${val(m[2])}`, options = val(m[3]).replace(/\s*,?\s+and\s+/i, ', ').split(/\s*,\s*/).filter(Boolean);
+      steps.push({ say: `Add a dropdown to ${range} with ${options.join(', ')}`, code: `sheet.addDropdown(${J(range)}, ${J(options)});` });
+      continue;
+    }
+    if ((m = new RegExp(`^(?:remove|delete)\\s+(?:the\\s+)?drop-?down(?:\\s+list)?\\s+(?:from|on)\\s+${V}\\s*(?:to|through|:)\\s*${V}$`, 'i').exec(c))) {
+      const range = `${val(m[1])}:${val(m[2])}`;
+      steps.push({ say: `Remove the dropdown from ${range}`, code: `sheet.removeDropdown(${J(range)});` });
+      continue;
+    }
+
+    // cell notes: "add a note to A1 saying Follow up", "add a note saying Follow up to A1", "remove the note from A1"
+    if ((m = new RegExp(`^add\\s+(?:a\\s+)?note\\s+(?:to|on)\\s+${V}\\s+saying\\s+${VV}$`, 'i').exec(c))
+      || (m = new RegExp(`^add\\s+(?:a\\s+)?note\\s+saying\\s+${VV}\\s+(?:to|on)\\s+${V}$`, 'i').exec(c))) {
+      const atStart = /^add\s+(?:a\s+)?note\s+(?:to|on)/i.test(c);
+      const cellRef = val(atStart ? m[1] : m[2]), text = val(atStart ? m[2] : m[1]);
+      steps.push({ say: `Add a note to ${cellRef}`, code: `sheet.setNote(${J(cellRef)}, ${J(text)});` });
+      continue;
+    }
+    if ((m = new RegExp(`^(?:remove|delete)\\s+(?:the\\s+)?note\\s+(?:from|on)\\s+${V}$`, 'i').exec(c))) {
+      const cellRef = val(m[1]);
+      steps.push({ say: `Remove the note from ${cellRef}`, code: `sheet.setNote(${J(cellRef)}, null);` });
+      continue;
+    }
+
+    // hyperlinks: "link A1 to https://example.com", "add a link in A1 to https://example.com", "remove the link from A1"
+    if ((m = new RegExp(`^link\\s+${V}\\s+to\\s+(\\S+)$`, 'i').exec(c))
+      || (m = new RegExp(`^add\\s+(?:a\\s+)?(?:hyper-?)?link\\s+(?:in|on|at)\\s+${V}\\s+to\\s+(\\S+)$`, 'i').exec(c))) {
+      const cellRef = val(m[1]), url = val(m[2]);
+      steps.push({ say: `Link ${cellRef} to ${url}`, code: `sheet.setLink(${J(cellRef)}, ${J(url)});` });
+      continue;
+    }
+    if ((m = new RegExp(`^(?:remove|delete)\\s+(?:the\\s+)?(?:hyper-?)?link\\s+(?:from|on)\\s+${V}$`, 'i').exec(c))) {
+      const cellRef = val(m[1]);
+      steps.push({ say: `Remove the link from ${cellRef}`, code: `sheet.setLink(${J(cellRef)}, null);` });
+      continue;
+    }
+
+    // checkboxes: "add checkboxes to A2:A10", "insert a checkbox in B3"
+    if ((m = new RegExp(`^(?:add|insert)\\s+checkboxes?\\s+(?:to|in|into|on)\\s+${V}\\s*(?:to|through|:)\\s*${V}$`, 'i').exec(c))) {
+      const range = `${val(m[1])}:${val(m[2])}`;
+      steps.push({ say: `Add checkboxes to ${range}`, code: `sheet.insertCheckboxes(${J(range)});` });
+      continue;
+    }
+    if ((m = new RegExp(`^(?:add|insert)\\s+(?:a\\s+)?checkbox(?:es)?\\s+(?:to|in|at|into|on)\\s+${V}$`, 'i').exec(c))) {
+      const cellRef = val(m[1]);
+      steps.push({ say: `Add a checkbox to ${cellRef}`, code: `sheet.insertCheckboxes(${J(cellRef)});` });
       continue;
     }
 

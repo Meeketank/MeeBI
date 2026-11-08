@@ -3,7 +3,7 @@
 
 import type { Workbook, Raw } from '../engine/types';
 import { FILE_FORMAT, FILE_VERSION } from '../engine/types';
-import { createWorkbook, createSheet, createTable, sanitizeSheetName, uniqueName } from '../engine/workbook';
+import { createWorkbook, createSheet, createTable, sanitizeSheetName, uniqueName, isSparseSheet, packCells, unpackCells, eachIndex } from '../engine/workbook';
 import { parseInput } from '../engine/values';
 import { autoWidths } from './importer';
 import { seal, unseal, isSealed } from '../security/seal';
@@ -60,7 +60,9 @@ export function nextRecent(list: RecentEntry[], entry: RecentEntry, limit = RECE
 // chunk keys, written last, so a save cut short never mixes old and new rows.
 
 export const ROW_CHUNK = 2000;
-type StoredSheet = Workbook['sheets'][number] & { rowChunks?: string[] };
+/** rowChunks lists every chunk; a sheet with far-away cells (row 1,000,000,000) has one chunk per
+ * 2,000 rows that hold something, keyed by chunk number in rowChunkAt, as empty chunks are not stored */
+type StoredSheet = Workbook['sheets'][number] & { rowChunks?: string[]; rowChunkAt?: Record<number, string> };
 interface SavedChunks { keys: string[]; parts: Raw[][][] }
 const savedChunks = new Map<string, Map<string, SavedChunks>>();   // workbook id → sheet id → chunks on disk
 let stamp = 0;
@@ -75,17 +77,27 @@ export function planRowChunks(wb: Workbook, prev: Map<string, SavedChunks> | und
   const sheets = wb.sheets.map(sh => {
     const p = prev?.get(sh.id);
     const keys: string[] = [], parts: Raw[][][] = [];
-    for (let k = 0; k * ROW_CHUNK < sh.rows.length; k++) {
-      const part = sh.rows.slice(k * ROW_CHUNK, (k + 1) * ROW_CHUNK);
-      if (p && sameRows(p.parts[k], part)) keys.push(p.keys[k]);
-      else { const key = `${prefix}:${sh.id}:${k}:${tag}`; writes.push({ key, rows: part }); keys.push(key); }
-      parts.push(part);
+    const sparse = isSparseSheet(sh);
+    // a sparse sheet: only the chunks with rows in them (a slice of each 2,000 rows of a billion would run out of memory)
+    const which: number[] = [];
+    if (sparse) eachIndex(sh.rows, (row, r) => { if (!row.length) return; const k = Math.floor(r / ROW_CHUNK); if (which[which.length - 1] !== k) which.push(k); });
+    else for (let k = 0; k * ROW_CHUNK < sh.rows.length; k++) which.push(k);
+    for (const k of which) {
+      const part: Raw[][] = new Array(Math.min(ROW_CHUNK, sh.rows.length - k * ROW_CHUNK));
+      for (let j = 0; j < part.length; j++) { const row = sh.rows[k * ROW_CHUNK + j]; if (row !== undefined) part[j] = row; }
+      if (p && sameRows(p.parts[k], part)) keys[k] = p.keys[k];
+      else { const key = `${prefix}:${sh.id}:${k}:${tag}`; writes.push({ key, rows: sparse ? packCells(part) as unknown as Raw[][] : part }); keys[k] = key; }
+      parts[k] = part;
     }
     now.set(sh.id, { keys, parts });
-    return { ...sh, rows: [], rowChunks: keys } as StoredSheet;
+    if (!sparse) return { ...sh, rows: [], rowChunks: keys } as StoredSheet;
+    const at: Record<number, string> = {};
+    for (const k of which) at[k] = keys[k];
+    return { ...sh, rows: [], rowChunkAt: at } as StoredSheet;
   });
-  const kept = new Set([...now.values()].flatMap(x => x.keys));
-  const stale = prev ? [...prev.values()].flatMap(x => x.keys).filter(k => !kept.has(k)) : [];
+  const keysOf = (x: SavedChunks) => x.keys.filter(k => typeof k === 'string');
+  const kept = new Set([...now.values()].flatMap(keysOf));
+  const stale = prev ? [...prev.values()].flatMap(keysOf).filter(k => !kept.has(k)) : [];
   return { manifest: { ...wb, sheets: sheets as Workbook['sheets'] }, writes, stale, now };
 }
 
@@ -100,9 +112,28 @@ export class DamagedWorkbookError extends Error {
 /** Put the rows back together from a stored record (older records hold the rows inline). */
 export async function assemble(db: IDBDatabase, stored: Workbook, progress?: (done: number) => void): Promise<{ wb: Workbook; chunks: Map<string, SavedChunks> }> {
   const chunks = new Map<string, SavedChunks>();
-  const total = stored.sheets.reduce((n, sh: StoredSheet) => n + (sh.rowChunks?.length ?? 0), 0) || 1;
+  const total = stored.sheets.reduce((n, sh: StoredSheet) => n + (sh.rowChunks?.length ?? Object.keys(sh.rowChunkAt ?? {}).length), 0) || 1;
   let got = 0;
   const sheets = await Promise.all(stored.sheets.map(async (sh: StoredSheet) => {
+    if (sh.rowChunkAt) {
+      // a sparse sheet: its chunks hold [row, column, value] cells, row numbers inside the chunk
+      const at = Object.entries(sh.rowChunkAt).map(([k, key]) => [+k, key] as const);
+      const got2 = await Promise.all(at.map(([, key]) => req<[number, number, Raw][] | undefined>(db.transaction(STORE).objectStore(STORE).get(key)).then(p => { got++; progress?.(got / total); return p; })));
+      const lost = at.filter((_, i) => got2[i] === undefined).map(([k]) => [k * ROW_CHUNK + 1, (k + 1) * ROW_CHUNK] as [number, number]);
+      if (lost.length) throw new DamagedWorkbookError(stored.name, sh.name, lost);
+      const rows: Raw[][] = [];
+      const keys: string[] = [], parts: Raw[][][] = [];
+      at.forEach(([k, key], i) => {
+        const part = unpackCells(got2[i]!);
+        eachIndex(part, (row, j) => { rows[k * ROW_CHUNK + j] = row; });
+        keys[k] = key;
+      });
+      // the parts as planRowChunks makes them, so an unchanged chunk is not written again
+      for (const [k] of at) { const part: Raw[][] = new Array(Math.max(0, Math.min(ROW_CHUNK, rows.length - k * ROW_CHUNK))); for (let j = 0; j < part.length; j++) { const row = rows[k * ROW_CHUNK + j]; if (row !== undefined) part[j] = row; } parts[k] = part; }
+      chunks.set(sh.id, { keys, parts });
+      const { rowChunkAt: _a, ...rest } = sh; void _a;
+      return { ...rest, rows };
+    }
     if (!sh.rowChunks) return sh;
     const parts = await Promise.all(sh.rowChunks.map(k => req<Raw[][] | undefined>(db.transaction(STORE).objectStore(STORE).get(k)).then(p => { got++; progress?.(got / total); return p; })));
     // a piece that is gone means rows are missing: opening the rest as if complete would let the
@@ -277,8 +308,14 @@ export function getRecentsUrl(): string {
 
 // ── Files ────────────────────────────────────────────────────────────────
 
+/** A workbook as file text. Sheets with far-away cells keep only their cells, as [row, column, value]. */
+export function workbookJson(wb: Workbook): string {
+  const sheets = wb.sheets.map(sh => (isSparseSheet(sh) ? { ...sh, rows: [], cells: packCells(sh.rows) } : sh));
+  return JSON.stringify({ __format: FILE_FORMAT, ...wb, sheets });
+}
+
 export async function workbookToBlob(wb: Workbook, password?: string): Promise<Blob> {
-  const json = JSON.stringify({ __format: FILE_FORMAT, ...wb });
+  const json = workbookJson(wb);
   const CS = (globalThis as unknown as { CompressionStream?: typeof CompressionStream }).CompressionStream;
   let blob: Blob;
   if (CS) {
@@ -330,9 +367,15 @@ export async function workbookFromFile(file: Blob, password?: string): Promise<{
 }
 
 function migrate(wb: Workbook): Workbook {
+  const sheets = (wb.sheets as (Workbook['sheets'][number] & { cells?: [number, number, Raw][] })[]).map(sh => {
+    if (!Array.isArray(sh.cells)) return sh;
+    const { cells, ...rest } = sh;
+    return { ...rest, rows: unpackCells(cells) };
+  });
   return {
     ...createWorkbook(wb.name),
     ...wb,
+    sheets,
     relationships: wb.relationships ?? [],
     measures: wb.measures ?? [],
     reports: wb.reports ?? [],
