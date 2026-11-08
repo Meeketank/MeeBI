@@ -7,6 +7,7 @@ import { feedbackMailto } from '../../ui/shell/Feedback';
 import { exportXlsx, exportCsvReport } from '../../io/exporter';
 import { exportOds } from '../../io/ods';
 import { exportXls } from '../../io/xlsxExtras';
+import { planRowChunks, assemble, workbookToBlob, workbookFromFile, ROW_CHUNK } from '../../io/persist';
 
 const st = () => useStore.getState();
 
@@ -80,6 +81,39 @@ describe('typing in a far-away cell', () => {
     await exportXls(st().wb, () => null, (_s, _r, _c, raw) => raw); expect(Date.now() - t).toBeLessThan(8000);
     expect(() => exportCsvReport(st().wb.sheets[0], st().engine)).toThrow(/too many/);
     st().select(sid, { r: 0, c: 0 }, { r: 999_999_999, c: 99_999_999 }); expect(st().copy(false)).toBeNull();
+  });
+});
+
+describe('saving a workbook with far cells', () => {
+  const far = () => {
+    st().newWorkbook(); const sid = st().activeSheetId;
+    st().setCellInput(sid, 0, 0, 'near'); st().setCellInput(sid, 272_890, 15_561_556, 'far'); st().setCellInput(sid, 999_999_999, 5, '7');
+    return st().wb;
+  };
+  it('autosaves only the row chunks that hold something, and reads them back', async () => {
+    const wb = far();
+    const plan = planRowChunks(wb, undefined, 'rows:t');
+    expect(plan.writes).toHaveLength(3);
+    // nothing changed: nothing written
+    expect(planRowChunks(wb, plan.now, 'rows:t').writes).toHaveLength(0);
+    const store = new Map(plan.writes.map(w => [w.key, w.rows]));
+    const db = { transaction: () => ({ objectStore: () => ({ get: (k: string) => { const r: { result?: unknown; onsuccess?: () => void } = {}; setTimeout(() => { r.result = store.get(k); r.onsuccess?.(); }); return r; } }) }) };
+    const back = await assemble(db as never, plan.manifest);
+    const sh = back.wb.sheets[0];
+    expect(sh.rows[0][0]).toBe('near');
+    expect(sh.rows[272_890][15_561_556]).toBe('far');
+    expect(sh.rows[999_999_999][5]).toBe(7);
+    // reading back and planning again writes nothing
+    expect(planRowChunks(back.wb, back.chunks, 'rows:t').writes).toHaveLength(0);
+    expect(ROW_CHUNK).toBe(2000);
+  });
+  it('saves and opens a .meebi file holding far cells', async () => {
+    const wb = far();
+    const blob = await workbookToBlob(wb);
+    expect(blob.size).toBeLessThan(50_000);
+    const { wb: back } = await workbookFromFile(blob);
+    expect(back.sheets[0].rows[272_890][15_561_556]).toBe('far');
+    expect(back.sheets[0].rows[999_999_999][5]).toBe(7);
   });
 });
 

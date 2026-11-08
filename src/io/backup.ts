@@ -5,11 +5,10 @@
 
 import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
 import type { Workbook } from '../engine/types';
-import { FILE_FORMAT } from '../engine/types';
 import { newId } from '../engine/address';
 import {
   listRecent, loadLocal, saveLocal, storedWorkbookIds, setPinned,
-  getTrainedFormulas, saveTrainedFormula, workbookFromFile, type RecentEntry, type TrainedFormula,
+  getTrainedFormulas, saveTrainedFormula, workbookFromFile, workbookJson, type RecentEntry, type TrainedFormula,
 } from './persist';
 import { checkArchive } from '../security/limits';
 import { markFromFile } from '../security/trust';
@@ -38,7 +37,7 @@ export function packBackup(books: { wb: Workbook; entry?: RecentEntry }[], train
   const outside = books.flatMap(({ wb }) => externalData(wb).map(x => `${wb.name} > ${x}`));
   for (const { wb, entry } of books) {
     const file = `workbooks/${fileSafe(wb.name)} (${wb.id}).meebi`;
-    files[file] = strToU8(JSON.stringify({ __format: FILE_FORMAT, ...wb }));
+    files[file] = strToU8(workbookJson(wb));
     items.push({ id: wb.id, name: wb.name, savedAt: entry?.savedAt ?? createdAt, pinned: entry?.pinned, file, sheets: wb.sheets.length });
   }
   const manifest: BackupManifest = { kind: KIND, version: 1, createdAt, items, trainedFormulas };
