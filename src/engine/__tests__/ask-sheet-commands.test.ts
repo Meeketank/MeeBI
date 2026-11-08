@@ -389,6 +389,57 @@ describe('Ask: sheet-edit commands', () => {
     expect(st().engine.getValue(st().wb.sheets[0].id, 1, 3)).toBe(false);
   });
 
+  it('"name the range X Y" and "add a dropdown to X with values ..." give the right macro steps', () => {
+    load();
+    const r1 = converse('name the range A1:A3 MyNames', st().model, {})!;
+    expect(r1.macro).toBeTruthy();
+    expect(r1.points).toEqual(['Step 1: Name A1:A3 as MyNames']);
+    const r2 = converse('remove the name MyNames', st().model, {})!;
+    expect(r2.macro).toBeTruthy();
+    expect(r2.points).toEqual(['Step 1: Remove the name MyNames']);
+    const r3 = converse('add a dropdown to B2:B3 with values Yes, No', st().model, {})!;
+    expect(r3.macro).toBeTruthy();
+    expect(r3.points).toEqual(['Step 1: Add a dropdown to B2:B3 with Yes, No']);
+    const r4 = converse('remove the dropdown from B2:B3', st().model, {})!;
+    expect(r4.macro).toBeTruthy();
+    expect(r4.points).toEqual(['Step 1: Remove the dropdown from B2:B3']);
+  });
+
+  it('running the named-range and dropdown macros actually apply them', async () => {
+    load();
+    const sheetNames = st().wb.sheets.map(s => s.name);
+    const headersOf = () => ['OrderID', 'Segment', 'Sales'];
+
+    let prog = translateEnglish('name the range A1:A3 MyNames', sheetNames, headersOf, () => ({}));
+    let res = await runMacro({ name: 'g1', code: prog.code }, { typed: true });
+    expect(res.ok).toBe(true);
+    expect(st().wb.names?.find(n => n.name === 'MyNames')?.ref).toBe('Orders!A1:A3');
+
+    prog = translateEnglish('remove the name MyNames', sheetNames, headersOf, () => ({}));
+    res = await runMacro({ name: 'g2', code: prog.code }, { typed: true });
+    expect(res.ok).toBe(true);
+    expect(st().wb.names?.find(n => n.name === 'MyNames')).toBeUndefined();
+
+    prog = translateEnglish('add a dropdown to B2:B3 with values Yes, No', sheetNames, headersOf, () => ({}));
+    res = await runMacro({ name: 'g3', code: prog.code }, { typed: true });
+    expect(res.ok).toBe(true);
+    const v = st().wb.sheets[0].validations?.[0];
+    expect(v?.rule).toEqual({ kind: 'list', source: 'Yes,No' });
+
+    prog = translateEnglish('remove the dropdown from B2:B3', sheetNames, headersOf, () => ({}));
+    res = await runMacro({ name: 'g4', code: prog.code }, { typed: true });
+    expect(res.ok).toBe(true);
+    expect(st().wb.sheets[0].validations ?? []).toHaveLength(0);
+  });
+
+  it('a sheet command whose text contains the word "range" is not overwritten by spreadAnswer\'s unrelated histogram/stats answer', () => {
+    load();
+    const r = converse('name the range A1:A3 MyNames', st().model, {})!;
+    expect(r.macro).toBeTruthy();
+    expect(r.points).toEqual(['Step 1: Name A1:A3 as MyNames']);
+    expect(r.visual).toBeUndefined();
+  });
+
   it('a sheet command whose text contains the word "example" (e.g. a URL like example.com) is not swallowed by the HELP intent\'s "examples?" alternative', () => {
     load();
     const r = converse('link A1 to https://example.com', st().model, {})!;
