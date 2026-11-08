@@ -163,7 +163,22 @@ body.printing-sheet .sheet-print {
 .mb-skeleton { background: linear-gradient(90deg, color-mix(in srgb, currentColor 7%, transparent) 25%, color-mix(in srgb, currentColor 14%, transparent) 50%, color-mix(in srgb, currentColor 7%, transparent) 75%); background-size: 200% 100%; animation: anim-shimmer 1.3s linear infinite; color: #64748b; }
 @keyframes mb-progress { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
 .mb-progress { animation: mb-progress 1s ease-in-out infinite; }
+/* brand motion: transform and opacity only, so it stays on the GPU and costs nothing while idle */
+@keyframes mb-enter { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+@keyframes mb-drift { 0%, 100% { transform: translate3d(0, 0, 0) scale(1); } 50% { transform: translate3d(3%, 2%, 0) scale(1.05); } }
+.mb-enter { animation: mb-enter .5s cubic-bezier(.2,.8,.2,1) both; }
+.mb-stagger > * { animation: mb-enter .45s cubic-bezier(.2,.8,.2,1) both; }
+.mb-stagger > :nth-child(2) { animation-delay: 40ms; } .mb-stagger > :nth-child(3) { animation-delay: 80ms; }
+.mb-stagger > :nth-child(4) { animation-delay: 120ms; } .mb-stagger > :nth-child(5) { animation-delay: 160ms; }
+.mb-stagger > :nth-child(6) { animation-delay: 200ms; } .mb-stagger > :nth-child(7) { animation-delay: 240ms; }
+.mb-stagger > :nth-child(8) { animation-delay: 280ms; } .mb-stagger > :nth-child(n+9) { animation-delay: 320ms; }
+.mb-drift { animation: mb-drift 18s ease-in-out infinite; will-change: transform; }
+/* a soft light sweeps across a card on hover */
+.mb-shine::after { content: ''; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(105deg, transparent 35%, rgba(255,255,255,.35) 50%, transparent 65%); transform: translateX(-120%); transition: transform .7s cubic-bezier(.2,.8,.2,1); }
+.mb-shine:hover::after { transform: translateX(120%); }
 @media (prefers-reduced-motion: reduce) {
+  .mb-enter, .mb-stagger > *, .mb-drift { animation: none !important; }
+  .mb-shine::after { display: none; }
   .anim-pop, .anim-fade, .anim-rise, .anim-drawer-right, .anim-drawer-left, .anim-toast, .anim-shimmer, .mb-skeleton, .mb-progress { animation: none !important; }
 }
 

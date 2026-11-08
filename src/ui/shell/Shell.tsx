@@ -55,7 +55,7 @@ export function NavRail() {
           onClick={() => void switchView(it.id)} aria-disabled={it.id === 'consolidated' && !canReport}
           aria-current={view === it.id ? 'page' : undefined} aria-keyshortcuts={ariaKeys(`view:${it.id}`)}
           aria-label={`${it.label}${it.badge ? `, ${it.badge} ${({ data: 'table', pivot: 'pivot', report: 'dashboard' } as Record<string, string>)[it.id] ?? 'item'}${it.badge === 1 ? '' : 's'}` : ''}`}
-          className={cx('relative flex w-16 flex-col items-center gap-0.5 rounded-lg py-1.5 text-[11px] md:w-14 md:py-2 font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-1', view === it.id ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-200/70', it.id === 'consolidated' && !canReport && view !== it.id && 'opacity-40')}>
+          className={cx('relative flex w-16 flex-col items-center gap-0.5 rounded-lg py-1.5 text-[11px] md:w-14 md:py-2 font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-1', view === it.id ? 'bg-gradient-to-b from-blue-600 to-indigo-600 text-white shadow-md shadow-blue-600/25' : 'text-slate-600 hover:bg-slate-200/70 hover:text-slate-900', it.id === 'consolidated' && !canReport && view !== it.id && 'opacity-40')}>
           <span aria-hidden className="contents">{it.icon}</span>
           {it.label}
           {!!it.badge && <span aria-hidden className={cx('absolute right-1 top-1 min-w-4 rounded-full px-1 text-[10px] leading-4', view === it.id ? 'bg-white/25 text-white' : 'bg-slate-200 text-slate-600')}>{it.badge}</span>}
@@ -173,9 +173,9 @@ export function StartScreen() {
     <div className="h-full overflow-auto bg-slate-50">
       {/* hero: the same navy, grid and glow as the loading splash, so the app opens without a jump */}
       <section className="relative overflow-hidden bg-[#0b1220] text-slate-300">
-        <div aria-hidden className="pointer-events-none absolute inset-0 bg-[radial-gradient(55%_90%_at_10%_0%,rgba(59,130,246,.30),transparent_70%),radial-gradient(40%_80%_at_100%_100%,rgba(139,92,246,.22),transparent_70%)]" />
+        <div aria-hidden className="mb-drift pointer-events-none absolute -inset-[10%] bg-[radial-gradient(55%_90%_at_10%_0%,rgba(59,130,246,.30),transparent_70%),radial-gradient(40%_80%_at_100%_100%,rgba(139,92,246,.22),transparent_70%)]" />
         <div aria-hidden className="pointer-events-none absolute inset-0 bg-[linear-gradient(rgba(148,163,184,.09)_1px,transparent_1px),linear-gradient(90deg,rgba(148,163,184,.09)_1px,transparent_1px)] bg-[size:44px_44px] [mask-image:linear-gradient(180deg,#000,transparent_95%)]" />
-        <div className="relative mx-auto max-w-5xl px-4 pb-20 pt-8 sm:px-6 sm:pb-24 sm:pt-12">
+        <div className="mb-enter relative mx-auto max-w-5xl px-4 pb-20 pt-8 sm:px-6 sm:pb-24 sm:pt-12">
           <div className="flex flex-wrap items-center gap-3">
             <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-blue-500 to-violet-600 text-white shadow-[0_0_0_1px_rgba(255,255,255,.12)_inset,0_14px_30px_-10px_rgba(59,130,246,.75)]"><FileSpreadsheet className="h-6 w-6" /></span>
             <div className="min-w-0 flex-1 basis-[calc(100%-3.75rem)] sm:basis-0">
@@ -203,7 +203,7 @@ export function StartScreen() {
       </section>
       <div className="relative mx-auto -mt-12 max-w-5xl px-4 pb-8 sm:px-6 sm:pb-12">
         <CrashNotice onRecover={id => { void open(id); }} />
-        <div className="grid gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3">
+        <div className="mb-stagger grid gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3">
           <StartCard icon={<Plus className="h-5 w-5" />} title="Blank workbook" desc="Start typing, add formulas, build from scratch." onClick={() => useStore.getState().newWorkbook()} />
           <StartCard icon={<FolderOpen className="h-5 w-5" />} title="Open a file" desc="Excel, Power BI, Tableau, CSV, or a saved .meebi workbook." onClick={() => openAnyFile()} primary />
           <StartCard icon={<ClipboardPaste className="h-5 w-5" />} title="Paste data" desc="Paste CSV, a table from a web page or email, or a plain list into a clean sheet." onClick={() => setPasteOpen(true)} />
@@ -296,7 +296,7 @@ function LegalLinks() {
 function StartCard({ icon, title, desc, onClick, primary, accent }: { icon: ReactNode; title: string; desc: string; onClick: () => void; primary?: boolean; accent?: boolean }) {
   const dark = primary || accent;
   return (
-    <button type="button" onClick={onClick} className={cx('group flex flex-col items-start rounded-2xl border p-4 text-left shadow-soft transition duration-150 hover:-translate-y-0.5 hover:shadow-card-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 motion-reduce:transition-none motion-reduce:hover:translate-y-0',
+    <button type="button" onClick={onClick} className={cx('mb-shine group relative flex flex-col items-start overflow-hidden rounded-2xl border p-4 text-left shadow-soft transition duration-150 hover:-translate-y-0.5 hover:shadow-card-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 motion-reduce:transition-none motion-reduce:hover:translate-y-0',
       primary ? 'border-blue-500 bg-gradient-to-br from-blue-600 to-blue-700 text-white' : accent ? 'border-violet-500/60 bg-gradient-to-br from-blue-600 via-indigo-600 to-violet-600 text-white' : 'border-slate-200 bg-white hover:border-blue-300')}>
       <span className={cx('mb-3 flex h-10 w-10 items-center justify-center rounded-xl ring-1', dark ? 'bg-white/15 ring-white/20' : 'bg-gradient-to-br from-blue-50 to-violet-50 text-blue-600 ring-blue-100 group-hover:from-blue-100 group-hover:to-violet-100')}>{icon}</span>
       <span className={cx('font-semibold', dark ? 'text-white' : 'text-slate-900')}>{title}</span>
