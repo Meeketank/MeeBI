@@ -1305,6 +1305,11 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
         yield ins;
         continue;
       }
+      // "add a dropdown to B2:B10 with values Yes, No and Maybe": the comma-separated list is one command, not several
+      if (/^add\s+(?:a\s+)?drop-?down\b.*\bwith\s+values?\b/i.test(ins)) {
+        yield ins;
+        continue;
+      }
       yield* clauses(ins);
     }
   }
@@ -1881,6 +1886,30 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
     if ((m = new RegExp(`^(?:add|put|draw)\\s+(?:a\\s+)?border\\s+around\\s+${V}\\s*(?:to|through|:)\\s*${V}$`, 'i').exec(c))) {
       const range = `${val(m[1])}:${val(m[2])}`;
       steps.push({ say: `Add a border around ${range}`, code: `sheet.borderRange(${J(range)});` });
+      continue;
+    }
+
+    // named ranges: "name the range A1:A10 Prices", "name A1:A10 as Prices", "remove the name Prices"
+    if ((m = new RegExp(`^name\\s+(?:the\\s+range\\s+)?${V}\\s*(?:to|through|:)\\s*${V}\\s+(?:as\\s+)?${V}$`, 'i').exec(c))) {
+      const range = `${val(m[1])}:${val(m[2])}`, name = val(m[3]);
+      steps.push({ say: `Name ${range} as ${name}`, code: `sheet.nameRange(${J(range)}, ${J(name)});` });
+      continue;
+    }
+    if ((m = new RegExp(`^(?:remove|delete)\\s+(?:the\\s+)?name(?:d\\s+range)?\\s+${V}$`, 'i').exec(c))) {
+      const name = val(m[1]);
+      steps.push({ say: `Remove the name ${name}`, code: `sheet.deleteName(${J(name)});` });
+      continue;
+    }
+
+    // dropdown lists (data validation): "add a dropdown to B2:B10 with values Yes, No", "remove the dropdown from B2:B10"
+    if ((m = new RegExp(`^add\\s+(?:a\\s+)?drop-?down(?:\\s+list)?\\s+(?:to|in|on)\\s+${V}\\s*(?:to|through|:)\\s*${V}\\s+with\\s+values?\\s+(.+)$`, 'i').exec(c))) {
+      const range = `${val(m[1])}:${val(m[2])}`, options = val(m[3]).replace(/\s*,?\s+and\s+/i, ', ').split(/\s*,\s*/).filter(Boolean);
+      steps.push({ say: `Add a dropdown to ${range} with ${options.join(', ')}`, code: `sheet.addDropdown(${J(range)}, ${J(options)});` });
+      continue;
+    }
+    if ((m = new RegExp(`^(?:remove|delete)\\s+(?:the\\s+)?drop-?down(?:\\s+list)?\\s+(?:from|on)\\s+${V}\\s*(?:to|through|:)\\s*${V}$`, 'i').exec(c))) {
+      const range = `${val(m[1])}:${val(m[2])}`;
+      steps.push({ say: `Remove the dropdown from ${range}`, code: `sheet.removeDropdown(${J(range)});` });
       continue;
     }
 

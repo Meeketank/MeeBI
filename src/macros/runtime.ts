@@ -4,7 +4,7 @@
 import { useStore } from '../store/store';
 import type { CellStyle, Macro, Raw, Sheet, Value, SheetChartType, CondOp, Range, FilterCriterion } from '../engine/types';
 import { isError } from '../engine/types';
-import { parseRange, parseA1, rangeToA1, lettersToCol, colToLetters, newId } from '../engine/address';
+import { parseRange, parseA1, rangeToA1, lettersToCol, colToLetters, newId, quoteSheetName } from '../engine/address';
 import { usedExtent, getRaw, getStyle } from '../engine/workbook';
 import { dataBlock as findBlock, matchHeaders } from './block';
 import { makeConditionTest } from '../engine/model';
@@ -462,6 +462,27 @@ function sheetApi(initialName: string) {
       const c = lettersToCol(this.findColumn(column));
       st().styleRange(sh.id, { r1: b.r1, c1: c, r2: b.r2, c2: c }, { ha: align });
     },
+    /** Names a range on this sheet, e.g. sheet.nameRange("A1:A10", "Prices"), usable in formulas as Prices. */
+    nameRange(a1: string, name: string) {
+      tick();
+      const r = rg(a1), sh = s();
+      const ref = `${quoteSheetName(sh.name)}!${rangeToA1(r)}`;
+      const names = st().wb.names ?? [];
+      st().setNames([...names.filter(n => n.name.toLowerCase() !== name.toLowerCase()), { name, ref }]);
+    },
+    /** Removes a named range. */
+    deleteName(name: string) {
+      tick();
+      st().setNames((st().wb.names ?? []).filter(n => n.name.toLowerCase() !== name.toLowerCase()));
+    },
+    /** Restricts a range to a dropdown list of values, e.g. sheet.addDropdown("B2:B10", ["Yes", "No"]). */
+    addDropdown(a1: string, options: string[]) {
+      tick();
+      const r = rg(a1), sh = s();
+      st().addValidation(sh.id, { range: r, rule: { kind: 'list', source: options.join(',') }, allowBlank: true, strict: true });
+    },
+    /** Removes data validation (e.g. a dropdown) from a range. */
+    removeDropdown(a1: string) { tick(); st().removeValidations(s().id, rg(a1)); },
     /** Sets (or, with no text, removes) a cell note. */
     setNote(a1: string, text: string | null) { tick(); const a = cell(a1); st().setNote(s().id, a.r, a.c, text); },
     /** Sets (or, with no url, removes) a cell's hyperlink. */
