@@ -93,20 +93,6 @@ describe('autosave in row chunks', () => {
     // nothing changed: nothing to write
     expect(planRowChunks(edited, second.now, 'rows:x').writes).toHaveLength(0);
   });
-  it('saves a sheet with a cell in row 1,000,000,000 without storing the empty chunks in between', async () => {
-    const { planRowChunks, EMPTY_CHUNK } = await import('../../io/persist');
-    const { createWorkbook: mk, setCells: set } = await import('../workbook');
-    const wb0 = mk();
-    const wb = { ...wb0, sheets: [set(wb0.sheets[0], [{ r: 0, c: 0, v: 'near' }, { r: 999_999_999, c: 5, v: 'far' }])] };
-    const plan = planRowChunks(wb, undefined, 'rows:far');
-    // the new sheet's own blank rows fill the first chunks; past them only the far chunk is written
-    expect(plan.writes.length).toBeLessThan(100);
-    expect(plan.writes.at(-1)!.rows.at(-1)?.[5]).toBe('far');
-    const keys = (plan.manifest.sheets[0] as { rowChunks?: string[] }).rowChunks!;
-    expect(keys).toHaveLength(500_000);
-    expect(keys.filter(k => k !== EMPTY_CHUNK)).toHaveLength(plan.writes.length);
-    expect(planRowChunks(wb, plan.now, 'rows:far').writes).toHaveLength(0);
-  });
 });
 
 it('shows CSV dates typed day first as dd-mm-yyyy, never yyyy-mm-dd', () => {

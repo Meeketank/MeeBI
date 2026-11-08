@@ -3,7 +3,7 @@
 
 import type { Workbook, Raw } from '../engine/types';
 import { FILE_FORMAT, FILE_VERSION } from '../engine/types';
-import { createWorkbook, createSheet, createTable, sanitizeSheetName, uniqueName, eachIndex } from '../engine/workbook';
+import { createWorkbook, createSheet, createTable, sanitizeSheetName, uniqueName } from '../engine/workbook';
 import { parseInput } from '../engine/values';
 import { autoWidths } from './importer';
 import { seal, unseal, isSealed } from '../security/seal';
@@ -60,8 +60,6 @@ export function nextRecent(list: RecentEntry[], entry: RecentEntry, limit = RECE
 // chunk keys, written last, so a save cut short never mixes old and new rows.
 
 export const ROW_CHUNK = 2000;
-/** The key of a chunk with no rows: nothing is stored for it, so a sheet with one cell in row 1,000,000,000 saves two small chunks, not 500,000. */
-export const EMPTY_CHUNK = '';
 type StoredSheet = Workbook['sheets'][number] & { rowChunks?: string[] };
 interface SavedChunks { keys: string[]; parts: Raw[][][] }
 const savedChunks = new Map<string, Map<string, SavedChunks>>();   // workbook id → sheet id → chunks on disk
@@ -77,11 +75,7 @@ export function planRowChunks(wb: Workbook, prev: Map<string, SavedChunks> | und
   const sheets = wb.sheets.map(sh => {
     const p = prev?.get(sh.id);
     const keys: string[] = [], parts: Raw[][][] = [];
-    // walk only the rows that exist: slicing every chunk of a far-reaching sparse sheet ran out of memory
-    const filled = new Set<number>();
-    eachIndex(sh.rows, (_r, i) => { filled.add(Math.floor(i / ROW_CHUNK)); });
     for (let k = 0; k * ROW_CHUNK < sh.rows.length; k++) {
-      if (!filled.has(k)) { keys.push(EMPTY_CHUNK); parts.push([]); continue; }
       const part = sh.rows.slice(k * ROW_CHUNK, (k + 1) * ROW_CHUNK);
       if (p && sameRows(p.parts[k], part)) keys.push(p.keys[k]);
       else { const key = `${prefix}:${sh.id}:${k}:${tag}`; writes.push({ key, rows: part }); keys.push(key); }
@@ -91,7 +85,7 @@ export function planRowChunks(wb: Workbook, prev: Map<string, SavedChunks> | und
     return { ...sh, rows: [], rowChunks: keys } as StoredSheet;
   });
   const kept = new Set([...now.values()].flatMap(x => x.keys));
-  const stale = prev ? [...prev.values()].flatMap(x => x.keys).filter(k => k !== EMPTY_CHUNK && !kept.has(k)) : [];
+  const stale = prev ? [...prev.values()].flatMap(x => x.keys).filter(k => !kept.has(k)) : [];
   return { manifest: { ...wb, sheets: sheets as Workbook['sheets'] }, writes, stale, now };
 }
 
@@ -110,7 +104,7 @@ export async function assemble(db: IDBDatabase, stored: Workbook, progress?: (do
   let got = 0;
   const sheets = await Promise.all(stored.sheets.map(async (sh: StoredSheet) => {
     if (!sh.rowChunks) return sh;
-    const parts = await Promise.all(sh.rowChunks.map(k => (k === EMPTY_CHUNK ? Promise.resolve<Raw[][]>([]) : req<Raw[][] | undefined>(db.transaction(STORE).objectStore(STORE).get(k))).then(p => { got++; progress?.(got / total); return p; })));
+    const parts = await Promise.all(sh.rowChunks.map(k => req<Raw[][] | undefined>(db.transaction(STORE).objectStore(STORE).get(k)).then(p => { got++; progress?.(got / total); return p; })));
     // a piece that is gone means rows are missing: opening the rest as if complete would let the
     // next autosave make the loss permanent, so the workbook is not opened
     const lost = parts.map((p, i) => (p === undefined ? i : -1)).filter(i => i >= 0);
@@ -119,7 +113,7 @@ export async function assemble(db: IDBDatabase, stored: Workbook, progress?: (do
     const rows: Raw[][] = [];
     // empty rows come back as [] (not holes) so the next edit leaves them, and their chunk, alone
     fixed.forEach((p, i) => { for (let j = 0; j < p.length; j++) rows[i * ROW_CHUNK + j] = p[j] ?? []; });
-    chunks.set(sh.id, { keys: sh.rowChunks, parts: fixed.map((p, i) => (p.length ? rows.slice(i * ROW_CHUNK, (i + 1) * ROW_CHUNK) : p)) });
+    chunks.set(sh.id, { keys: sh.rowChunks, parts: fixed.map((_, i) => rows.slice(i * ROW_CHUNK, (i + 1) * ROW_CHUNK)) });
     const { rowChunks: _k, ...rest } = sh; void _k;
     return { ...rest, rows };
   }));
