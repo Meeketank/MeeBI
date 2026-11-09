@@ -529,6 +529,7 @@ export type VisualType =
   // MeeVisuals
   | 'dial' | 'wordCloud' | 'tornado' | 'sunburst' | 'chord' | 'candlestick' | 'calendar' | 'pareto' | 'controlChart'
   | 'dumbbell' | 'lollipop' | 'radialBar' | 'waffle' | 'liquid' | 'marimekko' | 'slope' | 'bubbles' | 'bump'
+  | 'stream' | 'rose' | 'icicle' | 'parallel' | 'quadrant' | 'beeswarm'
   // drawn by an installed plug-in (format.plugin names which one)
   | 'plugin';
 

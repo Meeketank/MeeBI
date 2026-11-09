@@ -24,6 +24,12 @@ export const MEE_VISUALS: MeeVisualInfo[] = [
   { type: 'slope', name: 'MeeSlope', classic: 'Slope chart', text: 'Each category\'s change between two points in time as a sloped line.', words: 'slope chart change two periods before after ranking' },
   { type: 'bubbles', name: 'MeeBubbles', classic: 'Packed bubble chart', text: 'Circles sized by a value, packed together.', words: 'packed bubbles circle packing bubble cloud' },
   { type: 'bump', name: 'MeeBump', classic: 'Bump chart', text: 'How each item\'s rank changes from one period to the next.', words: 'bump chart rank ranking over time position league table' },
+  { type: 'stream', name: 'MeeStream', classic: 'Streamgraph', text: 'Layers that swell and shrink over time around a flowing centre line, showing how the mix changes.', words: 'streamgraph stream river theme river stacked area flow over time mix' },
+  { type: 'rose', name: 'MeeRose', classic: 'Nightingale rose chart', text: 'Equal slices whose length shows the value, good for months, weekdays and other cycles.', words: 'nightingale rose coxcomb polar area radial seasonal cycle' },
+  { type: 'icicle', name: 'MeeIcicle', classic: 'Icicle chart', text: 'A hierarchy as stacked blocks from left to right, each sized by its value, with room for labels.', words: 'icicle partition flame hierarchy breakdown levels tree' },
+  { type: 'parallel', name: 'MeeParallel', classic: 'Parallel coordinates', text: 'One line per item across several measures at once, to spot items that behave alike or stand apart.', words: 'parallel coordinates multi measure compare profile many values' },
+  { type: 'quadrant', name: 'MeeQuadrant', classic: 'Quadrant (four-box) chart', text: 'Items placed by two values and split into four boxes at the middle, like a growth and share matrix.', words: 'quadrant four box matrix bcg magic quadrant priority effort impact 2x2' },
+  { type: 'beeswarm', name: 'MeeSwarm', classic: 'Beeswarm plot', text: 'One dot per item along a value line, spread out so none overlap: shows the spread and every outlier.', words: 'beeswarm swarm strip dot plot distribution spread outliers jitter' },
 ];
 
 export const MEE_VISUAL_TYPES: VisualType[] = MEE_VISUALS.map(v => v.type);
