@@ -75,6 +75,7 @@ function buildCommands(): Command[] {
     { id: 'doctor', group: 'Automate', label: 'Data Doctor: find and fix data problems', icon: <Stethoscope className={ic} />, keywords: 'clean trim duplicates spaces', run: () => ui.open('doctor') },
     { id: 'alerts', group: 'Automate', label: 'Data alerts', hint: 'Get notified when a number crosses a line', icon: <Bell className={ic} />, keywords: 'notify threshold watch', run: () => ui.open('alerts') },
     { id: 'ask', group: 'Automate', label: 'Ask a question about the data', icon: <MessageSquare className={ic} />, keywords: 'natural language chart question business analysis why drivers forecast attrition churn', run: () => ui.open('ask') },
+    { id: 'lineage', group: 'Go to', label: 'Lineage & impact: where every number comes from', hint: 'Sources, tables, measures, visuals; what a change breaks', icon: <Database className={ic} />, keywords: 'lineage dependency dependencies impact analysis trace upstream downstream unused broken dag flow where used', run: () => { void import('../data/lineageNav').then(m => m.showLineage()); } },
     { id: 'view:sheet', group: 'Go to', label: 'Sheets', icon: <SheetIcon className={ic} />, run: go('sheet') },
     { id: 'view:data', group: 'Go to', label: 'Data model', icon: <Database className={ic} />, keywords: 'tables relationships measures', run: go('data') },
     { id: 'view:pivot', group: 'Go to', label: 'Pivot tables', icon: <LayoutGrid className={ic} />, run: go('pivot') },

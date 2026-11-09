@@ -8,7 +8,8 @@ import { toolRequest } from './askTools';
 import { setPendingImage } from '../tools/ImageTool';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { create } from 'zustand';
-import { Sparkles, Plus, Send, RotateCcw, BarChart3, ChevronDown, ChevronRight, LayoutDashboard, Play, Database, Copy, Table2, ScanText } from 'lucide-react';
+import { Sparkles, Plus, Send, RotateCcw, BarChart3, ChevronDown, ChevronRight, LayoutDashboard, Play, Database, Copy, Table2, ScanText, Code2 } from 'lucide-react';
+import { openCodeStudio } from '../code/nav';
 import { useStore } from '../../store/store';
 import { applyLearning } from '../../engine/definitions';
 import { Modal, Btn, cx } from '../common';
@@ -477,6 +478,7 @@ function Exchange({ m, onClose, onAsk }: { m: Msg; onClose: () => void; onAsk: (
                         <span className="flex items-center gap-1.5 font-medium text-emerald-400">
                           <Database className="h-3.5 w-3.5" /> Generated SQL (DuckDB &amp; SQLite)
                         </span>
+                        <span className="flex items-center gap-3">
                         <button
                           type="button"
                           onClick={() => {
@@ -488,6 +490,11 @@ function Exchange({ m, onClose, onAsk }: { m: Msg; onClose: () => void; onAsk: (
                         >
                           <Copy className="h-3 w-3" /> Copy
                         </button>
+                        <button type="button" onClick={() => { onClose(); openCodeStudio({ lang: 'sql', code: r.sql!, prompt: m.question }); }}
+                          className="flex items-center gap-1 text-slate-400 hover:text-white transition-colors" title="Open this SQL in the Code studio to change it, run it on all rows or save it">
+                          <Code2 className="h-3 w-3" /> Open in Code studio
+                        </button>
+                        </span>
                       </div>
                       <pre className="overflow-x-auto p-3 font-mono text-[11.5px] leading-relaxed text-blue-200">{r.sql}</pre>
                     </div>

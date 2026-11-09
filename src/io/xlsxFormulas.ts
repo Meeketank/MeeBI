@@ -64,6 +64,41 @@ export function toFileFormula(body: string): string {
   }).join('');
 }
 
+/**
+ * Functions Excel does not have: MeeBI's own (FUZZYLOOKUP, SPELLNUMBER, CAGR…) and Google Sheets'
+ * (QUERY, SPLIT…). A formula using one is written the way Google Sheets writes its own functions,
+ * =IFERROR(__xludf.DUMMYFUNCTION("FORMULA"), value), so Excel shows the value MeeBI worked out
+ * instead of #NAME?, and opening the file in MeeBI again brings the live formula back.
+ */
+export const NOT_IN_EXCEL = new Set(`FUZZYLOOKUP FUZZYMATCH SIMILARITY LEVENSHTEIN MEDIANIFS STDEVIFS PERCENTILEIFS COUNTUNIQUEIFS CORRELIFS ZSCORE ISOUTLIER OUTLIERS
+RUNNINGTOTAL MOVINGAVG PERCENTOFTOTAL GROWTHSERIES SPELLNUMBER WORDCOUNT INITIALS EXTRACTNUMBER EXTRACTNUMBERS EXTRACTEMAIL ISEMAIL SLUG NORMALIZETEXT
+QUARTER MONTHSTART WEEKSTART AGE DATEDIFF BREAKEVEN PAYBACK VARIANCEPCT CAGR PCTCHANGE GROWTH_RATE MARGIN MARKUP SAFEDIV SAFE_DIVIDE WAVG WEIGHTEDAVG WEIGHTED.AVERAGE
+COALESCE CURRENCYCONVERT CURRENCYRATE FXCONVERT FXRATE FXDATE FXUPDATED EXCHANGERATE
+QUERY SPLIT JOIN COUNTUNIQUE REGEXMATCH ARRAYFORMULA SPARKLINE GOOGLEFINANCE GOOGLETRANSLATE IMPORTRANGE IMPORTHTML IMPORTXML IMPORTFEED IMPORTDATA`.split(/\s+/));
+
+/** Whether a formula body (no "=") calls a function Excel does not have. */
+export function usesNonExcel(body: string): boolean {
+  let toks: Token[];
+  try { toks = tokenize(body); } catch { return false; }
+  return toks.some(t => t.t === 'func' && NOT_IN_EXCEL.has(t.v.toUpperCase()));
+}
+
+/** A value as a formula literal. */
+function literal(v: unknown): string {
+  if (typeof v === 'number') return Number.isFinite(v) ? String(v) : '#NUM!';
+  if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE';
+  if (v && typeof v === 'object' && 'code' in v) return String((v as { code: string }).code);
+  if (v === null || v === undefined) return '""';
+  return '"' + String(v).replace(/"/g, '""') + '"';
+}
+
+/** The placeholder formula (no "=") that keeps a MeeBI-only formula and shows its value in Excel. */
+export function placeholderFormula(body: string, value: unknown): string {
+  return `IFERROR(__xludf.DUMMYFUNCTION("${body.replace(/"/g, '""')}"),${literal(value)})`;
+}
+/** A spilled cell of such a formula. */
+export const computedPlaceholder = (value: unknown) => `IFERROR(__xludf.DUMMYFUNCTION("""COMPUTED_VALUE"""),${literal(value)})`;
+
 /** A formula read from a file, without the storage prefixes. */
 export const fromFileFormula = (f: string) => f.replace(/_xlfn\.|_xlws\.|_xlpm\./gi, '');
 

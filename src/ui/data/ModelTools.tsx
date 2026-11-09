@@ -15,7 +15,16 @@ import { askConfirm } from '../ask';
 import { DaxEditor } from './DaxEditor';
 
 /** Which Data view tab is open, and whether the calendar dialog is up (the ribbon opens these too). */
-export const useDataNav = create<{ tab: 'tables' | 'relationships' | 'measures' | 'calcGroups' | 'query' | 'customFormula'; calendar: boolean; set(p: Partial<{ tab: 'tables' | 'relationships' | 'measures' | 'calcGroups' | 'query' | 'customFormula'; calendar: boolean }>): void }>(set => ({
+export type DataTab = 'tables' | 'relationships' | 'measures' | 'calcGroups' | 'query' | 'customFormula' | 'lineage';
+interface DataNav {
+  tab: DataTab; calendar: boolean;
+  /** the table to show on the Tables tab (set when another view opens a table) */
+  table?: string;
+  /** the lineage item to select when the Lineage tab opens */
+  focus?: string;
+  set(p: Partial<Omit<DataNav, 'set'>>): void;
+}
+export const useDataNav = create<DataNav>(set => ({
   tab: 'tables', calendar: false, set: p => set(p),
 }));
 
