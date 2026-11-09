@@ -15,6 +15,7 @@ import { cloudMenuItems } from '../../cloud/services';
 import { FeedbackDialog } from './Feedback';
 import { isHighContrast, setHighContrast } from './a11y';
 import { hasUnseenNews } from './whatsNew';
+import { AppearanceButton } from './Appearance';
 import { formatCombo, shortcutLabel, ariaKeys, useShortcutVersion } from './shortcuts';
 
 export function TopBar() {
@@ -113,6 +114,7 @@ export function TopBar() {
         { divider: true },
         { label: 'High contrast', icon: <Contrast className="h-4 w-4" />, shortcut: shortcutLabel('contrast'), checked: isHighContrast(), onClick: () => setHighContrast(!isHighContrast()) },
       ]} />
+      <AppearanceButton />
       <button type="button" onClick={() => useUi.getState().open('palette')} title={`Search anything, run any command, or ask about your data${palKeys ? ` (${palKeys})` : ''}`} aria-label="Search or ask" aria-keyshortcuts={ariaKeys('palette')}
         className="flex shrink-0 items-center gap-2 rounded-full border border-slate-200 bg-slate-50 p-1.5 text-xs text-slate-500 transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 lg:min-w-[220px] lg:px-3 lg:py-1">
         <Search className="h-3.5 w-3.5 text-blue-600" /><span className="hidden flex-1 text-left lg:inline">Search or ask…</span>{palKeys && <kbd aria-hidden className="hidden rounded border border-slate-200 bg-white px-1 font-sans text-[10px] text-slate-500 xl:inline">{palKeys}</kbd>}

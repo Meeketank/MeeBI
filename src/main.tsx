@@ -12,10 +12,13 @@ import { useUi } from './store/ui';
 import { initPlatform } from './desktop';
 import { loadDictionary } from './engine/english';
 import { installLongPress } from './ui/longPress';
+import { initAppearance } from './ui/shell/appearance';
 
 // test hook: lets automated browser checks inspect state (development builds only)
 if (import.meta.env.DEV) Object.assign(window, { __meebi: { store: useStore, ui: useUi } });
 
+// light or dark, accent and density, painted before the first frame
+initAppearance();
 initPlatform();
 // a Google Drive invite link (?drive=<file id>) waits on the start screen until the person signs in
 void import('./store/drive').then(m => { m.readInviteFromUrl(); m.resumeDriveSession(); }).catch(() => { /* never blocks start-up */ });

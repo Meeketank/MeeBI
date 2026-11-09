@@ -1,4 +1,8 @@
 import { readableOn } from '../../engine/color';
+import { useAppearance } from '../shell/appearance';
+
+// the sheet and its default text in the dark look (the same surface the rest of the app uses)
+const DARK_SHEET = '#151a25', DARK_INK = '#e2e8f0';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Check, ChevronDown, Filter as FilterIcon } from 'lucide-react';
 import { currencyFormat, defaultCurrencyCode } from '../../engine/currency';
@@ -1421,6 +1425,7 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
     return undefined;
   };
 
+  const dark = useAppearance(a => a.dark);
   const renderCell = (p: PaneSpec, r: number, c: number, spanR?: Range): React.ReactNode => {
     const rgn = spanR ?? { r1: r, c1: c, r2: r, c2: c };
     let width = cols.pos[rgn.c2 + 1] - cols.pos[rgn.c1];
@@ -1444,7 +1449,8 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
     else if (showFormulas && isFormula(raw)) text = raw as string;
     else { const f = formatValue(v, st.nf); text = f.text; if (f.color) color = f.color; }
     // never draw text that can't be seen on its fill (e.g. dark text on a table's dark header)
-    color = readableOn(color, st.bg);
+    // in the dark look an unfilled cell sits on the dark sheet, so its text has to be readable there
+    color = dark && !st.bg ? (color ? readableOn(color, DARK_SHEET) === color ? color : DARK_INK : DARK_INK) : readableOn(color, st.bg) ?? (dark ? '#111827' : undefined);
     const isNum = typeof v === 'number' && !(showFormulas && isFormula(raw));
     if (isNum && !st.wrap && text.length > 3) {
       // numbers that don't fit show ### like Excel
@@ -1469,13 +1475,13 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
       if (cc > c + 1) z = 1;
     }
     const left = cols.pos[rgn.c1] - p.x0, top = rows.pos[rgn.r1] - p.y0;
-    const grid = sheet.showGridlines === false ? 'transparent' : sheet.gridColor ?? '#d5dbe3';
+    const grid = sheet.showGridlines === false ? 'transparent' : sheet.gridColor ?? (dark ? '#2a3244' : '#d5dbe3');
     let fontPx = Math.round((st.fs ?? 11) * 1.2 * zoom);
     // Shrink to fit: smaller type until the text fits the cell
     if (st.shrink && text && !st.wrap) { const need = measureText(text, `${st.b ? 'bold ' : ''}${fontPx}px "Inter Variable", Inter, system-ui, sans-serif`) + 8; if (need > width) fontPx = Math.max(5, Math.floor((fontPx * width) / need)); }
     const style: React.CSSProperties = {
       left, top, width, height,
-      backgroundColor: st.bg ?? (z ? '#ffffff' : undefined),
+      backgroundColor: st.bg ?? (z ? (dark ? DARK_SHEET : '#ffffff') : undefined),
       ...fillCss(st),
       color,
       fontWeight: st.b ? 700 : undefined,
