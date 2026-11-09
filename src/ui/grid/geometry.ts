@@ -46,16 +46,21 @@ function makeAxis(count: number, defaultSize: number, maxCustom: number, sizeOf:
   const denseTotal = posDense[denseCount];
   const total = denseTotal + (count - denseCount) * defaultSize;
 
-  const posProxy = (denseCount >= count) ? posDense : new Proxy(posDense, {
-    get(target, prop, receiver) {
+  // Positions past the dense part (and past the end, which a cell just jumped to can be before the
+  // sheet has grown to hold it) are worked out from the default size, never undefined: an undefined
+  // position made the scroll NaN and the grid drew no columns at all until the file was reopened.
+  const posProxy = new Proxy(posDense, {
+    get(target, prop) {
       if (typeof prop === 'string') {
         const idx = Number(prop);
         if (!Number.isNaN(idx)) {
+          if (idx <= 0) return 0;
           if (idx <= denseCount) return target[idx];
           return denseTotal + (idx - denseCount) * defaultSize;
         }
       }
-      return Reflect.get(target, prop, receiver);
+      const v = Reflect.get(target, prop, target);
+      return typeof v === 'function' ? v.bind(target) : v;
     }
   }) as unknown as Float64Array;
 
@@ -69,7 +74,7 @@ function makeAxis(count: number, defaultSize: number, maxCustom: number, sizeOf:
       return defaultSize;
     },
     indexAt(x: number) {
-      if (x <= 0) return 0;
+      if (!(x > 0)) return 0; // also NaN
       if (x >= total) return count - 1;
       if (x < denseTotal) {
         let lo = 0, hi = denseCount - 1;

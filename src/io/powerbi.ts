@@ -10,11 +10,11 @@
 // keeps that query, written as M, so Refresh reads the source again. Very large
 // tables load from the CSV files next to the project (one folder parameter).
 //
-// Why no .pbit: a template file is a zip whose DataModelSchema, report Layout
-// and content types follow an internal format Microsoft does not document,
-// and Desktop refuses a template with any part out of place. The project
-// format here is the documented one, and Desktop can turn it into a template
-// with File > Save as > Power BI template (.pbit), so the export stops at .pbip.
+// The same build also carries the parts of a Power BI template (Version,
+// DataModelSchema, DiagramLayout, Report/Layout, Settings, Metadata). The app
+// downloads those alone as a .pbit, which Desktop opens with a double-click and
+// fills from the Power Query steps inside, and the project folder as a zip.
+// Neither has been opened in a real Power BI Desktop from this code base yet.
 
 import type { Workbook, Report } from '../engine/types';
 import type { Model } from '../engine/model';
@@ -250,7 +250,7 @@ export function buildPowerBiProject(wb: Workbook, model: Model, report: Report, 
   });
 
   const entries: ZipEntry[] = [
-    // PBIX root files for direct standalone double-click in Power BI Desktop
+    // template parts: the app downloads these alone as a .pbit (see exportPowerBiFile)
     { path: '[Content_Types].xml', data: contentTypesXml() },
     { path: 'Version', data: toUtf16Le('1.25') },
     { path: 'Settings', data: toUtf16Le(settingsJson) },

@@ -108,7 +108,9 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
   const scrollerRef = useRef<HTMLDivElement>(null);
   const focusRef = useRef<HTMLTextAreaElement>(null);
   const [vp, setVp] = useState({ w: 800, h: 500 });
-  const [scroll, setScroll] = useState({ x: 0, y: 0 });
+  const [scroll, setScrollRaw] = useState({ x: 0, y: 0 });
+  // a scroll place that is not a number would leave the grid blank, so it falls back to the start
+  const setScroll = useCallback((p: { x: number; y: number }) => setScrollRaw({ x: Number.isFinite(p.x) ? p.x : 0, y: Number.isFinite(p.y) ? p.y : 0 }), []);
   const collaborators = useDrive(d => d.others);
   const fitDoneRef = useRef(false);
   const [resizing, setResizing] = useState<{ kind: 'col' | 'row'; idx: number; start: number; orig: number; size: number } | null>(null);
@@ -195,6 +197,8 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
   const domToVirtualY = useCallback((dy: number) => (scaleY !== 1 ? dy * scaleY : dy), [scaleY]);
   /** Scroll the sheet to a virtual place, remembering it so onScroll keeps it exactly. */
   function setDomScroll(el: HTMLElement, vx: number, vy: number) {
+    if (!Number.isFinite(vx)) vx = 0;
+    if (!Number.isFinite(vy)) vy = 0;
     el.scrollLeft = virtualToDomX(vx);
     el.scrollTop = virtualToDomY(vy);
     progScroll.current = { dx: el.scrollLeft, dy: el.scrollTop, vx, vy };

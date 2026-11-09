@@ -430,17 +430,36 @@ function drawToPng(src: string, w: number, h: number): Promise<string | null> {
   });
 }
 
-/** Download the active dashboard and its data model as a Power BI file (.pbix with in-built DAX and models). */
-export function exportPowerBiFile(reportId?: string) {
+/** The parts of a Power BI export that make the one-file template (.pbit), and the rest: the project folder (.pbip). */
+const TEMPLATE_PARTS = new Set(['[Content_Types].xml', 'Version', 'Settings', 'Metadata', 'DiagramLayout', 'DataModelSchema', 'Report/Layout']);
+const TEMPLATE_TYPES = `<?xml version="1.0" encoding="utf-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="json" ContentType="" /><Override PartName="/Version" ContentType="" /><Override PartName="/DataModelSchema" ContentType="" /><Override PartName="/DiagramLayout" ContentType="" /><Override PartName="/Report/Layout" ContentType="" /><Override PartName="/Settings" ContentType="" /><Override PartName="/Metadata" ContentType="" /></Types>`;
+
+/**
+ * Download the active dashboard and its data model for Power BI Desktop.
+ * `template` (the default): one .pbit file. Desktop opens it with a double-click and loads the data
+ * from the Power Query steps inside it; File > Save then keeps it as a .pbix.
+ * `project`: the documented Power BI project folder (.pbip, TMDL and PBIR), zipped, for Git and Fabric.
+ */
+export function exportPowerBiFile(reportId?: string, kind: 'template' | 'project' = 'template') {
   const { wb, model, toast, activeReportId } = useStore.getState();
   // with no dashboard yet, the model, measures and saved code still go over, with one empty page
   const report = wb.reports.find(r => r.id === (reportId ?? activeReportId)) ?? wb.reports[0] ?? { id: 'export', name: 'Report', pages: [{ id: 'page1', name: 'Page 1', visuals: [], filters: [] }] };
   if (!wb.tables.length) { toast('Make a table first (Insert > Table). Power BI needs at least one table of data.', 'error'); return; }
   try {
     const out = buildPowerBiProject(wb, model, report, report.theme?.dataColors ?? PALETTE);
-    downloadBlob(new Blob([makeZip(out.entries)], { type: 'application/octet-stream' }), `${safeName(out.name)}.pbix`);
-    const code = wb.codeScripts?.length ?? 0;
-    toast(`Downloaded ${safeName(out.name)}.pbix: ${out.tables} table${out.tables === 1 ? '' : 's'}, ${out.measures} measure${out.measures === 1 ? '' : 's'}, ${out.pages} page${out.pages === 1 ? '' : 's'}, ${out.visuals} visual${out.visuals === 1 ? '' : 's'}${code ? `, ${code} saved script${code === 1 ? '' : 's'}` : ''}. Double-click to open directly in Power BI Desktop.`, 'success');
+    const name = safeName(out.name);
+    const what = `${out.tables} table${out.tables === 1 ? '' : 's'}, ${out.measures} measure${out.measures === 1 ? '' : 's'}, ${out.pages} page${out.pages === 1 ? '' : 's'}, ${out.visuals} visual${out.visuals === 1 ? '' : 's'}`;
+    if (kind === 'project') {
+      const project = out.entries.filter(e => !TEMPLATE_PARTS.has(e.path));
+      downloadBlob(new Blob([makeZip(project)], { type: 'application/zip' }), `${name} (Power BI project).zip`);
+      const code = wb.codeScripts?.length ?? 0;
+      toast(`Downloaded the Power BI project: ${what}${code ? `, ${code} saved script${code === 1 ? '' : 's'}` : ''}. Unzip it and open ${name}.pbip in Power BI Desktop.`, 'success', undefined, 9000);
+      return;
+    }
+    const template = out.entries.filter(e => TEMPLATE_PARTS.has(e.path)).map(e => (e.path === '[Content_Types].xml' ? { ...e, data: TEMPLATE_TYPES } : e));
+    downloadBlob(new Blob([makeZip(template)], { type: 'application/octet-stream' }), `${name}.pbit`);
+    const csv = out.csvTables.length ? ` ${out.csvTables.join(', ')} ${out.csvTables.length === 1 ? 'is' : 'are'} too big to fit inside: use the project folder for ${out.csvTables.length === 1 ? 'it' : 'them'}.` : '';
+    toast(`Downloaded ${name}.pbit: ${what}. Double-click it to open in Power BI Desktop; the data loads on open, and File > Save keeps it as a .pbix.${csv}`, 'success', { label: 'Project folder (.pbip)', run: () => exportPowerBiFile(reportId, 'project') }, 12_000);
   } catch (e) {
     console.error(e);
     toast(`Power BI export failed: ${(e as Error).message}`, 'error');

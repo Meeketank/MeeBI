@@ -403,7 +403,7 @@ function ReportViewBody() {
     { label: 'Picture, SVG', icon: <ImageDown className="h-4 w-4" />, onClick: () => runExport('svg') },
     { divider: true },
     { label: 'Print', icon: <Printer className="h-4 w-4" />, onClick: () => window.print() },
-    ...(tables.length ? [{ label: 'Power BI (.pbix)', icon: <Download className="h-4 w-4" />, onClick: () => exportPowerBiFile(report.id) }] : []),
+    ...(tables.length ? [{ label: 'Power BI Desktop (.pbit)', icon: <Download className="h-4 w-4" />, onClick: () => exportPowerBiFile(report.id) }] : []),
   ];
   const presentItems: MenuItem[] = [
     { label: 'Present (full screen)', icon: <Maximize2 className="h-4 w-4" />, onClick: () => setMode('present') },
