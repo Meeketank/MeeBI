@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import * as XLSX from 'xlsx';
 import { useStore } from '../../store/store';
-import { createWorkbook, getStyle } from '../workbook';
+import { createWorkbook, getStyle, getRaw } from '../workbook';
 import { importSpreadsheet, mergeImport } from '../../io/importer';
 import { converse } from '../assistant';
 import { translateEnglish } from '../../macros/english';
@@ -646,5 +646,52 @@ describe('Ask: sheet-edit commands', () => {
     const res2 = await runMacro({ name: 'test2', code: prog2.code }, { typed: true });
     expect(res2.ok).toBe(true);
     expect(st().wb.sheets.find(s => s.name === 'Orders')!.protected).toBeUndefined();
+  });
+
+  it('"add a comment to A1 saying Check this" and "resolve the comment on A1" give the right macro steps', () => {
+    load();
+    const r = converse('add a comment to A1 saying Check this', st().model, {})!;
+    expect(r.macro).toBeTruthy();
+    expect(r.points).toEqual(['Step 1: Add a comment to A1']);
+    const r2 = converse('resolve the comment on A1', st().model, {})!;
+    expect(r2.macro).toBeTruthy();
+    expect(r2.points).toEqual(['Step 1: Resolve the comment on A1']);
+  });
+
+  it('"split A1:A2 into columns using a comma" gives the right macro step', () => {
+    load();
+    const r = converse('split A1:A2 into columns using a comma', st().model, {})!;
+    expect(r.macro).toBeTruthy();
+    expect(r.points).toEqual(['Step 1: Split A1:A2 into columns using ","']);
+  });
+
+  it('running the comment macros actually adds, resolves and removes a comment thread', async () => {
+    load();
+    const sheetNames = st().wb.sheets.map(s => s.name);
+    const prog = translateEnglish('add a comment to A1 saying Check this', sheetNames, () => ['OrderID', 'Segment', 'Sales'], () => ({}));
+    const res = await runMacro({ name: 'test', code: prog.code }, { typed: true });
+    expect(res.ok).toBe(true);
+    expect(st().wb.sheets[0].comments?.['0:0']?.replies[0].text).toBe('Check this');
+    const prog2 = translateEnglish('resolve the comment on A1', sheetNames, () => ['OrderID', 'Segment', 'Sales'], () => ({}));
+    const res2 = await runMacro({ name: 'test2', code: prog2.code }, { typed: true });
+    expect(res2.ok).toBe(true);
+    expect(st().wb.sheets[0].comments?.['0:0']?.resolved).toBe(true);
+    const prog3 = translateEnglish('remove the comment from A1', sheetNames, () => ['OrderID', 'Segment', 'Sales'], () => ({}));
+    const res3 = await runMacro({ name: 'test3', code: prog3.code }, { typed: true });
+    expect(res3.ok).toBe(true);
+    expect(st().wb.sheets[0].comments?.['0:0']).toBeUndefined();
+  });
+
+  it('running the text-to-columns macro actually splits delimited text into separate cells', async () => {
+    load();
+    st().setCellInput(st().activeSheetId, 0, 0, 'a,b,c');
+    const sheetNames = st().wb.sheets.map(s => s.name);
+    const prog = translateEnglish('split A1:A1 into columns using a comma', sheetNames, () => ['OrderID', 'Segment', 'Sales'], () => ({}));
+    const res = await runMacro({ name: 'test', code: prog.code }, { typed: true });
+    expect(res.ok).toBe(true);
+    const sh = st().wb.sheets[0];
+    expect(getRaw(sh, 0, 0)).toBe('a');
+    expect(getRaw(sh, 0, 1)).toBe('b');
+    expect(getRaw(sh, 0, 2)).toBe('c');
   });
 });
