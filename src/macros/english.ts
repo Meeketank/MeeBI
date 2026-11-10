@@ -1952,6 +1952,42 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
       continue;
     }
 
+    // page breaks: "insert a page break before row 20", "insert a page break before column C", "insert a page break at B20"
+    if ((m = new RegExp(`^(?:insert|add)\\s+(?:a\\s+)?page\\s*-?break\\s+before\\s+row\\s+(\\d+)$`, 'i').exec(c))) {
+      const cellRef = `A${m[1]}`;
+      steps.push({ say: `Insert a page break before row ${m[1]}`, code: `sheet.insertPageBreak(${J(cellRef)});` });
+      continue;
+    }
+    if ((m = new RegExp(`^(?:insert|add)\\s+(?:a\\s+)?page\\s*-?break\\s+before\\s+column\\s+${V}$`, 'i').exec(c))) {
+      const col = val(m[1]), cellRef = `${col}1`;
+      steps.push({ say: `Insert a page break before column ${col}`, code: `sheet.insertPageBreak(${J(cellRef)});` });
+      continue;
+    }
+    if ((m = new RegExp(`^(?:insert|add)\\s+(?:a\\s+)?page\\s*-?break\\s+(?:at|on)\\s+${V}$`, 'i').exec(c))) {
+      const cellRef = val(m[1]);
+      steps.push({ say: `Insert a page break at ${cellRef}`, code: `sheet.insertPageBreak(${J(cellRef)});` });
+      continue;
+    }
+    if ((m = new RegExp(`^(?:remove|delete)\\s+(?:the\\s+)?page\\s*-?break\\s+before\\s+row\\s+(\\d+)$`, 'i').exec(c))) {
+      const cellRef = `A${m[1]}`;
+      steps.push({ say: `Remove the page break before row ${m[1]}`, code: `sheet.removePageBreak(${J(cellRef)});` });
+      continue;
+    }
+    if ((m = new RegExp(`^(?:remove|delete)\\s+(?:the\\s+)?page\\s*-?break\\s+before\\s+column\\s+${V}$`, 'i').exec(c))) {
+      const col = val(m[1]), cellRef = `${col}1`;
+      steps.push({ say: `Remove the page break before column ${col}`, code: `sheet.removePageBreak(${J(cellRef)});` });
+      continue;
+    }
+    if ((m = new RegExp(`^(?:remove|delete)\\s+(?:the\\s+)?page\\s*-?break\\s+(?:at|on)\\s+${V}$`, 'i').exec(c))) {
+      const cellRef = val(m[1]);
+      steps.push({ say: `Remove the page break at ${cellRef}`, code: `sheet.removePageBreak(${J(cellRef)});` });
+      continue;
+    }
+    if (/^(?:remove|delete|reset)\s+all\s+page\s*-?breaks$/i.test(c)) {
+      steps.push({ say: 'Reset all page breaks', code: 'sheet.resetPageBreaks();' });
+      continue;
+    }
+
     // named ranges: "name the range A1:A10 Prices", "name A1:A10 as Prices", "remove the name Prices"
     if ((m = new RegExp(`^name\\s+(?:the\\s+range\\s+)?${V}\\s*(?:to|through|:)\\s*${V}\\s+(?:as\\s+)?${V}$`, 'i').exec(c))) {
       const range = `${val(m[1])}:${val(m[2])}`, name = val(m[3]);

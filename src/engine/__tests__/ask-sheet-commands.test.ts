@@ -738,4 +738,27 @@ describe('Ask: sheet-edit commands', () => {
     expect(after).toBeDefined();
     expect(after).not.toBe(before);
   });
+
+  it('"insert a page break before row 20" and "reset all page breaks" give the right macro steps', () => {
+    load();
+    const r = converse('insert a page break before row 20', st().model, {})!;
+    expect(r.macro).toBeTruthy();
+    expect(r.points).toEqual(['Step 1: Insert a page break before row 20']);
+    const r2 = converse('reset all page breaks', st().model, {})!;
+    expect(r2.macro).toBeTruthy();
+    expect(r2.points).toEqual(['Step 1: Reset all page breaks']);
+  });
+
+  it('running the page-break macros actually sets and clears a manual row break', async () => {
+    load();
+    const sheetNames = st().wb.sheets.map(s => s.name);
+    const prog = translateEnglish('insert a page break before row 20', sheetNames, () => ['OrderID', 'Segment', 'Sales'], () => ({}));
+    const res = await runMacro({ name: 'test', code: prog.code }, { typed: true });
+    expect(res.ok).toBe(true);
+    expect(st().wb.sheets[0].pageSetup?.rowBreaks).toEqual([19]);
+    const prog2 = translateEnglish('reset all page breaks', sheetNames, () => ['OrderID', 'Segment', 'Sales'], () => ({}));
+    const res2 = await runMacro({ name: 'test2', code: prog2.code }, { typed: true });
+    expect(res2.ok).toBe(true);
+    expect(st().wb.sheets[0].pageSetup?.rowBreaks).toBeUndefined();
+  });
 });
