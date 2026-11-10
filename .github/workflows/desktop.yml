@@ -160,7 +160,8 @@ jobs:
             release/MeeketTank-MeeBI.cer
 
       - name: Publish the release
-        if: env.HAS_KEY == 'true' && env.HAS_TOKEN == 'true'
+        # only main and version tags publish; a hand-run on another branch just builds the installer
+        if: env.HAS_KEY == 'true' && env.HAS_TOKEN == 'true' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
