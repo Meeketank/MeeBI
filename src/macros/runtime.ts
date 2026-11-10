@@ -6,6 +6,7 @@ import type { CellStyle, Macro, Raw, Sheet, Value, SheetChartType, CondOp, Range
 import { isError } from '../engine/types';
 import { parseRange, parseA1, rangeToA1, lettersToCol, colToLetters, newId, quoteSheetName } from '../engine/address';
 import { usedExtent, getRaw, getStyle } from '../engine/workbook';
+import { fitColumnWidths, withColWidths } from '../ui/grid/autofit';
 import { dataBlock as findBlock, matchHeaders } from './block';
 import { makeConditionTest } from '../engine/model';
 import { currencyFormat, defaultCurrencyCode } from '../engine/currency';
@@ -495,6 +496,13 @@ function sheetApi(initialName: string) {
     },
     /** Unlocks (or, with false, re-locks) a range so it stays editable while the sheet is protected. */
     setUnlocked(a1: string, unlocked = true) { tick(); st().setUnlocked(s().id, rg(a1), unlocked); },
+    /** Widens every used column to fit its longest value, like double-clicking a column border. */
+    autoFitColumns() {
+      tick();
+      const sh = s(), cols = Array.from({ length: usedExtent(sh).cols }, (_, i) => i);
+      const w = fitColumnWidths(sh, cols, (r, c) => st().engine.getValue(sh.id, r, c), st().wb.tables);
+      st().updateSheet(sh.id, x => withColWidths(x, w), 'AutoFit columns');
+    },
     /** Names a range on this sheet, e.g. sheet.nameRange("A1:A10", "Prices"), usable in formulas as Prices. */
     nameRange(a1: string, name: string) {
       tick();
