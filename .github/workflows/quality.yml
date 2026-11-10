@@ -7,7 +7,9 @@ permissions:
   contents: read
 concurrency:
   group: quality-${{ github.ref }}
-  cancel-in-progress: true
+  # a newer push to a pull request replaces the older run; runs on main always finish, so every
+  # merged commit gets its own result instead of a cancelled one
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   verify:
     runs-on: ubuntu-latest
@@ -18,7 +20,18 @@ jobs:
         with:
           node-version: '22'
           cache: npm
+      - name: No two files whose names differ only in capitals
+        # Linux tells Appearance.tsx and appearance.ts apart, Windows and macOS do not, so such a
+        # pair passes here and breaks the Windows desktop build
+        run: |
+          dupes=$(git ls-files | sort -f | uniq -di)
+          if [ -n "$dupes" ]; then echo "::error::These paths differ only in capitals: $dupes"; exit 1; fi
+          clash=$(git ls-files | sed -E 's/\.(tsx?|jsx?|mjs|cjs)$//' | sort -f | uniq -di | grep -v '\.test$' || true)
+          if [ -n "$clash" ]; then echo "::error::These modules differ only in capitals and clash on Windows: $clash"; exit 1; fi
       - run: npm ci
       - run: npm run typecheck
-      - run: npm test -- --maxWorkers=2 --minWorkers=1
+      - name: Run tests
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
+        run: npm test -- --maxWorkers=2 --minWorkers=1
       - run: npm run build

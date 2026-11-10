@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { AppearanceButton } from './Appearance';
+import { AppearanceButton } from './AppearanceButton';
 import { SampleGallery } from './gallery';
 import { askConfirm } from '../ask';
 import { PrivacyLink } from './SecurityCentre';
