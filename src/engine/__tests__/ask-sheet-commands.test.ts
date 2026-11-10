@@ -432,6 +432,44 @@ describe('Ask: sheet-edit commands', () => {
     expect(st().wb.sheets[0].validations ?? []).toHaveLength(0);
   });
 
+  it('"tidy up the sheet", "add a color scale to X", "add data bars to X" give the right macro steps', () => {
+    load();
+    const r1 = converse('tidy up the sheet', st().model, {})!;
+    expect(r1.macro).toBeTruthy();
+    expect(r1.points).toEqual(['Step 1: Tidy up the sheet']);
+    const r2 = converse('add a color scale to C2:C3', st().model, {})!;
+    expect(r2.macro).toBeTruthy();
+    expect(r2.points).toEqual(['Step 1: Add a colour scale to C2:C3']);
+    const r3 = converse('add data bars to C2:C3', st().model, {})!;
+    expect(r3.macro).toBeTruthy();
+    expect(r3.points).toEqual(['Step 1: Add data bars to C2:C3']);
+    const r4 = converse('remove conditional formatting from C2:C3', st().model, {})!;
+    expect(r4.macro).toBeTruthy();
+    expect(r4.points).toEqual(['Step 1: Remove conditional formatting from C2:C3']);
+  });
+
+  it('running the color-scale and data-bars macros actually apply them', async () => {
+    load();
+    const sheetNames = st().wb.sheets.map(s => s.name);
+    const headersOf = () => ['OrderID', 'Segment', 'Sales'];
+
+    let prog = translateEnglish('add a color scale to C2:C3', sheetNames, headersOf, () => ({}));
+    let res = await runMacro({ name: 'c1', code: prog.code }, { typed: true });
+    expect(res.ok).toBe(true);
+    expect(st().wb.sheets[0].condFormats).toHaveLength(1);
+    expect(st().wb.sheets[0].condFormats[0].kind).toBe('scale');
+
+    prog = translateEnglish('remove conditional formatting from C2:C3', sheetNames, headersOf, () => ({}));
+    res = await runMacro({ name: 'c2', code: prog.code }, { typed: true });
+    expect(res.ok).toBe(true);
+    expect(st().wb.sheets[0].condFormats).toHaveLength(0);
+
+    prog = translateEnglish('add data bars to C2:C3', sheetNames, headersOf, () => ({}));
+    res = await runMacro({ name: 'c3', code: prog.code }, { typed: true });
+    expect(res.ok).toBe(true);
+    expect(st().wb.sheets[0].condFormats[0].kind).toBe('bar');
+  });
+
   it('a sheet command whose text contains the word "range" is not overwritten by spreadAnswer\'s unrelated histogram/stats answer', () => {
     load();
     const r = converse('name the range A1:A3 MyNames', st().model, {})!;

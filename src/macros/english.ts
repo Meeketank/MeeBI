@@ -1889,6 +1889,29 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
       continue;
     }
 
+    // tidy a sheet: "tidy up the sheet", "auto-format the sheet", "clean up this sheet"
+    if (/^(?:tidy\s+up|auto-?format|clean\s+up)\s+(?:the|this)\s+sheet$/i.test(c)) {
+      steps.push({ say: 'Tidy up the sheet', code: 'console.log(`Tidied up the sheet: ${sheet.autoFormat().join(\'; \') || \'nothing to change\'}`);' });
+      continue;
+    }
+
+    // color scales and data bars (conditional formatting): "add a color scale to B2:B10", "add data bars to B2:B10"
+    if ((m = new RegExp(`^add\\s+(?:a\\s+)?colou?r\\s+scale\\s+(?:to|on|in)\\s+${V}\\s*(?:to|through|:)\\s*${V}$`, 'i').exec(c))) {
+      const range = `${val(m[1])}:${val(m[2])}`;
+      steps.push({ say: `Add a colour scale to ${range}`, code: `sheet.addColorScale(${J(range)});` });
+      continue;
+    }
+    if ((m = new RegExp(`^add\\s+data\\s+bars\\s+(?:to|on|in)\\s+${V}\\s*(?:to|through|:)\\s*${V}$`, 'i').exec(c))) {
+      const range = `${val(m[1])}:${val(m[2])}`;
+      steps.push({ say: `Add data bars to ${range}`, code: `sheet.addDataBars(${J(range)});` });
+      continue;
+    }
+    if ((m = new RegExp(`^(?:remove|delete|clear)\\s+(?:the\\s+)?conditional\\s+format(?:ting)?\\s+(?:from|on)\\s+${V}\\s*(?:to|through|:)\\s*${V}$`, 'i').exec(c))) {
+      const range = `${val(m[1])}:${val(m[2])}`;
+      steps.push({ say: `Remove conditional formatting from ${range}`, code: `sheet.removeConditionalFormat(${J(range)});` });
+      continue;
+    }
+
     // named ranges: "name the range A1:A10 Prices", "name A1:A10 as Prices", "remove the name Prices"
     if ((m = new RegExp(`^name\\s+(?:the\\s+range\\s+)?${V}\\s*(?:to|through|:)\\s*${V}\\s+(?:as\\s+)?${V}$`, 'i').exec(c))) {
       const range = `${val(m[1])}:${val(m[2])}`, name = val(m[3]);

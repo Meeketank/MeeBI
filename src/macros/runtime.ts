@@ -462,6 +462,32 @@ function sheetApi(initialName: string) {
       const c = lettersToCol(this.findColumn(column));
       st().styleRange(sh.id, { r1: b.r1, c1: c, r2: b.r2, c2: c }, { ha: align });
     },
+    /** Tidies the sheet: drops empty rows/columns above and left of the data, styles and freezes the header, sets number formats and column widths. Returns what changed. */
+    autoFormat(): string[] { tick(); return st().autoFormat(s().id); },
+    /** Adds a 3-colour (or 2-colour, with no `mid`) scale to a range, e.g. sheet.addColorScale("B2:B10"). */
+    addColorScale(a1: string, min = '#63be7b', max = '#f8696b', mid = '#ffeb84') {
+      tick();
+      const r = rg(a1), act = st().activeSheetId;
+      st().setActiveSheet(s().id);
+      st().addCondFormat({ kind: 'scale', range: r, min, mid, max });
+      st().setActiveSheet(act);
+    },
+    /** Adds data bars to a range, e.g. sheet.addDataBars("B2:B10"). */
+    addDataBars(a1: string, color = '#638ec6') {
+      tick();
+      const r = rg(a1), act = st().activeSheetId;
+      st().setActiveSheet(s().id);
+      st().addCondFormat({ kind: 'bar', range: r, color });
+      st().setActiveSheet(act);
+    },
+    /** Removes conditional formatting (colour scales, data bars, icon sets, rules) from a range. */
+    removeConditionalFormat(a1: string) {
+      tick();
+      const r = rg(a1), act = st().activeSheetId;
+      st().setActiveSheet(s().id);
+      st().removeCondFormats(r);
+      st().setActiveSheet(act);
+    },
     /** Names a range on this sheet, e.g. sheet.nameRange("A1:A10", "Prices"), usable in formulas as Prices. */
     nameRange(a1: string, name: string) {
       tick();
