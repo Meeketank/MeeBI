@@ -488,6 +488,14 @@ function sheetApi(initialName: string) {
       st().removeCondFormats(r);
       st().setActiveSheet(act);
     },
+    /** Splits a column of delimited text into separate columns, e.g. sheet.textToColumns("A1:A10", ","). */
+    textToColumns(a1: string, delimiter: string) {
+      tick();
+      const r = rg(a1), act = st().activeSheetId;
+      st().setActiveSheet(s().id);
+      st().textToColumns(r, delimiter);
+      st().setActiveSheet(act);
+    },
     /** Names a range on this sheet, e.g. sheet.nameRange("A1:A10", "Prices"), usable in formulas as Prices. */
     nameRange(a1: string, name: string) {
       tick();
@@ -513,6 +521,12 @@ function sheetApi(initialName: string) {
     setNote(a1: string, text: string | null) { tick(); const a = cell(a1); st().setNote(s().id, a.r, a.c, text); },
     /** Sets (or, with no url, removes) a cell's hyperlink. */
     setLink(a1: string, url: string | null, label?: string) { tick(); const a = cell(a1); st().setLink(s().id, a.r, a.c, url, label); },
+    /** Adds a comment thread to a cell, e.g. sheet.addComment("A1", "Check this total"). */
+    addComment(a1: string, text: string, assign?: string) { tick(); const a = cell(a1); st().addComment(s().id, a.r, a.c, text, assign ? { assign } : undefined); },
+    /** Marks a cell's comment thread resolved (or, with false, reopens it). */
+    resolveComment(a1: string, resolved = true) { tick(); const a = cell(a1); st().resolveComment(s().id, a.r, a.c, resolved); },
+    /** Removes a cell's whole comment thread. */
+    deleteComment(a1: string) { tick(); const a = cell(a1); st().deleteComment(s().id, a.r, a.c); },
     /** Turns the cells of a range into checkboxes, e.g. sheet.insertCheckboxes("A2:A10"). */
     insertCheckboxes(a1: string) { tick(); this.select(a1); st().insertCheckboxes(s().id); },
     /** Draws a border around the outside of a range, e.g. sheet.borderRange("A1:C10"). */

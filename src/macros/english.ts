@@ -1912,6 +1912,33 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
       continue;
     }
 
+    // comments: "add a comment to A1 saying Check this", "resolve the comment on A1", "delete the comment on A1"
+    if ((m = new RegExp(`^add\\s+(?:a\\s+)?comment\\s+(?:to|on)\\s+${V}\\s+saying\\s+${VV}$`, 'i').exec(c))
+      || (m = new RegExp(`^add\\s+(?:a\\s+)?comment\\s+saying\\s+${VV}\\s+(?:to|on)\\s+${V}$`, 'i').exec(c))) {
+      const atStart = /^add\s+(?:a\s+)?comment\s+(?:to|on)/i.test(c);
+      const cellRef = val(atStart ? m[1] : m[2]), text = val(atStart ? m[2] : m[1]);
+      steps.push({ say: `Add a comment to ${cellRef}`, code: `sheet.addComment(${J(cellRef)}, ${J(text)});` });
+      continue;
+    }
+    if ((m = new RegExp(`^(?:resolve|reopen)\\s+(?:the\\s+)?comment\\s+(?:on|at)\\s+${V}$`, 'i').exec(c))) {
+      const cellRef = val(m[1]), resolved = /^resolve/i.test(c);
+      steps.push({ say: `${resolved ? 'Resolve' : 'Reopen'} the comment on ${cellRef}`, code: `sheet.resolveComment(${J(cellRef)}, ${resolved});` });
+      continue;
+    }
+    if ((m = new RegExp(`^(?:remove|delete)\\s+(?:the\\s+)?comment\\s+(?:from|on)\\s+${V}$`, 'i').exec(c))) {
+      const cellRef = val(m[1]);
+      steps.push({ say: `Remove the comment from ${cellRef}`, code: `sheet.deleteComment(${J(cellRef)});` });
+      continue;
+    }
+
+    // text to columns: "split A1:A10 into columns using a comma", "split the text in A1:A10 by comma"
+    if ((m = new RegExp(`^split\\s+(?:the\\s+text\\s+in\\s+)?${V}\\s*(?:to|through|:)\\s*${V}\\s+(?:into\\s+columns\\s+)?(?:using|by)\\s+(?:a\\s+)?${VV}$`, 'i').exec(c))) {
+      const range = `${val(m[1])}:${val(m[2])}`, raw = val(m[3]).toLowerCase();
+      const delim = raw === 'comma' ? ',' : raw === 'space' ? ' ' : raw === 'tab' ? '\t' : raw === 'semicolon' ? ';' : raw === 'pipe' ? '|' : raw;
+      steps.push({ say: `Split ${range} into columns using "${delim}"`, code: `sheet.textToColumns(${J(range)}, ${J(delim)});` });
+      continue;
+    }
+
     // named ranges: "name the range A1:A10 Prices", "name A1:A10 as Prices", "remove the name Prices"
     if ((m = new RegExp(`^name\\s+(?:the\\s+range\\s+)?${V}\\s*(?:to|through|:)\\s*${V}\\s+(?:as\\s+)?${V}$`, 'i').exec(c))) {
       const range = `${val(m[1])}:${val(m[2])}`, name = val(m[3]);
