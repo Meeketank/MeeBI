@@ -718,4 +718,24 @@ describe('Ask: sheet-edit commands', () => {
     expect(res2.ok).toBe(true);
     expect(st().wb.sheets[0].unlocked?.['0:0']).toBeUndefined();
   });
+
+  it('"autofit all columns to content" gives the right macro step', () => {
+    load();
+    const r = converse('autofit all columns to content', st().model, {})!;
+    expect(r.macro).toBeTruthy();
+    expect(r.points).toEqual(['Step 1: Autofit the columns to their content']);
+  });
+
+  it('running the autofit-columns macro actually widens a column to fit its longest value', async () => {
+    load();
+    st().setCellInput(st().activeSheetId, 0, 1, 'A Very Long Segment Name Indeed');
+    const before = st().wb.sheets[0].colWidths?.[1];
+    const sheetNames = st().wb.sheets.map(s => s.name);
+    const prog = translateEnglish('autofit all columns to content', sheetNames, () => ['OrderID', 'Segment', 'Sales'], () => ({}));
+    const res = await runMacro({ name: 'test', code: prog.code }, { typed: true });
+    expect(res.ok).toBe(true);
+    const after = st().wb.sheets[0].colWidths?.[1];
+    expect(after).toBeDefined();
+    expect(after).not.toBe(before);
+  });
 });

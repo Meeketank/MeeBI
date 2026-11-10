@@ -1946,6 +1946,12 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
       continue;
     }
 
+    // autofit columns: "autofit all columns to content", "autofit the columns", "autofit column width"
+    if (/^auto-?fit\s+(?:all\s+)?(?:the\s+)?columns?(?:\s+(?:width|to\s+(?:content|fit)))?$/i.test(c)) {
+      steps.push({ say: 'Autofit the columns to their content', code: 'sheet.autoFitColumns();' });
+      continue;
+    }
+
     // named ranges: "name the range A1:A10 Prices", "name A1:A10 as Prices", "remove the name Prices"
     if ((m = new RegExp(`^name\\s+(?:the\\s+range\\s+)?${V}\\s*(?:to|through|:)\\s*${V}\\s+(?:as\\s+)?${V}$`, 'i').exec(c))) {
       const range = `${val(m[1])}:${val(m[2])}`, name = val(m[3]);
