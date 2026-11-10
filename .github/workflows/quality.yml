@@ -6,9 +6,10 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: quality-${{ github.ref }}
-  # a newer push to a pull request replaces the older run; runs on main always finish, so every
-  # merged commit gets its own result instead of a cancelled one
+  # a newer push to a pull request replaces its older run. On main each commit gets its own group:
+  # GitHub keeps only one waiting run per group and cancels the rest, so a shared group still
+  # cancelled checks whenever several merges landed close together
+  group: quality-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   verify:
