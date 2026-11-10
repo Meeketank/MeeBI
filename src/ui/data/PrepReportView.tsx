@@ -84,7 +84,7 @@ export function PrepReportView({ lines }: { lines: string[] }) {
           <LayoutDashboard className="h-3.5 w-3.5" />View Dashboards
         </Btn>
         <Btn size="sm" onClick={() => exportPowerBiFile()}>
-          <Download className="h-3.5 w-3.5" />Export to Power BI (.pbix)
+          <Download className="h-3.5 w-3.5" />Export to Power BI (.pbit)
         </Btn>
         {!placed && (
           <Btn size="sm" variant="ghost" onClick={() => {

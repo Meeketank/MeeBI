@@ -34,6 +34,7 @@ export const VISUAL_LABEL: Record<Visual['type'], string> = {
   dial: 'MeeDial speedometer', wordCloud: 'MeeWords word cloud', tornado: 'MeeTornado', sunburst: 'MeeHalo sunburst', chord: 'MeeLinks chord diagram', candlestick: 'MeeCandle candlestick',
   calendar: 'MeeCalendar heatmap', pareto: 'MeePareto', controlChart: 'MeeSPC control chart', dumbbell: 'MeeDumbbell', lollipop: 'MeeLollipop', radialBar: 'MeeOrbit radial bar',
   waffle: 'MeeWaffle', liquid: 'MeeFill gauge', marimekko: 'MeeMosaic', slope: 'MeeSlope', bubbles: 'MeeBubbles', bump: 'MeeBump',
+  stream: 'MeeStream streamgraph', rose: 'MeeRose chart', icicle: 'MeeIcicle', parallel: 'MeeParallel coordinates', quadrant: 'MeeQuadrant', beeswarm: 'MeeSwarm beeswarm',
   plugin: 'Plug-in visual',
 };
 
@@ -118,7 +119,7 @@ function meeQueryInput(model: Model, v0: Visual, values: FieldRef[], filters: Vi
   const v = { ...v0, category: v0.category.map(f => meeDayField(model, f)) };
   switch (v.type) {
     case 'dial': case 'liquid': return { ...base, category: [] };
-    case 'sunburst': case 'chord': return v.category.length >= (v.type === 'chord' ? 2 : 1) ? { ...base, category: v.category.slice(0, v.type === 'chord' ? 2 : 4), sort: { by: 'value', dir: 'desc' }, maxGroups: 3000 } : null;
+    case 'sunburst': case 'icicle': case 'chord': return v.category.length >= (v.type === 'chord' ? 2 : 1) ? { ...base, category: v.category.slice(0, v.type === 'chord' ? 2 : 4), sort: { by: 'value', dir: 'desc' }, maxGroups: 3000 } : null;
     case 'calendar': {
       const cat = v.category[0];
       if (!cat || model.columnType(cat) !== 'date') return null;
@@ -127,6 +128,9 @@ function meeQueryInput(model: Model, v0: Visual, values: FieldRef[], filters: Vi
     case 'candlestick': case 'controlChart': return v.category.length ? { ...base, category: v.category.slice(0, 1), sort: v.sort ?? { by: 'category', dir: 'asc' }, topN: v.topN } : null;
     case 'pareto': return v.category.length ? { ...base, category: v.category.slice(0, 1), sort: { by: 'value', dir: 'desc' }, topN: v.topN } : null;
     case 'wordCloud': case 'bubbles': case 'waffle': case 'radialBar': return v.category.length ? { ...base, category: v.category.slice(0, 1), sort: { by: 'value', dir: 'desc' }, topN: v.topN, maxGroups: 2000 } : null;
+    case 'rose': return v.category.length ? { ...base, category: v.category.slice(0, 1), sort: v.sort ?? { by: 'category', dir: 'asc' }, topN: v.topN, maxGroups: 60 } : null;
+    case 'parallel': case 'quadrant': case 'beeswarm': return v.category.length ? { ...base, category: v.category.slice(0, 1), sort: v.sort ?? { by: 'value', dir: 'desc' }, topN: v.topN, maxGroups: 2000 } : null;
+    case 'stream': return v.category.length && v.series ? { ...base, category: [v0.category[0].column && !v0.category[0].dateLevel && model.columnType(v0.category[0]) === 'date' ? { ...v0.category[0], dateLevel: 'yearMonth' } : v.category[0]], series: v.series, sort: { by: 'category', dir: 'asc' }, maxGroups: 5000 } : null;
     case 'tornado': case 'dumbbell': case 'slope': case 'lollipop': return v.category.length ? { ...base, category: v.category.slice(0, 1), sort: v.sort ?? { by: 'value', dir: 'desc' }, topN: v.topN } : null;
     // a plain date groups by month here: ranks by day are noise
     case 'bump': return v.category.length && v.series ? { ...base, category: [v0.category[0].column && !v0.category[0].dateLevel && model.columnType(v0.category[0]) === 'date' ? { ...v0.category[0], dateLevel: 'yearMonth' } : v.category[0]], series: v.series, sort: { by: 'category', dir: 'asc' }, maxGroups: 5000 } : null;
@@ -233,6 +237,12 @@ export function wellsFor(t: Visual['type']): { category?: string; series?: strin
     case 'calendar': return { category: 'Date', values: 'Value', maxCategory: 1, maxValues: 1 };
     case 'pareto': case 'lollipop': case 'radialBar': case 'waffle': case 'bubbles': return { category: 'Categories', values: 'Value', maxCategory: 1, maxValues: 1 };
     case 'controlChart': return { category: 'X-axis (often a date)', values: 'Value', maxCategory: 1, maxValues: 1 };
+    case 'stream': return { category: 'X-axis (periods)', series: 'Legend (the layers)', values: 'Value', maxCategory: 1, maxValues: 1 };
+    case 'rose': return { category: 'Slices (months, weekdays, categories)', values: 'Value', maxCategory: 1, maxValues: 1 };
+    case 'icicle': return { category: 'Levels, left to right (up to four)', values: 'Size', maxCategory: 4, maxValues: 1 };
+    case 'parallel': return { category: 'Items (one line each)', values: 'Values (two to eight, one axis each)', maxCategory: 1, maxValues: 8 };
+    case 'quadrant': return { category: 'Items (one dot each)', values: 'Across, up, then dot size (optional)', maxCategory: 1, maxValues: 3 };
+    case 'beeswarm': return { category: 'Items (one dot each)', values: 'Value', maxCategory: 1, maxValues: 1 };
     case 'bump': return { category: 'X-axis (periods)', series: 'Legend (the things to rank)', values: 'Value to rank by', maxCategory: 1, maxValues: 1 };
     case 'dumbbell': case 'slope': return { category: 'Categories', values: t === 'slope' ? 'Before and after (two values)' : 'Start and end (two values)', maxCategory: 1, maxValues: 2 };
     case 'marimekko': return { category: 'Columns (width)', series: 'Split by (stacks)', values: 'Value', maxCategory: 1, maxValues: 1 };

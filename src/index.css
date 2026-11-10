@@ -2,22 +2,22 @@
 @tailwind components;
 @tailwind utilities;
 
-:root {
-  color-scheme: light;
-}
 
 html, body, #root { height: 100%; }
 body {
   font-family: 'Inter Variable', 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-  background: #ffffff;
-  color: #0f172a;
+  background: rgb(var(--surface));
+  color: rgb(var(--t-slate-900));
   margin: 0;
   -webkit-font-smoothing: antialiased;
   overflow: hidden;
 }
-input, textarea, select {
-  color-scheme: light;
-}
+/* form fields follow the look: a field with no colour of its own must not stay white in the dark */
+.dark input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]), .dark textarea, .dark select { background-color: rgb(var(--c-slate-100)); color: rgb(var(--t-slate-900)); }
+.dark .theme-light input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]), .dark .theme-light textarea, .dark .theme-light select, .dark .rv-themed:not(.rv-dark) input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]), .dark .rv-themed:not(.rv-dark) select { background-color: #fff; color: #0f172a; }
+.theme-light, .rv-themed:not(.rv-dark) { color-scheme: light; }
+/* glass on a dark bar is white glass in every mode */
+.bg-white\/5 { background-color: rgb(255 255 255 / .05); } .bg-white\/10, .hover\:bg-white\/10:hover { background-color: rgb(255 255 255 / .1); } .bg-white\/15 { background-color: rgb(255 255 255 / .15); } .bg-white\/20 { background-color: rgb(255 255 255 / .2); } .bg-white\/25 { background-color: rgb(255 255 255 / .25); }
 code, kbd, .font-mono { font-family: 'JetBrains Mono', ui-monospace, monospace; }
 
 /* grid cells */
@@ -35,8 +35,8 @@ code, kbd, .font-mono { font-family: 'JetBrains Mono', ui-monospace, monospace; 
 /* copy marquee */
 .marching {
   background-image:
-    linear-gradient(90deg, #2563eb 50%, transparent 50%), linear-gradient(90deg, #2563eb 50%, transparent 50%),
-    linear-gradient(0deg, #2563eb 50%, transparent 50%), linear-gradient(0deg, #2563eb 50%, transparent 50%);
+    linear-gradient(90deg, rgb(var(--c-blue-600)) 50%, transparent 50%), linear-gradient(90deg, rgb(var(--c-blue-600)) 50%, transparent 50%),
+    linear-gradient(0deg, rgb(var(--c-blue-600)) 50%, transparent 50%), linear-gradient(0deg, rgb(var(--c-blue-600)) 50%, transparent 50%);
   background-repeat: repeat-x, repeat-x, repeat-y, repeat-y;
   background-size: 8px 2px, 8px 2px, 2px 8px, 2px 8px;
   background-position: 0 0, 0 100%, 0 0, 100% 0;
@@ -45,13 +45,13 @@ code, kbd, .font-mono { font-family: 'JetBrains Mono', ui-monospace, monospace; 
 @keyframes marching { to { background-position: 8px 0, -8px 100%, 0 -8px, 100% 8px; } }
 
 ::-webkit-scrollbar { width: 12px; height: 12px; }
-::-webkit-scrollbar-track { background: #f8fafc; }
-::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 6px; border: 3px solid #f8fafc; }
-::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
-::-webkit-scrollbar-corner { background: #f8fafc; }
+::-webkit-scrollbar-track { background: rgb(var(--c-slate-50)); }
+::-webkit-scrollbar-thumb { background: rgb(var(--c-slate-300)); border-radius: 6px; border: 3px solid rgb(var(--c-slate-50)); }
+::-webkit-scrollbar-thumb:hover { background: rgb(var(--c-slate-400)); }
+::-webkit-scrollbar-corner { background: rgb(var(--c-slate-50)); }
 
 /* react-grid-layout */
-.react-grid-item.react-grid-placeholder { background: #2563eb; opacity: 0.12; border-radius: 10px; }
+.react-grid-item.react-grid-placeholder { background: rgb(var(--c-blue-600)); opacity: 0.12; border-radius: 10px; }
 .react-grid-item > .react-resizable-handle { position: absolute; width: 16px; height: 16px; bottom: 2px; right: 2px; cursor: se-resize; }
 .react-grid-item > .react-resizable-handle::after {
   content: ''; position: absolute; right: 4px; bottom: 4px; width: 6px; height: 6px;
@@ -89,14 +89,14 @@ code, kbd, .font-mono { font-family: 'JetBrains Mono', ui-monospace, monospace; 
   /* the app is pinned to the screen with a solid white top: the phone's browser reads the colour of
      what touches the top edge for the strip behind the clock, so it shows plain white, not a blur
      of the page */
-  html { background: #ffffff; }
+  html { background: rgb(var(--surface)); }
   #root {
     position: fixed;
     top: 0;
     left: 0;
     right: 0;
     height: 100dvh;
-    background: #ffffff;
+    background: rgb(var(--surface));
     padding-top: env(safe-area-inset-top);
     padding-left: env(safe-area-inset-left);
     padding-right: env(safe-area-inset-right);
@@ -158,7 +158,7 @@ body.printing-sheet .sheet-print {
 .anim-drawer-right { animation: anim-drawer-right .22s cubic-bezier(.2,.8,.2,1); }
 .anim-drawer-left { animation: anim-drawer-left .22s cubic-bezier(.2,.8,.2,1); }
 .anim-toast { animation: anim-toast .22s cubic-bezier(.2,.8,.2,1); }
-.anim-shimmer { background: linear-gradient(90deg, #f1f5f9 25%, #e2e8f0 50%, #f1f5f9 75%); background-size: 200% 100%; animation: anim-shimmer 1.2s linear infinite; }
+.anim-shimmer { background: linear-gradient(90deg, rgb(var(--c-slate-100)) 25%, rgb(var(--c-slate-200)) 50%, rgb(var(--c-slate-100)) 75%); background-size: 200% 100%; animation: anim-shimmer 1.2s linear infinite; }
 /* a visual being worked out: a soft shimmer shaped like the visual, in the report's own colours */
 .mb-skeleton { background: linear-gradient(90deg, color-mix(in srgb, currentColor 7%, transparent) 25%, color-mix(in srgb, currentColor 14%, transparent) 50%, color-mix(in srgb, currentColor 7%, transparent) 75%); background-size: 200% 100%; animation: anim-shimmer 1.3s linear infinite; color: #64748b; }
 @keyframes mb-progress { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
@@ -228,9 +228,9 @@ body.printing-sheet .sheet-print {
 .mb-titlebar :focus-visible { outline-color: #7dd3fc; }
 
 /* ribbon: the open tab carries the brand gradient as an underline */
-.mb-ribbon { background: linear-gradient(180deg, #f8fafc, #f1f5f9); }
+.mb-ribbon { background: linear-gradient(180deg, rgb(var(--c-slate-50)), rgb(var(--c-slate-100))); }
 .mb-tab-on { position: relative; }
-.mb-tab-on::after { content: ''; position: absolute; left: 10px; right: 10px; bottom: 0; height: 2px; border-radius: 2px; background: linear-gradient(90deg, #22d3ee, #2563eb, #7c3aed); }
+.mb-tab-on::after { content: ''; position: absolute; left: 10px; right: 10px; bottom: 0; height: 2px; border-radius: 2px; background: linear-gradient(90deg, #22d3ee, rgb(var(--c-blue-600)), #7c3aed); }
 
 /* dialogs: a brand hairline along the top edge */
 .mb-dialog { position: relative; }

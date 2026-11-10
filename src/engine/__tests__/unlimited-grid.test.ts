@@ -136,3 +136,20 @@ describe('Unlimited Grid & Coordinates', () => {
   });
 });
 
+
+describe('axis positions past the end', () => {
+  it('gives a number, not undefined, for a column the sheet has not grown to yet', async () => {
+    const { colAxis } = await import('../../ui/grid/geometry');
+    // a 300-column imported sheet with its own widths, like a CSV after autofit
+    const colWidths: Record<number, number> = {};
+    for (let c = 0; c < 300; c++) colWidths[c] = 70;
+    const axis = colAxis({ colCount: 340, colWidths, hiddenCols: {} } as never, 1);
+    // ZZ (column 702) was jumped to before the sheet grew: its place must still be a number
+    expect(Number.isFinite(axis.pos[702])).toBe(true);
+    expect(axis.pos[702]).toBeGreaterThan(axis.pos[339]);
+    expect(axis.pos[703] - axis.pos[702]).toBeGreaterThan(0);
+    expect(axis.indexAt(Number.NaN)).toBe(0);
+    expect(axis.pos[0]).toBe(0);
+    expect(axis.pos.length).toBe(341);
+  });
+});

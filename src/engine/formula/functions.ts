@@ -20,6 +20,7 @@ import { registerMore } from './functions-more';
 import { registerFinance } from './functions-finance';
 import { register365 } from './functions-365';
 import { registerGoogle } from './functions-google';
+import { registerMeebi } from './functions-meebi';
 
 
 const fns = new Map<string, FnImpl>();
@@ -1280,6 +1281,7 @@ registerMore(def, { eager, num, txt, bool, asMatrix, isMissing, registry: () => 
 registerFinance(def, { eager, num, isMissing });
 register365(def, { eager, txt, registry: () => registry });
 registerGoogle(def, { eager, txt, bool, num, asMatrix, isMissing, registry: () => registry });
+registerMeebi(def, { eager, num, txt, asMatrix, isMissing, makeCriterion });
 
 /** Built-in names a plug-in may not replace. */
 const builtIn = new Set<string>();

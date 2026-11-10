@@ -15,11 +15,12 @@ import { serialToParts, dateToSerial } from '../../engine/values';
 import { colorAt, fieldKey, useReportTheme, meeDayField } from './visualData';
 import { Note, Tip, useBox, useTip, type ExtraProps } from './extraParts';
 import type { PointEvent } from './VisualBody';
+import { StreamVisual, RoseVisual, IcicleVisual, ParallelVisual, QuadrantVisual, SwarmVisual } from './MeeVisuals2';
 
-type Filters = { field: FieldRef; values: string[] }[];
-const num = (x: Value | undefined) => (typeof x === 'number' && Number.isFinite(x) ? x : null);
-const TAU = Math.PI * 2;
-const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, Math.max(1, n - 1))}…` : s);
+export type Filters = { field: FieldRef; values: string[] }[];
+export const num = (x: Value | undefined) => (typeof x === 'number' && Number.isFinite(x) ? x : null);
+export const TAU = Math.PI * 2;
+export const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, Math.max(1, n - 1))}…` : s);
 
 /** Keys of `field` selected in this visual, or null when nothing in it is selected. */
 function selectedKeys(cross: CrossFilter | undefined, v: Visual, f: FieldRef | undefined): Set<string> | null {
@@ -27,20 +28,20 @@ function selectedKeys(cross: CrossFilter | undefined, v: Visual, f: FieldRef | u
   const hit = f ? cross.filters.find(x => fieldKey(x.field) === fieldKey(f)) : undefined;
   return new Set(hit?.values ?? []);
 }
-function pick(cross: CrossFilter | undefined, v: Visual, filters: Filters, onCross: (cf?: CrossFilter) => void) {
+export function pick(cross: CrossFilter | undefined, v: Visual, filters: Filters, onCross: (cf?: CrossFilter) => void) {
   const same = cross?.visualId === v.id && cross.filters.length === filters.length && filters.every(f => cross.filters.some(c => fieldKey(c.field) === fieldKey(f.field) && c.values.length === 1 && c.values[0] === f.values[0]));
   onCross(same ? undefined : { visualId: v.id, filters });
 }
 const pointEvent = (filters: Filters, label: string, e: React.MouseEvent): PointEvent => ({ filters, label, x: e.clientX, y: e.clientY });
 
 /** The visual's category fields as its query groups them (plain dates by day), for click filters. */
-function useCats(v: Visual): FieldRef[] {
+export function useCats(v: Visual): FieldRef[] {
   const model = useStore(s => s.model);
   return v.category.map(f => meeDayField(model, f));
 }
 
 /** Shared click, right-click and hover handling for one category mark. */
-function useMarks(p: ExtraProps) {
+export function useMarks(p: ExtraProps) {
   const { v, cross, onCross, onPointMenu, onHoverPoint } = p;
   const { tip, show, hide } = useTip();
   const cat = useCats(v)[0];
@@ -61,7 +62,7 @@ function useMarks(p: ExtraProps) {
   return { tip, hide, on, handlers, name };
 }
 
-function Frame({ children, label, onLeave, tip, svg = true, size, setRef }: { children: React.ReactNode; label: string; onLeave: () => void; tip: ReturnType<typeof useTip>['tip']; svg?: boolean; size: { w: number; h: number }; setRef: (el: HTMLDivElement | null) => void }) {
+export function Frame({ children, label, onLeave, tip, svg = true, size, setRef }: { children: React.ReactNode; label: string; onLeave: () => void; tip: ReturnType<typeof useTip>['tip']; svg?: boolean; size: { w: number; h: number }; setRef: (el: HTMLDivElement | null) => void }) {
   return (
     <div ref={setRef} data-tipbox className="relative h-full w-full overflow-hidden" onMouseLeave={onLeave}>
       {svg ? <svg width={size.w} height={size.h} className="block" role="img" aria-label={label}>{children}</svg> : children}
@@ -71,18 +72,18 @@ function Frame({ children, label, onLeave, tip, svg = true, size, setRef }: { ch
 }
 
 /** Ticks for an axis from lo to hi. */
-function ticks(lo: number, hi: number, want = 5): number[] {
+export function ticks(lo: number, hi: number, want = 5): number[] {
   if (!(hi > lo)) return [lo];
   const step = niceStep((hi - lo) / want);
   const out: number[] = [];
   for (let t = Math.ceil(lo / step) * step; t <= hi + step * 1e-9; t += step) out.push(Math.abs(t) < step * 1e-9 ? 0 : t);
   return out;
 }
-const niceMax = (x: number) => { if (!(x > 0)) return 1; const s = niceStep(x / 5); return Math.ceil(x / s) * s; };
+export const niceMax = (x: number) => { if (!(x > 0)) return 1; const s = niceStep(x / 5); return Math.ceil(x / s) * s; };
 
 /** Points on a circle; angles in radians, 0 at 12 o'clock, clockwise. */
-const polar = (cx: number, cy: number, r: number, a: number) => [cx + r * Math.sin(a), cy - r * Math.cos(a)] as const;
-function arcPath(cx: number, cy: number, r0: number, r1: number, a0: number, a1: number): string {
+export const polar = (cx: number, cy: number, r: number, a: number) => [cx + r * Math.sin(a), cy - r * Math.cos(a)] as const;
+export function arcPath(cx: number, cy: number, r0: number, r1: number, a0: number, a1: number): string {
   const large = a1 - a0 > Math.PI ? 1 : 0;
   const [x0, y0] = polar(cx, cy, r1, a0), [x1, y1] = polar(cx, cy, r1, a1);
   if (r0 <= 0) return `M${cx},${cy}L${x0},${y0}A${r1},${r1} 0 ${large} 1 ${x1},${y1}Z`;
@@ -90,7 +91,7 @@ function arcPath(cx: number, cy: number, r0: number, r1: number, a0: number, a1:
   return `M${x0},${y0}A${r1},${r1} 0 ${large} 1 ${x1},${y1}L${x2},${y2}A${r0},${r0} 0 ${large} 0 ${x3},${y3}Z`;
 }
 
-function rowsOf(res: QueryResult, limit = 500) {
+export function rowsOf(res: QueryResult, limit = 500) {
   return res.rows.filter(r => r.keys.length).slice(0, limit).map(r => ({ key: r.keys[0].key, label: r.keys[0].label, values: r.values, keys: r.keys, series: r.series }));
 }
 
@@ -243,7 +244,7 @@ function TornadoVisual(p: ExtraProps) {
 
 // ── MeeHalo (sunburst) ──────────────────────────────────────────────────
 
-interface Node { name: string; key: string; value: number; children: Map<string, Node>; path: string[] }
+export interface Node { name: string; key: string; value: number; children: Map<string, Node>; path: string[] }
 
 function SunburstVisual(p: ExtraProps) {
   const cats = useCats(p.v);
@@ -373,15 +374,15 @@ function ChordVisual(p: ExtraProps) {
 
 // ── Axis charts: candlestick, Pareto, control chart, lollipop, dumbbell, slope ──
 
-function useAxisBox(size: { w: number; h: number }, left = 46, bottom = 22) {
+export function useAxisBox(size: { w: number; h: number }, left = 46, bottom = 22) {
   return { x0: left, x1: size.w - 10, y0: 8, y1: size.h - bottom };
 }
 
-function YAxis({ lo, hi, y, x0, x1, fmt, theme }: { lo: number; hi: number; y: (n: number) => number; x0: number; x1: number; fmt: (n: number) => string; theme: ReturnType<typeof useReportTheme> }) {
+export function YAxis({ lo, hi, y, x0, x1, fmt, theme }: { lo: number; hi: number; y: (n: number) => number; x0: number; x1: number; fmt: (n: number) => string; theme: ReturnType<typeof useReportTheme> }) {
   return <>{ticks(lo, hi, 5).map(t => <g key={t}><line x1={x0} x2={x1} y1={y(t)} y2={y(t)} stroke={theme.grid} /><text x={x0 - 4} y={y(t)} dy="0.35em" textAnchor="end" fontSize={10} fill={theme.muted} className="tabular-nums">{fmt(t)}</text></g>)}</>;
 }
 
-function XLabels({ labels, x, y, theme }: { labels: string[]; x: (i: number) => number; y: number; theme: ReturnType<typeof useReportTheme> }) {
+export function XLabels({ labels, x, y, theme }: { labels: string[]; x: (i: number) => number; y: number; theme: ReturnType<typeof useReportTheme> }) {
   const longest = Math.min(12, Math.max(1, ...labels.map(l => l.length)));
   const step = longest * 5.6 + 10;
   const span = labels.length > 1 ? (x(labels.length - 1) - x(0)) / (labels.length - 1) : step;
@@ -862,6 +863,8 @@ export const MEE_HINT: Partial<Record<Visual['type'], string>> = {
   dumbbell: 'Add categories and two values: start and end.', lollipop: 'Add categories and a value.', radialBar: 'Add categories and a value.', waffle: 'Add categories and a value.',
   marimekko: 'Add columns, a field to split by and a value.', slope: 'Add categories and two values: before and after.', bubbles: 'Add categories and a value.',
   bump: 'Add a period on the X-axis, the things to rank in Legend, and a value.',
+  stream: 'Add a period on the X-axis, a field in Legend for the layers, and a value.', rose: 'Add categories and a value.', icicle: 'Add one to four levels and a value.',
+  parallel: 'Add the items to compare and two or more values.', quadrant: 'Add the items to place and two values: across and up.', beeswarm: 'Add the items to plot and a value.',
 };
 
 /** Visuals that show a single total rather than one mark per category. */
@@ -887,6 +890,12 @@ export function MeeVisualBody(p: ExtraProps): JSX.Element {
     case 'slope': return <SlopeVisual {...p} />;
     case 'bubbles': return <BubblesVisual {...p} />;
     case 'bump': return <BumpVisual {...p} />;
+    case 'stream': return <StreamVisual {...p} />;
+    case 'rose': return <RoseVisual {...p} />;
+    case 'icicle': return <IcicleVisual {...p} />;
+    case 'parallel': return <ParallelVisual {...p} />;
+    case 'quadrant': return <QuadrantVisual {...p} />;
+    case 'beeswarm': return <SwarmVisual {...p} />;
     default: return <Note text="This visual can't be drawn." />;
   }
 }

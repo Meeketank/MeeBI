@@ -24,7 +24,7 @@ import { writeSheetExtras, addVbaProject, protectionAndBreaksXml, needsProtectio
 import { planCharts, helperSheetName, addNativeCharts } from './xlsxCharts';
 import { planPivots, addNativePivots } from './xlsxPivots';
 import { Model } from '../engine/model';
-import { toFileFormula, markDynamicArrays, addDefinedNames } from './xlsxFormulas';
+import { toFileFormula, markDynamicArrays, addDefinedNames, usesNonExcel, placeholderFormula, computedPlaceholder } from './xlsxFormulas';
 import { planTables, addTableParts } from './xlsxTables';
 import { outlineXml } from './xlsxOutline';
 import { addThreadedComments } from './xlsxThreaded';
@@ -180,9 +180,20 @@ export async function exportXlsx(wb: Workbook, engine: CalcEngine, opts: ExportO
         const cell = row.getCell(c + 1);
         if (isFormula(raw)) {
           const v = engine.getValue(sheet.id, r, c);
-          const formula = toFileFormula(structToA1(raw as string, wb, engine, sheet, r, c).slice(1));
+          const body = structToA1(raw as string, wb, engine, sheet, r, c).slice(1);
           const result = isError(v) ? { error: v.code } : v === null ? undefined : fitCell(v, opts.report);
           const spill = engine.spillRangeAt(sheet.id, r, c);
+          if (usesNonExcel(body)) {
+            // a function Excel lacks: Excel shows MeeBI's values, MeeBI reads the live formula back
+            cell.value = { formula: placeholderFormula(body, v), result } as never;
+            if (spill && spill.r1 === r && spill.c1 === c) for (let rr = spill.r1; rr <= spill.r2; rr++) for (let cc = spill.c1; cc <= spill.c2; cc++) {
+              if (rr === r && cc === c) continue;
+              const sv = engine.getValue(sheet.id, rr, cc);
+              ws.getCell(rr + 1, cc + 1).value = { formula: computedPlaceholder(sv), result: isError(sv) ? { error: sv.code } : sv ?? undefined } as never;
+            }
+            return;
+          }
+          const formula = toFileFormula(body);
           if (spill && spill.r1 === r && spill.c1 === c && (spill.r2 > r || spill.c2 > c)) {
             // a dynamic array: the formula with the range it spills into, and the spilled values
             cell.value = { formula, result, shareType: 'array', ref: rangeToA1(spill) } as never;

@@ -108,7 +108,7 @@ export function BriefReportView({ report }: { report: BriefRunReport }) {
       </div>
       <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 bg-slate-50/70 p-3">
         {report.pages.length > 0 && <Btn size="sm" variant="primary" onClick={viewReport}><LayoutDashboard className="h-3.5 w-3.5" />Open the report</Btn>}
-        <Btn size="sm" onClick={() => exportPowerBiFile()}><Download className="h-3.5 w-3.5" />Export to Power BI (.pbix)</Btn>
+        <Btn size="sm" onClick={() => exportPowerBiFile()}><Download className="h-3.5 w-3.5" />Export to Power BI (.pbit)</Btn>
       </div>
     </div>
   );

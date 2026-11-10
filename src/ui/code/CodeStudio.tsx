@@ -371,7 +371,7 @@ export function CodeStudio() {
                   ...(lang === 'python' ? [{ label: 'Run and put result on a sheet', icon: <SheetIcon className="h-4 w-4" />, onClick: pyToSheet }] : []),
                   { label: 'Copy code', icon: <Copy className="h-4 w-4" />, onClick: () => { void navigator.clipboard?.writeText(code); useStore.getState().toast('Code copied.', 'success'); } },
                   { label: `Download as a .${FILE_EXT[lang]} file`, icon: <Download className="h-4 w-4" />, disabled: !code.trim(), onClick: () => downloadBlob(new Blob([code], { type: 'text/plain;charset=utf-8' }), `${(name.trim() || 'Script').replace(/[\\/:*?"<>|]+/g, '-')}.${FILE_EXT[lang]}`) },
-                  { label: 'Export saved scripts with Power BI (.pbix)', icon: <Download className="h-4 w-4" />, onClick: () => { if (code.trim()) save(); exportPowerBiFile(); } },
+                  { label: 'Export saved scripts with the Power BI project (.pbip)', icon: <Download className="h-4 w-4" />, onClick: () => { if (code.trim()) save(); exportPowerBiFile(undefined, 'project'); } },
                   { label: 'Export saved scripts with Excel (.xlsx)', icon: <Download className="h-4 w-4" />, onClick: () => { if (code.trim()) save(); void exportXlsxFile(); } },
                   { label: 'New script', icon: <Plus className="h-4 w-4" />, onClick: newScript },
                 ]} />

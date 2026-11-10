@@ -7,7 +7,7 @@ import {
   BarChart3, BarChartHorizontal, LineChart, AreaChart, PieChart, Donut, ScatterChart, Gauge, Table2, LayoutGrid, SlidersHorizontal, Type, Hash,
   Layers, Rows, LayoutDashboard, ScrollText, Lightbulb, Target, Network, Globe, MapPin, Workflow, GanttChart, CandlestickChart, BarChart, Grid3x3,
   Radar, Waves, HelpCircle, AlignStartVertical, MousePointerClick, Code2, Sigma, Image as ImageIcon, Shapes,
-  Cloud, ArrowLeftRight, Sun, Disc, CalendarDays, Activity, GripHorizontal, Pin, Orbit, Droplet, LayoutPanelLeft, Spline, Atom, Puzzle, TrendingUp,
+  Cloud, ArrowLeftRight, Sun, Disc, CalendarDays, Activity, GripHorizontal, Pin, Orbit, Droplet, LayoutPanelLeft, Spline, Atom, Puzzle, TrendingUp, Flower2, AlignHorizontalDistributeCenter, Grid2x2, CircleDot,
 } from 'lucide-react';
 import type { FieldRef, Visual, VisualType } from '../../engine/types';
 import type { ColType } from '../../engine/model';
@@ -43,6 +43,8 @@ export const VISUAL_ICON: Record<VisualType, ReactNode> = {
   dumbbell: <GripHorizontal className="h-4 w-4 text-violet-600" />, lollipop: <Pin className="h-4 w-4 text-violet-600" />, radialBar: <Orbit className="h-4 w-4 text-violet-600" />,
   waffle: <Grid3x3 className="h-4 w-4 text-violet-600" />, liquid: <Droplet className="h-4 w-4 text-violet-600" />, marimekko: <LayoutPanelLeft className="h-4 w-4 text-violet-600" />,
   slope: <Spline className="h-4 w-4 text-violet-600" />, bubbles: <Atom className="h-4 w-4 text-violet-600" />, bump: <TrendingUp className="h-4 w-4 text-violet-600" />,
+  stream: <Waves className="h-4 w-4 text-violet-600" />, rose: <Flower2 className="h-4 w-4 text-violet-600" />, icicle: <AlignHorizontalDistributeCenter className="h-4 w-4 text-violet-600" />,
+  parallel: <SlidersHorizontal className="h-4 w-4 rotate-90 text-violet-600" />, quadrant: <Grid2x2 className="h-4 w-4 text-violet-600" />, beeswarm: <CircleDot className="h-4 w-4 text-violet-600" />,
   plugin: <Puzzle className="h-4 w-4 text-emerald-600" />,
 };
 

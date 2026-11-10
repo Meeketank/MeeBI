@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState, useCallback } from 'react';
+import { useEffect, useMemo, useRef, useState, useCallback, lazy, Suspense } from 'react';
 import { askConfirm, askText } from '../ask';
-import { Database, Table2, Link2, Calculator, Plus, Trash2, ExternalLink, LayoutGrid, Wand2, MoreHorizontal, AlertTriangle, CheckCircle2, ArrowRight, Sparkles, Stethoscope, CalendarDays, Layers, Folder, TerminalSquare, Code2, Pencil } from 'lucide-react';
+import { Database, Table2, Link2, Calculator, Plus, Trash2, ExternalLink, LayoutGrid, Wand2, MoreHorizontal, AlertTriangle, CheckCircle2, ArrowRight, Sparkles, Stethoscope, CalendarDays, Layers, Folder, TerminalSquare, Code2, Pencil, Workflow } from 'lucide-react';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { RecipePanel, RefreshButton } from '../insights/Automation';
@@ -21,6 +21,7 @@ import { DaxEditor, type DaxEditorHandle } from './DaxEditor';
 import { daxEnglish } from '../../engine/explainEnglish';
 import { DaxQueryView } from './DaxQueryView';
 import { CustomFormulaManager } from './CustomFormulaManager';
+const LineageView = lazy(() => import('./LineageView').then(m => ({ default: m.LineageView })));
 import type { ColumnTransform } from '../../store/store';
 import type { Frame } from '../../engine/pipeline';
 import { bigVersion, typeKind } from '../../engine/bigEdits';
@@ -34,8 +35,11 @@ export function DataView() {
   const tab = useDataNav(s => s.tab);
   const calendar = useDataNav(s => s.calendar);
   const setTab = (t: typeof tab) => useDataNav.getState().set({ tab: t });
-  const [sel, setSel] = useState<string | undefined>(tables[0]?.id);
+  const [sel, setSel] = useState<string | undefined>(useDataNav.getState().table ?? tables[0]?.id);
   const table = tables.find(t => t.id === sel) ?? tables[0];
+  // another view (lineage, Ask, a visual) asked for a table: show it
+  const wanted = useDataNav(s => s.table);
+  useEffect(() => { if (wanted) { setSel(wanted); useDataNav.getState().set({ table: undefined }); } }, [wanted]);
 
   if (!tables.length) {
     return (
@@ -56,7 +60,8 @@ export function DataView() {
           ['measures', 'Measures', <Calculator key="m" className="h-4 w-4" />],
           ['calcGroups', 'Calculation groups', <Layers key="c" className="h-4 w-4" />],
           ['query', 'DAX query', <TerminalSquare key="q" className="h-4 w-4" />],
-          ['customFormula', 'Custom Formulas', <Code2 key="cf" className="h-4 w-4 text-violet-600" />]
+          ['customFormula', 'Custom Formulas', <Code2 key="cf" className="h-4 w-4 text-violet-600" />],
+          ['lineage', 'Lineage & impact', <Workflow key="l" className="h-4 w-4 text-indigo-600" />],
         ] as const).map(([id, label, icon]) => (
           <button type="button" key={id} onClick={() => setTab(id)} className={cx('-mb-px flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2.5 text-sm', tab === id ? 'border-blue-600 font-medium text-blue-700' : 'border-transparent text-slate-600 hover:text-slate-900')}>{icon}{label}</button>
         ))}
@@ -83,6 +88,7 @@ export function DataView() {
       {tab === 'calcGroups' && <CalcGroupsPanel />}
       {tab === 'query' && <DaxQueryView />}
       {tab === 'customFormula' && <CustomFormulaManager />}
+      {tab === 'lineage' && <Suspense fallback={<div className="p-6 text-sm text-slate-500">Drawing the lineage…</div>}><LineageView /></Suspense>}
       {calendar && <CalendarDialog onClose={() => useDataNav.getState().set({ calendar: false })} />}
     </div>
   );

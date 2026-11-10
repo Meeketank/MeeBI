@@ -10,7 +10,7 @@ import {
   Plus, Minus, Trash2, Copy, MoreHorizontal, Printer, Sparkles, Filter, FilterX, TableProperties, Maximize2, Download, ArrowUp, ArrowDownToLine, MessageSquare, PanelRight, LayoutDashboard, Wand2, Lightbulb,
   Palette, MonitorPlay, ImageDown, FileDown, ArrowLeft, MessageCircle, EyeOff, Timer, Check, X,
   Bookmark, Eye, Gauge as PerfIcon, Smartphone, ChevronDown, Calculator, FileText, GripVertical, MoveRight, Lock, Unlock,
-  Hash, Binary, ExternalLink,
+  Hash, Binary, ExternalLink, Workflow, Sheet as SheetIcon, Code2,
 } from 'lucide-react';
 import { useStore, type CrossFilter } from '../../store/store';
 import { useUi } from '../../store/ui';
@@ -29,6 +29,9 @@ import { drillTargets, addSlicerToAllPages, copyVisualToAllPages, syncGroupFor }
 import { toCsv } from '../../io/csv';
 import { downloadBlob } from '../../io/exporter';
 import { exportPowerBiFile } from '../shell/fileActions';
+import { addSheet } from '../../engine/workbook';
+import { openCodeStudio } from '../code/nav';
+import { showLineage } from '../data/lineageNav';
 import { NO_DRILL, extraCsv } from './MoreVisuals';
 import { PY_VISUAL_SAMPLE, R_VISUAL_SAMPLE } from './ScriptVisual';
 import { ShowMeDialog } from './Recommend';
@@ -403,7 +406,7 @@ function ReportViewBody() {
     { label: 'Picture, SVG', icon: <ImageDown className="h-4 w-4" />, onClick: () => runExport('svg') },
     { divider: true },
     { label: 'Print', icon: <Printer className="h-4 w-4" />, onClick: () => window.print() },
-    ...(tables.length ? [{ label: 'Power BI (.pbix)', icon: <Download className="h-4 w-4" />, onClick: () => exportPowerBiFile(report.id) }] : []),
+    ...(tables.length ? [{ label: 'Power BI Desktop (.pbit)', icon: <Download className="h-4 w-4" />, onClick: () => exportPowerBiFile(report.id) }] : []),
   ];
   const presentItems: MenuItem[] = [
     { label: 'Present (full screen)', icon: <Maximize2 className="h-4 w-4" />, onClick: () => setMode('present') },
@@ -993,13 +996,31 @@ function VisualFrame({
     return () => { window.removeEventListener('scroll', hide, true); window.removeEventListener('blur', hide); };
   }, [!!tip]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const exportData = () => {
+  /** The visual's figures as rows, with the filters on it now: numbers stay numbers. */
+  const dataRows = (): (string | number)[][] => {
     const extra = extraCsv(model, shown, filters);
-    if (extra) { downloadBlob(new Blob(['\ufeff' + toCsv(guardCsvRows(extra, csvMode()).rows)], { type: 'text/csv' }), `${title || 'visual'}.csv`); return; }
+    if (extra) return extra;
     const res = runQuery(model, { category: [...(v.multiples ? [v.multiples] : []), ...v.category], series: v.series, values: [...v.values, ...(v.secondary ?? [])], filters });
     const head = [...(v.multiples ? [model.fieldLabel(v.multiples)] : []), ...v.category.map(c => model.fieldLabel(c)), ...(v.series ? [model.fieldLabel(v.series)] : []), ...[...v.values, ...(v.secondary ?? [])].map(f => model.fieldLabel(f))];
-    const rows = res.rows.map(r => [...r.keys.map(k => k.label), ...(v.series ? [r.series?.label ?? ''] : []), ...r.values.map(x => (x === null ? '' : typeof x === 'number' ? String(x) : formatValue(x).text))]);
-    downloadBlob(new Blob(['﻿' + toCsv(guardCsvRows([head, ...rows], csvMode()).rows)], { type: 'text/csv' }), `${title || 'visual'}.csv`);
+    const rows = res.rows.map(r => [...r.keys.map(k => k.label), ...(v.series ? [r.series?.label ?? ''] : []), ...r.values.map(x => (x === null ? '' : typeof x === 'number' ? x : formatValue(x).text))]);
+    return [head, ...rows];
+  };
+  const exportData = () => {
+    const rows = dataRows().map(r => r.map(x => (typeof x === 'number' ? String(x) : x)));
+    downloadBlob(new Blob(['\ufeff' + toCsv(guardCsvRows(rows, csvMode()).rows)], { type: 'text/csv' }), `${title || 'visual'}.csv`);
+  };
+  // one-click handoffs to the rest of the app
+  const toSheet = () => {
+    const rows = dataRows();
+    let id = '';
+    s().commit('Visual data to a sheet', w => { const made = addSheet(w, (title || VISUAL_LABEL[v.type] || 'Visual').replace(/[\\/?*[\]:]/g, ' ').slice(0, 28), rows); id = made.sheet.id; return made.wb; });
+    s().setActiveSheet(id); s().setView('sheet');
+    s().toast(`${(rows.length - 1).toLocaleString()} row${rows.length === 2 ? '' : 's'} of "${title || VISUAL_LABEL[v.type]}" put on a new sheet, with the filters it had.`, 'success');
+  };
+  const describe = () => {
+    const vals = [...v.values, ...(v.secondary ?? [])].map(f => model.fieldLabel(f));
+    const cats = [...v.category, ...(v.series ? [v.series] : [])].map(f => model.fieldLabel(f));
+    return `${vals.join(' and ') || title || 'the data'}${cats.length ? ` by ${cats.join(' and ')}` : ''}`;
   };
   const picture = async (kind: 'png' | 'svg') => {
     if (!frameRef.current) return;
@@ -1056,7 +1077,13 @@ function VisualFrame({
       { label: 'Add subsection (Sub-KPI)...', icon: <Plus className="h-4 w-4" />, onClick: () => void addSubKpi() },
       { label: 'Create & Link Derived KPI...', icon: <Calculator className="h-4 w-4 text-violet-600" />, onClick: () => useUi.getState().open('derivedKpi', { visualId: v.id, target: 'value' }) },
     ] : []),
-    ...(v.type !== 'text' && v.type !== 'image' && v.type !== 'shape' && v.type !== 'slicer' && v.type !== 'decomposition' && v.type !== 'qa' ? [{ label: 'Export data (CSV)', icon: <Download className="h-4 w-4" />, onClick: exportData }] : []),
+    ...(v.type !== 'text' && v.type !== 'image' && v.type !== 'shape' && v.type !== 'slicer' && v.type !== 'decomposition' && v.type !== 'qa' ? [
+      { label: 'Ask about this visual', icon: <MessageSquare className="h-4 w-4 text-blue-600" />, onClick: () => useUi.getState().open('ask', { q: `explain ${describe()}` }) },
+      { label: 'Where this comes from', icon: <Workflow className="h-4 w-4 text-indigo-600" />, onClick: () => showLineage(`v:${v.id}`) },
+      { label: 'Open data in a new sheet', icon: <SheetIcon className="h-4 w-4 text-emerald-600" />, onClick: toSheet },
+      { label: 'Write it as code (DAX, SQL, Python)', icon: <Code2 className="h-4 w-4 text-violet-600" />, onClick: () => openCodeStudio({ prompt: describe(), lang: 'dax' }) },
+      { label: 'Export data (CSV)', icon: <Download className="h-4 w-4" />, onClick: exportData },
+    ] : []),
     { label: 'Save as picture (PNG)', icon: <ImageDown className="h-4 w-4" />, onClick: () => picture('png') },
     { label: 'Save as picture (SVG)', icon: <ImageDown className="h-4 w-4" />, onClick: () => picture('svg') },
     { label: 'Duplicate', icon: <Copy className="h-4 w-4" />, onClick: () => s().addVisual({ ...v, id: undefined as unknown as string, layout: { ...v.layout, y: v.layout.y + v.layout.h } }) },
