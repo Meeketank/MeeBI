@@ -493,6 +493,8 @@ function sheetApi(initialName: string) {
       st().textToColumns(r, delimiter);
       st().setActiveSheet(act);
     },
+    /** Unlocks (or, with false, re-locks) a range so it stays editable while the sheet is protected. */
+    setUnlocked(a1: string, unlocked = true) { tick(); st().setUnlocked(s().id, rg(a1), unlocked); },
     /** Names a range on this sheet, e.g. sheet.nameRange("A1:A10", "Prices"), usable in formulas as Prices. */
     nameRange(a1: string, name: string) {
       tick();

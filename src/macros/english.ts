@@ -1939,6 +1939,13 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
       continue;
     }
 
+    // unlock / lock a range for editing on a protected sheet: "unlock the range A1:A10", "lock A1:A10"
+    if ((m = new RegExp(`^(unlock|lock)\\s+(?:the\\s+range\\s+)?${V}\\s*(?:to|through|:)\\s*${V}$`, 'i').exec(c))) {
+      const unlock = m[1].toLowerCase() === 'unlock', range = `${val(m[2])}:${val(m[3])}`;
+      steps.push({ say: `${unlock ? 'Unlock' : 'Lock'} ${range}`, code: `sheet.setUnlocked(${J(range)}, ${unlock});` });
+      continue;
+    }
+
     // named ranges: "name the range A1:A10 Prices", "name A1:A10 as Prices", "remove the name Prices"
     if ((m = new RegExp(`^name\\s+(?:the\\s+range\\s+)?${V}\\s*(?:to|through|:)\\s*${V}\\s+(?:as\\s+)?${V}$`, 'i').exec(c))) {
       const range = `${val(m[1])}:${val(m[2])}`, name = val(m[3]);
