@@ -694,4 +694,28 @@ describe('Ask: sheet-edit commands', () => {
     expect(getRaw(sh, 0, 1)).toBe('b');
     expect(getRaw(sh, 0, 2)).toBe('c');
   });
+
+  it('"unlock the range A1:A10" and "lock A1:A10" give the right macro steps', () => {
+    load();
+    const r = converse('unlock the range A1:A10', st().model, {})!;
+    expect(r.macro).toBeTruthy();
+    expect(r.points).toEqual(['Step 1: Unlock A1:A10']);
+    const r2 = converse('lock A1:A10', st().model, {})!;
+    expect(r2.macro).toBeTruthy();
+    expect(r2.points).toEqual(['Step 1: Lock A1:A10']);
+  });
+
+  it('running the unlock/lock macros actually sets and clears the sheet\'s unlocked-cell set', async () => {
+    load();
+    const sheetNames = st().wb.sheets.map(s => s.name);
+    const prog = translateEnglish('unlock the range A1:A2', sheetNames, () => ['OrderID', 'Segment', 'Sales'], () => ({}));
+    const res = await runMacro({ name: 'test', code: prog.code }, { typed: true });
+    expect(res.ok).toBe(true);
+    expect(st().wb.sheets[0].unlocked?.['0:0']).toBe(true);
+    expect(st().wb.sheets[0].unlocked?.['1:0']).toBe(true);
+    const prog2 = translateEnglish('lock A1:A2', sheetNames, () => ['OrderID', 'Segment', 'Sales'], () => ({}));
+    const res2 = await runMacro({ name: 'test2', code: prog2.code }, { typed: true });
+    expect(res2.ok).toBe(true);
+    expect(st().wb.sheets[0].unlocked?.['0:0']).toBeUndefined();
+  });
 });
