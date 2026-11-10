@@ -216,7 +216,7 @@ function Details({ g, node, col, setCol, problems, unused, onPick, onClose }: {
       )}
       <div className="mt-3 flex flex-wrap gap-2">
         <Btn size="sm" variant="primary" onClick={() => openLineageItem(node, wb)}><ArrowRight className="h-3.5 w-3.5" />Open</Btn>
-        {node.kind !== 'source' && node.kind !== 'query' && <Btn size="sm" onClick={() => askAboutLineageItem(node, wb)}><MessageSquare className="h-3.5 w-3.5" />Ask about it</Btn>}
+        {node.kind !== 'source' && node.kind !== 'query' && <Btn size="sm" onClick={() => askAboutLineageItem(node)}><MessageSquare className="h-3.5 w-3.5" />Ask about it</Btn>}
         {node.kind === 'table' && <Btn size="sm" onClick={() => useUi.getState().open('ask', { q: `build a dashboard for ${node.label}` })}><BarChart3 className="h-3.5 w-3.5" />Build a dashboard</Btn>}
       </div>
       {node.kind === 'table' && columns.length > 0 && (

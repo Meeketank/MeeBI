@@ -33,12 +33,9 @@ export function openLineageItem(n: LineageNode, wb: Workbook) {
 }
 
 /** A question that starts a useful answer about the item. */
-export function askAboutLineageItem(n: LineageNode, wb: Workbook) {
+export function askAboutLineageItem(n: LineageNode) {
   const q = n.kind === 'table' ? `summarise ${n.label}`
     : n.kind === 'measure' ? `what drives ${n.label}`
-      : n.kind === 'visual' ? `explain ${n.label.replace(/^[A-Za-z ]+chart: /, '')}`
-        : n.kind === 'pivot' ? `explain ${n.label}`
-          : `explain ${n.label}`;
-  void wb;
+      : `explain ${n.kind === 'visual' ? n.label.replace(/^[A-Za-z ]+chart: /, '') : n.label}`;
   useUi.getState().open('ask', { q });
 }

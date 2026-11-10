@@ -204,7 +204,8 @@ export async function runPyVisualIn(
   if (opts.available && !opts.available.includes('matplotlib')) return { ok: false, missing: 'matplotlib', error: NO_MATPLOTLIB, output };
   const need = [...new Set(['matplotlib', ...packagesFor(script), ...(opts.available?.includes('pandas') ? ['pandas'] : [])])];
   const missing = await loadNeeded(py, need, opts.available, output);
-  if (missing) return { ok: false, error: missing, output };
+  // the download itself failed (offline build, CDN error): matplotlib is what a visual can't do without
+  if (missing) return { ok: false, missing: 'matplotlib', error: NO_MATPLOTLIB, output };
   try {
     py.runPython(`import os\nos.environ["MPLBACKEND"] = "Agg"\nimport matplotlib\nmatplotlib.use("Agg")`);
   } catch {

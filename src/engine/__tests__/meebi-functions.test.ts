@@ -61,6 +61,7 @@ describe('MeeBI-only functions', () => {
     expect(ev('=SPELLNUMBER(1250.5,"INR")')).toBe('One thousand two hundred fifty rupees and fifty paise only');
     expect(ev('=SPELLNUMBER(12345678,"INR")')).toBe('One crore twenty-three lakh forty-five thousand six hundred seventy-eight rupees only');
     expect(ev('=SPELLNUMBER(42)')).toBe('Forty-two');
+    expect(ev('=SPELLNUMBER(0.1+0.2)')).toBe('Zero point three');
   });
 
   it('cleans and reads text', () => {
