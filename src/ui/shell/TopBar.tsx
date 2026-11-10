@@ -15,7 +15,7 @@ import { cloudMenuItems } from '../../cloud/services';
 import { FeedbackDialog } from './Feedback';
 import { isHighContrast, setHighContrast } from './a11y';
 import { hasUnseenNews } from './whatsNew';
-import { AppearanceButton } from './Appearance';
+import { AppearanceButton } from './AppearanceButton';
 import { formatCombo, shortcutLabel, ariaKeys, useShortcutVersion } from './shortcuts';
 
 export function TopBar() {
