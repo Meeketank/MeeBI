@@ -102,7 +102,8 @@ export function spellNumber(v: number, currency?: string, indian?: boolean): str
     out += ' only';
   } else {
     out = wordsOf(whole, useIndian);
-    const decimals = String(v).split('.')[1];
+    // rounded first, so 0.1+0.2 reads "point three" and not the float noise after it
+    const decimals = String(Math.round(v * 1e10) / 1e10).split('.')[1];
     if (decimals) out += ' point ' + [...decimals].map(d => ONES[+d]).join(' ');
   }
   out = (neg ? 'minus ' : '') + out;

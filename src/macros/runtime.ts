@@ -464,29 +464,26 @@ function sheetApi(initialName: string) {
     },
     /** Tidies the sheet: drops empty rows/columns above and left of the data, styles and freezes the header, sets number formats and column widths. Returns what changed. */
     autoFormat(): string[] { tick(); return st().autoFormat(s().id); },
-    /** Adds a 3-colour (or 2-colour, with no `mid`) scale to a range, e.g. sheet.addColorScale("B2:B10"). */
+    /** Adds a 3-colour scale (green low, red high, as in the ribbon's first preset) to a range, e.g. sheet.addColorScale("B2:B10"). Pass `mid` as "" for two colours. */
     addColorScale(a1: string, min = '#63be7b', max = '#f8696b', mid = '#ffeb84') {
       tick();
       const r = rg(a1), act = st().activeSheetId;
       st().setActiveSheet(s().id);
-      st().addCondFormat({ kind: 'scale', range: r, min, mid, max });
-      st().setActiveSheet(act);
+      try { st().addCondFormat({ kind: 'scale', range: r, min, mid: mid || undefined, max }); } finally { st().setActiveSheet(act); }
     },
     /** Adds data bars to a range, e.g. sheet.addDataBars("B2:B10"). */
     addDataBars(a1: string, color = '#638ec6') {
       tick();
       const r = rg(a1), act = st().activeSheetId;
       st().setActiveSheet(s().id);
-      st().addCondFormat({ kind: 'bar', range: r, color });
-      st().setActiveSheet(act);
+      try { st().addCondFormat({ kind: 'bar', range: r, color }); } finally { st().setActiveSheet(act); }
     },
     /** Removes conditional formatting (colour scales, data bars, icon sets, rules) from a range. */
     removeConditionalFormat(a1: string) {
       tick();
       const r = rg(a1), act = st().activeSheetId;
       st().setActiveSheet(s().id);
-      st().removeCondFormats(r);
-      st().setActiveSheet(act);
+      try { st().removeCondFormats(r); } finally { st().setActiveSheet(act); }
     },
     /** Splits a column of delimited text into separate columns, e.g. sheet.textToColumns("A1:A10", ","). */
     textToColumns(a1: string, delimiter: string) {

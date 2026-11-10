@@ -204,6 +204,18 @@ describe('Python visuals', () => {
     // with no list of packages, the import itself finds out. A build made with internet access bundles
     // matplotlib, so then the script runs; without it the answer must say matplotlib is what's missing.
     const tried = await runPyVisualIn(py, 'import matplotlib.pyplot as plt\nplt.plot([1, 2])', data);
-    if (!tried.ok) expect(tried.missing).toBe('matplotlib');
+    if (!tried.ok) expect(tried, tried.error).toMatchObject({ missing: 'matplotlib' });
   }, 60_000);
+
+  it('says matplotlib is missing when downloading the packages fails outright', async () => {
+    const data = pythonDataset(res, [{ name: 'Units', type: 'number', kind: 'value' }]);
+    const load = py.loadPackage;
+    py.loadPackage = (async () => { throw new Error('fetch failed'); }) as typeof py.loadPackage;
+    try {
+      const r = await runPyVisualIn(py, 'import matplotlib.pyplot as plt\nplt.plot([1, 2])', data);
+      expect(r).toMatchObject({ ok: false, missing: 'matplotlib', error: NO_MATPLOTLIB });
+    } finally {
+      py.loadPackage = load;
+    }
+  });
 });
