@@ -761,4 +761,31 @@ describe('Ask: sheet-edit commands', () => {
     expect(res2.ok).toBe(true);
     expect(st().wb.sheets[0].pageSetup?.rowBreaks).toBeUndefined();
   });
+
+  it('"create a filter view from A1:C3 named Active" and "show the filter view Active" give the right macro steps', () => {
+    load();
+    const r = converse('create a filter view from A1:C3 named Active', st().model, {})!;
+    expect(r.macro).toBeTruthy();
+    expect(r.points).toEqual(['Step 1: Create a filter view "Active" from A1:C3']);
+    const r2 = converse('show the filter view Active', st().model, {})!;
+    expect(r2.macro).toBeTruthy();
+    expect(r2.points).toEqual(['Step 1: Show the filter view "Active"']);
+  });
+
+  it('running the filter-view macros actually creates, shows, renames and deletes a filter view', async () => {
+    load();
+    const sheetNames = st().wb.sheets.map(s => s.name);
+    const prog = translateEnglish('create a filter view from A1:C3 named Active', sheetNames, () => ['OrderID', 'Segment', 'Sales'], () => ({}));
+    const res = await runMacro({ name: 'test', code: prog.code }, { typed: true });
+    expect(res.ok).toBe(true);
+    expect(st().wb.sheets[0].filterViews?.[0].name).toBe('Active');
+    const prog2 = translateEnglish('rename the filter view Active to Open', sheetNames, () => ['OrderID', 'Segment', 'Sales'], () => ({}));
+    const res2 = await runMacro({ name: 'test2', code: prog2.code }, { typed: true });
+    expect(res2.ok).toBe(true);
+    expect(st().wb.sheets[0].filterViews?.[0].name).toBe('Open');
+    const prog3 = translateEnglish('delete the filter view Open', sheetNames, () => ['OrderID', 'Segment', 'Sales'], () => ({}));
+    const res3 = await runMacro({ name: 'test3', code: prog3.code }, { typed: true });
+    expect(res3.ok).toBe(true);
+    expect(st().wb.sheets[0].filterViews ?? []).toHaveLength(0);
+  });
 });
