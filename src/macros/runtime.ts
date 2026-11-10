@@ -7,6 +7,7 @@ import { isError } from '../engine/types';
 import { parseRange, parseA1, rangeToA1, lettersToCol, colToLetters, newId, quoteSheetName } from '../engine/address';
 import { usedExtent, getRaw, getStyle } from '../engine/workbook';
 import { fitColumnWidths, withColWidths } from '../ui/grid/autofit';
+import { insertPageBreak as insertPageBreakOp, removePageBreak as removePageBreakOp, resetPageBreaks as resetPageBreaksOp } from '../engine/pagination';
 import { dataBlock as findBlock, matchHeaders } from './block';
 import { makeConditionTest } from '../engine/model';
 import { currencyFormat, defaultCurrencyCode } from '../engine/currency';
@@ -503,6 +504,12 @@ function sheetApi(initialName: string) {
       const w = fitColumnWidths(sh, cols, (r, c) => st().engine.getValue(sh.id, r, c), st().wb.tables);
       st().updateSheet(sh.id, x => withColWidths(x, w), 'AutoFit columns');
     },
+    /** Inserts a manual page break above and left of a cell, like Excel's Insert Page Break at that cell. */
+    insertPageBreak(a1: string) { tick(); const a = cell(a1); st().updateSheet(s().id, x => ({ ...x, pageSetup: insertPageBreakOp(x.pageSetup, a) }), 'Insert page break'); },
+    /** Removes the manual page break above and left of a cell. */
+    removePageBreak(a1: string) { tick(); const a = cell(a1); st().updateSheet(s().id, x => ({ ...x, pageSetup: removePageBreakOp(x.pageSetup, a) }), 'Remove page break'); },
+    /** Clears every manual page break on this sheet. */
+    resetPageBreaks() { tick(); st().updateSheet(s().id, x => ({ ...x, pageSetup: resetPageBreaksOp(x.pageSetup) }), 'Reset all page breaks'); },
     /** Names a range on this sheet, e.g. sheet.nameRange("A1:A10", "Prices"), usable in formulas as Prices. */
     nameRange(a1: string, name: string) {
       tick();
