@@ -244,3 +244,9 @@ body.printing-sheet .sheet-print {
 .mb-line { stroke-dasharray: 400; animation: mb-draw 1.6s .3s cubic-bezier(.4,0,.2,1) both; }
 .mb-float { animation: mb-float 7s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) { .mb-bar, .mb-line, .mb-float { animation: none !important; } }
+
+/* rows that scroll sideways fade at the edge that has more to show (see useEdgeFade) */
+.mb-fade[data-fade="r"] { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); }
+.mb-fade[data-fade="l"] { -webkit-mask-image: linear-gradient(90deg, transparent, #000 28px); mask-image: linear-gradient(90deg, transparent, #000 28px); }
+.mb-fade[data-fade="lr"] { -webkit-mask-image: linear-gradient(90deg, transparent, #000 28px, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(90deg, transparent, #000 28px, #000 calc(100% - 28px), transparent); }
+.mb-fade { overscroll-behavior-x: contain; }

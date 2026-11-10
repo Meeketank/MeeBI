@@ -324,7 +324,7 @@ export function CodeStudio() {
       )}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto">
         {/* language tabs */}
-        <div className="no-scrollbar flex shrink-0 items-center gap-1 overflow-x-auto border-b border-slate-200 bg-white px-2 sm:px-3">
+        <div className="no-scrollbar flex shrink-0 items-center gap-1 overflow-x-auto overscroll-x-contain border-b border-slate-200 bg-white px-2 sm:px-3">
           <button type="button" title={side ? 'Hide saved scripts' : 'Show saved scripts'} onClick={() => setSide(v => !v)} className="mr-1 hidden rounded p-1.5 text-slate-500 hover:bg-slate-100 md:block">{side ? <PanelLeftClose className="h-4 w-4" /> : <PanelLeftOpen className="h-4 w-4" />}</button>
           {LANGS.map(L => (
             <button type="button" key={L.id} onClick={() => switchLang(L.id)} className={cx('-mb-px shrink-0 whitespace-nowrap border-b-2 px-3 py-2.5 text-sm', lang === L.id ? 'border-blue-600 font-semibold text-blue-700' : 'border-transparent text-slate-600 hover:text-slate-900')}>
