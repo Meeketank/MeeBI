@@ -1,4 +1,5 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { sidewaysWheel, useEdgeFade } from '../edgeFade';
 import { fitColumnWidths, fitRowHeights, withColWidths, withRowHeights } from './autofit';
 import { askConfirm, askText } from '../ask';
 import {
@@ -253,6 +254,21 @@ export function Ribbon() {
     s().updateSheet(sheet.id, x => ({ ...x, sparklines: (x.sparklines ?? []).map(p => (inSel(p) ? { ...p, ...(typeof patch === 'function' ? patch(p) : patch) } : p)) }), 'Sparklines');
   };
 
+  // a new tab starts its tools at the left (a phone kept the last tab's place and cut the first
+  // group off), and the open tab is scrolled into sight so its name is never half hidden
+  const tabsRef = useRef<HTMLDivElement>(null), toolsRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (toolsRef.current) toolsRef.current.scrollLeft = 0;
+    const on = tabsRef.current?.querySelector<HTMLElement>('[aria-selected="true"]');
+    const bar = tabsRef.current;
+    if (on && bar) {
+      const b = bar.getBoundingClientRect(), o = on.getBoundingClientRect();
+      if (o.left < b.left + 28) bar.scrollLeft -= b.left + 28 - o.left;
+      else if (o.right > b.right - 28) bar.scrollLeft += o.right - (b.right - 28);
+    }
+  }, [tab]);
+  useEdgeFade(tabsRef);
+  useEdgeFade(toolsRef, [tab, folded]);
   const tabs: Tab[] = ['Auto', 'Home', 'Insert', 'Page Layout', 'Formulas', 'Data', 'Finance', 'MeeLabs', 'Review', 'View', 'Developer'];
   const ps = { ...defaultPageSetup(), ...sheet.pageSetup };
   const views = filterViewsOf(sheet);
@@ -264,7 +280,7 @@ export function Ribbon() {
 
   return (
     <div className="mb-ribbon shrink-0 border-b border-slate-200 bg-slate-50">
-      <div className="no-scrollbar flex items-center gap-1 overflow-x-auto px-2 pt-1" role="tablist" aria-label="Ribbon"
+      <div ref={tabsRef} onWheel={sidewaysWheel} className="mb-fade no-scrollbar flex items-center gap-1 overflow-x-auto px-2 pt-1" role="tablist" aria-label="Ribbon"
         onKeyDown={e => {
           // after Alt or F10: arrows move between tabs, Down goes into the tools, Esc goes back to the sheet
           const i = tabs.indexOf(tab);
@@ -279,7 +295,7 @@ export function Ribbon() {
           </button>
         ))}
       </div>
-      <div className={cx('min-h-[48px] items-stretch overflow-x-auto bg-white px-1 py-1', folded ? 'hidden' : 'flex')} role="toolbar" aria-label={`${tab} tools`}
+      <div ref={toolsRef} onWheel={sidewaysWheel} className={cx('mb-fade no-scrollbar min-h-[48px] items-stretch overflow-x-auto bg-white px-1 py-1', folded ? 'hidden' : 'flex')} role="toolbar" aria-label={`${tab} tools`}
         onClick={e => {
           // a tool clicked with the mouse hands the keys back to the sheet, as in Excel, so Ctrl+C, the arrows
           // and typing go on working; a tool that opens a menu, a dialog or a pane keeps them

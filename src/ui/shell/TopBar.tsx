@@ -5,7 +5,7 @@ import { defaultCurrencyCode } from '../../engine/currency';
 import { CurrencySelect } from '../grid/CurrencyPicker';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
-import { Menu, MenuTrigger, EditableText, IconBtn, Modal, Btn, Field, Select, cx } from '../common';
+import { Menu, MenuTrigger, EditableText, IconBtn, Modal, Btn, Field, Select, cx, useIsMobile } from '../common';
 import { AlertBell } from '../insights/Automation';
 import { openAnyFile, saveWorkbookFile, exportXlsxFile, exportXlsFile, exportOdsFile, exportCsvFile, exportPowerBiFile, importIntoWorkbook, openSample } from './fileActions';
 import { finishRecording } from './recording';
@@ -41,8 +41,10 @@ export function TopBar() {
     return () => { window.removeEventListener('meebi:save', save); window.removeEventListener('meebi:open', open); };
   }, []);
 
+  // on a phone, Help shrinks to its icon so the workbook name keeps room to be read
+  const phone = useIsMobile();
   return (
-    <header data-area="top" aria-label="Workbook bar" className="mb-titlebar flex h-12 shrink-0 items-center gap-1 px-2 sm:gap-2 sm:px-3">
+    <header data-area="top" aria-label="Workbook bar" className="mb-titlebar flex h-12 shrink-0 items-center gap-0.5 px-1.5 sm:gap-1.5 sm:px-3 lg:gap-2">
       <button type="button" onClick={() => s().closeWorkbook()} className="flex items-center gap-2 rounded-lg px-1.5 py-1 hover:bg-slate-100" title="Home" aria-label="Home: recent workbooks">
         <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-gradient-to-br from-blue-500 to-violet-600 text-white shadow-sm shadow-blue-600/30"><FileSpreadsheet className="h-4 w-4" /></span>
         <span className="hidden text-[15px] font-bold tracking-tight text-slate-900 sm:inline">MeeBI</span>
@@ -90,15 +92,15 @@ export function TopBar() {
       ]} />
       <div className="mx-1 hidden h-5 w-px bg-slate-200 sm:block" />
       <IconBtn label={canUndo ? `Undo ${undoLabel} (${formatCombo('Ctrl+Z')})` : 'Undo'} disabled={!canUndo} onClick={() => s().undo()}><Undo2 className="h-4 w-4" /></IconBtn>
-      <IconBtn label={canRedo ? `Redo ${redoLabel} (${formatCombo('Ctrl+Y')})` : 'Redo'} disabled={!canRedo} onClick={() => s().redo()}><Redo2 className="h-4 w-4" /></IconBtn>
+      <IconBtn className="max-[359px]:hidden" label={canRedo ? `Redo ${redoLabel} (${formatCombo('Ctrl+Y')})` : 'Redo'} disabled={!canRedo} onClick={() => s().redo()}><Redo2 className="h-4 w-4" /></IconBtn>
       <div className="mx-1 hidden h-5 w-px bg-slate-200 sm:block" />
-      <EditableText value={name} onChange={v => s().setWorkbookName(v)} className="min-w-0 max-w-[40vw] truncate text-sm font-medium text-slate-800" inputClassName="text-sm w-64" />
+      <EditableText value={name} onChange={v => s().setWorkbookName(v)} className="min-w-[3rem] max-w-[40vw] truncate sm:min-w-[7rem] text-sm font-medium text-slate-800" inputClassName="text-sm w-64" />
       <div className="flex-1" />
       <DriveStatusChip />
       {feedback && <FeedbackDialog onClose={() => setFeedback(false)} />}
       <RecordingBadge />
       <AlertBell />
-      <Menu align="end" trigger={o => <MenuTrigger open={o} label="Help" className="h-8 px-2 text-sm" icon={news ? <span className="h-1.5 w-1.5 rounded-full bg-blue-600" title="Something new: see What's new" /> : undefined} />} items={() => [
+      <Menu align="end" trigger={o => <MenuTrigger open={o} label="Help" compact={phone} className={cx("h-8 px-2 text-sm", phone && "[&>svg:last-child]:hidden")} icon={phone ? <span className="relative"><LifeBuoy className="h-4 w-4" />{news && <span className="absolute -right-0.5 -top-0.5 h-1.5 w-1.5 rounded-full bg-blue-500" />}</span> : news ? <span className="h-1.5 w-1.5 rounded-full bg-blue-600" title="Something new: see What's new" /> : undefined} />} items={() => [
         { label: "What's new", icon: <Sparkles className="h-4 w-4" />, onClick: () => { setNews(false); useUi.getState().open('whatsNew'); } },
         { label: 'Help centre', icon: <LifeBuoy className="h-4 w-4" />, shortcut: shortcutLabel('help'), onClick: () => useUi.getState().open('help') },
         { label: 'Give feedback…', icon: <MessageSquare className="h-4 w-4 text-blue-600" />, onClick: () => setFeedback(true) },
@@ -116,13 +118,13 @@ export function TopBar() {
       ]} />
       <AppearanceButton />
       <button type="button" onClick={() => useUi.getState().open('palette')} title={`Search anything, run any command, or ask about your data${palKeys ? ` (${palKeys})` : ''}`} aria-label="Search or ask" aria-keyshortcuts={ariaKeys('palette')}
-        className="flex shrink-0 items-center gap-2 rounded-full border border-slate-200 bg-slate-50 p-1.5 text-xs text-slate-500 transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 lg:min-w-[220px] lg:px-3 lg:py-1">
-        <Search className="h-3.5 w-3.5 text-blue-600" /><span className="hidden flex-1 text-left lg:inline">Search or ask…</span>{palKeys && <kbd aria-hidden className="hidden rounded border border-slate-200 bg-white px-1 font-sans text-[10px] text-slate-500 xl:inline">{palKeys}</kbd>}
+        className="flex shrink-0 items-center gap-2 rounded-full border border-slate-200 bg-slate-50 p-1.5 max-[359px]:hidden text-xs text-slate-500 transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 xl:min-w-[220px] xl:px-3 xl:py-1">
+        <Search className="h-3.5 w-3.5 text-blue-600" /><span className="hidden flex-1 text-left xl:inline">Search or ask…</span>{palKeys && <kbd aria-hidden className="hidden rounded border border-slate-200 bg-white px-1 font-sans text-[10px] text-slate-500 xl:inline">{palKeys}</kbd>}
       </button>
-      <button type="button" onClick={() => useUi.getState().open('recommend')} title="Recommended dashboards" className="hidden shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-gradient-to-r from-blue-600 to-violet-600 px-3 py-1 text-xs font-medium text-white shadow-sm transition-transform hover:scale-[1.03] md:flex">
-        <Wand2 className="h-3.5 w-3.5" />Auto-build dashboards
+      <button type="button" onClick={() => useUi.getState().open('recommend')} title="Recommended dashboards" aria-label="Auto-build dashboards" className="hidden shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-gradient-to-r from-blue-600 to-violet-600 px-3 py-1 text-xs font-medium text-white shadow-sm transition-transform hover:scale-[1.03] md:flex">
+        <Wand2 className="h-3.5 w-3.5" /><span className="hidden xl:inline">Auto-build dashboards</span>
       </button>
-      <span className="hidden shrink-0 items-center gap-1 whitespace-nowrap text-xs text-slate-500 lg:flex" title={saveError ? `Autosave failed: ${saveError}. Use File > Save to keep a copy as a file.` : isDesktop() ? "Changes are saved automatically on this computer. Use File > Save to keep a copy as a file." : "Changes are saved automatically in this browser. Use File > Save to keep a copy as a file."}>
+      <span className="hidden shrink-0 items-center gap-1 whitespace-nowrap text-xs text-slate-500 xl:flex" title={saveError ? `Autosave failed: ${saveError}. Use File > Save to keep a copy as a file.` : isDesktop() ? "Changes are saved automatically on this computer. Use File > Save to keep a copy as a file." : "Changes are saved automatically in this browser. Use File > Save to keep a copy as a file."}>
         {saveError ? <span className="flex items-center gap-1 text-red-600"><AlertTriangle className="h-3.5 w-3.5" />Not saved</span>
           : lastSavedAt ? <><CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />{isDesktop() ? 'Saved' : 'Saved in browser'}</> : 'Autosave on'}
       </span>

@@ -76,6 +76,8 @@ function measureText(text: string, font: string): number {
 }
 
 export const MAX_DOM_PX = 8_000_000;
+/** How long the sheet must sit still before it grows at its end (see the growth effect). */
+const GROW_IDLE_MS = 160;
 
 export interface GridProps {
   /** which pane of a split window this is ('main' when the window isn't split) */
@@ -229,8 +231,13 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
     setScroll({ x: at.x, y: at.y });
   }, [sid, virtualToDomX, virtualToDomY]);
   const rafRef = useRef(0);
+  const lastScrollAt = useRef(0);
   const progScroll = useRef<{ dx: number; dy: number; vx: number; vy: number } | null>(null);
+  // while the sheet moves, a small badge says where you are; it hides a moment after it stops
+  const [moving, setMoving] = useState(false);
+  const movingTimer = useRef(0);
   const onScroll = () => {
+    lastScrollAt.current = performance.now();
     cancelAnimationFrame(rafRef.current);
     rafRef.current = requestAnimationFrame(() => {
       const el = scrollerRef.current;
@@ -241,7 +248,13 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
         const ours = p && Math.abs(el.scrollLeft - p.dx) < 2 && Math.abs(el.scrollTop - p.dy) < 2;
         const vx = ours ? p.vx : domToVirtualX(el.scrollLeft);
         const vy = ours ? p.vy : domToVirtualY(el.scrollTop);
-        if (!ours) progScroll.current = null;
+        if (!ours) {
+          progScroll.current = null;
+          // only a scroll by hand shows the badge, not the sheet following the arrow keys
+          setMoving(true);
+          clearTimeout(movingTimer.current);
+          movingTimer.current = window.setTimeout(() => setMoving(false), 900);
+        }
         scrollPosRef.current = { x: vx, y: vy };
         setScroll({ x: vx, y: vy });
       }
@@ -399,12 +412,50 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // grow the sheet as the user scrolls toward the end
+  // grow the sheet as the user scrolls toward the end, but only once the scroll has come to rest.
+  // Growing mid-fling made a phone's momentum scroll run on forever: every growth moved the end
+  // further away, so one swipe flew thousands of rows and columns. Now a fling stops at the end
+  // of the sheet, the sheet grows, and the next swipe carries on from there.
   useEffect(() => {
-    if (mainR2 > sheet.rowCount - 40 || mainC2 > sheet.colCount - 8) {
-      store().growSheet(sid, sheet.rowCount + (mainR2 > sheet.rowCount - 40 ? 500 : 0), sheet.colCount + (mainC2 > sheet.colCount - 8 ? 20 : 0));
-    }
+    const needR = mainR2 > sheet.rowCount - 40, needC = mainC2 > sheet.colCount - 8;
+    if (!needR && !needC) return;
+    let timer = 0;
+    const tryGrow = () => {
+      const idle = performance.now() - lastScrollAt.current;
+      if (idle < GROW_IDLE_MS) { timer = window.setTimeout(tryGrow, GROW_IDLE_MS - idle + 10); return; }
+      store().growSheet(sid, sheet.rowCount + (needR ? Math.max(500, mainR2 - sheet.rowCount + 100) : 0), sheet.colCount + (needC ? Math.max(20, mainC2 - sheet.colCount + 20) : 0));
+    };
+    timer = window.setTimeout(tryGrow, 0);
+    return () => clearTimeout(timer);
   }, [mainR2, mainC2, sheet.rowCount, sheet.colCount, sid, store]);
+
+  // how far the typed data reaches: a view far past it offers a way back, so a long swipe on a
+  // phone never leaves you lost in empty cells
+  const dataEnd = useMemo(() => {
+    let c = 0;
+    for (const row of sheet.rows) if (row && row.length > c) c = row.length;
+    return { r: sheet.rows.length, c };
+  }, [sheet.rows]);
+  const lostInEmpty = (mainR1 > Math.max(dataEnd.r, 1) + 60 || mainC1 > Math.max(dataEnd.c, 1) + 12) && (scroll.x > 0 || scroll.y > 0);
+  const backToData = () => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    const x = mainC1 > Math.max(dataEnd.c, 1) + 12 ? 0 : scroll.x, y = mainR1 > Math.max(dataEnd.r, 1) + 60 ? 0 : scroll.y;
+    setDomScroll(el, x, y);
+    setScroll({ x, y });
+  };
+
+  // the sheet got smaller than the place we are scrolled to (a reload, a deleted block, a sheet
+  // that grew while flinging and was saved smaller): come back inside it at once, never show an
+  // empty band with no column letters while the sheet slowly grows back
+  useLayoutEffect(() => {
+    const x = Math.min(scroll.x, maxVirtualX), y = Math.min(scroll.y, maxVirtualY);
+    if (x >= scroll.x - 0.5 && y >= scroll.y - 0.5) return;
+    const el = scrollerRef.current;
+    if (el) setDomScroll(el, x, y);
+    scrollPosRef.current = { x, y };
+    setScroll({ x, y });
+  }, [scroll.x, scroll.y, maxVirtualX, maxVirtualY]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const panes: PaneSpec[] = useMemo(() => {
     const out: PaneSpec[] = [];
@@ -1931,7 +1982,7 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
       setCtxMenu({ x: e.clientX, y: e.clientY, area: hit.area === 'col' ? 'col' : hit.area === 'row' ? 'row' : 'cell' });
     }}>
       <div ref={scrollerRef} className="absolute inset-0 overflow-auto" onScroll={onScroll} onWheel={onWheel} onMouseDown={onMouseDown} onMouseMove={onHover} onDoubleClick={onDoubleClick} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd}
-        style={{ cursor: painter ? 'copy' : resizing ? (resizing.kind === 'col' ? 'col-resize' : 'row-resize') : 'cell', touchAction: touchSelect ? 'none' : 'pan-x pan-y' }}>
+        style={{ cursor: painter ? 'copy' : resizing ? (resizing.kind === 'col' ? 'col-resize' : 'row-resize') : 'cell', touchAction: touchSelect ? 'none' : 'pan-x pan-y', overscrollBehavior: 'contain' }}>
         <div className="sticky left-0 top-0 z-[1] overflow-hidden" style={{ width: vp.w, height: vp.h }}>
           {panes.map(renderPane)}
           {renderSticky()}
@@ -1950,6 +2001,17 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
           <div className="absolute left-0 top-0 z-[13] border-b border-r border-slate-300 bg-slate-100" style={{ width: hw, height: hh }} title="Select all">
             <div className="absolute bottom-1 right-1 h-0 w-0 border-b-[8px] border-l-[8px] border-b-slate-400 border-l-transparent" />
           </div>
+          {(moving || lostInEmpty) && (
+            <div data-noselect="" className="pointer-events-none absolute left-1/2 z-[14] flex -translate-x-1/2 items-center gap-1.5" style={{ top: hh + FH + 8 }}>
+              {moving && <span className="rounded-full bg-slate-900/80 px-2.5 py-1 text-xs font-medium tabular-nums text-white shadow-md backdrop-blur-sm" aria-hidden="true">{colToLetters(mainC1)}{(mainR1 + 1).toLocaleString()}</span>}
+              {lostInEmpty && (
+                <button type="button" onClick={backToData} onTouchEnd={e => { e.stopPropagation(); e.preventDefault(); backToData(); }}
+                  className="pointer-events-auto rounded-full bg-blue-600 px-3 py-1 text-xs font-semibold text-white shadow-md hover:bg-blue-700">
+                  Back to your data
+                </button>
+              )}
+            </div>
+          )}
           <SheetChartLayer sheet={sheet} zoom={zoom} panes={objPanes} />
           <SheetObjectLayer sheet={sheet} zoom={zoom} panes={objPanes} />
           {editorEl && <div className="pointer-events-none absolute inset-0 z-[20] [&>*]:pointer-events-auto" style={clipFor(edit.r, edit.c)}>{editorEl}</div>}

@@ -8,6 +8,7 @@ import { isError } from '../../engine/types';
 import { formatValue } from '../../engine/format';
 import { getStyle } from '../../engine/workbook';
 import { useEdit } from './edit';
+import { sidewaysWheel, useEdgeFade } from '../edgeFade';
 import { filterHiddenRows } from './geometry';
 import {
   STATUS_BAR_WIDGETS,
@@ -87,7 +88,9 @@ function collectStatsLater(sheet: Sheet_, r1: number, r2: number, c1: number, c2
 }
 
 export function SheetTabs() {
+  const tabsRow = useRef<HTMLDivElement>(null);
   const sheets = useStore(s => s.wb.sheets);
+  useEdgeFade(tabsRow, [sheets.length]);
   const active = useStore(s => s.activeSheetId);
   const [menu, setMenu] = useState<{ x: number; y: number; id?: string } | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -242,7 +245,7 @@ export function SheetTabs() {
         <List className="h-4 w-4" />
         {hidden.length > 0 && <span className="absolute right-0.5 top-1 rounded-full bg-amber-500 px-1 text-[9px] font-bold leading-[13px] text-white">{hidden.length}</span>}
       </button>
-      <div className="flex min-w-0 flex-1 items-stretch overflow-x-auto"
+      <div ref={tabsRow} onWheel={sidewaysWheel} className="mb-fade no-scrollbar flex min-w-0 flex-1 items-stretch overflow-x-auto"
         onContextMenu={e => { if (e.target === e.currentTarget) { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY }); } }}>
         {visible.map((sh, i) => {
           const isPicked = selecting ? picked.includes(sh.id) : picked.length > 1 && picked.includes(sh.id);
@@ -354,7 +357,7 @@ function SelectBar({ count, total, canLeft, canRight, onAll, onDuplicate, onColo
   const btn = 'flex shrink-0 items-center gap-1 rounded-md px-2 py-1.5 text-[13px] text-slate-700 hover:bg-slate-100 disabled:opacity-35 disabled:hover:bg-transparent';
   return (
     <div role="toolbar" aria-label="Selected sheets" data-sheet-select-bar=""
-      className="absolute bottom-full left-0 right-0 z-30 flex items-center gap-0.5 overflow-x-auto border-t border-blue-200 bg-white px-1.5 py-1 shadow-[0_-4px_12px_rgba(15,23,42,0.08)]">
+      className="no-scrollbar absolute bottom-full left-0 right-0 z-30 flex items-center gap-0.5 overflow-x-auto border-t border-blue-200 bg-white px-1.5 py-1 shadow-[0_-4px_12px_rgba(15,23,42,0.08)]">
       <span className="shrink-0 px-1.5 text-[13px] font-semibold text-blue-700" aria-live="polite">{count} selected</span>
       <button type="button" onClick={onAll} className={cx(btn, 'text-blue-700')}>{count === total ? 'None' : 'All'}</button>
       <span className="mx-1 h-5 w-px shrink-0 bg-slate-200" />
