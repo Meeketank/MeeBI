@@ -702,21 +702,36 @@ export function sortRange(sheet: Sheet, range: Range, keys: SortKey[], hasHeader
   idx.length = 0;
   for (const r of sortedIdx) idx.push(r);
   const rows = sheet.rows.slice();
-  const styles = { ...sheet.styles };
   const oldStyles = sheet.styles;
+  // styles are kept per cell: clear the sorted block by walking the styles there are, not every
+  // cell of the block (a 300,000-row block has millions of cells and usually a handful of styles)
+  const styles: typeof oldStyles = {};
+  const moved: [number, number, CellStyle][] = [];
+  const pos = new Map<number, number>();
+  idx.forEach((src, i) => { if (src !== start + i) pos.set(src, start + i); });
+  for (const key of Object.keys(oldStyles)) {
+    const [r, c] = key.split(':').map(Number);
+    if (r >= start && r <= range.r2 && c >= range.c1 && c <= range.c2) { const to = pos.get(r); moved.push([to ?? r, c, oldStyles[key]]); }
+    else styles[key] = oldStyles[key];
+  }
+  for (const [r, c, st] of moved) styles[cellKey(r, c)] = st;
   const heights = { ...sheet.rowHeights };
-  for (let r = start; r <= range.r2; r++) for (let c = range.c1; c <= range.c2; c++) delete styles[cellKey(r, c)];
+  const whole = range.c1 === 0;
   idx.forEach((src, i) => {
     const dst = start + i;
     const srcRow = sheet.rows[src] ?? [];
-    const dstRow = (sheet.rows[dst] ?? []).slice();
-    for (let c = range.c1; c <= range.c2; c++) {
-      dstRow[c] = srcRow[c] ?? null;
-      const st = oldStyles[cellKey(src, c)];
-      if (st) styles[cellKey(dst, c)] = st;
+    // a block that starts at column A and covers the whole row moves the row as it is
+    const width = Math.max(srcRow.length, sheet.rows[dst]?.length ?? 0);
+    if (whole && range.c2 >= width - 1) {
+      let ok = true;
+      for (let c = 0; c < srcRow.length; c++) if (srcRow[c] === undefined) { ok = false; break; }
+      rows[dst] = ok ? srcRow : srcRow.map(v => (v === undefined ? null : v));
+    } else {
+      const dstRow = (sheet.rows[dst] ?? []).slice();
+      for (let c = range.c1; c <= range.c2; c++) dstRow[c] = srcRow[c] ?? null;
+      for (let i2 = 0; i2 < dstRow.length; i2++) if (dstRow[i2] === undefined) dstRow[i2] = null;
+      rows[dst] = dstRow;
     }
-    for (let i2 = 0; i2 < dstRow.length; i2++) if (dstRow[i2] === undefined) dstRow[i2] = null;
-    rows[dst] = dstRow;
     if (sheet.rowHeights[src] !== undefined) heights[dst] = sheet.rowHeights[src]; else delete heights[dst];
   });
   for (let i = 0; i < rows.length; i++) if (!rows[i]) rows[i] = [];
