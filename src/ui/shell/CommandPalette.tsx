@@ -95,6 +95,7 @@ function buildCommands(): Command[] {
     { id: 'open', group: 'File', label: 'Open a file…', hint: formatCombo('Ctrl+O'), icon: <FolderOpen className={ic} />, run: () => openAnyFile() },
     { id: 'import', group: 'File', label: 'Import data into this workbook…', icon: <Upload className={ic} />, run: () => importIntoWorkbook() },
     { id: 'save', group: 'File', label: 'Save as .meebi', hint: formatCombo('Ctrl+S'), icon: <Save className={ic} />, run: () => saveWorkbookFile() },
+    { id: 'lock-device', group: 'File', label: 'Lock MeeBI now', hint: 'device encryption', icon: <Lock className={ic} />, keywords: 'lock encrypt passcode device vault secure away', run: () => { void import('./DeviceEncryption').then(m => { if (m.isVaultOn()) void m.lockNow(true); else ui.open('security'); }); } },
     { id: 'security', group: 'File', label: 'Trust & security', hint: 'macros, connections, encryption, privacy', icon: <Lock className={ic} />, keywords: 'trust security privacy macros enable disable restricted protected view network csv injection encryption analytics', run: () => ui.open('security') },
     { id: 'save-encrypted', group: 'File', label: 'Save copy with a password', hint: 'encrypted .meebi file', icon: <Lock className={ic} />, keywords: 'encrypt encrypted password protect secure confidential aes save', run: () => { void saveWorkbookFile({ encrypt: true }); } },
     { id: 'export', group: 'File', label: 'Export to Excel (.xlsx)', icon: <Download className={ic} />, run: () => exportXlsxFile() },

@@ -45,19 +45,46 @@ export function isSealed(bytes: Uint8Array, magic: Uint8Array = SEAL_MAGIC): boo
   return startsWith(bytes, magic);
 }
 
-async function deriveKey(password: string, salt: Uint8Array, rounds: number): Promise<CryptoKey> {
+// Keys made from a password are kept for this tab (at most a few), so a Drive workbook that saves
+// every few seconds doesn't spend 600,000 rounds on each save and each pull. forgetSealKeys() clears them.
+const keyCache = new Map<string, Promise<CryptoKey>>();
+const sessionSalt = new Map<string, Uint8Array>();
+const hex = (b: Uint8Array) => Array.from(b, x => x.toString(16).padStart(2, '0')).join('');
+
+/** Forget every key and salt kept for this tab (on lock, or when a workbook closes). */
+export function forgetSealKeys() { keyCache.clear(); sessionSalt.clear(); }
+
+function deriveKey(password: string, salt: Uint8Array, rounds: number): Promise<CryptoKey> {
+  const id = `${rounds}:${hex(salt)}:${password}`;
+  let k = keyCache.get(id);
+  if (!k) {
+    k = makeKey(password, salt, rounds);
+    k.catch(() => keyCache.delete(id));
+    keyCache.set(id, k);
+    while (keyCache.size > 8) keyCache.delete(keyCache.keys().next().value!);
+  }
+  return k;
+}
+
+async function makeKey(password: string, salt: Uint8Array, rounds: number): Promise<CryptoKey> {
   const s = subtle();
   const base = await s.importKey('raw', new TextEncoder().encode(password.normalize('NFC')), 'PBKDF2', false, ['deriveKey']);
   return s.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: salt as BufferSource, iterations: rounds }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
 }
 
-/** Encrypt bytes with a password. Every call uses a fresh salt and nonce. */
-export async function seal(plain: Uint8Array, password: string, kind: SealKind, opts: { magic?: Uint8Array; rounds?: number } = {}): Promise<Uint8Array<ArrayBuffer>> {
+/**
+ * Encrypt bytes with a password. Every call uses a fresh nonce, and a fresh salt unless `session`
+ * is set: then the salt (and so the key) made for this password earlier in this tab is used again,
+ * which is safe with AES-GCM's random nonces and makes repeated saves of one file fast.
+ */
+export async function seal(plain: Uint8Array, password: string, kind: SealKind, opts: { magic?: Uint8Array; rounds?: number; session?: boolean } = {}): Promise<Uint8Array<ArrayBuffer>> {
   if (!password) throw new SealError('A password is needed to encrypt.', 'password');
   const magic = opts.magic ?? SEAL_MAGIC;
   if (magic.length !== 8) throw new Error('magic must be 8 bytes');
   const rounds = opts.rounds ?? SEAL_ROUNDS;
-  const salt = globalThis.crypto.getRandomValues(new Uint8Array(SALT));
+  const sid = `${rounds}:${password}`;
+  const salt = (opts.session && sessionSalt.get(sid)) || globalThis.crypto.getRandomValues(new Uint8Array(SALT));
+  if (opts.session) sessionSalt.set(sid, salt);
   const nonce = globalThis.crypto.getRandomValues(new Uint8Array(NONCE));
   const head = new Uint8Array(HEADER);
   head.set(magic, 0);

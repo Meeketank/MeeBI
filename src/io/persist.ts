@@ -8,6 +8,10 @@ import { parseInput } from '../engine/values';
 import { autoWidths } from './importer';
 import { seal, unseal, isSealed } from '../security/seal';
 import { gunzipLimited, FILE_LIMITS, FileLimitError } from '../security/limits';
+import {
+  useVault, currentKey, whenUnlocked, setUnlocked, dropKey, setVaultHint, sealRecord, openRecord, isSealedRecord,
+  createVault, unlockWithPasscode, unlockWithRecovery, changePasscode, newRecovery, VaultError, type VaultMeta,
+} from '../security/vault';
 
 const DB = 'meebi';
 const STORE = 'workbooks';
@@ -32,6 +36,176 @@ async function tx<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBReq
   });
 }
 
+// ── Device encryption of stored records (see security/vault.ts) ─────────────
+// Workbooks, their row chunks, version snapshots and the recent list are encrypted when device
+// encryption is on. Other records (a backup folder handle, the wrapped key itself) are not.
+
+const META = 'vault:meta';
+const sealedKey = (k: string) => k === 'recent' || k === 'last' || /^(wb|rows|ver|versions):/.test(k);
+let meta: VaultMeta | null | undefined;   // undefined: not read yet
+
+function showMeta(m: VaultMeta | null) {
+  setVaultHint(!!m);
+  if (!m) { if (useVault.getState().status !== 'off') dropKey('off'); return; }
+  useVault.setState({ autoLockMin: m.autoLockMin, ...(currentKey() ? {} : { status: 'locked' as const }) });
+}
+
+/** The device-encryption settings on this device (null: off). Read once per tab, again after a change. */
+export async function vaultMeta(fresh = false): Promise<VaultMeta | null> {
+  if (meta !== undefined && !fresh) return meta;
+  try { meta = ((await tx('readonly', s => s.get(META))) as VaultMeta | undefined) ?? null; } catch { meta = null; }
+  showMeta(meta);
+  return meta;
+}
+
+async function writeMeta(m: VaultMeta | null) {
+  if (m) await tx('readwrite', s => s.put(m, META)); else await tx('readwrite', s => s.delete(META));
+  meta = m;
+  showMeta(m);
+  tell('changed');
+}
+
+/** A record as it is written: encrypted when device encryption is on (this waits for an unlock). */
+async function encode(key: string, value: unknown): Promise<unknown> {
+  if (!sealedKey(key)) return value;
+  const m = await vaultMeta();
+  if (!m || m.state === 'decrypting') return value;
+  const k = await whenUnlocked();
+  return k ? sealRecord(k, key, value) : value;
+}
+
+/** A record as it was read: decrypted when it was stored encrypted (waits for an unlock). */
+async function decode<T>(key: string, value: unknown): Promise<T> {
+  if (!isSealedRecord(value)) return value as T;
+  const k = currentKey() ?? await whenUnlocked();
+  if (!k) throw new VaultError('This saved work is encrypted, and device encryption has been turned off. Unlock it again from another tab.', 'locked');
+  return openRecord<T>(k, key, value);
+}
+
+async function getRec<T>(key: string): Promise<T | undefined> {
+  return decode<T | undefined>(key, await tx('readonly', s => s.get(key)));
+}
+async function putRec(key: string, value: unknown) {
+  const v = await encode(key, value);
+  await tx('readwrite', s => s.put(v, key));
+}
+
+// other tabs: a change to device encryption (on, off, new passcode) or "lock all tabs"
+const channel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('meebi-vault') : null;
+(channel as { unref?: () => void } | null)?.unref?.();   // Node (tests): don't keep the process alive
+function tell(msg: 'changed' | 'lock') { try { channel?.postMessage(msg); } catch { /* closed */ } }
+channel?.addEventListener('message', e => {
+  if (e.data === 'lock') { if (currentKey()) lockListeners.forEach(f => f()); return; }
+  if (e.data === 'changed') void vaultMeta(true);
+});
+const lockListeners = new Set<() => void>();
+/** Called when another tab asks every tab to lock (the UI saves first, then locks). */
+export function onLockRequest(f: () => void): () => void { lockListeners.add(f); return () => { lockListeners.delete(f); }; }
+
+/** Every stored record that is (or should be) encrypted, made to match `seal`: encrypted or plain. */
+async function recodeAll(seal: boolean, key: CryptoKey) {
+  const keys = ((await tx<IDBValidKey[]>('readonly', s => s.getAllKeys())).map(String)).filter(sealedKey);
+  for (let i = 0; i < keys.length; i += 16) {
+    const batch = keys.slice(i, i + 16);
+    const db = await openDb();
+    try {
+      const raw = await Promise.all(batch.map(k => req<unknown>(db.transaction(STORE).objectStore(STORE).get(k))));
+      const out = await Promise.all(batch.map(async (k, j) => {
+        const v = raw[j];
+        if (v === undefined) return undefined;
+        const plain = isSealedRecord(v) ? await openRecord(key, k, v) : v;
+        if (seal === isSealedRecord(v)) return undefined;   // already right
+        return seal ? sealRecord(key, k, plain) : plain;
+      }));
+      const t = db.transaction(STORE, 'readwrite');
+      batch.forEach((k, j) => { if (out[j] !== undefined) t.objectStore(STORE).put(out[j], k); });
+      await new Promise<void>((res, rej) => { t.oncomplete = () => res(); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error); });
+    } finally { db.close(); }
+    await idle();
+  }
+}
+
+/** Run after the saves already queued, and keep new saves waiting until it is done. */
+function exclusive<T>(fn: () => Promise<T>): Promise<T> {
+  const run = saving.catch(() => undefined).then(fn);
+  saving = run.then(() => undefined, () => undefined);
+  return run;
+}
+
+/** Finish a change that was cut short (the tab closed while encrypting or decrypting). */
+async function finish(m: VaultMeta, key: CryptoKey) {
+  if (m.state === 'encrypting') {
+    await exclusive(async () => { await recodeAll(true, key); await recodeAll(true, key); });
+    await writeMeta({ ...m, state: 'on' });
+  } else if (m.state === 'decrypting') {
+    await exclusive(async () => { await recodeAll(false, key); await recodeAll(false, key); });
+    await writeMeta(null);
+  }
+}
+
+/**
+ * Turn on device encryption: every saved workbook, row and version on this device is encrypted.
+ * Returns the recovery code, which is shown once and is the only way back in without the passcode.
+ */
+export async function turnOnDeviceEncryption(passcode: string, autoLockMin = 15, progress?: (stage: string) => void): Promise<string> {
+  if (await vaultMeta(true)) throw new VaultError('Device encryption is already on.', 'format');
+  progress?.('Making the keys');
+  const { meta: m, recoveryCode, key } = await createVault(passcode, { autoLockMin });
+  await writeMeta(m);
+  setUnlocked(key);
+  progress?.('Encrypting saved work');
+  await finish(m, key);
+  return recoveryCode;
+}
+
+/** Unlock with the passcode, or with the recovery code (`via: 'recovery'`). */
+export async function unlockDevice(secret: string, via: 'passcode' | 'recovery' = 'passcode'): Promise<void> {
+  const m = await vaultMeta(true);
+  if (!m) return;
+  const key = via === 'recovery' ? await unlockWithRecovery(m, secret) : await unlockWithPasscode(m, secret);
+  setUnlocked(key);
+  if (m.state !== 'on') await finish(m, key);
+}
+
+/** Forget the key in this tab (`everywhere`: in every open MeeBI tab). Call after saving. */
+export function lockDevice(everywhere = false) {
+  if (!meta) return;
+  dropKey('locked');
+  if (everywhere) tell('lock');
+}
+
+/** A new passcode, proven with the current passcode or the recovery code. */
+export async function changeDevicePasscode(proof: { passcode?: string; recoveryCode?: string }, next: string): Promise<void> {
+  const m = await vaultMeta(true);
+  if (!m) throw new VaultError('Device encryption is off.', 'format');
+  await writeMeta(await changePasscode(m, proof, next));
+}
+
+/** A new recovery code; the old one stops working. */
+export async function newDeviceRecoveryCode(passcode: string): Promise<string> {
+  const m = await vaultMeta(true);
+  if (!m) throw new VaultError('Device encryption is off.', 'format');
+  const r = await newRecovery(m, passcode);
+  await writeMeta(r.meta);
+  return r.recoveryCode;
+}
+
+export async function setAutoLock(minutes: number): Promise<void> {
+  const m = await vaultMeta(true);
+  if (m) await writeMeta({ ...m, autoLockMin: minutes });
+}
+
+/** Turn device encryption off: every saved record is decrypted again. Needs the passcode. */
+export async function turnOffDeviceEncryption(passcode: string): Promise<void> {
+  const m = await vaultMeta(true);
+  if (!m) return;
+  const key = await unlockWithPasscode(m, passcode);
+  setUnlocked(key);
+  const next = { ...m, state: 'decrypting' as const };
+  await writeMeta(next);
+  await finish(next, key);
+}
+
 export interface RecentEntry { id: string; name: string; savedAt: number; sheets: number; tables: number; reports: number; pinned?: boolean }
 
 /** How many workbooks the recent list keeps (pinned ones are always kept on top of this). */
@@ -39,8 +213,8 @@ export interface RecentEntry { id: string; name: string; savedAt: number; sheets
 export const RECENT_LIMIT = 500;
 
 // small helpers for other local stores (backups, saved file handles) that share this database
-export const idbGet = <T>(key: string) => tx<T | undefined>('readonly', s => s.get(key) as IDBRequest<T | undefined>);
-export const idbPut = (key: string, value: unknown) => tx('readwrite', s => s.put(value, key));
+export const idbGet = <T>(key: string) => getRec<T>(key);
+export const idbPut = (key: string, value: unknown) => putRec(key, value);
 export const idbDelete = (key: string) => tx('readwrite', s => s.delete(key));
 
 /** The recent list after saving `entry`: newest first, pinned workbooks never pushed off the end. */
@@ -118,7 +292,7 @@ export async function assemble(db: IDBDatabase, stored: Workbook, progress?: (do
     if (sh.rowChunkAt) {
       // a sparse sheet: its chunks hold [row, column, value] cells, row numbers inside the chunk
       const at = Object.entries(sh.rowChunkAt).map(([k, key]) => [+k, key] as const);
-      const got2 = await Promise.all(at.map(([, key]) => req<[number, number, Raw][] | undefined>(db.transaction(STORE).objectStore(STORE).get(key)).then(p => { got++; progress?.(got / total); return p; })));
+      const got2 = await Promise.all(at.map(([, key]) => req<unknown>(db.transaction(STORE).objectStore(STORE).get(key)).then(p => decode<[number, number, Raw][] | undefined>(key, p)).then(p => { got++; progress?.(got / total); return p; })));
       const lost = at.filter((_, i) => got2[i] === undefined).map(([k]) => [k * ROW_CHUNK + 1, (k + 1) * ROW_CHUNK] as [number, number]);
       if (lost.length) throw new DamagedWorkbookError(stored.name, sh.name, lost);
       const rows: Raw[][] = [];
@@ -135,7 +309,7 @@ export async function assemble(db: IDBDatabase, stored: Workbook, progress?: (do
       return { ...rest, rows };
     }
     if (!sh.rowChunks) return sh;
-    const parts = await Promise.all(sh.rowChunks.map(k => req<Raw[][] | undefined>(db.transaction(STORE).objectStore(STORE).get(k)).then(p => { got++; progress?.(got / total); return p; })));
+    const parts = await Promise.all(sh.rowChunks.map(k => req<unknown>(db.transaction(STORE).objectStore(STORE).get(k)).then(p => decode<Raw[][] | undefined>(k, p)).then(p => { got++; progress?.(got / total); return p; })));
     // a piece that is gone means rows are missing: opening the rest as if complete would let the
     // next autosave make the loss permanent, so the workbook is not opened
     const lost = parts.map((p, i) => (p === undefined ? i : -1)).filter(i => i >= 0);
@@ -159,8 +333,11 @@ const idle = () => new Promise<void>(r => setTimeout(r, 0));
 async function putChunks(db: IDBDatabase, writes: { key: string; rows: Raw[][] }[]) {
   // a few chunks per transaction, then let the page breathe
   for (let i = 0; i < writes.length; i += 4) {
+    const batch = writes.slice(i, i + 4);
+    // encrypted first (when device encryption is on): a transaction can't wait for anything else
+    const values = await Promise.all(batch.map(w => encode(w.key, w.rows)));
     const t = db.transaction(STORE, 'readwrite');
-    for (const w of writes.slice(i, i + 4)) t.objectStore(STORE).put(w.rows, w.key);
+    batch.forEach((w, j) => t.objectStore(STORE).put(values[j], w.key));
     await new Promise<void>((res, rej) => { t.oncomplete = () => res(); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error); });
     await idle();
   }
@@ -181,15 +358,16 @@ async function writeLocal(wb: Workbook, opts: SaveOptions): Promise<void> {
   const db = await openDb();
   try {
     await putChunks(db, plan.writes);
-    const before = (await req<RecentEntry[] | undefined>(db.transaction(STORE).objectStore(STORE).get('recent'))) ?? [];
+    const before = (await decode<RecentEntry[] | undefined>('recent', await req<unknown>(db.transaction(STORE).objectStore(STORE).get('recent')))) ?? [];
     let recent = nextRecent(before, entry);
     // a restored workbook goes where its own time puts it, not to the top
     if (opts.savedAt !== undefined) recent = [...recent].sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || b.savedAt - a.savedAt);
+    const [manifestV, recentV, lastV] = await Promise.all([encode('wb:' + wb.id, plan.manifest), encode('recent', recent), encode('last', wb.id)]);
     const t = db.transaction(STORE, 'readwrite');
     const st = t.objectStore(STORE);
-    st.put(plan.manifest, 'wb:' + wb.id);
-    st.put(recent, 'recent');
-    if (!opts.keepLast) st.put(wb.id, 'last');
+    st.put(manifestV, 'wb:' + wb.id);
+    st.put(recentV, 'recent');
+    if (!opts.keepLast) st.put(lastV, 'last');
     for (const k of plan.stale) st.delete(k);
     await new Promise<void>((res, rej) => { t.oncomplete = () => res(); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error); });
     savedChunks.set(wb.id, plan.now);
@@ -197,10 +375,12 @@ async function writeLocal(wb: Workbook, opts: SaveOptions): Promise<void> {
 }
 
 /** Keep a workbook at the top of the recent list (and never drop it off the end). */
-export async function setPinned(id: string, pinned: boolean): Promise<RecentEntry[]> {
-  const list = (await listRecent()).map(e => e.id === id ? { ...e, pinned: pinned || undefined } : e);
-  await idbPut('recent', list);
-  return list;
+export function setPinned(id: string, pinned: boolean): Promise<RecentEntry[]> {
+  return exclusive(async () => {
+    const list = (await listRecent()).map(e => e.id === id ? { ...e, pinned: pinned || undefined } : e);
+    await putRec('recent', list);
+    return list;
+  });
 }
 
 /** Search and order the recent list: pinned first, then newest. */
@@ -238,37 +418,40 @@ export async function storedWorkbookIds(): Promise<string[]> {
 }
 
 export async function listRecent(): Promise<RecentEntry[]> {
-  try { return ((await tx('readonly', s => s.get('recent'))) as RecentEntry[] | undefined) ?? []; } catch { return []; }
+  try { return (await getRec<RecentEntry[]>('recent')) ?? []; } catch { return []; }
 }
 
 export async function loadLocal(id: string, progress?: (done: number) => void): Promise<Workbook | null> {
   try {
     const db = await openDb();
     try {
-      const stored = await req<Workbook | undefined>(db.transaction(STORE).objectStore(STORE).get('wb:' + id));
+      const stored = await decode<Workbook | undefined>('wb:' + id, await req<unknown>(db.transaction(STORE).objectStore(STORE).get('wb:' + id)));
       if (!stored) return null;
       const { wb, chunks } = await assemble(db, stored, progress);
       if (chunks.size) savedChunks.set(id, chunks);
       return wb;
     } finally { db.close(); }
   } catch (e) {
-    // missing rows are said, not reported as "not stored"
-    if (e instanceof DamagedWorkbookError) throw e;
+    // missing rows (or a record changed outside MeeBI) are said, not reported as "not stored"
+    if (e instanceof DamagedWorkbookError || e instanceof VaultError) throw e;
     return null;
   }
 }
 
 export async function lastOpenedId(): Promise<string | null> {
-  try { return ((await tx('readonly', s => s.get('last'))) as string | undefined) ?? null; } catch { return null; }
+  try { return (await getRec<string>('last')) ?? null; } catch { return null; }
 }
 
-export async function forgetLocal(id: string): Promise<void> {
-  const stored = await tx('readonly', s => s.get('wb:' + id)) as Workbook | undefined;
-  for (const k of (stored?.sheets ?? []).flatMap((sh: StoredSheet) => sh.rowChunks ?? [])) await tx('readwrite', s => s.delete(k));
+const chunkKeys = (stored: Workbook | undefined) => (stored?.sheets ?? []).flatMap((sh: StoredSheet) => [...(sh.rowChunks ?? []), ...Object.values(sh.rowChunkAt ?? {})]).filter(k => typeof k === 'string');
+
+export function forgetLocal(id: string): Promise<void> { return exclusive(() => forgetNow(id)); }
+async function forgetNow(id: string): Promise<void> {
+  const stored = await getRec<Workbook>('wb:' + id);
+  for (const k of chunkKeys(stored)) await tx('readwrite', s => s.delete(k));
   savedChunks.delete(id);
   await tx('readwrite', s => s.delete('wb:' + id));
   const list = (await listRecent()).filter(e => e.id !== id);
-  await tx('readwrite', s => s.put(list, 'recent'));
+  await putRec('recent', list);
 }
 
 /**
@@ -314,7 +497,8 @@ export function workbookJson(wb: Workbook): string {
   return JSON.stringify({ __format: FILE_FORMAT, ...wb, sheets });
 }
 
-export async function workbookToBlob(wb: Workbook, password?: string): Promise<Blob> {
+/** `session`: re-use this tab's key for the password (fast repeated saves, see seal()). */
+export async function workbookToBlob(wb: Workbook, password?: string, opts: { session?: boolean } = {}): Promise<Blob> {
   const json = workbookJson(wb);
   const CS = (globalThis as unknown as { CompressionStream?: typeof CompressionStream }).CompressionStream;
   let blob: Blob;
@@ -324,7 +508,7 @@ export async function workbookToBlob(wb: Workbook, password?: string): Promise<B
   } else blob = new Blob([json], { type: 'application/json' });
   if (!password) return blob;
   // encrypted: the gzip bytes, sealed with AES-GCM (see security/seal.ts)
-  const sealed = await seal(new Uint8Array(await blob.arrayBuffer()), password, 'workbook');
+  const sealed = await seal(new Uint8Array(await blob.arrayBuffer()), password, 'workbook', { session: opts.session });
   return new Blob([sealed], { type: 'application/octet-stream' });
 }
 
@@ -416,33 +600,34 @@ export interface VersionEntry { at: number; label: string; key: string; sheets: 
 
 const countCells = (wb: Workbook) => wb.sheets.reduce((n, s) => n + s.rows.reduce((m, r) => m + (r ? r.filter(v => v !== null).length : 0), 0), 0);
 
-export async function saveVersion(wb: Workbook, label: string): Promise<void> {
+export function saveVersion(wb: Workbook, label: string): Promise<void> { return exclusive(() => writeVersion(wb, label)); }
+async function writeVersion(wb: Workbook, label: string): Promise<void> {
   const key = `ver:${wb.id}:${Date.now()}`;
   // a snapshot is written in row chunks too, so a big workbook doesn't freeze the page while it saves
   const plan = planRowChunks(wb, undefined, key);
   const db = await openDb();
   try { await putChunks(db, plan.writes); } finally { db.close(); }
-  await tx('readwrite', s => s.put(plan.manifest, key));
+  await putRec(key, plan.manifest);
   const list = await listVersions(wb.id);
   list.unshift({ at: Date.now(), label, key, sheets: wb.sheets.length, cells: countCells(wb) });
   const keep = list.slice(0, 40);
   for (const old of list.slice(40)) {
-    const stored = await tx('readonly', s => s.get(old.key)) as Workbook | undefined;
-    for (const k of (stored?.sheets ?? []).flatMap((sh: StoredSheet) => sh.rowChunks ?? [])) await tx('readwrite', s => s.delete(k));
+    const stored = await getRec<Workbook>(old.key).catch(() => undefined);
+    for (const k of chunkKeys(stored)) await tx('readwrite', s => s.delete(k));
     await tx('readwrite', s => s.delete(old.key));
   }
-  await tx('readwrite', s => s.put(keep, `versions:${wb.id}`));
+  await putRec(`versions:${wb.id}`, keep);
 }
 
 export async function listVersions(id: string): Promise<VersionEntry[]> {
-  try { return ((await tx('readonly', s => s.get(`versions:${id}`))) as VersionEntry[] | undefined) ?? []; } catch { return []; }
+  try { return (await getRec<VersionEntry[]>(`versions:${id}`)) ?? []; } catch { return []; }
 }
 
 export async function loadVersion(key: string): Promise<Workbook | null> {
   try {
     const db = await openDb();
     try {
-      const stored = await req<Workbook | undefined>(db.transaction(STORE).objectStore(STORE).get(key));
+      const stored = await decode<Workbook | undefined>(key, await req<unknown>(db.transaction(STORE).objectStore(STORE).get(key)));
       return stored ? (await assemble(db, stored)).wb : null;
     } finally { db.close(); }
   } catch { return null; }

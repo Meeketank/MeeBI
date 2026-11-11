@@ -238,6 +238,7 @@ registerCloudService({
     return [
       ...(linked ? [{ label: 'Save to Google Drive', icon: <UploadCloud className="h-4 w-4 text-blue-600" />, onClick: () => { void saveToDrive(); } }] : []),
       { label: linked ? 'Save to Google Drive as a new file…' : 'Save to Google Drive…', icon: <UploadCloud className="h-4 w-4" />, onClick: () => { void saveAsNewOnDrive(); } },
+      { label: 'Save to Google Drive encrypted…', icon: <Lock className="h-4 w-4 text-blue-600" />, onClick: () => { void saveAsNewOnDrive(undefined, { encrypt: true }); } },
     ];
   },
   more: () => [{ label: 'Collab and work (share)…', icon: <Users className="h-4 w-4 text-violet-600" />, onClick: () => openCollab() }],
