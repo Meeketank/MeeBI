@@ -1,7 +1,7 @@
 // Google Drive Picker: the person chooses a workbook in Google's own window. Picking a file is
 // what grants MeeBI (drive.file scope) access to that one file.
 
-import { GAPI_SRC, MEEBI_MIME, readGoogleConfig } from './config';
+import { GAPI_SRC, MEEBI_MIME, pickerConfig } from './config';
 import { loadScript } from './loader';
 
 export interface PickedFile { id: string; name: string; mimeType?: string }
@@ -60,7 +60,7 @@ const defaultDeps: PickerDeps = {
     if (!ns) throw new PickerError("Couldn't load the Google Drive file chooser.");
     return ns;
   },
-  config: () => readGoogleConfig(),
+  config: () => pickerConfig(),
   origin: () => window.location.origin,
 };
 

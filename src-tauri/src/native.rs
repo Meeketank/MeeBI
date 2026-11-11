@@ -14,10 +14,16 @@
 /// What the desktop shell offers, so the page can show or hide desktop-only features.
 #[tauri::command]
 pub fn native_info() -> serde_json::Value {
+    let mut features = vec!["db", "http", "folder"];
+    if crate::google::client_id().is_some() {
+        features.push("google");
+    }
     serde_json::json!({
         "os": std::env::consts::OS,
         "arch": std::env::consts::ARCH,
-        "features": ["db", "http", "folder"],
+        "features": features,
+        // the app's Google client ID (public), when it was built with one: turns Google Drive on
+        "google": crate::google::client_id(),
     })
 }
 

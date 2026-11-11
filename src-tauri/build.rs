@@ -10,6 +10,9 @@ const COMMANDS: &[&str] = &[
     "install_update_now",
     "native_info",
     "open_external",
+    "google_sign_in",
+    "google_refresh",
+    "google_sign_out",
     "db_kinds",
     "db_test",
     "db_list_tables",
@@ -22,6 +25,9 @@ const COMMANDS: &[&str] = &[
 ];
 
 fn main() {
+    // the desktop Google client is compiled in (see src/google.rs): rebuild when it changes
+    println!("cargo:rerun-if-env-changed=MEEBI_GOOGLE_DESKTOP_CLIENT_ID");
+    println!("cargo:rerun-if-env-changed=MEEBI_GOOGLE_DESKTOP_CLIENT_SECRET");
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(tauri_build::AppManifest::new().commands(COMMANDS)))
         .expect("failed to build the MeeBI desktop shell");
 }

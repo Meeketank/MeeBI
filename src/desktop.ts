@@ -10,6 +10,7 @@ import { useStore, type View } from './store/store';
 import { useUi } from './store/ui';
 import { setNativeSave } from './io/exporter';
 import { openFile, openAnyFile, openSample, saveWorkbookFile, exportXlsxFile, exportCsvFile, importIntoWorkbook } from './ui/shell/fileActions';
+import type { NativeGoogle, TokenResponse } from './cloud/google/auth';
 
 export interface DesktopBridge {
   platform: string;
@@ -99,6 +100,20 @@ async function connectDesktop() {
   // databases, plain HTTP and folders for Get data (src-tauri/src/data/)
   const { dataBridges } = await import('./io/desktopData');
   Object.assign(bridge, await dataBridges((command, args) => invoke(command, args)));
+
+  // Google Drive: sign-in through the web browser, kept in Windows Credential Manager, so the Drive
+  // workbooks saved on the website list and sync here too (src-tauri/src/google.rs)
+  const info = await invoke<{ google?: string | null }>('native_info').catch(() => null);
+  if (info?.google) {
+    const google: NativeGoogle = {
+      clientId: info.google,
+      signIn: loginHint => invoke<TokenResponse>('google_sign_in', { loginHint: loginHint ?? null }),
+      refresh: () => invoke<TokenResponse | null>('google_refresh'),
+      signOut: () => invoke<void>('google_sign_out'),
+    };
+    Object.assign(bridge, { google });
+    void import('./store/drive').then(m => m.desktopGoogleReady()).catch(() => undefined);
+  }
 
   // exports (Excel, CSV, Power BI, images) open the native Save As dialog
   setNativeSave((blob, name) => {

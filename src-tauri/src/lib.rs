@@ -2,7 +2,8 @@
 // (the same engine as Microsoft Edge, already part of Windows 10 and 11). Everything the app needs
 // is compiled into MeeBI.exe and served straight from memory: there is no local web server, no
 // localhost port and nothing is downloaded at runtime. The only network use is the update check,
-// which quietly does nothing when the computer is offline.
+// which quietly does nothing when the computer is offline, and what the person asks for: data
+// connectors, and Google Drive once they sign in (a one-off 127.0.0.1 port during sign-in only).
 //
 // What lives here, beside the window:
 // - opening files: double-click in Explorer, "Open with", drag onto the icon, or the jump list
@@ -10,11 +11,13 @@
 // - saving: native Save As dialog, files written straight to disk
 // - updates: checked in the background, downloaded silently, installed when MeeBI closes
 // - data connectors: databases, plain HTTP and folders for Get data (see `data/`)
+// - Google Drive: sign-in through the web browser, kept in Windows Credential Manager (see `google.rs`)
 // - a place for other native features: see `native.rs`
 
 mod ai;
 mod data;
 mod files;
+mod google;
 mod native;
 mod updates;
 #[cfg(windows)]
@@ -84,7 +87,7 @@ fn deliver_args(app: &tauri::AppHandle, args: &[String], cwd: Option<&str>) {
     }
 }
 
-fn focus_main(app: &tauri::AppHandle) {
+pub(crate) fn focus_main(app: &tauri::AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.unminimize();
         let _ = win.show();
@@ -156,6 +159,9 @@ pub fn run() {
             updates::install_update_now,
             native::native_info,
             native::open_external,
+            google::google_sign_in,
+            google::google_refresh,
+            google::google_sign_out,
             data::db_kinds,
             data::db_test,
             data::db_list_tables,
