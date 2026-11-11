@@ -32,6 +32,7 @@ import { unknownMetric, whichDate, renameAsk, describeSchemaAsk } from './clarif
 import { rephrase, everydayAnswer, noActivityAnswer } from './everyday';
 import { beforeAnswer, afterAnswer } from './guard';
 import { crossTableSplit } from './crossSplit';
+import { statsAnswer } from './statsAsk';
 
 export type { Reply, PageSeen, Turn, SeenVisual, Topic, AskContext } from './types';
 export { readVisual } from './charts';
@@ -88,8 +89,18 @@ function converseRaw(question: string, model: Model, ctx: AskContext = {}): Repl
   if (idle) return idle;
   const never = everydayAnswer(asked, model);
   if (never) return never;
+  // the shape of the numbers: spread, outliers, top-N share, 80/20, seasons, weekends, growth by group
+  const shape = SHEET_COMMAND.test(asked) ? null : statsAnswer(asked, model);
+  if (shape) return shape;
   // questions the usual reading gets wrong, worked out from the data (and questions that are not about it)
-  const early = (() => { try { return beforeAnswer(said, model) ?? (asked !== said ? beforeAnswer(asked, model) : null); } catch { return null; } })();
+  const early = (() => {
+    try {
+      const first = beforeAnswer(said, model);
+      // "aov" or a Hindi word is unknown as typed, but known once rephrased: judge the rephrased words
+      if (first && first.confidence <= 0.1 && asked !== said) return beforeAnswer(asked, model);
+      return first ?? (asked !== said ? beforeAnswer(asked, model) : null);
+    } catch { return null; }
+  })();
   if (early) return early;
   // "make a line chart of sales" is read as "show a line chart of sales" (the verb is not a value to look for)
   const plain = asked.replace(MAKE_VERB, 'show');
@@ -308,7 +319,9 @@ function route(asked: string, q: string, model: Model, ctx: AskContext, last?: T
   if (last && isFollowUp(q, model)) { const f = followUp(q, model, last); if (f) return f; }
 
   // why questions: a period or a group that stands out
-  if (WHY.test(q)) {
+  // "why are people leaving", "why do customers churn": a question for the analyst's drivers, not one period or group
+  const whyStory = (() => { const b = intentsOf(q)[0]; return !!b && b.score >= 4 && ['attrition', 'customers', 'loss', 'value', 'drivers'].includes(b.id); })();
+  if (WHY.test(q) && !whyStory) {
     const plan = readPlan(q, model);
     if (plan && (plan.filters.length || plan.periods)) { const w = solveWhy(plan, model); if (w) return w; }
     if (last?.plan && plan && !plan.filters.length && plan.assumedValue) { const w = solveWhy(last.plan, model, last.lead); if (w) return w; }
@@ -318,6 +331,7 @@ function route(asked: string, q: string, model: Model, ctx: AskContext, last?: T
   const business = intentsOf(q)[0];
   const strongBusiness = business && business.score >= 4;
   const plan = readPlan(q, model);
+  if (plan) plan.said = asked;
   const planOk = plan && (plan.found >= 1) && !(plan.op === 'value' && plan.assumedValue && !plan.filters.length);
   const isDriverOrWhy = /\b(what\s+(?:drives?|causes?|explains?|influences?|affects?)|why\b|key\s+drivers?|drivers?\s+of)\b/i.test(q);
   const isDirectCount = !isDriverOrWhy && (

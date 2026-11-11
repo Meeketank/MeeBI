@@ -6,6 +6,7 @@ import { mix } from '../../engine/reportTheme';
 import { colorAt, useReportTheme } from './visualData';
 import { Note, useBox, useTip, type ExtraProps } from './extraParts';
 import { Frame, XLabels, arcPath, clip, num, pick, polar, rowsOf, ticks, useAxisBox, useCats, useMarks, type Filters, type Node } from './MeeVisuals';
+import { maxOf, minOf } from '../../engine/safeMath';
 
 const TAU = Math.PI * 2;
 
@@ -66,7 +67,7 @@ export function StreamVisual(p: ExtraProps) {
         const l = data.layout[si], c = colorAt(data.order.get(s.key) ?? si, pal);
         const top = data.cats.map((_, i) => [X(i), Y(l.hi[i])] as const), bottom = data.cats.map((_, i) => [X(i), Y(l.lo[i])] as const).reverse();
         const total = data.values[si].reduce((a, b) => a + b, 0);
-        const peak = data.values[si].indexOf(Math.max(...data.values[si]));
+        const peak = data.values[si].indexOf(maxOf(data.values[si]));
         const midY = Y((l.lo[last] + l.hi[last]) / 2), thick = Math.abs(Y(l.lo[last]) - Y(l.hi[last]));
         return (
           <g key={s.key} opacity={m.on(s.key) ? 1 : 0.25} {...m.handlers(s.key, s.label, [s.label, `Total: ${fmt(total)}`, `Peak: ${data.cats[peak]} (${fmt(data.values[si][peak])})`, `Latest: ${fmt(data.values[si][last])}`], [{ field: sf, values: [s.key] }])}>
@@ -176,7 +177,7 @@ export function ParallelVisual(p: ExtraProps) {
   if (!rows.length) return <Note text="Nothing to show." />;
   const ext = Array.from({ length: nAxes }, (_, a) => {
     const xs = rows.map(r => num(r.values[a])).filter((x): x is number => x !== null);
-    const lo = Math.min(...xs), hi = Math.max(...xs);
+    const lo = minOf(xs), hi = maxOf(xs);
     return xs.length ? { lo, hi: hi > lo ? hi : lo + 1 } : { lo: 0, hi: 1 };
   });
   const x0 = 46, x1 = size.w - 46, y0 = 30, y1 = size.h - 18;

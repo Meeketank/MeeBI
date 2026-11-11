@@ -167,7 +167,7 @@ export function beforeAnswer(asked: string, model: Model): Reply | null {
     return { ...reply(`I could not match "${asked.trim()}" to anything in this data, so I have not answered. Ask about a column (${tables(model)[0].ds.headers.slice(0, 5).join(', ')}) or a value in it.`, [], 0.1) };
   }
   return identifierSum(asked, model) ?? percentSum(asked, model) ?? noDate(asked, model) ?? periodChange(asked, model)
-    ?? aboveAverage(asked, model) ?? shareOfRows(asked, model) ?? countWithNo(asked, model) ?? sideBySide(asked, model);
+    ?? aboveAverage(asked, model) ?? shareOfRows(asked, model) ?? shareOfValue(asked, model) ?? countWithNo(asked, model) ?? sideBySide(asked, model);
 }
 
 /** "sum of customer id", "how many customers" when Customer ID is a number. */
@@ -331,6 +331,65 @@ function shareOfRows(q: string, model: Model): Reply | null {
   for (let i = 0; i < ds.rowCount; i++) if (test(ds.cols[c.k][i])) yes++;
   const what = ds.types[c.k] === 'number' ? `${c.name} above 0` : m[2].trim();
   return reply(`${pctOf(yes / ds.rowCount)} of ${m[1].trim()} have ${what}: ${yes.toLocaleString('en-US')} of ${plural(ds.rowCount, 'row')}.`, [], 0.9);
+}
+
+const SHARE_IN = /^\s*(?:what\s+(?:is\s+|was\s+)?(?:the\s+)?|show\s+(?:me\s+)?(?:the\s+)?)?(?:percent(?:age)?|share|proportion|fraction|%)\s+of\s+(?:the\s+|all\s+|our\s+|total\s+)?([a-z][\w ]*?)\s+(?:are\s+|were\s+|is\s+)?(?:in|from|for|under|within|that\s+(?:are|were|came\s+from)|which\s+(?:are|were)|are|were)\s+(?:the\s+)?(.+?)\s*\??$/i;
+const SHARE_OF_IN = /^\s*(?:what\s+(?:is\s+)?(?:the\s+)?)?(?:percent(?:age)?|share|proportion|fraction|%)\s+of\s+(?:the\s+)?(.+?)\s+in\s+(?:the\s+|all\s+|total\s+|our\s+)?([a-z]+)\s*\??$/i;
+const COUNT_NOUN = /^(?:orders?|rows?|records?|transactions?|entries|lines?|deals?|tickets?|invoices?|bookings?|purchases?|sales?\s+count|customers?|clients?|employees?|staff|people|users?|accounts?|patients?|students?)$/i;
+
+/**
+ * "percentage of orders in Consumer segment", "share of Consumer in orders": the rows (or the distinct
+ * customers, employees …) with one value, out of all of them. Without this the "of orders" was read
+ * as a split by Order ID, giving every order its own 0.5% slice.
+ */
+function shareOfValue(q: string, model: Model): Reply | null {
+  let noun: string | undefined, tail: string | undefined;
+  const a = SHARE_IN.exec(q), b = SHARE_OF_IN.exec(q);
+  if (a && COUNT_NOUN.test(a[1].trim())) { noun = a[1].trim(); tail = a[2]; }
+  else if (b && COUNT_NOUN.test(b[2].trim())) { noun = b[2].trim(); tail = b[1]; }
+  if (!noun || !tail || /\b(?:by|per|each|every|across)\b/i.test(tail)) return null;
+  const said = ` ${tokenize(tail).join(' ')} `;
+  let best: { t: ReturnType<typeof tables>[number]; k: number; v: string } | null = null;
+  for (const t of tables(model)) t.ds.headers.forEach((_, k) => {
+    if (t.ds.types[k] === 'number') return;
+    const seen = new Set<string>();
+    for (const v of t.ds.cols[k]) {
+      if (typeof v !== 'string' || seen.has(v)) continue;
+      seen.add(v);
+      if (seen.size > 2000) break;
+      const w = tokenize(v).join(' ');
+      if (w.length >= 2 && said.includes(` ${w} `) && (!best || w.length > best.v.length)) best = { t, k, v };
+    }
+  });
+  if (!best) return null;
+  const { t, k, v } = best as { t: ReturnType<typeof tables>[number]; k: number; v: string };
+  const ds = t.ds;
+  // "customers", "employees": distinct people, when a column names them
+  const who = /^(?:customers?|clients?|employees?|staff|people|users?|accounts?|patients?|students?)$/i.test(noun)
+    ? columnsIn(noun, model).find(c => c.tableId === t.id && !isNumberCol(c)) ?? columnsIn(noun, model).find(c => c.tableId === t.id) : undefined;
+  const lower = v.toLowerCase();
+  const match = (i: number) => typeof ds.cols[k][i] === 'string' && (ds.cols[k][i] as string).toLowerCase() === lower;
+  let yes: number, all: number;
+  if (who) {
+    const inV = new Set<Value>(), every = new Set<Value>();
+    for (let i = 0; i < ds.rowCount; i++) { const id = ds.cols[who.k][i]; if (isBlank(id)) continue; every.add(id); if (match(i)) inV.add(id); }
+    yes = inV.size; all = every.size;
+  } else {
+    yes = 0; all = ds.rowCount;
+    for (let i = 0; i < ds.rowCount; i++) if (match(i)) yes++;
+  }
+  if (!all) return null;
+  const nounWord = noun.toLowerCase().replace(/s?$/, 's').replace(/^(staff|people)s$/, '$1');
+  // the other values of the same column, for context
+  const counts = new Map<string, number>();
+  for (let i = 0; i < ds.rowCount; i++) { const x = ds.cols[k][i]; if (typeof x === 'string' && x.trim()) counts.set(x, (counts.get(x) ?? 0) + 1); }
+  const ranked = [...counts.entries()].sort((x, y) => y[1] - x[1]);
+  const rank = ranked.findIndex(([x]) => x.toLowerCase() === lower) + 1;
+  const points: string[] = [];
+  if (ranked.length > 1 && ranked.length <= 12) points.push(`By ${ds.headers[k]}: ${ranked.map(([x, n]) => `${x} ${pctOf(n / ds.rowCount)}`).join(', ')} (of rows).`);
+  const tied = ranked.length > 1 && ranked[0][1] === ranked[ranked.length - 1][1];
+  if (rank && !tied) points.push(`${v} is ${rank === 1 ? 'the largest' : `number ${rank} of ${ranked.length}`} by ${ds.headers[k]}.`);
+  return reply(`${pctOf(yes / all)} of ${nounWord} are ${v} (${ds.headers[k]}): ${yes.toLocaleString('en-US')} of ${all.toLocaleString('en-US')}${who ? `, counting each ${who.name} once` : ''}.`, points, 0.9);
 }
 
 const WITH_NO = /\b(?:count\s+of|number\s+of|no\.?\s+of|how\s+many)\s+(?:the\s+)?([a-z][\w ]*?)\s+(?:with|have|has|having|had|that\s+have|which\s+have|without)\s+(no|zero|missing|blank|empty|any|a|an)?\s*(.+?)\s*\??$/i;

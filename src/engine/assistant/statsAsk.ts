@@ -1,0 +1,344 @@
+// Questions about the shape of the numbers that the usual reading answered with a bare total:
+// "distribution of sales", "outliers in profit", "what percent of sales come from the top 3
+// customers", "pareto of customers", "is there seasonality", "sales on weekends", "sales growth by
+// region" and "orders shipped late". Each is worked out from the rows and said in plain words.
+
+import type { Model, Dataset } from '../model';
+import type { FieldRef, Value, Visual } from '../types';
+import type { Reply } from './types';
+import { mainProfile } from './read';
+import { columnsIn } from './guard';
+import { fmt, pct, list, change, cap } from './say';
+import { serialToParts } from '../values';
+import type { TableProfile, ColumnProfile } from '../understand';
+
+const num = (v: Value | undefined): number => (typeof v === 'number' && Number.isFinite(v) ? v : NaN);
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+interface Ctx { model: Model; prof: TableProfile; ds: Dataset; id: string }
+
+function context(model: Model, q: string): Ctx | null {
+  const named = columnsIn(q, model)[0];
+  const prof = mainProfile(model, named?.tableId);
+  if (!prof) return null;
+  const ds = model.dataset(prof.table.id);
+  if (!ds || !ds.rowCount) return null;
+  return { model, prof, ds, id: prof.table.id };
+}
+
+/** The number the question names, else the table's main amount. */
+function measureOf(c: Ctx, q: string): ColumnProfile | undefined {
+  const named = columnsIn(q, c.model).filter(x => x.tableId === c.id && c.ds.types[x.k] === 'number').map(x => c.prof.columns.find(p => p.name === x.name)).find(p => p && p.role === 'measure');
+  return named ?? c.prof.money ?? c.prof.sums[0] ?? c.prof.measures[0];
+}
+
+/** A category the question names (by its heading, or a plural of it). */
+function dimOf(c: Ctx, q: string, not?: string): ColumnProfile | undefined {
+  const whole = dimIn(c, q, not);
+  if (whole) return whole;
+  // "pareto of customers": the heading named by one of the words on its own
+  for (const w of q.toLowerCase().split(/[^a-z-]+/).filter(x => x.length > 2).reverse()) { const d = dimIn(c, w, not); if (d) return d; }
+  return undefined;
+}
+
+function dimIn(c: Ctx, q: string, not?: string): ColumnProfile | undefined {
+  const named = columnsIn(q, c.model).filter(x => x.tableId === c.id && c.ds.types[x.k] !== 'number' && x.name !== not).map(x => c.prof.columns.find(p => p.name === x.name));
+  return named.find(p => p && (p.role === 'category' || p.role === 'entity' || p.role === 'text')) ?? undefined;
+}
+
+const ref = (c: Ctx, col: ColumnProfile, agg: FieldRef['agg'] = 'sum'): FieldRef => ({ table: c.id, column: col.name, agg });
+const values = (c: Ctx, col: ColumnProfile) => c.ds.cols[col.index].map(num);
+
+function reply(text: string, points: string[], visual?: Omit<Visual, 'id' | 'layout'>, confidence = 0.85): Reply {
+  return { text, points: points.filter(Boolean), visual, followUps: [], confidence };
+}
+
+function quantile(sorted: number[], p: number): number {
+  if (!sorted.length) return NaN;
+  const i = (sorted.length - 1) * p, lo = Math.floor(i), hi = Math.ceil(i);
+  return sorted[lo] + (sorted[hi] - sorted[lo]) * (i - lo);
+}
+
+// ── distribution ─────────────────────────────────────────────────────────
+
+const DISTRIBUTION = /\b(?:distribution|spread|histogram)\s+of\b|\bhow\s+(?:is|are)\s+(?:the\s+)?.+?\s+(?:distributed|spread(?:\s+out)?)\b|\b\w+\s+distribution\b/i;
+
+function distribution(c: Ctx, q: string): Reply | null {
+  if (!DISTRIBUTION.test(q) || /\b(?:by|per|across|each)\b/i.test(q)) return null;
+  const m = measureOf(c, q);
+  if (!m) return null;
+  const xs = values(c, m).filter(Number.isFinite).sort((a, b) => a - b);
+  if (xs.length < 5) return null;
+  const f = (x: number) => fmt(c.model, ref(c, m), x);
+  const q1 = quantile(xs, 0.25), med = quantile(xs, 0.5), q3 = quantile(xs, 0.75);
+  const mean = xs.reduce((a, b) => a + b, 0) / xs.length;
+  const iqr = q3 - q1;
+  const out = xs.filter(x => x < q1 - 1.5 * iqr || x > q3 + 1.5 * iqr).length;
+  const total = xs.reduce((a, b) => a + b, 0);
+  const top10 = xs.slice(Math.floor(xs.length * 0.9)).reduce((a, b) => a + b, 0);
+  const skew = iqr > 0 ? (mean - med) / iqr : 0;
+  const points = [
+    `The middle half of the ${c.prof.subject.many} sits between ${f(q1)} and ${f(q3)}; the average is ${f(mean)}.`,
+    Math.abs(skew) < 0.1 ? 'It is roughly symmetric: the average and the median are close.'
+      : skew > 0 ? `It leans to the high side: a few large ${c.prof.subject.many} pull the average (${f(mean)}) above the median (${f(med)}).`
+        : `It leans to the low side: a few small ${c.prof.subject.many} pull the average (${f(mean)}) below the median (${f(med)}).`,
+    total > 0 && xs[0] >= 0 ? `The biggest 10% of ${c.prof.subject.many} make up ${pct(top10 / total)} of the total.` : '',
+    out ? `${out.toLocaleString('en-US')} ${out === 1 ? c.prof.subject.one : c.prof.subject.many} (${pct(out / xs.length)}) are far from the rest (outside 1.5 times the middle range). Ask "outliers in ${m.name.toLowerCase()}" to see them.` : 'No value is far from the rest.',
+  ];
+  return reply(`${cap(m.name)} runs from ${f(xs[0])} to ${f(xs[xs.length - 1])} across ${xs.length.toLocaleString('en-US')} ${c.prof.subject.many}, with a median of ${f(med)}.`, points,
+    { type: 'histogram', category: [], values: [{ table: c.id, column: m.name }], filters: [], format: { showLegend: true }, title: `Spread of ${m.name}` });
+}
+
+// ── outliers ─────────────────────────────────────────────────────────────
+
+const OUTLIERS = /\b(?:outliers?|anomal(?:y|ies|ous)|unusual(?:ly)?\s+(?:high|low|large|big|small)?|extreme\s+values?|odd\s+(?:ones?|values?))\b/i;
+
+function outliers(c: Ctx, q: string): Reply | null {
+  if (!OUTLIERS.test(q) || /\b(?:by|per|each)\s+(?:month|week|day|year|quarter)\b/i.test(q)) return null;
+  const m = measureOf(c, q);
+  if (!m) return null;
+  const col = values(c, m);
+  const xs = col.filter(Number.isFinite).sort((a, b) => a - b);
+  if (xs.length < 8) return null;
+  const f = (x: number) => fmt(c.model, ref(c, m), x);
+  const q1 = quantile(xs, 0.25), q3 = quantile(xs, 0.75), iqr = q3 - q1;
+  const lo = q1 - 1.5 * iqr, hi = q3 + 1.5 * iqr;
+  const label = c.prof.idCol ?? c.prof.entities[0];
+  const name = (i: number) => (label ? `${label.name} ${String(c.ds.cols[label.index][i])}` : `row ${i + 2}`);
+  const high: number[] = [], low: number[] = [];
+  col.forEach((x, i) => { if (Number.isFinite(x)) { if (x > hi) high.push(i); else if (x < lo) low.push(i); } });
+  high.sort((a, b) => col[b] - col[a]); low.sort((a, b) => col[a] - col[b]);
+  if (!high.length && !low.length) return reply(`No ${m.name} value stands out: every one of the ${xs.length.toLocaleString('en-US')} lies between ${f(lo)} and ${f(hi)} (1.5 times the middle range beyond the quartiles).`, [`The middle half sits between ${f(q1)} and ${f(q3)}.`]);
+  const points: string[] = [`Normal here means between ${f(lo)} and ${f(hi)}: the middle half (${f(q1)} to ${f(q3)}) widened by 1.5 times its width on each side.`];
+  if (high.length) points.push(`Unusually high: ${list(high.slice(0, 5).map(i => `${name(i)} (${f(col[i])})`))}${high.length > 5 ? ` and ${high.length - 5} more` : ''}.`);
+  if (low.length) points.push(`Unusually low: ${list(low.slice(0, 5).map(i => `${name(i)} (${f(col[i])})`))}${low.length > 5 ? ` and ${low.length - 5} more` : ''}.`);
+  const tot = xs.reduce((a, b) => a + b, 0);
+  const outSum = [...high, ...low].reduce((a, i) => a + col[i], 0);
+  if (tot > 0 && xs[0] >= 0) points.push(`Together they make up ${pct(outSum / tot)} of total ${m.name}. Check them for typing errors before acting on any total.`);
+  return reply(`${(high.length + low.length).toLocaleString('en-US')} of ${xs.length.toLocaleString('en-US')} ${c.prof.subject.many} have an unusual ${m.name}: ${high.length} high and ${low.length} low.`, points,
+    { type: 'histogram', category: [], values: [{ table: c.id, column: m.name }], filters: [], format: { showLegend: true }, title: `Spread of ${m.name}` });
+}
+
+// ── what the top few make up, and the 80/20 ──────────────────────────────
+
+const TOP_SHARE = /\b(?:what|which)\s+(?:percent(?:age)?|share|proportion|fraction|%)\s+of\s+(?:the\s+|our\s+|total\s+)?(.+?)\s+(?:comes?|came|is|are|was|were)\s+(?:from|by|of)\s+(?:the\s+|our\s+)?(top|bottom|biggest|largest|smallest)\s+(\d+)\s+([a-z][a-z -]*?)\s*\??$|\b(?:share|percent(?:age)?|%)\s+of\s+(?:the\s+)?(top|bottom)\s+(\d+)\s+([a-z][a-z -]*?)\s+(?:in|of)\s+(?:total\s+)?(.+?)\s*\??$/i;
+const PARETO = /\bpareto\b|\b80\s*[/-]\s*20\b|\b80\s*(?:%|percent)\s+of\s+(?:the\s+|our\s+)?(?:sales|revenue|profit|business)\b/i;
+
+function groupSums(c: Ctx, dim: ColumnProfile, m: ColumnProfile): { label: string; x: number }[] {
+  const g = new Map<string, number>();
+  const d = c.ds.cols[dim.index], v = c.ds.cols[m.index];
+  for (let i = 0; i < c.ds.rowCount; i++) {
+    const k = d[i];
+    if (k === null || k === undefined || k === '') continue;
+    const x = num(v[i]);
+    if (!Number.isFinite(x)) continue;
+    g.set(String(k), (g.get(String(k)) ?? 0) + x);
+  }
+  return [...g.entries()].map(([label, x]) => ({ label, x })).sort((a, b) => b.x - a.x);
+}
+
+function topShare(c: Ctx, q: string): Reply | null {
+  const a = TOP_SHARE.exec(q);
+  if (!a) return null;
+  const [what, dir, n0, who] = a[1] ? [a[1], a[2], a[3], a[4]] : [a[8], a[5], a[6], a[7]];
+  const m = measureOf(c, what) ?? measureOf(c, q);
+  const dim = dimOf(c, who, m?.name);
+  if (!m || !dim) return null;
+  const n = parseInt(n0, 10);
+  const groups = groupSums(c, dim, m);
+  if (groups.length < 2 || !(n >= 1)) return null;
+  const total = groups.reduce((s, g) => s + g.x, 0);
+  if (!(total > 0)) return null;
+  const pick = /bottom|smallest/i.test(dir) ? groups.slice(-n).reverse() : groups.slice(0, n);
+  const sum = pick.reduce((s, g) => s + g.x, 0);
+  const f = (x: number) => fmt(c.model, ref(c, m), x);
+  const even = Math.min(n, groups.length) / groups.length;
+  return reply(`The ${/bottom|smallest/i.test(dir) ? 'bottom' : 'top'} ${pick.length} ${dim.name} values make up ${pct(sum / total)} of total ${m.name}: ${f(sum)} of ${f(total)}.`, [
+    `They are ${list(pick.map(g => `${g.label} (${f(g.x)}, ${pct(g.x / total)})`))}.`,
+    `With ${groups.length} ${dim.name} values in all, an even split would give them ${pct(even)}, so ${sum / total > even * 1.2 ? 'the total leans on them' : sum / total < even * 0.8 ? 'they carry less than their share' : 'they carry about their share'}.`,
+  ], { type: 'bar', category: [{ table: c.id, column: dim.name }], values: [ref(c, m)], filters: [], format: { showLegend: false, showLabels: true }, title: `${m.name} by ${dim.name}`, sort: { by: 'value', dir: 'desc' } });
+}
+
+function pareto(c: Ctx, q: string): Reply | null {
+  if (!PARETO.test(q)) return null;
+  const m = measureOf(c, q);
+  const asked = /\b(?:of|by|across|for)\s+(?:the\s+|our\s+|all\s+)?([a-z][a-z -]*?)\s*\??$/i.exec(q.replace(PARETO, ' '))?.[1];
+  const found = dimOf(c, q, m?.name);
+  // a thing named that is not in the data ("80/20 of products" with no product column) is said, not swapped silently
+  const dim = found ?? c.prof.columns.find(e => e.type === "text" && e.distinct >= 3 && /customer|client|product|item|account/i.test(e.name)) ?? c.prof.entities[0] ?? c.prof.categories[0];
+  if (!m || !dim) return null;
+  const missing = !found && asked && !columnsIn(asked, c.model).length ? asked.trim() : '';
+  const groups = groupSums(c, dim, m).filter(g => g.x > 0);
+  const total = groups.reduce((s, g) => s + g.x, 0);
+  if (groups.length < 3 || !(total > 0)) return null;
+  let run = 0, k = 0;
+  while (k < groups.length && run < total * 0.8) run += groups[k++].x;
+  const f = (x: number) => fmt(c.model, ref(c, m), x);
+  const top20 = groups.slice(0, Math.max(1, Math.round(groups.length * 0.2))).reduce((s, g) => s + g.x, 0);
+  return reply(`${k} of ${groups.length} ${dim.name} values (${pct(k / groups.length)}) bring in 80% of ${m.name}.`, [
+    `The top 20% (${Math.max(1, Math.round(groups.length * 0.2))} of them) make up ${pct(top20 / total)}${top20 / total >= 0.7 ? ', close to the classic 80/20 pattern' : top20 / total <= 0.35 ? ', so it is spread fairly evenly, not an 80/20 pattern' : ''}.`,
+    `The leaders are ${list(groups.slice(0, 3).map(g => `${g.label} (${f(g.x)}, ${pct(g.x / total)})`))}.`,
+    k / groups.length <= 0.3 ? `Losing one of the top few would hurt: keep them close.` : `No small group carries the business, which lowers the risk of losing any one ${dim.name}.`,
+    missing ? `There is no column for "${missing}" in this data, so this is by ${dim.name}.` : '',
+  ], { type: 'pareto', category: [{ table: c.id, column: dim.name }], values: [ref(c, m)], filters: [], format: { showLegend: true }, title: `Pareto of ${m.name} by ${dim.name}`, sort: { by: 'value', dir: 'desc' } });
+}
+
+// ── seasonality, weekdays and weekends ───────────────────────────────────
+
+const SEASON = /\bseasonal(?:ity)?\b|\bseasons?\b|\b(?:busiest|quietest|slowest|peak)\s+(?:month|season|time\s+of\s+(?:the\s+)?year)\b/i;
+const WEEKEND = /\bweekends?\b|\bweek\s*days?\b|\bsaturdays?\s+(?:and|&)\s+sundays?\b/i;
+
+function dated(c: Ctx): ColumnProfile | undefined {
+  return c.prof.trendDate ?? c.prof.dates[0];
+}
+
+function seasonality(c: Ctx, q: string): Reply | null {
+  if (!SEASON.test(q)) return null;
+  const d = dated(c), m = measureOf(c, q);
+  if (!d || !m) return null;
+  const dv = c.ds.cols[d.index], vv = c.ds.cols[m.index];
+  const byYM = new Map<string, number>();
+  for (let i = 0; i < c.ds.rowCount; i++) {
+    const s = num(dv[i]), x = num(vv[i]);
+    if (!Number.isFinite(s) || !Number.isFinite(x)) continue;
+    const p = serialToParts(s);
+    const k = `${p.y}-${p.m}`;
+    byYM.set(k, (byYM.get(k) ?? 0) + x);
+  }
+  const years = new Map<number, number[]>();
+  for (const [k, x] of byYM) { const [y, mo] = k.split('-').map(Number); const l = years.get(y) ?? new Array(12).fill(NaN); l[mo - 1] = x; years.set(y, l); }
+  const full = [...years.entries()].filter(([, l]) => l.every(Number.isFinite));
+  const f = (x: number) => fmt(c.model, ref(c, m), x);
+  if (full.length < 2) return reply(`There is not enough history to judge seasonality: it needs at least two full years of ${d.name}, and the data has ${full.length}.`, [], undefined, 0.7);
+  // each month against its year's average, then averaged over the years
+  const idx = new Array(12).fill(0);
+  for (const [, l] of full) { const avg = l.reduce((a, b) => a + b, 0) / 12; l.forEach((x, k) => { idx[k] += avg ? x / avg / full.length : 0; }); }
+  const order = idx.map((x, k) => ({ k, x })).sort((a, b) => b.x - a.x);
+  const swing = order[0].x - order[11].x;
+  // how alike the years are: the same months strong every year means a real season
+  const ranksAgree = full.every(([, l]) => { const best = l.indexOf(Math.max(...l)); return order.slice(0, 3).some(o => o.k === best); });
+  const strong = swing > 0.3 && ranksAgree;
+  const head = swing < 0.15 ? `There is little seasonality in ${m.name}: no month is regularly much above or below the rest (the range is ${pct(swing)} of an average month).`
+    : strong ? `Yes, ${m.name} is seasonal: ${list(order.slice(0, 2).map(o => MONTHS[o.k]))} are usually the strongest months and ${list(order.slice(-2).map(o => MONTHS[o.k]))} the weakest.`
+      : `There is some seasonality in ${m.name}, but it is not consistent year to year: on average ${MONTHS[order[0].k]} is strongest and ${MONTHS[order[11].k]} weakest.`;
+  return reply(head, [
+    `On average ${MONTHS[order[0].k]} runs ${pct(order[0].x - 1)} above a typical month and ${MONTHS[order[11].k]} ${pct(1 - order[11].x)} below, judged over ${full.length} full years (${full.map(([y]) => y).join(', ')}).`,
+    `Monthly ${m.name} ranges from ${f(Math.min(...full.flatMap(([, l]) => l)))} to ${f(Math.max(...full.flatMap(([, l]) => l)))} in those years.`,
+    strong ? `Plan stock and staff ahead of ${MONTHS[order[0].k]}, and use ${MONTHS[order[11].k]} for promotions or maintenance.` : '',
+  ], { type: 'column', category: [{ table: c.id, column: d.name, dateLevel: 'month' }], values: [ref(c, m)], filters: [], format: { showLegend: false }, title: `${m.name} by calendar month`, sort: { by: 'category', dir: 'asc' } });
+}
+
+function weekend(c: Ctx, q: string): Reply | null {
+  if (!WEEKEND.test(q)) return null;
+  const d = dated(c), m = measureOf(c, q);
+  if (!d || !m) return null;
+  const dv = c.ds.cols[d.index], vv = c.ds.cols[m.index];
+  const by = new Array(7).fill(0), rows = new Array(7).fill(0);
+  const days = new Array(7).fill(0).map(() => new Set<number>());
+  for (let i = 0; i < c.ds.rowCount; i++) {
+    const s = num(dv[i]), x = num(vv[i]);
+    if (!Number.isFinite(s) || !Number.isFinite(x)) continue;
+    const p = serialToParts(s);
+    by[p.dow] += x; rows[p.dow]++; days[p.dow].add(Math.floor(s));
+  }
+  const total = by.reduce((a, b) => a + b, 0);
+  if (!rows.some(Boolean)) return null;
+  const we = by[0] + by[6], wd = total - we;
+  const weDays = days[0].size + days[6].size, wdDays = days.slice(1, 6).reduce((a, s) => a + s.size, 0);
+  const f = (x: number) => fmt(c.model, ref(c, m), x);
+  const perWe = weDays ? we / weDays : 0, perWd = wdDays ? wd / wdDays : 0;
+  const best = by.map((x, k) => ({ k, x })).sort((a, b) => b.x - a.x);
+  return reply(`Weekends (Saturday and Sunday) bring ${f(we)} of ${m.name}, ${pct(total ? we / total : 0)} of the total; weekdays bring ${f(wd)}.`, [
+    weDays && wdDays ? `Per day with any ${c.prof.subject.many}, a weekend day averages ${f(perWe)} against ${f(perWd)} on a weekday (${perWd ? change(perWd, perWe).replace(/^up/, 'weekends up').replace(/^down/, 'weekends down') : ''}).` : '',
+    `By day of the week, ${DAYS[best[0].k]} is highest (${f(best[0].x)}) and ${DAYS[best[6].k]} lowest (${f(best[6].x)}).`,
+    `An even spread would put 28.6% (2 days of 7) on weekends.`,
+  ], { type: 'column', category: [{ table: c.id, column: d.name, dateLevel: 'weekday' }], values: [ref(c, m)], filters: [], format: { showLegend: false }, title: `${m.name} by day of week`, sort: { by: 'category', dir: 'asc' } });
+}
+
+// ── growth of each group ─────────────────────────────────────────────────
+
+const GROWTH_BY = /\b(?:growth|grow(?:ing|n)?|growth\s+rate|yoy|year\s+on\s+year|year\s+over\s+year|change)\b.*\b(?:by|per|for\s+each|of\s+each|across|in\s+each|wise)\s+(?:the\s+)?([a-z][a-z -]*?)\s*\??$|\bwhich\s+([a-z][a-z -]*?)\s+(?:is|are|has|have)\s+(?:grown|growing)\s+(?:the\s+)?(?:fastest|most|slowest|least)\b|\b(fastest|slowest)[\s-]+growing\s+([a-z][a-z -]*?)\s*\??$/i;
+
+function growthBy(c: Ctx, q: string): Reply | null {
+  const g = GROWTH_BY.exec(q);
+  if (!g) return null;
+  const who = g[1] ?? g[2] ?? g[4];
+  if (/^(?:the\s+)?(?:years?|months?|quarters?|weeks?|days?|dates?)$/i.test(who.trim())) return null;
+  const d = dated(c), m = measureOf(c, q), dim = dimOf(c, who, undefined);
+  if (!d || !m || !dim || dim.name === d.name) return null;
+  const dv = c.ds.cols[d.index], vv = c.ds.cols[m.index], gv = c.ds.cols[dim.index];
+  let max = -Infinity;
+  for (let i = 0; i < c.ds.rowCount; i++) { const s = num(dv[i]); if (Number.isFinite(s) && s > max) max = s; }
+  if (!Number.isFinite(max)) return null;
+  const end = serialToParts(max);
+  // like for like: the latest year's months so far against the same months a year before
+  const full = end.m === 12 && end.d >= 28;
+  const inWindow = (p: { y: number; m: number; d: number }, y: number) => p.y === y && (full || p.m < end.m || (p.m === end.m && p.d <= end.d));
+  const cur = new Map<string, number>(), prev = new Map<string, number>();
+  for (let i = 0; i < c.ds.rowCount; i++) {
+    const s = num(dv[i]), x = num(vv[i]);
+    if (!Number.isFinite(s) || !Number.isFinite(x)) continue;
+    const k = gv[i] === null || gv[i] === undefined || gv[i] === '' ? null : String(gv[i]);
+    if (k === null) continue;
+    const p = serialToParts(s);
+    if (inWindow(p, end.y)) cur.set(k, (cur.get(k) ?? 0) + x);
+    else if (inWindow(p, end.y - 1)) prev.set(k, (prev.get(k) ?? 0) + x);
+  }
+  const rows = [...new Set([...cur.keys(), ...prev.keys()])].map(k => ({ k, a: prev.get(k) ?? 0, b: cur.get(k) ?? 0 })).filter(r => r.a > 0).map(r => ({ ...r, g: r.b / r.a - 1 })).sort((x, y) => y.g - x.g);
+  if (rows.length < 2) return null;
+  const f = (x: number) => fmt(c.model, ref(c, m), x);
+  const period = full ? `${end.y} against ${end.y - 1}` : `1 January to ${end.d} ${MONTHS[end.m - 1]} ${end.y} against the same days of ${end.y - 1}`;
+  const totA = rows.reduce((s, r) => s + r.a, 0), totB = rows.reduce((s, r) => s + r.b, 0);
+  const slow = /slowest|least/i.test(q);
+  const lead = slow ? rows[rows.length - 1] : rows[0];
+  const up = rows.filter(r => r.g > 0).length;
+  return reply(`${lead.k} is growing ${slow ? 'slowest' : 'fastest'} by ${dim.name}: ${f(lead.a)} to ${f(lead.b)} (${change(lead.a, lead.b)}), comparing ${period}.`, [
+    rows.length <= 12 ? `All ${dim.name} values: ${list(rows.map(r => `${r.k} ${change(r.a, r.b)}`))}.` : `Fastest: ${list(rows.slice(0, 5).map(r => `${r.k} ${change(r.a, r.b)}`))}. Slowest: ${list(rows.slice(-3).map(r => `${r.k} ${change(r.a, r.b)}`))}.`,
+    `Overall ${m.name} went from ${f(totA)} to ${f(totB)} (${change(totA, totB)}); ${up} of ${rows.length} grew.`,
+    full ? '' : `${end.y} is not finished in the data, so both years are cut at the same day to keep the comparison fair.`,
+  ], { type: 'column', category: [{ table: c.id, column: dim.name }], values: [ref(c, m)], filters: [], format: { showLegend: true }, title: `${m.name} by ${dim.name}`, sort: { by: 'value', dir: 'desc' } });
+}
+
+// ── late shipping ────────────────────────────────────────────────────────
+
+const LATE = /\b(?:late|delayed|overdue|on[\s-]?time|behind\s+schedule)\b.*\b(?:orders?|shipments?|deliver(?:y|ies)|shipped|shipping)\b|\b(?:orders?|shipments?|deliver(?:y|ies)|shipped|shipping)\b.*\b(?:late|delayed|overdue|on[\s-]?time)\b/i;
+
+function late(c: Ctx, q: string): Reply | null {
+  // a share, a split or a comparison of late deliveries is the analyst's (it knows scheduled days)
+  if (!LATE.test(q) || /\b(?:by|per|across|%|percent(?:age)?|rate|share|compare|comparison|vs|versus|mode|modes|market|problem|why)\b|%/i.test(q)) return null;
+  if (c.prof.columns.some(col => /schedul|promis|expected|target|sla\b|due/i.test(col.name))) return null;
+  // a column that already says late or on time is the usual reading's job
+  if (c.prof.columns.some(col => /late|delay|on[\s_-]?time|status/i.test(col.name)) || c.prof.dueDates.length) return null;
+  const ds = c.ds;
+  const order = c.prof.dates.find(x => /order|placed|created|purchase/i.test(x.name)) ?? c.prof.dates[0];
+  const ship = c.prof.dates.find(x => x !== order && /ship|deliver|dispatch|sent/i.test(x.name));
+  if (!order || !ship) return null;
+  const days: number[] = [];
+  for (let i = 0; i < ds.rowCount; i++) { const a = num(ds.cols[order.index][i]), b = num(ds.cols[ship.index][i]); if (Number.isFinite(a) && Number.isFinite(b)) days.push(Math.round(b - a)); }
+  if (days.length < 5) return null;
+  const s = [...days].sort((a, b) => a - b);
+  const med = quantile(s, 0.5), p90 = quantile(s, 0.9);
+  const cut = Math.max(med + 2, Math.ceil(p90));
+  const slow = days.filter(x => x > Math.ceil(p90)).length;
+  return reply(`The data has no promised or due date, so "late" cannot be judged exactly. Using the time from ${order.name} to ${ship.name} instead: half of the ${c.prof.subject.many} ship within ${med} day${med === 1 ? '' : 's'}, and ${slow.toLocaleString('en-US')} (${pct(slow / days.length)}) took more than ${Math.ceil(p90)} days, slower than 9 in 10.`, [
+    `The fastest took ${s[0]} days and the slowest ${s[s.length - 1]}.`,
+    s[0] < 0 ? `${days.filter(x => x < 0).length} have ${ship.name} before ${order.name}, which looks like a data error.` : '',
+    `To check against a promise, add a due date column, or ask "orders taking more than ${cut} days to ship".`,
+  ], undefined, 0.75);
+}
+
+/** The shape-of-the-numbers questions, or null to leave the question to the usual reading. */
+export function statsAnswer(asked: string, model: Model): Reply | null {
+  const q = asked.trim();
+  if (!q || q.length > 200 || /\n/.test(q)) return null;
+  // "make a histogram of sales", "add a chart of growth by region": a visual to build, not a question about the shape
+  if (/^\s*(?:please\s+)?(?:make|create|build|add|draw|insert|plot|design)\b|\b(?:chart|graph|visual|dashboard|page|report)\b/i.test(q)) return null;
+  const c = context(model, q);
+  if (!c) return null;
+  try {
+    return topShare(c, q) ?? pareto(c, q) ?? outliers(c, q) ?? distribution(c, q) ?? seasonality(c, q) ?? weekend(c, q) ?? growthBy(c, q) ?? late(c, q);
+  } catch {
+    return null;
+  }
+}

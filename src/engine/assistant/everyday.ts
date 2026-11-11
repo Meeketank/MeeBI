@@ -20,11 +20,11 @@ const num = (w: string) => (/^\d+$/.test(w) ? +w : WORD_NUM[w.toLowerCase()] ?? 
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const iso = (serial: number) => { const p = serialToParts(serial); return `${p.y}-${String(p.m).padStart(2, '0')}-${String(p.d).padStart(2, '0')}`; };
 
-interface Facts { latest?: { y: number; m: number; d: number; serial: number }; amount?: string; rows?: string; names: string[]; values: { col: string; value: string }[] }
+interface Facts { latest?: { y: number; m: number; d: number; serial: number }; amount?: string; rows?: string; names: string[]; values: { col: string; value: string }[]; flags: string[] }
 
 function factsOf(model: Model): Facts {
   const p = mainProfile(model);
-  const out: Facts = { names: [], values: [] };
+  const out: Facts = { names: [], values: [], flags: [] };
   if (!p) return out;
   const d = p.trendDate ?? p.dates[0];
   const span = d ? dateSpan(model, { table: p.table.id, column: d.name }) : null;
@@ -45,6 +45,8 @@ function factsOf(model: Model): Facts {
         // the values a sentence can't find by its words alone: "Customer 5", "New York", "O-1024"
         if (/\s|\d/.test(v.trim()) && v.length <= 60) out.values.push({ col: h, value: v.trim() });
       }
+      // a Yes/No column (Overtime, Remote, Married): "people working overtime" means Yes in it
+      if (seen.size === 2 && [...seen].every(v => /^(?:yes|no)$/i.test(v.trim()))) out.flags.push(h);
     });
   }
   out.values.sort((a, b) => b.value.length - a.value.length);
@@ -54,6 +56,28 @@ function factsOf(model: Model): Facts {
 const hasName = (f: Facts, re: RegExp) => f.names.some(n => re.test(n));
 
 /** The sentence rewritten into a form Ask reads well. Quoted text and [references] are left alone. */
+/** Common Hindi words typed in English letters, turned into the English Ask reads. */
+function hinglish(q: string): string {
+  return q
+    .replace(/\b([a-z][a-z -]*?)\s+ke\s+(?:hisaab|hisab|anusaar|anusar)\s+se\b/gi, 'by $1')
+    .replace(/\b(?:ne\s+)?(?:company|job|naukri|kaam)\s+(?:chh?od|chh?odi|chh?oda|chh?ode|chh?odh?(?:i|a|e)?)(?:\s+(?:di|diya|diye|dia|hai|hain|thi|tha))*\b/gi, ' left ')
+    .replace(/\b(?:ne\s+)?(?:chh?od(?:i|a|e)?|chh?odh(?:i|a|e)?)\s+(?:di|diya|diye|dia)\b/gi, ' left ')
+    .replace(/\b(?:har|pratyek)\s+([a-z]+)\b/gi, 'each $1')
+    .replace(/\bpichh?le\s+(?:saal|varsh|year)\b/gi, 'last year').replace(/\bis\s+saal\b/gi, 'this year')
+    .replace(/\bpichh?le\s+(?:mahine|month)\b/gi, 'last month').replace(/\bis\s+mahine\b/gi, 'this month')
+    .replace(/\bsaal\b/gi, 'year').replace(/\bmahin[ae]\b/gi, 'month')
+    .replace(/\bsabse\s+(?:zyada|jyada|jada|adhik|badh?a|bade|badi|upar)\b/gi, 'highest').replace(/\bsabse\s+(?:kam|chhota|chota|niche)\b/gi, 'lowest')
+    .replace(/\b(?:kaun\s*s[aei]|kon\s*s[aei]|konsa|kaunsa|kaunse|konse|kis)\b/gi, 'which')
+    // "orders kitne hai" (the noun first, as in Hindi) and "kitne orders hai"
+    .replace(/\b([a-z]+)\s+kitn[ei]\b/gi, 'how many $1').replace(/\bkitn[ei]\b/gi, 'how many')
+    .replace(/\b([a-z]+)\s+kitna\b/gi, 'how much $1').replace(/\bkitna\b/gi, 'how much')
+    .replace(/\b(?:batao|bataiye|bataye|dikhao|dikhaiye|do|dijiye)\s*([?.!\s]*)$/gi, '$1').replace(/^\s*(?:batao|bataiye|dikhao|dikhaiye)\b/gi, ' show')
+    .replace(/\b(?:wala|wali|wale)\b/gi, ' ')
+    .replace(/\b(?:mein|me|main)\b(?=\s*[?.!]*\s*$)/gi, ' ').replace(/\b(?:mein|me)\b/gi, 'in')
+    .replace(/\b(?:kya|hai|hain|he|tha|the|thi)\b(?=\s*[?.!]*\s*$)/gi, ' ').replace(/^\s*kya\b/gi, ' ')
+    .replace(/\s+/g, ' ');
+}
+
 export function rephrase(asked: string, model: Model): string {
   // a brief or a list on several lines is read as written, line by line, elsewhere
   if (/\n/.test(asked.trim()) || asked.length > 300) return asked;
@@ -62,6 +86,22 @@ export function rephrase(asked: string, model: Model): string {
   const parts: string[] = [];
   q = q.replace(/"[^"]*"|\[[^\]]*\]/g, m => { parts.push(m); return `\u0000${parts.length - 1}\u0000`; });
 
+  // Hinglish, as people type it: "orders kitne hai", "sabse zyada sales kis region me", "region ke hisaab se sales"
+  if (/\b(?:kitn[aei]|sabse|batao|bataiye|bataye|dikhao|dikhaiye|kaun\s*s[aei]|kon\s*s[aei]|konsa|kaunsa|kis|hisaab|hisab|wala|wali|wale|mein|me|hai|hain|kya|kitne|chh?odi|chh?oda)\b/i.test(q)
+    && /\b(?:kitn[aei]|sabse|batao|bataiye|bataye|dikhao|dikhaiye|kaun\s*s[aei]|kon\s*s[aei]|konsa|kaunsa|kis|hisaab|hisab|hai|hain|chh?odi|chh?oda|chh?odh?i)\b/i.test(q)) q = hinglish(q);
+  // "the happiest employees", "most satisfied customers": the satisfaction (or engagement) score, averaged
+  const sat = f.names.find(n => /satisf|happi|engagement|morale|\bnps\b|csat|wellbeing|well-being/i.test(n));
+  if (sat) q = q.replace(/\b(?:the\s+)?(happiest|most\s+(?:satisfied|happy|engaged|content)|unhappiest|least\s+(?:satisfied|happy|engaged)|most\s+(?:unhappy|dissatisfied))\s+([a-z]+)\b/gi, (_m, w: string) => `${/unhapp|least|dissatisf/i.test(w) ? 'lowest' : 'highest'} average ${sat}`);
+  // "people working overtime", "staff on remote": a Yes/No column named after the words
+  for (const flag of f.flags) {
+    const name = esc(flag.toLowerCase()).replace(/\s+/g, '\\s*');
+    q = q.replace(new RegExp(`\\b(?:who\\s+(?:do|does|did|work|works|have|has)\\s+|working\\s+|doing\\s+|on\\s+|with\\s+|having\\s+)(?:an?\\s+)?${name}\\b`, 'gi'), ` where ${flag} is Yes `)
+      .replace(new RegExp(`\\b(?:who\\s+(?:do|does|did)\\s+not\\s+(?:work\\s+|do\\s+|have\\s+)?|not\\s+(?:working|doing)\\s+|without\\s+(?:an?\\s+)?|with\\s+no\\s+)${name}\\b`, 'gi'), ` where ${flag} is No `);
+  }
+  // "attrition rate for people where Overtime is Yes": the people are the rows, not a split by name
+  q = q.replace(/\b(?:for|of|among|amongst)\s+(?:the\s+|all\s+)?(?:people|persons|employees|staff|workers|those|ones)\s+(?=where\b)/gi, ' ');
+  // short forms people type for well-known measures
+  q = q.replace(/\baov\b/gi, 'average order value').replace(/\bprofit\s+(?:ratio|rate)\b/gi, 'profit margin').replace(/\bgp\s*%/gi, 'profit margin');
   // "region wise", "month-wise", "yearwise": by region, by month, by year
   q = q.replace(/\b(day|date|week|month|quarter|year)[- ]?wise\b/gi, 'by $1');
   // "sale" on its own is "sales", "qty" is quantity
@@ -90,7 +130,7 @@ export function rephrase(asked: string, model: Model): string {
     q = q.replace(re, (_, verb, _n, v) => (/show|list|give/i.test(verb ?? '') ? ` list ${f.rows} where ${f.amount} is over ${v} ` : ` how many ${f.rows} have ${f.amount} over ${v} `));
   }
   // "top product in each region", "best customer for every category": ranked within each group
-  q = q.replace(/\b(?:the\s+)?(?:top|best|highest|biggest|leading|best[- ]selling|number\s+one)\s+(?:selling\s+)?([a-z]+?)s?\s+(?:by\s+([a-z ]+?)\s+)?(?:in|for|of|within|per|across|by)\s+(?:each|every|all)\s+([a-z]+?)s?\b/i,
+  q = q.replace(/\b(?:the\s+)?(?:top|best|highest|biggest|leading|best[- ]selling|number\s+one)\s+(?:selling\s+)?([a-z]+?)s?\s+(?:by\s+([a-z ]+?)\s+)?(?:(?:in|for|of|within|per|across|by)\s+)?(?:each|every|all)\s+([a-z]+?)s?\b/i,
     (_, item, by, group) => `rank ${item}s ${by ? `by ${by} ` : f.amount ? `by ${f.amount} ` : ''}within each ${group}`);
   // "this year vs last year", "this month vs last month": the latest year (month) of the data and the one before
   if (f.latest) {

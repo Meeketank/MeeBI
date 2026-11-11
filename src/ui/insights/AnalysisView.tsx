@@ -12,6 +12,7 @@ import { Btn, cx } from '../common';
 import { fmt } from '../../engine/format';
 import { analyze, type Analysis, type Lacking, type Proof, type ResultTable } from '../../engine/analyst';
 import type { Raw, Table, Visual } from '../../engine/types';
+import { maxOf, minOf } from '../../engine/safeMath';
 
 const SHOW_ROWS = 12;
 
@@ -277,7 +278,7 @@ function HeatGrid({ t }: { t: ResultTable }) {
   const cols = [c.value, ...(c.also ?? [])];
   const rows = t.rows.slice(0, 25);
   const vals = rows.flatMap(r => cols.map(k => r[k])).filter((v): v is number => typeof v === 'number' && isFinite(v));
-  const lo = Math.min(...vals), hi = Math.max(...vals);
+  const lo = minOf(vals), hi = maxOf(vals);
   const signed = lo < 0 && hi > 0;
   const shade = (v: unknown) => {
     if (typeof v !== 'number' || !isFinite(v)) return 'transparent';

@@ -265,7 +265,7 @@ export function fixTwoDigitCenturies(rows: Raw[][], textAt: (r: number, c: numbe
     }
     if (!low || !high) continue;
     const ys = hits.map(r => serialToParts(rows[r][c] as number).y);
-    const span = (xs: number[]) => Math.max(...xs) - Math.min(...xs);
+    const span = (xs: number[]) => { let lo = Infinity, hi = -Infinity; for (const x of xs) { if (x < lo) lo = x; if (x > hi) hi = x; } return hi - lo; };
     const later = ys.map(y => (y >= 1930 && y < 2000 ? y + 100 : y));
     const earlier = ys.map(y => (y >= 2000 && y < 2030 ? y - 100 : y));
     const now = span(ys), a = span(later), b = span(earlier);

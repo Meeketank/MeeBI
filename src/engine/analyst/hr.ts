@@ -168,7 +168,8 @@ export function attritionRisk(f: Frame, q: string): Analysis | Lacking {
       const avg = (st + en) / 2;
       return [String(yr), st, yv.joined.get(yr)!, lf, en, pctCell(avg ? lf / avg : NaN)];
     }).filter(r => (r[1] as number) + (r[2] as number) > 0);
-    if (rows.length >= 2) {
+    // with no leaving date, nobody can be placed in a year of leaving: a table of 0% would mislead
+    if (rows.length >= 2 && rows.some(r => (r[3] as number) > 0)) {
       a.tables.push({ title: 'Attrition by year', headers: ['Year', 'Headcount at start', 'Joined', 'Left', 'Headcount at end', 'Attrition rate'], rows, formats: [undefined, '#,##0', '#,##0', '#,##0', '#,##0', '0.0%'], chart: { label: 0, value: 5, type: 'line', also: [] } });
       const rated = rows.filter(r => typeof r[5] === 'number' && (r[1] as number) >= 5);
       if (rated.length >= 2) {
@@ -431,8 +432,21 @@ export function payEquity(f: Frame, q: string): Analysis | Lacking {
       X.push([gt[i] === other.label ? 1 : 0, ...(pn ? [pn[i]] : []), ...(tn ? [tn[i]] : []), ...lvlKeys.map(k => (lvl![i] === k ? 1 : 0))]);
       Y.push(Math.log(pv[i]));
     }
-    const b = X.length > 30 ? ols(X, Y) : null;
-    if (b) {
+    // when the controls already pin down the group (each rating held by one gender only, say), the
+    // two cannot be told apart and the fitted gap is noise: check that first
+    const tangled = (() => {
+      if (X.length <= 30 || X[0].length < 2) return false;
+      const g = X.map(r => r[0]), rest = X.map(r => r.slice(1));
+      const bg = ols(rest, g);
+      if (!bg) return true;
+      const gm = mean(g);
+      let ss = 0, sr = 0;
+      for (let i = 0; i < g.length; i++) { const fit = bg[0] + rest[i].reduce((t, v, k) => t + v * bg[k + 1], 0); sr += (g[i] - fit) ** 2; ss += (g[i] - gm) ** 2; }
+      return !ss || sr / ss < 0.01;
+    })();
+    if (tangled) a.gaps.push(`A like-for-like pay comparison is not possible: ${grp.name} lines up almost exactly with ${list([level?.name, perf?.name, ten?.name].filter(Boolean) as string[])}, so their effects cannot be separated.`);
+    const b = X.length > 30 && !tangled ? ols(X, Y) : null;
+    if (b && Number.isFinite(b[1])) {
       const adj = Math.exp(b[1]) - 1;
       const controls = [level?.name, perf?.name, ten?.name].filter(Boolean) as string[];
       a.findings.push(`Comparing like with like${controls.length ? ` (same ${list(controls)})` : ''}, ${other.label} are paid ${fmtPct(Math.abs(adj), 1)} ${adj < 0 ? 'less' : 'more'} than ${g0.label}. ${Math.abs(adj) < 0.02 ? 'That is within normal variation, so pay looks equitable once role and performance are counted.' : Math.abs(adj) < 0.05 ? 'That is a small gap worth watching.' : 'That gap is not explained by role or performance and should be reviewed.'}`);

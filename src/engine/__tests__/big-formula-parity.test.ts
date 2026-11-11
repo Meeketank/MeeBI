@@ -27,6 +27,8 @@ const FORMULAS = [
   // arithmetic and joining
   '=[Units]*[Price]', '=[Units]+[Price]-1', '=[Units]/4', '=[Units]^2', '=-[Units]^2', '=[Units]*10%', '=[Name]&" ("&[Region]&")"', '=[Units]&"/"&[Price]',
   '=[Region]&"-"', '=[Paid]&""',
+  // an empty cell multiplied is 0, as on a sheet
+  '=[Paid]*[Units]', '=[Paid]*2', '=-[Paid]',
   // comparisons, as Excel makes them: text without case
   '=[Region]="north"', '=[Region]<>"North"', '=[Units]>5', '=[Units]<=0', '=[Region]=""', '=[Note]<>""', '=[Name]>"C"',
   // logic

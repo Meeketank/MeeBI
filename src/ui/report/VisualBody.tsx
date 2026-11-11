@@ -29,6 +29,7 @@ import { shapePath, sparkGeometry } from '../../engine/objects';
 import { addAnomalies, applyAnalytics, addTrendAndForecast, clusterLabels } from './analytics';
 import { useBigVisualQuery, useBigTotals } from './bigVisual';
 import { bigColumnTotals, bigTotalsVersion } from '../../engine/bigStats';
+import { maxOf, minOf } from '../../engine/safeMath';
 
 const coarsePointer = () => { try { return !!window.matchMedia?.('(pointer: coarse)').matches; } catch { return false; } };
 
@@ -1058,7 +1059,7 @@ function squarify(values: number[], x: number, y: number, w: number, h: number):
   const scale = (w * h) / total;
   let rx = x, ry = y, rw = w, rh = h;
   const worst = (row: number[], side: number) => {
-    const s = row.reduce((a, b) => a + b, 0), mx = Math.max(...row), mn = Math.min(...row);
+    const s = row.reduce((a, b) => a + b, 0), mx = maxOf(row), mn = minOf(row);
     return Math.max((side * side * mx) / (s * s), (s * s) / (side * side * mn));
   };
   let i = 0;
@@ -1225,7 +1226,7 @@ function Spark({ vals, kind, color, bad }: { vals: (number | null)[]; kind: 'lin
 /** Trend and ratio lines of a scatter chart, as two-point line datasets. */
 function scatterExtras(v: Visual, pts: { x: number; y: number }[]): { lines: { label: string; pts: { x: number; y: number }[]; color: string; dash?: number[] }[] } | null {
   if (pts.length < 2 || (!v.format.trend && !v.format.ratioLine)) return null;
-  const xs = pts.map(p => p.x), lo = Math.min(...xs), hi = Math.max(...xs);
+  const xs = pts.map(p => p.x), lo = minOf(xs), hi = maxOf(xs);
   const lines: { label: string; pts: { x: number; y: number }[]; color: string; dash?: number[] }[] = [];
   if (v.format.trend) {
     const n = pts.length, mx = xs.reduce((a, b) => a + b, 0) / n, my = pts.reduce((a, p) => a + p.y, 0) / n;
@@ -1513,8 +1514,8 @@ function KpiVisual({ v, res, fmt, label, targetLabel, filters = [] }: { v: Visua
   const ys = pts.map(r => r.values[0] as number);
   const ts = hasTarget ? pts.map(r => (typeof r.values[1] === 'number' ? (r.values[1] as number) : null)) : [];
   const all = [...ys, ...ts.filter((t): t is number => t !== null)];
-  const lo = all.length ? Math.min(...all) : 0;
-  const hi = all.length ? Math.max(...all) : 0;
+  const lo = all.length ? minOf(all) : 0;
+  const hi = all.length ? maxOf(all) : 0;
   const X = (i: number) => (ys.length < 2 ? sw / 2 : 4 + (i / (ys.length - 1)) * (sw - 8));
   const Y = (y: number) => (hi === lo ? sh / 2 : 4 + (1 - (y - lo) / (hi - lo || 1)) * (sh - 8));
   const line = ys.map((y, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)},${Y(y).toFixed(1)}`).join('');

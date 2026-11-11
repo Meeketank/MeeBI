@@ -57,8 +57,8 @@ describe('formula columns on big tables', () => {
   const sql = (f: string) => { const r = formulaToSql(f, cols); if ('error' in r) throw new Error(r.error); return r.sql; };
   // what each formula gives is checked on DuckDB itself in big-formula-parity.test.ts
   it('reads columns in brackets and Excel operators', () => {
-    expect(sql('=[Units]*[Price]')).toBe('("Units" * "Price")');
-    expect(sql('=[Units]^2/10%')).toBe('(CAST(pow("Units", 2) AS DOUBLE) / NULLIF((10 / 100.0), 0))');
+    expect(sql('=[Units]*[Price]')).toBe('(coalesce("Units", 0) * coalesce("Price", 0))');
+    expect(sql('=[Units]^2/10%')).toBe('(CAST(pow(coalesce("Units", 0), 2) AS DOUBLE) / NULLIF((10 / 100.0), 0))');
     expect(sql('=[@Region]&" - "&[Units]')).toContain("' - '");
   });
   it('turns Excel functions into DuckDB ones', () => {
@@ -76,9 +76,9 @@ describe('formula columns on big tables', () => {
       { id: '2', op: 'renameColumn', from: 'Units', to: 'Qty' },
     ];
     expect(formulaColumns(edits, cols).get('Total')).toEqual({ formula: '=[Qty]*[Price]', refs: ['Qty', 'Price'], type: 'DOUBLE' });
-    expect(recalcSql('sales', edits, cols, 7, 'Qty')).toEqual(['UPDATE "sales" SET "Total" = TRY_CAST(("Qty" * "Price") AS DOUBLE) WHERE __rid = 7']);
+    expect(recalcSql('sales', edits, cols, 7, 'Qty')).toEqual(['UPDATE "sales" SET "Total" = TRY_CAST((coalesce("Qty", 0) * coalesce("Price", 0)) AS DOUBLE) WHERE __rid = 7']);
     expect(recalcSql('sales', edits, cols, 7, 'Region')).toEqual([]);
-    expect(editSql('sales', edits[0], cols)).toEqual(['ALTER TABLE "sales" ADD COLUMN "Total" DOUBLE', 'UPDATE "sales" SET "Total" = TRY_CAST(("Units" * "Price") AS DOUBLE)']);
+    expect(editSql('sales', edits[0], cols)).toEqual(['ALTER TABLE "sales" ADD COLUMN "Total" DOUBLE', 'UPDATE "sales" SET "Total" = TRY_CAST((coalesce("Units", 0) * coalesce("Price", 0)) AS DOUBLE)']);
     expect(formulaColumns([...edits, { id: '3', op: 'dropColumn', name: 'Price' }], cols).size).toBe(0);
   });
 });

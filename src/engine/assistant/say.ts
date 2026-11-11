@@ -103,7 +103,8 @@ export function labelOf(model: Model, f: FieldRef): string {
 /** What rows an answer covers, as words: "for Pune", "in 2024", "excluding QE++", "where Bill Rate is above 50". */
 export function sayScope(scope: string[]): string {
   if (!scope.length) return '';
-  const parts = scope.map(s => (/^(in|for|with|where) /.test(s) ? s : /^not /.test(s) ? `excluding ${s.slice(4)}` : `for ${s}`));
+  // the same condition read twice (as a value and as a sentence condition) is said once
+  const parts = [...new Set(scope.map(s => (/^(in|for|with|where) /.test(s) ? s : /^not /.test(s) ? `excluding ${s.slice(4)}` : `for ${s}`)))];
   // "where Skills includes Java and Selenium", not "where Skills includes Java, and Skills includes Selenium"
   const merged: string[] = [];
   for (const x of parts) {

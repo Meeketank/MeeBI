@@ -438,7 +438,8 @@ export class CalcEngine {
 
   private dependentsOfKey(f: FKey): FKey[] {
     const out: FKey[] = [];
-    out.push(...this.readersOf(f));
+    // one by one: a cell read by a few hundred thousand formulas would overflow a spread
+    for (const x of this.readersOf(f)) out.push(x);
     const [sid, k] = splitFk(f);
     const r = KR(k), c = KC(k);
     for (const [dep, list] of this.rangeDeps) {
@@ -491,7 +492,7 @@ export class CalcEngine {
       if (dirty.has(f)) return;
       dirty.add(f);
       queue.push(f);
-      queue.push(...this.clearFormula(f));
+      for (const x of this.clearFormula(f)) queue.push(x);
     };
     for (const f of changedCells) { if (this.values.has(f) || this.deps.has(f) || this.spills.has(f)) markDirty(f); }
     for (const f of extraDirty) markDirty(f);
