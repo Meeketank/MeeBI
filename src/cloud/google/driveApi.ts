@@ -25,6 +25,10 @@ export interface DriveFileMeta {
   webViewLink?: string;
   /** MeeBI's own small notes on the file (who has it open), private to this app */
   appProperties?: Record<string, string>;
+  /** shared with anyone besides its owner */
+  shared?: boolean;
+  /** who owns it, when that is not the person signed in */
+  ownerName?: string;
 }
 
 export type DriveRole = 'reader' | 'writer' | 'commenter' | 'owner' | 'organizer' | 'fileOrganizer';
@@ -42,6 +46,7 @@ interface RawFile {
   id: string; name: string; mimeType?: string; version?: string; modifiedTime?: string; headRevisionId?: string; md5Checksum?: string; size?: string;
   ownedByMe?: boolean; webViewLink?: string; appProperties?: Record<string, string>; capabilities?: { canEdit?: boolean; canShare?: boolean };
   lastModifyingUser?: { displayName?: string; emailAddress?: string; me?: boolean };
+  shared?: boolean; owners?: { displayName?: string; emailAddress?: string; me?: boolean }[];
 }
 
 export function toMeta(f: RawFile): DriveFileMeta {
@@ -50,6 +55,8 @@ export function toMeta(f: RawFile): DriveFileMeta {
     md5Checksum: f.md5Checksum, size: f.size, ownedByMe: f.ownedByMe, webViewLink: f.webViewLink, appProperties: f.appProperties,
     canEdit: f.capabilities?.canEdit ?? false, canShare: f.capabilities?.canShare ?? false,
     lastModifiedBy: f.lastModifyingUser ? { name: f.lastModifyingUser.displayName, email: f.lastModifyingUser.emailAddress, me: f.lastModifyingUser.me } : undefined,
+    ...(f.shared !== undefined ? { shared: f.shared } : {}),
+    ...(f.owners?.length && !f.owners[0].me ? { ownerName: f.owners[0].displayName || f.owners[0].emailAddress } : {}),
   };
 }
 
@@ -72,6 +79,13 @@ export async function driveError(res: Response): Promise<DriveApiError> {
   return new DriveApiError('bad_request', `Google Drive refused the request${detail ? `: ${detail}` : ''}.`, s, reason);
 }
 
+/** Can MeeBI open this Drive file? Its own MIME type, or a workbook's file name (an uploaded copy). */
+export const isMeebiFile = (f: { name: string; mimeType?: string }) =>
+  f.mimeType === MEEBI_MIME || (!f.mimeType?.startsWith('application/vnd.google-apps.') && /\.(meebi|tank)$/i.test(f.name));
+
+/** At most this many files are listed on the start screen (newest first). */
+export const LIST_LIMIT = 500;
+
 export type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
 export function createDriveApi(token: () => string, fetchFn: Fetch = (i, o) => fetch(i, o)) {
@@ -92,6 +106,27 @@ export function createDriveApi(token: () => string, fetchFn: Fetch = (i, o) => f
     async meta(id: string): Promise<DriveFileMeta> {
       const res = await call(`${API}/files/${encodeURIComponent(id)}?${q({ fields: FIELDS })}`);
       return toMeta(await res.json() as RawFile);
+    },
+    /**
+     * Every MeeBI workbook in the person's Drive that MeeBI may see, newest first. Under the
+     * drive.file permission that is each file MeeBI created, and each one opened with MeeBI before
+     * (including files others shared), on any device or browser signed in to the same account.
+     */
+    async listWorkbooks(limit = LIST_LIMIT): Promise<DriveFileMeta[]> {
+      const out: DriveFileMeta[] = [];
+      let pageToken: string | undefined;
+      do {
+        const res = await call(`${API}/files?${q({
+          q: "trashed = false and mimeType != 'application/vnd.google-apps.folder'",
+          orderBy: 'modifiedTime desc', pageSize: '200', includeItemsFromAllDrives: 'true', spaces: 'drive',
+          fields: `nextPageToken,files(${FIELDS},shared,owners(displayName,emailAddress,me))`,
+          ...(pageToken ? { pageToken } : {}),
+        })}`);
+        const body = await res.json() as { files?: RawFile[]; nextPageToken?: string };
+        for (const f of body.files ?? []) if (isMeebiFile(f)) out.push(toMeta(f));
+        pageToken = body.nextPageToken;
+      } while (pageToken && out.length < limit);
+      return out.slice(0, limit);
     },
     async download(id: string): Promise<Blob> {
       const res = await call(`${API}/files/${encodeURIComponent(id)}?${q({ alt: 'media' })}`);

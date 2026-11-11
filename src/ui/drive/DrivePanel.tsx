@@ -1,19 +1,22 @@
-// Google Drive and "Collab and work" on screen: the card in the start screen's files area, the
-// status chip in the workbook bar, the sharing dialog and the "changed on Drive" choice. None of it
-// renders in the desktop app, where Google sign-in is not available.
+// Google Drive and "Collab and work" on screen: the card in the start screen's files area with the
+// list of every MeeBI workbook in the signed-in Drive, the status chip in the workbook bar, the
+// sharing dialog and the "changed on Drive" choice. The same pieces show in the desktop app when it
+// was built with its own Google client (sign-in then opens the web browser once).
 
 import { useEffect, useState, type ReactNode } from 'react';
-import { Cloud, CloudOff, UploadCloud, Users, UserPlus, LogOut, RefreshCw, Copy, ExternalLink, Loader2, Eye, Pencil, Trash2, AlertCircle, FolderOpen, Lock } from 'lucide-react';
+import { Cloud, CloudOff, UploadCloud, Users, UserPlus, LogOut, RefreshCw, Copy, ExternalLink, Loader2, Eye, Pencil, Trash2, AlertCircle, FolderOpen, Lock, FileSpreadsheet, Search } from 'lucide-react';
 import { Btn, Modal, cx } from '../common';
 import { useStore } from '../../store/store';
 import {
   useDrive, connectDrive, disconnectDrive, openFromDrive, saveToDrive, saveAsNewOnDrive, resolveConflict, setLiveSync,
   openCollab, shareWith, changeRole, removeAccess, inviteLink, dismissInvite, hasUnsyncedEdits, relinkAvailable, dismissRevoked, accessRevokedMessage, type DriveState,
+  refreshDriveFiles, openDriveFile,
 } from '../../store/drive';
+import { activePeople, presenceKey } from '../../cloud/google/sync';
 import { driveAvailable } from '../../cloud/google/config';
 import { registerCloudService } from '../../cloud/services';
 import { isDesktop } from '../../desktop';
-import { looksLikeEmail, type DrivePermission } from '../../cloud/google/driveApi';
+import { looksLikeEmail, type DrivePermission, type DriveFileMeta } from '../../cloud/google/driveApi';
 
 const GoogleMark = () => (
   <svg aria-hidden viewBox="0 0 24 24" className="h-4 w-4"><path fill="#4285F4" d="M22.6 12.2c0-.8-.1-1.5-.2-2.2H12v4.2h6a5.1 5.1 0 0 1-2.2 3.4v2.8h3.6c2-1.9 3.2-4.7 3.2-8.2z" /><path fill="#34A853" d="M12 23c3 0 5.5-1 7.4-2.7l-3.6-2.8c-1 .7-2.3 1.1-3.8 1.1-2.9 0-5.4-2-6.3-4.6H2v2.9A11 11 0 0 0 12 23z" /><path fill="#FBBC05" d="M5.7 14c-.2-.7-.4-1.4-.4-2s.1-1.4.4-2V7.1H2A11 11 0 0 0 1 12c0 1.8.4 3.4 1.2 4.9L5.7 14z" /><path fill="#EA4335" d="M12 5.4c1.6 0 3.1.6 4.2 1.7l3.2-3.2A11 11 0 0 0 2 7.1L5.7 10C6.6 7.4 9 5.4 12 5.4z" /></svg>
@@ -42,13 +45,20 @@ export function DriveHomeCard() {
   const connected = d.status === 'connected';
   const working = d.status === 'connecting' || d.busy === 'opening';
   return (
+    <>
     <section aria-labelledby="drive-home-title" className="mt-6 grid gap-4 md:grid-cols-2">
       <div className="rounded-xl border border-slate-200 bg-white p-4">
         <div className="flex items-center justify-between gap-2">
           <h2 id="drive-home-title" className="flex items-center gap-2 text-sm font-semibold text-slate-800"><GoogleMark />Google Drive</h2>
           {connected && <Account d={d} />}
         </div>
-        <p className="mt-1 text-xs text-slate-500">Open and save .meebi workbooks in your Drive. MeeBI only sees files you pick or create with it. You stay signed in on this browser until you disconnect.</p>
+        <p className="mt-1 text-xs text-slate-500">
+          {connected
+            ? 'Your MeeBI workbooks in Drive are listed below and open with one click. Save on the website or in the desktop app, and the file is up to date on the other.'
+            : isDesktop()
+              ? 'Sign in once and every MeeBI workbook in your Drive is listed here, the same as on the website. Sign-in opens your web browser; MeeBI keeps it in Windows Credential Manager, so you are not asked again.'
+              : 'Sign in and every MeeBI workbook in your Drive is listed here, on every device. MeeBI only sees files you create or open with it. You stay signed in on this browser until you disconnect.'}
+        </p>
         <div className="mt-3 flex flex-wrap gap-2" aria-busy={working}>
           {!connected && (
             <Btn variant="primary" size="sm" onClick={() => { void connectDrive(); }} disabled={d.status === 'connecting'}>
@@ -59,7 +69,7 @@ export function DriveHomeCard() {
           {connected && (
             <>
               <Btn variant="primary" size="sm" onClick={() => { void openFromDrive(); }} disabled={working}>
-                {d.busy === 'opening' ? <Loader2 aria-hidden className="h-3.5 w-3.5 animate-spin" /> : <FolderOpen aria-hidden className="h-3.5 w-3.5" />}Open from Drive
+                {d.busy === 'opening' ? <Loader2 aria-hidden className="h-3.5 w-3.5 animate-spin" /> : <FolderOpen aria-hidden className="h-3.5 w-3.5" />}Browse Drive…
               </Btn>
               <Btn size="sm" onClick={() => { void disconnectDrive(); }}><LogOut aria-hidden className="h-3.5 w-3.5" />Disconnect</Btn>
             </>
@@ -89,6 +99,124 @@ export function DriveHomeCard() {
         )}
       </div>
     </section>
+    {connected && <DriveFilesList d={d} />}
+    </>
+  );
+}
+
+/** How long ago, in words ("just now", "5 min ago", "yesterday", then the date). */
+export function ago(iso: string | undefined, now = Date.now()): string {
+  if (!iso) return '';
+  const t = Date.parse(iso);
+  if (!Number.isFinite(t)) return '';
+  const s = Math.max(0, Math.round((now - t) / 1000));
+  if (s < 45) return 'just now';
+  const m = Math.round(s / 60);
+  if (m < 60) return `${m} min ago`;
+  const h = Math.round(m / 60);
+  if (h < 24) return `${h} hour${h === 1 ? '' : 's'} ago`;
+  const days = Math.round(h / 24);
+  if (days === 1) return 'yesterday';
+  if (days < 7) return `${days} days ago`;
+  return new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: new Date(t).getFullYear() === new Date(now).getFullYear() ? undefined : 'numeric' });
+}
+
+/** The start screen lists the Drive again this often while it shows (and whenever MeeBI comes back into view). */
+const LIST_REFRESH_MS = 15_000;
+
+/** Every MeeBI workbook in the signed-in Drive, newest first, with who changed it and who has it open. */
+function DriveFilesList({ d }: { d: DriveState }) {
+  const [query, setQuery] = useState('');
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    if (!d.filesAt && !d.filesLoading) void refreshDriveFiles();
+    const again = () => { if (document.visibilityState !== 'hidden') void refreshDriveFiles(); };
+    const t = setInterval(() => { again(); setTick(x => x + 1); }, LIST_REFRESH_MS);
+    window.addEventListener('focus', again);
+    document.addEventListener('visibilitychange', again);
+    return () => { clearInterval(t); window.removeEventListener('focus', again); document.removeEventListener('visibilitychange', again); };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const files = d.files ?? [];
+  const q = query.trim().toLowerCase();
+  const shown = q ? files.filter(f => f.name.toLowerCase().includes(q) || (f.ownerName ?? '').toLowerCase().includes(q) || (f.lastModifiedBy?.name ?? '').toLowerCase().includes(q)) : files;
+  const me = d.account?.email ? presenceKey(d.account.email) : undefined;
+  const opening = d.busy === 'opening';
+  return (
+    <section aria-labelledby="drive-files-title" className="mt-4">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <h2 id="drive-files-title" className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[.12em] text-slate-500">
+          <GoogleMark />In your Google Drive{d.files ? <span className="font-normal normal-case tracking-normal text-slate-400">({files.length})</span> : null}
+        </h2>
+        <div className="flex flex-wrap items-center gap-2">
+          {files.length > 5 && (
+            <label className="flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2 py-1 text-sm focus-within:border-blue-400">
+              <Search aria-hidden className="h-3.5 w-3.5 text-slate-400" />
+              <input aria-label="Search your Drive workbooks" className="w-40 bg-transparent outline-none" placeholder="Search Drive workbooks" value={query} onChange={e => setQuery(e.target.value)} />
+            </label>
+          )}
+          <button type="button" className="flex items-center gap-1 rounded-md px-2 py-1 text-sm text-slate-600 hover:bg-slate-100 disabled:opacity-60" onClick={() => { void refreshDriveFiles(); }} disabled={d.filesLoading} title={d.filesAt ? `Checked ${ago(new Date(d.filesAt).toISOString())}` : undefined}>
+            <RefreshCw aria-hidden className={cx('h-3.5 w-3.5', d.filesLoading && 'animate-spin motion-reduce:animate-none')} />Refresh
+          </button>
+        </div>
+      </div>
+      {d.filesError && <ErrorLine text={`Couldn't list your Drive workbooks: ${d.filesError}`} />}
+      {!d.files ? (
+        <div aria-busy className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
+          {[0, 1, 2].map(i => <div key={i} className="flex items-center gap-3 border-b border-slate-100 px-4 py-3 last:border-0"><span className="h-5 w-5 rounded bg-slate-100" /><span className="h-3 w-1/3 rounded bg-slate-100" /></div>)}
+          <span className="sr-only">Loading your Drive workbooks</span>
+        </div>
+      ) : files.length === 0 ? (
+        <p className="rounded-2xl border border-slate-200 bg-white px-4 py-6 text-center text-sm text-slate-500">
+          No MeeBI workbooks in your Drive yet. Open a workbook and use <b>File &gt; Save to Google Drive</b>: it shows up here, on the website and in the desktop app. A .meebi file you uploaded to Drive yourself appears once you open it with <b>Browse Drive</b>.
+        </p>
+      ) : shown.length === 0 ? (
+        <p className="rounded-2xl border border-slate-200 bg-white px-4 py-6 text-center text-sm text-slate-500">No Drive workbook matches &ldquo;{query}&rdquo;.</p>
+      ) : (
+        <ul className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-soft">
+          {shown.map(f => <DriveFileRow key={f.id} f={f} me={me} disabled={opening} />)}
+        </ul>
+      )}
+      <p role="status" className="sr-only">{d.filesLoading ? 'Checking Google Drive' : d.files ? `${files.length} workbooks in Google Drive` : ''}</p>
+    </section>
+  );
+}
+
+function DriveFileRow({ f, me, disabled }: { f: DriveFileMeta; me?: string; disabled?: boolean }) {
+  const here = activePeople(f.appProperties, me);
+  const by = f.lastModifiedBy?.me ? 'you' : f.lastModifiedBy?.name || f.lastModifiedBy?.email;
+  const bits = [
+    f.modifiedTime ? `Changed ${ago(f.modifiedTime)}${by ? ` by ${by}` : ''}` : '',
+    f.ownerName ? `Shared by ${f.ownerName}` : f.shared ? 'Shared' : '',
+    f.size ? `${Math.max(1, Math.round(Number(f.size) / 1024)).toLocaleString()} KB` : '',
+  ].filter(Boolean);
+  return (
+    <li className="group flex items-center gap-3 border-b border-slate-100 px-4 py-3 last:border-0 hover:bg-slate-50">
+      <FileSpreadsheet aria-hidden className="h-5 w-5 shrink-0 text-blue-600" />
+      <button type="button" disabled={disabled} className="min-w-0 flex-1 text-left disabled:cursor-wait" onClick={() => { void openDriveFile(f.id); }}>
+        <div className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-slate-800">
+          <span className="truncate">{f.name.replace(/\.meebi$/i, '')}</span>
+          {!f.canEdit && <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600"><Eye aria-hidden className="mr-0.5 inline h-3 w-3" />View only</span>}
+          {(f.shared || f.ownerName) && <Users aria-label="Shared" className="h-3.5 w-3.5 shrink-0 text-violet-500" />}
+        </div>
+        <div className="truncate text-xs text-slate-500">{bits.join(' · ')}</div>
+      </button>
+      {here.length > 0 && (
+        <span className="flex shrink-0 items-center gap-1.5 text-[11px] text-emerald-700" title={`Open now: ${here.map(p => p.name).join(', ')}`}>
+          <span className="flex -space-x-1">
+            {here.slice(0, 3).map(p => <span key={p.key} aria-hidden style={{ background: p.color }} className="flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-semibold text-white ring-2 ring-white">{p.name.slice(0, 1).toUpperCase()}</span>)}
+          </span>
+          <span className="hidden sm:inline">Open now</span>
+          <span className="sr-only">: {here.map(p => p.name).join(', ')}</span>
+        </span>
+      )}
+      {f.webViewLink && (
+        <a href={f.webViewLink} target="_blank" rel="noopener noreferrer" title="Show in Google Drive" aria-label={`Show ${f.name} in Google Drive`}
+          className="rounded p-1.5 text-slate-400 hover:bg-blue-50 hover:text-blue-600 focus:opacity-100 group-hover:opacity-100 md:opacity-0">
+          <ExternalLink className="h-4 w-4" />
+        </a>
+      )}
+    </li>
   );
 }
 
@@ -99,7 +227,7 @@ registerCloudService({
   icon: <GoogleMark />,
   available: driveAvailable,
   unavailableReason: isDesktop()
-    ? 'Google services work in MeeBI on the web. Google sign-in does not accept the desktop app yet.'
+    ? 'This copy of the desktop app was built without a Google client, so Google services work in MeeBI on the web. Install the latest MeeBI to use Drive here.'
     : 'Google services are not set up on this site (no Google client ID).',
   open: () => [
     { label: 'Open from Google Drive…', icon: <FolderOpen className="h-4 w-4" />, onClick: () => { void openFromDrive(); } },

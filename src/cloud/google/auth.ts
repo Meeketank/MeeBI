@@ -2,13 +2,19 @@
 // hour, and only for the Drive files MeeBI opens or creates) is kept in this browser's storage until
 // it runs out, so reloading the page or opening MeeBI again does not ask you to sign in again. It is
 // never written into a workbook file. Disconnecting revokes it and removes it.
+//
+// In the desktop app Google does not accept the app's window as a sign-in origin, so sign-in goes
+// through the person's own web browser instead (Google's flow for installed apps: a one-time code
+// sent back to MeeBI on this computer only, protected with PKCE). The long-lived sign-in it returns
+// stays inside the app, in Windows Credential Manager (encrypted by Windows for this user), and is
+// used to renew the hour-long token quietly: no window, no click. See src-tauri/src/google.rs.
 
 import { GIS_SRC, GOOGLE_SCOPES, readGoogleConfig } from './config';
 import { loadScript } from './loader';
 
 export const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
 
-export type AuthErrorKind = 'not_configured' | 'load_failed' | 'popup_blocked' | 'popup_closed' | 'access_denied' | 'scope_denied' | 'expired' | 'unknown';
+export type AuthErrorKind = 'not_configured' | 'load_failed' | 'popup_blocked' | 'popup_closed' | 'access_denied' | 'scope_denied' | 'expired' | 'timed_out' | 'offline' | 'unknown';
 
 const MESSAGES: Record<AuthErrorKind, string> = {
   not_configured: 'Google Drive is not set up on this site yet (no Google client ID).',
@@ -18,6 +24,8 @@ const MESSAGES: Record<AuthErrorKind, string> = {
   access_denied: 'You chose not to give MeeBI access to Google Drive. Nothing was connected.',
   scope_denied: 'MeeBI needs permission to see and save the Drive files you choose with it. Connect again and tick the Google Drive box.',
   expired: 'Your Google session has expired. Connect again to keep working with Drive.',
+  timed_out: "Google sign-in in your web browser wasn't finished in time. Try again, and finish signing in in the browser tab MeeBI opens.",
+  offline: "Couldn't reach Google. Check your connection and try again.",
   unknown: 'Google sign-in failed. Try again in a moment.',
 };
 
@@ -54,7 +62,39 @@ export interface Gis {
 
 export interface AccessToken { value: string; expiresAt: number; scope: string }
 
-export interface AuthDeps { clientId: () => string | undefined; loadGis: () => Promise<Gis>; now: () => number; store?: SessionStore }
+/**
+ * Google sign-in done by the desktop app itself (src-tauri/src/google.rs). Errors arrive as
+ * "kind: detail", where kind is one of the AuthErrorKind values.
+ */
+export interface NativeGoogle {
+  clientId: string;
+  /** Opens Google's sign-in in the web browser and waits for it to come back. */
+  signIn(loginHint?: string): Promise<TokenResponse>;
+  /** A fresh token from the sign-in kept by the app, or null when there is none (signed out). */
+  refresh(): Promise<TokenResponse | null>;
+  /** Revokes the kept sign-in with Google and removes it from the computer. */
+  signOut(): Promise<void>;
+}
+
+export interface AuthDeps {
+  clientId: () => string | undefined; loadGis: () => Promise<Gis>; now: () => number; store?: SessionStore;
+  /** the desktop app's own Google sign-in, when MeeBI runs there */
+  native?: () => NativeGoogle | null;
+}
+
+/** Reads the "kind: detail" errors of the desktop sign-in. */
+export function nativeAuthError(e: unknown): GoogleAuthError {
+  if (e instanceof GoogleAuthError) return e;
+  const text = String((e as Error)?.message ?? e);
+  const m = /^([a-z_]+):\s*(.*)$/s.exec(text);
+  const kind = m?.[1] as AuthErrorKind | undefined;
+  if (kind && kind in MESSAGES) return new GoogleAuthError(kind, m![2] || undefined);
+  return new GoogleAuthError('unknown', text);
+}
+
+/** The desktop app's Google sign-in, when MeeBI runs there and the app was built with it (see src/desktop.ts). */
+export const desktopGoogle = (): NativeGoogle | null =>
+  (typeof window !== 'undefined' ? (window as unknown as { meebiDesktop?: { google?: NativeGoogle } }).meebiDesktop?.google : undefined) ?? null;
 
 /** Where the session is kept between visits (localStorage on the website). */
 export interface SessionStore { read(): string | null; write(v: string | null): void }
@@ -78,6 +118,7 @@ const defaultDeps: AuthDeps = {
   },
   now: () => Date.now(),
   store: localSession,
+  native: desktopGoogle,
 };
 
 /** A token this close to expiry is treated as expired, so a save never starts with one about to lapse. */
@@ -94,6 +135,20 @@ export function createGoogleAuth(deps: AuthDeps = defaultDeps) {
   let waiting: { resolve: (t: AccessToken) => void; reject: (e: Error) => void } | null = null;
 
   const settle = (fn: (w: NonNullable<typeof waiting>) => void) => { const w = waiting; waiting = null; if (w) fn(w); };
+  const native = () => deps.native?.() ?? null;
+
+  /** Keeps a token Google handed over (already checked for the Drive permission). */
+  function accept(r: TokenResponse): AccessToken {
+    token = { value: r.access_token!, expiresAt: deps.now() + Number(r.expires_in ?? 3599) * 1000, scope: r.scope ?? '' };
+    writeSaved({ ...readSaved(), token });
+    return token;
+  }
+  /** The desktop app checks the scopes itself; this is a second look at what came back. */
+  function acceptNative(r: TokenResponse): AccessToken {
+    if (r.error || !r.access_token) throw authErrorFrom(r);
+    if (r.scope && !r.scope.split(' ').includes(DRIVE_SCOPE)) throw new GoogleAuthError('scope_denied');
+    return accept(r);
+  }
 
   async function ensureClient(): Promise<TokenClient> {
     if (client) return client;
@@ -109,9 +164,7 @@ export function createGoogleAuth(deps: AuthDeps = defaultDeps) {
       callback: r => {
         if (r.error || !r.access_token) { settle(w => w.reject(authErrorFrom(r))); return; }
         if (!gis!.accounts.oauth2.hasGrantedAllScopes(r, DRIVE_SCOPE)) { settle(w => w.reject(new GoogleAuthError('scope_denied'))); return; }
-        token = { value: r.access_token, expiresAt: deps.now() + Number(r.expires_in ?? 3599) * 1000, scope: r.scope ?? '' };
-        writeSaved({ ...readSaved(), token });
-        const t = token;
+        const t = accept(r);
         settle(w => w.resolve(t));
       },
       error_callback: e => settle(w => w.reject(authErrorFrom(e))),
@@ -122,6 +175,13 @@ export function createGoogleAuth(deps: AuthDeps = defaultDeps) {
   return {
     /** Opens Google's consent window. Call it from a click so the browser allows the pop-up. */
     async connect(opts: { prompt?: '' | 'consent' | 'select_account'; loginHint?: string } = {}): Promise<AccessToken> {
+      const n = native();
+      if (n) {
+        // a kept sign-in renews without opening the browser at all
+        if (await this.renew().catch(() => false)) return token!;
+        try { return acceptNative(await n.signIn(opts.loginHint)); }
+        catch (e) { throw nativeAuthError(e); }
+      }
       const c = await ensureClient();
       if (waiting) waiting.reject(new GoogleAuthError('popup_closed'));
       return new Promise<AccessToken>((resolve, reject) => {
@@ -137,6 +197,21 @@ export function createGoogleAuth(deps: AuthDeps = defaultDeps) {
       return token.value;
     },
     hasToken(): boolean { return !!token && token.expiresAt - EARLY_MS > deps.now(); },
+    /** True where a run-out token can be renewed with no click at all (the desktop app). */
+    canRenewQuietly(): boolean { return !!native(); },
+    /**
+     * Renews the token with no window and no click (desktop app only). False when there is no kept
+     * sign-in; throws when Google could not be reached.
+     */
+    async renew(): Promise<boolean> {
+      const n = native();
+      if (!n) return false;
+      let r: TokenResponse | null;
+      try { r = await n.refresh(); } catch (e) { throw nativeAuthError(e); }
+      if (!r) return false;
+      acceptNative(r);
+      return true;
+    },
     /** Forget the token (Drive answered 401, for example). Who was signed in is still remembered, to sign in again quietly. */
     drop() { token = null; const p = readSaved(); delete p.token; writeSaved(p); },
     /** The account signed in on an earlier visit (kept so it can sign in again without asking which account). */
@@ -149,6 +224,8 @@ export function createGoogleAuth(deps: AuthDeps = defaultDeps) {
       const t = token?.value;
       token = null;
       writeSaved(null);
+      const n = native();
+      if (n) { await n.signOut().catch(() => undefined); return; }
       if (!t) return;
       if (!gis) { try { gis = await deps.loadGis(); } catch { return; } }
       await new Promise<void>(res => { try { gis!.accounts.oauth2.revoke(t, () => res()); } catch { res(); } setTimeout(res, 5000); });

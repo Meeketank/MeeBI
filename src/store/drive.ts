@@ -7,6 +7,10 @@
 // open workbook cell by cell, in the background (no loading screen, no jump, no animation), and
 // edits here are saved a moment after typing stops. Who else is here, and which cells they have
 // selected, travels in small notes on the Drive file; each person gets their own colour.
+//
+// The start screen lists every MeeBI workbook in the signed-in Drive (refreshed by itself), so a
+// file saved on the website shows up in the desktop app, and the other way round, with one click to
+// open it. The desktop app signs in through the web browser and renews its token with no click.
 
 import { create } from 'zustand';
 import { useStore } from './store';
@@ -17,6 +21,7 @@ import { saveBack, linkFromMeta, remoteChanged, DriveConflictError, driveFileNam
 import { mergeWorkbooks } from '../cloud/google/merge';
 import { normRange } from '../engine/address';
 import { driveAvailable } from '../cloud/google/config';
+import { isDesktop } from '../desktop';
 import type { Workbook } from '../engine/types';
 
 export type DriveStatus = 'off' | 'connecting' | 'connected' | 'expired' | 'error';
@@ -47,12 +52,20 @@ export interface DriveState {
   invite?: string;
   /** the Collab and work dialog is open */
   collabOpen: boolean;
+  /** the MeeBI workbooks in the signed-in Drive, newest first (undefined until first listed) */
+  files?: DriveFileMeta[];
+  filesLoading?: boolean;
+  filesError?: string;
+  filesAt?: number;
+  /** the desktop app's Google sign-in is ready (re-renders what checks driveAvailable) */
+  nativeReady?: boolean;
 }
 
 export const useDrive = create<DriveState>(() => ({ status: 'off', busy: null, liveSync: true, others: [], collabOpen: false }));
 
 const api = createDriveApi(() => googleAuth.token());
 const set = (p: Partial<DriveState>) => useDrive.setState(p);
+
 const get = () => useDrive.getState();
 const app = () => useStore.getState();
 
@@ -110,9 +123,7 @@ export async function connectDrive(): Promise<boolean> {
     await googleAuth.connect({ prompt: reconnect || known ? '' : 'select_account', loginHint: known });
     const account = await api.userInfo().catch(() => undefined);
     if (account) googleAuth.rememberAccount(account);
-    set({ status: 'connected', account: account ?? get().account, error: undefined, reconnecting: false });
-    startWatching();
-    renewBeforeExpiry();
+    signedIn(account ?? get().account);
     // a workbook linked before the page was reloaded picks its link back up
     void relinkOpenWorkbook();
     return true;
@@ -123,6 +134,14 @@ export async function connectDrive(): Promise<boolean> {
   }
 }
 
+/** Connected: watch the linked file, keep the token fresh and list the Drive workbooks. */
+function signedIn(account: DriveState['account']) {
+  set({ status: 'connected', account, error: undefined, reconnecting: false });
+  startWatching();
+  renewBeforeExpiry();
+  void refreshDriveFiles();
+}
+
 /** Disconnect: revokes MeeBI's Google access and forgets the token. Workbooks stay on this device. */
 export async function disconnectDrive(): Promise<void> {
   stopWatching();
@@ -130,7 +149,7 @@ export async function disconnectDrive(): Promise<void> {
   if (l) await leavePresence(l.fileId).catch(() => { /* best effort */ });
   await googleAuth.revoke();
   syncedWb = null;
-  set({ status: 'off', account: undefined, error: undefined, link: undefined, conflict: undefined, others: [], permissions: undefined, busy: null });
+  set({ status: 'off', account: undefined, error: undefined, link: undefined, conflict: undefined, others: [], permissions: undefined, busy: null, files: undefined, filesError: undefined, filesAt: undefined });
   app().toast('Disconnected from Google Drive. MeeBI no longer has access to your Drive.', 'success');
 }
 
@@ -190,11 +209,63 @@ export async function openFromDrive(fileId?: string): Promise<void> {
     const meta = await api.meta(picked.id);
     if (await readInto(meta)) {
       set({ invite: undefined });
+      upsertFile(meta);
       app().toast(`Opened "${meta.name}" from Google Drive${meta.canEdit ? '' : ' (view only)'}.`, 'success');
     }
   } catch (e) {
     if (e instanceof PickerError) { set({ error: e.message }); app().toast(e.message, 'error', undefined, 9000); }
     else fail(e, "Couldn't open from Google Drive");
+  } finally { set({ busy: null }); }
+}
+
+// ── the start screen's list of Drive workbooks ───────────────────────────────
+
+let listing: Promise<void> | null = null;
+
+/**
+ * Lists the MeeBI workbooks in the signed-in Drive. Called on sign-in and by the start screen
+ * every few seconds while it shows, so a file saved from another device appears by itself.
+ */
+export function refreshDriveFiles(): Promise<void> {
+  if (get().status !== 'connected' || !googleAuth.hasToken()) return Promise.resolve();
+  if (listing) return listing;
+  set({ filesLoading: true });
+  listing = (async () => {
+    try {
+      const files = await api.listWorkbooks();
+      set({ files, filesAt: Date.now(), filesError: undefined });
+    } catch (e) {
+      if ((e instanceof GoogleAuthError && e.kind === 'expired') || (e instanceof DriveApiError && e.kind === 'auth')) { onExpired(); return; }
+      set({ filesError: e instanceof Error ? e.message : String(e) });
+    } finally { set({ filesLoading: false }); listing = null; }
+  })();
+  return listing;
+}
+
+/** Keeps one file's entry in the list up to date after a save here (newest first). */
+function upsertFile(meta: DriveFileMeta) {
+  const files = get().files;
+  if (!files) return;
+  set({ files: [meta, ...files.filter(f => f.id !== meta.id)] });
+}
+
+/** The open workbook's Drive file, when it is one from the list. */
+export const openDriveFileId = () => { const l = get().link; return l && app().started && app().wb.id === l.wbId ? l.fileId : undefined; };
+
+/** Opens a workbook from the start screen's Drive list: one click, no file chooser. */
+export async function openDriveFile(fileId: string): Promise<void> {
+  if (!(await ensureConnected())) return;
+  if (get().busy) return;
+  set({ busy: 'opening', error: undefined });
+  try {
+    const meta = await api.meta(fileId);
+    if (await readInto(meta)) {
+      upsertFile(meta);
+      app().toast(`Opened "${meta.name}" from Google Drive${meta.canEdit ? '' : ' (view only)'}. Changes sync by themselves.`, 'success');
+    }
+  } catch (e) {
+    if (e instanceof DriveApiError && e.kind === 'not_found') { set({ files: get().files?.filter(f => f.id !== fileId) }); }
+    fail(e, "Couldn't open from Google Drive");
   } finally { set({ busy: null }); }
 }
 
@@ -246,6 +317,7 @@ export async function saveToDrive(opts: { force?: boolean; quiet?: boolean } = {
     syncedWb = wbAtSave;
     set({ link, conflict: undefined, lastSyncAt: Date.now() });
     rememberLink(link);
+    upsertFile(meta);
     if (!opts.quiet) app().toast(`Saved to Google Drive as "${meta.name}".`, 'success');
     return true;
   } catch (e) {
@@ -277,6 +349,7 @@ export async function saveAsNewOnDrive(name?: string): Promise<boolean> {
     syncedWb = wbAtSave;
     set({ link, conflict: undefined, lastSyncAt: Date.now(), permissions: undefined });
     rememberLink(link);
+    upsertFile(meta);
     app().toast(`Saved a new file "${meta.name}" in your Google Drive.`, 'success');
     return true;
   } catch (e) { fail(e, "Couldn't create the file on Google Drive"); return false; }
@@ -476,7 +549,31 @@ let renewArmed = false;
 function onExpired() {
   googleAuth.drop();
   set({ status: 'expired', reconnecting: true, error: undefined });
+  if (googleAuth.canRenewQuietly()) { void renewQuietly(); return; }
   armRenew();
+}
+
+let renewing: Promise<boolean> | null = null;
+/**
+ * Desktop app: a new token from the sign-in kept in Windows Credential Manager, with no window and
+ * no click. Offline, it tries again in a little while; with no kept sign-in, it shows signed out.
+ */
+function renewQuietly(): Promise<boolean> {
+  if (renewing) return renewing;
+  renewing = (async () => {
+    try {
+      if (!(await googleAuth.renew())) { set({ status: 'off', reconnecting: false, account: undefined }); return false; }
+      signedIn(get().account ?? googleAuth.savedAccount() ?? undefined);
+      if (!get().account) void api.userInfo().then(a => { if (a) { googleAuth.rememberAccount(a); set({ account: a }); } }).catch(() => undefined);
+      void relinkOpenWorkbook();
+      return true;
+    } catch {
+      set({ status: 'expired', reconnecting: true });
+      setTimeout(() => { void renewQuietly(); }, 15_000);
+      return false;
+    } finally { renewing = null; }
+  })();
+  return renewing;
 }
 
 function armRenew() {
@@ -498,7 +595,7 @@ let renewTimer: ReturnType<typeof setTimeout> | undefined;
 function renewBeforeExpiry() {
   clearTimeout(renewTimer);
   const left = googleAuth.expiresAt() - Date.now() - 5 * 60_000;
-  renewTimer = setTimeout(armRenew, Math.max(0, left));
+  renewTimer = setTimeout(() => { if (googleAuth.canRenewQuietly()) void renewQuietly(); else armRenew(); }, Math.max(0, left));
 }
 
 /**
@@ -509,18 +606,26 @@ export function resumeDriveSession(): void {
   if (!driveAvailable()) return;
   const saved = googleAuth.savedAccount();
   if (googleAuth.hasToken()) {
-    set({ status: 'connected', account: saved ?? undefined, error: undefined });
-    startWatching();
-    renewBeforeExpiry();
+    signedIn(saved ?? undefined);
     void api.userInfo().then(a => { if (a) { googleAuth.rememberAccount(a); set({ account: a }); } }).catch(e => { if (e instanceof DriveApiError && e.kind === 'auth') onExpired(); });
     // the workbook may open a moment later (it is read from this device first)
     void relinkOpenWorkbook();
     const un = useStore.subscribe((s, prev) => { if (s.started && (!prev.started || s.wb.id !== prev.wb.id)) void relinkOpenWorkbook(); });
     setTimeout(un, 60_000);
+  } else if (googleAuth.canRenewQuietly()) {
+    // desktop app: signed in on an earlier run, so renew straight away (no click needed)
+    if (saved) set({ status: 'expired', account: saved, reconnecting: true });
+    void renewQuietly().then(ok => { if (ok) { const un = useStore.subscribe((s, prev) => { if (s.started && (!prev.started || s.wb.id !== prev.wb.id)) void relinkOpenWorkbook(); }); setTimeout(un, 60_000); } });
   } else if (saved) {
     set({ status: 'expired', account: saved, reconnecting: true });
     armRenew();
   }
+}
+
+/** Called by src/desktop.ts once the desktop app's Google sign-in is there. */
+export function desktopGoogleReady(): void {
+  set({ nativeReady: true });
+  if (get().status === 'off') resumeDriveSession();
 }
 
 /** After a reload: the open workbook was linked to a Drive file, so link it again and compare. */
@@ -602,7 +707,7 @@ export async function removeAccess(permissionId: string): Promise<void> {
 }
 
 /** A link a collaborator opens in MeeBI: it asks them to sign in and pick the shared file. */
-export function inviteLink(fileId: string, origin = typeof location !== 'undefined' ? location.origin : 'https://meebi.meeket.in'): string {
+export function inviteLink(fileId: string, origin = typeof location !== 'undefined' && !isDesktop() ? location.origin : 'https://meebi.meeket.in'): string {
   return `${origin}/?drive=${encodeURIComponent(fileId)}`;
 }
 

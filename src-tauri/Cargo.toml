@@ -24,7 +24,7 @@ tauri-plugin-dialog = "=2.8.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # data connectors (src/data/): database drivers, plain HTTP and the password store
-tokio = { version = "=1.53.1", features = ["time", "net", "sync", "rt", "macros"] }
+tokio = { version = "=1.53.1", features = ["time", "net", "sync", "rt", "macros", "io-util"] }
 tokio-util = { version = "=0.7.19", features = ["compat"] }
 futures-util = { version = "=0.3.34", default-features = false, features = ["std"] }
 chrono = { version = "=0.4.45", default-features = false, features = ["std", "clock"] }
@@ -37,6 +37,8 @@ keyring = { version = "=3.6.3", features = ["windows-native"] }
 # offline Q&A: llama.cpp built into MeeBI (no separate program or service)
 llama-cpp-2 = { version = "=0.1.161", default-features = false, features = ["openmp", "common"] }
 sha2 = "=0.10.9"
+# random numbers for the Google sign-in (PKCE and state); already part of the build through rustls
+ring = "=0.17.14"
 
 [target.'cfg(windows)'.dependencies]
 webview2-com = "=0.39.1"

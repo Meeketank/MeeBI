@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main",
-  "description": "What the MeeBI page may do: receive events from the app, and call MeeBI's own commands for files, saving, updates and the data connectors (databases, plain HTTP, folders).",
+  "description": "What the MeeBI page may do: receive events from the app, and call MeeBI's own commands for files, saving, updates, Google Drive sign-in and the data connectors (databases, plain HTTP, folders).",
   "windows": ["main"],
   "permissions": [
     "core:default",
@@ -14,6 +14,9 @@
     "allow-install-update-now",
     "allow-native-info",
     "allow-open-external",
+    "allow-google-sign-in",
+    "allow-google-refresh",
+    "allow-google-sign-out",
     "allow-db-kinds",
     "allow-db-test",
     "allow-db-list-tables",

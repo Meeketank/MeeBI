@@ -31,10 +31,29 @@ export function readGoogleConfig(env: Env = import.meta.env as Env): GoogleConfi
   return { clientId, apiKey, appId };
 }
 
+/** The desktop app's own Google sign-in (set by src/desktop.ts when the app was built with a Google client). */
+function nativeClientId(): string | undefined {
+  if (typeof window === 'undefined') return undefined;
+  return (window as unknown as { meebiDesktop?: { google?: { clientId?: string } } }).meebiDesktop?.google?.clientId;
+}
+
 /**
- * Google Drive and "Collab and work" are website features. The desktop app has no web origin that
- * Google sign-in accepts, so they are hidden there entirely.
+ * Google Drive and "Collab and work": on the website when it has a Google client ID, and in the
+ * desktop app when the app was built with its own Google client (sign-in then goes through the
+ * person's web browser, see src-tauri/src/google.rs).
  */
 export function driveAvailable(): boolean {
-  return !isDesktop() && readGoogleConfig() !== null;
+  return isDesktop() ? !!nativeClientId() : readGoogleConfig() !== null;
+}
+
+/**
+ * The settings the Drive file chooser needs. In the desktop app the project number comes from the
+ * app's own client ID when the website's is not part of the build (both belong to one Google Cloud
+ * project, so a file opened on one is open to the other).
+ */
+export function pickerConfig(): { appId?: string; apiKey?: string } | null {
+  const web = readGoogleConfig();
+  const id = nativeClientId();
+  if (isDesktop() && id) return { appId: web?.appId ?? appIdFromClientId(id), apiKey: web?.apiKey };
+  return web;
 }

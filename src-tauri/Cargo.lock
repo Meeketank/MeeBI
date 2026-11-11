@@ -2650,6 +2650,7 @@ dependencies = [
  "keyring",
  "llama-cpp-2",
  "reqwest",
+ "ring",
  "rust_decimal",
  "rustls",
  "serde",
