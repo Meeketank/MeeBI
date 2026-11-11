@@ -295,7 +295,7 @@ export function BottomSheet({ onClose, children }: { onClose: () => void; childr
   }, [onClose]);
   return createPortal(
     <div data-layer="" {...portalShield} className="fixed inset-0 z-[1000] flex flex-col justify-end bg-slate-900/30" onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="anim-pop max-h-[75dvh] overflow-y-auto rounded-t-2xl bg-white pb-[env(safe-area-inset-bottom)] shadow-2xl">
+      <div className="anim-pop max-h-[80dvh] overflow-y-auto overscroll-contain rounded-t-2xl bg-white pb-[max(12px,env(safe-area-inset-bottom))] shadow-2xl" style={{ touchAction: 'pan-y' }}>
         <div className="sticky top-0 z-[1] flex justify-center bg-white pb-1 pt-2"><span className="h-1.5 w-10 rounded-full bg-slate-300" /></div>
         {children}
       </div>

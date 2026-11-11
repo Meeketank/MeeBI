@@ -84,7 +84,8 @@ const palette = kind => ({ ...Object.fromEntries(['slate', ...HUES].map(h => [h,
 const surface = 'rgb(var(--surface) / <alpha-value>)';
 
 export default {
-  darkMode: 'class',
+  // dark: utilities follow the app's mode, except inside light islands (report pages, print paper)
+  darkMode: ['variant', '&:is(.dark *):not(:is(.theme-light, .theme-light *))'],
   content: [
     "./index.html",
     "./src/**/*.{js,ts,jsx,tsx}",
