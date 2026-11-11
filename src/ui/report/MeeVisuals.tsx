@@ -16,6 +16,7 @@ import { colorAt, fieldKey, useReportTheme, meeDayField } from './visualData';
 import { Note, Tip, useBox, useTip, type ExtraProps } from './extraParts';
 import type { PointEvent } from './VisualBody';
 import { StreamVisual, RoseVisual, IcicleVisual, ParallelVisual, QuadrantVisual, SwarmVisual } from './MeeVisuals2';
+import { maxOf, minOf } from '../../engine/safeMath';
 
 export type Filters = { field: FieldRef; values: string[] }[];
 export const num = (x: Value | undefined) => (typeof x === 'number' && Number.isFinite(x) ? x : null);
@@ -525,7 +526,7 @@ function DumbbellVisual(p: ExtraProps) {
   const rows = rowsOf(res, 60).map(r => ({ ...r, a: num(r.values[0]), b: num(r.values[1]) })).filter(r => r.a !== null && r.b !== null) as { key: string; label: string; a: number; b: number }[];
   const labelW = Math.min(140, Math.max(60, size.w * 0.25)), top = 18;
   const all = rows.flatMap(r => [r.a, r.b]);
-  const lo = Math.min(...all), hi = Math.max(...all), pad = (hi - lo || 1) * 0.08;
+  const lo = minOf(all), hi = maxOf(all), pad = (hi - lo || 1) * 0.08;
   const X = (n: number) => labelW + ((n - lo + pad) / (hi - lo + 2 * pad)) * (size.w - labelW - 12);
   const rowH = Math.max(12, Math.min(34, (size.h - top - 4) / Math.max(1, rows.length)));
   const pal = v.format.palette ?? theme.dataColors, ca = mix(colorAt(0, pal), theme.card, 0.35), cb = colorAt(0, pal);
@@ -555,7 +556,7 @@ function SlopeVisual(p: ExtraProps) {
   if (v.values.length < 2) return <Note text="Add two values: before and after." />;
   const rows = rowsOf(res, 20).map(r => ({ ...r, a: num(r.values[0]), b: num(r.values[1]) })).filter(r => r.a !== null && r.b !== null) as { key: string; label: string; a: number; b: number }[];
   const all = rows.flatMap(r => [r.a, r.b]);
-  const lo = Math.min(...all), hi = Math.max(...all);
+  const lo = minOf(all), hi = maxOf(all);
   const top = 24, bot = size.h - 10;
   const Y = (n: number) => bot - ((n - lo) / (hi - lo || 1)) * (bot - top);
   const lx = Math.min(size.w * 0.32, 170), rx = size.w - lx;
@@ -650,7 +651,7 @@ function CalendarVisual(p: ExtraProps) {
   const years = [...new Set(days.map(d => serialToParts(d.serial).y))].sort((a, b) => a - b).slice(-4);
   const byDay = new Map(days.map(d => [d.serial, d]));
   const vals = days.map(d => d.n).filter((x): x is number => x !== null);
-  const lo = Math.min(...vals), hi = Math.max(...vals);
+  const lo = minOf(vals), hi = maxOf(vals);
   const left = 28, yearGap = 22;
   const cell = Math.max(4, Math.min((size.w - left - 4) / 53, (size.h - years.length * yearGap) / (years.length * 7)));
   const color = v.format.color ?? colorAt(0, v.format.palette ?? theme.dataColors);

@@ -10,6 +10,7 @@ import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { SAMPLE_PLUGIN, GALLERY_PLUGINS, labIdOf } from '../../engine/plugins';
 import { download } from '../tools/output';
+import { runCommand } from './pluginCommands';
 
 const TRUST = 'A plug-in runs on this page with the same access as MeeBI itself, like a macro: it can read and change your open workbook. Install only plug-ins from someone you trust.';
 
@@ -25,7 +26,7 @@ export function PluginManager({ onClose }: { onClose: () => void }) {
     const r = install(text);
     if (!r.ok) { setMsg({ ok: false, text: r.error }); return; }
     const s = r.spec;
-    const parts = [s.functions?.length && `${s.functions.length} function${s.functions.length === 1 ? '' : 's'}`, s.labs?.length && `${s.labs.length} MeeLabs model${s.labs.length === 1 ? '' : 's'}`, s.visuals?.length && `${s.visuals.length} report visual${s.visuals.length === 1 ? '' : 's'}`].filter(Boolean);
+    const parts = [s.functions?.length && `${s.functions.length} function${s.functions.length === 1 ? '' : 's'}`, s.labs?.length && `${s.labs.length} MeeLabs model${s.labs.length === 1 ? '' : 's'}`, s.visuals?.length && `${s.visuals.length} report visual${s.visuals.length === 1 ? '' : 's'}`, s.commands?.length && `${s.commands.length} command${s.commands.length === 1 ? '' : 's'} (also in the command palette)`].filter(Boolean);
     setMsg({ ok: true, text: `Installed ${s.name}: ${parts.join(', ')}.` });
     setCode('');
     useStore.getState().toast(`Plug-in installed: ${s.name}`, 'info');
@@ -35,7 +36,7 @@ export function PluginManager({ onClose }: { onClose: () => void }) {
     <Modal title={<span className="inline-flex items-center gap-2"><Puzzle className="h-4 w-4 text-violet-600" />Plug-ins</span>} onClose={onClose} width={760}
       footer={<Btn onClick={onClose}>Close</Btn>}>
       <div className="space-y-4 text-sm">
-        <p className="text-slate-600 dark:text-slate-300">Plug-ins add your own worksheet functions, MeeLabs models and report visuals. A plug-in is one JavaScript file that calls <code className="rounded bg-slate-100 px-1 dark:bg-slate-800">meebi.plugin({'{ ... }'})</code>. They are kept in this browser and work in every workbook.</p>
+        <p className="text-slate-600 dark:text-slate-300">Plug-ins add your own worksheet functions, MeeLabs models, report visuals and commands that work on the selection. A plug-in is one JavaScript file that calls <code className="rounded bg-slate-100 px-1 dark:bg-slate-800">meebi.plugin({'{ ... }'})</code>. They are kept in this browser and work in every workbook.</p>
 
         <section>
           <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Installed</h3>
@@ -55,6 +56,7 @@ export function PluginManager({ onClose }: { onClose: () => void }) {
                           {(s.functions ?? []).map(f => <span key={f.name} className="rounded bg-blue-50 px-1.5 py-0.5 font-mono text-blue-700 dark:bg-blue-950 dark:text-blue-300" title={f.description}>={f.name.toUpperCase()}({(f.args ?? []).join(', ')})</span>)}
                           {(s.labs ?? []).map(l => <button key={l.id} className="rounded bg-violet-50 px-1.5 py-0.5 text-violet-700 hover:underline dark:bg-violet-950 dark:text-violet-300" onClick={() => useUi.getState().open('meeLabs', { lab: labIdOf(p.id, l.id) })}>{l.name}</button>)}
                           {(s.visuals ?? []).map(v => <span key={v.id} className="rounded bg-emerald-50 px-1.5 py-0.5 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300" title="In the report's visual gallery under Plug-ins">{v.name}</span>)}
+                          {p.enabled && (s.commands ?? []).map(c => <button key={c.id} className="rounded bg-amber-50 px-1.5 py-0.5 text-amber-800 hover:underline dark:bg-amber-950 dark:text-amber-300" title={`${c.description ?? 'Run this command'} (works on the open sheet and selection; also in the command palette)`} onClick={() => { if (runCommand(`${p.id}/${c.id}`)) onClose(); }}>▶ {c.name}</button>)}
                         </div>
                       )}
                     </div>

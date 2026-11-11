@@ -81,9 +81,17 @@ export function unknownMetric(asked: string, plan: Plan | null, model: Model): R
   const objects = numberObjects(model, prof);
   // any column name at all (a heading that is text, like "Cost Centre", still settles the words)
   const allNames: NamedObject[] = [...objects, ...prof.columns.filter(c => c.role !== 'measure').map(c => ({ name: c.name, kind: 'column' as const }))];
+  // "the Sales department" names a value in the data, not a number to look for
+  const ds = model.dataset(prof.table.id);
+  const valueSet = new Set<string>();
+  if (ds) ds.cols.forEach((col, k) => {
+    if (ds.types[k] === 'number') return;
+    for (const v of col) { if (typeof v === 'string' && valueSet.size < 20000) valueSet.add(v.trim().toLowerCase()); }
+  });
   for (const mp of phrases) {
     const r = resolveName(mp.phrase, allNames);
     if (r.match) continue;
+    if (valueSet.has(mp.phrase.trim().toLowerCase()) || valueSet.has(mp.head.trim().toLowerCase())) continue;
     // ask only when the reader had to guess: it found no number named and took the table's main one,
     // or it split one phrase over several columns ("support cost" read as Support Tickets and Service Cost)
     const chosen = plan?.values.map(v => v.column ?? (v.measure ? model.measure(v.measure)?.name : undefined)).filter((x): x is string => !!x) ?? [];

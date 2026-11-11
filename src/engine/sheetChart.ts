@@ -6,6 +6,7 @@ import type { Range, Value, SheetChartType, SummarizeFn, ChartMeasure, ChartSumm
 import { isError } from './types';
 import { isIdName } from './understand';
 import { boxStats, histogram, type BoxStats } from './chartMath';
+import { maxOf, minOf } from './safeMath';
 
 export interface ChartSeries { name: string; values: (number | null)[] }
 export interface SheetChartData { categories: string[]; series: ChartSeries[]; boxes?: (BoxStats | null)[] }
@@ -76,8 +77,8 @@ export function summarizeData(read: CellReader, rg0: Range, s: ChartSummary, max
       case 'countDistinct': return a.distinct.size;
       case 'sum': return a.vals.reduce((x, y) => x + y, 0);
       case 'avg': return a.vals.length ? a.vals.reduce((x, y) => x + y, 0) / a.vals.length : null;
-      case 'min': return a.vals.length ? Math.min(...a.vals) : null;
-      case 'max': return a.vals.length ? Math.max(...a.vals) : null;
+      case 'min': return a.vals.length ? minOf(a.vals) : null;
+      case 'max': return a.vals.length ? maxOf(a.vals) : null;
     }
   };
   const nameOf = (m: ChartMeasure) => {

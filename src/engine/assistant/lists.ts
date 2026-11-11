@@ -38,6 +38,8 @@ const plural = (w: string) => (/[^aeiou]y$/.test(w) ? `${w.slice(0, -1)}ies` : /
 const singular = (w: string) => w.replace(/ies$/, 'y').replace(/(ches|shes|xes|sses)$/, m => m.slice(0, -2)).replace(/([^s])s$/, '$1');
 
 export function asksForList(q: string): boolean {
+  // "tell me about the West region" is about one thing, not a request for the names of all regions
+  if (/\btell\s+me\s+(?:more\s+)?about\b/i.test(q) && !/\b(?:all|the\s+different|which|what)\b|\b[a-z]+(?:ies|[^s]s)\s*\??\s*$/i.test(q.replace(/^.*?\babout\b/i, ''))) return false;
   return LIST.test(q) && !RANKED.test(q.replace(/\b(?:in\s+(?:a\s+)?list|names?\s+of)\b/gi, ''));
 }
 

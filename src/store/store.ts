@@ -1306,7 +1306,7 @@ export const useStore = create<Store>((set, get) => {
         for (const f of fmts) x = setStyles(x, { r1: f.r, c1: f.c, r2: f.r, c2: f.c }, patchStyle({ nf: f.nf }));
         return x;
       }), sid));
-      const w = Math.max(...grid.map(r => r.length));
+      const w = grid.reduce((m, r) => Math.max(m, r.length), 0);
       get().select(sid, target, { r: target.r + grid.length - 1, c: target.c + w - 1 });
     },
     fill(dir) {

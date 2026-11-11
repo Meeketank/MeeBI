@@ -48,6 +48,8 @@ export interface Plan {
   assumedValue?: boolean;
   /** the words asked, for judging tone ("why did it drop") */
   question?: string;
+  /** the question as the person typed it, before the wording was tidied (for the shape of the answer) */
+  said?: string;
   /** only the items below zero ("which countries lose money") */
   negativeOnly?: boolean;
   /** about the rows themselves: the one(s) with the highest value, or the ones that match */
@@ -478,7 +480,8 @@ export function readPlan(asked: string, model: Model): Plan | null {
     filters.push({ field: f, values: vs.map(v => v.key) });
     const said = list2(vs.map(v => labelOfKey(model, f, v.key)));
     // "job level is 5": a bare number reads as which heading it is of
-    scope.push(/^[\d.,\s]+$/.test(said) ? `where ${f.column} is ${said}` : said);
+    // and so does Yes or No ("for Yes" says nothing; "where Overtime is Yes" does)
+    scope.push(/^[\d.,\s]+$/.test(said) || /^(?:yes|no|y|n|true|false)$/i.test(said.trim()) ? `where ${f.column} is ${said}` : said);
   }
 
   // "compare male and female on age": when comparing values on a measure, that measure is the value to compare
@@ -870,6 +873,22 @@ export function readPlan(asked: string, model: Model): Plan | null {
       }
     }
   }
+  // "hired in 2020" can give both a year range and a plain "Hire Date is 2020" on the same date
+  // column; the plain one matches no date at all, so keep the range
+  for (let i = filters.length - 1; i >= 0; i--) {
+    const fl = filters[i];
+    if (fl.op === 'eq' && /^(?:19|20)\d{2}$/.test(String(fl.value ?? '')) && filters.some(o => o !== fl && o.op === 'between' && o.field.column === fl.field.column)) {
+      filters.splice(i, 1);
+      const k = scope.findIndex(x => x === `where ${fl.field.column} is ${fl.value}`);
+      if (k >= 0) scope.splice(k, 1);
+    }
+  }
+  // "employees hired in 2020", "orders shipped in March": the rows themselves are counted, not the main amount
+  if (assumedValue && prof && prof.subject.many !== 'rows' && !dim && filters.length && op === 'breakdown'
+    && new RegExp(`^\\s*(?:the\\s+|all\\s+)?${prof.subject.many}\\s+(?:who\\s+|that\\s+|which\\s+)?(?:were\\s+|was\\s+|got\\s+)?[a-z]+ed\\b`, 'i').test(question)) {
+    values.splice(0, values.length, { table, column: prof.countCol.name, agg: 'count', label: `number of ${prof.subject.many}` });
+    op = 'value'; assumedValue = false;
+  }
   if (having && dim && op !== 'rank') { op = 'breakdown'; records = undefined; }
   if (having && !dim) having = undefined;
   return { op, values, dim, filters, n, dir, compare, periods, scope, table, found, assumedValue, question, negativeOnly, records, choose, having, rate };
@@ -959,7 +978,7 @@ function applyConditions(conds: RowCond[], filters: VisualFilter[], scope: strin
       }
       const have = filters.find(fl => fl.values && fl.field.column === field.column);
       if (have) { for (const k of keys) if (!have.values!.includes(k!)) have.values!.push(k!); }
-      else { filters.push({ field, values: keys as string[] }); scope.push(conds.length > 1 ? `where ${c.column} is ${list2(keys.map(k => labelOfKey(model, field, k!)))}` : list2(keys.map(k => labelOfKey(model, field, k!)))); }
+      else { filters.push({ field, values: keys as string[] }); scope.push(conds.length > 1 || keys.every(k => /^(?:yes|no|y|n|true|false)$/i.test(labelOfKey(model, field, k!).trim())) ? `where ${c.column} is ${list2(keys.map(k => labelOfKey(model, field, k!)))}` : list2(keys.map(k => labelOfKey(model, field, k!)))); }
       continue;
     }
     if (c.op === 'neq' || c.op === 'noneOf') {

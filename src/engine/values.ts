@@ -246,7 +246,8 @@ export function parseInput(raw: string, order: 'dmy' | 'mdy' | 'ymd' = 'dmy', cu
   if (/^[+-]?\d[\d,]*$/.test(t) && t.replace(/\D/g, '').length > LONG_DIGITS) return { value: s };
   // "12E4" with no decimal point and no sign on the power is a code, not 120,000 (software writes 1.2E+05)
   if (opts.codes && /^\d+[eE]\d+$/.test(t)) return { value: s };
-  if (t !== '' && NUM_CLEAN_RE.test(t) && /\d/.test(t)) {
+  // a number needs digits before any power: "E1000" (an employee code) or "e5" is text, not NaN
+  if (t !== '' && NUM_CLEAN_RE.test(t) && /^[+-]?(?:\d|\.\d)/.test(t) && Number.isFinite(parseFloat(t.replace(/,/g, '')))) {
     let n = parseFloat(t.replace(/,/g, ''));
     if (neg) n = -n;
     if (pct) { n = n / 100; fmt = /\.\d/.test(t) ? '0.00%' : '0%'; }

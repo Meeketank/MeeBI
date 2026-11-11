@@ -65,7 +65,15 @@ export function describeTrend(model: Model, value: FieldRef, pts: Point[], opts:
   const avg = mean(ys);
   const step = opts.periodWord ?? 'period';
   const dirWord = Math.abs(slope) < Math.abs(avg) * 0.002 ? 'held roughly level' : slope > 0 ? (r2 >= 0.5 ? 'rose steadily' : 'rose overall, with ups and downs') : (r2 >= 0.5 ? 'fell steadily' : 'fell overall, with ups and downs');
-  const lead = `${cap(label)} ${dirWord}, from ${f(first.x)} in ${first.label} to ${f(last.x)} in ${last.label} (${change(first.x, last.x)}).`;
+  // the fitted line and the two end points can disagree (a rising line that ends on a dip): say both
+  // rather than "rose overall ... (down 22%)", which reads as a contradiction
+  const level = dirWord === 'held roughly level';
+  const against = !level && ((slope > 0 && last.x < first.x) || (slope < 0 && last.x > first.x));
+  const lead = against
+    ? `${cap(label)} ${slope > 0 ? 'trended upward overall' : 'trended downward overall'}, with ups and downs, though it ended ${last.x < first.x ? 'below' : 'above'} where it started: ${f(first.x)} in ${first.label} against ${f(last.x)} in ${last.label} (${change(first.x, last.x)}).`
+    : level && Math.abs(last.x - first.x) > Math.abs(avg) * 0.1
+      ? `${cap(label)} showed no clear trend overall, ending ${last.x < first.x ? 'lower' : 'higher'} than it started: ${f(first.x)} in ${first.label} against ${f(last.x)} in ${last.label} (${change(first.x, last.x)}).`
+      : `${cap(label)} ${dirWord}, from ${f(first.x)} in ${first.label} to ${f(last.x)} in ${last.label} (${change(first.x, last.x)}).`;
   const points: string[] = [];
   if (Math.abs(slope) >= Math.abs(avg) * 0.002 && body.length >= 4) points.push(`The trend line moves about ${f(Math.abs(slope))} a ${step} (${pct(Math.abs(slope) / (Math.abs(avg) || 1))} of the average ${step}), ${r2 >= 0.6 ? 'a close fit' : r2 >= 0.3 ? 'a loose fit' : 'though the line explains little of the swings'}.`);
   const peak = body.reduce((a, b) => (b.x > a.x ? b : a)), low = body.reduce((a, b) => (b.x < a.x ? b : a));

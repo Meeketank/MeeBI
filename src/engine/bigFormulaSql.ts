@@ -354,12 +354,17 @@ function toSql(node: Node, cols: string[], refs: Set<string>, table?: string): S
     case 'pct': { const e = toSql(node.e, cols, refs, table); return num(`(${n(e)} / 100.0)`); }
     case 'un': {
       const e = toSql(node.e, cols, refs, table);
-      if (node.op === '-') return num(`(-${n(e)})`);
+      if (node.op === '-') return num(`(-${e.col && e.k === 'any' ? `coalesce(${e.s}, 0)` : n(e)})`);
       if (node.op === '+') return e;
       return no(`the ${node.op} sign`);
     }
     case 'bin': {
-      const l = toSql(node.l, cols, refs, table), r = toSql(node.r, cols, refs, table);
+      const l0 = toSql(node.l, cols, refs, table), r0 = toSql(node.r, cols, refs, table);
+      // an empty cell multiplied or divided counts as 0, as in Excel (=[Units]*[Rate]). For + and -
+      // a plain column could be a date, which SQL can't mix with 0, so those keep SQL's blank
+      const arith = /^[*/^]$/.test(node.op);
+      const z = (x: Sql): Sql => (arith && x.col && x.k === 'any' ? { ...x, s: `coalesce(${x.s}, 0)` } : x);
+      const l = z(l0), r = z(r0);
       switch (node.op) {
         case '+': case '-': {
           // a date plus or minus days stays a date; two dates take away to days

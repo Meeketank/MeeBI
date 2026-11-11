@@ -1290,8 +1290,12 @@ const builtIn = new Set<string>();
  * A worksheet function from a plug-in. It gets plain values: a number, text, true/false or null for
  * a single cell, and an array of rows for a range. It returns a value or an array of rows (spills).
  */
+/** Goes up each time a plug-in adds or removes a function, so lists of function names can refresh. */
+export let functionsVersion = 0;
+
 export function registerPluginFunction(name: string, run: (...args: unknown[]) => unknown): void {
   const n = name.toUpperCase();
+  functionsVersion++;
   if (!builtIn.size) for (const k of fns.keys()) builtIn.add(k);
   if (builtIn.has(n) || lookupFormulaJs(n)) throw new Error(`${n} is a built-in function; a plug-in cannot replace it.`);
   fns.set(n, eager(args => {
@@ -1310,7 +1314,7 @@ export function registerPluginFunction(name: string, run: (...args: unknown[]) =
 }
 export function removePluginFunction(name: string): void {
   const n = name.toUpperCase();
-  if (!builtIn.has(n)) fns.delete(n);
+  if (!builtIn.has(n)) { fns.delete(n); functionsVersion++; }
 }
 
 export const registry = {

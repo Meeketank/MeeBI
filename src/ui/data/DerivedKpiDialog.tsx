@@ -9,6 +9,7 @@ import { daxFromEnglish } from '../../engine/daxFromEnglish';
 import { bigColumnTotals } from '../../engine/bigStats';
 import { loadBigTotals } from '../../io/bigStats';
 import { findColumnMeta } from '../../engine/customFormula';
+import { maxOf, minOf } from '../../engine/safeMath';
 
 export interface DerivedKpiPayload {
   visualId?: string;
@@ -1485,10 +1486,10 @@ export function DerivedKpiDialog({ onClose, payload }: { onClose: () => void; pa
         val = colNums.length ? colNums.reduce((a, b) => a + b, 0) / colNums.length : 0;
       } else if (rawFn.startsWith('MAX')) {
         fn = 'MAX';
-        val = colNums.length ? Math.max(...colNums) : 0;
+        val = colNums.length ? maxOf(colNums) : 0;
       } else if (rawFn.startsWith('MIN')) {
         fn = 'MIN';
-        val = colNums.length ? Math.min(...colNums) : 0;
+        val = colNums.length ? minOf(colNums) : 0;
       } else if (rawFn.startsWith('COUNT')) {
         fn = 'COUNT';
         val = colNums.length;
@@ -1584,8 +1585,8 @@ export function DerivedKpiDialog({ onClose, payload }: { onClose: () => void; pa
       if (fn === 'SUM') val = combined.reduce((a, b) => a + b, 0);
       else if (fn === 'AVERAGE') val = combined.length ? combined.reduce((a, b) => a + b, 0) / combined.length : 0;
       else if (fn === 'COUNT') val = combined.length;
-      else if (fn === 'MAX') val = combined.length ? Math.max(...combined) : 0;
-      else if (fn === 'MIN') val = combined.length ? Math.min(...combined) : 0;
+      else if (fn === 'MAX') val = combined.length ? maxOf(combined) : 0;
+      else if (fn === 'MIN') val = combined.length ? minOf(combined) : 0;
       else if (fn === 'MEDIAN') {
         const sorted = [...combined].sort((a, b) => a - b);
         const mid = Math.floor(sorted.length / 2);

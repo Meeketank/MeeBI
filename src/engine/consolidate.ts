@@ -5,6 +5,7 @@
 import type { Value, Range } from './types';
 import { isError } from './types';
 import { parseRange } from './address';
+import { maxOf, minOf } from './safeMath';
 
 export type ConsolidateFn = 'sum' | 'count' | 'average' | 'max' | 'min' | 'product' | 'countNums' | 'stdDev' | 'stdDevp' | 'var' | 'varp';
 
@@ -31,8 +32,8 @@ function aggregate(fn: ConsolidateFn, vals: Value[]): Value {
   switch (fn) {
     case 'sum': return tidy(sum);
     case 'average': return n ? tidy(sum / n) : null;
-    case 'max': return n ? Math.max(...nums) : null;
-    case 'min': return n ? Math.min(...nums) : null;
+    case 'max': return n ? maxOf(nums) : null;
+    case 'min': return n ? minOf(nums) : null;
     case 'product': return n ? tidy(nums.reduce((a, b) => a * b, 1)) : null;
     default: {
       const sample = fn === 'stdDev' || fn === 'var';

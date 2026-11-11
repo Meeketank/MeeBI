@@ -719,7 +719,9 @@ function describe(c: Ctx, dims: Dim[], ms: Metric[], rows: Row[], k: number, r: 
     return `Ranked by ${ms[rankAt].base!.label} within each ${dims[w].label}. Number 1: ${tops.slice(0, 8).join('; ')}. Last: ${lasts.slice(0, 8).join('; ')}.`;
   }
   if (dims.length === 1 && dims[0].ordered) {
-    const first = rows[0], last = rows[rows.length - 1];
+    // a year-on-year figure has none for the first year: start from the first one there is
+    const known = rows.filter(x => Number.isFinite(x.values[k]));
+    const first = known[0] ?? rows[0], last = known[known.length - 1] ?? rows[rows.length - 1];
     const bits = [`${m.label} went from ${val(first)} in ${first.parts[0]} to ${val(last)} in ${last.parts[0]}`];
     for (let j = 0; j < ms.length; j++) {
       if (ms[j].time === 'yoy') bits.push(`${ms[j].label}: ${rows.filter(x => x.values[j] === x.values[j]).map(x => `${x.parts[0]} ${val(x, j)}`).join(', ')}`);

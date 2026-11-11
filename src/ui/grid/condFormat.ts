@@ -5,6 +5,7 @@ import { isError } from '../../engine/types';
 import { makeConditionTest, COND_LABEL } from '../../engine/model';
 import { inRange, rangeToA1 } from '../../engine/address';
 import { shiftFormula } from '../../engine/formula/parser';
+import { maxOf, minOf } from '../../engine/safeMath';
 
 export interface CfResult { style?: CellStyle; bar?: { pct: number; color: string }; icon?: { glyph: string; color: string } }
 
@@ -83,7 +84,7 @@ export function buildCondFormats(sheet: Sheet, getValue: (r: number, c: number) 
         if (v !== null && v !== '' && !isError(v)) { const k = String(v).toLowerCase(); counts.set(k, (counts.get(k) || 0) + 1); }
       }
     }
-    const min = nums.length ? Math.min(...nums) : 0, max = nums.length ? Math.max(...nums) : 0;
+    const min = nums.length ? minOf(nums) : 0, max = nums.length ? maxOf(nums) : 0;
     const avg = nums.length ? nums.reduce((a, b) => a + b, 0) / nums.length : 0;
     let test: (v: Value) => boolean = () => false;
     if (cf.kind === 'rule') {

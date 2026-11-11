@@ -41,6 +41,55 @@ function previousPeriod(f: VisualFilter): { filter: VisualFilter; label: string 
   return { filter: { ...f, value: String(from), value2: String(to + 0.99999) }, label };
 }
 
+const BRIEF = /\b(?:tell\s+me\s+(?:more\s+)?about|how\s+(?:is|are|was|were|did|does|do|has|have)\b.*\b(?:doing|performing|perform(?:ed)?|going|done|faring)|performance\s+(?:of|for)|\bperformance\b|overview\s+(?:of|for)|summary\s+(?:of|for)|summari[sz]e|deep\s*-?dive|profile\s+(?:of|for)|everything\s+about|status\s+of|report\s+(?:on|for)|scorecard)\b/i;
+
+/** The facts a manager wants on one slice: profit and margin, how many and how big, the trend, and what sits inside it. */
+function sliceBrief(p: Plan, model: Model, value: FieldRef, x: number): string[] {
+  const out: string[] = [];
+  const vf = p.filters.find(fl => fl.values?.length === 1);
+  if (!vf || !p.table) return out;
+  const prof = mainProfileCache(model, p.table);
+  if (!prof) return out;
+  const rest = p.filters.filter(fl => fl !== vf);
+  const name = labelOfKey(model, vf.field, vf.values![0]);
+  const f = (v: FieldRef, n: number) => fmt(model, v, n);
+  const all = num(model.fieldValue(value, rest));
+  // profit and margin, against the whole
+  const pc = profitColumn(prof.sums);
+  if (pc && pc.name !== value.column) {
+    const pf: FieldRef = { table: p.table, column: pc.name, agg: 'sum' };
+    const py = num(model.fieldValue(pf, p.filters)), pAll = num(model.fieldValue(pf, rest));
+    if (isFinite(py) && x) {
+      const m = py / x, mAll = isFinite(pAll) && all ? pAll / all : NaN;
+      out.push(`${pc.name} is ${f(pf, py)}, a ${pct(m)} margin${isFinite(mAll) ? ` against ${pct(mAll)} overall (${Math.abs(m - mAll) < 0.005 ? 'about the same' : m > mAll ? 'better' : 'worse'})` : ''}.`);
+    }
+  }
+  // how many rows, and how big each one is
+  const cnt: FieldRef = { table: p.table, column: prof.countCol.name, agg: 'count' };
+  const n = num(model.fieldValue(cnt, p.filters)), nAll = num(model.fieldValue(cnt, rest));
+  if (n > 0 && nAll > 0) {
+    const each = x / n, eachAll = all / nAll;
+    out.push(`It has ${n.toLocaleString('en-US')} ${n === 1 ? prof.subject.one : prof.subject.many} (${pct(n / nAll)} of them), averaging ${f(value, each)} each against ${f(value, eachAll)} overall.`);
+  }
+  // the latest two years
+  const d = mainDate(model, p.table);
+  // a joining or birth date says when each row started, not when the amount happened: no trend from it
+  if (d && !/hire|join|birth|dob|start|enrol|open(?:ed|ing)?\s*date|since/i.test(d.column ?? '') && !p.filters.some(fl => fl.op === 'between')) {
+    const yrs = pointsOf(runQuery(model, { category: [{ ...d, dateLevel: 'year' }], values: [value], filters: p.filters, sort: { by: 'category', dir: 'asc' } }));
+    if (yrs.length >= 2) {
+      const a = yrs[yrs.length - 2], b = yrs[yrs.length - 1];
+      out.push(`By year it went from ${f(value, a.x)} in ${a.label} to ${f(value, b.x)} in ${b.label} (${change(a.x, b.x)}).`);
+    }
+  }
+  // what sits inside it: the best and the weakest of the next category
+  const inner = prof.categories.find(c => c.name !== vf.field.column);
+  if (inner) {
+    const g = pointsOf(runQuery(model, { category: [{ table: p.table, column: inner.name }], values: [value], filters: p.filters, sort: { by: 'value', dir: 'desc' }, maxGroups: 500 }));
+    if (g.length >= 2 && x) out.push(`Inside ${name}, the biggest ${inner.name} is ${g[0].label} (${f(value, g[0].x)}, ${pct(g[0].x / x)}) and the smallest ${g[g.length - 1].label} (${f(value, g[g.length - 1].x)}).`);
+  }
+  return out;
+}
+
 export function solvePlan(p: Plan, model: Model): Reply | null {
   if (p.records) {
     const prof = mainProfileCache(model, p.table);
@@ -99,7 +148,10 @@ export function solvePlan(p: Plan, model: Model): Reply | null {
       }
       const second = p.values[1];
       if (second) { const y = num(model.fieldValue(second, p.filters)); if (isFinite(y)) points.push(`${cap(labelOf(model, second))}${where(p)} is ${fmt(model, second, y)}${adds && x ? `, ${pct(y / x)} of ${label}` : ''}.`); }
-      const assumed = p.assumedValue ? ` (I took ${label} as the main number; name another column to change it)` : '';
+      // "tell me about Furniture", "how is Central doing": a short brief on that one slice, not just its total
+      const brief = BRIEF.test(p.said ?? '') || BRIEF.test(p.question ?? '');
+      if (adds && brief) points.push(...sliceBrief(p, model, value, x));
+      const assumed = p.assumedValue && !brief ? ` (I took ${label} as the main number; name another column to change it)` : '';
       const isCountOfThings = (value.agg === 'count' || /^(leavers?|attrition|attrition\s*count|employees?|staff|workers?|customers?|orders?|products?|items?|users?|members?)$/i.test(label)) && !label.toLowerCase().startsWith('average') && !label.toLowerCase().startsWith('percent');
       const pluralWord = /^(attrition|attrition\s*count)$/i.test(label) ? 'leavers'
         : label.toLowerCase().endsWith('s') ? label.toLowerCase()

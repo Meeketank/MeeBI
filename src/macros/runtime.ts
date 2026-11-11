@@ -23,6 +23,7 @@ import { excelApi } from './excel-api';
 import { runPrepBrief } from '../store/prepBrief';
 import { isRestricted, useTrust, trustWorkbook, describeItems } from '../security/trust';
 import { hashPassword } from '../engine/protection';
+import { maxOf, minOf } from '../engine/safeMath';
 
 /** What sheet.stat / sheet.statBy can work out: the usual five, plus median, mode, spread and more ("p90" is the 90th percentile). */
 export type StatFn = 'sum' | 'average' | 'count' | 'min' | 'max' | 'median' | 'mode' | 'stdev' | 'stdevp' | 'variance' | 'distinct' | 'range' | 'product' | 'geomean' | `p${number}`;
@@ -38,14 +39,14 @@ export function reduceStat(fn: StatFn, nums: number[], vals: unknown[], count: n
   switch (fn) {
     case 'sum': return sum;
     case 'average': return mean;
-    case 'min': return Math.min(...nums);
-    case 'max': return Math.max(...nums);
+    case 'min': return minOf(nums);
+    case 'max': return maxOf(nums);
     case 'median': return pct(0.5);
     case 'mode': { const m = new Map<number, number>(); let best = nums[0], n = 0; for (const x of nums) { const k = (m.get(x) ?? 0) + 1; m.set(x, k); if (k > n) { n = k; best = x; } } return best; }
     case 'stdev': return Math.sqrt(vari(true));
     case 'stdevp': return Math.sqrt(vari(false));
     case 'variance': return vari(true);
-    case 'range': return Math.max(...nums) - Math.min(...nums);
+    case 'range': return maxOf(nums) - minOf(nums);
     case 'product': return nums.reduce((a, x) => a * x, 1);
     case 'geomean': return nums.some(x => x <= 0) ? 0 : Math.exp(nums.reduce((a, x) => a + Math.log(x), 0) / nums.length);
     default: { const k = Number(String(fn).slice(1)); return isFinite(k) ? pct(Math.min(100, Math.max(0, k)) / 100) : 0; }

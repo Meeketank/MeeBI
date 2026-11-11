@@ -162,9 +162,13 @@ function fitSeries(series: Map<number, number>, from: number, to: number): Fit |
     for (let k = 0; k < 12; k++) if (ratios[k].length) season[k] = mean(ratios[k]);
     const sAvg = mean(season); for (let k = 0; k < 12; k++) season[k] /= sAvg;
   }
-  const X = months.map(m => [m - from]);
-  const Y = months.map((m, k) => y[k] / season[m % 12]);
+  // a month of the year that never sells (a closed season, or gaps in the data) has a seasonal
+  // factor near zero: dividing by it would blow the fit up, so those months stay out of the line
+  const fitK = months.map((m, k) => k).filter(k => season[months[k] % 12] > 0.05);
+  const X = fitK.map(k => [months[k] - from]);
+  const Y = fitK.map(k => y[k] / season[months[k] % 12]);
   const b = ols(X, Y);
+  if (b && !b.every(Number.isFinite)) return null;
   if (!b) return null;
   // past the data the trend is damped, so a long way out it levels off instead of running away
   const PHI = 0.97, span = to - from;
@@ -223,7 +227,28 @@ export function forecast(f: Frame, q: string): Analysis | Lacking {
   if (!overall) return lacking(f, 'forecast', 'Forecast', ['more dated history']);
   const far = gap > 24;
   const rel = (m: number) => { const r = reliability(m); return far && r !== 'Very low' ? ({ High: 'Medium', Medium: 'Low', Low: 'Very low', Unknown: 'Unknown' } as Record<string, string>)[r] : r; };
-  a.headline = `${val.name} for ${ty} is forecast at about ${fmtMoney(overall.total)}, ${overall.prev ? `${overall.total >= overall.prev ? 'up' : 'down'} ${fmtPct(Math.abs(overall.total / overall.prev - 1), 0)} on ${lastYear} (${fmtMoney(overall.prev)})` : ''}. Reliability: ${rel(overall.mape)}${isFinite(overall.mape) ? `, the method was off by ${fmtPct(overall.mape, 0)} when tested on the last ${hold} months` : ''}.`;
+  // compare with the year just before the forecast: when that year is not finished in the data,
+  // its missing months are filled from the same fit (and the answer says so)
+  let cmpYear = lastYear, cmpTotal = overall.prev, cmpNote = '';
+  if (ty - 1 > lastYear && ty - 1 === Math.floor(last / 12)) {
+    let prev = 0;
+    for (let m = (ty - 1) * 12; m < ty * 12; m++) prev += m <= last ? all.get(m) ?? 0 : overall.fit.predict(m);
+    const filled = ty * 12 - 1 - last;
+    if (prev > 0) { cmpYear = ty - 1; cmpTotal = prev; cmpNote = filled > 0 ? `, its last ${filled === 1 ? 'month' : `${filled} months`} forecast too` : ''; }
+  }
+  const pctMove = (x: number) => fmtPct(Math.abs(x), Math.abs(x) < 0.01 ? 1 : 0);
+  const move = (x: number) => (Math.abs(x) < 0.0005 ? 'about level with' : `${x >= 0 ? 'up' : 'down'} ${pctMove(x)} on`);
+  // "next 3 months", "next quarter", "coming 6 months": the months straight after the data
+  const nm = /\b(?:next|coming|upcoming|following)\s+(\d+|one|two|three|four|five|six|nine|twelve)\s+months?\b/i.exec(q);
+  const words: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, nine: 9, twelve: 12 };
+  const ahead = nm ? (words[nm[1].toLowerCase()] ?? parseInt(nm[1], 10)) : /\bnext\s+quarter\b/i.test(q) ? 3 : /\bnext\s+month\b/i.test(q) ? 1 : 0;
+  if (ahead > 0 && ahead <= 24) {
+    let tot = 0; const parts: string[] = [];
+    for (let m = last + 1; m <= last + ahead; m++) { const v = overall.fit.predict(m); tot += v; if (ahead <= 6) parts.push(`${monthLabel(m)} ${fmtMoney(v)}`); }
+    let before = 0; for (let m = last - ahead + 1; m <= last; m++) before += all.get(m) ?? 0;
+    a.findings.unshift(`The next ${ahead === 1 ? 'month' : `${ahead} months`} (${monthLabel(last + 1)}${ahead > 1 ? ` to ${monthLabel(last + ahead)}` : ''}) come to about ${fmtMoney(tot)}${before > 0 ? `, ${move(tot / before - 1)} the ${ahead === 1 ? 'month' : `${ahead} months`} before` : ''}${parts.length > 1 ? `: ${parts.join(', ')}` : ''}.`);
+  }
+  a.headline = `${val.name} for ${ty} is forecast at about ${fmtMoney(overall.total)}${cmpTotal ? `, ${move(overall.total / cmpTotal - 1)} ${cmpYear} (${fmtMoney(cmpTotal)}${cmpNote})` : ''}. Reliability: ${rel(overall.mape)}${isFinite(overall.mape) ? `, the method was off by ${fmtPct(overall.mape, 0)} when tested on the last ${hold} months` : ''}.`;
   if (far) a.findings.push(`The data ends in ${monthLabel(last)}, ${Math.round(gap / 12)} years before ${ty}, so the forecast extends the past trend a long way and the reliability is lowered one step.`);
   // monthly table with a range
   const z = 1.28;

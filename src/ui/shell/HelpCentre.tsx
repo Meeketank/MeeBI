@@ -185,9 +185,16 @@ export function AppHelpers() {
     // the app's own commands (the palette, F1, F6, the views…), on whatever keys the person gave them
     const k = (e: KeyboardEvent) => { handleAppKey(e); };
     window.addEventListener('keydown', k, true);
-    // the first time a workbook is open, the tour starts once the screen has drawn
-    const t = tourDone() ? 0 : window.setTimeout(() => { if (!useUi.getState().dialog) useUi.getState().open('tour'); }, 900);
-    return () => { stop(); window.removeEventListener('keydown', k, true); clearTimeout(t); };
+    // the first time a workbook is open, the tour starts once the screen has drawn, unless the person
+    // has already started working (a click, a key or a scroll): then it would cover the grid and take
+    // their keys, so it waits for Help > Take the tour instead
+    let busy = false;
+    const working = () => { busy = true; };
+    const opts = { capture: true, passive: true } as const;
+    for (const ev of ['pointerdown', 'keydown', 'wheel', 'touchstart'] as const) window.addEventListener(ev, working, opts);
+    const unwatch = () => { for (const ev of ['pointerdown', 'keydown', 'wheel', 'touchstart'] as const) window.removeEventListener(ev, working, opts); };
+    const t = tourDone() ? 0 : window.setTimeout(() => { unwatch(); if (!busy && !useUi.getState().dialog) useUi.getState().open('tour'); }, 900);
+    return () => { stop(); unwatch(); window.removeEventListener('keydown', k, true); clearTimeout(t); };
   }, []);
   return null;
 }

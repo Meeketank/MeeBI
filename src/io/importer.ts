@@ -515,7 +515,7 @@ function mergeValidations(list: DataValidation[]): DataValidation[] {
   const out: DataValidation[] = [];
   for (const vs of groups.values()) {
     const size = vs.reduce((n, v) => n + (v.range.r2 - v.range.r1 + 1) * (v.range.c2 - v.range.c1 + 1), 0);
-    if (vs.length === 1 || size > 200_000) { out.push(...vs); continue; }
+    if (vs.length === 1 || size > 200_000) { for (const v of vs) out.push(v); continue; }
     // vertical runs per column, then join neighbouring columns with the same run
     const byCol = new Map<number, Set<number>>();
     for (const v of vs) for (let c = v.range.c1; c <= v.range.c2; c++) { const set = byCol.get(c) ?? byCol.set(c, new Set()).get(c)!; for (let r = v.range.r1; r <= v.range.r2; r++) set.add(r); }

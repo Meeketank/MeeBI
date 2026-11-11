@@ -35,7 +35,7 @@ function buildSummary(res: BuildResult): string {
   const head = bad ? `Done in part: ${ok} item${ok === 1 ? '' : 's'} made or found and checked, ${bad} not made.` : `Added to the report: ${res.visuals.length} visual${res.visuals.length === 1 ? '' : 's'}${res.measures ? `, ${res.measures} new measure${res.measures === 1 ? '' : 's'}` : ''}${res.columns ? `, ${res.columns} new column${res.columns === 1 ? '' : 's'}` : ''}.`;
   return [head, ...summariseItems(res.items)].join(' ');
 }
-import { Wand2, ListChecks, AlertTriangle } from 'lucide-react';
+import { Wand2, ListChecks, AlertTriangle, ArrowRight, LayoutGrid } from 'lucide-react';
 import type { Visual } from '../../engine/types';
 import { useUi } from '../../store/ui';
 import { docRequest } from '../../engine/workbookDoc';
@@ -413,6 +413,21 @@ function Exchange({ m, onClose, onAsk }: { m: Msg; onClose: () => void; onAsk: (
     s.toast('Added to the report. Change it anytime in the pane on the right.', 'success');
     onClose();
   };
+  // the same fields as a pivot table: rows from the chart's axis, columns from its legend
+  const pivotable = !!preview && preview.values.length > 0 && preview.category.length > 0 && preview.category.every(f => f.table && f.column && f.table === preview.category[0].table) && preview.type !== 'card';
+  const toPivot = () => {
+    if (!preview || !pivotable) return;
+    const s = useStore.getState();
+    s.addPivot(preview.category[0].table!);
+    const id = useStore.getState().activePivotId;
+    if (!id) return;
+    const series = preview.series?.table && preview.series.column ? [preview.series] : [];
+    s.updatePivot(id, { name: cap((preview.title || m.question).replace(/\?$/, '').replace(/^\s*(?:(?:make|show|draw|build|create)\s+)?(?:an?\s+|the\s+)?(?:chart|graph|plot|visual|pivot(?:\s+table)?)\s+(?:of|for|showing)\s+/i, '')), rows: preview.category, cols: series, values: preview.values, filters: preview.filters });
+    s.toast('Made a pivot table from this answer. Drag fields to change it.', 'success');
+    onClose();
+  };
+  const cap = (x: string) => x.charAt(0).toUpperCase() + x.slice(1);
+  const openApp = (command: string) => { onClose(); void import('../shell/CommandPalette').then(mod => { if (!mod.runAppCommand(command)) useStore.getState().toast('That part of MeeBI could not be opened here.', 'error'); }); };
   const analyses = r?.analyst?.analyses ?? [];
   const build = r?.build;
   const leadTable = !preview && build ? analyses.flatMap(a => a.tables).find(t => t.rows.length > 1 && t.chart) ?? analyses.flatMap(a => a.tables).find(t => t.rows.length) : undefined;
@@ -454,6 +469,11 @@ function Exchange({ m, onClose, onAsk }: { m: Msg; onClose: () => void; onAsk: (
                       onClick={() => { useStore.getState().commit('Remember definition', wb => applyLearning(wb, c.learn!)); onAsk(c.ask); }}
                       className="rounded-lg border border-slate-200 px-2 py-1.5 text-xs text-slate-600 hover:border-slate-400">and remember</button>}
                   </span>)}
+                </div>
+              )}
+              {r.open && r.open.length > 0 && (
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {r.open.map((o, i) => <Btn key={o.command} size="sm" variant={i === 0 ? 'primary' : 'ghost'} onClick={() => openApp(o.command)}>{o.label}<ArrowRight className="h-3.5 w-3.5" /></Btn>)}
                 </div>
               )}
               {r.macro && (
@@ -506,9 +526,9 @@ function Exchange({ m, onClose, onAsk }: { m: Msg; onClose: () => void; onAsk: (
                   {chart ? (
                     <>
                       <div className="h-64 rounded-lg border border-slate-200 bg-white pt-2"><VisualBody visual={preview} filters={preview.filters} onCross={() => undefined} /></div>
-                      <div className="mt-2 flex gap-2"><Btn size="sm" variant="primary" onClick={add}><Plus className="h-3.5 w-3.5" />Add to report</Btn><Btn size="sm" variant="ghost" onClick={() => setChart(false)}>Hide chart</Btn></div>
+                      <div className="mt-2 flex flex-wrap gap-2"><Btn size="sm" variant="primary" onClick={add}><Plus className="h-3.5 w-3.5" />Add to report</Btn>{pivotable && <Btn size="sm" variant="ghost" onClick={toPivot} title="The same fields as a pivot table, with totals and subtotals"><LayoutGrid className="h-3.5 w-3.5" />Make a pivot table</Btn>}<Btn size="sm" variant="ghost" onClick={() => setChart(false)}>Hide chart</Btn></div>
                     </>
-                  ) : <Btn size="sm" variant="ghost" onClick={() => setChart(true)}><BarChart3 className="h-3.5 w-3.5" />Show as a chart</Btn>}
+                  ) : <div className="flex flex-wrap gap-2"><Btn size="sm" variant="ghost" onClick={() => setChart(true)}><BarChart3 className="h-3.5 w-3.5" />Show as a chart</Btn>{pivotable && <Btn size="sm" variant="ghost" onClick={toPivot} title="The same fields as a pivot table, with totals and subtotals"><LayoutGrid className="h-3.5 w-3.5" />Make a pivot table</Btn>}</div>}
                   {m.made && !build && <p className="mt-1.5 text-xs text-emerald-700">{m.made}</p>}
                 </div>
               )}

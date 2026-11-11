@@ -36,6 +36,7 @@ import { looksLikeSpec } from '../../engine/code/spec';
 import { findRecipe } from '../../engine/code/recipes';
 import { openCodeStudio } from '../code/nav';
 import { useFocusTrap } from './a11y';
+import { pluginCommandList, runCommand } from '../labs/pluginCommands';
 import { formatCombo, shortcutLabel } from './shortcuts';
 
 /** The keys that run a command, from the one shared list. */
@@ -60,13 +61,21 @@ function score(q: string, text: string): number {
   return s;
 }
 
+/** Run one of the app's commands by its id (Ask's buttons use this to open the right part of the app). */
+export function runAppCommand(id: string): boolean {
+  const c = buildCommands().find(x => x.id === id);
+  if (!c) return false;
+  c.run();
+  return true;
+}
+
 function buildCommands(): Command[] {
   const s = useStore.getState(), ui = useUi.getState();
   const ic = 'h-4 w-4';
   const go = (v: 'sheet' | 'data' | 'pivot' | 'report' | 'consolidated') => () => s.setView(v);
   const activeSheet = s.wb.sheets.find(x => x.id === s.activeSheetId);
   const cmds: Command[] = [
-    { id: 'autopilot', group: 'Automate', label: 'Autopilot: clean data, build dashboards, show insights', icon: <Sparkles className={ic} />, keywords: 'auto everything magic one click', run: () => autopilot() },
+    { id: 'autopilot', group: 'Automate', label: 'Autopilot: clean data, build dashboards, show insights', icon: <Sparkles className={ic} />, keywords: 'auto everything magic one click auto-build autobuild build dashboards automatically', run: () => autopilot() },
     { id: 'recommend', group: 'Automate', label: 'Recommend dashboards', hint: 'Complete dashboards designed from your data', icon: <Wand2 className={ic} />, keywords: 'auto build report dashboard suggest', run: () => ui.open('recommend') },
     { id: 'insights', group: 'Automate', label: 'Show insights', hint: 'Trends, spikes, top contributors, changes', icon: <Lightbulb className={ic} />, keywords: 'analyze findings anomalies', run: () => ui.open('insights') },
     { id: 'web', group: 'Automate', label: 'Get data from the web (link, Google Sheet, API)', icon: <Globe className={ic} />, keywords: 'url import connector csv json api google sheets live refresh', run: () => ui.open('web') },
@@ -106,6 +115,7 @@ function buildCommands(): Command[] {
     { id: 'sample', group: 'File', label: 'Open the sample workbook', icon: <Sparkles className={ic} />, run: () => openSample() },
     { id: 'meeLabs', group: 'MeeLabs', label: 'MeeLabs: free add-ins', hint: 'QM models, statistics tests, QR codes, mail merge, custom visuals', icon: <FlaskConical className={ic} />, keywords: 'add-ins addins plugins plug-ins extensions qm quantitative methods operations research toolpak analysis custom visuals free', run: () => ui.open('meeLabs') },
     { id: 'plugins', group: 'MeeLabs', label: 'Plug-ins: install, switch on or off', hint: 'Your own worksheet functions, MeeLabs models and report visuals from a JavaScript file', icon: <FlaskConical className={ic} />, keywords: 'plugin plug-in addin add-in extension custom function udf custom visual sdk api install', run: () => ui.open('plugins') },
+    ...pluginCommandList().map(c => ({ id: `pluginCmd:${c.id}`, group: 'Plug-ins', label: c.name, hint: `${c.plugin}${c.description ? ` · ${c.description}` : ''}`, icon: <Play className={ic} />, keywords: `${c.words ?? ''} ${c.plugin} plugin plug-in command run`, run: () => { runCommand(c.id); } })),
     ...LAB_MODULES.map(m => ({ id: `lab:${m.id}`, group: 'MeeLabs', label: `${m.name}: ${m.classic}`, hint: `${LAB_GROUPS.find(g => g.id === m.group)!.name} · ${m.blurb}`, icon: <FlaskConical className={ic} />, keywords: `${m.words} add-in plugin`, run: () => ui.open('meeLabs', { lab: m.id }) })),
     ...MEE_VISUALS.map(v => ({ id: `meeVisual:${v.type}`, group: 'MeeLabs', label: `Add ${v.name}: ${v.classic}`, hint: v.text, icon: <Gauge className={ic} />, keywords: `${v.words} visual chart custom visual report dashboard`, run: () => { s.setView('report'); setTimeout(() => window.dispatchEvent(new CustomEvent<AddVisualDetail>(ADD_VISUAL_EVENT, { detail: { type: v.type } })), 120); } })),
     { id: 'daxEnglish', group: 'Data', label: 'Write DAX from English', hint: 'measures, new columns and pivots from your own words, typos and all', keywords: 'dax measure formula english plain words calculated column pivot query generate write auto', icon: <Sparkles className={ic} />, run: () => ui.open('daxEnglish') },

@@ -7,7 +7,6 @@ import type { Workbook, Sheet, Raw, CellStyle, Range, Table, CondFormat, AutoFil
 import { FILE_VERSION } from './types';
 import { cellKey, parseKey, newId, colToLetters, quoteSheetName, SHEET_ROWS, SHEET_COLS, pastSheetEnd } from './address';
 import { mapRefs, isFormula, shiftFormula, tokenize, structToString, type RefInfo, type RefPart } from './formula/parser';
-import { compareValues } from './values';
 import { formatValue, isDateFormat } from './format';
 import type { Value, Scalar } from './types';
 import { isError } from './types';
@@ -218,7 +217,9 @@ export function setCells(sheet: Sheet, updates: CellUpdate[]): Sheet {
   for (const r of touched) {
     if (rows[r] === undefined) rows[r] = [];
   }
-  const maxTouched = touched.size ? Math.max(...touched) : 0;
+  // a loop, not Math.max(...touched): spreading a few hundred thousand rows overflows the call stack
+  let maxTouched = 0;
+  for (const r of touched) if (r > maxTouched) maxTouched = r;
   if (maxTouched >= sheet.rows.length) {
     const lim = Math.min(maxTouched, 100_000);
     for (let i = sheet.rows.length; i <= lim; i++) if (rows[i] === undefined) rows[i] = [];
@@ -664,38 +665,73 @@ export function sortRange(sheet: Sheet, range: Range, keys: SortKey[], hasHeader
   if (start > range.r2) return sheet;
   const idx: number[] = [];
   for (let r = start; r <= range.r2; r++) idx.push(r);
-  const rank = (v: Value): [number, Scalar] => {
-    if (v === null || v === '') return [2, null];      // blanks last
-    if (isError(v)) return [1, v.code];
-    return [0, v as Scalar];
-  };
-  idx.sort((a, b) => {
-    for (const k of keys) {
-      const [ra, va] = rank(valueOf(a, k.col));
-      const [rb, vb] = rank(valueOf(b, k.col));
-      if (ra !== rb) return ra - rb;
-      if (ra === 2) continue;
-      const c = compareValues(va, vb);
+  // each row's sort values are read once, up front: reading them inside the comparison made a
+  // 300,000-row sort take several seconds (millions of look-ups)
+  const n = idx.length;
+  const prepared = keys.map(k => {
+    const kind = new Int8Array(n);          // 0 a value, 1 an error, 2 blank (blanks last)
+    const type = new Int8Array(n);          // numbers, then text, then TRUE/FALSE (as compareValues)
+    const numv = new Float64Array(n);
+    const strv: string[] = new Array(n);
+    for (let i = 0; i < n; i++) {
+      const v = valueOf(idx[i], k.col);
+      if (v === null || v === '') { kind[i] = 2; continue; }
+      if (isError(v)) { kind[i] = 1; strv[i] = String(v.code); continue; }
+      if (typeof v === 'number') { type[i] = 0; numv[i] = v; }
+      else if (typeof v === 'boolean') { type[i] = 2; numv[i] = v ? 1 : 0; }
+      else { type[i] = 1; strv[i] = String(v).toLowerCase(); }
+    }
+    return { asc: k.asc, kind, type, numv, strv };
+  });
+  const order = Array.from({ length: n }, (_, i) => i);
+  order.sort((a, b) => {
+    for (const k of prepared) {
+      const ka = k.kind[a], kb = k.kind[b];
+      if (ka !== kb) return ka - kb;
+      if (ka === 2) continue;
+      let c = 0;
+      if (ka === 1) c = k.strv[a] === k.strv[b] ? 0 : k.strv[a] < k.strv[b] ? -1 : 1;
+      else if (k.type[a] !== k.type[b]) c = k.type[a] - k.type[b];
+      else if (k.type[a] === 1) c = k.strv[a] === k.strv[b] ? 0 : k.strv[a] < k.strv[b] ? -1 : 1;
+      else c = k.numv[a] === k.numv[b] ? 0 : k.numv[a] < k.numv[b] ? -1 : 1;
       if (c) return k.asc ? c : -c;
     }
     return a - b;
   });
+  const sortedIdx = order.map(i => idx[i]);
+  idx.length = 0;
+  for (const r of sortedIdx) idx.push(r);
   const rows = sheet.rows.slice();
-  const styles = { ...sheet.styles };
   const oldStyles = sheet.styles;
+  // styles are kept per cell: clear the sorted block by walking the styles there are, not every
+  // cell of the block (a 300,000-row block has millions of cells and usually a handful of styles)
+  const styles: typeof oldStyles = {};
+  const moved: [number, number, CellStyle][] = [];
+  const pos = new Map<number, number>();
+  idx.forEach((src, i) => { if (src !== start + i) pos.set(src, start + i); });
+  for (const key of Object.keys(oldStyles)) {
+    const [r, c] = key.split(':').map(Number);
+    if (r >= start && r <= range.r2 && c >= range.c1 && c <= range.c2) { const to = pos.get(r); moved.push([to ?? r, c, oldStyles[key]]); }
+    else styles[key] = oldStyles[key];
+  }
+  for (const [r, c, st] of moved) styles[cellKey(r, c)] = st;
   const heights = { ...sheet.rowHeights };
-  for (let r = start; r <= range.r2; r++) for (let c = range.c1; c <= range.c2; c++) delete styles[cellKey(r, c)];
+  const whole = range.c1 === 0;
   idx.forEach((src, i) => {
     const dst = start + i;
     const srcRow = sheet.rows[src] ?? [];
-    const dstRow = (sheet.rows[dst] ?? []).slice();
-    for (let c = range.c1; c <= range.c2; c++) {
-      dstRow[c] = srcRow[c] ?? null;
-      const st = oldStyles[cellKey(src, c)];
-      if (st) styles[cellKey(dst, c)] = st;
+    // a block that starts at column A and covers the whole row moves the row as it is
+    const width = Math.max(srcRow.length, sheet.rows[dst]?.length ?? 0);
+    if (whole && range.c2 >= width - 1) {
+      let ok = true;
+      for (let c = 0; c < srcRow.length; c++) if (srcRow[c] === undefined) { ok = false; break; }
+      rows[dst] = ok ? srcRow : srcRow.map(v => (v === undefined ? null : v));
+    } else {
+      const dstRow = (sheet.rows[dst] ?? []).slice();
+      for (let c = range.c1; c <= range.c2; c++) dstRow[c] = srcRow[c] ?? null;
+      for (let i2 = 0; i2 < dstRow.length; i2++) if (dstRow[i2] === undefined) dstRow[i2] = null;
+      rows[dst] = dstRow;
     }
-    for (let i2 = 0; i2 < dstRow.length; i2++) if (dstRow[i2] === undefined) dstRow[i2] = null;
-    rows[dst] = dstRow;
     if (sheet.rowHeights[src] !== undefined) heights[dst] = sheet.rowHeights[src]; else delete heights[dst];
   });
   for (let i = 0; i < rows.length; i++) if (!rows[i]) rows[i] = [];
@@ -832,7 +868,7 @@ function extendCalculatedColumns(sheet: Sheet, t: Table, newEnd: number): Sheet 
 export function fillCalculatedColumn(wb: Workbook, sid: string, r: number, c: number): Workbook {
   const t = wb.tables.find(x => x.sheetId === sid && !x.big && r > x.headerRow && r <= x.endRow && c >= x.c1 && c <= x.c2);
   const sheet = wb.sheets.find(s => s.id === sid);
-  if (!t || !sheet || t.endRow - t.headerRow > 200000) return wb;
+  if (!t || !sheet || t.endRow - t.headerRow > 1_100_000) return wb;
   const f = getRaw(sheet, r, c);
   if (!isFormula(f)) return wb;
   for (let rr = t.headerRow + 1; rr <= t.endRow; rr++) if (rr !== r && !blank(getRaw(sheet, rr, c))) return wb;
