@@ -28,6 +28,26 @@ const STILL_MS = 70;
 export type Axis = 'x' | 'y' | 'xy';
 type Sample = { t: number; x: number; y: number };
 
+/**
+ * What a finger moves. For an ordinary box it is the box's own scroll; the sheet instead moves its
+ * picture straight from its own scroll position (see Grid.tsx), which stays smooth on an iPhone where
+ * moving a scroll box under a pinned layer jerks.
+ */
+export interface PanTarget {
+  pos(): { x: number; y: number };
+  /** Move to a place (clamped by the target); returns where it ended up. */
+  to(x: number, y: number): { x: number; y: number };
+  /** The finger and any glide are done. */
+  settle?(): void;
+}
+
+export function boxTarget(el: HTMLElement): PanTarget {
+  return {
+    pos: () => ({ x: el.scrollLeft, y: el.scrollTop }),
+    to: (x, y) => { el.scrollLeft = x; el.scrollTop = y; return { x: el.scrollLeft, y: el.scrollTop }; },
+  };
+}
+
 /** The direction a swipe is held to, from how far it has gone each way. */
 export function lockAxis(dx: number, dy: number): Axis {
   const ax = Math.abs(dx), ay = Math.abs(dy);
@@ -82,50 +102,52 @@ function scrollerFor(target: Element, axis: Axis): HTMLElement | null {
  * One finger's scroll, from touchstart to lift, and the glide after it. `resolve` picks the box to
  * scroll once the direction is known; `skip` says the finger now belongs to something else.
  */
-function panner(resolve: (target: Element, axis: Axis) => HTMLElement | null, skip: () => boolean) {
-  let pan: { target: Element; x0: number; y0: number; x: number; y: number; axis: Axis | null; el: HTMLElement | null; samples: Sample[] } | null = null;
+function panner(resolve: (target: Element, axis: Axis) => PanTarget | null, skip: () => boolean) {
+  let pan: { target: Element; x0: number; y0: number; x: number; y: number; axis: Axis | null; to: PanTarget | null; samples: Sample[] } | null = null;
   let frame = 0;
-  let gliding: HTMLElement | null = null;
-  const stopGlide = () => { cancelAnimationFrame(frame); frame = 0; gliding = null; };
+  let gliding: PanTarget | null = null;
+  const stopGlide = () => {
+    cancelAnimationFrame(frame); frame = 0;
+    const g = gliding; gliding = null;
+    g?.settle?.();
+  };
 
-  const glide = (el: HTMLElement, vx: number, vy: number) => {
+  // whole pixels are kept apart from the fraction, so a slow glide does not stall on rounding
+  const glide = (to: PanTarget, vx: number, vy: number) => {
     let last = performance.now();
-    // whole pixels are kept apart from the fraction, so a slow glide does not stall on rounding
-    let fx = el.scrollLeft, fy = el.scrollTop;
-    gliding = el;
+    let { x: fx, y: fy } = to.pos();
+    gliding = to;
     const step = (now: number) => {
       const dt = Math.min(48, now - last);
       last = now;
-      const l0 = el.scrollLeft, t0 = el.scrollTop;
       fx -= vx * dt; fy -= vy * dt;
-      if (vx) el.scrollLeft = fx;
-      if (vy) el.scrollTop = fy;
+      const at = to.to(fx, fy);
       // an edge stops the glide in that direction
-      if (vx && Math.abs(el.scrollLeft - fx) > 1 && el.scrollLeft === l0) vx = 0;
-      if (vy && Math.abs(el.scrollTop - fy) > 1 && el.scrollTop === t0) vy = 0;
+      if (Math.abs(at.x - fx) > 1) { vx = 0; fx = at.x; }
+      if (Math.abs(at.y - fy) > 1) { vy = 0; fy = at.y; }
       const decay = Math.exp(-dt / FLING_TIME_MS);
       vx *= decay; vy *= decay;
-      if (Math.abs(vx) < 0.02 && Math.abs(vy) < 0.02) { frame = 0; gliding = null; return; }
+      if (Math.abs(vx) < 0.02 && Math.abs(vy) < 0.02) { frame = 0; gliding = null; to.settle?.(); return; }
       frame = requestAnimationFrame(step);
     };
     frame = requestAnimationFrame(step);
   };
 
   return {
-    /** Returns the box whose glide this touch stopped, if any. */
-    start(e: TouchEvent, owner: Element | null): HTMLElement | null {
+    /** Returns the target whose glide this touch stopped, if any. */
+    start(e: TouchEvent, owner: Element | null): PanTarget | null {
       const stopped = frame ? gliding : null;
       stopGlide();
       pan = null;
       const target = e.target instanceof Element ? e.target : null;
       if (!target || e.touches.length !== 1 || ownsTouch(target, owner)) return stopped;
       const t = e.touches[0];
-      pan = { target, x0: t.clientX, y0: t.clientY, x: t.clientX, y: t.clientY, axis: null, el: null, samples: [] };
+      pan = { target, x0: t.clientX, y0: t.clientY, x: t.clientX, y: t.clientY, axis: null, to: null, samples: [] };
       return stopped;
     },
     move(e: TouchEvent) {
       if (!pan) return;
-      if (e.touches.length !== 1 || skip()) { pan = null; return; }
+      if (e.touches.length !== 1 || skip()) { const to = pan.to; pan = null; to?.settle?.(); return; }
       // the browser already took this scroll (it can no longer be held back): leave it to the browser
       if (!e.cancelable) { pan = null; return; }
       const t = e.touches[0];
@@ -136,27 +158,26 @@ function panner(resolve: (target: Element, axis: Axis) => HTMLElement | null, sk
         if (d >= HOLD_PX) e.preventDefault();
         if (d < PAN_SLOP_PX) return;
         pan.axis = lockAxis(dx0, dy0);
-        pan.el = resolve(pan.target, pan.axis);
+        pan.to = resolve(pan.target, pan.axis);
         pan.x = t.clientX; pan.y = t.clientY;
       }
       e.preventDefault();
-      const el = pan.el;
-      if (!el) return;
+      const to = pan.to;
+      if (!to) return;
       const dx = pan.axis === 'y' ? 0 : t.clientX - pan.x;
       const dy = pan.axis === 'x' ? 0 : t.clientY - pan.y;
       pan.x = t.clientX; pan.y = t.clientY;
-      if (dx) el.scrollLeft -= dx;
-      if (dy) el.scrollTop -= dy;
+      if (dx || dy) { const at = to.pos(); to.to(at.x - dx, at.y - dy); }
       pan.samples.push({ t: performance.now(), x: t.clientX, y: t.clientY });
       if (pan.samples.length > 12) pan.samples.shift();
     },
     end() {
       const p = pan;
       pan = null;
-      if (!p?.axis || !p.el) return;
+      if (!p?.axis || !p.to) return;
       const v = flingVelocity(p.samples, performance.now());
       const vx = p.axis === 'y' ? 0 : v.vx, vy = p.axis === 'x' ? 0 : v.vy;
-      if (vx || vy) glide(p.el, vx, vy);
+      if (vx || vy) glide(p.to, vx, vy); else p.to.settle?.();
     },
     stop: stopGlide,
     /** Forget this finger and stop any glide. */
@@ -169,27 +190,29 @@ function panner(resolve: (target: Element, axis: Axis) => HTMLElement | null, sk
  * `touch-action: none` so the browser leaves the scrolling to this. `skip` says when the grid's own
  * touch handling (a drag-select, an open long-press menu) has the finger instead.
  */
-export function useTouchPan(ref: RefObject<HTMLElement | null>, skip?: () => boolean) {
+export function useTouchPan(ref: RefObject<HTMLElement | null>, skip?: () => boolean, target?: PanTarget) {
   const skipRef = useRef(skip);
   skipRef.current = skip;
+  const targetRef = useRef(target);
+  targetRef.current = target;
   const on = useRef<{ el: HTMLElement; off: () => void } | null>(null);
   // the element can appear after the first render (a table still loading), so check after every render
   useEffect(() => {
     const el = ref.current;
     if (on.current?.el === el) return;
     on.current?.off();
-    on.current = el ? { el, off: attach(el, () => !!skipRef.current?.()) } : null;
+    on.current = el ? { el, off: attach(el, () => !!skipRef.current?.(), () => targetRef.current ?? boxTarget(el)) } : null;
   });
   useEffect(() => () => { on.current?.off(); on.current = null; }, []);
 }
 
-function attach(el: HTMLElement, skip: () => boolean): () => void {
-  const p = panner(() => el, skip);
+function attach(el: HTMLElement, skip: () => boolean, target: () => PanTarget): () => void {
+  const p = panner(() => target(), skip);
   // the page-wide scrolling below leaves this box to us
   el.dataset.touchPan = '1';
   const start = (e: TouchEvent) => {
     // a touch that stops a glide only stops it: the grid reads this and does not take it as a tap
-    if (p.start(e, el) === el) el.dataset.glideStopped = '1'; else delete el.dataset.glideStopped;
+    if (p.start(e, el)) el.dataset.glideStopped = '1'; else delete el.dataset.glideStopped;
   };
   const move = (e: TouchEvent) => p.move(e);
   const end = () => p.end();
@@ -214,7 +237,7 @@ const NATIVE = 'input, textarea, select, [contenteditable=""], [contenteditable=
  */
 export function installCalmScroll() {
   if (typeof document === 'undefined') return;
-  const p = panner((target, axis) => scrollerFor(target, axis), () => false);
+  const p = panner((target, axis) => { const el = scrollerFor(target, axis); return el ? boxTarget(el) : null; }, () => false);
   document.addEventListener('touchstart', e => {
     const target = e.target instanceof Element ? e.target : null;
     if (!target || target.closest(NATIVE)) { p.cancel(); return; }
