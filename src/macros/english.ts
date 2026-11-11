@@ -1620,7 +1620,7 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
     }
 
     // filter
-    if ((m = /^(?:add|apply|put|set|create|use)?\s*(?:an?\s+|the\s+)?(?:auto\s*)?filter(?:s)?\b(?!\s+out\b)\s*(.*)$/i.exec(c))
+    if ((m = /^(?:add|apply|put|set|create|use)?\s*(?:an?\s+|the\s+)?(?:auto\s*)?filter(?:s)?\b(?!\s+out\b)(?!\s*views?\b)\s*(.*)$/i.exec(c))
       || (m = /^(?:keep|show|display|select|find|get|list)\s+(?:only\s+)?(?:the\s+)?(?:rows?|records?|entries|data|people|items)?\s*((?:where|with|whose|that|which|for|of)\b.*)$/i.exec(c))
       || (m = /^(?:only\s+(?:show|keep)|show\s+only|keep\s+only)\s+(.*)$/i.exec(c))
       || (m = /^((?:where|whose)\s+.*)$/i.exec(c))) {
@@ -1985,6 +1985,40 @@ export function translateEnglish(input: string, sheetNames: string[] = [], heade
     }
     if (/^(?:remove|delete|reset)\s+all\s+page\s*-?breaks$/i.test(c)) {
       steps.push({ say: 'Reset all page breaks', code: 'sheet.resetPageBreaks();' });
+      continue;
+    }
+
+    // filter views: "create a filter view from A1:C10 named Open orders", "show the filter view Open orders",
+    // "close the filter view", "rename the filter view Open orders to Active", "delete/duplicate the filter view Open orders"
+    if ((m = new RegExp(`^(?:create|make)\\s+(?:a\\s+)?filter\\s+view\\s+(?:from\\s+${V}\\s*(?:to|through|:)\\s*${V})\\s+(?:named|called)\\s+${VV}$`, 'i').exec(c))
+      || (m = new RegExp(`^(?:create|make)\\s+(?:a\\s+)?filter\\s+view\\s+(?:named|called)\\s+${VV}\\s+from\\s+${V}\\s*(?:to|through|:)\\s*${V}$`, 'i').exec(c))) {
+      const fromStart = /^(?:create|make)\s+(?:a\s+)?filter\s+view\s+from/i.test(c);
+      const range = fromStart ? `${val(m[1])}:${val(m[2])}` : `${val(m[2])}:${val(m[3])}`, name = val(fromStart ? m[3] : m[1]);
+      steps.push({ say: `Create a filter view "${name}" from ${range}`, code: `sheet.createFilterView(${J(range)}, ${J(name)});` });
+      continue;
+    }
+    if ((m = new RegExp(`^show\\s+(?:the\\s+)?filter\\s+view\\s+${VV}$`, 'i').exec(c))) {
+      const name = val(m[1]);
+      steps.push({ say: `Show the filter view "${name}"`, code: `sheet.showFilterView(${J(name)});` });
+      continue;
+    }
+    if (/^close\s+(?:the\s+)?filter\s+view$/i.test(c)) {
+      steps.push({ say: 'Close the filter view', code: 'sheet.showFilterView();' });
+      continue;
+    }
+    if ((m = new RegExp(`^rename\\s+(?:the\\s+)?filter\\s+view\\s+${VV}\\s+to\\s+${VV}$`, 'i').exec(c))) {
+      const name = val(m[1]), newName = val(m[2]);
+      steps.push({ say: `Rename the filter view "${name}" to "${newName}"`, code: `sheet.renameFilterView(${J(name)}, ${J(newName)});` });
+      continue;
+    }
+    if ((m = new RegExp(`^(?:remove|delete)\\s+(?:the\\s+)?filter\\s+view\\s+${VV}$`, 'i').exec(c))) {
+      const name = val(m[1]);
+      steps.push({ say: `Delete the filter view "${name}"`, code: `sheet.deleteFilterView(${J(name)});` });
+      continue;
+    }
+    if ((m = new RegExp(`^duplicate\\s+(?:the\\s+)?filter\\s+view\\s+${VV}$`, 'i').exec(c))) {
+      const name = val(m[1]);
+      steps.push({ say: `Duplicate the filter view "${name}"`, code: `sheet.duplicateFilterView(${J(name)});` });
       continue;
     }
 

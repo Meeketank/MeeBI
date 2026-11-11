@@ -510,6 +510,36 @@ function sheetApi(initialName: string) {
     removePageBreak(a1: string) { tick(); const a = cell(a1); st().updateSheet(s().id, x => ({ ...x, pageSetup: removePageBreakOp(x.pageSetup, a) }), 'Remove page break'); },
     /** Clears every manual page break on this sheet. */
     resetPageBreaks() { tick(); st().updateSheet(s().id, x => ({ ...x, pageSetup: resetPageBreaksOp(x.pageSetup) }), 'Reset all page breaks'); },
+    /** Saves the current filter/sort on a range as a named filter view, e.g. sheet.createFilterView("A1:C10", "Open orders"). */
+    createFilterView(a1: string, name?: string) { tick(); this.select(a1); st().createFilterView(name); },
+    /** Switches to a named filter view (or, with no name, back to the sheet's own filter). */
+    showFilterView(name?: string) {
+      tick();
+      const id = name ? s().filterViews?.find(v => v.name.toLowerCase() === name.toLowerCase())?.id ?? null : null;
+      if (name && id === null) throw new Error(`No filter view named "${name}"`);
+      st().showFilterView(id);
+    },
+    /** Renames a filter view. */
+    renameFilterView(name: string, newName: string) {
+      tick();
+      const v = s().filterViews?.find(v => v.name.toLowerCase() === name.toLowerCase());
+      if (!v) throw new Error(`No filter view named "${name}"`);
+      st().renameFilterView(v.id, newName);
+    },
+    /** Deletes a filter view. */
+    deleteFilterView(name: string) {
+      tick();
+      const v = s().filterViews?.find(v => v.name.toLowerCase() === name.toLowerCase());
+      if (!v) throw new Error(`No filter view named "${name}"`);
+      st().deleteFilterView(v.id);
+    },
+    /** Duplicates a filter view. */
+    duplicateFilterView(name: string) {
+      tick();
+      const v = s().filterViews?.find(v => v.name.toLowerCase() === name.toLowerCase());
+      if (!v) throw new Error(`No filter view named "${name}"`);
+      st().duplicateFilterView(v.id);
+    },
     /** Names a range on this sheet, e.g. sheet.nameRange("A1:A10", "Prices"), usable in formulas as Prices. */
     nameRange(a1: string, name: string) {
       tick();
