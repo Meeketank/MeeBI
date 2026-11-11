@@ -11,7 +11,8 @@ import { useStore } from './store/store';
 import { useUi } from './store/ui';
 import { initPlatform } from './desktop';
 import { loadDictionary } from './engine/english';
-import { installLongPress } from './ui/longPress';
+import { installLongPress, isTouchDevice } from './ui/longPress';
+import { installCalmScroll } from './ui/touchPan';
 import { initAppearance } from './ui/shell/appearance';
 
 // test hook: lets automated browser checks inspect state (development builds only)
@@ -26,6 +27,8 @@ void import('./store/drive').then(m => { m.readInviteFromUrl(); m.resumeDriveSes
 void import('./store/plugins').then(m => m.usePlugins.getState().boot()).catch(() => { /* a broken plug-in list never stops the app */ });
 // iPhone and iPad have no right click: a finger held on something opens its menu instead
 installLongPress();
+// phones and tablets: every scrolling area follows the finger with a short, calm glide (see touchPan.ts)
+if (isTouchDevice()) installCalmScroll();
 
 // background work that fails (a query, a file read, a lazy-loaded part) says so once instead of failing silently
 let lastErr = '', lastAt = 0;
