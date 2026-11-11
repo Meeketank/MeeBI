@@ -260,13 +260,10 @@ function weekend(c: Ctx, q: string): Reply | null {
 
 const GROWTH_BY = /\b(?:growth|grow(?:ing|n)?|growth\s+rate|yoy|year\s+on\s+year|year\s+over\s+year|change)\b.*\b(?:by|per|for\s+each|of\s+each|across|in\s+each|wise)\s+(?:the\s+)?([a-z][a-z -]*?)\s*\??$|\bwhich\s+([a-z][a-z -]*?)\s+(?:is|are|has|have)\s+(?:grown|growing)\s+(?:the\s+)?(?:fastest|most|slowest|least)\b|\b(fastest|slowest)[\s-]+growing\s+([a-z][a-z -]*?)\s*\??$/i;
 
-function growthBy(c: Ctx, q: string): Reply | null {
-  const g = GROWTH_BY.exec(q);
-  if (!g) return null;
-  const who = g[1] ?? g[2] ?? g[4];
-  if (/^(?:the\s+)?(?:years?|months?|quarters?|weeks?|days?|dates?)$/i.test(who.trim())) return null;
-  const d = dated(c), m = measureOf(c, q), dim = dimOf(c, who, undefined);
-  if (!d || !m || !dim || dim.name === d.name) return null;
+interface YearRows { rows: { k: string; a: number; b: number; g: number }[]; all: { k: string; a: number; b: number }[]; end: { y: number; m: number; d: number }; full: boolean; period: string }
+
+/** Each value's total in the latest year so far against the same days a year before. */
+function compareYears(c: Ctx, d: ColumnProfile, m: ColumnProfile, dim: ColumnProfile): YearRows | null {
   const dv = c.ds.cols[d.index], vv = c.ds.cols[m.index], gv = c.ds.cols[dim.index];
   let max = -Infinity;
   for (let i = 0; i < c.ds.rowCount; i++) { const s = num(dv[i]); if (Number.isFinite(s) && s > max) max = s; }
@@ -285,10 +282,23 @@ function growthBy(c: Ctx, q: string): Reply | null {
     if (inWindow(p, end.y)) cur.set(k, (cur.get(k) ?? 0) + x);
     else if (inWindow(p, end.y - 1)) prev.set(k, (prev.get(k) ?? 0) + x);
   }
-  const rows = [...new Set([...cur.keys(), ...prev.keys()])].map(k => ({ k, a: prev.get(k) ?? 0, b: cur.get(k) ?? 0 })).filter(r => r.a > 0).map(r => ({ ...r, g: r.b / r.a - 1 })).sort((x, y) => y.g - x.g);
-  if (rows.length < 2) return null;
-  const f = (x: number) => fmt(c.model, ref(c, m), x);
+  const all = [...new Set([...cur.keys(), ...prev.keys()])].map(k => ({ k, a: prev.get(k) ?? 0, b: cur.get(k) ?? 0 }));
+  const rows = all.filter(r => r.a > 0).map(r => ({ ...r, g: r.b / r.a - 1 })).sort((x, y) => y.g - x.g);
   const period = full ? `${end.y} against ${end.y - 1}` : `1 January to ${end.d} ${MONTHS[end.m - 1]} ${end.y} against the same days of ${end.y - 1}`;
+  return { rows, all, end, full, period };
+}
+
+function growthBy(c: Ctx, q: string): Reply | null {
+  const g = GROWTH_BY.exec(q);
+  if (!g) return null;
+  const who = g[1] ?? g[2] ?? g[4];
+  if (/^(?:the\s+)?(?:years?|months?|quarters?|weeks?|days?|dates?)$/i.test(who.trim())) return null;
+  const d = dated(c), m = measureOf(c, q), dim = dimOf(c, who, undefined);
+  if (!d || !m || !dim || dim.name === d.name) return null;
+  const cy = compareYears(c, d, m, dim);
+  if (!cy || cy.rows.length < 2) return null;
+  const { rows, end, full, period } = cy;
+  const f = (x: number) => fmt(c.model, ref(c, m), x);
   const totA = rows.reduce((s, r) => s + r.a, 0), totB = rows.reduce((s, r) => s + r.b, 0);
   const slow = /slowest|least/i.test(q);
   const lead = slow ? rows[rows.length - 1] : rows[0];
@@ -298,6 +308,147 @@ function growthBy(c: Ctx, q: string): Reply | null {
     `Overall ${m.name} went from ${f(totA)} to ${f(totB)} (${change(totA, totB)}); ${up} of ${rows.length} grew.`,
     full ? '' : `${end.y} is not finished in the data, so both years are cut at the same day to keep the comparison fair.`,
   ], { type: 'column', category: [{ table: c.id, column: dim.name }], values: [ref(c, m)], filters: [], format: { showLegend: true }, title: `${m.name} by ${dim.name}`, sort: { by: 'value', dir: 'desc' } });
+}
+
+/** "Customer Name" → "customers", "Region" → "regions", "Category" → "categories". */
+function pluralOf(col: string): string {
+  const base = col.replace(/[\s_]*(?:name|id|code|no|number)$/i, '').trim().toLowerCase() || col.toLowerCase();
+  return /[^aeiou]y$/.test(base) ? `${base.slice(0, -1)}ies` : /(?:s|x|ch|sh)$/.test(base) ? `${base}es` : `${base}s`;
+}
+
+// ── which ones are going up or down ───────────────────────────────────────
+
+const DOWN = String.raw`declin(?:e|es|ed|ing)|fall(?:s|ing|en)?|dropp(?:ed|ing)|drops?|shrink(?:s|ing)?|decreas(?:e|es|ed|ing)|slipp(?:ed|ing)|going\s+down|getting\s+worse|worsening|losing\s+(?:sales|revenue|ground)`;
+const UP = String.raw`grow(?:s|ing|n)?|ris(?:e|es|ing)|increas(?:e|es|ed|ing)|improv(?:e|es|ed|ing)|going\s+up|getting\s+better|gaining`;
+const MOVERS = new RegExp(String.raw`^(?:(?:which|what|list|show|find|show\s+me|give\s+me)\s+)?(?:(?:are|is)\s+)?(?:the\s+|our\s+|my\s+)?([a-z][a-z -]*?)\s+(?:(?:are|is|have\s+been|has\s+been|that\s+are|who\s+are)\s+)?(${DOWN}|${UP})(?:\s+(?:the\s+)?(?:most|fastest|in\s+\S+|this\s+year|over\s+time|year\s+on\s+year))?\s*\??$|^(?:(?:which|what|list|show|find|show\s+me)\s+)?(?:the\s+)?(${DOWN}|${UP})\s+([a-z][a-z -]*?)\s*\??$|^(?:(?:which|what|list|show|find|show\s+me)\s+)?(?:the\s+)?([a-z][a-z -]*?)\s+with\s+(falling|declining|dropping|lower|shrinking|rising|growing|higher|increasing)\s+([a-z][a-z -]*?)\s*\??$`, 'i');
+const ENTITY_WORD = /^(?:customers?|clients?|buyers?|accounts?|products?|items?|skus?|brands?|regions?|states?|cities|city|countries|country|stores?|branches?|categor(?:y|ies)|sub-?categor(?:y|ies)|segments?|markets?|channels?|suppliers?|vendors?|reps?|salespeople|sales\s*reps?|teams?|departments?|locations?|zones?|territor(?:y|ies))$/i;
+
+function movers(c: Ctx, q: string): Reply | null {
+  const g = MOVERS.exec(q.trim());
+  if (!g) return null;
+  const who = (g[1] ?? g[4] ?? g[5] ?? '').trim().replace(/^(?:the|our|my)\s+/i, '');
+  const word = (g[2] ?? g[3] ?? g[6] ?? '').toLowerCase();
+  if (!who || /^(?:sales|revenue|profit|margin|orders?|it|things?|numbers?|business|we|i)$/i.test(who)) return null;
+  const down = new RegExp(`^(?:${DOWN}|lower)$`, 'i').test(word);
+  const d = dated(c);
+  if (!d) return null;
+  const m = g[7] ? (measureOf(c, g[7]) ?? measureOf(c, q)) : measureOf(c, q);
+  const dim = dimOf(c, who, undefined);
+  if (!dim) {
+    // "which products are declining" on data with no product column: say so, and what it can split by
+    if (!ENTITY_WORD.test(who)) return null;
+    const cats = c.prof.columns.filter(x => x.role === 'category' || x.role === 'entity').map(x => x.name).slice(0, 6);
+    return reply(`There is no ${who.replace(/s$/, '')} column in this data, so I cannot tell which ${who} are ${down ? 'declining' : 'growing'}.`, [cats.length ? `It can be split by ${list(cats)}: ask, for example, "which ${cats[0].toLowerCase()} values are ${down ? 'declining' : 'growing'}".` : ''], undefined, 0.8);
+  }
+  if (!m || dim.name === d.name) return null;
+  const cy = compareYears(c, d, m, dim);
+  if (!cy || !cy.all.length) return null;
+  const f = (x: number) => fmt(c.model, ref(c, m), x);
+  const moving = cy.all.filter(r => (down ? r.b < r.a : r.b > r.a)).map(r => ({ ...r, delta: r.b - r.a })).sort((x, y) => (down ? x.delta - y.delta : y.delta - x.delta));
+  const n = cy.all.length;
+  const noun = n === 1 ? pluralOf(dim.name).replace(/ies$/, 'y').replace(/s$/, '') : pluralOf(dim.name);
+  const visual = { type: 'column' as const, category: [{ table: c.id, column: dim.name }], values: [ref(c, m)], filters: [], format: { showLegend: true }, title: `${m.name} by ${dim.name}`, sort: { by: 'value' as const, dir: 'desc' as const } };
+  if (!moving.length) return reply(`None of the ${n} ${noun} has ${down ? 'lower' : 'higher'} ${m.name}, comparing ${cy.period}.`, [], visual);
+  const say = (r: { k: string; a: number; b: number }) => `${r.k} ${f(r.a)} to ${f(r.b)}${r.a > 0 ? ` (${change(r.a, r.b)})` : ''}`;
+  const gone = down ? moving.filter(r => r.b === 0) : [];
+  const fresh = !down ? moving.filter(r => r.a === 0) : [];
+  const lostOrGained = moving.reduce((s, r) => s + r.delta, 0);
+  return reply(`${moving.length} of ${n} ${noun} ${moving.length === 1 ? 'has' : 'have'} ${down ? 'lower' : 'higher'} ${m.name}, comparing ${cy.period}. The biggest ${down ? 'drop' : 'rise'}: ${say(moving[0])}.`, [
+    `${down ? 'Falling' : 'Rising'} the most: ${list(moving.slice(0, 8).map(say))}${moving.length > 8 ? `, and ${moving.length - 8} more` : ''}.`,
+    `Together they ${down ? 'lost' : 'added'} ${f(Math.abs(lostOrGained))} of ${m.name}.`,
+    gone.length ? `${gone.length} of them had none at all in ${cy.end.y}${gone.length <= 5 ? `: ${list(gone.map(r => r.k))}` : ''}.` : '',
+    fresh.length ? `${fresh.length} of them had none in ${cy.end.y - 1}, so they are new.` : '',
+    cy.full ? '' : `${cy.end.y} is not finished in the data, so both years are cut at the same day to keep the comparison fair.`,
+  ], visual);
+}
+
+// ── new and returning customers ─────────────────────────────────────────
+
+const NEW_CUST = /\bnew\s+(customers?|clients?|buyers?|accounts?)\b(?:.*?\b(this\s+year|last\s+year|in\s+(\d{4})|(\d{4})))?/i;
+const RETAIN = /\b(?:customer\s+|client\s+)?retention\b|\bretained\s+(?:customers?|clients?)\b|\b(?:returning|repeat\s+year)\s+(?:customers?|clients?)\b|\b(?:customers?|clients?)\s+(?:who\s+)?(?:came|come|coming)\s+back\b/i;
+
+function customerColumn(c: Ctx): ColumnProfile | undefined {
+  return c.prof.columns.find(x => (x.role === 'entity' || x.role === 'category' || x.role === 'text') && /customer|client|buyer|account|member|patient|student|subscriber|user/i.test(x.name) && !/segment|type|class|group|city|state|country|region/i.test(x.name));
+}
+
+/** The first and last year each customer bought in, and the customers by year. */
+function customerYears(c: Ctx, cust: ColumnProfile, d: ColumnProfile) {
+  const first = new Map<string, number>(), byYear = new Map<number, Set<string>>();
+  const cv = c.ds.cols[cust.index], dv = c.ds.cols[d.index];
+  for (let i = 0; i < c.ds.rowCount; i++) {
+    const s = num(dv[i]); const k = cv[i];
+    if (!Number.isFinite(s) || k === null || k === undefined || k === '') continue;
+    const y = serialToParts(s).y, key = String(k);
+    if (!(first.get(key)! <= y)) first.set(key, y);
+    let set = byYear.get(y); if (!set) byYear.set(y, set = new Set()); set.add(key);
+  }
+  return { first, byYear, years: [...byYear.keys()].sort((a, b) => a - b) };
+}
+
+function customers(c: Ctx, q: string): Reply | null {
+  const nw = NEW_CUST.exec(q), rt = !nw && RETAIN.test(q);
+  if (!nw && !rt) return null;
+  const cust = customerColumn(c), d = dated(c);
+  if (!cust || !d) return null;
+  const { first, byYear, years } = customerYears(c, cust, d);
+  if (years.length < 1) return null;
+  const latest = years[years.length - 1];
+  const who = cust.name;
+  if (nw) {
+    const y = nw[3] || nw[4] ? +(nw[3] ?? nw[4]) : /last\s+year/i.test(nw[2] ?? '') ? latest - 1 : latest;
+    if (!byYear.has(y)) return reply(`There are no rows dated in ${y}; the data runs from ${years[0]} to ${latest}.`, []);
+    if (y === years[0]) return reply(`${y} is the first year in the data, so every one of the ${pluralOf(who)} who bought then (${byYear.get(y)!.size}) is new as far as these rows show.`, ['Customers are counted as new in the first year they appear in this data; an earlier history is not in these rows.']);
+    const fresh = [...byYear.get(y)!].filter(k => first.get(k) === y);
+    const buyers = byYear.get(y)!.size;
+    const per = years.filter(x => x !== years[0]).map(x => `${x} ${[...byYear.get(x)!].filter(k => first.get(k) === x).length}`);
+    return reply(`${fresh.length} new ${fresh.length === 1 ? pluralOf(who).replace(/ies$/, 'y').replace(/s$/, '') : pluralOf(who)} bought for the first time in ${y}, ${pct(buyers ? fresh.length / buyers : 0)} of the ${buyers} who bought that year.`, [
+      fresh.length ? `${fresh.length <= 10 ? 'They are' : 'The first 10'}: ${list(fresh.slice(0, 10))}.` : '',
+      per.length > 1 ? `New ones by year: ${per.join(', ')}.` : '',
+      `New means the first year the ${who} appears in this data (${years[0]} onwards).`,
+    ]);
+  }
+  if (years.length < 2) return reply(`Retention compares one year's ${pluralOf(who)} with the next, and the data only covers ${latest}.`, []);
+  const rows = years.slice(1).map(y => { const before = byYear.get(y - 1); const now = byYear.get(y)!; const kept = before ? [...before].filter(k => now.has(k)).length : 0; return { y, base: before?.size ?? 0, kept }; }).filter(r => r.base > 0);
+  if (!rows.length) return null;
+  const last = rows[rows.length - 1];
+  return reply(`${pct(last.kept / last.base)} of the ${last.base} ${pluralOf(who)} who bought in ${last.y - 1} bought again in ${last.y} (${last.kept} kept, ${last.base - last.kept} did not come back).`, [
+    rows.length > 1 ? `Year by year: ${rows.map(r => `${r.y} ${pct(r.kept / r.base)}`).join(', ')}.` : '',
+    `Retention here is the share of one year's buyers who bought again the next year.`,
+  ]);
+}
+
+// ── moving average ──────────────────────────────────────────────────────
+
+const MOVING = /\b(?:moving|rolling|running)\s+(?:average|avg|mean)\b|\b(\d+)[\s-]*(?:month|mo)s?\s+(?:moving|rolling)\s+(?:average|avg|mean)\b/i;
+
+function movingAverage(c: Ctx, q: string): Reply | null {
+  if (!MOVING.test(q)) return null;
+  const d = dated(c), m = measureOf(c, q);
+  if (!d || !m) return null;
+  const w = Math.max(2, Math.min(24, +(/(\d+)[\s-]*(?:month|mo)/i.exec(q)?.[1] ?? 3)));
+  const dv = c.ds.cols[d.index], vv = c.ds.cols[m.index];
+  const tot = new Map<number, number>();
+  let lo = Infinity, hi = -Infinity;
+  for (let i = 0; i < c.ds.rowCount; i++) {
+    const s = num(dv[i]), x = num(vv[i]);
+    if (!Number.isFinite(s) || !Number.isFinite(x)) continue;
+    const p = serialToParts(s), k = p.y * 12 + p.m - 1;
+    tot.set(k, (tot.get(k) ?? 0) + x);
+    if (k < lo) lo = k; if (k > hi) hi = k;
+  }
+  if (!Number.isFinite(lo) || hi - lo + 1 < w) return null;
+  const months: { k: number; v: number }[] = [];
+  for (let k = lo; k <= hi; k++) months.push({ k, v: tot.get(k) ?? 0 });
+  const avg = months.map((_, i) => (i + 1 < w ? NaN : months.slice(i + 1 - w, i + 1).reduce((s, x) => s + x.v, 0) / w));
+  const label = (k: number) => `${MONTHS[k % 12].slice(0, 3)} ${Math.floor(k / 12)}`;
+  const f = (x: number) => fmt(c.model, ref(c, m), x);
+  const li = months.length - 1, ago = li - 12;
+  const yearAgo = ago >= 0 && Number.isFinite(avg[ago]) ? avg[ago] : NaN;
+  const recent = months.map((x, i) => ({ k: x.k, a: avg[i] })).filter(x => Number.isFinite(x.a)).slice(-6);
+  return reply(`The ${w}-month moving average of ${m.name} is ${f(avg[li])} in ${label(months[li].k)}${Number.isFinite(yearAgo) ? `, against ${f(yearAgo)} a year before (${change(yearAgo, avg[li])})` : ''}.`, [
+    `Last ${recent.length} months: ${recent.map(x => `${label(x.k)} ${f(x.a)}`).join(', ')}.`,
+    `Each figure is the average of that month's total ${m.name} and the ${w - 1} before it, which smooths out one-off spikes.`,
+  ], { type: 'line', category: [{ table: c.id, column: d.name, dateLevel: 'month' }], values: [ref(c, m)], filters: [], format: { showLegend: true }, title: `${m.name} by month` });
 }
 
 // ── late shipping ────────────────────────────────────────────────────────
@@ -337,7 +488,7 @@ export function statsAnswer(asked: string, model: Model): Reply | null {
   const c = context(model, q);
   if (!c) return null;
   try {
-    return topShare(c, q) ?? pareto(c, q) ?? outliers(c, q) ?? distribution(c, q) ?? seasonality(c, q) ?? weekend(c, q) ?? growthBy(c, q) ?? late(c, q);
+    return topShare(c, q) ?? pareto(c, q) ?? outliers(c, q) ?? distribution(c, q) ?? seasonality(c, q) ?? weekend(c, q) ?? growthBy(c, q) ?? movers(c, q) ?? customers(c, q) ?? movingAverage(c, q) ?? late(c, q);
   } catch {
     return null;
   }

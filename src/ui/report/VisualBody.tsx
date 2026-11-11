@@ -723,12 +723,17 @@ function cellDecor(v: Visual, x: Value, range: readonly [number, number] | undef
  * many rows as fit the box height, instead of a fixed count that cuts or leaves blank space.
  */
 const PRINT_ROW_CAP = 400;
-function usePrintFit(enabled: boolean, total: number, key: unknown) {
+/** `key` and `key2` are compared one by one: pass the values themselves, never a new array of them (that reset the fit on every render, in a loop). */
+function usePrintFit(enabled: boolean, total: number, key: unknown, key2?: unknown) {
   const box = useRef<HTMLDivElement>(null);
   const table = useRef<HTMLTableElement>(null);
   const [fit, setFit] = useState({ limit: Math.min(total, PRINT_ROW_CAP), scale: 1 });
   const passes = useRef(0);
-  useEffect(() => { passes.current = 0; setFit({ limit: Math.min(total, PRINT_ROW_CAP), scale: 1 }); }, [total, key]);
+  useEffect(() => {
+    passes.current = 0;
+    const limit = Math.min(total, PRINT_ROW_CAP);
+    setFit(f => (f.limit === limit && f.scale === 1 ? f : { limit, scale: 1 }));
+  }, [total, key, key2]);
   useLayoutEffect(() => {
     if (!enabled || !box.current || !table.current || passes.current > 4) return;
     const b = box.current, t = table.current;
@@ -853,7 +858,7 @@ function MatrixVisual({ visual: v, filters, cross, onCross, onPointMenu, onHover
       return [lo, hi] as const;
     }));
   }, [res, v.values]);
-  const pf = usePrintFit(!!forPrint, res?.rows.length ?? 0, [res, collapsed]);
+  const pf = usePrintFit(!!forPrint, res?.rows.length ?? 0, res, collapsed);
   if (def && !res) return <VisualSkeleton v={v} />;
   if (!res) return <Placeholder v={v} />;
   if (res.error) return <div className="flex h-full items-center justify-center px-4 text-center text-xs text-amber-700">{res.error}</div>;

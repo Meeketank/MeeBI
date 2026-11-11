@@ -45,6 +45,8 @@ export interface Reply {
   choices?: { label: string; ask: string; /** a correction the person can choose to remember */ learn?: import('../interpret/query').Learn }[];
   /** the question was a command for the sheets: this sentence runs as an English macro */
   macro?: string;
+  /** the request was for a part of the app (dashboards, cleaning, export): buttons that open it, by app command id */
+  open?: import('./appAsk').AppLink[];
   /** the generated SQL query for this question (powered by Text-to-SQL engine trained on BIRD) */
   sql?: string;
   /** measures, columns and visuals to make in the report when the answer is added (Ask builds it) */

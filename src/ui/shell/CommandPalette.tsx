@@ -61,13 +61,21 @@ function score(q: string, text: string): number {
   return s;
 }
 
+/** Run one of the app's commands by its id (Ask's buttons use this to open the right part of the app). */
+export function runAppCommand(id: string): boolean {
+  const c = buildCommands().find(x => x.id === id);
+  if (!c) return false;
+  c.run();
+  return true;
+}
+
 function buildCommands(): Command[] {
   const s = useStore.getState(), ui = useUi.getState();
   const ic = 'h-4 w-4';
   const go = (v: 'sheet' | 'data' | 'pivot' | 'report' | 'consolidated') => () => s.setView(v);
   const activeSheet = s.wb.sheets.find(x => x.id === s.activeSheetId);
   const cmds: Command[] = [
-    { id: 'autopilot', group: 'Automate', label: 'Autopilot: clean data, build dashboards, show insights', icon: <Sparkles className={ic} />, keywords: 'auto everything magic one click', run: () => autopilot() },
+    { id: 'autopilot', group: 'Automate', label: 'Autopilot: clean data, build dashboards, show insights', icon: <Sparkles className={ic} />, keywords: 'auto everything magic one click auto-build autobuild build dashboards automatically', run: () => autopilot() },
     { id: 'recommend', group: 'Automate', label: 'Recommend dashboards', hint: 'Complete dashboards designed from your data', icon: <Wand2 className={ic} />, keywords: 'auto build report dashboard suggest', run: () => ui.open('recommend') },
     { id: 'insights', group: 'Automate', label: 'Show insights', hint: 'Trends, spikes, top contributors, changes', icon: <Lightbulb className={ic} />, keywords: 'analyze findings anomalies', run: () => ui.open('insights') },
     { id: 'web', group: 'Automate', label: 'Get data from the web (link, Google Sheet, API)', icon: <Globe className={ic} />, keywords: 'url import connector csv json api google sheets live refresh', run: () => ui.open('web') },
