@@ -6,7 +6,7 @@ this has had an independent security review yet; treat it as defence in depth, n
 
 ## Encrypted files
 
-Used by **File > Save copy with a password** (.meebi), **Backups > Back up with a password**
+Used by **File > Save copy with a password** (.meebi), **Save to Google Drive encrypted**, **Backups > Back up with a password**
 (.meebibackup) and **Export encrypted (.tank)** for custom formulas. Code: `src/security/seal.ts`.
 
 | Part | Choice |
@@ -25,6 +25,40 @@ Formats:
 * `.tank` format 2 (`\x89TANK\x02\xFE\xFD`): formulas sealed as above.
 * `.tank` format 1 (`\x89TANK\x01\xFE\xFD`, written when no password is given, and by older versions): **scrambled, not encrypted**. The key is built into MeeBI, so anyone with MeeBI or this source can read it. It still opens, and the app labels it as not encrypted.
 * `.meebibackup`: a plain zip of .meebi files, or the zip sealed as above.
+
+## Device encryption (autosaved work)
+
+Turned on in **Trust & security > Work saved on this device**. Code: `src/security/vault.ts` (crypto)
+and `src/io/persist.ts` (storage). Works the same on the website and in the desktop app, which keeps
+its autosave in the same storage.
+
+| Part | Choice |
+|---|---|
+| What is encrypted | every workbook record, every row chunk, version snapshots, the version list, the recent list and the last-opened id |
+| Data key | one random AES-256-GCM key per device, made by WebCrypto |
+| Records | AES-256-GCM, a random 12-byte nonce per write; the record's storage key (`wb:…`, `rows:…`) is bound as additional data, so a record moved under another name or edited outside MeeBI is refused |
+| Passcode | PBKDF2-SHA-256, 600,000 rounds, random 16-byte salt; wraps the data key (AES-GCM) |
+| Recovery code | 160 random bits shown once (Crockford base32, 8 groups of 4); wraps the data key separately (PBKDF2, 100,000 rounds) |
+| In memory | the unwrapped data key is a non-extractable `CryptoKey` in that tab only; locking drops it, and every file password kept for Drive sync |
+| Changing the passcode | re-wraps the data key; nothing is re-encrypted, and the recovery code keeps working |
+| Auto-lock | after 5 minutes to 4 hours without use (15 by default), or never; **Lock now** locks every open tab |
+| Wrong guesses | each one costs the 600,000 rounds; after three, the lock screen waits longer each time (up to 5 minutes) |
+| Turning on / off | existing records are re-encrypted (or decrypted) in the background, queued with autosave so nothing is overwritten; a change cut short by closing the tab is finished at the next unlock |
+
+Not covered: settings kept in `localStorage` (trusted-workbook fingerprints, trained formulas, Drive
+file links, the short-lived Google access token), and file handles for the daily backup folder. A
+workbook that is open stays readable in that tab's memory while unlocked. Browsers may keep deleted
+plain copies on disk until they compact their storage, so turn encryption on before storing sensitive
+work, not after.
+
+## Encrypted Google Drive workbooks
+
+**Google Drive > Save to Google Drive encrypted…** (or saving to Drive a workbook opened from an encrypted
+file) encrypts the .meebi file on the device, as in *Encrypted files* above, before it is uploaded:
+Google, and anyone the file reaches without the password, see only the sealed bytes. Live sync keeps
+working: the password is kept in that tab's memory (never stored) until the tab closes or the device
+locks, and the key made from it is reused for that visit so saving every few seconds stays fast (one
+salt per password per visit, a fresh nonce for every save). People you share it with need the password.
 
 ## Workbook trust mode
 
@@ -113,11 +147,11 @@ Shown in Trust & security:
 ## Limits to keep in mind
 
 * A workbook password, sheet protection, hidden sheets or hidden columns are **not access control** against someone who has the file or the device.
-* Browser storage is **not encrypted** and **not a backup**: anyone using the browser profile can read it, and clearing site data or losing the device removes it.
+* Browser storage is **not encrypted unless device encryption is on**, and it is **not a backup**: clearing site data or losing the device removes it.
 * Releases are not code-signed with a commercial certificate. Install only from GitHub Releases. MeeBI no longer suggests adding a self-made certificate to Windows' trusted roots, which weakened the whole computer without verifying MeeBI.
 
 ## Not done yet
 
-Encrypted autosave storage, signed desktop updates, a desktop webview CSP, per-connector permission
+Signed desktop updates, OS keychain unlock (Windows Hello, Touch ID) for the desktop app, a desktop webview CSP, per-connector permission
 prompts, sensitive-field masking, a dependency inventory and vulnerability review, parser fuzzing, and an
 independent review of all of the above.

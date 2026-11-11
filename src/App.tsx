@@ -35,6 +35,7 @@ import { LoadingScreen, nextFrame } from './ui/shell/Loading';
 import { HelpDialogs, AppHelpers } from './ui/shell/HelpCentre';
 import { isRecentsRoute, lastOpenedId, listRecent, loadLocal } from './io/persist';
 import { OfflineSafety } from './ui/shell/OfflineSafety';
+import { VaultGuard } from './ui/shell/DeviceEncryption';
 
 function SheetView() {
   // a cell inside a PivotTable brings up its PivotTable Fields pane, as in Excel
@@ -242,6 +243,7 @@ export default function App() {
       <OfflineSafety />
       <AskHost />
       <LoadingScreen />
+      <VaultGuard />
       {enableInsights && (
         <>
           <Analytics />

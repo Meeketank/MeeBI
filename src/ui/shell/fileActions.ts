@@ -18,6 +18,8 @@ import { desktop } from '../../desktop';
 import { sampleWorkbook } from '../../io/sample';
 import { markFromFile, activeContent, useTrust, syncTrust, contentFingerprint, importedActiveContent } from '../../security/trust';
 import { askPassword, askConfirm } from '../ask';
+import { rememberFilePassword } from '../../security/fileKeys';
+import { useVault } from '../../security/vault';
 import { buildPowerBiProject } from '../../io/powerbi';
 import { makeZip } from '../../io/zip';
 import { PALETTE } from '../report/visualData';
@@ -65,15 +67,16 @@ function openInBigData(file: File, asNew: boolean): boolean {
  * Read a .meebi file, asking for the password when it is encrypted (three tries).
  * Null when the person cancels.
  */
-export async function readWorkbookFile(file: Blob & { name?: string }): Promise<{ wb: Workbook; note?: string; encrypted?: boolean } | null> {
-  let password: string | undefined;
+export async function readWorkbookFile(file: Blob & { name?: string }, known?: string): Promise<{ wb: Workbook; note?: string; encrypted?: boolean; password?: string } | null> {
+  let password: string | undefined = known;
   for (let attempt = 0; ; attempt++) {
-    try { return await workbookFromFile(file, password); }
+    try { const r = await workbookFromFile(file, password); return r.encrypted ? { ...r, password } : r; }
     catch (e) {
       if (!(e instanceof PasswordNeeded) || attempt >= 3) throw e;
       useUi.getState().setLoading(null);
-      const p = await askPassword(e.wrong ? 'Wrong password' : 'Encrypted workbook',
-        e.wrong ? 'That password did not open the file (or the file was changed after it was saved). Try again.' : `${file.name ?? 'This workbook'} is encrypted. Enter its password to open it.`,
+      const wrong = e.wrong && !(attempt === 0 && known);
+      const p = await askPassword(wrong ? 'Wrong password' : 'Encrypted workbook',
+        wrong ? 'That password did not open the file (or the file was changed after it was saved). Try again.' : `${file.name ?? 'This workbook'} is encrypted. Enter its password to open it.`,
         { okLabel: 'Open' });
       if (p === null) return null;
       password = p;
@@ -106,11 +109,11 @@ function offerWayBack(previous: { id: string; name: string }) {
  * Opens a .meebi workbook (from this device or Google Drive). Resolves with what was opened, or
  * null when the person cancelled (a password prompt) or the open workbook could not be kept first.
  */
-export async function openWorkbookFile(file: File): Promise<{ wb: Workbook; encrypted?: boolean } | null> {
+export async function openWorkbookFile(file: File, opts: { password?: string } = {}): Promise<{ wb: Workbook; encrypted?: boolean } | null> {
   const s = useStore.getState();
   const big = file.size > 1_000_000;
   if (big) { useUi.getState().setLoading({ title: `Opening ${file.name}`, done: 0.1, stage: 'Unpacking the workbook' }); await nextFrame(); }
-  const opened = await readWorkbookFile(file).finally(() => { if (big) useUi.getState().setLoading(null); });
+  const opened = await readWorkbookFile(file, opts.password).finally(() => { if (big) useUi.getState().setLoading(null); });
   if (!opened) return null;
   const { wb, note } = opened;
   // code and connections that came with the file stay off until the person trusts it
@@ -120,6 +123,8 @@ export async function openWorkbookFile(file: File): Promise<{ wb: Workbook; encr
   s.openWorkbook(wb, note);
   if (previous) offerWayBack(previous);
   if (activeContent(wb).length && useTrust.getState().restricted) s.toast('This workbook has macros, Python, automations or web connections. They stay off until you trust it (see the bar at the top).', 'info', undefined, 9000);
+  // kept in this tab's memory so saving it again (to Drive, say) doesn't ask for the password each time
+  if (opened.password) rememberFilePassword(useStore.getState().wb.id, opened.password);
   return { wb: useStore.getState().wb, encrypted: opened.encrypted };
 }
 
@@ -262,9 +267,10 @@ export async function saveWorkbookFile(opts: { encrypt?: boolean } = {}) {
   const { wb, toast } = useStore.getState();
   let password: string | undefined;
   if (opts.encrypt) {
-    const p = await askPassword('Save with a password', 'The file is encrypted with AES-256. Anyone opening it needs this password, and MeeBI cannot recover the file if the password is lost. The copy autosaved on this device is not encrypted.', { confirm: true, okLabel: 'Save' });
+    const p = await askPassword('Save with a password', `The file is encrypted with AES-256. Anyone opening it needs this password, and MeeBI cannot recover the file if the password is lost. ${useVault.getState().status === 'off' || useVault.getState().status === 'unknown' ? 'The copy autosaved on this device is not encrypted (turn on device encryption in Trust & security).' : 'The copy autosaved on this device is encrypted by device encryption.'}`, { confirm: true, okLabel: 'Save' });
     if (p === null) return;
     password = p;
+    rememberFilePassword(wb.id, p);
   }
   const blob = await workbookToBlob(wb, password);
   const name = `${safeName(wb.name)}.meebi`;

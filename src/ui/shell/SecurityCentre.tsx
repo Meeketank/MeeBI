@@ -14,6 +14,7 @@ import {
 import { csvMode, setCsvMode, CSV_MODE_LABEL, type CsvMode } from '../../security/csvSafety';
 import { assistAllowed, setAssistAllowed } from '../../macros/assist';
 import { isDesktop } from '../../desktop';
+import { DeviceEncryptionSection } from './DeviceEncryption';
 
 const KIND_LABEL: Record<ActiveItem['kind'], string> = {
   macro: 'JavaScript macro', 'python-macro': 'Python macro', 'python-cells': 'Python cells', 'python-visual': 'Python visual',
@@ -105,12 +106,12 @@ export function SecurityDialog({ onClose }: { onClose: () => void }) {
         </Section>
 
         <Section icon={<Lock className="h-4 w-4 text-blue-600" />} title="Passwords and encryption">
-          <p><strong>Encrypted files.</strong> File &gt; Save copy with a password, Backups &gt; Back up with a password, and encrypted .tank formula files use AES-256-GCM with a key made from your password (PBKDF2-SHA-256, 600,000 rounds, a new random salt and nonce for every file). Without the password nobody can read them, MeeBI included, and a file changed after saving is refused. <strong>A lost password cannot be recovered.</strong></p>
+          <p><strong>Encrypted files.</strong> File &gt; Save copy with a password, Google Drive &gt; Save to Google Drive encrypted, Backups &gt; Back up with a password, and encrypted .tank formula files use AES-256-GCM with a key made from your password (PBKDF2-SHA-256, 600,000 rounds, a new random salt and nonce for every file). Without the password nobody can read them, MeeBI included, and a file changed after saving is refused. <strong>A lost password cannot be recovered.</strong> An encrypted workbook on Google Drive is encrypted on this device before upload, so Google holds only bytes it can&apos;t read; live sync keeps working because its password stays in this tab&apos;s memory (never stored) until the tab closes or the device locks.</p>
           <p><strong>Not encryption.</strong> A .tank file exported without a password is only scrambled: anyone with MeeBI can open it. Sheet and workbook protection, hidden sheets and hidden columns stop accidental edits in MeeBI and Excel, but the data is still in the file. None of these is access control: someone who has the file or this device can read the data.</p>
         </Section>
 
-        <Section icon={<HardDrive className="h-4 w-4 text-violet-600" />} title="Where your work is kept">
-          <p>Workbooks you open are saved automatically in this {web ? "browser's" : "app's"} storage on this device. That copy is <strong>not encrypted</strong>: anyone who can use this {web ? 'browser profile, or a browser extension with access to this site,' : 'computer account'} can read it. Browser storage is also <strong>not a backup</strong>: clearing site data, a full disk, or losing the device removes it. Keep backups somewhere else (Storage &amp; backups).</p>
+        <Section icon={<HardDrive className="h-4 w-4 text-violet-600" />} title="Work saved on this device">
+          <DeviceEncryptionSection />
         </Section>
 
         <Section icon={<Globe className="h-4 w-4 text-amber-600" />} title="When MeeBI uses the network">

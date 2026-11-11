@@ -18,6 +18,7 @@ import { mergeWorkbooks } from '../cloud/google/merge';
 import { normRange } from '../engine/address';
 import { driveAvailable } from '../cloud/google/config';
 import type { Workbook } from '../engine/types';
+import { filePassword, rememberFilePassword } from '../security/fileKeys';
 
 export type DriveStatus = 'off' | 'connecting' | 'connected' | 'expired' | 'error';
 
@@ -144,7 +145,10 @@ async function ensureConnected(): Promise<boolean> {
 async function readInto(meta: DriveFileMeta): Promise<boolean> {
   const blob = await api.download(meta.id);
   const { openWorkbookFile } = await import('../ui/shell/fileActions');
-  const opened = await openWorkbookFile(new File([blob], meta.name, { type: blob.type }));
+  // reloading an encrypted workbook that is open here: its password from this visit is tried first
+  const l = get().link;
+  const known = l?.fileId === meta.id && l.encrypted ? filePassword(l.wbId) : undefined;
+  const opened = await openWorkbookFile(new File([blob], meta.name, { type: blob.type }), { password: known });
   if (!opened) return false;
   const link = linkFromMeta(meta, opened.wb.id, opened.encrypted);
   syncedWb = opened.wb;
@@ -156,14 +160,18 @@ async function readInto(meta: DriveFileMeta): Promise<boolean> {
 /**
  * Bring others' saves into the open workbook in the background: no loading screen, no change of
  * sheet or selection. Edits made here and not yet on Drive are kept (merged cell by cell) and
- * saved straight after. False when it could not be done quietly (a password-protected file).
+ * saved straight after. An encrypted file is decrypted here with the password it was opened with
+ * (Google only ever holds the encrypted bytes). False when it could not be done quietly (an
+ * encrypted file whose password this tab doesn't have).
  */
 async function pullQuietly(meta: DriveFileMeta): Promise<boolean> {
   const l = get().link;
-  if (!l || l.encrypted) return false;
+  if (!l) return false;
+  const password = l.encrypted ? filePassword(l.wbId) : undefined;
+  if (l.encrypted && !password) return false;
   const blob = await api.download(meta.id);
   const { workbookFromFile } = await import('../io/persist');
-  const { wb: theirs } = await workbookFromFile(blob);
+  const { wb: theirs } = await workbookFromFile(blob, password);
   // the person may have opened another workbook while it downloaded
   if (get().link?.fileId !== l.fileId || app().wb.id !== l.wbId) return true;
   const mine = app().wb;
@@ -214,16 +222,26 @@ export async function reloadFromDrive(): Promise<void> {
 
 // ── saving ───────────────────────────────────────────────────────────────────
 
-async function workbookBytes(encrypted?: boolean): Promise<Blob | null> {
+/**
+ * The open workbook as .meebi bytes for Drive. An encrypted one is encrypted here, before it leaves
+ * the device, with the password it was opened or saved with in this tab (asked once otherwise), so
+ * Google stores only bytes it can't read.
+ */
+async function workbookBytes(encrypted?: boolean, ask?: { title: string; message: string }): Promise<Blob | null> {
   const { workbookToBlob } = await import('../io/persist');
+  const wb = app().wb;
   let password: string | undefined;
   if (encrypted) {
-    const { askPassword } = await import('../ui/ask');
-    const p = await askPassword('Save to Google Drive with a password', 'This workbook was password-protected. Enter a password to keep the Drive copy encrypted.', { confirm: true, okLabel: 'Save' });
-    if (p === null) return null;
-    password = p;
+    password = filePassword(wb.id);
+    if (!password) {
+      const { askPassword } = await import('../ui/ask');
+      const p = await askPassword(ask?.title ?? 'Save to Google Drive with a password', ask?.message ?? 'This workbook was password-protected. Enter a password to keep the Drive copy encrypted. MeeBI remembers it until this tab closes or the device locks, so live sync does not ask again.', { confirm: true, okLabel: 'Save' });
+      if (p === null) return null;
+      password = p;
+      rememberFilePassword(wb.id, p);
+    }
   }
-  return workbookToBlob(app().wb, password);
+  return workbookToBlob(wb, password, { session: true });
 }
 
 /**
@@ -251,7 +269,7 @@ export async function saveToDrive(opts: { force?: boolean; quiet?: boolean } = {
   } catch (e) {
     if (e instanceof DriveConflictError) {
       // live sync: someone saved first, so their changes are merged in and this copy saves again
-      if (opts.quiet && !l.encrypted) { set({ busy: null }); if (await pullQuietly(e.latest).catch(() => false)) return true; }
+      if (opts.quiet) { set({ busy: null }); if (await pullQuietly(e.latest).catch(() => false)) return true; }
       set({ conflict: { latest: e.latest }, error: e.message });
       return false;
     }
@@ -262,15 +280,21 @@ export async function saveToDrive(opts: { force?: boolean; quiet?: boolean } = {
   } finally { set({ busy: null }); }
 }
 
-/** Save the open workbook as a new .meebi file in the person's Drive, and link to it. */
-export async function saveAsNewOnDrive(name?: string): Promise<boolean> {
+/**
+ * Save the open workbook as a new .meebi file in the person's Drive, and link to it. `encrypt`:
+ * end-to-end encrypted with a password (AES-256-GCM before upload); people it is shared with need the password.
+ */
+export async function saveAsNewOnDrive(name?: string, opts: { encrypt?: boolean } = {}): Promise<boolean> {
   if (!(await ensureConnected())) return false;
   if (get().busy) return false;
   set({ busy: 'saving', error: undefined });
   try {
     const wbAtSave = app().wb;
-    const encrypted = get().link?.wbId === wbAtSave.id ? get().link?.encrypted : undefined;
-    const bytes = await workbookBytes(encrypted);
+    const encrypted = opts.encrypt || (get().link?.wbId === wbAtSave.id ? get().link?.encrypted : undefined) || !!filePassword(wbAtSave.id) || undefined;
+    const bytes = await workbookBytes(encrypted, opts.encrypt && !filePassword(wbAtSave.id) ? {
+      title: 'Save to Google Drive encrypted',
+      message: 'The workbook is encrypted on this device (AES-256-GCM) before it is uploaded, so Google and anyone without the password see only scrambled bytes. People you share it with need this password. A lost password cannot be recovered.',
+    } : undefined);
     if (!bytes) return false;
     const meta = await api.create(name ?? driveFileName(wbAtSave.name), bytes);
     const link = linkFromMeta(meta, wbAtSave.id, encrypted);
