@@ -1,12 +1,13 @@
 import { useMemo } from 'react';
-import { allFunctionNames } from '../../engine/formula/functions';
+import { allFunctionNames, functionsVersion } from '../../engine/formula/functions';
 import { FUNCTION_HELP } from '../../engine/formula/help';
 import { suggestFunctions } from '../../engine/formula/intent';
 import { useStore } from '../../store/store';
 import { cx } from '../common';
 
-let NAMES: string[] | null = null;
-const names = () => (NAMES ??= allFunctionNames());
+let NAMES: string[] | null = null, namesAt = -1;
+// a plug-in switched on or off changes the list, so it is read again when that happens
+const names = () => { if (!NAMES || namesAt !== functionsVersion) { NAMES = allFunctionNames(); namesAt = functionsVersion; } return NAMES; };
 
 export interface Suggestion { text: string; insert: string; kind: 'fn' | 'table' | 'column' | 'idea' | 'name'; hint?: string; example?: string }
 

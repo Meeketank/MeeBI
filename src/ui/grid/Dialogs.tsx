@@ -303,7 +303,7 @@ function InsertFunctionDialog({ onClose }: { onClose: () => void }) {
     <Modal title="Insert function" onClose={onClose} width={620} footer={<><Btn onClick={onClose}>Cancel</Btn><Btn variant="primary" onClick={insert}>Insert</Btn></>}>
       <div className="mb-3 flex gap-2">
         <TextInput autoFocus placeholder="Name or plain words, e.g. 'lookup' or 'percent of total'" value={q} onChange={e => setQ(e.target.value)} />
-        <Select className="w-44" value={cat} onChange={setCat} options={['Most used', ...FUNCTION_CATEGORIES, 'All'].map(c => ({ value: c, label: c }))} />
+        <Select className="w-44" value={cat} onChange={setCat} options={['Most used', ...FUNCTION_CATEGORIES, ...(Object.values(FUNCTION_HELP).some(f => f.cat === 'Plug-in') ? ['Plug-in'] : []), 'All'].map(c => ({ value: c, label: c }))} />
       </div>
       <div className="grid grid-cols-[200px_1fr] gap-4">
         <div className="h-72 overflow-auto rounded border border-slate-200">

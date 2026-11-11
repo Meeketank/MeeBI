@@ -13,8 +13,8 @@ const calc = (formulas: (string | number)[][]) => {
 };
 
 describe('Gallery plug-ins', () => {
-  it('lists three ready-made plug-ins, each reading without error', () => {
-    expect(GALLERY_PLUGINS).toHaveLength(3);
+  it('lists four ready-made plug-ins, each reading without error', () => {
+    expect(GALLERY_PLUGINS).toHaveLength(4);
     for (const g of GALLERY_PLUGINS) expect(() => readPlugin(g.code)).not.toThrow();
   });
 

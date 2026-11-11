@@ -36,6 +36,7 @@ import { looksLikeSpec } from '../../engine/code/spec';
 import { findRecipe } from '../../engine/code/recipes';
 import { openCodeStudio } from '../code/nav';
 import { useFocusTrap } from './a11y';
+import { pluginCommandList, runCommand } from '../labs/pluginCommands';
 import { formatCombo, shortcutLabel } from './shortcuts';
 
 /** The keys that run a command, from the one shared list. */
@@ -106,6 +107,7 @@ function buildCommands(): Command[] {
     { id: 'sample', group: 'File', label: 'Open the sample workbook', icon: <Sparkles className={ic} />, run: () => openSample() },
     { id: 'meeLabs', group: 'MeeLabs', label: 'MeeLabs: free add-ins', hint: 'QM models, statistics tests, QR codes, mail merge, custom visuals', icon: <FlaskConical className={ic} />, keywords: 'add-ins addins plugins plug-ins extensions qm quantitative methods operations research toolpak analysis custom visuals free', run: () => ui.open('meeLabs') },
     { id: 'plugins', group: 'MeeLabs', label: 'Plug-ins: install, switch on or off', hint: 'Your own worksheet functions, MeeLabs models and report visuals from a JavaScript file', icon: <FlaskConical className={ic} />, keywords: 'plugin plug-in addin add-in extension custom function udf custom visual sdk api install', run: () => ui.open('plugins') },
+    ...pluginCommandList().map(c => ({ id: `pluginCmd:${c.id}`, group: 'Plug-ins', label: c.name, hint: `${c.plugin}${c.description ? ` · ${c.description}` : ''}`, icon: <Play className={ic} />, keywords: `${c.words ?? ''} ${c.plugin} plugin plug-in command run`, run: () => { runCommand(c.id); } })),
     ...LAB_MODULES.map(m => ({ id: `lab:${m.id}`, group: 'MeeLabs', label: `${m.name}: ${m.classic}`, hint: `${LAB_GROUPS.find(g => g.id === m.group)!.name} · ${m.blurb}`, icon: <FlaskConical className={ic} />, keywords: `${m.words} add-in plugin`, run: () => ui.open('meeLabs', { lab: m.id }) })),
     ...MEE_VISUALS.map(v => ({ id: `meeVisual:${v.type}`, group: 'MeeLabs', label: `Add ${v.name}: ${v.classic}`, hint: v.text, icon: <Gauge className={ic} />, keywords: `${v.words} visual chart custom visual report dashboard`, run: () => { s.setView('report'); setTimeout(() => window.dispatchEvent(new CustomEvent<AddVisualDetail>(ADD_VISUAL_EVENT, { detail: { type: v.type } })), 120); } })),
     { id: 'daxEnglish', group: 'Data', label: 'Write DAX from English', hint: 'measures, new columns and pivots from your own words, typos and all', keywords: 'dax measure formula english plain words calculated column pivot query generate write auto', icon: <Sparkles className={ic} />, run: () => ui.open('daxEnglish') },
