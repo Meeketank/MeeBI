@@ -6,6 +6,9 @@ import { BarChart3, Users, Landmark, Boxes } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useStore } from '../../store/store';
 import { SAMPLES, sampleOf, sampleKind, type SampleKind } from '../../io/samples';
+import { TEMPLATES, TEMPLATE_GROUPS } from '../../engine/finance/templates';
+import { TEMPLATE_ICON } from '../finance/templateIcons';
+import { startFromTemplate } from '../finance/actions';
 
 const ICONS: Record<SampleKind, ReactNode> = {
   sales: <BarChart3 className="h-4 w-4" />,
@@ -37,6 +40,33 @@ export function SampleGallery() {
             <span className="text-sm font-semibold text-slate-800">{s.title}</span>
             <span className="mt-0.5 text-xs text-slate-500">{s.desc}</span>
           </button>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+/** Ready-made sheets for finance and every other department, each opened as a new workbook. */
+export function ToolkitGallery() {
+  return (
+    <section aria-labelledby="toolkit-gallery-title">
+      <h2 id="toolkit-gallery-title" className="mb-1 mt-10 text-sm font-semibold uppercase tracking-wide text-slate-500">Toolkits for every department</h2>
+      <p className="mb-3 text-xs text-slate-500">Live-formula sheets that start blank: fill in the blue cells and everything else works itself out. Also on the Finance and Departments tabs.</p>
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        {TEMPLATE_GROUPS.map(g => (
+          <div key={g.group} className="rounded-lg border border-slate-200 bg-white p-3">
+            <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">{g.label}</div>
+            <ul className="space-y-0.5">
+              {TEMPLATES.filter(t => t.group === g.group).map(t => (
+                <li key={t.kind}>
+                  <button type="button" onClick={() => { startFromTemplate(t.kind); }} title={t.about} aria-label={`Start a ${t.title} workbook`}
+                    className="flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-left text-sm text-slate-700 hover:bg-blue-50 hover:text-blue-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/50">
+                    <span className="shrink-0 text-blue-600">{TEMPLATE_ICON[t.kind]}</span>{t.name}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
         ))}
       </div>
     </section>

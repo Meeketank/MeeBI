@@ -24,17 +24,35 @@
 // Formulas that cannot work out yet show nothing instead of an error.
 // `example: true` fills a worked example, used by the tests.
 
-import type { CellStyle, DataValidation, Raw, Sheet, Workbook } from '../types';
-import { isError } from '../types';
-import { createSheet, createWorkbook } from '../workbook';
-import { CalcEngine } from '../calc';
-import { colToLetters, newId } from '../address';
+import type { CellStyle, Raw, Sheet } from '../types';
+import { newId } from '../address';
+import { Builder, A, pick, TITLE, NOTE, SECTION, HEAD, TOTAL, SUBTOTAL, NUM, NUM2, PCT, DATE, MULT } from './builder';
+import { cashFlow13Template, bankReconciliationTemplate, payablesAgeingTemplate, leaseScheduleTemplate, monthEndCloseTemplate, type CashFlow13Options, type LeaseOptions, type MonthEndCloseOptions } from './toolkits';
+import { headcountTemplate, payrollTemplate, salesPipelineTemplate, commissionTemplate, marketingRoiTemplate, saasMetricsTemplate, inventoryPlanningTemplate, vendorScorecardTemplate, projectTrackerTemplate, type HeadcountOptions, type SalesPipelineOptions, type SaasMetricsOptions, type InventoryPlanningOptions, type ProjectTrackerOptions } from './departments';
+export { NUM, NUM2 } from './builder';
 
 export type TemplateKind = 'loan' | 'dcf' | 'depreciation' | 'threeStatement' | 'capTable'
-  | 'ratioAnalysis' | 'breakEven' | 'budgetVariance' | 'gstSummary' | 'receivablesAgeing' | 'capitalBudgeting';
+  | 'ratioAnalysis' | 'breakEven' | 'budgetVariance' | 'gstSummary' | 'receivablesAgeing' | 'capitalBudgeting'
+  | 'cashFlow13' | 'bankReconciliation' | 'payablesAgeing' | 'leaseSchedule' | 'monthEndClose'
+  | 'headcount' | 'payroll' | 'salesPipeline' | 'commission' | 'marketingRoi' | 'saasMetrics' | 'inventoryPlanning' | 'vendorScorecard' | 'projectTracker';
 
-/** `model`: a financial model; `analysis`: an everyday analysis tool (ratios, GST, ageing and so on). */
-export const TEMPLATES: { kind: TemplateKind; name: string; title: string; about: string; group: 'model' | 'analysis' }[] = [
+/**
+ * `model`: a financial model; `analysis`: an everyday analysis tool (ratios, GST, ageing and so on);
+ * `treasury`: cash, bank and month-end close; the rest are the other departments' toolkits.
+ */
+export type TemplateGroup = 'model' | 'analysis' | 'treasury' | 'hr' | 'sales' | 'marketing' | 'operations' | 'projects';
+export const TEMPLATE_GROUPS: { group: TemplateGroup; label: string; finance: boolean }[] = [
+  { group: 'model', label: 'Financial models', finance: true },
+  { group: 'analysis', label: 'Analysis tools', finance: true },
+  { group: 'treasury', label: 'Treasury and close', finance: true },
+  { group: 'hr', label: 'HR and people', finance: false },
+  { group: 'sales', label: 'Sales and revenue', finance: false },
+  { group: 'marketing', label: 'Marketing', finance: false },
+  { group: 'operations', label: 'Operations and procurement', finance: false },
+  { group: 'projects', label: 'Projects', finance: false },
+];
+
+export const TEMPLATES: { kind: TemplateKind; name: string; title: string; about: string; group: TemplateGroup }[] = [
   { kind: 'threeStatement', name: '3-Statement Model', title: '3-statement financial model', about: 'Income statement, balance sheet and cash flow for five years, linked so the balance sheet always balances.', group: 'model' },
   { kind: 'dcf', name: 'DCF Valuation', title: 'DCF valuation', about: 'Free cash flow, WACC, terminal value and value per share, with a Bear, Base and Bull switch and a WACC by growth sensitivity table.', group: 'model' },
   { kind: 'loan', name: 'Loan Schedule', title: 'Loan amortization schedule', about: 'Every payment split into principal and interest, with dates, extra payments and totals.', group: 'model' },
@@ -46,6 +64,20 @@ export const TEMPLATES: { kind: TemplateKind; name: string; title: string; about
   { kind: 'gstSummary', name: 'GST Summary', title: 'GST invoice summary (India)', about: 'An invoice register that splits GST into CGST and SGST (same state) or IGST (other state), with a rate-wise summary like GSTR-1 and GSTR-3B.', group: 'analysis' },
   { kind: 'receivablesAgeing', name: 'Receivables Ageing', title: 'Receivables ageing', about: 'Outstanding invoices aged as of a date into Not due, 0-30, 31-60, 61-90 and 90+ days overdue, with a bucket summary.', group: 'analysis' },
   { kind: 'capitalBudgeting', name: 'Capital Budgeting', title: 'Capital budgeting (NPV / IRR / payback)', about: 'NPV, IRR, MIRR, profitability index, simple and discounted payback for a project with up to 10 years of cash flows.', group: 'analysis' },
+  { kind: 'cashFlow13', name: '13-Week Cash Flow', title: '13-week cash flow forecast', about: 'Weekly receipts and payments for a quarter, closing cash against a minimum buffer, the funding needed and whether the credit line covers it.', group: 'treasury' },
+  { kind: 'bankReconciliation', name: 'Bank Reconciliation', title: 'Bank reconciliation', about: 'The cash book and the bank statement side by side, matched by amount, with deposits in transit, uncleared payments, bank-only items and the difference.', group: 'treasury' },
+  { kind: 'payablesAgeing', name: 'Payables Ageing', title: 'Payables ageing and payment plan', about: 'Supplier bills aged into Not due, 0-30, 31-60, 61-90 and 90+ days, and the cash needed for what falls due in the next 7 and 30 days.', group: 'treasury' },
+  { kind: 'leaseSchedule', name: 'Lease Schedule', title: 'Lease accounting (IFRS 16 / ASC 842)', about: 'Lease liability at present value, right-of-use asset, interest, depreciation, the current and non-current split, and the journal entries.', group: 'treasury' },
+  { kind: 'monthEndClose', name: 'Month-End Close', title: 'Month-end close checklist', about: 'The usual close tasks with owners, reviewers, working-day deadlines, status, days late and progress by area.', group: 'treasury' },
+  { kind: 'headcount', name: 'Headcount & Attrition', title: 'Headcount and attrition', about: 'Monthly headcount bridge with hires and leavers, attrition, voluntary attrition, hire rate, retention and the cost of attrition.', group: 'hr' },
+  { kind: 'payroll', name: 'Payroll Register', title: 'Payroll register', about: 'Basic pay, allowances, overtime and bonus to gross pay, pension and tax deductions, net pay, employer cost and a cost by department.', group: 'hr' },
+  { kind: 'salesPipeline', name: 'Sales Pipeline', title: 'Sales pipeline and forecast', about: 'Deals by stage weighted by win rate, the forecast for the period, attainment against quota, the gap, pipeline coverage and win rate.', group: 'sales' },
+  { kind: 'commission', name: 'Sales Commission', title: 'Sales commission calculator', about: 'Tiered commission with accelerators above quota, an optional cap, attainment, effective rate and total pay per person.', group: 'sales' },
+  { kind: 'saasMetrics', name: 'SaaS Metrics', title: 'SaaS metrics (MRR, churn, NRR)', about: 'MRR bridge with new, expansion, contraction and churn, ARR, customer churn, net and gross revenue retention, quick ratio, CAC and LTV.', group: 'sales' },
+  { kind: 'marketingRoi', name: 'Marketing ROI', title: 'Marketing campaign ROI', about: 'Campaign funnel from impressions to customers, cost per lead, CAC, ROAS and ROI by campaign and channel, with LTV to CAC and payback.', group: 'marketing' },
+  { kind: 'inventoryPlanning', name: 'Inventory Planning', title: 'Inventory planning (EOQ and reorder points)', about: 'Economic order quantity, safety stock for a service level, reorder points with what to order now, days of cover and ABC classes.', group: 'operations' },
+  { kind: 'vendorScorecard', name: 'Vendor Scorecard', title: 'Vendor scorecard', about: 'Weighted supplier scores for quality, delivery, price, responsiveness and risk, with ratings, ranks and spend at risk.', group: 'operations' },
+  { kind: 'projectTracker', name: 'Project Tracker', title: 'Project tracker (earned value)', about: 'Tasks with dates, budget, % complete and actual cost, planned and earned value, SPI, CPI, estimate at completion and overdue tasks.', group: 'projects' },
 ];
 
 /** Fill a worked example instead of leaving inputs blank (tests and demos only). */
@@ -62,75 +94,10 @@ export type GstSummaryOptions = Example;
 export interface ReceivablesAgeingOptions extends Example { asOf?: number }
 export interface CapitalBudgetingOptions extends Example { investment?: number; discountRate?: number; reinvestRate?: number }
 export type TemplateOptions = LoanOptions & DcfOptions & DepreciationOptions & ThreeStatementOptions & CapTableOptions
-  & BreakEvenOptions & ReceivablesAgeingOptions & CapitalBudgetingOptions;
+  & BreakEvenOptions & ReceivablesAgeingOptions & CapitalBudgetingOptions
+  & CashFlow13Options & LeaseOptions & MonthEndCloseOptions & HeadcountOptions & SalesPipelineOptions & SaasMetricsOptions
+  & InventoryPlanningOptions & ProjectTrackerOptions;
 
-/** The value given, else the worked example's when asked for one, else blank. */
-const pick = <T extends Raw>(given: T | undefined, example: T, o: { example?: boolean }): T | null => given ?? (o.example ? example : null);
-
-// ── styles ──────────────────────────────────────────────────────────────
-
-const INPUT: CellStyle = { fc: '#1d4ed8', bg: '#fef9c3' };
-const TITLE: CellStyle = { b: true, fs: 16, fc: '#0f172a' };
-const NOTE: CellStyle = { i: true, fc: '#64748b' };
-const SECTION: CellStyle = { b: true, fc: '#ffffff', bg: '#1e3a8a' };
-const HEAD: CellStyle = { b: true, bg: '#e2e8f0', ha: 'right' };
-const TOTAL: CellStyle = { b: true, bd: { t: '#0f172a', b: '#0f172a' }, bds: { t: 'thin', b: 'double' } };
-const SUBTOTAL: CellStyle = { b: true, bd: { t: '#0f172a' }, bds: { t: 'thin' } };
-export const NUM = '#,##0_);(#,##0);"-"_)';
-export const NUM2 = '#,##0.00_);(#,##0.00);"-"_)';
-const PCT = '0.0%';
-const DATE = 'dd-mm-yyyy';
-const MULT = '0.00"x"';
-
-/** Builds a sheet cell by cell; rows and columns are 0-based. */
-class Builder {
-  rows: Raw[][] = [];
-  styles: Record<string, CellStyle> = {};
-  validations: DataValidation[] = [];
-  notes: Record<string, string> = {};
-  put(r: number, c: number, v: Raw, st?: CellStyle) {
-    (this.rows[r] ??= [])[c] = v;
-    if (c === 0 && st?.ha === 'right') st = { ...st, ha: undefined };
-    if (st) this.style(r, c, st);
-    return this;
-  }
-  style(r: number, c: number, st: CellStyle) { const k = `${r}:${c}`; this.styles[k] = { ...this.styles[k], ...st }; return this; }
-  styleRow(r: number, c1: number, c2: number, st: CellStyle) { for (let c = c1; c <= c2; c++) this.style(r, c, st); return this; }
-  input(r: number, c: number, v: Raw, nf?: string) { return this.put(r, c, v, { ...INPUT, ...(nf ? { nf } : {}) }); }
-  section(r: number, text: string, c2: number) { this.put(r, 0, text); return this.styleRow(r, 0, c2, SECTION); }
-  sheet(name: string, widths: Record<number, number>, freeze?: { rows: number; cols: number }): Sheet {
-    for (let i = 0; i < this.rows.length; i++) { const row = this.rows[i] ?? []; for (let j = 0; j < row.length; j++) if (row[j] === undefined) row[j] = null; this.rows[i] = row; }
-    const sh = createSheet(name, this.rows);
-    return quietBlanks({ ...sh, styles: this.styles, colWidths: widths, rowHeights: { 0: 32 }, freeze: freeze ?? { rows: 0, cols: 0 }, validations: this.validations.length ? this.validations : undefined, notes: Object.keys(this.notes).length ? this.notes : undefined, showGridlines: false });
-  }
-}
-
-/**
- * With inputs left blank some formulas divide by zero or work on an empty
- * cell. Wrap just those in IFERROR(...,"") so a fresh template shows empty
- * cells, not a page of #DIV/0!. Data tables (=TABLE) are left alone. Repeats
- * because an emptied cell can make the cells that use it fail in turn.
- */
-function quietBlanks(sheet: Sheet): Sheet {
-  let rows = sheet.rows;
-  for (let pass = 0; pass < 12; pass++) {
-    const wb: Workbook = { ...createWorkbook(), sheets: [{ ...sheet, rows }] };
-    const e = new CalcEngine(wb);
-    let changed = false;
-    const next = rows.map((row, r) => row.map((v, c) => {
-      if (typeof v !== 'string' || v[0] !== '=' || /^=TABLE\(/i.test(v) || /^=IFERROR\(/i.test(v)) return v;
-      if (!isError(e.getValue(sheet.id, r, c))) return v;
-      changed = true;
-      return `=IFERROR(${v.slice(1)},"")`;
-    }));
-    if (!changed) break;
-    rows = next;
-  }
-  return rows === sheet.rows ? sheet : { ...sheet, rows };
-}
-
-/** A1 reference; abs adds $ signs. */
-const A = (r: number, c: number, abs = false) => (abs ? `$${colToLetters(c)}$${r + 1}` : `${colToLetters(c)}${r + 1}`);
 
 // ── loan amortization ───────────────────────────────────────────────────
 
@@ -904,5 +871,19 @@ export function buildTemplate(kind: TemplateKind, o: TemplateOptions = {}, name?
     case 'gstSummary': return gstSummaryTemplate(o, name ?? def.name);
     case 'receivablesAgeing': return receivablesAgeingTemplate(o, name ?? def.name);
     case 'capitalBudgeting': return capitalBudgetingTemplate(o, name ?? def.name);
+    case 'cashFlow13': return cashFlow13Template(o, name ?? def.name);
+    case 'bankReconciliation': return bankReconciliationTemplate(o, name ?? def.name);
+    case 'payablesAgeing': return payablesAgeingTemplate(o, name ?? def.name);
+    case 'leaseSchedule': return leaseScheduleTemplate(o, name ?? def.name);
+    case 'monthEndClose': return monthEndCloseTemplate(o, name ?? def.name);
+    case 'headcount': return headcountTemplate(o, name ?? def.name);
+    case 'payroll': return payrollTemplate(o, name ?? def.name);
+    case 'salesPipeline': return salesPipelineTemplate(o, name ?? def.name);
+    case 'commission': return commissionTemplate(o, name ?? def.name);
+    case 'marketingRoi': return marketingRoiTemplate(o, name ?? def.name);
+    case 'saasMetrics': return saasMetricsTemplate(o, name ?? def.name);
+    case 'inventoryPlanning': return inventoryPlanningTemplate(o, name ?? def.name);
+    case 'vendorScorecard': return vendorScorecardTemplate(o, name ?? def.name);
+    case 'projectTracker': return projectTrackerTemplate(o, name ?? def.name);
   }
 }

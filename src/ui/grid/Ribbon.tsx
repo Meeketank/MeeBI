@@ -49,6 +49,7 @@ import { openCreatePivot } from '../pivot/SheetPivot';
 import { trace as traceArrows } from './actions';
 import { OutlineRibbon, AuditingExtras } from './ExcelTools';
 import { FinanceRibbon } from '../finance/FinanceRibbon';
+import { DepartmentsRibbon } from '../finance/DepartmentsRibbon';
 import { LabsRibbon } from '../labs/LabsRibbon';
 import { CHART_TYPES, CHART_FAMILIES } from './chartConfig';
 import { ChartThumb } from './ChartThumb';
@@ -59,7 +60,7 @@ import type { ShapeKind, Sparkline } from '../../engine/types';
 import { invalidCells } from '../../engine/validation';
 import { finishRecording } from '../shell/recording';
 
-type Tab = 'Auto' | 'Home' | 'Insert' | 'Page Layout' | 'Formulas' | 'Data' | 'Finance' | 'MeeLabs' | 'Review' | 'View' | 'Developer';
+type Tab = 'Auto' | 'Home' | 'Insert' | 'Page Layout' | 'Formulas' | 'Data' | 'Finance' | 'Departments' | 'MeeLabs' | 'Review' | 'View' | 'Developer';
 
 type StyleItem = { label: string; style: CellStyle; sample?: string };
 
@@ -269,7 +270,7 @@ export function Ribbon() {
   }, [tab]);
   useEdgeFade(tabsRef);
   useEdgeFade(toolsRef, [tab, folded]);
-  const tabs: Tab[] = ['Auto', 'Home', 'Insert', 'Page Layout', 'Formulas', 'Data', 'Finance', 'MeeLabs', 'Review', 'View', 'Developer'];
+  const tabs: Tab[] = ['Auto', 'Home', 'Insert', 'Page Layout', 'Formulas', 'Data', 'Finance', 'Departments', 'MeeLabs', 'Review', 'View', 'Developer'];
   const ps = { ...defaultPageSetup(), ...sheet.pageSetup };
   const views = filterViewsOf(sheet);
   const activeView = activeFilterViewOf(sheet);
@@ -751,6 +752,7 @@ export function Ribbon() {
           </>
         )}
         {tab === 'Finance' && <FinanceRibbon Group={Group} Big={RibbonBig} />}
+        {tab === 'Departments' && <DepartmentsRibbon Group={Group} Big={RibbonBig} />}
         {tab === 'MeeLabs' && <LabsRibbon Group={Group} Big={RibbonBig} />}
         {tab === 'Review' && (
           <>
