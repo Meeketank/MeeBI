@@ -90,6 +90,10 @@ code, kbd, .font-mono { font-family: 'JetBrains Mono', ui-monospace, monospace; 
      what touches the top edge for the strip behind the clock, so it shows plain white, not a blur
      of the page */
   html { background: rgb(var(--surface)); }
+  /* a full-screen layer (a dialog, a bottom menu, its dimmed backdrop) fills the screen the app fills:
+     on an iPhone a layer pinned to bottom 0 reaches under Safari's floating bottom bar, and the last
+     rows of a bottom menu sat hidden behind it with no way to scroll them up */
+  .fixed.inset-0 { bottom: auto; height: 100dvh; }
   #root {
     position: fixed;
     top: 0;

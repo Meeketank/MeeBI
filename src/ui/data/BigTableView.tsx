@@ -43,6 +43,7 @@ import { CellCard } from '../grid/GridTools';
 import { gridMenuItems } from '../grid/GridContextMenu';
 import { toggleGroup } from '../grid/toolActions';
 import { SheetObjectLayer } from '../grid/SheetObjects';
+import { useTouchPan } from '../touchPan';
 import { objectPanes, gridViewport } from '../grid/objectPanes';
 import { fitRowHeights, withRowHeights } from '../grid/autofit';
 import { rememberCopied } from '../grid/clipboard';
@@ -259,6 +260,8 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
   const activeRef = useRef(isActive);
   activeRef.current = isActive;
   const box = useRef<HTMLDivElement>(null);
+  // a finger scrolls the table held to one direction with a short glide, like the sheet (see touchPan.ts)
+  useTouchPan(box);
   const editBox = useRef<HTMLInputElement>(null);
   const [view, setView] = useState({ top: 0, h: 600, left: 0, w: 900 });
   const [open, setOpen] = useState<boolean | null>(null);
@@ -2802,7 +2805,7 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
       {aggOpen && <AggregationsPanel table={table} onClose={() => setAggOpen(false)} />}
       <div ref={box} tabIndex={0} data-big-grid="1" onKeyDown={onKey} onCopy={e => onCopy(e, false)} onCut={e => onCopy(e, true)} onPaste={onPaste} aria-label={`${table.name}: ${total.toLocaleString()} rows. Arrow keys move, Enter edits, right-click for more.`}
         onMouseDownCapture={() => { if (paneId) useUi.getState().setActivePane?.(paneId); }}
-        className="relative min-h-0 flex-1 overflow-auto focus:outline-none" style={painter ? { cursor: 'copy' } : undefined} onScroll={e => { const t = e.currentTarget.scrollTop, l = e.currentTarget.scrollLeft; setView(v => (v.top === t && v.left === l ? v : { ...v, top: t, left: l })); }}>
+        className="relative min-h-0 flex-1 overflow-auto focus:outline-none" style={{ touchAction: 'none', overscrollBehavior: 'contain', ...(painter ? { cursor: 'copy' } : {}) }} onScroll={e => { const t = e.currentTarget.scrollTop, l = e.currentTarget.scrollLeft; setView(v => (v.top === t && v.left === l ? v : { ...v, top: t, left: l })); }}>
         <div style={{ height: trackH + HEAD_H + FH, width: contentW }} className="relative">
           {objectsEl}
           <div className="sticky top-0 z-10 bg-white text-xs font-semibold text-slate-700" style={{ height: HEAD_H + FH }}>

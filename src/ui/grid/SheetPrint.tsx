@@ -486,7 +486,7 @@ export function SheetPrintHost() {
   }, [on, job]);
 
   if (!on) return null;
-  if (job) return createPortal(<div className="sheet-print"><style>{job.css}</style>{job.render()}</div>, document.body);
+  if (job) return createPortal(<div className="sheet-print theme-light"><style>{job.css}</style>{job.render()}</div>, document.body);
   const sheet = wb.sheets.find(s => s.id === sid);
   if (!sheet) return null;
   const ps = { ...defaultPageSetup(), ...sheet.pageSetup };
@@ -495,7 +495,7 @@ export function SheetPrintHost() {
   const footerLabel = getPageLabel(1, estPages, ps.pageNumberFormat ?? 'decimal', ps.splitRomanCount ?? 3, ps.startPageNumber ?? 1);
 
   return createPortal(
-    <div className="sheet-print">
+    <div className="sheet-print theme-light">
       <style>{pageCss(ps, { sheet: sheet.name, file: wb.name })}</style>
       <div style={{ textAlign: ps.center ? 'center' : undefined }}>
         <div style={{ display: 'inline-block', textAlign: 'left', width: '100%', maxWidth: '100%' }}>
@@ -611,7 +611,7 @@ export function PrintPreviewDialog({ onClose }: { onClose: () => void }) {
           </div>
         </div>
         <div className="flex max-h-[62vh] justify-center overflow-auto rounded-lg bg-slate-200 p-4">
-          <div className="relative shrink-0 overflow-hidden bg-white shadow-xl rounded-sm" style={{ width: pw * previewScale, height: ph * previewScale }} aria-label="Page 1 preview">
+          <div className="theme-light relative shrink-0 overflow-hidden bg-white shadow-xl rounded-sm" style={{ width: pw * previewScale, height: ph * previewScale }} aria-label="Page 1 preview">
             <div
               className="sheet-print-preview absolute left-0 top-0 origin-top-left flex flex-col justify-between"
               style={{

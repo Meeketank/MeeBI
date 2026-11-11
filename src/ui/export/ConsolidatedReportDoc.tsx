@@ -553,7 +553,7 @@ export function ConsolidatedReportDoc({
   const cont = (k: number, n: number) => (n > 1 ? ` (${k} of ${n})` : '');
 
   return (
-    <div className="consolidated-report-doc font-sans text-slate-900 bg-transparent">
+    <div className="consolidated-report-doc theme-light font-sans text-slate-900 bg-transparent">
       <style>{getConsolidatedReportCss(paperFormat, layoutOrientation)}</style>
 
       {/* SECTION 1: Data Tab / Schema - Column | Type | Format | Distinct | Blank */}

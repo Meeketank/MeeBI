@@ -38,6 +38,7 @@ import { Popover, closedJustNowBy, type AnchorRect } from '../common';
 import { validationAt, listOptions, invalidCells } from '../../engine/validation';
 import { CellCard, fillMenuItems } from './GridTools';
 import { appShortcut, sheetPointer, wheelZoom } from './appKeys';
+import { useTouchPan } from '../touchPan';
 import { ContextMenu } from '../common';
 import type { FillMode } from '../../engine/fill';
 import { paginate } from '../../engine/pagination';
@@ -96,7 +97,6 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
   const sel = useStore(s => s.selections[sheet.id]) ?? DEFAULT_SEL;
   const clipboard = useStore(s => s.clipboard);
   const zoom = useUi(s => s.zoom);
-  const touchSelect = useUi(s => s.touchSelect);
   const showFormulas = useUi(s => s.showFormulas);
   const trace = useUi(s => s.traceCells);
   const arrows = useUi(s => s.arrows);
@@ -997,6 +997,9 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
   // ── touch: tap selects, double-tap edits, long-press opens the menu, drag the round handle to extend ──
   const touchRef = useRef<{ x: number; y: number; moved: boolean; long: boolean; timer: number; mode: 'tap' | 'drag' } | null>(null);
   const lastTapRef = useRef<{ t: number; r: number; c: number } | null>(null);
+  // a finger scrolls the sheet held to one direction, with a short glide (see touchPan.ts); the grid's own
+  // drags (select mode, the extend handle, a held finger's menu) keep the finger to themselves
+  useTouchPan(scrollerRef, () => useUi.getState().touchSelect || !!touchRef.current?.long || touchRef.current?.mode === 'drag');
   const fakeMouse = (t: { clientX: number; clientY: number }, target: EventTarget, button = 0) =>
     ({ button, target, clientX: t.clientX, clientY: t.clientY, shiftKey: false, ctrlKey: false, metaKey: false, preventDefault() { /* synthetic */ } }) as unknown as React.MouseEvent;
   const onTouchStart = (e: React.TouchEvent) => {
@@ -1046,7 +1049,7 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
     if (!tr) return;
     clearTimeout(tr.timer);
     if (tr.mode === 'drag' || tr.long) { e.preventDefault(); return; } // the window listener finishes drags
-    if (tr.moved) return; // it was a scroll
+    if (tr.moved || scrollerRef.current?.dataset.glideStopped) return; // it was a scroll, or a touch that stopped one
     e.preventDefault(); // no emulated mouse events
     const t = e.changedTouches[0];
     const hit = cellAt(t.clientX, t.clientY);
@@ -1982,7 +1985,7 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
       setCtxMenu({ x: e.clientX, y: e.clientY, area: hit.area === 'col' ? 'col' : hit.area === 'row' ? 'row' : 'cell' });
     }}>
       <div ref={scrollerRef} className="absolute inset-0 overflow-auto" onScroll={onScroll} onWheel={onWheel} onMouseDown={onMouseDown} onMouseMove={onHover} onDoubleClick={onDoubleClick} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd}
-        style={{ cursor: painter ? 'copy' : resizing ? (resizing.kind === 'col' ? 'col-resize' : 'row-resize') : 'cell', touchAction: touchSelect ? 'none' : 'pan-x pan-y', overscrollBehavior: 'contain' }}>
+        style={{ cursor: painter ? 'copy' : resizing ? (resizing.kind === 'col' ? 'col-resize' : 'row-resize') : 'cell', touchAction: 'none', overscrollBehavior: 'contain' }}>
         <div className="sticky left-0 top-0 z-[1] overflow-hidden" style={{ width: vp.w, height: vp.h }}>
           {panes.map(renderPane)}
           {renderSticky()}
