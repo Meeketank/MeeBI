@@ -38,7 +38,7 @@ import { Popover, closedJustNowBy, type AnchorRect } from '../common';
 import { validationAt, listOptions, invalidCells } from '../../engine/validation';
 import { CellCard, fillMenuItems } from './GridTools';
 import { appShortcut, sheetPointer, wheelZoom } from './appKeys';
-import { useTouchPan } from '../touchPan';
+import { useTouchPan, type PanTarget } from '../touchPan';
 import { ContextMenu } from '../common';
 import type { FillMode } from '../../engine/fill';
 import { paginate } from '../../engine/pagination';
@@ -999,7 +999,37 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
   const lastTapRef = useRef<{ t: number; r: number; c: number } | null>(null);
   // a finger scrolls the sheet held to one direction, with a short glide (see touchPan.ts); the grid's own
   // drags (select mode, the extend handle, a held finger's menu) keep the finger to themselves
-  useTouchPan(scrollerRef, () => useUi.getState().touchSelect || !!touchRef.current?.long || touchRef.current?.mode === 'drag');
+  // The finger moves the sheet's picture straight from its own scroll position, once per screen frame,
+  // and the scroll box catches up when the finger and its glide are done. On an iPhone, moving the
+  // scroll box itself under the pinned cell layer made the sheet jerk and skip columns.
+  const panLimits = useRef({ x: 0, y: 0 });
+  panLimits.current = { x: maxVirtualX, y: maxVirtualY };
+  const syncDom = useRef(setDomScroll);
+  syncDom.current = setDomScroll;
+  const panFrame = useRef(0);
+  const sheetPan = useMemo<PanTarget>(() => ({
+    pos: () => scrollPosRef.current,
+    to: (x, y) => {
+      const nx = Math.max(0, Math.min(panLimits.current.x, x)), ny = Math.max(0, Math.min(panLimits.current.y, y));
+      scrollPosRef.current = { x: nx, y: ny };
+      lastScrollAt.current = performance.now();
+      if (!panFrame.current) panFrame.current = requestAnimationFrame(() => {
+        panFrame.current = 0;
+        const at = scrollPosRef.current;
+        setScroll({ x: at.x, y: at.y });
+        setMoving(true);
+        clearTimeout(movingTimer.current);
+        movingTimer.current = window.setTimeout(() => setMoving(false), 900);
+      });
+      return { x: nx, y: ny };
+    },
+    settle: () => {
+      const el = scrollerRef.current;
+      if (el) { const at = scrollPosRef.current; syncDom.current(el, at.x, at.y); }
+    },
+  }), []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => cancelAnimationFrame(panFrame.current), []);
+  useTouchPan(scrollerRef, () => useUi.getState().touchSelect || !!touchRef.current?.long || touchRef.current?.mode === 'drag', sheetPan);
   const fakeMouse = (t: { clientX: number; clientY: number }, target: EventTarget, button = 0) =>
     ({ button, target, clientX: t.clientX, clientY: t.clientY, shiftKey: false, ctrlKey: false, metaKey: false, preventDefault() { /* synthetic */ } }) as unknown as React.MouseEvent;
   const onTouchStart = (e: React.TouchEvent) => {
