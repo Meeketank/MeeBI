@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { AppearanceButton } from './AppearanceButton';
-import { SampleGallery } from './gallery';
+import { SampleGallery, ToolkitGallery } from './gallery';
 import { askConfirm } from '../ask';
 import { PrivacyLink } from './SecurityCentre';
 import { FlaskConical } from 'lucide-react';
@@ -232,6 +232,7 @@ export function StartScreen() {
         </div>
         <DriveHomeCard />
         <SampleGallery />
+        <ToolkitGallery />
         {labs && <LabsHub onClose={() => setLabs(false)} />}
         {tool && <ToolsHub initial={tool} onClose={() => setTool(null)} onOpenPaste={() => { setTool(null); setPasteOpen(true); }} />}
         {pasteOpen && <PasteDataDialog onClose={() => { setPasteOpen(false); setPastedText(''); }} initialText={pastedText} initialHtml={pastedHtml} onImage={() => { setPasteOpen(false); setTool('image'); }} />}

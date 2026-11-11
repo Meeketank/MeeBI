@@ -1,7 +1,7 @@
 // Finance actions shared by the Finance tab, its dialogs and plain-English commands.
 
 import { useStore } from '../../store/store';
-import { setCells, setStyles, uniqueName, sanitizeSheetName, getStyle, getRaw, createSheet } from '../../engine/workbook';
+import { setCells, setStyles, uniqueName, sanitizeSheetName, getStyle, getRaw, createSheet, createWorkbook } from '../../engine/workbook';
 import { newId, colToLetters } from '../../engine/address';
 import type { CellStyle, Range, Raw, Scenario, Sheet, Workbook } from '../../engine/types';
 import { buildTemplate, TEMPLATES, NUM2, type TemplateKind, type TemplateOptions } from '../../engine/finance/templates';
@@ -94,6 +94,17 @@ export function insertTemplate(kind: TemplateKind, o: TemplateOptions = {}): str
   s.commit(`Insert ${def.title}`, wb => ({ ...wb, sheets: [...wb.sheets, sheet] }));
   useStore.setState({ activeSheetId: sheet.id, view: 'sheet' });
   s.toast(`${def.title} added on the sheet "${name}". Fill in the blue cells.`, 'success');
+  return name;
+}
+
+/** Start a new workbook that holds just this ready-made sheet (from the start screen). */
+export function startFromTemplate(kind: TemplateKind, o: TemplateOptions = {}): string {
+  const def = TEMPLATES.find(t => t.kind === kind)!;
+  const name = sanitizeSheetName(def.name);
+  const sheet = buildTemplate(kind, o, name);
+  const wb = createWorkbook(def.title);
+  st().openWorkbook({ ...wb, sheets: [sheet] }, `${def.title} is ready. Fill in the blue cells; every other number is a live formula.`);
+  useStore.setState({ activeSheetId: sheet.id, view: 'sheet' });
   return name;
 }
 

@@ -12,7 +12,7 @@ import { isFormula } from '../../engine/formula/parser';
 import { formatValue } from '../../engine/format';
 import { parseDateString, serialToParts, todaySerial } from '../../engine/values';
 import { parseSeries, type ConstraintOp, type SolverConstraint, type SolverSpec, type SolverOutcome } from '../../engine/finance/whatif';
-import { TEMPLATES, type TemplateKind, type TemplateOptions } from '../../engine/finance/templates';
+import { TEMPLATES, TEMPLATE_GROUPS, type TemplateKind, type TemplateOptions } from '../../engine/finance/templates';
 import { fiscalYear } from '../../engine/formula/functions-finance';
 import { solve, keepSolution, createDataTable, scenariosOf, saveScenario, deleteScenario, showScenario, scenarioSummarySheet, setIterative, setFiscalYear, insertTemplate, MONTHS, suggestInputs, cellLabel } from './actions';
 
@@ -299,6 +299,20 @@ const FIELDS: Record<TemplateKind, { key: keyof TemplateOptions; label: string; 
   gstSummary: [],
   receivablesAgeing: [{ key: 'asOf', label: 'Ageing as of', hint: '30-09-2026', kind: 'date' }],
   capitalBudgeting: [{ key: 'investment', label: 'Initial investment', hint: '1000000' }, { key: 'discountRate', label: 'Discount rate', hint: '10%', kind: 'pct' }, { key: 'reinvestRate', label: 'Reinvestment rate (MIRR)', hint: '8%', kind: 'pct' }],
+  cashFlow13: [{ key: 'start', label: 'First week starting', hint: '02-11-2026', kind: 'date' }, { key: 'opening', label: 'Opening cash balance', hint: '250000' }, { key: 'buffer', label: 'Minimum cash buffer', hint: '100000' }],
+  bankReconciliation: [],
+  payablesAgeing: [{ key: 'asOf', label: 'Ageing as of', hint: '30-09-2026', kind: 'date' }],
+  leaseSchedule: [{ key: 'start', label: 'Commencement date', hint: '01-04-2026', kind: 'date' }, { key: 'termMonths', label: 'Lease term (months)', hint: '60' }, { key: 'payment', label: 'Monthly payment', hint: '50000' }, { key: 'rate', label: 'Discount rate', hint: '9%', kind: 'pct' }],
+  monthEndClose: [{ key: 'monthEnd', label: 'Month end being closed', hint: '31-10-2026', kind: 'date' }],
+  headcount: [{ key: 'opening', label: 'Opening headcount', hint: '240' }, { key: 'start', label: 'First month', hint: '01-04-2026', kind: 'date' }],
+  payroll: [],
+  salesPipeline: [{ key: 'quota', label: 'Quota for the period', hint: '5000000' }],
+  commission: [],
+  saasMetrics: [{ key: 'mrr', label: 'Opening MRR', hint: '1000000' }, { key: 'customers', label: 'Opening customers', hint: '400' }, { key: 'start', label: 'First month', hint: '01-04-2026', kind: 'date' }],
+  marketingRoi: [],
+  inventoryPlanning: [{ key: 'serviceLevel', label: 'Service level', hint: '95%', kind: 'pct' }],
+  vendorScorecard: [],
+  projectTracker: [{ key: 'statusDate', label: 'Status date', hint: '04-11-2026', kind: 'date' }],
 };
 
 function TemplatesDialog({ onClose, initial }: { onClose: () => void; initial?: TemplateKind }) {
@@ -322,11 +336,11 @@ function TemplatesDialog({ onClose, initial }: { onClose: () => void; initial?: 
     onClose();
   };
   return (
-    <Modal title="Financial models and analysis templates" onClose={onClose} width={720} footer={<><Btn onClick={onClose}>Cancel</Btn><Btn variant="primary" onClick={create}>Create on a new sheet</Btn></>}>
+    <Modal title="Finance and department toolkits" onClose={onClose} width={720} footer={<><Btn onClick={onClose}>Cancel</Btn><Btn variant="primary" onClick={create}>Create on a new sheet</Btn></>}>
       <div className="grid gap-4 sm:grid-cols-[230px_1fr]">
-        <ul className="space-y-1">
+        <ul className="max-h-[60vh] space-y-1 overflow-y-auto pr-1">
           {TEMPLATES.map((t, i) => (
-            <li key={t.kind}>{i > 0 && TEMPLATES[i - 1].group !== t.group && <div className="mb-1 mt-3 px-3 text-xs font-semibold uppercase tracking-wide text-slate-400">Analysis tools</div>}<button type="button" onClick={() => { setKind(t.kind); setErr(null); }} className={cx('w-full rounded-md px-3 py-2 text-left text-sm', kind === t.kind ? 'bg-blue-50 font-medium text-blue-800 ring-1 ring-blue-200' : 'text-slate-700 hover:bg-slate-50')}>{t.title}</button></li>
+            <li key={t.kind}>{(i === 0 || TEMPLATES[i - 1].group !== t.group) && <div className={cx('mb-1 px-3 text-xs font-semibold uppercase tracking-wide text-slate-400', i > 0 && 'mt-3')}>{TEMPLATE_GROUPS.find(g => g.group === t.group)?.label}</div>}<button type="button" onClick={() => { setKind(t.kind); setErr(null); }} className={cx('w-full rounded-md px-3 py-2 text-left text-sm', kind === t.kind ? 'bg-blue-50 font-medium text-blue-800 ring-1 ring-blue-200' : 'text-slate-700 hover:bg-slate-50')}>{t.title}</button></li>
           ))}
         </ul>
         <div className="space-y-3">

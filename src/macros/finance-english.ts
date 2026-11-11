@@ -243,7 +243,7 @@ const fiscal = (t: string): Hit => {
 };
 
 const template = (t: string): Hit => {
-  if (!/^(?:please\s+)?(?:make|create|build|add|insert|generate|give\s+me|set\s+up|i\s+(?:want|need)|new|prepare|draft|model)\b/i.test(t) && !/^(?:a\s+|an\s+)?(?:loan|emi|dcf|3[\s-]*statement|three[\s-]*statement|depreciation|cap\s*table|mortgage|ratio\s+analysis|financial\s+ratios|break[\s-]*even|cvp|budget\s+(?:vs\.?|versus|against|v)\s+actual|gst\s+(?:summary|register|invoice)|(?:receivables?|debtors?)\s+ag(?:e)?ing|ag(?:e)?ing\s+(?:report|schedule|analysis)|capital\s+budgeting|investment\s+appraisal)/i.test(t)) return null;
+  if (!/^(?:please\s+)?(?:make|create|build|add|insert|generate|give\s+me|set\s+up|i\s+(?:want|need)|new|prepare|draft|model)\b/i.test(t) && !/^(?:a\s+|an\s+)?(?:loan|emi|dcf|3[\s-]*statement|three[\s-]*statement|depreciation|cap\s*table|mortgage|ratio\s+analysis|financial\s+ratios|break[\s-]*even|cvp|budget\s+(?:vs\.?|versus|against|v)\s+actual|gst\s+(?:summary|register|invoice)|(?:receivables?|debtors?)\s+ag(?:e)?ing|ag(?:e)?ing\s+(?:report|schedule|analysis)|capital\s+budgeting|investment\s+appraisal|13[\s-]*week|cash\s*flow\s+forecast|bank\s+rec|payables?\s+ag|creditors?\s+ag|lease|month[\s-]*end|headcount|attrition|payroll|salary\s+register|sales\s+pipeline|pipeline|commission|marketing|campaign|saas|mrr|inventory|reorder|eoq|vendor|supplier\s+score|project\s+tracker|earned\s+value)/i.test(t)) return null;
   const amt = (re: RegExp) => { const m = re.exec(t); return m ? parseAmount(m[1]) : null; };
   if (/\b(?:loan|emi|mortgage|amorti[sz]ation|repayment\s+schedule|home\s+loan|car\s+loan)\b/i.test(t)) {
     const amount = amt(new RegExp(String.raw`\b(?:for|of|amount|borrow(?:ing)?|principal)\s+(${NUM})(?!\s*(?:years?|yrs?|months?|%))`, 'i')) ?? amt(new RegExp(String.raw`(${NUM})\s+(?:loan|mortgage)`, 'i'));
@@ -301,7 +301,7 @@ const template = (t: string): Hit => {
   if (/\bgst\b|\bgstr[\s-]*(?:1|3b)\b/i.test(t) && /\b(?:summary|register|invoices?|sheet|template|return|gstr[\s-]*(?:1|3b)|working|workings|calculator)\b/i.test(t)) {
     return { say: 'Make a GST invoice summary (CGST, SGST, IGST and a rate-wise summary) on a new sheet', code: `wb.finance.template("gstSummary", {});` };
   }
-  if (/\bag(?:e)?ing\b|\boverdue\s+(?:invoices|receivables|report)\b/i.test(t)) {
+  if ((/\bag(?:e)?ing\b|\boverdue\s+(?:invoices|receivables|report)\b/i.test(t)) && !/\b(?:payables?|creditors?|suppliers?|vendors?|bills?|ap)\s+ag(?:e)?ing\b/i.test(t)) {
     return { say: 'Make a receivables ageing (Not due, 0-30, 31-60, 61-90, 90+ days) on a new sheet', code: `wb.finance.template("receivablesAgeing", {});` };
   }
   if (/\bcapital\s+budget(?:ing)?\b|\b(?:investment|project)\s+appraisal\b|\b(?:npv|irr)\b.*\b(?:sheet|template|model|analysis|calculator|project)\b|\bpayback\s+(?:period\s+)?(?:sheet|template|calculator|analysis)\b/i.test(t)) {
@@ -310,6 +310,45 @@ const template = (t: string): Hit => {
     const dr = amt(/(?:discount|discounting|hurdle)\s+rate\s+(?:of\s+)?(\d+(?:\.\d+)?\s*%)/i) ?? amt(/(?:\bat|@)\s+(\d+(?:\.\d+)?\s*%)/i); if (dr !== null) o.discountRate = dr;
     return { say: 'Make a capital budgeting sheet (NPV, IRR, MIRR, profitability index and payback) on a new sheet', code: `wb.finance.template("capitalBudgeting", ${J(o)});` };
   }
+  // treasury, close and the other departments' toolkits
+  // only when a sheet of its own is wanted, not a chart, pivot or filter of data already open
+  if (/\b(?:chart|graph|plot|pivot|dashboard|visual|filter|sort|highlight|show\s+me|by\s+(?:month|stage|region|owner|channel))\b/i.test(t)) return null;
+  if (!/\b(?:sheet|template|tracker|model|calculator|register|schedule|checklist|forecast|scorecard|planner|plan|planning|report|analysis|reconciliation|rec|brs|toolkit|metrics|ag(?:e)?ing|roi)\b/i.test(t)) return null;
+  const kit = (kind: string, say: string, o: Record<string, number> = {}): Hit => ({ say: `Make ${say} on a new sheet`, code: `wb.finance.template("${kind}", ${J(o)});` });
+  if (/\b13[\s-]*weeks?\b|\bweekly\s+cash\s*flow|\bcash\s*flow\s+(?:forecast|projection|plan)|\bcash\s+forecast|\bliquidity\s+(?:forecast|plan)/i.test(t)) {
+    const o: Record<string, number> = {};
+    const op = amt(new RegExp(String.raw`\b(?:opening|starting)\s+(?:cash\s+)?(?:balance\s+)?(?:of\s+)?(${NUM})`, 'i')); if (op !== null) o.opening = op;
+    const buf = amt(new RegExp(String.raw`\b(?:minimum|buffer|floor)\s+(?:cash\s+)?(?:of\s+)?(${NUM})`, 'i')); if (buf !== null) o.buffer = buf;
+    return kit('cashFlow13', 'a 13-week cash flow forecast', o);
+  }
+  if (/\bbank\s+rec(?:o|onciliation)?\b|\breconcile\s+(?:the\s+|my\s+)?bank\b|\bbrs\b/i.test(t)) return kit('bankReconciliation', 'a bank reconciliation');
+  if (/\b(?:payables?|creditors?|suppliers?|vendors?|bills?)\s+ag(?:e)?ing\b|\bap\s+ag(?:e)?ing\b|\bpayment\s+(?:plan|schedule)\s+for\s+(?:suppliers|bills)/i.test(t)) return kit('payablesAgeing', 'a payables ageing and payment plan');
+  if (/\blease\b|\bifrs\s*16\b|\basc\s*842\b|\bright[\s-]*of[\s-]*use\b/i.test(t)) {
+    const o: Record<string, number> = {};
+    const p = amt(new RegExp(String.raw`\b(?:rent|payment|paying)\s+(?:of\s+)?(${NUM})`, 'i')); if (p !== null) o.payment = p;
+    const yrs = /(\d+(?:\.\d+)?)\s*(?:years?|yrs?)\b/i.exec(t), mos = /(\d+)\s*months?\b/i.exec(t);
+    if (mos) o.termMonths = +mos[1]; else if (yrs) o.termMonths = Math.round(+yrs[1] * 12);
+    const r = amt(/(\d+(?:\.\d+)?\s*%)/); if (r !== null) o.rate = r;
+    return kit('leaseSchedule', 'a lease accounting schedule (IFRS 16 / ASC 842)', o);
+  }
+  if (/\bmonth[\s-]*end\b|\bclose\s+(?:checklist|tracker|calendar)\b|\bclosing\s+checklist\b/i.test(t)) return kit('monthEndClose', 'a month-end close checklist');
+  if (/\bheadcount\b|\battrition\b|\bturnover\s+(?:rate|tracker|report)\b|\bemployee\s+turnover\b/i.test(t)) return kit('headcount', 'a headcount and attrition tracker');
+  if (/\bpayroll\b|\bsalary\s+(?:register|sheet|slip|statement)s?\b|\bwage\s+(?:register|sheet)\b/i.test(t)) return kit('payroll', 'a payroll register');
+  if (/\bcommissions?\b|\bincentive\s+(?:plan|calculator)\b|\baccelerators?\b/i.test(t)) return kit('commission', 'a sales commission calculator');
+  if (/\bsaas\b|\bmrr\b|\barr\b|\bnet\s+revenue\s+retention\b|\bnrr\b|\bsubscription\s+metrics\b|\bchurn\s+(?:tracker|metrics|analysis)\b/i.test(t)) return kit('saasMetrics', 'a SaaS metrics sheet (MRR, churn, NRR)');
+  if (/\b(?:sales\s+)?pipeline\b|\bsales\s+forecast\b|\bdeal\s+tracker\b|\bcrm\s+(?:sheet|tracker)\b|\bquota\s+(?:tracker|attainment)\b/i.test(t)) {
+    const o: Record<string, number> = {};
+    const q = amt(new RegExp(String.raw`\bquota\s+(?:of\s+)?(${NUM})`, 'i')); if (q !== null) o.quota = q;
+    return kit('salesPipeline', 'a sales pipeline and forecast', o);
+  }
+  if (/\bmarketing\b.*\b(?:roi|tracker|sheet|budget|analysis|performance)\b|\bcampaign\s+(?:roi|tracker|performance|analysis)\b|\broas\b|\bltv\s*(?:to|:|\/)?\s*cac\b|\bcac\b/i.test(t)) return kit('marketingRoi', 'a marketing campaign ROI sheet');
+  if (/\binventory\s+(?:planning|plan|reorder|control|management|tracker)\b|\breorder\s+(?:point|level)s?\b|\beoq\b|\beconomic\s+order\s+quantity\b|\bsafety\s+stock\b|\babc\s+analysis\b/i.test(t)) {
+    const o: Record<string, number> = {};
+    const sl = amt(/(\d+(?:\.\d+)?\s*%)\s+service/i) ?? amt(/service\s+level\s+(?:of\s+)?(\d+(?:\.\d+)?\s*%)/i); if (sl !== null) o.serviceLevel = sl;
+    return kit('inventoryPlanning', 'an inventory planning sheet (EOQ, safety stock and reorder points)', o);
+  }
+  if (/\b(?:vendor|supplier)\s+(?:scorecard|score|rating|evaluation|assessment|performance)s?\b/i.test(t)) return kit('vendorScorecard', 'a vendor scorecard');
+  if (/\bproject\s+(?:tracker|plan|status|budget|cost)\b|\bearned\s+value\b|\bevm\b|\bspi\b.*\bcpi\b/i.test(t)) return kit('projectTracker', 'a project tracker with earned value');
   return null;
 };
 
