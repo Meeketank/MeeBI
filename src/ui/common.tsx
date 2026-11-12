@@ -296,15 +296,48 @@ export function BottomSheet({ onClose, children }: { onClose: () => void; childr
     return () => document.removeEventListener('keydown', k, true);
   }, [onClose]);
   useSwipeDown(panel, panel, onClose, shade);
+  useKeyboardAware(shade);
   return createPortal(
     <div ref={shade} data-layer="" {...portalShield} className="fixed inset-0 z-[1000] flex flex-col justify-end bg-slate-900/30" onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
-      <div ref={panel} className="anim-pop max-h-[80dvh] overflow-y-auto overscroll-none rounded-t-2xl bg-white pb-[max(12px,env(safe-area-inset-bottom))] shadow-2xl" style={{ touchAction: 'pan-y' }}>
+      <div ref={panel} className="anim-pop max-h-[min(80dvh,calc(var(--vvh,100dvh)-24px))] overflow-y-auto overscroll-none rounded-t-2xl bg-white pb-[max(12px,env(safe-area-inset-bottom))] shadow-2xl" style={{ touchAction: 'pan-y' }}>
         <div data-swipe-handle="" className="sticky top-0 z-[1] flex cursor-grab justify-center bg-white pb-2 pt-2.5"><span className="h-1.5 w-10 rounded-full bg-slate-300" /></div>
         {children}
       </div>
     </div>,
     document.body,
   );
+}
+
+/**
+ * Phones and tablets: keep a full-screen layer (a dialog's backdrop, a bottom sheet) on the part of the screen
+ * the on-screen keyboard leaves visible, moving with the keyboard as it opens and closes. Without it the layer
+ * stayed sized to the whole screen, so its bottom (and the box being typed in) sat behind the keyboard while
+ * the browser shifted the page around under it. Sets `--vvh` to the visible height for the content's max height.
+ */
+export function useKeyboardAware(layer: React.RefObject<HTMLElement>) {
+  useLayoutEffect(() => {
+    const vv = typeof window !== 'undefined' ? window.visualViewport : null;
+    const el = layer.current;
+    if (!vv || !el) return;
+    let raf = 0;
+    const fit = () => {
+      raf = 0;
+      el.style.top = `${vv.offsetTop}px`;
+      el.style.bottom = 'auto';
+      el.style.height = `${vv.height}px`;
+      el.style.setProperty('--vvh', `${vv.height}px`);
+      // the keyboard is up: the box being typed in stays in sight inside the dialog
+      if (window.innerHeight - vv.height > 120) {
+        const a = document.activeElement as HTMLElement | null;
+        if (a && el.contains(a) && a.matches('input, textarea, select, [contenteditable]')) a.scrollIntoView({ block: 'nearest' });
+      }
+    };
+    const later = () => { if (!raf) raf = requestAnimationFrame(fit); };
+    fit();
+    vv.addEventListener('resize', later);
+    vv.addEventListener('scroll', later);
+    return () => { cancelAnimationFrame(raf); vv.removeEventListener('resize', later); vv.removeEventListener('scroll', later); };
+  }, [layer]);
 }
 
 /**
@@ -457,11 +490,14 @@ export function Modal({ title, onClose, children, footer, width = 480 }: { title
   };
 
   const box = useRef<HTMLDivElement>(null);
+  const layer = useRef<HTMLDivElement>(null);
   useFocusTrap(box);
+  useKeyboardAware(layer);
   const titleId = useId();
 
   return createPortal(
     <div
+      ref={layer}
       className="anim-fade fixed inset-0 z-[900] flex items-end justify-center bg-slate-950/40 backdrop-blur-[2px] sm:items-center sm:p-4"
       {...portalShield}
       onMouseDown={e => {
@@ -475,7 +511,7 @@ export function Modal({ title, onClose, children, footer, width = 480 }: { title
         aria-modal="true"
         aria-labelledby={titleId}
         className={cx(
-          'mb-dialog anim-rise flex max-h-[92dvh] w-full flex-col rounded-t-2xl bg-white shadow-2xl shadow-slate-900/25 sm:max-h-[90vh] sm:rounded-2xl border border-slate-200/80 transition-shadow',
+          'mb-dialog anim-rise flex max-h-[min(92dvh,calc(var(--vvh,100dvh)-8px))] w-full flex-col rounded-t-2xl bg-white shadow-2xl shadow-slate-900/25 sm:max-h-[90vh] sm:rounded-2xl border border-slate-200/80 transition-shadow',
           isDragging && 'shadow-[0_25px_50px_-12px_rgba(0,0,0,0.35)] select-none'
         )}
         style={{
