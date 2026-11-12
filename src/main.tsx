@@ -25,6 +25,8 @@ initPlatform();
 void import('./store/drive').then(m => { m.readInviteFromUrl(); m.resumeDriveSession(); }).catch(() => { /* never blocks start-up */ });
 // plug-ins installed in this browser: their functions, models and visuals
 void import('./store/plugins').then(m => m.usePlugins.getState().boot()).catch(() => { /* a broken plug-in list never stops the app */ });
+// department add-ons this person installed: only theirs are downloaded and run
+void import('./store/addons').then(m => m.useAddons.getState().boot()).catch(() => { /* never blocks start-up */ });
 // iPhone and iPad have no right click: a finger held on something opens its menu instead
 installLongPress();
 // phones and tablets: every scrolling area follows the finger with a short, calm glide (see touchPan.ts)

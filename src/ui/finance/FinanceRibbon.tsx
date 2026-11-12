@@ -2,18 +2,24 @@
 // settings and ready-made models.
 
 import type { ReactNode } from 'react';
-import { Target, SlidersHorizontal, Table2, GitBranch, Scale, Parentheses, BadgeDollarSign, Minus, Equal, Underline, Crosshair, Eraser, Repeat, CalendarRange, Library } from 'lucide-react';
+import { Target, SlidersHorizontal, Table2, GitBranch, Scale, Parentheses, BadgeDollarSign, Minus, Equal, Underline, Crosshair, Eraser, Repeat, CalendarRange, Library, Puzzle } from 'lucide-react';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { Menu, MenuTrigger, type MenuItem } from '../common';
 import { trace } from '../grid/actions';
 import { SCALE_UNITS, NEGATIVE_STYLES } from '../../engine/finance/formats';
-import { TEMPLATES } from '../../engine/finance/templates';
+import { TEMPLATES, type TemplateKind } from '../../engine/finance/templates';
+import { useAddons } from '../../store/addons';
 import { TEMPLATE_ICON } from './templateIcons';
 import { applyScale, applyNegatives, applyAccounting, statementLine, accountingUnderline, insertTemplate, currentScale, scenariosOf, showScenario, MONTHS } from './actions';
 
 type GroupC = (p: { label: string; children: ReactNode }) => JSX.Element;
 type BigC = (p: { icon: ReactNode; label: string; onClick: () => void; active?: boolean; disabled?: boolean; title?: string }) => JSX.Element;
+
+/** a sheet from a button: an add-on still loading says so instead of failing silently */
+export function tryInsert(kind: TemplateKind) {
+  try { insertTemplate(kind); } catch (e) { useStore.getState().toast((e as Error).message, 'info'); }
+}
 
 
 export function FinanceRibbon({ Group, Big }: { Group: GroupC; Big: BigC }) {
@@ -28,6 +34,8 @@ export function FinanceRibbon({ Group, Big }: { Group: GroupC; Big: BigC }) {
     ...(scenarios.length ? [{ header: 'Show a scenario' } as MenuItem, ...scenarios.map(sc => ({ label: sc.name, onClick: () => { showScenario(sc.id); } }))] : []),
   ];
   const fy = settings.fiscalYearStart ?? 1;
+  // treasury is an add-on: its group shows once it is installed
+  const treasury = useAddons(s => s.installed.includes('treasury'));
   return (
     <>
       <Group label="What-if analysis">
@@ -79,8 +87,13 @@ export function FinanceRibbon({ Group, Big }: { Group: GroupC; Big: BigC }) {
       <Group label="Analysis tools">
         {TEMPLATES.filter(t => t.group === 'analysis').map(t => <Big key={t.kind} icon={TEMPLATE_ICON[t.kind]} label={t.name} title={`${t.title}: ${t.about}`} onClick={() => { insertTemplate(t.kind); }} />)}
       </Group>
-      <Group label="Treasury and close">
-        {TEMPLATES.filter(t => t.group === 'treasury').map(t => <Big key={t.kind} icon={TEMPLATE_ICON[t.kind]} label={t.name} title={`${t.title}: ${t.about}`} onClick={() => { insertTemplate(t.kind); }} />)}
+      {treasury && (
+        <Group label="Treasury and close">
+          {TEMPLATES.filter(t => t.group === 'treasury').map(t => <Big key={t.kind} icon={TEMPLATE_ICON[t.kind]} label={t.name} title={`${t.title}: ${t.about}`} onClick={() => { tryInsert(t.kind); }} />)}
+        </Group>
+      )}
+      <Group label="Add-ons">
+        <Big icon={<Puzzle className="h-4 w-4" />} label="Add-ons" title="Install toolkits for treasury, HR, sales, marketing, operations and projects. Only what you install is loaded." onClick={() => ui.open('addons')} />
       </Group>
     </>
   );

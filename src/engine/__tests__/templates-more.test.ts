@@ -4,6 +4,9 @@ import { createWorkbook } from '../workbook';
 import type { Sheet, Value, Workbook } from '../types';
 import { isError } from '../types';
 import { buildTemplate, TEMPLATES, type TemplateKind, type TemplateOptions } from '../finance/templates';
+// treasury and the departments are add-ons; loading their code registers their sheets
+import '../finance/toolkits';
+import '../finance/departments';
 
 function load(kind: TemplateKind, o: TemplateOptions = { example: true }) {
   const sheet = buildTemplate(kind, o);
