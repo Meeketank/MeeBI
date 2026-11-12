@@ -286,22 +286,99 @@ export function ContextMenu({ x, y, items, onClose }: { x: number; y: number; it
   );
 }
 
-/** Phones: a menu or panel that slides up from the bottom, over a dimmed screen; tap outside to close. */
+/** Phones: a menu or panel that slides up from the bottom, over a dimmed screen; swipe it down, or tap outside, to close. */
 export function BottomSheet({ onClose, children }: { onClose: () => void; children: ReactNode }) {
+  const panel = useRef<HTMLDivElement>(null);
+  const shade = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const k = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } };
     document.addEventListener('keydown', k, true);
     return () => document.removeEventListener('keydown', k, true);
   }, [onClose]);
+  useSwipeDown(panel, panel, onClose, shade);
   return createPortal(
-    <div data-layer="" {...portalShield} className="fixed inset-0 z-[1000] flex flex-col justify-end bg-slate-900/30" onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="anim-pop max-h-[80dvh] overflow-y-auto overscroll-contain rounded-t-2xl bg-white pb-[max(12px,env(safe-area-inset-bottom))] shadow-2xl" style={{ touchAction: 'pan-y' }}>
-        <div className="sticky top-0 z-[1] flex justify-center bg-white pb-1 pt-2"><span className="h-1.5 w-10 rounded-full bg-slate-300" /></div>
+    <div ref={shade} data-layer="" {...portalShield} className="fixed inset-0 z-[1000] flex flex-col justify-end bg-slate-900/30" onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
+      <div ref={panel} className="anim-pop max-h-[80dvh] overflow-y-auto overscroll-none rounded-t-2xl bg-white pb-[max(12px,env(safe-area-inset-bottom))] shadow-2xl" style={{ touchAction: 'pan-y' }}>
+        <div data-swipe-handle="" className="sticky top-0 z-[1] flex cursor-grab justify-center bg-white pb-2 pt-2.5"><span className="h-1.5 w-10 rounded-full bg-slate-300" /></div>
         {children}
       </div>
     </div>,
     document.body,
   );
+}
+
+/**
+ * Phones: a finger pulling a sheet down from its top closes it, like the system sheets. The sheet follows the
+ * finger, and lets go past a quarter of its height (or on a quick flick) to slide away; short of that it springs
+ * back. While the sheet's own list is scrolled down, the finger scrolls the list instead, unless it started on the
+ * grab handle. `scroller` is the box that scrolls (often the sheet itself); `shade` fades with the pull.
+ */
+export function useSwipeDown(
+  sheet: React.RefObject<HTMLElement>,
+  scroller: React.RefObject<HTMLElement>,
+  onClose: () => void,
+  shade?: React.RefObject<HTMLElement>,
+) {
+  const close = useRef(onClose);
+  close.current = onClose;
+  useEffect(() => {
+    const el = sheet.current;
+    if (!el) return;
+    let start: { y: number; x: number; t: number; handle: boolean } | null = null;
+    let pulling = false, dy = 0, lastY = 0, lastT = 0, speed = 0;
+    const place = (y: number, animate: boolean) => {
+      el.style.transition = animate ? 'transform .22s cubic-bezier(.2,.8,.2,1)' : 'none';
+      el.style.transform = y ? `translateY(${y}px)` : '';
+      const sh = shade?.current;
+      // the dim behind the sheet lightens as it is pulled away (its colour only, so the sheet itself stays solid)
+      if (sh) { sh.style.transition = animate ? 'background-color .22s' : 'none'; sh.style.backgroundColor = y ? `rgba(15,23,42,${(0.3 * Math.max(0, 1 - y / Math.max(1, el.offsetHeight))).toFixed(3)})` : ''; }
+    };
+    const down = (e: TouchEvent) => {
+      if (e.touches.length !== 1) { start = null; return; }
+      const t = e.touches[0];
+      const handle = !!(e.target as HTMLElement).closest?.('[data-swipe-handle]');
+      start = { y: t.clientY, x: t.clientX, t: performance.now(), handle };
+      pulling = false; dy = 0; lastY = t.clientY; lastT = start.t; speed = 0;
+    };
+    const move = (e: TouchEvent) => {
+      if (!start || e.touches.length !== 1) return;
+      const t = e.touches[0];
+      const d = t.clientY - start.y;
+      if (!pulling) {
+        const atTop = (scroller.current?.scrollTop ?? 0) <= 0;
+        // a pull starts on a downward move from the handle, or from anywhere once the list is at its top
+        if (d > 6 && d > Math.abs(t.clientX - start.x) && (start.handle || atTop)) { pulling = true; start.y = t.clientY; }
+        else if (Math.abs(d) > 6 || Math.abs(t.clientX - start.x) > 6) { start = null; return; } // a scroll of the list
+        else return;
+      }
+      e.preventDefault(); // the page and the list stay still while the sheet follows the finger
+      const now = performance.now();
+      if (now > lastT) speed = (t.clientY - lastY) / (now - lastT);
+      lastY = t.clientY; lastT = now;
+      dy = Math.max(0, t.clientY - start.y);
+      place(dy, false);
+    };
+    const up = () => {
+      if (!start) return;
+      start = null;
+      if (!pulling) return;
+      pulling = false;
+      if (dy > Math.min(140, el.offsetHeight * 0.25) || (speed > 0.6 && dy > 20)) {
+        place(el.offsetHeight + 40, true);
+        window.setTimeout(() => close.current(), 200);
+      } else place(0, true);
+    };
+    el.addEventListener('touchstart', down, { passive: true });
+    el.addEventListener('touchmove', move, { passive: false });
+    el.addEventListener('touchend', up);
+    el.addEventListener('touchcancel', up);
+    return () => {
+      el.removeEventListener('touchstart', down);
+      el.removeEventListener('touchmove', move);
+      el.removeEventListener('touchend', up);
+      el.removeEventListener('touchcancel', up);
+    };
+  }, [sheet, scroller, shade]);
 }
 
 // ── Modal ─────────────────────────────────────────────────────────────────
