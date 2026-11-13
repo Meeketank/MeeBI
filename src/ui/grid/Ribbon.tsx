@@ -50,6 +50,8 @@ import { trace as traceArrows } from './actions';
 import { OutlineRibbon, AuditingExtras } from './ExcelTools';
 import { FinanceRibbon } from '../finance/FinanceRibbon';
 import { DepartmentsRibbon } from '../finance/DepartmentsRibbon';
+import { useAddons } from '../../store/addons';
+import { addonById } from '../../engine/finance/addonRegistry';
 import { LabsRibbon } from '../labs/LabsRibbon';
 import { CHART_TYPES, CHART_FAMILIES } from './chartConfig';
 import { ChartThumb } from './ChartThumb';
@@ -270,7 +272,10 @@ export function Ribbon() {
   }, [tab]);
   useEdgeFade(tabsRef);
   useEdgeFade(toolsRef, [tab, folded]);
-  const tabs: Tab[] = ['Auto', 'Home', 'Insert', 'Page Layout', 'Formulas', 'Data', 'Finance', 'Departments', 'MeeLabs', 'Review', 'View', 'Developer'];
+  // the Departments tab is there only once a department add-on is installed
+  const hasDepartments = useAddons(a => a.installed.some(id => addonById(id)?.tab === 'Departments'));
+  const tabs: Tab[] = ['Auto', 'Home', 'Insert', 'Page Layout', 'Formulas', 'Data', 'Finance', ...(hasDepartments ? ['Departments' as Tab] : []), 'MeeLabs', 'Review', 'View', 'Developer'];
+  useEffect(() => { if (tab === 'Departments' && !hasDepartments) setTab('Finance'); }, [tab, hasDepartments]); // eslint-disable-line react-hooks/exhaustive-deps
   const ps = { ...defaultPageSetup(), ...sheet.pageSetup };
   const views = filterViewsOf(sheet);
   const activeView = activeFilterViewOf(sheet);

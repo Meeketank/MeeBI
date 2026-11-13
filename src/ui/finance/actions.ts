@@ -9,6 +9,9 @@ import { scaleFormat, negativeFormat, accountingFormat, scaleOf, type NegativeSt
 import { runGoalSeek, runSolver, buildDataTable, scenarioSummary, captureScenario, resolveCells, cellLabel, type SolverSpec, type DataTableSpec, type SolverOutcome } from '../../engine/finance/whatif';
 import { isDateFormat } from '../../engine/format';
 import { isFormula } from '../../engine/formula/parser';
+import { addonBuilder, addonForGroup } from '../../engine/finance/addonRegistry';
+import { useAddons } from '../../store/addons';
+import { useUi } from '../../store/ui';
 
 const st = () => useStore.getState();
 const active = () => { const s = st(); return s.wb.sheets.find(x => x.id === s.activeSheetId) ?? s.wb.sheets[0]; };
@@ -86,8 +89,22 @@ export function accountingUnderline(double: boolean) {
 // ── templates ───────────────────────────────────────────────────────────
 
 /** Add a ready-made model as a new sheet (existing sheets are never touched) and open it. */
+/**
+ * An add-on's sheet needs that add-on installed (and its code loaded). If it is not, offer it in the Add-ons
+ * dialog and stop with a plain message, which a macro or an English command shows as its answer.
+ */
+function needAddon(kind: TemplateKind) {
+  const def = TEMPLATES.find(t => t.kind === kind)!;
+  const addon = addonForGroup(def.group);
+  if (!addon || addonBuilder(kind)) return;
+  if (useAddons.getState().installed.includes(addon.id)) throw new Error(`The ${addon.name} add-on is still loading. Try again in a moment.`);
+  useUi.getState().open('addons', { focus: addon.id });
+  throw new Error(`${def.title} comes with the ${addon.name} add-on, which is not installed. Install it from Add-ons, then try again.`);
+}
+
 export function insertTemplate(kind: TemplateKind, o: TemplateOptions = {}): string {
   const s = st();
+  needAddon(kind);
   const def = TEMPLATES.find(t => t.kind === kind)!;
   const name = uniqueName(sanitizeSheetName(def.name), s.wb.sheets.map(x => x.name));
   const sheet = buildTemplate(kind, o, name);
@@ -99,6 +116,7 @@ export function insertTemplate(kind: TemplateKind, o: TemplateOptions = {}): str
 
 /** Start a new workbook that holds just this ready-made sheet (from the start screen). */
 export function startFromTemplate(kind: TemplateKind, o: TemplateOptions = {}): string {
+  needAddon(kind);
   const def = TEMPLATES.find(t => t.kind === kind)!;
   const name = sanitizeSheetName(def.name);
   const sheet = buildTemplate(kind, o, name);

@@ -3,8 +3,8 @@
 // to relate them. Lines show cardinality (1 and *), solid for active and
 // dashed for inactive, with arrows for the direction filters flow.
 
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { ArrowLeftRight, CalendarDays, ChevronDown, ChevronUp, Key, Link2, Pencil, Trash2, Unlink } from 'lucide-react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { ArrowLeftRight, CalendarDays, ChevronDown, ChevronUp, Key, Link2, Pencil, Trash2, Unlink, ZoomIn, ZoomOut, Maximize2, Lock, Move } from 'lucide-react';
 import { useStore } from '../../store/store';
 import type { Relationship, RelCardinality, Table } from '../../engine/types';
 import { keyOf, type Model } from '../../engine/model';
@@ -12,6 +12,7 @@ import { typeIcon } from '../fields';
 import { Btn, Checkbox, ContextMenu, Field, Select, cx, type MenuItem } from '../common';
 
 const W = 220, HEAD = 32, ROW = 22, SHOW = 10, GAP_X = 120, GAP_Y = 28;
+const MIN_ZOOM = 0.25, MAX_ZOOM = 2;
 
 export function uniqueness(model: Model, tid: string, col: string) {
   const c = model.column(tid, col);
@@ -116,6 +117,31 @@ export function ModelDiagram({ selected, onSelect, onCalendar }: { selected?: st
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
   const [hot, setHot] = useState<string | undefined>();
   const box = useRef<HTMLDivElement>(null);
+  // Fixed: the diagram stays put, and a finger or the mouse moves tables and draws relationships.
+  // Zoom: pinch, Ctrl+wheel or the buttons zoom in and out, and dragging moves around the diagram;
+  // the tables cannot be moved or related, so a pan never becomes a relationship by mistake.
+  // Fixed keeps the zoom it was left at, so zoom out to see everything, then fix it and draw.
+  const [zoomOn, setZoomOn] = useState(false);
+  const [z, setZ] = useState(1);
+  const zRef = useRef(1);
+  zRef.current = z;
+  // the point under the fingers (or the pointer) stays put while the zoom changes
+  const keepAt = useRef<{ x: number; y: number; cx: number; cy: number } | null>(null);
+  const zoomTo = (next: number, at?: { clientX: number; clientY: number }) => {
+    const el = box.current;
+    const nz = Math.round(Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, next)) * 100) / 100;
+    if (!el || nz === zRef.current) return;
+    const r = el.getBoundingClientRect();
+    const cx = at ? at.clientX - r.left : el.clientWidth / 2, cy = at ? at.clientY - r.top : el.clientHeight / 2;
+    keepAt.current = { x: (el.scrollLeft + cx) / zRef.current, y: (el.scrollTop + cy) / zRef.current, cx, cy };
+    zRef.current = nz;
+    setZ(nz);
+  };
+  useLayoutEffect(() => {
+    const el = box.current, k = keepAt.current;
+    keepAt.current = null;
+    if (el && k) { el.scrollLeft = k.x * z - k.cx; el.scrollTop = k.y * z - k.cy; }
+  }, [z]);
 
   const cols = useMemo(() => {
     const m = new Map<string, { name: string; type: ReturnType<typeof model.columnType>; key: boolean }[]>();
@@ -141,9 +167,10 @@ export function ModelDiagram({ selected, onSelect, onCalendar }: { selected?: st
     return { x: right ? p.x + W : p.x, y, right };
   };
 
+  /** a screen point in the diagram's own (unzoomed) units */
   const local = (e: { clientX: number; clientY: number }) => {
     const r = box.current!.getBoundingClientRect();
-    return { x: e.clientX - r.left + box.current!.scrollLeft, y: e.clientY - r.top + box.current!.scrollTop };
+    return { x: (e.clientX - r.left + box.current!.scrollLeft) / zRef.current, y: (e.clientY - r.top + box.current!.scrollTop) / zRef.current };
   };
   const columnAt = (e: { clientX: number; clientY: number }) => {
     const el = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-col]') as HTMLElement | null;
@@ -241,19 +268,97 @@ export function ModelDiagram({ selected, onSelect, onCalendar }: { selected?: st
   const all = tables.map(t => ({ t, p: posOf(t.id), h: height(t) }));
   const width = Math.max(720, ...all.map(a => a.p.x + W + 40));
   const totalH = Math.max(320, ...all.map(a => a.p.y + a.h + 30));
+  const boxH = Math.min(totalH, 560);
+  /** the zoom that shows every table at once */
+  const fit = () => {
+    const el = box.current;
+    if (!el) return;
+    const w = Math.max(...all.map(a => a.p.x + W), 200) + 16, h = Math.max(...all.map(a => a.p.y + a.h), 120) + 16;
+    keepAt.current = null;
+    const nz = Math.round(Math.max(MIN_ZOOM, Math.min(1, el.clientWidth / w, el.clientHeight / h)) * 100) / 100;
+    zRef.current = nz;
+    setZ(nz);
+    requestAnimationFrame(() => { el.scrollLeft = 0; el.scrollTop = 0; });
+  };
+
+  // Zoom mode: two fingers pinch, Ctrl (or a trackpad pinch) with the wheel zooms, and the mouse drags the view
+  useEffect(() => {
+    const el = box.current;
+    if (!el || !zoomOn) return;
+    let pinch: { d: number; z: number } | null = null;
+    const dist = (t: TouchList) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+    const mid = (t: TouchList) => ({ clientX: (t[0].clientX + t[1].clientX) / 2, clientY: (t[0].clientY + t[1].clientY) / 2 });
+    const tStart = (e: TouchEvent) => { if (e.touches.length === 2) { pinch = { d: dist(e.touches) || 1, z: zRef.current }; e.preventDefault(); } };
+    const tMove = (e: TouchEvent) => {
+      if (!pinch || e.touches.length !== 2) return;
+      e.preventDefault(); // the page itself does not zoom
+      zoomTo(pinch.z * dist(e.touches) / pinch.d, mid(e.touches));
+    };
+    const tEnd = (e: TouchEvent) => { if (e.touches.length < 2) pinch = null; };
+    const wheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return; // a plain wheel scrolls
+      e.preventDefault();
+      zoomTo(zRef.current * Math.exp(-e.deltaY * 0.01), e);
+    };
+    // Safari's own pinch gesture on a Mac trackpad
+    const gesture = (e: Event) => e.preventDefault();
+    el.addEventListener('touchstart', tStart, { passive: false });
+    el.addEventListener('touchmove', tMove, { passive: false });
+    el.addEventListener('touchend', tEnd);
+    el.addEventListener('touchcancel', tEnd);
+    el.addEventListener('wheel', wheel, { passive: false });
+    el.addEventListener('gesturestart', gesture);
+    el.addEventListener('gesturechange', gesture);
+    return () => {
+      el.removeEventListener('touchstart', tStart); el.removeEventListener('touchmove', tMove);
+      el.removeEventListener('touchend', tEnd); el.removeEventListener('touchcancel', tEnd);
+      el.removeEventListener('wheel', wheel);
+      el.removeEventListener('gesturestart', gesture); el.removeEventListener('gesturechange', gesture);
+    };
+  }, [zoomOn]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** Zoom mode with a mouse: drag anywhere to move around the diagram. */
+  const panWithMouse = (e: React.PointerEvent) => {
+    if (!zoomOn || e.pointerType !== 'mouse' || e.button !== 0) return;
+    const el = box.current!;
+    const start = { x: e.clientX, y: e.clientY, l: el.scrollLeft, t: el.scrollTop };
+    const move = (m: PointerEvent) => { el.scrollLeft = start.l - (m.clientX - start.x); el.scrollTop = start.t - (m.clientY - start.y); };
+    const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
 
   return (
     <div className="mb-4 rounded-lg border border-slate-200 bg-white">
       <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 px-3 py-2 text-xs text-slate-600">
         <span className="font-semibold text-slate-800">Model diagram</span>
-        <span>Drag a column onto a column of another table to relate them. Click a line to edit it, right-click it to change many to one, direction or active, Delete removes it. Right-click a table or column for more.</span>
-        <span className="ml-auto flex items-center gap-2">
+        <span>{zoomOn
+          ? 'Pinch or use the buttons to zoom, and drag to look around. Switch to Fixed to move tables and draw relationships.'
+          : 'Drag a column onto a column of another table to relate them. Click a line to edit it, right-click it to change many to one, direction or active, Delete removes it. Right-click a table or column for more.'}</span>
+        <span className="ml-auto flex flex-wrap items-center gap-2">
+          <span role="group" aria-label="Diagram mode" className="inline-flex overflow-hidden rounded-md border border-slate-300">
+            <button type="button" aria-pressed={!zoomOn} title="Fixed: the view stays put, and you can move tables and drag columns to relate them" onClick={() => setZoomOn(false)}
+              className={cx('inline-flex h-7 items-center gap-1 px-2 text-xs', !zoomOn ? 'bg-blue-600 text-white' : 'bg-white text-slate-700 hover:bg-slate-50')}><Lock className="h-3.5 w-3.5" />Fixed</button>
+            <button type="button" aria-pressed={zoomOn} title="Zoom: pinch, Ctrl+scroll or the buttons zoom in and out, and dragging moves around" onClick={() => setZoomOn(true)}
+              className={cx('inline-flex h-7 items-center gap-1 border-l border-slate-300 px-2 text-xs', zoomOn ? 'bg-blue-600 text-white' : 'bg-white text-slate-700 hover:bg-slate-50')}><Move className="h-3.5 w-3.5" />Zoom</button>
+          </span>
+          {zoomOn && (
+            <span className="inline-flex items-center gap-0.5">
+              <Btn size="sm" variant="ghost" aria-label="Zoom out" title="Zoom out" disabled={z <= MIN_ZOOM} onClick={() => zoomTo(z / 1.25)}><ZoomOut className="h-3.5 w-3.5" /></Btn>
+              <button type="button" className="h-7 min-w-[3rem] rounded px-1 text-xs tabular-nums text-slate-700 hover:bg-slate-100" title="Back to 100%" onClick={() => zoomTo(1)}>{Math.round(z * 100)}%</button>
+              <Btn size="sm" variant="ghost" aria-label="Zoom in" title="Zoom in" disabled={z >= MAX_ZOOM} onClick={() => zoomTo(z * 1.25)}><ZoomIn className="h-3.5 w-3.5" /></Btn>
+              <Btn size="sm" variant="ghost" title="Show every table at once" onClick={fit}><Maximize2 className="h-3.5 w-3.5" />Fit</Btn>
+            </span>
+          )}
+          {!zoomOn && z !== 1 && <span className="text-xs tabular-nums text-slate-500">{Math.round(z * 100)}%</span>}
           <Btn size="sm" onClick={onCalendar}><CalendarDays className="h-3.5 w-3.5" />Calendar table</Btn>
           {saved && <Btn size="sm" variant="ghost" onClick={() => s().commit('Reset diagram layout', wb => ({ ...wb, modelLayout: undefined }))}>Tidy layout</Btn>}
         </span>
       </div>
-      <div ref={box} tabIndex={0} onKeyDown={keys} onClick={e => { if (e.target === e.currentTarget || (e.target as HTMLElement).dataset.bg) onSelect(undefined); }} className="relative overflow-auto outline-none bg-[radial-gradient(circle,#e2e8f0_1px,transparent_1px)] [background-size:16px_16px]" style={{ height: Math.min(totalH, 560) }}>
-        <div className="relative" data-bg="1" style={{ width, height: totalH }}>
+      <div ref={box} tabIndex={0} onKeyDown={keys} onClick={e => { if (e.target === e.currentTarget || (e.target as HTMLElement).dataset.bg) onSelect(undefined); }} onPointerDown={panWithMouse} data-zoom={zoomOn ? 'on' : 'off'}
+        className={cx('relative overflow-auto outline-none bg-[radial-gradient(circle,#e2e8f0_1px,transparent_1px)] [background-size:16px_16px]', zoomOn && 'cursor-grab active:cursor-grabbing')} style={{ height: boxH }}>
+        {/* the zoomed size, so the box scrolls over all of it; the diagram inside is drawn at its own size and scaled */}
+        <div className="relative" data-bg="1" style={{ width: width * z, height: totalH * z }}>
+        <div className="absolute left-0 top-0 origin-top-left" data-bg="1" style={{ width, height: totalH, transform: z === 1 ? undefined : `scale(${z})` }}>
           <svg width={width} height={totalH} className="absolute left-0 top-0" data-bg="1">
             <defs>
               <marker id="mdl-arrow" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M0 1 L9 5 L0 9 z" fill="#2563eb" /></marker>
@@ -293,16 +398,16 @@ export function ModelDiagram({ selected, onSelect, onCalendar }: { selected?: st
             const more = list.length - SHOW;
             return (
               <div key={t.id} className={cx('absolute select-none overflow-hidden rounded-lg border bg-white shadow-sm', drag?.tid === t.id ? 'border-blue-400 shadow-lg' : 'border-slate-300')} style={{ left: p.x, top: p.y, width: W }}>
-                <div className={cx('flex cursor-grab touch-none items-center gap-1.5 px-2.5 text-sm font-semibold text-white', t.dateTable ? 'bg-emerald-600' : 'bg-blue-600')} style={{ height: HEAD }}
-                  onPointerDown={e => { if (e.button !== 0) return; e.preventDefault(); const q = local(e); setDrag({ tid: t.id, dx: q.x - p.x, dy: q.y - p.y, x: p.x, y: p.y }); }}
+                <div className={cx('flex items-center gap-1.5 px-2.5 text-sm font-semibold text-white', !zoomOn && 'cursor-grab touch-none', t.dateTable ? 'bg-emerald-600' : 'bg-blue-600')} style={{ height: HEAD }}
+                  onPointerDown={e => { if (e.button !== 0 || zoomOn) return; e.preventDefault(); const q = local(e); setDrag({ tid: t.id, dx: q.x - p.x, dy: q.y - p.y, x: p.x, y: p.y }); }}
                   onContextMenu={e => open1(e, tableMenu(t))} onDoubleClick={() => list.length > SHOW && setOpen(o => ({ ...o, [t.id]: !o[t.id] }))}>
                   {t.dateTable && <CalendarDays className="h-3.5 w-3.5" />}<span className="flex-1 truncate">{t.name}</span><span className="text-[11px] font-normal opacity-80">{Math.max(0, t.endRow - t.headerRow)} rows</span>
                 </div>
                 {shown(t.id).map(c => (
                   <div key={c.name} data-tid={t.id} data-col={c.name} title="Drag onto a column of another table to relate them, or right-click"
-                    onPointerDown={e => { if (e.button !== 0) return; e.preventDefault(); const q = local(e); setLink({ tid: t.id, col: c.name, x: q.x, y: q.y }); }}
+                    onPointerDown={e => { if (e.button !== 0 || zoomOn) return; e.preventDefault(); const q = local(e); setLink({ tid: t.id, col: c.name, x: q.x, y: q.y }); }}
                     onContextMenu={e => open1(e, columnMenu(t, c))}
-                    className={cx('flex cursor-crosshair touch-none items-center gap-1.5 border-t border-slate-100 px-2.5 text-xs text-slate-700 hover:bg-blue-50', lit(t.id, c.name) && 'bg-amber-50 font-semibold text-slate-900', link?.over?.tid === t.id && link.over.col === c.name && 'bg-blue-100 ring-1 ring-inset ring-blue-400')} style={{ height: ROW }}>
+                    className={cx('flex items-center gap-1.5 border-t', !zoomOn && 'cursor-crosshair touch-none', 'border-slate-100 px-2.5 text-xs text-slate-700 hover:bg-blue-50', lit(t.id, c.name) && 'bg-amber-50 font-semibold text-slate-900', link?.over?.tid === t.id && link.over.col === c.name && 'bg-blue-100 ring-1 ring-inset ring-blue-400')} style={{ height: ROW }}>
                     <span className="text-slate-400">{typeIcon(c.type, 'h-3 w-3')}</span>
                     <span className="flex-1 truncate">{c.name}</span>
                     {c.key && <Key className="h-3 w-3 text-amber-500" />}
@@ -316,6 +421,7 @@ export function ModelDiagram({ selected, onSelect, onCalendar }: { selected?: st
               </div>
             );
           })}
+        </div>
         </div>
       </div>
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}

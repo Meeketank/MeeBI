@@ -1648,7 +1648,8 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
   // floating-point precision in GPU rasterization so 1px gridlines are always razor-sharp at ANY row/column depth.
   const cellCache = useRef(new Map<string, { deps: unknown[]; items: React.ReactNode[]; overflow: React.ReactNode[]; originX: number; originY: number }>());
   const paneCells = (p: PaneSpec) => {
-    const deps: unknown[] = [p.r1, p.r2, p.c1, p.c2, sheet, getValue, cf, sheetTables, showFormulas, zoom, cols, rows, mergeInfo, errorChecking, pivotMarks];
+    // the look is a dependency too: cells drawn in light kept their dark text after a switch to dark, unreadable on the dark sheet
+    const deps: unknown[] = [p.r1, p.r2, p.c1, p.c2, sheet, getValue, cf, sheetTables, showFormulas, zoom, cols, rows, mergeInfo, errorChecking, pivotMarks, dark];
     const hit = cellCache.current.get(p.key);
     if (hit && hit.deps.every((d, i) => d === deps[i])) return hit;
     const originX = cols.pos[p.c1];

@@ -14,6 +14,9 @@ import { parseDateString, serialToParts, todaySerial } from '../../engine/values
 import { parseSeries, type ConstraintOp, type SolverConstraint, type SolverSpec, type SolverOutcome } from '../../engine/finance/whatif';
 import { TEMPLATES, TEMPLATE_GROUPS, type TemplateKind, type TemplateOptions } from '../../engine/finance/templates';
 import { fiscalYear } from '../../engine/formula/functions-finance';
+import { AddonsDialog } from './AddonsDialog';
+import { useAddons, groupAvailable } from '../../store/addons';
+import type { AddonId } from '../../engine/finance/addonRegistry';
 import { solve, keepSolution, createDataTable, scenariosOf, saveScenario, deleteScenario, showScenario, scenarioSummarySheet, setIterative, setFiscalYear, insertTemplate, MONTHS, suggestInputs, cellLabel } from './actions';
 
 export function FinanceDialogs() {
@@ -26,6 +29,7 @@ export function FinanceDialogs() {
     case 'scenarios': return <ScenarioDialog onClose={close} />;
     case 'iterative': return <IterativeDialog onClose={close} />;
     case 'fiscalYear': return <FiscalYearDialog onClose={close} />;
+    case 'addons': return <AddonsDialog onClose={close} focus={(dialog.payload as { focus?: AddonId } | undefined)?.focus} />;
     case 'templates': return <TemplatesDialog onClose={close} initial={(dialog.payload as { kind?: TemplateKind } | undefined)?.kind} />;
     default: return null;
   }
@@ -316,7 +320,10 @@ const FIELDS: Record<TemplateKind, { key: keyof TemplateOptions; label: string; 
 };
 
 function TemplatesDialog({ onClose, initial }: { onClose: () => void; initial?: TemplateKind }) {
-  const [kind, setKind] = useState<TemplateKind>(initial ?? 'threeStatement');
+  // the core finance sheets, and those of the add-ons this person installed
+  const installed = useAddons(s => s.installed);
+  const list = TEMPLATES.filter(t => groupAvailable(t.group, installed));
+  const [kind, setKind] = useState<TemplateKind>(initial && list.some(t => t.kind === initial) ? initial : 'threeStatement');
   const [vals, setVals] = useState<Record<string, string>>({});
   const [err, setErr] = useState<string | null>(null);
   const order = useStore(s => s.wb.settings.dateOrder);
@@ -332,16 +339,17 @@ function TemplatesDialog({ onClose, initial }: { onClose: () => void; initial?: 
       (o as Record<string, number>)[f.key] = v;
     }
     if (kind === 'depreciation' && o.macrsClass !== undefined && ![3, 5, 7, 10, 15, 20].includes(o.macrsClass)) { setErr('The MACRS class must be 3, 5, 7, 10, 15 or 20.'); return; }
-    insertTemplate(kind, o);
+    try { insertTemplate(kind, o); } catch (e) { setErr((e as Error).message); return; }
     onClose();
   };
   return (
     <Modal title="Finance and department toolkits" onClose={onClose} width={720} footer={<><Btn onClick={onClose}>Cancel</Btn><Btn variant="primary" onClick={create}>Create on a new sheet</Btn></>}>
       <div className="grid gap-4 sm:grid-cols-[230px_1fr]">
         <ul className="max-h-[60vh] space-y-1 overflow-y-auto pr-1">
-          {TEMPLATES.map((t, i) => (
-            <li key={t.kind}>{(i === 0 || TEMPLATES[i - 1].group !== t.group) && <div className={cx('mb-1 px-3 text-xs font-semibold uppercase tracking-wide text-slate-400', i > 0 && 'mt-3')}>{TEMPLATE_GROUPS.find(g => g.group === t.group)?.label}</div>}<button type="button" onClick={() => { setKind(t.kind); setErr(null); }} className={cx('w-full rounded-md px-3 py-2 text-left text-sm', kind === t.kind ? 'bg-blue-50 font-medium text-blue-800 ring-1 ring-blue-200' : 'text-slate-700 hover:bg-slate-50')}>{t.title}</button></li>
+          {list.map((t, i) => (
+            <li key={t.kind}>{(i === 0 || list[i - 1].group !== t.group) && <div className={cx('mb-1 px-3 text-xs font-semibold uppercase tracking-wide text-slate-400', i > 0 && 'mt-3')}>{TEMPLATE_GROUPS.find(g => g.group === t.group)?.label}</div>}<button type="button" onClick={() => { setKind(t.kind); setErr(null); }} className={cx('w-full rounded-md px-3 py-2 text-left text-sm', kind === t.kind ? 'bg-blue-50 font-medium text-blue-800 ring-1 ring-blue-200' : 'text-slate-700 hover:bg-slate-50')}>{t.title}</button></li>
           ))}
+          <li className="pt-3"><button type="button" onClick={() => useUi.getState().open('addons')} className="w-full rounded-md px-3 py-2 text-left text-sm text-blue-700 hover:bg-blue-50">+ More toolkits (add-ons)…</button></li>
         </ul>
         <div className="space-y-3">
           <p className="text-sm text-slate-600">{TEMPLATES.find(t => t.kind === kind)!.about} The sheet is built from live formulas with blank blue input cells. Type what you know here; anything left empty stays blank for you to fill in on the sheet.</p>

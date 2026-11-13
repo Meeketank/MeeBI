@@ -12,6 +12,7 @@
 
 import type { CellStyle, Sheet } from '../types';
 import { newId } from '../address';
+import { registerBuilders } from './addonRegistry';
 import { Builder, A, pick, TITLE, NOTE, SECTION, HEAD, TOTAL, SUBTOTAL, NUM, NUM2, PCT, DATE } from './builder';
 
 interface Example { example?: boolean }
@@ -359,3 +360,6 @@ export function monthEndCloseTemplate(o: MonthEndCloseOptions = {}, name = 'Mont
   });
   return b.sheet(name, { 0: 400, 1: 110, 2: 120, 3: 120, 4: 90, 5: 110, 6: 110, 7: 110, 8: 80, 9: 220 });
 }
+
+// The treasury add-on: loaded only once it is installed.
+registerBuilders({ cashFlow13: cashFlow13Template, bankReconciliation: bankReconciliationTemplate, payablesAgeing: payablesAgeingTemplate, leaseSchedule: leaseScheduleTemplate, monthEndClose: monthEndCloseTemplate } as never);

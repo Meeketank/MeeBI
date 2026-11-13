@@ -27,8 +27,10 @@
 import type { CellStyle, Raw, Sheet } from '../types';
 import { newId } from '../address';
 import { Builder, A, pick, TITLE, NOTE, SECTION, HEAD, TOTAL, SUBTOTAL, NUM, NUM2, PCT, DATE, MULT } from './builder';
-import { cashFlow13Template, bankReconciliationTemplate, payablesAgeingTemplate, leaseScheduleTemplate, monthEndCloseTemplate, type CashFlow13Options, type LeaseOptions, type MonthEndCloseOptions } from './toolkits';
-import { headcountTemplate, payrollTemplate, salesPipelineTemplate, commissionTemplate, marketingRoiTemplate, saasMetricsTemplate, inventoryPlanningTemplate, vendorScorecardTemplate, projectTrackerTemplate, type HeadcountOptions, type SalesPipelineOptions, type SaasMetricsOptions, type InventoryPlanningOptions, type ProjectTrackerOptions } from './departments';
+// treasury and the departments are add-ons: only their option types are imported here, never their code
+import type { CashFlow13Options, LeaseOptions, MonthEndCloseOptions } from './toolkits';
+import type { HeadcountOptions, SalesPipelineOptions, SaasMetricsOptions, InventoryPlanningOptions, ProjectTrackerOptions } from './departments/shared';
+import { addonBuilder, addonForGroup } from './addonRegistry';
 export { NUM, NUM2 } from './builder';
 
 export type TemplateKind = 'loan' | 'dcf' | 'depreciation' | 'threeStatement' | 'capTable'
@@ -871,19 +873,11 @@ export function buildTemplate(kind: TemplateKind, o: TemplateOptions = {}, name?
     case 'gstSummary': return gstSummaryTemplate(o, name ?? def.name);
     case 'receivablesAgeing': return receivablesAgeingTemplate(o, name ?? def.name);
     case 'capitalBudgeting': return capitalBudgetingTemplate(o, name ?? def.name);
-    case 'cashFlow13': return cashFlow13Template(o, name ?? def.name);
-    case 'bankReconciliation': return bankReconciliationTemplate(o, name ?? def.name);
-    case 'payablesAgeing': return payablesAgeingTemplate(o, name ?? def.name);
-    case 'leaseSchedule': return leaseScheduleTemplate(o, name ?? def.name);
-    case 'monthEndClose': return monthEndCloseTemplate(o, name ?? def.name);
-    case 'headcount': return headcountTemplate(o, name ?? def.name);
-    case 'payroll': return payrollTemplate(o, name ?? def.name);
-    case 'salesPipeline': return salesPipelineTemplate(o, name ?? def.name);
-    case 'commission': return commissionTemplate(o, name ?? def.name);
-    case 'marketingRoi': return marketingRoiTemplate(o, name ?? def.name);
-    case 'saasMetrics': return saasMetricsTemplate(o, name ?? def.name);
-    case 'inventoryPlanning': return inventoryPlanningTemplate(o, name ?? def.name);
-    case 'vendorScorecard': return vendorScorecardTemplate(o, name ?? def.name);
-    case 'projectTracker': return projectTrackerTemplate(o, name ?? def.name);
+    default: {
+      // an add-on's sheet: its code registers the builder once the add-on is installed and loaded
+      const build = addonBuilder(kind);
+      if (!build) throw new Error(`${def.title} comes with the ${addonForGroup(def.group)?.name ?? def.group} add-on. Install it from Add-ons first.`);
+      return build(o as Record<string, unknown>, name ?? def.name);
+    }
   }
 }

@@ -254,6 +254,8 @@ class WithFormula { constructor(readonly value: Raw, readonly formula: string) {
 
 export function BigTableView({ table, paneId = 'main' }: { table: Table; /** which part of a split window this is */ paneId?: string }) {
   const big = table.big!;
+  // the cells' text colour depends on the look: a switch between light and dark draws them again
+  const dark = useAppearance(a => a.dark);
   // in a split window only the pane being worked in answers the ribbon, the formula bar and the keys
   const activePane = useUi(u => u.activePane);
   const isActive = paneId === activePane || !useUi.getState().splits[table.sheetId];
@@ -2673,7 +2675,7 @@ export function BigTableView({ table, paneId = 'main' }: { table: Table; /** whi
         onDoubleClick={() => { if (!checkbox) startEdit(i, c); }} onContextMenu={e => cellMenu(e, i, c)}
         title={note || thread ? undefined : link ? `${link}\nCtrl+click to open` : isNum && /^#+$/.test(shown.text) ? showFull(v ?? (bv as Raw), c, i).text : undefined}
         className={cx('relative shrink-0 cursor-cell select-none overflow-hidden border-r border-slate-100 px-2', multi && inRect(i, c) && !here && 'bg-blue-100/60', (typeof v === 'number' || typeof bv === 'number') && 'tabular-nums', !r && !hasBelow && 'text-slate-300', hasBelow && 'font-semibold', here && 'outline outline-2 -outline-offset-2 outline-blue-500', isPointed && 'bg-blue-100/40')}
-        style={{ ...stick(c), width: widths[c], ...zs, display: hiddenCol(c) ? 'none' : 'flex', alignItems: st?.rot || st?.vert ? 'center' : align, justifyContent: ha === 'center' || ha === 'centerAcross' || st?.rot || st?.vert ? 'center' : ha === 'right' ? 'flex-end' : 'flex-start', ...(noGrid ? { borderRightColor: 'transparent' } : {}), ...look.css, color: (r && !spare) || hasBelow ? readableOn(shown.color ?? st?.fc, bg ?? (useAppearance.getState().dark && (shown.color ?? st?.fc) ? '#151a25' : undefined)) : undefined }}>
+        style={{ ...stick(c), width: widths[c], ...zs, display: hiddenCol(c) ? 'none' : 'flex', alignItems: st?.rot || st?.vert ? 'center' : align, justifyContent: ha === 'center' || ha === 'centerAcross' || st?.rot || st?.vert ? 'center' : ha === 'right' ? 'flex-end' : 'flex-start', ...(noGrid ? { borderRightColor: 'transparent' } : {}), ...look.css, color: (r && !spare) || hasBelow ? readableOn(shown.color ?? st?.fc, bg ?? (dark && (shown.color ?? st?.fc) ? '#151a25' : undefined)) : undefined }}>
         {pointEdge && <span className="pointer-events-none absolute inset-0 z-10" style={pointEdge} />}
         {special && r && specialHit(i, c, v) && <span className="pointer-events-none absolute inset-0 z-[9] border-2 border-amber-500/80 bg-amber-200/30" />}
         {handle && <span data-fill="1" role="button" aria-label="Fill handle: drag to fill, double-click to fill down to the last row" title="Drag to fill; double-click to fill down to the last row"

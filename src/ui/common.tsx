@@ -286,22 +286,132 @@ export function ContextMenu({ x, y, items, onClose }: { x: number; y: number; it
   );
 }
 
-/** Phones: a menu or panel that slides up from the bottom, over a dimmed screen; tap outside to close. */
+/** Phones: a menu or panel that slides up from the bottom, over a dimmed screen; swipe it down, or tap outside, to close. */
 export function BottomSheet({ onClose, children }: { onClose: () => void; children: ReactNode }) {
+  const panel = useRef<HTMLDivElement>(null);
+  const shade = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const k = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } };
     document.addEventListener('keydown', k, true);
     return () => document.removeEventListener('keydown', k, true);
   }, [onClose]);
+  useSwipeDown(panel, panel, onClose, shade);
+  useKeyboardAware(shade);
   return createPortal(
-    <div data-layer="" {...portalShield} className="fixed inset-0 z-[1000] flex flex-col justify-end bg-slate-900/30" onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="anim-pop max-h-[80dvh] overflow-y-auto overscroll-contain rounded-t-2xl bg-white pb-[max(12px,env(safe-area-inset-bottom))] shadow-2xl" style={{ touchAction: 'pan-y' }}>
-        <div className="sticky top-0 z-[1] flex justify-center bg-white pb-1 pt-2"><span className="h-1.5 w-10 rounded-full bg-slate-300" /></div>
+    <div ref={shade} data-layer="" {...portalShield} className="fixed inset-0 z-[1000] flex flex-col justify-end bg-slate-900/30" onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
+      <div ref={panel} className="anim-pop max-h-[min(80dvh,calc(var(--vvh,100dvh)-24px))] overflow-y-auto overscroll-none rounded-t-2xl bg-white pb-[max(12px,env(safe-area-inset-bottom))] shadow-2xl" style={{ touchAction: 'pan-y' }}>
+        <div data-swipe-handle="" className="sticky top-0 z-[1] flex cursor-grab justify-center bg-white pb-2 pt-2.5"><span className="h-1.5 w-10 rounded-full bg-slate-300" /></div>
         {children}
       </div>
     </div>,
     document.body,
   );
+}
+
+/**
+ * Phones and tablets: keep a full-screen layer (a dialog's backdrop, a bottom sheet) on the part of the screen
+ * the on-screen keyboard leaves visible, moving with the keyboard as it opens and closes. Without it the layer
+ * stayed sized to the whole screen, so its bottom (and the box being typed in) sat behind the keyboard while
+ * the browser shifted the page around under it. Sets `--vvh` to the visible height for the content's max height.
+ */
+export function useKeyboardAware(layer: React.RefObject<HTMLElement>) {
+  useLayoutEffect(() => {
+    const vv = typeof window !== 'undefined' ? window.visualViewport : null;
+    const el = layer.current;
+    if (!vv || !el) return;
+    let raf = 0;
+    const fit = () => {
+      raf = 0;
+      el.style.top = `${vv.offsetTop}px`;
+      el.style.bottom = 'auto';
+      el.style.height = `${vv.height}px`;
+      el.style.setProperty('--vvh', `${vv.height}px`);
+      // the keyboard is up: the box being typed in stays in sight inside the dialog
+      if (window.innerHeight - vv.height > 120) {
+        const a = document.activeElement as HTMLElement | null;
+        if (a && el.contains(a) && a.matches('input, textarea, select, [contenteditable]')) a.scrollIntoView({ block: 'nearest' });
+      }
+    };
+    const later = () => { if (!raf) raf = requestAnimationFrame(fit); };
+    fit();
+    vv.addEventListener('resize', later);
+    vv.addEventListener('scroll', later);
+    return () => { cancelAnimationFrame(raf); vv.removeEventListener('resize', later); vv.removeEventListener('scroll', later); };
+  }, [layer]);
+}
+
+/**
+ * Phones: a finger pulling a sheet down from its top closes it, like the system sheets. The sheet follows the
+ * finger, and lets go past a quarter of its height (or on a quick flick) to slide away; short of that it springs
+ * back. While the sheet's own list is scrolled down, the finger scrolls the list instead, unless it started on the
+ * grab handle. `scroller` is the box that scrolls (often the sheet itself); `shade` fades with the pull.
+ */
+export function useSwipeDown(
+  sheet: React.RefObject<HTMLElement>,
+  scroller: React.RefObject<HTMLElement>,
+  onClose: () => void,
+  shade?: React.RefObject<HTMLElement>,
+) {
+  const close = useRef(onClose);
+  close.current = onClose;
+  useEffect(() => {
+    const el = sheet.current;
+    if (!el) return;
+    let start: { y: number; x: number; t: number; handle: boolean } | null = null;
+    let pulling = false, dy = 0, lastY = 0, lastT = 0, speed = 0;
+    const place = (y: number, animate: boolean) => {
+      el.style.transition = animate ? 'transform .22s cubic-bezier(.2,.8,.2,1)' : 'none';
+      el.style.transform = y ? `translateY(${y}px)` : '';
+      const sh = shade?.current;
+      // the dim behind the sheet lightens as it is pulled away (its colour only, so the sheet itself stays solid)
+      if (sh) { sh.style.transition = animate ? 'background-color .22s' : 'none'; sh.style.backgroundColor = y ? `rgba(15,23,42,${(0.3 * Math.max(0, 1 - y / Math.max(1, el.offsetHeight))).toFixed(3)})` : ''; }
+    };
+    const down = (e: TouchEvent) => {
+      if (e.touches.length !== 1) { start = null; return; }
+      const t = e.touches[0];
+      const handle = !!(e.target as HTMLElement).closest?.('[data-swipe-handle]');
+      start = { y: t.clientY, x: t.clientX, t: performance.now(), handle };
+      pulling = false; dy = 0; lastY = t.clientY; lastT = start.t; speed = 0;
+    };
+    const move = (e: TouchEvent) => {
+      if (!start || e.touches.length !== 1) return;
+      const t = e.touches[0];
+      const d = t.clientY - start.y;
+      if (!pulling) {
+        const atTop = (scroller.current?.scrollTop ?? 0) <= 0;
+        // a pull starts on a downward move from the handle, or from anywhere once the list is at its top
+        if (d > 6 && d > Math.abs(t.clientX - start.x) && (start.handle || atTop)) { pulling = true; start.y = t.clientY; }
+        else if (Math.abs(d) > 6 || Math.abs(t.clientX - start.x) > 6) { start = null; return; } // a scroll of the list
+        else return;
+      }
+      e.preventDefault(); // the page and the list stay still while the sheet follows the finger
+      const now = performance.now();
+      if (now > lastT) speed = (t.clientY - lastY) / (now - lastT);
+      lastY = t.clientY; lastT = now;
+      dy = Math.max(0, t.clientY - start.y);
+      place(dy, false);
+    };
+    const up = () => {
+      if (!start) return;
+      start = null;
+      if (!pulling) return;
+      pulling = false;
+      if (dy > Math.min(140, el.offsetHeight * 0.25) || (speed > 0.6 && dy > 20)) {
+        place(el.offsetHeight + 40, true);
+        window.setTimeout(() => close.current(), 200);
+      } else place(0, true);
+    };
+    el.addEventListener('touchstart', down, { passive: true });
+    el.addEventListener('touchmove', move, { passive: false });
+    el.addEventListener('touchend', up);
+    el.addEventListener('touchcancel', up);
+    return () => {
+      el.removeEventListener('touchstart', down);
+      el.removeEventListener('touchmove', move);
+      el.removeEventListener('touchend', up);
+      el.removeEventListener('touchcancel', up);
+    };
+  }, [sheet, scroller, shade]);
 }
 
 // ── Modal ─────────────────────────────────────────────────────────────────
@@ -380,11 +490,14 @@ export function Modal({ title, onClose, children, footer, width = 480 }: { title
   };
 
   const box = useRef<HTMLDivElement>(null);
+  const layer = useRef<HTMLDivElement>(null);
   useFocusTrap(box);
+  useKeyboardAware(layer);
   const titleId = useId();
 
   return createPortal(
     <div
+      ref={layer}
       className="anim-fade fixed inset-0 z-[900] flex items-end justify-center bg-slate-950/40 backdrop-blur-[2px] sm:items-center sm:p-4"
       {...portalShield}
       onMouseDown={e => {
@@ -398,7 +511,7 @@ export function Modal({ title, onClose, children, footer, width = 480 }: { title
         aria-modal="true"
         aria-labelledby={titleId}
         className={cx(
-          'mb-dialog anim-rise flex max-h-[92dvh] w-full flex-col rounded-t-2xl bg-white shadow-2xl shadow-slate-900/25 sm:max-h-[90vh] sm:rounded-2xl border border-slate-200/80 transition-shadow',
+          'mb-dialog anim-rise flex max-h-[min(92dvh,calc(var(--vvh,100dvh)-8px))] w-full flex-col rounded-t-2xl bg-white shadow-2xl shadow-slate-900/25 sm:max-h-[90vh] sm:rounded-2xl border border-slate-200/80 transition-shadow',
           isDragging && 'shadow-[0_25px_50px_-12px_rgba(0,0,0,0.35)] select-none'
         )}
         style={{
