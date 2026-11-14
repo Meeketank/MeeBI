@@ -76,6 +76,7 @@ export function getConsolidatedReportCss(
     break-inside: avoid;
     page-break-inside: avoid;
   }
+  .dossier-page td, .dossier-page th, .dossier-landscape td, .dossier-landscape th { overflow-wrap: anywhere; word-break: break-word; }
   .dossier-page { width: ${portraitW}mm; height: ${portraitH - fit}mm; }
   .dossier-landscape { width: ${h}mm; height: ${w - fit}mm; }
   .dossier-body { flex: 1 1 auto; min-height: 0; overflow: hidden; display: flex; flex-direction: column; box-sizing: border-box; }
@@ -345,6 +346,8 @@ interface SchemaChunk {
 // approximate heights in CSS pixels, used to decide what fits on a page
 const SCHEMA_ROW = 33.5, SCHEMA_TABLE = 115, REL_ROW = 38, PIVOT_ROW = 33.5, PIVOT_HEAD = 98;
 const MAX_PIVOT_ROWS = 300;
+/** At most this many value columns side by side on a page; wider pivots are printed in bands. */
+const PIVOT_BAND = 7;
 
 /** Fills pages with items of the given heights, never splitting an item. */
 function packByHeight<T>(items: T[], height: (t: T) => number, firstBudget: number, budget: number): T[][] {
@@ -511,25 +514,32 @@ export function ConsolidatedReportDoc({
   const pivotPages = useMemo(() => {
     if (!showPivots) return [];
     const b = budget('pivots');
-    type Chunk = { pivot: typeof pivotResults[number]['pivot']; res: typeof pivotResults[number]['res']; pidx: number; from: number; to: number; part: number; parts: number };
+    type Chunk = { pivot: typeof pivotResults[number]['pivot']; res: typeof pivotResults[number]['res']; pidx: number; from: number; to: number; part: number; parts: number; c0: number; c1: number };
     const pages: Chunk[][] = [];
     let cur: Chunk[] = [], left = b.first;
     const turn = () => { pages.push(cur); cur = []; left = b.rest; };
     pivotResults.forEach(({ pivot, res }, pidx) => {
       const n = res.error ? 1 : Math.min(res.rows.length, MAX_PIVOT_ROWS);
       const chunks: Chunk[] = [];
+      // a pivot wider than the page is printed in bands of columns, each with the row labels again,
+      // so no column is cut off at the page edge
+      const nc = res.error ? 0 : res.cols.length;
+      const band = nc > PIVOT_BAND ? Math.ceil(nc / Math.ceil(nc / PIVOT_BAND)) : Math.max(1, nc);
+      for (let c0 = 0; c0 < Math.max(1, nc); c0 += band) {
+      const c1 = Math.min(nc, c0 + band);
       let at = 0;
       do {
         let fit = Math.floor((left - PIVOT_HEAD) / PIVOT_ROW);
         // a pivot starts on a fresh page unless at least a few of its rows (or all of it) fit here
         if (cur.length && fit < Math.min(5, n - at)) { turn(); fit = Math.floor((left - PIVOT_HEAD) / PIVOT_ROW); }
         const take = Math.max(1, Math.min(fit, n - at));
-        const c = { pivot, res, pidx, from: at, to: at + take, part: 0, parts: 0 };
+        const c = { pivot, res, pidx, from: at, to: at + take, part: 0, parts: 0, c0, c1 };
         chunks.push(c); cur.push(c);
         left -= PIVOT_HEAD + take * PIVOT_ROW + 16;
         at += take;
         if (at < n) turn();
       } while (at < n);
+      }
       chunks.forEach((c, k) => { c.part = k + 1; c.parts = chunks.length; });
     });
     if (cur.length) pages.push(cur);
@@ -622,12 +632,13 @@ export function ConsolidatedReportDoc({
           <div className="dossier-body px-8 py-5 justify-start">
             {sectionTitle(<GitBranch className="h-5 w-5 text-[#265EE1]" />, `2. Data Model Relationships${cont(pi + 1, relPages.length)}`, `${wb.relationships.length} Relationships Active`)}
             <div className="border border-slate-200 rounded-lg overflow-hidden bg-white shadow-sm">
-              <table className="w-full text-left text-xs border-collapse">
+              <table className="w-full text-left text-xs border-collapse" style={{ tableLayout: 'fixed' }}>
+                <colgroup><col style={{ width: '6%' }} /><col style={{ width: '29%' }} /><col style={{ width: '5%' }} /><col style={{ width: '29%' }} /><col style={{ width: '11%' }} /><col style={{ width: '10%' }} /><col style={{ width: '10%' }} /></colgroup>
                 <thead>
                   <tr className="bg-slate-100 text-slate-700">
-                    <th className="p-2.5 border border-slate-200 font-bold w-12 text-center">#</th>
+                    <th className="p-2.5 border border-slate-200 font-bold text-center">#</th>
                     <th className="p-2.5 border border-slate-200 font-bold">From (Fact / Many Side)</th>
-                    <th className="p-2.5 border border-slate-200 font-bold text-center w-10">&rarr;</th>
+                    <th className="p-2.5 border border-slate-200 font-bold text-center">&rarr;</th>
                     <th className="p-2.5 border border-slate-200 font-bold">To (Dimension / One Side)</th>
                     <th className="p-2.5 border border-slate-200 font-bold text-center">Cardinality</th>
                     <th className="p-2.5 border border-slate-200 font-bold text-center">Cross-Filter</th>
@@ -711,24 +722,25 @@ export function ConsolidatedReportDoc({
           <div className="dossier-body px-8 py-5 justify-start">
             {sectionTitle(<Layers className="h-5 w-5 text-indigo-600" />, `4. Pivot Tables${cont(pg + 1, pivotPages.length)}`,
               <>{pivotResults.length} Pivot{pivotResults.length === 1 ? '' : 's'}</>)}
-            {chunks.map(({ pivot, res, pidx, from, to, part, parts }) => {
-              const many = res.cols.length > 6;
-              const cell = many ? 'p-1.5 text-[10px]' : 'p-2 whitespace-nowrap';
+            {chunks.map(({ pivot, res, pidx, from, to, part, parts, c0, c1 }) => {
+              const cols = res.cols.slice(c0, c1);
+              const many = cols.length > 5;
+              const cell = many ? 'p-1.5 text-[10px]' : 'p-2';
               return (
                 <div key={`${pivot.id || pidx}-${part}`} className="mb-4 border border-slate-200 rounded-lg p-4 bg-white shadow-sm" style={{ breakInside: 'avoid' }}>
                   <div className="mb-2 flex items-baseline justify-between gap-3">
-                    <h4 className="text-sm font-bold text-[#203650]">{pivot.name}{cont(part, parts)}</h4>
+                    <h4 className="text-sm font-bold text-[#203650]">{pivot.name}{cont(part, parts)}{cols.length < res.cols.length && <span className="ml-2 text-[11px] font-normal text-slate-500">columns {c0 + 1} to {c1} of {res.cols.length}</span>}</h4>
                     <span className="text-[11px] text-slate-500 shrink-0">Pivot {pidx + 1} of {pivotResults.length} &bull; Source: {model.table(pivot.tableId)?.name ?? 'Table'}</span>
                   </div>
                   {res.error ? (
                     <div className="p-3 text-xs text-red-600 bg-red-50 rounded border border-red-200">{res.error}</div>
                   ) : (
                     <>
-                      <table className="w-full text-xs border-collapse" style={many ? { tableLayout: 'fixed' } : undefined}>
+                      <table className="w-full text-xs border-collapse" style={{ tableLayout: 'fixed' }}>
                         <thead>
                           <tr className="bg-slate-100 text-slate-700">
                             <th className={cx(cell, 'border border-slate-200 text-left font-bold')}>Category</th>
-                            {res.cols.map((col, ci) => (
+                            {cols.map((col, ci) => (
                               <th key={ci} className={cx(cell, 'border border-slate-200 text-right font-bold break-words')}>{formatCatKeys(col.keys) || 'Total'}</th>
                             ))}
                           </tr>
@@ -739,7 +751,8 @@ export function ConsolidatedReportDoc({
                             return (
                               <tr key={ri} className="even:bg-slate-50">
                                 <td className={cx(cell, 'border border-slate-200 font-medium text-slate-800 break-words')}>{formatCatKeys(r.keys) || 'All'}</td>
-                                {res.cols.map((_, ci) => {
+                                {cols.map((_, k2) => {
+                                  const ci = c0 + k2;
                                   const v = res.cells[ri]?.[ci]?.[0];
                                   return <td key={ci} className={cx(cell, 'border border-slate-200 text-right font-mono text-slate-700')}>{v !== null && v !== undefined ? formatValue(v).text : '-'}</td>;
                                 })}

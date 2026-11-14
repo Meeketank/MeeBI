@@ -13,6 +13,7 @@ import { readQuestion } from './vocabulary';
 import { buildPhrases, matchPhrases } from './nlq';
 import { measureFromEnglish, colRef, tableRef, dateColumnFor, type EnglishMeasure } from './quickMeasures';
 import { bigColumnTotals } from './bigStats';
+import { isIdentifierColumn } from './understand';
 
 export interface DaxDraft {
   kind: 'measure' | 'column' | 'query';
@@ -355,6 +356,21 @@ function pivotQuery(model: Model, text: string, fixes: [string, string][]): DaxD
 }
 
 /** Read one sentence and write the DAX for it. */
+/** SUM or AVERAGE of an identifier column (SKU, UPC/EAN, tariff code) rewritten as DISTINCTCOUNT. */
+export function identifierSafe(model: Model, dax: string): { dax: string; changed: string[] } {
+  const changed: string[] = [];
+  const out = dax.replace(/\b(SUM|AVERAGE|MEDIAN)\(\s*('(?:[^']|'')+'|[A-Za-z_][\w.]*)\[([^\]]+)\]\s*\)/g, (m, _fn: string, t: string, c: string) => {
+    const tname = t.startsWith("'") ? t.slice(1, -1).replace(/''/g, "'") : t;
+    const table = model.wb.tables.find(x => x.name === tname);
+    const ds = table ? model.dataset(table.id) : undefined;
+    const k = ds ? ds.headers.findIndex(h => h.trim().toLowerCase() === c.trim().toLowerCase()) : -1;
+    if (!ds || k < 0 || ds.types[k] !== 'number' || !isIdentifierColumn(ds.headers[k], ds.cols[k])) return m;
+    if (!changed.includes(ds.headers[k])) changed.push(ds.headers[k]);
+    return `DISTINCTCOUNT(${t}[${c}])`;
+  });
+  return { dax: out, changed };
+}
+
 export function daxFromEnglish(model: Model, sentence: string): DaxDraft | null {
   const raw = sentence.trim().replace(/[?!]+$/, '').replace(/\.$/, '');
   if (!raw) return null;
@@ -387,6 +403,13 @@ export function daxFromEnglish(model: Model, sentence: string): DaxDraft | null 
   const own = filters.filter(f => !made.formula.includes(f));
   const ownNames = names.filter((_, i) => !made.formula.includes(filters[i]));
   let dax = made.formula;
+  // "sum of SKU", "average UPC": codes are counted, never added up or averaged
+  const safe = identifierSafe(model, dax);
+  if (safe.changed.length) {
+    dax = safe.dax;
+    made.name = made.name.replace(/^(?:Total|Sum of|Average|Avg)\s+/i, 'Distinct ');
+    made.explain = `${safe.changed.join(' and ')} ${safe.changed.length > 1 ? 'are identifiers' : 'is an identifier'} (a code, not an amount), so the different values are counted instead of added up`;
+  }
   if (own.length) dax = /^VAR /.test(dax) || dax.includes('\n') ? `CALCULATE(\n  ${dax.replace(/\n/g, '\n  ')},\n  ${own.join(',\n  ')}\n)` : `CALCULATE(${dax}, ${own.join(', ')})`;
   // "number of orders": a count of rows is named for the things counted
   const thing = /\b(orders|transactions|records|sales|deals|invoices|bookings|purchases|tickets|rows|entries|lines)\b/.exec(text)?.[1];

@@ -1,3 +1,4 @@
+import { isIdentifierColumn } from '../../engine/understand';
 import { useEffect, useMemo, useRef, useState, useCallback, lazy, Suspense } from 'react';
 import { askConfirm, askText } from '../ask';
 import { Database, Table2, Link2, Calculator, Plus, Trash2, ExternalLink, LayoutGrid, Wand2, MoreHorizontal, AlertTriangle, CheckCircle2, ArrowRight, Sparkles, Stethoscope, CalendarDays, Layers, Folder, TerminalSquare, Code2, Pencil, Workflow } from 'lucide-react';
@@ -448,6 +449,7 @@ function TableDetails({ table }: { table: Table }) {
                   {table.sortBy?.[c.name] && <span className="ml-1.5 rounded bg-slate-100 px-1 text-[10px] font-normal text-slate-500" title={`Sorted by ${table.sortBy[c.name]}`}>sort: {table.sortBy[c.name]}</span>}
                 </td>
                 <td className="px-3 py-1.5"><span className="inline-flex items-center gap-1.5 text-slate-600">{typeIcon(c.type)}{typeLabel(c.type)}</span>
+                  {c.type === 'number' && (() => { const k = ds?.headers.indexOf(c.name) ?? -1; return k >= 0 && ds && isIdentifierColumn(c.name, ds.cols[k]); })() && <span className="ml-2 rounded bg-violet-50 px-1.5 py-0.5 text-[11px] font-medium text-violet-700" title="A code (SKU, barcode, tariff or catalog number): counted and used to look up, never added up or averaged in dashboards">ID code</span>}
                   {c.mixed && <span className="ml-2 inline-flex items-center gap-1 text-xs text-amber-700" title="This column mixes numbers and text"><AlertTriangle className="h-3 w-3" />mixed</span>}
                   {c.numericText && <button type="button" className="ml-2 text-xs text-blue-600 hover:underline" onClick={() => { if (big) { void transformBig(table.id, c.name, 'toNumber'); return; } const n = s().transformColumn(table.id, c.name, 'toNumber'); s().toast(`Converted ${n} value${n === 1 ? '' : 's'} to numbers.`, 'success'); }}>Convert to numbers</button>}
                   {c.errors > 0 && <span className="ml-2 text-xs text-red-600">{c.errors} error{c.errors > 1 ? 's' : ''}</span>}

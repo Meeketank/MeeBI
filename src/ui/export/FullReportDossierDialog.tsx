@@ -191,7 +191,7 @@ export function FullReportDossierDialog({ onClose }: { onClose: () => void }) {
     .file-title { font-size: 20px; font-weight: bold; color: #203650; }
     h2 { color: #203650; border-bottom: 1px solid #cbd5e1; padding-bottom: 6px; margin-top: 36px; }
     table { width: 100%; border-collapse: collapse; margin-bottom: 24px; font-size: 12px; }
-    th, td { border: 1px solid #cbd5e1; padding: 6px 10px; text-align: left; }
+    th, td { border: 1px solid #cbd5e1; padding: 6px 10px; text-align: left; overflow-wrap: anywhere; word-break: break-word; }
     th { background: #f1f5f9; font-weight: 600; color: #334155; }
     .footer-strip { background: #3270ec; color: #f4f4f4; padding: 8px 20px; font-weight: bold; font-size: 12px; text-align: right; margin-top: 40px; }
   </style>
@@ -470,7 +470,7 @@ export function FullReportDossierDialog({ onClose }: { onClose: () => void }) {
                   return (
                     <div key={t.id} className="border border-slate-200 rounded-lg p-4 bg-white shadow-xs">
                       <div className="font-bold text-sm text-[#203650] mb-2">{t.name} ({ds?.rowCount.toLocaleString() ?? 0} rows, {cols.length} variables)</div>
-                      <table className="w-full text-left text-xs border-collapse">
+                      <table className="w-full text-left text-xs border-collapse [&_td]:[overflow-wrap:anywhere]">
                         <thead>
                           <tr className="bg-slate-100 text-slate-700">
                             <th className="p-2 border border-slate-200 font-bold">Column</th>

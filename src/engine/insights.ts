@@ -531,12 +531,14 @@ function contributorInsights(a: ModelAnalysis, model: Model, filters: VisualFilt
     const total = rows.reduce((s, r) => s + num(r.values[0])!, 0);
     if (!total) continue;
     const items = rows.map(r => ({ label: r.keys[0].label, value: num(r.values[0])! }));
+    // every group equal (four bars all at 4%): said in words, but a chart of equal bars shows nothing
+    const tied = summarizeRanking(items).allTied;
     const said = topWords(items, total, f, share, name, d.label, V === a.count);
     // a sentence that ranks against the numbers is never shown
     if (rankingProblems(`${said.title}. ${said.detail}`, items).length) continue;
     out.push({
       id: iid(), kind: 'top', tone: 'neutral', title: said.title, detail: said.detail,
-      score: said.score, visual: mkVisual({ type: 'bar', title: `${V.label} by ${d.label}`, category: [d.ref], values: [V.ref], sort: { by: 'value', dir: 'desc' }, format: { showLabels: true } }),
+      score: said.score, visual: tied ? undefined : mkVisual({ type: 'bar', title: `${V.label} by ${d.label}`, category: [d.ref], values: [V.ref], sort: { by: 'value', dir: 'desc' }, format: { showLabels: true } }),
     });
   }
   for (const e of a.entities.slice(0, 1)) {

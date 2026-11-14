@@ -98,8 +98,8 @@ function needAddon(kind: TemplateKind) {
   const addon = addonForGroup(def.group);
   if (!addon || addonBuilder(kind)) return;
   if (useAddons.getState().installed.includes(addon.id)) throw new Error(`The ${addon.name} add-on is still loading. Try again in a moment.`);
-  useUi.getState().open('addons', { focus: addon.id });
-  throw new Error(`${def.title} comes with the ${addon.name} add-on, which is not installed. Install it from Add-ons, then try again.`);
+  useUi.getState().open('plugins', { focus: addon.id });
+  throw new Error(`${def.title} comes with ${addon.plugin}, which is not installed. Install it from Plug-ins (MeeLabs tab), then try again.`);
 }
 
 export function insertTemplate(kind: TemplateKind, o: TemplateOptions = {}): string {

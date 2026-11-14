@@ -7,6 +7,7 @@ import type { Range, Sheet } from '../engine/types';
 import { cellKey } from '../engine/address';
 import { parseDateString } from '../engine/values';
 import { detectDateOrder } from './csv';
+import { isIdName } from '../engine/understand';
 
 const NUM_RE = /^[+-]?(?:[$€£¥₹]\s?)?(?:\d{1,3}(?:,\d{2,3})+|\d+)?(?:\.\d+)?%?$/;
 const DATE_RE = /^(\d{1,4})[-/.](\d{1,2}|[A-Za-z]{3,9})[-/.](\d{2,4})(?:[ T]\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AP]M)?)?$|^\d{1,2}[-\s][A-Za-z]{3,9}[-\s,]+\d{2,4}$|^[A-Za-z]{3,9}\s+\d{1,2},?\s+\d{4}$/;
@@ -27,7 +28,7 @@ export function fixColumnTypes(sheet: Sheet, range: Range, fallbackOrder: 'dmy' 
       if (typeof v === 'string') { if (v.startsWith('=')) { others++; continue; } texts.push({ r, s: v.trim() }); } else others++;
     }
     if (texts.length < 2 || texts.length < others) continue;
-    const isId = ID_NAME.test(header);
+    const isId = ID_NAME.test(header) || isIdName(header);
 
     // dates: the header may say the order, e.g. "(MM-DD-YYYY)"
     const dateLike = texts.filter(t => DATE_RE.test(t.s)).length;

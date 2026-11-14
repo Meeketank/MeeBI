@@ -11,10 +11,12 @@ import { useUi } from '../../store/ui';
 import { SAMPLE_PLUGIN, GALLERY_PLUGINS, labIdOf } from '../../engine/plugins';
 import { download } from '../tools/output';
 import { runCommand } from './pluginCommands';
+import { DepartmentPlugins } from '../finance/AddonsDialog';
+import type { AddonId } from '../../engine/finance/addonRegistry';
 
 const TRUST = 'A plug-in runs on this page with the same access as MeeBI itself, like a macro: it can read and change your open workbook. Install only plug-ins from someone you trust.';
 
-export function PluginManager({ onClose }: { onClose: () => void }) {
+export function PluginManager({ onClose, focus }: { onClose: () => void; focus?: AddonId }) {
   const { list, specs, install, setEnabled, remove } = usePlugins();
   const [code, setCode] = useState('');
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -68,6 +70,8 @@ export function PluginManager({ onClose }: { onClose: () => void }) {
             </ul>
           )}
         </section>
+
+        <DepartmentPlugins focus={focus} />
 
         <section>
           <h3 className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500"><Store className="h-3.5 w-3.5" />Gallery</h3>

@@ -10,7 +10,7 @@ import type { Reply } from './types';
 import type { Plan } from './read';
 import { tokenize, stem, STOP, STRUCTURE, CONCEPT_WORDS, VALUE_SYNONYMS, ROW_WORDS, CHART_WORD, CHART_TYPES } from '../interpret/lexicon';
 import { lookupLemma, lookupSynonyms } from '../dictionary';
-import { isIdName } from '../understand';
+import { isIdName, isIdentifierColumn } from '../understand';
 import { formatValue } from '../format';
 import { isDateFormat } from '../format';
 
@@ -57,7 +57,9 @@ const isDateCol = (ds: Dataset, k: number) => ds.types[k] === 'date' || (ds.type
 
 /** A column of whole numbers that names an identifier (Customer ID, Store No): counted, never added up. */
 export function isIdentifier(ds: Dataset, k: number): boolean {
-  if (ds.types[k] !== 'number' || !isIdName(ds.headers[k])) return false;
+  if (ds.types[k] !== 'number') return false;
+  if (isIdentifierColumn(ds.headers[k], ds.cols[k])) return true;
+  if (!isIdName(ds.headers[k])) return false;
   const xs = ds.cols[k];
   for (let i = 0; i < xs.length; i++) { const v = xs[i]; if (typeof v === 'number' && !Number.isInteger(v)) return false; }
   return !/amount|qty|quantity|count|total/i.test(ds.headers[k]);

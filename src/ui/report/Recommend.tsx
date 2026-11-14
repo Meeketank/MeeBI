@@ -1,3 +1,4 @@
+import { keepUseful } from '../../engine/visualCheck';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Sparkles, Check, LayoutDashboard, Wand2 } from 'lucide-react';
 import { useStore } from '../../store/store';
@@ -61,7 +62,10 @@ export function applyPlan(plan: DashboardPlan, opts: { navigate?: boolean } = {}
     ids.set(m.key, existing ? existing.id : s.addMeasure({ name: m.name, formula: m.formula, format: m.format, tableId: fact?.id ?? s.wb.tables[0].id }).id);
   }
   const fix = (f: FieldRef): FieldRef => (f.measure?.startsWith(NEW_MEASURE) ? { ...f, measure: ids.get(f.measure.slice(NEW_MEASURE.length)) } : f);
-  const visuals: Visual[] = plan.visuals.map(v => ({ ...v, id: newId('vz'), values: v.values.map(fix), secondary: v.secondary?.map(fix), category: v.category.map(fix), series: v.series && fix(v.series) }));
+  const all: Visual[] = plan.visuals.map(v => ({ ...v, id: newId('vz'), values: v.values.map(fix), secondary: v.secondary?.map(fix), category: v.category.map(fix), series: v.series && fix(v.series) }));
+  // charts that say nothing (every bar the same, one group with a value, a total of SKU numbers) are left out
+  const kept = keepUseful(useStore.getState().model, all);
+  const visuals = kept.length ? kept : all;
   const st = useStore.getState();
   let rep = st.wb.reports.find(r => r.id === st.activeReportId) ?? st.wb.reports[0];
   if (!rep) rep = st.addReport();
