@@ -12,7 +12,7 @@ import {
   jsDateToSerial, serialToJsDate, parseDateString, parseInput, valueConfig,
 } from '../values';
 import { formatValue } from '../format';
-import { Matrix, lift, scalar, err, cleanFloat, refToRange, evaluate, type FnImpl, type Result, type EvalContext } from './evaluator';
+import { Matrix, lift, scalar, err, cleanFloat, refToRange, evaluate, intersect, type FnImpl, type Result, type EvalContext } from './evaluator';
 import { parse, type Node } from './parser';
 import { parseRange, colToLetters } from '../address';
 import { registerExtra } from './functions-extra';
@@ -414,7 +414,7 @@ def('MARKUP', eager(args => lift(args, (...a) => {
 def('SUMSQ', eager(a => sum(numbers(a).map(x => x * x))));
 def('SUMIF', eager(a => ifLegacy(a, v => sum(v))));
 def('SUMIFS', eager(a => ifsAggregate(a, true, v => sum(v))));
-def('COUNTIF', eager(a => ifLegacy([a[0], a[1]], (_, c) => c)));
+def('COUNTIF', eager(a => (isError(a[1]) ? a[1] : ifLegacy([a[0], a[1]], (_, c) => c))));
 def('COUNTIFS', eager(a => ifsAggregate(a, false, (_, c) => c)));
 def('AVERAGEIF', eager(a => ifLegacy(a, v => (v.length ? cleanFloat(mean(v)) : err('#DIV/0!')))));
 def('AVERAGEIFS', eager(a => ifsAggregate(a, true, v => (v.length ? cleanFloat(mean(v)) : err('#DIV/0!')))));
@@ -498,6 +498,48 @@ def('QUOTIENT', sfn(2, 2, (x, y) => { const b = num(y); if (b === 0) return err(
 def('POWER', sfn(2, 2, (x, y) => { if (num(x) === 0 && num(y) <= 0) return err(num(y) === 0 ? '#NUM!' : '#DIV/0!'); const r = Math.pow(num(x), num(y)); return isFinite(r) ? cleanFloat(r) : err('#NUM!'); }));
 def('SQRT', sfn(1, 1, x => { const a = num(x); return a < 0 ? err('#NUM!') : Math.sqrt(a); }));
 def('EXP', sfn(1, 1, x => Math.exp(num(x))));
+
+// SINGLE is how a file writes the @ operator (=_xlfn.SINGLE(A1:A10) is =@A1:A10)
+def('SINGLE', (nodes, ev, ctx) => (nodes.length === 1 ? intersect(ev(nodes[0]), ctx) : err('#VALUE!', 'Wrong number of arguments')));
+
+// Trigonometry and hyperbolic functions, native so that TRUE/FALSE and blank cells coerce like Excel
+// (formula.js gives #VALUE! for TRUE and #NUM! for a blank cell).
+const fin = (r: number) => (Number.isFinite(r) ? r : err('#NUM!'));
+const trig: [string, (x: number) => number | CellError][] = [
+  ['COS', Math.cos], ['SIN', Math.sin], ['TAN', Math.tan],
+  ['ACOS', x => (x < -1 || x > 1 ? err('#NUM!') : Math.acos(x))], ['ASIN', x => (x < -1 || x > 1 ? err('#NUM!') : Math.asin(x))], ['ATAN', Math.atan],
+  ['COSH', x => fin(Math.cosh(x))], ['SINH', x => fin(Math.sinh(x))], ['TANH', Math.tanh],
+  ['ACOSH', x => (x < 1 ? err('#NUM!') : Math.acosh(x))], ['ASINH', Math.asinh], ['ATANH', x => (x <= -1 || x >= 1 ? err('#NUM!') : Math.atanh(x))],
+  ['DEGREES', x => (x * 180) / Math.PI], ['RADIANS', x => (x * Math.PI) / 180],
+  ['COT', x => (x === 0 ? err('#DIV/0!') : 1 / Math.tan(x))], ['COTH', x => (x === 0 ? err('#DIV/0!') : 1 / Math.tanh(x))],
+  ['SEC', x => 1 / Math.cos(x)], ['SECH', x => 1 / Math.cosh(x)],
+  ['CSC', x => (x === 0 ? err('#DIV/0!') : 1 / Math.sin(x))], ['CSCH', x => (x === 0 ? err('#DIV/0!') : 1 / Math.sinh(x))],
+  ['ACOT', x => Math.PI / 2 - Math.atan(x)], ['ACOTH', x => (Math.abs(x) <= 1 ? err('#NUM!') : 0.5 * Math.log((x + 1) / (x - 1)))],
+];
+for (const [name, f] of trig) def(name, sfn(1, 1, x => f(num(x))));
+// Excel's argument order is ATAN2(x, y), the opposite of Math.atan2.
+def('ATAN2', sfn(2, 2, (x, y) => { const a = num(x), b = num(y); return a === 0 && b === 0 ? err('#DIV/0!') : Math.atan2(b, a); }));
+
+// Deviation and paired-sum statistics. In a range only numbers count; text and TRUE/FALSE there are skipped.
+const devs = (xs: number[]) => { const m = mean(xs); return xs.map(x => x - m); };
+def('DEVSQ', eager(a => { const xs = numbers(a); return xs.length ? cleanFloat(sum(devs(xs).map(d => d * d))) : err('#NUM!'); }));
+def('AVEDEV', eager(a => { const xs = numbers(a); return xs.length ? cleanFloat(sum(devs(xs).map(Math.abs)) / xs.length) : err('#NUM!'); }));
+const pairSum = (f: (x: number, y: number) => number) => eager(a => {
+  if (a.length !== 2) return err('#VALUE!', 'Wrong number of arguments');
+  const x = asMatrix(a[0]), y = asMatrix(a[1]);
+  if (x.h * x.w !== y.h * y.w) return err('#N/A');
+  const xv = x.rows.flat(), yv = y.rows.flat(); let s = 0, n = 0;
+  for (let i = 0; i < xv.length; i++) {
+    const p = xv[i], q = yv[i];
+    if (isError(p)) return p; if (isError(q)) return q;
+    if (typeof p !== 'number' || typeof q !== 'number') continue;
+    s += f(p, q); n++;
+  }
+  return n ? cleanFloat(s) : err('#DIV/0!');
+});
+def('SUMX2MY2', pairSum((x, y) => x * x - y * y));
+def('SUMX2PY2', pairSum((x, y) => x * x + y * y));
+def('SUMXMY2', pairSum((x, y) => (x - y) * (x - y)));
 def('LN', sfn(1, 1, x => { const a = num(x); return a <= 0 ? err('#NUM!') : Math.log(a); }));
 def('LOG10', sfn(1, 1, x => { const a = num(x); return a <= 0 ? err('#NUM!') : Math.log10(a); }));
 def('LOG', sfn(1, 2, (x, b) => { const a = num(x), base = optNum(b, 10); return a <= 0 || base <= 0 || base === 1 ? err('#NUM!') : cleanFloat(Math.log(a) / Math.log(base)); }));
@@ -574,12 +616,21 @@ def('IFNA', (nodes, ev) => {
   if (v instanceof Matrix) { const alt = ev(nodes[1]); return lift([v, alt], (x, y) => (isError(x) && x.code === '#N/A' ? y : x)); }
   return isError(v) && v.code === '#N/A' ? ev(nodes[1]) : v;
 });
+// A text argument typed straight into AND/OR/XOR must read as TRUE or FALSE; text inside a range is skipped.
+const logicText = (a: Result[]): CellError | undefined => {
+  for (const x of a) if (typeof x === 'string') { const b = toBool(x); if (isError(b)) return b; }
+  return undefined;
+};
 def('AND', eager(a => {
+  const bad = logicText(a); if (bad) return bad;
+  a = a.map(x => (typeof x === 'string' ? toBool(x) as boolean : x));
   let any = false;
   for (const v of allValues(a)) { if (isError(v)) return v; if (v === null || typeof v === 'string') continue; any = true; if (!bool(v)) return false; }
   return any ? true : err('#VALUE!');
 }));
 def('OR', eager(a => {
+  const bad = logicText(a); if (bad) return bad;
+  a = a.map(x => (typeof x === 'string' ? toBool(x) as boolean : x));
   let any = false, res = false;
   for (const v of allValues(a)) { if (isError(v)) return v; if (v === null || typeof v === 'string') continue; any = true; if (bool(v)) res = true; }
   return any ? res : err('#VALUE!');
@@ -636,7 +687,9 @@ def('ERROR.TYPE', (n, ev) => { const v = scalar(ev(n[0])); if (!isError(v)) retu
 
 // ── Text ──────────────────────────────────────────────────────────────────
 
-def(['CONCAT', 'CONCATENATE'], eager(a => { let s = ''; for (const v of allValues(a)) { if (isError(v)) return v; s += txt(v); } return s; }));
+def('CONCAT', eager(a => { let s = ''; for (const v of allValues(a)) { if (isError(v)) return v; s += txt(v); } return s; }));
+// CONCATENATE joins one value per argument: a range argument gives one answer per cell (it spills)
+def('CONCATENATE', eager(a => lift(a, (...vals) => { let s = ''; for (const v of vals) { if (isError(v)) return v; s += txt(v); } return s; })));
 def('TEXTJOIN', eager(a => {
   const delim = txt(scalar(a[0])); const skip = bool(scalar(a[1]));
   const parts: string[] = [];
@@ -658,7 +711,7 @@ def('CLEAN', sfn(1, 1, s => txt(s).replace(/[\x00-\x1f]/g, '')));
 export const CELL_TEXT_MAX = 32_767;
 def('REPT', sfn(2, 2, (s, n) => { const t = txt(s), k = Math.max(0, Math.floor(num(n))); return t.length * k > CELL_TEXT_MAX ? err('#VALUE!') : t.repeat(k); }));
 def('EXACT', sfn(2, 2, (a, b) => txt(a) === txt(b)));
-def('CHAR', sfn(1, 1, n => String.fromCharCode(num(n))));
+def('CHAR', sfn(1, 1, n => { const c = Math.trunc(num(n)); return c < 1 || c > 255 ? err('#VALUE!') : String.fromCharCode(c); }));
 def('UNICHAR', sfn(1, 1, n => String.fromCodePoint(num(n))));
 def('CODE', sfn(1, 1, s => { const t = txt(s); return t ? t.charCodeAt(0) : err('#VALUE!'); }));
 def('UNICODE', sfn(1, 1, s => { const t = txt(s); return t ? t.codePointAt(0)! : err('#VALUE!'); }));
@@ -666,11 +719,11 @@ def('SUBSTITUTE', sfn(3, 4, (s, o, n, k) => {
   const t = txt(s), old = txt(o), nw = txt(n);
   if (old === '') return t;
   if (isMissing(k)) return t.split(old).join(nw);
-  const which = num(k); let idx = -1;
+  const which = Math.trunc(num(k)); if (which < 1) return err('#VALUE!'); let idx = -1;
   for (let i = 0; i < which; i++) { idx = t.indexOf(old, idx + 1); if (idx < 0) return t; }
   return t.slice(0, idx) + nw + t.slice(idx + old.length);
 }));
-def('REPLACE', sfn(4, 4, (s, st, n, nw) => { const t = txt(s); const a = num(st) - 1; return t.slice(0, a) + txt(nw) + t.slice(a + num(n)); }));
+def('REPLACE', sfn(4, 4, (s, st, n, nw) => { const t = txt(s); const a = Math.trunc(num(st)) - 1, len = Math.trunc(num(n)); if (a < 0 || len < 0) return err('#VALUE!'); return t.slice(0, a) + txt(nw) + t.slice(a + len); }));
 def('FIND', sfn(2, 3, (f, s, st) => { const i = txt(s).indexOf(txt(f), optNum(st, 1) - 1); return i < 0 ? err('#VALUE!') : i + 1; }));
 def('SEARCH', sfn(2, 3, (f, s, st) => {
   const hay = txt(s); const start = optNum(st, 1) - 1;
@@ -1265,12 +1318,24 @@ function lookupFormulaJs(name: string): ((...args: unknown[]) => unknown) | unde
   return typeof obj === 'function' ? (obj as (...args: unknown[]) => unknown) : undefined;
 }
 
+/** formula.js functions whose arguments are all single numbers: a range argument gives one answer per cell. */
+const NUMERIC_JS = new Set(['FV', 'PV', 'PMT', 'NPER', 'RATE', 'IPMT', 'PPMT', 'ISPMT', 'CUMIPMT', 'CUMPRINC', 'EFFECT', 'NOMINAL', 'PDURATION', 'RRI', 'SLN', 'SYD', 'DB', 'DDB', 'VDB', 'COMBIN', 'COMBINA', 'PERMUT', 'PERMUTATIONA', 'FACTDOUBLE', 'GAMMA', 'GAMMALN', 'ERF', 'ERFC', 'BESSELI', 'BESSELJ', 'BESSELK', 'BESSELY']);
+
 /** The formula.js version of a function, with values converted both ways. */
 function jsImpl(name: string): FnImpl | undefined {
   const f = lookupFormulaJs(name);
   if (!f) return undefined;
+  const numeric = NUMERIC_JS.has(name);
   return eager(args => {
     let res: unknown;
+    // Excel turns TRUE/FALSE and number-like text into numbers for these; formula.js gives #VALUE!
+    if (numeric) {
+      return lift(args, (...vals) => {
+        const xs: unknown[] = [];
+        for (const v of vals) { if (typeof v === 'boolean' || typeof v === 'string') { const n = toNumber(v); if (isError(n)) return n; xs.push(n); } else xs.push(toJs(v)); }
+        try { return scalar(fromJs(f(...xs))); } catch (e) { if (e instanceof RangeError) return err('#NUM!', 'The calculation did not converge'); throw e; }
+      });
+    }
     try { res = f(...args.map(a => toJs(a))); } catch (e) { if (e instanceof RangeError) return err('#NUM!', 'The calculation did not converge'); throw e; }
     return fromJs(res);
   });

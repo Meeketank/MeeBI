@@ -27,6 +27,9 @@ const ETA = new Set(['SUM', 'AVERAGE', 'COUNT', 'COUNTA', 'MAX', 'MIN', 'PRODUCT
 export function toFileFormula(body: string): string {
   let toks: Token[];
   try { toks = tokenize(body); } catch { return body; }
+  // @( … ) around a whole formula marks one read from an older file: a plain formula in the file
+  // already means implicit intersection, so it goes back without the wrapper
+  if (toks[0]?.t === 'op' && toks[0].v === '@' && toks[1]?.t === '(' && closing(toks, 1) === toks.length - 1) return toFileFormula(body.slice(toks[0].s.length + toks[1].s.length, body.length - toks[toks.length - 1].s.length));
   // LET and LAMBDA names: every argument but the last of LAMBDA, every other argument of LET
   const params = new Set<string>();
   const stack: { fn: string; arg: number; firstTok: boolean }[] = [];
@@ -52,7 +55,7 @@ export function toFileFormula(body: string): string {
     top.firstTok = false;
   });
   braces = 0;
-  return toks.map(t => {
+  const parts = toks.map(t => {
     if (t.t === '{') braces++;
     if (t.t === '}') braces--;
     if (t.t === ';' && braces === 0) return ',';
@@ -66,7 +69,30 @@ export function toFileFormula(body: string): string {
     // a function passed by name (GROUPBY(..., SUM)) is an "eta lambda": Excel stores it as _xleta.SUM
     if (t.t === 'name' && ETA.has(t.v.toUpperCase()) && !/^_xleta\./i.test(t.s)) return '_xleta.' + t.s;
     return t.s;
-  }).join('');
+  });
+  // the @ operator is written _xlfn.SINGLE( … ) in a file
+  for (let i = 0; i < toks.length; i++) {
+    const t = toks[i];
+    if (t.t !== 'op' || t.v !== '@') continue;
+    let j = i + 1; while (toks[j]?.t === 'ws') j++;
+    const n = toks[j]; if (!n) continue;
+    const end = n.t === 'func' ? closing(toks, j) : n.t === '(' ? closing(toks, j) : j;
+    if (end < 0) continue;
+    parts[i] = '_xlfn.SINGLE(';
+    if (n.t === '(') { parts[j] = ''; parts[end] = ')'; } else parts[end] += ')';
+  }
+  return parts.join('');
+}
+
+/** Index of the ")" that closes the "(" or function opened at toks[i], or -1. */
+function closing(toks: Token[], i: number): number {
+  let depth = 0;
+  for (let k = i; k < toks.length; k++) {
+    const t = toks[k].t;
+    if (t === '(' || t === 'func') depth++;
+    else if (t === ')') { depth--; if (depth === 0) return k; }
+  }
+  return -1;
 }
 
 /**

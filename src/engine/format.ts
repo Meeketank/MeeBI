@@ -5,6 +5,7 @@ import { SSF } from 'xlsx';
 import { isError, type Value } from './types';
 import { numberToText } from './values';
 import { scaleTag } from './finance/formats';
+import { formatNumberCode } from './numberFormat';
 
 export interface Formatted { text: string; color?: string }
 
@@ -135,6 +136,10 @@ export function formatValue(v: Value, fmt?: string, exact = false): Formatted {
   try {
     if (INDIAN_RE.test(fmt) && !isDateFormat(fmt)) return { text: formatIndian(splitSections(fmt)[0], v) };
     if (isDateFormat(fmt) && (v < 0 || v > 2958465)) return { text: '#'.repeat(8) };
+    if (!isDateFormat(fmt)) {
+      const mine = formatNumberCode(fmt, v);
+      if (mine !== undefined) return { text: mine, color: sectionColor(fmt, v) };
+    }
     const opt = OPTIONAL_DEC_RE.exec(fmt);
     if (opt) {
       // optional decimals like #,##0.## (SSF doesn't support them)

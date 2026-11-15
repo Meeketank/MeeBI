@@ -121,11 +121,35 @@ export function scalar(r: Result): Value {
   return r;
 }
 
+/**
+ * Per-cell evaluation state. `lifted` counts elementwise operations over arrays (a formula that does
+ * array math, so Excel must store it as an array formula to give the same answer). `legacyAt` is set
+ * inside @( … ), a formula from a file made before dynamic arrays: there a range given where one value
+ * is expected means the cell in the formula's own row or column (implicit intersection).
+ */
+export const cellEval: { lifted: number; legacyAt: { row: number; col: number } | null } = { lifted: 0, legacyAt: null };
+
+/** Start evaluating a cell's formula; pass the result to leaveCell when done. */
+export function enterCell(): { lifted: number; legacyAt: { row: number; col: number } | null } {
+  const saved = { lifted: cellEval.lifted, legacyAt: cellEval.legacyAt };
+  cellEval.lifted = 0; cellEval.legacyAt = null;
+  return saved;
+}
+/** Restore the outer cell's state; returns whether this cell did array math. */
+export function leaveCell(saved: { lifted: number; legacyAt: { row: number; col: number } | null }): boolean {
+  const did = cellEval.lifted > 0;
+  cellEval.lifted = saved.lifted; cellEval.legacyAt = saved.legacyAt;
+  return did;
+}
+
 /** Apply fn elementwise over any matrix arguments (dynamic-array lifting). */
 export function lift(args: Result[], fn: (...vals: Value[]) => Value): Result {
+  const at = cellEval.legacyAt;
+  if (at) args = args.map(a => (a instanceof Matrix && a.origin && !(a.h === 1 && a.w === 1) ? intersect(a, at) : a));
   let h = 1, w = 1, any = false;
   for (const a of args) if (a instanceof Matrix && !(a.h === 1 && a.w === 1)) { any = true; h = Math.max(h, a.h); w = Math.max(w, a.w); }
   if (!any) return fn(...args.map(scalar));
+  cellEval.lifted++;
   const pick = (a: Result, r: number, c: number): Value => {
     if (!(a instanceof Matrix)) return a;
     if (a.h === 1 && a.w === 1) return a.rows[0][0];
@@ -233,6 +257,11 @@ export function evaluate(node: Node, ctx: EvalContext, fns: FunctionRegistry): R
       return new Matrix(rows);
     }
     case 'un': {
+      if (node.op === '@' && node.legacy) {
+        const prev = cellEval.legacyAt;
+        cellEval.legacyAt = { row: ctx.row, col: ctx.col };
+        try { return intersect(ev(node.e), ctx); } finally { cellEval.legacyAt = prev; }
+      }
       const v = ev(node.e);
       if (node.op === '+') return v;
       if (node.op === '@') return intersect(v, ctx);
@@ -299,7 +328,7 @@ export function evaluate(node: Node, ctx: EvalContext, fns: FunctionRegistry): R
 }
 
 /** Implicit intersection (@): a range gives the cell in the formula's row or column, an array its first value. */
-function intersect(v: Result, ctx: EvalContext): Result {
+export function intersect(v: Result, ctx: { row: number; col: number }): Result {
   if (!(v instanceof Matrix)) return v;
   if (v.h === 0 || v.w === 0) return null;
   if (v.h === 1 && v.w === 1) return v.rows[0][0];

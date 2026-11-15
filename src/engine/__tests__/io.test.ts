@@ -19,8 +19,8 @@ it('round-trips the sample workbook through .xlsx', async () => {
   const back = mergeImport(createWorkbook(), res, true);
   const eng2 = new CalcEngine(back);
   const s0 = back.sheets[0];
-  // structured refs were rewritten to A1 refs and still compute the same values
-  expect(String(s0.rows[1][6])).toMatch(/^=E2\*XLOOKUP\(D2,Products!\$A\$2:\$A\$9/);
+  // structured refs are written in Excel's table syntax, come back as table refs and compute the same values
+  expect(String(s0.rows[1][6])).toMatch(/^=Sales\[\[#This Row\],\[Units\]\]\*XLOOKUP\(/);
   for (let r = 1; r <= 5; r++) expect(eng2.getValue(s0.id, r, 6)).toBe(eng.getValue(wb.sheets[0].id, r, 6));
   expect(back.tables.filter(t => back.sheets.findIndex(s => s.id === t.sheetId) < 3).length).toBe(3);
   expect(s0.colStyles[1]?.nf ?? s0.styles['1:1']?.nf).toMatch(/yy/);

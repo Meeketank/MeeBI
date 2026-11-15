@@ -1,3 +1,4 @@
+import { parseClipboardHtml } from '../engine/htmlPaste';
 import { create } from 'zustand';
 import { useUi } from './ui';
 import type { Workbook, Sheet, CellAddr, Range, CellStyle, Raw, Table, Relationship, Measure, CalcGroup, Report, ReportPage, Visual, Bookmark, ButtonAction, PivotDef, CommentThread, CondFormat, CondFormatInput, FilterCriterion, WorkbookSettings, DataValidation, NamedRange, Macro, RecipeStep, DataAlert, FxRates, CustomFormula } from '../engine/types';
@@ -165,6 +166,8 @@ interface Actions {
   undoGroup(label: string, fn: () => void): void;
   /** A change that is not an undo step of its own (a big table's preview catching up with its rows). */
   commitQuiet(label: string, fn: (wb: Workbook) => Workbook): void;
+  /** A change MeeBI makes itself (not the user's edit): allowed on protected sheets, not an undo step. */
+  commitSystem(label: string, fn: (wb: Workbook) => Workbook): void;
   undo(): void;
   redo(): void;
   setWorkbookName(name: string): void;
@@ -255,6 +258,8 @@ interface Actions {
   /** Paste Special: part of what was copied, optionally combined with what is there. */
   pasteSpecial(target: CellAddr, data: ClipboardData, opts: PasteOptions): void;
   pasteText(target: CellAddr, text: string): void;
+  /** Paste what Excel or Google Sheets copied, keeping text cells, exact numbers, formats and styles; false when the HTML has no table. */
+  pasteHtml(target: CellAddr, html: string): boolean;
   fill(dir: 'down' | 'right'): void;
   autoFill(sheetId: string, src: Range, dest: Range, mode?: FillMode): void;
   insertRows(at: number, n: number): void;
@@ -712,6 +717,7 @@ export const useStore = create<Store>((set, get) => {
       }
     },
     commitQuiet(label, fn) { apply(fn(get().wb), label, false); },
+    commitSystem(label, fn) { trusted({ cells: true, layout: true, filter: true }, () => apply(fn(get().wb), label, false)); },
     undo() {
       const { undoStack, wb, engine, model } = get();
       const last = undoStack[undoStack.length - 1];
@@ -1308,6 +1314,34 @@ export const useStore = create<Store>((set, get) => {
       }), sid));
       const w = grid.reduce((m, r) => Math.max(m, r.length), 0);
       get().select(sid, target, { r: target.r + grid.length - 1, c: target.c + w - 1 });
+    },
+    pasteHtml(target, html) {
+      const sid = get().activeSheetId;
+      if (bigBridge(sid)) return false;
+      const grid = parseClipboardHtml(html);
+      if (!grid?.length) return false;
+      const s = sheet(sid);
+      const updates: CellUpdate[] = [];
+      const styled: { r: number; c: number; st: CellStyle }[] = [];
+      grid.forEach((row, i) => row.forEach((cell, j) => {
+        const r = target.r + i, c = target.c + j;
+        let nf: string | undefined;
+        if (cell.value !== undefined) updates.push({ r, c, v: cell.value });
+        else { const x = inputToUpdates(s, r, c, cell.text); updates.push(x.upd); nf = x.nf; }
+        const st: CellStyle = { ...(cell.style ?? {}) };
+        // text kept as text (00123) gets the Text format, so editing it keeps the zeros
+        if (typeof cell.value === 'string' && /^[+-]?[\d.,\s/:-]+$/.test(cell.value) && !st.nf) st.nf = '@';
+        if (!st.nf && nf) st.nf = nf;
+        if (Object.keys(st).length) styled.push({ r, c, st });
+      }));
+      get().commit('Paste', wb => growTables(mapSheet(wb, sid, sh => {
+        let x = setCells(sh, updates);
+        for (const f of styled) x = setStyles(x, { r1: f.r, c1: f.c, r2: f.r, c2: f.c }, patchStyle(f.st));
+        return x;
+      }), sid));
+      const w = grid.reduce((m, r) => Math.max(m, r.length), 0);
+      get().select(sid, target, { r: target.r + grid.length - 1, c: target.c + w - 1 });
+      return true;
     },
     fill(dir) {
       const sid = get().activeSheetId;

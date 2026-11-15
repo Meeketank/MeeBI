@@ -460,7 +460,7 @@ export async function autopilot() {
     // 3. Auto-format each data sheet in-place
     await step(0.38, 'Formatting data sheets');
     const stBeforeFormat = useStore.getState();
-    const dataSheets = stBeforeFormat.wb.sheets.filter(sh => !sh.hidden && stBeforeFormat.wb.tables.some(t => t.sheetId === sh.id));
+    const dataSheets = stBeforeFormat.wb.sheets.filter(sh => !sh.hidden && !sh.protected && stBeforeFormat.wb.tables.some(t => t.sheetId === sh.id));
     for (const sh of dataSheets) {
       useStore.getState().autoFormat(sh.id);
     }

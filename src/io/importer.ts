@@ -44,6 +44,10 @@ export interface ImportResult {
   /** what the file kept: finished when the workbook is put together, and once formulas are worked out */ report?: CompatReport;
   /** formula cells with the value Excel saved for them, to check MeeBI's results against */ savedResults?: SavedResult[];
   /** formula cells with a saved value (savedResults holds the first of them) */ savedResultCount?: number;
+  /**
+   * plain (not array) formulas that read a range: Excel works these out with implicit intersection,
+   * so the ones that would spill here are marked once the workbook is calculated (applyImplicitIntersection)
+   */ plainRangeFormulas?: { sheet: string; r: number; c: number }[];
 }
 
 /** Sheet protection (with its password hash and options) and Allow Edit Ranges read from the file. */
@@ -592,6 +596,7 @@ export function importSpreadsheet(buf: Uint8Array, dateOrder: 'dmy' | 'mdy' = 'd
   const rb = new ReportBuilder();
   const saved: SavedResult[] = [];
   let savedCount = 0;
+  const plainRange: { sheet: string; r: number; c: number }[] = [];
   const unknownFns = new Map<string, { cells: number; where: string[] }>();
   const arrayCells = { n: 0 };
   const facts = { formulas: 0, cells: 0, internalLinks: 0, styled: 0, numFormats: 0, notes: 0, links: 0 };
@@ -650,6 +655,7 @@ export function importSpreadsheet(buf: Uint8Array, dateOrder: 'dmy' | 'mdy' = 'd
         v = '=' + fx;
         facts.formulas++;
         if ((cell as { F?: string }).F) arrayCells.n++;
+        else if (plainRange.length < 50_000) plainRange.push({ sheet: name, r: a.r, c: a.c });
         // the value Excel last showed, so headings and data made by formulas are read as what they say
         const shown = cell.t === 'n' || cell.t === 's' || (cell.t as string) === 'str' || cell.t === 'b' ? cell.v : undefined;
         if (shown !== undefined && shown !== '') (shownRows[a.r] ||= [])[a.c] = shown as Raw;
@@ -939,7 +945,7 @@ export function importSpreadsheet(buf: Uint8Array, dateOrder: 'dmy' | 'mdy' = 'd
   return {
     ...done, ...(pivots.length ? { pivots } : {}), names, vbaProject, workbookProtection,
     ...(model.relationships.length ? { modelRelationships: model.relationships } : {}),
-    report: rb.build('', format, sheets.length), savedResults: saved, savedResultCount: savedCount,
+    report: rb.build('', format, sheets.length), savedResults: saved, savedResultCount: savedCount, plainRangeFormulas: plainRange,
   };
 }
 
@@ -1203,6 +1209,7 @@ export function mergeImport(base: Workbook, res: ImportResult, replace: boolean)
     const renamed = [...nameMap].filter(([a, b]) => a !== b);
     if (renamed.length) rb.add('layout', 'changed', 'Sheets renamed', { count: renamed.length, detail: 'This workbook already had sheets with these names.', where: renamed.map(([a, b]) => `${a} → ${b}`) });
     if (res.savedResults && renamed.length) res.savedResults = res.savedResults.map(x => ({ ...x, sheet: nameMap.get(x.sheet) ?? x.sheet }));
+    if (res.plainRangeFormulas && renamed.length) res.plainRangeFormulas = res.plainRangeFormulas.map(x => ({ ...x, sheet: nameMap.get(x.sheet) ?? x.sheet }));
     if (code.scripts.length) rb.add('data', 'preserved', 'MeeBI Code studio scripts', { count: code.scripts.length });
     if (otherCurrencies.size) rb.add('formatting', 'preserved', 'Currency formats in another currency', { count: [...otherCurrencies.values()].reduce((a, b) => a + b, 0), detail: `Amounts keep the file's currency (${[...otherCurrencies.keys()].join(', ')}), not this workbook's ${own}. Workbook settings can relabel them; the numbers are not converted.`, where: [...otherCurrencies.keys()] });
     res.report = { ...res.report, items: [...res.report.items, ...rb.items] };

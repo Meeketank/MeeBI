@@ -226,8 +226,9 @@ function pairGap(a: string[], b: string[], a1: number, a2: number, b1: number, b
   // where the extra lines go: try each place and keep the one whose paired lines share the most cells
   const cellsOf = (t: string) => { try { return JSON.parse(t) as unknown[]; } catch { return []; } };
   const score = (x: string, y: string) => { if (x === y) return 1000; const p = cellsOf(x), q = cellsOf(y); let k = 0; for (let i = 0; i < Math.min(p.length, q.length); i++) if (JSON.stringify(p[i]) === JSON.stringify(q[i])) k++; return k; };
-  let best = 0, bestScore = -1;
-  if (short <= 400) for (let at = 0; at <= short; at++) {
+  // with no evidence either way the extra lines count as added (or removed) at the end of the gap
+  let best = short, bestScore = -1;
+  if (short <= 400) for (let at = short; at >= 0; at--) {
     let sc = 0;
     for (let i = 0; i < short; i++) { const j = i < at ? i : i + extra; sc += na > nb ? score(a[a1 + j], b[b1 + i]) : score(a[a1 + i], b[b1 + j]); }
     if (sc > bestScore) { bestScore = sc; best = at; }

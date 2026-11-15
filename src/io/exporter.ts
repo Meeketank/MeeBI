@@ -240,6 +240,11 @@ export async function exportXlsx(wb: Workbook, engine: CalcEngine, opts: ExportO
               const sv = engine.getValue(sheet.id, rr, cc);
               if (sv !== null && sv !== undefined && !isError(sv)) ws.getCell(rr + 1, cc + 1).value = sv as never;
             }
+          } else if (engine.usesArrayMath(sheet.id, r, c) && !/^@\(/.test(body)) {
+            // array math with one answer (=SUM(A1:A3*B1:B3)): written as a one-cell array formula,
+            // since Excel reads a plain formula with implicit intersection and would get another answer
+            cell.value = { formula, result, shareType: 'array', ref: colToLetters(c) + (r + 1) } as never;
+            spillCells.add(colToLetters(c) + (r + 1));
           } else cell.value = { formula, result } as never;
         } else if (raw !== null && raw !== undefined) {
           cell.value = fitCell(raw, opts.report) as never;
