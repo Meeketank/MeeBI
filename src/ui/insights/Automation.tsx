@@ -19,6 +19,7 @@ import { nextFrame } from '../shell/Loading';
 import { detectTables } from '../../io/detect';
 import { createTable, usedExtent } from '../../engine/workbook';
 import type { DashboardPlan } from '../../engine/recommend';
+import type { PilotAnswers } from '../../engine/autopilotPlan';
 
 // ── Data Doctor ──────────────────────────────────────────────────────────
 
@@ -384,15 +385,33 @@ export function AlertsDialog({ onClose }: { onClose: () => void }) {
 // ── Autopilot ────────────────────────────────────────────────────────────
 
 /** One click: clean the data, individually analyze each sheet into 2 reports + 1 consolidated analytics report, keeping datasheets intact. */
-export async function autopilot() {
+export interface AutopilotOptions {
+  /** the sheets to use (all sheets with data when left out) */
+  sheetIds?: string[];
+  /** answers to the questions Autopilot asks; without them, a question opens the pop-up first */
+  answers?: PilotAnswers;
+}
+
+let pilotRunning = false;
+
+/**
+ * Autopilot: reads the workbook first (which sheets are data, lookups, a calendar, copies), asks
+ * when something is unclear, then cleans the chosen sheets and builds a short set of pages: two
+ * for the main table, shared pages for the tables linked to it, one consolidated page. Every
+ * step runs a sheet or a page at a time between frames, so the page answers clicks throughout,
+ * however many sheets the workbook has.
+ */
+export async function autopilot(opts: AutopilotOptions = {}) {
+  if (pilotRunning) { useStore.getState().toast('Autopilot is already building. It will open the dashboards when it is done.', 'info'); return; }
   const s = useStore.getState();
   s.toasts.forEach(t => s.dismissToast(t.id));
+  const pick = opts.sheetIds ? new Set(opts.sheetIds) : null;
 
-  // 1. Ensure every sheet with data has a table definition in wb.tables (without adding random sheets)
+  // 1. Ensure every chosen sheet with data has a table definition in wb.tables (without adding random sheets)
   let curWb = s.wb;
   let createdAny = false;
   for (const sh of curWb.sheets) {
-    if (sh.hidden) continue;
+    if (sh.hidden || (pick && !pick.has(sh.id))) continue;
     const hasTable = curWb.tables.some(t => t.sheetId === sh.id);
     if (!hasTable) {
       const detected = detectTables(sh);
@@ -422,125 +441,113 @@ export async function autopilot() {
   }
 
   const latestWb = useStore.getState().wb;
-  if (!latestWb.tables.length) {
-    useStore.getState().toast('Autopilot needs a data sheet. Add or import data first.', 'info');
+  const chosenTables = latestWb.tables.filter(t => !pick || pick.has(t.sheetId));
+  if (!chosenTables.length) {
+    useStore.getState().toast(pick ? 'None of the chosen sheets has data. Pick other sheets with the arrow beside the button.' : 'Autopilot needs a data sheet. Add or import data first.', 'info');
     return;
   }
 
-  autopilotAt = performance.now();
   const ui = useUi.getState();
-  const rows = latestWb.tables.reduce((n, t) => n + (t.big?.rows ?? Math.max(0, t.endRow - t.headerRow)), 0);
-  const step = async (done: number, stage: string) => { ui.setLoading({ done, stage }); await nextFrame(); };
+  pilotRunning = true;
+  autopilotAt = performance.now();
+  // yield to the browser often: whenever ~40 ms of work has run, paint and handle clicks first
+  let sliceAt = performance.now();
+  const step = async (done: number, stage: string) => { ui.setLoading({ done, stage }); await nextFrame(); sliceAt = performance.now(); };
+  const maybeYield = async (done: number, stage: string) => { if (performance.now() - sliceAt > 40) await step(done, stage); };
+  const rows = chosenTables.reduce((n, t) => n + (t.big?.rows ?? Math.max(0, t.endRow - t.headerRow)), 0);
   ui.setLoading({
     title: 'Autopilot',
     done: 0.02,
-    stage: `Checking ${rows.toLocaleString()} rows for problems`,
-    note: 'Cleaning the data and building individual and consolidated dashboards, keeping your data sheets intact.',
+    stage: `Reading ${chosenTables.length} sheet${chosenTables.length > 1 ? 's' : ''} (${rows.toLocaleString()} rows)`,
+    note: 'Working out which sheets are data, lookups and calendars, then cleaning and building a short set of dashboards. Your data sheets stay as they are.',
   });
 
   try {
     await nextFrame();
-    const [{ recommendDashboards, buildConsolidatedReportPlan }, { applyPlan }] = await Promise.all([
-      import('../../engine/recommend'),
+    const [{ readWorkbook, planPilotPages, buildPilotPage }, { applyPlansGently }, { profileTable }] = await Promise.all([
+      import('../../engine/autopilotPlan'),
       import('../report/Recommend'),
+      import('../../engine/understand'),
     ]);
 
-    // 2. Clean data problems with Data Doctor on existing tables (no duplicate data sheets)
-    await step(0.10, 'Checking data quality');
+    // 2. Read each chosen sheet, one at a time (profiles are kept per sheet, so this is the slow part done once)
+    for (let i = 0; i < chosenTables.length; i++) {
+      const t = useStore.getState().wb.tables.find(x => x.id === chosenTables[i].id);
+      if (t) profileTable(useStore.getState().model, t);
+      await maybeYield(0.02 + 0.08 * (i / chosenTables.length), `Reading "${t?.name ?? ''}"`);
+    }
+    const sheetIds = opts.sheetIds ?? chosenTables.map(t => t.sheetId);
+    let reading = readWorkbook(useStore.getState().wb, useStore.getState().model, sheetIds);
+    // something only the person can settle: ask first, build after the answer
+    if ((reading.questions.length || planPilotPages(reading).leftOut.length) && !opts.answers) {
+      ui.setLoading(null);
+      pilotRunning = false;
+      useUi.getState().open('autopilot', { sheetIds });
+      return;
+    }
+
+    // 3. Clean data problems with Data Doctor on the chosen data tables (lookups too: their keys must match)
+    await step(0.12, 'Checking data quality');
+    const usedIds = new Set(reading.sheets.filter(r => r.role !== 'copy' || opts.answers?.copies === 'each').map(r => r.tableId));
     const todo = fixOrder(diagnose(useStore.getState().wb, useStore.getState().model)).filter(
-      i => i.severity !== 'low' || i.kind === 'blankRows' || i.kind === 'spaces'
+      i => usedIds.has(i.tableId) && (i.severity !== 'low' || i.kind === 'blankRows' || i.kind === 'spaces'),
     );
     let fixes = 0;
     for (const i of todo) {
-      await step(0.1 + 0.25 * (fixes / Math.max(1, todo.length)), `Fixing: ${i.fixLabel.toLowerCase()}`);
+      await step(0.12 + 0.2 * (fixes / Math.max(1, todo.length)), `Fixing: ${i.fixLabel.toLowerCase()}`);
       useStore.getState().applyStep(i.tableId, i.fix);
       fixes++;
     }
 
-    // 3. Auto-format each data sheet in-place
-    await step(0.38, 'Formatting data sheets');
-    const stBeforeFormat = useStore.getState();
-    const dataSheets = stBeforeFormat.wb.sheets.filter(sh => !sh.hidden && !sh.protected && stBeforeFormat.wb.tables.some(t => t.sheetId === sh.id));
-    for (const sh of dataSheets) {
-      useStore.getState().autoFormat(sh.id);
+    // 4. Auto-format each used data sheet in place, a sheet at a time
+    const used = useStore.getState().wb.sheets.filter(sh => !sh.protected && reading.sheets.some(r => r.sheetId === sh.id && usedIds.has(r.tableId)));
+    for (let i = 0; i < used.length; i++) {
+      await maybeYield(0.34 + 0.08 * (i / used.length), `Formatting "${used[i].name}"`);
+      useStore.getState().autoFormat(used[i].id);
     }
 
     // Big tables profiling if applicable
-    if (useStore.getState().wb.tables.some(t => t.big)) {
+    if (useStore.getState().wb.tables.some(t => t.big && usedIds.has(t.id))) {
+      await step(0.43, 'Totalling the big tables');
       await (await import('../../io/bigStats')).loadAllBigTotals(useStore.getState().model);
     }
-
-    // 4. Individually analyze each sheet and make 2 individual reports per sheet
-    await step(0.48, 'Individually analyzing each sheet (2 reports per sheet)');
-    const stState = useStore.getState();
-    const plansToApply: DashboardPlan[] = [];
-    let individualReportsCount = 0;
-
-    for (const sh of dataSheets) {
-      const sheetTable = stState.wb.tables.find(t => t.sheetId === sh.id);
-      if (!sheetTable) continue;
-
-      const sheetPlans = recommendDashboards(stState.wb, stState.model, sheetTable.id);
-      if (!sheetPlans.length) continue;
-
-      // Report 1: Primary Overview / Performance
-      const p1 = sheetPlans[0];
-      const plan1: DashboardPlan = {
-        ...p1,
-        id: `auto-${sh.id}-p1`,
-        title: `${sh.name}: ${p1.title.replace(/^Executive\s+/i, '')}`,
-      };
-      plansToApply.push(plan1);
-      individualReportsCount++;
-
-      // Report 2: Secondary / Trends / Mix / Breakdown / Scorecard
-      const p2 = sheetPlans.slice(1).find(p => p.id !== 'detail' && p.id !== 'where' && p.id !== 'region') ?? sheetPlans[1] ?? sheetPlans[0];
-      const p2Title = p2.id === p1.id ? `${sh.name}: Breakdown & Details` : `${sh.name}: ${p2.title}`;
-      const plan2: DashboardPlan = {
-        ...p2,
-        id: `auto-${sh.id}-p2`,
-        title: p2Title,
-      };
-      plansToApply.push(plan2);
-      individualReportsCount++;
-
-      // Report 3: Dedicated Regional Analytics Page (when region / geographic data exists)
-      const regPlan = sheetPlans.find(p => p.id === 'where' || p.id === 'region');
-      if (regPlan && p1.id !== 'where' && p2.id !== 'where') {
-        const planRegion: DashboardPlan = {
-          ...regPlan,
-          id: `auto-${sh.id}-region`,
-          title: `${sh.name}: Regional Analytics`,
-        };
-        plansToApply.push(planRegion);
-        individualReportsCount++;
+    // cleaning and formatting changed the sheets: read them again one at a time (so the planning
+    // below finds every sheet already read and does not redo them all in one long block)
+    {
+      // every table, not only the chosen ones: the dashboards look across relationships to all of them
+      const all = useStore.getState().wb.tables.map(t => t.id);
+      for (let i = 0; i < all.length; i++) {
+        const t = useStore.getState().wb.tables.find(x => x.id === all[i]);
+        if (t) profileTable(useStore.getState().model, t);
+        await maybeYield(0.44, `Reading "${t?.name ?? ''}" again after cleaning`);
       }
+      reading = readWorkbook(useStore.getState().wb, useStore.getState().model, sheetIds);
     }
 
-    // 5. One report having consolidated analytics across all sheets
-    await step(0.72, 'Creating Consolidated Analytics report');
-    const consolidatedPlan = buildConsolidatedReportPlan(stState.wb, stState.model, dataSheets);
-    if (consolidatedPlan) {
-      plansToApply.push(consolidatedPlan);
+    // 5. Plan the pages from what each sheet is, then work out each page between frames
+    const { pages: planned, leftOut } = planPilotPages(reading, opts.answers);
+    const plansToApply: DashboardPlan[] = [];
+    for (let i = 0; i < planned.length; i++) {
+      await step(0.46 + 0.24 * (i / planned.length), `Planning "${planned[i].title}"`);
+      const st = useStore.getState();
+      try {
+        const p = buildPilotPage(st.wb, st.model, planned[i]);
+        if (p && p.visuals.length) plansToApply.push(p);
+      } catch (e) { console.warn('Autopilot could not plan', planned[i].title, e); }
     }
 
-    // Apply all plans: each gets a new page of its own, next to any analytics already made
-    const madePages: { id: string; title: string }[] = [];
-    for (let i = 0; i < plansToApply.length; i++) {
-      const p = plansToApply[i];
-      await step(0.75 + 0.15 * (i / Math.max(1, plansToApply.length)), `Building "${p.title}"`);
-      const id = applyPlan(p, { navigate: false });
-      if (id) madePages.push({ id, title: p.title });
-    }
+    // 6. Add every page in one step (one undo, one redraw), checking the charts between frames
+    const madePages = await applyPlansGently(plansToApply, (d, label) => step(0.7 + 0.2 * d, label));
 
-    // 6. Creating analytical pivot tables
+    // 7. Pivot tables for the data sheets used
     await step(0.92, 'Creating analytical pivot tables');
     let addedPivots = 0;
     try {
       const { recommendPivots } = await import('../../engine/autopivot');
       const st = useStore.getState();
       const have = new Set(st.wb.pivots.map(p => p.name.toLowerCase()));
-      const pivotDefs = recommendPivots(st.wb, st.model).map(p => p.def).filter(d => !have.has(d.name.toLowerCase()));
+      const facts = new Set(reading.sheets.filter(r => r.role === 'fact').map(r => r.tableId));
+      const pivotDefs = recommendPivots(st.wb, st.model).map(p => p.def).filter(d => !have.has(d.name.toLowerCase()) && (!d.tableId || facts.has(d.tableId)));
       if (pivotDefs.length > 0) {
         useStore.getState().commit('Auto pivots (Autopilot)', w => ({ ...w, pivots: [...w.pivots, ...pivotDefs] }));
         addedPivots = pivotDefs.length;
@@ -549,14 +556,13 @@ export async function autopilot() {
       console.warn('Auto pivots failed in autopilot:', e);
     }
 
-    // 7. Navigate to Report View showing the Consolidated Analytics or first page
+    // 8. Open the report on the main table's overview
     await step(0.97, 'Opening dashboards');
     const currentWb = useStore.getState().wb;
     const rep = currentWb.reports.find(r => r.id === useStore.getState().activeReportId) ?? currentWb.reports[0];
-    // open what this run made (its consolidated page first), not a page an earlier run made
     const made = new Set(madePages.map(m => m.id));
     const fresh = rep?.pages.filter(p => made.has(p.id)) ?? [];
-    const targetPage = fresh.find(p => p.name.toLowerCase().includes('consolidated')) ?? fresh[0] ?? rep?.pages.find(p => p.name.toLowerCase().includes('consolidated')) ?? rep?.pages[0];
+    const targetPage = fresh[0] ?? rep?.pages[0];
     useStore.setState({
       view: 'report',
       activeReportId: rep?.id,
@@ -566,16 +572,16 @@ export async function autopilot() {
     });
 
     ui.setLoading(null);
+    const count = (r: string) => reading.sheets.filter(x => x.role === r).length;
+    const skipped = [count('lookup') && `${count('lookup')} lookup${count('lookup') > 1 ? 's' : ''}`, count('calendar') && 'the calendar', count('copy') && opts.answers?.copies !== 'each' && `${count('copy')} cop${count('copy') > 1 ? 'ies' : 'y'}`].filter(Boolean);
     const pivotMsg = addedPivots ? ` and ${addedPivots} pivot table${addedPivots > 1 ? 's' : ''}` : '';
     useStore.getState().toast(
-      `Autopilot complete: Analyzed ${dataSheets.length} sheet${dataSheets.length > 1 ? 's' : ''} into ${individualReportsCount} individual reports + 1 consolidated analytics report${fixes ? `, fixed ${fixes} data issue${fixes > 1 ? 's' : ''}` : ''}${pivotMsg}. Datasheets kept intact.`,
-      'success'
+      `Autopilot complete: ${reading.sheets.length} sheet${reading.sheets.length > 1 ? 's' : ''} read into ${madePages.length} page${madePages.length === 1 ? '' : 's'}${skipped.length ? ` (${skipped.join(', ')} folded into the data pages)` : ''}${fixes ? `, fixed ${fixes} data issue${fixes > 1 ? 's' : ''}` : ''}${pivotMsg}.${leftOut.length ? ` No room for ${leftOut.length} more sheet${leftOut.length > 1 ? 's' : ''} (${leftOut.slice(0, 3).join(', ')}${leftOut.length > 3 ? '…' : ''}): pick them with the arrow beside the button.` : ' Data sheets kept intact.'}`,
+      'success',
+      { label: 'Show insights', run: () => useUi.getState().open('insights') },
     );
-
-    const { whenIdle } = await import('../report/schedule');
-    await whenIdle();
-    setTimeout(() => useUi.getState().open('insights'), 300);
   } finally {
+    pilotRunning = false;
     if (useUi.getState().loading) ui.setLoading(null);
   }
 }

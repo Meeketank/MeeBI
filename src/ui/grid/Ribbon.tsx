@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { AutopilotSplitTile } from '../insights/AutopilotPanel';
 import { sidewaysWheel, useEdgeFade } from '../edgeFade';
 import { fitColumnWidths, fitRowHeights, withColWidths, withRowHeights } from './autofit';
 import { askConfirm, askText } from '../ask';
@@ -9,11 +10,10 @@ import {
   Search, Table2, LayoutGrid, BarChart3, FunctionSquare, Snowflake, Grid3x3, Eraser, Rows, Columns, Trash2, Crosshair, Target, Split, CopyPlus,
   Database, Link2, Calculator, ZoomIn, ZoomOut, Square, Replace, Upload, Settings2, TableProperties, Eye, ListFilter,
   StickyNote, Tag, Sparkles, Layers, ListChecks, Lock, Unlock, History, Code2, FileCode2, Radar, Circle, Play, Printer, RectangleHorizontal, RectangleVertical, Crop, Expand, Heading,
-  ScanText, GitCompareArrows, Bug, Wrench, Globe, ArrowRightLeft, RefreshCw, DatabaseZap, HardDrive, ListTree, MessageSquare, Rocket, Stethoscope, Lightbulb, Wand2, Indent as IndentIncrease, Outdent as IndentDecrease,
+  ScanText, GitCompareArrows, Bug, Wrench, Globe, ArrowRightLeft, RefreshCw, DatabaseZap, HardDrive, ListTree, MessageSquare, Stethoscope, Lightbulb, Wand2, Indent as IndentIncrease, Outdent as IndentDecrease,
   Image as ImageIcon, MessageSquarePlus, MessagesSquare, SplitSquareHorizontal, Shapes, LineChart, BarChart2 as WinLossIcon, SlidersHorizontal, CalendarRange, Type as TypeIcon, PanelTop, Combine, TrendingUp,
   Accessibility, LayoutTemplate, Plus,
 } from 'lucide-react';
-import { autopilot } from '../insights/Automation';
 import { defaultPageSetup } from './SheetPrint';
 import { hasManualBreak } from '../../engine/pagination';
 import { filterViewsOf, activeFilterView as activeFilterViewOf } from '../../engine/filterViews';
@@ -338,7 +338,7 @@ export function Ribbon() {
         {tab === 'Auto' && (
           <>
             <Group label="One click">
-              <AutoTile icon={<Rocket className="h-4 w-4" />} tone="violet" label="Clean & build dashboards" title="Autopilot: clean the data, build dashboards and show what stands out" onClick={() => { void autopilot(); }} />
+              <AutopilotSplitTile />
             </Group>
             <Group label="This sheet">
               <AutoTile icon={<FileSpreadsheet className="h-4 w-4" />} tone="violet" label="Auto sheet" title="This sheet, done for you: reads every heading, line and figure (plan, actual, months, totals), asks where unsure, then formats it and builds a report beside it, pivot tables and a dashboard" onClick={() => ui.open('autoSheet')} />

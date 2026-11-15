@@ -4,7 +4,7 @@ export type DialogKind =
   | 'formatCells' | 'find' | 'replace' | 'sort' | 'condFormat' | 'insertFunction' | 'goalSeek'
   | 'removeDuplicates' | 'textToColumns' | 'createTable' | 'settings' | 'shortcuts' | 'goTo' | 'about'
   | 'note' | 'link' | 'dataValidation' | 'nameManager' | 'macros' | 'protect' | 'powerQuery' | 'versions' | 'ask' | 'explain' | 'print' | 'recommend' | 'insights' | 'doctor' | 'palette' | 'alerts' | 'refresh' | 'web' | 'fx'
-  | 'solver' | 'dataTable' | 'scenarios' | 'iterative' | 'fiscalYear' | 'templates' | 'addons'
+  | 'solver' | 'dataTable' | 'scenarios' | 'iterative' | 'fiscalYear' | 'templates' | 'addons' | 'autopilot'
   | 'pasteSpecial' | 'unhideSheets' | 'comments'
   | 'getData' | 'queryEditor' | 'bigData' | 'queries'
   | 'anomalies'
