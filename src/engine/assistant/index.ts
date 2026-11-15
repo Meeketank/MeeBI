@@ -31,6 +31,7 @@ import { deepen } from './deepen';
 import { aboutBlanks } from './blanks';
 import { unknownMetric, whichDate, renameAsk, describeSchemaAsk } from './clarify';
 import { rephrase, everydayAnswer, noActivityAnswer } from './everyday';
+import { simplifySentence } from './sentence';
 import { beforeAnswer, afterAnswer } from './guard';
 import { crossTableSplit } from './crossSplit';
 import { statsAnswer } from './statsAsk';
@@ -83,11 +84,23 @@ function unlinkedFilters(r: Reply, model: Model): void {
   }
 }
 
+let restating = false;
+
 function converseRaw(question: string, model: Model, ctx: AskContext = {}): Reply | null {
   const said = normalizeLanguage(question).trim();
   if (!said) return null;
   // everyday forms ("region wise", "in loss", "last 3 months", "customer 5") in the words Ask reads best
   const asked = (() => { try { return rephrase(said, model) || said; } catch { return said; } })();
+  // a long or roundabout sentence ("I'm curious which region is our strongest performer in terms of sales"):
+  // read the whole sentence for its measure, split, filters, period and ask, and restate it plainly
+  const restated = restating || said.includes('\n') ? null : (() => { try { return simplifySentence(said, model); } catch { return null; } })();
+  if (restated && restated !== said) {
+    restating = true;
+    try {
+      const r = converseRaw(restated, model, ctx);
+      if (r && r.confidence >= 0.5) return r;
+    } finally { restating = false; }
+  }
   // "customers who never bought Technology"
   // "customers who never ordered": list rows with no rows in the table that points to them
   const idle = noActivityAnswer(said, model) ?? (asked !== said ? noActivityAnswer(asked, model) : null);
