@@ -13,7 +13,7 @@ import type { Model } from '../model';
 import type { Agg, DateLevel, FieldRef } from '../types';
 import { answer } from '../nlq';
 import { readQuestion } from '../vocabulary';
-import { isIdName } from '../understand';
+import { isIdName, isIdentifierColumn } from '../understand';
 
 export type AggFn = 'sum' | 'avg' | 'count' | 'countRows' | 'countDistinct' | 'min' | 'max' | 'median';
 
@@ -91,9 +91,18 @@ function valueOf(model: Model, f: FieldRef, notes: string[]): { v: IntentValue; 
   }
   const c = colOf(model, f);
   if (!c) return null;
-  const fn: AggFn = (f.agg && AGG_OF[f.agg]) ?? 'sum';
+  let fn: AggFn = (f.agg && AGG_OF[f.agg]) ?? 'sum';
   // a count with a label like "Orders" counts rows
   if (fn === 'count' && f.label) return { v: { name: f.label, fn: 'countRows' }, tableId: c.tableId };
+  // a code (SKU, UPC/EAN, tariff or catalog number) is counted, never added up or averaged
+  if (fn === 'sum' || fn === 'avg' || fn === 'median') {
+    const ds = model.dataset(c.tableId);
+    const k = ds ? ds.headers.indexOf(c.column) : -1;
+    if (ds && k >= 0 && ds.types[k] === 'number' && isIdentifierColumn(c.column, ds.cols[k])) {
+      fn = 'countDistinct';
+      notes.push(`${c.column} is an identifier (a code, not an amount), so the code counts its different values instead of adding them up.`);
+    }
+  }
   return { v: { name: valueName(fn, c.column), fn, column: c.column }, tableId: c.tableId };
 }
 

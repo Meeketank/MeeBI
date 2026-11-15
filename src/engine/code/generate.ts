@@ -3,6 +3,8 @@
 // understood, how the code works step by step, a worked example, what to check,
 // and what to do next. Fully offline: the reading and the writing are MeeBI's own.
 
+import { everydayPhrases } from '../english';
+import { domainWords } from '../vocabulary';
 import type { Model } from '../model';
 import { daxFromEnglish } from '../daxFromEnglish';
 import { readIntent, cleanAsk, condWords, type DataIntent } from './intent';
@@ -52,7 +54,8 @@ function splitAsks(prompt: string): string[] {
 
 /** Write code in `lang` for what the prompt asks. */
 export function generateCode(model: Model | null, prompt: string, lang: CodeLang): Generated {
-  const text = prompt.trim();
+  // everyday phrasing said the way the readers know it ("region wise", "no. of", "% of total", AOV)
+  const text = everydayPhrases(prompt.trim(), model ? domainWords(model) : new Set());
   const spec = readSpec(text);
   let intent: DataIntent | null = null;
   try { intent = model ? readIntent(model, text) : null; } catch { intent = null; }

@@ -313,6 +313,24 @@ export function wordsOf(text: string): string[] {
   return text.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
 }
 
+/**
+ * Everyday and business phrasing said the one way the reader knows: "no. of orders" is "number of orders", "% of total sales" is "share of sales", AOV is average sales
+ * per order, "made the most money" is the highest revenue. Words that are headings of the open data
+ * (a column called "AOV") are left as typed.
+ */
+export function everydayPhrases(s: string, domain: ReadonlySet<string> = new Set()): string {
+  const keep = (w: string) => domain.has(w.toLowerCase());
+  return s
+    .replace(/(^|[^\w])(?:no|nos|num|nbr|qty)\.?\s*of\b/gi, '$1number of')
+    .replace(/(^|\s)#\s*of\b/gi, '$1number of')
+    .replace(/(?:%|\b(?:percent(?:age)?|pct))\s+(?:of\s+)?(?:the\s+)?(?:grand\s+|overall\s+)?total\b/gi, 'share of')
+    .replace(/\b(?:aov|atv|abv|avg\.?\s+order\s+value|average\s+(?:basket|ticket|bill|transaction)\s+(?:size|value)|avg\.?\s+(?:basket|ticket|bill|transaction)\s+(?:size|value))\b/gi, m => (keep(m) ? m : 'average order value'))
+    .replace(/\b(?:made|earned|brought\s+in|generated|raked\s+in|makes|earns|generates|brings\s+in)\s+the\s+most\s+(?:money|cash|revenue|dough|moolah)\b/gi, 'had the most revenue')
+    .replace(/\b(?:made|earned|brought\s+in|generated|makes|earns|generates|brings\s+in)\s+the\s+least\s+(?:money|cash|revenue)\b/gi, 'had the least revenue')
+    .replace(/\b(?:most|max(?:imum)?)\s+money\b/gi, 'most revenue')
+    .replace(/\b(?:least|min(?:imum)?)\s+money\b/gi, 'least revenue');
+}
+
 export interface Tidied {
   /** the sentence as MeeBI reads it */
   text: string;
@@ -330,6 +348,7 @@ export function tidyQuestion(sentence: string, domain: ReadonlySet<string> = new
   let s = sentence.replace(/[‘’ʼ]/g, "'").replace(/[“”]/g, '"').replace(/\s+/g, ' ').trim();
   // the opener can repeat ("hey, can you please tell me ...")
   for (let k = 0; k < 3; k++) { const t = s.replace(OPENERS, ''); if (t === s || !t.trim()) break; s = t; }
+  s = everydayPhrases(s, domain);
   // "top five", "bottom three", "ten companies": counts as numbers ("which one" stays words)
   const nw = Object.keys(NUMBER_WORDS).join('|');
   s = s.replace(new RegExp(`\\b(top|bottom|first|last|best|worst|highest|lowest|biggest|smallest|largest|leading|least|most)\\s+(${nw})\\b`, 'gi'), (_, a: string, b: string) => `${a} ${NUMBER_WORDS[b.toLowerCase()]}`)

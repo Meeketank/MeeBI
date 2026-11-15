@@ -10,7 +10,7 @@ import { SAMPLES, sampleOf, sampleKind, type SampleKind } from '../../io/samples
 import { TEMPLATES, TEMPLATE_GROUPS } from '../../engine/finance/templates';
 import { ADDONS } from '../../engine/finance/addonRegistry';
 import { useAddons, groupAvailable } from '../../store/addons';
-import { AddonsDialog } from '../finance/AddonsDialog';
+import { PluginManager } from '../labs/PluginManager';
 import { TEMPLATE_ICON } from '../finance/templateIcons';
 import { startFromTemplate } from '../finance/actions';
 
@@ -78,11 +78,11 @@ export function ToolkitGallery() {
         <button type="button" onClick={() => setAddons(true)}
           className="flex min-h-[96px] flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-slate-300 p-3 text-sm text-slate-600 hover:border-blue-400 hover:bg-blue-50 hover:text-blue-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/50">
           <Puzzle className="h-5 w-5 text-blue-600" />
-          <span className="font-medium">Add department toolkits</span>
+          <span className="font-medium">Add departments in Plug-ins</span>
           <span className="text-xs text-slate-500">{installed.length ? `${installed.length} of ${ADDONS.length} installed` : 'Treasury, HR, sales, marketing, operations, projects'}</span>
         </button>
       </div>
-      {addons && <AddonsDialog onClose={() => setAddons(false)} />}
+      {addons && <PluginManager onClose={() => setAddons(false)} />}
     </section>
   );
 }

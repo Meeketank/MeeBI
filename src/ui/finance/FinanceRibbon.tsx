@@ -2,7 +2,7 @@
 // settings and ready-made models.
 
 import type { ReactNode } from 'react';
-import { Target, SlidersHorizontal, Table2, GitBranch, Scale, Parentheses, BadgeDollarSign, Minus, Equal, Underline, Crosshair, Eraser, Repeat, CalendarRange, Library, Puzzle } from 'lucide-react';
+import { Target, SlidersHorizontal, Table2, GitBranch, Scale, Parentheses, BadgeDollarSign, Minus, Equal, Underline, Crosshair, Eraser, Repeat, CalendarRange, Library } from 'lucide-react';
 import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { Menu, MenuTrigger, type MenuItem } from '../common';
@@ -92,9 +92,6 @@ export function FinanceRibbon({ Group, Big }: { Group: GroupC; Big: BigC }) {
           {TEMPLATES.filter(t => t.group === 'treasury').map(t => <Big key={t.kind} icon={TEMPLATE_ICON[t.kind]} label={t.name} title={`${t.title}: ${t.about}`} onClick={() => { tryInsert(t.kind); }} />)}
         </Group>
       )}
-      <Group label="Add-ons">
-        <Big icon={<Puzzle className="h-4 w-4" />} label="Add-ons" title="Install toolkits for treasury, HR, sales, marketing, operations and projects. Only what you install is loaded." onClick={() => ui.open('addons')} />
-      </Group>
     </>
   );
 }

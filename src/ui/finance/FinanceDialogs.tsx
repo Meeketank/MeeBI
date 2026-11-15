@@ -14,7 +14,7 @@ import { parseDateString, serialToParts, todaySerial } from '../../engine/values
 import { parseSeries, type ConstraintOp, type SolverConstraint, type SolverSpec, type SolverOutcome } from '../../engine/finance/whatif';
 import { TEMPLATES, TEMPLATE_GROUPS, type TemplateKind, type TemplateOptions } from '../../engine/finance/templates';
 import { fiscalYear } from '../../engine/formula/functions-finance';
-import { AddonsDialog } from './AddonsDialog';
+import { PluginManager } from '../labs/PluginManager';
 import { useAddons, groupAvailable } from '../../store/addons';
 import type { AddonId } from '../../engine/finance/addonRegistry';
 import { solve, keepSolution, createDataTable, scenariosOf, saveScenario, deleteScenario, showScenario, scenarioSummarySheet, setIterative, setFiscalYear, insertTemplate, MONTHS, suggestInputs, cellLabel } from './actions';
@@ -29,7 +29,8 @@ export function FinanceDialogs() {
     case 'scenarios': return <ScenarioDialog onClose={close} />;
     case 'iterative': return <IterativeDialog onClose={close} />;
     case 'fiscalYear': return <FiscalYearDialog onClose={close} />;
-    case 'addons': return <AddonsDialog onClose={close} focus={(dialog.payload as { focus?: AddonId } | undefined)?.focus} />;
+    // departments are installed in the Plug-ins panel; an older "addons" link opens it there
+    case 'addons': return <PluginManager onClose={close} focus={(dialog.payload as { focus?: AddonId } | undefined)?.focus} />;
     case 'templates': return <TemplatesDialog onClose={close} initial={(dialog.payload as { kind?: TemplateKind } | undefined)?.kind} />;
     default: return null;
   }
@@ -349,7 +350,7 @@ function TemplatesDialog({ onClose, initial }: { onClose: () => void; initial?: 
           {list.map((t, i) => (
             <li key={t.kind}>{(i === 0 || list[i - 1].group !== t.group) && <div className={cx('mb-1 px-3 text-xs font-semibold uppercase tracking-wide text-slate-400', i > 0 && 'mt-3')}>{TEMPLATE_GROUPS.find(g => g.group === t.group)?.label}</div>}<button type="button" onClick={() => { setKind(t.kind); setErr(null); }} className={cx('w-full rounded-md px-3 py-2 text-left text-sm', kind === t.kind ? 'bg-blue-50 font-medium text-blue-800 ring-1 ring-blue-200' : 'text-slate-700 hover:bg-slate-50')}>{t.title}</button></li>
           ))}
-          <li className="pt-3"><button type="button" onClick={() => useUi.getState().open('addons')} className="w-full rounded-md px-3 py-2 text-left text-sm text-blue-700 hover:bg-blue-50">+ More toolkits (add-ons)…</button></li>
+          <li className="pt-3"><button type="button" onClick={() => useUi.getState().open('plugins')} className="w-full rounded-md px-3 py-2 text-left text-sm text-blue-700 hover:bg-blue-50">+ More departments in Plug-ins…</button></li>
         </ul>
         <div className="space-y-3">
           <p className="text-sm text-slate-600">{TEMPLATES.find(t => t.kind === kind)!.about} The sheet is built from live formulas with blank blue input cells. Type what you know here; anything left empty stays blank for you to fill in on the sheet.</p>

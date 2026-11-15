@@ -25,7 +25,7 @@ import { AnalysisAnswer, LackingNote, AnswerChart, ResultGrid, ProofBox } from '
 import { applyBuild, applyRename, summariseItems, type BuildResult } from '../../store/askBuild';
 import { offlineStatus, startOfflineSetup, watchOfflineSetup, percent, useOfflineAi } from '../../store/offlineAi';
 import { isDesktop } from '../../desktop';
-import { understand, runPlan, readerMissed, forget, changesData, MULTI_STEP, MAKE_ASK, type BrainStage } from '../../store/brain';
+import { understand, runPlan, readerMissed, forget, changesData, MULTI_STEP, MAKE_ASK, rememberRephrase, recallRephrased, type BrainStage } from '../../store/brain';
 import { describeStep } from '../../engine/brain/plan';
 
 /** What a build did, from its checked outcomes: never "made" for something that failed or was only attempted. */
@@ -49,8 +49,30 @@ interface Msg { id: number; question: string; reply: Reply | null; readAs?: stri
 /** A sentence that asks for something to be made, not just answered. */
 const MAKE = /^\s*(?:please\s+|can\s+you\s+|could\s+you\s+)?(?:make|create|build|add|insert|draw|put|plot|design|set\s+up|generate)\b|^\s*page\s*\d|\b(?:kpi\s+cards?|slicers?)\s*:|^\s*[-*•]?\s*(?:(?:clustered|stacked|100%)\s+)*(?:bar|column|line|area|pie|donut|(?:filled\s+)?map|table|matrix|scatter(?:\s+plot)?|combo|treemap|funnel|gauge|waterfall|ribbon|line\s+(?:and|&)\s+(?:clustered|stacked)\s+column)(?:\s+chart)?\s*:/i;
 
-/** The conversation, kept while the workbook stays open (closing Ask does not lose it). */
+/** The conversation, kept while the workbook stays open (closing Ask does not lose it), and saved on
+ * this device per workbook, so questions and answers are still there after the app is reopened. */
+const CHAT_KEY = 'meebi.ask.history.';
+const loadChat = (wbId: string): Msg[] => {
+  try { const v = JSON.parse(localStorage.getItem(CHAT_KEY + wbId) ?? 'null'); return Array.isArray(v) ? v.filter(m => m && typeof m.question === 'string') : []; } catch { return []; }
+};
 const useChat = create<{ wbId: string; msgs: Msg[] }>(() => ({ wbId: '', msgs: [] }));
+useChat.subscribe((st, prev) => {
+  if (!st.wbId || st.msgs === prev.msgs) return;
+  try {
+    // the newest answers first, and never more than about 400 KB on this device
+    let keep = st.msgs.slice(-40), text = JSON.stringify(keep);
+    while (text.length > 400_000 && keep.length > 1) { keep = keep.slice(Math.ceil(keep.length / 4)); text = JSON.stringify(keep); }
+    localStorage.setItem(CHAT_KEY + st.wbId, text);
+  } catch { /* private window or a full store: this visit only */ }
+});
+/** Brings back the saved conversation when a workbook is opened in Ask. */
+function restoreChat(wbId: string) {
+  const cur = useChat.getState();
+  if (cur.wbId === wbId) return;
+  const msgs = loadChat(wbId);
+  for (const m of msgs) if (m.id >= seq) seq = m.id + 1;
+  useChat.setState({ wbId, msgs });
+}
 const NONE: Msg[] = [];
 let seq = 1;
 /** The offline note is shown once a visit. */
@@ -76,6 +98,7 @@ export function AskDialog({ onClose, initial }: { onClose: () => void; initial?:
   const model = useStore(s => s.model);
   useStore(s => s.gen);
   const msgs = useChat(s => (s.wbId === wbId ? s.msgs : NONE));
+  useEffect(() => { restoreChat(wbId); }, [wbId]);
   const [q, setQ] = useState('');
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<BriefProgress | null>(null);
@@ -194,6 +217,13 @@ export function AskDialog({ onClose, initial }: { onClose: () => void; initial?:
     const { withBigAnswers } = await import('../../io/bigTables');
     // the page's charts are read inside the pass too, so their numbers come from DuckDB as well
     try { reply = await withBigAnswers(s.model, () => converse(asked, s.model, { page: pageSeen(), history })); } catch (e) { console.error(e); }
+    // a question of a shape the helper reworded before is reworded from memory, with no wait for the helper
+    if (!reply || reply.confidence < 0.5) {
+      const again = recallRephrased(asked);
+      if (again) {
+        try { const r2 = await withBigAnswers(s.model, () => converse(again, s.model, { page: pageSeen(), history })); if (r2 && (!reply || r2.confidence > reply.confidence)) reply = r2; } catch { /* the usual path below */ }
+      }
+    }
     if (reply && linked) reply = { ...reply, points: [linked, ...reply.points] };
     if (!reply && asked.split(/\s+/).length >= 4) {
       // a finished sentence the app could not read: the helper rewords it, seeing only the sentence and the sheet and column names
@@ -201,7 +231,8 @@ export function AskDialog({ onClose, initial }: { onClose: () => void; initial?:
       const lines = await askAssist(asked, outline, 5000);
       for (const line of lines ? lines.split('\n') : []) {
         try { reply = await withBigAnswers(s.model, () => converse(line, s.model, { page: pageSeen(), history })); } catch { reply = null; }
-        if (reply) break;
+        // learned: the next question said this way is answered from memory, without the helper
+        if (reply) { rememberRephrase(asked, line); break; }
       }
     }
     // the built-in reader missed it (no answer, a request with several steps, or an answer that left

@@ -1,3 +1,4 @@
+import { keepUseful } from '../../engine/visualCheck';
 import { useMemo, useState } from 'react';
 import { Lightbulb, TrendingUp, TrendingDown, Zap, Crown, PieChart, Link2, AlertTriangle, CalendarClock, Plus, Check, LayoutDashboard, BookOpen, BarChart3, Gauge, Percent, Clock, Target, ListOrdered } from 'lucide-react';
 import { useScheduled } from '../report/schedule';
@@ -27,7 +28,9 @@ export function addVisualsToReport(visuals: Visual[], newPageName?: string) {
   const s = useStore.getState();
   let rep = s.wb.reports.find(r => r.id === s.activeReportId) ?? s.wb.reports[0];
   if (!rep) rep = s.addReport();
-  const laid = packLayout(visuals.map(v => ({ ...v, id: newId('vz') })));
+  // a page of insights leaves out charts that say nothing (equal bars, one group, totals of codes)
+  const kept = newPageName ? keepUseful(s.model, visuals) : visuals;
+  const laid = packLayout((kept.length ? kept : visuals).map(v => ({ ...v, id: newId('vz') })));
   if (newPageName) {
     const page = { id: newId('pg'), name: newPageName, visuals: laid, filters: [] };
     s.updateReport(rep.id, r => ({ ...r, pages: [...r.pages, page] }), 'Add insights page');

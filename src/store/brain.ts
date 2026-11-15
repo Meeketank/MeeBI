@@ -18,6 +18,7 @@ import { offlineReady, offlinePlan } from './offlineAi';
 import { buildPlanPrompt, parsePlanReply, trimExtra, type PromptExtra } from '../engine/brain/prompt';
 import { verifyPlan, checkScore, feedbackFor, type PlanCheck } from '../engine/brain/verify';
 import seed from '../learning/ask-corpus.json';
+import { toRephrase, recallRephrase, mergeRephrase, type Rephrase } from '../engine/brain/rephrase';
 
 const st = () => useStore.getState();
 
@@ -74,6 +75,30 @@ export function remember(request: string, plan: BrainPlan, schema: BrainSchema, 
   writeJson(QUEUE, mergeEntries(readJson<LearnedEntry[]>(QUEUE, []), [e], 200));
   void flushQueue();
   return e;
+}
+
+// ── reworded questions ──────────────────────────────────────────────────────
+
+const REPHRASE = 'meebi.brain.rephrase';
+
+/** Keep a question with the rewording Ask answered, so the same kind of question needs no helper next time. */
+export function rememberRephrase(asked: string, reworded: string, schema: BrainSchema = schemaFromWorkbook()): void {
+  const e = toRephrase(asked, reworded, schema);
+  if (e) writeJson(REPHRASE, mergeRephrase(readJson<Rephrase[]>(REPHRASE, []), e));
+}
+
+/** The remembered rewording of a question on the open data, or null. */
+export function recallRephrased(asked: string, schema: BrainSchema = schemaFromWorkbook()): string | null {
+  const mem = readJson<Rephrase[]>(REPHRASE, []);
+  if (!Array.isArray(mem) || !mem.length) return null;
+  try { return recallRephrase(asked, schema, mem); } catch { return null; }
+}
+
+/** Forget a rewording that led to a wrong answer. */
+export function forgetRephrase(asked: string, schema: BrainSchema = schemaFromWorkbook()): void {
+  const e = toRephrase(asked, `${asked} x`, schema);
+  if (!e) return;
+  writeJson(REPHRASE, readJson<Rephrase[]>(REPHRASE, []).filter(m => !(m.pattern === e.pattern && m.slots.join() === e.slots.join())));
 }
 
 /** Forget a learned plan that turned out wrong (it is not used again on this device). */

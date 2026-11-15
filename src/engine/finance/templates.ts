@@ -876,7 +876,7 @@ export function buildTemplate(kind: TemplateKind, o: TemplateOptions = {}, name?
     default: {
       // an add-on's sheet: its code registers the builder once the add-on is installed and loaded
       const build = addonBuilder(kind);
-      if (!build) throw new Error(`${def.title} comes with the ${addonForGroup(def.group)?.name ?? def.group} add-on. Install it from Add-ons first.`);
+      if (!build) { const a = addonForGroup(def.group); throw new Error(`${def.title} comes with the ${a?.name ?? def.group} add-on (${a?.plugin ?? def.group}). Install it from Plug-ins first.`); }
       return build(o as Record<string, unknown>, name ?? def.name);
     }
   }

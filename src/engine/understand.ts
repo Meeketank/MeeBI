@@ -171,8 +171,55 @@ export function grainOf(sorted: number[]): TimeSeriesShape['grain'] {
 const ID_NAME = /(^|[\s_\-./(])(id|ids|code|no|nos|num|number|key|sku|uuid|guid|ref|reference|zip|pin|pincode|postcode|phone|mobile|tel|email|e-?mail|url|link|aadhaar|pan|gstin|ifsc|account\s*no)\.?\)?$|^(id|sr|s\.?no|sl|#)$/i;
 const ID_INSIDE = /\b(id|code|uuid|guid|sku|phone|mobile|email)\b|[a-z](ID|Id|No|Code|Number|Num|Key)$/;
 
-/** A heading that names an identifier (Employee Id, Order No, Phone…): never something to add up. */
-export function isIdName(name: string): boolean { const n = name.trim(); return ID_NAME.test(n) || ID_INSIDE.test(n); }
+/**
+ * Product, trade and registry codes named by their short forms or jargon: SKU, UPC, EAN, GTIN, ISBN, ASIN,
+ * MPN, HS / HSN / HTS / HSC tariff codes, ECCN, catalog / part / model / serial numbers, barcodes, IMEI, VIN,
+ * IBAN, SWIFT, DUNS, NPI, SSN, licence / policy / claim / ticket numbers. A number in such a column is a label.
+ */
+export const CODE_WORDS = /\b(?:sku|skus|upc|upcs|ean|ean13|ean8|gtin|gtin\d+|isbn|issn|asin|mpn|hsn|hts|hsc|hs\s*code|tariff|eccn|barcode|bar\s*code|qr\s*code|imei|vin|iban|swift|bic|duns|npi|ssn|ein|tin|vat\s*(?:no|number|id)|cas\s*(?:no|number)|nsn|niin|ndc|catalog(?:ue)?\s*(?:#|no|num|number|code|id)?|cat\s*(?:#|no)|part\s*(?:#|no|num|number|code)|model\s*(?:#|no|num|number|code)|serial(?:\s*(?:#|no|num|number))?|style\s*(?:#|no|number|code)|article\s*(?:#|no|number|code)|item\s*(?:#|no|num|number|code)|product\s*(?:#|no|num|number|code)|lot\s*(?:#|no|number)|batch\s*(?:#|no|number)|po\s*(?:#|no|number)|invoice\s*(?:#|no|number)|order\s*(?:#|no|number)|ticket\s*(?:#|no|number)|case\s*(?:#|no|number)|claim\s*(?:#|no|number)|policy\s*(?:#|no|number)|licen[cs]e\s*(?:#|no|number|plate)|registration\s*(?:#|no|number)|plate\s*(?:#|no|number)|account\s*(?:#|no|number)|routing\s*(?:#|no|number)|sort\s*code|postal\s*code|zip\s*code|area\s*code|phone\s*(?:#|no|number)|fax)(?![a-z0-9])/i;
+/** "Number of orders", "No. of items", "Total number": a count, not a code. */
+const COUNT_PHRASE = /\b(?:number|no\.?|num|count|total|qty|quantity)\s+of\b|\btotal\s+(?:number|count)\b|^(?:number|count)$/i;
+
+/** A heading that names an identifier (Employee Id, Order No, Phone, SKU, UPC-EAN, HSC-Tariff Number…): never something to add up. */
+export function isIdName(name: string): boolean {
+  const n = name.trim();
+  if (COUNT_PHRASE.test(words(n))) return false;
+  return ID_NAME.test(n) || ID_INSIDE.test(n) || CODE_WORDS.test(words(n));
+}
+
+/**
+ * A column whose numbers are labels rather than amounts: an identifier heading (above), or values
+ * shaped like codes whatever the heading says: whole numbers of 8 digits or more that nearly all have
+ * the same length (barcodes, tariff codes, phone numbers), or digits mixed with letter-suffixed codes
+ * ("39748", "39748R"). Adding such numbers up, or averaging them, means nothing.
+ */
+export function isIdentifierColumn(header: string, values: readonly Value[]): boolean {
+  const n = words(header);
+  if (COUNT_PHRASE.test(n)) return false;
+  // a product, barcode or trade code named outright (UPC, EAN, HS tariff, SKU) is a code whatever else the heading says
+  if (CODE_WORDS.test(n) && !/\b(?:price|cost|amount|amt|qty|quantity|count)\b/i.test(n)) return true;
+  if (/\b(amount|amt|qty|quantity|count|total|price|cost|sales|revenue|value|weight|width|height|length|depth|size|volume|wattage|watts?|amps?|amperage|voltage|volts?|rpm|speed|torque|capacity|rate|score|age|days|hours)\b/i.test(n)) return false;
+  if (isIdName(header)) return true;
+  let nums = 0, ints = 0, codes = 0, filled = 0;
+  const lens = new Map<number, number>();
+  const seen = new Set<string>();
+  for (let i = 0; i < values.length && filled < 2000; i++) {
+    const v = values[i];
+    if (v === null || v === '' || v === undefined) continue;
+    filled++;
+    if (typeof v === 'number') {
+      nums++;
+      if (Number.isInteger(v)) { ints++; const l = String(Math.abs(v)).length; lens.set(l, (lens.get(l) ?? 0) + 1); }
+      seen.add(String(v));
+    } else if (typeof v === 'string' && /^[A-Z]{0,4}-?\d{4,}[A-Z]{0,3}$/i.test(v.trim())) { codes++; seen.add(v.trim()); }
+  }
+  if (filled < 5) return false;
+  // digits with a few letter-suffixed codes among them: catalog style codes
+  if (codes > 0 && nums + codes >= filled * 0.95 && codes <= filled * 0.5 && seen.size >= filled * 0.3) return true;
+  if (nums < filled * 0.9 || ints < nums) return false;
+  const [len, cnt] = [...lens.entries()].sort((a, b) => b[1] - a[1])[0] ?? [0, 0];
+  return len >= 8 && cnt >= ints * 0.8 && seen.size >= filled * 0.3;
+}
 const MONEY = /\b(?:mrr|arr|acv|tcv|aov|ltv|clv|arpu|arpa|cogs|opex|capex|ebitda)\b|revenue|sales|amount|amt|price|cost|profit|income|spend|payable|receivable|balance|salary|fee|fees|budget|gmv|margin|value|ctc|pay|wage|invoice|billing|bill\b|turnover|expense|tax|discount amount|net|gross|₹|\$|€|£|inr|usd|eur/i;
 const DURATION = /aging|ageing|\bage\b|days|day count|duration|tenure|experience|\byrs?\b|\byears\b|\bmonths\b|\bweeks\b|elapsed|remaining|lead\s*time|tat|turn\s*around|delay|overdue|hours|hrs|minutes|mins|time to|cycle time|wait/i;
 const RATE = /rate|price|per\b|unit cost|unit price|avg|average|mean|ratio|score|rating|grade point|gpa|points|goals|likes|views|followers|popularity|stars|runtime|percent|pct|%|index|temperature|temp\b|speed|weight|height|size|latitude|longitude|lat\b|lng\b|long\b/i;
@@ -282,6 +329,12 @@ export function profileColumn(name: string, index: number, type: ColType, col: V
     if (!(type === 'number' && !unique && distinct < 50 && distinct < filled * 0.8)) return say('id', 'an identifier, used to count but never added up');
     // a code that repeats (Customer ID on each order, Store No): something to group by and count, never to add up
     if (type === 'number' && allInts && !/amount|qty|count|total/i.test(n)) return say(distinct <= 30 ? 'category' : 'entity', `a code with ${distinct} different values, used to group and count, never added up`, { useful: distinct <= 30 ? 20 : 10 });
+  }
+  // product and trade codes (SKU, UPC/EAN, HS tariff, catalog numbers) or numbers shaped like codes:
+  // labels, whatever the heading or the shape of the values; never totalled or averaged
+  if (type === 'number' && isIdentifierColumn(name, col)) {
+    if (unique || distinct > 30) return say('id', 'a code (product, barcode or tariff number), used to count and look up, never added up');
+    return say('category', `a code with ${distinct} different values, used to group and count, never added up`, { useful: 15 });
   }
 
   if (type === 'date') {

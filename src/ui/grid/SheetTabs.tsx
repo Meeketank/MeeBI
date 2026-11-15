@@ -30,18 +30,34 @@ type Getter = (r: number, c: number) => ReturnType<ReturnType<typeof useStore.ge
 /** Selections up to this many cells are added up at once; bigger ones in the background. */
 const SYNC_CELLS = 150_000;
 
+/** The last column any row of the sheet holds a value in (worked out once per change of the rows). */
+const usedColCache = new WeakMap<object, number>();
+function lastUsedCol(sheet: Sheet_): number {
+  const rows = sheet.rows as unknown as (unknown[] | undefined)[];
+  const hit = usedColCache.get(rows);
+  if (hit !== undefined) return hit;
+  let last = 0;
+  for (let r = 0; r < rows.length; r++) { const row = rows[r]; if (row && row.length - 1 > last) last = row.length - 1; }
+  usedColCache.set(rows, last);
+  return last;
+}
+
 function statsScanner(sheet: Sheet_, r1: number, r2: number, c1: number, c2: number, get: Getter) {
   const numArr: number[] = [];
   const valArr: (string | number | boolean)[] = [];
   const lastR = Math.min(r2, sheet.rows.length - 1);
+  // "All" (the whole sheet) reaches column XFD: only the columns that hold anything are read
+  c2 = Math.min(c2, Math.max(c1, lastUsedCol(sheet)));
+  // with many columns, the time is checked on every row so one step never holds the screen
   const hidden = filterHiddenRows(sheet, get);
   let nf: string | undefined, nfLooked = 0, r = r1;
+  const wide = c2 - c1 >= 64;
   return {
     get done() { return r > lastR; },
     /** scans rows until the deadline (or to the end) */
     run(deadline = Infinity) {
       for (; r <= lastR; r++) {
-        if ((r & 255) === 0 && performance.now() > deadline) return;
+        if ((wide || (r & 255) === 0) && performance.now() > deadline) return;
         if (hidden.has(r) || sheet.hiddenRows[r]) continue;
         for (let c = c1; c <= c2; c++) {
           const v = get(r, c);
@@ -473,8 +489,9 @@ function StatusBar() {
     }
 
     const lastR = Math.min(r2, sheet.rows.length - 1);
+    const lastC = Math.min(c2, Math.max(c1, lastUsedCol(sheet)));
     // a big selection (Ctrl+A on a long sheet) is added up in the background, so the keys stay quick
-    if ((lastR - r1 + 1) * (c2 - c1 + 1) > SYNC_CELLS) return 'later';
+    if ((lastR - r1 + 1) * (lastC - c1 + 1) > SYNC_CELLS) return 'later';
     return collectStats(sheet, r1, r2, c1, c2, (r, c) => engine.getValue(sheet.id, r, c), needSet);
   }, [sel, sheet, table, engine, gen, selectionScope, bigSel, needSet]);
   const [lateStats, setLateStats] = useState<{ key: unknown; stats: ComputedStatValues | null } | null>(null);
