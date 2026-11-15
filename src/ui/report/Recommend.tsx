@@ -5,7 +5,7 @@ import { useStore } from '../../store/store';
 import { Modal, Btn, EmptyState, TextInput, cx } from '../common';
 import { recommendDashboards, analyzeModel, planFromDescription, NEW_MEASURE, type DashboardPlan } from '../../engine/recommend';
 import { answer } from '../../engine/nlq';
-import type { Visual, FieldRef } from '../../engine/types';
+import type { Visual, FieldRef, Measure, ReportPage } from '../../engine/types';
 import { newId } from '../../engine/address';
 import { VisualBody } from './VisualBody';
 import { showMe, type Suggestion } from '../../engine/showMe';
@@ -81,6 +81,54 @@ export function applyPlan(plan: DashboardPlan, opts: { navigate?: boolean } = {}
   useStore.getState().updateReport(rep.id, r => ({ ...r, pages: replaceEmpty ? r.pages.map(p => (p.id === cur.id ? { ...page, id: p.id } : p)) : [...r.pages, page] }), `Add "${plan.title}" dashboard`);
   if (opts.navigate !== false) useStore.setState({ view: 'report', activeReportId: rep.id, activePageId: pageId, selectedVisualId: undefined, crossFilter: undefined });
   return pageId;
+}
+
+/**
+ * Adds many dashboards as pages in two undo steps, without blocking the page: the measures they
+ * need in one change, then each page's charts checked between frames (a few milliseconds at a
+ * time), then every page at once. One change to the report instead of one per page means the
+ * open report draws once, not forty times. Returns the new pages' ids.
+ */
+export async function applyPlansGently(plans: DashboardPlan[], yieldNow: (done: number, label: string) => Promise<void>): Promise<{ id: string; title: string }[]> {
+  if (!plans.length) return [];
+  const s = useStore.getState();
+  const fact = (p: DashboardPlan) => s.wb.tables.find(t => p.visuals.some(v => v.values.some(f => f.table === t.id) || v.category.some(f => f.table === t.id)));
+  const ids = new Map<string, string>();
+  const fresh: Measure[] = [];
+  for (const p of plans) for (const m of p.measures) {
+    if (ids.has(m.key)) continue;
+    const existing = [...s.wb.measures, ...fresh].find(x => x.name.toLowerCase() === m.name.toLowerCase());
+    if (existing) { ids.set(m.key, existing.id); continue; }
+    const made: Measure = { id: newId('ms'), name: m.name, formula: m.formula, format: m.format, tableId: (fact(p) ?? s.wb.tables[0]).id };
+    fresh.push(made); ids.set(m.key, made.id);
+  }
+  if (fresh.length) s.commit(`Add ${fresh.length} measure${fresh.length > 1 ? 's' : ''} for the dashboards`, wb => ({ ...wb, measures: [...wb.measures, ...fresh] }));
+  const fix = (f: FieldRef): FieldRef => (f.measure?.startsWith(NEW_MEASURE) ? { ...f, measure: ids.get(f.measure.slice(NEW_MEASURE.length)) } : f);
+  const pages: ReportPage[] = [];
+  let at = performance.now();
+  for (let i = 0; i < plans.length; i++) {
+    const plan = plans[i];
+    await yieldNow(i / plans.length, `Checking the charts of "${plan.title}"`);
+    at = performance.now();
+    const all: Visual[] = plan.visuals.map(v => ({ ...v, id: newId('vz'), values: v.values.map(fix), secondary: v.secondary?.map(fix), category: v.category.map(fix), series: v.series && fix(v.series) }));
+    const kept: Visual[] = [];
+    for (const v of all) {
+      kept.push(...keepUseful(useStore.getState().model, [v]));
+      // a slow chart check gives the page a frame before the next one
+      if (performance.now() - at > 30) { await yieldNow(i / plans.length, `Checking the charts of "${plan.title}"`); at = performance.now(); }
+    }
+    pages.push({ id: newId('pg'), name: plan.title, visuals: kept.length ? kept : all, filters: [] });
+  }
+  const st = useStore.getState();
+  let rep = st.wb.reports.find(r => r.id === st.activeReportId) ?? st.wb.reports[0];
+  if (!rep) rep = st.addReport();
+  const taken = new Set(rep.pages.map(p => p.name.trim().toLowerCase()));
+  for (const p of pages) { let name = p.name, k = 2; while (taken.has(name.trim().toLowerCase())) name = `${p.name} ${k++}`; taken.add(name.trim().toLowerCase()); p.name = name; }
+  // a brand-new report's single empty page is replaced by the first dashboard
+  const empty = rep.pages.length === 1 && !rep.pages[0].visuals.length ? rep.pages[0] : null;
+  if (empty) pages[0] = { ...pages[0], id: empty.id };
+  useStore.getState().updateReport(rep.id, r => ({ ...r, pages: empty ? pages : [...r.pages, ...pages] }), `Add ${pages.length} dashboard page${pages.length > 1 ? 's' : ''}`);
+  return pages.map(p => ({ id: p.id, title: p.name }));
 }
 
 export function RecommendDialog({ onClose }: { onClose: () => void }) {

@@ -4,6 +4,8 @@ import { toCanvas, toSvg, getFontEmbedCSS } from 'html-to-image';
 import { Chart } from 'chart.js';
 import { buildPdf, type PdfImage } from '../../io/pdf';
 import { downloadBlob } from '../../io/exporter';
+import { renderAllVisuals } from './onScreen';
+import { whenIdle } from './schedule';
 
 type Opts = Parameters<typeof toCanvas>[1];
 
@@ -35,7 +37,13 @@ export async function settle(ms = 120) {
 export async function withoutAnimation<T>(fn: () => Promise<T>): Promise<T> {
   const prev = Chart.defaults.animation;
   Chart.defaults.animation = false;
-  try { return await fn(); } finally { Chart.defaults.animation = prev; }
+  // visuals off screen are drawn only when seen: draw them all for the picture, and wait for their numbers
+  renderAllVisuals(true);
+  try {
+    await settle(0);
+    await whenIdle();
+    return await fn();
+  } finally { Chart.defaults.animation = prev; renderAllVisuals(false); }
 }
 
 export async function captureCanvas(node: HTMLElement): Promise<HTMLCanvasElement> {

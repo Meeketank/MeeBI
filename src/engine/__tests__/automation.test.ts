@@ -61,7 +61,7 @@ describe('Data Doctor + recipes', () => {
     expect(useStore.getState().wb.pivots.length).toBeGreaterThan(0);
   });
 
-  it('autopilot analyzes each sheet into 2 individual reports + 1 consolidated report without creating random datasheets', async () => {
+  it('autopilot gives each unlinked data sheet a page plus 1 consolidated page, without creating random datasheets', async () => {
     const { autopilot } = await import('../../ui/insights/Automation');
     let wb = createWorkbook('MultiSheetTest');
     const sh1 = createSheet('Orders', [
@@ -99,20 +99,13 @@ describe('Data Doctor + recipes', () => {
     // Check that original tables were NOT marked with readAs
     expect(afterWb.tables.every(t => !t.readAs)).toBe(true);
 
-    // Check reports: each sheet gets individual reports, dedicated Regional Analytics if region/geo exists, plus 1 consolidated analytics report
+    // Check reports: Autopilot reads the workbook first, so two unlinked data sheets get one page
+    // each plus one consolidated page (no longer four pages per sheet)
     const rep = afterWb.reports[0];
     expect(rep).toBeDefined();
-    expect(rep.pages.length).toBe(7);
-
     const pageTitles = rep.pages.map(p => p.name);
-    // Individual reports for Orders (including Regional Analytics)
-    expect(pageTitles.filter(t => t.startsWith('Orders:'))).toHaveLength(3);
-    expect(pageTitles).toContain('Orders: Regional Analytics');
-    // Individual reports for Customers (including Regional Analytics)
-    expect(pageTitles.filter(t => t.startsWith('Customers:'))).toHaveLength(3);
-    expect(pageTitles).toContain('Customers: Regional Analytics');
-    // Consolidated report
-    expect(pageTitles).toContain('Consolidated Analytics');
+    expect(pageTitles).toEqual(['Orders: overview', 'Customers: overview', 'Consolidated Analytics']);
+    expect(rep.pages.every(p => p.visuals.length > 0)).toBe(true);
   }, 30000);
 
   it('runAutoSheet analyzes sheet into 2 individual reports without creating random datasheets', async () => {
