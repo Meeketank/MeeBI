@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { AutopilotAskDialog } from '../insights/AutopilotPanel';
 import { PluginManager } from '../labs/PluginManager';
 import type { AddonId } from '../../engine/finance/addonRegistry';
 import { Plus, Trash2, Play, Circle, Square, Keyboard } from 'lucide-react';
@@ -81,6 +82,7 @@ function DialogSwitch() {
     case 'explain': return <ExplainDialog onClose={close} />;
     case 'print': return <PrintPreviewDialog onClose={close} />;
     case 'recommend': return <RecommendDialog onClose={close} />;
+    case 'autopilot': return <AutopilotAskDialog onClose={close} sheetIds={(dialog.payload as { sheetIds?: string[] } | undefined)?.sheetIds} />;
     case 'insights': return <InsightsDialog onClose={close} />;
     case 'doctor': return <DoctorDialog onClose={close} />;
     case 'autoSheet': return <AutoSheetDialog onClose={close} />;

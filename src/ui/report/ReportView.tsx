@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { OnScreen } from './onScreen';
 import { createPortal } from 'react-dom';
 import { guardCsvRows, csvMode } from '../../security/csvSafety';
 import { openExternal } from '../../security/links';
@@ -1204,7 +1205,7 @@ function VisualFrame({
         )}
       </div>
       <div className="min-h-0 flex-1 pb-1" onMouseDown={e => { if (presenting) e.stopPropagation(); }}>
-        <VisualBody key={drawKey} visual={shown} filters={filters} cross={cross} onCross={onCross} showTable={tableView} onPointMenu={onPointMenu} onHoverPoint={tipPage ? onHoverPoint : undefined} highlight={highlight} />
+        <OnScreen><VisualBody key={drawKey} visual={shown} filters={filters} cross={cross} onCross={onCross} showTable={tableView} onPointMenu={onPointMenu} onHoverPoint={tipPage ? onHoverPoint : undefined} highlight={highlight} /></OnScreen>
       </div>
       {play.bar}
       {visualMenu && <ContextMenu x={visualMenu.x} y={visualMenu.y} onClose={() => setVisualMenu(null)} items={visualMenuItems} />}

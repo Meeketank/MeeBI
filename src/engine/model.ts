@@ -54,6 +54,9 @@ export const sheetRowOf = (ds: Dataset, i: number) => ds.table.headerRow + 1 + (
 /** Category keys per dataset (a dataset is rebuilt whenever its data changes, which drops these). */
 const keyCache = new WeakMap<Dataset, Map<string, { codes: Int32Array; keys: CatKey[]; rowKeys: CatKey[] }>>();
 
+/** Relationship key codes per lookup dataset (see Model.linkCodes). */
+const linkCache = new WeakMap<Dataset, Map<string, { to: Int32Array; from: Int32Array; n: number; fromDs: Dataset }>>();
+
 /** Measures that are a plain aggregate of one column (keyed by the measure object, which changes when edited). */
 const simpleCache = new WeakMap<Measure, FieldRef | null>();
 
@@ -542,6 +545,41 @@ export class Model {
   }
 
   /** Compute a row mask per table for a set of filters, with relationship propagation. */
+  /**
+   * The two key columns of a relationship as numbers: `to[i]` is the code of the lookup table's
+   * row i and `from[i]` the code of the data table's row i (-1 when no lookup row has that key).
+   * Built once per data version, so passing a filter along a relationship compares numbers, not
+   * text: filtering a 16-sheet workbook of related tables no longer freezes the page.
+   */
+  private linkCodes(rel: Relationship): { to: Int32Array; from: Int32Array; n: number } | null {
+    const to = this.column(rel.toTable, rel.toColumn), from = this.column(rel.fromTable, rel.fromColumn);
+    if (!to || !from) return null;
+    let perTo = linkCache.get(to.ds);
+    if (!perTo) { perTo = new Map(); linkCache.set(to.ds, perTo); }
+    const k = to.idx + '|' + rel.fromTable + '|' + from.idx;
+    const hit = perTo.get(k);
+    if (hit && hit.fromDs === from.ds) return hit;
+    const byKey = new Map<string, number>(), byRaw = new Map<unknown, number>();
+    const code = (v: Value, add: boolean) => {
+      const raw = isError(v) ? 'e:' + v.code : v;
+      let c = byRaw.get(raw);
+      if (c !== undefined) return c;
+      const key = keyOf(v, 'text').key;
+      c = byKey.get(key);
+      if (c === undefined) { if (!add) return -1; c = byKey.size; byKey.set(key, c); }
+      byRaw.set(raw, c);
+      return c;
+    };
+    const tcol = to.ds.cols[to.idx], fcol = from.ds.cols[from.idx];
+    const toCodes = new Int32Array(tcol.length);
+    for (let i = 0; i < tcol.length; i++) toCodes[i] = code(tcol[i], true);
+    const fromCodes = new Int32Array(fcol.length);
+    for (let i = 0; i < fcol.length; i++) fromCodes[i] = code(fcol[i], false);
+    const out = { to: toCodes, from: fromCodes, n: byKey.size, fromDs: from.ds };
+    perTo.set(k, out);
+    return out;
+  }
+
   masks(filters: VisualFilter[]): Map<string, Mask> {
     const secure = this.roleFilters();
     if (secure.length) filters = [...secure, ...filters];
@@ -590,30 +628,27 @@ export class Model {
       for (const rel of rels) {
         if (both.has(rel.id) && constrained.has(rel.fromTable)) {
           // CROSSFILTER(…, BOTH): the many side filters the one side too
-          const to = this.column(rel.toTable, rel.toColumn);
-          const from = this.column(rel.fromTable, rel.fromColumn);
-          if (to && from) {
-            const fm = get(rel.fromTable), allowed = new Set<string>();
-            from.ds.cols[from.idx].forEach((v, i) => { if (fm[i]) allowed.add(keyOf(v, 'text').key); });
+          const link = this.linkCodes(rel);
+          if (link) {
+            const fm = get(rel.fromTable), allowed = new Uint8Array(link.n);
+            for (let i = 0; i < fm.length; i++) if (fm[i] && link.from[i] >= 0) allowed[link.from[i]] = 1;
             const tm = get(rel.toTable);
             let any = false;
-            to.ds.cols[to.idx].forEach((v, i) => { if (tm[i] && !allowed.has(keyOf(v, 'text').key)) { tm[i] = 0; any = true; } });
+            for (let i = 0; i < tm.length; i++) if (tm[i] && !allowed[link.to[i]]) { tm[i] = 0; any = true; }
             if (!constrained.has(rel.toTable)) { constrained.add(rel.toTable); changed = true; }
             if (any) changed = true;
           }
         }
         if (!constrained.has(rel.toTable)) continue;
-        const to = this.column(rel.toTable, rel.toColumn);
-        const from = this.column(rel.fromTable, rel.fromColumn);
-        if (!to || !from) continue;
+        const link = this.linkCodes(rel);
+        if (!link) continue;
         const tm = get(rel.toTable);
-        const allowed = new Set<string>();
-        const tcol = to.ds.cols[to.idx];
-        for (let i = 0; i < tcol.length; i++) if (tm[i]) allowed.add(keyOf(tcol[i], 'text').key);
+        const allowed = new Uint8Array(link.n);
+        for (let i = 0; i < tm.length; i++) if (tm[i]) allowed[link.to[i]] = 1;
         const fm = get(rel.fromTable);
-        const fcol = from.ds.cols[from.idx];
+        const fcodes = link.from;
         let any = false;
-        for (let i = 0; i < fm.length; i++) if (fm[i] && !allowed.has(keyOf(fcol[i], 'text').key)) { fm[i] = 0; any = true; }
+        for (let i = 0; i < fm.length; i++) if (fm[i] && (fcodes[i] < 0 || !allowed[fcodes[i]])) { fm[i] = 0; any = true; }
         if (!constrained.has(rel.fromTable)) { constrained.add(rel.fromTable); changed = true; }
         if (any) changed = true;
       }
@@ -1030,6 +1065,21 @@ export class Model {
       return evaluate({ k: 'call', name, args }, this.measureCtx(filters, depth + 1, undefined, caller), registry);
     }
     switch (name) {
+      case 'COUNTROWS': {
+        // COUNTROWS(Table): count the visible rows straight from the filter mask, without copying
+        // every row and column of the table into a table value first ("% Express" per group)
+        const a0 = args[0];
+        if (args.length !== 1 || !a0 || (a0.k === 'name' && this.measureByName(a0.v))) return undefined;
+        const t = this.resolveTableRef(a0);
+        if (!t || t.big) return undefined;
+        const ds = this.dataset(t.id);
+        if (!ds) return undefined;
+        const mask = this.masksFor(filters).get(t.id);
+        if (!mask) return ds.rowCount;
+        let n = 0;
+        for (let i = 0; i < ds.rowCount; i++) if (mask[i]) n++;
+        return n;
+      }
       case 'FILTER': {
         if (args.length !== 2) return undefined;
         const t = this.tableArg(args[0], caller);

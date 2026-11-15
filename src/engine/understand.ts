@@ -479,9 +479,24 @@ export function amountRank(name: string): number {
 const KIND_RANK: Record<NumberKind, number> = { money: 6, quantity: 4, duration: 5, rate: 3, percent: 3, score: 2, number: 1, year: 0 };
 
 /** Profile one table of the data model. `now` is the date serial used for "overdue" (defaults to today). */
+/** One table's profile, kept per dataset (rebuilt when its data changes), so a workbook of many sheets can be profiled one sheet at a time. */
+const tableCache = new WeakMap<object, { t: Table; sheetName?: string; big: number; out: TableProfile | null }>();
+
 export function profileTable(model: Model, t: Table, now?: number): TableProfile | null {
   const ds = model.dataset(t.id);
   if (!ds) return null;
+  if (now === undefined) {
+    const sheetName = model.wb.sheets.find(s => s.id === t.sheetId)?.name, big = bigTotalsVersion();
+    const hit = tableCache.get(ds);
+    if (hit && hit.t === t && hit.sheetName === sheetName && hit.big === big) return hit.out;
+    const out = profileTableNow(model, t, ds);
+    tableCache.set(ds, { t, sheetName, big, out });
+    return out;
+  }
+  return profileTableNow(model, t, ds, now);
+}
+
+function profileTableNow(model: Model, t: Table, ds: NonNullable<ReturnType<Model['dataset']>>, now?: number): TableProfile | null {
   const today = now ?? Math.floor((Date.now() - Date.UTC(1899, 11, 30)) / 86400000);
   // a big table: every row's totals from DuckDB, once they are known (io/bigStats)
   const exact = bigTotals(t);
