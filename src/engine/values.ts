@@ -128,8 +128,13 @@ export function compareValues(a: Scalar, b: Scalar): number {
   if (typeof a === 'number' && typeof b === 'number') return a === b ? 0 : a < b ? -1 : 1;
   if (typeof a === 'boolean' && typeof b === 'boolean') return a === b ? 0 : a ? 1 : -1;
   const sa = String(a).toLowerCase(), sb = String(b).toLowerCase();
-  return sa === sb ? 0 : sa < sb ? -1 : 1;
+  if (sa === sb) return 0;
+  // accented letters sort with their base letter, as in Excel (São Paulo before Shanghai); still not equal
+  // eslint-disable-next-line no-control-regex
+  if (/[^\u0000-\u007f]/.test(sa) || /[^\u0000-\u007f]/.test(sb)) { const k = COLLATE.compare(sa, sb); if (k) return k; }
+  return sa < sb ? -1 : 1;
 }
+const COLLATE = new Intl.Collator('en', { sensitivity: 'accent' });
 
 // ── Parsing typed input ─────────────────────────────────────────────────────
 

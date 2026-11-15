@@ -86,7 +86,8 @@ export function parseCondFormats(sheetXml: string, dxfs: CellStyle[]): CondForma
         const tag = /<iconSet\b[^>]*>/.exec(body)?.[0] ?? '';
         const set = ICONS_IN[attr(tag, 'iconSet') ?? '3TrafficLights1'] ?? 'traffic3';
         make = range => ({ id: newId('cf'), kind: 'icons', range, set, reverse: attr(tag, 'reverse') === '1' || undefined });
-      } else if (type === 'expression' && formulas[0]) {
+      } else if ((type === 'expression' || type === 'timePeriod') && formulas[0]) {
+        // a "dates occurring" rule (yesterday, last 7 days…) carries the formula Excel uses for it
         // "Use a formula": written for the first range's top-left cell; each further range gets it shifted to its own corner
         const f = '=' + fromFileFormula(unxml(formulas[0]).trim());
         const first = ranges[0];
@@ -374,8 +375,11 @@ export function cfRuleOut(cf: CondFormat, priority: number): Record<string, unkn
     case 'top10': case 'bottom10': case 'top10pct': case 'bottom10pct':
       return { type: 'top10', priority, rank: Math.max(1, parseInt(cf.value) || 10), percent: op.endsWith('pct'), bottom: op.startsWith('bottom'), style };
     case 'aboveAvg': case 'belowAvg': return { type: 'aboveAverage', priority, aboveAverage: op === 'aboveAvg', style };
-    case 'duplicate': return { type: 'duplicateValues', priority, style };
-    case 'unique': return { type: 'uniqueValues', priority, style };
+    // ExcelJS drops duplicateValues/uniqueValues rules, so they are written as the formula Excel would use
+    case 'duplicate': case 'unique': {
+      const abs = rangeToA1(cf.range).replace(/([A-Z]+)(\d+)/g, '$$$1$$$2');
+      return { type: 'expression', priority, style, formulae: [`AND(${tl}<>"",COUNTIF(${abs},${tl})${op === 'duplicate' ? '>1' : '=1'})`] };
+    }
     default: return null;
   }
 }

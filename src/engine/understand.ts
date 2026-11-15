@@ -268,8 +268,14 @@ export function naturalCompare(a: string, b: string): number {
     const pb = b.toLowerCase().replace(/[<>≤≥=+]|\b(under|below|over|above|more than|less than|upto|up to)\b/g, '').replace(/[\d.,\s\-–to]+.*$/, '').trim();
     if (pa === pb && ra !== rb) return ra - rb;
   }
-  return a.toLowerCase() < b.toLowerCase() ? -1 : a.toLowerCase() > b.toLowerCase() ? 1 : 0;
+  const la = a.toLowerCase(), lb = b.toLowerCase();
+  if (la === lb) return 0;
+  // accented letters sort with their base letter, as in Excel (São Paulo before Shanghai)
+  // eslint-disable-next-line no-control-regex
+  if (/[^\u0000-\u007f]/.test(la) || /[^\u0000-\u007f]/.test(lb)) { const k = ACCENT_COLLATE.compare(la, lb); if (k) return k; }
+  return la < lb ? -1 : 1;
 }
+const ACCENT_COLLATE = new Intl.Collator('en', { sensitivity: 'accent' });
 
 /**
  * Profile one column of values (see ColumnProfile). For a big table `exact` holds the totals of

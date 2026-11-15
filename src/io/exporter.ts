@@ -258,9 +258,28 @@ export async function exportXlsx(wb: Workbook, engine: CalcEngine, opts: ExportO
       const es = excelStyle(getStyle(sheet, r, c) ?? st);
       if (es) ws.getCell(r + 1, c + 1).style = es as never;
     }
-    for (const m of sheet.merges) {
-      if (!inExcel(m.r2, m.c2)) continue;
-      try { ws.mergeCells(m.r1 + 1, m.c1 + 1, m.r2 + 1, m.c2 + 1); } catch { /* overlapping merges are skipped */ }
+    // ExcelJS checks each new merge against every earlier one (50,000 merges took minutes), so the
+    // overlap check is done here with a set of covered cells and ExcelJS sees one merge at a time
+    {
+      const wsx = ws as unknown as { _merges: Record<string, unknown> };
+      const all = wsx._merges;
+      const taken = new Set<number>();
+      const big: { r1: number; c1: number; r2: number; c2: number }[] = [];
+      const overlaps = (m: { r1: number; c1: number; r2: number; c2: number }) => {
+        if (big.some(b => b.r1 <= m.r2 && m.r1 <= b.r2 && b.c1 <= m.c2 && m.c1 <= b.c2)) return true;
+        if ((m.r2 - m.r1 + 1) * (m.c2 - m.c1 + 1) > 10_000) return false;
+        for (let r = m.r1; r <= m.r2; r++) for (let c = m.c1; c <= m.c2; c++) if (taken.has(r * 16_384 + c)) return true;
+        return false;
+      };
+      for (const m of sheet.merges) {
+        if (!inExcel(m.r2, m.c2) || overlaps(m)) continue;
+        if ((m.r2 - m.r1 + 1) * (m.c2 - m.c1 + 1) > 10_000) {
+          if ([...taken].some(k => { const r = Math.floor(k / 16_384), c = k % 16_384; return r >= m.r1 && r <= m.r2 && c >= m.c1 && c <= m.c2; })) continue;
+          big.push(m);
+        } else for (let r = m.r1; r <= m.r2; r++) for (let c = m.c1; c <= m.c2; c++) taken.add(r * 16_384 + c);
+        wsx._merges = {};
+        try { ws.mergeCells(m.r1 + 1, m.c1 + 1, m.r2 + 1, m.c2 + 1); Object.assign(all, wsx._merges); } catch { /* skipped */ } finally { wsx._merges = all; }
+      }
     }
     // notes and hyperlinks
     for (const [k, text] of Object.entries(sheet.notes ?? {})) { const [r, c] = k.split(':').map(Number); if (!inExcel(r, c)) continue; ws.getCell(r + 1, c + 1).note = text; }
