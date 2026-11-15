@@ -13,7 +13,7 @@
 //          rounded to 15 digits like Excel.
 
 import { CellError, isError, type Value } from '../types';
-import { Matrix, Lambda, isLambda, invokeLambda, scalar, err, cleanFloat, lift, type FnImpl, type Result, type EvalContext, type FunctionRegistry } from './evaluator';
+import { Matrix, Lambda, isLambda, invokeLambda, scalar, err, cleanFloat, lift, refToRange, type FnImpl, type Result, type EvalContext, type FunctionRegistry } from './evaluator';
 import { compareValues, serialToParts } from '../values';
 import { slowPatternReason } from '../../security/regexSafety';
 import { addMonths, lastOfMonth, dayCount, yearFrac, couponDates } from './functions-extra';
@@ -1053,7 +1053,34 @@ export function registerMore(def: (names: string | string[], impl: FnImpl) => vo
   }));
 
   // ── GETPIVOTDATA over a pivot laid out on a sheet ──
-  def('GETPIVOTDATA', eager(args => {
+  // Excel points GETPIVOTDATA at one cell of the pivot (=GETPIVOTDATA("Sales",$A$3)): the pivot is the block
+  // of filled cells around it, as far as it goes
+  def('GETPIVOTDATA', (nodes, ev, ctx) => {
+    const args = nodes.map(n => ev(n));
+    const at = nodes[1];
+    if (at && at.k === 'ref') {
+      const one = asMatrix(args[1]);
+      if (one.h < 2 && one.w < 2) {
+        const rg = refToRange(at.ref, ctx);
+        const r0 = Math.max(0, rg.r1 - 30), c0 = Math.max(0, rg.c1 - 30);
+        const win = asMatrix(ctx.range(at.ref.sheet, { r1: r0, c1: c0, r2: rg.r1 + 20000, c2: rg.c1 + 200 }));
+        const filled = (r: number, c: number) => r >= 0 && c >= 0 && r < win.h && c < win.w && (() => { const v = win.get(r, c); return v !== null && v !== '' && v !== undefined; })();
+        let b = { r1: rg.r1 - r0, c1: rg.c1 - c0, r2: rg.r1 - r0, c2: rg.c1 - c0 };
+        const rowHas = (r: number, c1: number, c2: number) => { for (let c = Math.max(0, c1); c <= c2; c++) if (filled(r, c)) return true; return false; };
+        const colHas = (c: number, r1: number, r2: number) => { for (let r = Math.max(0, r1); r <= r2; r++) if (filled(r, c)) return true; return false; };
+        for (let grew = true, guard = 0; grew && guard < 1000; guard++) {
+          grew = false;
+          while (b.r1 > 0 && rowHas(b.r1 - 1, b.c1 - 1, b.c2 + 1)) { b.r1--; grew = true; }
+          while (b.r2 + 1 < win.h && rowHas(b.r2 + 1, b.c1 - 1, b.c2 + 1)) { b.r2++; grew = true; }
+          while (b.c1 > 0 && colHas(b.c1 - 1, b.r1 - 1, b.r2 + 1)) { b.c1--; grew = true; }
+          while (b.c2 + 1 < win.w && colHas(b.c2 + 1, b.r1 - 1, b.r2 + 1)) { b.c2++; grew = true; }
+        }
+        args[1] = new Matrix(win.rows.slice(b.r1, b.r2 + 1).map(row => row.slice(b.c1, b.c2 + 1)));
+      }
+    }
+    return getPivotData(args);
+  });
+  const getPivotData = (args: Result[]): Result => {
     const field = txt(scalar(args[0])).trim().toLowerCase();
     const m = asMatrix(args[1]);
     if (m.h < 2) return err('#REF!', 'Point GETPIVOTDATA at the whole pivot range, for example A3:E20');
@@ -1076,7 +1103,7 @@ export function registerMore(def: (names: string | string[], impl: FnImpl) => vo
       }
     }
     return err('#REF!', 'That item is not in the pivot');
-  }));
+  };
 
   // ── functions that need Excel's own services ──
   const offline = (names: string[], why: string) => def(names, () => err('#N/A', why));

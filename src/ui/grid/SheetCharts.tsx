@@ -172,7 +172,7 @@ function ChartBox({ ch, sheetId, zoom, pane, primary, selected, onSelect, onEdit
   const [draft, setDraft] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
   const drag = useRef<{ mode: 'move' | 'size'; sx: number; sy: number; orig: { x: number; y: number; w: number; h: number } } | null>(null);
   const boxRef = useRef<HTMLDivElement>(null);
-  const data = useMemo(() => dataForChart(readerFor(wb, engine, ch.source.sheetId), ch), [wb, engine, gen, ch.source, ch.seriesInRows, ch.summarize, ch.type, ch.bins]); // eslint-disable-line react-hooks/exhaustive-deps
+  const data = useMemo(() => dataForChart(readerFor(wb, engine, ch.source.sheetId), ch), [wb, engine, gen, ch.source, ch.seriesInRows, ch.summarize, ch.type, ch.bins, ch.series]); // eslint-disable-line react-hooks/exhaustive-deps
   const cfg = useMemo(() => chartConfig(ch, data), [ch, data]);
   const g = draft ?? ch;
   const pos = { left: g.x * zoom - pane.dx, top: g.y * zoom - pane.dy, width: g.w * zoom, height: g.h * zoom };
@@ -336,6 +336,8 @@ function ChartDialog({ sheetId, chart, onClose }: { sheetId: string; chart: Shee
         palette: palette || undefined, xTitle: xTitle.trim() || undefined, yTitle: yTitle.trim() || undefined, noGridlines: grid ? undefined : true,
         bins: type === 'histogram' ? num(bins) : undefined, max: type === 'gauge' ? num(max) : undefined, target: type === 'gauge' ? num(target) : undefined,
         summarize, blank: undefined,
+        // series read from an Excel file keep their own cells until the chart's range or layout is changed
+        series: c.series && !summarize && srcId === c.source.sheetId && rowsSeries === !!c.seriesInRows && rg.r1 === c.source.range.r1 && rg.c1 === c.source.range.c1 && rg.r2 === c.source.range.r2 && rg.c2 === c.source.range.c2 ? c.series : undefined,
       } : c)),
     }), 'Edit chart');
     onClose();

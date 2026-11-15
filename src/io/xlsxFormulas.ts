@@ -20,6 +20,9 @@ VAR.P VAR.S VSTACK WEBSERVICE WEIBULL.DIST WORKDAY.INTL WRAPCOLS WRAPROWS XLOOKU
 /** Those that also carry _xlws. (worksheet-only functions). */
 const XLWS = new Set(['FILTER', 'SORT', 'PY']);
 
+/** Functions Excel lets a formula pass by name to GROUPBY, PIVOTBY, BYROW, MAP and the like. */
+const ETA = new Set(['SUM', 'AVERAGE', 'COUNT', 'COUNTA', 'MAX', 'MIN', 'PRODUCT', 'MEDIAN', 'STDEV.S', 'STDEV.P', 'VAR.S', 'VAR.P', 'MODE.SNGL', 'PERCENTOF', 'ARRAYTOTEXT', 'CONCAT']);
+
 /** A formula body (no "=") as Excel writes it into the file. */
 export function toFileFormula(body: string): string {
   let toks: Token[];
@@ -60,6 +63,8 @@ export function toFileFormula(body: string): string {
       return t.s;
     }
     if (t.t === 'name' && params.has(t.v.toUpperCase()) && !/^_xlpm\./i.test(t.s)) return '_xlpm.' + t.s;
+    // a function passed by name (GROUPBY(..., SUM)) is an "eta lambda": Excel stores it as _xleta.SUM
+    if (t.t === 'name' && ETA.has(t.v.toUpperCase()) && !/^_xleta\./i.test(t.s)) return '_xleta.' + t.s;
     return t.s;
   }).join('');
 }
@@ -100,7 +105,7 @@ export function placeholderFormula(body: string, value: unknown): string {
 export const computedPlaceholder = (value: unknown) => `IFERROR(__xludf.DUMMYFUNCTION("""COMPUTED_VALUE"""),${literal(value)})`;
 
 /** A formula read from a file, without the storage prefixes. */
-export const fromFileFormula = (f: string) => f.replace(/_xlfn\.|_xlws\.|_xlpm\./gi, '');
+export const fromFileFormula = (f: string) => f.replace(/_xlfn\.|_xlws\.|_xlpm\.|_xleta\./gi, '');
 
 // Google Sheets saves its own functions (QUERY, SPLIT, ARRAYFORMULA, …) as
 // =IFERROR(__xludf.DUMMYFUNCTION("QUERY(…)"), cached value), and each other

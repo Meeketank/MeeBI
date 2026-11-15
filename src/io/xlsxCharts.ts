@@ -10,10 +10,10 @@
 // Reading: the chart parts of an .xlsx come back as sheet charts over the
 // same cells, with type, titles, legend, data labels and series colours.
 
-import type { Range, Raw, Sheet, SheetChart, SheetChartType, Workbook, Value } from '../engine/types';
+import type { Range, Raw, Sheet, SheetChart, SheetChartType, Workbook, Value, ChartSeriesRef } from '../engine/types';
 import { isError } from '../engine/types';
 import type { CalcEngine } from '../engine/calc';
-import { chartLayout, dataForChart, type CellReader, type ChartLayout } from '../engine/sheetChart';
+import { chartLayout, dataForChart, rangeCells, type CellReader, type ChartLayout } from '../engine/sheetChart';
 import { colToLetters, parseRange, quoteSheetName, newId } from '../engine/address';
 import { formatValue, isDateFormat } from '../engine/format';
 import { getStyle, DEFAULT_COL_WIDTH, DEFAULT_ROW_HEIGHT } from '../engine/workbook';
@@ -77,6 +77,18 @@ export function planCharts(wb: Workbook, engine: CalcEngine, helperName: string)
       if (!src) continue;
       const read = cellReader(wb, engine, src.id);
       const kind = excelKind(ch.type);
+      if (ch.series?.length && !ch.summarize && ch.type !== 'histogram' && ch.type !== 'boxWhisker') {
+        const q = quoteSheetName(src.name) + '!';
+        const refOf = (rg: Range) => q + abs(rg.r1, rg.c1) + (rg.r1 === rg.r2 && rg.c1 === rg.c2 ? '' : ':' + abs(rg.r2, rg.c2));
+        let series: PlanSeries[] = ch.series.map((s, i) => ({
+          name: s.nameAt ? { ref: q + abs(s.nameAt.r, s.nameAt.c), text: read.text(s.nameAt.r, s.nameAt.c) } : { text: s.name ?? `Series ${i + 1}` },
+          cat: s.cats ? { ref: refOf(s.cats), values: rangeCells(s.cats).map(([r, c]) => read.text(r, c)) } : undefined,
+          val: { ref: refOf(s.vals), values: rangeCells(s.vals).map(([r, c]) => numOf(read.value(r, c))) },
+        }));
+        if (kind.family === 'pie' || kind.family === 'doughnut') series = series.slice(0, 1);
+        plans.push({ chart: ch, sheetIndex, series });
+        continue;
+      }
       if (!ch.summarize && ch.type !== 'histogram' && ch.type !== 'boxWhisker') {
         const L = chartLayout(read, ch.source.range, ch.seriesInRows, ch.categoriesFirst);
         if (!L.series.length) continue;
@@ -376,7 +388,9 @@ export async function addNativeCharts(zip: Zip, sheets: Sheet[], plans: ChartPla
 
 // ── reading charts back ──────────────────────────────────────────────────
 
-export interface ReadChart { chart: Omit<SheetChart, 'source' | 'x' | 'y' | 'w' | 'h' | 'id'>; refs: string[]; seriesInRows: boolean }
+export interface ReadChart { chart: Omit<SheetChart, 'source' | 'x' | 'y' | 'w' | 'h' | 'id'>; refs: string[]; seriesInRows: boolean; /** each series' own references */ series?: ReadSeries[] }
+/** One series as the file names its cells: values, categories (or X values) and the name (a cell or typed text). */
+export interface ReadSeries { val: string; cat?: string; tx?: string; txText?: string }
 
 export const strip = (xml: string) => xml.replace(/<(\/?)[A-Za-z0-9]+:/g, '<$1');
 const val = (xml: string, tag: string) => new RegExp(`<${tag}\\b[^>]*\\bval="([^"]*)"`).exec(xml)?.[1];
@@ -458,7 +472,14 @@ export function parseChartXml(raw: string): ReadChart | null {
   const valRefs: string[] = [];
   const colors: string[] = [];
   const pieLike = type === 'pie' || type === 'donut';
+  const perSeries: ReadSeries[] = [];
   sers.forEach((s, i) => {
+    {
+      const v0 = f(s, 'val') ?? f(s, 'yVal');
+      const txBlock = block(s, 'tx')?.text;
+      const typed = txBlock && !/<f>/.test(txBlock) ? /<v>([\s\S]*?)<\/v>/.exec(txBlock)?.[1] : undefined;
+      if (v0) perSeries.push({ val: unxml(v0), cat: (() => { const c0 = f(s, 'cat') ?? f(s, 'xVal'); return c0 ? unxml(c0) : undefined; })(), tx: (() => { const t0 = f(s, 'tx'); return t0 ? unxml(t0) : undefined; })(), txText: typed !== undefined ? unxml(typed) : undefined });
+    }
     const c = f(s, 'cat') ?? f(s, 'xVal');
     if (c && i === 0) refs.push(unxml(c));
     const v = f(s, 'val') ?? f(s, 'yVal');
@@ -497,7 +518,7 @@ export function parseChartXml(raw: string): ReadChart | null {
   if (sers.some(s => /<trendline\b/.test(s))) out.trendline = true;
   if (colors.some(Boolean)) out.colors = Array.from(colors, c => c ?? '');
   if (out.type === 'donut' && val(g0.body, 'firstSliceAng') === '270') out.type = 'halfDonut';
-  return { chart: out, refs, seriesInRows };
+  return { chart: out, refs, seriesInRows, series: perSeries };
 }
 
 /** Sheet and range a reference points at ("'My data'!$A$1:$B$9"). */
@@ -548,5 +569,17 @@ export function toSheetChart(rc: ReadChart, at: ChartAnchor, host: Sheet, sheetB
     box = box ? { r1: Math.min(box.r1, r.r1), c1: Math.min(box.c1, r.c1), r2: Math.max(box.r2, r.r2), c2: Math.max(box.c2, r.c2) } : { ...r };
   }
   if (!target || !box) return null;
-  return { id: newId('ch'), ...rc.chart, source: { sheetId: target.id, range: box }, seriesInRows: rc.seriesInRows || undefined, x: at.x, y: at.y, w: at.w, h: at.h };
+  // the series with their own cells, when all of them are on the chart's source sheet
+  let series: ChartSeriesRef[] | undefined = [];
+  for (const s of rc.series ?? []) {
+    const v = splitRef(s.val);
+    const vs = v && (v.sheet ? sheetByName(v.sheet) : host);
+    if (!v || vs !== target) { series = undefined; break; }
+    const one: ChartSeriesRef = { vals: v.range };
+    if (s.cat) { const c = splitRef(s.cat); if (c && (c.sheet ? sheetByName(c.sheet) : host) === target) one.cats = c.range; }
+    if (s.tx) { const t = splitRef(s.tx); if (t && (t.sheet ? sheetByName(t.sheet) : host) === target) one.nameAt = { r: t.range.r1, c: t.range.c1 }; }
+    else if (s.txText !== undefined) one.name = s.txText;
+    series.push(one);
+  }
+  return { id: newId('ch'), ...rc.chart, source: { sheetId: target.id, range: box }, seriesInRows: rc.seriesInRows || undefined, ...(series?.length ? { series } : {}), x: at.x, y: at.y, w: at.w, h: at.h };
 }

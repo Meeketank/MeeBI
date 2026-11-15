@@ -2,7 +2,7 @@
 // becomes series names, a text/date first column becomes the categories, and
 // every other column (or row, when series are in rows) is a series.
 
-import type { Range, Value, SheetChartType, SummarizeFn, ChartMeasure, ChartSummary } from './types';
+import type { Range, Value, SheetChartType, SummarizeFn, ChartMeasure, ChartSummary, ChartSeriesRef } from './types';
 import { isError } from './types';
 import { isIdName } from './understand';
 import { boxStats, histogram, type BoxStats } from './chartMath';
@@ -229,10 +229,39 @@ export function recommendChart(read: CellReader, rg: Range): SheetChartType {
 }
 
 /** The data a sheet chart shows (a plain range, or a summary of it). */
-export function dataForChart(read: CellReader, ch: { type?: SheetChartType; source: { range: Range }; seriesInRows?: boolean; categoriesFirst?: boolean; summarize?: ChartSummary; blank?: boolean; bins?: number }): SheetChartData {
+export function dataForChart(read: CellReader, ch: { type?: SheetChartType; source: { range: Range }; seriesInRows?: boolean; categoriesFirst?: boolean; summarize?: ChartSummary; blank?: boolean; bins?: number; series?: ChartSeriesRef[] }): SheetChartData {
   if (ch.blank) return { categories: [], series: [] };
   if (ch.type === 'histogram' || ch.type === 'boxWhisker') return distributionData(read, ch as Parameters<typeof distributionData>[1]);
+  if (ch.series?.length && !ch.summarize) return seriesRefData(read, ch.series, ch.type);
   return ch.summarize ? summarizeData(read, ch.source.range, ch.summarize) : chartData(read, ch.source.range, ch.seriesInRows, ch.categoriesFirst);
+}
+
+/** The cells of a one-row or one-column range, in order. */
+export function rangeCells(rg: Range): [number, number][] {
+  const out: [number, number][] = [];
+  for (let r = rg.r1; r <= rg.r2 && out.length <= MAX_POINTS; r++) for (let c = rg.c1; c <= rg.c2; c++) out.push([r, c]);
+  return out;
+}
+
+/** Chart data from series that each name their own cells (charts read from Excel files). */
+export function seriesRefData(read: CellReader, refs: ChartSeriesRef[], type?: SheetChartType): SheetChartData {
+  const num = (v: Value) => (typeof v === 'number' ? v : typeof v === 'boolean' ? +v : typeof v === 'string' && v.trim() !== '' && !isNaN(+v) ? +v : null);
+  const series: ChartSeries[] = refs.map((s, i) => ({
+    name: s.name ?? (s.nameAt ? read.text(s.nameAt.r, s.nameAt.c) : '') ?? `Series ${i + 1}`,
+    values: rangeCells(s.vals).map(([r, c]) => num(read.value(r, c))),
+  }));
+  series.forEach((s, i) => { if (!s.name) s.name = `Series ${i + 1}`; });
+  const n = Math.max(0, ...series.map(s => s.values.length));
+  const catRef = refs.find(s => s.cats)?.cats;
+  const cells = catRef ? rangeCells(catRef) : [];
+  const categories = Array.from({ length: n }, (_, i) => (cells[i] ? read.text(cells[i][0], cells[i][1]) : String(i + 1)));
+  // XY charts take their X values from the first series (as a block of columns does)
+  if ((type === 'scatter' || type === 'scatterLines' || type === 'bubble') && catRef) {
+    const xs = cells.map(([r, c]) => num(read.value(r, c)));
+    const xName = read.text(Math.max(0, catRef.r1 - 1), catRef.c1) || 'X';
+    return { categories, series: [{ name: xName, values: xs }, ...series] };
+  }
+  return { categories, series };
 }
 
 /** Numbers in one column of a range (below its heading), optionally grouped by another column. */
