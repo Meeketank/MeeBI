@@ -924,7 +924,9 @@ export function rowConditions(question: string, model: Model, table: string): Ro
   const sample = (col: string) => { const i = ds?.headers.indexOf(col) ?? -1; return i < 0 ? [] : (ds!.cols[i].slice(0, 500).filter(v => typeof v === 'number') as number[]); };
   return fixPercents(r.conds, sample).filter(c => c.column && !c.guessed && c.op !== 'any'
     // a year or a count said in passing ("in 2024", "top 5") is not a condition on a number column
-    && !(/^(?:gt|gte|lt|lte|between|eq)$/.test(c.op) && columnInfo(model, table).find(x => x.name === c.column)?.numeric && /^(?:19|20)\d{2}$/.test(c.value) && !/\b(?:above|over|below|under|more|less|greater|at\s+least|at\s+most|between)\b/.test(question.toLowerCase())));
+    && !(/^(?:gt|gte|lt|lte|between|eq)$/.test(c.op) && columnInfo(model, table).find(x => x.name === c.column)?.numeric && /^(?:19|20)\d{2}$/.test(c.value) && !/\b(?:above|over|below|under|more|less|greater|at\s+least|at\s+most|between)\b/.test(question.toLowerCase()))
+    // "sales by region in 2023": the year is a period, not a value of Region, unless Region really holds it
+    && !(c.op === 'eq' && /^(?:19|20)\d{2}$/.test(c.value) && (() => { const x = columnInfo(model, table).find(i => i.name === c.column); return !!x && !x.numeric && !x.values.includes(c.value); })()));
 }
 
 /** Fold read conditions into the plan's filters: they settle which column a value belongs to, and add "not" and number conditions. */

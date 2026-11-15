@@ -235,6 +235,8 @@ export function readSentence(sentence: string, model: Model): SentenceReading | 
 
   const agg: SentenceReading['agg'] = COUNT.test(s) && !measure ? 'count' : AVG.test(s) ? 'avg' : measure?.agg === 'avg' ? 'avg' : 'sum';
   if (!measure && agg !== 'count') return null;
+  // "the number of customers": a count of the different values of a column, left to the readers that count them
+  if (agg === 'count' && group && new RegExp(`\\b(?:how\\s+many|number\\s+of|count(?:\\s+of)?|tally\\s+of)\\s+(?:the\\s+|our\\s+|different\\s+|unique\\s+|distinct\\s+|individual\\s+)*(?:${groupWords(group.name).map(esc).join('|')})\\b`).test(s)) return null;
   // "which order has the highest revenue": a ranking of the rows themselves, left to the readers that list rows
   if (rank && !group) return null;
   return { framed, measure: measure?.name.trim(), agg, group: group?.name.trim(), rank, n, years, trend, compare, chart, filters, rows: p.subject.many };

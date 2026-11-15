@@ -140,6 +140,14 @@ export function rephrase(asked: string, model: Model): string {
       .replace(/\bthis\s+month\s+(?:vs\.?|versus|compared\s+(?:to|with)|against|and)\s+(?:the\s+)?(?:last|previous|prior)\s+month\b/gi, `compare ${MON3[m - 1]} ${y} vs ${MON3[pm - 1]} ${py}`);
     // "last year" said on its own (no comparison): the year before the latest the data reaches
     if (!/\b(vs|versus|compar|growth|grow|change|yoy|than|against|same\s+period)\b/i.test(q)) q = q.replace(/\b(?:in\s+|during\s+|for\s+)?(?:the\s+)?(?:last|previous|prior)\s+year\b/gi, ` in ${y - 1}`);
+    if (!/\b(vs|versus|compar|growth|grow|change|yoy|than|against|same\s+period)\b/i.test(q)) {
+      // "last quarter", "this quarter", "this year", "this month": named from the latest date the data reaches
+      const qn = Math.ceil(m / 3);
+      q = q.replace(/\b(?:in\s+|during\s+|for\s+|over\s+)?(?:the\s+)?(?:last|previous|prior)\s+quarter\b/gi, ` in Q${qn === 1 ? 4 : qn - 1} ${qn === 1 ? y - 1 : y} `)
+        .replace(/\b(?:in\s+|during\s+|for\s+|over\s+)?(?:this|the\s+current|current)\s+quarter\b/gi, ` in Q${qn} ${y} `)
+        .replace(/\b(?:in\s+|during\s+|for\s+|over\s+)?(?:this|the\s+current|current)\s+year\b|\bso\s+far\s+this\s+year\b/gi, ` in ${y} `)
+        .replace(/\b(?:in\s+|during\s+|for\s+|over\s+)?(?:this|the\s+current|current)\s+month\b/gi, ` in ${MON3[m - 1]} ${y} `);
+    }
     // "last 3 months", "past 6 weeks", "previous 30 days": counted back from the latest date in the data
     q = q.replace(/\b(?:in\s+|during\s+|for\s+|over\s+)?(?:the\s+)?(?:last|past|previous|recent|latest|trailing)\s+(\d+|[a-z]+)\s+(day|week|month|quarter|year)s?\b/gi, (all, n0: string, unit: string) => {
       const n = num(n0);
@@ -155,6 +163,59 @@ export function rephrase(asked: string, model: Model): string {
     if (/\bwhy\b/i.test(q) && /\b(down|fall|fell|drop(ped)?|declin\w*|decreas\w*|low(er)?|less|up|rise|rose|increas\w*|grow|grew|higher|more|bad|poor|good|better|worse)\b/i.test(q)
       && !/\b(19|20)\d{2}\b|\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b|\bq[1-4]\b|\b(month|quarter|week|this|last)\b/i.test(q)) q = q.replace(/[?.!\s]*$/, ` in ${y} `);
   }
+  // "2024 orders count", "orders count 2024": how many
+  if (f.rows) q = q.replace(new RegExp(`^\\s*(?:((?:19|20)\\d{2})\\s+)?(${esc(f.rows)})\\s+count(?:\\s+(?:in\\s+|for\\s+)?((?:19|20)\\d{2}))?\\s*[?.!]*\\s*$`, 'i'), (_, y1, _r, y2) => ` how many ${f.rows}${y1 || y2 ? ` in ${y1 || y2}` : ''} `);
+  // "the fourth quarter of 2024", "2nd quarter 2024": Q4 2024
+  q = q.replace(/\b(?:the\s+)?(first|second|third|fourth|1st|2nd|3rd|4th)\s+quarter(?:\s+of)?\s+((?:19|20)\d{2})\b/gi, (_, w: string, y: string) => `Q${{ first: 1, '1st': 1, second: 2, '2nd': 2, third: 3, '3rd': 3, fourth: 4, '4th': 4 }[w.toLowerCase()]} ${y}`);
+  // "total customers", "total orders": how many there are, when no number column is called that
+  {
+    const mp = mainProfile(model);
+    const things = mp ? [mp.subject.many, ...mp.entities.map(c => `${c.name.trim()}s`)].filter(Boolean) : [];
+    const m0 = /^\s*total\s+([a-z ]+?)\s*[?.!]*\s*$/i.exec(q);
+    if (m0 && things.some(t => t.toLowerCase() === m0[1].toLowerCase()) && !f.names.some(n => n.trim().toLowerCase() === m0[1].toLowerCase())) q = ` number of ${m0[1]} `;
+  }
+  // "compare profit 2023 and 2024": the two years side by side
+  q = q.replace(/\bcompare\s+(?:our\s+|the\s+)?(.+?)\s+(?:for\s+|in\s+|of\s+|between\s+)?((?:19|20)\d{2})\s+(?:and|with|to|against)\s+((?:19|20)\d{2})\b/i, '$1 $2 vs $3');
+  // "what is the total number of customers": the count asked for
+  q = q.replace(/^\s*(?:what(?:'s|\s+is|\s+was|\s+are)|tell\s+me|give\s+me)\s+(?:the\s+)?(?:total\s+|overall\s+)?(?:number|count)\s+of\b/i, ' number of ');
+  // "sales exceeded 500", "worth more than 500", "orders whose sales…": a condition on the number
+  q = q.replace(/\b(?:that\s+|which\s+)?(?:has|have|had)?\s*exceed(?:s|ed|ing)?\b/gi, ' is above ').replace(/\bwhose\b/gi, 'where')
+    .replace(/\b(?:is|are|was|were)\s+(?=is\s+above\b)/gi, '');
+  if (f.amount) q = q.replace(/\b(?:(?:that|which)\s+)?(?:is|are|was|were)?\s*(?:worth|valued\s+at)\s+(more|over|above|less|under|below)(?:\s+than)?\s+(?=\d)/gi, (_, w: string) => ` where ${f.amount} is ${/more|over|above/i.test(w) ? 'above' : 'below'} `);
+  // "how many laptops were sold", "how many units of Laptop did we sell": the quantity of that value
+  const qtyName = f.names.find(n => /^(?:quantity|qty|units?(?:\s+sold)?|pieces|no\.?\s+of\s+units)$/i.test(n.trim()));
+  if (qtyName && /\bhow\s+many\b/i.test(q) && /\b(?:sold|sell|bought|buy|ordered|shipped|purchased|moved)\b/i.test(q)) {
+    const mp = mainProfile(model), mds = mp && model.dataset(mp.table.id);
+    const named = new Set<string>();
+    if (mp && mds) for (const c of mp.categories) {
+      const k = mds.headers.indexOf(c.name);
+      if (k < 0 || c.distinct > 500) continue;
+      for (const v of mds.cols[k]) if (typeof v === 'string' && v.trim().length >= 3 && !/\s/.test(v.trim())) named.add(v.trim());
+    }
+    for (const value of named) {
+      const re = new RegExp(`\\bhow\\s+many\\s+(?:units?\\s+of\\s+|pieces\\s+of\\s+)?(?:the\\s+)?${esc(value)}(?:s|es)?\\b.*$`, 'i');
+      if (re.test(q)) { const period = /\b(?:in|during|for)\s+(?:(?:19|20)\d{2}|q[1-4]\s+(?:19|20)\d{2})\b/i.exec(q)?.[0] ?? ''; q = q.replace(re, ` total ${qtyName} for ${value} ${period} `); break; }
+    }
+  }
+  // "sales per region and category", "sales for each region and category": split by both
+  {
+    const mp = mainProfile(model);
+    const heads = mp ? [...mp.categories, ...mp.entities].map(c => c.name.trim()).filter(n => /^[\w ]{3,}$/.test(n)) : [];
+    if (heads.length > 1 && !/\b(?:vs|versus|compar\w*|between)\b/i.test(q)) {
+      const alt = heads.map(h => `${esc(h)}(?:s|es)?|${esc(h.replace(/y$/i, 'ies'))}`).join('|');
+      q = q.replace(new RegExp(`\\s(?:(?:split\\s+|broken\\s+down\\s+)?by\\s+both|per|for\\s+each|for\\s+every|each|every|across)?\\s*(?<![a-z])(${alt})\\s+and\\s+(?:by\\s+|per\\s+|each\\s+)?(${alt})(?![a-z])`, 'i'), (all, a: string, b: string, at: number) => {
+        const one = (w: string) => heads.find(h => new RegExp(`^(?:${esc(h)}(?:s|es)?|${esc(h.replace(/y$/i, 'ies'))})$`, 'i').test(w));
+        const ha = one(a), hb = one(b);
+        // already "by A and B", or the same heading twice
+        if (!ha || !hb || ha === hb || /\bby\s*$/i.test(q.slice(0, at + 1)) || /^\s*by\b/i.test(all) && !/both/i.test(all)) return all;
+        // said outright ("per region and category"), or closing a plain request ("sales region and category"):
+        // "which markets and countries contribute most…" asks about each in turn and is read elsewhere
+        const led = /^\s*(?:(?:split\s+|broken\s+down\s+)?by\s+both|per|for\s+each|for\s+every|each|every|across)\b/i.test(all);
+        if (!led && (/\b(?:which|what|who|how|why)\b/i.test(q) || !/^[\s?.!]*$/.test(q.slice(at + all.length)))) return all;
+        return ` by ${ha} and ${hb}`;
+      });
+    }
+  }
   // "customer 5", "new york": a value typed in other capitals is the value
   const lower = q.toLowerCase();
   for (const v of f.values) {
@@ -164,6 +225,16 @@ export function rephrase(asked: string, model: Model): string {
     if (re.test(q)) { q = q.replace(re, (_, pre) => `${pre}\u0000${parts.length}\u0000`); parts.push(`"${v.value}"`); }
   }
   // "between jan and march 2024", "from jan to mar 2024": the year said once belongs to both months
+  // also "jan to mar 2024", "jan-mar 2024", "January through March of 2024", "the period January to March 2024"
+  q = q.replace(/\b(?:(?:for|in|over|during)\s+)?(?:the\s+)?(?:period|months)\s+(?:of\s+|from\s+)?(?=(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s*(?:to|till|until|through|thru|-)\s*(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec))/gi, ' from ')
+    .replace(/\b(between\s+|from\s+)?(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)([a-z]*)\.?\s*(and|to|till|until|through|thru|-)\s*(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)([a-z]*)\.?,?\s+(?:of\s+)?((?:19|20)\d{2})\b/gi,
+      (all, lead: string | undefined, a: string, ar: string, j: string, b: string, br: string, y: string) => {
+        const month = (h: string, r: string) => /^(?:uary|ruary|ch|il|e|y|ust|t|tember|ober|ember)?$/i.test(r) ? MON3.findIndex(x => x.toLowerCase() === h.toLowerCase()) : -1;
+        const ia = month(a, ar), ib = month(b, br);
+        // "and" joins a range only after "between"
+        if (ia < 0 || ib < 0 || (/^and$/i.test(j) && !/^between/i.test(lead ?? ''))) return all;
+        return `from ${MON3[ia]} ${ia > ib ? +y - 1 : y} to ${MON3[ib]} ${y}`;
+      });
   q = q.replace(/\b(between|from)\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(and|to|till|until|through|thru|-)\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+((?:19|20)\d{2})\b/gi,
     (_, _w, a, _j, b, y) => { const ia = MON3.findIndex(x => x.toLowerCase() === a.toLowerCase()), ib = MON3.findIndex(x => x.toLowerCase() === b.toLowerCase()); return `from ${MON3[ia]} ${ia > ib ? +y - 1 : y} to ${MON3[ib]} ${y}`; });
   q = q.replace(/\bbetween\s+((?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(?:19|20)\d{2}|(?:19|20)\d{2}|q[1-4]\s+(?:19|20)\d{2})\s+and\s+/gi, 'from $1 to ');

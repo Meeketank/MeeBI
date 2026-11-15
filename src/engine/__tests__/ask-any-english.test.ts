@@ -7,6 +7,8 @@ import { converse, type Turn, type Reply } from '../assistant';
 import { simplifySentence } from '../assistant/sentence';
 import { PARAPHRASES } from './cefr-corpus';
 import { HELD_OUT } from './cefr-heldout';
+import { PARAPHRASES_2 } from './cefr-corpus2';
+import { HELD_OUT_2 } from './cefr-heldout2';
 
 let seed = 7;
 const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
@@ -56,6 +58,19 @@ describe('Ask reads a question however it is worded', () => {
   it('answers paraphrases it was never tuned on', () => {
     const { ok, n, missed } = score(HELD_OUT);
     expect(ok / n, missed.join('\n')).toBeGreaterThanOrEqual(0.88);
+  });
+  it('answers conditions, periods, counts and two splits however they are worded', () => {
+    const { ok, n, missed } = score(PARAPHRASES_2);
+    expect(ok / n, missed.join('\n')).toBeGreaterThanOrEqual(0.94);
+  });
+  it('answers wordings of those it was never tuned on', () => {
+    const { ok, n, missed } = score(HELD_OUT_2);
+    expect(ok / n, missed.join('\n')).toBeGreaterThanOrEqual(0.93);
+  });
+  it('reads a year after a split as the period, not as a value of the split', () => {
+    expect(ask('sales by region in 2023')?.text).toMatch(/^West has the highest total Sales, at 92,509/);
+    expect(ask('average sales by region in 2023')?.text).toMatch(/highest average Sales.* in 2023/);
+    expect(ask('how many customers are there in 2024')?.text).toMatch(/40 different Customers in 2024/);
   });
   it('restates a long, courteous sentence plainly', () => {
     const m = useStore.getState().model;
