@@ -511,10 +511,13 @@ export async function autopilot(opts: AutopilotOptions = {}) {
       await step(0.43, 'Totalling the big tables');
       await (await import('../../io/bigStats')).loadAllBigTotals(useStore.getState().model);
     }
-    // cleaning changed the data: read again (quick, and one sheet at a time)
-    if (fixes) {
-      for (let i = 0; i < chosenTables.length; i++) {
-        const t = useStore.getState().wb.tables.find(x => x.id === chosenTables[i].id);
+    // cleaning and formatting changed the sheets: read them again one at a time (so the planning
+    // below finds every sheet already read and does not redo them all in one long block)
+    {
+      // every table, not only the chosen ones: the dashboards look across relationships to all of them
+      const all = useStore.getState().wb.tables.map(t => t.id);
+      for (let i = 0; i < all.length; i++) {
+        const t = useStore.getState().wb.tables.find(x => x.id === all[i]);
         if (t) profileTable(useStore.getState().model, t);
         await maybeYield(0.44, `Reading "${t?.name ?? ''}" again after cleaning`);
       }
