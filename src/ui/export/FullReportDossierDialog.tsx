@@ -10,6 +10,7 @@ import { runPivot } from '../../engine/query';
 import { formatValue } from '../../engine/format';
 import { type PageNumberFormat, type Table, type ReportPage } from '../../engine/types';
 import { downloadBlob } from '../../io/exporter';
+import { withLoading } from '../shell/Loading';
 import { computeColumnStats, computeModelHealth } from './consolidatedStats';
 import {
   printConsolidatedReport,
@@ -148,7 +149,7 @@ export function FullReportDossierDialog({ onClose }: { onClose: () => void }) {
     });
   };
 
-  const handleDownloadDocx = async () => {
+  const handleDownloadDocx = () => withLoading('Making the Word report (.docx)', 'Filling in the report template', async () => {
     try {
       let resp = await fetch('/report-template.docx');
       if (!resp.ok) {
@@ -176,7 +177,7 @@ export function FullReportDossierDialog({ onClose }: { onClose: () => void }) {
       console.error('Word export failed:', err);
       useStore.getState().toast('Failed to download Word report. Use Print / Save as PDF.', 'error');
     }
-  };
+  });
 
   const handleDownloadHtml = () => {
     const html = `<!DOCTYPE html>

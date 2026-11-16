@@ -248,21 +248,30 @@ export function buildPilotPage(wb: Workbook, model: Model, page: PilotPage): Das
     const visuals: Visual[] = [];
     const measures: DashboardPlan['measures'] = [];
     const answers: string[] = [];
+    const spareLists: { visuals: Visual[]; measures: DashboardPlan['measures'] }[] = [];
+    const splitsOnPage = new Set<string>();
     for (const tid of page.tableIds) {
-      const plans = recommendDashboards(wb, model, tid);
-      const p0 = plans.find(p => p.id === 'overview') ?? plans[0];
-      if (!p0) continue;
-      const p = rekey(p0, tid);
+      const plans = recommendDashboards(wb, model, tid).map(p => rekey(p, tid));
+      const p = plans.find(x => x.id === 'overview') ?? plans[0];
+      if (!p) continue;
       const name = sheetOf(tid)?.name ?? '';
       const cards = p.visuals.filter(v => v.type === 'card').slice(0, 2);
-      const charts = p.visuals.filter(v => v.type !== 'card' && !SKIP_ON_SHARED.has(v.type)).slice(0, 2);
+      // two charts, preferring splits the page does not use yet (not every table "by Delay_Band")
+      const charts = pickVaried(p.visuals.filter(v => v.type !== 'card' && !SKIP_ON_SHARED.has(v.type)), 2, splitsOnPage);
+      for (const v of charts) splitsOnPage.add(splitOf(v));
       for (const v of [...cards, ...charts]) visuals.push({ ...v, title: `${name}: ${v.title ?? ''}`.trim() });
+      const rest = sparesOf(plans, new Set([...cards, ...charts]), v => !SKIP_ON_SHARED.has(v.type));
+      spareLists.push({ visuals: rest.visuals.map(v => ({ ...v, title: `${name}: ${v.title ?? ''}`.trim() })), measures: rest.measures });
       const used = new Set([...cards, ...charts].flatMap(v => [...v.values, ...(v.secondary ?? [])]).map(f => f.measure).filter(Boolean));
       measures.push(...p.measures.filter(m => used.has(NEW_MEASURE + m.key)));
       answers.push(...p.answers.slice(0, 1));
     }
     if (!visuals.length) return null;
-    return { id: `pilot:${page.tableIds.join('+')}`, title: page.title, summary: `Headline numbers and main splits of ${page.title}, side by side.`, why: 'These tables are linked to the main one, so they share a page instead of getting pages of their own.', answers, score: 80, visuals: packLayout(visuals), measures };
+    // the other charts of these tables, by turns, stand in for any chart another page already shows
+    const spares = interleave(spareLists.map(l => l.visuals));
+    const usedKeys = new Set(measures.map(m => m.key));
+    for (const l of spareLists) for (const m of l.measures) if (!usedKeys.has(m.key)) { usedKeys.add(m.key); measures.push(m); }
+    return { id: `pilot:${page.tableIds.join('+')}`, title: page.title, summary: `Headline numbers and main splits of ${page.title}, side by side.`, why: 'These tables are linked to the main one, so they share a page instead of getting pages of their own.', answers, score: 80, visuals: packLayout(visuals), measures, spares };
   }
   const tid = page.tableIds[0];
   const plans = recommendDashboards(wb, model, tid).map(p => rekey(p, tid));
@@ -271,7 +280,41 @@ export function buildPilotPage(wb: Workbook, model: Model, page: PilotPage): Das
   if (page.kind === 'mainExtra') {
     const extra = ['where', 'trends', 'health', 'leaders', 'mix'].map(id => plans.find(p => p.id === id)).find(p => p && p !== overview);
     if (!extra) return null;
-    return { ...extra, title: `${sheetOf(tid)?.name ?? ''}: ${extra.title.replace(/^Executive\s+/i, '')}` };
+    return withSpares({ ...extra, title: `${sheetOf(tid)?.name ?? ''}: ${extra.title.replace(/^Executive\s+/i, '')}` }, plans.filter(p => p !== extra && p !== overview));
   }
-  return { ...overview, title: page.title };
+  return withSpares({ ...overview, title: page.title }, plans.filter(p => p !== overview));
 }
+
+/** The charts of other plans (not cards, slicers or text), with the measures they need. */
+function sparesOf(plans: DashboardPlan[], skip: Set<Visual>, keep: (v: Visual) => boolean = () => true): { visuals: Visual[]; measures: DashboardPlan['measures'] } {
+  const visuals = interleave(plans.map(p => p.visuals.filter(v => !skip.has(v) && keep(v) && !NOT_SPARE.has(v.type))));
+  const want = new Set(visuals.flatMap(v => [...v.values, ...(v.secondary ?? []), ...v.category, ...(v.series ? [v.series] : [])]).map(f => f.measure).filter(Boolean));
+  const measures = plans.flatMap(p => p.measures).filter((m, i, all) => want.has(NEW_MEASURE + m.key) && all.findIndex(x => x.key === m.key) === i);
+  return { visuals, measures };
+}
+
+function withSpares(plan: DashboardPlan, others: DashboardPlan[]): DashboardPlan {
+  const rest = sparesOf(others, new Set(plan.visuals));
+  const have = new Set(plan.measures.map(m => m.key));
+  return { ...plan, spares: rest.visuals, measures: [...plan.measures, ...rest.measures.filter(m => !have.has(m.key))] };
+}
+
+/** What a chart splits its number by: "Delay_Band", or "Order_Date|yearMonth" for a trend. */
+const splitOf = (v: Visual) => v.category.map(f => `${(f.column ?? '').trim().toLowerCase()}|${f.dateLevel ?? ''}`).sort().join(',');
+
+/** Up to n charts in their order, those split by a field not yet on the page first (a trend over time always counts as new). */
+function pickVaried(charts: Visual[], n: number, used: Set<string>): Visual[] {
+  const fresh = charts.filter(v => v.category.some(f => f.dateLevel) || !used.has(splitOf(v)));
+  const out = fresh.slice(0, n);
+  for (const v of charts) if (out.length < n && !out.includes(v)) out.push(v);
+  return charts.filter(v => out.includes(v));
+}
+
+/** One from each list in turn, so the spares cover every angle before a second chart of one. */
+function interleave<T>(lists: T[][]): T[] {
+  const out: T[] = [];
+  for (let i = 0; lists.some(l => i < l.length); i++) for (const l of lists) if (i < l.length) out.push(l[i]);
+  return out;
+}
+
+const NOT_SPARE = new Set(['card', 'multiCard', 'kpi', 'gauge', 'slicer', 'narrative', 'text', 'shape', 'image', 'button']);

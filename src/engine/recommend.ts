@@ -19,6 +19,8 @@ export interface DashboardPlan {
   score: number;
   visuals: Visual[];
   measures: PlannedMeasure[];   // created when the dashboard is added (refs use measure: '@new:<key>')
+  /** other charts from the same data, used in place of charts another page already shows (their measures are in `measures`) */
+  spares?: Visual[];
 }
 
 interface ColInfo { name: string; type: string; distinct: number; format?: string; money: boolean; sum: number }
