@@ -33,6 +33,7 @@ import { GOOGLE_ONLINE } from '../engine/formula/functions-google';
 import { takeCodeSheet, mergeScripts } from './codeExport';
 import { ReportBuilder, cellName, addReport, type CompatReport, type SavedResult } from './compat';
 import { drawingContents, pictureUrl, parseChartExXml, CHARTEX_NAME, readSparklines, readDataModel, inventory, condFormatKinds, READ_CF, CF_NAME, type ModelRelationship } from './xlsxDrawings';
+import { UNAVAILABLE } from '../engine/formula/unavailable';
 
 export interface ImportedTable { sheetName: string; range: Range; name?: string; /** found in a plain range, not defined by the file */ detected?: boolean; totals?: Record<string, TotalFn>; /** column names to write into the heading row (two-row report headings) */ headers?: string[]; /** the heading cells are dates or formulas other formulas read: they stay as they are */ keepHeadings?: boolean }
 export interface ImportResult {
@@ -626,6 +627,8 @@ export function importSpreadsheet(buf: Uint8Array, dateOrder: 'dmy' | 'mdy' = 'd
   let savedCount = 0;
   const plainRange: { sheet: string; r: number; c: number }[] = [];
   const unknownFns = new Map<string, { cells: number; where: string[] }>();
+  // functions MeeBI knows but can't work out here (they need an online service): #N/A with the reason
+  const unavailableFns = new Map<string, { cells: number; where: string[] }>();
   const arrayCells = { n: 0 };
   const facts = { formulas: 0, cells: 0, internalLinks: 0, styled: 0, numFormats: 0, notes: 0, links: 0 };
   const known = (fn: string) => registry.has(fn) || SPECIAL_FORMS.has(fn) || wbNames.some(n => n.Name.toUpperCase() === fn);
@@ -717,6 +720,13 @@ export function importSpreadsheet(buf: Uint8Array, dateOrder: 'dmy' | 'mdy' = 'd
         const f = row[c];
         if (typeof f !== 'string' || f[0] !== '=' || f[1] === '#') continue;
         for (const fn of functionNames(f)) {
+          if (UNAVAILABLE.has(fn.toUpperCase())) {
+            const u = unavailableFns.get(fn) ?? { cells: 0, where: [] };
+            u.cells++;
+            if (u.where.length < 5) u.where.push(cellName(name, r, c));
+            unavailableFns.set(fn, u);
+            continue;
+          }
           if (known(fn)) continue;
           const u = unknownFns.get(fn) ?? { cells: 0, where: [] };
           u.cells++;
@@ -895,6 +905,9 @@ export function importSpreadsheet(buf: Uint8Array, dateOrder: 'dmy' | 'mdy' = 'd
   for (const [fn, u] of [...unknownFns].sort((x, y) => y[1].cells - x[1].cells)) {
     const udf = /^_XLUDF\./i.test(fn);
     rb.add('formulas', 'unsupported', udf ? `VBA function ${fn.replace(/^_xludf\./i, '')}` : `Function ${fn}`, { count: u.cells, detail: udf ? 'A function written in the file\'s VBA; it shows #NAME? here. Write it as a custom formula or a LAMBDA name instead.' : 'MeeBI doesn\'t have this function yet, so these cells show #NAME?.', where: u.where });
+  }
+  for (const [fn, u] of [...unavailableFns].sort((x, y) => y[1].cells - x[1].cells)) {
+    rb.add('formulas', 'unsupported', `Function ${fn.toUpperCase()}`, { count: u.cells, detail: `These cells show #N/A in MeeBI: ${UNAVAILABLE.get(fn.toUpperCase())}`, where: u.where });
   }
   // formatting
   rb.add('formatting', 'preserved', 'Number formats', { count: facts.numFormats, detail: 'Cells with a number, date, currency or percent format.' });

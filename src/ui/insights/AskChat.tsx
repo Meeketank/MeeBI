@@ -25,7 +25,7 @@ import { AnalysisAnswer, LackingNote, AnswerChart, ResultGrid, ProofBox } from '
 import { applyBuild, applyRename, summariseItems, type BuildResult } from '../../store/askBuild';
 import { offlineStatus, startOfflineSetup, watchOfflineSetup, percent, useOfflineAi } from '../../store/offlineAi';
 import { isDesktop } from '../../desktop';
-import { understand, runPlan, readerMissed, forget, changesData, MULTI_STEP, MAKE_ASK, rememberRephrase, recallRephrased, type BrainStage } from '../../store/brain';
+import { understand, runPlan, readerMissed, forget, changesData, MULTI_STEP, MAKE_ASK, answeredLocally, rememberRephrase, recallRephrased, type BrainStage } from '../../store/brain';
 import { describeStep } from '../../engine/brain/plan';
 
 /** What a build did, from its checked outcomes: never "made" for something that failed or was only attempted. */
@@ -243,10 +243,17 @@ export function AskDialog({ onClose, initial }: { onClose: () => void; initial?:
     let via: Msg['via'], learnedId: string | undefined, brainMade: string | undefined;
     const several = MULTI_STEP.test(asked) && (MAKE_ASK.test(asked) || !!reply?.macro);
     const unsure = !!reply && (reply.confidence < 0.6 || (!!reply.macro && reply.confidence < 0.9) || (!!reply.choices?.length && !reply.visual));
-    if (several || unsure || ((MAKE_ASK.test(asked) || reply?.visual) && readerMissed(asked, reply)) || (!reply && asked.split(/\s+/).length >= 3)) {
+    // a total, count, average or ranking the built-in reader answered and checked is final: no second
+    // reading, no planner, no retry (the Sales revenue question answers at once, from the workbook)
+    const settled = !!reply && answeredLocally(asked, reply);
+    if (!settled && (several || unsure || ((MAKE_ASK.test(asked) || reply?.visual) && readerMissed(asked, reply)) || (!reply && asked.split(/\s+/).length >= 3))) {
       try {
         const u = await understand(asked, st => setStage(st));
-        if (u && 'error' in u) console.warn('Ask planner:', u.error);
+        if (u && 'error' in u) {
+          // a timeout, a used-up quota, an outage or online Ask switched off: said plainly, never a silent guess
+          if (!reply) reply = { text: u.error, points: [], followUps: [], confidence: 0 };
+          else reply = { ...reply, caveats: [...(reply.caveats ?? []), u.error] };
+        }
         if (u && 'plan' in u) {
           if (u.plan.clarify && !u.plan.steps.length) {
             reply = { text: u.plan.clarify, points: [], followUps: [], confidence: 0.4 };

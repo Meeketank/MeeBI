@@ -17,7 +17,14 @@
 import type { Raw, Sheet, Workbook } from '../../engine/types';
 import { eachIndex, setCells, insertOrDelete, type CellUpdate } from '../../engine/workbook';
 import { shiftFormula, isFormula } from '../../engine/formula/parser';
-import { cellKey } from '../../engine/address';
+import { cellKey, addrToA1 } from '../../engine/address';
+
+/**
+ * A cell both copies changed to different values (or that this copy changed while the other copy
+ * deleted its row or column). The merge keeps this copy's value; the other value is kept in the
+ * other person's saved version, which the caller pins on Drive and offers as a copy.
+ */
+export interface MergeConflict { sheet: string; cell: string; mine: Raw; theirs: Raw | undefined; kind: 'both-changed' | 'deleted-there' }
 
 const same = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
 
@@ -80,10 +87,18 @@ function remapLine<T>(rec: Record<string | number, T> | undefined, m: Int32Array
   return out;
 }
 
-function mergeSheet(base: Sheet, mine: Sheet, theirs: Sheet, maps: Maps = { rows: null, cols: null }): Sheet {
+function mergeSheet(base: Sheet, mine: Sheet, theirs: Sheet, maps: Maps = { rows: null, cols: null }, conflicts?: MergeConflict[]): Sheet {
   if (base === mine) return theirs;
   let out = theirs;
-  const cells = changedCells(base, mine).flatMap(u => { const r = mapIdx(maps.rows, u.r), c = mapIdx(maps.cols, u.c); return r >= 0 && c >= 0 ? [{ ...u, r, c }] : []; });
+  const cells = changedCells(base, mine).flatMap(u => {
+    const r = mapIdx(maps.rows, u.r), c = mapIdx(maps.cols, u.c);
+    if (r < 0 || c < 0) { conflicts?.push({ sheet: mine.name, cell: addrToA1(u.r, u.c), mine: u.v, theirs: undefined, kind: 'deleted-there' }); return []; }
+    if (conflicts && theirs.rows !== base.rows) {
+      const tv: Raw = theirs.rows[r]?.[c] ?? null, bv: Raw = base.rows[u.r]?.[u.c] ?? null;
+      if (tv !== bv && tv !== u.v) conflicts.push({ sheet: mine.name, cell: addrToA1(u.r, u.c), mine: u.v, theirs: tv, kind: 'both-changed' });
+    }
+    return [{ ...u, r, c }];
+  });
   if (cells.length) out = setCells(out, cells);
   if (maps.rows || maps.cols) {
     // records keyed by place: compare base and mine where they are, then move the changes to theirs' places
@@ -113,8 +128,11 @@ function mergeSheet(base: Sheet, mine: Sheet, theirs: Sheet, maps: Maps = { rows
   return { ...out, ...patch, rowCount: Math.max(out.rowCount, mine.rowCount), colCount: Math.max(out.colCount, mine.colCount) } as Sheet;
 }
 
-/** Put this copy's changes since `base` on top of `theirs` (see the top of this file). */
-export function mergeWorkbooks(base: Workbook, mine: Workbook, theirs: Workbook): Workbook {
+/**
+ * Put this copy's changes since `base` on top of `theirs` (see the top of this file). Cells both
+ * sides changed differently are listed in `conflicts` when it is given.
+ */
+export function mergeWorkbooks(base: Workbook, mine: Workbook, theirs: Workbook, conflicts?: MergeConflict[]): Workbook {
   if (base === mine) return { ...theirs, id: mine.id };
   // rows and columns this copy inserted or deleted: replay them on base and theirs first
   const maps = new Map<string, Maps>();
@@ -154,7 +172,7 @@ export function mergeWorkbooks(base: Workbook, mine: Workbook, theirs: Workbook)
   for (const t of theirs.sheets) {
     const b = baseById.get(t.id), m = mine.sheets.find(s => s.id === t.id);
     if (b && !m) continue;                 // deleted here
-    sheets.push(b && m ? mergeSheet(b, m, t, maps.get(t.id)) : t);
+    sheets.push(b && m ? mergeSheet(b, m, t, maps.get(t.id), conflicts) : t);
   }
   // sheets added here go in where they are in this copy
   mine.sheets.forEach((m, i) => {
@@ -259,7 +277,9 @@ function structuralOps(base: Sheet, mine: Sheet, axis: 'row' | 'col'): { at: num
     let e = k; while (e < b.length && !used[e]) e++;
     let at = a.length;
     for (let x = 0; x < a.length; x++) if (m[x] >= e) { at = x; break; }
-    if (e < b.length || b.slice(k, e).some(x => x !== '[]')) ops.push({ at, n: e - k });
+    // lines added after the end of base are typing into new rows (columns), not an insert: their
+    // cells merge one by one, so the other person's values in the same new lines stay where they are
+    if (at < a.length && (e < b.length || b.slice(k, e).some(x => x !== '[]'))) ops.push({ at, n: e - k });
     k = e;
   }
   // at one place the insert comes first, so replaying bottom-up deletes the old lines before inserting the new

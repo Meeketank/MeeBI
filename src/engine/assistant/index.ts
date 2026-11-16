@@ -382,6 +382,10 @@ function route(asked: string, q: string, model: Model, ctx: AskContext, last?: T
     return { text: said ?? c.interpretation, points: said ? [c.interpretation] : [], visual: c.visual, followUps: [], confidence: c.confidence, topic: { values: c.visual.values, dim: c.visual.category[0], filters: c.visual.filters } };
   }
   const sqlRes = englishToSql({ question: asked, model });
+  // "what is the total amount", "total": the question names no column, so the query's pick would be
+  // a guess. Ask which number instead of answering about one the person never named.
+  const which = sqlRes && sqlRes.confidence >= 0.75 ? unnamedAmount(asked, sqlRes.columns, sqlRes.tables[0], model) : null;
+  if (which) return which;
   if (sqlRes && sqlRes.confidence >= 0.75) {
     return {
       text: sqlRes.explanation,
@@ -395,6 +399,32 @@ function route(asked: string, q: string, model: Model, ctx: AskContext, last?: T
     };
   }
   return null;
+}
+
+const AGG_WORD = /\b(total|sum|average|avg|mean|median|count|how\s+many|how\s+much|max(?:imum)?|min(?:imum)?)\b/i;
+const normWord = (w: string) => w.toLowerCase().replace(/[^a-z0-9]+/g, '');
+
+/**
+ * A total, average or count where none of the columns the query used is named in the question:
+ * a clarifying question listing the number columns it could mean, each choice the same question
+ * with the column named. Null when the question names a column (or there is only one number).
+ */
+export function unnamedAmount(asked: string, used: string[], tableName: string | undefined, model: Model): Reply | null {
+  if (!AGG_WORD.test(asked)) return null;
+  const words = new Set(asked.split(/\s+/).map(normWord).filter(Boolean));
+  const named = (col: string) => { const parts = col.split(/[\s_]+/).map(normWord).filter(Boolean); return parts.length > 0 && parts.every(p => words.has(p) || words.has(`${p}s`) || (p.endsWith('s') && words.has(p.slice(0, -1)))); };
+  if (used.some(named)) return null;
+  const table = model.wb.tables.find(t => t.name === tableName) ?? model.wb.tables.find(t => !t.dateTable);
+  const ds = table && model.dataset(table.id);
+  if (!ds) return null;
+  const numbers = ds.headers.filter((h, i) => ds.types[i] === 'number');
+  if (numbers.length < 2 || numbers.some(named)) return null;
+  const agg = (/\b(average|avg|mean)\b/i.exec(asked)?.[1] ? 'average' : /\b(count|how\s+many)\b/i.test(asked) ? 'count of' : /\bmedian\b/i.test(asked) ? 'median' : 'total');
+  return {
+    text: `Which number do you mean? ${table!.name} has ${numbers.length} number columns: ${numbers.slice(0, 8).join(', ')}${numbers.length > 8 ? '…' : ''}. Pick one and I'll work it out.`,
+    points: [], followUps: [], confidence: 0.4,
+    choices: numbers.slice(0, 8).map(h => ({ label: h, ask: `${agg} ${h}` })),
+  };
 }
 
 function attachAnalyst(r: Reply, q: string, model: Model) {

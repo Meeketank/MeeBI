@@ -3,7 +3,7 @@
 // engine in the browser carries the plan out and works out every number itself. The key lives only
 // here, in the GEMINI_API_KEY environment variable; the browser never sees it.
 
-import { allow, allowGlobal, sharedAllow, GLOBAL_PER_DAY } from './understand';
+import { quotaCheck, QUOTA_UNAVAILABLE } from './understand';
 import { buildPlanPrompt, parsePlanReply, trimExtra } from '../src/engine/brain/prompt';
 import { normalizePlan, trimSchema, SCHEMA_LIMITS, type BrainSchema } from '../src/engine/brain/plan';
 
@@ -34,9 +34,9 @@ export default async function handler(req: Request): Promise<Response> {
   if (!key) return json({ plan: null, error: 'Gemini is not set up on this server (GEMINI_API_KEY is missing).' });
   if (!sameSite(req)) return json({ error: 'forbidden' }, 403);
   const ip = clientIp(req);
-  const shared = await sharedAllow(ip, env);
-  const ok = shared ?? (allow(ip) && allowGlobal(Date.now(), Number(env.ASSIST_DAILY_CAP) || GLOBAL_PER_DAY));
-  if (!ok) return json({ plan: null, error: 'Too many requests for now. Try again in a minute.' }, 429);
+  const verdict = await quotaCheck(ip, env);
+  if (verdict === 'unavailable') return json({ plan: null, error: QUOTA_UNAVAILABLE }, 503);
+  if (verdict === 'limited') return json({ plan: null, error: 'Too many requests for now. Try again in a minute.' }, 429);
   let body: { request?: unknown; schema?: unknown; examples?: unknown; feedback?: unknown };
   try { body = await req.json(); } catch { return json({ error: 'bad request' }, 400); }
   const request = typeof body.request === 'string' ? body.request.slice(0, SCHEMA_LIMITS.request) : '';

@@ -368,7 +368,15 @@ export function readPlan(asked: string, model: Model): Plan | null {
     const p = h.p;
     if (p.kind === 'value') { valueHits.push({ f: p.ref, key: p.value!, label: tokens.slice(h.start, h.end).join(' '), at: h.start }); continue; }
     if (p.kind === 'table') { tableHint ??= p.tableId; recordHit = true; continue; }
-    if (p.kind === 'measure') { if (isRowCount(model, p.ref.measure!)) recordHit = true; values.push(p.ref); continue; }
+    if (p.kind === 'measure') {
+      if (isRowCount(model, p.ref.measure!)) recordHit = true;
+      // "average revenue" where Total Revenue = SUM(Sales[Revenue]): the average of the column, not the measure's total
+      const m = agg && agg !== 'sum' ? model.measure(p.ref.measure!) : undefined;
+      const sumOf = m && /^\s*SUM\s*\(\s*'?([^'[]+?)'?\s*\[([^\]]+)\]\s*\)\s*$/i.exec(m.formula);
+      const t = sumOf && model.wb.tables.find(x => x.name === sumOf[1].trim());
+      if (t) { values.push({ table: t.id, column: sumOf![2], agg }); continue; }
+      values.push(p.ref); continue;
+    }
     // "total amount", "total budget": a column called Total said just before another number is the adding up, not that column
     const next = hits[hits.indexOf(h) + 1];
     if (/^(total|totals|sum|average|avg|mean)$/i.test((p.ref.column ?? '').trim()) && h.end - h.start === 1 && ((next && next.start === h.end && (next.p.kind === 'measure' || next.p.kind === 'column' || next.p.kind === 'table')) || (!!tokens[h.end] && !/^(by|for|in|of|per|is|was|are|across|each|and|or|vs|versus|on|from|to|with|column|row|rows|value|values)$/.test(tokens[h.end])))) continue;
@@ -395,6 +403,14 @@ export function readPlan(asked: string, model: Model): Plan | null {
         // "employees" that found Employee ID or Employee Name: the count is of employees
         const hw = tokens.slice(h.start, h.end);
         const saidWord = hw.length === 1 && /s$/.test(hw[0]) && !/^(names|ids|codes)$/.test(hw[0]) && (p.ref.column ?? '').toLowerCase().includes(hw[0].replace(/ies$/, 'y').replace(/s$/, '')) ? hw[0] : null;
+        // "how many customers" when Customer names repeat but every CustomerID is different: the people are
+        // counted by their ID (40 customers, 34 different names), not by name
+        const stem = (p.ref.column ?? '').toLowerCase().replace(/[\s_]*(full\s*)?name$/, '').trim();
+        const byId = !!tp?.idCol && !!stem && tp.idCol.name.toLowerCase().replace(/[\s_]/g, '').startsWith(stem.replace(/[\s_]/g, '')) && tp.idCol.name !== p.ref.column && !!prof && prof.distinct < prof.filled * 0.98;
+        if (byId && !/\b(names?|different|distinct|unique)\b/.test(q)) {
+          values.push({ table: p.ref.table, column: tp!.idCol!.name, agg: 'countDistinct', label: `number of ${tp!.subject.many !== 'rows' ? tp!.subject.many : `${stem}s`}` });
+          continue;
+        }
         const perRow = !!prof && prof.filled > 0 && (prof.distinct >= prof.filled * 0.98 || saidRows);
         values.push(perRow && tp && tp.subject.many !== 'rows' ? { table: p.ref.table, column: tp.countCol.name, agg: 'count', label: `number of ${tp.subject.many}` } : { ...p.ref, agg: 'countDistinct', label: tp && tp.subject.many !== 'rows' && (p.ref.column ?? '').toLowerCase().includes(subj) ? `number of ${tp.subject.many}` : saidWord ? `number of ${saidWord}` : `number of different ${p.ref.column}` });
       }

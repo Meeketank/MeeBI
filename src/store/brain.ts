@@ -18,6 +18,7 @@ import { offlineReady, offlinePlan } from './offlineAi';
 import { buildPlanPrompt, parsePlanReply, trimExtra, type PromptExtra } from '../engine/brain/prompt';
 import { verifyPlan, checkScore, feedbackFor, type PlanCheck } from '../engine/brain/verify';
 import seed from '../learning/ask-corpus.json';
+import { assistAllowed } from '../macros/assist';
 import { toRephrase, recallRephrase, mergeRephrase, type Rephrase } from '../engine/brain/rephrase';
 
 const st = () => useStore.getState();
@@ -50,7 +51,8 @@ let remote: LearnedEntry[] = [];
 let remoteAsked = false;
 /** Entries everyone has taught (the open learning pull request), fetched once a visit. */
 async function fetchShared(): Promise<void> {
-  if (remoteAsked || !online()) return;
+  // nothing is asked of MeeBI's server while online Ask is off (Trust & security)
+  if (remoteAsked || !online() || !assistAllowed()) return;
   remoteAsked = true;
   try {
     const res = await fetch('/api/learn', { signal: AbortSignal.timeout(4000) });
@@ -111,7 +113,7 @@ export function forget(id: string) {
 let flushing = false;
 /** Send what was learned here to the shared learning pull request, in the background. Kept and tried again later on failure. */
 export async function flushQueue(): Promise<number> {
-  if (flushing || !online()) return 0;
+  if (flushing || !online() || !assistAllowed()) return 0;
   const q = readJson<LearnedEntry[]>(QUEUE, []);
   if (!q.length) return 0;
   flushing = true;
@@ -142,16 +144,29 @@ export interface Understood {
   check: PlanCheck;
 }
 
-/** Ask Gemini (through /api/plan, which holds the key) for a plan. Null on any failure. */
+/** Said when online Ask is off and the built-in reader could not answer. Nothing was sent. */
+export const ONLINE_ASK_OFF = "I couldn't work this out on this device, and online Ask is off, so nothing was sent anywhere. Try naming the column and what to do with it (for example \"total Revenue by Region\"), or turn on online Ask in Trust & security (only your question and column headings are sent, never cell values).";
+
+/**
+ * Ask Gemini (through /api/plan, which holds the key) for a plan. Never called while online Ask is
+ * off. A timeout, a used-up quota or an outage comes back as an error in words, so the answer can
+ * say what happened instead of looking like a wrong answer.
+ */
 export async function askPlanner(request: string, schema: BrainSchema, timeoutMs = 20_000, extra: PromptExtra = {}): Promise<{ plan: unknown } | { error: string } | null> {
-  if (!online()) return null;
+  if (!assistAllowed()) return { error: ONLINE_ASK_OFF };
+  if (!online()) return { error: "You're offline, so the online helper can't be reached. Questions about totals, counts, averages and rankings still work on this device." };
   try {
-    const res = await fetch('/api/plan', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ request: request.slice(0, 2000), schema, ...trimExtra(extra) }), signal: AbortSignal.timeout(timeoutMs) });
-    if (!(res.headers.get('content-type') ?? '').includes('json')) return null;
+    const res = await fetch('/api/plan', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ request: request.slice(0, 2000), schema: trimSchema(schema), ...trimExtra(extra) }), signal: AbortSignal.timeout(timeoutMs) });
+    if (res.status === 429) return { error: 'The online helper has had too many requests for now. Try again in a minute; questions about totals, counts and rankings still work on this device.' };
+    if (!(res.headers.get('content-type') ?? '').includes('json')) return { error: 'The online helper is not available on this server.' };
     const j = await res.json() as { plan?: unknown; error?: string };
     if (j.plan) return { plan: j.plan };
     return j.error ? { error: j.error } : null;
-  } catch { return null; }
+  } catch (e) {
+    const name = (e as Error)?.name;
+    if (name === 'TimeoutError' || name === 'AbortError') return { error: `The online helper didn't answer within ${Math.round(timeoutMs / 1000)} seconds, so I stopped waiting. Try again, or ask in fewer words.` };
+    return { error: "The online helper couldn't be reached. Questions about totals, counts and rankings still work on this device." };
+  }
 }
 
 /** Tries a planner gets for one request: the first, and one more with MeeBI's reasons when the check fails. */
@@ -539,3 +554,11 @@ export function readerMissed(request: string, reply: Reply | null, schema: Brain
   const missing = named.filter(c => !used.has(c.name.toLowerCase()));
   return missing.length > 0 || (partly.length > 0 && !partly.some(c => used.has(c.name.toLowerCase())));
 }
+
+/** A plain question about a number (a total, count, average, min, max or ranking) that the built-in reader answered and verified. */
+export function answeredLocally(asked: string, r: Reply): boolean {
+  if (r.macro || r.choices?.length || r.confidence < 0.6 || MULTI_STEP.test(asked) || MAKE_ASK.test(asked)) return false;
+  if (!/\b(total|sum|count|how\s+many|how\s+much|average|avg|mean|median|highest|lowest|top|bottom|max(?:imum)?|min(?:imum)?|number\s+of)\b/i.test(asked)) return false;
+  return !!r.verification?.passed.length && !r.verification.failed.length;
+}
+

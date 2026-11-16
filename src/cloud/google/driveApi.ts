@@ -31,6 +31,9 @@ export interface DriveFileMeta {
   ownerName?: string;
 }
 
+/** One saved version of a Drive file (Drive keeps these for binary files: 30 days or 100 versions, or for ever when pinned). */
+export interface DriveRevision { id: string; modifiedTime?: string; keepForever?: boolean; lastModifyingUser?: { displayName?: string; emailAddress?: string; me?: boolean } }
+
 export type DriveRole = 'reader' | 'writer' | 'commenter' | 'owner' | 'organizer' | 'fileOrganizer';
 export interface DrivePermission { id: string; type: 'user' | 'group' | 'domain' | 'anyone'; role: DriveRole; emailAddress?: string; displayName?: string; photoLink?: string }
 
@@ -147,6 +150,27 @@ export function createDriveApi(token: () => string, fetchFn: Fetch = (i, o) => f
       ]);
       const res = await call(`${UPLOAD}/files?${q({ uploadType: 'multipart', fields: FIELDS })}`, { method: 'POST', headers: { 'Content-Type': `multipart/related; boundary=${boundary}` }, body });
       return toMeta(await res.json() as RawFile);
+    },
+    /** Every saved version of the file, oldest first (all pages). */
+    async listRevisions(id: string): Promise<DriveRevision[]> {
+      const out: DriveRevision[] = [];
+      let pageToken: string | undefined;
+      do {
+        const res = await call(`${API}/files/${encodeURIComponent(id)}/revisions?${new URLSearchParams({ pageSize: '1000', fields: 'nextPageToken,revisions(id,modifiedTime,keepForever,lastModifyingUser(displayName,emailAddress,me))', ...(pageToken ? { pageToken } : {}) })}`);
+        const body = await res.json() as { revisions?: DriveRevision[]; nextPageToken?: string };
+        out.push(...(body.revisions ?? []));
+        pageToken = body.nextPageToken;
+      } while (pageToken);
+      return out;
+    },
+    /** The bytes of one saved version (another person's save that a later save replaced, for example). */
+    async downloadRevision(id: string, revisionId: string): Promise<Blob> {
+      const res = await call(`${API}/files/${encodeURIComponent(id)}/revisions/${encodeURIComponent(revisionId)}?alt=media`);
+      return res.blob();
+    },
+    /** Pin a saved version so Drive never deletes it (it then shows in Drive's "Manage versions" until someone unpins it). */
+    async keepRevision(id: string, revisionId: string): Promise<void> {
+      await call(`${API}/files/${encodeURIComponent(id)}/revisions/${encodeURIComponent(revisionId)}?fields=id`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ keepForever: true }) });
     },
     async listPermissions(id: string): Promise<DrivePermission[]> {
       const res = await call(`${API}/files/${encodeURIComponent(id)}/permissions?${q({ fields: 'permissions(id,type,role,emailAddress,displayName,photoLink)' })}`);

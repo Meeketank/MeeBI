@@ -398,7 +398,7 @@ ${PAGES.map(p => `      <li class="card"><a href="/features/${p.slug}"><h2 style
 }
 
 
-export const LEGAL_UPDATED = '4 November 2026';
+export const LEGAL_UPDATED = '16 November 2026';
 const CONTACT = 'https://linkedin.com/in/meeketank';
 
 /**
@@ -421,8 +421,10 @@ export const LEGAL = {
       ]],
       ['AI features and what they see', [
         'Most of MeeBI\'s AI runs on your device: Ask, insights, formula help, the offline language model and the built-in English engine work without sending your data anywhere.',
-        'For some requests Ask can use an online helper. Then the sentence you typed and an outline of your data (sheet, table and column names and column types) are sent to MeeBI\'s server, which passes them to Google\'s Gemini API to plan the answer. Cell values and rows are not sent. MeeBI computes every number on your device.',
-        'When the online helper plans a request, an anonymised pattern of it (the request with column names replaced by placeholders, plus the plan) may be added to a shared learning file that improves Ask for everyone. It is stored in MeeBI\'s public GitHub repository and is reviewed before it is used. Do not type personal or confidential information into a request if you do not want it in that pattern.',
+        'Online Ask is off unless you turn it on (Trust & security in the app). While it is off, MeeBI sends nothing to its server for Ask: totals, counts, averages, rankings and filters are worked out on your device, and a question that needs the online helper says so instead of guessing.',
+        'When you turn it on and Ask can\'t answer a request on your device, it sends to MeeBI\'s server: the question you typed (up to 2,000 characters), the names of your tables and columns and each column\'s type (number, text, date, yes/no), and up to three similar earlier requests (their wording with column names in place of values). The server passes them to Google\'s Gemini API to plan the answer. Cell values and rows are never sent. MeeBI computes every number on your device.',
+        'Also while online Ask is on, an anonymised pattern of a request that was answered (the request with column names replaced by placeholders, plus the plan) may be added to a shared learning file that improves Ask for everyone. It is stored in MeeBI\'s public GitHub repository and is reviewed before it is used. Do not type personal or confidential information into a request if you do not want it in that pattern.',
+        'Online Ask has a daily limit shared by everyone. When the limit is reached, or the service that counts it can\'t be reached, the online helper is switched off for a while and everything that works on your device keeps working.',
         'If you connect your own local model (for example Ollama on your computer), requests go only to the address you set.',
         'AI answers can be wrong. Check important results against your data before you rely on them.',
       ]],
@@ -430,11 +432,15 @@ export const LEGAL = {
         'Connecting Google Drive is optional and happens only when you click Connect. MeeBI asks Google for your basic profile (name, email and picture) and for access to only the Drive files you open or create with MeeBI (the drive.file permission). It cannot see the rest of your Drive.',
         'So you are not asked to sign in again and again, your Google access token (which lasts about an hour and reaches only the Drive files you open or create with MeeBI) and your account\'s name and email are kept in this browser\'s storage until the token runs out. They are never written to cookies or workbook files, and nothing is sent anywhere except to Google. Disconnect revokes MeeBI\'s access with Google straight away and removes them from this browser.',
         'Workbooks you save to Drive are stored in your own Google account as .meebi files, under Google\'s terms and privacy policy. MeeBI remembers in your browser which Drive file a workbook was linked to (its file id and name), so it can offer to reconnect after a reload.',
-        'When you share a workbook in Collab and work, Google Drive gives the people you invite the access you chose (View only or View and edit), and Google emails them. While a shared workbook is open, MeeBI writes a small note on the Drive file with your name and the time, so others can see who is working on it. It is removed when you disconnect.',
+        'When you share a workbook in Collab and work, Google Drive gives the people you invite the access you chose (View only or View and edit), and Google emails them. While a shared workbook is open, MeeBI writes a small note on the Drive file with your name, the time and which cells you have selected, so others can see who is working on it and where. It is removed when you disconnect.',
+        'When two people save the same workbook at the same moment, MeeBI keeps both: the other version is pinned in the file\'s Drive version history, and if you both changed the same cells, it is also saved as a separate .meebi file in your Drive. People with view-only access, or whose access was removed, cannot save changes to the file.',
         'You can remove MeeBI\'s access at any time from your Google Account (Security, Third-party connections). Collab and work is not available in the desktop app.',
       ]],
+      ['Usage analytics', [
+        'The website (not the desktop app) uses Vercel Web Analytics and Speed Insights to count page views and measure loading speed. They record the page address, browser, device type, country and timing, without cookies. They never receive workbook content, file names, sheet or column names, or questions you ask. This is separate from online Ask and from Google Drive.',
+      ]],
       ['Other services MeeBI uses', [
-        'Vercel hosts the website. Vercel Web Analytics and Speed Insights count page views and measure loading speed without cookies and without your workbook data.',
+        'Vercel hosts the website.',
         'Connectors you set up yourself (databases, web addresses, APIs) are reached directly from your device with the details you enter.',
         'Fonts, the app and its offline parts are served from meebi.meeket.in. Google scripts load only after you click Connect Google Drive.',
       ]],
@@ -465,7 +471,7 @@ export const LEGAL = {
       ]],
       ['Google Drive and Collab and work', [
         'Google Drive features are optional and available on the website only. They use your own Google account and are also subject to Google\'s Terms of Service. You are responsible for who you share a workbook with and the access you give them (View only or View and edit). You can change or remove access in Collab and work or in Google Drive.',
-        'Collaboration works by saving whole workbooks to Drive and loading others\' saves every few seconds. When two people change a workbook at the same time, MeeBI asks before overwriting, but it cannot merge edits cell by cell. Keep important work saved, and use Drive\'s version history to recover earlier versions.',
+        'Collaboration works by saving whole workbooks to Drive and loading others\' saves every few seconds. When two people change a workbook at the same time, MeeBI merges changes to different cells and keeps both versions when the same cells were changed (the other one is pinned in Drive\'s version history and saved as a separate file). Keep important work saved, and use Drive\'s version history to recover earlier versions.',
       ]],
       ['Macros, code and connections', [
         'Workbooks can contain macros, Python, automations and web connections. MeeBI keeps them off in files from others until you choose to trust the file. Only trust files from sources you trust.',

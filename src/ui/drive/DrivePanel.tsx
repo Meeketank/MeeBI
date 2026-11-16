@@ -10,7 +10,7 @@ import { useStore } from '../../store/store';
 import {
   useDrive, connectDrive, disconnectDrive, openFromDrive, saveToDrive, saveAsNewOnDrive, resolveConflict, setLiveSync,
   openCollab, shareWith, changeRole, removeAccess, inviteLink, dismissInvite, hasUnsyncedEdits, relinkAvailable, dismissRevoked, accessRevokedMessage, type DriveState,
-  refreshDriveFiles, openDriveFile,
+  refreshDriveFiles, openDriveFile, dismissKept,
 } from '../../store/drive';
 import { activePeople, presenceKey } from '../../cloud/google/sync';
 import { driveAvailable } from '../../cloud/google/config';
@@ -258,12 +258,15 @@ export function DriveStatusChip() {
   let label: string, icon: ReactNode, tone = 'text-slate-600';
   if (!linked && !remembered) return <>{d.collabOpen && <CollabDialog />}</>;
   // a dropped connection or a run-out sign-in is picked up again by itself (see store/drive.ts)
-  if (d.reconnecting || (d.status === 'expired' && d.account) || d.status === 'connecting') { label = 'Reconnecting…'; icon = <Loader2 aria-hidden className="h-3.5 w-3.5 animate-spin" />; tone = 'text-slate-500'; }
+  // three states a person can tell apart: saved on this device only, syncing, saved to Drive
+  const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+  if ((d.reconnecting || offline) && linked && hasUnsyncedEdits()) { label = 'Offline: saved on this device'; icon = <CloudOff aria-hidden className="h-3.5 w-3.5" />; tone = 'text-amber-700'; }
+  else if (d.reconnecting || (d.status === 'expired' && d.account) || d.status === 'connecting') { label = 'Reconnecting…'; icon = <Loader2 aria-hidden className="h-3.5 w-3.5 animate-spin" />; tone = 'text-slate-500'; }
   else if (d.status === 'expired' || (remembered && d.status !== 'connected')) { label = 'Reconnect Drive'; icon = <CloudOff aria-hidden className="h-3.5 w-3.5" />; tone = 'text-amber-700'; }
-  else if (d.busy === 'saving') { label = 'Saving to Drive…'; icon = <Loader2 aria-hidden className="h-3.5 w-3.5 animate-spin" />; }
+  else if (d.busy === 'saving') { label = 'Syncing to Drive…'; icon = <Loader2 aria-hidden className="h-3.5 w-3.5 animate-spin" />; }
   else if (d.conflict) { label = 'Changed on Drive'; icon = <AlertCircle aria-hidden className="h-3.5 w-3.5" />; tone = 'text-amber-700'; }
   else if (linked && !linked.canEdit) { label = 'Drive: view only'; icon = <Eye aria-hidden className="h-3.5 w-3.5" />; }
-  else if (hasUnsyncedEdits()) { label = d.liveSync ? 'Syncing soon' : 'Not saved to Drive'; icon = <UploadCloud aria-hidden className="h-3.5 w-3.5" />; }
+  else if (hasUnsyncedEdits()) { label = d.liveSync ? 'Saved on this device, syncing' : 'Saved on this device only'; icon = <UploadCloud aria-hidden className="h-3.5 w-3.5" />; }
   else { label = 'Saved to Drive'; icon = <Cloud aria-hidden className="h-3.5 w-3.5 text-emerald-600" />; }
   const onClick = () => { if (label === 'Reconnect Drive' || (label === 'Reconnecting…' && d.status !== 'connected')) void connectDrive(); else openCollab(); };
   return (
@@ -279,8 +282,23 @@ export function DriveStatusChip() {
       </button>
       <span role="status" className="sr-only">{label}</span>
       {d.conflict && <ConflictDialog />}
+      {d.kept && !d.conflict && <KeptDialog />}
       {d.collabOpen && <CollabDialog />}
     </>
+  );
+}
+
+/** Someone else changed the same cells, or saved at the same moment: where their version is kept. */
+function KeptDialog() {
+  const k = useDrive(s => s.kept)!;
+  return (
+    <Modal title="Both versions were kept" onClose={dismissKept} width={520} footer={<Btn variant="primary" onClick={dismissKept}>OK</Btn>}>
+      <div className="space-y-3 text-sm text-slate-700">
+        <p>You and <b>{k.who}</b> changed <b>{k.file}</b> at the same time{k.cells.length ? <> and both changed {k.cells.length === 1 ? 'one cell' : `${k.cells.length} cells`}: <b>{k.cells.slice(0, 8).join(', ')}{k.cells.length > 8 ? '…' : ''}</b></> : ''}. Your values are in the workbook and on Drive.</p>
+        <p>{k.copyName ? <>Their version is saved in your Google Drive as <b>{k.copyName}</b>, and it is also pinned in the file&apos;s version history on Drive.</> : <>Their version is pinned in the file&apos;s version history on Google Drive (open the file in Drive, then File &gt; Version history), so it can be restored.</>} Nothing was lost.</p>
+        {k.copyLink && <Btn onClick={() => { window.open(k.copyLink, '_blank', 'noopener'); }}><ExternalLink className="h-4 w-4" />Open their version in Drive</Btn>}
+      </div>
+    </Modal>
   );
 }
 
@@ -298,7 +316,7 @@ function ConflictDialog() {
         <div className="grid gap-2">
           <ChoiceBtn onClick={() => { void resolveConflict('copy'); }} title="Save mine as a new file" text="Keeps both: your version becomes a new .meebi file in your Drive, theirs stays as it is." primary />
           <ChoiceBtn onClick={() => { void resolveConflict('reload'); }} title="Load their version" text="Opens the Drive version here. Your unsaved changes are replaced (an earlier copy stays in Version history)." />
-          {canEdit && <ChoiceBtn onClick={() => { void resolveConflict('overwrite'); }} title="Keep mine and overwrite Drive" text="Replaces the Drive file with your version. Their latest changes are lost unless they are in Drive's version history." danger />}
+          {canEdit && <ChoiceBtn onClick={() => { void resolveConflict('overwrite'); }} title="Keep mine and overwrite Drive" text="Replaces the Drive file with your version. Their version is pinned in the file's version history on Drive, so it can still be restored." danger />}
         </div>
       </div>
     </Modal>

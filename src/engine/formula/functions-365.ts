@@ -8,6 +8,7 @@
 import { type Value } from '../types';
 import { pyCellFunction } from '../pyCells';
 import { err, scalar, type FnImpl, type Result, type EvalContext, type FunctionRegistry } from './evaluator';
+import { markUnavailable, UNAVAILABLE } from './unavailable';
 
 interface Helpers {
   eager: (f: (args: Result[], ctx: EvalContext) => Result) => FnImpl;
@@ -70,11 +71,13 @@ export function detectLanguage(text: string): string | null {
 
 export function register365(def: (names: string | string[], impl: FnImpl) => void, h: Helpers) {
   const { eager, txt } = h;
-  const offline = (names: string[], why: string) => def(names, () => err('#N/A', why));
+  const offline = (names: string[], why: string) => { markUnavailable(names, why); def(names, () => err('#N/A', why)); };
   def('DETECTLANGUAGE', eager(args => {
     const code = detectLanguage(txt(scalar(args[0] ?? null)));
     return code ?? err('#VALUE!', 'There is no text to look at');
   }));
+  // registered after the general list, which marked it unavailable: it works offline here
+  UNAVAILABLE.delete('DETECTLANGUAGE');
   // ECMA.CEILING is the old CEILING kept for files from Excel 2010
   def('ECMA.CEILING', (nodes, ev, ctx) => h.registry().get('CEILING')!(nodes, ev, ctx));
   offline(['TRANSLATE'], 'TRANSLATE needs an online translation service, which MeeBI does not call. DETECTLANGUAGE works offline.');

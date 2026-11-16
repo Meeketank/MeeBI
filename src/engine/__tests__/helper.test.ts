@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { buildAssistPrompt, parseAssistReply, askAssist, ASSIST_GUIDE, ASSIST_QUESTIONS } from '../../macros/assist';
 import { isBusinessQuestion } from '../analyst';
 import { translateEnglish } from '../../macros/english';
@@ -10,7 +10,9 @@ const env = (globalThis as unknown as { process: { env: Record<string, string | 
 const call = (body: unknown, headers: Record<string, string> = {}) => handler(new Request('https://meebi.test/api/understand', { method: 'POST', headers: { origin: 'https://meebi.test', ...headers }, body: JSON.stringify(body) }));
 
 describe('English helper', () => {
-  afterEach(() => { vi.unstubAllGlobals(); delete env.GEMINI_API_KEY; });
+  // a development server counts usage per instance; a deployed one needs the shared store (see online-ask-quota.test.ts)
+  beforeEach(() => { env.ASSIST_LOCAL_QUOTA = '1'; });
+  afterEach(() => { vi.unstubAllGlobals(); delete env.GEMINI_API_KEY; delete env.ASSIST_LOCAL_QUOTA; });
 
   it('sends only the sentence and names, never data', () => {
     const p = buildAssistPrompt('chuck every G4 dude into a tab named seniors', sheets);

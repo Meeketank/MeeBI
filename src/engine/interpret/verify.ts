@@ -69,7 +69,13 @@ function keyValue(k: string): { text?: string; range?: [number, number] } {
 }
 
 function metricKey(model: Model, f: FieldRef): string {
-  if (f.measure) return `measure ${model.measure(f.measure)?.name ?? f.measure}`;
+  if (f.measure) {
+    // a measure that only adds up one column (Total Revenue = SUM(Sales[Revenue])) is that sum, so the two readings can be compared
+    const m = model.measure(f.measure);
+    const sumOf = m && /^\s*SUM\s*\(\s*'?[^'[]+?'?\s*\[([^\]]+)\]\s*\)\s*$/i.exec(m.formula);
+    if (sumOf) return `sum of ${sumOf[1]}`;
+    return `measure ${m?.name ?? f.measure}`;
+  }
   if (countsRows(model, f)) return `number of rows of ${tableName(model, f.table)}`;
   return `${f.agg ?? 'sum'} of ${f.column}`;
 }

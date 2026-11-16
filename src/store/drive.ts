@@ -17,8 +17,8 @@ import { useStore } from './store';
 import { googleAuth, GoogleAuthError } from '../cloud/google/auth';
 import { createDriveApi, DriveApiError, type DriveFileMeta, type DrivePermission } from '../cloud/google/driveApi';
 import { pickWorkbook, PickerError } from '../cloud/google/picker';
-import { saveBack, linkFromMeta, remoteChanged, DriveConflictError, driveFileName, conflictCopyName, presenceKey, presenceValue, activePeople, VIEW_ONLY, type DriveLink, type Collaborator, type PresenceSelection } from '../cloud/google/sync';
-import { mergeWorkbooks } from '../cloud/google/merge';
+import { saveBack, linkFromMeta, remoteChanged, DriveConflictError, driveFileName, conflictCopyName, theirCopyName, presenceKey, presenceValue, activePeople, VIEW_ONLY, type DriveLink, type Collaborator, type PresenceSelection, type SaveOverlap } from '../cloud/google/sync';
+import { mergeWorkbooks, type MergeConflict } from '../cloud/google/merge';
 import { normRange } from '../engine/address';
 import { driveAvailable } from '../cloud/google/config';
 import { isDesktop } from '../desktop';
@@ -60,7 +60,15 @@ export interface DriveState {
   filesAt?: number;
   /** the desktop app's Google sign-in is ready (re-renders what checks driveAvailable) */
   nativeReady?: boolean;
+  /**
+   * Someone else changed the same cells (or saved at the same moment and their version could not
+   * be merged): their version was kept as a separate Drive file and pinned in the file's version
+   * history, so nothing is lost. Shown until dismissed.
+   */
+  kept?: KeptVersion;
 }
+
+export interface KeptVersion { file: string; who: string; cells: string[]; copyName?: string; copyLink?: string; revisionId?: string }
 
 export const useDrive = create<DriveState>(() => ({ status: 'off', busy: null, liveSync: true, others: [], collabOpen: false }));
 
@@ -195,7 +203,10 @@ async function pullQuietly(meta: DriveFileMeta): Promise<boolean> {
   if (get().link?.fileId !== l.fileId || app().wb.id !== l.wbId) return true;
   const mine = app().wb;
   const pending = hasUnsyncedEdits() && syncedWb;
-  const next = pending ? mergeWorkbooks(syncedWb!, mine, theirs) : theirs;
+  const conflicts: MergeConflict[] = [];
+  const next = pending ? mergeWorkbooks(syncedWb!, mine, theirs, conflicts) : theirs;
+  // both changed the same cells: this copy's values win in the merge, so theirs is kept as a copy first
+  if (conflicts.length) await keepTheirs(l, blob, meta.headRevisionId, whoChanged(meta), conflicts);
   applyingRemote = true;
   try { app().applyRemote(next); } finally { applyingRemote = false; }
   // what is on Drive now (theirs) is the new base; the merged copy still holds edits to save
@@ -326,8 +337,10 @@ export async function saveToDrive(opts: { force?: boolean; quiet?: boolean } = {
   if (!(await ensureConnected())) return false;
   if (get().busy) return false;
   set({ busy: 'saving', error: undefined });
+  let again = false;
   try {
     const wbAtSave = app().wb;
+    const baseWb = syncedWb;
     const bytes = await workbookBytes(l.encrypted);
     if (!bytes) return false;
     const meta = await saveBack(api, l, bytes, { force: opts.force });
@@ -336,6 +349,8 @@ export async function saveToDrive(opts: { force?: boolean; quiet?: boolean } = {
     set({ link, conflict: undefined, lastSyncAt: Date.now() });
     rememberLink(link);
     upsertFile(meta);
+    // someone else's save landed between the check and this upload: bring it back in
+    if (meta.overlap) { again = await recoverOverlap(link, baseWb, wbAtSave, meta.overlap); return true; }
     if (!opts.quiet) app().toast(`Saved to Google Drive as "${meta.name}".`, 'success');
     return true;
   } catch (e) {
@@ -349,7 +364,77 @@ export async function saveToDrive(opts: { force?: boolean; quiet?: boolean } = {
     if (opts.quiet && e instanceof DriveApiError && (e.kind === 'offline' || e.kind === 'server' || e.kind === 'rate_limited')) { set({ reconnecting: true }); scheduleSave(RETRY_MS); return false; }
     fail(e, "Couldn't save to Google Drive");
     return false;
-  } finally { set({ busy: null }); }
+  } finally {
+    set({ busy: null });
+    // the merged workbook (theirs plus mine) goes up straight away, whether or not live sync is on
+    if (again) setTimeout(() => { void saveToDrive({ quiet: true }); }, 0);
+  }
+}
+
+const whoChanged = (m: DriveFileMeta) => (m.lastModifiedBy?.me ? 'you, in another window or device' : m.lastModifiedBy?.name || m.lastModifiedBy?.email || 'someone else');
+
+/**
+ * Keep the other person's version: pinned in the Drive file's version history and saved as its own
+ * Drive file next to it, so it can be opened and compared. Best effort on each step; the person is
+ * told which cells were affected and where the copy is.
+ */
+async function keepTheirs(l: DriveLink, blob: Blob, revisionId: string | undefined, who: string, conflicts: MergeConflict[]): Promise<void> {
+  if (revisionId) await api.keepRevision(l.fileId, revisionId).catch(() => undefined);
+  const copyName = theirCopyName(l.name, who);
+  const copy = await api.create(copyName, blob).catch(() => null);
+  const cells = [...new Set(conflicts.map(c => `${c.sheet}!${c.cell}`))];
+  const kept: KeptVersion = { file: l.name, who, cells, revisionId, ...(copy ? { copyName: copy.name, copyLink: copy.webViewLink } : {}) };
+  set({ kept });
+  if (copy) upsertFile(copy);
+  const where = copy ? `Their version is saved in your Drive as "${copy.name}"` : 'Their version is kept in the file\'s version history on Drive (File > Version history in Drive)';
+  const list = cells.length ? ` (${cells.slice(0, 5).join(', ')}${cells.length > 5 ? ` and ${cells.length - 5} more` : ''})` : '';
+  app().toast(`You and ${who} changed the same cells${list}. Your values are in the workbook. ${where}, so nothing is lost.`, 'info', copy?.webViewLink ? { label: 'Open their version', run: () => { window.open(copy.webViewLink, '_blank', 'noopener'); } } : undefined, 20_000);
+}
+
+/**
+ * Someone saved at the same moment as this copy (see SaveOverlap in cloud/google/sync.ts): Drive
+ * now holds this copy's version, and theirs is a pinned older version. Their changes are merged
+ * into the open workbook and saved again (true: a save is due); cells both changed keep this
+ * copy's value, and their version is kept as a copy. When their version can't be read here (an
+ * encrypted file without its password), it is kept as a copy as it is.
+ */
+async function recoverOverlap(l: DriveLink, baseWb: Workbook | null, wbAtSave: Workbook, o: SaveOverlap): Promise<boolean> {
+  let blob: Blob;
+  try { blob = await api.downloadRevision(l.fileId, o.revisionId); }
+  catch {
+    set({ kept: { file: l.name, who: o.who, cells: [], revisionId: o.revisionId } });
+    app().toast(`${o.who} saved "${l.name}" at the same moment. Their version is pinned in the file's version history on Google Drive, so it can be restored from there.`, 'info', undefined, 20_000);
+    return false;
+  }
+  const password = l.encrypted ? filePassword(l.wbId) : undefined;
+  let theirs: Workbook | null = null;
+  if (baseWb && (!l.encrypted || password)) {
+    try { const { workbookFromFile } = await import('../io/persist'); theirs = (await workbookFromFile(blob, password)).wb; } catch { theirs = null; }
+  }
+  if (!theirs || !baseWb || app().wb.id !== l.wbId) { await keepTheirs(l, blob, o.revisionId, o.who, []); return false; }
+  const conflicts: MergeConflict[] = [];
+  const merged = mergeWorkbooks(baseWb, wbAtSave, theirs, conflicts);
+  // edits typed while the upload ran go on top
+  const cur = app().wb;
+  const next = cur === wbAtSave ? merged : mergeWorkbooks(wbAtSave, cur, merged);
+  applyingRemote = true;
+  try { app().applyRemote({ ...next, id: l.wbId }); } finally { applyingRemote = false; }
+  syncedWb = wbAtSave;
+  if (conflicts.length) await keepTheirs(l, blob, o.revisionId, o.who, conflicts);
+  else app().toast(`${o.who} saved "${l.name}" at the same moment. Their changes were merged in and saved with yours.`, 'info', undefined, 9000);
+  return true;
+}
+
+export function dismissKept() { set({ kept: undefined }); }
+
+/**
+ * Link the open workbook to a Drive file whose current contents it already holds (the simulated
+ * two-person tests use this in place of the Drive file chooser).
+ */
+export function adoptDriveFile(meta: DriveFileMeta): void {
+  const link = linkFromMeta(meta, app().wb.id);
+  syncedWb = app().wb;
+  set({ status: 'connected', link, conflict: undefined, lastSyncAt: Date.now() });
 }
 
 /**
@@ -536,7 +621,13 @@ export async function checkRemote(): Promise<void> {
     const others = activePeople(meta.appProperties, me);
     const cur = get().link!;
     if (!sameOthers(others, get().others)) set({ others });
-    if (cur.canEdit !== meta.canEdit || cur.canShare !== meta.canShare) set({ link: { ...cur, canEdit: meta.canEdit, canShare: meta.canShare } });
+    if (cur.canEdit !== meta.canEdit || cur.canShare !== meta.canShare) {
+      set({ link: { ...cur, canEdit: meta.canEdit, canShare: meta.canShare } });
+      if (cur.canEdit && !meta.canEdit) {
+        clearTimeout(saveTimer);
+        app().toast(`You now have view-only access to "${meta.name}". Nothing more is saved to Drive.${hasUnsyncedEdits() ? ' Your changes that were not on Drive yet are kept on this device: use Google Drive > Save as a new file to keep them.' : ''}`, 'error', undefined, 15_000);
+      }
+    }
     sendPresence();
     if (!remoteChanged(l, meta)) return;
     if (!get().liveSync) { set({ conflict: hasUnsyncedEdits() ? { latest: meta } : undefined }); if (!hasUnsyncedEdits()) app().toast(`"${meta.name}" was changed on Google Drive. Reload it to see the changes.`, 'info', { label: 'Reload', run: () => void reloadFromDrive() }, 12_000); return; }

@@ -59,6 +59,25 @@ export async function sharedAllow(ip: string, env: Env, now = Date.now(), fetche
   } catch { return null; }
 }
 
+export type QuotaVerdict = 'ok' | 'limited' | 'unavailable';
+
+/**
+ * May this request use the online helper? The limits are kept in the shared store, so they hold
+ * across every server instance. With no store set up, or one that can't be reached, the helper is
+ * turned off ('unavailable': fail closed) rather than falling back to counts that each instance
+ * keeps on its own, which a burst spread over many instances would get around. Only a development
+ * server opts into per-instance counting, with ASSIST_LOCAL_QUOTA=1. Nothing on the person's
+ * device depends on this: Ask answers what it can locally and says the helper is unavailable.
+ */
+export async function quotaCheck(key: string, env: Env, now = Date.now(), fetcher: typeof fetch = fetch): Promise<QuotaVerdict> {
+  const shared = await sharedAllow(key, env, now, fetcher);
+  if (shared !== null) return shared ? 'ok' : 'limited';
+  if (env.ASSIST_LOCAL_QUOTA === '1') return allow(key, now) && allowGlobal(now, Number(env.ASSIST_DAILY_CAP) || GLOBAL_PER_DAY) ? 'ok' : 'limited';
+  return 'unavailable';
+}
+
+export const QUOTA_UNAVAILABLE = "The online helper is paused: its shared usage limit can't be checked right now. Everything that works on your device keeps working.";
+
 /** The same total cap kept per instance when there is no shared store. */
 let instanceDay = 0, instanceCount = 0;
 export function allowGlobal(now = Date.now(), cap = GLOBAL_PER_DAY): boolean {
@@ -83,9 +102,9 @@ export default async function handler(req: Request): Promise<Response> {
   // Origin and Referer can be made up by a script, so they only turn away other websites' pages;
   // the limits below are what protect the quota: shared across instances when a store is set up
   const envNow = (globalThis as { process?: { env?: Env } }).process?.env ?? {};
-  const shared = await sharedAllow(ip, envNow);
-  const ok = shared ?? (allow(ip) && allowGlobal(Date.now(), Number(envNow.ASSIST_DAILY_CAP) || GLOBAL_PER_DAY));
-  if (!ok) return json({ text: null, error: 'slow down' }, 429);
+  const verdict = await quotaCheck(ip, envNow);
+  if (verdict === 'unavailable') return json({ text: null, error: QUOTA_UNAVAILABLE }, 503);
+  if (verdict === 'limited') return json({ text: null, error: 'slow down' }, 429);
   let body: { sentence?: unknown; sheets?: unknown };
   try { body = await req.json(); } catch { return json({ error: 'bad request' }, 400); }
   const sentence = typeof body.sentence === 'string' ? body.sentence.slice(0, ASSIST_LIMITS.sentence) : '';

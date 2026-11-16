@@ -17,6 +17,7 @@ import { Matrix, Lambda, isLambda, invokeLambda, scalar, err, cleanFloat, lift, 
 import { compareValues, serialToParts } from '../values';
 import { slowPatternReason } from '../../security/regexSafety';
 import { addMonths, lastOfMonth, dayCount, yearFrac, couponDates } from './functions-extra';
+import { markUnavailable } from './unavailable';
 
 interface Helpers {
   eager: (f: (args: Result[], ctx: EvalContext) => Result) => FnImpl;
@@ -1106,7 +1107,7 @@ export function registerMore(def: (names: string | string[], impl: FnImpl) => vo
   };
 
   // ── functions that need Excel's own services ──
-  const offline = (names: string[], why: string) => def(names, () => err('#N/A', why));
+  const offline = (names: string[], why: string) => { markUnavailable(names, why); def(names, () => err('#N/A', why)); };
   offline(['CUBEKPIMEMBER', 'CUBEMEMBER', 'CUBEMEMBERPROPERTY', 'CUBERANKEDMEMBER', 'CUBESET', 'CUBESETCOUNT', 'CUBEVALUE'], 'CUBE functions read an Analysis Services cube. In MeeBI use measures in Data > Model, or SUMIFS on the data.');
   offline(['CALL', 'REGISTER.ID'], 'CALL and REGISTER.ID run Windows DLL code, which a web app cannot do. Use LAMBDA to build your own function.');
   offline(['RTD'], 'RTD streams from a COM server on Windows. MeeBI only refreshes data when you ask.');

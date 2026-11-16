@@ -151,7 +151,7 @@
       <nav aria-label="Breadcrumb"><ol class="crumbs"><li><a href="/">MeeBI</a></li><li aria-current="page">Privacy Policy</li></ol></nav>
       <h1>Privacy Policy</h1>
       <p class="lead">MeeBI is built so your data stays with you. This page explains, in plain words, what stays on your device, what leaves it and when, and the choices you have.</p>
-      <p><small>Last updated: 4 November 2026</small></p>
+      <p><small>Last updated: 16 November 2026</small></p>
     </div>
   </section>
   <main class="wrap">
@@ -168,8 +168,10 @@
       <section>
         <h2>AI features and what they see</h2>
         <p>Most of MeeBI's AI runs on your device: Ask, insights, formula help, the offline language model and the built-in English engine work without sending your data anywhere.</p>
-        <p>For some requests Ask can use an online helper. Then the sentence you typed and an outline of your data (sheet, table and column names and column types) are sent to MeeBI's server, which passes them to Google's Gemini API to plan the answer. Cell values and rows are not sent. MeeBI computes every number on your device.</p>
-        <p>When the online helper plans a request, an anonymised pattern of it (the request with column names replaced by placeholders, plus the plan) may be added to a shared learning file that improves Ask for everyone. It is stored in MeeBI's public GitHub repository and is reviewed before it is used. Do not type personal or confidential information into a request if you do not want it in that pattern.</p>
+        <p>Online Ask is off unless you turn it on (Trust &amp; security in the app). While it is off, MeeBI sends nothing to its server for Ask: totals, counts, averages, rankings and filters are worked out on your device, and a question that needs the online helper says so instead of guessing.</p>
+        <p>When you turn it on and Ask can't answer a request on your device, it sends to MeeBI's server: the question you typed (up to 2,000 characters), the names of your tables and columns and each column's type (number, text, date, yes/no), and up to three similar earlier requests (their wording with column names in place of values). The server passes them to Google's Gemini API to plan the answer. Cell values and rows are never sent. MeeBI computes every number on your device.</p>
+        <p>Also while online Ask is on, an anonymised pattern of a request that was answered (the request with column names replaced by placeholders, plus the plan) may be added to a shared learning file that improves Ask for everyone. It is stored in MeeBI's public GitHub repository and is reviewed before it is used. Do not type personal or confidential information into a request if you do not want it in that pattern.</p>
+        <p>Online Ask has a daily limit shared by everyone. When the limit is reached, or the service that counts it can't be reached, the online helper is switched off for a while and everything that works on your device keeps working.</p>
         <p>If you connect your own local model (for example Ollama on your computer), requests go only to the address you set.</p>
         <p>AI answers can be wrong. Check important results against your data before you rely on them.</p>
       </section>
@@ -178,12 +180,17 @@
         <p>Connecting Google Drive is optional and happens only when you click Connect. MeeBI asks Google for your basic profile (name, email and picture) and for access to only the Drive files you open or create with MeeBI (the drive.file permission). It cannot see the rest of your Drive.</p>
         <p>So you are not asked to sign in again and again, your Google access token (which lasts about an hour and reaches only the Drive files you open or create with MeeBI) and your account's name and email are kept in this browser's storage until the token runs out. They are never written to cookies or workbook files, and nothing is sent anywhere except to Google. Disconnect revokes MeeBI's access with Google straight away and removes them from this browser.</p>
         <p>Workbooks you save to Drive are stored in your own Google account as .meebi files, under Google's terms and privacy policy. MeeBI remembers in your browser which Drive file a workbook was linked to (its file id and name), so it can offer to reconnect after a reload.</p>
-        <p>When you share a workbook in Collab and work, Google Drive gives the people you invite the access you chose (View only or View and edit), and Google emails them. While a shared workbook is open, MeeBI writes a small note on the Drive file with your name and the time, so others can see who is working on it. It is removed when you disconnect.</p>
+        <p>When you share a workbook in Collab and work, Google Drive gives the people you invite the access you chose (View only or View and edit), and Google emails them. While a shared workbook is open, MeeBI writes a small note on the Drive file with your name, the time and which cells you have selected, so others can see who is working on it and where. It is removed when you disconnect.</p>
+        <p>When two people save the same workbook at the same moment, MeeBI keeps both: the other version is pinned in the file's Drive version history, and if you both changed the same cells, it is also saved as a separate .meebi file in your Drive. People with view-only access, or whose access was removed, cannot save changes to the file.</p>
         <p>You can remove MeeBI's access at any time from your Google Account (Security, Third-party connections). Collab and work is not available in the desktop app.</p>
       </section>
       <section>
+        <h2>Usage analytics</h2>
+        <p>The website (not the desktop app) uses Vercel Web Analytics and Speed Insights to count page views and measure loading speed. They record the page address, browser, device type, country and timing, without cookies. They never receive workbook content, file names, sheet or column names, or questions you ask. This is separate from online Ask and from Google Drive.</p>
+      </section>
+      <section>
         <h2>Other services MeeBI uses</h2>
-        <p>Vercel hosts the website. Vercel Web Analytics and Speed Insights count page views and measure loading speed without cookies and without your workbook data.</p>
+        <p>Vercel hosts the website.</p>
         <p>Connectors you set up yourself (databases, web addresses, APIs) are reached directly from your device with the details you enter.</p>
         <p>Fonts, the app and its offline parts are served from meebi.meeket.in. Google scripts load only after you click Connect Google Drive.</p>
       </section>
@@ -197,7 +204,7 @@
       </section>
       <section>
         <h2>Changes to this policy</h2>
-        <p>We will update this page when MeeBI changes how it handles data, and change the date below. Last updated: 4 November 2026.</p>
+        <p>We will update this page when MeeBI changes how it handles data, and change the date below. Last updated: 16 November 2026.</p>
       </section>
     </article>
     <p>See also: <a href="/about">About MeeBI</a> · <a href="/terms">Terms and Conditions</a></p>
