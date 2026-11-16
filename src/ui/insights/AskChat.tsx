@@ -11,6 +11,7 @@ import { create } from 'zustand';
 import { Sparkles, Plus, Send, RotateCcw, BarChart3, ChevronDown, ChevronRight, LayoutDashboard, Play, Database, Copy, Table2, ScanText, Code2 } from 'lucide-react';
 import { openCodeStudio } from '../code/nav';
 import { useStore } from '../../store/store';
+import { newId } from '../../engine/address';
 import { applyLearning } from '../../engine/definitions';
 import { Modal, Btn, cx } from '../common';
 import { converse, starters, type Reply, type Turn, type PageSeen } from '../../engine/assistant';
@@ -417,6 +418,14 @@ function VerificationBox({ v }: { v: Verification }) {
   );
 }
 
+/** Add the link the answer offered (one Undo away), so the question can be asked again across both tables. */
+function linkTables(l: { fromTable: string; fromColumn: string; toTable: string; toColumn: string; label: string }): void {
+  const s = useStore.getState();
+  if (s.wb.relationships.some(r => r.fromTable === l.fromTable && r.fromColumn === l.fromColumn && r.toTable === l.toTable && r.toColumn === l.toColumn && r.active)) return;
+  s.commit('Link tables', w => ({ ...w, relationships: [...w.relationships, { id: newId('rel'), fromTable: l.fromTable, fromColumn: l.fromColumn, toTable: l.toTable, toColumn: l.toColumn, active: true }] }));
+  s.toast(`Linked ${l.label}. Undo removes it; see Data > Relationships.`, 'info');
+}
+
 function Exchange({ m, onClose, onAsk }: { m: Msg; onClose: () => void; onAsk: (q: string) => void }) {
   const r = m.reply;
   const [chart, setChart] = useState(() => !!r?.visual && r.visual.type !== 'card' && r.visual.type !== 'multiCard');
@@ -511,6 +520,12 @@ function Exchange({ m, onClose, onAsk }: { m: Msg; onClose: () => void; onAsk: (
                       onClick={() => { useStore.getState().commit('Remember definition', wb => applyLearning(wb, c.learn!)); onAsk(c.ask); }}
                       className="rounded-lg border border-slate-200 px-2 py-1.5 text-xs text-slate-600 hover:border-slate-400">and remember</button>}
                   </span>)}
+                </div>
+              )}
+              {r.link && r.link.length > 0 && (
+                <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Link the tables">
+                  {r.link.map((l, i) => <Btn key={l.label} size="sm" variant={i === 0 ? 'primary' : 'ghost'} title={`Link ${l.label}. Undo removes it.`}
+                    onClick={() => { linkTables(l); onAsk(m.question); }}>{i === 0 ? 'Link them and answer' : `Link on ${l.label} instead`}<ArrowRight className="h-3.5 w-3.5" /></Btn>)}
                 </div>
               )}
               {r.open && r.open.length > 0 && (

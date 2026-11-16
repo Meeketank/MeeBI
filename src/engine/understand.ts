@@ -359,6 +359,8 @@ export function profileColumn(name: string, index: number, type: ColType, col: V
     const extra: Partial<ColumnProfile> = { min, max, mean, sum };
     // years stored as numbers (2019, 2020…) are categories
     if (allInts && min >= 1900 && max <= 2100 && distinct <= 60 && /year|yr|fy|batch|session/i.test(n)) return say('category', 'a year, used to group', { ...extra, kind: 'year', useful: 40 });
+    // a step, line, attempt or package number says where a row sits in its group: used to order, never added up
+    if (allInts && min >= 0 && /(^|[\s_])(seq|sequence|step|line[\s_]*(no|num|number)|attempt[\s_]*(no|num|number)?|package[\s_]*(no|num|number)|position|sort[\s_]*order|rank|index|idx|serial|sr[\s_]*no)$/i.test(name.trim())) return say('category', 'a place in a sequence (1st, 2nd …), used to order and group, never added up', { ...extra, useful: 5 });
     const binary = allInts && min >= 0 && max <= 1 && distinct === 2;
     // 1, 2, 3 … one per row: a running number that labels the rows, whatever it is called
     if (allInts && unique && nums === filled && filled >= 10 && min >= 0 && min <= 1 && max - min + 1 <= filled * 1.05) return say('id', 'a running number (each row has its own), used to count, never added up', extra);
@@ -637,6 +639,23 @@ export function profileWorkbook(model: Model, now?: number): TableProfile[] {
   const out = model.wb.tables.filter(t => !hidden.has(t.sheetId) && !(t.readAs && model.wb.tables.some(x => x.id === t.readAs))).map(t => profileTable(model, t, now)).filter((x): x is TableProfile => !!x && x.rows > 0);
   if (now === undefined) cache.set(model.wb.tables, { gen: model.engine.generation, settings: model.wb.settings, sheets: model.wb.sheets, big, out });
   return out;
+}
+
+/**
+ * Read every table ahead of the first question, one table at a time with a pause between, so a
+ * workbook of millions of cells is understood while the person looks at it, the page stays
+ * responsive, and Ask answers at once. Stops when the data changes underneath it.
+ */
+export async function warmUp(model: Model, after?: () => void): Promise<void> {
+  const gen = model.engine.generation, tables = model.wb.tables;
+  const pause = () => new Promise<void>(r => setTimeout(r, 0));
+  for (const t of tables) {
+    await pause();
+    if (model.engine.generation !== gen || model.wb.tables !== tables) return;
+    try { profileTable(model, t); } catch { /* read again when asked */ }
+  }
+  await pause();
+  if (model.engine.generation === gen) after?.();
 }
 
 /** The aggregation that makes sense for a column used as a value. */

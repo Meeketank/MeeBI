@@ -16,7 +16,6 @@ import type { Proof } from '../analyst/types';
 type Shape = Pick<Visual, 'category' | 'values' | 'filters'>;
 
 const fmtFig = (x: number) => (Math.abs(x) < 1 && x !== 0 ? `${+(x * 100).toFixed(2)}%` : x.toLocaleString('en-US', { maximumFractionDigits: 2 }));
-const close = (a: number, b: number) => Math.abs(a - b) <= Math.max(0.5, Math.abs(b) * 0.006);
 /** A four-digit year ("in 2023") is a label, not a figure. */
 const isYear = (raw: string) => /^(19|20)\d\d$/.test(raw);
 
@@ -149,7 +148,15 @@ export function checkAgainstReading(model: Model, r: Reply, own: { reply: Reply;
     return { match: false, verification: { passed: [], failed: [], notChecked: stated.map(s => `${s.raw}: not checked, because the second reading asked something else (${diffs.join('; ')}).`) } };
   }
   const v: Verification = { passed: [], failed: [], notChecked: [] };
-  const hit = (s: { value: number; alt?: number }) => own.figures.find(b => close(s.value, b) || (s.alt !== undefined && close(s.alt, b)));
+  // a figure matches when it is the calculated one as rounded for the sentence ("4.13" is 4.125 to 4.135,
+  // never any figure within half a unit, which would let every average of 4-point ratings pass)
+  const near = (raw: string, a: number, b: number) => {
+    const m = /(-?[\d,]*\d)(?:\.(\d+))?\s?([kmb%])?/i.exec(raw);
+    const dec = m?.[2]?.length ?? 0, unit = (m?.[3] ?? '').toLowerCase();
+    const scale = unit === 'k' ? 1e3 : unit === 'm' ? 1e6 : unit === 'b' ? 1e9 : 1;
+    return Math.abs(a - b) <= 0.5 * 10 ** -dec * scale + Math.abs(b) * 1e-6 + 1e-9;
+  };
+  const hit = (s: { raw: string; value: number; alt?: number }) => own.figures.find(b => near(s.raw, s.value, b) || (s.alt !== undefined && near(s.raw.replace('%', ''), s.alt * 100, b * 100)));
   // gaps and shares between checked figures ("the lead is 431 (6.13%)", "25.6% of the total")
   const figs = own.figures.slice(0, 60);
   // a plain figure can be a gap between two checked ones; a percentage can be a gap or a share
@@ -163,7 +170,7 @@ export function checkAgainstReading(model: Model, r: Reply, own: { reply: Reply;
   const pctClose = (raw: string, x: number, y: number) => Math.abs(x - y) <= 0.5 * 10 ** -(/\.(\d+)/.exec(raw)?.[1].length ?? 0) + 1e-9;
   for (const s of stated) {
     const b = hit(s);
-    const d = b !== undefined ? undefined : s.alt !== undefined ? pcts.find(x => pctClose(s.raw, s.value, x.v)) : gaps.find(x => Math.abs(x.v) >= 1 && close(s.value, x.v));
+    const d = b !== undefined ? undefined : s.alt !== undefined ? pcts.find(x => pctClose(s.raw, s.value, x.v)) : gaps.find(x => Math.abs(x.v) >= 1 && near(s.raw, s.value, x.v));
     if (b !== undefined) v.passed.push(`${s.raw}: worked out again from the same table, metric, split, period and filters (${fmtFig(b)}).`);
     else if (d) v.passed.push(`${s.raw}: follows from figures that were checked (${d.how}).`);
     else v.notChecked.push(`${s.raw}: not among the figures the check worked out.`);
@@ -210,4 +217,54 @@ export function fromProofs(proofs: Proof[]): Verification {
 export function verificationSummary(v: Verification): string {
   const n = (k: number, w: string) => `${k} ${w}`;
   return [n(v.passed.length, 'passed'), n(v.failed.length, 'failed'), n(v.notChecked.length, 'not checked')].join(', ');
+}
+
+/**
+ * A second, independent working of an answer's own chart: each group's figure is worked out on its
+ * own, by filtering the rows to that group (the way a person would with a filter in Excel), not by
+ * the grouped pass that made the answer. Where the numbers' table reaches a group only through
+ * another table, the filter is let through every link both ways, which is how Power BI would get it.
+ * Null when the answer has no chart or table behind it to work out again.
+ */
+export function recheck(model: Model, r: Reply, opts: { maxGroups?: number } = {}): Verification | null {
+  const shape = shapeOf(r);
+  if (!shape || shape.category.length > 1 || !shape.values.length) return null;
+  const v = shape.values[0];
+  const dim = shape.category[0];
+  const filters = shape.filters ?? [];
+  const vt = tableOf(model, v);
+  if (!vt) return null;
+  // a group or filter the numbers' table cannot reach by its own links: let filters through every link both ways
+  const reach = model.reachable(vt);
+  const far = [dim?.table, ...filters.map(f => f.field.table)].some(t => t && !t.startsWith('\u0000') && model.table(t) && !reach.has(t) && !model.reachable(t).has(vt));
+  const both: VisualFilter[] = far ? model.wb.relationships.filter(x => x.active).map(x => ({ field: { table: '\u0000rel', column: x.id }, value: 'both' })) : [];
+  const figures: number[] = [];
+  const num = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : null);
+  const total = num(model.fieldValue(v, [...filters, ...both]));
+  if (total !== null) figures.push(total);
+  if (dim) {
+    if (!dim.table || !dim.column) return null;
+    const keys = (() => {
+      const ds = model.dataset(dim.table);
+      const fc = model.fieldCodes(dim);
+      return ds && fc ? fc.keys.slice(0, 5000) : [];
+    })();
+    const big = [...model.wb.tables].reduce((s, t) => s + (model.dataset(t.id)?.rowCount ?? 0), 0) > 1_000_000;
+    const max = opts.maxGroups ?? (big ? 12 : 40);
+    // the groups the answer names first are the ones checked
+    const said = [r.text, ...r.points].join(' ').toLowerCase();
+    const named = keys.filter(k => k.label && said.includes(String(k.label).toLowerCase()));
+    const order = [...named, ...keys.filter(k => !named.includes(k))].slice(0, max);
+    for (const k of order) {
+      const x = num(model.fieldValue(v, [...filters, { field: { table: dim.table, column: dim.column, ...(dim.dateLevel ? { dateLevel: dim.dateLevel } : {}) }, values: [k.key] }, ...both]));
+      if (x !== null) figures.push(x);
+    }
+    figures.push(keys.length);
+  }
+  if (!figures.length) return null;
+  const c = checkAgainstReading(model, r, { reply: r, figures });
+  // the second working was done here: say so in words a reader follows
+  c.verification.passed = c.verification.passed.map(s => s.replace(/worked out again from the same table, metric, split, period and filters/, 'worked out again by filtering the rows to it on their own'));
+  c.verification.notChecked = c.verification.notChecked.map(s => s.replace(/not among the figures the check worked out\./, 'not worked out a second way (it is not one of the group totals).'));
+  return c.verification;
 }

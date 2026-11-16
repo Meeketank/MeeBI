@@ -10,11 +10,12 @@ import { serialToParts } from '../values';
 import type { Plan, TimeSel } from './read';
 import { mainDate, timeFilter, labelOfKey, profitColumn, mainProfile as mainProfileCache } from './read';
 import type { Reply, Topic } from './types';
-import { fmt, pct, list, change, cap, labelOf, times, sayScope } from './say';
+import { fmt, pct, list, change, cap, labelOf, times, sayScope, friendlyLabel } from './say';
 import { describeTrend, describeRanking, pointsOf, addsUp, partialLast, pearson, strength } from './charts';
 import { deltaDrivers, sayDelta, standout } from './why';
 import { solveRecords, listRecords } from './records';
 import { askBig } from '../bigStats';
+import { reachPlan, type Reach } from './reach';
 
 const num = (v: unknown) => (typeof v === 'number' && isFinite(v) ? v : NaN);
 const where = (p: Plan) => {
@@ -90,7 +91,24 @@ function sliceBrief(p: Plan, model: Model, value: FieldRef, x: number): string[]
   return out;
 }
 
+/**
+ * Work out a plan's answer. Numbers on one table split by a column on another that it does not
+ * point to (sales on Orders by product category) are first moved to the table that reaches both.
+ */
 export function solvePlan(p: Plan, model: Model): Reply | null {
+  let reach: Reach;
+  try { reach = reachPlan(p, model); } catch { reach = { plan: p }; }
+  const r = solvePlanAt(reach.plan, model);
+  if (!r || (!reach.note && !reach.bridged)) return r;
+  if (reach.bridged) {
+    const res = r.visual ? runQuery(model, { category: r.visual.category, values: r.visual.values, filters: r.visual.filters ?? [] }) : null;
+    r.caveats = [...(r.caveats ?? []), ...(res?.notes ?? [])];
+  }
+  if (reach.note) r.evidence = [reach.note, ...(r.evidence ?? [])];
+  return r;
+}
+
+function solvePlanAt(p: Plan, model: Model): Reply | null {
   if (p.records) {
     const prof = mainProfileCache(model, p.table);
     const r = prof ? (p.records === 'rank' ? solveRecords(p, model, prof) : listRecords(p, model, prof)) : null;
@@ -100,11 +118,11 @@ export function solvePlan(p: Plan, model: Model): Reply | null {
   const value = p.values[0];
   const label = labelOf(model, value);
   const f = (x: number) => fmt(model, value, x);
-  const adds = addsUp(model, value);
+  const adds = !p.overlaps && addsUp(model, value);
   const reply = (text: string, points: string[], visual?: Omit<Visual, 'id' | 'layout'>, followUps: string[] = [], lead?: Topic['lead']): Reply => ({
     text, points: points.filter(Boolean), visual, followUps, confidence: Math.min(1, 0.45 + p.found * 0.15), topic: { values: p.values, dim: p.dim, filters: p.filters, plan: p, lead },
   });
-  const dimLabel = p.dim ? model.fieldLabel(p.dim).replace(/\s*\(.*\)$/, '').toLowerCase() : '';
+  const dimLabel = p.dim ? friendlyLabel(model.fieldLabel(p.dim).replace(/\s*\(.*\)$/, '')).toLowerCase() : '';
 
   switch (p.op) {
     case 'value': {
@@ -220,7 +238,7 @@ export function solvePlan(p: Plan, model: Model): Reply | null {
       }
       const visual = chart(p, p.dim.dateLevel ? 'column' : sorted.length > 12 ? 'bar' : 'column', { sort: p.dim.dateLevel ? { by: 'category', dir: 'asc' } : { by: 'value', dir: p.dir ?? 'desc' }, topN: p.dim.dateLevel ? undefined : Math.min(p.n && p.n > 1 ? p.n : 10, sorted.length) * (p.dir === 'asc' ? -1 : 1) });
       const leadItem = { field: p.dim, key: res.rows.find(r => r.keys.map(k => k.key).join('\u0001') === sorted[0].key)?.keys[0].key ?? '', label: sorted[0].label };
-      return reply(text, points, visual, [`why is ${sorted[0].label} ${p.dir === 'asc' ? 'so low' : 'the highest'}?`, `${label} by ${dimLabel} as a share`, `${label} trend for ${sorted[0].label}`], leadItem);
+      return reply(text, points, visual, [`why is ${sorted[0].label} ${p.dir === 'asc' ? 'so low' : 'the highest'}?`, ...(p.overlaps ? [] : [`${label} by ${dimLabel} as a share`]), `${label} trend for ${sorted[0].label}`], leadItem);
     }
 
     case 'share': {

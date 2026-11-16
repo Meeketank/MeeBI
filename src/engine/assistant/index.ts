@@ -8,7 +8,8 @@ import { normalizeLanguage } from '../languageInput';
 import { compositeIndex, bareChartQuestion, derivedColumnAsk, measureAsk, rateChartAsk, honourChart } from './askCommands';
 import type { Model } from '../model';
 import { answerQuestion, worked } from '../interpret/answer';
-import { checkAgainstReading, fromProofs, unchecked, workedOnce } from '../interpret/verify';
+import { checkAgainstReading, fromProofs, unchecked, workedOnce, recheck } from '../interpret/verify';
+import type { Verification } from './types';
 import type { FieldRef, VisualFilter } from '../types';
 import { analyze, intentsOf } from '../analyst';
 import { CONCERN } from '../analyst/index';
@@ -35,6 +36,8 @@ import { simplifySentence } from './sentence';
 import { beforeAnswer, afterAnswer } from './guard';
 import { crossTableSplit } from './crossSplit';
 import { statsAnswer } from './statsAsk';
+import { findBridge } from '../bridge';
+import { linkOffers } from '../autoRelate';
 
 export type { Reply, PageSeen, Turn, SeenVisual, Topic, AskContext } from './types';
 export { readVisual } from './charts';
@@ -57,8 +60,36 @@ const CHART = /\b(this|that|the|selected|current|first|second|third|last|top|bot
 export function converse(question: string, model: Model, ctx: AskContext = {}): Reply | null {
   const r = converseRaw(question, model, ctx);
   if (r) unlinkedFilters(r, model);
+  if (r) offerLink(r, model);
   return r;
 }
+
+/**
+ * "No relationship path from Orders to Products" is a dead end for someone who does not know what
+ * a relationship is. Say it plainly and offer the link the data supports, one click, instead.
+ */
+function offerLink(r: Reply, model: Model): void {
+  const m = /^No relationship path from (.+?) to (.+?)\. Add one in Data > Relationships\.$/.exec(r.text);
+  const pair = m ? [m[1], m[2]].map(n => model.wb.tables.find(t => t.name === n)?.id) : unlinkedPair.get(r);
+  if (!pair || !pair[0] || !pair[1]) return;
+  const [a, b] = pair as [string, string];
+  const name = (id: string) => model.table(id)?.name ?? id;
+  let offers: ReturnType<typeof linkOffers> = [];
+  try { offers = linkOffers(model, a, [b]); } catch { offers = []; }
+  r.visual = undefined;
+  r.points = [];
+  r.confidence = Math.min(r.confidence, 0.5);
+  if (offers.length) {
+    const o = offers[0];
+    r.text = `${name(a)} and ${name(b)} are not linked yet, so I can't put their numbers together. They look like they match on ${name(o.fromTable)} ${o.fromColumn} and ${name(o.toTable)} ${o.toColumn} (${Math.round(o.overlap * 100)}% of the values are found). Link them and I'll answer straight away.`;
+    r.link = offers;
+  } else {
+    r.text = `${name(a)} and ${name(b)} are not linked, and I could not find a column they share (like an ID that appears in both). If they do belong together, open Data model and link them on the column they have in common, then ask again.`;
+    r.open = [{ label: 'Open Data model', command: 'view:data' }];
+  }
+}
+
+const unlinkedPair = new WeakMap<Reply, [string, string]>();
 
 /**
  * A filter on a table with no link to the numbers' table does not filter them (as in Power BI), so
@@ -73,10 +104,12 @@ function unlinkedFilters(r: Reply, model: Model): void {
   for (const f of v.filters) {
     const t = f.field.table;
     if (!t) continue;
-    const base = bases.find(b => b !== t && !model.rowMapper(b, t));
+    // a table reached through another that points at both (Orders and Products through the order lines) is linked
+    const base = bases.find(b => b !== t && !model.rowMapper(b, t) && !model.reachable(t).has(b) && !findBridge(model, b, [t, ...v.category.map(c => c.table ?? '')]));
     if (!base) continue;
     const val = v.values.find(x => x.table === base)?.column ?? 'the numbers';
     r.text = `${f.field.column} is in ${name(t)} and ${val} is in ${name(base)}, but the two tables are not linked, so ${f.field.column} cannot filter ${val}. Link them in Data > Relationships (usually on an ID column both share), then ask again.`;
+    unlinkedPair.set(r, [base, t]);
     r.points = [];
     r.visual = undefined;
     r.confidence = Math.min(r.confidence, 0.5);
@@ -193,14 +226,18 @@ function converseRaw(question: string, model: Model, ctx: AskContext = {}): Repl
  * metric, split, period and filters) and calculated the figure the answer states.
  */
 function verify(r: Reply, asked: string, model: Model) {
+  if (r.verification) return;
   const proofs = (r.analyst?.analyses ?? []).map(a => a.proof).filter((p): p is NonNullable<typeof p> => !!p);
   if (proofs.length) { r.verification = fromProofs(proofs); return; }
-  if (r.evidence) { r.verification ??= workedOnce(r); return; }
+  // the answer's own chart, worked out again group by group with plain row filters
+  const again = (() => { try { return recheck(model, r); } catch { return null; } })();
+  const better = (v: Verification | null | undefined) => !!v && (v.passed.length > 0 || v.failed.length > 0);
+  if (r.evidence) { r.verification = better(again) ? again! : workedOnce(r); return; }
   const own = (() => { try { return worked(asked, model); } catch { return null; } })();
-  if (!own?.reply.evidence || own.reply.choices) { r.verification = unchecked(r); return; }
+  if (!own?.reply.evidence || own.reply.choices) { r.verification = better(again) ? again! : unchecked(r); return; }
   const c = checkAgainstReading(model, r, own);
   if (c.match) r.evidence = own.reply.evidence;
-  r.verification = c.verification;
+  r.verification = c.match || !better(again) ? c.verification : again!;
 }
 
 const NOT_A_VALUE = new Set('it this that them these those all everything data file sheet table time times year years month months week weeks day days quarter quarters today yesterday now total totals sum average each every one ones items things stuff business company us me you numbers values rows records last next previous current latest recent first second third top bottom best worst year-to-date ytd mtd qtd concern concerns problem problems issue issues risk risks worry worries weakness weaknesses attention improvement focus importance trouble'.split(' '));

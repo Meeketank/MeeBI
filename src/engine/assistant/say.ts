@@ -115,3 +115,13 @@ export function sayScope(scope: string[]): string {
   }
   return ' ' + merged.map((x, i) => (i && /^where /.test(x) && /^where /.test(merged[i - 1]) ? x.replace(/^where /, 'and ') : x)).reduce((a, x, i) => (i === 0 ? x : /^and /.test(x) ? `${a} ${x}` : `${a}, ${x}`), '');
 }
+
+/** "Seller_Name" said the way a person would: "seller"; "ProductCategory" as "product category". */
+export function friendlyLabel(label: string): string {
+  const w = label.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const parts = w.split(' ');
+  if (parts.length > 1 && /^names?$/i.test(parts[parts.length - 1])) parts.pop();
+  const out = parts.join(' ');
+  return /[A-Z]{2}/.test(out) ? out : out.charAt(0).toUpperCase() + out.slice(1).toLowerCase();
+}
+

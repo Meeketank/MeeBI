@@ -16,6 +16,7 @@ import { distinctValues } from '../query';
 import { stems } from '../english';
 import { readRowConditions, listItems, fixPercents, stemWord, type ColumnInfo, type RowCond } from '../conditions';
 import { asksForRecords, isRowCount, labelColumn } from './records';
+import { hopsFrom } from '../bridge';
 import { bigColumnTotals, bigTotalsVersion } from '../bigStats';
 import { conceptsOfName, SYNONYMS } from '../analyst/frame';
 import { lookupLemma, areSynonyms } from '../dictionary';
@@ -58,6 +59,10 @@ export interface Plan {
   having?: { value: FieldRef; op: 'gt' | 'gte' | 'lt' | 'lte'; n: number; said: string };
   /** a rate of the rows that have one value: "attrition rate" is the share of people whose Attrition is Yes */
   rate?: { field: FieldRef; key: string; label: string; verb?: string };
+  /** the number was read from "selling" or "sold", not named: the table that reaches the groups may have a better one */
+  soldGuess?: boolean;
+  /** the groups share rows (an order with lines in two categories is in both), so they do not add up to the total */
+  overlaps?: boolean;
   /** a word that fits several headings ("experience"): which one is for the person to say */
   choose?: { said: string; options: FieldRef[]; asks: string[] };
 }
@@ -277,6 +282,97 @@ const DATE_LAST = /\b(latest|last|newest|most\s+recent(ly)?|recent)\b/;
  * "senior most" is the most experienced, "highest paid" the highest salary, "who joined first"
  * the earliest joining date. Only headings the file has are used.
  */
+const squashName = (x: string) => x.toLowerCase().replace(/[^a-z0-9]+/g, '');
+const stemName = (x: string) => squashName(x).replace(/(ies)$/, 'y').replace(/s$/, '');
+
+/**
+ * The table where a counted key is at home: the one table where it is on every row once, and whose
+ * name is the thing the key names (Order_ID in Orders). Null when the key's table is that table.
+ */
+export function homeOf(model: Model, tableId: string, column: string): { table: string; column: string } | null {
+  const stem = stemName(column.replace(/[\s_-]*(id|ids|key|code|no|number|num)$/i, ''));
+  if (!stem) return null;
+  const here = model.table(tableId);
+  if (here && stemName(here.name) === stem) return null;
+  for (const t of model.wb.tables) {
+    if (t.id === tableId || stemName(t.name) !== stem) continue;
+    const ds = model.dataset(t.id);
+    const i = ds?.headers.findIndex(h => squashName(h) === squashName(column)) ?? -1;
+    if (!ds || i < 0) continue;
+    const fc = model.fieldCodes({ table: t.id, column: ds.headers[i] });
+    if (fc && fc.keys.length >= ds.rowCount * 0.98) return { table: t.id, column: ds.headers[i] };
+  }
+  return null;
+}
+
+/**
+ * A value said in the question ("Maharashtra") found in a column the numbers' table cannot reach:
+ * the column holding that value in the numbers' own table, or in one it reaches, if there is one.
+ */
+function reachedColumnWith<T extends FieldRef>(model: Model, table: string, f: T, key: string): T {
+  if (!f.table || f.table === table) return f;
+  // the numbers' own table first (the order's State, not the customer's home state); then, only when
+  // the column found cannot be reached at all, the nearest table that can be
+  const hops = hopsFrom(model, table);
+  const now = model.rowMapper(table, f.table) ? hops.get(f.table) ?? Infinity : Infinity;
+  // a table nearer the numbers than the one the value was found in (Orders before the customer's Customers)
+  const reach = [...hops.keys()].filter(t => hops.get(t)! < now).sort((a, b) => hops.get(a)! - hops.get(b)!);
+  for (const t of reach) {
+    const ds = model.dataset(t);
+    if (!ds) continue;
+    // a column of the same kind first (State for Destination_State), then any text column
+    const cols = ds.headers.map((h, i) => ({ h, i })).filter(c => ds.types[c.i] === 'text');
+    const words = new Set(norm(f.column ?? '').split(' '));
+    cols.sort((a, b) => Number(norm(b.h).split(' ').some(w => words.has(w))) - Number(norm(a.h).split(' ').some(w => words.has(w))));
+    for (const c of cols) {
+      const fc = model.fieldCodes({ table: t, column: c.h });
+      if (fc && fc.keys.length <= 5000 && fc.keys.some(k => k.key === key)) return { ...f, table: t, column: c.h };
+    }
+  }
+  return f;
+}
+
+/**
+ * A code column (CR1, U3, E104) said as the thing it stands for: the name column of the table it is
+ * the key of, or of the table it links to. The same field when there is no name to show.
+ */
+function namedDim(model: Model, dim: FieldRef, profiles: TableProfile[]): FieldRef {
+  if (!dim.table || !dim.column) return dim;
+  const prof = profiles.find(p => p.table.id === dim.table);
+  const col = prof?.columns.find(c => c.name === dim.column);
+  if (!prof || !col || col.type !== 'text' && col.role !== 'id') return dim;
+  const codeLike = col.role === 'id' || (col.top ?? []).slice(0, 5).every(t => /^[A-Za-z]{0,4}[-_ ]?\d+[A-Za-z]?$/.test(t.label.trim()));
+  if (!codeLike) return dim;
+  const nameOf = (tid: string, key: string) => {
+    const tp = profiles.find(p => p.table.id === tid);
+    const lc = tp && labelColumn(tp);
+    return lc && lc.name !== key && lc.type === 'text' && !/^[A-Za-z]{0,4}[-_ ]?\d+$/.test(lc.top?.[0]?.label ?? '') ? { table: tid, column: lc.name } : null;
+  };
+  // the table's own key: its name column
+  if (prof.idCol?.name === dim.column || col.distinct >= col.filled * 0.98) { const n = nameOf(dim.table, dim.column); if (n) return n; }
+  // a code that links to a list: that list's name column
+  const rel = model.wb.relationships.find(r => r.active && r.fromTable === dim.table && r.fromColumn.toLowerCase() === dim.column!.toLowerCase());
+  if (rel) { const n = nameOf(rel.toTable, rel.toColumn); if (n) return n; }
+  return dim;
+}
+
+/**
+ * The heading that most likely means "what was sold" when none says sales or revenue: a net value
+ * or amount of the items, lines or orders, and never money that only passed through (captured,
+ * refunded, attempted, planned, a discount, a fee, shipping, tax or a cost).
+ */
+export function salesLike(headers: string[]): string | undefined {
+  let best: string | undefined, top = 0;
+  for (const h of headers) {
+    const w = h.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().replace(/[^a-z0-9]+/g, ' ');
+    if (!/\b(amount|amt|value|total|gmv|billing|billed|invoiced?)\b/.test(w)) continue;
+    if (/\b(captured?|refunds?|refunded|attempted|planned|budget|discounts?|fees?|shipping|freight|tax|gst|vat|costs?|charges?|balance|limit|credit|deposit|weight|spend|commission|penalty|due|outstanding|paid)\b/.test(w)) continue;
+    const score = 1 + (/\bnet\b/.test(w) ? 2 : 0) + (/\b(item|items|line|lines|order|orders|invoice|bill|sale)\b/.test(w) ? 1 : 0) + (/\b(value|amount)\b/.test(w) ? 1 : 0) - (/\bgross\b/.test(w) ? 0.5 : 0);
+    if (score > top) { top = score; best = h; }
+  }
+  return best;
+}
+
 export function plainSuperlatives(q: string, headers: string[]): string {
   const find = (re: RegExp) => headers.find(h => re.test(h));
   let s = q;
@@ -290,7 +386,7 @@ export function plainSuperlatives(q: string, headers: string[]): string {
   if (age) s = s.replace(/\b(oldest|eldest)\b/gi, `highest ${age}`).replace(/\byoungest\b/gi, `lowest ${age}`);
   else if (dob) s = s.replace(/\b(oldest|eldest)\b/gi, `earliest ${dob}`).replace(/\byoungest\b/gi, `latest ${dob}`);
   // "best selling product", "sells the most", "most ordered", "worst performing"
-  const sales = find(/sales|revenue|turnover/i) ?? find(/amount|\bvalue\b/i);
+  const sales = find(/sales|revenue|turnover/i) ?? salesLike(headers);
   if (sales) s = s.replace(/\b(best|top|highest|most|biggest)[\s-]+sell(ing|er|ers)\b|\bsells?\s+(the\s+)?most\b|\bsold\s+(the\s+)?most\b|\bbrings?\s+(in\s+)?(the\s+)?most\s+(money|revenue)\b/gi, `highest ${sales}`)
     .replace(/\b(worst|least|lowest|poorest)[\s-]+sell(ing|er|ers)\b|\bsells?\s+(the\s+)?least\b|\bsold\s+(the\s+)?least\b/gi, `lowest ${sales}`);
   const qty = find(/\bqty\b|quantity|units|volume/i);
@@ -367,7 +463,15 @@ export function readPlan(asked: string, model: Model): Plan | null {
   for (const h of hits) {
     const p = h.p;
     if (p.kind === 'value') { valueHits.push({ f: p.ref, key: p.value!, label: tokens.slice(h.start, h.end).join(' '), at: h.start }); continue; }
-    if (p.kind === 'table') { tableHint ??= p.tableId; recordHit = true; continue; }
+    if (p.kind === 'table') {
+      // "rating by courier" where Couriers is a table: split by what names each courier
+      if (byIdx >= 0 && h.start > byIdx && p.tableId) {
+        const tp = profiles.find(x => x.table.id === p.tableId);
+        const lc = tp && labelColumn(tp);
+        if (lc && lc.distinct <= 5000) { dims.push({ f: { table: p.tableId, column: lc.name }, at: h.start }); continue; }
+      }
+      tableHint ??= p.tableId; recordHit = true; continue;
+    }
     if (p.kind === 'measure') {
       if (isRowCount(model, p.ref.measure!)) recordHit = true;
       // "average revenue" where Total Revenue = SUM(Sales[Revenue]): the average of the column, not the measure's total
@@ -441,7 +545,15 @@ export function readPlan(asked: string, model: Model): Plan | null {
       dims.splice(dims.indexOf(numDim), 1);
     }
   }
-  const table = values.find(v => v.table)?.table ?? (values[0]?.measure ? model.measure(values[0].measure)?.tableId : undefined) ?? dims[0]?.f.table ?? valueHits[0]?.f.table ?? tableHint ?? mainProfile(model)?.table.id;
+  // "how many orders": counted where each order is one row (the Orders table), not on the shipments
+  // or lines that repeat an order's ID
+  if (values.length === 1 && values[0].column && values[0].table && (values[0].agg === 'countDistinct' || values[0].agg === 'count')) {
+    const home = homeOf(model, values[0].table, values[0].column);
+    if (home) values[0] = { ...values[0], table: home.table, column: home.column, agg: 'countDistinct' };
+  }
+  // "how many reviews by courier": the reviews are counted, split by the courier, not the couriers counted
+  const countsTable = !values.length && tableHint && /\bhow\s+many\b|\bnumber\s+of\b|\bcount\b/.test(q) && (dims.some(d => d.f.table !== tableHint) || valueHits.some(v => v.f.table !== tableHint)) ? tableHint : undefined;
+  const table = values.find(v => v.table)?.table ?? (values[0]?.measure ? model.measure(values[0].measure)?.tableId : undefined) ?? countsTable ?? dims[0]?.f.table ?? tableHint ?? valueHits[0]?.f.table ?? mainProfile(model)?.table.id;
   if (!table) return null;
   // "amount by dept" with a Dept in the table that holds Amount: that Dept, not one of the same name in another table
   {
@@ -453,6 +565,8 @@ export function readPlan(asked: string, model: Model): Plan | null {
     };
     for (const d of dims) d.f = ownCol(d.f);
     for (const v of valueHits) v.f = ownCol(v.f);
+    // "Maharashtra" is a State in Orders and a Destination_State in Shipments: the one the numbers' table reaches
+    for (const v of valueHits) v.f = reachedColumnWith(model, table, v.f, v.key);
   }
   const prof = mainProfile(model, table);
   let date = mainDate(model, table, tokens);
@@ -573,7 +687,10 @@ export function readPlan(asked: string, model: Model): Plan | null {
     }
   }
   // conditions read from the sentence's structure: "not", "except", "more than 10", "both A and B are X"
-  const rows = rowConditions(question, model, table);
+  // words that named a column of another table ("product category") are not a value of this one ("Product quality")
+  const elsewhere = hits.filter(h => h.p.kind !== 'value' && h.p.ref.table && h.p.ref.table !== table);
+  const own = elsewhere.length && !/["“'‘]/.test(question) ? tokens.filter((_, i) => !elsewhere.some(h => i >= h.start && i < h.end)).join(' ') : question;
+  const rows = rowConditions(own, model, table);
   if (rows.length) applyConditions(rows, filters, scope, model, table, compare?.field);
   // "how many employees have more than 20 years exp": a heading used in a condition is not also what is counted or totalled
   const condCols = new Set(rows.filter(c => c.op !== 'eq' && c.op !== 'oneOf').map(c => c.column));
@@ -611,6 +728,9 @@ export function readPlan(asked: string, model: Model): Plan | null {
     if (pick) dim = pick.f;
     else if (dateDim && /\b(when|which\s+date|what\s+date)\b/.test(q)) dim = { ...dateDim.f, dateLevel: 'day' };
   }
+  // "by carrier" that found a carrier code: split by the carrier's name, as a person would read it,
+  // unless the question asks for the code itself
+  if (dim && !dim.dateLevel && !/\b(id|ids|code|codes|key|number|no)\b/.test(q)) dim = namedDim(model, dim, profiles);
   // a heading the conditions are about is not how the answer is split ("whose primary skill is Java")
   const condAll = new Set(rows.map(c => c.column));
   if (dim && !dim.dateLevel && condAll.has(dim.column ?? '') && !(byIdx >= 0 && dims.some(d => d.f.column === dim!.column && d.at > byIdx))) {
@@ -923,7 +1043,9 @@ export function readPlan(asked: string, model: Model): Plan | null {
   }
   if (having && dim && op !== 'rank') { op = 'breakdown'; records = undefined; }
   if (having && !dim) having = undefined;
-  return { op, values, dim, filters, n, dir, compare, periods, scope, table, found, assumedValue, question, negativeOnly, records, choose, having, rate };
+  // "best selling" read as a sales heading the person never said: another table's own sales figure may fit better
+  const soldGuess = question !== asked && values.length === 1 && !!values[0].column && norm(question).includes(norm(values[0].column)) && !norm(asked).includes(norm(values[0].column)) ? true : undefined;
+  return { op, values, dim, filters, n, dir, compare, periods, scope, table, found, assumedValue, question, negativeOnly, records, choose, having, rate, ...(soldGuess ? { soldGuess } : {}) };
 }
 
 // ── conditions from the sentence ───────────────────────────────────────

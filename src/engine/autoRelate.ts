@@ -65,7 +65,7 @@ export function repeatsAfter(col: readonly Value[], from: number, seen: Set<stri
   return false;
 }
 
-function columnsOf(model: Model, tableId: string): ColInfo[] {
+function columnsOf(model: Model, tableId: string, anyNumbers = false): ColInfo[] {
   const ds = model.dataset(tableId);
   if (!ds || !ds.rowCount) return [];
   const out: ColInfo[] = [];
@@ -92,7 +92,7 @@ function columnsOf(model: Model, tableId: string): ColInfo[] {
     // amounts, rates and free-text notes never join tables
     if (!filled || nonInt > filled * 0.05 || longText > filled * 0.3) return;
     // whole numbers join only as identifiers (Customer ID, SAP account, Emp No), never as amounts
-    if (type === 'number' && !ID_WORDS.test(h)) return;
+    if (type === 'number' && !ID_WORDS.test(h) && !anyNumbers) return;
     out.push({ table: tableId, name: h, words: meaningWords(h), values, filled, unique: !dup, kind: type === 'number' ? 'int' : 'text' });
   });
   return out;
@@ -132,11 +132,22 @@ export function autoRelateSkipped(model: Model): string | null {
   return n > AUTO_RELATE_TABLE_LIMIT ? `Links between tables were not guessed: there are ${n} tables, more than the ${AUTO_RELATE_TABLE_LIMIT} compared automatically. Add them in Data > Relationships.` : null;
 }
 
-export function suggestRelationships(model: Model, existing: Relationship[] = model.wb.relationships): RelSuggestion[] {
+/** Columns read once per data version: comparing every pair of tables reads each column only once. */
+const colCache = new WeakMap<Model, { gen: number; tables: unknown; byTable: Map<string, ColInfo[]> }>();
+function columnsCached(model: Model, tableId: string): ColInfo[] {
+  let hit = colCache.get(model);
+  if (!hit || hit.gen !== model.engine.generation || hit.tables !== model.wb.tables) { hit = { gen: model.engine.generation, tables: model.wb.tables, byTable: new Map() }; colCache.set(model, hit); }
+  let got = hit.byTable.get(tableId);
+  if (!got) { got = columnsOf(model, tableId, false); hit.byTable.set(tableId, got); }
+  return got;
+}
+
+export function suggestRelationships(model: Model, existing: Relationship[] = model.wb.relationships, opts: { loose?: boolean } = {}): RelSuggestion[] {
   const hidden = new Set(model.wb.sheets.filter(s => s.hidden).map(s => s.id));
   const tables = model.wb.tables.filter(t => !hidden.has(t.sheetId) && !t.big && !t.calcTable && !t.readAs);
   if (tables.length < 2 || tables.length > AUTO_RELATE_TABLE_LIMIT) return [];
-  const cols = new Map(tables.map(t => [t.id, columnsOf(model, t.id)]));
+  const loose = !!opts.loose;
+  const cols = new Map(tables.map(t => [t.id, loose ? columnsCached(model, t.id).concat(columnsOf(model, t.id, true).filter(c => c.kind === 'int' && !columnsCached(model, t.id).some(x => x.name === c.name))) : columnsCached(model, t.id)]));
   const tableWords = new Map(tables.map(t => [t.id, meaningWords(t.name)]));
   const cands: RelSuggestion[] = [];
   for (const one of tables) {
@@ -154,16 +165,19 @@ export function suggestRelationships(model: Model, existing: Relationship[] = mo
           // the one side's own words: its column, or its table when the column is just "Name"
           const like = Math.max(nameLikeness(fact.words, dim.words), nameLikeness(fact.words, tableWords.get(one.id)!) * 0.9);
           const numbers = fact.kind === 'int';
-          if (numbers && (like < 0.5 || isSequence(dim.values) && like < 1)) continue;
+          // asked to link two tables, whole numbers can match by their values alone when nearly all
+          // of many different ones are found (a code with no "ID" in its heading), never a row number
+          if (numbers && (isSequence(dim.values) && like < 1)) continue;
+          if (numbers && like < 0.5 && !(loose && overlap >= 0.95 && fact.values.size >= 20)) continue;
           // a single shared value is only a link when the names say so
           if (hit < 2 && like < 1) continue;
-          if (overlap < (like >= 0.5 ? 0.6 : 0.9)) continue;
+          if (overlap < (like >= 0.5 ? 0.6 : loose ? 0.8 : 0.9)) continue;
           // values alone need some variety to mean anything ("Yes"/"No" in two tables is no link)
-          if (like < 0.5 && (dim.values.size < 4 || fact.values.size < 3)) continue;
+          if (like < 0.5 && (dim.values.size < (loose ? 5 : 4) || fact.values.size < (loose ? 5 : 3))) continue;
           const oneToOne = fact.unique && fact.values.size === dim.values.size;
-          if (oneToOne && like < 1) continue;
+          if (oneToOne && like < 1 && !loose) continue;
           const score = overlap * 0.6 + like * 0.4 + Math.min(0.1, hit / 200);
-          if (score < 0.6) continue;
+          if (score < (loose ? 0.5 : 0.6)) continue;
           cands.push({ fromTable: many.id, fromColumn: fact.name, toTable: one.id, toColumn: dim.name, overlap, score, ...(oneToOne ? { oneToOne } : {}), active: true });
         }
       }
@@ -184,8 +198,13 @@ export function suggestRelationships(model: Model, existing: Relationship[] = mo
     const colKey = c.fromTable + '|' + c.fromColumn.toLowerCase();
     if (pairs.has(pair) || usedCols.has(colKey)) continue;
     pairs.add(pair); usedCols.add(colKey);
-    // a second way for filters to reach the same table, or a loop, stays inactive
-    const active = !reaches(c.fromTable, c.toTable) && !reaches(c.toTable, c.fromTable);
+    // a second way for filters to reach the same table, or a loop, stays inactive: also when the
+    // new link would join two tables already joined another way (order lines to orders directly,
+    // and again through their shipments), or a filter would reach the lines twice
+    const tables = [...new Set(edges.flatMap(e => [e.from, e.to]).concat([c.fromTable, c.toTable]))];
+    const above = tables.filter(x => reaches(x, c.fromTable));
+    const below = tables.filter(y => reaches(c.toTable, y));
+    const active = !reaches(c.toTable, c.fromTable) && !above.some(x => below.some(y => reaches(x, y)));
     if (active) edges.push({ from: c.fromTable, to: c.toTable });
     out.push({ ...c, active });
   }
@@ -198,4 +217,43 @@ export function relationshipsToAdd(model: Model): Omit<Relationship, 'id'>[] {
     fromTable: s.fromTable, fromColumn: s.fromColumn, toTable: s.toTable, toColumn: s.toColumn, active: s.active,
     ...(s.oneToOne ? { cardinality: 'oneToOne' as const } : {}),
   }));
+}
+
+export interface LinkOffer { fromTable: string; fromColumn: string; toTable: string; toColumn: string; overlap: number; /** said plainly */ label: string }
+
+/**
+ * A link that would let `from` reach every table in `need` (directly, or through a table that
+ * points at both), from the columns' names and values, best first. For the "these tables are not
+ * linked" moment: offered as one click instead of a dead end.
+ */
+export function linkOffers(model: Model, from: string, need: string[]): LinkOffer[] {
+  let cands: RelSuggestion[];
+  try { cands = suggestRelationships(model, model.wb.relationships, { loose: true }); } catch { return []; }
+  const nm = (id: string) => model.table(id)?.name ?? id;
+  const edges = model.wb.relationships.filter(r => r.active).map(r => ({ from: r.fromTable, to: r.toTable, both: r.cardinality === 'oneToOne' }));
+  const reachFrom = (es: typeof edges, a: string) => {
+    const seen = new Set([a]); const stack = [a];
+    while (stack.length) {
+      const x = stack.pop()!;
+      for (const e of es) {
+        if (e.from === x && !seen.has(e.to)) { seen.add(e.to); stack.push(e.to); }
+        else if (e.both && e.to === x && !seen.has(e.from)) { seen.add(e.from); stack.push(e.from); }
+      }
+    }
+    return seen;
+  };
+  const tables = model.wb.tables.map(t => t.id);
+  const works = (es: typeof edges) => {
+    const r = reachFrom(es, from);
+    if (need.every(n => r.has(n))) return true;
+    return tables.some(t => { const rt = reachFrom(es, t); return need.every(n => rt.has(n)) && [...rt].some(m => r.has(m) && !need.includes(m)); });
+  };
+  const out: LinkOffer[] = [];
+  for (const c of cands) {
+    if (!works([...edges, { from: c.fromTable, to: c.toTable, both: !!c.oneToOne }])) continue;
+    out.push({ fromTable: c.fromTable, fromColumn: c.fromColumn, toTable: c.toTable, toColumn: c.toColumn, overlap: c.overlap,
+      label: `${nm(c.fromTable)} ${c.fromColumn} = ${nm(c.toTable)} ${c.toColumn}` });
+    if (out.length >= 3) break;
+  }
+  return out;
 }

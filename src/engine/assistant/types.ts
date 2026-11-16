@@ -53,6 +53,8 @@ export interface Reply {
   build?: Build;
   /** a rename of a table, column or measure to make when the answer is shown (Ask does it, then reads the model again to check) */
   rename?: { kind: 'table' | 'column' | 'measure'; tableId: string; from: string; to: string };
+  /** two tables the question needs are not linked: links that would join them, one click each, then the question is asked again */
+  link?: { fromTable: string; fromColumn: string; toTable: string; toColumn: string; label: string }[];
   /** evidence or rationale from the training dataset */
   evidenceUsed?: string[];
 }

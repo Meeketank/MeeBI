@@ -8,6 +8,7 @@ import { bigColumnTotals } from './bigStats';
 import { fastGroups, fastTotal, fastMeasure, cachedResult, type FastValue } from './columnar';
 import { applyShowAs, resolveShowAs } from './pivotCalc';
 import { applyTableCalcs, hasTableCalcs, withoutTableCalcs } from './tableCalc';
+import { findBridge, unreachedTables, bridgeNote, bridgeRows, type Bridge } from './bridge';
 
 /** The columnar fast path and the result cache can be turned off (tests compare both paths). */
 export const queryOptions = { fast: true, cache: true };
@@ -207,7 +208,23 @@ function runQueryNow(model: Model, input: QueryInput): QueryResult {
   const nCat = q.category.length;
   const maxGroups = q.maxGroups ?? 5000;
   const masks = model.masksFor(q.filters);
-  const totals = q.values.map(v => (queryOptions.fast && v.table ? fastTotal(model, v, masks.get(v.table)) : undefined) ?? model.fieldValue(v, q.filters));
+  // a value whose table the filters (or groups) cannot reach on their own is worked out through a
+  // table that points at both (the order lines between Orders and Products), never left unfiltered
+  const viaFor = new Map<string, { bridge: Bridge; others: string[] } | null>();
+  const via = (base: string) => {
+    if (!viaFor.has(base)) {
+      const others = unreachedTables(model, base, dims, q.filters);
+      const br = others.length ? findBridge(model, base, [...dims.map(d => d.table ?? ''), ...others]) : null;
+      viaFor.set(base, br ? { bridge: br, others } : null);
+    }
+    return viaFor.get(base) ?? null;
+  };
+  const bridgeNotes = new Set<string>();
+  const totals = q.values.map(v => {
+    const b = !v.measure && v.table && unreachedTables(model, v.table, [], q.filters).length ? via(v.table) : null;
+    if (b) { const t = bridgedTotal(model, v, b.bridge, masks); if (t !== undefined) return t; }
+    return (queryOptions.fast && v.table ? fastTotal(model, v, masks.get(v.table)) : undefined) ?? model.fieldValue(v, q.filters);
+  });
   if (!dims.length) return { rows: [{ keys: [], values: totals }], totals, seriesKeys: [] };
 
   type Group = { keys: CatKey[]; accs: (Acc | null)[]; fixed?: (Value | undefined)[] };
@@ -243,7 +260,7 @@ function runQueryNow(model: Model, input: QueryInput): QueryResult {
   // the columnar store does it in one tight pass when all the column values share one table
   let fast = false;
   const bases = new Set<string>();
-  if (queryOptions.fast && byBase.size <= 1) {
+  if (queryOptions.fast && byBase.size <= 1 && ![...byBase.keys()].some(b => via(b))) {
     const base = byBase.size ? [...byBase.keys()][0] : measureIdx.length ? enumerationBase(model, dims, q.values) : null;
     const fg = base ? fastGroups(model, base, dims, fastSpecs(model, q, base), masks.get(base), maxGroups) : null;
     if (fg) {
@@ -255,12 +272,34 @@ function runQueryNow(model: Model, input: QueryInput): QueryResult {
   if (!fast) for (const [base, idxs] of byBase) {
     const ds = model.dataset(base);
     if (!ds) return { rows: [], totals, seriesKeys: [], error: 'Table not found.' };
+    const cols = idxs.map(i => { const c = model.column(base, q.values[i].column!); return c ? c.ds.cols[c.idx] : null; });
+    if (cols.some(c => !c)) return { rows: [], totals, seriesKeys: [], error: 'A value column no longer exists.' };
+    const b = via(base);
+    if (b) {
+      // through the bridge: each row of the numbers' table counts once under each group it reaches
+      const bres = resolveDims(model, b.bridge.table, dims);
+      const toV = bridgeRows(model, base, b.bridge);
+      const bds = model.dataset(b.bridge.table);
+      if (typeof bres === 'string' || !toV || !bds) return { rows: [], totals, seriesKeys: [], error: typeof bres === 'string' ? bres : 'Table not found.' };
+      const vmask = masks.get(base);
+      const seenBy = new Map<Group, Set<number>>();
+      scan(bres, bds.rowCount, masks.get(b.bridge.table), (g, r) => {
+        let seen = seenBy.get(g);
+        if (!seen) { seen = new Set(); seenBy.set(g, seen); }
+        const s = seen;
+        toV(r, v => {
+          if ((vmask && !vmask[v]) || s.has(v)) return;
+          s.add(v);
+          for (let j = 0; j < idxs.length; j++) g.accs[idxs[j]]!.add(cols[j]![v]);
+        });
+      });
+      for (const i of idxs) bridgeNotes.add(bridgeNote(model, q.values[i], b.bridge, b.others));
+      continue;
+    }
     const res = resolveDims(model, base, dims);
     if (typeof res === 'string') return { rows: [], totals, seriesKeys: [], error: res };
     bases.add(base);
     const mask = masks.get(base);
-    const cols = idxs.map(i => { const c = model.column(base, q.values[i].column!); return c ? c.ds.cols[c.idx] : null; });
-    if (cols.some(c => !c)) return { rows: [], totals, seriesKeys: [], error: 'A value column no longer exists.' };
     scan(res, ds.rowCount, mask, (g, r) => { for (let j = 0; j < idxs.length; j++) g.accs[idxs[j]]!.add(cols[j]![r]); });
   }
 
@@ -291,9 +330,31 @@ function runQueryNow(model: Model, input: QueryInput): QueryResult {
   }));
 
   const done = finishQuery(rows, q, totals, truncated);
-  const notes = new Set<string>();
+  const notes = new Set<string>(bridgeNotes);
   for (const b of bases) for (const d of dims) if (d.table) for (const n of model.pathNotes(b, d.table)) notes.add(n);
   return notes.size ? { ...done, notes: [...notes] } : done;
+}
+
+/**
+ * The total of a value over the rows of its table that some row of the bridge reaches, under
+ * the filters (a filter on Products reaches Orders only through the order lines).
+ */
+function bridgedTotal(model: Model, v: FieldRef, bridge: Bridge, masks: Map<string, Uint8Array>): Value | undefined {
+  if (!v.table || !v.column) return undefined;
+  const c = model.column(v.table, v.column);
+  const toV = bridgeRows(model, v.table, bridge);
+  const bds = model.dataset(bridge.table);
+  if (!c || !toV || !bds) return undefined;
+  const col = c.ds.cols[c.idx];
+  const bmask = masks.get(bridge.table), vmask = masks.get(v.table);
+  const hit = new Uint8Array(c.ds.rowCount);
+  for (let r = 0; r < bds.rowCount; r++) {
+    if (bmask && !bmask[r]) continue;
+    toV(r, x => { if (!vmask || vmask[x]) hit[x] = 1; });
+  }
+  const acc = new Acc(v.agg ?? 'sum');
+  for (let i = 0; i < hit.length; i++) if (hit[i]) acc.add(col[i]);
+  return acc.result();
 }
 
 /** Series keys, sorting and top N: the last part of every query, wherever the groups came from. */
