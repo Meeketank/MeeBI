@@ -207,6 +207,8 @@ export function partialLast(model: Model, dim: FieldRef | undefined, res: QueryR
   if (!dim?.dateLevel || !dim.table || !dim.column || !res.rows.length) return false;
   const c = model.column(dim.table, dim.column);
   if (!c) return false;
+  // a statement's periods (FY2025, Jun-25) are whole periods, however their dates fall
+  if (c.ds.table.readFrom) return false;
   // a big table: the last date of every row, not of the preview
   let hi = (c.ds.table.big ? bigColumnTotals(c.ds.table, dim.column)?.max : undefined) ?? -Infinity;
   if (!c.ds.table.big || !isFinite(hi)) for (const v of c.ds.cols[c.idx]) if (typeof v === 'number' && v > hi) hi = v;

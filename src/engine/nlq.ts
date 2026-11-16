@@ -86,7 +86,8 @@ export function buildPhrases(model: Model): Phrase[] {
   const profiles = profileWorkbook(model);
   // tables on hidden sheets are the workbook's own lookups and workings, not data to ask about
   const hiddenSheets = new Set(model.wb.sheets.filter(s => s.hidden).map(s => s.id));
-  const tables = model.wb.tables.filter(t => !hiddenSheets.has(t.sheetId));
+  // a statement read as a long table (Model data) is asked about through that table
+  const tables = model.wb.tables.filter(t => !hiddenSheets.has(t.sheetId) && !(t.readAs && model.wb.tables.some(x => x.id === t.readAs)));
   const book = shortFormBook(model, tables);
   for (const m of model.wb.measures) out.push({ words: norm(m.name).split(' '), kind: 'measure', ref: { measure: m.id } });
   for (const t of tables) {
