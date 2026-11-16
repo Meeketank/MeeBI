@@ -1,16 +1,14 @@
 name: Quality checks
 on:
   pull_request:
-  push:
-    branches: [main]
 permissions:
   contents: read
 concurrency:
   # a newer push to a pull request replaces its older run. On main each commit gets its own group:
   # GitHub keeps only one waiting run per group and cancels the rest, so a shared group still
   # cancelled checks whenever several merges landed close together
-  group: quality-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: quality-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   verify:
     runs-on: ubuntu-latest
