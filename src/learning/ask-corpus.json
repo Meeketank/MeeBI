@@ -1319,6 +1319,35 @@
    "schema": "kzt1y",
    "source": "seed",
    "learnedAt": "2026-11-03T00:00:00.000Z"
+  },
+  {
+   "id": "ex2ikh",
+   "pattern": "what is total {c1} by all orders",
+   "slots": [
+    "number"
+   ],
+   "plan": {
+    "version": 1,
+    "understood": "Total {c1} over all orders.",
+    "steps": [
+     {
+      "kind": "answer",
+      "text": "Total {c1} comes to {f1.total}.",
+      "figures": [
+       {
+        "id": "f1",
+        "value": {
+         "column": "{c1}",
+         "agg": "sum"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "schema": "z4qi0p",
+   "source": "gemini",
+   "learnedAt": "2026-11-16T14:27:02.200Z"
   }
  ]
 }
