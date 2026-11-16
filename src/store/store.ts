@@ -413,6 +413,9 @@ let flushing: Promise<void> | null = null;   // a save started because the page 
 /** Edits not yet written to this device: an autosave waiting, or one being written. */
 export const hasUnsavedWork = () => savePending || !!saving || !!flushing;
 let lastVersionAt = Date.now();
+let retryTimer: ReturnType<typeof setTimeout> | undefined;
+/** After a failed autosave, the next try. */
+const SAVE_RETRY_MS = 15_000;
 let lastSaveWarning = 0;
 
 /** Normalise a typed formula: upper-case function names, balance parentheses. */
@@ -551,7 +554,14 @@ export const useStore = create<Store>((set, get) => {
         // automatic version snapshot every 10 minutes of editing
         if (Date.now() - lastVersionAt > 10 * 60_000) { lastVersionAt = Date.now(); await saveVersion(get().wb, 'Automatic snapshot'); }
       }
-      catch (e) { saveFailed(e); }
+      catch (e) {
+        // the edits are still not on this device: keep them counted as unsaved (so closing the tab
+        // warns) and try again shortly, e.g. once space was freed
+        savePending = true;
+        saveFailed(e);
+        clearTimeout(retryTimer);
+        retryTimer = setTimeout(() => { if (savePending && !saving) scheduleSave(); }, SAVE_RETRY_MS);
+      }
       finally { saving = null; }
     }, 700);
   };

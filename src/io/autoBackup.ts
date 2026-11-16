@@ -137,8 +137,18 @@ export async function runAutoBackup(interactive: boolean): Promise<BackupRun> {
     updateAutoBackup({ lastAt: Date.now(), lastError: undefined });
     return { ok: true, file, count };
   } catch (e) {
-    const message = String((e as Error)?.message ?? e);
+    const message = backupErrorMessage(e);
     updateAutoBackup({ lastError: message });
     return { ok: false, reason: 'error', message };
   }
+}
+
+/** A failed backup in words a person can act on (a full disk, a folder that went away, a locked file). */
+export function backupErrorMessage(e: unknown): string {
+  const name = (e as Error)?.name ?? '', msg = String((e as Error)?.message ?? e);
+  if (name === 'QuotaExceededError' || /quota|no space|disk full|ENOSPC|not enough space/i.test(msg)) return 'the backup folder\'s drive is full. Free some space there or pick another folder; your workbooks on this device are unchanged';
+  if (name === 'NotFoundError' || /ENOENT|cannot find the path|not found/i.test(msg)) return 'the backup folder is no longer there (a USB stick taken out, or the folder moved). Pick the folder again';
+  if (name === 'NotAllowedError' || name === 'SecurityError' || /EACCES|EPERM|denied/i.test(msg)) return 'MeeBI is not allowed to write to the backup folder. Pick it again and allow access';
+  if (name === 'NoModificationAllowedError' || /EBUSY|locked|in use/i.test(msg)) return 'the backup file is open in another program. Close it and try again';
+  return msg;
 }
