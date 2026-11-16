@@ -81,6 +81,11 @@ self.addEventListener('activate', e => {
   e.waitUntil((async () => {
     let name = installed;
     if (!name) { const p = await (await caches.open(META)).match('./pending'); name = p ? await p.text() : null; }
+    // first update from an earlier worker (no version notes yet): its newest cache counts as the previous version
+    if (!(await currentCache())) {
+      const older = (await caches.keys()).filter(k => k.startsWith(PREFIX) && k !== META && k !== name && k !== PREFIX + 'boot');
+      if (older.length) await (await caches.open(META)).put('./current', new Response(older[older.length - 1]));
+    }
     if (name && (await (await caches.open(name)).match(DONE))) await setCurrent(name);
     const keep = new Set([META, await currentCache(), await previousCache()].filter(Boolean));
     // anything else of MeeBI's goes: older versions, and any version that never finished

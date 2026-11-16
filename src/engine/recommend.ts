@@ -5,6 +5,7 @@ import { readPlaces } from './geo';
 // ready-to-use dashboards — each with a reason, the questions it answers, and
 // any measures it needs (e.g. "% Critical", last-year and YoY % for growth).
 
+import { statementPlans } from './statements';
 import type { Workbook, Visual, FieldRef, Measure, Table, Sheet, VisualFilter } from './types';
 import type { Model } from './model';
 import { profileWorkbook, asOfSerial, periodLabel, type ColumnProfile, type TableProfile } from './understand';
@@ -19,6 +20,8 @@ export interface DashboardPlan {
   score: number;
   visuals: Visual[];
   measures: PlannedMeasure[];   // created when the dashboard is added (refs use measure: '@new:<key>')
+  /** other charts from the same data, used in place of charts another page already shows (their measures are in `measures`) */
+  spares?: Visual[];
 }
 
 interface ColInfo { name: string; type: string; distinct: number; format?: string; money: boolean; sum: number }
@@ -151,6 +154,14 @@ export function analyzeModel(wb: Workbook, model: Model, tableId?: string): Mode
 }
 
 export function recommendDashboards(wb: Workbook, model: Model, tableId?: string): DashboardPlan[] {
+  // statements (line items down, periods across) read as long tables get pages of their own
+  const statements = statementPlans(wb, model, tableId);
+  const others = profileWorkbook(model).filter(p => !p.table.readFrom);
+  if (statements.length && (tableId ? !others.some(p => p.table.id === tableId) : !others.length)) return statements;
+  return [...recommendFor(wb, model, tableId), ...statements];
+}
+
+function recommendFor(wb: Workbook, model: Model, tableId?: string): DashboardPlan[] {
   const a = analyzeModel(wb, model, tableId);
   if (!a) return [];
   const { F, fact, values, main, countRef, dateCol, small, entities, infos, profile: P, averages, rates, buckets, count } = a;

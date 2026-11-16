@@ -369,6 +369,9 @@ export function readPlan(asked: string, model: Model): Plan | null {
     if (p.kind === 'value') { valueHits.push({ f: p.ref, key: p.value!, label: tokens.slice(h.start, h.end).join(' '), at: h.start }); continue; }
     if (p.kind === 'table') { tableHint ??= p.tableId; recordHit = true; continue; }
     if (p.kind === 'measure') { if (isRowCount(model, p.ref.measure!)) recordHit = true; values.push(p.ref); continue; }
+    // "total amount", "total budget": a column called Total said just before another number is the adding up, not that column
+    const next = hits[hits.indexOf(h) + 1];
+    if (/^(total|totals|sum|average|avg|mean)$/i.test((p.ref.column ?? '').trim()) && h.end - h.start === 1 && ((next && next.start === h.end && (next.p.kind === 'measure' || next.p.kind === 'column' || next.p.kind === 'table')) || (!!tokens[h.end] && !/^(by|for|in|of|per|is|was|are|across|each|and|or|vs|versus|on|from|to|with|column|row|rows|value|values)$/.test(tokens[h.end])))) continue;
     const prof = colProfile(p.ref);
     // "quantity sold", "amount paid": a word standing in for another number, right after a number that was named, only describes it
     const prev = hits[hits.indexOf(h) - 1];
@@ -424,6 +427,17 @@ export function readPlan(asked: string, model: Model): Plan | null {
   }
   const table = values.find(v => v.table)?.table ?? (values[0]?.measure ? model.measure(values[0].measure)?.tableId : undefined) ?? dims[0]?.f.table ?? valueHits[0]?.f.table ?? tableHint ?? mainProfile(model)?.table.id;
   if (!table) return null;
+  // "amount by dept" with a Dept in the table that holds Amount: that Dept, not one of the same name in another table
+  {
+    const own = model.dataset(table)?.headers;
+    const ownCol = <T extends FieldRef>(f: T): T => {
+      if (!own || !f.table || f.table === table || !f.column) return f;
+      const h = own.find(x => x.trim().toLowerCase() === f.column!.trim().toLowerCase());
+      return h && !model.rowMapper(table, f.table) ? { ...f, table, column: h } : f;
+    };
+    for (const d of dims) d.f = ownCol(d.f);
+    for (const v of valueHits) v.f = ownCol(v.f);
+  }
   const prof = mainProfile(model, table);
   let date = mainDate(model, table, tokens);
   const attTerms = new Set([...(SYNONYMS.attrition ?? []).flatMap(w => stems(w)), 'walked out', 'walk out', 'former', 'no longer here', 'no longer with us']);
@@ -442,7 +456,9 @@ export function readPlan(asked: string, model: Model): Plan | null {
   }
   const times = timesIn(question, model, date);
   // "monthly income", "daily rate": a time word inside a heading asks for no split by time
-  const level = timeLevelIn(tokens.filter((_, i) => !hits.some(h => (h.p.kind === 'column' || h.p.kind === 'measure') && i >= h.start && i < h.end && (h.end - h.start > 1 || /ly$/.test(tokens[i])) && !(h.p.type === 'date'))).join(' '));
+  let level = timeLevelIn(tokens.filter((_, i) => !hits.some(h => (h.p.kind === 'column' || h.p.kind === 'measure') && i >= h.start && i < h.end && (h.end - h.start > 1 || /ly$/.test(tokens[i])) && !(h.p.type === 'date'))).join(' '));
+  // dates that are whole years (a statement's FY2024, FY2025…) follow a trend year by year, not month by month
+  if (level === 'yearMonth' && date && !/\bmonth/.test(q) && prof?.columns.find(c => c.name === date.column)?.yearly) level = 'year';
 
   // nothing named to measure: "how many" counts the rows, otherwise the table's key number
   let assumedValue = false;

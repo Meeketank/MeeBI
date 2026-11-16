@@ -3,7 +3,7 @@
 // uninstalling takes the tab away and the app stops loading its code. Treasury adds a group to Finance.
 
 import { useEffect, useRef } from 'react';
-import { Check, Download, Loader2, Trash2, Building2 } from 'lucide-react';
+import { Check, Download, Loader2, Trash2, Building2, RotateCw } from 'lucide-react';
 import { Btn, cx } from '../common';
 import { ADDONS, type AddonId } from '../../engine/finance/addonRegistry';
 import { TEMPLATES } from '../../engine/finance/templates';
@@ -11,8 +11,15 @@ import { TEMPLATE_ICON } from './templateIcons';
 import { useAddons } from '../../store/addons';
 import { useStore } from '../../store/store';
 
+/** Save the open workbook, then load the newest version of the app (it reopens the add-ons installed). */
+async function reloadApp() {
+  // a save that fails says so and keeps the page as it is, so nothing is lost
+  try { if (useStore.getState().started) await useStore.getState().flushSave(); } catch { return; }
+  location.reload();
+}
+
 export function DepartmentPlugins({ focus }: { focus?: AddonId }) {
-  const { installed, busy, error, install, uninstall } = useAddons();
+  const { installed, busy, error, install, uninstall, reloadNeeded } = useAddons();
   const focusRef = useRef<HTMLLIElement>(null);
   useEffect(() => { focusRef.current?.scrollIntoView({ block: 'nearest' }); }, []);
   const toast = (msg: string) => { try { useStore.getState().toast(msg, 'success'); } catch { /* start screen */ } };
@@ -20,7 +27,12 @@ export function DepartmentPlugins({ focus }: { focus?: AddonId }) {
     <section>
       <h3 className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500"><Building2 className="h-3.5 w-3.5" />Departments</h3>
       <p className="mb-2 text-xs text-slate-500">Install the departments your team uses. Each one adds its own tab to the ribbon (HR, Sales, Marketing…) with ready-made, live-formula sheets; uninstall it to take the tab away.</p>
-      {error && <p className="mb-2 rounded bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+      {error && (
+        <div className="mb-2 flex flex-wrap items-center gap-2 rounded bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950/50 dark:text-red-300">
+          <span className="min-w-0 flex-1">{error}</span>
+          {reloadNeeded && <Btn onClick={() => { void reloadApp(); }}><RotateCw className="h-3.5 w-3.5" />Reload MeeBI</Btn>}
+        </div>
+      )}
       <ul className="divide-y divide-slate-200 rounded-md border border-slate-200 dark:divide-slate-700 dark:border-slate-700">
         {ADDONS.map(a => {
           const on = installed.includes(a.id);

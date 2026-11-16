@@ -1,3 +1,4 @@
+import { tidyStatements } from '../engine/statements';
 import { parseClipboardHtml } from '../engine/htmlPaste';
 import { create } from 'zustand';
 import { useUi } from './ui';
@@ -151,6 +152,8 @@ interface State {
 interface Actions {
   // lifecycle
   openWorkbook(wb: Workbook, note?: string): void;
+  /** Statement-like sheets (line items down, years or months across) get a live long table that analysis reads: before Auto-build and Ask. */
+  prepareStatements(): number;
   /** Put in changes that arrived from a shared copy (Drive live sync) without disturbing this person:
    * the sheet, selection, view and undo history stay as they are, and nothing animates or opens. */
   applyRemote(wb: Workbook): void;
@@ -690,6 +693,13 @@ export const useStore = create<Store>((set, get) => {
       set({ gen: engine.generation });
     },
     newWorkbook() { get().openWorkbook(createWorkbook()); },
+    prepareStatements() {
+      const { wb, engine } = get();
+      const res = tidyStatements(wb, engine);
+      if (!res.made.length) return 0;
+      get().commit('Model data for statements', () => res.wb);
+      return res.made.length;
+    },
     closeWorkbook() { set({ started: false }); },
     setView(view) {
       // the consolidated report needs something to report on

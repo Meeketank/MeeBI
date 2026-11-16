@@ -3,7 +3,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Sparkles, Check, LayoutDashboard, Wand2 } from 'lucide-react';
 import { useStore } from '../../store/store';
 import { Modal, Btn, EmptyState, TextInput, cx } from '../common';
-import { recommendDashboards, analyzeModel, planFromDescription, NEW_MEASURE, type DashboardPlan } from '../../engine/recommend';
+import { recommendDashboards, analyzeModel, planFromDescription, packLayout, NEW_MEASURE, type DashboardPlan } from '../../engine/recommend';
+import { ReportMemory, dedupePage } from '../../engine/reportDedupe';
 import { answer } from '../../engine/nlq';
 import type { Visual, FieldRef, Measure, ReportPage } from '../../engine/types';
 import { newId } from '../../engine/address';
@@ -42,7 +43,7 @@ export function MiniDashboard({ visuals, height = 220 }: { visuals: Visual[]; he
             <div className="min-h-0 flex-1">
               {v.values.some(pending) || v.secondary?.some(pending)
                 ? <div className="flex h-full flex-col items-center justify-center gap-1 p-2"><div className="anim-shimmer h-3 w-2/3 rounded" /><div className="text-[10px] text-slate-400">{v.title}</div></div>
-                : <VisualBody visual={v} filters={[]} onCross={() => undefined} />}
+                : <VisualBody visual={v} filters={v.type === 'slicer' ? [] : v.filters.filter(f => f.values?.length || f.op)} onCross={() => undefined} />}
             </div>
           </div>
         ))}
@@ -62,13 +63,18 @@ export function applyPlan(plan: DashboardPlan, opts: { navigate?: boolean } = {}
     ids.set(m.key, existing ? existing.id : s.addMeasure({ name: m.name, formula: m.formula, format: m.format, tableId: fact?.id ?? s.wb.tables[0].id }).id);
   }
   const fix = (f: FieldRef): FieldRef => (f.measure?.startsWith(NEW_MEASURE) ? { ...f, measure: ids.get(f.measure.slice(NEW_MEASURE.length)) } : f);
-  const all: Visual[] = plan.visuals.map(v => ({ ...v, id: newId('vz'), values: v.values.map(fix), secondary: v.secondary?.map(fix), category: v.category.map(fix), series: v.series && fix(v.series) }));
+  const all: Visual[] = plan.visuals.map(v => fixVisual(v, fix));
   // charts that say nothing (every bar the same, one group with a value, a total of SKU numbers) are left out
   const kept = keepUseful(useStore.getState().model, all);
-  const visuals = kept.length ? kept : all;
   const st = useStore.getState();
   let rep = st.wb.reports.find(r => r.id === st.activeReportId) ?? st.wb.reports[0];
   if (!rep) rep = st.addReport();
+  // a chart the report already shows (here or on another page) is not drawn twice
+  const memory = new ReportMemory(measureLookup());
+  memory.seed(rep.pages);
+  const spares = (plan.spares ?? []).map(v => fixVisual(v, fix));
+  const d = dedupePage(kept.length ? kept : all, memory, spares, dedupeOptions());
+  const visuals = !d.visuals.length ? all : d.repeats.length || d.added.length || d.reshaped.length ? packLayout(d.visuals) : d.visuals;
   // analytics already made are kept as they are: the new dashboard always gets a page of its own,
   // with a name of its own ("Executive overview 2"), and only a brand-new empty report's blank page is reused
   const taken = new Set(rep.pages.map(p => p.name.trim().toLowerCase()));
@@ -81,6 +87,24 @@ export function applyPlan(plan: DashboardPlan, opts: { navigate?: boolean } = {}
   useStore.getState().updateReport(rep.id, r => ({ ...r, pages: replaceEmpty ? r.pages.map(p => (p.id === cur.id ? { ...page, id: p.id } : p)) : [...r.pages, page] }), `Add "${plan.title}" dashboard`);
   if (opts.navigate !== false) useStore.setState({ view: 'report', activeReportId: rep.id, activePageId: pageId, selectedVisualId: undefined, crossFilter: undefined });
   return pageId;
+}
+
+function fixVisual(v: Visual, fix: (f: FieldRef) => FieldRef): Visual {
+  return { ...v, id: newId('vz'), values: v.values.map(fix), secondary: v.secondary?.map(fix), category: v.category.map(fix), series: v.series && fix(v.series), size: v.size && fix(v.size) };
+}
+
+/** The chart check and field names the report's memory uses when it changes or adds a chart. */
+function dedupeOptions() {
+  return {
+    check: (v: Visual) => keepUseful(useStore.getState().model, [v])[0] ?? null,
+    labelOf: (f: FieldRef) => { try { return useStore.getState().model.fieldLabel(f); } catch { return ''; } },
+  };
+}
+
+/** Reads a measure (by id) from the workbook as it is now. */
+function measureLookup() {
+  const byId = new Map(useStore.getState().wb.measures.map(m => [m.id, m]));
+  return (id: string) => byId.get(id);
 }
 
 /**
@@ -105,23 +129,45 @@ export async function applyPlansGently(plans: DashboardPlan[], yieldNow: (done: 
   if (fresh.length) s.commit(`Add ${fresh.length} measure${fresh.length > 1 ? 's' : ''} for the dashboards`, wb => ({ ...wb, measures: [...wb.measures, ...fresh] }));
   const fix = (f: FieldRef): FieldRef => (f.measure?.startsWith(NEW_MEASURE) ? { ...f, measure: ids.get(f.measure.slice(NEW_MEASURE.length)) } : f);
   const pages: ReportPage[] = [];
+  const st0 = useStore.getState();
+  let rep = st0.wb.reports.find(r => r.id === st0.activeReportId) ?? st0.wb.reports[0];
+  if (!rep) rep = st0.addReport();
+  // the report's memory: a chart shown on one page (or already in the report) is not drawn again on
+  // another, whatever its chart type, title or source table; spare charts take the freed places
+  const memory = new ReportMemory(measureLookup());
+  memory.seed(rep.pages);
   let at = performance.now();
   for (let i = 0; i < plans.length; i++) {
     const plan = plans[i];
     await yieldNow(i / plans.length, `Checking the charts of "${plan.title}"`);
     at = performance.now();
-    const all: Visual[] = plan.visuals.map(v => ({ ...v, id: newId('vz'), values: v.values.map(fix), secondary: v.secondary?.map(fix), category: v.category.map(fix), series: v.series && fix(v.series) }));
+    const all: Visual[] = plan.visuals.map(v => fixVisual(v, fix));
     const kept: Visual[] = [];
     for (const v of all) {
       kept.push(...keepUseful(useStore.getState().model, [v]));
       // a slow chart check gives the page a frame before the next one
       if (performance.now() - at > 30) { await yieldNow(i / plans.length, `Checking the charts of "${plan.title}"`); at = performance.now(); }
     }
-    pages.push({ id: newId('pg'), name: plan.title, visuals: kept.length ? kept : all, filters: [] });
+    const spares = (plan.spares ?? []).map(v => fixVisual(v, fix));
+    const d = dedupePage(kept.length ? kept : all, memory, spares, dedupeOptions());
+    // a page that only repeats other pages is left out
+    if (!d.addsSomething && plans.length > 1) continue;
+    const visuals = !d.visuals.length ? all : d.repeats.length || d.added.length || d.reshaped.length ? packLayout(d.visuals) : d.visuals;
+    pages.push({ id: newId('pg'), name: plan.title, visuals, filters: [] });
   }
-  const st = useStore.getState();
-  let rep = st.wb.reports.find(r => r.id === st.activeReportId) ?? st.wb.reports[0];
-  if (!rep) rep = st.addReport();
+  if (!pages.length) return [];
+  // measures made only for spare charts that were not needed are taken out again
+  const used = new Set(pages.flatMap(p => p.visuals.flatMap(v => [...v.values, ...(v.secondary ?? []), ...v.category, ...(v.series ? [v.series] : []), ...(v.size ? [v.size] : [])]).map(f => f.measure)));
+  // (a measure another measure's formula refers to, [Name], stays too)
+  const all = useStore.getState().wb.measures;
+  for (let grew = true; grew;) {
+    grew = false;
+    const text = all.filter(m => used.has(m.id)).map(m => m.formula.toLowerCase()).join('\n');
+    for (const m of fresh) if (!used.has(m.id) && text.includes(`[${m.name.toLowerCase()}]`)) { used.add(m.id); grew = true; }
+  }
+  const unused = new Set(fresh.filter(m => !used.has(m.id)).map(m => m.id));
+  if (unused.size) useStore.getState().commit('Add the measures the dashboards use', wb => ({ ...wb, measures: wb.measures.filter(m => !unused.has(m.id)) }));
+  rep = useStore.getState().wb.reports.find(r => r.id === rep!.id) ?? rep;
   const taken = new Set(rep.pages.map(p => p.name.trim().toLowerCase()));
   for (const p of pages) { let name = p.name, k = 2; while (taken.has(name.trim().toLowerCase())) name = `${p.name} ${k++}`; taken.add(name.trim().toLowerCase()); p.name = name; }
   // a brand-new report's single empty page is replaced by the first dashboard
@@ -134,6 +180,8 @@ export async function applyPlansGently(plans: DashboardPlan[], yieldNow: (done: 
 export function RecommendDialog({ onClose }: { onClose: () => void }) {
   const wb = useStore(s => s.wb);
   const model = useStore(s => s.model);
+  // statements (line items down, years across) are read as line, period and value, so their pages follow each line
+  useEffect(() => { useStore.getState().prepareStatements(); }, []);
   // a big table is profiled from the totals of all its rows, so the plans wait for them
   const ready = useBigTotals();
   const plans = useMemo(() => (ready ? recommendDashboards(wb, model) : []), [wb.tables, wb.relationships, wb.measures, model, ready, bigTotalsVersion()]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -142,7 +190,7 @@ export function RecommendDialog({ onClose }: { onClose: () => void }) {
   const [pickFields, setPickFields] = useState(false);
   const [custom, setCustom] = useState<{ plan: DashboardPlan | null; unmatched: string[] } | null>(null);
   const [cat, setCat] = useState<'all' | 'summary' | 'trend' | 'breakdown' | 'detail'>('all');
-  const catOf = (p: DashboardPlan) => (p.id === 'overview' || p.id === 'scorecard' ? 'summary' : p.id === 'trends' ? 'trend' : p.id === 'mix' || p.id.startsWith('dim:') || p.id === 'leaders' ? 'breakdown' : 'detail');
+  const catOf = (p: DashboardPlan) => (p.id === 'overview' || p.id === 'scorecard' ? 'summary' : p.id === 'trends' || p.id.startsWith('statement-') ? 'trend' : p.id === 'mix' || p.id.startsWith('dim:') || p.id === 'leaders' ? 'breakdown' : 'detail');
   const build = (text = desc) => { setDesc(text); setCustom(text.trim() ? planFromDescription(text, wb, model, answer) : null); };
   const examples = useMemo(() => {
     const p = plans[0]; if (!p) return [];

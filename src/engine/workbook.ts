@@ -780,7 +780,7 @@ export function shownHeading(v: number, nf: string): string {
   return t && !t.startsWith('#') ? t : String(v);
 }
 
-export function createTable(wb: Workbook, sid: string, range: Range, name?: string): { wb: Workbook; table: Table } {
+export function createTable(wb: Workbook, sid: string, range: Range, name?: string, opts: { keepHeadings?: boolean } = {}): { wb: Workbook; table: Table } {
   const sheet = wb.sheets.find(s => s.id === sid)!;
   const base = sanitizeTableName(name || sheet.name);
   const tname = uniqueName(base, wb.tables.map(t => t.name));
@@ -789,6 +789,8 @@ export function createTable(wb: Workbook, sid: string, range: Range, name?: stri
   const seen = new Set<string>();
   for (let c = range.c1; c <= range.c2; c++) {
     const v = getRaw(sheet, range.r1, c);
+    // a found block whose heading dates or formulas are read by other formulas keeps those cells; they show as headings
+    if (opts.keepHeadings && (typeof v === 'number' || (typeof v === 'string' && v.startsWith('=')))) continue;
     // a heading typed as a month or year (Apr-24) keeps the text it shows, as Excel does
     const nf = typeof v === 'number' ? getStyle(sheet, range.r1, c)?.nf : undefined;
     let h = blank(v) ? `Column${c - range.c1 + 1}` : nf && isDateFormat(nf) ? shownHeading(v as number, nf) : String(v).trim();

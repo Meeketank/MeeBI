@@ -7,7 +7,7 @@ import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { Menu, MenuTrigger, EditableText, IconBtn, Modal, Btn, Field, Select, cx, useIsMobile } from '../common';
 import { AlertBell } from '../insights/Automation';
-import { openAnyFile, saveWorkbookFile, exportXlsxFile, exportXlsFile, exportOdsFile, exportCsvFile, exportPowerBiFile, importIntoWorkbook, openSample } from './fileActions';
+import { openAnyFile, openPowerBiFolder, saveWorkbookFile, exportXlsxFile, exportXlsFile, exportOdsFile, exportCsvFile, exportPowerBiFile, importIntoWorkbook, openSample } from './fileActions';
 import { finishRecording } from './recording';
 import { isDesktop } from '../../desktop';
 import { DriveStatusChip } from '../drive/DrivePanel';
@@ -52,6 +52,7 @@ export function TopBar() {
       <Menu trigger={o => <MenuTrigger open={o} label="File" className="h-8 px-2 text-sm" />} items={() => [
         { label: 'New workbook', icon: <Plus className="h-4 w-4" />, onClick: () => s().newWorkbook() },
         { label: 'Open…', icon: <FolderOpen className="h-4 w-4" />, shortcut: formatCombo('Ctrl+O'), onClick: () => openAnyFile() },
+        { label: 'Open a Power BI project folder (.pbip)…', icon: <FolderOpen className="h-4 w-4" />, onClick: () => { void openPowerBiFolder(); } },
         { label: 'Open sample workbook', icon: <Sparkles className="h-4 w-4" />, onClick: () => openSample() },
         { label: 'Home (recent workbooks)', icon: <Home className="h-4 w-4" />, onClick: () => s().closeWorkbook() },
         ...(!isDesktop() ? [{

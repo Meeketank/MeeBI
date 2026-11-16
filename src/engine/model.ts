@@ -816,8 +816,14 @@ export class Model {
   }
 
   /** Evaluate a table argument (a table name, FILTER(…), VALUES(…), a column…) to a table value. */
+  /** A bare name read where a table is expected: when a measure has the same name, the table is meant. */
+  private tableNameWanted: string | null = null;
+
   private tableArg(n: Node, ctx: EvalContext): DaxTable {
-    const r = evaluate(n, ctx, registry);
+    let r: ReturnType<typeof evaluate>;
+    const was = this.tableNameWanted;
+    this.tableNameWanted = n.k === 'name' ? n.v : null;
+    try { r = evaluate(n, ctx, registry); } finally { this.tableNameWanted = was; }
     if (r instanceof DaxTable) return r;
     if (isError(r)) throw r;
     // a DAX list {"a", "b"} is a one column table
@@ -1069,7 +1075,8 @@ export class Model {
         // COUNTROWS(Table): count the visible rows straight from the filter mask, without copying
         // every row and column of the table into a table value first ("% Express" per group)
         const a0 = args[0];
-        if (args.length !== 1 || !a0 || (a0.k === 'name' && this.measureByName(a0.v))) return undefined;
+        // a measure that has a table's name ("Orders" counting Orders[Order_ID]): COUNTROWS means the table
+        if (args.length !== 1 || !a0 || (a0.k === 'name' && this.measureByName(a0.v) && !this.tableByName(a0.v))) return undefined;
         const t = this.resolveTableRef(a0);
         if (!t || t.big) return undefined;
         const ds = this.dataset(t.id);
@@ -1398,6 +1405,7 @@ export class Model {
         return this.tableMatrix(t.id, Math.min(c1, c2), Math.max(c1, c2), filters);
       },
       name: name => {
+        if (this.tableNameWanted === name) { const tw = this.tableByName(name); if (tw) return this.tableRows(tw.id, filters); }
         const mm = this.measureByName(name);
         if (mm) return this.evalMeasure(mm, measureFilters(), depth + 1);
         const t = this.tableByName(name);

@@ -208,6 +208,8 @@ export function AskDialog({ onClose, initial }: { onClose: () => void; initial?:
     setBusy(true);
     // let the question and the typing dots show before a big table is worked through
     await new Promise<void>(r => requestAnimationFrame(() => setTimeout(r, 0)));
+    // statements (line items down, years across) are read as line, period and value first, so "revenue by year" works
+    useStore.getState().prepareStatements();
     // tables that share a key but were never linked are linked first, so a question across them works
     const linked = (await import('../../store/askLinks')).linkTablesForAsk();
     const s = useStore.getState();

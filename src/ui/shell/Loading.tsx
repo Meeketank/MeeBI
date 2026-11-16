@@ -52,3 +52,35 @@ export const nextFrame = () =>
     ? new Promise<void>(r => requestAnimationFrame(() => setTimeout(r, 0)))
     : new Promise<void>(r => setTimeout(r, 0));
 
+
+/** What the loading screen says under an export, so a slow file never looks like a freeze. */
+const EXPORT_NOTE = 'MeeBI is still working, not frozen. Big workbooks and reports can take a minute; the file downloads by itself when it is ready.';
+
+/**
+ * Runs an export behind the loading screen. The screen is drawn before the work starts (the work
+ * often holds the page for seconds: zipping a 50 MB model, drawing every chart), and `step` moves
+ * it on and gives the page a frame to show the new stage. When a loading screen is already up
+ * (an export started from inside other work), it is left for that work to close.
+ */
+export async function withLoading<T>(
+  title: string,
+  stage: string,
+  work: (step: (done: number, stage: string) => Promise<void>) => Promise<T> | T,
+  note: string = EXPORT_NOTE,
+): Promise<T> {
+  const ui = useUi.getState();
+  const outer = !!ui.loading;
+  if (!outer) ui.setLoading({ title, done: 0.05, stage, note });
+  // two frames: the first lets React render the screen, the second lets the browser paint it
+  await nextFrame();
+  await nextFrame();
+  const step = async (done: number, label: string) => {
+    if (!outer) useUi.getState().setLoading({ done, stage: label });
+    await nextFrame();
+  };
+  try {
+    return await work(step);
+  } finally {
+    if (!outer) useUi.getState().setLoading(null);
+  }
+}
