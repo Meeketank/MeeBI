@@ -55,7 +55,7 @@ describe('audit: Ask on an orders table', () => {
   });
   it('keeps conditions it already handled', () => {
     open(orders());
-    expect(ask('how many orders over 500').text).toMatch(/20 different Order IDs where Sales is above 500/);
+    { const r = ask('how many orders over 500'); expect(r.text).toMatch(/^There are 20 orders where Sales is above 500/); expect(r.points.join(' ')).toMatch(/different Order IDs/); }
     expect(ask('sales not in East').text).toMatch(/15,277/);
   });
   it('lowers confidence when words go unused (A20)', () => {

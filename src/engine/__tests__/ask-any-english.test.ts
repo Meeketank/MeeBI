@@ -70,7 +70,7 @@ describe('Ask reads a question however it is worded', () => {
   it('reads a year after a split as the period, not as a value of the split', () => {
     expect(ask('sales by region in 2023')?.text).toMatch(/^West has the highest total Sales, at 92,509/);
     expect(ask('average sales by region in 2023')?.text).toMatch(/highest average Sales.* in 2023/);
-    expect(ask('how many customers are there in 2024')?.text).toMatch(/40 different Customers in 2024/);
+    { const r = ask('how many customers are there in 2024'); expect(r?.text).toMatch(/^There are 40 customers in 2024/); expect(r?.points.join(' ')).toMatch(/different Customers/); }
   });
   it('restates a long, courteous sentence plainly', () => {
     const m = useStore.getState().model;
