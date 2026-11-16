@@ -8,7 +8,7 @@
 // on the repository). Optional: LEARN_GITHUB_REPO (default Meeketank/MeeBI), LEARN_BRANCH
 // (default learning/ask-corpus), LEARN_BASE (default main). Without a token nothing is sent.
 
-import { allow, sharedAllow } from './understand';
+import { quotaCheck, QUOTA_UNAVAILABLE } from './understand';
 import { sameSite, clientIp } from './plan';
 import { mergeEntries, validEntry, type Corpus, type LearnedEntry } from '../src/engine/brain/learn';
 
@@ -122,8 +122,9 @@ export default async function handler(req: Request): Promise<Response> {
   if (req.method !== 'POST') return json({ error: 'GET or POST only' }, 405);
   if (!sameSite(req)) return json({ error: 'forbidden' }, 403);
   const ip = clientIp(req);
-  const ok = (await sharedAllow(`learn:${ip}`, env)) ?? allow(`learn:${ip}`);
-  if (!ok) return json({ accepted: [], error: 'slow down' }, 429);
+  const verdict = await quotaCheck(`learn:${ip}`, env);
+  if (verdict === 'unavailable') return json({ accepted: [], error: QUOTA_UNAVAILABLE }, 503);
+  if (verdict === 'limited') return json({ accepted: [], error: 'slow down' }, 429);
   let body: { entries?: unknown };
   try { body = await req.json(); } catch { return json({ error: 'bad request' }, 400); }
   const entries = (Array.isArray(body.entries) ? body.entries : []).slice(0, 20).filter(validEntry);

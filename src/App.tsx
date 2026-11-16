@@ -246,10 +246,14 @@ export default function App() {
       <VaultGuard />
       {enableInsights && (
         <>
-          <Analytics />
-          <SpeedInsights />
+          {/* the address only, never its ?query or #part (a Drive invite carries a file id there) */}
+          <Analytics beforeSend={e => ({ ...e, url: stripQuery(e.url) })} />
+          <SpeedInsights beforeSend={e => ({ ...e, url: stripQuery(e.url) })} />
         </>
       )}
     </DropZone>
   );
 }
+
+/** A page address without its query string or fragment, for usage statistics. */
+export const stripQuery = (url: string) => url.split(/[?#]/)[0];

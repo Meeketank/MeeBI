@@ -198,7 +198,8 @@ describe('learning', () => {
   });
 
   it('a request worked out by the planner is not sent again: the second time it comes from memory', async () => {
-    const store = new Map<string, string>();
+    // online Ask switched on (Trust & security): without it nothing is sent, see the test below
+    const store = new Map<string, string>([['meebi.assist.on', '1']]);
     vi.stubGlobal('localStorage', { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) });
     vi.stubGlobal('location', { protocol: 'https:' });
     const calls: string[] = [];
@@ -240,7 +241,9 @@ describe('the planner on the server', () => {
   const env = (globalThis as unknown as { process: { env: Record<string, string | undefined> } }).process.env;
   const call = (body: unknown) => planHandler(new Request('https://meebi.test/api/plan', { method: 'POST', headers: { origin: 'https://meebi.test', 'x-forwarded-for': `10.0.0.${Math.floor(Math.random() * 250)}` }, body: JSON.stringify(body) }));
   const schema = { tables: [{ name: 'Sheet1', columns: [{ name: 'region', type: 'text', samples: ['Zanzibar'] }, { name: 'owner_education', type: 'text' }] }] };
-  afterEach(() => { vi.unstubAllGlobals(); delete env.GEMINI_API_KEY; });
+  // a development server counts usage per instance; a deployed one needs the shared store (see online-ask-quota.test.ts)
+  beforeEach(() => { env.ASSIST_LOCAL_QUOTA = '1'; });
+  afterEach(() => { vi.unstubAllGlobals(); delete env.GEMINI_API_KEY; delete env.ASSIST_LOCAL_QUOTA; });
 
   it('says it is not set up without a key, and calls nothing', async () => {
     const f = vi.fn(); vi.stubGlobal('fetch', f);

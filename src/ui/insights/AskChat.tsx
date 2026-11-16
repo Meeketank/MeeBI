@@ -244,7 +244,11 @@ export function AskDialog({ onClose, initial }: { onClose: () => void; initial?:
     if (several || unsure || ((MAKE_ASK.test(asked) || reply?.visual) && readerMissed(asked, reply)) || (!reply && asked.split(/\s+/).length >= 3)) {
       try {
         const u = await understand(asked, st => setStage(st));
-        if (u && 'error' in u) console.warn('Ask planner:', u.error);
+        if (u && 'error' in u) {
+          // a timeout, a used-up quota, an outage or online Ask switched off: said plainly, never a silent guess
+          if (!reply) reply = { text: u.error, points: [], followUps: [], confidence: 0 };
+          else reply = { ...reply, caveats: [...(reply.caveats ?? []), u.error] };
+        }
         if (u && 'plan' in u) {
           if (u.plan.clarify && !u.plan.steps.length) {
             reply = { text: u.plan.clarify, points: [], followUps: [], confidence: 0.4 };
