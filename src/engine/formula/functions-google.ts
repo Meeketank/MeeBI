@@ -16,6 +16,7 @@ import { compareValues, dateToSerial, serialToParts, toText } from '../values';
 import { colToLetters } from '../address';
 import { slowPatternReason } from '../../security/regexSafety';
 import { Matrix, err, scalar, cleanFloat, type FnImpl, type Result, type EvalContext, type FunctionRegistry } from './evaluator';
+import { markUnavailable } from './unavailable';
 
 interface Helpers {
   eager: (f: (args: Result[], ctx: EvalContext) => Result) => FnImpl;
@@ -522,7 +523,7 @@ export function registerGoogle(def: (names: string | string[], impl: FnImpl) => 
     return '';
   }));
 
-  const offline = (names: string[], why: string) => def(names, () => err('#N/A', why));
+  const offline = (names: string[], why: string) => { markUnavailable(names, why); def(names, () => err('#N/A', why)); };
   offline(['IMPORTDATA', 'IMPORTHTML', 'IMPORTXML', 'IMPORTFEED'], 'This Google Sheets function fetches a web page while calculating. MeeBI never fetches on its own: use Data > Import instead.');
   offline(['IMPORTRANGE'], 'IMPORTRANGE reads another Google spreadsheet. Import that file (Data > Get data) and refer to its sheet instead.');
   offline(['GOOGLEFINANCE'], 'GOOGLEFINANCE needs Google\'s market data service. Import the prices as a file instead.');

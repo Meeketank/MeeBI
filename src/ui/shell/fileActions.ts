@@ -484,10 +484,29 @@ export async function exportXlsxFile() {
       report.cutCells ? `${report.cutCells} cell${report.cutCells === 1 ? ' was' : 's were'} longer than Excel's 32,767 characters and ${report.cutCells === 1 ? 'was' : 'were'} cut to fit.` : '',
     ].filter(Boolean);
     if (notes.length) toast(notes.join(' '), 'info', undefined, 12_000);
+    await tellExportNotes(wb, 'xlsx');
   } catch (e) {
-    console.error(e);
-    toast(`Excel export failed: ${(e as Error).message}`, 'error');
+    exportFailed('Excel', e);
   }
+}
+
+/** What the exported file can't hold, said once the download started (see io/exportCheck.ts). */
+async function tellExportNotes(wb: Workbook, target: import('../../io/exportCheck').ExportTarget) {
+  const { exportNotes, exportNotesSummary } = await import('../../io/exportCheck');
+  const notes = exportNotes(wb, target);
+  if (!notes.length) return;
+  useStore.getState().toast(exportNotesSummary(notes, target), 'info', {
+    label: 'Details',
+    run: () => { void import('../ask').then(m => m.askConfirm('What this file does not carry', notes.map(n => `${n.label}${n.count ? ` (${n.count.toLocaleString('en-US')})` : ''}: ${n.detail}${n.where?.length ? ` For example ${n.where.join(', ')}.` : ''}`).join('\n\n'), { okLabel: 'OK' })); },
+  }, 15_000);
+}
+
+/** An export that failed: what happened, that nothing was downloaded, and that the work is safe. */
+function exportFailed(what: string, e: unknown) {
+  console.error(e);
+  const msg = (e as Error)?.message ?? String(e);
+  const space = (e as Error)?.name === 'QuotaExceededError' || /out of memory|allocation failed|array buffer allocation/i.test(msg);
+  useStore.getState().toast(`${what} export failed: ${msg}. No file was downloaded; your workbook is unchanged.${space ? ' The workbook may be too large to export in this browser: close other tabs, or save as .meebi instead.' : ' Try again, or save as .meebi to keep everything.'}`, 'error', { label: 'Save as .meebi', run: () => { void saveWorkbookFile(); } }, 15_000);
 }
 
 /** Excel 97-2003 (.xls): values, formulas, number formats, merges and widths. */
@@ -499,7 +518,7 @@ export async function exportXlsFile() {
     downloadBlob(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'application/vnd.ms-excel' }), `${safeName(wb.name)}.xls`);
     toast('Saved as .xls. Charts, colours and other formatting need .xlsx.', 'info');
   } catch (e) {
-    toast(`.xls export failed: ${(e as Error).message}`, 'error');
+    exportFailed('.xls', e);
   }
 }
 
@@ -521,8 +540,9 @@ export async function exportOdsFile() {
       ? `Saved as .ods. ${stats.valuesOnly} formula${stats.valuesOnly === 1 ? '' : 's'} that only MeeBI or Excel understand went in as their values; charts and pivots need .xlsx.`
       : 'Saved as .ods (OpenDocument). Charts, pivots and conditional formats need .xlsx.', 'success');
     if (stats.pastEnd) toast(`${stats.pastEnd.toLocaleString('en-US')} cell${stats.pastEnd === 1 ? ' is' : 's are'} past row 1,048,576 or column XFD, which .ods files can't hold, and ${stats.pastEnd === 1 ? 'was' : 'were'} left out. Save as .meebi to keep them.`, 'info', undefined, 12_000);
+    await tellExportNotes(wb, 'ods');
   } catch (e) {
-    toast(`.ods export failed: ${(e as Error).message}`, 'error');
+    exportFailed('.ods', e);
   }
 }
 
@@ -612,9 +632,9 @@ export async function exportPowerBiFile(reportId?: string, kind: 'template' | 'p
     downloadBlob(new Blob([zip], { type: 'application/octet-stream' }), `${name}.pbit`);
     const csv = out.csvTables.length ? ` ${out.csvTables.join(', ')} ${out.csvTables.length === 1 ? 'is' : 'are'} too big to fit inside: use the project folder for ${out.csvTables.length === 1 ? 'it' : 'them'}.` : '';
     toast(`Downloaded ${name}.pbit: ${what}. Double-click it to open in Power BI Desktop; the data loads on open, and File > Save keeps it as a .pbix.${csv}`, 'success', { label: 'Project folder (.pbip)', run: () => exportPowerBiFile(reportId, 'project') }, 12_000);
+    await tellExportNotes(wb, 'pbit');
   } catch (e) {
-    console.error(e);
-    toast(`Power BI export failed: ${(e as Error).message}`, 'error');
+    exportFailed('Power BI', e);
   }
 }
 
