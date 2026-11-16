@@ -156,7 +156,11 @@ export function solvePlan(p: Plan, model: Model): Reply | null {
       const pluralWord = /^(attrition|attrition\s*count)$/i.test(label) ? 'leavers'
         : label.toLowerCase().endsWith('s') ? label.toLowerCase()
         : `${label.toLowerCase()}s`;
-      const text = value.agg === 'countDistinct' && value.column ? `There are ${f(x)} different ${value.column.trim().replace(/s?$/, x === 1 ? '' : 's')}${where(p)}.`
+      // people counted by their ID ("how many customers"): say the people, and how they were counted
+      const named = value.agg === 'countDistinct' && value.column && value.label?.startsWith('number of ') && !value.label.startsWith('number of different ');
+      if (named) points.unshift(`Counted as different ${value.column!.trim()}s.`);
+      const text = named ? `There are ${f(x)} ${value.label!.slice(10)}${where(p)}.`
+        : value.agg === 'countDistinct' && value.column ? `There are ${f(x)} different ${value.column.trim().replace(/s?$/, x === 1 ? '' : 's')}${where(p)}.`
         : value.agg === 'count' && value.label?.startsWith('number of ') ? `There are ${f(x)} ${value.label.slice(10)}${where(p)}.`
         : isCountOfThings ? `There are ${f(x)} ${pluralWord}${where(p)}.`
         : `${cap(label)}${where(p)} is ${f(x)}${assumed}.`;

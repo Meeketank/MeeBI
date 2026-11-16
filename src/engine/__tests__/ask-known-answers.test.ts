@@ -47,9 +47,9 @@ describe('known answers on the Sales workbook', () => {
   it('counts: orders and distinct customers and products', () => {
     expect(ask('how many orders').text).toContain(`${rows.length} orders`);
     // customers are counted by CustomerID (some customer names repeat): 40 customers, 34 different names
-    expect(ask('how many customers').text).toContain(`${new Set(rows.map(r => r.CustomerID)).size} different CustomerIDs`);
-    expect(ask('how many customers in North').text).toContain(`${new Set(rows.filter(r => r.Region === 'North').map(r => r.CustomerID)).size} different CustomerIDs`);
-    expect(ask('count of products').text).toContain(`${new Set(rows.map(r => r.Product)).size} different Products`);
+    expect(ask('how many customers').text).toContain(`${new Set(rows.map(r => r.CustomerID)).size} customers`);
+    expect(ask('how many customers in North').text).toContain(`${new Set(rows.filter(r => r.Region === 'North').map(r => r.CustomerID)).size} customers`);
+    expect(ask('count of products').text).toContain(`${new Set(rows.map(r => r.Product)).size} products`);
   });
 
   it('date filters and a follow-up', () => {
