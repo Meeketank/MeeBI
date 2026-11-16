@@ -57,14 +57,63 @@ export class DriveConflictError extends Error {
 export const VIEW_ONLY = "You have view-only access to this file. Ask its owner for edit access, or save your changes as a new file.";
 
 /**
- * Saves bytes back to the same Drive file, after checking nobody changed it since `link` was
- * taken. `force` overwrites anyway (the person chose "Keep mine").
+ * Another save that landed on Drive between this copy's check and its upload. Drive has no
+ * "only if unchanged" upload, so two people saving from the same version can both pass the check;
+ * the later upload then replaces the earlier one. That earlier version is still one of the file's
+ * saved versions: it is found here, pinned so Drive keeps it, and handed back so its changes are
+ * merged in (or kept as a copy) instead of being lost.
  */
-export async function saveBack(api: DriveApi, link: DriveLink, bytes: Blob, opts: { force?: boolean } = {}): Promise<DriveFileMeta> {
+export interface SaveOverlap {
+  /** the other save's version id, pinned on Drive */
+  revisionId: string;
+  who: string;
+  modifiedTime?: string;
+}
+
+export type SavedMeta = DriveFileMeta & { overlap?: SaveOverlap };
+
+const whoOf = (u?: { displayName?: string; emailAddress?: string; me?: boolean }) => (u?.me ? 'you, in another window or device' : u?.displayName || u?.emailAddress || 'someone else');
+
+/**
+ * Which versions landed between `baseRev` (what this copy started from) and `ourRev` (the upload
+ * just made)? Revisions are listed oldest first. The newest of them is returned (it holds the
+ * other person's latest work); every one of them is pinned so none is lost.
+ */
+export async function findOverlap(api: DriveApi, fileId: string, baseRev: string | undefined, ourRev: string | undefined): Promise<SaveOverlap | undefined> {
+  if (!ourRev) return undefined;
+  const revs = await api.listRevisions(fileId);
+  const ours = revs.findIndex(r => r.id === ourRev);
+  if (ours <= 0) return undefined;
+  const base = baseRev ? revs.findIndex(r => r.id === baseRev) : -1;
+  // the version just before ours should be the one this copy started from
+  const between = base >= 0 ? revs.slice(base + 1, ours) : revs[ours - 1].id !== baseRev ? [revs[ours - 1]] : [];
+  if (!between.length) return undefined;
+  for (const r of between) if (!r.keepForever) await api.keepRevision(fileId, r.id).catch(() => undefined);
+  const last = between[between.length - 1];
+  return { revisionId: last.id, who: whoOf(last.lastModifyingUser), modifiedTime: last.modifiedTime };
+}
+
+/**
+ * Saves bytes back to the same Drive file, after checking nobody changed it since `link` was
+ * taken, and checks afterwards that no other save slipped in between (see SaveOverlap). `force`
+ * overwrites anyway (the person chose "Keep mine"); the version it replaces is pinned first.
+ * A view-only (or no longer shared) file is never written.
+ */
+export async function saveBack(api: DriveApi, link: DriveLink, bytes: Blob, opts: { force?: boolean } = {}): Promise<SavedMeta> {
   const latest = await api.meta(link.fileId);
   if (!latest.canEdit) throw new DriveApiError('forbidden', VIEW_ONLY, 403, 'viewOnly');
-  if (!opts.force && remoteChanged(link, latest)) throw new DriveConflictError(latest);
-  return api.update(link.fileId, bytes);
+  const changed = remoteChanged(link, latest);
+  if (!opts.force && changed) throw new DriveConflictError(latest);
+  // "keep mine": the version being replaced stays recoverable from Drive's version history
+  if (opts.force && changed && latest.headRevisionId) await api.keepRevision(link.fileId, latest.headRevisionId).catch(() => undefined);
+  const meta = await api.update(link.fileId, bytes);
+  const base = opts.force ? latest.headRevisionId : link.headRevisionId;
+  let overlap: SaveOverlap | undefined;
+  // one more try when Drive's version list is briefly behind the upload
+  for (let i = 0; i < 2 && !overlap; i++) {
+    try { overlap = await findOverlap(api, link.fileId, base, meta.headRevisionId); break; } catch { /* listed again below */ }
+  }
+  return overlap ? { ...meta, overlap } : meta;
 }
 
 const unsafe = /[\\/:*?"<>|]+/g;
@@ -78,6 +127,13 @@ export function driveFileName(name: string, suffix = ''): string {
 export function conflictCopyName(name: string, now = new Date()): string {
   const stamp = `${now.getDate()} ${now.toLocaleString('en-GB', { month: 'short' })} ${String(now.getHours()).padStart(2, '0')}.${String(now.getMinutes()).padStart(2, '0')}`;
   return driveFileName(name.replace(/\.meebi$/i, ''), ` (my copy ${stamp})`);
+}
+
+/** The name for another person's version kept after a clash, e.g. "Budget (Asha's version 4 Nov 14.05).meebi". */
+export function theirCopyName(name: string, who: string, now = new Date()): string {
+  const stamp = `${now.getDate()} ${now.toLocaleString('en-GB', { month: 'short' })} ${String(now.getHours()).padStart(2, '0')}.${String(now.getMinutes()).padStart(2, '0')}`;
+  const person = /^you\b|^someone else$/.test(who) ? 'other' : `${who.split(/[\s@]/)[0]}'s`;
+  return driveFileName(name.replace(/\.meebi$/i, ''), ` (${person} version ${stamp})`);
 }
 
 // ── who else has the workbook open (MeeBI's own notes on the Drive file) ─────
