@@ -29,16 +29,19 @@ self.addEventListener('activate', e => {
     try {
       const r = await fetch('./precache.json', { cache: 'no-store' });
       current = PREFIX + (await r.json()).version;
-      // old versions go; offline, nothing is deleted
-      const keys = await caches.keys();
-      await Promise.all(keys.filter(k => k.startsWith(PREFIX) && k !== current).map(k => caches.delete(k)));
+      // older versions go, but the one before this stays: a page opened before the update still
+      // asks for its own files (an add-on, a dialog loaded on first use), which the server no longer has.
+      // Offline, nothing is deleted.
+      const old = (await caches.keys()).filter(k => k.startsWith(PREFIX) && k !== current);
+      const keep = old.filter(k => k !== PREFIX + 'boot').slice(-1);
+      await Promise.all(old.filter(k => !keep.includes(k)).map(k => caches.delete(k)));
     } catch { /* offline: keep what is cached */ }
     await self.clients.claim();
   })());
 });
 
 // a restarted worker finds its cache again
-caches.keys().then(keys => { const k = keys.filter(x => x.startsWith(PREFIX)); if (k.length === 1) current = k[0]; });
+caches.keys().then(keys => { const k = keys.filter(x => x.startsWith(PREFIX)); if (k.length) current = k[k.length - 1]; });
 
 self.addEventListener('fetch', e => {
   const req = e.request;

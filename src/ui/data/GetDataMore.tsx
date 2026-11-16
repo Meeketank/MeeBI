@@ -15,7 +15,7 @@ import { nameFromUrl } from '../../io/web';
 import { newQuery } from './queryRuntime';
 import { canKeepLocalFiles, pickLocalFile } from '../../io/localFiles';
 
-const FILE_EXTS = ['.csv', '.tsv', '.txt', '.xlsx', '.xlsm', '.xls', '.ods', '.json', '.jsonl', '.ndjson', '.xml', '.parquet', '.pq', '.sqlite', '.sqlite3', '.db', '.db3', '.s3db', '.sl3'];
+const FILE_EXTS = ['.csv', '.tsv', '.txt', '.prn', '.xlsx', '.xlsm', '.xlsb', '.xls', '.xltx', '.xltm', '.ods', '.fods', '.numbers', '.dbf', '.slk', '.dif', '.json', '.jsonl', '.ndjson', '.xml', '.parquet', '.pq', '.sqlite', '.sqlite3', '.db', '.db3', '.s3db', '.sl3'];
 import { HeadersEditor } from './GetData';
 
 const dateOrder = () => (useStore.getState().wb.settings.dateOrder === 'mdy' ? 'mdy' : 'dmy');

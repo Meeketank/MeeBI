@@ -18,7 +18,7 @@ import { useStore } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { cx } from '../common';
 import { FUNCTION_HELP } from '../../engine/formula/help';
-import { openAnyFile, openSample, saveWorkbookFile, exportXlsxFile, exportOdsFile, exportPowerBiFile, importIntoWorkbook } from './fileActions';
+import { openAnyFile, openPowerBiFolder, openSample, saveWorkbookFile, exportXlsxFile, exportOdsFile, exportPowerBiFile, importIntoWorkbook } from './fileActions';
 import { runMacro } from '../../macros/runtime';
 import { insertChart } from '../grid/SheetCharts';
 import { refreshTableFromFile, autopilot } from '../insights/Automation';
@@ -93,6 +93,7 @@ function buildCommands(): Command[] {
     ...LANGS.map(l => ({ id: `view:code:${l.id}`, group: 'Go to', label: `Code studio: ${l.label}`, hint: 'write, run and save code', icon: <Code2 className={ic} />, keywords: `code script query editor run save ${l.id === 'm' ? 'power query m mcode' : l.id === 'python' ? 'pandas python' : l.id} english translate improve`, run: () => openCodeStudio({ lang: l.id }) })),
     { id: 'view:consolidated', group: 'Go to', label: 'Consolidated Report', hint: 'Schema, relationships, formulas, pivots, landscape visuals & conclusion', icon: <FileText className={ic} />, keywords: 'consolidated dossier full report landscape visuals', run: go('consolidated') },
     { id: 'open', group: 'File', label: 'Open a file…', hint: formatCombo('Ctrl+O'), icon: <FolderOpen className={ic} />, run: () => openAnyFile() },
+    { id: 'openPbip', group: 'File', label: 'Open a Power BI project folder (.pbip)…', icon: <FolderOpen className={ic} />, keywords: 'power bi pbip project folder tmdl pbir semantic model', run: () => { void openPowerBiFolder(); } },
     { id: 'import', group: 'File', label: 'Import data into this workbook…', icon: <Upload className={ic} />, run: () => importIntoWorkbook() },
     { id: 'save', group: 'File', label: 'Save as .meebi', hint: formatCombo('Ctrl+S'), icon: <Save className={ic} />, run: () => saveWorkbookFile() },
     { id: 'lock-device', group: 'File', label: 'Lock MeeBI now', hint: 'device encryption', icon: <Lock className={ic} />, keywords: 'lock encrypt passcode device vault secure away', run: () => { void import('./DeviceEncryption').then(m => { if (m.isVaultOn()) void m.lockNow(true); else ui.open('security'); }); } },

@@ -30,7 +30,7 @@ export function frameFromDataset(ds: Dataset): Frame {
 
 // ── Folder ingestion ──────────────────────────────────────────────────────
 
-const FOLDER_EXT = /\.(csv|tsv|txt|xlsx|xlsm|xls|ods|json|parquet)$/i;
+const FOLDER_EXT = /\.(csv|tsv|txt|xlsx|xlsm|xlsb|xls|xltx|xltm|ods|fods|numbers|dbf|json|parquet)$/i;
 
 /** Files picked this session, per folder name (a browser can't reopen a folder by itself). */
 const folderFiles = new Map<string, File[]>();

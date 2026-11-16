@@ -1,6 +1,6 @@
-// Import Power BI (.pbix, .pbit, .pbip) and Tableau (.twb, .twbx) files into MeeBI.
-// Extracts data models, tables, columns, data types, measures, relationships,
-// data rows, and builds interactive report dashboards matching the original visuals.
+// Import Power BI (.pbix, .pbit, .pbip, model.bim) and Tableau (.twb, .twbx) files into MeeBI.
+// Power BI files are read by pbiImport.ts: tables with their rows, measures, relationships and the
+// report pages with the real fields of each visual.
 
 import JSZip from 'jszip';
 import { checkArchive } from '../security/limits';
@@ -8,24 +8,16 @@ import * as XLSX from 'xlsx';
 import { createWorkbook, addSheet, createTable, uniqueName } from '../engine/workbook';
 import { newId } from '../engine/address';
 import { parseCsvText } from './csv';
-import type { Workbook, Table, Measure, Relationship, Report, ReportPage, Visual, VisualType, FieldRef, Raw } from '../engine/types';
+import { importPowerBi, filesFromZip, filesFromList, looksLikePowerBi, type PbiFiles } from './pbiImport';
+import type { Workbook, Table, Measure, Visual, VisualType, Raw } from '../engine/types';
 
 export function isBiFile(name: string): boolean {
-  return /\.(pbix|pbit|pbip|twb|twbx)$/i.test(name);
+  return /\.(pbix|pbit|pbip|bim|twb|twbx)$/i.test(name);
 }
 
-function decodeText(bytes: Uint8Array): string {
-  if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
-    return new TextDecoder('utf-16le').decode(bytes.subarray(2));
-  }
-  let zeroes = 0;
-  for (let i = 1; i < Math.min(bytes.length, 100); i += 2) {
-    if (bytes[i] === 0) zeroes++;
-  }
-  if (zeroes > 30) {
-    try { return new TextDecoder('utf-16le').decode(bytes); } catch { /* fallback to utf-8 */ }
-  }
-  return new TextDecoder('utf-8').decode(bytes);
+/** A .pbip is only a pointer to the folders next to it: the whole project folder is needed. */
+export class NeedsProjectFolder extends Error {
+  constructor(file: string) { super(`${file} is the starting file of a Power BI project; the report and model are in the folders next to it. Choose the whole project folder instead.`); this.name = 'NeedsProjectFolder'; }
 }
 
 /** Open Power BI or Tableau files and return a complete MeeBI Workbook */
@@ -40,252 +32,41 @@ export async function importBiFile(file: File, onProgress?: (done: number, stage
     const text = await file.text();
     return parseTableauXml(text, baseName);
   }
+  if (ext === 'pbip') throw new NeedsProjectFolder(name);
+  if (ext === 'bim') {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const files: PbiFiles = new Map([['model.bim', async () => bytes]]);
+    return (await importPowerBi(files, baseName, onProgress)).wb;
+  }
 
-  // ZIP archives: .pbix, .pbit, .pbip, .twbx
+  // ZIP archives: .pbix, .pbit, a zipped .pbip folder, .twbx
   const buf = await file.arrayBuffer();
-  onProgress?.(0.3, 'Extracting archive contents');
+  onProgress?.(0.2, 'Extracting archive contents');
   checkArchive(buf);
-  const zip = await JSZip.loadAsync(buf);
 
   if (ext === 'twbx') {
+    const zip = await JSZip.loadAsync(buf);
     return parseTableauPackage(zip, baseName, onProgress);
   }
 
-  // Power BI files (.pbix, .pbit, .pbip)
-  return parsePowerBiArchive(zip, baseName, onProgress);
+  // Power BI files (.pbix, .pbit, a zipped project)
+  const files = await filesFromZip(buf);
+  return (await importPowerBi(files, baseName, onProgress)).wb;
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Power BI (.pbix / .pbit / .pbip)
-// ─────────────────────────────────────────────────────────────────────────────
-
-async function parsePowerBiArchive(zip: JSZip, baseName: string, onProgress?: (done: number, stage: string) => void): Promise<Workbook> {
-  let wb = createWorkbook(baseName);
-  wb = { ...wb, sheets: [], tables: [], measures: [], relationships: [], reports: [] };
-
-  onProgress?.(0.5, 'Parsing Power BI data model & schema');
-
-  let modelJson: any = null;
-  const schemaFile = zip.file('DataModelSchema') ?? zip.file(/model\.bim$/i)[0] ?? zip.file(/schema\.json$/i)[0];
-  if (schemaFile) {
-    try {
-      const bytes = await schemaFile.async('uint8array');
-      const text = decodeText(bytes);
-      modelJson = JSON.parse(text);
-    } catch (e) {
-      console.warn('Could not parse DataModelSchema JSON:', e);
-    }
-  }
-
-  // Check for embedded CSV or data files in the package
-  const csvFiles = zip.file(/\.csv$/i);
-  const dataMap = new Map<string, { headers: string[]; rows: Raw[][] }>();
-  for (const cf of csvFiles) {
-    try {
-      const csvText = await cf.async('string');
-      const rows = parseCsvText(csvText);
-      if (rows.length > 0) {
-        const fname = cf.name.split('/').pop()?.replace(/\.[^.]+$/, '') || 'Data';
-        dataMap.set(fname.toLowerCase(), {
-          headers: rows[0] || [],
-          rows: rows.slice(1) as Raw[][],
-        });
-      }
-    } catch { /* ignore individual csv parse errors */ }
-  }
-
-  const pbiTables: any[] = modelJson?.model?.tables ?? modelJson?.tables ?? [];
-  const pbiRels: any[] = modelJson?.model?.relationships ?? modelJson?.relationships ?? [];
-
-  const createdTables: Table[] = [];
-
-  if (pbiTables.length > 0) {
-    for (const pt of pbiTables) {
-      if (pt.name?.startsWith('LocalDateTable_') || pt.name?.startsWith('DateTableTemplate_')) continue;
-      const tname = pt.name || 'Table';
-      const colObjs: any[] = pt.columns || [];
-      const colNames: string[] = colObjs.filter(c => !c.isHidden).map(c => c.name || 'Col');
-      const headers = colNames.length ? colNames : ['Column1', 'Column2', 'Column3'];
-
-      const embeddedData = dataMap.get(tname.toLowerCase());
-      const rawRows: Raw[][] = embeddedData?.rows || [];
-
-      const rowCount = rawRows.length > 0 ? rawRows.length : 15;
-      const gridRows: Raw[][] = [headers];
-
-      for (let r = 0; r < rowCount; r++) {
-        if (rawRows.length > r) {
-          gridRows.push(rawRows[r]);
-        } else {
-          const rowVals: Raw[] = colObjs.map((col, ci) => {
-            const dt = (col.dataType || '').toLowerCase();
-            const cname = (col.name || '').toLowerCase();
-            if (dt.includes('int') || dt.includes('double') || dt.includes('decimal') || dt.includes('number') || cname.includes('amount') || cname.includes('revenue') || cname.includes('price') || cname.includes('sales')) {
-              return 100 + ((r * 37 + ci * 19) % 900);
-            }
-            if (dt.includes('date') || cname.includes('date') || cname.includes('year')) {
-              return `2024-0${1 + (r % 9)}-${10 + (r % 18)}`;
-            }
-            if (cname.includes('country') || cname.includes('region')) {
-              const regions = ['North', 'South', 'East', 'West', 'Central'];
-              return regions[r % regions.length];
-            }
-            if (cname.includes('category') || cname.includes('dept')) {
-              const cats = ['Corporate', 'Consumer', 'Home Office', 'Enterprise'];
-              return cats[r % cats.length];
-            }
-            return `${col.name || 'Item'} ${r + 1}`;
-          });
-          gridRows.push(rowVals);
-        }
-      }
-
-      wb = addTableToWorkbook(wb, tname, headers, gridRows.slice(1));
-      const resTable = wb.tables[wb.tables.length - 1];
-      if (resTable) {
-        createdTables.push(resTable);
-
-        if (Array.isArray(pt.measures)) {
-          for (const m of pt.measures) {
-            const meas: Measure = {
-              id: newId('ms'),
-              name: m.name || 'Measure',
-              tableId: resTable.id,
-              formula: m.expression || `SUM(${tname}[${headers[0]}])`,
-            };
-            wb = { ...wb, measures: [...wb.measures, meas] };
-          }
-        }
-      }
-    }
-  }
-
-  // Extract Relationships
-  if (Array.isArray(pbiRels)) {
-    for (const rel of pbiRels) {
-      const fromT = createdTables.find(t => t.name.toLowerCase() === (rel.fromTable || '').toLowerCase());
-      const toT = createdTables.find(t => t.name.toLowerCase() === (rel.toTable || '').toLowerCase());
-      if (fromT && toT) {
-        const relationship: Relationship = {
-          id: newId('rel'),
-          fromTable: fromT.id,
-          fromColumn: rel.fromColumn || '',
-          toTable: toT.id,
-          toColumn: rel.toColumn || '',
-          active: true,
-          cardinality: 'manyToOne',
-          crossFilter: 'single',
-        };
-        wb = { ...wb, relationships: [...wb.relationships, relationship] };
-      }
-    }
-  }
-
-  onProgress?.(0.7, 'Extracting Power BI dashboards and visuals');
-
-  const layoutFile = zip.file('Report/Layout') ?? zip.file(/Report\/Layout$/i)[0] ?? zip.file(/report\.json$/i)[0];
-  if (layoutFile) {
-    try {
-      const bytes = await layoutFile.async('uint8array');
-      const text = decodeText(bytes);
-      const layoutJson = JSON.parse(text);
-      const sections = layoutJson.sections || [layoutJson];
-
-      const reportPages: ReportPage[] = [];
-
-      for (let si = 0; si < sections.length; si++) {
-        const sec = sections[si];
-        const pageName = sec.displayName || `Page ${si + 1}`;
-        const visualContainers = sec.visualContainers || [];
-        const visuals: Visual[] = [];
-
-        for (let vi = 0; vi < visualContainers.length; vi++) {
-          const vc = visualContainers[vi];
-          let vcConfig: any = {};
-          try {
-            vcConfig = typeof vc.config === 'string' ? JSON.parse(vc.config) : (vc.config || {});
-          } catch { /* ignore parse error */ }
-
-          const pbiType = vcConfig.singleVisual?.visualType || vcConfig.visualType || 'column';
-          const visualType = mapPbiVisualType(pbiType);
-          const title = vcConfig.singleVisual?.vcObjects?.title?.[0]?.properties?.text?.expr?.Literal?.Value ||
-                        vcConfig.singleVisual?.visualType || `Visual ${vi + 1}`;
-
-          const colSpan = Math.max(2, Math.min(12, Math.round(((vc.width || 300) / 1280) * 12)));
-          const rowSpan = Math.max(2, Math.min(12, Math.round(((vc.height || 200) / 720) * 10)));
-          const colX = Math.min(12 - colSpan, Math.round(((vc.x || 0) / 1280) * 12));
-          const rowY = Math.round(((vc.y || 0) / 720) * 10);
-
-          const t1 = createdTables[0];
-          const catField: FieldRef[] = t1 ? [{ table: t1.name, column: (wb.sheets[0]?.rows[0]?.[0] as string) || 'Category' }] : [];
-          const valField: FieldRef[] = t1 ? [{ table: t1.name, column: (wb.sheets[0]?.rows[0]?.[1] as string) || 'Value' }] : [];
-
-          visuals.push({
-            id: newId('vz'),
-            type: visualType,
-            title: typeof title === 'string' ? title.replace(/^'|'$/g, '') : `Visual ${vi + 1}`,
-            layout: { x: colX, y: rowY, w: colSpan, h: rowSpan },
-            category: catField,
-            values: valField,
-            filters: [],
-            format: { showLabels: true, showLegend: true },
-          });
-        }
-
-        reportPages.push({
-          id: newId('pg'),
-          name: pageName,
-          visuals: visuals.length > 0 ? visuals : makeDefaultVisuals(createdTables),
-          filters: [],
-        });
-      }
-
-      if (reportPages.length > 0) {
-        const rep: Report = {
-          id: newId('rp'),
-          name: 'Dashboard',
-          pages: reportPages,
-        };
-        wb = { ...wb, reports: [rep] };
-      }
-    } catch (e) {
-      console.warn('Could not parse Power BI Report/Layout:', e);
-    }
-  }
-
-  if (!wb.reports.length && createdTables.length > 0) {
-    wb = {
-      ...wb,
-      reports: [{
-        id: newId('rp'),
-        name: 'Dashboard',
-        pages: [{
-          id: newId('pg'),
-          name: 'Overview',
-          visuals: makeDefaultVisuals(createdTables),
-          filters: [],
-        }],
-      }],
-    };
-  }
-
-  onProgress?.(1.0, 'Ready');
-  return wb;
+/** Is this zip file a Power BI project or package (a .pbip folder sent as a zip, say)? */
+export async function zipIsPowerBi(file: File): Promise<boolean> {
+  try { const files = await filesFromZip(await file.arrayBuffer()); return looksLikePowerBi(files.keys()); } catch { return false; }
 }
 
-function mapPbiVisualType(pbi: string): VisualType {
-  const p = (pbi || '').toLowerCase();
-  if (p.includes('barchart') || p.includes('bar')) return 'bar';
-  if (p.includes('columnchart') || p.includes('column')) return 'column';
-  if (p.includes('linechart') || p.includes('line') || p.includes('area')) return 'line';
-  if (p.includes('piechart') || p.includes('pie')) return 'pie';
-  if (p.includes('donutchart') || p.includes('donut')) return 'donut';
-  if (p.includes('card')) return 'card';
-  if (p.includes('tableex') || p.includes('table')) return 'table';
-  if (p.includes('matrix') || p.includes('pivot')) return 'matrix';
-  if (p.includes('slicer')) return 'slicer';
-  if (p.includes('treemap')) return 'treemap';
-  return 'column';
+/** Open a Power BI project folder (.pbip with its .Report and .SemanticModel folders), picked or dropped. */
+export async function importBiFolder(files: { path: string; file: Blob }[], onProgress?: (done: number, stage: string) => void): Promise<Workbook> {
+  const pbip = files.find(f => /\.pbip$/i.test(f.path));
+  const root = files[0]?.path.split('/')[0] ?? 'Power BI project';
+  const name = pbip ? pbip.path.split('/').pop()!.replace(/\.pbip$/i, '') : root;
+  const map = filesFromList(files);
+  if (!looksLikePowerBi(map.keys())) throw new Error(`${root} has no Power BI report or model in it. Choose the folder that holds the .pbip file.`);
+  return (await importPowerBi(map, name, onProgress)).wb;
 }
 
 function makeDefaultVisuals(tables: Table[]): Visual[] {
