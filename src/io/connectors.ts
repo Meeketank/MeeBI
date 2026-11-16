@@ -334,7 +334,7 @@ export function sniffFormat(bytes: Uint8Array, contentType = '', name = ''): Dat
   if (/json/.test(ct) || /\.(json|jsonl|ndjson)$/.test(n)) return 'json';
   if (/xml|atom/.test(ct) || /\.xml$/.test(n)) return 'xml';
   if (/\.parquet$/.test(n)) return 'parquet';
-  if (/\.(xlsx|xlsm|xls|ods)$/.test(n)) return 'excel';
+  if (/\.(xlsx|xlsm|xlsb|xls|xltx|xltm|xlt|xlam|ods|ots|fods|numbers|dbf|slk|sylk|dif|wk[1-4]|wks|wq[12]|qpw|eth)$/.test(n)) return 'excel';
   if (/\.(sqlite|sqlite3|db|db3)$/.test(n)) return 'sqlite';
   const text = new TextDecoder().decode(bytes.subarray(0, 2000)).replace(/^﻿/, '').trimStart();
   if (/^[[{]/.test(text)) return 'json';
@@ -348,8 +348,8 @@ export function formatFromName(name: string): DataFormat | null {
   if (/\.xml$/.test(n)) return 'xml';
   if (/\.(parquet|pq)$/.test(n)) return 'parquet';
   if (/\.(sqlite|sqlite3|db|db3|s3db|sl3)$/.test(n)) return 'sqlite';
-  if (/\.(xlsx|xlsm|xls|ods)$/.test(n)) return 'excel';
-  if (/\.(csv|tsv|txt)$/.test(n)) return 'csv';
+  if (/\.(xlsx|xlsm|xlsb|xls|xltx|xltm|xlt|xlam|ods|ots|fods|numbers|dbf|slk|sylk|dif|wk[1-4]|wks|wq[12]|qpw|eth)$/.test(n)) return 'excel';
+  if (/\.(csv|tsv|txt|prn)$/.test(n)) return 'csv';
   if (/\.pdf$/.test(n)) return 'pdf';
   return null;
 }

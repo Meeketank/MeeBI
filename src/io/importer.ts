@@ -72,6 +72,14 @@ export async function importFile(file: File, dateOrder: 'dmy' | 'mdy' | 'ymd', p
     progress(0.95, 'Finishing');
     return named(res, name);
   }
+  if (ext === 'prn') {
+    // Excel's "Formatted Text (Space delimited)": columns padded with spaces to a fixed width
+    progress(0.2, 'Reading rows');
+    const { text, encoding } = decodeBytes(buf);
+    const res = importCsv(/[\t,;|]/.test(text.slice(0, 2000)) ? text : fixedWidthToTsv(text), name.replace(/\.[^.]+$/, ''), dateOrder, /[\t,;|]/.test(text.slice(0, 2000)) ? undefined : '\t', encoding);
+    progress(0.95, 'Finishing');
+    return named(res, name);
+  }
   if ((ext === 'xlsx' || ext === 'xlsm') && buf.length >= FAST_XLSX_BYTES) {
     try {
       const fast = await importBigSpreadsheet(buf, dateOrder === 'mdy' ? 'mdy' : 'dmy', progress);
@@ -82,6 +90,26 @@ export async function importFile(file: File, dateOrder: 'dmy' | 'mdy' | 'ymd', p
   const res = importSpreadsheet(buf, dateOrder === 'mdy' ? 'mdy' : 'dmy');
   progress(0.95, 'Finishing');
   return named(res, name);
+}
+
+/** Fixed-width text (columns padded with spaces) as tab-separated text: a column ends where every line has a space. */
+export function fixedWidthToTsv(text: string): string {
+  const lines = text.replace(/\r\n?/g, '\n').split('\n');
+  const real = lines.filter(l => l.trim());
+  if (!real.length) return text;
+  const width = Math.max(...real.map(l => l.length));
+  const blank = new Array<boolean>(width).fill(true);
+  for (const l of real) for (let i = 0; i < l.length; i++) if (l[i] !== ' ') blank[i] = false;
+  // a cut after each run of all-blank positions that follows text
+  const cuts: number[] = [];
+  for (let i = 1; i < width; i++) if (blank[i - 1] && !blank[i]) cuts.push(i);
+  return lines.map(l => {
+    if (!l.trim()) return '';
+    const parts: string[] = [];
+    let at = 0;
+    for (const c of [...cuts, width]) { parts.push(l.slice(at, c).trim()); at = c; }
+    return parts.join('\t');
+  }).join('\n');
 }
 
 /** The report carries the file's name. */

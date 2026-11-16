@@ -11,7 +11,7 @@ import { useUi } from '../../store/ui';
 import { cx, Btn, dateStamp } from '../common';
 import { listRecent, loadLocal, forgetLocal, lastOpenedId, setPinned, filterRecent, type RecentEntry } from '../../io/persist';
 import { CrashNotice, BackupDialog, restoreFromFile } from './OfflineSafety';
-import { openAnyFile, openFile, ALL_ACCEPT, importIntoWorkbook } from './fileActions';
+import { openAnyFile, openFile, ALL_ACCEPT, importIntoWorkbook, droppedFolderFiles, openDroppedFolder } from './fileActions';
 import { nextFrame } from './Loading';
 import { switchView } from './appCommands';
 import { shortcutLabel, ariaKeys, useShortcutVersion } from './shortcuts';
@@ -97,8 +97,13 @@ export function DropZone({ children }: { children: ReactNode }) {
         setOver(false);
         if (!f) return;
         e.preventDefault();
-        if (started && !/\.(meebi|tank|json)$/i.test(f.name)) importIntoWorkbook(f);
-        else openFile(f);
+        // a folder (a Power BI project, say): read its files before the drop event ends
+        const folder = droppedFolderFiles(e.dataTransfer.items);
+        void folder.then(files => {
+          if (files) { void openDroppedFolder(files); return; }
+          if (started && !/\.(meebi|tank|json)$/i.test(f.name)) importIntoWorkbook(f);
+          else openFile(f);
+        }, () => { if (started && !/\.(meebi|tank|json)$/i.test(f.name)) importIntoWorkbook(f); else openFile(f); });
       }}>
       {children}
       {over && (

@@ -33,11 +33,15 @@ import { nextFrame } from './Loading';
 import type { SheetObject, Sheet, Workbook } from '../../engine/types';
 import { isError } from '../../engine/types';
 
-import { isBiFile, importBiFile } from '../../io/biImport';
+import { isBiFile, importBiFile, importBiFolder, zipIsPowerBi, NeedsProjectFolder } from '../../io/biImport';
+import JSZip from 'jszip';
 import { swapCurrency, defaultCurrencyCode } from '../../engine/currency';
 
-export const BI_ACCEPT = '.pbix,.pbit,.pbip,.twb,.twbx';
-export const SPREADSHEET_ACCEPT = `.xlsx,.xlsm,.xls,.ods,.csv,.tsv,.txt,.parquet,${BI_ACCEPT}`;
+export const BI_ACCEPT = '.pbix,.pbit,.pbip,.bim,.twb,.twbx';
+/** Every spreadsheet and data file MeeBI reads: Excel (all versions, templates and add-ins), OpenDocument,
+ *  Apple Numbers, Excel 2003 XML, text (CSV, TSV, space-padded PRN), SYLK, DIF, dBASE, Lotus and Quattro, HTML tables, Parquet. */
+export const SHEET_EXTS = ['.xlsx', '.xlsm', '.xlsb', '.xls', '.xltx', '.xltm', '.xlt', '.xlam', '.xla', '.ods', '.ots', '.fods', '.numbers', '.xml', '.csv', '.tsv', '.txt', '.prn', '.dif', '.slk', '.sylk', '.dbf', '.wk1', '.wk2', '.wk3', '.wk4', '.wks', '.wq1', '.wq2', '.wb1', '.wb2', '.wb3', '.qpw', '.123', '.eth', '.htm', '.html', '.parquet'];
+export const SPREADSHEET_ACCEPT = `${SHEET_EXTS.join(',')},${BI_ACCEPT},.zip`;
 export const ALL_ACCEPT = `.meebi,.tank,.json,${SPREADSHEET_ACCEPT}`;
 
 export function pickFile(accept: string): Promise<File | null> {
@@ -129,19 +133,139 @@ export async function openWorkbookFile(file: File, opts: { password?: string } =
   return { wb: useStore.getState().wb, encrypted: opened.encrypted };
 }
 
+/** Open a Power BI or Tableau workbook that was read already: save the open one first, then say what came across. */
+async function openBiWorkbook(raw: Workbook, label: string) {
+  const s = useStore.getState();
+  const ui = useUi.getState();
+  const wb = swapCurrency(raw, defaultCurrencyCode(raw.settings));
+  markFromFile(wb);
+  const previous = s.started ? { id: s.wb.id, name: s.wb.name } : null;
+  if (previous && !(await savedFirst(previous.name, wb.name))) { ui.setLoading(null); return; }
+  ui.setLoading({ title: `Opening ${label}`, done: 0.97, stage: 'Drawing the report' });
+  await nextFrame();
+  s.openWorkbook(wb);
+  ui.setLoading(null);
+  if (previous) offerWayBack(previous);
+  const pages = wb.reports[0]?.pages.length ?? 0;
+  const report = wb.importReports?.[0];
+  const missing = report?.items.filter(i => i.area === 'sources' && i.status === 'unsupported').flatMap(i => i.where ?? []) ?? [];
+  const what = `${wb.tables.length} table${wb.tables.length === 1 ? '' : 's'}, ${wb.measures.length} measure${wb.measures.length === 1 ? '' : 's'}, ${wb.relationships.length} relationship${wb.relationships.length === 1 ? '' : 's'} and ${pages} report page${pages === 1 ? '' : 's'}`;
+  const note = missing.length ? ` ${missing.length === wb.tables.length ? 'The data itself' : `The rows of ${missing.slice(0, 3).join(', ')}${missing.length > 3 ? ` and ${missing.length - 3} more` : ''}`} ${missing.length === 1 ? 'is' : 'are'} not stored in the file (see what was kept).` : '';
+  s.toast(`Opened ${label}: ${what}.${note}`, missing.length ? 'info' : 'success', report ? { label: 'See what was kept', run: () => useUi.getState().open('importReport', { id: report.id }) } : undefined, missing.length ? 14_000 : undefined);
+  // the report opens on its first page, where the charts are
+  const rep = useStore.getState().wb.reports[0];
+  if (rep?.pages[0]?.visuals.length) useStore.setState({ view: 'report', activeReportId: rep.id, activePageId: rep.pages[0].id, selectedVisualId: undefined, crossFilter: undefined });
+}
+
+/** Pick a Power BI project folder (the one with the .pbip file and its .Report and .SemanticModel folders) and open it. */
+export function openPowerBiFolder(): Promise<void> {
+  return new Promise(resolve => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    (input as HTMLInputElement & { webkitdirectory: boolean }).webkitdirectory = true;
+    input.multiple = true;
+    input.onchange = () => {
+      const list = [...(input.files ?? [])];
+      if (!list.length) { resolve(); return; }
+      void openFolderFiles(list.map(f => ({ path: (f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name, file: f }))).then(resolve);
+    };
+    input.addEventListener('cancel', () => resolve());
+    input.click();
+  });
+}
+
+async function openFolderFiles(files: { path: string; file: File }[]) {
+  const s = useStore.getState();
+  const ui = useUi.getState();
+  const label = files[0]?.path.split('/')[0] || 'the project folder';
+  // a folder of plain spreadsheets (no Power BI project in it): open the first and add the rest
+  if (!files.some(f => /(\.pbip|\.tmdl|model\.bim|DataModelSchema|report\.json|visual\.json)$/i.test(f.path))) {
+    const sheets = files.filter(f => SHEET_EXTS.some(e => f.path.toLowerCase().endsWith(e)) || isBiFile(f.path));
+    if (!sheets.length) { s.toast(`${label} has no Power BI project or spreadsheet in it.`, 'error'); return; }
+    await openFile(sheets[0].file);
+    for (const f of sheets.slice(1)) await importIntoWorkbook(f.file);
+    return;
+  }
+  try {
+    ui.setLoading({ title: `Opening ${label}`, done: 0.05, stage: `Reading ${files.length} files` });
+    await nextFrame();
+    const raw = await importBiFolder(files, (done, stage) => ui.setLoading({ title: `Opening ${label}`, done: done * 0.95, stage }));
+    await openBiWorkbook(raw, label);
+  } catch (e) {
+    console.error(e);
+    ui.setLoading(null);
+    s.toast(`Couldn't open ${label}: ${(e as Error).message}`, 'error');
+  }
+}
+
+/** Files of a folder dropped on the window (each with its path inside the folder). */
+export async function droppedFolderFiles(items: DataTransferItemList): Promise<{ path: string; file: File }[] | null> {
+  type Entry = { isFile: boolean; isDirectory: boolean; name: string; fullPath: string; file?: (ok: (f: File) => void, err: (e: unknown) => void) => void; createReader?: () => { readEntries: (ok: (e: Entry[]) => void, err: (e: unknown) => void) => void } };
+  const roots: Entry[] = [];
+  for (const it of [...items]) { const e = (it as DataTransferItem & { webkitGetAsEntry?: () => Entry | null }).webkitGetAsEntry?.(); if (e) roots.push(e); }
+  if (!roots.some(r => r.isDirectory)) return null;
+  const out: { path: string; file: File }[] = [];
+  const walk = async (e: Entry): Promise<void> => {
+    if (out.length > 5000) return;
+    if (e.isFile && e.file) { const f = await new Promise<File>((ok, err) => e.file!(ok, err)); out.push({ path: e.fullPath.replace(/^\//, ''), file: f }); return; }
+    if (e.isDirectory && e.createReader) {
+      const reader = e.createReader();
+      for (;;) {
+        const batch = await new Promise<Entry[]>((ok, err) => reader.readEntries(ok, err));
+        if (!batch.length) break;
+        for (const c of batch) await walk(c);
+      }
+    }
+  };
+  for (const r of roots) await walk(r);
+  return out;
+}
+
+/** Open a folder that was dropped on the window. */
+export function openDroppedFolder(files: { path: string; file: File }[]) { return openFolderFiles(files); }
+
+/** The one spreadsheet inside a zip file, if it holds exactly one (or the first of several). */
+async function spreadsheetInZip(file: File): Promise<File | null> {
+  try {
+    const zip = await JSZip.loadAsync(await file.arrayBuffer());
+    const inner = Object.values(zip.files).find(f => !f.dir && !/(^|\/)(__MACOSX|\.)/.test(f.name) && (SHEET_EXTS.some(e => f.name.toLowerCase().endsWith(e)) || /\.(pbix|pbit|meebi)$/i.test(f.name)));
+    if (!inner) return null;
+    return new File([await inner.async('uint8array') as BlobPart], inner.name.split('/').pop()!);
+  } catch { return null; }
+}
+
 export async function openFile(file: File) {
   const s = useStore.getState();
   try {
     if (isWorkbookFile(file.name)) { await openWorkbookFile(file); return; }
+    if (/\.zip$/i.test(file.name)) {
+      // a Power BI project folder sent as a zip, or a spreadsheet zipped up
+      if (await zipIsPowerBi(file)) {
+        const ui = useUi.getState();
+        ui.setLoading({ title: `Opening ${file.name}`, done: 0.1, stage: 'Reading the Power BI project' });
+        await nextFrame();
+        const raw = await importBiFile(new File([file], file.name.replace(/\.zip$/i, '.pbix')), (done, stage) => ui.setLoading({ title: `Opening ${file.name}`, done: done * 0.95, stage }));
+        await openBiWorkbook({ ...raw, name: file.name.replace(/\.zip$/i, '') }, file.name);
+        return;
+      }
+      const inner = await spreadsheetInZip(file);
+      if (!inner) { s.toast(`${file.name} has no Power BI project or spreadsheet in it.`, 'error'); return; }
+      await openFile(inner);
+      return;
+    }
     if (isBiFile(file.name)) {
       const ui = useUi.getState();
-      ui.setLoading({ title: `Opening ${file.name}`, done: 0.15, stage: 'Reading BI data model, tables and dashboards' });
+      ui.setLoading({ title: `Opening ${file.name}`, done: 0.05, stage: `Reading ${(file.size / 1e6).toFixed(1)} MB` });
       await nextFrame();
-      const raw = await importBiFile(file, (done, stage) => ui.setLoading({ title: `Opening ${file.name}`, done, stage }));
-      const wb = swapCurrency(raw, defaultCurrencyCode(raw.settings));
-      s.openWorkbook(wb);
-      ui.setLoading(null);
-      s.toast(`Opened ${file.name}: ${wb.sheets.length} data table${wb.sheets.length === 1 ? '' : 's'}, ${wb.measures.length} measure${wb.measures.length === 1 ? '' : 's'}, ${wb.reports[0]?.pages.length ?? 0} dashboard page${(wb.reports[0]?.pages.length ?? 0) === 1 ? '' : 's'}.`, 'success');
+      let raw: Workbook;
+      try { raw = await importBiFile(file, (done, stage) => ui.setLoading({ title: `Opening ${file.name}`, done: done * 0.95, stage })); }
+      catch (e) {
+        if (!(e instanceof NeedsProjectFolder)) throw e;
+        ui.setLoading(null);
+        s.toast(e.message, 'info', { label: 'Choose the project folder', run: () => { void openPowerBiFolder(); } }, 20_000);
+        return;
+      }
+      await openBiWorkbook(raw, file.name);
       return;
     }
     if (openInBigData(file, true)) return;
@@ -228,6 +352,8 @@ export async function openAnyFile() {
 export async function importIntoWorkbook(file?: File) {
   const f = file ?? (await pickFile(SPREADSHEET_ACCEPT));
   if (!f) return;
+  // a Power BI or Tableau file is a whole model with its report: it opens as a workbook of its own
+  if (isBiFile(f.name) || /\.zip$/i.test(f.name)) { await openFile(f); return; }
   if (openInBigData(f, false)) return;
   if (!(await roomForWorkbook(f))) return;
   const s = useStore.getState();
