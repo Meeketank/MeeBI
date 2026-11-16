@@ -89,7 +89,7 @@ export const RELEASES: Release[] = [
   {
     id: '2026-10-06', date: '6 October 2026', title: 'Excel compatibility and big tables',
     items: [
-      'Every Excel 365 function, with IMAGE pictures drawn in cells.',
+      'Excel 365 functions, with IMAGE pictures drawn in cells (505 of 520 work; the rest say why).',
       'Pivots and charts export as real Excel PivotTables and charts.',
       'Big tables mode: rows stay in DuckDB and visuals fold into SQL.',
       'Incremental refresh for queries by a date or ID column.',

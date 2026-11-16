@@ -283,7 +283,7 @@ export function StartScreen() {
           </div>
         )}
         <div className="mt-12 grid gap-4 text-sm text-slate-600 sm:grid-cols-3">
-          <Feature title="Excel-compatible sheets" text="Every Excel function (500+), GROUPBY and PIVOTBY, dynamic arrays, structured references, conditional formatting, filters, sorting, freeze panes, .xlsx import & export." />
+          <Feature title="Excel-compatible sheets" text="505 of Excel's 520 functions (the rest say why they can't run here), GROUPBY and PIVOTBY, dynamic arrays, structured references, conditional formatting, filters, sorting, freeze panes, .xlsx import & export." />
           <Feature title="A real data model" text="Turn ranges into tables, relate them, and write measures like SUM(Sales[Revenue]) / [Orders] that respond to filters." />
           <Feature title="Interactive reports" text="Drag-and-resize dashboards with cards, charts, tables, matrices and slicers. Click a bar to cross-filter the page." />
         </div>
