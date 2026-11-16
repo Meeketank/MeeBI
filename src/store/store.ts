@@ -112,7 +112,8 @@ export function unlockPlan(range: Range, usedRows: number): { range: Range; note
 }
 
 export interface ToastAction { label: string; run: () => void }
-interface Toast { id: number; msg: string; kind: 'info' | 'error' | 'success'; action?: ToastAction }
+/** `action` is the first of `actions` (kept for callers that look for one). */
+export interface Toast { id: number; msg: string; kind: 'info' | 'error' | 'success'; action?: ToastAction; actions?: ToastAction[] }
 
 export interface ClipboardData extends CopiedBlock { cut: boolean }
 
@@ -160,8 +161,13 @@ interface Actions {
   newWorkbook(): void;
   closeWorkbook(): void;
   setView(v: View): void;
-  toast(msg: string, kind?: Toast['kind'], action?: ToastAction, durationMs?: number): void;
+  /** Show a short message; returns its id so it can be updated (one message per event, not a stack). */
+  toast(msg: string, kind?: Toast['kind'], action?: ToastAction | ToastAction[], durationMs?: number): number;
+  /** Change a message that is still showing (adds a finding to it, say). False when it has gone. */
+  updateToast(id: number, patch: { msg?: string; kind?: Toast['kind']; actions?: ToastAction[] }, durationMs?: number): boolean;
   dismissToast(id: number): void;
+  /** Keep a message up while the pointer or keyboard is on it; it goes a little after it is left. */
+  holdToast(id: number, held: boolean): void;
   /** Write any autosave that is still waiting (used before the desktop app closes). */
   flushSave(): Promise<void>;
   commit(label: string, fn: (wb: Workbook) => Workbook): void;
@@ -409,6 +415,13 @@ interface Actions {
 export type Store = State & Actions;
 
 let toastId = 0;
+/** When each message goes, and how long it had left when it was held. */
+const toastTimers = new Map<number, { timer?: ReturnType<typeof setTimeout>; left: number; at: number }>();
+/** Time to read a message: a few seconds, more for longer text and for one with buttons. */
+export function toastDuration(msg: string, kind: Toast['kind'], actions: number): number {
+  const reading = 2500 + msg.length * 55;
+  return Math.min(16_000, Math.max(kind === 'error' || actions ? 9000 : 4000, reading + actions * 1500));
+}
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
 let savePending = false;
 let saving: Promise<void> | null = null;   // an autosave being written right now
@@ -708,10 +721,39 @@ export const useStore = create<Store>((set, get) => {
     },
     toast(msg, kind = 'info', action, durationMs) {
       const id = ++toastId;
-      set(s => ({ toasts: [...s.toasts.slice(-3), { id, msg, kind, action }] }));
-      setTimeout(() => get().dismissToast(id), durationMs ?? (kind === 'error' || action ? 9000 : 4000));
+      const actions = (Array.isArray(action) ? action : action ? [action] : []).slice(0, 5);
+      // the same message twice in a row (two quick clicks) shows once
+      const same = get().toasts.find(t => t.msg === msg && t.kind === kind);
+      if (same) get().dismissToast(same.id);
+      set(s => ({ toasts: [...s.toasts.slice(-2), { id, msg, kind, action: actions[0], actions: actions.length ? actions : undefined }] }));
+      const ms = durationMs ?? toastDuration(msg, kind, actions.length);
+      toastTimers.set(id, { timer: setTimeout(() => get().dismissToast(id), ms), left: ms, at: Date.now() });
+      return id;
     },
-    dismissToast(id) { set(s => ({ toasts: s.toasts.filter(t => t.id !== id) })); },
+    updateToast(id, patch, durationMs) {
+      const t = get().toasts.find(x => x.id === id);
+      if (!t) return false;
+      const actions = (patch.actions ?? t.actions ?? []).slice(0, 5);
+      const next: Toast = { ...t, msg: patch.msg ?? t.msg, kind: patch.kind ?? t.kind, action: actions[0], actions: actions.length ? actions : undefined };
+      set(s => ({ toasts: s.toasts.map(x => (x.id === id ? next : x)) }));
+      // more to read: the clock starts again (unless it is being held)
+      const tm = toastTimers.get(id);
+      const ms = durationMs ?? toastDuration(next.msg, next.kind, actions.length);
+      if (tm?.timer) { clearTimeout(tm.timer); toastTimers.set(id, { timer: setTimeout(() => get().dismissToast(id), ms), left: ms, at: Date.now() }); }
+      else if (tm) tm.left = ms;
+      return true;
+    },
+    dismissToast(id) {
+      clearTimeout(toastTimers.get(id)?.timer);
+      toastTimers.delete(id);
+      set(s => ({ toasts: s.toasts.filter(t => t.id !== id) }));
+    },
+    holdToast(id, held) {
+      const tm = toastTimers.get(id);
+      if (!tm) return;
+      if (held && tm.timer) { clearTimeout(tm.timer); tm.left = Math.max(0, tm.left - (Date.now() - tm.at)); tm.timer = undefined; }
+      else if (!held && !tm.timer) { const ms = Math.max(2500, tm.left); tm.at = Date.now(); tm.left = ms; tm.timer = setTimeout(() => get().dismissToast(id), ms); }
+    },
     async flushSave() {
       if (saving) await saving.catch(() => undefined);
       // a save that failed earlier is still owed: try it again rather than report success
@@ -960,7 +1002,7 @@ export const useStore = create<Store>((set, get) => {
         if (out) examples.push({ sources, output: out, row: rr }); else blanks.push(rr);
       }
       // the top row might be a header ("Full name" | "Last name"): drop it if it doesn't fit the pattern
-      let prog = learn(examples.slice(0, 4));
+      let prog = learn(examples.slice(0, 5));
       if (!prog && examples.length > 1 && examples[0].row === top) prog = learn(examples.slice(1, 5));
       if (!prog || !blanks.length) return 0;
       const upd: CellUpdate[] = [];

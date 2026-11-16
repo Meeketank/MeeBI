@@ -66,10 +66,12 @@ export function DoctorDialog({ onClose }: { onClose: () => void }) {
 
 /** After data is imported, check it quietly and offer the Doctor if something is off. */
 let autopilotAt = 0;
-export function checkDataQuietly() {
-  if (performance.now() - autopilotAt < 8000) return;   // Autopilot already handled it
+export function checkDataQuietly(addTo?: (count: number) => boolean) {
+  if (autopilotAt && performance.now() - autopilotAt < 8000) return;   // Autopilot already handled it
   const s = useStore.getState();
   const issues = diagnose(s.wb, s.model).filter(i => i.severity !== 'low');
+  // the message about the file that just opened takes it, so the screen doesn't fill with messages
+  if (issues.length && addTo?.(issues.length)) return;
   if (issues.length) s.toast(`Data Doctor found ${issues.length} thing${issues.length > 1 ? 's' : ''} to clean up (e.g. ${issues[0].title.toLowerCase()}).`, 'info', { label: 'Review', run: () => useUi.getState().open('doctor') });
 }
 
