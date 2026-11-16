@@ -30,7 +30,24 @@ import { outlineXml } from './xlsxOutline';
 import { addThreadedComments } from './xlsxThreaded';
 import { CODE_SHEET, codeSheetRows } from './codeExport';
 
-export function structToA1(formula: string, wb: Workbook, engine: CalcEngine, host: Sheet, row: number, col: number): string {
+/** A column name inside a structured reference, as Excel writes it (' escapes [ ] # ' and @). */
+const structCol = (n: string) => '[' + n.replace(/['[\]#@]/g, "'$&") + ']';
+
+/**
+ * A structured reference as Excel stores it in a file (Sales[[#This Row],[Units]]), for a table that
+ * is written into the file; null when a column is not in the table.
+ */
+function excelStruct(st: StructInfo, name: string, headers: string[]): string | null {
+  const real = (n: string) => headers.find(h => h.toLowerCase() === n.toLowerCase());
+  const cols = st.cols ? st.cols.filter((x): x is string => !!x).map(real) : [];
+  if (cols.some(c => c === undefined)) return null;
+  const colPart = cols.length === 2 ? `${structCol(cols[0]!)}:${structCol(cols[1]!)}` : cols.length === 1 ? structCol(cols[0]!) : '';
+  const spec = st.thisRow ? '[#This Row]' : st.spec === 'headers' ? '[#Headers]' : st.spec === 'totals' ? '[#Totals]' : st.spec === 'all' ? '[#All]' : '';
+  if (!spec) return cols.length === 1 ? `${name}${colPart}` : cols.length ? `${name}[${colPart}]` : `${name}[#Data]`;
+  return colPart ? `${name}[${spec},${colPart}]` : `${name}${spec}`;
+}
+
+export function structToA1(formula: string, wb: Workbook, engine: CalcEngine, host: Sheet, row: number, col: number, keep?: Set<string>): string {
   return mapRefs(formula, r => r, (st: StructInfo, text: string) => {
     const t = st.table
       ? wb.tables.find(x => x.name.toLowerCase() === st.table!.toLowerCase())
@@ -38,6 +55,9 @@ export function structToA1(formula: string, wb: Workbook, engine: CalcEngine, ho
     if (!t) return text;
     const info = engine.tableInfo(t);
     if (!info) return text;
+    // a table that goes into the file as an Excel table keeps its structured reference, so formulas
+    // still follow the table when rows are added to it in Excel
+    if (keep?.has(t.id)) { const s = excelStruct(st, t.name, info.headers); if (s) return s; }
     const colIdx = (n: string) => t.c1 + Math.max(0, info.headers.findIndex(h => h.toLowerCase() === n.toLowerCase()));
     let c1 = t.c1, c2 = t.c2;
     if (st.cols) { c1 = colIdx(st.cols[0]); c2 = st.cols[1] ? colIdx(st.cols[1]) : c1; }
@@ -136,6 +156,23 @@ export async function exportXlsx(wb: Workbook, engine: CalcEngine, opts: ExportO
   book.calcProperties.fullCalcOnLoad = true;
   const dynamic = new Map<number, Set<string>>();
   const tables = planTables(wb, engine);
+  const keptTables = new Set(tables.map(p => p.table.id));
+  // calculated columns: every data row holds the same formula, so Excel fills it into new rows too
+  for (const p of tables) {
+    const t = p.table, sheet = wb.sheets[p.sheetIndex];
+    if (t.endRow <= t.headerRow) continue;
+    p.calc = p.headers.map((_, i) => {
+      const c = t.c1 + i;
+      let first: string | undefined;
+      for (let r = t.headerRow + 1; r <= t.endRow; r++) {
+        const raw = sheet.rows[r]?.[c];
+        if (!isFormula(raw)) return undefined;
+        const f = toFileFormula(structToA1(raw as string, wb, engine, sheet, r, c, keptTables).slice(1));
+        if (first === undefined) first = f; else if (f !== first) return undefined;
+      }
+      return first && /\[/.test(first) ? first : undefined;
+    });
+  }
   for (const sheet of wb.sheets) {
     const spillCells = new Set<string>();
     dynamic.set(wb.sheets.indexOf(sheet), spillCells);
@@ -180,7 +217,7 @@ export async function exportXlsx(wb: Workbook, engine: CalcEngine, opts: ExportO
         const cell = row.getCell(c + 1);
         if (isFormula(raw)) {
           const v = engine.getValue(sheet.id, r, c);
-          const body = structToA1(raw as string, wb, engine, sheet, r, c).slice(1);
+          const body = structToA1(raw as string, wb, engine, sheet, r, c, keptTables).slice(1);
           const result = isError(v) ? { error: v.code } : v === null ? undefined : fitCell(v, opts.report);
           const spill = engine.spillRangeAt(sheet.id, r, c);
           if (usesNonExcel(body)) {
@@ -203,6 +240,11 @@ export async function exportXlsx(wb: Workbook, engine: CalcEngine, opts: ExportO
               const sv = engine.getValue(sheet.id, rr, cc);
               if (sv !== null && sv !== undefined && !isError(sv)) ws.getCell(rr + 1, cc + 1).value = sv as never;
             }
+          } else if (engine.usesArrayMath(sheet.id, r, c) && !/^@\(/.test(body)) {
+            // array math with one answer (=SUM(A1:A3*B1:B3)): written as a one-cell array formula,
+            // since Excel reads a plain formula with implicit intersection and would get another answer
+            cell.value = { formula, result, shareType: 'array', ref: colToLetters(c) + (r + 1) } as never;
+            spillCells.add(colToLetters(c) + (r + 1));
           } else cell.value = { formula, result } as never;
         } else if (raw !== null && raw !== undefined) {
           cell.value = fitCell(raw, opts.report) as never;
@@ -216,9 +258,28 @@ export async function exportXlsx(wb: Workbook, engine: CalcEngine, opts: ExportO
       const es = excelStyle(getStyle(sheet, r, c) ?? st);
       if (es) ws.getCell(r + 1, c + 1).style = es as never;
     }
-    for (const m of sheet.merges) {
-      if (!inExcel(m.r2, m.c2)) continue;
-      try { ws.mergeCells(m.r1 + 1, m.c1 + 1, m.r2 + 1, m.c2 + 1); } catch { /* overlapping merges are skipped */ }
+    // ExcelJS checks each new merge against every earlier one (50,000 merges took minutes), so the
+    // overlap check is done here with a set of covered cells and ExcelJS sees one merge at a time
+    {
+      const wsx = ws as unknown as { _merges: Record<string, unknown> };
+      const all = wsx._merges;
+      const taken = new Set<number>();
+      const big: { r1: number; c1: number; r2: number; c2: number }[] = [];
+      const overlaps = (m: { r1: number; c1: number; r2: number; c2: number }) => {
+        if (big.some(b => b.r1 <= m.r2 && m.r1 <= b.r2 && b.c1 <= m.c2 && m.c1 <= b.c2)) return true;
+        if ((m.r2 - m.r1 + 1) * (m.c2 - m.c1 + 1) > 10_000) return false;
+        for (let r = m.r1; r <= m.r2; r++) for (let c = m.c1; c <= m.c2; c++) if (taken.has(r * 16_384 + c)) return true;
+        return false;
+      };
+      for (const m of sheet.merges) {
+        if (!inExcel(m.r2, m.c2) || overlaps(m)) continue;
+        if ((m.r2 - m.r1 + 1) * (m.c2 - m.c1 + 1) > 10_000) {
+          if ([...taken].some(k => { const r = Math.floor(k / 16_384), c = k % 16_384; return r >= m.r1 && r <= m.r2 && c >= m.c1 && c <= m.c2; })) continue;
+          big.push(m);
+        } else for (let r = m.r1; r <= m.r2; r++) for (let c = m.c1; c <= m.c2; c++) taken.add(r * 16_384 + c);
+        wsx._merges = {};
+        try { ws.mergeCells(m.r1 + 1, m.c1 + 1, m.r2 + 1, m.c2 + 1); Object.assign(all, wsx._merges); } catch { /* skipped */ } finally { wsx._merges = all; }
+      }
     }
     // notes and hyperlinks
     for (const [k, text] of Object.entries(sheet.notes ?? {})) { const [r, c] = k.split(':').map(Number); if (!inExcel(r, c)) continue; ws.getCell(r + 1, c + 1).note = text; }

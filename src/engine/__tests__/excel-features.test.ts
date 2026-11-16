@@ -106,7 +106,7 @@ describe('table Total Row', () => {
     const sheet = await zip.file('xl/worksheets/sheet1.xml')!.async('string');
     expect(sheet).toMatch(/<tableParts count="1"><tablePart r:id="[^"]+"\/><\/tableParts>/);
     expect(sheet).not.toContain('<autoFilter');
-    expect(sheet).toContain('SUBTOTAL(109,$B$2:$B$5)');
+    expect(sheet).toContain('SUBTOTAL(109,Sales[Units])');
     expect(await zip.file('[Content_Types].xml')!.async('string')).toContain('/xl/tables/table1.xml');
     expect(readTotals(t)).toEqual({ Region: 'none', Units: 'sum', Price: 'sum' });
     const res = importSpreadsheet(buf);

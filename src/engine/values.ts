@@ -9,11 +9,12 @@ const EPOCH = Date.UTC(1899, 11, 30);
 
 export function dateToSerial(y: number, m: number, d: number): number {
   // m is 1-based and may overflow (Excel DATE semantics)
-  const ms = Date.UTC(y, m - 1, d);
+  // Excel finds the first of the month, then adds the days on its own calendar, which has a
+  // 29 February 1900 (the Lotus leap-year bug): DATE(1900,1,61) is 1 March, DATE(1900,3,0) is 29 Feb.
+  const ms = Date.UTC(y, m - 1, 1);
   let serial = (ms - EPOCH) / MS_DAY;
-  if (serial < 61) serial -= 1; // before 1900-03-01 the Lotus bug shifts by one
-  if (y === 1900 && m === 2 && d === 29) return 60;
-  return serial;
+  if (serial < 61) serial -= 1;
+  return serial + Math.trunc(d) - 1;
 }
 
 export function jsDateToSerial(dt: Date, useLocal = false): number {
@@ -127,8 +128,13 @@ export function compareValues(a: Scalar, b: Scalar): number {
   if (typeof a === 'number' && typeof b === 'number') return a === b ? 0 : a < b ? -1 : 1;
   if (typeof a === 'boolean' && typeof b === 'boolean') return a === b ? 0 : a ? 1 : -1;
   const sa = String(a).toLowerCase(), sb = String(b).toLowerCase();
-  return sa === sb ? 0 : sa < sb ? -1 : 1;
+  if (sa === sb) return 0;
+  // accented letters sort with their base letter, as in Excel (São Paulo before Shanghai); still not equal
+  // eslint-disable-next-line no-control-regex
+  if (/[^\u0000-\u007f]/.test(sa) || /[^\u0000-\u007f]/.test(sb)) { const k = COLLATE.compare(sa, sb); if (k) return k; }
+  return sa < sb ? -1 : 1;
 }
+const COLLATE = new Intl.Collator('en', { sensitivity: 'accent' });
 
 // ── Parsing typed input ─────────────────────────────────────────────────────
 

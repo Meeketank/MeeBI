@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { bigBridge } from '../../store/bigBridge';
 import { ArrowDown, ArrowUp, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useStore } from '../../store/store';
@@ -80,7 +80,10 @@ function SortDialog({ onClose, payload }: { onClose: () => void; payload?: { asc
   const [keys, setKeys] = useState<{ col: number; asc: boolean }[]>([{ col: Math.max(init.range.c1, Math.min(sel.c1, init.range.c2)), asc: payload?.asc ?? true }]);
   const colName = (c: number) => (hasHeader ? `${String(getRaw(sheet, init.range.r1, c) ?? '')} (${colToLetters(c)})` : `Column ${colToLetters(c)}`);
   const run = (k = keys) => { useStore.getState().sort(init.range, k, hasHeader); onClose(); };
-  if (payload?.quick) { queueMicrotask(() => run()); return null; }
+  // the ribbon's A-Z / Z-A buttons sort at once; once only, even when React renders twice (one undo step)
+  const ran = useRef(false);
+  useEffect(() => { if (payload?.quick && !ran.current) { ran.current = true; run(); } });
+  if (payload?.quick) return null;
   const colsOpts = Array.from({ length: init.range.c2 - init.range.c1 + 1 }, (_, i) => ({ value: String(init.range.c1 + i), label: colName(init.range.c1 + i) }));
   return (
     <Modal title="Sort" onClose={onClose} width={520} footer={<><Btn onClick={onClose}>Cancel</Btn><Btn variant="primary" onClick={() => run()}>Sort</Btn></>}>
@@ -432,9 +435,10 @@ function CreateTableDialog({ onClose }: { onClose: () => void }) {
   };
   return (
     <Modal title="Create table" onClose={onClose} width={440} footer={<><Btn onClick={onClose}>Cancel</Btn><Btn variant="primary" onClick={create}>Create</Btn></>}>
-      <div className="space-y-3">
+      {/* Enter creates the table, as OK does in Excel's Create Table box */}
+      <div className="space-y-3" onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); create(); } }}>
         <p className="text-sm text-slate-600">Tables give your data a name and typed columns. They grow automatically when you add rows, and they feed pivots and reports.</p>
-        <Field label="Range"><TextInput value={text} onChange={e => handleRangeChange(e.target.value)} className="font-mono" /></Field>
+        <Field label="Range"><TextInput autoFocus onFocus={e => e.currentTarget.select()} value={text} onChange={e => handleRangeChange(e.target.value)} className="font-mono" /></Field>
         <Field label="Table name (optional)"><TextInput value={name} onChange={e => setName(e.target.value)} placeholder={sheet.name.replace(/[^A-Za-z0-9_]/g, '_')} /></Field>
         <div className="pt-1">
           <Checkbox checked={hasHeaders} onChange={setHasHeaders} label="My table has headers" />

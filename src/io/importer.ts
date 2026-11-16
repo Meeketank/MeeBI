@@ -6,7 +6,7 @@ import { charsToPx, ptToPx } from './xlsxUnits';
 import { readCsvFast, typeKernelGrid, kernelCell, loadCsvKernel } from './csvKernel';
 import * as XLSX from 'xlsx';
 import { checkArchive } from '../security/limits';
-import type { TotalFn, Raw, Sheet, CellStyle, Range, Workbook, BorderSpec, DataValidation, ValidationRule, NamedRange, FillPattern, LineStyle } from '../engine/types';
+import type { TotalFn, Raw, Sheet, CellStyle, Range, Table, Workbook, BorderSpec, DataValidation, ValidationRule, NamedRange, FillPattern, LineStyle } from '../engine/types';
 
 const PATTERN_NAMES = new Set(['gray125', 'gray0625', 'lightGray', 'mediumGray', 'darkGray', 'lightHorizontal', 'lightVertical', 'lightDown', 'lightUp', 'lightGrid', 'lightTrellis', 'darkHorizontal', 'darkVertical', 'darkDown', 'darkUp', 'darkGrid', 'darkTrellis']);
 const LINE_NAMES = new Set(['hair', 'thin', 'dotted', 'dashed', 'dashDot', 'medium', 'mediumDashed', 'thick', 'double']);
@@ -34,7 +34,7 @@ import { takeCodeSheet, mergeScripts } from './codeExport';
 import { ReportBuilder, cellName, addReport, type CompatReport, type SavedResult } from './compat';
 import { drawingContents, pictureUrl, parseChartExXml, CHARTEX_NAME, readSparklines, readDataModel, inventory, condFormatKinds, READ_CF, CF_NAME, type ModelRelationship } from './xlsxDrawings';
 
-export interface ImportedTable { sheetName: string; range: Range; name?: string; totals?: Record<string, TotalFn>; /** column names to write into the heading row (two-row report headings) */ headers?: string[] }
+export interface ImportedTable { sheetName: string; range: Range; name?: string; /** found in a plain range, not defined by the file */ detected?: boolean; totals?: Record<string, TotalFn>; /** column names to write into the heading row (two-row report headings) */ headers?: string[] }
 export interface ImportResult {
   sheets: Sheet[]; tables: ImportedTable[]; warnings: string[]; names?: NamedRange[];
   /** VBA project of an .xlsm (base64), kept to write back */ vbaProject?: string;
@@ -44,6 +44,10 @@ export interface ImportResult {
   /** what the file kept: finished when the workbook is put together, and once formulas are worked out */ report?: CompatReport;
   /** formula cells with the value Excel saved for them, to check MeeBI's results against */ savedResults?: SavedResult[];
   /** formula cells with a saved value (savedResults holds the first of them) */ savedResultCount?: number;
+  /**
+   * plain (not array) formulas that read a range: Excel works these out with implicit intersection,
+   * so the ones that would spill here are marked once the workbook is calculated (applyImplicitIntersection)
+   */ plainRangeFormulas?: { sheet: string; r: number; c: number }[];
 }
 
 /** Sheet protection (with its password hash and options) and Allow Edit Ranges read from the file. */
@@ -559,6 +563,16 @@ function collapseColumnStyles(sheet: Sheet) {
   }
 }
 
+/** Whether a cell inside an array formula's range belongs to that formula (its top-left cell holds the formula). */
+function spillOwner(ws: XLSX.WorkSheet, range: string, at: { r: number; c: number }): boolean {
+  let rg: XLSX.Range;
+  try { rg = XLSX.utils.decode_range(range); } catch { return false; }
+  if (rg.s.r === at.r && rg.s.c === at.c) return false;
+  if (at.r < rg.s.r || at.r > rg.e.r || at.c < rg.s.c || at.c > rg.e.c) return false;
+  const top = ws[XLSX.utils.encode_cell(rg.s)] as { f?: string } | undefined;
+  return !!top?.f;
+}
+
 export function importSpreadsheet(buf: Uint8Array, dateOrder: 'dmy' | 'mdy' = 'dmy'): ImportResult {
   // a crafted archive (a "zip bomb") is refused before anything is unpacked
   checkArchive(buf);
@@ -582,6 +596,7 @@ export function importSpreadsheet(buf: Uint8Array, dateOrder: 'dmy' | 'mdy' = 'd
   const rb = new ReportBuilder();
   const saved: SavedResult[] = [];
   let savedCount = 0;
+  const plainRange: { sheet: string; r: number; c: number }[] = [];
   const unknownFns = new Map<string, { cells: number; where: string[] }>();
   const arrayCells = { n: 0 };
   const facts = { formulas: 0, cells: 0, internalLinks: 0, styled: 0, numFormats: 0, notes: 0, links: 0 };
@@ -593,7 +608,23 @@ export function importSpreadsheet(buf: Uint8Array, dateOrder: 'dmy' | 'mdy' = 'd
     taken.push(name);
     const sheet = createSheet(name, []);
     byOrigName.set(sname.toLowerCase(), sheet);
-    if (!ws || !ws['!ref']) { sheets.push(sheet); return; }
+    if (!ws || !ws['!ref']) {
+      // a sheet with no cells can still hold charts and pictures (a dashboard sheet): read its drawing
+      if ((wb.Workbook?.Sheets?.[si] as { Hidden?: number } | undefined)?.Hidden) sheet.hidden = true;
+      const erid = (wb.Workbook?.Sheets?.[si] as { id?: string } | undefined)?.id;
+      const etarget = erid ? wbRels[erid] : undefined;
+      const epath = etarget ? resolvePath('xl/workbook.xml', etarget) : `xl/worksheets/sheet${si + 1}.xml`;
+      const exml = fileText(files, epath);
+      if (exml) {
+        const erels = relsMap(fileText(files, epath.replace(/([^/]+)$/, '_rels/$1.rels')));
+        for (const m of exml.matchAll(/<drawing\b[^>]*r:id="([^"]+)"/g)) if (erels[m[1]]) drawings.push({ sheet, path: resolvePath(epath, erels[m[1]]) });
+        const ex = parseSheetExtras(exml, dxfs);
+        if (ex.tabColor) sheet.tabColor = ex.tabColor;
+        if (/<sheetView\b[^>]*showGridLines="(0|false)"/.test(exml)) sheet.showGridlines = false;
+      }
+      sheets.push(sheet);
+      return;
+    }
     const range = XLSX.utils.decode_range(ws['!ref']);
     const rows: Raw[][] = [];
     const shownRows: Raw[][] = [];
@@ -610,11 +641,21 @@ export function importSpreadsheet(buf: Uint8Array, dateOrder: 'dmy' | 'mdy' = 'd
       if (ln?.Target && !ln.Target.startsWith('#')) (sheet.links ??= {})[cellKey(a.r, a.c)] = ln.Target;
       else if (ln?.Target) facts.internalLinks++;
       let v: Raw = null;
+      // a cell an array formula spilled into: Excel saves the spilled value there as a plain cell,
+      // but here the formula fills it again, so a value left in the cell would block the spill (#SPILL!)
+      const arrayRange = (cell as { F?: string }).F;
+      if ((cell.f === undefined || cell.f === '') && arrayRange && spillOwner(ws, arrayRange, a)) {
+        const shown = cell.t === 'n' || cell.t === 's' || (cell.t as string) === 'str' || cell.t === 'b' ? cell.v : undefined;
+        if (shown !== undefined && shown !== '') (shownRows[a.r] ||= [])[a.c] = shown as Raw;
+        if (cell.z && cell.z !== 'General' && typeof cell.z === 'string') styles[cellKey(a.r, a.c)] = { nf: /^m{1,2}\/d{1,2}\/y{2,4}$/i.test(cell.z) ? 'dd-mm-yyyy' : cell.z };
+        continue;
+      }
       if (cell.f !== undefined && cell.f !== '') {
-        const fx = String(cell.f).replace(/_xlfn\.|_xlws\.|_xlpm\./gi, '');
+        const fx = String(cell.f).replace(/_xlfn\.|_xlws\.|_xlpm\.|_xleta\./gi, '');
         v = '=' + fx;
         facts.formulas++;
         if ((cell as { F?: string }).F) arrayCells.n++;
+        else if (plainRange.length < 50_000) plainRange.push({ sheet: name, r: a.r, c: a.c });
         // the value Excel last showed, so headings and data made by formulas are read as what they say
         const shown = cell.t === 'n' || cell.t === 's' || (cell.t as string) === 'str' || cell.t === 'b' ? cell.v : undefined;
         if (shown !== undefined && shown !== '') (shownRows[a.r] ||= [])[a.c] = shown as Raw;
@@ -904,7 +945,7 @@ export function importSpreadsheet(buf: Uint8Array, dateOrder: 'dmy' | 'mdy' = 'd
   return {
     ...done, ...(pivots.length ? { pivots } : {}), names, vbaProject, workbookProtection,
     ...(model.relationships.length ? { modelRelationships: model.relationships } : {}),
-    report: rb.build('', format, sheets.length), savedResults: saved, savedResultCount: savedCount,
+    report: rb.build('', format, sheets.length), savedResults: saved, savedResultCount: savedCount, plainRangeFormulas: plainRange,
   };
 }
 
@@ -983,7 +1024,7 @@ function finishImport(sheets: Sheet[], tables: ImportedTable[], warnings: string
     for (const d of detectTables(shown, existing)) {
       const cells = (d.range.r2 - d.range.r1 + 1) * (d.range.c2 - d.range.c1 + 1);
       if (cells < 4 || !worthATable(shown, d.range)) continue;
-      tables.push({ sheetName: s.name, range: d.range, name: d.title, ...(d.headers ? { headers: d.headers } : {}) });
+      tables.push({ sheetName: s.name, range: d.range, name: d.title, detected: true, ...(d.headers ? { headers: d.headers } : {}) });
       rb?.add('tables', 'changed', 'Tables found in plain ranges', { count: 1, detail: 'Blocks of data with headings that the file doesn\'t mark as tables are made into tables, so they can be analysed and linked.', where: [`${d.title ?? 'Table'} on ${s.name}`] });
       if (d.headers) rb?.add('tables', 'changed', 'Two-row headings joined into one', { count: 1, where: [`${d.title ?? 'Table'} on ${s.name}`] });
     }
@@ -1058,7 +1099,7 @@ function workbookNames(wb: XLSX.WorkBook): NamedRange[] {
   for (const n of all) {
     if (!n.Name || n.Name.startsWith('_xlnm') || n.Hidden || /#REF!/.test(n.Ref)) continue;
     if (n.Sheet !== undefined && count.get(n.Name.toLowerCase()) !== 1) continue;
-    let ref = n.Ref.replace(/^=/, '').replace(/_xlfn\.|_xlws\.|_xlpm\./gi, '');
+    let ref = n.Ref.replace(/^=/, '').replace(/_xlfn\.|_xlws\.|_xlpm\.|_xleta\./gi, '');
     // a sheet name's own refs (=$A$1 with no sheet) point at its sheet
     if (n.Sheet !== undefined && /^\$?[A-Z]{1,3}\$?\d+(:\$?[A-Z]{1,3}\$?\d+)?$/i.test(ref)) ref = `${quoteSheet(wb.SheetNames[n.Sheet] ?? '')}!${ref}`;
     names.push({ name: n.Name, ref });
@@ -1130,7 +1171,8 @@ export function mergeImport(base: Workbook, res: ImportResult, replace: boolean)
     }
     // Excel-defined names are kept exactly so structured refs keep working
     const made = createTable(wb, sheet.id, t.range, t.name || sheet.name);
-    wb = t.totals ? { ...made.wb, tables: made.wb.tables.map(x => (x.id === made.table.id ? { ...x, totals: t.totals } : x)) } : made.wb;
+    const extra: Partial<Table> = { ...(t.totals ? { totals: t.totals } : {}), ...(t.detected ? { detected: true, banded: false } : {}) };
+    wb = Object.keys(extra).length ? { ...made.wb, tables: made.wb.tables.map(x => (x.id === made.table.id ? { ...x, ...extra } : x)) } : made.wb;
   }
   if (res.names?.length) {
     const have = new Set((wb.names ?? []).map(n => n.name.toLowerCase()));
@@ -1167,6 +1209,7 @@ export function mergeImport(base: Workbook, res: ImportResult, replace: boolean)
     const renamed = [...nameMap].filter(([a, b]) => a !== b);
     if (renamed.length) rb.add('layout', 'changed', 'Sheets renamed', { count: renamed.length, detail: 'This workbook already had sheets with these names.', where: renamed.map(([a, b]) => `${a} → ${b}`) });
     if (res.savedResults && renamed.length) res.savedResults = res.savedResults.map(x => ({ ...x, sheet: nameMap.get(x.sheet) ?? x.sheet }));
+    if (res.plainRangeFormulas && renamed.length) res.plainRangeFormulas = res.plainRangeFormulas.map(x => ({ ...x, sheet: nameMap.get(x.sheet) ?? x.sheet }));
     if (code.scripts.length) rb.add('data', 'preserved', 'MeeBI Code studio scripts', { count: code.scripts.length });
     if (otherCurrencies.size) rb.add('formatting', 'preserved', 'Currency formats in another currency', { count: [...otherCurrencies.values()].reduce((a, b) => a + b, 0), detail: `Amounts keep the file's currency (${[...otherCurrencies.keys()].join(', ')}), not this workbook's ${own}. Workbook settings can relabel them; the numbers are not converted.`, where: [...otherCurrencies.keys()] });
     res.report = { ...res.report, items: [...res.report.items, ...rb.items] };

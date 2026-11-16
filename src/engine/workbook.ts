@@ -585,7 +585,16 @@ export function insertOrDelete(wb: Workbook, sid: string, axis: Axis, at: number
     return { ...s, charts: s.charts.flatMap(ch => {
       if (ch.source.sheetId !== sid) return [ch];
       const range = shiftRange(ch.source.range, axis, at, n);
-      return range ? [{ ...ch, source: { ...ch.source, range } }] : [];
+      if (!range) return [];
+      // series with their own cells follow them too; one whose values were deleted is dropped
+      const series = ch.series?.flatMap(s => {
+        const vals = shiftRange(s.vals, axis, at, n);
+        if (!vals) return [];
+        const cats = s.cats ? shiftRange(s.cats, axis, at, n) ?? undefined : undefined;
+        const nameAt = s.nameAt ? shiftRange({ r1: s.nameAt.r, c1: s.nameAt.c, r2: s.nameAt.r, c2: s.nameAt.c }, axis, at, n) : null;
+        return [{ ...s, vals, cats, nameAt: nameAt ? { r: nameAt.r1, c: nameAt.c1 } : undefined }];
+      });
+      return [{ ...ch, source: { ...ch.source, range }, ...(ch.series ? { series: series?.length ? series : undefined } : {}) }];
     }) };
   };
   // PivotTables placed on this sheet move with their cells
@@ -717,9 +726,14 @@ export function sortRange(sheet: Sheet, range: Range, keys: SortKey[], hasHeader
   for (const [r, c, st] of moved) styles[cellKey(r, c)] = st;
   const heights = { ...sheet.rowHeights };
   const whole = range.c1 === 0;
+  // a formula moves with its row the way Excel and Google Sheets move it: its relative
+  // references shift by the distance the row moved (=B6*2 sorted into row 3 becomes =B3*2)
+  const moveRaw = (v: Raw | undefined, dr: number): Raw | undefined => (dr && isFormula(v) ? shiftFormula(v as string, dr, 0) : v);
   idx.forEach((src, i) => {
     const dst = start + i;
-    const srcRow = sheet.rows[src] ?? [];
+    const dr = dst - src;
+    const raw = sheet.rows[src] ?? [];
+    const srcRow = dr && raw.some(v => isFormula(v)) ? raw.map(v => moveRaw(v, dr)) as Raw[] : raw;
     // a block that starts at column A and covers the whole row moves the row as it is
     const width = Math.max(srcRow.length, sheet.rows[dst]?.length ?? 0);
     if (whole && range.c2 >= width - 1) {

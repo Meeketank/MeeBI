@@ -274,7 +274,7 @@ export type Node =
   | { k: 'name'; v: string }
   | { k: 'call'; name: string; args: Node[] }
   | { k: 'bin'; op: string; l: Node; r: Node }
-  | { k: 'un'; op: string; e: Node }
+  | { k: 'un'; op: string; e: Node; legacy?: boolean }
   | { k: 'pct'; e: Node }
   | { k: 'arr'; rows: Node[][] }
   | { k: 'empty' };
@@ -336,7 +336,8 @@ export function parse(src: string): Node {
       case 'op':
         if (t.v === '-' || t.v === '+') return { k: 'un', op: t.v, e: expr(PREFIX_PREC) };
         // @ is implicit intersection: one value from a range, in the formula's own row or column
-        if (t.v === '@') return { k: 'un', op: '@', e: expr(PERCENT_PREC + 1) };
+        // "@(" around a whole formula marks one from an older Excel file (see evaluator's cellEval.legacyAt)
+        if (t.v === '@') { const legacy = peek()?.t === '('; return { k: 'un', op: '@', e: expr(PERCENT_PREC + 1), ...(legacy ? { legacy: true } : {}) }; }
         throw new FormulaSyntaxError(`Unexpected operator ${t.v}`);
       case '(': {
         const e = expr(0);

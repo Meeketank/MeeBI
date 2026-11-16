@@ -292,7 +292,13 @@ export interface SheetChart {
   target?: number;
   /** own series colours (pie-like charts: one per category), e.g. kept from an Excel file; the palette fills the rest */
   colors?: string[];
+  /** each series with its own cells on the source sheet, as an Excel file defines them (categories in
+   *  column B and values in column F, a name typed in): drawn exactly so instead of from the block */
+  series?: ChartSeriesRef[];
 }
+
+/** One chart series by its cells: values, the category (X) labels and the series name. */
+export interface ChartSeriesRef { vals: Range; cats?: Range; name?: string; nameAt?: { r: number; c: number } }
 
 /** One message in a threaded comment. `at` is a JS timestamp. */
 export interface CommentReply { id: string; author: string; text: string; at: number; /** people @mentioned in the text */ mentions?: string[] }
@@ -347,6 +353,9 @@ export interface Table {
   endRow: number;          // last data row (inclusive); kept in sync with data
   banded?: boolean;
   color?: string;
+  /** found by MeeBI in a plain range of an opened file (the file has no table there): drawn without table
+   *  colours and not written into an exported .xlsx as an Excel table, so the file looks as it did */
+  detected?: boolean;
   /** loaded from a web link: refreshed on demand or every `every` minutes */
   web?: { url: string; every?: number };
   /** Marked as the date table (made by the calendar builder): its Date column is the key. */

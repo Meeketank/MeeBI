@@ -143,6 +143,22 @@ export function Ribbon() {
   const [tab, setTab] = useState<Tab>('Home');
   // Ctrl+F1 folds the ribbon to its tab names; Alt + a key tip opens a tab (see appKeys)
   const [folded, setFolded] = useState(false);
+  // after clicking a ribbon button the focus is on that button (or nowhere): Ctrl+Z / Ctrl+Y still undo
+  // and redo, as in Excel. The grid, inputs and dialogs handle their own keys.
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.defaultPrevented) return;
+      const key = e.key.toLowerCase();
+      if (key !== 'z' && key !== 'y') return;
+      const t = (e.target as HTMLElement | null) ?? document.body;
+      if (t !== document.body && !t.closest('.mb-ribbon, button, [role="tab"], [role="toolbar"]')) return;
+      if (t.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')) return;
+      e.preventDefault();
+      if (key === 'y' || e.shiftKey) useStore.getState().redo(); else useStore.getState().undo();
+    };
+    window.addEventListener('keydown', k);
+    return () => window.removeEventListener('keydown', k);
+  }, []);
   useEffect(() => {
     const h = (e: Event) => {
       const d = (e as CustomEvent<{ tab?: Tab; toggle?: boolean; focus?: boolean }>).detail ?? {};

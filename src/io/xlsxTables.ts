@@ -15,7 +15,7 @@ const unxml = (t: string) => t.replace(/&quot;/g, '"').replace(/&apos;/g, "'").r
 const FN_OUT: Record<Exclude<TotalFn, 'none'>, string> = { sum: 'sum', average: 'average', count: 'count', countNums: 'countNums', min: 'min', max: 'max', stdDev: 'stdDev', var: 'var' };
 const FN_IN = Object.fromEntries(Object.entries(FN_OUT).map(([k, v]) => [v, k])) as Record<string, TotalFn>;
 
-export interface TablePlan { table: Table; sheetIndex: number; headers: string[] }
+export interface TablePlan { table: Table; sheetIndex: number; headers: string[]; /** per column: the formula every data row has (a calculated column), as written in the file */ calc?: (string | undefined)[] }
 
 /**
  * Tables Excel can hold as tables: headings typed as text, all different, and no merged cells.
@@ -24,6 +24,8 @@ export interface TablePlan { table: Table; sheetIndex: number; headers: string[]
 export function planTables(wb: Workbook, engine: CalcEngine): TablePlan[] {
   const out: TablePlan[] = [];
   for (const t of wb.tables) {
+    // a table MeeBI found in a plain range of the opened file goes back as the plain range it was
+    if (t.detected) continue;
     const si = wb.sheets.findIndex(s => s.id === t.sheetId);
     if (si < 0) continue;
     const sheet = wb.sheets[si];
@@ -49,7 +51,8 @@ export function tableXml(p: TablePlan, id: number): string {
   const cols = p.headers.map((h, i) => {
     const fn = t.totals?.[h] ?? 'none';
     const extra = !t.totals ? '' : fn !== 'none' ? ` totalsRowFunction="${FN_OUT[fn]}"` : i === 0 ? ' totalsRowLabel="Total"' : '';
-    return `<tableColumn id="${i + 1}" name="${esc(h)}"${extra}/>`;
+    const calc = p.calc?.[i];
+    return calc ? `<tableColumn id="${i + 1}" name="${esc(h)}"${extra}><calculatedColumnFormula>${esc(calc)}</calculatedColumnFormula></tableColumn>` : `<tableColumn id="${i + 1}" name="${esc(h)}"${extra}/>`;
   }).join('');
   return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
     + `<table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" id="${id}" name="${esc(t.name)}" displayName="${esc(t.name)}" ref="${ref}"${t.totals ? ' totalsRowCount="1"' : ' totalsRowShown="0"'}>`

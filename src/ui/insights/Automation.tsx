@@ -500,7 +500,7 @@ export async function autopilot(opts: AutopilotOptions = {}) {
     }
 
     // 4. Auto-format each used data sheet in place, a sheet at a time
-    const used = useStore.getState().wb.sheets.filter(sh => reading.sheets.some(r => r.sheetId === sh.id && usedIds.has(r.tableId)));
+    const used = useStore.getState().wb.sheets.filter(sh => !sh.protected && reading.sheets.some(r => r.sheetId === sh.id && usedIds.has(r.tableId)));
     for (let i = 0; i < used.length; i++) {
       await maybeYield(0.34 + 0.08 * (i / used.length), `Formatting "${used[i].name}"`);
       useStore.getState().autoFormat(used[i].id);

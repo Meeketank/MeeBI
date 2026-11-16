@@ -7,7 +7,7 @@
 
 import { CellError, isError, type Workbook, type Sheet, type Table, type Value, type Range, type Raw } from './types';
 import { parse, isFormula, type Node, type StructInfo, FormulaSyntaxError } from './formula/parser';
-import { evaluate, Matrix, scalar, isLambda, type EvalContext, type Result } from './formula/evaluator';
+import { evaluate, Matrix, scalar, isLambda, enterCell, leaveCell, type EvalContext, type Result } from './formula/evaluator';
 import { registry } from './formula/functions';
 import { inRange } from './address';
 import { valueConfig } from './values';
@@ -106,6 +106,7 @@ export class CalcEngine {
   private tableByName = new Map<string, Table>();
   private values = new Results();                      // formula results (anchor value)
   private spills = new Map<FKey, Matrix>();           // anchor → spilled matrix
+  private arrayMath = new Set<FKey>();                 // formulas that did elementwise array math
   private spillCover = new Map<FKey, FKey>();         // covered cell → anchor
   private blocked = new Map<FKey, Range>();           // anchors showing #SPILL! → wanted region
   private deps = new Map<FKey, Deps>();
@@ -186,6 +187,15 @@ export class CalcEngine {
       out[i] = typeof raw === 'number' || typeof raw === 'boolean' || (typeof raw === 'string' && raw !== '' && raw[0] !== '=') ? raw : this.getValue(sid, r1 + i, c);
     }
     return out;
+  }
+
+  /**
+   * Whether a formula works on arrays element by element (=SUM(A1:A3*B1:B3)). Excel reads a plain
+   * formula in a file with implicit intersection, so such a formula is saved as an array formula.
+   */
+  usesArrayMath(sid: string, r: number, c: number): boolean {
+    this.getValue(sid, r, c);
+    return this.arrayMath.has(fk(sid, K(r, c)));
   }
 
   /** Spill info for rendering the blue spill border. */
@@ -400,7 +410,7 @@ export class CalcEngine {
     this.dataGeneration++;
     valueConfig.dateOrder = wb.settings.dateOrder;
     this.setWorkbook(wb);
-    this.values.clear(); this.spills.clear(); this.spillCover.clear(); this.blocked.clear();
+    this.values.clear(); this.spills.clear(); this.spillCover.clear(); this.blocked.clear(); this.arrayMath.clear();
     this.deps.clear(); this.cellDeps.clear(); this.rangeDeps.clear(); this.volatile.clear(); this.python.clear();
     this.visibility.clear(); this.filterHidden.clear();
     this.cycleCells.clear();
@@ -586,6 +596,7 @@ export class CalcEngine {
     } else {
       this.computing.add(key);
       this.depStack.push(deps);
+      const outer = enterCell();
       try {
         const res = evaluate(ast, this.makeCtx(sheet, r, c), registry);
         result = this.place(sheet, r, c, key, res);
@@ -596,6 +607,7 @@ export class CalcEngine {
         else if (e instanceof RangeError) result = new CellError('#CALC!', 'Formula chain too deep');
         else result = new CellError('#VALUE!', String(e));
       } finally {
+        if (leaveCell(outer)) this.arrayMath.add(key); else this.arrayMath.delete(key);
         this.depStack.pop();
         this.computing.delete(key);
       }

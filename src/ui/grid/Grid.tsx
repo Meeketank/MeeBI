@@ -1,3 +1,4 @@
+import { isSpreadsheetHtml } from '../../engine/htmlPaste';
 import { readableOn } from '../../engine/color';
 import { useAppearance } from '../shell/appearance';
 
@@ -1480,7 +1481,12 @@ export function Grid({ paneId = 'main', noFreeze = false, initialScroll }: GridP
     const text = e.clipboardData.getData('text/plain');
     const cb = store().clipboard;
     if (cb && text === lastTsv()) store().pasteInternal(sel.anchor, cb);
-    else if (text) store().pasteText(sel.anchor, text);
+    else {
+      // from Excel or Google Sheets: the HTML copy keeps text like 00123, exact numbers, formats and bold/fills
+      const html = e.clipboardData.getData('text/html');
+      if (html && isSpreadsheetHtml(html) && store().pasteHtml(sel.anchor, html)) return;
+      if (text) store().pasteText(sel.anchor, text);
+    }
   };
 
   // ── point-mode arrows from the editor ──

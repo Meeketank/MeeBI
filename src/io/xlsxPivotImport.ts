@@ -32,7 +32,7 @@ export interface ImportedPivot {
   why?: string;
   rows: ImportedPivotField[];
   cols: ImportedPivotField[];
-  values: { column: string; agg: Agg; label?: string; showAs?: PivotShowAs }[];
+  values: { column: string; agg: Agg; label?: string; showAs?: PivotShowAs; formula?: string }[];
   /** report filters first (in Excel's order), then hidden items of row and column fields */
   filters: { field: ImportedPivotField; values?: string[]; page: boolean }[];
   layout: 'compact' | 'outline' | 'tabular';
@@ -78,8 +78,8 @@ interface CacheField {
   shared: (string | null)[];
   /** a date grouping: the field it groups (itself for a real column) and by what */
   group?: { base: number; by: string; items: string[] };
-  /** a formula (calculated field), which has no column behind it */
-  formula?: boolean;
+  /** a calculated field's formula (it has no column behind it) */
+  formula?: string;
   database: boolean;
 }
 
@@ -122,7 +122,7 @@ function parseCache(xml: string): { fields: CacheField[]; source?: { name: strin
       name: unxml(attr(head, 'name') ?? ''),
       shared,
       database,
-      formula: attr(head, 'formula') !== undefined,
+      formula: attr(head, 'formula') !== undefined ? unxml(attr(head, 'formula')!) : undefined,
       group: fg && rp ? { base: +(attr(fg, 'base') ?? -1), by: attr(rp, 'groupBy') ?? 'range', items } : undefined,
     };
   });
@@ -298,7 +298,13 @@ export function readSheetPivots(
     for (const df of elements(section(pt, 'dataFields'), 'dataField')) {
       const fld = +(attr(df.head, 'fld') ?? -1);
       const cf = fields[fld];
-      if (!cf || cf.formula || !cf.database) { notes.push(`${unxml(attr(df.head, 'name') ?? 'a value')} is a calculated field, which was left out`); continue; }
+      if (cf?.formula) {
+        // a calculated field: its formula works on the sums of other fields, so it becomes a measure
+        const label = unxml(attr(df.head, 'name') ?? '').trimEnd() || cf.name;
+        base.values.push({ column: cf.name, agg: 'sum', label, formula: cf.formula.replace(/^=/, '') });
+        continue;
+      }
+      if (!cf || !cf.database) { notes.push(`${unxml(attr(df.head, 'name') ?? 'a value')} is a calculated field, which was left out`); continue; }
       const sub = attr(df.head, 'subtotal') ?? 'sum';
       const agg = AGG_IN[sub];
       if (!agg) notes.push(`${cf.name} uses ${sub}, shown as a sum`);
@@ -386,7 +392,7 @@ export function placeImportedPivots(wb: Workbook, pivots: ImportedPivot[], sheet
     const tsheet = wb.sheets.find(s => s.id === table.sheetId)!;
     const headers = new Map<string, string>();
     for (let c = table.c1; c <= table.c2; c++) { const h = getRaw(tsheet, table.headerRow, c); if (h !== null && h !== '') headers.set(String(h).trim().toLowerCase(), String(h).trim()); }
-    const missing = [...ip.rows, ...ip.cols, ...ip.filters.map(f => f.field), ...ip.values].map(f => f.column).find(c => !headers.has(c.trim().toLowerCase()));
+    const missing = [...ip.rows, ...ip.cols, ...ip.filters.map(f => f.field), ...ip.values.filter(v => !v.formula)].map(f => f.column).find(c => !headers.has(c.trim().toLowerCase()));
     if (missing) { keep(`its field ${missing} is not a column of ${table.name}`); continue; }
     const col = (c: string) => headers.get(c.trim().toLowerCase())!;
     const ref = (f: ImportedPivotField): FieldRef => ({ table: table.id, column: col(f.column), ...(f.dateLevel ? { dateLevel: f.dateLevel } : {}) });
@@ -397,7 +403,20 @@ export function placeImportedPivots(wb: Workbook, pivots: ImportedPivot[], sheet
     const def: PivotDef = {
       id: newId('pv'), name, tableId: table.id,
       rows: ip.rows.map(ref), cols: ip.cols.map(ref),
-      values: ip.values.map(v => ({ table: table.id, column: col(v.column), agg: v.agg, ...(v.label ? { label: v.label } : {}), ...(v.showAs ? { showAs: v.showAs } : {}) })),
+      values: ip.values.map(v => {
+        if (v.formula) {
+          const formula = calcFieldToDax(v.formula, table.name, headers);
+          let m = wb.measures.find(x => x.tableId === table.id && x.formula === formula);
+          if (!m) {
+            let mname = v.column;
+            for (let i = 2; wb.measures.some(x => x.name.toLowerCase() === mname.toLowerCase()) || headers.has(mname.toLowerCase()); i++) mname = `${v.column} (${i})`;
+            m = { id: newId('m'), name: mname, tableId: table.id, formula, description: `Calculated field from Excel: =${v.formula}` };
+            wb = { ...wb, measures: [...wb.measures, m] };
+          }
+          return { measure: m.id, ...(v.label ? { label: v.label } : {}), ...(v.showAs ? { showAs: v.showAs } : {}) };
+        }
+        return { table: table.id, column: col(v.column), agg: v.agg, ...(v.label ? { label: v.label } : {}), ...(v.showAs ? { showAs: v.showAs } : {}) };
+      }),
       filters, showRowTotals: ip.showRowTotals, showColTotals: ip.showColTotals, showSubtotals: ip.showSubtotals, valueDisplay: 'raw', layout: ip.layout,
       place,
       // the cells Excel saved for it are cleared when it is drawn again
@@ -408,4 +427,33 @@ export function placeImportedPivots(wb: Workbook, pivots: ImportedPivot[], sheet
     outcomes.push({ name, sheet: host.name, live: true, notes: [...new Set(ip.notes)] });
   }
   return { wb, warnings, outcomes };
+}
+
+/**
+ * An Excel calculated field as a DAX measure. Excel works the formula out on the sums of the fields
+ * it names (='Unit Price'*Units is SUM of Unit Price times SUM of Units in each cell), so each
+ * field becomes SUM(Table[Field]); numbers, operators and functions stay as they are.
+ */
+export function calcFieldToDax(formula: string, tableName: string, headers: Map<string, string>): string {
+  const t = /^[A-Za-z_][\w]*$/.test(tableName) ? tableName : `'${tableName.replace(/'/g, "''")}'`;
+  const field = (name: string) => { const h = headers.get(name.trim().toLowerCase()); return h ? `SUM(${t}[${h.replace(/]/g, ']]')}])` : undefined; };
+  let out = '';
+  for (let i = 0; i < formula.length;) {
+    const ch = formula[i];
+    if (ch === '"') { const j = formula.indexOf('"', i + 1); const end = j < 0 ? formula.length : j + 1; out += formula.slice(i, end); i = end; continue; }
+    if (ch === "'") {
+      let j = i + 1, name = '';
+      while (j < formula.length) { if (formula[j] === "'" && formula[j + 1] === "'") { name += "'"; j += 2; continue; } if (formula[j] === "'") break; name += formula[j++]; }
+      out += field(name) ?? `'${name}'`; i = j + 1; continue;
+    }
+    const m = /^[A-Za-z_\u00c0-\uffff][\w.\u00c0-\uffff]*/.exec(formula.slice(i));
+    if (m) {
+      let k = i + m[0].length; while (formula[k] === ' ') k++;
+      const fx = formula[k] === '(';
+      out += fx ? m[0] : field(m[0]) ?? m[0];
+      i += m[0].length; continue;
+    }
+    out += ch; i++;
+  }
+  return out;
 }

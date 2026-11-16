@@ -1,3 +1,4 @@
+import { applyImplicitIntersection } from '../../io/legacyFormulas';
 import { chartToPng, readerFor } from '../grid/SheetCharts';
 import { CHART_PALETTES } from '../grid/chartConfig';
 import { dataForChart } from '../../engine/sheetChart';
@@ -172,7 +173,7 @@ export async function openFile(file: File) {
     if (previous) offerWayBack(previous);
     if (big) { ui.setLoading({ done: 0.97, stage: 'Tidying headings, formats and widths' }); await nextFrame(); }
     // self-formatting: tidy each imported sheet (empty rows on top, header, formats, widths)
-    const tidied = wb.sheets.filter(sh => !wb.pivots.some(p => p.place?.sheetId === sh.id)).map(sh => useStore.getState().autoFormat(sh.id)).filter(c => c.length);
+    const tidied = wb.sheets.filter(sh => !sh.protected && !wb.pivots.some(p => p.place?.sheetId === sh.id)).map(sh => useStore.getState().autoFormat(sh.id)).filter(c => c.length);
     // tables on different sheets that share a key (a bank list and the loans that name the bank) are linked
     const links = relationshipsToAdd(useStore.getState().model);
     if (tidied.length) useStore.setState({ undoStack: [] });   // a fresh import starts with a clean history
@@ -197,6 +198,13 @@ export async function openFile(file: File) {
  * workbook, and say in one message what the file kept (with a link to the full report).
  */
 function finishReport(res: ImportResult) {
+  if (res.plainRangeFormulas?.length) {
+    try {
+      const st = useStore.getState();
+      const { wb, changed } = applyImplicitIntersection(st.wb, st.engine, res.plainRangeFormulas);
+      if (changed) st.commitSystem('Older Excel formulas', () => wb);
+    } catch (e) { console.error(e); }
+  }
   const s = useStore.getState();
   let report = s.wb.importReports?.find(r => r.id === res.report?.id);
   if (!report) { res.warnings.forEach(w => s.toast(w, 'info')); return; }
