@@ -29,7 +29,7 @@ import { distinctValues } from '../../engine/query';
 import { smartArtSvgParts } from '../../engine/smartart';
 import { cameraPicture, cameraSvgParts } from '../../engine/camera';
 import { displayText } from '../grid/geometry';
-import { nextFrame } from './Loading';
+import { nextFrame, withLoading } from './Loading';
 import type { SheetObject, Sheet, Workbook } from '../../engine/types';
 import { isError } from '../../engine/types';
 
@@ -280,7 +280,7 @@ export async function saveWorkbookFile(opts: { encrypt?: boolean } = {}) {
     password = p;
     rememberFilePassword(wb.id, p);
   }
-  const blob = await workbookToBlob(wb, password);
+  const blob = await withLoading('Saving a copy', password ? 'Encrypting the workbook' : 'Packing the workbook', () => workbookToBlob(wb, password));
   const name = `${safeName(wb.name)}.meebi`;
   // the file holds a big table's preview and edits, not its full rows: say so before it is moved elsewhere
   const outside = externalData(wb);
@@ -340,18 +340,19 @@ export async function exportXlsxFile() {
     const { askConfirm } = await import('../ask');
     if (!(await askConfirm('Export only part of the big tables?', `${gaps.join(' ')} The rest of the workbook is exported in full.`, { okLabel: 'Export anyway' }))) return;
   }
+  const ext = wb.vbaProject ? 'xlsm' : 'xlsx';
   try {
-    toast('Preparing Excel file…', 'info');
     const report: { cutCells: number; pastExcel?: number } = { cutCells: 0 };
-    const blob = await exportXlsx(wb, engine, {
+    const blob = await withLoading(`Exporting to Excel (.${ext})`, `Writing ${wb.sheets.length} sheet${wb.sheets.length === 1 ? '' : 's'}, charts and formats`, () => exportXlsx(wb, engine, {
       report,
       chartImage: ch => {
         try { return chartToPng(ch, dataForChart(readerFor(wb, engine, ch.source.sheetId), ch), ch.w, ch.h); } catch { return null; }
       },
       chartColors: ch => (CHART_PALETTES[ch.palette ?? 0] ?? CHART_PALETTES[0]).colors,
       objectImage: (o, sheet) => objectToPng(o, sheet),
-    });
-    downloadBlob(blob, `${safeName(wb.name)}.${wb.vbaProject ? 'xlsm' : 'xlsx'}`);
+    }));
+    downloadBlob(blob, `${safeName(wb.name)}.${ext}`);
+    toast(`Downloaded ${safeName(wb.name)}.${ext}.`, 'success');
     const notes = [
       report.pastExcel ? `${report.pastExcel.toLocaleString('en-US')} cell${report.pastExcel === 1 ? ' is' : 's are'} past Excel's last row (1,048,576) or column (XFD) and ${report.pastExcel === 1 ? 'was' : 'were'} left out. Save as .meebi to keep them.` : '',
       report.cutCells ? `${report.cutCells} cell${report.cutCells === 1 ? ' was' : 's were'} longer than Excel's 32,767 characters and ${report.cutCells === 1 ? 'was' : 'were'} cut to fit.` : '',
@@ -368,7 +369,7 @@ export async function exportXlsFile() {
   if (!(await confirmLosses('.xls'))) return;
   const { wb, engine, toast } = useStore.getState();
   try {
-    const bytes = await exportXls(wb, (sh, r, c) => { const v = engine.getValue(sh.id, r, c); return isError(v) ? v.code : v; }, (sh, r, c, raw) => structToA1(raw, wb, engine, sh, r, c));
+    const bytes = await withLoading('Exporting to Excel 97-2003 (.xls)', `Writing ${wb.sheets.length} sheet${wb.sheets.length === 1 ? '' : 's'}`, () => exportXls(wb, (sh, r, c) => { const v = engine.getValue(sh.id, r, c); return isError(v) ? v.code : v; }, (sh, r, c, raw) => structToA1(raw, wb, engine, sh, r, c)));
     downloadBlob(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'application/vnd.ms-excel' }), `${safeName(wb.name)}.xls`);
     toast('Saved as .xls. Charts, colours and other formatting need .xlsx.', 'info');
   } catch (e) {
@@ -381,12 +382,14 @@ export async function exportOdsFile() {
   if (!(await confirmLosses('.ods'))) return;
   const { wb, engine, toast } = useStore.getState();
   try {
-    const { exportOds } = await import('../../io/ods');
     const stats: import('../../io/ods').OdsStats = { sheets: 0, cells: 0, formulas: 0, valuesOnly: 0 };
-    const bytes = exportOds(wb, {
-      valueOf: (sh, r, c) => { const v = engine.getValue(sh.id, r, c); return isError(v) ? v.code : v; },
-      formulaOf: (sh, r, c, raw) => structToA1(raw, wb, engine, sh, r, c),
-    }, stats);
+    const bytes = await withLoading('Exporting to OpenDocument (.ods)', `Writing ${wb.sheets.length} sheet${wb.sheets.length === 1 ? '' : 's'}`, async () => {
+      const { exportOds } = await import('../../io/ods');
+      return exportOds(wb, {
+        valueOf: (sh, r, c) => { const v = engine.getValue(sh.id, r, c); return isError(v) ? v.code : v; },
+        formulaOf: (sh, r, c, raw) => structToA1(raw, wb, engine, sh, r, c),
+      }, stats);
+    });
     downloadBlob(new Blob([bytes], { type: 'application/vnd.oasis.opendocument.spreadsheet' }), `${safeName(wb.name)}.ods`);
     toast(stats.valuesOnly
       ? `Saved as .ods. ${stats.valuesOnly} formula${stats.valuesOnly === 1 ? '' : 's'} that only MeeBI or Excel understand went in as their values; charts and pivots need .xlsx.`
@@ -454,24 +457,33 @@ const TEMPLATE_TYPES = `<?xml version="1.0" encoding="utf-8"?><Types xmlns="http
  * from the Power Query steps inside it; File > Save then keeps it as a .pbix.
  * `project`: the documented Power BI project folder (.pbip, TMDL and PBIR), zipped, for Git and Fabric.
  */
-export function exportPowerBiFile(reportId?: string, kind: 'template' | 'project' = 'template') {
+export async function exportPowerBiFile(reportId?: string, kind: 'template' | 'project' = 'template'): Promise<void> {
   const { wb, model, toast, activeReportId } = useStore.getState();
   // with no dashboard yet, the model, measures and saved code still go over, with one empty page
   const report = wb.reports.find(r => r.id === (reportId ?? activeReportId)) ?? wb.reports[0] ?? { id: 'export', name: 'Report', pages: [{ id: 'page1', name: 'Page 1', visuals: [], filters: [] }] };
   if (!wb.tables.length) { toast('Make a table first (Insert > Table). Power BI needs at least one table of data.', 'error'); return; }
+  const label = kind === 'project' ? 'Exporting the Power BI project (.pbip)' : 'Exporting to Power BI Desktop (.pbit)';
+  const pageCount = report.pages.length;
   try {
-    const out = buildPowerBiProject(wb, model, report, report.theme?.dataColors ?? PALETTE);
+    const { out, zip } = await withLoading(label, `Building the data model: ${wb.tables.length} table${wb.tables.length === 1 ? '' : 's'}, ${wb.measures.length} measure${wb.measures.length === 1 ? '' : 's'}`, async step => {
+      const out = buildPowerBiProject(wb, model, report, report.theme?.dataColors ?? PALETTE);
+      await step(0.6, `Packing ${pageCount} page${pageCount === 1 ? '' : 's'} and ${out.visuals} visual${out.visuals === 1 ? '' : 's'} into the file`);
+      const parts = kind === 'project'
+        ? out.entries.filter(e => !TEMPLATE_PARTS.has(e.path))
+        : out.entries.filter(e => TEMPLATE_PARTS.has(e.path)).map(e => (e.path === '[Content_Types].xml' ? { ...e, data: TEMPLATE_TYPES } : e));
+      const zip = makeZip(parts);
+      await step(0.95, 'Starting the download');
+      return { out, zip };
+    });
     const name = safeName(out.name);
     const what = `${out.tables} table${out.tables === 1 ? '' : 's'}, ${out.measures} measure${out.measures === 1 ? '' : 's'}, ${out.pages} page${out.pages === 1 ? '' : 's'}, ${out.visuals} visual${out.visuals === 1 ? '' : 's'}`;
     if (kind === 'project') {
-      const project = out.entries.filter(e => !TEMPLATE_PARTS.has(e.path));
-      downloadBlob(new Blob([makeZip(project)], { type: 'application/zip' }), `${name} (Power BI project).zip`);
+      downloadBlob(new Blob([zip], { type: 'application/zip' }), `${name} (Power BI project).zip`);
       const code = wb.codeScripts?.length ?? 0;
       toast(`Downloaded the Power BI project: ${what}${code ? `, ${code} saved script${code === 1 ? '' : 's'}` : ''}. Unzip it and open ${name}.pbip in Power BI Desktop.`, 'success', undefined, 9000);
       return;
     }
-    const template = out.entries.filter(e => TEMPLATE_PARTS.has(e.path)).map(e => (e.path === '[Content_Types].xml' ? { ...e, data: TEMPLATE_TYPES } : e));
-    downloadBlob(new Blob([makeZip(template)], { type: 'application/octet-stream' }), `${name}.pbit`);
+    downloadBlob(new Blob([zip], { type: 'application/octet-stream' }), `${name}.pbit`);
     const csv = out.csvTables.length ? ` ${out.csvTables.join(', ')} ${out.csvTables.length === 1 ? 'is' : 'are'} too big to fit inside: use the project folder for ${out.csvTables.length === 1 ? 'it' : 'them'}.` : '';
     toast(`Downloaded ${name}.pbit: ${what}. Double-click it to open in Power BI Desktop; the data loads on open, and File > Save keeps it as a .pbix.${csv}`, 'success', { label: 'Project folder (.pbip)', run: () => exportPowerBiFile(reportId, 'project') }, 12_000);
   } catch (e) {
@@ -480,11 +492,11 @@ export function exportPowerBiFile(reportId?: string, kind: 'template' | 'project
   }
 }
 
-export function exportCsvFile() {
+export async function exportCsvFile() {
   const { wb, engine, activeSheetId } = useStore.getState();
   const sheet = wb.sheets.find(s => s.id === activeSheetId)!;
   let out: ReturnType<typeof exportCsvReport>;
-  try { out = exportCsvReport(sheet, engine); } catch (e) { useStore.getState().toast(`CSV export failed: ${(e as Error).message}`, 'error', undefined, 12_000); return; }
+  try { out = await withLoading('Exporting sheet as CSV', `Writing "${sheet.name}"`, () => exportCsvReport(sheet, engine)); } catch (e) { useStore.getState().toast(`CSV export failed: ${(e as Error).message}`, 'error', undefined, 12_000); return; }
   const { csv, guarded, skipped } = out;
   if (skipped) useStore.getState().toast(`${skipped.toLocaleString()} hidden or filtered-out row${skipped === 1 ? ' was' : 's were'} left out of the CSV, as on screen. Show all rows first to export everything.`, 'info', undefined, 9000);
   downloadBlob(new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' }), `${safeName(wb.name)} - ${safeName(sheet.name)}.csv`);

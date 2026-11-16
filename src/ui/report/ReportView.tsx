@@ -30,6 +30,7 @@ import { drillTargets, addSlicerToAllPages, copyVisualToAllPages, syncGroupFor }
 import { toCsv } from '../../io/csv';
 import { downloadBlob } from '../../io/exporter';
 import { exportPowerBiFile } from '../shell/fileActions';
+import { withLoading } from '../shell/Loading';
 import { addSheet } from '../../engine/workbook';
 import { openCodeStudio } from '../code/nav';
 import { showLineage } from '../data/lineageNav';
@@ -377,19 +378,22 @@ function ReportViewBody() {
     const startPage = page.id;
     const name = what === 'pdfAll' ? report.name : `${report.name} - ${page.name}`;
     try {
-      if (what === 'png' || what === 'svg') {
-        if (!exportRef.current) return;
-        const c = await capture();
-        await (what === 'png' ? c.exportPng : c.exportSvg)(exportRef.current, name);
-      } else {
-        const list = what === 'pdfAll' ? report.pages.filter(p => !p.tooltip && !p.hidden) : [page];
-        const c = await capture();
-        await c.exportPdf(list.length, async i => {
-          if (list[i].id !== useStore.getState().activePageId) { s().setActiveReport(report.id, list[i].id); await c.settle(400); }
-          return exportRef.current;
-        }, name, i => { if (list.length > 1) s().toast(`Saving page ${i + 1} of ${list.length} to PDF`, 'info'); });
-        if (useStore.getState().activePageId !== startPage) s().setActiveReport(report.id, startPage);
-      }
+      const list = what === 'pdfAll' ? report.pages.filter(p => !p.tooltip && !p.hidden) : [page];
+      const title = what === 'png' ? 'Saving the page as a picture (PNG)' : what === 'svg' ? 'Saving the page as a picture (SVG)' : list.length > 1 ? `Saving ${list.length} pages as a PDF` : 'Saving the page as a PDF';
+      await withLoading(title, list.length > 1 ? `Page 1 of ${list.length}: ${list[0].name}` : `Drawing "${page.name}"`, async step => {
+        if (what === 'png' || what === 'svg') {
+          if (!exportRef.current) return;
+          const c = await capture();
+          await (what === 'png' ? c.exportPng : c.exportSvg)(exportRef.current, name);
+        } else {
+          const c = await capture();
+          await c.exportPdf(list.length, async i => {
+            if (list[i].id !== useStore.getState().activePageId) { s().setActiveReport(report.id, list[i].id); await c.settle(400); }
+            return exportRef.current;
+          }, name, i => { if (list.length > 1) void step(i / list.length, `Page ${i + 1} of ${list.length}: ${list[i].name}`); });
+          if (useStore.getState().activePageId !== startPage) s().setActiveReport(report.id, startPage);
+        }
+      });
       s().toast(what === 'png' ? 'Picture saved (PNG).' : what === 'svg' ? 'Picture saved (SVG).' : 'PDF saved.', 'success');
     } catch (e) {
       s().toast(`The export did not finish: ${(e as Error).message || 'unknown problem'}`, 'error');

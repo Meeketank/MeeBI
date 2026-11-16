@@ -16,6 +16,7 @@ import { exportPagesPdf } from './capture';
 import { useUi } from '../../store/ui';
 import type { PageNumberFormat } from '../../engine/types';
 import { downloadBlob } from '../../io/exporter';
+import { withLoading } from '../shell/Loading';
 
 export function ConsolidatedReportView() {
   const wb = useStore(s => s.wb);
@@ -109,7 +110,7 @@ export function ConsolidatedReportView() {
     }
   };
 
-  const handleDownloadDocx = async () => {
+  const handleDownloadDocx = () => withLoading('Making the Word report (.docx)', 'Filling in the report template', async () => {
     try {
       let resp = await fetch('/report-template.docx');
       if (!resp.ok) {
@@ -137,7 +138,7 @@ export function ConsolidatedReportView() {
       console.error('Word export failed:', err);
       useStore.getState().toast('Failed to download Word report. Use Print / Save as PDF.', 'error');
     }
-  };
+  });
 
   const handleDownloadHtml = () => {
     const html = `<!DOCTYPE html>
