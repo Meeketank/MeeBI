@@ -554,3 +554,11 @@ export function readerMissed(request: string, reply: Reply | null, schema: Brain
   const missing = named.filter(c => !used.has(c.name.toLowerCase()));
   return missing.length > 0 || (partly.length > 0 && !partly.some(c => used.has(c.name.toLowerCase())));
 }
+
+/** A plain question about a number (a total, count, average, min, max or ranking) that the built-in reader answered and verified. */
+export function answeredLocally(asked: string, r: Reply): boolean {
+  if (r.macro || r.choices?.length || r.confidence < 0.6 || MULTI_STEP.test(asked) || MAKE_ASK.test(asked)) return false;
+  if (!/\b(total|sum|count|how\s+many|how\s+much|average|avg|mean|median|highest|lowest|top|bottom|max(?:imum)?|min(?:imum)?|number\s+of)\b/i.test(asked)) return false;
+  return !!r.verification?.passed.length && !r.verification.failed.length;
+}
+
