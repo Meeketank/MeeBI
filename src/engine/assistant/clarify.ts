@@ -33,7 +33,7 @@ function dataProfiles(model: Model): TableProfile[] {
 /** Words that name an amount a business adds up; a phrase ending in one is a number asked for. */
 const METRIC_HEAD = /^(revenues?|sales|income|turnover|profits?|margins?|earnings|costs?|expenses?|spend|spending|prices?|fees?|salary|salaries|wages?|pay|payroll|budgets?|balances?|tax(?:es)?|refunds?|bookings|billings?)$/;
 /** Words in front of the number that do not narrow what it is ("total revenue", "monthly cost"). */
-const NOT_MODIFIER = /^(total|sum|average|avg|mean|median|monthly|yearly|annual|quarterly|weekly|daily|overall|the|our|my|its|their|of|by|per|calculate|compute|show|me|and|what|is|was|are|highest|lowest|top|bottom|max|min|maximum|minimum|much|how|which|a|an|all|in|for|on|with|make|create|give|get|find|list|trend|growth|change|current|latest|last|this|next|chart|graph|plot)$/;
+const NOT_MODIFIER = /^(total|sum|average|avg|mean|median|monthly|yearly|annual|quarterly|weekly|daily|overall|the|our|my|its|their|of|by|per|calculate|compute|show|me|and|what|is|was|are|highest|lowest|top|bottom|max|min|maximum|minimum|much|how|which|a|an|all|in|for|on|with|make|create|give|get|find|list|trend|growth|change|current|latest|last|this|next|chart|graph|plot|biggest|largest|smallest|greatest|most|least|best|worst|main|major|key)$/;
 /** In and out: a cost is never revenue, and revenue is never a cost. */
 const MONEY_IN = /revenue|sales|income|turnover|earnings|bookings|billing|\bmrr\b|\barr\b|\bgmv\b|profit|margin/i;
 const MONEY_OUT = /cost|expense|spend|fee|tax|discount|refund|freight|shipping|payroll|salary|wage/i;
@@ -47,7 +47,9 @@ function metricPhrases(q: string): MetricPhrase[] {
   words.forEach((w, i) => {
     if (!METRIC_HEAD.test(w)) return;
     const prev = words[i - 1] && words[i - 1] !== '|' && !METRIC_HEAD.test(words[i - 1]) ? words[i - 1] : undefined;
-    const phrase = prev && !NOT_MODIFIER.test(prev) && !/^\d/.test(prev) ? `${prev} ${w}` : w;
+    // "which category costs the most": the word is a verb there, and the word before it is what is ranked
+    const verb = /^(costs|spends|earns|pays)$/.test(w) && /^(the|most|least|more|less|us|over|under)$/.test(words[i + 1] ?? '');
+    const phrase = prev && !verb && !NOT_MODIFIER.test(prev) && !/^\d/.test(prev) ? `${prev} ${w}` : w;
     out.push({ phrase, head: w, at: i });
   });
   return out;
@@ -125,6 +127,8 @@ export function unknownMetric(asked: string, plan: Plan | null, model: Model): R
         followUps: [], confidence: 0.4,
       };
     }
+    // one plain word for money going out ("costs", "expense") and the one plain amount it could be, which the reader took: nothing to ask
+    if (outward && mp.phrase === mp.head && options.length === 1 && !MONEY_IN.test(options[0].name) && chosen.some(c => c.toLowerCase() === options[0].name.toLowerCase())) continue;
     const re = new RegExp(`\\b${esc(said).replace(/\s+/g, '\\s+')}\\b`, 'i');
     const askWith = (name: string) => (re.test(asked) ? asked.replace(re, name) : `${asked} (using ${name})`).replace(/\s+/g, ' ').trim();
     return {

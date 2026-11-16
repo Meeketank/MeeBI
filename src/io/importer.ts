@@ -10,8 +10,8 @@ import type { TotalFn, Raw, Sheet, CellStyle, Range, Table, Workbook, BorderSpec
 
 const PATTERN_NAMES = new Set(['gray125', 'gray0625', 'lightGray', 'mediumGray', 'darkGray', 'lightHorizontal', 'lightVertical', 'lightDown', 'lightUp', 'lightGrid', 'lightTrellis', 'darkHorizontal', 'darkVertical', 'darkDown', 'darkUp', 'darkGrid', 'darkTrellis']);
 const LINE_NAMES = new Set(['hair', 'thin', 'dotted', 'dashed', 'dashDot', 'medium', 'mediumDashed', 'thick', 'double']);
-import { createSheet, createTable, sanitizeSheetName, uniqueName, remapSheetRefs, DEFAULT_ROWS, DEFAULT_COLS } from '../engine/workbook';
-import { cellKey, parseRange, parseA1, newId } from '../engine/address';
+import { createSheet, createTable, shownHeading, sanitizeSheetName, uniqueName, remapSheetRefs, DEFAULT_ROWS, DEFAULT_COLS } from '../engine/workbook';
+import { cellKey, parseRange, parseA1, newId, lettersToCol } from '../engine/address';
 import { parseSparklines } from '../engine/objects';
 import { parseCsvText, parseCsvTextReport, typeGrid, decodeBytes, sepHint, detectDelimiter, detectColumnDateOrders, detectDecimalComma, fromDecimalComma, fixTwoDigitCenturies, tidyHeadings, type TextEncodingName } from './csv';
 import { formatValue, isDateFormat } from '../engine/format';
@@ -34,7 +34,7 @@ import { takeCodeSheet, mergeScripts } from './codeExport';
 import { ReportBuilder, cellName, addReport, type CompatReport, type SavedResult } from './compat';
 import { drawingContents, pictureUrl, parseChartExXml, CHARTEX_NAME, readSparklines, readDataModel, inventory, condFormatKinds, READ_CF, CF_NAME, type ModelRelationship } from './xlsxDrawings';
 
-export interface ImportedTable { sheetName: string; range: Range; name?: string; /** found in a plain range, not defined by the file */ detected?: boolean; totals?: Record<string, TotalFn>; /** column names to write into the heading row (two-row report headings) */ headers?: string[] }
+export interface ImportedTable { sheetName: string; range: Range; name?: string; /** found in a plain range, not defined by the file */ detected?: boolean; totals?: Record<string, TotalFn>; /** column names to write into the heading row (two-row report headings) */ headers?: string[]; /** the heading cells are dates or formulas other formulas read: they stay as they are */ keepHeadings?: boolean }
 export interface ImportResult {
   sheets: Sheet[]; tables: ImportedTable[]; warnings: string[]; names?: NamedRange[];
   /** VBA project of an .xlsm (base64), kept to write back */ vbaProject?: string;
@@ -1013,6 +1013,57 @@ function asShown(sheet: Sheet): Sheet {
   return { ...sheet, rows };
 }
 
+const REF_RE = /(?<![\w.$])(?:'((?:[^']|'')+)'|([A-Za-z_][\w.]*))?(!)?\$?([A-Z]{1,3})\$?(\d+)(?::\$?([A-Z]{1,3})\$?(\d+))?(?![\w(])/g;
+
+/** Whether a found block's heading row holds a formula, or a date or number that some formula in the workbook reads. */
+export function headingFeedsFormulas(sheets: Sheet[], sheet: Sheet, rg: Range): boolean {
+  const head = sheet.rows[rg.r1] ?? [];
+  let figures = false;
+  for (let c = rg.c1; c <= rg.c2; c++) {
+    const v = head[c];
+    if (typeof v === 'string' && v.startsWith('=')) return true;
+    if (typeof v === 'number' || typeof v === 'boolean') figures = true;
+  }
+  if (!figures) return false;
+  const row = rg.r1 + 1;
+  for (const s of sheets) {
+    for (const r of s.rows) {
+      if (!r) continue;
+      for (const v of r) {
+        if (typeof v !== 'string' || v.charCodeAt(0) !== 61) continue;
+        // strings in the formula are not references ("<="&B$1 keeps its B$1)
+        const f = v.replace(/"(?:[^"]|"")*"/g, '""');
+        REF_RE.lastIndex = 0;
+        let m: RegExpExecArray | null;
+        while ((m = REF_RE.exec(f))) {
+          const named = m[1] !== undefined ? m[1].replace(/''/g, "'") : m[2];
+          if (named !== undefined && !m[3]) continue; // a function or name, not a sheet prefix
+          const target = named !== undefined ? named : s.name;
+          if (target.toLowerCase() !== sheet.name.toLowerCase()) continue;
+          const c1 = lettersToCol(m[4]), r1 = +m[5];
+          const c2 = m[6] ? lettersToCol(m[6]) : c1, r2 = m[7] ? +m[7] : r1;
+          if (Math.min(r1, r2) <= row && Math.max(r1, r2) >= row && Math.min(c1, c2) <= rg.c2 && Math.max(c1, c2) >= rg.c1) return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+/** Whether a heading row, as it shows, names every column once. */
+function distinctHeadings(sheet: Sheet, rg: Range): boolean {
+  const seen = new Set<string>();
+  for (let c = rg.c1; c <= rg.c2; c++) {
+    const v = sheet.rows[rg.r1]?.[c];
+    if (v === null || v === undefined || v === '' || (typeof v === 'string' && v.startsWith('='))) return false;
+    const nf = typeof v === 'number' ? sheet.styles[`${rg.r1}:${c}`]?.nf ?? sheet.colStyles[c]?.nf : undefined;
+    const h = (nf && isDateFormat(nf) ? shownHeading(v as number, nf) : String(v)).trim().toLowerCase();
+    if (!h || seen.has(h)) return false;
+    seen.add(h);
+  }
+  return true;
+}
+
 /** Tables the file doesn't define are found, and numbers or dates stored as text become real ones. */
 function finishImport(sheets: Sheet[], tables: ImportedTable[], warnings: string[], dateOrder: 'dmy' | 'mdy', pivots: ImportedPivot[] = [], rb?: ReportBuilder): { sheets: Sheet[]; tables: ImportedTable[]; warnings: string[] } {
   // auto-detect tables where the file defines none (the cells a PivotTable fills are not a table)
@@ -1024,7 +1075,14 @@ function finishImport(sheets: Sheet[], tables: ImportedTable[], warnings: string
     for (const d of detectTables(shown, existing)) {
       const cells = (d.range.r2 - d.range.r1 + 1) * (d.range.c2 - d.range.c1 + 1);
       if (cells < 4 || !worthATable(shown, d.range)) continue;
-      tables.push({ sheetName: s.name, range: d.range, name: d.title, detected: true, ...(d.headers ? { headers: d.headers } : {}) });
+      // a model's heading row of months or years that formulas read (SUMIFS by month, EDATE chains) keeps its cells:
+      // turning them into text headings would break every formula that reads them
+      const keepHeadings = headingFeedsFormulas(sheets, s, d.range);
+      if (keepHeadings && !distinctHeadings(shown, d.range)) {
+        rb?.add('tables', 'preserved', 'Calculated blocks left as plain ranges', { count: 1, detail: 'Their heading row holds dates, numbers or formulas that other formulas read, so it is not turned into table headings.', where: [`${d.title ?? 'Block'} on ${s.name}`] });
+        continue;
+      }
+      tables.push({ sheetName: s.name, range: d.range, name: d.title, detected: true, ...(d.headers && !keepHeadings ? { headers: d.headers } : {}), ...(keepHeadings ? { keepHeadings } : {}) });
       rb?.add('tables', 'changed', 'Tables found in plain ranges', { count: 1, detail: 'Blocks of data with headings that the file doesn\'t mark as tables are made into tables, so they can be analysed and linked.', where: [`${d.title ?? 'Table'} on ${s.name}`] });
       if (d.headers) rb?.add('tables', 'changed', 'Two-row headings joined into one', { count: 1, where: [`${d.title ?? 'Table'} on ${s.name}`] });
     }
@@ -1170,7 +1228,7 @@ export function mergeImport(base: Workbook, res: ImportResult, replace: boolean)
       wb = { ...wb, sheets: wb.sheets.map(x => (x.id === sh.id ? { ...sh, rows } : x)) };
     }
     // Excel-defined names are kept exactly so structured refs keep working
-    const made = createTable(wb, sheet.id, t.range, t.name || sheet.name);
+    const made = createTable(wb, sheet.id, t.range, t.name || sheet.name, { keepHeadings: t.keepHeadings });
     const extra: Partial<Table> = { ...(t.totals ? { totals: t.totals } : {}), ...(t.detected ? { detected: true, banded: false } : {}) };
     wb = Object.keys(extra).length ? { ...made.wb, tables: made.wb.tables.map(x => (x.id === made.table.id ? { ...x, ...extra } : x)) } : made.wb;
   }

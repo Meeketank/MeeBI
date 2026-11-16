@@ -42,7 +42,7 @@ export function MiniDashboard({ visuals, height = 220 }: { visuals: Visual[]; he
             <div className="min-h-0 flex-1">
               {v.values.some(pending) || v.secondary?.some(pending)
                 ? <div className="flex h-full flex-col items-center justify-center gap-1 p-2"><div className="anim-shimmer h-3 w-2/3 rounded" /><div className="text-[10px] text-slate-400">{v.title}</div></div>
-                : <VisualBody visual={v} filters={[]} onCross={() => undefined} />}
+                : <VisualBody visual={v} filters={v.type === 'slicer' ? [] : v.filters.filter(f => f.values?.length || f.op)} onCross={() => undefined} />}
             </div>
           </div>
         ))}
@@ -134,6 +134,8 @@ export async function applyPlansGently(plans: DashboardPlan[], yieldNow: (done: 
 export function RecommendDialog({ onClose }: { onClose: () => void }) {
   const wb = useStore(s => s.wb);
   const model = useStore(s => s.model);
+  // statements (line items down, years across) are read as line, period and value, so their pages follow each line
+  useEffect(() => { useStore.getState().prepareStatements(); }, []);
   // a big table is profiled from the totals of all its rows, so the plans wait for them
   const ready = useBigTotals();
   const plans = useMemo(() => (ready ? recommendDashboards(wb, model) : []), [wb.tables, wb.relationships, wb.measures, model, ready, bigTotalsVersion()]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -142,7 +144,7 @@ export function RecommendDialog({ onClose }: { onClose: () => void }) {
   const [pickFields, setPickFields] = useState(false);
   const [custom, setCustom] = useState<{ plan: DashboardPlan | null; unmatched: string[] } | null>(null);
   const [cat, setCat] = useState<'all' | 'summary' | 'trend' | 'breakdown' | 'detail'>('all');
-  const catOf = (p: DashboardPlan) => (p.id === 'overview' || p.id === 'scorecard' ? 'summary' : p.id === 'trends' ? 'trend' : p.id === 'mix' || p.id.startsWith('dim:') || p.id === 'leaders' ? 'breakdown' : 'detail');
+  const catOf = (p: DashboardPlan) => (p.id === 'overview' || p.id === 'scorecard' ? 'summary' : p.id === 'trends' || p.id.startsWith('statement-') ? 'trend' : p.id === 'mix' || p.id.startsWith('dim:') || p.id === 'leaders' ? 'breakdown' : 'detail');
   const build = (text = desc) => { setDesc(text); setCustom(text.trim() ? planFromDescription(text, wb, model, answer) : null); };
   const examples = useMemo(() => {
     const p = plans[0]; if (!p) return [];
