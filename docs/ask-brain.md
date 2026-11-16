@@ -50,7 +50,8 @@ Over time this file becomes the training set for a model of your own: every entr
 | `LEARN_GITHUB_TOKEN` | `/api/learn` | Fine-grained token for the repository with **Contents: read and write** and **Pull requests: read and write**. Without it, nothing is shared, and Ask still learns on each device. |
 | `LEARN_GITHUB_REPO` | optional | Default `Meeketank/MeeBI`. |
 | `LEARN_BRANCH` / `LEARN_BASE` | optional | Defaults `learning/ask-corpus` and `main`. |
-| `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` | optional | Shared rate limits across server instances (same as `/api/understand`). |
+| `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` | optional | Shared rate limits across server instances (same as `/api/understand`). If the store fails, lower per-instance limits apply instead. |
+| `ASSIST_FALLBACK_DAILY_CAP` | optional | Requests a day per server instance while the store can't be used (default 200). `0` pauses the helper instead. |
 
 ## Files
 

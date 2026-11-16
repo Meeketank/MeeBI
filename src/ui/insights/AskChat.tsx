@@ -25,7 +25,7 @@ import { AnalysisAnswer, LackingNote, AnswerChart, ResultGrid, ProofBox } from '
 import { applyBuild, applyRename, summariseItems, type BuildResult } from '../../store/askBuild';
 import { offlineStatus, startOfflineSetup, watchOfflineSetup, percent, useOfflineAi } from '../../store/offlineAi';
 import { isDesktop } from '../../desktop';
-import { understand, runPlan, readerMissed, forget, changesData, MULTI_STEP, MAKE_ASK, answeredLocally, rememberRephrase, recallRephrased, type BrainStage } from '../../store/brain';
+import { understand, runPlan, readerMissed, forget, changesData, MULTI_STEP, MAKE_ASK, answeredLocally, rememberRephrase, recallRephrased, withPlannerAway, type BrainStage } from '../../store/brain';
 import { describeStep } from '../../engine/brain/plan';
 
 /** What a build did, from its checked outcomes: never "made" for something that failed or was only attempted. */
@@ -251,8 +251,10 @@ export function AskDialog({ onClose, initial }: { onClose: () => void; initial?:
         const u = await understand(asked, st => setStage(st));
         if (u && 'error' in u) {
           // a timeout, a used-up quota, an outage or online Ask switched off: said plainly, never a silent guess
-          if (!reply) reply = { text: u.error, points: [], followUps: [], confidence: 0 };
-          else reply = { ...reply, caveats: [...(reply.caveats ?? []), u.error] };
+          // MeeBI's own answer stays; with none, the reason and questions that work on the device
+          let tips: string[] = [];
+          if (!reply) { try { tips = starters(s.model); } catch { tips = []; } }
+          reply = withPlannerAway(reply, u, tips);
         }
         if (u && 'plan' in u) {
           if (u.plan.clarify && !u.plan.steps.length) {

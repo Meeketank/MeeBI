@@ -1,12 +1,12 @@
 // QA release blocker (P1, privacy and online Ask): with online Ask off no request reaches the online
 // helper; with it on only the disclosed fields are sent; the usage limit is shared across server
-// instances, and when the counting service is down the helper is paused (fail closed) while
-// everything on the device keeps working.
+// instances, and when the counting service is down the helper keeps going under much lower limits
+// each instance keeps (or pauses, if the owner sets that) while everything on the device keeps working.
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { quotaCheck, RATE } from '../../../api/understand';
+import { quotaCheck, RATE, FALLBACK_RATE, resetFallbackCounts } from '../../../api/understand';
 import planHandler from '../../../api/plan';
-import { askPlanner, ONLINE_ASK_OFF } from '../../store/brain';
+import { askPlanner, ONLINE_ASK_OFF, resetPlannerRest } from '../../store/brain';
 import { askAssist } from '../../macros/assist';
 import { stripQuery } from '../../App';
 
@@ -43,30 +43,36 @@ describe('shared quota across server instances', () => {
     expect(out.filter(v => v === 'ok')).toHaveLength(5);
   });
 
-  it('the counting service down, or not set up: the helper pauses (fails closed)', async () => {
+  it('the counting service down, or not set up: the helper keeps going under much lower per-instance limits', async () => {
+    resetFallbackCounts();
     const down = vi.fn(async () => { throw new TypeError('connect ECONNREFUSED'); }) as unknown as typeof fetch;
-    expect(await quotaCheck('1.2.3.4', STORE, Date.now(), down)).toBe('unavailable');
+    const out = [];
+    for (let i = 0; i < FALLBACK_RATE.perMinute + 2; i++) out.push(await quotaCheck('1.2.3.4', STORE, Date.parse('2026-11-16T10:00:00Z'), down));
+    expect(out.filter(v => v === 'ok')).toHaveLength(FALLBACK_RATE.perMinute);
+    expect(FALLBACK_RATE.perMinute).toBeLessThan(RATE.perMinute);
     const err500 = vi.fn(async () => new Response('err', { status: 500 })) as unknown as typeof fetch;
-    expect(await quotaCheck('1.2.3.4', STORE, Date.now(), err500)).toBe('unavailable');
-    expect(await quotaCheck('1.2.3.4', {}, Date.now())).toBe('unavailable');
-    // only a development server opts into per-instance counting
+    expect(await quotaCheck('5.6.7.8', STORE, Date.now(), err500)).toBe('ok');
+    expect(await quotaCheck('9.9.9.9', {}, Date.now())).toBe('ok');
+    // the owner can still choose to pause instead
+    expect(await quotaCheck('1.2.3.5', { ...STORE, ASSIST_FALLBACK_DAILY_CAP: '0' }, Date.now(), down)).toBe('unavailable');
+    // only a development server opts into the full per-instance limits
     expect(await quotaCheck('1.2.3.4', { ASSIST_LOCAL_QUOTA: '1' }, Date.now())).toBe('ok');
   });
 
-  it('/api/plan answers 503 with a plain message and never calls Gemini when the quota cannot be checked', async () => {
-    env.GEMINI_API_KEY = 'k';
+  it('/api/plan answers 503 with a plain message and never calls Gemini when the quota cannot be checked and the fallback is off', async () => {
+    env.GEMINI_API_KEY = 'k'; env.ASSIST_FALLBACK_DAILY_CAP = '0';
     const f = vi.fn(); vi.stubGlobal('fetch', f);
     try {
       const res = await planHandler(new Request('https://meebi.test/api/plan', { method: 'POST', headers: { origin: 'https://meebi.test' }, body: JSON.stringify({ request: 'total revenue', schema: { tables: [] } }) }));
       expect(res.status).toBe(503);
       expect((await res.json()).error).toMatch(/paused/);
       expect(f).not.toHaveBeenCalled();
-    } finally { delete env.GEMINI_API_KEY; vi.unstubAllGlobals(); }
+    } finally { delete env.GEMINI_API_KEY; delete env.ASSIST_FALLBACK_DAILY_CAP; vi.unstubAllGlobals(); }
   });
 });
 
 describe('online Ask switched off', () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => { vi.unstubAllGlobals(); resetPlannerRest(); });
   const browser = (on: boolean) => {
     const store = new Map<string, string>(on ? [['meebi.assist.on', '1']] : []);
     vi.stubGlobal('localStorage', { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) });
@@ -79,7 +85,7 @@ describe('online Ask switched off', () => {
   it('makes no request to the online helper and says so', async () => {
     const f = browser(false);
     const out = await askPlanner('total revenue by region', { tables: [{ name: 'Sales', columns: [{ name: 'Revenue', type: 'number' }] }] });
-    expect(out).toEqual({ error: ONLINE_ASK_OFF });
+    expect(out).toMatchObject({ error: ONLINE_ASK_OFF });
     expect(await askAssist('chuck every big order into a new tab please', [{ name: 'Sales', columns: ['Revenue'] }])).toBeNull();
     expect(f).not.toHaveBeenCalled();
   });

@@ -147,26 +147,75 @@ export interface Understood {
 /** Said when online Ask is off and the built-in reader could not answer. Nothing was sent. */
 export const ONLINE_ASK_OFF = "I couldn't work this out on this device, and online Ask is off, so nothing was sent anywhere. Try naming the column and what to do with it (for example \"total Revenue by Region\"), or turn on online Ask in Trust & security (only your question and column headings are sent, never cell values).";
 
+/** Why the online helper couldn't help, as a clause ("Gemini isn't answering just now"), and the whole message for when nothing else answered. */
+export type PlannerAway = { error: string; reason: string };
+
+/** Said when the built-in reader had no answer and the helper couldn't be used either. */
+export const awayText = (reason: string) => `I couldn't work this one out on my own, and ${reason}. Totals, counts, averages, rankings and charts by a column still work on this device: try naming the column and what to do with it, for example "total Revenue by Region".`;
+const away = (reason: string): PlannerAway => ({ error: awayText(reason), reason });
+
+/** The server's reasons (api/plan's PlanUnavailable), in plain words. */
+const SERVER_REASON: Record<string, string> = {
+  quota: 'the online helper has had too many requests for now (try again in a minute)',
+  paused: 'the online helper is paused for now',
+  gemini: "Gemini isn't answering just now",
+  setup: "the online helper isn't set up on this server",
+};
+
+/**
+ * After the helper fails, Ask stops asking it for a while, so the next questions are answered on
+ * the device at once instead of each waiting for the same failure. Kept in memory: a reload asks again.
+ */
+export const PLANNER_REST_MS = { busy: 60_000, down: 120_000, setup: 600_000 };
+let restUntil = 0, restReason = '';
+/** For tests: ask the helper again on the next question. */
+export function resetPlannerRest() { restUntil = 0; restReason = ''; }
+const rest = (ms: number, reason: string, now = Date.now()) => { restUntil = now + ms; restReason = reason; };
+
 /**
  * Ask Gemini (through /api/plan, which holds the key) for a plan. Never called while online Ask is
- * off. A timeout, a used-up quota or an outage comes back as an error in words, so the answer can
- * say what happened instead of looking like a wrong answer.
+ * off. A timeout, a used-up quota, a paused or broken server, or Gemini down comes back as an error
+ * in words (with the reason as a clause, for an answer the device made on its own), so the answer
+ * says what happened instead of looking like a wrong answer, and Ask keeps answering on the device.
  */
-export async function askPlanner(request: string, schema: BrainSchema, timeoutMs = 20_000, extra: PromptExtra = {}): Promise<{ plan: unknown } | { error: string } | null> {
-  if (!assistAllowed()) return { error: ONLINE_ASK_OFF };
-  if (!online()) return { error: "You're offline, so the online helper can't be reached. Questions about totals, counts, averages and rankings still work on this device." };
+export async function askPlanner(request: string, schema: BrainSchema, timeoutMs = 20_000, extra: PromptExtra = {}): Promise<{ plan: unknown } | { error: string; reason?: string } | null> {
+  if (!assistAllowed()) return { error: ONLINE_ASK_OFF, reason: 'online Ask is off, so nothing was sent anywhere' };
+  if (!online()) return away("you're offline, so the online helper can't be reached");
+  if (Date.now() < restUntil) return away(restReason);
   try {
     const res = await fetch('/api/plan', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ request: request.slice(0, 2000), schema: trimSchema(schema), ...trimExtra(extra) }), signal: AbortSignal.timeout(timeoutMs) });
-    if (res.status === 429) return { error: 'The online helper has had too many requests for now. Try again in a minute; questions about totals, counts and rankings still work on this device.' };
-    if (!(res.headers.get('content-type') ?? '').includes('json')) return { error: 'The online helper is not available on this server.' };
-    const j = await res.json() as { plan?: unknown; error?: string };
+    if (!(res.headers.get('content-type') ?? '').includes('json')) {
+      if (res.status === 429) { rest(PLANNER_REST_MS.busy, SERVER_REASON.quota); return away(SERVER_REASON.quota); }
+      rest(res.status >= 500 ? PLANNER_REST_MS.down : PLANNER_REST_MS.setup, "the online helper isn't available on this server");
+      return away(restReason);
+    }
+    const j = await res.json() as { plan?: unknown; error?: string; reason?: string };
     if (j.plan) return { plan: j.plan };
-    return j.error ? { error: j.error } : null;
+    const code = j.reason ?? (res.status === 429 ? 'quota' : res.status === 503 ? 'paused' : j.error ? 'gemini' : '');
+    if (!code) return null;
+    const reason = SERVER_REASON[code] ?? "the online helper couldn't help just now";
+    rest(code === 'quota' ? PLANNER_REST_MS.busy : code === 'setup' ? PLANNER_REST_MS.setup : PLANNER_REST_MS.down, reason);
+    return away(reason);
   } catch (e) {
     const name = (e as Error)?.name;
-    if (name === 'TimeoutError' || name === 'AbortError') return { error: `The online helper didn't answer within ${Math.round(timeoutMs / 1000)} seconds, so I stopped waiting. Try again, or ask in fewer words.` };
-    return { error: "The online helper couldn't be reached. Questions about totals, counts and rankings still work on this device." };
+    if (name === 'TimeoutError' || name === 'AbortError') {
+      const reason = `the online helper didn't answer within ${Math.round(timeoutMs / 1000)} seconds, so I stopped waiting`;
+      rest(PLANNER_REST_MS.busy, "the online helper was slow a moment ago, so I didn't wait for it");
+      return away(reason);
+    }
+    rest(PLANNER_REST_MS.busy, "the online helper couldn't be reached");
+    return away(restReason);
   }
+}
+
+/**
+ * The answer when the helper couldn't be used. An answer MeeBI made on its own stays, with one line
+ * saying it came from the device; with no answer, the reason and questions that work here.
+ */
+export function withPlannerAway(reply: Reply | null, got: { error: string; reason?: string }, suggestions: string[] = []): Reply {
+  if (!reply) return { text: got.error, points: [], followUps: suggestions.slice(0, 4), confidence: 0 };
+  const line = got.reason ? `Answered with MeeBI's own understanding on your device, because ${got.reason}.` : got.error;
+  return { ...reply, caveats: [...(reply.caveats ?? []), line] };
 }
 
 /** Tries a planner gets for one request: the first, and one more with MeeBI's reasons when the check fails. */
@@ -178,7 +227,7 @@ type Planner = (extra: PromptExtra) => Promise<unknown | { error: string } | nul
  * Ask a planner, check its plan against the request, and when the check fails ask again with the
  * reasons. The best plan is returned with its check; the caller decides what a failed check means.
  */
-async function planChecked(request: string, schema: BrainSchema, ask: Planner, examples: [string, string][], onStage: (s: BrainStage) => void, source: Understood['source']): Promise<Understood | { error: string } | null> {
+async function planChecked(request: string, schema: BrainSchema, ask: Planner, examples: [string, string][], onStage: (s: BrainStage) => void, source: Understood['source']): Promise<Understood | { error: string; reason?: string } | null> {
   let best: Understood | null = null;
   let feedback: string[] = [];
   for (let i = 0; i < PLAN_TRIES; i++) {
@@ -203,7 +252,7 @@ async function planChecked(request: string, schema: BrainSchema, ask: Planner, e
 }
 
 /** What the request means: from memory first, then the planner (on this computer, or Gemini through the server, headings only), checked by MeeBI. */
-export async function understand(request: string, onStage: (s: BrainStage) => void = () => undefined, opts: { useGemini?: boolean } = {}): Promise<Understood | { error: string } | null> {
+export async function understand(request: string, onStage: (s: BrainStage) => void = () => undefined, opts: { useGemini?: boolean } = {}): Promise<Understood | { error: string; reason?: string } | null> {
   const schema = schemaFromWorkbook();
   if (!schema.tables.some(t => t.columns.length)) return null;
   onStage('memory');
