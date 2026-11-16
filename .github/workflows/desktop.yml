@@ -4,7 +4,7 @@
 # Builds the MeeBI Windows app (a native Tauri program, code in src-tauri/) from the same code as
 # the website, so every change merged to main becomes an app update.
 #
-# Every merge to main builds a new version (<major>.<minor>.<build number>, major and minor from
+# A manual run or version-tag push builds a new version (<major>.<minor>.<build number>, major and minor from
 # package.json) and publishes it to GitHub Releases. Installed copies find it there, download it
 # silently and install it when MeeBI is closed. Pushing a tag like v2.1.0 publishes that exact
 # version instead. It can also be run by hand from the Actions tab.
@@ -24,14 +24,12 @@ name: Desktop app
 
 on:
   push:
-    branches: [main]
     tags: ['v*']
-    paths-ignore: ['**.md']
   workflow_dispatch:
 
 concurrency:
   group: desktop-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 permissions:
   contents: read
