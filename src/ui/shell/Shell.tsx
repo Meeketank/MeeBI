@@ -70,16 +70,34 @@ export function NavRail() {
 
 export function Toasts() {
   const toasts = useStore(s => s.toasts);
+  const hold = (id: number, held: boolean) => useStore.getState().holdToast(id, held);
   return (
-    <div className="no-print pointer-events-none fixed bottom-[calc(4rem+env(safe-area-inset-bottom))] left-4 right-4 z-[2000] flex flex-col gap-2 sm:left-auto sm:w-[380px] md:bottom-12" role="status" aria-live="polite">
-      {toasts.map(t => (
-        <div key={t.id} role={t.kind === 'error' ? 'alert' : undefined} className={cx('anim-toast pointer-events-auto flex items-start gap-2 rounded-lg border px-3 py-2.5 text-sm shadow-lg',
-          t.kind === 'error' ? 'border-red-200 bg-red-50 text-red-800' : t.kind === 'success' ? 'border-emerald-200 bg-white text-slate-800' : 'border-slate-200 bg-white text-slate-800')}>
-          {t.kind === 'error' ? <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" /> : t.kind === 'success' ? <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" /> : <Info className="mt-0.5 h-4 w-4 shrink-0 text-blue-600" />}
-          <span className="flex-1">{t.msg}{t.action && <button type="button" onClick={() => { t.action!.run(); useStore.getState().dismissToast(t.id); }} className="ml-2 font-semibold text-blue-700 hover:underline">{t.action.label}</button>}</span>
-          <button type="button" onClick={() => useStore.getState().dismissToast(t.id)} className="-m-1.5 rounded p-1.5 text-slate-400 hover:text-slate-700" aria-label="Dismiss message"><X className="h-3.5 w-3.5" /></button>
-        </div>
-      ))}
+    <div className="no-print pointer-events-none fixed bottom-[calc(4rem+env(safe-area-inset-bottom))] left-3 right-3 z-[2000] flex flex-col gap-2 sm:left-auto sm:right-4 sm:w-[400px] sm:max-w-[calc(100vw-2rem)] md:bottom-12" role="status" aria-live="polite">
+      {toasts.map(t => {
+        const actions = t.actions ?? (t.action ? [t.action] : []);
+        return (
+          <div key={t.id} role={t.kind === 'error' ? 'alert' : undefined}
+            onMouseEnter={() => hold(t.id, true)} onMouseLeave={() => hold(t.id, false)}
+            onFocus={() => hold(t.id, true)} onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget as Node)) hold(t.id, false); }}
+            className={cx('anim-toast pointer-events-auto flex min-w-0 items-start gap-2 rounded-lg border px-3 py-2.5 text-sm shadow-lg',
+              t.kind === 'error' ? 'border-red-200 bg-red-50 text-red-800' : t.kind === 'success' ? 'border-emerald-200 bg-white text-slate-800' : 'border-slate-200 bg-white text-slate-800')}>
+            {t.kind === 'error' ? <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" /> : t.kind === 'success' ? <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" /> : <Info className="mt-0.5 h-4 w-4 shrink-0 text-blue-600" />}
+            <div className="min-w-0 flex-1">
+              {/* long file names break anywhere instead of running off the edge */}
+              <p className="break-words [overflow-wrap:anywhere]">{t.msg}</p>
+              {!!actions.length && (
+                <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1">
+                  {actions.map((a, i) => (
+                    <button key={i} type="button" onClick={() => { a.run(); useStore.getState().dismissToast(t.id); }}
+                      className={cx('rounded font-semibold hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500', i === 0 ? 'text-blue-700' : 'text-slate-600 hover:text-slate-900')}>{a.label}</button>
+                  ))}
+                </div>
+              )}
+            </div>
+            <button type="button" onClick={() => useStore.getState().dismissToast(t.id)} className="-m-1.5 shrink-0 rounded p-1.5 text-slate-400 hover:text-slate-700" aria-label="Dismiss message"><X className="h-3.5 w-3.5" /></button>
+          </div>
+        );
+      })}
     </div>
   );
 }

@@ -9,7 +9,8 @@ import { createWorkbook } from '../../engine/workbook';
 import { relationshipsToAdd, autoRelateSkipped } from '../../engine/autoRelate';
 import { newId } from '../../engine/address';
 import { mergeImport, type ImportResult } from '../../io/importer';
-import { checkFormulas, withFormulaCheck, headline, attention } from '../../io/compat';
+import { checkFormulas, withFormulaCheck, type CompatReport } from '../../io/compat';
+import { openMessage, shortName, type OpenSummary } from './openSummary';
 import { importFileInBackground, ImportCancelled } from '../../io/importAsync';
 import { workbookFromFile, workbookToBlob, PasswordNeeded, loadLocal } from '../../io/persist';
 import { externalData } from '../../io/backup';
@@ -103,11 +104,29 @@ export async function roomForWorkbook(file: File): Promise<boolean> {
 }
 
 /** After another workbook replaced the open one: say where the previous one is, with a way back. */
-function offerWayBack(previous: { id: string; name: string }) {
-  useStore.getState().toast(`"${previous.name}" was saved on this device and is in Recents.`, 'info', {
-    label: 'Go back to it',
-    run: () => { void loadLocal(previous.id).then(w => { if (w) useStore.getState().openWorkbook(w); }, (e: Error) => useStore.getState().toast(e.message, 'error')); },
-  }, 9000);
+const goBackTo = (previous: { id: string; name: string }) => () => { void loadLocal(previous.id).then(w => { if (w) useStore.getState().openWorkbook(w); }, (e: Error) => useStore.getState().toast(e.message, 'error')); };
+
+/**
+ * Say in one message what opening (or importing) a file did, with its buttons together, then check
+ * the data quietly and add what that finds to the same message instead of raising another.
+ */
+function announceOpen(sum: OpenSummary, prev?: { id: string; name: string } | null, linkIds: string[] = []) {
+  const act = {
+    dashboards: () => { void autopilot(); },
+    report: sum.report ? () => useUi.getState().open('importReport', { id: sum.report!.id }) : undefined,
+    undoLinks: linkIds.length ? () => {
+      const gone = new Set(linkIds);
+      useStore.getState().commit('Remove guessed links', w => ({ ...w, relationships: w.relationships.filter(r => !gone.has(r.id)) }));
+    } : undefined,
+    tidy: () => useUi.getState().open('doctor'),
+    goBack: prev ? goBackTo(prev) : undefined,
+  };
+  const m = openMessage({ ...sum, previous: prev?.name }, act);
+  const id = useStore.getState().toast(m.msg, m.kind, m.actions);
+  setTimeout(() => checkDataQuietly(n => {
+    const more = openMessage({ ...sum, previous: prev?.name, dataIssues: n }, act);
+    return useStore.getState().updateToast(id, more);
+  }), 400);
 }
 
 /**
@@ -126,8 +145,9 @@ export async function openWorkbookFile(file: File, opts: { password?: string } =
   const previous = s.started && s.wb.id !== wb.id ? { id: s.wb.id, name: s.wb.name } : null;
   if (previous && !(await savedFirst(previous.name, wb.name))) return null;
   s.openWorkbook(wb, note);
-  if (previous) offerWayBack(previous);
-  if (activeContent(wb).length && useTrust.getState().restricted) s.toast('This workbook has macros, Python, automations or web connections. They stay off until you trust it (see the bar at the top).', 'info', undefined, 9000);
+  const locked = !!activeContent(wb).length && useTrust.getState().restricted;
+  if (previous) s.toast(`${locked ? 'Macros, code and web content in this workbook stay off until you trust it (see the bar at the top). ' : ''}"${previous.name}" is saved in Recents.`, 'info', { label: 'Go back', run: goBackTo(previous) }, 9000);
+  else if (locked) s.toast('Macros, code and web content in this workbook stay off until you trust it (see the bar at the top).', 'info', undefined, 9000);
   // kept in this tab's memory so saving it again (to Drive, say) doesn't ask for the password each time
   if (opened.password) rememberFilePassword(useStore.getState().wb.id, opened.password);
   return { wb: useStore.getState().wb, encrypted: opened.encrypted };
@@ -145,13 +165,16 @@ async function openBiWorkbook(raw: Workbook, label: string) {
   await nextFrame();
   s.openWorkbook(wb);
   ui.setLoading(null);
-  if (previous) offerWayBack(previous);
   const pages = wb.reports[0]?.pages.length ?? 0;
   const report = wb.importReports?.[0];
   const missing = report?.items.filter(i => i.area === 'sources' && i.status === 'unsupported').flatMap(i => i.where ?? []) ?? [];
   const what = `${wb.tables.length} table${wb.tables.length === 1 ? '' : 's'}, ${wb.measures.length} measure${wb.measures.length === 1 ? '' : 's'}, ${wb.relationships.length} relationship${wb.relationships.length === 1 ? '' : 's'} and ${pages} report page${pages === 1 ? '' : 's'}`;
   const note = missing.length ? ` ${missing.length === wb.tables.length ? 'The data itself' : `The rows of ${missing.slice(0, 3).join(', ')}${missing.length > 3 ? ` and ${missing.length - 3} more` : ''}`} ${missing.length === 1 ? 'is' : 'are'} not stored in the file (see what was kept).` : '';
-  s.toast(`Opened ${label}: ${what}.${note}`, missing.length ? 'info' : 'success', report ? { label: 'See what was kept', run: () => useUi.getState().open('importReport', { id: report.id }) } : undefined, missing.length ? 14_000 : undefined);
+  const actions = [
+    ...(report ? [{ label: 'See what was kept', run: () => useUi.getState().open('importReport', { id: report.id }) }] : []),
+    ...(previous ? [{ label: 'Go back', run: goBackTo(previous) }] : []),
+  ];
+  s.toast(`Opened ${shortName(label)}: ${what}.${note}${previous ? ` "${shortName(previous.name, 28)}" is saved in Recents.` : ''}`, missing.length ? 'info' : 'success', actions);
   // the report opens on its first page, where the charts are
   const rep = useStore.getState().wb.reports[0];
   if (rep?.pages[0]?.visuals.length) useStore.setState({ view: 'report', activeReportId: rep.id, activePageId: rep.pages[0].id, selectedVisualId: undefined, crossFilter: undefined });
@@ -294,7 +317,6 @@ export async function openFile(file: File) {
     // the open workbook is written to this device first, so opening a file never loses it
     if (previous && !(await savedFirst(previous.name, wb.name))) return;
     s.openWorkbook(wb);
-    if (previous) offerWayBack(previous);
     if (big) { ui.setLoading({ done: 0.97, stage: 'Tidying headings, formats and widths' }); await nextFrame(); }
     // self-formatting: tidy each imported sheet (empty rows on top, header, formats, widths)
     const tidied = wb.sheets.filter(sh => !sh.protected && !wb.pivots.some(p => p.place?.sheetId === sh.id)).map(sh => useStore.getState().autoFormat(sh.id)).filter(c => c.length);
@@ -302,14 +324,14 @@ export async function openFile(file: File) {
     const links = relationshipsToAdd(useStore.getState().model);
     if (tidied.length) useStore.setState({ undoStack: [] });   // a fresh import starts with a clean history
     // the links are a guess from the data, so they stay one Undo away
-    if (links.length) useStore.getState().commit('Link tables', w => ({ ...w, relationships: [...w.relationships, ...links.map(r => ({ ...r, id: newId('rel') }))] }));
+    const linked = links.map(r => ({ ...r, id: newId('rel') }));
+    if (linked.length) useStore.getState().commit('Link tables', w => ({ ...w, relationships: [...w.relationships, ...linked] }));
     if (big) { ui.setLoading({ done: 1, stage: 'Ready' }); await nextFrame(); ui.setLoading(null); }
-    const n = wb.tables.length;
-    const skippedLinks = autoRelateSkipped(useStore.getState().model);
-    const linkNote = links.length ? `, ${links.length} link${links.length > 1 ? 's' : ''} between them guessed from matching values (Undo removes them; see Data > Relationships)` : skippedLinks ? `. ${skippedLinks}` : '';
-    s.toast(`Opened ${file.name}: ${wb.sheets.length} sheet${wb.sheets.length > 1 ? 's' : ''}${n ? `, ${n} table${n > 1 ? 's' : ''} detected${linkNote}` : ''}.`, 'success', n ? { label: 'Autopilot: build dashboards', run: () => autopilot() } : undefined);
-    finishReport(res);
-    setTimeout(checkDataQuietly, 400);
+    const done = finishReport(res);
+    announceOpen({
+      file: file.name, sheets: wb.sheets.length, tables: wb.tables.length, links: linked.length,
+      linksSkipped: !linked.length && !!autoRelateSkipped(useStore.getState().model), ...done,
+    }, previous, linked.map(r => r.id));
   } catch (e) {
     console.error(e);
     useUi.getState().setLoading(null);
@@ -318,10 +340,11 @@ export async function openFile(file: File) {
 }
 
 /**
- * Check the imported formulas against the values Excel saved, store the finished report on the
- * workbook, and say in one message what the file kept (with a link to the full report).
+ * Check the imported formulas against the values Excel saved and store the finished report on the
+ * workbook. Returns the report (or the notes from reading a file that has none) for the one
+ * message that says what opened.
  */
-function finishReport(res: ImportResult) {
+function finishReport(res: ImportResult): { report?: CompatReport; notes?: string[] } {
   if (res.plainRangeFormulas?.length) {
     try {
       const st = useStore.getState();
@@ -331,7 +354,7 @@ function finishReport(res: ImportResult) {
   }
   const s = useStore.getState();
   let report = s.wb.importReports?.find(r => r.id === res.report?.id);
-  if (!report) { res.warnings.forEach(w => s.toast(w, 'info')); return; }
+  if (!report) return { notes: res.warnings };
   if (res.savedResults?.length) {
     try {
       report = withFormulaCheck(report, checkFormulas(s.wb, s.engine, res.savedResults, res.savedResultCount));
@@ -339,8 +362,7 @@ function finishReport(res: ImportResult) {
       s.commitQuiet('Import report', w => ({ ...w, importReports: (w.importReports ?? []).map(r => (r.id === done.id ? done : r)) }));
     } catch (e) { console.error(e); }
   }
-  const open = { label: 'See what was kept', run: () => useUi.getState().open('importReport', { id: report!.id }) };
-  s.toast(headline(report), attention(report).some(i => i.status !== 'changed') ? 'info' : 'success', open);
+  return { report };
 }
 
 export async function openAnyFile() {
@@ -369,16 +391,15 @@ export async function importIntoWorkbook(file?: File) {
     const added = useStore.getState().wb.sheets.slice(before);
     // anything active the file brought (Python cells, code studio scripts, web pictures) waits for
     // trust, as it would when the file is opened by itself: the workbook's earlier trust doesn't cover it
-    if (importedActiveContent(fpBefore, useStore.getState().wb)) {
+    const needsTrust = importedActiveContent(fpBefore, useStore.getState().wb);
+    if (needsTrust) {
       const now = useStore.getState().wb;
       markFromFile(now);
       syncTrust(now);
-      s.toast(`${f.name} brought code or web content into this workbook. It stays off until you trust the workbook again (see the bar at the top).`, 'info', undefined, 9000);
     }
     if (added[0]) s.setActiveSheet(added[0].id);
     ui.setLoading(null);
-    s.toast(`Imported ${added.length} sheet${added.length > 1 ? 's' : ''} from ${f.name}.`, 'success');
-    finishReport(res);
+    announceOpen({ file: f.name, how: 'import', sheets: added.length, needsTrust, ...finishReport(res) });
   } catch (e) {
     ui.setLoading(null);
     s.toast(`Couldn't import ${f.name}: ${(e as Error).message}`, 'error');
