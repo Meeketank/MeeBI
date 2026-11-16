@@ -287,6 +287,24 @@ export function valueSynonyms(value: string): string[] {
 /** "stuff" is not a typo for "staff": a real word is only read as another word that is one letter off when it is not a word itself. */
 const realOther = (a: string, b: string) => a !== b && isEnglishWord(a) && isEnglishWord(b) && stemWord(a) !== stemWord(b);
 
+const RANK = { measure: 3, column: 2, table: 1, value: 0 } as const;
+
+/** A column found only by a shortened form of its heading ("order" for Order_Item_ID), not by its heading. */
+function shortened(p: Phrase): boolean {
+  if (p.kind !== 'column') return false;
+  const head = norm(p.ref.column ?? '');
+  const said = p.words.join(' ');
+  return head !== said && !said.endsWith(' ' + head) && head.split(' ').length > p.words.length && !said.includes(' ');
+}
+
+/** Whether phrase `a` is the better reading of the same words than `b`. */
+function beats(a: Phrase, b: Phrase): boolean {
+  // another table named by the word ("orders") over a shortened heading of a different table's column
+  if (a.kind === 'table' && shortened(b) && a.tableId !== b.tableId) return true;
+  if (b.kind === 'table' && shortened(a) && a.tableId !== b.tableId) return false;
+  return RANK[a.kind] > RANK[b.kind];
+}
+
 export function matchPhrases(tokens: string[], phrases: Phrase[]): { start: number; end: number; p: Phrase }[] {
   const found: { start: number; end: number; p: Phrase }[] = [];
   let i = 0;
@@ -298,9 +316,9 @@ export function matchPhrases(tokens: string[], phrases: Phrase[]): { start: numb
       let ok = true;
       for (let j = 0; j < n; j++) { const a = tokens[i + j], b = p.words[j]; if (a !== b && plural(a) !== plural(b) && !(a.length >= 4 && b.length >= 4 && p.kind !== 'value' && ((editDistance(a, b, 1) <= 1 && !realOther(a, b)) || stemWord(a) === stemWord(b))) && !(p.kind !== 'value' && shortFor(a, b, n > 1))) { ok = false; break; } }
       if (!ok) continue;
-      // prefer longer phrases, then measures > columns > tables > values
-      const rank = { measure: 3, column: 2, table: 1, value: 0 }[p.kind];
-      if (!best || n > best.len || (n === best.len && rank > { measure: 3, column: 2, table: 1, value: 0 }[best.p.kind])) best = { len: n, p };
+      // prefer longer phrases, then measures > columns > tables > values; a column found only by a
+      // shortened form of its heading ("order" for Order_Item_ID) gives way to a table named that word ("orders")
+      if (!best || n > best.len || (n === best.len && beats(p, best.p))) best = { len: n, p };
     }
     if (best) { found.push({ start: i, end: i + best.len, p: best.p }); i += best.len; } else i++;
   }

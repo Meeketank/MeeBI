@@ -357,6 +357,8 @@ export class Model {
     const fm = c.ds.formats[c.idx];
     if (c.ds.types[c.idx] === 'date' && (f.agg === 'min' || f.agg === 'max' || f.agg === 'first' || f.agg === 'last')) return fm;
     if (fm && isDateFormat(fm)) return undefined;
+    // the average of whole numbers (ratings 1 to 5) is not a whole number: 4.08, not 4
+    if (fm && (f.agg === 'avg' || f.agg === 'median' || f.agg === 'stdev' || f.agg === 'var') && /^[#,0]+$/.test(fm.trim())) return fm.trim().includes(',') ? '#,##0.00' : '0.00';
     return fm;
   }
 
@@ -397,8 +399,25 @@ export class Model {
     return this.notesByPath.get(k) ?? [];
   }
 
+  /** Row lookups between tables, built once per data version and set of links (a big table's index takes a moment). */
+  private mapperCache = new Map<string, ((row: number) => number) | null>();
+  private mapperGen = -1;
+  private mapperRels: unknown = null;
+
   rowMapper(base: string, target: string): ((row: number) => number) | null {
     if (base === target) return r => r;
+    if (this.mapperGen !== this.engine.generation || this.mapperRels !== this.wb.relationships || this.mapperTables !== this.wb.tables) {
+      this.mapperCache.clear(); this.mapperGen = this.engine.generation; this.mapperRels = this.wb.relationships; this.mapperTables = this.wb.tables;
+    }
+    const k = base + '>' + target;
+    if (this.mapperCache.has(k)) return this.mapperCache.get(k)!;
+    const m = this.buildRowMapper(base, target);
+    this.mapperCache.set(k, m);
+    return m;
+  }
+  private mapperTables: unknown = null;
+
+  private buildRowMapper(base: string, target: string): ((row: number) => number) | null {
     // BFS over many→one edges (one to one relationships work both ways)
     type Hop = { fromTable: string; fromColumn: string; toTable: string; toColumn: string };
     const prev = new Map<string, Hop>();
@@ -580,6 +599,22 @@ export class Model {
     return out;
   }
 
+  /**
+   * Whether a filter step from table a to table b lies on a shortest path from some filtered table:
+   * steps go from the one side to the many side, and both ways on links that filter both ways.
+   */
+  private shortestSteps(sources: string[], rels: Relationship[], both: Set<string>): (a: string, b: string) => boolean {
+    const next = new Map<string, string[]>();
+    const add = (a: string, b: string) => { const l = next.get(a) ?? []; l.push(b); next.set(a, l); };
+    for (const r of rels) { add(r.toTable, r.fromTable); if (both.has(r.id)) add(r.fromTable, r.toTable); }
+    const dists = sources.map(src => {
+      const d = new Map([[src, 0]]); const q = [src];
+      while (q.length) { const x = q.shift()!; for (const y of next.get(x) ?? []) if (!d.has(y)) { d.set(y, d.get(x)! + 1); q.push(y); } }
+      return d;
+    });
+    return (a, b) => dists.some(d => d.has(a) && d.get(b) === d.get(a)! + 1);
+  }
+
   masks(filters: VisualFilter[]): Map<string, Mask> {
     const secure = this.roleFilters();
     if (secure.length) filters = [...secure, ...filters];
@@ -623,10 +658,14 @@ export class Model {
     }
     // propagate from one-side to many-side, repeatedly for chains
     const { rels, both } = this.relsFor(filters);
+    // when two active paths lead from a filtered table to another (order lines reached from Orders
+    // directly and again through Shipments), the filter takes the shortest one, as a person reads the
+    // model: a line with no parcel yet is still an order line of the filtered orders
+    const onPath = this.shortestSteps([...constrained], rels, both);
     for (let pass = 0; pass < rels.length + 1 && constrained.size; pass++) {
       let changed = false;
       for (const rel of rels) {
-        if (both.has(rel.id) && constrained.has(rel.fromTable)) {
+        if (both.has(rel.id) && constrained.has(rel.fromTable) && onPath(rel.fromTable, rel.toTable)) {
           // CROSSFILTER(…, BOTH): the many side filters the one side too
           const link = this.linkCodes(rel);
           if (link) {
@@ -639,7 +678,7 @@ export class Model {
             if (any) changed = true;
           }
         }
-        if (!constrained.has(rel.toTable)) continue;
+        if (!constrained.has(rel.toTable) || !onPath(rel.toTable, rel.fromTable)) continue;
         const link = this.linkCodes(rel);
         if (!link) continue;
         const tm = get(rel.toTable);

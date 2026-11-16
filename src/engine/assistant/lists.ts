@@ -4,13 +4,15 @@
 
 import type { FieldRef, VisualFilter } from '../types';
 import type { Model } from '../model';
-import { runQuery } from '../query';
+import { runQuery, distinctValues } from '../query';
 import { profileWorkbook } from '../understand';
 import type { Plan } from './read';
-import { readPlan, norm, mainProfile, mainDate } from './read';
+import { readPlan, norm, mainDate, salesLike } from './read';
+import { hopsFrom } from '../bridge';
 import { solvePlan } from './solve';
 import { isRowCount } from './records';
-import { labelOf, list, sayScope } from './say';
+import { labelOf, list, sayScope, friendlyLabel } from './say';
+export { friendlyLabel } from './say';
 import { askedChart } from './shape';
 import type { Reply, Topic } from './types';
 
@@ -89,15 +91,38 @@ function columnNamed(q: string, model: Model): { col?: Col; said?: string } {
   return { said: words.join(' ') };
 }
 
-/** The number a list stands for when charted: the main money column, not a count of the rows themselves. */
-function valueFor(model: Model, p: Plan | null): FieldRef | undefined {
+/**
+ * The number a list stands for when charted: money that can be split by the listed column (the
+ * order lines' value for sellers), the way a person would chart sellers, not a count of the rows,
+ * and never a running number such as an event's place in a sequence.
+ */
+function valueFor(model: Model, p: Plan | null, dim?: FieldRef): FieldRef | undefined {
   const v = p?.values[0];
   const counted = !v || (v.measure && isRowCount(model, v.measure)) || v.agg === 'count' || v.agg === 'countDistinct';
   if (v && !counted) return v;
-  const main = mainProfile(model);
-  const money = main?.money ?? main?.sums[0];
-  return money ? { table: main!.table.id, column: money.name, agg: 'sum' } : v;
+  const target = dim?.table;
+  const cands: { ref: FieldRef; name: string; money: boolean; hops: number; rows: number }[] = [];
+  for (const prof of profileWorkbook(model)) {
+    const hops = !target ? 0 : prof.table.id === target ? 0 : hopsFrom(model, prof.table.id).get(target);
+    if (hops === undefined) continue;
+    for (const c of prof.sums) {
+      if (c.binary || SEQUENCE.test(c.name)) continue;
+      cands.push({ ref: { table: prof.table.id, column: c.name, agg: 'sum' }, name: c.name, money: c.kind === 'money' || prof.money?.name === c.name, hops, rows: prof.rows });
+    }
+  }
+  const money = cands.filter(c => c.money);
+  const pool = money.length ? money : cands;
+  if (pool.length) {
+    // what was sold, where a heading says so; else the closest table's main amount
+    const sold = salesLike(pool.map(c => c.name));
+    const pick = [...pool].sort((a, b) => Number(b.name === sold) - Number(a.name === sold) || a.hops - b.hops || b.rows - a.rows)[0];
+    return pick.ref;
+  }
+  return v;
 }
+
+/** A number that only says where a row sits (an event's step, a line or attempt number). */
+const SEQUENCE = /(^|[\s_])(seq|sequence|step|line[\s_]*(no|num|number)|attempt[\s_]*(no|num|number)?|package[\s_]*(no|num|number)|position|sort|rank|index|idx|serial|sr[\s_]*no)$/i;
 
 /** The names asked for, with no chart, and a way to see them drawn. */
 export function answerList(q: string, model: Model): Reply | null {
@@ -121,7 +146,7 @@ export function answerList(q: string, model: Model): Reply | null {
   const filters: VisualFilter[] = (p?.filters ?? []).filter(f => f.field.column !== dim.column);
   const res = runQuery(model, { category: [dim], values: [{ table: dim.table, column: dim.column, agg: 'count' }], filters, sort: { by: 'category', dir: 'asc' }, maxGroups: 100000 });
   const names = res.rows.map(r => r.keys[0]?.label ?? '').filter(x => x && x !== '(Blank)');
-  const label = model.fieldLabel(dim);
+  const label = friendlyLabel(model.fieldLabel(dim));
   const many = plural(label.toLowerCase());
   const scope = p?.scope.length ? ` ${sayScope(p.scope).trim().replace(/^for /, 'in ')}` : '';
   if (!names.length) return { text: `No ${many} match that${scope}.`, points: [], followUps: [], confidence: 0.7 };
@@ -129,13 +154,19 @@ export function answerList(q: string, model: Model): Reply | null {
   const text = names.length === 1
     ? `There is one ${label.toLowerCase()}${scope}: ${names[0]}.`
     : `There are ${names.length.toLocaleString()} ${many}${scope}: ${list(shown)}${names.length > shown.length ? `, and ${(names.length - shown.length).toLocaleString()} more` : ''}.`;
-  const value = valueFor(model, p);
+  const value = valueFor(model, p, dim);
+  // the count is checked a second way: the different values left by plain row filters, not the grouped pass
+  const again = (() => { try { return distinctValues(model, dim, filters, 100000).filter(k => k.label && k.label !== '(Blank)').length; } catch { return -1; } })();
+  const verification = again === names.length
+    ? { passed: [`${names.length.toLocaleString()}: counted again from the rows on their own (${again.toLocaleString()} different ${many}).`], failed: [], notChecked: [] }
+    : again >= 0 ? { passed: [], failed: [`${names.length.toLocaleString()}: counting the rows again gives ${again.toLocaleString()}.`], notChecked: [] } : undefined;
   const plan: Plan | undefined = value ? { op: 'breakdown', values: [value], dim, filters, scope: p?.scope ?? [], table: value.table ?? p?.table ?? dim.table ?? '', found: 2 } : undefined;
   const topic: Topic = { values: value ? [value] : [], dim, filters, plan };
   const vl = value ? labelOf(model, value) : '';
+  const one = label.toLowerCase();
   return {
-    text, points: [], confidence: 0.9, topic,
-    followUps: value ? ['Give graphical representation', `${vl} by ${label.toLowerCase()} as a pie chart`, `which ${label.toLowerCase()} has the highest ${vl}?`, `how many ${many} are there?`] : [],
+    text, points: [], confidence: 0.9, topic, ...(verification ? { verification } : {}),
+    followUps: value ? ['Give graphical representation', `${vl} by ${one} as a pie chart`, `which ${one} has the highest ${vl}?`, `how many ${many} are there?`] : [`how many ${many} are there?`],
   };
 }
 

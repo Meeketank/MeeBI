@@ -328,6 +328,8 @@ export async function openFile(file: File) {
     if (linked.length) useStore.getState().commit('Link tables', w => ({ ...w, relationships: [...w.relationships, ...linked] }));
     if (big) { ui.setLoading({ done: 1, stage: 'Ready' }); await nextFrame(); ui.setLoading(null); }
     const done = finishReport(res);
+    // the tables are read for Ask in the background, a table at a time, so the first question is quick
+    void warmAsk();
     announceOpen({
       file: file.name, sheets: wb.sheets.length, tables: wb.tables.length, links: linked.length,
       linksSkipped: !linked.length && !!autoRelateSkipped(useStore.getState().model), ...done,
@@ -337,6 +339,15 @@ export async function openFile(file: File) {
     useUi.getState().setLoading(null);
     s.toast(`Couldn't open ${file.name}: ${(e as Error).message}`, 'error');
   }
+}
+
+/** Read the open workbook for Ask while the page is idle (a big file's first question no longer waits for it). */
+async function warmAsk(): Promise<void> {
+  try {
+    const [{ warmUp }, { phrasesFor }] = await Promise.all([import('../../engine/understand'), import('../../engine/assistant/read')]);
+    const model = useStore.getState().model;
+    await warmUp(model, () => { try { phrasesFor(model); } catch { /* worked out when asked */ } });
+  } catch { /* Ask reads the tables when asked */ }
 }
 
 /**
