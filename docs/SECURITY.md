@@ -141,7 +141,13 @@ Shown in Trust & security:
   header). What protects the shared model quota is rate limiting: 12 requests a minute and 300 a day per
   address, and a total daily cap (`ASSIST_DAILY_CAP`, default 5,000). Without a shared store these counts
   are kept per server instance; set `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` (or Vercel KV's
-  `KV_REST_API_URL`/`KV_REST_API_TOKEN`) and they hold across every instance.
+  `KV_REST_API_URL`/`KV_REST_API_TOKEN`) and they hold across every instance. When the store is missing,
+  down, slow (over 1.5 seconds) or out of its own monthly allowance, the helper keeps working under much
+  lower limits each instance keeps itself: 3 a minute and 30 a day per address, 200 a day per instance
+  (`ASSIST_FALLBACK_DAILY_CAP`; `0` pauses the helper instead). Limits the store did count are never
+  bypassed. Ask's built-in reader never depends on any of this: totals, counts, averages, rankings and
+  charts are answered on the device whether Gemini and the store work or not, and after a failure the
+  app stops asking the helper for one to two minutes so no question waits on it.
 * Data connections, currency rates, `=IMAGE` pictures and a local AI model contact their addresses only when used.
 
 ## Limits to keep in mind

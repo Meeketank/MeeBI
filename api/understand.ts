@@ -38,8 +38,10 @@ type Env = Record<string, string | undefined>;
 /**
  * Counts kept in a shared store when one is set up (Upstash Redis REST: UPSTASH_REDIS_REST_URL and
  * UPSTASH_REDIS_REST_TOKEN, as Vercel's KV integration sets), so the limits hold across every server
- * instance. Null when there is no store, or it can't be reached (the per-instance limits then apply).
+ * instance. Null when there is no store, or it can't be used: not reachable, too slow (it is given
+ * STORE_TIMEOUT_MS), or refusing commands because its own monthly limit is used up.
  */
+export const STORE_TIMEOUT_MS = 1500;
 export async function sharedAllow(ip: string, env: Env, now = Date.now(), fetcher: typeof fetch = fetch): Promise<boolean | null> {
   const url = env.UPSTASH_REDIS_REST_URL ?? env.KV_REST_API_URL, token = env.UPSTASH_REDIS_REST_TOKEN ?? env.KV_REST_API_TOKEN;
   if (!url || !token) return null;
@@ -50,10 +52,14 @@ export async function sharedAllow(ip: string, env: Env, now = Date.now(), fetche
       method: 'POST',
       headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
       body: JSON.stringify([['INCR', keys[0]], ['EXPIRE', keys[0], 120], ['INCR', keys[1]], ['EXPIRE', keys[1], 90_000], ['INCR', keys[2]], ['EXPIRE', keys[2], 90_000]]),
+      signal: AbortSignal.timeout(STORE_TIMEOUT_MS),
     });
     if (!res.ok) return null;
-    const out = await res.json() as { result?: number }[];
-    const [m, , d, , all] = out.map(x => Number(x.result));
+    const out = await res.json() as { result?: unknown; error?: string }[];
+    if (!Array.isArray(out)) return null;
+    // a store over its own plan answers each command with an error instead of a count: no count, no verdict
+    const [m, d, all] = [out[0], out[2], out[4]].map(x => (typeof x?.result === 'number' || (typeof x?.result === 'string' && /^\d+$/.test(x.result)) ? Number(x.result) : NaN));
+    if (![m, d, all].every(Number.isFinite)) return null;
     const cap = Number(env.ASSIST_DAILY_CAP) || GLOBAL_PER_DAY;
     return m <= RATE.perMinute && d <= RATE.perDay && all <= cap;
   } catch { return null; }
@@ -62,18 +68,58 @@ export async function sharedAllow(ip: string, env: Env, now = Date.now(), fetche
 export type QuotaVerdict = 'ok' | 'limited' | 'unavailable';
 
 /**
+ * Limits used while the shared store can't be: kept in each server instance's memory and set far
+ * lower than the shared ones, so the shared Gemini key stays protected while the store is down (a
+ * person asking a few questions is fine; a script is cut off quickly). ASSIST_FALLBACK_DAILY_CAP
+ * changes the instance's total; 0 turns the fallback off, so the helper pauses instead.
+ */
+export const FALLBACK_RATE = { perMinute: 3, perDay: 30, instancePerDay: 200 };
+
+function counter() {
+  const seen = new Map<string, { minute: number; m: number; day: number; d: number }>();
+  return (ip: string, perMinute: number, perDay: number, now: number): boolean => {
+    const minute = Math.floor(now / 60_000), day = Math.floor(now / 86_400_000);
+    const e = seen.get(ip) ?? { minute, m: 0, day, d: 0 };
+    if (e.minute !== minute) { e.minute = minute; e.m = 0; }
+    if (e.day !== day) { e.day = day; e.d = 0; }
+    if (e.m >= perMinute || e.d >= perDay) { seen.set(ip, e); return false; }
+    e.m++; e.d++;
+    seen.set(ip, e);
+    if (seen.size > 50_000) for (const k of [...seen.keys()].slice(0, 10_000)) seen.delete(k);
+    return true;
+  };
+}
+let fallbackPerIp = counter();
+let fallbackDay = 0, fallbackCount = 0;
+/** For tests: forget the fallback counts, as a fresh server instance would. */
+export function resetFallbackCounts() { fallbackPerIp = counter(); fallbackDay = 0; fallbackCount = 0; }
+function fallbackAllow(ip: string, env: Env, now: number): boolean {
+  const cap = env.ASSIST_FALLBACK_DAILY_CAP ? Number(env.ASSIST_FALLBACK_DAILY_CAP) : FALLBACK_RATE.instancePerDay;
+  if (!(cap > 0)) return false;
+  const day = Math.floor(now / 86_400_000);
+  if (day !== fallbackDay) { fallbackDay = day; fallbackCount = 0; }
+  if (fallbackCount >= Math.min(cap, GLOBAL_PER_DAY)) return false;
+  if (!fallbackPerIp(ip, FALLBACK_RATE.perMinute, FALLBACK_RATE.perDay, now)) return false;
+  fallbackCount++;
+  return true;
+}
+
+/**
  * May this request use the online helper? The limits are kept in the shared store, so they hold
- * across every server instance. With no store set up, or one that can't be reached, the helper is
- * turned off ('unavailable': fail closed) rather than falling back to counts that each instance
- * keeps on its own, which a burst spread over many instances would get around. Only a development
- * server opts into per-instance counting, with ASSIST_LOCAL_QUOTA=1. Nothing on the person's
- * device depends on this: Ask answers what it can locally and says the helper is unavailable.
+ * across every server instance. When there is no store, or it is down, slow, or out of its own
+ * monthly allowance, the helper keeps working under much lower limits that each instance keeps
+ * itself (FALLBACK_RATE), so Ask is never stopped by the store alone and the key is never left
+ * open. Limits the store did count (the shared daily cap included) are never bypassed: those say
+ * 'limited'. ASSIST_FALLBACK_DAILY_CAP=0 pauses the helper instead ('unavailable'); a development
+ * server opts into the full per-instance limits with ASSIST_LOCAL_QUOTA=1. Nothing on the person's
+ * device depends on this: Ask answers what it can locally either way.
  */
 export async function quotaCheck(key: string, env: Env, now = Date.now(), fetcher: typeof fetch = fetch): Promise<QuotaVerdict> {
   const shared = await sharedAllow(key, env, now, fetcher);
   if (shared !== null) return shared ? 'ok' : 'limited';
   if (env.ASSIST_LOCAL_QUOTA === '1') return allow(key, now) && allowGlobal(now, Number(env.ASSIST_DAILY_CAP) || GLOBAL_PER_DAY) ? 'ok' : 'limited';
-  return 'unavailable';
+  if (env.ASSIST_FALLBACK_DAILY_CAP === '0') return 'unavailable';
+  return fallbackAllow(key, env, now) ? 'ok' : 'limited';
 }
 
 export const QUOTA_UNAVAILABLE = "The online helper is paused: its shared usage limit can't be checked right now. Everything that works on your device keeps working.";
@@ -124,14 +170,15 @@ export default async function handler(req: Request): Promise<Response> {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-goog-api-key': key },
         body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature: 0, maxOutputTokens: 400 } }),
+        signal: AbortSignal.timeout(4000),
       });
-      if (res.status === 404 || res.status === 429) continue;   // retired or used up today: try the next one
-      if (!res.ok) return json({ text: null });                 // bad key, outage: the app falls back
+      if (res.status === 404 || res.status === 429 || res.status >= 500) continue;   // retired, used up today or busy: try the next one
+      if (!res.ok) return json({ text: null });                 // bad key: the app falls back
       const data = await res.json() as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
       const text = data.candidates?.[0]?.content?.parts?.map(p => p.text ?? '').join('') ?? '';
       return json({ text: parseAssistReply(text) });
     } catch {
-      return json({ text: null });
+      return json({ text: null });   // slow or unreachable: the app answers on its own
     }
   }
   return json({ text: null });
