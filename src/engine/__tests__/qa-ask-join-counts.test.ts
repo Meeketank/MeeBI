@@ -72,4 +72,21 @@ describe('Ask keeps the requested count through a join (QA P1)', () => {
     open(fixture());
     expect(ask('count gift messages').text).toMatch(/\b1\b/);
   });
+
+  it('a named COUNTA measure over the message column keeps its blank handling through the join (QA retest)', () => {
+    open(fixture());
+    const orders = st().wb.tables.find(t => t.name === 'Orders')!.id;
+    const products = st().wb.tables.find(t => t.name === 'Products')!.id;
+    st().commit('Measures', w => ({ ...w, measures: [...w.measures,
+      { id: 'm_gift', name: 'Gift Messages', tableId: orders, formula: 'COUNTA(Orders[Gift_Message])' },
+      { id: 'm_ord', name: 'Distinct Orders', tableId: orders, formula: 'DISTINCTCOUNT(Orders[Order_ID])' },
+    ] }));
+    const run = (measure: string) => {
+      const plan = { op: 'breakdown', table: orders, values: [{ measure }], dim: { table: products, column: 'Product_Category' }, filters: [], found: 2 } as unknown as Plan;
+      const out = reachPlan(plan, st().model).plan;
+      return runQuery(st().model, { category: [out.dim!], values: out.values, filters: [] }).rows.map(r => [r.keys[0].label, r.values[0]]);
+    };
+    expect(run('m_gift')).toEqual([['Kitchen', 1]]);
+    expect(run('m_ord')).toEqual([['Kitchen', 2]]);
+  });
 });

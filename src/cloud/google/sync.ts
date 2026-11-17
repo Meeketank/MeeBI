@@ -101,7 +101,12 @@ export type SavedMeta = DriveFileMeta & {
   pinFailed?: boolean;
   /** what still has to be confirmed (when not verified) */
   pending?: PendingSave;
+  /** "Keep mine": how the version it replaced was kept */
+  replaced?: ReplacedVersion;
 };
+
+/** The version a "Keep mine" save replaced, and how it was kept (pinned, or saved as its own file). */
+export interface ReplacedVersion { who: string; revisionId?: string; pinned: boolean; copy?: DriveFileMeta }
 
 const whoOf = (u?: { displayName?: string; emailAddress?: string; me?: boolean }) => (u?.me ? 'you, in another window or device' : u?.displayName || u?.emailAddress || 'someone else');
 
@@ -170,18 +175,47 @@ export async function saveBack(api: DriveApi, link: DriveLink, bytes: Blob, opts
   if (!latest.canEdit) throw new DriveApiError('forbidden', VIEW_ONLY, 403, 'viewOnly');
   const changed = remoteChanged(link, latest);
   if (!opts.force && changed) throw new DriveConflictError(latest);
-  // "keep mine": the version being replaced stays recoverable from Drive's version history
-  if (opts.force && changed && latest.headRevisionId) await api.keepRevision(link.fileId, latest.headRevisionId).catch(() => undefined);
+  // "keep mine": the version being replaced is preserved first (pinned in Drive's version history,
+  // or, when the pin fails, saved as its own file). When neither works nothing is uploaded.
+  let replaced: ReplacedVersion | undefined;
+  if (opts.force && changed) replaced = await preserveReplaced(api, link, latest);
   const meta = await api.update(link.fileId, bytes);
   const base = opts.force ? latest.headRevisionId : link.headRevisionId;
   const check = await verifySave(api, link.fileId, base, meta.headRevisionId, opts.verifyDelays);
-  if (check.state === 'clear') return { ...meta, verified: true };
+  if (check.state === 'clear') return { ...meta, verified: true, ...(replaced ? { replaced } : {}) };
   const pending = (reason: string, overlap?: SaveOverlap): PendingSave => ({ fileId: link.fileId, ...(base ? { baseRev: base } : {}), ourRev: meta.headRevisionId ?? '', reason, at: Date.now(), ...(overlap ? { overlap } : {}) });
   if (check.state === 'overlap') {
-    return check.pinned ? { ...meta, overlap: check.overlap, verified: true }
-      : { ...meta, overlap: check.overlap, verified: false, pinFailed: true, pending: pending("the other person's version couldn't be pinned on Google Drive yet", check.overlap) };
+    return check.pinned ? { ...meta, overlap: check.overlap, verified: true, ...(replaced ? { replaced } : {}) }
+      : { ...meta, overlap: check.overlap, verified: false, pinFailed: true, pending: pending("the other person's version couldn't be pinned on Google Drive yet", check.overlap), ...(replaced ? { replaced } : {}) };
   }
-  return { ...meta, verified: false, pending: pending(check.reason) };
+  return { ...meta, verified: false, pending: pending(check.reason), ...(replaced ? { replaced } : {}) };
+}
+
+/** "Keep mine" could not keep the version it would replace, so nothing was uploaded. */
+export class DrivePreserveError extends Error {
+  constructor(public latest: DriveFileMeta) {
+    super(`MeeBI couldn't keep a copy of the version on Drive (pinning it in the file's version history and saving it as its own file both failed), so your version was not saved over it. Nothing on Drive was changed. Try again in a moment, or save yours as a new file.`);
+    this.name = 'DrivePreserveError';
+  }
+}
+
+/**
+ * Keep the version "Keep mine" is about to replace: pinned in the file's history, or, when the
+ * pin fails, saved as its own Drive file. Throws DrivePreserveError when neither worked.
+ */
+async function preserveReplaced(api: DriveApi, link: DriveLink, latest: DriveFileMeta): Promise<ReplacedVersion> {
+  const who = whoOf(latest.lastModifiedBy ? { displayName: latest.lastModifiedBy.name, emailAddress: latest.lastModifiedBy.email, me: latest.lastModifiedBy.me } : undefined);
+  if (latest.headRevisionId) {
+    const pinned = await api.keepRevision(link.fileId, latest.headRevisionId).then(() => true, () => false);
+    if (pinned) return { who, revisionId: latest.headRevisionId, pinned: true };
+  }
+  try {
+    const blob = latest.headRevisionId ? await api.downloadRevision(link.fileId, latest.headRevisionId) : await api.download(link.fileId);
+    const copy = await api.create(theirCopyName(link.name, who), blob);
+    return { who, ...(latest.headRevisionId ? { revisionId: latest.headRevisionId } : {}), pinned: false, copy };
+  } catch {
+    throw new DrivePreserveError(latest);
+  }
 }
 
 const unsafe = /[\\/:*?"<>|]+/g;

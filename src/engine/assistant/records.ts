@@ -32,10 +32,27 @@ export function labelColumn(prof: TableProfile): ColumnProfile | undefined {
     ?? cols[0];
 }
 
-/** Whether a measure is just the number of rows of its table (an auto-made "Employees" count). */
+/**
+ * Whether a measure is just the number of rows of its table (an auto-made "Employees" count).
+ * A COUNTA / COUNT / DISTINCTCOUNT over one column counts only when that column is filled on every
+ * row; a named count of a column with blanks ("Gift Messages = COUNTA(Orders[Gift_Message])") is its
+ * own number and keeps its blank handling.
+ */
 export function isRowCount(model: Model, id: string): boolean {
   const m = model.measure(id);
-  return !!m && /^\s*=?\s*(COUNTROWS\s*\(\s*'?[^)]*\)|COUNTA?\s*\(\s*'?[^)]*\]\s*\)|DISTINCTCOUNT\s*\(\s*'?[^)]*\]\s*\))\s*$/i.test(m.formula);
+  if (!m) return false;
+  const f = m.formula;
+  if (/^\s*=?\s*COUNTROWS\s*\(\s*'?[^)]*\)\s*$/i.test(f)) return true;
+  const c = /^\s*=?\s*(COUNTA?|DISTINCTCOUNT)\s*\(\s*(?:'([^']+)'|([A-Za-z_][\w ]*?))?\s*\[([^\]]+)\]\s*\)\s*$/i.exec(f);
+  if (!c) return /^\s*=?\s*(COUNTA?|DISTINCTCOUNT)\s*\(\s*'?[^)]*\]\s*\)\s*$/i.test(f);
+  const tname = (c[2] ?? c[3] ?? '').trim();
+  const table = (tname ? model.wb.tables.find(t => t.name.toLowerCase() === tname.toLowerCase()) : undefined) ?? model.table(m.tableId);
+  const ds = table ? model.dataset(table.id) : undefined;
+  const at = ds ? ds.headers.findIndex(h => h.toLowerCase() === c[4].trim().toLowerCase()) : -1;
+  if (!ds || at < 0) return true;
+  const col = ds.cols[at];
+  for (let i = 0; i < ds.rowCount; i++) { const v = col?.[i]; if (v === null || v === undefined || v === '') return false; }
+  return true;
 }
 
 const PERSONISH = /\b(who|whos|whom|whose|someone|somebody|anyone|anybody|person|people|individual|individuals|which\s+one|name\s+of|named)\b/;

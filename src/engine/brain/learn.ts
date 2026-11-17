@@ -306,6 +306,15 @@ const HEADING_KEYS = new Set(['column', 'x', 'series', 'by', 'table', 'from']);
 
 const looksLikeValue = (s: string) => /@|\d{4,}|[^\x20-\x7e]/.test(s) || /\b[a-z]*\d[a-z\d]*-[a-z\d-]+\b/i.test(s);
 
+/** Does every field of `given` (at any depth) also exist in `known`? Extra fields are data the planner never reads. */
+function onlyKnownKeys(given: unknown, known: unknown): boolean {
+  if (given === undefined || given === null || typeof given !== 'object') return true;
+  if (Array.isArray(given)) return Array.isArray(known) && given.length === known.length && given.every((g, i) => onlyKnownKeys(g, known[i]));
+  if (!known || typeof known !== 'object' || Array.isArray(known)) return false;
+  const k = known as Record<string, unknown>;
+  return Object.entries(given as Record<string, unknown>).every(([key, v]) => v === undefined || (key in k && onlyKnownKeys(v, k[key])));
+}
+
 /** Is this text made only of template words, slots ({c1}, {v2}, {f1.total}) and small numbers? */
 export function templateOnly(text: string): boolean {
   for (const raw of text.match(/\{[^}]*\}|[^\s{}]+/g) ?? []) {
@@ -330,7 +339,20 @@ export function templateOnly(text: string): boolean {
 export function shareableEntry(x: unknown): LearnedEntry | null {
   if (!validEntry(x)) return null;
   const e = x;
+  // the id is a short hash of the pattern, nothing else: an email or a name in it is refused
+  if (!/^[a-z0-9]{1,13}$/.test(e.id)) return null;
+  const TYPES = ['number', 'text', 'date', 'bool'];
+  if (!e.slots.every(t => TYPES.includes(t))) return null;
+  if (Array.isArray(e.fixed) && !e.fixed.every(f => f && typeof f.name === 'string' && TYPES.includes(f.type))) return null;
   if (!templateOnly(e.pattern)) return null;
+  // the plan is rebuilt by the planner's own reader: a field it does not know is not shared, and
+  // is refused rather than quietly copied
+  const outline = { tables: [{ name: 'T', columns: [
+    ...e.slots.map((t, i) => ({ name: `{c${i + 1}}`, type: t })),
+    ...(Array.isArray(e.fixed) ? e.fixed.map(f => ({ name: String(f.name), type: f.type })) : []),
+  ] }] };
+  const known = normalizePlan(e.plan, outline).plan;
+  if (!known || !onlyKnownKeys(e.plan, known)) return null;
   if (e.source !== 'gemini' && e.source !== 'seed' && e.source !== 'person') return null;
   const fixed = Array.isArray(e.fixed) ? e.fixed.map(f => ({ name: String(f.name), type: f.type })) : undefined;
   if (fixed?.some(f => looksLikeValue(f.name) || f.name.length > 60)) return null;
@@ -357,7 +379,7 @@ export function shareableEntry(x: unknown): LearnedEntry | null {
     if (!templateOnly(s)) ok = false;
     return s;
   };
-  const plan = clean(e.plan, 'plan') as BrainPlan;
+  const plan = clean(known, 'plan') as BrainPlan;
   if (!ok) return null;
   const out: LearnedEntry = {
     id: e.id, pattern: e.pattern, slots: [...e.slots], plan, ...(fixed?.length ? { fixed } : {}),

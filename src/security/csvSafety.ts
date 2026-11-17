@@ -28,7 +28,7 @@ export function setCsvMode(m: CsvMode) {
 /**
  * What makes a spreadsheet app read a cell as a formula (OWASP's CSV injection list and what
  * apps do in practice):
- * - a leading tab, carriage return or line feed (apps strip them and read what follows);
+ * - a leading tab, carriage return or line feed, also after spaces (apps strip them and read what follows);
  * - = + - @ at the start, also after spaces, no-break or zero-width spaces;
  * - their full-width forms ＝ ＋ － ＠, which Excel in East Asian locales reads as the ASCII ones.
  */
@@ -40,8 +40,10 @@ const NUMBER = /^[+-]?(\d[\d,]*(\.\d+)?|\.\d+)(e[+-]?\d+)?%?$/i;
 
 /** Would a spreadsheet app run this text as a formula? */
 export function isRiskyCsvText(text: string): boolean {
-  if (CONTROL_START.test(text)) return true;
+  // a tab, carriage return or line feed first, or right after leading spaces (" \t=1+1"): apps drop
+  // the spaces and the control character and read what follows
   const t = text.replace(LEAD_SPACE, '');
+  if (CONTROL_START.test(t)) return true;
   if (!TRIGGER.test(t)) return false;
   // only an ASCII + or - can start a plain number or phone number; = @ and full-width signs never do
   if (/^[+-]/.test(t) && (NUMBER.test(t.trimEnd()) || PLAIN.test(t))) return false;
@@ -75,7 +77,7 @@ export function guardCsvSql(col: string, mode: CsvMode = 'protect'): string {
   if (mode === 'raw') return col;
   // the same rules as isRiskyCsvText, in RE2 (DuckDB's regular expressions)
   const lead = `regexp_replace(${col}, '^[ \\x{00A0}\\x{200B}-\\x{200D}\\x{2060}\\x{FEFF}]+', '')`;
-  const control = `regexp_matches(${col}, '^[\\t\\r\\n]')`;
+  const control = `regexp_matches(${lead}, '^[\\t\\r\\n]')`;
   const trigger = `regexp_matches(${lead}, '^[=+\\-@\\x{FF1D}\\x{FF0B}\\x{FF0D}\\x{FF20}]')`;
   const signed = `regexp_matches(${lead}, '^[+-]')`;
   const number = `regexp_matches(rtrim(${lead}), '^[+-]?(\\d[\\d,]*(\\.\\d+)?|\\.\\d+)([eE][+-]?\\d+)?%?$')`;

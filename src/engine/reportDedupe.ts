@@ -91,7 +91,10 @@ const sorted = (xs: string[]) => [...new Set(xs)].sort().join(',');
 export function visualParts(v: Visual, measureOf: MeasureLookup, tableName?: TableNameLookup): { family: string; dims: string[]; values: string[]; filters: string } | null {
   if (NEVER.has(v.type)) return null;
   const values = [...v.values, ...(v.secondary ?? []), ...(v.size ? [v.size] : [])].map(f => valueMeaning(f, measureOf, tableName));
-  const filters = v.filters?.length ? JSON.stringify(v.filters) : '';
+  // a ranking is part of what a chart shows: Top 3, Bottom 3 and all of them are three views of one number
+  // (with no limit, a sort only changes the order the same bars are drawn in)
+  const rank = v.topN ? `|rank:${v.topN}:${v.sort ? `${v.sort.by}-${v.sort.dir}` : ''}` : '';
+  const filters = (v.filters?.length ? JSON.stringify(v.filters) : '') + rank;
   if (v.type === 'slicer') return { family: 'slicer', dims: v.category.map(f => fieldMeaning(f, tableName)), values: [], filters: '' };
   if (NUMBER.has(v.type)) return { family: 'number', dims: [], values, filters };
   if (!values.length && !v.category.length) return null;

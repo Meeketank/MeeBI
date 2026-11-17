@@ -297,7 +297,7 @@ function KeptDialog() {
     <Modal title="Both versions were kept" onClose={dismissKept} width={520} footer={<Btn variant="primary" onClick={dismissKept}>OK</Btn>}>
       <div className="space-y-3 text-sm text-slate-700">
         <p>You and <b>{k.who}</b> changed <b>{k.file}</b> at the same time{k.cells.length ? <> and both changed {k.cells.length === 1 ? 'one cell' : `${k.cells.length} cells`}: <b>{k.cells.slice(0, 8).join(', ')}{k.cells.length > 8 ? '…' : ''}</b></> : ''}. Your values are in the workbook and on Drive.</p>
-        <p>{k.copyName ? <>Their version is saved in your Google Drive as <b>{k.copyName}</b>, and it is also pinned in the file&apos;s version history on Drive.</> : <>Their version is pinned in the file&apos;s version history on Google Drive (open the file in Drive, then File &gt; Version history), so it can be restored.</>} Nothing was lost.</p>
+        <p>{k.copyName ? <>Their version is saved in your Google Drive as <b>{k.copyName}</b>{k.pinned ? <>, and it is also pinned in the file&apos;s version history on Drive</> : <> (pinning it in the file&apos;s version history did not work, so this copy is where it is kept)</>}.</> : <>Their version is pinned in the file&apos;s version history on Google Drive (open the file in Drive, then File &gt; Version history), so it can be restored.</>}</p>
         {k.copyLink && <Btn onClick={() => { window.open(k.copyLink, '_blank', 'noopener'); }}><ExternalLink className="h-4 w-4" />Open their version in Drive</Btn>}
       </div>
     </Modal>
@@ -318,7 +318,7 @@ function ConflictDialog() {
         <div className="grid gap-2">
           <ChoiceBtn onClick={() => { void resolveConflict('copy'); }} title="Save mine as a new file" text="Keeps both: your version becomes a new .meebi file in your Drive, theirs stays as it is." primary />
           <ChoiceBtn onClick={() => { void resolveConflict('reload'); }} title="Load their version" text="Opens the Drive version here. Your unsaved changes are replaced (an earlier copy stays in Version history)." />
-          {canEdit && <ChoiceBtn onClick={() => { void resolveConflict('overwrite'); }} title="Keep mine and overwrite Drive" text="Replaces the Drive file with your version. Their version is pinned in the file's version history on Drive, so it can still be restored." danger />}
+          {canEdit && <ChoiceBtn onClick={() => { void resolveConflict('overwrite'); }} title="Keep mine and overwrite Drive" text="Replaces the Drive file with your version. Their version is kept first (pinned in the file's version history, or saved as a copy); if neither works, nothing is replaced." danger />}
         </div>
       </div>
     </Modal>
