@@ -453,10 +453,11 @@ export async function addVbaProject(xlsx: ArrayBuffer | Uint8Array, vbaBase64: s
 // ── .xls (Excel 97-2003) ──────────────────────────────────────────────────
 
 /** Values, formulas, number formats, merges and column widths as an .xls file (formatting beyond that needs .xlsx). */
-export async function exportXls(wb: Workbook, valueOf: (sheet: Sheet, r: number, c: number) => unknown, formulaOf: (sheet: Sheet, r: number, c: number, raw: string) => string): Promise<Uint8Array> {
+export async function exportXls(wb: Workbook, valueOf: (sheet: Sheet, r: number, c: number) => unknown, formulaOf: (sheet: Sheet, r: number, c: number, raw: string) => string, pause?: () => Promise<void>): Promise<Uint8Array> {
   const XLSX = await import('xlsx');
   const book = XLSX.utils.book_new();
   for (const sheet of wb.sheets) {
+    await pause?.();
     const ws: Record<string, unknown> = {};
     let maxR = 0, maxC = 0;
     // an .xls sheet stops at row 65,536 and column IV
@@ -476,6 +477,20 @@ export async function exportXls(wb: Workbook, valueOf: (sheet: Sheet, r: number,
     ws['!cols'] = Array.from({ length: maxC + 1 }, (_, c) => ({ wpx: sheet.colWidths[c] ?? 80, hidden: !!sheet.hiddenCols[c] }));
     XLSX.utils.book_append_sheet(book, ws as never, sheet.name.slice(0, 31));
   }
-  return new Uint8Array(XLSX.write(book, { type: 'array', bookType: 'biff8' }) as ArrayBuffer);
+  const onPage = () => new Uint8Array(XLSX.write(book, { type: 'array', bookType: 'biff8' }) as ArrayBuffer);
+  if (!pause || typeof Worker === 'undefined') return onPage();
+  // in a worker where the browser allows, so the page keeps working while the file is written
+  let worker: Worker;
+  try { worker = new Worker(new URL('./xlsWorker.ts', import.meta.url), { type: 'module' }); } catch { return onPage(); }
+  try {
+    const got = await new Promise<Uint8Array | null>(resolve => {
+      worker.onmessage = (e: MessageEvent<{ ok: boolean; out?: Uint8Array }>) => resolve(e.data.ok && e.data.out ? e.data.out : null);
+      worker.onerror = ev => { ev.preventDefault(); resolve(null); };
+      worker.postMessage({ book });
+    });
+    return got ?? onPage();
+  } finally {
+    worker.terminate();
+  }
 }
 

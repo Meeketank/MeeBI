@@ -94,3 +94,26 @@ export function readZip(buf: Uint8Array): Map<string, Uint8Array> {
   }
   return out;
 }
+
+/**
+ * The same archive, compressed, built off the page's thread where the browser allows it (fflate
+ * spreads the files over workers), so a 50 MB Power BI model doesn't freeze the page while it packs.
+ * Power BI Desktop writes its own .pbit files compressed like this.
+ */
+export async function makeZipAsync(entries: ZipEntry[], level: 0 | 6 = 6): Promise<Uint8Array<ArrayBuffer>> {
+  const { zip, zipSync } = await import('fflate');
+  const enc = new TextEncoder();
+  const files: Record<string, [Uint8Array, { level: 0 | 6 }]> = {};
+  for (const e of entries) {
+    const data = typeof e.data === 'string' ? enc.encode(e.data) : e.data;
+    // already-compressed or tiny files gain nothing from deflate
+    files[e.path.replace(/\\/g, '/')] = [data, { level: data.length < 64 ? 0 : level }];
+  }
+  const done = (u: Uint8Array) => u as Uint8Array<ArrayBuffer>;
+  if (typeof Worker === 'undefined') return done(zipSync(files));
+  try {
+    return done(await new Promise<Uint8Array>((resolve, reject) => zip(files, (err, out) => (err ? reject(err) : resolve(out)))));
+  } catch {
+    return done(zipSync(files));
+  }
+}

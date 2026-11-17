@@ -119,6 +119,8 @@ function excelStyle(st: CellStyle | undefined) {
 const DV_OPS_OUT: Record<string, string> = { between: 'between', notBetween: 'notBetween', eq: 'equal', neq: 'notEqual', gt: 'greaterThan', lt: 'lessThan', gte: 'greaterThanOrEqual', lte: 'lessThanOrEqual' };
 
 export interface ExportOptions {
+  /** gives the page a turn between slices of a big sheet */
+  pause?: () => Promise<void>;
   /** PNG data URL for a sheet chart, used only with chartsAsPictures */
   chartImage?: (chart: SheetChart) => string | null;
   /** charts go in as pictures instead of real Excel charts */
@@ -203,6 +205,8 @@ export async function exportXlsx(wb: Workbook, engine: CalcEngine, opts: ExportO
     }
     const lastRow = Math.min(XL_ROWS, Math.max(ext.rows, ...keys(sheet.rowLevels), ...keys(sheet.hiddenRows), ...keys(sheet.rowHeights)));
     for (let r = 0; r < lastRow; r++) {
+      // a turn for the page every couple of thousand rows, so a big sheet doesn't freeze the tab
+      if (opts.pause && r % 2000 === 1999) await opts.pause();
       const src = sheet.rows[r];
       const hasHeight = sheet.rowHeights[r] !== undefined;
       const level = sheet.rowLevels?.[r];
@@ -444,12 +448,31 @@ function pixelToAnchor(sheet: Sheet, x: number, y: number): { col: number; row: 
  * cells were guarded against formula injection (see security/csvSafety.ts).
  */
 export function exportCsvReport(sheet: Sheet, engine: CalcEngine, mode: CsvMode = csvMode(), opts: { includeHidden?: boolean } = {}): { csv: string; guarded: number; skipped: number } {
+  const job = csvJob(sheet, engine, mode, opts);
+  let r = job.next();
+  while (!r.done) r = job.next();
+  return { ...r.value, csv: r.value.parts.join('\r\n') };
+}
+
+/**
+ * The same CSV a slice of rows at a time, with a pause for the page between slices (a 500,000-row
+ * sheet took the tab for 8 seconds in one go). The text comes back in pieces, ready for a Blob.
+ */
+export async function exportCsvReportAsync(sheet: Sheet, engine: CalcEngine, pause: () => Promise<void>, mode: CsvMode = csvMode(), opts: { includeHidden?: boolean } = {}): Promise<{ parts: string[]; guarded: number; skipped: number }> {
+  const job = csvJob(sheet, engine, mode, opts);
+  let r = job.next();
+  while (!r.done) { await pause(); r = job.next(); }
+  return r.value;
+}
+
+function* csvJob(sheet: Sheet, engine: CalcEngine, mode: CsvMode, opts: { includeHidden?: boolean }): Generator<void, { parts: string[]; guarded: number; skipped: number }> {
   const ext = usedExtent(sheet);
   if (ext.rows * ext.cols > CSV_MAX_CELLS) {
     throw new Error(`${sheet.name} spreads over ${ext.rows.toLocaleString('en-US')} rows by ${ext.cols.toLocaleString('en-US')} columns, too many for one CSV grid. Move the far cells closer, or save as .meebi to keep them all.`);
   }
-  const rows: string[][] = [];
-  let guarded = 0, skipped = 0;
+  const parts: string[] = [];
+  let rows: string[][] = [];
+  let guarded = 0, skipped = 0, cells = 0;
   // what the sheet shows: rows hidden by hand or by a filter stay out, as Excel's "visible cells only"
   const filtered = opts.includeHidden ? new Set<number>() : engine.filteredRows(sheet);
   for (let r = 0; r < ext.rows; r++) {
@@ -467,8 +490,11 @@ export function exportCsvReport(sheet: Sheet, engine: CalcEngine, mode: CsvMode 
       }
     }
     rows.push(row);
+    cells += ext.cols;
+    if (cells >= 200_000) { parts.push(toCsv(rows)); rows = []; cells = 0; yield; }
   }
-  return { csv: toCsv(rows), guarded, skipped };
+  if (rows.length || !parts.length) parts.push(toCsv(rows));
+  return { parts, guarded, skipped };
 }
 
 /** CSV of the used range with displayed values (dates as ISO, numbers raw), guarded as set. */
