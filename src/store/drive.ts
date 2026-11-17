@@ -17,7 +17,7 @@ import { useStore } from './store';
 import { googleAuth, GoogleAuthError } from '../cloud/google/auth';
 import { createDriveApi, DriveApiError, type DriveFileMeta, type DrivePermission } from '../cloud/google/driveApi';
 import { pickWorkbook, PickerError } from '../cloud/google/picker';
-import { saveBack, linkFromMeta, remoteChanged, DriveConflictError, driveFileName, conflictCopyName, theirCopyName, presenceKey, presenceValue, activePeople, VIEW_ONLY, type DriveLink, type Collaborator, type PresenceSelection, type SaveOverlap } from '../cloud/google/sync';
+import { saveBack, checkSave, linkFromMeta, remoteChanged, DriveConflictError, driveFileName, conflictCopyName, theirCopyName, presenceKey, presenceValue, activePeople, VIEW_ONLY, type DriveLink, type Collaborator, type PresenceSelection, type SaveOverlap, type PendingSave } from '../cloud/google/sync';
 import { mergeWorkbooks, type MergeConflict } from '../cloud/google/merge';
 import { normRange } from '../engine/address';
 import { driveAvailable } from '../cloud/google/config';
@@ -66,11 +66,17 @@ export interface DriveState {
    * history, so nothing is lost. Shown until dismissed.
    */
   kept?: KeptVersion;
+  /**
+   * Saves already uploaded whose check is not finished: MeeBI has not yet confirmed that no other
+   * save landed in between (or that one which did is pinned and recovered). While any is here the
+   * app says "Checking Drive save", never "Saved to Drive". Kept on this device across reloads.
+   */
+  verifying: PendingSave[];
 }
 
 export interface KeptVersion { file: string; who: string; cells: string[]; copyName?: string; copyLink?: string; revisionId?: string }
 
-export const useDrive = create<DriveState>(() => ({ status: 'off', busy: null, liveSync: true, others: [], collabOpen: false }));
+export const useDrive = create<DriveState>(() => ({ status: 'off', busy: null, liveSync: true, others: [], collabOpen: false, verifying: [] }));
 
 const api = createDriveApi(() => googleAuth.token());
 const set = (p: Partial<DriveState>) => useDrive.setState(p);
@@ -81,6 +87,77 @@ const app = () => useStore.getState();
 /** The workbook as it was when it last matched the Drive file; any other object means unsaved edits. */
 let syncedWb: Workbook | null = null;
 export const hasUnsyncedEdits = () => { const l = get().link; return !!l && app().wb.id === l.wbId && app().wb !== syncedWb; };
+
+// ── saves still being checked (kept across reloads) ──────────────────────────
+
+const PENDING_KEY = 'meebi.drivePendingSaves';
+function readPending(): PendingSave[] {
+  try { const v = JSON.parse(localStorage.getItem(PENDING_KEY) ?? '[]'); return Array.isArray(v) ? v.filter(x => x && typeof x.fileId === 'string' && typeof x.ourRev === 'string') : []; } catch { return []; }
+}
+function writePending(list: PendingSave[]) {
+  useDrive.setState({ verifying: list });
+  try { localStorage.setItem(PENDING_KEY, JSON.stringify(list)); } catch { /* storage blocked: kept for this visit */ }
+}
+// saves left unchecked before a reload
+useDrive.setState({ verifying: readPending() });
+function addPending(p: PendingSave) {
+  const list = get().verifying.filter(x => !(x.fileId === p.fileId && x.ourRev === p.ourRev));
+  writePending([...list, p]);
+  scheduleVerify(0);
+}
+function dropPending(p: PendingSave) { writePending(get().verifying.filter(x => !(x.fileId === p.fileId && x.ourRev === p.ourRev))); }
+/** The linked file has a save whose check is not finished. */
+export const saveUnverified = (fileId?: string) => !!fileId && get().verifying.some(p => p.fileId === fileId);
+
+/** Waits between checks of a pending save: soon at first, then less often (never stops while the file is open). */
+const VERIFY_BACKOFF_MS = [2_000, 5_000, 15_000, 30_000, 60_000, 120_000, 300_000];
+let verifyTimer: ReturnType<typeof setTimeout> | undefined;
+let verifyTries = 0;
+function scheduleVerify(delay?: number) {
+  clearTimeout(verifyTimer);
+  if (!get().verifying.length) { verifyTries = 0; return; }
+  const ms = delay ?? VERIFY_BACKOFF_MS[Math.min(verifyTries, VERIFY_BACKOFF_MS.length - 1)];
+  verifyTimer = setTimeout(() => { void verifyPendingSaves(); }, ms);
+}
+
+/**
+ * Finish the check of every save still pending for the linked file: confirm nobody else's save was
+ * replaced, or pin and recover the one that was (their version kept as its own Drive file). A
+ * check that still can't be completed (Drive's list is behind, errors, a pin or a download that
+ * fails) stays pending and is tried again later; a reload picks it up from this device's storage.
+ * Returns how many are still pending.
+ */
+export async function verifyPendingSaves(): Promise<number> {
+  const l = get().link;
+  const mine = l ? get().verifying.filter(p => p.fileId === l.fileId) : [];
+  if (!l || !mine.length) return get().verifying.length;
+  if (get().status !== 'connected' && !(await ensureConnected().catch(() => false))) { verifyTries++; scheduleVerify(); return get().verifying.length; }
+  for (const p of mine) {
+    let c;
+    try { c = await checkSave(api, p.fileId, p.baseRev, p.ourRev); }
+    catch (e) { addReason(p, `Google Drive didn't answer the check (${e instanceof Error ? e.message : String(e)})`); continue; }
+    if (c.state === 'unverified') { addReason(p, c.reason); continue; }
+    if (c.state === 'clear') { dropPending(p); continue; }
+    if (!c.pinned) { addReason({ ...p, overlap: c.overlap }, "the other person's version couldn't be pinned on Google Drive yet"); continue; }
+    // pinned: their version is safe in Drive's history; keep it as its own file so it is easy to find
+    try {
+      const blob = await api.downloadRevision(p.fileId, c.overlap.revisionId);
+      const copy = await api.create(theirCopyName(l.name, c.overlap.who), blob);
+      upsertFile(copy);
+      set({ kept: { file: l.name, who: c.overlap.who, cells: [], revisionId: c.overlap.revisionId, copyName: copy.name, copyLink: copy.webViewLink } });
+      app().toast(`${c.overlap.who} saved "${l.name}" at the same moment as you. Their version is saved in your Drive as "${copy.name}" and pinned in the file's version history, so nothing is lost.`, 'info', undefined, 20_000);
+      dropPending(p);
+    } catch (e) {
+      addReason({ ...p, overlap: c.overlap }, `the other person's version couldn't be downloaded yet (${e instanceof Error ? e.message : String(e)})`);
+    }
+  }
+  const left = get().verifying.filter(p => p.fileId === l.fileId).length;
+  if (left) { verifyTries++; scheduleVerify(); } else verifyTries = 0;
+  return left;
+}
+function addReason(p: PendingSave, reason: string) {
+  writePending(get().verifying.map(x => (x.fileId === p.fileId && x.ourRev === p.ourRev ? { ...x, ...p, reason } : x)));
+}
 
 // ── remembered links (file id and name only) ─────────────────────────────────
 
@@ -349,8 +426,21 @@ export async function saveToDrive(opts: { force?: boolean; quiet?: boolean } = {
     set({ link, conflict: undefined, lastSyncAt: Date.now() });
     rememberLink(link);
     upsertFile(meta);
+    // the check after the upload could not be completed: the save stays "being checked" (here and
+    // after a reload) until it is, and the person is not told it is saved
+    if (meta.pending) addPending(meta.pending);
     // someone else's save landed between the check and this upload: bring it back in
-    if (meta.overlap) { again = await recoverOverlap(link, baseWb, wbAtSave, meta.overlap); return true; }
+    if (meta.overlap) {
+      const r = await recoverOverlap(link, baseWb, wbAtSave, meta.overlap);
+      again = r === 'merged';
+      // their version could not be read or kept: the save is not done until it is
+      if (r === 'failed' && !meta.pending) addPending({ fileId: link.fileId, ...(l.headRevisionId ? { baseRev: l.headRevisionId } : {}), ourRev: meta.headRevisionId ?? '', reason: "the other person's version couldn't be downloaded yet", at: Date.now(), overlap: meta.overlap });
+      return true;
+    }
+    if (!meta.verified) {
+      if (!opts.quiet) app().toast(`Uploaded "${meta.name}" to Google Drive. MeeBI is still checking that nobody else saved at the same moment, and will tell you if they did.`, 'info', undefined, 9000);
+      return true;
+    }
     if (!opts.quiet) app().toast(`Saved to Google Drive as "${meta.name}".`, 'success');
     return true;
   } catch (e) {
@@ -378,8 +468,8 @@ const whoChanged = (m: DriveFileMeta) => (m.lastModifiedBy?.me ? 'you, in anothe
  * Drive file next to it, so it can be opened and compared. Best effort on each step; the person is
  * told which cells were affected and where the copy is.
  */
-async function keepTheirs(l: DriveLink, blob: Blob, revisionId: string | undefined, who: string, conflicts: MergeConflict[]): Promise<void> {
-  if (revisionId) await api.keepRevision(l.fileId, revisionId).catch(() => undefined);
+async function keepTheirs(l: DriveLink, blob: Blob, revisionId: string | undefined, who: string, conflicts: MergeConflict[]): Promise<boolean> {
+  const pinned = revisionId ? await api.keepRevision(l.fileId, revisionId).then(() => true, () => false) : false;
   const copyName = theirCopyName(l.name, who);
   const copy = await api.create(copyName, blob).catch(() => null);
   const cells = [...new Set(conflicts.map(c => `${c.sheet}!${c.cell}`))];
@@ -389,6 +479,8 @@ async function keepTheirs(l: DriveLink, blob: Blob, revisionId: string | undefin
   const where = copy ? `Their version is saved in your Drive as "${copy.name}"` : 'Their version is kept in the file\'s version history on Drive (File > Version history in Drive)';
   const list = cells.length ? ` (${cells.slice(0, 5).join(', ')}${cells.length > 5 ? ` and ${cells.length - 5} more` : ''})` : '';
   app().toast(`You and ${who} changed the same cells${list}. Your values are in the workbook. ${where}, so nothing is lost.`, 'info', copy?.webViewLink ? { label: 'Open their version', run: () => { window.open(copy.webViewLink, '_blank', 'noopener'); } } : undefined, 20_000);
+  // kept means a copy exists, or at least the version is pinned in the file's history
+  return !!copy || pinned;
 }
 
 /**
@@ -398,20 +490,20 @@ async function keepTheirs(l: DriveLink, blob: Blob, revisionId: string | undefin
  * copy's value, and their version is kept as a copy. When their version can't be read here (an
  * encrypted file without its password), it is kept as a copy as it is.
  */
-async function recoverOverlap(l: DriveLink, baseWb: Workbook | null, wbAtSave: Workbook, o: SaveOverlap): Promise<boolean> {
+async function recoverOverlap(l: DriveLink, baseWb: Workbook | null, wbAtSave: Workbook, o: SaveOverlap): Promise<'merged' | 'kept' | 'failed'> {
   let blob: Blob;
   try { blob = await api.downloadRevision(l.fileId, o.revisionId); }
   catch {
-    set({ kept: { file: l.name, who: o.who, cells: [], revisionId: o.revisionId } });
-    app().toast(`${o.who} saved "${l.name}" at the same moment. Their version is pinned in the file's version history on Google Drive, so it can be restored from there.`, 'info', undefined, 20_000);
-    return false;
+    // not recovered yet: the save stays "being checked" and the download is tried again later
+    app().toast(`${o.who} saved "${l.name}" at the same moment. MeeBI couldn't fetch their version yet and will keep trying; until then it stays in the file's version history on Google Drive.`, 'info', undefined, 20_000);
+    return 'failed';
   }
   const password = l.encrypted ? filePassword(l.wbId) : undefined;
   let theirs: Workbook | null = null;
   if (baseWb && (!l.encrypted || password)) {
     try { const { workbookFromFile } = await import('../io/persist'); theirs = (await workbookFromFile(blob, password)).wb; } catch { theirs = null; }
   }
-  if (!theirs || !baseWb || app().wb.id !== l.wbId) { await keepTheirs(l, blob, o.revisionId, o.who, []); return false; }
+  if (!theirs || !baseWb || app().wb.id !== l.wbId) return (await keepTheirs(l, blob, o.revisionId, o.who, [])) ? 'kept' : 'failed';
   const conflicts: MergeConflict[] = [];
   const merged = mergeWorkbooks(baseWb, wbAtSave, theirs, conflicts);
   // edits typed while the upload ran go on top
@@ -421,8 +513,8 @@ async function recoverOverlap(l: DriveLink, baseWb: Workbook | null, wbAtSave: W
   try { app().applyRemote({ ...next, id: l.wbId }); } finally { applyingRemote = false; }
   syncedWb = wbAtSave;
   if (conflicts.length) await keepTheirs(l, blob, o.revisionId, o.who, conflicts);
-  else app().toast(`${o.who} saved "${l.name}" at the same moment. Their changes were merged in and saved with yours.`, 'info', undefined, 9000);
-  return true;
+  else app().toast(`${o.who} saved "${l.name}" at the same moment. Their changes were merged in and are being saved with yours.`, 'info', undefined, 9000);
+  return 'merged';
 }
 
 export function dismissKept() { set({ kept: undefined }); }
@@ -434,7 +526,8 @@ export function dismissKept() { set({ kept: undefined }); }
 export function adoptDriveFile(meta: DriveFileMeta): void {
   const link = linkFromMeta(meta, app().wb.id);
   syncedWb = app().wb;
-  set({ status: 'connected', link, conflict: undefined, lastSyncAt: Date.now() });
+  set({ status: 'connected', link, conflict: undefined, lastSyncAt: Date.now(), verifying: readPending() });
+  if (saveUnverified(meta.id)) void verifyPendingSaves();
 }
 
 /**
@@ -755,6 +848,8 @@ async function relinkOpenWorkbook(): Promise<void> {
     // with no edits since the last sync, this copy is what was last on Drive
     syncedWb = saved.dirty ? null : app().wb;
     set({ link: { ...linkFromMeta(meta, s.wb.id), headRevisionId: saved.headRevisionId, md5Checksum: saved.md5Checksum, version: saved.version }, reconnecting: false, revoked: undefined });
+    // a save made before the reload whose check was not finished is checked now
+    if (saveUnverified(meta.id)) void verifyPendingSaves();
     if (remoteChanged(saved, meta)) {
       if (saved.dirty) set({ conflict: { latest: meta } });
       else { set({ busy: 'checking' }); try { if (!(await pullQuietly(meta))) set({ conflict: { latest: meta } }); } finally { set({ busy: null }); } }

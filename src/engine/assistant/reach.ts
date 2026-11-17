@@ -32,7 +32,11 @@ export function reachPlan(p: Plan, model: Model): Reach {
     if (!br) return v;
     const link = br.meet === table ? model.wb.relationships.find(r => r.active && r.fromTable === br.table && r.toTable === table) : undefined;
     const prof = mainProfile(model, table);
-    const counts = (m && isRowCount(model, v.measure!)) || (v.agg === 'count' && !!v.column) || (v.agg === 'countDistinct' && !!v.column && (prof?.idCol?.name === v.column || squash(link?.toColumn ?? '') === squash(v.column)));
+    // only a count of the rows themselves (a row count, or a count of the key the lines name) moves
+    // to the different keys on the lines; a count of another column ("count gift messages") keeps its
+    // column and its blank handling, and is worked out through the lines as it is
+    const keyCol = !!v.column && (prof?.idCol?.name === v.column || squash(link?.toColumn ?? '') === squash(v.column) || prof?.countCol?.name === v.column);
+    const counts = (m && isRowCount(model, v.measure!)) || ((v.agg === 'count' || v.agg === 'countDistinct') && keyCol);
     if (counts && link) {
       note = `${nm(table)} and ${others.map(nm).join(' and ')} are linked through ${nm(br.table)}, so I counted the different ${link.fromColumn} values there (one ${link.fromColumn} can be under more than one group).`;
       overlaps = true;

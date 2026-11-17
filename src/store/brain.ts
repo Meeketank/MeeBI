@@ -11,7 +11,7 @@ import type { FieldRef, Value, VisualFilter } from '../engine/types';
 import { isError } from '../engine/types';
 import { dateToSerial } from '../engine/values';
 import { normalizePlan, describeStep, trimSchema, columnFinder, type BrainPlan, type BrainSchema, type PlanChart, type SchemaColumn } from '../engine/brain/plan';
-import { lookup, mergeEntries, similarEntries, toEntry, validEntry, type Corpus, type LearnedEntry } from '../engine/brain/learn';
+import { lookup, mergeEntries, similarEntries, toEntry, validEntry, shareableEntry, sharedLearningOn, type Corpus, type LearnedEntry } from '../engine/brain/learn';
 import { fillAnswer, type FigureResult } from '../engine/brain/fill';
 import type { PlanFigure } from '../engine/brain/plan';
 import { offlineReady, offlinePlan } from './offlineAi';
@@ -51,14 +51,15 @@ let remote: LearnedEntry[] = [];
 let remoteAsked = false;
 /** Entries everyone has taught (the open learning pull request), fetched once a visit. */
 async function fetchShared(): Promise<void> {
-  // nothing is asked of MeeBI's server while online Ask is off (Trust & security)
-  if (remoteAsked || !online() || !assistAllowed()) return;
+  // nothing is asked of MeeBI's server while online Ask is off (Trust & security), or while shared
+  // learning is off for this build (it is, until the release turns it on)
+  if (remoteAsked || !online() || !assistAllowed() || !sharingOn()) return;
   remoteAsked = true;
   try {
     const res = await fetch('/api/learn', { signal: AbortSignal.timeout(4000) });
     if (!res.ok || !(res.headers.get('content-type') ?? '').includes('json')) return;
     const j = await res.json() as Partial<Corpus>;
-    remote = (j.entries ?? []).filter(validEntry);
+    remote = (j.entries ?? []).map(shareableEntry).filter((e): e is LearnedEntry => !!e);
   } catch { /* offline or no server: the bundled file still answers */ }
 }
 
@@ -73,10 +74,19 @@ export function remember(request: string, plan: BrainPlan, schema: BrainSchema, 
   try { e = toEntry(request, plan, schema, source); } catch { return null; }
   if (!validEntry(e)) return null;
   writeJson(LOCAL, mergeEntries(readJson<LearnedEntry[]>(LOCAL, []), [e], 500));
-  // the pattern and plan (headings and the request's own words, no data) go to the shared learning file
-  writeJson(QUEUE, mergeEntries(readJson<LearnedEntry[]>(QUEUE, []), [e], 200));
-  void flushQueue();
+  // only a record made of approved template fields (slots for every value typed) may be shared,
+  // and only when shared learning is on for this build
+  const shared = sharingOn() ? shareableEntry(e) : null;
+  if (shared) {
+    writeJson(QUEUE, mergeEntries(readJson<LearnedEntry[]>(QUEUE, []), [shared], 200));
+    void flushQueue();
+  }
   return e;
+}
+
+/** Shared learning: off unless this build was made with VITE_SHARED_LEARNING=on. */
+export function sharingOn(): boolean {
+  try { return sharedLearningOn(import.meta.env as Record<string, unknown>); } catch { return false; }
 }
 
 // ── reworded questions ──────────────────────────────────────────────────────
@@ -113,8 +123,10 @@ export function forget(id: string) {
 let flushing = false;
 /** Send what was learned here to the shared learning pull request, in the background. Kept and tried again later on failure. */
 export async function flushQueue(): Promise<number> {
-  if (flushing || !online() || !assistAllowed()) return 0;
-  const q = readJson<LearnedEntry[]>(QUEUE, []);
+  if (flushing || !online() || !assistAllowed() || !sharingOn()) return 0;
+  // checked again as it leaves: a record queued by an older version is sent only if it is clean now
+  const q = readJson<LearnedEntry[]>(QUEUE, []).map(shareableEntry).filter((e): e is LearnedEntry => !!e);
+  writeJson(QUEUE, q);
   if (!q.length) return 0;
   flushing = true;
   try {

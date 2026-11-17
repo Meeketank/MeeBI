@@ -16,6 +16,10 @@ export function createFakeDrive() {
   /** Runs once, just before the next upload by `user` is applied (another save "at the same moment"). */
   const beforeUpload = new Map<string, () => void>();
   const log: { user: string; method: string; url: string }[] = [];
+  /** Revisions Drive's version list does not show yet (a list that lags behind the uploads). */
+  const hiddenRevisions = new Set<string>();
+  /** Answers a call instead of the simulated Drive when it returns a response (errors, failures). */
+  const intercept: ((user: string, method: string, path: string, search: string) => Response | undefined)[] = [];
 
   const head = (f: FakeFile) => f.revisions[f.revisions.length - 1];
   const md5 = (b: Uint8Array) => { let h = 0; for (const x of b) h = (Math.imul(h, 31) + x) | 0; return (h >>> 0).toString(16); };
@@ -47,6 +51,7 @@ export function createFakeDrive() {
       const method = init.method ?? 'GET';
       const url = new URL(input);
       log.push({ user, method, url: url.pathname + url.search });
+      for (const i of intercept) { const r = i(user, method, url.pathname, url.search); if (r) return r; }
       const path = url.pathname;
       if (path.endsWith('/oauth2/v3/userinfo')) return json({ email: `${user.toLowerCase()}@example.com`, name: user });
       if (method === 'POST' && path === '/upload/drive/v3/files') {
@@ -65,7 +70,7 @@ export function createFakeDrive() {
       if (!m || !f || (f.roles[user] ?? 'none') === 'none') return err(404, 'notFound', 'File not found');
       const [, , revId] = m;
       const isRevs = path.includes('/revisions');
-      if (isRevs && !revId) return json({ revisions: f.revisions.map(r => ({ id: r.id, modifiedTime: r.modifiedTime, keepForever: r.keepForever, lastModifyingUser: { displayName: r.user, emailAddress: `${r.user.toLowerCase()}@example.com`, me: r.user === user } })) });
+      if (isRevs && !revId) return json({ revisions: f.revisions.filter(r => !hiddenRevisions.has(r.id)).map(r => ({ id: r.id, modifiedTime: r.modifiedTime, keepForever: r.keepForever, lastModifyingUser: { displayName: r.user, emailAddress: `${r.user.toLowerCase()}@example.com`, me: r.user === user } })) });
       if (isRevs && revId) {
         const r = f.revisions.find(x => x.id === revId);
         if (!r) return err(404, 'notFound', 'Revision not found');
@@ -91,5 +96,5 @@ export function createFakeDrive() {
     };
   }
 
-  return { files, addFile, write, fetchFor, beforeUpload, log, head };
+  return { files, addFile, write, fetchFor, beforeUpload, log, head, hiddenRevisions, intercept, err };
 }

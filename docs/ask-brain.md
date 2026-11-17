@@ -47,6 +47,8 @@ Over time this file becomes the training set for a model of your own: every entr
 | --- | --- | --- |
 | `GEMINI_API_KEY` | `/api/plan`, `/api/understand` | Server only. Never put it in client code or commit it. |
 | `GEMINI_MODEL` | optional | Tried first, before `gemini-flash-latest`, `gemini-flash-lite-latest`, `gemini-2.5-flash`, `gemini-2.5-flash-lite`. A busy, retired or used-up model moves on to the next. |
+| `LEARN_SHARING` | `/api/learn` | Must be `on` for the server to store or serve any shared learning. **Off by default** (QA hold): without it, GET returns no entries and POST stores nothing. Even when on, only records made of approved template fields (template words and `{cN}`/`{vN}` slots; see `shareableEntry` in `src/engine/brain/learn.ts`) are stored or served; a record still holding an email, a name or an account number is dropped. |
+| `VITE_SHARED_LEARNING` | build | Must be `on` at build time for the app to fetch or send shared learning. Off by default; Ask still learns on each device. |
 | `LEARN_GITHUB_TOKEN` | `/api/learn` | Fine-grained token for the repository with **Contents: read and write** and **Pull requests: read and write**. Without it, nothing is shared, and Ask still learns on each device. |
 | `LEARN_GITHUB_REPO` | optional | Default `Meeketank/MeeBI`. |
 | `LEARN_BRANCH` / `LEARN_BASE` | optional | Defaults `learning/ask-corpus` and `main`. |

@@ -7,10 +7,15 @@
 // Set up: LEARN_GITHUB_TOKEN (a fine-grained token with Contents and Pull requests read and write
 // on the repository). Optional: LEARN_GITHUB_REPO (default Meeketank/MeeBI), LEARN_BRANCH
 // (default learning/ask-corpus), LEARN_BASE (default main). Without a token nothing is sent.
+//
+// Shared learning is OFF unless LEARN_SHARING=on is also set: until then GET serves nothing and POST
+// stores nothing. When it is on, only records made of approved template fields are stored or served
+// (see shareableEntry): a record that still holds a typed value (an email, a name, an account
+// number) is dropped here even if a device sent it.
 
 import { quotaCheck, QUOTA_UNAVAILABLE } from './understand';
 import { sameSite, clientIp } from './plan';
-import { mergeEntries, validEntry, type Corpus, type LearnedEntry } from '../src/engine/brain/learn';
+import { mergeEntries, shareableEntry, type Corpus, type LearnedEntry } from '../src/engine/brain/learn';
 
 export const config = { runtime: 'edge' };
 
@@ -19,10 +24,16 @@ type Env = Record<string, string | undefined>;
 const envOf = (): Env => (globalThis as { process?: { env?: Env } }).process?.env ?? {};
 const json = (body: unknown, status = 200, cache = 'no-store') => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', 'cache-control': cache } });
 
+/** Shared learning must be switched on in so many words, on top of the GitHub token. */
+export function sharingEnabled(env: Env): boolean { return (env.LEARN_SHARING ?? '').toLowerCase() === 'on'; }
+
+/** The records that may be stored or served, cleaned to their approved fields. */
+export function shareable(xs: unknown[]): LearnedEntry[] { return xs.map(shareableEntry).filter((e): e is LearnedEntry => !!e); }
+
 export interface GitHubSetup { token: string; repo: string; branch: string; base: string }
 export function setupOf(env: Env): GitHubSetup | null {
   const token = env.LEARN_GITHUB_TOKEN;
-  if (!token) return null;
+  if (!token || !sharingEnabled(env)) return null;
   return { token, repo: env.LEARN_GITHUB_REPO || 'Meeketank/MeeBI', branch: env.LEARN_BRANCH || 'learning/ask-corpus', base: env.LEARN_BASE || 'main' };
 }
 
@@ -115,7 +126,7 @@ export default async function handler(req: Request): Promise<Response> {
       const gh = github(g);
       const ref = (await gh.branchSha(g.branch)) ? g.branch : g.base;
       const { corpus } = await gh.readFile(ref);
-      cached = { at: Date.now(), entries: corpus.entries.filter(validEntry) };
+      cached = { at: Date.now(), entries: shareable(corpus.entries) };
       return json({ version: 1, entries: cached.entries }, 200, 'public, max-age=60, s-maxage=300');
     } catch { return json({ version: 1, entries: [] }, 200, 'no-store'); }
   }
@@ -127,9 +138,9 @@ export default async function handler(req: Request): Promise<Response> {
   if (verdict === 'limited') return json({ accepted: [], error: 'slow down' }, 429);
   let body: { entries?: unknown };
   try { body = await req.json(); } catch { return json({ error: 'bad request' }, 400); }
-  const entries = (Array.isArray(body.entries) ? body.entries : []).slice(0, 20).filter(validEntry);
+  if (!g) return json({ accepted: [], error: 'shared learning is off on this server' });
+  const entries = shareable((Array.isArray(body.entries) ? body.entries : []).slice(0, 20));
   if (!entries.length) return json({ accepted: [] });
-  if (!g) return json({ accepted: [], error: 'sharing is not set up on this server (LEARN_GITHUB_TOKEN is missing)' });
   try {
     const out = await contribute(g, entries);
     cached = null;

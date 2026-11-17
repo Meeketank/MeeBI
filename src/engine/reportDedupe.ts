@@ -3,9 +3,11 @@
 // regional page and once more on the consolidated page, and "Order_Items: Gross value by
 // Delay_Band" next to "Orders: Gross value by Delay_Band" (the same number, summed from another
 // table). This works out what a visual MEANS, not how it is drawn: which number (the measure,
-// read from its formula, so "Total Gross_Item_Value_INR" and "Total Gross_Item_Value_INR 2" are
-// one number) split by which fields. Two visuals that mean the same thing are one visual, whatever
-// chart type, title or table they came from.
+// read from its formula and the table it reads, so "Total Amount" and "Total Amount 2" over the
+// same table are one number) split by which fields of which table. Two visuals that mean the same
+// thing are one visual, whatever chart type or title they have. The source table is part of the
+// meaning: Amount on Actuals and Amount on Budget, or Region on billing and shipping addresses,
+// are different charts even when the column names match.
 //
 // Rules, per kind of visual:
 // - charts and tables: shown once in the whole report (the first page to show one keeps it);
@@ -52,45 +54,56 @@ export function formulaTables(formula: string): string {
 
 /** Turns a value field into the number it stands for. */
 export type MeasureLookup = (id: string) => Pick<Measure, 'name' | 'formula'> | undefined;
+/** A table's name from its id, so a column's table and a formula's table compare alike ("Orders"). */
+export type TableNameLookup = (id: string) => string | undefined;
 
-function valueMeaning(f: FieldRef, measureOf: MeasureLookup): string {
+const tableKey = (id: string | undefined, tableName?: TableNameLookup) => ((id && tableName?.(id)) || id || '').toLowerCase();
+
+/**
+ * Which number a value field gives: what is worked out (sum, count…) of which column, AND the
+ * table it comes from. "Amount" on Actuals and "Amount" on Budget are two numbers; so are a gross
+ * value summed on Orders and on Order_Items. Two measures with different names but the same
+ * formula over the same table are one number.
+ */
+function valueMeaning(f: FieldRef, measureOf: MeasureLookup, tableName?: TableNameLookup): string {
   let base: string;
   if (f.measure) {
     const m = measureOf(f.measure);
-    base = m ? measureMeaning(m) : `m ${f.measure}`;
+    base = m ? `${measureMeaning(m)} @${formulaTables(m.formula)}` : `m ${f.measure}`;
   } else if (f.column) {
     const agg = f.agg ?? 'sum';
-    base = agg === 'count' || agg === 'countDistinct' ? `${agg} ${norm(f.column)} @${f.table ?? ''}` : `${agg} ${norm(f.column)}`;
+    base = `${agg} ${norm(f.column)} @${tableKey(f.table, tableName)}`;
   } else base = '?';
   // a running total or a % of total of the same number is another view of it
   const extra = [f.calc?.kind, f.showAs?.kind, f.calcItem].filter(Boolean).join('/');
   return extra ? `${base} [${extra}]` : base;
 }
 
-function fieldMeaning(f: FieldRef): string {
+/** A grouping field, with its table: Region on Billing_Address and Region on Shipping_Address split by different places. */
+function fieldMeaning(f: FieldRef, tableName?: TableNameLookup): string {
   const name = f.column ?? f.measure ?? f.param ?? '';
-  return `${norm(name)}${f.dateLevel ? `|${f.dateLevel}` : ''}`;
+  return `${norm(name)}${f.table && f.column ? `@${tableKey(f.table, tableName)}` : ''}${f.dateLevel ? `|${f.dateLevel}` : ''}`;
 }
 
 const sorted = (xs: string[]) => [...new Set(xs)].sort().join(',');
 
 /** What a visual means (see the notes at the top), with the parts it is made of. */
-export function visualParts(v: Visual, measureOf: MeasureLookup): { family: string; dims: string[]; values: string[]; filters: string } | null {
+export function visualParts(v: Visual, measureOf: MeasureLookup, tableName?: TableNameLookup): { family: string; dims: string[]; values: string[]; filters: string } | null {
   if (NEVER.has(v.type)) return null;
-  const values = [...v.values, ...(v.secondary ?? []), ...(v.size ? [v.size] : [])].map(f => valueMeaning(f, measureOf));
+  const values = [...v.values, ...(v.secondary ?? []), ...(v.size ? [v.size] : [])].map(f => valueMeaning(f, measureOf, tableName));
   const filters = v.filters?.length ? JSON.stringify(v.filters) : '';
-  if (v.type === 'slicer') return { family: 'slicer', dims: v.category.map(fieldMeaning), values: [], filters: '' };
+  if (v.type === 'slicer') return { family: 'slicer', dims: v.category.map(f => fieldMeaning(f, tableName)), values: [], filters: '' };
   if (NUMBER.has(v.type)) return { family: 'number', dims: [], values, filters };
   if (!values.length && !v.category.length) return null;
-  const dims = [...v.category, ...(v.series ? [v.series] : []), ...(v.multiples ? [v.multiples] : [])].map(fieldMeaning);
+  const dims = [...v.category, ...(v.series ? [v.series] : []), ...(v.multiples ? [v.multiples] : [])].map(f => fieldMeaning(f, tableName));
   // a decomposition tree or key influencers explains a number by its fields: a different question
   // from a chart of the same fields, so it only repeats another tree
   const family = v.type === 'decomposition' || v.type === 'keyInfluencers' ? v.type : v.type === 'table' || v.type === 'matrix' ? 'grid' : 'chart';
   return { family, dims, values, filters };
 }
 
-export function visualMeaning(v: Visual, measureOf: MeasureLookup): VisualMeaning {
-  const p = visualParts(v, measureOf);
+export function visualMeaning(v: Visual, measureOf: MeasureLookup, tableName?: TableNameLookup): VisualMeaning {
+  const p = visualParts(v, measureOf, tableName);
   if (!p) return null;
   if (p.family === 'slicer') return { scope: 'page', key: `slicer:${sorted(p.dims)}` };
   if (p.family === 'number') return { scope: 'page', key: `number:${sorted(p.values)}${p.filters}` };
@@ -113,14 +126,14 @@ export class ReportMemory {
   private numbers = new Set<string>();
   /** single numbers by fields that a table on some page already lists */
   private covered = new Set<string>();
-  constructor(private measureOf: MeasureLookup) {}
+  constructor(private measureOf: MeasureLookup, private tableName?: TableNameLookup) {}
 
-  meaning(v: Visual): VisualMeaning { return visualMeaning(v, this.measureOf); }
-  parts(v: Visual) { return visualParts(v, this.measureOf); }
-  valueMeaning(f: FieldRef) { return valueMeaning(f, this.measureOf); }
+  meaning(v: Visual): VisualMeaning { return visualMeaning(v, this.measureOf, this.tableName); }
+  parts(v: Visual) { return visualParts(v, this.measureOf, this.tableName); }
+  valueMeaning(f: FieldRef) { return valueMeaning(f, this.measureOf, this.tableName); }
   /** The table(s) a number is worked out from: a column's table, or the tables its measure's formula reads. */
   homeOf(f: FieldRef): string {
-    if (!f.measure) return `#${f.table ?? ''}`;
+    if (!f.measure) return tableKey(f.table, this.tableName);
     const m = this.measureOf(f.measure);
     return m ? formulaTables(m.formula) : `?${f.measure}`;
   }

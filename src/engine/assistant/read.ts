@@ -497,6 +497,15 @@ export function readPlan(asked: string, model: Model): Plan | null {
     } else if (p.type === 'date') {
       dims.push({ f: p.ref, at: h.start });
     } else if (!isNum) {
+      // "count gift messages", "number of notes": a text column with blanks, named right after the
+      // counting word, counts the rows where it is filled in (not the different values, not the rows)
+      const before = tokens[h.start - 1] ?? '';
+      const lastWord = tokens[h.end - 1] ?? '';
+      if (/\bhow\s+many\b|\bnumber\s+of\b|\bcount\b/.test(q) && !afterBy && !which && /^(count|many|of)$/.test(before) && /s$/.test(lastWord)
+        && prof && prof.type === 'text' && (prof.role === 'text' || prof.role === 'category' || prof.role === 'constant') && prof.filled < (profiles.find(x => x.table.id === p.ref.table)?.rows ?? 0)) {
+        values.push({ ...p.ref, agg: 'count', label: `number of ${tokens.slice(h.start, h.end).join(' ')}` });
+        continue;
+      }
       // "how many customers" counts them; otherwise a text column splits the answer
       if (/\bhow\s+many\b|\bnumber\s+of\b|\bcount\b/.test(q) && !afterBy && !which && (prof?.role === 'entity' || prof?.role === 'id' || (/^(of|many|distinct|different|unique)$/.test(tokens[h.start - 1] ?? '') && /s$/.test(tokens[h.end - 1] ?? '')))) {
         // a column with a different value on every row (the employee ID) counts the rows themselves

@@ -70,36 +70,102 @@ export interface SaveOverlap {
   modifiedTime?: string;
 }
 
-export type SavedMeta = DriveFileMeta & { overlap?: SaveOverlap };
+/**
+ * A save whose check could not be completed yet: the upload is on Drive, but MeeBI has not yet
+ * confirmed that no other save landed in between (Drive's version list was behind, Drive kept
+ * answering with errors, or the other save could not be pinned). Kept on the device until it is
+ * confirmed, so a reload carries on checking; the app never says "Saved to Drive" meanwhile.
+ */
+export interface PendingSave {
+  fileId: string;
+  /** the version this copy started from, and the version its upload made */
+  baseRev?: string;
+  ourRev: string;
+  reason: string;
+  at: number;
+  /** set once another save was found but not yet pinned or recovered */
+  overlap?: SaveOverlap;
+}
+
+/** What the check after a save found. */
+export type SaveCheck =
+  | { state: 'clear' }
+  | { state: 'overlap'; overlap: SaveOverlap; pinned: boolean }
+  | { state: 'unverified'; reason: string };
+
+export type SavedMeta = DriveFileMeta & {
+  overlap?: SaveOverlap;
+  /** true only when the check confirmed that no other save is lost (none landed, or it is pinned) */
+  verified: boolean;
+  /** the other save was found but could not be pinned */
+  pinFailed?: boolean;
+  /** what still has to be confirmed (when not verified) */
+  pending?: PendingSave;
+};
 
 const whoOf = (u?: { displayName?: string; emailAddress?: string; me?: boolean }) => (u?.me ? 'you, in another window or device' : u?.displayName || u?.emailAddress || 'someone else');
+
+export const STALE_LIST = "Google Drive's version list doesn't show this save yet";
 
 /**
  * Which versions landed between `baseRev` (what this copy started from) and `ourRev` (the upload
  * just made)? Revisions are listed oldest first. The newest of them is returned (it holds the
- * other person's latest work); every one of them is pinned so none is lost.
+ * other person's latest work); every one of them is pinned so none is lost. When the list does
+ * not show our own upload yet (it can lag behind), nothing can be concluded: 'unverified'.
  */
-export async function findOverlap(api: DriveApi, fileId: string, baseRev: string | undefined, ourRev: string | undefined): Promise<SaveOverlap | undefined> {
-  if (!ourRev) return undefined;
+export async function checkSave(api: DriveApi, fileId: string, baseRev: string | undefined, ourRev: string | undefined): Promise<SaveCheck> {
+  if (!ourRev) return { state: 'unverified', reason: "Google Drive didn't say which version this save made" };
   const revs = await api.listRevisions(fileId);
   const ours = revs.findIndex(r => r.id === ourRev);
-  if (ours <= 0) return undefined;
+  if (ours < 0) return { state: 'unverified', reason: STALE_LIST };
+  if (ours === 0) return { state: 'clear' };
   const base = baseRev ? revs.findIndex(r => r.id === baseRev) : -1;
   // the version just before ours should be the one this copy started from
   const between = base >= 0 ? revs.slice(base + 1, ours) : revs[ours - 1].id !== baseRev ? [revs[ours - 1]] : [];
-  if (!between.length) return undefined;
-  for (const r of between) if (!r.keepForever) await api.keepRevision(fileId, r.id).catch(() => undefined);
+  if (!between.length) return { state: 'clear' };
+  let pinned = true;
+  for (const r of between) {
+    if (r.keepForever) continue;
+    try { await api.keepRevision(fileId, r.id); } catch { pinned = false; }
+  }
   const last = between[between.length - 1];
-  return { revisionId: last.id, who: whoOf(last.lastModifyingUser), modifiedTime: last.modifiedTime };
+  return { state: 'overlap', overlap: { revisionId: last.id, who: whoOf(last.lastModifyingUser), modifiedTime: last.modifiedTime }, pinned };
+}
+
+/** The same check, with the overlap only (kept for callers that only need to know who saved). */
+export async function findOverlap(api: DriveApi, fileId: string, baseRev: string | undefined, ourRev: string | undefined): Promise<SaveOverlap | undefined> {
+  const c = await checkSave(api, fileId, baseRev, ourRev);
+  return c.state === 'overlap' ? c.overlap : undefined;
+}
+
+/** Waits between the tries of the check after a save (Drive's version list can lag a moment). */
+export const VERIFY_DELAYS_MS: number[] = [0, 600, 2_000];
+const wait = (ms: number) => (ms > 0 ? new Promise<void>(r => setTimeout(r, ms)) : Promise.resolve());
+
+/**
+ * The check after a save, tried a few times: a clear answer or a pinned overlap ends it; a list
+ * that is behind, an error from Drive, or a pin that failed is tried again, and is reported as
+ * not verified when the tries run out (never as a clean save).
+ */
+export async function verifySave(api: DriveApi, fileId: string, baseRev: string | undefined, ourRev: string | undefined, delays = VERIFY_DELAYS_MS): Promise<SaveCheck> {
+  let last: SaveCheck = { state: 'unverified', reason: 'not checked' };
+  for (const d of delays) {
+    await wait(d);
+    try { last = await checkSave(api, fileId, baseRev, ourRev); }
+    catch (e) { last = { state: 'unverified', reason: `Google Drive didn't answer the check (${e instanceof Error ? e.message : String(e)})` }; continue; }
+    if (last.state === 'clear' || (last.state === 'overlap' && last.pinned)) return last;
+  }
+  return last;
 }
 
 /**
  * Saves bytes back to the same Drive file, after checking nobody changed it since `link` was
  * taken, and checks afterwards that no other save slipped in between (see SaveOverlap). `force`
  * overwrites anyway (the person chose "Keep mine"); the version it replaces is pinned first.
- * A view-only (or no longer shared) file is never written.
+ * A view-only (or no longer shared) file is never written. The result says whether the check
+ * after the upload was completed (`verified`); when not, `pending` says what is left to confirm.
  */
-export async function saveBack(api: DriveApi, link: DriveLink, bytes: Blob, opts: { force?: boolean } = {}): Promise<SavedMeta> {
+export async function saveBack(api: DriveApi, link: DriveLink, bytes: Blob, opts: { force?: boolean; verifyDelays?: number[] } = {}): Promise<SavedMeta> {
   const latest = await api.meta(link.fileId);
   if (!latest.canEdit) throw new DriveApiError('forbidden', VIEW_ONLY, 403, 'viewOnly');
   const changed = remoteChanged(link, latest);
@@ -108,12 +174,14 @@ export async function saveBack(api: DriveApi, link: DriveLink, bytes: Blob, opts
   if (opts.force && changed && latest.headRevisionId) await api.keepRevision(link.fileId, latest.headRevisionId).catch(() => undefined);
   const meta = await api.update(link.fileId, bytes);
   const base = opts.force ? latest.headRevisionId : link.headRevisionId;
-  let overlap: SaveOverlap | undefined;
-  // one more try when Drive's version list is briefly behind the upload
-  for (let i = 0; i < 2 && !overlap; i++) {
-    try { overlap = await findOverlap(api, link.fileId, base, meta.headRevisionId); break; } catch { /* listed again below */ }
+  const check = await verifySave(api, link.fileId, base, meta.headRevisionId, opts.verifyDelays);
+  if (check.state === 'clear') return { ...meta, verified: true };
+  const pending = (reason: string, overlap?: SaveOverlap): PendingSave => ({ fileId: link.fileId, ...(base ? { baseRev: base } : {}), ourRev: meta.headRevisionId ?? '', reason, at: Date.now(), ...(overlap ? { overlap } : {}) });
+  if (check.state === 'overlap') {
+    return check.pinned ? { ...meta, overlap: check.overlap, verified: true }
+      : { ...meta, overlap: check.overlap, verified: false, pinFailed: true, pending: pending("the other person's version couldn't be pinned on Google Drive yet", check.overlap) };
   }
-  return overlap ? { ...meta, overlap } : meta;
+  return { ...meta, verified: false, pending: pending(check.reason) };
 }
 
 const unsafe = /[\\/:*?"<>|]+/g;
