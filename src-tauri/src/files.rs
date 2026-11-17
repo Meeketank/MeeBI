@@ -7,7 +7,17 @@ use std::sync::Mutex;
 use tauri::ipc::{InvokeBody, Request, Response};
 use tauri_plugin_dialog::DialogExt;
 
-const OPENABLE: &[&str] = &["meebi", "tank", "json", "xlsx", "xlsm", "xls", "ods", "csv", "tsv", "txt"];
+/// Every kind of file the page can open (ALL_ACCEPT in src/ui/shell/fileActions.ts; a test keeps
+/// the two lists the same, so a format the website opens also opens from Explorer and the jump list).
+const OPENABLE: &[&str] = &[
+    "meebi", "tank", "json",
+    // spreadsheets and data files
+    "xlsx", "xlsm", "xlsb", "xls", "xltx", "xltm", "xlt", "xlam", "xla", "ods", "ots", "fods", "numbers", "xml",
+    "csv", "tsv", "txt", "prn", "dif", "slk", "sylk", "dbf", "wk1", "wk2", "wk3", "wk4", "wks", "wq1", "wq2",
+    "wb1", "wb2", "wb3", "qpw", "123", "eth", "htm", "html", "parquet",
+    // Power BI and Tableau files, and zipped projects
+    "pbix", "pbit", "pbip", "bim", "twb", "twbx", "zip",
+];
 
 pub fn is_openable(path: &Path) -> bool {
     path.extension()

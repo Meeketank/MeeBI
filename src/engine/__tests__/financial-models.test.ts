@@ -5,6 +5,7 @@
 // a round trip, and Ask and Auto-build must read statements line by line, never adding Revenue
 // to Growth % to Tax.
 
+import { fileURLToPath } from 'url';
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'fs';
 import { useStore } from '../../store/store';
@@ -17,7 +18,7 @@ import { converse, type Reply } from '../assistant';
 import { recommendDashboards } from '../recommend';
 import { readPeriodHeading, findStatements } from '../statements';
 
-const path = (f: string) => new URL(`./fixtures/models/${f}`, import.meta.url).pathname;
+const path = (f: string) => fileURLToPath(new URL(`./fixtures/models/${f}`, import.meta.url));
 const load = (f: string) => {
   const res = importSpreadsheet(new Uint8Array(readFileSync(path(f))));
   const wb = mergeImport(createWorkbook(f), res, true);

@@ -1,5 +1,6 @@
 // Excel compatibility fixes: each test is one gap found by checking MeeBI against values Excel saved
 // in real files (see the compatibility review). Formulas, file reading and writing, paste, merge.
+import { fileURLToPath } from 'url';
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'fs';
 import JSZip from 'jszip';
@@ -30,7 +31,7 @@ const open = (path: string) => {
   wb = applyImplicitIntersection(wb, new CalcEngine(wb), res.plainRangeFormulas).wb;
   return { res, wb, e: new CalcEngine(wb) };
 };
-const FIXTURE = new URL('./fixtures/excel-modern.xlsx', import.meta.url).pathname;
+const FIXTURE = fileURLToPath(new URL('./fixtures/excel-modern.xlsx', import.meta.url));
 
 describe('worksheet functions match Excel', () => {
   it('trig and finance read TRUE and blank cells as numbers; ATAN2 takes x first', () => {
