@@ -74,7 +74,7 @@ export interface DriveState {
   verifying: PendingSave[];
 }
 
-export interface KeptVersion { file: string; who: string; cells: string[]; copyName?: string; copyLink?: string; revisionId?: string }
+export interface KeptVersion { file: string; who: string; cells: string[]; copyName?: string; copyLink?: string; revisionId?: string; /** pinned in the file's version history */ pinned?: boolean }
 
 export const useDrive = create<DriveState>(() => ({ status: 'off', busy: null, liveSync: true, others: [], collabOpen: false, verifying: [] }));
 
@@ -144,7 +144,7 @@ export async function verifyPendingSaves(): Promise<number> {
       const blob = await api.downloadRevision(p.fileId, c.overlap.revisionId);
       const copy = await api.create(theirCopyName(l.name, c.overlap.who), blob);
       upsertFile(copy);
-      set({ kept: { file: l.name, who: c.overlap.who, cells: [], revisionId: c.overlap.revisionId, copyName: copy.name, copyLink: copy.webViewLink } });
+      set({ kept: { file: l.name, who: c.overlap.who, cells: [], revisionId: c.overlap.revisionId, pinned: true, copyName: copy.name, copyLink: copy.webViewLink } });
       app().toast(`${c.overlap.who} saved "${l.name}" at the same moment as you. Their version is saved in your Drive as "${copy.name}" and pinned in the file's version history, so nothing is lost.`, 'info', undefined, 20_000);
       dropPending(p);
     } catch (e) {
@@ -283,7 +283,8 @@ async function pullQuietly(meta: DriveFileMeta): Promise<boolean> {
   const conflicts: MergeConflict[] = [];
   const next = pending ? mergeWorkbooks(syncedWb!, mine, theirs, conflicts) : theirs;
   // both changed the same cells: this copy's values win in the merge, so theirs is kept as a copy first
-  if (conflicts.length) await keepTheirs(l, blob, meta.headRevisionId, whoChanged(meta), conflicts);
+  // ...and when it can't be kept, nothing is merged or saved over it: the person chooses instead
+  if (conflicts.length && !(await keepTheirs(l, blob, meta.headRevisionId, whoChanged(meta), conflicts))) return false;
   applyingRemote = true;
   try { app().applyRemote(next); } finally { applyingRemote = false; }
   // what is on Drive now (theirs) is the new base; the merged copy still holds edits to save
@@ -426,15 +427,21 @@ export async function saveToDrive(opts: { force?: boolean; quiet?: boolean } = {
     set({ link, conflict: undefined, lastSyncAt: Date.now() });
     rememberLink(link);
     upsertFile(meta);
+    // "Keep mine": say exactly how the replaced version was kept
+    if (meta.replaced) {
+      const r = meta.replaced;
+      if (r.copy) upsertFile(r.copy);
+      set({ kept: { file: link.name, who: r.who, cells: [], revisionId: r.revisionId, pinned: r.pinned, ...(r.copy ? { copyName: r.copy.name, copyLink: r.copy.webViewLink } : {}) } });
+    }
     // the check after the upload could not be completed: the save stays "being checked" (here and
     // after a reload) until it is, and the person is not told it is saved
     if (meta.pending) addPending(meta.pending);
     // someone else's save landed between the check and this upload: bring it back in
     if (meta.overlap) {
       const r = await recoverOverlap(link, baseWb, wbAtSave, meta.overlap);
-      again = r === 'merged';
+      again = r === 'merged' || r === 'unkept';
       // their version could not be read or kept: the save is not done until it is
-      if (r === 'failed' && !meta.pending) addPending({ fileId: link.fileId, ...(l.headRevisionId ? { baseRev: l.headRevisionId } : {}), ourRev: meta.headRevisionId ?? '', reason: "the other person's version couldn't be downloaded yet", at: Date.now(), overlap: meta.overlap });
+      if ((r === 'failed' || r === 'unkept') && !meta.pending) addPending({ fileId: link.fileId, ...(l.headRevisionId ? { baseRev: l.headRevisionId } : {}), ourRev: meta.headRevisionId ?? '', reason: "the other person's version couldn't be downloaded yet", at: Date.now(), overlap: meta.overlap });
       return true;
     }
     if (!meta.verified) {
@@ -473,14 +480,20 @@ async function keepTheirs(l: DriveLink, blob: Blob, revisionId: string | undefin
   const copyName = theirCopyName(l.name, who);
   const copy = await api.create(copyName, blob).catch(() => null);
   const cells = [...new Set(conflicts.map(c => `${c.sheet}!${c.cell}`))];
-  const kept: KeptVersion = { file: l.name, who, cells, revisionId, ...(copy ? { copyName: copy.name, copyLink: copy.webViewLink } : {}) };
+  const list = cells.length ? ` (${cells.slice(0, 5).join(', ')}${cells.length > 5 ? ` and ${cells.length - 5} more` : ''})` : '';
+  if (!copy && !pinned) {
+    // nothing was kept: never say it was. The caller keeps recovery pending (or stops the save).
+    app().toast(`You and ${who} changed the same cells${list}. MeeBI couldn't keep their version yet (pinning it on Google Drive and saving it as a copy both failed), so it is not safe to call this saved. MeeBI will keep trying.`, 'error', undefined, 20_000);
+    return false;
+  }
+  const kept: KeptVersion = { file: l.name, who, cells, revisionId, pinned, ...(copy ? { copyName: copy.name, copyLink: copy.webViewLink } : {}) };
   set({ kept });
   if (copy) upsertFile(copy);
-  const where = copy ? `Their version is saved in your Drive as "${copy.name}"` : 'Their version is kept in the file\'s version history on Drive (File > Version history in Drive)';
-  const list = cells.length ? ` (${cells.slice(0, 5).join(', ')}${cells.length > 5 ? ` and ${cells.length - 5} more` : ''})` : '';
-  app().toast(`You and ${who} changed the same cells${list}. Your values are in the workbook. ${where}, so nothing is lost.`, 'info', copy?.webViewLink ? { label: 'Open their version', run: () => { window.open(copy.webViewLink, '_blank', 'noopener'); } } : undefined, 20_000);
-  // kept means a copy exists, or at least the version is pinned in the file's history
-  return !!copy || pinned;
+  const where = copy
+    ? `Their version is saved in your Drive as "${copy.name}"${pinned ? ' and pinned in the file\'s version history' : ''}`
+    : 'Their version is pinned in the file\'s version history on Drive (File > Version history in Drive)';
+  app().toast(`You and ${who} changed the same cells${list}. Your values are in the workbook. ${where}.`, 'info', copy?.webViewLink ? { label: 'Open their version', run: () => { window.open(copy.webViewLink, '_blank', 'noopener'); } } : undefined, 20_000);
+  return true;
 }
 
 /**
@@ -490,7 +503,7 @@ async function keepTheirs(l: DriveLink, blob: Blob, revisionId: string | undefin
  * copy's value, and their version is kept as a copy. When their version can't be read here (an
  * encrypted file without its password), it is kept as a copy as it is.
  */
-async function recoverOverlap(l: DriveLink, baseWb: Workbook | null, wbAtSave: Workbook, o: SaveOverlap): Promise<'merged' | 'kept' | 'failed'> {
+async function recoverOverlap(l: DriveLink, baseWb: Workbook | null, wbAtSave: Workbook, o: SaveOverlap): Promise<'merged' | 'unkept' | 'kept' | 'failed'> {
   let blob: Blob;
   try { blob = await api.downloadRevision(l.fileId, o.revisionId); }
   catch {
@@ -512,7 +525,8 @@ async function recoverOverlap(l: DriveLink, baseWb: Workbook | null, wbAtSave: W
   applyingRemote = true;
   try { app().applyRemote({ ...next, id: l.wbId }); } finally { applyingRemote = false; }
   syncedWb = wbAtSave;
-  if (conflicts.length) await keepTheirs(l, blob, o.revisionId, o.who, conflicts);
+  // their version could not be kept: recovery stays pending (here and after a reload) until it is
+  if (conflicts.length) { if (!(await keepTheirs(l, blob, o.revisionId, o.who, conflicts))) return 'unkept'; }
   else app().toast(`${o.who} saved "${l.name}" at the same moment. Their changes were merged in and are being saved with yours.`, 'info', undefined, 9000);
   return 'merged';
 }

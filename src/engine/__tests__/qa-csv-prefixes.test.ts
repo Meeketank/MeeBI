@@ -16,8 +16,9 @@ const RISKY = [
   '＝1+1', '＋SUM(A1)', '－2+3', '＠SUM(1)',
   ' =1+1', ' =1+1', '​=HYPERLINK("x")', '﻿@cmd', '  +cmd|"/C calc"!A0',
   '=1+1', '+SUM(A1)', '-2+3+cmd|x', '@SUM(1)',
+  ' \t=1+1', ' \n=1+1', '  \r\n@SUM(1)', ' \t-2+3', '\u00a0\n+cmd|x', ' \t \n=1',
 ];
-const SAFE = ['-42', '+3.5', '-1,234.50', '-5%', '+91 98765 43210', '-', 'plain', 'a=b', 'x\n=1', '42', ' -42'];
+const SAFE = ['-42', '+3.5', '-1,234.50', '-5%', '+91 98765 43210', '-', 'plain', 'a=b', 'x\n=1', '42', ' -42', ' plain\t=1', '-0.5', '-7'];
 
 describe('CSV guard covers the documented prefixes (QA P2)', () => {
   it('marks every risky prefix, and leaves numbers and phone numbers alone', () => {

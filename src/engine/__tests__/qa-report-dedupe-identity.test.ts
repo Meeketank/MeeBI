@@ -66,3 +66,21 @@ describe('a column chart and a measure chart of the same table and column are on
     expect(dedupePage([col, meas, bud], mem).visuals.map(v => v.id)).toEqual([col.id, bud.id]);
   });
 });
+
+describe('Auto-build keeps Top 3, Bottom 3 and All Regions (QA retest)', () => {
+  const amt: FieldRef = { table: 'orders', column: 'Amount', agg: 'sum' };
+  it('differ by ranking direction, limit and sort field', () => {
+    const top = { ...vis('bar', [region('regions')], [amt], 'Top 3 Regions'), topN: 3, sort: { by: 'value' as const, dir: 'desc' as const } };
+    const bottom = { ...vis('bar', [region('regions')], [amt], 'Bottom 3 Regions'), topN: 3, sort: { by: 'value' as const, dir: 'asc' as const } };
+    const all = vis('bar', [region('regions')], [amt], 'All Regions');
+    const out = dedupePage([top, bottom, all], new ReportMemory(lookup));
+    expect(out.visuals.map(v => v.title)).toEqual(['Top 3 Regions', 'Bottom 3 Regions', 'All Regions']);
+    expect(out.repeats).toEqual([]);
+  });
+  it('a genuine duplicate of Top 3 (another chart type, same ranking) is still removed', () => {
+    const top = { ...vis('bar', [region('regions')], [amt], 'Top 3 Regions'), topN: 3, sort: { by: 'value' as const, dir: 'desc' as const } };
+    const again = { ...vis('funnel', [region('regions')], [amt], 'Top 3 Regions again'), topN: 3, sort: { by: 'value' as const, dir: 'desc' as const } };
+    const out = dedupePage([top, again], new ReportMemory(lookup));
+    expect(out.visuals.map(v => v.title)).toEqual(['Top 3 Regions']);
+  });
+});

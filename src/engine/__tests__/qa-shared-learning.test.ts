@@ -70,6 +70,43 @@ describe('learning records keep no typed values (QA P1)', () => {
   });
 });
 
+describe('strict validation of what is shared (QA retest)', () => {
+  const clean = () => learned(CASES[0][0], CASES[0][1], 'Email');
+  const copy = () => JSON.parse(JSON.stringify(clean())) as LearnedEntry;
+  it('a clean record passes with its short hash id', () => {
+    expect(shareableEntry(clean())?.id).toMatch(/^[a-z0-9]{1,13}$/);
+  });
+  it('an email (or any text) in the id is refused', () => {
+    for (const id of ['jane.doe@example.com', 'ACC-0045129', 'a b', '']) expect(shareableEntry({ ...copy(), id }), id).toBeNull();
+  });
+  it('extra data in the plan (an unapproved field, at any depth) is refused', () => {
+    const top = copy(); (top.plan as unknown as Record<string, unknown>).owner = 'jane';
+    expect(shareableEntry(top)).toBeNull();
+    const deep = copy(); (deep.plan.steps[0] as unknown as { chart: Record<string, unknown> }).chart.notes = 'template words only';
+    expect(shareableEntry(deep)).toBeNull();
+    const filt = copy(); (filt.plan.steps[0] as unknown as { chart: { filters: Record<string, unknown>[] } }).chart.filters[0].raw = 'x';
+    expect(shareableEntry(filt)).toBeNull();
+  });
+  it('an unknown slot type is refused', () => {
+    expect(shareableEntry({ ...copy(), slots: ['jane.doe@example.com' as never] })).toBeNull();
+  });
+  it('the server neither stores nor serves a record with an email in its id, with sharing on', async () => {
+    vi.stubEnv('LEARN_GITHUB_TOKEN', 't'); vi.stubEnv('LEARN_SHARING', 'on'); vi.stubEnv('ASSIST_LOCAL_QUOTA', '1');
+    const gh = vi.fn(async () => new Response('{}', { status: 500 }));
+    vi.stubGlobal('fetch', gh);
+    const bad = { ...copy(), id: 'jane.doe@example.com' };
+    (bad.plan as unknown as Record<string, unknown>).extra = 'x';
+    const post = await handler(new Request('https://meebi.example/api/learn', { method: 'POST', headers: { origin: 'https://meebi.example', 'content-type': 'application/json' }, body: JSON.stringify({ entries: [bad] }) }));
+    expect(await post.json()).toEqual({ accepted: [] });
+    expect(gh).not.toHaveBeenCalled();
+  });
+  it('sharing is off by default, in the app and on the server', () => {
+    expect(sharingOn()).toBe(false);
+    expect(setupOf({ LEARN_GITHUB_TOKEN: 't' })).toBeNull();
+    expect(setupOf({ LEARN_GITHUB_TOKEN: 't', LEARN_SHARING: 'yes' })).toBeNull();
+  });
+});
+
 describe('shared learning stays off until switched on (QA P1)', () => {
   it('the app does not queue or send records unless the build turns sharing on', () => {
     const store = new Map<string, string>([['meebi.assist.on', '1']]);
