@@ -30,7 +30,7 @@ import { parseInput } from '../engine/values';
 import { shiftFormula, isFormula, tokenize, FormulaSyntaxError, parse } from '../engine/formula/parser';
 import { evaluateCustomFormula } from '../engine/customFormula';
 import { saveLocal, saveVersion, keepStorage } from '../io/persist';
-import { announceSave, savedElsewhere } from './tabs';
+import { announceSave, savedElsewhere, noteSavedElsewhere } from './tabs';
 
 const OTHER_TAB = 'this workbook was saved from another tab, so this tab is not saving over it until you choose which copy to keep';
 import { detectTopicSections, topicGrid, repairedPasteGrid } from '../io/pasteParser';
@@ -169,7 +169,8 @@ interface Actions {
   /** Keep a message up while the pointer or keyboard is on it; it goes a little after it is left. */
   holdToast(id: number, held: boolean): void;
   /** Write any autosave that is still waiting (used before the desktop app closes). */
-  flushSave(): Promise<void>;
+  /** `overwrite`: the person chose to keep this tab's copy over one another tab saved. */
+  flushSave(opts?: { overwrite?: boolean }): Promise<void>;
   commit(label: string, fn: (wb: Workbook) => Workbook): void;
   /** runs several store actions so that one Ctrl+Z undoes them all */
   undoGroup(label: string, fn: () => void): void;
@@ -571,9 +572,12 @@ export const useStore = create<Store>((set, get) => {
         if (Date.now() - lastVersionAt > 10 * 60_000) { lastVersionAt = Date.now(); await saveVersion(get().wb, 'Automatic snapshot'); }
       }
       catch (e) {
+        savePending = true;
+        // another tab saved this workbook first: nothing was written, the other copy stays whole,
+        // and autosave waits for the person to choose which copy to keep (no retry loop)
+        if ((e as Error)?.name === 'WorkbookConflictError') { noteSavedElsewhere(get().wb.id); set({ saveError: OTHER_TAB }); return; }
         // the edits are still not on this device: keep them counted as unsaved (so closing the tab
         // warns) and try again shortly, e.g. once space was freed
-        savePending = true;
         saveFailed(e);
         clearTimeout(retryTimer);
         retryTimer = setTimeout(() => { if (savePending && !saving) scheduleSave(); }, SAVE_RETRY_MS);
@@ -754,19 +758,23 @@ export const useStore = create<Store>((set, get) => {
       if (held && tm.timer) { clearTimeout(tm.timer); tm.left = Math.max(0, tm.left - (Date.now() - tm.at)); tm.timer = undefined; }
       else if (!held && !tm.timer) { const ms = Math.max(2500, tm.left); tm.at = Date.now(); tm.left = ms; tm.timer = setTimeout(() => get().dismissToast(id), ms); }
     },
-    async flushSave() {
+    async flushSave(opts = {}) {
       if (saving) await saving.catch(() => undefined);
       // a save that failed earlier is still owed: try it again rather than report success
       if (!savePending && !get().saveError) return;
       clearTimeout(saveTimer);
       if (savedElsewhere(get().wb.id)) { set({ saveError: OTHER_TAB }); throw new Error(`${OTHER_TAB}.`); }
       savePending = false;
-      flushing = saveLocal(get().wb);
+      flushing = saveLocal(get().wb, opts.overwrite ? { overwrite: true } : {});
       void flushing.then(() => announceSave(get().wb.id), () => undefined);
       // a failed save is shown and also passed on, so a caller about to replace the workbook or
       // build a backup stops instead of going ahead without the latest changes
       try { await flushing; set({ lastSavedAt: Date.now(), saveError: undefined }); }
-      catch (e) { saveFailed(e); savePending = true; throw new Error(`The latest changes couldn't be saved on this device (${(e as Error)?.message ?? e}).`); }
+      catch (e) {
+        savePending = true;
+        if ((e as Error)?.name === 'WorkbookConflictError') { noteSavedElsewhere(get().wb.id); set({ saveError: OTHER_TAB }); throw new Error(`${OTHER_TAB}.`); }
+        saveFailed(e); throw new Error(`The latest changes couldn't be saved on this device (${(e as Error)?.message ?? e}).`);
+      }
       finally { flushing = null; }
     },
     commit(label, fn) { apply(fn(get().wb), label); },

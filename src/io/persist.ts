@@ -240,6 +240,31 @@ type StoredSheet = Workbook['sheets'][number] & { rowChunks?: string[]; rowChunk
 interface SavedChunks { keys: string[]; parts: Raw[][][] }
 const savedChunks = new Map<string, Map<string, SavedChunks>>();   // workbook id → sheet id → chunks on disk
 let stamp = 0;
+// a random part per tab, so two tabs saving in the same millisecond never pick the same chunk key
+const TAB_TAG = Math.random().toString(36).slice(2, 8);
+
+// ── Two tabs saving the same workbook ─────────────────────────────────────
+// Each tab remembers which chunks are on disk and rewrites only the ones it changed, deleting the
+// ones it replaced. With two tabs that picture goes stale: tab A replaces chunk 0 and deletes the
+// old one; tab B, still holding the old picture, writes a manifest that points at the deleted
+// chunk, and the workbook no longer opens. Every save therefore carries a revision (a plain record
+// next to the manifest): the final write checks, inside the same IndexedDB transaction, that the
+// revision on disk is the one this tab last loaded or saved. If another tab saved in between, this
+// save is rejected (its new chunks are removed), nothing on disk is deleted, and the workbook stays
+// readable as the other tab left it. The person then chooses which copy to keep.
+
+const revKey = (id: string) => 'wbrev:' + id;
+/** workbook id → the revision this tab last loaded or saved (absent: this tab never had it;
+ * null: it had no revision on disk, as saved before revisions were kept) */
+const knownRev = new Map<string, string | null>();
+
+/** Another tab (or window) saved this workbook after this tab last loaded or saved it. */
+export class WorkbookConflictError extends Error {
+  constructor(public workbook: string) {
+    super(`"${workbook}" was saved from another tab after this tab opened it, so this save was not written (the other tab's copy is kept and still opens). Load the newer copy, or choose to keep this tab's copy.`);
+    this.name = 'WorkbookConflictError';
+  }
+}
 
 const sameRows = (a: Raw[][] | undefined, b: Raw[][]) => !!a && a.length === b.length && a.every((r, i) => r === b[i]);
 
@@ -247,7 +272,7 @@ const sameRows = (a: Raw[][] | undefined, b: Raw[][]) => !!a && a.length === b.l
 export function planRowChunks(wb: Workbook, prev: Map<string, SavedChunks> | undefined, prefix: string) {
   const writes: { key: string; rows: Raw[][] }[] = [];
   const now = new Map<string, SavedChunks>();
-  const tag = (Date.now().toString(36) + (stamp++).toString(36));
+  const tag = Date.now().toString(36) + (stamp++).toString(36) + TAB_TAG;
   const sheets = wb.sheets.map(sh => {
     const p = prev?.get(sh.id);
     const keys: string[] = [], parts: Raw[][][] = [];
@@ -344,33 +369,82 @@ async function putChunks(db: IDBDatabase, writes: { key: string; rows: Raw[][] }
 }
 
 let saving: Promise<void> = Promise.resolve();
-/** `savedAt` keeps a restored workbook's own time; `keepLast` leaves "pick up where you left off" alone. */
-export interface SaveOptions { savedAt?: number; keepLast?: boolean }
+/** `savedAt` keeps a restored workbook's own time; `keepLast` leaves "pick up where you left off" alone.
+ * `overwrite`: save over whatever another tab saved since (the person chose to keep this tab's copy). */
+export interface SaveOptions { savedAt?: number; keepLast?: boolean; overwrite?: boolean }
 export function saveLocal(wb: Workbook, opts: SaveOptions = {}): Promise<void> {
-  // saves run one after another so two never write the same keys at once
-  saving = saving.catch(() => undefined).then(() => writeLocal(wb, opts));
+  // saves run one after another so two never write the same keys at once; across tabs the
+  // revision check in writeLocal keeps one tab from writing over (and deleting under) another
+  saving = saving.catch(() => undefined).then(() => withSaveLock(wb.id, () => writeLocal(wb, opts)));
   return saving;
+}
+
+/** Across tabs: one save of a workbook at a time (Web Locks, where the browser has them). */
+function withSaveLock<T>(id: string, fn: () => Promise<T>): Promise<T> {
+  const locks = typeof navigator !== 'undefined' ? (navigator as Navigator & { locks?: LockManager }).locks : undefined;
+  if (!locks?.request) return fn();
+  return locks.request('meebi-save:' + id, () => fn()) as Promise<T>;
+}
+
+/** Remove chunks that no manifest refers to (best effort: a leftover chunk wastes space, nothing more). */
+async function dropKeys(db: IDBDatabase, keys: string[]) {
+  if (!keys.length) return;
+  try {
+    const t = db.transaction(STORE, 'readwrite');
+    for (const k of keys) t.objectStore(STORE).delete(k);
+    await new Promise<void>((res, rej) => { t.oncomplete = () => res(); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error); });
+  } catch { /* left for the next save of this workbook */ }
 }
 
 async function writeLocal(wb: Workbook, opts: SaveOptions): Promise<void> {
   const entry: RecentEntry = { id: wb.id, name: wb.name, savedAt: opts.savedAt ?? Date.now(), sheets: wb.sheets.length, tables: wb.tables.length, reports: wb.reports.length };
-  const plan = planRowChunks(wb, savedChunks.get(wb.id), `rows:${wb.id}`);
   const db = await openDb();
   try {
-    await putChunks(db, plan.writes);
+    // this tab never had this workbook (a restore, an import over an old copy) or the person chose
+    // to keep this tab's copy: every chunk is written new, and the chunks of what is on disk now
+    // are removed once the new manifest is in
+    const replace = opts.overwrite || !knownRev.has(wb.id);
+    let base = knownRev.get(wb.id) ?? null;
+    let replaced: string[] = [];
+    if (replace) {
+      base = (await req<string | undefined>(db.transaction(STORE).objectStore(STORE).get(revKey(wb.id)))) ?? null;
+      const onDisk = await decode<Workbook | undefined>('wb:' + wb.id, await req<unknown>(db.transaction(STORE).objectStore(STORE).get('wb:' + wb.id))).catch(() => undefined);
+      replaced = chunkKeys(onDisk);
+    }
+    const plan = planRowChunks(wb, replace ? undefined : savedChunks.get(wb.id), `rows:${wb.id}`);
+    try { await putChunks(db, plan.writes); }
+    catch (e) { await dropKeys(db, plan.writes.map(w => w.key)); throw e; }
     const before = (await decode<RecentEntry[] | undefined>('recent', await req<unknown>(db.transaction(STORE).objectStore(STORE).get('recent')))) ?? [];
     let recent = nextRecent(before, entry);
     // a restored workbook goes where its own time puts it, not to the top
     if (opts.savedAt !== undefined) recent = [...recent].sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || b.savedAt - a.savedAt);
     const [manifestV, recentV, lastV] = await Promise.all([encode('wb:' + wb.id, plan.manifest), encode('recent', recent), encode('last', wb.id)]);
+    const rev = Date.now().toString(36) + (stamp++).toString(36) + TAB_TAG;
+    const kept = new Set(plan.writes.map(w => w.key).concat([...plan.now.values()].flatMap(x => x.keys.filter(k => typeof k === 'string'))));
+    const stale = replace ? replaced.filter(k => !kept.has(k)) : plan.stale;
+    let conflict = false;
     const t = db.transaction(STORE, 'readwrite');
     const st = t.objectStore(STORE);
-    st.put(manifestV, 'wb:' + wb.id);
-    st.put(recentV, 'recent');
-    if (!opts.keepLast) st.put(lastV, 'last');
-    for (const k of plan.stale) st.delete(k);
-    await new Promise<void>((res, rej) => { t.oncomplete = () => res(); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error); });
+    // the check and the write happen in one transaction, so no other tab can save in between
+    const cur = st.get(revKey(wb.id));
+    cur.onsuccess = () => {
+      if (((cur.result as string | undefined) ?? null) !== base) { conflict = true; t.abort(); return; }
+      st.put(manifestV, 'wb:' + wb.id);
+      st.put(rev, revKey(wb.id));
+      st.put(recentV, 'recent');
+      if (!opts.keepLast) st.put(lastV, 'last');
+      for (const k of stale) st.delete(k);
+    };
+    try {
+      await new Promise<void>((res, rej) => { t.oncomplete = () => res(); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error); });
+    } catch (e) {
+      // nothing of this save is referenced: take its chunks back out
+      await dropKeys(db, plan.writes.map(w => w.key));
+      if (conflict) throw new WorkbookConflictError(wb.name);
+      throw e;
+    }
     savedChunks.set(wb.id, plan.now);
+    knownRev.set(wb.id, rev);
   } finally { db.close(); }
 }
 
@@ -423,14 +497,27 @@ export async function listRecent(): Promise<RecentEntry[]> {
 
 export async function loadLocal(id: string, progress?: (done: number) => void): Promise<Workbook | null> {
   try {
-    const db = await openDb();
-    try {
-      const stored = await decode<Workbook | undefined>('wb:' + id, await req<unknown>(db.transaction(STORE).objectStore(STORE).get('wb:' + id)));
-      if (!stored) return null;
-      const { wb, chunks } = await assemble(db, stored, progress);
-      if (chunks.size) savedChunks.set(id, chunks);
-      return wb;
-    } finally { db.close(); }
+    for (let attempt = 0; ; attempt++) {
+      const db = await openDb();
+      try {
+        // the manifest and its revision from one snapshot
+        const t = db.transaction(STORE);
+        const [raw, rev] = await Promise.all([req<unknown>(t.objectStore(STORE).get('wb:' + id)), req<string | undefined>(t.objectStore(STORE).get(revKey(id)))]);
+        const stored = await decode<Workbook | undefined>('wb:' + id, raw);
+        if (!stored) return null;
+        try {
+          const { wb, chunks } = await assemble(db, stored, progress);
+          if (chunks.size) savedChunks.set(id, chunks);
+          knownRev.set(id, rev ?? null);
+          return wb;
+        } catch (e) {
+          // another tab saved while the chunks were being read (one it replaced was removed): read again
+          const now = await req<string | undefined>(db.transaction(STORE).objectStore(STORE).get(revKey(id)));
+          if (e instanceof DamagedWorkbookError && now !== rev && attempt < 3) continue;
+          throw e;
+        }
+      } finally { db.close(); }
+    }
   } catch (e) {
     // missing rows (or a record changed outside MeeBI) are said, not reported as "not stored"
     if (e instanceof DamagedWorkbookError || e instanceof VaultError) throw e;
@@ -449,7 +536,9 @@ async function forgetNow(id: string): Promise<void> {
   const stored = await getRec<Workbook>('wb:' + id);
   for (const k of chunkKeys(stored)) await tx('readwrite', s => s.delete(k));
   savedChunks.delete(id);
+  knownRev.delete(id);
   await tx('readwrite', s => s.delete('wb:' + id));
+  await tx('readwrite', s => s.delete(revKey(id)));
   const list = (await listRecent()).filter(e => e.id !== id);
   await putRec('recent', list);
 }

@@ -36,9 +36,9 @@ export function OfflineSafety() {
           void loadLocal(id).then(w => { if (w) useStore.getState().openWorkbook(w); }, (e: Error) => useStore.getState().toast(e.message, 'error'));
         },
       }, 60_000);
-      st.toast('Or keep this tab\'s copy: it is saved over the other tab\'s (close the other tab first).', 'info', {
+      st.toast('Or keep this tab\'s copy: it is saved over the other tab\'s (close the other tab first, or it stops saving too).', 'info', {
         label: 'Keep this tab\'s copy',
-        run: () => { resolveConflict(id); void useStore.getState().flushSave().catch(() => undefined); },
+        run: () => { resolveConflict(id); void useStore.getState().flushSave({ overwrite: true }).catch(() => undefined); },
       }, 60_000);
     });
   }, []);

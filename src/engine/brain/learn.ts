@@ -120,6 +120,11 @@ function hash(s: string): string {
   return (h >>> 0).toString(36);
 }
 
+/** The id of a record: a hash of its pattern, slot types and fixed headings, and nothing else. */
+export function entryId(pattern: string, slots: readonly string[], fixed: readonly { name: string }[] = []): string {
+  return hash(`${pattern}|${slots.join(',')}|${fixed.map(f => f.name.toLowerCase()).sort().join(',')}`);
+}
+
 /** Make a learned entry from a request and the plan that carried it out. */
 export function toEntry(request: string, plan: BrainPlan, schema: BrainSchema, source: LearnedEntry['source'] = 'gemini', now = new Date()): LearnedEntry {
   const read = readRequest(request, schema);
@@ -168,7 +173,7 @@ export function toEntry(request: string, plan: BrainPlan, schema: BrainSchema, s
   const fixed = planColumns(templ).filter(c => !/^\{c\d+\}$/.test(c)).map(c => ({ name: c, type: find(c)?.col.type ?? 'text' }));
   const slots = read.cols.map(c => c.type);
   return {
-    id: hash(`${pattern}|${slots.join(',')}|${fixed.map(f => f.name.toLowerCase()).sort().join(',')}`),
+    id: entryId(pattern, slots, fixed),
     pattern, slots, plan: templ, ...(fixed.length ? { fixed } : {}), schema: schemaKey(schema), source, learnedAt: now.toISOString(),
   };
 }
@@ -304,6 +309,11 @@ const CHOICE_KEYS = new Set(['kind', 'type', 'agg', 'op', 'dir', 'sort', 'dateLe
 /** Plan fields that hold a heading (a column or table of the data); a heading is schema, not a value, but must not look like one. */
 const HEADING_KEYS = new Set(['column', 'x', 'series', 'by', 'table', 'from']);
 
+/** a run of four or more digits on its own: an account, phone, order or card number, not a template */
+const RAW_NUMBER = /^\d{4,}$/;
+/** A number a plan may hold as it is (a top 10, a 3-month window): small, with at most two decimals. */
+const smallNumber = (v: number) => Number.isFinite(v) && Math.abs(v) < 1000 && Math.abs(v * 100 - Math.round(v * 100)) < 1e-9;
+
 const looksLikeValue = (s: string) => /@|\d{4,}|[^\x20-\x7e]/.test(s) || /\b[a-z]*\d[a-z\d]*-[a-z\d-]+\b/i.test(s);
 
 /** Does every field of `given` (at any depth) also exist in `known`? Extra fields are data the planner never reads. */
@@ -323,7 +333,7 @@ export function templateOnly(text: string): boolean {
     if (/@/.test(raw)) return false;
     const t = raw.replace(/^[\s,.;:!?()"'‘’“”]+|[\s,.;:!?()"'‘’“”]+$/g, '');
     if (!t) continue;
-    if (/^\d{1,3}(?:\.\d+)?%?$/.test(t)) continue;
+    if (/^\d{1,3}(?:\.\d{1,2})?%?$/.test(t)) continue;
     // a word with punctuation inside (O'Brien-Smith, ACC-0045, jane.doe) is never a template word
     if (!/^[a-z]+$/i.test(t)) return false;
     if (!TEMPLATE_WORDS.has(t.toLowerCase())) return false;
@@ -339,8 +349,13 @@ export function templateOnly(text: string): boolean {
 export function shareableEntry(x: unknown): LearnedEntry | null {
   if (!validEntry(x)) return null;
   const e = x;
-  // the id is a short hash of the pattern, nothing else: an email or a name in it is refused
-  if (!/^[a-z0-9]{1,13}$/.test(e.id)) return null;
+  // the id is a short hash of the pattern, nothing else: it must be exactly that hash, so an email,
+  // a name or a raw numeric identifier (an account or phone number) sent as the id is refused
+  if (typeof e.id !== 'string' || !/^[a-z0-9]{1,7}$/.test(e.id)) return null;
+  if (!Array.isArray(e.fixed) && e.fixed !== undefined) return null;
+  if (e.id !== entryId(e.pattern, e.slots, (e.fixed ?? []).map(f => ({ name: String(f?.name ?? '') })))) return null;
+  // the data key is a short hash of the headings too, never a number someone typed
+  if (typeof e.schema !== 'string' || !/^[a-z0-9]{1,7}$/.test(e.schema) || RAW_NUMBER.test(e.schema)) return null;
   const TYPES = ['number', 'text', 'date', 'bool'];
   if (!e.slots.every(t => TYPES.includes(t))) return null;
   if (Array.isArray(e.fixed) && !e.fixed.every(f => f && typeof f.name === 'string' && TYPES.includes(f.type))) return null;
@@ -359,7 +374,9 @@ export function shareableEntry(x: unknown): LearnedEntry | null {
   let ok = true;
   const clean = (v: unknown, key: string): unknown => {
     if (!ok) return undefined;
-    if (typeof v === 'number' || typeof v === 'boolean' || v == null) return v;
+    if (typeof v === 'boolean' || v == null) return v;
+    // a number the person typed (a customer number, a threshold) must have become a {vN} slot
+    if (typeof v === 'number') { if (!smallNumber(v)) ok = false; return v; }
     if (Array.isArray(v)) return v.map(x => clean(x, key));
     if (typeof v === 'object') {
       const out: Record<string, unknown> = {};
@@ -383,7 +400,7 @@ export function shareableEntry(x: unknown): LearnedEntry | null {
   if (!ok) return null;
   const out: LearnedEntry = {
     id: e.id, pattern: e.pattern, slots: [...e.slots], plan, ...(fixed?.length ? { fixed } : {}),
-    schema: String(e.schema).replace(/[^a-z0-9]/gi, '').slice(0, 16), source: e.source,
+    schema: e.schema, source: e.source,
     // the day only: the time of day says nothing the corpus needs
     learnedAt: /^\d{4}-\d{2}-\d{2}/.test(String(e.learnedAt)) ? `${String(e.learnedAt).slice(0, 10)}T00:00:00.000Z` : '1970-01-01T00:00:00.000Z',
   };

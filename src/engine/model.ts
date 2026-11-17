@@ -23,6 +23,7 @@ import { inferColumn, type InferredColumn } from './infer';
 /** Most rows GENERATESERIES makes. */
 export const SERIES_LIMIT = 1_000_000;
 import { bigFormulaCall } from './bigFormulas';
+import { findBridge, unreachedTables, bridgeRows } from './bridge';
 
 /**
  * Answers worked out elsewhere for queries on big tables (rows in DuckDB). Set only while a
@@ -693,7 +694,54 @@ export class Model {
       }
       if (!changed) break;
     }
-    return out;
+    return this.bridged(out, filters);
+  }
+
+  /**
+   * A table the filters cannot reach on their own (Orders, filtered by Products[Category], when
+   * only the order lines point at both) is filtered through the table that points at both: an
+   * order counts under a category when it has a line in it. The column totals of a visual already
+   * worked this way (see bridge.ts); measures did not, so COUNTROWS(Orders), COUNTA(Orders[Gift])
+   * and DISTINCTCOUNT(Orders[Status]) gave every category the grand total. A table's mask is
+   * worked out the first time it is asked for, so tables a calculation never reads cost nothing.
+   */
+  private bridged(out: Map<string, Mask>, filters: VisualFilter[]): Map<string, Mask> {
+    // a calculation that switches relationships (USERELATIONSHIP, CROSSFILTER) keeps its own reading
+    if (filters.some(f => f.field.table === RELKEY)) return out;
+    const sources = filters.some(f => f.field.table && !internal(f.field.table) && !f.field.measure && !f.field.agg && this.table(f.field.table));
+    if (!sources) return out;
+    const model = this;
+    const own = new Map(out);
+    const done = new Set<string>();
+    class Bridged extends Map<string, Mask> {
+      get(tid: string): Mask | undefined {
+        if (!done.has(tid)) {
+          done.add(tid);
+          const m = model.bridgeMask(tid, filters, t => own.get(t));
+          if (m) super.set(tid, m);
+        }
+        return super.get(tid);
+      }
+      has(tid: string): boolean { return this.get(tid) !== undefined; }
+    }
+    return new Bridged(out);
+  }
+
+  private bridgeMask(tid: string, filters: VisualFilter[], maskOf: (t: string) => Mask | undefined): Mask | null {
+    if (!this.table(tid)) return null;
+    const others = unreachedTables(this, tid, [], filters);
+    if (!others.length) return null;
+    const br = findBridge(this, tid, others);
+    if (!br) return null;
+    const toV = bridgeRows(this, tid, br);
+    const bds = this.dataset(br.table), vds = this.dataset(tid);
+    if (!toV || !bds || !vds) return null;
+    const bmask = maskOf(br.table);
+    const reached = new Uint8Array(vds.rowCount);
+    for (let r = 0; r < bds.rowCount; r++) if (!bmask || bmask[r]) toV(r, v => { reached[v] = 1; });
+    const mine = maskOf(tid);
+    if (mine) for (let i = 0; i < reached.length; i++) reached[i] &= mine[i];
+    return reached;
   }
 
   // ── Measures ───────────────────────────────────────────────────────────

@@ -13,11 +13,18 @@
 //   later whose files might not be cached.
 // - The previous complete version is kept next to the new one, so a page still open on the old
 //   version can load its remaining files.
+// - A release that leaves this script's bytes unchanged still reaches an installed app: the build
+//   writes the release's version into this file (BUILD below), so the browser sees a new worker;
+//   and while online the worker also compares precache.json with the version it serves and, when
+//   they differ, downloads the new version in full in the background and switches only once it is
+//   complete (a download cut short leaves the last working version in use).
 
 const PREFIX = 'meebi-';
 const META = 'meebi-meta';
 const DONE = './__meebi_complete__';
 const CONCURRENCY = 6;
+// replaced by the build with the release's precache version, so each release is a new worker script
+const BUILD = 'dev';
 
 /** The complete version in use, kept in a small cache of its own so a restarted worker finds it. */
 async function currentCache() {
@@ -77,6 +84,31 @@ self.addEventListener('install', e => {
   }));
 });
 
+/** Keep only the versions in use (and the one before it); everything else of MeeBI's goes. */
+async function prune(also) {
+  const keep = new Set([META, await currentCache(), await previousCache(), also].filter(Boolean));
+  const keys = await caches.keys();
+  await Promise.all(keys.filter(k => k.startsWith(PREFIX) && !keep.has(k)).map(k => caches.delete(k)));
+}
+
+// A release whose worker script did not change installs no new worker, so the version is also
+// checked from here: at most every few minutes, while a page is opened online.
+const CHECK_EVERY = 5 * 60 * 1000;
+let checking = null;
+let lastCheck = 0;
+function checkForUpdate() {
+  if (checking) return checking;
+  if (Date.now() - lastCheck < CHECK_EVERY) return Promise.resolve();
+  lastCheck = Date.now();
+  checking = (async () => {
+    const cur = await currentCache();
+    if (!cur) return;   // not installed yet: the install event does the first download
+    const name = await precache();   // fails (and leaves the current version alone) unless complete
+    if (name !== cur) { await setCurrent(name); await prune(); }
+  })().catch(() => undefined).finally(() => { checking = null; });
+  return checking;
+}
+
 self.addEventListener('activate', e => {
   e.waitUntil((async () => {
     let name = installed;
@@ -87,10 +119,8 @@ self.addEventListener('activate', e => {
       if (older.length) await (await caches.open(META)).put('./current', new Response(older[older.length - 1]));
     }
     if (name && (await (await caches.open(name)).match(DONE))) await setCurrent(name);
-    const keep = new Set([META, await currentCache(), await previousCache()].filter(Boolean));
     // anything else of MeeBI's goes: older versions, and any version that never finished
-    const keys = await caches.keys();
-    await Promise.all(keys.filter(k => k.startsWith(PREFIX) && !keep.has(k)).map(k => caches.delete(k)));
+    await prune();
     await self.clients.claim();
   })());
 });
@@ -104,6 +134,12 @@ async function fromCache(req) {
   }
   return undefined;
 }
+
+// a page can ask which release the offline copy is (Settings, and the manual offline-update check)
+self.addEventListener('message', e => {
+  if (e.data !== 'meebi-version') return;
+  e.waitUntil?.(currentCache().then(name => e.source?.postMessage({ kind: 'meebi-version', build: BUILD, cache: name })));
+});
 
 self.addEventListener('fetch', e => {
   const req = e.request;
@@ -119,7 +155,8 @@ self.addEventListener('fetch', e => {
     // fresh when online; the cached start page of the complete version when offline or when the
     // server answers with an error. A fetched page is never written over the cached one.
     e.respondWith(fetch(req).then(async res => {
-      if (res.ok) return res;
+      // online: make sure the offline copy is the deployed version (see checkForUpdate)
+      if (res.ok) { e.waitUntil?.(checkForUpdate()); return res; }
       return (await fromCache('./index.html')) || res;
     }, async () => (await fromCache('./index.html')) || Response.error()));
     return;

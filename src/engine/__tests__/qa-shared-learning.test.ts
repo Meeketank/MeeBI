@@ -5,7 +5,7 @@
 // build and the server both switch it on.
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { toEntry, fillEntry, shareableEntry, templateOnly, type LearnedEntry } from '../brain/learn';
+import { toEntry, fillEntry, shareableEntry, templateOnly, entryId, type LearnedEntry } from '../brain/learn';
 import { normalizePlan, type BrainSchema } from '../brain/plan';
 import handler, { setupOf } from '../../../api/learn';
 import { remember, sharingOn } from '../../store/brain';
@@ -150,5 +150,61 @@ describe('shared learning stays off until switched on (QA P1)', () => {
     const post = await handler(new Request('https://meebi.example/api/learn', { method: 'POST', headers: { origin: 'https://meebi.example', 'content-type': 'application/json' }, body: JSON.stringify({ entries: [dirtyRec] }) }));
     expect(await post.json()).toEqual({ accepted: [] });
     expect(gh).not.toHaveBeenCalled();
+  });
+});
+
+// QA retest (conditional privacy issue): with sharing on, validation still accepted a raw numeric
+// identifier. The id must now be exactly the hash of the record's own pattern, slots and headings,
+// the data key a short hash too, and a number in the plan (a typed customer or account number)
+// small enough to be a template number (a top 10), or the record is refused before it is stored.
+describe('raw numeric identifiers are refused (QA retest)', () => {
+  const clean = () => learned(CASES[0][0], CASES[0][1], 'Email');
+  const copy = () => JSON.parse(JSON.stringify(clean())) as LearnedEntry;
+  const NUMBERS = ['4111111111111111', '9876543210', '1234567', '0045129'];
+
+  it('a numeric identifier as the id is refused', () => {
+    for (const id of NUMBERS) expect(shareableEntry({ ...copy(), id }), id).toBeNull();
+    // any id but the record's own hash: even a short, plausible-looking one
+    expect(shareableEntry({ ...copy(), id: 'abc12' })).toBeNull();
+  });
+
+  it('a numeric identifier as the data key is refused', () => {
+    for (const schemaId of [...NUMBERS, '12345678901234567890', 'jane.doe']) expect(shareableEntry({ ...copy(), schema: schemaId }), schemaId).toBeNull();
+  });
+
+  it('a numeric identifier left in the plan (a number filter) is refused', () => {
+    const e = copy();
+    (e.plan.steps[0] as unknown as { chart: { filters: { value: unknown }[] } }).chart.filters[0].value = 9876543210;
+    expect(shareableEntry(e)).toBeNull();
+    const dec = copy();
+    (dec.plan.steps[0] as unknown as { chart: { filters: { value: unknown }[] } }).chart.filters[0].value = 0.4111111111;
+    expect(shareableEntry(dec)).toBeNull();
+  });
+
+  it('a numeric identifier in the pattern, as digits or decimals, is refused', () => {
+    for (const s of ['show {c1} for 9876543210', 'show {c1} for 1.4111111111', 'show {c1} for 12.3456']) expect(templateOnly(s), s).toBe(false);
+    expect(templateOnly('top 10 {c1} by {c2}')).toBe(true);
+    expect(templateOnly('{c1} above 12.5%')).toBe(true);
+  });
+
+  it('the server, with sharing on, rejects them before anything is stored', async () => {
+    vi.stubEnv('LEARN_GITHUB_TOKEN', 't'); vi.stubEnv('LEARN_SHARING', 'on'); vi.stubEnv('ASSIST_LOCAL_QUOTA', '1');
+    const gh = vi.fn(async () => new Response('{}', { status: 500 }));
+    vi.stubGlobal('fetch', gh);
+    const num = copy();
+    (num.plan.steps[0] as unknown as { chart: { filters: { value: unknown }[] } }).chart.filters[0].value = 4111111111111111;
+    const entries = [{ ...copy(), id: '4111111111111' }, { ...copy(), schema: '9876543' }, num];
+    const post = await handler(new Request('https://meebi.example/api/learn', { method: 'POST', headers: { origin: 'https://meebi.example', 'content-type': 'application/json' }, body: JSON.stringify({ entries }) }));
+    expect(await post.json()).toEqual({ accepted: [] });
+    expect(gh).not.toHaveBeenCalled();
+  });
+
+  it('the shipped corpus records carry their own hash as id and a hashed data key', async () => {
+    const corpus = (await import('../../learning/ask-corpus.json')).default as { entries: LearnedEntry[] };
+    expect(corpus.entries.length).toBeGreaterThan(0);
+    for (const e of corpus.entries) {
+      expect(e.id, e.pattern).toBe(entryId(e.pattern, e.slots, e.fixed ?? []));
+      expect(e.schema).toMatch(/^[a-z0-9]{1,7}$/);
+    }
   });
 });

@@ -12,6 +12,7 @@ import type { Model } from '../model';
 import type { FieldRef, Visual, VisualFilter } from '../types';
 import type { Reply, Verification } from '../assistant/types';
 import type { Proof } from '../analyst/types';
+import { runQuery } from '../query';
 
 type Shape = Pick<Visual, 'category' | 'values' | 'filters'>;
 
@@ -240,8 +241,22 @@ export function recheck(model: Model, r: Reply, opts: { maxGroups?: number } = {
   const both: VisualFilter[] = far ? model.wb.relationships.filter(x => x.active).map(x => ({ field: { table: '\u0000rel', column: x.id }, value: 'both' })) : [];
   const figures: number[] = [];
   const num = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : null);
+  // the figures the answer's own chart shows, group by group, to hold each one against its second working:
+  // a group whose two workings differ is a failed check, even when its figure happens to equal another group's
+  const shown = new Map<string, number | null>();
+  let shownTotal: number | null = null;
+  try {
+    const res = runQuery(model, { category: dim ? [dim] : [], values: [v], filters });
+    if (!res.error) {
+      shownTotal = num(res.totals[0]);
+      if (dim) for (const row of res.rows) if (row.keys[0]) shown.set(row.keys[0].key, num(row.values[0]));
+    }
+  } catch { /* nothing to compare with */ }
+  const differ = (a: number, b: number) => Math.abs(a - b) > Math.max(1e-9, Math.abs(b) * 1e-9);
+  const failed: string[] = [];
   const total = num(model.fieldValue(v, [...filters, ...both]));
   if (total !== null) figures.push(total);
+  if (total !== null && shownTotal !== null && differ(shownTotal, total)) failed.push(`Total: the answer works out ${fmtFig(shownTotal)}, but counting the rows again on their own gives ${fmtFig(total)}.`);
   if (dim) {
     if (!dim.table || !dim.column) return null;
     const keys = (() => {
@@ -258,11 +273,15 @@ export function recheck(model: Model, r: Reply, opts: { maxGroups?: number } = {
     for (const k of order) {
       const x = num(model.fieldValue(v, [...filters, { field: { table: dim.table, column: dim.column, ...(dim.dateLevel ? { dateLevel: dim.dateLevel } : {}) }, values: [k.key] }, ...both]));
       if (x !== null) figures.push(x);
+      const a = shown.get(k.key);
+      if (a !== undefined && a !== null && x !== null && differ(a, x)) failed.push(`${k.label || '(blank)'}: the answer works out ${fmtFig(a)}, but filtering the rows to ${k.label || '(blank)'} on their own gives ${fmtFig(x)}.`);
+      else if ((a === undefined || a === null) && x !== null && x !== 0 && shown.size) failed.push(`${k.label || '(blank)'}: the answer leaves it out, but filtering the rows to it on their own gives ${fmtFig(x)}.`);
     }
     figures.push(keys.length);
   }
   if (!figures.length) return null;
   const c = checkAgainstReading(model, r, { reply: r, figures });
+  c.verification.failed.push(...failed);
   // the second working was done here: say so in words a reader follows
   c.verification.passed = c.verification.passed.map(s => s.replace(/worked out again from the same table, metric, split, period and filters/, 'worked out again by filtering the rows to it on their own'));
   c.verification.notChecked = c.verification.notChecked.map(s => s.replace(/not among the figures the check worked out\./, 'not worked out a second way (it is not one of the group totals).'));
