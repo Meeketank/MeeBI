@@ -76,14 +76,17 @@ function worker(caches: ReturnType<typeof cacheStorage>['api'], net: ReturnType<
     handlers[type]({ waitUntil: (x: Promise<unknown>) => { p = x; } });
     return p;
   };
+  const waits: Promise<unknown>[] = [];
   const get = async (path: string, mode: 'navigate' | 'no-cors' = 'no-cors') => {
     let out: Promise<Response> | undefined;
     const request = { method: 'GET', url: abs(path), mode };
-    handlers.fetch({ request, respondWith: (r: Promise<Response>) => { out = r; }, waitUntil: () => undefined });
+    handlers.fetch({ request, respondWith: (r: Promise<Response>) => { out = r; }, waitUntil: (p: Promise<unknown>) => { waits.push(p); } });
     if (!out) return net(abs(path));
     return out;
   };
-  return { install: () => run('install'), activate: () => run('activate'), get };
+  /** the work the worker kept going after answering (a background update) */
+  const settle = async () => { while (waits.length) await Promise.allSettled(waits.splice(0)); };
+  return { install: () => run('install'), activate: () => run('activate'), get, settle };
 }
 
 const V1 = ['assets/app-v1.js', 'assets/app-v1.css', 'manifest.webmanifest'];
@@ -172,5 +175,60 @@ describe('offline cache through a deployment update', () => {
     await worker(api, s.fetchFn).activate();   // a new run of the script: nothing in memory
     s.net.online = false;
     expect(await (await worker(api, s.fetchFn).get('/', 'navigate')).text()).toBe('<html>v2</html>');
+  });
+});
+
+// QA (offline update, confirmed in simulation): a release whose sw.js stayed byte-for-byte the same
+// installs no new worker, so the new precache.json was never downloaded and the old app kept
+// opening offline. The build now stamps the release version into sw.js, and the running worker
+// also picks up a new precache.json version itself, switching only once it has every file.
+describe('a release that leaves the worker script unchanged', () => {
+  it('reaches the offline copy: online, the new version is downloaded in full; offline, the updated app opens', async () => {
+    const { api } = cacheStorage();
+    const s = site();
+    s.deploy('v1', V1);
+    const w = await installed(api, s);
+    // an HTML-only release: same sw.js, so the browser runs no install event
+    s.deploy('v2', V1);
+    expect(await (await w.get('/', 'navigate')).text()).toBe('<html>v2</html>');
+    await w.settle();
+    s.net.online = false;
+    const offline = worker(api, s.fetchFn);
+    expect(await (await offline.get('/', 'navigate')).text()).toBe('<html>v2</html>');
+    expect(await (await offline.get('/assets/app-v1.js')).text()).toBe('v2:assets/app-v1.js');
+  });
+
+  it('an interrupted background update keeps the last working version, and a later visit finishes it', async () => {
+    const { api } = cacheStorage();
+    const s = site();
+    s.deploy('v1', V1);
+    const w = await installed(api, s);
+    s.deploy('v2', V2);
+    s.net.failOn = 'app-v2.css';
+    await w.get('/', 'navigate');
+    await w.settle();
+    expect((await api.keys()).filter(k => k.startsWith('meebi-v'))).toEqual(['meebi-v1']);
+    s.net.online = false;
+    expect(await (await worker(api, s.fetchFn).get('/', 'navigate')).text()).toBe('<html>v1</html>');
+    expect(await (await worker(api, s.fetchFn).get('/assets/app-v1.js')).text()).toBe('v1:assets/app-v1.js');
+    // the connection is back: the next visit (a new worker run) completes it
+    s.net.online = true; s.net.failOn = null;
+    const later = worker(api, s.fetchFn);
+    await later.get('/', 'navigate');
+    await later.settle();
+    s.net.online = false;
+    const after = worker(api, s.fetchFn);
+    expect(await (await after.get('/', 'navigate')).text()).toBe('<html>v2</html>');
+    expect(await (await after.get('/assets/app-v1.js')).text()).toBe('v1:assets/app-v1.js');   // the previous version stays too
+  });
+
+  it('the build stamps each release version into sw.js, so the browser installs a new worker', async () => {
+    // @ts-expect-error plain JS build script
+    const { stampWorker } = await import('../../../scripts/precache.mjs');
+    const a = stampWorker(SRC, 'aaaa1111'), b = stampWorker(SRC, 'bbbb2222');
+    expect(a).not.toBe(SRC);
+    expect(a).not.toBe(b);
+    expect(a).toContain("const BUILD = 'aaaa1111';");
+    expect(() => stampWorker('self.x = 1;', 'v')).toThrow(/BUILD/);
   });
 });

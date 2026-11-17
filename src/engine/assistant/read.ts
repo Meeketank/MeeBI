@@ -501,8 +501,12 @@ export function readPlan(asked: string, model: Model): Plan | null {
       // counting word, counts the rows where it is filled in (not the different values, not the rows)
       const before = tokens[h.start - 1] ?? '';
       const lastWord = tokens[h.end - 1] ?? '';
-      if (/\bhow\s+many\b|\bnumber\s+of\b|\bcount\b/.test(q) && !afterBy && !which && /^(count|many|of)$/.test(before) && /s$/.test(lastWord)
-        && prof && prof.type === 'text' && (prof.role === 'text' || prof.role === 'category' || prof.role === 'constant') && prof.filled < (profiles.find(x => x.table.id === p.ref.table)?.rows ?? 0)) {
+      // (also "count of gift message", and a column filled on only some rows with a different value on
+      // each, which reads like an ID but is not the table's key: it counts its filled rows, not every row)
+      const homeProf = profiles.find(x => x.table.id === p.ref.table);
+      const notKey = !!prof && homeProf?.idCol?.name !== p.ref.column && homeProf?.countCol?.name !== p.ref.column;
+      if (/\bhow\s+many\b|\bnumber\s+of\b|\bcount\b/.test(q) && !afterBy && !which && /^(count|many|of)$/.test(before) && (/s$/.test(lastWord) || (before === 'of' && /\b(count|number)\s+of\b/.test(q)))
+        && prof && prof.type === 'text' && notKey && (prof.role === 'text' || prof.role === 'category' || prof.role === 'constant' || prof.role === 'flag' || ((prof.role === 'id' || prof.role === 'entity') && prof.filled < (homeProf?.rows ?? 0) * 0.9)) && prof.filled < (homeProf?.rows ?? 0)) {
         values.push({ ...p.ref, agg: 'count', label: `number of ${tokens.slice(h.start, h.end).join(' ')}` });
         continue;
       }

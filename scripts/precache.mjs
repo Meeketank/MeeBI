@@ -7,9 +7,13 @@
 // release that only changes the HTML, or a file whose name has no hash in it, gets a new version.
 // The service worker reuses a cache that is already complete for the same version, so a version
 // that missed a content change would keep serving the old files offline.
+//
+// The same version is also written into the built sw.js (its BUILD line). A browser installs a new
+// service worker only when the worker script's bytes change, so without it a release that left
+// sw.js as it was (an HTML-only change) would never reach an installed app's offline copy.
 
 import { createHash } from 'node:crypto';
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 
 const MAX_BYTES = 8 * 1024 * 1024;
@@ -29,8 +33,16 @@ export function precacheVersion(entries) {
   return h.digest('hex').slice(0, 16);
 }
 
+/** sw.js with the release's version in its BUILD line. */
+export function stampWorker(src, version) {
+  const out = src.replace(/^const BUILD = '[^']*';$/m, `const BUILD = '${version}';`);
+  if (out === src && !src.includes(`const BUILD = '${version}';`)) throw new Error('sw.js has no "const BUILD = \'…\';" line to stamp with the release version');
+  return out;
+}
+
 export function precachePlugin() {
   let publicDir = '';
+  let version = '';
   let root = process.cwd();
   return {
     name: 'meebi-precache',
@@ -57,7 +69,14 @@ export function precachePlugin() {
         entries.push({ name: f, content: p && existsSync(p) ? readFileSync(p) : '' });
       }
       files.sort();
-      this.emitFile({ type: 'asset', fileName: 'precache.json', source: JSON.stringify({ version: precacheVersion(entries), files }) });
+      version = precacheVersion(entries);
+      this.emitFile({ type: 'asset', fileName: 'precache.json', source: JSON.stringify({ version, files }) });
+    },
+    // after the files (public ones included) are written: the worker script carries the version
+    writeBundle(opts) {
+      const p = opts?.dir && join(opts.dir, 'sw.js');
+      if (!p || !existsSync(p) || !version) return;
+      writeFileSync(p, stampWorker(readFileSync(p, 'utf8'), version));
     },
   };
 }

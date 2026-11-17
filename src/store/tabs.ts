@@ -9,6 +9,7 @@ interface Saved { kind: 'saved'; id: string; tab: string; at: number }
 export const TAB_ID = Math.random().toString(36).slice(2) + Date.now().toString(36);
 
 let channel: TabChannel | null = null;
+let conflictHandler: ((id: string) => void) | null = null;
 /** Workbooks another tab saved after this one opened them: autosave waits for the person's choice. */
 const changedElsewhere = new Map<string, number>();
 
@@ -17,6 +18,7 @@ export function startTabSync(openId: () => string | null, onConflict: (id: strin
   const c = make ? make() : typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('meebi-saves') as unknown as TabChannel : null;
   if (!c) return () => undefined;
   channel = c;
+  conflictHandler = onConflict;
   c.onmessage = e => {
     const m = e.data as Saved;
     if (m?.kind !== 'saved' || m.tab === TAB_ID || m.id !== openId()) return;
@@ -24,7 +26,7 @@ export function startTabSync(openId: () => string | null, onConflict: (id: strin
     changedElsewhere.set(m.id, m.at);
     if (first) onConflict(m.id);
   };
-  return () => { c.close?.(); if (channel === c) channel = null; };
+  return () => { c.close?.(); if (channel === c) { channel = null; conflictHandler = null; } };
 }
 
 /** Tell the other tabs this tab saved a workbook. */
@@ -35,3 +37,11 @@ export const savedElsewhere = (id: string) => changedElsewhere.has(id);
 
 /** The person chose (keep this tab's copy, or load the other's): autosave goes on. */
 export function resolveConflict(id: string) { changedElsewhere.delete(id); }
+
+/** A save found on disk that another tab saved first (the message between tabs came too late, or
+ * never came): treated like hearing it, so autosave waits and the person is asked once. */
+export function noteSavedElsewhere(id: string) {
+  const first = !changedElsewhere.has(id);
+  changedElsewhere.set(id, Date.now());
+  if (first) conflictHandler?.(id);
+}
