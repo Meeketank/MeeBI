@@ -86,6 +86,8 @@ export interface ModelBuild {
   valueField(f: FieldRef): { table: string; measure: string } | null;
   /** the column a category field points at, for filter literals */
   columnInfo(table: string, column: string): { type: ColType | 'calc'; int: boolean; dataType: string } | null;
+  /** fills every table's rows and the Power Query of the tables that carry them (already run unless built with data: false) */
+  dataJob(): DataJob;
 }
 
 const DATE_LEVELS: Record<Exclude<DateLevel, 'day'>, { suffix: string; expr: (c: string) => string; dataType: string; sort?: { suffix: string; expr: (c: string) => string } }> = {
@@ -134,9 +136,89 @@ function isoDate(serial: number, withTime: boolean): string {
   return `${d}T${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}`;
 }
 
-/** The rows as deflated JSON in base64, the form Power BI Desktop writes for typed-in tables. */
-function packedRows(rows: unknown[][]): string {
-  return base64Bytes(deflateSync(new TextEncoder().encode(JSON.stringify(rows)), { level: 9 }));
+/** One slice of a long export: a pause for the page, or bytes to deflate (raw deflate, as Compression.Deflate reads). */
+export type DataStep = { pause: true; done?: number } | { deflate: Uint8Array };
+export type DataJob = Generator<DataStep, void, Uint8Array | undefined>;
+
+/** Run an export job in one go (tests, the project folder written by code). */
+export function runSync(job: DataJob): void {
+  let r = job.next();
+  while (!r.done) r = job.next('deflate' in r.value ? deflateSync(r.value.deflate, { level: 6 }) : undefined);
+}
+
+/**
+ * Packed rows go in blocks of about this much JSON. Power BI reads each block on its own (and holds
+ * it in memory with Binary.Buffer), so no single piece is so big that its reader gives up halfway,
+ * the "Can not access a closed Stream" a 100 MB block gets.
+ */
+export const BLOCK_JSON = 4_000_000;
+const ROWS_PER_PAUSE = 20_000;
+
+const typedStep = (t: TableOut, prev: string) => `Table.TransformColumnTypes(${mName(prev)}, {${t.cols.map(c => `{${mText(c.name)}, ${mType(c)}}`).join(', ')}}, "en-US")`;
+
+/** The M that reads one block of packed rows. */
+const blockM = (b64: string, cols: string) => `Table.FromRows(Json.Document(Binary.Buffer(Binary.Decompress(Binary.FromText(${b64}, BinaryEncoding.Base64), Compression.Deflate))), ${cols})`;
+
+/** Every table's rows (for the CSV files) and, for the tables that carry them, the rows packed as M. */
+function* tableData(tables: TableOut[], pending: TableOut[], model: Model): DataJob {
+  // how far along, for the loading screen: reading the rows is the first half, packing them the second
+  const total = Math.max(1, tables.reduce((n, t) => n + (model.dataset(t.id)?.rowCount ?? 0), 0));
+  const packTotal = Math.max(1, pending.reduce((n, t) => n + (model.dataset(t.id)?.rowCount ?? 0), 0));
+  let read = 0, packedRows = 0;
+  for (const t of tables) {
+    const ds = model.dataset(t.id)!;
+    t.rows = [];
+    for (let r = 0; r < ds.rowCount; r++) {
+      t.rows.push(t.cols.map(c => {
+        const v = ds.cols[c.idx][r];
+        if (v === null || v === '' || isError(v)) return null;
+        if (c.type === 'number') return typeof v === 'number' && Number.isFinite(v) ? v : null;
+        if (c.type === 'date') return typeof v === 'number' ? isoDate(v, c.timed) : null;
+        if (c.type === 'bool') return typeof v === 'boolean' ? v : null;
+        return String(v);
+      }));
+      if (r % ROWS_PER_PAUSE === ROWS_PER_PAUSE - 1) yield { pause: true, done: (read + r) / total / 2 };
+    }
+    read += ds.rowCount;
+  }
+  const enc = new TextEncoder();
+  for (const t of pending) {
+    const fits = t.rows.length * Math.max(1, t.cols.length) <= EMBED_LIMIT;
+    const blocks: string[] = [];
+    let size = 0;
+    if (fits) {
+      let i = 0;
+      do {
+        // grow the block until it holds about BLOCK_JSON of JSON
+        const parts: string[] = [];
+        let j = i, len = 2;
+        while (j < t.rows.length && (j === i || len < BLOCK_JSON)) { const row = JSON.stringify(t.rows[j]); parts.push(row); len += row.length + 1; j++; }
+        const json = `[${parts.join(',')}]`;
+        const packed = yield { deflate: enc.encode(json) };
+        const b64 = base64Bytes(packed!);
+        blocks.push(b64);
+        size += b64.length;
+        packedRows += j - i;
+        i = j;
+        yield { pause: true, done: 0.5 + Math.min(1, packedRows / packTotal) / 2 };
+        if (size > EMBED_BYTES) break;
+      } while (i < t.rows.length);
+    }
+    const cols = `{${t.cols.map(c => mText(c.name)).join(', ')}}`;
+    t.load = fits && size <= EMBED_BYTES ? 'embedded' : 'csv';
+    let steps: { name: string; m: string }[];
+    if (t.load === 'csv') {
+      steps = [{ name: 'Source', m: `Table.PromoteHeaders(Csv.Document(File.Contents(${mName(FOLDER_PARAM)} & ${mText('\\' + csvName(t.name))}), [Delimiter = ",", Encoding = 65001, QuoteStyle = QuoteStyle.Csv]), [PromoteAllScalars = true])` }];
+    } else if (blocks.length === 1) {
+      steps = [{ name: 'Source', m: blockM(mBase64(blocks[0]), cols) }];
+    } else {
+      steps = [
+        { name: 'Blocks', m: `{\n${blocks.map(mBase64).join(',\n')}\n}` },
+        { name: 'Source', m: `Table.Combine(List.Transform(Blocks, each ${blockM('_', cols)}))` },
+      ];
+    }
+    t.m = letExpression([...steps, { name: 'Typed', m: typedStep(t, 'Source') }]);
+  }
 }
 
 /** Base64 text as an M expression: one string, or Text.Combine of pieces so no line is huge. */
@@ -173,7 +255,7 @@ function formulaColumn(wb: Workbook, t: Workbook['tables'][number], idx: number)
 }
 
 /** Everything the model needs, worked out once; the report then adds measures for its visuals. */
-export function buildModel(wb: Workbook, model: Model, projName: string): ModelBuild {
+export function buildModel(wb: Workbook, model: Model, projName: string, opts: { data?: boolean } = {}): ModelBuild {
   const tableNames = new Set<string>();
   const measureNames = new Set<string>();
   const tables: TableOut[] = [];
@@ -251,21 +333,9 @@ export function buildModel(wb: Workbook, model: Model, projName: string): ModelB
     t.cols = t.cols.filter(c => !calcNames.has(c.name));
   }
 
-  // ── data: rows, then the Power Query that loads them ──
-  for (const t of tables) {
-    const ds = model.dataset(t.id)!;
-    for (let r = 0; r < ds.rowCount; r++) {
-      t.rows.push(t.cols.map(c => {
-        const v = ds.cols[c.idx][r];
-        if (v === null || v === '' || isError(v)) return null;
-        if (c.type === 'number') return typeof v === 'number' ? v : null;
-        if (c.type === 'date') return typeof v === 'number' ? isoDate(v, c.timed) : null;
-        if (c.type === 'bool') return typeof v === 'boolean' ? v : null;
-        return String(v);
-      }));
-    }
-  }
-  const typedStep = (t: TableOut, prev: string) => `Table.TransformColumnTypes(${mName(prev)}, {${t.cols.map(c => `{${mText(c.name)}, ${mType(c)}}`).join(', ')}}, "en-US")`;
+  // ── data: the Power Query that loads each table. A MeeBI query keeps its steps; the rest carry
+  // their rows (packed below by dataJob, so a big export can run in slices and keep the page alive) ──
+  const pending: TableOut[] = [];
   for (const t of tables) {
     const q = (wb.queries ?? []).find(x => x.tableId === t.id && !(x.source.kind === 'table' && tableByName(x.source.table) === t));
     if (q) {
@@ -284,13 +354,10 @@ export function buildModel(wb: Workbook, model: Model, projName: string): ModelB
         continue;
       }
     }
-    const packed = t.rows.length * Math.max(1, t.cols.length) <= EMBED_LIMIT ? packedRows(t.rows) : null;
-    t.load = packed !== null && packed.length <= EMBED_BYTES ? 'embedded' : 'csv';
-    const source = t.load === 'embedded'
-      ? `Table.FromRows(Json.Document(Binary.Decompress(Binary.FromText(${mBase64(packed!)}, BinaryEncoding.Base64), Compression.Deflate)), {${t.cols.map(c => mText(c.name)).join(', ')}})`
-      : `Table.PromoteHeaders(Csv.Document(File.Contents(${mName(FOLDER_PARAM)} & ${mText('\\' + csvName(t.name))}), [Delimiter = ",", Encoding = 65001, QuoteStyle = QuoteStyle.Csv]), [PromoteAllScalars = true])`;
-    t.m = letExpression([{ name: 'Source', m: source }, { name: 'Typed', m: typedStep(t, 'Source') }]);
+    pending.push(t);
   }
+  const dataJob = () => tableData(tables, pending, model);
+  if (opts.data !== false) runSync(dataJob());
 
   // ── the calendar: marked as the date table, months in calendar order, a Year > Quarter > Month > Date hierarchy ──
   for (const t of tables) {
@@ -472,19 +539,31 @@ export function buildModel(wb: Workbook, model: Model, projName: string): ModelB
     return k ? { type: 'calc' as const, int: k.dataType === 'int64', dataType: k.dataType } : null;
   };
 
-  return { name: projName, tables, byId, calcGroups, relationships, roles, measureName, problems, skipped, categoryField, valueField, columnInfo };
+  return { name: projName, tables, byId, calcGroups, relationships, roles, measureName, problems, skipped, categoryField, valueField, columnInfo, dataJob };
 }
 
 // ── TMDL files ────────────────────────────────────────────────────────────
 
 /** The definition folder of the semantic model, as TMDL. */
+/** The model's shared expressions: the data folder parameter (when a table reads a CSV file) and saved Power Query scripts. */
+export function modelExpressions(b: ModelBuild, queries: { name: string; m: string }[] = []) {
+  // saved Power Query scripts become connection-only queries; a name a table already has gets "(query)"
+  const taken = new Set([...b.tables.map(t => t.name.toLowerCase()), ...b.calcGroups.map(g => g.name.toLowerCase()), FOLDER_PARAM.toLowerCase()]);
+  const extra = queries.map(q => { let n = q.name.trim() || 'Query', k = 2; const base = taken.has(n.toLowerCase()) ? `${n} (query)` : n; n = base; while (taken.has(n.toLowerCase())) n = `${base} ${k++}`; taken.add(n.toLowerCase()); return { name: n, m: q.m }; });
+  const usesFolder = b.tables.some(t => t.load === 'csv' || (t.m ?? '').includes(mName(FOLDER_PARAM)) || extra.some(q => q.m.includes(mName(FOLDER_PARAM))));
+  const hasDate = b.tables.some(t => t.isDate);
+  const folderM = `"C:\\MeeBI\\Data" meta [IsParameterQuery = true, Type = "Text", IsParameterQueryRequired = true]`;
+  const queryOrder = [...(usesFolder ? [FOLDER_PARAM] : []), ...b.tables.map(t => t.name), ...extra.map(q => q.name)];
+  // Power BI's hidden calendar per date column: not with a date table of its own, nor for a big model, where
+  // it costs minutes and memory on every load (MeeBI's report doesn't use those hidden calendars)
+  const rows = b.tables.reduce((n, t) => n + t.rows.length, 0);
+  const timeIntelligence = hasDate || rows > 100_000 ? '0' : '1';
+  return { extra, usesFolder, hasDate, folderM, queryOrder, timeIntelligence };
+}
+
 export function modelFiles(b: ModelBuild, dir: string, queries: { name: string; m: string }[] = []): ZipEntry[] {
   const out: ZipEntry[] = [];
-  // saved Power Query scripts become connection-only queries; a name a table already has gets "(query)"
-  const taken = new Set(b.tables.map(t => t.name.toLowerCase()));
-  const extra = queries.map(q => { let n = q.name.trim() || 'Query', k = 2; const base = taken.has(n.toLowerCase()) ? `${n} (query)` : n; n = base; while (taken.has(n.toLowerCase())) n = `${base} ${k++}`; taken.add(n.toLowerCase()); return { name: n, m: q.m }; });
-  const usesFolder = b.tables.some(t => t.load === 'csv' || (t.m ?? '').includes(mName(FOLDER_PARAM)));
-  const hasDate = b.tables.some(t => t.isDate);
+  const { extra, usesFolder } = modelExpressions(b, queries);
 
   out.push({ path: `${dir}/database.tmdl`, data: new TmdlWriter().object(0, 'database').prop(1, 'compatibilityLevel', 1600).toString() });
 
@@ -495,9 +574,9 @@ export function modelFiles(b: ModelBuild, dir: string, queries: { name: string; 
     .prop(1, 'sourceQueryCulture', 'en-US')
     .object(1, 'dataAccessOptions').prop(2, 'legacyRedirects', true).prop(2, 'returnErrorValuesAsNull', true)
     .blank()
-    .annotation(0, 'PBI_QueryOrder', JSON.stringify([...(usesFolder ? [FOLDER_PARAM] : []), ...b.tables.map(t => t.name), ...extra.map(q => q.name)]))
+    .annotation(0, 'PBI_QueryOrder', JSON.stringify(modelExpressions(b, queries).queryOrder))
     .blank()
-    .annotation(0, '__PBI_TimeIntelligenceEnabled', hasDate ? '0' : '1')
+    .annotation(0, '__PBI_TimeIntelligenceEnabled', modelExpressions(b, queries).timeIntelligence)
     .blank();
   for (const t of b.tables) m.raw(`ref table ${tmdlName(t.name)}`);
   for (const g of b.calcGroups) m.raw(`ref table ${tmdlName(g.name)}`);
@@ -506,7 +585,7 @@ export function modelFiles(b: ModelBuild, dir: string, queries: { name: string; 
 
   if (usesFolder || extra.length) {
     const e = new TmdlWriter();
-    if (usesFolder) e.object(0, `expression ${tmdlName(FOLDER_PARAM)}`, `"C:\\MeeBI\\Data" meta [IsParameterQuery = true, Type = "Text", IsParameterQueryRequired = true]`)
+    if (usesFolder) e.object(0, `expression ${tmdlName(FOLDER_PARAM)}`, modelExpressions(b, queries).folderM)
       .prop(1, 'lineageTag', guid()).blank().annotation(1, 'PBI_ResultType', 'Text');
     for (const q of extra) {
       if (usesFolder || q !== extra[0]) e.blank();

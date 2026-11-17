@@ -157,6 +157,22 @@ function base64In(expr: string): string | null {
   return out.replace(/\s+/g, '') || null;
 }
 
+/** MeeBI's packed blocks: `Blocks = {"..", Text.Combine({"..", ".."}), ...}`, each block's literals joined. */
+function blocksIn(expr: string): string[] | null {
+  const m = /(?:^|[\s,])Blocks\s*=\s*\{/.exec(expr);
+  if (!m || !/List\.Transform\s*\(\s*Blocks/.test(expr)) return null;
+  const out: string[] = [];
+  let cur = '', depth = 0;
+  for (let i = m.index + m[0].length; i < expr.length; i++) {
+    const ch = expr[i];
+    if (ch === '"') { const end = expr.indexOf('"', i + 1); cur += expr.slice(i + 1, end); i = end; continue; }
+    if (ch === '(' || ch === '{') depth++;
+    else if (ch === ')' || ch === '}') { if (depth === 0) { if (cur) out.push(cur); break; } depth--; }
+    else if (ch === ',' && depth === 0) { out.push(cur); cur = ''; }
+  }
+  return out.length ? out.map(b => b.replace(/\s+/g, '')) : null;
+}
+
 function decodeBase64(b64: string): Uint8Array {
   const bin = atob(b64);
   const out = new Uint8Array(bin.length);
@@ -205,7 +221,18 @@ interface Rows { headers: string[]; rows: unknown[][]; how: string }
 
 /** The rows a table's query carries or points at inside the package, when it can be read here. */
 async function rowsFromM(expr: string, files: PbiFiles, params: Map<string, string>): Promise<Rows | { source: string } | null> {
-  // 1. rows packed into the query (Power BI's Enter data, MeeBI's export)
+  // 1. rows packed into the query (Power BI's Enter data, MeeBI's export); a big table in blocks
+  const blocks = blocksIn(expr);
+  if (blocks && /Json\.Document/.test(expr)) {
+    const rows: unknown[][] = [];
+    for (const b of blocks) {
+      const data = JSON.parse(new TextDecoder().decode(inflateSync(decodeBase64(b)))) as unknown[][];
+      for (const r of data) rows.push(r);
+    }
+    const renames = renamesIn(expr);
+    const names = namesAfter(expr, expr.search(/Binary\.FromText\s*\(\s*_/)) ?? [];
+    return { headers: names.map(n => renames.get(n) ?? n), rows, how: 'packed into the query' };
+  }
   const b64 = base64In(expr);
   if (b64 && /Binary\.Decompress|Json\.Document|Csv\.Document/.test(expr)) {
     let bytes = decodeBase64(b64);

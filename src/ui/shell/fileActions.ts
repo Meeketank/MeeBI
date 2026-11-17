@@ -14,7 +14,7 @@ import { openMessage, shortName, type OpenSummary } from './openSummary';
 import { importFileInBackground, ImportCancelled } from '../../io/importAsync';
 import { workbookFromFile, workbookToBlob, PasswordNeeded, loadLocal } from '../../io/persist';
 import { externalData } from '../../io/backup';
-import { exportXlsx, exportCsvReport, downloadBlob, structToA1 } from '../../io/exporter';
+import { exportXlsx, exportCsvReportAsync, downloadBlob, structToA1 } from '../../io/exporter';
 import { exportXls } from '../../io/xlsxExtras';
 import { desktop } from '../../desktop';
 import { sampleWorkbook } from '../../io/sample';
@@ -22,8 +22,8 @@ import { markFromFile, activeContent, useTrust, syncTrust, contentFingerprint, i
 import { askPassword, askConfirm } from '../ask';
 import { rememberFilePassword } from '../../security/fileKeys';
 import { useVault } from '../../security/vault';
-import { buildPowerBiProject } from '../../io/powerbi';
-import { makeZip } from '../../io/zip';
+import { buildPowerBiProjectAsync } from '../../io/powerbi';
+import { makeZipAsync } from '../../io/zip';
 import { PALETTE } from '../report/visualData';
 import { objectSvg, slicerValues, timelinePeriods } from '../../engine/objects';
 import { distinctValues } from '../../engine/query';
@@ -503,6 +503,7 @@ export async function exportXlsxFile() {
     const report: { cutCells: number; pastExcel?: number } = { cutCells: 0 };
     const blob = await withLoading(`Exporting to Excel (.${ext})`, `Writing ${wb.sheets.length} sheet${wb.sheets.length === 1 ? '' : 's'}, charts and formats`, () => exportXlsx(wb, engine, {
       report,
+      pause: yieldToPage,
       chartImage: ch => {
         try { return chartToPng(ch, dataForChart(readerFor(wb, engine, ch.source.sheetId), ch), ch.w, ch.h); } catch { return null; }
       },
@@ -545,8 +546,15 @@ function exportFailed(what: string, e: unknown) {
 export async function exportXlsFile() {
   if (!(await confirmLosses('.xls'))) return;
   const { wb, engine, toast } = useStore.getState();
+  // the .xls writer is slow (about a second per 20,000 cells): say so on a big workbook, and point to .xlsx
+  const cells = wb.sheets.reduce((n, sh) => n + Math.min(sh.rows.length, 65_536) * Math.min(256, sh.rows.reduce((m, r) => Math.max(m, r?.length ?? 0), 0)), 0);
+  if (cells > 400_000) {
+    const mins = Math.max(1, Math.round(cells / 20_000 / 60));
+    const { askConfirm } = await import('../ask');
+    if (!(await askConfirm('This will take a while', `This workbook has about ${cells.toLocaleString('en-US')} cells. The old Excel 97-2003 format is slow to write: expect about ${mins} minute${mins === 1 ? '' : 's'}. You can keep using MeeBI while it works. Excel (.xlsx) is much faster and keeps more.`, { okLabel: 'Write .xls anyway' }))) return;
+  }
   try {
-    const bytes = await withLoading('Exporting to Excel 97-2003 (.xls)', `Writing ${wb.sheets.length} sheet${wb.sheets.length === 1 ? '' : 's'}`, () => exportXls(wb, (sh, r, c) => { const v = engine.getValue(sh.id, r, c); return isError(v) ? v.code : v; }, (sh, r, c, raw) => structToA1(raw, wb, engine, sh, r, c)));
+    const bytes = await withLoading('Exporting to Excel 97-2003 (.xls)', `Writing ${wb.sheets.length} sheet${wb.sheets.length === 1 ? '' : 's'}`, () => exportXls(wb, (sh, r, c) => { const v = engine.getValue(sh.id, r, c); return isError(v) ? v.code : v; }, (sh, r, c, raw) => structToA1(raw, wb, engine, sh, r, c), yieldToPage));
     downloadBlob(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'application/vnd.ms-excel' }), `${safeName(wb.name)}.xls`);
     toast('Saved as .xls. Charts, colours and other formatting need .xlsx.', 'info');
   } catch (e) {
@@ -561,11 +569,11 @@ export async function exportOdsFile() {
   try {
     const stats: import('../../io/ods').OdsStats = { sheets: 0, cells: 0, formulas: 0, valuesOnly: 0 };
     const bytes = await withLoading('Exporting to OpenDocument (.ods)', `Writing ${wb.sheets.length} sheet${wb.sheets.length === 1 ? '' : 's'}`, async () => {
-      const { exportOds } = await import('../../io/ods');
-      return exportOds(wb, {
+      const { exportOdsAsync } = await import('../../io/ods');
+      return exportOdsAsync(wb, {
         valueOf: (sh, r, c) => { const v = engine.getValue(sh.id, r, c); return isError(v) ? v.code : v; },
         formulaOf: (sh, r, c, raw) => structToA1(raw, wb, engine, sh, r, c),
-      }, stats);
+      }, stats, yieldToPage);
     });
     downloadBlob(new Blob([bytes], { type: 'application/vnd.oasis.opendocument.spreadsheet' }), `${safeName(wb.name)}.ods`);
     toast(stats.valuesOnly
@@ -625,6 +633,23 @@ function drawToPng(src: string, w: number, h: number): Promise<string | null> {
   });
 }
 
+/** Give the page a turn: a message-channel tick, which (unlike a timer) a background tab doesn't slow down. */
+export function yieldToPage(): Promise<void> {
+  if (typeof MessageChannel === 'undefined') return new Promise(r => setTimeout(r, 0));
+  return new Promise(r => { const ch = new MessageChannel(); ch.port1.onmessage = () => { ch.port1.close(); r(); }; ch.port2.postMessage(0); });
+}
+
+/** Raw deflate in a worker (fflate), falling back to the page's thread where workers aren't allowed. */
+async function deflateOffThread(bytes: Uint8Array): Promise<Uint8Array> {
+  const { deflate, deflateSync } = await import('fflate');
+  if (typeof Worker === 'undefined') return deflateSync(bytes, { level: 6 });
+  try {
+    return await new Promise<Uint8Array>((resolve, reject) => deflate(bytes, { level: 6 }, (err, out) => (err ? reject(err) : resolve(out))));
+  } catch {
+    return deflateSync(bytes, { level: 6 });
+  }
+}
+
 /** The parts of a Power BI export that make the one-file template (.pbit), and the rest: the project folder (.pbip). */
 const TEMPLATE_PARTS = new Set(['[Content_Types].xml', 'Version', 'Settings', 'Metadata', 'DiagramLayout', 'DataModelSchema', 'Report/Layout']);
 const TEMPLATE_TYPES = `<?xml version="1.0" encoding="utf-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="json" ContentType="" /><Override PartName="/Version" ContentType="" /><Override PartName="/DataModelSchema" ContentType="" /><Override PartName="/DiagramLayout" ContentType="" /><Override PartName="/Report/Layout" ContentType="" /><Override PartName="/Settings" ContentType="" /><Override PartName="/Metadata" ContentType="" /></Types>`;
@@ -640,16 +665,32 @@ export async function exportPowerBiFile(reportId?: string, kind: 'template' | 'p
   // with no dashboard yet, the model, measures and saved code still go over, with one empty page
   const report = wb.reports.find(r => r.id === (reportId ?? activeReportId)) ?? wb.reports[0] ?? { id: 'export', name: 'Report', pages: [{ id: 'page1', name: 'Page 1', visuals: [], filters: [] }] };
   if (!wb.tables.length) { toast('Make a table first (Insert > Table). Power BI needs at least one table of data.', 'error'); return; }
+  // a table kept in big-data mode carries only the rows on its sheet: say so before, as for Excel
+  const gaps = bigTableGaps(wb, name => { const t = wb.tables.find(x => x.name === name); return t ? Math.max(0, t.endRow - t.headerRow) : 0; });
+  if (gaps.length) {
+    const { askConfirm } = await import('../ask');
+    if (!(await askConfirm('Export only part of the big tables?', `${gaps.map(g => g.replace(/ \(Excel holds[^)]*\)/, '')).join(' ')} The rest goes to Power BI in full.`, { okLabel: 'Export anyway' }))) return;
+  }
   const label = kind === 'project' ? 'Exporting the Power BI project (.pbip)' : 'Exporting to Power BI Desktop (.pbit)';
   const pageCount = report.pages.length;
   try {
     const { out, zip } = await withLoading(label, `Building the data model: ${wb.tables.length} table${wb.tables.length === 1 ? '' : 's'}, ${wb.measures.length} measure${wb.measures.length === 1 ? '' : 's'}`, async step => {
-      const out = buildPowerBiProject(wb, model, report, report.theme?.dataColors ?? PALETTE);
-      await step(0.6, `Packing ${pageCount} page${pageCount === 1 ? '' : 's'} and ${out.visuals} visual${out.visuals === 1 ? '' : 's'} into the file`);
+      // the rows are packed a block at a time, the compression runs in a worker, and the page gets a
+      // turn between blocks: a big model no longer freezes the tab ("Page unresponsive")
+      const rows = wb.tables.reduce((n, t) => n + Math.max(0, t.endRow - t.headerRow), 0);
+      await step(0.1, `Packing ${rows.toLocaleString('en-US')} row${rows === 1 ? '' : 's'} of data`);
+      let shown = 0;
+      const pause = async (done?: number) => {
+        // the bar moves with the rows packed (10% to 70%), a few times a second at most
+        if (done !== undefined && done - shown > 0.02) { shown = done; useUi.getState().setLoading({ done: 0.1 + 0.6 * done, stage: `Packing ${rows.toLocaleString('en-US')} row${rows === 1 ? '' : 's'} of data (${Math.round(done * 100)}%)` }); }
+        await yieldToPage();
+      };
+      const out = await buildPowerBiProjectAsync(wb, model, report, report.theme?.dataColors ?? PALETTE, kind, pause, deflateOffThread);
+      await step(0.7, `Packing ${pageCount} page${pageCount === 1 ? '' : 's'} and ${out.visuals} visual${out.visuals === 1 ? '' : 's'} into the file`);
       const parts = kind === 'project'
         ? out.entries.filter(e => !TEMPLATE_PARTS.has(e.path))
         : out.entries.filter(e => TEMPLATE_PARTS.has(e.path)).map(e => (e.path === '[Content_Types].xml' ? { ...e, data: TEMPLATE_TYPES } : e));
-      const zip = makeZip(parts);
+      const zip = await makeZipAsync(parts);
       await step(0.95, 'Starting the download');
       return { out, zip };
     });
@@ -673,11 +714,11 @@ export async function exportPowerBiFile(reportId?: string, kind: 'template' | 'p
 export async function exportCsvFile() {
   const { wb, engine, activeSheetId } = useStore.getState();
   const sheet = wb.sheets.find(s => s.id === activeSheetId)!;
-  let out: ReturnType<typeof exportCsvReport>;
-  try { out = await withLoading('Exporting sheet as CSV', `Writing "${sheet.name}"`, () => exportCsvReport(sheet, engine)); } catch (e) { useStore.getState().toast(`CSV export failed: ${(e as Error).message}`, 'error', undefined, 12_000); return; }
-  const { csv, guarded, skipped } = out;
+  let out: Awaited<ReturnType<typeof exportCsvReportAsync>>;
+  try { out = await withLoading('Exporting sheet as CSV', `Writing "${sheet.name}"`, () => exportCsvReportAsync(sheet, engine, yieldToPage)); } catch (e) { useStore.getState().toast(`CSV export failed: ${(e as Error).message}`, 'error', undefined, 12_000); return; }
+  const { parts, guarded, skipped } = out;
   if (skipped) useStore.getState().toast(`${skipped.toLocaleString()} hidden or filtered-out row${skipped === 1 ? ' was' : 's were'} left out of the CSV, as on screen. Show all rows first to export everything.`, 'info', undefined, 9000);
-  downloadBlob(new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' }), `${safeName(wb.name)} - ${safeName(sheet.name)}.csv`);
+  downloadBlob(new Blob(['﻿', ...parts.flatMap((p, i) => (i ? ['\r\n', p] : [p]))], { type: 'text/csv;charset=utf-8' }), `${safeName(wb.name)} - ${safeName(sheet.name)}.csv`);
   if (guarded) useStore.getState().toast(`${guarded.toLocaleString()} cell${guarded === 1 ? '' : 's'} starting with = + - or @ got a leading ' so Excel and other apps show ${guarded === 1 ? 'it' : 'them'} as text instead of running ${guarded === 1 ? 'it' : 'them'} as a formula.`, 'info', { label: 'Change', run: () => useUi.getState().open('security') }, 9000);
 }
 

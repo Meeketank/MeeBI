@@ -3,7 +3,7 @@
 
 import type { CellStyle, DataValidation, Raw, Sheet, Workbook } from '../types';
 import { isError } from '../types';
-import { createSheet, createWorkbook } from '../workbook';
+import { createSheet, createWorkbook, DEFAULT_COL_WIDTH, DEFAULT_ROW_HEIGHT } from '../workbook';
 import { CalcEngine } from '../calc';
 import { colToLetters } from '../address';
 
@@ -44,8 +44,81 @@ export class Builder {
   sheet(name: string, widths: Record<number, number>, freeze?: { rows: number; cols: number }): Sheet {
     for (let i = 0; i < this.rows.length; i++) { const row = this.rows[i] ?? []; for (let j = 0; j < row.length; j++) if (row[j] === undefined) row[j] = null; this.rows[i] = row; }
     const sh = createSheet(name, this.rows);
-    return quietBlanks({ ...sh, styles: this.styles, colWidths: widths, rowHeights: { 0: 32 }, freeze: freeze ?? { rows: 0, cols: 0 }, validations: this.validations.length ? this.validations : undefined, notes: Object.keys(this.notes).length ? this.notes : undefined, showGridlines: false });
+    return quietBlanks(fitText({ ...sh, styles: this.styles, colWidths: { ...widths }, rowHeights: { 0: 32 }, freeze: freeze ?? { rows: 0, cols: 0 }, validations: this.validations.length ? this.validations : undefined, notes: Object.keys(this.notes).length ? this.notes : undefined, showGridlines: false }));
   }
+}
+
+// ── text that fits ──────────────────────────────────────────────────────
+
+/** About how wide `text` draws, in pixels, at `fs` points (the grid draws 11 pt as 13 px Inter). */
+export function textWidth(text: string, fs = 11, bold = false): number {
+  const em = fs * 1.2;
+  let w = 0;
+  for (const ch of text) w += ch === ' ' ? 0.28 : /[A-Z0-9%#@MW]/.test(ch) ? 0.64 : /[iljtf.,:;'|!()\/]/.test(ch) ? 0.32 : 0.54;
+  return w * em * (bold ? 1.08 : 1);
+}
+
+/** The lines `text` takes when wrapped to `width` pixels. */
+export function wrappedLines(text: string, width: number, fs = 11, bold = false): number {
+  let lines = 0;
+  for (const para of text.split('\n')) {
+    let line = 0;
+    lines++;
+    for (const word of para.split(/\s+/).filter(Boolean)) {
+      const w = textWidth(word, fs, bold), gap = line ? textWidth(' ', fs, bold) : 0;
+      if (line && line + gap + w > width) { lines++; line = 0; }
+      if (w > width) { lines += Math.ceil(w / width) - 1; line = w % width; } else line += (line ? gap : 0) + w;
+    }
+  }
+  return Math.max(1, lines);
+}
+
+const PAD = 12;   // the grid's padding inside a cell, both sides
+const lineHeight = (fs: number) => Math.round(fs * 1.2 * 1.3);
+
+/**
+ * No text cut off in a ready-made sheet: a heading that wraps gets a row tall enough for all its
+ * lines ("Income tax withheld" over two lines, not one and a half), and a label that runs into a
+ * filled neighbour widens its column a little, or wraps when it would need too much.
+ */
+export function fitText(sheet: Sheet): Sheet {
+  const widths = { ...sheet.colWidths }, heights = { ...sheet.rowHeights }, styles = { ...sheet.styles };
+  const merged = (r: number, c: number) => sheet.merges.some(m => r >= m.r1 && r <= m.r2 && c >= m.c1 && c <= m.c2);
+  const filled = (r: number, c: number) => c >= 0 && sheet.rows[r]?.[c] !== null && sheet.rows[r]?.[c] !== undefined && sheet.rows[r]?.[c] !== '';
+  const width = (c: number) => widths[c] ?? DEFAULT_COL_WIDTH;
+  // first widen where a short widening is enough, then size the rows for every wrapped cell
+  for (let r = 0; r < sheet.rows.length; r++) {
+    const row = sheet.rows[r] ?? [];
+    for (let c = 0; c < row.length; c++) {
+      const v = row[c];
+      if (typeof v !== 'string' || !v || v[0] === '=' || merged(r, c)) continue;
+      const st = styles[`${r}:${c}`];
+      if (st?.wrap) continue;
+      const need = textWidth(v, st?.fs, st?.b) + PAD;
+      if (need <= width(c)) continue;
+      const right = st?.ha === 'right', centre = st?.ha === 'center';
+      // text spills into the next cell when that one is empty; only a filled neighbour cuts it off
+      const blocked = centre ? filled(r, c - 1) || filled(r, c + 1) : right ? c > 0 && filled(r, c - 1) : filled(r, c + 1);
+      if (!blocked) continue;
+      if (need <= 240 && !(st?.b && st?.bg)) widths[c] = Math.ceil(need);
+      else styles[`${r}:${c}`] = { ...st, wrap: true };
+    }
+  }
+  for (const k in styles) {
+    const st = styles[k];
+    if (!st.wrap) continue;
+    const [r, c] = k.split(':').map(Number);
+    const v = sheet.rows[r]?.[c];
+    if (typeof v !== 'string' || !v || v[0] === '=' || merged(r, c)) continue;
+    const fs = st.fs ?? 11;
+    // a wrapped cell breaks between words: the longest word still has to fit on a line
+    const word = Math.max(...v.split(/\s+/).map(w => textWidth(w, fs, st.b))) + PAD;
+    if (word > width(c)) widths[c] = Math.ceil(Math.min(240, word));
+    const lines = wrappedLines(v, width(c) - PAD, fs, st.b);
+    const h = lines * lineHeight(fs) + 8;
+    if (h > (heights[r] ?? DEFAULT_ROW_HEIGHT)) heights[r] = h;
+  }
+  return { ...sheet, colWidths: widths, rowHeights: heights, styles };
 }
 
 /**

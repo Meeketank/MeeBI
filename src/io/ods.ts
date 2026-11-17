@@ -8,7 +8,7 @@
 import type { Workbook, Sheet, CellStyle, Raw } from '../engine/types';
 import { isDateFormat } from '../engine/format';
 import { serialToParts } from '../engine/values';
-import { makeZip } from './zip';
+import { makeZip, makeZipAsync, type ZipEntry } from './zip';
 import { eachIndex } from '../engine/workbook';
 
 export const ODS_MIME = 'application/vnd.oasis.opendocument.spreadsheet';
@@ -147,8 +147,50 @@ export interface OdsStats { sheets: number; cells: number; formulas: number; val
 const ODS_ROWS = 1_048_576, ODS_COLS = 16_384;
 
 /** Build the .ods file. `stats` (when given) counts what went in, and formulas written as values. */
+/** Text written as UTF-8 bytes in pieces, so no single string has to hold the whole file. */
+export class ByteChunks {
+  private chunks: Uint8Array[] = [];
+  private pending: string[] = [];
+  private size = 0;
+  private enc = new TextEncoder();
+  push(text: string) {
+    this.pending.push(text);
+    this.size += text.length;
+    if (this.size > 4_000_000) this.flush();
+  }
+  append(other: ByteChunks) { this.flush(); other.flush(); this.chunks.push(...other.chunks); }
+  private flush() {
+    if (!this.pending.length) return;
+    this.chunks.push(this.enc.encode(this.pending.join('')));
+    this.pending = []; this.size = 0;
+  }
+  bytes(): Uint8Array {
+    this.flush();
+    if (this.chunks.length === 1) return this.chunks[0];
+    const out = new Uint8Array(this.chunks.reduce((n, c) => n + c.length, 0));
+    let p = 0;
+    for (const c of this.chunks) { out.set(c, p); p += c.length; }
+    return out;
+  }
+}
+
 export function exportOds(wb: Workbook, opts: OdsOptions, stats?: OdsStats): Uint8Array<ArrayBuffer> {
-  const st: OdsStats = stats ?? { sheets: 0, cells: 0, formulas: 0, valuesOnly: 0 };
+  const job = odsJob(wb, opts, stats ?? { sheets: 0, cells: 0, formulas: 0, valuesOnly: 0 });
+  let r = job.next();
+  while (!r.done) r = job.next();
+  return makeZip(r.value);
+}
+
+/** The same file with a pause for the page every couple of thousand rows, so a big workbook doesn't freeze the tab. */
+export async function exportOdsAsync(wb: Workbook, opts: OdsOptions, stats: OdsStats | undefined, pause: () => Promise<void>): Promise<Uint8Array<ArrayBuffer>> {
+  const job = odsJob(wb, opts, stats ?? { sheets: 0, cells: 0, formulas: 0, valuesOnly: 0 });
+  let r = job.next();
+  while (!r.done) { await pause(); r = job.next(); }
+  // compressed off the page's thread: a big sheet's XML is hundreds of MB before packing
+  return makeZipAsync(r.value);
+}
+
+function* odsJob(wb: Workbook, opts: OdsOptions, st: OdsStats): Generator<void, ZipEntry[]> {
   const cellStyles = new Map<string, string>();
   const colStyles = new Map<string, string>();
   const rowStyles = new Map<string, string>();
@@ -166,7 +208,9 @@ export function exportOds(wb: Workbook, opts: OdsOptions, stats?: OdsStats): Uin
     return name;
   };
 
-  const tables: string[] = [];
+  // the sheets go straight to bytes a few MB at a time: a big workbook's XML is longer than the
+  // longest string a browser can hold ("Invalid string length")
+  const body = new ByteChunks();
   for (const sheet of wb.sheets) {
     st.sheets++;
     // a spreadsheet file stops at row 1,048,576 and column XFD: cells past that are counted and left out
@@ -188,7 +232,8 @@ export function exportOds(wb: Workbook, opts: OdsOptions, stats?: OdsStats): Uin
       spanAt.set(`${m.r1}:${m.c1}`, { rows: m.r2 - m.r1 + 1, cols: m.c2 - m.c1 + 1 });
       for (let r = m.r1; r <= m.r2; r++) for (let c = m.c1; c <= m.c2; c++) if (r !== m.r1 || c !== m.c1) covered.add(`${r}:${c}`);
     }
-    const parts: string[] = [`<table:table table:name="${esc(sheet.name)}">`];
+    const parts = body;
+    parts.push(`<table:table table:name="${esc(sheet.name)}">`);
     // columns: one element per run of columns that look the same
     const colCount = Math.max(maxC + 1, 1);
     const colAttrs = (c: number) => {
@@ -210,6 +255,7 @@ export function exportOds(wb: Workbook, opts: OdsOptions, stats?: OdsStats): Uin
     let blankRun = 0;
     const flushBlank = () => { if (blankRun) { parts.push(`<table:table-row${blankRun > 1 ? ` table:number-rows-repeated="${blankRun}"` : ''}><table:table-cell/></table:table-row>`); blankRun = 0; } };
     for (let r = 0; r <= maxR; r++) {
+      if (r % 2000 === 1999) yield;
       const row = sheet.rows[r] ?? [];
       const rowAttrs: string[] = [];
       const h = sheet.rowHeights[r];
@@ -260,7 +306,6 @@ export function exportOds(wb: Workbook, opts: OdsOptions, stats?: OdsStats): Uin
     flushBlank();
     if (maxR < 0) parts.push('<table:table-row><table:table-cell/></table:table-row>');
     parts.push('</table:table>');
-    tables.push(parts.join(''));
   }
 
   const NS = 'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:of="urn:oasis:names:tc:opendocument:xmlns:of:1.2" xmlns:meta="urn:oasis:names:tc:opendocument:xmlns:meta:1.0" xmlns:dc="http://purl.org/dc/elements/1.1/"';
@@ -269,15 +314,19 @@ export function exportOds(wb: Workbook, opts: OdsOptions, stats?: OdsStats): Uin
     ...[...rowStyles].map(([h, name]) => `<style:style style:name="${name}" style:family="table-row"><style:table-row-properties style:row-height="${h}" style:use-optimal-row-height="false"/></style:style>`),
     ...[...cellStyles].map(([key, name]) => cellStyleXml(name, JSON.parse(key) as CellStyle)),
   ].join('');
-  const content = `<?xml version="1.0" encoding="UTF-8"?>\n<office:document-content ${NS} office:version="1.3"><office:automatic-styles>${auto}</office:automatic-styles><office:body><office:spreadsheet>${tables.join('')}</office:spreadsheet></office:body></office:document-content>`;
+  const content = new ByteChunks();
+  content.push(`<?xml version="1.0" encoding="UTF-8"?>\n<office:document-content ${NS} office:version="1.3"><office:automatic-styles>${auto}</office:automatic-styles><office:body><office:spreadsheet>`);
+  content.append(body);
+  content.push('</office:spreadsheet></office:body></office:document-content>');
   const styles = `<?xml version="1.0" encoding="UTF-8"?>\n<office:document-styles ${NS} office:version="1.3"><office:styles><style:default-style style:family="table-cell"><style:text-properties fo:font-size="11pt"/></style:default-style><style:style style:name="Default" style:family="table-cell"/></office:styles></office:document-styles>`;
   const meta = `<?xml version="1.0" encoding="UTF-8"?>\n<office:document-meta ${NS} office:version="1.3"><office:meta><meta:generator>MeeBI</meta:generator><dc:title>${esc(wb.name)}</dc:title></office:meta></office:document-meta>`;
   const manifest = `<?xml version="1.0" encoding="UTF-8"?>\n<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3"><manifest:file-entry manifest:full-path="/" manifest:version="1.3" manifest:media-type="${ODS_MIME}"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="styles.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="meta.xml" manifest:media-type="text/xml"/></manifest:manifest>`;
-  return makeZip([
+  // the mimetype entry first and stored (makeZipAsync stores files this small)
+  return [
     { path: 'mimetype', data: ODS_MIME },
-    { path: 'content.xml', data: content },
+    { path: 'content.xml', data: content.bytes() },
     { path: 'styles.xml', data: styles },
     { path: 'meta.xml', data: meta },
     { path: 'META-INF/manifest.xml', data: manifest },
-  ]);
+  ];
 }
