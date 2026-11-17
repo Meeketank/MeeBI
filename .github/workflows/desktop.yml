@@ -99,11 +99,6 @@ jobs:
           mkdir -p release
           cp "src-tauri/target/release/bundle/nsis/MeeBI_${VERSION}_x64-setup.exe" "release/MeeBI-Setup-${VERSION}.exe"
           cp "release/MeeBI-Setup-${VERSION}.exe" release/MeeBI-Setup.exe
-          if [[ "$HAS_KEY" == "true" ]]; then
-            SIG=$(cat "src-tauri/target/release/bundle/nsis/MeeBI_${VERSION}_x64-setup.exe.sig")
-            URL="https://github.com/$RELEASE_REPO/releases/download/v${VERSION}/MeeBI-Setup-${VERSION}.exe"
-            node -e "require('fs').writeFileSync('release/latest.json', JSON.stringify({version: process.argv[1], notes: 'MeeBI ' + process.argv[1], pub_date: new Date().toISOString(), platforms: {'windows-x86_64': {signature: process.argv[2], url: process.argv[3]}}}, null, 2))" "$VERSION" "$SIG" "$URL"
-          fi
 
       - name: Sign installer with Authenticode Developer Certificate
         shell: powershell
@@ -153,8 +148,29 @@ jobs:
           }
           Write-Host "Authenticode signing complete. Publisher verified: Meeket Tank"
 
+      - name: Sign the update
+        # The Authenticode step above changes the installer's bytes, so the update signature is made
+        # here, from the exact file that is published. A signature made before that step never
+        # matches the download, and installed copies then refuse every update without a word.
+        if: env.HAS_KEY == 'true'
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
+        run: |
+          FILE="release/MeeBI-Setup-${VERSION}.exe"
+          rm -f "$FILE.sig"
+          npx tauri signer sign --password "" "$FILE"
+          SIG=$(cat "$FILE.sig")
+          URL="https://github.com/$RELEASE_REPO/releases/download/v${VERSION}/MeeBI-Setup-${VERSION}.exe"
+          node -e "require('fs').writeFileSync('release/latest.json', JSON.stringify({version: process.argv[1], notes: 'MeeBI ' + process.argv[1], pub_date: new Date().toISOString(), platforms: {'windows-x86_64': {signature: process.argv[2], url: process.argv[3]}}}, null, 2))" "$VERSION" "$SIG" "$URL"
+
       - uses: actions/upload-artifact@v4
+        # a copy to download from the run page; when the Actions storage quota is full this must not
+        # stop the release below from being published
+        continue-on-error: true
         with:
+          retention-days: 3
           name: MeeBI-Windows-${{ env.VERSION }}
           path: |
             release/MeeBI-Setup-${{ env.VERSION }}.exe
