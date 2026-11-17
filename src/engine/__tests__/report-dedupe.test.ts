@@ -10,7 +10,8 @@ import type { Visual, FieldRef } from '../types';
 const vis = (type: Visual['type'], category: FieldRef[], values: FieldRef[], extra: Partial<Visual> = {}): Visual => ({ id: Math.random().toString(36), type, category, values, filters: [], format: {}, layout: { x: 0, y: 0, w: 6, h: 6 }, ...extra });
 const M: Record<string, { name: string; formula: string }> = {
   g1: { name: 'Total Gross_Item_Value_INR', formula: "SUM(Orders[Gross_Item_Value_INR])" },
-  g2: { name: 'Total Gross_Item_Value_INR 2', formula: "SUM('Order_Items'[Gross_Item_Value_INR])" },
+  // the same sum over the same table, under another name: one number
+  g2: { name: 'Total Gross_Item_Value_INR 2', formula: "SUM('Orders'[Gross_Item_Value_INR])" },
   n1: { name: 'Total Net_Item_Value_INR', formula: 'SUM(Orders[Net_Item_Value_INR])' },
   o1: { name: 'Orders', formula: 'COUNTROWS(Orders)' },
 };
@@ -27,7 +28,7 @@ describe('the report knows what a chart means, not how it is drawn', () => {
   it('a bar, a funnel and a donut of one number by one field are one chart', () => {
     const bar = visualMeaning(vis('bar', [region], [{ measure: 'g1' }]), lookup);
     const funnel = visualMeaning(vis('funnel', [region], [{ measure: 'g2' }], { sort: { by: 'value', dir: 'desc' } }), lookup);
-    const donut = visualMeaning(vis('donut', [{ table: 'x', column: 'region' }], [{ measure: 'g1' }]), lookup);
+    const donut = visualMeaning(vis('donut', [{ table: 'orders', column: 'region' }], [{ measure: 'g1' }]), lookup);
     expect(bar?.key).toBe(funnel?.key);
     expect(bar?.key).toBe(donut?.key);
     // another number, or another split, is another chart

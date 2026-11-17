@@ -267,6 +267,8 @@ export function DriveStatusChip() {
   else if (d.conflict) { label = 'Changed on Drive'; icon = <AlertCircle aria-hidden className="h-3.5 w-3.5" />; tone = 'text-amber-700'; }
   else if (linked && !linked.canEdit) { label = 'Drive: view only'; icon = <Eye aria-hidden className="h-3.5 w-3.5" />; }
   else if (hasUnsyncedEdits()) { label = d.liveSync ? 'Saved on this device, syncing' : 'Saved on this device only'; icon = <UploadCloud aria-hidden className="h-3.5 w-3.5" />; }
+  // uploaded, but not yet confirmed that nobody else's save was replaced (see store/drive.ts)
+  else if (linked && d.verifying.some(p => p.fileId === linked.fileId)) { label = 'Checking Drive save…'; icon = <Loader2 aria-hidden className="h-3.5 w-3.5 animate-spin" />; tone = 'text-amber-700'; }
   else { label = 'Saved to Drive'; icon = <Cloud aria-hidden className="h-3.5 w-3.5 text-emerald-600" />; }
   const onClick = () => { if (label === 'Reconnect Drive' || (label === 'Reconnecting…' && d.status !== 'connected')) void connectDrive(); else openCollab(); };
   return (

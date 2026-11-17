@@ -70,7 +70,7 @@ export function applyPlan(plan: DashboardPlan, opts: { navigate?: boolean } = {}
   let rep = st.wb.reports.find(r => r.id === st.activeReportId) ?? st.wb.reports[0];
   if (!rep) rep = st.addReport();
   // a chart the report already shows (here or on another page) is not drawn twice
-  const memory = new ReportMemory(measureLookup());
+  const memory = new ReportMemory(measureLookup(), tableNameLookup());
   memory.seed(rep.pages);
   const spares = (plan.spares ?? []).map(v => fixVisual(v, fix));
   const d = dedupePage(kept.length ? kept : all, memory, spares, dedupeOptions());
@@ -102,6 +102,11 @@ function dedupeOptions() {
 }
 
 /** Reads a measure (by id) from the workbook as it is now. */
+function tableNameLookup() {
+  const byId = new Map(useStore.getState().wb.tables.map(t => [t.id, t.name]));
+  return (id: string) => byId.get(id);
+}
+
 function measureLookup() {
   const byId = new Map(useStore.getState().wb.measures.map(m => [m.id, m]));
   return (id: string) => byId.get(id);
@@ -134,7 +139,7 @@ export async function applyPlansGently(plans: DashboardPlan[], yieldNow: (done: 
   if (!rep) rep = st0.addReport();
   // the report's memory: a chart shown on one page (or already in the report) is not drawn again on
   // another, whatever its chart type, title or source table; spare charts take the freed places
-  const memory = new ReportMemory(measureLookup());
+  const memory = new ReportMemory(measureLookup(), tableNameLookup());
   memory.seed(rep.pages);
   let at = performance.now();
   for (let i = 0; i < plans.length; i++) {

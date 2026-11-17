@@ -141,8 +141,10 @@ export function toEntry(request: string, plan: BrainPlan, schema: BrainSchema, s
     return out.filter(w => w.trim().length >= 1 && !/^\{[cv]\d+\}$/.test(w));
   };
   for (const w of [...new Set(literal(request))].sort((a, b) => b.length - a.length)) {
-    const re = new RegExp(`(^|[^\\w{])${esc(w)}(?=$|[^\\w}])`, 'i');
-    if (!re.test(pattern)) continue;
+    // the pattern is the request in its plain form (punctuation taken out), so "jane.doe@example.com"
+    // or "O'Brien-Smith, Mary" is looked for as it reads there too, not only as typed
+    const re = [w, canon(w)].filter(f => f.trim()).map(f => new RegExp(`(^|[^\\w{])${esc(f)}(?=$|[^\\w}])`, 'i')).find(r => r.test(pattern));
+    if (!re) continue;
     words.push(w);
     pattern = pattern.replace(new RegExp(re.source, 'gi'), (_m, pre) => `${pre}{v${words.length}}`);
   }
@@ -192,7 +194,7 @@ export function fillEntry(e: LearnedEntry, request: string, schema: BrainSchema)
   const hit = new RegExp(`^${src}$`, 'i').exec(read.text);
   if (!hit) return null;
   const words = new Map<string, string>();
-  vOrder.forEach((n, i) => { if (!words.has(`{v${n}}`)) words.set(`{v${n}}`, hit[i + 1]); });
+  vOrder.forEach((n, i) => { if (!words.has(`{v${n}}`)) words.set(`{v${n}}`, asTyped(hit[i + 1], request)); });
   // a value slot that captured a column slot is a different request
   if ([...words.values()].some(w => /\{c\d+\}/.test(w))) return null;
   const cols = new Map(read.cols.map((c, i) => [`{c${i + 1}}`, c.name]));
@@ -200,6 +202,14 @@ export function fillEntry(e: LearnedEntry, request: string, schema: BrainSchema)
   const plan = mapPlan(e.plan, fill, fill);
   const checked = normalizePlan(plan, schema);
   return checked.plan && !checked.problems.length ? checked.plan : null;
+}
+
+/** A word caught in the plain form of the request, as the person typed it ("jane doe@example com" → "jane.doe@example.com"). */
+function asTyped(caught: string, request: string): string {
+  const parts = caught.trim().split(/\s+/).filter(Boolean).map(esc);
+  if (!parts.length) return caught;
+  const m = new RegExp(`(?<![\\w])${parts.join(`[\\s,.!?:()"'‘’“”]+`)}(?![\\w])`, 'i').exec(request);
+  return m ? m[0] : caught;
 }
 
 /** The first entry that fits the request on this data. Entries learned on this same data win. */
@@ -261,4 +271,104 @@ export function similarEntries(entries: LearnedEntry[], request: string, schema:
     out.push([e.pattern, JSON.stringify({ understood, steps })]);
   }
   return out;
+}
+
+// ── what may be shared ───────────────────────────────────────────────────────
+//
+// Shared learning sends records to MeeBI's server, and the server can hand them to every user. A
+// record may hold only approved template fields: the request pattern made of template words and
+// {cN}/{vN} slots, slot types, and a plan whose every free word is a template word or a slot. A
+// filter value, a name, an email address or an account number the person typed must have become a
+// {vN} slot; when one is still there in any form, the record is not shared at all. Display text
+// (the "understood" sentence, chart titles) that is not template-only is replaced, not sent.
+
+/** Words a request pattern and a plan may contain besides slots. Nothing here names a person, a place or a value. */
+const TEMPLATE_WORDS = new Set(`
+a about above across add added after against ago all also among an and any are area as ascending asc at average avg axis
+bar be below best between biggest blank blanks bold bottom breakdown bubble by card cards change chart charts clustered
+column columns combo compare compared comparison contains count counted counting counts create created cumulative
+dashboard data date dates day days decreasing delete desc descending distinct distribution do does donut down
+duplicate duplicates each empty equal equals every fewer figure filter filtered first for freeze from funnel gauge
+give graduation greater group grouped has have header headers heatmap high higher highest highlight how in increasing
+is it its kpi largest last least less line lines list lowest low lower make many map matrix max maximum mean measure
+median min minimum month monthly months more most much new no not number of on one only or order orders over overall
+owner per percent percentage pie plot quarter quarterly rank ranked rate ratio region remove rename renamed row rows
+sales scatter second share show showing shown single smallest sort sorted split stacked step sum table than that the
+their them then there these this those to top total totals treemap trend under unique up value values vs was waterfall
+week weekday what when where which with within year yearly years yellow country differ differs different
+difference differences vary varies versus break see find get look looks spread mix grow growth rise fall changes
+`.split(/\s+/).filter(Boolean));
+
+/** Plan fields whose value is a fixed choice (a chart type, an aggregation), checked by the plan reader itself. */
+const CHOICE_KEYS = new Set(['kind', 'type', 'agg', 'op', 'dir', 'sort', 'dateLevel', 'id', 'version']);
+/** Plan fields that hold a heading (a column or table of the data); a heading is schema, not a value, but must not look like one. */
+const HEADING_KEYS = new Set(['column', 'x', 'series', 'by', 'table', 'from']);
+
+const looksLikeValue = (s: string) => /@|\d{4,}|[^\x20-\x7e]/.test(s) || /\b[a-z]*\d[a-z\d]*-[a-z\d-]+\b/i.test(s);
+
+/** Is this text made only of template words, slots ({c1}, {v2}, {f1.total}) and small numbers? */
+export function templateOnly(text: string): boolean {
+  for (const raw of text.match(/\{[^}]*\}|[^\s{}]+/g) ?? []) {
+    if (/^\{(?:[cv]\d+|f\d+\.[a-zA-Z]+)\}$/.test(raw)) continue;
+    if (raw.startsWith('{')) return false;
+    if (/@/.test(raw)) return false;
+    const t = raw.replace(/^[\s,.;:!?()"'‘’“”]+|[\s,.;:!?()"'‘’“”]+$/g, '');
+    if (!t) continue;
+    if (/^\d{1,3}(?:\.\d+)?%?$/.test(t)) continue;
+    // a word with punctuation inside (O'Brien-Smith, ACC-0045, jane.doe) is never a template word
+    if (!/^[a-z]+$/i.test(t)) return false;
+    if (!TEMPLATE_WORDS.has(t.toLowerCase())) return false;
+  }
+  return true;
+}
+
+/**
+ * The record as it may be shared, or null when it cannot be: only the approved fields, every free
+ * word a template word or a slot. Used before a record leaves the device and again on the server,
+ * before it is stored or served.
+ */
+export function shareableEntry(x: unknown): LearnedEntry | null {
+  if (!validEntry(x)) return null;
+  const e = x;
+  if (!templateOnly(e.pattern)) return null;
+  if (e.source !== 'gemini' && e.source !== 'seed' && e.source !== 'person') return null;
+  const fixed = Array.isArray(e.fixed) ? e.fixed.map(f => ({ name: String(f.name), type: f.type })) : undefined;
+  if (fixed?.some(f => looksLikeValue(f.name) || f.name.length > 60)) return null;
+  let ok = true;
+  const clean = (v: unknown, key: string): unknown => {
+    if (!ok) return undefined;
+    if (typeof v === 'number' || typeof v === 'boolean' || v == null) return v;
+    if (Array.isArray(v)) return v.map(x => clean(x, key));
+    if (typeof v === 'object') {
+      const out: Record<string, unknown> = {};
+      for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
+        // display text that is not template-only is left out (the app writes its own)
+        if ((k === 'title') && typeof val === 'string' && !templateOnly(val)) continue;
+        out[k] = clean(val, k);
+      }
+      return out;
+    }
+    const s = String(v);
+    if (CHOICE_KEYS.has(key)) { if (!/^[A-Za-z0-9]{1,30}$/.test(s) || looksLikeValue(s)) ok = false; return s; }
+    if (HEADING_KEYS.has(key)) { if (!/^\{c\d+\}$/.test(s) && (looksLikeValue(s) || s.length > 60)) ok = false; return s; }
+    if (key === 'understood') return templateOnly(s) ? s : 'A learned request.';
+    if (key === 'formula') { if (!(s.match(/\{[^}]*\}|[A-Za-z_]\w*|\S/g) ?? []).every(t => /^\{c\d+\}$/.test(t) || /^[A-Z][A-Z.]*$/.test(t) || /^[^\w\s]$/.test(t) || /^\d{1,3}$/.test(t))) ok = false; return s; }
+    // filter values, measure and table names, answer sentences, questions and sheet commands
+    if (!templateOnly(s)) ok = false;
+    return s;
+  };
+  const plan = clean(e.plan, 'plan') as BrainPlan;
+  if (!ok) return null;
+  const out: LearnedEntry = {
+    id: e.id, pattern: e.pattern, slots: [...e.slots], plan, ...(fixed?.length ? { fixed } : {}),
+    schema: String(e.schema).replace(/[^a-z0-9]/gi, '').slice(0, 16), source: e.source,
+    // the day only: the time of day says nothing the corpus needs
+    learnedAt: /^\d{4}-\d{2}-\d{2}/.test(String(e.learnedAt)) ? `${String(e.learnedAt).slice(0, 10)}T00:00:00.000Z` : '1970-01-01T00:00:00.000Z',
+  };
+  return validEntry(out) ? out : null;
+}
+
+/** Is shared learning switched on for this build? Off unless the build sets VITE_SHARED_LEARNING=on. */
+export function sharedLearningOn(env: Record<string, unknown> | undefined): boolean {
+  return String(env?.VITE_SHARED_LEARNING ?? '').toLowerCase() === 'on';
 }

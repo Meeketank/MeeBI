@@ -202,6 +202,8 @@ describe('learning', () => {
     const store = new Map<string, string>([['meebi.assist.on', '1']]);
     vi.stubGlobal('localStorage', { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) });
     vi.stubGlobal('location', { protocol: 'https:' });
+    // shared learning is on for this build
+    vi.stubEnv('VITE_SHARED_LEARNING', 'on');
     const calls: string[] = [];
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
       calls.push(`${init?.method ?? 'GET'} ${url}`);
@@ -225,7 +227,7 @@ describe('learning', () => {
       const b = await understand('Show how owner education differs among the region');
       expect(b && 'plan' in b && b.source).toBe('learned');
       expect(calls.filter(c => c === 'POST /api/plan')).toHaveLength(1);
-    } finally { vi.unstubAllGlobals(); }
+    } finally { vi.unstubAllGlobals(); vi.unstubAllEnvs(); }
   });
 
   it('ships with seed entries that are all valid and answer the examples asked for', () => {
@@ -281,7 +283,9 @@ describe('sharing what was learned as a pull request', () => {
 
   it('needs a token on the server', () => {
     expect(setupOf({})).toBeNull();
-    expect(setupOf({ LEARN_GITHUB_TOKEN: 't' })).toMatchObject({ repo: 'Meeketank/MeeBI', branch: 'learning/ask-corpus', base: 'main' });
+    // and shared learning switched on in so many words (QA: off until records are template-only)
+    expect(setupOf({ LEARN_GITHUB_TOKEN: 't' })).toBeNull();
+    expect(setupOf({ LEARN_GITHUB_TOKEN: 't', LEARN_SHARING: 'on' })).toMatchObject({ repo: 'Meeketank/MeeBI', branch: 'learning/ask-corpus', base: 'main' });
   });
 
   it('makes the learning branch, adds new entries and keeps one pull request open', async () => {
@@ -303,7 +307,7 @@ describe('sharing what was learned as a pull request', () => {
       if (path === '/pulls' && method === 'POST') return ok({ html_url: 'https://github.com/Meeketank/MeeBI/pull/9' }, 201);
       return new Response('', { status: 500 });
     });
-    const g = setupOf({ LEARN_GITHUB_TOKEN: 't' })!;
+    const g = setupOf({ LEARN_GITHUB_TOKEN: 't', LEARN_SHARING: 'on' })!;
     const first = await contribute(g, [e], gh as unknown as typeof fetch);
     expect(first).toMatchObject({ accepted: [e.id], added: 1, pr: 'https://github.com/Meeketank/MeeBI/pull/9' });
     expect(JSON.parse(file!).entries[0].pattern).toBe('make {c1} chart by {c2}');
