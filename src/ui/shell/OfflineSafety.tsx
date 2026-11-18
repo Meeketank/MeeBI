@@ -10,8 +10,8 @@ import { markOpen, markClosed, pendingCrashes, dismissCrash, type OpenSession } 
 import { buildBackup, restoreBackup, describeRestore, backupFileName, BACKUP_EXT, encryptBackup, decryptBackup, isEncryptedBackup } from '../../io/backup';
 import { askPassword } from '../ask';
 import { loadAutoBackup, updateAutoBackup, autoBackupDue, runAutoBackup, pickBackupFolder, forgetBackupFolder, backupTarget, DAY_MS, type AutoBackupSettings } from '../../io/autoBackup';
-import { storageInfo, keepStorage, loadLocal, type StorageInfo } from '../../io/persist';
-import { startTabSync, resolveConflict } from '../../store/tabs';
+import { storageInfo, keepStorage, type StorageInfo } from '../../io/persist';
+import { startTabSync } from '../../store/tabs';
 import { downloadBlob } from '../../io/exporter';
 import { pickFile } from './fileActions';
 
@@ -27,20 +27,9 @@ export function OfflineSafety() {
 
   useEffect(() => {
     // the same workbook open in another tab: neither tab quietly overwrites the other's saves
-    return startTabSync(() => (useStore.getState().started ? useStore.getState().wb.id : null), id => {
-      const st = useStore.getState();
-      st.toast(`"${st.wb.name}" was just saved from another tab. This tab has stopped saving it so neither overwrites the other.`, 'error', {
-        label: 'Load the newer copy',
-        run: () => {
-          resolveConflict(id);
-          void loadLocal(id).then(w => { if (w) useStore.getState().openWorkbook(w); }, (e: Error) => useStore.getState().toast(e.message, 'error'));
-        },
-      }, 60_000);
-      st.toast('Or keep this tab\'s copy: it is saved over the other tab\'s (close the other tab first, or it stops saving too).', 'info', {
-        label: 'Keep this tab\'s copy',
-        run: () => { resolveConflict(id); void useStore.getState().flushSave({ overwrite: true }).catch(() => undefined); },
-      }, 60_000);
-    });
+    // the choice (load the newer copy, or keep this tab's) is offered by the store, which also
+    // shows the conflict on the save badge ahead of any earlier "Saved"
+    return startTabSync(() => (useStore.getState().started ? useStore.getState().wb.id : null), id => useStore.getState().saveConflictFound(id));
   }, []);
 
   useEffect(() => {

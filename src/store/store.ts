@@ -29,8 +29,8 @@ import { normRange, newId, inRange, rangesIntersect, colToLetters, addrToA1, ran
 import { parseInput } from '../engine/values';
 import { shiftFormula, isFormula, tokenize, FormulaSyntaxError, parse } from '../engine/formula/parser';
 import { evaluateCustomFormula } from '../engine/customFormula';
-import { saveLocal, saveVersion, keepStorage } from '../io/persist';
-import { announceSave, savedElsewhere, noteSavedElsewhere } from './tabs';
+import { saveLocal, saveVersion, keepStorage, loadLocal, isStoredCopy, markOpened } from '../io/persist';
+import { announceSave, savedElsewhere, noteSavedElsewhere, resolveConflict } from './tabs';
 
 const OTHER_TAB = 'this workbook was saved from another tab, so this tab is not saving over it until you choose which copy to keep';
 import { detectTopicSections, topicGrid, repairedPasteGrid } from '../io/pasteParser';
@@ -143,6 +143,14 @@ interface State {
   lastSavedAt?: number;
   /** Why the last autosave failed, until one succeeds again. */
   saveError?: string;
+  /** Counts changes to the open workbook (opening one counts too). The save badge compares it with
+   * `savedRev`, so "Saved" is only shown for the copy on screen, never for an earlier one. */
+  docRev: number;
+  /** The `docRev` of the copy last written to this device (or opened from it unchanged). */
+  savedRev: number;
+  /** Another tab saved this workbook after this tab opened it: this tab writes nothing until the
+   * person loads the newer copy or keeps this tab's copy. Shown ahead of any earlier "Saved". */
+  saveConflict: boolean;
   toasts: Toast[];
   clipboard: ClipboardData | null;
   editing: boolean;
@@ -171,6 +179,14 @@ interface Actions {
   /** Write any autosave that is still waiting (used before the desktop app closes). */
   /** `overwrite`: the person chose to keep this tab's copy over one another tab saved. */
   flushSave(opts?: { overwrite?: boolean }): Promise<void>;
+  /** Another tab saved the open workbook first: stop saving, show it, and offer both copies (once). */
+  saveConflictFound(id: string): void;
+  /** Show the two choices again (the save badge offers them while there is a conflict). */
+  offerCopyChoice(): void;
+  /** Drop this tab's unsaved edits and open the copy saved on this device. */
+  loadNewerCopy(): Promise<boolean>;
+  /** The person chose this tab's copy: save it over the newer one (the other tab is then told). */
+  keepThisCopy(): Promise<boolean>;
   commit(label: string, fn: (wb: Workbook) => Workbook): void;
   /** runs several store actions so that one Ctrl+Z undoes them all */
   undoGroup(label: string, fn: () => void): void;
@@ -427,8 +443,20 @@ let saveTimer: ReturnType<typeof setTimeout> | undefined;
 let savePending = false;
 let saving: Promise<void> | null = null;   // an autosave being written right now
 let flushing: Promise<void> | null = null;   // a save started because the page is closing
+let leaving: Promise<void> | null = null;   // the last edits of a workbook being closed or switched away from
 /** Edits not yet written to this device: an autosave waiting, or one being written. */
-export const hasUnsavedWork = () => savePending || !!saving || !!flushing;
+export const hasUnsavedWork = () => savePending || !!saving || !!flushing || !!leaving;
+
+export type SaveStatus = 'conflict' | 'error' | 'unsaved' | 'saved' | 'idle';
+/** What the save badge says. A conflict comes first (an earlier successful save does not hide it),
+ * then a failed save, then edits not yet written; "saved" only when the copy on screen is the one
+ * written (or opened unchanged). */
+export function saveStatus(s: Pick<State, 'saveConflict' | 'saveError' | 'docRev' | 'savedRev' | 'lastSavedAt'>): SaveStatus {
+  if (s.saveConflict) return 'conflict';
+  if (s.saveError) return 'error';
+  if (s.docRev !== s.savedRev) return 'unsaved';
+  return s.lastSavedAt ? 'saved' : 'idle';
+}
 let lastVersionAt = Date.now();
 let retryTimer: ReturnType<typeof setTimeout> | undefined;
 /** After a failed autosave, the next try. */
@@ -547,6 +575,7 @@ export const useStore = create<Store>((set, get) => {
     set(s => ({
       wb: next,
       gen: engine.generation,
+      docRev: next !== wb ? s.docRev + 1 : s.docRev,
       undoStack: record ? [...s.undoStack.slice(-99), { wb, label }] : s.undoStack,
       redoStack: record ? [] : s.redoStack,
       ...(extraState ?? {}),
@@ -558,32 +587,56 @@ export const useStore = create<Store>((set, get) => {
     clearTimeout(saveTimer);
     savePending = true;
     saveTimer = setTimeout(async () => {
+      const wb = get().wb, rev = get().docRev;
       // another tab saved this workbook since: writing now would overwrite its newer edits
-      if (savedElsewhere(get().wb.id)) { set({ saveError: OTHER_TAB }); return; }
+      if (savedElsewhere(wb.id)) { get().saveConflictFound(wb.id); return; }
       savePending = false;
       try {
-        saving = saveLocal(get().wb);
+        saving = saveLocal(wb);
         await saving;
-        announceSave(get().wb.id);
-        set({ lastSavedAt: Date.now(), saveError: undefined });
+        announceSave(wb.id);
+        // the badge says "saved" for the copy that was written; an edit made while it was being
+        // written keeps docRev ahead, so it still reads as unsaved until its own save
+        if (get().wb.id === wb.id) set({ lastSavedAt: Date.now(), saveError: undefined, savedRev: rev, saveConflict: savedElsewhere(wb.id) });
         // ask the browser once not to clear saved work when the disk runs low
         void keepStorage();
         // automatic version snapshot every 10 minutes of editing
-        if (Date.now() - lastVersionAt > 10 * 60_000) { lastVersionAt = Date.now(); await saveVersion(get().wb, 'Automatic snapshot'); }
+        if (Date.now() - lastVersionAt > 10 * 60_000) { lastVersionAt = Date.now(); await saveVersion(wb, 'Automatic snapshot'); }
       }
       catch (e) {
-        savePending = true;
+        if (get().wb.id === wb.id) savePending = true;
         // another tab saved this workbook first: nothing was written, the other copy stays whole,
         // and autosave waits for the person to choose which copy to keep (no retry loop)
-        if ((e as Error)?.name === 'WorkbookConflictError') { noteSavedElsewhere(get().wb.id); set({ saveError: OTHER_TAB }); return; }
+        if ((e as Error)?.name === 'WorkbookConflictError') { noteSavedElsewhere(wb.id); get().saveConflictFound(wb.id); return; }
         // the edits are still not on this device: keep them counted as unsaved (so closing the tab
         // warns) and try again shortly, e.g. once space was freed
         saveFailed(e);
         clearTimeout(retryTimer);
+        // a retry saves the workbook open then, and is checked against the other tabs again
         retryTimer = setTimeout(() => { if (savePending && !saving) scheduleSave(); }, SAVE_RETRY_MS);
       }
       finally { saving = null; }
     }, 700);
+  };
+
+  /** Closing a workbook or switching to another: its last edits are written now (they would
+   * otherwise wait for a timer that the next workbook resets). A stale copy writes nothing. */
+  const saveLeaving = (wb: Workbook) => {
+    clearTimeout(saveTimer);
+    clearTimeout(retryTimer);
+    if (!savePending) return;
+    savePending = false;
+    const keep = { label: 'Keep this tab\'s copy', run: () => { void saveLocal(wb, { overwrite: true }).then(() => { announceSave(wb.id); get().toast(`Saved this tab's copy of "${wb.name}".`, 'success'); }, (e: Error) => get().toast(e.message, 'error')); } };
+    if (savedElsewhere(wb.id)) {
+      get().toast(`Your last changes to "${wb.name}" in this tab were not saved: another tab saved a newer copy.`, 'error', keep, 30_000);
+      return;
+    }
+    const p = saveLocal(wb).then(() => announceSave(wb.id), (e: Error) => {
+      if (e?.name === 'WorkbookConflictError') { noteSavedElsewhere(wb.id); get().toast(`Your last changes to "${wb.name}" in this tab were not saved: another tab saved a newer copy.`, 'error', keep, 30_000); }
+      else get().toast(`Your last changes to "${wb.name}" couldn't be saved on this device (${e?.message ?? e}).`, 'error');
+    });
+    const tracked: Promise<void> = p.finally(() => { if (leaving === tracked) leaving = null; });
+    leaving = tracked;
   };
 
   // autosave that fails (disk full, storage blocked) used to fail silently: say so, and offer a file
@@ -670,9 +723,20 @@ export const useStore = create<Store>((set, get) => {
     clipboard: null,
     editing: false,
     pageHistory: [],
+    docRev: 0,
+    savedRev: 0,
+    saveConflict: false,
 
     openWorkbook(wb, note) {
       const { engine, model } = get();
+      // exactly as read from this device: opening it is not a change, so nothing is saved (a save
+      // would publish a new revision and put every other tab with it open into conflict)
+      const stored = isStoredCopy(wb);
+      const prev = get().wb;
+      if (prev.id !== wb.id) saveLeaving(prev);
+      else { clearTimeout(saveTimer); clearTimeout(retryTimer); savePending = false; }
+      // a fresh read is the newest copy: nothing is stale any more
+      if (stored) resolveConflict(wb.id);
       // before anything recalculates: is this workbook's code allowed to run? (security/trust.ts)
       syncTrust(wb);
       resetPivotCache();
@@ -689,8 +753,10 @@ export const useStore = create<Store>((set, get) => {
         activeSheetId: shownSheetId(wb, lastPlace(wb.id)?.sheetId), selections: {}, undoStack: [], redoStack: [],
         activeReportId: wb.reports[0]?.id, activePageId: wb.reports[0]?.pages[0]?.id, activePivotId: wb.pivots[0]?.id,
         selectedVisualId: undefined, crossFilter: undefined, drill: undefined, clipboard: null, pageHistory: [],
+        docRev: get().docRev + 1, savedRev: stored ? get().docRev + 1 : get().savedRev,
+        saveConflict: false, saveError: undefined, lastSavedAt: stored ? Date.now() : undefined,
       });
-      scheduleSave();
+      if (stored) void markOpened(wb.id); else scheduleSave();
       if (note) get().toast(note, 'info');
     },
     applyRemote(next) {
@@ -717,7 +783,7 @@ export const useStore = create<Store>((set, get) => {
       get().commit('Model data for statements', () => res.wb);
       return res.made.length;
     },
-    closeWorkbook() { set({ started: false }); },
+    closeWorkbook() { saveLeaving(get().wb); set({ started: false }); },
     setView(view) {
       // the consolidated report needs something to report on
       if (view === 'consolidated' && !hasReportContent(get().wb)) { get().toast(NO_REPORT_DATA, 'info'); return; }
@@ -760,22 +826,76 @@ export const useStore = create<Store>((set, get) => {
     },
     async flushSave(opts = {}) {
       if (saving) await saving.catch(() => undefined);
-      // a save that failed earlier is still owed: try it again rather than report success
-      if (!savePending && !get().saveError) return;
+      if (leaving) await leaving.catch(() => undefined);
+      const force = !!opts.overwrite;
+      // a save that failed earlier is still owed (savePending stays set): try it again rather than
+      // report success. Nothing owed: nothing to write (a stale tab with no edits writes nothing either)
+      if (!force && !savePending) return;
       clearTimeout(saveTimer);
-      if (savedElsewhere(get().wb.id)) { set({ saveError: OTHER_TAB }); throw new Error(`${OTHER_TAB}.`); }
+      clearTimeout(retryTimer);
+      const wb = get().wb, rev = get().docRev;
+      if (!force && savedElsewhere(wb.id)) { get().saveConflictFound(wb.id); throw new Error(`${OTHER_TAB}.`); }
       savePending = false;
-      flushing = saveLocal(get().wb, opts.overwrite ? { overwrite: true } : {});
-      void flushing.then(() => announceSave(get().wb.id), () => undefined);
+      flushing = saveLocal(wb, force ? { overwrite: true } : {});
       // a failed save is shown and also passed on, so a caller about to replace the workbook or
       // build a backup stops instead of going ahead without the latest changes
-      try { await flushing; set({ lastSavedAt: Date.now(), saveError: undefined }); }
+      try {
+        await flushing;
+        announceSave(wb.id);
+        if (get().wb.id === wb.id) set({ lastSavedAt: Date.now(), saveError: undefined, savedRev: rev, saveConflict: savedElsewhere(wb.id) });
+      }
       catch (e) {
-        savePending = true;
-        if ((e as Error)?.name === 'WorkbookConflictError') { noteSavedElsewhere(get().wb.id); set({ saveError: OTHER_TAB }); throw new Error(`${OTHER_TAB}.`); }
+        if (get().wb.id === wb.id) savePending = true;
+        if ((e as Error)?.name === 'WorkbookConflictError') { noteSavedElsewhere(wb.id); get().saveConflictFound(wb.id); throw new Error(`${OTHER_TAB}.`); }
         saveFailed(e); throw new Error(`The latest changes couldn't be saved on this device (${(e as Error)?.message ?? e}).`);
       }
       finally { flushing = null; }
+    },
+    saveConflictFound(id) {
+      if (get().wb.id !== id) return;
+      const first = !get().saveConflict;
+      set({ saveConflict: true, saveError: OTHER_TAB });
+      if (first) get().offerCopyChoice();
+    },
+    offerCopyChoice() {
+      const name = get().wb.name;
+      get().toast(`"${name}" was saved from another tab. This tab has stopped saving it so neither overwrites the other.`, 'error', {
+        label: 'Load the newer copy',
+        run: () => { void get().loadNewerCopy(); },
+      }, 60_000);
+      get().toast('Or keep this tab\'s copy: it is saved over the other tab\'s (close the other tab first, or it stops saving too).', 'info', {
+        label: 'Keep this tab\'s copy',
+        run: () => { void get().keepThisCopy(); },
+      }, 60_000);
+    },
+    async loadNewerCopy() {
+      const id = get().wb.id;
+      // this tab's unsaved edits are given up: nothing of them may be written over the newer copy
+      const owed = savePending;
+      clearTimeout(saveTimer);
+      clearTimeout(retryTimer);
+      savePending = false;
+      if (saving) await saving.catch(() => undefined);
+      if (flushing) await flushing.catch(() => undefined);
+      let w: Workbook | null;
+      try { w = await loadLocal(id); }
+      catch (e) { savePending = owed; get().toast((e as Error).message, 'error'); return false; }
+      if (!w) { savePending = owed; get().toast('That workbook is no longer stored in this browser.', 'error'); return false; }
+      if (get().wb.id !== id) return false;
+      get().openWorkbook(w);
+      return true;
+    },
+    async keepThisCopy() {
+      const id = get().wb.id;
+      resolveConflict(id);
+      try {
+        await get().flushSave({ overwrite: true });
+        get().toast('Kept this tab\'s copy. Any other tab with this workbook open now stops saving it.', 'success');
+        return true;
+      } catch (e) {
+        get().toast((e as Error).message, 'error');
+        return false;
+      }
     },
     commit(label, fn) { apply(fn(get().wb), label); },
     undoGroup(label, fn) {
@@ -794,7 +914,7 @@ export const useStore = create<Store>((set, get) => {
       if (!last) return;
       engine.update(last.wb); model.setWorkbook(last.wb);
       set(s => ({
-        wb: last.wb, gen: engine.generation, undoStack: s.undoStack.slice(0, -1), redoStack: [...s.redoStack, { wb, label: last.label }],
+        wb: last.wb, gen: engine.generation, docRev: s.docRev + 1, undoStack: s.undoStack.slice(0, -1), redoStack: [...s.redoStack, { wb, label: last.label }],
         activeSheetId: shownSheetId(last.wb, s.activeSheetId),
       }));
       scheduleSave();
@@ -805,7 +925,7 @@ export const useStore = create<Store>((set, get) => {
       if (!next) return;
       engine.update(next.wb); model.setWorkbook(next.wb);
       set(s => ({
-        wb: next.wb, gen: engine.generation, redoStack: s.redoStack.slice(0, -1), undoStack: [...s.undoStack, { wb, label: next.label }],
+        wb: next.wb, gen: engine.generation, docRev: s.docRev + 1, redoStack: s.redoStack.slice(0, -1), undoStack: [...s.undoStack, { wb, label: next.label }],
         activeSheetId: shownSheetId(next.wb, s.activeSheetId),
       }));
       scheduleSave();
