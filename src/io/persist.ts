@@ -257,6 +257,23 @@ const revKey = (id: string) => 'wbrev:' + id;
 /** workbook id → the revision this tab last loaded or saved (absent: this tab never had it;
  * null: it had no revision on disk, as saved before revisions were kept) */
 const knownRev = new Map<string, string | null>();
+/** Workbooks exactly as loadLocal returned them: opening one of these unchanged needs no save (a save
+ * would publish a new revision and tell every other tab with it open that it has gone stale). */
+const asLoaded = new WeakSet<Workbook>();
+
+/** True when `wb` is the very object loadLocal read from this browser's storage (not edited since). */
+export function isStoredCopy(wb: Workbook): boolean { return asLoaded.has(wb); }
+
+/** Remember that this workbook was opened last, without saving it (no new revision, no other tab told). */
+export function markOpened(id: string): Promise<void> {
+  return exclusive(() => putRec('last', id)).catch(() => undefined);
+}
+
+/** The revision of this workbook on disk now, and the one this tab last loaded or saved (test hook and diagnostics: reads only). */
+export async function revisionInfo(id: string): Promise<{ onDisk: string | null; known: string | null | undefined }> {
+  const onDisk = (await tx<string | undefined>('readonly', s => s.get(revKey(id)))) ?? null;
+  return { onDisk, known: knownRev.get(id) };
+}
 
 /** Another tab (or window) saved this workbook after this tab last loaded or saved it. */
 export class WorkbookConflictError extends Error {
@@ -496,6 +513,9 @@ export async function listRecent(): Promise<RecentEntry[]> {
 }
 
 export async function loadLocal(id: string, progress?: (done: number) => void): Promise<Workbook | null> {
+  // a save this tab started (closing the workbook, switching to another) finishes first: reading
+  // under it would hand back the copy before it, and remember the revision before it
+  await saving.catch(() => undefined);
   try {
     for (let attempt = 0; ; attempt++) {
       const db = await openDb();
@@ -509,6 +529,7 @@ export async function loadLocal(id: string, progress?: (done: number) => void): 
           const { wb, chunks } = await assemble(db, stored, progress);
           if (chunks.size) savedChunks.set(id, chunks);
           knownRev.set(id, rev ?? null);
+          asLoaded.add(wb);
           return wb;
         } catch (e) {
           // another tab saved while the chunks were being read (one it replaced was removed): read again

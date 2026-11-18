@@ -3,7 +3,7 @@ import { FileSpreadsheet, FolderOpen, Save, Download, Upload, Undo2, Redo2, Plus
 import { getRecentsUrl } from '../../io/persist';
 import { defaultCurrencyCode } from '../../engine/currency';
 import { CurrencySelect } from '../grid/CurrencyPicker';
-import { useStore } from '../../store/store';
+import { useStore, saveStatus } from '../../store/store';
 import { useUi } from '../../store/ui';
 import { Menu, MenuTrigger, EditableText, IconBtn, Modal, Btn, Field, Select, cx, useIsMobile } from '../common';
 import { AlertBell } from '../insights/Automation';
@@ -25,8 +25,8 @@ export function TopBar() {
   const canRedo = useStore(s => s.redoStack.length > 0);
   const undoLabel = useStore(s => s.undoStack[s.undoStack.length - 1]?.label);
   const redoLabel = useStore(s => s.redoStack[s.redoStack.length - 1]?.label);
-  const lastSavedAt = useStore(s => s.lastSavedAt);
   const saveError = useStore(s => s.saveError);
+  const status = useStore(saveStatus);
   const [settings, setSettings] = useState(false);
   const [feedback, setFeedback] = useState(false);
   const s = useStore.getState;
@@ -125,10 +125,20 @@ export function TopBar() {
       <button type="button" onClick={() => useUi.getState().open('recommend')} title="Recommended dashboards" aria-label="Auto-build dashboards" className="hidden shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-gradient-to-r from-blue-600 to-violet-600 px-3 py-1 text-xs font-medium text-white shadow-sm transition-transform hover:scale-[1.03] md:flex">
         <Wand2 className="h-3.5 w-3.5" /><span className="hidden xl:inline">Auto-build dashboards</span>
       </button>
-      <span className="hidden shrink-0 items-center gap-1 whitespace-nowrap text-xs text-slate-500 xl:flex" title={saveError ? `Autosave failed: ${saveError}. Use File > Save to keep a copy as a file.` : isDesktop() ? "Changes are saved automatically on this computer. Use File > Save to keep a copy as a file." : "Changes are saved automatically in this browser. Use File > Save to keep a copy as a file."}>
-        {saveError ? <span className="flex items-center gap-1 text-red-600"><AlertTriangle className="h-3.5 w-3.5" />Not saved</span>
-          : lastSavedAt ? <><CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />{isDesktop() ? 'Saved' : 'Saved in browser'}</> : 'Autosave on'}
-      </span>
+      {status === 'conflict' ? (
+        // a newer copy was saved from another tab: said ahead of any earlier "Saved", at every width,
+        // and a click offers the two choices again
+        <button type="button" onClick={() => useStore.getState().offerCopyChoice()} title="Another tab saved a newer copy of this workbook, so this tab is not saving. Click to load the newer copy or keep this tab's copy."
+          className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded px-1 text-xs font-medium text-red-600 hover:bg-red-50">
+          <AlertTriangle className="h-3.5 w-3.5" />Not saved: newer copy in another tab
+        </button>
+      ) : (
+        <span className={cx('shrink-0 items-center gap-1 whitespace-nowrap text-xs text-slate-500', status === 'error' ? 'flex' : 'hidden xl:flex')} title={saveError ? `Autosave failed: ${saveError}. Use File > Save to keep a copy as a file.` : isDesktop() ? "Changes are saved automatically on this computer. Use File > Save to keep a copy as a file." : "Changes are saved automatically in this browser. Use File > Save to keep a copy as a file."}>
+          {status === 'error' ? <span className="flex items-center gap-1 text-red-600"><AlertTriangle className="h-3.5 w-3.5" />Not saved</span>
+            : status === 'unsaved' ? 'Saving…'
+            : status === 'saved' ? <><CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />{isDesktop() ? 'Saved' : 'Saved in browser'}</> : 'Autosave on'}
+        </span>
+      )}
       <div className="flex items-center -space-x-px">
         <button
           type="button"
