@@ -459,6 +459,8 @@ export function saveStatus(s: Pick<State, 'saveConflict' | 'saveError' | 'docRev
 }
 let lastVersionAt = Date.now();
 let retryTimer: ReturnType<typeof setTimeout> | undefined;
+/** The two "which copy to keep" messages, taken down once a copy has been chosen. */
+let conflictToasts: number[] = [];
 /** After a failed autosave, the next try. */
 const SAVE_RETRY_MS = 15_000;
 let lastSaveWarning = 0;
@@ -617,6 +619,11 @@ export const useStore = create<Store>((set, get) => {
       }
       finally { saving = null; }
     }, 700);
+  };
+
+  const clearConflictToasts = () => {
+    for (const id of conflictToasts) get().dismissToast(id);
+    conflictToasts = [];
   };
 
   /** Closing a workbook or switching to another: its last edits are written now (they would
@@ -859,14 +866,16 @@ export const useStore = create<Store>((set, get) => {
     },
     offerCopyChoice() {
       const name = get().wb.name;
-      get().toast(`"${name}" was saved from another tab. This tab has stopped saving it so neither overwrites the other.`, 'error', {
-        label: 'Load the newer copy',
-        run: () => { void get().loadNewerCopy(); },
-      }, 60_000);
-      get().toast('Or keep this tab\'s copy: it is saved over the other tab\'s (close the other tab first, or it stops saving too).', 'info', {
-        label: 'Keep this tab\'s copy',
-        run: () => { void get().keepThisCopy(); },
-      }, 60_000);
+      conflictToasts = [
+        get().toast(`"${name}" was saved from another tab. This tab has stopped saving it so neither overwrites the other.`, 'error', {
+          label: 'Load the newer copy',
+          run: () => { void get().loadNewerCopy(); },
+        }, 60_000),
+        get().toast('Or keep this tab\'s copy: it is saved over the other tab\'s (close the other tab first, or it stops saving too).', 'info', {
+          label: 'Keep this tab\'s copy',
+          run: () => { void get().keepThisCopy(); },
+        }, 60_000),
+      ];
     },
     async loadNewerCopy() {
       const id = get().wb.id;
@@ -883,6 +892,7 @@ export const useStore = create<Store>((set, get) => {
       if (!w) { savePending = owed; get().toast('That workbook is no longer stored in this browser.', 'error'); return false; }
       if (get().wb.id !== id) return false;
       get().openWorkbook(w);
+      clearConflictToasts();
       return true;
     },
     async keepThisCopy() {
@@ -890,6 +900,7 @@ export const useStore = create<Store>((set, get) => {
       resolveConflict(id);
       try {
         await get().flushSave({ overwrite: true });
+        clearConflictToasts();
         get().toast('Kept this tab\'s copy. Any other tab with this workbook open now stops saving it.', 'success');
         return true;
       } catch (e) {

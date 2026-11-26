@@ -199,9 +199,14 @@ describe('SAVE-01 closure test: one 4,500-row workbook in two tabs', () => {
     await B.st().flushSave().catch(() => undefined);
     expect((await inspect(id)).b(2500)).toBe(2);
 
+    const stopped = () => B.st().toasts.filter(t => /stopped saving|Or keep this tab/.test(t.msg));
+    expect(stopped()).toHaveLength(2);
+
     // the explicit choice: B's copy is saved over A's
     expect(await B.st().keepThisCopy()).toBe(true);
     expect(B.status()).toBe('saved');
+    // the "stopped saving" messages go once the copy is kept, so they no longer contradict "Saved"
+    expect(stopped()).toHaveLength(0);
     const kept = await inspect(id);
     expect([kept.b(10), kept.b(2500), kept.b(2600), kept.a(4501)]).toEqual([2, 2028, 7, 'Run-4500']);
     await wait(50);

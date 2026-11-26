@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { FileSpreadsheet, FolderOpen, Save, Download, Upload, Undo2, Redo2, Plus, Settings, Keyboard, Home, CheckCircle2, Sparkles, FileDown, Printer, History, Search, Wand2, ClipboardPaste, LifeBuoy, Compass, Zap, Network, Contrast, ChevronDown, FileText, HardDrive, Wrench, ShieldCheck, Link, AlertTriangle, Lock, MessageSquare } from 'lucide-react';
+import { FileSpreadsheet, FolderOpen, Save, Download, Upload, Undo2, Redo2, Plus, Settings, Keyboard, Home, CheckCircle2, Sparkles, FileDown, Printer, History, Search, Wand2, ClipboardPaste, LifeBuoy, Compass, Zap, Network, Contrast, ChevronDown, FileText, HardDrive, Wrench, ShieldCheck, Link, AlertTriangle, Lock, MessageSquare, Loader2 } from 'lucide-react';
 import { getRecentsUrl } from '../../io/persist';
 import { defaultCurrencyCode } from '../../engine/currency';
 import { CurrencySelect } from '../grid/CurrencyPicker';
@@ -137,6 +137,14 @@ export function TopBar() {
           {status === 'error' ? <span className="flex items-center gap-1 text-red-600"><AlertTriangle className="h-3.5 w-3.5" />Not saved</span>
             : status === 'unsaved' ? 'Saving…'
             : status === 'saved' ? <><CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />{isDesktop() ? 'Saved' : 'Saved in browser'}</> : 'Autosave on'}
+        </span>
+      )}
+      {(status === 'saved' || status === 'unsaved') && (
+        // below xl the words above are hidden: a small icon still says whether the work is saved
+        <span role="status" data-testid="save-compact" aria-label={status === 'saved' ? 'Saved' : 'Saving'} title={status === 'saved' ? (isDesktop() ? 'Saved on this computer' : 'Saved in this browser') : 'Saving…'}
+          className="flex shrink-0 items-center gap-0.5 whitespace-nowrap text-[11px] text-slate-500 xl:hidden">
+          {status === 'saved' ? <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" /> : <Loader2 className="h-3.5 w-3.5 animate-spin text-slate-400" />}
+          <span className="max-[399px]:hidden">{status === 'saved' ? 'Saved' : 'Saving'}</span>
         </span>
       )}
       <div className="flex items-center -space-x-px">

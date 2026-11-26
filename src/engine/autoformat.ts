@@ -11,11 +11,11 @@ import type { Workbook, Sheet, Raw, CellStyle, Value, Range } from './types';
 import { insertOrDelete, getStyle, usedExtent, DEFAULT_COL_WIDTH } from './workbook';
 import { formatValue, isDateFormat } from './format';
 import { isFormula } from './formula/parser';
-import { profileColumn, type ColumnProfile } from './understand';
+import { profileColumn, MONEY_VALUE, type ColumnProfile } from './understand';
 import { readableOn, contrastRatio } from './color';
 import { detectTables } from '../io/detect';
 
-const MONEY = /revenue|sales|amount|price|cost|profit|income|spend|value|payable|receivable|balance|total|salary|fee|budget|gmv|margin|ctc|pay\b|wage|invoice|expense/i;
+const MONEY = /revenue|sales|amount|price|cost|profit|income|spend|payable|receivable|balance|total|salary|fee|budget|gmv|margin|ctc|pay\b|wage|invoice|expense/i;
 const PERCENT = /%|percent|pct|rate|ratio|share|margin %|roi|growth|yield/i;
 const DATE_NAME = /date|day|month|period|dob|created|updated|time/i;
 const WHOLE = /count|qty|quantity|units|number|no\.?$|#|orders|items|people|headcount/i;
@@ -161,7 +161,7 @@ export function autoFormatSheet(wb0: Workbook, sid: string, getValue: (sid: stri
       if (type === 'date') nf = 'dd-mmm-yyyy';
       else if (isId) nf = '0';
       else if (p.kind === 'percent' || (PERCENT.test(name) && small >= n * 0.9)) nf = small >= n * 0.9 ? '0.0%' : '0.0"%"';
-      else if (p.kind === 'money' || (MONEY.test(name) && p.kind !== 'rate' && p.kind !== 'duration')) nf = `"${currency}"#,##0${frac ? '.00' : ''}`;
+      else if (p.kind === 'money' || ((MONEY.test(name) || MONEY_VALUE.test(name)) && p.kind !== 'rate' && p.kind !== 'duration')) nf = `"${currency}"#,##0${frac ? '.00' : ''}`;
       else if (p.kind === 'rate' && /price|rate|cost|fee/i.test(name)) nf = frac ? '#,##0.00' : '#,##0';
       else if (p.kind === 'year') nf = '0';
       else if (WHOLE.test(name) || !frac) nf = big ? '#,##0' : undefined;

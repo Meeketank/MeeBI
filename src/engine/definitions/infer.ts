@@ -7,6 +7,7 @@
 import type { Model } from '../model';
 import type { Value } from '../types';
 import { schemaOf } from '../interpret';
+import { MONEY_VALUE } from '../understand';
 import type { ColumnDefinition, TableDefinition } from './types';
 
 export interface TableSuggestion {
@@ -29,7 +30,7 @@ export interface RelationshipCheck {
 }
 
 const LEVEL = /\b(?:mrr|arr|balance|headcount|head\s+count|inventory|stock|on\s+hand|outstanding|backlog|subscribers|active\s+users)\b/i;
-const MONEY = /revenue|sales|amount|price|cost|fee|spend|profit|mrr|arr|billed|income|value/i;
+const MONEY = /revenue|sales|amount|price|cost|fee|spend|profit|mrr|arr|billed|income/i;
 const DATE_ROLES: [RegExp, ColumnDefinition['dateRole']][] = [
   [/sign\s*-?up|joined|registration/i, 'signup'], [/invoice|billing|billed/i, 'invoice'], [/cancel|churn|terminat|exit/i, 'cancellation'],
   [/observ|snapshot|as\s+of|month\s*end/i, 'observation'], [/start|open/i, 'start'], [/end|close|resolved/i, 'end'], [/due/i, 'due'],
@@ -62,7 +63,7 @@ export function suggestTable(model: Model, table: string): TableSuggestion | nul
     const c: ColumnDefinition = {};
     if (f.isDate) { const role = DATE_ROLES.find(([re]) => re.test(f.name))?.[1]; if (role) c.dateRole = role; }
     if (f.isNumber && !f.isId) {
-      if (f.numberKind === 'money' || MONEY.test(f.name)) c.unit = 'money';
+      if (f.numberKind === 'money' || MONEY.test(f.name) || MONEY_VALUE.test(f.name)) c.unit = 'money';
       if (entry.snapshot && LEVEL.test(f.name)) { c.aggregation = 'last'; why.push(`${f.name} looks like a level taken on each ${entry.snapshot.date}; adding it across dates would count it again each time.`); }
       if (f.hasBlanks) c.blanks = 'unknown';
     }

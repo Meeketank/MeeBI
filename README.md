@@ -6,7 +6,7 @@
 ### **The Unified Offline Analytics Super-App**
 *Spreadsheets • Relational Models • DAX Measures • Interactive BI • DuckDB WASM • Encrypted Formulas*
 
-[![Platform](https://img.shields.io/badge/Platform-Windows%20Desktop%20%7C%20Web-0078D4?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/Meeketank/MeeBI)
+[![Platform](https://img.shields.io/badge/Platform-Web%20%7C%20iPhone%20%26%20iPad-0078D4?style=for-the-badge&logoColor=white)](https://meebi.meeket.in)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.2-3178C6?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![DuckDB](https://img.shields.io/badge/DuckDB-WASM%20Engine-FFF000?style=for-the-badge&logo=duckdb&logoColor=black)](https://duckdb.org/)
 [![Privacy](https://img.shields.io/badge/Privacy-100%25%20Offline%20Local-22c55e?style=for-the-badge&logo=shield&logoColor=white)](https://github.com/Meeketank/MeeBI)
@@ -17,7 +17,7 @@
 
 **MeeBI fuses the cell-grid calculation agility of Microsoft Excel, the relational modeling power of Microsoft Power BI, the visual elegance of Tableau, and the blazing SQL speed of DuckDB — inside a single, zero-cloud, 100% private, native application.**
 
-[Download Desktop](#-desktop-application) • [The 5-Way Comparison](#-the-ultimate-analytics-matrix-5-way-comparison) • [Core Pillars](#-core-architectural-pillars) • [MeeLabs & Plug-ins](#-meelabs-50-free-add-in-models--a-plug-in-api) • [Custom Formulas & .tank](#-custom-multi-sheet-formulas--tank-formula-files) • [Executive Dossier](#-consolidated-executive-dossier--print-engine) • [Getting Started](#-quick-start)
+[Open MeeBI](https://meebi.meeket.in) • [The 5-Way Comparison](#-the-ultimate-analytics-matrix-5-way-comparison) • [Core Pillars](#-core-architectural-pillars) • [MeeLabs & Plug-ins](#-meelabs-50-free-add-in-models--a-plug-in-api) • [Custom Formulas & .tank](#-custom-multi-sheet-formulas--tank-formula-files) • [Executive Dossier](#-consolidated-executive-dossier--print-engine) • [Getting Started](#-quick-start)
 
 ---
 
@@ -199,10 +199,12 @@ opening or creating a workbook, the grid, asking questions in plain English, dat
 DAX measures, drag-and-drop reports, MeeLabs, plug-ins, macros and privacy — written for
 someone who has never used MeeBI (or a BI tool) before.
 
-### Option 1: Native Windows Desktop App (Recommended)
-1. Download **`MeeBI-Setup.exe`** from the [latest release](https://github.com/Meeketank/MeeBI-desktop/releases/latest).
-2. Run the installer (supports per-user installation without administrator privileges).
-3. Open any `.xlsx`, `.csv`, `.meebi`, or `.tank` file instantly.
+### Option 1: Use it in your browser (Recommended)
+1. Open **[meebi.meeket.in](https://meebi.meeket.in)** in any modern browser. Nothing to install.
+2. On iPhone or iPad, tap Share, then **Add to Home Screen** to use it like an app, offline too.
+3. Open any `.xlsx`, `.csv`, `.meebi`, or `.tank` file; your workbooks stay on your device.
+
+> The Windows desktop app is not offered at launch. It will return once a current, tested build is published.
 
 ### Option 2: Development & Source Build
 Requires [Node.js](https://nodejs.org/) 20+ and [Rust](https://rustup.rs):
