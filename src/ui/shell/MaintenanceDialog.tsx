@@ -156,7 +156,14 @@ export function MaintenanceDialog({
         )}
 
         {/* TAB 2: Repair, Reinstall & Updates */}
-        {tab === 'maintenance' && (
+        {tab === 'maintenance' && !desktopApp && (
+          // the web app has nothing to install or repair: it updates itself when the page reloads
+          <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 text-[11px] text-slate-600 leading-relaxed">
+            <div className="text-xs font-bold text-slate-800 mb-1">Nothing to install</div>
+            MeeBI on the web updates itself: reload the page to get the newest version. Your workbooks stay in this browser&apos;s storage (see Local Data Storage).
+          </div>
+        )}
+        {tab === 'maintenance' && desktopApp && (
           <div className="space-y-4 text-xs">
             <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70">
               <div className="text-xs font-bold text-slate-800 mb-1">
@@ -223,7 +230,7 @@ export function MaintenanceDialog({
                 </div>
                 <button
                   type="button"
-                  onClick={() => window.open('https://github.com/Meeketank/MeeBI/releases', '_blank')}
+                  onClick={() => window.open('https://github.com/Meeketank/MeeBI-desktop/releases', '_blank')}
                   className="px-3 py-1.5 rounded-md border border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100 text-xs font-semibold shrink-0"
                 >
                   Reinstall Setup
@@ -269,6 +276,18 @@ export function MaintenanceDialog({
               </div>
             </div>
 
+            {!desktopApp && (
+              <div className="flex justify-start">
+                <button
+                  type="button"
+                  onClick={() => { onClose(); useUi.getState().open('security'); }}
+                  className="px-3 py-1.5 rounded-md border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-semibold text-xs"
+                >
+                  Trust &amp; security settings
+                </button>
+              </div>
+            )}
+            {desktopApp && (
             <div className="border border-slate-200 rounded-xl p-3.5 bg-white space-y-2">
               <div className="font-bold text-slate-800 text-xs flex items-center gap-2">
                 <AlertTriangle className="h-4 w-4 text-amber-500" />
@@ -279,7 +298,7 @@ export function MaintenanceDialog({
                 That warning is worth taking seriously: only install MeeBI from the official GitHub Releases page, and check that the file is the one published there.
               </p>
               <ol className="list-decimal space-y-1 pl-4 text-[11px] text-slate-600">
-                <li>Download the installer from <a href="https://github.com/Meeketank/MeeBI/releases" target="_blank" rel="noreferrer" className="text-blue-600 hover:underline">github.com/Meeketank/MeeBI/releases</a>, not from another site.</li>
+                <li>Download the installer from <a href="https://github.com/Meeketank/MeeBI-desktop/releases" target="_blank" rel="noreferrer" className="text-blue-600 hover:underline">github.com/Meeketank/MeeBI-desktop/releases</a>, not from another site.</li>
                 <li>Where the release lists a SHA-256 checksum, run the command below in PowerShell and check the two match.</li>
                 <li>Then choose <strong>More info &gt; Run anyway</strong>. Never install a certificate or change Windows security settings to install MeeBI.</li>
               </ol>
@@ -306,6 +325,7 @@ export function MaintenanceDialog({
                 </button>
               </div>
             </div>
+            )}
           </div>
         )}
       </div>

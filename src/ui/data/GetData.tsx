@@ -58,7 +58,7 @@ function Tile({ icon, label, note, onClick, badge, tone = 'blue' }: { icon: Reac
 function Home({ onPick, onClose }: { onPick: (v: View) => void; onClose: () => void }) {
   const ui = useUi.getState();
   const desktopDb = !!dbBridge();
-  const dbBadge = desktopDb ? undefined : 'Desktop app';
+  const dbBadge = desktopDb ? undefined : 'Not on the web';
   const section = (label: string, children: React.ReactNode) => (
     <div><div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">{label}</div><div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">{children}</div></div>
   );
@@ -99,8 +99,8 @@ function DesktopOnly({ what }: { what: string }) {
     <div className="flex items-start gap-3 rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700">
       <Monitor className="mt-0.5 h-5 w-5 shrink-0 text-slate-500" />
       <div>
-        <div className="font-medium text-slate-900">{what} works in the MeeBI desktop app</div>
-        <p className="mt-1 text-slate-600">A web page can't open database connections or read files on its own, so database connections run through the desktop app, which keeps passwords in your computer's secure password store. Queries you set up there are saved in the workbook and open here too.</p>
+        <div className="font-medium text-slate-900">{what} isn&apos;t available on the web</div>
+        <p className="mt-1 text-slate-600">A web page can't open database connections on its own. To use this data here, export it from the database as CSV or Excel and open that file.</p>
       </div>
     </div>
   );
