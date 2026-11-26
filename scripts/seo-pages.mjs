@@ -42,9 +42,9 @@ export const PAGES = [
     slug: 'free-spreadsheet',
     nav: 'Free spreadsheet app',
     title: 'Free spreadsheet app with Excel formulas | MeeBI',
-    description: 'A free spreadsheet with hundreds of Excel functions, XLOOKUP, dynamic arrays, pivots and .xlsx import and export. Runs offline in the browser and on Windows.',
+    description: 'A free spreadsheet with hundreds of Excel functions, XLOOKUP, dynamic arrays, pivots and .xlsx import and export. Runs offline in your browser.',
     h1: 'A free spreadsheet that speaks Excel',
-    lead: 'MeeBI is a full spreadsheet: write formulas, format cells, build pivots and charts, and open or save Excel files. It is free, runs in your browser or as a Windows app, and keeps working offline.',
+    lead: 'MeeBI is a full spreadsheet: write formulas, format cells, build pivots and charts, and open or save Excel files. It is free, runs in your browser or as an installed web app, and keeps working offline.',
     sections: [
       ['Formulas you already know', 'Hundreds of Excel functions including XLOOKUP, FILTER, SORT, UNIQUE, GROUPBY, PIVOTBY, LET and LAMBDA, with dynamic arrays that spill into neighbouring cells. Not sure which function you need? Describe it in words and MeeBI writes the formula.'],
       ['Everyday spreadsheet tools', [
@@ -58,7 +58,7 @@ export const PAGES = [
     ],
     faq: [
       ['Can MeeBI open my Excel files?', 'Yes. MeeBI opens .xlsx, .xlsm, .xls, .ods, .csv and .tsv files and saves back to .xlsx with live formulas.'],
-      ['Is the spreadsheet really free?', 'Yes. MeeBI is free to use in the browser, on iPhone and iPad, and on Windows.'],
+      ['Is the spreadsheet really free?', 'Yes. MeeBI is free to use in the browser and on iPhone and iPad.'],
     ],
   },
   {
@@ -126,7 +126,7 @@ export const PAGES = [
     h1: 'Your data stays on your device',
     lead: 'Most AI analytics tools upload your files to a server. MeeBI does the work on your own computer, phone or tablet, so sensitive numbers stay with you, and it keeps working on a plane or with no signal.',
     sections: [
-      ['Works offline', 'Install MeeBI from the browser, add it to an iPhone or iPad home screen, or install the Windows desktop app. After the first visit it opens and works with no connection.'],
+      ['Works offline', 'Install MeeBI from the browser or add it to an iPhone or iPad home screen. After the first visit it opens and works with no connection.'],
       ['Nothing uploaded', 'Spreadsheets, CSV files and questions are processed locally. MeeBI does not send your sheet data to a cloud AI service.'],
       ['Password encryption', 'Save a workbook, backup or formula file with a password and it is encrypted with AES-256-GCM. Without the password nobody can read it, MeeBI included.'],
     ],
@@ -170,7 +170,7 @@ export const PAGES = [
       ['Describe it in English', 'Type what you want, such as "running total of sales by month", and MeeBI writes the Python, SQL or DAX for you to run or change.'],
     ],
     faq: [
-      ['Do I need to install Python?', 'No. Python runs inside MeeBI in the browser and on Windows.'],
+      ['Do I need to install Python?', 'No. Python runs inside MeeBI, right in the browser.'],
       ['Can MeeBI write SQL for me?', 'Yes. Describe the result in English and MeeBI writes the SQL query.'],
     ],
   },
@@ -414,7 +414,7 @@ export const LEGAL = {
     h1: 'Privacy Policy',
     lead: 'MeeBI is built so your data stays with you. This page explains, in plain words, what stays on your device, what leaves it and when, and the choices you have.',
     sections: [
-      ['Who we are', ['MeeBI is made by Meeket Tank ("we", "us"). It runs at meebi.meeket.in, as an installable web app and as a Windows desktop app. For any privacy question, contact us through ' + CONTACT + '.']],
+      ['Who we are', ['MeeBI is made by Meeket Tank ("we", "us"). It runs at meebi.meeket.in and as an installable web app. Where a Windows desktop app is mentioned below, it applies only to that app. For any privacy question, contact us through ' + CONTACT + '.']],
       ['Your workbooks stay on your device', [
         'Spreadsheets, data models, reports and files you open in MeeBI are processed in your browser or in the desktop app. They are saved in your browser\'s own storage (or on your computer in the desktop app). We do not run a server that stores your workbooks, and we cannot see them.',
         'Clearing your browser\'s site data removes the copies MeeBI saved there. Save a .meebi file or a backup if you want to keep them.',
@@ -457,7 +457,7 @@ export const LEGAL = {
     title: 'Terms and Conditions | MeeBI by Meeket Tank',
     description: 'The terms for using MeeBI: free use, your data and files, AI answers, Google Drive sharing and collaboration, and limits of liability.',
     h1: 'Terms and Conditions',
-    lead: 'These terms apply when you use MeeBI on the web, as an installed web app or as the Windows desktop app. By using MeeBI you agree to them.',
+    lead: 'These terms apply when you use MeeBI on the web or as an installed web app, and to any MeeBI desktop app. By using MeeBI you agree to them.',
     sections: [
       ['Using MeeBI', [
         'MeeBI is provided free of charge by Meeket Tank. You may use it for personal and business work. Do not use it to break the law, to harm others, to attack or overload the service, or to try to get around its security.',

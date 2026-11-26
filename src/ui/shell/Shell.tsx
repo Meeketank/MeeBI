@@ -390,7 +390,8 @@ export { Btn };
 
 /**
  * How to get MeeBI as an app: on iPhone and iPad, Add to Home Screen (it then opens full screen
- * and works offline); on Windows, the installer. Hidden inside the desktop app and once installed.
+ * and works offline). Hidden inside the desktop app and once installed. The Windows installer is
+ * not offered until a current desktop build is published (launch QA, 26 Nov 2026, B1).
  */
 function InstallHint() {
   const [hidden, setHidden] = useState(() => { try { return localStorage.getItem('meebi.installHint') === 'off'; } catch { return false; } });
@@ -398,20 +399,14 @@ function InstallHint() {
   if (hidden || standalone || window.__TAURI_INTERNALS__) return null;
   const ua = navigator.userAgent;
   const ios = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
-  const windows = /Windows/.test(ua);
-  if (!ios && !windows) return null;
+  if (!ios) return null;
   const close = () => { setHidden(true); try { localStorage.setItem('meebi.installHint', 'off'); } catch { /* private window */ } };
   return (
     <div className="mt-6 flex items-start gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-600">
       <Download className="mt-0.5 h-5 w-5 shrink-0 text-blue-600" />
       <div className="flex-1">
-        {ios ? (
-          <><div className="font-semibold text-slate-800">Use MeeBI as an app on this {/iPad/.test(ua) ? 'iPad' : 'iPhone'}</div>
-          In Safari, tap Share, then <b>Add to Home Screen</b>. MeeBI then opens full screen from its icon and works without a connection; your workbooks stay on this device.</>
-        ) : (
-          <><div className="font-semibold text-slate-800">MeeBI for Windows</div>
-          Get the desktop app: it opens Excel files from Explorer, saves with the normal Save As window, works offline and updates itself. <a className="font-medium text-blue-700 hover:underline" href="https://github.com/Meeketank/MeeBI-desktop/releases/latest/download/MeeBI-Setup.exe" rel="noopener noreferrer">Download MeeBI-Setup.exe</a></>
-        )}
+        <div className="font-semibold text-slate-800">Use MeeBI as an app on this {/iPad/.test(ua) ? 'iPad' : 'iPhone'}</div>
+        In Safari, tap Share, then <b>Add to Home Screen</b>. MeeBI then opens full screen from its icon and works without a connection; your workbooks stay on this device.
       </div>
       <button type="button" onClick={close} className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700" aria-label="Hide this tip"><X className="h-4 w-4" /></button>
     </div>

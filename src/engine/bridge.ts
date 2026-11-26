@@ -113,7 +113,15 @@ export function bridgeNote(model: Model, value: FieldRef, br: Bridge, others: st
   }
   const what = model.fieldLabel(value);
   const where = others.map(nm).join(' and ');
-  return `${what} is in ${tv} and ${where} ${others.length > 1 ? 'are' : 'is'} reached through ${tb}, so each ${singular(tv)} counts under every ${others.length === 1 ? singular(nm(others[0])) : 'group'} it has a ${singular(tb)} in (the groups can add up to more than the total).`;
+  return `${what} is in ${tv} and ${where} ${others.length > 1 ? 'are' : 'is'} reached through ${tb}, so each ${singular(tv)} counts under every ${others.length === 1 ? singular(nm(others[0])) : 'group'} it has ${article(singular(tb))} ${singular(tb)} in (the groups can add up to more than the total).`;
+}
+
+/** "a" or "an" for the word that follows. */
+export function article(word: string): string {
+  const w = word.trim().toLowerCase();
+  if (/^(hour|honest|honou?r|heir)/.test(w)) return 'an';
+  if (/^(uni|use|usu|uti|ure|eu|one|once)/.test(w)) return 'a';
+  return /^[aeiou]/.test(w) ? 'an' : 'a';
 }
 
 function singular(name: string): string {

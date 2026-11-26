@@ -220,7 +220,11 @@ export function isIdentifierColumn(header: string, values: readonly Value[]): bo
   const [len, cnt] = [...lens.entries()].sort((a, b) => b[1] - a[1])[0] ?? [0, 0];
   return len >= 8 && cnt >= ints * 0.8 && seen.size >= filled * 0.3;
 }
-const MONEY = /\b(?:mrr|arr|acv|tcv|aov|ltv|clv|arpu|arpa|cogs|opex|capex|ebitda)\b|revenue|sales|amount|amt|price|cost|profit|income|spend|payable|receivable|balance|salary|fee|fees|budget|gmv|margin|value|ctc|pay|wage|invoice|billing|bill\b|turnover|expense|tax|discount amount|net|gross|₹|\$|€|£|inr|usd|eur/i;
+/** "value" on its own is ambiguous (a reading, a score, a measurement): it names money only
+ * with a money word before it ("order value", "TradeValue") or a currency after it ("Value (₹)"). */
+export const MONEY_VALUE = /(?:order|sales?|trade|deal|contract|invoice|transaction|cart|basket|gross|net|total|market|book|fair|purchase|lifetime|customer|portfolio|loan|policy|claim|asset|stock|inventory|gmv|bid|offer|cheque|check|payment|refund|gift[\s_-]*card)[\s_-]*value|value[\s_-]*\(?\s*(?:₹|\$|€|£|rs\b|inr|usd|eur|gbp)/i;
+const MONEY_WORDS = /\b(?:mrr|arr|acv|tcv|aov|ltv|clv|arpu|arpa|cogs|opex|capex|ebitda)\b|revenue|sales|amount|amt|price|cost|profit|income|spend|payable|receivable|balance|salary|fee|fees|budget|gmv|margin|ctc|pay|wage|invoice|billing|bill\b|turnover|expense|tax|discount amount|net|gross|₹|\$|€|£|inr|usd|eur/i;
+const MONEY = { test: (n: string) => MONEY_WORDS.test(n) || MONEY_VALUE.test(n) };
 const DURATION = /aging|ageing|\bage\b|days|day count|duration|tenure|experience|\byrs?\b|\byears\b|\bmonths\b|\bweeks\b|elapsed|remaining|lead\s*time|tat|turn\s*around|delay|overdue|hours|hrs|minutes|mins|time to|cycle time|wait/i;
 const RATE = /rate|price|per\b|unit cost|unit price|avg|average|mean|ratio|score|rating|grade point|gpa|points|goals|likes|views|followers|popularity|stars|runtime|percent|pct|%|index|temperature|temp\b|speed|weight|height|size|latitude|longitude|lat\b|lng\b|long\b/i;
 const QUANTITY = /qty|quantity|units|count|number of|no\. of|#|orders|items|pieces|pcs|headcount|positions|openings|open\b|offered|offers|joined|hired|sold|visits|clicks|tickets|calls|leads|stock|inventory|seats|episodes|matches|games|tracks|songs|papers|citations/i;
