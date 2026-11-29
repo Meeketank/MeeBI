@@ -1,0 +1,111 @@
+import { describe, it, expect, vi } from 'vitest';
+import { createAccount, mergeAccount, signInMessage, type AccountBackend, type AuthUser, type KeyStore, type ProfileDoc } from '../account';
+import { readFirebaseConfig, meeFormsUrl } from '../config';
+
+const me: AuthUser = { uid: 'u1', email: 'asha@example.com', name: 'Asha G', picture: null };
+
+function fakeKeys(init: Record<string, string> = {}): KeyStore & { data: Record<string, string> } {
+  const data = { ...init };
+  return { data, get: k => data[k] ?? null, set: (k, v) => { if (v === null) delete data[k]; else data[k] = v; } };
+}
+function fakeBackend(profiles: Record<string, ProfileDoc | null> = {}, opts: { firestoreDown?: boolean } = {}) {
+  let listener: ((u: AuthUser | null) => void) | null = null;
+  const be: AccountBackend & { writes: [string, ProfileDoc][]; emit(u: AuthUser | null): void } = {
+    writes: [],
+    emit: u => listener?.(u),
+    signInWithGoogle: vi.fn(async () => me),
+    signOut: vi.fn(async () => undefined),
+    onChange: cb => { listener = cb; return () => { listener = null; }; },
+    readProfile: async uid => { if (opts.firestoreDown) throw new Error('permission-denied'); return profiles[uid] ?? null; },
+    writeProfile: async (uid, doc) => { if (opts.firestoreDown) throw new Error('permission-denied'); be.writes.push([uid, doc]); profiles[uid] = { ...profiles[uid], ...doc }; },
+    setDisplayName: vi.fn(async () => undefined),
+  };
+  return be;
+}
+
+describe('Meeket account config', () => {
+  it('uses the shared meeket-in Firebase project by default, the same one as MeeForms', () => {
+    const c = readFirebaseConfig({});
+    expect(c).toMatchObject({ projectId: 'meeket-in', authDomain: 'meeket-in.firebaseapp.com', messagingSenderId: '308875272962', appId: '1:308875272962:web:95f00c42adc7d07384d81b' });
+    expect(readFirebaseConfig({ VITE_FIREBASE_PROJECT_ID: ' other ' }).projectId).toBe('other');
+    expect(meeFormsUrl({})).toBe('https://meeforms.meeket.in');
+  });
+});
+
+describe('Meeket account', () => {
+  it('shows the details saved in MeeForms after signing in to MeeBI', async () => {
+    const be = fakeBackend({ u1: { displayName: 'Asha Gupta', phone: '+91 98765 43210', organization: 'Meeket', jobTitle: 'Analyst', updatedBy: 'meeforms' } });
+    const a = createAccount(() => be, fakeKeys());
+    expect(a.useAccount.getState().status).toBe('off');
+    expect(await a.signIn()).toBe(true);
+    const s = a.useAccount.getState();
+    expect(s.status).toBe('signedIn');
+    expect(s.user).toMatchObject({ uid: 'u1', name: 'Asha Gupta', phone: '+91 98765 43210', organization: 'Meeket', jobTitle: 'Analyst' });
+    expect(s.needsProfile).toBe(false);
+  });
+
+  it('asks once for details when there is no shared profile yet, and saves them in the shape MeeForms uses', async () => {
+    const be = fakeBackend();
+    const keys = fakeKeys();
+    const a = createAccount(() => be, keys);
+    await a.signIn();
+    expect(a.useAccount.getState().needsProfile).toBe(true);
+    const r = await a.saveProfile({ name: ' Asha Gupta ', phone: '', organization: 'Meeket', jobTitle: '' });
+    expect(r.shared).toBe(true);
+    expect(be.writes).toEqual([['u1', { displayName: 'Asha Gupta', email: 'asha@example.com', phone: null, organization: 'Meeket', jobTitle: null, updatedBy: 'meebi' }]]);
+    expect(be.setDisplayName).toHaveBeenCalledWith('Asha Gupta');
+    expect(a.useAccount.getState()).toMatchObject({ needsProfile: false, user: { name: 'Asha Gupta', organization: 'Meeket' } });
+    // signing in again in this browser does not ask again
+    const b = createAccount(() => fakeBackend(), keys);
+    await b.signIn();
+    expect(b.useAccount.getState().needsProfile).toBe(false);
+  });
+
+  it('still signs in with the Google name when the shared profile cannot be read', async () => {
+    const a = createAccount(() => fakeBackend({}, { firestoreDown: true }), fakeKeys());
+    await a.signIn();
+    expect(a.useAccount.getState()).toMatchObject({ status: 'signedIn', profile: 'unavailable', needsProfile: false, user: { name: 'Asha G' } });
+    expect((await a.saveProfile({ name: 'Asha', phone: '', organization: '', jobTitle: '' })).shared).toBe(false);
+  });
+
+  it('loads nothing for someone who never signed in, and restores an earlier sign-in', async () => {
+    const backend = vi.fn(() => fakeBackend());
+    createAccount(backend, fakeKeys()).start();
+    expect(backend).not.toHaveBeenCalled();
+
+    const be = fakeBackend({ u1: { displayName: 'Asha Gupta' } });
+    const a = createAccount(() => be, fakeKeys({ 'meebi.meeketAccount': JSON.stringify(me) }));
+    expect(a.useAccount.getState()).toMatchObject({ status: 'restoring', user: { name: 'Asha G' } });
+    a.start();
+    be.emit(me);
+    await vi.waitFor(() => expect(a.useAccount.getState().status).toBe('signedIn'));
+    expect(a.useAccount.getState().user?.name).toBe('Asha Gupta');
+    // the Firebase sign-in ended elsewhere: MeeBI shows signed out
+    be.emit(null);
+    expect(a.useAccount.getState().status).toBe('off');
+  });
+
+  it('signs out and forgets who signed in; a closed Google window is not an error', async () => {
+    const be = fakeBackend();
+    const keys = fakeKeys();
+    const a = createAccount(() => be, keys);
+    await a.signIn();
+    expect(keys.data['meebi.meeketAccount']).toBeTruthy();
+    await a.signOut();
+    expect(keys.data['meebi.meeketAccount']).toBeUndefined();
+    expect(a.useAccount.getState()).toMatchObject({ status: 'off', user: undefined });
+
+    (be.signInWithGoogle as ReturnType<typeof vi.fn>).mockRejectedValueOnce(Object.assign(new Error('x'), { code: 'auth/popup-closed-by-user' }));
+    expect(await a.signIn()).toBe(false);
+    expect(a.useAccount.getState()).toMatchObject({ status: 'off', error: undefined });
+    (be.signInWithGoogle as ReturnType<typeof vi.fn>).mockRejectedValueOnce(Object.assign(new Error('x'), { code: 'auth/unauthorized-domain' }));
+    await a.signIn();
+    expect(a.useAccount.getState().error).toMatch(/Authorized domains/);
+  });
+
+  it('prefers the shared profile name, then the Google name, then the email', () => {
+    expect(mergeAccount(me, { displayName: 'From MeeForms' }).name).toBe('From MeeForms');
+    expect(mergeAccount({ ...me, name: '' }, null).name).toBe('asha');
+    expect(signInMessage({ code: 'auth/popup-blocked' })).toMatch(/pop-ups/);
+  });
+});

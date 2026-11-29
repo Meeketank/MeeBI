@@ -15,6 +15,7 @@
 import { create } from 'zustand';
 import { useStore } from './store';
 import { googleAuth, GoogleAuthError } from '../cloud/google/auth';
+import { accountEmail } from '../cloud/account/account';
 import { createDriveApi, DriveApiError, type DriveFileMeta, type DrivePermission } from '../cloud/google/driveApi';
 import { pickWorkbook, PickerError } from '../cloud/google/picker';
 import { saveBack, checkSave, linkFromMeta, remoteChanged, DriveConflictError, driveFileName, conflictCopyName, theirCopyName, presenceKey, presenceValue, activePeople, VIEW_ONLY, type DriveLink, type Collaborator, type PresenceSelection, type SaveOverlap, type PendingSave } from '../cloud/google/sync';
@@ -205,7 +206,7 @@ export async function connectDrive(): Promise<boolean> {
   const reconnect = get().status === 'expired';
   set({ status: 'connecting', error: undefined });
   try {
-    const known = get().account?.email ?? googleAuth.savedAccount()?.email;
+    const known = get().account?.email ?? googleAuth.savedAccount()?.email ?? accountEmail();
     await googleAuth.connect({ prompt: reconnect || known ? '' : 'select_account', loginHint: known });
     const account = await api.userInfo().catch(() => undefined);
     if (account) googleAuth.rememberAccount(account);
