@@ -436,13 +436,18 @@ export const LEGAL = {
         'When two people save the same workbook at the same moment, MeeBI keeps both: the other version is pinned in the file\'s Drive version history, and if you both changed the same cells, it is also saved as a separate .meebi file in your Drive. People with view-only access, or whose access was removed, cannot save changes to the file.',
         'You can remove MeeBI\'s access at any time from your Google Account (Security, Third-party connections). Collab and work is not available in the desktop app.',
       ]],
+      ['Meeket account (website only)', [
+        'Signing in is optional: MeeBI works fully without an account. When you click Sign in, you sign in with Google to your Meeket account, the same account MeeForms and the other Meeket Tank apps use. It is run with Google Firebase Authentication.',
+        'Your Meeket account keeps only account details: your Google name, email and picture, and the profile details you choose to add (phone, organisation and role). These are stored in Firebase so every Meeket app shows the same details. Workbooks, data, file names and questions you ask are never sent there. Your work stays on this device, or in your own Google Drive if you connect it.',
+        'Signing in does not connect Google Drive or give MeeBI access to your Drive; that is a separate step (see above). This browser remembers who signed in until you sign out.',
+      ]],
       ['Usage analytics', [
         'The website (not the desktop app) uses Vercel Web Analytics and Speed Insights to count page views and measure loading speed. They record the page address, browser, device type, country and timing, without cookies. They never receive workbook content, file names, sheet or column names, or questions you ask. This is separate from online Ask and from Google Drive.',
       ]],
       ['Other services MeeBI uses', [
         'Vercel hosts the website.',
         'Connectors you set up yourself (databases, web addresses, APIs) are reached directly from your device with the details you enter.',
-        'Fonts, the app and its offline parts are served from meebi.meeket.in. Google scripts load only after you click Connect Google Drive.',
+        'Fonts, the app and its offline parts are served from meebi.meeket.in. Google scripts load only after you click Connect Google Drive or Sign in.',
       ]],
       ['Children', ['MeeBI is not directed at children under 13, and we do not knowingly collect personal information from them.']],
       ['Your choices and rights', [

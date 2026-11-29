@@ -11,6 +11,7 @@ import { openAnyFile, openPowerBiFolder, saveWorkbookFile, exportXlsxFile, expor
 import { finishRecording } from './recording';
 import { isDesktop } from '../../desktop';
 import { DriveStatusChip } from '../drive/DrivePanel';
+import { AccountButton } from '../account/AccountButton';
 import { cloudMenuItems } from '../../cloud/services';
 import { FeedbackDialog } from './Feedback';
 import { isHighContrast, setHighContrast } from './a11y';
@@ -118,6 +119,7 @@ export function TopBar() {
         { label: 'High contrast', icon: <Contrast className="h-4 w-4" />, shortcut: shortcutLabel('contrast'), checked: isHighContrast(), onClick: () => setHighContrast(!isHighContrast()) },
       ]} />
       <AppearanceButton />
+      <AccountButton />
       <button type="button" onClick={() => useUi.getState().open('palette')} title={`Search anything, run any command, or ask about your data${palKeys ? ` (${palKeys})` : ''}`} aria-label="Search or ask" aria-keyshortcuts={ariaKeys('palette')}
         className="flex shrink-0 items-center gap-2 rounded-full border border-slate-200 bg-slate-50 p-1.5 max-[359px]:hidden text-xs text-slate-500 transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 xl:min-w-[220px] xl:px-3 xl:py-1">
         <Search className="h-3.5 w-3.5 text-blue-600" /><span className="hidden flex-1 text-left xl:inline">Search or ask…</span>{palKeys && <kbd aria-hidden className="hidden rounded border border-slate-200 bg-white px-1 font-sans text-[10px] text-slate-500 xl:inline">{palKeys}</kbd>}

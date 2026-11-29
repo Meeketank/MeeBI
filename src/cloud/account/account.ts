@@ -1,0 +1,202 @@
+// Sign in to MeeBI with the Meeket account (Firebase Authentication, Google sign-in), the same account
+// MeeForms uses. Because both apps share one Firebase project, a person gets the same user id in both,
+// and the profile details they confirm in one app (name, phone, organisation, role) show in the other.
+//
+// What lives where:
+//  - Firebase keeps the account only: the Google login and, in Firestore users/{uid}, the profile
+//    details above. Nothing from a workbook is ever sent there.
+//  - Workbooks stay on this device, or in the person's own Google Drive when they connect it. Signing
+//    in here does not connect Drive and does not change how saving works.
+//
+// Firebase's code is loaded only when it is needed (a click on Sign in, or a visit after signing in
+// before), so MeeBI starts just as fast for people who never sign in.
+
+import { create } from 'zustand';
+import { PROFILE_COLLECTION, readFirebaseConfig } from './config';
+
+export interface AuthUser { uid: string; email: string; name: string; picture: string | null }
+/** The shared profile document users/{uid}, as MeeForms writes it. */
+export interface ProfileDoc { displayName?: string | null; email?: string | null; phone?: string | null; organization?: string | null; jobTitle?: string | null; updatedBy?: string }
+export interface ProfileDetails { name: string; phone: string; organization: string; jobTitle: string }
+export interface Account extends AuthUser { phone: string; organization: string; jobTitle: string }
+
+export interface AccountBackend {
+  /** Opens Google's window (call from a click). */
+  signInWithGoogle(): Promise<AuthUser>;
+  signOut(): Promise<void>;
+  /** Reports the signed-in user now and whenever it changes (a sign-in kept from an earlier visit comes back here). */
+  onChange(cb: (u: AuthUser | null) => void): () => void;
+  /** null when the person has no profile yet; throws when Firestore can't be reached or isn't set up. */
+  readProfile(uid: string): Promise<ProfileDoc | null>;
+  writeProfile(uid: string, doc: ProfileDoc): Promise<void>;
+  setDisplayName(name: string): Promise<void>;
+}
+
+const ERRORS: Record<string, string> = {
+  'auth/popup-blocked': 'Your browser blocked the Google sign-in window. Allow pop-ups for this site and try again.',
+  'auth/popup-closed-by-user': 'The Google sign-in window was closed before you finished.',
+  'auth/cancelled-popup-request': 'Google sign-in was cancelled. Nothing was changed.',
+  'auth/unauthorized-domain': 'This website address is not allowed for Meeket sign-in yet. Add it in Firebase under Authentication, Settings, Authorized domains.',
+  'auth/network-request-failed': "Couldn't reach Google. Check your connection and try again.",
+  'auth/operation-not-allowed': 'Google sign-in is not turned on in Firebase yet (Authentication, Sign-in method, Google).',
+  'auth/internal-error': 'Google sign-in failed. Try again in a moment.',
+};
+export const signInMessage = (e: unknown): string => {
+  const code = (e as { code?: string })?.code;
+  return (code && ERRORS[code]) || (e as Error)?.message || 'Google sign-in failed. Try again.';
+};
+/** A closed or cancelled window is the person's choice, not an error worth a red message. */
+export const isCancel = (e: unknown) => ['auth/popup-closed-by-user', 'auth/cancelled-popup-request'].includes((e as { code?: string })?.code ?? '');
+
+/** The real backend: Firebase's own code, loaded on first use. */
+export function firebaseBackend(): AccountBackend {
+  let loaded: Promise<{ auth: import('firebase/auth').Auth; A: typeof import('firebase/auth'); app: import('firebase/app').FirebaseApp }> | null = null;
+  const load = () => loaded ??= (async () => {
+    const [{ initializeApp, getApps }, A] = await Promise.all([import('firebase/app'), import('firebase/auth')]);
+    const app = getApps()[0] ?? initializeApp(readFirebaseConfig());
+    return { auth: A.getAuth(app), A, app };
+  })().catch(e => { loaded = null; throw e; });
+  const store = async () => {
+    const [{ app }, F] = await Promise.all([load(), import('firebase/firestore')]);
+    return { db: F.getFirestore(app), F };
+  };
+  const toUser = (u: import('firebase/auth').User): AuthUser => ({ uid: u.uid, email: u.email ?? '', name: u.displayName ?? '', picture: u.photoURL });
+  return {
+    async signInWithGoogle() {
+      const { auth, A } = await load();
+      const provider = new A.GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: 'select_account' });
+      const r = await A.signInWithPopup(auth, provider);
+      return toUser(r.user);
+    },
+    async signOut() { const { auth, A } = await load(); await A.signOut(auth); },
+    onChange(cb) {
+      let off: (() => void) | null = null, stopped = false;
+      load().then(({ auth, A }) => { if (!stopped) off = A.onAuthStateChanged(auth, u => cb(u ? toUser(u) : null)); }).catch(() => cb(null));
+      return () => { stopped = true; off?.(); };
+    },
+    async readProfile(uid) {
+      const { db, F } = await store();
+      const s = await F.getDoc(F.doc(db, PROFILE_COLLECTION, uid));
+      return s.exists() ? (s.data() as ProfileDoc) : null;
+    },
+    async writeProfile(uid, doc) {
+      const { db, F } = await store();
+      await F.setDoc(F.doc(db, PROFILE_COLLECTION, uid), { ...doc, updatedAt: F.serverTimestamp() }, { merge: true });
+    },
+    async setDisplayName(name) {
+      const { auth, A } = await load();
+      if (auth.currentUser) await A.updateProfile(auth.currentUser, { displayName: name });
+    },
+  };
+}
+
+// ── what this browser remembers between visits ─────────────────────────────────
+// Only who signed in (to show their name at once, and to know Firebase is worth loading). Firebase keeps
+// its own sign-in in this browser's storage; signing out removes both.
+
+const HINT_KEY = 'meebi.meeketAccount';
+const WELCOMED_KEY = 'meebi.meeketWelcomed';
+export interface KeyStore { get(k: string): string | null; set(k: string, v: string | null): void }
+const local: KeyStore = {
+  get: k => { try { return localStorage.getItem(k); } catch { return null; } },
+  set: (k, v) => { try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch { /* storage blocked */ } },
+};
+
+/** Merges the sign-in and the shared profile into what MeeBI shows. The profile wins, so a name set in MeeForms shows here too. */
+export function mergeAccount(u: AuthUser, p: ProfileDoc | null): Account {
+  return {
+    ...u,
+    email: u.email || p?.email || '',
+    name: p?.displayName?.trim() || u.name || (u.email ? u.email.split('@')[0] : ''),
+    phone: p?.phone ?? '', organization: p?.organization ?? '', jobTitle: p?.jobTitle ?? '',
+  };
+}
+
+export type AccountStatus = 'off' | 'restoring' | 'signingIn' | 'signedIn';
+export interface AccountState {
+  status: AccountStatus;
+  user?: Account;
+  /** 'shared': details came from (or were saved to) the shared profile; 'unavailable': Firestore could not be reached, so only the Google name shows */
+  profile: 'none' | 'shared' | 'unavailable';
+  /** first sign-in with no shared profile yet: ask once for the details */
+  needsProfile: boolean;
+  error?: string;
+}
+
+export function createAccount(backend: () => AccountBackend = firebaseBackend, keys: KeyStore = local) {
+  let be: AccountBackend | null = null;
+  const b = () => be ??= backend();
+  const hint = (() => { try { return JSON.parse(keys.get(HINT_KEY) ?? 'null') as AuthUser | null; } catch { return null; } })();
+  const useAccount = create<AccountState>(() => ({
+    status: hint ? 'restoring' : 'off',
+    user: hint ? mergeAccount(hint, null) : undefined,
+    profile: 'none', needsProfile: false,
+  }));
+  const set = useAccount.setState, get = useAccount.getState;
+  let unsub: (() => void) | null = null;
+
+  async function loadProfile(u: AuthUser) {
+    keys.set(HINT_KEY, JSON.stringify(u));
+    let p: ProfileDoc | null = null, profile: AccountState['profile'] = 'shared';
+    try { p = await b().readProfile(u.uid); } catch { profile = 'unavailable'; }
+    if (get().status === 'off') return; // signed out meanwhile
+    const welcomed = keys.get(WELCOMED_KEY) === u.uid;
+    set({ status: 'signedIn', user: mergeAccount(u, p), profile, error: undefined, needsProfile: profile === 'shared' && !p && !welcomed });
+  }
+
+  function watch() {
+    if (unsub) return;
+    unsub = b().onChange(u => {
+      if (u) { const s = get(); if (s.status !== 'signingIn' && !(s.status === 'signedIn' && s.user?.uid === u.uid)) void loadProfile(u); }
+      else if (get().status !== 'signingIn') { keys.set(HINT_KEY, null); set({ status: 'off', user: undefined, profile: 'none', needsProfile: false }); }
+    });
+  }
+
+  return {
+    useAccount,
+    /** Picks up a sign-in from an earlier visit. Does nothing (and loads nothing) for someone who never signed in. */
+    start() { if (hint) watch(); },
+    async signIn(): Promise<boolean> {
+      const before = get();
+      set({ status: 'signingIn', error: undefined });
+      try {
+        const u = await b().signInWithGoogle();
+        await loadProfile(u);
+        watch();
+        return true;
+      } catch (e) {
+        set({ ...before, status: before.user ? before.status : 'off', error: isCancel(e) ? undefined : signInMessage(e) });
+        return false;
+      }
+    },
+    async signOut() {
+      keys.set(HINT_KEY, null);
+      set({ status: 'off', user: undefined, profile: 'none', needsProfile: false, error: undefined });
+      await b().signOut().catch(() => undefined);
+    },
+    /** Saves the details to the shared profile, so MeeForms and every other Meeket app show the same. */
+    async saveProfile(d: ProfileDetails): Promise<{ shared: boolean }> {
+      const u = get().user; if (!u) throw new Error('Sign in first.');
+      const clean = { name: d.name.trim(), phone: d.phone.trim(), organization: d.organization.trim(), jobTitle: d.jobTitle.trim() };
+      if (!clean.name) throw new Error('Enter your name.');
+      await b().setDisplayName(clean.name).catch(() => undefined);
+      let shared = true;
+      try {
+        await b().writeProfile(u.uid, { displayName: clean.name, email: u.email || null, phone: clean.phone || null, organization: clean.organization || null, jobTitle: clean.jobTitle || null, updatedBy: 'meebi' });
+      } catch { shared = false; }
+      keys.set(WELCOMED_KEY, u.uid);
+      keys.set(HINT_KEY, JSON.stringify({ uid: u.uid, email: u.email, name: clean.name, picture: u.picture }));
+      set({ user: { ...u, ...clean }, needsProfile: false, profile: shared ? 'shared' : get().profile });
+      return { shared };
+    },
+    /** "Not now" on the welcome dialog: don't ask again in this browser. */
+    skipProfile() { const u = get().user; if (u) keys.set(WELCOMED_KEY, u.uid); set({ needsProfile: false }); },
+    clearError() { set({ error: undefined }); },
+  };
+}
+
+export const account = createAccount();
+export const useAccount = account.useAccount;
+/** The Meeket account's email, so connecting Google Drive can offer the same Google account first. */
+export const accountEmail = () => account.useAccount.getState().user?.email || undefined;

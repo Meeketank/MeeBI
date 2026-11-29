@@ -19,6 +19,7 @@ import { PasteDataDialog } from '../data/PasteDataDialog';
 import { ToolsHub, type ToolId } from '../tools/ToolsHub';
 import { LabsHub } from '../labs/LabsHub';
 import { DriveHomeCard } from '../drive/DrivePanel';
+import { AccountButton } from '../account/AccountButton';
 import { FeedbackButton } from './Feedback';
 import { isDesktop } from '../../desktop';
 
@@ -208,7 +209,8 @@ export function StartScreen() {
                 <h1 className="text-[26px] font-bold leading-tight tracking-tight text-white">MeeBI</h1>
                 <p className="text-[11px] font-medium uppercase tracking-[.16em] text-slate-400">by Meeket Tank</p>
               </div>
-              <FeedbackButton className="w-full justify-center sm:ml-auto sm:w-auto lg:hidden" />
+              <AccountButton tone="dark" className="sm:ml-auto lg:hidden" />
+              <FeedbackButton className="w-full justify-center sm:w-auto lg:hidden" />
             </div>
             <p className="mt-6 max-w-xl text-[28px] font-semibold leading-[1.15] tracking-tight text-white sm:text-[34px]">
               Your data, <span className="bg-gradient-to-r from-cyan-300 via-blue-400 to-violet-400 bg-clip-text text-transparent">answered</span>.
@@ -231,7 +233,7 @@ export function StartScreen() {
             )}
           </div>
           <div className="hidden lg:block">
-            <div className="mb-2 flex items-center justify-end gap-2"><AppearanceButton /><FeedbackButton /></div>
+            <div className="mb-2 flex items-center justify-end gap-2"><AppearanceButton /><AccountButton tone="dark" /><FeedbackButton /></div>
             <HeroPreview />
           </div>
         </div>
