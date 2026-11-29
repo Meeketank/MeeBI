@@ -1,4 +1,4 @@
-// The Meeket account: one sign-in shared by every Meeket Tank app (MeeBI, MeeForms...). All of them
+// The MeeGroup account: one sign-in shared by every MeeApp (MeeBI, MeeForms...). All of them
 // use the same Firebase project, so a person has one account, one user id and one profile everywhere.
 // These values identify the Firebase project and are public by design; security comes from Firebase
 // checking the signed-in user (and the Firestore rules), not from hiding them. Override with VITE_FIREBASE_*.

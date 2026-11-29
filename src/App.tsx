@@ -8,6 +8,7 @@ import { useUi } from './store/ui';
 import { TopBar } from './ui/shell/TopBar';
 import { NavRail, Toasts, DropZone, StartScreen } from './ui/shell/Shell';
 import { AccountWelcome } from './ui/account/AccountButton';
+import { MeeGroupPage } from './ui/account/MeeGroupPage';
 import { DriveRevokedNotice } from './ui/drive/DrivePanel';
 import { Ribbon } from './ui/grid/Ribbon';
 import { FormulaBar } from './ui/grid/FormulaBar';
@@ -240,6 +241,7 @@ export default function App() {
       {started ? <Workspace /> : <StartScreen />}
       <Toasts />
       <AccountWelcome />
+      <MeeGroupPage />
       <DriveRevokedNotice />
       <OfflineAiSetup />
       <OfflineSafety />

@@ -1,6 +1,6 @@
-# Meeket account (shared sign-in with MeeForms)
+# MeeGroup account (one sign-in for every MeeApp)
 
-MeeBI signs people in with the **Meeket account**: Firebase Authentication on the shared `meeket-in`
+MeeBI signs people in with the **MeeGroup account**: Firebase Authentication on the shared `meeket-in`
 Firebase project, the same project MeeForms uses. One Google login therefore gives the same Firebase
 user id (`uid`) in MeeBI and MeeForms.
 
@@ -21,7 +21,19 @@ The website only: the desktop app keeps working without an account.
 
 - `src/cloud/account/config.ts`: Firebase web config (public values; override with `VITE_FIREBASE_*`), MeeForms URL (`VITE_MEEFORMS_URL`).
 - `src/cloud/account/account.ts`: sign-in, session restore, shared profile read and write. Firebase is loaded only on a click on Sign in, or for someone who signed in on an earlier visit.
-- `src/ui/account/AccountButton.tsx`: the Sign in button and account menu (top bar and home screen), the profile dialog, and the one-time welcome.
+- `src/ui/account/AccountButton.tsx`: the Sign in button and account menu (top bar and home screen), and the one-time welcome.
+- `src/ui/account/MeeGroupPage.tsx`: the MeeGroup profile page (address `#meegroup`): shared details, MeeApps, sign out, Delete MeeGroup account.
+
+## Deleting the account
+
+"Delete MeeGroup account" on the profile page deletes the one account behind every MeeApp. MeeBI has no server
+holding Firebase admin rights, so it asks the MeeGroup endpoint on MeeForms
+(`POST https://meeforms.meeket.in/api/meegroup/delete-account`, see the MeeForms repo `docs/DEPLOY.md`). The
+person types their email, then signs in with Google again; the fresh Firebase ID token proves it is them and that
+the sign-in is recent (under 5 minutes). The server removes their MeeForms records, `users/{uid}` and the Firebase
+Authentication user. Workbooks on the device and files in their Google Drive are not touched. Afterwards MeeBI
+clears its own remembered sign-in. A MeeBI tab still signed in elsewhere notices on its next visit (Firebase
+reports the user is gone) and signs out.
 
 ## Firebase / Google console steps
 

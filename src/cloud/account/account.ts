@@ -1,5 +1,5 @@
-// Sign in to MeeBI with the Meeket account (Firebase Authentication, Google sign-in), the same account
-// MeeForms uses. Because both apps share one Firebase project, a person gets the same user id in both,
+// Sign in to MeeBI with the MeeGroup account (Firebase Authentication, Google sign-in), the one account
+// shared by every MeeApp, MeeForms included. Because both apps share one Firebase project, a person gets the same user id in both,
 // and the profile details they confirm in one app (name, phone, organisation, role) show in the other.
 //
 // What lives where:
@@ -12,7 +12,10 @@
 // before), so MeeBI starts just as fast for people who never sign in.
 
 import { create } from 'zustand';
-import { PROFILE_COLLECTION, readFirebaseConfig } from './config';
+import { PROFILE_COLLECTION, readFirebaseConfig, meeFormsUrl } from './config';
+
+/** Firebase's answers when the signed-in user no longer exists (deleted from another MeeApp) or was turned off. */
+const GONE = ['auth/user-not-found', 'auth/user-disabled', 'auth/user-token-expired'];
 
 export interface AuthUser { uid: string; email: string; name: string; picture: string | null }
 /** The shared profile document users/{uid}, as MeeForms writes it. */
@@ -30,16 +33,21 @@ export interface AccountBackend {
   readProfile(uid: string): Promise<ProfileDoc | null>;
   writeProfile(uid: string, doc: ProfileDoc): Promise<void>;
   setDisplayName(name: string): Promise<void>;
+  /** A fresh Google sign-in as this person (needed before deleting the account). Returns a Firebase ID token issued just now. */
+  confirmWithGoogle(email: string): Promise<string>;
+  /** Asks the MeeGroup server (on MeeForms) to delete the whole account. Throws with a readable message. */
+  deleteOnServer(idToken: string, confirmEmail: string): Promise<void>;
 }
 
 const ERRORS: Record<string, string> = {
   'auth/popup-blocked': 'Your browser blocked the Google sign-in window. Allow pop-ups for this site and try again.',
   'auth/popup-closed-by-user': 'The Google sign-in window was closed before you finished.',
   'auth/cancelled-popup-request': 'Google sign-in was cancelled. Nothing was changed.',
-  'auth/unauthorized-domain': 'This website address is not allowed for Meeket sign-in yet. Add it in Firebase under Authentication, Settings, Authorized domains.',
+  'auth/unauthorized-domain': 'This website address is not allowed for MeeGroup sign-in yet. Add it in Firebase under Authentication, Settings, Authorized domains.',
   'auth/network-request-failed': "Couldn't reach Google. Check your connection and try again.",
   'auth/operation-not-allowed': 'Google sign-in is not turned on in Firebase yet (Authentication, Sign-in method, Google).',
   'auth/internal-error': 'Google sign-in failed. Try again in a moment.',
+  'auth/user-mismatch': 'Choose the same Google account you are signed in with.',
 };
 export const signInMessage = (e: unknown): string => {
   const code = (e as { code?: string })?.code;
@@ -72,7 +80,14 @@ export function firebaseBackend(): AccountBackend {
     async signOut() { const { auth, A } = await load(); await A.signOut(auth); },
     onChange(cb) {
       let off: (() => void) | null = null, stopped = false;
-      load().then(({ auth, A }) => { if (!stopped) off = A.onAuthStateChanged(auth, u => cb(u ? toUser(u) : null)); }).catch(() => cb(null));
+      load().then(({ auth, A }) => {
+        if (stopped) return;
+        off = A.onAuthStateChanged(auth, u => {
+          cb(u ? toUser(u) : null);
+          // a sign-in kept from an earlier visit may belong to a MeeGroup account deleted since (from MeeForms, say): check with Firebase
+          if (u) u.reload().catch((e: { code?: string }) => { if (GONE.includes(e?.code ?? '')) void A.signOut(auth); });
+        });
+      }).catch(() => cb(null));
       return () => { stopped = true; off?.(); };
     },
     async readProfile(uid) {
@@ -88,6 +103,23 @@ export function firebaseBackend(): AccountBackend {
       const { auth, A } = await load();
       if (auth.currentUser) await A.updateProfile(auth.currentUser, { displayName: name });
     },
+    async confirmWithGoogle(email) {
+      const { auth, A } = await load();
+      const provider = new A.GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: 'select_account', login_hint: email });
+      const cur = auth.currentUser;
+      const r = cur ? await A.reauthenticateWithPopup(cur, provider) : await A.signInWithPopup(auth, provider);
+      if ((r.user.email ?? '').toLowerCase() !== email.toLowerCase()) throw new Error(`Choose ${email} in the Google window to confirm.`);
+      return r.user.getIdToken(true);
+    },
+    async deleteOnServer(idToken, confirmEmail) {
+      let r: Response;
+      try {
+        r = await fetch(`${meeFormsUrl()}/api/meegroup/delete-account`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ idToken, confirmEmail }), credentials: 'omit' });
+      } catch { throw new Error("Couldn't reach MeeGroup. Check your connection and try again. Nothing was deleted."); }
+      const j = await r.json().catch(() => ({})) as { error?: string };
+      if (!r.ok) throw new Error(j.error || `MeeGroup could not delete the account (error ${r.status}). Try again in a minute.`);
+    },
   };
 }
 
@@ -95,7 +127,7 @@ export function firebaseBackend(): AccountBackend {
 // Only who signed in (to show their name at once, and to know Firebase is worth loading). Firebase keeps
 // its own sign-in in this browser's storage; signing out removes both.
 
-const HINT_KEY = 'meebi.meeketAccount';
+const HINT_KEY = 'meebi.meeketAccount'; // key names kept from before the MeeGroup name, so existing sign-ins carry over
 const WELCOMED_KEY = 'meebi.meeketWelcomed';
 export interface KeyStore { get(k: string): string | null; set(k: string, v: string | null): void }
 const local: KeyStore = {
@@ -175,7 +207,7 @@ export function createAccount(backend: () => AccountBackend = firebaseBackend, k
       set({ status: 'off', user: undefined, profile: 'none', needsProfile: false, error: undefined });
       await b().signOut().catch(() => undefined);
     },
-    /** Saves the details to the shared profile, so MeeForms and every other Meeket app show the same. */
+    /** Saves the details to the shared MeeGroup profile, so MeeForms and every other MeeApp show the same. */
     async saveProfile(d: ProfileDetails): Promise<{ shared: boolean }> {
       const u = get().user; if (!u) throw new Error('Sign in first.');
       const clean = { name: d.name.trim(), phone: d.phone.trim(), organization: d.organization.trim(), jobTitle: d.jobTitle.trim() };
@@ -190,6 +222,19 @@ export function createAccount(backend: () => AccountBackend = firebaseBackend, k
       set({ user: { ...u, ...clean }, needsProfile: false, profile: shared ? 'shared' : get().profile });
       return { shared };
     },
+    /** Deletes the whole MeeGroup account (the same one in MeeForms and every MeeApp) after a fresh Google sign-in.
+     *  Everything MeeGroup holds goes; files in the person's own Drive and on this device stay. */
+    async deleteAccount(confirmEmail: string): Promise<void> {
+      const u = get().user; if (!u) throw new Error('Sign in first.');
+      if (confirmEmail.trim().toLowerCase() !== u.email.toLowerCase()) throw new Error(`Type ${u.email} exactly to confirm.`);
+      let token: string;
+      try { token = await b().confirmWithGoogle(u.email); }
+      catch (e) { throw new Error(isCancel(e) ? 'Google sign-in was closed, so nothing was deleted.' : signInMessage(e)); }
+      await b().deleteOnServer(token, confirmEmail.trim());
+      keys.set(HINT_KEY, null); keys.set(WELCOMED_KEY, null);
+      set({ status: 'off', user: undefined, profile: 'none', needsProfile: false, error: undefined });
+      await b().signOut().catch(() => undefined);
+    },
     /** "Not now" on the welcome dialog: don't ask again in this browser. */
     skipProfile() { const u = get().user; if (u) keys.set(WELCOMED_KEY, u.uid); set({ needsProfile: false }); },
     clearError() { set({ error: undefined }); },
@@ -198,5 +243,5 @@ export function createAccount(backend: () => AccountBackend = firebaseBackend, k
 
 export const account = createAccount();
 export const useAccount = account.useAccount;
-/** The Meeket account's email, so connecting Google Drive can offer the same Google account first. */
+/** The MeeGroup account's email, so connecting Google Drive can offer the same Google account first. */
 export const accountEmail = () => account.useAccount.getState().user?.email || undefined;

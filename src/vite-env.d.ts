@@ -7,7 +7,7 @@ interface ImportMetaEnv {
   readonly VITE_GOOGLE_API_KEY?: string;
   /** Optional Google Cloud project number; worked out from the client ID when not set. */
   readonly VITE_GOOGLE_APP_ID?: string;
-  /** Meeket account (Firebase web config, public). Defaults to the shared meeket-in project, the same as MeeForms. */
+  /** MeeGroup account (Firebase web config, public). Defaults to the shared meeket-in project, the same as MeeForms. */
   readonly VITE_FIREBASE_API_KEY?: string;
   readonly VITE_FIREBASE_AUTH_DOMAIN?: string;
   readonly VITE_FIREBASE_PROJECT_ID?: string;
