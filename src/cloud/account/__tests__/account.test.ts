@@ -8,10 +8,10 @@ function fakeKeys(init: Record<string, string> = {}): KeyStore & { data: Record<
   const data = { ...init };
   return { data, get: k => data[k] ?? null, set: (k, v) => { if (v === null) delete data[k]; else data[k] = v; } };
 }
-function fakeBackend(profiles: Record<string, ProfileDoc | null> = {}, opts: { firestoreDown?: boolean } = {}) {
+function fakeBackend(profiles: Record<string, ProfileDoc | null> = {}, opts: { firestoreDown?: boolean; serverError?: string; googleCancel?: boolean } = {}) {
   let listener: ((u: AuthUser | null) => void) | null = null;
-  const be: AccountBackend & { writes: [string, ProfileDoc][]; emit(u: AuthUser | null): void } = {
-    writes: [],
+  const be: AccountBackend & { writes: [string, ProfileDoc][]; deleted: [string, string][]; emit(u: AuthUser | null): void } = {
+    writes: [], deleted: [],
     emit: u => listener?.(u),
     signInWithGoogle: vi.fn(async () => me),
     signOut: vi.fn(async () => undefined),
@@ -19,6 +19,8 @@ function fakeBackend(profiles: Record<string, ProfileDoc | null> = {}, opts: { f
     readProfile: async uid => { if (opts.firestoreDown) throw new Error('permission-denied'); return profiles[uid] ?? null; },
     writeProfile: async (uid, doc) => { if (opts.firestoreDown) throw new Error('permission-denied'); be.writes.push([uid, doc]); profiles[uid] = { ...profiles[uid], ...doc }; },
     setDisplayName: vi.fn(async () => undefined),
+    confirmWithGoogle: vi.fn(async () => { if (opts.googleCancel) throw Object.assign(new Error('closed'), { code: 'auth/popup-closed-by-user' }); return 'fresh-token'; }),
+    deleteOnServer: async (t, e) => { if (opts.serverError) throw new Error(opts.serverError); be.deleted.push([t, e]); },
   };
   return be;
 }
@@ -107,5 +109,36 @@ describe('Meeket account', () => {
     expect(mergeAccount(me, { displayName: 'From MeeForms' }).name).toBe('From MeeForms');
     expect(mergeAccount({ ...me, name: '' }, null).name).toBe('asha');
     expect(signInMessage({ code: 'auth/popup-blocked' })).toMatch(/pop-ups/);
+  });
+});
+
+describe('Deleting the MeeGroup account', () => {
+  it('needs the email typed out and a fresh Google sign-in, then deletes on the MeeGroup server and signs out', async () => {
+    const be = fakeBackend({ u1: { displayName: 'Asha Gupta' } });
+    const keys = fakeKeys();
+    const a = createAccount(() => be, keys);
+    await a.signIn();
+    await expect(a.deleteAccount('someone@else.com')).rejects.toThrow(/asha@example.com/);
+    expect(be.confirmWithGoogle).not.toHaveBeenCalled();
+    await a.deleteAccount(' ASHA@example.com ');
+    expect(be.confirmWithGoogle).toHaveBeenCalledWith('asha@example.com');
+    expect(be.deleted).toEqual([['fresh-token', 'ASHA@example.com']]);
+    expect(a.useAccount.getState()).toMatchObject({ status: 'off', user: undefined });
+    expect(be.signOut).toHaveBeenCalled();
+    expect(Object.keys(keys.data)).toEqual([]); // nothing about the account is left in this browser
+  });
+
+  it('keeps the account and says why when Google is cancelled or the server fails', async () => {
+    const cancel = fakeBackend({}, { googleCancel: true });
+    const a = createAccount(() => cancel, fakeKeys());
+    await a.signIn();
+    await expect(a.deleteAccount('asha@example.com')).rejects.toThrow(/nothing was deleted/);
+    expect(cancel.deleted).toEqual([]);
+    expect(a.useAccount.getState().status).toBe('signedIn');
+    const down = fakeBackend({}, { serverError: "Couldn't reach MeeGroup. Nothing was deleted." });
+    const b = createAccount(() => down, fakeKeys());
+    await b.signIn();
+    await expect(b.deleteAccount('asha@example.com')).rejects.toThrow(/reach MeeGroup/);
+    expect(b.useAccount.getState().status).toBe('signedIn');
   });
 });
