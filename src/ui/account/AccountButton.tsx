@@ -4,7 +4,8 @@ import { account, useAccount } from '../../cloud/account/account';
 import { meeFormsUrl } from '../../cloud/account/config';
 import { isDesktop } from '../../desktop';
 import { useStore } from '../../store/store';
-import { Menu, Modal, Btn, Field, TextInput, cx } from '../common';
+import { Menu, Modal, Btn, Field, TextInput, cx, inputCls } from '../common';
+import { dialCountries, splitPhone, joinPhone, defaultCountry } from '../../cloud/account/phone';
 
 // Sign in with the Meeket account (the same one MeeForms uses). Web only: the desktop app keeps working
 // without an account, as before.
@@ -68,7 +69,9 @@ function ProfileDialog({ welcome, onClose }: { welcome: boolean; onClose: () => 
   const a = useAccount();
   const u = a.user!;
   const [name, setName] = useState(u.name);
-  const [phone, setPhone] = useState(u.phone);
+  const [initialPhone] = useState(() => splitPhone(u.phone, defaultCountry()));
+  const [cc, setCc] = useState(initialPhone.country);
+  const [num, setNum] = useState(u.phone ? initialPhone.national : '');
   const [org, setOrg] = useState(u.organization);
   const [title, setTitle] = useState(u.jobTitle);
   const [busy, setBusy] = useState(false);
@@ -76,7 +79,7 @@ function ProfileDialog({ welcome, onClose }: { welcome: boolean; onClose: () => 
   const save = async () => {
     setBusy(true); setErr('');
     try {
-      const r = await account.saveProfile({ name, phone, organization: org, jobTitle: title });
+      const r = await account.saveProfile({ name, phone: joinPhone(cc, num), organization: org, jobTitle: title });
       useStore.getState().toast(r.shared ? 'Saved to your Meeket profile. MeeForms shows the same details.' : 'Saved in MeeBI. Your profile could not be shared right now, so try again later.', r.shared ? 'success' : 'info', undefined, 7000);
       onClose();
     } catch (e) { setErr((e as Error).message); }
@@ -88,11 +91,19 @@ function ProfileDialog({ welcome, onClose }: { welcome: boolean; onClose: () => 
       <form className="space-y-3" onSubmit={e => { e.preventDefault(); void save(); }}>
         <div className="flex items-center gap-3 rounded-xl bg-slate-50 p-3">
           <Avatar name={u.name} picture={u.picture} size="h-10 w-10" />
-          <p className="text-xs leading-relaxed text-slate-600">One account for MeeBI and MeeForms. These details are kept in your Meeket profile, so both apps show the same. Your workbooks are never sent there.</p>
+          <p className="text-xs leading-relaxed text-slate-600"><span className="block font-semibold text-slate-800">Welcome to MeeGroup: one sign-in for all MeeApps.</span>Your details are kept in your Meeket profile, so every MeeApp shows the same. Your workbooks are never sent there.</p>
         </div>
         <Field label="Full name"><TextInput value={name} onChange={e => setName(e.target.value)} maxLength={100} autoComplete="name" required /></Field>
         <Field label="Email (from Google)"><TextInput value={u.email} readOnly className="bg-slate-50" /></Field>
-        <Field label="Phone (optional)"><TextInput type="tel" inputMode="tel" value={phone} onChange={e => setPhone(e.target.value.replace(/[^+0-9 ()\-.]/g, ''))} maxLength={30} autoComplete="tel" placeholder="+91 98765 43210" /></Field>
+        <Field label="Phone (optional)" group>
+          <div className="flex gap-2">
+            <select aria-label="Country calling code" value={cc} onChange={e => setCc(e.target.value)} className={cx(inputCls, 'w-[6.75rem] flex-none pr-6')}
+              title={dialCountries().find(c => c.code === cc)?.name}>
+              {dialCountries().map(c => <option key={c.code} value={c.code} title={c.name}>{c.flag} {c.dial}</option>)}
+            </select>
+            <TextInput aria-label="Phone number" type="tel" inputMode="tel" value={num} onChange={e => setNum(e.target.value.replace(/[^0-9 ()\-.]/g, ''))} maxLength={20} autoComplete="tel-national" placeholder="98765 43210" className="min-w-0 flex-1" />
+          </div>
+        </Field>
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Organisation (optional)"><TextInput value={org} onChange={e => setOrg(e.target.value)} maxLength={100} autoComplete="organization" /></Field>
           <Field label="Role (optional)"><TextInput value={title} onChange={e => setTitle(e.target.value)} maxLength={100} autoComplete="organization-title" /></Field>
