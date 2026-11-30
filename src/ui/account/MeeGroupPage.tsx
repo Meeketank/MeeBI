@@ -14,10 +14,22 @@ import { Avatar, ProfileFields, useProfileForm, signOutWithToast } from './profi
 const HASH = '#meegroup';
 const usePage = create<{ open: boolean }>(() => ({ open: typeof location !== 'undefined' && location.hash.toLowerCase() === HASH }));
 
-export function openMeeGroupPage() {
-  if (usePage.getState().open) return;
-  try { history.pushState({ meegroup: true }, '', HASH); } catch { /* sandboxed */ }
-  usePage.setState({ open: true });
+/** Opens the MeeGroup profile page; `section: 'delete'` scrolls to the Delete MeeGroup account card. */
+export function openMeeGroupPage(section?: 'delete') {
+  if (!usePage.getState().open) {
+    try { history.pushState({ meegroup: true }, '', HASH); } catch { /* sandboxed */ }
+    usePage.setState({ open: true });
+  }
+  if (section === 'delete') {
+    // the page mounts on the next render; wait for the card, then bring it into view
+    let tries = 0;
+    const go = () => {
+      const el = document.getElementById('mg-delete');
+      if (el) el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      else if (++tries < 20) requestAnimationFrame(go);
+    };
+    requestAnimationFrame(go);
+  }
 }
 function closeMeeGroupPage() {
   if (!usePage.getState().open) return;

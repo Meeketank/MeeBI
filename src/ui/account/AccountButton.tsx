@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { LogOut, UserRound, Loader2, ClipboardList } from 'lucide-react';
+import { LogOut, UserRound, Loader2, ClipboardList, Trash2, ChevronDown } from 'lucide-react';
 import { account, useAccount } from '../../cloud/account/account';
 import { meeFormsUrl } from '../../cloud/account/config';
 import { isDesktop } from '../../desktop';
@@ -22,10 +22,10 @@ export function AccountButton({ tone = 'light', className }: { tone?: 'light' | 
     const busy = a.status === 'signingIn';
     return (
       <button type="button" disabled={busy} onClick={() => void account.signIn()} title="Sign in with your MeeGroup account: one Google sign-in for MeeBI, MeeForms and every MeeApp"
-        className={cx('inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 text-xs font-medium shadow-sm transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-60',
-          dark ? 'border-white/15 bg-white/10 text-white hover:bg-white/20' : 'border-slate-200 bg-white text-slate-700 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700', className)}>
-        {busy ? <Loader2 aria-hidden className="h-3.5 w-3.5 animate-spin" /> : <GoogleMark />}
-        <span className="max-sm:sr-only">{busy ? 'Signing in…' : 'Sign in'}</span>
+        className={cx('inline-flex shrink-0 items-center whitespace-nowrap rounded-full border font-semibold shadow-sm transition-colors focus:outline-none focus-visible:ring-2 disabled:opacity-60',
+          dark ? 'h-9 gap-2 border-white bg-white px-3.5 text-sm text-slate-800 hover:bg-blue-50 focus-visible:ring-cyan-300' : 'h-8 gap-1.5 border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 focus-visible:ring-blue-500', className)}>
+        {busy ? <Loader2 aria-hidden className="h-4 w-4 animate-spin" /> : <GoogleMark className={dark ? 'h-4 w-4' : undefined} />}
+        <span className={dark ? undefined : 'max-sm:sr-only'}>{busy ? 'Signing in…' : 'Sign in'}</span>
       </button>
     );
   }
@@ -35,13 +35,16 @@ export function AccountButton({ tone = 'light', className }: { tone?: 'light' | 
     <>
       <Menu align="end" className={className} trigger={() => (
         <button type="button" aria-label={`MeeGroup account: ${u.name || u.email}`} title={`${u.name}${u.email ? ` (${u.email})` : ''}`}
-          className={cx('flex h-8 shrink-0 items-center gap-1.5 rounded-full p-1 pr-1 transition-colors sm:pr-2.5', dark ? 'bg-white/10 text-white hover:bg-white/20' : 'text-slate-700 hover:bg-slate-100')}>
+          className={cx('flex shrink-0 items-center gap-1.5 rounded-full transition-colors focus:outline-none focus-visible:ring-2',
+            dark ? 'h-9 border border-white/15 bg-white/10 p-1 pr-2.5 text-white hover:bg-white/20 focus-visible:ring-cyan-300' : 'h-8 p-1 pr-1 text-slate-700 hover:bg-slate-100 focus-visible:ring-blue-500 sm:pr-2.5')}>
           {a.status === 'restoring' || a.status === 'signingIn' ? <Loader2 aria-hidden className="h-6 w-6 animate-spin p-1 text-slate-400" /> : <Avatar name={u.name} picture={u.picture} />}
-          <span className="hidden max-w-[9rem] truncate text-xs font-medium lg:inline">{u.name.split(' ')[0] || 'Account'}</span>
+          <span className={cx('truncate font-medium', dark ? 'max-w-[6.5rem] text-sm' : 'hidden max-w-[9rem] text-xs lg:inline')}>{u.name.split(' ')[0] || 'Account'}</span>
+          {dark && <ChevronDown aria-hidden className="h-3.5 w-3.5 shrink-0 text-slate-300" />}
         </button>
       )} items={() => [
         { header: u.name || u.email },
         { label: 'MeeGroup profile', icon: <UserRound className="h-4 w-4 text-blue-600" />, onClick: () => openMeeGroupPage() },
+        { label: 'Delete MeeGroup account', icon: <Trash2 className="h-4 w-4" />, danger: true, onClick: () => openMeeGroupPage('delete') },
         { label: 'Open MeeForms', icon: <ClipboardList className="h-4 w-4 text-violet-600" />, onClick: () => window.open(meeFormsUrl(), '_blank', 'noopener') },
         { divider: true },
         { label: 'Sign out', icon: <LogOut className="h-4 w-4" />, onClick: () => signOutWithToast() },
@@ -72,9 +75,9 @@ function WelcomeDialog({ onClose }: { onClose: () => void }) {
     </Modal>
   );
 }
-export function GoogleMark() {
+export function GoogleMark({ className }: { className?: string }) {
   return (
-    <svg aria-hidden viewBox="0 0 48 48" className="h-3.5 w-3.5 shrink-0 rounded-full bg-white p-px">
+    <svg aria-hidden viewBox="0 0 48 48" className={cx('h-3.5 w-3.5 shrink-0 rounded-full bg-white p-px', className)}>
       <path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.6 5.4 2.7 13.3l7.9 6.1C12.5 13.6 17.8 9.5 24 9.5z" />
       <path fill="#4285F4" d="M46.1 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.4c-.5 2.9-2.2 5.3-4.6 6.9l7.4 5.7c4.3-4 6.9-9.9 6.9-17.1z" />
       <path fill="#FBBC05" d="M10.6 28.6c-.5-1.4-.8-3-.8-4.6s.3-3.2.8-4.6l-7.9-6.1C1 16.6 0 20.2 0 24s1 7.4 2.7 10.7l7.9-6.1z" />
