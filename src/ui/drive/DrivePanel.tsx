@@ -60,10 +60,13 @@ export function DriveHomeCard() {
               : 'Sign in and every MeeBI workbook in your Drive is listed here, on every device. MeeBI only sees files you create or open with it. You stay signed in on this browser until you disconnect.'}
         </p>
         <div className="mt-3 flex flex-wrap gap-2" aria-busy={working}>
-          {!connected && (
-            <Btn variant="primary" size="sm" onClick={() => { void connectDrive(); }} disabled={d.status === 'connecting'}>
-              {d.status === 'connecting' ? <Loader2 aria-hidden className="h-3.5 w-3.5 animate-spin" /> : <Cloud aria-hidden className="h-3.5 w-3.5" />}
-              {d.status === 'connecting' ? 'Connecting…' : d.status === 'expired' ? 'Reconnect Google Drive' : 'Connect Google Drive'}
+          {/* a run-out sign-in renews on its own (store/drive.ts), so there is never a Reconnect button */}
+          {!connected && (d.status === 'expired' || d.status === 'connecting') && (
+            <span role="status" className="flex items-center gap-1.5 text-xs text-slate-500"><Loader2 aria-hidden className="h-3.5 w-3.5 animate-spin" />Syncing with Google Drive…</span>
+          )}
+          {!connected && d.status !== 'expired' && d.status !== 'connecting' && (
+            <Btn variant="primary" size="sm" onClick={() => { void connectDrive(); }}>
+              <Cloud aria-hidden className="h-3.5 w-3.5" />Sign in with Google
             </Btn>
           )}
           {connected && (
@@ -261,8 +264,9 @@ export function DriveStatusChip() {
   // three states a person can tell apart: saved on this device only, syncing, saved to Drive
   const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
   if ((d.reconnecting || offline) && linked && hasUnsyncedEdits()) { label = 'Offline: saved on this device'; icon = <CloudOff aria-hidden className="h-3.5 w-3.5" />; tone = 'text-amber-700'; }
-  else if (d.reconnecting || (d.status === 'expired' && d.account) || d.status === 'connecting') { label = 'Reconnecting…'; icon = <Loader2 aria-hidden className="h-3.5 w-3.5 animate-spin" />; tone = 'text-slate-500'; }
-  else if (d.status === 'expired' || (remembered && d.status !== 'connected')) { label = 'Reconnect Drive'; icon = <CloudOff aria-hidden className="h-3.5 w-3.5" />; tone = 'text-amber-700'; }
+  else if (d.reconnecting || (d.status === 'expired' && d.account) || d.status === 'connecting') { label = 'Syncing…'; icon = <Loader2 aria-hidden className="h-3.5 w-3.5 animate-spin" />; tone = 'text-slate-500'; }
+  else if (d.status === 'expired') { label = 'Syncing…'; icon = <Loader2 aria-hidden className="h-3.5 w-3.5 animate-spin" />; tone = 'text-slate-500'; }
+  else if (remembered && d.status !== 'connected') { label = 'Sign in to sync'; icon = <CloudOff aria-hidden className="h-3.5 w-3.5" />; tone = 'text-amber-700'; }
   else if (d.busy === 'saving') { label = 'Syncing to Drive…'; icon = <Loader2 aria-hidden className="h-3.5 w-3.5 animate-spin" />; }
   else if (d.conflict) { label = 'Changed on Drive'; icon = <AlertCircle aria-hidden className="h-3.5 w-3.5" />; tone = 'text-amber-700'; }
   else if (linked && !linked.canEdit) { label = 'Drive: view only'; icon = <Eye aria-hidden className="h-3.5 w-3.5" />; }
@@ -270,7 +274,7 @@ export function DriveStatusChip() {
   // uploaded, but not yet confirmed that nobody else's save was replaced (see store/drive.ts)
   else if (linked && d.verifying.some(p => p.fileId === linked.fileId)) { label = 'Checking Drive save…'; icon = <Loader2 aria-hidden className="h-3.5 w-3.5 animate-spin" />; tone = 'text-amber-700'; }
   else { label = 'Saved to Drive'; icon = <Cloud aria-hidden className="h-3.5 w-3.5 text-emerald-600" />; }
-  const onClick = () => { if (label === 'Reconnect Drive' || (label === 'Reconnecting…' && d.status !== 'connected')) void connectDrive(); else openCollab(); };
+  const onClick = () => { if (label === 'Sign in to sync') void connectDrive(); else openCollab(); };
   return (
     <>
       <button type="button" onClick={onClick} className={cx('hidden shrink-0 items-center gap-1.5 rounded-full border border-slate-200 px-2 py-1 text-xs hover:bg-slate-50 md:flex', tone)}
@@ -356,7 +360,9 @@ function CollabDialog() {
         {!connected ? (
           <div>
             <p>Sign in with Google to share this workbook through your Drive. MeeBI asks only for your name, email and access to files you open or create with it.</p>
-            <Btn className="mt-3" variant="primary" onClick={() => { void connectDrive(); }} disabled={d.status === 'connecting'}><GoogleMark />{d.status === 'connecting' ? 'Connecting…' : d.status === 'expired' ? 'Reconnect Google Drive' : 'Connect Google Drive'}</Btn>
+            {d.status === 'expired' || d.status === 'connecting'
+              ? <p role="status" className="mt-3 flex items-center gap-1.5 text-xs text-slate-500"><Loader2 aria-hidden className="h-3.5 w-3.5 animate-spin" />Syncing with Google Drive…</p>
+              : <Btn className="mt-3" variant="primary" onClick={() => { void connectDrive(); }}><GoogleMark />Sign in with Google</Btn>}
             <ErrorLine text={d.error} />
           </div>
         ) : !linked ? (

@@ -54,6 +54,8 @@ export interface AccountBackend {
   confirmWithGoogle(email: string): Promise<string>;
   /** Asks the MeeGroup server (on MeeForms) to delete the whole account. Throws with a readable message. */
   deleteOnServer(idToken: string, confirmEmail: string): Promise<void>;
+  /** A Firebase ID token for whoever is signed in now, or null when no one is (used to get Drive tokens from MeeGroup). */
+  idToken?(): Promise<string | null>;
 }
 
 const ERRORS: Record<string, string> = {
@@ -139,6 +141,11 @@ export function firebaseBackend(): AccountBackend {
       const r = cur ? await A.reauthenticateWithPopup(cur, provider) : await A.signInWithPopup(auth, provider);
       if ((r.user.email ?? '').toLowerCase() !== email.toLowerCase()) throw new Error(`Choose ${email} in the Google window to confirm.`);
       return r.user.getIdToken(true);
+    },
+    async idToken() {
+      const { auth } = await load();
+      await (auth as unknown as { authStateReady?: () => Promise<void> }).authStateReady?.();
+      return auth.currentUser ? auth.currentUser.getIdToken() : null;
     },
     async deleteOnServer(idToken, confirmEmail) {
       let r: Response;
@@ -242,6 +249,11 @@ export function createAccount(backend: () => AccountBackend = firebaseBackend, k
     useAccount,
     /** Picks up a sign-in from an earlier visit. Does nothing (and loads nothing) for someone who never signed in. */
     start() { if (hint) watch(); },
+    /** A Firebase ID token for the signed-in MeeGroup account, or null when no one is signed in. */
+    async idToken(): Promise<string | null> {
+      if (get().status === 'off' || get().banned) return null;
+      try { return (await b().idToken?.()) ?? null; } catch { return null; }
+    },
     async signIn(): Promise<boolean> {
       const before = get();
       set({ status: 'signingIn', error: undefined });

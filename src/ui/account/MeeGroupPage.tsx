@@ -79,7 +79,7 @@ function SignedOut({ busy }: { busy: boolean }) {
   );
 }
 
-const card = 'rounded-2xl bg-white p-5 shadow-sm ring-1 ring-slate-200/80 sm:p-6';
+const card = 'rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200/80 sm:p-5';
 
 function Profile() {
   const a = useAccount();
@@ -87,18 +87,17 @@ function Profile() {
   const form = useProfileForm();
   const [deleting, setDeleting] = useState(false);
   return (
-    <main className="mx-auto max-w-3xl space-y-5 px-4 py-6 pb-16">
-      <header className="relative overflow-hidden rounded-3xl p-6 text-white shadow-lg sm:p-8"
+    <main className="mx-auto max-w-3xl space-y-4 px-3 py-4 pb-16 sm:px-4">
+      <header className="relative overflow-hidden rounded-2xl px-4 py-3 text-white shadow-lg sm:px-5 sm:py-4"
         style={{ background: 'radial-gradient(70% 130% at 0% 0%,rgba(59,130,246,.55),transparent 60%),radial-gradient(60% 140% at 100% 100%,rgba(139,92,246,.45),transparent 60%),#0b1220' }}>
         <div aria-hidden className="pointer-events-none absolute -right-10 -top-12 h-44 w-44 rounded-full bg-cyan-400/20 blur-2xl" />
-        <p className="mb-5 inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 text-[11px] font-semibold tracking-wide ring-1 ring-white/15"><ShieldCheck aria-hidden className="h-3.5 w-3.5 text-cyan-300" />MeeGroup · one sign-in for all MeeApps</p>
-        <div className="flex items-center gap-4">
-          <Avatar name={u.name} picture={u.picture} size="h-16 w-16" text="text-2xl" className="ring-2 ring-white/30" />
-          <div className="min-w-0">
-            <h1 className="truncate text-2xl font-bold tracking-tight">{u.name || u.email}</h1>
-            <p className="truncate text-sm text-slate-300">{u.email}</p>
-            {(u.jobTitle || u.organization) && <p className="mt-0.5 truncate text-xs text-slate-400">{[u.jobTitle, u.organization].filter(Boolean).join(' · ')}</p>}
+        <div className="relative flex items-center gap-3">
+          <Avatar name={u.name} picture={u.picture} size="h-11 w-11" text="text-lg" className="ring-2 ring-white/30" />
+          <div className="min-w-0 flex-1">
+            <h1 className="truncate text-lg font-bold tracking-tight">{u.name || u.email}</h1>
+            <p className="truncate text-xs text-slate-300">{u.email}{(u.jobTitle || u.organization) ? ` · ${[u.jobTitle, u.organization].filter(Boolean).join(' · ')}` : ''}</p>
           </div>
+          <span className="hidden shrink-0 items-center gap-1 rounded-full bg-white/10 px-2.5 py-1 text-[11px] font-semibold ring-1 ring-white/15 sm:inline-flex"><ShieldCheck aria-hidden className="h-3.5 w-3.5 text-cyan-300" />MeeGroup account</span>
         </div>
       </header>
 
@@ -137,7 +136,7 @@ function Profile() {
         </section>
       </div>
 
-      <section className="rounded-2xl border border-red-200 bg-gradient-to-br from-red-50 to-white p-5 sm:p-6" aria-labelledby="mg-delete">
+      <section className="rounded-2xl border border-red-200 bg-gradient-to-br from-red-50 to-white p-4 sm:p-5" aria-labelledby="mg-delete">
         <h2 id="mg-delete" className="text-base font-semibold text-red-800">Delete MeeGroup account</h2>
         <p className="mt-1 text-sm text-red-900/80">Deletes your one account for MeeBI, MeeForms, MeeSite and every MeeApp, with everything MeeGroup holds for you. Files in your Google Drive and on this device stay yours.</p>
         <Btn variant="danger" className="mt-4" onClick={() => setDeleting(true)}><Trash2 aria-hidden className="h-4 w-4" />Delete MeeGroup account…</Btn>

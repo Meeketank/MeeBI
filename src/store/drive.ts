@@ -15,7 +15,8 @@
 import { create } from 'zustand';
 import { useStore } from './store';
 import { googleAuth, GoogleAuthError } from '../cloud/google/auth';
-import { accountEmail } from '../cloud/account/account';
+import { account, accountEmail } from '../cloud/account/account';
+import { linkMeeGroupDrive, meeGroupDriveToken } from '../cloud/account/meegroupDrive';
 import { createDriveApi, DriveApiError, type DriveFileMeta, type DrivePermission } from '../cloud/google/driveApi';
 import { pickWorkbook, PickerError } from '../cloud/google/picker';
 import { saveBack, checkSave, linkFromMeta, remoteChanged, DriveConflictError, driveFileName, conflictCopyName, theirCopyName, presenceKey, presenceValue, activePeople, VIEW_ONLY, type DriveLink, type Collaborator, type PresenceSelection, type SaveOverlap, type PendingSave } from '../cloud/google/sync';
@@ -785,7 +786,13 @@ function renewQuietly(): Promise<boolean> {
   if (renewing) return renewing;
   renewing = (async () => {
     try {
-      if (!(await googleAuth.renew())) { set({ status: 'off', reconnecting: false, account: undefined }); return false; }
+      if (!(await googleAuth.renew())) {
+        // website, and MeeGroup has no Drive consent for this person (not signed in to MeeGroup, or Drive not
+        // allowed yet): someone signed in to Google before renews with their next click, as before
+        const saved = isDesktop() ? null : get().account ?? googleAuth.savedAccount();
+        if (saved) { set({ status: 'expired', account: saved, reconnecting: true }); armRenew(); return false; }
+        set({ status: 'off', reconnecting: false, account: undefined }); return false;
+      }
       signedIn(get().account ?? googleAuth.savedAccount() ?? undefined);
       if (!get().account) void api.userInfo().then(a => { if (a) { googleAuth.rememberAccount(a); set({ account: a }); } }).catch(() => undefined);
       void relinkOpenWorkbook();
@@ -843,6 +850,20 @@ export function resumeDriveSession(): void {
     set({ status: 'expired', account: saved, reconnecting: true });
     armRenew();
   }
+}
+
+// On the website, Drive comes from the MeeGroup account: Drive is allowed once right after signing in to MeeGroup,
+// and from then on MeeGroup hands out fresh tokens, so Drive connects and renews on its own with nothing to press.
+if (typeof window !== 'undefined' && !isDesktop()) {
+  googleAuth.setQuietSource(() => meeGroupDriveToken({ idToken: () => account.idToken() }));
+  // back from Google's one Drive consent: tidy the address (?drive=connected and the like)
+  try { const u = new URL(location.href); if (u.searchParams.has('drive')) { u.searchParams.delete('drive'); history.replaceState(history.state, '', u.toString()); } } catch { /* not a normal page */ }
+  account.useAccount.subscribe((s, prev) => {
+    if (s.status !== 'signedIn' || prev.status === 'signedIn' || !driveAvailable()) return;
+    void linkMeeGroupDrive({ idToken: () => account.idToken() }).then(leaving => {
+      if (!leaving && !(get().status === 'connected' && googleAuth.hasToken())) void renewQuietly();
+    });
+  });
 }
 
 /** Called by src/desktop.ts once the desktop app's Google sign-in is there. */
