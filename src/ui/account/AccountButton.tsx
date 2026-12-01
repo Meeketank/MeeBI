@@ -1,14 +1,14 @@
 import { useEffect } from 'react';
-import { LogOut, UserRound, Loader2, ClipboardList, Trash2, ChevronDown } from 'lucide-react';
+import { LogOut, UserRound, Loader2, ClipboardList, Trash2, ChevronDown, Globe } from 'lucide-react';
 import { account, useAccount } from '../../cloud/account/account';
-import { meeFormsUrl } from '../../cloud/account/config';
+import { meeFormsUrl, meeSiteUrl } from '../../cloud/account/config';
 import { isDesktop } from '../../desktop';
 import { useStore } from '../../store/store';
 import { Menu, Modal, Btn, cx } from '../common';
 import { Avatar, ProfileFields, useProfileForm, signOutWithToast } from './profileParts';
 import { openMeeGroupPage } from './MeeGroupPage';
 
-// Sign in with the MeeGroup account (one sign-in for MeeBI, MeeForms and every MeeApp). Web only: the
+// Sign in with the MeeGroup account (one sign-in for MeeBI, MeeForms, MeeSite and every MeeApp). Web only: the
 // desktop app keeps working without an account, as before. The profile itself is its own page: MeeGroupPage.
 
 /** The sign-in button, or the signed-in person's menu. `tone="dark"` for the navy home screen. */
@@ -21,7 +21,7 @@ export function AccountButton({ tone = 'light', className }: { tone?: 'light' | 
   if (!a.user || a.status === 'off') {
     const busy = a.status === 'signingIn';
     return (
-      <button type="button" disabled={busy} onClick={() => void account.signIn()} title="Sign in with your MeeGroup account: one Google sign-in for MeeBI, MeeForms and every MeeApp"
+      <button type="button" disabled={busy} onClick={() => void account.signIn()} title="Sign in with your MeeGroup account: one Google sign-in for MeeBI, MeeForms, MeeSite and every MeeApp"
         className={cx('inline-flex shrink-0 items-center whitespace-nowrap rounded-full border font-semibold shadow-sm transition-colors focus:outline-none focus-visible:ring-2 disabled:opacity-60',
           dark ? 'h-9 gap-2 border-white bg-white px-3.5 text-sm text-slate-800 hover:bg-blue-50 focus-visible:ring-cyan-300' : 'h-8 gap-1.5 border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 focus-visible:ring-blue-500', className)}>
         {busy ? <Loader2 aria-hidden className="h-4 w-4 animate-spin" /> : <GoogleMark className={dark ? 'h-4 w-4' : undefined} />}
@@ -46,6 +46,7 @@ export function AccountButton({ tone = 'light', className }: { tone?: 'light' | 
         { label: 'MeeGroup profile', icon: <UserRound className="h-4 w-4 text-blue-600" />, onClick: () => openMeeGroupPage() },
         { label: 'Delete MeeGroup account', icon: <Trash2 className="h-4 w-4" />, danger: true, onClick: () => openMeeGroupPage('delete') },
         { label: 'Open MeeForms', icon: <ClipboardList className="h-4 w-4 text-violet-600" />, onClick: () => window.open(meeFormsUrl(), '_blank', 'noopener') },
+        { label: 'Open MeeSite', icon: <Globe className="h-4 w-4 text-emerald-600" />, onClick: () => window.open(meeSiteUrl(), '_blank', 'noopener') },
         { divider: true },
         { label: 'Sign out', icon: <LogOut className="h-4 w-4" />, onClick: () => signOutWithToast() },
       ]} />

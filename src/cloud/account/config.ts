@@ -11,7 +11,7 @@ export interface FirebaseWebConfig {
 type Env = Partial<Record<
   'VITE_FIREBASE_API_KEY' | 'VITE_FIREBASE_AUTH_DOMAIN' | 'VITE_FIREBASE_PROJECT_ID' | 'VITE_FIREBASE_APP_ID' |
   'VITE_FIREBASE_DATABASE_URL' | 'VITE_FIREBASE_STORAGE_BUCKET' | 'VITE_FIREBASE_MESSAGING_SENDER_ID' | 'VITE_FIREBASE_MEASUREMENT_ID' |
-  'VITE_MEEFORMS_URL', string>>;
+  'VITE_MEEFORMS_URL' | 'VITE_MEESITE_URL', string>>;
 
 function env(): Env { const e = import.meta.env as Env; return e; }
 const pick = (v: string | undefined, d: string) => v?.trim() || d;
@@ -31,6 +31,9 @@ export function readFirebaseConfig(e: Env = env()): FirebaseWebConfig {
 
 /** MeeForms, MeeBI's sister app in Meeket Tank. */
 export const meeFormsUrl = (e: Env = env()) => pick(e.VITE_MEEFORMS_URL, 'https://meeforms.meeket.in');
+
+/** MeeSite, the MeeGroup website builder: each person's site lives at name.meeket.in. */
+export const meeSiteUrl = (e: Env = env()) => pick(e.VITE_MEESITE_URL, 'https://meesite.meeket.in');
 
 /** The Firestore collection that holds the shared profile, one document per user id (see MeeForms' firestore.rules). */
 export const PROFILE_COLLECTION = 'users';

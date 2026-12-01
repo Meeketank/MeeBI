@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { createAccount, mergeAccount, signInMessage, type AccountBackend, type AuthUser, type KeyStore, type ProfileDoc } from '../account';
+import { createAccount, mergeAccount, signInMessage, isBannedProfile, type AccountBackend, type AuthUser, type KeyStore, type ProfileDoc } from '../account';
 import { readFirebaseConfig, meeFormsUrl } from '../config';
 
 const me: AuthUser = { uid: 'u1', email: 'asha@example.com', name: 'Asha G', picture: null };
@@ -9,10 +9,14 @@ function fakeKeys(init: Record<string, string> = {}): KeyStore & { data: Record<
   return { data, get: k => data[k] ?? null, set: (k, v) => { if (v === null) delete data[k]; else data[k] = v; } };
 }
 function fakeBackend(profiles: Record<string, ProfileDoc | null> = {}, opts: { firestoreDown?: boolean; serverError?: string; googleCancel?: boolean } = {}) {
-  let listener: ((u: AuthUser | null) => void) | null = null;
-  const be: AccountBackend & { writes: [string, ProfileDoc][]; deleted: [string, string][]; emit(u: AuthUser | null): void } = {
+  let listener: ((u: AuthUser | null, why?: 'disabled') => void) | null = null;
+  let profileCb: ((p: ProfileDoc | null) => void) | null = null;
+  const be: AccountBackend & { writes: [string, ProfileDoc][]; deleted: [string, string][]; emit(u: AuthUser | null, why?: 'disabled'): void; pushProfile(p: ProfileDoc | null): void; watching(): boolean } = {
     writes: [], deleted: [],
-    emit: u => listener?.(u),
+    emit: (u, why) => listener?.(u, why),
+    pushProfile: p => profileCb?.(p),
+    watching: () => !!profileCb,
+    watchProfile: (_uid, cb) => { profileCb = cb; return () => { profileCb = null; }; },
     signInWithGoogle: vi.fn(async () => me),
     signOut: vi.fn(async () => undefined),
     onChange: cb => { listener = cb; return () => { listener = null; }; },
@@ -140,5 +144,46 @@ describe('Deleting the MeeGroup account', () => {
     await b.signIn();
     await expect(b.deleteAccount('asha@example.com')).rejects.toThrow(/reach MeeGroup/);
     expect(b.useAccount.getState().status).toBe('signedIn');
+  });
+});
+
+describe('MeeGroup ban', () => {
+  it('reads a ban the way MeeSite writes it', () => {
+    expect(isBannedProfile({ banned: true })).toBe(true);
+    expect(isBannedProfile({ displayName: 'BANNED' })).toBe(true);
+    for (const phone of ['00000', '0000', '+91 00000', '+1 000-0000']) expect(isBannedProfile({ displayName: 'Asha', phone })).toBe(true);
+    for (const phone of ['', '+91 98765 43210', '000', '+91 00000 1']) expect(isBannedProfile({ displayName: 'Asha', phone })).toBe(false);
+    expect(isBannedProfile(null)).toBe(false);
+  });
+
+  it('refuses to sign in a banned account, signs it out and keeps the notice up for the tab', async () => {
+    const be = fakeBackend({ u1: { displayName: 'banned', phone: '00000', banned: true } });
+    const keys = fakeKeys(), tab = fakeKeys();
+    const a = createAccount(() => be, keys, tab);
+    expect(await a.signIn()).toBe(false);
+    expect(a.useAccount.getState()).toMatchObject({ status: 'off', user: undefined, banned: true });
+    expect(be.signOut).toHaveBeenCalled();
+    expect(keys.data['meebi.meeketAccount']).toBeUndefined();
+    expect(createAccount(() => fakeBackend(), fakeKeys(), tab).useAccount.getState().banned).toBe(true); // a reload in the same tab
+  });
+
+  it('a ban made in another MeeApp while MeeBI is open takes effect at once', async () => {
+    const be = fakeBackend({ u1: { displayName: 'Asha' } });
+    const a = createAccount(() => be, fakeKeys(), fakeKeys());
+    await a.signIn();
+    expect(a.useAccount.getState()).toMatchObject({ status: 'signedIn', banned: false });
+    expect(be.watching()).toBe(true);
+    be.pushProfile({ displayName: 'Asha', phone: '+91 0000' });
+    expect(a.useAccount.getState()).toMatchObject({ status: 'off', banned: true });
+    expect(be.signOut).toHaveBeenCalled();
+    expect(be.watching()).toBe(false);
+  });
+
+  it('a Firebase user that was turned off counts as banned', async () => {
+    const be = fakeBackend({ u1: { displayName: 'Asha' } });
+    const a = createAccount(() => be, fakeKeys(), fakeKeys());
+    await a.signIn();
+    be.emit(null, 'disabled');
+    expect(a.useAccount.getState()).toMatchObject({ status: 'off', banned: true });
   });
 });

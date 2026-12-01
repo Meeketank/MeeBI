@@ -1,15 +1,15 @@
 import { useEffect, useState } from 'react';
 import { create } from 'zustand';
-import { ArrowLeft, ClipboardList, BarChart3, ExternalLink, HardDrive, LogOut, ShieldCheck, Trash2, AlertTriangle, Loader2, Check } from 'lucide-react';
+import { ArrowLeft, ClipboardList, BarChart3, ExternalLink, HardDrive, LogOut, ShieldCheck, Trash2, AlertTriangle, Loader2, Check, Globe } from 'lucide-react';
 import { account, useAccount } from '../../cloud/account/account';
-import { meeFormsUrl } from '../../cloud/account/config';
+import { meeFormsUrl, meeSiteUrl } from '../../cloud/account/config';
 import { isDesktop } from '../../desktop';
 import { useStore } from '../../store/store';
 import { Btn, Modal, TextInput, cx } from '../common';
 import { Avatar, ProfileFields, useProfileForm, signOutWithToast } from './profileParts';
 
 // The MeeGroup profile: its own page (address #meegroup), not a dialog. MeeGroup is the one account behind
-// MeeBI, MeeForms and every MeeApp, so this page shows the shared details and is where the account is deleted.
+// MeeBI, MeeForms, MeeSite and every MeeApp, so this page shows the shared details and is where the account is deleted.
 
 const HASH = '#meegroup';
 const usePage = create<{ open: boolean }>(() => ({ open: typeof location !== 'undefined' && location.hash.toLowerCase() === HASH }));
@@ -73,7 +73,7 @@ function SignedOut({ busy }: { busy: boolean }) {
     <div className="mx-auto max-w-md px-4 py-16 text-center">
       <span className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-blue-500 to-violet-600 text-white shadow-lg"><ShieldCheck aria-hidden className="h-7 w-7" /></span>
       <h1 className="text-xl font-bold text-slate-900">Your MeeGroup profile</h1>
-      <p className="mt-1 text-sm text-slate-600">One Google sign-in for MeeBI, MeeForms and every MeeApp. Sign in to see your details.</p>
+      <p className="mt-1 text-sm text-slate-600">One Google sign-in for MeeBI, MeeForms, MeeSite and every MeeApp. Sign in to see your details.</p>
       <Btn variant="primary" className="mt-5" disabled={busy} onClick={() => void account.signIn()}>{busy ? <Loader2 aria-hidden className="h-4 w-4 animate-spin" /> : null}Sign in with Google</Btn>
     </div>
   );
@@ -105,7 +105,7 @@ function Profile() {
       <section className={card} aria-labelledby="mg-details">
         <div className="mb-4 flex flex-wrap items-start justify-between gap-2">
           <div><h2 id="mg-details" className="text-base font-semibold text-slate-900">Your details</h2>
-            <p className="text-sm text-slate-600">The same in MeeBI, MeeForms and every MeeApp. Change them here or in any MeeApp.</p></div>
+            <p className="text-sm text-slate-600">The same in MeeBI, MeeForms, MeeSite and every MeeApp. Change them here or in any MeeApp.</p></div>
           {a.profile === 'shared' && <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-medium text-emerald-700 ring-1 ring-emerald-200"><Check aria-hidden className="h-3 w-3" />Shared across MeeApps</span>}
         </div>
         <ProfileFields form={form} />
@@ -124,6 +124,10 @@ function Profile() {
               <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-violet-600 text-white"><ClipboardList aria-hidden className="h-4 w-4" /></span>
               <span className="min-w-0 flex-1"><span className="block text-sm font-semibold text-slate-800">MeeForms</span><span className="block text-xs text-slate-500">Same sign-in, same profile</span></span>
               <ExternalLink aria-hidden className="h-4 w-4 text-slate-400" /></a></li>
+            <li><a href={meeSiteUrl()} target="_blank" rel="noopener" className="flex items-center gap-3 rounded-xl p-3 ring-1 ring-slate-200 transition hover:bg-slate-50 hover:ring-emerald-200">
+              <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-600 text-white"><Globe aria-hidden className="h-4 w-4" /></span>
+              <span className="min-w-0 flex-1"><span className="block text-sm font-semibold text-slate-800">MeeSite</span><span className="block text-xs text-slate-500">Your website at name.meeket.in</span></span>
+              <ExternalLink aria-hidden className="h-4 w-4 text-slate-400" /></a></li>
           </ul>
         </section>
         <section className={card} aria-labelledby="mg-data">
@@ -135,7 +139,7 @@ function Profile() {
 
       <section className="rounded-2xl border border-red-200 bg-gradient-to-br from-red-50 to-white p-5 sm:p-6" aria-labelledby="mg-delete">
         <h2 id="mg-delete" className="text-base font-semibold text-red-800">Delete MeeGroup account</h2>
-        <p className="mt-1 text-sm text-red-900/80">Deletes your one account for MeeBI, MeeForms and every MeeApp, with everything MeeGroup holds for you. Files in your Google Drive and on this device stay yours.</p>
+        <p className="mt-1 text-sm text-red-900/80">Deletes your one account for MeeBI, MeeForms, MeeSite and every MeeApp, with everything MeeGroup holds for you. Files in your Google Drive and on this device stay yours.</p>
         <Btn variant="danger" className="mt-4" onClick={() => setDeleting(true)}><Trash2 aria-hidden className="h-4 w-4" />Delete MeeGroup account…</Btn>
       </section>
       {deleting && <DeleteDialog email={u.email} onClose={() => setDeleting(false)} />}
@@ -160,7 +164,7 @@ function DeleteDialog({ email, onClose }: { email: string; onClose: () => void }
     <Modal title={<span className="flex items-center gap-2"><AlertTriangle aria-hidden className="h-4 w-4 text-red-600" />Delete your MeeGroup account?</span>} onClose={() => { if (!busy) onClose(); }} width={540}
       footer={<><Btn onClick={onClose} disabled={busy}>Keep my account</Btn><Btn variant="danger" disabled={!match || busy} onClick={() => void go()}>{busy ? <><Loader2 aria-hidden className="h-4 w-4 animate-spin" />Deleting…</> : 'Confirm with Google and delete'}</Btn></>}>
       <div className="space-y-4">
-        <p className="text-sm text-slate-700">This is the one account you use for MeeBI, MeeForms and every MeeApp. Deleting it here deletes it everywhere, and it cannot be undone.</p>
+        <p className="text-sm text-slate-700">This is the one account you use for MeeBI, MeeForms, MeeSite and every MeeApp. Deleting it here deletes it everywhere, and it cannot be undone.</p>
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="rounded-xl bg-red-50 p-3 ring-1 ring-red-100"><p className="mb-1.5 text-[11px] font-bold uppercase tracking-wide text-red-700">Deleted for good</p>
             <ul className="space-y-1 text-xs leading-relaxed text-slate-700">

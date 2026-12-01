@@ -9,6 +9,7 @@ import { TopBar } from './ui/shell/TopBar';
 import { NavRail, Toasts, DropZone, StartScreen } from './ui/shell/Shell';
 import { AccountWelcome } from './ui/account/AccountButton';
 import { MeeGroupPage } from './ui/account/MeeGroupPage';
+import { BannedWall } from './ui/account/BannedWall';
 import { DriveRevokedNotice } from './ui/drive/DrivePanel';
 import { Ribbon } from './ui/grid/Ribbon';
 import { FormulaBar } from './ui/grid/FormulaBar';
@@ -242,6 +243,7 @@ export default function App() {
       <Toasts />
       <AccountWelcome />
       <MeeGroupPage />
+      <BannedWall />
       <DriveRevokedNotice />
       <OfflineAiSetup />
       <OfflineSafety />

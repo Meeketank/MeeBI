@@ -19,7 +19,21 @@ const GONE = ['auth/user-not-found', 'auth/user-disabled', 'auth/user-token-expi
 
 export interface AuthUser { uid: string; email: string; name: string; picture: string | null }
 /** The shared profile document users/{uid}, as MeeForms writes it. */
-export interface ProfileDoc { displayName?: string | null; email?: string | null; phone?: string | null; organization?: string | null; jobTitle?: string | null; updatedBy?: string }
+export interface ProfileDoc { displayName?: string | null; email?: string | null; phone?: string | null; organization?: string | null; jobTitle?: string | null; updatedBy?: string; banned?: boolean }
+
+export const BANNED_MESSAGE = 'Your account has been banned from MeeGroup due to a violation.';
+/** A banned MeeGroup account, as MeeSite (or an admin) marks it on the shared profile: banned = true, the name "banned",
+ *  or a phone number that is all zeros ("00000", "+91 0000"). The same test runs in MeeForms and MeeSite. */
+export function isBannedProfile(p: { banned?: unknown; displayName?: unknown; phone?: unknown } | null | undefined): boolean {
+  if (!p) return false;
+  if (p.banned === true) return true;
+  if (typeof p.displayName === 'string' && p.displayName.trim().toLowerCase() === 'banned') return true;
+  if (typeof p.phone === 'string') {
+    const digits = p.phone.trim().replace(/^\+\d{1,4}[\s-]+/, '').replace(/\D/g, '');
+    if (digits.length >= 4 && /^0+$/.test(digits)) return true;
+  }
+  return false;
+}
 export interface ProfileDetails { name: string; phone: string; organization: string; jobTitle: string }
 export interface Account extends AuthUser { phone: string; organization: string; jobTitle: string }
 
@@ -27,8 +41,11 @@ export interface AccountBackend {
   /** Opens Google's window (call from a click). */
   signInWithGoogle(): Promise<AuthUser>;
   signOut(): Promise<void>;
-  /** Reports the signed-in user now and whenever it changes (a sign-in kept from an earlier visit comes back here). */
-  onChange(cb: (u: AuthUser | null) => void): () => void;
+  /** Reports the signed-in user now and whenever it changes (a sign-in kept from an earlier visit comes back here).
+   *  `disabled` says the Firebase user was turned off (how a ban looks in Firebase itself). */
+  onChange(cb: (u: AuthUser | null, why?: 'disabled') => void): () => void;
+  /** Follows the shared profile live, so a ban made in another MeeApp takes effect at once. */
+  watchProfile?(uid: string, cb: (p: ProfileDoc | null) => void): () => void;
   /** null when the person has no profile yet; throws when Firestore can't be reached or isn't set up. */
   readProfile(uid: string): Promise<ProfileDoc | null>;
   writeProfile(uid: string, doc: ProfileDoc): Promise<void>;
@@ -85,7 +102,10 @@ export function firebaseBackend(): AccountBackend {
         off = A.onAuthStateChanged(auth, u => {
           cb(u ? toUser(u) : null);
           // a sign-in kept from an earlier visit may belong to a MeeGroup account deleted since (from MeeForms, say): check with Firebase
-          if (u) u.reload().catch((e: { code?: string }) => { if (GONE.includes(e?.code ?? '')) void A.signOut(auth); });
+          if (u) u.reload().catch((e: { code?: string }) => {
+            if (e?.code === 'auth/user-disabled') cb(null, 'disabled');
+            if (GONE.includes(e?.code ?? '')) void A.signOut(auth);
+          });
         });
       }).catch(() => cb(null));
       return () => { stopped = true; off?.(); };
@@ -94,6 +114,14 @@ export function firebaseBackend(): AccountBackend {
       const { db, F } = await store();
       const s = await F.getDoc(F.doc(db, PROFILE_COLLECTION, uid));
       return s.exists() ? (s.data() as ProfileDoc) : null;
+    },
+    watchProfile(uid, cb) {
+      let off: (() => void) | null = null, stopped = false;
+      store().then(({ db, F }) => {
+        if (stopped) return;
+        off = F.onSnapshot(F.doc(db, PROFILE_COLLECTION, uid), s => cb(s.exists() ? (s.data() as ProfileDoc) : null), () => { /* rules or network: not a ban */ });
+      }).catch(() => undefined);
+      return () => { stopped = true; off?.(); };
     },
     async writeProfile(uid, doc) {
       const { db, F } = await store();
@@ -129,10 +157,15 @@ export function firebaseBackend(): AccountBackend {
 
 const HINT_KEY = 'meebi.meeketAccount'; // key names kept from before the MeeGroup name, so existing sign-ins carry over
 const WELCOMED_KEY = 'meebi.meeketWelcomed';
+const BANNED_KEY = 'meegroup.banned'; // in this tab's sessionStorage: the ban notice stays up for the rest of the tab, reload included
 export interface KeyStore { get(k: string): string | null; set(k: string, v: string | null): void }
 const local: KeyStore = {
   get: k => { try { return localStorage.getItem(k); } catch { return null; } },
   set: (k, v) => { try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch { /* storage blocked */ } },
+};
+const tab: KeyStore = {
+  get: k => { try { return sessionStorage.getItem(k); } catch { return null; } },
+  set: (k, v) => { try { if (v === null) sessionStorage.removeItem(k); else sessionStorage.setItem(k, v); } catch { /* storage blocked */ } },
 };
 
 /** Merges the sign-in and the shared profile into what MeeBI shows. The profile wins, so a name set in MeeForms shows here too. */
@@ -153,10 +186,12 @@ export interface AccountState {
   profile: 'none' | 'shared' | 'unavailable';
   /** first sign-in with no shared profile yet: ask once for the details */
   needsProfile: boolean;
+  /** the MeeGroup account is banned: it was signed out, and a notice that can't be closed covers MeeBI */
+  banned: boolean;
   error?: string;
 }
 
-export function createAccount(backend: () => AccountBackend = firebaseBackend, keys: KeyStore = local) {
+export function createAccount(backend: () => AccountBackend = firebaseBackend, keys: KeyStore = local, tabKeys: KeyStore = tab) {
   let be: AccountBackend | null = null;
   const b = () => be ??= backend();
   const hint = (() => { try { return JSON.parse(keys.get(HINT_KEY) ?? 'null') as AuthUser | null; } catch { return null; } })();
@@ -164,24 +199,42 @@ export function createAccount(backend: () => AccountBackend = firebaseBackend, k
     status: hint ? 'restoring' : 'off',
     user: hint ? mergeAccount(hint, null) : undefined,
     profile: 'none', needsProfile: false,
+    banned: tabKeys.get(BANNED_KEY) === '1',
   }));
   const set = useAccount.setState, get = useAccount.getState;
   let unsub: (() => void) | null = null;
+  let unwatchProfile: (() => void) | null = null;
 
-  async function loadProfile(u: AuthUser) {
+  /** A banned account can't be used anywhere: sign it out here and in Firebase, and keep the notice up. */
+  function ban() {
+    unwatchProfile?.(); unwatchProfile = null;
+    keys.set(HINT_KEY, null); keys.set(WELCOMED_KEY, null); tabKeys.set(BANNED_KEY, '1');
+    set({ status: 'off', user: undefined, profile: 'none', needsProfile: false, error: undefined, banned: true });
+    void b().signOut().catch(() => undefined);
+  }
+  function followProfile(uid: string) {
+    unwatchProfile?.();
+    unwatchProfile = b().watchProfile?.(uid, p => { if (isBannedProfile(p) && get().user?.uid === uid) ban(); }) ?? null;
+  }
+
+  async function loadProfile(u: AuthUser): Promise<boolean> {
     keys.set(HINT_KEY, JSON.stringify(u));
     let p: ProfileDoc | null = null, profile: AccountState['profile'] = 'shared';
     try { p = await b().readProfile(u.uid); } catch { profile = 'unavailable'; }
-    if (get().status === 'off') return; // signed out meanwhile
+    if (isBannedProfile(p)) { ban(); return false; }
+    if (get().status === 'off') return false; // signed out meanwhile
     const welcomed = keys.get(WELCOMED_KEY) === u.uid;
     set({ status: 'signedIn', user: mergeAccount(u, p), profile, error: undefined, needsProfile: profile === 'shared' && !p && !welcomed });
+    followProfile(u.uid);
+    return true;
   }
 
   function watch() {
     if (unsub) return;
-    unsub = b().onChange(u => {
+    unsub = b().onChange((u, why) => {
+      if (why === 'disabled') { ban(); return; }
       if (u) { const s = get(); if (s.status !== 'signingIn' && !(s.status === 'signedIn' && s.user?.uid === u.uid)) void loadProfile(u); }
-      else if (get().status !== 'signingIn') { keys.set(HINT_KEY, null); set({ status: 'off', user: undefined, profile: 'none', needsProfile: false }); }
+      else if (get().status !== 'signingIn') { unwatchProfile?.(); unwatchProfile = null; keys.set(HINT_KEY, null); set({ status: 'off', user: undefined, profile: 'none', needsProfile: false }); }
     });
   }
 
@@ -194,7 +247,7 @@ export function createAccount(backend: () => AccountBackend = firebaseBackend, k
       set({ status: 'signingIn', error: undefined });
       try {
         const u = await b().signInWithGoogle();
-        await loadProfile(u);
+        if (!(await loadProfile(u))) return false;
         watch();
         return true;
       } catch (e) {
@@ -203,6 +256,7 @@ export function createAccount(backend: () => AccountBackend = firebaseBackend, k
       }
     },
     async signOut() {
+      unwatchProfile?.(); unwatchProfile = null;
       keys.set(HINT_KEY, null);
       set({ status: 'off', user: undefined, profile: 'none', needsProfile: false, error: undefined });
       await b().signOut().catch(() => undefined);
