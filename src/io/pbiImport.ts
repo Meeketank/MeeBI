@@ -17,6 +17,8 @@ import JSZip from 'jszip';
 import * as XLSX from 'xlsx';
 import { inflateSync } from 'fflate';
 import { checkArchive } from '../security/limits';
+import { loadPbixXpress } from './pbixXpress';
+import { readPbixModel, type PbixTable, type PbixValue } from './pbixData';
 import { createWorkbook, addSheet, createTable, uniqueName, sanitizeTableName } from '../engine/workbook';
 import { newId } from '../engine/address';
 import { dateToSerial } from '../engine/values';
@@ -82,7 +84,7 @@ interface TmslModel { tables: TmslTable[]; relationships: TmslRel[]; expressions
 
 const joinExpr = (e: string | string[] | undefined) => (Array.isArray(e) ? e.join('\n') : e ?? '');
 
-async function readModel(files: PbiFiles): Promise<{ model: TmslModel; from: string } | null> {
+async function readModel(files: PbiFiles): Promise<{ model: TmslModel; from: string; decoded?: Map<string, PbixTable>; notes?: string[] } | null> {
   const get = async (p: string) => decodePbiText(await files.get(p)!());
   const paths = [...files.keys()];
   const asModel = (j: { model?: Partial<TmslModel> } & Partial<TmslModel>): TmslModel => {
@@ -95,6 +97,31 @@ async function readModel(files: PbiFiles): Promise<{ model: TmslModel; from: str
   if (bim) return { model: asModel(JSON.parse((await get(bim)).replace(/^﻿/, ''))), from: 'model.bim' };
   const tmdl = paths.filter(p => /\.tmdl$/i.test(p) && !/\/cultures\//i.test(p));
   if (tmdl.length) return { model: asModel(tmdlToTmsl(await Promise.all(tmdl.map(get))) as never), from: 'TMDL' };
+  // a .pbix keeps its model and its data in the compressed DataModel: unpack it and read the values themselves
+  const dm = paths.find(p => /(^|\/)DataModel$/.test(p));
+  if (dm) {
+    try {
+      if (await loadPbixXpress()) {
+        const got = readPbixModel(await files.get(dm)!());
+        const decoded = new Map<string, PbixTable>();
+        const tables: TmslTable[] = [];
+        for (const t of got.tables) {
+          if (/^[HRU]\$/.test(t.name) || (!t.columns.length && !t.measures.length)) continue;
+          decoded.set(t.name, t);
+          tables.push({
+            name: t.name, dataCategory: t.dataCategory, isHidden: t.hidden,
+            columns: t.columns.filter(c => c.dataType !== 'binary').map(c => ({ name: c.name, dataType: c.dataType, formatString: c.formatString, isHidden: c.hidden, isKey: c.isKey, displayFolder: c.displayFolder })),
+            measures: t.measures,
+            partitions: [{ source: { type: 'pbix' } }],
+          });
+        }
+        if (tables.length) {
+          const model: TmslModel = { tables, expressions: [], relationships: got.relationships };
+          return { model, from: 'DataModel', decoded, notes: got.notes };
+        }
+      }
+    } catch (e) { console.warn('Power BI import: the data model could not be read', e); }
+  }
   return null;
 }
 
@@ -690,7 +717,13 @@ export async function importPowerBi(files: PbiFiles, name: string, onProgress?: 
     const kinds = dataCols.map(c => kindOf(c.dataType));
     let rows: Raw[][] = [];
     let source: string | undefined;
-    if (partition && (partition.type ?? 'm') === 'm') {
+    const decodedTable = read?.decoded?.get(t.name);
+    if (decodedTable) {
+      // values read straight from the file
+      const at = dataCols.map(c => decodedTable.columns.findIndex(x => x.name === c.name));
+      rows = decodedTable.rows.map(src => dataCols.map((c, i) => (at[i] < 0 ? null : (src[at[i]] as PbixValue) ?? null)));
+      source = decodedTable.truncated ? 'the first rows only (the table is very large)' : undefined;
+    } else if (partition && (partition.type ?? 'm') === 'm') {
       try {
         const got = await rowsFromM(joinExpr(partition.expression), files, params);
         if (got && 'rows' in got) {
@@ -912,10 +945,11 @@ export async function importPowerBi(files: PbiFiles, name: string, onProgress?: 
   rb.add('tables', 'preserved', 'Tables and columns', { count: dataTables, detail: `${totalRows.toLocaleString()} rows in all.` });
   const withRows = wb.tables.filter(t => !withoutRows.some(w => w.table.toLowerCase() === t.name.toLowerCase()));
   if (withRows.length) rb.add('data', 'preserved', 'Rows of data', { count: totalRows, where: withRows.map(t => t.name) });
+  if (read?.notes?.length) rb.add('sources', 'unsupported', 'Some columns could not be read from the file', { detail: read.notes.slice(0, 8).join('; '), where: read.notes.slice(0, 8) });
   for (const w of withoutRows) {
     rb.add('sources', 'unsupported', isPbix ? 'Data stored in the Power BI file' : 'Data that loads from outside the file', {
       detail: isPbix
-        ? 'A .pbix keeps its rows compressed in a form only Power BI Desktop can read. In Power BI Desktop use File > Export > Power BI template, or export each table to CSV (in Data view, right-click the table > Copy table) and open that in MeeBI. The report pages and fields are kept.'
+        ? 'The data in this file could not be unpacked here. In Power BI Desktop use File > Export > Power BI template, or export each table to CSV (in Data view, right-click the table > Copy table) and open that in MeeBI. The report pages and fields are kept.'
         : w.source ? `Loads from ${w.source}. Connect to it with Get data and load it into this table, or open the data file in MeeBI.` : 'This table has no rows in the file.',
       where: [w.table],
     });
