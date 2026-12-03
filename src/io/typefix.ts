@@ -71,3 +71,41 @@ export function fixColumnTypes(sheet: Sheet, range: Range, fallbackOrder: 'dmy' 
   }
   return out;
 }
+
+/** A heading that names a date (Maturity Date, Value Dt, Expiry, Due on). */
+export const DATE_HEADING = /(^|[^a-z])(date|dates|dt|dated|maturity|matures|expiry|expires|expiration|due|doj|dob|dod|settlement|issued|created|updated|modified|posted|booked|deadline|start\s*on|end\s*on|valid\s*(till|until|to))(?![a-z])|date$/i;
+
+/**
+ * Dates stored as bare serial numbers (47971 for 3 May 2031) in a column whose heading names a date: shown and
+ * grouped as dates. Only whole numbers between 1950 and 2100 count, nine in ten of the column's figures.
+ * `shown` is the sheet as its formulas show (a formula that works out a date counts too). Mutates the sheet's styles.
+ */
+export function serialDates(sheet: Sheet, shown: Sheet, range: Range): TypeFix[] {
+  const out: TypeFix[] = [];
+  const LO = 18264, HI = 73051;
+  for (let c = range.c1; c <= range.c2; c++) {
+    const header = String(shown.rows[range.r1]?.[c] ?? '').trim();
+    if (!DATE_HEADING.test(header) || isIdName(header)) continue;
+    let nums = 0, ok = 0, styled = 0, other = 0;
+    for (let r = range.r1 + 1; r <= range.r2; r++) {
+      const v = shown.rows[r]?.[c];
+      if (v === null || v === undefined || v === '') continue;
+      if (typeof v !== 'number') { other++; continue; }
+      nums++;
+      if (Number.isInteger(v) && v >= LO && v <= HI) ok++;
+      const nf = sheet.styles[cellKey(r, c)]?.nf ?? sheet.colStyles[c]?.nf;
+      if (nf && /[dy]/i.test(nf.replace(/"[^"]*"/g, '')) && !/^general$/i.test(nf)) styled++;
+    }
+    if (nums < 2 || other > nums * 0.1 || ok < nums * 0.9 || styled >= nums * 0.5) continue;
+    let n = 0;
+    for (let r = range.r1 + 1; r <= range.r2; r++) {
+      const v = shown.rows[r]?.[c];
+      if (typeof v !== 'number' || !Number.isInteger(v) || v < LO || v > HI) continue;
+      const k = cellKey(r, c);
+      sheet.styles[k] = { ...(sheet.styles[k] ?? {}), nf: 'dd-mmm-yyyy' };
+      n++;
+    }
+    if (n) out.push({ column: header, to: 'date', cells: n });
+  }
+  return out;
+}

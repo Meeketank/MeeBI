@@ -223,6 +223,14 @@ describe('dashboard options and layout', () => {
     expect(types).toEqual(expect.arrayContaining(['card', 'line', 'narrative', 'pie']));
     expect(plan!.visuals.filter(v => v.type !== 'card' && v.type !== 'narrative').length).toBe(4);
   });
+  it('adds a heat map when the description asks for one', () => {
+    const { plan } = planFromDescription('revenue by region, heatmap', wb, model, answer);
+    const h = plan!.visuals.find(v => v.type === 'heatmap');
+    expect(h, 'a heat map').toBeTruthy();
+    expect(h!.category.length).toBe(1);
+    expect(h!.series).toBeTruthy();
+    expect(h!.values.length).toBe(1);
+  });
   it('packLayout makes a filter bar and KPI row', () => {
     const mkv = (type: Visual['type']) => ({ id: type + Math.random(), type, category: [], values: [], filters: [], format: {}, layout: { x: 0, y: 0, w: 1, h: 1 } }) as Visual;
     const out = packLayout([mkv('bar'), mkv('slicer'), mkv('card'), mkv('card'), mkv('card'), mkv('table')]);

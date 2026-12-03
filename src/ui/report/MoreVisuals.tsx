@@ -115,6 +115,13 @@ function pointEvent(filters: Filters, label: string, e: React.MouseEvent): Point
 
 // ── Highlight table ──────────────────────────────────────────────────────
 
+/** Text that reads on a colour: white or near-black, whichever contrasts more (never the theme's own text, which can match the fill). */
+function inkOn(bg: string, fallback: string): string {
+  const L = luminance(bg);
+  if (!Number.isFinite(L)) return fallback;
+  return 1.05 / (L + 0.05) > (L + 0.05) / 0.06 ? '#ffffff' : '#111827';
+}
+
 function HeatmapVisual({ v, res, fmt, cross, onCross, onPointMenu, onHoverPoint }: ExtraProps) {
   const model = useStore(s => s.model);
   const theme = useReportTheme();
@@ -164,7 +171,7 @@ function HeatmapVisual({ v, res, fmt, cross, onCross, onPointMenu, onHoverPoint 
                 return (
                   <td key={c.key} title={v.format.tooltipPage ? undefined : `${labelOf(r, c)}: ${fmt(x, bySeries ? 0 : ci)}`}
                     className="cursor-pointer whitespace-nowrap border px-2 py-1 text-right tabular-nums"
-                    style={{ background: b, color: luminance(b) < 0.35 ? '#ffffff' : theme.foreground, borderColor: theme.card, opacity: off ? 0.4 : 1 }}
+                    style={{ background: b, color: inkOn(b, theme.foreground), borderColor: theme.card, opacity: off ? 0.4 : 1 }}
                     onClick={() => pick(cross, v, filtersOf(r.key, bySeries ? c.key : undefined), onCross)}
                     onContextMenu={e => { if (!onPointMenu) return; e.preventDefault(); onPointMenu(pointEvent(filtersOf(r.key, bySeries ? c.key : undefined), labelOf(r, c), e)); }}
                     onMouseMove={e => onHoverPoint?.(pointEvent(filtersOf(r.key, bySeries ? c.key : undefined), labelOf(r, c), e))}>

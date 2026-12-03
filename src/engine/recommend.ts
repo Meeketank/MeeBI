@@ -6,6 +6,7 @@ import { readPlaces } from './geo';
 // any measures it needs (e.g. "% Critical", last-year and YoY % for growth).
 
 import { statementPlans } from './statements';
+import { flowPlansFor } from './moneyFlows';
 import type { Workbook, Visual, FieldRef, Measure, Table, Sheet, VisualFilter } from './types';
 import type { Model } from './model';
 import { profileWorkbook, asOfSerial, periodLabel, type ColumnProfile, type TableProfile } from './understand';
@@ -42,6 +43,12 @@ function toInfo(p: TableProfile, model: Model): TableInfo {
     t: p.table, rows: p.rows, profile: p,
     cols: p.columns.map(c => ({ name: c.name, type: c.type, distinct: c.distinct, format: ds?.formats[c.index], money: c.kind === 'money' || MONEY.test(c.name), sum: Math.abs(c.sum ?? 0) })),
   };
+}
+
+/** Whether a formula reads a column of the table named `name` (Table[Col] or 'Table name'[Col]). */
+function readsOther(formula: string, name: string): boolean {
+  const low = formula.toLowerCase(), n = name.toLowerCase();
+  return low.includes(`${n}[`) || low.includes(`'${n.replace(/'/g, "''")}'[`);
 }
 
 let seq = 0;
@@ -87,7 +94,10 @@ export function analyzeModel(wb: Workbook, model: Model, tableId?: string): Mode
     grew = false;
     for (const m of wb.measures) if (!overTime.has(m) && [...overTime].some(t => m.formula.toLowerCase().includes(`[${t.name.toLowerCase()}]`))) { overTime.add(m); grew = true; }
   }
-  const factMeasures = wb.measures.filter(m => (m.tableId === F.id || /\[/.test(m.formula)) && !overTime.has(m));
+  // the table's own measures, and measures that read its columns (not every measure of the workbook: "% Parent" of
+  // another sheet says nothing about this one)
+  const readsF = (f: string) => { const low = f.toLowerCase(), n = F.name.toLowerCase(); return low.includes(`${n}[`) || low.includes(`'${n.replace(/'/g, "''")}'[`); };
+  const factMeasures = wb.measures.filter(m => (m.tableId === F.id ? !wb.tables.some(t => t.id !== F.id && readsOther(m.formula, t.name)) || readsF(m.formula) : readsF(m.formula)) && !overTime.has(m));
   const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const coveredBy = (c: ColumnProfile) => factMeasures.some(m => new RegExp(`\\[${esc(c.name.trim())}\\]`, 'i').test(m.formula) && /^(SUM|AVERAGE)\(/i.test(m.formula.trim()));
   const colValue = (c: ColumnProfile): ValueField => {
@@ -158,7 +168,17 @@ export function recommendDashboards(wb: Workbook, model: Model, tableId?: string
   const statements = statementPlans(wb, model, tableId);
   const others = profileWorkbook(model).filter(p => !p.table.readFrom);
   if (statements.length && (tableId ? !others.some(p => p.table.id === tableId) : !others.length)) return statements;
-  return [...recommendFor(wb, model, tableId), ...statements];
+  const general = recommendFor(wb, model, tableId);
+  // a table that tells a story of money (balances, limits, money in and out, rates, a schedule) gets the
+  // pages a finance team reads first: position and exposure, the bridge of money in and out, rates and cost
+  const fact = tableId ?? analyzeModel(wb, model)?.F.id;
+  const flows = fact ? moneyPlans(wb, model, fact) : [];
+  return [...flows, ...general, ...statements];
+}
+
+/** The money pages of one table, as dashboard plans laid out on the grid. */
+export function moneyPlans(wb: Workbook, model: Model, tableId: string): DashboardPlan[] {
+  return flowPlansFor(wb, model, tableId).map(p => ({ ...p, visuals: packLayout(p.visuals) }));
 }
 
 function recommendFor(wb: Workbook, model: Model, tableId?: string): DashboardPlan[] {
@@ -211,7 +231,7 @@ function recommendFor(wb: Workbook, model: Model, tableId?: string): DashboardPl
     if (small.length >= 2 && !stage) {
       vis.push(mk({ type: 'decomposition', title: `${valLabel} Breakdown Tree`, category: small.slice(0, 3).map(d => d.ref), values: [mainRef], layout: { x: 0, y: 0, w: 12, h: 8 } }));
     }
-    vis.push(mk({ type: 'narrative', title: 'What the data says', category: [], values: [], layout: { x: 0, y: 0, w: 12, h: 8 } }));
+    vis.push(mk({ type: 'narrative', title: 'What the data says', category: [], values: [], layout: { x: 0, y: 0, w: 12, h: 8 }, format: { narrativeTable: F.id } }));
     const usedRates = rates.filter(r => cards.includes(r));
     plans.push({
       id: 'overview', title: 'Executive overview', score: 100 + (main ? 20 : 0) + (dateCol ? 10 : 0),
@@ -578,7 +598,7 @@ function recommendFor(wb: Workbook, model: Model, tableId?: string): DashboardPl
       }
       if (best && Math.abs(best.r) >= 0.3) vis.push(mk({ type: 'scatter', title: `${best.b.name.trim()} against ${best.a.name.trim()} (r = ${best.r.toFixed(2)})`, category: [{ table: F.id, column: best.a.name }], values: [{ table: F.id, column: best.a.name, agg: 'avg', label: best.a.name.trim() }], secondary: [{ table: F.id, column: best.b.name, agg: 'avg', label: best.b.name.trim() }], layout: { x: 0, y: 0, w: 12, h: 8 } }));
       for (const c of nums.slice(0, 6)) vis.push(mk({ type: 'histogram', title: `How ${c.name.trim()} spreads`, category: [], values: [{ table: F.id, column: c.name }], layout: { x: 0, y: 0, w: 6, h: 7 } }));
-      vis.push(mk({ type: 'narrative', title: 'What the data says', category: [], values: [], layout: { x: 0, y: 0, w: 12, h: 8 } }));
+      vis.push(mk({ type: 'narrative', title: 'What the data says', category: [], values: [], layout: { x: 0, y: 0, w: 12, h: 8 }, format: { narrativeTable: F.id } }));
       plans.push({
         id: 'numbers', title: 'Numbers at a glance', score: 135,
         summary: `How each of the ${nums.length} numbers spreads${best && Math.abs(best.r) >= 0.3 ? `, and the two that move together most` : ''}.`,
@@ -725,16 +745,96 @@ export function planFromDescription(text: string, wb: Workbook, model: Model, an
     visuals.push(v);
     for (const f of v.values) usedValues.set(JSON.stringify(f), f);
   }
-  if (!visuals.length) return { plan: null, unmatched };
+  // what the description asks for as a whole ("debt dashboard with money coming in and going out", "full MIS"):
+  // the recommended pages that answer it add their charts, so Build makes a complete dashboard, not one chart per phrase
+  const extra = intentVisuals(text, wb, model, visuals);
+  if (!visuals.length && !extra.visuals.length) return { plan: null, unmatched };
+  if (extra.visuals.length) {
+    const have = new Set(visuals.map(v => (v.title ?? '').toLowerCase()));
+    for (const v of extra.visuals) if (!have.has((v.title ?? '').toLowerCase())) { visuals.push(v); have.add((v.title ?? '').toLowerCase()); }
+    // a phrase the pages answered is not reported as unmatched
+    if (unmatched.length && extra.visuals.length >= 4) unmatched.length = 0;
+  }
   if (/\b(cards?|kpis?|totals?|headline)\b/i.test(text) || usedValues.size) {
     for (const f of [...usedValues.values()].slice(0, 4)) visuals.unshift({ id: vid(), type: 'card', title: model.fieldLabel(f), category: [], values: [f], filters: [], format: {}, layout: { x: 0, y: 0, w: 3, h: 4 } });
   }
   if (/\b(filter|slicer)s?\b/i.test(text) && a) for (const d of a.small.slice(0, 2)) visuals.unshift({ id: vid(), type: 'slicer', title: d.label, category: [d.ref], values: [], filters: [], format: {}, layout: { x: 0, y: 0, w: 6, h: 2 } });
   if (/\b(summary|narrative|explain|story)\b/i.test(text)) visuals.push({ id: vid(), type: 'narrative', title: 'Summary', category: [], values: [], filters: [], format: {}, layout: { x: 0, y: 0, w: 12, h: 6 } });
+  if (!visuals.some(v => v.type === 'narrative')) visuals.push({ id: vid(), type: 'narrative', title: 'What the data says', category: [], values: [], filters: [], format: { narrativeTable: extra.table }, layout: { x: 0, y: 0, w: 12, h: 6 } });
+  // at most 6 headline cards: more read as noise
+  let cards = 0;
+  const trimmed = visuals.filter(v => v.type !== 'card' || ++cards <= 6);
   return {
-    plan: { id: 'custom', title: 'Your dashboard', score: 1000, summary: text, why: `Built from your description${unmatched.length ? `. Couldn't match: ${unmatched.join(', ')}` : ''}.`, answers: [], visuals: packLayout(visuals), measures: [] },
+    plan: { id: 'custom', title: 'Your dashboard', score: 1000, summary: text, why: `Built from your description${unmatched.length ? `. Couldn't match: ${unmatched.join(', ')}` : ''}.`, answers: [], visuals: packLayout(trimmed), measures: extra.measures },
     unmatched,
   };
+}
+
+/** Which recommended pages a description asks for, by the words it uses (any data: money words pick the money pages). */
+const INTENTS: [RegExp, RegExp][] = [
+  [/^flow:moves/, /\b(in\s*(?:and|&|\/)\s*out|flows?|inflows?|outflows?|cash\s*flow|drawals?|drawdowns?|repay\w*|bridge|net|movements?|coming|going|receipts?|payments?|money)\b/i],
+  [/^flow:position/, /\b(exposure|position|outstanding|balances?|limits?|sanction\w*|lenders?|banks?|concentrat\w*|debt|loans?|borrow\w*|utili[sz]\w*|headroom|mis)\b/i],
+  [/^flow:cost/, /\b(rates?|interest|cost|roi|yield|coupon|pricing|wair|expensive|cheap\w*)\b/i],
+  [/^flow:schedule/, /\b(schedule|due|maturit\w*|timeline|calendar|upcoming|repayment\s*plan)\b/i],
+  [/^trends$/, /\b(trends?|monthly|over\s*time|growth|forecast|seasonal\w*)\b/i],
+  [/^(health|where|leaders|mix)$/, /\b(breakdown|mix|split|top|leaders?|ranking|regions?|risk|ageing|aging)\b/i],
+  [/^overview$/, /./],
+];
+
+const HEAT = /\b(heat\s*-?\s*maps?|highlight\s+tables?)\b/i;
+function intentVisuals(text: string, wb: Workbook, model: Model, have: Visual[]): { visuals: Visual[]; measures: PlannedMeasure[]; table?: string } {
+  let plans: DashboardPlan[];
+  try { plans = recommendDashboards(wb, model); } catch { return { visuals: [], measures: [] }; }
+  if (!plans.length) return { visuals: [], measures: [] };
+  const broad = /\b(dashboard|overview|everything|full|complete|whole|insights?|analysis|analyse|analyze|mis|report|best|powerful|deep)\b/i.test(text);
+  const scored = plans.map((p, i) => {
+    const hit = INTENTS.findIndex(([id, words]) => id.test(p.id) && words.test(text));
+    return { p, s: hit < 0 ? -1 : (INTENTS.length - hit) * 10 - i * 0.01 + (p.id.startsWith('flow:') ? 5 : 0) };
+  }).filter(x => x.s > 0 || broad).sort((a, b) => b.s - a.s);
+  // a precise request (two or more phrases matched) gets a few supporting charts; a broad one a full page
+  const haveCharts = have.filter(v => v.type !== 'card').length;
+  const want = broad ? Math.max(0, 12 - haveCharts) : haveCharts < 3 ? 5 - haveCharts : 0;
+  const visuals: Visual[] = [];
+  const key = (v: Visual) => `${v.type === 'card' ? 'card' : (v.title ?? '').toLowerCase()}|${JSON.stringify(v.values)}|${JSON.stringify(v.category)}`;
+  const titles = new Set(have.map(v => (v.title ?? '').toLowerCase()));
+  const seen = new Set(have.map(key));
+  const picked: DashboardPlan[] = [];
+  const top = scored.slice(0, broad ? 3 : 2).map(x => x.p);
+  const take = (p: DashboardPlan, v: Visual) => { titles.add((v.title ?? '').toLowerCase()); seen.add(key(v)); visuals.push({ ...v, id: vid() }); if (!picked.includes(p)) picked.push(p); };
+  const fresh = (v: Visual) => !titles.has((v.title ?? '').toLowerCase()) && !seen.has(key(v));
+  // headline cards from the best page first (up to six on the page in all), then charts from each page by turns
+  const cardsHave = have.filter(v => v.type === 'card').length;
+  for (const p of top) for (const v of p.visuals) if (v.type === 'card' && fresh(v) && cardsHave + visuals.length < 6) take(p, v);
+  let charts = 0;
+  for (let round = 0; charts < want && round < 20; round++) {
+    let added = false;
+    for (const p of top) {
+      const v = p.visuals.find(x => x.type !== 'card' && x.type !== 'slicer' && x.type !== 'narrative' && fresh(x));
+      if (!v || charts >= want) continue;
+      take(p, v); charts++; added = true;
+    }
+    if (!added) break;
+  }
+  // a heat map (rows × columns, coloured by the value) when asked for, or on any broad request: two different
+  // groupings of the same table and the page's main value
+  if ((broad || HEAT.test(text)) && !have.some(v => v.type === 'heatmap')) {
+    const pool = [...have, ...visuals, ...plans.flatMap(p => p.visuals)].filter(v => v.category.length && v.values.length && !v.series);
+    const a = pool.find(v => v.category[0].column && !v.category[0].dateLevel);
+    const b = a && pool.find(v => v.category[0].column && v.category[0].table === a.category[0].table && v.category[0].column !== a.category[0].column);
+    const main = a?.values[0];
+    if (a && b && main) {
+      const h: Visual = { id: vid(), type: 'heatmap', title: `${model.fieldLabel(main)} by ${model.fieldLabel(a.category[0])} and ${model.fieldLabel(b.category[0])}`, category: [a.category[0]], series: b.category[0], values: [main], filters: [], format: { showLabels: true }, layout: { x: 0, y: 0, w: 6, h: 8 } };
+      if (fresh(h)) { visuals.push(h); const pl = plans.find(p => p.visuals.includes(a)); if (pl && !picked.includes(pl)) picked.push(pl); }
+    }
+  }
+  const refs = new Set(visuals.flatMap(v => [...v.values, ...(v.secondary ?? [])]).map(f => f.measure).filter(Boolean));
+  const all = picked.flatMap(p => p.measures);
+  const measures = all.filter((m, i) => all.findIndex(x => x.key === m.key) === i);
+  // a measure another one refers to comes along; only measures the charts use (or need) are made
+  const need = measures.filter(m => refs.has(NEW_MEASURE + m.key));
+  for (let grew = true; grew;) { grew = false; const t = need.map(m => m.formula).join('\n'); for (const m of measures) if (!need.includes(m) && t.includes(`[${m.name}]`)) { need.push(m); grew = true; } }
+  const table = visuals.flatMap(v => [...v.values, ...v.category]).find(f => f.table)?.table ?? picked[0]?.visuals.find(v => v.format.narrativeTable)?.format.narrativeTable;
+  return { visuals, measures: need, table };
 }
 
 /**

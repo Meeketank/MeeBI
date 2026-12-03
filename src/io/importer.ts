@@ -16,7 +16,7 @@ import { parseSparklines } from '../engine/objects';
 import { parseCsvText, parseCsvTextReport, typeGrid, decodeBytes, sepHint, detectDelimiter, detectColumnDateOrders, detectDecimalComma, fromDecimalComma, fixTwoDigitCenturies, tidyHeadings, type TextEncodingName } from './csv';
 import { formatValue, isDateFormat } from '../engine/format';
 import { detectTables } from './detect';
-import { fixColumnTypes } from './typefix';
+import { fixColumnTypes, serialDates } from './typefix';
 import { parseDxfs, parseSheetExtras, applyPrintNames, bytesToBase64, parseWorkbookProtection, type SheetExtras } from './xlsxExtras';
 import type { WorkbookProtection } from '../engine/protection';
 import { parseInput } from '../engine/values';
@@ -1119,9 +1119,10 @@ function finishImport(sheets: Sheet[], tables: ImportedTable[], warnings: string
       // a model's heading row of months or years that formulas read (SUMIFS by month, EDATE chains) keeps its cells:
       // turning them into text headings would break every formula that reads them
       const keepHeadings = headingFeedsFormulas(sheets, s, d.range);
+      // its heading cells stay as they are (formulas keep reading them); a heading shown twice or as an error is
+      // named by its place in the table (Column93), so the block can still be analysed like any other table
       if (keepHeadings && !distinctHeadings(shown, d.range)) {
-        rb?.add('tables', 'preserved', 'Calculated blocks left as plain ranges', { count: 1, detail: 'Their heading row holds dates, numbers or formulas that other formulas read, so it is not turned into table headings.', where: [`${d.title ?? 'Block'} on ${s.name}`] });
-        continue;
+        rb?.add('tables', 'preserved', 'Calculated headings kept as they are', { count: 1, detail: 'Their heading row holds dates, numbers or formulas that other formulas read, so those cells are not changed. Headings that repeat or show an error are named by their place.', where: [`${d.title ?? 'Block'} on ${s.name}`] });
       }
       tables.push({ sheetName: s.name, range: d.range, name: d.title, detected: true, ...(d.headers && !keepHeadings ? { headers: d.headers } : {}), ...(keepHeadings ? { keepHeadings } : {}) });
       rb?.add('tables', 'changed', 'Tables found in plain ranges', { count: 1, detail: 'Blocks of data with headings that the file doesn\'t mark as tables are made into tables, so they can be analysed and linked.', where: [`${d.title ?? 'Table'} on ${s.name}`] });
@@ -1129,10 +1130,13 @@ function finishImport(sheets: Sheet[], tables: ImportedTable[], warnings: string
     }
   }
   // numbers and dates that were exported as text become real numbers and dates
+  const shownCache = new Map<Sheet, Sheet>();
+  const shownOf = (s: Sheet) => { let x = shownCache.get(s); if (!x) { x = asShown(s); shownCache.set(s, x); } return x; };
   for (const t of tables) {
     const s = sheets.find(x => x.name === t.sheetName);
     if (!s) continue;
     const fixes = fixColumnTypes(s, t.range, dateOrder);
+    fixes.push(...serialDates(s, shownOf(s), t.range));
     if (fixes.length) rb?.add('data', 'changed', 'Numbers and dates stored as text', { count: fixes.length, detail: 'Columns read as real numbers or dates so they add up and sort.', where: fixes.map(f => `${f.column} as ${f.to === 'date' ? 'dates' : 'numbers'} (${s.name})`) });
     if (fixes.length) warnings.push(`Read ${fixes.map(f => `${f.column} as ${f.to === 'date' ? 'dates' : 'numbers'}`).join(', ')} (they were stored as text).`);
   }

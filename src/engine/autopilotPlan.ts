@@ -9,7 +9,8 @@
 import type { Workbook, Table, Relationship, Visual, FieldRef } from './types';
 import type { Model } from './model';
 import { profileTable, type TableProfile } from './understand';
-import { recommendDashboards, buildConsolidatedReportPlan, packLayout, NEW_MEASURE, type DashboardPlan } from './recommend';
+import { recommendDashboards, buildConsolidatedReportPlan, packLayout, moneyPlans, NEW_MEASURE, type DashboardPlan } from './recommend';
+import { crossTablePlan, flowPlansFor, flowSignature } from './moneyFlows';
 
 export type SheetRole = 'fact' | 'lookup' | 'calendar' | 'reference' | 'copy';
 
@@ -25,6 +26,12 @@ export interface SheetReading {
   copyOf?: string;
   /** a data table linked (directly or through another) to the main one */
   nearMain?: boolean;
+  /** pages of its money story (position, money in and out, rates, schedule): 0 when it tells none */
+  money?: number;
+  /** which money pages (plan ids) are its own */
+  moneyIds?: string[];
+  /** a sheet whose balances and flows are the same as this one's (it only adds its own pages) */
+  echoOf?: string;
 }
 
 export interface PilotOption { id: string; label: string; detail: string }
@@ -41,8 +48,12 @@ export interface WorkbookReading {
 /** One page Autopilot will make: from one table, or a shared page of a few linked tables. */
 export interface PilotPage {
   title: string;
-  kind: 'main' | 'mainExtra' | 'linked' | 'single' | 'consolidated';
+  kind: 'main' | 'mainExtra' | 'linked' | 'single' | 'consolidated' | 'flow';
   tableIds: string[];
+  /** a money page of the table (kind 'flow'): which of its money plans */
+  flowIndex?: number;
+  /** the table's own money plans (ids), when only some of them are its own */
+  moneyIds?: string[];
 }
 
 const CAL_NAME = /^(dim_?)?(calendar|dates?|date_?dim(ension)?|time_?dim(ension)?)$/i;
@@ -160,6 +171,20 @@ export function readWorkbook(wb: Workbook, model: Model, sheetIds?: string[]): W
     });
   }
   const order: SheetRole[] = ['fact', 'lookup', 'calendar', 'reference', 'copy'];
+  // the money pages of each data sheet; a sheet that repeats another sheet's balances and flows (the same
+  // facilities with a schedule added) keeps only the pages that are its own, such as the schedule
+  const sigs = new Map<string, string>();
+  const ordered = [...out.values()].filter(s => s.role === 'fact').sort((a, b) => (a.tableId === hub ? -1 : b.tableId === hub ? 1 : 0) || tables.findIndex(t => t.id === a.tableId) - tables.findIndex(t => t.id === b.tableId));
+  for (const s of ordered) {
+    try {
+      let ids = flowPlansFor(wb, model, s.tableId).map(p => p.id);
+      const sig = flowSignature(wb, model, s.tableId);
+      const echo = sig ? sigs.get(sig) : undefined;
+      if (echo) { ids = ids.filter(id => id.startsWith('flow:schedule:')); s.echoOf = echo; }
+      else if (sig) sigs.set(sig, s.tableId);
+      s.moneyIds = ids; s.money = ids.length;
+    } catch { s.money = 0; }
+  }
   const sheets = tables.map(t => out.get(t.id)!).sort((a, b) => order.indexOf(a.role) - order.indexOf(b.role) || (a.tableId === hub ? -1 : b.tableId === hub ? 1 : 0) || b.rows - a.rows);
   return { sheets, hub, questions };
 }
@@ -188,11 +213,15 @@ export function planPilotPages(r: WorkbookReading, answers: PilotAnswers = {}): 
   const refs = r.sheets.filter(s => s.role === 'reference');
   const pages: PilotPage[] = [];
   const hub = facts.find(s => s.tableId === r.hub);
-  const near = hub ? facts.filter(s => s !== hub && s.nearMain) : [];
+  // a sheet that tells a story of money gets pages of its own, never a share of a page
+  const near = hub ? facts.filter(s => s !== hub && s.nearMain && !s.money) : [];
   const alone = facts.filter(s => s !== hub && !near.includes(s));
+  const moneyPages = (s: SheetReading, from: number): PilotPage[] => Array.from({ length: Math.max(0, (s.money ?? 0) - from) }, (_, i) => ({ title: `${s.name}: money ${from + i}`, kind: 'flow' as const, tableIds: [s.tableId], flowIndex: from + i, moneyIds: s.moneyIds }));
   if (hub) {
-    pages.push({ title: `${hub.name}: overview`, kind: 'main', tableIds: [hub.tableId] });
-    pages.push({ title: `${hub.name}: trends & regions`, kind: 'mainExtra', tableIds: [hub.tableId] });
+    pages.push({ title: `${hub.name}: overview`, kind: 'main', tableIds: [hub.tableId], moneyIds: hub.moneyIds });
+    pages.push({ title: `${hub.name}: trends & regions`, kind: 'mainExtra', tableIds: [hub.tableId], moneyIds: hub.moneyIds });
+    // the main page shows its first money page, the second page its next one; the rest follow
+    pages.push(...moneyPages(hub, 2));
   }
   const refPage = refs.length && ans('reference') === 'page';
   // what is left for the other data sheets: the consolidated page and a reference page come out of it
@@ -209,7 +238,9 @@ export function planPilotPages(r: WorkbookReading, answers: PilotAnswers = {}): 
     return out;
   };
   // tables on their own come first (nothing else shows them); a page each while there are few
-  const own = alone.length <= 4 ? alone.map(s => ({ title: `${s.name}: overview`, kind: 'single' as const, tableIds: [s.tableId] })) : share(alone);
+  const ownPages = (s: SheetReading): PilotPage[] => [{ title: `${s.name}: overview`, kind: 'single', tableIds: [s.tableId], moneyIds: s.moneyIds }, ...moneyPages(s, 1)];
+  const moneyAlone = alone.filter(s => s.money), plainAlone = alone.filter(s => !s.money);
+  const own = [...moneyAlone.flatMap(ownPages), ...(plainAlone.length <= 4 ? plainAlone.flatMap(ownPages) : share(plainAlone))];
   const keepOwn = own.slice(0, Math.max(0, budget));
   budget -= keepOwn.length;
   const linked = budget > 0 ? share(near).slice(0, budget) : [];
@@ -242,7 +273,18 @@ export function buildPilotPage(wb: Workbook, model: Model, page: PilotPage): Das
   if (page.kind === 'consolidated') {
     const sheets = page.tableIds.map(sheetOf).filter((s): s is NonNullable<typeof s> => !!s);
     const p = buildConsolidatedReportPlan(wb, model, sheets);
+    // sheets of one money story: their headline figures side by side, through the dimension they share
+    let across: DashboardPlan | null = null;
+    try { const x = crossTablePlan(wb, model, page.tableIds); across = x && { ...x, visuals: packLayout(x.visuals) }; } catch { across = null; }
+    if (across) return { ...across, title: page.title, measures: [...across.measures, ...(p?.measures ?? [])], spares: p?.visuals.filter(v => v.type !== 'card' && v.type !== 'slicer' && v.type !== 'narrative') };
     return p && { ...p, title: page.title };
+  }
+  if (page.kind === 'flow') {
+    const tid = page.tableIds[0];
+    const money = moneyPlans(wb, model, tid).filter(p => !page.moneyIds || page.moneyIds.includes(p.id)).map(p => rekey(p, tid));
+    const plan = money[page.flowIndex ?? 0];
+    if (!plan) return null;
+    return withSpares(plan, recommendDashboards(wb, model, tid).map(p => rekey(p, tid)).filter(p => !p.id.startsWith('flow:')));
   }
   if (page.kind === 'linked') {
     const visuals: Visual[] = [];
@@ -276,13 +318,16 @@ export function buildPilotPage(wb: Workbook, model: Model, page: PilotPage): Das
   const tid = page.tableIds[0];
   const plans = recommendDashboards(wb, model, tid).map(p => rekey(p, tid));
   if (!plans.length) return null;
-  const overview = plans.find(p => p.id === 'overview') ?? plans[0];
+  // a money story leads with its position (or money in and out) page; the general overview follows as spares
+  const money = plans.filter(p => p.id.startsWith('flow:') && (!page.moneyIds || page.moneyIds.includes(p.id)));
+  const overview = money[0] ?? plans.find(p => p.id === 'overview') ?? plans[0];
   if (page.kind === 'mainExtra') {
-    const extra = ['where', 'trends', 'health', 'leaders', 'mix'].map(id => plans.find(p => p.id === id)).find(p => p && p !== overview);
+    const extra = money[1] ?? ['where', 'trends', 'health', 'leaders', 'mix'].map(id => plans.find(p => p.id === id)).find(p => p && p !== overview);
+    if (extra && money[1]) return withSpares(extra, plans.filter(p => p !== extra && p !== overview && !p.id.startsWith('flow:')));
     if (!extra) return null;
     return withSpares({ ...extra, title: `${sheetOf(tid)?.name ?? ''}: ${extra.title.replace(/^Executive\s+/i, '')}` }, plans.filter(p => p !== extra && p !== overview));
   }
-  return withSpares({ ...overview, title: page.title }, plans.filter(p => p !== overview));
+  return withSpares(money[0] ? overview : { ...overview, title: page.title }, plans.filter(p => p !== overview && !p.id.startsWith('flow:')));
 }
 
 /** The charts of other plans (not cards, slicers or text), with the measures they need. */

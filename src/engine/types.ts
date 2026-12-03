@@ -607,6 +607,12 @@ export interface Visual {
     logX?: boolean;         // scatter: logarithmic x axis
     logY?: boolean;         // scatter: logarithmic y axis
     forecast?: number;      // periods to forecast along the trend
+    /** no axis field: each value is a point on the axis (Opening, Drawals, Repayments… for a bridge, or Q1…Q4 columns of one figure) */
+    valuesAxis?: boolean;
+    /** with valuesAxis: the values are periods × series, period by period ([Q1 In, Q1 Out, Q2 In, Q2 Out…]) */
+    valueGrid?: { periods: string[]; series: string[] };
+    /** narrative: the table whose data it describes (each page tells its own story); the main table when unset */
+    narrativeTable?: string;
     anomalies?: { sensitivity?: number }; // analytics: mark points outside the expected range (line and area charts)
     colorScale?: boolean;   // table/matrix background scale
     diverging?: boolean;    // colours split at zero: red below, green above (filled map, matrix, table)

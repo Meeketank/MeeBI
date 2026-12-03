@@ -200,6 +200,9 @@ export function isIdentifierColumn(header: string, values: readonly Value[]): bo
   if (CODE_WORDS.test(n) && !/\b(?:price|cost|amount|amt|qty|quantity|count)\b/i.test(n)) return true;
   if (/\b(amount|amt|qty|quantity|count|total|price|cost|sales|revenue|value|weight|width|height|length|depth|size|volume|wattage|watts?|amps?|amperage|voltage|volts?|rpm|speed|torque|capacity|rate|score|age|days|hours)\b/i.test(n)) return false;
   if (isIdName(header)) return true;
+  // money words of finance and accounting (sanctioned, outstanding, drawals, repayments, balance…) name amounts:
+  // eight-digit rupee figures are not barcodes because they are all about the same size
+  if (FINANCE_AMOUNT.test(n) || MONEY_WORDS.test(n)) return false;
   let nums = 0, ints = 0, codes = 0, filled = 0;
   const lens = new Map<number, number>();
   const seen = new Set<string>();
@@ -224,11 +227,16 @@ export function isIdentifierColumn(header: string, values: readonly Value[]): bo
  * with a money word before it ("order value", "TradeValue") or a currency after it ("Value (₹)"). */
 export const MONEY_VALUE = /(?:order|sales?|trade|deal|contract|invoice|transaction|cart|basket|gross|net|total|market|book|fair|purchase|lifetime|customer|portfolio|loan|policy|claim|asset|stock|inventory|gmv|bid|offer|cheque|check|payment|refund|gift[\s_-]*card)[\s_-]*value|value[\s_-]*\(?\s*(?:₹|\$|€|£|rs\b|inr|usd|eur|gbp)/i;
 const MONEY_WORDS = /\b(?:mrr|arr|acv|tcv|aov|ltv|clv|arpu|arpa|cogs|opex|capex|ebitda)\b|revenue|sales|amount|amt|price|cost|profit|income|spend|payable|receivable|balance|salary|fee|fees|budget|gmv|margin|ctc|pay|wage|invoice|billing|bill\b|turnover|expense|tax|discount amount|net|gross|₹|\$|€|£|inr|usd|eur/i;
-const MONEY = { test: (n: string) => MONEY_WORDS.test(n) || MONEY_VALUE.test(n) };
+/**
+ * Amounts named the way treasury, lending and accounting sheets name them: sanctioned and disbursed
+ * limits, outstanding (O/s) balances, drawals and repayments, inflows and outflows, debits and credits.
+ */
+export const FINANCE_AMOUNT = /sanction|outstanding|\bo\s*\/\s*s\b|disburs|drawals?\b|drawdowns?|draw\s+downs?|repay|redemption|principal|exposure|borrowing|\bloans?\b|\bdebt\b|\bemi\b|instal+ments?|receipts?|collections?|inflows?|outflows?|deposits?|withdrawals?|\bdebits?\b|\bcredits?\b|proceeds|\bopening\b|\bclosing\b|interest|coupon\s*amount|\bwai\b|exchange\s*gain|exchage|\bfx\b|forex|crores?|lakhs?|\blacs?\b|\b(?:rs|inr)\b\.?/i;
+const MONEY = { test: (n: string) => MONEY_WORDS.test(n) || MONEY_VALUE.test(n) || FINANCE_AMOUNT.test(n) };
 const DURATION = /aging|ageing|\bage\b|days|day count|duration|tenure|experience|\byrs?\b|\byears\b|\bmonths\b|\bweeks\b|elapsed|remaining|lead\s*time|tat|turn\s*around|delay|overdue|hours|hrs|minutes|mins|time to|cycle time|wait/i;
 const RATE = /rate|price|per\b|unit cost|unit price|avg|average|mean|ratio|score|rating|grade point|gpa|points|goals|likes|views|followers|popularity|stars|runtime|percent|pct|%|index|temperature|temp\b|speed|weight|height|size|latitude|longitude|lat\b|lng\b|long\b/i;
 const QUANTITY = /qty|quantity|units|count|number of|no\. of|#|orders|items|pieces|pcs|headcount|positions|openings|open\b|offered|offers|joined|hired|sold|visits|clicks|tickets|calls|leads|stock|inventory|seats|episodes|matches|games|tracks|songs|papers|citations/i;
-const DUE = /\b(due|expected|target|deadline|committed|planned|eta|fulfil\w*|fulfill\w*|release|expiry|expires?|end|close by|promised|sla)\b/i;
+const DUE = /\b(due|expected|target|deadline|committed|planned|eta|fulfil\w*|fulfill\w*|release|expiry|expires?|end|close by|promised|sla|maturity|matures|redemption|tenor)\b/i;
 const START = /start|begin|from|open(ed)?\s*date|joining|onboard/i;
 const EVENT = /created|approved|order|invoice|transaction|posted|raised|logged|booked|requested|received|submitted|entry|recorded|date$/i;
 const BIRTH = /birth|dob/i;
@@ -239,6 +247,7 @@ const POSITIVE = /^(yes|y|true|1|active|open|critical|high|urgent|billable|appro
 const NEGATIVE = /^(no|n|false|0|inactive|closed|normal|low|non[\s-]?billable|rejected|lost|fail|failed|pending|incomplete|unpaid|absent|ineligible|not selected|invalid|disabled|off|out of stock|unavailable)$/i;
 const BUCKET_VALUE = /(\d+(?:\.\d+)?\s*(?:-|–|to)\s*\d+(?:\.\d+)?)|([<>≤≥]=?\s*\d+)|(\d+\s*\+)|(\b(?:under|below|over|above|less than|more than|upto|up to)\s+\d+)/i;
 
+const SETTING_VALUES = new Set([1, 2, 3, 4, 6, 12, 24, 52, 360, 365, 366]);
 const blank = (v: Value) => v === null || v === '' || (typeof v === 'string' && !v.trim());
 const words = (s: string) => s.replace(/[_\-./()]+/g, ' ').replace(/\s+/g, ' ').trim();
 
@@ -287,7 +296,7 @@ const ACCENT_COLLATE = new Intl.Collator('en', { sensitivity: 'accent' });
  * at hand (the preview) then only say what the values look like (whole numbers, list separators,
  * length).
  */
-export function profileColumn(name: string, index: number, type: ColType, col: Value[], rows: number, now: number, exact?: BigColumnTotals): ColumnProfile {
+export function profileColumn(name: string, index: number, type: ColType, col: Value[], rows: number, now: number, exact?: BigColumnTotals, opts: { amounts?: boolean } = {}): ColumnProfile {
   const counts = new Map<string, { label: string; count: number }>();
   let filled = 0, nums = 0, ints = 0, sum = 0, min = Infinity, max = -Infinity, totalLen = 0, multiHits = 0;
   const sepCount: Record<string, number> = { '^': 0, ';': 0, '|': 0 };
@@ -342,7 +351,7 @@ export function profileColumn(name: string, index: number, type: ColType, col: V
   }
   // product and trade codes (SKU, UPC/EAN, HS tariff, catalog numbers) or numbers shaped like codes:
   // labels, whatever the heading or the shape of the values; never totalled or averaged
-  if (type === 'number' && isIdentifierColumn(name, col)) {
+  if (type === 'number' && !opts.amounts && isIdentifierColumn(name, col)) {
     if (unique || distinct > 30) return say('id', 'a code (product, barcode or tariff number), used to count and look up, never added up');
     return say('category', `a code with ${distinct} different values, used to group and count, never added up`, { useful: 15 });
   }
@@ -366,11 +375,16 @@ export function profileColumn(name: string, index: number, type: ColType, col: V
     // a step, line, attempt or package number says where a row sits in its group: used to order, never added up
     if (allInts && min >= 0 && /(^|[\s_])(seq|sequence|step|line[\s_]*(no|num|number)|attempt[\s_]*(no|num|number)?|package[\s_]*(no|num|number)|position|sort[\s_]*order|rank|index|idx|serial|sr[\s_]*no)$/i.test(name.trim())) return say('category', 'a place in a sequence (1st, 2nd …), used to order and group, never added up', { ...extra, useful: 5 });
     const binary = allInts && min >= 0 && max <= 1 && distinct === 2;
+    // a setting with a handful of whole-number values (a payment frequency of 1, 6 or 12 months, a 360 or 365
+    // day-count convention, a quarter number): a way to group the rows, never an amount to add up
+    if (allInts && !binary && distinct >= 2 && distinct <= 4 && filled >= 8 && !QUANTITY.test(n) && !/\b(amount|amt|total|sum|value|price|cost|revenue|sales|balance)\b/i.test(n) && top.every(t => SETTING_VALUES.has(Number(t.label))) && top.some(t => Number(t.label) >= 6)) {
+      return say('category', `a setting with ${distinct} values (${top.map(t => t.label).sort((a, b) => +a - +b).join(', ')}), used to group, never added up`, { ...extra, useful: 12 });
+    }
     // 1, 2, 3 … one per row: a running number that labels the rows, whatever it is called
     if (allInts && unique && nums === filled && filled >= 10 && min >= 0 && min <= 1 && max - min + 1 <= filled * 1.05) return say('id', 'a running number (each row has its own), used to count, never added up', extra);
     if (binary) return say('measure', `a 0/1 marker: the total counts the ${n.toLowerCase()} rows and the average is a rate`, { ...extra, agg: 'sum', kind: 'quantity', binary: true });
     let kind: NumberKind = 'number';
-    if (/%|percent|pct|share|ratio|\b(?:ctr|cvr|roi|roas|apr|apy|nps)\b/i.test(n) || (max <= 1.0001 && min >= -1 && fewInts && /rate|margin|growth|yield|discount/i.test(n))) kind = 'percent';
+    if (/%|percent|pct|share|ratio|\b(?:ctr|cvr|roi|roas|apr|apy|nps|wair|wacc|irr|ytm|coupon\s*rate)\b|\broi[\s_]/i.test(n) || (max <= 1.0001 && min >= -1 && fewInts && /rate|margin|growth|yield|discount/i.test(n))) kind = 'percent';
     // every value a fraction between 0 and 1 (0.034, 0.12): a ratio, whatever its heading, unless the heading says it is an amount
     else if (max <= 1.0001 && min >= 0 && fewInts && distinct >= 5 && !MONEY.test(n) && !QUANTITY.test(n) && !DURATION.test(n) && !/weight|lat|lon|prob|score/i.test(n)) kind = 'percent';
     else if (DURATION.test(n)) kind = 'duration';
@@ -526,6 +540,10 @@ function profileTableNow(model: Model, t: Table, ds: NonNullable<ReturnType<Mode
     if (inf && p.role !== 'empty' && p.role !== 'constant') p.note += ` (${inf.note})`;
     return p;
   });
+  // three or more columns of big whole numbers that look like codes only by their shape (all eight digits) are
+  // a block of amounts (rupee figures, unit counts): a table rarely holds three barcodes side by side
+  const shaped = columns.filter(p => p.role === 'id' && p.type === 'number' && !isIdName(p.name) && /^a code \(product/.test(p.note));
+  if (shaped.length >= 3) for (const p of shaped) columns[columns.indexOf(p)] = profileColumn(p.name, p.index, p.type, ds.cols[p.index], rows, today, exact ? bigColumnTotals(t, p.name) : undefined, { amounts: true });
   // places and coordinates, read from the values (any language of heading)
   for (const p of columns) {
     if (p.type === 'text' && !p.multi && p.role !== 'empty' && p.role !== 'constant') {

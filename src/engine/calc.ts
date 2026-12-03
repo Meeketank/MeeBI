@@ -326,7 +326,22 @@ export class CalcEngine {
       const v = this.getValue(sheet.id, t.headerRow, c);
       // a month heading (Apr-24) is named the way it shows, as Excel does
       const nf = typeof v === 'number' ? (sheet.styles[`${t.headerRow}:${c}`]?.nf ?? sheet.colStyles[c]?.nf) : undefined;
-      headers.push(v === null ? `Column${c - t.c1 + 1}` : nf && isDateFormat(nf) ? shownHeading(v as number, nf) : String(isError(v) ? v.code : v));
+      // a heading that shows an error (#VALUE! from a formula) names nothing: the column is named by its place
+      const h = v === null || v === '' || isError(v) ? `Column${c - t.c1 + 1}` : nf && isDateFormat(nf) ? shownHeading(v as number, nf) : String(v);
+      headers.push(h);
+    }
+    // two headings that show the same text (formula headings, a month typed twice) get a number, so each column has a name of its own
+    const all = new Set(headers.map(x => x.trim().toLowerCase()));
+    if (all.size < headers.length) {
+      const seen = new Set<string>();
+      for (let i = 0; i < headers.length; i++) {
+        const k = headers[i].trim().toLowerCase();
+        if (!seen.has(k)) { seen.add(k); continue; }
+        let j = 2;
+        while (all.has(`${k}${j}`)) j++;
+        headers[i] = `${headers[i].trim()}${j}`;
+        all.add(`${k}${j}`); seen.add(`${k}${j}`);
+      }
     }
     return { table: t, sheet, headers };
   }

@@ -6,6 +6,7 @@
 // movers, concentration and correlated numbers. Each insight carries a
 // ready-made visual so it can be added to a report.
 
+import { flowFindings } from './moneyFlows';
 import type { Workbook, Visual, VisualFilter, Value, FieldRef } from './types';
 import type { Model } from './model';
 import { runQuery, type QueryRow } from './query';
@@ -75,8 +76,8 @@ export function entityNoun(label: string): string {
 }
 
 /** Find insights in the data, optionally under report/page filters. */
-export function findInsights(wb: Workbook, model: Model, filters: VisualFilter[] = [], limit = 12, now = today()): Insight[] {
-  const a = analyzeModel(wb, model);
+export function findInsights(wb: Workbook, model: Model, filters: VisualFilter[] = [], limit = 12, now = today(), tableId?: string): Insight[] {
+  const a = analyzeModel(wb, model, tableId);
   if (!a) return [];
   const out: Insight[] = [];
   const safe = (fn: () => void) => { try { fn(); } catch { /* one finding failing must not hide the others */ } };
@@ -671,9 +672,15 @@ function qualityInsights(a: ModelAnalysis, model: Model, out: Insight[]) {
 }
 
 /** A short written summary (the "smart narrative") from the top insights. */
-export function narrative(wb: Workbook, model: Model, filters: VisualFilter[] = []): string[] {
-  const ins = findInsights(wb, model, filters, 7).filter(i => i.kind !== 'quality');
-  return ins.map(i => (i.kind === 'summary' ? `${i.title}${filters.length ? ' (current selection)' : ''}.` : `${i.title}. ${i.detail}`));
+export function narrative(wb: Workbook, model: Model, filters: VisualFilter[] = [], tableId?: string): string[] {
+  // a table that tells a story of money is described the way a finance analyst would, first
+  let money: string[] = [];
+  try { money = tableId || wb.tables.length ? flowFindings(wb, model, tableId ?? analyzeModel(wb, model)?.F.id ?? '', filters) : []; } catch { money = []; }
+  const ins = findInsights(wb, model, filters, money.length ? 4 : 7, today(), tableId).filter(i => i.kind !== 'quality');
+  const general = ins.map(i => (i.kind === 'summary' ? `${i.title}${filters.length ? ' (current selection)' : ''}.` : `${i.title}. ${i.detail}`));
+  if (!money.length) return general;
+  // the money findings lead; the general summary line (row counts) follows only as a supporting point
+  return [...money.slice(0, 9), ...ins.filter(i => i.kind !== 'summary').map(i => `${i.title}. ${i.detail}`).slice(0, 3)];
 }
 
 export function refLabel(model: Model, f: FieldRef) { return model.fieldLabel(f); }

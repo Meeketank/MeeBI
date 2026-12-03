@@ -251,3 +251,21 @@ export function wellsFor(t: Visual['type']): { category?: string; series?: strin
 }
 
 export const fieldKey = (f: FieldRef) => JSON.stringify([f.table, f.column, f.measure, f.dateLevel]);
+
+/**
+ * A visual without an axis field whose values are the points on its axis (a bridge of Opening, Drawals,
+ * Repayments and Closing; Q1 to Q4 columns of the same figure): the single row of totals is turned into one
+ * row per value (or per period of a periods × series grid), so the chart draws them side by side in order.
+ */
+export function valuesOnAxis(v: Visual, res: QueryResult, labelOf: (f: FieldRef) => string): { v: Visual; res: QueryResult } | null {
+  if (!v.format.valuesAxis || v.category.length || v.series || !v.values.length) return null;
+  const totals = res.rows[0]?.values ?? res.totals;
+  const grid = v.format.valueGrid;
+  const S = grid?.series.length ? grid.series.length : 1;
+  const periods = grid?.periods.length ? grid.periods : v.values.map(labelOf);
+  const P = Math.min(periods.length, Math.floor(v.values.length / S));
+  const rows = Array.from({ length: P }, (_, i) => ({ keys: [{ key: `p${i}`, label: periods[i], sort: i }], values: Array.from({ length: S }, (_, s) => totals[i * S + s] ?? null) }));
+  const values = grid?.series.length ? v.values.slice(0, S).map((f, s) => ({ ...f, label: grid.series[s] })) : [{ ...v.values[0], label: v.title || labelOf(v.values[0]) }];
+  const sums = values.map((_, s) => rows.reduce((a, r) => a + (typeof r.values[s] === 'number' ? (r.values[s] as number) : 0), 0));
+  return { v: { ...v, values, sort: undefined, topN: undefined }, res: { ...res, rows, totals: sums, seriesKeys: [] } };
+}

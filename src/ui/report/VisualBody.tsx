@@ -14,7 +14,7 @@ import { runPivot, runQuery, distinctValues, cmpSort, type QueryResult, type Que
 import { useBigPivot } from '../pivot/bigPivot';
 import { formatValue, formatCompactNumber, type DisplayUnit, shortLabel } from '../../engine/format';
 import { useScheduled } from './schedule';
-import { colorAt, LEVEL_DRILL, LEVEL_SEP, useVisualQuery, VISUAL_LABEL, useReportTheme, hasMultiples, fieldKey, queryValues, TOOLTIP_TYPES } from './visualData';
+import { colorAt, LEVEL_DRILL, LEVEL_SEP, useVisualQuery, VISUAL_LABEL, useReportTheme, hasMultiples, fieldKey, queryValues, TOOLTIP_TYPES, valuesOnAxis } from './visualData';
 import { mix } from '../../engine/reportTheme';
 import { niceMax } from '../../engine/chartMath';
 import { toggleSelection, splitMultiples, treeLevels, treeFilters, bestSplit } from '../../engine/reportOps';
@@ -145,7 +145,7 @@ function VisualBodyInner(props: BodyProps) {
   if (v.type === 'shape') return <ShapeVisual v={v} />;
   // buttons are drawn by the report canvas (ReportNav.tsx); elsewhere, such as a tooltip page, they are inert
   if (v.type === 'button') return <Placeholder v={v} text={v.format.text ?? ''} />;
-  if (v.type === 'narrative') return <NarrativeVisual filters={props.filters} />;
+  if (v.type === 'narrative') return <NarrativeVisual filters={props.filters} table={v.format.narrativeTable} />;
   if (v.type === 'slicer') return <SlicerVisual {...props} />;
   if (v.type === 'matrix') return <MatrixVisual {...props} />;
   if (v.type === 'decomposition') return <DecompositionVisual {...props} />;
@@ -286,6 +286,9 @@ function QueryVisualBody(props: BodyProps & { res: QueryResult; hl?: QueryResult
   }
   if (v.type === 'gauge') return <GaugeVisual v={v} res={res} fmt={fmt} label={model.fieldLabel(v.values[0])} forPrint={props.forPrint} />;
   if (!res.rows.length) return <Placeholder v={v} text="No data for the current filters." />;
+  // values drawn as the points of the axis (a bridge, or the same figure for each period)
+  const onAxis = valuesOnAxis(v, res, f => model.fieldLabel(f));
+  if (onAxis) return <ChartVisual v={onAxis.v} res={onAxis.res} fmt={fmt} compact={compact} cross={undefined} onCross={() => undefined} forPrint={props.forPrint} />;
   if (v.type === 'goals') return <GoalsVisual v={v} res={res} fmt={fmt} labels={allValues.map(f => model.fieldLabel(f))} />;
   if (v.type === 'treemap') return <TreemapVisual v={v} res={res} fmt={fmt} cross={cross} onCross={onCross} {...point} />;
   if (hasMultiples(v)) return <MultiplesVisual v={v} res={res} fmt={fmt} compact={compact} cross={cross} onCross={onCross} forPrint={props.forPrint} {...point} />;
@@ -1359,10 +1362,12 @@ function ShapeVisual({ v }: { v: Visual }) {
 }
 
 /** Smart narrative: a written summary of the data that follows slicers and cross-filters. */
-function NarrativeVisual({ filters }: { filters: VisualFilter[] }) {
+function NarrativeVisual({ filters, table }: { filters: VisualFilter[]; table?: string }) {
   const wb = useStore(s => s.wb);
   const model = useStore(s => s.model);
-  const job = useScheduled('n' + JSON.stringify(filters), () => narrative(wb, model, filters), true, { big: 6 });
+  // each page tells the story of its own table, not the same summary of the main table everywhere
+  const tid = table && wb.tables.some(t => t.id === table) ? table : undefined;
+  const job = useScheduled('n' + (tid ?? '') + JSON.stringify(filters), () => narrative(wb, model, filters, tid), true, { big: 6 });
   const lines = job.value ?? [];
   if (job.value === undefined) return <VisualSkeleton v={{ type: 'narrative' } as Visual} />;
   if (!lines.length) return <div className="flex h-full items-center justify-center px-4 text-center text-xs text-slate-400">Add a table with numbers to get a written summary.</div>;
