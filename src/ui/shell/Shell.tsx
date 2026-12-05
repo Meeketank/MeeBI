@@ -71,16 +71,17 @@ export function NavRail() {
 
 export function Toasts() {
   const toasts = useStore(s => s.toasts);
+  const touring = useUi(s => s.dialog?.kind === 'tour'); // the tour card sits mid-screen: toasts wait until it closes
   const hold = (id: number, held: boolean) => useStore.getState().holdToast(id, held);
   return (
-    <div className="no-print pointer-events-none fixed bottom-[calc(4rem+env(safe-area-inset-bottom))] left-3 right-3 z-[2000] flex flex-col gap-2 sm:left-auto sm:right-4 sm:w-[400px] sm:max-w-[calc(100vw-2rem)] md:bottom-12" role="status" aria-live="polite">
-      {toasts.map(t => {
+    <div className={cx('no-print pointer-events-none fixed bottom-[calc(4rem+env(safe-area-inset-bottom))] left-3 right-3 z-[2000] flex flex-col gap-2 sm:left-auto sm:right-4 sm:w-[400px] sm:max-w-[calc(100vw-2rem)] md:bottom-12', touring && 'invisible')} role="status" aria-live="polite">
+      {toasts.map((t, ti) => {
         const actions = t.actions ?? (t.action ? [t.action] : []);
         return (
           <div key={t.id} role={t.kind === 'error' ? 'alert' : undefined}
             onMouseEnter={() => hold(t.id, true)} onMouseLeave={() => hold(t.id, false)}
             onFocus={() => hold(t.id, true)} onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget as Node)) hold(t.id, false); }}
-            className={cx('anim-toast pointer-events-auto flex min-w-0 items-start gap-2 rounded-lg border px-3 py-2.5 text-sm shadow-lg',
+            className={cx(ti < toasts.length - 1 && 'max-sm:hidden', 'anim-toast pointer-events-auto flex min-w-0 items-start gap-2 rounded-lg border px-3 py-2.5 text-sm shadow-lg',
               t.kind === 'error' ? 'border-red-200 bg-red-50 text-red-800' : t.kind === 'success' ? 'border-emerald-200 bg-white text-slate-800' : 'border-slate-200 bg-white text-slate-800')}>
             {t.kind === 'error' ? <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" /> : t.kind === 'success' ? <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" /> : <Info className="mt-0.5 h-4 w-4 shrink-0 text-blue-600" />}
             <div className="min-w-0 flex-1">

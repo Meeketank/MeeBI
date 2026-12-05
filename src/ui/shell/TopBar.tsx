@@ -96,7 +96,7 @@ export function TopBar() {
       <IconBtn label={canUndo ? `Undo ${undoLabel} (${formatCombo('Ctrl+Z')})` : 'Undo'} disabled={!canUndo} onClick={() => s().undo()}><Undo2 className="h-4 w-4" /></IconBtn>
       <IconBtn className="max-[439px]:hidden" label={canRedo ? `Redo ${redoLabel} (${formatCombo('Ctrl+Y')})` : 'Redo'} disabled={!canRedo} onClick={() => s().redo()}><Redo2 className="h-4 w-4" /></IconBtn>
       <div className="mx-1 hidden h-5 w-px bg-slate-200 sm:block" />
-      <EditableText value={name} onChange={v => s().setWorkbookName(v)} className="min-w-[3rem] max-[399px]:min-w-[1.25rem] shrink max-w-[40vw] truncate text-sm font-medium text-slate-800" inputClassName="text-sm w-64" />
+      <EditableText value={name} onChange={v => s().setWorkbookName(v)} className="min-w-[3rem] max-[399px]:min-w-[1.25rem] lg:min-w-[8rem] shrink max-w-[40vw] truncate text-sm font-medium text-slate-800" inputClassName="text-sm w-64" />
       <div className="flex-1" />
       <DriveStatusChip />
       {feedback && <FeedbackDialog onClose={() => setFeedback(false)} />}
@@ -158,7 +158,7 @@ export function TopBar() {
           className="inline-flex h-8 items-center gap-1.5 rounded-l-md bg-blue-600 px-2.5 text-xs font-semibold text-white shadow-sm hover:bg-blue-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 whitespace-nowrap"
         >
           <Download className="h-3.5 w-3.5" />
-          <span className="hidden min-[1100px]:inline">Export .meebi</span>
+          <span className="hidden min-[1500px]:inline">Export .meebi</span>
         </button>
         <Menu
           align="end"
