@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { AppearanceButton } from './AppearanceButton';
-import { SampleGallery, ToolkitGallery } from './gallery';
+import { SampleGallery, ToolkitGallery, openSampleKind } from './gallery';
 import { askConfirm } from '../ask';
 import { PrivacyLink } from './SecurityCentre';
 import { FlaskConical } from 'lucide-react';
@@ -222,6 +222,15 @@ export function StartScreen() {
                 <li key={t} className="flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-2.5 py-1"><span aria-hidden className="h-1.5 w-1.5 rounded-full bg-cyan-400 shadow-[0_0_8px_rgba(34,211,238,.9)]" />{t}</li>
               ))}
             </ul>
+            {!last && (
+              <div className="mt-6 flex max-w-xl flex-wrap items-center gap-3">
+                <button type="button" onClick={() => { void openSampleKind('sales'); }}
+                  className="rounded-xl bg-gradient-to-r from-cyan-400 to-blue-500 px-5 py-2.5 text-sm font-semibold text-slate-950 shadow-[0_10px_30px_-10px_rgba(34,211,238,.8)] transition hover:brightness-110 focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
+                  Try it with sample data
+                </button>
+                <span className="text-xs text-slate-400">No sign-up, no upload. See a live dashboard in one click.</span>
+              </div>
+            )}
             {last && (
               <div className="mt-6 flex max-w-xl flex-wrap items-center gap-3 rounded-2xl border border-white/10 bg-white/[.06] px-4 py-3 backdrop-blur">
                 <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-400/15 text-emerald-300"><FileSpreadsheet className="h-5 w-5" /></span>

@@ -67,7 +67,7 @@ export function ToolkitGallery() {
               {TEMPLATES.filter(t => t.group === g.group).map(t => (
                 <li key={t.kind}>
                   <button type="button" onClick={() => { try { startFromTemplate(t.kind); } catch { setAddons(true); } }} title={t.about} aria-label={`Start a ${t.title} workbook`}
-                    className="flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-left text-sm text-slate-700 hover:bg-blue-50 hover:text-blue-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/50">
+                    className="flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-left text-sm text-slate-700 [@media(pointer:coarse)]:min-h-[44px] hover:bg-blue-50 hover:text-blue-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/50">
                     <span className="shrink-0 text-blue-600">{TEMPLATE_ICON[t.kind]}</span>{t.name}
                   </button>
                 </li>
