@@ -150,7 +150,7 @@ self.addEventListener('fetch', e => {
   if ((!sameOrigin && !font) || url.pathname.startsWith('/api/') || url.pathname.startsWith('/_vercel/') || url.pathname.endsWith('/precache.json')) return;
   // the about and feature pages, sitemap and robots file are plain pages for people and search
   // engines, not the app; caching one as the app's index.html would open it instead of the app
-  if (/^\/(about|privacy|terms|features)(\/|\.html|$)/.test(url.pathname) || /^\/(sitemap\.xml|robots\.txt)$/.test(url.pathname)) return;
+  if (/^\/(about|privacy|terms|features|alternatives|use-cases)(\/|\.html|$)/.test(url.pathname) || /^\/(sitemap\.xml|robots\.txt)$/.test(url.pathname)) return;
   if (req.mode === 'navigate') {
     // fresh when online; the cached start page of the complete version when offline or when the
     // server answers with an error. A fetched page is never written over the cached one.

@@ -9,7 +9,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const SITE = 'https://meebi.meeket.in';
-export const LASTMOD = '2026-11-04';
+export const LASTMOD = '2026-12-16';
 const OG_IMAGE = `${SITE}/og-image.png`;
 
 /** Each topic page. Text describes what the app does today; keep it accurate. */
@@ -174,6 +174,263 @@ export const PAGES = [
       ['Can MeeBI write SQL for me?', 'Yes. Describe the result in English and MeeBI writes the SQL query.'],
     ],
   },
+  {
+    dir: 'alternatives', group: 'Alternatives',
+    slug: 'power-bi-alternative',
+    nav: 'Free Power BI alternative',
+    title: 'Free Power BI alternative: dashboards, DAX, data model | MeeBI',
+    description: 'A free Power BI alternative in your browser: data model, DAX measures, interactive reports and automatic dashboards. Opens .pbix, exports a Power BI project.',
+    h1: 'A free Power BI alternative that runs in your browser',
+    lead: 'MeeBI gives you a data model with relationships, DAX measures, interactive report pages with slicers and drill down, and one-click dashboards. There is nothing to install and no licence to buy. When you need Power BI itself, MeeBI can export a Power BI project.',
+    sections: [
+      ['What you get for free', [
+        'Data model with relationships between tables, and a diagram to see them',
+        'DAX measures, calculated columns, calculation groups and a calendar table',
+        'Report pages with slicers, cross-filtering, drill down and more than 30 chart types',
+        'Automatic dashboards: MeeBI picks charts and KPI cards from your columns',
+        'Power Query style data steps and connectors for files and databases',
+      ], 'list'],
+      ['Bring your Power BI work along', 'MeeBI opens .pbix files with their tables, measures and relationships, and can export a Power BI project (.pbip), so you are not locked in either way.'],
+      ['Where Power BI is still the better fit', 'Power BI has a cloud service for scheduled refresh, row-level security and sharing across a company. MeeBI is built for one person or a small team working on their own device, with files they already have. If you need an enterprise gateway, stay with Power BI.'],
+      ['Private and offline', 'MeeBI reads and analyses your files on your own device and keeps working with no internet. Your sheet data is not uploaded.'],
+    ],
+    faq: [
+      ['Is MeeBI really free?', 'Yes. MeeBI is free to use in the browser, and on iPhone and iPad as an installed web app.'],
+      ['Can MeeBI use DAX?', 'Yes. You can write DAX measures and calculated columns on a data model, or describe a measure in English and have MeeBI write the DAX.'],
+      ['Can I open a Power BI file in MeeBI?', 'Yes. MeeBI opens .pbix files with their data, measures and relationships, and exports a Power BI project.'],
+    ],
+  },
+  {
+    dir: 'alternatives', group: 'Alternatives',
+    slug: 'excel-alternative',
+    nav: 'Free Excel alternative online',
+    title: 'Free Excel alternative online with formulas and pivots | MeeBI',
+    description: 'A free online Excel alternative: open .xlsx and .csv files, use XLOOKUP, pivots and charts, then go further with dashboards and plain English questions.',
+    h1: 'A free Excel alternative that opens your Excel files',
+    lead: 'MeeBI opens .xlsx, .xlsm, .xls and .csv files, keeps your formulas and formatting, and adds what Excel does not: questions in plain English, automatic dashboards and a data model in the same workbook. It runs in the browser and works offline.',
+    sections: [
+      ['Familiar where it matters', [
+        'Hundreds of Excel functions, including XLOOKUP, FILTER, SORT, UNIQUE, LET and LAMBDA',
+        'Pivot tables, charts, conditional formatting, data validation and named ranges',
+        'Flash Fill, Goal Seek, data tables and Solver for what-if work',
+        'Save back to .xlsx with live formulas',
+      ], 'list'],
+      ['Beyond the grid', 'Ask a question such as "which product lost the most money in March?" and get an answer in words with the chart behind it. Press one button to turn a table into a dashboard. Describe a formula in English and MeeBI writes it.'],
+      ['Big files', 'MeeBI reads large workbooks quickly, shows a loading percentage, and can work with files that are slow in a normal spreadsheet.'],
+      ['What to expect', 'Some advanced Excel features, such as certain add-ins and VBA, are not available. If a workbook depends on them, keep Excel for that file.'],
+    ],
+    faq: [
+      ['Can I open and edit Excel files without Excel?', 'Yes. MeeBI opens .xlsx, .xlsm, .xls, .csv and .tsv files, lets you edit them and saves back to .xlsx.'],
+      ['Does it need an account or internet?', 'No account is needed to use the spreadsheet, and it works offline once loaded.'],
+    ],
+  },
+  {
+    dir: 'alternatives', group: 'Alternatives',
+    slug: 'tableau-alternative',
+    nav: 'Free Tableau alternative',
+    title: 'Free Tableau alternative for charts and dashboards | MeeBI',
+    description: 'A free Tableau alternative: drag data into dashboards, filter with slicers, drill down and ask questions in English. No licence and no upload of your data.',
+    h1: 'A free Tableau alternative for dashboards and analysis',
+    lead: 'MeeBI turns spreadsheets, CSV files and database tables into interactive dashboards with slicers, drill down and more than 30 chart types. It also has a spreadsheet and an English question box, so you can go from raw data to a finished report in one place.',
+    sections: [
+      ['Visual analysis without a licence', [
+        'Automatic dashboards with KPI cards, maps, treemaps, funnels, waterfalls and heatmaps',
+        'Click a bar to filter every other visual, and drill from year to month',
+        'Slicers in several styles: list, dropdown, tiles, range and single select',
+        'Print or export reports as PDF or Word',
+      ], 'list'],
+      ['Ask instead of dragging', 'Type "sales by region as a bar chart" or "top 10 customers by profit" and MeeBI builds it. When a question could mean two columns, it asks you which one.'],
+      ['Your data stays with you', 'MeeBI works on your own device. It does not upload your data to build charts.'],
+      ['Where Tableau is still stronger', 'Tableau has a server for sharing live dashboards across a company and a very large visual library. MeeBI is aimed at individuals and small teams who want a free tool that runs locally.'],
+    ],
+    faq: [
+      ['Can I connect MeeBI to a database?', 'Yes. The desktop app connects to PostgreSQL, MySQL, SQL Server and SQLite, and MeeBI also reads files such as CSV, Excel, JSON and Parquet.'],
+      ['Is it free?', 'Yes. MeeBI is free to use.'],
+    ],
+  },
+  {
+    dir: 'alternatives', group: 'Alternatives',
+    slug: 'google-sheets-alternative',
+    nav: 'Google Sheets alternative with BI',
+    title: 'Google Sheets alternative with pivots, DAX and dashboards | MeeBI',
+    description: 'A free Google Sheets alternative that works offline, handles big files and adds dashboards, a data model and plain English questions. Opens Sheets exports.',
+    h1: 'A Google Sheets alternative that also does BI',
+    lead: 'If your sheets get slow, or you want dashboards and a data model without leaving the spreadsheet, MeeBI is a free alternative. It opens files exported from Google Sheets, works offline, and can read and save to your Google Drive.',
+    sections: [
+      ['Where it helps', [
+        'Handles large files that make a browser spreadsheet slow',
+        'Works offline, so you can keep going without a connection',
+        'Pivots, charts and one-click dashboards in the same workbook',
+        'DAX measures and a data model when formulas are not enough',
+      ], 'list'],
+      ['Move your files over', 'Download your sheet as .xlsx or .csv and open it in MeeBI, or open a file from Google Drive. Formulas, formats and multiple sheets come across.'],
+      ['What it does not replace', 'MeeBI is not built for many people editing the same sheet at the same moment. For live team editing, keep Google Sheets and use MeeBI to analyse the exported data.'],
+    ],
+    faq: [
+      ['Can I open a Google Sheet in MeeBI?', 'Yes. Export it as .xlsx or .csv, or open the file from Google Drive, and MeeBI reads it.'],
+      ['Can several people edit one file together?', 'Not live. MeeBI is designed for one person or a small team working on their own copies.'],
+    ],
+  },
+  {
+    dir: 'use-cases', group: 'Use cases',
+    slug: 'free-dashboard-maker',
+    nav: 'Free dashboard maker',
+    title: 'Free dashboard maker: build a dashboard from Excel or CSV | MeeBI',
+    description: 'Make a dashboard from an Excel or CSV file for free. MeeBI picks the charts and KPI cards, adds slicers, and lets you edit every visual. Runs in your browser.',
+    h1: 'Make a dashboard from your Excel or CSV file, free',
+    lead: 'Open your file, press Clean and build dashboards, and get up to three dashboard pages with KPI cards, charts and slicers. Then change any chart, add your own, and print or export the result.',
+    sections: [
+      ['Three steps', [
+        'Open an Excel, CSV or JSON file, or paste your data',
+        'Press Clean and build dashboards',
+        'Edit charts, add slicers, then print or export to PDF',
+      ], 'list'],
+      ['Charts that fit the data', 'MeeBI looks at what each column holds, so it counts categories, sums money and plots dates over time. It does not chart ID columns or add up numbers that should not be added.'],
+      ['Made to be changed', 'Every chart opens in an editor where you pick the X axis, the calculation and column for the Y axis, how to split series and the order. A blank chart is there when you want to build one yourself.'],
+    ],
+    faq: [
+      ['Do I need to know Excel formulas?', 'No. The dashboard is built from your columns, and you can ask for changes in English.'],
+      ['Can I share the dashboard?', 'You can print it, export it as PDF or Word, or copy charts as images.'],
+    ],
+  },
+  {
+    dir: 'use-cases', group: 'Use cases',
+    slug: 'sales-dashboard',
+    nav: 'Sales dashboard from a spreadsheet',
+    title: 'Sales dashboard from a spreadsheet: free template-free tool | MeeBI',
+    description: 'Build a sales dashboard from your own spreadsheet: sales by region, product and month, top customers, profit and discount. Free, no template needed.',
+    h1: 'Build a sales dashboard from your own spreadsheet',
+    lead: 'Load an order or sales export and MeeBI finds the date, product, region and money columns, then builds the views a sales review needs. No template to fill in, because it works from your column names and values.',
+    sections: [
+      ['What the dashboard shows', [
+        'Sales and profit over time, by month or quarter',
+        'Top and bottom products, regions and customers',
+        'Share of revenue from the biggest customers',
+        'Discount against profit, and returns by category',
+      ], 'list'],
+      ['Questions for the sales meeting', 'Ask "which region lost the most money last year?" or "how many orders were returned per category?" and get the answer in words with the table behind it.'],
+      ['Keep it current', 'Replace the data with a new export and rebuild. MeeBI does not refresh anything on its own, so numbers only change when you ask.'],
+    ],
+    faq: [
+      ['Which files work?', 'Excel and CSV exports from any system, such as an order list from a store or a CRM export.'],
+      ['Is a sample available?', 'MeeBI includes a sample workbook so you can see a dashboard before using your own data.'],
+    ],
+  },
+  {
+    dir: 'use-cases', group: 'Use cases',
+    slug: 'hr-analytics-dashboard',
+    nav: 'HR and headcount analytics',
+    title: 'HR analytics dashboard: headcount, attrition, pay | MeeBI',
+    description: 'Analyse an HR spreadsheet: headcount by team, joiners and leavers, experience, and pay bands. Ask in English, build dashboards, keep data on your device.',
+    h1: 'HR and headcount analytics from a spreadsheet',
+    lead: 'Employee data is private, so MeeBI keeps it on your device. Load an HR export and ask for headcount by department, how many people have more than five years of experience, or who has the highest salary in each team.',
+    sections: [
+      ['Typical questions', [
+        'How many employees are there in each department?',
+        'Who joined in the last quarter?',
+        'Copy the employees in the Technical category to a new sheet',
+        'What is the average experience by location?',
+      ], 'list'],
+      ['Counts that are right', 'Headcount counts distinct employee IDs, so a person listed twice is counted once, and ID numbers are never added up as if they were money.'],
+      ['Private by design', 'Nothing is uploaded. The question engine runs inside the app and works offline.'],
+    ],
+    faq: [
+      ['Can it split a sheet by category?', 'Yes. Say which rows and columns you want and which sheet to put them in. The original sheet is never changed.'],
+      ['Is employee data sent anywhere?', 'No. MeeBI analyses your file on your own device.'],
+    ],
+  },
+  {
+    dir: 'use-cases', group: 'Use cases',
+    slug: 'financial-analysis-spreadsheet',
+    nav: 'Financial analysis and modelling',
+    title: 'Financial analysis in a spreadsheet: models, Solver, scenarios | MeeBI',
+    description: 'Free financial modelling workbook: blank templates with formulas, Solver, scenarios, data tables, fiscal years and a data model. Runs in your browser.',
+    h1: 'Financial analysis and modelling in one free workbook',
+    lead: 'Start from a blank template that has the structure and formulas but none of your numbers, then fill in your own. MeeBI adds Solver, scenarios, data tables and fiscal year support for the work finance teams repeat every month.',
+    sections: [
+      ['Built for finance work', [
+        'Templates for budgets, loan schedules, headcount, payroll and pipelines, with formulas and no made-up values',
+        'Solver, Goal Seek, scenarios and data tables for what-if analysis',
+        'Fiscal year start you set once, used by the calendar table and DAX time functions',
+        'Variance, bridge and concentration views for money-flow data',
+      ], 'list'],
+      ['Check your numbers', 'MeeBI flags anomalies and formula problems, and an Ask answer shows the columns and filters it used.'],
+      ['Export when needed', 'Save to .xlsx, print reports to PDF, or export a Power BI project.'],
+    ],
+    faq: [
+      ['Do the templates contain sample figures?', 'No. They hold the structure and formulas only, and fill in what you provide.'],
+      ['Can I set a fiscal year that starts in April?', 'Yes. Set the fiscal year start month once and time calculations follow it.'],
+    ],
+  },
+  {
+    dir: 'use-cases', group: 'Use cases',
+    slug: 'csv-analyzer',
+    nav: 'Open and analyze CSV files online',
+    title: 'Open and analyze CSV files online, free and private | MeeBI',
+    description: 'Open a CSV or TSV file online, clean it, sort, filter and chart it, and ask questions about it. Handles big files and never uploads your data.',
+    h1: 'Open and analyze CSV files online, privately',
+    lead: 'Drop in a CSV or TSV and MeeBI detects the encoding, separators and date format, then lets you sort, filter, pivot, chart and ask questions. Large files open quickly, and your data stays on your device.',
+    sections: [
+      ['Opens messy files', 'MeeBI works out the text encoding and date formats, so accents and dates arrive correctly instead of as strange symbols.'],
+      ['What you can do next', [
+        'Clean the table with one button, or step by step with data steps',
+        'Sort, filter, remove duplicates and split columns',
+        'Pivot and chart, or build a dashboard',
+        'Run SQL on the file, or ask a question in English',
+      ], 'list'],
+      ['Save in any format', 'Export to .xlsx or .csv when you are done.'],
+    ],
+    faq: [
+      ['How big a CSV can it open?', 'MeeBI reads large files quickly and shows progress while loading. The limit depends on your device memory.'],
+      ['Is the file uploaded?', 'No. The file is read and analysed on your own device.'],
+    ],
+  },
+  {
+    dir: 'use-cases', group: 'Use cases',
+    slug: 'pivot-table-online',
+    nav: 'Pivot tables online',
+    title: 'Pivot tables online: create and edit free, no Excel | MeeBI',
+    description: 'Create pivot tables online without Excel. Drag fields, group dates, add calculations, or let MeeBI build useful pivots from your data automatically.',
+    h1: 'Create pivot tables online, no Excel needed',
+    lead: 'Pick rows, columns and values, group dates by month or year, and add running totals or percent of total. Or let MeeBI suggest the pivots that make sense for your columns, and chart any pivot in one click.',
+    sections: [
+      ['Pivot features', [
+        'Rows, columns, values and filters, with sum, count, average, min and max',
+        'Group dates by day, month, quarter or year',
+        'Percent of total, running total and difference from previous',
+        'Rename, duplicate or delete a pivot from the right-click menu',
+      ], 'list'],
+      ['Auto pivots', 'The Auto tab builds pivots from your data, for example totals by category and trends by month, and explains what stands out.'],
+      ['Also in Excel files', 'Open a workbook, build pivots from its sheets, and save it back to .xlsx.'],
+    ],
+    faq: [
+      ['Is this the same as an Excel pivot table?', 'It does the same job: summarise a table by categories. Some Excel pivot options may be missing.'],
+      ['Can I make a chart from a pivot?', 'Yes. Any pivot can be charted in one click.'],
+    ],
+  },
+  {
+    dir: 'use-cases', group: 'Use cases',
+    slug: 'analyze-excel-with-ai',
+    nav: 'Analyze Excel data with AI',
+    title: 'Analyze Excel data with AI, without uploading it | MeeBI',
+    description: 'Analyze an Excel file with AI that runs on your own device: ask questions in English, get answers and charts, and keep your data private. Works offline.',
+    h1: 'Analyze Excel data with AI, without uploading it',
+    lead: 'Most AI tools need you to send your spreadsheet to a server. MeeBI answers on your own device, so company and personal data never leave it. Ask in English and get answers in words, with the table or chart behind them.',
+    sections: [
+      ['Ask, then check', 'Every answer shows the columns, filters and numbers it used. If a question could mean two columns, MeeBI asks which one you meant.'],
+      ['What it can do', [
+        'Totals, averages, counts, rankings and shares',
+        'Compare periods and find the biggest changes',
+        'Spot outliers and data quality problems',
+        'Build a chart, pivot or new sheet from a sentence',
+      ], 'list'],
+      ['Honest limits', 'The built-in engine understands data questions well but is not a general chatbot. It tells you when it cannot read a question safely instead of guessing.'],
+    ],
+    faq: [
+      ['Does it need an internet connection?', 'No. It works offline once the app has loaded.'],
+      ['Is my spreadsheet used to train a model?', 'No. Your data is not uploaded or collected.'],
+    ],
+  },
 ];
 
 const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -289,6 +546,8 @@ ${ld({ '@context': 'https://schema.org', '@graph': jsonLd })}
       <a class="brand" href="/"><img src="/icon.svg" alt="" width="32" height="32" />MeeBI <span>by Meeket Tank</span></a>
       <nav aria-label="Main">
         <a href="/features">Features</a>
+        <a href="/alternatives">Alternatives</a>
+        <a href="/use-cases">Use cases</a>
         <a href="/about">About</a>
         <a href="/">Open the app</a>
       </nav>
@@ -299,9 +558,10 @@ ${body}
     <div class="wrap">
       <nav aria-label="All features">
         <ul>
-${PAGES.map(p => `          <li><a href="/features/${p.slug}">${esc(p.nav)}</a></li>`).join('\n')}
+${PAGES.map(p => `          <li><a href="/${p.dir ?? 'features'}/${p.slug}">${esc(p.nav)}</a></li>`).join('\n')}
         </ul>
       </nav>
+      <p>More from Meeket Tank: <a href="https://meeforms.meeket.in/">MeeForms</a> (free form builder) · <a href="https://meesite.meeket.in/">MeeSite</a> (free digital business card)</p>
       <p>MeeBI by Meeket Tank. Free AI analytics, spreadsheets and business intelligence in one app.</p>
       <p><a href="/about">About MeeBI</a> · <a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms and Conditions</a></p>
     </div>
@@ -317,7 +577,9 @@ const crumbsLd = items => ({
 });
 
 function topicPage(p) {
-  const path = `/features/${p.slug}`;
+  const dir = p.dir ?? 'features';
+  const path = `/${dir}/${p.slug}`;
+  const hubName = p.group ? [p.group, `/${dir}`] : ['Features', '/features'];
   const sections = p.sections.map(([h, content, kind]) => {
     const inner = kind === 'list'
       ? `<ul>\n${content.map(li => `          <li>${esc(li)}</li>`).join('\n')}\n        </ul>`
@@ -325,10 +587,11 @@ function topicPage(p) {
     return `      <section>\n        <h2>${esc(h)}</h2>\n        ${inner}\n      </section>`;
   }).join('\n');
   const faq = p.faq.map(([q, a]) => `        <details>\n          <summary>${esc(q)}</summary>\n          <p>${esc(a)}</p>\n        </details>`).join('\n');
-  const related = PAGES.filter(o => o.slug !== p.slug).slice(0, 4);
+  const sameGroup = o => (o.dir ?? 'features') === dir;
+  const related = [...PAGES.filter(o => o.slug !== p.slug && sameGroup(o)), ...PAGES.filter(o => !sameGroup(o))].slice(0, 4);
   const body = `  <section class="hero">
     <div class="wrap">
-      <nav aria-label="Breadcrumb"><ol class="crumbs"><li><a href="/">MeeBI</a></li><li><a href="/features">Features</a></li><li aria-current="page">${esc(p.nav)}</li></ol></nav>
+      <nav aria-label="Breadcrumb"><ol class="crumbs"><li><a href="/">MeeBI</a></li><li><a href="${hubName[1]}">${esc(hubName[0])}</a></li><li aria-current="page">${esc(p.nav)}</li></ol></nav>
       <h1>${esc(p.h1)}</h1>
       <p class="lead">${esc(p.lead)}</p>
       <a class="cta" href="/">Try MeeBI free</a>
@@ -345,7 +608,7 @@ ${faq}
     <section>
       <h2>More of what MeeBI does</h2>
       <ul class="grid">
-${related.map(o => `        <li class="card"><a href="/features/${o.slug}"><h3>${esc(o.nav)}</h3></a><p>${esc(o.description)}</p></li>`).join('\n')}
+${related.map(o => `        <li class="card"><a href="/${o.dir ?? 'features'}/${o.slug}"><h3>${esc(o.nav)}</h3></a><p>${esc(o.description)}</p></li>`).join('\n')}
       </ul>
     </section>
     <a class="cta" href="/">Open MeeBI, it is free</a>
@@ -358,28 +621,47 @@ ${related.map(o => `        <li class="card"><a href="/features/${o.slug}"><h3>$
     jsonLd: [
       ORG,
       { '@type': 'WebPage', '@id': `${SITE}${path}#page`, url: `${SITE}${path}`, name: p.title, description: p.description, inLanguage: 'en', isPartOf: { '@id': `${SITE}/#site` }, about: { '@id': `${SITE}/#app` }, dateModified: LASTMOD },
-      crumbsLd([['MeeBI', '/'], ['Features', '/features'], [p.nav, path]]),
+      crumbsLd([['MeeBI', '/'], hubName, [p.nav, path]]),
       { '@type': 'FAQPage', mainEntity: p.faq.map(([q, a]) => ({ '@type': 'Question', name: q, acceptedAnswer: { '@type': 'Answer', text: a } })) },
     ],
   });
 }
 
-function hubPage() {
-  const path = '/features';
-  const title = 'MeeBI features: AI analytics, spreadsheets, BI and dashboards';
-  const description = 'Everything MeeBI does in one free app: ask questions in English, spreadsheets, DAX, automatic dashboards, big files, Python, SQL and finance tools. Offline.';
+const HUBS = {
+  features: {
+    group: 'Features', title: 'MeeBI features: AI analytics, spreadsheets, BI and dashboards',
+    description: 'Everything MeeBI does in one free app: ask questions in English, spreadsheets, DAX, automatic dashboards, big files, Python, SQL and finance tools. Offline.',
+    h1: 'Everything MeeBI does, free', lead: 'MeeBI joins a spreadsheet, a BI suite and an AI analyst in one app that runs on your own device. Pick a topic to see what it can do.', pick: 'Pick a topic',
+  },
+  alternatives: {
+    group: 'Alternatives', title: 'Free alternatives to Power BI, Excel, Tableau and Sheets | MeeBI',
+    description: 'How MeeBI compares with Power BI, Excel, Tableau and Google Sheets: what it does for free, what stays private, and where the other tools are still better.',
+    h1: 'MeeBI as a free alternative', lead: 'An honest look at where MeeBI can replace Power BI, Excel, Tableau or Google Sheets, and where those tools are still the better choice.', pick: 'Compare MeeBI with',
+  },
+  'use-cases': {
+    group: 'Use cases', title: 'MeeBI use cases: dashboards, sales, HR, finance and CSV analysis',
+    description: 'What people do with MeeBI: make dashboards from Excel or CSV, analyse sales, HR and finance data, build pivot tables and ask questions with AI, free.',
+    h1: 'What you can do with MeeBI', lead: 'Practical guides for the jobs people bring to MeeBI, from a first dashboard to a finance model.', pick: 'Pick a job',
+  },
+};
+
+function hubPage(dir) {
+  const h = HUBS[dir];
+  const path = `/${dir}`;
+  const { title, description } = h;
+  const list = PAGES.filter(p => (p.dir ?? 'features') === dir);
   const body = `  <section class="hero">
     <div class="wrap">
-      <nav aria-label="Breadcrumb"><ol class="crumbs"><li><a href="/">MeeBI</a></li><li aria-current="page">Features</li></ol></nav>
-      <h1>Everything MeeBI does, free</h1>
-      <p class="lead">MeeBI joins a spreadsheet, a BI suite and an AI analyst in one app that runs on your own device. Pick a topic to see what it can do.</p>
+      <nav aria-label="Breadcrumb"><ol class="crumbs"><li><a href="/">MeeBI</a></li><li aria-current="page">${h.group}</li></ol></nav>
+      <h1>${esc(h.h1)}</h1>
+      <p class="lead">${esc(h.lead)}</p>
       <a class="cta" href="/">Open MeeBI</a>
     </div>
   </section>
   <main class="wrap">
-    <h2>Pick a topic</h2>
+    <h2>${h.pick}</h2>
     <ul class="grid">
-${PAGES.map(p => `      <li class="card"><a href="/features/${p.slug}"><h2 style="font-size:18px;margin:0 0 6px">${esc(p.nav)}</h2></a><p>${esc(p.description)}</p></li>`).join('\n')}
+${list.map(p => `      <li class="card"><a href="/${dir}/${p.slug}"><h2 style="font-size:18px;margin:0 0 6px">${esc(p.nav)}</h2></a><p>${esc(p.description)}</p></li>`).join('\n')}
     </ul>
     <a class="cta" href="/">Open MeeBI, it is free</a>
   </main>`;
@@ -391,12 +673,11 @@ ${PAGES.map(p => `      <li class="card"><a href="/features/${p.slug}"><h2 style
     jsonLd: [
       ORG,
       { '@type': 'CollectionPage', '@id': `${SITE}${path}#page`, url: `${SITE}${path}`, name: title, description, inLanguage: 'en', isPartOf: { '@id': `${SITE}/#site` }, dateModified: LASTMOD },
-      crumbsLd([['MeeBI', '/'], ['Features', path]]),
-      { '@type': 'ItemList', itemListElement: PAGES.map((p, i) => ({ '@type': 'ListItem', position: i + 1, name: p.nav, url: `${SITE}/features/${p.slug}` })) },
+      crumbsLd([['MeeBI', '/'], [h.group, path]]),
+      { '@type': 'ItemList', itemListElement: list.map((p, i) => ({ '@type': 'ListItem', position: i + 1, name: p.nav, url: `${SITE}/${dir}/${p.slug}` })) },
     ],
   });
 }
-
 
 export const LEGAL_UPDATED = '16 November 2026';
 const CONTACT = 'https://linkedin.com/in/meeketank';
@@ -536,7 +817,8 @@ function sitemap() {
     ['/features', 'monthly', '0.9'],
     ['/privacy', 'yearly', '0.3'],
     ['/terms', 'yearly', '0.3'],
-    ...PAGES.map(p => [`/features/${p.slug}`, 'monthly', '0.7']),
+    ...['alternatives', 'use-cases'].map(d => [`/${d}`, 'monthly', '0.8']),
+    ...PAGES.map(p => [`/${p.dir ?? 'features'}/${p.slug}`, 'monthly', p.dir === 'alternatives' ? '0.8' : '0.7']),
   ];
   return `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
@@ -552,8 +834,8 @@ ${urls.map(([path, freq, pri]) => `  <url>
 
 /** Every generated file, keyed by its path inside public/. */
 export function buildSeoFiles() {
-  const files = { 'features.html': hubPage(), 'privacy.html': legalPage('privacy'), 'terms.html': legalPage('terms'), 'sitemap.xml': sitemap() };
-  for (const p of PAGES) files[`features/${p.slug}.html`] = topicPage(p);
+  const files = { 'features.html': hubPage('features'), 'alternatives.html': hubPage('alternatives'), 'use-cases.html': hubPage('use-cases'), 'privacy.html': legalPage('privacy'), 'terms.html': legalPage('terms'), 'sitemap.xml': sitemap() };
+  for (const p of PAGES) files[`${p.dir ?? 'features'}/${p.slug}.html`] = topicPage(p);
   return files;
 }
 
