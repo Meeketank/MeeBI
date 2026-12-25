@@ -18,6 +18,9 @@ import { initAppearance } from './ui/shell/appearance';
 // test hook: lets automated browser checks inspect state (development builds only)
 if (import.meta.env.DEV) Object.assign(window, { __meebi: { store: useStore, ui: useUi } });
 
+// opened from MeeForms "Start a business": a blank sales book in the business colours
+void Promise.all([import('./engine/kit'), import('./engine/kitWorkbook')]).then(([k, w]) => { const kit = k.kitFromHash(location.hash); if (kit) { useStore.getState().openWorkbook(w.kitWorkbook(kit)); history.replaceState(null, '', location.pathname + location.search); } }).catch(() => { /* never blocks start-up */ });
+
 // light or dark, accent and density, painted before the first frame
 initAppearance();
 initPlatform();
