@@ -1,4 +1,4 @@
-// MeeSite and MeeForms keep their data in Drive as .meebi workbooks, so MeeBI is where the MeeApps meet for analysis.
+// MeeSite and MeeForms keep their data in Drive as .meebi workbooks, so MeeBI is where the MeeBuilds Applications meet for analysis.
 // These fixtures are what those apps write (MeeSite: site/meebi.ts, MeeForms: packages/form-schema/src/meebi.ts),
 // before gzip. MeeBI must open them as they are, and keep every sheet (the hidden app sheets too) when it saves.
 import { describe, it, expect } from 'vitest';

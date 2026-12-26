@@ -8,7 +8,7 @@ import { Menu, Modal, Btn, cx } from '../common';
 import { Avatar, ProfileFields, useProfileForm, signOutWithToast } from './profileParts';
 import { openMeeGroupPage } from './MeeGroupPage';
 
-// Sign in with the MeeGroup account (one sign-in for MeeBI, MeeForms, MeeSite and every MeeApp). Web only: the
+// Sign in with the MeeBuilds account (one sign-in for MeeBI, MeeForms, MeeSite and every MeeBuilds Application). Web only: the
 // desktop app keeps working without an account, as before. The profile itself is its own page: MeeGroupPage.
 
 /** The sign-in button, or the signed-in person's menu. `tone="dark"` for the navy home screen. */
@@ -21,7 +21,7 @@ function AccountButtonInner({ tone = 'light', className }: { tone?: 'light' | 'd
   if (!a.user || a.status === 'off') {
     const busy = a.status === 'signingIn';
     return (
-      <button type="button" disabled={busy} onClick={() => void account.signIn()} title="Sign in with your MeeGroup account: one Google sign-in for MeeBI, MeeForms, MeeSite and every MeeApp"
+      <button type="button" disabled={busy} onClick={() => void account.signIn()} title="Sign in with your MeeBuilds account: one Google sign-in for MeeBI, MeeForms, MeeSite and every MeeBuilds Application"
         className={cx('inline-flex shrink-0 items-center whitespace-nowrap rounded-full border font-semibold shadow-sm transition-colors focus:outline-none focus-visible:ring-2 disabled:opacity-60',
           dark ? 'h-9 gap-2 border-white bg-white px-3.5 text-sm text-slate-800 hover:bg-blue-50 focus-visible:ring-cyan-300' : 'h-8 gap-1.5 border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 focus-visible:ring-blue-500', className)}>
         {busy ? <Loader2 aria-hidden className="h-4 w-4 animate-spin" /> : <GoogleMark className={dark ? 'h-4 w-4' : undefined} />}
@@ -34,7 +34,7 @@ function AccountButtonInner({ tone = 'light', className }: { tone?: 'light' | 'd
   return (
     <>
       <Menu align="end" className={className} trigger={() => (
-        <button type="button" aria-label={`MeeGroup account: ${u.name || u.email}`} title={`${u.name}${u.email ? ` (${u.email})` : ''}`}
+        <button type="button" aria-label={`MeeBuilds account: ${u.name || u.email}`} title={`${u.name}${u.email ? ` (${u.email})` : ''}`}
           className={cx('flex shrink-0 items-center gap-1.5 rounded-full transition-colors focus:outline-none focus-visible:ring-2',
             dark ? 'h-9 border border-white/15 bg-white/10 p-1 pr-2.5 text-white hover:bg-white/20 focus-visible:ring-cyan-300' : 'h-8 p-1 pr-1 text-slate-700 hover:bg-slate-100 focus-visible:ring-blue-500 sm:pr-2.5')}>
           {a.status === 'restoring' || a.status === 'signingIn' ? <Loader2 aria-hidden className="h-6 w-6 animate-spin p-1 text-slate-400" /> : <Avatar name={u.name} picture={u.picture} />}
@@ -43,8 +43,8 @@ function AccountButtonInner({ tone = 'light', className }: { tone?: 'light' | 'd
         </button>
       )} items={() => [
         { header: u.name || u.email },
-        { label: 'MeeGroup profile', icon: <UserRound className="h-4 w-4 text-blue-600" />, onClick: () => openMeeGroupPage() },
-        { label: 'Delete MeeGroup account', icon: <Trash2 className="h-4 w-4" />, danger: true, onClick: () => openMeeGroupPage('delete') },
+        { label: 'MeeBuilds profile', icon: <UserRound className="h-4 w-4 text-blue-600" />, onClick: () => openMeeGroupPage() },
+        { label: 'Delete MeeBuilds account', icon: <Trash2 className="h-4 w-4" />, danger: true, onClick: () => openMeeGroupPage('delete') },
         { divider: true },
         { label: 'Sign out', icon: <LogOut className="h-4 w-4" />, onClick: () => signOutWithToast() },
       ]} />
@@ -59,7 +59,7 @@ export function AccountWelcome() {
   return <WelcomeDialog onClose={() => account.skipProfile()} />;
 }
 
-/** The first-sign-in welcome: confirm the details once. Later changes happen on the MeeGroup profile page. */
+/** The first-sign-in welcome: confirm the details once. Later changes happen on the MeeBuilds profile page. */
 function WelcomeDialog({ onClose }: { onClose: () => void }) {
   const u = useAccount().user!;
   const form = useProfileForm(onClose);
@@ -68,7 +68,7 @@ function WelcomeDialog({ onClose }: { onClose: () => void }) {
       footer={<><Btn onClick={onClose}>Not now</Btn><Btn variant="primary" disabled={form.busy || !form.name.trim()} onClick={() => void form.save()}>{form.busy ? 'Saving…' : 'Save and continue'}</Btn></>}>
       <div className="mb-3 flex items-center gap-3 rounded-xl bg-slate-50 p-3">
         <Avatar name={u.name} picture={u.picture} size="h-10 w-10" />
-        <p className="text-xs leading-relaxed text-slate-600"><span className="block font-semibold text-slate-800">Welcome to MeeGroup: one sign-in for all MeeApps.</span>Your details are kept in your MeeGroup profile, so every MeeApp shows the same. Your workbooks are never sent there.</p>
+        <p className="text-xs leading-relaxed text-slate-600"><span className="block font-semibold text-slate-800">Welcome to MeeBuilds: one sign-in for all MeeBuilds Applications.</span>Your details are kept in your MeeBuilds profile, so every MeeBuilds Application shows the same. Your workbooks are never sent there.</p>
       </div>
       <ProfileFields form={form} />
     </Modal>
@@ -85,18 +85,18 @@ export function GoogleMark({ className }: { className?: string }) {
   );
 }
 
-/** All MeeApps in one menu, so a person can jump between them signed in or not. */
+/** All MeeBuilds Applications in one menu, so a person can jump between them signed in or not. */
 export function MeeAppsMenu({ tone = 'light' }: { tone?: 'light' | 'dark' }) {
   const dark = tone === 'dark';
   return (
     <Menu align="end" trigger={() => (
-      <button type="button" aria-label="Mee apps" title="Mee apps: MeeBI, MeeForms, MeeSite, MeeCut, MeePDF, MeeBG, MeeDwell"
+      <button type="button" aria-label="MeeBuilds Applications" title="MeeBuilds Applications: MeeBI, MeeForms, MeeSite, MeeCut, MeePDF, MeeBG, MeeDwell"
         className={cx('inline-flex shrink-0 items-center justify-center rounded-full transition-colors focus:outline-none focus-visible:ring-2',
           dark ? 'h-9 w-9 border border-white/15 bg-white/10 text-white hover:bg-white/20 focus-visible:ring-cyan-300' : 'h-8 w-8 text-slate-600 hover:bg-slate-100 focus-visible:ring-blue-500 max-sm:hidden')}>
         <LayoutGrid aria-hidden className="h-4 w-4" />
       </button>
     )} items={() => [
-      { header: 'Mee apps' },
+      { header: 'MeeBuilds Applications' },
       ...meeApps().map(app => app.id === 'meebi'
         ? { label: 'MeeBI (you are here)', disabled: true }
         : { label: app.soon ? `${app.name} (coming soon)` : `${app.name}: ${app.blurb}`, onClick: () => window.open(app.url, '_blank', 'noopener') }),

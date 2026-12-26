@@ -1,5 +1,5 @@
-// Sign in to MeeBI with the MeeGroup account (Firebase Authentication, Google sign-in), the one account
-// shared by every MeeApp, MeeForms included. Because both apps share one Firebase project, a person gets the same user id in both,
+// Sign in to MeeBI with the MeeBuilds account (Firebase Authentication, Google sign-in), the one account
+// shared by every MeeBuilds Application, MeeForms included. Because both apps share one Firebase project, a person gets the same user id in both,
 // and the profile details they confirm in one app (name, phone, organisation, role) show in the other.
 //
 // What lives where:
@@ -14,15 +14,15 @@
 import { create } from 'zustand';
 import { PROFILE_COLLECTION, readFirebaseConfig, meeFormsUrl } from './config';
 
-/** Firebase's answers when the signed-in user no longer exists (deleted from another MeeApp) or was turned off. */
+/** Firebase's answers when the signed-in user no longer exists (deleted from another MeeBuilds Application) or was turned off. */
 const GONE = ['auth/user-not-found', 'auth/user-disabled', 'auth/user-token-expired'];
 
 export interface AuthUser { uid: string; email: string; name: string; picture: string | null }
 /** The shared profile document users/{uid}, as MeeForms writes it. */
 export interface ProfileDoc { displayName?: string | null; email?: string | null; phone?: string | null; organization?: string | null; jobTitle?: string | null; updatedBy?: string; banned?: boolean }
 
-export const BANNED_MESSAGE = 'Your account has been banned from MeeGroup due to a violation.';
-/** A banned MeeGroup account, as MeeSite (or an admin) marks it on the shared profile: banned = true, the name "banned",
+export const BANNED_MESSAGE = 'Your account has been banned from MeeBuilds due to a violation.';
+/** A banned MeeBuilds account, as MeeSite (or an admin) marks it on the shared profile: banned = true, the name "banned",
  *  or a phone number that is all zeros ("00000", "+91 0000"). The same test runs in MeeForms and MeeSite. */
 export function isBannedProfile(p: { banned?: unknown; displayName?: unknown; phone?: unknown } | null | undefined): boolean {
   if (!p) return false;
@@ -44,7 +44,7 @@ export interface AccountBackend {
   /** Reports the signed-in user now and whenever it changes (a sign-in kept from an earlier visit comes back here).
    *  `disabled` says the Firebase user was turned off (how a ban looks in Firebase itself). */
   onChange(cb: (u: AuthUser | null, why?: 'disabled') => void): () => void;
-  /** Follows the shared profile live, so a ban made in another MeeApp takes effect at once. */
+  /** Follows the shared profile live, so a ban made in another MeeBuilds Application takes effect at once. */
   watchProfile?(uid: string, cb: (p: ProfileDoc | null) => void): () => void;
   /** null when the person has no profile yet; throws when Firestore can't be reached or isn't set up. */
   readProfile(uid: string): Promise<ProfileDoc | null>;
@@ -52,9 +52,9 @@ export interface AccountBackend {
   setDisplayName(name: string): Promise<void>;
   /** A fresh Google sign-in as this person (needed before deleting the account). Returns a Firebase ID token issued just now. */
   confirmWithGoogle(email: string): Promise<string>;
-  /** Asks the MeeGroup server (on MeeForms) to delete the whole account. Throws with a readable message. */
+  /** Asks the MeeBuilds server (on MeeForms) to delete the whole account. Throws with a readable message. */
   deleteOnServer(idToken: string, confirmEmail: string): Promise<void>;
-  /** A Firebase ID token for whoever is signed in now, or null when no one is (used to get Drive tokens from MeeGroup). */
+  /** A Firebase ID token for whoever is signed in now, or null when no one is (used to get Drive tokens from MeeBuilds). */
   idToken?(): Promise<string | null>;
 }
 
@@ -62,7 +62,7 @@ const ERRORS: Record<string, string> = {
   'auth/popup-blocked': 'Your browser blocked the Google sign-in window. Allow pop-ups for this site and try again.',
   'auth/popup-closed-by-user': 'The Google sign-in window was closed before you finished.',
   'auth/cancelled-popup-request': 'Google sign-in was cancelled. Nothing was changed.',
-  'auth/unauthorized-domain': 'This website address is not allowed for MeeGroup sign-in yet. Add it in Firebase under Authentication, Settings, Authorized domains.',
+  'auth/unauthorized-domain': 'This website address is not allowed for MeeBuilds sign-in yet. Add it in Firebase under Authentication, Settings, Authorized domains.',
   'auth/network-request-failed': "Couldn't reach Google. Check your connection and try again.",
   'auth/operation-not-allowed': 'Google sign-in is not turned on in Firebase yet (Authentication, Sign-in method, Google).',
   'auth/internal-error': 'Google sign-in failed. Try again in a moment.',
@@ -103,7 +103,7 @@ export function firebaseBackend(): AccountBackend {
         if (stopped) return;
         off = A.onAuthStateChanged(auth, u => {
           cb(u ? toUser(u) : null);
-          // a sign-in kept from an earlier visit may belong to a MeeGroup account deleted since (from MeeForms, say): check with Firebase
+          // a sign-in kept from an earlier visit may belong to a MeeBuilds account deleted since (from MeeForms, say): check with Firebase
           if (u) u.reload().catch((e: { code?: string }) => {
             if (e?.code === 'auth/user-disabled') cb(null, 'disabled');
             if (GONE.includes(e?.code ?? '')) void A.signOut(auth);
@@ -151,9 +151,9 @@ export function firebaseBackend(): AccountBackend {
       let r: Response;
       try {
         r = await fetch(`${meeFormsUrl()}/api/meegroup/delete-account`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ idToken, confirmEmail }), credentials: 'omit' });
-      } catch { throw new Error("Couldn't reach MeeGroup. Check your connection and try again. Nothing was deleted."); }
+      } catch { throw new Error("Couldn't reach MeeBuilds. Check your connection and try again. Nothing was deleted."); }
       const j = await r.json().catch(() => ({})) as { error?: string };
-      if (!r.ok) throw new Error(j.error || `MeeGroup could not delete the account (error ${r.status}). Try again in a minute.`);
+      if (!r.ok) throw new Error(j.error || `MeeBuilds could not delete the account (error ${r.status}). Try again in a minute.`);
     },
   };
 }
@@ -162,7 +162,7 @@ export function firebaseBackend(): AccountBackend {
 // Only who signed in (to show their name at once, and to know Firebase is worth loading). Firebase keeps
 // its own sign-in in this browser's storage; signing out removes both.
 
-const HINT_KEY = 'meebi.meeketAccount'; // key names kept from before the MeeGroup name, so existing sign-ins carry over
+const HINT_KEY = 'meebi.meeketAccount'; // key names kept from before the MeeBuilds name, so existing sign-ins carry over
 const WELCOMED_KEY = 'meebi.meeketWelcomed';
 const BANNED_KEY = 'meegroup.banned'; // in this tab's sessionStorage: the ban notice stays up for the rest of the tab, reload included
 export interface KeyStore { get(k: string): string | null; set(k: string, v: string | null): void }
@@ -193,7 +193,7 @@ export interface AccountState {
   profile: 'none' | 'shared' | 'unavailable';
   /** first sign-in with no shared profile yet: ask once for the details */
   needsProfile: boolean;
-  /** the MeeGroup account is banned: it was signed out, and a notice that can't be closed covers MeeBI */
+  /** the MeeBuilds account is banned: it was signed out, and a notice that can't be closed covers MeeBI */
   banned: boolean;
   error?: string;
 }
@@ -225,7 +225,7 @@ export function createAccount(backend: () => AccountBackend = firebaseBackend, k
       const u = get().user;
       if (!u || u.uid !== uid) return;
       if (isBannedProfile(p)) { ban(); return; }
-      // a change made in another MeeApp shows here at once
+      // a change made in another MeeBuilds Application shows here at once
       if (p) { const m = mergeAccount(u, p); if (m.name !== u.name || m.phone !== u.phone || m.organization !== u.organization || m.jobTitle !== u.jobTitle) set({ user: m }); }
     }) ?? null;
   }
@@ -255,7 +255,7 @@ export function createAccount(backend: () => AccountBackend = firebaseBackend, k
     useAccount,
     /** Picks up a sign-in from an earlier visit. Does nothing (and loads nothing) for someone who never signed in. */
     start() { if (hint) watch(); },
-    /** A Firebase ID token for the signed-in MeeGroup account, or null when no one is signed in. */
+    /** A Firebase ID token for the signed-in MeeBuilds account, or null when no one is signed in. */
     async idToken(): Promise<string | null> {
       if (get().status === 'off' || get().banned) return null;
       try { return (await b().idToken?.()) ?? null; } catch { return null; }
@@ -279,7 +279,7 @@ export function createAccount(backend: () => AccountBackend = firebaseBackend, k
       set({ status: 'off', user: undefined, profile: 'none', needsProfile: false, error: undefined });
       await b().signOut().catch(() => undefined);
     },
-    /** Saves the details to the shared MeeGroup profile, so MeeForms and every other MeeApp show the same. */
+    /** Saves the details to the shared MeeBuilds profile, so MeeForms and every other MeeBuilds Application show the same. */
     async saveProfile(d: ProfileDetails): Promise<{ shared: boolean }> {
       const u = get().user; if (!u) throw new Error('Sign in first.');
       const clean = { name: d.name.trim(), phone: d.phone.trim(), organization: d.organization.trim(), jobTitle: d.jobTitle.trim() };
@@ -294,8 +294,8 @@ export function createAccount(backend: () => AccountBackend = firebaseBackend, k
       set({ user: { ...u, ...clean }, needsProfile: false, profile: shared ? 'shared' : get().profile });
       return { shared };
     },
-    /** Deletes the whole MeeGroup account (the same one in MeeForms and every MeeApp) after a fresh Google sign-in.
-     *  Everything MeeGroup holds goes; files in the person's own Drive and on this device stay. */
+    /** Deletes the whole MeeBuilds account (the same one in MeeForms and every MeeBuilds Application) after a fresh Google sign-in.
+     *  Everything MeeBuilds holds goes; files in the person's own Drive and on this device stay. */
     async deleteAccount(confirmEmail: string): Promise<void> {
       const u = get().user; if (!u) throw new Error('Sign in first.');
       if (confirmEmail.trim().toLowerCase() !== u.email.toLowerCase()) throw new Error(`Type ${u.email} exactly to confirm.`);
@@ -315,5 +315,5 @@ export function createAccount(backend: () => AccountBackend = firebaseBackend, k
 
 export const account = createAccount();
 export const useAccount = account.useAccount;
-/** The MeeGroup account's email, so connecting Google Drive can offer the same Google account first. */
+/** The MeeBuilds account's email, so connecting Google Drive can offer the same Google account first. */
 export const accountEmail = () => account.useAccount.getState().user?.email || undefined;

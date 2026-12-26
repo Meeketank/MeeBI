@@ -787,7 +787,7 @@ function renewQuietly(): Promise<boolean> {
   renewing = (async () => {
     try {
       if (!(await googleAuth.renew())) {
-        // website, and MeeGroup has no Drive consent for this person (not signed in to MeeGroup, or Drive not
+        // website, and MeeBuilds has no Drive consent for this person (not signed in to MeeBuilds, or Drive not
         // allowed yet): someone signed in to Google before renews with their next click, as before
         const saved = isDesktop() ? null : get().account ?? googleAuth.savedAccount();
         if (saved) { set({ status: 'expired', account: saved, reconnecting: true }); armRenew(); retryRenewLater(); return false; }
@@ -806,7 +806,7 @@ function renewQuietly(): Promise<boolean> {
   return renewing;
 }
 
-/** While Drive is signed out of the website but should be on, ask MeeGroup again every half minute and as soon as the network or tab is back (never gives up). */
+/** While Drive is signed out of the website but should be on, ask MeeBuilds again every half minute and as soon as the network or tab is back (never gives up). */
 let retryArmed = false;
 function retryRenewLater() {
   if (retryArmed || typeof window === 'undefined' || isDesktop()) return;
@@ -862,8 +862,8 @@ export function resumeDriveSession(): void {
   }
 }
 
-// On the website, Drive comes from the MeeGroup account: Drive is allowed once right after signing in to MeeGroup,
-// and from then on MeeGroup hands out fresh tokens, so Drive connects and renews on its own with nothing to press.
+// On the website, Drive comes from the MeeBuilds account: Drive is allowed once right after signing in to MeeBuilds,
+// and from then on MeeBuilds hands out fresh tokens, so Drive connects and renews on its own with nothing to press.
 if (typeof window !== 'undefined' && !isDesktop()) {
   googleAuth.setQuietSource(() => meeGroupDriveToken({ idToken: () => account.idToken() }));
   // back from Google's one Drive consent: tidy the address (?drive=connected and the like)

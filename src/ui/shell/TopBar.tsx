@@ -114,7 +114,7 @@ export function TopBar() {
         { label: 'Trust & security…', icon: <ShieldCheck className="h-4 w-4 text-emerald-600" />, onClick: () => useUi.getState().open('security') },
         { label: 'Publisher & Windows install info', icon: <ShieldCheck className="h-4 w-4 text-slate-500" />, onClick: () => useUi.getState().open('about') },
         { label: 'Appearance: mode, accent, density', icon: <Palette className="h-4 w-4" />, onClick: () => setLook(true) },
-        { label: 'Mee apps', icon: <LayoutGrid className="h-4 w-4" />, submenu: meeApps().map(app => app.id === 'meebi' ? { label: 'MeeBI (you are here)', disabled: true } : { label: app.soon ? `${app.name} (coming soon)` : `${app.name}: ${app.blurb}`, disabled: !!app.soon, onClick: () => window.open(app.url, '_blank', 'noopener') }) },
+        { label: 'MeeBuilds Applications', icon: <LayoutGrid className="h-4 w-4" />, submenu: meeApps().map(app => app.id === 'meebi' ? { label: 'MeeBI (you are here)', disabled: true } : { label: app.soon ? `${app.name} (coming soon)` : `${app.name}: ${app.blurb}`, disabled: !!app.soon, onClick: () => window.open(app.url, '_blank', 'noopener') }) },
         { label: 'Guided tour', icon: <Compass className="h-4 w-4" />, onClick: () => useUi.getState().open('tour') },
         { label: 'Keyboard shortcuts', icon: <Keyboard className="h-4 w-4" />, shortcut: shortcutLabel('shortcuts'), onClick: () => useUi.getState().open('shortcuts') },
         { label: 'Undo history', icon: <History className="h-4 w-4" />, shortcut: shortcutLabel('history'), onClick: () => useUi.getState().open('history') },

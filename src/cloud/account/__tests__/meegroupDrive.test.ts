@@ -5,7 +5,7 @@ import { createGoogleAuth, DRIVE_SCOPE } from '../../google/auth';
 const res = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 const memTab = () => { const m = new Map<string, string>(); return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v) } as unknown as Storage; };
 
-describe('Drive kept linked by MeeGroup', () => {
+describe('Drive kept linked by MeeBuilds', () => {
   it('gets a fresh Drive token for the signed-in account, and nothing when no one is signed in or Drive is not linked', async () => {
     const fetch = vi.fn(async () => res(200, { token: 'ya29.x', expiresIn: 3000 }));
     expect(await meeGroupDriveToken({ idToken: async () => 'id', fetch, base: () => 'https://mf' })).toEqual({ access_token: 'ya29.x', expires_in: 3000, scope: DRIVE_SCOPE });
@@ -15,7 +15,7 @@ describe('Drive kept linked by MeeGroup', () => {
     await expect(meeGroupDriveToken({ idToken: async () => 'id', fetch: async () => res(502, {}) })).rejects.toThrow(/^offline/);
   });
 
-  it('renews the web sign-in with no click once MeeGroup has the consent', async () => {
+  it('renews the web sign-in with no click once MeeBuilds has the consent', async () => {
     const store = { v: null as string | null, read() { return this.v; }, write(x: string | null) { this.v = x; } };
     const auth = createGoogleAuth({ clientId: () => 'c', loadGis: async () => { throw new Error('no window'); }, now: () => 1_000_000, store, native: () => null });
     expect(auth.canRenewQuietly()).toBe(false);
