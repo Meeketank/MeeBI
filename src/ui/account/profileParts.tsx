@@ -25,6 +25,7 @@ export function useProfileForm(onSaved?: () => void) {
   const [title, setTitle] = useState(u.jobTitle);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  const [saved, setSaved] = useState(false);
   const phone = joinPhone(cc, num);
   const dirty = name.trim() !== u.name || phone !== u.phone || org.trim() !== u.organization || title.trim() !== u.jobTitle;
   const save = async () => {
@@ -33,10 +34,11 @@ export function useProfileForm(onSaved?: () => void) {
       const r = await account.saveProfile({ name, phone, organization: org, jobTitle: title });
       useStore.getState().toast(r.shared ? 'Saved to your MeeGroup profile. MeeForms and every MeeApp show the same details.' : 'Saved in MeeBI. Your MeeGroup profile could not be reached right now, so try again later.', r.shared ? 'success' : 'info', undefined, 7000);
       onSaved?.();
+      setSaved(true); setTimeout(() => setSaved(false), 2200); // a short "Saved" tick on the button
     } catch (e) { setErr((e as Error).message); }
     setBusy(false);
   };
-  return { u, name, setName, cc, setCc, num, setNum, org, setOrg, title, setTitle, busy, err, dirty, save };
+  return { u, name, setName, cc, setCc, num, setNum, org, setOrg, title, setTitle, busy, err, dirty, saved, save };
 }
 export type ProfileFormState = ReturnType<typeof useProfileForm>;
 
@@ -44,9 +46,10 @@ export function ProfileFields({ form: f }: { form: ProfileFormState }) {
   const profile = useAccount().profile;
   return (
     <form className="space-y-3" onSubmit={e => { e.preventDefault(); void f.save(); }}>
+      <div className="grid gap-3 sm:grid-cols-2">
       <Field label="Full name"><TextInput value={f.name} onChange={e => f.setName(e.target.value)} maxLength={100} autoComplete="name" required /></Field>
       <Field label="Email (from Google)"><TextInput value={f.u.email} readOnly className="bg-slate-50" /></Field>
-      <Field label="Phone (optional)" group>
+      <div className="sm:col-span-2"><Field label="Phone (optional)" group>
         <div className="flex gap-2">
           <select aria-label="Country calling code" value={f.cc} onChange={e => f.setCc(e.target.value)} className={cx(inputCls, 'pr-6')} style={{ width: '6.75rem', flex: 'none' }}
             title={dialCountries().find(c => c.code === f.cc)?.name}>
@@ -54,8 +57,7 @@ export function ProfileFields({ form: f }: { form: ProfileFormState }) {
           </select>
           <TextInput aria-label="Phone number" type="tel" inputMode="tel" value={f.num} onChange={e => f.setNum(e.target.value.replace(/[^0-9 ()\-.]/g, ''))} maxLength={20} autoComplete="tel-national" placeholder="98765 43210" className="min-w-0" style={{ flex: '1 1 0%', width: 'auto' }} />
         </div>
-      </Field>
-      <div className="grid gap-3 sm:grid-cols-2">
+      </Field></div>
         <Field label="Organisation (optional)"><TextInput value={f.org} onChange={e => f.setOrg(e.target.value)} maxLength={100} autoComplete="organization" /></Field>
         <Field label="Role (optional)"><TextInput value={f.title} onChange={e => f.setTitle(e.target.value)} maxLength={100} autoComplete="organization-title" /></Field>
       </div>

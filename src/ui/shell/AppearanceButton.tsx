@@ -66,7 +66,7 @@ export function AppearanceButton({ className }: { className?: string }) {
       </button>
       <button ref={btn} type="button" title="Appearance: light or dark, accent colour, density" aria-label="Appearance" aria-expanded={!!rect}
         onClick={() => setRect(rect ? null : btn.current!.getBoundingClientRect())}
-        className={cx('inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900', className)}>
+        className={cx('inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 max-sm:hidden', className)}>
         <Palette className="h-4 w-4" />
       </button>
       {rect && <Popover anchor={rect} align="end" ignore={btn} onClose={() => setRect(null)}><AppearancePanel /></Popover>}

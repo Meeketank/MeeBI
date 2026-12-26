@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { FileSpreadsheet, FolderOpen, Save, Download, Upload, Undo2, Redo2, Plus, Settings, Keyboard, Home, CheckCircle2, Sparkles, FileDown, Printer, History, Search, Wand2, ClipboardPaste, LifeBuoy, Compass, Zap, Network, Contrast, ChevronDown, FileText, HardDrive, Wrench, ShieldCheck, Link, AlertTriangle, Lock, MessageSquare, Loader2 } from 'lucide-react';
+import { LayoutGrid, FileSpreadsheet, FolderOpen, Save, Download, Upload, Undo2, Redo2, Plus, Settings, Keyboard, Home, CheckCircle2, Sparkles, FileDown, Printer, History, Search, Wand2, ClipboardPaste, LifeBuoy, Compass, Zap, Network, Contrast, ChevronDown, FileText, HardDrive, Wrench, ShieldCheck, Link, AlertTriangle, Lock, MessageSquare, Loader2 } from 'lucide-react';
 import { getRecentsUrl } from '../../io/persist';
 import { defaultCurrencyCode } from '../../engine/currency';
 import { CurrencySelect } from '../grid/CurrencyPicker';
@@ -12,6 +12,7 @@ import { finishRecording } from './recording';
 import { isDesktop } from '../../desktop';
 import { DriveStatusChip } from '../drive/DrivePanel';
 import { AccountButton } from '../account/AccountButton';
+import { meeApps } from '../../cloud/account/config';
 import { cloudMenuItems } from '../../cloud/services';
 import { FeedbackDialog } from './Feedback';
 import { isHighContrast, setHighContrast } from './a11y';
@@ -109,6 +110,7 @@ export function TopBar() {
         { label: 'Storage, Updates & Maintenance', icon: <Wrench className="h-4 w-4 text-blue-600" />, onClick: () => useUi.getState().open('maintenance') },
         { label: 'Trust & security…', icon: <ShieldCheck className="h-4 w-4 text-emerald-600" />, onClick: () => useUi.getState().open('security') },
         { label: 'Publisher & Windows install info', icon: <ShieldCheck className="h-4 w-4 text-slate-500" />, onClick: () => useUi.getState().open('about') },
+        { label: 'Mee apps', icon: <LayoutGrid className="h-4 w-4" />, submenu: meeApps().map(app => app.id === 'meebi' ? { label: 'MeeBI (you are here)', disabled: true } : { label: app.soon ? `${app.name} (coming soon)` : `${app.name}: ${app.blurb}`, disabled: !!app.soon, onClick: () => window.open(app.url, '_blank', 'noopener') }) },
         { label: 'Guided tour', icon: <Compass className="h-4 w-4" />, onClick: () => useUi.getState().open('tour') },
         { label: 'Keyboard shortcuts', icon: <Keyboard className="h-4 w-4" />, shortcut: shortcutLabel('shortcuts'), onClick: () => useUi.getState().open('shortcuts') },
         { label: 'Undo history', icon: <History className="h-4 w-4" />, shortcut: shortcutLabel('history'), onClick: () => useUi.getState().open('history') },

@@ -87,7 +87,7 @@ function Profile() {
   const form = useProfileForm();
   const [deleting, setDeleting] = useState(false);
   return (
-    <main className="mx-auto max-w-3xl space-y-4 px-3 py-4 pb-16 sm:px-4">
+    <main className="mb-stagger mx-auto max-w-3xl space-y-4 px-3 py-4 pb-16 sm:px-4">
       <header className="relative overflow-hidden rounded-2xl px-4 py-3 text-white shadow-lg sm:px-5 sm:py-4"
         style={{ background: 'radial-gradient(70% 130% at 0% 0%,rgba(59,130,246,.55),transparent 60%),radial-gradient(60% 140% at 100% 100%,rgba(139,92,246,.45),transparent 60%),#0b1220' }}>
         <div aria-hidden className="pointer-events-none absolute -right-10 -top-12 h-44 w-44 rounded-full bg-cyan-400/20 blur-2xl" />
@@ -108,7 +108,10 @@ function Profile() {
           {a.profile === 'shared' && <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-medium text-emerald-700 ring-1 ring-emerald-200"><Check aria-hidden className="h-3 w-3" />Shared across MeeApps</span>}
         </div>
         <ProfileFields form={form} />
-        <div className="mt-4 flex justify-end"><Btn variant="primary" disabled={form.busy || !form.name.trim() || !form.dirty} onClick={() => void form.save()}>{form.busy ? 'Saving…' : 'Save details'}</Btn></div>
+        <div className="mt-4 flex flex-wrap items-center justify-end gap-2">
+          <Btn onClick={() => { closeMeeGroupPage(); signOutWithToast(); }}><LogOut aria-hidden className="h-4 w-4" />Sign out</Btn>
+          <Btn variant="primary" disabled={form.busy || !form.name.trim() || !(form.dirty || form.saved)} onClick={() => void form.save()}>{form.busy ? 'Saving…' : form.saved && !form.dirty ? <><Check aria-hidden className="h-4 w-4" />Saved</> : 'Save details'}</Btn>
+        </div>
       </section>
 
       <div className="grid gap-5 sm:grid-cols-2">
@@ -132,7 +135,6 @@ function Profile() {
         <section className={card} aria-labelledby="mg-data">
           <h2 id="mg-data" className="mb-1 text-base font-semibold text-slate-900">Where your data lives</h2>
           <p className="flex gap-2 text-sm text-slate-600"><HardDrive aria-hidden className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" />MeeGroup keeps only your sign-in and these details. Your workbooks stay on this device or in your own Google Drive, and are never sent to MeeGroup.</p>
-          <Btn className="mt-4" onClick={() => { closeMeeGroupPage(); signOutWithToast(); }}><LogOut aria-hidden className="h-4 w-4" />Sign out</Btn>
         </section>
       </div>
 
