@@ -790,7 +790,7 @@ function renewQuietly(): Promise<boolean> {
         // website, and MeeGroup has no Drive consent for this person (not signed in to MeeGroup, or Drive not
         // allowed yet): someone signed in to Google before renews with their next click, as before
         const saved = isDesktop() ? null : get().account ?? googleAuth.savedAccount();
-        if (saved) { set({ status: 'expired', account: saved, reconnecting: true }); armRenew(); return false; }
+        if (saved) { set({ status: 'expired', account: saved, reconnecting: true }); armRenew(); retryRenewLater(); return false; }
         set({ status: 'off', reconnecting: false, account: undefined }); return false;
       }
       signedIn(get().account ?? googleAuth.savedAccount() ?? undefined);
@@ -804,6 +804,16 @@ function renewQuietly(): Promise<boolean> {
     } finally { renewing = null; }
   })();
   return renewing;
+}
+
+/** While Drive is signed out of the website but should be on, ask MeeGroup again every half minute and as soon as the network or tab is back (never gives up). */
+let retryArmed = false;
+function retryRenewLater() {
+  if (retryArmed || typeof window === 'undefined' || isDesktop()) return;
+  retryArmed = true;
+  const again = () => { if (get().status !== 'expired') return; void renewQuietly(); };
+  const timer = setInterval(() => { if (get().status === 'connected') { clearInterval(timer); retryArmed = false; window.removeEventListener('online', again); } else again(); }, 30_000);
+  window.addEventListener('online', again);
 }
 
 function armRenew() {
