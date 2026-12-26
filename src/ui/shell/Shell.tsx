@@ -207,7 +207,7 @@ export function StartScreen() {
               <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-blue-500 to-violet-600 text-white shadow-[0_0_0_1px_rgba(255,255,255,.12)_inset,0_14px_30px_-10px_rgba(59,130,246,.75)]"><FileSpreadsheet className="h-6 w-6" /></span>
               <div className="min-w-0 flex-1">
                 <h1 className="text-[26px] font-bold leading-tight tracking-tight text-white">MeeBI</h1>
-                <p className="truncate text-[11px] font-medium uppercase tracking-[.16em] text-slate-400">by Meeket Tank</p>
+                <p className="truncate text-[11px] font-medium uppercase tracking-[.16em] max-[359px]:tracking-[.04em] text-slate-400">by Meeket Tank</p>
               </div>
               {/* phone and tablet: Sign in (or the account menu) sits top right, beside the logo, like MeeForms */}
               <AccountButton tone="dark" className="ml-auto lg:hidden" />
