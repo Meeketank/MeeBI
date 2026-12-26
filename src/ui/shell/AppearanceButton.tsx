@@ -3,7 +3,7 @@
 import { useRef, useState } from 'react';
 import { Check, Monitor, Moon, Palette, Sun } from 'lucide-react';
 import { Popover, cx, type AnchorRect } from '../common';
-import { ACCENTS, DENSITIES, useAppearance, type Mode } from './appearance';
+import { ACCENTS, DENSITIES, isDark, useAppearance, type Mode } from './appearance';
 
 const MODES: { id: Mode; name: string; icon: typeof Sun }[] = [
   { id: 'light', name: 'Light', icon: Sun },
@@ -55,8 +55,15 @@ export function AppearancePanel() {
 export function AppearanceButton({ className }: { className?: string }) {
   const [rect, setRect] = useState<AnchorRect | null>(null);
   const btn = useRef<HTMLButtonElement>(null);
+  const a = useAppearance();
+  const dark = isDark(a);
   return (
     <>
+      {/* shows where a click goes: a sun in dark mode (to light), a moon in light mode (to dark) */}
+      <button type="button" title={dark ? 'Switch to light mode' : 'Switch to dark mode'} aria-label={dark ? 'Switch to light mode' : 'Switch to dark mode'} onClick={() => a.set({ mode: dark ? 'light' : 'dark' })}
+        className={cx('inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900', className)}>
+        {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+      </button>
       <button ref={btn} type="button" title="Appearance: light or dark, accent colour, density" aria-label="Appearance" aria-expanded={!!rect}
         onClick={() => setRect(rect ? null : btn.current!.getBoundingClientRect())}
         className={cx('inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900', className)}>
