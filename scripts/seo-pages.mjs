@@ -680,7 +680,7 @@ ${list.map(p => `      <li class="card"><a href="/${dir}/${p.slug}"><h2 style="f
 }
 
 export const LEGAL_UPDATED = '26 December 2026';
-const CONTACT = 'https://linkedin.com/in/meeketank';
+const CONTACT = 'meebi@meeket.in';
 
 /**
  * The privacy policy and terms. Each section is [heading, paragraphs or a list]. Keep them true to
@@ -695,7 +695,7 @@ export const LEGAL = {
     h1: 'Privacy Policy',
     lead: 'MeeBI is built so your data stays with you. This page explains, in plain words, what stays on your device, what leaves it and when, and the choices you have.',
     sections: [
-      ['Who we are', ['MeeBI is made by Meeket Tank ("we", "us"). It runs at meebi.meeket.in and as an installable web app. Where a Windows desktop app is mentioned below, it applies only to that app. For any privacy question, contact us through ' + CONTACT + '.']],
+      ['Who we are', ['MeeBI is made by Meeket Tank ("we", "us"). It runs at meebi.meeket.in and as an installable web app. Where a Windows desktop app is mentioned below, it applies only to that app. For any privacy question, email us at ' + CONTACT + '.']],
       ['Your workbooks stay on your device', [
         'Spreadsheets, data models, reports and files you open in MeeBI are processed in your browser or in the desktop app. They are saved in your browser\'s own storage (or on your computer in the desktop app). We do not run a server that stores your workbooks, and we cannot see them.',
         'Clearing your browser\'s site data removes the copies MeeBI saved there. Save a .meebi file or a backup if you want to keep them.',
