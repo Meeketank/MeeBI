@@ -89,7 +89,7 @@ function Profile() {
   return (
     <main className="mb-stagger mx-auto max-w-3xl space-y-4 px-3 py-4 pb-16 sm:px-4">
       <header className="relative overflow-hidden rounded-2xl px-4 py-3 text-white shadow-lg sm:px-5 sm:py-4"
-        style={{ background: 'radial-gradient(70% 130% at 0% 0%,rgba(59,130,246,.55),transparent 60%),radial-gradient(60% 140% at 100% 100%,rgba(139,92,246,.45),transparent 60%),#0b1220' }}>
+        style={{ background: 'radial-gradient(70% 130% at 0% 0%,rgba(59,130,246,.55),rgba(59,130,246,0) 60%),radial-gradient(60% 140% at 100% 100%,rgba(139,92,246,.45),rgba(139,92,246,0) 60%),#0b1220' }}>
         <div aria-hidden className="pointer-events-none absolute -right-10 -top-12 h-44 w-44 rounded-full bg-cyan-400/20 blur-2xl" />
         <div className="relative flex items-center gap-3">
           <Avatar name={u.name} picture={u.picture} size="h-11 w-11" text="text-lg" className="ring-2 ring-white/30" />
