@@ -46,6 +46,7 @@ function paint(a: Appearance) {
   if (typeof document === 'undefined') return;
   const root = document.documentElement;
   root.classList.toggle('dark', isDark(a));
+  root.style.colorScheme = isDark(a) ? 'dark' : 'light'; // dark scrollbars and form controls in dark mode
   if (a.accent === 'blue') root.removeAttribute('data-accent'); else root.setAttribute('data-accent', a.accent);
   const px = DENSITIES.find(d => d.id === a.density)?.px ?? 16;
   root.style.fontSize = px === 16 ? '' : `${px}px`;

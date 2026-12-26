@@ -234,7 +234,7 @@ export function StartScreen() {
             )}
           </div>
           <div className="hidden lg:block">
-            <div className="mb-2 flex items-center justify-end gap-2"><AppearanceButton /><AccountButton tone="dark" /><FeedbackButton /></div>
+            <div className="mb-2 flex items-center justify-end gap-2"><AppearanceButton className="!text-slate-200 hover:!bg-white/10 hover:!text-white" /><AccountButton tone="dark" /><FeedbackButton /></div>
             <HeroPreview />
           </div>
         </div>
