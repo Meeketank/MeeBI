@@ -25,7 +25,7 @@ export const DENSITIES: { id: Density; name: string; px: number }[] = [
 ];
 
 const KEY = 'meebi.appearance';
-const DEFAULTS: Appearance = { mode: 'light', accent: 'blue', density: 'comfortable' };
+const DEFAULTS: Appearance = { mode: 'system', accent: 'blue', density: 'comfortable' };
 
 /** What was saved, with anything unknown or damaged replaced by the default. */
 export function readAppearance(raw: string | null | undefined): Appearance {
