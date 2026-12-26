@@ -561,7 +561,7 @@ ${body}
 ${PAGES.map(p => `          <li><a href="/${p.dir ?? 'features'}/${p.slug}">${esc(p.nav)}</a></li>`).join('\n')}
         </ul>
       </nav>
-      <p>More from Meeket Tank: <a href="https://meeforms.meeket.in/">MeeForms</a> (free form builder) · <a href="https://meesite.meeket.in/">MeeSite</a> (free digital business card) · <a href="https://meevi.meeket.in/">MeeCut</a> (free video editor) · <a href="https://meepdf.meeket.in/">MeePDF</a> (free PDF tools) · <a href="https://meebg.meeket.in/">MeeBG</a> (free background remover) · MeeDwell (coming soon)</p>
+      <p>More from Meeket Tank: <a href="https://meeforms.meeket.in/">MeeForms</a> (free form builder) · <a href="https://meesite.meeket.in/">MeeSite</a> (free digital business card) · <a href="https://meecut.meeket.in/">MeeCut</a> (free video editor) · <a href="https://meepdf.meeket.in/">MeePDF</a> (free PDF tools) · <a href="https://meebg.meeket.in/">MeeBG</a> (free background remover) · MeeDwell (coming soon)</p>
       <p>MeeBI by Meeket Tank. Free AI analytics, spreadsheets and business intelligence in one app.</p>
       <p><a href="/about">About MeeBI</a> · <a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms and Conditions</a></p>
     </div>
@@ -680,7 +680,7 @@ ${list.map(p => `      <li class="card"><a href="/${dir}/${p.slug}"><h2 style="f
 }
 
 export const LEGAL_UPDATED = '26 December 2026';
-const CONTACT = 'meebi@meeket.in';
+const CONTACT = 'meebi@meeket.in (also LinkedIn: linkedin.com/in/meeketank, and meeket.in)';
 
 /**
  * The privacy policy and terms. Each section is [heading, paragraphs or a list]. Keep them true to
