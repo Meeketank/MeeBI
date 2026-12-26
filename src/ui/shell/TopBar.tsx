@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { LayoutGrid, FileSpreadsheet, FolderOpen, Save, Download, Upload, Undo2, Redo2, Plus, Settings, Keyboard, Home, CheckCircle2, Sparkles, FileDown, Printer, History, Search, Wand2, ClipboardPaste, LifeBuoy, Compass, Zap, Network, Contrast, ChevronDown, FileText, HardDrive, Wrench, ShieldCheck, Link, AlertTriangle, Lock, MessageSquare, Loader2 } from 'lucide-react';
+import { Palette, LayoutGrid, FileSpreadsheet, FolderOpen, Save, Download, Upload, Undo2, Redo2, Plus, Settings, Keyboard, Home, CheckCircle2, Sparkles, FileDown, Printer, History, Search, Wand2, ClipboardPaste, LifeBuoy, Compass, Zap, Network, Contrast, ChevronDown, FileText, HardDrive, Wrench, ShieldCheck, Link, AlertTriangle, Lock, MessageSquare, Loader2 } from 'lucide-react';
 import { getRecentsUrl } from '../../io/persist';
 import { defaultCurrencyCode } from '../../engine/currency';
 import { CurrencySelect } from '../grid/CurrencyPicker';
@@ -11,6 +11,7 @@ import { openAnyFile, openPowerBiFolder, saveWorkbookFile, exportXlsxFile, expor
 import { finishRecording } from './recording';
 import { isDesktop } from '../../desktop';
 import { DriveStatusChip } from '../drive/DrivePanel';
+import { AppearancePanel } from './AppearanceButton';
 import { AccountButton } from '../account/AccountButton';
 import { meeApps } from '../../cloud/account/config';
 import { cloudMenuItems } from '../../cloud/services';
@@ -31,6 +32,7 @@ export function TopBar() {
   const status = useStore(saveStatus);
   const [settings, setSettings] = useState(false);
   const [feedback, setFeedback] = useState(false);
+  const [look, setLook] = useState(false);
   const s = useStore.getState;
   useShortcutVersion();
   const palKeys = shortcutLabel('palette');
@@ -101,6 +103,7 @@ export function TopBar() {
       <div className="flex-1" />
       <DriveStatusChip />
       {feedback && <FeedbackDialog onClose={() => setFeedback(false)} />}
+      {look && <Modal title="Appearance" onClose={() => setLook(false)} width={320}><AppearancePanel /></Modal>}
       <RecordingBadge />
       <AlertBell />
       <Menu align="end" trigger={o => <MenuTrigger open={o} label="Help" compact={phone} className={cx("h-8 px-2 text-sm", phone && "[&>svg:last-child]:hidden")} icon={phone ? <span className="relative"><LifeBuoy className="h-4 w-4" />{news && <span className="absolute -right-0.5 -top-0.5 h-1.5 w-1.5 rounded-full bg-blue-500" />}</span> : news ? <span className="h-1.5 w-1.5 rounded-full bg-blue-600" title="Something new: see What's new" /> : undefined} />} items={() => [
@@ -110,6 +113,7 @@ export function TopBar() {
         { label: 'Storage, Updates & Maintenance', icon: <Wrench className="h-4 w-4 text-blue-600" />, onClick: () => useUi.getState().open('maintenance') },
         { label: 'Trust & security…', icon: <ShieldCheck className="h-4 w-4 text-emerald-600" />, onClick: () => useUi.getState().open('security') },
         { label: 'Publisher & Windows install info', icon: <ShieldCheck className="h-4 w-4 text-slate-500" />, onClick: () => useUi.getState().open('about') },
+        { label: 'Appearance: mode, accent, density', icon: <Palette className="h-4 w-4" />, onClick: () => setLook(true) },
         { label: 'Mee apps', icon: <LayoutGrid className="h-4 w-4" />, submenu: meeApps().map(app => app.id === 'meebi' ? { label: 'MeeBI (you are here)', disabled: true } : { label: app.soon ? `${app.name} (coming soon)` : `${app.name}: ${app.blurb}`, disabled: !!app.soon, onClick: () => window.open(app.url, '_blank', 'noopener') }) },
         { label: 'Guided tour', icon: <Compass className="h-4 w-4" />, onClick: () => useUi.getState().open('tour') },
         { label: 'Keyboard shortcuts', icon: <Keyboard className="h-4 w-4" />, shortcut: shortcutLabel('shortcuts'), onClick: () => useUi.getState().open('shortcuts') },
