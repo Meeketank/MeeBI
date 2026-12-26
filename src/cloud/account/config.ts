@@ -48,6 +48,6 @@ export function meeApps(e: Env = env()): MeeApp[] {
     { id: 'meecut', name: 'MeeCut', url: 'https://meecut.meeket.in', blurb: 'Video editor' },
     { id: 'meepdf', name: 'MeePDF', url: 'https://meepdf.meeket.in', blurb: 'PDF tools' },
     { id: 'meebg', name: 'MeeBG', url: 'https://meebg.meeket.in', blurb: 'Background remover' },
-    { id: 'meedwell', name: 'MeeDwell', url: 'https://meedwell.meeket.in', blurb: 'Coming soon', soon: true },
+    { id: 'meedwell', name: 'MeeDwell', url: 'https://meedwell.meeket.in', blurb: 'Home design studio' },
   ];
 }
