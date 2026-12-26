@@ -1,4 +1,4 @@
-// One sentence to a business kit. Runs on the device, no network. The same file is copied into MeeVE and MeeBI
+// One sentence to a business kit. Runs on the device, no network. The same file is copied into MeeCut and MeeBI
 // (keep the three identical) so every Mee app reads the same kit from the link hash: #kit=<base64url json>.
 export interface Kit {
   v: 1; name: string; type: string; city: string; tagline: string;
